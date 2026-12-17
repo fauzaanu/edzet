@@ -816,7 +816,7 @@ test('insertIntoVoiceTarget enforces IME, detached/disabled/busy, and document l
   const prevDraft = editorStoreMod.editor.draft
   const prevLocked = editorStoreMod.editor.locked
   const prevPaused = editorStoreMod.editor.inlinePaused
-  const prevPages = editorStoreMod.editor.pagesView
+  const prevView = editorStoreMod.editor.view
   const prevDoc = globalThis.document
   const prevInputCtor = globalThis.HTMLInputElement
   let detachBridge = null
@@ -841,9 +841,9 @@ test('insertIntoVoiceTarget enforces IME, detached/disabled/busy, and document l
       replaceRange: () => true,
     })
     assert.equal(targets.captureVoiceTarget().kind, 'document')
-    editorStoreMod.editor.pagesView = true
+    editorStoreMod.editor.view = 'reading'
     assert.equal(targets.captureVoiceTarget().kind, 'none')
-    editorStoreMod.editor.pagesView = false
+    editorStoreMod.editor.view = 'editing'
     targets.setDocumentCanvasCovered(true)
     assert.equal(targets.captureVoiceTarget().kind, 'none')
     targets.setDocumentCanvasCovered(false)
@@ -872,7 +872,7 @@ test('insertIntoVoiceTarget enforces IME, detached/disabled/busy, and document l
     editorStoreMod.editor.draft = prevDraft
     editorStoreMod.editor.locked = prevLocked
     editorStoreMod.editor.inlinePaused = prevPaused
-    editorStoreMod.editor.pagesView = prevPages
+    editorStoreMod.editor.view = prevView
     if (prevDoc !== undefined) globalThis.document = prevDoc
     else delete globalThis.document
     if (prevInputCtor !== undefined) globalThis.HTMLInputElement = prevInputCtor

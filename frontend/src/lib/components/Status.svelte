@@ -23,7 +23,8 @@
     formatting?: Snippet
     actions?: Snippet
   } = $props()
-  const locked = $derived(editor.locked || studio.switching || presence.locking(editor.draft?.document.id).length > 0)
+  const aiLocked = $derived(presence.locking(editor.draft?.document.id).length > 0)
+  const locked = $derived(editor.locked || studio.switching || aiLocked)
   const docs = $derived(mode === 'documents')
 
   const number = new Intl.NumberFormat('en')
@@ -89,12 +90,19 @@
 {#if docs || items.length || hasVoice}
 {#if docs && toolsOpen}
   <div id="document-tools" role="group" aria-label="Document tools">
-    {#if !editor.pagesView}{@render formatting?.()}{/if}
+    {#if editor.view === 'editing' && !aiLocked}{@render formatting?.()}{/if}
     <div class="document-actions">{@render actions?.()}</div>
   </div>
 {/if}
 <footer class="studio-status" class:docs>
   {#if docs && ontoggletools}
+    <select class="document-view" aria-label="Document view" title="Document view" value={aiLocked ? 'reading' : editor.view}
+      onchange={event => { editor.view = event.currentTarget.value as typeof editor.view }}
+      disabled={aiLocked || studio.switching || editor.inlinePaused}>
+      <option value="reading">Reading</option>
+      <option value="editing">Editing</option>
+      <option value="source">Source</option>
+    </select>
     <button type="button" class="tools-toggle ghost" aria-label="Document tools" aria-expanded={toolsOpen}
       aria-controls={toolsOpen ? 'document-tools' : undefined} title={toolsOpen ? 'Hide document tools' : 'Show document tools'}
       onpointerdown={event => event.preventDefault()} onclick={ontoggletools}>
@@ -152,7 +160,7 @@
       {#each options as option (option.id)}
         {@const description = optionTitle(option.id)}
         <button type="button" class="direction-option" aria-pressed={currentDirection === option.id}
-          aria-label={description} title={description} disabled={locked}
+          aria-label={description} title={description} disabled={locked || editor.pagesView}
           onclick={() => setDirection(option.id)}>
           {t(option.labelKey)}
         </button>
@@ -165,6 +173,14 @@
 {/if}
 
 <style>
+  .document-view {
+    flex: none; inline-size: 84px; min-block-size: 24px; padding: 2px 5px;
+    font: inherit; font-weight: 500; color: var(--ink); background-color: var(--pill);
+    border: 1px solid var(--line); border-radius: var(--r-control);
+  }
+  @container status (max-width: 465px) {
+    .studio-status.docs .direction-pill { display: none; }
+  }
   /* Reserve both document actions. Extra plugin controls scroll between them. */
   .studio-status.docs :is(.counts, .status-slot.left) { flex: 1 1 0; }
   .studio-status.docs .status-slot.right { flex: none; }

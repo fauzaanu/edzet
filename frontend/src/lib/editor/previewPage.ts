@@ -75,12 +75,8 @@ export function bandTemplates(parsed: RichDocument, title: string, date: string)
   return out
 }
 
-// Reports the clicked words so the editor can open their block. Links stay put.
-const clickScript = `addEventListener('click', function (event) {
-  event.preventDefault();
-  var el = event.target.closest && event.target.closest('p, h1, h2, h3, h4, h5, h6, li, td, th, pre, figcaption, figure');
-  if (el) parent.postMessage({ edzetPreview: (el.textContent || '').trim().slice(0, 120) }, '*');
-});`
+// Keep the sandbox on the document when a link or control is clicked.
+const clickScript = `addEventListener('click', event => event.preventDefault())`
 
 export function previewDocument(parsed: RichDocument, options: { title: string; date: string; css?: string; image?: (path: string) => string }): string {
   const { doc, resolved } = parsed
@@ -92,20 +88,7 @@ export function previewDocument(parsed: RichDocument, options: { title: string; 
   const script = (source: string) => '<script>' + source.replace(/<\/script/gi, '<\\/script') + '</' + 'script>'
   return '<!doctype html><html dir="' + (doc.direction ?? 'auto') + '"><head><meta charset="utf-8">' +
     style(documentCSS) + style(layoutCSS(resolved)) + style(pagedCSS(doc.layout.page)) + (options.css ? style(options.css) : '') +
-    style('@media screen { body { background: #8a8a8a; padding: 16px 0; } .ez-page { margin-inline: auto; box-shadow: 0 1px 6px #0006; cursor: pointer; } }') +
+    style('@media screen { body { background: #8a8a8a; padding: 16px 0; } .ez-page { margin-inline: auto; box-shadow: 0 1px 6px #0006; cursor: text; } }') +
     '</head><body><template id="ez-pages" data-config="' + escapeHTML(config) + '" data-auto="true">' +
     bandTemplates(parsed, options.title, options.date) + '</template>' + body + script(paginateJS) + script(clickScript) + '</body></html>'
-}
-
-/** The block whose words were clicked in the preview, as a body offset. */
-export function findClicked(parsed: RichDocument, words: string, title: string): number | null {
-  const squash = (text: string) => text.replace(/<[^>]*>/g, '').replace(/&[#a-z0-9]+;/gi, '').replace(/[^\p{L}\p{M}\p{N}]/gu, '')
-  const wanted = squash(words).slice(0, 40)
-  if (!wanted) return null
-  for (const unit of parsed.units) {
-    if (!unit.block || unit.block.kind === 'toc') continue
-    const html = renderHTML({ ...parsed.resolved, doc: { ...parsed.doc, blocks: [unit.block] } }, { title }).html
-    if (squash(html).includes(wanted)) return unit.start
-  }
-  return null
 }

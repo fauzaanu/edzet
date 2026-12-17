@@ -4,7 +4,7 @@
   import { contextMenu, type MenuEntry } from '../stores/contextMenu.svelte'
   import { onMount, tick, untrack } from 'svelte'
   import MarkdownContent from '../MarkdownContent.svelte'
-  import { blockOutline, markdownBlocks, markdownReferences, mayHoldHeading, mergeReferences, renderRichBlock, richContext, richParse, type MarkdownBlock, type OutlineHeading } from '../markdown'
+  import { blockOutline, markdownBlocks, markdownReferences, mayHoldHeading, mergeReferences, renderMarkdown, renderRichDocument, renderRichBlock, richContext, richParse, type MarkdownBlock, type OutlineHeading } from '../markdown'
   import type { Token, Tokens } from 'marked'
   import { workspace } from '../api/workspace'
   import { inspectMailMerge } from '../api/exports'
@@ -29,7 +29,7 @@
   import RichStyle from './RichStyle.svelte'
   import { parseAttrList } from '../docmodel/attrs'
   import { dialectOf, mergePatch, parseLayout } from '../docmodel/layout'
-  import { styleAttr } from '../docmodel/css'
+  import { RenderedCanvas, visibleOffsets } from './renderedCanvas'
   import { resolve } from '../docmodel/resolve'
   import { parse } from '../docmodel/parse'
   import { showInTopLayer, type CaretAnchor } from './slash'
@@ -74,8 +74,7 @@
   let movingFocus = false
   let documentText = $state(untrack(() => value))
   let writingBody: HTMLDivElement
-  let canvas = $state() as HTMLTextAreaElement
-  let measure = $state() as HTMLDivElement
+  let canvas = $state.raw() as RenderedCanvas
   let bubble = $state<HTMLDivElement>()
   let anchor = $state<CaretAnchor | null>(null)
   // The inline action slip. It opens in the page flow under the block it works on.
@@ -93,7 +92,7 @@
   let slipView = $state<ReturnType<typeof InlineSlip>>()
   // A slash typed again where the slip was just dismissed is an ordinary character.
   let literalSlash: { offset: number; body: string } | null = null
-  // A textarea matches :focus-visible even after a mouse click. Follow the last
+  // An editable field matches :focus-visible even after a mouse click. Follow the last
   // input method so a parked caret never leaves a second pen on the page.
   let keyboardMarks = $state(false)
   // Where the margin mark sits while text is selected.
@@ -137,7 +136,6 @@
   const shortcuts: Record<string, Format> = {
     b: 'bold', i: 'italic', 'shift+h': 'highlight', 'shift+x': 'strike', '`': 'code', 'shift+k': 'link',
   }
-  let composingValue = $state('')
   let body = $derived(documentText.replace(/\r\n?/g, '\n'))
   let prefix = $derived(editing ? body.slice(0, editing.start) : body)
   let suffix = $derived(editing ? body.slice(editing.end) : '')
@@ -207,26 +205,25 @@
     const next = blocks.findIndex(item => !!item && item.start >= at)
     return next < 0 ? blocks.length : next
   })
-  let displayed = $derived(composing ? composingValue : editing ? body.slice(editing.start, editing.end) : '')
   // The block type drives vertical rhythm on the paper (see .writing-body in app.css).
-  let activeKind = $derived(editing ? blockKind(markdownBlocks(displayed)[0]?.token) : 'p')
+  let activeKind = $derived(editing ? blockKind(markdownBlocks(activeText)[0]?.token) : 'p')
   let explicitDirection = $derived(normalizeDocumentDirection(direction))
   let resolvedDocumentDirection = $derived(resolveDocumentDirection(explicitDirection, body, title))
   let activeBlockDirection = $derived(holeBlock?.attrs?.dir === 'rtl' || holeBlock?.attrs?.dir === 'ltr' ? holeBlock.attrs.dir
     : explicitDirection === 'auto'
-      ? (detectBlockDirection(displayed) ?? resolvedDocumentDirection)
+      ? (detectBlockDirection(activeText) ?? resolvedDocumentDirection)
       : explicitDirection)
-  // The textarea wears the block's resolved type.
-  const TYPED = ['dvFont', 'enFont', 'size', 'dvSize', 'weight', 'bold', 'italic', 'color', 'align', 'lineHeight', 'indent', 'indentEnd', 'firstLine', 'hanging']
-  let activeStyle = $derived.by(() => {
-    if (!richPage || !holeBlock) return undefined
-    const level = /^ {0,3}(#{1,6})\s/.exec(displayed)?.[1]?.length
-    const resolved = richPage.resolved
-    const props = { ...(resolved.blocks[holeBlock.ref] ?? resolved.normal),
-      ...(level ? resolved.styles['Heading' + level]?.chain : {}), ...holeBlock.attrs }
-    if (!pageSetup) delete props.color
-    return styleAttr(Object.fromEntries(Object.entries(props).filter(([key]) => TYPED.includes(key))))
-  })
+  function mountCanvas(node: HTMLDivElement) {
+    const attributes = holeBlock?.attrKind === 'line' ? prefix.slice(holeBlock.attrStart) : ''
+    canvas = new RenderedCanvas(node, source => {
+      if (!source.trim()) return ''
+      if (rich) return renderRichDocument(attributes + source, rich)
+      const parts = markdownBlocks(source, references)
+      return renderMarkdown(source, activeBlockDirection, true, parts.length === 1 ? parts[0].token : undefined)
+    })
+    canvas.paint(activeText)
+  }
+
   let parsedLayout = $derived(rich?.layout ?? null)
   let pageSetup = $derived(!!parsedLayout?.page.set)
   const bandSlots = (kind: 'headers' | 'footers') => {
@@ -351,7 +348,7 @@
     unfoldAround(start)
     await tick()
     const target = blockElement(start)
-      ?? (editing && start >= editing.start && start <= editing.end ? canvas : undefined)
+      ?? (editing && start >= editing.start && start <= editing.end ? canvas.node : undefined)
     target?.focus({ preventScroll: true })
     const calm = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
     target?.scrollIntoView({ block: 'center', inline: 'nearest', behavior: smooth && !calm ? 'smooth' : 'auto' })
@@ -422,7 +419,7 @@
     unfoldAround(block.start)
     anchor = null
     if (rich && !block.padding) {
-      // The attribute line stays out of the textarea; Format edits it.
+      // The attribute line stays outside the editable range; Format edits it.
       const cut = attributeLength(body.slice(block.start, block.end))
       if (cut) {
         block = { start: block.start + cut, end: block.end }
@@ -433,6 +430,7 @@
     tableEditing = !!rich && !!parseTable(body.slice(block.start, block.end))
     movingFocus = true
     editing = block
+    pendingMark = null
     editSession++
     await tick()
     if (editing === block && canvas?.isConnected) {
@@ -550,7 +548,7 @@
     const selected = liveSelection() ?? (pageRange && pageRange.body === body ? pageRange : null)
     const at = blockStart ?? selected?.start ?? editing?.start ?? lastSelection?.start
     if (at === undefined) return
-    const element = bubble ?? (editing && canvas?.isConnected ? canvas : blockElement(at))
+    const element = bubble ?? (editing && canvas?.isConnected ? canvas.node : blockElement(at))
     const rect = element?.getBoundingClientRect() ?? null
     const range = selected && selected.end > selected.start && blockStart === undefined ? selected : null
     // A block's own offset, past its attribute line, so edits find it again.
@@ -611,7 +609,7 @@
       if (!writingBody?.offsetParent) return false
       const target = event.target instanceof Element ? event.target : null
       if (target?.closest('dialog, [popover], .inline-slip, .bottom-chat')) return false
-      const inDocField = target === canvas || !!target?.closest('[data-doc-title], .writing-table')
+      const inDocField = target === canvas?.node || !!target?.closest('[data-doc-title], .writing-table')
       const inOtherField = !!target?.closest('input:not([type=checkbox], [type=color]), textarea, [contenteditable]')
       if (inOtherField && !inDocField) return false
     }
@@ -664,7 +662,7 @@
     if (disabled || slip || composing || importingMedia || !Number.isInteger(start) || !Number.isInteger(end) ||
         start < 0 || end < start || end > body.length) return false
     if (start === end && !text) return true
-    if (editing && canvas?.isConnected && !canvas.matches(':disabled') && start >= editing.start && end <= editing.end) {
+    if (editing && canvas?.isConnected && !disabled && start >= editing.start && end <= editing.end) {
       // Inside the block being edited, the change joins the native undo history.
       const offset = editing.start
       replaceText({ start: start - offset, end: end - offset, text, from: text.length, to: text.length })
@@ -740,7 +738,7 @@
 
   function runPluginSelection(action: SelectionActionEntry) {
     const selection = liveSelection()
-    if (!selection || selection.start === selection.end || canvas.matches(':disabled')) return
+    if (!selection || selection.start === selection.end || disabled) return
     plugins.runSelectionAction(action, selection)
   }
 
@@ -768,7 +766,7 @@
     await tick()
     const focus = document.activeElement
     if (!movingFocus && !composing && !importingMedia &&
-      focus !== canvas && !bubble?.contains(focus) && !focus?.closest('.context-menu, .document-formats')) endEdit()
+      focus !== canvas?.node && !bubble?.contains(focus) && !focus?.closest('.context-menu, .document-formats')) endEdit()
     queuePosition()
   }
 
@@ -777,13 +775,23 @@
   }
 
   function clickBlock(event: MouseEvent, block: BlockRange) {
-    if (interactive(event.target) || window.getSelection()?.isCollapsed === false) return
-    // Use the clicked glyph for plain text, with the end as a fallback for formatted content.
+    const selection = window.getSelection()
+    if (interactive(event.target) || (selection && !selection.isCollapsed && !canvas?.node.contains(selection.anchorNode))) return
     const range = document.caretRangeFromPoint(event.clientX, event.clientY)
     const raw = body.slice(block.start, block.end)
-    const text = range?.startContainer
-    const index = text instanceof Text && text.length ? raw.indexOf(text.data) : -1
-    void editBlock(block, index >= 0 && range ? index + range.startOffset : raw.length)
+    let at = raw.length
+    if (range && event.currentTarget instanceof HTMLElement) {
+      const { nodes, text } = renderedText(event.currentTarget)
+      const index = nodes.indexOf(range.startContainer as Text)
+      if (index >= 0) {
+        const pos = nodes.slice(0, index).reduce((total, node) => total + node.length, range.startOffset)
+        const cut = rich ? attributeLength(raw) : 0
+        const offsets = visibleOffsets(raw.slice(cut), text)
+        const left = offsets.get(pos - 1)
+        at = cut + (range.startOffset === nodes[index].length && left != null ? left + 1 : offsets.get(pos) ?? raw.length - cut)
+      }
+    }
+    void editBlock(block, at)
   }
 
   function blockKey(event: KeyboardEvent) {
@@ -804,8 +812,8 @@
     if (event.key === 'Enter' && !event.repeat) {
       const token = markdownBlocks(text).at(-1)?.token
       const singleLineBlock = token?.type === 'heading' || token?.type === 'hr'
-      const paragraphBreak = (token?.type === 'paragraph' || token?.type === 'list' || token?.type === 'blockquote')
-        && start === text.length && text.endsWith('\n')
+      const paragraphBreak = token?.type === 'paragraph' && canvas.atEnd(start)
+        || (token?.type === 'list' || token?.type === 'blockquote') && start === text.length && text.endsWith('\n')
       if (singleLineBlock || paragraphBreak) {
         event.preventDefault()
         void startEmptyBlock(editing.end)
@@ -828,15 +836,28 @@
     }
     return false
   }
-  let replacing = false
+  // Defer an empty inline mark until its first character, so toggling Bold
+  // never inserts an empty Markdown delimiter pair into the document.
+  let pendingMark: { at: number; format: Format } | null = null
+  function commitCanvasInput() {
+    const mark = pendingMark
+    pendingMark = null
+    const before = canvas.value
+    canvas.commitInput()
+    if (!mark) return
+    const change = diffEdit(before, canvas.value)
+    if (!change || change.start !== mark.at || change.oldEnd !== mark.at || change.newEnd <= mark.at) return
+    const text = canvas.value.slice(mark.at, change.newEnd)
+    const edit = formatSelection(canvas.value, { start: mark.at, end: change.newEnd, text, direction: 'none' }, mark.format)
+    canvas.setRangeText(edit.text, edit.start, edit.end)
+    canvas.setSelectionRange(edit.start + edit.to, edit.start + edit.to)
+  }
+
 
   function input(event: Event) {
-    if (replacing) return
     const { inputType, isComposing } = event as InputEvent
-    if (composing || isComposing) {
-      composingValue = canvas.value
-      return
-    }
+    if (composing || isComposing) return
+    commitCanvasInput()
     literalSlash = null
     const blockStart = editing?.start ?? 0
     const beforeCaret = lastCanvasCaret
@@ -884,7 +905,7 @@
 
   function refreshSuggester() {
     if (!plugins.suggesters.length) return closeSuggester()
-    if (composing || disabled || slip || !editing || !canvas?.isConnected || canvas.matches(':disabled')) return closeSuggester()
+    if (composing || disabled || slip || !editing || !canvas?.isConnected) return closeSuggester()
     const { selectionStart: caret, selectionEnd: end } = canvas
     if (caret !== end) return closeSuggester()
     const context: SuggesterContext = { documentId, offset: editing.start + caret, before: canvas.value.slice(0, caret),
@@ -911,7 +932,7 @@
     const { session, match } = open
     plugins.selectSuggestion(open.entry, item, open.context, match, text => {
       // The block being typed must still be the one the list opened in.
-      if (disabled || composing || session !== editSession || !editing || !canvas?.isConnected || canvas.matches(':disabled')) return false
+      if (disabled || composing || session !== editSession || !editing || !canvas?.isConnected) return false
       const start = match.start - editing.start
       const end = canvas.selectionEnd
       if (start < 0 || start > end) return false
@@ -1041,7 +1062,7 @@
   }
 
   function refreshMergeSuggest() {
-    if (composing || disabled || slip || !editing || !canvas?.isConnected || canvas.matches(':disabled')) {
+    if (composing || disabled || slip || !editing || !canvas?.isConnected) {
       return closeMergeSuggest()
     }
     const { selectionStart: caret, selectionEnd: end } = canvas
@@ -1099,7 +1120,7 @@
     const open = mergeSuggest
     const item = open?.items[index]
     closeMergeSuggest()
-    if (!open || !item || disabled || composing || open.session !== editSession || !editing || !canvas?.isConnected || canvas.matches(':disabled')) {
+    if (!open || !item || disabled || composing || open.session !== editSession || !editing || !canvas?.isConnected) {
       return
     }
     const caret = canvas.selectionEnd
@@ -1145,7 +1166,7 @@
   }
 
   function alignBlockToCaret() {
-    if (!editing || !canvas || document.activeElement !== canvas) return
+    if (!editing || !canvas || document.activeElement !== canvas?.node) return
     const { start, end, direction } = readSelection(canvas)
     if (start !== end && !canvas.value.includes('\n')) return
     const parts = markdownBlocks(canvas.value, undefined, rich)
@@ -1160,6 +1181,11 @@
   // an IME is composing, it is an ordinary character.
   function beforeInput(event: InputEvent) {
     rememberCanvasCaret()
+    if (!composing && !event.isComposing && (event.inputType === 'insertParagraph' || event.inputType === 'insertLineBreak')) {
+      event.preventDefault()
+      insertAtCaret('\n')
+      return
+    }
     if (event.isComposing || composing || event.inputType !== 'insertText' || event.data !== '/' || !editing) return
     const { selectionStart: start, selectionEnd: end } = canvas
     if (!slashOpensActions(canvas.value, start, end, false)) return
@@ -1233,14 +1259,18 @@
       if (selectedBlock && pageRange) await editBlock(selectedBlock, pageRange.start - selectedBlock.start, pageRange.end - selectedBlock.start)
       else if (!body) await startEmptyBlock()
     }
-    if (!canFormat || !canvas?.isConnected || canvas.matches(':disabled')) return
+    if (!canFormat || !canvas?.isConnected || disabled) return
     if (choice === 'style') openFormat()
     else formatText(choice)
   }
 
   function formatText(format: Format) {
-    if (composing || canvas.matches(':disabled')) return
+    if (composing || disabled) return
     const selection = readSelection(canvas)
+    if (selection.start === selection.end && ['bold', 'italic', 'strike', 'highlight', 'code', 'link'].includes(format)) {
+      pendingMark = pendingMark?.format === format && pendingMark.at === selection.start ? null : { format, at: selection.start }
+      return
+    }
     replaceText(formatSelection(canvas.value, selection, format))
   }
 
@@ -1248,9 +1278,7 @@
     const selection = readSelection(canvas)
     const blockStart = editing?.start ?? 0
     canvas.focus({ preventScroll: true })
-    replacing = true
-    canvas.setRangeText(edit.text, edit.start, edit.end, 'end')
-    replacing = false
+    canvas.setRangeText(edit.text, edit.start, edit.end)
     const nextStart = edit.start + edit.from
     const nextEnd = edit.start + edit.to
     acceptInput(canvas.value, {
@@ -1267,26 +1295,13 @@
   }
 
   function caretRect(offset: number) {
-    const node = measure?.firstChild
-    if (!(node instanceof Text) || node.length < offset) return null
-    const range = document.createRange()
-    range.setStart(node, offset)
-    range.collapse(true)
-    let rect = range.getBoundingClientRect()
-    if (!rect.height) {
-      // WebKit can omit a collapsed rectangle between bidi runs. Give the caret a measurable range.
-      node.insertData(offset, '\u200b')
-      range.setStart(node, offset)
-      range.setEnd(node, offset + 1)
-      rect = range.getBoundingClientRect()
-      node.deleteData(offset, 1)
-    }
+    const rect = canvas.range(offset).getBoundingClientRect()
     return rect.height ? rect : null
   }
 
   function revealCaret() {
     const rect = caretRect(canvas.selectionEnd)
-    const pane = canvas.closest('.writing-pane')
+    const pane = canvas.node.closest('.writing-pane')
     if (!rect || !pane) return
     const bounds = pane.getBoundingClientRect()
     const top = bounds.top + 10
@@ -1303,7 +1318,7 @@
     const richCommand = richCommands.find(item => 'ez:' + item.token === token)
     if (richCommand) return insertRich(richCommand, at)
     await editAt(at)
-    if (!editing || !canvas?.isConnected || document.activeElement !== canvas) return
+    if (!editing || !canvas?.isConnected || document.activeElement !== canvas?.node) return
     const start = canvas.selectionStart
     const end = canvas.selectionEnd
     const block = blockCommands.find(item => item.token === token)
@@ -1346,7 +1361,7 @@
   }
 
   function canImportMedia() {
-    return !!canvas?.isConnected && !canvas.matches(':disabled') && !composing && !slip
+    return !!canvas?.isConnected && !disabled && !composing && !slip
   }
 
   async function insertMedia(start: number, end: number, load: () => Promise<string[]>) {
@@ -1492,6 +1507,11 @@
         void hooks.doAction('editor:paste', { documentId, text: clipboard.getData('text/plain'), files, handled: false })
       }
       pasteImage(event)
+      if (!event.defaultPrevented) {
+        event.preventDefault()
+        const text = clipboard.getData('text/plain').replace(/\r\n?/g, '\n')
+        if (text) { insertAtCaret(text); alignBlockToCaret() }
+      }
       return
     }
     if (!canImportMedia()) return
@@ -1544,7 +1564,7 @@
 
   /** Opens the actions on the selection, the paragraph being typed, or the empty line at the caret. */
   function openFromCanvas(slash = false) {
-    if (!editing || !canvas?.isConnected || canvas.matches(':disabled')) return
+    if (!editing || !canvas?.isConnected || disabled) return
     const local = readSelection(canvas)
     const offset = editing.start
     const text = canvas.value
@@ -1582,11 +1602,11 @@
     const target = event.target
     if (!(target instanceof Element)) return
     const field = target.closest('input, textarea, select, [contenteditable]')
-    if (target.closest('dialog, [popover], .context-menu') || (field && field !== canvas) ||
+    if (target.closest('dialog, [popover], .context-menu') || (field && field !== canvas?.node) ||
         !(writingBody.contains(target) || target === document.body)) return
     event.preventDefault()
     if (event.repeat || slip) return
-    if (target === canvas) return openFromCanvas()
+    if (target === canvas?.node) return openFromCanvas()
     const all = blocks.filter(item => item !== null)
     const start = Number(target.closest<HTMLElement>('.writing-preview[data-block-start]')?.dataset.blockStart
       ?? pageSelection?.block ?? NaN)
@@ -1644,7 +1664,7 @@
 
   /** Inserts text at the caret as one discrete undo step. */
   function insertAtCaret(text: string) {
-    if (composing || canvas.matches(':disabled')) return
+    if (composing || disabled) return
     const { start, end } = readSelection(canvas)
     replaceText({ start, end, text, from: text.length, to: text.length })
   }
@@ -1652,18 +1672,19 @@
   function canvasMenu(event: MouseEvent) {
     const selection = readSelection(canvas)
     const selected = selection.start !== selection.end
-    const editable = !canvas.matches(':disabled')
+    const editable = !disabled
+    const visible = canvas.range(selection.start, selection.end).toString()
     const restore = () => {
       canvas.focus({ preventScroll: true })
       canvas.setSelectionRange(selection.start, selection.end, selection.direction)
     }
     contextMenu.open(event, [
       { label: 'Cut', icon: Scissors, shortcut: command + 'X', disabled: !selected || !editable, run: async () => {
-        await navigator.clipboard.writeText(selection.text)
+        await navigator.clipboard.writeText(visible)
         restore()
         replaceText({ start: selection.start, end: selection.end, text: '', from: 0, to: 0 })
       } },
-      { label: 'Copy', icon: Copy, shortcut: command + 'C', disabled: !selected, run: () => navigator.clipboard.writeText(selection.text) },
+      { label: 'Copy', icon: Copy, shortcut: command + 'C', disabled: !selected, run: () => navigator.clipboard.writeText(visible) },
       { label: 'Paste', icon: ClipboardPaste, shortcut: command + 'V', disabled: !editable, run: async () => {
         const text = await navigator.clipboard.readText()
         restore()
@@ -1687,7 +1708,7 @@
   }
 
   function previewMenu(event: MouseEvent) {
-    if (event.target === canvas || interactive(event.target)) return
+    if ((event.target instanceof Node && canvas?.node.contains(event.target)) || interactive(event.target)) return
     const text = window.getSelection()?.toString() ?? ''
     trackPageSelection()
     const range = pluginSelection()
@@ -1731,23 +1752,20 @@
     const start = canvas?.selectionStart
     const end = canvas?.selectionEnd
     const focus = document.activeElement
-    const node = measure?.firstChild
-    if (!canvas?.isConnected || canvas.matches(':disabled') || composing || importingMedia || slip
-        || (focus !== canvas && !bubble?.contains(focus)) || start === end || !(node instanceof Text) || node.length < end) {
+    if (!canvas?.isConnected || disabled || composing || importingMedia || slip
+        || (focus !== canvas?.node && !bubble?.contains(focus)) || start === end) {
       anchor = null
       selectionTop = null
       return
     }
-    const pane = canvas.closest('.writing-pane')?.getBoundingClientRect()
-    const range = document.createRange()
-    range.setStart(node, start)
-    range.setEnd(node, end)
+    const pane = canvas.node.closest('.writing-pane')?.getBoundingClientRect()
+    const range = canvas.range(start, end)
     const all = [...range.getClientRects()].filter(rect => rect.width > 0)
     // The margin mark follows the first selected line.
-    const origin = canvas.parentElement!.getBoundingClientRect().top
+    const origin = canvas.node.parentElement!.getBoundingClientRect().top
     selectionTop = all[0] ? all[0].top - origin + (all[0].height - 22) / 2 : null
     const rects = all.map(rect => new DOMRect(
-      rect.left - canvas.scrollLeft, rect.top - canvas.scrollTop, rect.width, rect.height,
+      rect.left - canvas.node.scrollLeft, rect.top - canvas.node.scrollTop, rect.width, rect.height,
     )).filter(rect => rect.bottom > Math.max(0, pane?.top ?? 0) && rect.top < Math.min(viewportHeight, pane?.bottom ?? viewportHeight))
     const first = rects[0]
     if (!first) {
@@ -2013,14 +2031,14 @@
     const target = event.target instanceof Element ? event.target : null
     if (target?.closest('dialog, [popover], .context-menu')) return
     const field = target?.closest('input, textarea, select, [contenteditable]')
-    if (field && field !== canvas) return
+    if (field && field !== canvas?.node) return
 
     clearTimeout(hoverTimer)
     clearTimeout(hoverHotkeyTimer)
     clearTimeout(hoverLeaveTimer)
     hoverAt = { x: pos.x, y: pos.y }
 
-    if (field === canvas) {
+    if (field === canvas?.node) {
       // While editing a block, require a brief hold so Option+Backspace / Option+Arrow never flashes a card.
       hoverHotkeyTimer = window.setTimeout(() => {
         hoverHotkeyTimer = 0
@@ -2755,7 +2773,7 @@
 
   $effect(() => {
     // Layout and selection geometry can change after a reactive update.
-    void [displayed, resolvedDocumentDirection, activeBlockDirection, settings.fontStack, settings.appearance.fontSize,
+    void [activeText, resolvedDocumentDirection, activeBlockDirection, settings.fontStack, settings.appearance.fontSize,
       settings.appearance.lineHeight, viewportWidth, viewportHeight]
     queuePosition()
   })
@@ -2783,7 +2801,7 @@
 
 <svelte:document onselectionchange={() => {
   queuePosition()
-  if (mergeSuggest && editing && canvas?.isConnected && document.activeElement === canvas) syncMergeSuggestAtCaret()
+  if (mergeSuggest && editing && canvas?.isConnected && document.activeElement === canvas?.node) syncMergeSuggestAtCaret()
 }} onkeydown={event => {
   keyboardMarks = true
   bubbleEscape(event)
@@ -2888,19 +2906,17 @@
 {/snippet}
 
 {#snippet activeBlock()}
-  {#if tableEditing && editing}
+  {#if tableEditing && editing && rich}
     {#key editSession}
       <div class="writing-table" dir={activeBlockDirection}>
-        <TableEditor source={displayed} {disabled} onchange={next => acceptInput(next, { key: '', activeBlock: editing?.start ?? null })} onexit={() => void exitBlock()} />
+        <TableEditor context={rich} source={activeText} {disabled} onchange={next => acceptInput(next, { key: '', activeBlock: editing?.start ?? null })} onexit={() => void exitBlock()} />
       </div>
     {/key}
   {:else}
-  <div class="grow-text writing-input" class:ez-typed={!!activeStyle} style={activeStyle} data-block={activeKind} dir={activeBlockDirection}>
-    <!-- Keep a text position after the last glyph and on the empty line after Enter. -->
-    <div class="text-measure" bind:this={measure} aria-hidden="true">{displayed + '​'}</div>
-    <textarea
-      bind:this={canvas}
-      class="thaana-canvas"
+  <div class="writing-preview writing-input" data-block={activeKind} dir={activeBlockDirection}>
+    {#key editSession}
+    <div use:mountCanvas class="markdown-content thaana-canvas" class:ez-rich={!!rich}
+      role="textbox" aria-multiline="true" tabindex="0" contenteditable={disabled ? 'false' : 'plaintext-only'}
       aria-label={label ?? t('writingCanvas')}
       aria-describedby={hintId}
       aria-controls={mergeSuggest ? mergeSuggestId : suggester ? suggesterId : undefined}
@@ -2908,7 +2924,6 @@
       dir={activeBlockDirection}
       lang={activeBlockDirection === 'rtl' ? 'dv' : 'en'}
       spellcheck="false"
-      value={displayed}
       onbeforeinput={beforeInput}
       oninput={input}
       ondragover={dragOver}
@@ -2922,9 +2937,10 @@
       onpointerup={handleCanvasCaretMove}
       onclick={handleCanvasCaretMove}
       oncontextmenu={canvasMenu}
-      oncompositionstart={() => { rememberCanvasCaret(); composingValue = canvas.value; composing = true; anchor = null; closeSuggester(); closeMergeSuggest() }}
+      oncompositionstart={() => { rememberCanvasCaret(); composing = true; anchor = null; closeSuggester(); closeMergeSuggest() }}
       oncompositionend={() => {
         composing = false
+        commitCanvasInput()
         const blockStart = editing?.start ?? 0
         const beforeCaret = lastCanvasCaret
         acceptInput(canvas.value, {
@@ -2938,8 +2954,9 @@
         lastCanvasCaret = { start: canvas.selectionStart, end: canvas.selectionEnd }
         void checkBlur()
       }}
-    ></textarea>
-    {@render mark(selectionTop !== null, selectionTop, !displayed.trim(), () => openFromCanvas())}
+    ></div>
+    {/key}
+    {@render mark(selectionTop !== null, selectionTop, !activeText.trim(), () => openFromCanvas())}
     {#if mergeSuggest}
       <PluginSuggester id={mergeSuggestId}
         items={mergeSuggest.items.map(item => ({ label: item.name, detail: item.detail, icon: item.icon }))}
@@ -2987,7 +3004,7 @@
 
 {#snippet content(block: MarkdownBlock, blockDirection: 'rtl' | 'ltr', live: boolean)}
   {#if richPage && !block.block}
-    <p class="source-unit" dir="auto">{block.raw}</p>
+    <MarkdownContent text={block.raw} layout={layout} direction={blockDirection} vaultMedia />
   {:else}
     <MarkdownContent text={block.raw} token={richPage ? undefined : block.token} direction={blockDirection} vaultMedia
       rendered={richPage && block.block ? renderRichBlock(richPage, block.block, title) : undefined}
@@ -3113,10 +3130,8 @@
 
 <style>
   .canvas-hint { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-  .writing-input.ez-typed > :is(textarea, .text-measure) {
-    font: inherit; color: inherit; line-height: inherit; text-align: inherit; text-indent: inherit; tab-size: 36pt;
-  }
-  .source-unit { margin: 0; color: var(--muted); font-size: .85em; white-space: pre-wrap; }
+  .thaana-canvas, .thaana-canvas:focus-visible { outline: none; box-shadow: none; min-block-size: 1lh; }
+  .thaana-canvas :global(:is(p, h1, h2, h3, h4, h5, h6, li)) { white-space: pre-wrap; }
   .empty-wrapper { font-family: var(--ui-font, inherit); }
   /* Without page setup the document keeps the theme's ink. */
   .writing-body:not(.paged) :global(.ez-rich .ez-doc), .writing-body:not(.paged) :global(.ez-rich [class*='ez-style-']) { color: inherit; }
@@ -3200,8 +3215,8 @@
     .margin-mark { left: -18px; inline-size: 18px; }
     .writing-body[dir='rtl'] .margin-mark { left: auto; right: -18px; }
   }
-  .writing-body:not(.keyboard-marks) :is(.writing-preview, .writing-input):hover > .margin-mark:enabled,
-  .writing-body.keyboard-marks :is(.writing-preview, .writing-input):focus-within > .margin-mark:enabled { opacity: 1; }
+  .writing-body:not(.keyboard-marks) .writing-preview:hover > .margin-mark:enabled,
+  .writing-body.keyboard-marks .writing-preview:focus-within > .margin-mark:enabled { opacity: 1; }
   .margin-mark:hover:not(:disabled) { background: var(--accent-tint); color: var(--accent); box-shadow: var(--ring); }
   .margin-mark.selected, .margin-mark.selected:hover:not(:disabled) {
     background: var(--accent-solid); color: var(--on-accent); box-shadow: var(--raise-1);

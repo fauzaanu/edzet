@@ -40,10 +40,12 @@ macOS Wails v3 renders in WKWebView (WebKit), not Chromium. Follow these rules i
 - **Native desktop chrome polish:** UI chrome uses `user-select: none` (enabling text selection only on editable/readable content such as inputs, document previews, chat replies, and code blocks) and subtle surface/border cues instead of loud browser blue focus rings or outlines.
 - **Never draw a focus box around document text.** Focusable blocks show keyboard focus as a rule in the margin, and fields inside the inline slip show it on their container. Keep focus cues subtle and native.
 
-## Hybrid rich document editor
+## Document views
 
-- Keep Document tools in the document status strip, collapsed by default. Remember its visibility locally. Keep Export visible in the status strip whether Document tools is collapsed or expanded, including when Projects is hidden. When expanded, show formatting, undo, redo, page setup, preview and history. Keep the selection bubble for plugin actions and for formatting when the strip is collapsed.
-- Edit rich documents in the hybrid editor: blocks render in place on `PageSheet`, with `FormatPopover` for block and selection formatting, the `PageStyles` dialog for page setup, type, styles, headers, and numbering, `TableEditor` for tables, and a read-only `PagePreview` of the exact pages.
+- Keep Document tools in the document status strip, collapsed by default. Remember its visibility locally. Keep Export visible in the status strip whether Document tools is collapsed or expanded, including when Projects is hidden. When expanded, show formatting, undo, redo, page setup and history. Keep the selection bubble for plugin actions and for formatting when the strip is collapsed.
+- Keep the document view selector visible in the status strip. Open each document in Editing. Keep text formatted when the caret enters a block or table cell. Source edits the Markdown body directly. Reading shows the paginated `PagePreview` and stays read-only when clicked.
+- While AI holds the document read-only, show Reading and keep live block highlighting and navigation available. Restore the selected view when the run ends.
+- Render blocks in place on `PageSheet`. Use `FormatPopover` for block and selection formatting, `PageStyles` for page setup, type, styles, headers and numbering, and `TableEditor` for tables.
 - `Tab` and `Shift+Tab` indent, move between table cells, or insert tabs (`tabKey.ts`), never during IME composition.
 
 ## Projects sidebar (files and quota footer)

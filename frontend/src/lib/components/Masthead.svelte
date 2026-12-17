@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy, tick } from 'svelte'
   import { t } from '../i18n.svelte'
-  import { Ellipsis, FileDown, Files, FileCog, Globe, History, Gauge, Settings, Smartphone, SmartphoneNfc, WifiOff, PanelLeftOpen, Plug, Puzzle, Redo2, RotateCcw, Undo2 } from '@lucide/svelte'
+  import { Ellipsis, FileDown, FileCog, Globe, History, Gauge, Settings, Smartphone, SmartphoneNfc, WifiOff, PanelLeftOpen, Plug, Puzzle, Redo2, RotateCcw, Undo2 } from '@lucide/svelte'
   import { browserFeature } from '../browser/feature.svelte'
   import { browserStore } from '../stores/browser.svelte'
   import { editor } from '../stores/editor.svelte'
@@ -64,7 +64,7 @@
   const aiDocument = $derived(browserActive ? browserStore.activeFile?.id : (titleShown ? studio.document?.id : undefined))
   const working = $derived(!docked && aiDocument ? presence.workingFiles(studio.projectId).get(aiDocument) : undefined)
   const writingLocked = $derived(active && presence.locking(editor.draft?.document.id).length > 0)
-  const editDisabled = $derived(studio.switching || editor.locked || writingLocked)
+  const editDisabled = $derived(editor.pagesView || studio.switching || editor.locked || writingLocked)
   const fileTitle = $derived(studio.document?.title || (sheet ? 'Untitled spreadsheet' : t('untitled')))
 
   /** Reopens the collapsed Files sidebar and hands focus to its own collapse button. */
@@ -245,8 +245,6 @@
     onpointerdown={event => { if (inline) event.preventDefault() }} onclick={() => { close(); editor.redo() }}><Redo2 size={15} />{#if !inline}Redo{/if}</button>
   <button type="button" class={buttonClass} aria-label="Page setup" title="Page setup" disabled={editDisabled}
     onclick={() => { close(); editor.pageSetup = 'page' }}><FileCog size={15} />{#if !inline}Page setup{/if}</button>
-  <button type="button" class={buttonClass} aria-label="Page preview" title={editor.pagesView ? 'Return to editing' : 'Page preview'} aria-pressed={editor.pagesView} disabled={studio.switching}
-    onclick={() => { close(); editor.pagesView = !editor.pagesView }}><Files size={15} />{#if !inline}Page preview{/if}</button>
 {/snippet}
 
 {#snippet documentStrip()}

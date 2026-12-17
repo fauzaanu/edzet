@@ -1,10 +1,13 @@
 <script lang="ts">
+  import { renderRichDocument, type RichContext } from '../markdown'
+  import { RenderedCanvas } from './renderedCanvas'
   import { tick, untrack } from 'svelte'
   import { ArrowLeftToLine, ArrowUpToLine, Check, Columns3, Rows3, SquareSplitHorizontal, Trash2 } from '@lucide/svelte'
   import { addColumn, addRow, merge, parseTable, removeColumn, removeRow, serializeTable, setCell, setWidth, split, widths, type TableModel } from './tableModel'
 
-  let { source, disabled = false, onchange, onexit }: {
+  let { source, context, disabled = false, onchange, onexit }: {
     source: string
+    context: RichContext
     disabled?: boolean
     onchange: (source: string) => void
     onexit: () => void
@@ -21,11 +24,34 @@
     model = next
     onchange(serializeTable(next))
   }
+  function cellEditor(node: HTMLDivElement, cell: { r: number; c: number; value: string }) {
+    const canvas = new RenderedCanvas(node, text => text && text !== '<' && text !== '^'
+      ? renderRichDocument(text, context) : '')
+    canvas.paint(cell.value)
+    function commit() {
+      if (composing || disabled) return
+      canvas.commitInput()
+      if (cell.value !== canvas.value) write(setCell(model, cell.r, cell.c, canvas.value))
+    }
+    node.addEventListener('input', commit)
+    node.addEventListener('compositionend', commit)
+    return {
+      update(next: typeof cell) {
+        cell = next
+        if (canvas.value !== cell.value) canvas.paint(cell.value)
+      },
+      destroy() {
+        node.removeEventListener('input', commit)
+        node.removeEventListener('compositionend', commit)
+      },
+    }
+  }
+
   async function focusCell(r: number, c: number) {
     await tick()
-    const cell = root?.querySelector<HTMLInputElement>(`input[data-cell="${r}:${c}"]`)
+    const cell = root?.querySelector<HTMLElement>(`[data-cell="${r}:${c}"]`)
     cell?.focus()
-    cell?.select()
+    if (cell) window.getSelection()?.selectAllChildren(cell)
   }
   $effect(() => { untrack(() => void focusCell(0, 0)) })
 
@@ -85,12 +111,11 @@
           <tr>
             {#each row as value, c}
               <td>
-                <input type="text" dir="auto" data-cell="{r}:{c}" {disabled} {value}
+                <div role="textbox" tabindex="0" dir="auto" data-cell="{r}:{c}" use:cellEditor={{ r, c, value }}
+                  contenteditable={disabled ? 'false' : 'plaintext-only'} spellcheck="false"
                   aria-label="Row {r + 1}, column {c + 1}{value === '<' ? ', merged with previous' : value === '^' ? ', merged with above' : ''}"
                   onfocus={() => { at = { r, c } }} onkeydown={event => keydown(event, r, c)}
-                  oncompositionstart={() => { composing = true }}
-                  oncompositionend={event => { composing = false; write(setCell(model, r, c, event.currentTarget.value)) }}
-                  oninput={event => { if (!composing && !(event as unknown as InputEvent).isComposing) write(setCell(model, r, c, event.currentTarget.value)) }} />
+                  oncompositionstart={() => { composing = true }} oncompositionend={() => { composing = false }}></div>
               </td>
             {/each}
           </tr>
@@ -137,9 +162,11 @@
   tr:first-child td { background: var(--hover); font-weight: 600; border-block-end-color: color-mix(in srgb, currentColor 28%, transparent); }
   td:hover { background: var(--hover); }
   tr td:focus-within { background: var(--accent-tint); box-shadow: inset 0 -2px var(--accent-solid); }
-  td input {
+  td [data-cell] :global(p) { margin: 0; font: inherit; }
+  td [data-cell] {
+    overflow-wrap: anywhere; min-block-size: 1.8em; white-space: pre-wrap;
     display: block; inline-size: 100%; min-inline-size: 0; padding: 4px 8px;
     border: 0; border-radius: 0; background: transparent; color: inherit; font: inherit;
   }
-  td input:is(:focus, :focus-visible) { outline: none; box-shadow: none; }
+  td [data-cell]:is(:focus, :focus-visible) { outline: none; box-shadow: none; }
 </style>

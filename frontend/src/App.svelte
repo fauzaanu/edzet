@@ -42,6 +42,7 @@
   import { chat as chatService } from './lib/api/chat'
   import { hooks, pluginDocument, type PluginDocument } from './lib/plugins/core.svelte'
   import ThaanaEditor from './lib/editor/ThaanaEditor.svelte'
+  import SourceEditor from './lib/editor/SourceEditor.svelte'
   import PagePreview from './lib/editor/PagePreview.svelte'
   import PageStyles from './lib/modals/PageStyles.svelte'
   import { normalizeDocumentDirection } from './lib/editor/direction'
@@ -427,7 +428,7 @@
     if (request.design && hostEntries.some(entry => entry.key === HTML_DESIGN_VIEW)) {
       plugins.openDocumentView(HTML_DESIGN_VIEW)
     } else if (presence.blockRequest?.key === request.key || hostView || replacing) {
-      if (editor.pagesView) editor.pagesView = false
+      if (editor.pagesView) editor.view = 'editing'
       if (hostView || replacing) plugins.openDocumentView(null)
     }
   }
@@ -488,7 +489,7 @@
     reveal: async () => {
       studioView = null
       followOffer = null
-      if (editor.pagesView) editor.pagesView = false
+      if (editor.pagesView) editor.view = 'editing'
       if (hostView || replacing) plugins.openDocumentView(null)
       if (isPresentation) await deckView.load()
       if (isSpreadsheet) await spreadsheetView.load()
@@ -1208,18 +1209,21 @@
                       <article class="sheet" class:ai-frame={aiLocked || !!aiGlow.page} data-ai={aiGlow.page ?? 'work'}
                         hidden={!!hostView || replacing || editor.pagesView} aria-busy={aiLocked}>
                         <fieldset class="canvas" disabled={editor.locked || studio.switching || aiLocked} aria-label={t('document')}>
-                          <ThaanaEditor bind:this={livePreview} {toolsOpen} documentId={document.id} documentVersion={document.version} title={document.title} value={document.body}
-                            layout={document.layout}
-                            direction={normalizeDocumentDirection(document.direction)}
-                            disabled={editor.locked || studio.switching || aiLocked} onoutline={docks.some(dock => dock.id === 'outline') || rightPanel?.id === 'outline' ? updateOutline : undefined}
-                            oninput={(body, meta) => editor.editDocument({ body }, meta)} onsetup={openSetup} />
+                          {#if editor.view === 'source' && !aiLocked}
+                            <SourceEditor value={document.body} disabled={editor.locked || studio.switching || aiLocked} />
+                          {:else}
+                            <ThaanaEditor bind:this={livePreview} {toolsOpen} documentId={document.id} documentVersion={document.version} title={document.title} value={document.body}
+                              layout={document.layout}
+                              direction={normalizeDocumentDirection(document.direction)}
+                              disabled={editor.pagesView || editor.locked || studio.switching || aiLocked} onoutline={docks.some(dock => dock.id === 'outline') || rightPanel?.id === 'outline' ? updateOutline : undefined}
+                              oninput={(body, meta) => editor.editDocument({ body }, meta)} onsetup={openSetup} />
+                          {/if}
                         </fieldset>
                       </article>
                       {#if editor.pagesView && !hostView && !replacing}
                         <PagePreview body={document.body} layout={document.layout} title={document.title}
                           direction={normalizeDocumentDirection(document.direction)} htmlCss={document.htmlCss ?? ''}
-                          baseFonts={{ dhivehiFont: settings.appearance.dhivehiFontFamily, englishFont: settings.appearance.englishFontFamily, lineHeight: settings.appearance.lineHeight }}
-                          onpick={offset => { editor.pagesView = false; void tick().then(() => livePreview?.focusBlock(offset, true)) }} />
+                          baseFonts={{ dhivehiFont: settings.appearance.dhivehiFontFamily, englishFont: settings.appearance.englishFontFamily, lineHeight: settings.appearance.lineHeight }} />
                       {/if}
                       {@render pluginViewSection('Editor')}
                       </div>

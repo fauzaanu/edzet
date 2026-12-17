@@ -62,8 +62,8 @@ class Editor {
   revisionDocumentId: string | null = null
   /** The open Page & Styles tab, or null while the dialog is closed. */
   pageSetup = $state<PageSetupTab | null>(null)
-  /** The exact page preview replaces the canvas. */
-  pagesView = $state(false)
+  view = $state<'reading' | 'editing' | 'source'>('editing')
+  get pagesView() { return this.view === 'reading' }
   /** Reactive Docs undo/redo availability. */
   canUndo = $state(false)
   canRedo = $state(false)
@@ -91,7 +91,7 @@ class Editor {
   private load(draft: Draft | null) {
     if (draft?.document.id !== this.draft?.document.id) {
       this.pageSetup = null
-      this.pagesView = false
+      this.view = 'editing'
     }
     // Always clear Docs undo/redo stack on document switch AND on external
     // same-document reloads (AI edits, MCP edits, or version restores).

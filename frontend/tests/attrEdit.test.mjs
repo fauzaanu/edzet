@@ -122,5 +122,21 @@ test('the page preview carries the paginator contract', () => {
   assert.match(html, /<template id="ez-pages" data-config="[^"]+" data-auto="true">/)
   assert.match(html, /data-ez-band="header:default"/)
   assert.match(html, /data-ez-band="header:first" data-ez-none="true"/)
-  assert.notEqual(preview.findClicked(parsed, 'Inside callout', 'T'), null)
+  assert.doesNotMatch(html, /edzetPreview|parent\.postMessage/)
+})
+
+test('rendered edits keep Dhivehi heading attributes, marks and link targets out of the editable text', async () => {
+  const { visibleOffsets, visibleEdit } = await server.ssrLoadModule('/src/lib/editor/renderedCanvas.ts')
+  const { diffEdit } = await server.ssrLoadModule('/src/lib/editor/decorations.ts')
+  function change(source, shown, next, caret = 0) {
+    const edit = visibleEdit(source, visibleOffsets(source, shown), diffEdit(shown, next), next, caret)
+    return source.slice(0, edit.start) + edit.text + source.slice(edit.end)
+  }
+  assert.equal(change('**Attendance**', 'Attendance', 'Attendees'), '**Attendees**')
+  assert.equal(change('**Attendance**', 'Attendance', 'Attendance '), '**Attendance** ')
+  assert.equal(change('**Attendance**', 'Attendance', ''), '')
+  const attrs = ' {align=center dvSize=30pt color=#087971}'
+  assert.equal(change('# ދިވެހި' + attrs, 'ދިވެހި', 'ދިވެހި ބަސް'), '# ދިވެހި ބަސް' + attrs)
+  assert.equal(change('[red]{color=#087971}color', 'redcolor', 'redcolour'), '[red]{color=#087971}colour')
+  assert.equal(change('[Link](https://example.org)', 'Link', 'Links'), '[Links](https://example.org)')
 })

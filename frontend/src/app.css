@@ -217,7 +217,7 @@ button.ghost:disabled { background: transparent; }
 button:where(:focus-visible):not(.writing-append) { outline: 1px solid var(--focus-ring); outline-offset: -1px; }
 :is(input, textarea, select):focus-visible { border-color: var(--focus-ring); }
 /* Borderless fields whose container shows focus instead. */
-:is(.writing-input > textarea, .grow-text > textarea, .bottom-chat .grow textarea, .slash-command input):focus-visible { outline: none; box-shadow: none; border-color: transparent; }
+:is(.grow-text > textarea, .bottom-chat .grow textarea, .slash-command input):focus-visible { outline: none; box-shadow: none; border-color: transparent; }
 
 input, textarea, select { padding: 5px 10px; min-inline-size: 0; font-size: var(--fs-control); }
 input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"])), textarea, select {
@@ -485,7 +485,6 @@ label input, label select, label textarea { color: var(--ink); font-weight: 400;
   padding: 0;
   min-block-size: 0;
 }
-.writing-input > textarea { outline: none; }
 .grow-text { position: relative; min-inline-size: 0; }
 .grow-text > textarea, .grow-text > .text-measure {
   font: inherit;
@@ -505,18 +504,6 @@ label input, label select, label textarea { color: var(--ink); font-weight: 400;
   display: block;
   visibility: hidden;
   pointer-events: none;
-}
-.writing-input {
-  flex: none;
-  font-family: var(--writing-font);
-  font-size: var(--writing-size);
-  line-height: var(--writing-leading);
-}
-.writing-input > textarea { overflow: hidden; }
-.writing-input > textarea, .writing-input > .text-measure {
-  padding-block: 2px;
-  padding-inline: 8px;
-  text-align: start;
 }
 .toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 
@@ -800,12 +787,6 @@ dialog :is(input:not([type="checkbox"], [type="radio"], [type="range"]), select,
 /* Stacked headings sit close, as collapsed margins would place them. */
 .writing-body > :is([data-block="h1"], [data-block="h2"], [data-block="h3"], [data-block="h4"]) + .writing-preview .markdown-content > :is(h2, h3, h4, h5, h6) { margin-block-start: .35em; }
 
-/* While a heading is being edited, its source keeps the heading's size. */
-.writing-body > .writing-input[data-block="h1"] { margin-block: 0 .6em; font-size: calc(var(--writing-size) * 2); font-weight: 600; letter-spacing: -.02em; line-height: 1.2; }
-.writing-body > .writing-input[data-block="h2"] { margin-block: 1.6em .5em; font-size: calc(var(--writing-size) * 1.45); font-weight: 600; letter-spacing: -.015em; line-height: 1.3; }
-.writing-body > .writing-input[data-block="h3"] { margin-block: 1.3em .4em; font-size: calc(var(--writing-size) * 1.2); font-weight: 600; letter-spacing: -.01em; line-height: 1.35; }
-.writing-body > .writing-input:first-child { margin-block-start: 0; }
-.writing-input:is([data-block="h1"], [data-block="h2"], [data-block="h3"]):is(:dir(rtl), :lang(dv)) { letter-spacing: 0; line-height: 1.5; }
 /* Thaana text never tracks; its leading stays the writer's own line-height setting. */
 .writing-body :is(.writing-input, .markdown-content):is(:dir(rtl), :lang(dv)) { letter-spacing: 0; }
 
