@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.4
+
+- **Document export** is available beside Document tools and from the workspace toolbar. The file download and right-click menus now offer Markdown PDF, HTML Design PDF when enabled, and plugin export formats for the selected document.
+
 ## 0.4.3
 
 - **Windows Browser** fixes a blank page that could appear even after the tab title and icon loaded. The active page stays visible when switching tabs or returning from a dialog.
