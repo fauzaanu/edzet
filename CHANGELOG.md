@@ -2,6 +2,8 @@
 
 ## 0.4.41
 
+- **Edzet Remote for Android** pairs with your desktop from Settings → Phone. Use a trusted phone to read saved files, preview slides, chat and manage files in the current project.
+- **Projects** lets you remove the last project without reopening inactive folders.
 - **Document style profiles** give each document an English or Dhivehi starting point. Save custom profiles and override individual blocks. Faruma, MV Waheed and Source Serif 4 are included for offline use.
 - **Appearance** opens in the workspace with searchable controls for text, icons, spacing, document width and sidebars. Changes are saved on this device and can be reset individually.
 - **AI tools** can inspect, adjust and reset appearance. Agents can capture the Edzet interface directly.

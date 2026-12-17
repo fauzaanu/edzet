@@ -46,6 +46,13 @@ test)
             gotest -skip 'TestNativePDF|TestPDFRoundTrip|TestVaultMediaExport|TestRunScopedReadAttachment|TestPublicationDesignExports/(pdf|html_pdf)' ./internal/...
             ;;
         Linux)
+            # Use the runner's packaged Chrome with its installed sandbox.
+            # Browser discovery would pick the unpacked Chromium snapshot first.
+            if [ "$(uname -m)" = x86_64 ] && [ "${GITHUB_ACTIONS:-}" = true ]; then
+                EDZET_PDF_BROWSER=/usr/bin/google-chrome
+                export EDZET_PDF_BROWSER
+                "$EDZET_PDF_BROWSER" --version
+            fi
             if [ "${GITHUB_EVENT_NAME:-}" = schedule ]; then
                 gotest -race -shuffle=on ./internal/...
             else
