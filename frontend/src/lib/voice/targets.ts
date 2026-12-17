@@ -136,6 +136,9 @@ export function captureVoiceTarget(explicit?: ExplicitVoiceTarget): VoiceTargetS
   }
 
   if (isContentEditableEl(active)) {
+    if (active.closest('.writing-input') && editor.draft) {
+      return { kind: 'document', documentId: editor.draft.document.id, documentSelection: editorBridge.current?.getSelection() ?? null }
+    }
     let clonedRange: Range | null = null
     const sel = typeof window !== 'undefined' ? window.getSelection() : null
     if (sel && sel.rangeCount > 0) {

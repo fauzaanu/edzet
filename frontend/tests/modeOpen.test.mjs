@@ -105,7 +105,7 @@ test('project switches restore the exact file across types, falling back locally
   assert.equal(projectFile('/empty', [], true, storage), undefined)
 })
 
-test('file cards put the title above type, content and saved time in projects and search', () => {
+test('compact file rows keep type, name and browser tab count in projects and search', () => {
   assert.equal(kindBadge('presentation'), 'ppt')
   assert.equal(kindBadge('spreadsheet'), 'sheet')
   assert.equal(kindBadge('browser'), 'web')
@@ -117,9 +117,10 @@ test('file cards put the title above type, content and saved time in projects an
 
   const tree = read('../src/lib/components/DocumentTree.svelte')
   const row = tree.slice(tree.indexOf('{#snippet fileCard('), tree.indexOf('{#snippet documents('))
-  assert.match(row, /class="file-name"[^]*class="type-icon"[^]*<Icon [^]*class="sr-only">\{kindTitle\(document\)\}[^]*class="metric"[^]*class="language"/)
-  assert.match(row, /<FileSaveStatus fileId=\{document.id\}[^]*age=\{savedAge\(saveClock, savedAt\)\}/)
-  assert.doesNotMatch(row, /\{#if active\}\s*<FileSaveStatus/)
+  assert.match(row, /class="type-icon"[^]*<Icon [^]*class="ft-label"[^]*class="tab-count"/)
+  assert.match(row, /browserStore.activeFile.nodes.length : parseBrowserDocument/)
+  assert.doesNotMatch(row, /class="quick"|class="metric"|class="language"|FileSaveStatus/)
+  assert.match(tree, /<FileSaveStatus [^>]*errorsOnly/)
   assert.match(tree, /<bdi class="ft-label" dir="auto">/)
   assert.match(tree, /@render fileCard\(hit.item, true, hit.snippet\)/)
 })
@@ -219,8 +220,8 @@ test('each working file has a steady rim and announces its provider even with th
   assert.match(indicator, /@media \(prefers-reduced-motion: no-preference\) \{\s*\.file-glow::after \{ animation: halo/)
   assert.match(indicator, /@media print \{ \.file-glow \{ display: none; \} \}/)
   assert.doesNotMatch(tree + masthead, /<span class="file-glow"/)
-  assert.match(tree, /Working<\/span>\s*<time>\{elapsed\(saveClock, working.startedAt\)\}/)
-  assert.match(tree, /<ProviderIcon provider=\{working.harness\}/)
+  assert.doesNotMatch(tree, /<ProviderIcon|working.startedAt/)
+  assert.match(tree, /<AIIndicator [^>]*inner/)
   // No Stop in the top bar: runs stop from the chat composer or the inline slip.
   assert.doesNotMatch(indicator, /<button|ai-stop|Stop<|assistant\.stop|lucide/)
 })
@@ -272,11 +273,11 @@ test('project summaries prefer live file kinds and fall back to totals after ext
 
 test('inactive file shortcuts use their own file and leave editor and live chat selection alone', () => {
   const tree = read('../src/lib/components/DocumentTree.svelte')
-  const actions = tree.slice(tree.indexOf('<span class="quick">'), tree.indexOf('<AIIndicator run='))
+  const actions = tree.slice(tree.indexOf('function documentMenu('), tree.indexOf('function folderMenu('))
   assert.match(actions, /file: document, checks: false/)
   assert.match(actions, /file: document, checks: true/)
-  assert.match(actions, /openMenu\(event, document.id, exportOptions\(document\)\)/)
-  assert.match(actions, /askDelete\(\{ type: 'document', row: document \}, deleteAnchor\(event, event.currentTarget\)\)/)
+  assert.match(actions, /if \(!browser\) actions.push\([^\n]*submenu: exportOptions\(document\)/)
+  assert.match(actions, /running.has\(document.id\), run: anchor => askDelete\(item, anchor\)/)
   assert.doesNotMatch(actions, /select\(|DeleteDocument\(/)
   const review = read('../src/lib/components/FileReview.svelte')
   assert.match(review, /chat.ListThreads\(\{ projectId: file.projectId, documentId: file.id/)

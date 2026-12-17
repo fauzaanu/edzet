@@ -272,8 +272,8 @@ const (
 	SubagentEvent = "chat:subagent"
 )
 
-// Changed is the chat:changed payload. Operation is created, updated,
-// deleted, messages or wake. RunID names the run a messages or wake change
+// Changed is the chat:changed payload. Operation is remote (phone turn started), created, updated,
+// deleted, messages or wake. RunID names the run a messages, remote or wake change
 // belongs to.
 type Changed struct {
 	ThreadID   string   `json:"threadId"`

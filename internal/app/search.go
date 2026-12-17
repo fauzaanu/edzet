@@ -30,6 +30,19 @@ func (w *Workspace) SearchDocuments(ctx context.Context, query string, folderID 
 // "<Title> (Copy)". The copy keeps the body, kind, style, publication CSS and,
 // in a vault, the source file's other frontmatter such as tags.
 func (w *Workspace) DuplicateDocument(ctx context.Context, id string) (model.Document, error) {
+	return w.duplicateDocument(ctx, id, "", 0)
+}
+
+// DuplicateProjectDocument checks the paired phone's project and revision
+// inside the transaction that reads the original and creates its copy.
+func (w *Workspace) DuplicateProjectDocument(ctx context.Context, projectID, id string, version int) (model.Document, error) {
+	if projectID == "" || version < 1 {
+		return model.Document{}, invalid("project and revision are required")
+	}
+	return w.duplicateDocument(ctx, id, projectID, version)
+}
+
+func (w *Workspace) duplicateDocument(ctx context.Context, id, projectID string, version int) (model.Document, error) {
 	if strings.TrimSpace(id) == "" {
 		return model.Document{}, invalid("document id is required")
 	}
@@ -38,6 +51,9 @@ func (w *Workspace) DuplicateDocument(ctx context.Context, id string) (model.Doc
 		source, err := tx.GetDocument(ctx, id)
 		if err != nil {
 			return err
+		}
+		if projectID != "" && (w.activeProject != projectID || source.ProjectID != projectID || source.Version != version || source.DeletedAt != nil) {
+			return invalid("source changed")
 		}
 		siblings, err := tx.ListDocuments(ctx, source.ProjectID, source.FolderID)
 		if err != nil {

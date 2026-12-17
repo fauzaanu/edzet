@@ -177,8 +177,16 @@
     }
   }
 
+  // The document shell mounts before its workbook is read. A remote open
+  // should only be acknowledged once the grid itself has loaded.
+  let initialLoad: Promise<void>
+  export async function ready() {
+    await initialLoad
+    return loaded && !loadError && !conflict
+  }
+
   onMount(() => {
-    void load()
+    initialLoad = load()
     const detach = editor.attach(save)
     return () => {
       detach()

@@ -55,9 +55,9 @@
     contexts?: ContextChip[]
   }
 
-  let { open, onclose, onsetup, reservedWidth = 0, canvasWidth, overlay = false, sidebarOpen = open, panel, panelTitle = '', panelIcon, panelHeading, onpanelclose }: {
+  let { open, onremote, onclose, onsetup, reservedWidth = 0, canvasWidth, overlay = false, sidebarOpen = open, panel, panelTitle = '', panelIcon, panelHeading, onpanelclose }: {
     /** Whether Chat is the open view of the right sidebar. */
-    open: boolean; onclose: () => void; onsetup: () => void
+    open: boolean; onremote?: () => void; onclose: () => void; onsetup: () => void
     /** Width of the rail and adjacent docks, or just the rail in overlay mode. */
     reservedWidth?: number; canvasWidth?: number; overlay?: boolean
     /** Whether the shared right sidebar is open, showing Chat or a panel. */
@@ -189,7 +189,13 @@
   let checkpointError = $state('')
 
   onMount(() => {
-    const disconnectThreads = chatThreads.connect()
+    const disconnectThreads = chatThreads.connect(next => {
+      if (next.projectId !== scope.projectId) return
+      historyOpen = false
+      follow = true
+      chatThreads.setActive(next)
+      onremote?.()
+    })
     const disconnectWorkspace = onWorkspaceChanged(change => {
       if (activeDocId && change.documentIds?.includes(activeDocId)) {
         checkpointRefresh++
@@ -569,6 +575,7 @@
   async function dispatch() {
     const draft = conversation
     const storageKey = key
+    const originalThread = threadId
     const target = scope
     const isBrowserScope = scopeKind === 'browser' && !!target.documentId
     const stillCurrent = () => key === storageKey && target.documentId === scope.documentId && !studio.switching
@@ -603,7 +610,7 @@
           if (!stillCurrent()) return
         }
       }
-      if (!stillCurrent()) return
+      if (!stillCurrent() || threadId !== originalThread || runId) return
       const text = draft.text.trim()
       const contexts = $state.snapshot(draft.contexts ?? [])
       const message = contexts.length
@@ -895,7 +902,7 @@
               <AtSign size={16} strokeWidth={1.9} aria-hidden="true" />
             </button>
           {/if}
-          <ModelPicker bind:this={modelPickerRef} disabled={conversation.pending || !!runId} {onsetup} />
+          <ModelPicker bind:this={modelPickerRef} running={run?.remote ? thread : undefined} disabled={conversation.pending || !!runId} {onsetup} />
           {#if compactComposer}
             <button class="ghost sm icon options-trigger" type="button" aria-label="Chat options" aria-haspopup="dialog"
               title={optionsTitle} disabled={conversation.pending || !!runId}

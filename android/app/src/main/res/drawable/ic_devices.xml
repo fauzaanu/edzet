@@ -1,0 +1,7 @@
+<!-- Lucide, see android/LUCIDE-LICENSE -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+    <path android:strokeColor="#000000" android:strokeWidth="1.75" android:strokeLineJoin="round" android:strokeLineCap="round" android:pathData="M10 14v4"/>
+    <path android:strokeColor="#000000" android:strokeWidth="1.75" android:strokeLineJoin="round" android:strokeLineCap="round" android:pathData="M18 5a2 2 0 0 0 -2-2H4a2 2 0 0 0 -2 2v7a2 2 0 0 0 2 2h7"/>
+    <path android:strokeColor="#000000" android:strokeWidth="1.75" android:strokeLineJoin="round" android:strokeLineCap="round" android:pathData="M7 18h4"/>
+    <path android:strokeColor="#000000" android:strokeWidth="1.75" android:strokeLineJoin="round" android:strokeLineCap="round" android:pathData="M17.0,9.0h3.0a2.0,2.0 0 0 1 2.0,2.0v8.0a2.0,2.0 0 0 1 -2.0,2.0h-3.0a2.0,2.0 0 0 1 -2.0,-2.0v-8.0a2.0,2.0 0 0 1 2.0,-2.0Z"/>
+</vector>

@@ -5,20 +5,17 @@
   import { localMarkdownMedia } from '../media'
   import { htmlDesign } from '../htmlDesign/feature.svelte'
   import { cleanStylesheet } from '../plugins/sanitize'
-  import { findClicked, previewDocument } from './previewPage'
+  import { previewDocument } from './previewPage'
 
-  let { body, layout, title = '', direction = 'auto', htmlCss = '', baseFonts, onpick }: {
+  let { body, layout, title = '', direction = 'auto', htmlCss = '', baseFonts }: {
     body: string
     layout: unknown
     title?: string
     direction?: MarkdownDirection
     htmlCss?: string
     baseFonts?: { dhivehiFont?: string; englishFont?: string; lineHeight?: number }
-    /** A block was clicked: return to editing it. */
-    onpick: (offset: number) => void
   } = $props()
 
-  let frame = $state<HTMLIFrameElement>()
   const parsed = $derived(richDocumentBlocks(body, richContext(layout, direction, title, baseFonts)
     ?? richContext({ dialect: 1 }, direction, title, baseFonts)!))
   // The sandbox cannot inherit app tokens. Leave its desk transparent and
@@ -31,10 +28,6 @@
       .ez-pages > .ez-page {
         color-scheme: light; cursor: default; zoom: var(--preview-scale, 1);
         box-shadow: 0 0 0 1px #10182824, 0 2px 5px #10182814, 0 8px 20px -6px #10182829;
-      }
-      .ez-page-body :is(p, h1, h2, h3, h4, h5, h6, li, td, th, pre, figcaption, figure) { cursor: pointer; }
-      .ez-page-body :is(p, h1, h2, h3, h4, h5, h6, li, td, th, pre, figcaption, figure):hover:not(:has(:is(p, li, td, th, figcaption):hover)) {
-        box-shadow: 0 0 0 4px rgb(26 115 232 / 8%), inset 0 0 0 100vmax rgb(26 115 232 / 8%);
       }
       .ez-pages > .preview-label {
         display: block; direction: ltr; inline-size: fit-content; margin: 14px auto 10px;
@@ -75,18 +68,9 @@
     },
   }).replace('</head>', decorate + '</head>'))
 
-  function message(event: MessageEvent) {
-    if (!frame || event.source !== frame.contentWindow) return
-    const words = (event.data as { edzetPreview?: unknown } | null)?.edzetPreview
-    if (typeof words !== 'string') return
-    const offset = findClicked(parsed, words, title)
-    if (offset !== null) onpick(offset)
-  }
 </script>
 
-<svelte:window onmessage={message} />
-
-<iframe class="page-preview" bind:this={frame} title="Page preview" sandbox="allow-scripts" srcdoc={source}></iframe>
+<iframe class="page-preview" title="Page preview" sandbox="allow-scripts" srcdoc={source}></iframe>
 
 <style>
   .page-preview { display: block; inline-size: 100%; block-size: 100%; min-block-size: 0; flex: 1 1 auto; border: 0; background: var(--frame); }

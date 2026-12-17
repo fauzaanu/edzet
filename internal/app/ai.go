@@ -26,6 +26,8 @@ import (
 )
 
 type ChatRequest struct {
+	// Remote is set only by the paired service, never by a Wails caller.
+	Remote      bool                `json:"-"`
 	Scope       ai.Scope            `json:"scope"`
 	Harness     string              `json:"harness"`
 	Model       string              `json:"model"`
@@ -212,7 +214,7 @@ func (a *AI) startThreadTurn(ctx context.Context, request ChatRequest, origin st
 	if err != nil {
 		return "", err
 	}
-	if origin != "" && thread.ArchivedAt != "" {
+	if (origin != "" || request.Remote) && thread.ArchivedAt != "" {
 		return "", invalid("chat is archived")
 	}
 	if thread.Relation != chat.RelationChat {
@@ -276,6 +278,7 @@ func (a *AI) startThreadTurn(ctx context.Context, request ChatRequest, origin st
 		}
 	}
 	a.mu.Lock()
+	run.DiscardAttachments = request.Remote && len(request.Attachments) > 0
 	id, err := a.runner.Start(run)
 	if err == nil {
 		started := make(chan struct{})
@@ -301,6 +304,10 @@ func (a *AI) startThreadTurn(ctx context.Context, request ChatRequest, origin st
 	if err := a.chats.appendMessages(ctx, thread.ID, id, chat.Message{Role: "user", Text: request.Message, RunID: id,
 		Attachments: attachmentRefs(request.Attachments)}); err != nil {
 		log.Printf("Edzet could not store a chat message: %v", err)
+	}
+	// Publish before releasing the terminal handler, even for instant runs.
+	if request.Remote {
+		a.chats.changed(thread, "remote", id)
 	}
 	return id, nil
 }
@@ -972,4 +979,19 @@ func (w *Workspace) UnboundProject(ctx context.Context, id string) (bool, error)
 		return false, nil
 	}
 	return err == nil, err
+}
+
+func (a *AI) DiscardRemoteFiles(files []ai.ChatAttachment) {
+	a.runner.DiscardStaged(files)
+}
+
+// RemoteSkillNames excludes descriptions, paths and instruction bodies.
+func (a *AI) RemoteSkillNames() []string {
+	var names []string
+	if a != nil && a.skills != nil {
+		for _, s := range a.skills() {
+			names = append(names, s.Name)
+		}
+	}
+	return names
 }

@@ -7,6 +7,7 @@ import {
   favoriteKey,
   findEntryAndLevel,
   groupProviderModels,
+  levelsForEfforts,
   loadFavorites,
   loadThinkingMap,
   pickInitialLevel,
@@ -153,8 +154,9 @@ class ModelPickerStore {
     return effortForLevel(entry, pickInitialLevel(entry, this.getThinkingLevel(harness, entry.baseId)))
   }
 
-  activeSelection() {
-    const harness = assistant.defaultProvider
+  // A phone turn displays its own choice without changing desktop defaults.
+  activeSelection(running?: { harness: string; model: string; effort: string }) {
+    const harness = running?.harness ?? assistant.defaultProvider
     const provider = harness ? providers.find(item => item.id === harness) : undefined
     if (!harness || !provider) {
       return {
@@ -169,17 +171,18 @@ class ModelPickerStore {
     }
 
     const entries = this.entriesFor(harness)
-    const rawModelId = assistant.selectedModel(harness)
+    const rawModelId = running?.model ?? assistant.selectedModel(harness)
     const saved = findEntryAndLevel(entries, rawModelId)
     const entry = saved.entry
-    const thinkingLevel = entry
+    const requested = running && levelsForEfforts([running.effort])[0]
+    const thinkingLevel = requested ?? (entry
       ? entry.hasExplicitVariants
         ? saved.level
         : pickInitialLevel(entry, this.getThinkingLevel(harness, entry.baseId))
-      : ('low' as ThinkingLevel)
+      : ('low' as ThinkingLevel))
 
     const modelLabel = entry?.label ?? (rawModelId || 'Default')
-    const effortLabel = entry?.levels.includes(thinkingLevel) ? THINKING_LABELS[thinkingLevel] : ''
+    const effortLabel = requested || entry?.levels.includes(thinkingLevel) ? THINKING_LABELS[thinkingLevel] : ''
 
     return {
       provider,

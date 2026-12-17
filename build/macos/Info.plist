@@ -102,6 +102,8 @@
   <string>15.0</string>
   <key>NSHighResolutionCapable</key>
   <true/>
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>Edzet connects to your phone on this network when you choose Connect phone.</string>
   <key>NSMicrophoneUsageDescription</key>
   <string>Edzet plugins use the microphone for voice input and audio recording when you start recording.</string>
   <key>NSCameraUsageDescription</key>

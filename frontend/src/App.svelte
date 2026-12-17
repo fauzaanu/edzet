@@ -5,6 +5,9 @@
   import { resolvePluginIcon } from './lib/plugins/icons'
   import { presence, type FollowRequest } from './lib/stores/presence.svelte'
   import { Events } from '@wailsio/runtime'
+  import { listenRemoteModelPreferences } from './lib/remoteModelPreferences'
+  import { listenRemoteSidebar } from './lib/remoteSidebar'
+  import { listenRemoteNavigation } from './lib/remoteNavigation'
   import { itemKind, type ItemKind } from './lib/ai/presence'
   import BottomChat from './lib/ai/BottomChat.svelte'
   import { appearance } from './lib/appearance/index.svelte'
@@ -41,6 +44,7 @@
   import { chat as chatService } from './lib/api/chat'
   import { hooks, pluginDocument, type PluginDocument } from './lib/plugins/core.svelte'
   import ThaanaEditor from './lib/editor/ThaanaEditor.svelte'
+  import SourceEditor from './lib/editor/SourceEditor.svelte'
   import PagePreview from './lib/editor/PagePreview.svelte'
   import { documentFontCSS } from './lib/documentFonts'
   import PageStyles from './lib/modals/PageStyles.svelte'
@@ -51,6 +55,7 @@
   import { editor } from './lib/stores/editor.svelte'
   import { layout, minPanelWidth, type DockSide, type PanelId } from './lib/stores/layout.svelte'
   import { settings } from './lib/stores/settings.svelte'
+  import { phone } from './lib/stores/phone.svelte'
   import { studio } from './lib/stores/workspace.svelte'
   import { updates } from './lib/updater/updates.svelte'
   import { isPluginMode, kindInMode, modeForKind, workspaceMode, type WorkspaceMode } from './lib/stores/mode.svelte'
@@ -89,7 +94,7 @@
   let chatInlineSize = $state(0)
   let chatReturnFocus: HTMLElement | null = null
   let panel = $state<Panel | 'conflict' | 'mailmerge' | null>(null)
-  let settingsInitialSection = $state<'browser' | undefined>(undefined)
+  let settingsInitialSection = $state<'browser' | 'phone' | undefined>(undefined)
   let setupFocusHarness = $state<string>()
   let exported = $state.raw<{ path: string; filename: string } | null>(null)
   let platform = $state('')
@@ -256,6 +261,12 @@
     browserStore.openSidePane()
   }
 
+  function openPhone() {
+    settingsInitialSection = 'phone'
+    panel = 'settings'
+    if (studio.projectId && !phone.active) phone.connect()
+  }
+
   function openBrowserSettings() {
     if (!browserFeature.enabled) return
     settingsInitialSection = 'browser'
@@ -312,15 +323,16 @@
   // Keep the native Chromium child view suppressed whenever any top-level Edzet overlay is open.
   const pageStylesOpen = $derived(Boolean(editor.pageSetup && editor.draft && !editor.locked && !aiLocked))
   const pluginModalOpen = $derived(Boolean(plugins.activeModal || plugins.activeConfirm || plugins.activeQuickPick))
-  const hasTopOverlay = $derived(hasActiveAppOverlay({
+  const blockingOverlay = $derived(hasActiveAppOverlay({
     panel,
     paletteOpen,
     updateModalOpen: updates.modalOpen,
     pageStylesOpen,
     contextMenuOpen: contextMenu.occludesBrowser,
     pluginModalOpen,
-    chatOverlayOpen: chatOverlay && layout.rightOpen,
+    chatOverlayOpen: false,
   }))
+  const hasTopOverlay = $derived(blockingOverlay || (chatOverlay && layout.rightOpen))
   $effect(() => {
     if (!browserFeature.enabled || !hasTopOverlay) return
     return untrack(() => browserStore.pushOverlay())
@@ -384,7 +396,9 @@
   })
 
   // Subscribe independently of the chat view, including owner-transport calls.
-  onMount(() => Events.On('workspace:tool', event => presence.follow(event.data, studio.projectId)))
+  onMount(() => Events.On('workspace:tool', event => {
+    if (!event.sender && event.data?.scope) presence.follow(event.data, studio.projectId)
+  }))
   let followOffer = $state<{ documentId: string; title: string; kind: ItemKind; created: boolean; projectId: string } | null>(null)
   let lastOpenId: string | undefined
   $effect(() => {
@@ -415,8 +429,8 @@
     if (projectId !== studio.projectId || documentId !== openDocument || isBrowserKind(kind)) return
     if (request.design && hostEntries.some(entry => entry.key === HTML_DESIGN_VIEW)) {
       plugins.openDocumentView(HTML_DESIGN_VIEW)
-    } else if (presence.blockRequest?.key === request.key || hostView) {
-      editor.pagesView = false
+    } else if (presence.blockRequest?.key === request.key || hostView || replacing) {
+      if (editor.pagesView) editor.view = 'editing'
       if (hostView || replacing) plugins.openDocumentView(null)
     }
   }
@@ -434,6 +448,58 @@
     if (openDocument === documentId) workspaceMode.set(modeForKind(listed.kind))
     else await studio.selectDocument(documentId)
   }
+
+  // Restore the phone indicator even when Settings hasn't been opened.
+  onMount(() => phone.watch())
+  onMount(listenRemoteSidebar)
+  onMount(listenRemoteModelPreferences)
+  onMount(() => listenRemoteNavigation({
+    flushBrowser: async () => {
+      const id = browserStore.activeFile?.id
+      if (!id) return
+      await browserStore.flushActiveFileSave()
+      if (browserStore.fileErrors[id]) throw new Error('Browser changes could not be saved.')
+    },
+    browser: async (id, canReveal) => {
+      const ready = () => browserFeature.enabled && browserFeature.workspaceTab && browserStore.installed && !browserStore.fileLoading
+      if (!ready()) return false
+      await browserWorkspaceView.load()
+      if (!await canReveal() || !ready()) return false
+      const opened = await browserStore.openBrowserFile(id)
+      const selected = () => ready() && browserStore.activeFile?.id === id && !browserStore.error
+      if (!opened || !selected() || !await canReveal() || !selected()) return false
+      studioView = null
+      followOffer = null
+      workspaceMode.set(BROWSER_TAB_MODE)
+      await tick()
+      if (!browserWorkspace || !hostWorkspaceTab || !selected()) return false
+      if (vaultPath) {
+        triedBrowserOpen = ''
+        rememberOpened(vaultPath, BROWSER_WORKSPACE_MODE, id)
+      }
+      return true
+    },
+    // A tap can arrive before the next pairing status poll. Only a confirmed
+    // connection dismisses the QR pane. Other dialogs still block navigation.
+    finishPairing: async () => {
+      if (panel !== 'settings' || phone.state !== 'waiting') return
+      await phone.refresh()
+      await tick()
+    },
+    // A nested editor dialog or a slide show also owns the workspace.
+    blocked: prepareChat => (prepareChat ? blockingOverlay : hasTopOverlay) || !!document.querySelector('dialog[open], [aria-modal="true"]'),
+    reveal: async () => {
+      studioView = null
+      followOffer = null
+      if (editor.pagesView) editor.view = 'editing'
+      if (hostView || replacing) plugins.openDocumentView(null)
+      if (isPresentation) await deckView.load()
+      if (isSpreadsheet) await spreadsheetView.load()
+      await tick()
+      return !isSpreadsheet || !!await sheetWorkspace?.ready()
+    },
+    visible: () => !studioView && !pluginTab && !hostView && !replacing && !editor.pagesView,
+  }))
 
   // Opening another file leaves a studio view.
   $effect(() => {
@@ -497,6 +563,7 @@
   })
   const deckView = lazy(() => import('./lib/presentations/PresentationWorkspace.svelte'))
   const spreadsheetView = lazy(() => import('./lib/spreadsheets/SpreadsheetView.svelte'))
+  let sheetWorkspace = $state<{ ready(): Promise<boolean> }>()
   $effect(() => {
     if (isSpreadsheet) void spreadsheetView.load().catch(loadFailed)
   })
@@ -1163,7 +1230,7 @@
                       <div class="item-stage" class:split={itemView?.mode === 'split'}>
                         <div class="item-host" hidden={itemView?.mode === 'replace'}>
                           {#if spreadsheetView.component}
-                            <spreadsheetView.component documentId={document.id} title={document.title} version={document.version}
+                            <spreadsheetView.component bind:this={sheetWorkspace} documentId={document.id} title={document.title} version={document.version}
                               locked={aiLocked || editor.locked || studio.switching} onexported={file => { exported = file }} />
                           {/if}
                         </div>
@@ -1177,18 +1244,21 @@
                       <article class="sheet" class:ai-frame={aiLocked || !!aiGlow.page} data-ai={aiGlow.page ?? 'work'}
                         hidden={!!hostView || replacing || editor.pagesView} aria-busy={aiLocked}>
                         <fieldset class="canvas" disabled={editor.locked || studio.switching || aiLocked} aria-label={t('document')}>
-                          <ThaanaEditor bind:this={livePreview} {toolsOpen} documentId={document.id} documentVersion={document.version} title={document.title} value={document.body}
-                            layout={document.layout}
-                            direction={normalizeDocumentDirection(document.direction)}
-                            disabled={editor.locked || studio.switching || aiLocked} onoutline={docks.some(dock => dock.id === 'outline') || rightPanel?.id === 'outline' ? updateOutline : undefined}
-                            oninput={(body, meta) => editor.editDocument({ body }, meta)} onsetup={openSetup} />
+                          {#if editor.view === 'source' && !aiLocked}
+                            <SourceEditor value={document.body} disabled={editor.locked || studio.switching || aiLocked} />
+                          {:else}
+                            <ThaanaEditor bind:this={livePreview} {toolsOpen} documentId={document.id} documentVersion={document.version} title={document.title} value={document.body}
+                              layout={document.layout}
+                              direction={normalizeDocumentDirection(document.direction)}
+                              disabled={editor.pagesView || editor.locked || studio.switching || aiLocked} onoutline={docks.some(dock => dock.id === 'outline') || rightPanel?.id === 'outline' ? updateOutline : undefined}
+                              oninput={(body, meta) => editor.editDocument({ body }, meta)} onsetup={openSetup} />
+                          {/if}
                         </fieldset>
                       </article>
                       {#if editor.pagesView && !hostView && !replacing}
                         <PagePreview body={document.body} layout={document.layout} title={document.title}
                           direction={normalizeDocumentDirection(document.direction)} htmlCss={document.htmlCss ?? ''}
-                          baseFonts={{ dhivehiFont: settings.appearance.dhivehiFontFamily, englishFont: settings.appearance.englishFontFamily, lineHeight: settings.appearance.lineHeight }}
-                          onpick={offset => { editor.pagesView = false; void tick().then(() => livePreview?.focusBlock(offset, true)) }} />
+                          baseFonts={{ dhivehiFont: settings.appearance.dhivehiFontFamily, englishFont: settings.appearance.englishFontFamily, lineHeight: settings.appearance.lineHeight }} />
                       {/if}
                       {@render pluginViewSection('Editor')}
                       </div>
@@ -1252,7 +1322,7 @@
       bind:offsetWidth={chatInlineSize}>
       <BottomChat bind:this={chat} open={chatOpen} sidebarOpen={layout.rightOpen}
         canvasWidth={browserWorkspace ? BROWSER_COMFORT_MIN : undefined} reservedWidth={chatOverlay ? railWidth : dockWidth} overlay={chatOverlay}
-        onclose={toggleChat} onsetup={openSetup}
+        onremote={() => { if (!chatOpen) layout.selectRight('chat') }} onclose={toggleChat} onsetup={openSetup}
         panel={rightPanel ? rightView : undefined} panelTitle={rightPanel ? railLabel(rightPanel.id) : ''}
         panelHeading={rightPanel?.id === 'files' ? rightProjectsHeading : undefined}
         panelIcon={rightPanel ? railIcon(rightPanel.id) : undefined}
@@ -1274,7 +1344,7 @@
   </div>
 
   {#snippet workspaceTools()}
-    <Masthead bind:this={masthead} {toolsOpen} {studioView} studioViewTitle={studioViewTitle(studioView)} ontoggleplugins={() => toggleStudio('plugins')}
+    <Masthead onphone={openPhone} bind:this={masthead} {toolsOpen} {studioView} studioViewTitle={studioViewTitle(studioView)} ontoggleplugins={() => toggleStudio('plugins')}
       ontoggleappearance={() => studioView === 'appearance' ? hideAppearance() : showAppearance()}
       ontogglebenchmark={() => toggleStudio('benchmark')} ontogglebrowser={toggleBrowserSidePane}
       active={!!editor.draft && !isPresentation && !isSpreadsheet && !pluginTab}
@@ -1329,7 +1399,7 @@
 
   {#if panel}
     <Modal title={titles[panel]} onclose={close}>
-      {#if panel === 'settings'}{#if dialogs.settings.component}<dialogs.settings.component initialSection={settingsInitialSection} onopenappearance={() => { close(); showAppearance() }} />{/if}
+      {#if panel === 'settings'}{#if dialogs.settings.component}<dialogs.settings.component initialSection={settingsInitialSection} ondone={close} onopenappearance={() => { close(); showAppearance() }} />{/if}
       {:else if panel === 'templates'}{#if dialogs.templates.component}<dialogs.templates.component oncreated={() => void created()} />{/if}
       {:else if panel === 'setup'}{#if dialogs.setup.component}<dialogs.setup.component focusHarness={setupFocusHarness}
           onopenplugins={() => { close(); studioView = 'plugins' }} />{/if}

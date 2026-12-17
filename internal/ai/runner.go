@@ -67,8 +67,9 @@ type Request struct {
 	History     []ChatMessage
 	// Silent keeps the run out of the usage log and publishes none of its
 	// events, so it never shows in Chat or the top bar. See RunSync.
-	Silent          bool
-	attachmentFiles []AttachedFile
+	Silent             bool
+	DiscardAttachments bool `json:"-"`
+	attachmentFiles    []AttachedFile
 	// touch reports provider activity to the run's idle watchdog.
 	touch func()
 	// runID is the id Start gave the run.
@@ -296,6 +297,9 @@ func (r *Runner) Start(req Request) (string, error) {
 	r.wg.Add(1)
 	go func() {
 		defer r.wg.Done()
+		if req.DiscardAttachments {
+			defer r.DiscardStaged(req.Attachments)
+		}
 		defer cancel()
 		defer idle.stop()
 		var failure string

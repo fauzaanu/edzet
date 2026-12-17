@@ -15,6 +15,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"runtime"
 	"strings"
 	"sync"
 
@@ -31,6 +32,7 @@ import (
 	"edzet/internal/mcp"
 	"edzet/internal/model"
 	"edzet/internal/plugins"
+	"edzet/internal/remote"
 	"edzet/internal/skills"
 	"edzet/internal/store"
 	"edzet/internal/updater"
@@ -39,6 +41,20 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
 )
+
+// Flush the editor before capturing the turn's context. Never navigate to
+// the current desktop draft or substitute it for the phone's chosen target.
+type phoneAssistant struct {
+	*app.AI
+	prepare func(context.Context, ai.Scope) error
+}
+
+func (a phoneAssistant) StartChat(ctx context.Context, request app.ChatRequest) (string, error) {
+	if err := a.prepare(ctx, request.Scope); err != nil {
+		return "", err
+	}
+	return a.AI.StartChat(ctx, request)
+}
 
 // appIcon is the 256 px Edzet logo used by the about box and Linux windows.
 //
@@ -148,11 +164,15 @@ func runDesktop() error {
 		}
 	}
 
+	var phone *remote.Manager
 	var desktopApp *application.App
 	var window *application.WebviewWindow
 	var browserManager *browser.Manager
 	var browserService *desktop.BrowserService
 	domain := app.NewWorkspace(workspace, app.EventPublisher(func(event app.WorkspaceChangedEvent) {
+		if event.Operation == "open_folder" && phone != nil {
+			phone.FolderOpened(context.Background())
+		}
 		if desktopApp != nil {
 			desktopApp.Event.Emit(app.WorkspaceChanged, event)
 		}
@@ -162,6 +182,12 @@ func runDesktop() error {
 		_ = lease.Close()
 		return err
 	}
+	phone = remote.NewManager(domain, func(ctx context.Context, projectID, documentID string) error {
+		if runtime.GOOS == "darwin" && ctx.Err() == nil && !window.IsVisible() {
+			window.Show()
+		}
+		return navigateRemote(ctx, desktopApp.Event, projectID, documentID)
+	}, safeMode, remote.ListenLocal, remote.NewPairingStore(dir))
 	updates := updater.New(updater.Options{Progress: func(progress updater.Progress) {
 		if desktopApp != nil {
 			desktopApp.Event.Emit(updater.ProgressEvent, progress)
@@ -283,6 +309,12 @@ func runDesktop() error {
 		}
 	})
 	assistant.SetChats(chats, subagents)
+	phone.ConfigureChat(chats, phoneAssistant{assistant, func(ctx context.Context, scope ai.Scope) error {
+		if desktopApp == nil {
+			return errors.New("desktop unavailable")
+		}
+		return requestDesktop(ctx, desktopApp.Event, scope.ProjectID, scope.DocumentID, true)
+	}})
 	loopback.SetSubagents(subagents)
 	loopback.SetScheduler(assistant, chats)
 	// No run survives a restart: the sub-agents a previous session left
@@ -367,6 +399,7 @@ func runDesktop() error {
 		close(browserSyncDone)
 	} else {
 		browserManager = bm
+		phone.Browser = bm
 		if err := browserManager.BlockLoopbackURL(loopback.URL); err != nil {
 			slog.Warn("could not block MCP loopback origin in browser URL policy", "error", err)
 		}
@@ -399,6 +432,7 @@ func runDesktop() error {
 	schedulesReady := make(chan struct{})
 	var schedules sync.WaitGroup
 	closeWorkspace := sync.OnceFunc(func() {
+		phone.Close()
 		updates.Close()
 		stopBrowserSync()
 		<-browserSyncDone
@@ -467,6 +501,7 @@ func runDesktop() error {
 		ErrorHandler: reportDesktopError,
 		OnShutdown:   closeWorkspace,
 		Services: []application.Service{
+			application.NewService(desktop.NewRemoteService(coreGate, phone)),
 			application.NewService(desktop.NewWorkspaceService(coreGate, domain, appearance, func() (string, error) {
 				return desktopApp.Dialog.OpenFile().CanChooseFiles(false).CanChooseDirectories(true).
 					CanCreateDirectories(true).AttachToWindow(window).PromptForSingleSelection()
@@ -537,6 +572,28 @@ func runDesktop() error {
 	// One native window may redeem the core capability, once.
 	coreGate.ArmWindow()
 	window = desktopApp.Window.NewWithOptions(windowOptions)
+	windowResponse := func(name string) func(func(any)) func() {
+		return func(receive func(any)) func() {
+			return desktopApp.Event.On(name, func(event *application.CustomEvent) {
+				if event.Sender != "" && event.Sender == window.Name() {
+					receive(event.Data)
+				}
+			})
+		}
+	}
+	phone.Sidebar = remote.SidebarEvents(windowResponse("remote:sidebarState"), desktopApp.Event.Emit)
+	phone.ModelPreferences = remote.ModelPreferenceEvents(windowResponse("remote:modelPreferenceState"), desktopApp.Event.Emit)
+	if runtime.GOOS == "darwin" {
+		// Wails shows hidden windows again on Dock reopen. Cmd-Q still quits.
+		window.RegisterHook(events.Common.WindowClosing, func(event *application.WindowEvent) {
+			switch phone.Status().State {
+			case "paired", "connected", "disconnected":
+				event.Cancel()
+				window.Hide()
+			}
+		})
+	}
+	phone.Restore(watchCtx)
 	go func() {
 		defer close(watchDone)
 		domain.WatchVault(watchCtx)

@@ -228,6 +228,17 @@ export interface DocumentReport {
     "blocks": number;
 }
 
+/**
+ * ImportSource identifies a particular revision of a non-native project file.
+ * The renderer never supplies a filesystem path to the importer.
+ */
+export interface ImportSource {
+    "key": string;
+    "name": string;
+    "folder": string;
+    "folderId": string;
+}
+
 export interface InlineRequest {
     "scope": ai$0.Scope;
     "harness": string;

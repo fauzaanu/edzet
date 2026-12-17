@@ -190,9 +190,9 @@ class ChatThreads {
   private sent = new Map<string, { text: string; contexts: string[] }>()
 
   /** Starts following chat:changed and chat:subagent. Returns the matching stop. */
-  connect() {
+  connect(onRemote?: (thread: Thread) => void) {
     if (this.connections++ === 0) {
-      const changed = onChatChanged(event => void this.changed(event))
+      const changed = onChatChanged(event => void this.changed(event, onRemote))
       const subagent = onChatSubagent(event => this.taskChanged(event))
       this.disconnect = () => { changed(); subagent() }
     }
@@ -340,6 +340,8 @@ class ChatThreads {
     this.threads[thread.id] = thread
     this.messages[thread.id] = { ...emptyMessages(), loaded: true }
     this.subagents[thread.id] ??= []
+    // A phone turn may have selected another conversation during CreateThread.
+    if (state.activeThreadId) return thread
     state.activeThreadId = thread.id
     this.remember(scope, thread.id)
     return thread
@@ -453,6 +455,9 @@ class ChatThreads {
     this.messages[threadId] ??= emptyMessages()
     const state = this.messages[threadId]
     const fresh = (page.items ?? []).map(message => this.entry(message)).reverse()
+    // A slower initial read must not replace a newer terminal reply.
+    const lastSeq = fresh.at(-1)?.seq ?? 0
+    if (state.items.some(entry => !entry.local && entry.seq > lastSeq)) return
     const firstSeq = fresh[0]?.seq ?? Infinity
     const older = state.items.filter(entry => !entry.local && entry.seq < firstSeq)
     const stored = new Set(fresh.filter(entry => entry.runId).map(entry => entry.role + ':' + entry.runId))
@@ -483,7 +488,7 @@ class ChatThreads {
   /** Reads the newest page again after Edzet stored a message. */
   async refreshLatest(threadId: string) {
     const state = this.messages[threadId]
-    if (!state?.loaded || isLocalThread(threadId)) return
+    if (!state || isLocalThread(threadId)) return
     try {
       this.merge(threadId, await chat.ListMessages(threadId, '', PAGE))
       state.error = ''
@@ -648,7 +653,10 @@ class ChatThreads {
 
   // Events
 
-  private async changed(event: ChatChanged) {
+  private latestRemote = ''
+
+  private async changed(event: ChatChanged, onRemote?: (thread: Thread) => void) {
+    if (event?.operation === 'remote' && event.runId) this.latestRemote = event.runId
     if (!event?.threadId) return
     this.revision++
     if (event.operation === 'deleted') {
@@ -667,16 +675,19 @@ class ChatThreads {
     if (archivedNow) this.leave(thread.id)
     if (event.operation === 'messages') {
       void this.refreshLatest(thread.id)
-    } else if (event.operation === 'wake' && event.runId && thread.relation === Relation.RelationChat) {
-      // Sub-agents finished and Edzet continued the chat itself: stream that turn where it belongs.
+    } else if ((event.operation === 'wake' || event.operation === 'remote') && event.runId
+      && thread.relation === Relation.RelationChat && thread.projectId === event.projectId && !thread.archivedAt) {
+      // Attach even when Chat was collapsed. GetRun recovers events emitted before this notification.
       const previous = this.runs[thread.id]
       if (previous && previous !== event.runId) void this.finishRun(thread.id, previous)
       assistant.attach(event.runId, {
-        origin: 'wake', harness: thread.harness, model: thread.model, threadId: thread.id,
+        origin: event.operation, harness: thread.harness, model: thread.model, threadId: thread.id,
         scope: { projectId: thread.projectId, documentId: event.documentId },
       })
       this.runs[thread.id] = event.runId
-      void this.loadSubagents(thread.id)
+      if (event.operation === 'remote' && event.runId === this.latestRemote) {
+        onRemote?.(thread)
+      } else void this.loadSubagents(thread.id)
     }
   }
 

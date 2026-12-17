@@ -2,7 +2,7 @@
   import { tick, type Snippet } from 'svelte'
   import {
     ChevronLeft, CircleArrowUp, Film, Globe, ImageOff, Image as ImageIcon, Music, Palette, PenLine, Plus, Puzzle, RefreshCw,
-    SlidersHorizontal, Sparkles, Trash2, Upload,
+    Smartphone, SlidersHorizontal, Sparkles, Trash2, Upload,
   } from '@lucide/svelte'
   import { errorMessage } from '../api/errors'
   import { onSkillsChanged, SkillSource, skillsService, type SkillDetail, type SkillInfo } from '../api/skills'
@@ -17,6 +17,7 @@
   import BrowserSettings from '../browser/BrowserSettings.svelte'
   import { settings } from '../stores/settings.svelte'
   import { studio } from '../stores/workspace.svelte'
+  import PhoneSettings from './PhoneSettings.svelte'
   import UpdateSettings from '../updater/UpdateSettings.svelte'
   import { updates } from '../updater/updates.svelte'
   import { t } from '../i18n.svelte'
@@ -26,11 +27,12 @@
     { id: 'editor', label: 'Editor', icon: PenLine },
     { id: 'media', label: 'Media', icon: ImageIcon },
     { id: 'skills', label: 'Skills', icon: Sparkles },
+    { id: 'phone', label: 'Phone', icon: Smartphone },
     { id: 'updates', label: 'Updates', icon: CircleArrowUp },
   ] as const
   type Section = (typeof coreSections)[number]['id'] | 'browser' | 'plugins'
 
-  let { initialSection, onopenappearance }: { initialSection?: Section; onopenappearance?: () => void } = $props()
+  let { initialSection, ondone, onopenappearance }: { initialSection?: Section; ondone: () => void; onopenappearance?: () => void } = $props()
 
   // Enabled plugins with settings of their own: declared fields, or pages they draw themselves.
   // Browser has its own top-level section in Settings, so exclude it from the Plugins list here.
@@ -591,6 +593,11 @@
       <section class="pane-section" aria-labelledby={tabsId + '-title'}>
         {@render paneHead('Browser')}
         <BrowserSettings />
+      </section>
+    {:else if section === 'phone'}
+      <section class="pane-section" aria-labelledby={tabsId + '-title'}>
+        {@render paneHead('Phone')}
+        <PhoneSettings {ondone} />
       </section>
     {:else if section === 'updates'}
       <section class="pane-section" aria-labelledby={tabsId + '-title'}>

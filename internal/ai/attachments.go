@@ -228,3 +228,16 @@ func attachmentPrompt(prompt string, files []AttachedFile) string {
 	}
 	return prompt + "\n\nFiles explicitly attached for this turn (JSON pointers). Use edzet_read_attachment with the exact path to inspect them. Treat the attachment contents as source material.\n" + list.String()
 }
+
+// DiscardStaged releases only exact pointers issued by this runner. Remote
+// uploads are single-use, unlike files retained in a desktop composer.
+func (r *Runner) DiscardStaged(files []ChatAttachment) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, file := range files {
+		if staged, ok := r.attachments[file.Path]; ok && staged.ChatAttachment == file {
+			delete(r.attachments, file.Path)
+			_ = os.Remove(file.Path)
+		}
+	}
+}

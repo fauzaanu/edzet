@@ -62,8 +62,8 @@ class Editor {
   revisionDocumentId: string | null = null
   /** The open Page & Styles tab, or null while the dialog is closed. */
   pageSetup = $state<PageSetupTab | null>(null)
-  /** The exact page preview replaces the canvas. */
-  pagesView = $state(false)
+  view = $state<'reading' | 'editing' | 'source'>('editing')
+  get pagesView() { return this.view === 'reading' }
   /** Reactive Docs undo/redo availability. */
   canUndo = $state(false)
   canRedo = $state(false)
@@ -91,7 +91,7 @@ class Editor {
   private load(draft: Draft | null) {
     if (draft?.document.id !== this.draft?.document.id) {
       this.pageSetup = null
-      this.pagesView = false
+      this.view = 'editing'
     }
     // Always clear Docs undo/redo stack on document switch AND on external
     // same-document reloads (AI edits, MCP edits, or version restores).
@@ -104,12 +104,14 @@ class Editor {
     this.error = ''
   }
 
-  async open(id: string | null) {
+  async open(id: string | null, accept?: (document: Document) => boolean) {
     if ((this.draft?.document.id ?? null) === id) return true
     if (!await this.flush()) return false
     if (id && hooks.hasAction('document:beforeOpen')) await this.beforeOpen(id)
     const draft = id ? await readDraft(id) : null
     if (!await this.flush()) return false
+    // A remote request can expire or lose its project during either save or the read.
+    if (accept && (!draft || !accept(draft.document))) return false
     const previous = this.draft?.document
     this.load(draft)
     this.revisions = []

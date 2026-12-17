@@ -1,0 +1,591 @@
+package com.edzet.remote
+
+import android.content.Context
+import android.view.View
+import android.view.ViewGroup
+import android.widget.BaseAdapter
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
+import android.view.Gravity
+import android.view.KeyEvent
+import android.widget.TextView
+import android.widget.EditText
+import android.widget.HorizontalScrollView
+import android.widget.LinearLayout
+import android.widget.ListView
+import androidx.core.widget.doAfterTextChanged
+import org.json.JSONObject
+
+internal fun JSONObject.chatModels(harness: String): List<ChatModel>? {
+    if (!optBoolean("ok") || optString("harness", harness) != harness) return null
+    val choices = optJSONArray("models") ?: return null
+    return List(choices.length()) { index ->
+        val item = choices.getJSONObject(index)
+        val id = item.getString("id")
+        val levels = item.optJSONArray("efforts")
+        val efforts = if (levels == null) emptyList() else
+            List(levels.length()) { levels.getString(it) }.filter(String::isNotBlank).distinct()
+        val picks = item.optJSONArray("picks")
+        ChatModel(id, item.optString("label").ifBlank { id.ifBlank { "Default" } }, efforts,
+            item.optString("baseId"), item.optString("variant"), item.optBoolean("dhivehi"), item.optString("rank"),
+            item.optBoolean("pinned"), item.optBoolean("saved"),
+            if (picks == null) emptySet() else List(picks.length()) { picks.getString(it) }.toSet(),
+            item.optString("savedEffort"))
+    }
+}
+
+internal class ChatPicker(
+    context: Context,
+    providers: List<ChatChoice>,
+    private var current: ChatSettings,
+    private val search: EditText,
+    private val choose: (ChatOption, String) -> Unit,
+) : StudioUi(context) {
+    var catalog = ChatCatalog(providers)
+        private set
+    var preferred = providers.find { it.id == current.harness }
+        private set
+    private val prefs = ctx.getSharedPreferences("edzet_chat_models", Context.MODE_PRIVATE)
+    private val pins = prefs.getStringSet("pins", emptySet()).orEmpty().toMutableSet()
+    private val unpinned = prefs.getStringSet("unpinned", emptySet()).orEmpty().toMutableSet()
+    private val expanded = mutableSetOf<String>()
+    private var filter = ChatFilter.All
+    private var provider: ChatChoice? = null
+    private val concepts = row()
+    private val brands = row()
+    private val thinking = row()
+    private val list = ListView(ctx).apply {
+        divider = null
+        setPadding(dp(8), 0, dp(8), dp(8))
+        clipToPadding = false
+        minimumHeight = dp(80)
+        selector = feedback()
+    }
+    private val wide get() = ctx.resources.configuration.screenWidthDp > 386
+    private val clear = icon(R.drawable.project_card_x, p.muted, 32, pad = 9).apply {
+        contentDescription = "Clear search"
+        foreground = feedback()
+        setOnClickListener { reset() }
+    }
+    private val refreshButton = action("Refresh").apply {
+        val mark = ctx.getDrawable(R.drawable.ic_refresh)!!.mutate()
+        mark.setTint(p.muted)
+        mark.setBounds(0, 0, dp(13), dp(13))
+        setCompoundDrawables(mark, null, null, null)
+        compoundDrawablePadding = dp(6)
+        setOnClickListener { onRefresh?.invoke() }
+    }
+    var onRefresh: (() -> Unit)? = null
+    private var refreshing = false
+    private var refreshFailed = false
+    private data class Item(
+        val section: String, val source: ChatChoice? = null, val option: ChatOption? = null,
+        val more: Int = 0, val note: String? = null, val reset: Boolean = false,
+    ) {
+        val enabled get() = more > 0 || option?.provider?.available == true
+    }
+    private var items = emptyList<Item>()
+    private var highlight = -1
+    private val adapter = object : BaseAdapter() {
+        override fun getCount() = items.size
+        override fun getItem(position: Int) = items[position]
+        override fun getItemId(position: Int) = position.toLong()
+        override fun areAllItemsEnabled() = false
+        override fun isEnabled(position: Int) = getItem(position).enabled
+        override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
+            val item = getItem(position)
+            return when {
+                item.note != null -> column().apply {
+                    if (item.reset) {
+                        gravity = Gravity.CENTER_HORIZONTAL
+                        inset(12, 20, 20)
+                    } else inset(10, 6, 6)
+                    addView(text(item.note, TypeScale.BodySmall, p.muted, 3).apply {
+                        if (item.reset) {
+                            textSize = 13f
+                            textAlignment = View.TEXT_ALIGNMENT_CENTER
+                        }
+                    })
+                    if (item.reset) {
+                        space(6)
+                        addView(action("Show all").apply {
+                            minHeight = dp(28)
+                            background = surface(p.container, 7)
+                            setOnClickListener { reset() }
+                        }, WRAP, WRAP)
+                    }
+                }
+                item.more > 0 -> caption("${item.more} more models", 12).apply {
+                    setPadding(dp(9), 0, 0, 0)
+                    minHeight = dp(32)
+                }
+                item.option != null -> modelRow(item.option, item.source == null)
+                else -> header(item, position > 0)
+            }.apply {
+                tag = item
+                if (position == highlight) background = surface(p.tint, 8)
+            }
+        }
+    }
+
+    private fun caption(value: String, size: Int = 11, color: Int = p.muted, weight: Int = 400) =
+        text(value, color = color, lines = 1).apply {
+            textSize = size.toFloat()
+            typeface = Typeface.create(Typeface.DEFAULT, weight, false)
+            gravity = Gravity.CENTER_VERTICAL
+            includeFontPadding = false
+        }
+
+    private fun action(title: String) = caption(title, 12, weight = 500).apply {
+        minHeight = dp(36)
+        setPadding(dp(10), 0, dp(10), 0)
+        foreground = feedback()
+        isFocusable = true
+    }
+
+    private fun LinearLayout.rule() = addView(View(ctx).apply { setBackgroundColor(p.line) }, FULL, dp(1))
+    private fun LinearLayout.gap(width: Int) = addView(View(ctx), dp(width), 1)
+
+    private fun LinearLayout.quota(source: ChatChoice) {
+        val left = source.quotaLeft ?: return
+        val color = when {
+            left <= 5 -> p.danger
+            left <= 20 -> if (p.dark) 0xffffbc67.toInt() else 0xff995400.toInt()
+            else -> p.muted
+        }
+        gap(6)
+        addView(caption("$left% left", 11, color, 500))
+    }
+
+    private fun header(item: Item, divider: Boolean) = column().apply {
+        if (divider) {
+            space(4)
+            rule()
+        }
+        addView(row().apply {
+            minimumHeight = dp(28)
+            setPadding(dp(9), 0, dp(6), 0)
+            val source = item.source
+            if (source != null) {
+                addView(providerIcon(source.id, 14, source.available, source.source))
+                gap(7)
+            }
+            fill(caption(item.section, weight = 600).apply { isAccessibilityHeading = true })
+            if (source != null) {
+                if (source.available) quota(source)
+                else addView(caption(source.reason.ifBlank { "Set up on desktop" }).apply { maxWidth = dp(160) })
+            }
+        })
+    }
+
+    private fun modelRow(option: ChatOption, special: Boolean) = row().apply {
+        val source = option.provider
+        val model = option.model
+        val selected = source.available && option.selected(current)
+        isActivated = selected
+        minimumHeight = dp(if (option.pick.isEmpty()) 32 else 44)
+        setPadding(dp(9), 0, dp(6), 0)
+        if (option.pick.isNotEmpty()) {
+            val mark = when (option.pick) {
+                "Best Dhivehi" -> R.drawable.picker_languages
+                "Cheapest good" -> R.drawable.picker_coins
+                else -> R.drawable.picker_gauge
+            }
+            addView(icon(mark, if (source.available) p.accent else p.muted, 28,
+                if (source.available) p.tint else p.container, 6))
+            gap(10)
+            fill(column().apply {
+                inset(0, 2, 2)
+                addView(caption(option.pick, 13, if (source.available) p.ink else p.muted, 550))
+                val low = if (option.pick == "Best Dhivehi" && "low" in model.efforts) " · Low" else ""
+                val note = if (source.available) "${source.label} · ${model.label}$low" else "Needs ${source.label}"
+                addView(text(note, TypeScale.BodySmall, p.muted, 3).apply { includeFontPadding = false })
+            })
+            if (source.available) {
+                if (ctx.resources.configuration.screenWidthDp > 406)
+                    addView(providerIcon(source.id, source = source.source))
+                quota(source)
+            } else addView(caption("Set up on desktop"))
+        } else {
+            if (special) {
+                addView(providerIcon(source.id, source = source.source))
+                gap(8)
+            }
+            val label = caption(model.label, 13, p.ink)
+            // Measure the fit badge before truncating a long model name.
+            fill(object : LinearLayout(ctx) {
+                init { gravity = Gravity.CENTER_VERTICAL }
+                override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                    super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+                    // Leave the language tag beside short names, not beside the pin.
+                    val natural = kotlin.math.ceil(label.paint.measureText(label.text.toString())).toInt() + dp(2)
+                    if (label.measuredWidth > natural) label.measure(
+                        MeasureSpec.makeMeasureSpec(natural, MeasureSpec.EXACTLY),
+                        MeasureSpec.makeMeasureSpec(label.measuredHeight, MeasureSpec.EXACTLY))
+                }
+            }.apply {
+                val badge = row().apply {
+                    if (option.fit.isNotEmpty()) {
+                        addView(icon(R.drawable.picker_languages, p.muted, 12))
+                        contentDescription = option.fit
+                        if (model.rank.isNotBlank()) {
+                            inset(5, 2, 2)
+                            background = surface(p.container, 6)
+                            gap(3)
+                            addView(caption(if (model.rank == "best") "Best" else "Cheapest", color = p.ink))
+                        }
+                    }
+                }
+                addView(label, LinearLayout.LayoutParams(0, WRAP, 1f))
+                if (option.fit.isNotEmpty()) {
+                    gap(8)
+                    addView(badge)
+                }
+            })
+            val pinned = option.pinned(pins, unpinned)
+            addView(icon(if (pinned) R.drawable.picker_pin_filled else R.drawable.picker_pin,
+                if (pinned) p.accent else p.quiet, 32, pad = 9).apply {
+                addOnLayoutChangeListener { view, _, _, _, _, _, _, _, _ ->
+                    val bounds = android.graphics.Rect()
+                    view.getHitRect(bounds)
+                    bounds.inset(-dp(8), 0)
+                    (view.parent as View).touchDelegate = android.view.TouchDelegate(bounds, view)
+                }
+                isSelected = pinned
+                contentDescription = (if (pinned) "Unpin " else "Pin ") + model.label
+                foreground = feedback()
+                setOnClickListener {
+                    if (pinned) {
+                        pins.remove(option.key)
+                        unpinned.add(option.key)
+                    } else {
+                        pins.add(option.key)
+                        unpinned.remove(option.key)
+                    }
+                    prefs.edit().putStringSet("pins", pins.toSet())
+                        .putStringSet("unpinned", unpinned.toSet()).apply()
+                    render()
+                }
+            })
+        }
+        gap(4)
+        addView(icon(R.drawable.ic_check, p.accent, 16, pad = 1).apply {
+            visibility = if (selected) View.VISIBLE else View.INVISIBLE
+            contentDescription = "In use"
+        })
+    }
+
+    private fun buildFilters() {
+        concepts.removeAllViews()
+        brands.removeAllViews()
+        fun chip(mode: ChatFilter, choice: ChatChoice? = null) {
+            val strip = if (choice == null) concepts else brands
+            val active = filter == mode && provider == choice
+            val color = if (active) p.accent else p.muted
+            val name = when (choice?.id) {
+                "claude" -> "Claude"
+                else -> choice?.label ?: mode.name
+            }
+            val chip = row().apply {
+                gravity = Gravity.CENTER
+                minimumHeight = dp(26)
+                minimumWidth = dp(32)
+                isSelected = active
+                isFocusable = true
+                contentDescription = if (choice == null) name else "${choice.label} models"
+                tooltipText = contentDescription
+                foreground = feedback()
+                background = when {
+                    active -> surface(p.tint, 6, androidx.core.graphics.ColorUtils.setAlphaComponent(p.accent, 64))
+                    choice == null -> surface(p.container, 6)
+                    else -> surface(Color.TRANSPARENT, 6, p.line)
+                }
+                if (choice != null) {
+                    addView(providerIcon(choice.id, 13, choice.available, choice.source, color))
+                    if (!choice.available && !active) alpha = .65f
+                    if (wide) gap(5)
+                }
+                if (choice == null || wide) addView(caption(name, if (wide) 12 else 11, color, if (active) 600 else 400))
+                setOnClickListener {
+                    filter = if (active) ChatFilter.All else mode
+                    provider = if (active) null else choice
+                    preferred = provider
+                    highlight = -1
+                    buildFilters()
+                    render(true, search.text.isNotBlank())
+                }
+            }
+            strip.addView(chip, LinearLayout.LayoutParams(if (choice == null) 0 else WRAP, WRAP, 1f).apply {
+                if (strip.childCount > 0) leftMargin = dp(4)
+            })
+        }
+        for (mode in ChatFilter.entries) chip(mode)
+        val order = listOf("claude", "codex", "antigravity")
+        for (choice in catalog.providers.sortedBy { order.indexOf(it.id).let { n -> if (n < 0) 3 else n } })
+            chip(ChatFilter.All, choice)
+        brands.parent?.let { (it as View).visibility = if (brands.childCount > 0) View.VISIBLE else View.GONE }
+    }
+
+    private fun preferredLevel(option: ChatOption) =
+        option.preferred(current, prefs.getString("effort:${option.key}", null))
+
+    private fun showThinking() {
+        val option = items.getOrNull(highlight)?.option ?: catalog.active(current)
+        thinking.removeAllViews()
+        thinking.visibility = View.GONE
+        if (option == null || !option.provider.available || option.model.id.isEmpty() || option.model.efforts.size < 2) return
+        thinking.visibility = View.VISIBLE
+        thinking.addView(caption("Thinking", 12, p.ink, 600))
+        thinking.gap(5)
+        if (ctx.resources.configuration.screenWidthDp > 406) thinking.fill(caption(option.model.label, 12))
+        else thinking.addView(View(ctx), LinearLayout.LayoutParams(0, 1, 1f))
+        val levels = row().apply {
+            background = surface(p.container, 8, p.line)
+            inset(2, 2, 2)
+        }
+        val level = preferredLevel(option.copy(pick = ""))
+        option.model.efforts.forEach { effort ->
+            val selected = effort == level
+            levels.addView(caption(effortLabel(effort), 12, if (selected) p.ink else p.muted, 500).apply {
+                minHeight = dp(24)
+                val pad = dp(if (wide) 9 else 5)
+                setPadding(pad, 0, pad, 0)
+                isSelected = selected
+                isFocusable = true
+                contentDescription = "${option.model.label}, thinking ${effortLabel(effort)}"
+                if (selected) background = surface(p.elevated, 6)
+                foreground = feedback()
+                setOnClickListener {
+                    current = option.choice(effort)
+                    choose(option, effort)
+                    render()
+                }
+            })
+        }
+        thinking.addView(HorizontalScrollView(ctx).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(levels)
+        })
+    }
+
+    internal val panel = object : LinearLayout(ctx) {
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            val limit = minOf(dp(480), MeasureSpec.getSize(heightMeasureSpec).takeIf { it > 0 } ?: dp(480))
+            super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(limit, MeasureSpec.AT_MOST))
+        }
+    }.apply {
+        orientation = LinearLayout.VERTICAL
+        layoutDirection = View.LAYOUT_DIRECTION_LTR
+        background = surface(p.elevated, 12)
+        clipToOutline = true
+        accessibilityPaneTitle = "Choose what writes for you"
+        addView(column().apply {
+            inset(10, 10, 7)
+            addView(row().apply {
+                minimumHeight = dp(32)
+                setPadding(dp(9), 0, 0, 0)
+                background = surface(p.container, 8, p.line)
+                addView(icon(R.drawable.ic_search, p.muted, 14))
+                gap(8)
+                fill(search.apply {
+                    hint = "Search models and providers…"
+                    setSingleLine()
+                    inputType = android.text.InputType.TYPE_CLASS_TEXT or
+                        android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+                    textAlignment = View.TEXT_ALIGNMENT_TEXT_START
+                    setPadding(0, 0, 0, 0)
+                    minHeight = dp(32)
+                    textSize = 13f
+                    background = null
+                    setOnFocusChangeListener { v, focused ->
+                        (v.parent as View).background = surface(if (focused) p.paper else p.container, 8, if (focused) p.fieldLine else p.line)
+                    }
+                })
+                addView(clear)
+            })
+            space(7)
+            addView(concepts, FULL, WRAP)
+            addView(HorizontalScrollView(ctx).apply {
+                setPadding(0, dp(5), 0, 0)
+                isFillViewport = true
+                isHorizontalScrollBarEnabled = false
+                addView(brands)
+            }, FULL, WRAP)
+        }, FULL, WRAP)
+        rule()
+        addView(list, LinearLayout.LayoutParams(FULL, WRAP, 1f))
+        addView(thinking.apply {
+            inset(9, 6, 6)
+            gravity = Gravity.CENTER_VERTICAL
+            background = android.graphics.drawable.LayerDrawable(arrayOf(
+                ColorDrawable(p.line), ColorDrawable(p.elevated)
+            )).apply { setLayerInset(1, 0, dp(1), 0, 0) }
+        }, FULL, WRAP)
+        rule()
+        addView(row().apply {
+            inset(6)
+            setBackgroundColor(p.canvas)
+            addView(refreshButton)
+            addView(View(ctx), LinearLayout.LayoutParams(0, 1, 1f))
+            addView(caption("AI Setup on desktop", 12))
+            gap(10)
+        }, FULL, WRAP)
+    }
+
+    var trigger: View? = null
+    val sheet = androidx.appcompat.app.AlertDialog.Builder(ctx).create().apply {
+        setOnShowListener {
+            setContentView(panel)
+            window?.apply {
+                setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+                clearFlags(android.view.WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM)
+                setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or
+                    android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN)
+                setLayout(dp((ctx.resources.configuration.screenWidthDp - 16).coerceAtMost(454)), WRAP)
+                setGravity(Gravity.BOTTOM)
+                attributes = attributes.apply { y = dp(12) }
+                trigger?.let { anchor(it, this) }
+            }
+        }
+    }
+
+    private fun anchor(trigger: View, window: android.view.Window) {
+        val root = trigger.rootView
+        val location = IntArray(2)
+        trigger.getLocationInWindow(location)
+        val available = location[1]
+        if (available < dp(300)) return
+        window.apply {
+            setLayout(minOf(root.width - dp(32), dp(454)), WRAP)
+            attributes = attributes.apply {
+                y = (root.height - available).coerceIn(dp(12), dp(120))
+                dimAmount = 0f
+            }
+        }
+    }
+
+    private fun activate(item: Item) {
+        if (item.more > 0) {
+            expanded.add(item.source!!.id)
+            render()
+        } else item.option?.takeIf { it.provider.available }?.let {
+            choose(it, preferredLevel(it))
+            sheet.dismiss()
+        }
+    }
+
+    private fun reset() {
+        filter = ChatFilter.All
+        provider = null
+        preferred = null
+        highlight = -1
+        buildFilters()
+        search.text.clear()
+        render(true)
+    }
+
+    init {
+        buildFilters()
+        list.adapter = adapter
+        list.setOnItemClickListener { _, view, index, _ ->
+            items.getOrNull(index)?.takeIf { it == view.tag && sheet.isShowing }?.let(::activate)
+        }
+        search.doAfterTextChanged { render(true, search.text.isNotEmpty()) }
+        search.setOnKeyListener { _, key, event ->
+            if (event.action != KeyEvent.ACTION_DOWN) return@setOnKeyListener false
+            val choices = items.indices.filter { items[it].enabled }
+            if (choices.isEmpty()) return@setOnKeyListener false
+            val index = if (highlight >= 0) choices.indexOf(highlight)
+                else choices.indexOfFirst { items[it].option?.selected(current) == true }
+            when {
+                event.isCtrlPressed && key in KeyEvent.KEYCODE_1..KeyEvent.KEYCODE_9 ->
+                    choices.getOrNull(key - KeyEvent.KEYCODE_1)?.let { activate(items[it]) }
+                key == KeyEvent.KEYCODE_ENTER -> activate(items[choices[index.coerceAtLeast(0)]])
+                key == KeyEvent.KEYCODE_DPAD_DOWN || key == KeyEvent.KEYCODE_DPAD_UP -> {
+                    val down = key == KeyEvent.KEYCODE_DPAD_DOWN
+                    highlight = choices[if (index < 0 && !down) choices.lastIndex else
+                        (index + if (down) 1 else -1).mod(choices.size)]
+                    adapter.notifyDataSetChanged()
+                    list.smoothScrollToPosition(highlight)
+                    showThinking()
+                }
+                else -> return@setOnKeyListener false
+            }
+            true
+        }
+        render()
+    }
+
+    fun beginRefresh() {
+        refreshing = true
+        refreshFailed = false
+        refreshButton.isEnabled = false
+        refreshButton.text = "Refreshing…"
+    }
+
+    fun refresh(updated: List<ChatChoice>, settings: ChatSettings, force: Boolean = false, failed: Boolean = false) {
+        current = settings
+        val changed = catalog.providers != updated
+        refreshFailed = failed
+        refreshing = false
+        catalog = if (force && !failed) ChatCatalog(updated) else catalog.refreshed(updated)
+        if (changed) {
+            provider = updated.find { it.id == provider?.id }
+            preferred = provider
+            buildFilters()
+        }
+        render()
+    }
+
+    fun render(reset: Boolean = false, keyboard: Boolean = false) {
+        val anchor = if (reset || !list.canScrollVertically(-1)) null else items.getOrNull(list.firstVisiblePosition)
+        val top = list.getChildAt(0)?.top ?: 0
+        val saved = buildMap {
+            for (choice in catalog.providers) prefs.getString("model:${choice.id}", null)?.let { put(choice.id, it) }
+            if (current.explicit || current.model.isNotEmpty()) put(current.harness, current.model)
+        }
+        val query = search.text.toString().trim()
+        clear.visibility = if (search.text.isEmpty()) View.GONE else View.VISIBLE
+        val sections = catalog.sections(query, filter, provider, pins, saved, unpinned, current, expanded)
+        val loading = catalog.request(preferred) != null
+        refreshButton.isEnabled = !loading && !refreshing
+        refreshButton.text = if (refreshing) "Refreshing…" else "Refresh"
+        refreshButton.alpha = if (refreshButton.isEnabled) 1f else .55f
+        val previous = items.getOrNull(highlight)
+        items = buildList {
+            if (refreshFailed) add(Item("", note = "Couldn’t refresh models."))
+            for (section in sections) {
+                val source = section.provider
+                val head = Item(section.title, source)
+                add(head)
+                if (source?.available == false) continue
+                section.options.forEach { add(head.copy(option = it)) }
+                if (section.hidden > 0) add(head.copy(more = section.hidden))
+                if (source != null && section.options.none { it.model.id.isNotEmpty() } &&
+                    catalog.request(source)?.first == source) add(head.copy(note = "Finding models…"))
+            }
+            val failed = catalog.failed.filter { provider == null || provider == it }
+            if (failed.isNotEmpty()) add(Item("", note = "Unavailable · " + failed.joinToString { it.label }))
+            if (sections.isEmpty() && failed.isEmpty()) {
+                val message = when {
+                    loading -> "Finding models…"
+                    query.isNotEmpty() -> "Nothing matches “\u2068$query\u2069”."
+                    filter == ChatFilter.Pinned -> "No pinned models yet. Pin one from its row."
+                    else -> "Nothing here yet. Set up an AI to see models."
+                }
+                add(Item("", note = message, reset = !loading && (filter != ChatFilter.All || query.isNotEmpty())))
+            }
+        }
+        highlight = when {
+            keyboard -> items.indexOfFirst { it.enabled }
+            !reset && previous != null && previous in items -> items.indexOf(previous)
+            query.isNotEmpty() -> items.indexOfFirst { it.enabled }
+            else -> -1
+        }
+        adapter.notifyDataSetChanged()
+        if (anchor == null) list.setSelection(0)
+        else list.setSelectionFromTop(items.indexOf(anchor).takeIf { it >= 0 } ?: list.firstVisiblePosition, top)
+        showThinking()
+    }
+}

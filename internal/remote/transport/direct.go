@@ -1,0 +1,51 @@
+package transport
+
+import (
+	"context"
+	"encoding/hex"
+	"net"
+	"net/http"
+	"sync"
+	"time"
+
+	"github.com/coder/websocket"
+)
+
+// ServeDirect accepts only the phone side of the encrypted protocol. No
+// desktop services or general-purpose relay routes are mounted here.
+func ServeDirect(ctx context.Context, listener net.Listener, currentKey func() [32]byte, handle func(context.Context, []byte) []byte) error {
+	ctx, cancel := context.WithCancel(ctx)
+	var active sync.Mutex
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /v1/phone", func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Origin") != "" || !active.TryLock() {
+			http.NotFound(w, r)
+			return
+		}
+		defer active.Unlock()
+		if ctx.Err() != nil {
+			return
+		}
+		key := currentKey()
+		if key == [32]byte{} || r.Header.Get(roomHeader) != hex.EncodeToString(derive(key, "edzet-v1-room", nil, nil)) {
+			http.NotFound(w, r)
+			return
+		}
+		c, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer c.CloseNow()
+		exchange(ctx, c, key, handle, handshakeTimeout)
+	})
+	srv := http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second, WriteTimeout: 5 * time.Second, MaxHeaderBytes: 8192, IdleTimeout: 5 * time.Second}
+	stop := context.AfterFunc(ctx, func() { _ = srv.Close() })
+	err := srv.Serve(listener)
+	stop()
+	cancel()
+	// HTTP shutdown excludes hijacked connections. Wait for the WebSocket
+	// handler to release its workspace before returning to desktop shutdown.
+	active.Lock()
+	active.Unlock()
+	return err
+}

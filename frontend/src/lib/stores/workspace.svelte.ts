@@ -1,3 +1,4 @@
+import type { ImportSource } from '../../../bindings/edzet/internal/app'
 import { t } from '../i18n.svelte'
 import { errorMessage } from '../api/errors'
 import { library, listTree, onWorkspaceChanged, workspace, type Document, type Folder, type FolderCard, type OpenFolder, type Template, type WorkspaceChangedEvent } from '../api/workspace'
@@ -21,6 +22,12 @@ class Workspace {
   cards = $state<FolderCard[]>([])
   folders = $state<Folder[]>([])
   documents = $state<Document[]>([])
+  private sources = $state.raw<ImportSource[]>([])
+  private imported = $state<Record<string, string>>({})
+  importSources = $derived.by(() => {
+    const ids = new Set(this.documents.map(doc => doc.id))
+    return this.sources.filter(source => !ids.has(this.imported[source.key]))
+  })
   templates = $state<Template[]>([])
   project = $derived(this.folder?.workspace)
   projectId = $derived(this.project?.id ?? null)
@@ -116,6 +123,8 @@ class Workspace {
         this.documents = []
         this.folders = []
         this.templates = []
+        this.sources = []
+        this.imported = {}
         this.error = ''
         const closed = this.openVault
         this.openVault = null
@@ -123,11 +132,12 @@ class Workspace {
         return true
       }
       const projectId = folder.workspace.id
-      const [tree, templates] = await Promise.all([
+      const [tree, templates, sources] = await Promise.all([
         scope.tree === 'full' ? listTree(projectId)
           : scope.tree === 'documents' ? this.changedLists(projectId, documentIds)
           : null,
         scope.library ? library.ListTemplates(projectId) : null,
+        scope.tree === 'full' ? workspace.ListImportSources(projectId).catch(() => []) : null,
       ])
       if (request !== this.refreshId) return false
       this.inFlight = null
@@ -140,6 +150,16 @@ class Workspace {
         this.cards = cards ?? []
       }
       this.error = ''
+      if (scope.tree === 'full') {
+        this.sources = sources ?? []
+        const imported: Record<string, string> = {}
+        for (const { key } of this.sources) {
+          let id = this.imported[key]
+          try { id ||= localStorage.getItem('edzet.import.' + key) ?? '' } catch { /* Session only. */ }
+          if (id) imported[key] = id
+        }
+        this.imported = imported
+      }
       if (tree) {
         this.folders = tree.folders
         this.documents = tree.documents
@@ -277,6 +297,22 @@ class Workspace {
     }
   }
 
+  async importProjectFile(source: ImportSource) {
+    const project = this.projectId
+    if (!project || this.switching) return
+    this.switching = true
+    try {
+      if (!await editor.flush()) return
+      const id = await workspace.ImportProjectFile(project, source.key)
+      this.imported[source.key] = id
+      try { localStorage.setItem('edzet.import.' + source.key, id) } catch { /* Session only. */ }
+      await this.refresh()
+      if (this.projectId === project) return id
+    } finally {
+      this.switching = false
+    }
+  }
+
   async importDocuments(files?: File[], folderId = '') {
     if (this.switching || !this.folder) return false
     this.switching = true
@@ -317,12 +353,12 @@ class Workspace {
     }
   }
 
-  async selectDocument(id: string | null) {
+  async selectDocument(id: string | null, accept?: (document: Document) => boolean) {
     if (this.switching) return
     this.switching = true
     try {
       // editor.open reads the document itself; the sidebar has not changed.
-      const opened = await editor.open(id)
+      const opened = await editor.open(id, accept)
       const activeDoc = editor.draft?.document
       if (id && activeDoc && (opened || editor.conflict)) {
         const kind = activeDoc.kind

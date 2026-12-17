@@ -95,9 +95,10 @@ test('merged version maps keep the highest version of each entity', () => {
 
 const ids = {}
 for (const [file, names] of Object.entries({
-  workspaceservice: ['RemoveFolderCard', 'OpenFolder', 'GetOpenFolder', 'ListRecentFolders', 'ListFolderCards', 'ListFolders', 'GetSettings'],
-  writingservice: ['ListDocuments', 'ListProjectDocuments', 'GetDocument', 'ListRevisionSummaries'],
+  workspaceservice: ['ListImportSources', 'ImportProjectFile', 'RemoveFolderCard', 'OpenFolder', 'GetOpenFolder', 'ListRecentFolders', 'ListFolderCards', 'ListFolders', 'GetSettings'],
+  writingservice: ['ListDocuments', 'ListProjectDocuments', 'GetDocument', 'UpdateDocument', 'ListRevisionSummaries'],
   libraryservice: ['ListTemplates'],
+  remoteservice: ['Start', 'Stop', 'Status'],
 })) {
   const source = read(`../bindings/edzet/internal/desktop/${file}.ts`)
   for (const name of names) {
@@ -111,10 +112,22 @@ const reply = {
   ListRecentFolders: () => ['/vault'],
   ListFolderCards: () => [{ path: '/vault', name: 'vault', active: true, documents: backend.documents.length, missing: false }],
   ListFolders: () => backend.folders,
+  ListImportSources: () => backend.sources ?? [],
+  ImportProjectFile: (project, key) => {
+    assert.equal(project, 'p')
+    assert.equal(key, 'revision1')
+    backend.documents.push(document('imported', null))
+    return 'imported'
+  },
   GetSettings: () => [],
   ListDocuments: (_project, folder) => backend.documents.filter(item => (item.folderId ?? null) === folder),
   ListProjectDocuments: () => backend.documents,
   GetDocument: id => structuredClone(backend.documents.find(item => item.id === id)),
+  UpdateDocument: doc => {
+    const saved = { ...doc, version: doc.version + 1 }
+    backend.documents = backend.documents.map(item => item.id === saved.id ? saved : item)
+    return structuredClone(saved)
+  },
   ListRevisionSummaries: () => [],
   ListTemplates: () => [],
 }
@@ -131,7 +144,16 @@ globalThis.__edzetCall = async (id, ...args) => {
   await held.get(name)
   return name ? reply[name](...args) : []
 }
-globalThis.__edzetListen = listener => { backend.listeners.push(listener); return () => undefined }
+const remoteListeners = new Map()
+globalThis.__edzetListen = (name, listener) => {
+  if (name === 'workspace:changed') {
+    backend.listeners.push(listener)
+    return () => undefined
+  }
+  remoteListeners.set(name, listener)
+  return () => remoteListeners.delete(name)
+}
+globalThis.__edzetEmit = async (name, data) => remoteListeners.get(name)?.({ data })
 Object.defineProperty(globalThis, 'localStorage', {
   configurable: true,
   value: { getItem: () => null, setItem: () => undefined, removeItem: () => undefined },
@@ -146,7 +168,7 @@ const stubWailsPlugin = {
       export const Create = new Proxy({}, { get: () => () => value => value })
       export class CancellablePromise extends Promise {}
       export const Browser = { OpenURL: async () => undefined }
-      export const Events = { On: (name, listener) => name === 'workspace:changed' ? globalThis.__edzetListen(listener) : () => undefined }`
+      export const Events = { On: globalThis.__edzetListen, Emit: globalThis.__edzetEmit }`
   },
 }
 
@@ -186,6 +208,25 @@ test('the tree loads in two calls however many folders the vault has', async () 
   assert.equal(count('ListDocuments'), 0, 'no call per folder')
   assert.deepEqual(studio.documents.map(item => item.id), ['r1', 'a1', 'a2', 'b1', 'c1'])
   assert.equal(studio.folders.length, 3)
+})
+
+test('sidebar imports hide only the imported revision while its Edzet copy exists', async () => {
+  backend.sources = [{ key: 'revision1', name: 'notes.docx', folder: '', folderId: '' }]
+  try {
+    await studio.refresh()
+    assert.equal(studio.importSources.length, 1)
+    assert.equal(await studio.importProjectFile(studio.importSources[0]), 'imported')
+    assert.equal(count('ImportProjectFile'), 1)
+    assert.deepEqual(studio.importSources, [])
+    await studio.refresh()
+    assert.deepEqual(studio.importSources, [])
+    backend.documents = backend.documents.filter(doc => doc.id !== 'imported')
+    await studio.refresh()
+    assert.equal(studio.importSources.length, 1)
+  } finally {
+    backend.sources = []
+    await studio.refresh()
+  }
 })
 
 test('switching documents reloads nothing but the document itself', async () => {
@@ -412,6 +453,186 @@ test('selecting the already-loaded DOC, PPT, or SHEET after switching to Browser
     backend.documents = prevDocs
     workspaceMode.set('documents')
   }
+})
+
+test('remote navigation waits for a visible target and respects the local workspace and save guards', async t => {
+  const { listenRemoteNavigation } = await server.ssrLoadModule('/src/lib/remoteNavigation.ts')
+  const browserTargets = []
+  let visible = false, blocked = false, reveal = true
+  const disconnect = listenRemoteNavigation({
+    browser: async id => { browserTargets.push(id); return visible },
+    blocked: () => blocked,
+    reveal: async () => { visible = reveal; return true },
+    visible: () => visible,
+  })
+  t.after(() => {
+    disconnect()
+    remoteListeners.delete('remote:opened')
+    editor.conflict = editor.inlinePaused = false
+  })
+  const replies = []
+  remoteListeners.set('remote:opened', ({ data }) => replies.push(data))
+  async function request(overrides = {}) {
+    const data = { requestId: 'one', projectId: 'p', documentId: 'b1', expiresAt: Date.now() + 3000, ...overrides }
+    const before = replies.length
+    await globalThis.__edzetEmit('remote:open', data)
+    return replies[before]
+  }
+  await studio.selectDocument('a1')
+  backend.calls.length = 0
+  const originalDocuments = studio.documents
+  studio.documents = [...originalDocuments, { ...originalDocuments[0], id: 'research', projectId: 'p', kind: 'browser' }]
+  try {
+    assert.equal((await request({ documentId: 'research' })).opened, false)
+    visible = true
+    assert.equal((await request({ documentId: 'research' })).opened, true)
+    blocked = true
+    assert.equal((await request({ documentId: 'research' })).opened, false)
+    assert.deepEqual(browserTargets, ['research', 'research'])
+    assert.equal(editor.draft.document.id, 'a1')
+  } finally {
+    studio.documents = originalDocuments
+    visible = blocked = false
+  }
+  for (const invalid of [{ projectId: 'elsewhere' }, { documentId: 'missing' }, { expiresAt: 1 }]) {
+    assert.equal((await request(invalid)).opened, false)
+    assert.equal((await request({ ...invalid, prepareChat: true })).opened, false)
+  }
+  for (const field of ['inlinePaused', 'conflict', 'locked']) {
+    editor[field] = true
+    assert.equal((await request({ prepareChat: true })).opened, false)
+    assert.equal((await request()).opened, false)
+    editor[field] = false
+  }
+  blocked = true
+  assert.equal((await request()).opened, false)
+  blocked = false
+  const detach = editor.attach(async () => false)
+  assert.equal((await request({ prepareChat: true })).opened, false, 'a failed save stops the phone turn')
+  assert.equal((await request()).opened, false, 'a failed grid or slide save stops navigation')
+  detach()
+  assert.deepEqual(backend.calls, [])
+  assert.equal(editor.draft.document.id, 'a1')
+  assert.equal(visible, false)
+  editor.editDocument({ body: 'A local edit' })
+  assert.equal((await request({ prepareChat: true })).opened, true)
+  assert.equal(editor.draft.document.id, 'a1', 'preparation must not change context')
+  assert.deepEqual(backend.calls, ['UpdateDocument'])
+  assert.equal((await request({ prepareChat: true, documentId: '' })).opened, true)
+  assert.deepEqual(await request(), { requestId: 'one', projectId: 'p', documentId: 'b1', opened: true })
+  assert.equal(editor.draft.document.id, 'b1')
+  assert.deepEqual(backend.calls, ['UpdateDocument', 'GetDocument'])
+  assert.equal(reply.GetDocument('a1').body, 'A local edit')
+  assert.equal(visible, true)
+  reveal = false
+  assert.equal((await request()).opened, false, 'a hidden draft is not a visible open')
+})
+
+test('an expired grant or a changed target during the read cannot replace the draft', async t => {
+  const { listenRemoteNavigation } = await server.ssrLoadModule('/src/lib/remoteNavigation.ts')
+  const replies = []
+  remoteListeners.set('remote:opened', ({ data }) => replies.push(data))
+  const disconnect = listenRemoteNavigation({ blocked: () => false, reveal: async () => true, visible: () => true })
+  const original = reply.GetDocument
+  t.after(() => { reply.GetDocument = original; disconnect(); remoteListeners.delete('remote:opened') })
+  await studio.selectDocument('a1')
+  const data = { requestId: 'two', projectId: 'p', documentId: 'b1', expiresAt: Date.now() + 3000 }
+  const release = hold('GetDocument')
+  const pending = globalThis.__edzetEmit('remote:open', data)
+  await settle(0)
+  assert.equal(studio.switching, true)
+  await globalThis.__edzetEmit('remote:cancel', 'two')
+  release()
+  await pending
+  assert.deepEqual(replies, [])
+  assert.equal(editor.draft.document.id, 'a1')
+  const folder = studio.folder
+  const resume = hold('GetDocument')
+  const switching = globalThis.__edzetEmit('remote:open', data)
+  await settle(0)
+  studio.folder = { ...folder, workspace: { id: 'elsewhere' } }
+  resume()
+  await switching
+  studio.folder = folder
+  assert.equal(replies.at(-1).opened, false)
+  assert.equal(editor.draft.document.id, 'a1')
+  for (const change of [{ projectId: 'another' }, { id: 'elsewhere' }, { kind: 'browser' }]) {
+    reply.GetDocument = id => ({ ...original(id), ...change })
+    await globalThis.__edzetEmit('remote:open', data)
+    assert.equal(replies.at(-1).opened, false)
+    assert.equal(editor.draft.document.id, 'a1')
+  }
+})
+
+test('phone pairing starts only on request, never rotates an active grant and clears the code on stop', async t => {
+  const { phone } = await server.ssrLoadModule('/src/lib/stores/phone.svelte.ts')
+  const off = { state: 'off', project: '', relay: false, expiresAt: 0, error: '', qr: '' }
+  let status = { ...off, state: 'paired', project: 'vault', relay: true }
+  const starts = []
+  reply.Start = relay => {
+    starts.push(relay)
+    status = { ...off, state: 'waiting', project: 'vault', expiresAt: Date.now() + 120000, qr: 'data:image/png;base64,mock' }
+    return status
+  }
+  reply.Status = () => status
+  reply.Stop = () => (status = off)
+  const stopWatching = phone.watch()
+  t.after(stopWatching)
+  await settle(0)
+  assert.deepEqual(backend.calls, ['Status'])
+  for (const state of ['paired', 'disconnected', 'connected']) {
+    status = { ...status, state }
+    await phone.refresh()
+    assert.equal(phone.active, true)
+    assert.equal(phone.paired, true)
+    assert.equal(phone.pairing, false)
+    assert.equal(phone.usingRelay, true)
+    phone.connect()
+    assert.deepEqual(starts, [], 'restored grant reconnects without generating a new code')
+  }
+  status = { ...off, state: 'disconnected', error: 'Could not restore the saved phone.' }
+  await phone.refresh()
+  assert.equal(phone.label, 'Phone unavailable')
+  assert.equal(phone.paired, true, 'an unreadable grant can still be revoked')
+  phone.connect()
+  assert.deepEqual(starts, [])
+  phone.stop()
+  await settle(0)
+  assert.equal(phone.paired, false)
+  backend.calls.length = 0
+  let image
+  const hide = phone.show(value => { image = value })
+  t.after(() => { hide(); phone.stop() })
+  await settle(0)
+  assert.deepEqual(backend.calls, ['Status'])
+  phone.connect()
+  phone.connect()
+  await settle(0)
+  assert.equal(phone.state, 'waiting')
+  assert.equal(image, status.qr)
+  phone.connect()
+  assert.deepEqual(starts, [''])
+  status = { ...off, state: 'connected', project: 'vault' }
+  await phone.refresh()
+  assert.equal(image, '')
+  phone.connect()
+  assert.deepEqual(starts, [''])
+  phone.stop()
+  await settle(0)
+  assert.equal(phone.state, 'off')
+  phone.connect('wss://relay.example.com')
+  await settle(0)
+  assert.deepEqual(starts, ['', 'wss://relay.example.com'])
+  const release = hold('Status')
+  const poll = phone.refresh()
+  phone.stop()
+  await settle(0)
+  assert.equal(image, '')
+  status = { ...off, state: 'waiting', expiresAt: Date.now() + 5000, qr: 'data:image/png;base64,mock' }
+  release()
+  await poll
+  assert.equal(phone.state, 'off', 'late status cannot show a stopped invitation')
+  assert.equal(image, '')
 })
 
 test('removing the active project clears the editor and never opens an inactive card', async t => {

@@ -427,19 +427,22 @@ test('document status exposes tools on demand and keeps preview read-only', asyn
   const strip = (toolsOpen, mode = 'documents') => render(Status, { props: {
     mode, toolsOpen, ontoggletools() {},
     formatting: createRawSnippet(() => ({ render: () => '<button>Format text</button>' })),
-    actions: createRawSnippet(() => ({ render: () => '<button>Page preview</button>' })),
+    actions: createRawSnippet(() => ({ render: () => '<button>Page setup</button>' })),
   } }).body
+  assert.match(strip(false), /aria-label="Document view"[^]*Reading[^]*Editing[^]*Source/)
   assert.match(strip(false), /aria-label="Document tools" aria-expanded="false"/)
-  assert.doesNotMatch(strip(false), /id="document-tools"|Format text|Page preview/)
-  assert.match(strip(true), /id="document-tools"[^]*Format text[^]*Page preview/)
+  assert.doesNotMatch(strip(false), /id="document-tools"|Format text|Page setup/)
+  assert.match(strip(true), /id="document-tools"[^]*Format text[^]*Page setup/)
   assert.match(strip(true), /aria-expanded="true" aria-controls="document-tools"/)
   for (const mode of ['presentations', 'spreadsheets']) {
-    assert.doesNotMatch(strip(true, mode), /Document tools|Format text|Page preview/)
+    assert.doesNotMatch(strip(true, mode), /Document tools|Format text|Page setup/)
   }
-  const previous = editor.pagesView
+  const previous = editor.view
   try {
-    editor.pagesView = true
-    assert.match(strip(true), /Page preview/)
+    editor.view = 'source'
     assert.doesNotMatch(strip(true), /Format text/)
-  } finally { editor.pagesView = previous }
+    editor.view = 'reading'
+    assert.match(strip(true), /Page setup/)
+    assert.doesNotMatch(strip(true), /Format text/)
+  } finally { editor.view = previous }
 })

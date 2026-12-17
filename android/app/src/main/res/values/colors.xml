@@ -1,0 +1,25 @@
+<resources>
+    <color name="canvas">#f7f8fa</color>
+    <color name="paper">#ffffff</color>
+    <color name="ink">#1b1d21</color>
+    <color name="muted">#505764</color>
+    <color name="accent">#1355ac</color>
+    <color name="solid">#1a72e6</color>
+    <color name="on_accent">#ffffff</color>
+    <color name="tint">#211a72e6</color>
+    <color name="on_tint">#1355ac</color>
+    <color name="container">#eef0f4</color>
+    <color name="elevated">#ffffff</color>
+    <color name="line">#1a101828</color>
+    <color name="danger">#d93025</color>
+    <color name="success">#188038</color>
+    <color name="quiet">#717988</color>
+    <color name="bezel">#21101828</color>
+    <color name="field_line">#2e101828</color>
+    <color name="hover">#0e101828</color>
+    <color name="pressed">#1a101828</color>
+    <color name="focus_ring">#cc1355ac</color>
+    <color name="pill">#e6e9ee</color>
+    <item name="dialog_dim" type="dimen" format="float">0.22</item>
+    <bool name="light_chrome">true</bool>
+</resources>
