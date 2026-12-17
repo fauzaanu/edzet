@@ -60,12 +60,12 @@ test('chat opens by default beside the workspace on desktop widths', () => {
 })
 
 test('the Files view shows project counts by default and restores only valid preferences', () => {
-  const defaults = { focus: false, compact: false, summary: true, details: true }
+  const defaults = { focus: false, compact: false, summary: true }
   const data = new Map()
   globalThis.localStorage = { getItem: key => data.get(key) ?? null, setItem: (key, value) => { data.set(key, value) } }
   try {
     assert.deepEqual(loadFileView(), defaults)
-    const changed = { focus: true, compact: true, summary: false, details: false }
+    const changed = { focus: true, compact: true, summary: false }
     saveFileView(changed)
     assert.deepEqual(loadFileView(), changed)
     data.set('edzet.files-view', '{"compact":true,"summary":"false","types":false,"details":42}')
@@ -80,13 +80,14 @@ test('the Files view shows project counts by default and restores only valid pre
   }
 })
 
-test('all projects show a labeled New file menu, with missing folders always marked', () => {
+test('all projects show a labeled Add menu, with missing folders always marked', () => {
   const tree = read('../src/lib/components/DocumentTree.svelte')
   const head = tree.slice(tree.indexOf('<div class="card-head">'), tree.indexOf('{#if expanded && studio.project}'))
   assert.match(head, /\{#if card.missing\}[^]*?folderMissing[^]*?\{:else if view.summary/)
   assert.doesNotMatch(head, /#if expanded/)
-  assert.match(head, /<Popover label=\{'New file in '/)
-  assert.match(head, /moreButton\(name,[^]*triggerClass="ghost card-new"[^]*<Plus /)
+  assert.match(head, /<Popover label=\{'Add to '/)
+  assert.doesNotMatch(head, /moreButton|<Plus /)
+  assert.match(head, /triggerClass="ghost card-new"[^]*trigger\(\)\}Add/)
 })
 
 test('tab strips move with the arrow keys and remember the last tab', () => {

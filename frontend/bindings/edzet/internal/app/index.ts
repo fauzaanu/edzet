@@ -15,6 +15,7 @@ export type {
     DocumentBlocks,
     DocumentEdit,
     DocumentReport,
+    ImportSource,
     InlineRequest,
     InlineSelection,
     InlineTarget,

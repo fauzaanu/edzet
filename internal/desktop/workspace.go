@@ -307,3 +307,17 @@ func (s *WorkspaceService) CheckMCPConnection(ctx context.Context) (model.MCPChe
 	defer cancel()
 	return mcp.CheckExecutableConnection(checkCtx, exe, mcp.ModeSearch), nil
 }
+
+func (s *WorkspaceService) ListImportSources(ctx context.Context, projectID string) ([]app.ImportSource, error) {
+	if err := s.check(ctx); err != nil {
+		return nil, err
+	}
+	return s.workspace.ListImportSources(ctx, projectID)
+}
+
+func (s *WorkspaceService) ImportProjectFile(ctx context.Context, projectID, key string) (string, error) {
+	if err := s.check(ctx); err != nil {
+		return "", err
+	}
+	return s.workspace.ImportProjectFile(ctx, projectID, key)
+}

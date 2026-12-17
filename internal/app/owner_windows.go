@@ -34,6 +34,9 @@ func lockOwnerFile(path string) (*os.File, error) {
 	return lock, nil
 }
 
+// Keep project imports confined to os.Root even if the selected entry changes.
+const projectReadFlags = os.O_RDONLY
+
 // openRegularNoFollow rejects links and non-regular files, then confirms the
 // opened handle is the file that was checked.
 func openRegularNoFollow(path string) (*os.File, error) {

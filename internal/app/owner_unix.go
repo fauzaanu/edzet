@@ -31,6 +31,9 @@ func lockOwnerFile(path string) (*os.File, error) {
 	return lock, nil
 }
 
+// Keep project imports confined to os.Root even if the selected entry changes.
+const projectReadFlags = os.O_RDONLY | unix.O_NOFOLLOW | unix.O_NONBLOCK
+
 // openRegularNoFollow opens path once. O_NOFOLLOW rejects a substituted
 // symlink and O_NONBLOCK keeps a substituted FIFO from hanging the open.
 func openRegularNoFollow(path string) (*os.File, error) {

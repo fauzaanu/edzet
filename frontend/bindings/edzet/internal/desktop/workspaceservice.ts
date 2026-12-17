@@ -7,6 +7,9 @@ import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wails
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as app$0 from "../app/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as model$0 from "../model/models.js";
 
 export function Batch(commands: model$0.Command[] | null): $CancellablePromise<model$0.WorkspaceChangedEvent> {
@@ -68,6 +71,10 @@ export function ImportMediaBytes(filename: string, dataBase64: string): $Cancell
     return $Call.ByID(55091900, filename, dataBase64);
 }
 
+export function ImportProjectFile(projectID: string, key: string): $CancellablePromise<string> {
+    return $Call.ByID(2361247838, projectID, key);
+}
+
 /**
  * ListFolderCards lists the sidebar's opened folders in order, marking the active one.
  */
@@ -77,6 +84,10 @@ export function ListFolderCards(): $CancellablePromise<model$0.FolderCard[] | nu
 
 export function ListFolders(projectID: string, parentID: string | null): $CancellablePromise<model$0.Folder[] | null> {
     return $Call.ByID(3874732571, projectID, parentID);
+}
+
+export function ListImportSources(projectID: string): $CancellablePromise<app$0.ImportSource[] | null> {
+    return $Call.ByID(415153483, projectID);
 }
 
 /**

@@ -95,7 +95,7 @@ test('merged version maps keep the highest version of each entity', () => {
 
 const ids = {}
 for (const [file, names] of Object.entries({
-  workspaceservice: ['RemoveFolderCard', 'OpenFolder', 'GetOpenFolder', 'ListRecentFolders', 'ListFolderCards', 'ListFolders', 'GetSettings'],
+  workspaceservice: ['ListImportSources', 'ImportProjectFile', 'RemoveFolderCard', 'OpenFolder', 'GetOpenFolder', 'ListRecentFolders', 'ListFolderCards', 'ListFolders', 'GetSettings'],
   writingservice: ['ListDocuments', 'ListProjectDocuments', 'GetDocument', 'UpdateDocument', 'ListRevisionSummaries'],
   libraryservice: ['ListTemplates'],
   remoteservice: ['Start', 'Stop', 'Status'],
@@ -112,6 +112,13 @@ const reply = {
   ListRecentFolders: () => ['/vault'],
   ListFolderCards: () => [{ path: '/vault', name: 'vault', active: true, documents: backend.documents.length, missing: false }],
   ListFolders: () => backend.folders,
+  ListImportSources: () => backend.sources ?? [],
+  ImportProjectFile: (project, key) => {
+    assert.equal(project, 'p')
+    assert.equal(key, 'revision1')
+    backend.documents.push(document('imported', null))
+    return 'imported'
+  },
   GetSettings: () => [],
   ListDocuments: (_project, folder) => backend.documents.filter(item => (item.folderId ?? null) === folder),
   ListProjectDocuments: () => backend.documents,
@@ -201,6 +208,25 @@ test('the tree loads in two calls however many folders the vault has', async () 
   assert.equal(count('ListDocuments'), 0, 'no call per folder')
   assert.deepEqual(studio.documents.map(item => item.id), ['r1', 'a1', 'a2', 'b1', 'c1'])
   assert.equal(studio.folders.length, 3)
+})
+
+test('sidebar imports hide only the imported revision while its Edzet copy exists', async () => {
+  backend.sources = [{ key: 'revision1', name: 'notes.docx', folder: '', folderId: '' }]
+  try {
+    await studio.refresh()
+    assert.equal(studio.importSources.length, 1)
+    assert.equal(await studio.importProjectFile(studio.importSources[0]), 'imported')
+    assert.equal(count('ImportProjectFile'), 1)
+    assert.deepEqual(studio.importSources, [])
+    await studio.refresh()
+    assert.deepEqual(studio.importSources, [])
+    backend.documents = backend.documents.filter(doc => doc.id !== 'imported')
+    await studio.refresh()
+    assert.equal(studio.importSources.length, 1)
+  } finally {
+    backend.sources = []
+    await studio.refresh()
+  }
 })
 
 test('switching documents reloads nothing but the document itself', async () => {

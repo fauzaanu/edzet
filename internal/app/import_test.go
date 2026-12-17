@@ -204,3 +204,66 @@ func TestNewDocumentLanguageDefaults(t *testing.T) {
 		}
 	}
 }
+
+func TestProjectImportSources(t *testing.T) {
+	ctx := t.Context()
+	db, err := store.Open(ctx, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	w := NewWorkspace(db, nil)
+	root := t.TempDir()
+	opened, err := w.OpenFolder(ctx, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	project := opened.Workspace.ID
+	folder, err := w.CreateFolder(ctx, model.Folder{ProjectID: project, Name: "Drafts"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"Drafts/data.CSV", "notes.md", "~$tmp.docx", ".private.txt", "ignored.bin", "deck.pptx"} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte("name,value\na,1"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = os.Symlink(filepath.Join(root, "notes.md"), filepath.Join(root, "link.md"))
+	sources, err := w.ListImportSources(ctx, project)
+	if err != nil || len(sources) != 2 {
+		t.Fatalf("sources %v, %v", sources, err)
+	}
+	for _, src := range sources {
+		if _, err := w.ImportProjectFile(ctx, "other", src.Key); err == nil {
+			t.Fatal("accepted another project")
+		}
+		id, err := w.ImportProjectFile(ctx, project, src.Key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		doc, err := w.GetDocument(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if src.Name == "data.CSV" {
+			if doc.Kind != model.DocumentSpreadsheet || doc.FolderID == nil || *doc.FolderID != folder.ID {
+				t.Fatal("wrong workbook destination")
+			}
+		} else if src.Name != "notes.md" || doc.Kind != model.DocumentNote || doc.FolderID != nil {
+			t.Fatal("wrong document destination")
+		}
+		path := filepath.Join(root, src.Folder, src.Name)
+		if data, err := os.ReadFile(path); err != nil || string(data) != "name,value\na,1" {
+			t.Fatal("source changed")
+		}
+		if err := os.WriteFile(path, []byte("changed"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.ImportProjectFile(ctx, project, src.Key); err == nil {
+			t.Fatal("accepted stale file")
+		}
+	}
+	if _, err := w.ImportProjectFile(ctx, project, "../notes.md"); err == nil {
+		t.Fatal("accepted traversal")
+	}
+}

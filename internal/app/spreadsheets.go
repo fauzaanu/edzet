@@ -458,6 +458,10 @@ const MaxSpreadsheetImport = 32 << 20
 // ImportSpreadsheet creates a spreadsheet from CSV, TSV or XLSX bytes in the
 // open vault's root or one of its folders.
 func (w *Workspace) ImportSpreadsheet(ctx context.Context, folderID, filename string, data []byte) (WorkbookDocument, error) {
+	return w.importSpreadsheet(ctx, "", folderID, filename, data)
+}
+
+func (w *Workspace) importSpreadsheet(ctx context.Context, project, folderID, filename string, data []byte) (WorkbookDocument, error) {
 	if len(data) > MaxSpreadsheetImport {
 		return WorkbookDocument{}, invalid("the file exceeds 32 MiB")
 	}
@@ -500,6 +504,9 @@ func (w *Workspace) ImportSpreadsheet(ctx context.Context, folderID, filename st
 	opened, err := w.GetOpenFolder(ctx)
 	if err != nil {
 		return WorkbookDocument{}, err
+	}
+	if project != "" && opened.Workspace.ID != project {
+		return WorkbookDocument{}, importConflict()
 	}
 	var folder *string
 	if folderID != "" {

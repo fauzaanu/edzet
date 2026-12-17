@@ -57,14 +57,14 @@
 
 <script lang="ts">
   import { t } from '../i18n.svelte'
-  import { Archive, ArchiveRestore, ChevronDown, ChevronRight, Pin, PinOff, ArrowDown, ArrowUp, Check, Clock, CircleAlert, Download, Copy, Ellipsis, Folder as FolderIcon, SlidersHorizontal, FileCode, FileDown, FilePlus, FileText, FileType, FileUp,
+  import { Archive, ArchiveRestore, ChevronDown, ChevronRight, Pin, PinOff, ArrowDown, ArrowUp, Check, CircleAlert, Copy, Ellipsis, Folder as FolderIcon, SlidersHorizontal, FileCode, FileDown, FilePlus, FileText, FileType, FileUp,
     FolderInput, FolderMinus, FolderOpen, FolderPlus, Globe, Hash, LayoutTemplate, MessageSquare, Files, Pencil, Plus, Presentation, RefreshCw, Search, Sheet, Trash2, X } from '@lucide/svelte'
   import { errorMessage } from '../api/errors'
   import { browserFeature } from '../browser/feature.svelte'
   import { exportDocumentUnified } from '../export/pipeline'
   import { browserStore } from '../stores/browser.svelte'
   import { presence } from '../stores/presence.svelte'
-  import { projects, projectBadge, projectAge, projectFiles, elapsed, savedAge, tabIcons, loadFocus, saveFocus } from './projectFocus'
+  import { projects, projectBadge, projectFiles, loadFocus, saveFocus } from './projectFocus'
   import { BROWSER_WORKSPACE_MODE, type WorkspaceMode } from '../modeOpen'
   import { kindInMode, modeForKind, workspaceMode } from '../stores/mode.svelte'
   import { isBrowserKind, kindBadge, kindName, newItemLabels, liveFileCounts, projectSummary } from '../modeOpen'
@@ -88,13 +88,13 @@
   import Popover from './Popover.svelte'
   import AIIndicator from '../ai/AIIndicator.svelte'
   import FileReview from './FileReview.svelte'
-  import ProviderIcon from './ProviderIcon.svelte'
+  import { parseBrowserDocument } from '../browser/trail'
   import { exportCustom } from '../api/exports'
   import { exportSpreadsheet } from '../spreadsheets/api'
   import { exportPPTX } from '../api/presentations'
   import FileSaveStatus from './FileSaveStatus.svelte'
   import SidebarUsage from './SidebarUsage.svelte'
-  import { fileLanguage, fileMetric } from './fileMetrics'
+  import type { ImportSource } from '../../../bindings/edzet/internal/app'
   import { fileViewOptions, loadFileView, saveFileView } from './fileView'
   import { itemCurrent } from '../studioView'
 
@@ -142,7 +142,6 @@
   const folderName = (id: string | null) => id ? folderNames.get(id) ?? '' : ''
   const focus = $state(loadFocus())
   let now = $state(Date.now())
-  let saveClock = $state(Date.now())
   let settled = $state(false)
   let collapsed = $state(false)
   let managingFolders = $state(false)
@@ -151,31 +150,12 @@
   const visible = $derived(settled ? groups.settled.filter(card => matches(nameOf(card))) : groups.active)
   const pins = $derived(new Set(focus[path]?.files ?? []))
   const running = $derived(presence.workingFiles(studio.projectId))
-  const projectStarts = $derived.by(() => {
-    const starts = new Map<string, number>()
-    for (const run of Object.values(presence.runs)) {
-      const id = run.scope.projectId
-      if (id && run.live && run.startedAt < (starts.get(id) ?? Infinity)) starts.set(id, run.startedAt)
-    }
-    return starts
-  })
   const files = $derived(projectFiles(studio.documents, pins, running))
   const tabs = $derived(workspaceMode.tabs.filter(tab => tab.id !== BROWSER_WORKSPACE_MODE))
   let review = $state.raw<{ file: Document; checks: boolean }>()
-  let linkedChats = $state.raw<{ project: string; counts: Record<string, number | undefined> }>()
   // Reuse checks the user already ran, only for the same saved revision.
   let checked = $state<Record<string, { version: number; count: number }>>({})
 
-  $effect(() => {
-    const project = studio.projectId
-    void chatRevision
-    if (!project) return
-    let current = true
-    void workspace.FileChatCounts(project).then(rows => {
-      if (current) linkedChats = { project, counts: rows ?? {} }
-    }).catch(() => { /* Shortcuts still open the full linked chat list. */ })
-    return () => { current = false }
-  })
   const icons = { doc: FileText, ppt: Presentation, sheet: Sheet, web: Globe }
 
   const summaryTypes = [
@@ -191,7 +171,6 @@
   $effect(() => {
     if (!view.summary || !summaryIds) return
     // Fetch one section per refresh, even when it contains many projects.
-    // Stable project IDs keep the elapsed-time clock from causing extra reads.
     void studio.cards
     void chatRevision
     const request = workspace.ProjectCounts(summaryIds.split(','))
@@ -206,10 +185,7 @@
     const stop = onChatChanged(event => {
       if (event.relation === 'chat' && ['created', 'deleted', 'updated'].includes(event.operation)) chatRevision++
     })
-    const timer = setInterval(() => {
-      saveClock = Date.now()
-      if (saveClock - now >= 30000) now = saveClock
-    }, 1000)
+    const timer = setInterval(() => { now = Date.now() }, 30000)
     return () => { stop(); clearInterval(timer) }
   })
 
@@ -263,7 +239,8 @@
       return item && !matches(titleOf(item)) ? [{ item, snippet: excerpt(snippet, needle) }] : []
     })
   })
-  const resultCount = $derived(titleResults.length + textResults.length)
+  const sources = $derived(studio.importSources.filter(item => !needle || matches(item.name)))
+  const resultCount = $derived(titleResults.length + textResults.length + sources.length)
 
   $effect(() => {
     const text = query.trim()
@@ -471,9 +448,25 @@
   )
 
   const activeFile = $derived(studio.documents.find(item => item.id === activeDocumentId))
-  const activeListed = $derived(needle
-    ? titleResults.some(item => item.id === activeDocumentId) || textResults.some(hit => hit.item.id === activeDocumentId)
-    : !collapsed)
+  let importing = $state('')
+
+  async function importSource(source: ImportSource) {
+    if (importing || studio.switching || busy || !studio.projectId) return
+    importing = source.key
+    error = ''
+    try {
+      const id = await studio.importProjectFile(source)
+      if (id) {
+        query = ''
+        await select(id)
+      }
+    } catch (cause) {
+      error = source.name + ' · ' + errorMessage(cause)
+    } finally {
+      importing = ''
+    }
+  }
+
   const currentFiles = $derived(files.remaining.filter(item => item.id === activeDocumentId))
   const focused = $derived(view.focus && !renaming && (currentFiles.length + files.pinned.length + files.working.length > 0))
 
@@ -646,7 +639,7 @@
       return
     } else if (row && !busy && matchesShortcut(event, '⌫')) {
       event.preventDefault()
-      askDelete(row, deleteAnchor(event, current))
+      if (!document || !running.has(document.id)) askDelete(row, deleteAnchor(event, current))
       return
     } else if (document && !busy && matchesShortcut(event, modKey('D'))) {
       event.preventDefault()
@@ -766,19 +759,26 @@
 
   function documentMenu(event: MouseEvent, document: Document) {
     const item: Target = { type: 'document', row: document }
+    const browser = isBrowserKind(document.kind)
+    const actions: MenuItem[] = browser ? [] : [
+      { label: 'Save as template', icon: LayoutTemplate, disabled: busy, run: () => askTemplate(document) },
+    ]
+    if (['doc', 'ppt'].includes(kindBadge(document.kind))) {
+      actions.push({ label: kindBadge(document.kind) === 'ppt' ? 'Design checks' : 'Document checks', icon: CircleAlert,
+        run: () => { review = { file: document, checks: true } } })
+    }
+    if (!browser) actions.push({ label: t('export'), icon: FileDown, run: () => {}, submenu: exportOptions(document) })
     openMenu(event, document.id, [
-      { label: 'Open', icon: FileText, shortcut: '↩', disabled: studio.switching, run: () => select(document.id) },
       { label: pins.has(document.id) ? 'Unpin file' : 'Pin file', icon: pins.has(document.id) ? PinOff : Pin, run: () => pinFile(document.id) },
       { label: t('rename'), icon: Pencil, shortcut: 'F2', disabled: busy, run: () => beginRename(item) },
       { label: 'Duplicate', icon: Copy, shortcut: modKey('D'), disabled: busy, run: () => duplicate(document) },
-      { label: 'Save as template', icon: LayoutTemplate, disabled: busy, run: () => askTemplate(document) },
       { label: 'Move to…', icon: FolderInput, disabled: busy, run: () => open('manage', item, document.folderId ?? '') },
       'divider',
-      { label: t('export'), icon: FileDown, run: () => {}, submenu: exportOptions(document) },
-      'divider',
+      ...actions,
+      { label: 'Linked chats', icon: MessageSquare, run: () => { review = { file: document, checks: false } } },
       ...pluginMenu('document', { document }),
       'divider',
-      { label: t('delete'), icon: Trash2, shortcut: '⌫', danger: true, disabled: busy, run: anchor => askDelete(item, anchor) },
+      { label: t('delete'), icon: Trash2, shortcut: '⌫', danger: true, disabled: busy || running.has(document.id), run: anchor => askDelete(item, anchor) },
     ])
   }
 
@@ -860,11 +860,7 @@
     }
     const ready = !!studio.project && !busy && !studio.switching
     openMenu(event, 'card:' + card.path, [
-      { label: newLabel, icon: FilePlus, disabled: !ready, run: () => createInTree(modeItem) },
-      ...subtypeRows(null, ready),
-      { label: t('newFolder'), icon: FolderPlus, disabled: !ready, run: () => createInTree('folder') },
       { label: 'Manage folders', icon: FolderOpen, disabled: !ready || !studio.folders.length, run: showFolders },
-      { label: t('importDocument') + '…', icon: FileUp, disabled: !ready, run: onimport },
       { label: t('refreshFolder'), icon: RefreshCw, disabled: studio.switching, run: () => studio.refreshFolder() },
       'divider',
       pin,
@@ -910,83 +906,53 @@
   {@const working = running.get(document.id)}
   {@const badge = kindBadge(document.kind)}
   {@const Icon = icons[badge]}
-  {@const live = badge === 'web' ? browserStore.activeFile : editor.draft?.document}
-  {@const savedAt = live?.id === document.id && Date.parse(live.updatedAt) > Date.parse(document.updatedAt) ? live.updatedAt : document.updatedAt}
-  {@const favicons = badge === 'web' ? tabIcons(browserStore.tabs, document.projectId, document.id) : []}
-  {@const body = active && badge === 'doc' && editor.draft?.document.id === document.id ? editor.draft.document.body : document.body}
-  {@const pages = badge === 'web' && browserStore.activeFile?.id === document.id ? browserStore.activeFile.nodes.length : undefined}
-  {@const metric = view.details ? fileMetric(document.kind, body ?? '', pages) : ''}
-  {@const language = fileLanguage(badge === 'web' ? '' : body ?? '', document.title)}
-  {@const chats = linkedChats?.project === document.projectId ? linkedChats.counts[document.id] : 0}
-  {@const issues = checked[document.id]?.version === document.version ? checked[document.id]?.count : 0}
+  {@const pages = badge !== 'web' ? null : browserStore.activeFile?.id === document.id
+    ? browserStore.activeFile.nodes.length : parseBrowserDocument(document.body ?? '').nodes.length}
   <li class="ft-row file-card" class:result={search} class:live={!!working} class:current={active}
     class:menu-open={menuTarget === document.id} data-import-folder={document.folderId}
     oncontextmenu={event => documentMenu(event, document)}>
     {#if renaming?.row.id === document.id}
       {@render inlineRename(document.title)}
     {:else}
-      <div class="title-line">
-        <button class="ft-item" type="button" data-document={document.id} title={(folder ? folder + ' / ' + title : title) + ' · ' + kindTitle(document)}
-          aria-current={active ? 'page' : undefined} onclick={() => void select(document.id)}
-          ondblclick={() => void beginRename({ type: 'document', row: document })}>
-          <span class="file-name">
-            <bdi class="ft-label" dir="auto" lang={/\p{Script=Thaana}/u.test(title) ? 'dv' : undefined}>{#if search && !snippet}{@render marked(title)}{:else}{title}{/if}</bdi>
-            {@render badges(documentBadges(document))}
-          </span>
-        </button>
-        <span class="indicators">
-          {#if working}
-            <span class="working" title={'Working · ' + working.harness}>
-              <ProviderIcon provider={working.harness} size={13} /><span>Working</span>
-              <time>{elapsed(saveClock, working.startedAt)}</time>
-            </span>
-          {:else}
-            {#if chats}<span title="Linked chats"><MessageSquare size={14} />{chats}</span>{/if}
-            {#if issues}<span title="Checks"><CircleAlert size={14} />{issues}</span>{/if}
-            {#if favicons.length}
-              <span class="favicons">{#each favicons as icon}
-                <img alt="" width="13" height="13" src={icon} referrerpolicy="no-referrer" onerror={event => event.currentTarget.setAttribute('hidden', '')} />
-              {/each}</span>
-            {/if}
-          {/if}
+      <button class="ft-item" type="button" data-document={document.id} title={(folder ? folder + ' / ' + title : title) + ' · ' + kindTitle(document)}
+        aria-current={active ? 'page' : undefined} onclick={() => void select(document.id)}
+        ondblclick={() => void beginRename({ type: 'document', row: document })}>
+        <span class="type-icon" data-kind={kindBadge(document.kind)} title={kindTitle(document)}>
+          <Icon size={15} strokeWidth={1.75} aria-hidden="true" />
+          <span class="sr-only">{kindTitle(document)}</span>
         </span>
-        <span class="quick">
-          <button class="ft-action" title="Linked chats" aria-label={'Linked chats · ' + title} aria-haspopup="dialog"
-            onclick={() => review = { file: document, checks: false }}><MessageSquare size={16} /></button>
-          {#if badge === 'ppt' || badge === 'doc'}
-            <button class="ft-action" title={badge === 'ppt' ? 'Design checks' : 'Document checks'} aria-label={'Checks · ' + title} aria-haspopup="dialog"
-              onclick={() => review = { file: document, checks: true }}><CircleAlert size={16} /></button>
-          {/if}
-          <button class="ft-action" title="Export" aria-label={'Export · ' + title} aria-haspopup="menu"
-            onclick={event => openMenu(event, document.id, exportOptions(document))}><Download size={16} /></button>
-          {#if !working}
-            <button class="ft-action" title="Delete" aria-label={'Delete · ' + title} aria-haspopup="dialog" disabled={busy}
-              onclick={event => askDelete({ type: 'document', row: document }, deleteAnchor(event, event.currentTarget))}><Trash2 size={16} /></button>
-          {/if}
-          {@render moreButton(title, event => documentMenu(event, document))}
-        </span>
-      </div>
+        <bdi class="ft-label" dir="auto" lang={/\p{Script=Thaana}/u.test(title) ? 'dv' : undefined}>{#if search && !snippet}{@render marked(title)}{:else}{title}{/if}</bdi>
+        {@render badges(documentBadges(document))}
+        {#if pages !== null}
+          <span class="tab-count" title={pages === 1 ? '1 tab' : pages + ' tabs'}>{pages}</span>
+        {/if}
+      </button>
     {/if}
-    <div class="file-info file-context">
-      <span class="type-icon" data-kind={kindBadge(document.kind)} title={kindTitle(document)}>
-        <Icon size={16} strokeWidth={1.65} aria-hidden="true" />
-        <span class="sr-only">{kindTitle(document)}</span>
-      </span>
-      {#if metric}<span class="metric">{metric}</span>{/if}
-      {#if language}<span class="language" title={language === 'dv' ? 'Dhivehi' : 'English'}>{language.toUpperCase()}</span>{/if}
-      {#if folder}
-        <span class="folder-badge" title={folder}>
-          <FolderIcon size={11} strokeWidth={1.75} aria-hidden="true" /><bdi dir="auto">{folder}</bdi>
-        </span>
-      {/if}
-      <FileSaveStatus fileId={document.id} browser={badge === 'web'} sheet={badge === 'sheet'} {onreview}
-        {savedAt} age={savedAge(saveClock, savedAt)} />
-    </div>
     {#if snippet}<span class="result-snippet" dir="auto">{@render marked(snippet)}</span>{/if}
     {#if working}
       <AIIndicator run={working} documentId={document.id} inner noun={kindName(document.kind).toLowerCase()} />
     {/if}
   </li>
+{/snippet}
+
+{#snippet importRows()}
+  {#each sources as source (source.key)}
+    {@const ext = source.name.slice(source.name.lastIndexOf('.'))}
+    {@const spreadsheet = /^(xlsx|csv|tsv)$/i.test(ext.slice(1))}
+    {@const SourceIcon = spreadsheet ? Sheet : FileText}
+    <li class="ft-row file-card source" title={(source.folder ? source.folder + ' / ' : '') + source.name}>
+      {#if /^\.docx?$/i.test(ext)}
+        <svg width="16" height="18" viewBox="0 0 16 18" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" aria-hidden="true">
+          <path d="M2 1h8l4 4v12H2zM10 1v4h4M4.5 8l1.6 6L8 9l1.9 5 1.6-6" />
+        </svg>
+      {:else}
+        <SourceIcon size={16} aria-hidden="true" />
+      {/if}
+      <span class="source-name"><bdi class="ft-label" dir="auto">{source.name.slice(0, -ext.length)}</bdi><span>{ext}</span></span>
+      <button class="import-action" type="button" aria-label={'Import ' + source.name} disabled={busy || !!importing || studio.switching}
+        onclick={() => void importSource(source)}>{importing === source.key ? 'Importing…' : 'Import'}</button>
+    </li>
+  {/each}
 {/snippet}
 
 {#snippet documents(items: Document[])}
@@ -1040,6 +1006,7 @@
       </button></li>
     {:else}
       {@render documents(files.remaining)}
+      {@render importRows()}
     {/if}
 
   </ul>
@@ -1051,8 +1018,6 @@
       {@const expanded = card.active && !collapsed}
       {@const name = nameOf(card)}
       {@const badge = projectBadge(card.path, name)}
-      {@const started = projectStarts.get(card.projectId ?? '')}
-      {@const age = projectAge(now, focus[card.path]?.last)}
       {@const count = countOf(card)}
       {@const summary = projectSummary(count, counts[card.projectId ?? ''], card.active ? liveCounts : undefined)}
       {@const details = summaryTypes.flatMap(([key, Icon, label]) => {
@@ -1077,15 +1042,7 @@
               if (card.active) collapsed = !collapsed
               else switchTo(card)
             }}>
-            <span class="monogram" aria-hidden="true" style:color={badge.tone}>
-              <svg viewBox="0 0 48 48">
-                <path fill="currentColor" d="M1 11Q1 5 8 5H18Q21 5 24 9L26 10H40Q47 10 47 17V36Q47 44 39 44H9Q1 44 1 36Z" />
-                <rect x="5" y="13" width="38" height="22" rx="4" fill="white" opacity=".9" />
-                <rect y="16" width="48" height="29" rx="7" fill="currentColor" />
-                <rect y="16" width="48" height="29" rx="7" fill="white" opacity=".29" />
-              </svg>
-              <b dir="auto" style:color={badge.label}>{badge.initials}</b>
-            </span>
+            <span class="monogram" aria-hidden="true" dir="auto">{badge.initials}</span>
             <span>
               <bdi class="card-name" dir="auto">{name}</bdi>
               {#if card.missing}
@@ -1101,15 +1058,10 @@
           </button>
           <div class="card-side">
             <div class="card-actions">
-              {#if focus[card.path]?.pinned}
-                <button class="ft-action unpin" type="button" aria-label={'Unpin ' + name} title="Unpin project"
-                  onclick={() => update(card.path, { pinned: false, last: Date.now() })}><Pin size={13} /></button>
-              {/if}
-              {@render moreButton(name, event => cardMenu(event, card))}
-              <Popover label={'New file in ' + name} title="New document, presentation, spreadsheet, folder or import" triggerClass="ghost card-new" width={starterCardId === card.path ? '16.5rem' : '14rem'}
+              <Popover label={'Add to ' + name} title="New document, presentation, spreadsheet, folder or import" triggerClass="ghost card-new" width={starterCardId === card.path ? '16.5rem' : '14rem'}
                 disabled={studio.switching || card.missing || busy}
                 onclose={() => { if (starterCardId === card.path) starterCardId = null }}>
-                {#snippet trigger()}<Plus size={14} /><span class="new-label">New</span>{/snippet}
+                {#snippet trigger()}Add{/snippet}
                 {#snippet children(close)}
                   {#if starterCardId === card.path}
                     <StarterDeckPopover
@@ -1166,17 +1118,12 @@
                 {/snippet}
               </Popover>
             </div>
-            {#if started}
-              <span class="project-age live" title="Working"><span class="working-label">Working</span>{elapsed(saveClock, started)}</span>
-            {:else if age}
-              <span class="project-age" title="Last opened"><Clock size={13} strokeWidth={1.65} />{age}</span>
-            {/if}
           </div>
         </div>
         {#if expanded && studio.project}
           <div class="card-body">
             {@render tree()}
-            {#if !studio.documents.length}<p class="ft-empty">No files yet</p>{/if}
+            {#if !studio.documents.length && !sources.length}<p class="ft-empty">No files yet</p>{/if}
           </div>
         {/if}
       </li>
@@ -1197,6 +1144,10 @@
     <ul class="ft-branch" aria-labelledby="ft-group-text">
       {#each textResults as hit (hit.item.id)}{@render fileCard(hit.item, true, hit.snippet)}{/each}
     </ul>
+  {/if}
+  {#if sources.length}
+    <p class="result-group">Available to import</p>
+    <ul class="ft-branch">{@render importRows()}</ul>
   {/if}
   {#if !resultCount}
     <p class="ft-empty">No matches for “<bdi>{query.trim()}</bdi>”</p>
@@ -1246,7 +1197,7 @@
     </div>
   </div>
 
-  {#if !viewActive && activeFile && (settled || !activeListed)}
+  {#if !viewActive && activeFile}
     <FileSaveStatus browser={isBrowserKind(activeFile.kind)} sheet={activeFile.kind === 'spreadsheet'} {onreview} errorsOnly />
   {/if}
 
@@ -1323,8 +1274,7 @@
   .document-tree.compact { --file-height: 24px; }
   .document-tree {
     --file-surface: light-dark(var(--paper), color-mix(in srgb, var(--paper) 89%, var(--ink)));
-    --file-muted: color-mix(in srgb, var(--ink) 66%, var(--paper));
-    --file-height: 29px;
+    --file-height: 32px;
     display: flex;
     flex-direction: column;
     flex: 1;
@@ -1466,19 +1416,23 @@
   }
   .card-head .card-title {
     display: grid;
-    grid-template-columns: 48px minmax(0, 1fr);
+    grid-template-columns: 38px minmax(0, 1fr);
     gap: 13px;
     padding: 0;
     color: var(--ink);
     border-radius: 7px;
   }
   button.card-title:focus-visible { outline: 2px solid var(--muted); outline-offset: 2px; }
-  .monogram { display: grid; place-items: center; position: relative; height: 49px; transition: transform .2s; }
-  .monogram svg { position: absolute; inset: 0; width: 100%; height: 100%; stroke: none; }
-  .monogram b { margin-top: 8px; z-index: 1; font-size: 14px; }
-  .card-title:hover .monogram { transform: translateY(-2px); }
-  .card-title[aria-expanded=true] .monogram { transform: rotate(-5deg); }
-  @media (prefers-reduced-motion: reduce) { .monogram { transition: none; } }
+  .monogram {
+    display: grid;
+    place-items: center;
+    inline-size: 100%;
+    aspect-ratio: 1;
+    border-radius: 10px;
+    background: color-mix(in srgb, var(--ink) 9%, transparent);
+    font-weight: 650;
+    font-size: 13px;
+  }
   .card-name {
     display: block;
     overflow: hidden;
@@ -1510,45 +1464,14 @@
   }
   .card-side { display: grid; justify-items: end; gap: 4px; }
   .card-actions { display: flex; align-items: center; gap: 5px; }
-  .card-head .card-actions .unpin {
-    position: absolute;
-    left: 7px;
-    top: 5px;
-    inline-size: 19px;
-    min-block-size: 19px;
-    border-radius: 50%;
-    background: var(--file-surface);
-  }
-  .project-age {
-    display: flex;
-    align-items: center;
-    gap: 5px;
-    color: color-mix(in srgb, var(--ink) 63%, var(--paper));
-    padding-right: 4px;
-    font-size: 12px;
-    line-height: 19px;
-  }
-  .project-age.live { color: light-dark(#007054, #86eaca); }
-  .project-age.live::before {
-    content: '';
-    width: 6px;
-    height: 6px;
-    border-radius: 50%;
-    background: #18bd88;
-    box-shadow: 0 0 0 3px #19c88019;
-    margin-right: 3px;
-  }
   @container (max-width: 392px) {
-    .new-label { display: none; }
     .card-head { padding: 12px 11px; gap: 5px; min-block-size: 71px; }
-    .card-head .card-title { grid-template-columns: 39px minmax(0, 1fr); gap: 9px; }
-    .monogram { height: 44px; }
-    .card-name { font-size: 17px; }
+    .card-head .card-title { grid-template-columns: 36px minmax(0, 1fr); gap: 9px; }
+    .card-name { font-size: 15px; }
     .project-summary { column-gap: 9px; line-height: 16px; }
     .project-summary > span + .chats { padding-left: 8px; }
     .card-actions { gap: 2px; }
-    .card-head :global(.card-new) { padding-inline: 5px; }
-    .project-age { font-size: 11px; }
+    .card-head :global(.card-new) { padding-inline: 11px; }
   }
   @container (max-width: 330px) {
     .project-summary { column-gap: 5px; font-size: 11px; }
@@ -1559,9 +1482,7 @@
   @container (max-width: 270px) {
     .card-head { padding-inline: 7px; }
     .card-head .card-title { grid-template-columns: 32px minmax(0, 1fr); gap: 6px; }
-    .monogram b { font-size: 12px; }
-    .project-age { padding-right: 0; }
-    .project-age .working-label { display: none; }
+    .monogram { font-size: 12px; }
     .project-summary { column-gap: 3px; font-size: 10px; }
     .project-summary > span { gap: 1px; }
     .project-summary :global(svg) { width: 11px; }
@@ -1636,7 +1557,7 @@
 
   }
 
-  .pin-label, .file-info, .settled { color: var(--muted); font-size: var(--fs-12); font-weight: 400; }
+  .pin-label, .settled { color: var(--muted); font-size: var(--fs-12); font-weight: 400; }
   .show-all { background: transparent; color: var(--muted); font-size: var(--fs-12); gap: 6px; padding-inline: 9px; }
   .show-all:hover { background: var(--hover); color: var(--ink); }
   .pin-label { display: flex; align-items: center; gap: 5px; padding: 5px 10px; }
@@ -1645,96 +1566,50 @@
   .settled span { margin-inline-start: auto; flex: none; font-variant-numeric: tabular-nums; }
   .settled:hover { background: var(--hover); color: var(--ink); }
   .ft-row.file-card {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    gap: 5px;
-    padding: 10px 12px;
-    border-radius: 10px;
     isolation: isolate;
+    flex-wrap: wrap;
     transition: background .2s;
   }
-  .file-card + .file-card { margin-block-start: 7px; }
-  .file-card:not(.current, .live, :hover, :focus-within, .menu-open) +
-  .file-card:not(.current, .live, :hover, :focus-within, .menu-open)::before {
-    content: '';
-    position: absolute;
-    inset: -4px 12px auto;
-    block-size: 1px;
-    background: color-mix(in srgb, var(--ink) 7%, transparent);
-  }
-  .file-card:is(:hover, .menu-open) { --row-bg: color-mix(in srgb, var(--file-surface) 60%, transparent); }
-  .ft-row.file-card.current {
-    --row-bg: var(--file-surface);
-    box-shadow: 0 1px 4px #0000000a, 0 0 0 1px #88888816;
-  }
-  .ft-row.file-card.live { box-shadow: none; }
-  .ft-row.file-card:has(.ft-item:focus-visible) { box-shadow: none; outline: 2px solid var(--muted); outline-offset: 1px; }
-  .title-line, .file-name, .file-info, .indicators, .indicators > span, .quick {
-    display: flex;
-    align-items: center;
-    min-inline-size: 0;
-  }
-  .title-line { gap: 8px; block-size: 31px; }
-  .file-card .ft-item { min-block-size: 0; padding: 0; }
-  /* Stretch the file's hit target beneath the independent action buttons. */
-  .file-card .ft-item::after { content: ''; position: absolute; inset: 0; }
-  .file-name { gap: 5px; font-size: 18px; line-height: 31px; font-weight: 480; letter-spacing: -.35px; }
-  .file-name [lang="dv"] { font-size: 19px; letter-spacing: normal; }
-  .current .file-name { font-weight: 620; }
-  .file-info, .indicators { font-size: 12px; color: var(--file-muted); white-space: nowrap; }
-  .file-info { gap: 9px; block-size: 21px; }
-  .type-icon { display: flex; color: light-dark(#6654bf, #bbadff); }
-  .type-icon[data-kind="ppt"] { color: light-dark(#a14820, #f8b58e); }
-  .type-icon[data-kind="sheet"] { color: light-dark(#635446, #d7ccc8); }
-  .type-icon[data-kind="web"] { color: light-dark(#08768e, #6ad9ec); }
-  .language {
-    font-size: 10px;
-    font-weight: 600;
-    letter-spacing: .55px;
-    line-height: 15px;
-    border: 1px solid color-mix(in srgb, var(--ink) 14%, transparent);
-    padding-inline: 5px;
-    border-radius: 5px;
-  }
-  .metric { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; }
-  .file-info > :global(time), .file-info :global(.save-status), .file-info :global(.save-failed) {
+  .file-card + .file-card { margin-block-start: 8px; }
+  .ft-row.file-card.current { --row-bg: color-mix(in srgb, var(--ink) 11%, var(--paper)); }
+  .type-icon { display: flex; }
+  .file-card .ft-item { gap: 9px; font-weight: 500; }
+  .file-card.current .ft-item { font-weight: 650; }
+  .file-card :global(svg) { flex: none; }
+  .file-card [lang="dv"] { font-size: 16px; }
+  .tab-count {
     margin-inline-start: auto;
+    padding: 0 5px;
+    min-inline-size: 22px;
+    border-radius: 6px;
+    background: color-mix(in srgb, var(--ink) 10%, transparent);
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 18px;
     font-variant-numeric: tabular-nums;
+    text-align: center;
   }
-  .file-info :global(.save-failed) { position: relative; padding-inline: 4px; }
-  .indicators { flex: none; gap: 10px; }
-  .indicators > span { gap: 5px; }
-  .working { font-weight: 550; color: light-dark(#006849, #83f5cb); font-variant-numeric: tabular-nums; }
-  .quick { position: relative; display: none; }
-  .quick .ft-action, .card-actions .ft-action {
-    inline-size: 26px;
-    min-block-size: 26px;
-    color: color-mix(in srgb, var(--ink) 82%, var(--paper));
+  .ft-row.source {
+    --source-color: light-dark(#235db1, #92bfff);
+    background: color-mix(in srgb, var(--source-color) 6%, transparent);
+    padding-inline: 10px 7px;
+    gap: 8px;
+    flex-wrap: nowrap;
+    font-size: var(--fs-13);
+  }
+  .source :global(svg) { color: var(--source-color); }
+  .source-name { display: flex; min-inline-size: 0; flex: 1; }
+  .source-name span { color: var(--muted); }
+  .import-action {
+    color: var(--source-color);
+    background: color-mix(in srgb, currentColor 12%, transparent);
+    font-size: 12px;
+    font-weight: 600;
+    padding: 0 9px;
+    min-block-size: 23px;
     border-radius: 7px;
   }
-  .quick :global(svg) { stroke-width: 1.95; }
-  .quick .ft-action:is(:hover, :focus-visible) { color: var(--ink); background: color-mix(in srgb, var(--ink) 10%, transparent); }
-  .quick .ft-action[title="Delete"]:is(:hover, :focus-visible) { color: light-dark(#bc3030, #ff9999); }
-  .file-card:is(:hover, :focus-within, .menu-open) .quick { display: flex; }
-  .file-card:is(:hover, :focus-within, .menu-open) .indicators { display: none; }
-  @container (max-width: 360px) {
-    .ft-row.file-card { padding-inline: 10px; }
-    .file-name { font-size: 17px; }
-    .quick .ft-action { inline-size: 21px; }
-    .title-line { gap: 4px; }
-    .working span { display: none; }
-  }
-  @container (max-width: 260px) {
-    .file-info { font-size: 11px; gap: 4px; }
-    .file-info .folder-badge { max-inline-size: 28%; }
-    .ft-row.file-card { padding-inline: 6px; }
-    .file-info:has(:global(.save-status, .save-failed)) .language { display: none; }
-    .indicators:has(.favicons) > span:not(.favicons) { display: none; }
-  }
-  .compact .file-card { padding-block: 4px; gap: 0; }
-  .compact .title-line { block-size: 26px; }
-  .compact .file-name { font-size: 14px; line-height: 26px; }
-  .compact .file-name [lang="dv"] { font-size: 16px; }
+  .import-action:hover:enabled { background: color-mix(in srgb, currentColor 22%, transparent); }
 
   .ft-rename {
     flex: 1;
@@ -1751,23 +1626,9 @@
   /* Search results: a flat, scannable list grouped by where the match is. */
   .result-count { padding: 2px 14px 6px; color: var(--quiet); font-size: var(--fs-12); font-variant-numeric: tabular-nums; }
   .result-group { padding: 8px 14px 4px; color: var(--quiet); font-size: var(--fs-12); font-weight: 500; }
-  .folder-badge {
-    display: inline-flex;
-    align-items: center;
-    gap: 3px;
-    min-inline-size: 0;
-    max-inline-size: 100%;
-    padding: 0 5px;
-    border-radius: 5px;
-    background: var(--hover);
-    color: var(--muted);
-    font-size: 11px;
-    font-weight: 500;
-    line-height: 18px;
-  }
-  .folder-badge :global(svg) { flex: none; }
-  .folder-badge bdi { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .result-snippet {
+    flex-basis: 100%;
+    padding: 0 10px 6px;
     display: -webkit-box;
     overflow: hidden;
     -webkit-box-orient: vertical;
