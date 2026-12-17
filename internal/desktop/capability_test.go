@@ -220,7 +220,7 @@ func TestEveryServiceMethodRequiresCore(t *testing.T) {
 	services := []any{
 		NewAIService(gate, nil, nil), NewExportService(gate, nil, nil), NewLibraryService(gate, nil),
 		NewPluginService(gate, nil, nil, "", nil), NewPresentationService(gate, nil, nil, nil), NewSkillsService(gate, nil),
-		NewSpreadsheetService(gate, nil), NewUpdateService(gate, nil, nil), NewWorkspaceService(gate, nil, nil, nil),
+		NewSpreadsheetService(gate, nil), NewUpdateService(gate, nil, nil), NewWorkspaceService(gate, nil, nil, nil, nil),
 		NewWritingService(gate, nil), NewPluginHostService(gate, nil, nil),
 	}
 	contextType := reflect.TypeFor[context.Context]()

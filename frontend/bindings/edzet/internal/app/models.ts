@@ -191,6 +191,7 @@ export interface DocumentBlocks {
     "blocks": docmodel$0.BlockSummary[] | null;
     "warnings"?: docmodel$0.Warning[] | null;
     "changes"?: docmodel$0.Change[] | null;
+    "profile": any;
     "layout"?: { [_ in string]?: any } | null;
     "styles"?: string[] | null;
 }

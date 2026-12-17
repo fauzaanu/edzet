@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.41
+
+- **Document style profiles** give each document an English or Dhivehi starting point. Save custom profiles and override individual blocks. Faruma, MV Waheed and Source Serif 4 are included for offline use.
+- **Appearance** opens in the workspace with searchable controls for text, icons, spacing, document width and sidebars. Changes are saved on this device and can be reset individually.
+- **AI tools** can inspect, adjust and reset appearance. Agents can capture the Edzet interface directly.
+
 ## 0.4.4
 
 - **Document export** is available beside Document tools and from the workspace toolbar. The file download and right-click menus now offer Markdown PDF, HTML Design PDF when enabled, and plugin export formats for the selected document.

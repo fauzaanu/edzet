@@ -56,6 +56,10 @@ var (
 // Parse parses a document body. It never fails: problems become warnings.
 func Parse(body string, layout Layout, opts Options) *Document {
 	load()
+	if layout.Profile == nil {
+		layout.Profile = ProfileFor(opts.Direction, body)
+		layout.automaticProfile = true
+	}
 	dialect := layout.Dialect
 	if opts.Dialect != 0 {
 		dialect = opts.Dialect

@@ -1,5 +1,5 @@
 import { findSpec, sortStrings, Validation } from './attrs'
-import { parseStyles, type Layout, type Style } from './layout'
+import { applyProfile, parseStyles, type Layout, type Style } from './layout'
 import type { Document } from './parse'
 import { builtin, inheritable, schema } from './schema'
 import { safeFontFamily } from './values'
@@ -73,7 +73,7 @@ class Resolver {
   warnings: Warning[] = []
 
   constructor(layout: Layout, base: ResolveBase) {
-    this.layout = layout
+    this.layout = layout.automaticProfile ? applyProfile(layout, layout.profile, undefined, base) : layout
     this.base = base
   }
 

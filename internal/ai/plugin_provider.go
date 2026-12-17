@@ -44,7 +44,7 @@ type ProviderSink struct {
 	Text      func(string)
 	Thinking  func(string)
 	Heartbeat func()
-	CallTool  func(ctx context.Context, name string, args json.RawMessage) (bool, string)
+	CallTool  func(ctx context.Context, name string, args json.RawMessage) (ok bool, text string, images []string)
 }
 
 // ProviderHost calls plugin providers. op is status, models, quota, run or
@@ -463,11 +463,11 @@ func (d *pluginDriver) Run(ctx context.Context, req Request, emit func(Event)) e
 		Text:      func(delta string) { update(func() { stream.updateReply("", delta) }) },
 		Thinking:  func(delta string) { update(func() { stream.updateThinking("", delta) }) },
 		Heartbeat: func() { update(func() {}) },
-		CallTool: func(callCtx context.Context, name string, args json.RawMessage) (bool, string) {
+		CallTool: func(callCtx context.Context, name string, args json.RawMessage) (bool, string, []string) {
 			mu.Lock()
 			if settled.Load() || ctx.Err() != nil {
 				mu.Unlock()
-				return false, "Error: the run was stopped."
+				return false, "Error: the run was stopped.", nil
 			}
 			req.alive()
 			// Text before a tool call is narration, never the reply.
@@ -476,14 +476,14 @@ func (d *pluginDriver) Run(ctx context.Context, req Request, emit func(Event)) e
 			mu.Unlock()
 			defer inFlight.Done()
 			if tools == nil {
-				return false, "Error: Edzet's tools are not available for this run."
+				return false, "Error: Edzet's tools are not available for this run.", nil
 			}
 			callCtx, cancel := context.WithCancel(callCtx)
 			defer cancel()
 			defer context.AfterFunc(toolCtx, cancel)()
-			ok, text := tools.call(callCtx, name, string(args), redact, safe)
+			ok, text, images := tools.call(callCtx, name, string(args), redact, safe)
 			req.alive()
-			return ok, redact(text)
+			return ok, redact(text), images
 		},
 	})
 	stopTools()

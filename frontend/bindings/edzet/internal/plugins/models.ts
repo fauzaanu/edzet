@@ -281,6 +281,7 @@ export interface Provider {
 export interface ProviderToolResult {
     "ok": boolean;
     "text": string;
+    "images"?: string[] | null;
 }
 
 /**

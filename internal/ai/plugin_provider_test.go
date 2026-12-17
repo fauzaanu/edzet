@@ -195,11 +195,11 @@ func (r *plugRig) activity() []string {
 }
 
 func (r *plugRig) tool(callID, name, args string) (bool, string) {
-	ok, text, err := r.manager.ProviderCallTool(context.Background(), callID, name, json.RawMessage(args))
+	result, err := r.manager.ProviderCallTool(context.Background(), callID, name, json.RawMessage(args))
 	if err != nil {
 		r.t.Error(err)
 	}
-	return ok, text
+	return result.OK, result.Text
 }
 
 func (r *plugRig) toolNames() []string {
@@ -266,7 +266,7 @@ func TestPluginProviderRunStreamsToolsAndRedacts(t *testing.T) {
 	if r.manager.ResolveProviderCall(lateCall, "", "boom") == nil || r.manager.ProviderStream(lateCall, "text", "late") == nil {
 		t.Fatal("late answer accepted")
 	}
-	if _, _, err := r.manager.ProviderCallTool(t.Context(), lateCall, "edzet_list_projects", nil); err == nil {
+	if _, err := r.manager.ProviderCallTool(t.Context(), lateCall, "edzet_list_projects", nil); err == nil {
 		t.Fatal("late tool call accepted")
 	}
 	if after, _ := r.runner.Get(id); after.Text != run.Text || after.Status != "done" {
@@ -506,5 +506,41 @@ func TestTurningOpenRouterOffAndOn(t *testing.T) {
 	}
 	if value, found, err := rig.manager.Secrets().Get("openrouter", "apiKey"); err != nil || !found || value != "sk-or-v1-edzet-test-only" {
 		t.Fatal("the stored key did not survive")
+	}
+}
+
+func TestPluginProviderScreenshotIsImageOnly(t *testing.T) {
+	r := newPlugRig(t)
+	const pixel = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jLNsAAAAASUVORK5CYII="
+	var bridge *mcp.AppearanceBridge
+	bridge = mcp.NewAppearanceBridge(func(n mcp.AppearanceNotice) {
+		if _, err := bridge.Take(n.CallID); err != nil {
+			t.Error(err)
+			return
+		}
+		if err := bridge.Resolve(n.CallID, `{"mimeType":"image/png","data":"`+pixel+`"}`, ""); err != nil {
+			t.Error(err)
+		}
+	})
+	r.loop.SetAppearance(bridge)
+	r.run = func(callID string) {
+		result, err := r.manager.ProviderCallTool(t.Context(), callID, "edzet_call_tool", json.RawMessage(`{"name":"edzet_screenshot_ui","arguments":{}}`))
+		if err != nil || !result.OK || !slices.Equal(result.Images, []string{"data:image/png;base64," + pixel}) {
+			t.Errorf("missing provider screenshot, error %v", err)
+		}
+		if strings.Contains(result.Text, pixel) || strings.Contains(result.Text, "omitted") {
+			t.Error("provider received image bytes or placeholder as text")
+		}
+		_ = r.manager.ProviderStream(callID, "text", "Checked the workspace.")
+		_ = r.manager.ResolveProviderCall(callID, "", "")
+	}
+	r.start(ai.Request{})
+	if end := r.wait(); end.Status != "done" {
+		t.Fatalf("terminal: %v", end.Status)
+	}
+	events, _, _ := r.snapshot()
+	data, _ := json.Marshal(events)
+	if strings.Contains(string(data), pixel) {
+		t.Fatal("image sent to chat activity")
 	}
 }

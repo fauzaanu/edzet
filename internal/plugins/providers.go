@@ -94,8 +94,9 @@ type ProviderCancelEvent struct {
 
 // ProviderToolResult is what ProviderCallTool returns to the webview.
 type ProviderToolResult struct {
-	OK   bool   `json:"ok"`
-	Text string `json:"text"`
+	OK     bool     `json:"ok"`
+	Text   string   `json:"text"`
+	Images []string `json:"images,omitempty"`
 }
 
 // ProviderSink receives what a running call streams. Nil functions ignore it.
@@ -103,7 +104,7 @@ type ProviderSink struct {
 	Text      func(string)
 	Thinking  func(string)
 	Heartbeat func()
-	CallTool  func(ctx context.Context, name string, args json.RawMessage) (bool, string)
+	CallTool  func(ctx context.Context, name string, args json.RawMessage) (ok bool, text string, images []string)
 }
 
 type providerAnswer struct {
@@ -535,22 +536,22 @@ func (m *Manager) ProviderStream(callID, kind, text string) error {
 
 // ProviderCallTool runs an Edzet tool for a running call, through that run's
 // own MCP grant, which the plugin never sees.
-func (m *Manager) ProviderCallTool(ctx context.Context, callID, name string, args json.RawMessage) (bool, string, error) {
+func (m *Manager) ProviderCallTool(ctx context.Context, callID, name string, args json.RawMessage) (ProviderToolResult, error) {
 	if len(args) > maxProviderArgs || len(name) > 128 {
-		return false, "", invalid("the tool call exceeds 4 MiB")
+		return ProviderToolResult{}, invalid("the tool call exceeds 4 MiB")
 	}
 	call, err := m.providerCallByID(callID)
 	if err != nil {
-		return false, "", err
+		return ProviderToolResult{}, err
 	}
 	if call.op != "run" || call.sink.CallTool == nil {
-		return false, "", invalid("this AI provider call has no tools")
+		return ProviderToolResult{}, invalid("this AI provider call has no tools")
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	defer context.AfterFunc(call.ctx, cancel)()
-	ok, text := call.sink.CallTool(ctx, name, args)
-	return ok, text, nil
+	ok, text, images := call.sink.CallTool(ctx, name, args)
+	return ProviderToolResult{OK: ok, Text: text, Images: images}, nil
 }
 
 // ProviderSecrets returns the secret values a plugin stores, so the AI runner

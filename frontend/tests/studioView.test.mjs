@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import {
-  itemCurrent, leavesStudioView, modeChange, modeSelected, studioViews, studioViewTitle, studioViewToggleId, toggleStudioView,
+  closeAppearance, connectAppearance, openAppearance, itemCurrent, leavesStudioView, modeChange, modeSelected, studioViews, studioViewTitle, studioViewToggleId, toggleStudioView,
 } from '../src/lib/studioView.ts'
 
 const read = path => readFileSync(new URL(path, import.meta.url), 'utf8')
@@ -19,11 +19,14 @@ test('studio views are mutually exclusive and toggle closed', () => {
 
 test('every studio view has a title and a toggle to return focus to', () => {
   assert.equal(studioViewTitle('plugins'), 'Plugins')
+  assert.equal(studioViewTitle('appearance'), 'Appearance')
+  assert.equal(studioViewToggleId('appearance'), 'appearance-toggle')
   assert.equal(studioViewTitle('benchmark'), 'Benchmark')
   assert.equal(studioViewTitle(null), '')
   assert.equal(studioViewToggleId('plugins'), 'plugins-toggle')
   assert.equal(studioViewToggleId('benchmark'), 'benchmark-toggle')
   for (const view of Object.values(studioViews)) assert.ok(view.title && view.toggleId)
+  assert.match(read('../src/lib/components/Masthead.svelte'), /id="appearance-toggle"[^>]*aria-pressed=\{studioView === 'appearance'\}/)
   assert.match(read('../src/lib/components/Masthead.svelte'), /id="plugins-toggle"[^>]*aria-pressed=\{studioView === 'plugins'\}/)
   assert.match(read('../src/lib/components/Masthead.svelte'), /id="benchmark-toggle"[^>]*aria-pressed=\{studioView === 'benchmark'\}/)
 })
@@ -64,4 +67,25 @@ test('studio views render in the canvas stage and never cover or disable the sid
   assert.match(app, /hidden=\{!!pluginTab \|\| !!studioView\} inert=\{!!pluginTab \|\| !!studioView\}/)
   assert.match(app, /\{#if editor\.draft && !pluginTab && !studioView\}/)
   assert.doesNotMatch(read('../src/lib/components/PluginsView.svelte'), /\.plugins-view \{\s*position: absolute/)
+})
+
+test('Appearance tool navigation awaits the mounted panel and detaches on teardown', async () => {
+  const actions = []
+  const detach = connectAppearance({
+    async open(control) {
+      await new Promise(resolve => setImmediate(resolve))
+      actions.push(control)
+    },
+    async close() { actions.push('closed') },
+  })
+  try {
+    await openAppearance('document-width')
+    assert.deepEqual(actions, ['document-width'])
+    await openAppearance('theme')
+    await closeAppearance()
+    assert.deepEqual(actions, ['document-width', 'theme', 'closed'])
+  } finally {
+    detach()
+  }
+  await assert.rejects(openAppearance(), /not ready/)
 })

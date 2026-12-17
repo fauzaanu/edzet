@@ -1,4 +1,9 @@
 import { untrack } from 'svelte'
+import { appearance } from '../appearance/index.svelte'
+import {
+  MIN_SIDE_PANE_WIDTH, MAX_SIDE_PANE_WIDTH, DEFAULT_SIDE_PANE_WIDTH,
+  MIN_COMMENTS_PANEL_WIDTH, MAX_COMMENTS_PANEL_WIDTH, DEFAULT_COMMENTS_PANEL_WIDTH,
+} from '../appearance/layout'
 import {
   browserApi,
   BROWSER_ZOOM_STEP,
@@ -57,20 +62,15 @@ export type BrowserToolbarBar = 'adblock' | 'view' | null
 const OVERLAY_PREVIEW_TIMEOUT_MS = 120
 const MAX_PREVIEW_CACHE_ENTRIES = 8
 
-export const MIN_SIDE_PANE_WIDTH = 320
-export const MAX_SIDE_PANE_WIDTH = 960
-export const DEFAULT_SIDE_PANE_WIDTH = 460
-const SIDE_PANE_WIDTH_KEY = 'edzet.browser.side-pane-width'
+export {
+  MIN_SIDE_PANE_WIDTH, MAX_SIDE_PANE_WIDTH, DEFAULT_SIDE_PANE_WIDTH,
+  MIN_COMMENTS_PANEL_WIDTH, MAX_COMMENTS_PANEL_WIDTH, DEFAULT_COMMENTS_PANEL_WIDTH,
+}
 
 export const MIN_TRAIL_PANEL_WIDTH = 200
 export const MAX_TRAIL_PANEL_WIDTH = 520
 export const DEFAULT_TRAIL_PANEL_WIDTH = 280
 const TRAIL_PANEL_WIDTH_KEY = 'edzet.browser.trail-width'
-
-export const MIN_COMMENTS_PANEL_WIDTH = 260
-export const MAX_COMMENTS_PANEL_WIDTH = 520
-export const DEFAULT_COMMENTS_PANEL_WIDTH = 320
-const COMMENTS_PANEL_WIDTH_KEY = 'edzet.browser.comments-width'
 
 const FILE_SAVE_DEBOUNCE_MS = 350
 
@@ -101,14 +101,6 @@ function clampSidePaneWidth(width: number): number {
   return clampPanelWidth(width, MIN_SIDE_PANE_WIDTH, MAX_SIDE_PANE_WIDTH, DEFAULT_SIDE_PANE_WIDTH)
 }
 
-function loadSavedSidePaneWidth(): number {
-  return loadSavedPanelWidth(SIDE_PANE_WIDTH_KEY, MIN_SIDE_PANE_WIDTH, MAX_SIDE_PANE_WIDTH, DEFAULT_SIDE_PANE_WIDTH)
-}
-
-function saveSidePaneWidth(width: number): void {
-  savePanelWidth(SIDE_PANE_WIDTH_KEY, width)
-}
-
 function clampTrailPanelWidth(width: number): number {
   return clampPanelWidth(width, MIN_TRAIL_PANEL_WIDTH, MAX_TRAIL_PANEL_WIDTH, DEFAULT_TRAIL_PANEL_WIDTH)
 }
@@ -123,14 +115,6 @@ function saveTrailPanelWidth(width: number): void {
 
 function clampCommentsPanelWidth(width: number): number {
   return clampPanelWidth(width, MIN_COMMENTS_PANEL_WIDTH, MAX_COMMENTS_PANEL_WIDTH, DEFAULT_COMMENTS_PANEL_WIDTH)
-}
-
-function loadSavedCommentsPanelWidth(): number {
-  return loadSavedPanelWidth(COMMENTS_PANEL_WIDTH_KEY, MIN_COMMENTS_PANEL_WIDTH, MAX_COMMENTS_PANEL_WIDTH, DEFAULT_COMMENTS_PANEL_WIDTH)
-}
-
-function saveCommentsPanelWidth(width: number): void {
-  savePanelWidth(COMMENTS_PANEL_WIDTH_KEY, width)
 }
 
 function normalizeViewportRect(rect: BrowserViewportRect): BrowserViewportRect {
@@ -293,9 +277,9 @@ export class BrowserStore {
 
   surfaceMode = $state<BrowserSurfaceMode>('hidden')
   sidePaneOpen = $state(false)
-  sidePaneWidth = $state(loadSavedSidePaneWidth())
+  get sidePaneWidth() { return appearance.value('browser-width') }
   trailPanelWidth = $state(loadSavedTrailPanelWidth())
-  commentsPanelWidth = $state(loadSavedCommentsPanelWidth())
+  get commentsPanelWidth() { return appearance.value('notes-width') }
 
   findOpen = $state(false)
   findQuery = $state('')
@@ -2383,9 +2367,7 @@ export class BrowserStore {
   }
 
   setSidePaneWidth(width: number): void {
-    const next = clampSidePaneWidth(width)
-    this.sidePaneWidth = next
-    saveSidePaneWidth(next)
+    appearance.set('browser-width', clampSidePaneWidth(width))
   }
 
   setTrailPanelWidth(width: number): void {
@@ -2399,13 +2381,11 @@ export class BrowserStore {
   }
 
   setCommentsPanelWidth(width: number): void {
-    const next = clampCommentsPanelWidth(width)
-    this.commentsPanelWidth = next
-    saveCommentsPanelWidth(next)
+    appearance.set('notes-width', clampCommentsPanelWidth(width))
   }
 
   resetCommentsPanelWidth(): void {
-    this.setCommentsPanelWidth(DEFAULT_COMMENTS_PANEL_WIDTH)
+    appearance.reset('notes-width')
   }
 
   popToWorkspaceTab(): void {

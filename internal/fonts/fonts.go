@@ -25,7 +25,7 @@ var (
 	cached  []model.SystemFont
 )
 
-// List returns deduplicated, case-insensitively sorted system fonts.
+// List returns deduplicated, case-insensitively sorted bundled and system fonts.
 // Results are cached in memory unless refresh is true.
 func List(ctx context.Context, refresh bool) ([]model.SystemFont, error) {
 	if err := ctx.Err(); err != nil {
@@ -41,6 +41,14 @@ func List(ctx context.Context, refresh bool) ([]model.SystemFont, error) {
 	if err != nil {
 		return nil, err
 	}
+	for _, family := range families {
+		if !slices.ContainsFunc(fonts, func(f model.SystemFont) bool { return strings.EqualFold(family.Family, f.Family) }) {
+			fonts = append(fonts, family)
+		}
+	}
+	slices.SortFunc(fonts, func(a, b model.SystemFont) int {
+		return strings.Compare(strings.ToLower(a.Family), strings.ToLower(b.Family))
+	})
 	cached = fonts
 	return slices.Clone(cached), nil
 }

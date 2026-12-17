@@ -314,3 +314,21 @@ test('the picker, chat, quota and Setup name no provider; Setup deep-links a plu
   assert.equal(h.plugins.settingsRequest.tab, 'acme-settings')
   h.plugins.settingsRequest = null
 })
+
+test('tool screenshots reach the requesting provider as images without streaming their data', async () => {
+  const sent = []
+  const image = 'data:image/png;base64,iVBORw0KGgo='
+  const calls = new bridge.ProviderCalls({
+    stream: async (...args) => void sent.push(args),
+    callTool: async () => ({ ok: true, text: 'Captured', images: [image] }),
+    resolve: async (...args) => void sent.push(args),
+  }, fn => fn())
+  let answer
+  const provider = bridge.registeredProvider('p', {
+    id: 'q', name: 'Q', defaultModel: 'm', status: async () => ({}), listModels: async () => [],
+    run: async (_request, ctx) => { answer = await ctx.callTool('edzet_screenshot_ui', {}) },
+  })
+  await calls.handle({ callId: 'shot', pluginId: 'p', providerId: 'q', op: 'run', request: {} }, provider)
+  assert.deepEqual(answer, { ok: true, text: 'Captured', images: [image] })
+  assert.deepEqual(sent, [['shot', '', '']])
+})

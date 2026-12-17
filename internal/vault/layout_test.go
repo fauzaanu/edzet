@@ -181,3 +181,17 @@ func TestNewDocumentsUseDialectTwoAndPresets(t *testing.T) {
 		t.Fatalf("duplicate layout = %#v", copied.Layout)
 	}
 }
+
+func TestPortableProfileSnapshot(t *testing.T) {
+	file := require[vault.File](t)(vault.Parse("Profile.edzet", []byte("---\nedzet: 1\ntitle: Profile\n---\n\n# Title\n")))
+	raw := json.RawMessage(`{"dialect":2,"profile":{"defaults":{},"id":"review","name":"Review","styles":{"Heading1":{"dvFont":"MV Waheed"}}}}`)
+	check(t, file.SetLayout(raw))
+	reopened := require[vault.File](t)(vault.Parse("Profile.edzet", require[[]byte](t)(file.Bytes())))
+	if string(reopened.Layout()) != string(raw) {
+		t.Fatalf("profile round trip: %s", reopened.Layout())
+	}
+	layout, warnings := docmodel.ParseLayoutJSON(reopened.Layout())
+	if len(warnings) > 0 || layout.Styles["Heading1"].Props["dvFont"] != "MV Waheed" {
+		t.Fatalf("reopened profile: %+v %v", layout, warnings)
+	}
+}

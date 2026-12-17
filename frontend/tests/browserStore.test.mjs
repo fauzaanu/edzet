@@ -1321,7 +1321,9 @@ test('resizable Trails and Comments panel widths clamp, reset, persist, and rend
 
     store.setCommentsPanelWidth(440)
     assert.equal(store.commentsPanelWidth, 440)
-    assert.equal(storage.get('edzet.browser.comments-width'), '440')
+    assert.equal(JSON.parse(storage.get('edzet.appearance.v1'))['notes-width'], 440)
+    store.setSidePaneWidth(650)
+    assert.equal(JSON.parse(storage.get('edzet.appearance.v1'))['browser-width'], 650)
     store.setCommentsPanelWidth(999)
     assert.equal(store.commentsPanelWidth, 520)
     store.setCommentsPanelWidth(100)
@@ -1335,6 +1337,12 @@ test('resizable Trails and Comments panel widths clamp, reset, persist, and rend
     const store2 = new BrowserStore(bridge)
     assert.equal(store2.trailPanelWidth, 380)
     assert.equal(store2.commentsPanelWidth, 360)
+    assert.equal(store2.sidePaneWidth, 650)
+    const { appearance } = await server.ssrLoadModule('/src/lib/appearance/index.svelte.ts')
+    appearance.set('browser-width', 550)
+    assert.equal(store.sidePaneWidth, 550)
+    appearance.reset('browser-width')
+    assert.equal(store2.sidePaneWidth, 460)
 
     // Only Notes reserves canvas space.
     store.toggleCommentsPanel()
@@ -1345,6 +1353,8 @@ test('resizable Trails and Comments panel widths clamp, reset, persist, and rend
     assert.ok(html.includes('--comments-panel-width: 360px'))
     assert.ok(html.includes('role="separator"'))
     assert.ok(html.includes('aria-orientation="vertical"'))
+    appearance.reset('notes-width')
+    assert.equal(store.commentsPanelWidth, 320)
   } finally {
     globalThis.localStorage = prevStorage
   }

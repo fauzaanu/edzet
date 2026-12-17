@@ -10,6 +10,8 @@
   import { historyPreview } from '../stores/historyPreview.svelte'
   import { errorMessage } from '../api/errors'
   import { frameTask, streamText } from './frames'
+  import { appearance } from '../appearance/index.svelte'
+  import { maxSidebarWidth } from '../appearance/layout'
   import { CHAT_MIN_WIDTH, clampChatWidth, maxChatWidth } from './chatLayout'
   import ChatOptionsModal from '../components/ChatOptionsModal.svelte'
   import ModelPicker from '../components/ModelPicker.svelte'
@@ -56,7 +58,7 @@
   let { open, onclose, onsetup, reservedWidth = 0, canvasWidth, overlay = false, sidebarOpen = open, panel, panelTitle = '', panelIcon, panelHeading, onpanelclose }: {
     /** Whether Chat is the open view of the right sidebar. */
     open: boolean; onclose: () => void; onsetup: () => void
-    /** Width of the open docks chat sits beside; 0 while it overlays the workspace. */
+    /** Width of the rail and adjacent docks, or just the rail in overlay mode. */
     reservedWidth?: number; canvasWidth?: number; overlay?: boolean
     /** Whether the shared right sidebar is open, showing Chat or a panel. */
     sidebarOpen?: boolean
@@ -64,14 +66,14 @@
     panel?: Snippet; panelHeading?: Snippet; panelTitle?: string; panelIcon?: PluginIconComponent
     onpanelclose?: () => void
   } = $props()
-  const widthKey = 'edzet.chat.width'
   const fileLimit = 8
   let viewportWidth = $state(typeof window !== 'undefined' ? window.innerWidth : 1280)
   // Leave the canvas a comfortable width beside the open docks; chat overlays when that cannot fit.
-  const minWidth = $derived(Math.min(CHAT_MIN_WIDTH, viewportWidth))
-  const maxWidth = $derived(maxChatWidth(viewportWidth, reservedWidth, overlay, canvasWidth))
-  let requestedWidth = $state(readWidth())
-  const width = $derived(clampChatWidth(requestedWidth, viewportWidth, reservedWidth, overlay, canvasWidth))
+  const availableWidth = $derived(overlay ? Math.max(0, viewportWidth - reservedWidth) : viewportWidth)
+  const minWidth = $derived(Math.min(CHAT_MIN_WIDTH, availableWidth))
+  const maxWidth = $derived(Math.min(maxSidebarWidth, maxChatWidth(availableWidth, reservedWidth, overlay, canvasWidth)))
+  let dragWidth = $state<number>()
+  const width = $derived(clampChatWidth(dragWidth ?? appearance.value('chat-width'), availableWidth, reservedWidth, overlay, canvasWidth))
   let resizeStart: { x: number; width: number; pointer: number } | undefined
   let resizing = $state(false)
   let prompt = $state<HTMLTextAreaElement>()
@@ -321,16 +323,8 @@
     prompt?.setSelectionRange(end, end)
   }
 
-  function readWidth() {
-    try {
-      const saved = Number(localStorage.getItem(widthKey))
-      if (Number.isFinite(saved) && saved >= CHAT_MIN_WIDTH) return saved
-    } catch { /* Use the default size. */ }
-    return 400
-  }
-
-  function rememberWidth() {
-    try { localStorage.setItem(widthKey, String(requestedWidth)) } catch { /* Keep the session size. */ }
+  function rememberWidth(next: number) {
+    appearance.set('chat-width', Math.max(CHAT_MIN_WIDTH, Math.min(maxWidth, Math.round(next))))
   }
 
   function beginResize(event: PointerEvent) {
@@ -342,22 +336,22 @@
 
   function moveResize(event: PointerEvent) {
     if (resizeStart?.pointer !== event.pointerId) return
-    requestedWidth = Math.max(minWidth, Math.min(maxWidth, resizeStart.width + resizeStart.x - event.clientX))
+    dragWidth = Math.min(maxWidth, Math.round(resizeStart.width + resizeStart.x - event.clientX))
   }
 
   function endResize() {
     resizing = false
     if (!resizeStart) return
     resizeStart = undefined
-    rememberWidth()
+    if (dragWidth !== undefined) rememberWidth(dragWidth)
+    dragWidth = undefined
   }
 
   function resizeKey(event: KeyboardEvent) {
     const widths: Record<string, number> = { ArrowLeft: width + 16, ArrowRight: width - 16, Home: minWidth, End: maxWidth }
     if (!(event.key in widths)) return
     event.preventDefault()
-    requestedWidth = Math.max(minWidth, Math.min(maxWidth, widths[event.key]))
-    rememberWidth()
+    rememberWidth(widths[event.key])
   }
 
   function reportError(cause: unknown) {

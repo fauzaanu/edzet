@@ -39,3 +39,11 @@ Rules for vault storage, one-level folders, Rich Documents (`docmodel`), exports
 - Keep reading `.fuse` and `.dives` files found in a vault; saving one keeps its extension and format keys, and no existing user file is rewritten or renamed just to migrate. Preserve opaque unknown YAML frontmatter keys.
 - Never orphan data from an earlier name: keep an existing app data folder and default vault folder where they are, copy webview storage to the new bundle identifier (`com.edzet.app`) without removing the original, and keep loading earlier plugin manifests, `<vaultRoot>/.fusedocs/skills/`, environment variables, and webview routes.
 - Keep legacy SQLite tables and `.dives`/`.fuse`/`.edzet` frontmatter keys backward-compatible for zero data loss, while keeping retired legacy entities (Glossary, References, Custom Content Types, Styles, Letters, Outlines, Sections, and Project Create/Delete) out of active services, MCP tools, and prompts. Legacy `style_profiles` rows and `style_id` frontmatter in `.edzet`/`.fuse`/`.dives` files stay intact and inert.
+
+## Document style profiles
+
+Use **Page & Styles** to choose English, Dhivehi or a saved custom profile. Automatic chooses a base from the document direction and text. Opening a file without a profile leaves the file untouched. The Dhivehi profile uses Faruma for body text and MV Waheed for headings. English text uses Source Serif 4.
+
+Adjust the type and named styles, then save a custom profile to reuse it on this device. Each document keeps its own copy. Future library changes leave existing documents intact. Document defaults and named styles layer over the profile, and direct block and inline formatting take precedence.
+
+For agents, use `edzet_get_document_blocks` to inspect the profile and `edzet_update_document_layout` with a patch such as `{"profile":"dhivehi"}` or `{"profile":"english"}`. A custom profile holds `id`, `name`, `defaults` and `styles`. A patch of `{"profile":null}` restores automatic selection. Use `edzet_edit_document_blocks` for one-off overrides. Profiles live inside `edzet_layout` and do not use the retired style tables.

@@ -363,10 +363,21 @@ export function createClient(api) {
       const assistant = { role: 'assistant', content: turn.text, tool_calls: turn.calls }
       if (turn.reasoning.length) assistant.reasoning_details = turn.reasoning
       messages.push(assistant)
+      const parts = []
       for (const call of turn.calls) {
         ctx.signal.throwIfAborted()
-        messages.push({ role: 'tool', tool_call_id: call.id, content: await callTool(ctx, call.function) })
+        const result = await callTool(ctx, call.function)
+        messages.push({ role: 'tool', tool_call_id: call.id, content: result.text })
+        if (!result.ok || !Array.isArray(result.images)) continue
+        for (const url of result.images) {
+          if (typeof url !== 'string' || !imageResult(url)) continue
+          parts.push({ type: 'text', text: 'Tool output image from ' + call.function.name },
+            { type: 'image_url', image_url: { url } })
+        }
       }
+      // Keep the assistant's tool calls and all matching replies together.
+      // Vision models receive the images in the same format as attachments.
+      if (parts.length) messages.push({ role: 'user', content: parts })
     }
     throw new Error("OpenRouter: the model reached Edzet's limit of " + MAX_ROUNDS + ' tool rounds, so the reply is incomplete.')
   }
@@ -375,9 +386,9 @@ export function createClient(api) {
   async function callTool(ctx, { name, arguments: raw }) {
     let args
     try { args = JSON.parse(raw.trim() || '{}') } catch { args = null }
-    if (!args || typeof args !== 'object' || Array.isArray(args)) return 'Error: tool arguments must be one JSON object.'
-    if (!/^[A-Za-z0-9_.:-]{1,128}$/.test(name)) return 'Error: unknown tool.'
-    return (await ctx.callTool(name, args)).text
+    if (!args || typeof args !== 'object' || Array.isArray(args)) return { ok: false, text: 'Error: tool arguments must be one JSON object.' }
+    if (!/^[A-Za-z0-9_.:-]{1,128}$/.test(name)) return { ok: false, text: 'Error: unknown tool.' }
+    return ctx.callTool(name, args)
   }
 
   async function generateImage(request, ctx) {

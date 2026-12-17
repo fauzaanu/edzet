@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"edzet/internal/docmodel"
+	"edzet/internal/fonts"
 	"edzet/internal/vault"
 )
 
@@ -34,7 +35,7 @@ var richPage = template.Must(template.New("rich").Parse(`<!doctype html>
 <html lang="{{.Language}}" dir="{{.Direction}}">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline';{{if .ScriptHash}} script-src '{{.ScriptHash}}';{{end}} base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline';{{if .ScriptHash}} script-src '{{.ScriptHash}}';{{end}} base-uri 'none'; form-action 'none'; font-src data:">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{.Title}}</title>
 {{if .HeadTags}}{{.HeadTags}}
@@ -148,7 +149,7 @@ func richHTMLFromModel(d Document, m *richModel, headHTML string, mode htmlMode,
 		Direction: dir,
 		Title:     title,
 		HeadTags:  template.HTML(SanitizeHeadHTML(headHTML)),
-		BaseCSS:   template.CSS(docmodel.DocumentCSS()),
+		BaseCSS:   template.CSS(fonts.DocumentCSS() + docmodel.DocumentCSS()),
 		LayoutCSS: template.CSS(docmodel.CSS(m.res)),
 		DesignCSS: template.CSS(design),
 		Body:      template.HTML(body),

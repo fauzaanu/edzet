@@ -420,15 +420,35 @@ label input, label select, label textarea { color: var(--ink); font-weight: 400;
   flex: 1 0 auto;
   display: flex;
   flex-direction: column;
-  inline-size: min(816px, calc(100% - 48px));
-  margin: 24px auto 48px;
-  padding: clamp(56px, 9cqi, 72px) clamp(28px, 8cqi, 68px) 96px;
+  margin-inline: auto;
   background: var(--paper);
   border-radius: var(--r-paper);
   box-shadow: var(--paper-shadow);
 }
-@container desk (max-width: 560px) {
-  .sheet { inline-size: calc(100% - 24px); margin-block-start: 12px; }
+/* Only the editor desk uses these measurements. Keep room for the writing
+   surface and its margin marks even at the maximum spacing in a split view. */
+@media screen {
+  .writing-pane {
+    --desk-space: var(--appearance-document-gutter, 24px);
+    --desk-top: var(--appearance-document-top, 24px);
+  }
+  .writing-pane :is(article.sheet, .workspace-error) {
+    --sheet-width: min(var(--appearance-document-width, 816px),
+      max(min(280px, 100%), 100% - 2 * var(--desk-space)));
+    inline-size: var(--sheet-width);
+  }
+  article.sheet {
+    margin-block: var(--desk-top) var(--appearance-document-bottom, 48px);
+    padding-block: var(--appearance-document-padding-top, clamp(56px, 9cqi, 72px)) var(--appearance-document-padding-bottom, 96px);
+    padding-inline: min(var(--appearance-document-padding, clamp(28px, 8cqi, 68px)),
+      max(28px, (var(--sheet-width) - 180px) / 2));
+  }
+  @container desk (max-width: 560px) {
+    .writing-pane :is(article.sheet, .workspace-error) {
+      --desk-space: var(--appearance-document-gutter, 12px);
+      --desk-top: var(--appearance-document-top, 12px);
+    }
+  }
 }
 
 /* CLI badges in the setup dialog. */
@@ -651,7 +671,6 @@ button.popover-row:active:enabled { background: var(--pressed); }
   justify-content: space-between;
   align-items: center;
   gap: 12px;
-  inline-size: min(816px, calc(100% - 48px));
   margin: 16px auto 0;
   padding: 8px 8px 8px 14px;
   border-radius: var(--r-control);

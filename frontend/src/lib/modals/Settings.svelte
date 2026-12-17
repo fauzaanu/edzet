@@ -1,15 +1,14 @@
 <script lang="ts">
   import { tick, type Snippet } from 'svelte'
   import {
-    ChevronLeft, CircleArrowUp, Film, Globe, ImageOff, Image as ImageIcon, Minus, Monitor, Moon, Music, Palette, PenLine, Plus, Puzzle, RefreshCw,
-    Sparkles, Sun, Trash2, Upload,
+    ChevronLeft, CircleArrowUp, Film, Globe, ImageOff, Image as ImageIcon, Music, Palette, PenLine, Plus, Puzzle, RefreshCw,
+    SlidersHorizontal, Sparkles, Trash2, Upload,
   } from '@lucide/svelte'
   import { errorMessage } from '../api/errors'
   import { onSkillsChanged, SkillSource, skillsService, type SkillDetail, type SkillInfo } from '../api/skills'
   import { workspace, type MediaItem } from '../api/workspace'
   import { useModal } from '../components/Modal.svelte'
-  import AccentPicker from '../components/AccentPicker.svelte'
-  import FontPicker from '../components/FontPicker.svelte'
+  import AppearanceBasics from '../components/AppearanceBasics.svelte'
   import PluginSettingsHost from '../components/PluginSettingsHost.svelte'
   import { encodeMediaPath } from '../media'
   import { hooks } from '../plugins/core.svelte'
@@ -31,7 +30,7 @@
   ] as const
   type Section = (typeof coreSections)[number]['id'] | 'browser' | 'plugins'
 
-  let { initialSection }: { initialSection?: Section } = $props()
+  let { initialSection, onopenappearance }: { initialSection?: Section; onopenappearance?: () => void } = $props()
 
   // Enabled plugins with settings of their own: declared fields, or pages they draw themselves.
   // Browser has its own top-level section in Settings, so exclude it from the Plugins list here.
@@ -46,17 +45,6 @@
   ])
   let pluginChoice = $state('')
   const settingsPlugin = $derived(pluginsWithSettings.find(plugin => plugin.id === pluginChoice) ?? pluginsWithSettings[0])
-
-  const themes = [
-    { id: 'light', icon: Sun },
-    { id: 'dark', icon: Moon },
-    { id: 'system', icon: Monitor },
-  ] as const
-  const metrics = [
-    { key: 'fontSize', min: 12, max: 48, step: 1 },
-    { key: 'lineHeight', min: 1, max: 3, step: 0.05 },
-  ] as const
-  type Metric = (typeof metrics)[number]['key']
 
   // Settings asks the shared App modal for the 800x560 two-pane layout.
   const modal = useModal()
@@ -122,7 +110,6 @@
     }
   }
 
-  const busy = $derived(settings.saving)
   void settings.loadSystemFonts(false)
 
   let mediaItems = $state<MediaItem[]>([])
@@ -436,42 +423,12 @@
     return count + ' ' + word + (count === 1 ? '' : 's')
   }
 
-  function nudge(key: Metric, min: number, max: number, amount: number) {
-    if (busy) return
-    const value = Math.round((settings.appearance[key] + amount) * 100) / 100
-    const next = Math.max(min, Math.min(value, max))
-    if (next !== settings.appearance[key]) void settings.save({ [key]: next })
-  }
-
-  function changeMetric(input: HTMLInputElement, key: Metric) {
-    if (!input.value || !input.validity.valid || settings.saving) {
-      input.value = String(settings.appearance[key])
-      return
-    }
-    if (input.valueAsNumber !== settings.appearance[key]) void settings.save({ [key]: input.valueAsNumber })
-  }
 </script>
 
 {#snippet paneHead(title: string, actions?: Snippet)}
   <div class="pane-head">
     <h3 class="pane-title" id={tabsId + '-title'}>{title}</h3>
     {#if actions}<div class="pane-actions">{@render actions()}</div>{/if}
-  </div>
-{/snippet}
-
-{#snippet stepperRow(key: Metric, min: number, max: number, step: number)}
-  <div class="setting-row">
-    <label class="setting-label" for={'setting-' + key}>{t(key)}</label>
-    <div class="stepper">
-      <button class="ghost icon" type="button" title={t('decrease') + ' · ' + t(key)}
-        aria-label={t('decrease') + ' · ' + t(key)} aria-disabled={busy || settings.appearance[key] <= min}
-        onclick={() => nudge(key, min, max, -step)}><Minus size={14} /></button>
-      <input id={'setting-' + key} type="number" {min} {max} {step} value={settings.appearance[key]}
-        readonly={busy} onchange={event => changeMetric(event.currentTarget, key)} />
-      <button class="ghost icon" type="button" title={t('increase') + ' · ' + t(key)}
-        aria-label={t('increase') + ' · ' + t(key)} aria-disabled={busy || settings.appearance[key] >= max}
-        onclick={() => nudge(key, min, max, step)}><Plus size={14} /></button>
-    </div>
   </div>
 {/snippet}
 
@@ -499,29 +456,12 @@
       <section class="pane-section" aria-labelledby={tabsId + '-title'}>
         {@render paneHead('Appearance')}
         <p class="helper">Theme, accent color and interface font.</p>
-        <div class="rows">
-          <div class="setting-row">
-            <span class="setting-label" id="settings-theme">{t('theme')}</span>
-            <div class="segmented" role="group" aria-labelledby="settings-theme">
-              {#each themes as theme (theme.id)}
-                <button type="button" class="ghost" aria-pressed={settings.appearance.theme === theme.id} aria-disabled={settings.saving}
-                  onclick={() => { if (!settings.saving && settings.appearance.theme !== theme.id) void settings.save({ theme: theme.id }) }}>
-                  <theme.icon size={14} strokeWidth={1.75} />{t(theme.id)}
-                </button>
-              {/each}
-            </div>
-          </div>
-          <div class="setting-row">
-            <span class="setting-label">Accent color</span>
-            <AccentPicker />
-          </div>
-          <div class="setting-row">
-            <span class="setting-label">{t('interfaceFont')}</span>
-            <FontPicker label={t('interfaceFont')} value={settings.uiFont === 'system-ui' ? '' : settings.uiFont}
-              fonts={settings.systemFonts} filter="all" automaticLabel={t('system')} loading={settings.fontsLoading}
-              disabled={busy} onchange={font => void settings.setUIFont(font || 'system-ui')} />
-          </div>
-        </div>
+        <AppearanceBasics />
+        {#if onopenappearance}
+          <button type="button" class="customize" onclick={onopenappearance}>
+            <SlidersHorizontal size={14} />Customize appearance
+          </button>
+        {/if}
       </section>
     {:else if section === 'editor'}
       <section class="pane-section" aria-labelledby={tabsId + '-title'}>
@@ -533,23 +473,7 @@
         {@render paneHead('Editor', fontActions)}
         <p class="helper">Installed system fonts for the writing canvas. English text uses the English font; Thaana uses the Dhivehi font.</p>
         {#if settings.fontsError}<p class="error" role="alert">{settings.fontsError}</p>{/if}
-        <div class="rows">
-          <div class="setting-row">
-            <span class="setting-label">{t('dhivehiFont')}</span>
-            <FontPicker label={t('dhivehiFont')} value={settings.appearance.dhivehiFontFamily}
-              fonts={settings.systemFonts} filter="thaana" automaticLabel={t('automatic')} loading={settings.fontsLoading}
-              disabled={busy} onchange={font => void settings.save({ dhivehiFontFamily: font })} />
-          </div>
-          <div class="setting-row">
-            <span class="setting-label">{t('englishFont')}</span>
-            <FontPicker label={t('englishFont')} value={settings.appearance.englishFontFamily}
-              fonts={settings.systemFonts} filter="latin" automaticLabel={t('automatic')} loading={settings.fontsLoading}
-              disabled={busy} onchange={font => void settings.save({ englishFontFamily: font })} />
-          </div>
-          {#each metrics as { key, min, max, step } (key)}
-            {@render stepperRow(key, min, max, step)}
-          {/each}
-        </div>
+        <AppearanceBasics writing />
         <h4 class="group-title">Preview</h4>
         <p class="type-sample" dir="auto" aria-label="Font preview">
           <span dir="auto">The quick brown fox</span>
@@ -891,7 +815,7 @@
   .group-title { margin-block: 16px 8px; color: var(--ink); font-size: var(--fs-13); font-weight: 600; }
   .empty { padding: 14px 0; color: var(--quiet); font-size: var(--fs-13); }
 
-  .rows, .media-list, .skill-list {
+  .media-list, .skill-list {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     padding-inline: 14px;
@@ -910,42 +834,8 @@
     font-size: var(--fs-control);
     font-weight: 400;
   }
-  .setting-row + .setting-row { border-block-start: 1px solid var(--line); }
-  .setting-row > :global(.font-picker) { inline-size: 100%; }
+  .customize { margin-block-start: 14px; }
   .setting-label { color: var(--ink); font-size: var(--fs-13); font-weight: 500; }
-  .segmented {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 2px;
-    padding: 2px;
-    border-radius: var(--r-control);
-    background: var(--surface);
-    box-shadow: inset 0 0 0 1px var(--line);
-  }
-  .segmented button { min-block-size: 28px; padding-inline: 6px; gap: 5px; border-radius: 6px; color: var(--muted); font-size: var(--fs-13); }
-  .segmented button[aria-pressed="true"] { background: var(--elevated); color: var(--ink); box-shadow: var(--raise-1); }
-  .stepper {
-    display: grid;
-    grid-template-columns: 32px minmax(0, 1fr) 32px;
-    align-items: center;
-    border-radius: var(--r-control);
-    background: var(--surface);
-    box-shadow: inset 0 0 0 1px var(--line);
-  }
-  .stepper:focus-within { box-shadow: inset 0 0 0 1px var(--field-line); }
-  .stepper input[type="number"] {
-    inline-size: 100%;
-    border: 0;
-    border-inline: 1px solid var(--line);
-    border-radius: 0;
-    background: transparent;
-    text-align: center;
-    font-variant-numeric: tabular-nums;
-    appearance: textfield;
-  }
-  .stepper input::-webkit-inner-spin-button { appearance: none; }
-  .stepper button { inline-size: 32px; min-block-size: 32px; border-radius: var(--r-control); color: var(--muted); }
-  .stepper button[aria-disabled="true"] { color: var(--quiet); }
   .type-sample {
     display: grid;
     gap: 4px;
@@ -1082,9 +972,5 @@
     .summary, .media-row { flex-wrap: wrap; }
     .row-confirm { margin-inline-start: auto; }
     .media-info, .summary-text { flex-basis: 110px; }
-    .segmented button { gap: 3px; padding-inline: 2px; font-size: var(--fs-12); }
-  }
-  @container preferences (max-width: 270px) {
-    .segmented button :global(svg) { display: none; }
   }
 </style>

@@ -346,6 +346,5 @@ func (s *PluginService) ProviderCallTool(ctx context.Context, callID, name, args
 	if err := s.check(ctx); err != nil {
 		return plugins.ProviderToolResult{}, err
 	}
-	ok, text, err := s.plugins.ProviderCallTool(ctx, callID, name, json.RawMessage(argsJSON))
-	return plugins.ProviderToolResult{OK: ok, Text: text}, err
+	return s.plugins.ProviderCallTool(ctx, callID, name, json.RawMessage(argsJSON))
 }

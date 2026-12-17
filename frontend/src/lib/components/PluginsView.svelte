@@ -980,7 +980,7 @@
             {@const saved = secretSaved(item.value)}
             {@const shown = !!secretVisible[field.key]}
             <div class="secret">
-              <input id={item.id} type={shown ? 'text' : 'password'} dir="ltr" autocomplete="off" autocapitalize="off"
+              <input id={item.id} data-private type={shown ? 'text' : 'password'} dir="ltr" autocomplete="off" autocapitalize="off"
                 spellcheck="false" value={secretText[field.key] ?? ''}
                 placeholder={saved ? 'Saved. Type to replace it' : field.placeholder || 'Not set'}
                 oninput={event => { secretText[field.key] = event.currentTarget.value }}

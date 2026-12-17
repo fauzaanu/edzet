@@ -1,8 +1,9 @@
-// Studio views are full-canvas utility views (Plugins, Benchmark). One shows at a time, inside the
+// Studio views are full-canvas utility views (Plugins, Benchmark, Appearance). One shows at a time, inside the
 // main content area under the top bar, and nothing else is highlighted while it shows.
 // A new view is one entry here plus its component in App.svelte.
 
 export const studioViews = {
+  appearance: { title: 'Appearance', toggleId: 'appearance-toggle' },
   plugins: { title: 'Plugins', toggleId: 'plugins-toggle' },
   benchmark: { title: 'Benchmark', toggleId: 'benchmark-toggle' },
 } as const satisfies Record<string, { title: string; toggleId: string }>
@@ -42,4 +43,27 @@ export function modeChange(current: string, mode: string): { view: null; switchM
 /** Opening another item leaves a studio view; the same item coming back after a reload does not. */
 export function leavesStudioView(lastOpenId: string | undefined, openId: string | undefined): boolean {
   return !!openId && openId !== lastOpenId
+}
+
+// The shell owns the mounted view. Tool calls await the lazy chunk and any
+// scrolling before they report a change or capture the workspace.
+interface AppearanceNavigation {
+  open(control?: string): Promise<void>
+  close(): Promise<void>
+}
+
+let navigation: AppearanceNavigation | undefined
+
+export function connectAppearance(actions: AppearanceNavigation) {
+  navigation = actions
+  return () => { if (navigation === actions) navigation = undefined }
+}
+
+export async function openAppearance(control?: string) {
+  if (!navigation) throw new Error('The workspace is not ready.')
+  await navigation.open(control)
+}
+
+export async function closeAppearance() {
+  await navigation?.close()
 }

@@ -16,16 +16,18 @@ const LayoutKey = "edzet_layout"
 // Layout is the typed view of edzet_layout. Unknown keys are not represented
 // here; they stay in the stored JSON and in the file.
 type Layout struct {
-	Dialect   int               `json:"dialect,omitempty"`
-	Page      Page              `json:"page"`
-	Defaults  Props             `json:"defaults,omitempty"`
-	Styles    map[string]*Style `json:"styles,omitempty"`
-	Headers   map[string]*Band  `json:"headers,omitempty"`
-	Footers   map[string]*Band  `json:"footers,omitempty"`
-	Watermark *Watermark        `json:"watermark,omitempty"`
-	Numbering Numbering         `json:"numbering"`
-	Notes     Notes             `json:"notes"`
-	Comments  map[string]*Note  `json:"comments,omitempty"`
+	automaticProfile bool
+	Profile          any               `json:"profile,omitempty"`
+	Dialect          int               `json:"dialect,omitempty"`
+	Page             Page              `json:"page"`
+	Defaults         Props             `json:"defaults,omitempty"`
+	Styles           map[string]*Style `json:"styles,omitempty"`
+	Headers          map[string]*Band  `json:"headers,omitempty"`
+	Footers          map[string]*Band  `json:"footers,omitempty"`
+	Watermark        *Watermark        `json:"watermark,omitempty"`
+	Numbering        Numbering         `json:"numbering"`
+	Notes            Notes             `json:"notes"`
+	Comments         map[string]*Note  `json:"comments,omitempty"`
 }
 
 // Page is the page setup. Lengths are twips.
@@ -226,7 +228,7 @@ func ParseLayout(raw any) (Layout, []Warning) {
 	if root == nil {
 		root = map[string]any{}
 	}
-	known := map[string]bool{"dialect": true, "page": true, "defaults": true, "styles": true, "headers": true, "footers": true, "watermark": true, "numbering": true, "notes": true, "comments": true}
+	known := map[string]bool{"dialect": true, "profile": true, "page": true, "defaults": true, "styles": true, "headers": true, "footers": true, "watermark": true, "numbering": true, "notes": true, "comments": true}
 	for _, key := range sortedKeys(root) {
 		if !known[key] {
 			v.add(WarnUnknownLayoutKey, "unknown key edzet_layout."+key)
@@ -248,7 +250,7 @@ func ParseLayout(raw any) (Layout, []Warning) {
 	layout.Numbering = parseNumbering(v, root["numbering"])
 	layout.Notes = parseNotes(v, root["notes"])
 	layout.Comments = parseComments(v, root["comments"])
-	return layout, v.warnings
+	return applyProfile(v, layout, root["profile"], ResolveBase{}), v.warnings
 }
 
 func sortedKeys(m map[string]any) []string {
@@ -850,6 +852,13 @@ func MergePatch(target, patch any) any {
 		if v == nil {
 			delete(tm, k)
 			continue
+		}
+		// A named profile is a whole snapshot, even when the previous
+		// profile was also custom.
+		if profile, ok := v.(map[string]any); k == "profile" && ok {
+			if _, replacing := profile["id"]; replacing {
+				delete(tm, k)
+			}
 		}
 		tm[k] = MergePatch(tm[k], v)
 	}

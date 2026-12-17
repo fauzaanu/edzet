@@ -28,10 +28,9 @@
   import PageSheet from './PageSheet.svelte'
   import RichStyle from './RichStyle.svelte'
   import { parseAttrList } from '../docmodel/attrs'
-  import { dialectOf, mergePatch, parseLayout } from '../docmodel/layout'
-  import { styleAttr } from '../docmodel/css'
-  import { resolve } from '../docmodel/resolve'
-  import { parse } from '../docmodel/parse'
+  import { dialectOf, mergePatch, withAutomaticProfile } from '../docmodel/layout'
+  import { profileFor } from '../docmodel/parse'
+  import { classicType, typePlaceholder, typingStyle } from './documentType'
   import { showInTopLayer, type CaretAnchor } from './slash'
   import { alignSourceToText, diffEdit, locateInNodes, remapRanges, renderedOffsets, replaceFenceSource, sourceOffset } from './decorations'
   import PluginSuggester from './PluginSuggester.svelte'
@@ -159,13 +158,23 @@
   let layoutKey = $derived(JSON.stringify(layout ?? null))
   let baseFonts = $derived({ dhivehiFont: settings.appearance.dhivehiFontFamily, englishFont: settings.appearance.englishFontFamily,
     lineHeight: settings.appearance.lineHeight })
-  let rich = $derived(richContext(JSON.parse(layoutKey), normalizeDocumentDirection(direction), untrack(() => title), baseFonts))
+  // Detect the script from the real text, never from the placeholder that
+  // replaces the active block. Keep classic Markdown on its original parser.
+  const stored = $derived(richContext(JSON.parse(layoutKey), normalizeDocumentDirection(direction), untrack(() => title), baseFonts))
+  const automatic = $derived(profileFor(direction, body))
+  const typeContext = $derived.by(() => {
+    const context = stored ?? richContext({ dialect: 1 }, normalizeDocumentDirection(direction), untrack(() => title), baseFonts)!
+    return context.layout.profile ? context : { ...context, layout: withAutomaticProfile(context.layout, automatic) }
+  })
+  const rich = $derived(stored ? typeContext : null)
+  const typography = $derived(richParse('', typeContext).resolved)
+  const placeholder = $derived(typePlaceholder(activeText, HOLE))
   let skeleton = $derived.by(() => {
     if (!rich) return ''
     if (!editing) return body
     const before = prefix + (editing.padding?.before ?? '')
     const after = (editing.padding?.after ?? '') + suffix
-    return before + HOLE + after
+    return before + placeholder + after
   })
   let richPage = $derived(rich ? richParse(skeleton, rich) : null)
   let previousBlocks = $derived<MarkdownBlock[]>(richPage
@@ -217,21 +226,19 @@
       ? (detectBlockDirection(displayed) ?? resolvedDocumentDirection)
       : explicitDirection)
   // The textarea wears the block's resolved type.
-  const TYPED = ['dvFont', 'enFont', 'size', 'dvSize', 'weight', 'bold', 'italic', 'color', 'align', 'lineHeight', 'indent', 'indentEnd', 'firstLine', 'hanging']
   let activeStyle = $derived.by(() => {
-    if (!richPage || !holeBlock) return undefined
-    const level = /^ {0,3}(#{1,6})\s/.exec(displayed)?.[1]?.length
-    const resolved = richPage.resolved
-    const props = { ...(resolved.blocks[holeBlock.ref] ?? resolved.normal),
-      ...(level ? resolved.styles['Heading' + level]?.chain : {}), ...holeBlock.attrs }
-    if (!pageSetup) delete props.color
-    return styleAttr(Object.fromEntries(Object.entries(props).filter(([key]) => TYPED.includes(key))))
+    if (!editing) return undefined
+    const props = richPage && holeBlock ? richPage.resolved.blocks[holeBlock.ref] : undefined
+    return typingStyle(props ?? classicType(typography, activeKind), activeBlockDirection === 'rtl', pageSetup)
   })
   let parsedLayout = $derived(rich?.layout ?? null)
   let pageSetup = $derived(!!parsedLayout?.page.set)
   const bandSlots = (kind: 'headers' | 'footers') => {
     const band = parsedLayout?.[kind]?.default
-    return band && !band.none ? { start: band.start?.text, center: band.center?.text, end: band.end?.text, rule: band.rule } : null
+    if (!band || band.none) return null
+    const type = { ...typography.normal, ...typography.styles[kind === 'headers' ? 'Header' : 'Footer']?.chain }
+    return { start: band.start?.text, center: band.center?.text, end: band.end?.text, rule: band.rule,
+      style: typingStyle(type, resolvedDocumentDirection === 'rtl', true) }
   }
 
   function blockKind(token?: Token): string {
@@ -568,7 +575,7 @@
       ...(span ? attrObject(body.slice(span.textEnd + 1, span.end)) : {}) }
   })
   let formatStyles = $derived(format
-    ? Object.values((richPage?.resolved ?? resolve(parse('', parseLayout(layout ?? {}).layout))).styles)
+    ? Object.values(typography.styles)
     : [])
 
   function applyFormat(patch: AttrPatch, layoutPatch?: (attrs: Record<string, unknown>) => Record<string, unknown>) {
@@ -2755,7 +2762,7 @@
 
   $effect(() => {
     // Layout and selection geometry can change after a reactive update.
-    void [displayed, resolvedDocumentDirection, activeBlockDirection, settings.fontStack, settings.appearance.fontSize,
+    void [displayed, activeStyle, resolvedDocumentDirection, activeBlockDirection, settings.fontStack, settings.appearance.fontSize,
       settings.appearance.lineHeight, viewportWidth, viewportHeight]
     queuePosition()
   })
@@ -2890,7 +2897,7 @@
 {#snippet activeBlock()}
   {#if tableEditing && editing}
     {#key editSession}
-      <div class="writing-table" dir={activeBlockDirection}>
+      <div class="writing-table" dir={activeBlockDirection} style={activeStyle}>
         <TableEditor source={displayed} {disabled} onchange={next => acceptInput(next, { key: '', activeBlock: editing?.start ?? null })} onexit={() => void exitBlock()} />
       </div>
     {/key}
@@ -3060,6 +3067,7 @@
 {#snippet writingPage()}
 <!-- svelte-ignore a11y_no_static_element_interactions (The context menu supplements standard keyboard editing.) -->
 <div class="writing-body" class:keyboard-marks={keyboardMarks} class:paged={pageSetup} class:ez-rich={!!rich} bind:this={writingBody} dir={resolvedDocumentDirection}
+  style:--editor-type-scale={settings.appearance.fontSize / 20}
   lang={resolvedDocumentDirection === 'rtl' ? 'dv' : 'en'} oncontextmenu={previewMenu}
   onpointermove={pointerMoved} onpointerleave={() => { pointerPos = null; scheduleHoverDismiss() }} aria-describedby={hintId}>
   {#if richPage}
@@ -3080,7 +3088,7 @@
 {/snippet}
 
 <span id={hintId} class="canvas-hint">Press Escape to leave a block; Tab then moves focus.</span>
-{#if rich}<RichStyle context={rich} />{/if}
+<RichStyle context={typeContext} editorId={hintId} classic={!rich} />
 {#if pageSetup}
   <PageSheet layout={parsedLayout} hasPageSetup direction={resolvedDocumentDirection} {title} headerSlots={bandSlots('headers')}
     footerSlots={bandSlots('footers')} watermark={parsedLayout?.watermark ?? null}
@@ -3113,6 +3121,13 @@
 
 <style>
   .canvas-hint { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  /* The editor size preference scales the text and its measurement together.
+     Leave print sizes, margin tools and the paginated preview alone. */
+  @media screen {
+    .writing-input, .writing-preview :global(.markdown-content), .writing-table :global(.cells) {
+      zoom: var(--editor-type-scale, 1);
+    }
+  }
   .writing-input.ez-typed > :is(textarea, .text-measure) {
     font: inherit; color: inherit; line-height: inherit; text-align: inherit; text-indent: inherit; tab-size: 36pt;
   }

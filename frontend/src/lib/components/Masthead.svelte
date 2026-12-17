@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy, tick } from 'svelte'
   import { t } from '../i18n.svelte'
-  import { Ellipsis, FileDown, Files, FileCog, Globe, History, Gauge, Settings, PanelLeftOpen, Plug, Puzzle, Redo2, RotateCcw, Undo2 } from '@lucide/svelte'
+  import { Ellipsis, FileDown, Files, FileCog, Globe, History, Gauge, Palette, Settings, PanelLeftOpen, Plug, Puzzle, Redo2, RotateCcw, Undo2 } from '@lucide/svelte'
   import { browserFeature } from '../browser/feature.svelte'
   import { browserStore } from '../stores/browser.svelte'
   import { editor } from '../stores/editor.svelte'
@@ -28,7 +28,7 @@
   import MoreOptions, { type ToolPanel } from '../popovers/MoreOptions.svelte'
 
   export type Panel = ToolPanel | 'mcp'
-  let { toolsOpen = false, onopen, onreview, onmailmerge, active: textOpen, deck = false, sheet = false, page = '', studioView, studioViewTitle, ontoggleplugins, ontogglebenchmark, ontogglebrowser, onexported }: {
+  let { toolsOpen = false, onopen, onreview, onmailmerge, active: textOpen, deck = false, sheet = false, page = '', studioView, studioViewTitle, ontoggleplugins, ontoggleappearance, ontogglebenchmark, ontogglebrowser, onexported }: {
     toolsOpen?: boolean
     onopen: (panel: Panel) => void
     onreview: () => void
@@ -45,6 +45,7 @@
     studioView: StudioViewId | null
     studioViewTitle: string
     ontoggleplugins: () => void
+    ontoggleappearance: () => void
     ontogglebenchmark: () => void
     ontogglebrowser?: () => void
     onexported: (file: { path: string; filename: string }) => void
@@ -273,6 +274,10 @@
       {@render exportMenu(true)}
       <button type="button" class="icon ghost" title={t('settings')} aria-label={t('settings')} onclick={() => onopen('settings')}>
         <Settings size={16} strokeWidth={1.75} />
+      </button>
+      <button id="appearance-toggle" type="button" class="icon ghost" aria-label="Appearance" aria-pressed={studioView === 'appearance'}
+        title="Adjust appearance" onclick={ontoggleappearance}>
+        <Palette size={16} strokeWidth={1.75} />
       </button>
       <button id="plugins-toggle" type="button" class="icon ghost" aria-label={t('plugins')} aria-pressed={studioView === 'plugins'}
         title={t('pluginsOpenTitle')} onclick={ontoggleplugins}>

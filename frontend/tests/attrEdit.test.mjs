@@ -124,3 +124,42 @@ test('the page preview carries the paginator contract', () => {
   assert.match(html, /data-ez-band="header:first" data-ez-none="true"/)
   assert.notEqual(preview.findClicked(parsed, 'Inside callout', 'T'), null)
 })
+
+test('classic headings and the active rich placeholder keep the document profile', async () => {
+  const type = await server.ssrLoadModule('/src/lib/editor/documentType.ts')
+  const { withAutomaticProfile } = await server.ssrLoadModule('/src/lib/docmodel/layout.ts')
+  const { profileFor } = await server.ssrLoadModule('/src/lib/docmodel/parse.ts')
+  const heading = '# ދިވެހި'
+  const context = md.richContext({ dialect: 1 }, 'auto')
+  context.layout = withAutomaticProfile(context.layout, profileFor('auto', heading))
+  const classic = md.richParse('', context)
+  const css = type.editorTypeCSS(classic.resolved, 'hint-1', true)
+  assert.match(css, /Source Serif 4.*Faruma/)
+  assert.match(css, /h1\{[^}]*MV Waheed/)
+  assert.match(css, /Noto Sans Thaana/)
+  const placeholder = type.typePlaceholder(heading, '\uE000')
+  const parsed = md.richParse(placeholder, context)
+  const props = parsed.resolved.blocks[parsed.units[0].block.ref]
+  assert.equal(props.dvFont, 'MV Waheed')
+  assert.equal(parsed.resolved.normal.dvFont, 'Faruma')
+  assert.equal(type.typingStyle(props, true, false), type.typingStyle(type.classicType(classic.resolved, 'h1'), true, false))
+})
+
+test('custom document type yields to direct heading formatting while editing and in page preview', async () => {
+  const type = await server.ssrLoadModule('/src/lib/editor/documentType.ts')
+  const context = md.richContext({
+    dialect: 2,
+    profile: { id: 'custom', name: 'Custom', defaults: { enFont: 'Georgia' }, styles: { Heading1: { size: '30pt' } } },
+    styles: { Heading1: { size: '27pt' } },
+  }, 'auto')
+  const source = '# Title {enFont="Courier New" size=22pt}'
+  const parsed = md.richParse(type.typePlaceholder(source, '\uE000'), context)
+  const props = parsed.resolved.blocks[parsed.units[0].block.ref]
+  const typing = type.typingStyle(props, false, false)
+  assert.match(typing, /Courier New/)
+  assert.match(typing, /font-size:22pt/)
+  const page = preview.previewDocument(md.richParse(source, context), { title: '', date: '2026-01-15' })
+  assert.match(page, /\.ez-style-Heading1\{[^}]*font-size:27pt/)
+  assert.match(page, /<h1[^>]*Courier New[^>]*font-size:22pt/)
+  assert.match(page, /font-family:"Georgia"/)
+})

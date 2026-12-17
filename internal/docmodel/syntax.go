@@ -38,6 +38,7 @@ var syntaxTopics = map[string]string{
 - Table styles live in edzet_layout.styles with type: table (borders, headerBg, stripe, padding).`,
 	"page": `# Page setup (edzet_layout, patched with edzet_update_document_layout)
 - page: {size: A4|A3|A5|B5|Letter|Legal|custom, width, height, orientation: portrait|landscape, margins: {top, bottom, start, end, header, footer, gutter}, mirrorMargins, verticalAlign, columns: {count, gap, rule}, border: {line: "1pt solid #333333", offset, pages: all|first|notFirst}, background}
+- profile: english or dhivehi, or a full custom snapshot such as {id: editorial, name: Editorial, defaults: {enFont: "Source Serif 4", dvFont: Faruma, size: "12pt", lineHeight: 1.6}, styles: {Heading1: {dvFont: "MV Waheed", size: "22pt"}}}. Supplying a snapshot replaces the old profile. Use null to follow document direction or the first strong letter. Document defaults, named styles and block or span attributes override the profile.
 - defaults: {font: {dhivehi: "MV Faseyha", english: "Georgia"}, size, dhivehiSize, lineHeight, dhivehiLineHeight, color, spaceAfter, tabWidth, digits: latin|arabic-indic}
 - styles: {Name: {basedOn, next, type: paragraph|character|table, ...properties}}. Built in: Normal Title Subtitle Heading1-6 Quote Caption Code ListParagraph TableText TableHeader Header Footer FootnoteText TOC1-6 Signature.
 - headers / footers: {default: {start: "{title}", center: "", end: "{page} / {pages}", rule: true}, first: none, even: {...}, <name>: {...}}. A slot is one line of inline Markdown or {blocks: "markdown"}.

@@ -4,21 +4,25 @@ import (
 	"bytes"
 	"html/template"
 	"strings"
+
+	"edzet/internal/fonts"
 )
 
 var page = template.Must(template.New("document").Parse(`<!doctype html>
 <html lang="{{.Language}}" dir="{{.Direction}}">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; font-src data:">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{.Title}}</title>
 {{if .HeadTags}}{{.HeadTags}}
 {{end}}<style>
+{{.FontCSS}}
   :root { --writing-font: {{.WritingFont}}; }
   @page { size: A4; }
   body { font-family: var(--writing-font); font-size: 12pt; line-height: 1.8; margin: 0 auto; max-width: 44rem; }
   main { padding-inline: 1rem; overflow-wrap: anywhere; }
+  {{if eq .Language "dv"}}h1, h2, h3, h4, h5, h6 { font-family: "MV Waheed", var(--writing-font); }{{end}}
   h1, h2 { line-height: 1.4; break-after: avoid; }
   h1 { font-size: 1.65em; }
   h2 { font-size: 1.25em; }
@@ -88,11 +92,13 @@ func HTMLWithHead(d Document, headHTML string) ([]byte, error) {
 		HeadTags        template.HTML
 		CustomCSS       template.CSS
 		WritingFont     template.CSS
+		FontCSS         template.CSS
 	}{
 		Document:    d,
 		Blocks:      make([]htmlBlock, 0, len(d.Blocks)),
 		CustomCSS:   template.CSS(css),
 		WritingFont: template.CSS(d.Typography.Stack()),
+		FontCSS:     template.CSS(fonts.DocumentCSS()),
 		HeadTags:    template.HTML(SanitizeHeadHTML(headHTML)),
 	}
 	if strings.TrimSpace(d.RenderedHTML) != "" {

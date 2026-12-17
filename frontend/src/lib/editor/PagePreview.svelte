@@ -1,6 +1,7 @@
 <script lang="ts">
   // The exact page layout, read only: a sandboxed frame running the paginator.
   import { richContext, richDocumentBlocks, type MarkdownDirection } from '../markdown'
+  import { documentFontCSS } from '../documentFonts'
   import { localMarkdownMedia } from '../media'
   import { htmlDesign } from '../htmlDesign/feature.svelte'
   import { cleanStylesheet } from '../plugins/sanitize'
@@ -67,7 +68,7 @@
   <\/script>`
   const source = $derived(previewDocument(parsed, {
     title, date: new Date().toISOString().slice(0, 10),
-    css: (htmlDesign.enabled && htmlCss ? cleanStylesheet(htmlCss) : '') + screen,
+    css: documentFontCSS + (htmlDesign.enabled && htmlCss ? cleanStylesheet(htmlCss) : '') + screen,
     image: path => {
       const media = localMarkdownMedia(path)
       return media ? new URL(media.url, window.location.href).href : path

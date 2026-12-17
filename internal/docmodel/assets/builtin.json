@@ -1,5 +1,34 @@
 {
   "version": 1,
+  "profiles": {
+    "english": {
+      "id": "english", "name": "English",
+      "defaults": {"enFont": "Source Serif 4", "dvFont": "Faruma", "size": "12pt", "lineHeight": 1.5, "spaceAfter": "6pt"},
+      "styles": {}
+    },
+    "dhivehi": {
+      "id": "dhivehi", "name": "Dhivehi",
+      "defaults": {"enFont": "Source Serif 4", "dvFont": "Faruma", "size": "13pt", "lineHeight": 1.85, "spaceAfter": "6pt"},
+      "styles": {
+        "Title": {"dvFont": "MV Waheed"},
+        "Heading1": {"dvFont": "MV Waheed"},
+        "Heading2": {"dvFont": "MV Waheed"},
+        "Heading3": {"dvFont": "MV Waheed"},
+        "Heading4": {"dvFont": "MV Waheed"},
+        "Heading5": {"dvFont": "MV Waheed"},
+        "Heading6": {"dvFont": "MV Waheed"}
+      }
+    }
+  },
+  "styleSelectors": {
+    "Quote": ".ez-quote", "Code": ".ez-code", "ListParagraph": ".ez-li",
+    "Caption": ":is(.ez-figure > figcaption,.ez-table > caption)",
+    "TableText": "td.ez-cell", "TableHeader": "th.ez-cell",
+    "Header": ".ez-header", "Footer": ".ez-footer",
+    "FootnoteText": ":is(.ez-footnotes,.ez-endnotes)",
+    "TOC1": ".ez-toc-l1", "TOC2": ".ez-toc-l2", "TOC3": ".ez-toc-l3",
+    "TOC4": ".ez-toc-l4", "TOC5": ".ez-toc-l5", "TOC6": ".ez-toc-l6"
+  },
   "styles": {
     "Normal": {"size": "12pt", "lineHeight": 1.5, "spaceAfter": "6pt", "color": "#111111"},
     "Title": {"basedOn": "Normal", "next": "Normal", "size": "26pt", "weight": 700, "spaceAfter": "12pt", "keepNext": true},

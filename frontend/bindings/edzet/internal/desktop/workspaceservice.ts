@@ -128,6 +128,17 @@ export function ReorderFolders(order: model$0.SiblingOrder): $CancellablePromise
     return $Call.ByID(1798026178, order);
 }
 
+export function ResolveAppearance(callID: string, resultJSON: string, failure: string): $CancellablePromise<void> {
+    return $Call.ByID(3476167940, callID, resultJSON, failure);
+}
+
+/**
+ * TakeAppearanceRequest claims a single desktop request by its event ID.
+ */
+export function TakeAppearanceRequest(callID: string): $CancellablePromise<string> {
+    return $Call.ByID(1403833144, callID);
+}
+
 export function UpdateFolder(item: model$0.Folder, version: number): $CancellablePromise<model$0.Folder> {
     return $Call.ByID(4003759371, item, version);
 }
