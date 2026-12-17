@@ -99,8 +99,8 @@ func (s *Session) chatDocument(ctx context.Context, id string) bool {
 	if id == "" {
 		return true
 	}
-	d, err := s.workspace.GetDocument(ctx, id)
-	return err == nil && d.ProjectID == s.projectID && d.DeletedAt == nil && supported(d.Kind)
+	_, ok := s.visibleDocument(ctx, id)
+	return ok
 }
 
 func (s *Session) action(ctx context.Context, q command) []byte {
@@ -227,7 +227,7 @@ func (s *Session) send(ctx, life context.Context, t chat.Thread, q command) []by
 	if q.DocumentID != "" {
 		t.DocumentID = q.DocumentID
 	}
-	if strings.TrimSpace(q.Message) == "" || !s.chatDocument(ctx, t.DocumentID) || !a.selectChatSettings(ctx, &t, q) {
+	if strings.TrimSpace(q.Message) == "" || (q.DocumentID == "" && !s.chatDocument(ctx, t.DocumentID)) || !a.selectChatSettings(ctx, &t, q) {
 		return failure("denied")
 	}
 	if _, ok := s.active(ctx); !ok {
@@ -249,7 +249,7 @@ func (s *Session) send(ctx, life context.Context, t chat.Thread, q command) []by
 	a.mu.Unlock()
 
 	id, err := a.ai.StartChat(ctx, app.ChatRequest{
-		ThreadID: t.ID, Scope: ai.Scope{ProjectID: s.projectID, DocumentID: t.DocumentID},
+		Remote: true, ThreadID: t.ID, Scope: ai.Scope{ProjectID: s.projectID, DocumentID: t.DocumentID},
 		Message: q.Message, Harness: t.Harness, Model: t.Model, Effort: t.Effort,
 		SkillMode: t.SkillMode, SkillNames: t.SkillNames,
 	})

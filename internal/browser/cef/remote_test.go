@@ -81,7 +81,7 @@ func TestRemoteHeadlessPage(t *testing.T) {
 	b := &Backend{loader: &headlessPage{newFakeLoader(), client}, loaded: true, tabs: map[string]*cefTab{"fixture": {state: browser.TabState{Visible: true}}}}
 	color := func(channel int) {
 		t.Helper()
-		for ctx.Err() == nil {
+		for attempt := 1; ctx.Err() == nil; attempt++ {
 			data, err := b.CapturePage(ctx, "fixture")
 			if err != nil {
 				t.Fatal(err)
@@ -93,6 +93,7 @@ func TestRemoteHeadlessPage(t *testing.T) {
 			r, g, blue, _ := img.At(80, 80).RGBA()
 			channels := []uint32{r, g, blue}
 			if channels[channel] > 60000 && channels[(channel+1)%3] < 1000 && channels[(channel+2)%3] < 1000 {
+				t.Logf("channel %d ready after %d capture(s)", channel, attempt)
 				return
 			}
 			time.Sleep(40 * time.Millisecond)
@@ -104,12 +105,16 @@ func TestRemoteHeadlessPage(t *testing.T) {
 		t.Fatal("stale input accepted")
 	}
 	color(0)
+	start := time.Now()
 	if err := b.PagePointer(ctx, "fixture", "click", .5, .5, 0, 0, func() bool { return true }); err != nil {
 		t.Fatal(err)
 	}
 	color(1)
+	t.Logf("click to changed JPEG pixel %v", time.Since(start))
+	start = time.Now()
 	if err := b.PagePointer(ctx, "fixture", "scroll", .5, .5, 0, 750, func() bool { return true }); err != nil {
 		t.Fatal(err)
 	}
 	color(2)
+	t.Logf("scroll to changed JPEG pixel %v", time.Since(start))
 }

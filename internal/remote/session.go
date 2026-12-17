@@ -134,11 +134,21 @@ func (s *Session) Handle(ctx context.Context, data []byte) []byte {
 	if req.Op == "chunk" {
 		return s.nextPages(ctx, req.DocumentID, req.Version, req.Offset)
 	}
-	// Resolve against the same visible set for every command, including after a
-	// move, delete or refresh. Do not accept a path or an arbitrary database ID.
-	docs, err := s.workspace.ListProjectDocuments(ctx, s.projectID)
-	if err != nil {
-		return failure("unavailable")
+	// Only list/search need every body. Resolve a single file through the
+	// same visibility and top-level folder constraints as the sidebar.
+	var docs []model.Document
+	if req.Op == "list" || req.Op == "search" {
+		var err error
+		docs, err = s.workspace.ListProjectDocuments(ctx, s.projectID)
+		if err != nil {
+			return failure("unavailable")
+		}
+	} else {
+		d, ok := s.visibleDocument(ctx, req.DocumentID)
+		if !ok {
+			return failure("denied")
+		}
+		docs = []model.Document{d}
 	}
 	if _, ok := s.active(ctx); !ok {
 		return failure("denied")
@@ -217,8 +227,8 @@ func (s *Session) Handle(ctx context.Context, data []byte) []byte {
 				return failure("invalid")
 			}
 			// A renderer can finish after an edit, deletion or project switch.
-			current, err := s.workspace.GetDocument(ctx, d.ID)
-			if _, ok := s.active(ctx); !ok || err != nil || current.ProjectID != s.projectID || current.Version != d.Version || current.Kind != d.Kind {
+			current, visible := s.visibleDocument(ctx, d.ID)
+			if _, ok := s.active(ctx); !ok || !visible || current.Version != d.Version || current.Kind != d.Kind {
 				return failure("denied")
 			}
 			return reply
@@ -243,4 +253,18 @@ func (s *Session) Handle(ctx context.Context, data []byte) []byte {
 
 func (s *Session) hasDesign(d model.Document) bool {
 	return markdownKind(d.Kind) && d.HTMLCSS != nil && s.workspace.HTMLDesignEnabled()
+}
+
+func (s *Session) visibleDocument(ctx context.Context, id string) (model.Document, bool) {
+	d, err := s.workspace.GetDocument(ctx, id)
+	if err != nil || d.ProjectID != s.projectID || d.DeletedAt != nil || !supported(d.Kind) {
+		return model.Document{}, false
+	}
+	if d.FolderID != nil {
+		f, err := s.workspace.GetFolder(ctx, *d.FolderID)
+		if err != nil || f.ProjectID != s.projectID || f.ParentID != nil || f.DeletedAt != nil {
+			return model.Document{}, false
+		}
+	}
+	return d, true
 }

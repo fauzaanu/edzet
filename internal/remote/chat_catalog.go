@@ -110,7 +110,7 @@ func (a *access) chatSettings(ctx context.Context, q command, answer map[string]
 	var id string
 	start := 0
 	if q.Cursor == "" {
-		models = a.chatModels(ctx, h)
+		models = a.chatModels(ctx, h, "")
 		a.preferences.models(ctx, q.ProjectID, h.ID, models)
 		a.mu.Lock()
 		if ctx.Err() != nil || !a.enabled.Load() {

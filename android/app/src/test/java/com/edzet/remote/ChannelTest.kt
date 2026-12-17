@@ -64,6 +64,21 @@ class ChannelTest {
 
     private fun channel() = Channel(fixture.copyOf()).apply { handshake(desktop) }
 
+    @Test fun successiveFramesUseIndependentNonces() {
+        val session = channel()
+        val message = "hello".encodeToByteArray()
+        val mac = Mac.getInstance("HmacSHA256")
+        mac.init(SecretKeySpec(fixture, "HmacSHA256"))
+        val key = mac.doFinal("edzet-v1-phone".toByteArray() + session.challenge + desktop)
+        for (seq in 1L..260L) {
+            val nonce = ByteBuffer.allocate(12).putLong(4, seq).array()
+            val decoder = Cipher.getInstance("AES/GCM/NoPadding")
+            decoder.init(Cipher.DECRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(128, nonce))
+            assertArrayEquals(message, decoder.doFinal(session.seal(message)))
+            assertArrayEquals(message, session.open(desktopFrame(session, seq)))
+        }
+    }
+
     @Test fun acceptOrderedRepliesOnly() {
         val session = channel()
         val reply = desktopFrame(session, 1)

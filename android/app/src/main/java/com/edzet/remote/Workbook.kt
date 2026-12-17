@@ -16,34 +16,53 @@ import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.ListView
 import android.widget.TextView
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
-import com.google.android.material.tabs.TabLayout
 import org.json.JSONArray
 import org.json.JSONObject
+
+internal class SheetTabs(context: Context, names: List<String>, private val change: (Int) -> Unit) :
+    HorizontalScrollView(context) {
+    private val ui = StudioUi(context)
+    private val strip = ui.row()
+    var selectedTabPosition = -1
+        private set
+
+    init {
+        isHorizontalScrollBarEnabled = false
+        addView(strip)
+        names.forEachIndexed { index, name ->
+            strip.addView(ui.button(name, 0, ButtonKind.Quiet) { select(index) }.apply {
+                textDirection = TEXT_DIRECTION_FIRST_STRONG
+                maxLines = 1
+                maxWidth = ui.dp(240)
+                ellipsize = TextUtils.TruncateAt.END
+            })
+        }
+    }
+
+    fun select(index: Int) {
+        if (index == selectedTabPosition || index !in 0 until strip.childCount) return
+        selectedTabPosition = index
+        for (i in 0 until strip.childCount) {
+            val tab = strip.getChildAt(i) as TextView
+            tab.isSelected = i == index
+            tab.setTextColor(if (tab.isSelected) ui.p.accent else ui.p.muted)
+            tab.background = if (tab.isSelected) ui.surface(ui.p.tint, 8) else null
+        }
+        post { strip.getChildAt(index).requestRectangleOnScreen(android.graphics.Rect(0, 0,
+            strip.getChildAt(index).width, height), true) }
+        change(index)
+    }
+}
 
 internal fun workbookView(context: Context, reply: JSONObject): View = with(StudioUi(context)) {
     val sheets = reply.getJSONArray("sheets")
     val styles = reply.getJSONArray("styles")
     val panel = FrameLayout(context)
-    val tabs = TabLayout(context).apply {
-        tabMode = TabLayout.MODE_SCROLLABLE
-        tabGravity = TabLayout.GRAVITY_START
-        setTabTextColors(p.muted, p.accent)
-        setSelectedTabIndicatorColor(p.accent)
-        for (i in 0 until sheets.length()) {
-            addTab(newTab().setText(sheets.getJSONObject(i).getString("name")), false)
-        }
-        addOnTabSelectedListener(object : TabLayout.OnTabSelectedListener {
-            override fun onTabSelected(tab: TabLayout.Tab) {
-                val sheet = sheets.getJSONObject(tab.position)
-                panel.removeAllViews()
-                panel.addView(WorkbookGrid(context, sheet, styles).render(), FULL, FULL)
-            }
-            override fun onTabUnselected(tab: TabLayout.Tab) = Unit
-            override fun onTabReselected(tab: TabLayout.Tab) = Unit
-        })
-        selectTab(getTabAt(reply.optInt("active").coerceIn(0, tabCount - 1)))
+    val tabs = SheetTabs(context, List(sheets.length()) { sheets.getJSONObject(it).getString("name") }) { index ->
+        panel.removeAllViews()
+        panel.addView(WorkbookGrid(context, sheets.getJSONObject(index), styles).render(), FULL, FULL)
     }
+    tabs.select(reply.optInt("active").coerceAtLeast(0).coerceAtMost(sheets.length() - 1))
     column().apply {
         addView(tabs, FULL, WRAP)
         fill(panel)
@@ -233,7 +252,7 @@ private class WorkbookGrid(context: Context, sheet: JSONObject, private val styl
             if (!style.optBoolean("wrap")) maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
             if (content.isNotEmpty()) setOnClickListener {
-                MaterialAlertDialogBuilder(ctx).setTitle(address).setMessage(content)
+                androidx.appcompat.app.AlertDialog.Builder(ctx).setTitle(address).setMessage(content)
                     .setPositiveButton(android.R.string.ok, null).show()
             }
         }

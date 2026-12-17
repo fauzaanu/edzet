@@ -61,11 +61,16 @@ func (a *access) chatHarness(id string) (ai.Harness, bool) {
 
 // Use the same discovery and effort ordering as the desktop picker. Keep
 // explicit model variants as their actual provider IDs.
-func (a *access) chatModels(ctx context.Context, h ai.Harness) []chatModel {
+func (a *access) chatModels(ctx context.Context, h ai.Harness, only string) []chatModel {
 	models := []chatModel{{Label: "Default", Efforts: []string{}}}
 	seen := map[string]bool{}
 	redact := ai.TextRedactor()
 	for _, m := range a.ai.ListModels(ctx, h.ID) {
+		// Sends still revalidate against a fresh listing, but only need
+		// metadata for the selected ID, not every label and variant.
+		if only != "" && m.ID != only {
+			continue
+		}
 		if m.ImageOnly || seen[m.ID] || redact(m.ID) != m.ID || !ai.ValidModelID(m.ID, h.Source == "plugin") {
 			continue
 		}
@@ -105,7 +110,7 @@ func (a *access) selectChatSettings(ctx context.Context, t *chat.Thread, q comma
 	if t.Model == "" {
 		return t.Effort == ""
 	}
-	for _, m := range a.chatModels(ctx, h) {
+	for _, m := range a.chatModels(ctx, h, t.Model) {
 		if m.ID != t.Model {
 			continue
 		}

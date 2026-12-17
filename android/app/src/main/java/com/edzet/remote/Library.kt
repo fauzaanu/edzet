@@ -13,7 +13,6 @@ import android.widget.EditText
 import android.widget.ListView
 import androidx.appcompat.widget.PopupMenu
 import androidx.core.widget.doAfterTextChanged
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
 
 internal class Library(
     context: Context,
@@ -37,6 +36,11 @@ internal class Library(
     private val panel = column()
     private val header = column()
     private val age = ui.caption("", if (ui.narrow) 11 else 12)
+    private val freshness = ui.caption("", 12, p.muted).apply {
+        visibility = View.GONE
+        setPadding(dp(10), 0, dp(10), dp(6))
+        accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+    }
     private val search = EditText(ctx)
     private val announcement = ui.caption("", 13, p.accent)
     private var hits = emptyMap<String, String>()
@@ -53,6 +57,8 @@ internal class Library(
         project = next
         ui.project = next
         ui.sidebar = emptyMap()
+        nextPoll = 0
+        hits = emptyMap()
         update()
         requestText()
     }
@@ -61,29 +67,38 @@ internal class Library(
         sidebarLink = link
     }
 
+    private fun workingIds() = ui.sidebar.filterValues { it.startedAt != null }.keys
+
     private fun applySidebar(snapshot: Map<String, SidebarFile>) {
         if (snapshot == ui.sidebar) return
         val previous = ui.activeId
+        val working = workingIds()
         ui.sidebar = snapshot
-        if (enabled("focus") && previous != ui.activeId) update()
+        if (working != workingIds() || enabled("focus") && previous != ui.activeId) update()
         else adapter.notifyDataSetChanged()
     }
 
     private fun pollSidebar() {
         val link = sidebarLink ?: return
         val now = android.os.SystemClock.elapsedRealtime()
-        if (now >= expires) applySidebar(emptyMap())
+        if (expires != 0L && now >= expires) {
+            applySidebar(emptyMap())
+            freshness.text = "Live status unavailable · Showing saved files"
+            freshness.visibility = View.VISIBLE
+        }
         if (link.busy || !panel.isShown || panel.windowVisibility != View.VISIBLE) return
         if (now >= nextList) {
             nextList = now + 6000
             return refresh()
         }
         if (now < nextPoll) return
-        nextPoll = now + 3000
+        nextPoll = now + 2000
         link.send("sidebar", project, null) { reply ->
             if (!files.isAttachedToWindow || link !== sidebarLink) return@send
             if (reply.optString("error") == "invalid") nextPoll = Long.MAX_VALUE
-            expires = android.os.SystemClock.elapsedRealtime() + 8000
+            val live = reply.optBoolean("ok") && reply.optString("projectId") == project.id && reply.has("rows")
+            expires = if (live) android.os.SystemClock.elapsedRealtime() + 6000 else 1
+            if (live) freshness.visibility = View.GONE
             applySidebar(project.sidebar(reply))
         }
     }
@@ -120,6 +135,7 @@ internal class Library(
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
         addView(announcement, FULL, WRAP)
+        addView(freshness, FULL, WRAP)
         files.apply {
             divider = null
             isSaveEnabled = false
@@ -150,7 +166,7 @@ internal class Library(
                 gap(7)
                 fill(search.apply {
                     background = null
-                    minimumHeight = dp(38)
+                    minimumHeight = dp(44)
                     setPadding(0, 0, 0, 0)
                     textSize = 14f
                     setHintTextColor(p.muted)
@@ -185,9 +201,9 @@ internal class Library(
                 })
                 addView(clear)
             })
-            addView(tool(R.drawable.project_card_sliders_horizontal, "Files view", 38, ::viewMenu))
-            addView(tool(R.drawable.tree_message_square, "Chat", 38) { chat() })
-            addView(tool(R.drawable.ic_monitor, "Connection", 38) { connection() })
+            addView(tool(R.drawable.project_card_sliders_horizontal, "Files view", 44, ::viewMenu))
+            addView(tool(R.drawable.tree_message_square, "Chat", 44) { chat() })
+            addView(tool(R.drawable.ic_monitor, "Connection", 44) { connection() })
         }
     }
 
@@ -221,9 +237,9 @@ internal class Library(
 
     private fun update(start: Int = files.firstVisiblePosition) {
         val searching = filter.query.isNotBlank()
-        rows = project.copy(activeId = ui.activeId).rows(filter, pins, enabled("focus"), hits)
+        rows = project.copy(activeId = ui.activeId).rows(filter, pins, enabled("focus"), hits, workingIds())
         header.removeAllViews()
-        panel.background = if (searching) null else ui.box(ui.surface, 17, p.line)
+        panel.background = if (searching) null else ui.box(ui.surface, 12, p.line)
         panel.inset(0, 0, if (searching || filter.collapsed) 0 else 9)
         if (!searching) {
             (age.parent as? ViewGroup)?.removeView(age)
@@ -251,7 +267,7 @@ internal class Library(
                 if (symbol != 0) {
                     popup.setForceShowIcon(true)
                     setIcon(symbol)
-                    icon?.mutate()?.setTint(p.ink)
+                    icon?.mutate()?.apply { setTint(p.ink); alpha = if (available) 255 else 100 }
                 }
                 if (checked != null) {
                     isCheckable = true
@@ -305,6 +321,14 @@ internal class Library(
         }
         item("Rename") { rename(doc.id, doc.title, false) }
         item("Duplicate") { action("duplicate", doc.id, "") }
+        val siblings = project.files.filter { it.folderId == doc.folderId }
+        item("Reorder…", siblings.size > 1) {
+            val index = siblings.indexOf(doc)
+            Menu(anchor).apply {
+                item("Move up", index > 0) { action("reorder", doc.id, "-1") }
+                item("Move down", index in 0 until siblings.lastIndex) { action("reorder", doc.id, "1") }
+            }.show()
+        }
         item("Save as template", false)
         item("Move to…") { move(doc) }
         item("Export", false)
@@ -337,14 +361,14 @@ internal class Library(
     }
 
     private fun rename(id: String, old: String, folder: Boolean) {
-        val input = EditText(ctx).apply {
+        val input = field("Name").apply {
             isSingleLine = true
             isSaveEnabled = false
             setText(old)
             selectAll()
         }
         val version = if (folder) project.folderVersions[id] else project.files.find { it.id == id }?.version
-        val dialog = MaterialAlertDialogBuilder(ctx).setTitle("Rename").setView(input)
+        val dialog = androidx.appcompat.app.AlertDialog.Builder(ctx).setTitle("Rename").setView(fieldPanel(input))
             .setNegativeButton("Cancel", null).setPositiveButton("Rename") { _, _ ->
                 val name = input.text.toString().trim()
                 val latest = if (folder) project.folderVersions[id] else project.files.find { it.id == id }?.version
@@ -357,7 +381,7 @@ internal class Library(
     private fun move(doc: Document) {
         val ids = listOf("") + project.folders.keys
         val names = (listOf("Project root") + project.folders.values).toTypedArray()
-        val picker = MaterialAlertDialogBuilder(ctx).setTitle("Move to…")
+        val picker = androidx.appcompat.app.AlertDialog.Builder(ctx).setTitle("Move to…")
             .setSingleChoiceItems(names, ids.indexOf(doc.folderId)) { dialog, index ->
                 dialog.dismiss()
                 if (project.files.find { it.id == doc.id }?.version != doc.version) {

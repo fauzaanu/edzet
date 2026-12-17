@@ -14,7 +14,6 @@ import android.view.inspector.WindowInspector
 import android.widget.TextView
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
-import com.google.android.material.tabs.TabLayout
 import com.google.zxing.BinaryBitmap
 import com.google.zxing.RGBLuminanceSource
 import com.google.zxing.common.HybridBinarizer
@@ -75,7 +74,7 @@ class DesktopTest {
                 browserGesture(true)
                 waitFor("Live")
                 capture("browser-scroll")
-                tap("Trail")
+                tap("Browser Trail")
                 waitFor("Lagoon study")
                 capture("trail")
                 tap("Chat")
@@ -109,9 +108,21 @@ class DesktopTest {
             select("Reef briefing")
             waitFor("Document, 2 pages")
             capture("slides")
+            if (integrated) {
+                tap("Preview mode")
+                choose("Slides", "slide-modes")
+                waitFor("Slide 1 of 2")
+                capture("slide-reader")
+            }
             back()
             select("Island journal")
             waitFor("Document, 1 pages")
+            if (File(context.filesDir, "extended").exists()) {
+                capture("html-design")
+                tap("Preview mode")
+                choose("Pages", "design-menu")
+                waitFor("Document, 1 pages")
+            }
             capture("english")
             if (integrated) {
                 tap("Preview mode")
@@ -165,7 +176,12 @@ class DesktopTest {
             waitFor("Island journal")
             if (integrated) waitForActive("ދިވެހި ނޯޓު")
             capture("resumed")
-            if (integrated) chat(true)
+            if (integrated) {
+                chat(true)
+                val extended = File(context.filesDir, "extended").delete()
+                if (extended) extendedTurns()
+                projectActions(extended)
+            }
             tap("Connection")
             waitFor("Forget desktop")
             capture("connection")
@@ -182,12 +198,29 @@ class DesktopTest {
         }
     }
 
+    // Measure the first drawn UI state, independent of the test polling interval.
+    private fun MainActivity.measureDraw(name: String, matches: (TextView) -> Boolean) {
+        val start = android.os.SystemClock.elapsedRealtimeNanos()
+        val observer = window.decorView.viewTreeObserver
+        observer.addOnPreDrawListener(object : android.view.ViewTreeObserver.OnPreDrawListener {
+            override fun onPreDraw(): Boolean {
+                if (views().filterIsInstance<TextView>().any { it.isShown && matches(it) }) {
+                    val ms = (android.os.SystemClock.elapsedRealtimeNanos() - start) / 1_000_000
+                    observer.removeOnPreDrawListener(this)
+                    window.decorView.post { File(filesDir, "timing.txt").appendText("$name $ms ms\n") }
+                }
+                return true
+            }
+        })
+    }
+
     private fun browserGesture(scroll: Boolean) {
         if (!scroll) capture("browser")
         scenario.onActivity { activity ->
             val panel = activity.views().filterIsInstance<BrowserPanel>().single()
             val page = panel.descendants().single { it.javaClass.simpleName == "BrowserPage" }
             val t = android.os.SystemClock.uptimeMillis()
+            activity.measureDraw(if (scroll) "scroll" else "tap") { it.text == "Live" }
             val points = if (scroll) listOf(.85f, .15f, .15f) else listOf(.5f, .5f)
             points.forEachIndexed { i, y ->
                 val action = when (i) {
@@ -289,9 +322,116 @@ class DesktopTest {
         tap("Send")
         waitFor(if (reconnected) "Reef report verified" else "Clear water")
         capture("$state-reply")
+        if (reconnected) historyActions()
         back()
         waitFor("Island journal")
         capture("$state-back")
+    }
+
+    private fun historyActions() {
+        fun more(title: String) = models("manage chat") { views ->
+            views.firstOrNull { it.contentDescription == "More · $title" }?.performClick() == true
+        }
+        tap("Chat history")
+        models("chat search") { views ->
+            val search = views.filterIsInstance<EditText>().singleOrNull() ?: return@models false
+            search.setText("Verify")
+            true
+        }
+        Thread.sleep(350)
+        captureWindow("history-search")
+        more("Verify the reef")
+        choose("Rename", "chat-options")
+        models("chat title") { views ->
+            val input = views.filterIsInstance<EditText>().firstOrNull { it.hint == "Chat title" } ?: return@models false
+            input.setText("Reef check")
+            true
+        }
+        choose("Save", "chat-rename")
+        more("Reef check")
+        choose("Archive", "chat-archive")
+        waitFor("Chat about this project")
+        tap("Chat history")
+        choose("Archived", "chat-active")
+        choose("Reef check", "chat-archived")
+        choose("Restore", "chat-restore")
+        waitFor("Reef report verified")
+        capture("chat-restored")
+    }
+
+    private fun projectActions(extended: Boolean) {
+        tap("New")
+        choose("Folder", "new-menu")
+        models("folder title") { views ->
+            val input = views.filterIsInstance<EditText>().singleOrNull() ?: return@models false
+            input.setText("Survey notes")
+            true
+        }
+        choose("Create", "new-folder")
+        tap("More · Field notes")
+        choose("Manage folders", "manage-menu")
+        waitFor("Survey notes")
+        capture("folders")
+        tap("More · Survey notes")
+        choose("Rename", "folder-menu")
+        choose("Cancel", "rename-folder")
+        tap("Close folders")
+        tap("More · Island journal")
+        choose("Move to…", "file-menu")
+        if (extended) {
+            choose("Survey notes", "move")
+            waitFor("Survey notes")
+            capture("moved")
+        } else choose("Cancel", "move")
+        tap("More · Island journal")
+        choose("Pin file", "pin-file")
+        waitFor("Pinned")
+        capture("pinned-file")
+    }
+
+    // Optional delayed synthetic provider fixture. The ordinary integration
+    // test always exercises the two catalog selections and project actions.
+    private fun extendedTurns() {
+        select("Island journal")
+        waitFor("Document, 1 pages")
+        tap("Preview mode")
+        choose("Markdown", "before-edit-mode")
+        waitFor("The tide turned")
+        tap("Chat")
+        waitFor("OpenRouter · Gemini Survey · Medium")
+        query("Update and open")
+        scenario.onActivity { activity ->
+            activity.measureDraw("first-stream") { it.text.contains("Saved the survey") }
+        }
+        tap("Send")
+        waitFor("Stop")
+        capture("working")
+        waitFor("Update document")
+        capture("tool-edit")
+        waitFor("Read document")
+        capture("tool-open")
+        waitFor("Saved the survey")
+        capture("streaming")
+        waitFor("opened the next item")
+        capture("completed")
+        query("Cancel this turn")
+        tap("Send")
+        waitFor("Stop")
+        tap("Stop", "stopping")
+        waitFor("Stopped")
+        capture("cancelled")
+        query("Fail this turn")
+        tap("Send")
+        waitFor("Failed")
+        capture("failed")
+        tap("Chat history")
+        choose("Update and open", "history")
+        waitFor("Failed")
+        back()
+        waitFor("The reef survey is complete.")
+        capture("saved-edit")
+        back()
+        waitFor("Island journal")
     }
 
     private fun MainActivity.views() = window.decorView.descendants()
@@ -345,6 +485,17 @@ class DesktopTest {
             val target = activity.views().firstOrNull {
                 it.isClickable && (it.contentDescription == title || it is TextView && it.text.toString() == title)
             } ?: error("Missing action $title")
+            if (title == "Send") {
+                activity.measureDraw("feedback") { it.text == "Sending…" || it.text == "Stop" || it.text == "Assistant" }
+                val prompt = activity.views().filterIsInstance<EditText>().single().text.toString()
+                if (prompt == "Update and open") {
+                    val instant = System.currentTimeMillis()
+                    target.post { File(context.filesDir, "timing.txt").appendText("send-epoch $instant ms\n") }
+                }
+                if (prompt == "Verify the reef" || prompt == "Summarize the survey") {
+                    activity.measureDraw("reply") { it.text.contains("Clear water") || it.text.contains("Reef report verified") }
+                }
+            }
             check(target.performClick())
             if (state != null) activity.captureFrame(state)
         }
@@ -352,8 +503,8 @@ class DesktopTest {
 
     private fun selectSheet(index: Int) {
         scenario.onActivity { activity ->
-            val tabs = activity.views().filterIsInstance<TabLayout>().single()
-            checkNotNull(tabs.getTabAt(index)).select()
+            val tabs = activity.views().filterIsInstance<SheetTabs>().single()
+            tabs.select(index)
             check(tabs.selectedTabPosition == index)
         }
     }

@@ -6,6 +6,7 @@ internal class Palette(context: Context) {
     val dark = !context.resources.getBoolean(R.bool.light_chrome)
     val canvas = context.getColor(R.color.canvas)
     val paper = context.getColor(R.color.paper)
+    val elevated = context.getColor(R.color.elevated)
     val ink = context.getColor(R.color.ink)
     val muted = context.getColor(R.color.muted)
     val accent = context.getColor(R.color.accent)

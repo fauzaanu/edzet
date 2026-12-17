@@ -59,7 +59,7 @@ class PageTransferTest {
                 detail.show(JSONObject("""{"ok":true,"format":"browser","nodes":[]}"""))
                 val view = detail.view
                 check(!doc.paged && doc.fileType.label == "Browser")
-                check(labels(view).containsAll(listOf("Research", "Trail", "No pages yet")))
+                check(labels(view).containsAll(listOf("Research", "Browser Trail", "No pages yet")))
                 fun exact(n: Int) = View.MeasureSpec.makeMeasureSpec(n, View.MeasureSpec.EXACTLY)
                 fun capture(name: String) {
                     val metrics = activity.resources.displayMetrics
@@ -80,7 +80,7 @@ class PageTransferTest {
                 ]}"""))
                 val populated = labels(view)
                 check("No pages yet" !in populated)
-                check(populated.containsAll(listOf("Research", "Trail", "Coral atlas", "Lagoon study")))
+                check(populated.containsAll(listOf("Research", "Browser Trail", "Coral atlas", "Lagoon study")))
                 check(populated.any { "Page 2" in it && "From page 1" in it && "Active" in it })
                 capture("populated-trail")
             }

@@ -22,6 +22,7 @@ export type Activity = { kind: 'thinking'; text: string } | {
 export const activeRun = (status: string) => status === 'queued' || status === 'running'
 
 interface LiveRun {
+  remote: boolean
   id: string
   status: string
   sequence: number
@@ -128,7 +129,13 @@ class Assistant {
       const run = this.runs[event.runId]
       if (!run || run.settled || event.sequence <= run.sequence) return
       if (event.sequence === run.sequence + 1) this.consume(run, event)
-      if (event.sequence > run.sequence || event.truncated || !activeRun(run.status)) void this.reconcile(run.id)
+      if (event.sequence > run.sequence || event.truncated || !activeRun(run.status)) {
+        // A start snapshot may still be in flight when a short run ends.
+        // Re-read after it instead of waiting for the four-second watchdog.
+        const pending = this.syncs.get(run.id)
+        if (pending) void pending.then(() => this.reconcile(run.id))
+        else void this.reconcile(run.id)
+      }
     })
     // Recover a missed final event even if the CLI produces no further events.
     const timer = setInterval(() => {
@@ -237,12 +244,11 @@ class Assistant {
 
   /**
    * Follows a run Edzet started itself, so it streams like one started here:
-   * the turn that continues a chat once its sub-agents finish (`wake`), or a
-   * sub-agent's own run (`subagent`). Both hold and glow the documents they
+   * phone turns, continuations and sub-agents hold and glow the documents they
    * work on like any chat run. A run already followed is left as it is.
    */
   attach(id: string, info: {
-    origin: 'wake' | 'subagent'; harness: string; model: string; threadId: string
+    origin: 'wake' | 'subagent' | 'remote'; harness: string; model: string; threadId: string
     scope: { projectId: string; documentId: string }
   }) {
     if (!id || this.runs[id]) return
@@ -295,7 +301,7 @@ class Assistant {
     this.runInfo.set(id, info)
     if (!this.quietRuns.has(id)) void hooks.doAction('ai:runStart', { runId: id, ...info })
     this.runs[id] = {
-      id, sequence: 0, status: 'queued', text: '', sessionId: '', thinking: '', activity: [],
+      id, remote: info.origin === 'remote', sequence: 0, status: 'queued', text: '', sessionId: '', thinking: '', activity: [],
       error: '', connectionError: '', stopRequested: false, settled: false,
     }
     void this.reconcile(id)
@@ -305,8 +311,7 @@ class Assistant {
     const run = this.runs[id]
     if (!run || run.settled || run.stopRequested) return
     run.stopRequested = true
-    // Stopping always hands the document back, even if the cancel call fails.
-    presence.end(id)
+    // Keep the edit lock until cancellation is acknowledged by the runner.
     try {
       await ai.CancelRun(id)
       await this.reconcile(id)

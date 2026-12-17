@@ -10,7 +10,6 @@ import android.widget.HorizontalScrollView
 import android.widget.ListView
 import android.widget.TextView
 import androidx.test.platform.app.InstrumentationRegistry
-import com.google.android.material.tabs.TabLayout
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -58,11 +57,11 @@ class WorkbookViewTest {
                 assertTrue("$value is outside the viewport", cell.getGlobalVisibleRect(Rect()))
             }
             layout()
-            val tabs = view.tree().filterIsInstance<TabLayout>().first()
+            val tabs = view.tree().filterIsInstance<SheetTabs>().first()
             assertEquals(1, tabs.selectedTabPosition)
             assertVisible("200")
             assertTrue(find("200").typeface.isBold)
-            tabs.getTabAt(0)!!.select()
+            tabs.select(0)
             layout()
             assertEquals(0, tabs.selectedTabPosition)
             assertVisible("Total")
@@ -81,7 +80,7 @@ class WorkbookViewTest {
             assertVisible("Last")
             assertVisible("XFD")
             assertVisible("1048576")
-            tabs.getTabAt(1)!!.select()
+            tabs.select(1)
             layout()
             capture("summary")
             assertEquals(1, tabs.selectedTabPosition)

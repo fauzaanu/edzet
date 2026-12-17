@@ -27,8 +27,8 @@ internal val ProjectFileType.symbol get() = when (this) {
 }
 
 internal class ProjectCard(context: Context, var project: Project) : StudioUi(context) {
-    val surface = ColorUtils.blendARGB(p.paper, p.ink, .035f)
-    val fileSurface = if (p.dark) ColorUtils.blendARGB(p.paper, p.ink, .11f) else p.paper
+    val surface = p.container
+    val fileSurface = p.elevated
     val secondary = ColorUtils.blendARGB(p.paper, p.ink, .66f)
     val narrow = ctx.resources.configuration.screenWidthDp <= 392
     private val tiny = ctx.resources.configuration.screenWidthDp <= 330
@@ -64,11 +64,11 @@ internal class ProjectCard(context: Context, var project: Project) : StudioUi(co
             if (bold) typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
         }
 
-    fun tool(drawable: Int, title: String, width: Int = 36, click: (View) -> Unit) =
+    fun tool(drawable: Int, title: String, width: Int = 44, click: (View) -> Unit) =
         icon(drawable, p.ink, width, pad = (width - 17) / 2).apply {
             contentDescription = title
             tooltipText = title
-            setBackgroundResource(android.R.drawable.list_selector_background)
+            foreground = feedback()
             setOnClickListener { if (isAttachedToWindow) click(it) }
         }
 
@@ -116,6 +116,7 @@ internal class ProjectCard(context: Context, var project: Project) : StudioUi(co
                 }, FULL, WRAP)
                 if (showCounts) addView(summary().apply { setPadding(0, dp(5), 0, 0) }, FULL, WRAP)
             })
+            foreground = feedback()
             setOnClickListener { toggle() }
             setOnLongClickListener { more(it); true }
             if (android.os.Build.VERSION.SDK_INT >= 30) stateDescription = if (collapsed) "Collapsed" else "Expanded"
@@ -124,9 +125,12 @@ internal class ProjectCard(context: Context, var project: Project) : StudioUi(co
         addView(column().apply {
             gravity = Gravity.END
             addView(row().apply {
-                if (pinned) addView(tool(R.drawable.project_card_pin, "Unpin project", 30) { unpin() })
-                addView(tool(R.drawable.tree_ellipsis, "More · ${project.name}", 34, more))
+                if (pinned) addView(tool(R.drawable.project_card_pin, "Unpin project", 40) { unpin() })
+                addView(tool(R.drawable.tree_ellipsis, "More · ${project.name}", 44, more))
                 addView(row().apply {
+                    minimumWidth = dp(44)
+                    minimumHeight = dp(44)
+                    gravity = Gravity.CENTER
                     inset(7, 6, 6)
                     background = box(fileSurface, 8, p.line)
                     contentDescription = "New"
@@ -135,6 +139,7 @@ internal class ProjectCard(context: Context, var project: Project) : StudioUi(co
                         gap(3)
                         addView(caption("New", 13, p.ink, true))
                     }
+                    foreground = feedback()
                     setOnClickListener { create(it) }
                 })
             })
@@ -201,8 +206,10 @@ internal class ProjectCard(context: Context, var project: Project) : StudioUi(co
             addView(icon(R.drawable.tree_message_square, secondary, 14))
             gap(5)
             addView(linked)
+            minimumHeight = dp(38)
+            foreground = feedback()
         }
-        private val more = tool(R.drawable.tree_ellipsis, "More", 30) {}
+        private val more = tool(R.drawable.tree_ellipsis, "More", 42) {}
         private val type = icon(R.drawable.tree_file_text, secondary, 16)
         private val metric = caption("", 12).apply { maxWidth = dp(if (tiny) 80 else 112) }
         private val language = caption("", 10, secondary, true).apply {
@@ -275,22 +282,27 @@ internal class ProjectCard(context: Context, var project: Project) : StudioUi(co
             }
             card.apply {
                 isSelected = current
-                background = if (current) box(fileSurface, 10, p.line) else null
-                val vertical = if (compact) 4 else 10
+                foreground = feedback()
+                background = when {
+                    sidebar[doc.id]?.startedAt != null -> box(fileSurface, 10, ctx.getColor(R.color.success))
+                    current -> box(fileSurface, 10, p.line)
+                    else -> null
+                }
+                val vertical = if (compact) 2 else 6
                 inset(if (narrow) 10 else 12, vertical, vertical)
                 setOnClickListener { select() }
                 setOnLongClickListener { menu(more); true }
             }
             heading.minimumHeight = dp(if (compact) 26 else 31)
-            more.layoutParams.height = dp(if (compact) 26 else 30)
-            info.setPadding(0, if (compact) 0 else dp(5), 0, 0)
+            more.layoutParams.height = dp(40)
+            info.setPadding(0, 0, 0, 0)
             info.minimumHeight = dp(if (compact) 21 else 26)
             val thaana = doc.displayTitle.any { it in '\u0780'..'\u07bf' }
             title.textSize = when {
                 compact -> if (thaana) 16f else 14f
-                thaana -> 19f
-                narrow -> 17f
-                else -> 18f
+                thaana -> 18f
+                narrow -> 15f
+                else -> 16f
             }
             title.typeface = Typeface.create(Typeface.DEFAULT, if (current) 620 else 480, false)
             title.text = if (item.snippet == null) highlight(doc.displayTitle, query) else doc.displayTitle

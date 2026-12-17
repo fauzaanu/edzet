@@ -2,15 +2,12 @@ package com.edzet.remote
 
 import android.Manifest
 import android.content.pm.PackageManager
-import android.graphics.Color
-import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.View
 import android.widget.FrameLayout
-import android.widget.LinearLayout
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.doOnDetach
@@ -150,12 +147,11 @@ class MainActivity : AppCompatActivity() {
         closeCamera()
     }
 
-    private fun show(view: View, goBack: (() -> Unit)? = null, animate: Boolean = true) {
+    private fun show(view: View, goBack: (() -> Unit)? = null) {
         back = goBack
         navigation.isEnabled = goBack != null
         root.removeAllViews()
         root.addView(view, FULL, FULL)
-        if (animate) with(ui) { view.arrive() }
     }
 
     private fun closeCamera() {
@@ -184,23 +180,10 @@ class MainActivity : AppCompatActivity() {
 
     private fun scan() {
         if (scanner != null || remote != null) return
-        val body = with(ui) {
-            column().apply {
-                addView(toolbar("Scan QR code", { welcome() }), FULL, WRAP)
-                label("Center the code shown in Edzet on your computer.", color = p.muted)
-                    .setPadding(dp(20), dp(12), dp(20), dp(18))
-            }
-        }
-        show(body, { welcome() })
         val camera = BarcodeView(this)
         scanner = camera
         camera.decoderFactory = DefaultDecoderFactory(listOf(BarcodeFormat.QR_CODE))
         camera.setUseTextureView(true)
-        camera.background = GradientDrawable().apply {
-            setColor(Color.BLACK)
-            cornerRadius = ui.dp(24).toFloat()
-        }
-        camera.clipToOutline = true
         camera.addStateListener(object : CameraPreview.StateListener {
             override fun previewSized() {}
             override fun previewStarted() {}
@@ -210,9 +193,7 @@ class MainActivity : AppCompatActivity() {
                 if (scanner === camera) welcome("Camera unavailable. Close other camera apps and try again.")
             }
         })
-        body.addView(camera, LinearLayout.LayoutParams(-1, 0, 1f).apply {
-            setMargins(ui.dp(16), 0, ui.dp(16), ui.dp(20))
-        })
+        show(ui.scanFrame(camera) { welcome() }, { welcome() })
         // The decoded text stays in-process. Never return it in an Intent,
         // display it, save it in activity state, or include it in diagnostics.
         camera.decodeSingle { result ->
@@ -334,7 +315,7 @@ class MainActivity : AppCompatActivity() {
         val back = if (online) ::files else null
         show(ui.connection(saved, online, connecting,
             if (uncertain) "Open wasn’t confirmed. Check your desktop." else "",
-            back, ::reconnect, ::confirmForget), back, animate = online)
+            back, ::reconnect, ::confirmForget), back)
     }
 
     private fun confirmForget() {
@@ -376,7 +357,7 @@ class MainActivity : AppCompatActivity() {
             { chat(null) }, ::sidebarAction)
         remote?.let(list::watchSidebar)
         library = list
-        show(list.view(), animate = false)
+        show(list.view())
         if (uncertain) list.notice("Open wasn’t confirmed. Check your desktop.")
         if (opening) list.notice("Opening on desktop…")
     }
@@ -451,7 +432,7 @@ class MainActivity : AppCompatActivity() {
                         list.searchResults(value, snippets.keys().asSequence().associateWith { snippets.getString(it) })
                     }
                 }
-            }, 200)
+            }, 120)
             return
         }
         val op = when (action) {
@@ -472,6 +453,7 @@ class MainActivity : AppCompatActivity() {
             else if (doc == null) fields["folderId"] = id
             if (op == "reorder") fields["value"] = if (value == "-1") "up" else "down"
             val version = if (op == "create") 0 else doc?.version ?: current.folderVersions[id] ?: return@whenIdle
+            list.notice("Updating project…")
             link.send(op, current, doc, version = version, fields = fields) { reply ->
                 if (library !== list) return@send
                 if (reply.optBoolean("ok")) {
@@ -490,14 +472,13 @@ class MainActivity : AppCompatActivity() {
             }
         }
         if (op != "create") return submit(value)
-        val name = android.widget.EditText(this).apply {
-            hint = "Name"
+        val name = ui.field("Name").apply {
             isSingleLine = true
             isSaveEnabled = false
         }
-        val dialog = com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
+        val dialog = androidx.appcompat.app.AlertDialog.Builder(this)
             .setTitle("New " + if (value == "note") "document" else value)
-            .setView(name).setNegativeButton("Cancel", null)
+            .setView(ui.fieldPanel(name)).setNegativeButton("Cancel", null)
             .setPositiveButton("Create") { _, _ -> name.text.toString().trim().takeIf { it.isNotEmpty() }?.let(::submit) }
             .show()
         root.getChildAt(0).doOnDetach { dialog.dismiss() }
@@ -526,9 +507,38 @@ class MainActivity : AppCompatActivity() {
         show(page.view, ::files)
         if (relist) return reload(doc, mode)
         if (mode == "browser") return
+        if (doc.kind != "browser") watchPreview(page, link, current, doc)
         link.whenIdle {
             if (selected === page && remote === link) loadPreview(page, link, current, doc, mode)
         }
+    }
+
+    // Keep the current page and zoom while someone saves on desktop.
+    // Chat and explicit refresh re-list before opening the new version.
+    private fun watchPreview(page: Detail, link: Remote, current: Project, doc: Document) {
+        val check = object : Runnable {
+            override fun run() {
+                if (selected !== page || remote !== link) return
+                page.view.postDelayed(this, if (link.relay) 12000 else 6000)
+                if (link.busy || !page.view.isShown || download != null) return
+                link.send("list", current, null) { result ->
+                    if (selected !== page || remote !== link) return@send
+                    if (!result.optBoolean("ok")) return@send lost()
+                    val latest = result.project()
+                    if (latest.id != current.id) return@send lost()
+                    val file = latest.files.find { it.id == doc.id }
+                    if (file == null) {
+                        project = latest
+                        files()
+                        library?.notice("This file is no longer available.")
+                    } else if (file.version != doc.version || file.updatedAt != doc.updatedAt) {
+                        page.busy(false, "New version saved · Refresh")
+                    }
+                }
+            }
+        }
+        page.view.postDelayed(check, 6000)
+        page.view.doOnDetach { page.view.removeCallbacks(check) }
     }
 
     private fun loadPreview(page: Detail, link: Remote, current: Project, doc: Document, mode: String) {

@@ -9,8 +9,6 @@ import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ListView
 import androidx.core.widget.doAfterTextChanged
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
-import com.google.android.material.R as M
 import org.json.JSONObject
 
 internal fun JSONObject.chatModels(harness: String): List<ChatModel>? {
@@ -47,7 +45,7 @@ internal class ChatPicker(
     private val unpinned = prefs.getStringSet("unpinned", emptySet()).orEmpty().toMutableSet()
     private val filters = row()
     private val status = text("", color = p.muted, lines = 2)
-    private val list = ListView(ctx)
+    private val list = ListView(ctx).apply { divider = null }
     private var filter = ChatFilter.All
     private var provider: ChatChoice? = null
     private var visible = emptyList<ChatOption>()
@@ -64,9 +62,9 @@ internal class ChatPicker(
                 tag = option
                 if (selected) setBackgroundColor(p.tint)
                 fill(column().apply {
-                    inset(8, 10, 10)
-                    if (option.pick.isNotEmpty()) label(option.pick, M.style.TextAppearance_Material3_LabelLarge, p.accent)
-                    label(option.model.label, M.style.TextAppearance_Material3_TitleMedium,
+                    inset(8, 6, 6)
+                    if (option.pick.isNotEmpty()) label(option.pick, TypeScale.LabelLarge, p.accent)
+                    label(option.model.label, TypeScale.TitleMedium,
                         if (selected) p.accent else p.ink)
                     if (!option.provider.available) {
                         label(option.provider.reason.ifBlank { "Set up on desktop" }, color = p.muted)
@@ -75,7 +73,7 @@ internal class ChatPicker(
                         label(listOf(option.provider.label, quota, option.fit.takeIf { option.pick.isEmpty() }.orEmpty(),
                             if (selected) "Selected" else "").filter(String::isNotEmpty).joinToString(" · "), color = p.muted)
                         if (option.ids.isNotEmpty() && option.ids != option.model.label)
-                            label(option.ids, M.style.TextAppearance_Material3_BodySmall, p.muted)
+                            label(option.ids, TypeScale.BodySmall, p.muted)
                     }
                 })
                 if (!option.provider.available) return@apply
@@ -100,10 +98,10 @@ internal class ChatPicker(
         }
     }
 
-    val sheet = MaterialAlertDialogBuilder(ctx).setTitle("Models")
+    val sheet = androidx.appcompat.app.AlertDialog.Builder(ctx).setTitle("Models")
         .setNegativeButton("Close", null)
         .setView(column().apply {
-            inset(16)
+            inset(10)
             search.setSingleLine()
             addView(search, FULL, WRAP)
             addView(HorizontalScrollView(ctx).apply { addView(filters) }, FULL, WRAP)
@@ -114,17 +112,16 @@ internal class ChatPicker(
     private fun buildFilters() {
         filters.removeAllViews()
         fun chip(title: String, mode: ChatFilter, choice: ChatChoice? = null) {
-            val chip = button(title, 0, M.attr.materialButtonOutlinedStyle) {
+            val chip = button(title, 0, ButtonKind.Quiet) {
                 filter = mode
                 provider = choice
                 preferred = choice
                 render(true)
             }.apply {
                 minWidth = 0
-                setPadding(dp(12), 0, dp(12), 0)
-                isCheckable = true
+                setPadding(dp(9), 0, dp(9), 0)
             }
-            filters.addView(chip, LinearLayout.LayoutParams(WRAP, WRAP).apply { marginEnd = dp(6) })
+            filters.addView(chip, LinearLayout.LayoutParams(WRAP, WRAP).apply { marginEnd = dp(2) })
         }
         for (mode in ChatFilter.entries) chip(mode.name, mode)
         for (choice in catalog.providers) chip(choice.label, ChatFilter.All, choice)
@@ -156,11 +153,11 @@ internal class ChatPicker(
     fun render(reset: Boolean = false) {
         val active = provider?.let { ChatFilter.entries.size + catalog.providers.indexOf(it) } ?: filter.ordinal
         for (index in 0 until filters.childCount) {
-            val chip = filters.getChildAt(index) as com.google.android.material.button.MaterialButton
-            chip.isChecked = index == active
-            chip.setTextColor(if (chip.isChecked) p.accent else p.ink)
+            val chip = filters.getChildAt(index) as StudioButton
+            chip.isSelected = index == active
+            chip.setTextColor(if (chip.isSelected) p.accent else p.ink)
             chip.backgroundTintList = android.content.res.ColorStateList.valueOf(
-                if (chip.isChecked) p.tint else android.graphics.Color.TRANSPARENT)
+                if (chip.isSelected) p.tint else android.graphics.Color.TRANSPARENT)
         }
         val anchor = if (reset || !list.canScrollVertically(-1)) null else visible.getOrNull(list.firstVisiblePosition)
         val top = list.getChildAt(0)?.top ?: 0

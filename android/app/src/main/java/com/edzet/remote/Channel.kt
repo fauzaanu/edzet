@@ -99,13 +99,17 @@ internal class Channel(private val secret: ByteArray) {
 
     private class Stream(key: ByteArray) {
         private val aes = SecretKeySpec(key, "AES")
+        // Each direction is serialized independently. Reinitialize the cipher
+        // for every frame with its own strictly increasing nonce.
+        private val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        private val nonce = ByteBuffer.allocate(12)
         private var sequence = 0L
 
         fun crypt(mode: Int, input: ByteArray): ByteArray {
             check(sequence < Long.MAX_VALUE)
-            val nonce = ByteBuffer.allocate(12).putInt(0).putLong(++sequence).array()
-            return Cipher.getInstance("AES/GCM/NoPadding").run {
-                init(mode, aes, GCMParameterSpec(128, nonce))
+            nonce.putLong(4, ++sequence)
+            return cipher.run {
+                init(mode, aes, GCMParameterSpec(128, nonce.array()))
                 doFinal(input)
             }
         }

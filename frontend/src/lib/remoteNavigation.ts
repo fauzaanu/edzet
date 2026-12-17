@@ -10,12 +10,14 @@ interface OpenRequest {
   projectId: string
   documentId: string
   expiresAt: number
+  prepareChat?: boolean
 }
 
 interface WorkspaceView {
+  flushBrowser?(): Promise<void>
   finishPairing?(): Promise<void>
   browser(id: string, canReveal: () => Promise<boolean>): Promise<boolean>
-  blocked(): boolean
+  blocked(prepareChat?: boolean): boolean
   reveal(): Promise<boolean>
   visible(): boolean
 }
@@ -23,6 +25,15 @@ interface WorkspaceView {
 /** Only the running desktop can consent to leaving its current draft. */
 async function openRemote(request: OpenRequest, view: WorkspaceView, cancelled: () => boolean) {
   const { projectId, documentId, expiresAt } = request
+  if (request.prepareChat) {
+    const ready = () => !cancelled() && Date.now() < expiresAt && !studio.loading && !studio.switching
+      && !view.blocked(true) && !editor.inlinePaused && !editor.conflict && !editor.locked
+      && projectId === studio.projectId && (!documentId || studio.documents.some(doc => doc.id === documentId && doc.projectId === projectId))
+    if (projectId === studio.projectId) await view.finishPairing?.()
+    if (!ready()) return false
+    await view.flushBrowser?.()
+    return ready() && await editor.flush() && ready()
+  }
   const kind = studio.documents.find(doc => doc.id === documentId)?.kind
   const matches = (doc: Document) => doc.id === documentId && doc.projectId === projectId && doc.kind === kind
   const allowed = () => !cancelled() && Date.now() < expiresAt && !studio.loading && !view.blocked()

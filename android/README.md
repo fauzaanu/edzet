@@ -18,7 +18,7 @@ With Browser enabled on macOS (CEF) or Windows (WebView2), the phone shows updat
 
 - Tap to click, swipe vertically to scroll, or use **Go back**, **Go forward** and **Reload page**. Pinch to zoom on the phone. When zoomed in, dragging pans the image before scrolling the page at its edge.
 - Enter text and addresses on the computer. If live viewing stops after you hide the page, switch tabs or open a dialog, bring the intended page back into view, dismiss any dialog and tap **Try again**.
-- Choose **Trail** for the saved page tree, including filtered titles and the active page marker. Trail omits addresses and annotations and works without live capture. Choose **Live browser** to return.
+- Choose **Browser Trail** for the saved page tree, including filtered titles and the active page marker. Browser Trail omits addresses and annotations and works without live capture. Choose **Live browser** to return.
 
 ## Read saved files
 

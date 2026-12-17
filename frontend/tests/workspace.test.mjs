@@ -470,9 +470,11 @@ test('remote navigation waits for a visible target and respects the local worksp
   }
   for (const invalid of [{ projectId: 'elsewhere' }, { documentId: 'missing' }, { expiresAt: 1 }]) {
     assert.equal((await request(invalid)).opened, false)
+    assert.equal((await request({ ...invalid, prepareChat: true })).opened, false)
   }
   for (const field of ['inlinePaused', 'conflict', 'locked']) {
     editor[field] = true
+    assert.equal((await request({ prepareChat: true })).opened, false)
     assert.equal((await request()).opened, false)
     editor[field] = false
   }
@@ -480,12 +482,17 @@ test('remote navigation waits for a visible target and respects the local worksp
   assert.equal((await request()).opened, false)
   blocked = false
   const detach = editor.attach(async () => false)
+  assert.equal((await request({ prepareChat: true })).opened, false, 'a failed save stops the phone turn')
   assert.equal((await request()).opened, false, 'a failed grid or slide save stops navigation')
   detach()
   assert.deepEqual(backend.calls, [])
   assert.equal(editor.draft.document.id, 'a1')
   assert.equal(visible, false)
   editor.editDocument({ body: 'A local edit' })
+  assert.equal((await request({ prepareChat: true })).opened, true)
+  assert.equal(editor.draft.document.id, 'a1', 'preparation must not change context')
+  assert.deepEqual(backend.calls, ['UpdateDocument'])
+  assert.equal((await request({ prepareChat: true, documentId: '' })).opened, true)
   assert.deepEqual(await request(), { requestId: 'one', projectId: 'p', documentId: 'b1', opened: true })
   assert.equal(editor.draft.document.id, 'b1')
   assert.deepEqual(backend.calls, ['UpdateDocument', 'GetDocument'])

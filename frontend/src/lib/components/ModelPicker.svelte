@@ -27,11 +27,13 @@
 
   let {
     disabled = false,
+    running,
     variant = 'chat',
     onsetup,
     onpick,
   }: {
     disabled?: boolean
+    running?: { harness: string; model: string; effort: string }
     /** `chat` sizes its sheet to the chat sidebar; `slip` is the compact trigger in the action slip with a ~310px panel. */
     variant?: 'chat' | 'slip'
     onsetup: () => void
@@ -67,7 +69,7 @@
   }
   const pickIcons = { best: Languages, cheapest: Coins, quota: Gauge }
 
-  const active = $derived(modelPicker.activeSelection())
+  const active = $derived(modelPicker.activeSelection(running))
   const activeFit = $derived(active.entry ? dhivehiFit(active.entry) : undefined)
   const activeQuota = $derived(active.harness ? modelPicker.quotaFor(active.harness) : undefined)
   const entriesByHarness = $derived(modelPicker.entriesByHarness())

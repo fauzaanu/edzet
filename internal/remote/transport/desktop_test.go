@@ -58,3 +58,25 @@ func TestRelayRejectsMalformedRoomAndBrowserOrigins(t *testing.T) {
 		}
 	}
 }
+
+// A grant can disappear between configuration validation and dialing.
+func TestMissingGrantBeforeRelayDial(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		t.Error("dialed relay after grant disappeared")
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	defer server.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	first := true
+	err := RunPaired(ctx, "ws"+strings.TrimPrefix(server.URL, "http"), func() [32]byte {
+		if first {
+			first = false
+			return [32]byte{1}
+		}
+		return [32]byte{}
+	}, func(context.Context, []byte) []byte { return nil })
+	if err == nil || ctx.Err() != nil {
+		t.Fatal("did not stop immediately on missing grant")
+	}
+}

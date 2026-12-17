@@ -1,14 +1,17 @@
 <resources>
-    <color name="canvas">#F6F8FA</color>
-    <color name="paper">#FFFFFF</color>
-    <color name="ink">#192235</color>
-    <color name="muted">#56647A</color>
-    <color name="accent">#006B5F</color>
-    <color name="on_accent">#FFFFFF</color>
-    <color name="tint">#C3F2E7</color>
-    <color name="on_tint">#004C42</color>
-    <color name="container">#E8EDF3</color>
-    <color name="line">#D7DFE6</color>
-    <color name="danger">#B3261E</color>
+    <color name="canvas">#f7f8fa</color>
+    <color name="paper">#ffffff</color>
+    <color name="ink">#1b1d21</color>
+    <color name="muted">#505764</color>
+    <color name="accent">#1355ac</color>
+    <color name="solid">#1a72e6</color>
+    <color name="on_accent">#ffffff</color>
+    <color name="tint">#dce4f3</color>
+    <color name="on_tint">#1355ac</color>
+    <color name="container">#eef0f4</color>
+    <color name="elevated">#ffffff</color>
+    <color name="line">#dfe1e5</color>
+    <color name="danger">#d93025</color>
+    <color name="success">#188038</color>
     <bool name="light_chrome">true</bool>
 </resources>

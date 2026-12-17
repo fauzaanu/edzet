@@ -56,17 +56,8 @@ func (s *Session) browserFile(ctx context.Context, id string) bool {
 	if _, ok := s.active(ctx); !ok {
 		return false
 	}
-	d, err := s.workspace.GetDocument(ctx, id)
-	if err != nil || d.ProjectID != s.projectID || d.Kind != model.DocumentBrowser || d.DeletedAt != nil {
-		return false
-	}
-	if d.FolderID != nil {
-		f, err := s.workspace.GetFolder(ctx, *d.FolderID)
-		if err != nil || f.ProjectID != s.projectID || f.ParentID != nil || f.DeletedAt != nil {
-			return false
-		}
-	}
-	return true
+	d, ok := s.visibleDocument(ctx, id)
+	return ok && d.Kind == model.DocumentBrowser
 }
 
 func (s *Session) browserTab(document string) (browser.TabState, string) {
@@ -176,7 +167,21 @@ func (s *Session) browserDisplay(peer context.Context, req command) []byte {
 	if err != nil || cfg.Width != frame.Width || cfg.Height != frame.Height || cfg.Width <= 0 || cfg.Height <= 0 {
 		return failure("unavailable")
 	}
-	reply := encode(map[string]any{"ok": true, "format": "browser", "image": frame.JPEG, "width": frame.Width, "height": frame.Height})
 	s.lastFrame = browserTarget{peer, doc, tab.ID, tab.Epoch}
+	return encodeBrowserFrame(frame)
+}
+
+// The caller has validated the JPEG dimensions and encoded size.
+func encodeBrowserFrame(frame browser.RemoteViewport) []byte {
+	// Base64 and decimal dimensions need no JSON escaping. Append directly
+	// to avoid copying the full frame out of a JSON encoder on every poll.
+	reply := make([]byte, 0, base64.StdEncoding.EncodedLen(len(frame.JPEG))+128)
+	reply = append(reply, `{"format":"browser","height":`...)
+	reply = strconv.AppendInt(reply, int64(frame.Height), 10)
+	reply = append(reply, `,"image":"`...)
+	reply = base64.StdEncoding.AppendEncode(reply, frame.JPEG)
+	reply = append(reply, `","ok":true,"width":`...)
+	reply = strconv.AppendInt(reply, int64(frame.Width), 10)
+	reply = append(reply, '}')
 	return reply
 }

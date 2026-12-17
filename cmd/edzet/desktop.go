@@ -42,6 +42,20 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/events"
 )
 
+// Flush the editor before capturing the turn's context. Never navigate to
+// the current desktop draft or substitute it for the phone's chosen target.
+type phoneAssistant struct {
+	*app.AI
+	prepare func(context.Context, ai.Scope) error
+}
+
+func (a phoneAssistant) StartChat(ctx context.Context, request app.ChatRequest) (string, error) {
+	if err := a.prepare(ctx, request.Scope); err != nil {
+		return "", err
+	}
+	return a.AI.StartChat(ctx, request)
+}
+
 // appIcon is the 256 px Edzet logo used by the about box and Linux windows.
 //
 //go:embed appicon.png
@@ -288,7 +302,12 @@ func runDesktop() error {
 		}
 	})
 	assistant.SetChats(chats, subagents)
-	phone.ConfigureChat(chats, assistant)
+	phone.ConfigureChat(chats, phoneAssistant{assistant, func(ctx context.Context, scope ai.Scope) error {
+		if desktopApp == nil {
+			return errors.New("desktop unavailable")
+		}
+		return requestDesktop(ctx, desktopApp.Event, scope.ProjectID, scope.DocumentID, true)
+	}})
 	loopback.SetSubagents(subagents)
 	loopback.SetScheduler(assistant, chats)
 	// No run survives a restart: the sub-agents a previous session left

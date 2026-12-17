@@ -33,7 +33,7 @@ class ChatModelButtonTest {
                     check(picker.contentDescription == "$provider · $model · Medium")
                     check(picker.text.contains("Medium"))
                     check(if (long) picker.text.contains("Research") && picker.text.endsWith("v3")
-                        else picker.text.contains(model) && picker.text.contains(provider))
+                        else picker.text.contains(model) && picker.text.contains(provider)) { "$width $long ${picker.text}" }
                     check(picker.lineCount in 1..2 && picker.layout.height <= picker.height)
                     check(action.right <= frame.width - frame.paddingRight && action.lineCount == 1)
                     val bitmap = Bitmap.createBitmap(frame.width, frame.height, Bitmap.Config.ARGB_8888)

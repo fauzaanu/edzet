@@ -1,4 +1,4 @@
-// Run by TestAndroidRemote only. Use the real App and Wails JS event runtime
+// Run by TestAndroidRemote and TestPhoneDesktopChat. Use the real App and Wails JS event runtime
 // in headless Chromium, with local fixture reads in place of native bindings.
 import { createRequire } from 'node:module'
 import { readFileSync, readdirSync } from 'node:fs'
@@ -10,7 +10,7 @@ import { svelte } from '@sveltejs/vite-plugin-svelte'
 const { chromium } = createRequire(import.meta.url)('playwright-core')
 const lines = createInterface({ input: process.stdin })[Symbol.asyncIterator]()
 const workspace = JSON.parse((await lines.next()).value)
-const output = resolve('../agentdocs/_remote-checks')
+const output = resolve(workspace.testChat ? '../agentdocs/_135-desktop' : '../agentdocs/_remote-checks')
 const bindings = 'bindings/edzet/internal/desktop'
 const methods = {}
 for (const file of readdirSync(bindings).filter(name => name.endsWith('service.ts'))) {
@@ -37,6 +37,15 @@ try {
   const page = await browser.newPage({ viewport: { width: 1150, height: 740 }, reducedMotion: 'reduce' })
   const origin = 'http://127.0.0.1:' + server.httpServer.address().port
   await page.route('**/*', route => route.request().url().startsWith(origin + '/') ? route.continue() : route.abort())
+  if (workspace.testChat) {
+    workspace.browserId = 'trail'
+    for (const [id, kind, title, body] of [
+      ['deck', 'presentation', 'Island visit', '# Island visit\n\nA brief tour.\n\n---\n\n# Observations\n\nTide patterns.'],
+      ['grid', 'spreadsheet', 'Survey data', ''],
+      ['trail', 'browser', 'Research trail', ''],
+      ['notes', 'note', 'Field notes', Array.from({ length: 75 }, (_, i) => 'Observation ' + i).join('\n\n')],
+    ]) workspace.files.push({ ...workspace.files[0], id, kind, title, body })
+  }
   await page.addInitScript(value => { window.fixture = value }, workspace)
   await page.goto(origin)
   await page.route("**/edzet-media/assets/{sunrise,sunset}.png", route => route.fulfill({ path: resolve(output, route.request().url().split("/").pop()) }))
@@ -44,7 +53,31 @@ try {
     await page.getByText(text, { exact: false }).first().waitFor({ state: 'visible', timeout: 10000 })
     await page.screenshot({ path: resolve(output, state + '.png') })
   }
-  await shot('The tide turned', 'before')
+  if (workspace.testChat) {
+    page.on('pageerror', error => console.error(error.message))
+    await page.waitForFunction(async () => {
+      const { studio } = await import('/src/lib/stores/workspace.svelte.ts')
+      return studio.projectId && !studio.loading && !studio.switching
+    }, null, { timeout: 8000 })
+    await page.evaluate(async () => {
+      const { studio } = await import('/src/lib/stores/workspace.svelte.ts')
+      await studio.selectDocument(window.fixture.files[0].id)
+    })
+  }
+  await shot('The tide turned', 'before').catch(async err => {
+    await page.screenshot({ path: resolve(output, 'startup-error.png') })
+    throw err
+  })
+  if (workspace.testChat) {
+    const { checkChat } = await import('./chat.mjs')
+    await checkChat(page, lines, output)
+  } else await android(page, shot)
+} finally {
+  await browser.close()
+  await server.close()
+}
+
+async function android(page, shot) {
   // Register only the host-mounted Browser tab, without executing plugin scripts.
   await page.evaluate(async () => {
     const { plugins } = await import('/src/lib/plugins/runtime.svelte.ts')
@@ -124,7 +157,4 @@ try {
     }
     console.log(JSON.stringify(ack))
   }
-} finally {
-  await browser.close()
-  await server.close()
 }

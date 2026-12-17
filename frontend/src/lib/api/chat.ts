@@ -10,9 +10,9 @@ export type {
   ListThreadsRequest, Message, MessagePage, Subagent, Thread, ThreadPage, ThreadSettings,
 } from '../../../bindings/edzet/internal/chat/models'
 
-export type ChatOperation = 'created' | 'updated' | 'deleted' | 'messages' | 'wake'
+export type ChatOperation = 'created' | 'updated' | 'deleted' | 'messages' | 'wake' | 'remote'
 
-/** The `chat:changed` payload. `runId` names the run of a `messages` or `wake` change. */
+/** The `chat:changed` payload. `runId` names the run of a `messages`, `remote` or `wake` change. */
 export interface ChatChanged {
   threadId: string
   projectId: string
@@ -27,7 +27,7 @@ export interface ChatChanged {
 export type SubagentChanged = Subagent & { updatedAt: string }
 
 export function onChatChanged(listener: (event: ChatChanged) => void) {
-  return Events.On('chat:changed', event => { if (event?.data) listener(event.data as ChatChanged) })
+  return Events.On('chat:changed', event => { if (event?.data && !event.sender) listener(event.data as ChatChanged) })
 }
 
 export function onChatSubagent(listener: (event: SubagentChanged) => void) {

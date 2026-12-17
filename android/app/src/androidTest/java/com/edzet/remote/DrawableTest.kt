@@ -11,7 +11,7 @@ class DrawableTest {
     @Test fun renderProjectAndTreeIcons() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val icons = R.drawable::class.java.fields.filter {
-            it.name.startsWith("project_card_") || it.name.startsWith("tree_")
+            it.name.startsWith("project_card_") || it.name.startsWith("tree_") || it.name.startsWith("ic_")
         }
         check(icons.isNotEmpty())
         val bitmap = Bitmap.createBitmap(96, 96, Bitmap.Config.ARGB_8888)

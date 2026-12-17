@@ -76,7 +76,7 @@ internal class BrowserPanel(
     private var generation = 0
     private var decoding: Future<*>? = null
     private var flight: BrowserCommand? = null
-    private var lastSend = 0L
+    private var lastScroll = 0L
     private val pump = Runnable { request() }
 
     init {
@@ -88,7 +88,7 @@ internal class BrowserPanel(
                 controls.addView(icon(iconId, p.ink, 48, pad = 13).apply {
                     if (kind == "forward") scaleX = -1f
                     contentDescription = name
-                    setBackgroundResource(android.R.drawable.list_selector_background)
+                    foreground = feedback()
                     setOnClickListener { act(BrowserCommand(kind)) }
                 })
             }
@@ -163,7 +163,8 @@ internal class BrowserPanel(
         if (flight?.kind == "scroll" && command.kind == "tap") return
         input.offer(command)
         status.text = "Updating…"
-        schedule(0)
+        main.removeCallbacks(pump)
+        request()
     }
 
     private fun schedule(delay: Long) {
@@ -174,16 +175,16 @@ internal class BrowserPanel(
     private fun request() {
         if (!active || flight != null) return
         // Yield to foreground work without filling Remote's idle queue with polls.
-        if (busy()) return schedule(100)
+        if (busy()) return schedule(if (input.pending == null) 100 else 16)
         val command = input.pending ?: BrowserCommand("frame")
         val now = SystemClock.uptimeMillis()
         if (command.kind == "scroll") {
-            val remaining = lastSend + (if (relay) 220 else 90) - now
+            val remaining = lastScroll + (if (relay) 100 else 48) - now
             if (remaining > 0) return schedule(remaining)
         }
         input.take()
         flight = command
-        lastSend = now
+        if (command.kind == "scroll") lastScroll = now
         val token = generation
         send(command) { reply ->
             if (generation != token) return@send

@@ -23,8 +23,8 @@ import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
-import com.google.android.material.card.MaterialCardView
-import com.google.android.material.textview.MaterialTextView
+import android.widget.FrameLayout
+import android.widget.TextView
 import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.math.roundToInt
@@ -49,7 +49,7 @@ private class Preview(private val context: Context) {
     private fun column() = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
 
     private fun textView(value: CharSequence, size: Int, color: Int = palette.ink) =
-        MaterialTextView(context).apply {
+        TextView(context).apply {
             text = value
             textSize = size.toFloat()
             setTextColor(color)
@@ -58,7 +58,8 @@ private class Preview(private val context: Context) {
         }
 
     private fun LinearLayout.card(content: View) {
-        val panel = object : MaterialCardView(context) {
+        val panel = object : FrameLayout(context) {
+            private val radius = dp(9).toFloat()
             // clipToOutline is hardware-only. Keep child fills inside the
             // card on software canvases, including Android view captures.
             private val mask = Path()
@@ -74,14 +75,10 @@ private class Preview(private val context: Context) {
                 canvas.restore()
             }
         }.apply {
-            radius = dp(16).toFloat()
-            cardElevation = 0f
-            setCardBackgroundColor(palette.paper)
-            strokeColor = palette.line
-            strokeWidth = dp(1)
+            background = StudioUi(context).surface(palette.paper, 9, palette.line)
             addView(content, MATCH_PARENT, WRAP_CONTENT)
         }
-        addView(panel, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = dp(16) })
+        addView(panel, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = dp(8) })
     }
 
     fun render(doc: Document, reply: JSONObject): View {
@@ -89,21 +86,22 @@ private class Preview(private val context: Context) {
         when (reply.optString("format")) {
             "browser" -> {
                 val nodes = reply.getJSONArray("nodes")
-                body.addView(caption("Trail"))
+                body.addView(caption("Browser Trail"))
                 if (nodes.length() == 0) body.addView(caption("No pages yet"))
                 for (i in 0 until nodes.length()) {
                     val node = nodes.getJSONObject(i)
                     val parent = node.optInt("parent")
                     val active = node.optBoolean("active")
                     body.card(column().apply {
-                        setPadding(dp(16), dp(12), dp(16), dp(14))
+                        setPadding(dp(12), dp(8), dp(12), dp(8))
+                        if (active) setBackgroundColor(palette.tint)
                         val label = buildString {
                             append("Page ${i + 1}")
                             if (parent > 0) append("  ·  From page $parent")
                             if (active) append("  ·  Active")
                         }
                         addView(textView(label, 12, if (active) palette.accent else palette.muted))
-                        addView(textView(node.getString("title"), 17, palette.ink))
+                        addView(textView(node.getString("title"), 15, palette.ink))
                     })
                 }
             }

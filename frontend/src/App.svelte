@@ -320,15 +320,16 @@
   // Keep the native Chromium child view suppressed whenever any top-level Edzet overlay is open.
   const pageStylesOpen = $derived(Boolean(editor.pageSetup && editor.draft && !editor.locked && !aiLocked))
   const pluginModalOpen = $derived(Boolean(plugins.activeModal || plugins.activeConfirm || plugins.activeQuickPick))
-  const hasTopOverlay = $derived(hasActiveAppOverlay({
+  const blockingOverlay = $derived(hasActiveAppOverlay({
     panel,
     paletteOpen,
     updateModalOpen: updates.modalOpen,
     pageStylesOpen,
     contextMenuOpen: contextMenu.occludesBrowser,
     pluginModalOpen,
-    chatOverlayOpen: chatOverlay && layout.rightOpen,
+    chatOverlayOpen: false,
   }))
+  const hasTopOverlay = $derived(blockingOverlay || (chatOverlay && layout.rightOpen))
   $effect(() => {
     if (!browserFeature.enabled || !hasTopOverlay) return
     return untrack(() => browserStore.pushOverlay())
@@ -392,7 +393,9 @@
   })
 
   // Subscribe independently of the chat view, including owner-transport calls.
-  onMount(() => Events.On('workspace:tool', event => presence.follow(event.data, studio.projectId)))
+  onMount(() => Events.On('workspace:tool', event => {
+    if (!event.sender && event.data?.scope) presence.follow(event.data, studio.projectId)
+  }))
   let followOffer = $state<{ documentId: string; title: string; kind: ItemKind; created: boolean; projectId: string } | null>(null)
   let lastOpenId: string | undefined
   $effect(() => {
@@ -423,8 +426,8 @@
     if (projectId !== studio.projectId || documentId !== openDocument || isBrowserKind(kind)) return
     if (request.design && hostEntries.some(entry => entry.key === HTML_DESIGN_VIEW)) {
       plugins.openDocumentView(HTML_DESIGN_VIEW)
-    } else if (presence.blockRequest?.key === request.key || hostView) {
-      editor.pagesView = false
+    } else if (presence.blockRequest?.key === request.key || hostView || replacing) {
+      if (editor.pagesView) editor.pagesView = false
       if (hostView || replacing) plugins.openDocumentView(null)
     }
   }
@@ -448,6 +451,12 @@
   onMount(listenRemoteSidebar)
   onMount(listenRemoteModelPreferences)
   onMount(() => listenRemoteNavigation({
+    flushBrowser: async () => {
+      const id = browserStore.activeFile?.id
+      if (!id) return
+      await browserStore.flushActiveFileSave()
+      if (browserStore.fileErrors[id]) throw new Error('Browser changes could not be saved.')
+    },
     browser: async (id, canReveal) => {
       const ready = () => browserFeature.enabled && browserFeature.workspaceTab && browserStore.installed && !browserStore.fileLoading
       if (!ready()) return false
@@ -475,11 +484,11 @@
       await tick()
     },
     // A nested editor dialog or a slide show also owns the workspace.
-    blocked: () => hasTopOverlay || !!document.querySelector('dialog[open], [aria-modal="true"]'),
+    blocked: prepareChat => (prepareChat ? blockingOverlay : hasTopOverlay) || !!document.querySelector('dialog[open], [aria-modal="true"]'),
     reveal: async () => {
       studioView = null
       followOffer = null
-      editor.pagesView = false
+      if (editor.pagesView) editor.pagesView = false
       if (hostView || replacing) plugins.openDocumentView(null)
       if (isPresentation) await deckView.load()
       if (isSpreadsheet) await spreadsheetView.load()
@@ -1274,7 +1283,7 @@
       bind:offsetWidth={chatInlineSize}>
       <BottomChat bind:this={chat} open={chatOpen} sidebarOpen={layout.rightOpen}
         canvasWidth={browserWorkspace ? BROWSER_COMFORT_MIN : undefined} reservedWidth={chatOverlay ? 0 : dockWidth} overlay={chatOverlay}
-        onclose={toggleChat} onsetup={openSetup}
+        onremote={() => { if (!chatOpen) layout.selectRight('chat') }} onclose={toggleChat} onsetup={openSetup}
         panel={rightPanel ? rightView : undefined} panelTitle={rightPanel ? railLabel(rightPanel.id) : ''}
         panelHeading={rightPanel?.id === 'files' ? rightProjectsHeading : undefined}
         panelIcon={rightPanel ? railIcon(rightPanel.id) : undefined}

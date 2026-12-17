@@ -62,7 +62,20 @@ func RunPaired(ctx context.Context, relayURL string, currentKey func() [32]byte,
 	}
 	endpoint := strings.TrimSuffix(relayURL, "/") + "/v1/desktop"
 	for ctx.Err() == nil {
-		runSession(ctx, endpoint, currentKey(), handle)
+		key := currentKey()
+		if key == [32]byte{} {
+			return errors.New("Edzet remote grant unavailable")
+		}
+		// Immediately rejoin after an authenticated peer leaves. Retain
+		// backoff for failed dials and unauthenticated disconnects.
+		authenticated := false
+		runSession(ctx, endpoint, key, func(peer context.Context, data []byte) []byte {
+			authenticated = true
+			return handle(peer, data)
+		})
+		if authenticated {
+			continue
+		}
 		select {
 		case <-ctx.Done():
 		case <-time.After(time.Second):
@@ -125,6 +138,7 @@ func exchange(ctx context.Context, c *websocket.Conn, key [32]byte, handle func(
 
 	// One request and one reply share a sequence number under distinct keys.
 	// A missing, duplicate, reordered or altered frame ends the session.
+	var ciphertext []byte
 	for seq := uint64(1); seq <= 1<<20; seq++ {
 		var frame []byte
 		select {
@@ -134,12 +148,18 @@ func exchange(ctx context.Context, c *websocket.Conn, key [32]byte, handle func(
 		}
 		var nonce [12]byte
 		binary.BigEndian.PutUint64(nonce[4:], seq)
-		plain, err := request.Open(nil, nonce[:], frame, nil)
+		plain, err := request.Open(frame[:0], nonce[:], frame, nil)
 		if err != nil || ctx.Err() != nil {
 			return
 		}
 		reply := handle(ctx, plain)
-		if len(reply) > maxPayload || !writeBinary(ctx, c, response.Seal(nil, nonce[:], reply, nil)) {
+		if len(reply) > maxPayload || ctx.Err() != nil {
+			return
+		}
+		// Writes are synchronous. Only reuse ciphertext storage, never
+		// mutate a reply owned by the application.
+		ciphertext = response.Seal(ciphertext[:0], nonce[:], reply, nil)
+		if !writeBinary(ctx, c, ciphertext) {
 			return
 		}
 	}

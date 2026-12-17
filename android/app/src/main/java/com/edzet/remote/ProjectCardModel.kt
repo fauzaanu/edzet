@@ -48,13 +48,14 @@ internal sealed interface ProjectRow {
     data object ShowAll : ProjectRow
 }
 
-internal fun Project.rows(filter: Filter, pins: Set<String>, focus: Boolean, hits: Map<String, String>): List<ProjectRow> = buildList {
+internal fun Project.rows(filter: Filter, pins: Set<String>, focus: Boolean, hits: Map<String, String>,
+                          working: Set<String> = emptySet()): List<ProjectRow> = buildList {
     val query = filter.query.trim()
     if (query.isNotEmpty()) {
         val titles = files.filter { it.displayTitle.contains(query, ignoreCase = true) }
-        val byId = files.associateBy { it.id }
-        val body = hits.mapNotNull { (id, snippet) ->
-            val doc = byId[id] ?: return@mapNotNull null
+        // JSON object key order is unrelated to project order.
+        val body = files.mapNotNull { doc ->
+            val snippet = hits[doc.id] ?: return@mapNotNull null
             if (doc.displayTitle.contains(query, ignoreCase = true)) null else ProjectRow.File(doc, projectExcerpt(snippet, query))
         }
         val count = titles.size + body.size
@@ -80,8 +81,10 @@ internal fun Project.rows(filter: Filter, pins: Set<String>, focus: Boolean, hit
         add(ProjectRow.Pinned)
         pinned.forEach { add(ProjectRow.File(it)) }
     }
-    val focused = focus && (pinned.isNotEmpty() || rest.any { it.id == activeId })
-    rest.forEach { if (!focused || it.id == activeId) add(ProjectRow.File(it)) }
+    val (busy, remaining) = rest.partition { it.id in working }
+    busy.forEach { add(ProjectRow.File(it)) }
+    val focused = focus && (pinned.isNotEmpty() || busy.isNotEmpty() || remaining.any { it.id == activeId })
+    remaining.forEach { if (!focused || it.id == activeId) add(ProjectRow.File(it)) }
     if (focused) add(ProjectRow.ShowAll)
     if (files.isEmpty()) add(ProjectRow.Label("No files yet"))
 }

@@ -165,3 +165,12 @@ func TestBrowserDisplay(t *testing.T) {
 	request("frame", "", "denied")
 	request("open", "", "denied")
 }
+
+func BenchmarkBrowserFrameEncoding(b *testing.B) {
+	frame := browser.RemoteViewport{JPEG: make([]byte, 256<<10), Width: 1280, Height: 720}
+	b.ReportAllocs()
+	b.SetBytes(int64(len(frame.JPEG)))
+	for b.Loop() {
+		encodeBrowserFrame(frame)
+	}
+}

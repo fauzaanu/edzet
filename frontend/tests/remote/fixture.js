@@ -22,6 +22,18 @@ const methods = {
   SafeMode: () => ({ enabled: false }),
   GetSafeMode: () => ({ enabled: false }),
 }
+if (window.fixture.testChat) Object.assign(methods, {
+  GetWorkbook: id => ({ id, projectId, title: 'Survey data', version: 1, workbook: { active: 0, sheets: [
+    { name: 'Overview', cells: { A1: 'Summary' }, styles: {}, rows: {}, cols: {} },
+    { name: 'Counts', cells: { A1: 'Site', B1: 'Count', A2: 'North reef', B2: '12' }, styles: {}, rows: {}, cols: {} },
+  ] } }),
+  ListModels: () => [{ id: 'survey', label: 'Survey', efforts: ['low', 'high'] }],
+  GetThread: () => window.turn.thread,
+  ListMessages: () => window.turn.messages,
+  GetRun: () => window.turn.run,
+  ListHarnesses: () => [{ id: 'synthetic', name: 'Test provider', label: 'Test provider', available: true, source: 'plugin' }],
+  UpdateDocument: doc => Object.assign(files.find(file => file.id === doc.id), doc, { version: doc.version + 1 }),
+})
 setTransport({
   async call(object, method, name, args) {
     if (object === 3 && ['remote:opened', 'remote:sidebarState', 'remote:modelPreferenceState'].includes(args.name)) window.ack(args.data)
