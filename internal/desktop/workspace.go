@@ -29,6 +29,11 @@ func (s *WorkspaceService) GetOpenFolder(ctx context.Context) (model.OpenFolder,
 	if err := s.check(ctx); err != nil {
 		return model.OpenFolder{}, err
 	}
+	// An empty sidebar is a valid desktop state. Operations that need a
+	// vault still use the domain method directly and fail when none is open.
+	if s.workspace.OpenVaultPath() == "" {
+		return model.OpenFolder{}, nil
+	}
 	return s.workspace.GetOpenFolder(ctx)
 }
 

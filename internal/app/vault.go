@@ -28,12 +28,18 @@ const (
 )
 
 func (w *Workspace) InitVault(ctx context.Context) error {
-	path, err := readVaultSetting[string](ctx, w.store, vaultPathKey)
+	saved, err := readVaultSetting[*string](ctx, w.store, vaultPathKey)
 	if err != nil {
 		return err
 	}
-	if override := legacy.Getenv("VAULT_DIR"); override != "" {
-		path = override
+	path := legacy.Getenv("VAULT_DIR")
+	if path == "" && saved != nil {
+		// Only a new installation needs a default. An explicit empty path
+		// means the user closed the active project.
+		path = *saved
+		if path == "" {
+			return nil
+		}
 	}
 	if path == "" {
 		home, err := os.UserHomeDir()
@@ -313,21 +319,24 @@ func (w *Workspace) ListFolderCards(ctx context.Context) ([]model.FolderCard, er
 }
 
 // RemoveFolderCard takes a folder off the sidebar card list. It never touches
-// the folder's files. The active folder cannot be removed; switch first.
+// the folder's files. Closing the active folder leaves the choice of the next
+// project to the user.
 func (w *Workspace) RemoveFolderCard(ctx context.Context, path string) error {
 	if strings.TrimSpace(path) == "" {
 		return invalid("folder path is required")
 	}
 	event := change("remove_folder_card")
 	w.vaultMu.Lock()
-	if path == w.opened {
-		w.vaultMu.Unlock()
-		return invalid("switch to another folder before removing this one")
-	}
+	closing := path == w.opened
 	err := w.store.Atomic(ctx, func(tx *store.Store) error {
 		cards, err := readVaultSetting[[]string](ctx, tx, openVaultsKey)
 		if err != nil {
 			return err
+		}
+		if closing {
+			if err := writeVaultSetting(ctx, tx, vaultPathKey, ""); err != nil {
+				return err
+			}
 		}
 		kept := slices.DeleteFunc(slices.Clone(cards), func(item string) bool { return item == path })
 		if len(kept) == len(cards) {
@@ -335,12 +344,21 @@ func (w *Workspace) RemoveFolderCard(ctx context.Context, path string) error {
 		}
 		return writeVaultSetting(ctx, tx, openVaultsKey, kept)
 	})
+	var notify func(string)
 	if err == nil {
 		event.project(w.activeProject)
+		if closing {
+			w.opened, w.activeProject = "", ""
+			w.pendingFolders, w.snapshot = nil, nil
+			notify = w.onVaultChange
+		}
 	}
 	w.vaultMu.Unlock()
 	if err != nil {
 		return err
+	}
+	if notify != nil {
+		notify("")
 	}
 	w.emit(event)
 	return nil

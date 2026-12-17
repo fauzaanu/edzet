@@ -89,7 +89,7 @@ func validateSetting(key model.SettingKey, raw json.RawMessage) error {
 	}
 	switch key {
 	case "vaultPath":
-		if path, ok := value.(string); ok && filepath.IsAbs(path) {
+		if path, ok := value.(string); ok && (path == "" || filepath.IsAbs(path)) {
 			return nil
 		}
 	case "recentVaults", "openVaults":
