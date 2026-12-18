@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -122,7 +123,9 @@ func NewManager(appDataDir string, progress func(ProgressEvent)) (*Manager, erro
 	}
 	go func() {
 		defer close(m.lexReady)
-		_ = m.reloadLexicon()
+		if err := m.reloadLexicon(); err != nil {
+			slog.Warn("dhivehi: failed to load offline lexicon on startup", "error", err)
+		}
 	}()
 	return m, nil
 }
@@ -287,11 +290,14 @@ func (m *Manager) saveManifestLocked(manifest packManifest) error {
 func (m *Manager) recordPack(rec packRecord) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.manifest.Packs == nil {
-		m.manifest.Packs = map[string]packRecord{}
+	next := packManifest{
+		Packs: make(map[string]packRecord, len(m.manifest.Packs)+1),
 	}
-	m.manifest.Packs[rec.ID] = rec
-	return m.saveManifestLocked(m.manifest)
+	for k, v := range m.manifest.Packs {
+		next.Packs[k] = v
+	}
+	next.Packs[rec.ID] = rec
+	return m.saveManifestLocked(next)
 }
 
 // Status returns the installation state of all dictionary packs and custom word counts.
@@ -815,8 +821,8 @@ func (m *Manager) Search(ctx context.Context, query, projectID string, limit int
 			// Tier 1: word prefix match (index range scan on idx_entries_word).
 			if len(results) < limit {
 				if err := queryTier(
-					`SELECT word, norm_word, pos, def_dv, def_en, register, source FROM entries WHERE word > ? AND word < ? ORDER BY LENGTH(word) ASC LIMIT ?`,
-					q, upper, (limit-len(results))+4,
+					`SELECT word, norm_word, pos, def_dv, def_en, register, source FROM entries WHERE word > ? AND word < ? GROUP BY word ORDER BY LENGTH(word) ASC LIMIT ?`,
+					q, upper, (limit-len(results))+len(seen),
 				); err != nil {
 					return nil, dictReady, err
 				}
@@ -824,8 +830,8 @@ func (m *Manager) Search(ctx context.Context, query, projectID string, limit int
 			// Tier 2: norm_word prefix match (index range scan on idx_entries_norm_word).
 			if len(results) < limit {
 				if err := queryTier(
-					`SELECT word, norm_word, pos, def_dv, def_en, register, source FROM entries WHERE norm_word >= ? AND norm_word < ? ORDER BY LENGTH(word) ASC LIMIT ?`,
-					normQ, normUpper, (limit-len(results))+8,
+					`SELECT word, norm_word, pos, def_dv, def_en, register, source FROM entries WHERE norm_word >= ? AND norm_word < ? GROUP BY word ORDER BY LENGTH(word) ASC LIMIT ?`,
+					normQ, normUpper, (limit-len(results))+len(seen),
 				); err != nil {
 					return nil, dictReady, err
 				}

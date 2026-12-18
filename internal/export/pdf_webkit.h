@@ -359,7 +359,7 @@ static int edzetPaginateAndPrepare(const char *html, const char *script, WKWebVi
     NSInteger pages = [layout[@"pages"] integerValue];
     CGFloat width = [layout[@"width"] doubleValue];
     CGFloat height = [layout[@"height"] doubleValue];
-    if (pages < 1 || width < 1 || height < 1) return EdzetPrintLoadFailed;
+    if (pages < 1 || pages > 2000 || width < 1 || height < 1) return EdzetPrintLoadFailed;
     CGFloat cw = ceil(width), ch = ceil(height);
     // Lay out every page in the (never shown) view before capturing.
     NSRect frame = NSMakeRect(0, 0, cw, ch * pages);

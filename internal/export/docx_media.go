@@ -142,6 +142,13 @@ func (m *docxMedia) load(src string) (*docxMediaFile, string) {
 		if bytes.Contains(data[:min(len(data), 64)], []byte("ANIM")) || bytes.Contains(data, []byte("ANMF")) {
 			return fail(path.Base(src) + " is an animated WebP, which Word cannot show")
 		}
+		cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
+		if err != nil || cfg.Width <= 0 || cfg.Height <= 0 {
+			return fail(path.Base(src) + " could not be decoded")
+		}
+		if int64(cfg.Width)*int64(cfg.Height) > 64_000_000 {
+			return fail(path.Base(src) + " exceeds the maximum image pixel dimensions")
+		}
 		img, err := webp.Decode(bytes.NewReader(data))
 		if err != nil {
 			return fail(path.Base(src) + " could not be decoded")

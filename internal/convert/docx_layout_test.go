@@ -70,6 +70,11 @@ func TestDOCXRichLiteralAndScript(t *testing.T) {
 	layout, _ := docmodel.ParseLayoutJSON(f.Layout())
 	d := docmodel.Parse(f.Body, layout, docmodel.Options{Direction: string(f.Direction())})
 	assertContains(t, docmodel.RenderedText(d), "{page} $2$ < & >")
+
+	// Literal HTML entity text must stay literal rather than unescaping into < / >.
+	if got := richText("&lt;div&gt;"); got != `\&lt;div\&gt;` {
+		t.Fatalf("richText literal entity = %q, want %q", got, `\&lt;div\&gt;`)
+	}
 }
 
 func TestDOCXSectionDirectionOverridesScriptCounts(t *testing.T) {

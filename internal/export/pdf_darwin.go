@@ -205,6 +205,8 @@ func spawnPDFWorker() (*pdfWorker, error) {
 		return nil, err
 	}
 	if err := cmd.Start(); err != nil {
+		_ = stdin.Close()
+		_ = stdoutPipe.Close()
 		return nil, err
 	}
 	return &pdfWorker{
@@ -432,7 +434,7 @@ func renderProgressivePDF(ctx context.Context, markup []byte, onMeta func(int, [
 			gotAny = true
 			switch ev.Type {
 			case "meta":
-				if ev.PageCount < 1 {
+				if ev.PageCount < 1 || ev.PageCount > 2000 {
 					err = errors.New("invalid page count")
 					break
 				}

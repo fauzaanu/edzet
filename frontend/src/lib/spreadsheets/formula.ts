@@ -509,6 +509,12 @@ function scalarLookupKey(v: Value): string | null {
 
 interface RangeDep { sheet: number; range: Range; owner: number; sig: string }
 
+interface ExactLookupIndex {
+  entries: Map<string, number>
+  positions: number[]
+  posIdx: number
+}
+
 /**
  * Computes cell values on demand and caches them. Cells in a dependency
  * cycle evaluate to #CYCLE!, whichever cell is computed first.
@@ -521,7 +527,7 @@ export class Evaluator {
   private cycle = new Set<number>()
   private indexes: (SheetIndex | undefined)[] = []
   private sheetByName = new Map<string, number>()
-  private exactLookups = new Map<string, Map<string, number>>()
+  private exactLookups = new Map<string, ExactLookupIndex>()
   private lookupHits = new Map<string, number>()
   private directDeps = new Map<number, Set<number>>()
   private ownerDirectDeps = new Map<number, Set<number>>()
@@ -821,61 +827,72 @@ export class Evaluator {
     const targetKey = scalarLookupKey(target)
     if (targetKey === null) return -1
 
-    // Avoid eagerly scanning past a match if the caller sits inside the lookup vector.
-    let callerInside = false
-    if (this.stack.length > 0) {
-      const pos = decodeKey(this.stack[this.stack.length - 1])
-      if (pos.sheet === range.sheet) {
-        const vecEndRow = vertical ? range.r.end.row : range.r.start.row
-        const vecEndCol = vertical ? range.r.start.col : range.r.end.col
-        callerInside = pos.row >= range.r.start.row && pos.row <= vecEndRow && pos.col >= range.r.start.col && pos.col <= vecEndCol
+    // Avoid caching a shared lookup map when any active evaluation frame lies inside the vector.
+    let activeInside = false
+    const vecEndRow = vertical ? range.r.end.row : range.r.start.row
+    const vecEndCol = vertical ? range.r.start.col : range.r.end.col
+    for (let s = 0; s < this.stack.length; s++) {
+      const pos = decodeKey(this.stack[s])
+      if (pos.sheet === range.sheet && pos.row >= range.r.start.row && pos.row <= vecEndRow && pos.col >= range.r.start.col && pos.col <= vecEndCol) {
+        activeInside = true
+        break
       }
     }
 
-    if (!callerInside) {
-      const vecEndRow = vertical ? range.r.end.row : range.r.start.row
-      const vecEndCol = vertical ? range.r.start.col : range.r.end.col
+    if (!activeInside) {
       const lookupKey = `${range.sheet}:${range.r.start.row}:${range.r.start.col}:${vecEndRow}:${vecEndCol}:${vertical ? 'v' : 'h'}`
-      let map = this.exactLookups.get(lookupKey)
-      if (!map) {
+      let idx = this.exactLookups.get(lookupKey)
+      if (!idx) {
         const hits = (this.lookupHits.get(lookupKey) ?? 0) + 1
         this.lookupHits.set(lookupKey, hits)
         if (count > 32 || hits >= 2) {
-          map = new Map<string, number>()
-          const prevSuppress = this.suppressCallerDepDepth
-          this.suppressCallerDepDepth = this.stack.length
-          try {
-            const cells = this.index(range.sheet).cells
-            if (vertical) {
-              const col = range.r.start.col
-              const startRow = range.r.start.row
-              const endRow = range.r.end.row
-              for (let idx = lowerBoundRow(cells, startRow); idx < cells.length; idx++) {
-                const cell = cells[idx]
-                if (cell.row > endRow) break
-                if (cell.col !== col) continue
-                const k = scalarLookupKey(this.value(range.sheet, cell))
-                if (k !== null && !map.has(k)) map.set(k, cell.row - startRow)
-              }
-            } else {
-              const row = range.r.start.row
-              const startCol = range.r.start.col
-              const endCol = range.r.end.col
-              for (let idx = lowerBoundRow(cells, row); idx < cells.length; idx++) {
-                const cell = cells[idx]
-                if (cell.row > row) break
-                if (cell.col < startCol || cell.col > endCol) continue
-                const k = scalarLookupKey(this.value(range.sheet, cell))
-                if (k !== null && !map.has(k)) map.set(k, cell.col - startCol)
-              }
+          const cells = this.index(range.sheet).cells
+          const positions: number[] = []
+          if (vertical) {
+            const col = range.r.start.col
+            const startRow = range.r.start.row
+            const endRow = range.r.end.row
+            for (let i = lowerBoundRow(cells, startRow); i < cells.length; i++) {
+              const cell = cells[i]
+              if (cell.row > endRow) break
+              if (cell.col === col) positions.push(cell.row - startRow)
             }
-          } finally {
-            this.suppressCallerDepDepth = prevSuppress
+          } else {
+            const row = range.r.start.row
+            const startCol = range.r.start.col
+            const endCol = range.r.end.col
+            for (let i = lowerBoundRow(cells, row); i < cells.length; i++) {
+              const cell = cells[i]
+              if (cell.row > row) break
+              if (cell.col >= startCol && cell.col <= endCol) positions.push(cell.col - startCol)
+            }
           }
-          this.exactLookups.set(lookupKey, map)
+          idx = { entries: new Map<string, number>(), positions, posIdx: 0 }
+          this.exactLookups.set(lookupKey, idx)
         }
       }
-      if (map) return map.get(targetKey) ?? -1
+      if (idx) {
+        const cached = idx.entries.get(targetKey)
+        if (cached !== undefined) return cached
+        const prevSuppress = this.suppressCallerDepDepth
+        this.suppressCallerDepDepth = this.stack.length
+        try {
+          while (idx.posIdx < idx.positions.length) {
+            const pos = idx.positions[idx.posIdx++]
+            const cell = vertical
+              ? { row: range.r.start.row + pos, col: range.r.start.col }
+              : { row: range.r.start.row, col: range.r.start.col + pos }
+            const k = scalarLookupKey(this.value(range.sheet, cell))
+            if (k !== null) {
+              if (!idx.entries.has(k)) idx.entries.set(k, pos)
+              if (k === targetKey) return pos
+            }
+          }
+        } finally {
+          this.suppressCallerDepDepth = prevSuppress
+        }
+        return -1
+      }
     }
 
     for (let i = 0; i < count; i++) {

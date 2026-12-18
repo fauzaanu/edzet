@@ -223,11 +223,11 @@ func isKnownV2Layout(name string, extra map[string]presentations.LayoutDef) bool
 func fontStack(sf *presentations.ScriptFont, fallback string) string {
 	var parts []string
 	if sf != nil {
-		if strings.TrimSpace(sf.Latin) != "" {
-			parts = append(parts, fmt.Sprintf("%q", sf.Latin))
+		if latin := strings.TrimSpace(sf.Latin); latin != "" && pptFont.MatchString(latin) {
+			parts = append(parts, fmt.Sprintf("%q", latin))
 		}
-		if strings.TrimSpace(sf.Thaana) != "" {
-			parts = append(parts, fmt.Sprintf("%q", sf.Thaana))
+		if thaana := strings.TrimSpace(sf.Thaana); thaana != "" && pptFont.MatchString(thaana) {
+			parts = append(parts, fmt.Sprintf("%q", thaana))
 		}
 	}
 	parts = append(parts, fallback)
@@ -260,8 +260,8 @@ func slideBackgroundCSS(theme presentations.Theme, roles presentations.ResolvedR
 				fit = "contain"
 			}
 			focus := "center"
-			if strings.TrimSpace(bg.Focus) != "" {
-				focus = html.EscapeString(bg.Focus)
+			if f := strings.TrimSpace(bg.Focus); f != "" && slideFocus.MatchString(f) {
+				focus = f
 			}
 			css = fmt.Sprintf("background-color: %s; background-image: url('%s'); background-size: %s; background-position: %s; background-repeat: no-repeat;",
 				roles.Surface, dataURI, fit, focus)
