@@ -27,12 +27,9 @@ import {
   type AudioCaptureSession,
 } from './audioCapture'
 import {
-  captureVoiceTarget,
   insertIntoVoiceTarget,
   smartSpaceText,
-  type ExplicitVoiceTarget,
-  type VoiceTargetKind,
-  type VoiceTargetSnapshot,
+  type ChatVoiceTarget,
 } from './targets'
 
 const STORAGE_KEY = 'edzet:voice-prefs'
@@ -48,7 +45,6 @@ export interface VoiceRecovery {
   text: string
   language: string
   reason: string
-  target: VoiceTargetSnapshot
 }
 
 function loadPrefs(): VoicePrefs {
@@ -129,8 +125,7 @@ export class VoiceController {
   error = $state('')
   recovery = $state.raw<VoiceRecovery | null>(null)
   copiedRecovery = $state(false)
-  activeTargetKind = $state<VoiceTargetKind>('none')
-  pickerOpenRequest = $state(0)
+  sessionModel = $state('')
   statuses = $state.raw<Record<string, VoiceProviderStatus>>({})
   modelsByProvider = $state.raw<Record<string, VoiceProviderModel[]>>({})
   prefs = $state<VoicePrefs>(loadPrefs())
@@ -141,7 +136,7 @@ export class VoiceController {
   private abortController: AbortController | null = null
   private capture: AudioCaptureSession | null = null
   private streamSession: VoiceStreamSession | null = null
-  private target: VoiceTargetSnapshot | null = null
+  private target: ChatVoiceTarget | null = null
   private activeProviderRef = $state.raw<RegisteredVoiceProvider | null>(null)
   private activeModel: string | undefined = undefined
   private activeLanguage: string | undefined = undefined
@@ -268,11 +263,6 @@ export class VoiceController {
     savePrefs($state.snapshot(this.prefs))
   }
 
-  requestOpenPicker() {
-    if (!this.available) return
-    this.pickerOpenRequest++
-  }
-
   /** Connects global IME composition & pagehide safety listeners. */
   connect(): () => void {
     if (typeof window === 'undefined') return () => {}
@@ -312,20 +302,8 @@ export class VoiceController {
     await Promise.allSettled(this.providers.map(provider => this.refreshProviderInfo(provider)))
   }
 
-  async toggle(explicit?: ExplicitVoiceTarget): Promise<void> {
-    if (this.phase === 'listening') {
-      await this.stop('user')
-      return
-    }
-    if (this.phase === 'preparing' || this.phase === 'transcribing') {
-      this.cancel('cancel')
-      return
-    }
-    await this.start(explicit)
-  }
-
-  async start(explicit?: ExplicitVoiceTarget): Promise<void> {
-    if (this.phase !== 'idle') return
+  async start(target: ChatVoiceTarget): Promise<void> {
+    if (this.active || this.recovery || target?.kind !== 'chat') return
     const provider = this.activeProvider
     if (!provider) {
       this.error = 'No voice input provider is enabled.'
@@ -334,7 +312,6 @@ export class VoiceController {
 
     const sid = ++this.sessionId
     const controller = new AbortController()
-    const target = captureVoiceTarget(explicit)
     const explicitModel = this.explicitModel(provider)
     const explicitLanguage = this.explicitLanguage(provider)
     const resolvedModel = explicitModel || provider.defaultModel || ''
@@ -346,13 +323,11 @@ export class VoiceController {
     this.activeModel = explicitModel
     this.activeLanguage = explicitLanguage
     this.target = target
-    this.activeTargetKind = target.kind
+    this.sessionModel = resolvedModel
     this.streamedAnyFinal = false
     this.emittedFinalChunks = []
     this.commitQueue = Promise.resolve()
-    this.recoverySessionId = 0
     this.error = ''
-    this.recovery = null
     this.interimText = ''
     this.progressMessage = 'Checking provider…'
     this.progressFraction = null
@@ -383,6 +358,7 @@ export class VoiceController {
 
       const targetModelId = resolvedModel || models?.[0]?.id || ''
       const targetModel = targetModelId ? models?.find(item => item.id === targetModelId) : undefined
+      this.sessionModel = targetModel?.label || targetModelId
       const modelUninstalled = targetModel?.installed === false
 
       if (!status.ready || modelUninstalled) {
@@ -440,6 +416,7 @@ export class VoiceController {
 
       let streamSession: VoiceStreamSession | null = null
       if (provider.hasStartSession) {
+        this.progressFraction = null
         this.progressMessage = 'Connecting…'
         streamSession = await startVoiceStreamSession(
           provider,
@@ -470,6 +447,7 @@ export class VoiceController {
         this.streamSession = streamSession
       }
 
+      this.progressFraction = null
       this.progressMessage = 'Starting microphone…'
       this.lastLevelAt = 0
       const capture = await startAudioCapture({
@@ -579,7 +557,7 @@ export class VoiceController {
     }
 
     this.phase = 'transcribing'
-    this.progressMessage = 'Transcribing…'
+    this.progressMessage = 'Converting speech to text…'
     this.progressFraction = null
     const stale = () => sid !== this.sessionId || controller.signal.aborted
 
@@ -675,7 +653,7 @@ export class VoiceController {
     rawText: string,
     language: string,
     provider: RegisteredVoiceProvider,
-    target: VoiceTargetSnapshot,
+    target: ChatVoiceTarget,
   ): Promise<void> {
     const run = this.commitQueue.then(() =>
       this.commitTranscript(sid, controller, rawText, language, provider, target),
@@ -690,7 +668,7 @@ export class VoiceController {
     rawText: string,
     language: string,
     provider: RegisteredVoiceProvider,
-    target: VoiceTargetSnapshot,
+    target: ChatVoiceTarget,
   ) {
     const isStale = () => sid !== this.sessionId || controller.signal.aborted
     if (isStale()) return
@@ -727,8 +705,7 @@ export class VoiceController {
       this.recovery = {
         text: combined,
         language: filtered.language || language,
-        reason: result.reason || 'Could not insert into the target.',
-        target,
+        reason: result.reason || 'Could not insert into Chat.',
       }
     }
     void hooks.doAction('voice:transcript', {
@@ -742,20 +719,12 @@ export class VoiceController {
     })
   }
 
-  retryInsertRecovery(): boolean {
+  retryInsertRecovery(target: ChatVoiceTarget): boolean {
     const pending = this.recovery
     if (!pending) return false
-    // Try original target first; if gone, try whatever target is currently active.
-    let result = insertIntoVoiceTarget(pending.target, pending.text, { isComposing: this.isComposing })
-    if (!result.inserted) {
-      const fresh = captureVoiceTarget()
-      if (fresh.kind !== 'none') {
-        result = insertIntoVoiceTarget(fresh, pending.text, { isComposing: this.isComposing })
-      }
-    }
+    const result = insertIntoVoiceTarget(target, pending.text, { isComposing: this.isComposing })
     if (result.inserted) {
-      this.recovery = null
-      this.recoverySessionId = 0
+      this.dismissRecovery()
       return true
     }
     this.recovery = { ...pending, reason: result.reason || pending.reason }
@@ -859,7 +828,7 @@ export class VoiceController {
     this.activeModel = undefined
     this.activeLanguage = undefined
     this.target = null
-    this.activeTargetKind = 'none'
+    this.sessionModel = ''
     this.abortController = null
     this.capture = null
     this.streamSession = null

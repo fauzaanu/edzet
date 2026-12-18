@@ -6,6 +6,8 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { after, before, test } from 'node:test'
+import { chatVoiceTarget as makeTarget } from './chatVoiceTarget.mjs'
+import { voicePickerSections } from '../src/lib/voice/voicePicker.ts'
 import { ALL, manifest, startHarness } from './pluginHarness.mjs'
 
 const read = path => readFileSync(new URL(path, import.meta.url), 'utf8')
@@ -17,8 +19,6 @@ let audioCapture
 let targets
 let permissions
 let voiceControllerMod
-let editorBridgeMod
-let editorStoreMod
 
 before(async () => {
   h = await startHarness('voice-bridge')
@@ -30,8 +30,6 @@ before(async () => {
   targets = await h.load('/src/lib/voice/targets.ts')
   permissions = await h.load('/src/lib/plugins/permissions.ts')
   voiceControllerMod = await h.load('/src/lib/voice/voiceController.svelte.ts')
-  editorBridgeMod = await h.load('/src/lib/plugins/editorBridge.ts')
-  editorStoreMod = await h.load('/src/lib/stores/editor.svelte.ts')
 })
 after(() => { disconnect?.(); return h?.server.close() })
 
@@ -374,22 +372,47 @@ test('host voice UI respects zero-dot rule, dir="auto", single-row chat footer, 
   assert.match(voiceBar, /class="vb-recovery-text" dir="auto"/)
   // WebKit safe non-grid scroll wrapper in VoicePicker
   assert.match(voicePicker, /\.vp-scroll\s*\{[^}]*display:\s*flex/)
-  // All host controls gated on plugins.voiceProviders.length
-  assert.match(status, /plugins\.voiceProviders\.length > 0/)
-  assert.match(bottomChat, /plugins\.voiceProviders\.length > 0/)
-  assert.match(inlineSlip, /plugins\.voiceProviders\.length > 0/)
-  // Single-row flex-wrap: nowrap preserved in BottomChat footer
-  assert.match(bottomChat, /\.composer-actions\s*\{[^}]*flex-wrap:\s*nowrap/)
-  // Chat mic Stop button stays enabled while chat dictation is active
-  assert.match(bottomChat, /disabled=\{!chatVoiceActive && \(conversation\.pending \|\| !!runId \|\| voice\.active\)\}/)
-  // Recovery Bar Insert button preserves focus on destination field
-  assert.match(voiceBar, /onpointerdown=\{e => e\.preventDefault\(\)\}\s+onclick=\{\(\) => voice\.retryInsertRecovery\(\)\}/)
-  // VoiceBar and Status read sessionProvider so switching providers mid-session keeps active provider display
+  const app = read('../src/App.svelte')
+  const palette = read('../src/lib/components/CommandPalette.svelte')
+  for (const src of [status, inlineSlip]) assert.doesNotMatch(src, /voice|dictat/i)
+  assert.match(status, /\{#if docs \|\| items.length\}/)
+  assert.doesNotMatch(app, /VoiceBar|setDocumentCanvasCovered|voice\.start\(/)
+  assert.match(bottomChat, /<VoiceBar oninsert=/)
+  assert.match(bottomChat, /\{#if voice.available\}[\s\S]*<VoicePicker/)
+  assert.match(bottomChat, /\.composer-actions\s*\{[^}]*flex-wrap:\s*nowrap[^}]*block-size:\s*32px/)
+  assert.match(bottomChat, /threadId === originalThread/)
   assert.match(voiceBar, /voice\.sessionProvider/)
-  assert.match(status, /voice\.sessionProvider/)
-  // Command Palette Stop Dictation cancels when preparing/transcribing and stops when listening
-  const appSvelte = read('../src/App.svelte')
-  assert.match(appSvelte, /onvoicestop=\{[^}]*voice\.phase === 'listening' \? void voice\.stop\('user'\) : voice\.cancel\('cancel'\)/)
+  assert.match(voiceBar, /role="progressbar"/)
+  assert.match(voiceBar, /prefers-reduced-motion/)
+  assert.equal(voicePicker.match(/<select\b/g)?.length, 1)
+  assert.match(voicePicker, /aria-label="Dictation language"/)
+  assert.match(app, /if \(!chatOpen\)[^}]+layout.selectRight\('chat'\)[\s\S]*?await chat\?\.revealVoiceComposer\(\)/)
+  for (const command of ['toggle', 'hold', 'stop', 'picker']) assert.ok(app.includes("chatVoice('" + command + "')"))
+  assert.doesNotMatch(palette, /dictation into the active field/)
+})
+
+test('voice model groups keep the active choice visible, search the full catalog and include catalog-free providers', () => {
+  const providers = [
+    { key: 'local', name: 'Whisper', defaultModel: 'm0' },
+    { key: 'cloud', name: 'OpenRouter', defaultModel: 'm0' },
+    { key: 'live', name: 'Live', defaultModel: '' },
+  ]
+  const models = Array.from({ length: 8 }, (_, i) => ({ id: 'm' + i, label: 'Model ' + i, sizeLabel: i + ' MB' }))
+  const groups = options => voicePickerSections(providers, { local: models, cloud: [models[0]] }, {
+    activeKey: 'local', activeModel: 'm7', query: '', filter: '', expanded: new Set(), ...options,
+  })
+  const sections = groups()
+  assert.equal(sections[0].hidden, 4)
+  assert.deepEqual(sections[0].rows.filter(r => r.selected).map(r => r.model.id), ['m7'])
+  assert.deepEqual(sections.flatMap(s => s.rows.map(r => r.index)), [0, 1, 2, 3, 4, 5])
+  assert.equal(sections[2].rows[0].model.label, 'Default')
+  assert.equal(groups({ expanded: new Set(['local']) })[0].rows.length, 8)
+  assert.equal(groups({ query: 'WHISPER' })[0].rows.length, 8)
+  assert.deepEqual(groups({ query: '6 mb' })[0].rows.map(r => r.model.id), ['m6'])
+  assert.equal(groups({ filter: 'cloud' })[0].rows[0].provider.key, 'cloud')
+  assert.deepEqual(groups({ filter: 'cloud', query: '6 mb' }), [])
+  assert.equal(groups({ activeModel: 'custom' })[0].rows[0].model.id, 'custom')
+  assert.equal(models[3].id, 'm3', 'collapsing does not mutate the catalog')
 })
 
 // ---- StreamingResampler phase continuity, fast path & constructor validation ----
@@ -713,7 +736,7 @@ test('startVoiceStreamSession still invokes session.abort() while finish() is in
   assert.equal(timeoutAborts, 1, 'finish() timeout calls underlying session.abort()')
 })
 
-// ---- Smart spacing curly quotes & Thaana, contenteditable consecutive insertions, target guards ----
+// ---- Smart spacing curly quotes & Thaana, Chat insertions, target guards ----
 
 test('smartSpaceText handles curly closing quotes (”, ’) and Thaana punctuation', () => {
   assert.equal(targets.smartSpaceText('“', 'hello', '”'), 'hello')
@@ -724,160 +747,25 @@ test('smartSpaceText handles curly closing quotes (”, ’) and Thaana punctuat
   assert.equal(targets.smartSpaceText('ދ', '؛ ދިވެހި', '،'), '؛ ދިވެހި')
 })
 
-test('insertIntoVoiceTarget preserves smart spacing across consecutive contenteditable insertions', () => {
-  const prevDoc = globalThis.document
-  const prevWin = globalThis.window
-  const prevNode = globalThis.Node
-
-  try {
-    globalThis.Node = { TEXT_NODE: 3, ELEMENT_NODE: 1 }
-    const children = []
-    const el = {
-      nodeType: 1,
-      isConnected: true,
-      isContentEditable: true,
-      childNodes: children,
-      get textContent() { return children.map(c => c.textContent).join('') },
-      contains(node) { return node === el || children.includes(node) },
-      appendChild(node) { children.push(node) },
-      dispatchEvent() { return true },
-    }
-    const makeRange = (container, offset) => ({
-      startContainer: container,
-      startOffset: offset,
-      get commonAncestorContainer() { return this.startContainer },
-      deleteContents() {},
-      insertNode(node) {
-        if (this.startContainer === el) {
-          children.splice(this.startOffset, 0, node)
-        }
-      },
-      setStartAfter(node) {
-        this.startContainer = el
-        this.startOffset = children.indexOf(node) + 1
-      },
-      collapse() {},
-      cloneRange() { return makeRange(this.startContainer, this.startOffset) },
-    })
-
-    globalThis.document = {
-      createTextNode: text => ({ nodeType: 3, textContent: text }),
-    }
-    globalThis.window = {
-      getSelection: () => null,
-    }
-
-    const target = { kind: 'contenteditable', element: el, range: makeRange(el, 0) }
-    assert.equal(targets.insertIntoVoiceTarget(target, 'Hello').inserted, true)
-    assert.equal(targets.insertIntoVoiceTarget(target, 'world').inserted, true)
-    assert.equal(targets.insertIntoVoiceTarget(target, '!').inserted, true)
-    assert.equal(el.textContent, 'Hello world!')
-  } finally {
-    if (prevDoc !== undefined) globalThis.document = prevDoc
-    else delete globalThis.document
-    if (prevWin !== undefined) globalThis.window = prevWin
-    else delete globalThis.window
-    if (prevNode !== undefined) globalThis.Node = prevNode
-    else delete globalThis.Node
-  }
-})
-
-test('insertIntoVoiceTarget enforces IME, detached/disabled/busy, and document lock guards, and captureVoiceTarget narrows .writing-input & visibility', () => {
-  // IME guard
-  const imeRes = targets.insertIntoVoiceTarget({ kind: 'none' }, 'hello', { isComposing: true })
-  assert.equal(imeRes.inserted, false)
-  assert.match(imeRes.reason, /IME/i)
-
-  // Detached, disabled, readOnly, and busy input guards
-  const makeInput = (overrides = {}) => ({
-    isConnected: true,
-    disabled: false,
-    readOnly: false,
-    value: 'abc',
-    selectionStart: 3,
-    selectionEnd: 3,
-    setSelectionRange(s, e) { this.selectionStart = s; this.selectionEnd = e },
-    dispatchEvent() { return true },
-    ...overrides,
+test('dictation replaces only the Chat selection, emits input, and never falls back to other surfaces', () => {
+  const events = []
+  const target = makeTarget({
+    value: 'Hello old!', selectionStart: 6, selectionEnd: 9,
+    dispatchEvent(event) { events.push(event.type) },
   })
-
-  assert.equal(targets.insertIntoVoiceTarget({ kind: 'input', element: makeInput({ isConnected: false }) }, 'hi').inserted, false)
-  assert.equal(targets.insertIntoVoiceTarget({ kind: 'input', element: makeInput({ disabled: true }) }, 'hi').inserted, false)
-  assert.equal(targets.insertIntoVoiceTarget({ kind: 'input', element: makeInput({ readOnly: true }) }, 'hi').inserted, false)
-  assert.equal(targets.insertIntoVoiceTarget({ kind: 'input', element: makeInput(), canInsert: () => false }, 'hi').inserted, false)
-
-  // Successful input insertion updates value and caret
-  const goodInput = makeInput()
-  const okRes = targets.insertIntoVoiceTarget({ kind: 'input', element: goodInput, selectionStart: 3, selectionEnd: 3 }, 'def')
-  assert.equal(okRes.inserted, true)
-  assert.equal(goodInput.value, 'abc def')
-
-  // Document lock guards & captureVoiceTarget visibility checks
-  const prevDraft = editorStoreMod.editor.draft
-  const prevLocked = editorStoreMod.editor.locked
-  const prevPaused = editorStoreMod.editor.inlinePaused
-  const prevView = editorStoreMod.editor.view
-  const prevDoc = globalThis.document
-  const prevInputCtor = globalThis.HTMLInputElement
-  let detachBridge = null
-  try {
-    editorStoreMod.editor.draft = { document: { id: 'doc-1', kind: 'document', body: 'Hello' } }
-    editorStoreMod.editor.locked = true
-    assert.equal(targets.insertIntoVoiceTarget({ kind: 'document', documentId: 'doc-1' }, 'world').inserted, false)
-    editorStoreMod.editor.locked = false
-    editorStoreMod.editor.inlinePaused = true
-    assert.equal(targets.insertIntoVoiceTarget({ kind: 'document', documentId: 'doc-1' }, 'world').inserted, false)
-    editorStoreMod.editor.inlinePaused = false
-    assert.equal(targets.insertIntoVoiceTarget({ kind: 'document', documentId: 'other-doc' }, 'world').inserted, false)
-
-    // Without an attached editorBridge, fallback capture must NOT default to document
-    globalThis.document = { activeElement: null, querySelector: () => null }
-    assert.equal(targets.captureVoiceTarget().kind, 'none')
-
-    // With attached bridge, visible document defaults to document; pagesView or covered canvas returns 'none'
-    detachBridge = editorBridgeMod.editorBridge.attach({
-      documentId: 'doc-1',
-      getSelection: () => ({ start: 5, end: 5, text: '' }),
-      replaceRange: () => true,
-    })
-    assert.equal(targets.captureVoiceTarget().kind, 'document')
-    editorStoreMod.editor.view = 'reading'
-    assert.equal(targets.captureVoiceTarget().kind, 'none')
-    editorStoreMod.editor.view = 'editing'
-    targets.setDocumentCanvasCovered(true)
-    assert.equal(targets.captureVoiceTarget().kind, 'none')
-    targets.setDocumentCanvasCovered(false)
-
-    // TableEditor input inside .sheet (outside .writing-input) is captured as 'input', not 'document'
-    class FakeInput {
-      constructor(selectorMatch) {
-        this.type = 'text'
-        this.disabled = false
-        this.readOnly = false
-        this.value = ''
-        this.selectionStart = 0
-        this.selectionEnd = 0
-        this._match = selectorMatch
-      }
-      closest(sel) { return this._match(sel) ? this : null }
-    }
-    globalThis.HTMLInputElement = FakeInput
-    globalThis.document = { activeElement: new FakeInput(sel => sel.includes('.sheet') && !sel.includes('.writing-input')), querySelector: () => null }
-    assert.equal(targets.captureVoiceTarget().kind, 'input')
-    globalThis.document = { activeElement: new FakeInput(sel => sel.includes('.writing-input')), querySelector: () => null }
-    assert.equal(targets.captureVoiceTarget().kind, 'document')
-  } finally {
-    detachBridge?.()
-    targets.setDocumentCanvasCovered(false)
-    editorStoreMod.editor.draft = prevDraft
-    editorStoreMod.editor.locked = prevLocked
-    editorStoreMod.editor.inlinePaused = prevPaused
-    editorStoreMod.editor.view = prevView
-    if (prevDoc !== undefined) globalThis.document = prevDoc
-    else delete globalThis.document
-    if (prevInputCtor !== undefined) globalThis.HTMLInputElement = prevInputCtor
-    else delete globalThis.HTMLInputElement
+  const insert = (text, overrides, options) => targets.insertIntoVoiceTarget({ ...target, ...overrides }, text, options).inserted
+  for (const kind of ['document', 'canvas', 'inline', 'input', 'contenteditable', 'none']) {
+    assert.equal(insert('ignored', { kind }), false)
   }
+  for (const overrides of [{ isConnected: false }, { readOnly: true }, { disabled: true }, { matches: () => false }]) {
+    assert.equal(insert('ignored', makeTarget(overrides)), false)
+  }
+  assert.equal(insert('ignored', { canInsert: () => false }), false)
+  assert.equal(insert('ignored', {}, { isComposing: true }), false)
+  assert.equal(insert('new'), true)
+  assert.equal(insert('world'), true)
+  assert.equal(target.element.value, 'Hello new world!')
+  assert.deepEqual(events, ['input', 'input'])
 })
 
 // ---- VoiceController: commit ordering, post-cancel suppression, finish dedupe, recovery append, abortProvider isolation, sessionProvider ----
@@ -896,21 +784,6 @@ test('dedupeStreamFinishText removes duplicates and cumulative prefixes without 
 test('VoiceController sequences commits, suppresses post-cancel insertion, deduplicates finish(), appends recovery, isolates abortProvider, and tracks sessionProvider', async () => {
   const env = installMockAudioEnv()
   const controller = new voiceControllerMod.VoiceController(true)
-  const makeTarget = (overrides = {}) => {
-    const el = {
-      isConnected: true,
-      disabled: false,
-      readOnly: false,
-      value: '',
-      selectionStart: 0,
-      selectionEnd: 0,
-      setSelectionRange(s, e) { this.selectionStart = s; this.selectionEnd = e },
-      dispatchEvent() { return true },
-      ...overrides,
-    }
-    return { kind: 'input', element: el }
-  }
-
   let streamCtx = null
   let finishImpl = async () => ({ text: '' })
   let streamAborts = 0
@@ -1058,20 +931,6 @@ test('VoiceController sequences commits, suppresses post-cancel insertion, dedup
 test('VoiceController triggers prepare({ model }) for uninstalled models, snapshots activeModel at start(), and leaves unset VoicePicker overrides undefined', async () => {
   const env = installMockAudioEnv()
   const controller = new voiceControllerMod.VoiceController(true)
-  const makeTarget = () => ({
-    kind: 'input',
-    element: {
-      isConnected: true,
-      disabled: false,
-      readOnly: false,
-      value: '',
-      selectionStart: 0,
-      selectionEnd: 0,
-      setSelectionRange(s, e) { this.selectionStart = s; this.selectionEnd = e },
-      dispatchEvent() { return true },
-    },
-  })
-
   const state = {
     installed: new Set(['tiny']),
     settingsModel: 'tiny',
@@ -1155,6 +1014,7 @@ test('VoiceController triggers prepare({ model }) for uninstalled models, snapsh
 
     // 3) Changing VoicePicker model mid-recording must NOT change the snapshotted activeModel passed to transcribe()!
     controller.setModel(key, 'tiny')
+    assert.equal(controller.sessionModel, 'Base')
     env.state.workletPort.onmessage({ data: new Float32Array(4000).fill(0.2) })
     await new Promise(r => setTimeout(r, 180))
     await controller.stop('user')

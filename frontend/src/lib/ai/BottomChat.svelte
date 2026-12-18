@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { ArrowUp, AtSign, FileText, Folder, GitCompareArrows, History, Image as ImageIcon, LoaderCircle, MessageSquarePlus, Mic, Paperclip, RotateCcw, SlidersHorizontal, Sparkles, Square, X } from '@lucide/svelte'
+  import { ArrowUp, AtSign, FileText, Folder, GitCompareArrows, History, Image as ImageIcon, MessageSquarePlus, Mic, Paperclip, RotateCcw, SlidersHorizontal, Sparkles, Square, X } from '@lucide/svelte'
   import { onDestroy, onMount, tick, untrack, type Snippet } from 'svelte'
   import { ai, type ChatAttachment, type ChatMessage, type Scope } from '../api/ai'
   import type { Thread } from '../api/chat'
@@ -35,6 +35,9 @@
   import SubagentToggle from './SubagentToggle.svelte'
   import { resolvePluginIcon, type PluginIconComponent } from '../plugins/icons'
   import { plugins, type ChatCommandEntry, type ContextProviderEntry } from '../plugins/runtime.svelte'
+  import VoiceBar from '../voice/VoiceBar.svelte'
+  import VoicePicker from '../voice/VoicePicker.svelte'
+  import type { ChatVoiceTarget } from '../voice/targets'
   import { voice } from '../voice/voiceController.svelte'
 
   type ContextChip = { id: number; label: string; text: string }
@@ -143,8 +146,43 @@
   const placeholder = $derived(scope.projectId ? 'Ask about this project…' : 'Ask a question…')
   const busy = $derived(!!scopeState?.loading || !!runId || !!conversation?.pending || !!conversation?.staging)
   const ready = $derived(!!conversation && (!!conversation.text.trim() || conversation.files.length > 0 || !!conversation.contexts?.length))
-  const hasVoice = $derived(plugins.voiceProviders.length > 0)
-  const chatVoiceActive = $derived(voice.active && voice.activeTargetKind === 'chat')
+  let voicePicker = $state<ReturnType<typeof VoicePicker>>()
+  const voiceBusy = $derived(!!conversation.pending || !!runId || studio.switching)
+
+  function voiceTarget(element: HTMLTextAreaElement): ChatVoiceTarget {
+    const originalThread = threadId
+    const draft = conversation
+    return {
+      kind: 'chat', element,
+      canInsert: () => !voiceBusy && conversation === draft && threadId === originalThread && prompt === element,
+    }
+  }
+
+  export async function revealVoiceComposer() {
+    if (inspected) chatThreads.closeInspector()
+    await focusComposer()
+  }
+
+  export function runVoiceCommand(action: 'toggle' | 'hold' | 'stop' | 'picker') {
+    if (action === 'picker') {
+      voicePicker?.open()
+    } else if (voice.active) {
+      if (action === 'hold') return
+      if (voice.phase === 'listening') void voice.stop('user')
+      else voice.cancel()
+    } else if (action !== 'stop' && prompt && !voice.recovery) {
+      if (voiceBusy) {
+        voice.error = 'Wait for Chat to finish before dictating.'
+        return
+      }
+      prompt.focus({ preventScroll: true })
+      void voice.start(voiceTarget(prompt))
+    }
+  }
+
+  function insertRecovery() {
+    if (prompt && voice.retryInsertRecovery(voiceTarget(prompt))) void focusComposer()
+  }
 
   // Plugin chat commands: `/token args` at the start of the message.
   let suggestion = $state(0)
@@ -886,6 +924,7 @@
       onpaste={paste} ondragover={dragOver} ondrop={drop} ondragleave={event => {
         if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) dragging = false
       }}>
+      <VoiceBar oninsert={insertRecovery} />
       <div class="composer-body">
         {#if conversation.files.length}
           <div class="files">
@@ -929,7 +968,7 @@
         {/if}
         <div class="grow">
           <div aria-hidden="true">{conversation.text + '\u200b'}</div>
-          <textarea bind:this={prompt} bind:value={conversation.text} rows="1" dir="auto"
+          <textarea data-chat-prompt bind:this={prompt} bind:value={conversation.text} rows="1" dir="auto"
             aria-label="Chat message" {placeholder}
             onkeydown={composerKey} oninput={() => { suggestion = 0 }} readonly={conversation.pending}></textarea>
         </div>
@@ -948,7 +987,7 @@
               <AtSign size={16} strokeWidth={1.9} aria-hidden="true" />
             </button>
           {/if}
-          <div class="model-slot" bind:clientWidth={modelWidth} class:tight={modelWidth < 245} class:small={modelWidth < 175}>
+          <div class="model-slot" bind:clientWidth={modelWidth} class:tight={modelWidth < 245} class:small={modelWidth < 175} class:compact-model={modelWidth < 100}>
             <ModelPicker bind:this={modelPickerRef} running={run?.remote ? thread : undefined} disabled={conversation.pending || !!runId} {onsetup} />
           </div>
           {#if compactComposer}
@@ -967,26 +1006,24 @@
           {/if}
         </div>
         <div class="composer-end">
-          {#if hasVoice}
-            <button
-              class="ghost sm icon voice-btn"
-              class:listening={chatVoiceActive && voice.phase === 'listening'}
-              type="button"
-              aria-label={chatVoiceActive ? 'Stop dictation' : 'Dictate chat message'}
-              aria-pressed={chatVoiceActive && voice.phase === 'listening'}
-              title={chatVoiceActive ? 'Stop dictation' : 'Dictate message'}
-              disabled={!chatVoiceActive && (conversation.pending || !!runId || voice.active)}
-              onpointerdown={e => e.preventDefault()}
-              onclick={() => void voice.toggle({ kind: 'chat', element: prompt ?? null, canInsert: () => !!conversation && !conversation.pending && !runId })}
-            >
-              {#if chatVoiceActive && voice.phase === 'listening'}
-                <Square size={11} fill="currentColor" strokeWidth={2} aria-hidden="true" />
-              {:else if chatVoiceActive && (voice.phase === 'preparing' || voice.phase === 'transcribing')}
-                <LoaderCircle size={15} strokeWidth={1.9} class="voice-spin" aria-hidden="true" />
-              {:else}
-                <Mic size={15} strokeWidth={1.9} aria-hidden="true" />
-              {/if}
-            </button>
+          {#if voice.available}
+            {@const listening = voice.phase === 'listening'}
+            {@const micLabel = listening ? 'Stop and transcribe' : voice.active ? 'Cancel dictation' : 'Dictate chat message'}
+            <div class="voice-controls" class:active={voice.active}>
+              <button type="button" class="voice-btn" aria-label={micLabel}
+                title={voice.active ? micLabel : 'Dictate with ' + voice.activeProvider?.name + ' (⌘⇧M / Ctrl+Shift+M)'}
+                disabled={!voice.active && (voiceBusy || !!voice.recovery)}
+                onpointerdown={event => event.preventDefault()} onclick={() => runVoiceCommand('toggle')}>
+                {#if listening}
+                  <Square size={11} fill="currentColor" aria-hidden="true" />
+                {:else if voice.active}
+                  <X size={14} aria-hidden="true" />
+                {:else}
+                  <Mic size={15} strokeWidth={1.9} aria-hidden="true" />
+                {/if}
+              </button>
+              <VoicePicker bind:this={voicePicker} />
+            </div>
           {/if}
           {#if run}
             <button class="send stop" type="button" aria-label="Stop" title="Stop response" disabled={run.stopRequested}
@@ -1366,6 +1403,12 @@
   .model-slot.tight :global(.picker-trigger .trigger-fit),
   .model-slot.small :global(.picker-trigger .trigger-effort),
   .model-slot.small :global(.picker-trigger .quota) { display: none; }
+  .model-slot.compact-model :global(.picker-trigger) { padding-inline: 4px; gap: 3px; }
+  .model-slot.compact-model :global(.trigger-chevron) { display: none; }
+  .model-slot.compact-model :global(.trigger-model) { font-size: var(--fs-12); }
+  @container (max-inline-size: 260px) {
+    .composer-tools .attach.sm.icon { inline-size: 24px; }
+  }
   @container (max-inline-size: 290px) {
     .composer-tools, .composer-actions { gap: 3px; }
   }
@@ -1374,13 +1417,36 @@
   .options-trigger { flex: none; color: var(--muted); }
   .options-trigger:hover:not(:disabled) { color: var(--ink); }
   .composer-end { display: inline-flex; flex: none; align-items: center; gap: 4px; }
-  .voice-btn { flex: none; color: var(--muted); }
-  .voice-btn:hover:not(:disabled) { color: var(--ink); }
-  .voice-btn.listening { background: var(--selection); color: var(--accent); }
-  .voice-btn :global(.voice-spin) { animation: chat-voice-spin 900ms linear infinite; }
-  @keyframes chat-voice-spin { to { transform: rotate(360deg); } }
-  @media (prefers-reduced-motion: reduce) {
-    .voice-btn :global(.voice-spin) { animation: none; }
+  .voice-controls {
+    display: inline-flex;
+    align-items: center;
+    flex: none;
+    block-size: 28px;
+    border-radius: 999px;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    color: var(--ink);
+  }
+  .voice-controls.active { background: var(--selection); color: var(--accent); }
+  .voice-btn, .voice-controls :global(.voice-picker-trigger) {
+    min-block-size: 0;
+    block-size: 26px;
+    inline-size: 28px;
+    border-radius: 999px 0 0 999px;
+    padding: 0 0 0 2px;
+    color: inherit;
+    background: transparent;
+  }
+  .voice-controls :global(.voice-picker-trigger) {
+    inline-size: 21px;
+    border-radius: 0 999px 999px 0;
+    padding: 0 3px 0 0;
+    color: var(--muted);
+  }
+  .voice-btn:is(:hover:enabled, :focus-visible),
+  .voice-controls :global(.voice-picker-trigger:is(:hover, :focus-visible, [aria-expanded="true"])) {
+    background: var(--hover);
+    color: var(--accent);
   }
   .send {
     flex: none;

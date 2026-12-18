@@ -305,7 +305,7 @@ test('DocumentTree, FileSaveStatus, Masthead, editor, remoteSidebar, remoteNavig
   assert.match(app, /workspaceRef\.focusObject\(targetId\)/)
 })
 
-test('presence classifies edzet_list_charts with chartId and canvasStatus handles pendingFocus & voiceSink', () => {
+test('presence classifies edzet_list_charts with chartId and canvasStatus handles pendingFocus', () => {
   const target = presenceHelpers.callTarget('edzet_list_charts', JSON.stringify({
     id: 'wb-1',
     sheet: 'Summary',
@@ -321,13 +321,7 @@ test('presence classifies edzet_list_charts with chartId and canvasStatus handle
   assert.equal(canvasStatus.consumePendingFocus('board-9'), 'note-42')
   assert.equal(canvasStatus.consumePendingFocus('board-9'), null)
 
-  let dictated = ''
-  canvasStatus.registerVoiceSink('board-9', text => {
-    dictated = text
-    return true
-  })
-  assert.equal(canvasStatus.insertVoiceText('board-9', 'Hello canvas'), true)
-  assert.equal(dictated, 'Hello canvas')
-  canvasStatus.clear('board-9')
-  assert.equal(canvasStatus.insertVoiceText('board-9', 'ignored'), false)
+  assert.equal('registerVoiceSink' in canvasStatus, false)
+  assert.equal('insertVoiceText' in canvasStatus, false)
+  assert.doesNotMatch(read('../src/lib/canvas/CanvasWorkspace.svelte'), /voice|dictat/i)
 })

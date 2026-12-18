@@ -3,12 +3,14 @@
   import { browserFeature } from '../browser/feature.svelte'
   import { browserStore } from '../stores/browser.svelte'
 
-  let { label, title = label, triggerClass = 'ghost', disabled = false, width = '16rem', onopen, onclose, trigger, children }: {
+  let { label, title = label, triggerClass = 'ghost', disabled = false, width = '16rem', fitTo, onopen, onclose, trigger, children }: {
     label: string
     title?: string
     triggerClass?: string
     disabled?: boolean
     width?: string
+    /** Match the width and horizontal position of this ancestor of the trigger. */
+    fitTo?: string
     onopen?: () => void
     onclose?: () => void
     trigger: Snippet
@@ -62,6 +64,7 @@
     if (!surface) return
     const panel: HTMLDivElement = surface
 
+    const host = fitTo ? anchor.closest(fitTo) : null
     const rtl = getComputedStyle(anchor).direction === 'rtl'
     let awaitingInitialFocus = false
     let mutationObserver: MutationObserver | undefined
@@ -111,6 +114,8 @@
         return
       }
 
+      const bounds = host?.getBoundingClientRect()
+      if (bounds) setVar('--popover-width', bounds.width + 'px')
       const rail = anchor.closest('.masthead.docked')
       const railBounds = rail?.getBoundingClientRect()
       const width = panel.getBoundingClientRect().width
@@ -151,7 +156,7 @@
       setStyle('maxHeight', maxH + 'px')
 
       const finalWidth = panel.getBoundingClientRect().width
-      const left = rtl ? rect.right - finalWidth : rect.left
+      const left = bounds?.left ?? (rtl ? rect.right - finalWidth : rect.left)
       const clampedLeft = Math.max(edge, Math.min(left, right - finalWidth))
       setStyle('left', clampedLeft + 'px')
 
@@ -219,6 +224,7 @@
 
     const observer = new ResizeObserver(onResize)
     observer.observe(anchor)
+    if (host) observer.observe(host)
     observer.observe(panel)
     if (panel.firstElementChild) observer.observe(panel.firstElementChild)
     return () => {

@@ -1,333 +1,187 @@
 <script lang="ts">
-  // Floating host dictation bar: shown only while dictating, when a transcript
-  // recovery is waiting (e.g. target locked mid-transcription), or on error.
-  // Strictly zero coloured dots: state uses Lucide icons, text labels, subtle
-  // surface/border cues, and a 4-bar monochrome/accent CSS RMS audio meter.
-  import { AudioLines, Check, Copy, LoaderCircle, Settings, Square, TriangleAlert, X } from '@lucide/svelte'
-  import { resolvePluginIcon } from '../plugins/icons'
+  import { AudioLines, Check, Copy, Settings, Square, TriangleAlert, X } from '@lucide/svelte'
   import { plugins } from '../plugins/runtime.svelte'
   import { rmsToMeterLevels } from './audioCapture'
   import { formatElapsed, voice } from './voiceController.svelte'
+  import VoiceProviderIcon from './VoiceProviderIcon.svelte'
 
-  const shown = $derived(voice.phase !== 'idle' || !!voice.recovery || !!voice.error)
+  let { oninsert }: { oninsert: () => void } = $props()
   const provider = $derived(voice.sessionProvider)
-  const ProviderGlyph = $derived(resolvePluginIcon(provider?.icon, 'Mic'))
+  const listening = $derived(voice.phase === 'listening')
+  const phase = $derived(listening ? 'Listening' : voice.phase === 'preparing' ? 'Preparing' : 'Transcribing')
+  const detail = $derived([provider?.name, voice.sessionModel].filter(Boolean).join(' · '))
+  const percent = $derived(voice.progressFraction === null ? undefined : Math.round(voice.progressFraction * 100))
   const bars = $derived(rmsToMeterLevels(voice.level))
-  const elapsed = $derived(formatElapsed(voice.elapsedMs))
-  const pct = $derived(
-    voice.progressFraction !== null ? ' ' + Math.round(voice.progressFraction * 100) + '%' : '',
-  )
 </script>
 
-{#if shown}
-  <aside
-    class="voice-bar"
-    class:listening={voice.phase === 'listening'}
-    class:recovery={voice.phase === 'idle' && !!voice.recovery}
-    class:bad={voice.phase === 'idle' && !voice.recovery && !!voice.error}
-    lang="en"
-    dir="ltr"
-    aria-label="Voice dictation"
-    aria-live="polite"
-  >
-    {#if voice.phase !== 'idle'}
-      <div class="vb-row">
-        <span class="vb-provider" title={provider?.name ?? 'Voice Input'}>
-          {#if provider?.iconSvg}
-            <span class="vb-svg" aria-hidden="true">{@html provider.iconSvg}</span>
-          {:else}
-            <ProviderGlyph size={14} strokeWidth={1.9} aria-hidden="true" />
-          {/if}
-          <span class="vb-name" dir="auto">{provider?.name ?? 'Voice'}</span>
-        </span>
-
-        {#if voice.phase === 'listening'}
-          <span class="vb-meter" aria-hidden="true">
-            {#each bars as height, i (i)}
-              <span class="vb-meter-bar" style:--bar-scale={height.toFixed(3)}></span>
+{#if voice.active || voice.recovery || voice.error}
+  <aside class="voice-bar" lang="en" dir="ltr" aria-label="Voice dictation">
+    {#if voice.active}
+      <div class="row session">
+        <span class="emblem"><VoiceProviderIcon {provider} size={17} /></span>
+        <div class="heading">
+          <div class="phase" role="status">
+            <strong>{phase}</strong>
+            {#if voice.phase === 'transcribing'}
+              <span class="time">{formatElapsed(voice.elapsedMs)} clip</span>
+            {/if}
+          </div>
+          <span class="detail" title={detail} dir="auto">{detail}</span>
+        </div>
+        {#if listening}
+          <div class="wave" aria-hidden="true">
+            {#each [...bars, ...bars.slice().reverse(), ...bars] as height, i (i)}
+              <span style:--level={height} style:--delay={Math.abs(6 - i) * 18 + 'ms'}></span>
             {/each}
-          </span>
-          <span class="vb-state">Listening</span>
-          <span class="vb-time">{elapsed}</span>
-        {:else if voice.phase === 'preparing'}
-          <LoaderCircle size={13} strokeWidth={2} class="vb-spin" aria-hidden="true" />
-          <span class="vb-state" dir="auto">{(voice.progressMessage || 'Preparing…') + pct}</span>
+          </div>
+          <strong class="time">{formatElapsed(voice.elapsedMs)}</strong>
         {:else}
-          <LoaderCircle size={13} strokeWidth={2} class="vb-spin" aria-hidden="true" />
-          <span class="vb-state" dir="auto">{(voice.progressMessage || 'Transcribing…') + pct}</span>
+          <button type="button" class="ghost sm" title="Cancel dictation (Esc)" onclick={() => voice.cancel()}>Cancel</button>
         {/if}
-
-        <div class="vb-actions">
-          {#if voice.phase === 'listening'}
-            <button
-              type="button"
-              class="primary sm vb-stop"
-              title="Stop and insert transcript"
-              onpointerdown={e => e.preventDefault()}
-              onclick={() => void voice.stop('user')}
-            >
-              <Square size={10} fill="currentColor" strokeWidth={2} aria-hidden="true" />Stop
-            </button>
-          {/if}
-          <button
-            type="button"
-            class="ghost sm icon"
-            title="Cancel dictation (Esc)"
-            aria-label="Cancel dictation"
-            onpointerdown={e => e.preventDefault()}
-            onclick={() => voice.cancel('cancel')}
-          >
-            <X size={14} strokeWidth={1.85} aria-hidden="true" />
+      </div>
+      {#if !listening}
+        <div class="row progress-label">
+          <span dir="auto">{voice.progressMessage || 'Working…'}</span>
+          {#if percent !== undefined}<strong class="time">{percent}%</strong>{/if}
+        </div>
+        <div class="track" role="progressbar" aria-label={phase} aria-valuenow={percent}>
+          <span class:sweep={percent === undefined} style:width={percent === undefined ? undefined : percent + '%'}></span>
+        </div>
+      {/if}
+      {#if voice.interimText}
+        <p class="vb-interim" dir="auto" data-selectable>{voice.interimText}</p>
+      {/if}
+      {#if listening}
+        <div class="row actions">
+          <button type="button" class="ghost sm" title="Cancel dictation (Esc)" onclick={() => voice.cancel()}>Cancel</button>
+          <button type="button" class="primary sm" onpointerdown={event => event.preventDefault()} onclick={() => void voice.stop()}>
+            <Square size={10} fill="currentColor" aria-hidden="true" />Stop &amp; transcribe
           </button>
         </div>
-      </div>
-      {#if voice.interimText}
-        <p class="vb-interim" dir="auto">{voice.interimText}</p>
       {/if}
     {:else if voice.recovery}
-      {@const rec = voice.recovery}
-      <div class="vb-row">
-        <span class="vb-provider">
-          <AudioLines size={14} strokeWidth={1.9} aria-hidden="true" />
-          <span class="vb-name">Transcript ready</span>
-        </span>
-        <span class="vb-reason" dir="auto" title={rec.reason}>{rec.reason}</span>
-        <div class="vb-actions">
-          <button
-            type="button"
-            class="ghost sm"
-            title="Copy transcript to clipboard"
-            onclick={() => void voice.copyRecovery()}
-          >
-            {#if voice.copiedRecovery}
-              <Check size={13} strokeWidth={2} aria-hidden="true" />Copied
-            {:else}
-              <Copy size={13} strokeWidth={1.85} aria-hidden="true" />Copy
-            {/if}
-          </button>
-          <button
-            type="button"
-            class="primary sm"
-            title="Insert transcript into the active field"
-            onpointerdown={e => e.preventDefault()}
-            onclick={() => voice.retryInsertRecovery()}
-          >
-            Insert
-          </button>
-          <button
-            type="button"
-            class="ghost sm icon"
-            title="Dismiss transcript"
-            aria-label="Dismiss transcript"
-            onclick={() => voice.dismissRecovery()}
-          >
-            <X size={14} strokeWidth={1.85} aria-hidden="true" />
-          </button>
-        </div>
+      <div class="row">
+        <AudioLines size={16} aria-hidden="true" />
+        <strong role="status">Transcript ready</strong>
+        <button type="button" class="ghost sm icon dismiss" title="Dismiss transcript" aria-label="Dismiss transcript"
+          onclick={() => voice.dismissRecovery()}><X size={15} /></button>
       </div>
-      <p class="vb-recovery-text" dir="auto">{rec.text}</p>
-    {:else if voice.error}
-      <div class="vb-row" role="alert">
-        <TriangleAlert size={14} strokeWidth={1.9} class="vb-warn-icon" aria-hidden="true" />
-        <span class="vb-error" dir="auto">{voice.error}</span>
-        <div class="vb-actions">
-          {#if provider?.settingsTab}
-            <button
-              type="button"
-              class="ghost sm"
-              title={'Configure ' + provider.name}
-              onclick={() => {
-                voice.dismissError()
-                plugins.openPluginSettings(provider.pluginId, provider.settingsTab)
-              }}
-            >
-              <Settings size={13} strokeWidth={1.85} aria-hidden="true" />Configure
-            </button>
-          {/if}
-          <button
-            type="button"
-            class="ghost sm icon"
-            title="Dismiss"
-            aria-label="Dismiss voice error"
-            onclick={() => voice.dismissError()}
-          >
-            <X size={14} strokeWidth={1.85} aria-hidden="true" />
-          </button>
-        </div>
+      <p class="reason" dir="auto">{voice.recovery.reason}</p>
+      <p class="vb-recovery-text" dir="auto" data-selectable>{voice.recovery.text}</p>
+      <div class="row actions">
+        <button type="button" class="ghost sm" onclick={() => void voice.copyRecovery()}>
+          {#if voice.copiedRecovery}<Check size={14} />Copied{:else}<Copy size={14} />Copy{/if}
+        </button>
+        <button type="button" class="primary sm" title="Insert into this chat"
+          onpointerdown={event => event.preventDefault()} onclick={oninsert}>Insert</button>
       </div>
+    {:else}
+      <div class="row">
+        <TriangleAlert size={16} class="warning" aria-hidden="true" />
+        <strong>Dictation failed</strong>
+        <button type="button" class="ghost sm icon dismiss" title="Dismiss" aria-label="Dismiss voice error"
+          onclick={() => voice.dismissError()}><X size={15} /></button>
+      </div>
+      <p class="reason" role="alert" dir="auto" data-selectable>{voice.error}</p>
+      {#if provider?.settingsTab}
+        <div class="row actions">
+          <button type="button" class="sm" title={'Configure ' + provider.name}
+            onclick={() => {
+              voice.dismissError()
+              plugins.openPluginSettings(provider.pluginId, provider.settingsTab)
+            }}><Settings size={14} />Configure</button>
+        </div>
+      {/if}
     {/if}
   </aside>
 {/if}
 
 <style>
   .voice-bar {
-    position: relative;
     flex: none;
-    pointer-events: auto;
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    inline-size: max-content;
-    min-inline-size: min(320px, 100%);
-    max-inline-size: min(560px, 100%);
-    padding: 6px 8px 6px 12px;
-    border-radius: 10px;
-    background: var(--elevated);
-    box-shadow: var(--raise-popover);
-    color: var(--ink);
-    font-size: var(--fs-13);
-  }
-  .voice-bar.listening {
-    box-shadow: var(--raise-popover), inset 0 0 0 1px color-mix(in srgb, var(--accent-solid) 42%, var(--line));
-  }
-  .voice-bar.bad {
-    background: color-mix(in srgb, var(--danger-tint) 65%, var(--elevated));
-    box-shadow: var(--raise-popover), inset 0 0 0 1px color-mix(in srgb, var(--danger) 35%, var(--line));
-  }
-  .vb-row {
-    display: flex;
-    align-items: center;
-    gap: 8px;
     min-inline-size: 0;
-  }
-  .vb-provider {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    flex: none;
-    color: var(--ink);
-    font-weight: 600;
-  }
-  .vb-provider :global(svg) {
-    flex: none;
-    color: var(--accent);
-  }
-  .vb-svg {
-    display: inline-grid;
-    place-items: center;
-    inline-size: 14px;
-    block-size: 14px;
-  }
-  .vb-svg :global(svg) {
-    inline-size: 100%;
-    block-size: 100%;
-  }
-  .vb-name {
-    max-inline-size: 140px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .vb-meter {
-    display: inline-flex;
-    align-items: center;
-    gap: 2px;
-    block-size: 14px;
-    flex: none;
-  }
-  .vb-meter-bar {
-    display: block;
-    inline-size: 2.5px;
-    block-size: 14px;
-    border-radius: 2px;
-    background: var(--accent-solid);
-    transform: scaleY(var(--bar-scale, 0.2));
-    transform-origin: center;
-    transition: transform 75ms linear;
-  }
-  .vb-state {
-    min-inline-size: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    color: var(--muted);
-    font-size: var(--fs-12);
-  }
-  .vb-time {
-    flex: none;
-    color: var(--ink);
-    font-size: var(--fs-12);
-    font-weight: 550;
-    font-variant-numeric: tabular-nums;
-  }
-  .vb-reason {
-    flex: 1 1 0;
-    min-inline-size: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    color: var(--muted);
-    font-size: var(--fs-12);
-  }
-  .vb-error {
-    flex: 1 1 0;
-    min-inline-size: 0;
-    color: var(--danger);
-    font-size: var(--fs-12);
-    line-height: 1.4;
-    white-space: normal;
-    overflow-wrap: anywhere;
-  }
-  .vb-row :global(.vb-warn-icon) {
-    flex: none;
-    color: var(--danger);
-  }
-  .vb-actions {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    flex: none;
-    margin-inline-start: auto;
-  }
-  .vb-stop {
-    padding-inline: 9px;
-  }
-  .vb-interim {
-    margin: 0;
-    padding: 4px 6px 2px 0;
-    border-block-start: 1px solid var(--line);
-    color: var(--muted);
-    font-size: var(--fs-12);
-    line-height: 1.45;
-    display: -webkit-box;
-    -webkit-line-clamp: 2;
-    line-clamp: 2;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
-  }
-  .vb-recovery-text {
-    margin: 0;
-    padding: 6px 8px;
-    border-radius: 6px;
-    background: var(--surface);
-    color: var(--ink);
-    font-size: var(--fs-13);
-    line-height: 1.45;
-    max-block-size: 96px;
+    max-block-size: min(32vh, 260px);
     overflow-y: auto;
-    user-select: text;
-    -webkit-user-select: text;
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
+    overscroll-behavior: contain;
+    margin-inline-start: -4px;
+    padding: 10px 11px;
+    border: 1px solid var(--line);
+    border-radius: calc(var(--r-card) - 5px);
+    background: linear-gradient(120deg, color-mix(in srgb, var(--selection) 32%, var(--surface)), var(--surface));
+    box-shadow: var(--sheen);
+    color: var(--ink);
+    font-size: var(--fs-13);
+    line-height: 1.4;
   }
-  .vb-row :global(.vb-spin) {
+  .row, .phase, .wave { display: flex; align-items: center; gap: 8px; }
+  .emblem {
+    display: grid;
+    place-items: center;
     flex: none;
+    inline-size: 32px;
+    block-size: 32px;
+    border-radius: 9px;
     color: var(--accent);
-    animation: vb-rotate 900ms linear infinite;
+    background: var(--elevated);
+    box-shadow: var(--raise-1);
   }
-  @keyframes vb-rotate {
-    to { transform: rotate(360deg); }
+  .heading { flex: 1; min-inline-size: 0; }
+  strong { font-weight: 620; }
+  .detail, .progress-label, .reason, .phase .time { color: var(--muted); font-size: var(--fs-12); }
+  .detail { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .time { flex: none; font-variant-numeric: tabular-nums; }
+  /* Give model and provider their own line before the timer or actions crowd them out. */
+  @container (max-inline-size: 340px) {
+    .session { flex-wrap: wrap; row-gap: 5px; }
+    .session .emblem { inline-size: 26px; block-size: 26px; border-radius: 7px; }
+    .heading { display: contents; }
+    .phase { flex: 1; flex-wrap: wrap; row-gap: 0; }
+    .detail { order: 1; flex: 0 0 100%; min-inline-size: 0; }
   }
+  .wave { gap: 2px; color: var(--accent); }
+  .wave span {
+    inline-size: 2.5px;
+    block-size: 23px;
+    border-radius: 2px;
+    background: currentColor;
+    transform: scaleY(var(--level));
+    transition: transform 90ms linear var(--delay);
+  }
+  .progress-label { margin-block: 10px 5px; justify-content: space-between; overflow-wrap: anywhere; }
+  .progress-label strong { color: var(--accent); }
+  .track { block-size: 4px; overflow: hidden; border-radius: 4px; background: var(--line); }
+  .track span {
+    display: block;
+    block-size: 100%;
+    border-radius: inherit;
+    background: var(--accent-solid);
+    transition: width 220ms var(--ease);
+  }
+  .track .sweep {
+    inline-size: 44%;
+    background: linear-gradient(90deg, transparent, var(--accent-solid), transparent);
+    animation: sweep 1.65s ease-in-out infinite alternate;
+  }
+  @keyframes sweep { from { transform: translateX(-25%); } to { transform: translateX(155%); } }
+  p { margin: 0; overflow-wrap: anywhere; }
+  .vb-interim, .vb-recovery-text {
+    max-block-size: 5.4em;
+    overflow-y: auto;
+    margin-block-start: 9px;
+    white-space: pre-wrap;
+    line-height: 1.6;
+  }
+  .vb-interim:dir(rtl), .vb-recovery-text:dir(rtl) { font-family: var(--writing-font); }
+  .vb-recovery-text { background: var(--elevated); padding: 6px 8px; border-radius: var(--r-chip); }
+  .actions { justify-content: flex-end; margin-block-start: 9px; gap: 4px; }
+  .row button.sm { flex: none; font-size: var(--fs-12); padding-inline: 8px; }
+  .row button.ghost { color: var(--muted); }
+  .row button.dismiss { margin: -4px -5px -4px auto; padding: 0; }
+  .actions button.sm:not(.ghost, .primary) { background: var(--elevated); border-color: var(--line); }
+  .row :global(.warning) { color: var(--danger); }
   @media (prefers-reduced-motion: reduce) {
-    .vb-meter-bar {
-      transform: scaleY(0.45);
-      transition: none;
-    }
-    .vb-row :global(.vb-spin) {
-      animation: none;
-    }
+    .wave span, .track span { transition: none; }
+    .track .sweep { animation: none; inline-size: 100%; }
   }
-  @media print {
-    .voice-bar { display: none !important; }
-  }
+  @media print { .voice-bar { display: none; } }
 </style>

@@ -40,8 +40,6 @@
   import AppearanceRequests from './lib/appearance/AppearanceRequests.svelte'
   import PluginToasts from './lib/components/PluginToasts.svelte'
   import PluginModalHost from './lib/components/PluginModalHost.svelte'
-  import VoiceBar from './lib/voice/VoiceBar.svelte'
-  import { setDocumentCanvasCovered } from './lib/voice/targets'
   import { voice } from './lib/voice/voiceController.svelte'
   import { coreReady } from './lib/core/capability'
   import { plugins, type DocumentViewEntry } from './lib/plugins/runtime.svelte'
@@ -189,11 +187,6 @@
   const statusMounted = $derived(!!editor.draft && !pluginTab && !studioView)
   const canShowTools = $derived(statusMounted && !isPresentation && !isSpreadsheet && !isCanvas && !hostView && !replacing)
   const toolsOpen = $derived(canShowTools && documentTools)
-
-  $effect(() => {
-    setDocumentCanvasCovered(!!studioView || !!pluginTab || !!hostView || replacing)
-    return () => setDocumentCanvasCovered(false)
-  })
 
   /**
    * Host-mounted workspace tabs, by registry key: Edzet Svelte components that
@@ -1210,6 +1203,16 @@
     if (voice.phase === 'idle') holdToTalkActive = false
   })
 
+  async function chatVoice(action: 'toggle' | 'hold' | 'stop' | 'picker') {
+    if (!chatOpen) {
+      chatReturnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
+      layout.selectRight('chat')
+    }
+    await chat?.revealVoiceComposer()
+    if (action === 'hold' && !holdToTalkActive) return
+    chat?.runVoiceCommand(action)
+  }
+
   function releaseHoldToTalk() {
     if (!holdToTalkActive) return
     holdToTalkActive = false
@@ -1227,16 +1230,14 @@
       return
     }
     const mod = event.metaKey || event.ctrlKey
-    if (mod && event.shiftKey && !event.altKey && (event.code === 'KeyM' || event.key.toLowerCase() === 'm') && plugins.voiceProviders.length > 0) {
+    if (mod && event.shiftKey && !event.altKey && (event.code === 'KeyM' || event.key.toLowerCase() === 'm') && voice.available) {
       event.preventDefault()
       if (!event.repeat) {
-        if (voice.holdToTalk) {
-          if (voice.phase === 'idle') {
-            holdToTalkActive = true
-            void voice.start()
-          }
+        if (voice.holdToTalk && !voice.active) {
+          holdToTalkActive = true
+          void chatVoice('hold')
         } else {
-          void voice.toggle()
+          void chatVoice('toggle')
         }
       }
       return
@@ -1527,7 +1528,6 @@
                         <exportToast.component file={exported} {platform} onclose={() => { exported = null }} />
                       {/key}
                     {/if}
-                    <VoiceBar />
                     {#if plugins.activePublish}
                       {@const job = plugins.activePublish}
                       <div class="publish-strip" role="status" aria-live="polite">
@@ -1652,9 +1652,9 @@
       oncanvasfit={isCanvas && canvasWorkspace ? () => canvasWorkspace?.fitAll?.() : undefined}
       oncanvasobjects={isCanvas && canvasWorkspace ? () => canvasWorkspace?.toggleObjectList?.() : undefined}
       onaddtocanvas={editor.draft && !isCanvas ? addCurrentFileToCanvas : undefined}
-      onvoicedictate={plugins.voiceProviders.length ? () => void voice.toggle() : undefined}
-      onvoicestop={plugins.voiceProviders.length && voice.active ? () => (voice.phase === 'listening' ? void voice.stop('user') : voice.cancel('cancel')) : undefined}
-      onvoicepicker={plugins.voiceProviders.length && statusMounted ? () => voice.requestOpenPicker() : undefined} />
+      onvoicedictate={voice.available ? () => void chatVoice('toggle') : undefined}
+      onvoicestop={voice.active ? () => void chatVoice('stop') : undefined}
+      onvoicepicker={voice.available ? () => void chatVoice('picker') : undefined} />
   {/if}
 
   {#if pageStylesOpen && editor.pageSetup && editor.draft && pageStyles.component}

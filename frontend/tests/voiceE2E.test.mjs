@@ -4,13 +4,14 @@
 //   2. Third-party `cloud-stt` (batch WAV upload via audio.toWav() + api.net.request + api.secrets)
 //   3. Third-party `stream-stt` (real-time streaming startSession + emitInterim + emitFinal)
 //
-// Verifies provider switching, voice:beforeInsert transform & cancel, AI edit lock
+// Verifies provider switching, voice:beforeInsert transform & cancel, Chat draft lock
 // transcript recovery (Copy & Insert), mid-recording plugin disable abort + track
 // release, and Safe Mode pausing third-party providers while keeping whisper-voice active.
 // Run with: npm test
 import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
 import { after, before, test } from 'node:test'
+import { chatVoiceTarget } from './chatVoiceTarget.mjs'
 import { documentRecord, manifest, startHarness } from './pluginHarness.mjs'
 
 const whisperFolder = new URL('../../internal/plugins/bundled/whisper-voice/', import.meta.url)
@@ -163,7 +164,10 @@ function createMockMicEnv() {
 let h
 let disconnect
 let voice
-let editorBridge
+let chat = chatVoiceTarget()
+function resetDraft(value) {
+  chat = chatVoiceTarget({ value, selectionStart: value.length, selectionEnd: value.length })
+}
 let mic
 let realDigest
 let netCalls
@@ -236,7 +240,7 @@ before(async () => {
   h.backend.secrets['cloud-stt'] = { apiKey: 'sk-test-cloud-secret' }
   h.backend.secrets['openrouter-voice'] = { apiKey: 'sk-or-v1-e2e-voice-test' }
 
-  // Seed document and editor bridge
+  // The open document must remain untouched by all providers.
   h.backend.documents.set('doc1', documentRecord('doc1', { title: 'Draft', body: 'Start.' }))
 
   // Load real bundled openrouter-voice and whisper-voice sources
@@ -437,21 +441,8 @@ before(async () => {
   await h.flush()
   const vcMod = await h.load('/src/lib/voice/voiceController.svelte.ts')
   voice = vcMod.voice
-  editorBridge = (await h.load('/src/lib/plugins/editorBridge.ts')).editorBridge
   assert.equal(await h.editor.open('doc1'), true)
-  editorBridge.attach({
-    documentId: 'doc1',
-    getSelection: () => {
-      const len = h.editor.draft.document.body.length
-      return { start: len, end: len }
-    },
-    replaceRange(start, end, text) {
-      if (h.editor.locked) return false
-      const cur = h.editor.draft.document.body
-      h.editor.editDocument({ body: cur.slice(0, start) + text + cur.slice(end) })
-      return true
-    },
-  })
+  resetDraft('Start.')
 })
 
 after(() => {
@@ -474,7 +465,7 @@ test('all three voice providers run side-by-side and switch cleanly (Whisper, Cl
 
   // 1) Switch to Cloud batch provider -> uses audio.toWav() + api.secrets + api.net.request
   voice.setProvider('cloud-stt:voice:cloud')
-  await voice.start({ kind: 'document' })
+  await voice.start(chat)
   assert.equal(voice.phase, 'listening')
   await mic.feedAudio(0.4)
   await voice.stop('user')
@@ -483,11 +474,15 @@ test('all three voice providers run side-by-side and switch cleanly (Whisper, Cl
   assert.equal(netCalls.length, 1)
   assert.equal(netCalls[0].headers.Authorization, 'Bearer sk-test-cloud-secret')
   assert.ok(Number(netCalls[0].headers['X-Wav-Bytes']) > 44, 'WAV header + PCM bytes sent')
-  assert.equal(h.editor.draft.document.body, 'Start. Cloud WAV transcript.')
+  assert.equal(chat.element.value, 'Start. Cloud WAV transcript.')
+  assert.equal(h.editor.draft.document.body, 'Start.')
+  for (const event of ['start', 'transcript']) {
+    assert.ok(globalThis.__voiceEvents.some(([kind, payload]) => kind === event && payload.target === 'chat'))
+  }
 
   // 2) Switch to Streaming provider -> emits interim, emits live Dhivehi final, deduplicates finish()
   voice.setProvider('stream-stt:voice:live')
-  await voice.start({ kind: 'document' })
+  await voice.start(chat)
   assert.equal(voice.phase, 'listening')
   await mic.feedAudio(0.3)
   assert.equal(voice.interimText, 'ދިވެހި ލިޔުން…')
@@ -496,11 +491,11 @@ test('all three voice providers run side-by-side and switch cleanly (Whisper, Cl
   assert.equal(globalThis.__streamLog.finished, 1)
   assert.ok(globalThis.__streamLog.pushed > 0)
   // emitFinal inserted 'ދިވެހި ލިޔުން' and deduplicated finish() appended only 'ފުރިހަމަ'
-  assert.equal(h.editor.draft.document.body, 'Start. Cloud WAV transcript. ދިވެހި ލިޔުން ފުރިހަމަ')
+  assert.equal(chat.element.value, 'Start. Cloud WAV transcript. ދިވެހި ލިޔުން ފުރިހަމަ')
 
   // 3) Switch to bundled Whisper Voice -> triggers prepare() confirmation, downloads pinned files, runs worker
   voice.setProvider('whisper-voice:voice:whisper')
-  const startPromise = voice.start({ kind: 'document' })
+  const startPromise = voice.start(chat)
   await until(() => h.plugins.activeConfirm, 'whisper model download confirmation')
   h.plugins.activeConfirm.resolve(true)
   await startPromise
@@ -510,49 +505,49 @@ test('all three voice providers run side-by-side and switch cleanly (Whisper, Cl
   await voice.stop('user')
   assert.equal(voice.phase, 'idle')
   assert.equal(
-    h.editor.draft.document.body,
+    chat.element.value,
     'Start. Cloud WAV transcript. ދިވެހި ލިޔުން ފުރިހަމަ Local offline Whisper transcript.',
   )
 })
 
 test('voice:beforeInsert transforms and cancels transcripts cleanly', async () => {
   voice.setProvider('whisper-voice:voice:whisper')
-  h.editor.editDocument({ body: 'Doc:' })
+  resetDraft('Doc:')
 
   // Transform filter
   globalThis.__voiceFilterMode = 'transform'
   globalThis.__voiceEvents.length = 0
-  await voice.start({ kind: 'document' })
+  await voice.start(chat)
   await mic.feedAudio(0.3)
   await voice.stop('user')
-  assert.equal(h.editor.draft.document.body, 'Doc: LOCAL OFFLINE WHISPER TRANSCRIPT. [EDITED]')
+  assert.equal(chat.element.value, 'Doc: LOCAL OFFLINE WHISPER TRANSCRIPT. [EDITED]')
   assert.ok(globalThis.__voiceEvents.some(([kind, p]) => kind === 'transcript' && p.inserted === true))
 
   // Cancel filter suppresses insertion
   globalThis.__voiceFilterMode = 'cancel'
   globalThis.__voiceEvents.length = 0
-  const beforeBody = h.editor.draft.document.body
-  await voice.start({ kind: 'document' })
+  const beforeBody = chat.element.value
+  await voice.start(chat)
   await mic.feedAudio(0.3)
   await voice.stop('user')
-  assert.equal(h.editor.draft.document.body, beforeBody)
+  assert.equal(chat.element.value, beforeBody)
   assert.ok(globalThis.__voiceEvents.some(([kind, p]) => kind === 'transcript' && p.inserted === false))
 
   globalThis.__voiceFilterMode = 'pass'
 })
 
-test('AI edit lock mid-transcription routes transcript to Recovery Bar with working Copy and Insert', async () => {
+test('Chat draft lock mid-transcription routes transcript to Recovery Bar with working Copy and Insert', async () => {
   voice.setProvider('cloud-stt:voice:cloud')
-  h.editor.editDocument({ body: 'Locked doc.' })
+  resetDraft('Locked chat.')
   globalThis.__cloudDelay = true
 
-  await voice.start({ kind: 'document' })
+  await voice.start(chat)
   await mic.feedAudio(0.4)
   const stopPromise = voice.stop('user')
   await until(() => voice.phase === 'transcribing' && typeof globalThis.__resolveCloud === 'function', 'transcribing in flight')
 
-  // AI run locks the document while cloud transcription is in flight!
-  h.editor.locked = true
+  // AI run locks the draft while cloud transcription is in flight!
+  chat.element.readOnly = true
   const resolveCloud = globalThis.__resolveCloud
   globalThis.__resolveCloud = null
   resolveCloud()
@@ -560,21 +555,41 @@ test('AI edit lock mid-transcription routes transcript to Recovery Bar with work
   globalThis.__cloudDelay = false
 
   assert.equal(voice.phase, 'idle')
-  assert.equal(h.editor.draft.document.body, 'Locked doc.', 'locked document untouched')
+  assert.equal(chat.element.value, 'Locked chat.', 'locked draft untouched')
   assert.ok(voice.recovery, 'transcript saved to Recovery Bar')
   assert.equal(voice.recovery.text, 'Cloud WAV transcript.')
-  assert.match(voice.recovery.reason, /locked/i)
+  assert.match(voice.recovery.reason, /busy/i)
 
   // Copy button copies recovery transcript to clipboard
   assert.equal(await voice.copyRecovery(), true)
   assert.equal(mic.clipboard.at(-1), 'Cloud WAV transcript.')
   assert.equal(voice.copiedRecovery, true)
 
-  // Once AI finishes and unlocks the document, Insert commits the recovered transcript cleanly
-  h.editor.locked = false
-  assert.equal(voice.retryInsertRecovery(), true)
+  // Once AI finishes and unlocks the draft, Insert commits the recovered transcript cleanly
+  chat.element.readOnly = false
+  assert.equal(voice.retryInsertRecovery(chat), true)
   assert.equal(voice.recovery, null)
-  assert.equal(h.editor.draft.document.body, 'Locked doc. Cloud WAV transcript.')
+  assert.equal(chat.element.value, 'Locked chat. Cloud WAV transcript.')
+})
+
+test('switching chats keeps the transcript recoverable until explicit insertion into the new draft', async () => {
+  resetDraft('Original')
+  const old = chat
+  old.canInsert = () => old === chat
+  await voice.start({ kind: 'document' })
+  assert.equal(mic.state.activeTracks, 0)
+  await voice.start(old)
+  await mic.feedAudio()
+  resetDraft('New chat')
+  await voice.stop()
+  assert.equal(old.element.value, 'Original')
+  assert.equal(chat.element.value, 'New chat')
+  assert.equal(voice.recovery.text, 'Cloud WAV transcript.')
+  await voice.start(chat)
+  assert.equal(voice.phase, 'idle', 'a new recording cannot discard the saved transcript')
+  assert.equal(voice.retryInsertRecovery(chat), true)
+  assert.equal(chat.element.value, 'New chat Cloud WAV transcript.')
+  assert.equal(h.editor.draft.document.body, 'Start.')
 })
 
 test('disabling active voice plugin mid-recording immediately aborts capture and releases tracks', async () => {
@@ -583,7 +598,7 @@ test('disabling active voice plugin mid-recording immediately aborts capture and
   const prevStopped = mic.state.tracksStopped
   globalThis.__voiceEvents.length = 0
 
-  await voice.start({ kind: 'document' })
+  await voice.start(chat)
   assert.equal(voice.phase, 'listening')
   assert.equal(mic.state.activeTracks, 1)
 
@@ -613,14 +628,14 @@ test('Safe Mode pauses third-party voice providers while keeping bundled whisper
   )
 
   // Bundled whisper-voice still dictates end-to-end during Safe Mode
-  h.editor.editDocument({ body: 'Safe:' })
-  await voice.start({ kind: 'document' })
+  resetDraft('Safe:')
+  await voice.start(chat)
   assert.equal(voice.phase, 'listening')
   assert.equal(voice.activeProvider?.pluginId, 'whisper-voice')
   await mic.feedAudio(0.4)
   await voice.stop('user')
   assert.equal(voice.phase, 'idle')
-  assert.equal(h.editor.draft.document.body, 'Safe: Local offline Whisper transcript.')
+  assert.equal(chat.element.value, 'Safe: Local offline Whisper transcript.')
 
   // Exiting Safe Mode restores third-party providers
   safeModeState = { active: false, reason: '' }
@@ -646,9 +661,9 @@ test('openrouter-voice runs side-by-side with whisper-voice: offline stays defau
   voice.setLanguage('openrouter-voice:voice:openrouter', 'dv')
   assert.equal(voice.selectedLanguage(), 'dv')
 
-  h.editor.editDocument({ body: 'ދިވެހި:' })
+  resetDraft('ދިވެހި:')
   netCalls.length = 0
-  await voice.start({ kind: 'document' })
+  await voice.start(chat)
   assert.equal(voice.phase, 'listening')
   await mic.feedAudio(0.4)
   await voice.stop('user')
@@ -661,5 +676,5 @@ test('openrouter-voice runs side-by-side with whisper-voice: offline stays defau
   assert.equal(parsed.model, 'google/gemini-3.8-flash')
   assert.equal(parsed.messages[1].content[1].type, 'input_audio')
   assert.match(parsed.messages[1].content[0].text, /Dhivehi/)
-  assert.equal(h.editor.draft.document.body, 'ދިވެހި: ދިވެހި ބަހުން ލިޔެވުނު ޖުމްލައެކެވެ.')
+  assert.equal(chat.element.value, 'ދިވެހި: ދިވެހި ބަހުން ލިޔެވުނު ޖުމްލައެކެވެ.')
 })

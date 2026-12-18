@@ -61,12 +61,12 @@
       description: 'Show or hide the canvas board objects panel', keywords: 'canvas objects layers list sidebar', chord: '', run: oncanvasobjects }] : []),
     ...(onaddtocanvas ? [{ key: 'core:canvas-add-current', name: 'Add Current File to Canvas',
       description: 'Place the open document, deck, sheet, or browser trail onto a Canvas board', keywords: 'canvas send add link current file', chord: '', run: onaddtocanvas }] : []),
-    ...(onvoicedictate ? [{ key: 'core:voice-toggle', name: 'Dictate (Toggle Voice Input)',
-      description: 'Start or stop voice dictation into the active field', keywords: 'voice dictate microphone speech stt', chord: 'Mod+Shift+M', defer: true, run: onvoicedictate }] : []),
+    ...(onvoicedictate ? [{ key: 'core:voice-toggle', name: 'Dictate',
+      description: 'Start or stop voice input in Chat', keywords: 'voice dictate microphone speech stt', chord: 'Mod+Shift+M', defer: true, run: onvoicedictate }] : []),
     ...(onvoicestop ? [{ key: 'core:voice-stop', name: 'Stop Dictation',
-      description: 'Stop active voice recording and transcribe', keywords: 'voice stop dictation microphone', chord: '', run: onvoicestop }] : []),
+      description: 'Stop recording and transcribe in Chat', keywords: 'voice stop dictation microphone', chord: '', defer: true, run: onvoicestop }] : []),
     ...(onvoicepicker ? [{ key: 'core:voice-picker', name: 'Choose Voice Input Provider',
-      description: 'Switch voice provider, model, or dictation language', keywords: 'voice provider model language microphone', chord: '', defer: true, run: onvoicepicker }] : []),
+      description: 'Choose a voice model or dictation language in Chat', keywords: 'voice provider model language microphone', chord: '', defer: true, run: onvoicepicker }] : []),
   ])
   const coreShown = $derived(open ? core.filter(command => fuzzyScore(command.name + ' ' + command.description + ' ' + command.keywords, query) >= 0) : [])
 

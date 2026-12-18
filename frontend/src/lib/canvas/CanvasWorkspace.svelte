@@ -225,7 +225,6 @@
   let insertModalMode = $state<'insert' | 'relink'>('insert')
   let insertModalInitialTab = $state<InsertTab>('document')
   let relinkCardId = $state<string | null>(null)
-  let lastVoiceNoteId = $state<string | null>(null)
   let showExportModal = $state(false)
   let mediaViewerState = $state<{
     open: boolean
@@ -829,10 +828,6 @@
     }
   })
 
-  $effect(() => {
-    canvasStatus.registerVoiceSink(documentId, (text) => addVoiceNote(text))
-  })
-
   onDestroy(() => {
     clearTimeout(saveTimer)
     clearTimeout(cameraTimer)
@@ -888,49 +883,6 @@
   export function toggleObjectList(): void {
     showObjectList = !showObjectList
     if (showObjectList && viewportWidth < 820) showInspector = false
-  }
-
-  export function addVoiceNote(rawText: string): boolean {
-    if (effectiveReadOnly) return false
-    const text = rawText.trim()
-    if (!text) return false
-    // Append to the currently selected/recent voice sticky note if one is active, else create a new sticky note.
-    const existingId =
-      (selectedObjects.length === 1 && selectedObjects[0].type === 'note' ? selectedObjects[0].id : null) ??
-      (lastVoiceNoteId && objectMap.has(lastVoiceNoteId) ? lastVoiceNoteId : null)
-    if (existingId) {
-      const existing = objectMap.get(existingId)
-      if (existing && existing.type === 'note' && !existing.locked) {
-        const joined = existing.text.trim() ? `${existing.text.trim()} ${text}` : text
-        const nextObjects = scene.objects.map(o =>
-          o.id === existingId && o.type === 'note' ? { ...o, text: joined } : o,
-        )
-        replaceObjects(nextObjects, 'Voice note')
-        selectedIds = new Set([existingId])
-        focusedId = existingId
-        lastVoiceNoteId = existingId
-        announce('Appended voice dictation to sticky note')
-        return true
-      }
-    }
-    const center = screenToWorld({ x: viewportWidth / 2, y: viewportHeight / 2 }, camera)
-    const note: NoteObject = {
-      id: generateObjectId('note'),
-      type: 'note',
-      x: Math.round(center.x - 120),
-      y: Math.round(center.y - 84),
-      width: 240,
-      height: 168,
-      text,
-      dir: 'auto',
-      style: { noteColor, fontSize: 15 },
-    }
-    lastVoiceNoteId = note.id
-    selectedIds = new Set([note.id])
-    focusedId = note.id
-    replaceObjects([...scene.objects, note], 'Voice sticky note')
-    announce('Created sticky note from voice dictation')
-    return true
   }
 
   export function openExport(): void {
