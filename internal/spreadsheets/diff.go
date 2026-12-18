@@ -155,6 +155,7 @@ func DiffWorkbooks(fromWB, toWB *Workbook, maxCellsPerSheet int) *model.Spreadsh
 		if !matched {
 			diff.SheetsAdded = append(diff.SheetsAdded, toSheet.Name)
 			item := diffSheetCells(nil, toSheet, "added", "", maxCellsPerSheet)
+			diff.TotalChangedAnalyses += item.ChangedAnalyses
 			diff.TotalChangedCharts += item.ChangedCharts
 			diff.TotalChangedCells += item.ChangedCells
 			diff.Sheets = append(diff.Sheets, item)
@@ -169,9 +170,10 @@ func DiffWorkbooks(fromWB, toWB *Workbook, maxCellsPerSheet int) *model.Spreadsh
 			prevName = fromSheet.Name
 		}
 		item := diffSheetCells(fromSheet, toSheet, status, prevName, maxCellsPerSheet)
-		if !wasRenamed && (item.ChangedCells > 0 || item.ChangedCharts > 0) {
+		if !wasRenamed && (item.ChangedCells > 0 || item.ChangedCharts > 0 || item.ChangedAnalyses > 0) {
 			item.Status = "modified"
 		}
+		diff.TotalChangedAnalyses += item.ChangedAnalyses
 		diff.TotalChangedCharts += item.ChangedCharts
 		diff.TotalChangedCells += item.ChangedCells
 		diff.Sheets = append(diff.Sheets, item)
@@ -184,6 +186,7 @@ func DiffWorkbooks(fromWB, toWB *Workbook, maxCellsPerSheet int) *model.Spreadsh
 		}
 		diff.SheetsRemoved = append(diff.SheetsRemoved, fromSheet.Name)
 		item := diffSheetCells(fromSheet, nil, "removed", fromSheet.Name, maxCellsPerSheet)
+		diff.TotalChangedAnalyses += item.ChangedAnalyses
 		diff.TotalChangedCharts += item.ChangedCharts
 		diff.TotalChangedCells += item.ChangedCells
 		diff.Sheets = append(diff.Sheets, item)
@@ -308,36 +311,45 @@ func classifyCellDiff(before, after string) string {
 	return "value"
 }
 
-// Chart order is visible, so a move also changes the displaced cards.
+// Order is visible, so a move also changes the displaced entries.
 func diffSheetCharts(item *model.SheetDiffItem, before, after *Sheet, limit int) {
-	old := map[string]int{}
+	var a, b Sheet
 	if before != nil {
-		for i, c := range before.Charts {
-			old[c.ID] = i
-		}
-	}
-	changed := func(id string) {
-		item.ChangedCharts++
-		if len(item.ChartIDs) < limit {
-			item.ChartIDs = append(item.ChartIDs, id)
-		} else {
-			item.Truncated = true
-		}
+		a = *before
 	}
 	if after != nil {
-		for i, c := range after.Charts {
-			j, ok := old[c.ID]
-			if !ok || i != j || !reflect.DeepEqual(before.Charts[j], c) {
-				changed(c.ID)
-			}
-			delete(old, c.ID)
+		b = *after
+	}
+	item.ChartIDs, item.ChangedCharts = diffItems(a.Charts, b.Charts, limit, func(c Chart) string { return c.ID })
+	item.AnalysisIDs, item.ChangedAnalyses = diffItems(a.Analyses, b.Analyses, limit, func(s AnalysisSpec) string { return s.ID })
+	if item.ChangedCharts > limit || item.ChangedAnalyses > limit {
+		item.Truncated = true
+	}
+}
+func diffItems[T any](before, after []T, limit int, id func(T) string) ([]string, int) {
+	old := map[string]int{}
+	for i, v := range before {
+		old[id(v)] = i
+	}
+	var ids []string
+	n := 0
+	changed := func(k string) {
+		n++
+		if len(ids) < limit {
+			ids = append(ids, k)
 		}
 	}
-	if before != nil {
-		for _, c := range before.Charts {
-			if _, ok := old[c.ID]; ok {
-				changed(c.ID)
-			}
+	for i, v := range after {
+		k := id(v)
+		if j, ok := old[k]; !ok || i != j || !reflect.DeepEqual(before[j], v) {
+			changed(k)
+		}
+		delete(old, k)
+	}
+	for _, v := range before {
+		if _, ok := old[id(v)]; ok {
+			changed(id(v))
 		}
 	}
+	return ids, n
 }

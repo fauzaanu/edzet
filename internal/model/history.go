@@ -110,12 +110,13 @@ type SlideDiffItem struct {
 
 // SpreadsheetDiff holds a structured workbook comparison with bounded cell diffs.
 type SpreadsheetDiff struct {
-	SheetsAdded        []string        `json:"sheetsAdded"`
-	SheetsRemoved      []string        `json:"sheetsRemoved"`
-	SheetsRenamed      []SheetRename   `json:"sheetsRenamed"`
-	TotalChangedCharts int             `json:"totalChangedCharts,omitempty"`
-	TotalChangedCells  int             `json:"totalChangedCells"`
-	Sheets             []SheetDiffItem `json:"sheets"`
+	SheetsAdded          []string        `json:"sheetsAdded"`
+	SheetsRemoved        []string        `json:"sheetsRemoved"`
+	SheetsRenamed        []SheetRename   `json:"sheetsRenamed"`
+	TotalChangedAnalyses int             `json:"totalChangedAnalyses,omitempty"`
+	TotalChangedCharts   int             `json:"totalChangedCharts,omitempty"`
+	TotalChangedCells    int             `json:"totalChangedCells"`
+	Sheets               []SheetDiffItem `json:"sheets"`
 }
 
 // SheetRename maps a sheet's prior name to its new name.
@@ -126,14 +127,16 @@ type SheetRename struct {
 
 // SheetDiffItem holds cell-level diffs for one sheet (capped per sheet).
 type SheetDiffItem struct {
-	Name          string         `json:"name"`
-	PreviousName  string         `json:"previousName,omitempty"`
-	Status        string         `json:"status"` // added, removed, renamed, modified, unchanged
-	ChangedCharts int            `json:"changedCharts,omitempty"`
-	ChartIDs      []string       `json:"chartIds,omitempty"`
-	ChangedCells  int            `json:"changedCells"`
-	Truncated     bool           `json:"truncated,omitempty"`
-	Cells         []CellDiffItem `json:"cells"`
+	Name            string         `json:"name"`
+	PreviousName    string         `json:"previousName,omitempty"`
+	Status          string         `json:"status"` // added, removed, renamed, modified, unchanged
+	ChangedAnalyses int            `json:"changedAnalyses,omitempty"`
+	AnalysisIDs     []string       `json:"analysisIds,omitempty"`
+	ChangedCharts   int            `json:"changedCharts,omitempty"`
+	ChartIDs        []string       `json:"chartIds,omitempty"`
+	ChangedCells    int            `json:"changedCells"`
+	Truncated       bool           `json:"truncated,omitempty"`
+	Cells           []CellDiffItem `json:"cells"`
 }
 
 // CellDiffItem describes one changed cell in a spreadsheet comparison.

@@ -32,6 +32,7 @@ type Workbook struct {
 // Sheet is one tab of a workbook. Cells maps A1 references to raw input:
 // a formula starting with "=", a number, TRUE/FALSE, or text ("'" forces text).
 type Sheet struct {
+	Analyses    []AnalysisSpec    `json:"analyses,omitempty"`
 	Name        string            `json:"name"`
 	RTL         bool              `json:"rtl"`
 	Cells       map[string]string `json:"cells"`
@@ -204,6 +205,9 @@ func (w *Workbook) Validate() error {
 		if err := w.ValidateSheetName(sheet.Name, i); err != nil {
 			return err
 		}
+		if err := validateSheetAnalyses(sheet); err != nil {
+			return err
+		}
 		if err := validateSheetCharts(sheet); err != nil {
 			return fmt.Errorf("%s: %w", sheet.Name, err)
 		}
@@ -265,6 +269,10 @@ func (w *Workbook) Clone() *Workbook {
 	result := &Workbook{Active: w.Active, Extra: w.Extra}
 	for _, sheet := range w.Sheets {
 		copied := *sheet
+		copied.Analyses = slices.Clone(sheet.Analyses)
+		for i, a := range copied.Analyses {
+			copied.Analyses[i] = a.clone()
+		}
 		copied.Charts = slices.Clone(sheet.Charts)
 		for i, c := range copied.Charts {
 			copied.Charts[i].Scale = c.Scale.Clone()

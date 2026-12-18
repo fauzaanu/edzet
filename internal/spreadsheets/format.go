@@ -28,6 +28,7 @@ type Meta struct {
 }
 
 type SheetMeta struct {
+	Analyses    []AnalysisSpec   `yaml:"analyses,omitempty"`
 	Name        string           `yaml:"name"`
 	RTL         bool             `yaml:"rtl,omitempty"`
 	Cols        map[string]int   `yaml:"cols,omitempty"`
@@ -50,7 +51,7 @@ func Encode(w *Workbook) (Meta, string) {
 	var body strings.Builder
 	for i, sheet := range w.Sheets {
 		item := SheetMeta{Name: sheet.Name, RTL: sheet.RTL, Cols: sheet.Cols, Rows: sheet.Rows, Styles: sheet.Styles,
-			Validation: sheet.Validation, Conditional: sheet.Conditional, Charts: sheet.Charts, Extra: sheet.Extra}
+			Validation: sheet.Validation, Conditional: sheet.Conditional, Charts: sheet.Charts, Analyses: sheet.Analyses, Extra: sheet.Extra}
 		if sheet.Freeze != (Freeze{}) {
 			freeze := sheet.Freeze
 			item.Freeze = &freeze
@@ -133,6 +134,7 @@ func Decode(meta Meta, body string) *Workbook {
 				sheet.Name = m.Name
 			}
 			sheet.RTL, sheet.Cols, sheet.Rows, sheet.Styles = m.RTL, m.Cols, m.Rows, m.Styles
+			sheet.Analyses = m.Analyses
 			sheet.Validation, sheet.Conditional, sheet.Charts, sheet.Extra = m.Validation, m.Conditional, m.Charts, m.Extra
 			if m.Freeze != nil {
 				sheet.Freeze = *m.Freeze
