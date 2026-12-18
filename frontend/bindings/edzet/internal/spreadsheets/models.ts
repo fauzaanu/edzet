@@ -16,6 +16,8 @@ export interface Border {
  * labels and the rest hold series.
  */
 export interface Chart {
+    "theme"?: string;
+    "points"?: ChartPoint[] | null;
     "spacing"?: string;
     "hideMarkers"?: boolean;
     "stacking"?: string;
@@ -93,6 +95,16 @@ export interface ChartPageColumn {
     "size"?: (number | null)[] | null;
     "base"?: (number | null)[] | null;
     "end"?: (number | null)[] | null;
+}
+
+/**
+ * Category is a user-visible key, not a physical row index. A duplicated
+ * or missing key suspends the override until the source is unambiguous.
+ */
+export interface ChartPoint {
+    "column": string;
+    "category": string;
+    "color": string;
 }
 
 /**

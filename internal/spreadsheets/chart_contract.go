@@ -48,6 +48,9 @@ func (w *Workbook) CheckChartVersions() error {
 	return nil
 }
 
+func selectedColumn(columns []int, col int) bool {
+	return columns == nil || slices.Contains(columns, col)
+}
 func ValidateChart(c Chart) error {
 	if err := chartVersion(c); err != nil {
 		return err
@@ -70,7 +73,7 @@ func ValidateChart(c Chart) error {
 	}
 	for k := range c.Extra {
 		switch k {
-		case "id", "type", "range", "title", "schema", "headers", "description", "legacy", "primaryTitle", "secondaryTitle", "series", "stacking", "spacing", "hideMarkers":
+		case "id", "type", "range", "title", "schema", "headers", "description", "legacy", "primaryTitle", "secondaryTitle", "series", "stacking", "spacing", "hideMarkers", "theme", "points":
 			return fmt.Errorf("chart extension conflicts with %q", k)
 		}
 	}
@@ -88,7 +91,7 @@ func ValidateChart(c Chart) error {
 		return fmt.Errorf("XY charts use one rectangle with explicit X and Y columns")
 	}
 	for _, s := range c.Series {
-		if columns != nil && !slices.Contains(columns, ColumnIndex(s.Column)) {
+		if !selectedColumn(columns, ColumnIndex(s.Column)) {
 			return fmt.Errorf("series column %q is outside the chart binding", s.Column)
 		}
 	}
@@ -118,6 +121,9 @@ func ValidateChart(c Chart) error {
 			return fmt.Errorf("chart.stacking must be grouped, stacked or percent")
 		}
 	}
+	if err := c.validateStyle(r, columns); err != nil {
+		return err
+	}
 	return validateSeries(c, r)
 }
 
@@ -135,6 +141,7 @@ func validateSheetCharts(sheet *Sheet) error {
 				c.Range = "A1:C1"
 			}
 			c.Series = nil
+			c.Points = nil
 		}
 		if err := ValidateChart(c); err != nil {
 			return fmt.Errorf("charts[%d]: %w", i, err)

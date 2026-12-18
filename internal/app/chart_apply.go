@@ -51,6 +51,12 @@ func chartResult(plan ChartPlan) ChartApplied {
 			if b == nil || a.Type != b.Type {
 				item.Fields = append(item.Fields, "type")
 			}
+			if b == nil && a.Theme != "" || b != nil && a.Theme != b.Theme {
+				item.Fields = append(item.Fields, "theme")
+			}
+			if b == nil && len(a.Points) > 0 || b != nil && !slices.Equal(a.Points, b.Points) {
+				item.Fields = append(item.Fields, "points")
+			}
 			if b == nil && a.Spacing != "" || b != nil && a.Spacing != b.Spacing {
 				item.Fields = append(item.Fields, "spacing")
 			}

@@ -36,7 +36,7 @@ func (s *chartSVG) xy(chart Chart, p *ChartPreview) {
 		c := p.columns[j]
 		color := l.style.Color
 		if color == "" {
-			color = chartColor(j)
+			color = chart.ThemeColor(j)
 		}
 		binding := "X " + l.style.XColumn + " · Y " + l.style.Column
 		if l.size != nil {

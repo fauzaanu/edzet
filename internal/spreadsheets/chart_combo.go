@@ -138,7 +138,7 @@ func (p *ChartPreview) prepareCombo(chart Chart) error {
 			layer.Axis = "primary"
 		}
 		if layer.Color == "" {
-			layer.Color = chartColor(i)
+			layer.Color = chart.ThemeColor(i)
 		}
 		a := 0
 		if layer.Axis == "secondary" {

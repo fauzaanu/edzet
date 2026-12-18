@@ -10,6 +10,7 @@ export type {
     ChartLayer,
     ChartPage,
     ChartPageColumn,
+    ChartPoint,
     ChartPreview,
     ChartSeries,
     Conditional,

@@ -129,8 +129,8 @@ func (s *chartSVG) stacks(p *ChartPreview) {
 		width /= float64(len(p.columns))
 	}
 	for j, c := range p.columns {
-		color := chartColor(j)
-		s.legend(j, c.name, ColumnName(c.col), "")
+		baseColor := s.chart.ThemeColor(j)
+		s.legend(j, c.name, ColumnName(c.col), "", baseColor)
 		col := plot.columns[j]
 		offset := -0.38 * band
 		if grouped {
@@ -143,6 +143,7 @@ func (s *chartSVG) stacks(p *ChartPreview) {
 			if c.gaps[i] != "" {
 				continue
 			}
+			color := s.pointColor(Cell{p.firstRow + i, c.col}, baseColor)
 			x := category(i)
 			base, end := scale(col.base[i]), scale(col.end[i])
 			desc := Cell{p.firstRow + i, c.col}.String() + " · " + p.labels[i] + " · " + strconv.FormatFloat(v, 'g', -1, 64)

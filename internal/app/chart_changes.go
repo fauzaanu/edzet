@@ -18,21 +18,23 @@ const maxChartResponse = 224 << 10
 // ChartChange never accepts arbitrary object merges. Pointer fields distinguish
 // leaving a property alone from explicitly clearing its value.
 type ChartChange struct {
-	Spacing        *string       `json:"spacing,omitempty" jsonschema:"category or elapsed, using ascending dates in the first column for lines and areas"`
-	HideMarkers    *bool         `json:"hideMarkers,omitempty" jsonschema:"Hide connected line markers while retaining isolated values"`
-	Stacking       *string       `json:"stacking,omitempty" jsonschema:"grouped, stacked or percent. Positive and negative values use separate totals."`
-	PrimaryTitle   *string       `json:"primaryTitle,omitempty"`
-	SecondaryTitle *string       `json:"secondaryTitle,omitempty"`
-	Series         []SeriesPatch `json:"series,omitempty" jsonschema:"Patch only named combo columns. Omitted fields keep their values."`
-	Op             string        `json:"op" jsonschema:"create, patch, bind, clone, reorder or delete"`
-	ChartID        string        `json:"chartId" jsonschema:"Target ID. For create or clone supply a new unique ID"`
-	SourceID       string        `json:"sourceId,omitempty" jsonschema:"Existing chart ID for clone"`
-	Position       *int          `json:"position,omitempty" jsonschema:"Zero-based destination for reorder, create or clone"`
-	Type           *string       `json:"type,omitempty" jsonschema:"Native chart type from the capability registry"`
-	Range          *string       `json:"range,omitempty" jsonschema:"Local A1 range or ascending spans with the same rows such as A1:A10,C1:D10"`
-	Headers        *string       `json:"headers,omitempty" jsonschema:"auto, first or none"`
-	Title          *string       `json:"title,omitempty"`
-	Description    *string       `json:"description,omitempty" jsonschema:"Accessible short description"`
+	Theme          *string                    `json:"theme,omitempty" jsonschema:"classic, ocean or ember palette. Empty restores the default."`
+	Points         *[]spreadsheets.ChartPoint `json:"points,omitempty" jsonschema:"Replace point colors keyed by value column and unique category. An empty list resets all."`
+	Spacing        *string                    `json:"spacing,omitempty" jsonschema:"category or elapsed, using ascending dates in the first column for lines and areas"`
+	HideMarkers    *bool                      `json:"hideMarkers,omitempty" jsonschema:"Hide connected line markers while retaining isolated values"`
+	Stacking       *string                    `json:"stacking,omitempty" jsonschema:"grouped, stacked or percent. Positive and negative values use separate totals."`
+	PrimaryTitle   *string                    `json:"primaryTitle,omitempty"`
+	SecondaryTitle *string                    `json:"secondaryTitle,omitempty"`
+	Series         []SeriesPatch              `json:"series,omitempty" jsonschema:"Patch only named combo columns. Omitted fields keep their values."`
+	Op             string                     `json:"op" jsonschema:"create, patch, bind, clone, reorder or delete"`
+	ChartID        string                     `json:"chartId" jsonschema:"Target ID. For create or clone supply a new unique ID"`
+	SourceID       string                     `json:"sourceId,omitempty" jsonschema:"Existing chart ID for clone"`
+	Position       *int                       `json:"position,omitempty" jsonschema:"Zero-based destination for reorder, create or clone"`
+	Type           *string                    `json:"type,omitempty" jsonschema:"Native chart type from the capability registry"`
+	Range          *string                    `json:"range,omitempty" jsonschema:"Local A1 range or ascending spans with the same rows such as A1:A10,C1:D10"`
+	Headers        *string                    `json:"headers,omitempty" jsonschema:"auto, first or none"`
+	Title          *string                    `json:"title,omitempty"`
+	Description    *string                    `json:"description,omitempty" jsonschema:"Accessible short description"`
 }
 
 type ChartPreviewRequest struct {
@@ -179,7 +181,7 @@ func (change ChartChange) apply(sheet *spreadsheets.Sheet) (ChartDelta, error) {
 			return delta, fmt.Errorf("position is outside the chart list")
 		}
 	}
-	if (change.Op == "delete" || change.Op == "reorder" || change.Op == "bind") && (change.Spacing != nil || change.HideMarkers != nil || change.Stacking != nil || change.PrimaryTitle != nil || change.SecondaryTitle != nil || len(change.Series) > 0) {
+	if (change.Op == "delete" || change.Op == "reorder" || change.Op == "bind") && (change.Theme != nil || change.Points != nil || change.Spacing != nil || change.HideMarkers != nil || change.Stacking != nil || change.PrimaryTitle != nil || change.SecondaryTitle != nil || len(change.Series) > 0) {
 		return delta, fmt.Errorf("%s cannot change series properties", change.Op)
 	}
 	switch change.Op {
@@ -200,6 +202,11 @@ func (change ChartChange) apply(sheet *spreadsheets.Sheet) (ChartDelta, error) {
 		}
 		if change.Type != nil && chart.Type != *change.Type {
 			chart.Type = *change.Type
+			switch chart.Type {
+			case "column", "horizontal", "pie", "doughnut":
+			default:
+				chart.Points = nil
+			}
 			if chart.Type != "line" {
 				chart.HideMarkers = false
 			}
@@ -214,6 +221,12 @@ func (change ChartChange) apply(sheet *spreadsheets.Sheet) (ChartDelta, error) {
 				chart.PrimaryTitle = ""
 				chart.SecondaryTitle = ""
 			}
+		}
+		if change.Theme != nil {
+			chart.Theme = *change.Theme
+		}
+		if change.Points != nil {
+			chart.Points = slices.Clone(*change.Points)
 		}
 		if change.Spacing != nil {
 			chart.Spacing = *change.Spacing

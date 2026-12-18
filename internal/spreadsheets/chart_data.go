@@ -328,6 +328,9 @@ func PreviewChartContext(ctx context.Context, wb *Workbook, sheet *Sheet, chart 
 			p.Warnings = append(p.Warnings, "Pie total is zero. No slices to display.")
 		}
 	}
+	if n := len(chart.Points) - len(chart.PointColors(p)); n > 0 {
+		p.Warnings = append(p.Warnings, fmt.Sprintf("%d point colors suspended because category labels are missing or duplicated.", n))
+	}
 	if chart.Stacking == "stacked" || chart.Stacking == "percent" || chart.Type == "horizontal" || chart.Type == "area" || chart.Type == "step" {
 		if err := p.prepareStacks(chart.Stacking); err != nil {
 			return nil, err

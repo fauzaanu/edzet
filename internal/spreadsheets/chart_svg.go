@@ -16,11 +16,11 @@ const maxChartSVGBytes = 8 << 20
 
 var chartPalette = [...]string{"#2f6fb0", "#d07a2c", "#3f8f5a", "#b5475c", "#7a5bb5", "#2e8c8c", "#9a7b2f", "#5a6b7d"}
 
-func chartColor(i int) string { return chartPalette[i%len(chartPalette)] }
-
 type chartSVG struct {
 	bytes.Buffer
 	hideMarkers bool
+	chart       Chart
+	points      map[Cell]string
 	err         error
 }
 
@@ -139,7 +139,7 @@ func ChartSVG(chart Chart, p *ChartPreview) ([]byte, error) {
 			}
 		}
 	}
-	s := chartSVG{hideMarkers: chart.HideMarkers}
+	s := chartSVG{hideMarkers: chart.HideMarkers, chart: chart, points: chart.PointColors(p)}
 	height := 460 + ((entries+1)/2)*24
 	exclusions := chartExclusions(p)
 	s.add(`<svg xmlns="http://www.w3.org/2000/svg" width="840" height="%d" viewBox="0 0 840 %d" role="img" aria-labelledby="title desc" font-family="system-ui, Faruma, Noto Sans Thaana, sans-serif" font-size="13" fill="#263644"><title id="title">%s</title><desc id="desc">%s %s. %s.</desc><rect width="100%%" height="100%%" fill="white"/>`, height, height, svgText(title), svgText(chart.Description), svgText(p.Summary), svgText(exclusions))
@@ -173,9 +173,9 @@ func ChartSVG(chart Chart, p *ChartPreview) ([]byte, error) {
 	return s.Bytes(), nil
 }
 
-func (s *chartSVG) legend(index int, label, ref, value string) {
+func (s *chartSVG) legend(index int, label, ref, value, color string) {
 	x, y := 26+index%2*410, 453+index/2*24
-	s.add(`<rect x="%d" y="%d" width="12" height="12" rx="2" fill="%s"/><text x="%d" y="%d" unicode-bidi="plaintext">%s</text><text x="%d" y="%d" text-anchor="end">%s</text>`, x, y-11, chartColor(index), x+20, y, svgLabel(label, ref, 17), x+375, y, svgText(value))
+	s.add(`<rect x="%d" y="%d" width="12" height="12" rx="2" fill="%s"/><text x="%d" y="%d" unicode-bidi="plaintext">%s</text><text x="%d" y="%d" text-anchor="end">%s</text>`, x, y-11, color, x+20, y, svgLabel(label, ref, 17), x+375, y, svgText(value))
 }
 
 func (s *chartSVG) pie(p *ChartPreview) {
@@ -189,19 +189,20 @@ func (s *chartSVG) pie(p *ChartPreview) {
 		}
 		ref := Cell{p.firstRow + i, c.col}.String()
 		value := strconv.FormatFloat(v, 'g', -1, 64)
-		s.legend(index, p.labels[i], ref, value)
+		color := s.pointColor(Cell{p.firstRow + i, c.col}, s.chart.ThemeColor(index))
+		s.legend(index, p.labels[i], ref, value, color)
 		if v > 0 {
 			sweep := v / *p.Denominator * 2 * math.Pi
 			end := angle + sweep
 			caption := svgText(ref + " · " + p.labels[i] + " · " + value)
 			if sweep >= 2*math.Pi {
-				s.add(`<circle cx="420" cy="248" r="143" fill="%s"><title>%s</title></circle>`, chartColor(index), caption)
+				s.add(`<circle cx="420" cy="248" r="143" fill="%s"><title>%s</title></circle>`, color, caption)
 			} else {
 				large := 0
 				if sweep > math.Pi {
 					large = 1
 				}
-				s.add(`<path d="M420 248 L%.8f %.8f A143 143 0 %d 1 %.8f %.8f Z" fill="%s"><title>%s</title></path>`, 420+143*math.Cos(angle), 248+143*math.Sin(angle), large, 420+143*math.Cos(end), 248+143*math.Sin(end), chartColor(index), caption)
+				s.add(`<path d="M420 248 L%.8f %.8f A143 143 0 %d 1 %.8f %.8f Z" fill="%s"><title>%s</title></path>`, 420+143*math.Cos(angle), 248+143*math.Sin(angle), large, 420+143*math.Cos(end), 248+143*math.Sin(end), color, caption)
 			}
 			angle = end
 		}
@@ -259,8 +260,8 @@ func (s *chartSVG) cartesian(p *ChartPreview) {
 	bar := band * 0.75 / float64(len(p.columns))
 	var callout string
 	for j, c := range p.columns {
-		s.legend(j, c.name, ColumnName(c.col), "")
-		color := chartColor(j)
+		baseColor := s.chart.ThemeColor(j)
+		s.legend(j, c.name, ColumnName(c.col), "", baseColor)
 		for i, v := range c.values {
 			if s.err != nil {
 				return
@@ -269,6 +270,7 @@ func (s *chartSVG) cartesian(p *ChartPreview) {
 				continue
 			}
 			ref := Cell{p.firstRow + i, c.col}.String()
+			color := s.pointColor(Cell{p.firstRow + i, c.col}, baseColor)
 			caption := svgText(ref + " · " + p.labels[i] + " · " + strconv.FormatFloat(v, 'g', -1, 64))
 			if p.kind == "line" {
 				if i > 0 && c.gaps[i-1] == "" {
