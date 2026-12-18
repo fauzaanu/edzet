@@ -76,6 +76,19 @@ func (a *access) revoke() {
 	}
 }
 
+// onProjectChanged clears transient project-scoped caches and staged uploads
+// while keeping the grant enabled and active chat runs alive across switches.
+func (a *access) onProjectChanged() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.upload != nil {
+		a.upload.timer.Stop()
+		a.upload = nil
+	}
+	a.providersCache = nil
+	a.threadLastMsg = nil
+}
+
 func (a *access) permission() context.Context {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -146,8 +159,8 @@ type command struct {
 	Value    string  `json:"value"`
 }
 
-func (q command) onlySidebarFields(projectID string) bool {
-	if q.Op != "sidebar" || q.ProjectID != projectID {
+func (q command) onlySidebarFields() bool {
+	if q.Op != "sidebar" {
 		return false
 	}
 	cleared := q
@@ -169,18 +182,22 @@ func (q command) onlyBrowserFields() bool {
 
 func (s *Session) allowed() bool { return s.access != nil && s.access.enabled.Load() }
 
-func (s *Session) chatDocument(ctx context.Context, id string) bool {
+func (s *Session) chatDocument(ctx context.Context, projectID, id string) bool {
 	if id == "" {
 		return true
 	}
-	_, ok := s.visibleDocument(ctx, id)
+	_, ok := s.visibleDocument(ctx, projectID, id)
 	return ok
 }
 
 func (s *Session) action(ctx context.Context, q command, bin []byte) []byte {
 	denied := failure("denied")
-	if !s.allowed() || q.ProjectID != s.projectID {
+	if !s.allowed() {
 		return denied
+	}
+	ap, fail := s.requireProject(ctx, q.ProjectID)
+	if fail != nil {
+		return fail
 	}
 	a := s.access
 	life := a.permission()
@@ -192,24 +209,27 @@ func (s *Session) action(ctx context.Context, q command, bin []byte) []byte {
 	defer cancel()
 	stop := context.AfterFunc(life, cancel)
 	defer stop()
-	if _, ok := s.active(ctx); !ok || life.Err() != nil {
+	if life.Err() != nil {
 		return denied
+	}
+	if !s.stillActive(ctx, ap) {
+		return s.projectMismatchReply(ctx)
 	}
 	bad := failure("unavailable")
 	answer := map[string]any{"ok": true}
 	switch q.Op {
 	case "chatRename", "chatArchive", "chatRestore", "chatArchived":
-		return s.chatHistoryAction(ctx, q)
+		return s.chatHistoryAction(ctx, ap, q)
 	case "chatSettings":
 		a.invalidateProviders()
-		if !s.chatDocument(ctx, q.DocumentID) || !a.chatSettings(ctx, q, answer) {
+		if !s.chatDocument(ctx, ap.project.ID, q.DocumentID) || !a.chatSettings(ctx, q, answer) {
 			return denied
 		}
 	case "threads":
-		if !s.chatDocument(ctx, q.DocumentID) {
+		if !s.chatDocument(ctx, ap.project.ID, q.DocumentID) {
 			return denied
 		}
-		page, err := a.chats.ListThreads(ctx, chat.ListThreadsRequest{ProjectID: s.projectID, AllDocuments: q.DocumentID == "", DocumentID: q.DocumentID, Limit: 40, Cursor: q.Cursor})
+		page, err := a.chats.ListThreads(ctx, chat.ListThreadsRequest{ProjectID: ap.project.ID, AllDocuments: q.DocumentID == "", DocumentID: q.DocumentID, Limit: 40, Cursor: q.Cursor})
 		if err != nil {
 			return bad
 		}
@@ -227,24 +247,27 @@ func (s *Session) action(ctx context.Context, q command, bin []byte) []byte {
 			answer["skills"] = a.skills()
 			answer["attachmentLimit"] = maxUpload
 		}
-		answer["providers"] = a.chatProviders(ctx, s.projectID)
+		answer["providers"] = a.chatProviders(ctx, ap.project.ID)
 	case "newChat":
 		var settings chat.Thread
-		if !s.chatDocument(ctx, q.DocumentID) || !a.selectChatSettings(ctx, &settings, q) {
+		if !s.chatDocument(ctx, ap.project.ID, q.DocumentID) || !a.selectChatSettings(ctx, &settings, q) {
 			return denied
 		}
-		if _, ok := s.active(ctx); !ok || life.Err() != nil {
+		if life.Err() != nil {
 			return denied
+		}
+		if !s.stillActive(ctx, ap) {
+			return s.projectMismatchReply(ctx)
 		}
 		// Leave the title empty so Chats names it after the first message.
-		t, err := a.chats.CreateThread(ctx, chat.CreateThreadRequest{ProjectID: s.projectID, DocumentID: q.DocumentID, Harness: settings.Harness, Model: settings.Model, Effort: settings.Effort})
+		t, err := a.chats.CreateThread(ctx, chat.CreateThreadRequest{ProjectID: ap.project.ID, DocumentID: q.DocumentID, Harness: settings.Harness, Model: settings.Model, Effort: settings.Effort})
 		if err != nil {
 			return bad
 		}
 		answer["thread"] = t.ID
 	case "messages", "send", "stop", "chatUpload":
 		t, err := a.chats.GetThread(ctx, q.Thread)
-		if err != nil || t.ProjectID != s.projectID || t.Relation != chat.RelationChat || t.ArchivedAt != "" || !s.chatDocument(ctx, q.DocumentID) {
+		if err != nil || t.ProjectID != ap.project.ID || t.Relation != chat.RelationChat || t.ArchivedAt != "" || !s.chatDocument(ctx, ap.project.ID, q.DocumentID) {
 			return denied
 		}
 		a.mu.Lock()
@@ -262,7 +285,7 @@ func (s *Session) action(ctx context.Context, q command, bin []byte) []byte {
 			if err != nil {
 				return bad
 			}
-			if run.Scope.ProjectID != s.projectID || run.RunID != id || life.Err() != nil {
+			if run.Scope.ProjectID != ap.project.ID || run.RunID != id || life.Err() != nil {
 				return denied
 			}
 			if run.Status != "queued" && run.Status != "running" {
@@ -284,7 +307,7 @@ func (s *Session) action(ctx context.Context, q command, bin []byte) []byte {
 			if tracked {
 				return failure("busy")
 			}
-			return s.send(ctx, life, peer, t, q)
+			return s.send(ctx, life, peer, ap, t, q)
 		case "stop":
 			if !tracked || a.ai.CancelRun(id) != nil {
 				return bad
@@ -293,9 +316,12 @@ func (s *Session) action(ctx context.Context, q command, bin []byte) []byte {
 			// Fast chat_delta path: when a run is active and committed messages
 			// haven't changed, skip ListMessages and historical activityByItem.
 			if tracked && q.Cursor == "" && (q.StreamOffset != nil || q.ActivityCount != nil || q.LastMessageID != "" || q.LastMessageCount != nil) {
-				if delta, ok := a.tryMessageDelta(s.projectID, t, run, q); ok {
-					if _, active := s.active(ctx); !active || life.Err() != nil {
+				if delta, ok := a.tryMessageDelta(ap.project.ID, t, run, q); ok {
+					if life.Err() != nil {
 						return denied
+					}
+					if !s.stillActive(ctx, ap) {
+						return s.projectMismatchReply(ctx)
 					}
 					return encode(delta)
 				}
@@ -326,7 +352,7 @@ func (s *Session) action(ctx context.Context, q command, bin []byte) []byte {
 			}
 			answer["harness"], answer["model"], answer["effort"] = t.Harness, t.Model, t.Effort
 			messagePage(answer, page, run, tracked, q.Cursor == "")
-			projectActivity(answer, s.projectID, t, page, run, q.Cursor == "")
+			projectActivity(answer, ap.project.ID, t, page, run, q.Cursor == "")
 			if q.Cursor == "" {
 				if stream, ok := answer["stream"].(string); ok {
 					answer["streamOffset"] = len(stream)
@@ -346,25 +372,28 @@ func (s *Session) action(ctx context.Context, q command, bin []byte) []byte {
 			}
 		}
 	default:
-		return s.sidebarAction(ctx, q)
+		return s.sidebarAction(ctx, ap, q)
 	}
-	if _, ok := s.active(ctx); !ok || life.Err() != nil {
+	if life.Err() != nil {
 		return denied
+	}
+	if !s.stillActive(ctx, ap) {
+		return s.projectMismatchReply(ctx)
 	}
 	return encode(answer)
 }
 
-func (s *Session) send(ctx, life, peer context.Context, t chat.Thread, q command) []byte {
+func (s *Session) send(ctx, life, peer context.Context, ap activeProject, t chat.Thread, q command) []byte {
 	a := s.access
 	if q.DocumentID != "" {
 		t.DocumentID = q.DocumentID
 	}
 	agents, validOptions := a.options(q.Options, &t)
-	if !validOptions || (strings.TrimSpace(q.Message) == "" && q.Upload == "") || (q.DocumentID == "" && !s.chatDocument(ctx, t.DocumentID)) || !a.selectChatSettings(ctx, &t, q) {
+	if !validOptions || (strings.TrimSpace(q.Message) == "" && q.Upload == "") || (q.DocumentID == "" && !s.chatDocument(ctx, ap.project.ID, t.DocumentID)) || !a.selectChatSettings(ctx, &t, q) {
 		return failure("denied")
 	}
-	if _, ok := s.active(ctx); !ok {
-		return failure("denied")
+	if !s.stillActive(ctx, ap) {
+		return s.projectMismatchReply(ctx)
 	}
 
 	// Reserve this thread before calling the desktop. Unrelated threads can
@@ -389,26 +418,29 @@ func (s *Session) send(ctx, life, peer context.Context, t chat.Thread, q command
 			}
 		}()
 	}
-	if _, active := s.active(ctx); !ok || !active || ctx.Err() != nil || life.Err() != nil {
+	still := s.stillActive(ctx, ap)
+	if !ok || !still || ctx.Err() != nil || life.Err() != nil {
 		a.mu.Lock()
 		if a.life == life {
 			delete(a.runs, t.ID)
 		}
 		a.mu.Unlock()
+		if !still && ctx.Err() == nil && life.Err() == nil {
+			return s.projectMismatchReply(ctx)
+		}
 		return failure("invalid")
 	}
 	id, err := a.ai.StartChat(ctx, app.ChatRequest{
 		Attachments: files, SubagentsEnabled: agents,
-		Remote: true, ThreadID: t.ID, Scope: ai.Scope{ProjectID: s.projectID, DocumentID: t.DocumentID},
+		Remote: true, ThreadID: t.ID, Scope: ai.Scope{ProjectID: ap.project.ID, DocumentID: t.DocumentID},
 		Message: q.Message, Harness: t.Harness, Model: t.Model, Effort: t.Effort,
 		SkillMode: t.SkillMode, SkillNames: t.SkillNames,
 	})
 	if id != "" && err == nil {
 		files = nil // runner releases the staged files after terminal delivery
 	}
-	_, active := s.active(ctx)
 	a.mu.Lock()
-	valid := active && life.Err() == nil && ctx.Err() == nil
+	valid := life.Err() == nil && ctx.Err() == nil
 	if a.life == life {
 		if valid && err == nil && id != "" {
 			a.runs[t.ID] = id

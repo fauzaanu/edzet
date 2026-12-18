@@ -69,7 +69,7 @@ func TestCapsNegotiationGzipRevAndDocState(t *testing.T) {
 		}
 	}
 	d := create(t, w, p, model.DocumentNote, "Initial body")
-	s, err := NewSession(ctx, w, f.Path, func(context.Context, string, string) error { return nil })
+	s, err := NewSession(w, func(context.Context, string, string) error { return nil })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -171,7 +171,7 @@ func TestSidebarConditionalRev(t *testing.T) {
 	f := openFolder(t, w)
 	p := f.Workspace.ID
 	d := create(t, w, p, model.DocumentNote, "body")
-	s, err := NewSession(ctx, w, f.Path, func(context.Context, string, string) error { return nil })
+	s, err := NewSession(w, func(context.Context, string, string) error { return nil })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -245,7 +245,7 @@ func TestWorkbookSliceAndJsonStringLen(t *testing.T) {
 		t.Fatal(err)
 	}
 	d := create(t, w, p, model.DocumentSpreadsheet, body)
-	s, err := NewSession(ctx, w, f.Path, func(context.Context, string, string) error { return nil })
+	s, err := NewSession(w, func(context.Context, string, string) error { return nil })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -326,7 +326,7 @@ func TestBinaryChatUploadAndChatDelta(t *testing.T) {
 	// 1. Binary 0x02 chatUpload (up to 256 KiB per chunk).
 	payload := []byte("hello-binary-attachment-payload")
 	initCmd := command{
-		request: request{Op: "chatUpload", ProjectID: s.projectID},
+		request: request{Op: "chatUpload", ProjectID: s.testProjectID()},
 		Thread:  thread,
 		Value:   `[{"name":"report.txt","size":` + strconv.Itoa(len(payload)) + `}]`,
 	}
@@ -340,7 +340,7 @@ func TestBinaryChatUploadAndChatDelta(t *testing.T) {
 
 	// Reject oversized binary chunk (>256 KiB).
 	tooBigHdr := encode(command{
-		request: request{Op: "chatUpload", ProjectID: s.projectID},
+		request: request{Op: "chatUpload", ProjectID: s.testProjectID()},
 		Thread:  thread,
 		Upload:  upInit.Upload,
 		Binary:  true,
@@ -355,7 +355,7 @@ func TestBinaryChatUploadAndChatDelta(t *testing.T) {
 
 	// Upload valid 0x02 binary chunk.
 	partHdr := encode(command{
-		request: request{Op: "chatUpload", ProjectID: s.projectID},
+		request: request{Op: "chatUpload", ProjectID: s.testProjectID()},
 		Thread:  thread,
 		Upload:  upInit.Upload,
 		Offset:  0,
@@ -382,7 +382,7 @@ func TestBinaryChatUploadAndChatDelta(t *testing.T) {
 	}
 
 	// Full messages fetch captures lastMessageId, messageCount, streamOffset, activityOffset.
-	fullRaw := s.Handle(ctx, encode(command{request: request{Op: "messages", ProjectID: s.projectID}, Thread: thread}))
+	fullRaw := s.Handle(ctx, encode(command{request: request{Op: "messages", ProjectID: s.testProjectID()}, Thread: thread}))
 	var fullResp struct {
 		OK             bool   `json:"ok"`
 		Running        bool   `json:"running"`
@@ -398,7 +398,7 @@ func TestBinaryChatUploadAndChatDelta(t *testing.T) {
 
 	// Delta poll with matching lastMessageId + lastMessageCount returns delta:true with empty delta.
 	deltaRaw := s.Handle(ctx, encode(command{
-		request:          request{Op: "messages", ProjectID: s.projectID},
+		request:          request{Op: "messages", ProjectID: s.testProjectID()},
 		Thread:           thread,
 		StreamOffset:     &fullResp.StreamOffset,
 		ActivityCount:    &fullResp.ActivityOffset,
@@ -422,7 +422,7 @@ func TestBinaryChatUploadAndChatDelta(t *testing.T) {
 	// Delta poll with offset=0 gets full "Working" as streamDelta.
 	zero := 0
 	delta2Raw := s.Handle(ctx, encode(command{
-		request:          request{Op: "messages", ProjectID: s.projectID},
+		request:          request{Op: "messages", ProjectID: s.testProjectID()},
 		Thread:           thread,
 		StreamOffset:     &zero,
 		ActivityCount:    &zero,
@@ -437,7 +437,7 @@ func TestBinaryChatUploadAndChatDelta(t *testing.T) {
 	driver.finish <- struct{}{}
 	phoneReceive(t, ended)
 	afterRaw := s.Handle(ctx, encode(command{
-		request:          request{Op: "messages", ProjectID: s.projectID},
+		request:          request{Op: "messages", ProjectID: s.testProjectID()},
 		Thread:           thread,
 		StreamOffset:     &fullResp.StreamOffset,
 		ActivityCount:    &fullResp.ActivityOffset,
@@ -472,7 +472,7 @@ func TestPagesV2ProgressiveDocsSlidesAndBinaryChunks(t *testing.T) {
 	deckBody := presentations.Serialize(deck)
 	pres := create(t, w, p, model.DocumentPresentation, deckBody)
 
-	s, err := NewSession(ctx, w, f.Path, func(context.Context, string, string) error { return nil })
+	s, err := NewSession(w, func(context.Context, string, string) error { return nil })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -540,7 +540,7 @@ func TestPagesV2ProgressiveDocsSlidesAndBinaryChunks(t *testing.T) {
 
 	// 3. Binary 0x02 chunk transfer (850 KiB chunks with "binary": true).
 	bigPDF := bytes.Repeat([]byte("P"), binaryPageChunk+123)
-	firstChunk := s.transferPages(ctx, note, bigPDF)
+	firstChunk := s.transferPages(ctx, activeProject{path: f.Path, project: f.Workspace}, note, bigPDF)
 	cHdr, cBin, cKind, err := transport.UnpackFrame(firstChunk, transport.MaxFramePayload)
 	if err != nil || cKind != transport.FrameBinary || len(cBin) != binaryPageChunk || !bytes.Contains(cHdr, []byte(`"binary":true`)) {
 		t.Fatalf("expected 850KiB 0x02 binary chunk, err=%v kind=0x%x len=%d hdr=%s", err, cKind, len(cBin), cHdr)
@@ -595,20 +595,20 @@ func TestChatDeltaDhivehiUTF8AndActivityTransitions(t *testing.T) {
 			{ID: "2-0", Name: "edzet_get_document", Title: "Read document", Status: "running", Summary: "In progress"},
 		}},
 	}
-	th := chat.Thread{ID: "t1", ProjectID: s.projectID, MessageCount: 1}
+	th := chat.Thread{ID: "t1", ProjectID: s.testProjectID(), MessageCount: 1}
 	run := ai.Run{
 		RunID:  "r1",
 		Status: "running",
-		Scope:  ai.Scope{ProjectID: s.projectID},
+		Scope:  ai.Scope{ProjectID: s.testProjectID()},
 		Text:   "ދިވެހި ބަސް", // multibyte Thaana UTF-8
 		Events: []ai.Event{
-			{RunID: "r1", Scope: ai.Scope{ProjectID: s.projectID}, Kind: "tool", CallID: "c1", ToolName: "edzet_get_document", Status: "Done"},
+			{RunID: "r1", Scope: ai.Scope{ProjectID: s.testProjectID()}, Kind: "tool", CallID: "c1", ToolName: "edzet_get_document", Status: "Done"},
 		},
 	}
 
 	// Valid UTF-8 byte boundary (after "ދިވެހި" = 12 bytes) + activity status transition at same count (1).
 	cnt, actCnt, validOff := 1, 1, len("ދިވެހި")
-	delta, ok := a.tryMessageDelta(s.projectID, th, run, command{
+	delta, ok := a.tryMessageDelta(s.testProjectID(), th, run, command{
 		StreamOffset:     &validOff,
 		ActivityCount:    &actCnt,
 		LastMessageID:    "m1",
@@ -627,7 +627,7 @@ func TestChatDeltaDhivehiUTF8AndActivityTransitions(t *testing.T) {
 
 	// Second poll with no changes emits empty liveActivityDelta.
 	fullOff := len(run.Text)
-	delta2, ok := a.tryMessageDelta(s.projectID, th, run, command{
+	delta2, ok := a.tryMessageDelta(s.testProjectID(), th, run, command{
 		StreamOffset:     &fullOff,
 		ActivityCount:    &actCnt,
 		LastMessageID:    "m1",
@@ -639,7 +639,7 @@ func TestChatDeltaDhivehiUTF8AndActivityTransitions(t *testing.T) {
 
 	// Mid-rune byte offset (1 byte into 2-byte Thaana letter) must safely reject delta so client gets full snapshot.
 	badOff := 1
-	if _, ok := a.tryMessageDelta(s.projectID, th, run, command{
+	if _, ok := a.tryMessageDelta(s.testProjectID(), th, run, command{
 		StreamOffset:     &badOff,
 		ActivityCount:    &actCnt,
 		LastMessageID:    "m1",

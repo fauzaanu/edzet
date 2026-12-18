@@ -59,34 +59,38 @@ type sidebarRow struct {
 }
 
 func (s *Session) sidebar(ctx context.Context, req command, read SidebarReader) []byte {
-	if read == nil || !req.onlySidebarFields(s.projectID) {
+	if read == nil || !req.onlySidebarFields() {
 		return failure("invalid")
 	}
-	if _, ok := s.active(ctx); !ok {
-		return failure("denied")
+	ap, fail := s.requireProject(ctx, req.ProjectID)
+	if fail != nil {
+		return fail
 	}
 	poll, cancel := context.WithTimeout(ctx, 1200*time.Millisecond)
 	defer cancel()
 	var rows []sidebarRow
 	allowed := s.allowed()
-	raw := read(poll, s.projectID, allowed)
+	raw := read(poll, ap.project.ID, allowed)
 	if poll.Err() != nil || len(raw) > 256<<10 || json.Unmarshal(raw, &rows) != nil || rows == nil {
 		return failure("unavailable")
 	}
 	// Re-resolve membership and revision without loading full document bodies.
-	docs, err := s.workspace.ListProjectDocumentSummaries(ctx, s.projectID)
+	docs, err := s.workspace.ListProjectDocumentSummaries(ctx, ap.project.ID)
 	if err != nil {
 		return failure("unavailable")
 	}
-	out := sidebarRows(s.projectID, docs, rows, allowed, time.Now().UnixMilli())
-	if _, ok := s.active(ctx); !ok || (allowed && !s.allowed()) {
+	out := sidebarRows(ap.project.ID, docs, rows, allowed, time.Now().UnixMilli())
+	if !s.stillActive(ctx, ap) {
+		return s.projectMismatchReply(ctx)
+	}
+	if allowed && !s.allowed() {
 		return failure("denied")
 	}
-	rev := sidebarRev(s.projectID, out)
+	rev := sidebarRev(ap.project.ID, out)
 	if req.Rev != "" && req.Rev == rev {
 		return encode(map[string]any{"ok": true, "unchanged": true, "rev": rev})
 	}
-	return encode(map[string]any{"ok": true, "projectId": s.projectID, "rev": rev, "rows": out})
+	return encode(map[string]any{"ok": true, "projectId": ap.project.ID, "rev": rev, "rows": out})
 }
 
 func sidebarRev(projectID string, rows []sidebarRow) string {

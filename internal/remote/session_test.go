@@ -46,6 +46,12 @@ func create(t *testing.T, w *app.Workspace, p string, kind model.DocumentKind, b
 	return d
 }
 
+func (s *Session) testProjectID() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.lastProjectID
+}
+
 // Exercise the real SQLite-backed owner, relay and encrypted transport. Only
 // the platform-specific editor callback is replaced by an acknowledgement.
 func TestEncryptedWorkspace(t *testing.T) {
@@ -70,10 +76,10 @@ func TestEncryptedWorkspace(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	if _, err := NewSession(ctx, w, foreign.Path, navigate); err == nil {
-		t.Fatal("accepted a different vault")
+	if _, err := NewSession(nil, navigate); err == nil {
+		t.Fatal("accepted nil workspace")
 	}
-	s, err := NewSession(ctx, w, f.Path, navigate)
+	s, err := NewSession(w, navigate)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,9 +147,17 @@ func TestEncryptedWorkspace(t *testing.T) {
 	if reply := call("open", id, doc.ID); reply != string(failure("denied")) {
 		t.Fatal(reply)
 	}
-	openFolder(t, w)
-	if reply := call("list", "", ""); reply != string(failure("denied")) {
-		t.Fatal(reply)
+	next := openFolder(t, w)
+	if reply := call("open", id, doc.ID); reply != string(failure("denied")) {
+		t.Fatalf("stale project accepted: %s", reply)
+	}
+	nextList := call("list", "", "")
+	var nextRes struct {
+		OK        bool
+		ProjectID string
+	}
+	if json.Unmarshal([]byte(nextList), &nextRes) != nil || !nextRes.OK || nextRes.ProjectID != next.Workspace.ID {
+		t.Fatalf("list did not follow desktop folder switch: %s", nextList)
 	}
 }
 
@@ -153,7 +167,7 @@ func TestCommandsFailClosed(t *testing.T) {
 	p := f.Workspace.ID
 	d := create(t, w, p, model.DocumentNote, "a"+strings.Repeat("ދ", 33000))
 	sheet := create(t, w, p, model.DocumentSpreadsheet, "")
-	s, err := NewSession(t.Context(), w, f.Path, func(context.Context, string, string) error { return errors.New("private editor error") })
+	s, err := NewSession(w, func(context.Context, string, string) error { return errors.New("private editor error") })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -184,7 +198,7 @@ func TestReaderDispatchAndStaleCommands(t *testing.T) {
 	w := workspace(t)
 	f := openFolder(t, w)
 	p := f.Workspace.ID
-	s, err := NewSession(ctx, w, f.Path, func(context.Context, string, string) error {
+	s, err := NewSession(w, func(context.Context, string, string) error {
 		t.Fatal("unexpected navigation")
 		return nil
 	})

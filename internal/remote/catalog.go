@@ -83,13 +83,13 @@ func markdownSource(d model.Document) []byte {
 
 // Search the visible snapshot supplied by Handle. Searching stored bodies
 // directly would make hidden data observable even through match IDs alone.
-func (s *Session) searchFiles(ctx context.Context, docs []model.Document, query string) []byte {
+func (s *Session) searchFiles(ctx context.Context, ap activeProject, docs []model.Document, query string) []byte {
 	query = strings.TrimSpace(query)
 	if query == "" || !utf8.ValidString(query) || utf8.RuneCountInString(query) > 200 {
 		return failure("invalid")
 	}
-	if _, ok := s.active(ctx); !ok {
-		return failure("denied")
+	if !s.stillActive(ctx, ap) {
+		return s.projectMismatchReply(ctx)
 	}
 	needle := strings.ToLower(query)
 	snippets := map[string]string{}
@@ -97,7 +97,7 @@ func (s *Session) searchFiles(ctx context.Context, docs []model.Document, query 
 		if ctx.Err() != nil {
 			return failure("denied")
 		}
-		if d.ProjectID != s.projectID || d.ID == "" || d.DeletedAt != nil || !supported(d.Kind) {
+		if d.ProjectID != ap.project.ID || d.ID == "" || d.DeletedAt != nil || !supported(d.Kind) {
 			continue
 		}
 		if title := catalogSnippet(d.Title, needle); title != "" {
@@ -106,8 +106,8 @@ func (s *Session) searchFiles(ctx context.Context, docs []model.Document, query 
 			snippets[d.ID] = body
 		}
 	}
-	if _, ok := s.active(ctx); !ok {
-		return failure("denied")
+	if !s.stillActive(ctx, ap) {
+		return s.projectMismatchReply(ctx)
 	}
 	return encode(map[string]any{"ok": true, "snippets": snippets})
 }

@@ -21,7 +21,9 @@ type sidebarReply struct {
 func sidebarCall(t *testing.T, s *Session, q command, wantError string) sidebarReply {
 	t.Helper()
 	if q.ProjectID == "" {
-		q.ProjectID = s.projectID
+		if q.ProjectID == "" {
+		q.ProjectID = s.testProjectID()
+	}
 	}
 	data := s.Handle(t.Context(), encode(q))
 	var reply sidebarReply
@@ -39,7 +41,7 @@ func TestSidebarActions(t *testing.T) {
 	w := workspace(t)
 	f := openFolder(t, w)
 	var selected string
-	s, err := NewSession(ctx, w, f.Path, func(_ context.Context, project, id string) error {
+	s, err := NewSession(w, func(_ context.Context, project, id string) error {
 		if project != f.Workspace.ID {
 			t.Fatal("wrong project")
 		}
@@ -59,7 +61,7 @@ func TestSidebarActions(t *testing.T) {
 	b := makeItem("folder", "Second", "")
 	b = sidebarCall(t, s, command{request: request{Op: "rename"}, FolderID: b.FolderID, Version: b.Version, Message: "  Renamed  "}, "")
 	b = sidebarCall(t, s, command{request: request{Op: "reorder"}, FolderID: b.FolderID, Version: b.Version, Value: "up"}, "")
-	folders, err := w.ListFolders(ctx, s.projectID, nil)
+	folders, err := w.ListFolders(ctx, s.testProjectID(), nil)
 	if err != nil || len(folders) != 2 || folders[0].Name != "Renamed" || folders[0].Version != b.Version {
 		t.Fatalf("folder order: %+v %v", folders, err)
 	}
@@ -76,7 +78,7 @@ func TestSidebarActions(t *testing.T) {
 		t.Fatalf("invalid browser: %v", err)
 	}
 	note := makeItem("note", "Notes", a.FolderID)
-	rows, err := w.ListDocuments(ctx, s.projectID, &a.FolderID)
+	rows, err := w.ListDocuments(ctx, s.testProjectID(), &a.FolderID)
 	if err != nil || len(rows) != 4 || rows[0].ID != deck.DocumentID || rows[3].ID != note.DocumentID {
 		t.Fatalf("create order: %v", err)
 	}
@@ -101,7 +103,7 @@ func TestSidebarActions(t *testing.T) {
 	act("rename", "", "")
 	copyRow := act("duplicate", "", "")
 	act("reorder", "", "down")
-	rows, err = w.ListDocuments(ctx, s.projectID, &a.FolderID)
+	rows, err = w.ListDocuments(ctx, s.testProjectID(), &a.FolderID)
 	if err != nil || len(rows) != 5 || rows[3].ID != copyRow.DocumentID || rows[3].Body != d.Body || rows[4].ID != d.ID {
 		t.Fatalf("duplicate or reorder failed: %v", err)
 	}
@@ -130,7 +132,7 @@ func TestSidebarBoundaries(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := NewSession(ctx, w, f.Path, func(context.Context, string, string) error { t.Fatal("unexpected navigation"); return nil })
+	s, err := NewSession(w, func(context.Context, string, string) error { t.Fatal("unexpected navigation"); return nil })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -173,7 +175,7 @@ func TestSidebarBoundaries(t *testing.T) {
 		return err
 	}
 	sidebarCall(t, s, dup, "conflict")
-	if rows, err := w.ListProjectDocuments(ctx, s.projectID); err != nil || len(rows) != 1 {
+	if rows, err := w.ListProjectDocuments(ctx, s.testProjectID()); err != nil || len(rows) != 1 {
 		t.Fatalf("stale duplicate created a document: %v", err)
 	}
 	q.Version = d.Version
@@ -182,17 +184,16 @@ func TestSidebarBoundaries(t *testing.T) {
 	s.access.enabled.Store(true)
 	s.navigate = func(context.Context, string, string) error { openFolder(t, w); return nil }
 	sidebarCall(t, s, q, "denied")
-	sidebarCall(t, s, command{request: request{Op: "create"}, Kind: "note", Message: "New"}, "denied")
+	sidebarCall(t, s, command{request: request{Op: "create", ProjectID: f.Workspace.ID}, Kind: "note", Message: "New"}, "denied")
 	if saved, err := w.GetDocument(ctx, d.ID); err != nil || saved.Title != d.Title || saved.Body != "desktop edit during duplicate" || saved.Version != d.Version {
 		t.Fatalf("desktop work changed: %v", err)
 	}
 }
 
 func TestSidebarExternalConflict(t *testing.T) {
-	ctx := t.Context()
 	w := workspace(t)
 	f := openFolder(t, w)
-	s, err := NewSession(ctx, w, f.Path, func(context.Context, string, string) error { return nil })
+	s, err := NewSession(w, func(context.Context, string, string) error { return nil })
 	if err != nil {
 		t.Fatal(err)
 	}

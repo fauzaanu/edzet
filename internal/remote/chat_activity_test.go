@@ -55,7 +55,7 @@ func TestChatActivityMessages(t *testing.T) {
 	phoneReceive(t, driver.started)
 	read := func() []phoneActivity {
 		t.Helper()
-		data := s.Handle(t.Context(), encode(command{request: request{Op: "messages", ProjectID: s.projectID}, Thread: thread}))
+		data := s.Handle(t.Context(), encode(command{request: request{Op: "messages", ProjectID: s.testProjectID()}, Thread: thread}))
 		var response struct{ Activity []phoneActivity }
 		if json.Unmarshal(data, &response) != nil || strings.Contains(string(data), "private") || response.Activity == nil {
 			t.Fatal("missing activity or private data in messages response")
@@ -78,7 +78,7 @@ func TestChatActivityMessages(t *testing.T) {
 	}
 	phoneCall(t, s, command{request: request{Op: "send"}, Thread: thread, Message: "again"}, true)
 	phoneReceive(t, driver.started)
-	data := s.Handle(t.Context(), encode(command{request: request{Op: "messages", ProjectID: s.projectID}, Thread: thread}))
+	data := s.Handle(t.Context(), encode(command{request: request{Op: "messages", ProjectID: s.testProjectID()}, Thread: thread}))
 	var reply struct{ ActivityByItem map[int][]phoneActivity }
 	if json.Unmarshal(data, &reply) != nil || len(reply.ActivityByItem[1]) != 16 || strings.Contains(string(data), "private") {
 		t.Fatal("missing or unsafe prior turn")

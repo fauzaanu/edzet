@@ -70,7 +70,7 @@ func TestBrowserDisplay(t *testing.T) {
 	tab := browser.TabState{ProjectID: p, DocumentID: doc.ID, Active: true, Visible: true, ID: "tab", Epoch: 1, Title: "private title", URL: "https://example.invalid/"}
 	blocked := true
 	opens := 0
-	s, err := NewSession(ctx, w, f.Path, func(_ context.Context, project, id string) error {
+	s, err := NewSession(w, func(_ context.Context, project, id string) error {
 		opens++
 		if blocked || project != p || id != doc.ID {
 			return errors.New("draft")
@@ -257,7 +257,7 @@ func TestBrowserDisplayV2Features(t *testing.T) {
 			frame: browser.RemoteViewport{JPEG: pixels.Bytes(), Width: 20, Height: 10},
 		},
 	}
-	s, err := NewSession(peer, w, f.Path, func(context.Context, string, string) error { return nil })
+	s, err := NewSession(w, func(context.Context, string, string) error { return nil })
 	if err != nil {
 		t.Fatal(err)
 	}

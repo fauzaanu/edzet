@@ -21,6 +21,8 @@ internal class Library(
     private val connection: () -> Unit,
     private val chat: () -> Unit = {},
     private val action: (String, String, String) -> Unit = { _, _, _ -> },
+    private val canSwitchProjects: Boolean = false,
+    private val switchProjects: (View) -> Unit = {},
 ) : StudioUi(context) {
     private val ui = ProjectCard(ctx, project)
     private val prefs = ctx.getSharedPreferences("edzet.files-view", Context.MODE_PRIVATE)
@@ -42,6 +44,9 @@ internal class Library(
         accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
     }
     private val search = EditText(ctx)
+    private var searchBarView: View? = null
+    private var topBarTitle: android.widget.TextView? = null
+    private var topBarChat: View? = null
     private val announcement = ui.caption("", 13, p.accent)
     private var hits = emptyMap<String, String>()
     private var rows = emptyList<ProjectRow>()
@@ -101,12 +106,19 @@ internal class Library(
             nextList = now + listInterval
             return refresh()
         }
-        if (now < nextPoll) return
+        if (project.noProject || now < nextPoll) return
         nextPoll = now + pollInterval
         val fields = if (sidebarRev.isNotEmpty()) mapOf("rev" to sidebarRev) else emptyMap()
         link.send("sidebar", project, null, fields = fields) { reply ->
             if (!files.isAttachedToWindow || link !== sidebarLink) return@send
-            if (reply.optString("error") == "invalid") nextPoll = Long.MAX_VALUE
+            val err = reply.optString("error")
+            if (err == "project_changed") {
+                sidebarRev = ""
+                nextList = android.os.SystemClock.elapsedRealtime() + listInterval
+                refresh()
+                return@send
+            }
+            if (err == "invalid") nextPoll = Long.MAX_VALUE
             val ok = reply.optBoolean("ok")
             if (ok && reply.optBoolean("unchanged")) {
                 expires = android.os.SystemClock.elapsedRealtime() + pollInterval * 3
@@ -147,16 +159,40 @@ internal class Library(
         inset(0, 0, 12)
         addView(row().apply {
             setPadding(dp(14), 0, dp(4), 0)
-            fill(ui.caption("Projects", 14, p.ink).apply {
+            val title = ui.caption(
+                if (canSwitchProjects) project.name.ifBlank { "Projects" } else "Projects",
+                14,
+                p.ink,
+            ).apply {
                 typeface = android.graphics.Typeface.create(android.graphics.Typeface.DEFAULT, 600, false)
                 letterSpacing = -.01f
                 isAccessibilityHeading = true
-            })
-            addView(ui.tool(R.drawable.tree_message_square, "Chat", 44) { chat() })
+            }
+            topBarTitle = title
+            if (canSwitchProjects) {
+                fill(row().apply {
+                    minimumHeight = dp(40)
+                    contentDescription = "Switch project"
+                    tooltipText = "Switch project"
+                    foreground = feedback()
+                    addView(title, android.widget.LinearLayout.LayoutParams(WRAP, WRAP))
+                    addView(View(ctx), dp(4), 1)
+                    addView(icon(R.drawable.project_card_chevron_down, p.muted, 14))
+                    setOnClickListener { if (isAttachedToWindow) switchProjects(it) }
+                })
+            } else {
+                fill(title)
+            }
+            val chatTool = ui.tool(R.drawable.tree_message_square, "Chat", 44) { chat() }
+            chatTool.visibility = if (project.noProject) View.GONE else View.VISIBLE
+            topBarChat = chatTool
+            addView(chatTool)
             addView(ui.tool(R.drawable.ic_monitor, "Connection", 44) { connection() })
         }, FULL, dp(43))
         addView(View(ctx).apply { setBackgroundColor(p.line) }, FULL, dp(1))
-        addView(searchBar(), FULL, dp(43))
+        val bar = searchBar()
+        searchBarView = bar
+        addView(bar, FULL, dp(43))
         announcement.apply {
             visibility = View.GONE
             maxLines = 4
@@ -291,6 +327,40 @@ internal class Library(
     }
 
     private fun update(start: Int = files.firstVisiblePosition) {
+        topBarTitle?.text = if (canSwitchProjects) project.name.ifBlank { "Projects" } else "Projects"
+        topBarChat?.visibility = if (project.noProject) View.GONE else View.VISIBLE
+        searchBarView?.visibility = if (project.noProject) View.GONE else View.VISIBLE
+        if (project.noProject) {
+            rows = emptyList()
+            header.removeAllViews()
+            panel.background = ui.box(ui.surface, 17, ui.border)
+            panel.inset(16, 20, 20)
+            header.addView(column().apply {
+                gravity = android.view.Gravity.CENTER_HORIZONTAL
+                addView(icon(R.drawable.project_card_folder_open, p.muted, 24))
+                space(10)
+                addView(text("No project open on desktop", TypeScale.TitleMedium, p.ink).apply {
+                    gravity = android.view.Gravity.CENTER
+                    textAlignment = View.TEXT_ALIGNMENT_CENTER
+                }, FULL, WRAP)
+                space(4)
+                addView(text("Choose a project to open it on your desktop and browse its files here.", TypeScale.BodySmall, p.muted).apply {
+                    gravity = android.view.Gravity.CENTER
+                    textAlignment = View.TEXT_ALIGNMENT_CENTER
+                }, FULL, WRAP)
+                if (canSwitchProjects) {
+                    space(14)
+                    lateinit var chooseBtn: View
+                    chooseBtn = button("Choose project", R.drawable.project_card_folder_open, ButtonKind.Primary) {
+                        switchProjects(chooseBtn)
+                    }
+                    addView(chooseBtn, WRAP, WRAP)
+                }
+            }, FULL, WRAP)
+            files.visibility = View.GONE
+            adapter.notifyDataSetChanged()
+            return
+        }
         val searching = filter.query.isNotBlank()
         rows = project.copy(activeId = ui.activeId).rows(filter, pins, enabled("focus"), hits, workingIds())
         header.removeAllViews()
@@ -344,6 +414,10 @@ internal class Library(
     }
 
     private fun projectMenu(anchor: View) = menu(anchor) {
+        if (canSwitchProjects) {
+            item("Switch project", R.drawable.project_card_folder_open) { switchProjects(anchor) }
+            divider()
+        }
         val type = mode
         item("New ${type.label.lowercase()}", R.drawable.menus_file_plus) { create(type.kind) }
         item("New folder", R.drawable.project_card_folder_plus) { create("folder") }

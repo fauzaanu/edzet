@@ -110,7 +110,7 @@ type parityPage struct {
 
 func parityRead(t *testing.T, s *Session, q command) parityPage {
 	t.Helper()
-	q.ProjectID = s.projectID
+	q.ProjectID = s.testProjectID()
 	var page parityPage
 	if err := json.Unmarshal(s.Handle(t.Context(), encode(q)), &page); err != nil || !page.OK {
 		t.Fatalf("%s failed: %v", q.Op, err)

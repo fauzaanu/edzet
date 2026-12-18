@@ -126,6 +126,7 @@ func TestRemoteRoundTrips(t *testing.T) {
 			}
 			type result struct {
 				phoneReply
+				ProjectID string
 				ResumeKey string
 				Actions   bool
 				Image     []byte
@@ -244,8 +245,11 @@ func TestRemoteRoundTrips(t *testing.T) {
 				t.Fatal("invalid resumed grant")
 			}
 			call(gesture, "stale")
-			openFolder(t, w)
-			call(list, "denied")
+			nextFolder := openFolder(t, w)
+			nextList := call(list, "")
+			if nextList.ProjectID != nextFolder.Workspace.ID {
+				t.Fatalf("list did not follow desktop folder switch: got %q want %q", nextList.ProjectID, nextFolder.Workspace.ID)
+			}
 			call(createNote, "denied")
 			call(command{request: request{Op: "threads"}}, "denied")
 			if m.Stop().State != "off" {

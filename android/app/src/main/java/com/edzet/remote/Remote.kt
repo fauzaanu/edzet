@@ -22,17 +22,25 @@ internal data class Document(
 )
 internal data class Project(val id: String, val name: String, val files: List<Document>, val chats: Int = 0,
     val folders: Map<String, String> = emptyMap(), val folderVersions: Map<String, Int> = emptyMap(),
-    val activeId: String = "",
+    val activeId: String = "", val noProject: Boolean = false,
 ) {
     val chatCount get() = chats
 }
 
+internal data class DesktopProject(
+    val id: String,
+    val name: String,
+    val documents: Int = 0,
+    val active: Boolean = false,
+)
+
 internal data class Reply(val json: JSONObject, val binary: ByteArray? = null)
 
-internal val CLIENT_CAPS = listOf("gzip", "bin", "mux", "pages_v2", "wb_v2", "chat_delta", "browser_v2")
+internal val CLIENT_CAPS = listOf("gzip", "bin", "mux", "pages_v2", "wb_v2", "chat_delta", "browser_v2", "projects")
 
 internal fun JSONObject.project(): Project {
-    val files = getJSONArray("files")
+    val noProject = optBoolean("noProject", false)
+    val files = optJSONArray("files")
     val folders = optJSONArray("folders")
     val names = linkedMapOf<String, String>()
     val versions = mutableMapOf<String, Int>()
@@ -42,13 +50,70 @@ internal fun JSONObject.project(): Project {
         names[id] = folder.getString("name")
         versions[id] = folder.getInt("version")
     }
-    return Project(getString("projectId"), getString("projectName"), List(files.length()) {
+    val fileList = if (files != null) List(files.length()) {
         val file = files.getJSONObject(it)
         Document(file.getString("id"), file.getString("title"), file.getString("kind"),
             file.optString("folder"), file.optString("updatedAt"), file.optString("metric"),
             file.optString("language"), file.optInt("chats"), file.optBoolean("design"),
             file.optInt("version"), file.optString("folderId"))
-    }, optInt("chats"), names, versions)
+    } else emptyList()
+    return Project(
+        id = optString("projectId"),
+        name = optString("projectName"),
+        files = fileList,
+        chats = optInt("chats"),
+        folders = names,
+        folderVersions = versions,
+        noProject = noProject,
+    )
+}
+
+internal fun JSONObject.desktopProjects(): List<DesktopProject> {
+    val arr = optJSONArray("projects") ?: return emptyList()
+    return List(arr.length()) { i ->
+        val item = arr.getJSONObject(i)
+        DesktopProject(
+            id = item.getString("id"),
+            name = item.optString("name"),
+            documents = item.optInt("documents"),
+            active = item.optBoolean("active"),
+        )
+    }
+}
+
+internal val PROJECT_AGNOSTIC_OPS = setOf("list", "projects", "switchProject")
+
+internal fun buildRemoteRequestFields(
+    op: String,
+    project: Project,
+    file: Document?,
+    fields: Map<String, Any>,
+): Map<String, Any> {
+    val out = linkedMapOf<String, Any>("op" to op)
+    if (op !in PROJECT_AGNOSTIC_OPS) {
+        out["projectId"] = project.id
+    }
+    for ((key, value) in fields) {
+        out[key] = value
+    }
+    if (file != null) {
+        out["projectId"] = project.id
+        out["documentId"] = file.id
+    }
+    return out
+}
+
+internal fun buildRemoteRequestJson(
+    op: String,
+    project: Project,
+    file: Document?,
+    fields: Map<String, Any>,
+): JSONObject {
+    val message = JSONObject()
+    for ((key, value) in buildRemoteRequestFields(op, project, file, fields)) {
+        message.put(key, value)
+    }
+    return message
 }
 
 /**
@@ -122,6 +187,7 @@ internal class Remote(invitation: Invitation, private val lost: () -> Unit) {
 
     private var nextRid = 1L
     private val inflight = linkedMapOf<Long, PendingCall>()
+    private val queuedRids = mutableSetOf<Long>()
     private val cancelledQueued = mutableSetOf<Long>()
 
     @Volatile
@@ -242,7 +308,9 @@ internal class Remote(invitation: Invitation, private val lost: () -> Unit) {
         if (mux && busy) {
             val rid = nextRid++
             val snapshot = fields.toMap()
+            queuedRids.add(rid)
             whenIdle {
+                queuedRids.remove(rid)
                 if (cancelledQueued.remove(rid)) return@whenIdle
                 sendRichNow(rid, op, project, file, snapshot, binary, timeoutMs, done)
             }
@@ -267,21 +335,16 @@ internal class Remote(invitation: Invitation, private val lost: () -> Unit) {
         val mux = supports("mux")
         if (busy) {
             val snapshot = fields.toMap()
+            if (rid > 0L) queuedRids.add(rid)
             whenIdle {
+                if (rid > 0L) queuedRids.remove(rid)
                 if (rid > 0L && cancelledQueued.remove(rid)) return@whenIdle
                 sendRichNow(rid, op, project, file, snapshot, binary, timeoutMs, done)
             }
             return rid
         }
 
-        val message = JSONObject().put("op", op)
-        if (op != "list") {
-            message.put("projectId", project.id)
-        }
-        for ((key, value) in fields) {
-            message.put(key, value)
-        }
-        if (file != null) message.put("projectId", project.id).put("documentId", file.id)
+        val message = buildRemoteRequestJson(op, project, file, fields)
 
         val effectiveTimeout = timeoutMs ?: when (op) {
             "pages", "design", "pagesStart", "page", "chatSettings" -> 50_000L
@@ -314,7 +377,7 @@ internal class Remote(invitation: Invitation, private val lost: () -> Unit) {
                 val msg = JSONObject().put("op", "cancel").put("rid", requestId)
                 enqueueFrame(msg, null, allowGzip = false)
             }
-        } else if (supports("mux")) {
+        } else if (supports("mux") && requestId in queuedRids) {
             cancelledQueued.add(requestId)
         }
         drainWaiting()
@@ -392,6 +455,7 @@ internal class Remote(invitation: Invitation, private val lost: () -> Unit) {
         legacyPending = null
         for (call in inflight.values) main.removeCallbacks(call.timeout)
         inflight.clear()
+        queuedRids.clear()
         cancelledQueued.clear()
         waiting.clear()
         socket?.cancel()

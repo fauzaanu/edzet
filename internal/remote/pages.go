@@ -36,6 +36,14 @@ func (s *Session) clearPages(ctx context.Context) {
 	}
 }
 
+func (s *Session) dropAllPages() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.pages != nil {
+		s.dropPages()
+	}
+}
+
 func (s *Session) dropPages() {
 	p := s.pages
 	s.pages = nil
@@ -43,7 +51,7 @@ func (s *Session) dropPages() {
 	p.expiry.Stop()
 }
 
-func (s *Session) startPages(ctx context.Context, d model.Document, mode string) []byte {
+func (s *Session) startPages(ctx context.Context, ap activeProject, d model.Document, mode string) []byte {
 	if d.Kind == model.DocumentBrowser || d.Kind == model.DocumentPresentation || d.Kind == model.DocumentSpreadsheet {
 		return failure("denied")
 	}
@@ -51,47 +59,56 @@ func (s *Session) startPages(ctx context.Context, d model.Document, mode string)
 		return failure("too_large")
 	}
 	cache := s.getCache()
-	key := fullPDFCacheKey{projectID: s.projectID, docID: d.ID, version: d.Version, mode: mode}
+	key := fullPDFCacheKey{projectID: ap.project.ID, docID: d.ID, version: d.Version, mode: mode}
 	if cached, ok := cache.Get(key); ok {
 		if data, ok := cached.([]byte); ok && len(data) > 0 {
-			return s.transferPages(ctx, d, data)
+			return s.transferPages(ctx, ap, d, data)
 		}
 	}
 	rctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
-	data, err := s.workspace.RenderRemotePages(rctx, s.path, d)
+	data, err := s.workspace.RenderRemotePages(rctx, ap.path, d)
 	if err != nil || len(data) == 0 {
 		if ctx.Err() != nil {
 			return failure("cancelled")
 		}
 		return failure("unavailable")
 	}
+	if !s.stillActive(ctx, ap) {
+		return s.projectMismatchReply(ctx)
+	}
 	cache.Put(key, data, len(data))
-	return s.transferPages(ctx, d, data)
+	return s.transferPages(ctx, ap, d, data)
 }
 
-func (s *Session) startSlidesLegacy(ctx context.Context, d model.Document) []byte {
+func (s *Session) startSlidesLegacy(ctx context.Context, ap activeProject, d model.Document) []byte {
 	cache := s.getCache()
-	key := fullPDFCacheKey{projectID: s.projectID, docID: d.ID, version: d.Version, mode: "pages"}
+	key := fullPDFCacheKey{projectID: ap.project.ID, docID: d.ID, version: d.Version, mode: "pages"}
 	if cached, ok := cache.Get(key); ok {
 		if data, ok := cached.([]byte); ok && len(data) > 0 {
-			return s.transferPages(ctx, d, data)
+			return s.transferPages(ctx, ap, d, data)
 		}
 	}
-	data, err := s.workspace.RemoteSlides(ctx, s.projectID, d.ID, d.Version)
+	data, err := s.workspace.RemoteSlides(ctx, ap.project.ID, d.ID, d.Version)
 	if err != nil || len(data) == 0 {
 		if ctx.Err() != nil {
 			return failure("cancelled")
 		}
 		return failure("unavailable")
 	}
+	if !s.stillActive(ctx, ap) {
+		return s.projectMismatchReply(ctx)
+	}
 	cache.Put(key, data, len(data))
-	return s.transferPages(ctx, d, data)
+	return s.transferPages(ctx, ap, d, data)
 }
 
-func (s *Session) transferPages(ctx context.Context, d model.Document, data []byte) []byte {
+func (s *Session) transferPages(ctx context.Context, ap activeProject, d model.Document, data []byte) []byte {
 	if len(data) > maxPagesBytes {
 		return failure("too_large")
+	}
+	if !s.stillActive(ctx, ap) {
+		return s.projectMismatchReply(ctx)
 	}
 	peer := peerOf(ctx)
 	p := &pageTransfer{peer: peer, id: d.ID, version: d.Version, data: data}
@@ -114,31 +131,47 @@ func (s *Session) transferPages(ctx context.Context, d model.Document, data []by
 	p.stop = context.AfterFunc(peer, cleanup)
 	p.expiry = time.AfterFunc(2*time.Minute, cleanup)
 	s.mu.Unlock()
-	return s.nextPages(ctx, d.ID, d.Version, 0)
+	return s.nextPages(ctx, ap, d.ID, d.Version, 0)
 }
 
-func (s *Session) nextPages(ctx context.Context, id string, version, offset int) []byte {
+func (s *Session) nextPages(ctx context.Context, ap activeProject, id string, version, offset int) []byte {
 	peer := peerOf(ctx)
+	if !s.stillActive(ctx, ap) {
+		return s.projectMismatchReply(ctx)
+	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	p := s.pages
 	if p == nil || p.peer != peer {
+		s.mu.Unlock()
 		return failure("denied")
 	}
 	if p.id != id || version != p.version || offset != p.offset {
 		s.dropPages()
+		s.mu.Unlock()
 		return failure("denied")
 	}
 	info, err := s.workspace.GetDocumentVersion(ctx, id)
-	_, active := s.active(ctx)
-	if !active || err != nil || info.ProjectID != s.projectID || info.Version != version || !supported(info.Kind) {
+	snapPath, snapProj, snapOK := s.workspace.ActiveProjectSnapshot()
+	if !snapOK || snapPath != ap.path || snapProj.ID != ap.project.ID {
 		s.dropPages()
+		s.mu.Unlock()
+		if snapOK {
+			s.SyncActiveProject(snapPath, snapProj.ID)
+		} else {
+			s.SyncActiveProject("", "")
+		}
+		return s.projectMismatchReply(ctx)
+	}
+	if err != nil || info.ProjectID != ap.project.ID || info.Version != version || !supported(info.Kind) {
+		s.dropPages()
+		s.mu.Unlock()
 		return failure("denied")
 	}
 	if info.FolderID != nil {
 		f, err := s.workspace.GetFolder(ctx, *info.FolderID)
-		if err != nil || f.ProjectID != s.projectID || f.ParentID != nil || f.DeletedAt != nil {
+		if err != nil || f.ProjectID != ap.project.ID || f.ParentID != nil || f.DeletedAt != nil {
 			s.dropPages()
+			s.mu.Unlock()
 			return failure("denied")
 		}
 	}
@@ -154,7 +187,7 @@ func (s *Session) nextPages(ctx context.Context, id string, version, offset int)
 		hdr, err := json.Marshal(map[string]any{
 			"ok":         true,
 			"format":     transferFormat(info.Kind),
-			"projectId":  s.projectID,
+			"projectId":  ap.project.ID,
 			"documentId": id,
 			"version":    version,
 			"offset":     offset,
@@ -162,12 +195,14 @@ func (s *Session) nextPages(ctx context.Context, id string, version, offset int)
 			"binary":     true,
 		})
 		if err != nil {
+			s.mu.Unlock()
 			return failure("too_large")
 		}
 		// Compress workbook JSON chunks when gzip is negotiated; PDFs are already compressed.
 		allowGzip := caps.gzip && info.Kind == model.DocumentSpreadsheet
 		frame, ok := transport.PackBinary(hdr, chunkBytes, allowGzip)
 		if !ok {
+			s.mu.Unlock()
 			return failure("too_large")
 		}
 		reply = frame
@@ -175,7 +210,7 @@ func (s *Session) nextPages(ctx context.Context, id string, version, offset int)
 		reply = encode(map[string]any{
 			"ok":         true,
 			"format":     transferFormat(info.Kind),
-			"projectId":  s.projectID,
+			"projectId":  ap.project.ID,
 			"documentId": id,
 			"version":    version,
 			"offset":     offset,
@@ -187,12 +222,13 @@ func (s *Session) nextPages(ctx context.Context, id string, version, offset int)
 	if end == len(p.data) {
 		s.dropPages()
 	}
+	s.mu.Unlock()
 	return reply
 }
 
 // startPagesV2 handles op:"pagesStart". Returns Page 0 + pageCount + page
 // dimensions as fast as possible while filling pages 1..N-1 in background.
-func (s *Session) startPagesV2(ctx context.Context, d model.Document, mode string) []byte {
+func (s *Session) startPagesV2(ctx context.Context, ap activeProject, d model.Document, mode string) []byte {
 	if mode == "" {
 		mode = "pages"
 	}
@@ -206,7 +242,7 @@ func (s *Session) startPagesV2(ctx context.Context, d model.Document, mode strin
 		if mode != "pages" {
 			return failure("denied")
 		}
-		return s.startSlidesV2(ctx, d)
+		return s.startSlidesV2(ctx, ap, d)
 	}
 	if mode == "design" && !s.hasDesign(d) {
 		return failure("denied")
@@ -219,8 +255,8 @@ func (s *Session) startPagesV2(ctx context.Context, d model.Document, mode strin
 	}
 
 	cache := s.getCache()
-	metaKey := pagesMetaCacheKey{projectID: s.projectID, docID: d.ID, version: d.Version, mode: mode}
-	p0Key := pagePDFCacheKey{projectID: s.projectID, docID: d.ID, version: d.Version, mode: mode, pageIndex: 0}
+	metaKey := pagesMetaCacheKey{projectID: ap.project.ID, docID: d.ID, version: d.Version, mode: mode}
+	p0Key := pagePDFCacheKey{projectID: ap.project.ID, docID: d.ID, version: d.Version, mode: mode, pageIndex: 0}
 	if mVal, ok := cache.Get(metaKey); ok {
 		if pVal, ok2 := cache.Get(p0Key); ok2 {
 			meta := mVal.(cachedPagesMeta)
@@ -229,44 +265,50 @@ func (s *Session) startPagesV2(ctx context.Context, d model.Document, mode strin
 		}
 	}
 
-	job := s.startOrJoinDocJob(ctx, d, mode, metaKey)
+	job := s.startOrJoinDocJob(ctx, ap, d, mode, metaKey)
 	meta, page0, ok, err := job.waitForPage(ctx, 0)
 	if !ok || err != nil {
 		if ctx.Err() != nil {
 			return failure("cancelled")
 		}
+		if !s.stillActive(ctx, ap) {
+			return s.projectMismatchReply(ctx)
+		}
 		return failure("unavailable")
 	}
-	if _, active := s.active(ctx); !active {
-		return failure("denied")
+	if !s.stillActive(ctx, ap) {
+		return s.projectMismatchReply(ctx)
 	}
 	return s.encodePageStartReply(ctx, d.ID, d.Version, mode, meta, page0)
 }
 
-func (s *Session) startSlidesV2(ctx context.Context, d model.Document) []byte {
+func (s *Session) startSlidesV2(ctx context.Context, ap activeProject, d model.Document) []byte {
 	cache := s.getCache()
-	metaKey := pagesMetaCacheKey{projectID: s.projectID, docID: d.ID, version: d.Version, mode: "pages"}
-	p0Key := pagePDFCacheKey{projectID: s.projectID, docID: d.ID, version: d.Version, mode: "pages", pageIndex: 0}
+	metaKey := pagesMetaCacheKey{projectID: ap.project.ID, docID: d.ID, version: d.Version, mode: "pages"}
+	p0Key := pagePDFCacheKey{projectID: ap.project.ID, docID: d.ID, version: d.Version, mode: "pages", pageIndex: 0}
 	if mVal, ok := cache.Get(metaKey); ok {
 		if pVal, ok2 := cache.Get(p0Key); ok2 {
 			meta := mVal.(cachedPagesMeta)
 			page0 := pVal.(cachedPagePDF)
 			if meta.pageCount > 1 {
-				s.prefetchSlides(peerOf(ctx), d.ID, d.Version, 1, meta.pageCount)
+				s.prefetchSlides(peerOf(ctx), ap, d.ID, d.Version, 1, meta.pageCount)
 			}
 			return s.encodePageStartReply(ctx, d.ID, d.Version, "pages", meta, page0)
 		}
 	}
 
-	pdf, count, dim, err := s.workspace.RemoteSlideSingle(ctx, s.projectID, d.ID, d.Version, 0)
+	pdf, count, dim, err := s.workspace.RemoteSlideSingle(ctx, ap.project.ID, d.ID, d.Version, 0)
 	if err != nil || len(pdf) == 0 || count < 1 {
 		if ctx.Err() != nil {
 			return failure("cancelled")
 		}
+		if !s.stillActive(ctx, ap) {
+			return s.projectMismatchReply(ctx)
+		}
 		return failure("unavailable")
 	}
-	if _, active := s.active(ctx); !active {
-		return failure("denied")
+	if !s.stillActive(ctx, ap) {
+		return s.projectMismatchReply(ctx)
 	}
 	dims := make([]export.PageDim, count)
 	for i := range dims {
@@ -278,17 +320,17 @@ func (s *Session) startSlidesV2(ctx context.Context, d model.Document) []byte {
 	cache.Put(p0Key, page0, len(pdf))
 
 	if count > 1 {
-		s.prefetchSlides(peerOf(ctx), d.ID, d.Version, 1, count)
+		s.prefetchSlides(peerOf(ctx), ap, d.ID, d.Version, 1, count)
 	}
 	return s.encodePageStartReply(ctx, d.ID, d.Version, "pages", meta, page0)
 }
 
-func (s *Session) prefetchSlides(peer context.Context, docID string, version, startIndex, total int) {
+func (s *Session) prefetchSlides(peer context.Context, ap activeProject, docID string, version, startIndex, total int) {
 	if peer == nil || peer.Err() != nil || startIndex >= total {
 		return
 	}
 	cache := s.getCache()
-	metaKey := pagesMetaCacheKey{projectID: s.projectID, docID: docID, version: version, mode: "pages"}
+	metaKey := pagesMetaCacheKey{projectID: ap.project.ID, docID: docID, version: version, mode: "pages"}
 
 	cache.jobsMu.Lock()
 	if existing, exists := cache.jobs[metaKey]; exists {
@@ -320,16 +362,19 @@ func (s *Session) prefetchSlides(peer context.Context, docID string, version, st
 			if jobCtx.Err() != nil {
 				return
 			}
-			if _, ok := s.active(jobCtx); !ok {
+			if !s.stillActive(jobCtx, ap) {
 				return
 			}
-			pKey := pagePDFCacheKey{projectID: s.projectID, docID: docID, version: version, mode: "pages", pageIndex: i}
+			pKey := pagePDFCacheKey{projectID: ap.project.ID, docID: docID, version: version, mode: "pages", pageIndex: i}
 			if existing, ok := cache.Get(pKey); ok {
 				job.setPage(i, existing.(cachedPagePDF))
 				continue
 			}
-			pdf, _, dim, err := s.workspace.RemoteSlideSingle(jobCtx, s.projectID, docID, version, i)
+			pdf, _, dim, err := s.workspace.RemoteSlideSingle(jobCtx, ap.project.ID, docID, version, i)
 			if err != nil || len(pdf) == 0 {
+				return
+			}
+			if !s.stillActive(jobCtx, ap) {
 				return
 			}
 			cp := cachedPagePDF{data: pdf, width: dim.Width, height: dim.Height}
@@ -339,7 +384,7 @@ func (s *Session) prefetchSlides(peer context.Context, docID string, version, st
 	}()
 }
 
-func (s *Session) startOrJoinDocJob(ctx context.Context, d model.Document, mode string, metaKey pagesMetaCacheKey) *pageRenderJob {
+func (s *Session) startOrJoinDocJob(ctx context.Context, ap activeProject, d model.Document, mode string, metaKey pagesMetaCacheKey) *pageRenderJob {
 	cache := s.getCache()
 	peer := peerOf(ctx)
 
@@ -372,16 +417,22 @@ func (s *Session) startOrJoinDocJob(ctx context.Context, d model.Document, mode 
 		}()
 		rctx, rcancel := context.WithTimeout(jobCtx, 90*time.Second)
 		defer rcancel()
-		renderErr = s.workspace.RenderRemotePagesProgressive(rctx, s.path, d,
+		renderErr = s.workspace.RenderRemotePagesProgressive(rctx, ap.path, d,
 			func(pageCount int, pages []export.PageDim) {
+				if !s.stillActive(rctx, ap) {
+					return
+				}
 				meta := cachedPagesMeta{pageCount: pageCount, pages: pages}
 				cache.Put(metaKey, meta, pageCount*16+64)
 				job.setMeta(meta)
 			},
 			func(p export.ProgressivePage) {
+				if !s.stillActive(rctx, ap) {
+					return
+				}
 				cp := cachedPagePDF{data: p.PDF, width: p.Width, height: p.Height}
 				pKey := pagePDFCacheKey{
-					projectID: s.projectID,
+					projectID: ap.project.ID,
 					docID:     d.ID,
 					version:   d.Version,
 					mode:      mode,
@@ -397,7 +448,7 @@ func (s *Session) startOrJoinDocJob(ctx context.Context, d model.Document, mode 
 
 // getPageV2 handles op:"page". Returns a single-page PDF from LRU cache,
 // waiting on an active background render or rendering on-demand on a cache miss.
-func (s *Session) getPageV2(ctx context.Context, req command) []byte {
+func (s *Session) getPageV2(ctx context.Context, ap activeProject, req command) []byte {
 	mode := req.Mode
 	if mode == "" {
 		mode = "pages"
@@ -405,16 +456,19 @@ func (s *Session) getPageV2(ctx context.Context, req command) []byte {
 	if mode != "pages" && mode != "design" || req.Index < 0 {
 		return failure("invalid")
 	}
-	if _, ok := s.active(ctx); !ok {
-		return failure("denied")
+	if !s.stillActive(ctx, ap) {
+		return s.projectMismatchReply(ctx)
 	}
 	info, err := s.workspace.GetDocumentVersion(ctx, req.DocumentID)
-	if err != nil || info.ProjectID != s.projectID || !supported(info.Kind) {
+	if err != nil || info.ProjectID != ap.project.ID || !supported(info.Kind) {
+		if !s.stillActive(ctx, ap) {
+			return s.projectMismatchReply(ctx)
+		}
 		return failure("denied")
 	}
 	if info.FolderID != nil {
 		f, err := s.workspace.GetFolder(ctx, *info.FolderID)
-		if err != nil || f.ProjectID != s.projectID || f.ParentID != nil || f.DeletedAt != nil {
+		if err != nil || f.ProjectID != ap.project.ID || f.ParentID != nil || f.DeletedAt != nil {
 			return failure("denied")
 		}
 	}
@@ -433,8 +487,8 @@ func (s *Session) getPageV2(ctx context.Context, req command) []byte {
 
 	version := info.Version
 	cache := s.getCache()
-	metaKey := pagesMetaCacheKey{projectID: s.projectID, docID: info.ID, version: version, mode: mode}
-	pKey := pagePDFCacheKey{projectID: s.projectID, docID: info.ID, version: version, mode: mode, pageIndex: req.Index}
+	metaKey := pagesMetaCacheKey{projectID: ap.project.ID, docID: info.ID, version: version, mode: mode}
+	pKey := pagePDFCacheKey{projectID: ap.project.ID, docID: info.ID, version: version, mode: mode, pageIndex: req.Index}
 
 	// Fast path: cache hit (<1ms).
 	if pVal, ok := cache.Get(pKey); ok {
@@ -447,8 +501,11 @@ func (s *Session) getPageV2(ctx context.Context, req command) []byte {
 				return failure("invalid")
 			}
 			if info.Kind == model.DocumentPresentation && req.Index+1 < pageCount {
-				s.prefetchSlides(peerOf(ctx), info.ID, version, req.Index+1, pageCount)
+				s.prefetchSlides(peerOf(ctx), ap, info.ID, version, req.Index+1, pageCount)
 			}
+		}
+		if !s.stillActive(ctx, ap) {
+			return s.projectMismatchReply(ctx)
 		}
 		return s.encodeSinglePageReply(ctx, info.ID, version, req.Index, pageCount, page)
 	}
@@ -464,27 +521,33 @@ func (s *Session) getPageV2(ctx context.Context, req command) []byte {
 	if job != nil {
 		meta, page, ok, err := job.waitForPage(ctx, req.Index)
 		if ok && err == nil {
-			if _, active := s.active(ctx); !active {
-				return failure("denied")
+			if !s.stillActive(ctx, ap) {
+				return s.projectMismatchReply(ctx)
 			}
 			return s.encodeSinglePageReply(ctx, info.ID, version, req.Index, meta.pageCount, page)
 		}
 		if ctx.Err() != nil {
 			return failure("cancelled")
 		}
+		if !s.stillActive(ctx, ap) {
+			return s.projectMismatchReply(ctx)
+		}
 	}
 
 	// On-demand render (cache miss or evicted page).
 	if info.Kind == model.DocumentPresentation {
-		pdf, count, dim, err := s.workspace.RemoteSlideSingle(ctx, s.projectID, info.ID, version, req.Index)
+		pdf, count, dim, err := s.workspace.RemoteSlideSingle(ctx, ap.project.ID, info.ID, version, req.Index)
 		if err != nil || len(pdf) == 0 {
 			if ctx.Err() != nil {
 				return failure("cancelled")
 			}
+			if !s.stillActive(ctx, ap) {
+				return s.projectMismatchReply(ctx)
+			}
 			return failure("unavailable")
 		}
-		if _, active := s.active(ctx); !active {
-			return failure("denied")
+		if !s.stillActive(ctx, ap) {
+			return s.projectMismatchReply(ctx)
 		}
 		dims := make([]export.PageDim, count)
 		for i := range dims {
@@ -495,13 +558,16 @@ func (s *Session) getPageV2(ctx context.Context, req command) []byte {
 		cache.Put(metaKey, meta, count*16+64)
 		cache.Put(pKey, cp, len(pdf))
 		if req.Index+1 < count {
-			s.prefetchSlides(peerOf(ctx), info.ID, version, req.Index+1, count)
+			s.prefetchSlides(peerOf(ctx), ap, info.ID, version, req.Index+1, count)
 		}
 		return s.encodeSinglePageReply(ctx, info.ID, version, req.Index, count, cp)
 	}
 
-	d, ok := s.visibleDocument(ctx, info.ID)
+	d, ok := s.visibleDocument(ctx, ap.project.ID, info.ID)
 	if !ok || d.Version != version {
+		if !s.stillActive(ctx, ap) {
+			return s.projectMismatchReply(ctx)
+		}
 		return failure("denied")
 	}
 	if mode == "design" && !s.hasDesign(d) {
@@ -510,19 +576,22 @@ func (s *Session) getPageV2(ctx context.Context, req command) []byte {
 	if mode == "pages" {
 		d.HTMLCSS = nil
 	}
-	job = s.startOrJoinDocJob(ctx, d, mode, metaKey)
+	job = s.startOrJoinDocJob(ctx, ap, d, mode, metaKey)
 	meta, page, ok, err := job.waitForPage(ctx, req.Index)
 	if !ok || err != nil {
 		if ctx.Err() != nil {
 			return failure("cancelled")
+		}
+		if !s.stillActive(ctx, ap) {
+			return s.projectMismatchReply(ctx)
 		}
 		if meta.pageCount > 0 && req.Index >= meta.pageCount {
 			return failure("invalid")
 		}
 		return failure("unavailable")
 	}
-	if _, active := s.active(ctx); !active {
-		return failure("denied")
+	if !s.stillActive(ctx, ap) {
+		return s.projectMismatchReply(ctx)
 	}
 	return s.encodeSinglePageReply(ctx, info.ID, version, req.Index, meta.pageCount, page)
 }

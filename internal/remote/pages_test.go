@@ -48,7 +48,7 @@ func TestBrowserSessionListPreviewAndOpen(t *testing.T) {
 	}
 	d := create(t, w, project, model.DocumentBrowser, trail.SerializeStored(tr))
 	opened := false
-	s, err := NewSession(ctx, w, f.Path, func(_ context.Context, p, id string) error {
+	s, err := NewSession(w, func(_ context.Context, p, id string) error {
 		opened = p == project && id == d.ID
 		return nil
 	})
@@ -83,15 +83,16 @@ func TestPagesBoundToConnectionProjectVersionAndOrder(t *testing.T) {
 	f := openFolder(t, w)
 	project := f.Workspace.ID
 	d := create(t, w, project, model.DocumentNote, "test")
-	s, err := NewSession(t.Context(), w, f.Path, func(context.Context, string, string) error { return nil })
+	s, err := NewSession(w, func(context.Context, string, string) error { return nil })
 	if err != nil {
 		t.Fatal(err)
 	}
 	data := bytes.Repeat([]byte("a"), pageChunk*2+3)
 	peer, cancel := context.WithCancel(t.Context())
 	defer cancel()
+	ap := activeProject{path: f.Path, project: f.Workspace}
 	start := func() {
-		r := s.transferPages(peer, d, data)
+		r := s.transferPages(peer, ap, d, data)
 		if !bytes.Contains(r, []byte(`"format":"pdf"`)) || len(r) > 1<<20 {
 			t.Fatal("invalid initial frame")
 		}

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"edzet/internal/app"
+	"edzet/internal/model"
 	"edzet/internal/remote/transport"
 
 	qrcode "github.com/skip2/go-qrcode"
@@ -60,12 +61,20 @@ type StartOptions struct {
 	LocalPort   int    `json:"localPort,omitempty"`
 }
 
+// ErrSwitchBlocked indicates the desktop refused to switch projects while a
+// draft, inline edit, or modal is blocking navigation.
+var ErrSwitchBlocked = errors.New("project switch blocked")
+
+// ProjectSwitcher transitions the desktop workspace to another known folder.
+type ProjectSwitcher func(ctx context.Context, path string) (model.OpenFolder, error)
+
 type Manager struct {
 	ModelPreferences   ModelPreferenceReader
 	Sidebar            SidebarReader
 	Browser            BrowserDisplay
 	TunnelStarter      TunnelStarter
 	CloudflaredChecker func(context.Context) CloudflaredStatus
+	SwitchProject      ProjectSwitcher
 
 	chats     *app.Chats
 	ai        assistant
@@ -149,10 +158,26 @@ func ListenLocal() (net.Listener, error) {
 	return net.ListenTCP("tcp4", &net.TCPAddr{IP: fallback})
 }
 
+func (m *Manager) currentProjectName() string {
+	if m.workspace == nil {
+		return ""
+	}
+	_, proj, ok := m.workspace.ActiveProjectSnapshot()
+	if !ok {
+		return ""
+	}
+	return proj.Name
+}
+
 func (m *Manager) Status() Status {
 	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.status
+	st := m.status
+	hasCurrent := m.current != nil
+	m.mu.Unlock()
+	if hasCurrent {
+		st.Project = m.currentProjectName()
+	}
+	return st
 }
 
 func (m *Manager) waitPreviousTeardown(ctx context.Context) {
@@ -195,27 +220,31 @@ func (m *Manager) finish(state string) Status {
 	return m.status
 }
 
-// FolderOpened also runs when the user selects the current folder again.
-// Preserve the grant only if both parts of its scope still match.
+// FolderOpened runs whenever the desktop opens, switches, or updates its
+// active project. Pairings are device-scoped, so switching projects never
+// unpairs the phone — it updates Status.Project and invalidates project-scoped
+// session caches while preserving active AI chat runs.
 func (m *Manager) FolderOpened(ctx context.Context) {
+	path, proj, ok := m.workspace.ActiveProjectSnapshot()
+	name := ""
+	projectID := ""
+	if ok {
+		name = proj.Name
+		projectID = proj.ID
+	} else {
+		path = ""
+	}
 	m.mu.Lock()
-	var (
-		hasCurrent bool
-		p          pairing
-	)
+	var sess *Session
 	if m.current != nil {
-		hasCurrent = true
-		p = m.current.pairing
+		m.status.Project = name
+		sess = m.current.session
 	}
 	m.mu.Unlock()
 
-	if hasCurrent {
-		f, err := m.workspace.GetOpenFolder(ctx)
-		if err == nil && f.Workspace.ID == p.Project && f.Path == p.Path {
-			return
-		}
+	if sess != nil {
+		sess.SyncActiveProject(path, projectID)
 	}
-	m.Stop()
 }
 
 func (m *Manager) Stop() Status {
@@ -296,14 +325,11 @@ func (m *Manager) StartWithOptions(ctx context.Context, opts StartOptions) Statu
 		}
 	}
 
-	folder, err := m.workspace.GetOpenFolder(ctx)
+	s, err := NewSession(m.workspace, m.navigate)
 	if err != nil {
-		return fail("Open a project before connecting your phone.")
+		return fail("Phone sharing is unavailable in this session.")
 	}
-	s, err := NewSession(ctx, m.workspace, folder.Path, m.navigate)
-	if err != nil || s.projectID != folder.Workspace.ID {
-		return fail("The active project changed. Please try again.")
-	}
+	projectName := m.currentProjectName()
 
 	switch mode {
 	case ModeLocal:
@@ -333,11 +359,11 @@ func (m *Manager) StartWithOptions(ctx context.Context, opts StartOptions) Statu
 			State:     "waiting",
 			Mode:      ModeLocal,
 			Relay:     false,
-			Project:   folder.Workspace.Name,
+			Project:   projectName,
 			QR:        qr,
 			ExpiresAt: time.Now().Add(invitationLifetime).UnixMilli(),
 		}
-		m.serveLocal(s, pairing{Mode: ModeLocal, Project: s.projectID, Path: s.path, Endpoint: endpoint, Key: key}, listener)
+		m.serveLocal(s, pairing{Mode: ModeLocal, Endpoint: endpoint, Key: key}, listener)
 		st := m.status
 		m.mu.Unlock()
 		return st
@@ -363,12 +389,12 @@ func (m *Manager) StartWithOptions(ctx context.Context, opts StartOptions) Statu
 			State:     "waiting",
 			Mode:      ModeRelay,
 			Relay:     true,
-			Project:   folder.Workspace.Name,
+			Project:   projectName,
 			Endpoint:  relay,
 			QR:        qr,
 			ExpiresAt: time.Now().Add(invitationLifetime).UnixMilli(),
 		}
-		m.serveRelay(s, pairing{Mode: ModeRelay, Project: s.projectID, Path: s.path, Endpoint: relay, Key: key})
+		m.serveRelay(s, pairing{Mode: ModeRelay, Endpoint: relay, Key: key})
 		st := m.status
 		m.mu.Unlock()
 		return st
@@ -394,14 +420,12 @@ func (m *Manager) StartWithOptions(ctx context.Context, opts StartOptions) Statu
 			State:     "starting",
 			Mode:      ModeCloudflareQuick,
 			Relay:     true,
-			Project:   folder.Workspace.Name,
+			Project:   projectName,
 			LocalPort: localPort,
 			Ephemeral: true,
 		}
 		m.serveCloudflareQuick(s, pairing{
 			Mode:      ModeCloudflareQuick,
-			Project:   s.projectID,
-			Path:      s.path,
 			LocalPort: localPort,
 		}, listener)
 		st := m.status
@@ -440,14 +464,12 @@ func (m *Manager) StartWithOptions(ctx context.Context, opts StartOptions) Statu
 			State:     "starting",
 			Mode:      ModeCloudflareNamed,
 			Relay:     true,
-			Project:   folder.Workspace.Name,
+			Project:   projectName,
 			Endpoint:  endpoint,
 			LocalPort: localPort,
 		}
 		m.serveCloudflareNamed(s, pairing{
 			Mode:        ModeCloudflareNamed,
-			Project:     s.projectID,
-			Path:        s.path,
 			Endpoint:    endpoint,
 			LocalPort:   localPort,
 			TunnelToken: token,
@@ -461,8 +483,8 @@ func (m *Manager) StartWithOptions(ctx context.Context, opts StartOptions) Statu
 	}
 }
 
-// Restore never opens a vault. A pairing from another project cannot silently
-// follow the desktop into a new workspace, even across process restarts.
+// Restore restores a saved device-scoped pairing regardless of which project
+// (or no project) is open on startup. Ephemeral Quick Tunnel entries are revoked.
 func (m *Manager) Restore(ctx context.Context) {
 	m.waitPreviousTeardown(ctx)
 
@@ -491,16 +513,11 @@ func (m *Manager) Restore(ctx context.Context) {
 		_ = m.store.revoke()
 		return
 	}
-	s, err := NewSession(ctx, m.workspace, p.Path, m.navigate)
-	if err != nil || s.projectID != p.Project {
-		_ = m.store.revoke()
+	s, err := NewSession(m.workspace, m.navigate)
+	if err != nil {
 		return
 	}
-	project, ok := s.active(ctx)
-	if !ok {
-		_ = m.store.revoke()
-		return
-	}
+	projectName := m.currentProjectName()
 
 	switch mode {
 	case ModeLocal:
@@ -509,7 +526,7 @@ func (m *Manager) Restore(ctx context.Context) {
 			m.mu.Unlock()
 			return
 		}
-		m.status = Status{State: "paired", Mode: ModeLocal, Relay: false, Project: project.Name}
+		m.status = Status{State: "paired", Mode: ModeLocal, Relay: false, Project: projectName}
 		m.serveLocal(s, *p, nil)
 		m.mu.Unlock()
 
@@ -519,7 +536,7 @@ func (m *Manager) Restore(ctx context.Context) {
 			m.mu.Unlock()
 			return
 		}
-		m.status = Status{State: "paired", Mode: ModeRelay, Relay: true, Project: project.Name, Endpoint: p.Endpoint}
+		m.status = Status{State: "paired", Mode: ModeRelay, Relay: true, Project: projectName, Endpoint: p.Endpoint}
 		m.serveRelay(s, *p)
 		m.mu.Unlock()
 
@@ -532,7 +549,7 @@ func (m *Manager) Restore(ctx context.Context) {
 					State:     "disconnected",
 					Mode:      ModeCloudflareNamed,
 					Relay:     true,
-					Project:   project.Name,
+					Project:   projectName,
 					Endpoint:  p.Endpoint,
 					LocalPort: p.LocalPort,
 					Error:     fmt.Sprintf("cloudflared is not installed. Install it (%s) to reconnect this Cloudflare Tunnel, or unpair the device.", cf.InstallHint),
@@ -549,7 +566,7 @@ func (m *Manager) Restore(ctx context.Context) {
 					State:     "disconnected",
 					Mode:      ModeCloudflareNamed,
 					Relay:     true,
-					Project:   project.Name,
+					Project:   projectName,
 					Endpoint:  p.Endpoint,
 					LocalPort: p.LocalPort,
 					Error:     fmt.Sprintf("Could not bind local port %d for Cloudflare Tunnel. Stop the conflicting process or unpair and choose another port.", p.LocalPort),
@@ -568,7 +585,7 @@ func (m *Manager) Restore(ctx context.Context) {
 			State:     "starting",
 			Mode:      ModeCloudflareNamed,
 			Relay:     true,
-			Project:   project.Name,
+			Project:   projectName,
 			Endpoint:  p.Endpoint,
 			LocalPort: p.LocalPort,
 		}
@@ -580,6 +597,7 @@ func (m *Manager) Restore(ctx context.Context) {
 func (m *Manager) newGrantLocked(s *Session, p pairing) (*grant, context.Context, func() [32]byte, func(context.Context, []byte) []byte) {
 	s.sidebarReader = m.Sidebar
 	s.browser = m.Browser
+	s.switchProject = m.SwitchProject
 	life, cancel := context.WithCancel(context.Background())
 	g := &grant{
 		session: s,
@@ -1063,11 +1081,6 @@ func (m *Manager) dispatch(g *grant, s *Session, ctx context.Context, data []byt
 	var list map[string]json.RawMessage
 	if json.Unmarshal(answerJSON, &list) != nil || string(list["ok"]) != "true" {
 		return answer
-	}
-
-	// The list may have taken long enough for the desktop to change folders.
-	if _, ok := s.active(ctx); !ok {
-		return failure("denied")
 	}
 
 	m.mu.Lock()

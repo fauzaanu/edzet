@@ -1,5 +1,6 @@
 import { RemoteService } from '../../../bindings/edzet/internal/desktop'
 import type { StartOptions } from '../../../bindings/edzet/internal/remote/models'
+import { onWorkspaceChanged } from '../api/workspace'
 
 export interface CloudflaredState {
   available: boolean
@@ -38,9 +39,9 @@ class Phone {
   label = $derived(this.restoreError ? 'Phone unavailable'
     : this.state === 'connected' ? 'Phone connected'
     : this.state === 'paired' ? 'Phone offline'
-    : this.state === 'disconnected' ? 'Phone reconnecting'
+    : this.state === 'disconnected' ? 'Reconnecting'
     : this.state === 'starting' ? 'Starting tunnel'
-    : this.state === 'waiting' ? 'Show pairing code' : 'Connect phone')
+    : this.state === 'waiting' ? 'Waiting to pair' : 'Connect phone')
 
   private renderCode?: (image: string) => void
   private timer?: ReturnType<typeof setTimeout>
@@ -50,7 +51,14 @@ class Phone {
 
   watch() {
     void this.refresh()
+    const stopWorkspace = onWorkspaceChanged(change => {
+      if (!this.active) return
+      if (change.operation === 'open_folder' || change.operation === 'remove_folder_card' || change.operation === 'update_project') {
+        void this.refresh()
+      }
+    })
     return () => {
+      stopWorkspace()
       clearTimeout(this.timer)
       this.stopCountdown()
       this.revision++

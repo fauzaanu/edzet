@@ -46,8 +46,9 @@ type workbookCacheKey struct {
 }
 
 type metricCacheKey struct {
-	docID   string
-	version int
+	projectID string
+	docID     string
+	version   int
 }
 
 type cachedPagePDF struct {

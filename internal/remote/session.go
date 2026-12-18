@@ -1,5 +1,6 @@
-// Package remote projects a scoped view of one running Edzet
-// workspace. Pairing includes Chat and project changes within that vault.
+// Package remote projects a live view of one running Edzet desktop across
+// its workspaces. Pairing is device-scoped and includes Chat, project
+// switching, and live Browser pages.
 package remote
 
 import (
@@ -19,7 +20,7 @@ import (
 
 type Navigate func(ctx context.Context, projectID, documentID string) error
 
-var serverCaps = []string{"gzip", "bin", "mux", "pages_v2", "wb_v2", "chat_delta", "browser_v2"}
+var serverCaps = []string{"gzip", "bin", "mux", "pages_v2", "wb_v2", "chat_delta", "browser_v2", "projects"}
 
 type peerCaps struct {
 	gzip      bool
@@ -29,14 +30,19 @@ type peerCaps struct {
 	wbV2      bool
 	chatDelta bool
 	browserV2 bool
+	projects  bool
+}
+
+type activeProject struct {
+	path    string
+	project model.Project
 }
 
 type Session struct {
 	access        *access
 	workspace     *app.Workspace
-	projectID     string
-	path          string
 	navigate      Navigate
+	switchProject ProjectSwitcher
 	sidebarReader SidebarReader
 	browser       BrowserDisplay
 	browserMu     sync.Mutex
@@ -44,25 +50,99 @@ type Session struct {
 	lastFrameHash map[context.Context]string
 	viewportPeer  map[context.Context]string // peer -> tabID with active viewport override
 	mu            sync.Mutex
+	lastProjectID string
+	lastPath      string
 	pages         *pageTransfer
 	cache         *renderCache
 	caps          map[context.Context]peerCaps
 }
 
-// NewSession pins the grant before a phone can connect. A phone never chooses
-// the vault, even on reconnect.
-func NewSession(ctx context.Context, workspace *app.Workspace, path string, navigate Navigate) (*Session, error) {
-	folder, err := workspace.GetOpenFolder(ctx)
-	if err != nil || path == "" || folder.Path != path || folder.Workspace.ID == "" || navigate == nil {
-		return nil, errors.New("Edzet Remote requires the authorized vault to be open")
+// NewSession creates a device-scoped remote session that follows whichever
+// project is active on the desktop (including when no project is open).
+func NewSession(workspace *app.Workspace, navigate Navigate) (*Session, error) {
+	if workspace == nil || navigate == nil {
+		return nil, errors.New("Edzet Remote requires an initialized workspace")
 	}
-	return &Session{
+	path, proj, ok := workspace.ActiveProjectSnapshot()
+	s := &Session{
 		workspace: workspace,
-		projectID: folder.Workspace.ID,
-		path:      path,
 		navigate:  navigate,
 		cache:     newRenderCache(defaultRenderCacheBytes),
-	}, nil
+	}
+	if ok {
+		s.lastPath = path
+		s.lastProjectID = proj.ID
+	}
+	return s, nil
+}
+
+// SyncActiveProject detects transitions between active desktop projects and
+// clears project-scoped caches, transfers, browser state, and transient
+// uploads while preserving the pairing grant and active AI chat runs.
+func (s *Session) SyncActiveProject(path, projectID string) {
+	s.mu.Lock()
+	if s.lastPath == path && s.lastProjectID == projectID {
+		s.mu.Unlock()
+		return
+	}
+	s.lastPath = path
+	s.lastProjectID = projectID
+	acc := s.access
+	s.mu.Unlock()
+
+	s.clearCache()
+	s.dropAllPages()
+	s.resetBrowserState()
+	if acc != nil {
+		acc.onProjectChanged()
+	}
+}
+
+func (s *Session) currentProject(ctx context.Context) (activeProject, bool) {
+	if ctx.Err() != nil {
+		return activeProject{}, false
+	}
+	path, proj, ok := s.workspace.ActiveProjectSnapshot()
+	if !ok {
+		s.SyncActiveProject("", "")
+		return activeProject{}, false
+	}
+	s.SyncActiveProject(path, proj.ID)
+	return activeProject{path: path, project: proj}, true
+}
+
+func (s *Session) stillActive(ctx context.Context, ap activeProject) bool {
+	if ctx.Err() != nil {
+		return false
+	}
+	path, proj, ok := s.workspace.ActiveProjectSnapshot()
+	if !ok || path != ap.path || proj.ID != ap.project.ID {
+		if ok {
+			s.SyncActiveProject(path, proj.ID)
+		} else {
+			s.SyncActiveProject("", "")
+		}
+		return false
+	}
+	return true
+}
+
+func (s *Session) projectMismatchReply(ctx context.Context) []byte {
+	if s.capsFor(ctx).projects {
+		return failure("project_changed")
+	}
+	return failure("denied")
+}
+
+func (s *Session) requireProject(ctx context.Context, requestedID string) (activeProject, []byte) {
+	if requestedID == "" {
+		return activeProject{}, failure("denied")
+	}
+	ap, ok := s.currentProject(ctx)
+	if !ok || ap.project.ID != requestedID {
+		return activeProject{}, s.projectMismatchReply(ctx)
+	}
+	return ap, nil
 }
 
 func peerOf(ctx context.Context) context.Context {
@@ -106,6 +186,8 @@ func (s *Session) setCaps(ctx context.Context, list []string) {
 			c.chatDelta = true
 		case "browser_v2":
 			c.browserV2 = true
+		case "projects":
+			c.projects = true
 		}
 	}
 	s.mu.Lock()
@@ -193,18 +275,6 @@ func supported(kind model.DocumentKind) bool {
 	return model.IsValidDocumentKind(string(kind))
 }
 
-func (s *Session) active(ctx context.Context) (model.Project, bool) {
-	if ctx.Err() != nil {
-		return model.Project{}, false
-	}
-	path, proj, ok := s.workspace.ActiveProjectSnapshot()
-	if ok && path == s.path && proj.ID == s.projectID {
-		return proj, true
-	}
-	s.clearCache()
-	return model.Project{}, false
-}
-
 func (s *Session) Handle(ctx context.Context, data []byte) []byte {
 	maxIn := transport.MaxJSONRequest
 	if len(data) > 0 && (data[0] == transport.FrameBinary || data[0] == transport.FrameGzipBinary) {
@@ -270,6 +340,16 @@ func (s *Session) handleCommand(ctx context.Context, req command, bin []byte) []
 		s.clearPages(ctx)
 	}
 	switch req.Op {
+	case "projects":
+		if req.Version != 0 || req.Offset != 0 {
+			return failure("invalid")
+		}
+		return s.handleProjects(ctx, req)
+	case "switchProject":
+		if req.Version != 0 || req.Offset != 0 {
+			return failure("invalid")
+		}
+		return s.handleSwitchProject(ctx, req)
 	case "rename", "duplicate", "move", "reorder":
 		if req.Offset != 0 || req.Version <= 0 {
 			return failure("invalid")
@@ -283,10 +363,14 @@ func (s *Session) handleCommand(ctx context.Context, req command, bin []byte) []
 		if req.Offset != 0 || req.Version < 0 {
 			return failure("invalid")
 		}
-		if req.ProjectID != s.projectID || req.DocumentID == "" {
+		if req.DocumentID == "" {
 			return failure("denied")
 		}
-		return s.getPageV2(ctx, req)
+		ap, fail := s.requireProject(ctx, req.ProjectID)
+		if fail != nil {
+			return fail
+		}
+		return s.getPageV2(ctx, ap, req)
 	}
 	if req.Op != "chunk" && (req.Version != 0 || req.Offset != 0) {
 		return failure("invalid")
@@ -306,134 +390,179 @@ func (s *Session) handleCommand(ctx context.Context, req command, bin []byte) []
 		if len(req.Caps) > 0 {
 			s.setCaps(ctx, req.Caps)
 		}
+		ap, ok := s.currentProject(ctx)
+		if !ok {
+			return s.handleNoProjectList(req)
+		}
+		return s.handleList(ctx, ap, req)
 	case "search":
-		if req.ProjectID != s.projectID || req.DocumentID != "" {
+		if req.DocumentID != "" {
 			return failure("denied")
 		}
-	case "docState":
-		if req.ProjectID != s.projectID || req.DocumentID == "" {
-			return failure("denied")
+		ap, fail := s.requireProject(ctx, req.ProjectID)
+		if fail != nil {
+			return fail
 		}
-		return s.docState(ctx, req.DocumentID)
-	case "open", "source", "html", "workbook", "workbookSlice", "preview", "pages", "design", "pagesStart", "chunk":
-		if req.ProjectID != s.projectID || req.DocumentID == "" {
-			s.clearPages(ctx)
-			return failure("denied")
-		}
-	default:
-		return failure("invalid")
-	}
-	project, ok := s.active(ctx)
-	if !ok {
-		s.clearPages(ctx)
-		return failure("denied")
-	}
-	if req.Op == "chunk" {
-		return s.nextPages(ctx, req.DocumentID, req.Version, req.Offset)
-	}
-	if req.Op == "list" {
-		return s.handleList(ctx, project, req)
-	}
-	if req.Op == "search" {
-		docs, err := s.workspace.ListProjectDocuments(ctx, s.projectID)
+		docs, err := s.workspace.ListProjectDocuments(ctx, ap.project.ID)
 		if err != nil {
 			return failure("unavailable")
 		}
-		if _, ok := s.active(ctx); !ok {
+		if !s.stillActive(ctx, ap) {
+			return s.projectMismatchReply(ctx)
+		}
+		return s.searchFiles(ctx, ap, docs, req.Message)
+	case "docState":
+		if req.DocumentID == "" {
 			return failure("denied")
 		}
-		return s.searchFiles(ctx, docs, req.Message)
-	}
-
-	d, ok := s.visibleDocument(ctx, req.DocumentID)
-	if !ok {
-		return failure("denied")
-	}
-	if _, ok := s.active(ctx); !ok {
-		return failure("denied")
-	}
-	if req.Op == "pagesStart" {
-		return s.startPagesV2(ctx, d, req.Mode)
-	}
-	if req.Op == "design" && !s.hasDesign(d) {
-		return failure("denied")
-	}
-	if req.Op == "design" || req.Op == "pages" {
-		if d.Kind == model.DocumentPresentation && req.Op == "pages" {
-			return s.startSlidesLegacy(ctx, d)
+		ap, fail := s.requireProject(ctx, req.ProjectID)
+		if fail != nil {
+			return fail
 		}
-		if req.Op == "pages" {
-			d.HTMLCSS = nil
-		}
-		return s.startPages(ctx, d, req.Op)
-	}
-	if req.Op != "open" {
-		var reply []byte
-		switch req.Op {
-		case "preview":
-			if d.Kind == model.DocumentBrowser {
-				reply = browserPreview(d)
-			} else {
-				reply = preview(ctx, d)
-			}
-		case "source":
-			reply = markdownSource(d)
-		case "html":
-			reply = s.htmlPreview(ctx, d)
-		case "workbook":
-			if d.Kind != model.DocumentSpreadsheet {
-				return failure("denied")
-			}
-			reply = s.startWorkbook(ctx, d)
-		case "workbookSlice":
-			if d.Kind != model.DocumentSpreadsheet {
-				return failure("denied")
-			}
-			reply = s.workbookSlice(ctx, d, req)
-		default:
-			return failure("invalid")
-		}
-		// A renderer can finish after an edit, deletion or project switch.
-		current, visible := s.visibleDocumentVersion(ctx, d.ID)
-		if _, ok := s.active(ctx); !ok || !visible || current.Version != d.Version || current.Kind != d.Kind {
+		return s.docState(ctx, ap, req.DocumentID)
+	case "open", "source", "html", "workbook", "workbookSlice", "preview", "pages", "design", "pagesStart", "chunk":
+		if req.DocumentID == "" {
+			s.clearPages(ctx)
 			return failure("denied")
 		}
-		return reply
+		ap, fail := s.requireProject(ctx, req.ProjectID)
+		if fail != nil {
+			s.clearPages(ctx)
+			return fail
+		}
+		if req.Op == "chunk" {
+			return s.nextPages(ctx, ap, req.DocumentID, req.Version, req.Offset)
+		}
+		d, ok := s.visibleDocument(ctx, ap.project.ID, req.DocumentID)
+		if !ok {
+			if !s.stillActive(ctx, ap) {
+				return s.projectMismatchReply(ctx)
+			}
+			return failure("denied")
+		}
+		if !s.stillActive(ctx, ap) {
+			return s.projectMismatchReply(ctx)
+		}
+		if req.Op == "pagesStart" {
+			return s.startPagesV2(ctx, ap, d, req.Mode)
+		}
+		if req.Op == "design" && !s.hasDesign(d) {
+			return failure("denied")
+		}
+		if req.Op == "design" || req.Op == "pages" {
+			if d.Kind == model.DocumentPresentation && req.Op == "pages" {
+				return s.startSlidesLegacy(ctx, ap, d)
+			}
+			if req.Op == "pages" {
+				d.HTMLCSS = nil
+			}
+			return s.startPages(ctx, ap, d, req.Op)
+		}
+		if req.Op != "open" {
+			var reply []byte
+			switch req.Op {
+			case "preview":
+				if d.Kind == model.DocumentBrowser {
+					reply = browserPreview(d)
+				} else {
+					reply = preview(ctx, d)
+				}
+			case "source":
+				reply = markdownSource(d)
+			case "html":
+				reply = s.htmlPreview(ctx, ap, d)
+			case "workbook":
+				if d.Kind != model.DocumentSpreadsheet {
+					return failure("denied")
+				}
+				reply = s.startWorkbook(ctx, ap, d)
+			case "workbookSlice":
+				if d.Kind != model.DocumentSpreadsheet {
+					return failure("denied")
+				}
+				reply = s.workbookSlice(ctx, ap, d, req)
+			default:
+				return failure("invalid")
+			}
+			// A renderer can finish after an edit, deletion or project switch.
+			if !s.stillActive(ctx, ap) {
+				return s.projectMismatchReply(ctx)
+			}
+			current, visible := s.visibleDocumentVersion(ctx, ap.project.ID, d.ID)
+			if !visible || current.Version != d.Version || current.Kind != d.Kind {
+				return failure("denied")
+			}
+			return reply
+		}
+		if s.navigate(ctx, ap.project.ID, d.ID) != nil {
+			return failure("blocked")
+		}
+		if !s.stillActive(ctx, ap) {
+			return s.projectMismatchReply(ctx)
+		}
+		return []byte(`{"ok":true}`)
+	default:
+		return failure("invalid")
 	}
-	if s.navigate(ctx, s.projectID, d.ID) != nil {
-		return failure("blocked")
-	}
-	if _, ok := s.active(ctx); !ok {
-		return failure("denied")
-	}
-	return []byte(`{"ok":true}`)
 }
 
-func (s *Session) handleList(ctx context.Context, project model.Project, req command) []byte {
-	docs, err := s.workspace.ListProjectDocumentSummaries(ctx, s.projectID)
+func (s *Session) handleNoProjectList(req command) []byte {
+	allowed := s.allowed()
+	rev := noProjectListRev(allowed)
+	if req.Rev != "" && req.Rev == rev {
+		return encode(map[string]any{
+			"ok":        true,
+			"unchanged": true,
+			"rev":       rev,
+			"caps":      serverCaps,
+		})
+	}
+	return encode(map[string]any{
+		"ok":          true,
+		"rev":         rev,
+		"caps":        serverCaps,
+		"noProject":   true,
+		"projectId":   "",
+		"projectName": "",
+		"actions":     allowed,
+		"chats":       0,
+		"folders":     []map[string]any{},
+		"files":       []file{},
+	})
+}
+
+func noProjectListRev(allowed bool) string {
+	h := fnv.New64a()
+	fmt.Fprintf(h, "noproject|%t|", allowed)
+	return fmt.Sprintf("%016x", h.Sum64())
+}
+
+func (s *Session) handleList(ctx context.Context, ap activeProject, req command) []byte {
+	projectID := ap.project.ID
+	docs, err := s.workspace.ListProjectDocumentSummaries(ctx, projectID)
 	if err != nil {
 		return failure("unavailable")
 	}
-	counts, _ := s.workspace.FileChatCounts(ctx, s.projectID)
-	folders, err := s.workspace.ListFolders(ctx, s.projectID, nil)
+	counts, _ := s.workspace.FileChatCounts(ctx, projectID)
+	folders, err := s.workspace.ListFolders(ctx, projectID, nil)
 	if err != nil {
 		return failure("unavailable")
 	}
 	names := make(map[string]string, len(folders))
 	folderRows := make([]map[string]any, 0, len(folders))
 	for _, folder := range folders {
-		if folder.ProjectID == s.projectID && folder.ParentID == nil && folder.DeletedAt == nil {
+		if folder.ProjectID == projectID && folder.ParentID == nil && folder.DeletedAt == nil {
 			names[folder.ID] = folder.Name
 			folderRows = append(folderRows, map[string]any{"id": folder.ID, "name": folder.Name, "version": folder.Version})
 		}
 	}
 	files := make([]file, 0, len(docs))
 	for _, d := range docs {
-		if d.ProjectID != s.projectID || d.DeletedAt != nil || !supported(d.Kind) {
+		if d.ProjectID != projectID || d.DeletedAt != nil || !supported(d.Kind) {
 			continue
 		}
 		item := file{
-			Metric:    s.cachedMetric(ctx, d),
+			Metric:    s.cachedMetric(ctx, projectID, d),
 			Language:  language(d),
 			Chats:     counts[d.ID],
 			Design:    s.hasDesign(d),
@@ -449,13 +578,13 @@ func (s *Session) handleList(ctx context.Context, project model.Project, req com
 		}
 		files = append(files, item)
 	}
-	summary, _ := s.workspace.ProjectCounts(ctx, []string{s.projectID})
-	if _, ok := s.active(ctx); !ok {
-		return failure("denied")
+	summary, _ := s.workspace.ProjectCounts(ctx, []string{projectID})
+	if !s.stillActive(ctx, ap) {
+		return s.projectMismatchReply(ctx)
 	}
-	projectChats := summary[s.projectID].Chats
+	projectChats := summary[projectID].Chats
 	allowed := s.allowed()
-	rev := listRev(s.projectID, project.Name, allowed, projectChats, folderRows, files)
+	rev := listRev(projectID, ap.project.Name, allowed, projectChats, folderRows, files)
 	if req.Rev != "" && req.Rev == rev {
 		return encode(map[string]any{
 			"ok":        true,
@@ -469,8 +598,8 @@ func (s *Session) handleList(ctx context.Context, project model.Project, req com
 		"rev":         rev,
 		"caps":        serverCaps,
 		"chats":       projectChats,
-		"projectId":   s.projectID,
-		"projectName": project.Name,
+		"projectId":   projectID,
+		"projectName": ap.project.Name,
 		"actions":     allowed,
 		"folders":     folderRows,
 		"files":       files,
@@ -490,16 +619,19 @@ func listRev(projectID, projectName string, allowed bool, projectChats int, fold
 	return fmt.Sprintf("%016x", h.Sum64())
 }
 
-func (s *Session) docState(ctx context.Context, id string) []byte {
-	if _, ok := s.active(ctx); !ok {
-		return failure("denied")
+func (s *Session) docState(ctx context.Context, ap activeProject, id string) []byte {
+	if !s.stillActive(ctx, ap) {
+		return s.projectMismatchReply(ctx)
 	}
-	info, ok := s.visibleDocumentVersion(ctx, id)
+	info, ok := s.visibleDocumentVersion(ctx, ap.project.ID, id)
 	if !ok {
+		if !s.stillActive(ctx, ap) {
+			return s.projectMismatchReply(ctx)
+		}
 		return failure("denied")
 	}
-	if _, ok := s.active(ctx); !ok {
-		return failure("denied")
+	if !s.stillActive(ctx, ap) {
+		return s.projectMismatchReply(ctx)
 	}
 	return encode(map[string]any{
 		"ok":         true,
@@ -517,28 +649,28 @@ func (s *Session) hasDesign(d model.Document) bool {
 	return markdownKind(d.Kind) && d.HTMLCSS != nil && s.workspace.HTMLDesignEnabled()
 }
 
-func (s *Session) visibleDocument(ctx context.Context, id string) (model.Document, bool) {
+func (s *Session) visibleDocument(ctx context.Context, projectID, id string) (model.Document, bool) {
 	d, err := s.workspace.GetDocument(ctx, id)
-	if err != nil || d.ProjectID != s.projectID || d.DeletedAt != nil || !supported(d.Kind) {
+	if err != nil || d.ProjectID != projectID || d.DeletedAt != nil || !supported(d.Kind) {
 		return model.Document{}, false
 	}
 	if d.FolderID != nil {
 		f, err := s.workspace.GetFolder(ctx, *d.FolderID)
-		if err != nil || f.ProjectID != s.projectID || f.ParentID != nil || f.DeletedAt != nil {
+		if err != nil || f.ProjectID != projectID || f.ParentID != nil || f.DeletedAt != nil {
 			return model.Document{}, false
 		}
 	}
 	return d, true
 }
 
-func (s *Session) visibleDocumentVersion(ctx context.Context, id string) (model.Document, bool) {
+func (s *Session) visibleDocumentVersion(ctx context.Context, projectID, id string) (model.Document, bool) {
 	info, err := s.workspace.GetDocumentVersion(ctx, id)
-	if err != nil || info.ProjectID != s.projectID || !supported(info.Kind) {
+	if err != nil || info.ProjectID != projectID || !supported(info.Kind) {
 		return model.Document{}, false
 	}
 	if info.FolderID != nil {
 		f, err := s.workspace.GetFolder(ctx, *info.FolderID)
-		if err != nil || f.ProjectID != s.projectID || f.ParentID != nil || f.DeletedAt != nil {
+		if err != nil || f.ProjectID != projectID || f.ParentID != nil || f.DeletedAt != nil {
 			return model.Document{}, false
 		}
 	}

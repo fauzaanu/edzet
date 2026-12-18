@@ -184,7 +184,8 @@ class Workspace {
       if (request !== this.refreshId) return false
       this.inFlight = null
       // Compared before the folder is replaced: a newly opened folder has no earlier list.
-      const switched = this.folder && this.folder.path !== folder.path
+      const switched = !!(this.folder && this.folder.path !== folder.path)
+      const openedFromEmpty = !this.folder && !!folder.path
       const previous = this.folder?.path === folder.path && this.projectId === projectId ? this.documents : null
       if (scope.shell) {
         this.folder = folder
@@ -196,11 +197,20 @@ class Workspace {
         this.sourcesRequest++
         this.applyImportSources(sources ?? [])
       }
+      if (switched || openedFromEmpty) {
+        if (browserStore.activeFile && browserStore.activeFile.projectId !== projectId) {
+          browserStore.clearActiveFile()
+        }
+        if (editor.draft && editor.draft.document.projectId !== projectId) {
+          await editor.open(null)
+          if (request !== this.refreshId) return false
+        }
+      }
       if (tree) {
         this.folders = tree.folders
         this.documents = tree.documents
-        if (switched) {
-          if (!scope.library) {
+        if (switched || (openedFromEmpty && !deferExtras)) {
+          if (switched && !scope.library) {
             this.templates = []
             this.templatesProjectId = null
             this.templatesRequest++
@@ -210,6 +220,10 @@ class Workspace {
           const mode = modeForDocumentKind(file?.kind)
           if (file) rememberOpened(folder.path, mode, file.id)
           workspaceMode.set(mode)
+          if (switched && file && !isBrowserKind(file.kind) && editor.draft?.document.id !== file.id) {
+            await editor.open(file.id)
+            if (request !== this.refreshId) return false
+          }
         }
         this.announce(previous, tree.documents)
       }

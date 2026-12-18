@@ -43,7 +43,7 @@ func TestCatalogSearch(t *testing.T) {
 	w := workspace(t)
 	f := openFolder(t, w)
 	ctx := t.Context()
-	s, err := NewSession(ctx, w, f.Path, func(context.Context, string, string) error { return nil })
+	s, err := NewSession(w, func(context.Context, string, string) error { return nil })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,13 +75,14 @@ func TestCatalogSearch(t *testing.T) {
 		doc("deck", "presentation", "", presentations.Serialize(deck)),
 		doc("sheet", "spreadsheet", "", stored),
 	}
+	ap := activeProject{path: f.Path, project: f.Workspace}
 	find := func(q string) map[string]string {
 		t.Helper()
 		var out struct {
 			OK       bool
 			Snippets map[string]string
 		}
-		data := s.searchFiles(ctx, docs, q)
+		data := s.searchFiles(ctx, ap, docs, q)
 		if json.Unmarshal(data, &out) != nil || !out.OK || out.Snippets == nil || strings.Contains(string(data), "private") {
 			t.Fatalf("unexpected search result %s", data)
 		}
@@ -95,12 +96,12 @@ func TestCatalogSearch(t *testing.T) {
 		t.Error("hidden data or missing Thaana match")
 	}
 	for _, q := range []string{" ", strings.Repeat("ހ", 201)} {
-		if string(s.searchFiles(ctx, docs, q)) != string(failure("invalid")) {
+		if string(s.searchFiles(ctx, ap, docs, q)) != string(failure("invalid")) {
 			t.Error("invalid query accepted")
 		}
 	}
 	openFolder(t, w)
-	if string(s.searchFiles(ctx, docs, "reef")) != string(failure("denied")) {
+	if string(s.searchFiles(ctx, ap, docs, "reef")) != string(failure("denied")) {
 		t.Error("stale project authorized")
 	}
 }

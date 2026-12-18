@@ -17,7 +17,7 @@ func TestSidebarProjection(t *testing.T) {
 	p := f.Workspace.ID
 	d := create(t, w, p, model.DocumentNote, "private")
 	web := create(t, w, p, model.DocumentBrowser, "")
-	s, err := NewSession(t.Context(), w, f.Path, func(context.Context, string, string) error { return nil })
+	s, err := NewSession(w, func(context.Context, string, string) error { return nil })
 	if err != nil {
 		t.Fatal(err)
 	}

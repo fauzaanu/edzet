@@ -71,7 +71,7 @@ type phoneReply struct {
 
 func phoneCall(t *testing.T, s *Session, q command, want bool) phoneReply {
 	t.Helper()
-	q.ProjectID = s.projectID
+	q.ProjectID = s.testProjectID()
 	data := s.Handle(t.Context(), encode(q))
 	var r phoneReply
 	if json.Unmarshal(data, &r) != nil || r.OK != want || strings.Contains(string(data), "synthetic-session") {
@@ -94,14 +94,14 @@ func phoneReceive[T any](t *testing.T, ch <-chan T) T {
 
 func phoneSession(t *testing.T, w *app.Workspace, f model.OpenFolder, assistant assistant) (*Session, *Manager) {
 	t.Helper()
-	s, err := NewSession(t.Context(), w, f.Path, func(context.Context, string, string) error { return nil })
+	s, err := NewSession(w, func(context.Context, string, string) error { return nil })
 	if err != nil {
 		t.Fatal(err)
 	}
 	s.access = &access{chats: app.NewChats(w, nil), ai: assistant}
 	s.access.enabled.Store(true)
 	m := NewManager(w, s.navigate, false, nil, NewPairingStore(t.TempDir()))
-	m.current = &grant{access: s.access, pairing: pairing{Project: s.projectID, Path: s.path}, cancel: func() {}}
+	m.current = &grant{session: s, access: s.access, pairing: pairing{}, cancel: func() {}}
 	m.status.State = "connected"
 	t.Cleanup(m.Close)
 	return s, m
@@ -147,7 +147,7 @@ func TestAccessChatToolStreamHistoryAndStop(t *testing.T) {
 	send := command{request: request{Op: "send"}, Thread: thread, Message: "Change the note"}
 	phoneCall(t, s, send, true)
 	req := phoneReceive(t, driver.started)
-	if req.ThreadID != thread || req.Scope.DocumentID != doc.ID || req.Scope.ProjectID != s.projectID || req.Dir != f.Path {
+	if req.ThreadID != thread || req.Scope.DocumentID != doc.ID || req.Scope.ProjectID != s.testProjectID() || req.Dir != f.Path {
 		t.Fatal("incorrect desktop scope")
 	}
 	edited, err := w.GetDocument(ctx, doc.ID)
@@ -259,7 +259,7 @@ func TestAccessRevokeDuringStart(t *testing.T) {
 
 	newChat := command{request: request{Op: "newChat"}, Harness: "synthetic"}
 	thread := phoneCall(t, s, newChat, true).Thread
-	send := command{request: request{Op: "send", ProjectID: s.projectID}, Thread: thread, Message: "old"}
+	send := command{request: request{Op: "send", ProjectID: s.testProjectID()}, Thread: thread, Message: "old"}
 	response := make(chan []byte, 1)
 	data := encode(send)
 	go func() { response <- s.Handle(t.Context(), data) }()

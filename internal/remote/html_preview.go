@@ -8,8 +8,8 @@ import (
 	"edzet/internal/remote/transport"
 )
 
-func (s *Session) htmlPreview(ctx context.Context, d model.Document) []byte {
-	if !supported(d.Kind) || d.ProjectID != s.projectID || ctx.Err() != nil {
+func (s *Session) htmlPreview(ctx context.Context, ap activeProject, d model.Document) []byte {
+	if !supported(d.Kind) || d.ProjectID != ap.project.ID || ctx.Err() != nil {
 		return failure("denied")
 	}
 	switch d.Kind {
@@ -31,16 +31,16 @@ func (s *Session) htmlPreview(ctx context.Context, d model.Document) []byte {
 		return failure("too_large")
 	}
 	cache := s.getCache()
-	key := htmlCacheKey{projectID: s.projectID, docID: d.ID, version: d.Version, allowGzip: caps.gzip}
+	key := htmlCacheKey{projectID: ap.project.ID, docID: d.ID, version: d.Version, allowGzip: caps.gzip}
 	var markup string
 	if cached, ok := cache.Get(key); ok {
 		markup = cached.(string)
 	} else {
 		var err error
 		if caps.gzip {
-			markup, err = s.workspace.RenderRemoteHTMLWithBudget(ctx, s.path, d, maxMarkup, maxImages)
+			markup, err = s.workspace.RenderRemoteHTMLWithBudget(ctx, ap.path, d, maxMarkup, maxImages)
 		} else {
-			markup, err = s.workspace.RenderRemoteHTML(ctx, s.path, d)
+			markup, err = s.workspace.RenderRemoteHTML(ctx, ap.path, d)
 		}
 		if err != nil {
 			return failure("unavailable")

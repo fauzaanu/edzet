@@ -93,7 +93,7 @@ read -r end`,
 	if i < 0 || providers[i].QuotaLeft == nil || *providers[i].QuotaLeft != 37 || bytes.Contains(encode(providers), []byte("private-")) {
 		t.Fatal("missing or unsafe quota")
 	}
-	q := command{request: request{Op: "chatSettings", ProjectID: s.projectID}}
+	q := command{request: request{Op: "chatSettings", ProjectID: s.testProjectID()}}
 	read := func() ([]chatModel, string) {
 		t.Helper()
 		data := s.Handle(t.Context(), encode(q))
@@ -157,7 +157,7 @@ read -r end`,
 	phoneReceive(t, ended)
 	host.models = encode(models[:3])
 	phoneCall(t, s, q, false)
-	q = command{request: request{Op: "chatSettings", ProjectID: s.projectID}, Harness: "openrouter"}
+	q = command{request: request{Op: "chatSettings", ProjectID: s.testProjectID()}, Harness: "openrouter"}
 	rows, next := read()
 	if len(rows) != 2 || next != "" {
 		t.Fatal("refresh did not use the new catalog")

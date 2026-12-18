@@ -96,7 +96,7 @@ internal class Screens(context: Context) : StudioUi(context) {
                 intro(R.drawable.ic_devices, "Pair once with Edzet Remote",
                     "Your phone reconnects automatically while Edzet is running.")
                 space(if (compact) 8 else 16)
-                copy("On your desktop, open Settings → Phone. Choose Same Wi-Fi or Internet relay, then select Connect phone.")
+                copy("On your desktop, open Settings → Phone. Choose Wi-Fi, Cloudflare, or Relay, then show the QR code.")
                 space(8)
                 addView(action("Scan QR code", ButtonKind.Primary, R.drawable.pairing_qr, click = scan))
             }
@@ -120,7 +120,7 @@ internal class Screens(context: Context) : StudioUi(context) {
         progress()
         scroll().apply {
             panel {
-                intro(R.drawable.ic_devices, message, "Keep Edzet running with this project open.")
+                intro(R.drawable.ic_devices, message, "Keep Edzet running on your desktop.")
             }
             encryption()
             addView(action("Cancel pairing", ButtonKind.Secondary, click = cancel))
@@ -155,7 +155,8 @@ internal class Screens(context: Context) : StudioUi(context) {
     }
 
     fun connection(pairing: Pairing, online: Boolean, connecting: Boolean, warning: String,
-                   back: (() -> Unit)?, retry: () -> Unit, forget: () -> Unit) = column().apply {
+                   back: (() -> Unit)?, retry: () -> Unit, forget: () -> Unit,
+                   activeProjectName: String = pairing.projectName) = column().apply {
         addView(toolbar("Desktop connection", back), FULL, WRAP)
         if (connecting) progress()
         scroll().apply {
@@ -172,17 +173,17 @@ internal class Screens(context: Context) : StudioUi(context) {
                     else -> "Offline. Edzet will retry automatically. Your phone is still paired."
                 })
                 space(if (compact) 8 else 16)
-                property(R.drawable.pairing_folder, "Shared project", pairing.projectName, project = true)
+                property(R.drawable.pairing_folder, "Active project", activeProjectName.ifBlank { "None open" }, project = true)
                 val relay = pairing.origin.startsWith("wss://")
                 property(if (relay) R.drawable.pairing_globe else R.drawable.pairing_wifi,
-                    "Connection", if (relay) "Internet relay" else "Local Wi-Fi")
+                    "Connection", if (relay) "Remote tunnel" else "Local Wi-Fi")
                 divider()
                 space(12)
                 copy(access)
             }
             space(if (compact) 8 else 14)
-            copy(if (online) "Your phone stays paired when you quit Edzet. Switching projects unpairs it."
-                else "Keep Edzet running with this project open. If your network changed, you may need to pair again.")
+            copy(if (online) "Follows desktop project switches. Stays paired when you quit Edzet."
+                else "Keep Edzet running on your desktop. If your network changed, you may need to pair again.")
             encryption()
             val actions = if (stacked) column() else row()
             actions.addView(action("Forget desktop", ButtonKind.Quiet, R.drawable.pairing_unlink, true, click = forget))
@@ -200,7 +201,7 @@ internal class Screens(context: Context) : StudioUi(context) {
                 intro(R.drawable.pairing_unlink, "Forget this desktop?",
                     "This removes the connection from this phone. Pairing again requires a new code.")
                 space(12)
-                copy("To revoke access to Chat, files and live Browser pages, choose Unpair phone in Edzet’s Phone settings.", p.ink)
+                copy("To revoke access to projects, AI chat, and live Browser pages, choose Unpair in Edzet’s Phone settings.", p.ink)
             }
             space(8)
             addView((if (stacked) column() else row()).apply {

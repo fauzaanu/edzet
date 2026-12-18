@@ -116,50 +116,111 @@ func TestResumeAcrossRestart(t *testing.T) {
 	}
 }
 
-func TestRestoreRequiresMatchingProjectAndPath(t *testing.T) {
+func TestRestoreDeviceScopedAcrossProjectsAndNoProject(t *testing.T) {
+	ctx := t.Context()
+	// Legacy entry with Project/Path restores cleanly even when a different project is open.
 	w := workspace(t)
 	other := openFolder(t, w)
 	current := openFolder(t, w)
-	for _, p := range []pairing{
-		{Project: other.Workspace.ID, Path: current.Path},
-		{Project: current.Workspace.ID, Path: other.Path},
+	for _, tc := range []struct {
+		name string
+		p    pairing
+	}{
+		{
+			name: "legacy-mismatched-project",
+			p:    pairing{Mode: ModeLocal, Project: other.Workspace.ID, Path: other.Path, Endpoint: "ws://127.0.0.1:12345", Key: [32]byte{1}},
+		},
+		{
+			name: "device-scoped-without-project-or-path",
+			p:    pairing{Mode: ModeLocal, Endpoint: "ws://127.0.0.1:12346", Key: [32]byte{2}},
+		},
 	} {
-		p.Key = [32]byte{1}
-		p.Endpoint = "ws://127.0.0.1:12345"
-		credentials := NewPairingStore(t.TempDir())
-		if err := credentials.save(p); err != nil {
-			t.Fatal(err)
-		}
-		m := NewManager(w, func(context.Context, string, string) error { return nil }, false, nil, credentials)
-		m.Restore(t.Context())
-		if m.Status().State != "off" {
-			t.Error("restored mismatched grant")
-		}
-		m.Close()
-		if saved, err := credentials.load(); err != nil || saved != nil {
-			t.Error("stale pairing retained")
-		}
+		t.Run(tc.name, func(t *testing.T) {
+			credentials := NewPairingStore(t.TempDir())
+			if err := credentials.save(tc.p); err != nil {
+				t.Fatal(err)
+			}
+			m := NewManager(w, func(context.Context, string, string) error { return nil }, false, nil, credentials)
+			defer m.Close()
+			m.Restore(ctx)
+			st := m.Status()
+			if st.State != "paired" && st.State != "disconnected" {
+				t.Fatalf("did not restore device-scoped pairing: %+v", st)
+			}
+			if st.Project != current.Workspace.Name {
+				t.Fatalf("Status.Project = %q, want %q", st.Project, current.Workspace.Name)
+			}
+		})
+	}
+
+	// Device-scoped entry also restores cleanly when NO project is open.
+	emptyWS := workspace(t)
+	credentials := NewPairingStore(t.TempDir())
+	if err := credentials.save(pairing{
+		Mode:     ModeLocal,
+		Endpoint: "ws://127.0.0.1:12347",
+		Key:      [32]byte{3},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	m := NewManager(emptyWS, func(context.Context, string, string) error { return nil }, false, nil, credentials)
+	defer m.Close()
+	m.Restore(ctx)
+	st := m.Status()
+	if st.State != "paired" && st.State != "disconnected" {
+		t.Fatalf("did not restore with no project open: %+v", st)
+	}
+	if st.Project != "" {
+		t.Fatalf("expected empty project name with no open folder, got %q", st.Project)
 	}
 }
 
-func TestFolderOpenedKeepsOnlyCurrentGrant(t *testing.T) {
+func TestFolderOpenedPreservesGrantUpdatesProjectAndClearsCaches(t *testing.T) {
 	w := workspace(t)
 	f := openFolder(t, w)
 	m := NewManager(w, func(context.Context, string, string) error { return nil }, false, func() (net.Listener, error) { return net.Listen("tcp4", "127.0.0.1:0") }, NewPairingStore(t.TempDir()))
 	defer m.Close()
+	m.ConfigureChat(app.NewChats(w, nil), &slowPhoneAI{cancelled: make(chan string, 4)})
 	ctx := t.Context()
 	status := m.Start(ctx, "")
+	if status.State != "waiting" || status.Project != f.Workspace.Name {
+		t.Fatalf("unexpected initial status: %+v", status)
+	}
+	m.mu.Lock()
+	sess := m.current.session
+	acc := m.current.access
+	m.mu.Unlock()
+	acc.enabled.Store(true)
+	acc.mu.Lock()
+	acc.runs["thread-1"] = "run-1"
+	acc.upload = &chatUpload{token: "tok", timer: time.AfterFunc(time.Minute, func() {})}
+	acc.mu.Unlock()
+	sess.getCache().Put(metricCacheKey{projectID: f.Workspace.ID, docID: "d1", version: 1}, "1 word", 16)
+
 	if _, err := w.OpenFolder(ctx, f.Path); err != nil {
 		t.Fatal(err)
 	}
 	m.FolderOpened(ctx)
-	if status.State != "waiting" || m.Status() != status {
-		t.Fatal("same folder lost grant")
+	if m.Status().State != "waiting" || sess.getCache().Size() == 0 {
+		t.Fatal("same folder unexpectedly reset state")
 	}
-	openFolder(t, w)
+
+	next := openFolder(t, w)
 	m.FolderOpened(ctx)
-	if m.Status().State != "off" {
-		t.Fatal("grant followed folder change")
+	after := m.Status()
+	if after.State != "waiting" || after.Project != next.Workspace.Name {
+		t.Fatalf("folder switch did not preserve grant or update project: %+v", after)
+	}
+	if sess.getCache().Size() != 0 {
+		t.Fatal("render cache was not cleared on folder switch")
+	}
+	acc.mu.Lock()
+	defer acc.mu.Unlock()
+	if acc.upload != nil {
+		t.Fatal("transient staged upload was not cleared on folder switch")
+	}
+	if acc.runs["thread-1"] != "run-1" || !acc.enabled.Load() {
+		t.Fatal("active chat run or grant was lost on folder switch")
 	}
 }
 

@@ -10,30 +10,33 @@ import (
 	"edzet/internal/model"
 )
 
-func (s *Session) chatHistoryAction(ctx context.Context, q command) []byte {
+func (s *Session) chatHistoryAction(ctx context.Context, ap activeProject, q command) []byte {
 	denied := failure("denied")
-	if !s.allowed() || q.ProjectID != s.projectID || s.access.chats == nil {
+	if !s.allowed() || s.access.chats == nil {
 		return denied
 	}
 	a := s.access
 	life := a.permission()
-	if life == nil || !s.chatDocument(ctx, q.DocumentID) {
+	if life == nil || !s.chatDocument(ctx, ap.project.ID, q.DocumentID) {
 		return denied
 	}
-	if _, ok := s.active(ctx); !ok || life.Err() != nil {
+	if life.Err() != nil {
 		return denied
+	}
+	if !s.stillActive(ctx, ap) {
+		return s.projectMismatchReply(ctx)
 	}
 	var result []byte
 	switch q.Op {
 	case "chatArchived":
-		result = s.archivedChats(ctx, q)
+		result = s.archivedChats(ctx, ap, q)
 	case "chatRename", "chatArchive", "chatRestore":
 		t, err := a.chats.GetThread(ctx, q.Thread)
-		if err != nil || t.ProjectID != s.projectID || t.Relation != chat.RelationChat ||
+		if err != nil || t.ProjectID != ap.project.ID || t.Relation != chat.RelationChat ||
 			(t.ArchivedAt != "") != (q.Op == "chatRestore") {
 			return denied
 		}
-		if problem := s.reserveHistoryChange(ctx, life, t.ID); problem != nil {
+		if problem := s.reserveHistoryChange(ctx, life, ap, t.ID); problem != nil {
 			return problem
 		}
 		defer func() {
@@ -43,8 +46,11 @@ func (s *Session) chatHistoryAction(ctx context.Context, q command) []byte {
 				delete(a.runs, t.ID)
 			}
 		}()
-		if _, ok := s.active(ctx); !ok || life.Err() != nil {
+		if life.Err() != nil {
 			return denied
+		}
+		if !s.stillActive(ctx, ap) {
+			return s.projectMismatchReply(ctx)
 		}
 		if q.Op == "chatRename" {
 			_, err = a.chats.RenameThread(ctx, t.ID, q.Message)
@@ -61,15 +67,18 @@ func (s *Session) chatHistoryAction(ctx context.Context, q command) []byte {
 	default:
 		return denied
 	}
-	if _, ok := s.active(ctx); !ok || life.Err() != nil {
+	if life.Err() != nil {
 		return denied
+	}
+	if !s.stillActive(ctx, ap) {
+		return s.projectMismatchReply(ctx)
 	}
 	return result
 }
 
 // Check both the grant's in-flight send and the latest persisted desktop
 // turn. Reserve the same slot as send without holding the lock across I/O.
-func (s *Session) reserveHistoryChange(ctx, life context.Context, thread string) []byte {
+func (s *Session) reserveHistoryChange(ctx, life context.Context, ap activeProject, thread string) []byte {
 	a := s.access
 	a.mu.Lock()
 	id, tracked := a.runs[thread]
@@ -96,7 +105,7 @@ func (s *Session) reserveHistoryChange(ctx, life context.Context, thread string)
 		if err != nil {
 			return failure("unavailable")
 		}
-		if run.RunID != runID || run.Scope.ProjectID != s.projectID {
+		if run.RunID != runID || run.Scope.ProjectID != ap.project.ID {
 			return failure("denied")
 		}
 		if run.Status == chat.StatusQueued || run.Status == chat.StatusRunning {
@@ -117,9 +126,9 @@ func (s *Session) reserveHistoryChange(ctx, life context.Context, thread string)
 
 // IncludeArchived also returns open chats. Look ahead to the next archived
 // row so a page of open chats never creates an empty continuation.
-func (s *Session) archivedChats(ctx context.Context, q command) []byte {
+func (s *Session) archivedChats(ctx context.Context, ap activeProject, q command) []byte {
 	const limit = 40
-	req := chat.ListThreadsRequest{ProjectID: s.projectID, DocumentID: q.DocumentID,
+	req := chat.ListThreadsRequest{ProjectID: ap.project.ID, DocumentID: q.DocumentID,
 		AllDocuments: q.DocumentID == "", IncludeArchived: true, Cursor: q.Cursor, Limit: chat.MaxPageSize}
 	items := []map[string]string{}
 	var cursor string
@@ -129,7 +138,7 @@ func (s *Session) archivedChats(ctx context.Context, q command) []byte {
 			return failure("unavailable")
 		}
 		for _, t := range page.Items {
-			if t.ArchivedAt == "" || t.ProjectID != s.projectID || t.Relation != chat.RelationChat {
+			if t.ArchivedAt == "" || t.ProjectID != ap.project.ID || t.Relation != chat.RelationChat {
 				continue
 			}
 			if len(items) == limit {

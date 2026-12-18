@@ -148,7 +148,10 @@ const remoteListeners = new Map()
 globalThis.__edzetListen = (name, listener) => {
   if (name === 'workspace:changed') {
     backend.listeners.push(listener)
-    return () => undefined
+    return () => {
+      const idx = backend.listeners.indexOf(listener)
+      if (idx >= 0) backend.listeners.splice(idx, 1)
+    }
   }
   remoteListeners.set(name, listener)
   return () => remoteListeners.delete(name)
@@ -760,4 +763,79 @@ test('dropped Office files use the backend editor kind and preserve the destinat
     backend.documents = backend.documents.filter(doc => !doc.id.startsWith('drop-'))
     await studio.refresh()
   }
+})
+
+test('remote project switch flushes edits, follows the new project, and refreshes phone status on open_folder', async t => {
+  const { listenRemoteNavigation } = await server.ssrLoadModule('/src/lib/remoteNavigation.ts')
+  const { phone } = await server.ssrLoadModule('/src/lib/stores/phone.svelte.ts')
+  const { browserStore } = await server.ssrLoadModule('/src/lib/stores/browser.svelte.ts')
+  const original = { ...reply }
+  const originalDocs = [...backend.documents]
+  const replies = []
+  const stopPrep = globalThis.__edzetListen('remote:switchPrepared', ev => { replies.push({ name: 'remote:switchPrepared', data: ev.data }) })
+  const stopDone = globalThis.__edzetListen('remote:projectSwitchDone', ev => { replies.push({ name: 'remote:projectSwitchDone', data: ev.data }) })
+  let blocked = false
+  let revealed = false
+  const stopNav = listenRemoteNavigation({
+    flushBrowser: async () => {},
+    browser: async () => false,
+    blocked: () => blocked,
+    reveal: async () => { revealed = true; return true },
+    visible: () => true,
+  })
+  let phoneStatus = { state: 'connected', mode: 'local', project: 'Vault A', relay: false, expiresAt: 0, error: '', qr: '' }
+  reply.Status = () => phoneStatus
+  const stopPhone = phone.watch()
+  t.after(async () => {
+    stopNav()
+    stopPhone()
+    stopPrep()
+    stopDone()
+    Object.assign(reply, original)
+    backend.documents = originalDocs
+    browserStore.clearActiveFile()
+    await editor.open(null)
+    await studio.refresh()
+  })
+
+  await studio.refresh()
+  await studio.selectDocument('a1')
+  await settle(0)
+  assert.equal(phone.project, 'Vault A')
+
+  // 1. Blocked desktop vetoes remote:prepareSwitch.
+  blocked = true
+  await globalThis.__edzetEmit('remote:prepareSwitch', { requestId: 'prep-1', expiresAt: Date.now() + 5000 })
+  assert.deepEqual(replies.at(-1), { name: 'remote:switchPrepared', data: { requestId: 'prep-1', ready: false } })
+  blocked = false
+
+  // 2. Unsaved edits flush before remote:prepareSwitch succeeds.
+  editor.editDocument({ body: 'Saved before project switch' })
+  backend.calls.length = 0
+  await globalThis.__edzetEmit('remote:prepareSwitch', { requestId: 'prep-2', expiresAt: Date.now() + 5000 })
+  assert.deepEqual(replies.at(-1), { name: 'remote:switchPrepared', data: { requestId: 'prep-2', ready: true } })
+  assert.equal(count('UpdateDocument'), 1)
+
+  // 3. remote:projectSwitched clears stale editor/browser state and opens the new project's document.
+  const secondDoc = { id: 'p2-doc', projectId: 'p2', folderId: null, kind: 'note', title: 'Second Vault Doc', body: 'Hello p2', version: 1, updatedAt: '2026-01-02T00:00:00Z' }
+  reply.GetOpenFolder = () => ({ path: '/vault-2', name: 'vault-2', workspace: { id: 'p2', name: 'Vault B' } })
+  reply.ListFolders = () => []
+  reply.ListProjectDocuments = () => [secondDoc]
+  reply.GetDocument = id => id === 'p2-doc' ? secondDoc : original.GetDocument(id)
+  browserStore.activeFile = { id: 'old-web', projectId: 'p' }
+  revealed = false
+  await globalThis.__edzetEmit('remote:projectSwitched', { requestId: 'follow-1', projectId: 'p2', expiresAt: Date.now() + 5000 })
+  assert.deepEqual(replies.at(-1), { name: 'remote:projectSwitchDone', data: { requestId: 'follow-1', projectId: 'p2' } })
+  assert.equal(studio.projectId, 'p2')
+  assert.equal(browserStore.activeFile, null)
+  assert.equal(editor.draft?.document.id, 'p2-doc')
+  assert.equal(revealed, true)
+
+  // 4. open_folder workspace event immediately refreshes active phone status.
+  phoneStatus = { ...phoneStatus, project: 'Vault B' }
+  backend.calls.length = 0
+  emit({ operation: 'open_folder', projectIds: ['p2'] })
+  await settle(0)
+  assert.equal(count('Status'), 1)
+  assert.equal(phone.project, 'Vault B')
 })

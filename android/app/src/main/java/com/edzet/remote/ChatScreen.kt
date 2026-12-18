@@ -158,6 +158,7 @@ internal class ChatScreen(
     private val changed: () -> Unit,
     private val getCachedCatalog: () -> ChatCatalog? = { null },
     private val saveCachedCatalog: (ChatCatalog) -> Unit = {},
+    private val onProjectChanged: () -> Unit = {},
 ) : StudioUi(context) {
     private val main = Handler(Looper.getMainLooper())
     private val poll = Runnable { loadMessages() }
@@ -387,6 +388,12 @@ internal class ChatScreen(
                 return@send
             }
             if (!reply.optBoolean("ok")) {
+                if (reply.optString("error") == "project_changed") {
+                    dialog?.dismiss()
+                    close()
+                    onProjectChanged()
+                    return@send
+                }
                 if (!ready && thread.isEmpty()) body.removeAllViews()
                 if (!ready && op == "messages") body.removeAllViews()
                 stopping = false
@@ -883,6 +890,12 @@ internal class ChatScreen(
                 if (closed) return@sendRich
                 pending = false
                 if (!reply.json.optBoolean("ok")) {
+                    if (reply.json.optString("error") == "project_changed") {
+                        dialog?.dismiss()
+                        close()
+                        onProjectChanged()
+                        return@sendRich
+                    }
                     stopping = false
                     val msg = when (reply.json.optString("error")) {
                         "denied" -> "This chat or model is unavailable on desktop."

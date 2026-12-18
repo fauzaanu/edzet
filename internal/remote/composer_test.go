@@ -26,7 +26,7 @@ func TestPhoneComposer(t *testing.T) {
 	s, _ := phoneSession(t, w, f, phoneAI{service})
 	service.SetChats(s.access.chats, nil)
 	thread := phoneCall(t, s, command{request: request{Op: "newChat"}, Harness: "synthetic"}, true).Thread
-	q := command{request: request{Op: "chatUpload", ProjectID: s.projectID}, Thread: thread}
+	q := command{request: request{Op: "chatUpload", ProjectID: s.testProjectID()}, Thread: thread}
 	for _, bad := range []string{`[{"name":"../x.html","size":3}]`, `[{"name":"x.html","size":8388609}]`, `[]`} {
 		q.Value = bad
 		phoneCall(t, s, q, false)
@@ -74,7 +74,7 @@ func TestPhoneComposer(t *testing.T) {
 	if req.Delegation || req.SkillMode != "manual" || !strings.Contains(req.Prompt, "Read the entire text carefully.") || len(req.Attachments) != 1 || req.Attachments[0].Name != "note.html" {
 		t.Fatal("turn lost composer fields")
 	}
-	raw := s.Handle(t.Context(), encode(command{request: request{Op: "messages", ProjectID: s.projectID}, Thread: thread}))
+	raw := s.Handle(t.Context(), encode(command{request: request{Op: "messages", ProjectID: s.testProjectID()}, Thread: thread}))
 	var reply struct{ FilesByItem map[int][]string }
 	if json.Unmarshal(raw, &reply) != nil || len(reply.FilesByItem[0]) != 1 || reply.FilesByItem[0][0] != "note.html" || strings.Contains(string(raw), req.Attachments[0].Path) {
 		t.Fatal("missing sent file")
@@ -100,7 +100,7 @@ func TestPhoneUploadDiscardAndRevocation(t *testing.T) {
 	s, _ := phoneSession(t, w, f, phoneAI{service})
 	service.SetChats(s.access.chats, nil)
 	thread := phoneCall(t, s, command{request: request{Op: "newChat"}, Harness: "synthetic"}, true).Thread
-	begin := command{request: request{Op: "chatUpload", ProjectID: s.projectID}, Thread: thread, Value: `[{"name":"note.html","size":3},{"name":"fake.png","size":3}]`}
+	begin := command{request: request{Op: "chatUpload", ProjectID: s.testProjectID()}, Thread: thread, Value: `[{"name":"note.html","size":3},{"name":"fake.png","size":3}]`}
 	start := func() string {
 		var result struct{ Upload string }
 		if json.Unmarshal(s.Handle(t.Context(), encode(begin)), &result) != nil || result.Upload == "" {

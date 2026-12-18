@@ -1,6 +1,7 @@
 import { Events } from '@wailsio/runtime'
 import type { Document } from './api/workspace'
-import { isBrowserKind, modeForKind } from './modeOpen'
+import { BROWSER_WORKSPACE_MODE, isBrowserKind, modeForKind, projectFile } from './modeOpen'
+import { browserStore } from './stores/browser.svelte'
 import { editor } from './stores/editor.svelte'
 import { workspaceMode } from './stores/mode.svelte'
 import { studio } from './stores/workspace.svelte'
@@ -12,6 +13,17 @@ interface OpenRequest {
   expiresAt: number
   prepareChat?: boolean
   item?: string
+}
+
+interface PrepareSwitchRequest {
+  requestId: string
+  expiresAt: number
+}
+
+interface ProjectSwitchedRequest {
+  requestId: string
+  projectId: string
+  expiresAt: number
 }
 
 interface WorkspaceView {
@@ -65,6 +77,48 @@ async function openRemote(request: OpenRequest, view: WorkspaceView, cancelled: 
   return true
 }
 
+async function prepareProjectSwitch(request: PrepareSwitchRequest, view: WorkspaceView, cancelled: () => boolean) {
+  const { expiresAt } = request
+  const ready = () => !cancelled() && Date.now() < expiresAt && !studio.loading && !studio.switching
+    && !view.blocked(true) && !editor.inlinePaused && !editor.conflict && !editor.locked
+  await view.finishPairing?.()
+  if (!ready()) return false
+  await view.flushBrowser?.()
+  return ready() && await editor.flush() && ready()
+}
+
+async function followProjectSwitch(request: ProjectSwitchedRequest, view: WorkspaceView, cancelled: () => boolean) {
+  const { projectId, expiresAt } = request
+  if (editor.draft && editor.draft.document.projectId !== projectId) {
+    await editor.open(null)
+  }
+  if (browserStore.activeFile && browserStore.activeFile.projectId !== projectId) {
+    browserStore.clearActiveFile()
+  }
+  await studio.refresh()
+  if (cancelled() || Date.now() >= expiresAt || studio.projectId !== projectId) return
+  const browserEnabled = workspaceMode.tabs.some(tab => tab.id === BROWSER_WORKSPACE_MODE)
+  const target = studio.folder ? projectFile(studio.folder.path, studio.documents, browserEnabled) : undefined
+  if (!target) {
+    if (editor.draft && editor.draft.document.projectId !== projectId) {
+      await editor.open(null)
+    }
+    return
+  }
+  if (isBrowserKind(target.kind)) {
+    if (browserStore.activeFile?.id !== target.id) {
+      await view.browser(target.id, async () => !cancelled() && Date.now() < expiresAt && studio.projectId === projectId)
+    }
+    return
+  }
+  if (editor.draft?.document.id !== target.id) {
+    await studio.selectDocument(target.id, doc => doc.projectId === projectId && !cancelled() && Date.now() < expiresAt)
+  }
+  if (!cancelled() && Date.now() < expiresAt && editor.draft?.document.projectId === projectId) {
+    await view.reveal()
+  }
+}
+
 export function listenRemoteNavigation(view: WorkspaceView) {
   const pending = new Set<string>()
   const cancel = Events.On('remote:cancel', event => {
@@ -84,5 +138,32 @@ export function listenRemoteNavigation(view: WorkspaceView) {
       await Events.Emit('remote:opened', { requestId, projectId, documentId, opened }).catch(() => {})
     }
   })
-  return () => { pending.clear(); open(); cancel() }
+  const prepareSwitch = Events.On('remote:prepareSwitch', async event => {
+    const data: PrepareSwitchRequest = event.data
+    if (event.sender || !data || !data.requestId || typeof data.requestId !== 'string' || pending.has(data.requestId)
+      || !Number.isFinite(data.expiresAt)) return
+    const { requestId } = data
+    pending.add(requestId)
+    let ready = false
+    try {
+      ready = await prepareProjectSwitch(data, view, () => !pending.has(requestId))
+    } catch { /* A failed save or browser flush vetoes the project switch. */ }
+    if (pending.delete(requestId)) {
+      await Events.Emit('remote:switchPrepared', { requestId, ready }).catch(() => {})
+    }
+  })
+  const projectSwitched = Events.On('remote:projectSwitched', async event => {
+    const data: ProjectSwitchedRequest = event.data
+    if (event.sender || !data || !data.requestId || typeof data.requestId !== 'string' || pending.has(data.requestId)
+      || typeof data.projectId !== 'string' || !Number.isFinite(data.expiresAt)) return
+    const { requestId, projectId } = data
+    pending.add(requestId)
+    try {
+      await followProjectSwitch(data, view, () => !pending.has(requestId))
+    } catch { /* Best-effort live follow; backend has already switched. */ }
+    if (pending.delete(requestId)) {
+      await Events.Emit('remote:projectSwitchDone', { requestId, projectId }).catch(() => {})
+    }
+  })
+  return () => { pending.clear(); open(); prepareSwitch(); projectSwitched(); cancel() }
 }

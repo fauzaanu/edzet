@@ -57,7 +57,7 @@ func TestPairingLifecycle(t *testing.T) {
 	m.status.ExpiresAt = 0
 	g := m.current
 	m.mu.Unlock()
-	s, err := NewSession(ctx, w, f.Path, navigate)
+	s, err := NewSession(w, navigate)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -152,23 +152,24 @@ func TestPairedActionsBoundToLiveProject(t *testing.T) {
 	if err != nil || len(docs) != 1 {
 		t.Fatal("unexpected mutation count")
 	}
-	openFolder(t, w)
+	next := openFolder(t, w)
 	if _, err := w.DuplicateProjectDocument(ctx, p, docs[0].ID, docs[0].Version); err == nil {
 		t.Fatal("duplicated a file in an inactive project")
 	}
-	call(list, false, false)
 	call(threads, false, false)
 	call(create, false, false)
 	m.FolderOpened(ctx)
-	if m.Status().State != "off" || life == nil || life.Err() == nil || access.permission() != nil {
-		t.Fatal("project switch retained grant")
+	if st := m.Status(); st.State != "connected" || st.Project != next.Workspace.Name || life == nil || life.Err() != nil || access.permission() == nil {
+		t.Fatalf("project switch dropped device-scoped grant: %+v", st)
 	}
+	call(list, true, true)
+	call(command{request: request{Op: "threads", ProjectID: next.Workspace.ID}}, true, false)
 }
 
 func TestPairingSaveFailureDeniesActions(t *testing.T) {
 	ctx := t.Context()
 	w := workspace(t)
-	f := openFolder(t, w)
+	openFolder(t, w)
 	store := NewPairingStore(t.TempDir())
 	// Force marker creation to fail without touching the system keychain.
 	store.file = t.TempDir()
@@ -182,7 +183,7 @@ func TestPairingSaveFailureDeniesActions(t *testing.T) {
 	m.mu.Lock()
 	g := m.current
 	m.mu.Unlock()
-	s, err := NewSession(ctx, w, f.Path, navigate)
+	s, err := NewSession(w, navigate)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -503,14 +504,74 @@ func TestCloudflareNamedTunnelPersistRestoreCrashRecoveryAndRevoke(t *testing.T)
 		t.Fatalf("restored list failed: err=%v body=%s", err, reply2)
 	}
 
-	// FolderOpened to another project must stop and revoke the persisted token.
-	openFolder(t, w)
+	// FolderOpened to another project must keep the named tunnel paired and update Project.
+	nextFolder := openFolder(t, w)
 	m2.FolderOpened(ctx)
-	if m2.Status().State != "off" {
-		t.Fatalf("FolderOpened did not stop named tunnel: %+v", m2.Status())
+	if st := m2.Status(); (st.State != "connected" && st.State != "paired") || st.Project != nextFolder.Workspace.Name {
+		t.Fatalf("FolderOpened did not preserve named tunnel or update project: %+v", st)
+	}
+	if loaded, err := store.load(); err != nil || loaded == nil {
+		t.Fatalf("FolderOpened unexpectedly revoked named tunnel pairing: %+v err=%v", loaded, err)
+	}
+	// Explicit Stop revokes the persisted token.
+	if m2.Stop().State != "off" {
+		t.Fatalf("Stop did not stop named tunnel: %+v", m2.Status())
 	}
 	if loaded, err := store.load(); err != nil || loaded != nil {
-		t.Fatalf("FolderOpened did not revoke named tunnel pairing: %+v err=%v", loaded, err)
+		t.Fatalf("Stop did not revoke named tunnel pairing: %+v err=%v", loaded, err)
+	}
+}
+
+func TestStartWithOptionsAllowsNoOpenProject(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	w := workspace(t)
+	m := NewManager(w, func(context.Context, string, string) error { return nil }, false,
+		func() (net.Listener, error) { return net.Listen("tcp4", "127.0.0.1:0") }, NewPairingStore(t.TempDir()))
+	defer m.Close()
+
+	st := m.StartWithOptions(ctx, StartOptions{Mode: ModeLocal})
+	if st.State != "waiting" || st.Project != "" || st.QR == "" {
+		t.Fatalf("expected waiting with no open project, got %+v", st)
+	}
+	m.mu.Lock()
+	p := m.current.pairing
+	m.mu.Unlock()
+
+	var phone *transporttest.Phone
+	for ctx.Err() == nil {
+		c, err := transporttest.Dial(ctx, p.Endpoint, p.Key)
+		if err == nil {
+			phone = c
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if phone == nil {
+		t.Fatal("failed to dial local listener with no open project")
+	}
+	defer phone.Close()
+
+	reply, err := phone.Request(ctx, []byte(`{"op":"list","caps":["projects"]}`))
+	var res struct {
+		OK          bool
+		NoProject   bool
+		ProjectID   string
+		ProjectName string
+		Rev         string
+		ResumeKey   string
+		Caps        []string
+	}
+	if err != nil || json.Unmarshal(reply, &res) != nil || !res.OK || !res.NoProject || res.ProjectID != "" || res.ProjectName != "" || res.Rev == "" || res.ResumeKey == "" {
+		t.Fatalf("unexpected noProject list reply: err=%v body=%s", err, reply)
+	}
+	if st := m.Status(); st.State != "connected" || st.Project != "" {
+		t.Fatalf("expected connected status with empty project, got %+v", st)
+	}
+	// Repeating list with matching rev returns unchanged: true.
+	reply2, err := phone.Request(ctx, encode(command{request: request{Op: "list"}, Rev: res.Rev}))
+	if err != nil || !strings.Contains(string(reply2), `"unchanged":true`) {
+		t.Fatalf("expected unchanged for noProject list, got err=%v body=%s", err, reply2)
 	}
 }
 

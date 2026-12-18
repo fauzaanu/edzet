@@ -94,7 +94,7 @@ func TestEncryptedWorkbookTransfer(t *testing.T) {
 	d := create(t, w, project, model.DocumentSpreadsheet, body)
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
-	s, err := NewSession(ctx, w, f.Path, func(context.Context, string, string) error { t.Error("unexpected navigation"); return nil })
+	s, err := NewSession(w, func(context.Context, string, string) error { t.Error("unexpected navigation"); return nil })
 	if err != nil {
 		t.Fatal(err)
 	}

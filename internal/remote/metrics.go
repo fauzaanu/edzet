@@ -45,10 +45,10 @@ func metric(d model.Document) string {
 }
 
 // cachedMetric returns the display metric for a document summary, reading the
-// full document body from SQLite only on cache misses for (docID, version).
-func (s *Session) cachedMetric(ctx context.Context, summary model.Document) string {
+// full document body from SQLite only on cache misses for (projectID, docID, version).
+func (s *Session) cachedMetric(ctx context.Context, projectID string, summary model.Document) string {
 	cache := s.getCache()
-	key := metricCacheKey{docID: summary.ID, version: summary.Version}
+	key := metricCacheKey{projectID: projectID, docID: summary.ID, version: summary.Version}
 	if cached, ok := cache.Get(key); ok {
 		return cached.(string)
 	}
@@ -56,7 +56,7 @@ func (s *Session) cachedMetric(ctx context.Context, summary model.Document) stri
 	shouldCache := true
 	if full.Body == "" {
 		d, err := s.workspace.GetDocument(ctx, summary.ID)
-		if err != nil || d.ProjectID != s.projectID || d.Version != summary.Version {
+		if err != nil || d.ProjectID != projectID || d.Version != summary.Version {
 			shouldCache = false
 		} else {
 			full = d

@@ -106,9 +106,9 @@ func jsonStringLen(s string) int {
 	return n
 }
 
-func (s *Session) getEvaluatedWorkbook(ctx context.Context, d model.Document) (*evaluatedWorkbook, string) {
+func (s *Session) getEvaluatedWorkbook(ctx context.Context, projectID string, d model.Document) (*evaluatedWorkbook, string) {
 	cache := s.getCache()
-	key := workbookCacheKey{projectID: s.projectID, docID: d.ID, version: d.Version}
+	key := workbookCacheKey{projectID: projectID, docID: d.ID, version: d.Version}
 	if cached, ok := cache.Get(key); ok {
 		if wb, ok := cached.(*evaluatedWorkbook); ok && wb != nil {
 			return wb, ""
@@ -122,11 +122,11 @@ func (s *Session) getEvaluatedWorkbook(ctx context.Context, d model.Document) (*
 	return wb, ""
 }
 
-func (s *Session) startWorkbook(ctx context.Context, d model.Document) []byte {
-	if d.Kind != model.DocumentSpreadsheet || d.ProjectID != s.projectID {
+func (s *Session) startWorkbook(ctx context.Context, ap activeProject, d model.Document) []byte {
+	if d.Kind != model.DocumentSpreadsheet || d.ProjectID != ap.project.ID {
 		return failure("denied")
 	}
-	wb, errCode := s.getEvaluatedWorkbook(ctx, d)
+	wb, errCode := s.getEvaluatedWorkbook(ctx, ap.project.ID, d)
 	if errCode != "" {
 		return failure(errCode)
 	}
@@ -144,17 +144,17 @@ func (s *Session) startWorkbook(ctx context.Context, d model.Document) []byte {
 			return packed
 		}
 	}
-	return s.transferPages(ctx, d, data)
+	return s.transferPages(ctx, ap, d, data)
 }
 
-func (s *Session) workbookSlice(ctx context.Context, d model.Document, req command) []byte {
-	if d.Kind != model.DocumentSpreadsheet || d.ProjectID != s.projectID {
+func (s *Session) workbookSlice(ctx context.Context, ap activeProject, d model.Document, req command) []byte {
+	if d.Kind != model.DocumentSpreadsheet || d.ProjectID != ap.project.ID {
 		return failure("denied")
 	}
 	if req.RowStart < 0 || req.RowCount < 0 {
 		return failure("invalid")
 	}
-	wb, errCode := s.getEvaluatedWorkbook(ctx, d)
+	wb, errCode := s.getEvaluatedWorkbook(ctx, ap.project.ID, d)
 	if errCode != "" {
 		return failure(errCode)
 	}

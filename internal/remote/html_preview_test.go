@@ -13,7 +13,7 @@ func TestHTMLPreview(t *testing.T) {
 	w := workspace(t)
 	f := openFolder(t, w)
 	d := create(t, w, f.Workspace.ID, model.DocumentNote, "# Hello")
-	s, err := NewSession(t.Context(), w, f.Path, func(context.Context, string, string) error { return nil })
+	s, err := NewSession(w, func(context.Context, string, string) error { return nil })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -26,15 +26,16 @@ func TestHTMLPreview(t *testing.T) {
 	if err = json.Unmarshal(s.Handle(t.Context(), req), &reply); err != nil || !reply.OK || reply.Version != d.Version || !strings.Contains(reply.HTML, "<h1") {
 		t.Fatal("missing saved preview", err)
 	}
+	ap := activeProject{path: f.Path, project: f.Workspace}
 	for _, kind := range []model.DocumentKind{model.DocumentBrowser, model.DocumentSpreadsheet, model.DocumentPresentation} {
 		other := d
 		other.Kind = kind
-		if string(s.htmlPreview(t.Context(), other)) != string(failure("denied")) {
+		if string(s.htmlPreview(t.Context(), ap, other)) != string(failure("denied")) {
 			t.Errorf("accepted %s", kind)
 		}
 	}
 	d.Body = strings.Repeat("a", 512<<10+1)
-	if string(s.htmlPreview(t.Context(), d)) != string(failure("too_large")) {
+	if string(s.htmlPreview(t.Context(), ap, d)) != string(failure("too_large")) {
 		t.Fatal("accepted oversized input")
 	}
 	openFolder(t, w)

@@ -43,6 +43,7 @@ internal fun browserView(
     onTrail: (() -> Unit)? = null,
     onChat: (() -> Unit)? = null,
     onToggleSystemBars: ((Boolean) -> Unit)? = null,
+    onProjectChanged: (() -> Unit)? = null,
 ): BrowserPanel {
     val v2 = remote.supports("browser_v2")
     return BrowserPanel(
@@ -55,6 +56,7 @@ internal fun browserView(
         onTrail = onTrail,
         onChat = onChat,
         onToggleSystemBars = onToggleSystemBars,
+        onProjectChanged = onProjectChanged,
     ) { command, frameParams, done ->
         val fields = mutableMapOf<String, Any>("kind" to command.kind)
         if (!v2) {
@@ -179,6 +181,7 @@ internal class BrowserPanel(
     private val onTrail: (() -> Unit)?,
     private val onChat: (() -> Unit)?,
     private val onToggleSystemBars: ((Boolean) -> Unit)?,
+    private val onProjectChanged: (() -> Unit)? = null,
     private val sendRich: (BrowserCommand, BrowserFrameParams, (Reply) -> Unit) -> Unit,
 ) : FrameLayout(context) {
 
@@ -198,6 +201,7 @@ internal class BrowserPanel(
         onTrail = null,
         onChat = null,
         onToggleSystemBars = null,
+        onProjectChanged = null,
         sendRich = { cmd, _, done -> send(cmd) { json -> done(Reply(json, null)) } },
     )
 
@@ -710,6 +714,11 @@ internal class BrowserPanel(
     }
 
     private fun error(code: String) {
+        if (code == "project_changed") {
+            stop(clearCanvas = true)
+            onProjectChanged?.invoke()
+            return
+        }
         if (code == "stale" && receivedFrame && staleRetries < 2) {
             // Do NOT wipe canvas on transient epoch change — refresh cleanly!
             staleRetries++

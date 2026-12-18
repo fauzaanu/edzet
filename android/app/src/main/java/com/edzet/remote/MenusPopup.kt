@@ -9,7 +9,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 
 // Desktop rem units use the 14 px root in app.css.
-internal enum class MenusStyle(val width: Int) { Context(189), New(196), ViewOptions(168) }
+internal enum class MenusStyle(val width: Int) { Context(189), New(196), ViewOptions(168), Projects(236) }
 
 /** DocumentTree header popovers and ContextMenu use different origins and padding. */
 internal class MenusPopup(private val anchor: View, private val style: MenusStyle) : StudioUi(anchor.context) {

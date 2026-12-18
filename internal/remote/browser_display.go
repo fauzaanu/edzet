@@ -130,16 +130,49 @@ func browserAction(req command) (action string, x, y, dx, dy float64, ok bool) {
 	return
 }
 
-// Resolve one visible file per poll without loading every body in the vault.
-func (s *Session) browserFile(ctx context.Context, id string) bool {
-	if _, ok := s.active(ctx); !ok {
-		return false
+// resetBrowserState clears cached browser frame state and releases any active
+// peer viewport override when the desktop switches projects.
+func (s *Session) resetBrowserState() {
+	s.browserMu.Lock()
+	s.lastFrame = browserTarget{}
+	s.lastFrameHash = nil
+	var tabs []string
+	for _, tabID := range s.viewportPeer {
+		if tabID != "" {
+			tabs = append(tabs, tabID)
+		}
 	}
-	d, ok := s.visibleDocumentVersion(ctx, id)
-	return ok && d.Kind == model.DocumentBrowser
+	s.viewportPeer = nil
+	disp := s.browser
+	s.browserMu.Unlock()
+	if len(tabs) > 0 {
+		if v2, ok := disp.(browserDisplayV2); ok {
+			for _, tabID := range tabs {
+				go func(id string) { _ = v2.RemoteViewportClear(context.Background(), id) }(tabID)
+			}
+		}
+	}
 }
 
-func (s *Session) browserTab(document string) (browser.TabState, string) {
+// Resolve one visible file per poll without loading every body in the vault.
+// Caller holds s.browserMu, so never call SyncActiveProject directly here;
+// return the new (path, projectID) so browserDisplay syncs after unlocking.
+func (s *Session) browserFile(ctx context.Context, ap activeProject, id string) (ok bool, changed bool, nextPath string, nextID string) {
+	if ctx.Err() != nil {
+		return false, false, "", ""
+	}
+	path, proj, snapOK := s.workspace.ActiveProjectSnapshot()
+	if !snapOK || path != ap.path || proj.ID != ap.project.ID {
+		if snapOK {
+			return false, true, path, proj.ID
+		}
+		return false, true, "", ""
+	}
+	d, visible := s.visibleDocumentVersion(ctx, ap.project.ID, id)
+	return visible && d.Kind == model.DocumentBrowser, false, "", ""
+}
+
+func (s *Session) browserTab(ap activeProject, document string) (browser.TabState, string) {
 	id := s.browser.ActiveTabID()
 	if id == "" {
 		return browser.TabState{}, "no_page"
@@ -148,7 +181,7 @@ func (s *Session) browserTab(document string) (browser.TabState, string) {
 	if err != nil || tab.ID != id || !tab.Active || !tab.Visible {
 		return browser.TabState{}, "no_page"
 	}
-	if tab.ProjectID != s.projectID || tab.DocumentID != document {
+	if tab.ProjectID != ap.project.ID || tab.DocumentID != document {
 		return browser.TabState{}, "denied"
 	}
 	return tab, ""
@@ -196,7 +229,7 @@ func (s *Session) trackPeerViewportLocked(peer context.Context, tabID string, re
 }
 
 func (s *Session) browserDisplay(ctx context.Context, req command) []byte {
-	if req.ProjectID != s.projectID || req.DocumentID == "" {
+	if req.DocumentID == "" {
 		return failure("denied")
 	}
 	action, x, y, dx, dy, valid := browserAction(req)
@@ -212,16 +245,38 @@ func (s *Session) browserDisplay(ctx context.Context, req command) []byte {
 	if req.MaxWidth < 0 || req.MaxHeight < 0 || req.MaxWidth > 4096 || req.MaxHeight > 4096 {
 		return failure("invalid")
 	}
+	ap, fail := s.requireProject(ctx, req.ProjectID)
+	if fail != nil {
+		return fail
+	}
 	peer := peerOf(ctx)
 	caps := s.capsFor(ctx)
 	isV2 := caps.browserV2 || req.Format != "" || req.LastHash != "" || req.Quality != 0 || req.MaxWidth != 0 || req.MaxHeight != 0 ||
 		req.Kind == "viewport" || req.Kind == "input"
 
+	var syncAfter func()
+	defer func() {
+		if syncAfter != nil {
+			syncAfter()
+		}
+	}()
+
 	s.browserMu.Lock()
 	defer s.browserMu.Unlock()
-	doc := req.DocumentID
-	if !s.browserFile(ctx, doc) {
+	checkFile := func(c context.Context, docID string) []byte {
+		ok, changed, nextPath, nextID := s.browserFile(c, ap, docID)
+		if ok {
+			return nil
+		}
+		if changed {
+			syncAfter = func() { s.SyncActiveProject(nextPath, nextID) }
+			return s.projectMismatchReply(ctx)
+		}
 		return failure("denied")
+	}
+	doc := req.DocumentID
+	if failReply := checkFile(ctx, doc); failReply != nil {
+		return failReply
 	}
 	if s.browser == nil {
 		return failure("unavailable")
@@ -231,16 +286,16 @@ func (s *Session) browserDisplay(ctx context.Context, req command) []byte {
 		if s.lastFrameHash != nil {
 			delete(s.lastFrameHash, peer)
 		}
-		if s.navigate(ctx, s.projectID, doc) != nil {
+		if s.navigate(ctx, ap.project.ID, doc) != nil {
 			return failure("blocked")
 		}
-		if !s.browserFile(ctx, doc) {
-			return failure("denied")
+		if failReply := checkFile(ctx, doc); failReply != nil {
+			return failReply
 		}
 	}
 	rctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	tab, code := s.browserTab(doc)
+	tab, code := s.browserTab(ap, doc)
 	// The editor acknowledges the file selection after mounting Browser.
 	// Native viewport visibility can arrive one render later.
 	if req.Kind == "open" && code == "no_page" {
@@ -251,11 +306,11 @@ func (s *Session) browserDisplay(ctx context.Context, req command) []byte {
 			case <-rctx.Done():
 				return failure("denied")
 			case <-ready.C:
-				tab, code = s.browserTab(doc)
+				tab, code = s.browserTab(ap, doc)
 			}
 		}
-		if !s.browserFile(rctx, doc) {
-			return failure("denied")
+		if failReply := checkFile(rctx, doc); failReply != nil {
+			return failReply
 		}
 	}
 	if code != "" {
@@ -299,7 +354,7 @@ func (s *Session) browserDisplay(ctx context.Context, req command) []byte {
 		if err := v2.RemoteKeyInput(rctx, doc, tab, req.Text, req.Key); err != nil {
 			return failure("unavailable")
 		}
-		next, code := s.browserTab(doc)
+		next, code := s.browserTab(ap, doc)
 		if code != "" || next.ID != tab.ID {
 			return failure("stale")
 		}
@@ -314,7 +369,7 @@ func (s *Session) browserDisplay(ctx context.Context, req command) []byte {
 		if err := s.browser.RemoteInput(rctx, doc, tab, action, x, y, dx, dy); err != nil {
 			return failure("unavailable")
 		}
-		next, code := s.browserTab(doc)
+		next, code := s.browserTab(ap, doc)
 		if code != "" || next.ID != tab.ID {
 			return failure("stale")
 		}
@@ -343,10 +398,10 @@ func (s *Session) browserDisplay(ctx context.Context, req command) []byte {
 	}
 
 	frame, err := capture()
-	if !s.browserFile(ctx, doc) {
-		return failure("denied")
+	if failReply := checkFile(ctx, doc); failReply != nil {
+		return failReply
 	}
-	current, code := s.browserTab(doc)
+	current, code := s.browserTab(ap, doc)
 	if code != "" {
 		return failure(code)
 	}
@@ -355,10 +410,10 @@ func (s *Session) browserDisplay(ctx context.Context, req command) []byte {
 	if isV2 && req.Kind == "frame" && current.ID == tab.ID && (current.Epoch != tab.Epoch || (err == nil && frame.Epoch != current.Epoch)) {
 		tab = current
 		frame, err = capture()
-		if !s.browserFile(ctx, doc) {
-			return failure("denied")
+		if failReply := checkFile(ctx, doc); failReply != nil {
+			return failReply
 		}
-		current, code = s.browserTab(doc)
+		current, code = s.browserTab(ap, doc)
 		if code != "" {
 			return failure(code)
 		}

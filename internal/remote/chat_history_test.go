@@ -38,8 +38,8 @@ func TestChatHistoryActions(t *testing.T) {
 		}
 		return thread.ID
 	}
-	id := makeThread(s.projectID, "", "")
-	child := makeThread(s.projectID, id, "")
+	id := makeThread(s.testProjectID(), "", "")
+	child := makeThread(s.testProjectID(), id, "")
 	foreign := makeThread(other.Workspace.ID, "", "")
 	call := func(op, thread, message string, want bool) phoneReply {
 		t.Helper()
@@ -61,14 +61,14 @@ func TestChatHistoryActions(t *testing.T) {
 		t.Fatal("send reservation ignored")
 	}
 	s.access.runs[id] = "phone"
-	assistant.run = ai.Run{RunID: "phone", Scope: ai.Scope{ProjectID: s.projectID}, Status: chat.StatusQueued}
+	assistant.run = ai.Run{RunID: "phone", Scope: ai.Scope{ProjectID: s.testProjectID()}, Status: chat.StatusQueued}
 	if call("chatRename", id, "Busy", false).Error != "busy" {
 		t.Fatal("queued turn ignored")
 	}
 	assistant.run.Status = chat.StatusDone
 	assistant.run.Scope.ProjectID = other.Workspace.ID
 	call("chatArchive", id, "", false)
-	assistant.run.Scope.ProjectID = s.projectID
+	assistant.run.Scope.ProjectID = s.testProjectID()
 	call("chatArchive", id, "", true)
 	call("chatRename", id, "Archived", false)
 	call("chatArchive", id, "", false)
@@ -100,10 +100,10 @@ func TestChatHistoryPagination(t *testing.T) {
 	w := workspace(t)
 	f := openFolder(t, w)
 	s, _ := phoneSession(t, w, f, &historyAssistant{})
-	doc := create(t, w, s.projectID, model.DocumentNote, "Example")
+	doc := create(t, w, s.testProjectID(), model.DocumentNote, "Example")
 	want := map[string]bool{}
 	for i := range 41 + chat.MaxPageSize {
-		req := chat.CreateThreadRequest{ProjectID: s.projectID, Harness: "synthetic"}
+		req := chat.CreateThreadRequest{ProjectID: s.testProjectID(), Harness: "synthetic"}
 		if i == 0 {
 			req.DocumentID = doc.ID
 		}

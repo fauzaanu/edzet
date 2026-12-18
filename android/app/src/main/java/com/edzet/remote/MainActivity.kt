@@ -452,10 +452,6 @@ class MainActivity : AppCompatActivity() {
             }
             val saved = pairing
             if (saved != null) {
-                if (next.id != saved.projectId) {
-                    destination.clearCaches()
-                    return@start lost()
-                }
                 online(next)
                 return@start
             }
@@ -551,14 +547,106 @@ class MainActivity : AppCompatActivity() {
         connect(saved.invitation())
     }
 
+    private fun onProjectSwitched(next: Project) {
+        cancelActivePreview()
+        download?.close()
+        download = null
+        conversation?.close()
+        conversation = null
+        selected = null
+        documentId = null
+        previewMode = null
+        activeBrowserPanel = null
+        if (immersiveBrowser) setBrowserImmersive(false)
+        filter = Filter()
+        destination.clearCaches()
+        project = next
+        files()
+    }
+
+    private fun handleProjectChanged() {
+        val current = project ?: return
+        val link = remote ?: return
+        destination.projectRev = ""
+        link.whenIdle {
+            if (remote !== link) return@whenIdle
+            link.send("list", current, null) { result ->
+                if (remote !== link) return@send
+                if (!result.optBoolean("ok")) return@send lost()
+                val rev = result.optString("rev")
+                val updated = result.project()
+                onProjectSwitched(updated)
+                if (rev.isNotEmpty()) destination.projectRev = rev
+            }
+        }
+    }
+
+    private fun openProjectSwitcher(anchor: View) {
+        val current = project ?: return
+        val link = remote ?: return
+        if (!link.supports("projects")) return
+        val list = library
+        link.whenIdle {
+            if (remote !== link) return@whenIdle
+            link.send("projects", current, null) { reply ->
+                if (remote !== link || !anchor.isAttachedToWindow) return@send
+                if (!reply.optBoolean("ok")) {
+                    list?.notice("Couldn’t load desktop projects.")
+                    return@send
+                }
+                val items = reply.desktopProjects()
+                if (items.isEmpty()) {
+                    list?.notice("No projects found on desktop.")
+                    return@send
+                }
+                MenusPopup(anchor, MenusStyle.Projects).apply {
+                    items.forEach { proj ->
+                        val label = proj.name.ifBlank { "Untitled project" }
+                        item(
+                            label = label,
+                            symbol = if (proj.active) R.drawable.project_card_folder_open else R.drawable.project_card_folder,
+                            checked = proj.active,
+                        ) {
+                            dismiss()
+                            if (!proj.active) switchToProject(proj)
+                        }
+                    }
+                }.show()
+            }
+        }
+    }
+
+    private fun switchToProject(target: DesktopProject) {
+        val current = project ?: return
+        val link = remote ?: return
+        val list = library
+        list?.notice("Switching to ${target.name.ifBlank { "project" }}…")
+        link.whenIdle {
+            if (remote !== link) return@whenIdle
+            link.send("switchProject", current, null, fields = mapOf("projectId" to target.id)) { reply ->
+                if (remote !== link) return@send
+                if (reply.optBoolean("ok")) {
+                    handleProjectChanged()
+                    return@send
+                }
+                list?.notice(when (reply.optString("error")) {
+                    "blocked" -> "Finish editing on desktop before switching projects."
+                    "denied" -> "This project is no longer available on desktop."
+                    else -> "Couldn’t switch projects. Check your desktop."
+                })
+            }
+        }
+    }
+
     private fun connection(connecting: Boolean = false) {
         val saved = pairing ?: return
         library = null
         val online = project != null
         val back = if (online) ::files else null
+        val activeName = if (online) project?.name.orEmpty() else saved.projectName
         show(ui.connection(saved, online, connecting,
             if (uncertain) "Open wasn’t confirmed. Check your desktop." else "",
-            back, ::reconnect, ::confirmForget), back)
+            back, ::reconnect, ::confirmForget, activeName), back)
     }
 
     private fun confirmForget() {
@@ -598,7 +686,7 @@ class MainActivity : AppCompatActivity() {
         documentId = null
         previewMode = null
         val list = Library(this, current, filter, { preview(it) }, ::refresh, { connection() },
-            { chat(null) }, ::sidebarAction)
+            { chat(null) }, ::sidebarAction, remote?.supports("projects") == true, ::openProjectSwitcher)
         remote?.let(list::watchSidebar)
         library = list
         show(list.view())
@@ -624,12 +712,13 @@ class MainActivity : AppCompatActivity() {
                 if (!result.optBoolean("ok")) return@send lost()
                 if (result.optBoolean("unchanged") && returnTo == null) return@send
                 val rev = result.optString("rev")
-                if (rev.isNotEmpty()) destination.projectRev = rev
                 val updated = result.project()
-                if (updated.id != current.id) {
-                    destination.clearCaches()
-                    return@send lost()
+                if (updated.id != current.id || updated.noProject != current.noProject) {
+                    onProjectSwitched(updated)
+                    if (rev.isNotEmpty()) destination.projectRev = rev
+                    return@send
                 }
+                if (rev.isNotEmpty()) destination.projectRev = rev
                 val file = updated.files.find { it.id == current.activeId }
                 val next = updated.copy(activeId = file?.id.orEmpty())
                 project = next
@@ -675,6 +764,7 @@ class MainActivity : AppCompatActivity() {
                 destination.cachedCatalogProjectId = current.id
                 destination.cachedCatalog = cat
             },
+            onProjectChanged = ::handleProjectChanged,
         )
         conversation = screen
         show(screen.view(resume), ::leave)
@@ -696,6 +786,7 @@ class MainActivity : AppCompatActivity() {
                     if (library !== list || filter.query != value) return@whenIdle
                     link.send("search", current, null, fields = mapOf("message" to value)) { reply ->
                         if (library !== list || filter.query != value) return@send
+                        if (reply.optString("error") == "project_changed") return@send handleProjectChanged()
                         val snippets = reply.optJSONObject("snippets") ?: return@send
                         list.searchResults(value, snippets.keys().asSequence().associateWith { snippets.getString(it) })
                     }
@@ -729,7 +820,9 @@ class MainActivity : AppCompatActivity() {
                     destination.projectRev = ""
                     return@send refresh()
                 }
-                list.notice(when (reply.optString("error")) {
+                val err = reply.optString("error")
+                if (err == "project_changed") return@send handleProjectChanged()
+                list.notice(when (err) {
                     "conflict" -> {
                         destination.projectRev = ""
                         refresh()
@@ -778,6 +871,7 @@ class MainActivity : AppCompatActivity() {
                 onTrail = { preview(doc, "preview") },
                 onChat = { chat(doc, "browser") },
                 onToggleSystemBars = { showBars -> setBrowserImmersive(true, showSystemBars = showBars) },
+                onProjectChanged = ::handleProjectChanged,
             )
             activeBrowserPanel = panel
             page.live(panel)
@@ -807,6 +901,7 @@ class MainActivity : AppCompatActivity() {
                         if (!result.optBoolean("ok")) {
                             when (result.optString("error")) {
                                 "invalid" -> destination.supportsDocState = false
+                                "project_changed" -> handleProjectChanged()
                                 "denied", "not_found" -> {
                                     files()
                                     library?.notice("This file is no longer available.")
@@ -836,9 +931,13 @@ class MainActivity : AppCompatActivity() {
                     if (!result.optBoolean("ok")) return@send lost()
                     if (result.optBoolean("unchanged")) return@send
                     val rev = result.optString("rev")
-                    if (rev.isNotEmpty()) destination.projectRev = rev
                     val latest = result.project()
-                    if (latest.id != current.id) return@send lost()
+                    if (latest.id != current.id || latest.noProject != current.noProject) {
+                        onProjectSwitched(latest)
+                        if (rev.isNotEmpty()) destination.projectRev = rev
+                        return@send
+                    }
+                    if (rev.isNotEmpty()) destination.projectRev = rev
                     val file = latest.files.find { it.id == doc.id }
                     if (file == null) {
                         project = latest
@@ -870,7 +969,11 @@ class MainActivity : AppCompatActivity() {
             }
             downloadWorkbook(link, current, doc, main, io, { selected === page && remote === link },
                 progress = { stage -> page.progressStatus(stage) }) { reply ->
-                if (reply.optString("error") == "denied") { files(); refresh() } else page.show(reply)
+                when (reply.optString("error")) {
+                    "project_changed" -> handleProjectChanged()
+                    "denied" -> { files(); refresh() }
+                    else -> page.show(reply)
+                }
             }
             return
         }
@@ -889,7 +992,10 @@ class MainActivity : AppCompatActivity() {
         reqRid = link.send(mode, current, doc) { reply ->
             if (activePreviewRid == reqRid) activePreviewRid = 0L
             if (selected !== page) return@send
-            if (reply.optString("error") == "denied") { files(); return@send refresh() }
+            when (reply.optString("error")) {
+                "project_changed" -> return@send handleProjectChanged()
+                "denied" -> { files(); return@send refresh() }
+            }
             if (mode == "source" && reply.optBoolean("ok")) {
                 io.execute {
                     val parsed = runCatching {
@@ -935,6 +1041,10 @@ class MainActivity : AppCompatActivity() {
                         ) { reply ->
                             if (selected !== page || remote !== link) return@sendRich
                             if (!reply.json.optBoolean("ok")) {
+                                if (reply.json.optString("error") == "project_changed") {
+                                    handleProjectChanged()
+                                    return@sendRich
+                                }
                                 onReady(null)
                                 return@sendRich
                             }
@@ -973,6 +1083,7 @@ class MainActivity : AppCompatActivity() {
             val json = reply.json
             if (!json.optBoolean("ok")) {
                 when (json.optString("error")) {
+                    "project_changed" -> handleProjectChanged()
                     "denied" -> { files(); refresh() }
                     "invalid", "too_large" -> loadPagesLegacy(page, link, current, doc, mode)
                     else -> page.show(json)
@@ -1035,8 +1146,11 @@ class MainActivity : AppCompatActivity() {
                 if (!reply.json.optBoolean("ok")) {
                     transfer.close()
                     download = null
-                    if (reply.json.optString("error") == "denied") { files(); refresh() }
-                    else page.show(reply.json)
+                    when (reply.json.optString("error")) {
+                        "project_changed" -> handleProjectChanged()
+                        "denied" -> { files(); refresh() }
+                        else -> page.show(reply.json)
+                    }
                     return@sendRich
                 }
                 io.execute {
@@ -1085,10 +1199,15 @@ class MainActivity : AppCompatActivity() {
             if (selected !== page || remote !== link) return@sendRich
             if (!reply.json.optBoolean("ok")) {
                 when (reply.json.optString("error")) {
+                    "project_changed" -> handleProjectChanged()
                     "denied" -> { files(); refresh() }
                     "invalid" -> downloadWorkbook(link, current, doc, main, io, { selected === page && remote === link },
                         progress = { stage -> page.progressStatus(stage) }) { legacyReply ->
-                        if (legacyReply.optString("error") == "denied") { files(); refresh() } else page.show(legacyReply)
+                        when (legacyReply.optString("error")) {
+                            "project_changed" -> handleProjectChanged()
+                            "denied" -> { files(); refresh() }
+                            else -> page.show(legacyReply)
+                        }
                     }
                     else -> page.show(reply.json)
                 }
@@ -1114,6 +1233,10 @@ class MainActivity : AppCompatActivity() {
                             fields = mapOf("sheet" to sheetIndex, "rowStart" to rowStart, "rowCount" to rowCount),
                         ) { sliceReply ->
                             if (selected !== page || remote !== link) return@sendRich
+                            if (!sliceReply.json.optBoolean("ok") && sliceReply.json.optString("error") == "project_changed") {
+                                handleProjectChanged()
+                                return@sendRich
+                            }
                             done(sliceReply.json)
                         }
                     }
@@ -1135,6 +1258,10 @@ class MainActivity : AppCompatActivity() {
         page.busy(true, "Opening on desktop…")
         link.send("open", current, doc) { result ->
             opening = false
+            if (!result.optBoolean("ok") && result.optString("error") == "project_changed") {
+                handleProjectChanged()
+                return@send
+            }
             val ok = result.optBoolean("ok")
             val message = if (ok) "Opened on desktop" else "Open wasn’t confirmed. Check your desktop."
             if (selected === page) page.busy(false, message, !ok) else library?.notice(message)

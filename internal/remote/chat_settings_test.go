@@ -35,7 +35,7 @@ func TestChatSettings(t *testing.T) {
 	ended := make(chan ai.Terminal, 1)
 	runner.OnTerminal(func(e ai.Terminal) { ended <- e })
 
-	q := command{request: request{Op: "chatSettings", ProjectID: s.projectID}, Harness: "synthetic"}
+	q := command{request: request{Op: "chatSettings", ProjectID: s.testProjectID()}, Harness: "synthetic"}
 	phoneCall(t, s, q, true)
 	q.Harness = "offline"
 	phoneCall(t, s, q, false)
@@ -45,7 +45,7 @@ func TestChatSettings(t *testing.T) {
 	if json.Unmarshal(s.Handle(t.Context(), encode(q)), &denied) != nil || denied.Error != "denied" {
 		t.Fatal("foreign project allowed")
 	}
-	q.ProjectID = s.projectID
+	q.ProjectID = s.testProjectID()
 	var catalog struct{ Models []chatModel }
 	want := []chatModel{{Label: "Default", Efforts: []string{}}, {ID: "reason", Label: "Reason", Efforts: []string{"low", "high"}}, {ID: "plain", Label: "plain", Efforts: []string{}}}
 	if json.Unmarshal(s.Handle(t.Context(), encode(q)), &catalog) != nil || !reflect.DeepEqual(catalog.Models, want) {
@@ -85,7 +85,7 @@ func TestChatSettings(t *testing.T) {
 			Model, Effort string
 			Activity      []phoneActivity
 		}
-		messages := command{request: request{Op: "messages", ProjectID: s.projectID}, Thread: thread}
+		messages := command{request: request{Op: "messages", ProjectID: s.testProjectID()}, Thread: thread}
 		if json.Unmarshal(s.Handle(t.Context(), encode(messages)), &reply) != nil || reply.Model != model || reply.Effort != effort || reply.Activity == nil {
 			t.Fatal("messages did not include current settings and activity")
 		}

@@ -24,7 +24,7 @@ func TestModelPreferencesDiscovery(t *testing.T) {
 	calls := 0
 	s.access.preferences = func(_ context.Context, project, harness string, ids []string) pickerHints {
 		calls++
-		if project != s.projectID {
+		if project != s.testProjectID() {
 			t.Fatal("wrong project")
 		}
 		if harness == "" {
@@ -41,7 +41,7 @@ func TestModelPreferencesDiscovery(t *testing.T) {
 	if !slices.ContainsFunc(providers, func(p chatProvider) bool { return p.ID == "openrouter" && p.DefaultProvider }) {
 		t.Fatal("missing default provider")
 	}
-	q := command{request: request{Op: "chatSettings", ProjectID: s.projectID}, Harness: "openrouter"}
+	q := command{request: request{Op: "chatSettings", ProjectID: s.testProjectID()}, Harness: "openrouter"}
 	data := s.Handle(t.Context(), encode(q))
 	var page struct{ Models []chatModel }
 	if json.Unmarshal(data, &page) != nil || len(page.Models) != 5 || bytes.Contains(data, []byte("private")) {

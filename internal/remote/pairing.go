@@ -18,8 +18,8 @@ const remoteService = "com.edzet.app.remote"
 
 type pairing struct {
 	Mode        string   `json:"Mode,omitempty"`
-	Project     string   `json:"Project"`
-	Path        string   `json:"Path"`
+	Project     string   `json:"Project,omitempty"`
+	Path        string   `json:"Path,omitempty"`
 	Endpoint    string   `json:"Endpoint"`
 	Key         [32]byte `json:"Key"`
 	LocalPort   int      `json:"LocalPort,omitempty"`
@@ -122,7 +122,7 @@ func (s *PairingStore) load() (*pairing, error) {
 		return nil, err
 	}
 	var p pairing
-	if json.Unmarshal([]byte(data), &p) != nil || p.Key == [32]byte{} || p.Project == "" || p.Path == "" || !validEndpoint(p.Endpoint) {
+	if json.Unmarshal([]byte(data), &p) != nil || p.Key == [32]byte{} || !validEndpoint(p.Endpoint) {
 		return nil, errors.New("invalid Edzet pairing")
 	}
 	switch p.effectiveMode() {

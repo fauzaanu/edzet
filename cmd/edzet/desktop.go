@@ -174,7 +174,7 @@ func runDesktop() error {
 	var browserManager *browser.Manager
 	var browserService *desktop.BrowserService
 	domain := app.NewWorkspace(workspace, app.EventPublisher(func(event app.WorkspaceChangedEvent) {
-		if event.Operation == "open_folder" && phone != nil {
+		if phone != nil && (event.Operation == "open_folder" || event.Operation == "remove_folder_card" || event.Operation == "update_project") {
 			phone.FolderOpened(context.Background())
 		}
 		if desktopApp != nil {
@@ -192,6 +192,15 @@ func runDesktop() error {
 		}
 		return navigateRemote(ctx, desktopApp.Event, projectID, documentID)
 	}, safeMode, remote.ListenLocal, remote.NewPairingStore(dir))
+	phone.SwitchProject = func(ctx context.Context, path string) (model.OpenFolder, error) {
+		if runtime.GOOS == "darwin" && ctx.Err() == nil && window != nil && !window.IsVisible() {
+			window.Show()
+		}
+		if desktopApp == nil {
+			return model.OpenFolder{}, errors.New("desktop unavailable")
+		}
+		return switchProjectRemote(ctx, desktopApp.Event, domain, path)
+	}
 	updates := updater.New(updater.Options{Progress: func(progress updater.Progress) {
 		if desktopApp != nil {
 			desktopApp.Event.Emit(updater.ProgressEvent, progress)

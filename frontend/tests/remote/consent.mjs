@@ -1,5 +1,6 @@
 // From frontend, with playwright-core on NODE_PATH, run node tests/remote/consent.mjs.
 import assert from 'node:assert/strict'
+import { mkdirSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
 import { build } from 'vite'
@@ -7,10 +8,13 @@ import { svelte } from '@sveltejs/vite-plugin-svelte'
 
 const { chromium } = createRequire(import.meta.url)('playwright-core')
 const output = resolve('../agentdocs/_remote-consent/pairing')
+mkdirSync(output, { recursive: true })
+
 const fixture = `
   export const isMac = true
-  export const studio = { projectId: 'sample', project: { name: 'Island notes' } }
-  const status = window.fixture = { state: 'off', mode: '', project: studio.project.name, relay: false, endpoint: '', localPort: 0, ephemeral: false, error: '', expiresAt: 0 }
+  export const studio = window.studioFixture = { projectId: 'sample', project: { name: 'Island notes' }, switching: false }
+  export function onWorkspaceChanged() { return () => {} }
+  const status = window.fixture = { state: 'off', mode: '', project: 'Island notes', relay: false, endpoint: '', localPort: 0, ephemeral: false, error: '', expiresAt: 0 }
   window.cfStatus = { available: false, version: '', installHint: 'brew install cloudflared' }
   window.calls = []
   function makeQR() {
@@ -60,7 +64,7 @@ const result = await build({
   plugins: [svelte(), {
     name: 'consent-fixture', enforce: 'pre',
     resolveId(id) {
-      if (/\/(ContextMenu\.svelte|workspace\.svelte|internal\/desktop)$/.test(id)) return '\0fixture'
+      if (/\/(ContextMenu\.svelte|workspace\.svelte|api\/workspace|internal\/desktop)$/.test(id)) return '\0fixture'
     },
     load(id) { if (id === '\0fixture') return fixture },
   }],
@@ -77,24 +81,32 @@ try {
     else if (file.fileName.endsWith('.css')) await page.addStyleTag({ content: file.source })
   }
   const button = name => page.getByRole('button', { name, exact: true })
+  const checkSingleRowRoutes = async label => {
+    const routes = page.locator('.routes button')
+    if (await routes.count() === 0) return
+    assert.equal(await routes.count(), 3, `${label}: expected 3 route pills`)
+    const tops = await routes.evaluateAll(els => els.map(el => el.getBoundingClientRect().top))
+    for (let i = 1; i < tops.length; i++) {
+      assert(Math.abs(tops[i] - tops[0]) <= 1, `${label}: route pills wrapped onto multiple rows: ${JSON.stringify(tops)}`)
+    }
+  }
   const shot = async name => {
     assert.equal(await page.getByRole('switch').count(), 0)
     assert.equal(await page.getByRole('checkbox').count(), 0)
-    if (!name.endsWith('restore-error')) {
-      assert(await scope.isVisible())
-      assert.match(await scope.innerText(), /view and control live Browser pages in this project, including sites where you’re signed in/)
-    }
+    const bodyText = await page.locator('main').innerText()
+    assert(!/[▸▼]/.test(bodyText), `${name}: disclosure chevron found in UI`)
     if (name.endsWith('confirm') || name.endsWith('restore-error')) {
-      assert.match(await page.getByRole('alert').innerText(), /Revoke access to this project’s Chat and files.*no longer be able to view or control live Browser pages, including sites where you’re signed in/)
+      assert.match(await page.getByRole('alert').innerText(), /Unpair this phone\?.*projects, AI chat, and live Browser pages/)
     }
-    assert(await page.locator('main').evaluate(el => el.scrollWidth <= el.clientWidth))
+    await checkSingleRowRoutes(name)
+    assert(await page.locator('main').evaluate(el => el.scrollWidth <= el.clientWidth), `${name}: horizontal overflow detected`)
     await page.locator('main').screenshot({ path: resolve(output, name + '.png') })
   }
   const refresh = changes => page.evaluate(async changes => {
     Object.assign(window.fixture, changes)
     await window.phone.refresh()
   }, changes)
-  const scope = page.getByText(/read and manage project chats.*desktop AI providers.*AI tools can change existing files/)
+
   for (const narrow of [false, true]) {
     const prefix = narrow ? 'narrow-' : 'normal-'
     if (narrow) {
@@ -104,19 +116,29 @@ try {
       })
       await refresh({ project: 'ދިވެހި ލިޔުން' })
     }
-    await scope.waitFor()
+
+    // Default Wi-Fi view (and verify pairing works with no project open).
+    await button('Show QR code').waitFor()
     await shot(prefix + 'default')
-    await button('Cloudflare Tunnel').click()
+
+    await page.evaluate(() => { window.studioFixture.project = undefined })
+    await refresh({ project: '' })
+    assert.equal(await button('Show QR code').isEnabled(), true, `${prefix}: pairing must stay enabled with no open project`)
+    await shot(prefix + 'no-project')
+    await page.evaluate(name => { window.studioFixture.project = { name } }, narrow ? 'ދިވެހި ލިޔުން' : 'Island notes')
+    await refresh({ project: narrow ? 'ދިވެހި ލިޔުން' : 'Island notes' })
+
+    // Cloudflare missing -> quick -> custom domain -> starting
+    await button('Cloudflare').click()
     await page.getByText('brew install cloudflared').waitFor()
     await shot(prefix + 'cf-missing')
     await page.evaluate(() => {
       window.cfStatus = { available: true, version: 'cloudflared version 2025.4.0', installHint: 'brew install cloudflared' }
     })
     await button('Check again').click()
-    await button('Quick Tunnel').click()
     await button('Start Quick Tunnel').waitFor()
     await shot(prefix + 'cf-quick')
-    await button('Named Tunnel').click()
+    await button('Use custom domain').click()
     await page.getByPlaceholder('edzet.example.com').fill('edzet.example.com')
     await page.getByPlaceholder('Paste Cloudflare Zero Trust token').fill('secret-sample-token')
     await shot(prefix + 'cf-named')
@@ -124,31 +146,38 @@ try {
     await page.getByText('Starting Cloudflare Tunnel…').waitFor()
     await shot(prefix + 'cf-starting')
     await button('Cancel').click()
-    await button('Custom Relay').click()
+
+    // Custom Relay
+    await button('Relay').click()
     await page.getByRole('textbox').fill('wss://relay.example.com')
     await shot(prefix + 'relay')
-    if (!narrow) await button('Same Wi-Fi').click()
-    await button('Connect phone').click()
+    if (!narrow) {
+      await button('Wi-Fi').click()
+      await button('Show QR code').click()
+    } else {
+      await button('Connect').click()
+    }
     await page.getByRole('img').waitFor()
-    await scope.waitFor()
     await shot(prefix + 'scan')
+
+    // Expired -> re-start -> connected -> reconnecting -> offline -> unpair confirm
     await refresh({ state: 'expired', qr: '' })
     await shot(prefix + 'expired')
-    await button('Same Wi-Fi').click()
-    await button('Connect phone').click()
+    await button('Wi-Fi').click()
+    await button('Show QR code').click()
     await refresh({ state: 'connected', qr: '' })
-    await scope.waitFor()
+    await page.getByText('Active project').waitFor()
     await shot(prefix + 'connected')
     await refresh({ state: 'disconnected' })
     await shot(prefix + 'reconnecting')
     await refresh({ state: 'paired' })
     await shot(prefix + 'offline')
-    await button('Unpair phone').click()
+    await button('Unpair').click()
     await shot(prefix + 'confirm')
     assert(await button('Cancel').evaluate(el => el === document.activeElement))
     await button('Cancel').click()
-    assert(await button('Unpair phone').evaluate(el => el === document.activeElement))
-    await button('Unpair phone').click()
+    assert(await button('Unpair').evaluate(el => el === document.activeElement))
+    await button('Unpair').click()
     await page.evaluate(() => {
       window.delayPoll = true
       window.phone.refresh()
@@ -156,20 +185,22 @@ try {
     })
     await button('Unpair').click()
     await page.evaluate(() => window.releasePoll())
-    await button('Connect phone').waitFor()
+    await button('Show QR code').waitFor()
     assert.equal(await page.evaluate(() => window.phone.paired), false)
     await page.evaluate(() => {
       window.cfStatus = { available: false, version: '', installHint: 'brew install cloudflared' }
     })
   }
+
   assert.deepEqual(await page.evaluate(() => window.calls), [
     ['startOptions', 'cloudflare_named'], ['stop'],
     ['start', ''], ['start', ''], ['stop'],
     ['startOptions', 'cloudflare_named'], ['stop'],
     ['start', 'wss://relay.example.com'], ['start', ''], ['stop'],
   ])
+
   await refresh({ state: 'disconnected', project: '', error: 'Could not restore the saved phone.' })
-  await button('Unpair phone').click()
+  await button('Unpair').click()
   await shot('narrow-restore-error')
   await page.evaluate(() => {
     document.querySelector('main').style.width = '530px'
@@ -177,7 +208,7 @@ try {
   })
   await shot('normal-restore-error')
   await button('Unpair').click()
-  await button('Connect phone').waitFor()
+  await button('Show QR code').waitFor()
 } finally {
   await browser.close()
 }

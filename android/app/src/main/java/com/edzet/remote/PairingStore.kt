@@ -14,7 +14,7 @@ import javax.crypto.spec.GCMParameterSpec
 import org.json.JSONObject
 
 // No editor state, file names, or QR bootstrap key are retained. The resumption
-// key is issued inside the first authenticated list reply and scoped to one project.
+// key is device-scoped; projectId and projectName are optional display hints.
 internal class Pairing(
     val origin: String,
     val projectId: String,
@@ -81,7 +81,7 @@ internal class PairingStore(context: Context) {
             val obj = JSONObject(plain.decodeToString())
             val origin = obj.getString("origin")
             phoneUrl(origin)
-            return Pairing(origin, obj.getString("projectId"), obj.getString("projectName"),
+            return Pairing(origin, obj.optString("projectId"), obj.optString("projectName"),
                 pairingKey(obj.getString("key")))
         } finally { plain.fill(0) }
     }
