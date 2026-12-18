@@ -55,6 +55,7 @@ func CheckDeck(deck Deck, extraLayouts map[string]LayoutDef) CheckReport {
 	}
 	w, h := Dimensions(deck.Settings.Size)
 	theme := deck.Settings.Theme
+	typography := ResolveTheme(theme).Type
 	allowedColors := themeAllowedColors(theme)
 
 	report := CheckReport{
@@ -150,7 +151,7 @@ func CheckDeck(deck Deck, extraLayouts map[string]LayoutDef) CheckReport {
 					})
 				}
 
-				fontSize := 22.0
+				fontSize := typography.Scale.Body
 				bold := false
 				fgHex := roles.OnSurface
 				if el.Style != nil {
@@ -200,31 +201,16 @@ func CheckDeck(deck Deck, extraLayouts map[string]LayoutDef) CheckReport {
 					})
 				}
 
-				// Word & bullet density + estimated overflow.
 				ps := Paragraphs(el.Text)
-				estHeight := 0.0
 				for _, p := range ps {
-					plain := p.Plain()
-					wordCount += len(strings.Fields(plain))
-					if p.List == "bullet" || p.List == "number" {
+					wordCount += len(strings.Fields(p.Plain()))
+					if p.List != "" {
 						bulletCount++
 					}
-					charFactor := 0.56
-					lineH := 1.35
-					if HasThaana(plain) {
-						charFactor = 0.68
-						lineH = 1.65
-					}
-					charsPerLine := math.Max(1, math.Floor(el.W/(fontSize*charFactor)))
-					linesNeeded := math.Max(1, math.Ceil(float64(len([]rune(plain)))/charsPerLine))
-					estHeight += linesNeeded * fontSize * lineH
 				}
-				if el.H > 0 && estHeight > el.H*1.18 {
-					report.Findings = append(report.Findings, Finding{
-						Severity: "warning", Code: "text_overflow", SlideIndex: i, SlideID: slide.ID, ElementID: el.ID,
-						Message:    fmt.Sprintf("Estimated text height (%.0fpx) exceeds box %q height (%.0fpx)", estHeight, el.ID, el.H),
-						Suggestion: "Shorten copy, split across slides, or enlarge the text box",
-					})
+				for _, issue := range checkTextFit(el, ps, fontSize, bold, typography) {
+					issue.SlideIndex, issue.SlideID, issue.ElementID = i, slide.ID, el.ID
+					report.Findings = append(report.Findings, issue)
 				}
 			}
 		}

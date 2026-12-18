@@ -432,14 +432,14 @@ func registerPresentationTools(cat *toolCatalog, w *app.Workspace, e *app.Export
 		return fitDeckDesignList(reg), nil
 	})
 
-	readOnlyPresentationTool(cat, "check_presentation", "Run deterministic design checks on a saved presentation, returning a score, variety metrics, and actionable findings (contrast, overflow, repetition, accessibility).", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
+	readOnlyPresentationTool(cat, "check_presentation", "Presentation doctor. Always run after creating or editing a deck and again after repairs. Returns estimated text clipping and word splits by slide and element with suggested dimensions, plus contrast, variety, accessibility and score.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
 		ID string `json:"id"`
 	}) (*sdk.CallToolResult, presentations.CheckReport, error) {
 		rep, err := w.CheckPresentation(ctx, cat.plugins, in.ID)
 		return nil, rep, err
 	})
 
-	tool(cat, "presentations", "create_presentation", "Create a slide deck as an .edzet file in the vault root or a folder. Picks a non-default Design System v2 theme deterministically when design/theme is omitted. Supports v2 declarative layouts, slots, variants, sections, and backgrounds as well as legacy placeholders.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
+	tool(cat, "presentations", "create_presentation", "Create a slide deck as an .edzet file in the vault root or a folder. Picks a non-default Design System v2 theme deterministically when design/theme is omitted. Supports v2 declarative layouts, slots, variants, sections, and backgrounds as well as legacy placeholders. Always run edzet_check_presentation on the finished deck and after fixes.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
 		ProjectID string                             `json:"projectId,omitempty" jsonschema:"Workspace ID; omit for the open folder"`
 		FolderID  *string                            `json:"folderId,omitempty"`
 		Title     string                             `json:"title"`
