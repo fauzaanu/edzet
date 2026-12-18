@@ -43,7 +43,14 @@ func prepare(s Spec, d Source) ([]field, error) {
 
 // Plan only observed crossings. Each leaf caches its ordered prefix pairs.
 // Counting their sizes first lets all drill lists share one allocation.
-func plan(ctx context.Context, s Spec, d Source, r ranking, limit, width int) ([]*bucket, []uint16, int, error) {
+type layout struct {
+	buckets []*bucket
+	ids     []uint16
+	refs    int
+	columns order
+}
+
+func plan(ctx context.Context, s Spec, d Source, r ranking, limit, width int) (layout, error) {
 	columns := newAxis(s.Columns, s, d)
 	order := order{}
 	cells := map[cell]int{}
@@ -52,11 +59,11 @@ func plan(ctx context.Context, s Spec, d Source, r ranking, limit, width int) ([
 	refs := 0
 	for i, j := range r.ids {
 		if i%256 == 0 && ctx.Err() != nil {
-			return nil, nil, 0, ctx.Err()
+			return layout{}, ctx.Err()
 		}
 		c, err := columns.key(i, d.id(i))
 		if err != nil {
-			return nil, nil, 0, err
+			return layout{}, err
 		}
 		g := r.entries[j].key
 		key := cell{g, c}
@@ -76,7 +83,7 @@ func plan(ctx context.Context, s Spec, d Source, r ranking, limit, width int) ([
 					if !exists {
 						n = len(buckets)
 						if n >= limit {
-							return nil, nil, 0, sizeError()
+							return layout{}, sizeError()
 						}
 						cells[k] = n
 						buckets = append(buckets, &bucket{key: k, fields: make([]population, width)})
@@ -92,31 +99,10 @@ func plan(ctx context.Context, s Spec, d Source, r ranking, limit, width int) ([
 		}
 		refs += len(buckets[index].targets) * width
 		if refs > maxReferences {
-			return nil, nil, 0, fmt.Errorf("pivot exceeds %d drill references, reduce fields, subtotals or source rows", maxReferences)
+			return layout{}, fmt.Errorf("pivot exceeds %d drill references, reduce fields, subtotals or source rows", maxReferences)
 		}
 	}
-	sorted := slices.Clone(buckets)
-	slices.SortFunc(sorted, func(a, b *bucket) int {
-		if a.key.group != b.key.group {
-			return r.order.compare(a.key.group, b.key.group)
-		}
-		return order.compare(a.key.column, b.key.column)
-	})
-	// Rewrite the leaf lookup to display order once per bucket.
-	for i, b := range sorted {
-		cells[b.key] = i
-	}
-	remap := make([]uint16, len(buckets))
-	for i, b := range buckets {
-		remap[i] = uint16(cells[b.key])
-	}
-	for i, id := range ids {
-		if i%1024 == 0 && ctx.Err() != nil {
-			return nil, nil, 0, ctx.Err()
-		}
-		ids[i] = remap[id]
-	}
-	return sorted, ids, refs, nil
+	return layout{buckets, ids, refs, order}, nil
 }
 
 // Run computes an exact sparse pivot. An error or cancellation returns no rows.
@@ -138,20 +124,21 @@ func Run(ctx context.Context, s Spec, d Source) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	buckets, ids, refs, err := plan(ctx, s, d, ranks, limit, width)
+	layout, err := plan(ctx, s, d, ranks, limit, width)
 	if err != nil {
 		return Result{}, err
 	}
+	buckets := layout.buckets
 	out := Result{Excluded: map[string]map[string]int{}, Rows: make([]Row, 0, len(buckets)*width*len(s.Measures))}
 	grand := make([]stat, width)
-	arena := make([]int, refs)
+	arena := make([]int, layout.refs)
 	for _, b := range buckets {
 		for j := range b.fields {
 			b.fields[j].ids = arena[:0:b.size]
 			arena = arena[b.size:]
 		}
 	}
-	for i, index := range ids {
+	for i, index := range layout.ids {
 		if i%128 == 0 && ctx.Err() != nil {
 			return Result{}, ctx.Err()
 		}
@@ -175,6 +162,13 @@ func Run(ctx context.Context, s Spec, d Source) (Result, error) {
 			}
 		}
 	}
+	// Finish source-order accumulation before switching to display order.
+	slices.SortFunc(buckets, func(a, b *bucket) int {
+		if a.key.group != b.key.group {
+			return ranks.order.compare(a.key.group, b.key.group)
+		}
+		return layout.columns.compare(a.key.column, b.key.column)
+	})
 	// Reserve each running list once so all prefixes share storage.
 	running := map[path][]population{}
 	if s.ShowAs == "running" {

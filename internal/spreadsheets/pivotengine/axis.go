@@ -153,7 +153,7 @@ type rank struct {
 
 type ranking struct {
 	ids     []uint32
-	entries []rank
+	entries []*rank
 	order   order
 }
 
@@ -162,6 +162,8 @@ func rankRows(ctx context.Context, s Spec, d Source, first field, limit int) (ra
 	index := map[path]int{}
 	ranked := s.Top > 0 || s.Sort != "source"
 	r := ranking{ids: make([]uint32, d.Rows), order: order{}}
+	// Allocate stable blocks so appending a new key never copies all stats.
+	var block []rank
 	bytesLeft := 16 << 20
 	for i := range d.Rows {
 		if i%256 == 0 && ctx.Err() != nil {
@@ -188,7 +190,12 @@ func rankRows(ctx context.Context, s Spec, d Source, first field, limit int) (ra
 				return ranking{}, fmt.Errorf("pivot ranking exceeds group or label budget, filter or bin the row keys")
 			}
 			index[p] = j
-			r.entries = append(r.entries, rank{key: p})
+			if len(block) == 0 {
+				block = make([]rank, min(256, d.Rows-j))
+			}
+			block[0].key = p
+			r.entries = append(r.entries, &block[0])
+			block = block[1:]
 		}
 		r.ids[i] = uint32(j)
 		if ranked {
@@ -200,7 +207,7 @@ func rankRows(ctx context.Context, s Spec, d Source, first field, limit int) (ra
 	for i := range list {
 		list[i] = i
 		if ranked {
-			e := &r.entries[i]
+			e := r.entries[i]
 			score, status := e.stat.estimate(s.Measures[0])
 			if status != "ok" && status != "insufficient" {
 				return ranking{}, fmt.Errorf("pivot ranking %s, choose a different first measure", status)
@@ -210,7 +217,7 @@ func rankRows(ctx context.Context, s Spec, d Source, first field, limit int) (ra
 	}
 	byScore := func(ascending bool) func(int, int) int {
 		return func(i, j int) int {
-			a, b := &r.entries[i], &r.entries[j]
+			a, b := r.entries[i], r.entries[j]
 			if a.valid != b.valid {
 				if a.valid {
 					return -1

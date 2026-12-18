@@ -147,3 +147,68 @@ func TestRunningAndPercent(t *testing.T) {
 		}
 	}
 }
+
+func TestSQLiteWindows(t *testing.T) {
+	var f struct {
+		Rows     [][]any
+		Expected []struct {
+			Label, Month, Field   string
+			Raw, Percent, Running *float64
+			N, Missing, Seen      int
+			IDs, Cumulative       []int
+		}
+	}
+	b, err := os.ReadFile("testdata/windows.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = json.Unmarshal(b, &f); err != nil {
+		t.Fatal(err)
+	}
+	var ids []int
+	var regions, dates, amount, units []Value
+	for _, row := range f.Rows {
+		ids = append(ids, int(row[0].(float64)))
+		regions = append(regions, txt(row[1].(string)))
+		date, err := time.Parse(time.DateOnly, row[2].(string))
+		if err != nil {
+			t.Fatal(err)
+		}
+		dates = append(dates, num(float64(date.Unix()/86400+25569)))
+		x := Value{}
+		if row[3] != nil {
+			x = num(row[3].(float64))
+		}
+		amount = append(amount, x)
+		units = append(units, num(row[4].(float64)))
+	}
+	d := source(regions, dates, amount, units)
+	d.RowIDs = ids
+	s := Spec{Groups: []string{"A"}, Columns: []string{"B"}, DateBins: map[string]string{"B": "month"}, Values: []string{"C"}, Calculations: []Calculation{{"ratio", "C", "/", "D"}}, Top: 2, Sort: "descending"}
+	equal := func(a, b *float64) bool {
+		if a == nil || b == nil {
+			return a == b
+		}
+		return math.Abs(*a-*b) <= 1e-12+1e-9*math.Abs(*b)
+	}
+	for _, mode := range []string{"value", "running", "percent"} {
+		s.ShowAs = mode
+		rows := run(t, s, d).Rows
+		if len(rows) != len(f.Expected) {
+			t.Fatal(len(rows))
+		}
+		for i, r := range rows {
+			e := f.Expected[i]
+			value, drill, missing := e.Raw, e.IDs, e.Missing
+			if mode == "running" {
+				value, drill, missing = e.Running, e.Cumulative, e.Seen-len(e.Cumulative)
+			}
+			if mode == "percent" {
+				value = e.Percent
+			}
+			if r.Group[0] != e.Label || r.Column[0] != e.Month || r.Field != e.Field || !equal(r.Raw, e.Raw) || !equal(r.Estimate, value) || r.Count != len(drill) || r.Missing != missing || !slices.Equal(r.SourceRows(), drill) || (r.Status == "ok") != (value != nil) {
+				t.Fatalf("%s row %d: got %+v, want %+v", mode, i, r, e)
+			}
+		}
+	}
+}
