@@ -50,7 +50,7 @@ export interface CallTarget {
 
 const writeTool = /^edzet_(update|edit|create|delete|restore|import|apply|duplicate|move|reorder|batch|toggle|enable|disable|reload|call_plugin|set_slide|add_slide|set_presentation_sections|write_range|add_sheet|rename_sheet|set_sheet_rtl|set_document_meta|convert_to_merge_fields|configure_merge)/
 const presentationTool = /^edzet_(get_presentation|check_presentation|render_slide|get_slide|set_slide|set_slide_notes|add_slide|delete_slide|reorder_slides|update_presentation_theme|set_presentation_sections|export_presentation)$/
-const spreadsheetTool = /^edzet_(list_sheets|read_range|write_range|add_sheet|rename_sheet|delete_sheet|set_sheet_rtl|export_spreadsheet|list_charts|get_chart|profile_range|preview_chart|apply_chart_changes|export_chart)$/
+const spreadsheetTool = /^edzet_(list_sheets|read_range|write_range|add_sheet|rename_sheet|delete_sheet|set_sheet_rtl|export_spreadsheet|list_charts|get_chart|run_analysis|get_analysis|profile_range|preview_chart|apply_chart_changes|export_chart)$/
 const createTools: Record<string, ItemKind> = {
   edzet_create_presentation: 'presentation',
   edzet_create_spreadsheet: 'spreadsheet',
@@ -226,7 +226,8 @@ function sheetRef(toolName: string, args: Json | undefined): ItemRef | undefined
   // stream can also carry the original batch of changes.
   const change = Array.isArray(args?.changes) ? record(args.changes[0]) : undefined
   const chartId = text(args?.chartId) ?? text(change?.chartId)
-  const source = text(args?.range) ?? text(change?.range)
+  const analysis = Array.isArray(args?.analyses) ? record(args.analyses[0]) : undefined
+  const source = text(args?.range) ?? text(change?.range) ?? text(record(args?.spec ?? analysis?.spec)?.range)
   const split = source ? splitRange(source) : undefined
   const sheet = text(args?.sheet) ?? split?.sheet
   // The grid selects one rectangle. Never highlight intervening, unbound columns.

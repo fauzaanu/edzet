@@ -297,7 +297,7 @@ func openLine(c WritingContext) string {
 		if c.Open == nil {
 			return "Spreadsheet: edzet_list_sheets, edzet_read_range, edzet_write_range with version. Search edzet_preview_chart and edzet_apply_chart_changes.\n"
 		}
-		return fmt.Sprintf("Open spreadsheet: id=%s title=%q sheets=%s. Edit it in place with edzet_list_sheets, edzet_read_range, edzet_write_range, edzet_add_sheet, edzet_rename_sheet, edzet_delete_sheet and edzet_set_sheet_rtl; call edzet_create_spreadsheet only when the user asks for a separate new workbook. For charts, discover edzet_list_charts, edzet_preview_chart and edzet_apply_chart_changes.\n",
+		return fmt.Sprintf("Open spreadsheet: id=%s title=%q sheets=%s. Edit it in place with edzet_list_sheets, edzet_read_range, edzet_write_range, edzet_add_sheet, edzet_rename_sheet, edzet_delete_sheet and edzet_set_sheet_rtl; call edzet_create_spreadsheet only when the user asks for a separate new workbook. For statistics and pivots, use edzet_run_analysis and edzet_get_analysis. For charts and saving recipes, discover edzet_list_charts, edzet_preview_chart and edzet_apply_chart_changes.\n",
 			c.Open.ID, c.Open.Title, quotedList(c.Open.Sheets))
 	case model.DocumentBrowser:
 		if c.Open == nil {

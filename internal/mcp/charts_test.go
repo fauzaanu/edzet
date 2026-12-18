@@ -106,7 +106,7 @@ func TestChartToolsHybridAccessAndFollow(t *testing.T) {
 	}
 	access := grant(doc.ProjectID, true)
 	reader := overHTTP(t, access.URL, access.Token)
-	for _, name := range []string{"list_charts", "get_chart", "profile_range", "preview_chart"} {
+	for _, name := range []string{"list_charts", "get_chart", "profile_range", "preview_chart", "run_analysis", "get_analysis"} {
 		if !slices.Contains(found(t, reader, `{"names":["edzet_`+name+`"]}`), "edzet_"+name) {
 			t.Fatalf("missing read tool %s", name)
 		}
@@ -140,6 +140,20 @@ func TestChartToolsHybridAccessAndFollow(t *testing.T) {
 		}
 	}
 	check("preview_chart")
+	analysis := dispatched[app.AnalysisResult](t, reader, "run_analysis", `{`+versioned(doc.ID, written.Version)+`,"spec":{"id":"private","schema":1,"method":"summary","values":["B"],"range":"A1:B2"}}`)
+	if analysis.Total < 1 || len(events) != 2 {
+		t.Fatal("missing analysis or live events")
+	}
+	{
+		ev, done := <-events, <-events
+		if ev.Status != "Running" || done.Status != "Done" || ev.CallID != done.CallID || done.Arguments != "" {
+			t.Fatal("unexpected analysis lifecycle")
+		}
+		args := decode[map[string]string](t, []byte(ev.Arguments))
+		if len(args) != 3 || args["id"] != doc.ID || args["sheet"] != "Data" || args["range"] != "A1:B2" {
+			t.Fatal("analysis sent more than owner and range")
+		}
+	}
 	denied := grant("different-project", false)
 	other := overHTTP(t, denied.URL, denied.Token)
 	wantError(t, dispatch(t, other, "list_charts", `{"id":"`+doc.ID+`"}`), model.ErrValidation)
@@ -223,5 +237,29 @@ func TestChartCatalogMatchesRegistry(t *testing.T) {
 				t.Fatalf("%s chart marks differ from registry", name)
 			}
 		}
+	}
+}
+
+func TestSavedAnalysisStdio(t *testing.T) {
+	t.Setenv("EDZET_VAULT_DIR", t.TempDir())
+	session := stdioFull(t, t.TempDir())
+	doc := decode[sheetList](t, successful(t, session, "create_spreadsheet", `{"title":"Pivot","sheetName":"Data"}`))
+	written := decode[app.WriteRangeResult](t, successful(t, session, "write_range", `{`+versioned(doc.ID, doc.Version)+`,"range":"A1","values":[["Name","Count"],["A","2"],["A","3"],["B","=1/0"]]}`))
+	target := versioned(doc.ID, written.Version)
+	spec := `{"id":"one","method":"pivot","schema":1,"range":"A1:B4","groups":["A"],"values":["B"]}`
+	result := decode[app.AnalysisResult](t, successful(t, session, "run_analysis", `{`+target+`,"spec":`+spec+`,"limit":1,"resultIndex":0}`))
+	if result.Total != 2 || !slices.Equal(result.SourceRows, []int{2, 3}) || *result.Results[0].Estimate != 5 {
+		t.Fatal(result)
+	}
+	batch := target + `,"analyses":[{"analysisId":"one","op":"create","spec":` + spec + `,"previewHash":"` + result.PreviewHash + `"}]`
+	plan := decode[app.ChartPlan](t, successful(t, session, "preview_chart", `{`+batch+`}`))
+	saved := decode[app.ChartApplied](t, successful(t, session, "apply_chart_changes", `{`+batch+`,"previewHash":"`+plan.PreviewHash+`","idempotencyKey":"save"}`))
+	got := decode[app.AnalysisResult](t, successful(t, session, "get_analysis", `{"id":"`+doc.ID+`","analysisId":"one","offset":1}`))
+	if got.Version != saved.Version || got.SourceChanged || len(got.Results) != 1 || got.Results[0].Missing != 1 {
+		t.Fatal(got)
+	}
+	ids := decode[app.ChartList](t, successful(t, session, "list_charts", `{"id":"`+doc.ID+`"}`)).AnalysisIDs
+	if !slices.Equal(ids, []string{"one"}) {
+		t.Fatal(ids)
 	}
 }

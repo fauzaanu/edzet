@@ -125,7 +125,7 @@ func followResult(name string, result *sdk.CallToolResult) string {
 // actual run grant before asking the desktop to reveal a document.
 func chartActivity(ctx context.Context, cat *toolCatalog, name string, raw json.RawMessage, redact func(string) string) (string, bool) {
 	switch name {
-	case "edzet_list_charts", "edzet_get_chart", "edzet_profile_range", "edzet_preview_chart", "edzet_apply_chart_changes", "edzet_export_chart":
+	case "edzet_run_analysis", "edzet_get_analysis", "edzet_list_charts", "edzet_get_chart", "edzet_profile_range", "edzet_preview_chart", "edzet_apply_chart_changes", "edzet_export_chart":
 	default:
 		return "", false
 	}
@@ -134,12 +134,18 @@ func chartActivity(ctx context.Context, cat *toolCatalog, name string, raw json.
 		return "{}", true
 	}
 	var in struct {
-		ID         string `json:"id"`
-		Sheet      string `json:"sheet,omitempty"`
-		Range      string `json:"range,omitempty"`
-		ChartID    string `json:"chartId,omitempty"`
-		Background bool   `json:"background,omitempty"`
-		Changes    []struct {
+		ID         string                  `json:"id"`
+		Sheet      string                  `json:"sheet,omitempty"`
+		Range      string                  `json:"range,omitempty"`
+		ChartID    string                  `json:"chartId,omitempty"`
+		Background bool                    `json:"background,omitempty"`
+		Spec       *struct{ Range string } `json:"spec,omitempty"`
+		AnalysisID string                  `json:"analysisId,omitempty"`
+		Analyses   []struct {
+			AnalysisID string
+			Spec       *struct{ Range string }
+		} `json:"analyses,omitempty"`
+		Changes []struct {
 			ChartID, Range string
 			SourceSheet    *string
 		} `json:"changes,omitempty"`
@@ -160,6 +166,29 @@ func chartActivity(ctx context.Context, cat *toolCatalog, name string, raw json.
 			in.Sheet = meta.Sheets[meta.Active].Name
 		}
 	}
+	if len(in.Analyses) > 0 {
+		in.Spec = in.Analyses[0].Spec
+		in.AnalysisID = in.Analyses[0].AnalysisID
+	}
+	if in.Spec != nil {
+		in.Range = in.Spec.Range
+	} else if in.AnalysisID != "" {
+		meta, _ := spreadsheets.SplitStored(doc.Body)
+		for _, owner := range meta.Sheets {
+			if !strings.EqualFold(owner.Name, in.Sheet) {
+				continue
+			}
+			for _, a := range owner.Analyses {
+				if a.ID == in.AnalysisID {
+					in.Range = a.Range
+					break
+				}
+			}
+		}
+	}
+	in.Spec = nil
+	in.Analyses = nil
+	in.AnalysisID = ""
 	if len(in.Changes) > 0 {
 		first := in.Changes[0]
 		in.ChartID, in.Range = first.ChartID, first.Range

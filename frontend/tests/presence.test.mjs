@@ -204,7 +204,7 @@ test('chart calls follow the sheet and chart during dispatch without changing th
   const scope = { projectId: 'p', documentId: 'note' }
   presence.start('charts', 'chat', 'codex', scope)
   for (const [name, fields] of Object.entries({
-    list_charts: {}, get_chart: { chartId: 'sales' }, profile_range: { range: 'A1:O203' },
+    run_analysis: { range: 'A1:O203' }, get_analysis: { range: 'B1:C6' }, list_charts: {}, get_chart: { chartId: 'sales' }, profile_range: { range: 'A1:O203' },
     preview_chart: { range: 'A1:O203', chartId: 'sales' },
     apply_chart_changes: { chartId: 'sales' }, export_chart: { chartId: 'sales' },
   })) {
@@ -224,6 +224,10 @@ test('chart calls follow the sheet and chart during dispatch without changing th
   assert.deepEqual(helpers.callTarget('edzet_apply_chart_changes', args({ id: 'book',
     changes: [{ chartId: 'monthly', range: "'Sales, Q2'!B2:B9, D2:E9" }] })).item,
   { sheet: 'Sales, Q2', chartId: 'monthly', range: 'B2:B9' })
+  for (const [name, fields] of [['run_analysis', { spec: { range: 'A1:B7' } }], ['preview_chart', { analyses: [{ spec: { range: 'A1:B7' } }] }]]) {
+    assert.deepEqual(helpers.callTarget('edzet_' + name, args({ id: 'book', sheet: 'Data', ...fields })).item,
+      { sheet: 'Data', range: 'A1:B7' })
+  }
   presence.end('charts')
 })
 
