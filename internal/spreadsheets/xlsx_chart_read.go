@@ -1,0 +1,383 @@
+package spreadsheets
+
+import (
+	"encoding/json"
+	"encoding/xml"
+	"errors"
+	"fmt"
+	"io"
+	"path"
+	"slices"
+	"strconv"
+	"strings"
+)
+
+type xlsxOpen func(string) (io.ReadCloser, error)
+
+// Follow only the two local, typed edges from a worksheet to its charts.
+// Neither external URLs nor targets outside xl/ are ever dereferenced.
+func drawingRelationships(open xlsxOpen, owner, kind string) (map[string]string, error) {
+	var rels struct {
+		XMLName xml.Name `xml:"Relationships"`
+		Items   []struct {
+			ID     string `xml:"Id,attr"`
+			Type   string `xml:"Type,attr"`
+			Target string `xml:"Target,attr"`
+			Mode   string `xml:"TargetMode,attr"`
+		} `xml:"Relationship"`
+	}
+	name := path.Join(path.Dir(owner), "_rels", path.Base(owner)+".rels")
+	if _, err := decodeDrawingPart(open, name, &rels); err != nil {
+		return nil, err
+	}
+	targets := map[string]string{}
+	for _, rel := range rels.Items {
+		if rel.Type != nsRelationships+"/"+kind {
+			continue
+		}
+		if rel.ID == "" || targets[rel.ID] != "" || rel.Mode != "" && rel.Mode != "Internal" || strings.ContainsAny(rel.Target, "\\:#?%") {
+			return nil, fmt.Errorf("invalid or external %s relationship", kind)
+		}
+		target := path.Join(path.Dir(owner), rel.Target)
+		if strings.HasPrefix(rel.Target, "/") {
+			target = strings.TrimPrefix(rel.Target, "/")
+		}
+		if path.Clean(target) != target || !strings.HasPrefix(target, "xl/") || path.Ext(target) != ".xml" {
+			return nil, fmt.Errorf("invalid %s target", kind)
+		}
+		targets[rel.ID] = target
+	}
+	return targets, nil
+}
+
+// Count structural elements before the decoder can allocate slices. Cached
+// points remain untrusted and are skipped. Live cell references are authoritative.
+type chartTokens struct {
+	d                                             *xml.Decoder
+	depth, series, anchors, relationships, groups int
+	features                                      map[string]bool
+}
+
+func (r *chartTokens) Token() (xml.Token, error) {
+	tok, err := r.d.Token()
+	if err != nil {
+		return tok, err
+	}
+	if r.d.InputOffset() > maxChartXML {
+		return nil, fmt.Errorf("chart XML exceeds %d MiB", maxChartXML>>20)
+	}
+	switch t := tok.(type) {
+	case xml.StartElement:
+		r.depth++
+		switch t.Name.Local {
+		case "ser":
+			r.series++
+		case "oneCellAnchor", "twoCellAnchor", "absoluteAnchor":
+			r.anchors++
+		case "Relationship":
+			r.relationships++
+		case "extLst", "dPt", "dLbls", "externalData", "pivotSource", "manualLayout", "pictureOptions", "gradFill", "pattFill", "logBase", "min", "max", "majorUnit", "minorUnit", "dispEq", "dispRSqr", "intercept", "forward", "backward", "explosion", "trendlineLbl":
+			r.features[t.Name.Local] = true
+		case "dispBlanksAs", "smooth", "symbol":
+			for _, attr := range t.Attr {
+				if attr.Name.Local == "val" {
+					if t.Name.Local == "dispBlanksAs" && attr.Value != "gap" || t.Name.Local == "smooth" && attr.Value != "0" && attr.Value != "false" || t.Name.Local == "symbol" && attr.Value != "none" {
+						r.features[t.Name.Local] = true
+					}
+				}
+			}
+		}
+		if r.depth <= 4 {
+			r.groups++
+		}
+		if r.depth > 64 || r.series > MaxChartSeries || r.anchors > maxXLSXCharts || r.relationships > maxXLSXParts || r.groups > maxXLSXParts*4 {
+			return nil, fmt.Errorf("excessive XLSX drawing structure")
+		}
+	case xml.EndElement:
+		r.depth--
+	case xml.Directive:
+		return nil, fmt.Errorf("directives are not allowed in chart XML")
+	}
+	return tok, nil
+}
+
+func decodeDrawingPart(open xlsxOpen, name string, value any) (map[string]bool, error) {
+	reader, err := open(name)
+	if err != nil {
+		return nil, err
+	}
+	defer reader.Close()
+	tokens := &chartTokens{d: xml.NewDecoder(io.LimitReader(reader, maxChartXML+1)), features: map[string]bool{}}
+	d := xml.NewTokenDecoder(tokens)
+	if err := d.Decode(value); err != nil {
+		return nil, err
+	}
+	for {
+		t, err := d.Token()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+		if _, ok := t.(xml.StartElement); ok {
+			return nil, fmt.Errorf("extra XML root in drawing")
+		}
+	}
+	return tokens.features, nil
+}
+
+func readDrawings(open xlsxOpen, owner, id string, sheet *Sheet, report *XLSXReport) error {
+	targets, err := drawingRelationships(open, owner, "drawing")
+	if err != nil {
+		return err
+	}
+	drawing := targets[id]
+	if drawing == "" {
+		return fmt.Errorf("missing drawing relationship")
+	}
+	var doc struct {
+		XMLName xml.Name     `xml:"http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing wsDr"`
+		Anchors []xlsxAnchor `xml:",any"`
+	}
+	if _, err := decodeDrawingPart(open, drawing, &doc); err != nil {
+		return err
+	}
+	var charts map[string]string
+	ids := map[string]bool{}
+	for i, anchor := range doc.Anchors {
+		rid := anchor.Frame.Chart.ID
+		if rid == "" {
+			continue
+		}
+		if charts == nil {
+			charts, err = drawingRelationships(open, drawing, "chart")
+			if err != nil {
+				return err
+			}
+		}
+		if charts[rid] == "" {
+			return fmt.Errorf("missing chart relationship")
+		}
+		if report.Charts >= maxXLSXCharts || len(report.Losses) > maxXLSXCharts*8 {
+			return fmt.Errorf("too many XLSX charts or unsupported properties")
+		}
+		var source xlsxChart
+		features, err := decodeDrawingPart(open, charts[rid], &source)
+		if err != nil {
+			return err
+		}
+		id := fmt.Sprintf("xlsx-%d", i+1)
+		if original, ok := strings.CutPrefix(anchor.Frame.NonVisual.Name, chartNamePrefix); ok && original != "" {
+			id = original
+		}
+		if ids[id] {
+			return fmt.Errorf("duplicate chart identity")
+		}
+		ids[id] = true
+		chart := Chart{Schema: ChartSchema, ID: id, Title: source.Title.text(), Description: anchor.Frame.NonVisual.Description}
+		if !anchor.valid() {
+			report.loss(sheet.Name, id, "anchor", "Unsupported anchor, using a default position")
+		} else {
+			raw, err := json.Marshal(anchor)
+			if err != nil {
+				return err
+			}
+			chart.Extra = map[string]any{xlsxAnchorKey: string(raw)}
+		}
+		if source.Title.Formula != "" {
+			features["linkedTitle"] = true
+		}
+		if err := source.bind(&chart, sheet.Name, features); err != nil {
+			report.loss(sheet.Name, id, "binding", err.Error())
+			continue
+		}
+		if err := ValidateChart(chart); err != nil {
+			report.loss(sheet.Name, id, "invalid_chart", err.Error())
+			continue
+		}
+		for _, feature := range sortedFeatures(features) {
+			report.loss(sheet.Name, id, "property", "Unsupported chart property "+feature)
+		}
+		sheet.Charts = append(sheet.Charts, chart)
+		report.Charts++
+	}
+	return nil
+}
+
+func sortedFeatures(features map[string]bool) []string {
+	names := make([]string, 0, len(features))
+	for name := range features {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	return names
+}
+
+func chartFormula(formula, sheet string) (Range, error) {
+	name, ref, err := SplitSheetRef(formula)
+	if err != nil || !strings.EqualFold(name, sheet) {
+		return Range{}, fmt.Errorf("chart requires a local sheet cell reference")
+	}
+	r, err := ParseRange(ref)
+	if err != nil || r.Cols() != 1 {
+		return Range{}, fmt.Errorf("chart requires one column per binding")
+	}
+	return r, nil
+}
+
+func (src xlsxChart) bind(c *Chart, sheet string, features map[string]bool) error {
+	axes := map[string]string{}
+	combo := false
+	for _, axis := range src.Plot.Axes {
+		if axis.Title.Formula != "" {
+			features["linkedTitle"] = true
+		}
+		if axis.Position.Value == "r" {
+			axes[axis.ID.Value] = "secondary"
+			c.SecondaryTitle = axis.Title.text()
+			combo = true
+		} else {
+			axes[axis.ID.Value] = "primary"
+			c.PrimaryTitle = axis.Title.text()
+			if c.PrimaryTitle != "" {
+				combo = true
+			}
+		}
+	}
+	var r Range
+	var hasCategory, hasHeader bool
+	var series []ChartSeries
+	for _, g := range src.Plot.Groups {
+		var mark string
+		switch g.XMLName.Local {
+		case "barChart":
+			if g.Direction.Value != "col" {
+				return fmt.Errorf("horizontal bars need another orientation")
+			}
+			mark = "column"
+		case "pieChart":
+			mark = "pie"
+		case "lineChart":
+			mark = "line"
+		case "areaChart":
+			mark = "area"
+			combo = true
+		case "layout", "catAx", "spPr", "extLst":
+			continue
+		default:
+			return fmt.Errorf("unsupported chart family or coordinate system")
+		}
+		if g.Grouping.Value != "" && g.Grouping.Value != "clustered" && g.Grouping.Value != "standard" {
+			return fmt.Errorf("stacked series require a different baseline")
+		}
+		if c.Type == "" {
+			c.Type = mark
+		} else if c.Type != mark {
+			if mark == "pie" || c.Type == "pie" {
+				return fmt.Errorf("mixed pies are unsupported")
+			}
+			combo = true
+		}
+		axis := "primary"
+		for _, a := range g.AxisIDs {
+			if name, ok := axes[a.Value]; ok {
+				axis = name
+			}
+		}
+		for _, s := range g.Series {
+			values, err := chartFormula(s.Values, sheet)
+			if err != nil {
+				return err
+			}
+			cat := s.Categories
+			if cat == "" {
+				cat = s.NumericCategories
+			}
+			if len(series) == 0 {
+				r = values
+				hasCategory = cat != ""
+				hasHeader = s.Header != ""
+				if hasCategory {
+					r.Start.Col--
+				}
+				if hasHeader {
+					r.Start.Row--
+				}
+				if r.Start.Row < 0 || r.Start.Col < 0 {
+					return fmt.Errorf("invalid source rectangle")
+				}
+			} else if hasCategory != (cat != "") || hasHeader != (s.Header != "") || !hasCategory {
+				return fmt.Errorf("series require consistent headers and a shared category column")
+			}
+			first := r.Start.Row + boolInt(hasHeader)
+			if values.Start.Row != first || values.End.Row != r.End.Row {
+				return fmt.Errorf("series use different row bounds")
+			}
+			if hasCategory {
+				cats, err := chartFormula(cat, sheet)
+				if err != nil || cats.Start.Col != r.Start.Col || cats.Start.Row != first || cats.End.Row != r.End.Row {
+					return fmt.Errorf("category references do not align")
+				}
+			}
+			if hasHeader {
+				header, err := chartFormula(s.Header, sheet)
+				if err != nil || header.Start.Col != values.Start.Col || header.Start.Row != r.Start.Row || header.Rows() != 1 {
+					return fmt.Errorf("series header must reference the preceding row")
+				}
+			}
+			if s.Name != "" {
+				features["literalSeriesName"] = true
+			}
+			r.End.Col = max(r.End.Col, values.Start.Col)
+			cfg := ChartSeries{Column: ColumnName(values.Start.Col), Axis: axis, Mark: mark}
+			if color := s.Fill.Value + s.Stroke.Value; color != "" {
+				if chartHex.MatchString("#"+color) && mark != "pie" {
+					cfg.Color = "#" + color
+					combo = true
+				} else {
+					features["color"] = true
+				}
+			}
+			if s.Trend.Value != "" {
+				if s.Trend.Value == "linear" && mark != "pie" {
+					cfg.Trend = true
+					combo = true
+				} else {
+					features["trendline"] = true
+				}
+			}
+			if s.ErrorType.Value != "" {
+				n, err := strconv.ParseFloat(s.Error.Value, 64)
+				if err == nil && n > 0 && s.ErrorType.Value == "fixedVal" && s.ErrorCenter.Value == "both" && mark != "pie" {
+					cfg.Error = n
+					combo = true
+				} else {
+					features["errorBars"] = true
+				}
+			}
+			series = append(series, cfg)
+		}
+	}
+	if len(series) == 0 || c.Type == "pie" && len(series) != 1 {
+		return fmt.Errorf("unsupported or empty chart series")
+	}
+	for i, s := range series {
+		if ColumnIndex(s.Column) != r.Start.Col+boolInt(hasCategory)+i {
+			return fmt.Errorf("series require contiguous source columns in order")
+		}
+	}
+	if r.Rows() > MaxChartCells/r.Cols() {
+		return fmt.Errorf("chart source exceeds the supported range size")
+	}
+	if combo {
+		c.Type = "combo"
+		c.Series = series
+	}
+	c.Range = r.String()
+	c.Headers = "none"
+	if hasHeader {
+		c.Headers = "first"
+	}
+	return nil
+}

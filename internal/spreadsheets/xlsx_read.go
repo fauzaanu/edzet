@@ -58,6 +58,25 @@ func (p *xlsxPart) Read(b []byte) (int, error) {
 // sheets, bold, italic, underline, colors, fills, alignment, wrap and number
 // formats. Shared formulas keep their cached values.
 func ReadXLSX(data []byte) (*Workbook, error) {
+	wb, report, err := ReadXLSXWithReport(data)
+	if err != nil {
+		return nil, err
+	}
+	if err := report.strict(); err != nil {
+		return nil, err
+	}
+	return wb, nil
+}
+
+// ReadXLSXWithReport permits callers to review unsupported chart properties
+// before accepting the converted workbook.
+func ReadXLSXWithReport(data []byte) (*Workbook, XLSXReport, error) {
+	report := XLSXReport{Losses: []XLSXLoss{}}
+	wb, err := readXLSX(data, &report)
+	return wb, report, err
+}
+
+func readXLSX(data []byte, report *XLSXReport) (*Workbook, error) {
 	archive, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
 		return nil, fmt.Errorf("not an XLSX file: %w", err)
@@ -67,7 +86,14 @@ func ReadXLSX(data []byte) (*Workbook, error) {
 	}
 	files := map[string]*zip.File{}
 	for _, file := range archive.File {
-		files[strings.TrimPrefix(file.Name, "/")] = file
+		if file.FileInfo().IsDir() {
+			continue
+		}
+		name := strings.TrimPrefix(file.Name, "/")
+		if name == "" || strings.Contains(name, "\\") || path.Clean(name) != name || strings.HasPrefix(name, "../") || files[name] != nil {
+			return nil, fmt.Errorf("invalid or duplicate XLSX part name")
+		}
+		files[name] = file
 	}
 	budget := &xlsxBudget{}
 	open := func(name string) (io.ReadCloser, error) {
@@ -110,18 +136,34 @@ func ReadXLSX(data []byte) (*Workbook, error) {
 		Items []struct {
 			ID     string `xml:"Id,attr"`
 			Target string `xml:"Target,attr"`
+			Type   string `xml:"Type,attr"`
+			Mode   string `xml:"TargetMode,attr"`
 		} `xml:"Relationship"`
 	}
 	if err := decode("xl/_rels/workbook.xml.rels", &rels); err != nil {
 		return nil, fmt.Errorf("workbook relationships: %w", err)
 	}
 	targets := map[string]string{}
+	chartSheets := map[string]bool{}
 	for _, item := range rels.Items {
+		if item.Type != relWorksheet && item.Type != nsRelationships+"/chartsheet" && item.Type != "" {
+			continue
+		}
+		if item.Mode != "" && item.Mode != "Internal" {
+			return nil, fmt.Errorf("external worksheet relationships are not supported")
+		}
+		if targets[item.ID] != "" {
+			return nil, fmt.Errorf("duplicate sheet relationship")
+		}
+		chartSheets[item.ID] = item.Type == nsRelationships+"/chartsheet"
 		target := item.Target
 		if strings.HasPrefix(target, "/") {
 			target = strings.TrimPrefix(target, "/")
 		} else {
 			target = path.Join("xl", target)
+		}
+		if !strings.HasPrefix(target, "xl/") || path.Clean(target) != target {
+			return nil, fmt.Errorf("invalid worksheet part")
 		}
 		targets[item.ID] = target
 	}
@@ -140,21 +182,32 @@ func ReadXLSX(data []byte) (*Workbook, error) {
 	cells := 0
 	for i, entry := range book.Sheets.Sheet {
 		if i >= MaxSheets {
-			break
+			return nil, fmt.Errorf("the XLSX file contains more than %d sheets", MaxSheets)
 		}
 		sheet := NewSheet(uniqueSheetName(entry.Name, names, i), false)
 		target := targets[entry.ID]
 		if target == "" {
 			return nil, fmt.Errorf("sheet %q has no part", entry.Name)
 		}
+		if chartSheets[entry.ID] {
+			report.loss(sheet.Name, "", "chart_sheet", "Dedicated chart sheets require a separate layout")
+			wb.Sheets = append(wb.Sheets, sheet)
+			continue
+		}
 		reader, err := open(target)
 		if err != nil {
 			return nil, err
 		}
-		err = readSheet(reader, sheet, shared, styles, &cells)
+		var drawing string
+		err = readSheet(reader, sheet, shared, styles, &cells, &drawing)
 		reader.Close()
 		if err != nil {
 			return nil, fmt.Errorf("sheet %q: %w", entry.Name, err)
+		}
+		if drawing != "" {
+			if err := readDrawings(open, target, drawing, sheet, report); err != nil {
+				return nil, fmt.Errorf("drawings on %q: %w", entry.Name, err)
+			}
 		}
 		wb.Sheets = append(wb.Sheets, sheet)
 	}
@@ -388,7 +441,7 @@ func applyNumberFormat(style *Style, id int, code string) {
 	}
 }
 
-func readSheet(reader io.Reader, sheet *Sheet, shared []string, styles []Style, total *int) error {
+func readSheet(reader io.Reader, sheet *Sheet, shared []string, styles []Style, total *int, drawing *string) error {
 	decoder := xml.NewDecoder(reader)
 	var (
 		ref, kind, formula, value string
@@ -419,6 +472,11 @@ func readSheet(reader io.Reader, sheet *Sheet, shared []string, styles []Style, 
 		switch t := token.(type) {
 		case xml.StartElement:
 			switch t.Name.Local {
+			case "drawing":
+				if *drawing != "" || attr(t, "id") == "" {
+					return fmt.Errorf("invalid sheet drawing reference")
+				}
+				*drawing = attr(t, "id")
 			case "sheetView":
 				if v := attr(t, "rightToLeft"); v == "1" || v == "true" {
 					sheet.RTL = true

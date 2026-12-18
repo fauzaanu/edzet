@@ -28,16 +28,38 @@ const (
 
 // WriteXLSX writes a workbook as an Office Open XML spreadsheet.
 func WriteXLSX(w io.Writer, wb *Workbook) error {
+	report, err := WriteXLSXWithReport(w, wb)
+	if err != nil {
+		return err
+	}
+	return report.strict()
+}
+
+// WriteXLSXWithReport returns a loss ledger for callers that review the
+// conversion before publishing the generated archive.
+func WriteXLSXWithReport(w io.Writer, wb *Workbook) (XLSXReport, error) {
+	report := XLSXReport{Losses: []XLSXLoss{}}
+	err := writeXLSX(w, wb, &report)
+	return report, err
+}
+
+func writeXLSX(w io.Writer, wb *Workbook, report *XLSXReport) error {
 	z := zip.NewWriter(w)
 	styles := newStyleTable()
 	e := NewEvaluator(wb)
+	var drawings strings.Builder
 	for i := range wb.Sheets {
+		if len(wb.Sheets[i].Charts) > 0 {
+			if err := writeDrawings(z, wb, i, &drawings, report); err != nil {
+				return err
+			}
+		}
 		if err := writeSheetPart(z, e, wb, i, styles); err != nil {
 			return err
 		}
 	}
 	parts := []struct{ name, body string }{
-		{"[Content_Types].xml", contentTypes(len(wb.Sheets))},
+		{"[Content_Types].xml", contentTypes(len(wb.Sheets), drawings.String())},
 		{"_rels/.rels", xml.Header + `<Relationships xmlns="` + nsPackageRels + `"><Relationship Id="rId1" Type="` + relOfficeDoc + `" Target="xl/workbook.xml"/></Relationships>`},
 		{"xl/workbook.xml", workbookPart(wb)},
 		{"xl/_rels/workbook.xml.rels", workbookRels(len(wb.Sheets))},
@@ -55,7 +77,7 @@ func WriteXLSX(w io.Writer, wb *Workbook) error {
 	return z.Close()
 }
 
-func contentTypes(sheets int) string {
+func contentTypes(sheets int, drawings string) string {
 	var out strings.Builder
 	out.WriteString(xml.Header + `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">` +
 		`<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>` +
@@ -65,6 +87,7 @@ func contentTypes(sheets int) string {
 	for i := 1; i <= sheets; i++ {
 		fmt.Fprintf(&out, `<Override PartName="/xl/worksheets/sheet%d.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`, i)
 	}
+	out.WriteString(drawings)
 	out.WriteString(`</Types>`)
 	return out.String()
 }
@@ -191,6 +214,9 @@ func writeSheetPart(z *zip.Writer, e *Evaluator, wb *Workbook, index int, styles
 	out.WriteString(`</sheetData>`)
 	if sheet.Print.FitWidth {
 		out.WriteString(`<pageSetup fitToWidth="1" fitToHeight="0"/>`)
+	}
+	if len(sheet.Charts) > 0 {
+		out.WriteString(`<drawing r:id="rId1"/>`)
 	}
 	out.WriteString(`</worksheet>`)
 	return out.Flush()

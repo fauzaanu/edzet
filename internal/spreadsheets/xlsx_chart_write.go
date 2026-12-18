@@ -1,0 +1,222 @@
+package spreadsheets
+
+import (
+	"archive/zip"
+	"bufio"
+	"encoding/xml"
+	"fmt"
+	"io"
+	"strconv"
+	"strings"
+)
+
+// One drawing per worksheet and one part per chart. Part names are local
+// sequence numbers, never user-provided IDs.
+func writeDrawings(z *zip.Writer, wb *Workbook, index int, types *strings.Builder, report *XLSXReport) error {
+	sheet := wb.Sheets[index]
+	if len(sheet.Charts) > maxXLSXCharts-report.Charts {
+		return fmt.Errorf("at most %d charts can be exported", maxXLSXCharts)
+	}
+	number := index + 1
+	relationships := xml.Header + `<Relationships xmlns="` + nsPackageRels + `">`
+	var drawing, rels strings.Builder
+	drawing.WriteString(xml.Header + `<xdr:wsDr xmlns:xdr="` + nsSheetDrawing + `" xmlns:a="` + nsDrawing + `" xmlns:c="` + nsChart + `" xmlns:r="` + nsRelationships + `">`)
+	rels.WriteString(relationships)
+	for i, c := range sheet.Charts {
+		if err := ValidateChart(c); err != nil {
+			return fmt.Errorf("chart %q: %w", c.ID, err)
+		}
+		if c.Type == "bar" {
+			c.Type = "column"
+		}
+		switch c.Type {
+		case "column", "line", "pie", "combo":
+		default:
+			return fmt.Errorf("chart %q has no editable XLSX representation", c.ID)
+		}
+		anchor, err := chartAnchor(c, i)
+		if err != nil {
+			return err
+		}
+		for key := range c.Extra {
+			if key != xlsxAnchorKey {
+				report.loss(sheet.Name, c.ID, "extension", "Custom chart metadata cannot be represented in XLSX")
+				break
+			}
+		}
+		p, err := PreviewChart(wb, sheet, c)
+		if err != nil {
+			return fmt.Errorf("chart %q: %w", c.ID, err)
+		}
+		if p.Rows == 0 {
+			return fmt.Errorf("chart %q has a header but no data rows", c.ID)
+		}
+		if c.Type == "pie" && p.Series > 1 {
+			report.loss(sheet.Name, c.ID, "pie_series", "Only the first weight series can be bound to a pie")
+		}
+		partNumber := report.Charts + 1
+		name := fmt.Sprintf("xl/charts/chart%d.xml", partNumber)
+		file, err := z.Create(name)
+		if err != nil {
+			return err
+		}
+		out := bufio.NewWriter(&chartPartWriter{dst: file, remaining: maxChartXML})
+		writeChartXML(out, sheet.Name, c, p)
+		if err := out.Flush(); err != nil {
+			return err
+		}
+		fmt.Fprintf(types, `<Override PartName="/%s" ContentType="application/vnd.openxmlformats-officedocument.drawingml.chart+xml"/>`, name)
+		fmt.Fprintf(&rels, `<Relationship Id="rId%d" Type="%s/chart" Target="../charts/chart%d.xml"/>`, i+1, nsRelationships, partNumber)
+		anchor.write(&drawing, c, i+1)
+		report.Charts++
+	}
+	drawing.WriteString(`</xdr:wsDr>`)
+	rels.WriteString(`</Relationships>`)
+	fmt.Fprintf(types, `<Override PartName="/xl/drawings/drawing%d.xml" ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/>`, number)
+	for _, item := range []struct{ path, body string }{
+		{fmt.Sprintf("xl/worksheets/_rels/sheet%d.xml.rels", number), relationships + fmt.Sprintf(`<Relationship Id="rId1" Type="%s/drawing" Target="../drawings/drawing%d.xml"/></Relationships>`, nsRelationships, number)},
+		{fmt.Sprintf("xl/drawings/drawing%d.xml", number), drawing.String()},
+		{fmt.Sprintf("xl/drawings/_rels/drawing%d.xml.rels", number), rels.String()},
+	} {
+		file, err := z.Create(item.path)
+		if err != nil {
+			return err
+		}
+		if _, err := io.WriteString(file, item.body); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+type chartPartWriter struct {
+	dst       io.Writer
+	remaining int
+}
+
+func (w *chartPartWriter) Write(b []byte) (int, error) {
+	if len(b) > w.remaining {
+		return 0, fmt.Errorf("XLSX chart exceeds %d MiB, reduce the selected range", maxChartXML>>20)
+	}
+	w.remaining -= len(b)
+	return w.dst.Write(b)
+}
+
+func writeChartTitle(w io.Writer, title string) {
+	if title != "" {
+		fmt.Fprintf(w, `<c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>%s</a:t></a:r></a:p></c:rich></c:tx></c:title>`, escapeXML(title))
+	}
+}
+
+func writeChartXML(out *bufio.Writer, sheet string, c Chart, p *ChartPreview) {
+	out.WriteString(xml.Header + `<c:chartSpace xmlns:c="` + nsChart + `" xmlns:a="` + nsDrawing + `"><c:chart>`)
+	writeChartTitle(out, c.Title)
+	out.WriteString(`<c:plotArea><c:layout/>`)
+	rng, _ := ParseRange(c.Range)
+	configured := map[string]ChartSeries{}
+	for _, series := range c.Series {
+		configured[series.Column] = series
+	}
+	marks := make([]ChartSeries, len(p.columns))
+	for i, col := range p.columns {
+		s := configured[ColumnName(col.col)]
+		if c.Type != "combo" {
+			s.Mark = c.Type
+		} else if s.Mark == "" {
+			s.Mark = "column"
+		}
+		if s.Axis == "" {
+			s.Axis = "primary"
+		}
+		marks[i] = s
+	}
+	axes := [2]bool{}
+	for i := 0; i < len(marks); {
+		s := marks[i]
+		axis := 0
+		if s.Axis == "secondary" {
+			axis = 1
+		}
+		element := s.Mark + "Chart"
+		if s.Mark == "column" {
+			element = "barChart"
+		}
+		out.WriteString("<c:" + element + ">")
+		switch s.Mark {
+		case "column":
+			out.WriteString(`<c:barDir val="col"/><c:grouping val="clustered"/>`)
+		case "line", "area":
+			out.WriteString(`<c:grouping val="standard"/>`)
+		case "pie":
+			out.WriteString(`<c:varyColors val="1"/>`)
+		}
+		for ; i < len(marks) && marks[i].Axis == s.Axis && marks[i].Mark == s.Mark; i++ {
+			writeChartSeries(out, sheet, rng, p, i, marks[i])
+		}
+		if s.Mark != "pie" {
+			axes[axis] = true
+			fmt.Fprintf(out, `<c:axId val="%d"/><c:axId val="%d"/>`, axis*2+1, axis*2+2)
+		}
+		out.WriteString("</c:" + element + ">")
+	}
+	for i, used := range axes {
+		if !used {
+			continue
+		}
+		x, y := i*2+1, i*2+2
+		side, cross, title := "l", "autoZero", c.PrimaryTitle
+		if i == 1 {
+			side, cross, title = "r", "max", c.SecondaryTitle
+		}
+		fmt.Fprintf(out, `<c:catAx><c:axId val="%d"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="%d"/><c:axPos val="b"/><c:crossAx val="%d"/><c:crosses val="autoZero"/></c:catAx>`, x, boolInt(i == 1 && axes[0]), y)
+		fmt.Fprintf(out, `<c:valAx><c:axId val="%d"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:axPos val="%s"/>`, y, side)
+		writeChartTitle(out, title)
+		fmt.Fprintf(out, `<c:crossAx val="%d"/><c:crosses val="%s"/><c:crossBetween val="between"/></c:valAx>`, x, cross)
+	}
+	out.WriteString(`</c:plotArea><c:legend><c:legendPos val="r"/></c:legend><c:plotVisOnly val="0"/><c:dispBlanksAs val="gap"/></c:chart></c:chartSpace>`)
+}
+
+func writeChartSeries(out *bufio.Writer, sheet string, r Range, p *ChartPreview, i int, s ChartSeries) {
+	col := p.columns[i]
+	ref := func(column, first, last int) string {
+		letter := ColumnName(column)
+		f := fmt.Sprintf("%s!$%s$%d", QuoteSheet(sheet), letter, first+1)
+		if last != first {
+			f += fmt.Sprintf(":$%s$%d", letter, last+1)
+		}
+		return escapeXML(f)
+	}
+	fmt.Fprintf(out, `<c:ser><c:idx val="%d"/><c:order val="%d"/>`, i, i)
+	if p.Header {
+		fmt.Fprintf(out, `<c:tx><c:strRef><c:f>%s</c:f><c:strCache><c:ptCount val="1"/><c:pt idx="0"><c:v>%s</c:v></c:pt></c:strCache></c:strRef></c:tx>`, ref(col.col, r.Start.Row, r.Start.Row), escapeXML(col.name))
+	}
+	if s.Color != "" {
+		fill := `<a:solidFill><a:srgbClr val="` + s.Color[1:] + `"/></a:solidFill>`
+		if s.Mark == "line" {
+			fill = "<a:ln>" + fill + "</a:ln>"
+		}
+		out.WriteString("<c:spPr>" + fill + "</c:spPr>")
+	}
+	if s.Trend {
+		out.WriteString(`<c:trendline><c:trendlineType val="linear"/></c:trendline>`)
+	}
+	if s.Error > 0 {
+		fmt.Fprintf(out, `<c:errBars><c:errDir val="y"/><c:errBarType val="both"/><c:errValType val="fixedVal"/><c:val val="%s"/></c:errBars>`, strconv.FormatFloat(s.Error, 'g', -1, 64))
+	}
+	if r.Cols() > 1 {
+		fmt.Fprintf(out, `<c:cat><c:strRef><c:f>%s</c:f><c:strCache><c:ptCount val="%d"/>`, ref(r.Start.Col, p.firstRow, r.End.Row), p.Rows)
+		for row, label := range p.labels {
+			if label != "" {
+				fmt.Fprintf(out, `<c:pt idx="%d"><c:v>%s</c:v></c:pt>`, row, escapeXML(label))
+			}
+		}
+		out.WriteString(`</c:strCache></c:strRef></c:cat>`)
+	}
+	fmt.Fprintf(out, `<c:val><c:numRef><c:f>%s</c:f><c:numCache><c:formatCode>General</c:formatCode><c:ptCount val="%d"/>`, ref(col.col, p.firstRow, r.End.Row), p.Rows)
+	for row, value := range col.values {
+		if col.gaps[row] == "" {
+			fmt.Fprintf(out, `<c:pt idx="%d"><c:v>%s</c:v></c:pt>`, row, strconv.FormatFloat(value, 'g', -1, 64))
+		}
+	}
+	out.WriteString(`</c:numCache></c:numRef></c:val></c:ser>`)
+}

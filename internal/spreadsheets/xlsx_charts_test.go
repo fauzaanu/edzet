@@ -1,0 +1,187 @@
+package spreadsheets
+
+import (
+	"archive/zip"
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"reflect"
+	"strings"
+	"testing"
+)
+
+func xlsxFixture(t *testing.T) []byte {
+	t.Helper()
+	raw, err := os.ReadFile("testdata/xlsx_charts.xlsx")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+func TestXLSXIndependentChartFixture(t *testing.T) {
+	wb, report, err := ReadXLSXWithReport(xlsxFixture(t))
+	if err != nil || report.Charts != 3 || len(report.Losses) != 0 {
+		t.Fatalf("chart import: %+v, %v", report, err)
+	}
+	sheet := wb.Sheets[0]
+	if !sheet.RTL || sheet.Cells["B5"] != "=B2-B3" {
+		t.Fatal("lost direction or formula")
+	}
+	for i, kind := range []string{"column", "line", "pie"} {
+		chart := sheet.Charts[i]
+		want := "A1:C5"
+		if kind == "pie" {
+			want = "A1:B5"
+		}
+		if chart.Type != kind || chart.Range != want || chart.Title != "އަދަދު & "+kind || chart.Headers != "first" {
+			t.Fatalf("incorrect binding: %+v", chart)
+		}
+		a, err := chartAnchor(chart, i)
+		if err != nil || a.To == nil || a.From.Col != 5 || a.From.Row != 2+i*18 || a.From.ColOff != 76200 {
+			t.Fatalf("anchor %v %v", a, err)
+		}
+	}
+	sheet.Cells["B2"] = "20"
+	var out bytes.Buffer
+	if err := WriteXLSX(&out, wb); err != nil {
+		t.Fatal(err)
+	}
+	back, err := ReadXLSX(out.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(back.Sheets[0].Charts, sheet.Charts) {
+		t.Fatal("bindings or anchors changed after editing a source cell")
+	}
+	raw := xlsxParts(t, out.Bytes())["xl/charts/chart1.xml"]
+	for _, expected := range []string{`'ދާއިރާ O''Brien'!$B$2:$B$5`, `<c:pt idx="0"><c:v>20</c:v></c:pt>`, `<c:pt idx="3"><c:v>12</c:v></c:pt>`} {
+		if !strings.Contains(raw, expected) {
+			t.Fatalf("missing %s", expected)
+		}
+	}
+	if strings.Contains(raw, `<c:pt idx="2"><c:v>0</c:v></c:pt>`) {
+		t.Fatal("cached a missing value as zero")
+	}
+}
+
+func TestXLSXComboChart(t *testing.T) {
+	wb := NewWorkbook("Monthly", false)
+	sheet := wb.Sheets[0]
+	sheet.Cells = map[string]string{"B4": "Month", "C4": "Sales", "D4": "Margin", "B5": "Jan", "B6": "Feb", "C5": "2000", "C6": "2400", "D5": "0.3", "D6": "0.4"}
+	c := Chart{Schema: ChartSchema, ID: "margin", Type: "combo", Title: "Revenue & rate", Description: "Monthly", Range: "B4:D6", Headers: "first", PrimaryTitle: "Sales (USD)", SecondaryTitle: "Margin (%)", Series: []ChartSeries{
+		{Column: "C", Mark: "column", Axis: "primary", Color: "#346788", Trend: true, Error: 4.5},
+		{Column: "D", Mark: "line", Axis: "secondary", Color: "#fea012", Trend: true, Error: 0.02},
+	}}
+	sheet.Charts = []Chart{c}
+	var out bytes.Buffer
+	if err := WriteXLSX(&out, wb); err != nil {
+		t.Fatal(err)
+	}
+	back, err := ReadXLSX(out.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := back.Sheets[0].Charts[0]
+	a, err := chartAnchor(got, 0)
+	if err != nil || a.Ext == nil || a.Ext.CX != 480*9525 {
+		t.Fatal("one-cell anchor lost")
+	}
+	got.Extra = nil
+	if !reflect.DeepEqual(got, c) {
+		t.Fatalf("changed combo: %+v", got)
+	}
+}
+
+func xlsxParts(t *testing.T, raw []byte) map[string]string {
+	t.Helper()
+	z, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	parts := map[string]string{}
+	for _, file := range z.File {
+		r, err := file.Open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := io.ReadAll(r)
+		r.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		parts[file.Name] = string(b)
+	}
+	return parts
+}
+
+func changeXLSX(t *testing.T, part, from, to string) []byte {
+	t.Helper()
+	files := xlsxParts(t, xlsxFixture(t))
+	if !strings.Contains(files[part], from) {
+		t.Fatalf("missing pattern %s", from)
+	}
+	files[part] = strings.Replace(files[part], from, to, 1)
+	var out bytes.Buffer
+	z := zip.NewWriter(&out)
+	for name, body := range files {
+		w, err := z.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := io.WriteString(w, body); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := z.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return out.Bytes()
+}
+
+func TestXLSXChartDefenses(t *testing.T) {
+	const chart = "xl/charts/chart1.xml"
+	const rels = "xl/drawings/_rels/drawing1.xml.rels"
+	for _, tc := range []struct{ part, from, to string }{
+		{rels, `Target="../charts/chart1.xml"`, `TargetMode="External" Target="https://example.invalid/chart1.xml"`},
+		{rels, `../charts/chart1.xml`, `../../../outside.xml`},
+		{rels, `../charts/chart1.xml`, `../charts/%2e%2e/chart1.xml`},
+		{rels, `../charts/chart1.xml`, `../charts/missing.xml`},
+		{chart, "<c:plotArea>", `<c:plotArea>` + strings.Repeat("<c:ser/>", MaxChartSeries+1)},
+		{chart, "<c:plotArea>", `<c:plotArea>` + strings.Repeat("<deep>", 70) + strings.Repeat("</deep>", 70)},
+	} {
+		if _, _, err := ReadXLSXWithReport(changeXLSX(t, tc.part, tc.from, tc.to)); err == nil {
+			t.Errorf("accepted hostile part %s", tc.part)
+		}
+	}
+	for _, tc := range []struct{ from, to, code string }{
+		{"<c:barDir val=\"col\"/>", "<c:barDir val=\"bar\"/>", "binding"},
+		{"$B$2:$B$5", "$B$2:$B$6", "binding"},
+		{"<c:ser>", "<c:ser><c:dPt><c:idx val=\"0\"/></c:dPt>", "property"},
+		{"</c:chartSpace>", "<c:extLst><c:ext uri=\"example\"/></c:extLst></c:chartSpace>", "property"},
+	} {
+		data := changeXLSX(t, chart, tc.from, tc.to)
+		wb, report, err := ReadXLSXWithReport(data)
+		if err != nil || wb.Sheets[0].Cells["B2"] != "12" || len(report.Losses) != 1 || report.Losses[0].Code != tc.code {
+			t.Fatalf("loss: %+v %v", report, err)
+		}
+		if _, err := ReadXLSX(data); err == nil {
+			t.Fatal("silent conversion loss")
+		}
+	}
+}
+
+func TestXLSXChartExtensionLoss(t *testing.T) {
+	wb := sampleWorkbook()
+	wb.Sheets[0].Charts[0].Extra = map[string]any{"vendor": "opaque"}
+	if err := WriteXLSX(io.Discard, wb); err == nil {
+		t.Fatal("unreported extension loss")
+	}
+	report, err := WriteXLSXWithReport(io.Discard, wb)
+	raw, _ := json.Marshal(report)
+	if err != nil || !strings.Contains(string(raw), `"code":"extension"`) || strings.Contains(string(raw), "opaque") {
+		t.Fatal(fmt.Sprint(report), err)
+	}
+}
