@@ -66,7 +66,7 @@ type xlsxAnchor struct {
 			Name        string `xml:"name,attr"`
 			Description string `xml:"descr,attr"`
 		} `xml:"nvGraphicFramePr>cNvPr"`
-		Chart struct {
+		Chart *struct {
 			ID string `xml:"http://schemas.openxmlformats.org/officeDocument/2006/relationships id,attr"`
 		} `xml:"graphic>graphicData>chart"`
 	} `xml:"graphicFrame" json:"-"`

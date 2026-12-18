@@ -146,9 +146,12 @@ func readDrawings(open xlsxOpen, owner, id string, sheet *Sheet, report *XLSXRep
 	var charts map[string]string
 	ids := map[string]bool{}
 	for i, anchor := range doc.Anchors {
+		if anchor.Frame.Chart == nil {
+			continue // Images and shapes can share this drawing.
+		}
 		rid := anchor.Frame.Chart.ID
 		if rid == "" {
-			continue
+			return fmt.Errorf("chart has no relationship ID")
 		}
 		if charts == nil {
 			charts, err = drawingRelationships(open, drawing, "chart")
@@ -320,7 +323,11 @@ func (src xlsxChart) bind(c *Chart, sheet string, features map[string]bool) erro
 				hasCategory = cat != ""
 				hasHeader = s.Header != ""
 				if hasCategory {
-					r.Start.Col--
+					cats, err := chartFormula(cat, sheet)
+					if err != nil {
+						return err
+					}
+					r.Start.Col = cats.Start.Col
 				}
 				if hasHeader {
 					r.Start.Row--
@@ -383,12 +390,18 @@ func (src xlsxChart) bind(c *Chart, sheet string, features map[string]bool) erro
 	if len(series) == 0 || (c.Type == "pie" || c.Type == "doughnut") && len(series) != 1 {
 		return fmt.Errorf("unsupported or empty chart series")
 	}
-	for i, s := range series {
-		if ColumnIndex(s.Column) != r.Start.Col+boolInt(hasCategory)+i {
-			return fmt.Errorf("series require contiguous source columns in order")
-		}
+	var columns []int
+	if hasCategory {
+		columns = append(columns, r.Start.Col)
 	}
-	if r.Rows() > MaxChartCells/r.Cols() {
+	for _, s := range series {
+		col := ColumnIndex(s.Column)
+		if len(columns) > 0 && col <= columns[len(columns)-1] {
+			return fmt.Errorf("series require distinct source columns in increasing order")
+		}
+		columns = append(columns, col)
+	}
+	if r.Rows() > MaxChartCells/len(columns) {
 		return fmt.Errorf("chart source exceeds the supported range size")
 	}
 	if combo && (c.Stacking != "" || c.Type == "horizontal" || c.Type == "doughnut") {
@@ -400,7 +413,7 @@ func (src xlsxChart) bind(c *Chart, sheet string, features map[string]bool) erro
 		c.Type = "combo"
 		c.Series = series
 	}
-	c.Range = r.String()
+	c.Range = chartSourceName(r, columns)
 	c.Headers = "none"
 	if hasHeader {
 		c.Headers = "first"

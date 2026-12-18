@@ -48,9 +48,10 @@ func writeXLSX(w io.Writer, wb *Workbook, report *XLSXReport) error {
 	styles := newStyleTable()
 	e := NewEvaluator(wb)
 	var drawings strings.Builder
+	drawingBudget := maxXLSXTotal
 	for i := range wb.Sheets {
 		if len(wb.Sheets[i].Charts) > 0 {
-			if err := writeDrawings(z, wb, i, &drawings, report); err != nil {
+			if err := writeDrawings(z, wb, i, &drawings, report, &drawingBudget); err != nil {
 				return err
 			}
 		}

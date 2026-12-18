@@ -12,7 +12,7 @@ import (
 
 // One drawing per worksheet and one part per chart. Part names are local
 // sequence numbers, never user-provided IDs.
-func writeDrawings(z *zip.Writer, wb *Workbook, index int, types *strings.Builder, report *XLSXReport) error {
+func writeDrawings(z *zip.Writer, wb *Workbook, index int, types *strings.Builder, report *XLSXReport, budget *int) error {
 	sheet := wb.Sheets[index]
 	if len(sheet.Charts) > maxXLSXCharts-report.Charts {
 		return fmt.Errorf("at most %d charts can be exported", maxXLSXCharts)
@@ -74,7 +74,7 @@ func writeDrawings(z *zip.Writer, wb *Workbook, index int, types *strings.Builde
 		if err != nil {
 			return err
 		}
-		out := bufio.NewWriter(&chartPartWriter{dst: file, remaining: maxChartXML})
+		out := bufio.NewWriter(&chartPartWriter{dst: file, remaining: maxChartXML, budget: budget})
 		writeChartXML(out, sheet.Name, c, p)
 		if err := out.Flush(); err != nil {
 			return err
@@ -82,6 +82,9 @@ func writeDrawings(z *zip.Writer, wb *Workbook, index int, types *strings.Builde
 		fmt.Fprintf(types, `<Override PartName="/%s" ContentType="application/vnd.openxmlformats-officedocument.drawingml.chart+xml"/>`, name)
 		fmt.Fprintf(&rels, `<Relationship Id="rId%d" Type="%s/chart" Target="../charts/chart%d.xml"/>`, i+1, nsRelationships, partNumber)
 		anchor.write(&drawing, c, i+1)
+		if drawing.Len() > maxChartXML {
+			return fmt.Errorf("XLSX drawing exceeds %d MiB", maxChartXML>>20)
+		}
 		report.Charts++
 	}
 	drawing.WriteString(`</xdr:wsDr>`)
@@ -96,7 +99,7 @@ func writeDrawings(z *zip.Writer, wb *Workbook, index int, types *strings.Builde
 		if err != nil {
 			return err
 		}
-		if _, err := io.WriteString(file, item.body); err != nil {
+		if _, err := io.WriteString(&chartPartWriter{dst: file, remaining: maxChartXML, budget: budget}, item.body); err != nil {
 			return err
 		}
 	}
@@ -106,12 +109,17 @@ func writeDrawings(z *zip.Writer, wb *Workbook, index int, types *strings.Builde
 type chartPartWriter struct {
 	dst       io.Writer
 	remaining int
+	budget    *int // Shared by all chart and drawing parts, even across worksheets.
 }
 
 func (w *chartPartWriter) Write(b []byte) (int, error) {
 	if len(b) > w.remaining {
 		return 0, fmt.Errorf("XLSX chart exceeds %d MiB, reduce the selected range", maxChartXML>>20)
 	}
+	if len(b) > *w.budget {
+		return 0, fmt.Errorf("XLSX drawings exceed %d MiB, reduce the chart sources", maxXLSXTotal>>20)
+	}
+	*w.budget -= len(b)
 	w.remaining -= len(b)
 	return w.dst.Write(b)
 }
@@ -134,7 +142,7 @@ func writeChartXML(out *bufio.Writer, sheet string, c Chart, p *ChartPreview) {
 	out.WriteString(`</c:plotArea><c:legend><c:legendPos val="r"/></c:legend><c:plotVisOnly val="0"/><c:dispBlanksAs val="gap"/></c:chart></c:chartSpace>`)
 }
 func writeChartGroups(out *bufio.Writer, sheet string, c Chart, p *ChartPreview) {
-	rng, _ := ParseRange(c.Range)
+	rng, _, _ := parseChartSource(c.Range)
 	configured := map[string]ChartSeries{}
 	for _, series := range c.Series {
 		configured[series.Column] = series
@@ -242,7 +250,9 @@ func writeChartSeries(out *bufio.Writer, sheet string, r Range, p *ChartPreview,
 		fmt.Fprintf(out, `<c:cat><c:strRef><c:f>%s</c:f><c:strCache><c:ptCount val="%d"/>`, absoluteChartRef(sheet, r.Start.Col, p.firstRow, r.End.Row), p.Rows)
 		for row, label := range p.labels {
 			if label != "" {
-				fmt.Fprintf(out, `<c:pt idx="%d"><c:v>%s</c:v></c:pt>`, row, escapeXML(label))
+				if _, err := fmt.Fprintf(out, `<c:pt idx="%d"><c:v>%s</c:v></c:pt>`, row, escapeXML(label)); err != nil {
+					return
+				}
 			}
 		}
 		out.WriteString(`</c:strCache></c:strRef></c:cat>`)

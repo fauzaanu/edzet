@@ -145,6 +145,7 @@ func TestXLSXChartDefenses(t *testing.T) {
 	const chart = "xl/charts/chart1.xml"
 	const rels = "xl/drawings/_rels/drawing1.xml.rels"
 	for _, tc := range []struct{ part, from, to string }{
+		{"xl/drawings/drawing1.xml", `r:id="rId1"`, ""},
 		{rels, `Target="../charts/chart1.xml"`, `TargetMode="External" Target="https://example.invalid/chart1.xml"`},
 		{rels, `../charts/chart1.xml`, `../../../outside.xml`},
 		{rels, `../charts/chart1.xml`, `../charts/%2e%2e/chart1.xml`},
@@ -237,5 +238,30 @@ func TestXLSXChartLossPolicy(t *testing.T) {
 		if err != nil || len(report.Losses) != 1 || report.Losses[0].Code != tc.code {
 			t.Fatalf("expected %s, got %+v %v", tc.code, report, err)
 		}
+	}
+}
+
+func TestXLSXSharedDrawingBudget(t *testing.T) {
+	budget := 10
+	first := chartPartWriter{dst: io.Discard, remaining: 6, budget: &budget}
+	second := chartPartWriter{dst: io.Discard, remaining: 6, budget: &budget}
+	if n, err := first.Write([]byte("abcdef")); err != nil || n != 6 {
+		t.Fatal(n, err)
+	}
+	if _, err := first.Write([]byte("x")); err == nil {
+		t.Fatal("per-part bound ignored")
+	}
+	if _, err := second.Write([]byte("12345")); err == nil {
+		t.Fatal("aggregate bound ignored")
+	}
+	if n, err := second.Write([]byte("1234")); err != nil || n != 4 || budget != 0 {
+		t.Fatal(n, err, budget)
+	}
+}
+func TestXLSXChartWithOtherDrawings(t *testing.T) {
+	raw := changeXLSX(t, "xl/drawings/drawing1.xml", "</xdr:wsDr>", "<xdr:twoCellAnchor><xdr:pic/><xdr:clientData/></xdr:twoCellAnchor></xdr:wsDr>")
+	wb, err := ReadXLSX(raw)
+	if err != nil || len(wb.Sheets[0].Charts) != 3 {
+		t.Fatal("unrelated drawing broke chart import", err)
 	}
 }

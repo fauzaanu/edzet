@@ -11,6 +11,7 @@ Neither Python package ships with Edzet.
 | `xlsx_charts.xlsx` | Three two-cell anchors with offsets, mixed-script sheet and categories, quoted apostrophe, grouped columns, lines and pie. After changing B2 to 20, the exported B5 formula cache equals 12. The missing point at B4 stays absent. The checker also verifies a new one-cell combo chart, axis titles, independent scales, RGB overrides, linear trends and fixed error amounts. |
 | `xlsx_office.xlsx` | Ten editable charts through both readers. Includes one combo, stacked and percentage variants of columns, horizontal bars, lines and areas, and a single-ring doughnut. |
 | `xlsx_xy.xlsx` | openpyxl generated the scatter and bubble charts. Separate X columns preserve irregular order. The checker verifies straight and smooth connections, marker visibility, numeric axis titles, bubble area encoding and cache values. |
+| `xlsx_disjoint.xlsx` | Column, line, pie and doughnut charts share categories in A and use values in C or C and D. The checker verifies the formulas and confirms the skipped value in B never enters chart caches. Go also tests a dual-axis combo. |
 | `xlsx_sparks.xlsx` | Three native Excel 2010 sparkline groups. The Go tests cover a blank and custom numeric limits. Python's XML parser independently checks the output groups, source and destination references and fixed limits. openpyxl does not preserve this worksheet extension. |
 
 ## Reproduce from the repository root
@@ -26,7 +27,7 @@ scripts=agentdocs/issue-144/xlsx
 go test ./internal/spreadsheets -run 'XLSX|Sparkline' -count=1
 go run "$scripts/roundtrip.go" "$work/check.xlsx"
 "$work/env/bin/python" "$scripts/fixture.py" "$work/check.xlsx"
-for kind in office sparks xy
+for kind in office sparks xy disjoint
 do
   go run "$scripts/roundtrip.go" "$work/$kind.xlsx" "internal/spreadsheets/testdata/xlsx_$kind.xlsx"
   "$work/env/bin/python" "$scripts/$kind.py" "$work/$kind.xlsx"
@@ -43,12 +44,12 @@ The strict Go entry points reject reported losses. The corresponding
 `ReadXLSXWithReport` and `WriteXLSXWithReport` APIs return structured codes
 with sheet, chart ID or sparkline cell, and detail. Callers must review
 losses before publishing converted files. Source formulas take precedence
-over third-party point caches. Category charts require ordered contiguous
+over third-party point caches. Category charts require ordered, distinct
 columns in one sheet with aligned data rows. XY series may select separate
 columns within the same row window. The import keeps one-cell and
 two-cell anchor geometry in chart extension metadata.
 
-Separate chart sheets, disjoint chart bindings, unsupported styling and
+Separate chart sheets, cross-sheet chart bindings, unsupported styling and
 unknown extensions remain incomplete. The report flags recognized losses,
 including point overrides, unsupported grouping, mixed-sign percentage
 export, extra pie series, linked sparkline limits and stepped-area conversion.
