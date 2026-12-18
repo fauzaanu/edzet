@@ -1,0 +1,273 @@
+package spreadsheets
+
+import (
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
+	"fmt"
+	"hash"
+	"math"
+	"strconv"
+	"strings"
+)
+
+// Bound rectangular work before allocating. Never shorten an explicit range to
+// the used extent, including one ending at the last legal row or column.
+const (
+	MaxChartCells       = 100000
+	MaxChartSeries      = 256
+	maxChartDiagnostics = 16
+)
+
+// ChartPreview is a bounded profile for tools. Its unexported drawing inputs
+// stay local to this revision and are never serialized with the workbook.
+type ChartPreview struct {
+	Range       string            `json:"range"`
+	Fingerprint string            `json:"fingerprint"`
+	Summary     string            `json:"summary"`
+	Rows        int               `json:"rows"`
+	Series      int               `json:"series"`
+	Header      bool              `json:"header"`
+	Cells       int               `json:"cells"`
+	Included    int               `json:"included"`
+	Excluded    map[string]int    `json:"excluded"`
+	Min         *float64          `json:"min,omitempty"`
+	Max         *float64          `json:"max,omitempty"`
+	Denominator *float64          `json:"denominator,omitempty"`
+	Fields      []ChartField      `json:"fields"`
+	Diagnostics []ChartDiagnostic `json:"diagnostics,omitempty"`
+	Warnings    []string          `json:"warnings,omitempty"`
+
+	labels   []string
+	columns  []chartColumn
+	firstRow int
+	kind     string
+}
+
+type ChartField struct {
+	Column   string         `json:"column"`
+	Role     string         `json:"role"`
+	Distinct int            `json:"distinct"`
+	Types    map[string]int `json:"types"`
+}
+
+type ChartDiagnostic struct {
+	Ref    string `json:"ref"`
+	Reason string `json:"reason"`
+	Error  string `json:"error,omitempty"`
+}
+
+type chartColumn struct {
+	name   string
+	col    int
+	values []float64
+	gaps   []string
+}
+
+// Include both the formula and its resolved value so changes in precedents
+// outside the selected range also invalidate previews. Prefix strings by byte
+// length to distinguish arbitrary cell text from the next cell.
+func chartHashText(h hash.Hash, s string) {
+	var size [8]byte
+	binary.LittleEndian.PutUint64(size[:], uint64(len(s)))
+	h.Write(size[:])
+	if s != "" {
+		h.Write([]byte(s))
+	}
+}
+
+func chartValueType(raw string, v Value) string {
+	switch v.Kind {
+	case KindNumber:
+		return "number"
+	case KindEmpty:
+		return "blank"
+	case KindBool:
+		return "boolean"
+	case KindError:
+		return "error"
+	default:
+		if v.Text == "" && IsFormula(raw) {
+			return "formulaEmpty"
+		}
+		return "text"
+	}
+}
+
+func (p *ChartPreview) include(value float64) {
+	if p.Included == 0 {
+		p.Min, p.Max = new(float64), new(float64)
+		*p.Min, *p.Max = value, value
+	}
+	*p.Min = min(*p.Min, value)
+	*p.Max = max(*p.Max, value)
+	p.Included++
+}
+
+// PreviewChart uses one evaluator per snapshot for all formula dependencies.
+// Avoid building a second map of every literal and blank in a sparse range.
+func PreviewChart(wb *Workbook, sheet *Sheet, chart Chart) (*ChartPreview, error) {
+	if err := ValidateChart(chart); err != nil {
+		return nil, err
+	}
+	if wb == nil || sheet == nil {
+		return nil, fmt.Errorf("chart needs a workbook and sheet")
+	}
+	actual, index := wb.Sheet(sheet.Name)
+	if actual != sheet {
+		return nil, fmt.Errorf("chart sheet does not belong to this workbook")
+	}
+	r, err := ParseRange(chart.Range)
+	if err != nil {
+		return nil, err
+	}
+	n := max(1, r.Cols()-1)
+	if n > MaxChartSeries || r.Rows() > MaxChartCells/r.Cols() {
+		return nil, fmt.Errorf("chart.range: select a smaller rectangle with at most %d cells and %d value series", MaxChartCells, MaxChartSeries)
+	}
+	eval := NewEvaluator(wb)
+	read := func(cell Cell) (string, Value) {
+		raw := sheet.Cells[cell.String()]
+		if IsFormula(raw) {
+			return raw, eval.Value(index, cell)
+		}
+		return raw, ParseInput(raw)
+	}
+	startCol := r.End.Col - n + 1
+	first := r.Start.Row
+	header := chart.Headers == "first"
+	if (chart.Headers == "" || chart.Headers == "auto") && r.Rows() > 1 {
+		header = true
+		for col := startCol; col <= r.End.Col; col++ {
+			_, v := read(Cell{first, col})
+			if v.Kind != KindText || strings.TrimSpace(v.Text) == "" {
+				header = false
+				break
+			}
+		}
+	}
+	if header {
+		first++
+	}
+	p := &ChartPreview{Range: r.String(), Series: n, Header: header, Cells: r.Rows() * r.Cols(), Rows: r.End.Row - first + 1,
+		firstRow: first, kind: chart.Type, Excluded: map[string]int{}}
+	p.labels = make([]string, p.Rows)
+	if r.Cols() == 1 {
+		for i := range p.labels {
+			p.labels[i] = strconv.Itoa(i + 1)
+		}
+	}
+	if chart.Type == "pie" {
+		p.Denominator = new(float64)
+	}
+	h := sha256.New()
+	chartHashText(h, sheet.Name)
+	chartHashText(h, p.Range)
+	var correction float64
+	for col := r.Start.Col; col <= r.End.Col; col++ {
+		field := ChartField{Column: ColumnName(col), Role: "value", Types: map[string]int{}}
+		switch {
+		case col < startCol:
+			field.Role = "category"
+		case chart.Type == "pie" && col > startCol:
+			field.Role = "unused"
+		}
+		var series chartColumn
+		if field.Role == "value" {
+			series = chartColumn{col: col, name: fmt.Sprintf("Series %d", col-startCol+1), values: make([]float64, p.Rows), gaps: make([]string, p.Rows)}
+		}
+		distinct := make(map[Value]struct{})
+		for row := r.Start.Row; row <= r.End.Row; row++ {
+			cell := Cell{row, col}
+			raw, v := read(cell)
+			chartHashText(h, raw)
+			if IsFormula(raw) {
+				h.Write([]byte{byte(v.Kind)})
+				if v.Kind == KindNumber {
+					var b [8]byte
+					binary.LittleEndian.PutUint64(b[:], math.Float64bits(v.Num))
+					h.Write(b[:])
+				} else {
+					chartHashText(h, v.String())
+				}
+			}
+			if row < first {
+				if field.Role == "value" && strings.TrimSpace(v.String()) != "" {
+					series.name = v.String()
+				}
+				continue
+			}
+			kind := chartValueType(raw, v)
+			field.Types[kind]++
+			if kind != "error" && kind != "blank" && kind != "formulaEmpty" {
+				distinct[v] = struct{}{}
+			}
+			i := row - first
+			if field.Role == "category" {
+				p.labels[i] = v.String()
+				continue
+			}
+			if field.Role == "unused" {
+				kind = "unusedSeries"
+			}
+			if kind != "number" {
+				p.Excluded[kind]++
+				if field.Role == "value" {
+					series.gaps[i] = kind
+				}
+				if len(p.Diagnostics) < maxChartDiagnostics {
+					d := ChartDiagnostic{Ref: cell.String(), Reason: kind}
+					if kind == "error" {
+						d.Error = v.Text
+					}
+					p.Diagnostics = append(p.Diagnostics, d)
+				}
+				continue
+			}
+			if math.IsNaN(v.Num) || math.IsInf(v.Num, 0) {
+				return nil, fmt.Errorf("%s: expected a finite chart value", cell)
+			}
+			if p.Denominator != nil {
+				if v.Num < 0 {
+					return nil, fmt.Errorf("%s: pie weights must be non-negative", cell)
+				}
+				// Compensated sum keeps small weights when one category dominates.
+				y := v.Num - correction
+				sum := *p.Denominator + y
+				if math.IsInf(sum, 0) {
+					return nil, fmt.Errorf("%s: pie total is too large, rescale the weights", cell)
+				}
+				correction = (sum - *p.Denominator) - y
+				*p.Denominator = sum
+			}
+			series.values[i] = v.Num
+			p.include(v.Num)
+		}
+		field.Distinct = len(distinct)
+		p.Fields = append(p.Fields, field)
+		if field.Role == "value" {
+			p.columns = append(p.columns, series)
+		}
+	}
+	p.Fingerprint = hex.EncodeToString(h.Sum(nil))
+	p.Summary = fmt.Sprintf("%s · %d rows · %d of %d values included", p.Range, p.Rows, p.Included, p.Rows*p.Series)
+	if p.Header {
+		p.Summary += " · first row is a header"
+	}
+	if p.Included == 0 {
+		p.Warnings = append(p.Warnings, "No numeric values to display.")
+	}
+	if p.Rows*p.Series-p.Included > len(p.Diagnostics) {
+		p.Warnings = append(p.Warnings, fmt.Sprintf("First %d exclusions shown. Counts cover the full range.", maxChartDiagnostics))
+	}
+	if p.Denominator != nil {
+		p.Summary += " · total " + strconv.FormatFloat(*p.Denominator, 'g', -1, 64)
+		if n > 1 {
+			p.Warnings = append(p.Warnings, "Pie uses only the first value series.")
+		}
+		if *p.Denominator == 0 {
+			p.Warnings = append(p.Warnings, "Pie total is zero. No slices to display.")
+		}
+	}
+	return p, nil
+}
