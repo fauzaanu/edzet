@@ -80,10 +80,12 @@ test('the Files view shows project counts by default and restores only valid pre
   }
 })
 
-test('all projects show a labeled Add menu, with missing folders always marked', () => {
+test('only the active project has a monogram and Add menu, inactive projects show a switch and file total', () => {
   const tree = read('../src/lib/components/DocumentTree.svelte')
   const head = tree.slice(tree.indexOf('<div class="card-head">'), tree.indexOf('{#if expanded && studio.project}'))
-  assert.match(head, /\{#if card.missing\}[^]*?folderMissing[^]*?\{:else if view.summary/)
+  assert.match(head, /\{#if card.missing\}[^]*?folderMissing[^]*?\{:else if card.active && view.summary/)
+  assert.match(head, /\{#if card.active\}\s*<span class="monogram"[^]*?\{:else\}\s*<ArrowLeftRight[^]*?class="card-name"[^]*?!card.active && view.summary && !card.missing[^]*?class="tab-count"[^]*?>\{count\}/)
+  assert.match(head, /\{#if card.active\}\s*<div class="card-side">[^]*?<Popover label=\{'Add to '/)
   assert.doesNotMatch(head, /#if expanded/)
   assert.match(head, /<Popover label=\{'Add to '/)
   assert.doesNotMatch(head, /moreButton|<Plus /)

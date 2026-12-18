@@ -646,6 +646,8 @@ export enum SettingKey {
     SettingPhoneticTyping = "phoneticTyping",
     SettingTheme = "theme",
     SettingAccentColor = "accentColor",
+    SettingActiveProjectColor = "activeProjectColor",
+    SettingInactiveProjectColor = "inactiveProjectColor",
     SettingDefaultHarness = "defaultHarness",
 
     /**

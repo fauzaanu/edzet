@@ -1,36 +1,48 @@
 <script lang="ts">
   import { Check, Pipette, RotateCcw } from '@lucide/svelte'
-  import { accentPresets, defaultAccent } from '../accent'
+  import { accentPalette, accentPresets, defaultAccent } from '../accent'
   import { settings } from '../stores/settings.svelte'
 
-  const current = $derived(settings.appearance.accentColor.toLowerCase())
-  const custom = $derived(!accentPresets.some(([, hex]) => current === hex))
+  let { preference = 'accentColor', label = 'Accent color' }: {
+    preference?: 'accentColor' | 'activeProjectColor' | 'inactiveProjectColor'
+    label?: string
+  } = $props()
+  const cardPresets = [
+    ['Blue', '#e7f0ff'], ['Violet', '#f0e9ff'], ['Rose', '#ffe9ee'],
+    ['Amber', '#fff0da'], ['Green', '#e1f3ea'], ['Gray', '#f1f2f4'],
+  ] as const
+  const card = $derived(preference !== 'accentColor')
+  const presets = $derived(card ? cardPresets : accentPresets)
+  const fallback = $derived(card ? '' : defaultAccent)
+  const reset = $derived(card ? 'Use theme color' : 'Reset to blue')
+  const current = $derived(settings.appearance[preference].toLowerCase())
+  const custom = $derived(!!current && !presets.some(([, hex]) => current === hex))
 
-  function choose(accentColor: string) {
-    if (!settings.saving && accentColor !== current) void settings.save({ accentColor })
+  function choose(color: string) {
+    if (!settings.saving && color !== current) void settings.save({ [preference]: color })
   }
 </script>
 
-<div class="accents" role="group" aria-label="Accent color">
-  {#each accentPresets as [name, hex]}
+<div class="accents" role="group" aria-label={label}>
+  {#each presets as [name, hex]}
     <button type="button" class="swatch" aria-label={name} title={name} aria-pressed={current === hex}
       aria-disabled={settings.saving} onclick={() => choose(hex)}>
-      <span class="sample" style:background={hex}>
+      <span class="sample" style:background={hex} style:color={card ? '#111' : 'white'}>
         {#if current === hex}<Check size={13} strokeWidth={3} />{/if}
       </span>
     </button>
   {/each}
-  <label class="custom" class:selected={custom} style:--custom-ink={settings.accent.ink} title={'Custom color · ' + current}>
+  <label class="custom" class:selected={custom} style:--custom-ink={accentPalette(current).ink} title={current ? 'Custom color · ' + current : 'Custom color'}>
     {#if custom}
       <span class="sample" style:background={current}><Pipette size={13} strokeWidth={2.5} /></span>
     {:else}
       <Pipette size={15} />
     {/if}
-    <input type="color" value={current} aria-label="Custom accent color" disabled={settings.saving}
+    <input type="color" value={current || '#ffffff'} aria-label={'Custom ' + label.toLowerCase() + (card ? ' color' : '')} disabled={settings.saving}
       onchange={event => choose(event.currentTarget.value)} />
   </label>
-  <button type="button" class="ghost icon sm" title="Reset to blue" aria-label="Reset to blue"
-    disabled={settings.saving || current === defaultAccent} onclick={() => choose(defaultAccent)}>
+  <button type="button" class="ghost icon sm" title={reset} aria-label={reset}
+    disabled={settings.saving || current === fallback} onclick={() => choose(fallback)}>
     <RotateCcw size={14} />
   </button>
 </div>

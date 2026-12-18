@@ -13,10 +13,12 @@ const (
 	SettingFontSize          SettingKey = "fontSize"
 	SettingLineHeight        SettingKey = "lineHeight"
 	// SettingPhoneticTyping is still read from older workspaces.
-	SettingPhoneticTyping SettingKey = "phoneticTyping"
-	SettingTheme          SettingKey = "theme"
-	SettingAccentColor    SettingKey = "accentColor"
-	SettingDefaultHarness SettingKey = "defaultHarness"
+	SettingPhoneticTyping       SettingKey = "phoneticTyping"
+	SettingTheme                SettingKey = "theme"
+	SettingAccentColor          SettingKey = "accentColor"
+	SettingActiveProjectColor   SettingKey = "activeProjectColor"
+	SettingInactiveProjectColor SettingKey = "inactiveProjectColor"
+	SettingDefaultHarness       SettingKey = "defaultHarness"
 	// SettingAutoCheckUpdates checks for a new release shortly after start.
 	SettingAutoCheckUpdates SettingKey = "autoCheckUpdates"
 )

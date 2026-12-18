@@ -18,6 +18,8 @@ type Request = {
 const basics = [
   { id: 'theme', label: 'Theme', defaultValue: 'light', options: ['light', 'dark', 'system'] },
   { id: 'accentColor', label: 'Accent color (#RRGGBB)', defaultValue: defaultAccent },
+  { id: 'activeProjectColor', label: 'Active project card color (#RRGGBB)', defaultValue: '' },
+  { id: 'inactiveProjectColor', label: 'Inactive project card color (#RRGGBB)', defaultValue: '' },
   { id: 'uiFontFamily', label: 'Interface font family', defaultValue: 'system-ui' },
   { id: 'englishFontFamily', label: 'English writing font family', defaultValue: '' },
   { id: 'dhivehiFontFamily', label: 'Dhivehi writing font family', defaultValue: '' },
@@ -67,6 +69,7 @@ export async function handleAppearance(request: Request) {
     const valid = 'min' in c ? typeof value === 'number' && value >= c.min && value <= c.max
       : typeof value === 'string' && (id === 'theme' ? ['light', 'dark', 'system'].includes(value)
         : id === 'accentColor' ? /^#[0-9a-f]{6}$/i.test(value)
+        : id === 'activeProjectColor' || id === 'inactiveProjectColor' ? value === '' || /^#[0-9a-f]{6}$/i.test(value)
         : validFontName(value) || (id !== 'uiFontFamily' && value === ''))
     if (!valid) throw Error('Invalid value for ' + id)
     Object.assign(preferences, { [id]: value })

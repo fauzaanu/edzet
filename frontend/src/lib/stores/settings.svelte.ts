@@ -11,6 +11,8 @@ const defaults = {
   [SettingKey.SettingLineHeight]: 1.85,
   [SettingKey.SettingTheme]: 'light',
   [SettingKey.SettingAccentColor]: defaultAccent,
+  [SettingKey.SettingActiveProjectColor]: '',
+  [SettingKey.SettingInactiveProjectColor]: '',
   [SettingKey.SettingDefaultHarness]: 'codex',
   [SettingKey.SettingAutoCheckUpdates]: true,
 }

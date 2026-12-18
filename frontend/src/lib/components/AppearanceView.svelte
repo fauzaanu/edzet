@@ -33,7 +33,7 @@
     : section === changed ? modified : group ? available.filter(c => c.group === group) : available)
   const visible = $derived(matches.slice(0, limit))
   const basics = $derived(!search.length ? section === general
-    : search.every(word => 'theme color accent interface font light dark system'.includes(word)))
+    : search.every(word => 'theme color accent interface font light dark system projects active inactive cards'.includes(word)))
   const writing = $derived(!search.length ? section === general
     : search.every(word => 'writing editor font size english dhivehi line height'.includes(word)))
 
@@ -111,7 +111,9 @@
     <div class="content" bind:this={content}>
       <div class="preferences">
         {#if search.length}
-          <p role="status">{matches.length} size {matches.length === 1 ? 'control' : 'controls'} found</p>
+          {#if matches.length || (!basics && !writing)}
+            <p role="status">{matches.length} size {matches.length === 1 ? 'control' : 'controls'} found</p>
+          {/if}
         {:else if groups.length > 1}
           <select class="group-select" aria-label="Filter by component" value={group} onchange={event => select(section, '', event.currentTarget.value)}>
             <option value="">All components</option>

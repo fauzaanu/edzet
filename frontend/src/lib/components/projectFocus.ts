@@ -27,9 +27,8 @@ export function projects<T extends { path: string; active: boolean }>(cards: T[]
     if (card.active || pinned(card) || (last(card) && now - last(card) < week)) active.push(card)
     else settled.push(card)
   }
-  // The workspace lists projects in the order they were added. A stable sort
-  // lifts pins without moving a project every time it is opened.
-  active.sort((a, b) => Number(pinned(b)) - Number(pinned(a)))
+  // Keep the open project above pins and preserve insertion order within each group.
+  active.sort((a, b) => Number(b.active) - Number(a.active) || Number(pinned(b)) - Number(pinned(a)))
   settled.sort((a, b) => last(b) - last(a))
   return { active, settled }
 }

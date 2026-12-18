@@ -13,6 +13,11 @@
     { id: 'dark', icon: Moon },
     { id: 'system', icon: Monitor },
   ] as const
+  const projectColors = [
+    ['activeProjectColor', 'Active project card'],
+    ['inactiveProjectColor', 'Inactive project cards'],
+  ] as const
+
   const metrics = [
     { key: 'fontSize', min: 12, max: 48, step: 1 },
     { key: 'lineHeight', min: 1, max: 3, step: 0.05 },
@@ -86,6 +91,12 @@
       <span class="setting-label">Accent color</span>
       <AccentPicker />
     </div>
+    {#each projectColors as [key, label]}
+      <div class="setting-row" data-preference={key} class:focused={target === key}>
+        <span class="setting-label">{label}</span>
+        <AccentPicker preference={key} {label} />
+      </div>
+    {/each}
     <div class="setting-row" data-preference="uiFontFamily" class:focused={target === 'uiFontFamily'}>
       <span class="setting-label">{t('interfaceFont')}</span>
       <FontPicker label={t('interfaceFont')} value={settings.uiFont === 'system-ui' ? '' : settings.uiFont}

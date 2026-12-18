@@ -11,19 +11,20 @@ const focus = {
 }
 test('current and pinned projects stay visible while stale folders settle without changing the folder list', () => {
   const { active, settled } = projects(cards, focus, now)
-  assert.deepEqual(active.map(c => c.path), ['pin', 'new', 'current'])
+  assert.deepEqual(active.map(c => c.path), ['current', 'pin', 'new'])
   assert.deepEqual(settled.map(c => c.path), ['old', 'unknown'])
   assert.equal(cards[0].path, 'old')
   assert.deepEqual(projects(cards, { ...focus, new: { last: 0 } }, now).settled.map(c => c.path), ['old', 'new', 'unknown'])
 })
-test('switching projects changes the expanded card without reordering its neighbours', () => {
+test('switching projects moves the active project above pins without reordering the others', () => {
   const paths = ['docs', 'design', 'pin', 'research', 'mail']
   const visits = Object.fromEntries(paths.map((path, index) => [path, { pinned: path === 'pin', last: now - index * 1000, files: [] }]))
   for (const selected of ['design', 'mail', 'pin', 'research']) {
     visits[selected].last = now
     const items = paths.map(path => ({ path, active: path === selected }))
     const { active } = projects(items, visits, now)
-    assert.deepEqual(active.map(item => item.path), ['pin', 'docs', 'design', 'research', 'mail'])
+    const others = ['pin', 'docs', 'design', 'research', 'mail'].filter(path => path !== selected)
+    assert.deepEqual(active.map(item => item.path), [selected, ...others])
     assert.equal(active.find(item => item.active).path, selected)
   }
 })

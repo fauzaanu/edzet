@@ -43,7 +43,10 @@ test('desktop catalog, agent navigation, validation and reset use the same contr
   await handleAppearance({ action: 'update', values, background: true })
   assert.deepEqual(visits, [id])
   assert.equal(iconSize(id, 16), 21)
-  for (const invalid of [{ 'chat-width': 0 }, { theme: 'missing' }, { unknown: 4 }, { fontSize: '22' }]) {
+  const cards = await handleAppearance({ action: 'get', query: 'project card color' })
+  assert.deepEqual(cards.controls.map(c => c.id), ['activeProjectColor', 'inactiveProjectColor'])
+  assert.equal(visits.at(-1), 'activeProjectColor')
+  for (const invalid of [{ activeProjectColor: 'blue' }, { inactiveProjectColor: '#1234' }, { 'chat-width': 0 }, { theme: 'missing' }, { unknown: 4 }, { fontSize: '22' }]) {
     await assert.rejects(handleAppearance({ action: 'update', values: { 'files-width': 320, ...invalid } }))
     assert.equal(appearance.value('files-width'), 281)
   }

@@ -281,7 +281,7 @@ func TestLibrarySettingsAndBatch(t *testing.T) {
 	}
 
 	settings := must[[]model.Setting](t)(w.GetSettings(ctx))
-	if len(settings) != 10 {
+	if len(settings) != 12 {
 		t.Fatal(settings)
 	}
 	_, err := w.UpdateSettings(ctx, []model.SettingUpdate{{Key: model.SettingFontSize, Value: json.RawMessage(`22`)}, {Key: "token", Value: json.RawMessage(`"private"`)}})
@@ -305,6 +305,18 @@ func TestLibrarySettingsAndBatch(t *testing.T) {
 	}
 	if color := readSetting(model.SettingAccentColor); string(color.Value) != `"#00CcaA"` || color.Version != 1 {
 		t.Fatal(color)
+	}
+	for _, key := range []model.SettingKey{model.SettingActiveProjectColor, model.SettingInactiveProjectColor} {
+		if color := readSetting(key); string(color.Value) != `""` || color.Version != 0 {
+			t.Fatal(color)
+		}
+		must[[]model.Setting](t)(w.UpdateSettings(ctx, []model.SettingUpdate{{Key: key, Value: json.RawMessage(`"#AbC123"`)}}))
+		_, err = w.UpdateSettings(ctx, []model.SettingUpdate{{Key: key, Value: json.RawMessage(`"red"`), Version: 1}})
+		checkError(t, err, model.ErrValidation)
+		if color := readSetting(key); string(color.Value) != `"#AbC123"` || color.Version != 1 {
+			t.Fatal(color)
+		}
+		must[[]model.Setting](t)(w.UpdateSettings(ctx, []model.SettingUpdate{{Key: key, Value: json.RawMessage(`""`), Version: 1}}))
 	}
 	if size := readSetting(model.SettingFontSize); string(size.Value) != "20" || size.Version != 0 {
 		t.Fatal(size)

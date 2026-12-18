@@ -33,6 +33,8 @@ var settingKeys = []model.SettingKey{
 	model.SettingPhoneticTyping,
 	model.SettingTheme,
 	model.SettingAccentColor,
+	model.SettingActiveProjectColor,
+	model.SettingInactiveProjectColor,
 	model.SettingDefaultHarness,
 	model.SettingAutoCheckUpdates,
 }
@@ -139,6 +141,11 @@ func validateSetting(key model.SettingKey, raw json.RawMessage) error {
 		if _, ok := value.(bool); ok {
 			return nil
 		}
+	case model.SettingActiveProjectColor, model.SettingInactiveProjectColor:
+		if value == "" {
+			return nil // Follow the theme until a card color is chosen.
+		}
+		fallthrough
 	case model.SettingAccentColor:
 		if color, ok := value.(string); ok && len(color) == 7 && color[0] == '#' {
 			if _, err := hex.DecodeString(color[1:]); err == nil {
