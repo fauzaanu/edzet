@@ -185,8 +185,23 @@ func exchange(ctx context.Context, c *websocket.Conn, key [32]byte, handle func(
 		inFlight   = make(map[int64]flightEntry)
 		workerSem  = make(chan struct{}, muxWorkers)
 		pendingSem = make(chan struct{}, muxMaxPending)
+		cancelAcks = make(chan []byte, 32)
 		wg         sync.WaitGroup
 	)
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case ack := <-cancelAcks:
+				if !writeReply(ack) {
+					return
+				}
+			}
+		}
+	}()
 	defer func() {
 		cancel()
 		wg.Wait()
@@ -223,11 +238,10 @@ func exchange(ctx context.Context, c *websocket.Conn, key [32]byte, handle func(
 			}
 			inFlightMu.Unlock()
 			ack := cancelAckReply(rid)
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				writeReply(ack)
-			}()
+			select {
+			case cancelAcks <- ack:
+			default:
+			}
 			continue
 		}
 		select {

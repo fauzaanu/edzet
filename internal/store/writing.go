@@ -707,19 +707,19 @@ func (s *Store) GetRevision(ctx context.Context, id string) (model.Revision, err
 }
 
 func (s *Store) ListRevisions(ctx context.Context, documentID string) ([]model.Revision, error) {
-	return list(ctx, s.reader(), scanRevision, "SELECT "+revisionColumns+" FROM revisions WHERE document_id = ? ORDER BY created_at, id", documentID)
+	return list(ctx, s.reader(), scanRevision, "SELECT "+revisionColumns+" FROM revisions WHERE document_id = ? ORDER BY created_at, rowid", documentID)
 }
 
 // ListRevisionSummaries lists a document's revisions newest-first without
 // reading snapshot_json from SQLite.
 func (s *Store) ListRevisionSummaries(ctx context.Context, documentID string) ([]model.RevisionSummary, error) {
-	return list(ctx, s.reader(), scanRevisionSummary, "SELECT "+revisionSummaryColumns+" FROM revisions WHERE document_id = ? ORDER BY created_at DESC, id DESC", documentID)
+	return list(ctx, s.reader(), scanRevisionSummary, "SELECT "+revisionSummaryColumns+" FROM revisions WHERE document_id = ? ORDER BY created_at DESC, rowid DESC", documentID)
 }
 
 // LatestRevisionSummary returns the most recent revision metadata for a
 // document without loading snapshot_json.
 func (s *Store) LatestRevisionSummary(ctx context.Context, documentID string) (model.RevisionSummary, bool, error) {
-	summary, err := scanRevisionSummary(s.reader().QueryRowContext(ctx, "SELECT "+revisionSummaryColumns+" FROM revisions WHERE document_id = ? ORDER BY created_at DESC, id DESC LIMIT 1", documentID))
+	summary, err := scanRevisionSummary(s.reader().QueryRowContext(ctx, "SELECT "+revisionSummaryColumns+" FROM revisions WHERE document_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1", documentID))
 	if errors.Is(err, model.ErrNotFound) {
 		return model.RevisionSummary{}, false, nil
 	}

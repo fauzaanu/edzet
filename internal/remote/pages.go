@@ -291,12 +291,15 @@ func (s *Session) prefetchSlides(peer context.Context, docID string, version, st
 	metaKey := pagesMetaCacheKey{projectID: s.projectID, docID: docID, version: version, mode: "pages"}
 
 	cache.jobsMu.Lock()
-	if _, exists := cache.jobs[metaKey]; exists {
-		cache.jobsMu.Unlock()
-		return
+	if existing, exists := cache.jobs[metaKey]; exists {
+		if existing.ctx == nil || existing.ctx.Err() == nil {
+			cache.jobsMu.Unlock()
+			return
+		}
+		delete(cache.jobs, metaKey)
 	}
 	jobCtx, jobCancel := context.WithCancel(peer)
-	job := newPageRenderJob(metaKey, jobCancel)
+	job := newPageRenderJob(metaKey, jobCtx, jobCancel)
 	if mVal, ok := cache.Get(metaKey); ok {
 		job.setMeta(mVal.(cachedPagesMeta))
 	}
@@ -342,14 +345,17 @@ func (s *Session) startOrJoinDocJob(ctx context.Context, d model.Document, mode 
 
 	cache.jobsMu.Lock()
 	if existing, ok := cache.jobs[metaKey]; ok {
-		cache.jobsMu.Unlock()
-		return existing
+		if existing.ctx == nil || existing.ctx.Err() == nil {
+			cache.jobsMu.Unlock()
+			return existing
+		}
+		delete(cache.jobs, metaKey)
 	}
 	// Tie background pagination to peer connection lifetime (not the single
 	// pagesStart request ctx) so pages 1..N-1 keep populating cache after
 	// pagesStart returns Page 0!
 	jobCtx, jobCancel := context.WithCancel(peer)
-	job := newPageRenderJob(metaKey, jobCancel)
+	job := newPageRenderJob(metaKey, jobCtx, jobCancel)
 	cache.jobs[metaKey] = job
 	cache.jobsMu.Unlock()
 
@@ -450,6 +456,10 @@ func (s *Session) getPageV2(ctx context.Context, req command) []byte {
 	// Check if an active background render job is producing this document.
 	cache.jobsMu.Lock()
 	job := cache.jobs[metaKey]
+	if job != nil && job.ctx != nil && job.ctx.Err() != nil {
+		delete(cache.jobs, metaKey)
+		job = nil
+	}
 	cache.jobsMu.Unlock()
 	if job != nil {
 		meta, page, ok, err := job.waitForPage(ctx, req.Index)

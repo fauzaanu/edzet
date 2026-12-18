@@ -86,7 +86,15 @@
   let exporting = false
   let notice = $state('')
   let exportFailed = $state(false)
+  let moreError = $state('')
   let noticeTimer: ReturnType<typeof setTimeout>
+
+  function loadMoreOptions() {
+    moreError = ''
+    void moreOptions.load().catch(cause => {
+      moreError = errorMessage(cause) || 'Could not load more options.'
+    })
+  }
   let headerEl = $state<HTMLElement>()
   let noticeEl = $state<HTMLDivElement>()
 
@@ -420,7 +428,7 @@
         <Gauge size={16} strokeWidth={1.75} />{#if docked}<span class="action-label">{t('benchmark')}</span>{/if}
       </button>
       <Popover label={t('moreTools')} triggerClass="icon ghost workspace-more" width="19rem"
-        onopen={() => void moreOptions.load()}>
+        onopen={loadMoreOptions}>
         {#snippet trigger()}<Ellipsis size={16} strokeWidth={1.75} />{#if docked}<span class="action-label">More</span>{/if}{/snippet}
         {#snippet children(close)}
           {#if active && !toolsOpen}
@@ -440,6 +448,11 @@
               close()
               onopen(panel)
             }} />
+          {:else if moreError}
+            <div class="more-load-error" role="alert">
+              <span>{moreError}</span>
+              <button type="button" class="ghost sm" onclick={loadMoreOptions}>Retry</button>
+            </div>
           {/if}
         {/snippet}
       </Popover>
@@ -485,6 +498,15 @@
   .plugin-button :global(svg) { flex: none; }
   .plugin-button span { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .popover-empty { padding: 6px 8px; color: var(--muted); font-size: var(--fs-12); }
+  .more-load-error {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 8px;
+    color: var(--danger);
+    font-size: var(--fs-12);
+  }
 
   .export-notice {
     position: fixed;

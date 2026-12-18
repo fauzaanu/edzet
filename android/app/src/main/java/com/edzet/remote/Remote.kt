@@ -114,7 +114,7 @@ internal class Remote(invitation: Invitation, private val lost: () -> Unit) {
     private val pacer = if (relay) RelayPacer() else null
     private val channel = Channel(invitation.key)
     private val request = Request.Builder().url(invitation.endpoint).header("X-Edzet-Room", channel.room).build()
-    private var socket: WebSocket? = null
+    @Volatile private var socket: WebSocket? = null
     @Volatile private var closed = false
 
     private var legacyPending: ((Reply) -> Unit)? = null
@@ -122,6 +122,7 @@ internal class Remote(invitation: Invitation, private val lost: () -> Unit) {
 
     private var nextRid = 1L
     private val inflight = linkedMapOf<Long, PendingCall>()
+    private val cancelledQueued = mutableSetOf<Long>()
 
     @Volatile
     var caps: Set<String> = emptySet()
@@ -239,9 +240,38 @@ internal class Remote(invitation: Invitation, private val lost: () -> Unit) {
             return 0L
         }
         if (mux && busy) {
+            val rid = nextRid++
             val snapshot = fields.toMap()
-            whenIdle { sendRich(op, project, file, snapshot, binary, timeoutMs, done) }
-            return 0L
+            whenIdle {
+                if (cancelledQueued.remove(rid)) return@whenIdle
+                sendRichNow(rid, op, project, file, snapshot, binary, timeoutMs, done)
+            }
+            return rid
+        }
+
+        val rid = if (mux) nextRid++ else 0L
+        return sendRichNow(rid, op, project, file, fields, binary, timeoutMs, done)
+    }
+
+    private fun sendRichNow(
+        rid: Long,
+        op: String,
+        project: Project,
+        file: Document?,
+        fields: Map<String, Any>,
+        binary: ByteArray?,
+        timeoutMs: Long?,
+        done: (Reply) -> Unit,
+    ): Long {
+        if (socket == null || closed) return 0L
+        val mux = supports("mux")
+        if (busy) {
+            val snapshot = fields.toMap()
+            whenIdle {
+                if (rid > 0L && cancelledQueued.remove(rid)) return@whenIdle
+                sendRichNow(rid, op, project, file, snapshot, binary, timeoutMs, done)
+            }
+            return rid
         }
 
         val message = JSONObject().put("op", op)
@@ -258,9 +288,7 @@ internal class Remote(invitation: Invitation, private val lost: () -> Unit) {
             else -> 20_000L
         }
 
-        val rid: Long
-        if (mux) {
-            rid = nextRid++
+        if (mux && rid > 0L) {
             message.put("rid", rid)
             val timer = Runnable {
                 val expired = inflight.remove(rid)
@@ -269,7 +297,6 @@ internal class Remote(invitation: Invitation, private val lost: () -> Unit) {
             inflight[rid] = PendingCall(rid, done, timer)
             main.postDelayed(timer, effectiveTimeout)
         } else {
-            rid = 0L
             legacyPending = done
             main.postDelayed(legacyTimeout, effectiveTimeout)
         }
@@ -283,10 +310,12 @@ internal class Remote(invitation: Invitation, private val lost: () -> Unit) {
         val removed = inflight.remove(requestId)
         if (removed != null) {
             main.removeCallbacks(removed.timeout)
-        }
-        if (supports("mux") && socket != null) {
-            val msg = JSONObject().put("op", "cancel").put("rid", requestId)
-            enqueueFrame(msg, null, allowGzip = false)
+            if (supports("mux") && socket != null) {
+                val msg = JSONObject().put("op", "cancel").put("rid", requestId)
+                enqueueFrame(msg, null, allowGzip = false)
+            }
+        } else if (supports("mux")) {
+            cancelledQueued.add(requestId)
         }
         drainWaiting()
     }
@@ -363,6 +392,7 @@ internal class Remote(invitation: Invitation, private val lost: () -> Unit) {
         legacyPending = null
         for (call in inflight.values) main.removeCallbacks(call.timeout)
         inflight.clear()
+        cancelledQueued.clear()
         waiting.clear()
         socket?.cancel()
         socket = null
