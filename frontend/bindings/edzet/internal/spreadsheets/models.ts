@@ -69,6 +69,22 @@ export interface AnalysisSpec {
 }
 
 /**
+ * AnalysisVisual pages physical observations for one selected group. Only
+ * the local inspector requests these vectors. Ordinary tool results omit them.
+ */
+export interface AnalysisVisual {
+    "group"?: string[] | null;
+    "fields": string[] | null;
+    "sourceRows": number[] | null;
+    "values": ((number | null)[] | null)[] | null;
+    "weights"?: (number | null)[] | null;
+    "pairs"?: AnalysisRow[] | null;
+    "pairIndices"?: number[] | null;
+    "total": number;
+    "offset": number;
+}
+
+/**
  * Border sides hold a line style: thin, medium or dashed.
  */
 export interface Border {

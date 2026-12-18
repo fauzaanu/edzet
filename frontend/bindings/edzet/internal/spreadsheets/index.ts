@@ -6,6 +6,7 @@ export type {
     AnalysisProfile,
     AnalysisRow,
     AnalysisSpec,
+    AnalysisVisual,
     Border,
     Chart,
     ChartAxes,

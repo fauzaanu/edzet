@@ -18,6 +18,7 @@ type AnalysisPageRequest struct {
 }
 
 type RunAnalysisRequest struct {
+	visual *AnalysisVisualRequest
 	ChartTarget
 	AnalysisPageRequest
 	Version int                       `json:"version"`
@@ -32,6 +33,7 @@ type GetAnalysisRequest struct {
 }
 
 type AnalysisResult struct {
+	Visual        *spreadsheets.AnalysisVisual        `json:"visual,omitempty"`
 	Warnings      []string                            `json:"warnings,omitempty"`
 	Diagnostics   []spreadsheets.RegressionDiagnostic `json:"diagnostics,omitempty"`
 	ID            string                              `json:"id"`
@@ -109,6 +111,18 @@ func analysisPage(ctx context.Context, wb *spreadsheets.Workbook, sheet *spreads
 	}
 	out.PreviewHash = fmt.Sprintf("%x", sha256.Sum256(raw))
 	out.Results = computed.Results[in.Offset:min(in.Offset+in.Limit, n)]
+	if req := in.visual; req != nil {
+		if req.PreviewHash != out.PreviewHash {
+			return empty, chartConflict()
+		}
+		out.Visual, err = computed.VisualPage(ctx, req.Index, req.Offset)
+		if err != nil {
+			if ctx.Err() != nil {
+				return empty, ctx.Err()
+			}
+			return empty, invalid("%s", err)
+		}
+	}
 	if in.ResultIndex != nil {
 		index := *in.ResultIndex
 		if index < 0 || index >= n {
@@ -127,4 +141,22 @@ func analysisPage(ctx context.Context, wb *spreadsheets.Workbook, sheet *spreads
 		return empty, invalid("analysis page too large, reduce the limit or shorten group labels")
 	}
 	return out, nil
+}
+
+// AnalysisVisualRequest is desktop-only. A visual is pinned to the exact
+// preview, including the document version, field roles and evaluated inputs.
+type AnalysisVisualRequest struct {
+	ChartTarget
+	Version     int                       `json:"version"`
+	Spec        spreadsheets.AnalysisSpec `json:"spec"`
+	PreviewHash string                    `json:"previewHash"`
+	Index       int                       `json:"index"`
+	Offset      int                       `json:"offset"`
+}
+
+func (w *Workspace) ReadAnalysisVisual(ctx context.Context, in AnalysisVisualRequest) (AnalysisResult, error) {
+	if in.Spec.Method != "summary" && in.Spec.Method != "correlation" {
+		return AnalysisResult{}, invalid("visuals require a summary or correlation")
+	}
+	return w.RunAnalysis(ctx, RunAnalysisRequest{ChartTarget: in.ChartTarget, Version: in.Version, Spec: in.Spec, AnalysisPageRequest: AnalysisPageRequest{Limit: 1}, visual: &in})
 }

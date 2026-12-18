@@ -5,6 +5,7 @@ export type {
     AnalysisChange,
     AnalysisDelta,
     AnalysisResult,
+    AnalysisVisualRequest,
     ApplyInlineRequest,
     ChartApplied,
     ChartApplyRequest,

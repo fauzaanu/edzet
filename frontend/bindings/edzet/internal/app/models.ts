@@ -39,6 +39,7 @@ export interface AnalysisDelta {
 }
 
 export interface AnalysisResult {
+    "visual"?: spreadsheets$0.AnalysisVisual | null;
     "warnings"?: string[] | null;
     "diagnostics"?: spreadsheets$0.RegressionDiagnostic[] | null;
     "id": string;
@@ -53,6 +54,21 @@ export interface AnalysisResult {
     "sourceRows"?: number[] | null;
     "sourceCount"?: number;
     "sourceChanged"?: boolean;
+}
+
+/**
+ * AnalysisVisualRequest is desktop-only. A visual is pinned to the exact
+ * preview, including the document version, field roles and evaluated inputs.
+ */
+export interface AnalysisVisualRequest {
+    "id": string;
+    "sheet"?: string;
+    "background"?: boolean;
+    "version": number;
+    "spec": spreadsheets$0.AnalysisSpec;
+    "previewHash": string;
+    "index": number;
+    "offset": number;
 }
 
 export interface ApplyInlineRequest {

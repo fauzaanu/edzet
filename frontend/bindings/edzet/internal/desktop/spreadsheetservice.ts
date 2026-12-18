@@ -81,6 +81,10 @@ export function ProfileRange(request: app$0.ChartProfileRequest): $CancellablePr
     return $Call.ByID(3166121867, request);
 }
 
+export function ReadAnalysisVisual($in: app$0.AnalysisVisualRequest): $CancellablePromise<app$0.AnalysisResult> {
+    return $Call.ByID(2436522703, $in);
+}
+
 export function ReadChartPage(request: app$0.ChartPageRequest): $CancellablePromise<spreadsheets$0.ChartPage> {
     return $Call.ByID(1233724720, request);
 }

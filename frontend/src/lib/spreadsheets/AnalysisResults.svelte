@@ -1,18 +1,33 @@
 <script lang="ts">
   import { analysisLimit, groupLabel, metricLabel, numericFields, statusLabel, type AnalysisPage, type AnalysisResult } from './analysis'
+  import { visualDrillPage, visualGroupKey, visualGroupLabel, visualGroups, type VisualGroup, type VisualPanelState } from './analysisMatrix'
+  import AnalysisMatrix from './AnalysisMatrix.svelte'
   import { columnIndex } from './refs'
   import type { SheetController } from './controller.svelte'
 
-  let { result, page, ctl, onpage, onjump }: {
+  let { result, page, ctl, onpage, onjump, visual, onvisualgroup, onvisualstop, onvisualretry }: {
     result: AnalysisResult; page: AnalysisPage; ctl: SheetController
     onpage: (page: AnalysisPage) => void; onjump: (row: number) => void
+    visual?: VisualPanelState
+    onvisualgroup?: (group: VisualGroup) => void
+    onvisualstop?: () => void
+    onvisualretry?: () => void
   } = $props()
   const spec = $derived(result.spec)
+  const summary = $derived(spec.method === 'summary')
   const regression = $derived(spec.method === 'regression')
   const model = $derived(spec.method === 'model')
   const crosstab = $derived(spec.method === 'crosstab')
   const correlation = $derived(spec.method === 'correlation')
   const diagnostics = $derived(regression || model)
+  const availableGroups = $derived(visualGroups(result))
+  const supportsVisual = $derived((summary || correlation) && availableGroups.length > 0)
+  const activeGroupKey = $derived(
+    visual && availableGroups.some(item => item.key === visual.groupKey)
+      ? visual.groupKey
+      : availableGroups[0]?.key ?? '',
+  )
+  const visualData = $derived(visual?.data ?? result.visual ?? undefined)
   const percentages = $derived(spec.showAs === 'percent' && result.results?.some(r => r.raw != null || r.denominator != null))
   const diagnosticFields = $derived([
     ['fitted', 'Fitted'], ['residual', 'Residual'], ['leverage', 'Leverage'],
@@ -109,6 +124,35 @@
     </div>
     <p data-selectable>{spec.engine} · Version {result.version} · Source fingerprint {profile.fingerprint}</p>
   </details>
+  {#if supportsVisual}
+    {#if groups.length && availableGroups.length > 1}
+      <div class="visual-bar">
+        <label><span>Chart group</span>
+          <select aria-label="Chart group" value={activeGroupKey} onchange={e => {
+            const chosen = availableGroups.find(item => item.key === e.currentTarget.value)
+            if (chosen) onvisualgroup?.(chosen)
+          }}>
+            {#each availableGroups as item}
+              <option value={item.key}>{item.label}</option>
+            {/each}
+          </select>
+        </label>
+      </div>
+    {/if}
+    {#if visual?.loading}
+      <div class="visual-status" role="status">
+        <span>Loading charts{visual.total > 0 ? ` · ${visual.loaded} of ${visual.total} rows` : ''}…</span>
+        {#if onvisualstop}<button type="button" class="ghost sm" onclick={onvisualstop}>Stop</button>{/if}
+      </div>
+    {:else if visual?.error}
+      <div class="visual-status" role="alert">
+        <span class="warning">{visual.error}</span>
+        {#if onvisualretry}<button type="button" class="ghost sm" onclick={onvisualretry}>Retry</button>{/if}
+      </div>
+    {:else if visualData}
+      <AnalysisMatrix result={{ ...result, visual: visualData }} onselect={index => onpage(visualDrillPage(index, analysisLimit))} />
+    {/if}
+  {/if}
   {#if spec.showAs === 'running'}<p>Running totals follow displayed rows in each column. Subtotals and grand totals use the original aggregates.</p>{/if}
   {#if model}
     <p>Outcome {spec.values?.[0]} · Select an included count for fitted values, intervals and influence diagnostics.</p>
@@ -131,7 +175,22 @@
       <tbody>
         {#each rows as row, i}
           <tr>
-            {#if groups.length}<td><bdi>{groupLabel(row.group, groups)}</bdi></td>{/if}
+            {#if groups.length}
+              <td>
+                {#if supportsVisual && onvisualgroup}
+                  {@const rowGroup = row.group ?? []}
+                  {@const rowGroupKey = visualGroupKey(rowGroup)}
+                  {@const active = activeGroupKey === rowGroupKey}
+                  <button type="button" class="ghost sm group-pick" aria-pressed={active}
+                    title={active ? 'Showing charts for this group' : 'Show charts for this group'}
+                    onclick={() => onvisualgroup({ key: rowGroupKey, label: visualGroupLabel(rowGroup, groups), group: [...rowGroup], index: page.offset + i })}>
+                    <bdi>{groupLabel(row.group, groups)}</bdi>
+                  </button>
+                {:else}
+                  <bdi>{groupLabel(row.group, groups)}</bdi>
+                {/if}
+              </td>
+            {/if}
             {#if columns.length}<td><bdi>{groupLabel(row.column, columns)}</bdi></td>{/if}
             <th scope="row" class:pair={regression || correlation || crosstab} class:term={model}><bdi>{row.field}</bdi>{row.other ? (diagnostics ? ' → ' : ' × ') + row.other : ''}</th>
             <td>{metricLabel(row.metric, spec.method)}{row.metric === 'percentile' ? ' · ' + spec.quantile : ''}</td>
@@ -161,6 +220,15 @@
   p { color: var(--muted); }
   summary, button { cursor: pointer; color: var(--accent); }
   button:focus-visible, summary:focus-visible { text-decoration: underline; background: var(--hover); }
+  .visual-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-block-end: 8px; font-size: var(--fs-12); color: var(--muted); }
+  .visual-bar label { margin: 0; gap: 6px; }
+  .visual-bar select { min-block-size: var(--h-compact); padding: 2px 26px 2px 8px; font-size: var(--fs-12); border-color: var(--bezel); max-inline-size: min(260px, 100%); }
+  .visual-status { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 8px 10px; margin-block-end: 12px; border: 1px solid var(--line); border-radius: var(--r-control); background: var(--surface); font-size: var(--fs-12); color: var(--muted); }
+  .visual-status span { margin-inline-end: auto; overflow-wrap: anywhere; }
+  .group-pick { justify-content: start; text-align: start; min-block-size: 24px; padding: 2px 6px; font-size: inherit; font-weight: 400; color: var(--ink); white-space: normal; }
+  .group-pick bdi { min-inline-size: 11ch; }
+  .group-pick[aria-pressed='true'] { background: var(--selection); color: var(--accent); font-weight: 600; }
+  .group-pick:focus-visible { background: var(--selection); color: var(--accent); text-decoration: underline; }
   .page { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-weight: 600; }
   .page span { margin-inline-end: auto; }
   .scroll { overflow: auto; max-block-size: 48vh; border: 1px solid var(--line); border-radius: var(--r-control); }

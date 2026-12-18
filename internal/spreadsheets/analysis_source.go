@@ -19,6 +19,7 @@ type AnalysisProfile struct {
 }
 
 type AnalysisOutput struct {
+	data     *analysisData
 	Warnings []string
 	Spec     AnalysisSpec
 	Profile  AnalysisProfile
@@ -218,5 +219,5 @@ func RunAnalysis(ctx context.Context, wb *Workbook, sheet *Sheet, spec AnalysisS
 		return out, fmt.Errorf("reduce group cardinality to keep at most 1024 results")
 	}
 	s.SourceHash = p.Fingerprint
-	return AnalysisOutput{Spec: s, Profile: p, Results: results, Warnings: out.Warnings}, nil
+	return AnalysisOutput{data: &data, Spec: s, Profile: p, Results: results, Warnings: out.Warnings}, nil
 }

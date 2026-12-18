@@ -19,3 +19,10 @@ func (s *SpreadsheetService) GetAnalysis(ctx context.Context, request app.GetAna
 	}
 	return s.workspace.GetAnalysis(ctx, request)
 }
+
+func (s *SpreadsheetService) ReadAnalysisVisual(ctx context.Context, in app.AnalysisVisualRequest) (app.AnalysisResult, error) {
+	if err := s.check(ctx); err != nil {
+		return app.AnalysisResult{}, err
+	}
+	return s.workspace.ReadAnalysisVisual(ctx, in)
+}

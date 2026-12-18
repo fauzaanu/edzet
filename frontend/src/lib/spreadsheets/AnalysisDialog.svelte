@@ -1,9 +1,10 @@
 <script lang="ts">
   import { onDestroy, tick, untrack } from 'svelte'
   import { errorMessage } from '../api/errors'
-  import { RunAnalysis, GetAnalysis } from '../../../bindings/edzet/internal/desktop/spreadsheetservice'
+  import { RunAnalysis, GetAnalysis, ReadAnalysisVisual } from '../../../bindings/edzet/internal/desktop/spreadsheetservice'
   import { analysisLimit, analysisProblem, analysisSpec, changeAnalysis, maxRecipes, methods, newRecipe, recipeKey, supported,
     validatePage, type AnalysisPage, type AnalysisResult, type AnalysisSpec } from './analysis'
+  import { loadAnalysisVisual, visualGroups, type VisualGroup, type VisualPanelState } from './analysisMatrix'
   import { clampRange, sheetsOf } from './workbook'
   import { parseRange } from './refs'
   import type { SheetController } from './controller.svelte'
@@ -42,13 +43,127 @@
   let request = 0
   let results: HTMLElement
 
+  type TrackedVisual = VisualPanelState & { hash: string; version: number }
+  let visualState = $state.raw<TrackedVisual>()
+  let visualOp: { cancel?: () => unknown } | undefined
+  let visualRequest = 0
+  const activeVisual = $derived(
+    current && current.page.resultIndex === undefined && visualState &&
+    visualState.hash === current.data.previewHash && visualState.version === current.data.version
+      ? visualState
+      : undefined,
+  )
+
+  function cancelVisual(clear = true) {
+    visualRequest++
+    void visualOp?.cancel?.()
+    visualOp = undefined
+    if (clear || (visualState && !visualState.data)) visualState = undefined
+  }
+
   function cancel() {
     request++
     void operation?.cancel()
     operation = undefined
     busy = false
+    cancelVisual(true)
   }
   onDestroy(cancel)
+
+  async function loadVisual(data: AnalysisResult, group: VisualGroup) {
+    cancelVisual(false)
+    const ticket = ++visualRequest
+    const base: TrackedVisual = {
+      hash: data.previewHash,
+      version: data.version,
+      groupKey: group.key,
+      index: group.index,
+      loading: true,
+      loaded: 0,
+      total: 0,
+      error: '',
+    }
+    visualState = base
+    try {
+      const merged = await loadAnalysisVisual(data, group.index, ReadAnalysisVisual, {
+        expectedGroup: group.group,
+        isCancelled: () => ticket !== visualRequest || stale || current?.data.previewHash !== data.previewHash ||
+          current?.data.version !== data.version || current?.page.resultIndex !== undefined,
+        onOperation: op => {
+          if (ticket === visualRequest) visualOp = op
+        },
+        onProgress: (loaded, total) => {
+          if (ticket === visualRequest && visualState?.loading) {
+            visualState = { ...visualState, loaded, total }
+          }
+        },
+      })
+      if (!merged || ticket !== visualRequest || stale || current?.data.previewHash !== data.previewHash ||
+        current?.data.version !== data.version || current?.page.resultIndex !== undefined) return
+      visualState = {
+        hash: data.previewHash,
+        version: data.version,
+        groupKey: group.key,
+        index: group.index,
+        data: merged,
+        loading: false,
+        loaded: merged.sourceRows?.length ?? 0,
+        total: merged.total,
+        error: '',
+      }
+    } catch (cause) {
+      if (ticket === visualRequest && !stale && current?.data.previewHash === data.previewHash &&
+        current?.data.version === data.version && current?.page.resultIndex === undefined) {
+        visualState = { ...base, loading: false, error: errorMessage(cause) }
+      }
+    } finally {
+      if (ticket === visualRequest) visualOp = undefined
+    }
+  }
+
+  function selectVisualGroup(group: VisualGroup) {
+    if (!current || current.page.resultIndex !== undefined || stale || busy) return
+    if (visualState && visualState.hash === current.data.previewHash && visualState.version === current.data.version &&
+      visualState.groupKey === group.key && (visualState.loading || visualState.data)) {
+      return
+    }
+    void loadVisual(current.data, group)
+  }
+
+  function stopVisual() {
+    if (!visualState?.loading) return
+    visualRequest++
+    void visualOp?.cancel?.()
+    visualOp = undefined
+    visualState = { ...visualState, loading: false, error: 'Chart loading stopped.' }
+  }
+
+  function retryVisual() {
+    if (!current || current.page.resultIndex !== undefined || stale || busy) return
+    const available = visualGroups(current.data)
+    if (!available.length) return
+    const chosen = (visualState && available.find(item => item.key === visualState!.groupKey)) ?? available[0]
+    void loadVisual(current.data, chosen)
+  }
+
+  $effect(() => {
+    const target = current
+    if (busy || !target || target.page.resultIndex !== undefined) {
+      cancelVisual(false)
+      return
+    }
+    const available = visualGroups(target.data)
+    if (!available.length) {
+      cancelVisual(true)
+      return
+    }
+    const prev = untrack(() => visualState)
+    if (prev && prev.hash === target.data.previewHash && prev.version === target.data.version &&
+      available.some(item => item.key === prev.groupKey)) {
+      return
+    }
+    void loadVisual(target.data, available[0])
+  })
 
   function reset(value?: AnalysisSpec) {
     cancel()
@@ -60,6 +175,7 @@
 
   async function preview(page: AnalysisPage = { offset: 0 }, more = false) {
     if (busy || stale || readonly || problem || (more && !current)) return
+    cancelVisual(!more)
     const ticket = ++request
     const requested = key
     const savedId = pristine ? initial?.id : undefined
@@ -85,6 +201,7 @@
       }
     } catch (cause) {
       if (ticket === request) {
+        cancelVisual(true)
         response = undefined
         errorKey = requested
         error = errorMessage(cause)
@@ -145,7 +262,9 @@
       <p role="status">Calculating on this device…</p>
       <button class="ghost sm" type="button" onclick={cancel}>Stop</button>
     {:else if current}
-      <AnalysisResults result={current.data} page={current.page} {ctl} onpage={p => preview(p, true)} onjump={jump} />
+      <AnalysisResults result={current.data} page={current.page} {ctl}
+        visual={activeVisual} onvisualgroup={selectVisualGroup} onvisualstop={stopVisual} onvisualretry={retryVisual}
+        onpage={p => preview(p, true)} onjump={jump} />
     {:else}
       <h3>{initial ? 'Refresh results' : 'Preview results'}</h3>
       <p>Preview saves pending sheet edits and calculates locally. Saving the recipe keeps the settings on this sheet. Results are recalculated when you run it again.</p>
