@@ -42,7 +42,20 @@ if [ "$dmg" = yes ]; then
     mkdir -p "$dmg_stage"
     ditto "$app" "$dmg_stage/Edzet.app"
     ln -s /Applications "$dmg_stage/Applications"
-    hdiutil create -quiet -volname "Edzet" -srcfolder "$dmg_stage" -ov -format UDZO "$stage/Edzet-macos-arm64.dmg"
+    dmg_ok=no
+    for attempt in 1 2 3 4 5; do
+        rm -f "$stage/Edzet-macos-arm64.dmg"
+        if hdiutil create -volname "Edzet" -srcfolder "$dmg_stage" -ov -format UDZO "$stage/Edzet-macos-arm64.dmg"; then
+            dmg_ok=yes
+            break
+        fi
+        echo "hdiutil create attempt $attempt failed; retrying..." >&2
+        sleep "$attempt"
+    done
+    if [ "$dmg_ok" != yes ]; then
+        echo "hdiutil create failed after 5 attempts." >&2
+        exit 1
+    fi
     hdiutil verify -quiet "$stage/Edzet-macos-arm64.dmg"
 fi
 
