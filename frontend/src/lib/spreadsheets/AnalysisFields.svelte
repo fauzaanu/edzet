@@ -2,11 +2,13 @@
   import ModelFields from './ModelFields.svelte'
   import ForecastFields from './ForecastFields.svelte'
   import InferenceFields from './InferenceFields.svelte'
+  import SpecialistFields from './SpecialistFields.svelte'
   import { X } from '@lucide/svelte'
   import type { SheetController } from './controller.svelte'
   import { measures, methods, type AnalysisSpec } from './analysis'
   import { hydrateForecastOptions } from './analysisForecast'
   import { hydrateInferenceOptions } from './analysisInference'
+  import { hydrateMixedOptions, hydrateMultivariateOptions, hydrateSurvivalOptions, isSpecialistMethod } from './analysisSpecialist'
   import { columnIndex, columnName, parseRange, rangeCols, rangeRef } from './refs'
 
   let { ctl, draft = $bindable() }: { ctl: SheetController; draft: AnalysisSpec } = $props()
@@ -15,6 +17,7 @@
   const model = $derived(draft.method === 'model')
   const forecast = $derived(draft.method === 'forecast')
   const hypothesis = $derived(draft.method === 'hypothesis')
+  const specialist = $derived(isSpecialistMethod(draft.method))
   const crosstab = $derived(draft.method === 'crosstab')
   const pivot = $derived(draft.method === 'pivot')
   const summary = $derived(draft.method === 'summary')
@@ -34,9 +37,18 @@
     return name ? field + ' · ' + name.slice(0, 60) : field
   }
   type Role = 'values' | 'groups' | 'columns'
-  const assigned = $derived([...(draft.values ?? []), ...(model || forecast ? [] : draft.groups ?? []),
-    ...(pivot ? draft.columns ?? [] : []), weighted ? draft.weight : '', model ? draft.model?.offset : '',
-    hypothesis ? draft.inference?.pairId : ''].filter((f): f is string => !!f))
+  const assigned = $derived([
+    ...(draft.values ?? []),
+    ...(model || forecast || draft.method === 'multivariate' || (draft.method === 'survival' && draft.survival?.task === 'cox') ? [] : draft.groups ?? []),
+    ...(pivot ? draft.columns ?? [] : []),
+    weighted ? draft.weight : '',
+    model ? draft.model?.offset : '',
+    hypothesis ? draft.inference?.pairId : '',
+    draft.method === 'multivariate' && draft.multivariate?.task === 'classify' ? draft.multivariate.groupFold : '',
+    draft.method === 'survival' ? draft.survival?.time : '',
+    draft.method === 'survival' ? draft.survival?.event : '',
+    draft.method === 'mixed' ? draft.mixed?.group : '',
+  ].filter((f): f is string => !!f))
   function add(role: Role, select: HTMLSelectElement) {
     if (select.value) draft[role] = [...(draft[role] ?? []), select.value]
     select.value = ''
@@ -50,6 +62,27 @@
     }
     if (method === 'hypothesis') {
       draft.inference = hydrateInferenceOptions(draft.inference)
+      return
+    }
+    if (method === 'multivariate') {
+      draft.multivariate = hydrateMultivariateOptions(draft.multivariate)
+      draft.groups = []
+      return
+    }
+    if (method === 'survival') {
+      draft.survival = hydrateSurvivalOptions(draft.survival)
+      if (draft.survival.task === 'kaplan_meier') {
+        draft.values = []
+        if ((draft.groups?.length ?? 0) > 1) draft.groups = draft.groups!.slice(0, 1)
+      } else {
+        draft.groups = []
+      }
+      return
+    }
+    if (method === 'mixed') {
+      draft.mixed = hydrateMixedOptions(draft.mixed, draft.groups)
+      if (draft.mixed.group && !draft.groups?.length) draft.groups = [draft.mixed.group]
+      else if ((draft.groups?.length ?? 0) > 1) draft.groups = draft.groups!.slice(0, 1)
       return
     }
     if (method !== 'model' || !draft.model) return
@@ -120,6 +153,19 @@
     <ForecastFields bind:values={draft.values} bind:forecast={draft.forecast} {options} />
   {:else if hypothesis && draft.inference}
     <InferenceFields bind:values={draft.values} bind:groups={draft.groups} bind:inference={draft.inference} {fields} {assigned} {label} {options} />
+  {:else if specialist && draft.multivariate && draft.survival && draft.mixed}
+    <SpecialistFields
+      method={draft.method as 'multivariate' | 'survival' | 'mixed'}
+      bind:values={draft.values}
+      bind:groups={draft.groups}
+      bind:multivariate={draft.multivariate}
+      bind:survival={draft.survival}
+      bind:mixed={draft.mixed}
+      {fields}
+      {assigned}
+      {label}
+      {options}
+    />
   {:else if (regression || crosstab) && (draft.values?.length ?? 0) <= 2}
     {#each crosstab ? ['Row category', 'Column category'] : ['Predictor X', 'Outcome Y'] as role, i}
       {@const field = draft.values?.[i] ?? ''}
@@ -136,7 +182,7 @@
   {:else}
     {@render roles('values', 'Values')}
   {/if}
-  {#if !model && !forecast && !hypothesis}{@render roles('groups', pivot ? 'Rows' : 'Group by')}{/if}
+  {#if !model && !forecast && !hypothesis && !specialist}{@render roles('groups', pivot ? 'Rows' : 'Group by')}{/if}
   {#if weighted}
     <div class:pair={summary}>
       <label>Frequency weight

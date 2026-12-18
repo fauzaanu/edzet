@@ -5,6 +5,8 @@
   import AnalysisMatrix from './AnalysisMatrix.svelte'
   import ForecastView from './ForecastView.svelte'
   import InferenceView from './InferenceView.svelte'
+  import SpecialistView from './SpecialistView.svelte'
+  import { isSpecialistMethod } from './analysisSpecialist'
   import { columnIndex } from './refs'
   import type { SheetController } from './controller.svelte'
 
@@ -25,6 +27,7 @@
   const model = $derived(spec.method === 'model')
   const isForecast = $derived(spec.method === 'forecast')
   const isHypothesis = $derived(spec.method === 'hypothesis')
+  const isSpecialist = $derived(isSpecialistMethod(spec.method))
   const crosstab = $derived(spec.method === 'crosstab')
   const correlation = $derived(spec.method === 'correlation')
   const diagnostics = $derived(regression || model)
@@ -58,8 +61,21 @@
   const rows = $derived(result.results ?? [])
   const selected = $derived(page.resultIndex !== undefined ? rows[page.resultIndex - page.offset] : undefined)
   const source = $derived(result.sourceRows ?? [])
-  const inputs = $derived([...new Set([...(spec.values ?? []), ...numericFields(spec)])])
-  const sourceFields = $derived([...new Set([...(spec.groups ?? []), ...(spec.columns ?? []), ...(spec.inference?.pairId ? [spec.inference.pairId] : []), ...inputs])])
+  const inputs = $derived([...new Set([
+    ...(spec.values ?? []),
+    ...(spec.multivariate?.groupFold ? [spec.multivariate.groupFold] : []),
+    ...(spec.survival?.time ? [spec.survival.time] : []),
+    ...(spec.survival?.event ? [spec.survival.event] : []),
+    ...numericFields(spec),
+  ])])
+  const sourceFields = $derived([...new Set([
+    ...(spec.groups ?? []),
+    ...(spec.mixed?.group ? [spec.mixed.group] : []),
+    ...(spec.columns ?? []),
+    ...(spec.inference?.pairId ? [spec.inference.pairId] : []),
+    ...(spec.multivariate?.groupFold ? [spec.multivariate.groupFold] : []),
+    ...inputs,
+  ])])
   const reasons = { blank: 'Blank', text: 'Text', boolean: 'Boolean', error: 'Error', formulaEmpty: 'Empty formula' }
   function display(row: number, field: string) {
     return ctl.display({ row: row - 1, col: columnIndex(field) })
@@ -78,7 +94,7 @@
   </div>
 {/snippet}
 
-{#if !isHypothesis || selected}
+{#if (!isHypothesis && !isSpecialist) || selected}
   {#each result.warnings ?? [] as warning}<p class="warning" role="status" data-selectable>{warning}</p>{/each}
 {/if}
 {#if selected}
@@ -161,6 +177,8 @@
     {/if}
   {:else if isHypothesis}
     <InferenceView {result} {page} {onpage} />
+  {:else if isSpecialist}
+    <SpecialistView {result} {page} {ctl} {onpage} />
   {:else}
   {#if supportsVisual}
     {#if groups.length && availableGroups.length > 1}

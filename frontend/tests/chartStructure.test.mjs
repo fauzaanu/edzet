@@ -561,3 +561,73 @@ test('hierarchy chart role bindings and hypothesis pairId follow column/row edit
   assert.equal(edit.wb.sheets[0].analyses[0].range, '#REF!')
   assert.deepEqual(W.applyPatch(edit.wb, edit.patch, false), wb)
 })
+
+test('specialist analysis bindings (multivariate.groupFold, survival time/event, mixed.group) shift on column edits and fail closed on delete', () => {
+  const wb = book('column', 'A1:E10', [])
+  const sheet = wb.sheets[0]
+  sheet.analyses = [
+    {
+      id: 'cls-1', schema: 1, method: 'multivariate', range: 'A1:E10', headers: 'first',
+      values: ['A', 'B', 'C'],
+      multivariate: { task: 'classify', folds: 5, seed: 1, groupFold: 'D' },
+    },
+    {
+      id: 'km-1', schema: 1, method: 'survival', range: 'A1:E10', headers: 'first',
+      groups: ['C'], values: [],
+      survival: { task: 'kaplan_meier', time: 'A', event: 'B', alpha: 0.05 },
+    },
+    {
+      id: 'cox-1', schema: 1, method: 'survival', range: 'A1:E10', headers: 'first',
+      values: ['C', 'D'],
+      survival: { task: 'cox', time: 'A', event: 'B', ties: 'efron', alpha: 0.05 },
+    },
+    {
+      id: 'lmm-1', schema: 1, method: 'mixed', range: 'A1:E10', headers: 'first',
+      groups: ['B'], values: ['C', 'D'],
+      mixed: { estimator: 'reml', group: 'B', alpha: 0.05 },
+    },
+  ]
+
+  // Insert 2 columns at B (index 1) -> A stays A; B->D, C->E, D->F, E->G
+  W.shiftCells(wb, 0, 'col', 1, 2)
+  assert.equal(sheet.analyses[0].range, 'A1:G10')
+  assert.deepEqual(sheet.analyses[0].values, ['A', 'D', 'E'])
+  assert.equal(sheet.analyses[0].multivariate.groupFold, 'F')
+
+  assert.equal(sheet.analyses[1].range, 'A1:G10')
+  assert.deepEqual(sheet.analyses[1].groups, ['E'])
+  assert.equal(sheet.analyses[1].survival.time, 'A')
+  assert.equal(sheet.analyses[1].survival.event, 'D')
+
+  assert.equal(sheet.analyses[2].range, 'A1:G10')
+  assert.deepEqual(sheet.analyses[2].values, ['E', 'F'])
+  assert.equal(sheet.analyses[2].survival.time, 'A')
+  assert.equal(sheet.analyses[2].survival.event, 'D')
+
+  assert.equal(sheet.analyses[3].range, 'A1:G10')
+  assert.deepEqual(sheet.analyses[3].groups, ['D'])
+  assert.deepEqual(sheet.analyses[3].values, ['E', 'F'])
+  assert.equal(sheet.analyses[3].mixed.group, 'D')
+
+  // Deleting an unused inserted column (B = index 1) shifts all roles back by 1
+  W.shiftCells(wb, 0, 'col', 1, -1)
+  assert.equal(sheet.analyses[0].multivariate.groupFold, 'E')
+  assert.equal(sheet.analyses[1].survival.event, 'C')
+  assert.equal(sheet.analyses[2].survival.event, 'C')
+  assert.equal(sheet.analyses[3].mixed.group, 'C')
+
+  // Deleting bound column E (index 4: groupFold / cox covariate / lmm predictor) fails closed on affected specs and preserves unaffected KM
+  const delE = W.structural(wb, draft => W.shiftCells(draft, 0, 'col', 4, -1))
+  assert.equal(delE.wb.sheets[0].analyses[0].range, '#REF!')
+  assert.equal(delE.wb.sheets[0].analyses[1].range, 'A1:E10') // KM uses A, C, D only
+  assert.equal(delE.wb.sheets[0].analyses[2].range, '#REF!')
+  assert.equal(delE.wb.sheets[0].analyses[3].range, '#REF!')
+  assert.deepEqual(W.applyPatch(delE.wb, delE.patch, false), wb)
+
+  // Deleting bound column C (index 2: survival.event & mixed.group) fails closed on KM, Cox, and LMM
+  const delC = W.structural(wb, draft => W.shiftCells(draft, 0, 'col', 2, -1))
+  assert.equal(delC.wb.sheets[0].analyses[1].range, '#REF!')
+  assert.equal(delC.wb.sheets[0].analyses[2].range, '#REF!')
+  assert.equal(delC.wb.sheets[0].analyses[3].range, '#REF!')
+  assert.deepEqual(W.applyPatch(delC.wb, delC.patch, false), wb)
+})

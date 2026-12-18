@@ -399,3 +399,115 @@ test('hypothesis testing recipes normalize, validate all 8 tests, preserve recip
   const undone = W.applyPatch(updated.wb, updated.patch, false)
   assert.deepEqual(undone.sheets[0].analyses, [normalized])
 })
+
+test('specialist methods (multivariate, survival, mixed) normalize, validate, preserve recipeKey, and validate pages', () => {
+  // 1. Multivariate: PCA, K-Means, HClust, Classify
+  const pca = A.analysisSpec({
+    id: 'mv-pca', schema: 1, method: 'multivariate', range: 'A1:E50', headers: 'first',
+    groups: ['E'], weight: 'D', values: ['A', 'B', 'C'],
+    multivariate: { task: 'pca', scale: true, clusters: 4, folds: 5 },
+    sourceVersion: 5, sourceHash: 'fp-mv',
+  })
+  assert.deepEqual(pca.groups, [])
+  assert.equal(pca.weight, undefined)
+  assert.deepEqual(pca.multivariate, { task: 'pca', center: true, scale: true, components: 3 })
+  assert.equal(A.supported(pca), true)
+  assert.equal(A.analysisProblem(pca), '')
+  assert.deepEqual(A.numericFields(pca), ['A', 'B', 'C'])
+  assert.equal(A.recipeKey(pca), A.recipeKey({ ...pca, multivariate: { task: 'pca', scale: true } }))
+
+  const cls = A.analysisSpec({
+    id: 'mv-cls', schema: 1, method: 'multivariate', range: 'A1:E50', headers: 'first',
+    values: ['A', 'B', 'C'],
+    multivariate: { task: 'classify', folds: 5, seed: 7, groupFold: 'D', positiveLabel: 'Yes' },
+  })
+  assert.equal(A.analysisProblem(cls), '')
+  assert.deepEqual(A.numericFields(cls), ['B', 'C']) // outcome A excluded from numericFields
+  assert.match(A.analysisProblem({ ...cls, multivariate: { ...cls.multivariate, groupFold: 'B' } }), /one role/)
+  assert.match(A.analysisProblem({ ...cls, multivariate: { ...cls.multivariate, groupFold: 'F' } }), /instead of F/)
+
+  const hcBad = A.analysisSpec({
+    id: 'mv-hc', schema: 1, method: 'multivariate', range: 'A1:D30', values: ['A', 'B'],
+    multivariate: { task: 'hclust', clusters: 3, distance: 'manhattan', linkage: 'ward' },
+  })
+  assert.match(A.analysisProblem(hcBad), /Ward\.D2 linkage requires Euclidean/)
+  assert.equal(A.supported({ ...pca, multivariate: { task: 'tsne' } }), false)
+
+  // 2. Survival: Kaplan-Meier & Cox PH
+  const km = A.analysisSpec({
+    id: 'surv-km', schema: 1, method: 'survival', range: 'A1:D40', headers: 'first',
+    groups: ['C'], values: [],
+    survival: { task: 'kaplan_meier', time: 'A', event: 'B', timeOrigin: 'Enrollment', alpha: 0.05 },
+    sourceVersion: 6, sourceHash: 'fp-km',
+  })
+  assert.equal(A.supported(km), true)
+  assert.equal(A.analysisProblem(km), '')
+  assert.deepEqual(A.numericFields(km), ['A', 'B'])
+  // Null vs empty values slice from Go JSON yields identical recipeKey
+  assert.equal(A.recipeKey(km), A.recipeKey({ ...km, values: null }))
+  assert.match(A.analysisProblem({ ...km, survival: { ...km.survival, event: 'A' } }), /distinct/)
+  assert.match(A.analysisProblem({ ...km, groups: ['A'] }), /one role/)
+
+  const cox = A.analysisSpec({
+    id: 'surv-cox', schema: 1, method: 'survival', range: 'A1:E40', headers: 'first',
+    values: ['C', 'D'],
+    survival: { task: 'cox', time: 'A', event: 'B', ties: 'efron', alpha: 0.05 },
+  })
+  assert.equal(A.analysisProblem(cox), '')
+  assert.deepEqual(A.numericFields(cox), ['C', 'D', 'A', 'B'])
+  assert.match(A.analysisProblem({ ...cox, values: ['A', 'C'] }), /distinct from the time and event/)
+  assert.equal(A.supported({ ...cox, survival: { ...cox.survival, ties: 'exact' } }), false)
+
+  // 3. Mixed Effects (LMM)
+  const mixed = A.analysisSpec({
+    id: 'mx-1', schema: 1, method: 'mixed', range: 'A1:D60', headers: 'first',
+    groups: ['A'], values: ['B', 'C'],
+    mixed: { estimator: 'reml', alpha: 0.05 },
+    sourceVersion: 7, sourceHash: 'fp-mx',
+  })
+  assert.equal(A.supported(mixed), true)
+  assert.equal(A.analysisProblem(mixed), '')
+  assert.equal(mixed.mixed.group, 'A')
+  assert.deepEqual(A.numericFields(mixed), ['B', 'C'])
+  assert.equal(A.recipeKey(mixed), A.recipeKey({ ...mixed, groups: [], mixed: { estimator: 'reml', group: 'A', alpha: 0.05 } }))
+  assert.match(A.analysisProblem({ ...mixed, groups: [], mixed: { estimator: 'reml', alpha: 0.05 } }), /clustering group/)
+  assert.equal(A.supported({ ...mixed, mixed: { estimator: 'bayesian' } }), false)
+
+  // validatePage accepts mixed sigmaGroup drill where row.count = groups (4) while sourceCount = observations (12)
+  const serverMixed = { ...mixed, sourceVersion: 7, sourceHash: 'fp-mx' }
+  const mxPayload = {
+    estimator: 'reml', outcomeField: 'B', groupField: 'A', alpha: 0.05,
+    observations: 12, groups: 4, residualDF: 10, theta: 0.5, sigmaGroup: 1.0, sigmaResidual: 2.0,
+    icc: 0.2, isSingular: false, singularTolerance: 1e-5, logLik: -20, criterion: 40, aic: 48, bic: 50,
+    fixedEffects: [{ term: '(Intercept)', estimate: 1, se: 0.5, tValue: 2, df: 10, pValue: 0.07, logP: -2.6, ciLower: -0.1, ciUpper: 2.1 }],
+    randomEffectsTotal: 4, randomEffects: [],
+  }
+  const mxResult = {
+    id: 'book', sheet: 'Data', version: 7, previewHash: 'mx-hash', spec: serverMixed,
+    offset: 0, total: 2,
+    profile: { fingerprint: 'fp-mx', firstRow: 2, rows: 59 },
+    results: [
+      { field: '(Intercept)', other: 'B', metric: 'fixedEffect', estimate: 1, count: 12, missing: 0, status: 'ok', mixed: mxPayload },
+      { field: 'A', other: 'B', metric: 'sigmaGroup', estimate: 1, count: 4, missing: 0, status: 'ok' },
+    ],
+    sourceCount: 12,
+    sourceRows: [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13],
+  }
+  const expMx = { id: 'book', sheet: 'Data', version: 7, offset: 0, resultIndex: 1, sourceOffset: 0, key: A.recipeKey(mixed), hash: 'mx-hash' }
+  A.validatePage(mxResult, expMx)
+  assert.throws(() => A.validatePage({ ...mxResult, results: [{ ...mxResult.results[0], mixed: null }, mxResult.results[1]] }, { ...expMx, resultIndex: undefined, sourceOffset: undefined }), /mixed effects/)
+
+  // Undoable save/update/delete lifecycle
+  const sheet = W.newSheet('Specialist')
+  const wb = { active: 0, sheets: [sheet] }
+  const kmSameId = { ...km, id: pca.id }
+  const mixedSameId = { ...mixed, id: pca.id }
+  const s1 = W.structural(wb, book => A.changeAnalysis(book.sheets[0], undefined, pca))
+  const s2 = W.structural(s1.wb, book => A.changeAnalysis(book.sheets[0], pca, kmSameId))
+  const s3 = W.structural(s2.wb, book => A.changeAnalysis(book.sheets[0], kmSameId, mixedSameId))
+  assert.deepEqual(s3.wb.sheets[0].analyses, [mixedSameId])
+  const u1 = W.applyPatch(s3.wb, s3.patch, false)
+  assert.deepEqual(u1.sheets[0].analyses, [kmSameId])
+  assert.equal(A.statusLabel('notReached'), 'Not reached')
+  assert.equal(A.statusLabel('singular'), 'Singular fit')
+})

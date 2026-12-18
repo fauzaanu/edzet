@@ -6,6 +6,7 @@
     validatePage, type AnalysisPage, type AnalysisResult, type AnalysisSpec } from './analysis'
   import { hydrateForecastOptions, loadForecastHorizons, mergeForecastPage, type ForecastPanelState } from './analysisForecast'
   import { hydrateInferenceOptions } from './analysisInference'
+  import { hydrateMixedOptions, hydrateMultivariateOptions, hydrateSurvivalOptions } from './analysisSpecialist'
   import { loadAnalysisVisual, visualGroups, type VisualGroup, type VisualPanelState } from './analysisMatrix'
   import { clampRange, sheetsOf } from './workbook'
   import { parseRange } from './refs'
@@ -28,6 +29,9 @@
     const value = spec ? structuredClone(spec) : newRecipe(seed)
     return { ...value, model: value.model ?? { family: 'linear' }, forecast: hydrateForecastOptions(value.forecast),
       inference: hydrateInferenceOptions(value.inference),
+      multivariate: hydrateMultivariateOptions(value.multivariate),
+      survival: hydrateSurvivalOptions(value.survival),
+      mixed: hydrateMixedOptions(value.mixed, value.groups),
       headers: value.headers || 'auto', quantile: value.quantile || 0.5,
       measures: value.measures?.length ? value.measures : ['sum'], showAs: value.showAs || 'value', sort: value.sort || 'source' }
   }
@@ -372,7 +376,8 @@
       <select aria-label="Recipe" value={initial?.id ?? ''} onchange={e => reset(recipes.find(s => s.id === e.currentTarget.value))}>
         <option value="">New analysis</option>
         {#each recipes as item, i}
-          <option value={item.id}>{i + 1} · {supported(item) ? methods[item.method as keyof typeof methods] : 'Unsupported'} · {item.range} · {item.values?.join(', ')}</option>
+          {@const fieldList = item.values?.length ? item.values.join(', ') : [item.survival?.time, item.survival?.event].filter(Boolean).join(', ')}
+          <option value={item.id}>{i + 1} · {supported(item) ? methods[item.method as keyof typeof methods] : 'Unsupported'} · {item.range} · {fieldList}</option>
         {/each}
       </select>
     </label>

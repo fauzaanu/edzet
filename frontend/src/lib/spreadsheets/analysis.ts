@@ -10,11 +10,37 @@ import {
   isInferenceTest,
   normalizeInferenceOptions,
 } from './analysisInference'
+import {
+  isClusterDistance,
+  isClusterLinkage,
+  isMixedEstimator,
+  isMultivariateTask,
+  isSurvivalTask,
+  isSurvivalTies,
+  mixedProblem,
+  multivariateProblem,
+  normalizeMixedOptions,
+  normalizeMultivariateOptions,
+  normalizeSurvivalOptions,
+  survivalProblem,
+} from './analysisSpecialist'
 import { columnIndex, columnName, parseRange, rangeCols, rangeRef, rangeRows, type Range } from './refs'
 
 export type { AnalysisResult, AnalysisSpec }
 export const maxRecipes = 64
-export const methods = { summary: 'Summary', correlation: 'Correlation', regression: 'Linear regression', model: 'Multiple regression', forecast: 'Forecast', hypothesis: 'Hypothesis testing', crosstab: 'Cross tabulation', pivot: 'Pivot table' }
+export const methods = {
+  summary: 'Summary',
+  correlation: 'Correlation',
+  regression: 'Linear regression',
+  model: 'Multiple regression',
+  forecast: 'Forecast',
+  hypothesis: 'Hypothesis testing',
+  multivariate: 'Multivariate & ML',
+  survival: 'Survival analysis',
+  mixed: 'Mixed effects (LMM)',
+  crosstab: 'Cross tabulation',
+  pivot: 'Pivot table',
+}
 export const families = { linear: 'Linear', binomial: 'Binomial (logit)', poisson: 'Poisson (log)' }
 export const forecastModels = { naive: 'Naïve', seasonalNaive: 'Seasonal naïve', smoothing: 'Simple smoothing', arima: 'ARIMA' }
 export const forecastGrains = { hour: 'Hour', day: 'Day', week: 'Week (Monday)', month: 'Month', quarter: 'Quarter', year: 'Year' }
@@ -27,6 +53,11 @@ const metrics: Record<string, string> = {
   mann_whitney: 'Mann–Whitney U', wilcoxon_signed: 'Wilcoxon signed-rank',
   anova: 'One-way ANOVA', anova_contrast: 'ANOVA contrast (Welch)',
   chi_square: 'Chi-square', fisher_exact: 'Fisher exact',
+  eigenvalue: 'Eigenvalue', withinSS: 'Within-cluster SS',
+  rocAUC: 'ROC AUC', averagePrecision: 'Average precision',
+  accuracy: 'Accuracy', precision: 'Precision', recall: 'Recall', f1: 'F1 score', brierScore: 'Brier score', foldAccuracy: 'Fold accuracy',
+  medianSurvival: 'Median survival', hazardRatio: 'Hazard ratio',
+  fixedEffect: 'Fixed effect', sigmaGroup: 'Group SD (σ_group)', sigmaResidual: 'Residual SD (σ_residual)', icc: 'ICC',
   coefficient: 'Coefficient', coefficientSE: 'Standard error', coefficientLower95: 'Lower 95%', coefficientUpper95: 'Upper 95%',
   rank: 'Rank', deviance: 'Deviance', dispersion: 'Dispersion', iterations: 'Iterations',
   rowTotal: 'Row total', columnTotal: 'Column total', grandTotal: 'Grand total',
@@ -51,6 +82,7 @@ const statuses: Record<string, string> = {
   rankDeficient: 'Constant X', insufficientDF: 'No residual degrees of freedom', constantOutcome: 'Constant Y',
   perfectFit: 'Perfect fit', leverageOne: 'Unit leverage',
   insufficient: 'Insufficient data', constant: 'Constant',
+  notReached: 'Not reached', singular: 'Singular fit',
 }
 
 export function statusLabel(status: string) {
@@ -70,7 +102,15 @@ export function supported(spec: AnalysisSpec) {
     (spec.method !== 'hypothesis' || !!spec.inference &&
       Object.hasOwn(inferenceTests, spec.inference.test) &&
       (!spec.inference.alternative || Object.hasOwn(inferenceAlternatives, spec.inference.alternative)) &&
-      (!spec.inference.adjust || Object.hasOwn(inferenceAdjustments, spec.inference.adjust)))
+      (!spec.inference.adjust || Object.hasOwn(inferenceAdjustments, spec.inference.adjust))) &&
+    (spec.method !== 'multivariate' || !!spec.multivariate &&
+      isMultivariateTask(spec.multivariate.task) &&
+      (!spec.multivariate.distance || isClusterDistance(spec.multivariate.distance)) &&
+      (!spec.multivariate.linkage || isClusterLinkage(spec.multivariate.linkage))) &&
+    (spec.method !== 'survival' || !!spec.survival &&
+      isSurvivalTask(spec.survival.task) &&
+      (!spec.survival.ties || isSurvivalTies(spec.survival.ties))) &&
+    (spec.method !== 'mixed' || (!spec.mixed || !spec.mixed.estimator || isMixedEstimator(spec.mixed.estimator)))
 }
 
 export function newRecipe(range: Range): AnalysisSpec {
@@ -121,6 +161,23 @@ export function analysisSpec(draft: AnalysisSpec): AnalysisSpec {
     }
   } else if (method === 'hypothesis') {
     spec.inference = normalizeInferenceOptions(draft.inference, values?.length ?? 0, groups?.length ?? 0)
+  } else if (method === 'multivariate') {
+    spec.groups = []
+    spec.multivariate = normalizeMultivariateOptions(draft.multivariate, values?.length ?? 0)
+  } else if (method === 'survival') {
+    const surv = normalizeSurvivalOptions(draft.survival)
+    spec.survival = surv
+    if (surv.task === 'cox') {
+      spec.groups = []
+    } else if (surv.task === 'kaplan_meier') {
+      spec.groups = groups?.length ? [groups[0]] : []
+      const matchesPair = values?.length === 2 && values[0] === surv.time && values[1] === surv.event
+      spec.values = matchesPair ? values : []
+    }
+  } else if (method === 'mixed') {
+    const groupCol = groups?.[0] || draft.mixed?.group || ''
+    spec.groups = groupCol ? [groupCol] : []
+    spec.mixed = normalizeMixedOptions(draft.mixed, spec.groups)
   } else if (method === 'pivot') {
     const fields = [...(groups ?? []), ...(draft.columns ?? [])]
     spec.dateBins = Object.fromEntries(Object.entries(draft.dateBins ?? {}).filter(([field, bin]) => fields.includes(field) && bin))
@@ -250,11 +307,38 @@ export function analysisProblem(spec: AnalysisSpec) {
       }
     }
   }
-  if (!spec.values?.length) return 'Choose a value field.'
-  if (spec.method === 'correlation' && spec.values.length < 2) return 'Choose at least two value fields.'
-  const fields = [...spec.values, ...(spec.groups ?? []), ...(spec.columns ?? []), ...(spec.weight ? [spec.weight] : [])]
+  if (spec.method === 'multivariate') {
+    const msg = multivariateProblem(spec)
+    if (msg) return msg
+  }
+  if (spec.method === 'survival') {
+    const msg = survivalProblem(spec)
+    if (msg) return msg
+  }
+  if (spec.method === 'mixed') {
+    const msg = mixedProblem(spec)
+    if (msg) return msg
+  }
+  if (!spec.values?.length && !(spec.method === 'survival' && spec.survival?.task === 'kaplan_meier')) return 'Choose a value field.'
+  if (spec.method === 'correlation' && spec.values!.length < 2) return 'Choose at least two value fields.'
+  const fields = [...(spec.values ?? []), ...(spec.groups ?? []), ...(spec.columns ?? []), ...(spec.weight ? [spec.weight] : [])]
   if (spec.model?.offset) fields.push(spec.model.offset)
   if (spec.inference?.pairId) fields.push(spec.inference.pairId)
+  if (spec.multivariate?.groupFold) fields.push(spec.multivariate.groupFold)
+  if (spec.survival) {
+    const kmPair =
+      spec.survival.task === 'kaplan_meier' &&
+      spec.values?.length === 2 &&
+      spec.values[0] === spec.survival.time &&
+      spec.values[1] === spec.survival.event
+    if (!kmPair) {
+      if (spec.survival.time) fields.push(spec.survival.time)
+      if (spec.survival.event) fields.push(spec.survival.event)
+    }
+  }
+  if (spec.mixed?.group && !spec.groups?.includes(spec.mixed.group)) {
+    fields.push(spec.mixed.group)
+  }
   if (new Set(fields).size !== fields.length) return 'Assign each field to only one role.'
   for (const calc of spec.calculations ?? []) fields.push(calc.left, calc.right)
   for (const field of fields) {
@@ -290,9 +374,11 @@ export function changeAnalysis(sheet: Sheet, initial?: AnalysisSpec, next?: Anal
 /** Match the engine's omitted defaults across requests and saved workbook round trips. */
 export function recipeKey(spec: AnalysisSpec) {
   const normalized = analysisSpec(spec)
-  const { groups, columns, dateBins, calculations, totals, model, forecast, inference, extra: _extra, ...rest } = normalized
+  const { groups, values, columns, dateBins, calculations, totals, model, forecast, inference, multivariate, survival, mixed, extra: _extra, ...rest } = normalized
+  const valList = values ?? []
   return JSON.stringify({
     ...rest,
+    values: valList,
     model: model && [model.family, model.offset, Object.entries(model.factors ?? {}).sort(),
       model.interactions?.map(p => [p.left, p.right])],
     forecast: forecast && [forecast.model, forecast.grain, forecast.duplicates, forecast.gaps,
@@ -303,6 +389,33 @@ export function recipeKey(spec: AnalysisSpec) {
     inference: inference && [inference.test, inference.alternative || 'two.sided', inference.adjust || 'none',
       inference.alpha || 0.05, inference.pairId || '', inference.test === 'anova' ? (inference.postHoc ?? true) : undefined,
       inference.resamples || 0, inference.resamples ? (inference.seed || 0) : 0],
+    multivariate: multivariate && [
+      multivariate.task,
+      multivariate.center ?? true,
+      !!multivariate.scale,
+      multivariate.task === 'pca' ? (multivariate.components || valList.length) : undefined,
+      multivariate.task === 'kmeans' || multivariate.task === 'hclust' ? (multivariate.clusters || 3) : undefined,
+      multivariate.task === 'kmeans' || multivariate.task === 'hclust' ? (multivariate.distance || 'euclidean') : undefined,
+      multivariate.task === 'hclust' ? (multivariate.linkage || 'average') : undefined,
+      multivariate.task === 'kmeans' ? (multivariate.restarts || 10) : undefined,
+      multivariate.task === 'kmeans' || multivariate.task === 'classify' ? (multivariate.seed || 1) : undefined,
+      multivariate.task === 'classify' ? (multivariate.folds || 5) : undefined,
+      multivariate.task === 'classify' ? (multivariate.groupFold || '') : undefined,
+      multivariate.task === 'classify' ? (multivariate.positiveLabel || '') : undefined,
+    ],
+    survival: survival && [
+      survival.task,
+      survival.time || '',
+      survival.event || '',
+      survival.timeOrigin || '',
+      survival.task === 'cox' ? (survival.ties || 'efron') : undefined,
+      survival.alpha || 0.05,
+    ],
+    mixed: mixed && [
+      mixed.estimator || 'reml',
+      mixed.group || groups?.[0] || '',
+      mixed.alpha || 0.05,
+    ],
     groups: groups ?? [], columns: columns ?? [], totals: !!totals,
     dateBins: Object.entries(dateBins ?? {}).sort(), calculations: calculations?.map(c => [c.name, c.left, c.op, c.right]) ?? [],
   })
@@ -358,6 +471,29 @@ export function validatePage(result: AnalysisResult, expected: AnalysisPage & {
       }
     }
   }
+  if (spec.method === 'multivariate' && result.offset === 0) {
+    const mv = result.results?.[0]?.multivariate
+    if (!mv || mv.task !== spec.multivariate?.task || !Number.isSafeInteger(mv.observations) || mv.observations < 1 ||
+      (mv.task === 'pca' && !mv.pca) ||
+      ((mv.task === 'kmeans' || mv.task === 'hclust') && !mv.cluster) ||
+      (mv.task === 'classify' && !mv.classify)) {
+      throw new Error('The multivariate results are incomplete. Preview again.')
+    }
+  }
+  if (spec.method === 'survival' && result.offset === 0) {
+    const surv = result.results?.[0]?.survival
+    if (!surv || surv.task !== spec.survival?.task || !Number.isSafeInteger(surv.observations) || surv.observations < 1 ||
+      (surv.task === 'kaplan_meier' && !surv.strata?.length) ||
+      (surv.task === 'cox' && !surv.cox)) {
+      throw new Error('The survival analysis results are incomplete. Preview again.')
+    }
+  }
+  if (spec.method === 'mixed' && result.offset === 0) {
+    const mx = result.results?.[0]?.mixed
+    if (!mx || !Number.isSafeInteger(mx.observations) || mx.observations < 1 || !Array.isArray(mx.fixedEffects) || !mx.fixedEffects.length) {
+      throw new Error('The mixed effects results are incomplete. Preview again.')
+    }
+  }
   if (expected.resultIndex !== undefined) {
     const row = result.results[expected.resultIndex - result.offset]
     const sources = result.sourceRows ?? []
@@ -365,11 +501,15 @@ export function validatePage(result: AnalysisResult, expected: AnalysisPage & {
       spec.method === 'hypothesis' &&
       (spec.inference?.test === 'paired_t' || spec.inference?.test === 'wilcoxon_signed') &&
       (spec.groups?.length ?? 0) === 1
+    const mixedGroupMetric =
+      spec.method === 'mixed' && (row?.metric === 'sigmaGroup' || row?.metric === 'icc')
     const countMatches = spec.method === 'forecast'
       ? Number.isSafeInteger(sourceCount) && sourceCount >= 1 && sourceCount <= profile.rows
       : pairedLong
         ? sourceCount === (row?.count ?? -1) * 2
-        : row?.count === sourceCount
+        : mixedGroupMetric
+          ? Number.isSafeInteger(sourceCount) && sourceCount >= (row?.count ?? 0) && sourceCount <= profile.rows
+          : row?.count === sourceCount
     if (!row || !countMatches || sources.length !== Math.min(200, sourceCount - (expected.sourceOffset ?? 0)) ||
       sources.some(r => !Number.isSafeInteger(r) || r < profile.firstRow || r >= profile.firstRow + profile.rows)) {
       throw new Error('The source rows do not match this result. Preview again.')
@@ -387,8 +527,16 @@ export function numericFields(spec: AnalysisSpec) {
   const categorical =
     spec.method === 'crosstab' ||
     (spec.method === 'hypothesis' && (spec.inference?.test === 'chi_square' || spec.inference?.test === 'fisher_exact'))
-  const values = categorical ? [] : (spec.values ?? []).filter(f => !Object.hasOwn(spec.model?.factors ?? {}, f))
-  return Array.from(new Set([...values, ...(spec.model?.offset ? [spec.model.offset] : []), ...(spec.weight ? [spec.weight] : []),
+  const rawValues =
+    spec.method === 'multivariate' && spec.multivariate?.task === 'classify'
+      ? (spec.values ?? []).slice(1)
+      : (spec.values ?? [])
+  const values = categorical ? [] : rawValues.filter(f => !Object.hasOwn(spec.model?.factors ?? {}, f))
+  const survivalFields =
+    spec.method === 'survival' && spec.survival
+      ? [spec.survival.time, spec.survival.event].filter((f): f is string => !!f)
+      : []
+  return Array.from(new Set([...values, ...survivalFields, ...(spec.model?.offset ? [spec.model.offset] : []), ...(spec.weight ? [spec.weight] : []),
     ...(spec.calculations ?? []).flatMap(c => [c.left, c.right])]))
 }
 

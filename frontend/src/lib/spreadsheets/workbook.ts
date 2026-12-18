@@ -433,6 +433,19 @@ export function shiftCells(wb: Workbook, sheetIndex: number, axis: 'row' | 'col'
         ...spec.inference,
         pairId: spec.inference.pairId ? shift(spec.inference.pairId) : spec.inference.pairId,
       },
+      multivariate: spec.multivariate && {
+        ...spec.multivariate,
+        groupFold: spec.multivariate.groupFold ? shift(spec.multivariate.groupFold) : spec.multivariate.groupFold,
+      },
+      survival: spec.survival && {
+        ...spec.survival,
+        time: spec.survival.time ? shift(spec.survival.time) : spec.survival.time,
+        event: spec.survival.event ? shift(spec.survival.event) : spec.survival.event,
+      },
+      mixed: spec.mixed && {
+        ...spec.mixed,
+        group: spec.mixed.group ? shift(spec.mixed.group) : spec.mixed.group,
+      },
       values: spec.values?.map(shift) ?? null, weight: spec.weight && shift(spec.weight),
       dateBins: spec.dateBins && Object.fromEntries(Object.entries(spec.dateBins).map(([key, bin]) => [shift(key), bin])),
       calculations: spec.calculations?.map(c => ({ ...c, left: shift(c.left), right: shift(c.right) })),
