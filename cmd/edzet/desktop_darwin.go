@@ -33,7 +33,11 @@ func configurePlatform(options *application.Options, _ string) {
 	options.Mac = application.MacOptions{ApplicationShouldTerminateAfterLastWindowClosed: true}
 }
 
-func configureWindow(*application.WebviewWindowOptions) {}
+func configureWindow(window *application.WebviewWindowOptions) {
+	// Enable HTML element fullscreen (PresentMode / AudienceView requestFullscreen)
+	// in macOS WKWebView; it defaults to false unless explicitly opted in.
+	window.Mac.WebviewPreferences.FullscreenEnabled.Set(true)
+}
 
 func reportStartupError(error) {}
 
