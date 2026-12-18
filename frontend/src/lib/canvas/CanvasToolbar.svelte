@@ -18,6 +18,7 @@
     MousePointer2,
     Pencil,
     Plus,
+    Ratio,
     RectangleHorizontal,
     Redo2,
     Shapes,
@@ -79,6 +80,9 @@
     ondelete: () => void
     oninspectcard?: () => void
     onopencard?: () => void
+    canFixImageRatio?: boolean
+    imageRatioLocked?: boolean
+    ontoggleimageratio?: () => void
     onheightchange?: (height: number) => void
   }
 
@@ -119,6 +123,9 @@
     ondelete,
     oninspectcard,
     onopencard,
+    canFixImageRatio = false,
+    imageRatioLocked = false,
+    ontoggleimageratio,
     onheightchange,
   }: Props = $props()
 
@@ -604,6 +611,19 @@
             >
               <ExternalLink size={13} strokeWidth={1.75} />
               <span>{primarySelected.cardKind === 'url' || primarySelected.cardKind === 'browser' ? 'Browser' : 'Open'}</span>
+            </button>
+          {/if}
+          {#if !readOnly && canFixImageRatio && ontoggleimageratio}
+            <button
+              type="button"
+              class="ctx-text-btn"
+              aria-pressed={imageRatioLocked}
+              disabled={!anyUnlocked}
+              title={imageRatioLocked ? 'Fixed to image ratio — click to unlock free resize' : 'Fit card to image aspect ratio and lock ratio'}
+              onclick={ontoggleimageratio}
+            >
+              <Ratio size={13} strokeWidth={1.75} />
+              <span>Fix ratio</span>
             </button>
           {/if}
         </div>

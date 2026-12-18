@@ -8,6 +8,7 @@
 import type {
   CameraState,
   CanvasObject,
+  CardObject,
   ConnectorEnd,
   ConnectorObject,
   ConnectorRouting,
@@ -1412,6 +1413,182 @@ export function resizeObject<T extends CanvasObject>(
     y,
     width,
     height,
+  }
+}
+
+export const CARD_CHROME_WIDTH = 2
+export const CARD_DEFAULT_CHROME_HEIGHT = 36
+const MAX_AUTO_FIT_INNER = 4000
+
+/**
+ * Snap an image card's outer dimensions so its inner image frame matches
+ * `naturalWidth / naturalHeight`, keeping its current width when possible.
+ */
+export function fitCardToImageRatio(
+  card: CardObject,
+  naturalWidth: number,
+  naturalHeight: number,
+  chromeHeight = CARD_DEFAULT_CHROME_HEIGHT,
+  minWidth = 160,
+  minHeight = 88,
+): CardObject {
+  if (
+    !Number.isFinite(naturalWidth) ||
+    !Number.isFinite(naturalHeight) ||
+    naturalWidth <= 0 ||
+    naturalHeight <= 0
+  ) {
+    return card
+  }
+  const safeChromeH = Math.max(0, Number.isFinite(chromeHeight) ? chromeHeight : CARD_DEFAULT_CHROME_HEIGHT)
+  const ratio = naturalWidth / naturalHeight
+  const minInnerW = Math.max(16, minWidth - CARD_CHROME_WIDTH)
+  const minInnerH = Math.max(16, minHeight - safeChromeH)
+  const maxInner = Math.max(MAX_AUTO_FIT_INNER, card.width - CARD_CHROME_WIDTH)
+
+  let innerW = Math.max(minInnerW, card.width - CARD_CHROME_WIDTH)
+  let innerH = innerW / ratio
+
+  if (innerH < minInnerH) {
+    innerH = minInnerH
+    innerW = innerH * ratio
+  }
+  if (innerH > maxInner) {
+    innerH = maxInner
+    innerW = Math.max(minInnerW, innerH * ratio)
+  }
+  if (innerW > maxInner) {
+    innerW = maxInner
+    innerH = Math.max(minInnerH, innerW / ratio)
+  }
+
+  const width = clampDim(Math.max(minWidth, Math.round(innerW + CARD_CHROME_WIDTH)))
+  const height = clampDim(Math.max(minHeight, Math.round(innerH + safeChromeH)))
+  if (width === card.width && height === card.height) return card
+  return {
+    ...card,
+    width,
+    height,
+  }
+}
+
+/**
+ * Resize an image card while keeping its inner image box locked to `naturalRatio`
+ * (subtracting card border & header/caption chrome so the ratio never drifts).
+ */
+export function resizeCardWithImageRatio(
+  card: CardObject,
+  handle: HandleKind,
+  dx: number,
+  dy: number,
+  naturalRatio: number,
+  chromeHeight = CARD_DEFAULT_CHROME_HEIGHT,
+  minWidth = 160,
+  minHeight = 88,
+): CardObject {
+  if (!Number.isFinite(naturalRatio) || naturalRatio <= 0) {
+    return resizeObject(card, handle, dx, dy, true, minWidth, minHeight)
+  }
+
+  const safeChromeH = Math.max(0, Number.isFinite(chromeHeight) ? chromeHeight : CARD_DEFAULT_CHROME_HEIGHT)
+  const rotDeg = card.rotation ?? 0
+  let localDx = dx
+  let localDy = dy
+  if (rotDeg) {
+    const rad = (-rotDeg * Math.PI) / 180
+    const cos = Math.cos(rad)
+    const sin = Math.sin(rad)
+    localDx = dx * cos - dy * sin
+    localDy = dx * sin + dy * cos
+  }
+
+  const right0 = card.x + card.width
+  const bottom0 = card.y + card.height
+
+  let x = card.x
+  let y = card.y
+  let width = card.width
+  let height = card.height
+
+  const movesW = handle === 'nw' || handle === 'w' || handle === 'sw'
+  const movesE = handle === 'ne' || handle === 'e' || handle === 'se'
+  const movesN = handle === 'nw' || handle === 'n' || handle === 'ne'
+  const movesS = handle === 'sw' || handle === 's' || handle === 'se'
+
+  if (movesW) {
+    width = clampDim(Math.max(minWidth, card.width - localDx))
+  } else if (movesE) {
+    width = clampDim(Math.max(minWidth, card.width + localDx))
+  }
+
+  if (movesN) {
+    height = clampDim(Math.max(minHeight, card.height - localDy))
+  } else if (movesS) {
+    height = clampDim(Math.max(minHeight, card.height + localDy))
+  }
+
+  const minInnerW = Math.max(16, minWidth - CARD_CHROME_WIDTH)
+  const minInnerH = Math.max(16, minHeight - safeChromeH)
+  const effMinInnerW = Math.max(minInnerW, minInnerH * naturalRatio)
+  const effMinInnerH = effMinInnerW / naturalRatio
+  const origInnerW = Math.max(1, card.width - CARD_CHROME_WIDTH)
+  const origInnerH = Math.max(1, card.height - safeChromeH)
+
+  const isCorner = (movesW || movesE) && (movesN || movesS)
+  if (isCorner) {
+    const scaleW = Math.max(1, width - CARD_CHROME_WIDTH) / origInnerW
+    const scaleH = Math.max(1, height - safeChromeH) / origInnerH
+    let innerW: number
+    let innerH: number
+    if (Math.abs(scaleW - 1) >= Math.abs(scaleH - 1)) {
+      innerW = Math.max(effMinInnerW, width - CARD_CHROME_WIDTH)
+      innerH = innerW / naturalRatio
+    } else {
+      innerH = Math.max(effMinInnerH, height - safeChromeH)
+      innerW = innerH * naturalRatio
+    }
+    width = clampDim(innerW + CARD_CHROME_WIDTH)
+    height = clampDim(innerH + safeChromeH)
+    if (movesW) x = right0 - width
+    if (movesN) y = bottom0 - height
+  } else if (movesW || movesE) {
+    const cy = card.y + card.height / 2
+    const innerW = Math.max(effMinInnerW, width - CARD_CHROME_WIDTH)
+    const innerH = innerW / naturalRatio
+    width = clampDim(innerW + CARD_CHROME_WIDTH)
+    height = clampDim(innerH + safeChromeH)
+    if (movesW) x = right0 - width
+    y = cy - height / 2
+  } else if (movesN || movesS) {
+    const cx = card.x + card.width / 2
+    const innerH = Math.max(effMinInnerH, height - safeChromeH)
+    const innerW = innerH * naturalRatio
+    width = clampDim(innerW + CARD_CHROME_WIDTH)
+    height = clampDim(innerH + safeChromeH)
+    x = cx - width / 2
+    if (movesN) y = bottom0 - height
+  }
+
+  if (rotDeg) {
+    const oldCx = card.x + card.width / 2
+    const oldCy = card.y + card.height / 2
+    const localShiftX = (x + width / 2) - oldCx
+    const localShiftY = (y + height / 2) - oldCy
+    const rad = (rotDeg * Math.PI) / 180
+    const cos = Math.cos(rad)
+    const sin = Math.sin(rad)
+    const newCx = oldCx + localShiftX * cos - localShiftY * sin
+    const newCy = oldCy + localShiftX * sin + localShiftY * cos
+    x = newCx - width / 2
+    y = newCy - height / 2
+  }
+
+  return {
+    ...card,
+    x: clampCoord(x),
+    y: clampCoord(y),
+    width: clampDim(width),
+    height: clampDim(height),
   }
 }
 

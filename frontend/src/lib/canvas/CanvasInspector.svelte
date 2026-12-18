@@ -11,6 +11,7 @@
     Link2,
     Loader,
     Presentation,
+    Ratio,
     RefreshCw,
     Table2,
     Trash,
@@ -36,8 +37,10 @@
     preview: DesktopCardPreview | undefined
     readOnly?: boolean
     mediaVersion?: number
+    imageMetrics?: { naturalWidth: number; naturalHeight: number; chromeHeight: number }
     onupdatetarget: (target: CardTarget) => void
     onupdatecard?: (patch: Partial<CardObject>) => void
+    ontoggleimageratio?: () => void
     onopenlink: () => void
     onopenbrowser?: () => void
     onrefreshsnapshot?: (tabId: string) => void | Promise<void>
@@ -53,8 +56,10 @@
     preview,
     readOnly = false,
     mediaVersion = 0,
+    imageMetrics,
     onupdatetarget,
     onupdatecard,
+    ontoggleimageratio,
     onopenlink,
     onopenbrowser,
     onrefreshsnapshot,
@@ -80,6 +85,19 @@
   let refreshingSnap = $state(false)
 
   const status = $derived(preview?.status ?? 'loading')
+  const isImageCard = $derived.by(() => {
+    if (card.cardKind === 'media') {
+      return (preview?.media?.mediaKind ?? card.target?.mediaKind ?? 'image') === 'image'
+    }
+    if (card.cardKind === 'url' || card.cardKind === 'browser') {
+      return Boolean(
+        card.target?.snapshotAsset ||
+        preview?.browser?.snapshotUrl ||
+        preview?.url?.snapshotUrl,
+      )
+    }
+    return false
+  })
 
   async function loadTargets(docId: string) {
     loadingTargets = true
@@ -559,6 +577,34 @@
             <p class="url-note">Links stay inert on the canvas and are never fetched automatically.</p>
           </div>
         {/if}
+      </section>
+    {/if}
+
+    {#if !readOnly && isImageCard && ontoggleimageratio}
+      <section class="target-section">
+        <div class="ratio-header">
+          <div class="section-label">Image framing</div>
+          {#if imageMetrics && imageMetrics.naturalWidth > 0 && imageMetrics.naturalHeight > 0}
+            <span class="ratio-dims">{imageMetrics.naturalWidth} × {imageMetrics.naturalHeight}</span>
+          {/if}
+        </div>
+        <div class="ratio-row">
+          <button
+            type="button"
+            class="ratio-toggle-btn"
+            aria-pressed={Boolean(card.target?.lockAspectRatio)}
+            disabled={Boolean(card.locked)}
+            onclick={ontoggleimageratio}
+          >
+            <Ratio size={13} strokeWidth={1.75} />
+            <span>{card.target?.lockAspectRatio ? 'Ratio fixed' : 'Fix ratio'}</span>
+          </button>
+          <span class="ratio-hint">
+            {card.target?.lockAspectRatio
+              ? 'Locked to image aspect ratio'
+              : 'Fill mode — resizes freely'}
+          </span>
+        </div>
       </section>
     {/if}
 
@@ -1087,6 +1133,61 @@
     font-size: var(--fs-12);
     font-weight: 600;
     color: var(--muted);
+  }
+
+  .ratio-header {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .ratio-dims {
+    font-family: var(--mono-font);
+    font-size: var(--fs-11);
+    color: var(--quiet);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .ratio-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .ratio-toggle-btn {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    min-block-size: 28px;
+    block-size: 28px;
+    padding: 0 10px;
+    border: 1px solid var(--bezel);
+    border-radius: var(--r-control);
+    background: var(--surface);
+    color: var(--ink);
+    font-size: var(--fs-12);
+    font-weight: 500;
+    white-space: nowrap;
+  }
+
+  .ratio-toggle-btn:hover:not(:disabled) {
+    background: var(--hover);
+  }
+
+  .ratio-toggle-btn[aria-pressed='true'] {
+    background: var(--selection);
+    border-color: var(--accent-solid);
+    color: var(--accent);
+  }
+
+  .ratio-hint {
+    font-size: var(--fs-11);
+    color: var(--quiet);
+    min-inline-size: 0;
   }
 
   .insp-field {

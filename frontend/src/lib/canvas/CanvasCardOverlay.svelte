@@ -35,8 +35,14 @@
     resolveCardPreview,
     type DesktopCardPreview,
   } from './api'
-  import { isThaanaText } from './geometry'
+  import { CARD_DEFAULT_CHROME_HEIGHT, isThaanaText } from './geometry'
   import type { CameraState, CardObject, CardTarget, ToolKind } from './types'
+
+  export interface CardImageMetrics {
+    naturalWidth: number
+    naturalHeight: number
+    chromeHeight: number
+  }
 
   interface Props {
     canvasId: string
@@ -59,6 +65,7 @@
     onopenbrowser?: (card: CardObject, preview?: DesktopCardPreview) => void
     onrefreshsnapshot?: (card: CardObject, tabId: string) => void | Promise<void>
     onpreviewschange?: (map: Map<string, DesktopCardPreview>) => void
+    onimagemetrics?: (cardId: string, metrics: CardImageMetrics) => void
   }
 
   let {
@@ -82,6 +89,7 @@
     onopenbrowser,
     onrefreshsnapshot,
     onpreviewschange,
+    onimagemetrics,
   }: Props = $props()
 
   // Static waveform bars for audio card preview (never autoplays).
@@ -511,6 +519,43 @@
       openPopover = null
     } else {
       openPopover = { cardId, kind }
+    }
+  }
+
+  function reportImageElement(cardId: string, img: HTMLImageElement) {
+    if (!onimagemetrics) return
+    const naturalWidth = img.naturalWidth
+    const naturalHeight = img.naturalHeight
+    if (!naturalWidth || !naturalHeight) return
+    const cardEl = img.closest('.canvas-card') as HTMLElement | null
+    const frameEl = img.parentElement as HTMLElement | null
+    let chromeHeight = CARD_DEFAULT_CHROME_HEIGHT
+    if (cardEl && frameEl && cardEl.offsetHeight > 0 && frameEl.offsetHeight > 0) {
+      const measured = cardEl.offsetHeight - frameEl.offsetHeight
+      if (measured >= 0 && measured < cardEl.offsetHeight) {
+        chromeHeight = measured
+      }
+    }
+    onimagemetrics(cardId, { naturalWidth, naturalHeight, chromeHeight })
+  }
+
+  function observeImage(node: HTMLImageElement, cardId: string) {
+    let currentId = cardId
+    const handleLoad = () => reportImageElement(currentId, node)
+    node.addEventListener('load', handleLoad)
+    if (node.complete && node.naturalWidth > 0) {
+      reportImageElement(currentId, node)
+    }
+    return {
+      update(nextId: string) {
+        currentId = nextId
+        if (node.complete && node.naturalWidth > 0) {
+          reportImageElement(currentId, node)
+        }
+      },
+      destroy() {
+        node.removeEventListener('load', handleLoad)
+      },
     }
   }
 </script>
@@ -980,7 +1025,7 @@
             {@const imgSrc = mediaSrcFor(card, preview)}
             <div class="media-img-body">
               {#if imgSrc}
-                <img src={imgSrc} alt={title} draggable="false" />
+                <img src={imgSrc} alt={title} draggable="false" use:observeImage={card.id} />
               {/if}
             </div>
           {:else if mk === 'audio'}
@@ -1037,7 +1082,7 @@
           <div class="web-card-body" class:has-snapshot={Boolean(snapSrc)}>
             {#if snapSrc}
               <div class="web-snapshot-frame" class:element-clip={Boolean(card.target?.selector)}>
-                <img src={snapSrc} alt={title} draggable="false" />
+                <img src={snapSrc} alt={title} draggable="false" use:observeImage={card.id} />
               </div>
               {#if excerpt}
                 <div
@@ -1614,9 +1659,11 @@
   }
 
   .media-img-body img {
+    display: block;
     inline-size: 100%;
     block-size: 100%;
-    object-fit: contain;
+    object-fit: cover;
+    object-position: center;
   }
 
   .audio-card-body {
@@ -1719,15 +1766,8 @@
     object-position: top center;
   }
 
-  .web-snapshot-frame.element-clip {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: 4px;
-  }
-
   .web-snapshot-frame.element-clip img {
-    object-fit: contain;
+    object-fit: cover;
     object-position: center;
   }
 

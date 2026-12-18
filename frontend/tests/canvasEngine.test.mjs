@@ -3,6 +3,7 @@
 // Run with: cd frontend && node --test tests/canvasEngine.test.mjs
 
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { performance } from 'node:perf_hooks'
 import { describe, test } from 'node:test'
 
@@ -23,6 +24,8 @@ import {
 } from '../src/lib/canvas/codec.ts'
 import { SpatialIndex } from '../src/lib/canvas/spatial.ts'
 import {
+  CARD_CHROME_WIDTH,
+  CARD_DEFAULT_CHROME_HEIGHT,
   attachConnectorEnd,
   buildObjectMap,
   computeSceneBounds,
@@ -30,6 +33,7 @@ import {
   detachConnectorsForDeleted,
   expandWithFrameMembers,
   fitBounds,
+  fitCardToImageRatio,
   getResizeHandles,
   hitTestConnector,
   hitTestObject,
@@ -38,6 +42,7 @@ import {
   isThaanaText,
   normalizeStrokePoints,
   recomputeAttachedConnectors,
+  resizeCardWithImageRatio,
   resizeObject,
   resolveConnectorEndpoints,
   resolveTextDir,
@@ -1007,5 +1012,122 @@ describe('canvas parity: unknown cardKind preservation, extended CardTarget & ch
     assert.equal(reparsed.scene.objects[0].cardKind, 'future_widget')
     assert.equal(reparsed.scene.objects[1].target?.chartId, 'ch-9')
     assert.equal(reparsed.scene.objects[2].target?.excerpt, 'Quoted excerpt text')
+  })
+})
+
+describe('canvas image fill mode & optional fixed aspect ratio', () => {
+  test('fitCardToImageRatio snaps inner image box to exact natural aspect ratio', () => {
+    const portraitCard = {
+      id: 'card_img_1',
+      type: 'card',
+      cardKind: 'media',
+      asset: 'assets/carpet.png',
+      title: 'Carpet Tile',
+      x: 40,
+      y: 60,
+      width: 302, // 300px inner width + 2px border
+      height: 210,
+      target: { mediaKind: 'image', lockAspectRatio: true },
+    }
+    // 600x900 (2:3 portrait) -> innerH should be 300 / (2/3) = 450, height = 450 + 36 = 486
+    const fitted = fitCardToImageRatio(portraitCard, 600, 900, CARD_DEFAULT_CHROME_HEIGHT)
+    assert.equal(fitted.x, 40)
+    assert.equal(fitted.y, 60)
+    assert.equal(fitted.width, 302)
+    assert.equal(fitted.height, 486)
+
+    // Wide panorama (2000x200 = 10:1) respects minHeight=88 (minInnerH=52) and widens to keep ratio
+    const wide = fitCardToImageRatio(portraitCard, 2000, 200, CARD_DEFAULT_CHROME_HEIGHT, 160, 88)
+    assert.equal(wide.height, 88)
+    assert.equal(wide.width, 52 * 10 + CARD_CHROME_WIDTH)
+
+    // Web snapshot with compact excerpt chrome (chromeHeight=78)
+    const withCaption = fitCardToImageRatio(portraitCard, 1200, 600, 78)
+    assert.equal(withCaption.width, 302)
+    assert.equal(withCaption.height, 150 + 78)
+
+    // Invalid natural dimensions return the original card unchanged
+    assert.equal(fitCardToImageRatio(portraitCard, 0, 0), portraitCard)
+  })
+
+  test('resizeCardWithImageRatio keeps inner image ratio locked across handles without chrome drift', () => {
+    // 4:3 image inside 362x306 card (inner 360x270 + 2px border + 36px vertical chrome)
+    const card = {
+      id: 'card_img_2',
+      type: 'card',
+      cardKind: 'media',
+      asset: 'assets/photo.jpg',
+      title: 'Photo',
+      x: 100,
+      y: 100,
+      width: 362,
+      height: 306,
+      target: { mediaKind: 'image', lockAspectRatio: true },
+    }
+    const ratio = 4 / 3
+
+    // Drag SE corner wider by +120 -> innerW = 480, innerH = 360 -> card = 482 x 396
+    const se = resizeCardWithImageRatio(card, 'se', 120, 40, ratio, CARD_DEFAULT_CHROME_HEIGHT)
+    assert.equal(se.x, 100)
+    assert.equal(se.y, 100)
+    assert.ok(Math.abs((se.width - CARD_CHROME_WIDTH) / (se.height - CARD_DEFAULT_CHROME_HEIGHT) - ratio) < 1e-6)
+    assert.equal(Math.round(se.width), 482)
+    assert.equal(Math.round(se.height), 396)
+
+    // Drag NW corner inward -> bottom-right anchor stays fixed at (462, 406)
+    const nw = resizeCardWithImageRatio(card, 'nw', 80, 20, ratio, CARD_DEFAULT_CHROME_HEIGHT)
+    assert.ok(Math.abs(nw.x + nw.width - 462) < 1e-6)
+    assert.ok(Math.abs(nw.y + nw.height - 406) < 1e-6)
+    assert.ok(Math.abs((nw.width - CARD_CHROME_WIDTH) / (nw.height - CARD_DEFAULT_CHROME_HEIGHT) - ratio) < 1e-6)
+
+    // Drag E edge -> vertical center stays fixed at y=253 and ratio holds
+    const east = resizeCardWithImageRatio(card, 'e', 200, 0, ratio, CARD_DEFAULT_CHROME_HEIGHT)
+    assert.ok(Math.abs(east.y + east.height / 2 - 253) < 1e-6)
+    assert.ok(Math.abs((east.width - CARD_CHROME_WIDTH) / (east.height - CARD_DEFAULT_CHROME_HEIGHT) - ratio) < 1e-6)
+  })
+
+  test('codec round-trips lockAspectRatio and CanvasCardOverlay enforces fill mode (object-fit: cover)', () => {
+    const scene = createEmptyScene()
+    scene.objects.push(
+      {
+        id: 'card_locked',
+        type: 'card',
+        cardKind: 'media',
+        asset: 'assets/a.png',
+        title: 'Locked Ratio',
+        x: 0,
+        y: 0,
+        width: 302,
+        height: 486,
+        target: { mediaKind: 'image', lockAspectRatio: true },
+      },
+      {
+        id: 'card_free',
+        type: 'card',
+        cardKind: 'media',
+        asset: 'assets/b.png',
+        title: 'Free Fill',
+        x: 340,
+        y: 0,
+        width: 300,
+        height: 200,
+        target: { mediaKind: 'image' },
+      },
+    )
+    const serialized = serializeCanvasBody(scene)
+    assert.ok(serialized.includes('"lockAspectRatio": true'))
+    const parsed = parseCanvasBody(serialized)
+    assert.equal(parsed.corrupt, false)
+    assert.equal(parsed.scene.objects[0].target?.lockAspectRatio, true)
+    assert.equal(parsed.scene.objects[1].target?.lockAspectRatio, undefined)
+
+    const overlayCss = readFileSync(new URL('../src/lib/canvas/CanvasCardOverlay.svelte', import.meta.url), 'utf8')
+    const mediaImgBlock = overlayCss.match(/\.media-img-body\s+img\s*\{[^}]*\}/)?.[0] ?? ''
+    assert.ok(mediaImgBlock.includes('object-fit: cover'), 'media image cards must render in fill mode (object-fit: cover)')
+    assert.ok(!mediaImgBlock.includes('object-fit: contain'), 'media image cards must never letterbox with object-fit: contain')
+
+    const clipImgBlock = overlayCss.match(/\.web-snapshot-frame\.element-clip\s+img\s*\{[^}]*\}/)?.[0] ?? ''
+    assert.ok(clipImgBlock.includes('object-fit: cover'), 'clipped snapshot cards must render in fill mode (object-fit: cover)')
+    assert.ok(!clipImgBlock.includes('object-fit: contain'), 'clipped snapshot cards must never letterbox with object-fit: contain')
   })
 })

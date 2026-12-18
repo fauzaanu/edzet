@@ -23,6 +23,7 @@
     Minus,
     Pencil,
     Plus,
+    Ratio,
     RefreshCw,
     StickyNote,
     Trash,
@@ -42,7 +43,7 @@
     saveCanvas,
     type DesktopCardPreview,
   } from './api'
-  import CanvasCardOverlay from './CanvasCardOverlay.svelte'
+  import CanvasCardOverlay, { type CardImageMetrics } from './CanvasCardOverlay.svelte'
   import CanvasExportModal from './CanvasExportModal.svelte'
   import CanvasInsertModal, { type InsertCardPayload, type InsertTab } from './CanvasInsertModal.svelte'
   import CanvasInspector from './CanvasInspector.svelte'
@@ -68,6 +69,7 @@
     detachConnectorsForDeleted,
     expandWithFrameMembers,
     fitBounds,
+    fitCardToImageRatio,
     getObjectBounds,
     getResizeHandles,
     getViewportWorldRect,
@@ -77,6 +79,7 @@
     normalizeStrokePoints,
     recomputeAttachedConnectors,
     rectsIntersect,
+    resizeCardWithImageRatio,
     resizeObject,
     screenToWorld,
     strokeIntersectsSegment,
@@ -242,8 +245,10 @@
     mediaUrl: '',
   })
 
-  // Live card previews reported by CanvasCardOverlay
+  // Live card previews & natural image dimensions reported by CanvasCardOverlay
   let cardPreviews = $state.raw<Map<string, DesktopCardPreview>>(new Map())
+  let cardImageMetrics = $state.raw<Map<string, CardImageMetrics>>(new Map())
+  const pendingRatioSnapIds = new Set<string>()
   let cardOverlayRef = $state<ReturnType<typeof CanvasCardOverlay> | null>(null)
   let toolbarHeight = $state(40)
   const panelTopOffset = $derived(
@@ -321,6 +326,25 @@
     const obj = selectedObjects[0]
     return obj.type === 'card' ? obj : null
   })
+
+  function isImageCard(card: CardObject, preview?: DesktopCardPreview): boolean {
+    if (card.cardKind === 'media') {
+      const mk = preview?.media?.mediaKind ?? card.target?.mediaKind ?? 'image'
+      return mk === 'image'
+    }
+    if (card.cardKind === 'url' || card.cardKind === 'browser') {
+      return Boolean(
+        card.target?.snapshotAsset ||
+        preview?.browser?.snapshotUrl ||
+        preview?.url?.snapshotUrl,
+      )
+    }
+    return false
+  }
+
+  const selectedCardIsImage = $derived(
+    selectedCard ? isImageCard(selectedCard, cardPreviews.get(selectedCard.id)) : false,
+  )
 
   // Visible cards for crisp DOM overlay when zoom >= LOD threshold
   const visibleCards = $derived.by((): CardObject[] => {
@@ -729,6 +753,8 @@
           // Best-effort flush on fast document switch without blocking incoming load.
         })
       }
+      cardImageMetrics = new Map()
+      pendingRatioSnapIds.clear()
       void loadBoard(id, false)
     })
   })
@@ -1507,12 +1533,91 @@
       assetPath = await browserStore.saveTabSnapshotToVault(tabId)
     }
     if (!assetPath) return
+    if (card.target?.lockAspectRatio) {
+      pendingRatioSnapIds.add(card.id)
+    }
     updateCardTarget(card.id, {
       ...(card.target ?? {}),
       snapshotAsset: assetPath,
       capturedAt,
     })
     announce('Updated card snapshot')
+  }
+
+  function handleCardImageMetrics(cardId: string, metrics: CardImageMetrics) {
+    const prev = cardImageMetrics.get(cardId)
+    if (
+      prev &&
+      prev.naturalWidth === metrics.naturalWidth &&
+      prev.naturalHeight === metrics.naturalHeight &&
+      prev.chromeHeight === metrics.chromeHeight
+    ) {
+      return
+    }
+    const next = new Map(cardImageMetrics)
+    next.set(cardId, metrics)
+    cardImageMetrics = next
+
+    if (pendingRatioSnapIds.has(cardId) && !effectiveReadOnly) {
+      pendingRatioSnapIds.delete(cardId)
+      const current = scene.objects.find(o => o.id === cardId && o.type === 'card') as CardObject | undefined
+      if (current && !current.locked && current.target?.lockAspectRatio) {
+        const fitted = fitCardToImageRatio(
+          current,
+          metrics.naturalWidth,
+          metrics.naturalHeight,
+          metrics.chromeHeight,
+          160,
+          88,
+        )
+        if (fitted.width !== current.width || fitted.height !== current.height) {
+          const nextObjects = scene.objects.map(o => (o.id === cardId ? fitted : o))
+          replaceObjects(recomputeAttachedConnectors(nextObjects, new Set([cardId])), 'Fix image ratio')
+        }
+      }
+    }
+  }
+
+  function toggleImageCardRatio(card: CardObject) {
+    if (effectiveReadOnly || card.locked) return
+    const currentlyLocked = Boolean(card.target?.lockAspectRatio)
+    if (currentlyLocked) {
+      pendingRatioSnapIds.delete(card.id)
+      const nextTarget: CardTarget = { ...(card.target ?? {}) }
+      delete nextTarget.lockAspectRatio
+      const nextObjects = scene.objects.map(o =>
+        o.id === card.id && o.type === 'card' ? { ...o, target: nextTarget } : o,
+      )
+      replaceObjects(nextObjects, 'Unlock image ratio')
+      announce('Unlocked image aspect ratio')
+      return
+    }
+
+    const metrics = cardImageMetrics.get(card.id)
+    const nextTarget: CardTarget = {
+      ...(card.target ?? {}),
+      lockAspectRatio: true,
+    }
+    if (!metrics || metrics.naturalWidth <= 0 || metrics.naturalHeight <= 0) {
+      pendingRatioSnapIds.add(card.id)
+    }
+    const nextObjects = scene.objects.map(o => {
+      if (o.id !== card.id || o.type !== 'card') return o
+      const withTarget: CardObject = { ...o, target: nextTarget }
+      if (metrics && metrics.naturalWidth > 0 && metrics.naturalHeight > 0) {
+        return fitCardToImageRatio(
+          withTarget,
+          metrics.naturalWidth,
+          metrics.naturalHeight,
+          metrics.chromeHeight,
+          160,
+          88,
+        )
+      }
+      return withTarget
+    })
+    replaceObjects(recomputeAttachedConnectors(nextObjects, new Set([card.id])), 'Fix image ratio')
+    announce('Fixed card to image aspect ratio')
   }
 
   function updateCardFields(cardId: string, patch: Partial<CardObject>) {
@@ -2479,6 +2584,22 @@
         if (!orig) return obj
         const minW = obj.type === 'card' ? 160 : 32
         const minH = obj.type === 'card' ? 88 : 28
+        if (orig.type === 'card' && orig.target?.lockAspectRatio) {
+          const metrics = cardImageMetrics.get(orig.id)
+          if (metrics && metrics.naturalWidth > 0 && metrics.naturalHeight > 0) {
+            return resizeCardWithImageRatio(
+              orig,
+              activeResize.handle,
+              dx,
+              dy,
+              metrics.naturalWidth / metrics.naturalHeight,
+              metrics.chromeHeight,
+              minW,
+              minH,
+            )
+          }
+          return resizeObject(orig, activeResize.handle, dx, dy, true, minW, minH)
+        }
         return resizeObject(orig, activeResize.handle, dx, dy, keepAspect, minW, minH)
       })
       scene = {
@@ -2750,6 +2871,14 @@
           icon: ExternalLink,
           shortcut: 'Enter',
           run: () => { void activateCard(obj) },
+        })
+      }
+      if (!effectiveReadOnly && isImageCard(obj, cardPreviews.get(obj.id))) {
+        entries.push({
+          label: obj.target?.lockAspectRatio ? 'Unlock image ratio' : 'Fix image ratio',
+          icon: Ratio,
+          disabled: Boolean(obj.locked),
+          run: () => toggleImageCardRatio(obj),
         })
       }
       if (!effectiveReadOnly && obj.cardKind !== 'url') {
@@ -3337,6 +3466,7 @@
       onopenbrowser={openBrowserCard}
       onrefreshsnapshot={refreshCardSnapshot}
       onpreviewschange={(map) => { cardPreviews = map }}
+      onimagemetrics={handleCardImageMetrics}
     />
 
     <!-- Transparent foreground canvas for ink & annotations layered above DOM cards -->
@@ -3494,6 +3624,11 @@
       onopencard={() => {
         if (selectedCard) void activateCard(selectedCard)
       }}
+      canFixImageRatio={selectedCardIsImage}
+      imageRatioLocked={Boolean(selectedCard?.target?.lockAspectRatio)}
+      ontoggleimageratio={() => {
+        if (selectedCard) toggleImageCardRatio(selectedCard)
+      }}
       onheightchange={(h) => { toolbarHeight = h }}
     />
 
@@ -3521,8 +3656,10 @@
         preview={cardPreviews.get(selectedCard.id)}
         readOnly={effectiveReadOnly}
         {mediaVersion}
+        imageMetrics={cardImageMetrics.get(selectedCard.id)}
         onupdatetarget={(target) => updateCardTarget(selectedCard.id, target)}
         onupdatecard={(patch) => updateCardFields(selectedCard.id, patch)}
+        ontoggleimageratio={() => toggleImageCardRatio(selectedCard)}
         onopenlink={() => void openLinkedSource(selectedCard, true)}
         onopenbrowser={() => openBrowserCard(selectedCard, cardPreviews.get(selectedCard.id))}
         onrefreshsnapshot={(tabId) => refreshCardSnapshot(selectedCard, tabId)}

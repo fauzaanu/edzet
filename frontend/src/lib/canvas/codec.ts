@@ -88,6 +88,7 @@ const KNOWN_CARD_TARGET_KEYS = new Set([
   'anchorColor',
   'selector',
   'elementLabel',
+  'lockAspectRatio',
 ])
 
 const KNOWN_TYPES: Readonly<Record<string, readonly string[]>> = {
@@ -268,6 +269,7 @@ function parseCardTarget(raw: unknown): CardTarget | undefined {
   if (typeof raw.anchorColor === 'string') target.anchorColor = raw.anchorColor
   if (typeof raw.selector === 'string') target.selector = raw.selector
   if (typeof raw.elementLabel === 'string') target.elementLabel = raw.elementLabel
+  if (typeof raw.lockAspectRatio === 'boolean') target.lockAspectRatio = raw.lockAspectRatio
   const extra = collectExtra(raw, KNOWN_CARD_TARGET_KEYS)
   if (extra) target.extra = extra
   return target
@@ -723,6 +725,7 @@ function serializeCardTarget(target: CardTarget): Record<string, unknown> {
   if (target.anchorColor !== undefined) out.anchorColor = target.anchorColor
   if (target.selector !== undefined) out.selector = target.selector
   if (target.elementLabel !== undefined) out.elementLabel = target.elementLabel
+  if (target.lockAspectRatio === true) out.lockAspectRatio = true
   return out
 }
 

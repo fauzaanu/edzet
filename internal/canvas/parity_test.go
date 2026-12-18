@@ -45,8 +45,9 @@ func TestCardTargetExtendedFieldsAndIndexHelpers(t *testing.T) {
 				CapturedAt:    "2026-12-18T12:00:00Z",
 				Excerpt:       "Atoll reef recovery increased by 18%",
 				AnchorColor:   "amber",
-				Selector:      "#reef-summary-card",
-				ElementLabel:  "Reef Summary Card",
+				Selector:        "#reef-summary-card",
+				ElementLabel:    "Reef Summary Card",
+				LockAspectRatio: true,
 			},
 		},
 	}
@@ -65,7 +66,7 @@ func TestCardTargetExtendedFieldsAndIndexHelpers(t *testing.T) {
 	if got := parsed.Scene.Objects[0].Target; got == nil || got.ChartID != "ch-1" || got.Mode != "chart" {
 		t.Fatalf("chart target lost on round-trip: %+v", got)
 	}
-	if got := parsed.Scene.Objects[1].Target; got == nil || got.BrowserDocID != "browser-1" || got.SnapshotAsset != "assets/snap-1.jpg" || got.AnchorColor != "amber" || got.Excerpt != "Atoll reef recovery increased by 18%" || got.Selector != "#reef-summary-card" || got.ElementLabel != "Reef Summary Card" {
+	if got := parsed.Scene.Objects[1].Target; got == nil || got.BrowserDocID != "browser-1" || got.SnapshotAsset != "assets/snap-1.jpg" || got.AnchorColor != "amber" || got.Excerpt != "Atoll reef recovery increased by 18%" || got.Selector != "#reef-summary-card" || got.ElementLabel != "Reef Summary Card" || !got.LockAspectRatio {
 		t.Fatalf("browser target lost on round-trip: %+v", got)
 	}
 

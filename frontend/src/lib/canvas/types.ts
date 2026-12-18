@@ -170,6 +170,7 @@ export interface CardTarget {
   anchorColor?: string
   selector?: string
   elementLabel?: string
+  lockAspectRatio?: boolean
   extra?: Record<string, unknown>
 }
 
