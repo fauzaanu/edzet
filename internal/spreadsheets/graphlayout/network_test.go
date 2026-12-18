@@ -77,3 +77,29 @@ func TestValidation(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestRouting(t *testing.T) {
+	g := sample()
+	a, err := Network(t.Context(), g, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.Edges = append(g.Edges, Edge{"loop", "a", "a", 8, "D5"}, Edge{"zero", "a", "b", 0, "D6"})
+	b, err := Network(t.Context(), g, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, p := range a.Nodes {
+		if p.Point != b.Nodes[i].Point {
+			t.Fatal("zero weight or self loop moved nodes")
+		}
+	}
+	if b.Edges[0].Control1 == b.Edges[1].Control2 || b.Edges[3].Control1 == b.Edges[3].Control2 {
+		t.Fatal(b)
+	}
+	g.Edges[0].Weight = 10
+	c, err := Network(t.Context(), g, Options{})
+	if err != nil || b.Nodes[0].Point == c.Nodes[0].Point {
+		t.Fatal("weight ignored", err)
+	}
+}

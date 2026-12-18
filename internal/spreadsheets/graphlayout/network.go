@@ -35,7 +35,7 @@ type Position struct {
 type NetworkScene struct {
 	Options Options    `json:"options"`
 	Nodes   []Position `json:"nodes"`
-	Edges   []Edge     `json:"edges"`
+	Edges   []Curve    `json:"edges"`
 }
 
 // Network returns centers in the unit square and links keyed by endpoint ID.
@@ -83,7 +83,11 @@ func Network(ctx context.Context, input Graph, opts Options) (NetworkScene, erro
 	if err := ctx.Err(); err != nil {
 		return NetworkScene{}, err
 	}
-	return NetworkScene{opts, nodes, g.edges}, nil
+	edges := g.route(nodes)
+	if err := ctx.Err(); err != nil {
+		return NetworkScene{}, err
+	}
+	return NetworkScene{opts, nodes, edges}, nil
 }
 
 // Pack higher-degree vertices into inner rings with roughly equal spacing.
@@ -125,10 +129,15 @@ func (g *graph) relax(ctx context.Context, nodes []Position, steps int) error {
 		strength float64
 	}
 	springs := make([]spring, 0, len(g.edges))
+	var active sum
 	for _, e := range g.edges {
 		if e.Weight > 0 && e.Source != e.Target {
-			springs = append(springs, spring{g.index[e.Source], g.index[e.Target], math.Sqrt(e.Weight / g.total * float64(len(g.edges)))})
+			active.add(e.Weight)
+			springs = append(springs, spring{g.index[e.Source], g.index[e.Target], e.Weight})
 		}
+	}
+	for i, s := range springs {
+		springs[i].strength = math.Sqrt(s.strength) / math.Sqrt(active.total()) * math.Sqrt(float64(len(springs)))
 	}
 	for step := range steps {
 		for i, p := range nodes {
@@ -176,4 +185,48 @@ func (g *graph) relax(ctx context.Context, nodes []Position, steps int) error {
 		}
 	}
 	return ctx.Err()
+}
+
+// Curve is a cubic Bezier from the source center to the target center.
+type Curve struct {
+	Edge
+	Control1 Point `json:"control1"`
+	Control2 Point `json:"control2"`
+}
+
+// Separate parallel and reciprocal edges along a common normal. Keep all
+// control points in the margin reserved by the node placement algorithms.
+func (g *graph) route(nodes []Position) []Curve {
+	type pair struct{ a, b int }
+	key := func(e Edge) pair {
+		a, b := g.index[e.Source], g.index[e.Target]
+		return pair{min(a, b), max(a, b)}
+	}
+	counts := make(map[pair]int)
+	for _, e := range g.edges {
+		counts[key(e)]++
+	}
+	used := make(map[pair]int)
+	curves := make([]Curve, len(g.edges))
+	for i, e := range g.edges {
+		k := key(e)
+		rank, n := used[k], counts[k]
+		used[k]++
+		a, b := nodes[k.a], nodes[k.b]
+		if k.a == k.b {
+			r := .025 + .03*float64(rank+1)/float64(n)
+			curves[i] = Curve{e, Point{a.X - r, a.Y - r}, Point{a.X + r, a.Y - r}}
+			continue
+		}
+		dx, dy := b.X-a.X, b.Y-a.Y
+		offset := (float64(rank) - float64(n-1)/2) * min(.04, .11/float64(n))
+		scale := offset / max(1e-12, math.Hypot(dx, dy))
+		p := Point{a.X + dx/3 - dy*scale, a.Y + dy/3 + dx*scale}
+		q := Point{b.X - dx/3 - dy*scale, b.Y - dy/3 + dx*scale}
+		if e.Source != a.ID {
+			p, q = q, p
+		}
+		curves[i] = Curve{e, p, q}
+	}
+	return curves
 }
