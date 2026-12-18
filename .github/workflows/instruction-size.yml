@@ -1,0 +1,72 @@
+name: Edzet instruction size
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - AGENTS.md
+      - GEMINI.md
+      - CLAUDE.md
+      - CONTRIBUTING.md
+      - PLAN.md
+      - 'docs/*.md'
+      - .github/workflows/instruction-size.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency: edzet-instruction-size
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    env:
+      LIMIT_BYTES: 160000
+    steps:
+      - uses: actions/github-script@v8
+        with:
+          script: |
+            const repo = context.repo
+            const limit = Number(process.env.LIMIT_BYTES)
+            // Read current main even on manual runs and retries of older pushes.
+            const { data: tree } = await github.rest.git.getTree({
+              ...repo, tree_sha: 'main', recursive: '1'
+            })
+            if (tree.truncated) throw new Error('Incomplete Git tree for main')
+
+            const roots = ['AGENTS.md', 'GEMINI.md', 'CLAUDE.md', 'CONTRIBUTING.md', 'PLAN.md']
+            const files = tree.tree.filter(f => f.type === 'blob' &&
+              (roots.includes(f.path) || /^docs\/[^/]+\.md$/.test(f.path)))
+            files.sort((a, b) => b.size - a.size)
+            const total = files.reduce((sum, f) => sum + f.size, 0)
+            const report = [
+              'Edzet instruction files on `main` total **' + total + ' bytes** (limit ' + limit + ' bytes).',
+              '',
+              '| File | Bytes |',
+              '| --- | ---: |',
+              ...files.map(f => '| `' + f.path + '` | ' + f.size + ' |')
+            ].join('\n')
+            await core.summary.addRaw(report).write()
+
+            const marker = '<!-- edzet-instruction-size -->'
+            const issues = github.rest.issues
+            const open = await github.paginate(issues.listForRepo, {
+              ...repo, state: 'open', creator: 'github-actions[bot]', per_page: 100
+            })
+            const issue = open.find(i => !i.pull_request && i.body?.startsWith(marker))
+            if (total <= limit && !issue) return
+
+            const message = total > limit
+              ? 'Trim the instructions or move detailed reference material out of the topic guides.'
+              : 'The instruction files are back within the limit.'
+            const body = [marker, message, report].join('\n\n')
+            if (!issue) {
+              await issues.create({ ...repo, title: 'Edzet instruction files exceed the size limit', body })
+            } else if (issue.body !== body) {
+              await issues.update({
+                ...repo, issue_number: issue.number, body,
+                state: total > limit ? 'open' : 'closed'
+              })
+            }
