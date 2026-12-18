@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -205,8 +206,10 @@ func TestProfileStoreEngineSettingsAndWebKitStoreID(t *testing.T) {
 	if err != nil {
 		t.Fatalf("stat webkit-store-id.json: %v", err)
 	}
-	if perm := info.Mode().Perm(); perm&0o077 != 0 {
-		t.Fatalf("expected 0600 permissions on webkit-store-id.json, got %o", perm)
+	if runtime.GOOS != "windows" {
+		if perm := info.Mode().Perm(); perm&0o077 != 0 {
+			t.Fatalf("expected 0600 permissions on webkit-store-id.json, got %o", perm)
+		}
 	}
 	// Reloading store preserves WebKitStoreID even after ClearBrowsingData.
 	if err := store.ClearBrowsingData(); err != nil {

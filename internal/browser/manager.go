@@ -2566,9 +2566,15 @@ func (m *Manager) handleTabEvent(ev TabEvent) {
 		tab.Title = ev.Title
 	}
 	if ev.Kind == TabEventFavicon {
-		tab.FaviconURL = ev.FaviconURL
+		if validated, err := m.policy.ValidateFaviconURL(ev.FaviconURL); err == nil {
+			tab.FaviconURL = validated
+		} else {
+			tab.FaviconURL = ""
+		}
 	} else if ev.FaviconURL != "" {
-		tab.FaviconURL = ev.FaviconURL
+		if validated, err := m.policy.ValidateFaviconURL(ev.FaviconURL); err == nil {
+			tab.FaviconURL = validated
+		}
 	}
 	if ev.Status != "" {
 		tab.Status = ev.Status

@@ -68,24 +68,32 @@ func CompileLoopbackSecurityRulesWithBlockAll(blockedPorts []int, blockAllLoopba
 		})
 	}
 
+	loopbackHosts := []string{
+		`127\.[0-9]+\.[0-9]+\.[0-9]+`,
+		`localhost`,
+		`localhost\.`,
+		`[^/?#]*\.localhost`,
+		`[^/?#]*\.localhost\.`,
+		`\[::1\]`,
+		`\[::\]`,
+		`\[0+:0+:0+:0+:0+:0+:0+:0*1\]`,
+		`\[::ffff:127\.[0-9]+\.[0-9]+\.[0-9]+\]`,
+		`\[::ffff:7f[0-9a-f][0-9a-f]:[0-9a-f:]+\]`,
+		`0\.[0-9]+\.[0-9]+\.[0-9]+`,
+	}
+
 	if blockAllLoopback {
-		allLoopbackPatterns := []string{
-			`^[a-z]+://127\.[0-9]+\.[0-9]+\.[0-9]+[:/?#]`,
-			`^[a-z]+://127\.[0-9]+\.[0-9]+\.[0-9]+$`,
-			`^[a-z]+://localhost[:/?#]`,
-			`^[a-z]+://localhost$`,
-			`^[a-z]+://[^/?#]*\.localhost[:/?#]`,
-			`^[a-z]+://[^/?#]*\.localhost$`,
-			`^[a-z]+://\[::1\][:/?#]`,
-			`^[a-z]+://\[::1\]$`,
-			`^[a-z]+://0\.0\.0\.0[:/?#]`,
-			`^[a-z]+://0\.0\.0\.0$`,
-		}
-		for _, pat := range allLoopbackPatterns {
-			rules = append(rules, wkContentRule{
-				Trigger: wkContentTrigger{URLFilter: pat},
-				Action:  wkContentAction{Type: "block"},
-			})
+		for _, host := range loopbackHosts {
+			rules = append(rules,
+				wkContentRule{
+					Trigger: wkContentTrigger{URLFilter: `^[a-z]+://` + host + `[:/?#]`},
+					Action:  wkContentAction{Type: "block"},
+				},
+				wkContentRule{
+					Trigger: wkContentTrigger{URLFilter: `^[a-z]+://` + host + `$`},
+					Action:  wkContentAction{Type: "block"},
+				},
+			)
 		}
 	}
 
@@ -106,35 +114,28 @@ func CompileLoopbackSecurityRulesWithBlockAll(blockedPorts []int, blockAllLoopba
 		ps := strconv.Itoa(port)
 		// Match explicit :port across http/https/ws/wss with end-of-port boundary
 		// (avoiding prefix collision like :808 matching :8080 and avoiding "|").
-		hostPatterns := []string{
-			`^[a-z]+://127\.[0-9]+\.[0-9]+\.[0-9]+:` + ps + `/`,
-			`^[a-z]+://127\.[0-9]+\.[0-9]+\.[0-9]+:` + ps + `$`,
-			`^[a-z]+://localhost:` + ps + `/`,
-			`^[a-z]+://localhost:` + ps + `$`,
-			`^[a-z]+://[^/?#]*\.localhost:` + ps + `/`,
-			`^[a-z]+://[^/?#]*\.localhost:` + ps + `$`,
-			`^[a-z]+://\[::1\]:` + ps + `/`,
-			`^[a-z]+://\[::1\]:` + ps + `$`,
-			`^[a-z]+://0\.0\.0\.0:` + ps + `/`,
-			`^[a-z]+://0\.0\.0\.0:` + ps + `$`,
+		hostPatterns := make([]string, 0, len(loopbackHosts)*3)
+		for _, host := range loopbackHosts {
+			hostPatterns = append(hostPatterns,
+				`^[a-z]+://`+host+`:`+ps+`[/?#]`,
+				`^[a-z]+://`+host+`:`+ps+`$`,
+			)
 		}
 		// Default ports 80/443 may omit the explicit :port in normalized URLs.
 		if port == 80 {
-			hostPatterns = append(hostPatterns,
-				`^https?://127\.[0-9]+\.[0-9]+\.[0-9]+/`,
-				`^https?://localhost/`,
-				`^https?://[^/?#]*\.localhost/`,
-				`^https?://\[::1\]/`,
-				`^https?://0\.0\.0\.0/`,
-			)
+			for _, host := range loopbackHosts {
+				hostPatterns = append(hostPatterns,
+					`^https?://`+host+`[/?#]`,
+					`^https?://`+host+`$`,
+				)
+			}
 		} else if port == 443 {
-			hostPatterns = append(hostPatterns,
-				`^https://127\.[0-9]+\.[0-9]+\.[0-9]+/`,
-				`^https://localhost/`,
-				`^https://[^/?#]*\.localhost/`,
-				`^https://\[::1\]/`,
-				`^https://0\.0\.0\.0/`,
-			)
+			for _, host := range loopbackHosts {
+				hostPatterns = append(hostPatterns,
+					`^https://`+host+`[/?#]`,
+					`^https://`+host+`$`,
+				)
+			}
 		}
 		for _, pat := range hostPatterns {
 			rules = append(rules, wkContentRule{

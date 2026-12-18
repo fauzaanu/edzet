@@ -769,7 +769,16 @@ func TestBackendPropagatesInstanceTokenAndEngine(t *testing.T) {
 			t.Fatalf("event[%d] (%s) missing Engine/InstanceToken: %+v", i, ev.Kind, ev)
 		}
 	}
-	if len(diags) != 1 || diags[0].Kind != browser.DiagRendererTerminated {
-		t.Fatalf("expected 1 renderer_terminated diagnostic with matching token, got %+v", diags)
+	if len(diags) != 0 {
+		t.Fatalf("expected no duplicate OnDiagnostic callback when TabEventError carries Diagnostic, got %+v", diags)
+	}
+	var sawTermDiag bool
+	for _, ev := range events {
+		if ev.Kind == browser.TabEventError && ev.Diagnostic != nil && ev.Diagnostic.Kind == browser.DiagRendererTerminated {
+			sawTermDiag = true
+		}
+	}
+	if !sawTermDiag {
+		t.Fatalf("expected TabEventError to carry renderer_terminated diagnostic, got %+v", events)
 	}
 }

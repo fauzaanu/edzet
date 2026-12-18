@@ -33,9 +33,38 @@
   let failed = $state.raw(new Set<string>())
   const filter = $derived(query.trim().toLowerCase())
   const activeId = $derived(store.activeTrailNode?.id)
+  const RASTER_FAVICON_DATA_RE = /^data:image\/(?:png|jpeg|jpg|gif|webp|x-icon|vnd\.microsoft\.icon);base64,/i
+
+  function safeFaviconUrl(raw: string | undefined): string {
+    const trimmed = (raw ?? '').trim()
+    if (!trimmed) return ''
+    if (RASTER_FAVICON_DATA_RE.test(trimmed)) return trimmed
+    try {
+      const parsed = new URL(trimmed)
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return ''
+      const host = parsed.hostname.toLowerCase().replace(/\.$/, '').replace(/^\[|\]$/g, '')
+      if (
+        !host ||
+        host === 'localhost' ||
+        host.endsWith('.localhost') ||
+        host === '::1' ||
+        host === '::' ||
+        host.startsWith('127.') ||
+        host.startsWith('0.') ||
+        host.startsWith('::ffff:127.') ||
+        host.startsWith('::ffff:7f')
+      ) {
+        return ''
+      }
+      return parsed.toString()
+    } catch {
+      return ''
+    }
+  }
+
   const rows = $derived.by(() => {
     const items = filter ? store.flatTrailItems : store.visibleTrailItems
-    return trailPageRows(items, filter).map(row => ({ ...row, favicon: store.trailNodeFavicon(row.node) }))
+    return trailPageRows(items, filter).map(row => ({ ...row, favicon: safeFaviconUrl(store.trailNodeFavicon(row.node)) }))
   })
   const groups = $derived.by(() => {
     const stacks: { id: string; start: number; pages: Array<(typeof rows)[number]> }[] = []

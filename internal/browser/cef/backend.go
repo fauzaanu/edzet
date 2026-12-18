@@ -1433,16 +1433,12 @@ func (b *Backend) buildLiveCallbacks() LiveCallbacks {
 			}
 			engineID := b.engineIDLocked()
 			onEvent := b.cfg.OnTabEvent
-			onDiag := b.cfg.OnDiagnostic
 			b.mu.Unlock()
 			diag := browser.SanitizeDiagnosticEvent(browser.DiagnosticEvent{
 				Kind:     browser.DiagRendererTerminated,
 				Severity: "error",
 				Summary:  reason,
 			})
-			if onDiag != nil {
-				onDiag(tabID, token, diag)
-			}
 			if onEvent != nil {
 				dCopy := diag
 				onEvent(browser.TabEvent{
