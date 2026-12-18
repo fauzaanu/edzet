@@ -92,3 +92,151 @@ For Box and whisker, choose up to 32 value columns. Each uses its own included r
 Choose one value column, optionally preceded by labels. Waterfall starts with the first numeric amount, then adds signed changes in worksheet order. To display an intermediate total, mark the cell containing the current balance as a subtotal. For example, enter 10, 7, 17 and −4, then mark the third value. The final level is 13. An incorrect subtotal blocks saving the chart. Review subtotal assignments after sorting.
 
 Funnel widths follow the supplied nonnegative levels. A later stage can be wider than an earlier one. Each chart supports up to 128 rows including gaps. Drill into a stage to inspect its source cell. XLSX reports the omitted stage chart.
+
+## Network, Sankey, Alluvial and Chord charts
+
+Graph charts bind column-oriented edge or stage ranges (contiguous or disjoint spans; `orientation: "rows"` is rejected) with up to 512 nodes and 4,096 edges or transitions.
+
+- **Network (`network`):** Bind `source`, `target` and optional `weight` (omitted defaults to `1`). Choose `layout` (`force` default, `radial`, or `packed`), deterministic `seed`, `iterations` (`1`–`200` for `force`), and `directed`. Supply an optional `nodeRange` (with `nodeId` and optional `nodeLabel` / `nodeSheet`) to retain isolated nodes and catch dangling edge IDs with their exact cell reference.
+- **Sankey (`sankey`):** Bind `source`, `target` and required `weight`, plus an optional node table. Any cycle—including a zero-weight cycle—fails with the offending edge cell reference. Internal nodes whose incoming and outgoing totals differ (`|in − out| > 1e-12 × max(in, out)`) are disclosed explicitly with a `Δ` callout and warning; Edzet never invents synthetic balancing links.
+- **Alluvial (`alluvial`):** Bind 2–64 ordered `stages` columns and required `weight`.
+- **Chord (`chord`):** Bind `source`, `target`, required `weight`, optional node table, and `directed`. Asymmetric weights and self-loops are preserved.
+
+Numeric `0` weights stay in the topology; negative or nonfinite weights fail with their cell reference; blanks, errors, booleans and text are excluded and counted in the profile. Large scenes stream in bounded 220 KiB pages. Export SVG, PNG or PDF to preserve the chart; XLSX reports a `graph_chart` omission while keeping all source cells.
+
+```json
+[
+  {
+    "op": "create",
+    "chartId": "budget-flow",
+    "type": "sankey",
+    "range": "A1:C12",
+    "headers": "first",
+    "graph": {"source": "A", "target": "B", "weight": "C"}
+  }
+]
+```
+
+## Offline maps (Projection, Marker and Arc maps)
+
+All map rendering, joins, projection, clustering, dateline splitting and SVG export run strictly offline with zero network calls, tile services or external geocoders.
+
+- **Geometry sources:** Pick a built-in AGPL-3.0 synthetic preset (`edzet-islands-v1` or `edzet-regions-v1`) or set `assetPath` to a `.geojson`/`.json` file inside the open project folder (max 8 MiB, optional SHA-256 `assetHash` verification, path-traversal confined via `os.OpenRoot`). Attribution, dataset version and SHA-256 hash are preserved in preview summaries and exported SVG footers.
+- **Projection map (`geomap`):** Bind `key` plus optional `value`, `category` and `label`. Joins match exact string keys without trimming or case folding, preserving leading zeros such as `"001"`. Numeric `0` values plot on the data scale, while blank or empty-formula cells render as missing no-data regions. Unmatched and duplicate keys are reported with exact cell references. Sub-pixel islands (`< 1px` at low zoom) keep both their outline and a visible locator marker.
+- **Marker map (`markermap`):** Bind `lat` and `lon` (or `key` to join region centroids) plus optional `value`, `category`, `label`, `size` and `clusterRadius` (`0`–`128` px, default `12`). Invalid coordinates fail with their cell reference. Overlapping markers group deterministically into keyboard-expandable clusters that drill to member cells.
+- **Arc map (`arcmap`):** Bind `fromLat`/`fromLon`/`toLat`/`toLon` (or `fromKey`/`toKey`) plus optional `weight`, `category`, `label` and `directed`. Routes crossing `±180°` split cleanly at the antimeridian seam, and self-links render as anchored loops.
+
+Camera settings (`projection`, `centerLon`, `centerLat`, `zoom`, `tolerance`) persist in the workbook and can be patched without re-sending bindings. XLSX reports a `map_chart` omission while retaining source cells.
+
+```json
+[
+  {
+    "op": "create",
+    "chartId": "island-totals",
+    "type": "geomap",
+    "range": "A1:C9",
+    "headers": "first",
+    "map": {
+      "preset": "edzet-islands-v1",
+      "key": "A",
+      "value": "B",
+      "label": "C",
+      "zoom": 2
+    }
+  }
+]
+```
+
+## Hierarchy charts (Treemap and Sunburst)
+
+Choose `treemap` (squarified area-proportional rectangles) or `sunburst` (radial angular sectors) for up to 2,048 nodes and depth 16. Bind required `id` and `value` columns, optional `label`, and either a `parent` column (blank for roots) or `pathSep` delimiter—not both.
+
+- Repeated display labels stay distinct because identity is keyed by `id`.
+- Cycles, missing parents and duplicate IDs fail with exact worksheet cell references.
+- Blank internal node values aggregate bottom-up; explicit internal values must reconcile with child sums within `1e-9` or fail at the cell.
+- Set `sort` to `source`, `descending` or `ascending`, and optional `rootId` to drill into a branch; root-to-node drill paths remain stable across sort orders.
+- Export SVG, PNG or PDF to preserve the chart; XLSX reports a `hierarchy_chart` omission.
+
+```json
+[
+  {
+    "op": "create",
+    "chartId": "dept-budget",
+    "type": "treemap",
+    "range": "A1:D20",
+    "headers": "first",
+    "hierarchy": {"id": "A", "parent": "B", "value": "C", "label": "D", "sort": "descending"}
+  }
+]
+```
+
+## Forecasting, Hypothesis testing, and Specialist statistics
+
+In addition to `summary`, `correlation`, `crosstab`, `regression` and `pivot`, `edzet_run_analysis` supports five statistical modeling and inference methods, all enforcing a shared 128 MiB workspace admission cap and cooperative cancellation (a cancelled run never leaves a partial fit marked valid):
+
+| Method | Supported tasks | Key rules and outputs |
+|---|---|---|
+| `model` | `linear` (factors, reference levels, interactions), `binomial` (logit), `poisson` (log + optional `offset`) | Outcome first, then 1–15 predictors (max 64 expanded terms, 1.5M design cells). Reports coefficients, SE, 95% intervals, deviance, Pearson ratio, rank/separation/convergence warnings and row-linked diagnostics. Never drops influential rows automatically. |
+| `forecast` | `naive`, `seasonalNaive`, `smoothing`, `arima` (`p,d,q ∈ {0,1}`) | Time column first, then numeric outcome. Requires explicit `grain`, `duplicates` (`reject`/`mean`/`sum`), `gaps` (`reject`/`carry`), `horizon`, `origins` and `step`. Evaluates expanding-origin windows against a naïve baseline and returns fan-chart 80%/95% intervals, horizon MAE/RMSE/coverage and residual ACF/PACF. |
+| `hypothesis` | `welch_t`, `student_t`, `paired_t`, `mann_whitney`, `wilcoxon_signed`, `anova` (+ pairwise contrasts), `chi_square`, `fisher_exact` | Reports effect estimates, `(1 − α)` CIs, `pValue`, `logP`, `holm`/`bh` adjusted p-values, forest plots and exact source row drill-through. Optional seeded `pcg64` permutation/bootstrap resampling (`resamples × N ≤ 2,000,000`) reports `monteCarloSE` and exchangeability warnings. Never silently switches tests or infers causality. |
+| `multivariate` | `pca`, `kmeans`, `hclust` (capped at `n ≤ 1,024` before distance allocation), `classify` (grouped k-fold logistic CV) | Records centering/scaling, linkage, seed and restarts. Returns scree/loadings/biplot, silhouette, dendrogram merges, out-of-fold confusion matrix, ROC/PR curves and 10-bin calibration. `groupFold` keeps related rows in the same fold and fits preprocessing strictly inside each training fold. |
+| `survival` | `kaplan_meier` (+ Mantel–Haenszel log-rank), `cox` (`efron` or `breslow` ties) | Requires explicit `time` (nonnegative), `event` (strict `0` censored / `1` event) and `timeOrigin`. Returns survival curves, censor marks, risk tables, hazard ratios, Harrell’s `C` and Grambsch–Therneau Schoenfeld proportional-hazards diagnostics. |
+| `mixed` | Random-intercept `reml` / `ml` linear mixed effects | Clustering group in `groups[0]`, outcome then 0–16 numeric fixed predictors in `values`. Returns fixed effects with Satterthwaite df, variance components, ICC, per-group BLUP intervals and `isSingular` boundary warnings. |
+
+Example `edzet_run_analysis` spec for a Welch t-test with Holm adjustment and seeded resampling:
+
+```json
+{
+  "schema": 1,
+  "id": "group-diff",
+  "method": "hypothesis",
+  "range": "A1:B41",
+  "headers": "first",
+  "groups": ["A"],
+  "values": ["B"],
+  "inference": {"test": "welch_t", "alternative": "two.sided", "adjust": "holm", "alpha": 0.05, "seed": 42, "resamples": 1000}
+}
+```
+
+Example `edzet_run_analysis` spec for a Cox proportional-hazards model:
+
+```json
+{
+  "schema": 1,
+  "id": "cox-study",
+  "method": "survival",
+  "range": "A1:D61",
+  "headers": "first",
+  "values": ["C", "D"],
+  "survival": {"task": "cox", "time": "A", "event": "B", "timeOrigin": "enrollment day 0", "ties": "efron", "alpha": 0.05}
+}
+```
+
+Save any validated recipe through `edzet_preview_chart` (`analyses`) and `edzet_apply_chart_changes`, and recompute later with `edzet_get_analysis`. XLSX conversion omits saved analysis recipes with an explicit loss report.
+
+## Interactive dashboards, slicers, timelines and offline stories
+
+Dashboards (`DashboardSpec`, schema 1) and narrative stories (`StorySpec`, schema 1) persist in workbook YAML frontmatter and participate in revision diffs and undo without mutating worksheet cells or formulas.
+
+- **Panels:** Combine `chart` (including pivot-backed charts such as XY scatter/bubble), `analysis`, `scorecard` (guards zero baselines instead of fabricating `Inf`/`NaN`), `gauge` (distinguishes `over_limit`, `under_limit`, `ok` and `missing`), and `table` (stable typed sorting, keyboard paging and preserved worksheet `SourceRow` links).
+- **Controls and cross-filtering:** Add `slicer`, `timeline` (UTC date serial bounds), `range` and `measure` controls. Controls marked `private: true` keep session overrides separate from saved `defaults`, and `selection.reset: true` restores defaults. Cross-filter links (`oneWay` or `bidirectional`) reject feedback loops at validation time with the exact cycle path. Statistical models refit on filtered rows only when `refitModels: true`; otherwise full-population estimates stay intact with a disclosure warning.
+- **Offline stories and export:** Save ordered `StoryStep` view deltas with captions, alt text, reduced-motion settings, highlight IDs and optional offline map camera steps. Exporting a story (`html` or `svg`) strips hidden columns (`sheet.Cols[col] <= 0`) and unselected columns, records every stripped field in `dataAudit`, enforces a strict no-script CSP and verifies zero scripts and zero remote URLs.
+
+Dashboard and story MCP tools follow the same optimistic preview/apply lifecycle as charts:
+
+1. Call `edzet_list_dashboards` to read saved IDs and the current workbook version.
+2. Call `edzet_preview_dashboard` with `dashboards` and/or `stories` changes to validate layouts and cross-filter graphs and obtain a `previewHash`.
+3. Call `edzet_apply_dashboard_changes` with the exact request, `previewHash` and a unique `idempotencyKey`.
+4. Call `edzet_evaluate_dashboard` to inspect live filtered panel results without writing, or `edzet_export_story` to generate a self-contained offline HTML or SVG export.
+
+```json
+{
+  "id": "DOC_ID",
+  "sheet": "Data",
+  "dashboardId": "sales-dash",
+  "selection": {
+    "slicers": {"region-slicer": [{"kind": "text", "text": "South"}]},
+    "timelines": {"date-tl": {"startDate": "2026-01-01", "endDate": "2026-03-31"}}
+  }
+}
+```
