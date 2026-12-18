@@ -13,15 +13,17 @@ const MaxChartPageBytes = 248 << 10
 const maxPageRows = 2048
 
 // ChartPage uses a zero-based offset for paging and a one-based sheet row for
-// drill-through. A nil NextOffset means that the full range has been read.
+// drill-through. With orientation rows, FirstRow is the one-based source
+// column and each field ID is the decimal source row. A nil NextOffset ends the range.
 type ChartPage struct {
-	Elapsed    []float64         `json:"elapsed,omitempty"`
-	Sequence   int               `json:"sequence"`
-	Offset     int               `json:"offset"`
-	NextOffset *int              `json:"nextOffset,omitempty"`
-	FirstRow   int               `json:"firstRow"`
-	Labels     []string          `json:"labels"`
-	Columns    []ChartPageColumn `json:"columns"`
+	Orientation string            `json:"orientation,omitempty"`
+	Elapsed     []float64         `json:"elapsed,omitempty"`
+	Sequence    int               `json:"sequence"`
+	Offset      int               `json:"offset"`
+	NextOffset  *int              `json:"nextOffset,omitempty"`
+	FirstRow    int               `json:"firstRow"`
+	Labels      []string          `json:"labels"`
+	Columns     []ChartPageColumn `json:"columns"`
 }
 
 // Values always carry original observations, including on percent stacks.
@@ -84,12 +86,15 @@ func (p *ChartPreview) Page(ctx context.Context, sequence, offset, limit int) (C
 	}
 	for {
 		if end == offset && offset < p.Rows {
+			if p.Orientation == "rows" {
+				return ChartPage{}, fmt.Errorf("column %s exceeds the chart page limit, shorten its label", p.observationID(p.firstRow+offset))
+			}
 			return ChartPage{}, fmt.Errorf("row %d exceeds the chart page limit, shorten its label", p.firstRow+offset+1)
 		}
 		if err := ctx.Err(); err != nil {
 			return ChartPage{}, err
 		}
-		page := ChartPage{Sequence: sequence, Offset: offset, FirstRow: p.firstRow + offset + 1, Labels: make([]string, end-offset), Columns: make([]ChartPageColumn, len(p.columns))}
+		page := ChartPage{Orientation: p.Orientation, Sequence: sequence, Offset: offset, FirstRow: p.firstRow + offset + 1, Labels: make([]string, end-offset), Columns: make([]ChartPageColumn, len(p.columns))}
 		if p.elapsed != nil {
 			page.Elapsed = slices.Clone(p.elapsed[offset:end])
 		}
@@ -121,7 +126,7 @@ func (p *ChartPreview) Page(ctx context.Context, sequence, offset, limit int) (C
 				}
 				return out
 			}
-			col := ChartPageColumn{Column: ColumnName(c.col), Values: vector(c.values), Gaps: gaps}
+			col := ChartPageColumn{Column: p.fieldID(c.col), Values: vector(c.values), Gaps: gaps}
 			if p.xy != nil {
 				layer := p.xy.layers[i]
 				col.XColumn, col.X = layer.style.XColumn, vector(layer.x)

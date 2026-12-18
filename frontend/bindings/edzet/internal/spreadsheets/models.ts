@@ -16,6 +16,7 @@ export interface Border {
  * labels and the rest hold series.
  */
 export interface Chart {
+    "orientation"?: string;
     "sourceSheet"?: string;
     "scale"?: ChartScale | null;
     "theme"?: string;
@@ -41,6 +42,15 @@ export interface ChartAxes {
     "primary"?: number[] | null;
     "secondary"?: number[] | null;
     "layers": ChartLayer[] | null;
+}
+
+export interface ChartCapability {
+    "options": ChartOptions;
+    "value": string;
+    "label": string;
+    "family": string;
+    "variant": string;
+    "roles": string[] | null;
 }
 
 export interface ChartDiagnostic {
@@ -69,11 +79,22 @@ export interface ChartLayer {
     "fit"?: LinearOverlay | null;
 }
 
+export interface ChartOptions {
+    "rowSeries": boolean;
+    "stacking"?: string[] | null;
+    "elapsed": boolean;
+    "valueScale": boolean;
+    "pointColors": boolean;
+    "disjoint": boolean;
+}
+
 /**
  * ChartPage uses a zero-based offset for paging and a one-based sheet row for
- * drill-through. A nil NextOffset means that the full range has been read.
+ * drill-through. With orientation rows, FirstRow is the one-based source
+ * column and each field ID is the decimal source row. A nil NextOffset ends the range.
  */
 export interface ChartPage {
+    "orientation"?: string;
     "elapsed"?: number[] | null;
     "sequence": number;
     "offset": number;
@@ -114,6 +135,7 @@ export interface ChartPoint {
  * stay local to this revision and are never serialized with the workbook.
  */
 export interface ChartPreview {
+    "orientation"?: string;
     "sourceSheet"?: string;
     "scale"?: ResolvedChartScale | null;
     "axes"?: ChartAxes | null;

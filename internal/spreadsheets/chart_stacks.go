@@ -39,7 +39,7 @@ func (p *ChartPreview) prepareStacks(mode string) error {
 				plot.columns[j].base[row] = totals[side]
 				totals[side] += v
 				if math.IsInf(totals[side], 0) {
-					return fmt.Errorf("%s: stack total exceeds the numeric range. Rescale the values", Cell{p.firstRow + row, c.col})
+					return fmt.Errorf("%s: stack total exceeds the numeric range. Rescale the values", p.sourceCell(p.firstRow+row, c.col))
 				}
 				plot.columns[j].end[row] = totals[side]
 			}
@@ -123,7 +123,7 @@ func (s *chartSVG) stacks(p *ChartPreview) {
 		count := min(p.Rows, 7)
 		for i := 0; i < count; i++ {
 			row := int(math.Round(float64(i*(p.Rows-1)) / float64(max(1, count-1))))
-			label := svgLabel(p.labels[row], strconv.Itoa(row+p.firstRow+1), 8)
+			label := svgLabel(p.labels[row], p.observationID(row+p.firstRow), 8)
 			if horizontal {
 				s.add(`<text x="107" y="%.4f" text-anchor="end" unicode-bidi="plaintext">%s</text>`, category(row)+4, label)
 			} else {
@@ -140,7 +140,7 @@ func (s *chartSVG) stacks(p *ChartPreview) {
 	}
 	for j, c := range p.columns {
 		baseColor := s.chart.ThemeColor(j)
-		s.legend(j, c.name, ColumnName(c.col), "", baseColor)
+		s.legend(j, c.name, p.fieldID(c.col), "", baseColor)
 		col := plot.columns[j]
 		offset := -0.38 * band
 		if grouped {
@@ -153,10 +153,10 @@ func (s *chartSVG) stacks(p *ChartPreview) {
 			if c.gaps[i] != "" {
 				continue
 			}
-			color := s.pointColor(Cell{p.firstRow + i, c.col}, baseColor)
+			color := s.pointColor(p.sourceCell(p.firstRow+i, c.col), baseColor)
 			x := category(i)
 			base, end := scale(col.base[i]), scale(col.end[i])
-			desc := Cell{p.firstRow + i, c.col}.String() + " · " + p.labels[i] + " · " + strconv.FormatFloat(v, 'g', -1, 64)
+			desc := p.sourceCell(p.firstRow+i, c.col).String() + " · " + p.labels[i] + " · " + strconv.FormatFloat(v, 'g', -1, 64)
 			if plot.mode == "percent" {
 				desc += " · " + strconv.FormatFloat(col.end[i]-col.base[i], 'g', 6, 64) + "%"
 			}

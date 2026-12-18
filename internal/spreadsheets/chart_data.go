@@ -23,6 +23,7 @@ const (
 // ChartPreview is a bounded profile for tools. Its unexported drawing inputs
 // stay local to this revision and are never serialized with the workbook.
 type ChartPreview struct {
+	Orientation string              `json:"orientation,omitempty"`
 	SourceSheet string              `json:"sourceSheet,omitempty"`
 	Scale       *ResolvedChartScale `json:"scale,omitempty"`
 	Axes        *ChartAxes          `json:"axes,omitempty"`
@@ -141,13 +142,18 @@ func PreviewChartContext(ctx context.Context, wb *Workbook, sheet *Sheet, chart 
 			return nil, fmt.Errorf("chart.sourceSheet: no sheet named %q, reconnect this chart", chart.SourceSheet)
 		}
 	}
-	r, columns, err := parseChartSource(chart.Range)
+	r, columns, ref, err := chart.chartLayout()
 	if err != nil {
 		return nil, err
 	}
 	n := max(1, len(columns)-1)
 	if n > MaxChartSeries || r.Rows() > MaxChartCells/len(columns) {
 		return nil, fmt.Errorf("chart.range: select a smaller rectangle with at most %d cells and %d value series", MaxChartCells, MaxChartSeries)
+	}
+	p := &ChartPreview{Range: ref, Series: n, Cells: r.Rows() * len(columns),
+		kind: chart.Type, stacking: chart.Stacking, headers: chart.Headers, Excluded: map[string]int{}}
+	if chart.Orientation == "rows" {
+		p.Orientation = "rows"
 	}
 	eval := NewEvaluator(wb)
 	read := func(cell Cell) (string, Value) {
@@ -166,7 +172,7 @@ func PreviewChartContext(ctx context.Context, wb *Workbook, sheet *Sheet, chart 
 	if (chart.Headers == "" || chart.Headers == "auto") && r.Rows() > 1 {
 		header = true
 		for _, col := range columns[startAt:] {
-			_, v := read(Cell{first, col})
+			_, v := read(p.sourceCell(first, col))
 			if v.Kind != KindText || strings.TrimSpace(v.Text) == "" {
 				header = false
 				break
@@ -176,8 +182,7 @@ func PreviewChartContext(ctx context.Context, wb *Workbook, sheet *Sheet, chart 
 	if header {
 		first++
 	}
-	p := &ChartPreview{Range: chartSourceName(r, columns), Series: n, Header: header, Cells: r.Rows() * len(columns), Rows: r.End.Row - first + 1,
-		firstRow: first, kind: chart.Type, stacking: chart.Stacking, headers: chart.Headers, Excluded: map[string]int{}}
+	p.Header, p.firstRow, p.Rows = header, first, r.End.Row-first+1
 	if chart.SourceSheet != "" {
 		p.SourceSheet = sheet.Name
 	}
@@ -196,9 +201,12 @@ func PreviewChartContext(ctx context.Context, wb *Workbook, sheet *Sheet, chart 
 	h := sha256.New()
 	chartHashText(h, sheet.Name)
 	chartHashText(h, p.Range)
+	if p.Orientation == "rows" {
+		chartHashText(h, "rows")
+	}
 	var correction float64
 	for position, col := range columns {
-		field := ChartField{Column: ColumnName(col), Role: "value", Types: map[string]int{}}
+		field := ChartField{Column: p.fieldID(col), Role: "value", Types: map[string]int{}}
 		switch {
 		case position < startAt:
 			field.Role = "category"
@@ -216,7 +224,7 @@ func PreviewChartContext(ctx context.Context, wb *Workbook, sheet *Sheet, chart 
 					return nil, err
 				}
 			}
-			cell := Cell{row, col}
+			cell := p.sourceCell(row, col)
 			raw, v := read(cell)
 			chartHashText(h, raw)
 			if IsFormula(raw) {
@@ -310,6 +318,12 @@ func PreviewChartContext(ctx context.Context, wb *Workbook, sheet *Sheet, chart 
 	if p.Rows == 1 {
 		rowUnit = "row"
 	}
+	if p.Orientation == "rows" {
+		rowUnit = "columns"
+		if p.Rows == 1 {
+			rowUnit = "column"
+		}
+	}
 	if p.Rows*p.Series == 1 {
 		valueUnit = "value"
 	}
@@ -321,7 +335,9 @@ func PreviewChartContext(ctx context.Context, wb *Workbook, sheet *Sheet, chart 
 	if xyChart(chart.Type) {
 		p.Summary = fmt.Sprintf("%s · %d rows · %d of %d points included", p.Range, p.Rows, p.Included, p.Rows*p.Series)
 	}
-	if p.Header {
+	if p.Header && p.Orientation == "rows" {
+		p.Summary += " · first column is a header"
+	} else if p.Header {
 		p.Summary += " · first row is a header"
 	}
 	if p.Included == 0 {

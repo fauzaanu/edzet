@@ -1,0 +1,16 @@
+# Edzet native chart options · registry 1
+
+Generated from the native chart registry. See [the evidence ledger](README.md) for verified paths and outstanding tests. A check indicates a supported control within the family. Compatibility varies by combination.
+
+| Mark | Required roles | Stacking | Elapsed dates | Numeric scale | Point colors | Disjoint | Row series |
+|---|---|---|---|---|---|---|---|
+| Column | category?, value+ | grouped, stacked, percent | – | ✓ | ✓ | ✓ | ✓ |
+| Line | category?, value+ | grouped, stacked, percent | ✓ | ✓ | – | ✓ | ✓ |
+| Pie | category?, weight |  | – | – | ✓ | ✓ | ✓ |
+| Combo | category?, value+ | grouped, stacked | – | – | – | ✓ | – |
+| Bar | category?, value+ | grouped, stacked, percent | – | ✓ | ✓ | ✓ | ✓ |
+| Area | category?, value+ | grouped, stacked, percent | ✓ | ✓ | – | ✓ | ✓ |
+| Stepped area | category?, value+ | grouped, stacked, percent | ✓ | – | – | ✓ | ✓ |
+| Doughnut | category?, weight |  | – | – | ✓ | ✓ | ✓ |
+| Scatter | x, y |  | – | – | – | – | – |
+| Bubble | x, y, size |  | – | – | – | – | – |

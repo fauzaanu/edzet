@@ -90,7 +90,7 @@ func exclusionLocations(p *ChartPreview) string {
 			for j < len(c.gaps) && c.gaps[j] == c.gaps[i] && columnAt(i) == columnAt(j) {
 				j++
 			}
-			write(c.gaps[i], Cell{p.firstRow + i, columnAt(i)}, Cell{p.firstRow + j - 1, columnAt(i)})
+			write(c.gaps[i], p.sourceCell(p.firstRow+i, columnAt(i)), p.sourceCell(p.firstRow+j-1, columnAt(i)))
 			i = j
 		}
 	}
@@ -98,7 +98,11 @@ func exclusionLocations(p *ChartPreview) string {
 		for _, f := range p.Fields {
 			if f.Role == "unused" {
 				col := ColumnIndex(f.Column)
-				write("unusedSeries", Cell{p.firstRow, col}, Cell{p.firstRow + p.Rows - 1, col})
+				if p.Orientation == "rows" {
+					row, _ := strconv.Atoi(f.Column)
+					col = row - 1
+				}
+				write("unusedSeries", p.sourceCell(p.firstRow, col), p.sourceCell(p.firstRow+p.Rows-1, col))
 			}
 		}
 	}
@@ -109,11 +113,11 @@ func ChartSVG(chart Chart, p *ChartPreview) ([]byte, error) {
 	if err := ValidateChart(chart); err != nil {
 		return nil, err
 	}
-	r, columns, err := parseChartSource(chart.Range)
+	_, _, ref, err := chart.chartLayout()
 	if err != nil {
 		return nil, err
 	}
-	if p == nil || !strings.EqualFold(p.SourceSheet, chart.SourceSheet) || p.kind != chart.Type || p.headers != chart.Headers || p.stacking != chart.Stacking || (p.elapsed != nil) != (chart.Spacing == "elapsed") || p.Range != chartSourceName(r, columns) || len(p.columns) == 0 {
+	if p == nil || !strings.EqualFold(p.SourceSheet, chart.SourceSheet) || p.kind != chart.Type || p.headers != chart.Headers || p.stacking != chart.Stacking || (p.elapsed != nil) != (chart.Spacing == "elapsed") || p.Range != ref || (p.Orientation == "rows") != (chart.Orientation == "rows") || len(p.columns) == 0 {
 		return nil, fmt.Errorf("preview this chart before exporting")
 	}
 	if p.Included == 0 {
@@ -203,16 +207,16 @@ func (s *chartSVG) legend(index int, label, ref, value, color string) {
 
 func (s *chartSVG) pie(p *ChartPreview) {
 	c := p.columns[0]
-	s.add(`<text x="420" y="419" text-anchor="middle" unicode-bidi="plaintext">%s</text>`, svgLabel(c.name, ColumnName(c.col), 48))
+	s.add(`<text x="420" y="419" text-anchor="middle" unicode-bidi="plaintext">%s</text>`, svgLabel(c.name, p.fieldID(c.col), 48))
 	angle := -math.Pi / 2
 	index := 0
 	for i, v := range c.values {
 		if c.gaps[i] != "" {
 			continue
 		}
-		ref := Cell{p.firstRow + i, c.col}.String()
+		ref := p.sourceCell(p.firstRow+i, c.col).String()
 		value := strconv.FormatFloat(v, 'g', -1, 64)
-		color := s.pointColor(Cell{p.firstRow + i, c.col}, s.chart.ThemeColor(index))
+		color := s.pointColor(p.sourceCell(p.firstRow+i, c.col), s.chart.ThemeColor(index))
 		s.legend(index, p.labels[i], ref, value, color)
 		if v > 0 {
 			sweep := v / *p.Denominator * 2 * math.Pi
@@ -282,14 +286,14 @@ func (s *chartSVG) cartesian(p *ChartPreview) {
 		labelCount := min(7, p.Rows)
 		for j := 0; j < labelCount; j++ {
 			i := int(math.Round(float64(j*(p.Rows-1)) / float64(max(1, labelCount-1))))
-			s.add(`<text x="%.4f" y="417" text-anchor="middle" unicode-bidi="plaintext">%s</text>`, min(788, x(i)), svgLabel(p.labels[i], strconv.Itoa(p.firstRow+i+1), 8))
+			s.add(`<text x="%.4f" y="417" text-anchor="middle" unicode-bidi="plaintext">%s</text>`, min(788, x(i)), svgLabel(p.labels[i], p.observationID(p.firstRow+i), 8))
 		}
 	}
 	bar := band * 0.75 / float64(len(p.columns))
 	var callout string
 	for j, c := range p.columns {
 		baseColor := s.chart.ThemeColor(j)
-		s.legend(j, c.name, ColumnName(c.col), "", baseColor)
+		s.legend(j, c.name, p.fieldID(c.col), "", baseColor)
 		for i, v := range c.values {
 			if s.err != nil {
 				return
@@ -297,8 +301,8 @@ func (s *chartSVG) cartesian(p *ChartPreview) {
 			if c.gaps[i] != "" {
 				continue
 			}
-			ref := Cell{p.firstRow + i, c.col}.String()
-			color := s.pointColor(Cell{p.firstRow + i, c.col}, baseColor)
+			ref := p.sourceCell(p.firstRow+i, c.col).String()
+			color := s.pointColor(p.sourceCell(p.firstRow+i, c.col), baseColor)
 			caption := svgText(ref + " · " + p.labels[i] + " · " + strconv.FormatFloat(v, 'g', -1, 64))
 			if p.kind == "line" {
 				if i > 0 && c.gaps[i-1] == "" {

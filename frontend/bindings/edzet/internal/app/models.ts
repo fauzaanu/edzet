@@ -64,6 +64,7 @@ export interface ChartCellDelta {
  * leaving a property alone from explicitly clearing its value.
  */
 export interface ChartChange {
+    "orientation"?: string | null;
     "sourceSheet"?: string | null;
     "scale"?: spreadsheets$0.ChartScale | null;
     "theme"?: string | null;
@@ -152,6 +153,8 @@ export interface ChartJobRequest {
 }
 
 export interface ChartList {
+    "registryVersion"?: number;
+    "capabilities"?: spreadsheets$0.ChartCapability[] | null;
     "id": string;
     "sheet": string;
     "version": number;
@@ -160,6 +163,7 @@ export interface ChartList {
 }
 
 export interface ChartListRequest {
+    "capabilities"?: boolean;
     "id": string;
     "sheet"?: string;
     "background"?: boolean;
@@ -201,6 +205,7 @@ export interface ChartProfile {
 }
 
 export interface ChartProfileRequest {
+    "orientation"?: string;
     "id": string;
     "sheet"?: string;
     "background"?: boolean;

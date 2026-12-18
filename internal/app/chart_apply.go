@@ -70,6 +70,9 @@ func chartResult(plan ChartPlan) ChartApplied {
 			if b == nil && a.Stacking != "" || b != nil && a.Stacking != b.Stacking {
 				item.Fields = append(item.Fields, "stacking")
 			}
+			if b == nil && a.Orientation != "" || b != nil && a.Orientation != b.Orientation {
+				item.Fields = append(item.Fields, "orientation")
+			}
 			if b == nil && a.SourceSheet != "" || b != nil && a.SourceSheet != b.SourceSheet {
 				item.Fields = append(item.Fields, "sourceSheet")
 			}

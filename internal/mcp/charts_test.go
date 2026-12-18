@@ -40,8 +40,8 @@ func TestChartToolsFullStdio(t *testing.T) {
 	if decode[app.ChartApplied](t, successful(t, session, "apply_chart_changes", apply)).Version != applied.Version {
 		t.Fatal("duplicate write")
 	}
-	listed := decode[app.ChartList](t, successful(t, session, "list_charts", `{`+target+`}`))
-	if len(listed.Charts) != 1 || listed.Charts[0].ID != "one" {
+	listed := decode[app.ChartList](t, successful(t, session, "list_charts", `{`+target+`,"capabilities":true}`))
+	if listed.RegistryVersion != spreadsheets.ChartRegistryVersion || len(listed.Capabilities) != len(spreadsheets.ChartCapabilities()) || len(listed.Charts) != 1 || listed.Charts[0].ID != "one" {
 		t.Fatal(listed)
 	}
 	ref := target + `,"chartId":"one"`

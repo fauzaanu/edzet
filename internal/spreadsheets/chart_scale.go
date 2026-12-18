@@ -100,10 +100,10 @@ func (s *ChartScale) Resolve(kind, stacking string, p *ChartPreview) (*ResolvedC
 				continue
 			}
 			if s.LogBase != 0 && v <= 0 {
-				return nil, fmt.Errorf("%s: logarithmic scale requires positive values", Cell{p.firstRow + i, c.col})
+				return nil, fmt.Errorf("%s: logarithmic scale requires positive values", p.sourceCell(p.firstRow+i, c.col))
 			}
 			if s.Min != nil && v < *s.Min || s.Max != nil && v > *s.Max {
-				return nil, fmt.Errorf("%s: chart.scale bounds would hide a value", Cell{p.firstRow + i, c.col})
+				return nil, fmt.Errorf("%s: chart.scale bounds would hide a value", p.sourceCell(p.firstRow+i, c.col))
 			}
 		}
 	}

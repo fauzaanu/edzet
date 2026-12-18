@@ -54,3 +54,24 @@ func TestChartPatchScale(t *testing.T) {
 		t.Fatal("reset failed")
 	}
 }
+
+func TestChartOrientationProfileAndBind(t *testing.T) {
+	w, req, _, _ := chartSetup(t)
+	ctx := t.Context()
+	orientation, ref := "rows", "A1:D3"
+	p := must[ChartProfile](t)(w.ProfileRange(ctx, ChartProfileRequest{ChartTarget: req.ChartTarget, Range: ref, Orientation: orientation, Headers: "first"}))
+	if p.Profile.Orientation != "rows" || p.Profile.Series != 2 || p.Profile.Rows != 3 {
+		t.Fatal(p.Profile)
+	}
+	req.Changes[0].Orientation = &orientation
+	req.Changes[0].Range = &ref
+	plan := must[ChartPlan](t)(w.PreviewChart(ctx, req))
+	result := must[ChartApplied](t)(w.ApplyChartChanges(ctx, ChartApplyRequest{ChartPreviewRequest: req, PreviewHash: plan.PreviewHash, IdempotencyKey: "orientation"}))
+	req.Version = result.Version
+	orientation = "columns"
+	req.Changes = []ChartChange{{Op: "bind", ChartID: "a", Range: &ref, Orientation: &orientation}}
+	plan = must[ChartPlan](t)(w.PreviewChart(ctx, req))
+	if plan.Changes[0].Profile.Series != 3 || plan.Changes[0].Before.Orientation != "rows" {
+		t.Fatal(plan)
+	}
+}

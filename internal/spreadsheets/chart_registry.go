@@ -2,29 +2,56 @@ package spreadsheets
 
 //go:generate go run ./chartgen
 
-// ChartCapability describes implemented native bindings. External platform
+// ChartRegistryVersion tracks native bindings. External platform
 // comparisons stay in the coverage ledger until tested independently.
+const ChartRegistryVersion = 1
+
+type ChartOptions struct {
+	RowSeries   bool     `json:"rowSeries"`
+	Stacking    []string `json:"stacking,omitempty"`
+	Elapsed     bool     `json:"elapsed"`
+	ValueScale  bool     `json:"valueScale"`
+	PointColors bool     `json:"pointColors"`
+	Disjoint    bool     `json:"disjoint"`
+}
+
 type ChartCapability struct {
-	Value   string   `json:"value"`
-	Label   string   `json:"label"`
-	Family  string   `json:"family"`
-	Variant string   `json:"variant"`
-	Roles   []string `json:"roles"`
+	Options ChartOptions `json:"options"`
+	Value   string       `json:"value"`
+	Label   string       `json:"label"`
+	Family  string       `json:"family"`
+	Variant string       `json:"variant"`
+	Roles   []string     `json:"roles"`
 }
 
 func ChartCapabilities() []ChartCapability {
-	return []ChartCapability{
-		{"column", "Column", "comparison", "grouped", []string{"category?", "value+"}},
-		{"line", "Line", "series", "categorical", []string{"category?", "value+"}},
-		{"pie", "Pie", "composition", "single", []string{"category?", "weight"}},
-		{"combo", "Combo", "mixed", "dual-axis", []string{"category?", "value+"}},
-		{"horizontal", "Bar", "comparison", "horizontal", []string{"category?", "value+"}},
-		{"area", "Area", "series", "area", []string{"category?", "value+"}},
-		{"step", "Stepped area", "series", "stepped", []string{"category?", "value+"}},
-		{"doughnut", "Doughnut", "composition", "ring", []string{"category?", "weight"}},
-		{"scatter", "Scatter", "xy", "points", []string{"x", "y"}},
-		{"bubble", "Bubble", "xy", "area", []string{"x", "y", "size"}},
+	entries := []ChartCapability{
+		{ChartOptions{}, "column", "Column", "comparison", "grouped", []string{"category?", "value+"}},
+		{ChartOptions{}, "line", "Line", "series", "categorical", []string{"category?", "value+"}},
+		{ChartOptions{}, "pie", "Pie", "composition", "single", []string{"category?", "weight"}},
+		{ChartOptions{}, "combo", "Combo", "mixed", "dual-axis", []string{"category?", "value+"}},
+		{ChartOptions{}, "horizontal", "Bar", "comparison", "horizontal", []string{"category?", "value+"}},
+		{ChartOptions{}, "area", "Area", "series", "area", []string{"category?", "value+"}},
+		{ChartOptions{}, "step", "Stepped area", "series", "stepped", []string{"category?", "value+"}},
+		{ChartOptions{}, "doughnut", "Doughnut", "composition", "ring", []string{"category?", "weight"}},
+		{ChartOptions{}, "scatter", "Scatter", "xy", "points", []string{"x", "y"}},
+		{ChartOptions{}, "bubble", "Bubble", "xy", "area", []string{"x", "y", "size"}},
 	}
+	for i, item := range entries {
+		opts := &entries[i].Options
+		opts.Disjoint = !xyChart(item.Value)
+		opts.RowSeries = opts.Disjoint && item.Value != "combo"
+		switch item.Value {
+		case "line", "column", "horizontal", "area", "step":
+			opts.Stacking = []string{"grouped", "stacked", "percent"}
+		case "combo":
+			opts.Stacking = []string{"grouped", "stacked"}
+		}
+		opts.Elapsed = item.Value == "line" || item.Value == "area" || item.Value == "step"
+		opts.ValueScale = item.Value == "line" || item.Value == "column" || item.Value == "horizontal" || item.Value == "area"
+		opts.PointColors = item.Value == "column" || item.Value == "horizontal" || item.Value == "pie" || item.Value == "doughnut"
+	}
+	return entries
 }
 
 func supportedChartType(kind string) bool {

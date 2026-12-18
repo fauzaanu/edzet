@@ -61,6 +61,9 @@ func ValidateChart(c Chart) error {
 	if !supportedChartType(c.Type) && !(c.Type == "bar" && c.Schema < ChartSchema) {
 		return fmt.Errorf("unsupported chart.type %q", c.Type)
 	}
+	if err := c.validateOrientation(); err != nil {
+		return err
+	}
 	switch c.Headers {
 	case "", "auto", "first", "none":
 	default:
@@ -73,7 +76,7 @@ func ValidateChart(c Chart) error {
 	}
 	for k := range c.Extra {
 		switch k {
-		case "id", "type", "range", "title", "schema", "headers", "description", "legacy", "primaryTitle", "secondaryTitle", "series", "stacking", "spacing", "hideMarkers", "theme", "points", "scale", "sourceSheet":
+		case "id", "type", "range", "title", "schema", "headers", "description", "legacy", "primaryTitle", "secondaryTitle", "series", "stacking", "spacing", "hideMarkers", "theme", "points", "scale", "sourceSheet", "orientation":
 			return fmt.Errorf("chart extension conflicts with %q", k)
 		}
 	}
@@ -110,7 +113,10 @@ func ValidateChart(c Chart) error {
 		if c.Spacing != "category" && c.Spacing != "elapsed" {
 			return fmt.Errorf("spacing must be category or elapsed")
 		}
-		if c.Spacing == "elapsed" && r.Cols() < 2 {
+		if c.Spacing == "elapsed" && c.Orientation == "rows" && r.Rows() < 2 {
+			return fmt.Errorf("elapsed spacing requires a date row and a value row")
+		}
+		if c.Spacing == "elapsed" && c.Orientation != "rows" && r.Cols() < 2 {
 			return fmt.Errorf("elapsed spacing requires a date column and a value column")
 		}
 	}
@@ -149,6 +155,9 @@ func validateSheetCharts(sheet *Sheet) error {
 		// Deleting all source cells leaves a repairable card, never a new binding.
 		if c.Range == "#REF!" {
 			c.Range = "A1:B1"
+			if c.Orientation == "rows" {
+				c.Range = "A1:A2"
+			}
 			if xyChart(c.Type) {
 				c.Range = "A1:C1"
 			}

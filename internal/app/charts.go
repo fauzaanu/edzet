@@ -6,9 +6,8 @@ import (
 	"slices"
 	"strings"
 
-	"edzet/internal/convert"
-
 	"edzet/internal/ai"
+	"edzet/internal/convert"
 	"edzet/internal/model"
 	"edzet/internal/spreadsheets"
 )
@@ -27,17 +26,20 @@ type ChartRef struct {
 }
 
 type ChartListRequest struct {
+	Capabilities bool `json:"capabilities,omitempty" jsonschema:"Include supported native chart marks, roles and editing options"`
 	ChartTarget
 	Offset int `json:"offset,omitempty"`
 	Limit  int `json:"limit,omitempty"`
 }
 
 type ChartList struct {
-	ID         string               `json:"id"`
-	Sheet      string               `json:"sheet"`
-	Version    int                  `json:"version"`
-	Charts     []spreadsheets.Chart `json:"charts"`
-	NextOffset *int                 `json:"nextOffset,omitempty"`
+	RegistryVersion int                            `json:"registryVersion,omitempty"`
+	Capabilities    []spreadsheets.ChartCapability `json:"capabilities,omitempty"`
+	ID              string                         `json:"id"`
+	Sheet           string                         `json:"sheet"`
+	Version         int                            `json:"version"`
+	Charts          []spreadsheets.Chart           `json:"charts"`
+	NextOffset      *int                           `json:"nextOffset,omitempty"`
 }
 
 type ChartDetail struct {
@@ -49,6 +51,7 @@ type ChartDetail struct {
 }
 
 type ChartProfileRequest struct {
+	Orientation string `json:"orientation,omitempty" jsonschema:"columns or rows"`
 	ChartTarget
 	Range   string `json:"range" jsonschema:"Local A1 range, e.g. A1:C20"`
 	Headers string `json:"headers,omitempty" jsonschema:"auto, first or none"`
@@ -100,6 +103,15 @@ func (w *Workspace) ListCharts(ctx context.Context, request ChartListRequest) (C
 	end := min(start+request.Limit, len(sheet.Charts))
 	out := ChartList{ID: doc.ID, Sheet: sheet.Name, Version: doc.Version, Charts: []spreadsheets.Chart{}}
 	size := 0
+	if request.Capabilities {
+		out.RegistryVersion = spreadsheets.ChartRegistryVersion
+		out.Capabilities = spreadsheets.ChartCapabilities()
+		raw, err := json.Marshal(out)
+		if err != nil {
+			return ChartList{}, err
+		}
+		size = len(raw)
+	}
 	for i := start; i < end; i++ {
 		data, err := json.Marshal(sheet.Charts[i])
 		if err != nil {
@@ -142,7 +154,7 @@ func (w *Workspace) ProfileRange(ctx context.Context, in ChartProfileRequest) (C
 	if err != nil {
 		return ChartProfile{}, err
 	}
-	spec := spreadsheets.Chart{ID: "profile", Schema: spreadsheets.ChartSchema, Type: "column", Range: in.Range, Headers: in.Headers}
+	spec := spreadsheets.Chart{ID: "profile", Schema: spreadsheets.ChartSchema, Type: "column", Range: in.Range, Headers: in.Headers, Orientation: in.Orientation}
 	if err := spreadsheets.ValidateChart(spec); err != nil {
 		return ChartProfile{}, invalid("%s", err)
 	}
