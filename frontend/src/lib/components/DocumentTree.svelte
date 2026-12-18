@@ -146,7 +146,6 @@
   const focus = $state(loadFocus())
   let now = $state(Date.now())
   let settled = $state(false)
-  let collapsed = $state(false)
   let managingFolders = $state(false)
   const path = $derived(studio.folder?.path ?? '')
   const groups = $derived(projects(studio.cards, focus, now))
@@ -201,7 +200,7 @@
     const current = path
     untrack(() => {
       if (current) update(current, { last: Date.now() })
-      managingFolders = collapsed = settled = false
+      managingFolders = settled = false
       query = ''
       void tick().then(() => treeRoot?.scrollTo(0, 0))
     })
@@ -322,7 +321,6 @@
   async function createInTree(type: 'folder' | ItemType, parent: string | null = null, presentation?: PresentationCreateOptions) {
     const projectId = studio.projectId
     if (!projectId) return
-    collapsed = false
     query = ''
     const result: { item?: NonNullable<typeof renaming> } = {}
     await run(async () => {
@@ -387,7 +385,6 @@
   async function createOfKind(info: DocumentKindInfo, parent: string | null = null) {
     const projectId = studio.projectId
     if (!projectId) return
-    collapsed = false
     query = ''
     const result: { row?: Document } = {}
     await run(async () => {
@@ -464,7 +461,6 @@
     if (studio.switching) return
     onselectitem?.()
     managingFolders = false
-    collapsed = false
     const listed = studio.documents.find(item => item.id === id)
     if (listed && isBrowserKind(listed.kind) && browserFeature.enabled && onselectbrowser) {
       await onselectbrowser(id)
@@ -821,14 +817,12 @@
     if (studio.switching || card.missing || busy) return
     if (card.path !== path) await studio.openFolder(card.path)
     if (studio.switching || card.path !== path || !studio.project) return
-    collapsed = false
     await tick()
     if (studio.switching || card.path !== path) return
     await action()
   }
 
   async function showFolders() {
-    collapsed = false
     managingFolders = true
     await tick()
     treeRoot?.querySelector<HTMLElement>('[data-folder]')?.focus()
@@ -1009,7 +1003,6 @@
 {#snippet cards(items: FolderCard[])}
   <ul class="cards" aria-label={t('files')}>
     {#each items as card (card.path)}
-      {@const expanded = card.active && !collapsed}
       {@const name = nameOf(card)}
       {@const color = card.active ? settings.appearance.activeProjectColor : settings.appearance.inactiveProjectColor}
       {@const switchLabel = card.active || card.missing ? '' : 'Switch to '}
@@ -1030,20 +1023,7 @@
           cardMenu(event, card)
         }}>
         <div class="card-head">
-          <button class="ft-item card-title" type="button" title={switchLabel + card.path + ' · ' + description}
-            aria-current={card.active ? 'location' : undefined} aria-expanded={expanded}
-            aria-label={switchLabel + name + ' · ' + description}
-            disabled={card.missing} aria-disabled={studio.switching || card.missing}
-            onclick={() => {
-              if (studio.switching) return
-              if (card.active) collapsed = !collapsed
-              else switchTo(card)
-            }}>
-            {#if card.active}
-              <span class="monogram" aria-hidden="true" dir="auto">{projectBadge(card.path, name).initials}</span>
-            {:else}
-              <ArrowLeftRight size={16} strokeWidth={1.75} aria-hidden="true" />
-            {/if}
+          {#snippet projectName()}
             <span>
               <bdi class="card-name" dir="auto">{name}</bdi>
               {#if card.missing}
@@ -1056,11 +1036,13 @@
                 </span>
               {/if}
             </span>
-            {#if !card.active && view.summary && !card.missing}
-              <span class="tab-count" title={countLabel(count)}>{count}</span>
-            {/if}
-          </button>
+          {/snippet}
           {#if card.active}
+            <div class="card-title" role="heading" aria-level="2" aria-current="location"
+              title={card.path + ' · ' + description} aria-label={name + ' · ' + description}>
+              <span class="monogram" aria-hidden="true" dir="auto">{projectBadge(card.path, name).initials}</span>
+              {@render projectName()}
+            </div>
             <div class="card-side">
               <div class="card-actions">
                 <Popover label={'Add to ' + name} title="New document, presentation, spreadsheet, folder or import" triggerClass="ghost card-new" width={starterCardId === card.path ? '16.5rem' : '14rem'}
@@ -1124,9 +1106,20 @@
                 </Popover>
               </div>
             </div>
+          {:else}
+            <button class="ft-item card-title" type="button" title={switchLabel + card.path + ' · ' + description}
+              aria-label={switchLabel + name + ' · ' + description}
+              disabled={card.missing} aria-disabled={studio.switching || card.missing}
+              onclick={() => switchTo(card)}>
+              <ArrowLeftRight size={16} strokeWidth={1.75} aria-hidden="true" />
+              {@render projectName()}
+              {#if view.summary && !card.missing}
+                <span class="tab-count" title={countLabel(count)}>{count}</span>
+              {/if}
+            </button>
           {/if}
         </div>
-        {#if expanded && studio.project}
+        {#if card.active && studio.project}
           <FileListPane label={name + ' files'}>
             {@render tree()}
             {#if !studio.documents.length && !sources.length}<p class="ft-empty">No files yet</p>{/if}
@@ -1439,7 +1432,7 @@
   .card.active .card-head { flex: none; }
   .card.active .ft-branch { --project-bg: var(--file-panel); }
   .card.active .file-card.current { --row-bg: color-mix(in srgb, var(--accent-solid) 10%, var(--file-panel)); }
-  .card:has(.card-title:hover), .card.menu-open { border-color: color-mix(in srgb, var(--ink) 19%, transparent); }
+  .card:has(button.card-title:hover), .card.menu-open { border-color: color-mix(in srgb, var(--ink) 19%, transparent); }
   .card-head {
     background: var(--project-bg);
     border-radius: 16px;
@@ -1452,6 +1445,9 @@
   }
   .card-head .card-title {
     display: grid;
+    align-items: center;
+    flex: 1;
+    min-inline-size: 0;
     grid-template-columns: 38px minmax(0, 1fr);
     gap: 13px;
     padding: 0;

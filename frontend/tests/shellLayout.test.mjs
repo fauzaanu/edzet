@@ -43,14 +43,12 @@ test('Projects owns workspace tools and the canvas starts at the window top', ()
   assert.match(app, /if \(!event\.repeat\) void toggleFiles\(\)/)
 })
 
-test('the project header can collapse its files without switching folders', () => {
+test('the active project always shows its files and only inactive headers switch projects', () => {
   const tree = read('../src/lib/components/DocumentTree.svelte')
-  assert.equal(tree.match(/class="ft-item card-title"/g).length, 1)
+  assert.match(tree, /\{#if card.active\}\s*<div class="card-title" role="heading"[^>]*aria-current="location"/)
+  assert.match(tree, /\{:else\}\s*<button class="ft-item card-title"[^]*?onclick=\{\(\) => switchTo\(card\)\}/)
+  assert.match(tree, /\{#if card.active && studio.project\}\s*<FileListPane/)
   assert.doesNotMatch(tree, /other-projects|Other projects/)
-  assert.match(tree, /expanded = card.active && !collapsed/)
-  assert.match(tree, /aria-expanded=\{expanded\}/)
-  assert.match(tree, /if \(card.active\) collapsed = !collapsed\s+else switchTo\(card\)/)
-  assert.match(tree, /expanded && studio.project/)
 })
 
 test('chat opens by default beside the workspace on desktop widths', () => {
@@ -85,11 +83,10 @@ test('the Files view shows project counts by default and restores only valid pre
 
 test('only the active project has a monogram and Add menu, inactive projects show a switch and file total', () => {
   const tree = read('../src/lib/components/DocumentTree.svelte')
-  const head = tree.slice(tree.indexOf('<div class="card-head">'), tree.indexOf('{#if expanded && studio.project}'))
+  const head = tree.slice(tree.indexOf('<div class="card-head">'), tree.indexOf('{#if card.active && studio.project}'))
   assert.match(head, /\{#if card.missing\}[^]*?folderMissing[^]*?\{:else if card.active && view.summary/)
-  assert.match(head, /\{#if card.active\}\s*<span class="monogram"[^]*?\{:else\}\s*<ArrowLeftRight[^]*?class="card-name"[^]*?!card.active && view.summary && !card.missing[^]*?class="tab-count"[^]*?>\{count\}/)
-  assert.match(head, /\{#if card.active\}\s*<div class="card-side">[^]*?<Popover label=\{'Add to '/)
-  assert.doesNotMatch(head, /#if expanded/)
+  assert.match(head, /\{#if card.active\}[^]*?class="monogram"[^]*?class="card-side"[^]*?<Popover label=\{'Add to '/)
+  assert.match(head, /\{:else\}\s*<button class="ft-item card-title"[^]*?<ArrowLeftRight[^]*?view.summary && !card.missing[^]*?class="tab-count"[^]*?>\{count\}/)
   assert.match(head, /<Popover label=\{'Add to '/)
   assert.doesNotMatch(head, /moreButton|<Plus /)
   assert.match(head, /triggerClass="ghost card-new"[^]*trigger\(\)\}Add/)
