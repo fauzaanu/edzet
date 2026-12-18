@@ -21,8 +21,11 @@ test('Projects owns workspace tools and the canvas starts at the window top', ()
   // The fallback row appears only when Projects is hidden.
   assert.equal(app.match(/<Masthead /g).length, 1)
   assert.match(app, /<div class="canvas-column">\s*\{#if !layout.visible\('files'\)\}\{@render workspaceTools\(\)\}\{\/if\}\s*<div class="canvas-stage">/)
-  assert.match(app, /footer=\{workspaceTools\}/)
-  assert.match(read('../src/lib/components/DocumentTree.svelte'), /<SidebarUsage \/>\s*\{@render footer\(\)\}/)
+  assert.match(app, /<\/DockPanel>\s*\{#if item.id === 'files'\}\{@render workspaceTools\(\)\}/)
+  assert.match(app, /\{#if rightPanel\?\.id === 'files'\}\{@render workspaceTools\(\)\}/)
+  assert.match(app, /let toolsExpanded = \$state\(false\)/)
+  assert.match(css, /\.docked \.masthead-actions \{[^}]*overflow-y: auto;/)
+  assert.doesNotMatch(read('../src/lib/components/DocumentTree.svelte'), /\{@render footer\(\)\}/)
   assert.match(app, /\.workspace-region \{[^}]*block-size: 100%;/)
   // Studio views (Plugins, Benchmark) fill the canvas stage; nothing overlays the sidebars.
   assert.doesNotMatch(app, /plugins-layer/)

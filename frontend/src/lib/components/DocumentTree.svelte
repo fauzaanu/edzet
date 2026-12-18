@@ -84,7 +84,7 @@
   import { editor } from '../stores/editor.svelte'
   import { studio } from '../stores/workspace.svelte'
   import { sidebarChecks } from '../remoteSidebar'
-  import { tick, untrack, onMount, type Snippet } from 'svelte'
+  import { tick, untrack, onMount } from 'svelte'
   import { matchesShortcut, modKey, type MenuItem } from './ContextMenu.svelte'
   import { deleteAnchor, type DeleteAnchor } from './deleteAnchor'
   import Modal from './Modal.svelte'
@@ -102,11 +102,10 @@
   import { fileViewOptions, loadFileView, saveFileView } from './fileView'
   import { itemCurrent } from '../studioView'
 
-  let { onreview, onmode, onimport, onexported, footer, onselectitem, onselectbrowser, oncreatebrowser, viewActive = false }: {
+  let { onreview, onmode, onimport, onexported, onselectitem, onselectbrowser, oncreatebrowser, viewActive = false }: {
     onreview: () => void
     onmode: (mode: WorkspaceMode) => void
     onimport: () => void
-    footer: Snippet
     /** A row was picked, the open item's own row included: the studio view steps aside for it. */
     onselectitem?: () => void
     /** A `kind: 'browser'` file was clicked while the Browser plugin is enabled. */
@@ -1234,7 +1233,6 @@
     </button>
   {/if}
   <SidebarUsage />
-  {@render footer()}
 </div>
 
 {#if review && review.file.projectId === studio.projectId}

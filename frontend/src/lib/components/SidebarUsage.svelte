@@ -267,7 +267,7 @@
     flex: none;
     min-inline-size: 0;
     container: usage / inline-size;
-    padding: 8px 8px 0;
+    padding: 8px;
     border-block-start: 1px solid var(--line);
     font-variant-numeric: tabular-nums;
   }

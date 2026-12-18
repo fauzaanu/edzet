@@ -162,6 +162,7 @@
     place-items: center;
     cursor: col-resize;
     touch-action: none;
+  [data-dock="files"] .resize { z-index: 4; }
   }
   [data-side="left"] .resize { inset-inline-end: -5px; }
   [data-side="right"] .resize { inset-inline-start: -5px; }

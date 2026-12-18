@@ -59,6 +59,19 @@
         return
       }
 
+      // Open rail menus toward the canvas, with a vertical fallback on narrow windows.
+      const rail = anchor.closest('.masthead.docked')
+      if (rail) {
+        const bounds = rail.getBoundingClientRect()
+        const width = panel.getBoundingClientRect().width
+        const left = rail.classList.contains('onRight') ? bounds.left - gap - width : bounds.right + gap
+        if (left >= edge && left + width <= right) {
+          panel.style.maxHeight = Math.max(0, bottom - edge) + 'px'
+          panel.style.left = left + 'px'
+          panel.style.top = Math.max(edge, Math.min(rect.top, bottom - panel.getBoundingClientRect().height)) + 'px'
+          return
+        }
+      }
       const below = bottom - rect.bottom - gap
       const above = rect.top - gap - edge
       const needed = panel.scrollHeight + 2

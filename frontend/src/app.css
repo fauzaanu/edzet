@@ -768,29 +768,63 @@ dialog :is(input:not([type="checkbox"], [type="radio"], [type="range"]), select,
   .masthead-title .save-text { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .masthead .save-failed { padding-inline: 5px; }
 }
-/* Projects owns the file status and a single strip of workspace actions. */
+/* The Projects tool rail sits on the canvas-facing edge of the file browser. */
 .masthead.docked {
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  block-size: auto;
-  gap: 0;
+  block-size: 100%;
   padding: 0;
-  border-block-start: 1px solid var(--line);
   border-block-end: 0;
+  border-inline-end: 1px solid var(--line);
   background: var(--chrome);
   backdrop-filter: none;
 }
-.docked .masthead-actions { padding: 5px 7px; --tool-width: 26px; }
-.docked .masthead-group { flex: 1; min-inline-size: 0; flex-wrap: wrap; gap: 2px; }
-.docked .masthead-group > .workspace-more { margin-inline-start: auto; }
-.docked .masthead-group > button:has(svg) { inline-size: var(--tool-width); padding-inline: 0; }
-@container masthead (max-width: 224px) {
-  .docked .masthead-actions { --tool-width: 24px; padding-inline: 4px; }
-  .docked .masthead-group { gap: 1px; }
+.masthead.docked.onRight { border-inline-start: 1px solid var(--line); border-inline-end: 0; }
+.masthead-group:not(:has(> button)) { display: none; }
+.docked .masthead-actions {
+  flex: 1;
+  min-block-size: 0;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  padding: 0 5px 6px;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+.docked .masthead-group { flex-direction: column; align-items: stretch; gap: 3px; }
+.docked .workspace-shortcuts { margin-block-start: auto; border-block-start: 1px solid var(--line); padding-block-start: 6px; }
+.masthead.docked .masthead-group > button,
+.masthead.docked .rail-toggle {
+  flex: none;
+  inline-size: 100%;
+  min-inline-size: 0;
+  min-block-size: 32px;
+  padding: 0;
+  gap: 9px;
+  justify-content: center;
+  border-radius: var(--r-control);
+  font-size: var(--fs-12);
+}
+.masthead.docked .rail-toggle { color: var(--muted); margin: 6px 5px; inline-size: auto; }
+.masthead.docked .rail-toggle:hover { color: var(--ink); }
+@media (max-height: 460px) {
+  .masthead.docked .masthead-group > button { min-block-size: 27px; }
+  .masthead.docked .masthead-group { gap: 1px; }
+}
+.masthead.docked .masthead-group > button > svg { flex: none; }
+.masthead.docked .masthead-group > button > .action-label { display: none; }
+.masthead.docked.expanded .masthead-group > button,
+.masthead.docked.expanded .rail-toggle { justify-content: flex-start; padding-inline: 8px; }
+.masthead.docked.expanded .masthead-group > button > .action-label {
+  display: block;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 @container masthead (max-width: 480px) {
-  .masthead:not(.docked) .masthead-group { max-inline-size: 44cqi; overflow-x: auto; scrollbar-width: thin; }
+  .masthead:not(.docked) .masthead-actions { max-inline-size: 60cqi; overflow-x: auto; scrollbar-width: thin; }
 }
 @media (prefers-reduced-motion: reduce) {
   button, input, textarea, select, :is(button.switch, .switch)::after { transition: none; }

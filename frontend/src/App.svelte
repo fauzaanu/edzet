@@ -80,9 +80,12 @@
     return resolvePluginIcon(plugins.panels.find(panel => panel.dockId === id)?.icon, 'PanelRight')
   }
   type Drop = { side: DockSide; target?: PanelId; after?: boolean; offset: number }
+  let toolsExpanded = $state(false)
+  const toolWidth = $derived(toolsExpanded ? 164 : 44)
+  const visibleToolWidth = $derived(layout.visible('files') && !layout.isRight('files') ? toolWidth : 0)
   // Chat opens beside the workspace by default; a window too narrow for it starts with chat closed instead of covered.
   layout.rightOpen = !shouldOverlayChat(window.innerWidth,
-    layout.active.filter(item => item.visible && item.side === 'left' && item.id !== 'outline').reduce((width, dock) => width + dock.width, 0))
+    layout.active.filter(item => item.visible && item.side === 'left' && item.id !== 'outline').reduce((width, dock) => width + dock.width, untrack(() => visibleToolWidth)))
   // Chat and right-side panels share one full-height right sidebar; chat is open while it is that sidebar's view.
   const chatOpen = $derived(layout.rightOpen && layout.rightActive === 'chat')
   // One full-canvas utility view (Plugins, Benchmark, Appearance) at a time, shown in the main content area.
@@ -123,26 +126,27 @@
     sum + (panel.visible && panel.id !== 'files' ? panel.width : 0), 0))
   const docks = $derived(leftPanels.filter(item => layout.visible(item.id)).map(item => {
     if (!browserWorkspace || item.id !== 'files') return item
-    return { ...item, width: Math.min(item.width, Math.max(minPanelWidth, windowWidth - railWidth - otherLeftWidth - 320)) }
+    return { ...item, width: Math.min(item.width, Math.max(minPanelWidth, windowWidth - railWidth - toolWidth - otherLeftWidth - 320)) }
   }))
   // Chat remains available on the rail even with all other panels hidden.
   const railPanels = $derived(layout.railPanels)
   const railWidth = $derived(appearance.value('rail-width'))
   const rightPanel = $derived(layout.rightOpen && layout.rightActive !== 'chat' ? railPanels.find(item => item.id === layout.rightActive) : undefined)
   const rightPluginPanel = $derived(rightPanel ? plugins.panels.find(panel => panel.dockId === rightPanel.id) : undefined)
-  const dockWidth = $derived(docks.reduce((width, dock) => width + dock.width, 0) + railWidth)
+  const rightToolWidth = $derived(rightPanel?.id === 'files' ? toolWidth : 0)
+  const dockWidth = $derived(docks.reduce((width, dock) => width + dock.width, visibleToolWidth) + railWidth + rightToolWidth)
   // Chat floats over the workspace when the docks would leave the canvas too little room beside it.
   const chatOverlay = $derived(shouldOverlayChat(windowWidth, dockWidth))
   // Budget from preferred panels, independent of the temporary visibility overrides.
   $effect.pre(() => {
     const filesWidth = leftPanels.find(panel => panel.id === 'files')?.width ?? 0
-    const remaining = windowWidth - railWidth - otherLeftWidth - filesWidth - (layout.rightRequested ? CHAT_MIN_WIDTH : 0)
+    const remaining = windowWidth - railWidth - otherLeftWidth - filesWidth - (filesWidth ? toolWidth : 0) - (layout.rightRequested ? CHAT_MIN_WIDTH : 0)
     layout.setCompactPanels(browserWorkspace && remaining < BROWSER_COMFORT_MIN, browserWorkspace && chatOverlay)
   })
   // The canvas keeps 320px where the window allows it, and never forces a scroll the docks alone would not.
   const canvasMinWidth = $derived(Math.min(320, Math.max(240, windowWidth - dockWidth)))
   // The rail sits outside the scrolling workspace.
-  const workspaceMinWidth = $derived(dockWidth - railWidth + canvasMinWidth)
+  const workspaceMinWidth = $derived(dockWidth - railWidth - rightToolWidth + canvasMinWidth)
   const workspaceItems = $derived([
     ...docks,
     { id: 'canvas' as const },
@@ -1308,6 +1312,7 @@
                   {#key pluginPanel}<PluginPanel panel={pluginPanel} />{/key}
                 {/if}
               </DockPanel>
+              {#if item.id === 'files'}{@render workspaceTools()}{/if}
             </div>
           {/if}
         {/each}
@@ -1320,8 +1325,9 @@
          Chat stays mounted while collapsed or covered, keeping active turns and subscriptions alive. -->
     <div class="chat-sidebar" class:open={layout.rightOpen} class:overlay={chatOverlay} style:--rail-width={railWidth + 'px'}
       bind:offsetWidth={chatInlineSize}>
+      {#if rightPanel?.id === 'files'}{@render workspaceTools()}{/if}
       <BottomChat bind:this={chat} open={chatOpen} sidebarOpen={layout.rightOpen}
-        canvasWidth={browserWorkspace ? BROWSER_COMFORT_MIN : undefined} reservedWidth={chatOverlay ? railWidth : dockWidth} overlay={chatOverlay}
+        canvasWidth={browserWorkspace ? BROWSER_COMFORT_MIN : undefined} reservedWidth={chatOverlay ? railWidth + rightToolWidth : dockWidth} overlay={chatOverlay}
         onremote={() => { if (!chatOpen) layout.selectRight('chat') }} onclose={toggleChat} onsetup={openSetup}
         panel={rightPanel ? rightView : undefined} panelTitle={rightPanel ? railLabel(rightPanel.id) : ''}
         panelHeading={rightPanel?.id === 'files' ? rightProjectsHeading : undefined}
@@ -1344,7 +1350,7 @@
   </div>
 
   {#snippet workspaceTools()}
-    <Masthead onphone={openPhone} bind:this={masthead} {toolsOpen} {studioView} studioViewTitle={studioViewTitle(studioView)} ontoggleplugins={() => toggleStudio('plugins')}
+    <Masthead bind:toolsExpanded {toolWidth} onphone={openPhone} bind:this={masthead} {toolsOpen} {studioView} studioViewTitle={studioViewTitle(studioView)} ontoggleplugins={() => toggleStudio('plugins')}
       ontoggleappearance={() => studioView === 'appearance' ? hideAppearance() : showAppearance()}
       ontogglebenchmark={() => toggleStudio('benchmark')} ontogglebrowser={toggleBrowserSidePane}
       active={!!editor.draft && !isPresentation && !isSpreadsheet && !pluginTab}
@@ -1357,7 +1363,7 @@
     <DocumentTree onmode={changeMode} onreview={() => { panel = 'conflict' }} viewActive={!!studioView} onselectitem={() => { studioView = null }}
       onselectbrowser={id => void openBrowserFile(id)}
       oncreatebrowser={folderId => void createBrowserFileInVault(folderId)}
-      footer={workspaceTools} onimport={() => void importDocuments()} onexported={file => { exported = file }} />
+      onimport={() => void importDocuments()} onexported={file => { exported = file }} />
   {/snippet}
 
   {#snippet rightProjectsHeading()}

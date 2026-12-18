@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy, tick } from 'svelte'
   import { t } from '../i18n.svelte'
-  import { Ellipsis, FileDown, FileCog, Globe, History, Gauge, Palette, Settings, Smartphone, SmartphoneNfc, WifiOff, PanelLeftOpen, Plug, Puzzle, Redo2, RotateCcw, Undo2 } from '@lucide/svelte'
+  import { ChevronsLeft, ChevronsRight, Ellipsis, FileDown, FileCog, Globe, History, Gauge, Palette, Settings, Smartphone, SmartphoneNfc, WifiOff, PanelLeftOpen, Puzzle, Redo2, RotateCcw, Undo2 } from '@lucide/svelte'
   import { browserFeature } from '../browser/feature.svelte'
   import { browserStore } from '../stores/browser.svelte'
   import { editor } from '../stores/editor.svelte'
@@ -29,7 +29,9 @@
   import MoreOptions, { type ToolPanel } from '../popovers/MoreOptions.svelte'
 
   export type Panel = ToolPanel | 'mcp'
-  let { toolsOpen = false, onopen, onphone, onreview, onmailmerge, active: textOpen, deck = false, sheet = false, page = '', studioView, studioViewTitle, ontoggleplugins, ontoggleappearance, ontogglebenchmark, ontogglebrowser, onexported }: {
+  let { toolsExpanded = $bindable(false), toolWidth, toolsOpen = false, onopen, onphone, onreview, onmailmerge, active: textOpen, deck = false, sheet = false, page = '', studioView, studioViewTitle, ontoggleplugins, ontoggleappearance, ontogglebenchmark, ontogglebrowser, onexported }: {
+    toolsExpanded?: boolean
+    toolWidth: number
     toolsOpen?: boolean
     onopen: (panel: Panel) => void
     onphone: () => void
@@ -61,6 +63,8 @@
   const titleShown = $derived((textOpen || deck || sheet) && !studioOpen && !!studio.document)
   const browserActive = $derived(browserFeature.enabled && browserFeature.workspaceTabOpen && !!browserStore.activeFile && !studioOpen)
   const docked = $derived(layout.visible('files'))
+  const onRight = $derived(layout.isRight('files'))
+  const toggleLabel = $derived(toolsExpanded ? 'Collapse workspace tools' : 'Expand workspace tools')
   const aiDocument = $derived(browserActive ? browserStore.activeFile?.id : (titleShown ? studio.document?.id : undefined))
   const working = $derived(!docked && aiDocument ? presence.workingFiles(studio.projectId).get(aiDocument) : undefined)
   const writingLocked = $derived(active && presence.locking(editor.draft?.document.id).length > 0)
@@ -205,8 +209,8 @@
 
 {#snippet exportMenu(compact = false)}
   {#if active}
-    <Popover label={t('export')} title={t('exportFormats')} triggerClass={compact ? 'icon ghost' : 'export-trigger'} disabled={studio.switching} width="16rem">
-      {#snippet trigger()}<FileDown size={compact ? 16 : 14} strokeWidth={1.75} />{#if !compact}{t('export')}{/if}{/snippet}
+    <Popover label={t('export')} title={t('exportFormats')} triggerClass={compact ? 'icon ghost quick-export' : 'export-trigger'} disabled={studio.switching} width="16rem">
+      {#snippet trigger()}<FileDown size={compact ? 16 : 14} strokeWidth={1.75} />{#if !compact}{t('export')}{:else if docked}<span class="action-label">{t('export')}</span>{/if}{/snippet}
       {#snippet children(close)}
         <ExportOptions onexport={format => void runExport(close, format)}
           onpluginexport={format => void runExport(close, format)}
@@ -217,11 +221,11 @@
   {/if}
 {/snippet}
 
-{#snippet historyMenu()}
+{#snippet historyMenu(inRail = false)}
   {#if titleShown}
     {#key studio.document?.id}
-      <Popover label={t('history')} triggerClass="icon ghost" disabled={studio.switching || writingLocked} width="23.5rem">
-        {#snippet trigger()}<History size={16} strokeWidth={1.75} />{/snippet}
+      <Popover label={t('history')} triggerClass="icon ghost quick-history" disabled={studio.switching || writingLocked} width="23.5rem">
+        {#snippet trigger()}<History size={16} strokeWidth={1.75} />{#if inRail}<span class="action-label">History</span>{/if}{/snippet}
         {#snippet children(close)}<HistoryOptions onclose={close} />{/snippet}
       </Popover>
     {/key}
@@ -245,7 +249,8 @@
 
 <svelte:window onkeydown={printShortcut} />
 
-<header class="masthead" class:docked>
+<header class="masthead" class:docked class:expanded={docked && toolsExpanded} class:onRight
+  style:inline-size={docked ? toolWidth + 'px' : undefined}>
   {#if !docked}
     <div class="masthead-lead">
       <button id="files-toggle" class="icon ghost" type="button" aria-label="Show files" title="Show files (⌘\ / Ctrl+\)"
@@ -269,30 +274,16 @@
       {/if}
     </div>
   {/if}
+  {#if docked}
+    <button type="button" class="ghost rail-toggle" title={toggleLabel} aria-label={toggleLabel}
+      aria-expanded={toolsExpanded} onclick={() => toolsExpanded = !toolsExpanded}>
+      {#if toolsExpanded !== onRight}<ChevronsLeft size={16} />{:else}<ChevronsRight size={16} />{/if}
+      {#if toolsExpanded}<span>Collapse</span>{/if}
+    </button>
+  {/if}
   <nav class="masthead-actions" aria-label={t('studioTools')}>
     <div class="masthead-group">
       {@render exportMenu(true)}
-      <button type="button" class="icon ghost" title={t('settings')} aria-label={t('settings')} onclick={() => onopen('settings')}>
-        <Settings size={16} strokeWidth={1.75} />
-      </button>
-      <button type="button" class="icon ghost" title={phone.label} aria-label={phone.label} aria-pressed={phone.active}
-        aria-haspopup="dialog" disabled={phone.state === 'checking' || (studio.switching && !phone.active)} onclick={onphone}>
-        {#if phone.state === 'connected'}<SmartphoneNfc size={16} strokeWidth={1.75} />
-        {:else if phone.state === 'disconnected'}<WifiOff size={16} strokeWidth={1.75} />
-        {:else}<Smartphone size={16} strokeWidth={1.75} />{/if}
-      </button>
-      <button id="appearance-toggle" type="button" class="icon ghost" aria-label="Appearance" aria-pressed={studioView === 'appearance'}
-        title="Adjust appearance" onclick={ontoggleappearance}>
-        <Palette size={16} strokeWidth={1.75} />
-      </button>
-      <button id="plugins-toggle" type="button" class="icon ghost" aria-label={t('plugins')} aria-pressed={studioView === 'plugins'}
-        title={t('pluginsOpenTitle')} onclick={ontoggleplugins}>
-        <Puzzle size={16} strokeWidth={1.75} />
-      </button>
-      <button id="benchmark-toggle" type="button" class="icon ghost" aria-label={t('benchmark')} aria-pressed={studioView === 'benchmark'}
-        title={t('benchmarkOpenTitle')} onclick={ontogglebenchmark}>
-        <Gauge size={16} strokeWidth={1.75} />
-      </button>
       {#each visibleViews as view (view.key)}
         {@const ViewIcon = resolvePluginIcon(view.icon)}
         <button type="button" class="ghost labelled plugin-button" aria-label={view.label} aria-pressed={plugins.activeDocumentViewId === view.key}
@@ -302,7 +293,7 @@
         </button>
       {/each}
       {#each visibleButtons as button (button.key)}
-        {@const ButtonIcon = button.icon ? resolvePluginIcon(button.icon) : null}
+        {@const ButtonIcon = button.icon || docked ? resolvePluginIcon(button.icon || 'Puzzle') : null}
         {#if button.popover}
           <Popover label={button.label} title={button.title || button.label} triggerClass="ghost labelled plugin-button" width="14rem">
             {#snippet trigger()}{#if ButtonIcon}<ButtonIcon size={15} strokeWidth={1.75} />{/if}<span class="action-label" dir="auto">{button.label}</span>{/snippet}
@@ -332,24 +323,45 @@
           <Globe size={15} strokeWidth={1.75} /><span class="action-label">Browser</span>
         </button>
       {/if}
-      {#if !toolsOpen}{@render historyMenu()}{/if}
-      <Popover label={t('moreTools')} triggerClass="icon ghost workspace-more" width="15rem">
-        {#snippet trigger()}<Ellipsis size={16} strokeWidth={1.75} />{/snippet}
+      {#if !toolsOpen}{@render historyMenu(docked)}{/if}
+      <UpdateButton {updates} />
+    </div>
+    <div class="masthead-group workspace-shortcuts">
+      <button type="button" class="icon ghost" title={t('settings')} aria-label={t('settings')} onclick={() => onopen('settings')}>
+        <Settings size={16} strokeWidth={1.75} />{#if docked}<span class="action-label">{t('settings')}</span>{/if}
+      </button>
+      <button type="button" class="icon ghost" title={phone.label} aria-label={phone.label} aria-pressed={phone.active}
+        aria-haspopup="dialog" disabled={phone.state === 'checking' || (studio.switching && !phone.active)} onclick={onphone}>
+        {#if phone.state === 'connected'}<SmartphoneNfc size={16} strokeWidth={1.75} />
+        {:else if phone.state === 'disconnected'}<WifiOff size={16} strokeWidth={1.75} />
+        {:else}<Smartphone size={16} strokeWidth={1.75} />{/if}
+        {#if docked}<span class="action-label">Phone</span>{/if}
+      </button>
+      <button id="appearance-toggle" type="button" class="icon ghost" aria-label="Appearance" aria-pressed={studioView === 'appearance'}
+        title="Adjust appearance" onclick={ontoggleappearance}>
+        <Palette size={16} strokeWidth={1.75} />{#if docked}<span class="action-label">Appearance</span>{/if}
+      </button>
+      <button id="plugins-toggle" type="button" class="icon ghost" aria-label={t('plugins')} aria-pressed={studioView === 'plugins'}
+        title={t('pluginsOpenTitle')} onclick={ontoggleplugins}>
+        <Puzzle size={16} strokeWidth={1.75} />{#if docked}<span class="action-label">{t('plugins')}</span>{/if}
+      </button>
+      <button id="benchmark-toggle" type="button" class="icon ghost" aria-label={t('benchmark')} aria-pressed={studioView === 'benchmark'}
+        title={t('benchmarkOpenTitle')} onclick={ontogglebenchmark}>
+        <Gauge size={16} strokeWidth={1.75} />{#if docked}<span class="action-label">{t('benchmark')}</span>{/if}
+      </button>
+      <Popover label={t('moreTools')} triggerClass="icon ghost workspace-more" width="19rem">
+        {#snippet trigger()}<Ellipsis size={16} strokeWidth={1.75} />{#if docked}<span class="action-label">More</span>{/if}{/snippet}
         {#snippet children(close)}
           {#if active && !toolsOpen}
-            {@render editingCommands(close, false)}
+            <div class="edit-tools">{@render editingCommands(close, false)}</div>
             <hr class="popover-divider" />
           {/if}
-          <button id="mcp-toggle" type="button" class="ghost popover-row" aria-haspopup="dialog" onclick={() => { close(); onopen('mcp') }}>
-            <Plug size={15} strokeWidth={1.75} />{t('connectViaMCP')}
-          </button>
           <MoreOptions outline={documentShown} onclose={close} onselect={panel => {
             close()
             onopen(panel)
           }} />
         {/snippet}
       </Popover>
-      <UpdateButton {updates} />
     </div>
   </nav>
   <div class="export-notice" class:error={exportFailed} dir="auto" role={exportFailed ? 'alert' : 'status'}>{notice}</div>
@@ -386,12 +398,15 @@
 {/snippet}
 
 <style>
+  .edit-tools { display: flex; flex-wrap: wrap; gap: 2px; }
+  .edit-tools button { flex: 1 0 auto; inline-size: auto; justify-content: center; padding-inline: 4px; }
   .plugin-button { flex: 0 1 auto; min-inline-size: 0; max-inline-size: 11rem; padding-inline: 8px; }
   .plugin-button :global(svg) { flex: none; }
   .plugin-button span { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .popover-empty { padding: 6px 8px; color: var(--muted); font-size: var(--fs-12); }
 
-  .docked .export-notice { inset-block-start: auto; inset-block-end: calc(100% + 6px); inset-inline: 6px; }
+  .docked .export-notice { inset-block-start: 8px; inset-inline: calc(100% + 6px) auto; inline-size: max-content; }
+  .docked.onRight .export-notice { inset-inline: auto calc(100% + 6px); }
   .export-notice {
     position: absolute;
     z-index: 1;
