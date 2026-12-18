@@ -173,3 +173,118 @@ test('crosstabs use two categories, separate groups and frequency weights, corre
   const week = { ...pivot, dateBins: { B: 'week' } }
   assert.notEqual(A.recipeKey(week), A.recipeKey({ ...week, dateBins: { B: 'day' } }))
 })
+
+test('forecast recipes normalize model-specific options, validate bounds, round-trip undoably, and accept full-fit drill source counts', () => {
+  const baseForecast = {
+    id: 'fc-1', schema: 1, method: 'forecast', range: 'A1:B261', headers: 'first',
+    values: ['A', 'B'],
+    forecast: {
+      model: 'smoothing', grain: 'day', duplicates: 'reject', gaps: 'reject',
+      horizon: 6, origins: 6, step: 2, lags: 6, alpha: 0.4, season: 7, p: 1, d: 1, q: 1,
+    },
+    sourceVersion: 3, sourceHash: 'fp-fc',
+  }
+  const normalized = A.analysisSpec({ ...baseForecast, groups: ['C'], weight: 'D', columns: ['E'], model: { family: 'linear' } })
+  assert.deepEqual(normalized.groups, [])
+  assert.equal(normalized.weight, undefined)
+  assert.equal(normalized.columns, undefined)
+  assert.equal(normalized.model, undefined)
+  assert.deepEqual(normalized.values, ['A', 'B'])
+  assert.equal(normalized.forecast.alpha, 0.4)
+  assert.equal(normalized.forecast.season, undefined)
+  assert.equal(normalized.forecast.p, undefined)
+  assert.equal(A.supported(normalized), true)
+  assert.equal(A.analysisProblem(normalized), '')
+  assert.deepEqual(A.numericFields(normalized), ['A', 'B'])
+  assert.equal(A.metricLabel('forecast'), 'Forecast')
+
+  // All 4 models normalize and validate cleanly.
+  const naive = A.analysisSpec({ ...baseForecast, forecast: { ...baseForecast.forecast, model: 'naive' } })
+  assert.equal(naive.forecast.alpha, undefined)
+  assert.equal(A.analysisProblem(naive), '')
+
+  const seasonal = A.analysisSpec({ ...baseForecast, forecast: { ...baseForecast.forecast, model: 'seasonalNaive', season: 7 } })
+  assert.equal(seasonal.forecast.season, 7)
+  assert.equal(seasonal.forecast.alpha, undefined)
+  assert.equal(A.analysisProblem(seasonal), '')
+
+  const arima = A.analysisSpec({ ...baseForecast, forecast: { ...baseForecast.forecast, model: 'arima', p: 0, d: 1, q: 0 } })
+  assert.equal(A.analysisProblem(arima), '')
+  // Omitted zero ARIMA orders from Go JSON round-trip to the exact same recipeKey.
+  const arimaOmitted = { ...arima, forecast: { model: 'arima', grain: 'day', duplicates: 'reject', gaps: 'reject', horizon: 6, origins: 6, step: 2, lags: 6, d: 1 } }
+  assert.equal(A.recipeKey(arima), A.recipeKey(arimaOmitted))
+  assert.notEqual(A.recipeKey(arima), A.recipeKey({ ...arima, forecast: { ...arima.forecast, q: 1 } }))
+  assert.notEqual(A.recipeKey(normalized), A.recipeKey({ ...normalized, values: ['B', 'A'] }))
+
+  // Unsupported forecast options are rejected by supported().
+  assert.equal(A.supported({ ...normalized, forecast: undefined }), false)
+  assert.equal(A.supported({ ...normalized, forecast: { ...normalized.forecast, model: 'prophet' } }), false)
+  assert.equal(A.supported({ ...normalized, forecast: { ...normalized.forecast, grain: 'minute' } }), false)
+  assert.equal(A.supported({ ...normalized, forecast: { ...normalized.forecast, duplicates: 'last' } }), false)
+  assert.equal(A.supported({ ...normalized, forecast: { ...normalized.forecast, gaps: 'linear' } }), false)
+
+  // Validation bounds match internal/spreadsheets/analysis_forecast.go.
+  for (const [overrides, pattern] of [
+    [{ values: ['A'] }, /time field and one outcome/],
+    [{ values: ['A', 'A'] }, /one role/],
+    [{ values: ['A', 'C'] }, /instead of C/],
+    [{ forecast: { ...normalized.forecast, model: 'auto' } }, /forecast model/],
+    [{ forecast: { ...normalized.forecast, grain: 'decade' } }, /calendar grain/],
+    [{ forecast: { ...normalized.forecast, duplicates: 'first' } }, /duplicate policy/],
+    [{ forecast: { ...normalized.forecast, gaps: 'zero' } }, /gap policy/],
+    [{ forecast: { ...normalized.forecast, horizon: 0 } }, /1–365/],
+    [{ forecast: { ...normalized.forecast, horizon: 366 } }, /1–365/],
+    [{ forecast: { ...normalized.forecast, origins: 0 } }, /1–512/],
+    [{ forecast: { ...normalized.forecast, origins: 513 } }, /1–512/],
+    [{ forecast: { ...normalized.forecast, step: 0 } }, /step/],
+    [{ forecast: { ...normalized.forecast, lags: 0 } }, /1–256/],
+    [{ forecast: { ...normalized.forecast, lags: 257 } }, /1–256/],
+    [{ forecast: { ...normalized.forecast, origins: 500, horizon: 101 } }, /50,000/],
+    [{ forecast: { ...normalized.forecast, origins: 100, step: 1100, horizon: 10 } }, /100,000/],
+    [{ forecast: { ...seasonal.forecast, season: 1 } }, /season length/],
+    [{ forecast: { ...normalized.forecast, alpha: 0 } }, /alpha/],
+    [{ forecast: { ...normalized.forecast, alpha: 1.1 } }, /alpha/],
+    [{ forecast: { ...normalized.forecast, alpha: Number.NaN } }, /alpha/],
+    [{ forecast: { ...arima.forecast, p: 2 } }, /ARIMA orders/],
+    [{ forecast: { ...arima.forecast, d: -1 } }, /ARIMA orders/],
+    [{ forecast: { ...arima.forecast, q: 3 } }, /ARIMA orders/],
+  ]) {
+    assert.match(A.analysisProblem({ ...normalized, ...overrides }), pattern)
+  }
+
+  // Save, update, delete, undo/redo lifecycle via changeAnalysis.
+  const sheet = W.newSheet('Series')
+  const wb = { active: 0, sheets: [sheet] }
+  const saved = W.structural(wb, book => A.changeAnalysis(book.sheets[0], undefined, normalized))
+  assert.deepEqual(saved.wb.sheets[0].analyses, [normalized])
+  const updated = W.structural(saved.wb, book => A.changeAnalysis(book.sheets[0], normalized, arima))
+  assert.deepEqual(updated.wb.sheets[0].analyses, [arima])
+  const undone = W.applyPatch(updated.wb, updated.patch, false)
+  assert.deepEqual(undone.sheets[0].analyses, [normalized])
+
+  // validatePage accepts forecast drill-through where sourceCount (259 full-fit rows) != row.count (5 validation targets).
+  const metrics = { mae: 1.2, rmse: 1.5, coverage80: 0.8, coverage95: 1 }
+  const makeRow = (h) => ({
+    field: 'B', other: 'A', metric: 'forecast', estimate: 10 + h, status: 'ok', count: 5, missing: 1,
+    forecast: {
+      horizon: h, time: `2024-09-2${h}T00:00:00Z`, naive: 10, lower80: 9, upper80: 11 + h, lower95: 8, upper95: 12 + h,
+      modelScore: metrics, naiveScore: metrics,
+      ...(h === 1 ? { historyCount: 260, history: [{ time: '2024-09-20T00:00:00Z', value: 10, imputed: false }] } : {}),
+    },
+  })
+  const rows = [1, 2, 3, 4, 5, 6].map(makeRow)
+  const serverSpec = { ...normalized, sourceVersion: 3, sourceHash: 'fp-fc' }
+  const pageResult = {
+    id: 'book', sheet: 'Series', version: 3, previewHash: 'fc-hash', spec: serverSpec,
+    offset: 0, total: 6,
+    profile: { fingerprint: 'fp-fc', firstRow: 2, rows: 260 },
+    results: rows,
+    sourceCount: 259,
+    sourceRows: Array.from({ length: 59 }, (_, i) => 202 + i),
+  }
+  const expected = { id: 'book', sheet: 'Series', version: 3, offset: 0, resultIndex: 0, sourceOffset: 200, key: A.recipeKey(normalized), hash: 'fc-hash' }
+  A.validatePage(pageResult, expected)
+  assert.throws(() => A.validatePage({ ...pageResult, sourceCount: 0, sourceRows: [] }, { ...expected, sourceOffset: 0 }), /source rows/)
+  assert.throws(() => A.validatePage({ ...pageResult, sourceCount: 261, sourceRows: Array.from({ length: 61 }, (_, i) => 202 + i) }, expected), /source rows/)
+  assert.throws(() => A.validatePage({ ...pageResult, results: rows.slice().reverse() }, { ...expected, resultIndex: undefined, sourceOffset: undefined }), /out of order/)
+})

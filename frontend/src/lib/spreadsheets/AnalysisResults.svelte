@@ -1,25 +1,37 @@
 <script lang="ts">
   import { analysisLimit, groupLabel, metricLabel, numericFields, statusLabel, type AnalysisPage, type AnalysisResult } from './analysis'
+  import { formatForecastTime, type ForecastPanelState } from './analysisForecast'
   import { visualDrillPage, visualGroupKey, visualGroupLabel, visualGroups, type VisualGroup, type VisualPanelState } from './analysisMatrix'
   import AnalysisMatrix from './AnalysisMatrix.svelte'
+  import ForecastView from './ForecastView.svelte'
   import { columnIndex } from './refs'
   import type { SheetController } from './controller.svelte'
 
-  let { result, page, ctl, onpage, onjump, visual, onvisualgroup, onvisualstop, onvisualretry }: {
+  let { result, page, ctl, onpage, onjump, visual, onvisualgroup, onvisualstop, onvisualretry, forecast, onforecaststop, onforecastretry }: {
     result: AnalysisResult; page: AnalysisPage; ctl: SheetController
     onpage: (page: AnalysisPage) => void; onjump: (row: number) => void
     visual?: VisualPanelState
     onvisualgroup?: (group: VisualGroup) => void
     onvisualstop?: () => void
     onvisualretry?: () => void
+    forecast?: ForecastPanelState
+    onforecaststop?: () => void
+    onforecastretry?: () => void
   } = $props()
   const spec = $derived(result.spec)
   const summary = $derived(spec.method === 'summary')
   const regression = $derived(spec.method === 'regression')
   const model = $derived(spec.method === 'model')
+  const isForecast = $derived(spec.method === 'forecast')
   const crosstab = $derived(spec.method === 'crosstab')
   const correlation = $derived(spec.method === 'correlation')
   const diagnostics = $derived(regression || model)
+  const forecastRows = $derived(
+    forecast?.rows ??
+      (isForecast && result.offset === 0 && (result.results?.length ?? 0) === result.total
+        ? result.results ?? undefined
+        : undefined),
+  )
   const availableGroups = $derived(visualGroups(result))
   const supportsVisual = $derived((summary || correlation) && availableGroups.length > 0)
   const activeGroupKey = $derived(
@@ -67,11 +79,16 @@
 {#each result.warnings ?? [] as warning}<p class="warning" role="status" data-selectable>{warning}</p>{/each}
 {#if selected}
   <button class="ghost sm" type="button" onclick={() => onpage({ offset: page.offset })}>Back to results</button>
-  <p data-selectable>{metricLabel(selected.metric, spec.method)} · <bdi>{selected.field}</bdi>{selected.other ? (diagnostics ? ' → ' : ' × ') + selected.other : ''}
-    {#if groups.length} · <bdi>{groupLabel(selected.group, groups)}</bdi>{/if}
-    {#if columns.length} · <bdi>{groupLabel(selected.column, columns)}</bdi>{/if}
+  <p data-selectable>
+    {#if isForecast && selected.forecast}
+      Forecast · <span dir="ltr">H{selected.forecast.horizon}</span> (<span dir="ltr">{formatForecastTime(selected.forecast.time, spec.forecast?.grain)}</span>) · Full-fit contributing rows
+    {:else}
+      {metricLabel(selected.metric, spec.method)} · <bdi>{selected.field}</bdi>{selected.other ? (diagnostics ? ' → ' : ' × ') + selected.other : ''}
+      {#if groups.length} · <bdi>{groupLabel(selected.group, groups)}</bdi>{/if}
+      {#if columns.length} · <bdi>{groupLabel(selected.column, columns)}</bdi>{/if}
+    {/if}
   </p>
-  <p>Choose a row to close the preview and select its source. Unsaved recipe edits will be discarded.</p>
+  <p>{isForecast ? 'All non-empty worksheet rows contributing to the final fit (including duplicates aggregated into a period). ' : ''}Choose a row to close the preview and select its source. Unsaved recipe edits will be discarded.</p>
   {#if diagnostics}
     <p>{model && spec.model?.family !== 'linear' ? 'Standardized residuals use Pearson residuals and influence uses the final linearization.' : 'Standardized residuals are internally studentized.'} Cook’s distance measures influence. A dash means the diagnostic is unavailable.</p>
     {#if model}<p>Scale–location is the square root of the absolute standardized residual. Normal quantiles follow residual rank. Intervals are pointwise.</p>{/if}
@@ -124,6 +141,21 @@
     </div>
     <p data-selectable>{spec.engine} · Version {result.version} · Source fingerprint {profile.fingerprint}</p>
   </details>
+  {#if isForecast}
+    {#if forecast?.loading}
+      <div class="visual-status" role="status">
+        <span>Loading forecast horizons{forecast.total > 0 ? ` · ${forecast.loaded} of ${forecast.total}` : ''}…</span>
+        {#if onforecaststop}<button type="button" class="ghost sm" onclick={onforecaststop}>Stop</button>{/if}
+      </div>
+    {:else if forecast?.error}
+      <div class="visual-status" role="alert">
+        <span class="warning">{forecast.error}</span>
+        {#if onforecastretry}<button type="button" class="ghost sm" onclick={onforecastretry}>Retry</button>{/if}
+      </div>
+    {:else if forecastRows?.length}
+      <ForecastView {result} rows={forecastRows} {ctl} onselect={onpage} />
+    {/if}
+  {:else}
   {#if supportsVisual}
     {#if groups.length && availableGroups.length > 1}
       <div class="visual-bar">
@@ -212,6 +244,7 @@
       </tbody>
     </table>
   </div>
+  {/if}
 {/if}
 
 <style>

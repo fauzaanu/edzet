@@ -1,14 +1,17 @@
 <script lang="ts">
   import ModelFields from './ModelFields.svelte'
+  import ForecastFields from './ForecastFields.svelte'
   import { X } from '@lucide/svelte'
   import type { SheetController } from './controller.svelte'
   import { measures, methods, type AnalysisSpec } from './analysis'
+  import { hydrateForecastOptions } from './analysisForecast'
   import { columnIndex, columnName, parseRange, rangeCols, rangeRef } from './refs'
 
   let { ctl, draft = $bindable() }: { ctl: SheetController; draft: AnalysisSpec } = $props()
   const range = $derived(parseRange(draft.range))
   const regression = $derived(draft.method === 'regression')
   const model = $derived(draft.method === 'model')
+  const forecast = $derived(draft.method === 'forecast')
   const crosstab = $derived(draft.method === 'crosstab')
   const pivot = $derived(draft.method === 'pivot')
   const summary = $derived(draft.method === 'summary')
@@ -28,7 +31,7 @@
     return name ? field + ' · ' + name.slice(0, 60) : field
   }
   type Role = 'values' | 'groups' | 'columns'
-  const assigned = $derived([...(draft.values ?? []), ...(model ? [] : draft.groups ?? []),
+  const assigned = $derived([...(draft.values ?? []), ...(model || forecast ? [] : draft.groups ?? []),
     ...(pivot ? draft.columns ?? [] : []), weighted ? draft.weight : '', model ? draft.model?.offset : ''])
   function add(role: Role, select: HTMLSelectElement) {
     if (select.value) draft[role] = [...(draft[role] ?? []), select.value]
@@ -36,6 +39,11 @@
   }
   function changeMethod(method: string) {
     draft.method = method
+    if (method === 'forecast') {
+      draft.forecast = hydrateForecastOptions(draft.forecast)
+      if ((draft.values?.length ?? 0) > 2) draft.values = draft.values!.slice(0, 2)
+      return
+    }
     if (method !== 'model' || !draft.model) return
     const predictors = draft.values?.slice(1) ?? []
     const m = draft.model
@@ -100,6 +108,8 @@
   {#if wide}<label>Show up to 128 fields starting at<input maxlength="3" placeholder={columnName(range!.start.col)} bind:value={from} /></label>{/if}
   {#if model && draft.model}
     <ModelFields bind:values={draft.values} bind:model={draft.model} {label} {options} />
+  {:else if forecast && draft.forecast}
+    <ForecastFields bind:values={draft.values} bind:forecast={draft.forecast} {options} />
   {:else if (regression || crosstab) && (draft.values?.length ?? 0) <= 2}
     {#each crosstab ? ['Row category', 'Column category'] : ['Predictor X', 'Outcome Y'] as role, i}
       {@const field = draft.values?.[i] ?? ''}
@@ -116,7 +126,7 @@
   {:else}
     {@render roles('values', 'Values')}
   {/if}
-  {#if !model}{@render roles('groups', pivot ? 'Rows' : 'Group by')}{/if}
+  {#if !model && !forecast}{@render roles('groups', pivot ? 'Rows' : 'Group by')}{/if}
   {#if weighted}
     <div class:pair={summary}>
       <label>Frequency weight

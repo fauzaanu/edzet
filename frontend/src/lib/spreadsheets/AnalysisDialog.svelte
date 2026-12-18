@@ -4,6 +4,7 @@
   import { RunAnalysis, GetAnalysis, ReadAnalysisVisual } from '../../../bindings/edzet/internal/desktop/spreadsheetservice'
   import { analysisLimit, analysisProblem, analysisSpec, changeAnalysis, maxRecipes, methods, newRecipe, recipeKey, supported,
     validatePage, type AnalysisPage, type AnalysisResult, type AnalysisSpec } from './analysis'
+  import { hydrateForecastOptions, loadForecastHorizons, mergeForecastPage, type ForecastPanelState } from './analysisForecast'
   import { loadAnalysisVisual, visualGroups, type VisualGroup, type VisualPanelState } from './analysisMatrix'
   import { clampRange, sheetsOf } from './workbook'
   import { parseRange } from './refs'
@@ -24,7 +25,8 @@
   let initial = $state.raw<AnalysisSpec>()
   function fields(spec?: AnalysisSpec): AnalysisSpec {
     const value = spec ? structuredClone(spec) : newRecipe(seed)
-    return { ...value, model: value.model ?? { family: 'linear' }, headers: value.headers || 'auto', quantile: value.quantile || 0.5,
+    return { ...value, model: value.model ?? { family: 'linear' }, forecast: hydrateForecastOptions(value.forecast),
+      headers: value.headers || 'auto', quantile: value.quantile || 0.5,
       measures: value.measures?.length ? value.measures : ['sum'], showAs: value.showAs || 'value', sort: value.sort || 'source' }
   }
   let draft = $state(fields())
@@ -54,11 +56,29 @@
       : undefined,
   )
 
+  type TrackedForecast = ForecastPanelState & { hash: string; version: number }
+  let forecastState = $state.raw<TrackedForecast>()
+  let forecastOp: { cancel?: () => unknown } | undefined
+  let forecastRequest = 0
+  const activeForecast = $derived(
+    current && current.data.spec.method === 'forecast' && current.page.resultIndex === undefined && forecastState &&
+    forecastState.hash === current.data.previewHash && forecastState.version === current.data.version
+      ? forecastState
+      : undefined,
+  )
+
   function cancelVisual(clear = true) {
     visualRequest++
     void visualOp?.cancel?.()
     visualOp = undefined
     if (clear || (visualState && !visualState.data)) visualState = undefined
+  }
+
+  function cancelForecast(clear = true) {
+    forecastRequest++
+    void forecastOp?.cancel?.()
+    forecastOp = undefined
+    if (clear || (forecastState && !forecastState.rows)) forecastState = undefined
   }
 
   function cancel() {
@@ -67,6 +87,7 @@
     operation = undefined
     busy = false
     cancelVisual(true)
+    cancelForecast(true)
   }
   onDestroy(cancel)
 
@@ -165,6 +186,112 @@
     void loadVisual(target.data, available[0])
   })
 
+  async function loadForecast(data: AnalysisResult, savedId?: string) {
+    cancelForecast(false)
+    const ticket = ++forecastRequest
+    const initialLoaded = data.offset === 0 ? (data.results?.length ?? 0) : 0
+    const base: TrackedForecast = {
+      hash: data.previewHash,
+      version: data.version,
+      loading: true,
+      loaded: initialLoaded,
+      total: data.total,
+      error: '',
+    }
+    forecastState = base
+    try {
+      const snapshotSpec = $state.snapshot(data.spec)
+      const rows = await loadForecastHorizons(
+        data,
+        (offset, limit) => savedId
+          ? GetAnalysis({ id: data.id, sheet: data.sheet, version: data.version, analysisId: savedId, offset, limit })
+          : RunAnalysis({ id: data.id, sheet: data.sheet, version: data.version, spec: snapshotSpec, offset, limit }),
+        {
+          limit: analysisLimit,
+          isCancelled: () => ticket !== forecastRequest || stale || current?.data.previewHash !== data.previewHash ||
+            current?.data.version !== data.version || current?.page.resultIndex !== undefined,
+          onOperation: op => {
+            if (ticket === forecastRequest) forecastOp = op
+          },
+          onProgress: (loaded, total) => {
+            if (ticket === forecastRequest && forecastState?.loading) {
+              forecastState = { ...forecastState, loaded, total }
+            }
+          },
+        },
+      )
+      if (!rows || ticket !== forecastRequest || stale || current?.data.previewHash !== data.previewHash ||
+        current?.data.version !== data.version || current?.page.resultIndex !== undefined) return
+      forecastState = {
+        hash: data.previewHash,
+        version: data.version,
+        rows,
+        loading: false,
+        loaded: rows.length,
+        total: data.total,
+        error: '',
+      }
+    } catch (cause) {
+      if (ticket === forecastRequest && !stale && current?.data.previewHash === data.previewHash &&
+        current?.data.version === data.version && current?.page.resultIndex === undefined) {
+        forecastState = { ...base, loading: false, error: errorMessage(cause) }
+      }
+    } finally {
+      if (ticket === forecastRequest) forecastOp = undefined
+    }
+  }
+
+  function stopForecast() {
+    if (!forecastState?.loading) return
+    forecastRequest++
+    void forecastOp?.cancel?.()
+    forecastOp = undefined
+    forecastState = { ...forecastState, loading: false, error: 'Forecast loading stopped.' }
+  }
+
+  function retryForecast() {
+    if (!current || current.data.spec.method !== 'forecast' || current.page.resultIndex !== undefined || stale || busy) return
+    void loadForecast(current.data, pristine ? initial?.id : undefined)
+  }
+
+  $effect(() => {
+    const target = current
+    if (busy || !target || target.page.resultIndex !== undefined || target.data.spec.method !== 'forecast') {
+      cancelForecast(false)
+      return
+    }
+    const prev = untrack(() => forecastState)
+    if (prev && prev.hash === target.data.previewHash && prev.version === target.data.version) {
+      return
+    }
+    if (target.data.offset === 0 && (target.data.results?.length ?? 0) === target.data.total) {
+      try {
+        const rows = mergeForecastPage(target.data, target.data, [])
+        forecastState = {
+          hash: target.data.previewHash,
+          version: target.data.version,
+          rows,
+          loading: false,
+          loaded: rows.length,
+          total: target.data.total,
+          error: '',
+        }
+        return
+      } catch (cause) {
+        forecastState = {
+          hash: target.data.previewHash,
+          version: target.data.version,
+          loading: false,
+          loaded: 0,
+          total: target.data.total,
+          error: errorMessage(cause),
+        }
+        return
+      }
+    }
+    void loadForecast(target.data, pristine ? initial?.id : undefined)
+  })
+
   function reset(value?: AnalysisSpec) {
     cancel()
     response = undefined
@@ -176,6 +303,7 @@
   async function preview(page: AnalysisPage = { offset: 0 }, more = false) {
     if (busy || stale || readonly || problem || (more && !current)) return
     cancelVisual(!more)
+    cancelForecast(!more)
     const ticket = ++request
     const requested = key
     const savedId = pristine ? initial?.id : undefined
@@ -202,6 +330,7 @@
     } catch (cause) {
       if (ticket === request) {
         cancelVisual(true)
+        cancelForecast(true)
         response = undefined
         errorKey = requested
         error = errorMessage(cause)
@@ -264,6 +393,7 @@
     {:else if current}
       <AnalysisResults result={current.data} page={current.page} {ctl}
         visual={activeVisual} onvisualgroup={selectVisualGroup} onvisualstop={stopVisual} onvisualretry={retryVisual}
+        forecast={activeForecast} onforecaststop={stopForecast} onforecastretry={retryForecast}
         onpage={p => preview(p, true)} onjump={jump} />
     {:else}
       <h3>{initial ? 'Refresh results' : 'Preview results'}</h3>

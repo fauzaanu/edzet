@@ -1,13 +1,18 @@
-import type { AnalysisSpec, Sheet } from '../../../bindings/edzet/internal/spreadsheets/models'
+import type { AnalysisSpec, ForecastOptions, Sheet } from '../../../bindings/edzet/internal/spreadsheets/models'
 import type { AnalysisResult } from '../../../bindings/edzet/internal/app/models'
 import { columnIndex, columnName, parseRange, rangeCols, rangeRef, rangeRows, type Range } from './refs'
 
 export type { AnalysisResult, AnalysisSpec }
 export const maxRecipes = 64
-export const methods = { summary: 'Summary', correlation: 'Correlation', regression: 'Linear regression', model: 'Multiple regression', crosstab: 'Cross tabulation', pivot: 'Pivot table' }
+export const methods = { summary: 'Summary', correlation: 'Correlation', regression: 'Linear regression', model: 'Multiple regression', forecast: 'Forecast', crosstab: 'Cross tabulation', pivot: 'Pivot table' }
 export const families = { linear: 'Linear', binomial: 'Binomial (logit)', poisson: 'Poisson (log)' }
+export const forecastModels = { naive: 'Naïve', seasonalNaive: 'Seasonal naïve', smoothing: 'Simple smoothing', arima: 'ARIMA' }
+export const forecastGrains = { hour: 'Hour', day: 'Day', week: 'Week (Monday)', month: 'Month', quarter: 'Quarter', year: 'Year' }
+export const forecastDuplicates = { reject: 'Reject', mean: 'Mean', sum: 'Sum' }
+export const forecastGaps = { reject: 'Reject', carry: 'Carry forward' }
 export const measures = { sum: 'Sum', count: 'Count', mean: 'Mean', min: 'Minimum', max: 'Maximum' }
 const metrics: Record<string, string> = {
+  forecast: 'Forecast',
   coefficient: 'Coefficient', coefficientSE: 'Standard error', coefficientLower95: 'Lower 95%', coefficientUpper95: 'Upper 95%',
   rank: 'Rank', deviance: 'Deviance', dispersion: 'Dispersion', iterations: 'Iterations',
   rowTotal: 'Row total', columnTotal: 'Column total', grandTotal: 'Grand total',
@@ -41,7 +46,12 @@ export function supported(spec: AnalysisSpec) {
   return spec.schema === 1 && (!spec.engine || spec.engine === 'edzet-stats/1') && Object.hasOwn(methods, spec.method) &&
     (!spec.weightMeaning || spec.weightMeaning === 'frequency') && (!spec.quantileMethod || spec.quantileMethod === 'type7') &&
     (!spec.whiskerRule || spec.whiskerRule === '1.5iqr') &&
-    (spec.method !== 'model' || !!spec.model && Object.hasOwn(families, spec.model.family))
+    (spec.method !== 'model' || !!spec.model && Object.hasOwn(families, spec.model.family)) &&
+    (spec.method !== 'forecast' || !!spec.forecast &&
+      Object.hasOwn(forecastModels, spec.forecast.model) &&
+      Object.hasOwn(forecastGrains, spec.forecast.grain) &&
+      Object.hasOwn(forecastDuplicates, spec.forecast.duplicates) &&
+      Object.hasOwn(forecastGaps, spec.forecast.gaps))
 }
 
 export function newRecipe(range: Range): AnalysisSpec {
@@ -67,6 +77,29 @@ export function analysisSpec(draft: AnalysisSpec): AnalysisSpec {
     spec.groups = []
     const { family, factors, interactions, offset } = draft.model
     spec.model = { family, factors: factors ?? {}, interactions: interactions ?? [], offset: offset || undefined }
+  } else if (method === 'forecast') {
+    spec.groups = []
+    if (draft.forecast) {
+      const f = draft.forecast
+      const next: ForecastOptions = {
+        model: f.model,
+        grain: f.grain,
+        duplicates: f.duplicates,
+        gaps: f.gaps,
+        horizon: f.horizon,
+        origins: f.origins,
+        step: f.step,
+        lags: f.lags,
+      }
+      if (f.model === 'seasonalNaive') next.season = f.season
+      else if (f.model === 'smoothing') next.alpha = f.alpha
+      else if (f.model === 'arima') {
+        next.p = f.p ?? 0
+        next.d = f.d ?? 0
+        next.q = f.q ?? 0
+      }
+      spec.forecast = next
+    }
   } else if (method === 'pivot') {
     const fields = [...(groups ?? []), ...(draft.columns ?? [])]
     spec.dateBins = Object.fromEntries(Object.entries(draft.dateBins ?? {}).filter(([field, bin]) => fields.includes(field) && bin))
@@ -104,6 +137,35 @@ export function analysisProblem(spec: AnalysisSpec) {
       pairs.add(pair)
     }
     if (pairs.size + spec.values.length > 64) return 'Reduce the model to at most 64 terms.'
+  }
+  if (spec.method === 'forecast') {
+    const f = spec.forecast
+    if (!f) return 'Configure forecast settings.'
+    if (spec.values?.length !== 2 || !spec.values.every(Boolean)) return 'Choose exactly one time field and one outcome field.'
+    if (spec.groups?.length || spec.weight) return 'Forecast does not support groups or weights.'
+    if (!Object.hasOwn(forecastModels, f.model)) return 'Choose a forecast model.'
+    if (!Object.hasOwn(forecastGrains, f.grain)) return 'Choose a calendar grain.'
+    if (!Object.hasOwn(forecastDuplicates, f.duplicates)) return 'Choose a duplicate policy.'
+    if (!Object.hasOwn(forecastGaps, f.gaps)) return 'Choose a gap policy.'
+    if (!Number.isSafeInteger(f.horizon) || f.horizon < 1 || f.horizon > 365) return 'Choose a horizon of 1–365 periods.'
+    if (!Number.isSafeInteger(f.origins) || f.origins < 1 || f.origins > 512) return 'Choose 1–512 validation origins.'
+    if (!Number.isSafeInteger(f.step) || f.step < 1 || f.step > 100_000) return 'Choose a step of at least 1 period.'
+    if (!Number.isSafeInteger(f.lags) || f.lags < 1 || f.lags > 256) return 'Choose 1–256 residual lags.'
+    if (f.origins * f.horizon > 50_000 || f.horizon + (f.origins - 1) * f.step >= 100_000) {
+      return 'Reduce validation windows to at most 50,000 pairs within 100,000 periods.'
+    }
+    if (f.model === 'seasonalNaive' && (!Number.isSafeInteger(f.season) || (f.season ?? 0) < 2 || (f.season ?? 0) > 50_000)) {
+      return 'Choose a season length of 2–50,000 periods.'
+    }
+    if (f.model === 'smoothing' && !(typeof f.alpha === 'number' && Number.isFinite(f.alpha) && f.alpha > 0 && f.alpha <= 1)) {
+      return 'Enter a smoothing alpha above 0 and at most 1.'
+    }
+    if (f.model === 'arima') {
+      const p = f.p ?? 0, d = f.d ?? 0, q = f.q ?? 0
+      if (![p, d, q].every(v => Number.isSafeInteger(v) && (v === 0 || v === 1))) {
+        return 'Choose ARIMA orders p, d and q of 0 or 1.'
+      }
+    }
   }
   if (!spec.values?.length) return 'Choose a value field.'
   if (spec.method === 'correlation' && spec.values.length < 2) return 'Choose at least two value fields.'
@@ -144,18 +206,28 @@ export function changeAnalysis(sheet: Sheet, initial?: AnalysisSpec, next?: Anal
 /** Match the engine's omitted defaults across requests and saved workbook round trips. */
 export function recipeKey(spec: AnalysisSpec) {
   const normalized = analysisSpec(spec)
-  const { groups, columns, dateBins, calculations, totals, model, extra: _extra, ...rest } = normalized
-  return JSON.stringify({ ...rest, model: model && [model.family, model.offset, Object.entries(model.factors ?? {}).sort(),
-    model.interactions?.map(p => [p.left, p.right])], groups: groups ?? [], columns: columns ?? [], totals: !!totals,
-    dateBins: Object.entries(dateBins ?? {}).sort(), calculations: calculations?.map(c => [c.name, c.left, c.op, c.right]) ?? [] })
+  const { groups, columns, dateBins, calculations, totals, model, forecast, extra: _extra, ...rest } = normalized
+  return JSON.stringify({
+    ...rest,
+    model: model && [model.family, model.offset, Object.entries(model.factors ?? {}).sort(),
+      model.interactions?.map(p => [p.left, p.right])],
+    forecast: forecast && [forecast.model, forecast.grain, forecast.duplicates, forecast.gaps,
+      forecast.horizon, forecast.origins, forecast.step, forecast.lags,
+      forecast.model === 'seasonalNaive' ? forecast.season : undefined,
+      forecast.model === 'smoothing' ? forecast.alpha : undefined,
+      forecast.model === 'arima' ? [forecast.p ?? 0, forecast.d ?? 0, forecast.q ?? 0] : undefined],
+    groups: groups ?? [], columns: columns ?? [], totals: !!totals,
+    dateBins: Object.entries(dateBins ?? {}).sort(), calculations: calculations?.map(c => [c.name, c.left, c.op, c.right]) ?? [],
+  })
 }
 
 export type AnalysisPage = { offset: number; resultIndex?: number; sourceOffset?: number }
 export const analysisLimit = 20
 export function validatePage(result: AnalysisResult, expected: AnalysisPage & {
-  id: string; sheet: string; version: number; key: string; hash?: string
+  id: string; sheet: string; version: number; key: string; hash?: string; limit?: number
 }) {
   const { spec, profile, sourceCount = 0 } = result
+  const limit = expected.limit ?? analysisLimit
   if (result.id !== expected.id || result.sheet !== expected.sheet || result.version !== expected.version ||
     !supported(spec) || recipeKey(spec) !== expected.key || !result.previewHash || !profile.fingerprint ||
     spec.sourceVersion !== result.version || spec.sourceHash !== profile.fingerprint ||
@@ -163,13 +235,35 @@ export function validatePage(result: AnalysisResult, expected: AnalysisPage & {
     throw new Error('The analysis or source changed. Preview again.')
   }
   if (result.offset !== expected.offset || result.total < result.offset ||
-    result.results?.length !== Math.min(analysisLimit, result.total - result.offset)) {
+    result.results?.length !== Math.min(limit, result.total - result.offset)) {
     throw new Error('The result page is incomplete. Preview again.')
+  }
+  if (spec.method === 'forecast') {
+    if (!spec.forecast || result.total !== spec.forecast.horizon) {
+      throw new Error('The forecast horizons are incomplete. Preview again.')
+    }
+    const rows = result.results ?? []
+    for (let i = 0; i < rows.length; i++) {
+      const row = rows[i]
+      const h = row.forecast
+      const horizon = result.offset + i + 1
+      if (!h || h.horizon !== horizon || !h.time || row.estimate == null || !Number.isFinite(row.estimate) ||
+        !Number.isFinite(h.naive) || !Number.isFinite(h.lower80) || !Number.isFinite(h.upper80) ||
+        !Number.isFinite(h.lower95) || !Number.isFinite(h.upper95)) {
+        throw new Error('The forecast horizons are out of order or incomplete. Preview again.')
+      }
+      if (horizon === 1 && (!Array.isArray(h.history) || !h.history.length || !Number.isSafeInteger(h.historyCount) || (h.historyCount ?? 0) < h.history.length)) {
+        throw new Error('The forecast history is incomplete. Preview again.')
+      }
+    }
   }
   if (expected.resultIndex !== undefined) {
     const row = result.results[expected.resultIndex - result.offset]
     const sources = result.sourceRows ?? []
-    if (!row || row.count !== sourceCount || sources.length !== Math.min(200, sourceCount - (expected.sourceOffset ?? 0)) ||
+    const countMatches = spec.method === 'forecast'
+      ? Number.isSafeInteger(sourceCount) && sourceCount >= 1 && sourceCount <= profile.rows
+      : row?.count === sourceCount
+    if (!row || !countMatches || sources.length !== Math.min(200, sourceCount - (expected.sourceOffset ?? 0)) ||
       sources.some(r => !Number.isSafeInteger(r) || r < profile.firstRow || r >= profile.firstRow + profile.rows)) {
       throw new Error('The source rows do not match this result. Preview again.')
     }
