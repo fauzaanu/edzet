@@ -1,6 +1,7 @@
 package spreadsheets
 
 import (
+	"reflect"
 	"slices"
 	"strings"
 
@@ -154,6 +155,7 @@ func DiffWorkbooks(fromWB, toWB *Workbook, maxCellsPerSheet int) *model.Spreadsh
 		if !matched {
 			diff.SheetsAdded = append(diff.SheetsAdded, toSheet.Name)
 			item := diffSheetCells(nil, toSheet, "added", "", maxCellsPerSheet)
+			diff.TotalChangedCharts += item.ChangedCharts
 			diff.TotalChangedCells += item.ChangedCells
 			diff.Sheets = append(diff.Sheets, item)
 			continue
@@ -167,9 +169,10 @@ func DiffWorkbooks(fromWB, toWB *Workbook, maxCellsPerSheet int) *model.Spreadsh
 			prevName = fromSheet.Name
 		}
 		item := diffSheetCells(fromSheet, toSheet, status, prevName, maxCellsPerSheet)
-		if !wasRenamed && item.ChangedCells > 0 {
+		if !wasRenamed && (item.ChangedCells > 0 || item.ChangedCharts > 0) {
 			item.Status = "modified"
 		}
+		diff.TotalChangedCharts += item.ChangedCharts
 		diff.TotalChangedCells += item.ChangedCells
 		diff.Sheets = append(diff.Sheets, item)
 	}
@@ -181,6 +184,7 @@ func DiffWorkbooks(fromWB, toWB *Workbook, maxCellsPerSheet int) *model.Spreadsh
 		}
 		diff.SheetsRemoved = append(diff.SheetsRemoved, fromSheet.Name)
 		item := diffSheetCells(fromSheet, nil, "removed", fromSheet.Name, maxCellsPerSheet)
+		diff.TotalChangedCharts += item.ChangedCharts
 		diff.TotalChangedCells += item.ChangedCells
 		diff.Sheets = append(diff.Sheets, item)
 	}
@@ -272,6 +276,7 @@ func diffSheetCells(fromSheet, toSheet *Sheet, status, prevName string, maxCells
 		Status:       status,
 		Cells:        []model.CellDiffItem{},
 	}
+	diffSheetCharts(&item, fromSheet, toSheet, maxCells)
 	for _, r := range refs {
 		before := fromCells[r.ref]
 		after := toCells[r.ref]
@@ -301,4 +306,38 @@ func classifyCellDiff(before, after string) string {
 		return "formula"
 	}
 	return "value"
+}
+
+// Chart order is visible, so a move also changes the displaced cards.
+func diffSheetCharts(item *model.SheetDiffItem, before, after *Sheet, limit int) {
+	old := map[string]int{}
+	if before != nil {
+		for i, c := range before.Charts {
+			old[c.ID] = i
+		}
+	}
+	changed := func(id string) {
+		item.ChangedCharts++
+		if len(item.ChartIDs) < limit {
+			item.ChartIDs = append(item.ChartIDs, id)
+		} else {
+			item.Truncated = true
+		}
+	}
+	if after != nil {
+		for i, c := range after.Charts {
+			j, ok := old[c.ID]
+			if !ok || i != j || !reflect.DeepEqual(before.Charts[j], c) {
+				changed(c.ID)
+			}
+			delete(old, c.ID)
+		}
+	}
+	if before != nil {
+		for _, c := range before.Charts {
+			if _, ok := old[c.ID]; ok {
+				changed(c.ID)
+			}
+		}
+	}
 }

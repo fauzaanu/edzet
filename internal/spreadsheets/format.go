@@ -141,6 +141,7 @@ func Decode(meta Meta, body string) *Workbook {
 				sheet.Print = *m.Print
 			}
 		}
+		migrateCharts(sheet)
 		sheet.Name = uniqueSheetName(sheet.Name, names, i)
 		w.Sheets = append(w.Sheets, sheet)
 	}

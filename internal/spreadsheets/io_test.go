@@ -20,7 +20,7 @@ func sampleWorkbook() *Workbook {
 				Border: &Border{Top: "thin", Bottom: "medium"}}},
 			Validation:  []Validation{{Range: "C2:C10", Type: "list", Values: []string{"Yes", "No"}}},
 			Conditional: []Conditional{{Range: "B2:B10", Op: "gt", Value: "10", Style: Style{Fill: "#fde68a"}}},
-			Charts:      []Chart{{ID: "c1", Type: "bar", Range: "A1:B3", Title: "Spend"}},
+			Charts:      []Chart{{ID: "c1", Schema: 2, Type: "column", Range: "A1:B3", Title: "Spend"}},
 			Print:       Print{FitWidth: true, RepeatRows: 1},
 			Extra:       map[string]any{"owner": "finance"}},
 		{Name: "ދިވެހި", RTL: true, Cells: map[string]string{"A1": "ނަން", "B1": "=LEN(A1)"}},

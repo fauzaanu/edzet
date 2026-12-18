@@ -16,10 +16,15 @@ export interface Border {
  * labels and the rest hold series.
  */
 export interface Chart {
+    "schema"?: number;
+    "headers"?: string;
+    "description"?: string;
+    "legacy"?: boolean;
+    "extra"?: { [_ in string]?: any } | null;
     "id": string;
 
     /**
-     * bar, line, pie
+     * column, line, pie
      */
     "type": string;
     "range": string;

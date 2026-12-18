@@ -1,0 +1,104 @@
+package spreadsheets
+
+import (
+	"fmt"
+	"strings"
+	"unicode/utf8"
+)
+
+const ChartSchema = 2
+
+// Upgrade in memory only. The legacy flag lets the inspector describe changed
+// extraction semantics until the user has reviewed and saved the chart.
+func migrateCharts(sheet *Sheet) {
+	for i := range sheet.Charts {
+		c := &sheet.Charts[i]
+		if c.Schema != 0 && c.Schema != 1 {
+			continue
+		}
+		if c.Type == "bar" {
+			c.Type = "column"
+		}
+		c.Schema = ChartSchema
+		c.Legacy = true
+	}
+}
+
+func chartVersion(c Chart) error {
+	if c.Schema < 0 || c.Schema > ChartSchema {
+		return fmt.Errorf("chart %q uses unsupported schema %d. Open read-only or upgrade Edzet", c.ID, c.Schema)
+	}
+	return nil
+}
+
+// CheckChartVersions also runs against the saved revision. A client unaware
+// of a newer chart cannot bypass the guard by omitting it from a replacement.
+func (w *Workbook) CheckChartVersions() error {
+	for _, s := range w.Sheets {
+		if s == nil {
+			continue
+		}
+		for _, c := range s.Charts {
+			if err := chartVersion(c); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func ValidateChart(c Chart) error {
+	if err := chartVersion(c); err != nil {
+		return err
+	}
+	if strings.TrimSpace(c.ID) == "" || len(c.ID) > 256 || !utf8.ValidString(c.ID) {
+		return fmt.Errorf("chart.id must contain 1 to 256 UTF-8 bytes")
+	}
+	switch c.Type {
+	case "column", "line", "pie":
+	case "bar":
+		if c.Schema == ChartSchema {
+			return fmt.Errorf("chart.type: use column for vertical bars")
+		}
+	default:
+		return fmt.Errorf("unsupported chart.type %q", c.Type)
+	}
+	switch c.Headers {
+	case "", "auto", "first", "none":
+	default:
+		return fmt.Errorf("chart.headers must be auto, first or none")
+	}
+	for _, v := range []string{c.Title, c.Description} {
+		if !utf8.ValidString(v) || utf8.RuneCountInString(v) > MaxCellText {
+			return fmt.Errorf("chart title and description must be valid UTF-8 up to %d characters", MaxCellText)
+		}
+	}
+	for k := range c.Extra {
+		switch k {
+		case "id", "type", "range", "title", "schema", "headers", "description", "legacy":
+			return fmt.Errorf("chart extension conflicts with %q", k)
+		}
+	}
+	if _, err := ParseRange(c.Range); err != nil {
+		return fmt.Errorf("chart.range: %w", err)
+	}
+	return nil
+}
+
+func validateSheetCharts(sheet *Sheet) error {
+	ids := map[string]bool{}
+	for i, c := range sheet.Charts {
+		if ids[c.ID] {
+			return fmt.Errorf("duplicate chart.id %q", c.ID)
+		}
+		ids[c.ID] = true
+		// Deleting all source cells leaves a repairable card, never a new binding.
+		if c.Range == "#REF!" {
+			c.Range = "A1"
+		}
+		if err := ValidateChart(c); err != nil {
+			return fmt.Errorf("charts[%d]: %w", i, err)
+		}
+	}
+	return nil
+}

@@ -6,6 +6,7 @@ package spreadsheets
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"unicode/utf8"
 )
@@ -103,10 +104,15 @@ type Conditional struct {
 // Chart is an SVG chart drawn from a range: the first column (or row) holds
 // labels and the rest hold series.
 type Chart struct {
-	ID    string `json:"id" yaml:"id"`
-	Type  string `json:"type" yaml:"type"` // bar, line, pie
-	Range string `json:"range" yaml:"range"`
-	Title string `json:"title,omitempty" yaml:"title,omitempty"`
+	Schema      int            `json:"schema,omitempty" yaml:"schema,omitempty"`
+	Headers     string         `json:"headers,omitempty" yaml:"headers,omitempty"`
+	Description string         `json:"description,omitempty" yaml:"description,omitempty"`
+	Legacy      bool           `json:"legacy,omitempty" yaml:"legacy,omitempty"`
+	Extra       map[string]any `json:"extra,omitempty" yaml:",inline"`
+	ID          string         `json:"id" yaml:"id"`
+	Type        string         `json:"type" yaml:"type"` // column, line, pie
+	Range       string         `json:"range" yaml:"range"`
+	Title       string         `json:"title,omitempty" yaml:"title,omitempty"`
 }
 
 // NewWorkbook returns a workbook with one empty sheet.
@@ -186,6 +192,9 @@ func (w *Workbook) Validate() error {
 		if err := w.ValidateSheetName(sheet.Name, i); err != nil {
 			return err
 		}
+		if err := validateSheetCharts(sheet); err != nil {
+			return fmt.Errorf("%s: %w", sheet.Name, err)
+		}
 		for ref, value := range sheet.Cells {
 			if _, err := ParseCell(ref); err != nil {
 				return fmt.Errorf("%s: %w", sheet.Name, err)
@@ -221,6 +230,7 @@ func (w *Workbook) Normalize() {
 			cells[ref] = value
 		}
 		sheet.Cells = cells
+		migrateCharts(sheet)
 	}
 }
 
@@ -243,6 +253,7 @@ func (w *Workbook) Clone() *Workbook {
 	result := &Workbook{Active: w.Active, Extra: w.Extra}
 	for _, sheet := range w.Sheets {
 		copied := *sheet
+		copied.Charts = slices.Clone(sheet.Charts)
 		copied.Cells = make(map[string]string, len(sheet.Cells))
 		for ref, value := range sheet.Cells {
 			copied.Cells[ref] = value
