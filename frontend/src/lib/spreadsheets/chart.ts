@@ -1,4 +1,5 @@
 // Chart bindings mirror the Go preview engine. Live edits use the grid evaluator.
+import { distributionPlot, type DistributionOptions, type DistributionPlot } from './chartDistribution'
 import { sheetIndex } from '../ai/itemFocus'
 import { supportsElapsed } from './chartElapsed'
 import { chartCellLimit, chartCellRef, chartRangeRef, extendChartRange, type ChartRange } from './chartSource'
@@ -15,8 +16,10 @@ export const reasons = {
   boolean: 'boolean', text: 'text', unusedSeries: 'outside first series',
 }
 type Reason = keyof typeof reasons
-interface ChartDisplay { extend?: boolean; orientation?: string; sourceSheet?: string; spacing?: string; hideMarkers?: boolean }
+interface ChartDisplay { distribution?: DistributionOptions | null; extend?: boolean; orientation?: string; sourceSheet?: string; spacing?: string; hideMarkers?: boolean }
 export interface ChartData {
+  distribution?: DistributionPlot
+  options?: DistributionOptions
   seedRange?: string
   effectiveRange?: string
   rowSeries?: boolean
@@ -91,7 +94,8 @@ export function chartData(physical: ChartRange, value: (row: number, col: number
   const cols = range.columns?.length ?? rangeCols(range)
   const single = cols === 1
   const xy = type === 'scatter' || type === 'bubble'
-  const firstCol = single || xy ? 0 : 1
+  const distribution = type === 'histogram' || type === 'pareto' || type === 'box'
+  const firstCol = single || xy || distribution ? 0 : 1
   const data: ChartData = {
     rowSeries, labels: [], series: [], header: false, firstRow: range.start.row + 1, included: 0,
     excluded: {}, problem: '', total: 0, legacyReview: '',
@@ -120,7 +124,7 @@ export function chartData(physical: ChartRange, value: (row: number, col: number
     else data.elapsed = []
   }
   for (let r = first; r < rows; r++) {
-    if (single || xy) {
+    if (!firstCol) {
       data.labels.push(String(r - first + 1))
       continue
     }
@@ -177,6 +181,11 @@ export function chartData(physical: ChartRange, value: (row: number, col: number
   else if (circular(type) && !data.problem && !data.total) data.problem = 'Pie weights total zero. Include a positive value.'
   else if (circular(type) && !Number.isFinite(data.total)) data.problem = 'Pie total is too large. Rescale the values.'
   if (type === 'doughnut') data.problem = data.problem.replace('pie', 'doughnut').replace('Pie', 'Doughnut')
+  if (distribution && !data.problem) {
+    data.options = display.distribution ?? {}
+    data.distribution = distributionPlot(data, type, data.options)
+    data.problem = data.distribution.problem
+  }
   if (legacy && !rowSeries) {
     const changes = []
     if (rows > 201 || cols > 13) changes.push('Previously limited to ' + Math.min(rows, 201) + ' rows and ' + Math.min(cols, 13) + ' columns. Now using ' + rows + ' × ' + cols + '.')

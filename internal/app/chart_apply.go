@@ -58,6 +58,9 @@ func chartResult(plan ChartPlan) ChartApplied {
 			if b == nil || a.Type != b.Type {
 				item.Fields = append(item.Fields, "type")
 			}
+			if b == nil && a.Distribution != nil || b != nil && !reflect.DeepEqual(a.Distribution, b.Distribution) {
+				item.Fields = append(item.Fields, "distribution")
+			}
 			if b == nil && a.Scale != nil || b != nil && !reflect.DeepEqual(a.Scale, b.Scale) {
 				item.Fields = append(item.Fields, "scale")
 			}

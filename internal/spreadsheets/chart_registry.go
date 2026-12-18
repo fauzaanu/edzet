@@ -24,6 +24,10 @@ type ChartCapability struct {
 	Roles   []string     `json:"roles"`
 }
 
+func DistributionChart(kind string) bool {
+	return kind == "histogram" || kind == "pareto" || kind == "box"
+}
+
 func ChartCapabilities() []ChartCapability {
 	entries := []ChartCapability{
 		{ChartOptions{}, "column", "Column", "comparison", "grouped", []string{"category?", "value+"}},
@@ -35,12 +39,15 @@ func ChartCapabilities() []ChartCapability {
 		{ChartOptions{}, "step", "Stepped area", "series", "stepped", []string{"category?", "value+"}},
 		{ChartOptions{}, "doughnut", "Doughnut", "composition", "ring", []string{"category?", "weight"}},
 		{ChartOptions{}, "scatter", "Scatter", "xy", "points", []string{"x", "y"}},
+		{ChartOptions{}, "histogram", "Histogram", "distribution", "frequency", []string{"value"}},
+		{ChartOptions{}, "pareto", "Pareto", "distribution", "cumulative", []string{"value"}},
+		{ChartOptions{}, "box", "Box and whisker", "distribution", "quartiles", []string{"value+"}},
 		{ChartOptions{}, "bubble", "Bubble", "xy", "area", []string{"x", "y", "size"}},
 	}
 	for i, item := range entries {
 		opts := &entries[i].Options
 		opts.Disjoint = !xyChart(item.Value)
-		opts.RowSeries = opts.Disjoint && item.Value != "combo"
+		opts.RowSeries = opts.Disjoint && item.Value != "combo" && !DistributionChart(item.Value)
 		switch item.Value {
 		case "line", "column", "horizontal", "area", "step":
 			opts.Stacking = []string{"grouped", "stacked", "percent"}

@@ -174,6 +174,10 @@ func ChartSVG(chart Chart, p *ChartPreview) ([]byte, error) {
 		if chart.Type == "doughnut" {
 			s.add(`<circle cx="420" cy="248" r="76" fill="white"/><text x="420" y="253" text-anchor="middle" font-weight="600">%s</text>`, strconv.FormatFloat(*p.Denominator, 'g', 8, 64))
 		}
+	} else if DistributionChart(chart.Type) {
+		if err := s.distribution(chart, p); err != nil {
+			return nil, err
+		}
 	} else if xyChart(chart.Type) {
 		s.xy(chart, p)
 	} else if chart.Type == "combo" {

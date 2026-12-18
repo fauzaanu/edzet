@@ -18,27 +18,28 @@ const maxChartResponse = 224 << 10
 // ChartChange never accepts arbitrary object merges. Pointer fields distinguish
 // leaving a property alone from explicitly clearing its value.
 type ChartChange struct {
-	Extend         *bool                      `json:"extend,omitempty" jsonschema:"Grow beyond the selected range until the first completely empty record. Formulas count as occupied."`
-	Orientation    *string                    `json:"orientation,omitempty" jsonschema:"columns (default) or rows. Rows require one rectangle with series in rows and observations in columns."`
-	SourceSheet    *string                    `json:"sourceSheet,omitempty" jsonschema:"Source sheet in the same workbook. Empty resets to the chart owner."`
-	Scale          *spreadsheets.ChartScale   `json:"scale,omitempty" jsonschema:"Replace value axis settings. Send an empty object to restore automatic limits and formatting."`
-	Theme          *string                    `json:"theme,omitempty" jsonschema:"classic, ocean or ember palette. Empty restores the default."`
-	Points         *[]spreadsheets.ChartPoint `json:"points,omitempty" jsonschema:"Replace point colors keyed by value column and unique category. An empty list resets all."`
-	Spacing        *string                    `json:"spacing,omitempty" jsonschema:"category or elapsed, using ascending dates in the first column for lines and areas"`
-	HideMarkers    *bool                      `json:"hideMarkers,omitempty" jsonschema:"Hide connected line markers while retaining isolated values"`
-	Stacking       *string                    `json:"stacking,omitempty" jsonschema:"grouped, stacked or percent. Stack signs separately. Combo stacks only area series on each axis and does not accept percent."`
-	PrimaryTitle   *string                    `json:"primaryTitle,omitempty"`
-	SecondaryTitle *string                    `json:"secondaryTitle,omitempty"`
-	Series         []SeriesPatch              `json:"series,omitempty" jsonschema:"Patch only named combo columns. Omitted fields keep their values."`
-	Op             string                     `json:"op" jsonschema:"create, patch, bind, clone, reorder or delete"`
-	ChartID        string                     `json:"chartId" jsonschema:"Target ID. For create or clone supply a new unique ID"`
-	SourceID       string                     `json:"sourceId,omitempty" jsonschema:"Existing chart ID for clone"`
-	Position       *int                       `json:"position,omitempty" jsonschema:"Zero-based destination for reorder, create or clone"`
-	Type           *string                    `json:"type,omitempty" jsonschema:"Native chart type from the capability registry"`
-	Range          *string                    `json:"range,omitempty" jsonschema:"Local A1 range or ascending spans with the same rows such as A1:A10,C1:D10"`
-	Headers        *string                    `json:"headers,omitempty" jsonschema:"auto, first or none"`
-	Title          *string                    `json:"title,omitempty"`
-	Description    *string                    `json:"description,omitempty" jsonschema:"Accessible short description"`
+	Distribution   *spreadsheets.DistributionOptions `json:"distribution,omitempty" jsonschema:"Histogram or Pareto bins, width, edges, binning (width or frequency), underflow and overflow. Box quartiles inclusive or exclusive, showMean, meanLine and hideOutliers. Empty object resets."`
+	Extend         *bool                             `json:"extend,omitempty" jsonschema:"Grow beyond the selected range until the first completely empty record. Formulas count as occupied."`
+	Orientation    *string                           `json:"orientation,omitempty" jsonschema:"columns (default) or rows. Rows require one rectangle with series in rows and observations in columns."`
+	SourceSheet    *string                           `json:"sourceSheet,omitempty" jsonschema:"Source sheet in the same workbook. Empty resets to the chart owner."`
+	Scale          *spreadsheets.ChartScale          `json:"scale,omitempty" jsonschema:"Replace value axis settings. Send an empty object to restore automatic limits and formatting."`
+	Theme          *string                           `json:"theme,omitempty" jsonschema:"classic, ocean or ember palette. Empty restores the default."`
+	Points         *[]spreadsheets.ChartPoint        `json:"points,omitempty" jsonschema:"Replace point colors keyed by value column and unique category. An empty list resets all."`
+	Spacing        *string                           `json:"spacing,omitempty" jsonschema:"category or elapsed, using ascending dates in the first column for lines and areas"`
+	HideMarkers    *bool                             `json:"hideMarkers,omitempty" jsonschema:"Hide connected line markers while retaining isolated values"`
+	Stacking       *string                           `json:"stacking,omitempty" jsonschema:"grouped, stacked or percent. Stack signs separately. Combo stacks only area series on each axis and does not accept percent."`
+	PrimaryTitle   *string                           `json:"primaryTitle,omitempty"`
+	SecondaryTitle *string                           `json:"secondaryTitle,omitempty"`
+	Series         []SeriesPatch                     `json:"series,omitempty" jsonschema:"Patch only named combo columns. Omitted fields keep their values."`
+	Op             string                            `json:"op" jsonschema:"create, patch, bind, clone, reorder or delete"`
+	ChartID        string                            `json:"chartId" jsonschema:"Target ID. For create or clone supply a new unique ID"`
+	SourceID       string                            `json:"sourceId,omitempty" jsonschema:"Existing chart ID for clone"`
+	Position       *int                              `json:"position,omitempty" jsonschema:"Zero-based destination for reorder, create or clone"`
+	Type           *string                           `json:"type,omitempty" jsonschema:"Native chart type from the capability registry"`
+	Range          *string                           `json:"range,omitempty" jsonschema:"Local A1 range or ascending spans with the same rows such as A1:A10,C1:D10"`
+	Headers        *string                           `json:"headers,omitempty" jsonschema:"auto, first or none"`
+	Title          *string                           `json:"title,omitempty"`
+	Description    *string                           `json:"description,omitempty" jsonschema:"Accessible short description"`
 }
 
 type ChartPreviewRequest struct {
@@ -196,7 +197,7 @@ func (change ChartChange) apply(sheet *spreadsheets.Sheet) (ChartDelta, error) {
 			return delta, fmt.Errorf("position is outside the chart list")
 		}
 	}
-	if (change.Op == "delete" || change.Op == "reorder" || change.Op == "bind") && (change.Scale != nil || change.Theme != nil || change.Points != nil || change.Spacing != nil || change.HideMarkers != nil || change.Stacking != nil || change.PrimaryTitle != nil || change.SecondaryTitle != nil || len(change.Series) > 0) {
+	if (change.Op == "delete" || change.Op == "reorder" || change.Op == "bind") && (change.Distribution != nil || change.Scale != nil || change.Theme != nil || change.Points != nil || change.Spacing != nil || change.HideMarkers != nil || change.Stacking != nil || change.PrimaryTitle != nil || change.SecondaryTitle != nil || len(change.Series) > 0) {
 		return delta, fmt.Errorf("%s cannot change series properties", change.Op)
 	}
 	switch change.Op {
@@ -217,6 +218,11 @@ func (change ChartChange) apply(sheet *spreadsheets.Sheet) (ChartDelta, error) {
 		}
 		if change.Type != nil && chart.Type != *change.Type {
 			chart.Type = *change.Type
+			chart.Distribution = nil
+			if spreadsheets.DistributionChart(chart.Type) {
+				chart.Stacking = ""
+				chart.Orientation = ""
+			}
 			if chart.Scale.Validate(chart.Type, chart.Stacking) != nil {
 				chart.Scale = nil
 			}
@@ -239,6 +245,9 @@ func (change ChartChange) apply(sheet *spreadsheets.Sheet) (ChartDelta, error) {
 				chart.PrimaryTitle = ""
 				chart.SecondaryTitle = ""
 			}
+		}
+		if change.Distribution != nil {
+			chart.Distribution = change.Distribution.Clone()
 		}
 		if change.Scale != nil {
 			chart.Scale = change.Scale.Clone()

@@ -1124,3 +1124,19 @@ test('automatic growth respects orientation, XY roles, physical limits and the c
   assert.equal(over.series.length, 0)
   assert.equal(over.effectiveRange, undefined)
 })
+
+test('distribution review rejects mismatched group counts, cut points and quartiles', () => {
+  const ctl = new C.SheetController(() => {})
+  ctl.load(book({ A1: 'Amount', A2: '1', A3: '3', A4: '4' }))
+  for (const type of ['histogram', 'pareto', 'box']) {
+    const data = Ch.liveChart(ctl, chartSource('A1:A4').range, 'auto', type, false,
+      { distribution: type === 'box' ? { quartiles: 'exclusive' } : { edges: [2] } })
+    const plot = Layers.chartLayers(data, type)
+    const profile = { header: true, rows: 3, series: 1, included: 3, excluded: {}, distribution: structuredClone(data.distribution.profile) }
+    review.checkProfile(profile, data, plot)
+    assert.throws(() => review.checkProfile({ ...profile, distribution: undefined }, data, plot), /differs/)
+    if (type === 'box') profile.distribution.boxes[0].median = 100
+    else profile.distribution.bins[0].count++
+    assert.throws(() => review.checkProfile(profile, data, plot), /differs/)
+  }
+})

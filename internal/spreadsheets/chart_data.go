@@ -23,26 +23,28 @@ const (
 // ChartPreview is a bounded profile for tools. Its unexported drawing inputs
 // stay local to this revision and are never serialized with the workbook.
 type ChartPreview struct {
-	SeedRange   string              `json:"seedRange,omitempty"`
-	Orientation string              `json:"orientation,omitempty"`
-	SourceSheet string              `json:"sourceSheet,omitempty"`
-	Scale       *ResolvedChartScale `json:"scale,omitempty"`
-	Axes        *ChartAxes          `json:"axes,omitempty"`
-	Range       string              `json:"range"`
-	Fingerprint string              `json:"fingerprint"`
-	Summary     string              `json:"summary"`
-	Rows        int                 `json:"rows"`
-	Series      int                 `json:"series"`
-	Header      bool                `json:"header"`
-	Cells       int                 `json:"cells"`
-	Included    int                 `json:"included"`
-	Excluded    map[string]int      `json:"excluded"`
-	Min         *float64            `json:"min,omitempty"`
-	Max         *float64            `json:"max,omitempty"`
-	Denominator *float64            `json:"denominator,omitempty"`
-	Fields      []ChartField        `json:"fields"`
-	Diagnostics []ChartDiagnostic   `json:"diagnostics,omitempty"`
-	Warnings    []string            `json:"warnings,omitempty"`
+	Distribution *DistributionProfile `json:"distribution,omitempty"`
+	distribution *distributionData
+	SeedRange    string              `json:"seedRange,omitempty"`
+	Orientation  string              `json:"orientation,omitempty"`
+	SourceSheet  string              `json:"sourceSheet,omitempty"`
+	Scale        *ResolvedChartScale `json:"scale,omitempty"`
+	Axes         *ChartAxes          `json:"axes,omitempty"`
+	Range        string              `json:"range"`
+	Fingerprint  string              `json:"fingerprint"`
+	Summary      string              `json:"summary"`
+	Rows         int                 `json:"rows"`
+	Series       int                 `json:"series"`
+	Header       bool                `json:"header"`
+	Cells        int                 `json:"cells"`
+	Included     int                 `json:"included"`
+	Excluded     map[string]int      `json:"excluded"`
+	Min          *float64            `json:"min,omitempty"`
+	Max          *float64            `json:"max,omitempty"`
+	Denominator  *float64            `json:"denominator,omitempty"`
+	Fields       []ChartField        `json:"fields"`
+	Diagnostics  []ChartDiagnostic   `json:"diagnostics,omitempty"`
+	Warnings     []string            `json:"warnings,omitempty"`
 
 	xy       *xyPlot
 	plot     *stackPlot
@@ -148,6 +150,9 @@ func PreviewChartContext(ctx context.Context, wb *Workbook, sheet *Sheet, chart 
 		return nil, err
 	}
 	n := max(1, len(columns)-1)
+	if DistributionChart(chart.Type) {
+		n = len(columns)
+	}
 	if n > MaxChartSeries || r.Rows() > MaxChartCells/len(columns) {
 		return nil, fmt.Errorf("chart.range: select a smaller rectangle with at most %d cells and %d value series", MaxChartCells, MaxChartSeries)
 	}
@@ -199,7 +204,7 @@ func PreviewChartContext(ctx context.Context, wb *Workbook, sheet *Sheet, chart 
 	if chart.Spacing == "elapsed" {
 		p.elapsed = make([]float64, p.Rows)
 	}
-	if len(columns) == 1 {
+	if len(columns) == 1 || DistributionChart(chart.Type) {
 		for i := range p.labels {
 			p.labels[i] = strconv.Itoa(i + 1)
 		}
@@ -318,6 +323,11 @@ func PreviewChartContext(ctx context.Context, wb *Workbook, sheet *Sheet, chart 
 		}
 	}
 	p.Fingerprint = hex.EncodeToString(h.Sum(nil))
+	if DistributionChart(chart.Type) && p.Included > 0 {
+		if err := p.prepareDistribution(ctx, chart); err != nil {
+			return nil, err
+		}
+	}
 	if xyChart(chart.Type) {
 		if err := p.prepareXY(chart, r); err != nil {
 			return nil, err
@@ -399,6 +409,7 @@ func (p *ChartPreview) ProfileOnly() *ChartPreview {
 		return nil
 	}
 	out := *p
+	out.distribution = nil
 	out.xy = nil
 	out.plot = nil
 	out.labels = nil

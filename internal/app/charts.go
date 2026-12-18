@@ -52,18 +52,25 @@ type ChartDetail struct {
 }
 
 type ChartProfileRequest struct {
-	Extend      bool   `json:"extend,omitempty" jsonschema:"Include contiguous appended records until the first fully empty record"`
-	Orientation string `json:"orientation,omitempty" jsonschema:"columns or rows"`
+	Type         string                            `json:"type,omitempty" jsonschema:"Use histogram, pareto or box to profile numeric distributions"`
+	Distribution *spreadsheets.DistributionOptions `json:"distribution,omitempty"`
+	MarkIndex    *int                              `json:"markIndex,omitempty" jsonschema:"Zero-based bin or box index for source cell references"`
+	Offset       int                               `json:"offset,omitempty"`
+	Version      int                               `json:"version,omitempty"`
+	Extend       bool                              `json:"extend,omitempty" jsonschema:"Include contiguous appended records until the first fully empty record"`
+	Orientation  string                            `json:"orientation,omitempty" jsonschema:"columns or rows"`
 	ChartTarget
 	Range   string `json:"range" jsonschema:"Local A1 range, e.g. A1:C20"`
 	Headers string `json:"headers,omitempty" jsonschema:"auto, first or none"`
 }
 
 type ChartProfile struct {
-	ID      string                     `json:"id"`
-	Sheet   string                     `json:"sheet"`
-	Version int                        `json:"version"`
-	Profile *spreadsheets.ChartPreview `json:"profile"`
+	SourceCells []string                   `json:"sourceCells,omitempty"`
+	SourceCount int                        `json:"sourceCount,omitempty"`
+	ID          string                     `json:"id"`
+	Sheet       string                     `json:"sheet"`
+	Version     int                        `json:"version"`
+	Profile     *spreadsheets.ChartPreview `json:"profile"`
 }
 
 func (w *Workspace) chartSource(ctx context.Context, target ChartTarget) (model.Document, *spreadsheets.Workbook, *spreadsheets.Sheet, error) {
@@ -159,7 +166,19 @@ func (w *Workspace) ProfileRange(ctx context.Context, in ChartProfileRequest) (C
 	if err != nil {
 		return ChartProfile{}, err
 	}
-	spec := spreadsheets.Chart{ID: "profile", Schema: spreadsheets.ChartSchema, Type: "column", Range: in.Range, Extend: in.Extend, Headers: in.Headers, Orientation: in.Orientation}
+	if in.Version != 0 && in.Version != doc.Version {
+		return ChartProfile{}, chartConflict()
+	}
+	if in.Type == "" {
+		in.Type = "column"
+	}
+	if in.Type != "column" && !spreadsheets.DistributionChart(in.Type) {
+		return ChartProfile{}, invalid("use histogram, pareto or box for distribution profiles")
+	}
+	if in.Offset != 0 && in.MarkIndex == nil {
+		return ChartProfile{}, invalid("offset requires markIndex")
+	}
+	spec := spreadsheets.Chart{ID: "profile", Schema: spreadsheets.ChartSchema, Type: in.Type, Distribution: in.Distribution, Range: in.Range, Extend: in.Extend, Headers: in.Headers, Orientation: in.Orientation}
 	if err := spreadsheets.ValidateChart(spec); err != nil {
 		return ChartProfile{}, invalid("%s", err)
 	}
@@ -168,6 +187,12 @@ func (w *Workspace) ProfileRange(ctx context.Context, in ChartProfileRequest) (C
 		return ChartProfile{}, invalid("%s", err)
 	}
 	out := ChartProfile{ID: doc.ID, Sheet: sheet.Name, Version: doc.Version, Profile: preview.ProfileOnly()}
+	if in.MarkIndex != nil {
+		out.SourceCells, out.SourceCount, err = preview.DistributionRefs(*in.MarkIndex, in.Offset, 200)
+		if err != nil {
+			return ChartProfile{}, invalid("%s", err)
+		}
+	}
 	if raw, err := json.Marshal(out); err != nil || len(raw) > maxChartResponse {
 		return ChartProfile{}, invalid("profile is too large, choose a narrower range")
 	}

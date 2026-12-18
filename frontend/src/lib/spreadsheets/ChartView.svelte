@@ -2,6 +2,7 @@
   import { circular, chartSummary, pieSlices, reasons, type ChartData, type ChartType } from './chart'
   import type { ChartLayer, ChartPlot } from './chartLayers'
   import { pageSize, type ChartReview } from './chartReview.svelte'
+  import DistributionView from './DistributionView.svelte'
   import XYPlot from './XYPlot.svelte'
   import { chartCellRef, observationID } from './chartSource'
   import { scalePosition } from './chartScale'
@@ -164,6 +165,10 @@
   {#if data.legacyReview}<p class="review">{data.legacyReview}</p>{/if}
   {#if data.problem || plot.problem}
     <p class="review" role="alert">{data.problem || plot.problem}</p>
+  {:else if data.distribution}
+    {#key data.distribution}
+      <DistributionView {data} dist={data.distribution} palette={plot.palette} pareto={type === 'pareto'} label={description || title || type + ' chart'} {ondrill} />
+    {/key}
   {:else if plot.xy}
     <XYPlot plot={plot.xy} label={description || title || type + ' chart'} {primaryTitle} {secondaryTitle} />
   {:else}

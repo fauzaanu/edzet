@@ -105,27 +105,28 @@ type Conditional struct {
 // Chart is an SVG chart drawn from a range: the first column (or row) holds
 // labels and the rest hold series.
 type Chart struct {
-	Extend         bool           `json:"extend,omitempty" yaml:"extend,omitempty"`
-	Orientation    string         `json:"orientation,omitempty" yaml:"orientation,omitempty"`
-	SourceSheet    string         `json:"sourceSheet,omitempty" yaml:"sourceSheet,omitempty"`
-	Scale          *ChartScale    `json:"scale,omitempty" yaml:"scale,omitempty"`
-	Theme          string         `json:"theme,omitempty" yaml:"theme,omitempty"`
-	Points         []ChartPoint   `json:"points,omitempty" yaml:"points,omitempty"`
-	Spacing        string         `json:"spacing,omitempty" yaml:"spacing,omitempty"`
-	HideMarkers    bool           `json:"hideMarkers,omitempty" yaml:"hideMarkers,omitempty"`
-	Stacking       string         `json:"stacking,omitempty" yaml:"stacking,omitempty"`
-	PrimaryTitle   string         `json:"primaryTitle,omitempty" yaml:"primaryTitle,omitempty"`
-	SecondaryTitle string         `json:"secondaryTitle,omitempty" yaml:"secondaryTitle,omitempty"`
-	Series         []ChartSeries  `json:"series,omitempty" yaml:"series,omitempty"`
-	Schema         int            `json:"schema,omitempty" yaml:"schema,omitempty"`
-	Headers        string         `json:"headers,omitempty" yaml:"headers,omitempty"`
-	Description    string         `json:"description,omitempty" yaml:"description,omitempty"`
-	Legacy         bool           `json:"legacy,omitempty" yaml:"legacy,omitempty"`
-	Extra          map[string]any `json:"extra,omitempty" yaml:",inline"`
-	ID             string         `json:"id" yaml:"id"`
-	Type           string         `json:"type" yaml:"type"`
-	Range          string         `json:"range" yaml:"range"`
-	Title          string         `json:"title,omitempty" yaml:"title,omitempty"`
+	Distribution   *DistributionOptions `json:"distribution,omitempty" yaml:"distribution,omitempty"`
+	Extend         bool                 `json:"extend,omitempty" yaml:"extend,omitempty"`
+	Orientation    string               `json:"orientation,omitempty" yaml:"orientation,omitempty"`
+	SourceSheet    string               `json:"sourceSheet,omitempty" yaml:"sourceSheet,omitempty"`
+	Scale          *ChartScale          `json:"scale,omitempty" yaml:"scale,omitempty"`
+	Theme          string               `json:"theme,omitempty" yaml:"theme,omitempty"`
+	Points         []ChartPoint         `json:"points,omitempty" yaml:"points,omitempty"`
+	Spacing        string               `json:"spacing,omitempty" yaml:"spacing,omitempty"`
+	HideMarkers    bool                 `json:"hideMarkers,omitempty" yaml:"hideMarkers,omitempty"`
+	Stacking       string               `json:"stacking,omitempty" yaml:"stacking,omitempty"`
+	PrimaryTitle   string               `json:"primaryTitle,omitempty" yaml:"primaryTitle,omitempty"`
+	SecondaryTitle string               `json:"secondaryTitle,omitempty" yaml:"secondaryTitle,omitempty"`
+	Series         []ChartSeries        `json:"series,omitempty" yaml:"series,omitempty"`
+	Schema         int                  `json:"schema,omitempty" yaml:"schema,omitempty"`
+	Headers        string               `json:"headers,omitempty" yaml:"headers,omitempty"`
+	Description    string               `json:"description,omitempty" yaml:"description,omitempty"`
+	Legacy         bool                 `json:"legacy,omitempty" yaml:"legacy,omitempty"`
+	Extra          map[string]any       `json:"extra,omitempty" yaml:",inline"`
+	ID             string               `json:"id" yaml:"id"`
+	Type           string               `json:"type" yaml:"type"`
+	Range          string               `json:"range" yaml:"range"`
+	Title          string               `json:"title,omitempty" yaml:"title,omitempty"`
 }
 
 // NewWorkbook returns a workbook with one empty sheet.
@@ -275,6 +276,7 @@ func (w *Workbook) Clone() *Workbook {
 		}
 		copied.Charts = slices.Clone(sheet.Charts)
 		for i, c := range copied.Charts {
+			copied.Charts[i].Distribution = c.Distribution.Clone()
 			copied.Charts[i].Scale = c.Scale.Clone()
 			copied.Charts[i].Points = slices.Clone(c.Points)
 			copied.Charts[i].Series = slices.Clone(c.Series)

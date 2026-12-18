@@ -81,7 +81,7 @@ func ValidateChart(c Chart) error {
 	}
 	for k := range c.Extra {
 		switch k {
-		case "extend", "id", "type", "range", "title", "schema", "headers", "description", "legacy", "primaryTitle", "secondaryTitle", "series", "stacking", "spacing", "hideMarkers", "theme", "points", "scale", "sourceSheet", "orientation":
+		case "distribution", "extend", "id", "type", "range", "title", "schema", "headers", "description", "legacy", "primaryTitle", "secondaryTitle", "series", "stacking", "spacing", "hideMarkers", "theme", "points", "scale", "sourceSheet", "orientation":
 			return fmt.Errorf("chart extension conflicts with %q", k)
 		}
 	}
@@ -147,6 +147,9 @@ func ValidateChart(c Chart) error {
 	if err := c.validateStyle(r, columns); err != nil {
 		return err
 	}
+	if err := c.validateDistribution(); err != nil {
+		return err
+	}
 	return validateSeries(c, r)
 }
 
@@ -160,6 +163,9 @@ func validateSheetCharts(sheet *Sheet) error {
 		// Deleting all source cells leaves a repairable card, never a new binding.
 		if c.Range == "#REF!" {
 			c.Range = "A1:B1"
+			if DistributionChart(c.Type) {
+				c.Range = "A1:A2"
+			}
 			if c.Orientation == "rows" {
 				c.Range = "A1:A2"
 			}

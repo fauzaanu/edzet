@@ -51,6 +51,14 @@ func (p *ChartPreview) CacheBytes() int64 {
 	for _, c := range p.columns {
 		n += int64(len(c.name) + len(c.values)*8 + len(c.gaps)*16)
 	}
+	if p.distribution != nil {
+		for _, refs := range p.distribution.refs {
+			n += int64(256 + cap(refs)*16)
+		}
+		for _, pts := range p.distribution.outliers {
+			n += int64(256 + cap(pts)*24)
+		}
+	}
 	if p.xy != nil {
 		for _, layer := range p.xy.layers {
 			n += int64(8 * (len(layer.x) + len(layer.size)))

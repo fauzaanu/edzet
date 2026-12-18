@@ -72,6 +72,7 @@ export interface Border {
  * labels and the rest hold series.
  */
 export interface Chart {
+    "distribution"?: DistributionOptions | null;
     "extend"?: boolean;
     "orientation"?: string;
     "sourceSheet"?: string;
@@ -192,6 +193,7 @@ export interface ChartPoint {
  * stay local to this revision and are never serialized with the workbook.
  */
 export interface ChartPreview {
+    "distribution"?: DistributionProfile | null;
     "seedRange"?: string;
     "orientation"?: string;
     "sourceSheet"?: string;
@@ -256,6 +258,54 @@ export interface Conditional {
     "value": string;
     "value2"?: string;
     "style": Style;
+}
+
+export interface DistributionBin {
+    "lower"?: number | null;
+    "upper"?: number | null;
+    "label": string;
+    "count": number;
+    "share": number;
+    "cumulative": number;
+}
+
+export interface DistributionBox {
+    "column": string;
+    "count": number;
+    "missing": number;
+    "min": number;
+    "max": number;
+    "low": number;
+    "high": number;
+    "q1": number;
+    "median": number;
+    "q3": number;
+    "mean": number;
+    "outliers": number;
+}
+
+/**
+ * DistributionOptions stores the user's bin or box convention, never
+ * materialized observations, fitted edges or derived outlier coordinates.
+ */
+export interface DistributionOptions {
+    "bins"?: number;
+    "width"?: number;
+    "edges"?: number[] | null;
+    "underflow"?: number | null;
+    "overflow"?: number | null;
+    "binning"?: string;
+    "quartiles"?: string;
+    "hideOutliers"?: boolean;
+    "showMean"?: boolean;
+    "meanLine"?: boolean;
+}
+
+export interface DistributionProfile {
+    "bins"?: DistributionBin[] | null;
+    "boxes"?: DistributionBox[] | null;
+    "binning"?: string;
+    "quartiles"?: string;
 }
 
 export interface Freeze {

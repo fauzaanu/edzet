@@ -1,5 +1,6 @@
 <script lang="ts">
   import { tick, untrack } from 'svelte'
+  import DistributionFields, { distributionDraft, prepareDistribution } from './DistributionFields.svelte'
   import XYFields from './XYFields.svelte'
   import { xyChart } from './chartXY'
   import ChartView from './ChartView.svelte'
@@ -15,7 +16,7 @@
   import { supportsElapsed } from './chartElapsed'
   import { ChartReview } from './chartReview.svelte'
   import { chartSource } from './chartSource'
-  import { rangeRef } from './refs'
+  import { rangeCols, rangeRef } from './refs'
   import { clampRange, MAX_CELL_TEXT, saveChart, sheetsOf, type Chart, type Workbook } from './workbook'
 
   let { ctl, chart, documentId, version, baseline, conflict, ondone }: {
@@ -43,6 +44,7 @@
   const scale = $derived(appliedScale(axis, type, stacking))
   let theme = $state(initial?.theme ?? '')
   let points = $state<ChartPoint[]>(initial?.points?.slice() ?? [])
+  let distributionForm = $state(distributionDraft(initial?.distribution))
   let showMarkers = $state(!initial?.hideMarkers)
   const originalSource = untrack(() => {
     const tab = chartSheetIndex(ctl, initial?.sourceSheet)
@@ -69,7 +71,15 @@
   const stale = $derived(ctl.sheet !== sheet)
   const source = $derived(chartSource(target, xyChart(type), rowSeries))
   const range = $derived(source.range)
-  const data = $derived(range && !stale ? liveChart(ctl, range, headers, type, initial?.legacy, { extend, orientation, sourceSheet, spacing, hideMarkers: !showMarkers }) : null)
+  const sourceHint = $derived.by(() => {
+    if (type === 'box') return 'One box per column. Skip columns with A1:A10,C1:D10.'
+    if (type === 'histogram' || type === 'pareto') return 'Use one numeric column, such as B1:B20.'
+    if (rowSeries) return 'Use one rectangle. The first row supplies labels when the range has multiple rows.'
+    return xyChart(type) ? 'Use one rectangle for all series.' : 'Skip columns with A1:A10,C1:D10. Keep the same rows.'
+  })
+  const prepared = $derived(prepareDistribution(type, distributionForm, range ? range.columns?.length ?? rangeCols(range) : 0))
+  const distribution = $derived(prepared.options)
+  const data = $derived(range && !stale && !prepared.problem ? liveChart(ctl, range, headers, type, initial?.legacy, { distribution, extend, orientation, sourceSheet, spacing, hideMarkers: !showMarkers }) : null)
 
   const selected = $derived(data?.series.find(s => s.column === selectedColumn) ?? data?.series[0])
   const active = $derived(overrides.find(s => s.column === selected?.column))
@@ -94,7 +104,7 @@
     if ((rowSeries && points.length) || !source.range || !data || data.problem || plot?.invalid || stale || conflict) return
     return {
       ...initial, id, schema: CHART_SCHEMA, type, headers, orientation, extend: extend || undefined,
-      scale, theme: theme || undefined, points: applied.length ? applied : undefined,
+      distribution, scale, theme: theme || undefined, points: applied.length ? applied : undefined,
       spacing: supportsElapsed(type) ? spacing : undefined,
       hideMarkers: type === 'line' && !showMarkers ? true : undefined,
       stacking: (stackable(type) || type === 'combo') && mode !== 'grouped' ? mode : undefined,
@@ -130,6 +140,7 @@
     stackAreas = initial?.type === 'combo' && initial.stacking === 'stacked'
     spacing = initial?.spacing || 'category'
     axis = { ...initial?.scale }
+    distributionForm = distributionDraft(initial?.distribution)
     theme = initial?.theme ?? ''
     points = initial?.points?.slice() ?? []
     showMarkers = !initial?.hideMarkers
@@ -212,7 +223,7 @@
     {/if}
     <div class="source">
       <label>Range <input dir="ltr" bind:value={target} aria-describedby="source-hint" /></label>
-      <span id="source-hint">{rowSeries ? 'Use one rectangle. The first row supplies labels when the range has multiple rows.' : xyChart(type) ? 'Use one rectangle for all series.' : 'Skip columns with A1:A10,C1:D10. Keep the same rows.'}</span>
+      <span id="source-hint">{sourceHint}</span>
     </div>
     <div class="source">
       <div class="options"><label><input type="checkbox" bind:checked={extend} aria-describedby={extend ? 'growth-hint' : undefined} /> Extend automatically</label></div>
@@ -227,6 +238,9 @@
         <option value="none">No headers</option>
       </select>
     </label>
+    {#if selectedType?.family === 'distribution'}
+      <DistributionFields {type} bind:draft={distributionForm} />
+    {/if}
     <label>Title <input dir="auto" bind:value={title} maxlength={MAX_CELL_TEXT} placeholder="Optional" /></label>
     {#if data}
       <ChartStyleFields {data} {fields} bind:points bind:theme round={type === 'pie' || type === 'doughnut'} />
@@ -305,7 +319,7 @@
       {/if}
     </div>
   {:else}
-    <p class="empty" role="alert">{stale ? 'The sheet changed. Reopen the chart to continue.' : missingSource ? 'Source sheet unavailable. Choose another sheet to reconnect this chart.' : source.problem}</p>
+    <p class="empty" role="alert">{stale ? 'The sheet changed. Reopen the chart to continue.' : missingSource ? 'Source sheet unavailable. Choose another sheet to reconnect this chart.' : source.problem || prepared.problem}</p>
   {/if}
   <div class="actions">
     <button type="button" class="ghost" onclick={reset}>Reset</button>

@@ -331,3 +331,26 @@ func TestXLSXChartStylePersistence(t *testing.T) {
 		}
 	}
 }
+
+func TestDistributionXLSXLoss(t *testing.T) {
+	wb := sampleWorkbook()
+	sh := wb.Sheets[0]
+	other := sh.Charts[0]
+	sh.Charts = []Chart{{ID: "dist", Type: "histogram", Range: "B1:B3", Schema: ChartSchema}, other}
+	var buf bytes.Buffer
+	report, err := WriteXLSXWithReport(&buf, wb)
+	if err != nil || report.Charts != 1 || len(report.Losses) != 1 || report.Losses[0].Code != "distribution_chart" {
+		t.Fatal(report, err)
+	}
+	back, err := ReadXLSX(buf.Bytes())
+	if err != nil || len(back.Sheets[0].Charts) != 1 || back.Sheets[0].Charts[0].ID != other.ID {
+		t.Fatal("lost other editable chart", err)
+	}
+	if WriteXLSX(io.Discard, wb) == nil {
+		t.Fatal("silent loss")
+	}
+	sh.Charts[0].Range = "#REF!"
+	if err := wb.Validate(); err != nil {
+		t.Fatal(err)
+	}
+}

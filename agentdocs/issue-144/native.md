@@ -13,4 +13,7 @@ Generated from the native chart registry. See [the evidence ledger](README.md) f
 | Stepped area | category?, value+ | grouped, stacked, percent | ✓ | – | – | ✓ | ✓ |
 | Doughnut | category?, weight |  | – | – | ✓ | ✓ | ✓ |
 | Scatter | x, y |  | – | – | – | – | – |
+| Histogram | value |  | – | – | – | ✓ | – |
+| Pareto | value |  | – | – | – | ✓ | – |
+| Box and whisker | value+ |  | – | – | – | ✓ | – |
 | Bubble | x, y, size |  | – | – | – | – | – |

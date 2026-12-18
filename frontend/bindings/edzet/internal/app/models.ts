@@ -96,6 +96,7 @@ export interface ChartCellDelta {
  * leaving a property alone from explicitly clearing its value.
  */
 export interface ChartChange {
+    "distribution"?: spreadsheets$0.DistributionOptions | null;
     "extend"?: boolean | null;
     "orientation"?: string | null;
     "sourceSheet"?: string | null;
@@ -235,6 +236,8 @@ export interface ChartPreviewRequest {
 }
 
 export interface ChartProfile {
+    "sourceCells"?: string[] | null;
+    "sourceCount"?: number;
     "id": string;
     "sheet": string;
     "version": number;
@@ -242,6 +245,11 @@ export interface ChartProfile {
 }
 
 export interface ChartProfileRequest {
+    "type"?: string;
+    "distribution"?: spreadsheets$0.DistributionOptions | null;
+    "markIndex"?: number | null;
+    "offset"?: number;
+    "version"?: number;
     "extend"?: boolean;
     "orientation"?: string;
     "id": string;

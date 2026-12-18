@@ -20,6 +20,25 @@ export function checkProfile(profile: ChartPreview, data: ChartData, plot: Chart
   if (profile.seedRange !== data.seedRange || (data.effectiveRange && profile.range !== data.effectiveRange)) disagreement('the automatic range')
   if ((profile.orientation === 'rows') !== !!data.rowSeries) disagreement('the series orientation')
   if ((profile.sourceSheet || '') !== (data.sourceSheet || '')) disagreement('the source sheet')
+  const distribution = data.distribution?.profile
+  const saved = profile.distribution
+  if (distribution || saved) {
+    if (!distribution || !saved || distribution.quartiles !== saved.quartiles || distribution.binning !== saved.binning ||
+        distribution.bins?.length !== saved.bins?.length || distribution.boxes?.length !== saved.boxes?.length) disagreement('the distribution')
+    distribution.bins?.forEach((bin, i) => {
+      const remote = saved.bins?.[i]
+      if (!remote || remote.count !== bin.count || !sameNumber(remote.lower, bin.lower) || !sameNumber(remote.upper, bin.upper) ||
+          !sameNumber(remote.share, bin.share) || !sameNumber(remote.cumulative, bin.cumulative)) disagreement('bin ' + (i + 1))
+    })
+    distribution.boxes?.forEach((box, i) => {
+      const remote = saved.boxes?.[i]
+      if (!remote || remote.column !== box.column || remote.count !== box.count || remote.missing !== box.missing ||
+          remote.outliers !== box.outliers) disagreement(box.column)
+      for (const key of ['min','low','q1','median','q3','high','max','mean'] as const) {
+        if (box.count && !sameNumber(remote[key], box[key])) disagreement(box.column)
+      }
+    })
+  }
   const local = plot.xy ?? data
   if (plot.scale || profile.scale) {
     const remote = profile.scale

@@ -190,6 +190,54 @@ export const CHART_TYPES = [
       "elapsed": false,
       "valueScale": false,
       "pointColors": false,
+      "disjoint": true
+    },
+    "value": "histogram",
+    "label": "Histogram",
+    "family": "distribution",
+    "variant": "frequency",
+    "roles": [
+      "value"
+    ]
+  },
+  {
+    "options": {
+      "rowSeries": false,
+      "elapsed": false,
+      "valueScale": false,
+      "pointColors": false,
+      "disjoint": true
+    },
+    "value": "pareto",
+    "label": "Pareto",
+    "family": "distribution",
+    "variant": "cumulative",
+    "roles": [
+      "value"
+    ]
+  },
+  {
+    "options": {
+      "rowSeries": false,
+      "elapsed": false,
+      "valueScale": false,
+      "pointColors": false,
+      "disjoint": true
+    },
+    "value": "box",
+    "label": "Box and whisker",
+    "family": "distribution",
+    "variant": "quartiles",
+    "roles": [
+      "value+"
+    ]
+  },
+  {
+    "options": {
+      "rowSeries": false,
+      "elapsed": false,
+      "valueScale": false,
+      "pointColors": false,
       "disjoint": false
     },
     "value": "bubble",

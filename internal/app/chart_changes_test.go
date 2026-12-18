@@ -210,3 +210,36 @@ func TestChartRefusesEmptyCrossSheetBinding(t *testing.T) {
 		t.Fatalf("changed binding to empty data: %v", err)
 	}
 }
+
+func TestDistributionProfileAndEdit(t *testing.T) {
+	ctx := t.Context()
+	w, req, _, _ := chartSetup(t)
+	index := 0
+	kind, rng := "pareto", "O1:O203"
+	options := &spreadsheets.DistributionOptions{Edges: []float64{100}}
+	in := ChartProfileRequest{ChartTarget: req.ChartTarget, Version: req.Version, Range: rng, Headers: "first", Type: kind, Distribution: options, MarkIndex: &index}
+	got := must[ChartProfile](t)(w.ProfileRange(ctx, in))
+	if len(got.Profile.Distribution.Bins) != 2 || got.SourceCount == 0 || len(got.SourceCells) != got.SourceCount {
+		t.Fatal(got)
+	}
+	req.Changes[0].Type = &kind
+	req.Changes[0].Range = &rng
+	req.Changes[0].Distribution = options
+	plan := must[ChartPlan](t)(w.PreviewChart(ctx, req))
+	apply := ChartApplyRequest{ChartPreviewRequest: req, PreviewHash: plan.PreviewHash, IdempotencyKey: "dist"}
+	options.Edges[0] = 1
+	if _, err := w.ApplyChartChanges(ctx, apply); !errors.Is(err, model.ErrConflict) {
+		t.Fatal(err)
+	}
+	options.Edges[0] = 100
+	saved := must[ChartApplied](t)(w.ApplyChartChanges(ctx, apply))
+	if _, err := w.ProfileRange(ctx, in); !errors.Is(err, model.ErrConflict) {
+		t.Fatal(err)
+	}
+	req.Version = saved.Version
+	req.Changes = []ChartChange{{Op: "patch", ChartID: "a", Distribution: &spreadsheets.DistributionOptions{Bins: 3}}}
+	plan = must[ChartPlan](t)(w.PreviewChart(ctx, req))
+	if plan.Changes[0].Before.Distribution.Edges[0] != 100 || plan.Changes[0].After.Distribution.Bins != 3 {
+		t.Fatal(plan)
+	}
+}
