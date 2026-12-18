@@ -6,6 +6,8 @@
   import { chartLayers, patchSeries, type ChartSeries } from './chartLayers'
   import { stackable, stackingFor } from './chartStacks'
   import { CHART_SCHEMA } from './chartRegistry'
+  import ChartScaleFields from './ChartScaleFields.svelte'
+  import { appliedScale, supportsScale, type ChartScale } from './chartScale'
   import ChartStyleFields from './ChartStyleFields.svelte'
   import { chartPalette, pointFields, type ChartPoint } from './chartStyle'
   import { CHART_TYPES, chartType, liveChart } from './chart'
@@ -35,6 +37,8 @@
     [item.label, item.value, item.family, item.variant].join(' ').toLowerCase().includes(query.trim().toLowerCase())))
   let stacking = $state(untrack(() => stackingFor(type, initial?.stacking)))
   let spacing = $state(initial?.spacing || 'category')
+  let axis = $state<ChartScale>({ ...initial?.scale })
+  const scale = $derived(appliedScale(axis, type, stacking))
   let theme = $state(initial?.theme ?? '')
   let points = $state<ChartPoint[]>(initial?.points?.slice() ?? [])
   let showMarkers = $state(!initial?.hideMarkers)
@@ -64,7 +68,7 @@
   const fields = $derived(data ? pointFields(type, data, !!range && range.start.col !== range.end.col) : [])
   const applied = $derived(points.filter(point => fields.some(field => field.column === point.column)))
   const palette = $derived(chartPalette(theme))
-  const plot = $derived(data ? chartLayers(data, type, series, stacking, theme, applied) : null)
+  const plot = $derived(data ? chartLayers(data, type, series, stacking, theme, applied, scale) : null)
   const defaultColor = $derived(palette[(selected && data ? data.series.indexOf(selected) : 0) % palette.length])
 
   function patch(change: Partial<ChartSeries>) {
@@ -76,7 +80,7 @@
     if (!source.range || !data || data.problem || plot?.invalid || stale || conflict) return
     return {
       ...initial, id, schema: CHART_SCHEMA, type, headers,
-      theme: theme || undefined, points: applied.length ? applied : undefined,
+      scale, theme: theme || undefined, points: applied.length ? applied : undefined,
       spacing: supportsElapsed(type) ? spacing : undefined,
       hideMarkers: type === 'line' && !showMarkers ? true : undefined,
       stacking: stackable(type) && stacking !== 'grouped' ? stacking : undefined,
@@ -110,6 +114,7 @@
     query = ''
     stacking = stackingFor(type, initial?.stacking)
     spacing = initial?.spacing || 'category'
+    axis = { ...initial?.scale }
     theme = initial?.theme ?? ''
     points = initial?.points?.slice() ?? []
     showMarkers = !initial?.hideMarkers
@@ -153,6 +158,9 @@
           <option value="percent">100% stacked</option>
         </select>
       </label>
+    {/if}
+    {#if supportsScale(type, stacking)}
+      <ChartScaleFields bind:scale={axis} line={type === 'line'} />
     {/if}
     {#if supportsElapsed(type)}
       <label>Horizontal spacing

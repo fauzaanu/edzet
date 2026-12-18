@@ -17,6 +17,13 @@ function sameNumber(a?: number | null, b?: number | null) {
 
 export function checkProfile(profile: ChartPreview, data: ChartData, plot: ChartPlot) {
   const local = plot.xy ?? data
+  if (plot.scale || profile.scale) {
+    const remote = profile.scale
+    const axis = plot.scale
+    if (!remote || !axis || !sameNumber(remote.min, axis.min) || !sameNumber(remote.max, axis.max) ||
+        !sameNumber(remote.crossing, axis.crossing) || (remote.logBase || 0) !== (axis.logBase || 0) ||
+        remote.grid !== axis.grid || !remote.ticks?.length || remote.labels?.length !== remote.ticks.length) disagreement('the value axis')
+  }
   if (profile.header !== data.header || profile.rows !== data.labels.length ||
       profile.series !== (plot.xy?.layers.length ?? data.series.length) || profile.included !== local.included ||
       (profile.denominator != null && !sameNumber(profile.denominator, data.total))) disagreement()

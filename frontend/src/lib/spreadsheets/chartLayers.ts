@@ -1,6 +1,7 @@
 // Resolve combo overrides against live source columns. The array order controls
 // the default palette, while an explicit colour and axis belong to the field.
 import type { ChartSeries } from '../../../bindings/edzet/internal/spreadsheets/models'
+import { resolveScale, type ChartScale } from './chartScale'
 import { xyChart, xyPlot } from './chartXY'
 import { chartStacks, stackingFor } from './chartStacks'
 import { chartPalette, pointColors, type ChartPoint } from './chartStyle'
@@ -42,12 +43,13 @@ export function linearTrend(values: (number | null)[]) {
   return { count, start, end, first, last }
 }
 
-export function chartLayers(data: ChartData, type: ChartType, overrides?: ChartSeries[] | null, stacking?: string, theme?: string, points?: ChartPoint[] | null) {
+export function chartLayers(data: ChartData, type: ChartType, overrides?: ChartSeries[] | null, stacking?: string, theme?: string, points?: ChartPoint[] | null, spec?: ChartScale | null) {
   const palette = chartPalette(theme)
   const { colors, suspended } = pointColors(data, points)
   const xy = xyChart(type) ? xyPlot(data, type, overrides, palette) : null
   const mode = stackingFor(type, stacking)
   const stacks = chartStacks(data, mode)
+  const resolved = resolveScale(data, type, mode, spec)
   const bounds = { primary: [0, 0], secondary: [0, 0] }
   let columns = 0
   const layers = data.series.map((series, index) => {
@@ -86,10 +88,10 @@ export function chartLayers(data: ChartData, type: ChartType, overrides?: ChartS
     return { ...series, ...stack, mark, secondary, color, error, fit, problem, slot }
   })
   return {
-    layers, columns, mode, xy, palette, colors, suspended, problem: xy?.problem || stacks.problem,
+    layers, columns, mode, xy, palette, colors, suspended, scale: resolved.scale, problem: xy?.problem || stacks.problem || resolved.problem,
     // Series order defines the legend, not paint order. Lines stay above bars.
     paint: type === 'combo' ? ['column', 'area', 'line'].flatMap(mark => layers.filter(layer => layer.mark === mark)) : layers,
-    invalid: !!xy?.problem || !!stacks.problem || layers.some(layer => !!layer.problem),
+    invalid: !!xy?.problem || !!stacks.problem || !!resolved.problem || layers.some(layer => !!layer.problem),
     primary: axis(bounds.primary), secondary: axis(bounds.secondary),
     hasPrimary: layers.some(layer => !layer.secondary), hasSecondary: layers.some(layer => layer.secondary),
   }

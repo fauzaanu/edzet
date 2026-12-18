@@ -39,6 +39,7 @@ let Layers
 let XY
 let elapsed
 let review
+let scale
 let chartSource
 
 before(async () => {
@@ -62,6 +63,7 @@ before(async () => {
   Ch = await server.ssrLoadModule('/src/lib/spreadsheets/chart.ts')
   Layers = await server.ssrLoadModule('/src/lib/spreadsheets/chartLayers.ts')
   chartSource = (await server.ssrLoadModule('/src/lib/spreadsheets/chartSource.ts')).chartSource
+  scale = await server.ssrLoadModule('/src/lib/spreadsheets/chartScale.ts')
   review = await server.ssrLoadModule('/src/lib/spreadsheets/chartReview.svelte.ts')
   elapsed = await server.ssrLoadModule('/src/lib/spreadsheets/chartElapsed.ts')
   XY = await server.ssrLoadModule('/src/lib/spreadsheets/chartXY.ts')
@@ -849,5 +851,59 @@ test('chart palettes preserve unique category keys and explicit series colors', 
     const plot = Layers.chartLayers({ ...data, labels }, 'pie', [], '', 'ember', points)
     assert.equal(plot.suspended, 1)
     assert.equal(plot.colors.size, 0)
+  }
+})
+
+test('numeric axes retain exact endpoints and crossing, format ticks and reject hidden observations', () => {
+  const ctl = new C.SheetController(() => {})
+  ctl.load(book({ D5: 'Day', F5: 'Revenue', F6: '1', F7: '2', F8: '3' }))
+  const data = Ch.liveChart(ctl, chartSource('D5:D8,F5:F8').range, 'first', 'line')
+  const spec = { min: 1, max: 6, crossing: 2, grid: 'off', format: 'currency', decimals: 1 }
+  const plot = Layers.chartLayers(data, 'line', [], 'grouped', '', [], spec)
+  assert.deepEqual(plot.scale.ticks, [1, 2, 3, 4, 5, 6])
+  assert.equal(plot.scale.labels[1], 'MVR 2.0')
+  assert.equal(plot.scale.grid, false)
+  assert.equal(scale.scalePosition(plot.scale, plot.scale.crossing), 0.2)
+  assert.throws(() => review.checkProfile({ scale: { ...plot.scale, crossing: 3 } }, data, plot), /value axis/)
+  const resolve = (overrides, type = 'line', mode = 'grouped') => scale.resolveScale(data, type, mode, overrides)
+  for (const [format, first] of Object.entries({ number: '1.00', percent: '100.00%', scientific: '1.00e+00', currency: 'MVR 1.00', '': '1' })) {
+    assert.equal(resolve({ min: 1, max: 6, format }).scale.labels[0], first)
+  }
+  const tied = resolve({ min: 0.25, max: 5.25, format: 'scientific', decimals: 1 })
+  assert.deepEqual(tied.scale.labels, ['2.5e-01', '1.2e+00', '2.2e+00', '3.2e+00', '4.2e+00', '5.2e+00'])
+  assert.match(resolve({ max: 1.5 }).problem, /F7/)
+  assert.match(resolve({ min: 2 }).problem, /F6/)
+  assert.match(resolve({ crossing: 5 }).problem, /crossing/)
+  assert.match(resolve({ min: 1 }, 'horizontal').problem, /zero baseline/)
+  assert.match(resolve({ crossing: 1 }, 'area').problem, /zero baseline/)
+  assert.match(resolve({ grid: 'off' }, 'column', 'stacked').problem, /unstacked/)
+  assert.match(resolve({ format: 'number', max: 1e20 }).problem, /too long/)
+  assert.match(resolve({ format: 'percent', max: Number.MAX_VALUE }).problem, /numeric range/)
+  assert.match(resolve({ format: 'currency', min: 0.001, logBase: 10 }).problem, /rounds to zero/)
+  for (const bad of [{ logBase: 1 }, { min: Infinity }, { format: 'invalid' }, { grid: 'invalid' }, { decimals: 1.5 }, { decimals: 7 }]) assert.ok(resolve(bad).problem)
+  assert.equal(scale.appliedScale(spec, 'step'), undefined)
+  assert.equal(scale.appliedScale({ min: undefined }, 'line'), undefined)
+  assert.deepEqual(scale.appliedScale({ logBase: 2, crossing: 1, grid: 'off' }, 'column'), { grid: 'off' })
+})
+
+test('logarithmic scales reject nonpositive values and preserve precise relative distances at floating point limits', () => {
+  const source = chartSource('D6:D9,F6:F9').range
+  const resolve = (values, logBase) => {
+    const data = Ch.chartData(source, (r, c) => c === 5 && values[r - 5] != null ? F.num(values[r - 5]) : F.EMPTY, 'none', 'line')
+    return scale.resolveScale(data, 'line', 'grouped', { logBase })
+  }
+  const axis = resolve([1, null, 100, 1000], 10).scale
+  assert.deepEqual(axis.ticks, [1, 10, 100, 1000])
+  assert.equal(axis.crossing, 1)
+  assert.ok(Math.abs(scale.scalePosition(axis, 10) - 1 / 3) < 1e-14)
+  assert.match(resolve([1, null, null, 0], 10).problem, /F9.*positive/)
+  for (const [lo, hi, base] of [[0, 0, 0], [0, Number.MIN_VALUE, 0], [-Number.MAX_VALUE, Number.MAX_VALUE, 0],
+    [Number.MIN_VALUE, Number.MAX_VALUE, 2], [Number.MAX_VALUE, Number.MAX_VALUE, 10], [Number.MIN_VALUE, Number.MIN_VALUE, 10]]) {
+    const { scale: axis, problem } = resolve([lo, hi], base)
+    assert.ok(axis, problem)
+    assert.equal(scale.scalePosition(axis, axis.min), 0)
+    assert.equal(scale.scalePosition(axis, axis.max), 1)
+    assert.ok(axis.ticks.length >= 2 && axis.ticks.length <= 10)
+    assert.ok(axis.ticks.every((t, i) => Number.isFinite(t) && (!i || t > axis.ticks[i - 1])))
   }
 })

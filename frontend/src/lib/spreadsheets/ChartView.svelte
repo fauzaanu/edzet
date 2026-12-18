@@ -3,6 +3,7 @@
   import type { ChartLayer, ChartPlot } from './chartLayers'
   import { pageSize, type ChartReview } from './chartReview.svelte'
   import XYPlot from './XYPlot.svelte'
+  import { scalePosition } from './chartScale'
   import { dateTicks, dateX, markerVisible } from './chartElapsed'
   import { numberText, serialDate } from './formula'
 
@@ -15,13 +16,15 @@
   const height = 240
   const horizontal = $derived(type === 'horizontal')
   const round = $derived(circular(type))
-  const left = $derived(horizontal ? 78 : 64)
+  const scale = $derived(review?.profile?.scale ?? plot.scale)
+  const tickWidth = $derived(Math.max(0, ...((scale?.labels ?? []).map(t => t.length * 7))))
+  const left = $derived(horizontal ? 78 : Math.max(64, tickWidth + 10))
   const bottom = 208
-  const right = $derived(width - (plot.hasSecondary ? 64 : horizontal ? 32 : 14))
+  const right = $derived(width - (plot.hasSecondary ? 64 : horizontal ? Math.max(32, tickWidth / 2 + 2) : 14))
   const count = $derived(Math.max(1, data.labels.length))
   const origin = $derived(horizontal ? 14 : left)
   const band = $derived((horizontal ? bottom - origin : right - left) / count)
-  const dateLeft = 66
+  const dateLeft = $derived(Math.max(left + 2, 66))
   const dateRight = width - 40
   const category = (i: number) => data.elapsed ? dateX(data.elapsed, i, dateLeft, dateRight) : origin + band * (i + 0.5)
   const dense = $derived(data.labels.length * data.series.length > 500)
@@ -32,9 +35,19 @@
     // Normalize first so a large positive and negative pair cannot overflow the span.
     const { min, max } = secondary ? plot.secondary : plot.primary
     const unit = Math.max(Math.abs(min), Math.abs(max))
-    const ratio = (v / unit - min / unit) / (max / unit - min / unit)
+    const ratio = scale ? scalePosition(scale, v) : (v / unit - min / unit) / (max / unit - min / unit)
     return horizontal ? left + ratio * (right - left) : bottom - ratio * 194
   }
+  const axisTicks = $derived.by(() => {
+    let last = -Infinity
+    return (scale?.ticks ?? []).map((tick, i) => {
+      const label = scale?.labels?.[i] ?? ''
+      const pos = position(tick, false)
+      const visible = Math.abs(pos - last) >= (horizontal ? tickWidth + 6 : 15)
+      if (visible) last = pos
+      return { pos, label, visible }
+    })
+  })
   const slices = $derived(round ? pieSlices(data, width / 2, height / 2, 108, type === 'doughnut' ? 60 : 0) : [])
   function sliceColor(i: number) {
     return plot.colors.get(data.series[0]?.column)?.get(slices[i].label) ?? plot.palette[i % plot.palette.length]
@@ -161,7 +174,19 @@
           {/if}
         {/each}
       {:else}
-        {#if horizontal}
+        {#if scale}
+          {#each axisTicks as tick, i (i)}
+            {#if scale.grid}
+              <path d={horizontal ? 'M' + tick.pos + ',14V' + bottom : 'M' + left + ',' + tick.pos + 'H' + right} stroke="var(--line)" />
+            {/if}
+            {#if tick.visible}
+              <text x={horizontal ? tick.pos : left - 6} y={horizontal ? 228 : tick.pos + 4}
+                text-anchor={horizontal ? 'middle' : 'end'}>{tick.label}</text>
+            {/if}
+          {/each}
+          {@const crossing = position(scale.crossing, false)}
+          <path d={horizontal ? 'M' + crossing + ',14V' + bottom : 'M' + left + ',' + crossing + 'H' + right} stroke="var(--muted)" />
+        {:else if horizontal}
           {#each plot.primary.ticks as t, i (i)}
             <line x1={position(t, false)} x2={position(t, false)} y1="14" y2={bottom} stroke={t ? 'var(--line)' : 'var(--muted)'} />
             <text x={position(t, false)} y="228" text-anchor="middle">{short(t)}</text>
@@ -231,6 +256,9 @@
   {#if plot.suspended}<p class="review">{plot.suspended} point colors suspended due to missing or duplicate category labels.</p>{/if}
   {#if data.series.length}
     <p data-selectable>{summary}</p>
+    {#if scale}
+      <p>{scale.logBase ? 'Logarithmic axis · Base ' + numberText(scale.logBase) : 'Linear axis'} · Crossing {numberText(scale.crossing)}{scale.min > 0 || scale.max < 0 ? ' · Zero is outside the axis.' : ''}</p>
+    {/if}
     {#if profile}
       <details>
         <summary>Preview details</summary>
