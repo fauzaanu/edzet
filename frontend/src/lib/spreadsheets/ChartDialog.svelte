@@ -8,7 +8,8 @@
   import { CHART_SCHEMA } from './chartRegistry'
   import { CHART_COLORS, CHART_TYPES, chartType, liveChart } from './chart'
   import type { SheetController } from './controller.svelte'
-  import { parseRange, rangeRef } from './refs'
+  import { chartSource } from './chartSource'
+  import { rangeRef } from './refs'
   import { clampRange, MAX_CELL_TEXT, saveChart, sheetsOf, type Chart } from './workbook'
 
   let { ctl, chart, ondone }: { ctl: SheetController; chart?: Chart; ondone: (saved?: boolean) => void } = $props()
@@ -38,7 +39,8 @@
   let bubble = $state.raw<ChartSeries[]>(originalSeries('bubble'))
   let selectedColumn = $state('')
   const stale = $derived(ctl.sheet !== sheet)
-  const range = $derived(parseRange(target))
+  const source = $derived(chartSource(target, xyChart(type)))
+  const range = $derived(source.range)
   const data = $derived(range && !stale ? liveChart(ctl, range, headers, type, initial?.legacy) : null)
 
   const selected = $derived(data?.series.find(s => s.column === selectedColumn) ?? data?.series[0])
@@ -57,14 +59,14 @@
 
   function apply(event: SubmitEvent) {
     event.preventDefault()
-    if (!range || !data || data.problem || plot?.invalid || stale || ctl.locked) return
+    if (!source.range || !data || data.problem || plot?.invalid || stale || ctl.locked) return
     const next: Chart = {
       ...initial, id: initial?.id ?? crypto.randomUUID(), schema: CHART_SCHEMA, type, headers,
       stacking: stackable(type) && stacking !== 'grouped' ? stacking : undefined,
       series: series?.length ? series : undefined,
       primaryTitle: type === 'combo' || xyChart(type) ? primaryTitle.trim() || undefined : undefined,
       secondaryTitle: type === 'combo' || xyChart(type) ? secondaryTitle.trim() || undefined : undefined,
-      range: rangeRef(range), title: title.trim() || undefined, description: description.trim() || undefined, legacy: undefined,
+      range: source.ref, title: title.trim() || undefined, description: description.trim() || undefined, legacy: undefined,
     }
     ctl.change(wb => saveChart(sheetsOf(wb)[index], next, !!initial))
     ondone(true)
@@ -116,7 +118,10 @@
         </select>
       </label>
     {/if}
-    <label>Range <input dir="ltr" bind:value={target} /></label>
+    <div class="source">
+      <label>Range <input dir="ltr" bind:value={target} aria-describedby="source-hint" /></label>
+      <span id="source-hint">{xyChart(type) ? 'Use one rectangle for all series.' : 'Skip columns with A1:A10,C1:D10. Keep the same rows.'}</span>
+    </div>
     <label>Headers
       <select bind:value={headers}>
         <option value="auto">Detect automatically</option>
@@ -183,7 +188,7 @@
   {#if data && plot}
     <div class="preview"><ChartView {data} {type} {title} {description} {plot} {primaryTitle} {secondaryTitle} filtered={!!ctl.hiddenRows.size} /></div>
   {:else}
-    <p class="empty" role="alert">{stale ? 'The sheet changed. Reopen the chart to continue.' : 'Enter a valid range such as A1:B10. The first column provides the labels.'}</p>
+    <p class="empty" role="alert">{stale ? 'The sheet changed. Reopen the chart to continue.' : source.problem}</p>
   {/if}
   <div class="actions">
     <button type="button" class="ghost" onclick={reset}>Reset</button>
@@ -198,6 +203,7 @@
   .fields { display: grid; align-content: start; gap: 14px; }
   label { display: grid; min-inline-size: 0; gap: 5px; font-size: var(--fs-12); color: var(--muted); font-weight: 500; }
   label input, label select { min-inline-size: 0; inline-size: 100%; min-block-size: var(--h-control); border-color: var(--bezel); font-variant-numeric: tabular-nums; }
+  .source { display: grid; gap: 4px; color: var(--muted); font-size: var(--fs-12); min-inline-size: 0; }
   .combo { gap: 9px; }
   .pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   .series { padding-block-start: 9px; border-block-start: 1px solid var(--line); }

@@ -37,6 +37,7 @@ let C
 let Ch
 let Layers
 let XY
+let chartSource
 
 before(async () => {
   server = await createServer({
@@ -58,6 +59,7 @@ before(async () => {
   C = await server.ssrLoadModule('/src/lib/spreadsheets/controller.svelte.ts')
   Ch = await server.ssrLoadModule('/src/lib/spreadsheets/chart.ts')
   Layers = await server.ssrLoadModule('/src/lib/spreadsheets/chartLayers.ts')
+  chartSource = (await server.ssrLoadModule('/src/lib/spreadsheets/chartSource.ts')).chartSource
   XY = await server.ssrLoadModule('/src/lib/spreadsheets/chartXY.ts')
 })
 
@@ -693,4 +695,44 @@ test('XY structural edits shift all bound roles and expose deleted dependencies 
   assert.deepEqual(wb.sheets[0].charts[0].series, [{ xColumn: 'B', column: 'D', sizeColumn: 'E' }])
   W.shiftCells(wb, 0, 'col', 4, -1)
   assert.equal(wb.sheets[0].charts[0].range, '#REF!')
+})
+
+test('disjoint chart bindings read only selected columns and retain original cell identities', () => {
+  for (const invalid of ['A1:A3,C1:C4', 'B1:B3,A1:A3', 'A1:B3,B1:D3', 'A1:A3,', 'A1:A3,Data!C1:C3', 'A1:A3,C1:ZZ3']) {
+    assert.ok(chartSource(invalid).problem, invalid)
+  }
+  assert.match(chartSource('A1:A3,C1:C3', true).problem, /rectangle/)
+  const { range, ref } = chartSource('$a1:a3, C1:C3, d1:d3, XFD1:XFD3')
+  assert.equal(ref, 'A1:A3,C1:D3,XFD1:XFD3')
+  const ctl = new C.SheetController(() => {})
+  ctl.load(book({ A1: 'Month', A2: 'May', A3: 'June', B2: '99999', C1: 'Total', C2: '8', C3: '2',
+    D1: 'Rate', D2: '=""', D3: '0.5', XFD1: 'Cost', XFD2: '=1/0', XFD3: '150' }))
+  const data = Ch.liveChart(ctl, range, 'auto', 'combo')
+  assert.deepEqual(data.labels, ['May', 'June'])
+  assert.deepEqual(data.series.map(s => s.column), ['C', 'D', 'XFD'])
+  assert.deepEqual(data.series.map(s => s.values), [[8, 2], [null, 0.5], [null, 150]])
+  assert.deepEqual(data.excluded, { formulaEmpty: 1, error: 1 })
+  const pie = Ch.liveChart(ctl, range, 'auto', 'pie')
+  assert.equal(pie.total, 10)
+  assert.deepEqual(pie.excluded, { unusedSeries: 4 })
+  const huge = chartSource('A1:A50001,XFD1:XFD50001').range
+  assert.match(Ch.chartData(huge, () => assert.fail('read before validation')).problem, /100,000/)
+})
+
+test('disjoint chart edits move each span and style, undo a deleted dependency and survive reopen', () => {
+  const ctl = new C.SheetController(() => {})
+  ctl.load(book({}, { charts: [{ id: 'totals', type: 'combo', range: 'A1:A3,C1:D3', series: [{ column: 'D', mark: 'line' }] }] }))
+  ctl.change(wb => W.shiftCells(wb, 0, 'col', 1, 1))
+  assert.equal(ctl.sheet.charts[0].range, 'A1:A3,D1:E3')
+  assert.equal(ctl.sheet.charts[0].series[0].column, 'E')
+  ctl.change(wb => W.shiftCells(wb, 0, 'row', 2, 1))
+  assert.equal(ctl.sheet.charts[0].range, 'A1:A4,D1:E4')
+  ctl.change(wb => W.shiftCells(wb, 0, 'col', 0, -1))
+  assert.equal(ctl.sheet.charts[0].range, '#REF!')
+  ctl.undo()
+  const copy = book({}, { charts: JSON.parse(JSON.stringify(ctl.sheet.charts)) })
+  assert.equal(copy.sheets[0].charts[0].range, 'A1:A4,D1:E4')
+  W.shiftCells(copy, 0, 'col', 1, -2)
+  assert.equal(copy.sheets[0].charts[0].range, 'A1:C4')
+  assert.deepEqual(copy.sheets[0].charts[0].series, [{ column: 'C', mark: 'line' }])
 })

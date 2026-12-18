@@ -14,6 +14,8 @@
   import ChartDialog from './ChartDialog.svelte'
   import ChartView from './ChartView.svelte'
   import { chartLayers } from './chartLayers'
+  import { chartSource } from './chartSource'
+  import { xyChart } from './chartXY'
   import { CHART_SCHEMA } from './chartRegistry'
   import { chartType, liveChart, revealChart } from './chart'
   import { SheetController } from './controller.svelte'
@@ -339,7 +341,7 @@
   const charts = $derived.by(() => {
     void ctl.revision
     return (ctl.sheet?.charts ?? []).map(chart => {
-      const range = parseRange(chart.range)
+      const { range } = chartSource(chart.range, xyChart(chart.type))
       const type = chartType(chart.type)
       const data = range && type && supportedChart(chart) ? liveChart(ctl, range, chart.headers, type, chart.legacy) : null
       return { chart, type, data, plot: data && type ? chartLayers(data, type, chart.series, chart.stacking) : null }

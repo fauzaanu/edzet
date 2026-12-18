@@ -221,5 +221,8 @@ test('chart calls follow the sheet and chart during dispatch without changing th
   assert.deepEqual(helpers.callTarget('edzet_apply_chart_changes', args({ id: 'book',
     changes: [{ chartId: 'sales', range: 'Data!B2:D9' }] })).item,
   { sheet: 'Data', chartId: 'sales', range: 'B2:D9' })
+  assert.deepEqual(helpers.callTarget('edzet_apply_chart_changes', args({ id: 'book',
+    changes: [{ chartId: 'monthly', range: "'Sales, Q2'!B2:B9, D2:E9" }] })).item,
+  { sheet: 'Sales, Q2', chartId: 'monthly', range: 'B2:B9' })
   presence.end('charts')
 })

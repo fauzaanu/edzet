@@ -1,6 +1,7 @@
 // Workbook editing operations. Each change returns a Patch that history.ts
 // can undo and redo. The model mirrors internal/spreadsheets (model.go).
 import type { Chart, Sheet, Style, Workbook } from '../../../bindings/edzet/internal/spreadsheets/models'
+import { chartSource } from './chartSource'
 import { defaultXY, xyChart } from './chartXY'
 import { adjustFormula, compareValues, isFormula, renameSheetInFormula, shiftFormula, type Evaluator, type Value } from './formula'
 import { MAX_COLUMNS, MAX_ROWS, cellRef, columnName, normalizeRange, parseCell, parseRange, rangeRef, type Cell, type Range } from './refs'
@@ -390,7 +391,11 @@ export function shiftCells(wb: Workbook, sheetIndex: number, axis: 'row' | 'col'
   sheet.validation = (sheet.validation ?? []).flatMap(v => { const range = adjust(v.range); return range ? [{ ...v, range }] : [] })
   sheet.conditional = (sheet.conditional ?? []).flatMap(c => { const range = adjust(c.range); return range ? [{ ...c, range }] : [] })
   sheet.charts = (sheet.charts ?? []).map(chart => {
-    const range = adjust(chart.range) || '#REF!'
+    // Losing a span could silently promote another series to labels.
+    const parts = chart.range.split(',').map(adjust)
+    if (parts.includes(null)) return { ...chart, range: '#REF!' }
+    const source = chartSource(parts.join(','), xyChart(chart.type))
+    const range = source.ref ?? '#REF!'
     if (axis !== 'col' || range === '#REF!' || range === chart.range) return { ...chart, range }
     if (xyChart(chart.type)) {
       const before = parseRange(chart.range)
@@ -413,12 +418,11 @@ export function shiftCells(wb: Workbook, sheetIndex: number, axis: 'row' | 'col'
       return { ...chart, range, series }
     }
     if (!chart.series?.length) return { ...chart, range }
-    const source = parseRange(range)
     const series = chart.series.flatMap(style => {
       const moved = move({ row: 0, col: columnIndexOf(style.column) })
-      if (!moved || !source) return []
+      if (!moved || !source.range) return []
       // Deleting the label column can promote a former value column to labels.
-      if (source.start.col !== source.end.col && moved.col === source.start.col) return []
+      if (source.range.start.col !== source.range.end.col && moved.col === source.range.start.col) return []
       return [{ ...style, column: columnName(moved.col) }]
     })
     return { ...chart, range, series }

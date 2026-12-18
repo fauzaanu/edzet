@@ -1,7 +1,8 @@
 // Chart bindings mirror the Go preview engine. Live edits use the grid evaluator.
+import type { ChartRange } from './chartSource'
 import type { SheetController } from './controller.svelte'
 import { isFormula, numberText, valueText, type Value } from './formula'
-import { columnName, rangeCols, rangeRows, type Range } from './refs'
+import { columnName, rangeCols, rangeRows } from './refs'
 
 import { CHART_TYPES, type ChartType } from './chartRegistry'
 export { CHART_TYPES, type ChartType }
@@ -38,17 +39,17 @@ export function chartType(type: string): ChartType | undefined {
   return type === 'bar' ? 'column' : CHART_TYPES.find(item => item.value === type)?.value
 }
 
-export function liveChart(ctl: SheetController, range: Range, headers: string | undefined, type: ChartType, legacy = false) {
+export function liveChart(ctl: SheetController, range: ChartRange, headers: string | undefined, type: ChartType, legacy = false) {
   return chartData(range, (row, col) => ctl.value({ row, col }),
     headers === 'first' || headers === 'none' ? headers : 'auto', type, legacy,
     (row, col) => isFormula(ctl.raw({ row, col })))
 }
 
-export function chartData(range: Range, value: (row: number, col: number) => Value,
+export function chartData(range: ChartRange, value: (row: number, col: number) => Value,
   headers: Headers = 'auto', type: ChartType = 'column', legacy = false,
   formula?: (row: number, col: number) => boolean): ChartData {
   const rows = rangeRows(range)
-  const cols = rangeCols(range)
+  const cols = range.columns?.length ?? rangeCols(range)
   const single = cols === 1
   const xy = type === 'scatter' || type === 'bubble'
   const firstCol = single || xy ? 0 : 1
@@ -60,7 +61,8 @@ export function chartData(range: Range, value: (row: number, col: number) => Val
     data.problem = 'Choose a smaller range with at most 100,000 cells and 256 value columns.'
     return data
   }
-  const cell = (r: number, c: number) => value(range.start.row + r, range.start.col + c)
+  const sourceCol = (c: number) => range.columns?.[c] ?? range.start.col + c
+  const cell = (r: number, c: number) => value(range.start.row + r, sourceCol(c))
   const top = Array.from({ length: cols - firstCol }, (_, i) => cell(0, i + firstCol))
   data.header = headers === 'first' || (headers === 'auto' && rows > 1 &&
     top.every(v => v.kind === 'text' && v.text.trim() !== ''))
@@ -71,7 +73,7 @@ export function chartData(range: Range, value: (row: number, col: number) => Val
   let oldZeros = 0
   const oldHeader = legacy && rows > 1 && top.slice(0, 13 - firstCol).some(v => v.kind === 'text')
   for (let c = firstCol; c < cols; c++) {
-    const column = columnName(range.start.col + c)
+    const column = columnName(sourceCol(c))
     const label = data.header ? valueText(top[c - firstCol]) : ''
     const name = label.trim() ? label : 'Series ' + (data.series.length + 1)
     const values: (number | null)[] = []
@@ -92,7 +94,7 @@ export function chartData(range: Range, value: (row: number, col: number) => Val
         data.included++
       } else if (v.kind === 'empty') gap = 'blank'
       else if (v.kind === 'bool') gap = 'boolean'
-      else if (v.kind === 'text') gap = !v.text && (!formula || formula(range.start.row + r, range.start.col + c)) ? 'formulaEmpty' : 'text'
+      else if (v.kind === 'text') gap = !v.text && (!formula || formula(range.start.row + r, sourceCol(c))) ? 'formulaEmpty' : 'text'
       else gap = 'error'
       if (gap) data.excluded[gap] = (data.excluded[gap] ?? 0) + 1
       gaps.push(gap)
