@@ -3,6 +3,7 @@ import { radarPlot, type RadarPlot } from './chartRadar'
 import { marketPlot, type MarketOptions, type MarketPlot } from './chartMarket'
 import { buildLocalGraphPlot, isGraphChart, type GraphNodeTableSource, type GraphOptions, type GraphPlot } from './chartGraph'
 import { buildLocalMapPlot, isMapChart, type MapOptions, type MapPlot } from './chartMap'
+import { buildLocalHierarchyPlot, isHierarchyChart, type HierarchyOptions, type HierarchyPlot, type HierarchySummary } from './chartHierarchy'
 import { stagePlot } from './chartStages'
 import type { Stage } from '../../../bindings/edzet/internal/spreadsheets/models'
 import { distributionPlot, type DistributionOptions, type DistributionPlot } from './chartDistribution'
@@ -28,6 +29,7 @@ interface ChartDisplay {
   graph?: GraphOptions | null
   graphNodeSource?: GraphNodeTableSource | null
   map?: MapOptions | null
+  hierarchy?: HierarchyOptions | null
   sheetNames?: readonly string[]
   subtotals?: string[] | null
   distribution?: DistributionOptions | null
@@ -42,6 +44,7 @@ export interface ChartData {
   market?: MarketPlot
   graph?: GraphPlot
   map?: MapPlot
+  hierarchy?: HierarchyPlot
   categoryColumn?: string
   categoryGaps?: (string | undefined)[]
   stages?: Stage[]
@@ -184,6 +187,18 @@ export function chartData(physical: ChartRange, value: (row: number, col: number
     data.problem = plot.problem
     return data
   }
+  if (isHierarchyChart(type)) {
+    const plot = buildLocalHierarchyPlot(range, value, headers, type, display.hierarchy, formula)
+    data.hierarchy = plot
+    data.header = plot.header
+    data.firstRow = plot.firstRow
+    data.labels = Array.from({ length: plot.rows }, (_, i) => String(i + 1))
+    data.series = plot.columns.map(col => ({ name: col.name, column: col.column, values: [], gaps: [] }))
+    data.included = plot.included
+    data.excluded = plot.excluded as ChartData['excluded']
+    data.problem = plot.problem
+    return data
+  }
   const sourceCol = (c: number) => range.columns?.[c] ?? range.start.col + c
   const fieldID = (c: number) => rowSeries ? String(sourceCol(c) + 1) : columnName(sourceCol(c))
   const read = <T>(fn: (row: number, col: number) => T, r: number, c: number) =>
@@ -293,8 +308,27 @@ export function chartData(physical: ChartRange, value: (row: number, col: number
   return data
 }
 
-export function chartSummary(data: ChartData, type: ChartType, mapSummaryOverride?: import('./chartMap').MapSummary) {
+export function chartSummary(
+  data: ChartData,
+  type: ChartType,
+  mapSummaryOverride?: import('./chartMap').MapSummary,
+  hierarchySummaryOverride?: HierarchySummary,
+) {
   const excluded = Object.entries(data.excluded).map(([key, n]) => n + ' ' + reasons[key as Reason])
+  const hierarchySummary = hierarchySummaryOverride ?? data.hierarchy?.scene?.summary
+  if (hierarchySummary) {
+    const s = hierarchySummary
+    return [
+      `${s.nodeCount} ${s.nodeCount === 1 ? 'node' : 'nodes'}`,
+      `${s.leafCount} ${s.leafCount === 1 ? 'leaf' : 'leaves'}`,
+      `Total ${numberText(s.totalValue)}`,
+      `Sort ${s.sort || 'source'}`,
+      `Depth ${s.maxDepth}`,
+      data.header ? 'First row as headers' : 'No headers',
+      ...(s.zeroCount ? [`${s.zeroCount} zero-value`] : []),
+      ...(excluded.length ? ['Excluded ' + excluded.join(', ')] : []),
+    ].join(' · ')
+  }
   if (data.graph?.scene) {
     const s = data.graph.scene.summary
     return [

@@ -1,11 +1,12 @@
 // Manual inspector requests only. Never send the workbook over the chart bridge.
 import * as Service from '../../../bindings/edzet/internal/desktop/spreadsheetservice'
 import type { ChartCellDelta, ChartJobInfo, ChartJobRef, ChartJobRequest } from '../../../bindings/edzet/internal/app/models'
-import type { Chart, ChartPage, GraphScenePage, MapScenePage, Workbook } from '../../../bindings/edzet/internal/spreadsheets/models'
+import type { Chart, ChartPage, GraphScenePage, HierarchyScenePage, MapScenePage, Workbook } from '../../../bindings/edzet/internal/spreadsheets/models'
 import { loadGraphScene, validateGraphScenePage, type GraphScene, type LoadGraphSceneOptions } from './chartGraph'
+import { loadHierarchyScene, validateHierarchyScenePage, type HierarchyScene, type LoadHierarchySceneOptions } from './chartHierarchy'
 import { loadMapScene, validateMapScenePage, type LoadMapSceneOptions, type MapScene } from './chartMap'
 
-export type { ChartJobInfo, ChartPage, GraphScene, GraphScenePage, MapScene, MapScenePage }
+export type { ChartJobInfo, ChartPage, GraphScene, GraphScenePage, HierarchyScene, HierarchyScenePage, MapScene, MapScenePage }
 export type ChartJobInput = {
   id: string
   version: number
@@ -59,11 +60,12 @@ export function chartJobRequest(input: ChartJobInput): ChartJobRequest {
 }
 
 type Bridge = Pick<typeof Service, 'OpenChartJob' | 'ReadChartPage' | 'ReleaseChartJob'> &
-  Partial<Pick<typeof Service, 'ReadChartGraphPage' | 'ReadChartMapPage'>>
+  Partial<Pick<typeof Service, 'ReadChartGraphPage' | 'ReadChartMapPage' | 'ReadChartHierarchyPage'>>
 type Opening = ReturnType<Bridge['OpenChartJob']>
 type Reading = ReturnType<Bridge['ReadChartPage']>
 type GraphReading = ReturnType<typeof Service.ReadChartGraphPage>
 type MapReading = ReturnType<typeof Service.ReadChartMapPage>
+type HierarchyReading = ReturnType<typeof Service.ReadChartHierarchyPage>
 
 function refOf({ id, version, handle }: ChartJobInfo): ChartJobRef {
   return { id, version, handle }
@@ -77,6 +79,7 @@ export class ChartJobClient {
   private reading?: Reading
   private graphReading?: GraphReading
   private mapReading?: MapReading
+  private hierarchyReading?: HierarchyReading
   private sequence = 0
   private inFlight = 0
 
@@ -246,6 +249,54 @@ export class ChartJobClient {
     )
   }
 
+  /** Reads one byte-bounded hierarchy scene page from the active preview job. */
+  async hierarchyPage(offset: number): Promise<HierarchyScenePage | undefined> {
+    const job = this.job
+    if (!job?.profile) throw new Error('Open a chart preview first.')
+    if (!this.bridge.ReadChartHierarchyPage) throw new Error('Hierarchy scene paging is unavailable.')
+    if (job.expiresAt <= Date.now()) {
+      void this.close()
+      throw new Error('Chart preview expired. Refresh the inspector.')
+    }
+    if (!Number.isSafeInteger(offset) || offset < 0) {
+      throw new Error('Invalid hierarchy scene offset.')
+    }
+    if (this.inFlight >= 2) throw new Error('Wait for the current chart page to finish.')
+    void this.hierarchyReading?.cancel()
+    const sequence = ++this.sequence
+    const request = { ...refOf(job), sequence, offset }
+    const call = this.hierarchyReading = this.bridge.ReadChartHierarchyPage(request)
+    this.inFlight++
+    try {
+      const page = await call
+      if (this.hierarchyReading !== call) return
+      if (job.expiresAt <= Date.now()) throw new Error('Chart preview expired. Refresh the inspector.')
+      validateHierarchyScenePage(page, sequence, offset)
+      return page
+    } catch (error) {
+      if (this.hierarchyReading === call) {
+        void this.close()
+        throw error
+      }
+    } finally {
+      this.inFlight--
+      if (this.hierarchyReading === call) this.hierarchyReading = undefined
+    }
+  }
+
+  /** Sequentially pages and merges the complete hierarchy scene for the open job. */
+  async hierarchyScene(options: Omit<LoadHierarchySceneOptions, 'startSequence' | 'checkSequence'> = {}): Promise<HierarchyScene | undefined> {
+    const job = this.job
+    if (!job?.profile) throw new Error('Open a chart preview first.')
+    return loadHierarchyScene(
+      offset => {
+        if (this.job !== job) return Promise.resolve(undefined)
+        return this.hierarchyPage(offset)
+      },
+      { ...options, checkSequence: false },
+    )
+  }
+
   close(): Promise<void> {
     const job = this.job
     this.job = undefined
@@ -253,10 +304,12 @@ export class ChartJobClient {
     void this.reading?.cancel()
     void this.graphReading?.cancel()
     void this.mapReading?.cancel()
+    void this.hierarchyReading?.cancel()
     this.opening = undefined
     this.reading = undefined
     this.graphReading = undefined
     this.mapReading = undefined
+    this.hierarchyReading = undefined
     return job ? this.release(job) : Promise.resolve()
   }
 

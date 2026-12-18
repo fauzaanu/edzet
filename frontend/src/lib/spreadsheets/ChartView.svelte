@@ -5,6 +5,7 @@
   import RadarView from './RadarView.svelte'
   import MarketView from './MarketView.svelte'
   import GraphView from './GraphView.svelte'
+  import HierarchyView from './HierarchyView.svelte'
   import MapView, { type MapCameraPatch } from './MapView.svelte'
   import StageView from './StageView.svelte'
   import DistributionView from './DistributionView.svelte'
@@ -14,8 +15,9 @@
   import { dateTicks, dateX, markerVisible } from './chartElapsed'
   import { numberText, serialDate } from './formula'
 
-  let { data, review, ondrill, onmapcamera, onmapresetcamera, type, title = '', description = '', theme = '', plot, primaryTitle, secondaryTitle }: {
+  let { data, review, ondrill, onmapcamera, onmapresetcamera, onhierarchyroot, type, title = '', description = '', theme = '', plot, primaryTitle, secondaryTitle }: {
     ondrill?: (ref: string) => void; onmapcamera?: (patch: MapCameraPatch) => void; onmapresetcamera?: () => void
+    onhierarchyroot?: (rootId: string) => void
     review?: ChartReview; plot: ChartPlot; primaryTitle?: string; secondaryTitle?: string
     data: ChartData; type: ChartType; title?: string; description?: string; theme?: string
   } = $props()
@@ -71,7 +73,7 @@
     if (layer.fit) info.push('linear trend (n = ' + layer.fit.count + ')')
     return info.join(' · ')
   }))
-  const summary = $derived(plot.xy?.summary ?? chartSummary(data, type, review?.mapScene?.summary ?? review?.profile?.map ?? undefined) + (plot.mode === 'percent'
+  const summary = $derived(plot.xy?.summary ?? chartSummary(data, type, review?.mapScene?.summary ?? review?.profile?.map ?? undefined, review?.hierarchyScene?.summary ?? review?.profile?.hierarchy ?? undefined) + (plot.mode === 'percent'
     ? ' · Positive and negative values each use their own total per category. Zeros remain zero.'
     : plot.mixed ? ' · Only areas stack. Each axis has separate positive and negative totals.'
     : plot.mode === 'stacked' ? ' · Positive and negative values stack separately.' : ''))
@@ -202,6 +204,17 @@
       oncamera={onmapcamera}
       onresetcamera={onmapresetcamera}
     />
+  {:else if data.hierarchy && (review?.hierarchyScene || data.hierarchy.scene)}
+    <HierarchyView
+      scene={(review?.hierarchyScene ?? data.hierarchy.scene)!}
+      palette={plot.palette}
+      label={description || title || type + ' chart'}
+      allNodes={data.hierarchy.allNodes}
+      loading={!!review?.hierarchyLoading}
+      progress={review?.hierarchyProgress}
+      {ondrill}
+      ondrillroot={onhierarchyroot}
+    />
   {:else if data.stages}
     <StageView {data} stages={data.stages} palette={plot.palette} label={description || title || type + ' chart'} funnel={type === 'funnel'} {ondrill} />
   {:else if data.distribution}
@@ -324,7 +337,7 @@
     {/if}
     {#if !data.problem && !plot.problem && plot.columns && barW < 1.5}<p>{horizontal ? 'Bars' : 'Columns'} overlap at this scale. See source data for exact values.</p>{/if}
     {#if data.filtered}<p class="review">Temporary sheet filters do not change chart data.</p>{/if}
-    {#if !data.graph && !data.map && data.labels.length && (!review || profile)}
+    {#if !data.graph && !data.map && !data.hierarchy && data.labels.length && (!review || profile)}
       <details bind:open={expanded}>
         <summary>Source data</summary>
         {#if expanded}

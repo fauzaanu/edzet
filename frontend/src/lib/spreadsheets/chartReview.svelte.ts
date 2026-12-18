@@ -1,7 +1,7 @@
 import { chartCellRef, observationID } from './chartSource'
 import { errorMessage } from '../api/errors'
 import type { ChartPreview } from '../../../bindings/edzet/internal/spreadsheets/models'
-import { ChartJobClient, type ChartJobInput, type ChartPage, type GraphScene, type MapScene } from './chartJobs'
+import { ChartJobClient, type ChartJobInput, type ChartPage, type GraphScene, type HierarchyScene, type MapScene } from './chartJobs'
 import type { ChartData } from './chart'
 import type { ChartPlot } from './chartLayers'
 import { numberText } from './formula'
@@ -62,6 +62,39 @@ export function checkProfile(profile: ChartPreview, data: ChartData, plot: Chart
         (remote.markerCount ?? 0) !== (local.markerCount ?? 0) ||
         (remote.arcCount ?? 0) !== (local.arcCount ?? 0)
       ) disagreement('the map summary')
+    }
+    return
+  }
+  if (profile.hierarchy || data.hierarchy) {
+    const remote = profile.hierarchy
+    const local = data.hierarchy?.scene?.summary
+    if (!remote || !local || !data.hierarchy) disagreement('the hierarchy summary')
+    if (
+      remote.kind !== local.kind ||
+      remote.nodeCount !== local.nodeCount ||
+      remote.leafCount !== local.leafCount ||
+      remote.rootCount !== local.rootCount ||
+      remote.maxDepth !== local.maxDepth ||
+      (remote.zeroCount ?? 0) !== (local.zeroCount ?? 0) ||
+      (remote.sort || 'source') !== (local.sort || 'source') ||
+      (remote.rootId || '') !== (local.rootId || '') ||
+      !!remote.pathMode !== !!local.pathMode ||
+      !sameNumber(remote.totalValue, local.totalValue)
+    ) disagreement('the hierarchy summary')
+    const remoteDrill = remote.drillPath ?? []
+    const localDrill = local.drillPath ?? []
+    if (remoteDrill.length !== localDrill.length || remoteDrill.some((seg, i) => seg !== localDrill[i])) {
+      disagreement('the hierarchy drill path')
+    }
+    if (
+      profile.header !== data.header ||
+      profile.rows !== data.labels.length ||
+      profile.series !== data.hierarchy.seriesCount ||
+      profile.included !== data.hierarchy.included
+    ) disagreement()
+    const expected: Record<string, number | undefined> = data.hierarchy.excluded
+    for (const key of new Set([...Object.keys(profile.excluded ?? {}), ...Object.keys(expected)])) {
+      if ((profile.excluded?.[key] ?? 0) !== (expected[key] ?? 0)) disagreement()
     }
     return
   }
@@ -164,12 +197,16 @@ export class ChartReview {
   mapScene = $state.raw<MapScene>()
   mapLoading = $state(false)
   mapProgress = $state<{ loaded: number; total: number } | null>(null)
+  hierarchyScene = $state.raw<HierarchyScene>()
+  hierarchyLoading = $state(false)
+  hierarchyProgress = $state<{ loaded: number; total: number } | null>(null)
   offset = $state(0)
   busy = $state(true)
   problem = $state('')
   private client = new ChartJobClient()
   private graphAbort?: AbortController
   private mapAbort?: AbortController
+  private hierarchyAbort?: AbortController
   private expiry?: ReturnType<typeof setTimeout>
   private active = true
 
@@ -185,6 +222,8 @@ export class ChartReview {
       this.graphAbort = undefined
       this.mapAbort?.abort()
       this.mapAbort = undefined
+      this.hierarchyAbort?.abort()
+      this.hierarchyAbort = undefined
       void this.client.close()
     }
   }
@@ -200,12 +239,17 @@ export class ChartReview {
     this.mapScene = undefined
     this.mapLoading = false
     this.mapProgress = null
+    this.hierarchyScene = undefined
+    this.hierarchyLoading = false
+    this.hierarchyProgress = null
     this.busy = false
     clearTimeout(this.expiry)
     this.graphAbort?.abort()
     this.graphAbort = undefined
     this.mapAbort?.abort()
     this.mapAbort = undefined
+    this.hierarchyAbort?.abort()
+    this.hierarchyAbort = undefined
     void this.client.close()
   }
 
@@ -220,6 +264,8 @@ export class ChartReview {
         await this.readGraph()
       } else if (info.profile.map) {
         await this.readMap()
+      } else if (info.profile.hierarchy) {
+        await this.readHierarchy()
       } else {
         await this.read(0)
       }
@@ -281,6 +327,34 @@ export class ChartReview {
       if (!controller.signal.aborted) this.fail(cause)
     } finally {
       if (this.mapAbort === controller) this.mapAbort = undefined
+    }
+  }
+
+  private async readHierarchy() {
+    if (!this.active || !this.profile?.hierarchy) return
+    this.busy = true
+    this.hierarchyLoading = true
+    this.hierarchyProgress = null
+    this.hierarchyAbort?.abort()
+    const controller = new AbortController()
+    this.hierarchyAbort = controller
+    try {
+      const scene = await this.client.hierarchyScene({
+        signal: controller.signal,
+        onProgress: (loaded, total) => {
+          if (this.active && !controller.signal.aborted) {
+            this.hierarchyProgress = { loaded, total }
+          }
+        },
+      })
+      if (!this.active || controller.signal.aborted || !scene) return
+      this.hierarchyScene = scene
+      this.hierarchyLoading = false
+      this.busy = false
+    } catch (cause) {
+      if (!controller.signal.aborted) this.fail(cause)
+    } finally {
+      if (this.hierarchyAbort === controller) this.hierarchyAbort = undefined
     }
   }
 

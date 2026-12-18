@@ -1,10 +1,20 @@
 import type { AnalysisSpec, ForecastOptions, Sheet } from '../../../bindings/edzet/internal/spreadsheets/models'
 import type { AnalysisResult } from '../../../bindings/edzet/internal/app/models'
+import {
+  getInferenceTestMeta,
+  INFERENCE_MAX_RESAMPLES,
+  INFERENCE_MIN_RESAMPLES,
+  inferenceAdjustments,
+  inferenceAlternatives,
+  inferenceTests,
+  isInferenceTest,
+  normalizeInferenceOptions,
+} from './analysisInference'
 import { columnIndex, columnName, parseRange, rangeCols, rangeRef, rangeRows, type Range } from './refs'
 
 export type { AnalysisResult, AnalysisSpec }
 export const maxRecipes = 64
-export const methods = { summary: 'Summary', correlation: 'Correlation', regression: 'Linear regression', model: 'Multiple regression', forecast: 'Forecast', crosstab: 'Cross tabulation', pivot: 'Pivot table' }
+export const methods = { summary: 'Summary', correlation: 'Correlation', regression: 'Linear regression', model: 'Multiple regression', forecast: 'Forecast', hypothesis: 'Hypothesis testing', crosstab: 'Cross tabulation', pivot: 'Pivot table' }
 export const families = { linear: 'Linear', binomial: 'Binomial (logit)', poisson: 'Poisson (log)' }
 export const forecastModels = { naive: 'Naïve', seasonalNaive: 'Seasonal naïve', smoothing: 'Simple smoothing', arima: 'ARIMA' }
 export const forecastGrains = { hour: 'Hour', day: 'Day', week: 'Week (Monday)', month: 'Month', quarter: 'Quarter', year: 'Year' }
@@ -13,6 +23,10 @@ export const forecastGaps = { reject: 'Reject', carry: 'Carry forward' }
 export const measures = { sum: 'Sum', count: 'Count', mean: 'Mean', min: 'Minimum', max: 'Maximum' }
 const metrics: Record<string, string> = {
   forecast: 'Forecast',
+  welch_t: 'Welch t-test', student_t: 'Student t-test', paired_t: 'Paired t-test',
+  mann_whitney: 'Mann–Whitney U', wilcoxon_signed: 'Wilcoxon signed-rank',
+  anova: 'One-way ANOVA', anova_contrast: 'ANOVA contrast (Welch)',
+  chi_square: 'Chi-square', fisher_exact: 'Fisher exact',
   coefficient: 'Coefficient', coefficientSE: 'Standard error', coefficientLower95: 'Lower 95%', coefficientUpper95: 'Upper 95%',
   rank: 'Rank', deviance: 'Deviance', dispersion: 'Dispersion', iterations: 'Iterations',
   rowTotal: 'Row total', columnTotal: 'Column total', grandTotal: 'Grand total',
@@ -36,6 +50,7 @@ export function metricLabel(metric: string, method?: string) {
 const statuses: Record<string, string> = {
   rankDeficient: 'Constant X', insufficientDF: 'No residual degrees of freedom', constantOutcome: 'Constant Y',
   perfectFit: 'Perfect fit', leverageOne: 'Unit leverage',
+  insufficient: 'Insufficient data', constant: 'Constant',
 }
 
 export function statusLabel(status: string) {
@@ -51,7 +66,11 @@ export function supported(spec: AnalysisSpec) {
       Object.hasOwn(forecastModels, spec.forecast.model) &&
       Object.hasOwn(forecastGrains, spec.forecast.grain) &&
       Object.hasOwn(forecastDuplicates, spec.forecast.duplicates) &&
-      Object.hasOwn(forecastGaps, spec.forecast.gaps))
+      Object.hasOwn(forecastGaps, spec.forecast.gaps)) &&
+    (spec.method !== 'hypothesis' || !!spec.inference &&
+      Object.hasOwn(inferenceTests, spec.inference.test) &&
+      (!spec.inference.alternative || Object.hasOwn(inferenceAlternatives, spec.inference.alternative)) &&
+      (!spec.inference.adjust || Object.hasOwn(inferenceAdjustments, spec.inference.adjust)))
 }
 
 export function newRecipe(range: Range): AnalysisSpec {
@@ -100,6 +119,8 @@ export function analysisSpec(draft: AnalysisSpec): AnalysisSpec {
       }
       spec.forecast = next
     }
+  } else if (method === 'hypothesis') {
+    spec.inference = normalizeInferenceOptions(draft.inference, values?.length ?? 0, groups?.length ?? 0)
   } else if (method === 'pivot') {
     const fields = [...(groups ?? []), ...(draft.columns ?? [])]
     spec.dateBins = Object.fromEntries(Object.entries(draft.dateBins ?? {}).filter(([field, bin]) => fields.includes(field) && bin))
@@ -167,10 +188,73 @@ export function analysisProblem(spec: AnalysisSpec) {
       }
     }
   }
+  if (spec.method === 'hypothesis') {
+    const inf = spec.inference
+    if (!inf || !isInferenceTest(inf.test)) return 'Choose a hypothesis test.'
+    if (spec.weight) return 'Hypothesis tests do not accept frequency weights.'
+    const alt = inf.alternative || 'two.sided'
+    if (!Object.hasOwn(inferenceAlternatives, alt)) return 'Choose a valid alternative hypothesis.'
+    const meta = getInferenceTestMeta(inf.test)
+    if (!meta.supportsOneSided && alt !== 'two.sided') {
+      return `${meta.shortLabel} uses an upper-tail omnibus test; set alternative to two-sided.`
+    }
+    const alpha = inf.alpha ?? 0.05
+    if (!(typeof alpha === 'number' && Number.isFinite(alpha) && alpha > 0 && alpha < 1)) {
+      return 'Enter a significance level α strictly between 0 and 1.'
+    }
+    const adjust = inf.adjust || 'none'
+    if (!Object.hasOwn(inferenceAdjustments, adjust)) return 'Choose a valid multiple-testing adjustment.'
+    if (inf.pairId && !meta.supportsPairId) {
+      return 'Pair ID is only supported for paired t-test and Wilcoxon signed-rank.'
+    }
+    if (inf.postHoc != null && !meta.supportsPostHoc) {
+      return 'Post-hoc contrasts are only supported for one-way ANOVA.'
+    }
+    const resamples = inf.resamples ?? 0
+    if (resamples !== 0 && (!Number.isSafeInteger(resamples) || resamples < INFERENCE_MIN_RESAMPLES || resamples > INFERENCE_MAX_RESAMPLES)) {
+      return `Resamples must be 0 or an integer between ${INFERENCE_MIN_RESAMPLES} and ${INFERENCE_MAX_RESAMPLES}.`
+    }
+    if (resamples === 0 && (inf.seed ?? 0) !== 0) {
+      return `Enter ${INFERENCE_MIN_RESAMPLES}–${INFERENCE_MAX_RESAMPLES} resamples to use a random seed.`
+    }
+    if ((inf.seed ?? 0) < 0 || !Number.isSafeInteger(inf.seed ?? 0)) {
+      return 'Enter a nonnegative integer random seed.'
+    }
+    const gLen = spec.groups?.length ?? 0
+    const vLen = spec.values?.length ?? 0
+    if (!spec.values?.every(Boolean)) return 'Choose valid value columns.'
+    if (inf.test === 'welch_t' || inf.test === 'student_t' || inf.test === 'mann_whitney') {
+      const wide = gLen === 0 && vLen === 2
+      const long = gLen === 1 && vLen >= 1 && vLen <= 16
+      if (!wide && !long) {
+        return `${meta.shortLabel} requires either 2 value columns (wide) or 1 group column and 1–16 value columns (long).`
+      }
+    } else if (inf.test === 'paired_t' || inf.test === 'wilcoxon_signed') {
+      const wide = gLen === 0 && vLen === 2
+      const long = gLen === 1 && vLen >= 1 && vLen <= 16 && !!inf.pairId
+      if (!wide && !long) {
+        return `${meta.shortLabel} requires either 2 matched value columns (wide) or 1 group column, 1–16 value columns, and a Pair ID column (long).`
+      }
+    } else if (inf.test === 'anova') {
+      const long = gLen === 1 && vLen >= 1 && vLen <= 16
+      const wide = gLen === 0 && vLen >= 2 && vLen <= 16
+      if (!long && !wide) {
+        return 'One-way ANOVA requires either 1 group column and 1–16 value columns (long) or 2–16 value columns (wide).'
+      }
+    } else if (inf.test === 'chi_square' || inf.test === 'fisher_exact') {
+      if (vLen !== 2) {
+        return `${meta.shortLabel} requires exactly 2 categorical columns.`
+      }
+      if (gLen > 4) {
+        return `${meta.shortLabel} supports at most 4 stratification columns.`
+      }
+    }
+  }
   if (!spec.values?.length) return 'Choose a value field.'
   if (spec.method === 'correlation' && spec.values.length < 2) return 'Choose at least two value fields.'
   const fields = [...spec.values, ...(spec.groups ?? []), ...(spec.columns ?? []), ...(spec.weight ? [spec.weight] : [])]
   if (spec.model?.offset) fields.push(spec.model.offset)
+  if (spec.inference?.pairId) fields.push(spec.inference.pairId)
   if (new Set(fields).size !== fields.length) return 'Assign each field to only one role.'
   for (const calc of spec.calculations ?? []) fields.push(calc.left, calc.right)
   for (const field of fields) {
@@ -206,7 +290,7 @@ export function changeAnalysis(sheet: Sheet, initial?: AnalysisSpec, next?: Anal
 /** Match the engine's omitted defaults across requests and saved workbook round trips. */
 export function recipeKey(spec: AnalysisSpec) {
   const normalized = analysisSpec(spec)
-  const { groups, columns, dateBins, calculations, totals, model, forecast, extra: _extra, ...rest } = normalized
+  const { groups, columns, dateBins, calculations, totals, model, forecast, inference, extra: _extra, ...rest } = normalized
   return JSON.stringify({
     ...rest,
     model: model && [model.family, model.offset, Object.entries(model.factors ?? {}).sort(),
@@ -216,6 +300,9 @@ export function recipeKey(spec: AnalysisSpec) {
       forecast.model === 'seasonalNaive' ? forecast.season : undefined,
       forecast.model === 'smoothing' ? forecast.alpha : undefined,
       forecast.model === 'arima' ? [forecast.p ?? 0, forecast.d ?? 0, forecast.q ?? 0] : undefined],
+    inference: inference && [inference.test, inference.alternative || 'two.sided', inference.adjust || 'none',
+      inference.alpha || 0.05, inference.pairId || '', inference.test === 'anova' ? (inference.postHoc ?? true) : undefined,
+      inference.resamples || 0, inference.resamples ? (inference.seed || 0) : 0],
     groups: groups ?? [], columns: columns ?? [], totals: !!totals,
     dateBins: Object.entries(dateBins ?? {}).sort(), calculations: calculations?.map(c => [c.name, c.left, c.op, c.right]) ?? [],
   })
@@ -257,12 +344,32 @@ export function validatePage(result: AnalysisResult, expected: AnalysisPage & {
       }
     }
   }
+  if (spec.method === 'hypothesis') {
+    const rows = result.results ?? []
+    for (const row of rows) {
+      const inf = row.inference
+      if (!inf || !isInferenceTest(inf.test) || !inf.statisticName) {
+        throw new Error('The hypothesis test results are incomplete. Preview again.')
+      }
+      for (const num of [inf.effect, inf.se, inf.ciLower, inf.ciUpper, inf.statistic, inf.df1, inf.df2, inf.pValue, inf.logP, inf.adjustedP]) {
+        if (num != null && !Number.isFinite(num)) {
+          throw new Error('The hypothesis test results contain nonfinite values. Preview again.')
+        }
+      }
+    }
+  }
   if (expected.resultIndex !== undefined) {
     const row = result.results[expected.resultIndex - result.offset]
     const sources = result.sourceRows ?? []
+    const pairedLong =
+      spec.method === 'hypothesis' &&
+      (spec.inference?.test === 'paired_t' || spec.inference?.test === 'wilcoxon_signed') &&
+      (spec.groups?.length ?? 0) === 1
     const countMatches = spec.method === 'forecast'
       ? Number.isSafeInteger(sourceCount) && sourceCount >= 1 && sourceCount <= profile.rows
-      : row?.count === sourceCount
+      : pairedLong
+        ? sourceCount === (row?.count ?? -1) * 2
+        : row?.count === sourceCount
     if (!row || !countMatches || sources.length !== Math.min(200, sourceCount - (expected.sourceOffset ?? 0)) ||
       sources.some(r => !Number.isSafeInteger(r) || r < profile.firstRow || r >= profile.firstRow + profile.rows)) {
       throw new Error('The source rows do not match this result. Preview again.')
@@ -277,7 +384,10 @@ export function validatePage(result: AnalysisResult, expected: AnalysisPage & {
 }
 
 export function numericFields(spec: AnalysisSpec) {
-  const values = spec.method === 'crosstab' ? [] : (spec.values ?? []).filter(f => !Object.hasOwn(spec.model?.factors ?? {}, f))
+  const categorical =
+    spec.method === 'crosstab' ||
+    (spec.method === 'hypothesis' && (spec.inference?.test === 'chi_square' || spec.inference?.test === 'fisher_exact'))
+  const values = categorical ? [] : (spec.values ?? []).filter(f => !Object.hasOwn(spec.model?.factors ?? {}, f))
   return Array.from(new Set([...values, ...(spec.model?.offset ? [spec.model.offset] : []), ...(spec.weight ? [spec.weight] : []),
     ...(spec.calculations ?? []).flatMap(c => [c.left, c.right])]))
 }

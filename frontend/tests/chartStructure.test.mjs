@@ -503,3 +503,61 @@ test('map chart role bindings follow column/row edits and fail closed to #REF! w
   }
   assert.deepEqual(W.applyPatch(edit.wb, edit.patch, false), wb)
 })
+
+test('hierarchy chart role bindings and hypothesis pairId follow column/row edits and fail closed to #REF!', () => {
+  const wb = book('treemap', 'A1:D6', [])
+  chart(wb).headers = 'first'
+  chart(wb).hierarchy = {
+    id: 'A',
+    parent: 'B',
+    value: 'C',
+    label: 'D',
+    sort: 'descending',
+    rootId: 'root-1',
+  }
+  wb.sheets[0].charts.push({
+    id: 'sunburst-path',
+    type: 'sunburst',
+    range: 'A1:C6',
+    headers: 'first',
+    hierarchy: { id: 'A', pathSep: '/', value: 'B', label: 'C', sort: 'source' },
+  })
+  wb.sheets[0].analyses = [{
+    id: 'paired-1',
+    schema: 1,
+    method: 'hypothesis',
+    range: 'A1:D6',
+    headers: 'first',
+    groups: ['B'],
+    values: ['C'],
+    inference: { test: 'paired_t', alternative: 'two.sided', adjust: 'none', alpha: 0.05, pairId: 'A' },
+  }]
+
+  // Insert 2 columns at B -> B->D, C->E, D->F; A stays A
+  W.shiftCells(wb, 0, 'col', 1, 2)
+  assert.equal(chart(wb).range, 'A1:F6')
+  assert.deepEqual(chart(wb).hierarchy, {
+    id: 'A', parent: 'D', value: 'E', label: 'F', sort: 'descending', rootId: 'root-1',
+  })
+  assert.equal(wb.sheets[0].charts[1].range, 'A1:E6')
+  assert.deepEqual(wb.sheets[0].charts[1].hierarchy, {
+    id: 'A', pathSep: '/', value: 'D', label: 'E', sort: 'source',
+  })
+  assert.equal(wb.sheets[0].analyses[0].range, 'A1:F6')
+  assert.deepEqual(wb.sheets[0].analyses[0].groups, ['D'])
+  assert.deepEqual(wb.sheets[0].analyses[0].values, ['E'])
+  assert.equal(wb.sheets[0].analyses[0].inference.pairId, 'A')
+
+  // Deleting fixed header row flips headers to none
+  W.shiftCells(wb, 0, 'row', 0, -1)
+  assert.equal(chart(wb).headers, 'none')
+  assert.equal(wb.sheets[0].charts[1].headers, 'none')
+  assert.equal(wb.sheets[0].analyses[0].headers, 'none')
+
+  // Deleting bound column A (id / pairId) fails closed to #REF! and undo restores cleanly
+  const edit = W.structural(wb, draft => W.shiftCells(draft, 0, 'col', 0, -1))
+  assert.equal(edit.wb.sheets[0].charts[0].range, '#REF!')
+  assert.equal(edit.wb.sheets[0].charts[1].range, '#REF!')
+  assert.equal(edit.wb.sheets[0].analyses[0].range, '#REF!')
+  assert.deepEqual(W.applyPatch(edit.wb, edit.patch, false), wb)
+})

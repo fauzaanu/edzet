@@ -5,6 +5,7 @@
   import { analysisLimit, analysisProblem, analysisSpec, changeAnalysis, maxRecipes, methods, newRecipe, recipeKey, supported,
     validatePage, type AnalysisPage, type AnalysisResult, type AnalysisSpec } from './analysis'
   import { hydrateForecastOptions, loadForecastHorizons, mergeForecastPage, type ForecastPanelState } from './analysisForecast'
+  import { hydrateInferenceOptions } from './analysisInference'
   import { loadAnalysisVisual, visualGroups, type VisualGroup, type VisualPanelState } from './analysisMatrix'
   import { clampRange, sheetsOf } from './workbook'
   import { parseRange } from './refs'
@@ -26,6 +27,7 @@
   function fields(spec?: AnalysisSpec): AnalysisSpec {
     const value = spec ? structuredClone(spec) : newRecipe(seed)
     return { ...value, model: value.model ?? { family: 'linear' }, forecast: hydrateForecastOptions(value.forecast),
+      inference: hydrateInferenceOptions(value.inference),
       headers: value.headers || 'auto', quantile: value.quantile || 0.5,
       measures: value.measures?.length ? value.measures : ['sum'], showAs: value.showAs || 'value', sort: value.sort || 'source' }
   }

@@ -4,6 +4,7 @@
   import { visualDrillPage, visualGroupKey, visualGroupLabel, visualGroups, type VisualGroup, type VisualPanelState } from './analysisMatrix'
   import AnalysisMatrix from './AnalysisMatrix.svelte'
   import ForecastView from './ForecastView.svelte'
+  import InferenceView from './InferenceView.svelte'
   import { columnIndex } from './refs'
   import type { SheetController } from './controller.svelte'
 
@@ -23,6 +24,7 @@
   const regression = $derived(spec.method === 'regression')
   const model = $derived(spec.method === 'model')
   const isForecast = $derived(spec.method === 'forecast')
+  const isHypothesis = $derived(spec.method === 'hypothesis')
   const crosstab = $derived(spec.method === 'crosstab')
   const correlation = $derived(spec.method === 'correlation')
   const diagnostics = $derived(regression || model)
@@ -57,7 +59,7 @@
   const selected = $derived(page.resultIndex !== undefined ? rows[page.resultIndex - page.offset] : undefined)
   const source = $derived(result.sourceRows ?? [])
   const inputs = $derived([...new Set([...(spec.values ?? []), ...numericFields(spec)])])
-  const sourceFields = $derived([...new Set([...(spec.groups ?? []), ...(spec.columns ?? []), ...inputs])])
+  const sourceFields = $derived([...new Set([...(spec.groups ?? []), ...(spec.columns ?? []), ...(spec.inference?.pairId ? [spec.inference.pairId] : []), ...inputs])])
   const reasons = { blank: 'Blank', text: 'Text', boolean: 'Boolean', error: 'Error', formulaEmpty: 'Empty formula' }
   function display(row: number, field: string) {
     return ctl.display({ row: row - 1, col: columnIndex(field) })
@@ -76,7 +78,9 @@
   </div>
 {/snippet}
 
-{#each result.warnings ?? [] as warning}<p class="warning" role="status" data-selectable>{warning}</p>{/each}
+{#if !isHypothesis || selected}
+  {#each result.warnings ?? [] as warning}<p class="warning" role="status" data-selectable>{warning}</p>{/each}
+{/if}
 {#if selected}
   <button class="ghost sm" type="button" onclick={() => onpage({ offset: page.offset })}>Back to results</button>
   <p data-selectable>
@@ -155,6 +159,8 @@
     {:else if forecastRows?.length}
       <ForecastView {result} rows={forecastRows} {ctl} onselect={onpage} />
     {/if}
+  {:else if isHypothesis}
+    <InferenceView {result} {page} {onpage} />
   {:else}
   {#if supportsVisual}
     {#if groups.length && availableGroups.length > 1}

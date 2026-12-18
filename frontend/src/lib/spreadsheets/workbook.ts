@@ -2,6 +2,7 @@
 // can undo and redo. The model mirrors internal/spreadsheets (model.go).
 import type { Chart, Sheet, Style, Workbook } from '../../../bindings/edzet/internal/spreadsheets/models'
 import { isGraphChart } from './chartGraph'
+import { HIERARCHY_ROLE_FIELDS, isHierarchyChart } from './chartHierarchy'
 import { isMapChart, MAP_ROLE_FIELDS } from './chartMap'
 import { hasAreaPair } from './chartStacks'
 import { chartSource } from './chartSource'
@@ -428,6 +429,10 @@ export function shiftCells(wb: Workbook, sheetIndex: number, axis: 'row' | 'col'
         interactions: spec.model.interactions?.map(pair => ({ left: shift(pair.left), right: shift(pair.right) })),
         offset: spec.model.offset && shift(spec.model.offset),
       },
+      inference: spec.inference && {
+        ...spec.inference,
+        pairId: spec.inference.pairId ? shift(spec.inference.pairId) : spec.inference.pairId,
+      },
       values: spec.values?.map(shift) ?? null, weight: spec.weight && shift(spec.weight),
       dateBins: spec.dateBins && Object.fromEntries(Object.entries(spec.dateBins).map(([key, bin]) => [shift(key), bin])),
       calculations: spec.calculations?.map(c => ({ ...c, left: shift(c.left), right: shift(c.right) })),
@@ -516,6 +521,27 @@ export function shiftCells(wb: Workbook, sheetIndex: number, axis: 'row' | 'col'
         map[role] = columnName(moved.col)
       }
       return { ...chart, range, headers, map }
+    }
+    if (isHierarchyChart(chart.type) && chart.hierarchy) {
+      if (chart.range === '#REF!') return chart
+      const before = chartSource(chart.range).range
+      if (!before) return { ...chart, range: '#REF!' }
+      const spans = chart.range.split(',')
+      const parts = spans.map(adjust)
+      if (parts.includes(null)) return { ...chart, range: '#REF!' }
+      const range = chartSource(parts.join(',')).ref
+      if (!range) return { ...chart, range: '#REF!' }
+      const headers = axis === 'row' && chart.headers === 'first' && !move(before.start) ? 'none' : chart.headers
+      if (axis !== 'col') return { ...chart, range, headers }
+      const hierarchy = { ...chart.hierarchy }
+      for (const role of HIERARCHY_ROLE_FIELDS) {
+        const name = hierarchy[role]
+        if (!name) continue
+        const moved = move({ row: before.start.row, col: columnIndexOf(name) })
+        if (!moved) return { ...chart, range: '#REF!' }
+        hierarchy[role] = columnName(moved.col)
+      }
+      return { ...chart, range, headers, hierarchy }
     }
     if (chart.type === 'radar') {
       const before = chartSource(chart.range).range

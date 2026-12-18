@@ -288,3 +288,114 @@ test('forecast recipes normalize model-specific options, validate bounds, round-
   assert.throws(() => A.validatePage({ ...pageResult, sourceCount: 261, sourceRows: Array.from({ length: 61 }, (_, i) => 202 + i) }, expected), /source rows/)
   assert.throws(() => A.validatePage({ ...pageResult, results: rows.slice().reverse() }, { ...expected, resultIndex: undefined, sourceOffset: undefined }), /out of order/)
 })
+
+test('hypothesis testing recipes normalize, validate all 8 tests, preserve recipeKey, and support long paired drill-through', () => {
+  const baseWelch = {
+    id: 'hyp-1', schema: 1, method: 'hypothesis', range: 'A1:D40', headers: 'first',
+    groups: ['A'], values: ['B'],
+    inference: { test: 'welch_t', alternative: 'two.sided', adjust: 'none', alpha: 0.05, resamples: 0, seed: 0 },
+    sourceVersion: 4, sourceHash: 'fp-hyp',
+  }
+  const normalized = A.analysisSpec({ ...baseWelch, weight: 'D', columns: ['C'], model: { family: 'linear' } })
+  assert.equal(normalized.weight, undefined)
+  assert.equal(normalized.columns, undefined)
+  assert.equal(normalized.model, undefined)
+  assert.equal(A.supported(normalized), true)
+  assert.equal(A.analysisProblem(normalized), '')
+  assert.deepEqual(A.numericFields(normalized), ['B'])
+  assert.equal(A.metricLabel('anova_contrast', 'hypothesis'), 'ANOVA contrast (Welch)')
+  assert.equal(A.statusLabel('insufficient'), 'Insufficient data')
+
+  // Wide Welch, Long Paired, Wide ANOVA, Chi-square, Fisher exact
+  const wideWelch = A.analysisSpec({ ...baseWelch, groups: [], values: ['B', 'C'] })
+  assert.equal(A.analysisProblem(wideWelch), '')
+
+  const longPaired = A.analysisSpec({
+    ...baseWelch, groups: ['B'], values: ['C'],
+    inference: { test: 'paired_t', alternative: 'greater', adjust: 'none', alpha: 0.05, pairId: 'A', resamples: 500, seed: 42 },
+  })
+  assert.equal(A.analysisProblem(longPaired), '')
+  assert.equal(longPaired.inference.pairId, 'A')
+  assert.equal(longPaired.inference.resamples, 500)
+  assert.equal(longPaired.inference.seed, 42)
+
+  const anova = A.analysisSpec({
+    ...baseWelch, groups: ['A'], values: ['B'],
+    inference: { test: 'anova', alternative: 'two.sided', adjust: 'holm', alpha: 0.05 },
+  })
+  assert.equal(A.analysisProblem(anova), '')
+  // Omitted postHoc from Go JSON round-trips to same recipeKey as postHoc: true
+  assert.equal(A.recipeKey(anova), A.recipeKey({ ...anova, inference: { ...anova.inference, postHoc: true } }))
+  assert.notEqual(A.recipeKey(anova), A.recipeKey({ ...anova, inference: { ...anova.inference, postHoc: false } }))
+
+  const chiSq = A.analysisSpec({
+    ...baseWelch, groups: ['C'], values: ['A', 'B'],
+    inference: { test: 'chi_square', alternative: 'two.sided', adjust: 'bh', alpha: 0.05 },
+  })
+  assert.equal(A.analysisProblem(chiSq), '')
+  assert.deepEqual(A.numericFields(chiSq), [])
+
+  const fisher = A.analysisSpec({
+    ...baseWelch, groups: [], values: ['A', 'B'],
+    inference: { test: 'fisher_exact', alternative: 'two.sided', adjust: 'none', alpha: 0.05 },
+  })
+  assert.equal(A.analysisProblem(fisher), '')
+  assert.deepEqual(A.numericFields(fisher), [])
+
+  // Unsupported hypothesis options rejected by supported()
+  assert.equal(A.supported({ ...normalized, inference: undefined }), false)
+  assert.equal(A.supported({ ...normalized, inference: { test: 'kruskal' } }), false)
+  assert.equal(A.supported({ ...normalized, inference: { test: 'welch_t', alternative: 'both' } }), false)
+  assert.equal(A.supported({ ...normalized, inference: { test: 'welch_t', adjust: 'bonferroni' } }), false)
+
+  // Validation matches internal/spreadsheets/analysis_inference.go
+  for (const [overrides, pattern] of [
+    [{ weight: 'D' }, /frequency weights/],
+    [{ inference: { test: 'anova', alternative: 'less', alpha: 0.05, adjust: 'holm' } }, /two-sided/],
+    [{ inference: { test: 'chi_square', alternative: 'greater', alpha: 0.05, adjust: 'none' }, values: ['A', 'B'], groups: [] }, /two-sided/],
+    [{ inference: { test: 'welch_t', alpha: 1, adjust: 'none' } }, /strictly between 0 and 1/],
+    [{ inference: { test: 'welch_t', alpha: 0, adjust: 'none' } }, /strictly between 0 and 1/],
+    [{ inference: { test: 'welch_t', pairId: 'C', alpha: 0.05, adjust: 'none' } }, /Pair ID is only supported/],
+    [{ inference: { test: 'welch_t', postHoc: true, alpha: 0.05, adjust: 'none' } }, /Post-hoc/],
+    [{ inference: { test: 'welch_t', resamples: 50, alpha: 0.05, adjust: 'none' } }, /100 and 10000/],
+    [{ inference: { test: 'welch_t', resamples: 0, seed: 7, alpha: 0.05, adjust: 'none' } }, /resamples/],
+    [{ groups: [], values: ['B'] }, /2 value columns/],
+    [{ groups: ['B'], values: ['C'], inference: { test: 'paired_t', alpha: 0.05, adjust: 'none' } }, /Pair ID/],
+    [{ groups: ['B'], values: ['C'], inference: { test: 'paired_t', pairId: 'B', alpha: 0.05, adjust: 'none' } }, /one role/],
+    [{ groups: ['B'], values: ['C'], inference: { test: 'paired_t', pairId: 'E', alpha: 0.05, adjust: 'none' } }, /instead of E/],
+    [{ groups: [], values: ['A'], inference: { test: 'fisher_exact', alpha: 0.05, adjust: 'none' } }, /2 categorical/],
+  ]) {
+    assert.match(A.analysisProblem({ ...normalized, ...overrides }), pattern)
+  }
+
+  // validatePage accepts long paired drill-through where sourceCount === 2 * row.count
+  const serverPaired = { ...longPaired, sourceVersion: 4, sourceHash: 'fp-hyp' }
+  const pairedResult = {
+    id: 'book', sheet: 'Data', version: 4, previewHash: 'hyp-hash', spec: serverPaired,
+    offset: 0, total: 1,
+    profile: { fingerprint: 'fp-hyp', firstRow: 2, rows: 39 },
+    results: [{
+      field: 'C', other: 'Pre - Post', metric: 'paired_t', count: 5, missing: 0, status: 'ok',
+      inference: { test: 'paired_t', alternative: 'greater', alpha: 0.05, effectName: 'meanPairedDifference', effect: 2.1, se: 0.5, ciLower: 1.0, statisticName: 't', statistic: 4.2, df1: 4, pValue: 0.007, logP: -4.96, adjustedP: 0.007 },
+    }],
+    sourceCount: 10,
+    sourceRows: [2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
+  }
+  const expectedPaired = { id: 'book', sheet: 'Data', version: 4, offset: 0, resultIndex: 0, sourceOffset: 0, key: A.recipeKey(longPaired), hash: 'hyp-hash' }
+  A.validatePage(pairedResult, expectedPaired)
+  assert.throws(() => A.validatePage({ ...pairedResult, sourceCount: 5, sourceRows: [2, 3, 4, 5, 6] }, expectedPaired), /source rows/)
+  assert.throws(() => A.validatePage({
+    ...pairedResult,
+    results: [{ ...pairedResult.results[0], inference: { ...pairedResult.results[0].inference, pValue: Number.NaN } }],
+  }, { ...expectedPaired, resultIndex: undefined, sourceOffset: undefined }), /nonfinite/)
+
+  // Undoable save/update/delete lifecycle
+  const sheet = W.newSheet('Exp')
+  const wb = { active: 0, sheets: [sheet] }
+  const saved = W.structural(wb, book => A.changeAnalysis(book.sheets[0], undefined, normalized))
+  assert.deepEqual(saved.wb.sheets[0].analyses, [normalized])
+  const updated = W.structural(saved.wb, book => A.changeAnalysis(book.sheets[0], normalized, anova))
+  assert.deepEqual(updated.wb.sheets[0].analyses, [anova])
+  const undone = W.applyPatch(updated.wb, updated.patch, false)
+  assert.deepEqual(undone.sheets[0].analyses, [normalized])
+})
