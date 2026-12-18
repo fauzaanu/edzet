@@ -193,22 +193,26 @@ func TestRelayUnmatchedPerIPLimitAndIdleTimeout(t *testing.T) {
 	defer c1.CloseNow()
 	c2 := dialDesk(2)
 	defer c2.CloseNow()
-	// Third unmatched room from the same IP should be closed immediately by the relay.
-	c3 := dialDesk(3)
-	defer c3.CloseNow()
-
-	readCtx, stopRead := context.WithTimeout(ctx, 200*time.Millisecond)
-	_, _, err := c3.Read(readCtx)
-	timedOut := readCtx.Err() != nil
-	stopRead()
-	if err == nil || timedOut {
-		t.Fatalf("expected 3rd unmatched room from same IP to close immediately, err=%v timedOut=%v", err, timedOut)
+	// Third unmatched room from the same IP must be rejected immediately with 429 before WebSocket upgrade.
+	room3 := strings.Repeat("3a", 32)
+	c3, resp, err := websocket.Dial(ctx, endpoint, &websocket.DialOptions{
+		HTTPHeader: http.Header{roomHeader: {room3}},
+	})
+	if c3 != nil {
+		c3.CloseNow()
+	}
+	if err == nil || resp == nil || resp.StatusCode != http.StatusTooManyRequests {
+		var code int
+		if resp != nil {
+			code = resp.StatusCode
+		}
+		t.Fatalf("expected 3rd unmatched room from same IP to fail with 429, err=%v status=%d", err, code)
 	}
 
 	// Unmatched desktop room c1 must also time out cleanly after relayUnmatchedTimeout (200ms).
 	timeoutCtx, stopTimeout := context.WithTimeout(ctx, 1*time.Second)
 	_, _, err = c1.Read(timeoutCtx)
-	timedOut = timeoutCtx.Err() != nil
+	timedOut := timeoutCtx.Err() != nil
 	stopTimeout()
 	if err == nil || timedOut {
 		t.Fatalf("expected unmatched room to expire after idle timeout, err=%v timedOut=%v", err, timedOut)

@@ -549,6 +549,12 @@ func nativeProgressiveRenderStatus(markup []byte, dirPath string, outFD int) int
 	return int(C.edzetRenderProgressivePDF(html, script, dir, C.int(outFD)))
 }
 
+// PDFEngineAvailable reports whether a PDF rendering engine is available on
+// this host. macOS cgo builds always use native WebKit.
+func PDFEngineAvailable() (bool, error) {
+	return true, nil
+}
+
 func statusError(status int) error {
 	switch status {
 	case C.EdzetPrintOK:

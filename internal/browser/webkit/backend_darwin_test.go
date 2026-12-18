@@ -225,17 +225,25 @@ func TestWebKitBackendNavigationCodecsAndUserAgent(t *testing.T) {
 
 func TestWebKitBackendDataStoreIsolationAndCookies(t *testing.T) {
 	cookieName := "edzet_wk_iso_" + strings.ReplaceAll(uuid.NewString(), "-", "")[:8]
+	var checkCookie atomic.Value
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/set" {
+			// Use a persistent cookie (MaxAge/Expires) so WebKit persists it to disk
+			// across WKWebsiteDataStore teardown/reopen; session cookies are in-memory only.
 			http.SetCookie(w, &http.Cookie{
 				Name:     cookieName,
 				Value:    "secret_val_123",
 				Path:     "/",
+				MaxAge:   3600,
+				Expires:  time.Now().Add(time.Hour),
 				HttpOnly: true,
 			})
 			w.Header().Set("Content-Type", "text/html")
 			_, _ = fmt.Fprint(w, `<!doctype html><html><head><title>SetCookie</title></head><body>ok</body></html>`)
 			return
+		}
+		if c, err := r.Cookie(cookieName); err == nil {
+			checkCookie.Store(c.Value)
 		}
 		w.Header().Set("Content-Type", "text/html")
 		_, _ = fmt.Fprint(w, `<!doctype html><html><head><title>Check</title></head><body>check</body></html>`)
@@ -245,7 +253,7 @@ func TestWebKitBackendDataStoreIsolationAndCookies(t *testing.T) {
 	storeUUID := uuid.NewString()
 	ctx := context.Background()
 
-	// Session 1: set cookie in UUID-isolated WKWebsiteDataStore.
+	// Session 1: set persistent cookie in UUID-isolated WKWebsiteDataStore.
 	rec1 := &testEventRecorder{}
 	be1 := NewBackend()
 	if err := be1.Init(ctx, browser.BackendConfig{
@@ -292,7 +300,8 @@ func TestWebKitBackendDataStoreIsolationAndCookies(t *testing.T) {
 	}
 	_ = be1.Shutdown(ctx)
 
-	// Session 2: reopen with same UUID -> cookie persists, then ClearBrowsingData wipes it.
+	// Session 2: reopen with same UUID -> open a second view and verify cookie persists,
+	// then ClearBrowsingData wipes it.
 	rec2 := &testEventRecorder{}
 	be2 := NewBackend()
 	if err := be2.Init(ctx, browser.BackendConfig{
@@ -309,18 +318,43 @@ func TestWebKitBackendDataStoreIsolationAndCookies(t *testing.T) {
 		_ = be2.Shutdown(ctx)
 	}()
 
-	cookies2, err := be2.GetCookies(ctx, "", srv.URL+"/check")
-	if err != nil {
-		t.Fatalf("GetCookies session 2 failed: %v", err)
+	if _, err := be2.OpenTab(ctx, browser.OpenTabRequest{
+		TabID:         "tab-c2",
+		InstanceToken: "tok-c2",
+		URL:           srv.URL + "/check",
+		Bounds:        &browser.ViewportRect{Width: 640, Height: 480},
+		Visible:       true,
+	}); err != nil {
+		t.Fatalf("OpenTab session 2 failed: %v", err)
 	}
+	waitForLoadedURL(t, rec2, "tab-c2", "/check")
+
+	// Poll briefly in case WebKit's NetworkProcess finishes syncing the reopened
+	// WKWebsiteDataStore cookie jar asynchronously.
+	var cookies2 []browser.Cookie
 	persisted := false
-	for _, c := range cookies2 {
-		if c.Name == cookieName {
-			persisted = true
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		cookies2, err = be2.GetCookies(ctx, "tab-c2", srv.URL+"/check")
+		if err != nil {
+			t.Fatalf("GetCookies session 2 failed: %v", err)
 		}
+		for _, c := range cookies2 {
+			if c.Name == cookieName && c.Value == "secret_val_123" {
+				persisted = true
+				break
+			}
+		}
+		if persisted || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
 	if !persisted {
-		t.Fatalf("expected cookie %q to persist across views with same UUID, got %+v", cookieName, cookies2)
+		t.Fatalf("expected cookie %q to persist across views with same UUID, got %+v (server saw %v)", cookieName, cookies2, checkCookie.Load())
+	}
+	if got, _ := checkCookie.Load().(string); got != "secret_val_123" {
+		t.Fatalf("expected session 2 HTTP request to send persisted cookie %q, got %q", cookieName, got)
 	}
 
 	if err := be2.ClearBrowsingData(ctx); err != nil {

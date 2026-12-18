@@ -44,12 +44,14 @@ type relay struct {
 }
 
 type room struct {
-	ctx            context.Context
-	cancel         context.CancelFunc
-	desktop, phone *websocket.Conn
-	ready          chan struct{}
-	creatorIP      string
-	unmatched      bool
+	ctx             context.Context
+	cancel          context.CancelFunc
+	desktop, phone  *websocket.Conn
+	desktopReserved bool
+	phoneReserved   bool
+	ready           chan struct{}
+	creatorIP       string
+	unmatched       bool
 }
 
 func clientIP(remoteAddr string) string {
@@ -75,16 +77,16 @@ func (r *relay) releaseUnmatchedLocked(s *room) {
 	}
 }
 
-func (r *relay) join(id, ip string, phone bool, c *websocket.Conn) *room {
+func (r *relay) reserve(id, ip string, phone bool) (*room, int) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	s := r.rooms[id]
 	if s == nil {
 		if len(r.rooms) >= r.maxRooms {
-			return nil
+			return nil, http.StatusServiceUnavailable
 		}
 		if ip != "" && r.unmatchedByIP[ip] >= r.maxUnmatchedPerIP {
-			return nil
+			return nil, http.StatusTooManyRequests
 		}
 		ctx, cancel := context.WithCancel(context.Background())
 		s = &room{
@@ -99,19 +101,50 @@ func (r *relay) join(id, ip string, phone bool, c *websocket.Conn) *room {
 			r.unmatchedByIP[ip]++
 		}
 	}
+	reserved := &s.desktopReserved
+	if phone {
+		reserved = &s.phoneReserved
+	}
+	if *reserved {
+		return nil, http.StatusConflict
+	}
+	*reserved = true
+	return s, 0
+}
+
+func (r *relay) abortReserve(id string, s *room, phone bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if phone {
+		s.phoneReserved = false
+	} else {
+		s.desktopReserved = false
+	}
+	if !s.desktopReserved && !s.phoneReserved {
+		r.releaseUnmatchedLocked(s)
+		if r.rooms[id] == s {
+			delete(r.rooms, id)
+		}
+		s.cancel()
+	}
+}
+
+func (r *relay) attach(s *room, phone bool, c *websocket.Conn) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if s.ctx.Err() != nil {
+		return false
+	}
 	slot := &s.desktop
 	if phone {
 		slot = &s.phone
-	}
-	if *slot != nil {
-		return nil
 	}
 	*slot = c
 	if s.desktop != nil && s.phone != nil {
 		r.releaseUnmatchedLocked(s)
 		close(s.ready)
 	}
-	return s
+	return true
 }
 
 func (r *relay) ServeHTTP(w http.ResponseWriter, req *http.Request) {
@@ -120,14 +153,19 @@ func (r *relay) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		http.Error(w, "invalid relay request", http.StatusBadRequest)
 		return
 	}
+	phone := req.URL.Path == "/v1/phone"
+	s, status := r.reserve(id, clientIP(req.RemoteAddr), phone)
+	if s == nil {
+		http.Error(w, http.StatusText(status), status)
+		return
+	}
 	c, err := websocket.Accept(w, req, nil)
 	if err != nil {
+		r.abortReserve(id, s, phone)
 		return
 	}
 	defer c.CloseNow()
-	phone := req.URL.Path == "/v1/phone"
-	s := r.join(id, clientIP(req.RemoteAddr), phone, c)
-	if s == nil {
+	if !r.attach(s, phone, c) {
 		return
 	}
 	var wg sync.WaitGroup

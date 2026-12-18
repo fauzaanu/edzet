@@ -286,6 +286,18 @@ func executableFile(path string) bool {
 	return runtime.GOOS == "windows" || info.Mode().Perm()&0111 != 0
 }
 
+// PDFEngineAvailable reports whether a headless Chromium-family browser is
+// available to render PDFs on this host. A non-nil error indicates a
+// misconfigured EDZET_PDF_BROWSER override rather than a missing browser.
+func PDFEngineAvailable() (bool, error) {
+	if _, err := findPDFBrowser(); err == errNoPDFBrowser {
+		return false, nil
+	} else if err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
 // PrintHTML reports that the native print panel is macOS-only. Elsewhere,
 // export a PDF and print it from the system PDF viewer.
 func PrintHTML([]byte) (bool, error) {

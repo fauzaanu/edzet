@@ -12,6 +12,7 @@ import (
 	"edzet/internal/ai"
 	"edzet/internal/app"
 	"edzet/internal/chat"
+	"edzet/internal/export"
 	"edzet/internal/model"
 	"edzet/internal/plugins"
 	"edzet/internal/presentations"
@@ -479,64 +480,72 @@ func TestPagesV2ProgressiveDocsSlidesAndBinaryChunks(t *testing.T) {
 	// Negotiate bin + gzip + pages_v2.
 	s.setCaps(ctx, []string{"bin", "gzip", "pages_v2"})
 
-	// 1. Progressive rich document pagesStart + page.
-	startRaw := s.Handle(ctx, encode(command{
-		request: request{Op: "pagesStart", ProjectID: p, DocumentID: note.ID},
-		Mode:    "pages",
-	}))
-	hdr, pdf0, kind, err := transport.UnpackFrame(startRaw, transport.MaxFramePayload)
-	if err != nil || kind != transport.FrameBinary || !bytes.HasPrefix(pdf0, []byte("%PDF-")) {
-		t.Fatalf("pagesStart expected 0x02 PDF, err=%v kind=0x%x len=%d hdr=%s", err, kind, len(pdf0), hdr)
-	}
-	var startMeta struct {
-		OK        bool   `json:"ok"`
-		Format    string `json:"format"`
-		PageCount int    `json:"pageCount"`
-		PageIndex int    `json:"pageIndex"`
-		Mime      string `json:"mime"`
-		Pages     []struct {
-			Width  float64 `json:"width"`
-			Height float64 `json:"height"`
-		} `json:"pages"`
-	}
-	if json.Unmarshal(hdr, &startMeta) != nil || !startMeta.OK || startMeta.Format != "pages_v2" ||
-		startMeta.PageIndex != 0 || startMeta.PageCount < 1 || startMeta.Mime != "application/pdf" || len(startMeta.Pages) != startMeta.PageCount {
-		t.Fatalf("unexpected pagesStart meta: %s", hdr)
-	}
-	// Fetch page 0 from LRU cache.
-	p0Raw := s.Handle(ctx, encode(command{
-		request: request{Op: "page", ProjectID: p, DocumentID: note.ID},
-		Version: note.Version,
-		Mode:    "pages",
-		Index:   0,
-	}))
-	p0Hdr, p0PDF, p0Kind, err := transport.UnpackFrame(p0Raw, transport.MaxFramePayload)
-	if err != nil || p0Kind != transport.FrameBinary || !bytes.Equal(p0PDF, pdf0) || !bytes.Contains(p0Hdr, []byte(`"format":"page_v2"`)) {
-		t.Fatalf("page 0 cache fetch failed: err=%v kind=0x%x hdr=%s", err, p0Kind, p0Hdr)
-	}
+	// 1 & 2. Progressive rich document + presentation slides PDF rendering.
+	t.Run("progressive_pdf", func(t *testing.T) {
+		if ok, err := export.PDFEngineAvailable(); err != nil {
+			t.Fatal(err)
+		} else if !ok {
+			t.Skip("headless PDF browser unavailable")
+		}
 
-	// 2. Progressive presentation slides: Slide 0 immediate, then Slide 1!
-	slide0Raw := s.Handle(ctx, encode(command{
-		request: request{Op: "pagesStart", ProjectID: p, DocumentID: pres.ID},
-		Mode:    "pages",
-	}))
-	s0Hdr, s0PDF, s0Kind, err := transport.UnpackFrame(slide0Raw, transport.MaxFramePayload)
-	if err != nil || s0Kind != transport.FrameBinary || !bytes.HasPrefix(s0PDF, []byte("%PDF-")) {
-		t.Fatalf("slide0 pagesStart failed: err=%v kind=0x%x hdr=%s", err, s0Kind, s0Hdr)
-	}
-	if json.Unmarshal(s0Hdr, &startMeta) != nil || startMeta.PageCount != 2 || startMeta.PageIndex != 0 {
-		t.Fatalf("expected 2 slides, got %s", s0Hdr)
-	}
-	slide1Raw := s.Handle(ctx, encode(command{
-		request: request{Op: "page", ProjectID: p, DocumentID: pres.ID},
-		Version: pres.Version,
-		Mode:    "pages",
-		Index:   1,
-	}))
-	s1Hdr, s1PDF, s1Kind, err := transport.UnpackFrame(slide1Raw, transport.MaxFramePayload)
-	if err != nil || s1Kind != transport.FrameBinary || !bytes.HasPrefix(s1PDF, []byte("%PDF-")) || !bytes.Contains(s1Hdr, []byte(`"pageIndex":1`)) {
-		t.Fatalf("slide1 fetch failed: err=%v kind=0x%x hdr=%s", err, s1Kind, s1Hdr)
-	}
+		startRaw := s.Handle(ctx, encode(command{
+			request: request{Op: "pagesStart", ProjectID: p, DocumentID: note.ID},
+			Mode:    "pages",
+		}))
+		hdr, pdf0, kind, err := transport.UnpackFrame(startRaw, transport.MaxFramePayload)
+		if err != nil || kind != transport.FrameBinary || !bytes.HasPrefix(pdf0, []byte("%PDF-")) {
+			t.Fatalf("pagesStart expected 0x02 PDF, err=%v kind=0x%x len=%d hdr=%s", err, kind, len(pdf0), hdr)
+		}
+		var startMeta struct {
+			OK        bool   `json:"ok"`
+			Format    string `json:"format"`
+			PageCount int    `json:"pageCount"`
+			PageIndex int    `json:"pageIndex"`
+			Mime      string `json:"mime"`
+			Pages     []struct {
+				Width  float64 `json:"width"`
+				Height float64 `json:"height"`
+			} `json:"pages"`
+		}
+		if json.Unmarshal(hdr, &startMeta) != nil || !startMeta.OK || startMeta.Format != "pages_v2" ||
+			startMeta.PageIndex != 0 || startMeta.PageCount < 1 || startMeta.Mime != "application/pdf" || len(startMeta.Pages) != startMeta.PageCount {
+			t.Fatalf("unexpected pagesStart meta: %s", hdr)
+		}
+		// Fetch page 0 from LRU cache.
+		p0Raw := s.Handle(ctx, encode(command{
+			request: request{Op: "page", ProjectID: p, DocumentID: note.ID},
+			Version: note.Version,
+			Mode:    "pages",
+			Index:   0,
+		}))
+		p0Hdr, p0PDF, p0Kind, err := transport.UnpackFrame(p0Raw, transport.MaxFramePayload)
+		if err != nil || p0Kind != transport.FrameBinary || !bytes.Equal(p0PDF, pdf0) || !bytes.Contains(p0Hdr, []byte(`"format":"page_v2"`)) {
+			t.Fatalf("page 0 cache fetch failed: err=%v kind=0x%x hdr=%s", err, p0Kind, p0Hdr)
+		}
+
+		// 2. Progressive presentation slides: Slide 0 immediate, then Slide 1!
+		slide0Raw := s.Handle(ctx, encode(command{
+			request: request{Op: "pagesStart", ProjectID: p, DocumentID: pres.ID},
+			Mode:    "pages",
+		}))
+		s0Hdr, s0PDF, s0Kind, err := transport.UnpackFrame(slide0Raw, transport.MaxFramePayload)
+		if err != nil || s0Kind != transport.FrameBinary || !bytes.HasPrefix(s0PDF, []byte("%PDF-")) {
+			t.Fatalf("slide0 pagesStart failed: err=%v kind=0x%x hdr=%s", err, s0Kind, s0Hdr)
+		}
+		if json.Unmarshal(s0Hdr, &startMeta) != nil || startMeta.PageCount != 2 || startMeta.PageIndex != 0 {
+			t.Fatalf("expected 2 slides, got %s", s0Hdr)
+		}
+		slide1Raw := s.Handle(ctx, encode(command{
+			request: request{Op: "page", ProjectID: p, DocumentID: pres.ID},
+			Version: pres.Version,
+			Mode:    "pages",
+			Index:   1,
+		}))
+		s1Hdr, s1PDF, s1Kind, err := transport.UnpackFrame(slide1Raw, transport.MaxFramePayload)
+		if err != nil || s1Kind != transport.FrameBinary || !bytes.HasPrefix(s1PDF, []byte("%PDF-")) || !bytes.Contains(s1Hdr, []byte(`"pageIndex":1`)) {
+			t.Fatalf("slide1 fetch failed: err=%v kind=0x%x hdr=%s", err, s1Kind, s1Hdr)
+		}
+	})
 
 	// 3. Binary 0x02 chunk transfer (850 KiB chunks with "binary": true).
 	bigPDF := bytes.Repeat([]byte("P"), binaryPageChunk+123)

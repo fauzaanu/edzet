@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net"
 	"os"
+	"runtime"
 	"testing"
 	"time"
 
@@ -285,8 +286,12 @@ func TestPairingStoreOverwritesStaleMarkerAndCleansOrphan(t *testing.T) {
 	if string(markerContent) == string(oldRef) {
 		t.Fatal("marker was not rotated")
 	}
-	if info, err := os.Stat(store.file); err != nil || info.Mode().Perm() != 0o600 {
-		t.Fatalf("marker permissions = %v (err=%v), want 0600", info.Mode().Perm(), err)
+	info, err := os.Stat(store.file)
+	if err != nil {
+		t.Fatalf("stat marker: %v", err)
+	}
+	if runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
+		t.Fatalf("marker permissions = %v, want 0600", info.Mode().Perm())
 	}
 	// Old keychain secret must have been cleaned up.
 	if _, err := store.backend.Get(remoteService, string(oldRef)); err == nil {
