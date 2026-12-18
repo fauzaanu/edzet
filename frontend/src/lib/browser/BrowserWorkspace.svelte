@@ -9,6 +9,8 @@
   } from '../stores/browser.svelte'
   import BrowserAdBlockBar from './BrowserAdBlockBar.svelte'
   import BrowserAnnotationsPopover from './BrowserAnnotationsPopover.svelte'
+  import BrowserCompatBanner from './BrowserCompatBanner.svelte'
+  import BrowserEngineBar from './BrowserEngineBar.svelte'
   import BrowserFindBar from './BrowserFindBar.svelte'
   import BrowserSetup from './BrowserSetup.svelte'
   import BrowserToolbar from './BrowserToolbar.svelte'
@@ -194,7 +196,10 @@
       <BrowserAdBlockBar {store} />
     {:else if store.activeToolbarBar === 'view'}
       <BrowserViewBar {store} />
+    {:else if store.activeToolbarBar === 'engine'}
+      <BrowserEngineBar {store} />
     {/if}
+    <BrowserCompatBanner {store} />
     {#if store.findOpen}
       <BrowserFindBar {store} />
     {/if}

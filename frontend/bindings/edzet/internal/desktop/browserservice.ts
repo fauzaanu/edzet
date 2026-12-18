@@ -59,6 +59,13 @@ export function ClearBrowsingData(): $CancellablePromise<void> {
 }
 
 /**
+ * ClearSiteEnginePreferences clears all remembered per-site engine choices.
+ */
+export function ClearSiteEnginePreferences(): $CancellablePromise<void> {
+    return $Call.ByID(396034589);
+}
+
+/**
  * CloseTab closes tabID.
  */
 export function CloseTab(tabID: string): $CancellablePromise<void> {
@@ -70,6 +77,15 @@ export function CloseTab(tabID: string): $CancellablePromise<void> {
  */
 export function CreateBrowserFile(req: $models.BrowserCreateFileRequest): $CancellablePromise<$models.BrowserFileDTO> {
     return $Call.ByID(3248605435, req);
+}
+
+/**
+ * DismissCompatibilitySuggestion dismisses the active compatibility suggestion
+ * banner on tabID for this session and optionally remembers the current engine
+ * for the tab's host.
+ */
+export function DismissCompatibilitySuggestion(tabID: string, remember: boolean): $CancellablePromise<void> {
+    return $Call.ByID(1834403451, tabID, remember);
 }
 
 /**
@@ -133,6 +149,15 @@ export function GetStatus(): $CancellablePromise<$models.BrowserEngineStatus> {
 }
 
 /**
+ * GetTabDiagnostics returns sanitized compatibility diagnostics, suggestion
+ * state, remembered site preference, and dirty-form status for tabID (or the
+ * active tab when tabID is empty).
+ */
+export function GetTabDiagnostics(tabID: string): $CancellablePromise<$models.BrowserTabDiagnostics> {
+    return $Call.ByID(3495282340, tabID);
+}
+
+/**
  * GoBack navigates tabID backward in history.
  */
 export function GoBack(tabID: string): $CancellablePromise<void> {
@@ -152,6 +177,15 @@ export function GoForward(tabID: string): $CancellablePromise<void> {
  */
 export function InstallEngine(): $CancellablePromise<$models.BrowserEngineStatus> {
     return $Call.ByID(155490052);
+}
+
+/**
+ * ListEngines returns platform-supported browser engines, their installation
+ * and runtime readiness, capabilities, limitations, default engine, switch
+ * policy, and remembered site preferences.
+ */
+export function ListEngines(): $CancellablePromise<$models.BrowserEnginesStatus> {
+    return $Call.ByID(2579276046);
 }
 
 /**
@@ -180,6 +214,14 @@ export function OpenTab(options: $models.BrowserOpenTabOptions): $CancellablePro
  */
 export function Reload(tabID: string, ignoreCache: boolean): $CancellablePromise<void> {
     return $Call.ByID(3068925126, tabID, ignoreCache);
+}
+
+/**
+ * RespondEngineSwitchRequest delivers the user's approval decision for a
+ * pending Ask-first AI engine switch request.
+ */
+export function RespondEngineSwitchRequest(requestID: string, allow: boolean, remember: boolean): $CancellablePromise<void> {
+    return $Call.ByID(1028200747, requestID, allow, remember);
 }
 
 /**
@@ -216,6 +258,14 @@ export function SetMuted(tabID: string, muted: boolean): $CancellablePromise<voi
  */
 export function SetPinsVisible(tabID: string, visible: boolean): $CancellablePromise<void> {
     return $Call.ByID(3973040593, tabID, visible);
+}
+
+/**
+ * SetSiteEnginePreference saves or removes (when engine is empty) a remembered
+ * per-host browser engine preference.
+ */
+export function SetSiteEnginePreference(host: string, engine: string): $CancellablePromise<void> {
+    return $Call.ByID(2612073657, host, engine);
 }
 
 /**
@@ -258,6 +308,16 @@ export function Stop(tabID: string): $CancellablePromise<void> {
  */
 export function StopFindInPage(tabID: string): $CancellablePromise<void> {
     return $Call.ByID(3428345576, tabID);
+}
+
+/**
+ * SwitchTabEngine switches tabID to target engine while preserving tab identity
+ * and settings. When unsaved form input is detected and opts.Force is false,
+ * returns a result with NeedsConfirmation=true and nil error so the UI can
+ * prompt the user.
+ */
+export function SwitchTabEngine(tabID: string, engine: string, opts: $models.BrowserSwitchEngineOptions): $CancellablePromise<$models.BrowserSwitchEngineResult> {
+    return $Call.ByID(3782165012, tabID, engine, opts);
 }
 
 /**

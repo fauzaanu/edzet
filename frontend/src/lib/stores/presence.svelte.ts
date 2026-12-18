@@ -97,7 +97,7 @@ class Presence {
         documentId: id, focus: target.item && { key, runId: event.runId ?? '', item: target.item } })
       if (isBrowser) {
         // The browser activation event owns the actual tab and native view.
-        if (event.toolName !== 'edzet_browser_status') {
+        if (event.toolName !== 'edzet_browser_status' && event.toolName !== 'edzet_browser_engines') {
           this.latestTarget = key
           this.request = null
         }

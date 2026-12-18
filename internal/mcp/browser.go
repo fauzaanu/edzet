@@ -19,7 +19,7 @@ import (
 // issue these additional calls. Keep evaluation, downloads and edits out.
 func researchBrowserTool(name string) bool {
 	switch name {
-	case "edzet_browser_open", "edzet_browser_navigate", "edzet_browser_wait_for", "edzet_browser_act":
+	case "edzet_browser_open", "edzet_browser_navigate", "edzet_browser_wait_for", "edzet_browser_act", "edzet_browser_switch_engine":
 		return true
 	}
 	return false
@@ -46,11 +46,32 @@ type browserTargetKey struct{}
 type browserRunTarget struct {
 	mu            sync.Mutex
 	document, tab string
+	tabs          map[string]struct{}
+}
+
+func (t *browserRunTarget) ownsTab(tabID string) bool {
+	if t == nil || tabID == "" {
+		return false
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	_, ok := t.tabs[tabID]
+	return ok
 }
 
 func childTarget(ctx context.Context) *browserRunTarget {
 	t, _ := ctx.Value(browserTargetKey{}).(*browserRunTarget)
 	return t
+}
+
+func browserRunID(ctx context.Context) string {
+	if run, ok := ai.GrantOptionsFromContext(ctx); ok && strings.TrimSpace(run.RunID) != "" {
+		return strings.TrimSpace(run.RunID)
+	}
+	if actor, ok := model.MutationActorFromContext(ctx); ok && strings.TrimSpace(actor.RunID) != "" {
+		return strings.TrimSpace(actor.RunID)
+	}
+	return ""
 }
 
 type browserFileInfo struct {
@@ -64,13 +85,58 @@ type browserStatusInput struct {
 }
 
 type browserStatusResult struct {
-	Files          []browserFileInfo    `json:"files,omitempty"`
-	Engine         browser.EngineStatus `json:"engine"`
-	Tabs           []browser.TabState   `json:"tabs"`
-	ActiveTabID    string               `json:"activeTabId,omitempty"`
-	AllowAIAccess  bool                 `json:"allowAIAccess"`
-	AdBlockEnabled bool                 `json:"adBlockEnabled"`
-	BlockedCount   int                  `json:"blockedCount"`
+	Files             []browserFileInfo         `json:"files,omitempty"`
+	Engine            browser.EngineStatus      `json:"engine"`
+	DefaultEngine     browser.EngineID          `json:"defaultEngine,omitempty"`
+	AgentSwitchPolicy browser.AgentSwitchPolicy `json:"agentSwitchPolicy,omitempty"`
+	Engines           []browser.EngineInfo      `json:"engines,omitempty"`
+	Tabs              []browser.TabState        `json:"tabs"`
+	ActiveTabID       string                    `json:"activeTabId,omitempty"`
+	AllowAIAccess     bool                      `json:"allowAIAccess"`
+	AdBlockEnabled    bool                      `json:"adBlockEnabled"`
+	BlockedCount      int                       `json:"blockedCount"`
+}
+
+type browserEnginesInput struct{}
+
+type browserEnginesResult struct {
+	Platform          string                      `json:"platform"`
+	DefaultEngine     browser.EngineID            `json:"defaultEngine"`
+	AgentSwitchPolicy browser.AgentSwitchPolicy   `json:"agentSwitchPolicy"`
+	Engines           []browser.EngineInfo        `json:"engines"`
+	SitePreferences   map[string]browser.EngineID `json:"sitePreferences"`
+}
+
+type browserDiagnosticsInput struct {
+	TabID string `json:"tabId,omitempty" jsonschema:"Target browser tab ID; pass the returned id in parallel work"`
+}
+
+type browserDiagnosticsResult struct {
+	TabID               string                    `json:"tabId"`
+	Engine              browser.EngineID          `json:"engine"`
+	URL                 string                    `json:"url"`
+	Issues              []browser.DiagnosticEvent `json:"issues"`
+	SuggestedEngine     browser.EngineID          `json:"suggestedEngine,omitempty"`
+	SuggestionDismissed bool                      `json:"suggestionDismissed,omitempty"`
+	RememberedEngine    browser.EngineID          `json:"rememberedEngine,omitempty"`
+	HasDirtyForm        bool                      `json:"hasDirtyForm"`
+}
+
+type browserSwitchEngineInput struct {
+	TabID  string `json:"tabId,omitempty" jsonschema:"Target browser tab ID; pass the returned id in parallel work"`
+	Engine string `json:"engine" jsonschema:"Target browser engine ID from edzet_browser_engines (e.g. chromium or webkit)"`
+	Reason string `json:"reason,omitempty" jsonschema:"Concise user-facing reason for switching engines (e.g. unsupported H.264/AAC media codec)"`
+}
+
+type browserSwitchEngineResult struct {
+	Tab                 browser.TabState           `json:"tab"`
+	PreviousEngine      browser.EngineID           `json:"previousEngine"`
+	Engine              browser.EngineID           `json:"engine"`
+	Switched            bool                       `json:"switched"`
+	Capabilities        browser.EngineCapabilities `json:"capabilities"`
+	UnavailableFeatures []string                   `json:"unavailableFeatures,omitempty"`
+	Limitations         []string                   `json:"limitations,omitempty"`
+	Note                string                     `json:"note,omitempty"`
 }
 
 type browserSnapshotOutput struct {
@@ -96,6 +162,7 @@ type browserOpenInput struct {
 	DocumentID     string  `json:"documentId,omitempty" jsonschema:"Open another tab in this saved Browser file (files[].id from status or documentId from open). Exclusive with newFileTitle."`
 	NewFileTitle   *string `json:"newFileTitle,omitempty" jsonschema:"Supply a meaningful topic-specific name (never Untitled browser or Research) to create a separate saved Browser file for a new research stream before opening its first tab. Use once per stream, then pass documentId."`
 	URL            string  `json:"url,omitempty" jsonschema:"Initial http://, https://, or about:blank URL"`
+	Engine         string  `json:"engine,omitempty" jsonschema:"Optional browser engine ID from edzet_browser_engines (e.g. chromium or webkit). Subject to platform support, remembered site choices, and agent engine switching policy."`
 	ProfileID      string  `json:"profileId,omitempty" jsonschema:"Deprecated no-op; Edzet Browser uses a single default session"`
 	ProfileIDSnake string  `json:"profile_id,omitempty" jsonschema:"Deprecated no-op; Edzet Browser uses a single default session"`
 	Background     bool    `json:"background,omitempty" jsonschema:"Default false. Set true only if the user explicitly requests a background tab"`
@@ -319,17 +386,21 @@ func registerBrowserTools(cat *toolCatalog) {
 	mgr := cat.browser
 	w := cat.workspace
 
-	tool(cat, category, "browser_status", "Call first for all browsing, web research and source verification inside Edzet. Check engine.installed, engine.state, allowAIAccess, files and tabs. Each Browser file supports multiple tabs and saves its own Trail. If not installed, use permitted built-in web search immediately if available, without an install prompt. Empty tabs are normal.", func(ctx context.Context, _ *sdk.CallToolRequest, _ browserStatusInput) (browserStatusResult, error) {
+	tool(cat, category, "browser_status", "Call first for all browsing, web research and source verification inside Edzet. Check engine.installed, engine.state, defaultEngine, engines, allowAIAccess, files and tabs. Each Browser file supports multiple tabs and saves its own Trail. If not installed, use permitted built-in web search immediately if available, without an install prompt. Empty tabs are normal.", func(ctx context.Context, _ *sdk.CallToolRequest, _ browserStatusInput) (browserStatusResult, error) {
 		settings := mgr.GetSettings()
+		enginesStatus := mgr.ListEngines(ctx)
 		allowAI := settings.AllowAIAccess
 		if !allowAI {
 			return browserStatusResult{
-				Engine:         mgr.EngineStatus(),
-				Tabs:           []browser.TabState{},
-				ActiveTabID:    "",
-				AllowAIAccess:  false,
-				AdBlockEnabled: settings.AdBlockEnabled,
-				BlockedCount:   0,
+				Engine:            mgr.EngineStatus(),
+				DefaultEngine:     enginesStatus.DefaultEngine,
+				AgentSwitchPolicy: enginesStatus.AgentSwitchPolicy,
+				Engines:           enginesStatus.Engines,
+				Tabs:              []browser.TabState{},
+				ActiveTabID:       "",
+				AllowAIAccess:     false,
+				AdBlockEnabled:    settings.AdBlockEnabled,
+				BlockedCount:      0,
 			}, nil
 		}
 		run, _ := ai.GrantOptionsFromContext(ctx)
@@ -366,13 +437,122 @@ func registerBrowserTools(cat *toolCatalog) {
 		}
 		adStatus := mgr.GetAdBlockStatus(activeID)
 		return browserStatusResult{
-			Engine:         mgr.EngineStatus(),
-			Tabs:           tabs,
-			Files:          files,
-			ActiveTabID:    activeID,
-			AllowAIAccess:  true,
-			AdBlockEnabled: adStatus.Enabled,
-			BlockedCount:   adStatus.BlockedCount,
+			Engine:            mgr.EngineStatus(),
+			DefaultEngine:     enginesStatus.DefaultEngine,
+			AgentSwitchPolicy: enginesStatus.AgentSwitchPolicy,
+			Engines:           enginesStatus.Engines,
+			Tabs:              tabs,
+			Files:             files,
+			ActiveTabID:       activeID,
+			AllowAIAccess:     true,
+			AdBlockEnabled:    adStatus.Enabled,
+			BlockedCount:      adStatus.BlockedCount,
+		}, nil
+	})
+
+	tool(cat, category, "browser_engines", "List platform-supported Edzet Browser engines, readiness, capabilities, limitations, default engine, agent switch policy, and remembered site preferences. Read-only; does not change the active workspace view.", func(ctx context.Context, _ *sdk.CallToolRequest, _ browserEnginesInput) (browserEnginesResult, error) {
+		if !mgr.PluginEnabled() {
+			return browserEnginesResult{}, browser.NewError(browser.ErrPluginDisabled, "the Browser plugin is disabled")
+		}
+		if err := mgr.EnsureAIAccess(); err != nil {
+			return browserEnginesResult{}, err
+		}
+		st := mgr.ListEngines(ctx)
+		engines := st.Engines
+		if engines == nil {
+			engines = []browser.EngineInfo{}
+		}
+		prefs := st.SitePreferences
+		if prefs == nil {
+			prefs = map[string]browser.EngineID{}
+		}
+		return browserEnginesResult{
+			Platform:          st.Platform,
+			DefaultEngine:     st.DefaultEngine,
+			AgentSwitchPolicy: st.AgentSwitchPolicy,
+			Engines:           engines,
+			SitePreferences:   prefs,
+		}, nil
+	})
+
+	tool(cat, category, "browser_diagnostics", "Inspect sanitized media/codec and site compatibility diagnostics, suggested alternate engine, remembered site preference, and unsaved form state for a browser tab. Read-only.", func(ctx context.Context, _ *sdk.CallToolRequest, in browserDiagnosticsInput) (browserDiagnosticsResult, error) {
+		if !mgr.PluginEnabled() {
+			return browserDiagnosticsResult{}, browser.NewError(browser.ErrPluginDisabled, "the Browser plugin is disabled")
+		}
+		if err := mgr.EnsureAIAccess(); err != nil {
+			return browserDiagnosticsResult{}, err
+		}
+		tabID, err := resolveBrowserTabID(ctx, mgr, in.TabID)
+		if err != nil {
+			return browserDiagnosticsResult{}, err
+		}
+		if t := childTarget(ctx); t != nil {
+			run, hasRun := ai.GrantOptionsFromContext(ctx)
+			if (!hasRun || run.BrowserAccess != ai.BrowserReadOnly) && !t.ownsTab(tabID) {
+				return browserDiagnosticsResult{}, browser.NewError(model.ErrValidation, "sub-agents may only inspect diagnostics on tabs they opened")
+			}
+		}
+		if err := mgr.SelectAgentTab(ctx, tabID); err != nil {
+			return browserDiagnosticsResult{}, err
+		}
+		diag, err := mgr.GetTabDiagnostics(ctx, tabID)
+		if err != nil {
+			return browserDiagnosticsResult{}, err
+		}
+		issues := diag.Issues
+		if issues == nil {
+			issues = []browser.DiagnosticEvent{}
+		}
+		return browserDiagnosticsResult{
+			TabID:               diag.TabID,
+			Engine:              diag.Engine,
+			URL:                 browser.RedactURL(diag.URL),
+			Issues:              issues,
+			SuggestedEngine:     diag.SuggestedEngine,
+			SuggestionDismissed: diag.SuggestionDismissed,
+			RememberedEngine:    diag.RememberedEngine,
+			HasDirtyForm:        diag.HasDirtyForm,
+		}, nil
+	})
+
+	tool(cat, category, "browser_switch_engine", "Switch a browser tab to another supported rendering engine (for example chromium or webkit) when media playback or site compatibility fails. Reloads the tab via GET using the target engine's isolated cookies and storage, subject to agent switch policy, remembered site preferences, dirty-form protection, anti-loop guards, and sub-agent tab ownership.", func(ctx context.Context, _ *sdk.CallToolRequest, in browserSwitchEngineInput) (browserSwitchEngineResult, error) {
+		if !mgr.PluginEnabled() {
+			return browserSwitchEngineResult{}, browser.NewError(browser.ErrPluginDisabled, "the Browser plugin is disabled")
+		}
+		if err := mgr.EnsureAIAccess(); err != nil {
+			return browserSwitchEngineResult{}, err
+		}
+		target := browser.NormalizeEngineID(in.Engine)
+		if target == "" {
+			return browserSwitchEngineResult{}, browser.NewError(model.ErrValidation, "engine is required")
+		}
+		tabID, err := resolveBrowserTabID(ctx, mgr, in.TabID)
+		if err != nil {
+			return browserSwitchEngineResult{}, err
+		}
+		if t := childTarget(ctx); t != nil && !t.ownsTab(tabID) {
+			return browserSwitchEngineResult{}, browser.NewError(model.ErrValidation, "sub-agents may only switch browser engines on tabs they opened")
+		}
+		if err := mgr.SelectAgentTab(ctx, tabID); err != nil {
+			return browserSwitchEngineResult{}, err
+		}
+		res, err := mgr.SwitchTabEngine(ctx, tabID, target, browser.SwitchOptions{
+			FromAgent: true,
+			RunID:     browserRunID(ctx),
+			Reason:    in.Reason,
+		})
+		if err != nil {
+			return browserSwitchEngineResult{}, err
+		}
+		return browserSwitchEngineResult{
+			Tab:                 redactTabState(res.Tab),
+			PreviousEngine:      res.PreviousEngine,
+			Engine:              res.Engine,
+			Switched:            res.Switched,
+			Capabilities:        res.Capabilities,
+			UnavailableFeatures: res.UnavailableFeatures,
+			Limitations:         res.Limitations,
+			Note:                res.Note,
 		}, nil
 	})
 
@@ -429,7 +609,14 @@ func registerBrowserTools(cat *toolCatalog) {
 				}
 			}
 		}
-		opts := browser.OpenTabOptions{URL: in.URL, Background: in.Background, FromAgent: true, DocumentID: id}
+		opts := browser.OpenTabOptions{
+			URL:        in.URL,
+			Background: in.Background,
+			FromAgent:  true,
+			DocumentID: id,
+			Engine:     browser.EngineID(in.Engine),
+			RunID:      browserRunID(ctx),
+		}
 		if title != "" {
 			if err := app.ValidateResearchTitle(title); err != nil {
 				return browser.TabState{}, err
@@ -444,6 +631,10 @@ func registerBrowserTools(cat *toolCatalog) {
 		tab, err := mgr.OpenTab(ctx, opts)
 		if err == nil && t != nil {
 			t.document, t.tab = tab.DocumentID, tab.ID
+			if t.tabs == nil {
+				t.tabs = make(map[string]struct{})
+			}
+			t.tabs[tab.ID] = struct{}{}
 		}
 		return tab, err
 	})
@@ -701,6 +892,9 @@ func registerBrowserTools(cat *toolCatalog) {
 // direct catalog and the plugin gate in sync.
 var browserToolNames = []string{
 	"edzet_browser_status",
+	"edzet_browser_engines",
+	"edzet_browser_diagnostics",
+	"edzet_browser_switch_engine",
 	"edzet_browser_snapshot",
 	"edzet_browser_open",
 	"edzet_browser_navigate",

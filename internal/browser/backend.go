@@ -10,35 +10,41 @@ import (
 type TabEventKind string
 
 const (
-	TabEventNavigated TabEventKind = "navigated"
-	TabEventTitle     TabEventKind = "title"
-	TabEventFavicon   TabEventKind = "favicon"
-	TabEventStatus    TabEventKind = "status"
-	TabEventDialog    TabEventKind = "dialog"
-	TabEventFind      TabEventKind = "find"
-	TabEventClosed    TabEventKind = "closed"
-	TabEventError     TabEventKind = "error"
+	TabEventNavigated  TabEventKind = "navigated"
+	TabEventTitle      TabEventKind = "title"
+	TabEventFavicon    TabEventKind = "favicon"
+	TabEventStatus     TabEventKind = "status"
+	TabEventDialog     TabEventKind = "dialog"
+	TabEventFind       TabEventKind = "find"
+	TabEventClosed     TabEventKind = "closed"
+	TabEventError      TabEventKind = "error"
+	TabEventDiagnostic TabEventKind = "diagnostic"
 )
 
 // TabEvent carries backend-observed state transitions back to Manager.
 type TabEvent struct {
-	Kind         TabEventKind `json:"kind"`
-	TabID        string       `json:"tabId"`
-	URL          string       `json:"url,omitempty"`
-	Title        string       `json:"title,omitempty"`
-	FaviconURL   string       `json:"faviconUrl,omitempty"`
-	Status       NavStatus    `json:"status,omitempty"`
-	CanGoBack    *bool        `json:"canGoBack,omitempty"`
-	CanGoForward *bool        `json:"canGoForward,omitempty"`
-	Dialog       *DialogState `json:"dialog,omitempty"`
-	Find         *FindResult  `json:"find,omitempty"`
-	Error        string       `json:"error,omitempty"`
+	Kind          TabEventKind     `json:"kind"`
+	TabID         string           `json:"tabId"`
+	Engine        EngineID         `json:"engine,omitempty"`
+	InstanceToken string           `json:"instanceToken,omitempty"`
+	URL           string           `json:"url,omitempty"`
+	Title         string           `json:"title,omitempty"`
+	FaviconURL    string           `json:"faviconUrl,omitempty"`
+	Status        NavStatus        `json:"status,omitempty"`
+	CanGoBack     *bool            `json:"canGoBack,omitempty"`
+	CanGoForward  *bool            `json:"canGoForward,omitempty"`
+	Dialog        *DialogState     `json:"dialog,omitempty"`
+	Find          *FindResult      `json:"find,omitempty"`
+	Error         string           `json:"error,omitempty"`
+	Diagnostic    *DiagnosticEvent `json:"diagnostic,omitempty"`
 }
 
 // PopupRequest describes a popup or target="_blank" navigation that the native
 // backend asks Manager to open as a managed tab.
 type PopupRequest struct {
 	ParentTabID    string
+	Engine         EngineID
+	InstanceToken  string
 	URL            string
 	Background     bool
 	IsOAuth        bool
@@ -47,6 +53,8 @@ type PopupRequest struct {
 
 // BackendConfig supplies runtime paths, policy, and callbacks to Backend.Init.
 type BackendConfig struct {
+	EngineID                   EngineID
+	WebKitStoreID              string
 	RuntimeDir                 string
 	FrameworkPath              string
 	HelperPath                 string
@@ -61,20 +69,22 @@ type BackendConfig struct {
 	OnContextMenuAddNote       func(tabID string, x, y int)
 	OnBeforeDownload           func(tabID, downloadURL, suggestedName string) (destPath string, allow bool)
 	OnDownloadUpdated          func(tabID, fullPath, state string, receivedBytes int64)
+	OnDiagnostic               func(tabID, instanceToken string, ev DiagnosticEvent)
 }
 
 // OpenTabRequest carries parameters needed by a Backend to create a browser tab.
 type OpenTabRequest struct {
 	// CheckFile revalidates the binding on native page links and redirects.
-	CheckFile  func() error
-	TabID      string
-	ProfileDir string
-	URL        string
-	Zoom       float64
-	Appearance Appearance
-	Viewport   ViewportSetting
-	Bounds     *ViewportRect
-	Visible    bool
+	CheckFile     func() error
+	TabID         string
+	InstanceToken string
+	ProfileDir    string
+	URL           string
+	Zoom          float64
+	Appearance    Appearance
+	Viewport      ViewportSetting
+	Bounds        *ViewportRect
+	Visible       bool
 }
 
 // Backend abstracts the native browser engine (implemented by internal/browser/cef
@@ -136,4 +146,59 @@ type CDPProvider interface {
 	InvalidateRefs(tabID string, epoch uint64)
 	CloseTab(tabID string) error
 	Close() error
+}
+
+// OverlayBackend is an optional native capability interface for engines
+// (such as macOS WebKit) that host Shadow DOM annotations, cosmetic CSS,
+// viewport screenshots, and ref invalidation without a CDP WebSocket.
+type OverlayBackend interface {
+	SetAnnotationHandler(fn func(tabID, instanceToken string, ev annotations.OverlayEvent))
+	EnsureOverlay(ctx context.Context, tabID string) error
+	SyncAnnotations(ctx context.Context, tabID string, anns []annotations.OverlayAnnotation, visible bool, activeNodeID string) error
+	StartPinMode(ctx context.Context, tabID, repinAnnotationID string) error
+	CancelPinMode(ctx context.Context, tabID string) error
+	AddNoteAtPoint(ctx context.Context, tabID string, x, y float64) error
+	FocusAnnotation(ctx context.Context, tabID, annotationID string) error
+	SetPinsVisible(ctx context.Context, tabID string, visible bool) error
+	SyncCosmeticCSS(ctx context.Context, tabID, css string) error
+	CaptureViewportPreview(ctx context.Context, tabID string) (string, error)
+	InvalidateRefs(tabID string, epoch uint64)
+}
+
+// CookieBackend is an optional native capability interface for engines that
+// expose tab cookies directly (e.g., WKHTTPCookieStore) when CDP is absent.
+type CookieBackend interface {
+	GetCookies(ctx context.Context, tabID, targetURL string) ([]Cookie, error)
+}
+
+// ContentRulesBackend is an optional native capability interface for engines
+// that enforce ad-blocking rules via compiled content-blocker rule lists
+// (e.g., WebKit WKContentRuleList).
+type ContentRulesBackend interface {
+	SyncAdBlockRules(ctx context.Context, enabled bool, rulesJSON string) error
+}
+
+// DirtyFormProbeBackend is an optional native capability interface for engines
+// that probe unsaved form input and beforeunload handlers before switching.
+type DirtyFormProbeBackend interface {
+	CheckDirtyForm(ctx context.Context, tabID string) (DirtyFormState, error)
+}
+
+// DiagnosticsBackend is an optional native capability interface for engines
+// that report corroborated compatibility diagnostics directly.
+type DiagnosticsBackend interface {
+	SetDiagnosticHandler(fn func(tabID, instanceToken string, ev DiagnosticEvent))
+}
+
+// CDPDiagnosticsProvider is optionally implemented by a CDPProvider (such as
+// *CDPBridge) to stream sanitized page and CDP Media domain diagnostics.
+type CDPDiagnosticsProvider interface {
+	SetDiagnosticHandler(fn func(tabID string, ev DiagnosticEvent))
+	EnsureDiagnostics(ctx context.Context, endpoint, tabID string) error
+}
+
+// CDPDirtyFormProvider is optionally implemented by a CDPProvider (such as
+// *CDPBridge) to probe unsaved form state before switching engines.
+type CDPDirtyFormProvider interface {
+	CheckDirtyForm(ctx context.Context, endpoint, tabID string) (DirtyFormState, error)
 }

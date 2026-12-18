@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -74,6 +75,15 @@ type DialogInfo struct {
 	Origin        string `json:"origin,omitempty"`
 	Realm         string `json:"realm,omitempty"`
 	Scheme        string `json:"scheme,omitempty"`
+}
+
+// MediaPlayerError captures a sanitized Chromium CDP Media.playerErrorsRaised entry.
+type MediaPlayerError struct {
+	PlayerID   string   `json:"playerId,omitempty"`
+	ErrorType  string   `json:"errorType"`
+	Code       int      `json:"code"`
+	StackFiles []string `json:"stackFiles,omitempty"`
+	Summary    string   `json:"summary,omitempty"`
 }
 
 // FrameSessionInfo tracks an attached child target/iframe CDP session.
@@ -209,18 +219,39 @@ type PageSession struct {
 	requests         map[string]trackedRequest
 	requestOrder     []string
 	dialog           *DialogInfo
-	nextBindingID    uint64
-	bindingHandlers  map[string][]bindingHandlerEntry
-	overlayMu        sync.Mutex
-	overlayBindingOn bool
-	overlayDocScript bool
-	unsubs           []func()
-	closed           bool
+	nextBindingID       uint64
+	bindingHandlers     map[string][]bindingHandlerEntry
+	nextMediaErrID      uint64
+	mediaErrHandlers    []mediaErrHandlerEntry
+	domainMu            sync.Mutex
+	pageEnabled         bool
+	runtimeEnabled      bool
+	frameTreeSeeded     bool
+	agentDomainsEnabled bool
+	diagnosticsEnabled  bool
+	mediaEnabled        bool
+	docNavGen           atomic.Uint64
+	overlayMu           sync.Mutex
+	overlayBindingOn    bool
+	overlayDocScript    bool
+	overlayLiveInjected bool
+	overlayLoadedGen    uint64
+	diagBindingOn       bool
+	diagDocScript       bool
+	diagLiveInjected    bool
+	diagLoadedGen       uint64
+	unsubs              []func()
+	closed              bool
 }
 
 type bindingHandlerEntry struct {
 	id uint64
 	fn func(payload string)
+}
+
+type mediaErrHandlerEntry struct {
+	id uint64
+	fn func(MediaPlayerError)
 }
 
 // NewPageSession creates a PageSession bound to client and optional target sessionID.
@@ -250,25 +281,71 @@ func NewPageSession(client *Client, sessionID string, opts ...SessionOption) *Pa
 	return s
 }
 
-// Init enables required CDP domains (Page, Runtime, DOM, Accessibility, Network, Target)
-// and configures flattened auto-attach for child iframe targets.
-func (s *PageSession) Init(ctx context.Context) error {
-	domains := []string{
-		"Page.enable",
-		"Runtime.enable",
-		"DOM.enable",
-		"Accessibility.enable",
-		"Network.enable",
+// InitBase enables only lightweight domains (Page, Runtime) required for
+// overlays, cosmetic CSS, dialogs, screenshots, and basic evaluation.
+// Heavy renderer domains (DOM, Accessibility, Target.setAutoAttach, Network,
+// Log) remain disabled until explicitly requested via EnsureAgentDomains or
+// EnsureDiagnostics.
+func (s *PageSession) InitBase(ctx context.Context) error {
+	if ctx == nil {
+		ctx = context.Background()
 	}
-	for _, method := range domains {
-		if err := s.client.Call(ctx, s.sessionID, method, nil, nil); err != nil {
-			return fmt.Errorf("cdp: enable %s: %w", method, err)
+	s.domainMu.Lock()
+	defer s.domainMu.Unlock()
+
+	if !s.pageEnabled {
+		if err := s.client.Call(ctx, s.sessionID, "Page.enable", nil, nil); err != nil {
+			return fmt.Errorf("cdp: enable Page.enable: %w", err)
+		}
+		s.pageEnabled = true
+	}
+	if !s.runtimeEnabled {
+		if err := s.client.Call(ctx, s.sessionID, "Runtime.enable", nil, nil); err != nil {
+			return fmt.Errorf("cdp: enable Runtime.enable: %w", err)
+		}
+		s.runtimeEnabled = true
+	}
+	if !s.frameTreeSeeded {
+		s.frameTreeSeeded = true
+		var frameTree struct {
+			FrameTree struct {
+				Frame struct {
+					ID  string `json:"id"`
+					URL string `json:"url"`
+				} `json:"frame"`
+			} `json:"frameTree"`
+		}
+		if err := s.client.Call(ctx, s.sessionID, "Page.getFrameTree", nil, &frameTree); err == nil {
+			s.mu.Lock()
+			if frameTree.FrameTree.Frame.ID != "" {
+				s.mainFrameID = frameTree.FrameTree.Frame.ID
+			}
+			if frameTree.FrameTree.Frame.URL != "" {
+				s.currentURL = frameTree.FrameTree.Frame.URL
+			}
+			s.mu.Unlock()
 		}
 	}
+	return nil
+}
 
-	// Best-effort Log.enable so Log.entryAdded diagnostics are captured when supported.
-	_ = s.client.Call(ctx, s.sessionID, "Log.enable", nil, nil)
-
+// EnsureAgentDomains lazily enables DOM, Accessibility, and flattened
+// Target.setAutoAttach for AI snapshot/inspect/action workflows. Idempotent.
+func (s *PageSession) EnsureAgentDomains(ctx context.Context) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	s.domainMu.Lock()
+	defer s.domainMu.Unlock()
+	if s.agentDomainsEnabled {
+		return nil
+	}
+	if err := s.client.Call(ctx, s.sessionID, "DOM.enable", nil, nil); err != nil {
+		return fmt.Errorf("cdp: enable DOM.enable: %w", err)
+	}
+	if err := s.client.Call(ctx, s.sessionID, "Accessibility.enable", nil, nil); err != nil {
+		return fmt.Errorf("cdp: enable Accessibility.enable: %w", err)
+	}
 	if err := s.client.Call(ctx, s.sessionID, "Target.setAutoAttach", map[string]any{
 		"autoAttach":             true,
 		"waitForDebuggerOnStart": false,
@@ -276,27 +353,48 @@ func (s *PageSession) Init(ctx context.Context) error {
 	}, nil); err != nil {
 		return fmt.Errorf("cdp: Target.setAutoAttach: %w", err)
 	}
+	s.agentDomainsEnabled = true
+	return nil
+}
 
-	// Best-effort frame tree discovery to record initial mainFrameID and URL.
-	var frameTree struct {
-		FrameTree struct {
-			Frame struct {
-				ID  string `json:"id"`
-				URL string `json:"url"`
-			} `json:"frame"`
-		} `json:"frameTree"`
+// EnsureDiagnostics lazily enables Network and Log domains for diagnostic
+// capture. Idempotent.
+func (s *PageSession) EnsureDiagnostics(ctx context.Context) error {
+	if ctx == nil {
+		ctx = context.Background()
 	}
-	if err := s.client.Call(ctx, s.sessionID, "Page.getFrameTree", nil, &frameTree); err == nil {
-		s.mu.Lock()
-		if frameTree.FrameTree.Frame.ID != "" {
-			s.mainFrameID = frameTree.FrameTree.Frame.ID
-		}
-		if frameTree.FrameTree.Frame.URL != "" {
-			s.currentURL = frameTree.FrameTree.Frame.URL
-		}
-		s.mu.Unlock()
+	s.domainMu.Lock()
+	defer s.domainMu.Unlock()
+	if s.diagnosticsEnabled {
+		return nil
 	}
+	if err := s.client.Call(ctx, s.sessionID, "Network.enable", nil, nil); err != nil {
+		return fmt.Errorf("cdp: enable Network.enable: %w", err)
+	}
+	// Best-effort Log.enable and Media.enable so log and media pipeline
+	// diagnostics are captured when supported.
+	_ = s.client.Call(ctx, s.sessionID, "Log.enable", nil, nil)
+	if !s.mediaEnabled {
+		_ = s.client.Call(ctx, s.sessionID, "Media.enable", nil, nil)
+		s.mediaEnabled = true
+	}
+	s.diagnosticsEnabled = true
+	return nil
+}
 
+// Init enables all CDP domains (Page, Runtime, DOM, Accessibility, Network,
+// Log, Target.setAutoAttach) eagerly. Passive browsing callers should prefer
+// InitBase and rely on lazy EnsureAgentDomains.
+func (s *PageSession) Init(ctx context.Context) error {
+	if err := s.InitBase(ctx); err != nil {
+		return err
+	}
+	if err := s.EnsureAgentDomains(ctx); err != nil {
+		return err
+	}
+	if err := s.EnsureDiagnostics(ctx); err != nil {
+		return err
+	}
 	return nil
 }
 
@@ -517,6 +615,7 @@ func (s *PageSession) Navigate(ctx context.Context, rawURL string, readiness Rea
 	}
 	s.currentURL = rawURL
 	s.mu.Unlock()
+	s.docNavGen.Add(1)
 	s.refs.Invalidate()
 
 	if waitCh != nil {
@@ -567,6 +666,7 @@ var pageEvents = []struct {
 	{"Fetch.authRequired", (*PageSession).handleAuthRequired},
 	{"Network.authRequired", (*PageSession).handleAuthRequired},
 	{"Runtime.bindingCalled", (*PageSession).handleBindingCalled},
+	{"Media.playerErrorsRaised", (*PageSession).handleMediaPlayerErrorsRaised},
 }
 
 // PageEventNames includes the two temporary waiters used by Navigate.
@@ -719,6 +819,7 @@ func (s *PageSession) handleFrameNavigated(sessionID string, params json.RawMess
 			s.currentURL = evt.Frame.URL
 		}
 		s.mu.Unlock()
+		s.docNavGen.Add(1)
 		s.refs.Invalidate()
 		return
 	}
@@ -1141,6 +1242,105 @@ func (s *PageSession) handleBindingCalled(sessionID string, params json.RawMessa
 
 	for _, fn := range callbacks {
 		fn(evt.Payload)
+	}
+}
+
+// OnMediaPlayerError registers fn to receive sanitized Media.playerErrorsRaised
+// events from Chromium's media pipeline. The returned function removes the
+// subscription and is safe to call multiple times.
+func (s *PageSession) OnMediaPlayerError(fn func(MediaPlayerError)) func() {
+	if fn == nil {
+		return func() {}
+	}
+	s.mu.Lock()
+	s.nextMediaErrID++
+	id := s.nextMediaErrID
+	s.mediaErrHandlers = append(s.mediaErrHandlers, mediaErrHandlerEntry{id: id, fn: fn})
+	s.mu.Unlock()
+
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			for i, entry := range s.mediaErrHandlers {
+				if entry.id == id {
+					s.mediaErrHandlers = append(s.mediaErrHandlers[:i], s.mediaErrHandlers[i+1:]...)
+					break
+				}
+			}
+		})
+	}
+}
+
+func (s *PageSession) handleMediaPlayerErrorsRaised(sessionID string, params json.RawMessage) {
+	if !s.ownsSession(sessionID) {
+		return
+	}
+	type cdpMediaCause struct {
+		ErrorType string          `json:"errorType"`
+		Code      int             `json:"code"`
+		Data      json.RawMessage `json:"data"`
+	}
+	var evt struct {
+		PlayerID string `json:"playerId"`
+		Errors   []struct {
+			ErrorType string `json:"errorType"`
+			Code      int    `json:"code"`
+			Stack     []struct {
+				File string `json:"file"`
+				Line int    `json:"line"`
+			} `json:"stack"`
+			Cause []cdpMediaCause `json:"cause"`
+			Data  map[string]any  `json:"data"`
+		} `json:"errors"`
+	}
+	if err := json.Unmarshal(params, &evt); err != nil || len(evt.Errors) == 0 {
+		return
+	}
+
+	s.mu.RLock()
+	if s.closed || len(s.mediaErrHandlers) == 0 {
+		s.mu.RUnlock()
+		return
+	}
+	handlers := make([]func(MediaPlayerError), len(s.mediaErrHandlers))
+	for i, h := range s.mediaErrHandlers {
+		handlers[i] = h.fn
+	}
+	s.mu.RUnlock()
+
+	for _, e := range evt.Errors {
+		var files []string
+		for _, frame := range e.Stack {
+			if f := strings.TrimSpace(frame.File); f != "" {
+				files = append(files, f)
+			}
+		}
+		var parts []string
+		if e.ErrorType != "" {
+			parts = append(parts, e.ErrorType)
+		}
+		if e.Data != nil {
+			if msg, ok := e.Data["message"].(string); ok && strings.TrimSpace(msg) != "" {
+				parts = append(parts, RedactSensitive(strings.TrimSpace(msg)))
+			}
+		}
+		for _, c := range e.Cause {
+			if c.ErrorType != "" {
+				parts = append(parts, c.ErrorType)
+			}
+		}
+		mErr := MediaPlayerError{
+			PlayerID:   evt.PlayerID,
+			ErrorType:  e.ErrorType,
+			Code:       e.Code,
+			StackFiles: files,
+			Summary:    RedactSensitive(strings.Join(parts, ": ")),
+		}
+		for _, fn := range handlers {
+			fn(mErr)
+		}
 	}
 }
 

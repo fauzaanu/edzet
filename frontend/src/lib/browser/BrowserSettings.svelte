@@ -2,6 +2,7 @@
   import {
     Bot,
     Check,
+    Compass,
     Download,
     Eraser,
     HardDrive,
@@ -16,7 +17,9 @@
   import {
     DEFAULT_ENGINE_DOWNLOAD_BYTES,
     formatBrowserBytes,
+    type BrowserAgentSwitchPolicy,
     type BrowserAppearance,
+    type BrowserEngineID,
     type BrowserSearchEngine,
     type BrowserViewportPreset,
   } from '../api/browser'
@@ -35,6 +38,18 @@
   const settings = $derived(store.settings)
   const adBlock = $derived(store.adBlockStatus)
   const allowlist = $derived(settings.adBlockAllowlist ?? [])
+  const multiEngine = $derived(store.engines.length > 1)
+  const webkitEngine = $derived(store.engines.find(e => e.id === 'webkit') ?? null)
+  const defaultEngineValue = $derived(
+    settings.defaultEngine || store.defaultEngine || store.engines[0]?.id || 'chromium',
+  )
+  const switchPolicy = $derived<BrowserAgentSwitchPolicy>(
+    settings.agentEngineSwitchPolicy || store.agentEngineSwitchPolicy || 'automatic',
+  )
+  const siteEngineEntries = $derived(
+    Object.entries(store.siteEnginePreferences ?? settings.siteEnginePreferences ?? {})
+      .sort(([a], [b]) => a.localeCompare(b)),
+  )
   const busy = $derived(store.installing || store.engineBusy)
   const progress = $derived(store.progress ?? status.progress ?? null)
   const percent = $derived(Math.min(100, Math.max(0, Math.round(progress?.percent ?? 0))))
@@ -46,7 +61,17 @@
     if (status.state === 'extracting') return 'Extracting…'
     if (status.state === 'updating') return 'Updating…'
     if (status.state === 'error') return 'Attention needed'
-    return store.installed ? 'Installed' : 'Not installed'
+    return store.chromiumInstalled ? 'Installed' : 'Not installed'
+  })
+
+  const switchPolicyHelp = $derived.by(() => {
+    if (switchPolicy === 'ask') {
+      return 'Asks for your confirmation before AI switches a tab\'s browser engine.'
+    }
+    if (switchPolicy === 'manual') {
+      return 'Only you can switch browser engines; AI switching and suggestions are off.'
+    }
+    return 'Suggests switching on media or compatibility errors and allows AI to switch tabs when needed.'
   })
 
   const zoomOptions = [0.5, 0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2]
@@ -86,19 +111,38 @@
     <p class="helper">
       {#if status.systemManaged}
         Edzet uses Microsoft Edge WebView2 Runtime. Windows manages installation and updates.
+      {:else if multiEngine}
+        Choose the default browser engine for new tabs. Chromium downloads on demand with SHA-256 verification; WebKit is built into macOS.
       {:else}
         Edzet downloads the embedded Chromium engine on demand into app data and checks its SHA-256 digest before use.
       {/if}
     </p>
 
+    {#if multiEngine}
+      <div class="form-grid">
+        <label class="field-row">
+          <span>Default browser engine</span>
+          <select
+            aria-label="Default browser engine"
+            value={defaultEngineValue}
+            onchange={event => void store.updateSettings({ defaultEngine: event.currentTarget.value as BrowserEngineID })}
+          >
+            {#each store.engines as engine (engine.id)}
+              <option value={engine.id}>{engine.displayName}</option>
+            {/each}
+          </select>
+        </label>
+      </div>
+    {/if}
+
     <dl class="facts">
       <div>
-        <dt>Status</dt>
+        <dt>{multiEngine ? 'Chromium status' : 'Status'}</dt>
         <dd>{engineStatusLabel}</dd>
       </div>
       <div>
-        <dt>Engine version</dt>
-        <dd>{store.installed && status.version ? status.version : status.systemManaged ? 'Unavailable' : `Not installed (~${downloadSizeLabel})`}</dd>
+        <dt>{multiEngine ? 'Chromium version' : 'Engine version'}</dt>
+        <dd>{store.chromiumInstalled && status.version ? status.version : status.systemManaged ? 'Unavailable' : `Not installed (~${downloadSizeLabel})`}</dd>
       </div>
       {#if !status.systemManaged}
         <div>
@@ -145,15 +189,15 @@
     <div class="actions">
       {#if status.systemManaged}
         <button type="button" class="sm" onclick={() => void store.refreshStatus()}>
-          <RefreshCw size={14} strokeWidth={1.75} />{store.installed ? 'Check version' : 'Check again'}
+          <RefreshCw size={14} strokeWidth={1.75} />{store.chromiumInstalled ? 'Check version' : 'Check again'}
         </button>
       {:else if store.installing}
         <button type="button" class="sm" onclick={() => void store.cancelInstall()}>
           <X size={14} strokeWidth={1.75} />Cancel
         </button>
-      {:else if !store.installed}
+      {:else if !store.chromiumInstalled}
         <button type="button" class="primary sm" disabled={busy} onclick={() => void store.installEngine()}>
-          <Download size={14} strokeWidth={1.75} />Download Engine
+          <Download size={14} strokeWidth={1.75} />{multiEngine ? 'Download Chromium' : 'Download Engine'}
         </button>
       {:else}
         <button type="button" class="sm" disabled={busy} onclick={() => void store.verifyEngine()}>
@@ -169,12 +213,86 @@
         </button>
       {/if}
     </div>
+
+    {#if multiEngine && webkitEngine}
+      <div class="engine-info-card" data-webkit-info>
+        <span class="session-icon" aria-hidden="true">
+          <Compass size={15} strokeWidth={1.75} />
+        </span>
+        <div class="session-text">
+          <span class="session-title">{webkitEngine.displayName}</span>
+          <span class="session-detail">Built into macOS · Separate cookies &amp; storage</span>
+        </div>
+      </div>
+    {/if}
   </section>
+
+  {#if multiEngine}
+    <section class="settings-section" aria-labelledby="browser-switching-heading" data-browser-switching-section>
+      <h3 id="browser-switching-heading">Engine Switching &amp; Site Choices</h3>
+
+      <div class="form-grid">
+        <label class="field-row">
+          <span>Agent engine switching</span>
+          <select
+            aria-label="Agent engine switching"
+            value={switchPolicy}
+            onchange={event => void store.updateSettings({ agentEngineSwitchPolicy: event.currentTarget.value as BrowserAgentSwitchPolicy })}
+          >
+            <option value="automatic">Automatic</option>
+            <option value="ask">Ask first</option>
+            <option value="manual">Manual only</option>
+          </select>
+        </label>
+        <p class="helper tight">{switchPolicyHelp}</p>
+      </div>
+
+      <div class="allowlist-block">
+        <div class="allowlist-header">
+          <div class="allowlist-heading">Remembered site choices</div>
+          {#if siteEngineEntries.length > 0}
+            <button
+              type="button"
+              class="ghost sm clear-all-btn"
+              onclick={() => void store.clearSiteEnginePreferences()}
+            >Clear all</button>
+          {/if}
+        </div>
+        {#if siteEngineEntries.length === 0}
+          <p class="helper">No remembered site choices yet. Check Remember for site when switching engines to save a preference.</p>
+        {:else}
+          <ul class="allowlist" role="list" aria-label="Remembered site engine choices">
+            {#each siteEngineEntries as [host, eng] (host)}
+              <li class="allowlist-row">
+                <span class="allowlist-host" dir="ltr">{host}</span>
+                <div class="site-choice-tail">
+                  <span class="site-engine-tag">{store.engineDisplayName(eng)}</span>
+                  <button
+                    type="button"
+                    class="ghost sm"
+                    title={`Remove remembered engine for ${host}`}
+                    onclick={() => void store.setSiteEnginePreference(host, '')}
+                  >
+                    <X size={13} strokeWidth={1.9} />
+                    <span>Remove</span>
+                  </button>
+                </div>
+              </li>
+            {/each}
+          </ul>
+        {/if}
+      </div>
+    </section>
+  {/if}
 
   <section class="settings-section" aria-labelledby="browser-session-heading">
     <h3 id="browser-session-heading">Session &amp; Storage</h3>
     <p class="helper">
-      Edzet keeps one local persistent browser session for cookies, logins, and site storage. Research trails and annotations live in your vault files.
+      {#if multiEngine}
+        Chromium and WebKit keep separate cookies, logins, and site storage. Clearing data wipes both engines. Research trails and annotations live in your vault files.
+      {:else}
+        Edzet keeps one local persistent browser session for cookies, logins, and site storage. Research trails and annotations live in your vault files.
+      {/if}
     </p>
 
     <div class="session-card">
@@ -606,10 +724,47 @@
     gap: 6px;
     padding-block-start: 4px;
   }
+  .allowlist-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
   .allowlist-heading {
     font-size: var(--fs-12);
     font-weight: 600;
     color: var(--ink);
+  }
+  .clear-all-btn {
+    color: var(--muted);
+    font-size: var(--fs-12);
+  }
+  .clear-all-btn:hover:not(:disabled) {
+    color: var(--ink);
+  }
+  .engine-info-card {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 9px 12px;
+    border: 1px solid var(--line);
+    border-radius: var(--r-control);
+    background: var(--paper);
+  }
+  .site-choice-tail {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .site-engine-tag {
+    flex: none;
+    padding: 2px 7px;
+    border-radius: var(--r-chip);
+    background: var(--surface);
+    color: var(--muted);
+    font-size: var(--fs-11);
+    font-weight: 500;
   }
   .allowlist {
     list-style: none;

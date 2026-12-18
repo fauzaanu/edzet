@@ -25,6 +25,7 @@ import (
 	"edzet/internal/benchmark"
 	"edzet/internal/browser"
 	"edzet/internal/browser/cef"
+	"edzet/internal/browser/webkit"
 	"edzet/internal/chat"
 	"edzet/internal/desktop"
 	"edzet/internal/dhivehi"
@@ -79,6 +80,9 @@ func init() {
 	application.RegisterEvent[browser.ChangedEvent](browser.ChangedEventName)
 	application.RegisterEvent[browser.EngineProgress](browser.EngineProgressEventName)
 	application.RegisterEvent[browser.AnnotationEvent](browser.AnnotationEventName)
+	application.RegisterEvent[desktop.BrowserEnginesStatus](desktop.BrowserEnginesEvent)
+	application.RegisterEvent[desktop.BrowserDiagnosticEvent](desktop.BrowserDiagnosticsEvent)
+	application.RegisterEvent[desktop.BrowserEngineSwitchRequest](desktop.BrowserSwitchRequestEvent)
 	application.RegisterEvent[desktop.BrowserEngineStatus](desktop.BrowserStatusEvent)
 	application.RegisterEvent[desktop.BrowserEngineProgress](desktop.BrowserProgressEvent)
 	application.RegisterEvent[desktop.BrowserTabList](desktop.BrowserTabsEvent)
@@ -341,14 +345,13 @@ func runDesktop() error {
 	}
 	dhivehiMgr.SetCompleter(desktop.NewDhivehiCompleter(runner))
 	loopback.SetDhivehi(dhivehiMgr)
-	cefBackend := cef.NewBackend(cef.BackendOptions{})
 	browserSyncCtx, stopBrowserSync := context.WithCancel(context.Background())
 	browserSyncDone := make(chan struct{})
 	if bm, bmErr := browser.NewManager(browser.ManagerOptions{
-		ResolveFile: domain.ResolveBrowserFile,
-		AppDataDir:  dir,
-		Backend:     cefBackend,
-		CDP:         cefBackend.CDPProvider(),
+		ResolveFile:          domain.ResolveBrowserFile,
+		AppDataDir:           dir,
+		Backends:             browserBackends(),
+		ContentRulesCompiler: webkit.CompileAdBlockRules,
 		ParentWindowHandleProvider: func() uintptr {
 			if window == nil {
 				return 0
@@ -399,6 +402,7 @@ func runDesktop() error {
 		close(browserSyncDone)
 	} else {
 		browserManager = bm
+		browserManager.SetContentRulesCompiler(webkit.CompileAdBlockRules)
 		phone.Browser = bm
 		if err := browserManager.BlockLoopbackURL(loopback.URL); err != nil {
 			slog.Warn("could not block MCP loopback origin in browser URL policy", "error", err)
@@ -425,6 +429,11 @@ func runDesktop() error {
 	}
 	browserService = desktop.NewBrowserService(coreGate, browserManager)
 	desktop.AttachBrowserWorkspace(browserService, domain)
+	desktop.AttachBrowserEventEmitter(browserService, func(name string, payload any) {
+		if desktopApp != nil {
+			desktopApp.Event.Emit(name, payload)
+		}
+	})
 	// Native shells can terminate the process before Run returns. The shutdown hook
 	// releases the workspace on native quit, and the defer covers startup errors.
 	watchCtx, stopWatching := context.WithCancel(context.Background())

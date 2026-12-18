@@ -19,6 +19,19 @@ export interface BrowserAdBlockStatus {
 }
 
 /**
+ * BrowserCompatSuggestion describes an actionable inline banner suggestion to
+ * switch a tab to a more compatible browser engine.
+ */
+export interface BrowserCompatSuggestion {
+    "host": string;
+    "issueKind": string;
+    "reason": string;
+    "currentEngine": string;
+    "suggestedEngine": string;
+    "occurredAt": string;
+}
+
+/**
  * BrowserCreateFileRequest creates a new kind: browser .edzet workspace file.
  */
 export interface BrowserCreateFileRequest {
@@ -31,12 +44,69 @@ export interface BrowserCreateFileRequest {
 }
 
 /**
+ * BrowserDiagnosticEvent records a single sanitized compatibility diagnostic.
+ */
+export interface BrowserDiagnosticEvent {
+    "tabId"?: string;
+    "id": string;
+    "kind": string;
+    "severity": string;
+    "summary": string;
+    "codec"?: string;
+    "mimeType"?: string;
+    "mediaOrigin"?: string;
+    "mediaErrorCode"?: number;
+    "pipelineErrorType"?: string;
+    "unsupportedCodecs"?: string[] | null;
+    "failedMediaCount"?: number;
+    "playingMediaCount"?: number;
+    "suggestedEngine"?: string;
+    "occurredAt": string;
+}
+
+/**
  * BrowserDiskUsage matches BrowserDiskUsage in frontend/src/lib/api/browser.ts.
  */
 export interface BrowserDiskUsage {
     "engineBytes": number;
     "profilesBytes": number;
     "totalBytes": number;
+}
+
+/**
+ * BrowserEngineCapabilities reports structured feature support for a browser engine.
+ */
+export interface BrowserEngineCapabilities {
+    "snapshots": string;
+    "actions": string;
+    "frameAccess": string;
+    "annotations": string;
+    "filtering": string;
+    "blockedCount": boolean;
+    "downloads": string;
+    "screenshots": string;
+    "findInPage": string;
+    "devtools": string;
+    "mediaCodecs": string;
+    "viewportEmulation": string;
+}
+
+/**
+ * BrowserEngineInfo describes a platform-supported browser engine, its readiness,
+ * capabilities, and limitations.
+ */
+export interface BrowserEngineInfo {
+    "id": string;
+    "displayName": string;
+    "installed": boolean;
+    "ready": boolean;
+    "systemManaged": boolean;
+    "isDefault": boolean;
+    "version"?: string;
+    "state": string;
+    "capabilities": BrowserEngineCapabilities;
+    "limitations"?: string[] | null;
+    "unavailableFeatures"?: string[] | null;
 }
 
 /**
@@ -67,6 +137,17 @@ export interface BrowserEngineStatus {
     "progress": BrowserEngineProgress | null;
     "error"?: string;
     "verifiedAt"?: string;
+}
+
+/**
+ * BrowserEnginesStatus is the aggregate engine registry and policy snapshot.
+ */
+export interface BrowserEnginesStatus {
+    "platform": string;
+    "defaultEngine": string;
+    "agentSwitchPolicy": string;
+    "engines": BrowserEngineInfo[] | null;
+    "sitePreferences": { [_ in string]?: string } | null;
 }
 
 /**
@@ -123,6 +204,7 @@ export interface BrowserOpenTabOptions {
     "documentId"?: string;
     "url"?: string;
     "activate"?: boolean | null;
+    "engine"?: string;
 }
 
 /**
@@ -138,6 +220,9 @@ export interface BrowserSettings {
     "adBlockEnabled": boolean;
     "adBlockAllowlist": string[] | null;
     "hideAnnotationPins": boolean;
+    "defaultEngine": string;
+    "agentEngineSwitchPolicy": string;
+    "siteEnginePreferences": { [_ in string]?: string } | null;
 }
 
 /**
@@ -153,6 +238,35 @@ export interface BrowserSettingsPatch {
     "adBlockEnabled"?: boolean | null;
     "adBlockAllowlist"?: string[] | null;
     "hideAnnotationPins"?: boolean | null;
+    "defaultEngine"?: string | null;
+    "agentEngineSwitchPolicy"?: string | null;
+    "siteEnginePreferences"?: { [_ in string]?: string } | null;
+}
+
+/**
+ * BrowserSwitchEngineOptions configures a per-tab browser engine switch from desktop UI.
+ */
+export interface BrowserSwitchEngineOptions {
+    "force"?: boolean;
+    "remember"?: boolean;
+    "reason"?: string;
+}
+
+/**
+ * BrowserSwitchEngineResult summarizes the outcome and resulting engine capabilities
+ * of a per-tab browser engine switch.
+ */
+export interface BrowserSwitchEngineResult {
+    "tab": BrowserTab;
+    "previousEngine": string;
+    "engine": string;
+    "switched": boolean;
+    "needsConfirmation"?: boolean;
+    "dirtyFieldCount"?: number;
+    "capabilities": BrowserEngineCapabilities;
+    "unavailableFeatures"?: string[] | null;
+    "limitations"?: string[] | null;
+    "note"?: string;
 }
 
 /**
@@ -175,11 +289,28 @@ export interface BrowserTab {
     "audible": boolean;
     "appearance": string;
     "viewportPreset": string;
+    "engine": string;
+    "engineGeneration": number;
+    "compatibilitySuggestion"?: BrowserCompatSuggestion | null;
     "blockedCount": number;
     "adBlockPaused": boolean;
     "adBlockHost"?: string;
     "crashed": boolean;
     "crashReason"?: string;
+}
+
+/**
+ * BrowserTabDiagnostics is the sanitized diagnostic snapshot for a browser tab.
+ */
+export interface BrowserTabDiagnostics {
+    "tabId": string;
+    "engine": string;
+    "url": string;
+    "issues": BrowserDiagnosticEvent[] | null;
+    "suggestedEngine"?: string;
+    "suggestionDismissed"?: boolean;
+    "rememberedEngine"?: string;
+    "hasDirtyForm": boolean;
 }
 
 /**

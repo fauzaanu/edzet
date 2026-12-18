@@ -65,12 +65,12 @@ func (b *stubBrowserBackend) Navigate(_ context.Context, tabID, rawURL string) e
 	b.tabs[tabID] = st
 	return nil
 }
-func (b *stubBrowserBackend) Reload(context.Context, string, bool) error               { return nil }
-func (b *stubBrowserBackend) Stop(context.Context, string) error                       { return nil }
-func (b *stubBrowserBackend) GoBack(context.Context, string) error                     { return nil }
-func (b *stubBrowserBackend) GoForward(context.Context, string) error                  { return nil }
-func (b *stubBrowserBackend) SetZoom(context.Context, string, float64) error           { return nil }
-func (b *stubBrowserBackend) SetMuted(context.Context, string, bool) error             { return nil }
+func (b *stubBrowserBackend) Reload(context.Context, string, bool) error     { return nil }
+func (b *stubBrowserBackend) Stop(context.Context, string) error             { return nil }
+func (b *stubBrowserBackend) GoBack(context.Context, string) error           { return nil }
+func (b *stubBrowserBackend) GoForward(context.Context, string) error        { return nil }
+func (b *stubBrowserBackend) SetZoom(context.Context, string, float64) error { return nil }
+func (b *stubBrowserBackend) SetMuted(context.Context, string, bool) error   { return nil }
 func (b *stubBrowserBackend) SetAppearance(context.Context, string, browser.Appearance) error {
 	return nil
 }
@@ -100,7 +100,9 @@ func (b *stubBrowserBackend) FindInPage(_ context.Context, _, query string, _, _
 	}
 	return browser.FindResult{Count: 3, ActiveMatch: 1, Final: true}, nil
 }
-func (b *stubBrowserBackend) DevToolsEndpoint(context.Context, string) (string, error) { return "", nil }
+func (b *stubBrowserBackend) DevToolsEndpoint(context.Context, string) (string, error) {
+	return "", nil
+}
 func (b *stubBrowserBackend) Snapshot(_ context.Context, tabID string, _ browser.SnapshotOptions) (browser.SnapshotResult, error) {
 	return browser.SnapshotResult{TabID: tabID, URL: b.tabs[tabID].URL}, nil
 }
@@ -124,6 +126,8 @@ func TestBrowserServiceRequiresCoreOnEveryMethod(t *testing.T) {
 	// Every Wails RPC method exposed on BrowserService must exist and enforce CoreGate.
 	expectedMethods := []string{
 		"GetStatus", "InstallEngine", "CancelInstall", "VerifyEngine", "UpdateEngine", "UninstallEngine",
+		"ListEngines", "SwitchTabEngine", "GetTabDiagnostics", "DismissCompatibilitySuggestion",
+		"SetSiteEnginePreference", "ClearSiteEnginePreferences", "RespondEngineSwitchRequest",
 		"ListTabs", "OpenTab", "CloseTab", "ActivateTab", "Navigate", "GoBack", "GoForward", "Reload",
 		"Stop", "SetZoom", "SetMuted", "SetAppearance", "SetViewport", "FindInPage", "StopFindInPage",
 		"SyncBounds", "SetViewportVisible", "CaptureViewportPreview",
@@ -251,7 +255,7 @@ func TestBrowserServiceEndToEnd(t *testing.T) {
 	rawSettings, _ := json.Marshal(updatedSettings)
 	var settingsJSON map[string]any
 	_ = json.Unmarshal(rawSettings, &settingsJSON)
-	for _, key := range []string{"searchEngine", "customSearchUrl", "defaultZoom", "defaultAppearance", "defaultViewportPreset", "aiAccessEnabled", "adBlockEnabled", "adBlockAllowlist", "hideAnnotationPins"} {
+	for _, key := range []string{"searchEngine", "customSearchUrl", "defaultZoom", "defaultAppearance", "defaultViewportPreset", "aiAccessEnabled", "adBlockEnabled", "adBlockAllowlist", "hideAnnotationPins", "defaultEngine", "agentEngineSwitchPolicy", "siteEnginePreferences"} {
 		if _, ok := settingsJSON[key]; !ok {
 			t.Errorf("BrowserSettings JSON missing key %q: %s", key, rawSettings)
 		}
@@ -709,7 +713,6 @@ func TestBrowserServiceWorkspaceFileMethods(t *testing.T) {
 	}
 }
 
-
 func TestWindowsBrowserStatusUsesSystemRuntime(t *testing.T) {
 	mgr, err := browser.NewManager(browser.ManagerOptions{
 		ResolveFile:      testBrowserFile,
@@ -736,4 +739,234 @@ func testBrowserFile(_ context.Context, project, _ string) (string, string, erro
 		project = "proj"
 	}
 	return project, "test-browser", nil
+}
+
+type desktopMultiEngineBackend struct {
+	*stubBrowserBackend
+	dirty      browser.DirtyFormState
+	diagFn     func(tabID, instanceToken string, ev browser.DiagnosticEvent)
+	lastTokens map[string]string
+}
+
+func newDesktopMultiEngineBackend() *desktopMultiEngineBackend {
+	return &desktopMultiEngineBackend{
+		stubBrowserBackend: newStubBrowserBackend(),
+		lastTokens:         make(map[string]string),
+	}
+}
+
+func (b *desktopMultiEngineBackend) OpenTab(ctx context.Context, req browser.OpenTabRequest) (browser.TabState, error) {
+	b.lastTokens[req.TabID] = req.InstanceToken
+	return b.stubBrowserBackend.OpenTab(ctx, req)
+}
+
+func (b *desktopMultiEngineBackend) CheckDirtyForm(context.Context, string) (browser.DirtyFormState, error) {
+	return b.dirty, nil
+}
+
+func (b *desktopMultiEngineBackend) SetDiagnosticHandler(fn func(tabID, instanceToken string, ev browser.DiagnosticEvent)) {
+	b.diagFn = fn
+}
+
+func TestBrowserServiceMultiEngineAndEvents(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	chromBackend := newDesktopMultiEngineBackend()
+	wkBackend := newDesktopMultiEngineBackend()
+
+	var (
+		emittedNames   []string
+		lastEnginesEvt BrowserEnginesStatus
+		lastTabsEvt    BrowserTabList
+		lastDiagEvt    BrowserDiagnosticEvent
+		switchReqCh    = make(chan BrowserEngineSwitchRequest, 2)
+		svc            *BrowserService
+	)
+	emit := func(name string, payload any) {
+		emittedNames = append(emittedNames, name)
+		switch p := payload.(type) {
+		case BrowserEnginesStatus:
+			lastEnginesEvt = p
+		case BrowserTabList:
+			lastTabsEvt = p
+		case BrowserDiagnosticEvent:
+			lastDiagEvt = p
+		case BrowserEngineSwitchRequest:
+			switchReqCh <- p
+		}
+	}
+
+	mgr, err := browser.NewManager(browser.ManagerOptions{
+		ResolveFile: testBrowserFile,
+		AppDataDir:  dir,
+		Backends: []browser.EngineRegistration{
+			{ID: browser.EngineChromium, Backend: chromBackend},
+			{ID: browser.EngineWebKit, Backend: wkBackend},
+		},
+		InstallerOptions: &browser.InstallerOptions{
+			GOOS:   "darwin",
+			GOARCH: "arm64",
+		},
+		OnChanged: func(ev browser.ChangedEvent) {
+			EmitBrowserChangedEvents(svc, ev, emit)
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mgr.Close()
+
+	svc = NewBrowserService(NewTestCoreGate(), mgr)
+	AttachBrowserEventEmitter(svc, emit)
+
+	// 1. ListEngines reports both Chromium and WebKit on darwin/arm64.
+	enginesStatus, err := svc.ListEngines(ctx)
+	if err != nil {
+		t.Fatalf("ListEngines: %v", err)
+	}
+	if enginesStatus.Platform != "darwin/arm64" || enginesStatus.DefaultEngine != "chromium" || enginesStatus.AgentSwitchPolicy != "automatic" || len(enginesStatus.Engines) != 2 {
+		t.Fatalf("unexpected ListEngines: %+v", enginesStatus)
+	}
+	if enginesStatus.Engines[0].ID != "chromium" || enginesStatus.Engines[1].ID != "webkit" || !enginesStatus.Engines[1].SystemManaged || !enginesStatus.Engines[1].Installed {
+		t.Fatalf("unexpected engine entries: %+v", enginesStatus.Engines)
+	}
+
+	// 2. OpenTab with explicit Engine opens directly on WebKit; default opens on Chromium.
+	wkTab, err := svc.OpenTab(ctx, BrowserOpenTabOptions{URL: "https://media.example.com/watch", Engine: "webkit"})
+	if err != nil || wkTab.Engine != "webkit" || wkTab.EngineGeneration != 1 {
+		t.Fatalf("OpenTab(webkit) = (%+v, %v)", wkTab, err)
+	}
+	tab, err := svc.OpenTab(ctx, BrowserOpenTabOptions{URL: "https://alice:pw@video.example.com/clip?token=secret999"})
+	if err != nil || tab.Engine != "chromium" || tab.EngineGeneration != 1 {
+		t.Fatalf("OpenTab(chromium) = (%+v, %v)", tab, err)
+	}
+	if err := svc.SyncBounds(ctx, BrowserViewportRect{X: 10, Y: 20, Width: 900, Height: 640, DPR: 2}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 3. Diagnostics & compatibility suggestion + dismiss with remember.
+	chromBackend.diagFn(tab.ID, chromBackend.lastTokens[tab.ID], browser.DiagnosticEvent{
+		Kind:        browser.DiagMediaUnsupportedCodec,
+		Severity:    "error",
+		Summary:     "Failed playing https://alice:pw@cdn.example.com/v.mp4?token=secret111",
+		Codec:       "avc1.64001f",
+		MediaOrigin: "https://alice:pw@cdn.example.com/v.mp4?token=secret111",
+	})
+	if lastDiagEvt.TabID != tab.ID || lastDiagEvt.Kind != string(browser.DiagMediaUnsupportedCodec) || strings.Contains(lastDiagEvt.Summary, "secret111") {
+		t.Fatalf("unexpected browser:diagnostics event: %+v", lastDiagEvt)
+	}
+	diag, err := svc.GetTabDiagnostics(ctx, tab.ID)
+	if err != nil {
+		t.Fatalf("GetTabDiagnostics: %v", err)
+	}
+	if diag.TabID != tab.ID || diag.Engine != "chromium" || diag.SuggestedEngine != "webkit" || len(diag.Issues) != 1 || strings.Contains(diag.URL, "secret999") {
+		t.Fatalf("unexpected GetTabDiagnostics: %+v", diag)
+	}
+	tabsWithSuggestion, err := svc.ListTabs(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var foundSuggestion *BrowserCompatSuggestion
+	for _, item := range tabsWithSuggestion.Tabs {
+		if item.ID == tab.ID {
+			foundSuggestion = item.CompatibilitySuggestion
+		}
+	}
+	if foundSuggestion == nil || foundSuggestion.SuggestedEngine != "webkit" || foundSuggestion.Host != "video.example.com" {
+		t.Fatalf("expected CompatibilitySuggestion on BrowserTab, got %+v", foundSuggestion)
+	}
+	if err := svc.DismissCompatibilitySuggestion(ctx, tab.ID, true); err != nil {
+		t.Fatalf("DismissCompatibilitySuggestion: %v", err)
+	}
+	diagAfterDismiss, err := svc.GetTabDiagnostics(ctx, tab.ID)
+	if err != nil || !diagAfterDismiss.SuggestionDismissed || diagAfterDismiss.RememberedEngine != "chromium" {
+		t.Fatalf("unexpected diagnostics after dismiss+remember: %+v, %v", diagAfterDismiss, err)
+	}
+
+	// 4. Site engine preferences + partial BrowserSettingsPatch never clobbers SiteEnginePreferences.
+	if err := svc.SetSiteEnginePreference(ctx, "https://vimeo.com/12345", "webkit"); err != nil {
+		t.Fatalf("SetSiteEnginePreference: %v", err)
+	}
+	zoom := 1.25
+	patched, err := svc.UpdateSettings(ctx, BrowserSettingsPatch{DefaultZoom: &zoom})
+	if err != nil {
+		t.Fatalf("partial UpdateSettings: %v", err)
+	}
+	if patched.SiteEnginePreferences["vimeo.com"] != "webkit" || patched.SiteEnginePreferences["video.example.com"] != "chromium" {
+		t.Fatalf("partial BrowserSettingsPatch clobbered SiteEnginePreferences: %+v", patched.SiteEnginePreferences)
+	}
+	if lastEnginesEvt.SitePreferences["vimeo.com"] != "webkit" {
+		t.Fatalf("expected browser:engines event with updated site preferences, got %+v", lastEnginesEvt)
+	}
+
+	// 5. Dirty form protection returns NeedsConfirmation=true with nil error, Force=true completes switch.
+	chromBackend.dirty = browser.DirtyFormState{Dirty: true, FieldCount: 3}
+	confirmRes, err := svc.SwitchTabEngine(ctx, tab.ID, "webkit", BrowserSwitchEngineOptions{Remember: true})
+	if err != nil {
+		t.Fatalf("expected nil error with NeedsConfirmation=true on dirty form, got err=%v", err)
+	}
+	if confirmRes.Switched || !confirmRes.NeedsConfirmation || confirmRes.DirtyFieldCount != 3 || confirmRes.Engine != "chromium" {
+		t.Fatalf("unexpected dirty-form switch result: %+v", confirmRes)
+	}
+	wkBackend.boundsCalls = nil
+	switchedRes, err := svc.SwitchTabEngine(ctx, tab.ID, "webkit", BrowserSwitchEngineOptions{Force: true, Remember: true})
+	if err != nil {
+		t.Fatalf("forced SwitchTabEngine: %v", err)
+	}
+	if !switchedRes.Switched || switchedRes.PreviousEngine != "chromium" || switchedRes.Engine != "webkit" || switchedRes.Tab.Engine != "webkit" || switchedRes.Tab.EngineGeneration != 2 {
+		t.Fatalf("unexpected forced switch result: %+v", switchedRes)
+	}
+	if len(switchedRes.UnavailableFeatures) == 0 || len(switchedRes.Limitations) == 0 {
+		t.Fatalf("expected WebKit limitations & unavailable features, got %+v", switchedRes)
+	}
+	if len(wkBackend.boundsCalls) == 0 {
+		t.Fatal("expected bounds reapplied to WebKit backend after SwitchTabEngine")
+	}
+
+	// 6. ClearSiteEnginePreferences clears all remembered site preferences.
+	if err := svc.ClearSiteEnginePreferences(ctx); err != nil {
+		t.Fatalf("ClearSiteEnginePreferences: %v", err)
+	}
+	clearedSettings, err := svc.GetSettings(ctx)
+	if err != nil || len(clearedSettings.SiteEnginePreferences) != 0 {
+		t.Fatalf("expected empty SiteEnginePreferences after clear, got %+v, %v", clearedSettings.SiteEnginePreferences, err)
+	}
+
+	// 7. Ask-first approval request emits redacted BrowserEngineSwitchRequest + RespondEngineSwitchRequest approves,
+	//    and EmitBrowserChangedEvents emits foreground BrowserTabsEvent with AgentProjectID/AgentDocumentID on tab_engine_switched.
+	askPolicy := "ask"
+	if _, err := svc.UpdateSettings(ctx, BrowserSettingsPatch{AgentEngineSwitchPolicy: &askPolicy}); err != nil {
+		t.Fatalf("set ask policy: %v", err)
+	}
+	agentCtx := browser.WithAgentProject(ctx, "proj")
+	switchDone := make(chan error, 1)
+	go func() {
+		_, sErr := mgr.SwitchTabEngine(agentCtx, tab.ID, browser.EngineChromium, browser.SwitchOptions{
+			FromAgent: true,
+			RunID:     "run-1",
+			Reason:    "Need full CDP DevTools",
+		})
+		switchDone <- sErr
+	}()
+
+	reqEvt := <-switchReqCh
+	if reqEvt.RequestID == "" || reqEvt.TabID != tab.ID || reqEvt.CurrentEngine != "webkit" || reqEvt.TargetEngine != "chromium" {
+		t.Fatalf("unexpected BrowserEngineSwitchRequest: %+v", reqEvt)
+	}
+	if strings.Contains(reqEvt.URL, "secret999") || strings.Contains(reqEvt.URL, "pw") {
+		t.Fatalf("BrowserEngineSwitchRequest leaked URL secrets: %q", reqEvt.URL)
+	}
+	if err := svc.RespondEngineSwitchRequest(ctx, reqEvt.RequestID, true, true); err != nil {
+		t.Fatalf("RespondEngineSwitchRequest: %v", err)
+	}
+	if err := <-switchDone; err != nil {
+		t.Fatalf("agent SwitchTabEngine after approval: %v", err)
+	}
+	if lastTabsEvt.AgentProjectID != "proj" || lastTabsEvt.AgentDocumentID != "test-browser" || lastTabsEvt.ActiveTabID == nil || *lastTabsEvt.ActiveTabID != tab.ID {
+		t.Fatalf("expected foreground BrowserTabsEvent on agent tab_engine_switched, got %+v", lastTabsEvt)
+	}
+	afterApprovalSettings, err := svc.GetSettings(ctx)
+	if err != nil || afterApprovalSettings.SiteEnginePreferences["video.example.com"] != "chromium" {
+		t.Fatalf("expected remembered site preference after approval(remember=true), got %+v, %v", afterApprovalSettings.SiteEnginePreferences, err)
+	}
 }

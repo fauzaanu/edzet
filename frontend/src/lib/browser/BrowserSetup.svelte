@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Download, Globe, RefreshCw, ShieldCheck, TriangleAlert, X } from '@lucide/svelte'
+  import { Compass, Download, Globe, RefreshCw, ShieldCheck, TriangleAlert, X } from '@lucide/svelte'
   import { DEFAULT_ENGINE_DOWNLOAD_BYTES, formatBrowserBytes } from '../api/browser'
   import { browserStore, type BrowserStore } from '../stores/browser.svelte'
 
@@ -11,6 +11,7 @@
   const downloadBytes = $derived(store.status.downloadSizeBytes || DEFAULT_ENGINE_DOWNLOAD_BYTES)
   const downloadSizeLabel = $derived(formatBrowserBytes(downloadBytes))
   const busy = $derived(store.installing || store.engineBusy)
+  const canUseWebKitNow = $derived(store.webkitAvailable)
   const progress = $derived(store.progress ?? store.status.progress ?? null)
   const percent = $derived(Math.min(100, Math.max(0, Math.round(progress?.percent ?? 0))))
 
@@ -59,12 +60,18 @@
       <ul class="setup-facts">
         <li>
           <Download size={14} strokeWidth={1.75} />
-          <span>One-time download of about <strong>{downloadSizeLabel}</strong>. Stored locally in Edzet app data.</span>
+          <span>One-time Chromium download of about <strong>{downloadSizeLabel}</strong>. Stored locally in Edzet app data.</span>
         </li>
         <li>
           <ShieldCheck size={14} strokeWidth={1.75} />
           <span>Every archive is verified against its pinned <strong>SHA-256</strong> checksum before extraction.</span>
         </li>
+        {#if canUseWebKitNow}
+          <li>
+            <Compass size={14} strokeWidth={1.75} />
+            <span>Or start right away with macOS <strong>WebKit</strong> — built in with zero download.</span>
+          </li>
+        {/if}
       </ul>
 
       {#if busy}
@@ -89,13 +96,18 @@
         {/if}
 
         <div class="actions">
+          {#if canUseWebKitNow}
+            <button type="button" class="lg" onclick={() => void store.useWebKitNow()}>
+              <Compass size={15} strokeWidth={1.75} />Use WebKit now
+            </button>
+          {/if}
           {#if store.error || store.status.state === 'error'}
             <button type="button" class="primary lg" onclick={() => void store.installEngine()}>
               <RefreshCw size={15} strokeWidth={1.75} />Retry Download
             </button>
           {:else}
             <button type="button" class="primary lg" onclick={() => void store.installEngine()}>
-              <Download size={15} strokeWidth={1.75} />Download Browser Engine
+              <Download size={15} strokeWidth={1.75} />{canUseWebKitNow ? 'Download Chromium' : 'Download Browser Engine'}
             </button>
           {/if}
         </div>
@@ -247,6 +259,7 @@
 
   .actions {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: flex-end;
     gap: 8px;

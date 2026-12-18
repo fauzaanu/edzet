@@ -166,6 +166,9 @@ func setupBrowserMCPWithEvents(t *testing.T, backend browser.Backend, changed fu
 
 var allBrowserToolNames = []string{
 	"edzet_browser_status",
+	"edzet_browser_engines",
+	"edzet_browser_diagnostics",
+	"edzet_browser_switch_engine",
 	"edzet_browser_snapshot",
 	"edzet_browser_open",
 	"edzet_browser_navigate",
@@ -201,13 +204,13 @@ func TestBrowserMCPToolsDiscoveryExecutionAndGating(t *testing.T) {
 	searchSess := overHTTP(t, loop.URL, loop.Token)
 	fullSess := overHTTP(t, loop.URL+"?mode=full", loop.Token)
 
-	// 1. Search Mode discovers all 14 browser tools in the "browser" category.
+	// 1. Search Mode discovers all 17 browser tools in the "browser" category.
 	var catRes searchToolsResult
 	if err := json.Unmarshal(successful(t, searchSess, "search_tools", `{"category":"browser"}`), &catRes); err != nil {
 		t.Fatal(err)
 	}
-	if catRes.TotalTools != 14 {
-		t.Fatalf("expected 14 browser tools, got %+v", catRes)
+	if catRes.TotalTools != 17 {
+		t.Fatalf("expected 17 browser tools, got %+v", catRes)
 	}
 	fullCat := catalog(t, fullSess)
 	for _, name := range allBrowserToolNames {
@@ -321,11 +324,11 @@ func TestBrowserMCPToolsDiscoveryExecutionAndGating(t *testing.T) {
 		}
 	}
 
-	// 4. Read-only run grant exposes ONLY edzet_browser_status, edzet_browser_snapshot, and edzet_browser_list_annotations.
+	// 4. Read-only run grant exposes ONLY read-only browser tools (status, engines, diagnostics, snapshot, list_annotations).
 	roAccess, revoke := loop.Grant(ctx, true, nil, nil)
 	defer revoke()
 	roFull := catalog(t, overHTTP(t, loop.URL+"?mode=full", roAccess.Token))
-	for _, roName := range []string{"edzet_browser_status", "edzet_browser_snapshot", "edzet_browser_list_annotations"} {
+	for _, roName := range []string{"edzet_browser_status", "edzet_browser_engines", "edzet_browser_diagnostics", "edzet_browser_snapshot", "edzet_browser_list_annotations"} {
 		if _, ok := roFull[roName]; !ok {
 			t.Fatalf("read-only grant missing %s", roName)
 		}
@@ -334,7 +337,7 @@ func TestBrowserMCPToolsDiscoveryExecutionAndGating(t *testing.T) {
 		"edzet_browser_open", "edzet_browser_navigate", "edzet_browser_act",
 		"edzet_browser_wait_for", "edzet_browser_evaluate", "edzet_browser_resize",
 		"edzet_browser_set_appearance", "edzet_browser_dialog", "edzet_browser_close",
-		"edzet_browser_download", "edzet_browser_add_annotation",
+		"edzet_browser_download", "edzet_browser_add_annotation", "edzet_browser_switch_engine",
 	} {
 		if _, ok := roFull[mutating]; ok {
 			t.Fatalf("read-only grant unexpectedly exposed mutating tool %s", mutating)
@@ -345,11 +348,14 @@ func TestBrowserMCPToolsDiscoveryExecutionAndGating(t *testing.T) {
 	if err := json.Unmarshal(successful(t, roSearch, "search_tools", `{"category":"browser"}`), &roCat); err != nil {
 		t.Fatal(err)
 	}
-	if roCat.TotalTools != 3 {
-		t.Fatalf("read-only browser category expected 3 tools, got %+v", roCat)
+	if roCat.TotalTools != 5 {
+		t.Fatalf("read-only browser category expected 5 tools, got %+v", roCat)
 	}
 	if res := call(t, roSearch, "call_tool", viaCallTool("edzet_browser_open", `{"url":"https://example.com"}`)); !res.IsError || !strings.Contains(res.Content[0].(*sdk.TextContent).Text, "read-only") {
 		t.Fatalf("expected read-only rejection for edzet_browser_open, got %+v", res)
+	}
+	if res := call(t, roSearch, "call_tool", viaCallTool("edzet_browser_switch_engine", `{"engine":"webkit"}`)); !res.IsError || !strings.Contains(res.Content[0].(*sdk.TextContent).Text, "read-only") {
+		t.Fatalf("expected read-only rejection for edzet_browser_switch_engine, got %+v", res)
 	}
 	if res := call(t, roSearch, "call_tool", viaCallTool("edzet_browser_add_annotation", `{"body":"nope"}`)); !res.IsError || !strings.Contains(res.Content[0].(*sdk.TextContent).Text, "read-only") {
 		t.Fatalf("expected read-only rejection for edzet_browser_add_annotation, got %+v", res)
@@ -422,6 +428,9 @@ func TestBrowserMCPAIDisabledAndURLBlocking(t *testing.T) {
 		name string
 		args string
 	}{
+		{"edzet_browser_engines", `{}`},
+		{"edzet_browser_diagnostics", `{"tabId":"` + tab.ID + `"}`},
+		{"edzet_browser_switch_engine", `{"tabId":"` + tab.ID + `","engine":"webkit"}`},
 		{"edzet_browser_snapshot", `{"tabId":"` + tab.ID + `"}`},
 		{"edzet_browser_open", `{"url":"https://example.com"}`},
 		{"edzet_browser_navigate", `{"tabId":"` + tab.ID + `","url":"https://example.com"}`},
@@ -906,7 +915,7 @@ func TestProjectChatListsBrowserToolsDirectly(t *testing.T) {
 		t.Helper()
 		tools := catalog(t, s)
 		for _, name := range allBrowserToolNames {
-			read := name == "edzet_browser_status" || name == "edzet_browser_snapshot" || name == "edzet_browser_list_annotations"
+			read := name == "edzet_browser_status" || name == "edzet_browser_engines" || name == "edzet_browser_diagnostics" || name == "edzet_browser_snapshot" || name == "edzet_browser_list_annotations"
 			if _, listed := tools[name]; listed != (enabled && (!readonly || read)) {
 				t.Errorf("%s directly listed=%v for enabled=%v readOnly=%v", name, listed, enabled, readonly)
 			}
@@ -1112,7 +1121,7 @@ func TestDelegatedBrowserStreams(t *testing.T) {
 	agents := []*sdk.ClientSession{grant(project, ai.BrowserInteractive, true), grant(project, ai.BrowserInteractive, true)}
 	for _, s := range agents {
 		listed := catalog(t, s)
-		for _, name := range []string{"browser_open", "browser_navigate", "browser_snapshot", "browser_act", "browser_wait_for"} {
+		for _, name := range []string{"browser_engines", "browser_diagnostics", "browser_switch_engine", "browser_open", "browser_navigate", "browser_snapshot", "browser_act", "browser_wait_for"} {
 			if _, ok := listed["edzet_"+name]; !ok {
 				t.Fatal(name)
 			}
@@ -1262,5 +1271,550 @@ func TestResearchRequiresNamedFileBeforeDispatch(t *testing.T) {
 	var next browser.TabState
 	if err := json.Unmarshal(successful(t, session, "browser_open", "{}"), &next); err != nil || tab.DocumentID != next.DocumentID {
 		t.Fatal("expected named file reuse", err)
+	}
+}
+
+type mcpMultiEngineBackend struct {
+	*mcpStubBrowserBackend
+	mu     sync.Mutex
+	dirty  browser.DirtyFormState
+	diagFn func(tabID, instanceToken string, ev browser.DiagnosticEvent)
+	tokens map[string]string
+	actErr error
+}
+
+func newMCPMultiEngineBackend() *mcpMultiEngineBackend {
+	return &mcpMultiEngineBackend{
+		mcpStubBrowserBackend: newMCPStubBrowserBackend(),
+		tokens:                make(map[string]string),
+	}
+}
+
+func (b *mcpMultiEngineBackend) OpenTab(ctx context.Context, req browser.OpenTabRequest) (browser.TabState, error) {
+	b.mu.Lock()
+	b.tokens[req.TabID] = req.InstanceToken
+	b.mu.Unlock()
+	return b.mcpStubBrowserBackend.OpenTab(ctx, req)
+}
+
+func (b *mcpMultiEngineBackend) Act(ctx context.Context, tabID string, req browser.ActionRequest) (browser.ActionResult, error) {
+	b.mu.Lock()
+	err := b.actErr
+	b.mu.Unlock()
+	if err != nil {
+		return browser.ActionResult{}, err
+	}
+	return b.mcpStubBrowserBackend.Act(ctx, tabID, req)
+}
+
+func (b *mcpMultiEngineBackend) CheckDirtyForm(context.Context, string) (browser.DirtyFormState, error) {
+	b.mu.Lock()
+	d := b.dirty
+	b.mu.Unlock()
+	return d, nil
+}
+
+func (b *mcpMultiEngineBackend) SetDiagnosticHandler(fn func(tabID, instanceToken string, ev browser.DiagnosticEvent)) {
+	b.mu.Lock()
+	b.diagFn = fn
+	b.mu.Unlock()
+}
+
+func (b *mcpMultiEngineBackend) emitDiagnostic(tabID string, ev browser.DiagnosticEvent) {
+	b.mu.Lock()
+	fn := b.diagFn
+	tok := b.tokens[tabID]
+	b.mu.Unlock()
+	if fn != nil {
+		fn(tabID, tok, ev)
+	}
+}
+
+func setupMultiEngineBrowserMCPTest(t *testing.T, changed func(browser.ChangedEvent)) (*Loopback, *plugins.Manager, *browser.Manager, *mcpMultiEngineBackend, *mcpMultiEngineBackend) {
+	t.Helper()
+	ctx := context.Background()
+	dir := t.TempDir()
+	t.Setenv("EDZET_VAULT_DIR", t.TempDir())
+
+	db, err := store.Open(ctx, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+
+	w := app.NewWorkspace(db, nil)
+	if err := w.InitVault(ctx); err != nil {
+		t.Fatal(err)
+	}
+	exports := app.NewExports(w, dir)
+	pm := plugins.NewManager(dir, nil)
+	sm := skills.NewManager(dir, w.OpenVaultPath, nil)
+	WirePlugins(w, pm, sm)
+
+	chromBackend := newMCPMultiEngineBackend()
+	wkBackend := newMCPMultiEngineBackend()
+
+	mgr, err := browser.NewManager(browser.ManagerOptions{
+		ResolveFile: w.ResolveBrowserFile,
+		AppDataDir:  dir,
+		Backends: []browser.EngineRegistration{
+			{ID: browser.EngineChromium, Backend: chromBackend},
+			{ID: browser.EngineWebKit, Backend: wkBackend},
+		},
+		OnChanged: changed,
+		InstallerOptions: &browser.InstallerOptions{
+			GOOS:   "darwin",
+			GOARCH: "arm64",
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = mgr.Close() })
+
+	loop, err := StartLoopback(w, exports, pm, sm)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = loop.Close() })
+
+	if err := mgr.BlockLoopbackURL(loop.URL); err != nil {
+		t.Fatal(err)
+	}
+	loop.SetBrowser(mgr)
+	return loop, pm, mgr, chromBackend, wkBackend
+}
+
+func TestBrowserMCPEnginesDiagnosticsSwitchAndAccessModes(t *testing.T) {
+	ctx := context.Background()
+	loop, pm, mgr, chromBackend, wkBackend := setupMultiEngineBrowserMCPTest(t, nil)
+	folder, err := loop.workspace.GetOpenFolder(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	project := folder.Workspace.ID
+
+	// Capture activity & follow events to verify redaction and zero leaks.
+	var (
+		actMu      sync.Mutex
+		actEvents  []ai.Event
+		followEvts []ai.Event
+	)
+	loop.SetFollow(func(ev ai.Event) {
+		actMu.Lock()
+		followEvts = append(followEvts, ev)
+		actMu.Unlock()
+	})
+	grantSess := func(opts ai.GrantOptions, readOnly bool) *sdk.ClientSession {
+		access, revoke := loop.Grant(ai.WithGrantOptions(ctx, opts), readOnly, nil, func(ev ai.Event) {
+			actMu.Lock()
+			actEvents = append(actEvents, ev)
+			actMu.Unlock()
+		})
+		t.Cleanup(revoke)
+		return overHTTP(t, access.URL, access.Token)
+	}
+
+	interactiveSess := grantSess(ai.GrantOptions{RunID: "run-main", ProjectID: project, BrowserAccess: ai.BrowserInteractive}, false)
+	readOnlySess := grantSess(ai.GrantOptions{RunID: "run-ro", ProjectID: project, BrowserAccess: ai.BrowserReadOnly}, false)
+	disabledSess := grantSess(ai.GrantOptions{RunID: "run-off", ProjectID: project, BrowserAccess: ai.BrowserDisabled}, false)
+
+	// Open a tab with URL secrets to verify redaction across status, diagnostics, and switch results.
+	secretURL := "https://alice:hunter2@media.example.com/watch?token=secret_tok_999&v=42#access_token=frag_777"
+	var opened browser.TabState
+	if err := json.Unmarshal(successful(t, interactiveSess, "browser_open", `{"newFileTitle":"Media playback check","url":`+jsonQuote(secretURL)+`}`), &opened); err != nil {
+		t.Fatal(err)
+	}
+	if opened.Engine != browser.EngineChromium {
+		t.Fatalf("expected initial chromium engine, got %+v", opened)
+	}
+
+	// Emit a corroborated media diagnostic.
+	chromBackend.emitDiagnostic(opened.ID, browser.DiagnosticEvent{
+		Kind:        browser.DiagMediaUnsupportedCodec,
+		Severity:    "error",
+		Summary:     "Failed H.264 stream at https://alice:hunter2@cdn.example.com/a.mp4?token=diag_secret",
+		Codec:       "avc1.64001f",
+		MediaOrigin: "https://alice:hunter2@cdn.example.com/a.mp4?token=diag_secret",
+	})
+
+	// 1. edzet_browser_status includes DefaultEngine, AgentSwitchPolicy, Engines, and Tabs[].Engine.
+	var statusOut browserStatusResult
+	if err := json.Unmarshal(successful(t, interactiveSess, "browser_status", `{}`), &statusOut); err != nil {
+		t.Fatal(err)
+	}
+	if statusOut.DefaultEngine != browser.EngineChromium || statusOut.AgentSwitchPolicy != browser.AgentSwitchAutomatic || len(statusOut.Engines) != 2 || len(statusOut.Tabs) != 1 || statusOut.Tabs[0].Engine != browser.EngineChromium {
+		t.Fatalf("unexpected browser_status multi-engine fields: %+v", statusOut)
+	}
+
+	// 2. Read-only mode allows edzet_browser_engines & edzet_browser_diagnostics, refuses edzet_browser_switch_engine.
+	var roEngines browserEnginesResult
+	if err := json.Unmarshal(successful(t, readOnlySess, "browser_engines", `{}`), &roEngines); err != nil {
+		t.Fatal(err)
+	}
+	if roEngines.Platform != "darwin/arm64" || roEngines.DefaultEngine != browser.EngineChromium || len(roEngines.Engines) != 2 {
+		t.Fatalf("unexpected edzet_browser_engines in read-only mode: %+v", roEngines)
+	}
+	var roDiag browserDiagnosticsResult
+	if err := json.Unmarshal(successful(t, readOnlySess, "browser_diagnostics", `{"tabId":"`+opened.ID+`"}`), &roDiag); err != nil {
+		t.Fatal(err)
+	}
+	if roDiag.TabID != opened.ID || roDiag.Engine != browser.EngineChromium || roDiag.SuggestedEngine != browser.EngineWebKit || len(roDiag.Issues) != 1 {
+		t.Fatalf("unexpected edzet_browser_diagnostics: %+v", roDiag)
+	}
+	for _, leak := range []string{"hunter2", "secret_tok_999", "frag_777", "diag_secret"} {
+		if strings.Contains(roDiag.URL, leak) || strings.Contains(roDiag.Issues[0].Summary, leak) {
+			t.Fatalf("edzet_browser_diagnostics leaked %q: %+v", leak, roDiag)
+		}
+	}
+	if res := call(t, readOnlySess, "browser_switch_engine", `{"tabId":"`+opened.ID+`","engine":"webkit"}`); !res.IsError {
+		t.Fatalf("expected edzet_browser_switch_engine refused in BrowserReadOnly, got %+v", res)
+	}
+
+	// 3. BrowserDisabled denies all three tools.
+	for _, name := range []string{"browser_engines", "browser_diagnostics", "browser_switch_engine"} {
+		if res := call(t, disabledSess, name, `{}`); !res.IsError {
+			t.Fatalf("expected %s denied in BrowserDisabled, got %+v", name, res)
+		}
+	}
+
+	// 4. Interactive switch to WebKit succeeds, reports capabilities/limitations/unavailableFeatures, redacts URL and reason secrets.
+	var switchOut browserSwitchEngineResult
+	switchArgs := `{"tabId":"` + opened.ID + `","engine":"webkit","reason":"Video failed at https://alice:hunter2@cdn.example.com/v?token=reason_secret_111 with Authorization: Bearer reason_bearer_222"}`
+	if err := json.Unmarshal(successful(t, interactiveSess, "browser_switch_engine", switchArgs), &switchOut); err != nil {
+		t.Fatal(err)
+	}
+	if !switchOut.Switched || switchOut.PreviousEngine != browser.EngineChromium || switchOut.Engine != browser.EngineWebKit || switchOut.Tab.Engine != browser.EngineWebKit {
+		t.Fatalf("unexpected browser_switch_engine result: %+v", switchOut)
+	}
+	if switchOut.Capabilities.Snapshots != "dom_js" || switchOut.Capabilities.MediaCodecs != "system_codecs" || len(switchOut.UnavailableFeatures) == 0 || len(switchOut.Limitations) == 0 {
+		t.Fatalf("expected WebKit capabilities/limitations, got %+v", switchOut)
+	}
+	for _, leak := range []string{"hunter2", "secret_tok_999", "frag_777"} {
+		if strings.Contains(switchOut.Tab.URL, leak) {
+			t.Fatalf("edzet_browser_switch_engine leaked %q in tab URL: %q", leak, switchOut.Tab.URL)
+		}
+	}
+
+	// Verify activity redaction and followCoordinates zero leakage for switch_engine reason.
+	actMu.Lock()
+	capturedAct := append([]ai.Event(nil), actEvents...)
+	capturedFollow := append([]ai.Event(nil), followEvts...)
+	actMu.Unlock()
+	for _, ev := range capturedAct {
+		for _, leak := range []string{"hunter2", "reason_secret_111", "reason_bearer_222"} {
+			if strings.Contains(ev.Arguments, leak) {
+				t.Fatalf("activity log for %s leaked %q: %s", ev.ToolName, leak, ev.Arguments)
+			}
+		}
+	}
+	for _, ev := range capturedFollow {
+		if strings.HasPrefix(ev.ToolName, "edzet_browser_") && ev.Arguments != "" && ev.Arguments != "{}" {
+			t.Fatalf("follow event for %s must not expose browser arguments, got %s", ev.ToolName, ev.Arguments)
+		}
+	}
+
+	// 5. Graceful handling of unsupported action on WebKit tab (reports engine limitation cleanly).
+	wkBackend.mu.Lock()
+	wkBackend.actErr = browser.NewError(browser.ErrEngineUnsupported, "cross-origin iframe automation is unsupported on WebKit")
+	wkBackend.mu.Unlock()
+	actRes := call(t, interactiveSess, "browser_act", `{"tabId":"`+opened.ID+`","action":"click","selector":"iframe"}`)
+	if code := browserErrorCode(t, actRes); code != browser.ErrEngineUnsupported {
+		t.Fatalf("expected %q for unsupported WebKit action, got %q (%+v)", browser.ErrEngineUnsupported, code, actRes)
+	}
+
+	// 6. Disabling browser plugin hides and refuses engines/diagnostics/switch_engine.
+	if _, err := pm.SetEnabled(plugins.Browser, false); err != nil {
+		t.Fatal(err)
+	}
+	if res := call(t, interactiveSess, "browser_engines", `{}`); !res.IsError || !strings.Contains(res.Content[0].(*sdk.TextContent).Text, "turned off") {
+		t.Fatalf("expected plugin-disabled refusal for browser_engines, got %+v", res)
+	}
+	if _, err := pm.SetEnabled(plugins.Browser, true); err != nil {
+		t.Fatal(err)
+	}
+	_ = mgr
+}
+
+func TestBrowserMCPSubAgentEngineIsolation(t *testing.T) {
+	ctx := context.Background()
+	loop, _, mgr, _, _ := setupMultiEngineBrowserMCPTest(t, nil)
+	folder, err := loop.workspace.GetOpenFolder(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	project := folder.Workspace.ID
+
+	// User opens Tab 0.
+	_, userDoc, err := loop.workspace.NewBrowserTarget(ctx, project, "User browsing")
+	if err != nil {
+		t.Fatal(err)
+	}
+	userTab, err := mgr.OpenTab(ctx, browser.OpenTabOptions{ProjectID: project, DocumentID: userDoc, URL: "https://user.example.com"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Spawn two parallel interactive research sub-agents (Depth: 1, readOnly: true).
+	grantChild := func(runID string) *sdk.ClientSession {
+		access, revoke := loop.Grant(ai.WithGrantOptions(ctx, ai.GrantOptions{
+			RunID:         runID,
+			ProjectID:     project,
+			Depth:         1,
+			SkillMode:     ai.SkillModeManual,
+			BrowserAccess: ai.BrowserInteractive,
+		}), true, nil, nil)
+		t.Cleanup(revoke)
+		return overHTTP(t, access.URL, access.Token)
+	}
+	agentA := grantChild("sub-a")
+	agentB := grantChild("sub-b")
+
+	var tabA, tabB browser.TabState
+	if err := json.Unmarshal(successful(t, agentA, "browser_open", `{"newFileTitle":"Stream A","url":"https://a.example.com"}`), &tabA); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(successful(t, agentB, "browser_open", `{"newFileTitle":"Stream B","url":"https://b.example.com"}`), &tabB); err != nil {
+		t.Fatal(err)
+	}
+
+	// Sub-agent A CAN inspect diagnostics and switch engine on Tab A.
+	var diagA browserDiagnosticsResult
+	if err := json.Unmarshal(successful(t, agentA, "browser_diagnostics", `{"tabId":"`+tabA.ID+`"}`), &diagA); err != nil || diagA.TabID != tabA.ID {
+		t.Fatalf("sub-agent A diagnostics on own tab failed: %+v, %v", diagA, err)
+	}
+	var swA browserSwitchEngineResult
+	if err := json.Unmarshal(successful(t, agentA, "browser_switch_engine", `{"tabId":"`+tabA.ID+`","engine":"webkit","reason":"media codec"}`), &swA); err != nil || !swA.Switched || swA.Engine != browser.EngineWebKit {
+		t.Fatalf("sub-agent A switch on own tab failed: %+v, %v", swA, err)
+	}
+
+	// Sub-agent A is DENIED switching or inspecting diagnostics on User Tab 0 and Sub-agent B's Tab B.
+	activeBefore := mgr.ActiveTabID()
+	for _, forbiddenID := range []string{userTab.ID, tabB.ID} {
+		swRes := call(t, agentA, "browser_switch_engine", `{"tabId":"`+forbiddenID+`","engine":"webkit"}`)
+		if code := browserErrorCode(t, swRes); code != model.ErrValidation {
+			t.Fatalf("expected ErrValidation when sub-agent A switches %s, got %q (%+v)", forbiddenID, code, swRes)
+		}
+		diagRes := call(t, agentA, "browser_diagnostics", `{"tabId":"`+forbiddenID+`"}`)
+		if code := browserErrorCode(t, diagRes); code != model.ErrValidation {
+			t.Fatalf("expected ErrValidation when sub-agent A inspects diagnostics of %s, got %q (%+v)", forbiddenID, code, diagRes)
+		}
+	}
+	if mgr.ActiveTabID() != activeBefore {
+		t.Fatalf("denied sub-agent call must not pull focus: active changed from %q to %q", activeBefore, mgr.ActiveTabID())
+	}
+	if gotUser, _ := mgr.GetTab(userTab.ID); gotUser.Engine != browser.EngineChromium {
+		t.Fatalf("user tab engine was unexpectedly changed: %+v", gotUser)
+	}
+	if gotB, _ := mgr.GetTab(tabB.ID); gotB.Engine != browser.EngineChromium {
+		t.Fatalf("sub-agent B tab engine was unexpectedly changed: %+v", gotB)
+	}
+}
+
+func TestBrowserMCPEnginePoliciesDirtyFormAndAntiLoop(t *testing.T) {
+	ctx := context.Background()
+	loop, _, mgr, chromBackend, _ := setupMultiEngineBrowserMCPTest(t, nil)
+	folder, err := loop.workspace.GetOpenFolder(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	project := folder.Workspace.ID
+
+	grant := func(runID string) *sdk.ClientSession {
+		access, revoke := loop.Grant(ai.WithGrantOptions(ctx, ai.GrantOptions{
+			RunID:         runID,
+			ProjectID:     project,
+			BrowserAccess: ai.BrowserInteractive,
+		}), false, nil, nil)
+		t.Cleanup(revoke)
+		return overHTTP(t, access.URL, access.Token)
+	}
+	sess := grant("run-policy")
+
+	var tab browser.TabState
+	if err := json.Unmarshal(successful(t, sess, "browser_open", `{"newFileTitle":"Policy verification","url":"https://stream.example.com/video"}`), &tab); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Manual policy denies BOTH browser_switch_engine and non-default browser_open.engine.
+	st := mgr.GetSettings()
+	st.AgentEngineSwitchPolicy = browser.AgentSwitchManual
+	if _, err := mgr.UpdateSettings(st); err != nil {
+		t.Fatal(err)
+	}
+	if code := browserErrorCode(t, call(t, sess, "browser_switch_engine", `{"tabId":"`+tab.ID+`","engine":"webkit"}`)); code != browser.ErrPolicyDenied {
+		t.Fatalf("manual policy switch_engine code = %q, want %q", code, browser.ErrPolicyDenied)
+	}
+	if code := browserErrorCode(t, call(t, sess, "browser_open", `{"documentId":"`+tab.DocumentID+`","url":"https://stream.example.com/2","engine":"webkit"}`)); code != browser.ErrPolicyDenied {
+		t.Fatalf("manual policy open(engine=webkit) code = %q, want %q", code, browser.ErrPolicyDenied)
+	}
+	// Default engine open still works under manual policy.
+	successful(t, sess, "browser_open", `{"documentId":"`+tab.DocumentID+`","url":"https://stream.example.com/default","engine":"chromium"}`)
+
+	// 2. Ask policy: deny case and approve case.
+	st = mgr.GetSettings()
+	st.AgentEngineSwitchPolicy = browser.AgentSwitchAsk
+	if _, err := mgr.UpdateSettings(st); err != nil {
+		t.Fatal(err)
+	}
+	// Without listener -> ErrApprovalRequired.
+	if code := browserErrorCode(t, call(t, sess, "browser_switch_engine", `{"tabId":"`+tab.ID+`","engine":"webkit"}`)); code != browser.ErrApprovalRequired {
+		t.Fatalf("ask without listener code = %q, want %q", code, browser.ErrApprovalRequired)
+	}
+	// Deny case.
+	mgr.SetOnSwitchRequest(func(req browser.EngineSwitchApprovalRequest) {
+		go func() {
+			_ = mgr.RespondEngineSwitchRequest(req.RequestID, browser.EngineSwitchApprovalDecision{Approved: false})
+		}()
+	})
+	if code := browserErrorCode(t, call(t, sess, "browser_switch_engine", `{"tabId":"`+tab.ID+`","engine":"webkit","reason":"try webkit"}`)); code != browser.ErrApprovalDenied {
+		t.Fatalf("ask deny code = %q, want %q", code, browser.ErrApprovalDenied)
+	}
+	// Approve case.
+	mgr.SetOnSwitchRequest(func(req browser.EngineSwitchApprovalRequest) {
+		go func() {
+			_ = mgr.RespondEngineSwitchRequest(req.RequestID, browser.EngineSwitchApprovalDecision{Approved: true})
+		}()
+	})
+	var askOut browserSwitchEngineResult
+	if err := json.Unmarshal(successful(t, sess, "browser_switch_engine", `{"tabId":"`+tab.ID+`","engine":"webkit","reason":"approved"}`), &askOut); err != nil || !askOut.Switched || askOut.Engine != browser.EngineWebKit {
+		t.Fatalf("ask approve failed: %+v, %v", askOut, err)
+	}
+
+	// 3. Automatic policy: switches once and blocks ping-pong loop on same (runID, tab, host).
+	st = mgr.GetSettings()
+	st.AgentEngineSwitchPolicy = browser.AgentSwitchAutomatic
+	if _, err := mgr.UpdateSettings(st); err != nil {
+		t.Fatal(err)
+	}
+	sessAuto := grant("run-auto")
+	var autoTab browser.TabState
+	if err := json.Unmarshal(successful(t, sessAuto, "browser_open", `{"documentId":"`+tab.DocumentID+`","url":"https://loop.example.com/page"}`), &autoTab); err != nil {
+		t.Fatal(err)
+	}
+	var firstSwitch browserSwitchEngineResult
+	if err := json.Unmarshal(successful(t, sessAuto, "browser_switch_engine", `{"tabId":"`+autoTab.ID+`","engine":"webkit"}`), &firstSwitch); err != nil || !firstSwitch.Switched {
+		t.Fatalf("automatic first switch failed: %+v, %v", firstSwitch, err)
+	}
+	if code := browserErrorCode(t, call(t, sessAuto, "browser_switch_engine", `{"tabId":"`+autoTab.ID+`","engine":"chromium"}`)); code != browser.ErrSwitchLoop {
+		t.Fatalf("expected ErrSwitchLoop on ping-pong switch, got %q", code)
+	}
+
+	// 4. Remembered site preference blocks agent override on both switch_engine and open.engine.
+	if err := mgr.SetSiteEnginePreference(ctx, "locked.example.com", browser.EngineChromium); err != nil {
+		t.Fatal(err)
+	}
+	var lockedTab browser.TabState
+	if err := json.Unmarshal(successful(t, sessAuto, "browser_open", `{"documentId":"`+tab.DocumentID+`","url":"https://locked.example.com/watch"}`), &lockedTab); err != nil {
+		t.Fatal(err)
+	}
+	if code := browserErrorCode(t, call(t, sessAuto, "browser_switch_engine", `{"tabId":"`+lockedTab.ID+`","engine":"webkit"}`)); code != browser.ErrPolicyDenied {
+		t.Fatalf("remembered site preference switch_engine code = %q, want %q", code, browser.ErrPolicyDenied)
+	}
+	if code := browserErrorCode(t, call(t, sessAuto, "browser_open", `{"documentId":"`+tab.DocumentID+`","url":"https://locked.example.com/other","engine":"webkit"}`)); code != browser.ErrPolicyDenied {
+		t.Fatalf("remembered site preference open(engine=webkit) code = %q, want %q", code, browser.ErrPolicyDenied)
+	}
+
+	// 5. Dirty form blocks agent engine switch with ErrDirtyForm.
+	var dirtyTab browser.TabState
+	if err := json.Unmarshal(successful(t, sessAuto, "browser_open", `{"documentId":"`+tab.DocumentID+`","url":"https://form.example.com/edit"}`), &dirtyTab); err != nil {
+		t.Fatal(err)
+	}
+	chromBackend.mu.Lock()
+	chromBackend.dirty = browser.DirtyFormState{Dirty: true, FieldCount: 2}
+	chromBackend.mu.Unlock()
+	if code := browserErrorCode(t, call(t, sessAuto, "browser_switch_engine", `{"tabId":"`+dirtyTab.ID+`","engine":"webkit"}`)); code != browser.ErrDirtyForm {
+		t.Fatalf("dirty form switch_engine code = %q, want %q", code, browser.ErrDirtyForm)
+	}
+}
+
+func TestBrowserMCPLiveMainViewFollowingForEngineTools(t *testing.T) {
+	ctx := context.Background()
+	var (
+		evMu     sync.Mutex
+		fgEvents []browser.ChangedEvent
+	)
+	loop, _, mgr, _, _ := setupMultiEngineBrowserMCPTest(t, func(ev browser.ChangedEvent) {
+		if ev.AgentProjectID != "" {
+			evMu.Lock()
+			fgEvents = append(fgEvents, ev)
+			evMu.Unlock()
+		}
+	})
+	folder, err := loop.workspace.GetOpenFolder(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	project := folder.Workspace.ID
+
+	access, revoke := loop.Grant(ai.WithGrantOptions(ctx, ai.GrantOptions{
+		RunID:         "run-follow",
+		ProjectID:     project,
+		BrowserAccess: ai.BrowserInteractive,
+	}), false, nil, nil)
+	defer revoke()
+	sess := overHTTP(t, access.URL, access.Token)
+
+	// Start from a non-browser view (create a note document) and open two browser tabs.
+	newDoc(t, sess, `{"title":"Notes draft","body":"Starting in Docs view"}`)
+	var tab1, tab2 browser.TabState
+	if err := json.Unmarshal(successful(t, sess, "browser_open", `{"newFileTitle":"Follow test","url":"https://one.example.com"}`), &tab1); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(successful(t, sess, "browser_open", `{"documentId":"`+tab1.DocumentID+`","url":"https://two.example.com"}`), &tab2); err != nil {
+		t.Fatal(err)
+	}
+	if mgr.ActiveTabID() != tab2.ID {
+		t.Fatalf("expected tab2 active, got %q", mgr.ActiveTabID())
+	}
+
+	drainFG := func() []browser.ChangedEvent {
+		evMu.Lock()
+		defer evMu.Unlock()
+		out := append([]browser.ChangedEvent(nil), fgEvents...)
+		fgEvents = nil
+		return out
+	}
+	drainFG()
+
+	// 1. edzet_browser_engines has NO navigable target -> MUST NOT switch active tab or emit foreground event.
+	successful(t, sess, "browser_engines", `{}`)
+	if evts := drainFG(); len(evts) != 0 {
+		t.Fatalf("edzet_browser_engines must not navigate workspace view, got foreground events: %+v", evts)
+	}
+	if mgr.ActiveTabID() != tab2.ID {
+		t.Fatalf("edzet_browser_engines changed active tab to %q", mgr.ActiveTabID())
+	}
+
+	// 2. edzet_browser_diagnostics targeting inactive tab1 MUST follow to tab1 with AgentProjectID.
+	successful(t, sess, "browser_diagnostics", `{"tabId":"`+tab1.ID+`"}`)
+	if mgr.ActiveTabID() != tab1.ID {
+		t.Fatalf("edzet_browser_diagnostics did not select tab1, active=%q", mgr.ActiveTabID())
+	}
+	diagEvts := drainFG()
+	foundDiagFollow := false
+	for _, ev := range diagEvts {
+		if ev.AgentProjectID == project && ev.TabID == tab1.ID {
+			foundDiagFollow = true
+		}
+	}
+	if !foundDiagFollow {
+		t.Fatalf("edzet_browser_diagnostics did not emit foreground event for tab1: %+v", diagEvts)
+	}
+
+	// 3. edzet_browser_switch_engine targeting inactive tab2 MUST select tab2 and emit tab_engine_switched with AgentProjectID.
+	successful(t, sess, "browser_switch_engine", `{"tabId":"`+tab2.ID+`","engine":"webkit","reason":"codec error"}`)
+	if mgr.ActiveTabID() != tab2.ID {
+		t.Fatalf("edzet_browser_switch_engine did not select tab2, active=%q", mgr.ActiveTabID())
+	}
+	swEvts := drainFG()
+	foundSwitchFollow := false
+	for _, ev := range swEvts {
+		if ev.Operation == "tab_engine_switched" && ev.AgentProjectID == project && ev.TabID == tab2.ID && ev.Engine == browser.EngineWebKit {
+			foundSwitchFollow = true
+		}
+	}
+	if !foundSwitchFollow {
+		t.Fatalf("edzet_browser_switch_engine did not emit foreground tab_engine_switched for tab2: %+v", swEvts)
 	}
 }
