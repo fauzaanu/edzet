@@ -1,0 +1,219 @@
+package app
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+
+	"edzet/internal/model"
+	"edzet/internal/store"
+)
+
+// A receipt names the affected properties and revision, never cell values,
+// user-supplied labels, or the caller's idempotency key.
+type ChartEditSummary struct {
+	Op      string   `json:"op"`
+	ChartID string   `json:"chartId"`
+	Fields  []string `json:"fields,omitempty"`
+	From    *int     `json:"from,omitempty"`
+	To      *int     `json:"to,omitempty"`
+}
+
+type ChartApplied struct {
+	ID         string             `json:"id"`
+	Version    int                `json:"version"`
+	Sheet      string             `json:"sheet"`
+	RevisionID string             `json:"revisionId"`
+	ChangedIDs []string           `json:"changedIds"`
+	Changes    []ChartEditSummary `json:"changes"`
+	Warnings   []string           `json:"warnings,omitempty"`
+}
+
+type chartReceipt struct {
+	Key     string
+	Request string
+	Result  ChartApplied
+}
+
+func chartResult(plan ChartPlan) ChartApplied {
+	result := ChartApplied{ID: plan.ID, Sheet: plan.Sheet}
+	for _, d := range plan.Changes {
+		if !slices.Contains(result.ChangedIDs, d.ChartID) {
+			result.ChangedIDs = append(result.ChangedIDs, d.ChartID)
+		}
+		item := ChartEditSummary{Op: d.Op, ChartID: d.ChartID, From: d.From, To: d.To}
+		if d.After != nil {
+			a, b := d.After, d.Before
+			if b == nil || a.Type != b.Type {
+				item.Fields = append(item.Fields, "type")
+			}
+			if b == nil || a.Range != b.Range {
+				item.Fields = append(item.Fields, "range")
+			}
+			if b == nil || a.Headers != b.Headers {
+				item.Fields = append(item.Fields, "headers")
+			}
+			if b == nil || a.Title != b.Title {
+				item.Fields = append(item.Fields, "title")
+			}
+			if b == nil || a.Description != b.Description {
+				item.Fields = append(item.Fields, "description")
+			}
+			if b != nil && a.Legacy != b.Legacy {
+				item.Fields = append(item.Fields, "legacy")
+			}
+		}
+		if d.Profile != nil {
+			result.Warnings = append(result.Warnings, d.Profile.Warnings...)
+		}
+		result.Changes = append(result.Changes, item)
+	}
+	return result
+}
+
+var errReplayedChart = errors.New("chart change already applied")
+
+// ApplyChartChanges re-evaluates the preview on a private snapshot, then checks
+// that exact snapshot under the document write lock. Expensive evaluation and
+// serialization stay outside the SQLite transaction.
+func (w *Workspace) ApplyChartChanges(ctx context.Context, in ChartApplyRequest) (ChartApplied, error) {
+	if strings.TrimSpace(in.IdempotencyKey) == "" || len(in.IdempotencyKey) > 256 || len(in.PreviewHash) != 64 {
+		return ChartApplied{}, invalid("provide a previewHash and an idempotencyKey of 1 to 256 bytes")
+	}
+	doc, wb, sheet, err := w.chartSource(ctx, in.ChartTarget)
+	if err != nil {
+		return ChartApplied{}, err
+	}
+	raw, err := json.Marshal(in)
+	if err != nil {
+		return ChartApplied{}, err
+	}
+	receipt := chartReceipt{Key: fmt.Sprintf("%x", sha256.Sum256([]byte(doc.ID+"\x00"+in.IdempotencyKey))), Request: fmt.Sprintf("%x", sha256.Sum256(raw))}
+	var body string
+	// A retry commonly starts with an old version. Only the matching receipt
+	// below can accept that version, never a new write.
+	if in.Version == doc.Version {
+		plan, err := planChartChanges(ctx, doc, wb, sheet, in.ChartPreviewRequest)
+		if err != nil {
+			return ChartApplied{}, err
+		}
+		if plan.PreviewHash != in.PreviewHash {
+			return ChartApplied{}, chartConflict()
+		}
+		for i, d := range plan.Changes {
+			if d.Profile != nil && (d.Profile.Included == 0 || d.Profile.Denominator != nil && *d.Profile.Denominator == 0) &&
+				(d.Before == nil || d.Before.Type != d.After.Type || d.Before.Range != d.After.Range || d.Before.Headers != d.After.Headers) {
+				return ChartApplied{}, invalid("changes[%d]: select numeric data with a positive total for pie charts", i)
+			}
+		}
+		receipt.Result = chartResult(plan)
+		body, err = storedWorkbook(wb)
+		if err != nil {
+			return ChartApplied{}, err
+		}
+	}
+	var rollback func()
+	err = w.mutate(ctx, "update_document", func(tx *store.Store, event *changeSet) error {
+		current, err := tx.GetDocument(ctx, in.ID)
+		if err != nil {
+			return err
+		}
+		if current.ProjectID != doc.ProjectID || current.Kind != model.DocumentSpreadsheet {
+			return chartConflict()
+		}
+		// Sidebar membership can change while preparing a large chart. vaultMu is
+		// already held here, so read the card list from the transaction directly.
+		if w.activeProject != current.ProjectID {
+			roots, err := tx.VaultRoots(ctx)
+			if err != nil {
+				return err
+			}
+			cards, err := readVaultSetting[[]string](ctx, tx, openVaultsKey)
+			if err != nil {
+				return err
+			}
+			if (len(roots) > 0 || len(cards) > 0) && !slices.Contains(cards, roots[current.ProjectID]) {
+				return invalid("project is no longer open in the sidebar")
+			}
+		}
+		receipts, err := readVaultSetting[[]chartReceipt](ctx, tx, "chartReceipts")
+		if err != nil {
+			return err
+		}
+		for _, prior := range receipts {
+			if prior.Key != receipt.Key {
+				continue
+			}
+			if prior.Request != receipt.Request {
+				return &model.Error{Code: model.ErrConflict, Message: "idempotencyKey was already used for another chart request"}
+			}
+			receipt.Result = prior.Result
+			return errReplayedChart
+		}
+		if in.Version != doc.Version || current.Version != doc.Version || current.Body != doc.Body {
+			return chartConflict()
+		}
+		actor := mutationActor(ctx)
+		if actor.Source == model.RevisionAI && actor.RunID != "" {
+			rollback, err = w.ensureRunBeforeCheckpoint(ctx, tx, event, current, actor)
+			if err != nil {
+				return err
+			}
+			h := w.ensureHistory()
+			h.mu.Lock()
+			if cp := h.runCheckpoints[actor.RunID][current.ID]; cp != nil {
+				receipt.Result.RevisionID = cp.beforeRevID
+			}
+			h.mu.Unlock()
+			if receipt.Result.RevisionID == "" {
+				return chartConflict()
+			}
+		} else {
+			meta := model.RevisionMeta{Label: "Before chart changes", Source: actor.Source, Kind: model.RevisionKindAutoHuman, CreatedAt: w.nowTimestamp()}
+			if actor.Source == model.RevisionMCP {
+				meta.Kind = model.RevisionKindMCPBefore
+				meta.Tools = []string{"edzet_apply_chart_changes"}
+			}
+			rev, err := tx.CreateSnapshotWithMeta(ctx, current.ID, current.Version, meta)
+			if err != nil {
+				return err
+			}
+			receipt.Result.RevisionID = rev.ID
+			event.entity(rev.ID, 0)
+		}
+		current.Body = body
+		updated, err := tx.UpdateDocument(ctx, current, current.Version)
+		if err != nil {
+			return err
+		}
+		event.document(updated)
+		receipt.Result.Version = updated.Version
+		// Retain up to 32 batches (1 MiB) across restarts. After eviction, the stale
+		// document version still prevents the original request from writing twice.
+		receipts = append(receipts, receipt)
+		receipts = receipts[max(0, len(receipts)-32):]
+		data, err := json.Marshal(receipts)
+		for err == nil && len(data) > 1<<20 && len(receipts) > 1 {
+			receipts = receipts[1:]
+			data, err = json.Marshal(receipts)
+		}
+		if err != nil {
+			return err
+		}
+		return tx.SaveChartReceipts(ctx, data)
+	})
+	if errors.Is(err, errReplayedChart) {
+		return receipt.Result, nil
+	}
+	if err != nil {
+		if rollback != nil {
+			rollback()
+		}
+		return ChartApplied{}, err
+	}
+	return receipt.Result, nil
+}

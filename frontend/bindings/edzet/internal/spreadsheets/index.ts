@@ -4,6 +4,9 @@
 export type {
     Border,
     Chart,
+    ChartDiagnostic,
+    ChartField,
+    ChartPreview,
     Conditional,
     Freeze,
     Print,

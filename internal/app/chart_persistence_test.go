@@ -56,3 +56,39 @@ func TestChartOnlyVaultResyncAndRestore(t *testing.T) {
 	}
 	t.Fatalf("missing chart checkpoint: %+v", revs)
 }
+
+func TestFutureChartCannotBeDroppedByOlderClient(t *testing.T) {
+	ctx := t.Context()
+	w, folder, events := spreadsheetWorkspace(t)
+	doc := must[WorkbookDocument](t)(w.CreateSpreadsheet(ctx, CreateSpreadsheetRequest{Title: "Future"}))
+	sheet := doc.Workbook.Sheets[0]
+	sheet.Charts = []spreadsheets.Chart{{Schema: 2, ID: "c", Type: "line", Range: "A1:A3"}}
+	must[WorkbookSaved](t)(w.SaveWorkbook(ctx, doc.ID, doc.Version, doc.Workbook))
+	path := filepath.Join(folder.Path, "Future.edzet")
+	raw := must[[]byte](t)(os.ReadFile(path))
+	edited := strings.Replace(string(raw), "schema: 2", "schema: 93", 1)
+	if edited == string(raw) {
+		t.Fatal("expected chart metadata")
+	}
+	if err := os.WriteFile(path, []byte(edited), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.RefreshVault(ctx); err != nil {
+		t.Fatal(err)
+	}
+	current := must[WorkbookDocument](t)(w.GetWorkbook(ctx, doc.ID))
+	if current.Workbook.Sheets[0].Charts[0].Schema != 93 {
+		t.Fatal("future chart version lost")
+	}
+	count := len(*events)
+	current.Workbook.Sheets[0].Charts = nil
+	if _, err := w.SaveWorkbook(ctx, doc.ID, current.Version, current.Workbook); err == nil {
+		t.Fatal("older client overwrote a future chart")
+	}
+	if _, err := w.WriteRange(ctx, WriteRangeRequest{ID: doc.ID, Version: current.Version, Range: "B1", Values: [][]string{{"changed"}}}); err == nil {
+		t.Fatal("range write allowed")
+	}
+	if len(*events) != count || string(must[[]byte](t)(os.ReadFile(path))) != edited {
+		t.Fatal("failed save changed the file or emitted events")
+	}
+}

@@ -74,6 +74,10 @@ func (s *SpreadsheetService) ExportSpreadsheet(ctx context.Context, id, format, 
 	if err != nil {
 		return SpreadsheetExport{}, err
 	}
+	return spreadsheetExport(file)
+}
+
+func spreadsheetExport(file app.SpreadsheetFile) (SpreadsheetExport, error) {
 	if len(file.Data) > app.MaxCustomExport {
 		return SpreadsheetExport{}, &model.Error{Code: model.ErrValidation, Message: "export exceeds 16 MiB"}
 	}
@@ -94,4 +98,50 @@ func (s *SpreadsheetService) ImportSpreadsheet(ctx context.Context, folderID, fi
 		return app.WorkbookDocument{}, &model.Error{Code: model.ErrValidation, Message: "file data must be standard base64"}
 	}
 	return s.workspace.ImportSpreadsheet(ctx, folderID, filename, data)
+}
+
+func (s *SpreadsheetService) ListCharts(ctx context.Context, request app.ChartListRequest) (app.ChartList, error) {
+	if err := s.check(ctx); err != nil {
+		return app.ChartList{}, err
+	}
+	return s.workspace.ListCharts(ctx, request)
+}
+
+func (s *SpreadsheetService) GetChart(ctx context.Context, request app.ChartRef) (app.ChartDetail, error) {
+	if err := s.check(ctx); err != nil {
+		return app.ChartDetail{}, err
+	}
+	return s.workspace.GetChart(ctx, request)
+}
+
+func (s *SpreadsheetService) ProfileRange(ctx context.Context, request app.ChartProfileRequest) (app.ChartProfile, error) {
+	if err := s.check(ctx); err != nil {
+		return app.ChartProfile{}, err
+	}
+	return s.workspace.ProfileRange(ctx, request)
+}
+
+func (s *SpreadsheetService) PreviewChart(ctx context.Context, request app.ChartPreviewRequest) (app.ChartPlan, error) {
+	if err := s.check(ctx); err != nil {
+		return app.ChartPlan{}, err
+	}
+	return s.workspace.PreviewChart(ctx, request)
+}
+
+func (s *SpreadsheetService) ApplyChartChanges(ctx context.Context, request app.ChartApplyRequest) (app.ChartApplied, error) {
+	if err := s.check(ctx); err != nil {
+		return app.ChartApplied{}, err
+	}
+	return s.workspace.ApplyChartChanges(ctx, request)
+}
+
+func (s *SpreadsheetService) ExportChart(ctx context.Context, request app.ChartRef) (SpreadsheetExport, error) {
+	if err := s.check(ctx); err != nil {
+		return SpreadsheetExport{}, err
+	}
+	file, err := s.workspace.RenderChart(ctx, request)
+	if err != nil {
+		return SpreadsheetExport{}, err
+	}
+	return spreadsheetExport(file)
 }

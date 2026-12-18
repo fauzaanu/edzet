@@ -31,6 +31,41 @@ export interface Chart {
     "title"?: string;
 }
 
+export interface ChartDiagnostic {
+    "ref": string;
+    "reason": string;
+    "error"?: string;
+}
+
+export interface ChartField {
+    "column": string;
+    "role": string;
+    "distinct": number;
+    "types": { [_ in string]?: number } | null;
+}
+
+/**
+ * ChartPreview is a bounded profile for tools. Its unexported drawing inputs
+ * stay local to this revision and are never serialized with the workbook.
+ */
+export interface ChartPreview {
+    "range": string;
+    "fingerprint": string;
+    "summary": string;
+    "rows": number;
+    "series": number;
+    "header": boolean;
+    "cells": number;
+    "included": number;
+    "excluded": { [_ in string]?: number } | null;
+    "min"?: number | null;
+    "max"?: number | null;
+    "denominator"?: number | null;
+    "fields": ChartField[] | null;
+    "diagnostics"?: ChartDiagnostic[] | null;
+    "warnings"?: string[] | null;
+}
+
 /**
  * Conditional highlights the cells of a range whose value matches a rule.
  */

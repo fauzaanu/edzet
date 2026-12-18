@@ -172,3 +172,16 @@ func validFontName(name string) bool {
 	return name != "" && name == strings.TrimSpace(name) && utf8.RuneCountInString(name) <= 120 &&
 		!strings.ContainsAny(name, `;{}<>"'\`) && strings.IndexFunc(name, unicode.IsControl) == -1
 }
+
+// SaveChartReceipts keeps a bounded retry journal in the same transaction as
+// the corresponding document write. Its key is deliberately absent from both
+// settingKeys and validateSetting, so clients cannot read or forge receipts.
+func (s *Store) SaveChartReceipts(ctx context.Context, data json.RawMessage) error {
+	if s.tx == nil || len(data) > 1<<20 || !json.Valid(data) {
+		return failure(model.ErrValidation, "invalid chart receipt transaction")
+	}
+	_, err := s.tx.ExecContext(ctx, `INSERT INTO settings (key,value_json,version,updated_at)
+ VALUES ('chartReceipts',?,1,?) ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json,
+ version=version+1,updated_at=excluded.updated_at`, string(data), timestamp())
+	return classify(err)
+}

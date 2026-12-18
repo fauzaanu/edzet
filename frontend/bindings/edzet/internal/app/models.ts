@@ -33,6 +33,127 @@ export interface ApplyInlineRequest {
     "replaceBody"?: boolean;
 }
 
+export interface ChartApplied {
+    "id": string;
+    "version": number;
+    "sheet": string;
+    "revisionId": string;
+    "changedIds": string[] | null;
+    "changes": ChartEditSummary[] | null;
+    "warnings"?: string[] | null;
+}
+
+export interface ChartApplyRequest {
+    "id": string;
+    "sheet"?: string;
+    "background"?: boolean;
+    "version": number;
+    "changes": ChartChange[] | null;
+    "previewHash": string;
+    "idempotencyKey": string;
+}
+
+/**
+ * ChartChange never accepts arbitrary object merges. Pointer fields distinguish
+ * leaving a property alone from explicitly clearing its value.
+ */
+export interface ChartChange {
+    "op": string;
+    "chartId": string;
+    "sourceId"?: string;
+    "position"?: number | null;
+    "type"?: string | null;
+    "range"?: string | null;
+    "headers"?: string | null;
+    "title"?: string | null;
+    "description"?: string | null;
+}
+
+export interface ChartDelta {
+    "op": string;
+    "chartId": string;
+    "before"?: spreadsheets$0.Chart | null;
+    "after"?: spreadsheets$0.Chart | null;
+    "from"?: number | null;
+    "to"?: number | null;
+    "profile"?: spreadsheets$0.ChartPreview | null;
+}
+
+export interface ChartDetail {
+    "id": string;
+    "sheet": string;
+    "version": number;
+    "chart": spreadsheets$0.Chart;
+    "position": number;
+}
+
+/**
+ * A receipt names the affected properties and revision, never cell values,
+ * user-supplied labels, or the caller's idempotency key.
+ */
+export interface ChartEditSummary {
+    "op": string;
+    "chartId": string;
+    "fields"?: string[] | null;
+    "from"?: number | null;
+    "to"?: number | null;
+}
+
+export interface ChartList {
+    "id": string;
+    "sheet": string;
+    "version": number;
+    "charts": spreadsheets$0.Chart[] | null;
+    "nextOffset"?: number | null;
+}
+
+export interface ChartListRequest {
+    "id": string;
+    "sheet"?: string;
+    "background"?: boolean;
+    "offset"?: number;
+    "limit"?: number;
+}
+
+export interface ChartPlan {
+    "id": string;
+    "sheet": string;
+    "version": number;
+    "changes": ChartDelta[] | null;
+    "previewHash": string;
+    "estimatedCells": number;
+}
+
+export interface ChartPreviewRequest {
+    "id": string;
+    "sheet"?: string;
+    "background"?: boolean;
+    "version": number;
+    "changes": ChartChange[] | null;
+}
+
+export interface ChartProfile {
+    "id": string;
+    "sheet": string;
+    "version": number;
+    "profile": spreadsheets$0.ChartPreview | null;
+}
+
+export interface ChartProfileRequest {
+    "id": string;
+    "sheet"?: string;
+    "background"?: boolean;
+    "range": string;
+    "headers"?: string;
+}
+
+export interface ChartRef {
+    "id": string;
+    "sheet"?: string;
+    "background"?: boolean;
+    "chartId": string;
+}
+
 export interface ChatRequest {
     "scope": ai$0.Scope;
     "harness": string;

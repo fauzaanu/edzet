@@ -218,6 +218,11 @@ func (w *Workspace) SaveWorkbook(ctx context.Context, id string, version int, wb
 	if doc.Version != version {
 		return WorkbookSaved{}, &model.Error{Code: model.ErrConflict, Message: "the spreadsheet changed since it was opened"}
 	}
+	// Validate the saved revision too. A replacement from an older client
+	// can omit every chart field that would otherwise trigger the guard.
+	if err := current.CheckChartVersions(); err != nil {
+		return WorkbookSaved{}, invalid("%s", err)
+	}
 	if wb.Extra == nil {
 		wb.Extra = current.Extra
 	}
@@ -307,6 +312,9 @@ func (w *Workspace) WriteRange(ctx context.Context, request WriteRangeRequest) (
 	if doc.Version != request.Version {
 		return WriteRangeResult{}, &model.Error{Code: model.ErrConflict, Message: "the spreadsheet changed: read it again and retry at the new version"}
 	}
+	if err := wb.CheckChartVersions(); err != nil {
+		return WriteRangeResult{}, invalid("%s", err)
+	}
 	index, changes, err := spreadsheets.WriteRange(wb, request.Sheet, request.Range, request.Values)
 	if err != nil {
 		return WriteRangeResult{}, invalid("%s", err)
@@ -352,6 +360,9 @@ func (w *Workspace) changeSheets(ctx context.Context, change SheetChange, apply 
 	}
 	if doc.Version != change.Version {
 		return SheetsResult{}, &model.Error{Code: model.ErrConflict, Message: "the spreadsheet changed: read it again and retry at the new version"}
+	}
+	if err := wb.CheckChartVersions(); err != nil {
+		return SheetsResult{}, invalid("%s", err)
 	}
 	if err := apply(wb); err != nil {
 		var domain *model.Error
@@ -538,9 +549,13 @@ func (s *Exports) ExportSpreadsheet(ctx context.Context, request SpreadsheetExpo
 	if err != nil {
 		return model.ExportResult{}, err
 	}
+	return s.exportSpreadsheetFile(file, request.Destination)
+}
+
+func (s *Exports) exportSpreadsheetFile(file SpreadsheetFile, destination string) (model.ExportResult, error) {
 	extension := filepath.Ext(file.Filename)
-	result := model.ExportResult{Format: model.ExportFormat(strings.ToLower(request.Format)), Filename: file.Filename, MediaType: file.MediaType}
-	if destination := request.Destination; destination != "" {
+	result := model.ExportResult{Format: model.ExportFormat(strings.TrimPrefix(extension, ".")), Filename: file.Filename, MediaType: file.MediaType}
+	if destination != "" {
 		if !safeRelative(destination) || !strings.EqualFold(filepath.Ext(destination), extension) {
 			return model.ExportResult{}, invalid("destination must be a relative export filename with extension %s", extension)
 		}

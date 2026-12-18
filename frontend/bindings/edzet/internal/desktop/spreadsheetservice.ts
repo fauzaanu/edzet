@@ -22,12 +22,24 @@ import * as spreadsheets$0 from "../spreadsheets/models.js";
 // @ts-ignore: Unused imports
 import * as $models from "./models.js";
 
+export function ApplyChartChanges(request: app$0.ChartApplyRequest): $CancellablePromise<app$0.ChartApplied> {
+    return $Call.ByID(983300538, request);
+}
+
 export function CreateSpreadsheet(request: app$0.CreateSpreadsheetRequest): $CancellablePromise<app$0.WorkbookDocument> {
     return $Call.ByID(3316543553, request);
 }
 
+export function ExportChart(request: app$0.ChartRef): $CancellablePromise<$models.SpreadsheetExport> {
+    return $Call.ByID(4161733293, request);
+}
+
 export function ExportSpreadsheet(id: string, format: string, sheet: string): $CancellablePromise<$models.SpreadsheetExport> {
     return $Call.ByID(4240571431, id, format, sheet);
+}
+
+export function GetChart(request: app$0.ChartRef): $CancellablePromise<app$0.ChartDetail> {
+    return $Call.ByID(4071299601, request);
 }
 
 export function GetWorkbook(id: string): $CancellablePromise<app$0.WorkbookDocument> {
@@ -42,8 +54,20 @@ export function ImportSpreadsheet(folderID: string, filename: string, dataBase64
     return $Call.ByID(3471189830, folderID, filename, dataBase64);
 }
 
+export function ListCharts(request: app$0.ChartListRequest): $CancellablePromise<app$0.ChartList> {
+    return $Call.ByID(3608467516, request);
+}
+
 export function ListSpreadsheets(projectID: string): $CancellablePromise<app$0.SpreadsheetSummary[] | null> {
     return $Call.ByID(3116823714, projectID);
+}
+
+export function PreviewChart(request: app$0.ChartPreviewRequest): $CancellablePromise<app$0.ChartPlan> {
+    return $Call.ByID(4004246449, request);
+}
+
+export function ProfileRange(request: app$0.ChartProfileRequest): $CancellablePromise<app$0.ChartProfile> {
+    return $Call.ByID(3166121867, request);
 }
 
 export function ReadRange(id: string, sheet: string, ref: string, maxCells: number): $CancellablePromise<app$0.RangeResult> {
