@@ -7,9 +7,9 @@
   import { dateTicks, dateX, markerVisible } from './chartElapsed'
   import { numberText, serialDate } from './formula'
 
-  let { data, review, type, title = '', description = '', filtered = false, plot, primaryTitle, secondaryTitle }: {
+  let { data, review, type, title = '', description = '', plot, primaryTitle, secondaryTitle }: {
     review?: ChartReview; plot: ChartPlot; primaryTitle?: string; secondaryTitle?: string
-    data: ChartData; type: ChartType; title?: string; description?: string; filtered?: boolean
+    data: ChartData; type: ChartType; title?: string; description?: string
   } = $props()
 
   const width = 420
@@ -158,6 +158,7 @@
 
 <figure class="chart">
   {#if title}<figcaption dir="auto">{title}</figcaption>{/if}
+  {#if data.sourceSheet}<p>Source sheet · <bdi>{data.sourceSheet}</bdi></p>{/if}
   {#if data.legacyReview}<p class="review">{data.legacyReview}</p>{/if}
   {#if data.problem || plot.problem}
     <p class="review" role="alert">{data.problem || plot.problem}</p>
@@ -276,7 +277,7 @@
       </details>
     {/if}
     {#if !data.problem && !plot.problem && plot.columns && barW < 1.5}<p>{horizontal ? 'Bars' : 'Columns'} overlap at this scale. See source data for exact values.</p>{/if}
-    {#if filtered}<p class="review">Temporary sheet filters do not change chart data.</p>{/if}
+    {#if data.filtered}<p class="review">Temporary sheet filters do not change chart data.</p>{/if}
     {#if data.labels.length && (!review || profile)}
       <details bind:open={expanded}>
         <summary>Source data</summary>
@@ -291,7 +292,7 @@
           {/if}
           {#if plot.mixed && !plot.problem}<p>Area cells show the raw value, then the stack base → total.</p>{/if}
           <div class="scroll" data-selectable>
-            <table aria-label={title || 'Chart source data'}>
+            <table aria-label={(title || 'Chart source data') + (data.sheetName ? ' · ' + data.sheetName : '')}>
               <thead><tr><th scope="col">Row</th>{#if !plot.xy}<th scope="col">Label</th>{/if}
                 {#each data.series as series, s (series.column)}
                   <th scope="col">{series.column} · <bdi>{series.name}</bdi>{plot.mixed ? (plot.layers[s].secondary ? ' · right' : ' · left') : ''}</th>

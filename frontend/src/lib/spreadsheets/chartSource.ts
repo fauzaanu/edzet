@@ -11,7 +11,7 @@ export function chartSource(text: string, xy = false): Source {
   const columns: number[] = []
   for (const part of parts) {
     const span = parseRange(part)
-    if (!span) return { problem: 'Enter a range on this sheet, such as A1:B10.' }
+    if (!span) return { problem: 'Enter a range such as A1:B10, without the sheet name.' }
     if (parts.length === 1) return { range: span, ref: rangeRef(span) }
     const prev = spans.at(-1)
     if (prev) {

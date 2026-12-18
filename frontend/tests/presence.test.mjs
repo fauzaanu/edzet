@@ -226,3 +226,15 @@ test('chart calls follow the sheet and chart during dispatch without changing th
   { sheet: 'Sales, Q2', chartId: 'monthly', range: 'B2:B9' })
   presence.end('charts')
 })
+
+test('chart follow targets the owner without highlighting a different sheet’s coordinates', () => {
+  for (const [name, props] of [
+    ['edzet_apply_chart_changes', { changes: [{ chartId: 'totals', sourceSheet: 'Data', range: 'B2:B9,D2:E9' }] }],
+    ['edzet_preview_chart', { chartId: 'totals', sourceSheet: 'Data', range: 'B2:E9' }],
+  ]) {
+    assert.deepEqual(helpers.callTarget(name, args({ id: 'book', sheet: 'Dashboard', ...props })).item,
+      { sheet: 'Dashboard', chartId: 'totals' })
+  }
+  assert.deepEqual(helpers.callTarget('edzet_preview_chart', args({ id: 'book', sheet: 'Dashboard', chartId: 'local',
+    sourceSheet: 'dashboard', range: 'C2:C9,F2:G9' })).item, { sheet: 'Dashboard', chartId: 'local', range: 'C2:C9' })
+})

@@ -16,6 +16,7 @@ function sameNumber(a?: number | null, b?: number | null) {
 }
 
 export function checkProfile(profile: ChartPreview, data: ChartData, plot: ChartPlot) {
+  if ((profile.sourceSheet || '') !== (data.sourceSheet || '')) disagreement('the source sheet')
   const local = plot.xy ?? data
   if (plot.scale || profile.scale) {
     const remote = profile.scale

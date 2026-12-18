@@ -10,7 +10,7 @@
   import { appliedScale, supportsScale, type ChartScale } from './chartScale'
   import ChartStyleFields from './ChartStyleFields.svelte'
   import { chartPalette, pointFields, type ChartPoint } from './chartStyle'
-  import { CHART_TYPES, chartType, liveChart } from './chart'
+  import { CHART_TYPES, chartSheetIndex, chartType, liveChart } from './chart'
   import type { SheetController } from './controller.svelte'
   import { supportsElapsed } from './chartElapsed'
   import { ChartReview } from './chartReview.svelte'
@@ -44,6 +44,13 @@
   let theme = $state(initial?.theme ?? '')
   let points = $state<ChartPoint[]>(initial?.points?.slice() ?? [])
   let showMarkers = $state(!initial?.hideMarkers)
+  const originalSource = untrack(() => {
+    const tab = chartSheetIndex(ctl, initial?.sourceSheet)
+    if (tab === null) return initial?.sourceSheet ?? ''
+    return tab === index ? '' : ctl.sheets[tab].name
+  })
+  let sourceSheet = $state(originalSource)
+  const missingSource = $derived(chartSheetIndex(ctl, sourceSheet) === null)
   let target = $state(originalRange)
   let title = $state(initial?.title ?? '')
   let description = $state(initial?.description ?? '')
@@ -58,7 +65,7 @@
   const stale = $derived(ctl.sheet !== sheet)
   const source = $derived(chartSource(target, xyChart(type)))
   const range = $derived(source.range)
-  const data = $derived(range && !stale ? liveChart(ctl, range, headers, type, initial?.legacy, { spacing, hideMarkers: !showMarkers }) : null)
+  const data = $derived(range && !stale ? liveChart(ctl, range, headers, type, initial?.legacy, { sourceSheet, spacing, hideMarkers: !showMarkers }) : null)
 
   const selected = $derived(data?.series.find(s => s.column === selectedColumn) ?? data?.series[0])
   const active = $derived(overrides.find(s => s.column === selected?.column))
@@ -90,7 +97,7 @@
       series: series?.length ? series : undefined,
       primaryTitle: type === 'combo' || xyChart(type) ? primaryTitle.trim() || undefined : undefined,
       secondaryTitle: type === 'combo' || xyChart(type) ? secondaryTitle.trim() || undefined : undefined,
-      range: source.ref, title: title.trim() || undefined, description: description.trim() || undefined, legacy: undefined,
+      sourceSheet: data.sourceSheet, range: source.ref, title: title.trim() || undefined, description: description.trim() || undefined, legacy: undefined,
     }
   })
   let refresh = $state(0)
@@ -122,6 +129,7 @@
     theme = initial?.theme ?? ''
     points = initial?.points?.slice() ?? []
     showMarkers = !initial?.hideMarkers
+    sourceSheet = originalSource
     target = originalRange
     title = initial?.title ?? ''
     description = initial?.description ?? ''
@@ -176,6 +184,17 @@
     {/if}
     {#if type === 'line'}
       <div class="options"><label><input type="checkbox" bind:checked={showMarkers} /> Show line markers</label></div>
+    {/if}
+    {#if ctl.sheets.length > 1 || missingSource}
+      <label>Source sheet
+        <select aria-label="Source sheet" bind:value={sourceSheet}>
+          <option value="">This sheet · {sheet.name}</option>
+          {#if missingSource}<option value={sourceSheet} disabled>Missing · {sourceSheet}</option>{/if}
+          {#each ctl.sheets as tab, i (tab.name)}
+            {#if i !== index}<option value={tab.name} dir="auto">{tab.name}</option>{/if}
+          {/each}
+        </select>
+      </label>
     {/if}
     <div class="source">
       <label>Range <input dir="ltr" bind:value={target} aria-describedby="source-hint" /></label>
@@ -251,7 +270,7 @@
   </div>
   {#if data && plot}
     <div class="preview">
-      <ChartView {data} {type} {title} {description} {plot} {review} {primaryTitle} {secondaryTitle} filtered={!!ctl.hiddenRows.size} />
+      <ChartView {data} {type} {title} {description} {plot} {review} {primaryTitle} {secondaryTitle} />
       {#if conflict}
         <p class="problem" role="alert">The workbook changed elsewhere. Resolve the conflict before editing charts.</p>
       {:else if review?.problem}
@@ -262,7 +281,7 @@
       {/if}
     </div>
   {:else}
-    <p class="empty" role="alert">{stale ? 'The sheet changed. Reopen the chart to continue.' : source.problem}</p>
+    <p class="empty" role="alert">{stale ? 'The sheet changed. Reopen the chart to continue.' : missingSource ? 'Source sheet unavailable. Choose another sheet to reconnect this chart.' : source.problem}</p>
   {/if}
   <div class="actions">
     <button type="button" class="ghost" onclick={reset}>Reset</button>

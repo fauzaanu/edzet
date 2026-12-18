@@ -230,7 +230,9 @@ function sheetRef(toolName: string, args: Json | undefined): ItemRef | undefined
   const split = source ? splitRange(source) : undefined
   const sheet = text(args?.sheet) ?? split?.sheet
   // The grid selects one rectangle. Never highlight intervening, unbound columns.
-  const range = split?.range.split(',', 1)[0].trim() || undefined
+  const sourceSheet = text(args?.sourceSheet) ?? text(change?.sourceSheet)
+  const external = sourceSheet && sourceSheet.toLowerCase() !== sheet?.toLowerCase()
+  const range = external ? undefined : split?.range.split(',', 1)[0].trim() || undefined
   if (!sheet && !range && !chartId) return undefined
   return { ...(sheet && { sheet }), ...(range && { range }), ...(chartId && { chartId }) }
 }

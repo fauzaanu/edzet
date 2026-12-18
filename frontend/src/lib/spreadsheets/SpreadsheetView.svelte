@@ -90,7 +90,10 @@
     const index = sheetIndex(focus.item, names)
     untrack(() => {
       if (focus.item.chartId && ctl.editing) return
-      const range = focus.item.range && followedRange !== focus.key ? parseRange(focus.item.range) ?? undefined : undefined
+      const owner = ctl.sheets[index ?? ctl.sheetIndex]
+      const source = focus.item.chartId && owner?.charts?.find(c => c.id === focus.item.chartId)?.sourceSheet
+      const external = source && source.toLowerCase() !== owner.name.toLowerCase()
+      const range = !external && focus.item.range && followedRange !== focus.key ? parseRange(focus.item.range) ?? undefined : undefined
       if (range) followedRange = focus.key
       if (index !== null || range) ctl.showSheet(index ?? ctl.sheetIndex, range)
       const chartId = focus.item.chartId
@@ -467,9 +470,13 @@
             <div class="chart-card" data-chart-id={item.chart.id}>
               {#if item.data && item.type && item.plot}
                 <ChartView data={item.data} type={item.type} title={item.chart.title} description={item.chart.description}
-                  plot={item.plot} primaryTitle={item.chart.primaryTitle} secondaryTitle={item.chart.secondaryTitle} filtered={!!ctl.hiddenRows.size} />
+                  plot={item.plot} primaryTitle={item.chart.primaryTitle} secondaryTitle={item.chart.secondaryTitle} />
               {:else}
-                <p class="chart-problem" role="alert">{!supportedChart(item.chart) || !item.type ? 'Unsupported chart.' : 'Source unavailable. Edit the range to reconnect this chart.'}</p>
+                <p class="chart-problem" role="alert">
+                  {#if !supportedChart(item.chart) || !item.type}Unsupported chart.
+                  {:else if item.chart.sourceSheet}Source unavailable on <bdi>{item.chart.sourceSheet}</bdi>. Edit the sheet or range to reconnect this chart.
+                  {:else}Source unavailable. Edit the range to reconnect this chart.{/if}
+                </p>
               {/if}
               <div class="chart-meta">
                 <span dir="ltr">{item.chart.range}</span>

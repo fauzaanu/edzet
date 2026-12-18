@@ -1,4 +1,5 @@
 // Chart bindings mirror the Go preview engine. Live edits use the grid evaluator.
+import { sheetIndex } from '../ai/itemFocus'
 import { supportsElapsed } from './chartElapsed'
 import type { ChartRange } from './chartSource'
 import type { SheetController } from './controller.svelte'
@@ -14,8 +15,11 @@ export const reasons = {
   boolean: 'boolean', text: 'text', unusedSeries: 'outside first series',
 }
 type Reason = keyof typeof reasons
-interface ChartDisplay { spacing?: string; hideMarkers?: boolean }
+interface ChartDisplay { sourceSheet?: string; spacing?: string; hideMarkers?: boolean }
 export interface ChartData {
+  sourceSheet?: string
+  sheetName?: string
+  filtered?: boolean
   elapsed?: number[]
   hideMarkers?: boolean
   labels: string[]
@@ -43,10 +47,21 @@ export function chartType(type: string): ChartType | undefined {
   return type === 'bar' ? 'column' : CHART_TYPES.find(item => item.value === type)?.value
 }
 
+/** A missing named source is broken. Never read the owner's cells as a fallback. */
+export function chartSheetIndex(ctl: SheetController, sourceSheet?: string) {
+  return sourceSheet ? sheetIndex({ sheet: sourceSheet }, ctl.sheets.map(sheet => sheet.name)) : ctl.sheetIndex
+}
+
 export function liveChart(ctl: SheetController, range: ChartRange, headers: string | undefined, type: ChartType, legacy = false, display: ChartDisplay = {}) {
-  return chartData(range, (row, col) => ctl.value({ row, col }),
+  const index = chartSheetIndex(ctl, display.sourceSheet)
+  if (index === null) return null
+  const data = chartData(range, (row, col) => ctl.value({ row, col }, index),
     headers === 'first' || headers === 'none' ? headers : 'auto', type, legacy,
-    (row, col) => isFormula(ctl.raw({ row, col })), display)
+    (row, col) => isFormula(ctl.raw({ row, col }, index)), display)
+  data.sheetName = ctl.sheets[index].name
+  if (display.sourceSheet) data.sourceSheet = data.sheetName
+  data.filtered = index === ctl.sheetIndex ? !!ctl.hiddenRows.size : !!ctl.filters[index]
+  return data
 }
 
 export function chartData(range: ChartRange, value: (row: number, col: number) => Value,
