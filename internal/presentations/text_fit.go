@@ -8,29 +8,100 @@ import (
 	"unicode/utf8"
 )
 
+var asciiAdvance [128]float64
+
+func init() {
+	for r := rune(0); r < 128; r++ {
+		switch {
+		case unicode.IsMark(r), unicode.Is(unicode.Cf, r):
+			asciiAdvance[r] = 0
+		case strings.ContainsRune("ilI.,:;!'|", r):
+			asciiAdvance[r] = .27
+		case strings.ContainsRune("MWmw@", r):
+			asciiAdvance[r] = .85
+		case unicode.IsUpper(r):
+			asciiAdvance[r] = .68
+		case strings.ContainsRune("frt()[]", r):
+			asciiAdvance[r] = .36
+		default:
+			asciiAdvance[r] = .53
+		}
+	}
+}
+
 func isCJK(r rune) bool {
+	if r < 0x1100 {
+		return false
+	}
 	return unicode.In(r, unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Hangul)
 }
 
 // Estimate advances in ems without requiring a browser or installed deck fonts.
 // Combining vowel signs (including Thaana fili) travel with their base letter.
 func advanceEM(r rune) float64 {
+	if r >= 0 && r < 128 {
+		return asciiAdvance[r]
+	}
 	switch {
 	case unicode.IsMark(r), unicode.Is(unicode.Cf, r):
 		return 0
 	case isCJK(r):
 		return 1
-	case strings.ContainsRune("ilI.,:;!'|", r):
-		return .27
-	case strings.ContainsRune("MWmw@", r):
-		return .85
 	case unicode.IsUpper(r), IsThaana(r):
 		return .68
-	case strings.ContainsRune("frt()[]", r):
-		return .36
 	default:
 		return .53
 	}
+}
+
+func forEachWord(s string, fn func(word string)) {
+	i := 0
+	n := len(s)
+	for i < n {
+		// Skip whitespace.
+		for i < n {
+			b := s[i]
+			if b < 0x80 {
+				if b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == '\v' || b == '\f' {
+					i++
+					continue
+				}
+				break
+			}
+			r, sz := utf8.DecodeRuneInString(s[i:])
+			if unicode.IsSpace(r) {
+				i += sz
+				continue
+			}
+			break
+		}
+		if i >= n {
+			break
+		}
+		start := i
+		for i < n {
+			b := s[i]
+			if b < 0x80 {
+				if b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == '\v' || b == '\f' {
+					break
+				}
+				i++
+				continue
+			}
+			r, sz := utf8.DecodeRuneInString(s[i:])
+			if unicode.IsSpace(r) {
+				break
+			}
+			i += sz
+		}
+		fn(s[start:i])
+	}
+}
+
+func countWords(s string) int {
+	count := 0
+	forEachWord(s, func(_ string) { count++ })
+	return count
 }
 
 // Mirror the textbox padding, paragraph spacing and overflow-wrap rules in
@@ -81,14 +152,20 @@ func checkTextFit(el Element, ps []Paragraph, size float64, bold bool, typ Theme
 			scale *= 1.07
 		}
 		n, used := 1, 0.0
-		for _, word := range strings.Fields(plain) {
+		forEachWord(plain, func(word string) {
 			if used > 0 {
 				used += .28 * em
 			}
 			// Allow breaks after hyphens, URL separators and CJK glyphs.
 			start, width := 0, 0.0
 			for end := 0; end < len(word); {
-				r, length := utf8.DecodeRuneInString(word[end:])
+				var r rune
+				var length int
+				if b := word[end]; b < 0x80 {
+					r, length = rune(b), 1
+				} else {
+					r, length = utf8.DecodeRuneInString(word[end:])
+				}
 				end += length
 				width += advanceEM(r) * scale
 
@@ -116,7 +193,7 @@ func checkTextFit(el Element, ps []Paragraph, size float64, bold bool, typ Theme
 				}
 				start, width = end, 0
 			}
-		}
+		})
 		lines += n
 		height += float64(n) * em * leading
 		if i+1 < len(ps) {

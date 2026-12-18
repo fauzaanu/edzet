@@ -51,23 +51,34 @@
   }
   .file-glow.inner {
     z-index: -1;
+    overflow: hidden;
     border: 1px solid #2bc99080;
     box-shadow: inset 0 0 15px #14ed9640, inset 0 0 5px #41e7b92a;
-    background:
-      radial-gradient(ellipse at 14% 0%, #61f7b558, transparent 44%),
-      radial-gradient(ellipse at 84% 105%, #38edd552, transparent 43%),
-      radial-gradient(ellipse at 42% 108%, #b2f96b30, transparent 34%);
-    background-size: 155% 130%;
-    background-position: 0% 0%, 100% 100%, 0% 100%;
   }
-  .inner::before, .inner::after { content: none; }
+  .file-glow.inner::before {
+    content: '';
+    position: absolute;
+    inset: -20% -35%;
+    padding: 0;
+    border-radius: 0;
+    -webkit-mask: none;
+    mask: none;
+    background:
+      radial-gradient(ellipse at 22% 18%, #61f7b558, transparent 46%),
+      radial-gradient(ellipse at 78% 86%, #38edd552, transparent 45%),
+      radial-gradient(ellipse at 44% 88%, #b2f96b30, transparent 36%);
+    opacity: 0.88;
+    transform: translate3d(-10%, 0, 0);
+    will-change: transform, opacity;
+  }
+  .file-glow.inner::after { content: none; }
   @media (prefers-reduced-motion: no-preference) {
-    .file-glow.inner { animation: aurora 7s ease-in-out infinite alternate; }
+    .file-glow.inner::before { animation: aurora 7s ease-in-out infinite alternate; }
   }
   @keyframes aurora {
     to {
-      background-position: 47% 0%, 44% 100%, 78% 100%;
-      box-shadow: inset 0 0 19px #14ed964b, inset 0 0 7px #41e7b935;
+      transform: translate3d(12%, 0, 0);
+      opacity: 1;
     }
   }
   @media print { .file-glow { display: none; } }

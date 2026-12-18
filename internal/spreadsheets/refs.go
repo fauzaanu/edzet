@@ -12,7 +12,38 @@ type Cell struct {
 	Col int
 }
 
-func (c Cell) String() string { return ColumnName(c.Col) + strconv.Itoa(c.Row+1) }
+func (c Cell) String() string {
+	if c.Col < 0 {
+		return strconv.Itoa(c.Row + 1)
+	}
+	var buf [16]byte
+	var colBuf [8]byte
+	i := len(colBuf)
+	col := c.Col
+	for col >= 0 {
+		i--
+		colBuf[i] = byte('A' + col%26)
+		col = col/26 - 1
+	}
+	n := copy(buf[:], colBuf[i:])
+	return string(strconv.AppendInt(buf[:n], int64(c.Row+1), 10))
+}
+
+// appendCellRef appends the canonical A1 reference of c to dst without heap allocation.
+func appendCellRef(dst []byte, c Cell) []byte {
+	if c.Col >= 0 {
+		var colBuf [8]byte
+		i := len(colBuf)
+		col := c.Col
+		for col >= 0 {
+			i--
+			colBuf[i] = byte('A' + col%26)
+			col = col/26 - 1
+		}
+		dst = append(dst, colBuf[i:]...)
+	}
+	return strconv.AppendInt(dst, int64(c.Row+1), 10)
+}
 
 // Range is an inclusive rectangle of cells.
 type Range struct {
@@ -39,12 +70,14 @@ func ColumnName(col int) string {
 	if col < 0 {
 		return ""
 	}
-	var name []byte
+	var buf [8]byte
+	i := len(buf)
 	for col >= 0 {
-		name = append([]byte{byte('A' + col%26)}, name...)
+		i--
+		buf[i] = byte('A' + col%26)
 		col = col/26 - 1
 	}
-	return string(name)
+	return string(buf[i:])
 }
 
 // ColumnIndex turns column letters into a zero-based index, or -1.
@@ -53,11 +86,15 @@ func ColumnIndex(letters string) int {
 		return -1
 	}
 	index := 0
-	for _, r := range strings.ToUpper(letters) {
-		if r < 'A' || r > 'Z' {
+	for i := 0; i < len(letters); i++ {
+		c := letters[i]
+		if c >= 'a' && c <= 'z' {
+			c -= 'a' - 'A'
+		}
+		if c < 'A' || c > 'Z' {
 			return -1
 		}
-		index = index*26 + int(r-'A') + 1
+		index = index*26 + int(c-'A') + 1
 	}
 	if index > MaxColumns {
 		return -1
@@ -95,12 +132,14 @@ func parseCellRef(ref string) (cell Cell, absCol, absRow, ok bool) {
 	if s == "" || s[0] == '0' || len(s) > 7 {
 		return Cell{}, false, false, false
 	}
-	for _, r := range s {
-		if r < '0' || r > '9' {
+	row := 0
+	for j := 0; j < len(s); j++ {
+		c := s[j]
+		if c < '0' || c > '9' {
 			return Cell{}, false, false, false
 		}
+		row = row*10 + int(c-'0')
 	}
-	row, _ := strconv.Atoi(s)
 	if row > MaxRows {
 		return Cell{}, false, false, false
 	}

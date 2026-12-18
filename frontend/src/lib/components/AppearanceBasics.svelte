@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { Minus, Monitor, Moon, Plus, Sun } from '@lucide/svelte'
+  import { Minus, Monitor, Moon, PanelLeft, PanelRight, Plus, Sun } from '@lucide/svelte'
+  import { layout } from '../stores/layout.svelte'
   import { settings } from '../stores/settings.svelte'
   import { t } from '../i18n.svelte'
   import AccentPicker from './AccentPicker.svelte'
@@ -17,6 +18,16 @@
     ['activeProjectColor', 'Active project card'],
     ['inactiveProjectColor', 'Inactive project cards'],
   ] as const
+  const sides = [
+    { id: 'left', label: 'Left', icon: PanelLeft },
+    { id: 'right', label: 'Right', icon: PanelRight },
+  ] as const
+
+  function placeFiles(side: 'left' | 'right') {
+    if (layout.isRight('files') === (side === 'right')) return
+    layout.dock('files', side)
+    layout.open('files')
+  }
 
   const metrics = [
     { key: 'fontSize', min: 12, max: 48, step: 1 },
@@ -87,6 +98,17 @@
         {/each}
       </div>
     </div>
+    <div class="setting-row">
+      <span class="setting-label" id={prefix + 'filesSide'}>File browser position</span>
+      <div class="segmented sides" role="group" aria-labelledby={prefix + 'filesSide'}>
+        {#each sides as side (side.id)}
+          <button type="button" class="ghost" aria-pressed={layout.isRight('files') === (side.id === 'right')}
+            onclick={() => placeFiles(side.id)}>
+            <side.icon size={14} strokeWidth={1.75} />{side.label}
+          </button>
+        {/each}
+      </div>
+    </div>
     <div class="setting-row" data-preference="accentColor" class:focused={target === 'accentColor'}>
       <span class="setting-label">Accent color</span>
       <AccentPicker />
@@ -139,6 +161,7 @@
     background: var(--surface);
     box-shadow: inset 0 0 0 1px var(--line);
   }
+  .sides { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .segmented button { min-block-size: 28px; padding-inline: 6px; gap: 5px; border-radius: 6px; color: var(--muted); font-size: var(--fs-13); }
   .segmented button[aria-pressed="true"] { background: var(--elevated); color: var(--ink); box-shadow: var(--raise-1); }
   .stepper {

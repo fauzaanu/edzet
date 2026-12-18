@@ -9,13 +9,37 @@ import (
 	"edzet/internal/presentations"
 )
 
-var pptHex = regexp.MustCompile("^[a-fA-F0-9]{6}$")
 var pptFont = regexp.MustCompile(`^[\p{L}\p{M}\p{N} ._-]{1,128}$`)
 
+func isHex6(s string) bool {
+	if len(s) != 6 {
+		return false
+	}
+	for i := 0; i < 6; i++ {
+		c := s[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+			return false
+		}
+	}
+	return true
+}
+
 func (p pptPage) color(fill *wordNode) string {
+	if fill == nil {
+		return ""
+	}
 	if scheme := fill.val("schemeClr"); scheme != "" {
-		if mapped := p.master.root.child("clrMap").attr(scheme); mapped != "" {
-			scheme = mapped
+		if p.master != nil && p.master.clrMap != nil {
+			if mapped := p.master.clrMap[scheme]; mapped != "" {
+				scheme = mapped
+			}
+		} else if p.master != nil {
+			if mapped := p.master.root.child("clrMap").attr(scheme); mapped != "" {
+				scheme = mapped
+			}
+		}
+		if p.themePart != nil && p.themePart.clrScheme != nil {
+			return p.themePart.clrScheme[scheme]
 		}
 		fill = p.theme.child("clrScheme").child(scheme)
 	}
@@ -23,13 +47,16 @@ func (p pptPage) color(fill *wordNode) string {
 	if value == "" {
 		value = fill.child("sysClr").attr("lastClr")
 	}
-	if pptHex.MatchString(value) {
+	if isHex6(value) {
 		return "#" + value
 	}
 	return ""
 }
 
 func (p pptPage) font(run *wordNode, thaana bool) string {
+	if run == nil {
+		return ""
+	}
 	latin := run.child("latin").attr("typeface")
 	if thaana {
 		if cs := run.child("cs").attr("typeface"); cs != "" {
@@ -37,22 +64,39 @@ func (p pptPage) font(run *wordNode, thaana bool) string {
 		}
 	}
 	if strings.HasPrefix(latin, "+mj-") || strings.HasPrefix(latin, "+mn-") {
-		family := "minorFont"
-		if strings.HasPrefix(latin, "+mj-") {
-			family = "majorFont"
-		}
-		fonts := p.theme.child("fontScheme").child(family)
-		latin = fonts.child("latin").attr("typeface")
-		if thaana && fonts != nil {
-			for _, f := range fonts.children {
-				if f.attr("script") == "Thaa" {
-					latin = f.attr("typeface")
-					break
+		isMajor := strings.HasPrefix(latin, "+mj-")
+		if p.themePart != nil && (p.themePart.majorLatin != "" || p.themePart.minorLatin != "" || p.themePart.majorThaana != "" || p.themePart.minorThaana != "") {
+			if isMajor {
+				if thaana && p.themePart.majorThaana != "" {
+					latin = p.themePart.majorThaana
+				} else {
+					latin = p.themePart.majorLatin
+				}
+			} else {
+				if thaana && p.themePart.minorThaana != "" {
+					latin = p.themePart.minorThaana
+				} else {
+					latin = p.themePart.minorLatin
+				}
+			}
+		} else {
+			family := "minorFont"
+			if isMajor {
+				family = "majorFont"
+			}
+			fonts := p.theme.child("fontScheme").child(family)
+			latin = fonts.child("latin").attr("typeface")
+			if thaana && fonts != nil {
+				for _, f := range fonts.children {
+					if f.attr("script") == "Thaa" {
+						latin = f.attr("typeface")
+						break
+					}
 				}
 			}
 		}
 	}
-	if pptFont.MatchString(latin) {
+	if latin != "" && pptFont.MatchString(latin) {
 		return latin
 	}
 	return ""
@@ -89,9 +133,16 @@ func (p pptPage) style(text string, parent pptTransform, shape, layout, master, 
 			st.Color = color
 		}
 	}
+	var txStyles *wordNode
+	if p.master != nil {
+		txStyles = p.master.txStyles
+		if txStyles == nil {
+			txStyles = p.master.root.child("txStyles")
+		}
+	}
 	var align string
 	for _, pp := range []*wordNode{
-		p.master.root.child("txStyles").child(role).child(level),
+		txStyles.child(role).child(level),
 		master.child("txBody").child("lstStyle").child(level),
 		layout.child("txBody").child("lstStyle").child(level),
 		body.child("lstStyle").child(level), props,

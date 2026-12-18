@@ -100,6 +100,27 @@ test('project chat persists across files while each turn targets the visible edi
   assert.equal(chatThreads.activeThread(resolve(true, doc, web).scope)?.id, 'legacy')
 })
 
+test('a new project renders an editable chat composer before its first file or thread', () => {
+  const folder = studioStore.folder
+  const docs = studioStore.documents
+  const draft = editorStore.draft
+  try {
+    studioStore.folder = { path: '/tmp/empty', name: 'Empty', workspace: { id: 'empty', name: 'Empty' } }
+    studioStore.documents = []
+    editorStore.draft = null
+    const { body } = render(BottomChat, { props: { open: true, onclose() {}, onsetup() {} } })
+    const input = body.match(/<textarea[^>]*aria-label="Chat message"[^>]*>/)?.[0]
+    assert.ok(input, 'composer is available on the first render')
+    assert.match(input, /Ask about this project/)
+    assert.match(body, /without opening a file/)
+    assert.doesNotMatch(input, /disabled|readonly/)
+  } finally {
+    studioStore.folder = folder
+    studioStore.documents = docs
+    editorStore.draft = draft
+  }
+})
+
 test('Chat header and history identify the project in Docs, Browser and empty Browser mode', () => {
   const prevList = pluginsStore.list
   const prevMode = workspaceModeStore.current

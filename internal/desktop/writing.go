@@ -23,6 +23,15 @@ func (s *WritingService) ListDocuments(ctx context.Context, projectID string, fo
 	return s.workspace.ListDocuments(ctx, projectID, folderID)
 }
 
+// ListDocumentMeta lists visible documents in a folder without loading body,
+// html_css, or layout payloads.
+func (s *WritingService) ListDocumentMeta(ctx context.Context, projectID string, folderID *string) ([]model.Document, error) {
+	if err := s.check(ctx); err != nil {
+		return nil, err
+	}
+	return s.workspace.ListDocumentMeta(ctx, projectID, folderID)
+}
+
 // ListProjectDocuments lists the root documents and every folder's documents
 // of a project in one call, in sidebar order.
 func (s *WritingService) ListProjectDocuments(ctx context.Context, projectID string) ([]model.Document, error) {
@@ -30,6 +39,15 @@ func (s *WritingService) ListProjectDocuments(ctx context.Context, projectID str
 		return nil, err
 	}
 	return s.workspace.ListProjectDocuments(ctx, projectID)
+}
+
+// ListProjectDocumentMeta lists every visible sidebar document of a project
+// without loading body, html_css, or layout payloads.
+func (s *WritingService) ListProjectDocumentMeta(ctx context.Context, projectID string) ([]model.Document, error) {
+	if err := s.check(ctx); err != nil {
+		return nil, err
+	}
+	return s.workspace.ListProjectDocumentMeta(ctx, projectID)
 }
 
 func (s *WritingService) GetDocument(ctx context.Context, id string) (model.Document, error) {

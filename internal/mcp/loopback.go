@@ -4,8 +4,10 @@ import (
 	"context"
 	"crypto/subtle"
 	"encoding/hex"
+	"maps"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -119,19 +121,27 @@ func (l *Loopback) SetAppearance(bridge *AppearanceBridge) {
 	l.readOnlyCatalog = nil
 }
 
-// runCatalog returns the catalog of one AI run. Only a run with attachments
-// needs its own, for edzet_read_attachment.
+// runCatalog returns the catalog of one AI run. A run with attachments shares
+// the immutable base catalog and adds only a thin overlay for edzet_read_attachment.
 func (l *Loopback) runCatalog(readOnly bool, files []ai.AttachedFile) *toolCatalog {
-	if len(files) != 0 {
-		return l.desktopCatalog(readOnly, files)
-	}
+	var base *toolCatalog
 	if !readOnly {
-		return l.rootCatalog
+		base = l.rootCatalog
+	} else {
+		l.readOnlyOnce.Do(func() {
+			l.readOnlyCatalog = l.desktopCatalog(true, nil)
+		})
+		base = l.readOnlyCatalog
 	}
-	l.readOnlyOnce.Do(func() {
-		l.readOnlyCatalog = l.desktopCatalog(true, nil)
-	})
-	return l.readOnlyCatalog
+	if len(files) == 0 {
+		return base
+	}
+	overlay := *base
+	overlay.entries = slices.Clip(base.entries)
+	overlay.byName = maps.Clone(base.byName)
+	overlay.writeNames = maps.Clone(base.writeNames)
+	registerAttachments(&overlay, files)
+	return &overlay
 }
 
 // SetDhivehi attaches the Dhivehi dictionary and orthography manager to the
@@ -268,10 +278,12 @@ func (l *Loopback) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
-	handlers := l.rootHandlers()
 	ctx, cancel := context.WithTimeout(r.Context(), requestTimeout)
 	defer cancel()
-	if subtle.ConstantTimeCompare([]byte(token), []byte(l.Token)) != 1 {
+	var handlers *modeHandlers
+	if subtle.ConstantTimeCompare([]byte(token), []byte(l.Token)) == 1 {
+		handlers = l.rootHandlers()
+	} else {
 		l.mu.Lock()
 		var selected capability
 		for key, grant := range l.runs {

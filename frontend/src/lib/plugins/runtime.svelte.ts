@@ -453,14 +453,26 @@ export async function* parseServerSentEvents(chunks: AsyncIterable<Uint8Array>):
   let data: string[] = []
   let id = ''
   const lines = function* (final: boolean) {
-    for (;;) {
-      const match = /\r\n|\n|\r/.exec(pending)
-      // A lone \r at the end of a chunk may be half of \r\n.
-      if (!match || (!final && match[0] === '\r' && match.index === pending.length - 1)) break
-      const line = pending.slice(0, match.index)
-      pending = pending.slice(match.index + match[0].length)
-      yield line
+    let pos = 0
+    const len = pending.length
+    let i = 0
+    while (i < len) {
+      const ch = pending.charCodeAt(i)
+      if (ch === 10) {
+        yield pending.slice(pos, i)
+        i++
+        pos = i
+      } else if (ch === 13) {
+        // A lone \r at the end of a chunk may be half of \r\n.
+        if (!final && i === len - 1) break
+        yield pending.slice(pos, i)
+        i += (i + 1 < len && pending.charCodeAt(i + 1) === 10) ? 2 : 1
+        pos = i
+      } else {
+        i++
+      }
     }
+    if (pos > 0) pending = pending.slice(pos)
     if (final && pending) {
       const line = pending
       pending = ''
@@ -854,11 +866,13 @@ class PluginRuntime {
       const wanted = await this.refresh()
       if (!wanted) return
       for (const instance of [...this.instances.values()]) {
-        if (wanted.get(instance.id)?.revision !== instance.revision) await this.unload(instance.id)
+        if (wanted.get(instance.id)?.revision !== instance.revision) await this.unload(instance.id, false)
       }
+      const toLoad: PluginInfo[] = []
       for (const plugin of wanted.values()) {
-        if (!this.instances.has(plugin.id) && this.failed.get(plugin.id) !== plugin.revision) await this.load(plugin)
+        if (!this.instances.has(plugin.id) && this.failed.get(plugin.id) !== plugin.revision) toLoad.push(plugin)
       }
+      await this.loadMany(toLoad)
       this.refreshTheme()
       await this.pushTools()
       await this.pushProviders()
@@ -870,9 +884,9 @@ class PluginRuntime {
     return this.enqueue(async () => {
       const wanted = await this.refresh()
       if (!wanted) return
-      for (const id of [...this.instances.keys()]) await this.unload(id)
+      for (const id of [...this.instances.keys()]) await this.unload(id, false)
       this.failed.clear()
-      for (const plugin of wanted.values()) await this.load(plugin)
+      await this.loadMany([...wanted.values()])
       this.refreshTheme()
       await this.pushTools()
       await this.pushProviders()
@@ -899,12 +913,51 @@ class PluginRuntime {
       this.failed.delete(id)
       const plugin = wanted.get(id)
       // The change event may already have replaced the instance.
-      if (before && this.instances.get(id) === before) await this.unload(id)
+      if (before && this.instances.get(id) === before) await this.unload(id, false)
       if (plugin && !this.instances.has(id)) await this.load(plugin)
       this.refreshTheme()
       await this.pushTools()
       await this.pushProviders()
     })
+  }
+
+  /** Keeps provider lists in deterministic manifest order even when plugins load concurrently. */
+  private byManifestOrder<T extends { pluginId: string }>(items: T[]): T[] {
+    if (items.length <= 1) return items
+    const order = new Map(this.list.map((plugin, index) => [plugin.id, index]))
+    return [...items].sort((a, b) => (order.get(a.pluginId) ?? Number.MAX_SAFE_INTEGER) - (order.get(b.pluginId) ?? Number.MAX_SAFE_INTEGER))
+  }
+
+  /** Loads plugins in dependency waves with bounded concurrency. */
+  private async loadMany(batch: PluginInfo[], concurrency = 6) {
+    if (!batch.length) return
+    const pending = new Map(batch.map(plugin => [plugin.id, plugin]))
+    while (pending.size) {
+      const wave: PluginInfo[] = []
+      for (const plugin of pending.values()) {
+        const deps = plugin.dependencies ?? []
+        if (deps.every(dep => !pending.has(dep))) wave.push(plugin)
+      }
+      const current = wave.length ? wave : [...pending.values()]
+      for (const plugin of current) pending.delete(plugin.id)
+      let cursor = 0
+      const workers = Array.from({ length: Math.min(concurrency, current.length) }, async () => {
+        while (cursor < current.length) {
+          const plugin = current[cursor++]
+          await this.load(plugin)
+        }
+      })
+      await Promise.allSettled(workers)
+    }
+  }
+
+  /** Pure declarative packs need no Go session, JS module fetch, or API wrapper. */
+  private isDeclarativePack(plugin: PluginInfo): boolean {
+    if (!plugin.entry?.trim()) return true
+    return plugin.source === 'bundled'
+      && !(plugin.permissions?.length)
+      && !(plugin.styles?.length)
+      && !plugin.theme
   }
 
   /** Sends the tool catalog to the backend, which serves it to MCP clients. */
@@ -1107,7 +1160,10 @@ class PluginRuntime {
         this.track(instance, () => link.remove())
       }
       if (styled && plugin.kind === 'theme' && plugin.theme) this.addThemeTokens(instance, plugin)
-      this.refreshTheme()
+      if (this.isDeclarativePack(plugin)) {
+        this.activated(plugin.id, started)
+        return
+      }
       // The session comes first: Go knows the plugin only by it.
       instance.session = await pluginService.IssuePluginSession(plugin.id)
       let loaded: Record<string, unknown>
@@ -1140,7 +1196,7 @@ class PluginRuntime {
     this.log(id, 'info', 'load', 'Activated in ' + ms + ' ms.')
   }
 
-  private async unload(id: string) {
+  private async unload(id: string, refreshTheme = true) {
     const instance = this.instances.get(id)
     if (!instance) return
     this.instances.delete(id)
@@ -1156,7 +1212,7 @@ class PluginRuntime {
     }
     this.cleanup(instance)
     delete this.status[id]
-    this.refreshTheme()
+    if (refreshTheme) this.refreshTheme()
   }
 
   /** Removes every trace of a plugin, including what its own disposers missed. */
@@ -1690,6 +1746,19 @@ class PluginRuntime {
     return null
   }
 
+  private findBlockAt(blocks: readonly EditorBlock[], offset: number): EditorBlock | undefined {
+    let lo = 0
+    let hi = blocks.length - 1
+    while (lo <= hi) {
+      const mid = (lo + hi) >>> 1
+      const item = blocks[mid]
+      if (offset < item.start) hi = mid - 1
+      else if (offset > item.end) lo = mid + 1
+      else return item
+    }
+    return undefined
+  }
+
   /** Every provider's margin marks, each on the block its offset is in. At most 4 per block and provider. */
   gutterMarkers(documentId: string, blocks: EditorBlock[]): PlacedGutterMarker[] {
     const placed: PlacedGutterMarker[] = []
@@ -1700,7 +1769,7 @@ class PluginRuntime {
         const perBlock = new Map<number, number>()
         markers.slice(0, 2000).forEach((marker, index) => {
           if (!marker || !Number.isInteger(marker.offset)) return
-          const block = blocks.find(item => marker.offset >= item.start && marker.offset <= item.end)
+          const block = this.findBlockAt(blocks, marker.offset)
           if (!block) return
           const count = perBlock.get(block.start) ?? 0
           if (count >= 4) return
@@ -1728,9 +1797,18 @@ class PluginRuntime {
         if (!Array.isArray(ranges)) continue
         for (const range of ranges.slice(0, 2000)) {
           if (!range || !Number.isInteger(range.start) || !Number.isInteger(range.end) || range.end <= range.start) continue
-          const head = blocks.find(item => range.start >= item.start && range.start <= item.end)
+          const head = this.findBlockAt(blocks, range.start)
+          if (!head || heads.has(head.start)) continue
+          // Binary search for the first block starting after head.start.
+          let lo = 0
+          let hi = blocks.length
+          while (lo < hi) {
+            const mid = (lo + hi) >>> 1
+            if (blocks[mid].start <= head.start) lo = mid + 1
+            else hi = mid
+          }
           // One fold per block: the first provider to claim it keeps it.
-          if (!head || heads.has(head.start) || !blocks.some(item => item.start > head.start && item.end <= range.end)) continue
+          if (lo >= blocks.length || blocks[lo].end > range.end) continue
           heads.add(head.start)
           placed.push({ key: entry.key + ':' + head.start, pluginId: entry.pluginId, headStart: head.start, end: range.end,
             label: optionalText(range.label, 60) })
@@ -1968,13 +2046,20 @@ class PluginRuntime {
    * ids of Edzet's own kinds, presentations and spreadsheets are left out.
    */
   get documentKindList(): DocumentKindInfo[] {
-    const found: DocumentKindInfo[] = this.documentKinds.map(entry => ({ pluginId: entry.pluginId, spec: entry.spec }))
+    const seen = new Set<string>()
+    const result: DocumentKindInfo[] = []
+    const add = (info: DocumentKindInfo) => {
+      const id = info.spec.id
+      if (seen.has(id) || builtinKinds.has(id) || modeForKind(id) !== 'documents') return
+      seen.add(id)
+      result.push(info)
+    }
+    for (const entry of this.documentKinds) add({ pluginId: entry.pluginId, spec: entry.spec })
     for (const plugin of this.list) {
       if (!plugin.enabled || plugin.error) continue
-      for (const spec of plugin.documentKinds ?? []) found.push({ pluginId: plugin.id, spec: { ...spec } as DocumentKindDefinition })
+      for (const spec of plugin.documentKinds ?? []) add({ pluginId: plugin.id, spec: { ...spec } as DocumentKindDefinition })
     }
-    return found.filter((info, index) => !builtinKinds.has(info.spec.id) && modeForKind(info.spec.id) === 'documents' &&
-      found.findIndex(other => other.spec.id === info.spec.id) === index)
+    return result
   }
 
   documentKindFor(kind: string | undefined): DocumentKindInfo | null {
@@ -2118,11 +2203,9 @@ class PluginRuntime {
       .map(field => [field.key, field.default]))
     const read = (scope: SettingsScope) => session ? pluginHost.GetSettings(session, scope)
       : scope === 'global' ? pluginService.GetPluginSettings(pluginId) : pluginService.GetScopedPluginSettings(pluginId, scope)
-    const global = await read('global')
-    let vault: Record<string, unknown> | null = null
-    if (studio.folder) {
-      try { vault = await read('vault') } catch { /* No vault settings. */ }
-    }
+    const [global, vault] = studio.folder
+      ? await Promise.all([read('global'), read('vault').catch(() => null)])
+      : [await read('global'), null]
     return { ...defaults, ...global, ...vault }
   }
 
@@ -2263,7 +2346,7 @@ class PluginRuntime {
 
   private register<T extends Owned>(instance: Instance, read: () => T[], write: (next: T[]) => void, entry: T) {
     if (read().some(item => item.key === entry.key)) throw new Error(entry.key + ' is already registered.')
-    write([...read(), entry])
+    write(this.byManifestOrder([...read(), entry]))
     return this.track(instance, () => write(read().filter(item => item !== entry)))
   }
 
@@ -2802,10 +2885,11 @@ class PluginRuntime {
           return {
             update: patch => {
               if (!instance.active || !this.statusItems.includes(entry)) return
-              const next = { ...entry,
-                ...(patch.text !== undefined && { text: optionalText(patch.text, 80) }),
-                ...(patch.tooltip !== undefined && { tooltip: optionalText(patch.tooltip, 200) }),
-                ...(patch.icon !== undefined && { icon: optionalText(patch.icon, 40) }) }
+              const text = patch.text !== undefined ? optionalText(patch.text, 80) : entry.text
+              const tooltip = patch.tooltip !== undefined ? optionalText(patch.tooltip, 200) : entry.tooltip
+              const icon = patch.icon !== undefined ? optionalText(patch.icon, 40) : entry.icon
+              if (text === entry.text && tooltip === entry.tooltip && icon === entry.icon) return
+              const next = { ...entry, text, tooltip, icon }
               this.statusItems = this.statusItems.map(other => other === entry ? next : other)
               entry = next
             },
@@ -2927,7 +3011,7 @@ class PluginRuntime {
           if (this.aiProviders.filter(item => item.pluginId === id).length >= maxProvidersPerPlugin) {
             throw new Error('A plugin can register at most ' + maxProvidersPerPlugin + ' AI providers.')
           }
-          this.aiProviders = [...this.aiProviders, entry]
+          this.aiProviders = this.byManifestOrder([...this.aiProviders, entry])
           this.providersChanged()
           return this.track(instance, () => {
             this.aiProviders = this.aiProviders.filter(item => item !== entry)
@@ -2973,7 +3057,7 @@ class PluginRuntime {
           if (this.voiceProviders.filter(item => item.pluginId === id).length >= maxVoiceProvidersPerPlugin) {
             throw new Error('A plugin can register at most ' + maxVoiceProvidersPerPlugin + ' voice providers.')
           }
-          this.voiceProviders = [...this.voiceProviders, entry]
+          this.voiceProviders = this.byManifestOrder([...this.voiceProviders, entry])
           return this.track(instance, () => {
             this.voiceHost.abortProvider(
               entry.key,

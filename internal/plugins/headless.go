@@ -286,6 +286,15 @@ func (m *Manager) AllTools() []Tool {
 	if m == nil {
 		return []Tool{}
 	}
+	rev := m.ToolsRevision()
+	m.allToolsMu.Lock()
+	if m.allToolsValid && m.allToolsRev == rev {
+		out := slices.Clone(m.allTools)
+		m.allToolsMu.Unlock()
+		return out
+	}
+	m.allToolsMu.Unlock()
+
 	result := m.Tools()
 	seen := make(map[string]bool, len(result))
 	for _, t := range result {
@@ -295,8 +304,15 @@ func (m *Manager) AllTools() []Tool {
 	if err != nil {
 		return result
 	}
+	hasLocal := false
 	for _, p := range list {
-		if !p.Enabled || p.Error != "" || len(p.HeadlessTools) == 0 {
+		if !p.Enabled || p.Error != "" {
+			continue
+		}
+		if p.Source == SourceLocal {
+			hasLocal = true
+		}
+		if len(p.HeadlessTools) == 0 {
 			continue
 		}
 		for _, ht := range p.HeadlessTools {
@@ -320,6 +336,13 @@ func (m *Manager) AllTools() []Tool {
 	slices.SortStableFunc(result, func(a, b Tool) int {
 		return strings.Compare(a.PluginID+"\x00"+a.Name, b.PluginID+"\x00"+b.Name)
 	})
+	if !hasLocal && m.ToolsRevision() == rev {
+		m.allToolsMu.Lock()
+		m.allTools = slices.Clone(result)
+		m.allToolsRev = rev
+		m.allToolsValid = true
+		m.allToolsMu.Unlock()
+	}
 	return result
 }
 

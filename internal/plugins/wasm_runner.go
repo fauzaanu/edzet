@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"edzet/internal/model"
@@ -54,12 +55,31 @@ const (
 	maxWasmFileBytes = 16 << 20
 	// wasmConcurrency caps the modules running at once, over all plugins.
 	wasmConcurrency = 4
+	// maxWasmBinaryCacheBytes bounds cached .wasm files in memory.
+	maxWasmBinaryCacheBytes = 64 << 20
 )
 
 // wasmTimeout ends a module that does not return.
 var wasmTimeout = 15 * time.Second
 
 var wasmSlots = make(chan struct{}, wasmConcurrency)
+
+// wasmCompilationCache shares compiled machine code across per-call sandboxes.
+// Each call still instantiates a fresh Runtime with fresh linear memory and
+// strict memory/timeout limits, while skipping repeated JIT compilation.
+var wasmCompilationCache = wazero.NewCompilationCache()
+
+type cachedWasmBinary struct {
+	size    int64
+	modTime time.Time
+	data    []byte
+}
+
+var (
+	wasmBinaryMu    sync.Mutex
+	wasmBinaryCache = map[string]cachedWasmBinary{}
+	wasmBinaryBytes int64
+)
 
 // wasmHost is what a running module may reach. A nil function, or one that
 // fails, answers the module with 0.
@@ -117,6 +137,7 @@ func runWasmModule(ctx context.Context, binary, input []byte, host wasmHost) ([]
 	// WithCloseOnContextDone stops a module that loops; the memory limit
 	// refuses one that declares or grows past 64 MiB.
 	runtime := wazero.NewRuntimeWithConfig(ctx, wazero.NewRuntimeConfig().
+		WithCompilationCache(wasmCompilationCache).
 		WithMemoryLimitPages(wasmMemoryPages).WithCloseOnContextDone(true))
 	defer runtime.Close(context.WithoutCancel(ctx))
 
@@ -242,7 +263,31 @@ func readWasmModule(plugin Plugin, name string) ([]byte, error) {
 		return nil, failure(model.ErrUnavailable, "the plugin folder is unavailable")
 	}
 	defer root.Close()
-	file, err := root.Open(filepath.FromSlash(name))
+	rel := filepath.FromSlash(name)
+	info, err := root.Stat(rel)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, failure(model.ErrNotFound, "the plugin has no file "+name)
+	}
+	if err != nil {
+		return nil, failure(model.ErrUnavailable, "the WebAssembly module could not be opened")
+	}
+	if !info.Mode().IsRegular() {
+		return nil, invalid("wasmModule is not a file")
+	}
+	if info.Size() > maxWasmModuleBytes {
+		return nil, invalid("the WebAssembly module is larger than 32 MiB")
+	}
+
+	cacheKey := plugin.Path + "\x00" + name
+	wasmBinaryMu.Lock()
+	if cached, ok := wasmBinaryCache[cacheKey]; ok && cached.size == info.Size() && cached.modTime.Equal(info.ModTime()) {
+		data := cached.data
+		wasmBinaryMu.Unlock()
+		return data, nil
+	}
+	wasmBinaryMu.Unlock()
+
+	file, err := root.Open(rel)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, failure(model.ErrNotFound, "the plugin has no file "+name)
 	}
@@ -250,17 +295,25 @@ func readWasmModule(plugin Plugin, name string) ([]byte, error) {
 		return nil, failure(model.ErrUnavailable, "the WebAssembly module could not be opened")
 	}
 	defer file.Close()
-	info, err := file.Stat()
-	if err != nil || !info.Mode().IsRegular() {
-		return nil, invalid("wasmModule is not a file")
-	}
-	if info.Size() > maxWasmModuleBytes {
-		return nil, invalid("the WebAssembly module is larger than 32 MiB")
-	}
 	binary, err := io.ReadAll(io.LimitReader(file, maxWasmModuleBytes+1))
 	if err != nil || len(binary) > maxWasmModuleBytes {
 		return nil, failure(model.ErrUnavailable, "the WebAssembly module could not be read")
 	}
+
+	wasmBinaryMu.Lock()
+	if prev, ok := wasmBinaryCache[cacheKey]; ok {
+		wasmBinaryBytes -= int64(len(prev.data))
+		delete(wasmBinaryCache, cacheKey)
+	}
+	if int64(len(binary)) <= maxWasmBinaryCacheBytes {
+		if wasmBinaryBytes+int64(len(binary)) > maxWasmBinaryCacheBytes {
+			wasmBinaryCache = map[string]cachedWasmBinary{}
+			wasmBinaryBytes = 0
+		}
+		wasmBinaryCache[cacheKey] = cachedWasmBinary{size: info.Size(), modTime: info.ModTime(), data: binary}
+		wasmBinaryBytes += int64(len(binary))
+	}
+	wasmBinaryMu.Unlock()
 	return binary, nil
 }
 

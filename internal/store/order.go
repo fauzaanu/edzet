@@ -23,15 +23,16 @@ func (s *Store) MoveFolder(ctx context.Context, move model.FolderMove) (model.Fo
 
 func (s *Store) MoveDocument(ctx context.Context, move model.DocumentMove) (model.Document, error) {
 	var result model.Document
-	err := s.editDocument(ctx, move.ID, move.Version, func(tx *sql.Tx, current model.Document) error {
+	err := s.editDocument(ctx, move.ID, move.Version, func(tx *sql.Tx, current model.Document, now string) (model.Document, error) {
 		if err := validateFolder(ctx, tx, move.ProjectID, move.FolderID); err != nil {
-			return err
+			return model.Document{}, err
 		}
 		if err := validateContentType(ctx, tx, move.ProjectID, current.Kind, current.CustomTypeID); err != nil {
-			return err
+			return model.Document{}, err
 		}
-		_, err := tx.ExecContext(ctx, "UPDATE documents SET project_id = ?, folder_id = ?, position = ? WHERE id = ?", move.ProjectID, move.FolderID, move.Position, move.ID)
-		return err
+		return scanDocument(tx.QueryRowContext(ctx,
+			"UPDATE documents SET project_id = ?, folder_id = ?, position = ?, version = version + 1, updated_at = ? WHERE id = ? RETURNING "+documentColumns,
+			move.ProjectID, move.FolderID, move.Position, now, move.ID))
 	}, &result)
 	return result, err
 }
@@ -67,13 +68,9 @@ func (s *Store) ReorderDocuments(ctx context.Context, order model.SiblingOrder) 
 		if err := validateFolder(ctx, tx, order.ProjectID, order.ParentID); err != nil {
 			return err
 		}
-		rows, err := scoped.ListDocuments(ctx, order.ProjectID, order.ParentID)
+		versions, err := scoped.ListSiblingVersions(ctx, order.ProjectID, order.ParentID)
 		if err != nil {
 			return err
-		}
-		versions := make(map[string]int, len(rows))
-		for _, row := range rows {
-			versions[row.ID] = row.Version
 		}
 		if err := reorder(ctx, tx, "documents", versions, order.Items); err != nil {
 			return err

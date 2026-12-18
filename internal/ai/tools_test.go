@@ -119,8 +119,8 @@ func TestClaudeToolCallEndsNarration(t *testing.T) {
 		{"type": "tool_use", "id": "t1", "name": "WebFetch", "input": map[string]any{"url": "https://example.com"}}}}}) {
 		s.consume(line)
 	}
-	if s.reply != "" || !strings.Contains(s.thinking, "Let me search.") {
-		t.Fatalf("narration stayed in the reply: reply=%q thinking=%q", s.reply, s.thinking)
+	if s.replyText() != "" || !strings.Contains(s.thinkingText(), "Let me search.") {
+		t.Fatalf("narration stayed in the reply: reply=%q thinking=%q", s.replyText(), s.thinkingText())
 	}
 }
 

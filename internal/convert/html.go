@@ -138,7 +138,7 @@ func plainHTML(n *html.Node) string {
 type htmlRenderer struct {
 	work   int
 	save   AssetSaver
-	saved  map[string]string
+	saved  map[[32]byte]string
 	rich   bool
 	counts vault.ScriptCounts
 	title  string

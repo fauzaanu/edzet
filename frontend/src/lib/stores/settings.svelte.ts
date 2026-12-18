@@ -53,7 +53,7 @@ class Settings {
   uiFontStack = $derived(uiFontStack(this.uiFont))
   error = $state('')
   saving = $state(false)
-  systemFonts = $state<SystemFont[]>([])
+  systemFonts = $state.raw<SystemFont[]>([])
   fontsLoading = $state(false)
   fontsError = $state('')
   private fontsLoaded = false

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -20,6 +21,63 @@ func (w *Workspace) OpenMediaVault() (*vault.Disk, error) {
 	w.vaultMu.Lock()
 	defer w.vaultMu.Unlock()
 	return w.openMediaVault()
+}
+
+// OpenMediaFile opens a confined media file from the active vault using a
+// persistent read-only *vault.Disk handle guarded by mediaMu, avoiding both
+// vaultMu contention and per-request os.OpenRoot / EvalSymlinks syscalls.
+func (w *Workspace) OpenMediaFile(name string) (*os.File, fs.FileInfo, vault.MediaType, string, error) {
+	w.mediaMu.RLock()
+	if w.mediaDisk != nil {
+		file, info, media, err := w.mediaDisk.OpenMediaWithInfo(name)
+		vaultPath := w.mediaPath
+		w.mediaMu.RUnlock()
+		return file, info, media, vaultPath, err
+	}
+	path := w.mediaPath
+	w.mediaMu.RUnlock()
+	if path == "" {
+		return nil, nil, vault.MediaType{}, "", os.ErrNotExist
+	}
+	// Lazily open the cached media disk handle on first request.
+	w.mediaMu.Lock()
+	if w.mediaDisk == nil && w.mediaPath != "" {
+		disk, err := vault.Open(w.mediaPath)
+		if err != nil {
+			w.mediaMu.Unlock()
+			return nil, nil, vault.MediaType{}, "", err
+		}
+		if disk.Path != w.mediaPath {
+			_ = disk.Close()
+			w.mediaMu.Unlock()
+			return nil, nil, vault.MediaType{}, "", os.ErrNotExist
+		}
+		w.mediaDisk = disk
+	}
+	if w.mediaDisk == nil {
+		w.mediaMu.Unlock()
+		return nil, nil, vault.MediaType{}, "", os.ErrNotExist
+	}
+	file, info, media, err := w.mediaDisk.OpenMediaWithInfo(name)
+	vaultPath := w.mediaPath
+	w.mediaMu.Unlock()
+	return file, info, media, vaultPath, err
+}
+
+// setMediaVaultPath updates the cached media vault root and closes any prior handle.
+func (w *Workspace) setMediaVaultPath(path string) {
+	w.mediaMu.Lock()
+	if w.mediaDisk != nil {
+		_ = w.mediaDisk.Close()
+		w.mediaDisk = nil
+	}
+	w.mediaPath = path
+	w.mediaMu.Unlock()
+}
+
+// CloseMediaVault releases the persistent media vault handle on shutdown.
+func (w *Workspace) CloseMediaVault() {
+	w.setMediaVaultPath("")
 }
 
 // AssetsDir returns the canonical path to the open vault's assets/ directory,

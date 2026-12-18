@@ -86,14 +86,50 @@ func Presentation(ctx context.Context, data []byte, save AssetSaver) (string, er
 	if reader.count == 0 {
 		return "", fmt.Errorf("no supported elements found in PPTX")
 	}
+	deck.Normalize()
+	if err := validateImportedDeck(&deck); err != nil {
+		return "", err
+	}
 	body := presentations.Serialize(deck)
 	if len(body) > MaxSourceBytes {
 		return "", fmt.Errorf("converted presentation exceeds 16 MiB")
 	}
-	if _, err := presentations.Parse(body); err != nil {
-		return "", err
-	}
 	return body, nil
+}
+
+func finiteFloat(v float64) bool {
+	return !math.IsNaN(v) && !math.IsInf(v, 0)
+}
+
+// validateImportedDeck verifies the structural invariants Serialize/Parse rely
+// on without re-parsing up to 16 MiB of serialized deck Markdown.
+func validateImportedDeck(deck *presentations.Deck) error {
+	if len(deck.Slides) == 0 || len(deck.Slides) > presentations.MaxSlides {
+		return fmt.Errorf("expected 1 to %d slides", presentations.MaxSlides)
+	}
+	for _, slide := range deck.Slides {
+		for _, el := range slide.Elements {
+			if !finiteFloat(el.X) || !finiteFloat(el.Y) || !finiteFloat(el.W) || !finiteFloat(el.H) ||
+				!finiteFloat(el.Rotation) || !finiteFloat(el.Opacity) || !finiteFloat(el.Radius) {
+				return fmt.Errorf("invalid non-finite element geometry")
+			}
+			if el.Style != nil {
+				if !finiteFloat(el.Style.FontSize) || !finiteFloat(el.Style.StrokeWidth) {
+					return fmt.Errorf("invalid non-finite element style")
+				}
+			}
+			if el.Chart != nil {
+				for _, s := range el.Chart.Series {
+					for _, v := range s.Values {
+						if !finiteFloat(v) {
+							return fmt.Errorf("invalid non-finite chart value")
+						}
+					}
+				}
+			}
+		}
+	}
+	return nil
 }
 
 func pptLinks(parts map[string]*zip.File, source string) (map[string]map[string]string, error) {

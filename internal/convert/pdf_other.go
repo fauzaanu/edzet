@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"sync"
 	"time"
 )
 
@@ -52,7 +53,34 @@ func pdf(ctx context.Context, data []byte) (string, error) {
 	return out.buffer.String(), nil
 }
 
+var pdfToTextCache struct {
+	mu      sync.Mutex
+	key     string
+	path    string
+	expires time.Time
+}
+
 func findPDFToText() string {
+	cacheKey := os.Getenv("PATH")
+	now := time.Now()
+	pdfToTextCache.mu.Lock()
+	if pdfToTextCache.key == cacheKey && now.Before(pdfToTextCache.expires) {
+		p := pdfToTextCache.path
+		pdfToTextCache.mu.Unlock()
+		return p
+	}
+	pdfToTextCache.mu.Unlock()
+
+	found := lookupPDFToText()
+	pdfToTextCache.mu.Lock()
+	pdfToTextCache.key = cacheKey
+	pdfToTextCache.path = found
+	pdfToTextCache.expires = now.Add(30 * time.Second)
+	pdfToTextCache.mu.Unlock()
+	return found
+}
+
+func lookupPDFToText() string {
 	if path, err := exec.LookPath("pdftotext"); err == nil && filepath.IsAbs(path) {
 		return path
 	}

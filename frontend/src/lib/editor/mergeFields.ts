@@ -297,6 +297,9 @@ export function applyMergeCompletion(
   return { text, caret: start + token.length }
 }
 
+const DRAFT_MERGE_CACHE_MAX = 4
+const draftMergeCache = new Map<string, MergeFieldInfo[]>()
+
 /**
  * Parses a draft body and optional layout JSON and extracts all unique merge
  * fields in document order (body blocks, tables, lists, callouts, footnotes,
@@ -307,9 +310,22 @@ export function extractDraftMergeFields(
   layoutJSON?: string | null,
   direction?: string,
 ): MergeFieldInfo[] {
+  const key = `${direction ?? ''}\u0000${layoutJSON ?? ''}\u0000${body}`
+  const hit = draftMergeCache.get(key)
+  if (hit) {
+    draftMergeCache.delete(key)
+    draftMergeCache.set(key, hit)
+    return hit
+  }
   const { layout } = parseLayoutJSON(layoutJSON)
   const doc = parse(body, layout, { dialect: 2, ...(direction ? { direction } : {}) })
-  return extractMergeFields(doc)
+  const fields = extractMergeFields(doc)
+  draftMergeCache.set(key, fields)
+  if (draftMergeCache.size > DRAFT_MERGE_CACHE_MAX) {
+    const oldest = draftMergeCache.keys().next().value
+    if (oldest !== undefined) draftMergeCache.delete(oldest)
+  }
+  return fields
 }
 
 function normalizeIdentifier(s: string): string {

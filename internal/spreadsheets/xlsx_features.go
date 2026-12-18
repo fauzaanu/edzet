@@ -11,36 +11,48 @@ import (
 
 func xlsxTrue(s string) bool { return s == "1" || s == "true" }
 
-type xlsxSharedFormula struct {
-	origin Cell
-	area   Range
-	source string
+type xlsxSharedSeg struct {
+	literal string
+	base    Cell
+	absCol  bool
+	absRow  bool
 }
 
-// Rewrite only A1 identifiers. Sheet names, quoted text and function names
-// such as LOG10 must survive verbatim. Use the cache for unsupported syntax.
-func (f xlsxSharedFormula) shift(to Cell) string {
-	if len(f.source) > MaxCellText*4 {
-		return ""
+type xlsxSharedFormula struct {
+	origin         Cell
+	area           Range
+	source         string
+	compiled       bool
+	compiledSource string
+	valid          bool
+	segs           []xlsxSharedSeg
+	tail           string
+}
+
+// compileSharedFormula tokenizes a shared formula leader once so follower cells
+// can shift references without re-tokenizing.
+func compileSharedFormula(origin Cell, area Range, source string) xlsxSharedFormula {
+	f := xlsxSharedFormula{origin: origin, area: area, source: source, compiled: true, compiledSource: source}
+	if len(source) > MaxCellText*4 {
+		return f
 	}
-	tokens, err := tokenize(f.source)
+	tokens, err := tokenize(source)
 	if err != nil {
-		return ""
+		return f
 	}
-	var out strings.Builder
 	start := 0
 	for i, t := range tokens {
 		if t.kind == tokColon {
 			// Whole rows and columns need a different translation. Fall
 			// back to cached values instead of shifting only half a range.
 			if i == 0 {
-				return ""
+				return f
 			}
 			if _, err := ParseCell(tokens[i-1].text); err != nil {
-				return ""
+				return f
 			}
 			if _, err := ParseCell(tokens[i+1].text); err != nil {
-				return ""
+				return f
 			}
 		}
 		if t.kind != tokIdent || tokens[i+1].kind == tokLParen {
@@ -50,28 +62,70 @@ func (f xlsxSharedFormula) shift(to Cell) string {
 		if !ok {
 			continue
 		}
-		if !absCol {
-			ref.Col += to.Col - f.origin.Col
-		}
-		if !absRow {
-			ref.Row += to.Row - f.origin.Row
-		}
-		out.WriteString(f.source[start:t.start])
+		f.segs = append(f.segs, xlsxSharedSeg{
+			literal: source[start:t.start],
+			base:    ref,
+			absCol:  absCol,
+			absRow:  absRow,
+		})
 		start = t.end
-		if ref.Col < 0 || ref.Col >= MaxColumns || ref.Row < 0 || ref.Row >= MaxRows {
+	}
+	f.tail = source[start:]
+	f.valid = true
+	return f
+}
+
+// Rewrite only A1 identifiers. Sheet names, quoted text and function names
+// such as LOG10 must survive verbatim. Use the cache for unsupported syntax.
+func (f xlsxSharedFormula) shift(to Cell) string {
+	if !f.compiled || f.compiledSource != f.source {
+		f = compileSharedFormula(f.origin, f.area, f.source)
+	}
+	if !f.valid {
+		return ""
+	}
+	if len(f.segs) == 0 {
+		return f.tail
+	}
+	dCol := to.Col - f.origin.Col
+	dRow := to.Row - f.origin.Row
+	var out strings.Builder
+	out.Grow(len(f.source) + 8)
+	var refBuf [24]byte
+	for _, seg := range f.segs {
+		out.WriteString(seg.literal)
+		col := seg.base.Col
+		row := seg.base.Row
+		if !seg.absCol {
+			col += dCol
+		}
+		if !seg.absRow {
+			row += dRow
+		}
+		if col < 0 || col >= MaxColumns || row < 0 || row >= MaxRows {
 			out.WriteString(ErrRef)
 			continue
 		}
-		if absCol {
-			out.WriteByte('$')
+		b := refBuf[:0]
+		if seg.absCol {
+			b = append(b, '$')
 		}
-		out.WriteString(ColumnName(ref.Col))
-		if absRow {
-			out.WriteByte('$')
+		var colBuf [8]byte
+		ci := len(colBuf)
+		c := col
+		for c >= 0 {
+			ci--
+			colBuf[ci] = byte('A' + c%26)
+			c = c/26 - 1
 		}
-		out.WriteString(strconv.Itoa(ref.Row + 1))
+		b = append(b, colBuf[ci:]...)
+		if seg.absRow {
+			b = append(b, '$')
+		}
+		b = strconv.AppendInt(b, int64(row+1), 10)
+		out.Write(b)
 	}
-	out.WriteString(f.source[start:])
+	out.WriteString(f.tail)
 	return out.String()
 }
 

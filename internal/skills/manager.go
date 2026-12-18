@@ -115,6 +115,34 @@ type resolvedEntry struct {
 	files    []SkillFile
 	diskBase string // parent skills root directory for disk-backed skills
 	dirName  string // skill folder name inside diskBase
+	// stamps records the skill directory + references/assets stamps when scanned,
+	// so out-of-band file additions inside an existing skill folder show immediately.
+	stamps []dirStamp
+}
+
+func skillFolderStamps(diskBase, dirName, filename string) []dirStamp {
+	if diskBase == "" || dirName == "" {
+		return nil
+	}
+	skillDir := filepath.Join(diskBase, dirName)
+	stamps := []dirStamp{
+		stampDir(skillDir),
+		stampDir(filepath.Join(skillDir, "references")),
+		stampDir(filepath.Join(skillDir, "assets")),
+	}
+	if filename != "" {
+		stamps = append(stamps, stampDir(filepath.Join(skillDir, filename)))
+	}
+	return stamps
+}
+
+func stampsMatch(stamps []dirStamp) bool {
+	for _, s := range stamps {
+		if stampDir(s.path) != s {
+			return false
+		}
+	}
+	return true
 }
 
 // Manager discovers, toggles, reads, and manages Agent Skills across bundled,
@@ -133,9 +161,19 @@ type Manager struct {
 	// pluginSkills lists the skill folders of installed plugins.
 	pluginSkills func() []plugins.PluginSkill
 	// scan is the last scan of the user and vault skill folders, reused by
-	// List and EnabledSkills so a prompt build does not walk the disk.
-	scan *diskScan
-	now  func() time.Time
+	// List, EnabledSkills, and Get so a prompt build does not walk the disk.
+	scan       *diskScan
+	pluginScan *pluginSkillScan
+	now        func() time.Time
+}
+
+// pluginSkillScan caches parsed installed-plugin skills within scanTTL while
+// the plugin skill list and directory stamps are unchanged.
+type pluginSkillScan struct {
+	at      time.Time
+	sources []plugins.PluginSkill
+	stamps  []dirStamp
+	entries []resolvedEntry
 }
 
 // diskScan is one scan of the user and vault skill folders, in the order
@@ -164,7 +202,10 @@ func stampDir(path string) dirStamp {
 	return dirStamp{path: path, exists: true, mode: info.Mode(), modTime: info.ModTime()}
 }
 
-func (m *Manager) invalidateLocked() { m.scan = nil }
+func (m *Manager) invalidateLocked() {
+	m.scan = nil
+	m.pluginScan = nil
+}
 
 func (m *Manager) currentVaultRoot() string {
 	if m.vaultRoot == nil {
@@ -203,6 +244,9 @@ func (m *Manager) diskEntriesLocked() []resolvedEntry {
 	for _, vaultSkillsDir := range slices.Backward(m.vaultSkillsDirs()) {
 		scan.entries = append(scan.entries, scanDiskSkills(vaultSkillsDir, SourceVault, false)...)
 	}
+	for i := range scan.entries {
+		scan.entries[i].stamps = skillFolderStamps(scan.entries[i].diskBase, scan.entries[i].dirName, scan.entries[i].skill.Filename)
+	}
 	m.scan = scan
 	return scan.entries
 }
@@ -222,6 +266,7 @@ func (m *Manager) SetPluginSkills(list func() []plugins.PluginSkill) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.pluginSkills = list
+	m.pluginScan = nil
 }
 
 func (m *Manager) hiddenLocked(owner string) bool {
@@ -257,24 +302,74 @@ func (m *Manager) bundledEntryLocked(name string) (resolvedEntry, bool) {
 	}, true
 }
 
+func (m *Manager) nowTime() time.Time {
+	if m.now != nil {
+		return m.now()
+	}
+	return time.Now()
+}
+
 // pluginEntriesLocked loads installed plugin skills. When two plugins ship the
 // same name, the first one wins. An empty name loads every skill.
 func (m *Manager) pluginEntriesLocked(name string) []resolvedEntry {
 	if m.pluginSkills == nil {
 		return nil
 	}
+	sources := m.pluginSkills()
+	if len(sources) == 0 {
+		m.pluginScan = nil
+		return nil
+	}
+	now := m.nowTime()
+	var cached []resolvedEntry
+	if scan := m.pluginScan; scan != nil && slices.Equal(scan.sources, sources) {
+		age := now.Sub(scan.at)
+		fresh := age >= 0 && age < scanTTL
+		for i := 0; fresh && i < len(scan.stamps); i++ {
+			fresh = stampDir(scan.stamps[i].path) == scan.stamps[i]
+		}
+		if fresh {
+			cached = scan.entries
+		}
+	}
+	if cached == nil {
+		seen := make(map[string]bool, len(sources))
+		seenDir := make(map[string]bool, len(sources))
+		var stamps []dirStamp
+		var entries []resolvedEntry
+		for _, source := range sources {
+			if !seenDir[source.Dir] {
+				seenDir[source.Dir] = true
+				stamps = append(stamps, stampDir(source.Dir))
+			}
+			skillDir := filepath.Join(source.Dir, source.Name)
+			stamps = append(stamps, stampDir(skillDir))
+			if seen[source.Name] {
+				continue
+			}
+			entry, ok := loadDiskSkill(source.Dir, source.Name, SourcePlugin, false, true)
+			if !ok {
+				continue
+			}
+			entry.skill.Owner = source.Plugin
+			entry.stamps = skillFolderStamps(entry.diskBase, entry.dirName, entry.skill.Filename)
+			seen[source.Name] = true
+			entries = append(entries, entry)
+		}
+		m.pluginScan = &pluginSkillScan{
+			at:      now,
+			sources: slices.Clone(sources),
+			stamps:  stamps,
+			entries: entries,
+		}
+		cached = entries
+	}
 	var result []resolvedEntry
-	seen := map[string]bool{}
-	for _, source := range m.pluginSkills() {
-		if (name != "" && source.Name != name) || seen[source.Name] || m.hiddenLocked(source.Plugin) {
+	for _, entry := range cached {
+		if (name != "" && entry.skill.Name != name) || m.hiddenLocked(entry.skill.Owner) {
 			continue
 		}
-		entry, ok := loadDiskSkill(source.Dir, source.Name, SourcePlugin, false, !m.disabled[source.Name])
-		if !ok {
-			continue
-		}
-		entry.skill.Owner = source.Plugin
-		seen[source.Name] = true
+		entry.skill.Enabled = !m.disabled[entry.skill.Name]
 		result = append(result, entry)
 	}
 	return result
@@ -751,20 +846,34 @@ func (m *Manager) resolveAllLocked() []resolvedEntry {
 
 func (m *Manager) resolveOneLocked(name string) (resolvedEntry, bool) {
 	// Check highest precedence first: vault -> user -> bundled -> plugin.
-	for _, vaultSkillsDir := range m.vaultSkillsDirs() {
-		if entry, found := loadDiskSkill(vaultSkillsDir, name, SourceVault, false, !m.disabled[name]); found {
+	// Reuse the cached disk scan (lowest precedence first) by scanning backwards
+	// so vault overrides user without opening os.Root on every turn.
+	for _, entry := range slices.Backward(m.diskEntriesLocked()) {
+		if entry.skill.Name == name {
+			if len(entry.stamps) > 0 && !stampsMatch(entry.stamps) {
+				m.scan = nil
+				if fresh, ok := loadDiskSkill(entry.diskBase, entry.dirName, entry.skill.Source, entry.skill.Editable, !m.disabled[name]); ok {
+					return fresh, true
+				}
+				break
+			}
+			entry.skill.Enabled = !m.disabled[name]
 			return entry, true
 		}
-	}
-	userDir := filepath.Join(m.dataDir, userSkillsDir)
-	if entry, found := loadDiskSkill(userDir, name, SourceUser, true, !m.disabled[name]); found {
-		return entry, true
 	}
 	if entry, found := m.bundledEntryLocked(name); found {
 		return entry, true
 	}
 	if entries := m.pluginEntriesLocked(name); len(entries) > 0 {
-		return entries[0], true
+		entry := entries[0]
+		if len(entry.stamps) > 0 && !stampsMatch(entry.stamps) {
+			m.pluginScan = nil
+			if fresh, ok := loadDiskSkill(entry.diskBase, entry.dirName, SourcePlugin, false, !m.disabled[name]); ok {
+				fresh.skill.Owner = entry.skill.Owner
+				return fresh, true
+			}
+		}
+		return entry, true
 	}
 	return resolvedEntry{}, false
 }

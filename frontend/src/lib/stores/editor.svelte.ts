@@ -58,7 +58,7 @@ class Editor {
   saving = $state(false)
   locked = $state(false)
   inlinePaused = $state(false)
-  revisions = $state<RevisionSummary[]>([])
+  revisions = $state.raw<RevisionSummary[]>([])
   revisionDocumentId: string | null = null
   /** The open Page & Styles tab, or null while the dialog is closed. */
   pageSetup = $state<PageSetupTab | null>(null)
@@ -73,6 +73,8 @@ class Editor {
   private docHistory = new DocHistory(HISTORY_LIMIT, TYPING_COALESCE_MS)
   private restoreSeq = 0
   private caretReader: (() => CaretSnapshot | null) | null = null
+  private layoutRef: LayoutValue = undefined
+  private layoutSnap: Record<string, unknown> | null = null
   dirty = $derived(!!this.draft && !!this.saved && documentChanged(this.draft.document, this.saved.document))
 
   private timer: ReturnType<typeof setTimeout> | undefined
@@ -102,6 +104,8 @@ class Editor {
     this.syncUndo()
     this.saved = draft
     this.draft = structuredClone(draft)
+    this.layoutRef = undefined
+    this.layoutSnap = null
     this.conflict = false
     this.error = ''
   }
@@ -153,14 +157,22 @@ class Editor {
     }
   }
 
+  private snapshotLayout(layout: LayoutValue): Record<string, unknown> | null {
+    if (layout === this.layoutRef) return this.layoutSnap
+    this.layoutRef = layout
+    const plain = layout && typeof layout === 'object' ? ($state.snapshot(layout) as LayoutValue) : null
+    this.layoutSnap = normalizeLayoutValue(plain)
+    return this.layoutSnap
+  }
+
   private currentDocState(caret?: CaretSnapshot | null): DocUndoState | null {
     if (!this.draft) return null
-    const { title, body, layout, direction } = $state.snapshot(this.draft.document) as Document
+    const doc = this.draft.document
     return {
-      title,
-      body,
-      layout: normalizeLayoutValue(layout),
-      direction: modelDirection(direction),
+      title: doc.title,
+      body: doc.body,
+      layout: this.snapshotLayout(doc.layout),
+      direction: modelDirection(doc.direction),
       activeBlock: caret?.activeBlock ?? null,
       caretStart: caret?.caretStart ?? null,
       caretEnd: caret?.caretEnd ?? null,
@@ -170,7 +182,9 @@ class Editor {
   editDocument(patch: Partial<Pick<Document, 'title' | 'body' | 'direction' | 'layout'>>, meta?: DocEditMeta) {
     if (!this.draft || this.locked) return
     if (this.isTextDocument() && meta?.recordHistory !== false) {
-      const liveCaret = this.caretReader?.()
+      const liveCaret = meta?.beforeCaretStart != null && meta?.beforeCaretEnd != null && meta?.activeBlock !== undefined
+        ? null
+        : this.caretReader?.()
       const before = this.currentDocState({
         activeBlock: meta?.activeBlock ?? liveCaret?.activeBlock ?? null,
         caretStart: meta?.beforeCaretStart ?? liveCaret?.caretStart ?? null,
@@ -186,10 +200,14 @@ class Editor {
           caretStart: meta?.caretStart ?? before.caretStart ?? null,
           caretEnd: meta?.caretEnd ?? before.caretEnd ?? null,
         }
-        if (this.docHistory.record(before, after, { key: meta?.key, boundary: meta?.boundary })) {
+        if (this.docHistory.record(before, after, { key: meta?.key, boundary: meta?.boundary, bodyEdit: meta?.bodyEdit })) {
           this.syncUndo()
         }
       }
+    }
+    if ('layout' in patch) {
+      this.layoutRef = undefined
+      this.layoutSnap = null
     }
     Object.assign(this.draft.document, patch)
     this.schedule()
@@ -332,6 +350,8 @@ class Editor {
     if (this.draft) {
       const live = documentFields(this.draft.document)
       const sent = documentFields(submitted.document)
+      this.layoutRef = undefined
+      this.layoutSnap = null
       this.draft.document = { ...base.document,
         title: live.title === sent.title ? base.document.title : live.title,
         body: live.body === sent.body ? base.document.body : live.body,

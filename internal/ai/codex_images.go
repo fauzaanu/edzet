@@ -125,5 +125,5 @@ func (c *codexServer) keepImages() {
 			missed = append(missed, markdown)
 		}
 	}
-	c.stream.updateReply(strings.TrimSpace(c.stream.reply+"\n\n"+strings.Join(missed, "\n\n")), "")
+	c.stream.updateReply(strings.TrimSpace(c.stream.replyText()+"\n\n"+strings.Join(missed, "\n\n")), "")
 }

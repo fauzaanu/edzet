@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -87,6 +88,8 @@ func RenderMergedCombined(ctx context.Context, base Document, records []MergedRe
 // RenderMergedZIP renders each record individually in the chosen format and
 // packs them into an in-memory ZIP archive using each record's sanitized
 // Filename. Cancellation via ctx is checked before each record.
+// Shared document parsing, style resolution, CSS/head sanitization, and media
+// encoding are hoisted once per batch rather than repeated per record.
 func RenderMergedZIP(ctx context.Context, base Document, records []MergedRecordInput, format model.ExportFormat, headHTML string, onProgress func(done, total int, filename string)) ([]byte, []string, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, nil, err
@@ -102,16 +105,76 @@ func RenderMergedZIP(ctx context.Context, base Document, records []MergedRecordI
 		return nil, nil, err
 	}
 
-	var buf bytes.Buffer
-	archive := zip.NewWriter(&buf)
-	usedNames := make(map[string]int, len(records))
-	seenWarnings := make(map[string]bool)
-	var warnings []string
-	var totalBytes int64
+	if format == model.ExportPDF {
+		base.HTMLCSS = nil
+	}
 
-	for i, rec := range records {
-		if err := ctx.Err(); err != nil {
-			_ = archive.Close()
+	// Hoist shared per-batch preparation once before the record loop.
+	var (
+		baseModel       *richModel
+		mergeFields     []docmodel.MergeFieldInfo
+		sharedHTMLMedia *embeddedMediaShared
+		sharedDocxMedia *docxMediaShared
+		preparedHTML    richHTMLOpts
+		classicCSS      *string
+		classicHead     *string
+	)
+	switch format {
+	case model.ExportMarkdown:
+		if base.Dialect == 2 {
+			baseModel = base.model()
+			if base.WarnUnresolvedMerge {
+				mergeFields = docmodel.ExtractMergeFields(baseModel.doc)
+			}
+		}
+	case model.ExportDOCX:
+		baseModel = base.model()
+		if base.Media != nil {
+			sharedDocxMedia = newDocxMediaShared()
+		}
+	case model.ExportHTML, model.ExportPDF, model.ExportHTMLPDF:
+		sanitizedHead := SanitizeHeadHTML(headHTML)
+		if base.Media != nil {
+			sharedHTMLMedia = newEmbeddedMediaShared()
+		}
+		if base.Rich() {
+			baseModel = base.model()
+			var design string
+			if base.HTMLCSS != nil {
+				design, err = SanitizeCSS(*base.HTMLCSS)
+				if err != nil {
+					return nil, nil, err
+				}
+			}
+			pageIgnored := false
+			if !baseModel.legacy {
+				if stripped, found := stripPageRules(design); found {
+					design = stripped
+					pageIgnored = true
+				}
+			}
+			preparedHTML = richHTMLOpts{
+				preDesignCSS:         &design,
+				preDesignPageIgnored: pageIgnored,
+				preHeadHTML:          &sanitizedHead,
+				preLayoutCSS:         docmodel.CSS(baseModel.res),
+				sharedMedia:          sharedHTMLMedia,
+			}
+		} else {
+			var css string
+			if base.HTMLCSS != nil {
+				css, err = SanitizeCSS(*base.HTMLCSS)
+				if err != nil {
+					return nil, nil, err
+				}
+			}
+			classicCSS = &css
+			classicHead = &sanitizedHead
+		}
+	}
+
+	renderOne := func(rctx context.Context, rec MergedRecordInput) ([]byte, []string, error) {
+		if err := rctx.Err(); err != nil {
 			return nil, nil, err
 		}
 		recDoc := base
@@ -119,15 +182,54 @@ func RenderMergedZIP(ctx context.Context, base Document, records []MergedRecordI
 		if rec.Title != "" {
 			recDoc.Title = rec.Title
 		}
-		data, recWarnings, err := RenderWithWarnings(ctx, recDoc, format, headHTML)
-		if err != nil {
-			_ = archive.Close()
-			return nil, nil, err
+		switch format {
+		case model.ExportMarkdown:
+			if base.Dialect == 2 {
+				data, w := richMarkdownFromModel(recDoc, baseModel, mergeFields)
+				return data, WarningStrings(w), nil
+			}
+			return Markdown(recDoc), nil, nil
+		case model.ExportDOCX:
+			data, w, err := docxFromModelWithMedia(recDoc, baseModel, nil, sharedDocxMedia)
+			return data, WarningStrings(w), err
+		case model.ExportHTML:
+			if base.Rich() {
+				data, w, err := richHTMLFromModel(recDoc, baseModel, "", modeFlow, preparedHTML)
+				return data, WarningStrings(w), err
+			}
+			data, err := htmlWithPrepared(recDoc, "", classicCSS, classicHead, sharedHTMLMedia)
+			return data, nil, err
+		case model.ExportPDF, model.ExportHTMLPDF:
+			if base.Rich() {
+				markup, w, err := richHTMLFromModel(recDoc, baseModel, "", richPDFMode, preparedHTML)
+				if err != nil {
+					return nil, nil, err
+				}
+				data, err := renderPagedPDF(rctx, markup)
+				return data, WarningStrings(w), err
+			}
+			markup, err := htmlWithPrepared(recDoc, "", classicCSS, classicHead, sharedHTMLMedia)
+			if err != nil {
+				return nil, nil, err
+			}
+			data, err := renderPDF(rctx, markup)
+			return data, nil, err
+		default:
+			return RenderWithWarnings(rctx, recDoc, format, headHTML)
 		}
+	}
+
+	var buf bytes.Buffer
+	archive := zip.NewWriter(&buf)
+	usedNames := make(map[string]int, len(records))
+	seenWarnings := make(map[string]bool)
+	var warnings []string
+	var totalBytes int64
+
+	writeEntry := func(i int, rec MergedRecordInput, data []byte, recWarnings []string) error {
 		totalBytes += int64(len(data))
 		if totalBytes > maxMergedZIPBytes || int64(buf.Len()) > maxMergedZIPBytes {
-			_ = archive.Close()
-			return nil, nil, &model.Error{
+			return &model.Error{
 				Code:    model.ErrValidation,
 				Message: fmt.Sprintf("merged ZIP archive exceeds maximum size of %d MiB", MaxMergedZIPBytes>>20),
 			}
@@ -138,7 +240,6 @@ func RenderMergedZIP(ctx context.Context, base Document, records []MergedRecordI
 				warnings = append(warnings, w)
 			}
 		}
-
 		entryName := uniqueZIPEntryName(rec.Filename, i, info.Extension, usedNames)
 		header := &zip.FileHeader{
 			Name:     entryName,
@@ -147,22 +248,109 @@ func RenderMergedZIP(ctx context.Context, base Document, records []MergedRecordI
 		}
 		w, err := archive.CreateHeader(header)
 		if err != nil {
-			_ = archive.Close()
-			return nil, nil, err
+			return err
 		}
 		if _, err := w.Write(data); err != nil {
-			_ = archive.Close()
-			return nil, nil, err
+			return err
 		}
 		if int64(buf.Len()) > maxMergedZIPBytes {
-			_ = archive.Close()
-			return nil, nil, &model.Error{
+			return &model.Error{
 				Code:    model.ErrValidation,
 				Message: fmt.Sprintf("merged ZIP archive exceeds maximum size of %d MiB", MaxMergedZIPBytes>>20),
 			}
 		}
 		if onProgress != nil {
 			onProgress(i+1, len(records), entryName)
+		}
+		return nil
+	}
+
+	isPDF := format == model.ExportPDF || format == model.ExportHTMLPDF
+	if isPDF && len(records) > 1 {
+		// Bounded 2-worker pipeline: utilizes warm PDF workers concurrently
+		// while preserving deterministic ZIP entry order, progress callbacks,
+		// and immediate cancellation on error or size cap.
+		const pdfWorkers = 2
+		type pdfJobResult struct {
+			data     []byte
+			warnings []string
+			err      error
+		}
+		batchCtx, cancelBatch := context.WithCancel(ctx)
+		defer cancelBatch()
+
+		slots := make([]chan pdfJobResult, len(records))
+		for i := range slots {
+			slots[i] = make(chan pdfJobResult, 1)
+		}
+		jobs := make(chan int, pdfWorkers)
+		var wg sync.WaitGroup
+		for range pdfWorkers {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for idx := range jobs {
+					data, recWarnings, err := renderOne(batchCtx, records[idx])
+					slots[idx] <- pdfJobResult{data: data, warnings: recWarnings, err: err}
+				}
+			}()
+		}
+		go func() {
+			defer close(jobs)
+			for i := range records {
+				select {
+				case jobs <- i:
+				case <-batchCtx.Done():
+					return
+				}
+			}
+		}()
+
+		var writeErr error
+		for i, rec := range records {
+			if err := ctx.Err(); err != nil {
+				writeErr = err
+				break
+			}
+			var res pdfJobResult
+			select {
+			case res = <-slots[i]:
+			case <-ctx.Done():
+				writeErr = ctx.Err()
+			}
+			if writeErr != nil {
+				break
+			}
+			if res.err != nil {
+				writeErr = res.err
+				break
+			}
+			if err := writeEntry(i, rec, res.data, res.warnings); err != nil {
+				writeErr = err
+				break
+			}
+		}
+		cancelBatch()
+		wg.Wait()
+		if writeErr != nil {
+			_ = archive.Close()
+			return nil, nil, writeErr
+		}
+	} else {
+		for i, rec := range records {
+			if err := ctx.Err(); err != nil {
+				_ = archive.Close()
+				return nil, nil, err
+			}
+			data, recWarnings, err := renderOne(ctx, rec)
+			if err != nil {
+				_ = archive.Close()
+				return nil, nil, err
+			}
+			if err := writeEntry(i, rec, data, recWarnings); err != nil {
+				_ = archive.Close()
+				return nil, nil, err
+			}
 		}
 	}
 
@@ -192,6 +380,15 @@ func renderMergedCombinedMarkdown(ctx context.Context, base Document, records []
 	seenWarnings := make(map[string]bool)
 	var warnings []string
 
+	var baseModel *richModel
+	var fields []docmodel.MergeFieldInfo
+	if base.Dialect == 2 {
+		baseModel = base.model()
+		if base.WarnUnresolvedMerge {
+			fields = docmodel.ExtractMergeFields(baseModel.doc)
+		}
+	}
+
 	for _, rec := range records {
 		if err := ctx.Err(); err != nil {
 			return nil, nil, err
@@ -206,7 +403,7 @@ func renderMergedCombinedMarkdown(ctx context.Context, base Document, records []
 		var err error
 		if recDoc.Dialect == 2 {
 			var docWarnings []docmodel.Warning
-			data, docWarnings = richMarkdown(recDoc)
+			data, docWarnings = richMarkdownFromModel(recDoc, baseModel, fields)
 			recWarnings = WarningStrings(docWarnings)
 		} else {
 			data, recWarnings, err = RenderWithWarnings(ctx, recDoc, model.ExportMarkdown, "")
@@ -707,8 +904,18 @@ func renderMergedCombinedHTML(ctx context.Context, base Document, records []Merg
 		combinedDoc.Blocks = append(combinedDoc.Blocks, sec)
 	}
 
-	res := docmodel.Resolve(&combinedDoc, base.resolveBase())
-	warnings = append(warnings, res.Warnings...)
+	var res *docmodel.Resolved
+	if mode == modeFlow && (needHeader || needFooter) {
+		// ApplyMergeValues preserves every block Ref and layout style, so
+		// m.res already holds the resolved Normal, Styles, and per-block Props
+		// for both the combined shell and every record.
+		copied := *m.res
+		copied.Doc = &combinedDoc
+		res = &copied
+	} else {
+		res = docmodel.Resolve(&combinedDoc, base.resolveBase())
+		warnings = append(warnings, res.Warnings...)
+	}
 	combinedModel := &richModel{
 		doc:      &combinedDoc,
 		res:      res,
@@ -745,7 +952,9 @@ func renderMergedCombinedHTML(ctx context.Context, base Document, records []Merg
 				return nil, nil, err
 			}
 			recDoc := perRecordDocs[i]
-			recRes := docmodel.Resolve(recDoc, base.resolveBase())
+			recResCopy := *m.res
+			recResCopy.Doc = recDoc
+			recRes := &recResCopy
 			opts := docmodel.HTMLOptions{
 				Title: resolvedTitles[i],
 				Date:  base.Date,

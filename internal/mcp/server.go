@@ -60,8 +60,11 @@ var categoryOrder = []categoryInfo{
 
 type toolEntry struct {
 	name          string
+	nameLower     string
 	category      string
+	catLower      string
 	description   string
+	descLower     string
 	summary       string
 	readOnly      bool
 	inputSchema   map[string]any
@@ -175,7 +178,7 @@ func newServer(workspace *app.Workspace, exports *app.Exports, manager *plugins.
 }
 
 func withToolActor(ctx context.Context, run *ai.GrantOptions, name string, rawArgs json.RawMessage) context.Context {
-	toolName, _ := resolveActivityCall(name, rawArgs)
+	toolName, _, ctx := getOrResolveActivityCall(ctx, name, rawArgs)
 	if run != nil {
 		ctx = browser.WithAgentProject(ctx, run.ProjectID)
 		kind := "chat"
@@ -304,8 +307,11 @@ func toolRaw[In, Out any](cat *toolCatalog, category, name, description string, 
 	var entry *toolEntry
 	entry = &toolEntry{
 		name:          fullName,
+		nameLower:     strings.ToLower(fullName),
 		category:      category,
+		catLower:      strings.ToLower(category),
 		description:   description,
+		descLower:     strings.ToLower(description),
 		summary:       oneLineSummary(description),
 		readOnly:      isRead,
 		inputSchema:   schemaMap,

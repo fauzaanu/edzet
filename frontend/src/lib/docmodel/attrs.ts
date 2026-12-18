@@ -1,4 +1,4 @@
-import { schema, type PropSpec } from './schema'
+import { lookupSpec, schema, type PropSpec } from './schema'
 import { canonicalValue, runeLength, safeFontFamily, validName, valueText } from './values'
 import { Warn, type AttrItem, type Props, type PropValue, type Warning } from './types'
 
@@ -112,13 +112,7 @@ function formatAttrValue(value: string, quoted: boolean): string {
 }
 
 export function findSpec(context: string, name: string): PropSpec | null {
-  const s = schema()
-  const groups = s.contexts[context] ?? []
-  for (const spec of s.properties) {
-    if (spec.name !== name) continue
-    if (spec.groups.some((g) => groups.includes(g))) return spec
-  }
-  return null
+  return lookupSpec(context, name)
 }
 
 function goQuote(s: string): string {

@@ -319,12 +319,24 @@ func elementContent(el Element) string {
 	}
 }
 
+var (
+	altEscaper       = strings.NewReplacer("\\", "\\\\", "]", "\\]", "\n", " ")
+	altUnescaper     = strings.NewReplacer("\\]", "]", "\\\\", "\\")
+	tableCellEscaper = strings.NewReplacer("\\", "\\\\", "|", "\\|", "\r\n", "<br>", "\n", "<br>")
+)
+
 func escapeAlt(alt string) string {
-	return strings.NewReplacer("\\", "\\\\", "]", "\\]", "\n", " ").Replace(alt)
+	if !strings.ContainsAny(alt, "\\]\n") {
+		return alt
+	}
+	return altEscaper.Replace(alt)
 }
 
 func unescapeAlt(alt string) string {
-	return strings.NewReplacer("\\]", "]", "\\\\", "\\").Replace(alt)
+	if !strings.Contains(alt, "\\") {
+		return alt
+	}
+	return altUnescaper.Replace(alt)
 }
 
 // isMarker reports whether a content line would be read as format syntax.
@@ -364,16 +376,20 @@ func formatTable(rows [][]string) string {
 	if columns == 0 {
 		return ""
 	}
-	cell := strings.NewReplacer("\\", "\\\\", "|", "\\|", "\r\n", "<br>", "\n", "<br>")
 	var b strings.Builder
 	for i, row := range rows {
-		b.WriteString("|")
+		b.WriteByte('|')
 		for c := range columns {
 			value := ""
 			if c < len(row) {
-				value = cell.Replace(row[c])
+				value = row[c]
+				if strings.ContainsAny(value, "\\|\r\n") {
+					value = tableCellEscaper.Replace(value)
+				}
 			}
-			b.WriteString(" " + value + " |")
+			b.WriteByte(' ')
+			b.WriteString(value)
+			b.WriteString(" |")
 		}
 		b.WriteString("\n")
 		if i == 0 {

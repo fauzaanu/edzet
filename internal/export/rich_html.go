@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 
 	"edzet/internal/docmodel"
 	"edzet/internal/fonts"
@@ -30,6 +31,11 @@ const (
 	// script-src hash in the Content-Security-Policy.
 	modePagedScript
 )
+
+var paginateScriptHash = sync.OnceValue(func() string {
+	sum := sha256.Sum256([]byte(docmodel.PaginateJS()))
+	return "sha256-" + base64.StdEncoding.EncodeToString(sum[:])
+})
 
 var richPage = template.Must(template.New("rich").Parse(`<!doctype html>
 <html lang="{{.Language}}" dir="{{.Direction}}">
@@ -62,9 +68,15 @@ var richPage = template.Must(template.New("rich").Parse(`<!doctype html>
 `))
 
 type richHTMLOpts struct {
-	bodyOverride    string
-	omitBands       map[string]bool
-	chargeMediaOnce bool
+	bodyOverride         string
+	omitBands            map[string]bool
+	chargeMediaOnce      bool
+	remote               bool
+	preDesignCSS         *string
+	preDesignPageIgnored bool
+	preHeadHTML          *string
+	preLayoutCSS         string
+	sharedMedia          *embeddedMediaShared
 }
 
 // richHTML renders a dialect-2 (or laid-out) document through docmodel.
@@ -76,21 +88,28 @@ func richHTMLFromModel(d Document, m *richModel, headHTML string, mode htmlMode,
 	bodyOverride := ro.bodyOverride
 	omitBands := ro.omitBands
 	var design string
-	if d.HTMLCSS != nil {
-		var err error
-		design, err = SanitizeCSS(*d.HTMLCSS)
-		if err != nil {
-			return nil, nil, err
-		}
-	}
 	warnings := append([]docmodel.Warning(nil), m.warnings...)
-	// Page geometry of a rich document comes from its layout only. A classic
-	// document without a layout reaches here for paged output, where its
-	// saved @page rules are left alone.
-	if !m.legacy {
-		if stripped, found := stripPageRules(design); found {
-			design = stripped
+	if ro.preDesignCSS != nil {
+		design = *ro.preDesignCSS
+		if ro.preDesignPageIgnored {
 			warnings = append(warnings, docmodel.Warning{Code: "design_page_ignored", Message: "@page in the design CSS is ignored; set the page in the document layout"})
+		}
+	} else {
+		if d.HTMLCSS != nil {
+			var err error
+			design, err = SanitizeCSS(*d.HTMLCSS)
+			if err != nil {
+				return nil, nil, err
+			}
+		}
+		// Page geometry of a rich document comes from its layout only. A classic
+		// document without a layout reaches here for paged output, where its
+		// saved @page rules are left alone.
+		if !m.legacy {
+			if stripped, found := stripPageRules(design); found {
+				design = stripped
+				warnings = append(warnings, docmodel.Warning{Code: "design_page_ignored", Message: "@page in the design CSS is ignored; set the page in the document layout"})
+			}
 		}
 	}
 	title := d.Title
@@ -120,9 +139,12 @@ func richHTMLFromModel(d Document, m *richModel, headHTML string, mode htmlMode,
 		// again; the page CSS still comes from Go's own resolve.
 		body = SanitizeHTML(d.RenderedHTML)
 	}
-	media := &embeddedMedia{disk: d.Media, remaining: maxEmbeddedMedia, chargeOnce: ro.chargeMediaOnce}
+	media := &embeddedMedia{disk: d.Media, remaining: maxEmbeddedMedia, chargeOnce: ro.chargeMediaOnce || ro.remote, shared: ro.sharedMedia}
 	if mode != modeFlow {
-		media = &embeddedMedia{disk: d.Media, remaining: maxPDFMedia, perImage: maxPDFImage, chargeOnce: ro.chargeMediaOnce}
+		media = &embeddedMedia{disk: d.Media, remaining: maxPDFMedia, perImage: maxPDFImage, chargeOnce: ro.chargeMediaOnce || ro.remote, shared: ro.sharedMedia}
+	}
+	if ro.remote {
+		media.maxEdge = remoteImageMaxEdge
 	}
 	body, missing := inlineImages(body, media)
 	for _, name := range missing {
@@ -133,6 +155,20 @@ func richHTMLFromModel(d Document, m *richModel, headHTML string, mode htmlMode,
 	dir := m.doc.Direction
 	if dir != "rtl" && dir != "ltr" {
 		dir = "auto"
+	}
+	layoutCSS := ro.preLayoutCSS
+	if layoutCSS == "" {
+		layoutCSS = docmodel.CSS(m.res)
+	}
+	fontCSS := fonts.DocumentCSS()
+	if ro.remote {
+		fontCSS = fonts.DocumentCSSFor(title + "\n" + body + "\n" + layoutCSS + "\n" + design)
+	}
+	sanitizedHead := ""
+	if ro.preHeadHTML != nil {
+		sanitizedHead = *ro.preHeadHTML
+	} else {
+		sanitizedHead = SanitizeHeadHTML(headHTML)
 	}
 	data := struct {
 		Language, Direction, Title  string
@@ -148,9 +184,9 @@ func richHTMLFromModel(d Document, m *richModel, headHTML string, mode htmlMode,
 		Language:  d.Language,
 		Direction: dir,
 		Title:     title,
-		HeadTags:  template.HTML(SanitizeHeadHTML(headHTML)),
-		BaseCSS:   template.CSS(fonts.DocumentCSS() + docmodel.DocumentCSS()),
-		LayoutCSS: template.CSS(docmodel.CSS(m.res)),
+		HeadTags:  template.HTML(sanitizedHead),
+		BaseCSS:   template.CSS(fontCSS + docmodel.DocumentCSS()),
+		LayoutCSS: template.CSS(layoutCSS),
 		DesignCSS: template.CSS(design),
 		Body:      template.HTML(body),
 	}
@@ -178,10 +214,8 @@ func richHTMLFromModel(d Document, m *richModel, headHTML string, mode htmlMode,
 		warnings = append(warnings, bw...)
 		data.Bands = template.HTML(bands)
 		if mode == modePagedScript {
-			script := docmodel.PaginateJS()
-			data.Script = template.JS(script)
-			sum := sha256.Sum256([]byte(script))
-			data.ScriptHash = "sha256-" + base64.StdEncoding.EncodeToString(sum[:])
+			data.Script = template.JS(docmodel.PaginateJS())
+			data.ScriptHash = paginateScriptHash()
 		}
 	}
 	var out strings.Builder

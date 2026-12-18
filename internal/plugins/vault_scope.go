@@ -210,18 +210,22 @@ func (m *Manager) GetScopedSettings(id, scope string) (map[string]any, error) {
 	// A secret is one per plugin on this computer, whichever scope names it.
 	fields := m.secretFields(id)
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	if err := m.load(); err != nil {
+		m.mu.Unlock()
 		return nil, err
 	}
 	if m.vaultRoot == "" {
+		m.mu.Unlock()
 		return nil, invalid("no active vault is open")
 	}
 	if m.find(id) < 0 && m.findVault(id) < 0 {
+		m.mu.Unlock()
 		return nil, failure(model.ErrNotFound, "plugin is not installed")
 	}
+	raw := slices.Clone(m.vaultState.Settings[id])
+	m.mu.Unlock()
 	settings := map[string]any{}
-	if raw := m.vaultState.Settings[id]; len(raw) > 0 {
+	if len(raw) > 0 {
 		if err := json.Unmarshal(raw, &settings); err != nil {
 			return nil, failure(model.ErrUnavailable, "vault plugin settings are damaged")
 		}
@@ -246,18 +250,20 @@ func (m *Manager) PatchSettings(id string, patch map[string]any, scope string) (
 		}
 	}
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	if err := m.load(); err != nil {
+		m.mu.Unlock()
 		return nil, err
 	}
 	if sc == ScopeGlobal {
 		index, err := m.lookup(id)
 		if err != nil {
+			m.mu.Unlock()
 			return nil, err
 		}
 		current := map[string]any{}
 		if raw := m.records[index].Settings; len(raw) > 0 {
 			if err := json.Unmarshal(raw, &current); err != nil {
+				m.mu.Unlock()
 				return nil, failure(model.ErrUnavailable, "plugin settings are damaged")
 			}
 		}
@@ -273,26 +279,32 @@ func (m *Manager) PatchSettings(id string, patch map[string]any, scope string) (
 		}
 		raw, err := json.Marshal(current)
 		if err != nil {
+			m.mu.Unlock()
 			return nil, invalid("plugin settings must be JSON values")
 		}
 		if len(raw) > maxSettingsBytes {
+			m.mu.Unlock()
 			return nil, invalid("plugin settings exceed 256 KiB")
 		}
 		previous := m.records[index].Settings
 		m.records[index].Settings = raw
 		if err := m.save(); err != nil {
 			m.records[index].Settings = previous
+			m.mu.Unlock()
 			return nil, err
 		}
+		m.mu.Unlock()
 		m.markSecrets(id, fields, current)
 		return current, nil
 	}
 
 	// Vault scope
 	if m.vaultRoot == "" {
+		m.mu.Unlock()
 		return nil, invalid("no active vault is open")
 	}
 	if m.find(id) < 0 && m.findVault(id) < 0 {
+		m.mu.Unlock()
 		return nil, failure(model.ErrNotFound, "plugin is not installed")
 	}
 	if m.vaultState.Settings == nil {
@@ -301,6 +313,7 @@ func (m *Manager) PatchSettings(id string, patch map[string]any, scope string) (
 	current := map[string]any{}
 	if raw := m.vaultState.Settings[id]; len(raw) > 0 {
 		if err := json.Unmarshal(raw, &current); err != nil {
+			m.mu.Unlock()
 			return nil, failure(model.ErrUnavailable, "vault plugin settings are damaged")
 		}
 	}
@@ -316,9 +329,11 @@ func (m *Manager) PatchSettings(id string, patch map[string]any, scope string) (
 	}
 	raw, err := json.Marshal(current)
 	if err != nil {
+		m.mu.Unlock()
 		return nil, invalid("plugin settings must be JSON values")
 	}
 	if len(raw) > maxSettingsBytes {
+		m.mu.Unlock()
 		return nil, invalid("plugin settings exceed 256 KiB")
 	}
 	prev, hadPrev := m.vaultState.Settings[id]
@@ -329,8 +344,10 @@ func (m *Manager) PatchSettings(id string, patch map[string]any, scope string) (
 		} else {
 			delete(m.vaultState.Settings, id)
 		}
+		m.mu.Unlock()
 		return nil, err
 	}
+	m.mu.Unlock()
 	m.markSecrets(id, fields, current)
 	return current, nil
 }

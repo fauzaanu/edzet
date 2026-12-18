@@ -73,9 +73,12 @@ function readPreference(): Preference {
   }
 }
 
+const TRUNCATED_RECONCILE_MS = 350
+const WATCHDOG_INTERVAL_MS = 4000
+
 class Assistant {
   preference = $state(readPreference())
-  harnesses = $state<Harness[] | null>(null)
+  harnesses = $state.raw<Harness[] | null>(null)
   detectionError = $state('')
   models = $state<Partial<Record<HarnessId, Model[]>>>({})
   runs = $state<Record<string, LiveRun>>({})
@@ -88,6 +91,13 @@ class Assistant {
   private wroteRuns = new Set<string>()
   private imageRuns = new Set<string>()
   private syncs = new Map<string, Promise<void>>()
+  /** Single-flight follow-up flags so bursts never chain N `.then()` reconciles. */
+  private reconcileDirty = new Map<string, 'immediate' | 'throttled'>()
+  private reconcileTimers = new Map<string, ReturnType<typeof setTimeout>>()
+  private lastReconcileAt = new Map<string, number>()
+  private lastEventAt = new Map<string, number>()
+  /** O(1) lookup for live run activity entries by `kind:callId`. */
+  private activityByCall = new Map<string, Map<string, Extract<Activity, { kind: 'mcp' | 'tool' }>>>()
   private modelRequests = new Map<HarnessId, Promise<void>>()
 
   private detection?: Promise<void>
@@ -128,22 +138,31 @@ class Assistant {
     const unsubscribe = onRunEvent(event => {
       const run = this.runs[event.runId]
       if (!run || run.settled || event.sequence <= run.sequence) return
+      this.lastEventAt.set(run.id, Date.now())
       if (event.sequence === run.sequence + 1) this.consume(run, event)
-      if (event.sequence > run.sequence || event.truncated || !activeRun(run.status)) {
-        // A start snapshot may still be in flight when a short run ends.
-        // Re-read after it instead of waiting for the four-second watchdog.
-        const pending = this.syncs.get(run.id)
-        if (pending) void pending.then(() => this.reconcile(run.id))
-        else void this.reconcile(run.id)
+      const immediate = event.sequence > run.sequence || !activeRun(run.status)
+      if (immediate || event.truncated) {
+        // Sequence gaps and terminal states reconcile right away (coalesced via
+        // single-flight dirty flag); truncated streaming deltas throttle to ~3 Hz.
+        this.scheduleReconcile(run.id, immediate)
       }
     })
-    // Recover a missed final event even if the CLI produces no further events.
+    // Recover a missed final event when a run has been quiet for 4 seconds.
     const timer = setInterval(() => {
+      const now = Date.now()
       for (const run of Object.values(this.runs)) {
-        if (!run.settled) void this.reconcile(run.id)
+        if (run.settled) continue
+        const last = this.lastEventAt.get(run.id) ?? 0
+        if (now - last >= WATCHDOG_INTERVAL_MS) void this.reconcile(run.id)
       }
-    }, 4000)
-    return () => { unsubscribe(); clearInterval(timer) }
+    }, WATCHDOG_INTERVAL_MS)
+    return () => {
+      unsubscribe()
+      clearInterval(timer)
+      for (const pending of this.reconcileTimers.values()) clearTimeout(pending)
+      this.reconcileTimers.clear()
+      this.reconcileDirty.clear()
+    }
   }
 
   constructor() {
@@ -321,10 +340,56 @@ class Assistant {
     }
   }
 
+  private scheduleReconcile(id: string, immediate: boolean) {
+    const run = this.runs[id]
+    if (!run || run.settled) return
+    if (this.syncs.has(id)) {
+      const prev = this.reconcileDirty.get(id)
+      if (immediate || !prev) this.reconcileDirty.set(id, immediate ? 'immediate' : 'throttled')
+      return
+    }
+    if (immediate) {
+      const existing = this.reconcileTimers.get(id)
+      if (existing !== undefined) {
+        clearTimeout(existing)
+        this.reconcileTimers.delete(id)
+      }
+      void this.reconcile(id)
+      return
+    }
+    if (this.reconcileTimers.has(id)) return
+    const elapsed = Date.now() - (this.lastReconcileAt.get(id) ?? 0)
+    if (elapsed >= TRUNCATED_RECONCILE_MS) {
+      void this.reconcile(id)
+      return
+    }
+    const timer = setTimeout(() => {
+      this.reconcileTimers.delete(id)
+      const current = this.runs[id]
+      if (current && !current.settled) void this.reconcile(id)
+    }, TRUNCATED_RECONCILE_MS - elapsed)
+    this.reconcileTimers.set(id, timer)
+  }
+
   reconcile(id: string) {
     const pending = this.syncs.get(id)
     if (pending) return pending
-    const request = this.readRun(id).finally(() => this.syncs.delete(id))
+    const existing = this.reconcileTimers.get(id)
+    if (existing !== undefined) {
+      clearTimeout(existing)
+      this.reconcileTimers.delete(id)
+    }
+    this.lastReconcileAt.set(id, Date.now())
+    const request = this.readRun(id).finally(() => {
+      this.syncs.delete(id)
+      this.lastReconcileAt.set(id, Date.now())
+      const dirty = this.reconcileDirty.get(id)
+      this.reconcileDirty.delete(id)
+      const run = this.runs[id]
+      if (dirty && run && !run.settled) {
+        this.scheduleReconcile(id, dirty === 'immediate' || !activeRun(run.status))
+      }
+    })
     this.syncs.set(id, request)
     return request
   }
@@ -371,7 +436,10 @@ class Assistant {
     } else if (event.kind === 'mcp' && event.callId
       && (event.toolName?.startsWith('edzet_') || event.toolName === 'image_generation')
       && (event.status === 'Running' || event.status === 'Done' || event.status === 'Failed')) {
-      const previous = run.activity.find(item => item.kind === 'mcp' && item.callId === event.callId)
+      let index = this.activityByCall.get(run.id)
+      if (!index) this.activityByCall.set(run.id, index = new Map())
+      const lookupKey = 'mcp:' + event.callId
+      const previous = index.get(lookupKey)
       if (hooks.hasAction('ai:toolCall') && !this.quietRuns.has(run.id)) {
         void hooks.doAction('ai:toolCall', { runId: run.id, ...this.runInfo.get(run.id), callId: event.callId,
           toolName: event.toolName, arguments: event.arguments ?? '', status: event.status })
@@ -385,23 +453,33 @@ class Assistant {
         previous.status = event.status
         // An image reports its saved path only when it finishes.
         if (event.arguments) previous.arguments = event.arguments
+      } else {
+        const entry: Extract<Activity, { kind: 'mcp' }> = {
+          kind: 'mcp', callId: event.callId, toolName: event.toolName,
+          arguments: event.arguments ?? '', status: event.status,
+        }
+        run.activity.push(entry)
+        index.set(lookupKey, run.activity[run.activity.length - 1] as Extract<Activity, { kind: 'mcp' }>)
       }
-      else run.activity.push({
-        kind: 'mcp', callId: event.callId, toolName: event.toolName,
-        arguments: event.arguments ?? '', status: event.status,
-      })
     } else if (event.kind === 'tool' && event.callId && event.toolName
       && (event.status === 'Running' || event.status === 'Done' || event.status === 'Failed')) {
       // Native tools never glow, lock or reload a document: Edzet's server
       // reports every change they make to the workspace.
-      const previous = run.activity.find(item => item.kind === 'tool' && item.callId === event.callId)
+      let index = this.activityByCall.get(run.id)
+      if (!index) this.activityByCall.set(run.id, index = new Map())
+      const lookupKey = 'tool:' + event.callId
+      const previous = index.get(lookupKey)
       if (previous?.kind === 'tool') {
         if (previous.status === 'Running' || event.status !== 'Running') previous.status = event.status
         if (event.arguments) previous.arguments = event.arguments
-      } else run.activity.push({
-        kind: 'tool', callId: event.callId, toolName: event.toolName,
-        arguments: event.arguments ?? '', status: event.status,
-      })
+      } else {
+        const entry: Extract<Activity, { kind: 'tool' }> = {
+          kind: 'tool', callId: event.callId, toolName: event.toolName,
+          arguments: event.arguments ?? '', status: event.status,
+        }
+        run.activity.push(entry)
+        index.set(lookupKey, run.activity[run.activity.length - 1] as Extract<Activity, { kind: 'tool' }>)
+      }
     }
   }
 
@@ -430,6 +508,15 @@ class Assistant {
     // No native call keeps spinning once its run is over.
     settleTools(run.activity, run.status === 'done' || run.status === 'completed')
     run.settled = true
+    const pendingTimer = this.reconcileTimers.get(run.id)
+    if (pendingTimer !== undefined) {
+      clearTimeout(pendingTimer)
+      this.reconcileTimers.delete(run.id)
+    }
+    this.reconcileDirty.delete(run.id)
+    this.lastReconcileAt.delete(run.id)
+    this.lastEventAt.delete(run.id)
+    this.activityByCall.delete(run.id)
     presence.end(run.id)
     const wrote = this.wroteRuns.delete(run.id)
     const generated = this.imageRuns.delete(run.id)

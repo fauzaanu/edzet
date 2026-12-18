@@ -261,7 +261,7 @@ func (c *codexServer) handle(message codexMessage) {
 		c.streamed[params.ItemID] = true
 		c.thought(params.ItemID, params.Delta)
 	case "item/reasoning/summaryPartAdded":
-		if c.lastThought == params.ItemID && c.stream.thinking != "" {
+		if c.lastThought == params.ItemID && !c.stream.thinkingEmpty() {
 			c.stream.updateThinking("", "\n\n")
 		}
 	case "item/completed":
@@ -328,7 +328,7 @@ func (c *codexServer) thought(item, text string) {
 	if text == "" {
 		return
 	}
-	if c.lastThought != item && c.stream.thinking != "" {
+	if c.lastThought != item && !c.stream.thinkingEmpty() {
 		text = "\n\n" + text
 	}
 	c.lastThought = item
@@ -540,7 +540,7 @@ func executeCodex(ctx context.Context, path, dir string, access Access, req Requ
 	if err == nil && !stream.failed {
 		server.keepImages()
 	}
-	if err != nil || stream.failed || strings.TrimSpace(stream.reply) == "" {
+	if err != nil || stream.failed || stream.replyEmpty() {
 		if failure := stream.failure("Codex"); failure != "" {
 			return failure
 		}

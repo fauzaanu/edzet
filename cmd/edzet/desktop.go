@@ -339,6 +339,7 @@ func runDesktop() error {
 	})
 	if err != nil {
 		_ = loopback.Close()
+		domain.CloseMediaVault()
 		_ = workspace.Close()
 		_ = lease.Close()
 		return err
@@ -455,6 +456,7 @@ func runDesktop() error {
 		_ = dhivehiMgr.Close()
 		runner.Close()
 		_ = loopback.Close()
+		domain.CloseMediaVault()
 		_ = workspace.Close()
 		_ = lease.Close()
 	})
@@ -553,7 +555,7 @@ func runDesktop() error {
 				// The gate comes first, ahead of the Wails runtime transport. Plugin
 				// data and network I/O are served under /edzet-plugin-io/, by session token.
 				pluginIO := pluginManager.Data().Middleware(pluginManager.Net().Middleware(pluginManager.Middleware(next)))
-				return coreGate.Middleware(vault.MediaMiddleware(domain.OpenMediaVault, pluginIO))
+				return coreGate.Middleware(vault.MediaMiddlewareWithOpener(domain.OpenMediaFile, pluginIO))
 			},
 		},
 	}

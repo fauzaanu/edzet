@@ -449,14 +449,16 @@ func (imp xlsxImporter) readSheet(reader io.Reader, sheet *Sheet, drawing *strin
 	var formulaRange string
 	var conditionalRange string
 	var (
-		ref, kind, formula, value string
-		style                     int
-		inCell, inValue, inF      bool
-		inInline                  bool
-		hasFormula                bool
-		inline                    strings.Builder
-		nextRow                   int
-		nextCol                   int
+		ref, kind            string
+		style                int
+		inCell, inValue, inF bool
+		inInline             bool
+		hasFormula           bool
+		formulaBuf           strings.Builder
+		valueBuf             strings.Builder
+		inline               strings.Builder
+		nextRow              int
+		nextCol              int
 	)
 	attr := func(t xml.StartElement, name string) string {
 		for _, a := range t.Attr {
@@ -543,10 +545,9 @@ func (imp xlsxImporter) readSheet(reader io.Reader, sheet *Sheet, drawing *strin
 				if budget.cells > MaxImportCells {
 					return fmt.Errorf("more than %d cells", MaxImportCells)
 				}
-				ref, kind, formula, value = attr(t, "r"), attr(t, "t"), "", ""
-				if ref == "" {
-					ref = Cell{nextRow, nextCol}.String()
-				}
+				ref, kind = attr(t, "r"), attr(t, "t")
+				formulaBuf.Reset()
+				valueBuf.Reset()
 				style, _ = strconv.Atoi(attr(t, "s"))
 				inline.Reset()
 			case "v":
@@ -574,15 +575,26 @@ func (imp xlsxImporter) readSheet(reader io.Reader, sheet *Sheet, drawing *strin
 				inInline = false
 			case "c":
 				inCell = false
-				cell, err := ParseCell(ref)
-				if err != nil {
-					continue
+				var cell Cell
+				var canonicalKey string
+				if ref == "" {
+					cell = Cell{nextRow, nextCol}
+				} else {
+					var absCol, absRow, ok bool
+					cell, absCol, absRow, ok = parseCellRef(ref)
+					if !ok {
+						continue
+					}
+					if isCanonicalCellRef(ref, absCol, absRow) {
+						canonicalKey = ref
+					}
 				}
 				nextRow, nextCol = cell.Row, cell.Col+1
+				formula := formulaBuf.String()
 				if formulaID >= 0 {
 					if formula != "" {
 						if r, err := ParseRange(formulaRange); err == nil && r.Contains(cell) {
-							sharedFormulas[formulaID] = xlsxSharedFormula{cell, r, formula}
+							sharedFormulas[formulaID] = compileSharedFormula(cell, r, formula)
 						}
 					} else if f, ok := sharedFormulas[formulaID]; ok && f.area.Contains(cell) {
 						// Charge failed translations too. An unsupported leader may
@@ -594,12 +606,16 @@ func (imp xlsxImporter) readSheet(reader io.Reader, sheet *Sheet, drawing *strin
 						formula = f.shift(cell)
 					}
 				}
-				raw := cellInput(kind, value, inline.String(), formula, hasFormula, imp.shared)
-				if style > 0 && style < len(styles) && styles[style] != (Style{}) {
+				raw := cellInput(kind, valueBuf.String(), inline.String(), formula, hasFormula, imp.shared)
+				hasStyle := style > 0 && style < len(styles) && styles[style] != (Style{})
+				if (hasStyle || raw != "") && canonicalKey == "" {
+					canonicalKey = cell.String()
+				}
+				if hasStyle {
 					if sheet.Styles == nil {
 						sheet.Styles = map[string]Style{}
 					}
-					sheet.Styles[cell.String()] = styles[style]
+					sheet.Styles[canonicalKey] = styles[style]
 					if styles[style].Format == "date" && raw != "" && !IsFormula(raw) {
 						if n, err := strconv.ParseFloat(raw, 64); err == nil {
 							if imp.date1904 {
@@ -619,14 +635,14 @@ func (imp xlsxImporter) readSheet(reader io.Reader, sheet *Sheet, drawing *strin
 				if budget.cellBytes > maxXLSXTotal {
 					return fmt.Errorf("expanded cell text exceeds %d MiB", maxXLSXTotal>>20)
 				}
-				sheet.Cells[cell.String()] = raw
+				sheet.Cells[canonicalKey] = raw
 			}
 		case xml.CharData:
 			switch {
 			case inF:
-				formula += string(t)
+				formulaBuf.Write(t)
 			case inValue:
-				value += string(t)
+				valueBuf.Write(t)
 			case inInline:
 				inline.Write(t)
 			}

@@ -313,6 +313,7 @@ var (
 	schema      schemaFile
 	builtin     builtinFile
 	inheritable map[string]bool
+	specIndex   map[string]map[string]*propSpec
 )
 
 func load() {
@@ -365,36 +366,71 @@ func load() {
 		for _, name := range schema.CSS.Inheritable {
 			inheritable[name] = true
 		}
+		specIndex = make(map[string]map[string]*propSpec, len(schema.Contexts))
+		for ctx, groups := range schema.Contexts {
+			groupSet := make(map[string]bool, len(groups))
+			for _, g := range groups {
+				groupSet[g] = true
+			}
+			byName := make(map[string]*propSpec, len(schema.Properties))
+			for _, spec := range schema.Properties {
+				if _, exists := byName[spec.Name]; exists {
+					continue
+				}
+				for _, g := range spec.Groups {
+					if groupSet[g] {
+						byName[spec.Name] = spec
+						break
+					}
+				}
+			}
+			specIndex[ctx] = byName
+		}
 	})
 }
+
+var (
+	paginateJSOnce = sync.OnceValue(func() string {
+		data, err := assets.ReadFile("assets/paginate.js")
+		if err != nil {
+			panic(err)
+		}
+		return string(data)
+	})
+	documentCSSOnce = sync.OnceValue(func() string {
+		data, _ := assets.ReadFile("assets/document.css")
+		return string(data)
+	})
+	schemaJSONOnce = sync.OnceValue(func() []byte {
+		data, _ := assets.ReadFile("assets/schema.json")
+		return data
+	})
+	builtinJSONOnce = sync.OnceValue(func() []byte {
+		data, _ := assets.ReadFile("assets/builtin.json")
+		return data
+	})
+)
 
 // PaginateJS returns the paginator script (assets/paginate.js). It defines
 // window.edzetPaginate(root, config) and is shared by the Go export engines
 // and the frontend page preview.
 func PaginateJS() string {
-	data, err := assets.ReadFile("assets/paginate.js")
-	if err != nil {
-		panic(err)
-	}
-	return string(data)
+	return paginateJSOnce()
 }
 
 // DocumentCSS returns the base stylesheet (the ez-base layer).
 func DocumentCSS() string {
-	data, _ := assets.ReadFile("assets/document.css")
-	return string(data)
+	return documentCSSOnce()
 }
 
 // SchemaJSON returns the shared property registry.
 func SchemaJSON() []byte {
-	data, _ := assets.ReadFile("assets/schema.json")
-	return data
+	return schemaJSONOnce()
 }
 
 // BuiltinJSON returns the shared built-in data (styles, page sizes, alphabets).
 func BuiltinJSON() []byte {
-	data, _ := assets.ReadFile("assets/builtin.json")
-	return data
+	return builtinJSONOnce()
 }
 
 // Presets lists the names of the built-in layout presets.

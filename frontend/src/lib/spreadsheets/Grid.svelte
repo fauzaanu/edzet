@@ -29,12 +29,12 @@
   import { Funnel } from '@lucide/svelte'
   import { tick } from 'svelte'
   import type { SheetController } from './controller.svelte'
-  import { alignCss, styleCss, validationFor } from './format'
+  import { alignCss, formatValue, styleCss, validationFor } from './format'
   import { isFormula } from './formula'
-  import { Axis, DEFAULT_COL_WIDTH, DEFAULT_ROW_HEIGHT, HEADER_HEIGHT, HEADER_WIDTH, cellBox, gridExtent } from './layout'
+  import { Axis, DEFAULT_COL_WIDTH, DEFAULT_ROW_HEIGHT, HEADER_HEIGHT, HEADER_WIDTH, cellAtPoint, cellBox, inlineOffset } from './layout'
   import { MAX_COLUMNS, MAX_ROWS, cellRef, columnName, rangeContains, type Cell } from './refs'
   import { at, isWholeColumns, isWholeRows, moveSelection, selectAll, selectColumns, selectRows } from './selection'
-  import { columnValues, fill, parseTSV } from './workbook'
+  import { columnValues, fill, parseTSV, sheetsOf } from './workbook'
 
   let { ctl, onfind, onshortcuts, onprint }: {
     ctl: SheetController
@@ -51,31 +51,40 @@
   let resizing = $state<{ axis: 'row' | 'col'; index: number; start: number; size: number; current: number } | null>(null)
   let dragging = false
   let filling = false
+  let dragRect: DOMRect | null = null
   let fillEnd = $state<Cell | null>(null)
   let filterField = $state<HTMLInputElement>()
   let filterMenu = $state<{ col: number; values: string[]; checked: Set<string>; contains: string } | null>(null)
 
   const sheet = $derived(ctl.sheet)
   const rtl = $derived(ctl.rtl)
-  const frozen = $derived(sheet?.freeze ?? { rows: 0, cols: 0 })
-  const extent = $derived(gridExtent(ctl.used, ctl.selection.active))
+  const frozen = $derived.by(() => {
+    void ctl.layoutRevision
+    return sheetsOf(ctl.wb)[ctl.activeSheet]?.freeze ?? { rows: 0, cols: 0 }
+  })
+  const extentRows = $derived(Math.min(MAX_ROWS, Math.max(200, ctl.used.rows + 100, ctl.selection.active.row + 50)))
+  const extentCols = $derived(Math.min(MAX_COLUMNS, Math.max(26, ctl.used.cols + 8, ctl.selection.active.col + 8)))
   const cols = $derived.by(() => {
-    const sizes = { ...(sheet?.cols ?? {}) }
+    void ctl.layoutRevision
+    const s = sheetsOf(ctl.wb)[ctl.activeSheet]
+    const sizes = { ...(s?.cols ?? {}) }
     if (resizing?.axis === 'col') sizes[columnName(resizing.index)] = resizing.current
-    return new Axis(sizes, DEFAULT_COL_WIDTH, extent.cols, false)
+    return new Axis(sizes, DEFAULT_COL_WIDTH, extentCols, false)
   })
   const rows = $derived.by(() => {
-    const sizes: Record<string, number | undefined> = { ...(sheet?.rows ?? {}) }
+    void ctl.layoutRevision
+    const s = sheetsOf(ctl.wb)[ctl.activeSheet]
+    const sizes: Record<string, number | undefined> = { ...(s?.rows ?? {}) }
     for (const row of ctl.hiddenRows) sizes[String(row + 1)] = 0
     if (resizing?.axis === 'row') sizes[String(resizing.index + 1)] = resizing.current
-    return new Axis(sizes, DEFAULT_ROW_HEIGHT, extent.rows, true)
+    return new Axis(sizes, DEFAULT_ROW_HEIGHT, extentRows, true)
   })
   const frozenWidth = $derived(cols.offset(frozen.cols))
   const frozenHeight = $derived(rows.offset(frozen.rows))
   const mainWidth = $derived(Math.max(0, viewWidth - HEADER_WIDTH - frozenWidth))
   const mainHeight = $derived(Math.max(0, viewHeight - HEADER_HEIGHT - frozenHeight))
-  const totalWidth = $derived(HEADER_WIDTH + cols.offset(extent.cols))
-  const totalHeight = $derived(HEADER_HEIGHT + rows.offset(extent.rows))
+  const totalWidth = $derived(HEADER_WIDTH + cols.offset(extentCols))
+  const totalHeight = $derived(HEADER_HEIGHT + rows.offset(extentRows))
 
   const range = $derived(ctl.range)
   const active = $derived(ctl.selection.active)
@@ -104,7 +113,10 @@
 
   function onscroll() {
     if (!scroller) return
-    scroll = { x: Math.abs(scroller.scrollLeft), y: scroller.scrollTop }
+    const nx = Math.abs(scroller.scrollLeft)
+    const ny = scroller.scrollTop
+    if (nx === scroll.x && ny === scroll.y) return
+    scroll = { x: nx, y: ny }
   }
 
   // Keep the scroll position valid when the direction flips.
@@ -294,20 +306,26 @@
   // ------------------------------------------------------------- pointer
 
   function cellFrom(event: PointerEvent | MouseEvent): Cell | null {
-    const target = document.elementFromPoint(event.clientX, event.clientY)
-    const element = target instanceof Element ? target.closest<HTMLElement>('[data-row]') : null
-    if (!element) return null
-    const row = Number(element.dataset.row)
-    const col = Number(element.dataset.col)
-    return { row: row < 0 ? -1 : row, col: col < 0 ? -1 : col }
+    const rect = dragRect ?? scroller?.getBoundingClientRect()
+    if (!rect) return null
+    const inline = inlineOffset(event.clientX, rect.left, rect.width, rtl)
+    const block = event.clientY - rect.top
+    return cellAtPoint(cols, rows, inline, block, scroll, frozen, frozenWidth, frozenHeight)
   }
 
   function pointerdown(event: PointerEvent) {
     if (event.button !== 0 || !(event.target instanceof Element)) return
     if (event.target.closest('.resize, .filter-button, .filter-menu, .list-pick, textarea')) return
+    dragRect = scroller?.getBoundingClientRect() ?? null
     const cell = cellFrom(event)
-    if (!cell) return
-    if (ctl.editing && !ctl.commitEdit()) return
+    if (!cell) {
+      dragRect = null
+      return
+    }
+    if (ctl.editing && !ctl.commitEdit()) {
+      dragRect = null
+      return
+    }
     event.preventDefault()
     focus()
     if (event.target.closest('.fill-handle')) {
@@ -363,6 +381,7 @@
 
   function pointerup(event: PointerEvent) {
     dragging = false
+    dragRect = null
     if (filling) {
       // Extend only the outer row or column, preserving the original selection.
       if (fillEnd && event.type === 'pointerup' && !ctl.locked) {
@@ -440,24 +459,25 @@
   const inputDir = $derived(editing && isFormula(editing.value) ? 'ltr' : 'auto')
 </script>
 
-{#snippet cellView(row: number, col: number)}
+{#snippet cellView(row: number, col: number, rowTop: number, rowHeight: number)}
   {@const ref = cellRef({ row, col })}
   <!-- Reading through the controller tracks revisions to the same sheet object. -->
   {@const raw = ctl.sheet.cells?.[ref]}
   {@const value = raw ? ctl.value({ row, col }) : null}
-  {@const style = raw || ctl.sheet.styles?.[ref] ? displayStyle(ctl.style({ row, col })) : undefined}
+  {@const baseStyle = ctl.sheet.styles?.[ref]}
+  {@const style = raw || baseStyle ? displayStyle(ctl.style({ row, col }, value ?? undefined)) : undefined}
   {@const isActive = row === active.row && col === active.col}
   {@const inRange = selected({ row, col })}
   <div class="cell" class:selected={inRange} class:active={isActive} class:wrap={style?.wrap}
     class:error={value?.kind === 'error'} data-row={row} data-col={col} role="gridcell" aria-selected={inRange}
-    style:inset-inline-start={x(col) + 'px'} style:top={y(row) + 'px'} style:inline-size={cols.size(col) + 'px'} style:block-size={rows.size(row) + 'px'}
+    style:inset-inline-start={x(col) + 'px'} style:top={rowTop + 'px'} style:inline-size={cols.size(col) + 'px'} style:block-size={rowHeight + 'px'}
     style:text-align={value ? alignCss(style, value) : undefined} style={styleCss(style, rtl)}>
     {#if inRange && !editing && !ctl.locked && !wholeRows && !wholeCols && row === range.end.row && col === range.end.col}
       <span class="fill-handle" title="Drag to fill from the last row or column" aria-hidden="true"></span>
     {/if}
     {#if value}
-      {#if value.kind === 'number'}<span dir="ltr">{ctl.display({ row, col })}</span>
-      {:else}<span dir="auto">{ctl.display({ row, col })}</span>{/if}
+      {#if value.kind === 'number'}<span dir="ltr">{formatValue(value, baseStyle)}</span>
+      {:else}<span dir="auto">{formatValue(value, baseStyle)}</span>{/if}
     {/if}
     {#if filter && row === filter.range.start.row && col >= filter.range.start.col && col <= filter.range.end.col}
       <button type="button" class="filter-button ghost" class:on={filter.columns.some(c => c.col === col)}
@@ -471,8 +491,10 @@
 {#snippet pane(name: string, rowList: number[], colList: number[], inline: number, block: number, width: number, height: number)}
   <div class="pane {name}" role="rowgroup" style:inset-inline-start={inline + 'px'} style:top={block + 'px'} style:inline-size={width + 'px'} style:block-size={height + 'px'}>
     {#each rowList as row (row)}
+      {@const rowTop = y(row)}
+      {@const rowHeight = rows.size(row)}
       {#each colList as col (col)}
-        {@render cellView(row, col)}
+        {@render cellView(row, col, rowTop, rowHeight)}
       {/each}
     {/each}
   </div>
@@ -510,7 +532,7 @@
 
 <div class="grid" dir={rtl ? 'rtl' : 'ltr'} class:locked={ctl.locked} bind:clientWidth={viewWidth} bind:clientHeight={viewHeight}>
   <div class="scroller" bind:this={scroller} {onscroll} role="grid" tabindex="-1" aria-label={(sheet?.name ?? 'Sheet') + ' grid'}
-    aria-rowcount={extent.rows} aria-colcount={extent.cols} aria-multiselectable="true"
+    aria-rowcount={extentRows} aria-colcount={extentCols} aria-multiselectable="true"
     onpointerdown={pointerdown} onpointermove={pointermove} onpointerup={pointerup} onpointercancel={pointerup} ondblclick={dblclick}>
     <div class="sizer" style:inline-size={totalWidth + 'px'} style:block-size={totalHeight + 'px'}>
       <div class="viewport" style:inline-size={viewWidth + 'px'} style:block-size={viewHeight + 'px'}>

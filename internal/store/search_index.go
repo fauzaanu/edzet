@@ -69,18 +69,36 @@ const repopulateSearchIndex = `DELETE FROM documents_fts;
 // documents table. The triggers keep the two in step; this covers a database
 // whose rowids were renumbered outside Edzet, for example by VACUUM.
 func repairSearchIndex(ctx context.Context, db *sql.DB) error {
-	var documents, indexed int
-	err := db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM documents),
-		(SELECT count(*) FROM documents_fts f JOIN documents d ON d.rowid = f.rowid AND d.id = f.id)`).Scan(&documents, &indexed)
-	if err != nil {
-		return err
+	// Fast path: scan a compact secondary index on documents (avoiding multi-MB
+	// inline body pages) and compare count/sum/min/max rowids against the
+	// integer-PK documents_fts_docsize shadow table, plus O(log N) boundary id checks.
+	var docCount, docSum, docMin, docMax int64
+	err := db.QueryRowContext(ctx,
+		`SELECT count(*), COALESCE(SUM(rowid), 0), COALESCE(MIN(rowid), 0), COALESCE(MAX(rowid), 0)
+		FROM documents INDEXED BY documents_custom_type`).
+		Scan(&docCount, &docSum, &docMin, &docMax)
+	var ftsCount, ftsSum, ftsMin, ftsMax int64
+	if err == nil {
+		err = db.QueryRowContext(ctx,
+			`SELECT count(*), COALESCE(SUM(id), 0), COALESCE(MIN(id), 0), COALESCE(MAX(id), 0)
+			FROM documents_fts_docsize`).
+			Scan(&ftsCount, &ftsSum, &ftsMin, &ftsMax)
 	}
-	var total int
-	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM documents_fts").Scan(&total); err != nil {
-		return err
-	}
-	if documents == indexed && total == documents {
-		return nil
+	if err == nil && docCount == ftsCount && docSum == ftsSum && docMin == ftsMin && docMax == ftsMax {
+		if docCount == 0 {
+			return nil
+		}
+		var firstDocID, firstFtsID, lastDocID, lastFtsID sql.NullString
+		spotErr := db.QueryRowContext(ctx, `SELECT
+			(SELECT id FROM documents WHERE rowid = ?1),
+			(SELECT id FROM documents_fts WHERE rowid = ?1),
+			(SELECT id FROM documents WHERE rowid = ?2),
+			(SELECT id FROM documents_fts WHERE rowid = ?2)`, docMin, docMax).
+			Scan(&firstDocID, &firstFtsID, &lastDocID, &lastFtsID)
+		if spotErr == nil && firstDocID.Valid && firstDocID.String == firstFtsID.String &&
+			lastDocID.Valid && lastDocID.String == lastFtsID.String {
+			return nil
+		}
 	}
 	// One transaction, so another process never sees or writes into a
 	// half-built index.

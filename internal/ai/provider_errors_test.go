@@ -67,9 +67,9 @@ func TestClaudeThinkingTokensAndNarration(t *testing.T) {
 			t.Fatal("subagent text reached the reply")
 		}
 	}
-	if s.failed || s.reply != "ދިވެހި" ||
+	if s.failed || s.replyText() != "ދިވެހި" ||
 		!slices.Equal(thinking, []string{"Thinking (about 50 tokens)", "Thinking (about 120 tokens)", "I'll check. "}) {
-		t.Fatalf("reply %q, thinking %q", s.reply, thinking)
+		t.Fatalf("reply %q, thinking %q", s.replyText(), thinking)
 	}
 }
 

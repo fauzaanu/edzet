@@ -3,9 +3,40 @@
 // store, so any store can use it without an import cycle.
 import { Hooks, type HookFailure } from './hooks'
 
+const MARKDOWN_HOOKS = new Set(['markdown:beforeRender', 'markdown:afterRender'])
+const HTML_HOOKS = new Set(['html:css', 'html:head', 'markdown:beforeRender', 'markdown:afterRender'])
+
 class HookState {
-  /** Changes whenever a callback is added or removed, so renders that depend on filters rerun. */
+  /** Changes whenever any callback is added or removed (used by Plugins Inspector). */
   revision = $state(0)
+  /** Changes only when markdown:beforeRender or markdown:afterRender filters change. */
+  markdownRevision = $state(0)
+  /** Changes only when html:css, html:head, or markdown:* filters change. */
+  htmlRevision = $state(0)
+  /** Per-hook revision counters so targeted subscribers ignore unrelated hooks. */
+  hookRevisions = $state<Record<string, number>>({})
+
+  revisionFor(name: string): number {
+    return this.hookRevisions[name] ?? 0
+  }
+
+  bump(changed?: readonly string[]) {
+    this.revision++
+    if (!changed || !changed.length) {
+      this.markdownRevision++
+      this.htmlRevision++
+      return
+    }
+    let markdownChanged = false
+    let htmlChanged = false
+    for (const name of changed) {
+      this.hookRevisions[name] = (this.hookRevisions[name] ?? 0) + 1
+      if (MARKDOWN_HOOKS.has(name)) markdownChanged = true
+      if (HTML_HOOKS.has(name)) htmlChanged = true
+    }
+    if (markdownChanged) this.markdownRevision++
+    if (htmlChanged) this.htmlRevision++
+  }
 }
 
 export const hookState = new HookState()
@@ -16,7 +47,7 @@ let sink: (failure: HookFailure) => void = failure => {
 
 export const hooks = new Hooks({
   onError: failure => sink(failure),
-  onChange: () => { hookState.revision++ },
+  onChange: changed => { hookState.bump(changed) },
 })
 
 /** The plugin runtime takes over error reporting so failures show per plugin. */

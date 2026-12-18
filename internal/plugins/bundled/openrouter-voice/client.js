@@ -331,21 +331,40 @@ function extractChatContent(message) {
 
 export function createClient(api) {
   let catalog = null
+  let catalogInFlight = null
+  let catalogInFlightGen = -1
   let generation = 0
+  let cachedConfig = null
+  let configInFlight = null
+  let configGen = 0
+  const CONFIG_TTL = 30_000
 
   /** Global settings only: a vault can never redirect the API key or audio. */
   async function config() {
-    const saved = (await api.storage.get({ scope: 'global' })) ?? {}
-    return {
-      base: baseUrl(saved.baseUrl),
-      defaultModel: typeof saved.defaultModel === 'string' && MODEL_ID_RE.test(saved.defaultModel.trim())
-        ? saved.defaultModel.trim()
-        : DEFAULT_MODEL,
-      defaultLanguage: normalizeLanguage(saved.defaultLanguage),
-      headers: {
-        'HTTP-Referer': header(saved.siteUrl, 'https://edzet.com'),
-        'X-Title': header(saved.appTitle, 'Edzet'),
-      },
+    if (cachedConfig && Date.now() < cachedConfig.until) return cachedConfig.value
+    if (configInFlight) return configInFlight
+    const started = configGen
+    const pending = (async () => {
+      const saved = (await api.storage.get({ scope: 'global' })) ?? {}
+      const value = {
+        base: baseUrl(saved.baseUrl),
+        defaultModel: typeof saved.defaultModel === 'string' && MODEL_ID_RE.test(saved.defaultModel.trim())
+          ? saved.defaultModel.trim()
+          : DEFAULT_MODEL,
+        defaultLanguage: normalizeLanguage(saved.defaultLanguage),
+        headers: {
+          'HTTP-Referer': header(saved.siteUrl, 'https://edzet.com'),
+          'X-Title': header(saved.appTitle, 'Edzet'),
+        },
+      }
+      if (started === configGen) cachedConfig = { value, until: Date.now() + CONFIG_TTL }
+      return value
+    })()
+    configInFlight = pending
+    try {
+      return await pending
+    } finally {
+      if (configInFlight === pending) configInFlight = null
     }
   }
 
@@ -392,17 +411,27 @@ export function createClient(api) {
 
   async function loadCatalog() {
     if (catalog && Date.now() < catalog.until) return catalog
+    if (catalogInFlight && catalogInFlightGen === generation) return catalogInFlight
     const started = generation
-    let next
+    const pending = (async () => {
+      let next
+      try {
+        next = { ...(await fetchCatalog()), until: Date.now() + CATALOG_TTL }
+      } catch {
+        next = catalog
+          ? { ...catalog, until: Date.now() + RETRY_TTL }
+          : { models: FALLBACK_MODELS, meta: FALLBACK_META, transcriptionsAPI: FALLBACK_STT, until: Date.now() + RETRY_TTL }
+      }
+      if (started === generation) catalog = next
+      return next
+    })()
+    catalogInFlight = pending
+    catalogInFlightGen = started
     try {
-      next = { ...(await fetchCatalog()), until: Date.now() + CATALOG_TTL }
-    } catch {
-      next = catalog
-        ? { ...catalog, until: Date.now() + RETRY_TTL }
-        : { models: FALLBACK_MODELS, meta: FALLBACK_META, transcriptionsAPI: FALLBACK_STT, until: Date.now() + RETRY_TTL }
+      return await pending
+    } finally {
+      if (catalogInFlight === pending) catalogInFlight = null
     }
-    if (started === generation) catalog = next
-    return next
   }
 
   async function transcribe(audio, options, ctx) {
@@ -420,11 +449,22 @@ export function createClient(api) {
     if (!(wav instanceof Uint8Array) || wav.byteLength <= 44) return { text: '' }
     if (wav.byteLength > MAX_WAV_BYTES) throw new Error(AUDIO_TOO_LARGE)
 
-    const loaded = await loadCatalog()
-    if (signal?.aborted) throw signal.reason ?? new DOMException('Dictation cancelled.', 'AbortError')
-
-    const modelMeta = loaded.meta.get(requestedModel) ?? FALLBACK_META.get(requestedModel)
-    const isStt = loaded.transcriptionsAPI.has(requestedModel) || modelMeta?.kind === 'stt'
+    // Avoid blocking the first transcription on a 1–6s cold /models fetch when
+    // metadata for the requested model is already known in FALLBACK_META.
+    let modelMeta = null
+    let isStt = false
+    if (catalog && Date.now() < catalog.until) {
+      modelMeta = catalog.meta.get(requestedModel) ?? FALLBACK_META.get(requestedModel)
+      isStt = catalog.transcriptionsAPI.has(requestedModel) || modelMeta?.kind === 'stt'
+    } else if (FALLBACK_META.has(requestedModel)) {
+      modelMeta = FALLBACK_META.get(requestedModel)
+      isStt = FALLBACK_STT.has(requestedModel) || modelMeta?.kind === 'stt'
+    } else {
+      const loaded = await loadCatalog()
+      if (signal?.aborted) throw signal.reason ?? new DOMException('Dictation cancelled.', 'AbortError')
+      modelMeta = loaded.meta.get(requestedModel) ?? FALLBACK_META.get(requestedModel)
+      isStt = loaded.transcriptionsAPI.has(requestedModel) || modelMeta?.kind === 'stt'
+    }
     const base64Wav = encodeBase64(wav)
 
     ctx?.progress?.('Transcribing with OpenRouter…')
@@ -534,6 +574,18 @@ export function createClient(api) {
     testConnection,
     keyInfo: testConnection,
     listModels: async () => (await loadCatalog()).models,
-    forget() { generation++; catalog = null },
+    forgetConfig() {
+      configGen++
+      cachedConfig = null
+      configInFlight = null
+    },
+    forget() {
+      generation++
+      catalog = null
+      catalogInFlight = null
+      configGen++
+      cachedConfig = null
+      configInFlight = null
+    },
   }
 }

@@ -5,7 +5,7 @@ import {
   dimensions, effectiveBackground, hasThaana, paragraphs, resolveColor, resolved,
   resolveSlideVariant, resolveTheme, validateAssetPath, validateIconName,
   type Background, type Chart, type Deck, type ResolvedElement, type ResolvedRoles,
-  type Slide, type Theme,
+  type ResolvedTheme, type Slide, type Theme,
 } from './deck'
 import { isV2Archetype, resolveLayout } from './layout'
 import { localMarkdownMedia } from '../media'
@@ -148,14 +148,12 @@ function runsHTML(text: string) {
   }).join('')
 }
 
-function boxStyle(el: ResolvedElement, theme: Theme, roles: ResolvedRoles, heading: boolean) {
-  const rt = resolveTheme(theme)
+function boxRestStyle(el: ResolvedElement, theme: Theme, roles: ResolvedRoles, rt: ResolvedTheme, heading: boolean) {
   const style = el.style ?? {}
   const align = style.align === 'center' ? 'center' : style.align === 'end' ? 'end' : style.align === 'justify' ? 'justify' : 'start'
   const isThaana = hasThaana(el.text ?? '')
   const scriptFont = heading ? rt.type.heading : rt.type.body
   const parts = [
-    `left:${num(el.x)}px`, `top:${num(el.y)}px`, `width:${Math.max(1, num(el.w))}px`, `height:${Math.max(1, num(el.h))}px`,
     `font-size:${num(style.fontSize, rt.type.scale.body || 24)}px`, `text-align:${align}`,
     `font-family:${fontStack(style.fontFamily || (heading ? theme.headingFont : theme.bodyFont), scriptFont, isThaana)}`,
   ]
@@ -172,11 +170,24 @@ function boxStyle(el: ResolvedElement, theme: Theme, roles: ResolvedRoles, headi
   return parts
 }
 
-function elementHTML(deck: Deck, el: ResolvedElement, roles: ResolvedRoles, options: RenderOptions) {
+export interface RenderedElementPart {
+  className: string
+  /** CSS declarations other than left/top/width/height. */
+  restStyle: string
+  /** Escaped/validated inner HTML of the element wrapper. */
+  innerHTML: string
+}
+
+/** Renders one element into wrapper class, non-geometry style, and inner HTML. */
+export function renderElementParts(
+  deck: Deck,
+  el: ResolvedElement,
+  roles: ResolvedRoles,
+  rt: ResolvedTheme,
+  options: RenderOptions,
+): RenderedElementPart {
   const theme = deck.settings.theme
   const heading = el.placeholder === 'title'
-  const style = boxStyle(el, theme, roles, heading)
-  const id = options.ids ? ` data-element="${html(el.id)}"${el.master ? ' data-master="1"' : ''}` : ''
   const fill = safePaint(el.style?.fill, theme, roles)
   const stroke = safePaint(el.style?.stroke, theme, roles)
   const strokeWidth = Math.max(0, num(el.style?.strokeWidth, 0))
@@ -186,6 +197,7 @@ function elementHTML(deck: Deck, el: ResolvedElement, roles: ResolvedRoles, opti
     : defaultMediaURL)
   switch (el.type) {
     case 'image': {
+      const style = boxRestStyle(el, theme, roles, rt, heading)
       const validSrc = el.src && !validateAssetPath(el.src) ? el.src : ''
       const url = validSrc ? mediaURL(validSrc) : undefined
       const fit = el.fit === 'cover' || el.fit === 'fill' ? el.fit : 'contain'
@@ -194,9 +206,10 @@ function elementHTML(deck: Deck, el: ResolvedElement, roles: ResolvedRoles, opti
       const imgStyle = `object-fit:${fit};object-position:${focus}`
       const body = url ? `<img src="${html(url)}" alt="${html(el.alt ?? '')}" style="${imgStyle}" draggable="false">`
         : `<span class="ez-missing" dir="auto">${html(el.alt || el.src || 'Image')}</span>`
-      return `<div class="ez-el ez-image${frame}"${id} style="${style.join(';')}">${body}</div>`
+      return { className: `ez-el ez-image${frame}`, restStyle: style.join(';'), innerHTML: body }
     }
     case 'audio': case 'video': {
+      const style = boxRestStyle(el, theme, roles, rt, heading)
       const validSrc = el.src && !validateAssetPath(el.src) ? el.src : ''
       const url = validSrc ? mediaURL(validSrc) : undefined
       const label = el.alt || (el.src ?? '').split('/').pop() || el.type
@@ -205,25 +218,32 @@ function elementHTML(deck: Deck, el: ResolvedElement, roles: ResolvedRoles, opti
         body = el.type === 'audio' ? `<audio src="${html(url)}" controls preload="metadata"></audio>`
           : `<video src="${html(url)}" controls preload="metadata" playsinline></video>`
       }
-      return `<div class="ez-el ez-media"${id} style="${style.join(';')}">${body}</div>`
+      return { className: 'ez-el ez-media', restStyle: style.join(';'), innerHTML: body }
     }
     case 'icon': {
+      const style = boxRestStyle(el, theme, roles, rt, heading)
       const color = safePaint(el.style?.color, theme, roles, roles.primary)
       const w = Math.max(12, num(el.w, 32)), h = Math.max(12, num(el.h, 32))
-      return `<div class="ez-el ez-icon"${id} style="${style.join(';')}">${iconSVG(el.icon, w, h, color)}</div>`
+      return { className: 'ez-el ez-icon', restStyle: style.join(';'), innerHTML: iconSVG(el.icon, w, h, color) }
     }
     case 'shape': {
+      const style = boxRestStyle(el, theme, roles, rt, heading)
       const shape = el.shape === 'ellipse' ? 'ez-ellipse' : el.shape === 'roundRect' ? 'ez-round' : 'ez-rect'
       style.push(`background:${fill || 'var(--ez-primary, var(--ez-accent))'}`, `color:${safePaint(el.style?.color, theme, roles, '#ffffff')}`)
       if (stroke) style.push(`border:${Math.max(1, strokeWidth)}px solid ${stroke}`)
-      return `<div class="ez-el ez-shape ${shape}"${id} style="${style.join(';')}"><div class="ez-text">${runsHTML(el.text ?? '')}</div></div>`
+      return { className: `ez-el ez-shape ${shape}`, restStyle: style.join(';'), innerHTML: `<div class="ez-text">${runsHTML(el.text ?? '')}</div>` }
     }
     case 'line': {
       const w = Math.max(1, num(el.w)), h = Math.max(1, num(el.h))
       const width = Math.max(1, strokeWidth || 2)
-      return `<div class="ez-el ez-line"${id} style="${style.slice(0, 4).join(';')}"><svg viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" preserveAspectRatio="none" aria-hidden="true"><line x1="0" y1="${num(el.h) ? 0 : h / 2}" x2="${w}" y2="${num(el.h) ? h : h / 2}" stroke="${stroke || 'var(--ez-text)'}" stroke-width="${width}" stroke-linecap="round"/></svg></div>`
+      return {
+        className: 'ez-el ez-line',
+        restStyle: '',
+        innerHTML: `<svg viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" preserveAspectRatio="none" aria-hidden="true"><line x1="0" y1="${num(el.h) ? 0 : h / 2}" x2="${w}" y2="${num(el.h) ? h : h / 2}" stroke="${stroke || 'var(--ez-text)'}" stroke-width="${width}" stroke-linecap="round"/></svg>`,
+      }
     }
     case 'table': {
+      const style = boxRestStyle(el, theme, roles, rt, heading)
       const rows = el.table ?? []
       const columns = Math.max(1, ...rows.map(row => row.length))
       const body = rows.map((row, r) => `<tr>${Array.from({ length: columns }, (_, c) => {
@@ -231,17 +251,34 @@ function elementHTML(deck: Deck, el: ResolvedElement, roles: ResolvedRoles, opti
         return `<${tag} dir="auto">${runsHTML(row[c] ?? '')}</${tag}>`
       }).join('')}</tr>`).join('')
       if (stroke) style.push(`--ez-table-line:${stroke}`)
-      return `<div class="ez-el ez-table"${id} style="${style.join(';')}"><table>${body}</table></div>`
+      return { className: 'ez-el ez-table', restStyle: style.join(';'), innerHTML: `<table>${body}</table>` }
     }
     case 'chart':
-      return `<div class="ez-el ez-chart"${id} style="${style.slice(0, 4).join(';')}">${chartSVG(el.chart, num(el.w), num(el.h), theme, roles)}</div>`
+      return { className: 'ez-el ez-chart', restStyle: '', innerHTML: chartSVG(el.chart, num(el.w), num(el.h), theme, roles) }
     default: {
+      const style = boxRestStyle(el, theme, roles, rt, heading)
       if (fill) style.push(`background:${fill}`)
       if (stroke) style.push(`border:${Math.max(1, strokeWidth)}px solid ${stroke}`)
       const empty = !(el.text ?? '').trim()
-      return `<div class="ez-el ez-textbox${heading ? ' ez-title' : ''}${empty ? ' ez-empty' : ''}"${id} style="${style.join(';')}"><div class="ez-text">${runsHTML(el.text ?? '')}</div></div>`
+      return {
+        className: `ez-el ez-textbox${heading ? ' ez-title' : ''}${empty ? ' ez-empty' : ''}`,
+        restStyle: style.join(';'),
+        innerHTML: `<div class="ez-text">${runsHTML(el.text ?? '')}</div>`,
+      }
     }
   }
+}
+
+export function elementBoxGeometry(x: number, y: number, w: number, h: number, restStyle: string): string {
+  const geom = `left:${num(x)}px;top:${num(y)}px;width:${Math.max(1, num(w))}px;height:${Math.max(1, num(h))}px`
+  return restStyle ? `${geom};${restStyle}` : geom
+}
+
+function elementHTML(deck: Deck, el: ResolvedElement, roles: ResolvedRoles, rt: ResolvedTheme, options: RenderOptions) {
+  const id = options.ids ? ` data-element="${html(el.id)}"${el.master ? ' data-master="1"' : ''}` : ''
+  const part = renderElementParts(deck, el, roles, rt, options)
+  const style = elementBoxGeometry(el.x, el.y, el.w, el.h, part.restStyle)
+  return `<div class="${part.className}"${id} style="${style}">${part.innerHTML}</div>`
 }
 
 function decodeName(name: string) {
@@ -287,11 +324,21 @@ function renderBackground(
   }
 }
 
-/** Renders one slide at its natural size in slide units. */
-export function renderSlide(deck: Deck, slide: Slide, options: RenderOptions = {}) {
+export interface SlideFrame {
+  width: number
+  height: number
+  rt: ResolvedTheme
+  roles: ResolvedRoles
+  style: string
+  bgLayer: string
+}
+
+/** Resolves theme, CSS variables, and background layer once for a slide. */
+export function renderSlideFrame(deck: Deck, slide: Slide, options: RenderOptions = {}, preResolvedTheme?: ResolvedTheme): SlideFrame {
   const [width, height] = dimensions(deck.settings.size)
   const theme = deck.settings.theme
-  const roles = resolveSlideVariant(deck, slide)
+  const rt = preResolvedTheme ?? resolveTheme(theme)
+  const roles = resolveSlideVariant(deck, slide, rt)
   const bgObj = effectiveBackground(slide.background)
     ?? effectiveBackground(deck.settings.masters[slide.layout]?.background)
     ?? theme.motif?.background
@@ -304,11 +351,17 @@ export function renderSlide(deck: Deck, slide: Slide, options: RenderOptions = {
     `--ez-bg:${roles.surface}`, `--ez-text:${roles.onSurface}`, `--ez-accent:${roles.primary}`,
     `--ez-accent2:${roles.secondary}`, `color:${roles.onSurface}`,
   ]
+  return { width, height, rt, roles, style: vars.join(';'), bgLayer: bg.layer }
+}
+
+/** Renders one slide at its natural size in slide units. */
+export function renderSlide(deck: Deck, slide: Slide, options: RenderOptions = {}, preResolvedTheme?: ResolvedTheme) {
+  const frame = renderSlideFrame(deck, slide, options, preResolvedTheme)
   const hasSlots = !!(slide.slots && Object.keys(slide.slots).length)
   const elements = (hasSlots || isV2Archetype(slide.layout, deck.settings.layouts))
     ? resolveLayout(deck, slide, deck.settings.layouts)
     : resolved(deck, slide)
-  return `<div class="ez-slide" style="${vars.join(';')}">${bg.layer}${elements.map(el => elementHTML(deck, el, roles, options)).join('')}</div>`
+  return `<div class="ez-slide" style="${frame.style}">${frame.bgLayer}${elements.map(el => elementHTML(deck, el, frame.roles, frame.rt, options)).join('')}</div>`
 }
 
 const palette = (theme: Theme, roles?: ResolvedRoles) => {
@@ -472,20 +525,23 @@ function plainText(slide: Slide) {
 /** Builds a self-contained HTML document for printing or saving as PDF. */
 export function printDocument(deck: Deck, title: string, options: PrintOptions) {
   const [width, height] = dimensions(deck.settings.size)
-  const slides = deck.slides.filter(slide => options.includeHidden || !slide.hidden)
+  const rt = resolveTheme(deck.settings.theme)
+  const slides = deck.slides
+    .map((slide, i) => ({ slide, num: i + 1 }))
+    .filter(({ slide }) => options.includeHidden || !slide.hidden)
   const numbers = options.slideNumbers !== false
   const render = (slide: Slide, scale: number) =>
-    `<div class="frame" style="width:${width * scale}px;height:${height * scale}px"><div style="transform:scale(${scale});transform-origin:0 0">${renderSlide(deck, slide, { media: 'static', mediaURL: options.mediaURL })}</div></div>`
+    `<div class="frame" style="width:${width * scale}px;height:${height * scale}px"><div style="transform:scale(${scale});transform-origin:0 0">${renderSlide(deck, slide, { media: 'static', mediaURL: options.mediaURL }, rt)}</div></div>`
   const pages: string[] = []
   const landscape = options.mode === 'slides'
   if (options.mode === 'slides') {
     const scale = 1000 / width
-    slides.forEach(slide => pages.push(`<section class="page slides">${render(slide, scale)}${numbers ? `<footer>${deck.slides.indexOf(slide) + 1}</footer>` : ''}</section>`))
+    slides.forEach(({ slide, num }) => pages.push(`<section class="page slides">${render(slide, scale)}${numbers ? `<footer>${num}</footer>` : ''}</section>`))
   } else if (options.mode === 'notes') {
     const scale = 620 / width
-    slides.forEach(slide => {
+    slides.forEach(({ slide, num }) => {
       const notes = slide.notes.trim() ? runsHTML(slide.notes) : '<p class="muted">No speaker notes.</p>'
-      pages.push(`<section class="page notes">${render(slide, scale)}<div class="speaker" dir="auto">${notes}</div>${numbers ? `<footer>${deck.slides.indexOf(slide) + 1}</footer>` : ''}</section>`)
+      pages.push(`<section class="page notes">${render(slide, scale)}<div class="speaker" dir="auto">${notes}</div>${numbers ? `<footer>${num}</footer>` : ''}</section>`)
     })
   } else {
     const perPage = [1, 2, 3, 4, 6].includes(options.perPage ?? 0) ? options.perPage! : 3
@@ -493,8 +549,8 @@ export function printDocument(deck: Deck, title: string, options: PrintOptions) 
     const lines = options.noteLines !== false && (perPage === 3 || perPage <= 2)
     const scale = (perPage <= 2 ? 520 : perPage === 3 ? 300 : 320) / width
     for (let i = 0; i < slides.length; i += perPage) {
-      const items = slides.slice(i, i + perPage).map(slide => {
-        const number = numbers ? `<span class="number">${deck.slides.indexOf(slide) + 1}</span>` : ''
+      const items = slides.slice(i, i + perPage).map(({ slide, num }) => {
+        const number = numbers ? `<span class="number">${num}</span>` : ''
         const visual = thumbs ? render(slide, scale) : `<div class="outline" dir="auto">${runsHTML(plainText(slide))}</div>`
         const ruled = lines ? `<div class="lines">${'<span></span>'.repeat(perPage === 3 ? 7 : 5)}</div>` : ''
         return `<div class="handout">${number}${visual}${ruled}</div>`

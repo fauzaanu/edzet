@@ -26,6 +26,21 @@ func redactBrowserArgumentString(s string) string {
 	return browser.RedactSecrets(out)
 }
 
+type resolvedActivityKey struct{}
+
+type resolvedActivity struct {
+	name string
+	args json.RawMessage
+}
+
+func getOrResolveActivityCall(ctx context.Context, name string, rawArgs json.RawMessage) (string, json.RawMessage, context.Context) {
+	if cached, ok := ctx.Value(resolvedActivityKey{}).(resolvedActivity); ok {
+		return cached.name, cached.args, ctx
+	}
+	toolName, args := resolveActivityCall(name, rawArgs)
+	return toolName, args, context.WithValue(ctx, resolvedActivityKey{}, resolvedActivity{name: toolName, args: args})
+}
+
 func resolveActivityCall(name string, rawArgs json.RawMessage) (string, json.RawMessage) {
 	if name != callToolName {
 		return name, rawArgs
@@ -54,7 +69,7 @@ func observeTools(server *sdk.Server, emit func(ai.Event), redact func(string) s
 			if !ok || method != "tools/call" || !strings.HasPrefix(call.Params.Name, "edzet_") {
 				return next(ctx, method, request)
 			}
-			toolName, rawArgs := resolveActivityCall(call.Params.Name, json.RawMessage(call.Params.Arguments))
+			toolName, rawArgs, ctx := getOrResolveActivityCall(ctx, call.Params.Name, json.RawMessage(call.Params.Arguments))
 			argRedact := redact
 			if strings.HasPrefix(toolName, "edzet_browser_") {
 				argRedact = func(s string) string {

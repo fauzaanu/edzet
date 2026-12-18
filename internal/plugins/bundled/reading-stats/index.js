@@ -7,6 +7,7 @@
 
 const DEFAULT_WPM = 200
 const number = new Intl.NumberFormat('en')
+let teardown = null
 
 export function activate(api) {
   /** The reading speed setting, kept within the range the settings form allows. */
@@ -79,16 +80,31 @@ export function activate(api) {
     onClick() { panel.toggle() },
   })
 
+  let lastText = null
+  let lastTooltip = null
+  let pendingTimer = null
+
   const refresh = () => {
+    if (pendingTimer !== null) {
+      clearTimeout(pendingTimer)
+      pendingTimer = null
+    }
     const stats = current()
-    status.update({
-      text: summary(stats),
-      tooltip: stats ? 'Reading time at ' + stats.wordsPerMinute + ' words per minute. Click for Reading Stats.' : 'Reading Stats',
-    })
+    const text = summary(stats)
+    const tooltip = stats ? 'Reading time at ' + stats.wordsPerMinute + ' words per minute. Click for Reading Stats.' : 'Reading Stats'
+    if (text !== lastText || tooltip !== lastTooltip) {
+      lastText = text
+      lastTooltip = tooltip
+      status.update({ text, tooltip })
+    }
     for (const update of views) update(stats)
   }
+  const scheduleRefresh = () => {
+    if (pendingTimer !== null) clearTimeout(pendingTimer)
+    pendingTimer = setTimeout(refresh, 150)
+  }
   api.hooks.addAction('document:open', refresh)
-  api.hooks.addAction('document:change', refresh)
+  api.hooks.addAction('document:change', scheduleRefresh)
   api.hooks.addAction('document:close', refresh)
   api.settings.onChange(values => { wpm = speed(values?.wordsPerMinute); refresh() })
   void api.settings.get('wordsPerMinute').then(value => { wpm = speed(value); refresh() }).catch(() => undefined)
@@ -133,4 +149,16 @@ export function activate(api) {
       return { documentId: doc.id, title: doc.title, ...measure(doc.body ?? '') }
     },
   })
+
+  teardown = () => {
+    if (pendingTimer !== null) {
+      clearTimeout(pendingTimer)
+      pendingTimer = null
+    }
+  }
+}
+
+export function deactivate() {
+  teardown?.()
+  teardown = null
 }

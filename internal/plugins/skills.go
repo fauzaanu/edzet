@@ -34,27 +34,19 @@ type PluginSkill struct {
 // BundledSkills lists the skills of every bundled plugin, sorted by name.
 func BundledSkills() []BundledSkill {
 	set := builtins()
-	var result []BundledSkill
-	for _, id := range set.list() {
-		for _, name := range skillNames(set.roots[id]) {
-			root, err := fs.Sub(set.roots[id], skillsDirectory+"/"+name)
-			if err == nil {
-				result = append(result, BundledSkill{Name: name, Plugin: id, Root: root})
-			}
-		}
+	if set == nil {
+		return nil
 	}
-	slices.SortFunc(result, func(a, b BundledSkill) int { return strings.Compare(a.Name, b.Name) })
-	return result
+	return slices.Clone(set.allSkills)
 }
 
 // SkillOwner returns the bundled plugin that ships the skill, or "".
 func SkillOwner(name string) string {
-	for _, item := range BundledSkills() {
-		if item.Name == name {
-			return item.Plugin
-		}
+	set := builtins()
+	if set == nil {
+		return ""
 	}
-	return ""
+	return set.skillOwner[name]
 }
 
 // PluginSkills lists the skill folders of the enabled installed plugins, in
@@ -82,10 +74,15 @@ func (m *Manager) PluginSkills() []PluginSkill {
 // shippedSkills names the skill folders a plugin carries.
 func (m *Manager) shippedSkills(plugin Plugin) []string {
 	if plugin.Source == SourceBundled {
-		if !m.bundled.has(plugin.ID) {
-			return nil
+		return m.bundled.skillNames(plugin.ID)
+	}
+	if plugin.Source.managed() {
+		m.manifestMu.Lock()
+		cached, found := m.manifests[plugin.Path]
+		m.manifestMu.Unlock()
+		if found && cached.skillsKnown {
+			return slices.Clone(cached.skills)
 		}
-		return skillNames(m.bundled.roots[plugin.ID])
 	}
 	var root *os.Root
 	var err error
@@ -98,7 +95,17 @@ func (m *Manager) shippedSkills(plugin Plugin) []string {
 		return nil
 	}
 	defer root.Close()
-	return skillNames(root.FS())
+	names := skillNames(root.FS())
+	if plugin.Source.managed() {
+		m.manifestMu.Lock()
+		if cached, found := m.manifests[plugin.Path]; found {
+			cached.skills = slices.Clone(names)
+			cached.skillsKnown = true
+			m.manifests[plugin.Path] = cached
+		}
+		m.manifestMu.Unlock()
+	}
+	return names
 }
 
 // skillNames returns the folders under skills/ that hold a skill document.

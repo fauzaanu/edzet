@@ -76,6 +76,7 @@ export function activate(api) {
   }
 
   async function syncFromStorage({ forgetCatalog = false, forceRegister = false } = {}) {
+    client.forgetConfig?.()
     if (forgetCatalog) client.forget()
     try {
       const saved = (await api.storage.get({ scope: 'global' })) ?? {}

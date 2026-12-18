@@ -10,6 +10,11 @@ export class History<T> {
 
   constructor(private limit = 100, private mergeWindowMs = 800, private now: () => number = () => Date.now()) {}
 
+  /** Reports whether recording under `key` right now would merge into the previous undo step. */
+  willMerge(key = ''): boolean {
+    return key !== '' && key === this.lastKey && this.now() - this.lastAt < this.mergeWindowMs && this.past.length > 0
+  }
+
   /** Records the state before an edit. */
   record(before: T, key = '') {
     const at = this.now()

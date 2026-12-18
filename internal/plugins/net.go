@@ -294,6 +294,16 @@ func (p *NetProxy) limiter(pluginID string) *NetLimiter {
 	return limiter
 }
 
+// DropPlugin forgets per-plugin rate-limit state when a plugin is removed.
+func (p *NetProxy) DropPlugin(pluginID string) {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	delete(p.limiters, pluginID)
+	p.mu.Unlock()
+}
+
 // guardDial runs for every connection, after DNS, so a hostname cannot
 // resolve its way around the rules.
 func (p *NetProxy) guardDial(_, address string, _ syscall.RawConn) error {
@@ -821,7 +831,7 @@ func (p *NetProxy) download(w http.ResponseWriter, r *http.Request, session *Plu
 		writeNetError(w, netRefused(http.StatusBadRequest, "invalid_request", "the SHA-256 checksum is 64 hexadecimal characters"))
 		return
 	}
-	usage, err := p.data.Usage(session, scope)
+	quotaBytes, err := p.data.maxBytes(session, scope)
 	if err != nil {
 		status, code := dataStatus(err)
 		writeNetError(w, netRefused(status, code, err.Error()))
@@ -839,7 +849,7 @@ func (p *NetProxy) download(w http.ResponseWriter, r *http.Request, session *Plu
 		return
 	}
 	total := max(response.ContentLength, 0)
-	if total > usage.QuotaBytes {
+	if total > quotaBytes {
 		writeNetError(w, netRefused(http.StatusRequestEntityTooLarge, string(ErrDataQuota), "the download is larger than this plugin's storage"))
 		return
 	}

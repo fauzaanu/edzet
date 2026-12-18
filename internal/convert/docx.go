@@ -457,21 +457,21 @@ func (r *docxRenderer) inline(parent *wordNode, figures *strings.Builder) (strin
 					value = markdownLink(value, rel.attr("Target"))
 				}
 			}
-			if properties := node.child("rPr"); properties != nil && value != "" && !strings.Contains(value, "\n") && node.child("drawing") == nil {
-				if properties.child("b").enabled() || properties.child("bCs").enabled() {
-					value = wrap(value, "**")
+			if value != "" && !strings.Contains(value, "\n") {
+				var properties *wordNode
+				hasDrawing := false
+				for _, ch := range node.children {
+					switch ch.Name.Local {
+					case "rPr":
+						if properties == nil {
+							properties = ch
+						}
+					case "drawing":
+						hasDrawing = true
+					}
 				}
-				if properties.child("i").enabled() || properties.child("iCs").enabled() {
-					value = wrap(value, "*")
-				}
-				if properties.child("strike").enabled() || properties.child("dstrike").enabled() {
-					value = wrap(value, "~~")
-				}
-				if highlight := properties.val("highlight"); highlight != "" && highlight != "none" {
-					value = wrap(value, "==")
-				}
-				if attrs := wordRun(properties); attrs != "" {
-					value = "[" + value + "]" + attrs
+				if properties != nil && !hasDrawing {
+					value = applyWordRunProps(value, properties)
 				}
 			}
 		}
@@ -540,9 +540,11 @@ func (r *docxRenderer) image(n *wordNode) (string, error) {
 	return richImage(alt, destination), nil
 }
 
+var richImageReplacer = strings.NewReplacer("(", "%28", ")", "%29", "|", "%7C")
+
 func richImage(alt, destination string) string {
 	escaped := (&url.URL{Path: destination}).EscapedPath()
-	escaped = strings.NewReplacer("(", "%28", ")", "%29", "|", "%7C").Replace(escaped)
+	escaped = richImageReplacer.Replace(escaped)
 	return "![" + richText(strings.Join(strings.Fields(alt), " ")) + "](" + escaped + ")"
 }
 

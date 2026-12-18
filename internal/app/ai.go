@@ -166,6 +166,12 @@ func (a *AI) ListModels(ctx context.Context, harness string) []ai.Model {
 	return a.runner.ListModels(ctx, harness)
 }
 
+// RefreshModels bypasses the runner's model TTL cache so callers validating a
+// selection or refreshing a catalog see up-to-date provider models.
+func (a *AI) RefreshModels(ctx context.Context, harness string) []ai.Model {
+	return a.runner.RefreshModels(ctx, harness)
+}
+
 func (a *AI) PickChatAttachments(paths []string) ([]ai.ChatAttachment, error) {
 	if len(paths) > ai.MaxChatAttachments {
 		return nil, invalid("attach up to eight files per message")
@@ -483,7 +489,8 @@ func (a *AI) chatRunFor(ctx context.Context, request ChatRequest, turn threadTur
 	} else if err := a.loadSkillBodies(writing.Skills); err != nil {
 		return ai.Request{}, err
 	}
-	if folder, err := a.workspace.SidebarFolder(ctx, scope.ProjectID); err == nil {
+	folder, folderErr := a.workspace.SidebarFolder(ctx, scope.ProjectID)
+	if folderErr == nil {
 		writing.Folder = &ai.ActiveFolder{Name: folder.Name, Path: folder.Path}
 		writing.HTMLDesign = a.workspace.RequireHTMLDesign() == nil
 	}
@@ -493,7 +500,9 @@ func (a *AI) chatRunFor(ctx context.Context, request ChatRequest, turn threadTur
 		BrowserAccess: writing.BrowserAccess, SkillMode: mode, AllowedSkills: allowed, ThreadID: turn.threadID, Delegation: turn.delegation,
 		PromptSummary: summarizePrompt(request.Message),
 		Prompt:        ai.ChatPrompt(writing, scope, request.Message), Attachments: request.Attachments, History: request.History}
-	a.useVault(ctx, &run)
+	if folderErr == nil {
+		a.applyVault(&run, folder)
+	}
 	return run, nil
 }
 
@@ -520,6 +529,10 @@ func (a *AI) useVault(ctx context.Context, run *ai.Request) {
 	if err != nil {
 		return
 	}
+	a.applyVault(run, folder)
+}
+
+func (a *AI) applyVault(run *ai.Request, folder model.OpenFolder) {
 	run.Dir = folder.Path
 	if run.Harness == "codex" && run.SaveImage == nil {
 		run.ImageStore = a.vaultImageWriter(folder.Path)

@@ -3,15 +3,53 @@ package convert
 import (
 	"fmt"
 	"strings"
+	"sync"
 
 	"edzet/internal/vault"
 	"golang.org/x/text/unicode/norm"
 )
 
+var pdfLineReplacer = strings.NewReplacer("\r\n", "\n", "\r", "\n", "\u2028", "\n", "\u2029", "\n\n")
+
+var arabicPresNFKC = sync.OnceValue(func() map[rune]string {
+	m := make(map[rune]string, 720)
+	for r := rune(0xfb50); r <= 0xfdff; r++ {
+		m[r] = norm.NFKC.String(string(r))
+	}
+	for r := rune(0xfe70); r <= 0xfefc; r++ {
+		m[r] = norm.NFKC.String(string(r))
+	}
+	return m
+})
+
+func normalizeArabicPresentationForms(line string) string {
+	hasPres := false
+	for _, r := range line {
+		if r >= 0xfb50 && r <= 0xfdff || r >= 0xfe70 && r <= 0xfefc {
+			hasPres = true
+			break
+		}
+	}
+	if !hasPres {
+		return line
+	}
+	table := arabicPresNFKC()
+	var clean strings.Builder
+	clean.Grow(len(line))
+	for _, r := range line {
+		if r >= 0xfb50 && r <= 0xfdff || r >= 0xfe70 && r <= 0xfefc {
+			clean.WriteString(table[r])
+		} else {
+			clean.WriteRune(r)
+		}
+	}
+	return clean.String()
+}
+
 // Both extractors delimit pages with a form feed. Only the converter can
 // create rich page breaks. Text resembling Edzet markup remains literal.
 func pdfPages(value string) (Result, error) {
-	value = strings.NewReplacer("\r\n", "\n", "\r", "\n", "\u2028", "\n", "\u2029", "\n\n").Replace(value)
+	value = pdfLineReplacer.Replace(value)
 	var body strings.Builder
 	var counts vault.ScriptCounts
 	pages := 0
@@ -29,16 +67,9 @@ func pdfPages(value string) (Result, error) {
 		}
 		for line := range strings.SplitSeq(raw, "\n") {
 			// Restore Arabic presentation forms without folding unrelated scripts.
-			var clean strings.Builder
-			for _, r := range line {
-				if r >= 0xfb50 && r <= 0xfdff || r >= 0xfe70 && r <= 0xfefc {
-					clean.WriteString(norm.NFKC.String(string(r)))
-				} else {
-					clean.WriteRune(r)
-				}
-			}
-			counts.Add(clean.String())
-			body.WriteString(richText(clean.String()))
+			cleaned := normalizeArabicPresentationForms(line)
+			counts.Add(cleaned)
+			body.WriteString(richText(cleaned))
 			body.WriteByte('\n')
 			if body.Len() > MaxSourceBytes {
 				return Result{}, fmt.Errorf("converted PDF exceeds 16 MiB")

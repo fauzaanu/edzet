@@ -53,6 +53,79 @@
     if (from < text.length) parts.push({ text: text.slice(from), hit: false })
     return parts
   }
+
+  const BROWSER_NODE_LINE = /^[-*]\s+\[[^\]]+\]\s+(.*)$/
+  const BROWSER_ACTIVE_MARKER = '*(active)*'
+
+  function isMarkdownLink(input: string): boolean {
+    if (!input.startsWith('[')) return false
+    let i = 1
+    let closed = false
+    while (i < input.length) {
+      if (input[i] === '\\' && i + 1 < input.length) { i += 2; continue }
+      if (input[i] === ']') { closed = true; i++; break }
+      i++
+    }
+    if (!closed || i >= input.length || input[i] !== '(') return false
+    i++
+    if (i < input.length && input[i] === '<') {
+      i++
+      let angleClosed = false
+      while (i < input.length) {
+        if (input[i] === '\\' && i + 1 < input.length) { i += 2; continue }
+        if (input[i] === '>') { angleClosed = true; i++; break }
+        i++
+      }
+      return angleClosed && i < input.length && input[i] === ')' && input.slice(i + 1).trim() === ''
+    }
+    let depth = 1
+    while (i < input.length) {
+      if (input[i] === '\\' && i + 1 < input.length) { i += 2; continue }
+      if (input[i] === '(') depth++
+      else if (input[i] === ')') {
+        depth--
+        if (depth === 0) { i++; break }
+      }
+      i++
+    }
+    return depth === 0 && input.slice(i).trim() === ''
+  }
+
+  /** Lightweight browser trail node counter matching parseBrowserDocument(body).nodes.length without importing trail.ts. */
+  export function countBrowserTrailNodes(body: string): number {
+    if (!body) return 0
+    let inTrail = false
+    let count = 0
+    let start = 0
+    while (start <= body.length) {
+      let end = body.indexOf('\n', start)
+      if (end < 0) end = body.length
+      const line = body.slice(start, end).trim()
+      start = end + 1
+      if (!line) continue
+      if (line.startsWith('## ')) {
+        inTrail = line.slice(3).trim().toLowerCase() === 'trail'
+        continue
+      }
+      if (!inTrail) continue
+      const match = BROWSER_NODE_LINE.exec(line)
+      if (!match) continue
+      let rest = match[1].trim()
+      if (rest.endsWith(BROWSER_ACTIVE_MARKER)) rest = rest.slice(0, -BROWSER_ACTIVE_MARKER.length).trim()
+      if (isMarkdownLink(rest)) count++
+    }
+    return count
+  }
+
+  const browserPageCache = new Map<string, { version: number; length: number; count: number }>()
+  function cachedBrowserPages(id: string, version: number, body: string): number {
+    const hit = browserPageCache.get(id)
+    if (hit && hit.version === version && hit.length === body.length) return hit.count
+    const count = countBrowserTrailNodes(body)
+    if (browserPageCache.size > 500) browserPageCache.clear()
+    browserPageCache.set(id, { version, length: body.length, count })
+    return count
+  }
 </script>
 
 <script lang="ts">
@@ -72,8 +145,8 @@
   import { kindInMode, modeForKind, workspaceMode } from '../stores/mode.svelte'
   import { isBrowserKind, kindBadge, kindName, newItemLabels, liveFileCounts, projectSummary } from '../modeOpen'
   import { createItem, type ItemType, type PresentationCreateOptions } from '../api/createItem'
-  import { createFromStarter } from '../api/presentations'
-  import StarterDeckPopover, { type DeckStarterChoice } from './StarterDeckPopover.svelte'
+  import { lazy } from '../lazy.svelte'
+  import type { DeckStarterChoice } from './StarterDeckPopover.svelte'
   import { DocumentKind, ExportFormat, library, record, workspace, type Document, type Folder, type FolderCard, type ProjectCounts } from '../api/workspace'
   import { hooks, pluginDocument } from '../plugins/core.svelte'
   import { plugins, type ContextMenuEntry, type ExportFormatEntry, type DocumentKindInfo, type ImporterEntry } from '../plugins/runtime.svelte'
@@ -91,10 +164,7 @@
   import Popover from './Popover.svelte'
   import AIIndicator from '../ai/AIIndicator.svelte'
   import FileReview from './FileReview.svelte'
-  import { parseBrowserDocument } from '../browser/trail'
   import { exportCustom } from '../api/exports'
-  import { exportSpreadsheet } from '../spreadsheets/api'
-  import { exportPPTX } from '../api/presentations'
   import { exportJSONCanvasFile } from '../canvas/api'
   import { canvasStatus } from '../canvas/canvasStatus.svelte'
   import FileSaveStatus from './FileSaveStatus.svelte'
@@ -191,7 +261,7 @@
     const stop = onChatChanged(event => {
       if (event.relation === 'chat' && ['created', 'deleted', 'updated'].includes(event.operation)) chatRevision++
     })
-    const timer = setInterval(() => { now = Date.now() }, 30000)
+    const timer = setInterval(() => { now = Date.now() }, 300000)
     return () => { stop(); clearInterval(timer) }
   })
 
@@ -287,10 +357,33 @@
     : workspaceMode.core === 'canvases' ? 'canvas' : 'document')
   // Document subtypes that plugins add. Each is still a Markdown document: it lists as `doc` and opens in Docs.
   const subtypes = $derived(plugins.documentKindList)
+  const subtypeById = $derived(new Map(subtypes.map(info => [info.spec.id, info])))
   const kindTitle = (document: Document) => {
-    const subtype = kindBadge(document.kind) === 'doc' ? subtypes.find(info => info.spec.id === document.kind) : undefined
+    const subtype = kindBadge(document.kind) === 'doc' ? subtypeById.get(document.kind) : undefined
     return subtype ? kindName(document.kind) + ' (' + subtype.spec.label + ')' : kindName(document.kind)
   }
+  const badgeCache = new Map<string, ReturnType<typeof projectBadge>>()
+  const cachedProjectBadge = (cardPath: string, name: string) => {
+    const key = cardPath + '\0' + name
+    let badge = badgeCache.get(key)
+    if (!badge) {
+      if (badgeCache.size > 200) badgeCache.clear()
+      badge = projectBadge(cardPath, name)
+      badgeCache.set(key, badge)
+    }
+    return badge
+  }
+  const inkCache = new Map<string, string>()
+  const cachedAccentInk = (color: string) => {
+    let ink = inkCache.get(color)
+    if (!ink) {
+      if (inkCache.size > 64) inkCache.clear()
+      ink = accentPalette(color).ink
+      inkCache.set(color, ink)
+    }
+    return ink
+  }
+  const starterDeckPopover = lazy(() => import('./StarterDeckPopover.svelte'))
   const atEnd = (items: { position: number }[]) => Math.max(-1, ...items.map(item => item.position)) + 1
 
   async function run(operation: () => Promise<boolean | void>) {
@@ -321,6 +414,9 @@
   }
 
   let starterCardId = $state<string | null>(null)
+  $effect(() => {
+    if (starterCardId) void starterDeckPopover.load().catch(cause => { error = errorMessage(cause) })
+  })
 
   /** Creates exactly the item named, whatever the current mode is. */
   async function createInTree(type: 'folder' | ItemType, parent: string | null = null, presentation?: PresentationCreateOptions) {
@@ -364,6 +460,7 @@
       try {
         const siblings = studio.documents.filter(item => item.folderId === null)
         const title = uniqueName(starter.title, siblings.map(item => item.title))
+        const { createFromStarter } = await import('../api/presentations')
         const row = await createFromStarter(projectId, title, starter.registryStarterId, '')
         if (row?.id) {
           created = row
@@ -725,8 +822,9 @@
         error = editor.error || t('resolveBeforeExport')
         return
       }
-      const result = file.kind === 'presentation' ? await exportPPTX(file.id)
-        : await exportSpreadsheet(file.id, 'xlsx', '').then(book => exportCustom(book.filename, book.dataBase64))
+      const result = file.kind === 'presentation'
+        ? await (await import('../api/presentations')).exportPPTX(file.id)
+        : await (await import('../spreadsheets/api')).exportSpreadsheet(file.id, 'xlsx', '').then(book => exportCustom(book.filename, book.dataBase64))
       if (!result.cancelled && result.path) onexported?.({ path: result.path, filename: result.filename })
     } catch (cause) {
       error = errorMessage(cause)
@@ -920,9 +1018,10 @@
   {@const active = itemCurrent(viewActive, activeDocumentId, document.id)}
   {@const working = running.get(document.id)}
   {@const badge = kindBadge(document.kind)}
+  {@const kindLabel = kindTitle(document)}
   {@const Icon = icons[badge]}
   {@const pages = badge !== 'web' ? null : browserStore.activeFile?.id === document.id
-    ? browserStore.activeFile.nodes.length : parseBrowserDocument(document.body ?? '').nodes.length}
+    ? browserStore.activeFile.nodes.length : cachedBrowserPages(document.id, document.version, document.body ?? '')}
   <li class="ft-row file-card" class:result={search} class:live={!!working} class:current={active}
     class:menu-open={menuTarget === document.id} data-import-folder={document.folderId}
     oncontextmenu={event => documentMenu(event, document)}>
@@ -936,12 +1035,12 @@
           event.dataTransfer.effectAllowed = 'link'
           event.stopPropagation()
         }}
-        title={(folder ? folder + ' / ' + title : title) + ' · ' + kindTitle(document)}
+        title={(folder ? folder + ' / ' + title : title) + ' · ' + kindLabel}
         aria-current={active ? 'page' : undefined} onclick={() => void select(document.id)}
         ondblclick={() => void beginRename({ type: 'document', row: document })}>
-        <span class="type-icon" data-kind={kindBadge(document.kind)} title={kindTitle(document)}>
+        <span class="type-icon" data-kind={badge} title={kindLabel}>
           <Icon size={15} strokeWidth={1.75} aria-hidden="true" />
-          <span class="sr-only">{kindTitle(document)}</span>
+          <span class="sr-only">{kindLabel}</span>
         </span>
         <bdi class="ft-label" dir="auto" lang={/\p{Script=Thaana}/u.test(title) ? 'dv' : undefined}>{#if search && !snippet}{@render marked(title)}{:else}{title}{/if}</bdi>
         {@render badges(documentBadges(document))}
@@ -1049,7 +1148,7 @@
       {@const description = card.missing ? t('folderMissing') : card.active && view.summary && details.length
         ? details.map(item => item.title).join(', ') : countLabel(count)}
       <li class="card" class:active={card.active} class:custom={!!color}
-        style:--project-bg={color || null} style:--project-ink={color ? accentPalette(color).ink : null}
+        style:--project-bg={color || null} style:--project-ink={color ? cachedAccentInk(color) : null}
         class:missing={card.missing} class:menu-open={menuTarget === 'card:' + card.path}
         oncontextmenu={event => {
           if (event.target instanceof Element && event.target.closest('.ft-row')) return
@@ -1074,7 +1173,7 @@
           {#if card.active}
             <div class="card-title" role="heading" aria-level="2" aria-current="location"
               title={card.path + ' · ' + description} aria-label={name + ' · ' + description}>
-              <span class="monogram" aria-hidden="true" dir="auto">{projectBadge(card.path, name).initials}</span>
+              <span class="monogram" aria-hidden="true" dir="auto">{cachedProjectBadge(card.path, name).initials}</span>
               {@render projectName()}
             </div>
             <div class="card-side">
@@ -1085,14 +1184,16 @@
                   {#snippet trigger()}Add{/snippet}
                   {#snippet children(close)}
                     {#if starterCardId === card.path}
-                      <StarterDeckPopover
-                        onback={() => { starterCardId = null }}
-                        onselect={(starter: DeckStarterChoice) => {
-                          starterCardId = null
-                          close()
-                          void inCard(card, () => createStarterDeck(starter))
-                        }}
-                      />
+                      {#if starterDeckPopover.component}
+                        <starterDeckPopover.component
+                          onback={() => { starterCardId = null }}
+                          onselect={(starter: DeckStarterChoice) => {
+                            starterCardId = null
+                            close()
+                            void inCard(card, () => createStarterDeck(starter))
+                          }}
+                        />
+                      {/if}
                     {:else}
                       <div class="ft-menu">
                         <button class="ft-menu-row" type="button" onclick={() => { close(); void inCard(card, () => createInTree('document')) }}>
@@ -1451,12 +1552,26 @@
     --paper: var(--project-bg);
   }
   /* The active card sizes to its files. Leave room for the switcher below it. */
-  .tree-scroll.split { display: flex; flex-direction: column; padding-block-end: 0; }
+  .tree-scroll.split {
+    display: flex;
+    flex-direction: column;
+    padding-block-end: 0;
+    container: project-stack / size;
+  }
   .split > .cards:first-child {
     display: flex;
     flex-direction: column;
     flex: none;
-    max-block-size: max(144px, 100% - min(var(--switchers) * 59px, 35%));
+    max-block-size: max(180px, 100% - var(--switchers) * 59px);
+  }
+  /* Reserve one complete switcher on short panels instead of cutting through the next label. */
+  @container project-stack (max-height: 330px) {
+    .split > .cards:first-child { max-block-size: max(180px, 100% - min(var(--switchers), 1) * 59px); }
+  }
+  @container project-stack (max-height: 227px) {
+    .split > .cards:first-child { max-block-size: max(144px, 100% - min(var(--switchers), 1) * 48px); }
+    .split .card.active { margin-block-end: 6px; }
+    .split .card.active .card-head { padding-block: 5px; min-block-size: 60px; }
   }
   .split > .cards + .cards { overflow: auto; flex: 1 1 auto; min-block-size: 48px; }
   .card.active {

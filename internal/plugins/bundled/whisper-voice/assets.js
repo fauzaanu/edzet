@@ -39,6 +39,17 @@ export function createStore(
     const entry = await api.data.stat(file.path)
     return !!entry && !entry.isDir && entry.size === file.size
   }
+  const installedFromList = async files => {
+    if (typeof api.data.list === 'function') {
+      const entries = await api.data.list('', { recursive: true })
+      const byPath = new Map()
+      for (const entry of entries ?? []) {
+        if (entry && !entry.isDir) byPath.set(entry.path, entry.size)
+      }
+      return files.map(file => byPath.get(file.path) === file.size)
+    }
+    return Promise.all(files.map(present))
+  }
 
   return {
     runtime,
@@ -47,12 +58,12 @@ export function createStore(
     /** Files required for `modelId` that are not yet on disk. */
     async missing(modelId) {
       const wanted = neededFor(modelId)
-      const flags = await Promise.all(wanted.map(present))
+      const flags = await installedFromList(wanted)
       return wanted.filter((_file, index) => !flags[index])
     },
     /** Storage summary across runtime, tokenizers and all models. */
     async status() {
-      const flags = await Promise.all(known.map(present))
+      const flags = await installedFromList(known)
       const installedSet = new Set(known.filter((_file, index) => flags[index]))
       const runtimeReady = runtime.every(file => installedSet.has(file))
       const installedModels = models

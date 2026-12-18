@@ -1,6 +1,6 @@
 import { parseBrowserDocument } from '../browser/trail'
 import { readableText, wordsInText } from '../editor/stats'
-import { countSlides } from '../presentations/deck'
+import { countSlides } from '../presentations/count'
 
 const number = new Intl.NumberFormat('en')
 
@@ -28,10 +28,23 @@ export function fileLanguage(body: string, title: string) {
 
 function dominantScript(text: string) {
   let thaana = 0, latin = 0, other = 0
-  for (const char of text) {
-    if (!/\p{L}/u.test(char)) continue
-    if (/\p{Script=Thaana}/u.test(char)) thaana++
-    else if (/\p{Script=Latin}/u.test(char)) latin++
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i)
+    if (code < 0x80) {
+      if ((code >= 0x41 && code <= 0x5a) || (code >= 0x61 && code <= 0x7a)) latin++
+      continue
+    }
+    if (code >= 0x0780 && code <= 0x07bf) {
+      if (code <= 0x07a5 || code === 0x07b1) thaana++
+      continue
+    }
+    let ch = text[i]
+    if (code >= 0xd800 && code <= 0xdbff && i + 1 < text.length) {
+      const lo = text.charCodeAt(i + 1)
+      if (lo >= 0xdc00 && lo <= 0xdfff) { ch = text.slice(i, i + 2); i++ }
+    }
+    if (!/\p{L}/u.test(ch)) continue
+    if (/\p{Script=Latin}/u.test(ch)) latin++
     else other++
   }
   if (thaana > other && thaana >= latin) return 'dv'

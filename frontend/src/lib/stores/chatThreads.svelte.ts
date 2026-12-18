@@ -187,6 +187,15 @@ class ChatThreads {
   private scopeLoads = new Map<string, number>()
   private imports = new Map<string, Promise<void>>()
   private finishing = new Set<string>()
+  /** Single-flight `refreshLatest` promises per thread so `chat:changed` and `finishRun` never double-fetch. */
+  private refreshing = new Map<string, Promise<void>>()
+  private refreshQueued = new Set<string>()
+  /** Threads whose sub-agent list has already been loaded in full. */
+  private subagentsLoaded = new Set<string>()
+  /** Cached parsed entries keyed by `threadId` -> (`message.id` -> raw signature + entry) to avoid re-parsing unchanged activity JSON. */
+  private parsedEntries = new Map<string, Map<string, {
+    seq: number; text: string; activity: unknown; thoughts: unknown; error: string; status: string; entry: ChatEntry
+  }>>()
   /** What a user message looked like when it was sent with plugin context, by run id. */
   private sent = new Map<string, { text: string; contexts: string[] }>()
 
@@ -421,22 +430,36 @@ class ChatThreads {
     for (const task of this.subagents[threadId] ?? []) {
       delete this.threads[task.childThreadId]
       delete this.messages[task.childThreadId]
+      this.parsedEntries.delete(task.childThreadId)
+      this.subagentsLoaded.delete(task.childThreadId)
     }
     delete this.threads[threadId]
     delete this.messages[threadId]
     delete this.subagents[threadId]
+    this.parsedEntries.delete(threadId)
+    this.subagentsLoaded.delete(threadId)
+    this.refreshQueued.delete(threadId)
   }
 
   // Messages
 
-  private entry(message: Message): ChatEntry {
+  private entry(message: Message, threadId?: string): ChatEntry {
+    const cache = threadId ? this.parsedEntries.get(threadId) : undefined
+    const cached = cache?.get(message.id)
+    const rawError = message.error ?? ''
+    const rawStatus = message.status ?? ''
+    if (cached && cached.seq === message.seq && cached.text === message.text
+      && cached.activity === message.activity && cached.thoughts === message.thoughts
+      && cached.error === rawError && cached.status === rawStatus) {
+      return cached.entry
+    }
     const role = message.role === 'user' ? 'user' : 'assistant'
     const at = Date.parse(message.createdAt)
     const sent = role === 'user' && message.runId ? this.sent.get(message.runId) : undefined
     const activity = role === 'assistant' ? storedActivity(message.activity) : []
     const thoughts = storedThoughts(message.thoughts)
-    const error = message.error || (message.status === 'cancelled' ? 'Stopped' : '')
-    return {
+    const error = rawError || (rawStatus === 'cancelled' ? 'Stopped' : '')
+    const result: ChatEntry = {
       id: message.id, seq: message.seq, role, text: sent ? sent.text : message.text,
       ...(sent && { contexts: sent.contexts }),
       ...(message.attachments?.length && { files: message.attachments.map(({ name, kind }) => ({ name, kind })) }),
@@ -449,13 +472,22 @@ class ChatThreads {
       ...(message.runId && { runId: message.runId }),
       ...(message.origin && { origin: message.origin }),
     }
+    if (threadId) {
+      let threadCache = cache
+      if (!threadCache) this.parsedEntries.set(threadId, threadCache = new Map())
+      threadCache.set(message.id, {
+        seq: message.seq, text: message.text, activity: message.activity,
+        thoughts: message.thoughts, error: rawError, status: rawStatus, entry: result,
+      })
+    }
+    return result
   }
 
   /** Puts the newest stored page over what is loaded, keeping older pages and unsent local turns. */
   private merge(threadId: string, page: MessagePage) {
     this.messages[threadId] ??= emptyMessages()
     const state = this.messages[threadId]
-    const fresh = (page.items ?? []).map(message => this.entry(message)).reverse()
+    const fresh = (page.items ?? []).map(message => this.entry(message, threadId)).reverse()
     // A slower initial read must not replace a newer terminal reply.
     const lastSeq = fresh.at(-1)?.seq ?? 0
     if (state.items.some(entry => !entry.local && entry.seq > lastSeq)) return
@@ -463,17 +495,22 @@ class ChatThreads {
     const older = state.items.filter(entry => !entry.local && entry.seq < firstSeq)
     const stored = new Set(fresh.filter(entry => entry.runId).map(entry => entry.role + ':' + entry.runId))
     const local = state.items.filter(entry => entry.local && !(entry.runId && stored.has(entry.role + ':' + entry.runId)))
-    state.items = [...older, ...fresh, ...local]
+    const nextItems = [...older, ...fresh, ...local]
+    const unchanged = nextItems.length === state.items.length
+      && nextItems.every((item, idx) => item === state.items[idx])
+    if (!unchanged) state.items = nextItems
     if (!older.length) state.nextCursor = page.nextCursor ?? ''
     state.loaded = true
   }
 
-  /** Refresh tasks on entry, even if a background event already populated part of the list. */
+  /** Refresh tasks on first entry, even if a background event already populated part of the list. */
   async openThread(threadId: string) {
     if (!threadId || isLocalThread(threadId)) return
-    void this.loadSubagents(threadId)
     this.messages[threadId] ??= emptyMessages()
     const state = this.messages[threadId]
+    if (!this.subagentsLoaded.has(threadId) || !this.subagents[threadId] || !state.loaded) {
+      void this.loadSubagents(threadId)
+    }
     if (state.loaded || state.loading) return
     state.loading = true
     state.error = ''
@@ -486,16 +523,30 @@ class ChatThreads {
     }
   }
 
-  /** Reads the newest page again after Edzet stored a message. */
-  async refreshLatest(threadId: string) {
+  /** Reads the newest page again after Edzet stored a message, coalescing overlapping calls. */
+  async refreshLatest(threadId: string, queueIfBusy = false) {
     const state = this.messages[threadId]
     if (!state || isLocalThread(threadId)) return
-    try {
-      this.merge(threadId, await chat.ListMessages(threadId, '', PAGE))
-      state.error = ''
-    } catch (cause) {
-      state.error = errorMessage(cause)
+    const inFlight = this.refreshing.get(threadId)
+    if (inFlight) {
+      if (queueIfBusy) this.refreshQueued.add(threadId)
+      return inFlight
     }
+    const run = (async () => {
+      try {
+        this.merge(threadId, await chat.ListMessages(threadId, '', PAGE))
+        state.error = ''
+      } catch (cause) {
+        state.error = errorMessage(cause)
+      } finally {
+        this.refreshing.delete(threadId)
+        if (this.refreshQueued.delete(threadId) && this.messages[threadId]) {
+          void this.refreshLatest(threadId, false)
+        }
+      }
+    })()
+    this.refreshing.set(threadId, run)
+    return run
   }
 
   /** Prepends the page before the oldest loaded message. Resolves true when messages were added. */
@@ -506,7 +557,7 @@ class ChatThreads {
     try {
       const page = await chat.ListMessages(threadId, state.nextCursor, PAGE)
       const known = new Set(state.items.map(entry => entry.id))
-      const older = (page.items ?? []).map(message => this.entry(message)).reverse().filter(entry => !known.has(entry.id))
+      const older = (page.items ?? []).map(message => this.entry(message, threadId)).reverse().filter(entry => !known.has(entry.id))
       state.items = [...older, ...state.items]
       state.nextCursor = page.nextCursor ?? ''
       state.error = ''
@@ -556,7 +607,12 @@ class ChatThreads {
     if (this.finishing.has(runId)) return
     this.finishing.add(runId)
     try {
-      await this.refreshLatest(threadId)
+      const inFlight = this.refreshing.get(threadId)
+      if (inFlight) await inFlight
+      const hasStoredReply = () => !!this.messages[threadId]?.items.some(
+        entry => !entry.local && entry.runId === runId && entry.role === 'assistant',
+      )
+      if (!hasStoredReply()) await this.refreshLatest(threadId)
       const state = this.messages[threadId]
       const live = assistant.runs[runId]
       if (state?.loaded && live?.settled && !state.items.some(entry => entry.runId === runId && entry.role === 'assistant')) {
@@ -588,6 +644,7 @@ class ChatThreads {
       let tasks = this.subagents[parentThreadId] ?? []
       for (const task of listed) tasks = upsertSubagent(tasks, task)
       this.subagents[parentThreadId] = tasks
+      this.subagentsLoaded.add(parentThreadId)
     } catch {
       this.subagents[parentThreadId] ??= []
     }
@@ -675,7 +732,7 @@ class ChatThreads {
     this.threads[thread.id] = thread
     if (archivedNow) this.leave(thread.id)
     if (event.operation === 'messages') {
-      void this.refreshLatest(thread.id)
+      void this.refreshLatest(thread.id, true)
     } else if ((event.operation === 'wake' || event.operation === 'remote') && event.runId
       && thread.relation === Relation.RelationChat && thread.projectId === event.projectId && !thread.archivedAt) {
       // Attach even when Chat was collapsed. GetRun recovers events emitted before this notification.

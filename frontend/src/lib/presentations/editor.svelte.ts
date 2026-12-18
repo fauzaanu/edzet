@@ -13,6 +13,15 @@ export type DeckView = 'edit' | 'sorter' | 'source'
  * history. Every edit serializes the deck and hands the body to `save`,
  * which goes through the document editor's revision-checked autosave.
  */
+export interface CommitOptions {
+  /** Skip full-deck normalize() when mutating an existing valid slide/element property. */
+  skipNormalize?: boolean
+  /** Slide ID affected by this edit, for incremental per-slide check caching. */
+  slideId?: string
+  /** Coalesce full-deck serialize() + save() on a short debounce for rapid typing edits. */
+  deferSerialize?: boolean
+}
+
 export class DeckEditor {
   documentId = $state<string | null>(null)
   deck = $state<Deck>({ settings: parse('').settings, slides: [] })
@@ -24,11 +33,62 @@ export class DeckEditor {
   error = $state('')
   canUndo = $state(false)
   canRedo = $state(false)
+  /** Monotonic revision bumped on every committed edit or load. */
+  revision = $state(0)
+  /** Monotonic revision bumped when deck-wide settings (theme, masters, sections, size) or slide list change. */
+  globalRevision = $state(0)
   private history: History<string>
   private body = ''
+  private dirtyBody = false
+  private serializeTimer: ReturnType<typeof setTimeout> | undefined
+  private slideVersions = new Map<string, number>()
 
   constructor(private save: (body: string) => void, now?: () => number) {
     this.history = new History<string>(100, 800, now)
+  }
+
+  slideVersion = (slideId: string): number => this.slideVersions.get(slideId) ?? 0
+
+  private bumpRevision(slideId?: string) {
+    if (slideId) {
+      this.slideVersions.set(slideId, (this.slideVersions.get(slideId) ?? 0) + 1)
+    } else {
+      this.globalRevision++
+    }
+    this.revision++
+  }
+
+  private scheduleSerialize() {
+    if (this.serializeTimer !== undefined) clearTimeout(this.serializeTimer)
+    const timer = setTimeout(() => {
+      this.serializeTimer = undefined
+      this.flush()
+    }, 150)
+    if (typeof timer === 'object' && timer && 'unref' in timer) {
+      ;(timer as { unref?: () => void }).unref?.()
+    }
+    this.serializeTimer = timer
+  }
+
+  /** Synchronously serializes any pending debounced edit and hands it to `save`. */
+  flush(): string {
+    if (this.serializeTimer !== undefined) {
+      clearTimeout(this.serializeTimer)
+      this.serializeTimer = undefined
+    }
+    if (!this.dirtyBody) return this.body
+    this.dirtyBody = false
+    const body = serialize(this.deck)
+    if (body !== this.body) {
+      this.body = body
+      this.save(body)
+    }
+    return this.body
+  }
+
+  /** Flushes pending edits and cancels timers when unmounting. */
+  dispose() {
+    this.flush()
   }
 
   get slide(): Slide | undefined { return this.deck.slides[this.current] }
@@ -53,7 +113,12 @@ export class DeckEditor {
    * replaces the deck and keeps the slide position.
    */
   load(documentId: string, body: string) {
-    if (documentId === this.documentId && body === this.body) return
+    if (!this.dirtyBody && documentId === this.documentId && body === this.body) return
+    if (this.serializeTimer !== undefined) {
+      clearTimeout(this.serializeTimer)
+      this.serializeTimer = undefined
+    }
+    this.dirtyBody = false
     const switched = documentId !== this.documentId
     try {
       this.deck = parse(body)
@@ -67,6 +132,7 @@ export class DeckEditor {
     // Clear undo history on document switch AND on external same-document reloads
     // (AI edits, MCP edits, or version restores) so Cmd+Z never jumps over them.
     this.history.clear()
+    this.slideVersions.clear()
     if (switched) {
       this.current = 0
       this.selected = null
@@ -75,21 +141,48 @@ export class DeckEditor {
     }
     this.current = Math.max(0, Math.min(this.current, this.deck.slides.length - 1))
     if (this.selected && !this.element) this.selected = null
+    this.globalRevision++
+    this.revision++
     this.sync()
   }
 
-  /** The stored body of the deck as last loaded or saved. */
-  get source() { return this.body }
+  /** The stored body of the deck, flushing any pending debounced serialization. */
+  get source() { return this.flush() }
 
   /** Applies an edit, records it for undo and saves the deck. */
-  commit(edit: (deck: Deck) => void, key = '') {
-    const before = this.body
+  commit(edit: (deck: Deck) => void, key = '', options?: CommitOptions) {
+    if (options?.deferSerialize && key !== '') {
+      const merges = this.history.willMerge(key)
+      const before = merges ? this.body : this.flush()
+      try {
+        edit(this.deck)
+        if (!options.skipNormalize) normalize(this.deck)
+      } catch (cause) {
+        this.error = cause instanceof Error ? cause.message : String(cause)
+        this.deck = parse(before)
+        this.dirtyBody = false
+        this.globalRevision++
+        this.revision++
+        return false
+      }
+      this.history.record(before, key)
+      this.dirtyBody = true
+      this.error = ''
+      this.bumpRevision(options.slideId)
+      this.sync()
+      this.scheduleSerialize()
+      return true
+    }
+
+    const before = this.flush()
     try {
       edit(this.deck)
-      normalize(this.deck)
+      if (!options?.skipNormalize) normalize(this.deck)
     } catch (cause) {
       this.error = cause instanceof Error ? cause.message : String(cause)
       this.deck = parse(before)
+      this.globalRevision++
+      this.revision++
       return false
     }
     const body = serialize(this.deck)
@@ -97,20 +190,29 @@ export class DeckEditor {
     this.history.record(before, key)
     this.body = body
     this.error = ''
+    this.bumpRevision(options?.slideId)
     this.sync()
     this.save(body)
     return true
   }
 
-  undo() { this.restore(this.history.undo(this.body)) }
-  redo() { this.restore(this.history.redo(this.body)) }
+  undo() { this.restore(this.history.undo(this.flush())) }
+  redo() { this.restore(this.history.redo(this.flush())) }
 
   private restore(body: string | undefined) {
     if (body === undefined) return
+    if (this.serializeTimer !== undefined) {
+      clearTimeout(this.serializeTimer)
+      this.serializeTimer = undefined
+    }
+    this.dirtyBody = false
     this.deck = parse(body)
     this.body = body
+    this.slideVersions.clear()
     this.current = Math.max(0, Math.min(this.current, this.deck.slides.length - 1))
     if (this.selected && !this.element) this.selected = null
+    this.globalRevision++
+    this.revision++
     this.sync()
     this.save(body)
   }
@@ -192,30 +294,34 @@ export class DeckEditor {
   updateElement(id: string, patch: Partial<SlideElement>, key = '') {
     const master = this.master
     const index = this.current
+    const slideId = !master ? this.deck.slides[index]?.id : undefined
+    const deferSerialize = key !== '' && key !== 'geometry'
     this.commit(deck => {
       const elements = master ? deck.settings.masters[master]?.elements : deck.slides[index]?.elements
       const el = elements?.find(item => item.id === id)
       if (el) Object.assign(el, patch)
-    }, key ? `${key}:${id}` : '')
+    }, key ? `${key}:${id}` : '', { skipNormalize: true, slideId, deferSerialize })
   }
 
   addElement(element: SlideElement) {
     const master = this.master
     const index = this.current
+    const slideId = !master ? this.deck.slides[index]?.id : undefined
     if (this.commit(deck => {
       const elements = master ? deck.settings.masters[master]?.elements : deck.slides[index]?.elements
       elements?.push(element)
-    })) this.selected = element.id
+    }, '', { slideId })) this.selected = element.id
   }
 
   removeElement(id: string) {
     const master = this.master
     const index = this.current
+    const slideId = !master ? this.deck.slides[index]?.id : undefined
     this.commit(deck => {
       const elements = master ? deck.settings.masters[master]?.elements : deck.slides[index]?.elements
       const at = elements?.findIndex(item => item.id === id) ?? -1
       if (elements && at >= 0) elements.splice(at, 1)
-    })
+    }, '', { skipNormalize: true, slideId })
     if (this.selected === id) this.selected = null
   }
 
@@ -223,17 +329,23 @@ export class DeckEditor {
   reorderElement(id: string, direction: 1 | -1) {
     const index = this.current
     const master = this.master
+    const slideId = !master ? this.deck.slides[index]?.id : undefined
     this.commit(deck => {
       const elements = master ? deck.settings.masters[master]?.elements : deck.slides[index]?.elements
       const at = elements?.findIndex(item => item.id === id) ?? -1
       const to = at + direction
       if (elements && at >= 0 && to >= 0 && to < elements.length) elements.splice(to, 0, ...elements.splice(at, 1))
-    })
+    }, '', { skipNormalize: true, slideId })
   }
 
   setNotes(notes: string) {
     const index = this.current
-    this.commit(deck => { if (deck.slides[index]) deck.slides[index].notes = notes }, `notes:${index}`)
+    const slideId = this.deck.slides[index]?.id
+    this.commit(deck => { if (deck.slides[index]) deck.slides[index].notes = notes }, `notes:${index}`, {
+      skipNormalize: true,
+      slideId,
+      deferSerialize: true,
+    })
   }
 
   /** Applies a Theme v2 / design pack, sets design: 2, and syncs v1 keys. */
@@ -251,26 +363,29 @@ export class DeckEditor {
 
   /** Sets or clears the theme variant on a slide. */
   setSlideVariant(variant: string | undefined, index = this.current) {
+    const slideId = this.deck.slides[index]?.id
     this.commit(deck => {
       const slide = deck.slides[index]
       if (!slide) return
       if (variant && variant !== 'default') slide.variant = variant
       else delete slide.variant
-    })
+    }, '', { skipNormalize: true, slideId })
   }
 
   /** Assigns or clears the section ID on a slide. */
   setSlideSection(sectionId: string | undefined, index = this.current) {
+    const slideId = this.deck.slides[index]?.id
     this.commit(deck => {
       const slide = deck.slides[index]
       if (!slide) return
       if (sectionId) slide.section = sectionId
       else delete slide.section
-    })
+    }, '', { skipNormalize: true, slideId })
   }
 
   /** Changes a slide's layout (legacy master or v2 archetype). */
   setSlideLayout(layout: string, index = this.current) {
+    const slideId = this.deck.slides[index]?.id
     this.commit(deck => {
       const slide = deck.slides[index]
       if (!slide) return
@@ -278,26 +393,28 @@ export class DeckEditor {
       if (isV2Archetype(layout, deck.settings.layouts) && !slide.slots) {
         slide.slots = {}
       }
-    })
+    }, '', { slideId })
   }
 
   /** Replaces or merges slots on a declarative v2 slide. */
   setSlideSlots(slots: Record<string, unknown>, index = this.current, merge = true) {
+    const slideId = this.deck.slides[index]?.id
     this.commit(deck => {
       const slide = deck.slides[index]
       if (!slide) return
       slide.slots = merge ? { ...(slide.slots ?? {}), ...slots } : { ...slots }
-    }, `slots:${index}`)
+    }, `slots:${index}`, { skipNormalize: true, slideId, deferSerialize: true })
   }
 
   /** Sets or clears a slide's background (solid, gradient, image+scrim, or hex/role string). */
   setSlideBackground(background: BackgroundValue | undefined, index = this.current) {
+    const slideId = this.deck.slides[index]?.id
     this.commit(deck => {
       const slide = deck.slides[index]
       if (!slide) return
       if (background) slide.background = JSON.parse(JSON.stringify(background))
       else delete slide.background
-    })
+    }, '', { skipNormalize: true, slideId })
   }
 
   /** Adds a new deck section and returns its ID. */

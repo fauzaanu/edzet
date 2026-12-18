@@ -45,6 +45,9 @@ type discoveredTool struct {
 	InputSchema map[string]any `json:"inputSchema"`
 	PluginID    string         `json:"pluginId,omitempty"`
 	PluginTool  string         `json:"pluginTool,omitempty"`
+	nameLower   string
+	catLower    string
+	descLower   string
 }
 
 type searchToolsResult struct {
@@ -66,7 +69,15 @@ const searchResultBudget = 10 << 10
 func fitSchemas(tools []discoveredTool) searchToolsResult {
 	result := searchToolsResult{Mode: "schemas", TotalTools: len(tools)}
 	used := 256
+	const minToolJSON = 80
 	for _, tool := range tools {
+		// Short-circuit before marshalling when even the tool's fixed metadata
+		// cannot fit in the remaining budget.
+		if len(result.Tools) > 0 && used+minToolJSON+len(tool.Name)+len(tool.Category)+len(tool.Description) > searchResultBudget {
+			result.Omitted = append(result.Omitted, tool.Name)
+			used += len(tool.Name) + 3
+			continue
+		}
 		data, _ := json.Marshal(tool)
 		if len(result.Tools) > 0 && used+len(data) > searchResultBudget {
 			result.Omitted = append(result.Omitted, tool.Name)
@@ -136,14 +147,19 @@ func (cat *toolCatalog) dynamicPluginEntries() []discoveredTool {
 		if desc == "" {
 			desc = "Plugin tool exposed by " + pt.PluginID
 		}
+		fullName := dynamicPluginToolName(pt.PluginID, pt.Name)
+		fullDesc := "[plugin:" + pt.PluginID + "] " + desc
 		out = append(out, discoveredTool{
-			Name:        dynamicPluginToolName(pt.PluginID, pt.Name),
+			Name:        fullName,
 			Category:    "plugins",
-			Description: "[plugin:" + pt.PluginID + "] " + desc,
+			Description: fullDesc,
 			ReadOnly:    false,
 			InputSchema: schema,
 			PluginID:    pt.PluginID,
 			PluginTool:  pt.Name,
+			nameLower:   strings.ToLower(fullName),
+			catLower:    "plugins",
+			descLower:   strings.ToLower(fullDesc),
 		})
 	}
 	return out
@@ -162,6 +178,9 @@ func (cat *toolCatalog) allDiscoverable() []discoveredTool {
 			Description: e.description,
 			ReadOnly:    e.readOnly,
 			InputSchema: e.inputSchema,
+			nameLower:   e.nameLower,
+			catLower:    e.catLower,
+			descLower:   e.descLower,
 		})
 	}
 	out = append(out, dyn...)
@@ -269,96 +288,133 @@ func registerCoreTools(server *sdk.Server, cat *toolCatalog) {
 	})
 }
 
+func (cat *toolCatalog) searchTools(in searchToolsInput) searchToolsResult {
+	all := cat.allDiscoverable()
+	category := strings.ToLower(strings.TrimSpace(in.Category))
+	query := strings.TrimSpace(in.Query)
+	hasFilter := category != "" || query != "" || len(in.Names) > 0
+
+	if !hasFilter {
+		return directory(all)
+	}
+
+	nameSet := map[string]bool{}
+	for _, rawName := range in.Names {
+		trimmed := strings.TrimSpace(rawName)
+		if trimmed == "" {
+			continue
+		}
+		nameSet[trimmed] = true
+		if !strings.HasPrefix(trimmed, "edzet_") {
+			nameSet["edzet_"+trimmed] = true
+		}
+	}
+	queryTokens := strings.Fields(strings.ToLower(query))
+
+	type scored struct {
+		tool  discoveredTool
+		score int
+	}
+	// partial holds tools matching only some words, used when no tool
+	// matches them all.
+	var hits, partial []scored
+	for _, item := range all {
+		if category != "" && item.Category != category {
+			continue
+		}
+		if len(nameSet) > 0 && !nameSet[item.Name] {
+			continue
+		}
+		score := 0
+		matched := true
+		if len(queryTokens) > 0 {
+			nameLower := item.nameLower
+			if nameLower == "" {
+				nameLower = strings.ToLower(item.Name)
+			}
+			catLower := item.catLower
+			if catLower == "" {
+				catLower = strings.ToLower(item.Category)
+			}
+			descLower := item.descLower
+			if descLower == "" {
+				descLower = strings.ToLower(item.Description)
+			}
+			for _, tok := range queryTokens {
+				switch {
+				case strings.Contains(nameLower, tok):
+					score += 3
+				case strings.Contains(catLower, tok):
+					score += 2
+				case strings.Contains(descLower, tok):
+					score++
+				default:
+					matched = false
+				}
+			}
+		}
+		if matched {
+			hits = append(hits, scored{tool: item, score: score})
+		} else if score > 0 {
+			partial = append(partial, scored{tool: item, score: score})
+		}
+	}
+	if len(hits) == 0 {
+		hits = partial
+	}
+	// An empty answer reads as "Edzet has no such tools", so a free-text
+	// query that matches nothing gets the directory instead.
+	if len(hits) == 0 && category == "" && len(nameSet) == 0 {
+		return directory(all)
+	}
+	if len(queryTokens) > 0 {
+		slices.SortStableFunc(hits, func(a, b scored) int {
+			if a.score != b.score {
+				return b.score - a.score
+			}
+			return strings.Compare(a.tool.Name, b.tool.Name)
+		})
+	}
+	tools := make([]discoveredTool, 0, len(hits))
+	for _, h := range hits {
+		tools = append(tools, h.tool)
+	}
+	return fitSchemas(tools)
+}
+
 func registerSearchMode(server *sdk.Server, cat *toolCatalog) {
 	registerCoreTools(server, cat)
-	sdk.AddTool(server, &sdk.Tool{
+	searchSchemaMap, searchResolved := inputSchemaFor[searchToolsInput](searchToolName)
+	server.AddTool(&sdk.Tool{
 		Name:        searchToolName,
 		Description: cat.searchDescription(),
+		InputSchema: searchSchemaMap,
 		Annotations: &sdk.ToolAnnotations{ReadOnlyHint: true},
-	}, func(_ context.Context, _ *sdk.CallToolRequest, in searchToolsInput) (*sdk.CallToolResult, searchToolsResult, error) {
-		all := cat.allDiscoverable()
-		category := strings.ToLower(strings.TrimSpace(in.Category))
-		query := strings.TrimSpace(in.Query)
-		hasFilter := category != "" || query != "" || len(in.Names) > 0
-
-		if !hasFilter {
-			return nil, directory(all), nil
+	}, func(_ context.Context, req *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
+		rawArgs := req.Params.Arguments
+		if len(rawArgs) == 0 || string(rawArgs) == "null" {
+			rawArgs = json.RawMessage(`{}`)
 		}
-
-		nameSet := map[string]bool{}
-		for _, rawName := range in.Names {
-			trimmed := strings.TrimSpace(rawName)
-			if trimmed == "" {
-				continue
-			}
-			nameSet[trimmed] = true
-			if !strings.HasPrefix(trimmed, "edzet_") {
-				nameSet["edzet_"+trimmed] = true
-			}
+		var generic any
+		if err := json.Unmarshal(rawArgs, &generic); err != nil {
+			return toolErrorResult("invalid arguments JSON: " + err.Error()), nil
 		}
-		queryTokens := strings.Fields(strings.ToLower(query))
-
-		type scored struct {
-			tool  discoveredTool
-			score int
+		if err := searchResolved.Validate(generic); err != nil {
+			return toolErrorResult("invalid arguments for " + searchToolName + ": " + err.Error()), nil
 		}
-		// partial holds tools matching only some words, used when no tool
-		// matches them all.
-		var hits, partial []scored
-		for _, item := range all {
-			if category != "" && item.Category != category {
-				continue
-			}
-			if len(nameSet) > 0 && !nameSet[item.Name] {
-				continue
-			}
-			score := 0
-			matched := true
-			if len(queryTokens) > 0 {
-				nameLower := strings.ToLower(item.Name)
-				catLower := strings.ToLower(item.Category)
-				descLower := strings.ToLower(item.Description)
-				haystack := nameLower + " " + catLower + " " + descLower
-				for _, tok := range queryTokens {
-					switch {
-					case strings.Contains(nameLower, tok):
-						score += 3
-					case strings.Contains(catLower, tok):
-						score += 2
-					case strings.Contains(haystack, tok):
-						score++
-					default:
-						matched = false
-					}
-				}
-			}
-			if matched {
-				hits = append(hits, scored{tool: item, score: score})
-			} else if score > 0 {
-				partial = append(partial, scored{tool: item, score: score})
-			}
+		var in searchToolsInput
+		if err := json.Unmarshal(rawArgs, &in); err != nil {
+			return toolErrorResult("invalid arguments for " + searchToolName + ": " + err.Error()), nil
 		}
-		if len(hits) == 0 {
-			hits = partial
+		result := cat.searchTools(in)
+		encoded, err := json.Marshal(result)
+		if err != nil {
+			return toolErrorResult("failed to encode tool result"), nil
 		}
-		// An empty answer reads as "Edzet has no such tools", so a free-text
-		// query that matches nothing gets the directory instead.
-		if len(hits) == 0 && category == "" && len(nameSet) == 0 {
-			return nil, directory(all), nil
-		}
-		if len(queryTokens) > 0 {
-			slices.SortStableFunc(hits, func(a, b scored) int {
-				if a.score != b.score {
-					return b.score - a.score
-				}
-				return strings.Compare(a.tool.Name, b.tool.Name)
-			})
-		}
-		tools := make([]discoveredTool, 0, len(hits))
-		for _, h := range hits {
-			tools = append(tools, h.tool)
-		}
-		return nil, fitSchemas(tools), nil
+		return &sdk.CallToolResult{
+			Content:           []sdk.Content{&sdk.TextContent{Text: string(encoded)}},
+			StructuredContent: result,
+		}, nil
 	})
 
 	server.AddTool(&sdk.Tool{

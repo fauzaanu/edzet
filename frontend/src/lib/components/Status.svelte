@@ -1,10 +1,10 @@
 <script lang="ts">
-  import type { Snippet } from 'svelte'
+  import { untrack, type Snippet } from 'svelte'
   import { ChevronDown, ChevronUp, LoaderCircle, Mic, Square, TextCursorInput } from '@lucide/svelte'
   import { t } from '../i18n.svelte'
   import { DocumentDirection as ModelDirection } from '../api/workspace'
   import { normalizeDocumentDirection, resolveDocumentDirection, type DocumentDirection } from '../editor/direction'
-  import { measureDocument } from '../editor/stats'
+  import { measureStatus } from '../editor/stats'
   import { editor } from '../stores/editor.svelte'
   import { presence } from '../stores/presence.svelte'
   import { studio } from '../stores/workspace.svelte'
@@ -28,23 +28,51 @@
   const docs = $derived(mode === 'documents')
 
   const number = new Intl.NumberFormat('en')
+  const docId = $derived(editor.draft?.document.id ?? '')
   let text = $derived(editor.draft?.document.body ?? '')
   let title = $derived(editor.draft?.document.title ?? '')
   let currentDirection = $derived(normalizeDocumentDirection(editor.draft?.document.direction))
-  let resolvedDirection = $derived(resolveDocumentDirection(currentDirection, text, title))
-  // Same counting as the Reading Stats plugin, so both always agree.
-  let stats = $derived(measureDocument(text))
-  let countsTitle = $derived([
-    number.format(stats.words) + ' ' + t(stats.words === 1 ? 'word' : 'words'),
-    number.format(stats.characters) + ' ' + t(stats.characters === 1 ? 'character' : 'characters'),
-    t('readingTimeTitle').replace('{n}', String(stats.readingMinutes)),
-  ].join(' · '))
-
   const items = $derived(plugins.statusItems.filter(item => plugins.offeredIn(item, mode) && plugins.isVisible(item)))
   const leftItems = $derived(items.filter(item => item.align === 'left'))
   const rightItems = $derived(items.filter(item => item.align !== 'left'))
   // A plugin item that replaces the document-stats slot shows the counts itself, so they never appear twice.
   const pluginCounts = $derived(items.some(item => item.replacesCoreSlot === 'document-stats'))
+
+  // Debounce stats & auto-direction while typing; update immediately on document switch or mount.
+  let sampledText = $state(untrack(() => text))
+  let sampledTitle = $state(untrack(() => title))
+  let lastDocId = untrack(() => docId)
+  $effect(() => {
+    const id = docId
+    const nextText = text
+    const nextTitle = title
+    if (!docs) return
+    if (id !== lastDocId) {
+      lastDocId = id
+      sampledText = nextText
+      sampledTitle = nextTitle
+      return
+    }
+    if (nextText === sampledText && nextTitle === sampledTitle) return
+    const timer = setTimeout(() => {
+      sampledText = nextText
+      sampledTitle = nextTitle
+    }, 200)
+    return () => clearTimeout(timer)
+  })
+
+  let resolvedDirection = $derived(
+    currentDirection === 'auto'
+      ? resolveDocumentDirection('auto', sampledText, sampledTitle)
+      : currentDirection,
+  )
+  // Same counting rules as the Reading Stats plugin, computing only displayed metrics.
+  let stats = $derived(docs && !pluginCounts ? measureStatus(sampledText) : { words: 0, characters: 0, readingMinutes: 0 })
+  let countsTitle = $derived([
+    number.format(stats.words) + ' ' + t(stats.words === 1 ? 'word' : 'words'),
+    number.format(stats.characters) + ' ' + t(stats.characters === 1 ? 'character' : 'characters'),
+    t('readingTimeTitle').replace('{n}', String(stats.readingMinutes)),
+  ].join(' · '))
 
   const options: readonly { id: DocumentDirection; labelKey: 'directionAuto' | 'directionRTL' | 'directionLTR' }[] = [
     { id: 'auto', labelKey: 'directionAuto' },

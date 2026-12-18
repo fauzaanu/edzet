@@ -83,13 +83,21 @@
 
   // Reading the revision keeps shortcuts and conflicts current after any rebind.
   const shortcuts = $derived.by(() => {
+    if (!open) return new Map<string, { chord: string; note: string; overridden: boolean }>()
     void plugins.keybindingRevision
     const conflicts = keybindings.conflicts()
+    const conflictsByChord = new Map<string, typeof conflicts[number][]>()
+    for (const item of conflicts) {
+      let list = conflictsByChord.get(item.chord)
+      if (!list) conflictsByChord.set(item.chord, (list = []))
+      list.push(item)
+    }
+    const commandNames = new Map(plugins.commands.map(item => [item.key, item.name]))
     const overridden = new Set(keybindings.list().filter(item => item.overridden).map(item => item.id))
     return new Map(visible.map(command => {
       const chord = keybindings.chordFor(command.key)
-      const clash = conflicts.find(item => item.chord === chord && item.ids.includes(command.key))
-      const others = clash?.ids.filter(id => id !== command.key).map(id => plugins.commands.find(item => item.key === id)?.name ?? id) ?? []
+      const clash = conflictsByChord.get(chord)?.find(item => item.ids.includes(command.key))
+      const others = clash?.ids.filter(id => id !== command.key).map(id => commandNames.get(id) ?? id) ?? []
       const note = clash ? (clash.reserved ? 'Edzet already uses ' + chord : 'Also bound to ' + others.join(', ')) : ''
       return [command.key, { chord, note, overridden: overridden.has(command.key) }]
     }))
@@ -187,7 +195,7 @@
       {#if count}
         <ul id={listId} role="listbox" aria-label="Commands" bind:this={list}>
           {#each coreShown as own, index (own.key)}
-            <li id={listId + '-' + index} role="option" aria-selected={index === active} onpointermove={() => { active = index }}>
+            <li id={listId + '-' + index} role="option" aria-selected={index === active} onpointermove={() => { if (active !== index) active = index }}>
               <button class="run" type="button" tabindex="-1" title={own.description} onclick={() => runCore(own)}>
                 <span class="name">{own.name}</span>
                 <span class="group">Edzet</span>
@@ -198,7 +206,7 @@
           {#each shown as command, position (command.key)}
             {@const index = coreShown.length + position}
             {@const shortcut = shortcuts.get(command.key)}
-            <li id={listId + '-' + index} role="option" aria-selected={index === active} onpointermove={() => { active = index }}>
+            <li id={listId + '-' + index} role="option" aria-selected={index === active} onpointermove={() => { if (active !== index) active = index }}>
               <button class="run" type="button" tabindex="-1" title={command.description || command.name} onclick={() => run(command)}>
                 <span class="name" dir="auto">{command.name}</span>
                 <span class="group" dir="auto">{groupOf(command)}</span>
@@ -229,7 +237,7 @@
           {/each}
           {#each results as result, offset (result.key)}
             {@const index = coreShown.length + shown.length + offset}
-            <li id={listId + '-' + index} role="option" aria-selected={index === active} onpointermove={() => { active = index }}>
+            <li id={listId + '-' + index} role="option" aria-selected={index === active} onpointermove={() => { if (active !== index) active = index }}>
               <button class="run" type="button" tabindex="-1" title={result.subtitle || result.title} onclick={() => pick(result)}>
                 <span class="name" dir="auto">{result.title}</span>
                 {#if result.subtitle}<span class="group detail" dir="auto">{result.subtitle}</span>{/if}

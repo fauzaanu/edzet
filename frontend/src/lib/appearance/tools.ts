@@ -3,7 +3,7 @@ import { defaultAccent } from '../accent'
 import { validFontName } from '../editor/fonts.svelte'
 import { settings, type Preferences } from '../stores/settings.svelte'
 import { openAppearance } from '../studioView'
-import { appearance, validate } from './index.svelte'
+import { appearance, loadAppearanceCatalog, validate } from './index.svelte'
 
 type Request = {
   action: 'get' | 'update' | 'reset'
@@ -38,6 +38,7 @@ function describe(control: ReturnType<typeof catalog>[number]) {
 }
 
 export async function handleAppearance(request: Request) {
+  await loadAppearanceCatalog()
   const { action, background, keys = [], values = {}, query = '', offset = 0, limit = 40 } = request
   const controls = catalog()
   if (action === 'get') {

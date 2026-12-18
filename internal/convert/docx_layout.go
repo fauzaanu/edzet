@@ -59,13 +59,45 @@ func richAttrs(items []string) string {
 }
 
 func wordParagraph(p *wordNode) string {
+	if p == nil || len(p.children) == 0 {
+		return ""
+	}
+	var bidi, jc, keepNext, keepLines, spacing, ind *wordNode
+	for _, ch := range p.children {
+		switch ch.Name.Local {
+		case "bidi":
+			if bidi == nil {
+				bidi = ch
+			}
+		case "jc":
+			if jc == nil {
+				jc = ch
+			}
+		case "keepNext":
+			if keepNext == nil {
+				keepNext = ch
+			}
+		case "keepLines":
+			if keepLines == nil {
+				keepLines = ch
+			}
+		case "spacing":
+			if spacing == nil {
+				spacing = ch
+			}
+		case "ind":
+			if ind == nil {
+				ind = ch
+			}
+		}
+	}
 	var attrs []string
-	if bidi := p.child("bidi"); bidi.enabled() {
+	if bidi.enabled() {
 		attrs = append(attrs, "dir=rtl")
 	} else if bidi != nil {
 		attrs = append(attrs, "dir=ltr")
 	}
-	switch p.val("jc") {
+	switch jc.attr("val") {
 	case "both", "distribute":
 		attrs = append(attrs, "align=justify")
 	case "left", "start":
@@ -75,62 +107,194 @@ func wordParagraph(p *wordNode) string {
 	case "center":
 		attrs = append(attrs, "align=center")
 	}
-	if p.child("keepNext").enabled() {
+	if keepNext.enabled() {
 		attrs = append(attrs, "keepNext=true")
 	}
-	if p.child("keepLines").enabled() {
+	if keepLines.enabled() {
 		attrs = append(attrs, "keepTogether=true")
 	}
-	spacing := p.child("spacing")
-	if line := nonnegative(spacing.attr("line"), 0, 1200); line >= 120 && (spacing.attr("lineRule") == "" || spacing.attr("lineRule") == "auto") {
-		attrs = append(attrs, "lineHeight="+strconv.FormatFloat(float64(line)/240, 'f', 3, 64))
+	if spacing != nil {
+		if line := nonnegative(spacing.attr("line"), 0, 1200); line >= 120 && (spacing.attr("lineRule") == "" || spacing.attr("lineRule") == "auto") {
+			attrs = append(attrs, "lineHeight="+strconv.FormatFloat(float64(line)/240, 'f', 3, 64))
+		}
+		if n := nonnegative(spacing.attr("before"), -1, 20000); n >= 0 {
+			attrs = append(attrs, "spaceBefore="+wordPoints(n))
+		}
+		if n := nonnegative(spacing.attr("after"), -1, 20000); n >= 0 {
+			attrs = append(attrs, "spaceAfter="+wordPoints(n))
+		}
 	}
-	for _, pair := range []struct {
-		node      *wordNode
-		attr, key string
-		limit     int
-	}{
-		{spacing, "before", "spaceBefore", 20000}, {spacing, "after", "spaceAfter", 20000},
-		{p.child("ind"), "left", "indent", 17007}, {p.child("ind"), "right", "indentEnd", 17007},
-		{p.child("ind"), "firstLine", "firstLine", 17007}, {p.child("ind"), "hanging", "hanging", 17007},
-	} {
-		if n := nonnegative(pair.node.attr(pair.attr), -1, pair.limit); n >= 0 {
-			attrs = append(attrs, pair.key+"="+wordPoints(n))
+	if ind != nil {
+		if n := nonnegative(ind.attr("left"), -1, 17007); n >= 0 {
+			attrs = append(attrs, "indent="+wordPoints(n))
+		}
+		if n := nonnegative(ind.attr("right"), -1, 17007); n >= 0 {
+			attrs = append(attrs, "indentEnd="+wordPoints(n))
+		}
+		if n := nonnegative(ind.attr("firstLine"), -1, 17007); n >= 0 {
+			attrs = append(attrs, "firstLine="+wordPoints(n))
+		}
+		if n := nonnegative(ind.attr("hanging"), -1, 17007); n >= 0 {
+			attrs = append(attrs, "hanging="+wordPoints(n))
+		}
+	}
+	return richAttrs(attrs)
+}
+
+// applyWordRunProps scans rPr children in a single pass and applies Markdown
+// emphasis wrappers plus rich span attributes in canonical order.
+func applyWordRunProps(value string, p *wordNode) string {
+	var bNode, bCsNode, iNode, iCsNode, strikeNode, dstrikeNode *wordNode
+	var highlightNode, fontsNode, szNode, szCsNode, rtlNode, colorNode, uNode *wordNode
+	for _, ch := range p.children {
+		switch ch.Name.Local {
+		case "b":
+			if bNode == nil {
+				bNode = ch
+			}
+		case "bCs":
+			if bCsNode == nil {
+				bCsNode = ch
+			}
+		case "i":
+			if iNode == nil {
+				iNode = ch
+			}
+		case "iCs":
+			if iCsNode == nil {
+				iCsNode = ch
+			}
+		case "strike":
+			if strikeNode == nil {
+				strikeNode = ch
+			}
+		case "dstrike":
+			if dstrikeNode == nil {
+				dstrikeNode = ch
+			}
+		case "highlight":
+			if highlightNode == nil {
+				highlightNode = ch
+			}
+		case "rFonts":
+			if fontsNode == nil {
+				fontsNode = ch
+			}
+		case "sz":
+			if szNode == nil {
+				szNode = ch
+			}
+		case "szCs":
+			if szCsNode == nil {
+				szCsNode = ch
+			}
+		case "rtl":
+			if rtlNode == nil {
+				rtlNode = ch
+			}
+		case "color":
+			if colorNode == nil {
+				colorNode = ch
+			}
+		case "u":
+			if uNode == nil {
+				uNode = ch
+			}
+		}
+	}
+	if bNode.enabled() || bCsNode.enabled() {
+		value = wrap(value, "**")
+	}
+	if iNode.enabled() || iCsNode.enabled() {
+		value = wrap(value, "*")
+	}
+	if strikeNode.enabled() || dstrikeNode.enabled() {
+		value = wrap(value, "~~")
+	}
+	if highlight := highlightNode.attr("val"); highlight != "" && highlight != "none" {
+		value = wrap(value, "==")
+	}
+	if attrs := wordRunFromNodes(fontsNode, szNode, szCsNode, rtlNode, colorNode, uNode); attrs != "" {
+		value = "[" + value + "]" + attrs
+	}
+	return value
+}
+
+func wordRunFromNodes(fonts, sz, szCs, rtl, colorNode, uNode *wordNode) string {
+	var attrs []string
+	if fonts != nil {
+		latin := fonts.attr("ascii")
+		if latin == "" {
+			latin = fonts.attr("hAnsi")
+		}
+		if font, ok := docmodel.SafeFontFamily(latin); ok {
+			attrs = append(attrs, "enFont="+strconv.Quote(font))
+		}
+		if font, ok := docmodel.SafeFontFamily(fonts.attr("cs")); ok {
+			attrs = append(attrs, "dvFont="+strconv.Quote(font))
+		}
+	}
+	if sz != nil {
+		if n := nonnegative(sz.attr("val"), 0, 800); n >= 8 {
+			attrs = append(attrs, "size="+wordPoints(n*10))
+		}
+	}
+	if szCs != nil {
+		if n := nonnegative(szCs.attr("val"), 0, 800); n >= 8 {
+			attrs = append(attrs, "dvSize="+wordPoints(n*10))
+		}
+	}
+	if rtl.enabled() {
+		attrs = append(attrs, "dir=rtl")
+	}
+	if colorNode != nil {
+		if color := colorNode.attr("val"); isHex6(color) {
+			attrs = append(attrs, "color=#"+color)
+		}
+	}
+	if uNode != nil {
+		switch u := uNode.attr("val"); u {
+		case "single", "double", "dotted", "dashed", "wave", "thick":
+			attrs = append(attrs, "u="+u)
 		}
 	}
 	return richAttrs(attrs)
 }
 
 func wordRun(p *wordNode) string {
-	var attrs []string
-	fonts := p.child("rFonts")
-	latin := fonts.attr("ascii")
-	if latin == "" {
-		latin = fonts.attr("hAnsi")
+	if p == nil || len(p.children) == 0 {
+		return ""
 	}
-	if font, ok := docmodel.SafeFontFamily(latin); ok {
-		attrs = append(attrs, "enFont="+strconv.Quote(font))
+	var fontsNode, szNode, szCsNode, rtlNode, colorNode, uNode *wordNode
+	for _, ch := range p.children {
+		switch ch.Name.Local {
+		case "rFonts":
+			if fontsNode == nil {
+				fontsNode = ch
+			}
+		case "sz":
+			if szNode == nil {
+				szNode = ch
+			}
+		case "szCs":
+			if szCsNode == nil {
+				szCsNode = ch
+			}
+		case "rtl":
+			if rtlNode == nil {
+				rtlNode = ch
+			}
+		case "color":
+			if colorNode == nil {
+				colorNode = ch
+			}
+		case "u":
+			if uNode == nil {
+				uNode = ch
+			}
+		}
 	}
-	if font, ok := docmodel.SafeFontFamily(fonts.attr("cs")); ok {
-		attrs = append(attrs, "dvFont="+strconv.Quote(font))
-	}
-	if n := nonnegative(p.val("sz"), 0, 800); n >= 8 {
-		attrs = append(attrs, "size="+wordPoints(n*10))
-	}
-	if n := nonnegative(p.val("szCs"), 0, 800); n >= 8 {
-		attrs = append(attrs, "dvSize="+wordPoints(n*10))
-	}
-	if p.child("rtl").enabled() {
-		attrs = append(attrs, "dir=rtl")
-	}
-	if color := p.val("color"); len(color) == 6 && strings.Trim(color, "0123456789abcdefABCDEF") == "" {
-		attrs = append(attrs, "color=#"+color)
-	}
-	switch u := p.val("u"); u {
-	case "single", "double", "dotted", "dashed", "wave", "thick":
-		attrs = append(attrs, "u="+u)
-	}
-	return richAttrs(attrs)
+	return wordRunFromNodes(fontsNode, szNode, szCsNode, rtlNode, colorNode, uNode)
 }
 
 func wordImageAttrs(drawing, section *wordNode) string {

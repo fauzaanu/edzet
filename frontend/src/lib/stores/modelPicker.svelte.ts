@@ -23,29 +23,65 @@ import {
 } from '../ai/modelPicker'
 import { assistant } from './assistant.svelte'
 
+const USAGE_TTL_MS = 60_000
+
+class SharedUsageStore {
+  entries = $state.raw<HarnessUsage[]>([])
+  loading = $state(false)
+  failed = $state(false)
+  updatedAt = $state(0)
+  private requestSeq = 0
+  private inFlight?: Promise<HarnessUsage[]>
+
+  /** Fetches available CLI usage with in-flight deduplication and a 60s TTL. */
+  load(force = false): Promise<HarnessUsage[]> {
+    if (!force && this.inFlight) return this.inFlight
+    if (!force && this.updatedAt && Date.now() - this.updatedAt < USAGE_TTL_MS) {
+      return Promise.resolve(this.entries)
+    }
+    const seq = ++this.requestSeq
+    this.loading = true
+    this.failed = false
+    const pending = (async () => {
+      try {
+        const list = (await ai.GetUsage() ?? []).filter(entry => entry.available)
+        if (seq === this.requestSeq) {
+          this.entries = list
+          this.updatedAt = Date.now()
+        }
+        return this.entries
+      } catch {
+        if (seq === this.requestSeq) this.failed = true
+        return this.entries
+      } finally {
+        if (seq === this.requestSeq) {
+          this.loading = false
+          this.inFlight = undefined
+        }
+      }
+    })()
+    this.inFlight = pending
+    return pending
+  }
+}
+
+export const sharedUsage = new SharedUsageStore()
+
 class ModelPickerStore {
-  favorites = $state<Set<string>>(loadFavorites())
-  thinkingLevels = $state<Record<string, ThinkingLevel>>(loadThinkingMap())
-  /** Quota left as each CLI reports it; the picker only reads it. */
-  usage = $state<HarnessUsage[]>([])
-  private usageAt = 0
-  private usageRequest?: Promise<void>
+  favorites = $state.raw<Set<string>>(loadFavorites())
+  thinkingLevels = $state.raw<Record<string, ThinkingLevel>>(loadThinkingMap())
+  /** Quota left as each CLI reports it; shared with SidebarUsage. */
+  get usage(): HarnessUsage[] {
+    return sharedUsage.entries
+  }
+  set usage(next: HarnessUsage[]) {
+    sharedUsage.entries = next
+    sharedUsage.updatedAt = Date.now()
+  }
 
   /** Asks the CLIs for quota left, at most once a minute unless forced. */
   loadUsage(force = false) {
-    if (this.usageRequest) return this.usageRequest
-    if (!force && this.usageAt && Date.now() - this.usageAt < 60_000) return
-    this.usageRequest = (async () => {
-      try {
-        this.usage = (await ai.GetUsage() ?? []).filter(entry => entry.available)
-        this.usageAt = Date.now()
-      } catch {
-        /* Quota is a hint here; the sidebar reports failures. */
-      } finally {
-        this.usageRequest = undefined
-      }
-    })()
-    return this.usageRequest
+    return sharedUsage.load(force).then(() => undefined)
   }
 
   /** The window that limits a provider right now, when its CLI reports one. */

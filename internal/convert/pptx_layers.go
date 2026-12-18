@@ -20,10 +20,33 @@ type pptReader struct {
 	count, visited, content int
 }
 
+type pptLayerKey struct {
+	master *pptPart
+	theme  *pptPart
+}
+
+type pptCachedLayer struct {
+	hasBg         bool
+	bg            string
+	shapesLoaded  bool
+	elements      []presentations.Element
+	contentBytes  int
+}
+
 type pptPart struct {
 	root, tree      *wordNode
 	links           map[string]map[string]string
 	byIndex, byType map[string]*wordNode
+
+	// Pre-indexed theme/master lookup tables (populated once for shared parts).
+	clrMap        map[string]string
+	clrScheme     map[string]string
+	majorLatin    string
+	majorThaana   string
+	minorLatin    string
+	minorThaana   string
+	txStyles      *wordNode
+	layerCache    map[pptLayerKey]*pptCachedLayer
 }
 
 func (r *pptReader) read(name string, shared bool) (*pptPart, error) {
@@ -47,6 +70,47 @@ func (r *pptReader) read(name string, shared bool) (*pptPart, error) {
 				if ph := pptPlaceholder(sp); ph != nil {
 					p.byIndex[pptIndex(ph)] = sp
 					p.byType[pptType(ph)] = sp
+				}
+			}
+		}
+		if cm := root.child("clrMap"); cm != nil && len(cm.Attr) > 0 {
+			p.clrMap = make(map[string]string, len(cm.Attr))
+			for _, a := range cm.Attr {
+				p.clrMap[a.Name.Local] = a.Value
+			}
+		}
+		p.txStyles = root.child("txStyles")
+		if te := root.child("themeElements"); te != nil {
+			if cs := te.child("clrScheme"); cs != nil {
+				p.clrScheme = make(map[string]string, len(cs.children))
+				for _, entry := range cs.children {
+					val := entry.val("srgbClr")
+					if val == "" {
+						val = entry.child("sysClr").attr("lastClr")
+					}
+					if isHex6(val) {
+						p.clrScheme[entry.Name.Local] = "#" + val
+					}
+				}
+			}
+			if fs := te.child("fontScheme"); fs != nil {
+				if mj := fs.child("majorFont"); mj != nil {
+					p.majorLatin = mj.child("latin").attr("typeface")
+					for _, f := range mj.children {
+						if f.attr("script") == "Thaa" {
+							p.majorThaana = f.attr("typeface")
+							break
+						}
+					}
+				}
+				if mn := fs.child("minorFont"); mn != nil {
+					p.minorLatin = mn.child("latin").attr("typeface")
+					for _, f := range mn.children {
+						if f.attr("script") == "Thaa" {
+							p.minorThaana = f.attr("typeface")
+							break
+						}
+					}
 				}
 			}
 		}
@@ -102,6 +166,7 @@ func pptType(ph *wordNode) string {
 
 type pptPage struct {
 	layout, master *pptPart
+	themePart      *pptPart
 	theme          *wordNode
 }
 
@@ -139,24 +204,82 @@ func (r *pptReader) slide(ctx context.Context, slide *presentations.Slide, page 
 		}
 	}
 	slide.Hidden = pptFalse(page.root.attr("show"))
-	layers := pptPage{layout, master, theme.root.child("themeElements")}
-	for _, layer := range []*pptPart{master, layout, page} {
+	layers := pptPage{layout: layout, master: master, themePart: theme, theme: theme.root.child("themeElements")}
+	showMaster := !pptFalse(page.root.attr("showMasterSp")) && !pptFalse(layout.root.attr("showMasterSp"))
+
+	// Shared master & layout layers: resolve background and non-placeholder
+	// artwork once per (layer, master, theme) and clone elements per slide
+	// with fresh IDs while still enforcing per-deck element and content caps.
+	for _, layer := range []*pptPart{master, layout} {
 		if layer.tree == nil {
 			continue
 		}
-		bg := layer.root.child("cSld").child("bg")
-		if bg != nil {
-			slide.Background = layers.color(bg.child("bgPr").child("solidFill"))
-			if slide.Background == "" {
-				slide.Background = layers.color(bg.child("bgRef"))
+		cached := layer.layerCache[pptLayerKey{master: master, theme: theme}]
+		if cached == nil {
+			cached = &pptCachedLayer{}
+			if bg := layer.root.child("cSld").child("bg"); bg != nil {
+				cached.hasBg = true
+				cached.bg = layers.color(bg.child("bgPr").child("solidFill"))
+				if cached.bg == "" {
+					cached.bg = layers.color(bg.child("bgRef"))
+				}
 			}
+			if layer.layerCache == nil {
+				layer.layerCache = make(map[pptLayerKey]*pptCachedLayer, 1)
+			}
+			layer.layerCache[pptLayerKey{master: master, theme: theme}] = cached
 		}
-		if layer == master && (pptFalse(page.root.attr("showMasterSp")) || pptFalse(layout.root.attr("showMasterSp"))) {
+		if cached.hasBg {
+			slide.Background = cached.bg
+		}
+		if layer == master && !showMaster {
 			continue
 		}
-		if err := r.shapes(ctx, slide, layers, layer, layer.tree, canvas); err != nil {
-			return err
+		if !cached.shapesLoaded {
+			var tmp presentations.Slide
+			beforeContent := r.content
+			beforeCount := r.count
+			if err := r.shapes(ctx, &tmp, layers, layer, layer.tree, canvas); err != nil {
+				return err
+			}
+			cached.elements = tmp.Elements
+			cached.contentBytes = r.content - beforeContent
+			// Restore before charging uniformly below so slide 1 and slides 2..N
+			// follow the exact same accounting path.
+			r.content = beforeContent
+			r.count = beforeCount
+			cached.shapesLoaded = true
 		}
+		if len(cached.elements) > 0 {
+			for _, tmpl := range cached.elements {
+				el := tmpl
+				if tmpl.Style != nil {
+					st := *tmpl.Style
+					el.Style = &st
+				}
+				el.ID = presentations.NewID()
+				r.count++
+				if r.count > 20000 {
+					return fmt.Errorf("PPTX exceeds 20000 elements or 16 MiB content")
+				}
+				slide.Elements = append(slide.Elements, el)
+			}
+			r.content += cached.contentBytes
+			if r.content > MaxSourceBytes {
+				return fmt.Errorf("PPTX exceeds 20000 elements or 16 MiB content")
+			}
+		}
+	}
+
+	// Slide's own layer (unique per slide).
+	if bg := page.root.child("cSld").child("bg"); bg != nil {
+		slide.Background = layers.color(bg.child("bgPr").child("solidFill"))
+		if slide.Background == "" {
+			slide.Background = layers.color(bg.child("bgRef"))
+		}
+	}
+	if err := r.shapes(ctx, slide, layers, page, page.tree, canvas); err != nil {
+		return err
 	}
 	return nil
 }

@@ -1,8 +1,8 @@
 <script lang="ts">
-  import { dimensions, type Deck, type Slide } from './deck'
+  import { dimensions, type Deck, type ResolvedTheme, type Slide } from './deck'
   import { ensureSlideCSS, renderSlide, type MediaMode } from './render'
 
-  let { deck, slide, width, media = 'static', ids = false, label, mediaVersion = 0 }: {
+  let { deck, slide, width, media = 'static', ids = false, label, mediaVersion = 0, resolvedTheme }: {
     deck: Deck
     slide: Slide
     /** Rendered width in CSS pixels; the slide scales to fit. */
@@ -12,12 +12,14 @@
     label?: string
     /** Changes when vault media changes so images reload. */
     mediaVersion?: number
+    /** Pre-resolved theme hoisted by the workspace to avoid recomputing per thumbnail. */
+    resolvedTheme?: ResolvedTheme
   } = $props()
 
   ensureSlideCSS()
   const size = $derived(dimensions(deck.settings.size))
   const scale = $derived(Math.max(0.01, width / size[0]))
-  const markup = $derived(renderSlide(deck, slide, { media, ids, mediaVersion }))
+  const markup = $derived(renderSlide(deck, slide, { media, ids, mediaVersion }, resolvedTheme))
 </script>
 
 <div class="slide-view" role="img" aria-label={label} style:inline-size={width + 'px'} style:block-size={size[1] * scale + 'px'}>

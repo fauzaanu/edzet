@@ -98,10 +98,18 @@ type DataWriteResult struct {
 // writes in flight have put into temporary files so far.
 type scopeUsage struct {
 	mu       sync.Mutex
+	measured bool
 	used     int64
 	entries  int
 	reserved int64
 	writers  int
+}
+
+var dataCopyPool = sync.Pool{
+	New: func() any {
+		buf := make([]byte, dataCopyBuffer)
+		return &buf
+	},
 }
 
 type dataUpload struct {
@@ -290,6 +298,29 @@ func (j *jail) close() { _ = j.root.Close() }
 
 func isDataTemp(name string) bool { return strings.HasPrefix(strings.ToLower(name), dataTempPrefix) }
 
+// maxBytes validates session, permission, and scope and returns the byte quota
+// for that scope without touching the disk.
+func (d *DataStore) maxBytes(session *PluginSession, scope string) (int64, error) {
+	if session == nil || !ValidID(session.PluginID) {
+		return 0, sessionRefused("plugin session is not valid")
+	}
+	if !session.HasPermission(StoragePermission) {
+		return 0, sessionRefused("plugin " + session.PluginID + ` needs the "storage" permission`)
+	}
+	quota := d.limits()
+	switch scope {
+	case ScopeGlobal:
+		return quota.MaxGlobalBytes, nil
+	case ScopeVault:
+		if d.vault() == "" {
+			return 0, invalid("no vault is open, so there is no vault data")
+		}
+		return quota.MaxVaultBytes, nil
+	default:
+		return 0, invalid(`the data scope must be "vault" or "global"`)
+	}
+}
+
 // measure walks the folder when no write is in flight, and removes the
 // temporary files an earlier crash left behind. The caller holds state.mu.
 func (j *jail) measure() {
@@ -318,7 +349,31 @@ func (j *jail) measure() {
 	for _, name := range stale {
 		_ = j.root.Remove(filepath.FromSlash(name))
 	}
-	j.state.used, j.state.entries, j.state.reserved = used, entries, 0
+	j.state.used, j.state.entries, j.state.reserved, j.state.measured = used, entries, 0, true
+}
+
+// ensureMeasured runs measure lazily once per scope (or after a recursive
+// remove invalidated the incremental counters). The caller holds state.mu.
+func (j *jail) ensureMeasured() {
+	if j.state.measured || j.state.writers > 0 {
+		return
+	}
+	j.measure()
+}
+
+// countMissingDirs returns how many new directory entries MkdirAll(rel) will
+// create inside root.
+func countMissingDirs(root *os.Root, rel string) int {
+	if rel == "" || rel == "." {
+		return 0
+	}
+	segments := strings.Split(rel, "/")
+	for i := range segments {
+		if _, err := root.Lstat(filepath.FromSlash(strings.Join(segments[:i+1], "/"))); errors.Is(err, fs.ErrNotExist) {
+			return len(segments) - i
+		}
+	}
+	return 0
 }
 
 // noLinks refuses a path that crosses or names a symbolic link, or that goes
@@ -460,7 +515,7 @@ func (d *DataStore) Usage(session *PluginSession, scope string) (DataUsage, erro
 func (j *jail) roomForEntry() error {
 	j.state.mu.Lock()
 	defer j.state.mu.Unlock()
-	j.measure()
+	j.ensureMeasured()
 	if j.quota.MaxFileCount > 0 && j.state.entries+j.state.writers >= j.quota.MaxFileCount {
 		return dataFailure(ErrDataQuota, "this plugin stores too many files")
 	}
@@ -477,8 +532,16 @@ func (d *DataStore) Mkdir(session *PluginSession, scope, raw string) error {
 	if err := j.roomForEntry(); err != nil {
 		return err
 	}
+	created := countMissingDirs(j.root, rel)
 	if err := j.root.MkdirAll(filepath.FromSlash(rel), 0700); err != nil {
 		return invalid("the folder could not be created")
+	}
+	if created > 0 {
+		j.state.mu.Lock()
+		if j.state.measured {
+			j.state.entries += created
+		}
+		j.state.mu.Unlock()
 	}
 	return nil
 }
@@ -526,6 +589,21 @@ func (d *DataStore) Remove(session *PluginSession, scope, raw string, recursive 
 	if err != nil {
 		return dataFailure(model.ErrUnavailable, "the plugin data could not be removed")
 	}
+	j.state.mu.Lock()
+	if j.state.measured {
+		if info.IsDir() && recursive {
+			j.state.measured = false
+		} else {
+			j.state.entries--
+			if info.Mode().IsRegular() {
+				j.state.used -= info.Size()
+			}
+			if j.state.entries < 0 || j.state.used < 0 {
+				j.state.measured = false
+			}
+		}
+	}
+	j.state.mu.Unlock()
 	return nil
 }
 
@@ -552,8 +630,16 @@ func (d *DataStore) Rename(session *PluginSession, scope, from, to string) error
 	if target == source || strings.HasPrefix(target, source+"/") {
 		return invalid("a folder cannot move into itself")
 	}
+	created := countMissingDirs(j.root, path.Dir(target))
 	if err := j.root.MkdirAll(filepath.FromSlash(path.Dir(target)), 0700); err != nil {
 		return invalid("the folder could not be created")
+	}
+	if created > 0 {
+		j.state.mu.Lock()
+		if j.state.measured {
+			j.state.entries += created
+		}
+		j.state.mu.Unlock()
 	}
 	if err := j.root.Rename(filepath.FromSlash(source), filepath.FromSlash(target)); err != nil {
 		return dataFailure(model.ErrUnavailable, "the plugin data could not be renamed")
@@ -594,6 +680,7 @@ type dataWrite struct {
 	file    *os.File
 	hash    hash.Hash
 	credit  int64
+	isNew   bool
 	written int64
 	once    sync.Once
 }
@@ -606,32 +693,41 @@ func (d *DataStore) beginWrite(session *PluginSession, scope, raw string) (*data
 	}
 	name := filepath.FromSlash(rel)
 	var credit int64
-	info, err := j.root.Lstat(name)
+	info, statErr := j.root.Lstat(name)
+	isNew := statErr != nil
 	switch {
-	case err == nil && info.IsDir():
+	case statErr == nil && info.IsDir():
 		j.close()
 		return nil, invalid("the data path is a folder")
-	case err == nil:
+	case statErr == nil:
 		// The file this write replaces no longer counts once it is done.
 		credit = info.Size()
 	}
 	j.state.mu.Lock()
-	j.measure()
-	if err != nil && j.quota.MaxFileCount > 0 && j.state.entries+j.state.writers >= j.quota.MaxFileCount {
+	j.ensureMeasured()
+	if isNew && j.quota.MaxFileCount > 0 && j.state.entries+j.state.writers >= j.quota.MaxFileCount {
 		j.state.mu.Unlock()
 		j.close()
 		return nil, dataFailure(ErrDataQuota, "this plugin stores too many files")
 	}
 	j.state.writers++
 	j.state.mu.Unlock()
-	write := &dataWrite{jail: j, rel: rel, hash: sha256.New(), credit: credit}
+	write := &dataWrite{jail: j, rel: rel, hash: sha256.New(), credit: credit, isNew: isNew}
 	fail := func(message string) (*dataWrite, error) {
 		write.Abort()
 		return nil, dataFailure(model.ErrUnavailable, message)
 	}
 	dir := path.Dir(rel)
+	createdDirs := countMissingDirs(j.root, dir)
 	if err := j.root.MkdirAll(filepath.FromSlash(dir), 0700); err != nil {
 		return fail("the folder could not be created")
+	}
+	if createdDirs > 0 {
+		j.state.mu.Lock()
+		if j.state.measured {
+			j.state.entries += createdDirs
+		}
+		j.state.mu.Unlock()
 	}
 	suffix := make([]byte, 12)
 	if _, err := rand.Read(suffix); err != nil {
@@ -673,6 +769,12 @@ func (w *dataWrite) end(committed bool) {
 	state.reserved -= w.written
 	if committed {
 		state.used += w.written - w.credit
+		if w.isNew && state.measured {
+			state.entries++
+		}
+		if state.used < 0 {
+			state.measured = false
+		}
 	}
 	state.writers--
 	state.mu.Unlock()
@@ -735,7 +837,9 @@ func validSHA256(expected string) bool {
 
 // copyInto streams source into the write, stopping when ctx ends.
 func copyInto(ctx context.Context, write *dataWrite, source io.Reader, progress func(int64)) error {
-	buffer := make([]byte, dataCopyBuffer)
+	bufPtr := dataCopyPool.Get().(*[]byte)
+	defer dataCopyPool.Put(bufPtr)
+	buffer := *bufPtr
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -800,6 +904,10 @@ func (d *DataStore) RemovePlugin(pluginID string) error {
 	if err := root.RemoveAll(pluginID); err != nil {
 		return dataFailure(model.ErrUnavailable, "the plugin data could not be removed")
 	}
+	key := ScopeGlobal + "\x00" + d.globalDir + "\x00" + pluginID
+	d.mu.Lock()
+	delete(d.usage, key)
+	d.mu.Unlock()
 	return nil
 }
 
@@ -994,7 +1102,7 @@ func (d *DataStore) Middleware(next http.Handler) http.Handler {
 				writeNetJSON(w, map[string]int64{"received": written})
 				return
 			}
-			if usage, err := d.Usage(session, scope); err == nil && r.ContentLength > usage.QuotaBytes {
+			if quotaBytes, err := d.maxBytes(session, scope); err == nil && r.ContentLength > quotaBytes {
 				failData(w, dataFailure(ErrDataQuota, "this plugin's storage is full"))
 				return
 			}

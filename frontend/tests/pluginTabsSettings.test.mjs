@@ -313,7 +313,7 @@ test('document kinds are Document subtypes with a template, frontmatter defaults
   assert.match(tree, /\{#each subtypes as subtype \(subtype\.spec\.id\)\}/)
   assert.match(tree, /void inCard\(card, \(\) => createOfKind\(subtype\)\)/)
   assert.match(tree, /plugins\.createDocumentOfKind\(info\.spec\.id,/)
-  assert.match(tree, /data-kind=\{kindBadge\(document\.kind\)\} title=\{kindTitle\(document\)\}/)
+  assert.match(tree, /\{@const badge = kindBadge\(document\.kind\)\}[^]*?\{@const kindLabel = kindTitle\(document\)\}[^]*?data-kind=\{badge\} title=\{kindLabel\}/)
 
   await h.use(kanban({ revision: 3, enabled: false }))
   assert.deepEqual(h.plugins.documentKindList, [])

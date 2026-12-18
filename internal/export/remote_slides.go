@@ -41,6 +41,32 @@ func RemoteSlides(ctx context.Context, deck presentations.Deck, disk *vault.Disk
 	return renderPagedPDF(ctx, markup)
 }
 
+// RemoteSlideSingle renders one slide from deck as a single-page PDF and
+// returns its PDF point dimensions.
+func RemoteSlideSingle(ctx context.Context, deck presentations.Deck, index int, disk *vault.Disk) ([]byte, PageDim, error) {
+	if index < 0 || index >= len(deck.Slides) || len(deck.Slides) > presentations.MaxSlides {
+		return nil, PageDim{}, errors.New("invalid slide index")
+	}
+	single := deck
+	single.Slides = []presentations.Slide{deck.Slides[index]}
+	markup, err := remoteSlideHTML(ctx, single, disk)
+	if err != nil {
+		return nil, PageDim{}, err
+	}
+	pdf, err := renderPagedPDF(ctx, markup)
+	if err != nil {
+		return nil, PageDim{}, err
+	}
+	w, h := presentations.Dimensions(deck.Settings.Size)
+	return pdf, PageDim{Width: w * 0.75, Height: h * 0.75}, nil
+}
+
+// RemoteSlideDimensions returns the slide count and PDF point dimensions for deck.
+func RemoteSlideDimensions(deck presentations.Deck) (int, PageDim) {
+	w, h := presentations.Dimensions(deck.Settings.Size)
+	return len(deck.Slides), PageDim{Width: w * 0.75, Height: h * 0.75}
+}
+
 func remoteSlideHTML(ctx context.Context, deck presentations.Deck, disk *vault.Disk) ([]byte, error) {
 	if len(deck.Slides) == 0 || len(deck.Slides) > presentations.MaxSlides {
 		return nil, errors.New("invalid slide count")
@@ -81,16 +107,22 @@ html,body {margin:0;print-color-adjust:exact;-webkit-print-color-adjust:exact}
 .ez-slide:first-child {break-before:auto}
 `, width, height)
 	remaining := maxPDFMedia
+	mediaCache := make(map[string]string)
 	mediaURL := func(name string) string {
 		if disk == nil || !strings.HasPrefix(name, "assets/") {
 			return ""
 		}
+		if cached, ok := mediaCache[name]; ok {
+			return cached
+		}
 		file, kind, err := disk.OpenMedia(name)
 		if err != nil {
+			mediaCache[name] = ""
 			return ""
 		}
 		defer file.Close()
 		if kind.Kind != "image" {
+			mediaCache[name] = ""
 			return ""
 		}
 		info, err := file.Stat()
@@ -99,14 +131,32 @@ html,body {margin:0;print-color-adjust:exact;-webkit-print-color-adjust:exact}
 		}
 		data := make([]byte, info.Size())
 		if _, err := io.ReadFull(file, data); err != nil {
+			mediaCache[name] = ""
 			return ""
 		}
 		// SVG is always an inert image data URL, never inline markup.
 		if kind.MIME != "image/svg+xml" && http.DetectContentType(data) != kind.MIME {
+			mediaCache[name] = ""
 			return ""
 		}
+		mime := kind.MIME
+		if mime != "image/svg+xml" {
+			data, mime = downscaleRemoteImage(data, mime, remoteImageMaxEdge)
+		}
+		if len(data) > remaining {
+			panic(vm.NewTypeError("slide media too large"))
+		}
 		remaining -= len(data)
-		return "data:" + kind.MIME + ";base64," + base64.StdEncoding.EncodeToString(data)
+		prefix := "data:" + mime + ";base64,"
+		var uri strings.Builder
+		uri.Grow(len(prefix) + base64.StdEncoding.EncodedLen(len(data)))
+		uri.WriteString(prefix)
+		enc := base64.NewEncoder(base64.StdEncoding, &uri)
+		_, _ = enc.Write(data)
+		_ = enc.Close()
+		out := uri.String()
+		mediaCache[name] = out
+		return out
 	}
 	emit := func(html string) {
 		if buf.Len()+len(html) > MaxMarkup {

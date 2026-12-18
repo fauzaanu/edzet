@@ -46,10 +46,12 @@
     const panel: HTMLDivElement = surface
     panel.showPopover()
 
+    const rtl = getComputedStyle(anchor).direction === 'rtl'
+    let raf = 0
+
     function position() {
+      // Batch all DOM reads before any style writes to avoid forced synchronous reflow.
       const rect = anchor.getBoundingClientRect()
-      // Keep a 12px cushion from every viewport edge so a popover never
-      // hugs the window frame.
       const edge = 12
       const gap = 6
       const bottom = document.documentElement.clientHeight - edge
@@ -59,31 +61,52 @@
         return
       }
 
-      // Open rail menus toward the canvas, with a vertical fallback on narrow windows.
       const rail = anchor.closest('.masthead.docked')
-      if (rail) {
-        const bounds = rail.getBoundingClientRect()
-        const width = panel.getBoundingClientRect().width
-        const left = rail.classList.contains('onRight') ? bounds.left - gap - width : bounds.right + gap
+      const railBounds = rail?.getBoundingClientRect()
+      const panelRect = panel.getBoundingClientRect()
+      const scrollHeight = panel.scrollHeight
+      const width = panelRect.width
+
+      // Open rail menus toward the canvas, with a vertical fallback on narrow windows.
+      if (rail && railBounds) {
+        const left = rail.classList.contains('onRight') ? railBounds.left - gap - width : railBounds.right + gap
         if (left >= edge && left + width <= right) {
-          panel.style.maxHeight = Math.max(0, bottom - edge) + 'px'
+          const maxH = Math.max(0, bottom - edge)
+          const height = Math.min(scrollHeight || panelRect.height, maxH)
+          panel.style.maxHeight = maxH + 'px'
           panel.style.left = left + 'px'
-          panel.style.top = Math.max(edge, Math.min(rect.top, bottom - panel.getBoundingClientRect().height)) + 'px'
+          panel.style.top = Math.max(edge, Math.min(rect.top, bottom - height)) + 'px'
           return
         }
       }
       const below = bottom - rect.bottom - gap
       const above = rect.top - gap - edge
-      const needed = panel.scrollHeight + 2
+      const needed = scrollHeight + 2
       const placeAbove = needed > below && above > below
-      panel.style.setProperty('--entry-y', placeAbove ? '2px' : '-2px')
-      panel.style.maxHeight = Math.max(0, placeAbove ? above : below) + 'px'
-      const { width, height } = panel.getBoundingClientRect()
-      const rtl = getComputedStyle(anchor).direction === 'rtl'
+      const maxH = Math.max(0, placeAbove ? above : below)
+      const height = Math.min(scrollHeight || panelRect.height, maxH)
       const left = rtl ? rect.right - width : rect.left
-      panel.style.left = Math.max(edge, Math.min(left, right - width)) + 'px'
+      const clampedLeft = Math.max(edge, Math.min(left, right - width))
       const top = placeAbove ? rect.top - gap - height : rect.bottom + gap
-      panel.style.top = Math.max(edge, Math.min(top, bottom - height)) + 'px'
+      const clampedTop = Math.max(edge, Math.min(top, bottom - height))
+
+      panel.style.setProperty('--entry-y', placeAbove ? '2px' : '-2px')
+      panel.style.maxHeight = maxH + 'px'
+      panel.style.left = clampedLeft + 'px'
+      panel.style.top = clampedTop + 'px'
+    }
+
+    function schedulePosition() {
+      if (raf) return
+      raf = requestAnimationFrame(() => {
+        raf = 0
+        position()
+      })
+    }
+
+    function onScroll(event: Event) {
+      if (event.target instanceof Node && panel.contains(event.target)) return
+      schedulePosition()
     }
 
     function outside(event: Event) {
@@ -105,19 +128,20 @@
     const initialFocus = first ?? panel
     initialFocus.focus({ preventScroll: true })
 
-    const observer = new ResizeObserver(position)
+    const observer = new ResizeObserver(schedulePosition)
     observer.observe(anchor)
     observer.observe(panel)
     if (panel.firstElementChild) observer.observe(panel.firstElementChild)
-    window.addEventListener('resize', position)
-    window.addEventListener('scroll', position, true)
+    window.addEventListener('resize', schedulePosition)
+    window.addEventListener('scroll', onScroll, true)
     document.addEventListener('pointerdown', outside, true)
     document.addEventListener('focusin', outside, true)
     document.addEventListener('keydown', escape, true)
     return () => {
+      if (raf) cancelAnimationFrame(raf)
       observer.disconnect()
-      window.removeEventListener('resize', position)
-      window.removeEventListener('scroll', position, true)
+      window.removeEventListener('resize', schedulePosition)
+      window.removeEventListener('scroll', onScroll, true)
       document.removeEventListener('pointerdown', outside, true)
       document.removeEventListener('focusin', outside, true)
       document.removeEventListener('keydown', escape, true)

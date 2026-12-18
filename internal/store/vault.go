@@ -48,10 +48,25 @@ func (s *Store) RemoveVaultRoot(ctx context.Context, id string) error {
 	return err
 }
 
+// VaultRoot returns the vault folder path for a single project.
+func (s *Store) VaultRoot(ctx context.Context, projectID string) (string, error) {
+	var path string
+	err := s.reader().QueryRowContext(ctx, "SELECT path FROM vault_roots WHERE project_id = ?", projectID).Scan(&path)
+	return path, classify(err)
+}
+
+// VaultEntryByID returns the indexed vault entry for a single document or folder by primary key.
+func (s *Store) VaultEntryByID(ctx context.Context, id string) (VaultEntry, error) {
+	var e VaultEntry
+	err := s.reader().QueryRowContext(ctx, "SELECT id, project_id, path, directory, file_key, hash FROM vault_entries WHERE id = ?", id).
+		Scan(&e.ID, &e.ProjectID, &e.Path, &e.Directory, &e.Key, &e.Hash)
+	return e, classify(err)
+}
+
 // VaultDocumentEntry returns the indexed file for a single live document.
 func (s *Store) VaultDocumentEntry(ctx context.Context, project, id string) (VaultEntry, error) {
 	e := VaultEntry{ID: id, ProjectID: project}
-	err := s.reader().QueryRowContext(ctx, "SELECT path, hash FROM vault_entries WHERE project_id = ? AND id = ? AND directory = 0", project, id).Scan(&e.Path, &e.Hash)
+	err := s.reader().QueryRowContext(ctx, "SELECT path, file_key, hash FROM vault_entries WHERE project_id = ? AND id = ? AND directory = 0", project, id).Scan(&e.Path, &e.Key, &e.Hash)
 	return e, err
 }
 

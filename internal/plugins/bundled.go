@@ -15,10 +15,25 @@ import (
 //go:embed bundled
 var bundledFiles embed.FS
 
+// bundledDeckPacks holds pre-parsed deck packs for one bundled plugin.
+type bundledDeckPacks struct {
+	themes   []DeckThemePack
+	layouts  []DeckLayoutPack
+	starters []DeckStarterPack
+	warnings []string
+}
+
 // bundledSet is a read-only collection of plugins held in the binary.
 type bundledSet struct {
-	ids   []string
-	roots map[string]fs.FS
+	ids        []string
+	roots      map[string]fs.FS
+	manifests  map[string]cachedManifest
+	skills     map[string][]string
+	allSkills  []BundledSkill
+	skillOwner map[string]string
+
+	deckOnce sync.Once
+	decks    map[string]bundledDeckPacks
 }
 
 var builtins = sync.OnceValue(func() *bundledSet {
@@ -31,7 +46,12 @@ var builtins = sync.OnceValue(func() *bundledSet {
 
 // newBundledSet indexes every valid plugin folder at the top of files.
 func newBundledSet(files fs.FS) *bundledSet {
-	set := &bundledSet{roots: map[string]fs.FS{}}
+	set := &bundledSet{
+		roots:      map[string]fs.FS{},
+		manifests:  map[string]cachedManifest{},
+		skills:     map[string][]string{},
+		skillOwner: map[string]string{},
+	}
 	entries, err := fs.ReadDir(files, ".")
 	if err != nil {
 		return set
@@ -46,13 +66,42 @@ func newBundledSet(files fs.FS) *bundledSet {
 			continue
 		}
 		set.roots[id] = root
-		if manifest, err := set.manifest(id); err != nil || manifest.ID != id {
+		manifest, err := readManifestFrom(func(name string) (io.ReadCloser, error) { return set.open(id, name) })
+		if err != nil || manifest.ID != id {
 			delete(set.roots, id)
 			continue
 		}
+		set.manifests[id] = cachedManifest{manifest: manifest}
 		set.ids = append(set.ids, id)
 	}
 	slices.Sort(set.ids)
+	for _, id := range set.ids {
+		names := skillNames(set.roots[id])
+		if len(names) == 0 {
+			continue
+		}
+		set.skills[id] = names
+		for _, name := range names {
+			sub, err := fs.Sub(set.roots[id], skillsDirectory+"/"+name)
+			if err == nil {
+				set.allSkills = append(set.allSkills, BundledSkill{Name: name, Plugin: id, Root: sub})
+			}
+		}
+	}
+	slices.SortFunc(set.allSkills, func(a, b BundledSkill) int {
+		if a.Name < b.Name {
+			return -1
+		}
+		if a.Name > b.Name {
+			return 1
+		}
+		return 0
+	})
+	for _, item := range set.allSkills {
+		if _, exists := set.skillOwner[item.Name]; !exists {
+			set.skillOwner[item.Name] = item.Plugin
+		}
+	}
 	return set
 }
 
@@ -92,10 +141,21 @@ func (s *bundledSet) read(id, name string) ([]byte, error) {
 }
 
 func (s *bundledSet) manifest(id string) (Manifest, error) {
-	if !s.has(id) {
+	if s == nil {
 		return Manifest{}, invalid("built-in plugin %s is not part of this Edzet version", id)
 	}
-	return readManifestFrom(func(name string) (io.ReadCloser, error) { return s.open(id, name) })
+	cached, ok := s.manifests[id]
+	if !ok {
+		return Manifest{}, invalid("built-in plugin %s is not part of this Edzet version", id)
+	}
+	return cached.copy(), nil
+}
+
+func (s *bundledSet) skillNames(id string) []string {
+	if s == nil {
+		return nil
+	}
+	return slices.Clone(s.skills[id])
 }
 
 // files lists the regular files of a bundled plugin.

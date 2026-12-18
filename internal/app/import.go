@@ -188,7 +188,7 @@ func (w *Workspace) importDocument(ctx context.Context, opened model.OpenFolder,
 				}
 			}
 		}
-		if err := files.syncDocument(ctx, tx, disk, result, store.VaultEntry{}, nil, index, file); err != nil {
+		if _, err := files.syncDocument(ctx, tx, disk, result, store.VaultEntry{}, nil, index, file); err != nil {
 			return vaultFailure(err)
 		}
 		if folderID != "" {
@@ -280,7 +280,7 @@ func (w *Workspace) ImportPluginDocument(ctx context.Context, folderID, title, c
 		if err != nil {
 			return err
 		}
-		if err := files.syncDocument(ctx, tx, disk, result, store.VaultEntry{}, nil, index, file); err != nil {
+		if _, err := files.syncDocument(ctx, tx, disk, result, store.VaultEntry{}, nil, index, file); err != nil {
 			return vaultFailure(err)
 		}
 		if folderID != "" {

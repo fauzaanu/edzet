@@ -156,37 +156,60 @@
   // ---------------------------------------------------------------- tabs
 
   function layoutTabs(scope, every) {
+    if (!scope.querySelector('.ez-tab')) return;
+    const groups = [];
     for (const para of scope.querySelectorAll('[data-ez-tabs], .ez-p, .ez-h, .ez-li-body')) {
       const tabs = para.querySelectorAll(':scope .ez-tab');
       if (!tabs.length) continue;
-      const stops = parseTabs(para.getAttribute('data-ez-tabs'));
-      const rtl = getComputedStyle(para).direction === 'rtl';
-      const box = para.getBoundingClientRect();
-      const style = getComputedStyle(para);
-      const padStart = parseFloat(rtl ? style.paddingRight : style.paddingLeft) || 0;
-      for (const tab of tabs) {
+      groups.push({ para, tabs, stops: parseTabs(para.getAttribute('data-ez-tabs')) });
+    }
+    if (!groups.length) return;
+    // Phase 1 (writes): reset all tabs across all paragraphs before measuring.
+    for (const g of groups) {
+      for (const tab of g.tabs) {
         tab.style.display = 'inline-block';
         tab.style.width = '0px';
         tab.textContent = '';
       }
-      for (const tab of tabs) {
-        const r = tab.getBoundingClientRect();
-        const at = rtl ? box.right - padStart - r.right : r.left - box.left - padStart;
-        const stop = nextStop(stops, at, every);
-        let width = stop.pos - at;
-        if (stop.align === 'end' || stop.align === 'center' || stop.align === 'right' || stop.align === 'decimal') {
-          const seg = segmentWidth(tab);
-          width -= stop.align === 'center' ? seg / 2 : seg;
-        }
-        width = Math.max(0, width);
-        tab.style.width = width + 'px';
-        if (stop.leader && stop.leader !== 'none') {
-          tab.classList.add('ez-tab-leader');
-          const dash = { dot: 'dotted', hyphen: 'dashed', underscore: 'solid', middleDot: 'dotted' }[stop.leader] || 'dotted';
-          tab.style.borderBottom = '1px ' + dash + ' currentColor';
-          tab.style.verticalAlign = 'baseline';
-          tab.style.height = '0.3em';
-        }
+    }
+    const applyTab = (tab, width, stop) => {
+      tab.style.width = width + 'px';
+      if (stop.leader && stop.leader !== 'none') {
+        tab.classList.add('ez-tab-leader');
+        const dash = { dot: 'dotted', hyphen: 'dashed', underscore: 'solid', middleDot: 'dotted' }[stop.leader] || 'dotted';
+        tab.style.borderBottom = '1px ' + dash + ' currentColor';
+        tab.style.verticalAlign = 'baseline';
+        tab.style.height = '0.3em';
+      }
+    };
+    const computeTab = (tab, g) => {
+      const r = tab.getBoundingClientRect();
+      const at = g.rtl ? g.box.right - g.padStart - r.right : r.left - g.box.left - g.padStart;
+      const stop = nextStop(g.stops, at, every);
+      let width = stop.pos - at;
+      if (stop.align === 'end' || stop.align === 'center' || stop.align === 'right' || stop.align === 'decimal') {
+        const seg = segmentWidth(tab);
+        width -= stop.align === 'center' ? seg / 2 : seg;
+      }
+      return { width: Math.max(0, width), stop };
+    };
+    // Phase 2 (reads): read paragraph geometry and first tab stop in one batch.
+    const firstWrites = [];
+    for (const g of groups) {
+      const style = getComputedStyle(g.para);
+      g.rtl = style.direction === 'rtl';
+      g.padStart = parseFloat(g.rtl ? style.paddingRight : style.paddingLeft) || 0;
+      g.box = g.para.getBoundingClientRect();
+      const res = computeTab(g.tabs[0], g);
+      firstWrites.push([g.tabs[0], res.width, res.stop]);
+    }
+    // Phase 3 (writes): apply first tab widths in one batch.
+    for (const [tab, width, stop] of firstWrites) applyTab(tab, width, stop);
+    // Phase 4: paragraphs with multiple tabs depend on prior tab widths.
+    for (const g of groups) {
+      for (let i = 1; i < g.tabs.length; i++) {
+        const res = computeTab(g.tabs[i], g);
+        applyTab(g.tabs[i], res.width, res.stop);
       }
     }
   }
@@ -293,7 +316,7 @@
       notes.style.flex = '0 0 auto';
       body.append(flow, notes);
       page.append(body);
-      const info = { el: page, flow, notes, noteList: null, section: s, sectionIndex: this.sectionIndex, refs: [] };
+      const info = { el: page, flow, notes, noteList: null, section: s, sectionIndex: this.sectionIndex, refs: [], flowBox: null };
       this.pages.push(info);
       this.root.append(page);
       this.page = info;
@@ -302,7 +325,8 @@
     }
 
     flowRect() {
-      return this.page.flow.getBoundingClientRect();
+      if (!this.page.flowBox) this.page.flowBox = this.page.flow.getBoundingClientRect();
+      return this.page.flowBox;
     }
 
     // With pre-wrap, a line's trailing spaces hang outside the inline
@@ -362,6 +386,7 @@
         page.noteList = ol;
       }
       page.noteList.append(li);
+      page.flowBox = null;
     }
 
     placeNotes(node) {
@@ -377,6 +402,7 @@
         if (this.overflowing(null)) {
           // Word continues a footnote that does not fit on the next page.
           li.remove();
+          this.page.flowBox = null;
           this.carry.push(li);
         }
       }
@@ -476,11 +502,45 @@
       if (thead) head.append(thead);
       const body = this.doc.createElement('tbody');
       head.append(body);
+      // Exponential galloping + binary search over row count: O(log R) reflows
+      // instead of O(R) synchronous table re-layouts.
+      let cur = 0;
+      const setRowCount = (target) => {
+        if (target > cur) {
+          const frag = this.doc.createDocumentFragment();
+          for (let j = cur; j < target; j++) frag.append(rows[j]);
+          body.append(frag);
+        } else if (target < cur) {
+          for (let j = cur - 1; j >= target; j--) rows[j].remove();
+        }
+        cur = target;
+      };
       let fitted = 0;
-      for (const row of rows) {
-        body.append(row);
-        if (this.overflowing(head)) { row.remove(); break; }
-        fitted++;
+      setRowCount(1);
+      if (!this.overflowing(head)) {
+        let lo = 1;
+        let hi = rows.length;
+        let step = 1;
+        while (lo < rows.length) {
+          const probe = Math.min(rows.length, lo + step);
+          setRowCount(probe);
+          if (!this.overflowing(head)) {
+            lo = probe;
+            step *= 2;
+          } else {
+            hi = probe - 1;
+            break;
+          }
+        }
+        while (lo < hi) {
+          const mid = (lo + hi + 1) >> 1;
+          setRowCount(mid);
+          if (!this.overflowing(head)) lo = mid; else hi = mid - 1;
+        }
+        setRowCount(lo);
+        fitted = lo;
+      } else {
+        setRowCount(0);
       }
       if (!fitted) {
         // put the table back untouched
@@ -525,12 +585,41 @@
     }
 
     splitText(el) {
-      const total = el.textContent.length;
+      // Collect text nodes once instead of creating a new TreeWalker on every
+      // binary-search probe.
+      const nodes = [];
+      const ends = [];
+      const parts = [];
+      let total = 0;
+      const walker = this.doc.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+        nodes.push(n);
+        total += n.data.length;
+        ends.push(total);
+        parts.push(n.data);
+      }
       if (total < 2) return null;
+      const text = parts.length === 1 ? parts[0] : parts.join('');
+      const pointAt = (offset) => {
+        if (!nodes.length) return [el, el.childNodes.length];
+        if (offset > total) {
+          const last = nodes[nodes.length - 1];
+          return [last, last.data.length];
+        }
+        let lo = 0;
+        let hi = nodes.length - 1;
+        while (lo < hi) {
+          const mid = (lo + hi) >> 1;
+          if (ends[mid] < offset) lo = mid + 1; else hi = mid;
+        }
+        const prevEnd = lo > 0 ? ends[lo - 1] : 0;
+        return [nodes[lo], offset - prevEnd];
+      };
+      const box = this.flowRect();
       const range = this.doc.createRange();
       const upTo = (k) => {
         range.setStart(el, 0);
-        const [n, o] = this.textPoint(el, k);
+        const [n, o] = pointAt(k);
         range.setEnd(n, o);
         return range;
       };
@@ -539,11 +628,10 @@
       let hi = total;
       while (lo < hi) {
         const mid = Math.ceil((lo + hi) / 2);
-        if (this.rangeFits(upTo(mid))) lo = mid; else hi = mid - 1;
+        if (this.rangeFits(upTo(mid), box)) lo = mid; else hi = mid - 1;
       }
       let k = lo;
       // back off to a line break opportunity
-      const text = el.textContent;
       if (k > 0 && k < total && !/\s/.test(text[k]) && !/\s/.test(text[k - 1])) {
         let j = k;
         while (j > 0 && !/\s/.test(text[j - 1])) j--;
@@ -611,12 +699,21 @@
       return items;
     }
 
-    async run(source) {
+    async run(source, meta) {
       this.collectNotes(source);
       const items = this.flatten(source);
       source.remove();
       if (!this.newPage()) return;
       const queue = items;
+      const contentWidth = this.cfg.width - this.cfg.margin.start - this.cfg.margin.end;
+      const canBatchPage = () => {
+        const s = this.page.section;
+        return meta && s.columns === 1 &&
+          s.width === this.cfg.width &&
+          s.margin.start === this.cfg.margin.start &&
+          s.margin.end === this.cfg.margin.end &&
+          s.verticalAlign !== 'center' && s.verticalAlign !== 'bottom';
+      };
       let i = 0;
       while (i < queue.length) {
         const item = queue[i];
@@ -639,13 +736,45 @@
           i++;
           continue;
         }
+        // Batch-append consecutive blocks conservatively estimated to fit on an
+        // empty single-column page, turning ~30 reflows/page into 1 reflow.
+        if (this.empty() && canBatchPage()) {
+          const box = this.flowRect();
+          const budget = box.height * 0.85;
+          let sum = 0;
+          let end = i;
+          while (end < queue.length) {
+            const q = queue[end];
+            if (q.section) break;
+            const n = q.node;
+            if (n.nodeType !== 1) break;
+            const m = meta.get(n);
+            if (!m || m.pageBreak || m.breakBefore || m.hasFn || m.w > contentWidth - 1 || m.h <= 0) break;
+            if (sum + m.h > budget) break;
+            sum += m.h;
+            end++;
+          }
+          if (end - i >= 2) {
+            const frag = this.doc.createDocumentFragment();
+            for (let k = i; k < end; k++) frag.append(queue[k].node);
+            this.page.flow.append(frag);
+            const lastNode = queue[end - 1].node;
+            const lastRect = lastNode.getBoundingClientRect();
+            if (!this.outsideFlow(lastRect, box) && !this.overflowing(this.page.flow)) {
+              i = end;
+              continue;
+            }
+            for (let k = end - 1; k >= i; k--) queue[k].node.remove();
+          }
+        }
         const node = item.node;
-        if (node.nodeType === 1 && node.matches('.ez-pagebreak, [data-ez-break="page"]')) {
+        const m = meta && node.nodeType === 1 ? meta.get(node) : null;
+        if (node.nodeType === 1 && (m ? m.pageBreak : node.matches('.ez-pagebreak, [data-ez-break="page"]'))) {
           if (!this.newPage()) return;
           i++;
           continue;
         }
-        if (node.nodeType === 1 && getComputedStyle(node).breakBefore === 'page' && !this.empty()) {
+        if (node.nodeType === 1 && !this.empty() && (m ? m.breakBefore : getComputedStyle(node).breakBefore === 'page')) {
           if (!this.newPage()) return;
         }
         this.page.flow.append(node);
@@ -894,9 +1023,10 @@
     for (const a of original.attributes) if (a.name !== 'class' && a.name !== 'id') host.setAttribute(a.name, a.value);
     host.classList.add('ez-doc');
     original.replaceWith(host);
-    const pristine = original.cloneNode(true);
+    // Only clone the entire DOM when a second pass is needed for page refs.
+    const pristine = original.querySelector('[data-ez-pageref]') ? original.cloneNode(true) : null;
 
-    // tab stops are measured once at the page content width
+    // tab stops and initial block heights are measured once at the page content width
     const contentWidth = cfg.width - cfg.margin.start - cfg.margin.end;
     const measure = (src) => {
       const probe = doc.createElement('div');
@@ -904,25 +1034,48 @@
       probe.append(src);
       host.append(probe);
       layoutTabs(src, 48);
+      const hasNotes = !!src.querySelector('.ez-footnotes');
+      const meta = new WeakMap();
+      const collectMeta = (parent) => {
+        for (const child of parent.children) {
+          if (child.matches('header.ez-header, footer.ez-footer, .ez-footnotes')) continue;
+          if (child.matches('section.ez-section')) {
+            collectMeta(child);
+            continue;
+          }
+          const r = child.getBoundingClientRect();
+          const cs = getComputedStyle(child);
+          const mt = parseFloat(cs.marginTop) || 0;
+          const mb = parseFloat(cs.marginBottom) || 0;
+          meta.set(child, {
+            h: r.height + mt + mb,
+            w: r.width,
+            pageBreak: child.matches('.ez-pagebreak, [data-ez-break="page"]'),
+            breakBefore: cs.breakBefore === 'page',
+            hasFn: hasNotes && (child.matches('sup.ez-fnref') || !!child.querySelector('sup.ez-fnref')),
+          });
+        }
+      };
+      collectMeta(src);
       probe.remove();
-      return src;
+      return { src, meta };
     };
 
     let run = async (src) => {
       while (host.firstChild) host.firstChild.remove();
       const p = new Paginator(host, cfg);
-      await p.run(measure(src));
+      const measured = measure(src);
+      await p.run(measured.src, measured.meta);
       return p;
     };
 
     let p = await run(original);
     let nums = p.decorate();
     let anchors = p.anchors();
-    if (pristine.querySelector('[data-ez-pageref]')) {
+    if (pristine) {
       // second pass: lay out again with the page numbers in place
-      const again = pristine.cloneNode(true);
-      fillPageRefs(again, anchors, nums);
-      p = await run(again);
+      fillPageRefs(pristine, anchors, nums);
+      p = await run(pristine);
       nums = p.decorate();
       anchors = p.anchors();
       if (fillPageRefs(host, anchors, nums)) p.warnings.push({ code: 'pageref_shift', message: 'Page references were updated after the final layout.' });

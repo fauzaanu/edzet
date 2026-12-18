@@ -60,17 +60,25 @@ func (s *Store) ProjectCounts(ctx context.Context, ids []string) (map[string]mod
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.reader().QueryContext(ctx, visibleDocuments+`
-        , requested AS (SELECT value AS id FROM json_each(?)),
+	rows, err := s.reader().QueryContext(ctx, `WITH RECURSIVE requested AS (SELECT value AS id FROM json_each(?)),
+        scoped_folders AS (
+            SELECT f.id FROM folders f JOIN projects p ON p.id = f.project_id
+            WHERE f.project_id IN (SELECT id FROM requested) AND f.parent_id IS NULL AND f.deleted_at IS NULL AND p.deleted_at IS NULL
+            UNION ALL
+            SELECT child.id FROM folders child JOIN scoped_folders parent ON child.parent_id = parent.id
+            WHERE child.deleted_at IS NULL
+        ),
         files AS (
-            SELECT project_id,
-                COUNT(*) FILTER (WHERE kind NOT IN ('presentation', 'spreadsheet', 'browser', 'canvas')) AS docs,
-                COUNT(*) FILTER (WHERE kind = 'presentation') AS slides,
-                COUNT(*) FILTER (WHERE kind = 'spreadsheet') AS sheets,
-                COUNT(*) FILTER (WHERE kind = 'browser') AS browsers,
-                COUNT(*) FILTER (WHERE kind = 'canvas') AS canvases
-            FROM visible_documents WHERE project_id IN (SELECT id FROM requested)
-            GROUP BY project_id
+            SELECT d.project_id,
+                COUNT(*) FILTER (WHERE d.kind NOT IN ('presentation', 'spreadsheet', 'browser', 'canvas')) AS docs,
+                COUNT(*) FILTER (WHERE d.kind = 'presentation') AS slides,
+                COUNT(*) FILTER (WHERE d.kind = 'spreadsheet') AS sheets,
+                COUNT(*) FILTER (WHERE d.kind = 'browser') AS browsers,
+                COUNT(*) FILTER (WHERE d.kind = 'canvas') AS canvases
+            FROM documents d JOIN projects p ON p.id = d.project_id
+            WHERE d.project_id IN (SELECT id FROM requested) AND d.deleted_at IS NULL AND p.deleted_at IS NULL
+              AND (d.folder_id IS NULL OR d.folder_id IN (SELECT id FROM scoped_folders))
+            GROUP BY d.project_id
         )
         SELECT p.id, COALESCE(f.docs, 0), COALESCE(f.slides, 0), COALESCE(f.sheets, 0), COALESCE(f.browsers, 0), COALESCE(f.canvases, 0),
             (SELECT COUNT(*) FROM chat_threads t WHERE t.project_id = p.id
@@ -145,6 +153,7 @@ const visibleFolders = `WITH RECURSIVE visible_folders AS (
 ) `
 
 const folderColumns = recordColumns + ", project_id, parent_id, name, position"
+const folderColumnsQualified = "f.id, f.version, f.created_at, f.updated_at, f.deleted_at, f.project_id, f.parent_id, f.name, f.position"
 
 func scanFolder(row scanner) (model.Folder, error) {
 	var f model.Folder
@@ -153,7 +162,17 @@ func scanFolder(row scanner) (model.Folder, error) {
 }
 
 func getFolder(ctx context.Context, db reader, id string) (model.Folder, error) {
-	return scanFolder(db.QueryRowContext(ctx, visibleFolders+"SELECT "+folderColumns+" FROM visible_folders WHERE id = ?", id))
+	return scanFolder(db.QueryRowContext(ctx, "SELECT "+folderColumnsQualified+`
+		FROM folders f JOIN projects p ON p.id = f.project_id
+		WHERE f.id = ?1 AND f.deleted_at IS NULL AND p.deleted_at IS NULL
+		AND (f.parent_id IS NULL OR EXISTS (
+			WITH RECURSIVE anc(id, parent_id) AS (
+				SELECT id, parent_id FROM folders WHERE id = f.parent_id AND deleted_at IS NULL
+				UNION ALL
+				SELECT pf.id, pf.parent_id FROM folders pf JOIN anc a ON pf.id = a.parent_id WHERE pf.deleted_at IS NULL
+			)
+			SELECT 1 FROM anc WHERE parent_id IS NULL
+		))`, id))
 }
 
 func (s *Store) GetFolder(ctx context.Context, id string) (model.Folder, error) {
@@ -161,8 +180,22 @@ func (s *Store) GetFolder(ctx context.Context, id string) (model.Folder, error) 
 }
 
 func (s *Store) ListFolders(ctx context.Context, projectID string, parentID *string) ([]model.Folder, error) {
-	return list(ctx, s.reader(), scanFolder, visibleFolders+"SELECT "+folderColumns+
-		" FROM visible_folders WHERE project_id = ? AND parent_id IS ? ORDER BY position, id", projectID, parentID)
+	if parentID == nil {
+		return list(ctx, s.reader(), scanFolder, "SELECT "+folderColumnsQualified+`
+			FROM folders f JOIN projects p ON p.id = f.project_id
+			WHERE f.project_id = ?1 AND f.parent_id IS NULL AND f.deleted_at IS NULL AND p.deleted_at IS NULL
+			ORDER BY f.position, f.id`, projectID)
+	}
+	return list(ctx, s.reader(), scanFolder, `WITH RECURSIVE anc(id, parent_id) AS (
+			SELECT f.id, f.parent_id FROM folders f JOIN projects p ON p.id = f.project_id
+			WHERE f.id = ?2 AND f.project_id = ?1 AND f.deleted_at IS NULL AND p.deleted_at IS NULL
+			UNION ALL
+			SELECT pf.id, pf.parent_id FROM folders pf JOIN anc a ON pf.id = a.parent_id WHERE pf.deleted_at IS NULL
+		)
+		SELECT `+folderColumnsQualified+` FROM folders f
+		WHERE f.project_id = ?1 AND f.parent_id = ?2 AND f.deleted_at IS NULL
+		AND EXISTS (SELECT 1 FROM anc WHERE parent_id IS NULL)
+		ORDER BY f.position, f.id`, projectID, *parentID)
 }
 
 func validateFolder(ctx context.Context, db reader, projectID string, folderID *string) error {
@@ -243,17 +276,24 @@ func (s *Store) DeleteFolder(ctx context.Context, id string, expected int) error
 // DescendantIDs reports visible descendants before a folder or project is hidden.
 // A nil root includes the entire project.
 func (s *Store) DescendantIDs(ctx context.Context, projectID string, root *string) ([]string, []string, error) {
-	const subtree = visibleDocuments + `, subtree(id) AS (
-  SELECT id FROM visible_folders WHERE project_id = ? AND (? IS NULL OR id = ?)
-  UNION SELECT f.id FROM visible_folders f JOIN subtree parent ON f.parent_id = parent.id
- ) `
+	const subtree = `WITH RECURSIVE project_folders AS (
+		SELECT f.id, f.parent_id FROM folders f JOIN projects p ON p.id = f.project_id
+		WHERE f.project_id = ?1 AND f.parent_id IS NULL AND f.deleted_at IS NULL AND p.deleted_at IS NULL
+		UNION ALL
+		SELECT child.id, child.parent_id FROM folders child JOIN project_folders parent ON child.parent_id = parent.id
+		WHERE child.deleted_at IS NULL
+	), subtree(id) AS (
+		SELECT id FROM project_folders WHERE (?2 IS NULL OR id = ?2)
+		UNION SELECT f.id FROM project_folders f JOIN subtree parent ON f.parent_id = parent.id
+	) `
 	scanID := func(row scanner) (string, error) { var id string; err := row.Scan(&id); return id, err }
-	folders, err := list(ctx, s.reader(), scanID, subtree+"SELECT id FROM subtree ORDER BY id", projectID, root, root)
+	folders, err := list(ctx, s.reader(), scanID, subtree+"SELECT id FROM subtree ORDER BY id", projectID, root)
 	if err != nil {
 		return nil, nil, err
 	}
-	documents, err := list(ctx, s.reader(), scanID, subtree+`SELECT id FROM visible_documents
-  WHERE project_id = ? AND ((? IS NULL AND folder_id IS NULL) OR folder_id IN (SELECT id FROM subtree))
-  ORDER BY id`, projectID, root, root, projectID, root)
+	documents, err := list(ctx, s.reader(), scanID, subtree+`SELECT d.id FROM documents d JOIN projects p ON p.id = d.project_id
+		WHERE d.project_id = ?1 AND d.deleted_at IS NULL AND p.deleted_at IS NULL
+		AND ((?2 IS NULL AND d.folder_id IS NULL) OR d.folder_id IN (SELECT id FROM subtree))
+		ORDER BY d.id`, projectID, root)
 	return folders, documents, err
 }

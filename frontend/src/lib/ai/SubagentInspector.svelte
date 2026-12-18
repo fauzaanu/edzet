@@ -45,7 +45,7 @@
   const stream = streamText(text => { liveText = text }, frame.request)
   $effect(() => { stream.push(run?.id ?? '', run?.text ?? '') })
   $effect(() => {
-    void [entries.length, run?.sequence, task.status]
+    void [entries.length, liveText, run?.activity.length, task.status]
     if (follow) frame.request()
   })
   onDestroy(frame.cancel)
@@ -122,7 +122,7 @@
       {#if run}
         <article class="reply-block" aria-label="Sub-agent reply" aria-busy="true">
           <RunActivity items={run.activity} live={!run.text} />
-          {#if liveText}<div class="reply"><MarkdownContent text={liveText} /></div>{/if}
+          {#if liveText}<div class="reply"><MarkdownContent text={liveText} streaming /></div>{/if}
           {#if run.connectionError || run.error}<p class="error" role="alert" dir="auto">{run.connectionError || run.error}</p>{/if}
         </article>
       {:else if !hasReply}

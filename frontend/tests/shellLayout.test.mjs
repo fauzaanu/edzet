@@ -43,6 +43,16 @@ test('Projects owns workspace tools and the canvas starts at the window top', ()
   assert.match(app, /if \(!event\.repeat\) void toggleFiles\(\)/)
 })
 
+test('Appearance owns file browser positioning on both sides', () => {
+  const basics = read('../src/lib/components/AppearanceBasics.svelte')
+  assert.match(basics, /File browser position/)
+  assert.match(basics, /layout\.dock\('files', side\)\s+layout\.open\('files'\)/)
+  const dock = read('../src/lib/components/DockPanel.svelte')
+  const header = dock.slice(dock.indexOf('class="dock-header"'), dock.indexOf('class="dock-content"'))
+  assert.match(header, /\{#if id !== 'files'\}[^]*?dockLeft[^]*?dockRight[^]*?\{\/if\}/)
+  assert.doesNotMatch(read('../src/App.svelte'), /t\('dock(?:Left|Right)'\)/)
+})
+
 test('the active project always shows its files and only inactive headers switch projects', () => {
   const tree = read('../src/lib/components/DocumentTree.svelte')
   assert.match(tree, /\{#if card.active\}\s*<div class="card-title" role="heading"[^>]*aria-current="location"/)

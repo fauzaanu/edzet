@@ -153,6 +153,9 @@ export class VoiceController {
   private recoverySessionId = 0
   private isComposing = false
   private copiedTimer: ReturnType<typeof setTimeout> | undefined
+  private levelRaf = 0
+  private pendingLevel = 0
+  private lastLevelAt = 0
 
   constructor(attachHost = true) {
     if (attachHost) {
@@ -360,20 +363,22 @@ export class VoiceController {
     const stale = () => sid !== this.sessionId || controller.signal.aborted
 
     try {
-      const status = await queryVoiceStatus(provider, controller.signal)
+      const [status, modelsResult] = await Promise.all([
+        queryVoiceStatus(provider, controller.signal),
+        provider.hasListModels
+          ? queryVoiceModels(provider, controller.signal).then(
+              value => ({ ok: true as const, value }),
+              () => ({ ok: false as const, value: undefined }),
+            )
+          : Promise.resolve({ ok: false as const, value: undefined }),
+      ])
       if (stale()) return
       this.statuses = { ...this.statuses, [provider.key]: status }
 
       let models = this.modelsByProvider[provider.key]
-      if (provider.hasListModels) {
-        try {
-          models = await queryVoiceModels(provider, controller.signal)
-          if (stale()) return
-          this.modelsByProvider = { ...this.modelsByProvider, [provider.key]: models }
-        } catch {
-          if (stale()) return
-          // Fall back to cached models if listModels() fails transiently.
-        }
+      if (modelsResult.ok && modelsResult.value) {
+        models = modelsResult.value
+        this.modelsByProvider = { ...this.modelsByProvider, [provider.key]: models }
       }
 
       const targetModelId = resolvedModel || models?.[0]?.id || ''
@@ -466,11 +471,15 @@ export class VoiceController {
       }
 
       this.progressMessage = 'Starting microphone…'
+      this.lastLevelAt = 0
       const capture = await startAudioCapture({
         signal: controller.signal,
         maxDurationMs: MAX_CAPTURE_DURATION_MS,
+        // Streaming sessions send audio via onChunk and discard stop().pcm.
+        retainPcm: !streamSession,
         onLevel: rms => {
-          if (!stale()) this.level = rms
+          if (stale()) return
+          this.scheduleLevel(sid, controller, rms)
         },
         onChunk: streamSession
           ? chunk => {
@@ -546,6 +555,7 @@ export class VoiceController {
 
     clearInterval(this.elapsedTimer)
     this.elapsedTimer = undefined
+    this.clearLevelFrame()
     this.capture = null
     this.level = 0
 
@@ -776,9 +786,43 @@ export class VoiceController {
     this.error = ''
   }
 
+  private scheduleLevel(sid: number, controller: AbortController, rms: number) {
+    this.pendingLevel = rms
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now()
+    const raf = (globalThis as { requestAnimationFrame?: (fn: () => void) => number }).requestAnimationFrame
+    if (typeof raf === 'function') {
+      if (this.levelRaf) return
+      if (now - this.lastLevelAt >= 33) {
+        this.lastLevelAt = now
+        this.level = rms
+        return
+      }
+      this.levelRaf = raf(() => {
+        this.levelRaf = 0
+        if (sid !== this.sessionId || controller.signal.aborted || this.phase !== 'listening') return
+        this.lastLevelAt = typeof performance !== 'undefined' ? performance.now() : Date.now()
+        this.level = this.pendingLevel
+      })
+      return
+    }
+    if (now - this.lastLevelAt >= 33) {
+      this.lastLevelAt = now
+      this.level = rms
+    }
+  }
+
+  private clearLevelFrame() {
+    if (this.levelRaf) {
+      const cancel = (globalThis as { cancelAnimationFrame?: (id: number) => void }).cancelAnimationFrame
+      cancel?.(this.levelRaf)
+      this.levelRaf = 0
+    }
+  }
+
   private cleanupSession(abort: boolean) {
     clearInterval(this.elapsedTimer)
     this.elapsedTimer = undefined
+    this.clearLevelFrame()
     const controller = this.abortController
     const capture = this.capture
     const streamSession = this.streamSession

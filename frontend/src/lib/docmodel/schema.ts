@@ -69,7 +69,12 @@ export interface BuiltinFile {
   presets: Record<string, { direction?: string; layout: Record<string, unknown> }>
 }
 
-let loaded: { schema: SchemaFile; builtin: BuiltinFile; inheritable: Set<string> } | null = null
+let loaded: {
+  schema: SchemaFile
+  builtin: BuiltinFile
+  inheritable: Set<string>
+  specIndex: Map<string, Map<string, PropSpec>>
+} | null = null
 
 function load() {
   if (loaded) return loaded
@@ -92,8 +97,23 @@ function load() {
       if (typeof spec.max === 'number') spec.maxNum = spec.max
     }
   }
-  loaded = { schema, builtin, inheritable: new Set(schema.css.inheritable) }
+  const specIndex = new Map<string, Map<string, PropSpec>>()
+  for (const [context, groups] of Object.entries(schema.contexts)) {
+    const groupSet = new Set(groups)
+    const byName = new Map<string, PropSpec>()
+    for (const spec of schema.properties) {
+      if (!byName.has(spec.name) && spec.groups.some((g) => groupSet.has(g))) {
+        byName.set(spec.name, spec)
+      }
+    }
+    specIndex.set(context, byName)
+  }
+  loaded = { schema, builtin, inheritable: new Set(schema.css.inheritable), specIndex }
   return loaded
+}
+
+export function lookupSpec(context: string, name: string): PropSpec | null {
+  return load().specIndex.get(context)?.get(name) ?? null
 }
 
 export function schema(): SchemaFile {

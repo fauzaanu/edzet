@@ -91,14 +91,19 @@ async function* lines(chunks) {
   let pending = ''
   for await (const chunk of chunks) {
     pending += decoder.decode(chunk, { stream: true })
-    for (let end = pending.indexOf('\n'); end >= 0; end = pending.indexOf('\n')) {
-      yield pending.slice(0, end).replace(/\r$/, '')
-      pending = pending.slice(end + 1)
+    let pos = 0
+    for (let end = pending.indexOf('\n', pos); end >= 0; end = pending.indexOf('\n', pos)) {
+      const line = end > pos && pending.charCodeAt(end - 1) === 13
+        ? pending.slice(pos, end - 1)
+        : pending.slice(pos, end)
+      yield line
+      pos = end + 1
     }
+    if (pos > 0) pending = pending.slice(pos)
     if (pending.length > MAX_LINE) throw new Error('OpenRouter returned an invalid stream.')
   }
   pending += decoder.decode()
-  if (pending) yield pending
+  if (pending) yield pending.endsWith('\r') ? pending.slice(0, -1) : pending
 }
 
 async function body(handle) {
@@ -236,14 +241,33 @@ function imageResult(url) {
 
 export function createClient(api) {
   let catalog = null
+  let catalogInFlight = null
+  let catalogInFlightGen = -1
   let generation = 0
+  let cachedConfig = null
+  let configInFlight = null
+  let configGen = 0
+  const CONFIG_TTL = 30_000
 
   /** Read from this computer's settings only: a folder you open can never redirect your key. */
   async function config() {
-    const saved = await api.storage.get({ scope: 'global' })
-    return {
-      base: baseUrl(saved.baseUrl),
-      headers: { 'HTTP-Referer': header(saved.siteUrl, 'https://edzet.com'), 'X-Title': header(saved.appTitle, 'Edzet') },
+    if (cachedConfig && Date.now() < cachedConfig.until) return cachedConfig.value
+    if (configInFlight) return configInFlight
+    const started = configGen
+    const pending = (async () => {
+      const saved = await api.storage.get({ scope: 'global' })
+      const value = {
+        base: baseUrl(saved.baseUrl),
+        headers: { 'HTTP-Referer': header(saved.siteUrl, 'https://edzet.com'), 'X-Title': header(saved.appTitle, 'Edzet') },
+      }
+      if (started === configGen) cachedConfig = { value, until: Date.now() + CONFIG_TTL }
+      return value
+    })()
+    configInFlight = pending
+    try {
+      return await pending
+    } finally {
+      if (configInFlight === pending) configInFlight = null
     }
   }
 
@@ -330,17 +354,27 @@ export function createClient(api) {
 
   async function loadCatalog() {
     if (catalog && Date.now() < catalog.until) return catalog
+    if (catalogInFlight && catalogInFlightGen === generation) return catalogInFlight
     const started = generation
-    let next
+    const pending = (async () => {
+      let next
+      try {
+        next = { ...(await fetchCatalog()), until: Date.now() + CATALOG_TTL }
+      } catch {
+        next = catalog
+          ? { ...catalog, until: Date.now() + RETRY_TTL }
+          : { models: FALLBACK_MODELS, imagesAPI: new Set(), until: Date.now() + RETRY_TTL }
+      }
+      if (started === generation) catalog = next
+      return next
+    })()
+    catalogInFlight = pending
+    catalogInFlightGen = started
     try {
-      next = { ...(await fetchCatalog()), until: Date.now() + CATALOG_TTL }
-    } catch {
-      next = catalog
-        ? { ...catalog, until: Date.now() + RETRY_TTL }
-        : { models: FALLBACK_MODELS, imagesAPI: new Set(), until: Date.now() + RETRY_TTL }
+      return await pending
+    } finally {
+      if (catalogInFlight === pending) catalogInFlight = null
     }
-    if (started === generation) catalog = next
-    return next
   }
 
   async function run(request, ctx) {
@@ -443,6 +477,19 @@ export function createClient(api) {
     return { balance: { amount: data.total_credits - data.total_usage, currency: 'USD' } }
   }
 
+  // Validate the inference key separately. A successful /key says nothing
+  // about whether this credential can read the shared account balance.
+  async function testKey() {
+    const key = await secret()
+    await keyInfo(key)
+    const account = await credits(key).catch(() => null)
+    if (!account) return 'The key works. The account balance could not be checked. Try again later.'
+    if (account.permissionsUnavailable) {
+      return 'The key works, but it cannot read the account balance. For an organization, use an API key created by an organization admin.'
+    }
+    return 'The key works and can read the account balance.'
+  }
+
   async function quota() {
     const key = await secret()
     // The key's spending cap is independent of the account's remaining credits.
@@ -454,7 +501,10 @@ export function createClient(api) {
     if (Number.isFinite(info?.limit) && info.limit > 0) {
       const left = Number.isFinite(info.limit_remaining) ? info.limit_remaining
         : Number.isFinite(info.usage) ? info.limit - info.usage : null
-      if (left !== null) result.windows = [{ label: 'Key limit', percentLeft: Math.max(0, Math.min(100, 100 * left / info.limit)) }]
+      if (left !== null) {
+        const remaining = left.toLocaleString('en-US', { style: 'currency', currency: 'USD' })
+        result.windows = [{ label: 'Key limit · ' + remaining + ' remaining', percentLeft: Math.max(0, Math.min(100, 100 * left / info.limit)) }]
+      }
     }
     return result
   }
@@ -463,9 +513,16 @@ export function createClient(api) {
     run,
     generateImage,
     quota,
-    keyInfo: async () => keyInfo(await secret()),
+    testKey,
     listModels: async () => (await loadCatalog()).models,
-    /** Forgets the catalog, so the next listing asks again. */
-    forget() { generation++; catalog = null },
+    /** Forgets the catalog and cached config, so the next call asks again. */
+    forget() {
+      generation++
+      catalog = null
+      catalogInFlight = null
+      configGen++
+      cachedConfig = null
+      configInFlight = null
+    },
   }
 }

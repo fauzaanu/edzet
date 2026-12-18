@@ -1,6 +1,6 @@
 <script lang="ts">
   import { ArrowLeftToLine, ArrowRightToLine, X } from '@lucide/svelte'
-  import { tick, type Snippet } from 'svelte'
+  import { onDestroy, tick, type Snippet } from 'svelte'
   import { t } from '../i18n.svelte'
   import { isPluginPanel, layout, maxPanelWidth, minPanelWidth, panelLabels, type DockSide, type PanelId } from '../stores/layout.svelte'
 
@@ -20,9 +20,19 @@
   const title = $derived(label ?? (isPluginPanel(id) ? '' : t(panelLabels[id])))
   const contentId = $props.id()
   let resizing: { pointer: number; x: number; width: number } | undefined
-  let leftButton: HTMLButtonElement
-  let rightButton: HTMLButtonElement
+  let resizeRaf = 0
+  let pendingWidth: number | undefined
+  let leftButton = $state<HTMLButtonElement>()
+  let rightButton = $state<HTMLButtonElement>()
   const sign = $derived(side === 'left' ? 1 : -1)
+
+  function flushResize() {
+    resizeRaf = 0
+    if (pendingWidth === undefined) return
+    const next = pendingWidth
+    pendingWidth = undefined
+    layout.resize(id, next, false)
+  }
 
   function startResize(event: PointerEvent) {
     if (event.button !== 0 || !(event.currentTarget instanceof HTMLElement)) return
@@ -32,20 +42,29 @@
 
   function resize(event: PointerEvent) {
     if (resizing?.pointer !== event.pointerId) return
-    layout.resize(id, resizing.width + sign * (event.clientX - resizing.x), false)
+    pendingWidth = resizing.width + sign * (event.clientX - resizing.x)
+    if (!resizeRaf) resizeRaf = requestAnimationFrame(flushResize)
   }
 
   function finishResize(event: PointerEvent) {
     if (resizing?.pointer !== event.pointerId) return
+    if (resizeRaf) {
+      cancelAnimationFrame(resizeRaf)
+      flushResize()
+    }
     resizing = undefined
     layout.persist()
   }
+
+  onDestroy(() => {
+    if (resizeRaf) cancelAnimationFrame(resizeRaf)
+  })
 
   async function move(next: DockSide) {
     layout.dock(id, next)
     await tick()
     const button = (next === 'left' ? rightButton : leftButton)
-    button.focus()
+    button?.focus()
   }
 
   async function closePanel() {
@@ -70,17 +89,16 @@
 <aside class="dock-panel" aria-label={title} data-dock={id} data-side={side} style:width={width + 'px'}>
   <div class="dock-header" class:has-heading={!!heading} role="group" draggable="true" ondragstart={event => ondrag(id, event)} {ondragend}>
     {#if heading}{@render heading()}{:else}<span class="dock-title" dir="auto">{title}</span>{/if}
-    <div class="dock-controls">
-      <button class="ghost icon" type="button" disabled={side === 'left'} aria-label={t('dockLeft')} title={t('dockLeft')}
-        bind:this={leftButton} onclick={() => void move('left')}><ArrowLeftToLine size={13} strokeWidth={1.75} /></button>
-      <button class="ghost icon" type="button" disabled={side === 'right'} aria-label={t('dockRight')} title={t('dockRight')}
-        bind:this={rightButton} onclick={() => void move('right')}><ArrowRightToLine size={13} strokeWidth={1.75} /></button>
-      <!-- Files collapses from the always-visible button in its own heading. -->
-      {#if id !== 'files'}
+    {#if id !== 'files'}
+      <div class="dock-controls">
+        <button class="ghost icon" type="button" disabled={side === 'left'} aria-label={t('dockLeft')} title={t('dockLeft')}
+          bind:this={leftButton} onclick={() => void move('left')}><ArrowLeftToLine size={13} strokeWidth={1.75} /></button>
+        <button class="ghost icon" type="button" disabled={side === 'right'} aria-label={t('dockRight')} title={t('dockRight')}
+          bind:this={rightButton} onclick={() => void move('right')}><ArrowRightToLine size={13} strokeWidth={1.75} /></button>
         <button class="ghost icon" type="button" aria-label={t('closePanel')} title={t('closePanel')}
           onclick={() => void closePanel()}><X size={14} strokeWidth={1.75} /></button>
-      {/if}
-    </div>
+      </div>
+    {/if}
   </div>
   <div class="dock-content" id={contentId}>
     {@render children()}

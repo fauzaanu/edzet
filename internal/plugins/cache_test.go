@@ -231,7 +231,7 @@ func benchManager(b *testing.B, source SourceKind) *Manager {
 			if _, err := manager.AddLocal(benchPlugin(b, id)); err != nil {
 				b.Fatal(err)
 			}
-		} else if _, err := manager.Create(CreateInput{ID: id, Name: "Plugin " + id, EntryCode: "export function activate() {}\n", StylesCSS: "p{}\n", Enabled: true}); err != nil {
+		} else if _, err := manager.Create(CreateInput{ID: id, Name: "Plugin " + id, EntryCode: "export function activate() {}\n", StylesCSS: "p{}\n", Enabled: true, Confirmed: true}); err != nil {
 			b.Fatal(err)
 		}
 		for j := range 8 {

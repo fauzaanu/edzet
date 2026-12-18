@@ -14,7 +14,8 @@
     "ai:provider",
     "network",
     "storage",
-    "ui:chrome"
+    "ui:chrome",
+    "ui:css"
   ],
   "settingsSchema": [
     {

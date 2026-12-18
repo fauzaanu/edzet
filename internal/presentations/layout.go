@@ -6,6 +6,7 @@ import (
 	"math"
 	"slices"
 	"strings"
+	"sync"
 )
 
 // SlotSpec describes one declarative slot in a LayoutDef.
@@ -243,13 +244,22 @@ func BuiltInLayouts() []LayoutDef {
 	}
 }
 
+var (
+	builtInLayoutOnce  sync.Once
+	builtInLayoutCache map[string]LayoutDef
+)
+
+// builtInLayoutMap returns a read-only shared map of built-in v2 layouts.
 func builtInLayoutMap() map[string]LayoutDef {
-	all := BuiltInLayouts()
-	m := make(map[string]LayoutDef, len(all))
-	for _, l := range all {
-		m[l.ID] = l
-	}
-	return m
+	builtInLayoutOnce.Do(func() {
+		all := BuiltInLayouts()
+		m := make(map[string]LayoutDef, len(all))
+		for _, l := range all {
+			m[l.ID] = l
+		}
+		builtInLayoutCache = m
+	})
+	return builtInLayoutCache
 }
 
 func isV2Archetype(name string, extra map[string]LayoutDef) bool {
@@ -320,32 +330,39 @@ func ValidateSlots(layout LayoutDef, slots map[string]any) []string {
 // ResolveLayout resolves a v2 declarative slide into concrete positioned
 // Elements for the deck's canvas size, theme, and detected script direction.
 func ResolveLayout(deck Deck, slide Slide, extraLayouts map[string]LayoutDef) []Element {
-	width, _ := Dimensions(deck.Settings.Size)
-	scaleX := width / 1280.0
 	rt := ResolveTheme(deck.Settings.Theme)
-	roles := ResolveSlideVariant(deck, slide)
-	rtl := detectSlideRTL(slide)
+	roles := resolveSlideVariantWith(deck, slide, rt)
+	return resolveLayoutWith(deck, slide, extraLayouts, rt, roles)
+}
 
+func resolveLayoutWith(deck Deck, slide Slide, extraLayouts map[string]LayoutDef, rt ResolvedTheme, roles ResolvedRoles) []Element {
 	def, ok := lookupLayout(slide.Layout, extraLayouts)
 	if !ok {
 		// Fall back to returning slide elements directly.
 		return slices.Clone(slide.Elements)
 	}
 
-	slots := cloneMap(slide.Slots)
-	if slots == nil {
-		slots = map[string]any{}
-	}
+	width, _ := Dimensions(deck.Settings.Size)
+	scaleX := width / 1280.0
+	rtl := detectSlideRTL(slide)
+
+	slots := slide.Slots
 	// Auto-populate agenda items from deck.Settings.Sections when omitted.
-	if def.ID == LayoutAgenda && slots["items"] == nil && slots["sections"] == nil && len(deck.Settings.Sections) > 0 {
-		items := make([]any, 0, len(deck.Settings.Sections))
-		for _, sec := range deck.Settings.Sections {
-			items = append(items, sec.Title)
+	if def.ID == LayoutAgenda && (slots == nil || slots["items"] == nil) {
+		if slots != nil && slots["sections"] != nil {
+			slots = cloneMap(slots)
+			slots["items"] = slots["sections"]
+		} else if len(deck.Settings.Sections) > 0 {
+			slots = cloneMap(slots)
+			if slots == nil {
+				slots = map[string]any{}
+			}
+			items := make([]any, 0, len(deck.Settings.Sections))
+			for _, sec := range deck.Settings.Sections {
+				items = append(items, sec.Title)
+			}
+			slots["items"] = items
 		}
-		slots["items"] = items
-	}
-	if def.ID == LayoutAgenda && slots["items"] == nil && slots["sections"] != nil {
-		slots["items"] = slots["sections"]
 	}
 
 	// Collect pinned elements from slide.Elements to preserve on top.

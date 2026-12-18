@@ -42,11 +42,151 @@ export function concatFloat32(chunks: readonly Float32Array[]): Float32Array {
   return out
 }
 
+interface PolyphaseTable {
+  readonly halfSupport: number
+  readonly taps: number
+  readonly phases: number
+  /** Exact rational step numerator when `exact === true`, otherwise 0. */
+  readonly stepNum: number
+  readonly exact: boolean
+  /** Normalized weights: `phases * taps` (or `(phases + 1) * taps` when interpolated). */
+  readonly norm: Float32Array
+  /** Unnormalized weights for boundary samples where support is clipped. */
+  readonly raw: Float32Array
+}
+
+function gcdInt(a: number, b: number): number {
+  let x = Math.abs(Math.round(a))
+  let y = Math.abs(Math.round(b))
+  while (y !== 0) {
+    const t = x % y
+    x = y
+    y = t
+  }
+  return x || 1
+}
+
+const polyphaseCache = new Map<string, PolyphaseTable>()
+
+function buildPolyphaseTable(inputSampleRate: number, targetSampleRate: number): PolyphaseTable {
+  const key = inputSampleRate + ':' + targetSampleRate
+  const cached = polyphaseCache.get(key)
+  if (cached) return cached
+
+  const ratio = inputSampleRate / targetSampleRate
+  const cutoff = 0.9 / ratio
+  const halfSupport = Math.max(4, Math.ceil(4 * ratio))
+  const intRates = Number.isInteger(inputSampleRate) && Number.isInteger(targetSampleRate)
+  const g = intRates ? gcdInt(inputSampleRate, targetSampleRate) : 1
+  const rationalDen = intRates ? targetSampleRate / g : 0
+  const exact = intRates && rationalDen > 0 && rationalDen <= 512
+  const phases = exact ? rationalDen : 1024
+  const stepNum = exact ? inputSampleRate / g : 0
+  // Integer downsample ratio (phases === 1) has frac === 0 always: 2 * halfSupport + 1 taps.
+  const taps = exact && phases === 1 ? 2 * halfSupport + 1 : 2 * halfSupport + 2
+  const rows = exact ? phases : phases + 1
+  const norm = new Float32Array(rows * taps)
+  const raw = new Float32Array(rows * taps)
+
+  for (let p = 0; p < rows; p++) {
+    const frac = p / phases
+    const rowOffset = p * taps
+    let sum = 0
+    for (let k = 0; k < taps; k++) {
+      const dx = k - halfSupport - frac
+      let w = 0
+      if (Math.abs(dx) <= halfSupport) {
+        const sincArg = Math.PI * cutoff * dx
+        const sinc = Math.abs(sincArg) < 1e-8 ? 1 : Math.sin(sincArg) / sincArg
+        const winArg = (dx / halfSupport) * Math.PI
+        const win = 0.5 * (1 + Math.cos(Math.max(-Math.PI, Math.min(Math.PI, winArg))))
+        w = sinc * win
+      }
+      raw[rowOffset + k] = w
+      sum += w
+    }
+    const inv = sum > 1e-8 ? 1 / sum : 0
+    for (let k = 0; k < taps; k++) {
+      norm[rowOffset + k] = raw[rowOffset + k] * inv
+    }
+  }
+
+  const table: PolyphaseTable = { halfSupport, taps, phases, stepNum, exact, norm, raw }
+  if (polyphaseCache.size >= 16) {
+    const oldest = polyphaseCache.keys().next().value
+    if (oldest !== undefined) polyphaseCache.delete(oldest)
+  }
+  polyphaseCache.set(key, table)
+  return table
+}
+
+function evalPolyphaseExact(
+  buf: Float32Array,
+  bufLen: number,
+  base: number,
+  phase: number,
+  table: PolyphaseTable,
+): number {
+  const { halfSupport, taps, norm, raw } = table
+  const start = base - halfSupport
+  const rowOffset = phase * taps
+  if (start >= 0 && start + taps <= bufLen) {
+    let acc = 0
+    for (let k = 0; k < taps; k++) acc += buf[start + k] * norm[rowOffset + k]
+    return acc
+  }
+  const kStart = start < 0 ? -start : 0
+  const kEnd = start + taps > bufLen ? bufLen - start : taps
+  let acc = 0
+  let weightSum = 0
+  for (let k = kStart; k < kEnd; k++) {
+    const w = raw[rowOffset + k]
+    acc += buf[start + k] * w
+    weightSum += w
+  }
+  return weightSum > 1e-8 ? acc / weightSum : buf[Math.max(0, Math.min(bufLen - 1, base))]
+}
+
+function evalPolyphaseInterp(
+  buf: Float32Array,
+  bufLen: number,
+  center: number,
+  table: PolyphaseTable,
+): number {
+  const { halfSupport, taps, phases, norm, raw } = table
+  const base = Math.floor(center)
+  const frac = center - base
+  const scaled = frac * phases
+  const p0 = Math.floor(scaled)
+  const alpha = scaled - p0
+  const r0 = p0 * taps
+  const r1 = (p0 + 1) * taps
+  const start = base - halfSupport
+  if (start >= 0 && start + taps <= bufLen) {
+    let acc = 0
+    for (let k = 0; k < taps; k++) {
+      const w = norm[r0 + k] + (norm[r1 + k] - norm[r0 + k]) * alpha
+      acc += buf[start + k] * w
+    }
+    return acc
+  }
+  const kStart = start < 0 ? -start : 0
+  const kEnd = start + taps > bufLen ? bufLen - start : taps
+  let acc = 0
+  let weightSum = 0
+  for (let k = kStart; k < kEnd; k++) {
+    const w = raw[r0 + k] + (raw[r1 + k] - raw[r0 + k]) * alpha
+    acc += buf[start + k] * w
+    weightSum += w
+  }
+  return weightSum > 1e-8 ? acc / weightSum : buf[Math.max(0, Math.min(bufLen - 1, Math.round(center)))]
+}
+
 /**
  * Resamples mono Float32 PCM from `inputSampleRate` to `targetSampleRate` (16 kHz).
- * Uses a Hann-windowed sinc anti-aliasing low-pass filter when downsampling so
- * high-frequency energy does not alias into speech bands, and linear interpolation
- * when upsampling.
+ * Uses a precomputed Hann-windowed sinc polyphase FIR low-pass filter when
+ * downsampling so high-frequency energy does not alias into speech bands, and
+ * linear interpolation when upsampling.
  */
 export function resampleTo16kMono(
   input: Float32Array,
@@ -64,26 +204,20 @@ export function resampleTo16kMono(
   const output = new Float32Array(outputLength)
 
   if (ratio > 1) {
-    // Downsampling: Hann-windowed sinc low-pass filter centered at each output position.
-    const cutoff = 0.9 / ratio
-    const halfSupport = Math.max(4, Math.ceil(4 * ratio))
-    for (let i = 0; i < outputLength; i++) {
-      const center = i * ratio
-      const left = Math.max(0, Math.floor(center - halfSupport))
-      const right = Math.min(input.length - 1, Math.ceil(center + halfSupport))
-      let acc = 0
-      let weightSum = 0
-      for (let j = left; j <= right; j++) {
-        const dx = j - center
-        const sincArg = Math.PI * cutoff * dx
-        const sinc = Math.abs(sincArg) < 1e-8 ? 1 : Math.sin(sincArg) / sincArg
-        const winArg = (dx / halfSupport) * Math.PI
-        const window = 0.5 * (1 + Math.cos(Math.max(-Math.PI, Math.min(Math.PI, winArg))))
-        const w = sinc * window
-        acc += input[j] * w
-        weightSum += w
+    const table = buildPolyphaseTable(inputSampleRate, targetSampleRate)
+    const len = input.length
+    if (table.exact) {
+      const { stepNum, phases } = table
+      for (let i = 0; i < outputLength; i++) {
+        const num = i * stepNum
+        const base = Math.floor(num / phases)
+        const phase = num - base * phases
+        output[i] = evalPolyphaseExact(input, len, base, phase, table)
       }
-      output[i] = weightSum > 1e-8 ? acc / weightSum : input[Math.min(input.length - 1, Math.round(center))]
+    } else {
+      for (let i = 0; i < outputLength; i++) {
+        output[i] = evalPolyphaseInterp(input, len, i * ratio, table)
+      }
     }
     return output
   }
@@ -103,13 +237,17 @@ export function resampleTo16kMono(
 /**
  * Stateful streaming resampler that converts arbitrary-length input frames
  * into continuous, click-free 16 kHz mono Float32 chunks with anti-aliasing.
+ * Uses precomputed polyphase FIR tables and an in-place growable buffer to
+ * avoid per-sample trig calls and per-frame TypedArray allocations.
  */
 export class StreamingResampler {
   private readonly ratio: number
-  private readonly cutoff: number
   private readonly halfSupport: number
-  private buffer: Float32Array = new Float32Array(0)
-  private readPos = 0
+  private readonly table: PolyphaseTable | null
+  private buf: Float32Array = new Float32Array(0)
+  private bufLen = 0
+  private totalConsumed = 0
+  private outputIndex = 0
 
   constructor(
     readonly inputSampleRate: number,
@@ -122,35 +260,31 @@ export class StreamingResampler {
       throw new RangeError('StreamingResampler targetSampleRate must be a positive finite number.')
     }
     this.ratio = inputSampleRate / targetSampleRate
-    this.cutoff = this.ratio > 1 ? 0.9 / this.ratio : 1
-    this.halfSupport = this.ratio > 1 ? Math.max(4, Math.ceil(4 * this.ratio)) : 1
+    if (this.ratio > 1) {
+      this.table = buildPolyphaseTable(inputSampleRate, targetSampleRate)
+      this.halfSupport = this.table.halfSupport
+    } else {
+      this.table = null
+      this.halfSupport = 1
+    }
   }
 
-  private sampleAt(center: number): number {
-    if (this.ratio > 1) {
-      const left = Math.max(0, Math.floor(center - this.halfSupport))
-      const right = Math.min(this.buffer.length - 1, Math.ceil(center + this.halfSupport))
-      let acc = 0
-      let weightSum = 0
-      for (let j = left; j <= right; j++) {
-        const dx = j - center
-        const sincArg = Math.PI * this.cutoff * dx
-        const sinc = Math.abs(sincArg) < 1e-8 ? 1 : Math.sin(sincArg) / sincArg
-        const winArg = (dx / this.halfSupport) * Math.PI
-        const window = 0.5 * (1 + Math.cos(Math.max(-Math.PI, Math.min(Math.PI, winArg))))
-        const w = sinc * window
-        acc += this.buffer[j] * w
-        weightSum += w
+  private sampleAtOutput(idx: number): number {
+    if (this.table) {
+      if (this.table.exact) {
+        const num = idx * this.table.stepNum
+        const baseGlobal = Math.floor(num / this.table.phases)
+        const phase = num - baseGlobal * this.table.phases
+        return evalPolyphaseExact(this.buf, this.bufLen, baseGlobal - this.totalConsumed, phase, this.table)
       }
-      return weightSum > 1e-8
-        ? acc / weightSum
-        : this.buffer[Math.max(0, Math.min(this.buffer.length - 1, Math.round(center)))]
+      return evalPolyphaseInterp(this.buf, this.bufLen, idx * this.ratio - this.totalConsumed, this.table)
     }
-    const clamped = Math.max(0, Math.min(this.buffer.length - 1, center))
-    const idx = Math.floor(clamped)
-    const frac = clamped - idx
-    const a = this.buffer[idx]
-    const b = this.buffer[Math.min(idx + 1, this.buffer.length - 1)]
+    const center = idx * this.ratio - this.totalConsumed
+    const clamped = Math.max(0, Math.min(this.bufLen - 1, center))
+    const base = Math.floor(clamped)
+    const frac = clamped - base
+    const a = this.buf[base]
+    const b = this.buf[Math.min(base + 1, this.bufLen - 1)]
     return a + (b - a) * frac
   }
 
@@ -158,49 +292,102 @@ export class StreamingResampler {
     if (!frame.length) return new Float32Array(0)
     if (this.inputSampleRate === this.targetSampleRate) return new Float32Array(frame)
 
-    const merged = new Float32Array(this.buffer.length + frame.length)
-    merged.set(this.buffer, 0)
-    merged.set(frame, this.buffer.length)
-    this.buffer = merged
+    const needed = this.bufLen + frame.length
+    if (needed > this.buf.length) {
+      const next = new Float32Array(Math.max(this.buf.length * 2, needed, 4096))
+      if (this.bufLen > 0) next.set(this.buf.subarray(0, this.bufLen), 0)
+      this.buf = next
+    }
+    this.buf.set(frame, this.bufLen)
+    this.bufLen = needed
 
-    const usableEnd = this.buffer.length - this.halfSupport - 1
-    if (usableEnd <= this.readPos) return new Float32Array(0)
+    const readPos = this.outputIndex * this.ratio - this.totalConsumed
+    const usableEnd = this.bufLen - this.halfSupport - 1
+    if (usableEnd <= readPos) return new Float32Array(0)
 
-    const count = Math.floor((usableEnd - this.readPos) / this.ratio)
+    const count = Math.floor((usableEnd - readPos) / this.ratio)
     if (count <= 0) return new Float32Array(0)
 
     const out = new Float32Array(count)
-    for (let i = 0; i < count; i++) {
-      out[i] = this.sampleAt(this.readPos + i * this.ratio)
+    const startIdx = this.outputIndex
+    const table = this.table
+    if (table && table.exact) {
+      const buf = this.buf
+      const bufLen = this.bufLen
+      const consumed = this.totalConsumed
+      const { halfSupport, taps, phases, stepNum, norm } = table
+      if (phases === 1) {
+        // Exact integer ratio fast path (e.g. 48 kHz -> 16 kHz = 3:1).
+        for (let i = 0; i < count; i++) {
+          const base = (startIdx + i) * stepNum - consumed
+          const start = base - halfSupport
+          if (start >= 0 && start + taps <= bufLen) {
+            let acc = 0
+            for (let k = 0; k < taps; k++) acc += buf[start + k] * norm[k]
+            out[i] = acc
+          } else {
+            out[i] = evalPolyphaseExact(buf, bufLen, base, 0, table)
+          }
+        }
+      } else {
+        // Exact rational ratio fast path (e.g. 44.1 kHz -> 16 kHz = 441:160).
+        for (let i = 0; i < count; i++) {
+          const num = (startIdx + i) * stepNum
+          const baseGlobal = Math.floor(num / phases)
+          const phase = num - baseGlobal * phases
+          const base = baseGlobal - consumed
+          const start = base - halfSupport
+          if (start >= 0 && start + taps <= bufLen) {
+            const rowOffset = phase * taps
+            let acc = 0
+            for (let k = 0; k < taps; k++) acc += buf[start + k] * norm[rowOffset + k]
+            out[i] = acc
+          } else {
+            out[i] = evalPolyphaseExact(buf, bufLen, base, phase, table)
+          }
+        }
+      }
+    } else {
+      for (let i = 0; i < count; i++) {
+        out[i] = this.sampleAtOutput(startIdx + i)
+      }
     }
+    this.outputIndex = startIdx + count
 
-    this.readPos += count * this.ratio
-    const keepFrom = Math.max(0, Math.floor(this.readPos) - this.halfSupport)
+    const nextReadPos = this.outputIndex * this.ratio - this.totalConsumed
+    const keepFrom = Math.max(0, Math.floor(nextReadPos) - this.halfSupport)
     if (keepFrom > 0) {
-      this.buffer = this.buffer.slice(keepFrom)
-      this.readPos -= keepFrom
+      const remaining = this.bufLen - keepFrom
+      if (remaining > 0) this.buf.copyWithin(0, keepFrom, this.bufLen)
+      this.bufLen = Math.max(0, remaining)
+      this.totalConsumed += keepFrom
     }
     return out
   }
 
   flush(): Float32Array {
-    if (!this.buffer.length || this.inputSampleRate === this.targetSampleRate) {
-      this.buffer = new Float32Array(0)
-      this.readPos = 0
+    if (!this.bufLen || this.inputSampleRate === this.targetSampleRate) {
+      this.bufLen = 0
+      this.totalConsumed = 0
+      this.outputIndex = 0
       return new Float32Array(0)
     }
-    if (this.readPos >= this.buffer.length - 1e-9) {
-      this.buffer = new Float32Array(0)
-      this.readPos = 0
+    const readPos = this.outputIndex * this.ratio - this.totalConsumed
+    if (readPos >= this.bufLen - 1e-9) {
+      this.bufLen = 0
+      this.totalConsumed = 0
+      this.outputIndex = 0
       return new Float32Array(0)
     }
-    const count = Math.ceil((this.buffer.length - this.readPos - 1e-9) / this.ratio)
+    const count = Math.ceil((this.bufLen - readPos - 1e-9) / this.ratio)
     const out = new Float32Array(count)
+    const startIdx = this.outputIndex
     for (let i = 0; i < count; i++) {
-      out[i] = this.sampleAt(this.readPos + i * this.ratio)
+      out[i] = this.sampleAtOutput(startIdx + i)
     }
-    this.buffer = new Float32Array(0)
-    this.readPos = 0
+    this.bufLen = 0
+    this.totalConsumed = 0
+    this.outputIndex = 0
     return out
   }
 }
@@ -240,6 +427,8 @@ export interface AudioCaptureOptions {
   silenceThreshold?: number
   /** Chunk size emitted to `onChunk` in ms (default 200 ms = 3200 samples at 16 kHz). */
   chunkDurationMs?: number
+  /** Whether to retain all captured PCM for `stop().pcm` (default true; set false in streaming mode to avoid up to 19.2 MiB retention). */
+  retainPcm?: boolean
   onLevel?: (rms: number) => void
   onChunk?: (chunk16k: Float32Array) => void
   onAutoStop?: (reason: 'silence' | 'maxDuration') => void
@@ -261,11 +450,38 @@ export interface AudioCaptureSession {
 
 const WORKLET_SOURCE = `
 class EdzetVoiceCaptureProcessor extends AudioWorkletProcessor {
+  constructor() {
+    super();
+    // Batch ~32 ms per postMessage (~31 Hz instead of 375 Hz at 48 kHz) and
+    // compute RMS off the main thread.
+    this.batchSize = sampleRate >= 32000 ? 1536 : 512;
+    this.buf = new Float32Array(this.batchSize);
+    this.offset = 0;
+    this.sumSq = 0;
+  }
   process(inputs) {
     const input = inputs[0];
-    if (input && input[0] && input[0].length) {
-      const copy = new Float32Array(input[0]);
-      this.port.postMessage(copy, [copy.buffer]);
+    const channel = input && input[0];
+    if (channel && channel.length) {
+      let read = 0;
+      while (read < channel.length) {
+        const take = Math.min(channel.length - read, this.batchSize - this.offset);
+        for (let i = 0; i < take; i++) {
+          const v = channel[read + i];
+          this.buf[this.offset + i] = v;
+          if (Number.isFinite(v)) this.sumSq += v * v;
+        }
+        this.offset += take;
+        read += take;
+        if (this.offset >= this.batchSize) {
+          const out = this.buf;
+          const rms = Math.min(1, Math.sqrt(this.sumSq / this.offset));
+          this.buf = new Float32Array(this.batchSize);
+          this.offset = 0;
+          this.sumSq = 0;
+          this.port.postMessage({ pcm: out, rms }, [out.buffer]);
+        }
+      }
     }
     return true;
   }
@@ -413,6 +629,7 @@ export async function startAudioCapture(options: AudioCaptureOptions = {}): Prom
   let autoStopped = false
   let heardSpeech = false
   let silentSince = 0
+  const retainPcm = options.retainPcm !== false
   const startedAt = Date.now()
   const recorded: Float32Array[] = []
   let pendingStreamChunks: Float32Array[] = []
@@ -488,14 +705,16 @@ export async function startAudioCapture(options: AudioCaptureOptions = {}): Prom
     }
   }
 
-  const handleFrame = (rawFrame: Float32Array) => {
+  const handleFrame = (rawFrame: Float32Array, precomputedRms?: number) => {
     if (closed || !rawFrame.length) return
-    const rms = computeRms(rawFrame)
+    const rms = typeof precomputedRms === 'number' && Number.isFinite(precomputedRms)
+      ? Math.max(0, Math.min(1, precomputedRms))
+      : computeRms(rawFrame)
     options.onLevel?.(rms)
 
     const pcm16k = resampler ? resampler.push(rawFrame) : rawFrame
     if (pcm16k.length) {
-      recorded.push(pcm16k)
+      if (retainPcm) recorded.push(pcm16k)
       if (options.onChunk) {
         pendingStreamChunks.push(pcm16k)
         pendingStreamSamples += pcm16k.length
@@ -548,7 +767,12 @@ export async function startAudioCapture(options: AudioCaptureOptions = {}): Prom
           channelInterpretation: 'speakers',
         })
         worklet.port.onmessage = event => {
-          if (event.data instanceof Float32Array) handleFrame(event.data)
+          const data = event.data
+          if (data instanceof Float32Array) {
+            handleFrame(data)
+          } else if (data && data.pcm instanceof Float32Array) {
+            handleFrame(data.pcm, typeof data.rms === 'number' ? data.rms : undefined)
+          }
         }
         activeProcessor = worklet
       } catch (workletErr) {
@@ -606,7 +830,7 @@ export async function startAudioCapture(options: AudioCaptureOptions = {}): Prom
       try {
         const tail = resampler?.flush()
         if (tail?.length) {
-          recorded.push(tail)
+          if (retainPcm) recorded.push(tail)
           if (options.onChunk) {
             pendingStreamChunks.push(tail)
             pendingStreamSamples += tail.length
@@ -616,7 +840,7 @@ export async function startAudioCapture(options: AudioCaptureOptions = {}): Prom
       } finally {
         stopTracksNow()
       }
-      const pcm = concatFloat32(recorded)
+      const pcm = retainPcm ? concatFloat32(recorded) : new Float32Array(0)
       recorded.length = 0
       return {
         pcm,

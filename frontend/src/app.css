@@ -1,3 +1,26 @@
+/* Document faces loaded as native URL assets with browser caching. */
+@font-face {
+  font-family: "Faruma";
+  src: url("../../internal/fonts/assets/Faruma.ttf");
+  unicode-range: U+0780-07BF;
+}
+@font-face {
+  font-family: "MV Waheed";
+  src: url("../../internal/fonts/assets/MVWaheed.otf");
+  unicode-range: U+0780-07BF;
+}
+@font-face {
+  font-family: "Source Serif 4";
+  src: url("../../internal/fonts/assets/SourceSerif4.woff2");
+  font-weight: 200 900;
+}
+@font-face {
+  font-family: "Source Serif 4";
+  src: url("../../internal/fonts/assets/SourceSerif4-Italic.woff2");
+  font-weight: 200 900;
+  font-style: italic;
+}
+
 :root {
   --ui-font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", system-ui, "MV Faseyha", "Faruma", "Noto Sans Thaana", sans-serif;
   --mono-font: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
@@ -117,6 +140,7 @@ body { margin: 0; -webkit-user-select: none; user-select: none; }
   color: var(--ink);
   background: var(--frame);
   font-family: var(--ui-font);
+  scrollbar-color: var(--field-line) transparent;
   block-size: 100vh;
   display: grid;
   /* One row: the sidebars run full height; the 44px top bar lives in the centre column. */
@@ -145,7 +169,8 @@ body { margin: 0; -webkit-user-select: none; user-select: none; }
 }
 .app ::selection { background: color-mix(in srgb, var(--accent-solid) 24%, transparent); }
 
-.app :where(*) { scrollbar-width: thin; scrollbar-color: var(--field-line) transparent; }
+/* Inherit scrollbar-color from .app and scope scrollbar-width to scrollable containers. */
+.app :where(div, nav, ul, ol, pre, textarea, dialog, [popover], aside, main, section, article) { scrollbar-width: thin; }
 
 /* ==========================================================================
    Controls
@@ -337,8 +362,7 @@ label input, label select, label textarea { color: var(--ink); font-weight: 400;
   /* No overflow clip here: the export notice hangs below the row. */
   container-type: inline-size;
   container-name: masthead;
-  background: var(--masthead);
-  backdrop-filter: blur(20px) saturate(180%);
+  background: var(--chrome);
   border-block-end: 1px solid var(--line);
 }
 .masthead :is(.masthead-group, .masthead-lead) > button {

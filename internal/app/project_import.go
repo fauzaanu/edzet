@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 
 	"edzet/internal/convert"
 	"edzet/internal/model"
@@ -34,9 +35,10 @@ var sheetExtensions = []string{".xlsx", ".csv", ".tsv", ".xls", ".ods"}
 func ImportFilter() string {
 	exts := append(convert.DefaultRegistry.Supported(), sheetExtensions...)
 	exts = append(exts, ".pptx", ".odp", ".ppt")
+	officeAvailable := sync.OnceValue(convert.OfficeAvailable)
 	var patterns []string
 	for _, ext := range exts {
-		if sourceLimit(ext) > 0 {
+		if sourceLimitWithOffice(ext, officeAvailable) > 0 {
 			patterns = append(patterns, "*"+ext)
 		}
 	}
@@ -52,8 +54,12 @@ func needsOffice(name string) bool {
 }
 
 func sourceLimit(name string) int64 {
+	return sourceLimitWithOffice(name, convert.OfficeAvailable)
+}
+
+func sourceLimitWithOffice(name string, officeAvailable func() bool) int64 {
 	if needsOffice(name) {
-		if !convert.OfficeAvailable() {
+		if !officeAvailable() {
 			return 0
 		}
 		if sheetSource(name) {
@@ -99,6 +105,7 @@ func (w *Workspace) ListImportSources(ctx context.Context, project string) ([]Im
 			dirs = append(dirs, ImportSource{Folder: entry.Path, FolderID: entry.ID})
 		}
 	}
+	officeAvailable := sync.OnceValue(convert.OfficeAvailable)
 	var sources []ImportSource
 	for _, dir := range dirs {
 		if err := ctx.Err(); err != nil {
@@ -118,7 +125,7 @@ func (w *Workspace) ListImportSources(ctx context.Context, project string) ([]Im
 			if !file.Type().IsRegular() || vault.IsDocument(name) || strings.HasPrefix(name, ".") || strings.HasPrefix(name, "~$") {
 				continue
 			}
-			limit := sourceLimit(name)
+			limit := sourceLimitWithOffice(name, officeAvailable)
 			if limit == 0 {
 				continue
 			}

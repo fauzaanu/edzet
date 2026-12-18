@@ -2,8 +2,8 @@
 // validation. Number formats change only how a value shows; the stored input
 // stays as typed. Digits always show as Western digits, also on RTL sheets.
 import type { Conditional, Sheet, Style, Validation } from '../../../bindings/edzet/internal/spreadsheets/models'
-import { compareValues, numberText, parseInput, parseNumber, serialDate, valueText, type Value } from './formula'
-import { parseRange, rangeContains, type Cell } from './refs'
+import { EMPTY, compareValues, numberText, parseInput, parseNumber, serialDate, valueText, type Value } from './formula'
+import { parseRange, rangeContains, type Cell, type Range } from './refs'
 
 export type NumberFormat = 'general' | 'number' | 'percent' | 'currency' | 'date'
 
@@ -94,13 +94,77 @@ export function conditionMatches(rule: Pick<Conditional, 'op' | 'value' | 'value
 
 const comparable = (a: Value, b: Value) => b.kind !== 'empty' && b.kind !== 'error' && (a.kind === 'number') === (b.kind === 'number')
 
-/** The style of a cell with the first matching conditional rule laid over it. */
-export function effectiveStyle(sheet: Sheet, cell: Cell, ref: string, value: Value): Style | undefined {
-  const base = sheet.styles?.[ref]
-  for (const rule of sheet.conditional ?? []) {
+export interface CompiledConditional {
+  range: Range
+  op: string
+  a: Value
+  b?: Value
+  low?: Value
+  high?: Value
+  lowerContains?: string
+  style: Style
+}
+
+const compiledRuleCache = new WeakMap<Conditional[], CompiledConditional[]>()
+
+/** Pre-parses conditional formatting rules once per rule list. */
+export function compileConditionals(rules: Conditional[] | null | undefined): CompiledConditional[] {
+  if (!rules?.length) return []
+  const cached = compiledRuleCache.get(rules)
+  if (cached) return cached
+  const compiled: CompiledConditional[] = []
+  for (const rule of rules) {
     const range = parseRange(rule.range)
-    if (!range || !rangeContains(range, cell)) continue
-    if (conditionMatches(rule, value)) return { ...base, ...stripEmpty(rule.style) }
+    if (!range) continue
+    const style = stripEmpty(rule.style)
+    if (rule.op === 'contains') {
+      compiled.push({ range, op: rule.op, a: EMPTY, lowerContains: rule.value ? rule.value.toLowerCase() : '', style })
+      continue
+    }
+    const a = parseInput(rule.value)
+    if (rule.op === 'between') {
+      const b = parseInput(rule.value2 ?? '')
+      const [low, high] = compareValues(a, b) <= 0 ? [a, b] : [b, a]
+      compiled.push({ range, op: rule.op, a, b, low, high, style })
+    } else {
+      compiled.push({ range, op: rule.op, a, style })
+    }
+  }
+  compiledRuleCache.set(rules, compiled)
+  return compiled
+}
+
+export function compiledConditionMatches(rule: CompiledConditional, value: Value): boolean {
+  if (value.kind === 'empty' || value.kind === 'error') return false
+  if (rule.op === 'contains') {
+    return !!rule.lowerContains && valueText(value).toLowerCase().includes(rule.lowerContains)
+  }
+  switch (rule.op) {
+    case 'gt': return comparable(value, rule.a) && compareValues(value, rule.a) > 0
+    case 'lt': return comparable(value, rule.a) && compareValues(value, rule.a) < 0
+    case 'eq': return comparable(value, rule.a) && compareValues(value, rule.a) === 0
+    case 'between': {
+      if (!rule.b || !rule.low || !rule.high || !comparable(value, rule.a) || !comparable(value, rule.b)) return false
+      return compareValues(value, rule.low) >= 0 && compareValues(value, rule.high) <= 0
+    }
+  }
+  return false
+}
+
+/** The style of a cell with the first matching conditional rule laid over it. */
+export function effectiveStyle(
+  sheet: Sheet,
+  cell: Cell,
+  ref: string,
+  value: Value,
+  compiled?: CompiledConditional[],
+): Style | undefined {
+  const base = sheet.styles?.[ref]
+  const rules = compiled ?? compileConditionals(sheet.conditional)
+  for (let i = 0; i < rules.length; i++) {
+    const rule = rules[i]
+    if (!rangeContains(rule.range, cell)) continue
+    if (compiledConditionMatches(rule, value)) return base ? { ...base, ...rule.style } : rule.style
   }
   return base
 }

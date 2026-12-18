@@ -1,16 +1,69 @@
 <script lang="ts">
   import { AlertTriangle, CheckCircle2, CircleX, Info, ShieldCheck } from '@lucide/svelte'
+  import { onDestroy, untrack } from 'svelte'
   import Popover from '../components/Popover.svelte'
-  import { checkDeck, type Finding } from './check'
+  import { checkDeck, DeckCheckCache, type CheckReport, type Finding } from './check'
   import { slideTitle, type Deck } from './deck'
 
-  let { deck, onselect, disabled = false }: {
+  let { deck, revision, globalRevision = 0, slideVersion, onselect, disabled = false }: {
     deck: Deck
+    revision?: number
+    globalRevision?: number
+    slideVersion?: (slideId: string) => number
     onselect: (slideIndex: number) => void
     disabled?: boolean
   } = $props()
 
-  const report = $derived(checkDeck(deck))
+  const EMPTY_REPORT: CheckReport = {
+    score: 100,
+    slideCount: 0,
+    metrics: {
+      distinctLayouts: 0,
+      longestSameLayoutRun: 0,
+      mostUsedLayoutShare: 0,
+      titleBulletsShare: 0,
+      longestNoVisualRun: 0,
+      slidesSinceLastVisual: 0,
+    },
+    findings: [],
+  }
+
+  const cache = new DeckCheckCache()
+  let open = $state(false)
+  let report = $state.raw<CheckReport>(EMPTY_REPORT)
+  let timer: ReturnType<typeof setTimeout> | undefined
+
+  function runCheck() {
+    clearTimeout(timer)
+    timer = undefined
+    report = checkDeck(deck, undefined, cache, { globalVersion: globalRevision, slideVersion })
+  }
+
+  // Track only the settled revision counter (or deck reference when revision is not provided)
+  // so typing/dragging never synchronously traverses the deep deck proxy.
+  $effect(() => {
+    if (revision !== undefined) {
+      void revision
+      void globalRevision
+    } else {
+      void deck
+    }
+    const isOpen = open
+    untrack(() => {
+      clearTimeout(timer)
+      if (isOpen) {
+        timer = setTimeout(runCheck, 150)
+      } else {
+        timer = setTimeout(runCheck, 400)
+      }
+    })
+  })
+
+  onDestroy(() => {
+    clearTimeout(timer)
+    cache.clear()
+  })
+
   const issueCount = $derived(report.findings.length)
   const errorCount = $derived(report.findings.filter(f => f.severity === 'error').length)
   const warningCount = $derived(report.findings.filter(f => f.severity === 'warning').length)
@@ -58,6 +111,8 @@
   triggerClass="ghost labelled"
   {disabled}
   width="24rem"
+  onopen={() => { open = true; runCheck() }}
+  onclose={() => { open = false }}
 >
   {#snippet trigger()}
     <ShieldCheck size={15} strokeWidth={1.75} />

@@ -23,6 +23,38 @@ const visibleDocuments = visibleFolders + `, visible_documents AS (
 
 const documentColumns = recordColumns + ", project_id, folder_id, kind, title, body, style_id, position, custom_type_id, html_css, direction, layout"
 
+// documentSummaryColumnsQualified mirrors documentColumnsQualified without
+// reading body, layout, or full html_css payloads from SQLite. A non-NULL
+// html_css is projected as an empty non-nil string so callers checking
+// d.HTMLCSS != nil remain accurate.
+const documentSummaryColumnsQualified = "d.id, d.version, d.created_at, d.updated_at, d.deleted_at, d.project_id, d.folder_id, d.kind, d.title, '', d.style_id, d.position, d.custom_type_id, CASE WHEN d.html_css IS NOT NULL THEN '' ELSE NULL END, d.direction, NULL"
+
+// DocumentVersionInfo carries lightweight metadata for a single visible
+// document without loading its body, CSS, or layout JSON.
+type DocumentVersionInfo struct {
+	ID         string
+	ProjectID  string
+	FolderID   *string
+	Kind       model.DocumentKind
+	Title      string
+	Version    int
+	UpdatedAt  string
+	Direction  model.DocumentDirection
+	HasHTMLCSS bool
+}
+const documentColumnsQualified = "d.id, d.version, d.created_at, d.updated_at, d.deleted_at, d.project_id, d.folder_id, d.kind, d.title, d.body, d.style_id, d.position, d.custom_type_id, d.html_css, d.direction, d.layout"
+const documentMetaColumnsQualified = "d.id, d.version, d.created_at, d.updated_at, d.deleted_at, d.project_id, d.folder_id, d.kind, d.title, d.style_id, d.position, d.custom_type_id, d.direction"
+
+const documentVisibleCondition = `d.deleted_at IS NULL AND p.deleted_at IS NULL
+	AND (d.folder_id IS NULL OR EXISTS (
+		WITH RECURSIVE anc(id, parent_id) AS (
+			SELECT id, parent_id FROM folders WHERE id = d.folder_id AND deleted_at IS NULL
+			UNION ALL
+			SELECT pf.id, pf.parent_id FROM folders pf JOIN anc a ON pf.id = a.parent_id WHERE pf.deleted_at IS NULL
+		)
+		SELECT 1 FROM anc WHERE parent_id IS NULL
+	))`
+
 // layoutColumn scans the nullable layout JSON column.
 type layoutColumn struct{ dest *map[string]any }
 
@@ -69,17 +101,69 @@ func scanDocument(row scanner) (model.Document, error) {
 	return d, classify(err)
 }
 
+func scanDocumentMeta(row scanner) (model.Document, error) {
+	var d model.Document
+	err := row.Scan(append(recordFields(&d.Record), &d.ProjectID, &d.FolderID, &d.Kind, &d.Title, &d.StyleID, &d.Position, &d.CustomTypeID, &d.Direction)...)
+	if err == nil {
+		if normalized, ok := model.NormalizeDirection(d.Direction); ok {
+			d.Direction = normalized
+		} else {
+			d.Direction = model.DirectionAuto
+		}
+	}
+	return d, classify(err)
+}
+
 func getDocument(ctx context.Context, db reader, id string) (model.Document, error) {
-	return scanDocument(db.QueryRowContext(ctx, visibleDocuments+"SELECT "+documentColumns+" FROM visible_documents WHERE id = ?", id))
+	return scanDocument(db.QueryRowContext(ctx, "SELECT "+documentColumnsQualified+
+		" FROM documents d JOIN projects p ON p.id = d.project_id WHERE d.id = ?1 AND "+documentVisibleCondition, id))
 }
 
 func (s *Store) GetDocument(ctx context.Context, id string) (model.Document, error) {
 	return getDocument(ctx, s.reader(), id)
 }
 
+func listDocumentsQuery(cols string, folderID *string) string {
+	if folderID == nil {
+		return "SELECT " + cols + ` FROM documents d JOIN projects p ON p.id = d.project_id
+			WHERE d.project_id = ?1 AND d.folder_id IS NULL AND d.deleted_at IS NULL AND p.deleted_at IS NULL
+			ORDER BY d.position, d.id`
+	}
+	return `WITH RECURSIVE anc(id, parent_id) AS (
+			SELECT f.id, f.parent_id FROM folders f JOIN projects p ON p.id = f.project_id
+			WHERE f.id = ?2 AND f.project_id = ?1 AND f.deleted_at IS NULL AND p.deleted_at IS NULL
+			UNION ALL
+			SELECT pf.id, pf.parent_id FROM folders pf JOIN anc a ON pf.id = a.parent_id WHERE pf.deleted_at IS NULL
+		)
+		SELECT ` + cols + ` FROM documents d
+		WHERE d.project_id = ?1 AND d.folder_id = ?2 AND d.deleted_at IS NULL
+		AND EXISTS (SELECT 1 FROM anc WHERE parent_id IS NULL)
+		ORDER BY d.position, d.id`
+}
+
+func listProjectDocumentsQuery(cols string) string {
+	return "SELECT " + cols + ` FROM documents d
+		JOIN projects p ON p.id = d.project_id
+		LEFT JOIN folders f ON f.id = d.folder_id AND f.project_id = ?1 AND f.parent_id IS NULL AND f.deleted_at IS NULL
+		WHERE d.project_id = ?1 AND d.deleted_at IS NULL AND p.deleted_at IS NULL
+		AND (d.folder_id IS NULL OR f.id IS NOT NULL)
+		ORDER BY d.folder_id IS NOT NULL, f.position, d.folder_id, d.position, d.id`
+}
+
 func (s *Store) ListDocuments(ctx context.Context, projectID string, folderID *string) ([]model.Document, error) {
-	return list(ctx, s.reader(), scanDocument, visibleDocuments+"SELECT "+documentColumns+
-		" FROM visible_documents WHERE project_id = ? AND folder_id IS ? ORDER BY position, id", projectID, folderID)
+	if folderID == nil {
+		return list(ctx, s.reader(), scanDocument, listDocumentsQuery(documentColumnsQualified, nil), projectID)
+	}
+	return list(ctx, s.reader(), scanDocument, listDocumentsQuery(documentColumnsQualified, folderID), projectID, *folderID)
+}
+
+// ListDocumentMeta lists visible documents in a folder without reading body,
+// html_css, or layout blobs from SQLite.
+func (s *Store) ListDocumentMeta(ctx context.Context, projectID string, folderID *string) ([]model.Document, error) {
+	if folderID == nil {
+		return list(ctx, s.reader(), scanDocumentMeta, listDocumentsQuery(documentMetaColumnsQualified, nil), projectID)
+	}
+	return list(ctx, s.reader(), scanDocumentMeta, listDocumentsQuery(documentMetaColumnsQualified, folderID), projectID, *folderID)
 }
 
 // ListProjectDocuments returns, in one query, every document a project shows
@@ -87,10 +171,89 @@ func (s *Store) ListDocuments(ctx context.Context, projectID string, folderID *s
 // folder in folder order. It is ListDocuments for the root and for every
 // folder, concatenated.
 func (s *Store) ListProjectDocuments(ctx context.Context, projectID string) ([]model.Document, error) {
-	return list(ctx, s.reader(), scanDocument, visibleDocuments+"SELECT "+documentColumns+` FROM visible_documents d
-		WHERE project_id = ?1 AND (folder_id IS NULL OR folder_id IN
-			(SELECT id FROM visible_folders WHERE project_id = ?1 AND parent_id IS NULL))
-		ORDER BY folder_id IS NOT NULL, (SELECT position FROM folders WHERE id = d.folder_id), folder_id, position, id`, projectID)
+	return list(ctx, s.reader(), scanDocument, listProjectDocumentsQuery(documentColumnsQualified), projectID)
+}
+
+// ListProjectDocumentMeta lists every visible sidebar document of a project
+// without reading body, html_css, or layout blobs from SQLite.
+func (s *Store) ListProjectDocumentMeta(ctx context.Context, projectID string) ([]model.Document, error) {
+	return list(ctx, s.reader(), scanDocumentMeta, listProjectDocumentsQuery(documentMetaColumnsQualified), projectID)
+}
+
+// ListProjectDocumentSummaries lists every sidebar-visible document of a
+// project without loading document bodies, layout JSON, or CSS payloads, while
+// preserving whether html_css is set (non-nil empty string).
+func (s *Store) ListProjectDocumentSummaries(ctx context.Context, projectID string) ([]model.Document, error) {
+	return list(ctx, s.reader(), scanDocument, listProjectDocumentsQuery(documentSummaryColumnsQualified), projectID)
+}
+
+// GetDocumentVersion returns lightweight metadata for a single visible
+// document without loading its body from SQLite.
+func (s *Store) GetDocumentVersion(ctx context.Context, id string) (DocumentVersionInfo, error) {
+	var info DocumentVersionInfo
+	var hasCSS int
+	err := s.reader().QueryRowContext(ctx,
+		"SELECT d.id, d.project_id, d.folder_id, d.kind, d.title, d.version, d.updated_at, d.direction, CASE WHEN d.html_css IS NOT NULL THEN 1 ELSE 0 END FROM documents d JOIN projects p ON p.id = d.project_id WHERE d.id = ?1 AND "+documentVisibleCondition,
+		id).
+		Scan(&info.ID, &info.ProjectID, &info.FolderID, &info.Kind, &info.Title, &info.Version, &info.UpdatedAt, &info.Direction, &hasCSS)
+	if err == nil {
+		info.HasHTMLCSS = hasCSS != 0
+		if normalized, ok := model.NormalizeDirection(info.Direction); ok {
+			info.Direction = normalized
+		} else {
+			info.Direction = model.DirectionAuto
+		}
+	}
+	return info, classify(err)
+}
+
+// ListSiblingVersions returns the id -> version map for visible sibling
+// documents in a folder without loading document bodies.
+func (s *Store) ListSiblingVersions(ctx context.Context, projectID string, folderID *string) (map[string]int, error) {
+	var rows *sql.Rows
+	var err error
+	if folderID == nil {
+		rows, err = s.reader().QueryContext(ctx, listDocumentsQuery("d.id, d.version", nil), projectID)
+	} else {
+		rows, err = s.reader().QueryContext(ctx, listDocumentsQuery("d.id, d.version", folderID), projectID, *folderID)
+	}
+	if err != nil {
+		return nil, classify(err)
+	}
+	defer rows.Close()
+	versions := make(map[string]int)
+	for rows.Next() {
+		var id string
+		var version int
+		if err := rows.Scan(&id, &version); err != nil {
+			return nil, classify(err)
+		}
+		versions[id] = version
+	}
+	return versions, classify(rows.Err())
+}
+
+// NextDocumentPosition returns max(position)+1 (or 0 if empty) for visible
+// sibling documents without loading document bodies.
+func (s *Store) NextDocumentPosition(ctx context.Context, projectID string, folderID *string) (int, error) {
+	var next int
+	var err error
+	if folderID == nil {
+		err = s.reader().QueryRowContext(ctx, `SELECT COALESCE(MAX(d.position) + 1, 0)
+			FROM documents d JOIN projects p ON p.id = d.project_id
+			WHERE d.project_id = ?1 AND d.folder_id IS NULL AND d.deleted_at IS NULL AND p.deleted_at IS NULL`, projectID).Scan(&next)
+	} else {
+		err = s.reader().QueryRowContext(ctx, `WITH RECURSIVE anc(id, parent_id) AS (
+				SELECT f.id, f.parent_id FROM folders f JOIN projects p ON p.id = f.project_id
+				WHERE f.id = ?2 AND f.project_id = ?1 AND f.deleted_at IS NULL AND p.deleted_at IS NULL
+				UNION ALL
+				SELECT pf.id, pf.parent_id FROM folders pf JOIN anc a ON pf.id = a.parent_id WHERE pf.deleted_at IS NULL
+			)
+			SELECT COALESCE(MAX(d.position) + 1, 0) FROM documents d
+			WHERE d.project_id = ?1 AND d.folder_id = ?2 AND d.deleted_at IS NULL
+			AND EXISTS (SELECT 1 FROM anc WHERE parent_id IS NULL)`, projectID, *folderID).Scan(&next)
+	}
+	return next, classify(err)
 }
 
 func (s *Store) CreateDocument(ctx context.Context, d model.Document) (model.Document, error) {
@@ -142,39 +305,43 @@ func initializeDocumentKind(ctx context.Context, tx *sql.Tx, id string, kind mod
 
 func (s *Store) UpdateDocument(ctx context.Context, d model.Document, expected int) (model.Document, error) {
 	var updated model.Document
-	err := s.editDocument(ctx, d.ID, expected, func(tx *sql.Tx, current model.Document) error {
+	err := s.editDocument(ctx, d.ID, expected, func(tx *sql.Tx, current model.Document, now string) (model.Document, error) {
 		if err := validateFolder(ctx, tx, current.ProjectID, d.FolderID); err != nil {
-			return err
+			return model.Document{}, err
 		}
 		if d.Kind == "" {
 			d.Kind = current.Kind
 		} else if !model.IsValidDocumentKind(string(d.Kind)) {
-			return failure(model.ErrValidation, "invalid document kind")
+			return model.Document{}, failure(model.ErrValidation, "invalid document kind")
 		}
 		if d.Direction == "" {
 			d.Direction = current.Direction
 		} else {
 			direction, ok := model.NormalizeDirection(d.Direction)
 			if !ok {
-				return failure(model.ErrValidation, "direction must be auto, rtl, or ltr")
+				return model.Document{}, failure(model.ErrValidation, "direction must be auto, rtl, or ltr")
 			}
 			d.Direction = direction
 		}
 		if err := validateContentType(ctx, tx, current.ProjectID, d.Kind, d.CustomTypeID); err != nil {
-			return err
+			return model.Document{}, err
 		}
 		// A nil layout keeps the current one; an empty one removes it.
 		layout := current.Layout
 		if d.Layout != nil {
 			layout = d.Layout
 		}
-		_, err := tx.ExecContext(ctx, `UPDATE documents SET folder_id = ?, title = ?, body = ?,
-			position = ?, kind = ?, custom_type_id = ?, html_css = NULLIF(COALESCE(?, html_css), ''), direction = ?, layout = ? WHERE id = ?`,
-			d.FolderID, d.Title, d.Body, d.Position, d.Kind, d.CustomTypeID, d.HTMLCSS, d.Direction, layoutString(layout), d.ID)
+		row, err := scanDocument(tx.QueryRowContext(ctx, `UPDATE documents SET folder_id = ?, title = ?, body = ?,
+			position = ?, kind = ?, custom_type_id = ?, html_css = NULLIF(COALESCE(?, html_css), ''), direction = ?, layout = ?,
+			version = version + 1, updated_at = ? WHERE id = ? RETURNING `+documentColumns,
+			d.FolderID, d.Title, d.Body, d.Position, d.Kind, d.CustomTypeID, d.HTMLCSS, d.Direction, layoutString(layout), now, d.ID))
 		if err != nil || current.Kind == d.Kind {
-			return err
+			return row, err
 		}
-		return initializeDocumentKind(ctx, tx, d.ID, d.Kind)
+		if err := initializeDocumentKind(ctx, tx, d.ID, d.Kind); err != nil {
+			return model.Document{}, err
+		}
+		return row, nil
 	}, &updated)
 	return updated, err
 }
@@ -189,7 +356,7 @@ func (s *Store) DeleteDocument(ctx context.Context, id string, expected int) err
 	})
 }
 
-func (s *Store) editDocument(ctx context.Context, id string, expected int, edit func(*sql.Tx, model.Document) error, updated *model.Document) error {
+func (s *Store) editDocument(ctx context.Context, id string, expected int, edit func(*sql.Tx, model.Document, string) (model.Document, error), updated *model.Document) error {
 	return s.write(ctx, func(tx *sql.Tx) error {
 		current, err := getDocument(ctx, tx, id)
 		if err != nil {
@@ -198,21 +365,16 @@ func (s *Store) editDocument(ctx context.Context, id string, expected int, edit 
 		if err := checkVersion(current.Version, expected); err != nil {
 			return err
 		}
-		if err := edit(tx, current); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, "UPDATE documents SET version = version + 1, updated_at = ? WHERE id = ?", timestamp(), id); err != nil {
-			return err
-		}
-		*updated, err = getDocument(ctx, tx, id)
+		*updated, err = edit(tx, current, timestamp())
 		return err
 	})
 }
 
 func getLetter(ctx context.Context, db reader, id string) (model.LetterMetadata, error) {
 	var m model.LetterMetadata
-	err := db.QueryRowContext(ctx, visibleDocuments+`SELECT document_id, variant, sender, recipient, letter_date, subject, closing
-		FROM letter_metadata WHERE document_id IN (SELECT id FROM visible_documents WHERE id = ?)`, id).
+	err := db.QueryRowContext(ctx, `SELECT l.document_id, l.variant, l.sender, l.recipient, l.letter_date, l.subject, l.closing
+		FROM letter_metadata l JOIN documents d ON d.id = l.document_id JOIN projects p ON p.id = d.project_id
+		WHERE l.document_id = ?1 AND `+documentVisibleCondition, id).
 		Scan(&m.DocumentID, &m.Variant, &m.Sender, &m.Recipient, &m.LetterDate, &m.Subject, &m.Closing)
 	return m, classify(err)
 }
@@ -234,12 +396,14 @@ func saveLetter(ctx context.Context, tx *sql.Tx, m model.LetterMetadata) error {
 
 func getOutline(ctx context.Context, db reader, id string) (model.StoryOutline, error) {
 	var o model.StoryOutline
-	err := db.QueryRowContext(ctx, visibleDocuments+`SELECT document_id, plot, outline FROM story_outlines
-		WHERE document_id IN (SELECT id FROM visible_documents WHERE id = ?)`, id).Scan(&o.DocumentID, &o.Plot, &o.Outline)
+	err := db.QueryRowContext(ctx, `SELECT o.document_id, o.plot, o.outline
+		FROM story_outlines o JOIN documents d ON d.id = o.document_id JOIN projects p ON p.id = d.project_id
+		WHERE o.document_id = ?1 AND `+documentVisibleCondition, id).Scan(&o.DocumentID, &o.Plot, &o.Outline)
 	return o, classify(err)
 }
 
 const sectionColumns = "id, document_id, kind, title, body, position, created_at, updated_at, deleted_at"
+const sectionColumnsQualified = "s.id, s.document_id, s.kind, s.title, s.body, s.position, s.created_at, s.updated_at, s.deleted_at"
 
 func scanSection(row scanner) (model.Section, error) {
 	var s model.Section
@@ -248,8 +412,9 @@ func scanSection(row scanner) (model.Section, error) {
 }
 
 func listSections(ctx context.Context, db reader, id string) ([]model.Section, error) {
-	return list(ctx, db, scanSection, visibleDocuments+"SELECT "+sectionColumns+` FROM sections
-		WHERE deleted_at IS NULL AND document_id IN (SELECT id FROM visible_documents WHERE id = ?) ORDER BY position, id`, id)
+	return list(ctx, db, scanSection, "SELECT "+sectionColumnsQualified+` FROM sections s
+		JOIN documents d ON d.id = s.document_id JOIN projects p ON p.id = d.project_id
+		WHERE s.deleted_at IS NULL AND s.document_id = ?1 AND `+documentVisibleCondition+` ORDER BY s.position, s.id`, id)
 }
 
 func requireRow(result sql.Result, err error) error {
@@ -583,19 +748,30 @@ func (s *Store) ListRunRevisions(ctx context.Context, documentID string, runIDs 
 		placeholders[i] = "?"
 	}
 	inClause := strings.Join(placeholders, ",")
-	args := make([]any, 0, 1+2*len(clean))
+	args := make([]any, 0, 2+2*len(clean))
 	var query string
 	if documentID != "" {
-		query = "SELECT " + revisionSummaryColumns + " FROM revisions WHERE document_id = ? AND (run_id IN (" + inClause + ") OR parent_run_id IN (" + inClause + ")) ORDER BY created_at ASC, id ASC"
+		query = "SELECT " + revisionSummaryColumns + " FROM revisions WHERE run_id <> '' AND run_id IN (" + inClause + ") AND document_id = ?" +
+			" UNION SELECT " + revisionSummaryColumns + " FROM revisions WHERE parent_run_id <> '' AND parent_run_id IN (" + inClause + ") AND document_id = ?" +
+			" ORDER BY created_at ASC, id ASC"
+		for _, id := range clean {
+			args = append(args, id)
+		}
+		args = append(args, documentID)
+		for _, id := range clean {
+			args = append(args, id)
+		}
 		args = append(args, documentID)
 	} else {
-		query = "SELECT " + revisionSummaryColumns + " FROM revisions WHERE (run_id IN (" + inClause + ") OR parent_run_id IN (" + inClause + ")) ORDER BY created_at ASC, id ASC"
-	}
-	for _, id := range clean {
-		args = append(args, id)
-	}
-	for _, id := range clean {
-		args = append(args, id)
+		query = "SELECT " + revisionSummaryColumns + " FROM revisions WHERE run_id <> '' AND run_id IN (" + inClause + ")" +
+			" UNION SELECT " + revisionSummaryColumns + " FROM revisions WHERE parent_run_id <> '' AND parent_run_id IN (" + inClause + ")" +
+			" ORDER BY created_at ASC, id ASC"
+		for _, id := range clean {
+			args = append(args, id)
+		}
+		for _, id := range clean {
+			args = append(args, id)
+		}
 	}
 	return list(ctx, s.reader(), scanRevisionSummary, query, args...)
 }

@@ -179,20 +179,7 @@ func formatAttrValue(value string, quoted bool) string {
 
 func findSpec(context, name string) *propSpec {
 	load()
-	groups := schema.Contexts[context]
-	for _, spec := range schema.Properties {
-		if spec.Name != name {
-			continue
-		}
-		for _, g := range spec.Groups {
-			for _, want := range groups {
-				if g == want {
-					return spec
-				}
-			}
-		}
-	}
-	return nil
+	return specIndex[context][name]
 }
 
 // validation collects warnings; strict callers reject any of them.

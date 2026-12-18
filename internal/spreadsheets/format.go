@@ -1,13 +1,14 @@
 package spreadsheets
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
-
-	"gopkg.in/yaml.v3"
+	"unicode/utf8"
 )
 
 // FrontmatterKey is the YAML frontmatter key that holds workbook metadata in
@@ -46,33 +47,150 @@ type SheetMeta struct {
 // non-empty cell in row order. Backslash, tab and line breaks in a value are
 // escaped as \\, \t, \n and \r.
 func Encode(w *Workbook) (Meta, string) {
-	meta := Meta{Active: w.Active, Extra: w.Extra}
+	meta := Meta{Active: w.Active, Sheets: make([]SheetMeta, 0, len(w.Sheets)), Extra: w.Extra}
 	var body strings.Builder
 	for i, sheet := range w.Sheets {
-		item := SheetMeta{Name: sheet.Name, RTL: sheet.RTL, Cols: sheet.Cols, Rows: sheet.Rows, Styles: sheet.Styles,
-			Validation: sheet.Validation, Conditional: sheet.Conditional, Charts: sheet.Charts, Extra: sheet.Extra}
-		if sheet.Freeze != (Freeze{}) {
-			freeze := sheet.Freeze
-			item.Freeze = &freeze
-		}
-		if sheet.Print != (Print{}) {
-			print := sheet.Print
-			item.Print = &print
-		}
-		meta.Sheets = append(meta.Sheets, item)
+		meta.Sheets = append(meta.Sheets, sheetMetaOf(sheet))
 		if i > 0 {
-			body.WriteString("\n")
+			body.WriteByte('\n')
 		}
-		body.WriteString("## " + sheet.Name + "\n\n")
+		body.WriteString("## ")
+		body.WriteString(sheet.Name)
+		body.WriteString("\n\n")
 		for _, ref := range SortedRefs(sheet.Cells) {
 			value := sheet.Cells[ref]
 			if value == "" {
 				continue
 			}
-			body.WriteString(ref + "\t" + escapeValue(value) + "\n")
+			body.WriteString(ref)
+			body.WriteByte('\t')
+			body.WriteString(escapeValue(value))
+			body.WriteByte('\n')
 		}
 	}
 	return meta, body.String()
+}
+
+func sheetMetaOf(sheet *Sheet) SheetMeta {
+	item := SheetMeta{
+		Name: sheet.Name, RTL: sheet.RTL, Cols: sheet.Cols, Rows: sheet.Rows, Styles: sheet.Styles,
+		Validation: sheet.Validation, Conditional: sheet.Conditional, Charts: sheet.Charts, Extra: sheet.Extra,
+	}
+	if sheet.Freeze != (Freeze{}) {
+		freeze := sheet.Freeze
+		item.Freeze = &freeze
+	}
+	if sheet.Print != (Print{}) {
+		printCfg := sheet.Print
+		item.Print = &printCfg
+	}
+	return item
+}
+
+func isCanonicalCellRef(ref string, absCol, absRow bool) bool {
+	if absCol || absRow {
+		return false
+	}
+	for i := 0; i < len(ref); i++ {
+		if ref[i] >= 'a' && ref[i] <= 'z' {
+			return false
+		}
+	}
+	return true
+}
+
+// StoredValidated normalizes, validates, and renders w as stored workbook text
+// in a single pass over each sheet's cells (parsing each cell reference once).
+func StoredValidated(w *Workbook) (string, error) {
+	if len(w.Sheets) == 0 {
+		return "", fmt.Errorf("a workbook needs at least one sheet")
+	}
+	if len(w.Sheets) > MaxSheets {
+		return "", fmt.Errorf("a workbook holds at most %d sheets", MaxSheets)
+	}
+	for i, sheet := range w.Sheets {
+		if sheet == nil {
+			return "", fmt.Errorf("sheet %d is missing", i+1)
+		}
+		if err := w.ValidateSheetName(sheet.Name, i); err != nil {
+			return "", err
+		}
+	}
+	if w.Active < 0 || w.Active >= len(w.Sheets) {
+		w.Active = 0
+	}
+
+	type cellEntry struct {
+		ref   string
+		cell  Cell
+		value string
+	}
+
+	meta := Meta{Active: w.Active, Sheets: make([]SheetMeta, 0, len(w.Sheets)), Extra: w.Extra}
+	var body strings.Builder
+	for i, sheet := range w.Sheets {
+		items := make([]cellEntry, 0, len(sheet.Cells))
+		dirty := false
+		for ref, value := range sheet.Cells {
+			if value == "" {
+				dirty = true
+				continue
+			}
+			cell, absCol, absRow, ok := parseCellRef(ref)
+			if !ok {
+				return "", fmt.Errorf("%s: invalid cell reference %q", sheet.Name, ref)
+			}
+			if !utf8.ValidString(value) {
+				return "", fmt.Errorf("%s!%s: expected UTF-8 text", sheet.Name, ref)
+			}
+			if len(value) > MaxCellText && (len(value) > MaxCellText*4 || utf8.RuneCountInString(value) > MaxCellText) {
+				return "", fmt.Errorf("%s!%s: a cell holds at most %d characters", sheet.Name, ref, MaxCellText)
+			}
+			if !isCanonicalCellRef(ref, absCol, absRow) {
+				dirty = true
+				ref = cell.String()
+			}
+			items = append(items, cellEntry{ref: ref, cell: cell, value: value})
+		}
+		if dirty {
+			cells := make(map[string]string, len(items))
+			for _, it := range items {
+				cells[it.ref] = it.value
+			}
+			sheet.Cells = cells
+			if len(cells) != len(items) {
+				items = items[:0]
+				for ref, value := range cells {
+					cell, _, _, _ := parseCellRef(ref)
+					items = append(items, cellEntry{ref: ref, cell: cell, value: value})
+				}
+			}
+		} else if sheet.Cells == nil {
+			sheet.Cells = map[string]string{}
+		}
+		sort.Slice(items, func(a, b int) bool {
+			ca, cb := items[a].cell, items[b].cell
+			if ca.Row != cb.Row {
+				return ca.Row < cb.Row
+			}
+			return ca.Col < cb.Col
+		})
+
+		meta.Sheets = append(meta.Sheets, sheetMetaOf(sheet))
+		if i > 0 {
+			body.WriteByte('\n')
+		}
+		body.WriteString("## ")
+		body.WriteString(sheet.Name)
+		body.WriteString("\n\n")
+		for _, it := range items {
+			body.WriteString(it.ref)
+			body.WriteByte('\t')
+			body.WriteString(escapeValue(it.value))
+			body.WriteByte('\n')
+		}
+	}
+	return JoinStored(meta, body.String())
 }
 
 // Decode rebuilds a workbook from frontmatter metadata and a body. Sheet
@@ -81,26 +199,34 @@ func Encode(w *Workbook) (Meta, string) {
 func Decode(meta Meta, body string) *Workbook {
 	var blocks []*block
 	var unparsed []string
-	for _, line := range strings.Split(body, "\n") {
+	rest := body
+	for {
+		var line string
+		var more bool
+		line, rest, more = strings.Cut(rest, "\n")
 		line = strings.TrimSuffix(line, "\r")
 		if name, ok := strings.CutPrefix(line, "## "); ok {
 			blocks = append(blocks, &block{name: strings.TrimSpace(name), cells: map[string]string{}})
-			continue
+		} else if strings.TrimSpace(line) != "" {
+			ref, value, ok := strings.Cut(line, "\t")
+			cell, absCol, absRow, valid := parseCellRef(ref)
+			if !ok || !valid {
+				unparsed = append(unparsed, line)
+			} else {
+				if len(blocks) == 0 {
+					blocks = append(blocks, &block{name: "", cells: map[string]string{}})
+				}
+				if value = unescapeValue(value); value != "" {
+					key := ref
+					if !isCanonicalCellRef(ref, absCol, absRow) {
+						key = cell.String()
+					}
+					blocks[len(blocks)-1].cells[key] = value
+				}
+			}
 		}
-		if strings.TrimSpace(line) == "" {
-			continue
-		}
-		ref, value, ok := strings.Cut(line, "\t")
-		cell, err := ParseCell(ref)
-		if !ok || err != nil {
-			unparsed = append(unparsed, line)
-			continue
-		}
-		if len(blocks) == 0 {
-			blocks = append(blocks, &block{name: "", cells: map[string]string{}})
-		}
-		if value = unescapeValue(value); value != "" {
-			blocks[len(blocks)-1].cells[cell.String()] = value
+		if !more {
+			break
 		}
 	}
 	if len(blocks) == 0 {
@@ -228,8 +354,13 @@ func SortedRefs(cells map[string]string) []string {
 	return refs
 }
 
+var cellValueEscaper = strings.NewReplacer(`\`, `\\`, "\t", `\t`, "\n", `\n`, "\r", `\r`)
+
 func escapeValue(value string) string {
-	return strings.NewReplacer(`\`, `\\`, "\t", `\t`, "\n", `\n`, "\r", `\r`).Replace(value)
+	if !strings.ContainsAny(value, "\\\t\n\r") {
+		return value
+	}
+	return cellValueEscaper.Replace(value)
 }
 
 func unescapeValue(value string) string {
@@ -270,22 +401,176 @@ func FromStored(stored string) *Workbook {
 	return Decode(meta, body)
 }
 
+// storedFreeze and storedPrint mirror the YAML field names of Freeze and Print
+// so JoinStored/SplitStored encode directly as JSON without a yaml.Node round-trip.
+type storedFreeze struct {
+	Rows int `json:"rows,omitempty"`
+	Cols int `json:"cols,omitempty"`
+}
+
+type storedPrint struct {
+	FitWidth   bool `json:"fit_width,omitempty"`
+	RepeatRows int  `json:"repeat_rows,omitempty"`
+}
+
+type storedSheetMetaWire struct {
+	Name        string           `json:"name"`
+	RTL         bool             `json:"rtl,omitempty"`
+	Cols        map[string]int   `json:"cols,omitempty"`
+	Rows        map[string]int   `json:"rows,omitempty"`
+	Freeze      *storedFreeze    `json:"freeze,omitempty"`
+	Styles      map[string]Style `json:"styles,omitempty"`
+	Validation  []Validation     `json:"validation,omitempty"`
+	Conditional []Conditional    `json:"conditional,omitempty"`
+	Charts      []Chart          `json:"charts,omitempty"`
+	Print       *storedPrint     `json:"print,omitempty"`
+}
+
+type storedSheetMeta struct {
+	wire  storedSheetMetaWire
+	extra map[string]any
+}
+
+var storedSheetKnownKeys = map[string]struct{}{
+	"name": {}, "rtl": {}, "cols": {}, "rows": {}, "freeze": {},
+	"styles": {}, "validation": {}, "conditional": {}, "charts": {}, "print": {},
+}
+
+func (s storedSheetMeta) MarshalJSON() ([]byte, error) {
+	return marshalJSONWithExtra(s.wire, s.extra)
+}
+
+func (s *storedSheetMeta) UnmarshalJSON(data []byte) error {
+	return unmarshalJSONWithExtra(data, &s.wire, storedSheetKnownKeys, &s.extra)
+}
+
+type storedMetaWire struct {
+	Active int               `json:"active,omitempty"`
+	Sheets []storedSheetMeta `json:"sheets,omitempty"`
+}
+
+type storedMeta struct {
+	wire  storedMetaWire
+	extra map[string]any
+}
+
+var storedMetaKnownKeys = map[string]struct{}{
+	"active": {}, "sheets": {},
+}
+
+func (m storedMeta) MarshalJSON() ([]byte, error) {
+	return marshalJSONWithExtra(m.wire, m.extra)
+}
+
+func (m *storedMeta) UnmarshalJSON(data []byte) error {
+	return unmarshalJSONWithExtra(data, &m.wire, storedMetaKnownKeys, &m.extra)
+}
+
+func marshalJSONWithExtra(known any, extra map[string]any) ([]byte, error) {
+	base, err := json.Marshal(known)
+	if err != nil || len(extra) == 0 {
+		return base, err
+	}
+	trimmed := bytes.TrimSpace(base)
+	if len(trimmed) < 2 || trimmed[0] != '{' || trimmed[len(trimmed)-1] != '}' {
+		return base, nil
+	}
+	keys := make([]string, 0, len(extra))
+	for k := range extra {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+
+	var buf bytes.Buffer
+	buf.Grow(len(trimmed) + len(keys)*24)
+	buf.Write(trimmed[:len(trimmed)-1])
+	hasContent := len(bytes.TrimSpace(trimmed[1:len(trimmed)-1])) > 0
+	for _, k := range keys {
+		kb, err := json.Marshal(k)
+		if err != nil {
+			return nil, err
+		}
+		vb, err := json.Marshal(jsonSafe(extra[k]))
+		if err != nil {
+			return nil, err
+		}
+		if hasContent {
+			buf.WriteByte(',')
+		}
+		buf.Write(kb)
+		buf.WriteByte(':')
+		buf.Write(vb)
+		hasContent = true
+	}
+	buf.WriteByte('}')
+	return buf.Bytes(), nil
+}
+
+func unmarshalJSONWithExtra(data []byte, dst any, known map[string]struct{}, extra *map[string]any) error {
+	if err := json.Unmarshal(data, dst); err != nil {
+		return err
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return nil
+	}
+	var unk map[string]any
+	for k, rawVal := range raw {
+		if _, ok := known[k]; ok {
+			continue
+		}
+		var v any
+		if err := json.Unmarshal(rawVal, &v); err != nil {
+			return err
+		}
+		if unk == nil {
+			unk = make(map[string]any)
+		}
+		unk[k] = v
+	}
+	*extra = unk
+	return nil
+}
+
 // JoinStored prefixes a body with its metadata as one line of JSON. JSON
 // escapes '>' so the header can never close early.
 func JoinStored(meta Meta, body string) (string, error) {
-	var node yaml.Node
-	if err := node.Encode(meta); err != nil {
-		return "", err
+	wire := storedMeta{
+		wire: storedMetaWire{
+			Active: meta.Active,
+		},
+		extra: meta.Extra,
 	}
-	var plain any
-	if err := node.Decode(&plain); err != nil {
-		return "", err
+	if len(meta.Sheets) > 0 {
+		wire.wire.Sheets = make([]storedSheetMeta, len(meta.Sheets))
+		for i, s := range meta.Sheets {
+			sm := storedSheetMeta{
+				wire: storedSheetMetaWire{
+					Name: s.Name, RTL: s.RTL, Cols: s.Cols, Rows: s.Rows,
+					Styles: s.Styles, Validation: s.Validation, Conditional: s.Conditional, Charts: s.Charts,
+				},
+				extra: s.Extra,
+			}
+			if s.Freeze != nil {
+				sm.wire.Freeze = &storedFreeze{Rows: s.Freeze.Rows, Cols: s.Freeze.Cols}
+			}
+			if s.Print != nil {
+				sm.wire.Print = &storedPrint{FitWidth: s.Print.FitWidth, RepeatRows: s.Print.RepeatRows}
+			}
+			wire.wire.Sheets[i] = sm
+		}
 	}
-	data, err := json.Marshal(jsonSafe(plain))
+	data, err := json.Marshal(wire)
 	if err != nil {
 		return "", fmt.Errorf("workbook metadata: %w", err)
 	}
-	return storedPrefix + string(data) + " -->\n" + body, nil
+	var out strings.Builder
+	out.Grow(len(storedPrefix) + len(data) + len(" -->\n") + len(body))
+	out.WriteString(storedPrefix)
+	out.Write(data)
+	out.WriteString(" -->\n")
+	out.WriteString(body)
+	return out.String(), nil
 }
 
 // SplitStored separates a stored workbook into metadata and body.
@@ -300,13 +585,28 @@ func SplitStored(stored string) (Meta, string) {
 	if !ok {
 		return meta, stored
 	}
-	var plain any
-	if err := json.Unmarshal([]byte(header), &plain); err != nil {
+	var wire storedMeta
+	if err := json.Unmarshal([]byte(header), &wire); err != nil {
 		return Meta{}, stored
 	}
-	var node yaml.Node
-	if err := node.Encode(plain); err != nil || node.Decode(&meta) != nil {
-		return Meta{}, stored
+	meta.Active = wire.wire.Active
+	meta.Extra = wire.extra
+	if len(wire.wire.Sheets) > 0 {
+		meta.Sheets = make([]SheetMeta, len(wire.wire.Sheets))
+		for i, sm := range wire.wire.Sheets {
+			s := SheetMeta{
+				Name: sm.wire.Name, RTL: sm.wire.RTL, Cols: sm.wire.Cols, Rows: sm.wire.Rows,
+				Styles: sm.wire.Styles, Validation: sm.wire.Validation, Conditional: sm.wire.Conditional, Charts: sm.wire.Charts,
+				Extra: sm.extra,
+			}
+			if sm.wire.Freeze != nil {
+				s.Freeze = &Freeze{Rows: sm.wire.Freeze.Rows, Cols: sm.wire.Freeze.Cols}
+			}
+			if sm.wire.Print != nil {
+				s.Print = &Print{FitWidth: sm.wire.Print.FitWidth, RepeatRows: sm.wire.Print.RepeatRows}
+			}
+			meta.Sheets[i] = s
+		}
 	}
 	return meta, body
 }

@@ -4,7 +4,7 @@
   import { CHART_TYPES, chartData, type ChartType } from './chart'
   import type { SheetController } from './controller.svelte'
   import { parseRange, rangeRef } from './refs'
-  import { clampRange, sheetsOf } from './workbook'
+  import { clampRange } from './workbook'
 
   let { ctl, ondone }: { ctl: SheetController; ondone: () => void } = $props()
 
@@ -24,10 +24,7 @@
     }
     const sheet = ctl.sheetIndex
     const chart = { id: crypto.randomUUID().slice(0, 8), type, range: rangeRef(range), title: title.trim() || undefined }
-    ctl.change(wb => {
-      const s = sheetsOf(wb)[sheet]
-      s.charts = [...(s.charts ?? []), chart]
-    })
+    ctl.changeMeta('charts', current => [...(current ?? []), chart], sheet)
     ondone()
   }
 </script>

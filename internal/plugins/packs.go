@@ -31,14 +31,27 @@ func (m *Manager) PluginTemplates() []model.Template {
 	if m == nil {
 		return nil
 	}
+	rev := m.ToolsRevision()
+	m.templatesMu.Lock()
+	if m.templatesValid && m.templatesRev == rev {
+		out := slices.Clone(m.templates)
+		m.templatesMu.Unlock()
+		return out
+	}
+	m.templatesMu.Unlock()
+
 	list, err := m.List()
 	if err != nil {
 		return nil
 	}
 	var out []model.Template
+	hasLocal := false
 	for _, p := range list {
 		if !p.Enabled || p.Error != "" {
 			continue
+		}
+		if p.Source == SourceLocal {
+			hasLocal = true
 		}
 		files := m.readPackDir(p, templatesDirectory, ".json", ".md")
 		for _, f := range files {
@@ -46,6 +59,13 @@ func (m *Manager) PluginTemplates() []model.Template {
 				out = append(out, tpl)
 			}
 		}
+	}
+	if !hasLocal && m.ToolsRevision() == rev {
+		m.templatesMu.Lock()
+		m.templates = slices.Clone(out)
+		m.templatesRev = rev
+		m.templatesValid = true
+		m.templatesMu.Unlock()
 	}
 	return out
 }

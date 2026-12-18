@@ -107,13 +107,9 @@ func workbookDocument(doc model.Document, wb *spreadsheets.Workbook) WorkbookDoc
 }
 
 func storedWorkbook(wb *spreadsheets.Workbook) (string, error) {
-	wb.Normalize()
-	if err := wb.Validate(); err != nil {
-		return "", invalid("%s", err)
-	}
-	stored, err := spreadsheets.Stored(wb)
+	stored, err := spreadsheets.StoredValidated(wb)
 	if err != nil {
-		return "", err
+		return "", invalid("%s", err)
 	}
 	if len(stored) > MaxSpreadsheetBytes {
 		return "", invalid("the workbook exceeds 32 MiB")
@@ -211,20 +207,30 @@ func (w *Workspace) SaveWorkbook(ctx context.Context, id string, version int, wb
 	if wb == nil {
 		return WorkbookSaved{}, invalid("workbook is required")
 	}
-	doc, current, err := w.spreadsheet(ctx, id)
+	if strings.TrimSpace(id) == "" {
+		return WorkbookSaved{}, invalid("spreadsheet id is required")
+	}
+	doc, err := w.GetDocument(ctx, id)
 	if err != nil {
 		return WorkbookSaved{}, err
+	}
+	if doc.Kind != model.DocumentSpreadsheet {
+		return WorkbookSaved{}, notSpreadsheet()
 	}
 	if doc.Version != version {
 		return WorkbookSaved{}, &model.Error{Code: model.ErrConflict, Message: "the spreadsheet changed since it was opened"}
 	}
+	meta, _ := spreadsheets.SplitStored(doc.Body)
 	if wb.Extra == nil {
-		wb.Extra = current.Extra
+		wb.Extra = meta.Extra
 	}
 	for _, sheet := range wb.Sheets {
 		if sheet != nil && sheet.Extra == nil {
-			if saved, _ := current.Sheet(sheet.Name); saved != nil {
-				sheet.Extra = saved.Extra
+			for _, saved := range meta.Sheets {
+				if strings.EqualFold(saved.Name, sheet.Name) {
+					sheet.Extra = saved.Extra
+					break
+				}
 			}
 		}
 	}

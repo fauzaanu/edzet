@@ -3,12 +3,12 @@ package export
 import (
 	"archive/zip"
 	"bytes"
-	"encoding/xml"
 	"fmt"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"edzet/internal/docmodel"
 )
@@ -42,84 +42,274 @@ const wordNamespaces = `xmlns:w="` + wordNS + `" xmlns:r="` + relationshipNS + `
 	` xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"` +
 	` xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml" mc:Ignorable="w14"`
 
+// elemSchema pre-indexes an ECMA-376 child sequence so elems uses a fixed
+// stack array instead of a map per pPr/rPr/tblPr/trPr/tcPr/sectPr.
+type elemSchema struct {
+	order []string
+	index map[string]int
+}
+
+func makeElemSchema(order ...string) *elemSchema {
+	idx := make(map[string]int, len(order))
+	for i, name := range order {
+		idx[name] = i
+	}
+	return &elemSchema{order: order, index: idx}
+}
+
 // Schema sequences (ECMA-376 Part 1, transitional). Elements not listed
 // here are never written.
 var (
-	pPrOrder = []string{"w:pStyle", "w:keepNext", "w:keepLines", "w:pageBreakBefore", "w:framePr", "w:widowControl",
+	pPrOrder = makeElemSchema("w:pStyle", "w:keepNext", "w:keepLines", "w:pageBreakBefore", "w:framePr", "w:widowControl",
 		"w:numPr", "w:pBdr", "w:shd", "w:tabs", "w:bidi", "w:spacing", "w:ind", "w:contextualSpacing", "w:jc",
-		"w:outlineLvl", "w:rPr", "w:sectPr"}
-	rPrOrder = []string{"w:rStyle", "w:rFonts", "w:b", "w:bCs", "w:i", "w:iCs", "w:caps", "w:smallCaps", "w:strike",
+		"w:outlineLvl", "w:rPr", "w:sectPr")
+	rPrOrder = makeElemSchema("w:rStyle", "w:rFonts", "w:b", "w:bCs", "w:i", "w:iCs", "w:caps", "w:smallCaps", "w:strike",
 		"w:dstrike", "w:noProof", "w:vanish", "w:color", "w:spacing", "w:sz", "w:szCs", "w:highlight", "w:u",
-		"w:shd", "w:fitText", "w:vertAlign", "w:rtl", "w:cs", "w:lang"}
-	tblPrOrder = []string{"w:tblStyle", "w:tblpPr", "w:tblOverlap", "w:bidiVisual", "w:tblW", "w:jc", "w:tblInd",
-		"w:tblBorders", "w:shd", "w:tblLayout", "w:tblCellMar", "w:tblLook", "w:tblCaption", "w:tblDescription"}
-	trPrOrder = []string{"w:cantSplit", "w:trHeight", "w:tblHeader"}
-	tcPrOrder = []string{"w:tcW", "w:gridSpan", "w:vMerge", "w:tcBorders", "w:shd", "w:noWrap", "w:tcMar",
-		"w:vAlign"}
-	sectPrOrder = []string{"w:headerReference", "w:footerReference", "w:footnotePr", "w:endnotePr", "w:type",
+		"w:shd", "w:fitText", "w:vertAlign", "w:rtl", "w:cs", "w:lang")
+	tblPrOrder = makeElemSchema("w:tblStyle", "w:tblpPr", "w:tblOverlap", "w:bidiVisual", "w:tblW", "w:jc", "w:tblInd",
+		"w:tblBorders", "w:shd", "w:tblLayout", "w:tblCellMar", "w:tblLook", "w:tblCaption", "w:tblDescription")
+	trPrOrder = makeElemSchema("w:cantSplit", "w:trHeight", "w:tblHeader")
+	tcPrOrder = makeElemSchema("w:tcW", "w:gridSpan", "w:vMerge", "w:tcBorders", "w:shd", "w:noWrap", "w:tcMar",
+		"w:vAlign")
+	sectPrOrder = makeElemSchema("w:headerReference", "w:footerReference", "w:footnotePr", "w:endnotePr", "w:type",
 		"w:pgSz", "w:pgMar", "w:pgBorders", "w:lnNumType", "w:pgNumType", "w:cols", "w:vAlign", "w:titlePg",
-		"w:bidi", "w:docGrid"}
+		"w:bidi", "w:docGrid")
 )
 
 // elems collects child elements and writes them in schema order. Repeated
 // elements (header references) keep the order they were added in.
 type elems struct {
-	order []string
-	items map[string][]string
+	schema *elemSchema
+	single [24]string
+	multi  map[int][]string
+	count  int
 }
 
-func newElems(order []string) *elems { return &elems{order: order, items: map[string][]string{}} }
+func newElems(schema *elemSchema) elems { return elems{schema: schema} }
 
-func (e *elems) set(name, markup string) { e.items[name] = []string{markup} }
-func (e *elems) add(name, markup string) { e.items[name] = append(e.items[name], markup) }
-func (e *elems) has(name string) bool    { return len(e.items[name]) > 0 }
-
-func (e *elems) inner() string {
-	var out strings.Builder
-	for _, name := range e.order {
-		for _, item := range e.items[name] {
-			out.WriteString(item)
+func (e *elems) set(name, markup string) {
+	idx, ok := e.schema.index[name]
+	if !ok {
+		return
+	}
+	if e.multi != nil {
+		if len(e.multi[idx]) > 0 {
+			delete(e.multi, idx)
+			if markup == "" {
+				e.count--
+			}
+		} else if e.single[idx] == "" && markup != "" {
+			e.count++
+		} else if e.single[idx] != "" && markup == "" {
+			e.count--
+		}
+	} else {
+		if e.single[idx] == "" && markup != "" {
+			e.count++
+		} else if e.single[idx] != "" && markup == "" {
+			e.count--
 		}
 	}
+	e.single[idx] = markup
+}
+
+func (e *elems) add(name, markup string) {
+	if markup == "" {
+		return
+	}
+	idx, ok := e.schema.index[name]
+	if !ok {
+		return
+	}
+	if e.single[idx] == "" && (e.multi == nil || len(e.multi[idx]) == 0) {
+		e.single[idx] = markup
+		e.count++
+		return
+	}
+	if e.multi == nil {
+		e.multi = make(map[int][]string, 2)
+	}
+	if e.single[idx] != "" {
+		e.multi[idx] = append(e.multi[idx], e.single[idx])
+		e.single[idx] = ""
+	}
+	e.multi[idx] = append(e.multi[idx], markup)
+}
+
+func (e *elems) has(name string) bool {
+	idx, ok := e.schema.index[name]
+	if !ok {
+		return false
+	}
+	if e.single[idx] != "" {
+		return true
+	}
+	return e.multi != nil && len(e.multi[idx]) > 0
+}
+
+func (e *elems) innerLen() int {
+	total := 0
+	n := len(e.schema.order)
+	for i := 0; i < n; i++ {
+		if s := e.single[i]; s != "" {
+			total += len(s)
+		} else if e.multi != nil {
+			for _, item := range e.multi[i] {
+				total += len(item)
+			}
+		}
+	}
+	return total
+}
+
+func (e *elems) writeInner(out *strings.Builder) {
+	n := len(e.schema.order)
+	for i := 0; i < n; i++ {
+		if s := e.single[i]; s != "" {
+			out.WriteString(s)
+		} else if e.multi != nil {
+			for _, item := range e.multi[i] {
+				out.WriteString(item)
+			}
+		}
+	}
+}
+
+func (e *elems) inner() string {
+	if e.count == 0 {
+		return ""
+	}
+	var out strings.Builder
+	out.Grow(e.innerLen())
+	e.writeInner(&out)
 	return out.String()
 }
 
 // wrap writes <tag>children</tag>, or "" when there are none and empty is false.
 func (e *elems) wrap(tag string, empty bool) string {
-	inner := e.inner()
-	if inner == "" && !empty {
-		return ""
+	if e.count == 0 {
+		if !empty {
+			return ""
+		}
+		return "<" + tag + "></" + tag + ">"
 	}
-	return "<" + tag + ">" + inner + "</" + tag + ">"
+	var out strings.Builder
+	out.Grow(len(tag)*2 + 5 + e.innerLen())
+	out.WriteByte('<')
+	out.WriteString(tag)
+	out.WriteByte('>')
+	e.writeInner(&out)
+	out.WriteString("</")
+	out.WriteString(tag)
+	out.WriteByte('>')
+	return out.String()
 }
 
-// xs escapes text for XML content and attribute values.
+// xs escapes text for XML content and attribute values, dropping characters
+// XML 1.0 cannot carry in a single pass with zero allocations for clean strings.
 func xs(s string) string {
+	needsSlow := false
+	for i := 0; i < len(s); {
+		c := s[i]
+		if c < utf8.RuneSelf {
+			if c < 0x20 || c == '&' || c == '<' || c == '>' || c == '"' || c == '\'' {
+				needsSlow = true
+				break
+			}
+			i++
+			continue
+		}
+		r, size := utf8.DecodeRuneInString(s[i:])
+		if (r == utf8.RuneError && size == 1) || r == 0xFFFE || r == 0xFFFF {
+			needsSlow = true
+			break
+		}
+		i += size
+	}
+	if !needsSlow {
+		return s
+	}
 	var b strings.Builder
-	_ = xml.EscapeText(&b, []byte(stripInvalidXML(s)))
+	b.Grow(len(s) + 8)
+	last := 0
+	for i := 0; i < len(s); {
+		c := s[i]
+		if c < utf8.RuneSelf {
+			var esc string
+			switch c {
+			case '"':
+				esc = "&#34;"
+			case '\'':
+				esc = "&#39;"
+			case '&':
+				esc = "&amp;"
+			case '<':
+				esc = "&lt;"
+			case '>':
+				esc = "&gt;"
+			case '\t':
+				esc = "&#x9;"
+			case '\n':
+				esc = "&#xA;"
+			case '\r':
+				esc = "&#xD;"
+			default:
+				if c < 0x20 {
+					b.WriteString(s[last:i])
+					i++
+					last = i
+					continue
+				}
+				i++
+				continue
+			}
+			b.WriteString(s[last:i])
+			b.WriteString(esc)
+			i++
+			last = i
+			continue
+		}
+		r, size := utf8.DecodeRuneInString(s[i:])
+		if r == utf8.RuneError && size == 1 {
+			b.WriteString(s[last:i])
+			b.WriteString("\uFFFD")
+			i += size
+			last = i
+			continue
+		}
+		if r == 0xFFFE || r == 0xFFFF {
+			b.WriteString(s[last:i])
+			i += size
+			last = i
+			continue
+		}
+		i += size
+	}
+	b.WriteString(s[last:])
 	return b.String()
 }
 
-// stripInvalidXML drops characters XML 1.0 cannot carry.
-func stripInvalidXML(s string) string {
-	return strings.Map(func(r rune) rune {
-		if r == 0x9 || r == 0xA || r == 0xD || r >= 0x20 && r <= 0xD7FF || r >= 0xE000 && r <= 0xFFFD || r >= 0x10000 && r <= 0x10FFFF {
-			return r
-		}
-		return -1
-	}, s)
+// relSet holds the relationships of one part.
+type relSet struct {
+	rels  []rel
+	index map[relKey]string
 }
 
-// relSet holds the relationships of one part.
-type relSet struct{ rels []rel }
+type relKey struct {
+	kind, target string
+	external     bool
+}
 
 type rel struct{ id, kind, target, mode string }
 
 func (s *relSet) add(kind, target string, external bool) string {
-	for _, r := range s.rels {
-		if r.kind == kind && r.target == target && (r.mode == "External") == external {
-			return r.id
+	key := relKey{kind: kind, target: target, external: external}
+	if s.index != nil {
+		if id, ok := s.index[key]; ok {
+			return id
 		}
+	} else {
+		s.index = make(map[relKey]string, 8)
 	}
 	id := "rId" + strconv.Itoa(len(s.rels)+1)
 	mode := ""
@@ -127,6 +317,7 @@ func (s *relSet) add(kind, target string, external bool) string {
 		mode = "External"
 	}
 	s.rels = append(s.rels, rel{id: id, kind: kind, target: target, mode: mode})
+	s.index[key] = id
 	return id
 }
 
@@ -165,7 +356,14 @@ func DOCXWithWarnings(d Document) ([]byte, []docmodel.Warning, error) {
 }
 
 func docxFromModel(d Document, m *richModel, sectionWatermarks map[string]string) ([]byte, []docmodel.Warning, error) {
+	return docxFromModelWithMedia(d, m, sectionWatermarks, nil)
+}
+
+func docxFromModelWithMedia(d Document, m *richModel, sectionWatermarks map[string]string, sharedMedia *docxMediaShared) ([]byte, []docmodel.Warning, error) {
 	w := newDocxWriter(d, m)
+	if sharedMedia != nil {
+		w.media = newDocxMediaWithShared(d, sharedMedia)
+	}
 	w.sectionWatermarks = sectionWatermarks
 	w.render()
 	parts := w.packageParts()

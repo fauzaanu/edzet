@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -538,6 +540,14 @@ func (s *Subagents) resolveHarness(ctx context.Context, runID string, parent cha
 			s.mu.Unlock()
 			if !found {
 				models = s.runner.ListModels(ctx, harness.ID)
+				if runID != "" && ctx.Err() == nil {
+					s.mu.Lock()
+					if s.discovered[runID] == nil {
+						s.discovered[runID] = make(map[string][]ai.Model)
+					}
+					s.discovered[runID][harness.ID] = models
+					s.mu.Unlock()
+				}
 			}
 			i := slices.IndexFunc(models, func(m ai.Model) bool { return m.ID == modelID })
 			if i < 0 {
@@ -621,6 +631,9 @@ func (s *Subagents) start(ctx context.Context, caller TaskCaller, parent chat.Th
 		return chat.Subagent{}, false, err
 	}
 	if cleaned.Role != storedRole(cleaned.Role) {
+		if len(s.roleOf) >= 256 {
+			clear(s.roleOf)
+		}
 		s.roleOf[task.TaskID] = cleaned.Role
 	}
 	s.chats.changed(child, "created", "")
@@ -727,70 +740,96 @@ func parseImageMarkdown(text string) (path, markdown, alt string) {
 	return "", trimmed, ""
 }
 
+const maxImageBatchConcurrency = 3
+
 func (s *Subagents) runImageBatch(ctx context.Context, parent, child chat.Thread, task chat.Subagent, harness ai.Harness, modelID string, req DelegateRequest) {
 	results := make([]ImageBatchResult, len(req.Images))
-	succeeded := 0
-	for i, item := range req.Images {
-		name := strings.TrimSpace(item.Name)
-		if name == "" {
-			name = fmt.Sprintf("image-%d", i+1)
+	var succeeded atomic.Int64
+	workers := min(maxImageBatchConcurrency, len(req.Images))
+	if workers > 0 {
+		jobs := make(chan int, len(req.Images))
+		for i := range req.Images {
+			jobs <- i
 		}
-		if ctx.Err() != nil {
-			results[i] = ImageBatchResult{Name: name, Error: "cancelled"}
-			continue
-		}
-		prompt := buildImagePrompt(item, req.Style)
-		run, err := s.prepare(ctx, parent, "image", prompt, harness)
-		if err != nil {
-			results[i] = ImageBatchResult{Name: name, Error: err.Error()}
-			continue
-		}
-		run.Harness, run.Model, run.Effort = harness.ID, modelID, req.Effort
-		run.Depth, run.Delegation, run.SessionID, run.History = 1, false, "", nil
-		run.SkillMode, run.AllowedSkills, run.ThreadID = ai.SkillModeManual, nil, child.ID
+		close(jobs)
 
-		doneCh := make(chan ai.Terminal, 1)
-		s.mu.Lock()
-		runID, startErr := s.runner.Start(run)
-		if startErr == nil {
-			s.batchRuns[runID] = doneCh
-		}
-		s.mu.Unlock()
-		if startErr != nil {
-			results[i] = ImageBatchResult{Name: name, Error: startErr.Error()}
-			continue
-		}
+		var wg sync.WaitGroup
+		for range workers {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for i := range jobs {
+					item := req.Images[i]
+					name := strings.TrimSpace(item.Name)
+					if name == "" {
+						name = fmt.Sprintf("image-%d", i+1)
+					}
+					if ctx.Err() != nil {
+						results[i] = ImageBatchResult{Name: name, Error: "cancelled"}
+						continue
+					}
+					prompt := buildImagePrompt(item, req.Style)
+					run, err := s.prepare(ctx, parent, "image", prompt, harness)
+					if err != nil {
+						results[i] = ImageBatchResult{Name: name, Error: err.Error()}
+						continue
+					}
+					run.Harness, run.Model, run.Effort = harness.ID, modelID, req.Effort
+					run.Depth, run.Delegation, run.SessionID, run.History = 1, false, "", nil
+					run.SkillMode, run.AllowedSkills, run.ThreadID = ai.SkillModeManual, nil, child.ID
 
-		var ended ai.Terminal
-		select {
-		case ended = <-doneCh:
-		case <-ctx.Done():
-			_ = s.runner.Cancel(runID)
-			ended = <-doneCh
+					doneCh := make(chan ai.Terminal, 1)
+					s.mu.Lock()
+					if ctx.Err() != nil {
+						s.mu.Unlock()
+						results[i] = ImageBatchResult{Name: name, Error: "cancelled"}
+						continue
+					}
+					runID, startErr := s.runner.Start(run)
+					if startErr == nil {
+						s.batchRuns[runID] = doneCh
+					}
+					s.mu.Unlock()
+					if startErr != nil {
+						results[i] = ImageBatchResult{Name: name, Error: startErr.Error()}
+						continue
+					}
+
+					var ended ai.Terminal
+					select {
+					case ended = <-doneCh:
+					case <-ctx.Done():
+						_ = s.runner.Cancel(runID)
+						ended = <-doneCh
+					}
+					if ended.Run.Status != chat.StatusDone {
+						errMsg := strings.TrimSpace(ended.Error)
+						if errMsg == "" {
+							errMsg = "image generation " + ended.Run.Status
+						}
+						results[i] = ImageBatchResult{Name: name, Error: errMsg}
+						continue
+					}
+					imgPath, md, alt := parseImageMarkdown(ended.Run.Text)
+					if alt == "" {
+						alt = name
+					}
+					results[i] = ImageBatchResult{Name: name, Path: imgPath, Markdown: md, Alt: alt}
+					succeeded.Add(1)
+				}
+			}()
 		}
-		if ended.Run.Status != chat.StatusDone {
-			errMsg := strings.TrimSpace(ended.Error)
-			if errMsg == "" {
-				errMsg = "image generation " + ended.Run.Status
-			}
-			results[i] = ImageBatchResult{Name: name, Error: errMsg}
-			continue
-		}
-		imgPath, md, alt := parseImageMarkdown(ended.Run.Text)
-		if alt == "" {
-			alt = name
-		}
-		results[i] = ImageBatchResult{Name: name, Path: imgPath, Markdown: md, Alt: alt}
-		succeeded++
+		wg.Wait()
 	}
 
+	okCount := int(succeeded.Load())
 	payload, _ := json.Marshal(results)
-	summary := fmt.Sprintf("Generated %d of %d images.\n\n```json\n%s\n```", succeeded, len(results), string(payload))
+	summary := fmt.Sprintf("Generated %d of %d images.\n\n```json\n%s\n```", okCount, len(results), string(payload))
 	status := chat.StatusDone
 	failure := ""
 	if ctx.Err() != nil {
 		status = chat.StatusCancelled
-	} else if succeeded == 0 && len(results) > 0 {
+	} else if okCount == 0 && len(results) > 0 {
 		status = chat.StatusFailed
 		failure = "all images in the batch failed"
 	}
@@ -1073,7 +1112,42 @@ func (s *Subagents) Capabilities(ctx context.Context, caller TaskCaller, search 
 	result := Capabilities{Harnesses: []CapabilityHarness{}, Roles: slices.Clone(subagentRoles), Limits: CapabilityLimits{MaxDepth: chat.MaxDepth,
 		MaxConcurrentChildren: chat.MaxConcurrentChildren, MaxChildrenPerRoot: chat.MaxChildrenPerRoot,
 		MaxTaskBytes: chat.MaxTaskBytes, MaxWaitMs: chat.MaxWaitMs}}
-	for _, harness := range s.runner.ListHarnesses() {
+	harnesses := s.runner.ListHarnesses()
+	var existing map[string][]ai.Model
+	if caller.RunID != "" {
+		s.mu.Lock()
+		existing = maps.Clone(s.discovered[caller.RunID])
+		s.mu.Unlock()
+	}
+
+	type probeResult struct {
+		models []ai.Model
+		quota  string
+	}
+	probed := make([]probeResult, len(harnesses))
+	var wg sync.WaitGroup
+	for i, harness := range harnesses {
+		if !harness.Available {
+			continue
+		}
+		wg.Add(1)
+		go func(idx int, h ai.Harness) {
+			defer wg.Done()
+			var res probeResult
+			if s.quotaLeft != nil {
+				res.quota = strings.TrimSpace(s.quotaLeft(ctx, h.ID))
+			}
+			if cached, ok := existing[h.ID]; ok {
+				res.models = cached
+			} else {
+				res.models = s.runner.ListModels(ctx, h.ID)
+			}
+			probed[idx] = res
+		}(i, harness)
+	}
+	wg.Wait()
+
+	for i, harness := range harnesses {
 		supportsImage := harnessSupportsImage(harness)
 		item := CapabilityHarness{
 			ID:        harness.ID,
@@ -1090,15 +1164,15 @@ func (s *Subagents) Capabilities(ctx context.Context, caller TaskCaller, search 
 			item.AspectRatios = slices.Clone(defaultAspectRatios)
 			item.Transparent = harness.ID == "codex" || harness.ID == "openrouter"
 		}
-		if s.quotaLeft != nil && harness.Available {
-			item.QuotaLeft = strings.TrimSpace(s.quotaLeft(ctx, harness.ID))
+		if harness.Available {
+			item.QuotaLeft = probed[i].quota
 		}
 		if item.Source == "" {
 			item.Source = "builtin"
 		}
 		whole := matches(harness.ID, harness.Label, harness.Name)
 		if harness.Available {
-			catalog[harness.ID] = s.runner.ListModels(ctx, harness.ID)
+			catalog[harness.ID] = probed[i].models
 			for _, m := range catalog[harness.ID] {
 				if m.ID != "" && !ai.ValidModelID(m.ID, harness.Source == "plugin") {
 					continue

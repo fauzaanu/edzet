@@ -63,8 +63,11 @@ var chatSchedulesMigration string
 //go:embed migrations/015_schedule_document.sql
 var scheduleDocumentMigration string
 
+//go:embed migrations/017_performance_indexes.sql
+var performanceIndexesMigration string
+
 const (
-	schemaVersion = 17
+	schemaVersion = 18
 	databaseName  = "workspace.sqlite"
 )
 
@@ -128,7 +131,14 @@ func Open(ctx context.Context, dir string) (*Store, error) {
 	}
 
 	query := url.Values{}
-	for _, pragma := range []string{"busy_timeout(3000)", "foreign_keys(1)", "journal_mode(WAL)"} {
+	for _, pragma := range []string{
+		"busy_timeout(3000)",
+		"foreign_keys(1)",
+		"journal_mode(WAL)",
+		"synchronous(NORMAL)",
+		"temp_store(MEMORY)",
+		"cache_size(-16000)",
+	} {
 		query.Add("_pragma", pragma)
 	}
 	db, err := sql.Open("sqlite", sqliteFileURI(path, query))
@@ -356,6 +366,11 @@ func migrateSchema(ctx context.Context, tx *sql.Tx) error {
 		fallthrough
 	case 16:
 		if _, err := tx.ExecContext(ctx, canvasSearchMigration); err != nil {
+			return err
+		}
+		fallthrough
+	case 17:
+		if _, err := tx.ExecContext(ctx, performanceIndexesMigration); err != nil {
 			return err
 		}
 	default:

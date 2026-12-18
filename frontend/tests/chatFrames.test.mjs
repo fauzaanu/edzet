@@ -113,7 +113,7 @@ test('the end of a run and a change of run show at once', () => {
 
 test('the chat paces its reply and its scrolling by frame', () => {
   const source = readFileSync(new URL('../src/lib/ai/BottomChat.svelte', import.meta.url), 'utf8')
-  assert.match(source, /<MarkdownContent text=\{liveText\} \/>/, 'the live reply renders the paced text')
+  assert.match(source, /<MarkdownContent text=\{liveText\}(?: streaming=\{[^}]+\}| streaming)? \/>/, 'the live reply renders the paced text')
   assert.ok(!source.includes('<MarkdownContent text={run.text} />'))
   assert.equal(source.match(/timeline\.scrollTop = timeline\.scrollHeight/g).length, 1, 'one place scrolls the timeline')
   assert.match(source, /if \(timeline && follow\) timeline\.scrollTop = timeline\.scrollHeight/, 'scrolling still respects follow')

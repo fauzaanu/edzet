@@ -37,20 +37,34 @@ func (s *Store) SearchDocuments(ctx context.Context, projectID string, folderID 
 	// trigram index; shorter queries scan the folded text, which trigrams
 	// cannot serve. Either way only matching rows reach Go.
 	needle := foldCase(query)
-	filter, argument := "documents_fts MATCH ?", `"`+strings.ReplaceAll(needle, `"`, `""`)+`"`
+	filter, argument := "documents_fts MATCH ?1", `"`+strings.ReplaceAll(needle, `"`, `""`)+`"`
 	if utf8.RuneCountInString(needle) < 3 || strings.ContainsRune(needle, 0) {
 		filter, argument = "(instr(f.title, ?1) > 0 OR instr(f.body, ?1) > 0)", needle
 	}
-	rows, err := s.reader().QueryContext(ctx, visibleDocuments+searchColumns+filter+`
-		AND (?2 = '' OR d.project_id = ?2) AND (?3 IS NULL OR d.folder_id = ?3)
-		ORDER BY d.updated_at DESC, d.id`, argument, projectID, folderID)
+	rows, err := s.reader().QueryContext(ctx, `WITH matched AS (
+		SELECT d.rowid AS doc_rowid, d.id, d.project_id, d.folder_id, d.kind, d.title, d.version, d.updated_at,
+			(instr(f.title, ?4) > 0) AS title_hit
+		FROM documents_fts f
+		JOIN documents d ON d.rowid = f.rowid AND d.id = f.id
+		JOIN projects p ON p.id = d.project_id
+		WHERE `+filter+`
+			AND (?2 = '' OR d.project_id = ?2)
+			AND (?3 IS NULL OR d.folder_id = ?3)
+			AND `+documentVisibleCondition+`
+		ORDER BY title_hit DESC, d.updated_at DESC, d.id
+		LIMIT ?5
+	)
+	SELECT m.id, m.project_id, m.folder_id, m.kind, m.title, m.version, m.updated_at, d.body, f.title, f.body
+	FROM matched m
+	JOIN documents d ON d.rowid = m.doc_rowid
+	JOIN documents_fts f ON f.rowid = m.doc_rowid
+	ORDER BY m.title_hit DESC, m.updated_at DESC, m.id`, argument, projectID, folderID, needle, limit)
 	if err != nil {
 		return nil, classify(err)
 	}
 	defer rows.Close()
-	titled := make([]model.DocumentMatch, 0, limit)
-	bodied := make([]model.DocumentMatch, 0, limit)
-	for rows.Next() && len(titled) < limit {
+	results := make([]model.DocumentMatch, 0, limit)
+	for rows.Next() {
 		var match model.DocumentMatch
 		var body, foldedTitle, foldedBody string
 		if err := rows.Scan(&match.ID, &match.ProjectID, &match.FolderID, &match.Kind, &match.Title, &match.Version,
@@ -60,18 +74,10 @@ func (s *Store) SearchDocuments(ctx context.Context, projectID string, folderID 
 		if !matchDocument(&match, body, foldedTitle, foldedBody, needle) {
 			continue
 		}
-		if match.TitleMatch {
-			titled = append(titled, match)
-		} else {
-			bodied = append(bodied, match)
-		}
+		results = append(results, match)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, classify(err)
-	}
-	results := append(titled, bodied...)
-	if len(results) > limit {
-		results = results[:limit]
 	}
 	return results, nil
 }

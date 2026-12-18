@@ -68,11 +68,8 @@ export function settingsTab(api, client, refresh) {
       const site = field('siteUrl', 'Site URL', 'https://edzet.com')
       const title = field('appTitle', 'App title', 'Edzet')
 
-      const test = el('button', { type: 'button', className: 'sm', textContent: 'Test', title: 'Check the saved key with OpenRouter' })
-      test.addEventListener('click', act(async () => {
-        await client.keyInfo()
-        return 'The key works.'
-      }))
+      const test = el('button', { type: 'button', className: 'sm', textContent: 'Test', title: 'Check the saved key and account balance access' })
+      test.addEventListener('click', act(client.testKey))
       const models = el('button', { type: 'button', className: 'sm', textContent: 'Refresh models', title: 'Fetch the model list again' })
       models.addEventListener('click', act(async () => {
         refresh()

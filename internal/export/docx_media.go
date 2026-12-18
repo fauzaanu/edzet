@@ -13,6 +13,7 @@ import (
 	"path"
 	"strconv"
 	"strings"
+	"sync"
 
 	"edzet/internal/docmodel"
 
@@ -28,6 +29,18 @@ type docxMediaFile struct {
 	height      int
 }
 
+// docxMediaShared caches decoded/converted image bytes and dimensions across
+// records in a mail-merge DOCX ZIP batch so shared logos are read and
+// converted once instead of N times.
+type docxMediaShared struct {
+	mu      sync.RWMutex
+	entries map[string]docxMediaFile
+}
+
+func newDocxMediaShared() *docxMediaShared {
+	return &docxMediaShared{entries: make(map[string]docxMediaFile)}
+}
+
 // docxMedia embeds vault images into word/media, each file once, within
 // the 64 MiB budget.
 type docxMedia struct {
@@ -36,10 +49,17 @@ type docxMedia struct {
 	byName    map[string]*docxMediaFile
 	failed    map[string]bool
 	remaining int
+	shared    *docxMediaShared
 }
 
 func newDocxMedia(d Document) *docxMedia {
 	return &docxMedia{d: d, byName: map[string]*docxMediaFile{}, failed: map[string]bool{}, remaining: maxDOCXMedia}
+}
+
+func newDocxMediaWithShared(d Document, shared *docxMediaShared) *docxMedia {
+	m := newDocxMedia(d)
+	m.shared = shared
+	return m
 }
 
 // load reads a vault image. SVG, video, audio and animated WebP are not
@@ -54,6 +74,28 @@ func (m *docxMedia) load(src string) (*docxMediaFile, string) {
 	fail := func(reason string) (*docxMediaFile, string) {
 		m.failed[src] = true
 		return nil, reason
+	}
+	if m.shared != nil {
+		m.shared.mu.RLock()
+		cached, ok := m.shared.entries[src]
+		m.shared.mu.RUnlock()
+		if ok {
+			if len(cached.data) > m.remaining {
+				return fail(path.Base(src) + " exceeds the 64 MiB image budget of a DOCX export")
+			}
+			m.remaining -= len(cached.data)
+			f := &docxMediaFile{
+				name:        "media/image" + strconv.Itoa(len(m.files)+1) + "." + cached.ext,
+				ext:         cached.ext,
+				contentType: cached.contentType,
+				data:        cached.data,
+				width:       cached.width,
+				height:      cached.height,
+			}
+			m.files = append(m.files, f)
+			m.byName[src] = f
+			return f, ""
+		}
 	}
 	if !docmodel.SafeImagePath(unescapePath(src)) {
 		return fail(path.Base(src) + " is not a vault path")
@@ -70,12 +112,25 @@ func (m *docxMedia) load(src string) (*docxMediaFile, string) {
 	if media.Kind != "image" || media.MIME == "image/svg+xml" {
 		return fail(path.Base(src) + " is not a PNG, JPEG, GIF or WebP image")
 	}
-	data, err := io.ReadAll(io.LimitReader(file, int64(m.remaining)+1))
-	if err != nil || len(data) > m.remaining {
-		return fail(path.Base(src) + " exceeds the 64 MiB image budget of a DOCX export")
+	var data []byte
+	if info, statErr := file.Stat(); statErr == nil && info.Size() >= 0 {
+		if info.Size() > int64(m.remaining) {
+			return fail(path.Base(src) + " exceeds the 64 MiB image budget of a DOCX export")
+		}
+		buf := bytes.NewBuffer(make([]byte, 0, info.Size()))
+		if _, err := io.Copy(buf, io.LimitReader(file, int64(m.remaining)+1)); err != nil || buf.Len() > m.remaining {
+			return fail(path.Base(src) + " exceeds the 64 MiB image budget of a DOCX export")
+		}
+		data = buf.Bytes()
+	} else {
+		data, err = io.ReadAll(io.LimitReader(file, int64(m.remaining)+1))
+		if err != nil || len(data) > m.remaining {
+			return fail(path.Base(src) + " exceeds the 64 MiB image budget of a DOCX export")
+		}
 	}
 	detected := http.DetectContentType(data)
 	f := &docxMediaFile{}
+	var width, height int
 	switch detected {
 	case "image/png":
 		f.ext, f.contentType = "png", "image/png"
@@ -91,6 +146,8 @@ func (m *docxMedia) load(src string) (*docxMediaFile, string) {
 		if err != nil {
 			return fail(path.Base(src) + " could not be decoded")
 		}
+		bounds := img.Bounds()
+		width, height = bounds.Dx(), bounds.Dy()
 		var buf bytes.Buffer
 		if err := png.Encode(&buf, img); err != nil {
 			return fail(path.Base(src) + " could not be converted to PNG")
@@ -103,15 +160,29 @@ func (m *docxMedia) load(src string) (*docxMediaFile, string) {
 	default:
 		return fail(path.Base(src) + " is not a PNG, JPEG, GIF or WebP image")
 	}
-	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
-	if err != nil || cfg.Width <= 0 || cfg.Height <= 0 {
-		return fail(path.Base(src) + " could not be decoded")
+	if width <= 0 || height <= 0 {
+		cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
+		if err != nil || cfg.Width <= 0 || cfg.Height <= 0 {
+			return fail(path.Base(src) + " could not be decoded")
+		}
+		width, height = cfg.Width, cfg.Height
 	}
 	m.remaining -= len(data)
-	f.data, f.width, f.height = data, cfg.Width, cfg.Height
+	f.data, f.width, f.height = data, width, height
 	f.name = "media/image" + strconv.Itoa(len(m.files)+1) + "." + f.ext
 	m.files = append(m.files, f)
 	m.byName[src] = f
+	if m.shared != nil {
+		m.shared.mu.Lock()
+		m.shared.entries[src] = docxMediaFile{
+			ext:         f.ext,
+			contentType: f.contentType,
+			data:        f.data,
+			width:       f.width,
+			height:      f.height,
+		}
+		m.shared.mu.Unlock()
+	}
 	return f, ""
 }
 

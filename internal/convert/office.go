@@ -16,6 +16,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -132,7 +133,34 @@ func runOffice(ctx context.Context, extension string, data []byte, parts map[str
 	return result, nil
 }
 
+var officeLookupCache struct {
+	mu      sync.Mutex
+	key     string
+	path    string
+	expires time.Time
+}
+
 func findOffice() string {
+	cacheKey := os.Getenv("PATH")
+	now := time.Now()
+	officeLookupCache.mu.Lock()
+	if officeLookupCache.key == cacheKey && now.Before(officeLookupCache.expires) {
+		p := officeLookupCache.path
+		officeLookupCache.mu.Unlock()
+		return p
+	}
+	officeLookupCache.mu.Unlock()
+
+	found := lookupOffice()
+	officeLookupCache.mu.Lock()
+	officeLookupCache.key = cacheKey
+	officeLookupCache.path = found
+	officeLookupCache.expires = now.Add(30 * time.Second)
+	officeLookupCache.mu.Unlock()
+	return found
+}
+
+func lookupOffice() string {
 	names := []string{"soffice", "libreoffice"}
 	if runtime.GOOS == "darwin" {
 		names = append(names, "/Applications/LibreOffice.app/Contents/MacOS/soffice")

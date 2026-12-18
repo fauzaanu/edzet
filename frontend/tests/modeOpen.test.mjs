@@ -124,7 +124,7 @@ test('compact file rows keep type, name and browser tab count in projects and se
   const tree = read('../src/lib/components/DocumentTree.svelte')
   const row = tree.slice(tree.indexOf('{#snippet fileCard('), tree.indexOf('{#snippet documents('))
   assert.match(row, /class="type-icon"[^]*<Icon [^]*class="ft-label"[^]*class="tab-count"/)
-  assert.match(row, /browserStore.activeFile.nodes.length : parseBrowserDocument/)
+  assert.match(row, /browserStore.activeFile.nodes.length : cachedBrowserPages/)
   assert.doesNotMatch(row, /class="quick"|class="metric"|class="language"|FileSaveStatus/)
   assert.match(tree, /<FileSaveStatus [^>]*errorsOnly/)
   assert.match(tree, /<bdi class="ft-label" dir="auto">/)

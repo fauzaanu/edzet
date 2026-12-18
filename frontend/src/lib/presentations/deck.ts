@@ -899,13 +899,8 @@ export function parse(body: string): Deck {
   return deck
 }
 
-/** Counts slides without deserializing masters, media or elements for each file card. */
-export function countSlides(body: string) {
-  const slides = isDeckBody(body) ? body.replace(/^[^\n]*/, '') : body
-  let count = 0
-  forEachSlide(slides, () => count++)
-  return count
-}
+import { countSlides } from './count'
+export { countSlides }
 
 function forEachSlide(slides: string, visit: (lines: string[]) => void) {
   let chunk: string[] = []
@@ -1151,13 +1146,15 @@ export function resolveVariant(t: Theme, variant = ''): ResolvedRoles {
   return rt.variants[variant] ?? rt.roles
 }
 
-export function resolveSlideVariant(deck: Deck, slide: Slide): ResolvedRoles {
+export function resolveSlideVariant(deck: Deck, slide: Slide, rt?: ResolvedTheme): ResolvedRoles {
   let variant = slide.variant ?? ''
   if (!variant && slide.section && deck.settings.sections) {
     const sec = deck.settings.sections.find(s => s.id === slide.section && s.variant)
     if (sec?.variant) variant = sec.variant
   }
-  return resolveVariant(deck.settings.theme, variant)
+  const resolvedTheme = rt ?? resolveTheme(deck.settings.theme)
+  if (!variant || variant === 'default') return resolvedTheme.roles
+  return resolvedTheme.variants[variant] ?? resolvedTheme.roles
 }
 
 export function resolveColor(t: Theme, roles: ResolvedRoles, value: string | undefined, fallback: string): string {

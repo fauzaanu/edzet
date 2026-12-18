@@ -535,7 +535,6 @@ export function activate(api) {
   disposers.push(api.hooks.addAction('voice:stop', flushDeferredSync))
   disposers.push(api.hooks.addAction('voice:transcript', flushDeferredSync))
   void api.settings.getAll().then(applySettings).catch(() => undefined)
-  void loadStorage()
 
   teardown = () => {
     stopped = true

@@ -369,8 +369,10 @@ func serveOAuthCallback(listener net.Listener, state string, result chan<- oauth
 	})
 	go func() { _ = server.Serve(listener) }()
 	var closing sync.Once
+	stopped := make(chan struct{})
 	stop = func() {
 		closing.Do(func() {
+			close(stopped)
 			// The socket stops accepting first. Shutdown then lets the one answer finish.
 			_ = listener.Close()
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -380,8 +382,11 @@ func serveOAuthCallback(listener net.Listener, state string, result chan<- oauth
 		})
 	}
 	go func() {
-		<-served
-		stop()
+		select {
+		case <-served:
+			stop()
+		case <-stopped:
+		}
 	}()
 	return stop
 }

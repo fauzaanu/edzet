@@ -2,7 +2,7 @@
   import { tick } from 'svelte'
   import { dimensions, resolved, type Deck, type Slide } from './deck'
   import type { DeckEditor } from './editor.svelte'
-  import { ensureSlideCSS, renderSlide } from './render'
+  import { elementBoxGeometry, ensureSlideCSS, renderElementParts, renderSlideFrame } from './render'
 
   let { editor, width, disabled = false, ontextarea, mediaVersion = 0 }: {
     editor: DeckEditor
@@ -42,7 +42,8 @@
   // Resolved against the view's deck, so master editing sees the master's own geometry,
   // and v2 declarative slides resolve their slots and layout regions cleanly.
   const elements = $derived(view ? (editor.master ? resolved(view.deck, view.slide) : editor.resolve(view.slide)) : [])
-  const markup = $derived(view ? renderSlide(view.deck, view.slide, { media: 'live', ids: true, mediaVersion }) : '')
+  const renderOpts = $derived({ media: 'live' as const, ids: true, mediaVersion })
+  const slideFrame = $derived(view ? renderSlideFrame(view.deck, view.slide, renderOpts) : null)
   const selected = $derived(elements.find(el => el.id === editor.selected && !el.master))
   const editingElement = $derived(elements.find(el => el.id === editing))
 
@@ -83,6 +84,10 @@
 
   type Drag = { id: string; handle: Handle | 'move'; startX: number; startY: number; box: { x: number; y: number; w: number; h: number }; moved: boolean }
   let drag: Drag | null = null
+  let dragPreview = $state<{ id: string; x: number; y: number; w: number; h: number } | null>(null)
+
+  const displayBox = (el: { id: string; x: number; y: number; w: number; h: number }) =>
+    dragPreview && dragPreview.id === el.id ? dragPreview : el
 
   function pointerDown(event: PointerEvent) {
     if (disabled || event.button !== 0) return
@@ -101,6 +106,7 @@
     const el = elements.find(item => item.id === id)
     if (!el || editing === id) return
     drag = { id, handle: handle ?? 'move', startX: event.clientX, startY: event.clientY, box: { x: el.x, y: el.y, w: el.w, h: el.h }, moved: false }
+    dragPreview = null
     ;(event.currentTarget as HTMLElement).setPointerCapture(event.pointerId)
     stage?.focus({ preventScroll: true })
     event.preventDefault()
@@ -124,10 +130,18 @@
       if (drag.handle.includes('n')) { const nh = Math.max(min, h - dy); y += h - nh; h = nh }
       ;[x, y, w, h] = [x, y, w, h].map(Math.round)
     }
-    editor.updateElement(drag.id, { x, y, w, h }, 'geometry')
+    dragPreview = { id: drag.id, x, y, w, h }
   }
 
-  function pointerUp() { drag = null }
+  function pointerUp(event: PointerEvent) {
+    const activeDrag = drag
+    const preview = dragPreview
+    drag = null
+    dragPreview = null
+    if (activeDrag?.moved && preview && event.type === 'pointerup') {
+      editor.updateElement(activeDrag.id, { x: preview.x, y: preview.y, w: preview.w, h: preview.h }, 'geometry')
+    }
+  }
 
   function doubleClick(event: MouseEvent) {
     const hit = (event.target as HTMLElement).closest<HTMLElement>('[data-element]')
@@ -159,16 +173,32 @@
 <div class="canvas-frame" style:inline-size={width + 'px'} style:block-size={size[1] * scale + 'px'}>
   <div class="stage" bind:this={stage} tabindex="-1" role="application" aria-label="Slide canvas" aria-roledescription="slide editor"
     onpointerdown={pointerDown} onpointermove={pointerMove} onpointerup={pointerUp} onpointercancel={pointerUp} ondblclick={doubleClick}>
-    <div class="slide-scale" style:transform={`scale(${scale})`}>{@html markup}</div>
+    <div class="slide-scale" style:transform={`scale(${scale})`}>
+      {#if view && slideFrame}
+        <div class="ez-slide" style={slideFrame.style}>
+          {#if slideFrame.bgLayer}{@html slideFrame.bgLayer}{/if}
+          {#each elements as el (el.id)}
+            {@const box = displayBox(el)}
+            {@const part = renderElementParts(view.deck, el, slideFrame.roles, slideFrame.rt, renderOpts)}
+            <div class={part.className} data-element={el.id} data-master={el.master ? '1' : undefined}
+              style={elementBoxGeometry(box.x, box.y, box.w, box.h, part.restStyle)}>
+              {@html part.innerHTML}
+            </div>
+          {/each}
+        </div>
+      {/if}
+    </div>
     {#each elements.filter(el => !el.master) as el (el.id)}
+      {@const box = displayBox(el)}
       <div class="outline" class:selected={el.id === editor.selected && el.id !== editing} aria-hidden="true"
-        style:left={px(el.x)} style:top={px(el.y)} style:width={px(el.w)} style:height={px(el.h)}></div>
+        style:left={px(box.x)} style:top={px(box.y)} style:width={px(box.w)} style:height={px(box.h)}></div>
     {/each}
     {#if selected && editing !== selected.id && !disabled}
+      {@const box = displayBox(selected)}
       {#each handles as handle (handle)}
         <span class="handle {handle}" data-handle={handle} aria-hidden="true"
-          style:left={px(selected.x + (handle.includes('w') ? 0 : handle.includes('e') ? selected.w : selected.w / 2))}
-          style:top={px(selected.y + (handle.includes('n') ? 0 : handle.includes('s') ? selected.h : selected.h / 2))}></span>
+          style:left={px(box.x + (handle.includes('w') ? 0 : handle.includes('e') ? box.w : box.w / 2))}
+          style:top={px(box.y + (handle.includes('n') ? 0 : handle.includes('s') ? box.h : box.h / 2))}></span>
       {/each}
     {/if}
     {#if editingElement && editingElement.type !== 'table'}

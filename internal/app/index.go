@@ -84,7 +84,7 @@ func (w *Workspace) syncIndex(event *changeSet) []model.VaultDelta {
 		if oldProject != "" && (project != oldProject || root != oldRoot) {
 			deltas = append(deltas, model.VaultDelta{Kind: model.DeltaVaultClose, ID: oldProject, OldTitle: filepath.Base(oldRoot)})
 		}
-		docs, folders := w.readIndex(ctx, root, project, nil)
+		docs, folders := w.readIndex(ctx, root, project, nil, event.docs, event.parsedFiles, true)
 		ix.mu.Lock()
 		ix.project, ix.root, ix.docs, ix.folders, ix.links = project, root, docs, folders, nil
 		ix.links = ix.buildLinks()
@@ -101,21 +101,38 @@ func (w *Workspace) syncIndex(event *changeSet) []model.VaultDelta {
 		return deltas
 	}
 
-	fresh, folders := w.readIndex(ctx, root, project, event.DocumentIDs)
+	readFolders := event.Operation != "update_document" && event.Operation != "set_document_meta" && event.Operation != "apply_inline_action"
+	var preloadedDocs map[string]model.Document
+	switch event.Operation {
+	case "create_document", "update_document", "move_document", "duplicate_document",
+		"apply_template", "restore_revision", "apply_inline_action", "set_document_meta":
+		preloadedDocs = event.docs
+	}
+	fresh, folders := w.readIndex(ctx, root, project, event.DocumentIDs, preloadedDocs, event.parsedFiles, readFolders)
 	ix.mu.Lock()
 	defer ix.mu.Unlock()
-	for _, id := range sortedKeys(ix.folders, folders) {
-		before, was := ix.folders[id]
-		after, is := folders[id]
-		if was != is || before != after {
-			deltas = append(deltas, model.VaultDelta{Kind: model.DeltaFolderChange, ID: id, OldTitle: before, NewTitle: after})
+	foldersChanged := false
+	if readFolders {
+		for _, id := range sortedKeys(ix.folders, folders) {
+			before, was := ix.folders[id]
+			after, is := folders[id]
+			if was != is || before != after {
+				deltas = append(deltas, model.VaultDelta{Kind: model.DeltaFolderChange, ID: id, OldTitle: before, NewTitle: after})
+			}
 		}
+		foldersChanged = !maps.Equal(ix.folders, folders)
+		ix.folders = folders
 	}
-	stale := !maps.Equal(ix.folders, folders)
-	ix.folders = folders
 	if ix.docs == nil {
 		ix.docs = map[string]*indexEntry{}
 	}
+	rebuildLinks := foldersChanged || ix.links == nil
+	type linkEdit struct {
+		id     string
+		before *indexEntry
+		after  *indexEntry
+	}
+	var incrementalLinks []linkEdit
 	for _, id := range event.DocumentIDs {
 		before, after := ix.docs[id], fresh[id]
 		deltas = append(deltas, documentDeltas(id, before, after)...)
@@ -127,10 +144,25 @@ func (w *Workspace) syncIndex(event *changeSet) []model.VaultDelta {
 		default:
 			continue
 		}
-		stale = true
+		if rebuildLinks {
+			continue
+		}
+		// If title or folder changed, or doc was created/deleted, rebuild byName cleanly.
+		if before == nil || after == nil || before.doc.Title != after.doc.Title || folderOf(before.doc.FolderID) != folderOf(after.doc.FolderID) {
+			rebuildLinks = true
+			continue
+		}
+		// Otherwise only incrementally update backlinks if this doc's outgoing links changed.
+		if !slices.Equal(before.doc.Links, after.doc.Links) {
+			incrementalLinks = append(incrementalLinks, linkEdit{id: id, before: before, after: after})
+		}
 	}
-	if stale || ix.links == nil {
+	if rebuildLinks {
 		ix.links = ix.buildLinks()
+	} else if len(incrementalLinks) > 0 {
+		for _, edit := range incrementalLinks {
+			ix.updateLinksForDoc(edit.id, edit.before, edit.after)
+		}
 	}
 	return deltas
 }
@@ -193,17 +225,19 @@ func documentDeltas(id string, before, after *indexEntry) []model.VaultDelta {
 }
 
 // readIndex reads index entries from the domain store and the vault files.
-// ids limits it to those documents; nil reads the whole project. A document
-// that is gone, hidden or in another project is left out. The caller holds
-// vaultMu.
-func (w *Workspace) readIndex(ctx context.Context, root, project string, ids []string) (map[string]*indexEntry, map[string]string) {
+// ids limits it to those documents; nil reads the whole project. preloadedDocs
+// and preloadedFiles allow callers that already loaded/parsed documents and
+// files to skip redundant SQLite queries and disk reads. The caller holds vaultMu.
+func (w *Workspace) readIndex(ctx context.Context, root, project string, ids []string, preloadedDocs map[string]model.Document, preloadedFiles map[string]*vault.File, readFolders bool) (map[string]*indexEntry, map[string]string) {
 	docs, folders := map[string]*indexEntry{}, map[string]string{}
 	if project == "" {
 		return docs, folders
 	}
-	if listed, err := w.store.ListFolders(ctx, project, nil); err == nil {
-		for _, folder := range listed {
-			folders[folder.ID] = folder.Name
+	if readFolders {
+		if listed, err := w.store.ListFolders(ctx, project, nil); err == nil {
+			for _, folder := range listed {
+				folders[folder.ID] = folder.Name
+			}
 		}
 	}
 	var documents []model.Document
@@ -211,6 +245,16 @@ func (w *Workspace) readIndex(ctx context.Context, root, project string, ids []s
 		documents, _ = w.store.ListProjectDocuments(ctx, project)
 	} else {
 		for _, id := range ids {
+			if preloadedDocs != nil {
+				if doc, ok := preloadedDocs[id]; ok {
+					// Deleted documents still appear in event.docs (with pre-delete data),
+					// so only trust preloadedDocs when the operation didn't delete it.
+					if doc.ProjectID == project && doc.DeletedAt == nil {
+						documents = append(documents, doc)
+						continue
+					}
+				}
+			}
 			document, err := w.store.GetDocument(ctx, id)
 			if err == nil && document.ProjectID == project {
 				documents = append(documents, document)
@@ -227,27 +271,48 @@ func (w *Workspace) readIndex(ctx context.Context, root, project string, ids []s
 	if len(documents) == 0 {
 		return docs, folders
 	}
-	paths := map[string]string{}
-	if entries, err := w.store.VaultEntries(ctx, project); err == nil {
-		for _, entry := range entries {
-			if !entry.Directory {
-				paths[entry.ID] = entry.Path
-			}
+	// Check if every document already has a preloaded vault.File so we can
+	// skip VaultEntries and vault.Open completely.
+	needDisk := false
+	for _, document := range documents {
+		if preloadedFiles == nil || preloadedFiles[document.ID] == nil {
+			needDisk = true
+			break
 		}
 	}
+	var paths map[string]string
 	var disk *vault.Disk
-	if root != "" {
-		if opened, err := vault.Open(root); err == nil {
-			disk = opened
-			defer disk.Close()
+	if needDisk {
+		paths = map[string]string{}
+		if len(documents) == 1 {
+			if entry, err := w.store.VaultDocumentEntry(ctx, project, documents[0].ID); err == nil {
+				paths[documents[0].ID] = entry.Path
+			}
+		} else if entries, err := w.store.VaultEntries(ctx, project); err == nil {
+			for _, entry := range entries {
+				if !entry.Directory {
+					paths[entry.ID] = entry.Path
+				}
+			}
+		}
+		if root != "" {
+			if opened, err := vault.Open(root); err == nil {
+				disk = opened
+				defer disk.Close()
+			}
 		}
 	}
 	for _, document := range documents {
 		var file *vault.File
-		if path := paths[document.ID]; disk != nil && path != "" {
-			if raw, err := disk.Read(path); err == nil {
-				if parsed, err := vault.Parse(path, raw); err == nil {
-					file = &parsed
+		if preloadedFiles != nil {
+			file = preloadedFiles[document.ID]
+		}
+		if file == nil && disk != nil {
+			if path := paths[document.ID]; path != "" {
+				if raw, err := disk.Read(path); err == nil {
+					if parsed, err := vault.Parse(path, raw); err == nil {
+						file = &parsed
+					}
 				}
 			}
 		}
@@ -371,6 +436,43 @@ func (ix *VaultIndex) derived() *linkIndex {
 		return ix.links
 	}
 	return ix.buildLinks()
+}
+
+// updateLinksForDoc incrementally updates ix.links.backlinks for a single
+// document whose title and folder did not change. The caller holds mu.
+func (ix *VaultIndex) updateLinksForDoc(id string, before, after *indexEntry) {
+	links := ix.links
+	if links == nil {
+		ix.links = ix.buildLinks()
+		return
+	}
+	cleared := map[string]bool{}
+	for _, link := range before.doc.Links {
+		target := links.resolve(ix, id, link)
+		if target == "" || target == id || cleared[target] {
+			continue
+		}
+		cleared[target] = true
+		existing := links.backlinks[target]
+		filtered := slices.DeleteFunc(existing, func(b model.Backlink) bool { return b.SourceID == id })
+		if len(filtered) == 0 {
+			delete(links.backlinks, target)
+		} else {
+			links.backlinks[target] = filtered
+		}
+	}
+	for _, link := range after.doc.Links {
+		target := links.resolve(ix, id, link)
+		if target == "" || target == id {
+			continue
+		}
+		link.ResolvedID = target
+		links.backlinks[target] = append(links.backlinks[target], model.Backlink{
+			SourceID:    id,
+			SourceTitle: after.doc.Title,
+			Link:        link,
+		})
+	}
 }
 
 // buildLinks resolves every link once. The caller holds mu.

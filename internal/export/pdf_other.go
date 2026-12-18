@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"edzet/internal/legacy"
@@ -49,6 +50,20 @@ const richPDFMode = modePagedScript
 
 func renderPagedPDF(ctx context.Context, markup []byte) ([]byte, error) {
 	return renderPDF(ctx, markup)
+}
+
+func renderProgressivePDF(ctx context.Context, markup []byte, onMeta func(int, []PageDim), onPage func(ProgressivePage)) error {
+	data, err := renderPagedPDF(ctx, markup)
+	if err != nil {
+		return err
+	}
+	if onMeta != nil {
+		onMeta(1, []PageDim{{Width: 595.28, Height: 841.89}})
+	}
+	if onPage != nil {
+		onPage(ProgressivePage{Index: 0, Width: 595.28, Height: 841.89, PDF: data})
+	}
+	return nil
 }
 
 // renderRichPDF lays out fixed pages with the shared paginator, inlined
@@ -164,8 +179,17 @@ func pdfBrowserEnvironment(dir string) []string {
 	return env
 }
 
+var pdfBrowserCache struct {
+	mu      sync.Mutex
+	key     string
+	path    string
+	err     error
+	expires time.Time
+}
+
 func findPDFBrowser() (string, error) {
-	if override := strings.TrimSpace(legacy.Getenv("PDF_BROWSER")); override != "" {
+	override := strings.TrimSpace(legacy.Getenv("PDF_BROWSER"))
+	if override != "" {
 		if !filepath.IsAbs(override) {
 			return "", &model.Error{Code: model.ErrValidation, Message: pdfBrowserEnv + " must be an absolute path to a browser executable"}
 		}
@@ -174,17 +198,42 @@ func findPDFBrowser() (string, error) {
 		}
 		return "", &model.Error{Code: model.ErrUnavailable, Message: pdfBrowserEnv + " does not name an executable browser"}
 	}
+	cacheKey := os.Getenv("PATH")
+	now := time.Now()
+	pdfBrowserCache.mu.Lock()
+	if pdfBrowserCache.key == cacheKey && now.Before(pdfBrowserCache.expires) {
+		p, err := pdfBrowserCache.path, pdfBrowserCache.err
+		pdfBrowserCache.mu.Unlock()
+		return p, err
+	}
+	pdfBrowserCache.mu.Unlock()
+
+	var found string
 	for _, name := range browserCommands() {
 		if path, err := exec.LookPath(name); err == nil && filepath.IsAbs(path) {
-			return path, nil
+			found = path
+			break
 		}
 	}
-	for _, path := range browserPaths() {
-		if executableFile(path) {
-			return path, nil
+	if found == "" {
+		for _, path := range browserPaths() {
+			if executableFile(path) {
+				found = path
+				break
+			}
 		}
 	}
-	return "", errNoPDFBrowser
+	var findErr error
+	if found == "" {
+		findErr = errNoPDFBrowser
+	}
+	pdfBrowserCache.mu.Lock()
+	pdfBrowserCache.key = cacheKey
+	pdfBrowserCache.path = found
+	pdfBrowserCache.err = findErr
+	pdfBrowserCache.expires = now.Add(30 * time.Second)
+	pdfBrowserCache.mu.Unlock()
+	return found, findErr
 }
 
 func browserCommands() []string {

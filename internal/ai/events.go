@@ -1,10 +1,14 @@
 package ai
 
 import (
+	"bytes"
 	"cmp"
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
 const RunEvent = "ai:run"
@@ -47,16 +51,131 @@ type streamPart struct {
 }
 
 // providerErrorLimit bounds provider error text shown in a failed run.
-const providerErrorLimit = 300
+const (
+	providerErrorLimit = 300
+	streamWindowMin    = 512
+	streamEmitInterval = 33 * time.Millisecond
+)
+
+// streamBuf accumulates streamed text incrementally with windowed redaction so
+// per-delta cost stays O(1) instead of copying and regex-scanning the entire
+// reply on every token.
+type streamBuf struct {
+	committed   []byte
+	tail        []byte
+	limit       int
+	hasNonSpace bool
+	lastEmit    time.Time
+}
+
+func (b *streamBuf) reset() {
+	b.committed = b.committed[:0]
+	b.tail = b.tail[:0]
+	b.hasNonSpace = false
+	b.lastEmit = time.Time{}
+}
+
+func (b *streamBuf) empty() bool { return !b.hasNonSpace }
+
+func (b *streamBuf) totalLen() int { return len(b.committed) + len(b.tail) }
+
+func (b *streamBuf) rawString() string {
+	if len(b.committed) == 0 {
+		return string(b.tail)
+	}
+	var out strings.Builder
+	out.Grow(len(b.committed) + len(b.tail))
+	out.Write(b.committed)
+	out.Write(b.tail)
+	return out.String()
+}
+
+func hasNonWhitespace(s string) bool {
+	for _, r := range s {
+		if !unicode.IsSpace(r) {
+			return true
+		}
+	}
+	return false
+}
+
+func (b *streamBuf) setFull(text string) {
+	text = bounded(text, b.limit)
+	b.committed = b.committed[:0]
+	b.tail = append(b.tail[:0], text...)
+	b.hasNonSpace = hasNonWhitespace(text)
+}
+
+func (b *streamBuf) appendDelta(delta string, window int, redact func(string) string) {
+	if delta == "" {
+		return
+	}
+	remaining := b.limit - (len(b.committed) + len(b.tail))
+	if remaining <= 0 {
+		return
+	}
+	if len(delta) > remaining {
+		delta = bounded(delta, remaining)
+		if delta == "" {
+			return
+		}
+	}
+	if !b.hasNonSpace && hasNonWhitespace(delta) {
+		b.hasNonSpace = true
+	}
+	b.tail = append(b.tail, delta...)
+	if len(b.tail) > window*2 {
+		b.compact(window, redact)
+	}
+}
+
+// compact redacts tail and commits its safe prefix into committed, keeping at
+// least window bytes in tail so secrets split across chunk boundaries are still
+// caught completely on subsequent deltas.
+func (b *streamBuf) compact(window int, redact func(string) string) {
+	clean := redact(string(b.tail))
+	if len(clean) <= window {
+		b.tail = append(b.tail[:0], clean...)
+		return
+	}
+	cut := len(clean) - window
+	// Prefer splitting right after a newline so single-line bearer / inline
+	// secret patterns cannot straddle the commit boundary.
+	if nl := strings.LastIndexByte(clean[:cut], '\n'); nl >= cut/4 {
+		cut = nl + 1
+	} else {
+		for cut > 0 && !utf8.RuneStart(clean[cut]) {
+			cut--
+		}
+	}
+	if cut <= 0 {
+		b.tail = append(b.tail[:0], clean...)
+		return
+	}
+	b.committed = append(b.committed, clean[:cut]...)
+	b.tail = append(b.tail[:0], clean[cut:]...)
+}
+
+func (b *streamBuf) snapshot(cleanTail string) string {
+	if len(b.committed) == 0 {
+		return cleanTail
+	}
+	var out strings.Builder
+	out.Grow(len(b.committed) + len(cleanTail))
+	out.Write(b.committed)
+	out.WriteString(cleanTail)
+	return out.String()
+}
 
 type stream struct {
-	harness  string
-	token    string
-	redact   func(string) string
-	emit     func(Event)
-	session  string
-	reply    string
-	thinking string
+	harness     string
+	token       string
+	holdSecrets []string
+	redact      func(string) string
+	emit        func(Event)
+	session     string
+	replyBuf    streamBuf
+	thinkingBuf streamBuf
 	// estimate is the latest thinking token estimate shown while the
 	// provider streams no thinking text.
 	estimate int
@@ -73,8 +192,33 @@ type stream struct {
 }
 
 func newStream(harness, token string, emit func(Event)) *stream {
-	return &stream{harness: harness, token: token, redact: TextRedactor(token), emit: emit}
+	return &stream{
+		harness:     harness,
+		token:       token,
+		redact:      TextRedactor(token),
+		emit:        emit,
+		replyBuf:    streamBuf{limit: responseLimit},
+		thinkingBuf: streamBuf{limit: 16 << 10},
+	}
 }
+
+func (s *stream) overlapWindow() int {
+	w := streamWindowMin
+	if len(s.token)+64 > w {
+		w = len(s.token) + 64
+	}
+	for _, secret := range s.holdSecrets {
+		if len(secret)+64 > w {
+			w = len(secret) + 64
+		}
+	}
+	return w
+}
+
+func (s *stream) replyEmpty() bool    { return s.replyBuf.empty() }
+func (s *stream) replyText() string   { return s.replyBuf.rawString() }
+func (s *stream) thinkingEmpty() bool { return s.thinkingBuf.totalLen() == 0 }
+func (s *stream) thinkingText() string { return s.thinkingBuf.rawString() }
 
 type claudeMCPServer struct {
 	Name   string `json:"name"`
@@ -205,7 +349,7 @@ func (s *stream) consumeClaude(kind, subtype, parent string, line []byte) {
 			return
 		}
 		s.claudeTools(line)
-		if s.reply == "" && s.thinking == "" {
+		if s.replyBuf.totalLen() == 0 && s.thinkingEmpty() {
 			// Partial messages normally stream these blocks already.
 			var text strings.Builder
 			for _, part := range e.Message.Content {
@@ -301,15 +445,15 @@ func (s *stream) setSession(id string) {
 // commentary moves narration that preceded a tool call out of the reply, so
 // a partial or cancelled run can never offer it as the answer.
 func (s *stream) commentary() {
-	if strings.TrimSpace(s.reply) == "" {
-		s.reply = ""
+	if s.replyBuf.empty() {
+		s.replyBuf.reset()
 		return
 	}
-	text := s.reply
-	if s.thinking != "" {
+	text := s.replyBuf.rawString()
+	if !s.thinkingEmpty() {
 		text = "\n\n" + text
 	}
-	s.reply = ""
+	s.replyBuf.reset()
 	s.emit(Event{Kind: "response", Text: ""})
 	s.updateThinking("", text)
 }
@@ -318,22 +462,47 @@ func (s *stream) updateReply(text, delta string) {
 	if text == "" && delta == "" {
 		return
 	}
-	s.reply = bounded(cmp.Or(text, s.reply+delta), responseLimit)
-	s.emit(Event{Kind: "response", Text: s.cleanPartial(s.reply)})
+	if text != "" {
+		s.replyBuf.setFull(text)
+		s.replyBuf.lastEmit = time.Now()
+		s.emit(Event{Kind: "response", Text: s.cleanPartial(string(s.replyBuf.tail))})
+		return
+	}
+	s.replyBuf.appendDelta(delta, s.overlapWindow(), s.redact)
+	now := time.Now()
+	// Short replies (< ~1 KiB, nothing committed yet) emit every delta
+	// immediately for low latency and synchronous test behavior; long streams
+	// coalesce snapshot emissions to ~30 Hz while keeping incremental redaction.
+	if len(s.replyBuf.committed) > 0 && !s.replyBuf.lastEmit.IsZero() && now.Sub(s.replyBuf.lastEmit) < streamEmitInterval {
+		return
+	}
+	s.replyBuf.lastEmit = now
+	s.emit(Event{Kind: "response", Text: s.replyBuf.snapshot(s.cleanPartial(string(s.replyBuf.tail)))})
 }
 
 func (s *stream) updateThinking(text, delta string) {
 	if text == "" && delta == "" {
 		return
 	}
-	s.thinking = bounded(cmp.Or(text, s.thinking+delta), 16<<10)
-	s.emit(Event{Kind: "thinking", Text: s.cleanPartial(s.thinking)})
+	if text != "" {
+		s.thinkingBuf.setFull(text)
+		s.thinkingBuf.lastEmit = time.Now()
+		s.emit(Event{Kind: "thinking", Text: s.cleanPartial(string(s.thinkingBuf.tail))})
+		return
+	}
+	s.thinkingBuf.appendDelta(delta, s.overlapWindow(), s.redact)
+	now := time.Now()
+	if len(s.thinkingBuf.committed) > 0 && !s.thinkingBuf.lastEmit.IsZero() && now.Sub(s.thinkingBuf.lastEmit) < streamEmitInterval {
+		return
+	}
+	s.thinkingBuf.lastEmit = now
+	s.emit(Event{Kind: "thinking", Text: s.thinkingBuf.snapshot(s.cleanPartial(string(s.thinkingBuf.tail)))})
 }
 
 // thinkingEstimate shows progress while the model thinks without streaming
 // thinking text, as Claude 5.5 does with redacted thinking.
 func (s *stream) thinkingEstimate(tokens int) {
-	if tokens <= 0 || tokens == s.estimate || s.thinking != "" {
+	if tokens <= 0 || tokens == s.estimate || !s.thinkingEmpty() {
 		// Real thinking text, once streamed, replaces the estimate.
 		return
 	}
@@ -344,7 +513,7 @@ func (s *stream) thinkingEstimate(tokens int) {
 // thinkingStarted shows that the model is reasoning when its provider sends
 // no reasoning text, as Codex does for models without reasoning summaries.
 func (s *stream) thinkingStarted() {
-	if s.thinking == "" && s.estimate == 0 {
+	if s.thinkingEmpty() && s.estimate == 0 {
 		s.estimate = -1
 		s.emit(Event{Kind: "thinking", Text: "Thinking"})
 	}
@@ -353,15 +522,36 @@ func (s *stream) thinkingStarted() {
 func (s *stream) cleanPartial(text string) string {
 	text = s.redact(text)
 	// Hold back a trailing fragment of the bearer until later deltas identify it.
-	for n := min(len(s.token)-1, len(text)); n > 0; n-- {
+	cut := 0
+	for n := min(len(s.token)-1, len(text)); n > cut; n-- {
 		if strings.HasSuffix(text, s.token[:n]) {
-			text = text[:len(text)-n]
+			cut = n
 			break
 		}
 	}
-	return text
+	if len(s.holdSecrets) > 0 {
+		const shortest = 4
+		for _, secret := range s.holdSecrets {
+			for n := min(len(secret)-1, len(text)); n >= shortest && n > cut; n-- {
+				if strings.HasSuffix(text, secret[:n]) {
+					cut = n
+					break
+				}
+			}
+		}
+	}
+	return text[:len(text)-cut]
 }
 
 func (s *stream) flush() {
-	s.emit(Event{Kind: "response", Text: s.redact(s.reply)})
+	cleanTail := s.redact(string(s.replyBuf.tail))
+	if len(s.replyBuf.committed) == 0 {
+		s.emit(Event{Kind: "response", Text: cleanTail})
+		return
+	}
+	var full bytes.Buffer
+	full.Grow(len(s.replyBuf.committed) + len(cleanTail))
+	full.Write(s.replyBuf.committed)
+	full.WriteString(cleanTail)
+	s.emit(Event{Kind: "response", Text: full.String()})
 }

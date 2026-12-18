@@ -2,7 +2,7 @@
   import { t } from './lib/i18n.svelte'
   import ImportNotice from './lib/components/ImportNotice.svelte'
   import { onMount, tick, untrack, type Component } from 'svelte'
-  import { ArrowLeft, ArrowLeftToLine, FolderOpen, BookOpen, ListTree, MessageSquare, ShieldAlert, X } from '@lucide/svelte'
+  import { ArrowLeft, FolderOpen, BookOpen, ListTree, MessageSquare, ShieldAlert, X } from '@lucide/svelte'
   import { resolvePluginIcon } from './lib/plugins/icons'
   import { editorBridge } from './lib/plugins/editorBridge'
   import { canvasStatus } from './lib/canvas/canvasStatus.svelte'
@@ -24,7 +24,6 @@
   import Masthead, { type Panel } from './lib/components/Masthead.svelte'
   import Modal from './lib/components/Modal.svelte'
   import OutlinePanel from './lib/components/OutlinePanel.svelte'
-  import DictionaryPanel from './lib/components/DictionaryPanel.svelte'
   import EmptyCanvas from './lib/components/EmptyCanvas.svelte'
   import Status from './lib/components/Status.svelte'
   import { loadTab, saveTab } from './lib/components/toolbarTabs'
@@ -38,7 +37,6 @@
   import AppearanceRequests from './lib/appearance/AppearanceRequests.svelte'
   import PluginToasts from './lib/components/PluginToasts.svelte'
   import PluginModalHost from './lib/components/PluginModalHost.svelte'
-  import CommandPalette from './lib/components/CommandPalette.svelte'
   import VoiceBar from './lib/voice/VoiceBar.svelte'
   import { setDocumentCanvasCovered } from './lib/voice/targets'
   import { voice } from './lib/voice/voiceController.svelte'
@@ -49,11 +47,9 @@
   import ThaanaEditor from './lib/editor/ThaanaEditor.svelte'
   import SourceEditor from './lib/editor/SourceEditor.svelte'
   import PagePreview from './lib/editor/PagePreview.svelte'
-  import { documentFontCSS } from './lib/documentFonts'
-  import PageStyles from './lib/modals/PageStyles.svelte'
   import { normalizeDocumentDirection } from './lib/editor/direction'
   import { errorMessage } from './lib/api/errors'
-  import { lazy, warm, type Lazy } from './lib/lazy.svelte'
+  import { lazy, type Lazy } from './lib/lazy.svelte'
   import type { OutlineHeading } from './lib/markdown'
   import { editor } from './lib/stores/editor.svelte'
   import { layout, minPanelWidth, type DockSide, type PanelId } from './lib/stores/layout.svelte'
@@ -97,7 +93,6 @@
   let paletteOpen = $state(false)
   let viewError = $state('')
   let chat = $state<ReturnType<typeof BottomChat>>()
-  let chatInlineSize = $state(0)
   let chatReturnFocus: HTMLElement | null = null
   let panel = $state<Panel | 'conflict' | 'mailmerge' | null>(null)
   let settingsInitialSection = $state<'browser' | 'phone' | undefined>(undefined)
@@ -142,9 +137,13 @@
   const chatOverlay = $derived(shouldOverlayChat(windowWidth, dockWidth))
   // Budget from preferred panels, independent of the temporary visibility overrides.
   $effect.pre(() => {
+    if (!browserWorkspace) {
+      layout.setCompactPanels(false, false)
+      return
+    }
     const filesWidth = leftPanels.find(panel => panel.id === 'files')?.width ?? 0
     const remaining = windowWidth - railWidth - otherLeftWidth - filesWidth - (filesWidth ? toolWidth : 0) - (layout.rightRequested ? CHAT_MIN_WIDTH : 0)
-    layout.setCompactPanels(browserWorkspace && remaining < BROWSER_COMFORT_MIN, browserWorkspace && chatOverlay)
+    layout.setCompactPanels(remaining < BROWSER_COMFORT_MIN, chatOverlay)
   })
   // The canvas keeps 320px where the window allows it, and never forces a scroll the docks alone would not.
   const canvasMinWidth = $derived(Math.min(320, Math.max(240, windowWidth - dockWidth)))
@@ -540,6 +539,9 @@
   const pluginsView = lazy(() => import('./lib/components/PluginsView.svelte'))
   const benchmarkView = lazy(() => import('./lib/components/BenchmarkView.svelte'))
   const appearanceView = lazy(() => import('./lib/components/AppearanceView.svelte'))
+  const dictionaryPanel = lazy(() => import('./lib/components/DictionaryPanel.svelte'))
+  const commandPalette = lazy(() => import('./lib/components/CommandPalette.svelte'))
+  const pageStyles = lazy(() => import('./lib/modals/PageStyles.svelte'))
   let appearancePanel = $state<{ reveal(control: string): Promise<void> }>()
   let previousView: StudioViewId | null = null
   function showAppearance() {
@@ -549,12 +551,6 @@
   function hideAppearance() {
     if (studioView === 'appearance') studioView = previousView
   }
-  onMount(() => {
-    const fonts = document.createElement('style')
-    fonts.textContent = documentFontCSS
-    document.head.append(fonts)
-    return () => fonts.remove()
-  })
 
   onMount(() => connectAppearance({
     async open(control) {
@@ -862,12 +858,14 @@
   $effect(() => {
     if (showBrowserSidePane) void browserSidePaneView.load().catch(loadFailed)
   })
-  onMount(() => warm([...Object.values(dialogs), pluginsView, benchmarkView]))
   $effect(() => {
-    if (hostEntries.length) return warm(hostEntries.map(view => hostViews[view.key]))
+    if (rightPanel?.id === 'dictionary') void dictionaryPanel.load().catch(loadFailed)
   })
   $effect(() => {
-    if (browserFeature.enabled) return warm([browserWorkspaceView, browserSidePaneView])
+    if (paletteOpen) void commandPalette.load().catch(loadFailed)
+  })
+  $effect(() => {
+    if (pageStylesOpen) void pageStyles.load().catch(loadFailed)
   })
 
   const titles = $derived({
@@ -1484,14 +1482,13 @@
 
     <!-- One full-height right sidebar: Chat, or a right-side panel in its place at the same width.
          Chat stays mounted while collapsed or covered, keeping active turns and subscriptions alive. -->
-    <div class="chat-sidebar" class:open={layout.rightOpen} class:overlay={chatOverlay} style:--rail-width={railWidth + 'px'}
-      bind:offsetWidth={chatInlineSize}>
+    <div class="chat-sidebar" class:open={layout.rightOpen} class:overlay={chatOverlay} style:--rail-width={railWidth + 'px'}>
       {#if rightPanel?.id === 'files'}{@render workspaceTools()}{/if}
       <BottomChat bind:this={chat} open={chatOpen} sidebarOpen={layout.rightOpen}
         canvasWidth={browserWorkspace ? BROWSER_COMFORT_MIN : undefined} reservedWidth={chatOverlay ? railWidth + rightToolWidth : dockWidth} overlay={chatOverlay}
         onremote={() => { if (!chatOpen) layout.selectRight('chat') }} onclose={toggleChat} onsetup={openSetup}
         panel={rightPanel ? rightView : undefined} panelTitle={rightPanel ? railLabel(rightPanel.id) : ''}
-        panelHeading={rightPanel?.id === 'files' ? rightProjectsHeading : undefined}
+        panelHeading={rightPanel?.id === 'files' ? vaultHeading : undefined}
         panelIcon={rightPanel ? railIcon(rightPanel.id) : undefined}
         onpanelclose={() => { if (rightPanel) layout.selectRight(rightPanel.id) }} />
     </div>
@@ -1531,19 +1528,13 @@
       onimport={() => void importDocuments()} onexported={file => { exported = file }} />
   {/snippet}
 
-  {#snippet rightProjectsHeading()}
-    <FolderCardsHeading />
-    <button type="button" class="ghost icon" title={t('dockLeft')} aria-label={t('dockLeft')} onclick={() => layout.dock('files', 'left')}>
-      <ArrowLeftToLine size={15} />
-    </button>
-  {/snippet}
   {#snippet rightView()}
     {#if rightPanel?.id === 'files'}
       {@render projectFiles()}
     {:else if rightPanel?.id === 'outline'}
       <OutlinePanel headings={editor.draft ? headings : []} onjump={start => void jumpToHeading(start)} />
     {:else if rightPanel?.id === 'dictionary'}
-      <DictionaryPanel />
+      {#if dictionaryPanel.component}<dictionaryPanel.component />{/if}
     {:else if rightPluginPanel}
       {#key rightPluginPanel}<PluginPanel panel={rightPluginPanel} />{/key}
     {/if}
@@ -1552,16 +1543,18 @@
   <ContextMenu />
 
   <PluginModalHost />
-  <CommandPalette open={paletteOpen} onclose={() => { paletteOpen = false }}
-    onopenappearance={showAppearance}
-    onopenbenchmark={() => toggleStudio('benchmark')}
-    onopendictionary={() => layout.open('dictionary')}
-    onvoicedictate={plugins.voiceProviders.length ? () => void voice.toggle() : undefined}
-    onvoicestop={plugins.voiceProviders.length && voice.active ? () => (voice.phase === 'listening' ? void voice.stop('user') : voice.cancel('cancel')) : undefined}
-    onvoicepicker={plugins.voiceProviders.length && statusMounted ? () => voice.requestOpenPicker() : undefined} />
+  {#if paletteOpen && commandPalette.component}
+    <commandPalette.component open={paletteOpen} onclose={() => { paletteOpen = false }}
+      onopenappearance={showAppearance}
+      onopenbenchmark={() => toggleStudio('benchmark')}
+      onopendictionary={() => layout.open('dictionary')}
+      onvoicedictate={plugins.voiceProviders.length ? () => void voice.toggle() : undefined}
+      onvoicestop={plugins.voiceProviders.length && voice.active ? () => (voice.phase === 'listening' ? void voice.stop('user') : voice.cancel('cancel')) : undefined}
+      onvoicepicker={plugins.voiceProviders.length && statusMounted ? () => voice.requestOpenPicker() : undefined} />
+  {/if}
 
-  {#if editor.pageSetup && editor.draft && !editor.locked && !aiLocked}
-    <PageStyles open direction={editor.draft.document.direction} body={editor.draft.document.body} initialTab={editor.pageSetup} layout={editor.draft.document.layout ?? null} systemFonts={settings.systemFonts}
+  {#if pageStylesOpen && editor.pageSetup && editor.draft && pageStyles.component}
+    <pageStyles.component open direction={editor.draft.document.direction} body={editor.draft.document.body} initialTab={editor.pageSetup} layout={editor.draft.document.layout ?? null} systemFonts={settings.systemFonts}
       onPatchLayout={patch => { editor.patchLayout(patch) }} onApplyPreset={name => { editor.applyPreset(name) }}
       onClose={() => { editor.pageSetup = null }} />
   {/if}

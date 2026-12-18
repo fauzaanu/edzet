@@ -301,6 +301,13 @@ func stringifySlot(val any) string {
 }
 
 func slideContentEqual(a, b Slide) bool {
+	if a.Layout != b.Layout || a.Variant != b.Variant || a.Section != b.Section ||
+		a.Background != b.Background || a.Hidden != b.Hidden || a.Notes != b.Notes ||
+		len(a.Elements) != len(b.Elements) || len(a.Slots) != len(b.Slots) || len(a.Extra) != len(b.Extra) ||
+		(a.BackgroundFill == nil) != (b.BackgroundFill == nil) ||
+		(a.Transition == nil) != (b.Transition == nil) {
+		return false
+	}
 	// Normalize IDs out of the content equality check so content changes are
 	// compared independent of ID.
 	a.ID = ""
