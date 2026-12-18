@@ -830,3 +830,24 @@ test('pie pages carry one weight column even when the profile reports extra boun
   assert.equal(rows[0].values.get('B'), 25)
   assert.equal(rows[0].values.has('C'), false)
 })
+
+test('chart palettes preserve unique category keys and explicit series colors', () => {
+  const data = {
+    labels: ['Jan', 'މާލެ', 'Mar'],
+    series: [{ name: 'Sales', column: 'B', values: [1, 4, 2], gaps: [] }],
+  }
+  const points = [{ column: 'B', category: 'މާލެ', color: '#ac2578' }]
+  for (const [theme, inherited] of [['classic', '#2f6fb0'], ['ocean', '#006b83'], ['ember', '#b8402a']]) {
+    const plot = Layers.chartLayers(data, 'column', [], 'grouped', theme, points)
+    assert.equal(plot.layers[0].color, inherited)
+    assert.equal(plot.colors.get('B').get('މާލެ'), '#ac2578')
+    assert.equal(plot.suspended, 0)
+    const combo = Layers.chartLayers(data, 'combo', [{ column: 'B', color: '#ac2578' }], '', theme)
+    assert.equal(combo.layers[0].color, '#ac2578')
+  }
+  for (const labels of [['Jan', 'Mar'], ['މާލެ', 'މާލެ']]) {
+    const plot = Layers.chartLayers({ ...data, labels }, 'pie', [], '', 'ember', points)
+    assert.equal(plot.suspended, 1)
+    assert.equal(plot.colors.size, 0)
+  }
+})

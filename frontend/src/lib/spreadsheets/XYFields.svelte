@@ -3,7 +3,8 @@
   import { patchSeries, type ChartSeries } from './chartLayers'
   import { defaultXY, type XYType } from './chartXY'
 
-  let { data, type, series, change }: {
+  let { data, type, series, change, palette = CHART_COLORS }: {
+    palette?: string[]
     data: ChartData; type: XYType; series?: ChartSeries[]; change: (next: ChartSeries[]) => void
   } = $props()
   let selection = $state('')
@@ -65,7 +66,7 @@
           </select>
         </label>
         <label>Color
-          <input type="color" value={active.color || CHART_COLORS[index % CHART_COLORS.length]} oninput={e => patch({ color: e.currentTarget.value })} />
+          <input type="color" value={active.color || palette[index % palette.length]} oninput={e => patch({ color: e.currentTarget.value })} />
         </label>
       </div>
       {#if type === 'scatter' && (active.mark === 'smooth' || active.mark === 'straight')}

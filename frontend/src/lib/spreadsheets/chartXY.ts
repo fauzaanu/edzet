@@ -23,7 +23,7 @@ interface XYLayer {
   gaps: (string | null)[]
 }
 
-export function xyPlot(data: ChartData, type: XYType, overrides?: ChartSeries[] | null) {
+export function xyPlot(data: ChartData, type: XYType, overrides?: ChartSeries[] | null, palette = CHART_COLORS) {
   const fields = new Map(data.series.map(field => [field.column, field]))
   const bindings = overrides?.length ? overrides : defaultXY([...fields.keys()], type)
   const layers: XYLayer[] = []
@@ -79,7 +79,7 @@ export function xyPlot(data: ChartData, type: XYType, overrides?: ChartSeries[] 
       if (weight === 0) zeroSize++
       maxSize = Math.max(maxSize, weight ?? 0)
     }
-    const color = style.color && /^#[a-f\d]{6}$/i.test(style.color) ? style.color : CHART_COLORS[layers.length % CHART_COLORS.length]
+    const color = style.color && /^#[a-f\d]{6}$/i.test(style.color) ? style.color : palette[layers.length % palette.length]
     layers.push({ x, y, size, style, color, gaps })
   }
   if (!problem && !included) problem = 'No complete numeric observations. Check each required column.'

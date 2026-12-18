@@ -348,7 +348,7 @@
       const { range } = chartSource(chart.range, xyChart(chart.type))
       const type = chartType(chart.type)
       const data = range && type && supportedChart(chart) ? liveChart(ctl, range, chart.headers, type, chart.legacy, chart) : null
-      return { chart, type, data, plot: data && type ? chartLayers(data, type, chart.series, chart.stacking) : null }
+      return { chart, type, data, plot: data && type ? chartLayers(data, type, chart.series, chart.stacking, chart.theme, chart.points) : null }
     })
   })
 

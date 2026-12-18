@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { CHART_COLORS, circular, chartSummary, pieSlices, reasons, type ChartData, type ChartType } from './chart'
+  import { circular, chartSummary, pieSlices, reasons, type ChartData, type ChartType } from './chart'
   import type { ChartLayer, ChartPlot } from './chartLayers'
   import { pageSize, type ChartReview } from './chartReview.svelte'
   import XYPlot from './XYPlot.svelte'
@@ -36,6 +36,9 @@
     return horizontal ? left + ratio * (right - left) : bottom - ratio * 194
   }
   const slices = $derived(round ? pieSlices(data, width / 2, height / 2, 108, type === 'doughnut' ? 60 : 0) : [])
+  function sliceColor(i: number) {
+    return plot.colors.get(data.series[0]?.column)?.get(slices[i].label) ?? plot.palette[i % plot.palette.length]
+  }
   const legend = $derived(round ? slices.map(slice => slice.label + ' · ' + numberText(slice.value)) : plot.layers.map(layer => {
     if (type !== 'combo') return layer.name
     const info = [layer.name, layer.mark, layer.secondary ? 'right' : 'left']
@@ -65,6 +68,8 @@
     const { values, secondary, mark, base } = layer
     const path: string[] = []
     const fill: string[] = []
+    const custom: { path: string; color: string; label: string }[] = []
+    const colors = plot.colors.get(layer.column)
     const markers: string[] = []
     const stepped = mark === 'step'
     const area = stepped || mark === 'area'
@@ -78,9 +83,12 @@
         // At subpixel widths an isolated maximum can disappear entirely.
         const w = Math.max(1.5, barW)
         const from = baseline(i)
-        path.push(horizontal
+        const bar = horizontal
           ? `M${from},${cx - w / 2}H${cy}v${w}H${from}Z`
-          : `M${cx - w / 2},${from}V${cy}h${w}V${from}Z`)
+          : `M${cx - w / 2},${from}V${cy}h${w}V${from}Z`
+        const color = colors?.get(data.labels[i])
+        if (color) custom.push({ path: bar, color, label: data.labels[i] })
+        else path.push(bar)
         return
       }
       // Large series keep their markers in one stroked path instead of a DOM node per point.
@@ -102,7 +110,7 @@
       }
       if (start) path.push('h0')
     })
-    return { path: path.join(''), fill: fill.join(''), markers: markers.join('') }
+    return { custom, path: path.join(''), fill: fill.join(''), markers: markers.join('') }
   }
 
   function errorBars(layer: ChartLayer) {
@@ -149,7 +157,7 @@
       {#if round}
         {#each slices as slice, i (i)}
           {#if slice.value > 0}
-            <path d={slice.path} fill-rule="evenodd" fill={CHART_COLORS[i % CHART_COLORS.length]} stroke="var(--paper)" stroke-width={slices.length < 50 ? 1.5 : 0}><title>{slice.label} · {slice.value}</title></path>
+            <path d={slice.path} fill-rule="evenodd" fill={sliceColor(i)} stroke="var(--paper)" stroke-width={slices.length < 50 ? 1.5 : 0}><title>{slice.label} · {slice.value}</title></path>
           {/if}
         {/each}
       {:else}
@@ -183,6 +191,9 @@
           {/if}
           <path d={shape.path} fill={layer.slot >= 0 ? layer.color : 'none'}
             stroke={layer.slot >= 0 ? 'none' : layer.color} stroke-width="2" stroke-linejoin="round" stroke-linecap="round"><title>{layer.name}</title></path>
+          {#each shape.custom as mark (mark.label)}
+            <path d={mark.path} fill={mark.color}><title>{layer.name} · {mark.label}</title></path>
+          {/each}
           {#if shape.markers}
             <path d={shape.markers} stroke={layer.color} stroke-width="5" stroke-linecap="round" fill="none" />
           {:else if !dense}
@@ -208,7 +219,7 @@
       {/if}
     </svg>
     <ul class="key">
-      {#each legend as text, s (s)}<li><span style:background={round ? CHART_COLORS[s % CHART_COLORS.length] : plot.layers[s].color}></span><bdi>{text}</bdi></li>{/each}
+      {#each legend as text, s (s)}<li><span style:background={round ? sliceColor(s) : plot.layers[s].color}></span><bdi>{text}</bdi></li>{/each}
     </ul>
     {#if type === 'combo'}
       {#if plot.hasPrimary && plot.hasSecondary}<p class="review">Two scales. Compare values against the axis named in the legend.</p>{/if}
@@ -217,6 +228,7 @@
       {/each}
     {/if}
   {/if}
+  {#if plot.suspended}<p class="review">{plot.suspended} point colors suspended due to missing or duplicate category labels.</p>{/if}
   {#if data.series.length}
     <p data-selectable>{summary}</p>
     {#if profile}

@@ -6,7 +6,9 @@
   import { chartLayers, patchSeries, type ChartSeries } from './chartLayers'
   import { stackable, stackingFor } from './chartStacks'
   import { CHART_SCHEMA } from './chartRegistry'
-  import { CHART_COLORS, CHART_TYPES, chartType, liveChart } from './chart'
+  import ChartStyleFields from './ChartStyleFields.svelte'
+  import { chartPalette, pointFields, type ChartPoint } from './chartStyle'
+  import { CHART_TYPES, chartType, liveChart } from './chart'
   import type { SheetController } from './controller.svelte'
   import { supportsElapsed } from './chartElapsed'
   import { ChartReview } from './chartReview.svelte'
@@ -33,6 +35,8 @@
     [item.label, item.value, item.family, item.variant].join(' ').toLowerCase().includes(query.trim().toLowerCase())))
   let stacking = $state(untrack(() => stackingFor(type, initial?.stacking)))
   let spacing = $state(initial?.spacing || 'category')
+  let theme = $state(initial?.theme ?? '')
+  let points = $state<ChartPoint[]>(initial?.points?.slice() ?? [])
   let showMarkers = $state(!initial?.hideMarkers)
   let target = $state(originalRange)
   let title = $state(initial?.title ?? '')
@@ -57,8 +61,11 @@
     if (type === 'bubble') return bubble
     if (type === 'combo') return overrides.filter(s => data?.series.some(field => field.column === s.column))
   })
-  const plot = $derived(data ? chartLayers(data, type, series, stacking) : null)
-  const defaultColor = $derived(CHART_COLORS[(selected && data ? data.series.indexOf(selected) : 0) % CHART_COLORS.length])
+  const fields = $derived(data ? pointFields(type, data, !!range && range.start.col !== range.end.col) : [])
+  const applied = $derived(points.filter(point => fields.some(field => field.column === point.column)))
+  const palette = $derived(chartPalette(theme))
+  const plot = $derived(data ? chartLayers(data, type, series, stacking, theme, applied) : null)
+  const defaultColor = $derived(palette[(selected && data ? data.series.indexOf(selected) : 0) % palette.length])
 
   function patch(change: Partial<ChartSeries>) {
     if (selected) overrides = patchSeries(overrides, selected.column, change)
@@ -69,6 +76,7 @@
     if (!source.range || !data || data.problem || plot?.invalid || stale || conflict) return
     return {
       ...initial, id, schema: CHART_SCHEMA, type, headers,
+      theme: theme || undefined, points: applied.length ? applied : undefined,
       spacing: supportsElapsed(type) ? spacing : undefined,
       hideMarkers: type === 'line' && !showMarkers ? true : undefined,
       stacking: stackable(type) && stacking !== 'grouped' ? stacking : undefined,
@@ -90,7 +98,7 @@
 
   function apply(event: SubmitEvent) {
     event.preventDefault()
-    const next = spec
+    const next = $state.snapshot(spec)
     if (!next || disabled) return
     ctl.change(wb => saveChart(sheetsOf(wb)[index], next, !!initial))
     ondone(true)
@@ -102,6 +110,8 @@
     query = ''
     stacking = stackingFor(type, initial?.stacking)
     spacing = initial?.spacing || 'category'
+    theme = initial?.theme ?? ''
+    points = initial?.points?.slice() ?? []
     showMarkers = !initial?.hideMarkers
     target = originalRange
     title = initial?.title ?? ''
@@ -167,6 +177,10 @@
       </select>
     </label>
     <label>Title <input dir="auto" bind:value={title} maxlength={MAX_CELL_TEXT} placeholder="Optional" /></label>
+    {#if data}
+      <ChartStyleFields {data} {fields} bind:points bind:theme round={type === 'pie' || type === 'doughnut'} />
+      {#if applied.length < points.length}<p class="problem">Saving this binding will remove colors for points outside it.</p>{/if}
+    {/if}
     <label>Alt text <input dir="auto" bind:value={description} maxlength={MAX_CELL_TEXT} placeholder="Describe the chart" /></label>
     {#if xyChart(type)}
       <div class="pair">
@@ -175,7 +189,7 @@
       </div>
       {#if data}
         {#key type}
-          <XYFields {data} {type} {series} change={next => { if (type === 'bubble') bubble = next; else scatter = next }} />
+          <XYFields {data} {palette} {type} {series} change={next => { if (type === 'bubble') bubble = next; else scatter = next }} />
         {/key}
       {/if}
     {:else if type === 'combo'}

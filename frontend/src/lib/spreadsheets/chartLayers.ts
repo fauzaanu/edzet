@@ -3,7 +3,8 @@
 import type { ChartSeries } from '../../../bindings/edzet/internal/spreadsheets/models'
 import { xyChart, xyPlot } from './chartXY'
 import { chartStacks, stackingFor } from './chartStacks'
-import { CHART_COLORS, axis, type ChartData, type ChartType } from './chart'
+import { chartPalette, pointColors, type ChartPoint } from './chartStyle'
+import { axis, type ChartData, type ChartType } from './chart'
 
 export type { ChartSeries }
 
@@ -41,8 +42,10 @@ export function linearTrend(values: (number | null)[]) {
   return { count, start, end, first, last }
 }
 
-export function chartLayers(data: ChartData, type: ChartType, overrides?: ChartSeries[] | null, stacking?: string) {
-  const xy = xyChart(type) ? xyPlot(data, type, overrides) : null
+export function chartLayers(data: ChartData, type: ChartType, overrides?: ChartSeries[] | null, stacking?: string, theme?: string, points?: ChartPoint[] | null) {
+  const palette = chartPalette(theme)
+  const { colors, suspended } = pointColors(data, points)
+  const xy = xyChart(type) ? xyPlot(data, type, overrides, palette) : null
   const mode = stackingFor(type, stacking)
   const stacks = chartStacks(data, mode)
   const bounds = { primary: [0, 0], secondary: [0, 0] }
@@ -53,7 +56,7 @@ export function chartLayers(data: ChartData, type: ChartType, overrides?: ChartS
     const mark = type === 'combo' ? style?.mark || 'column' : type
     const secondary = style?.axis === 'secondary'
     const domain = secondary ? bounds.secondary : bounds.primary
-    const color = style?.color && /^#[a-f\d]{6}$/i.test(style.color) ? style.color : CHART_COLORS[index % CHART_COLORS.length]
+    const color = style?.color && /^#[a-f\d]{6}$/i.test(style.color) ? style.color : palette[index % palette.length]
     const error = style?.error ?? 0
     let problem = error < 0 || !Number.isFinite(error) ? 'Enter a nonnegative, finite error amount.' : ''
     for (const v of stack.values) {
@@ -83,7 +86,7 @@ export function chartLayers(data: ChartData, type: ChartType, overrides?: ChartS
     return { ...series, ...stack, mark, secondary, color, error, fit, problem, slot }
   })
   return {
-    layers, columns, mode, xy, problem: xy?.problem || stacks.problem,
+    layers, columns, mode, xy, palette, colors, suspended, problem: xy?.problem || stacks.problem,
     // Series order defines the legend, not paint order. Lines stay above bars.
     paint: type === 'combo' ? ['column', 'area', 'line'].flatMap(mark => layers.filter(layer => layer.mark === mark)) : layers,
     invalid: !!xy?.problem || !!stacks.problem || layers.some(layer => !!layer.problem),
