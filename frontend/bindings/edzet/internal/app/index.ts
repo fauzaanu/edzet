@@ -16,6 +16,7 @@ export type {
     ChartEditSummary,
     ChartExportRequest,
     ChartGraphPageRequest,
+    ChartHierarchyPageRequest,
     ChartJobInfo,
     ChartJobRef,
     ChartJobRequest,

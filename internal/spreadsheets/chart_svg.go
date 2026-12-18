@@ -115,7 +115,7 @@ func exclusionLocations(p *ChartPreview) string {
 		}
 		return refs.String()
 	}
-	if p.Graph != nil {
+	if p.Graph != nil || p.Hierarchy != nil {
 		for _, d := range p.Diagnostics {
 			fmt.Fprintf(&refs, "%s %s. ", d.Reason, d.Ref)
 		}
@@ -179,12 +179,16 @@ func ChartSVG(chart Chart, p *ChartPreview) ([]byte, error) {
 		}
 		ref = p.Range
 	}
-	if p == nil || chart.Extend != (p.SeedRange != "") || !strings.EqualFold(p.SourceSheet, chart.SourceSheet) || p.kind != chart.Type || p.headers != chart.Headers || p.stacking != chart.Stacking || (p.elapsed != nil) != (chart.Spacing == "elapsed") || p.Range != ref || (p.Orientation == "rows") != (chart.Orientation == "rows") || (!GraphChart(chart.Type) && !MapChart(chart.Type) && len(p.columns) == 0) || (GraphChart(chart.Type) && !p.matchesGraphOptions(chart)) || (MapChart(chart.Type) && !p.matchesMapOptions(chart)) {
+	if p == nil || chart.Extend != (p.SeedRange != "") || !strings.EqualFold(p.SourceSheet, chart.SourceSheet) || p.kind != chart.Type || p.headers != chart.Headers || p.stacking != chart.Stacking || (p.elapsed != nil) != (chart.Spacing == "elapsed") || p.Range != ref || (p.Orientation == "rows") != (chart.Orientation == "rows") || (!GraphChart(chart.Type) && !MapChart(chart.Type) && !HierarchyChart(chart.Type) && len(p.columns) == 0) || (GraphChart(chart.Type) && !p.matchesGraphOptions(chart)) || (MapChart(chart.Type) && !p.matchesMapOptions(chart)) || (HierarchyChart(chart.Type) && !p.matchesHierarchyOptions(chart)) {
 		return nil, fmt.Errorf("preview this chart before exporting")
 	}
 	if GraphChart(chart.Type) {
 		if p.Graph == nil || p.Graph.NodeCount == 0 {
 			return nil, fmt.Errorf("graph chart needs at least one node")
+		}
+	} else if HierarchyChart(chart.Type) {
+		if p.Hierarchy == nil || p.Hierarchy.NodeCount == 0 {
+			return nil, fmt.Errorf("hierarchy chart needs at least one node")
 		}
 	} else if MapChart(chart.Type) {
 		if p.Map == nil || p.geoMap == nil {
@@ -232,6 +236,9 @@ func ChartSVG(chart Chart, p *ChartPreview) ([]byte, error) {
 			height = 576
 		}
 	}
+	if HierarchyChart(chart.Type) {
+		height = 560
+	}
 	if MapChart(chart.Type) {
 		height = 610
 	}
@@ -252,6 +259,10 @@ func ChartSVG(chart Chart, p *ChartPreview) ([]byte, error) {
 		}
 	} else if GraphChart(chart.Type) {
 		if err := s.graph(chart, p); err != nil {
+			return nil, err
+		}
+	} else if HierarchyChart(chart.Type) {
+		if err := s.hierarchy(chart, p); err != nil {
 			return nil, err
 		}
 	} else if MapChart(chart.Type) {

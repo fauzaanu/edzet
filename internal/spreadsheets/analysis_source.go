@@ -64,6 +64,11 @@ func analysisFields(s AnalysisSpec, r Range) ([]int, error) {
 			return nil, err
 		}
 	}
+	if s.Inference != nil && s.Inference.PairID != "" {
+		if err := add(s.Inference.PairID, false); err != nil {
+			return nil, err
+		}
+	}
 	if s.Weight != "" {
 		if err := add(s.Weight, false); err != nil {
 			return nil, err
@@ -159,7 +164,8 @@ func RunAnalysis(ctx context.Context, wb *Workbook, sheet *Sheet, spec AnalysisS
 		values := make([]Value, n)
 		data.fields[name] = values
 		isGroup := slices.Contains(s.Groups, name) || slices.Contains(s.Columns, name)
-		isCategory := s.Method == "crosstab" && slices.Contains(s.Values, name)
+		isCategory := (s.Method == "crosstab" || (s.Method == "hypothesis" && s.Inference != nil && (s.Inference.Test == "chi_square" || s.Inference.Test == "fisher_exact"))) && slices.Contains(s.Values, name)
+		isPairID := s.Method == "hypothesis" && s.Inference != nil && s.Inference.PairID == name
 		isFactor := false
 		if s.Model != nil {
 			_, isFactor = s.Model.Factors[name]
@@ -176,12 +182,12 @@ func RunAnalysis(ctx context.Context, wb *Workbook, sheet *Sheet, spec AnalysisS
 			if row < first {
 				continue
 			}
-			if (isGroup || isCategory || isFactor) && len(v.Text) > 256 {
+			if (isGroup || isCategory || isFactor || isPairID) && len(v.Text) > 256 {
 				return out, fmt.Errorf("%s: use a group label no longer than 256 bytes", Cell{row, col})
 			}
 			values[row-first] = v
 			missing := v.Kind != KindNumber
-			if isCategory {
+			if isCategory || isPairID {
 				missing = statsCategory(v) == nil
 			}
 			if isFactor {
@@ -200,6 +206,8 @@ func RunAnalysis(ctx context.Context, wb *Workbook, sheet *Sheet, spec AnalysisS
 	var results []AnalysisRow
 	if s.Method == "pivot" {
 		results, err = runPivot(ctx, s, &data, &p)
+	} else if s.Method == "hypothesis" {
+		results, out.Warnings, err = analyzeInference(ctx, s, &data)
 	} else if s.Method == "forecast" {
 		results, out.Warnings, err = analyzeForecast(ctx, s, &data)
 	} else if s.Method == "model" {

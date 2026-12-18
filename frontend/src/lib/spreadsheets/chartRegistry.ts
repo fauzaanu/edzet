@@ -448,6 +448,44 @@ export const CHART_TYPES = [
       "toLon",
       "weight?"
     ]
+  },
+  {
+    "options": {
+      "rowSeries": false,
+      "elapsed": false,
+      "valueScale": false,
+      "pointColors": false,
+      "disjoint": true
+    },
+    "value": "treemap",
+    "label": "Treemap",
+    "family": "hierarchy",
+    "variant": "treemap",
+    "roles": [
+      "id",
+      "parent?",
+      "value",
+      "label?"
+    ]
+  },
+  {
+    "options": {
+      "rowSeries": false,
+      "elapsed": false,
+      "valueScale": false,
+      "pointColors": false,
+      "disjoint": true
+    },
+    "value": "sunburst",
+    "label": "Sunburst",
+    "family": "hierarchy",
+    "variant": "sunburst",
+    "roles": [
+      "id",
+      "parent?",
+      "value",
+      "label?"
+    ]
   }
 ] as const
 export type ChartType = typeof CHART_TYPES[number]['value']

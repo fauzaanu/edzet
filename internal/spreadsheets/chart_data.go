@@ -23,6 +23,8 @@ const (
 // ChartPreview is a bounded profile for tools. Its unexported drawing inputs
 // stay local to this revision and are never serialized with the workbook.
 type ChartPreview struct {
+	Hierarchy      *HierarchySummary `json:"hierarchy,omitempty"`
+	hierarchy      *hierarchySceneData
 	Map            *MapSummary    `json:"map,omitempty"`
 	geoMap         *mapSceneData
 	Graph          *GraphSummary  `json:"graph,omitempty"`
@@ -174,6 +176,9 @@ func PreviewChartContext(ctx context.Context, wb *Workbook, sheet *Sheet, chart 
 	}
 	if GraphChart(chart.Type) {
 		return previewGraphChart(ctx, wb, sheet, index, chart, r, columns, ref, seed)
+	}
+	if HierarchyChart(chart.Type) {
+		return previewHierarchyChart(ctx, wb, sheet, index, chart, r, columns, ref, seed)
 	}
 	if MapChart(chart.Type) {
 		return previewMapChart(ctx, wb, sheet, index, chart, r, columns, ref, seed)
@@ -448,6 +453,7 @@ func (p *ChartPreview) ProfileOnly() *ChartPreview {
 		return nil
 	}
 	out := *p
+	out.hierarchy = nil
 	out.geoMap = nil
 	out.graph = nil
 	out.distribution = nil

@@ -36,6 +36,13 @@ func (s *SpreadsheetService) ReadChartMapPage(ctx context.Context, request app.C
 	return s.chartJobs.MapPage(ctx, request)
 }
 
+func (s *SpreadsheetService) ReadChartHierarchyPage(ctx context.Context, request app.ChartHierarchyPageRequest) (spreadsheets.HierarchyScenePage, error) {
+	if err := s.check(ctx); err != nil {
+		return spreadsheets.HierarchyScenePage{}, err
+	}
+	return s.chartJobs.HierarchyPage(ctx, request)
+}
+
 func (s *SpreadsheetService) ReleaseChartJob(ctx context.Context, ref app.ChartJobRef) error {
 	if err := s.check(ctx); err != nil {
 		return err

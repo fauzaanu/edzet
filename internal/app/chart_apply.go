@@ -58,6 +58,9 @@ func chartResult(plan ChartPlan) ChartApplied {
 			if b == nil || a.Type != b.Type {
 				item.Fields = append(item.Fields, "type")
 			}
+			if b == nil && a.Hierarchy != nil || b != nil && !reflect.DeepEqual(a.Hierarchy, b.Hierarchy) {
+				item.Fields = append(item.Fields, "hierarchy")
+			}
 			if b == nil && a.Map != nil || b != nil && !reflect.DeepEqual(a.Map, b.Map) {
 				item.Fields = append(item.Fields, "map")
 			}
@@ -151,6 +154,9 @@ func chartBindingChanged(d ChartDelta) bool {
 	if spreadsheets.GraphChart(b.Type) {
 		return !reflect.DeepEqual(a.Graph, b.Graph)
 	}
+	if spreadsheets.HierarchyChart(b.Type) {
+		return !reflect.DeepEqual(a.Hierarchy, b.Hierarchy)
+	}
 	if spreadsheets.MapChart(b.Type) {
 		return !reflect.DeepEqual(a.Map, b.Map)
 	}
@@ -193,6 +199,12 @@ func (w *Workspace) ApplyChartChanges(ctx context.Context, in ChartApplyRequest)
 			if d.Profile != nil && d.Profile.Graph != nil {
 				if d.Profile.Graph.NodeCount == 0 && chartBindingChanged(d) {
 					return ChartApplied{}, invalid("changes[%d]: graph requires at least one node", i)
+				}
+				continue
+			}
+			if d.Profile != nil && d.Profile.Hierarchy != nil {
+				if d.Profile.Hierarchy.NodeCount == 0 && chartBindingChanged(d) {
+					return ChartApplied{}, invalid("changes[%d]: hierarchy requires at least one node", i)
 				}
 				continue
 			}

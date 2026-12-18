@@ -25,6 +25,7 @@ export interface AnalysisProfile {
 }
 
 export interface AnalysisRow {
+    "inference"?: InferenceResult | null;
     "forecast"?: ForecastHorizon | null;
     "raw"?: number | null;
     "denominator"?: number | null;
@@ -47,6 +48,7 @@ export interface AnalysisRow {
  * part of the workbook or the user's revision history.
  */
 export interface AnalysisSpec {
+    "inference"?: InferenceOptions | null;
     "forecast"?: ForecastOptions | null;
     "model"?: ModelOptions | null;
     "quantileMethod"?: string;
@@ -106,6 +108,7 @@ export interface Border {
  * labels and the rest hold series.
  */
 export interface Chart {
+    "hierarchy"?: HierarchyOptions | null;
     "map"?: MapOptions | null;
     "graph"?: GraphOptions | null;
     "radar"?: string;
@@ -232,6 +235,7 @@ export interface ChartPoint {
  * stay local to this revision and are never serialized with the workbook.
  */
 export interface ChartPreview {
+    "hierarchy"?: HierarchySummary | null;
     "map"?: MapSummary | null;
     "graph"?: GraphSummary | null;
     "market"?: MarketProfile | null;
@@ -463,6 +467,137 @@ export interface GraphSummary {
     "directed"?: boolean;
     "nodeRange"?: string;
     "nodeSheet"?: string;
+}
+
+/**
+ * HierarchyNode holds one reconciled node with stable drill path and layout
+ * geometry for either treemap ([0,1]x[0,1]) or sunburst (clockwise radians from top).
+ */
+export interface HierarchyNode {
+    "id": string;
+    "parentId"?: string;
+    "label": string;
+    "ref": string;
+    "depth": number;
+    "value": number;
+    "share": number;
+    "leaf": boolean;
+    "synthetic"?: boolean;
+    "path": string[] | null;
+    "x"?: number;
+    "y"?: number;
+    "w"?: number;
+    "h"?: number;
+    "startAngle"?: number;
+    "endAngle"?: number;
+    "innerR"?: number;
+    "outerR"?: number;
+}
+
+/**
+ * HierarchyOptions binds workbook columns and layout settings for treemap and
+ * sunburst hierarchy charts.
+ */
+export interface HierarchyOptions {
+    "id"?: string;
+    "parent"?: string;
+    "value"?: string;
+    "label"?: string;
+    "sort"?: string;
+    "rootId"?: string;
+    "pathSep"?: string;
+}
+
+/**
+ * HierarchyScenePage transfers one byte-bounded slice of a computed hierarchy scene.
+ */
+export interface HierarchyScenePage {
+    "sequence": number;
+    "offset": number;
+    "nextOffset"?: number | null;
+    "totalItems": number;
+    "summary": HierarchySummary;
+    "nodes"?: HierarchyNode[] | null;
+}
+
+/**
+ * HierarchySummary is the bounded, label-free summary returned in ChartPreview.
+ */
+export interface HierarchySummary {
+    "kind": string;
+    "nodeCount": number;
+    "leafCount": number;
+    "rootCount": number;
+    "maxDepth": number;
+    "totalValue": number;
+    "zeroCount"?: number;
+    "sort": string;
+    "rootId"?: string;
+    "drillPath"?: string[] | null;
+    "pathMode"?: boolean;
+}
+
+/**
+ * InferenceOptions configures M2 statistical hypothesis testing (method: "hypothesis").
+ */
+export interface InferenceOptions {
+    "test": string;
+    "alternative"?: string;
+    "adjust"?: string;
+    "alpha"?: number;
+    "pairId"?: string;
+    "postHoc"?: boolean | null;
+    "seed"?: number;
+    "resamples"?: number;
+}
+
+/**
+ * InferenceResult holds structured test statistics, effect estimates, intervals,
+ * raw/adjusted p-values, diagnostics, and optional resampling metadata.
+ */
+export interface InferenceResult {
+    "test": string;
+    "alternative": string;
+    "alpha": number;
+    "effectName"?: string;
+    "effect"?: number | null;
+    "se"?: number | null;
+    "ciLower"?: number | null;
+    "ciUpper"?: number | null;
+    "statisticName": string;
+    "statistic"?: number | null;
+    "df1"?: number | null;
+    "df2"?: number | null;
+    "pValue"?: number | null;
+    "logP"?: number | null;
+    "adjustedP"?: number | null;
+    "adjustMethod"?: string;
+    "adjustFamily"?: string;
+    "familySize"?: number;
+    "groups"?: string[] | null;
+    "groupCounts"?: number[] | null;
+    "excludedPairs"?: number;
+    "zeroDiffs"?: number;
+    "tieCount"?: number;
+    "ssBetween"?: number | null;
+    "ssWithin"?: number | null;
+    "msBetween"?: number | null;
+    "msWithin"?: number | null;
+    "etaSquared"?: number | null;
+    "cramersV"?: number | null;
+    "minExpected"?: number | null;
+    "sparseCellsLT5"?: number;
+    "sparseCellsLT1"?: number;
+    "expected"?: (number[] | null)[] | null;
+    "approximation"?: string;
+    "resamples"?: number;
+    "seed"?: number;
+    "rng"?: string;
+    "resampleP"?: number | null;
+    "monteCarloSE"?: number | null;
+    "bootstrapLower"?: number | null;
+    "bootstrapUpper"?: number | null;
+    "warnings"?: string[] | null;
 }
 
 /**

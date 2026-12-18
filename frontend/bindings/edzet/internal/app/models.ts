@@ -113,6 +113,7 @@ export interface ChartCellDelta {
  * leaving a property alone from explicitly clearing its value.
  */
 export interface ChartChange {
+    "hierarchy"?: spreadsheets$0.HierarchyOptions | null;
     "map"?: spreadsheets$0.MapOptions | null;
     "graph"?: spreadsheets$0.GraphOptions | null;
     "radar"?: string | null;
@@ -182,6 +183,14 @@ export interface ChartExportRequest {
 }
 
 export interface ChartGraphPageRequest {
+    "id": string;
+    "version": number;
+    "handle": string;
+    "sequence": number;
+    "offset": number;
+}
+
+export interface ChartHierarchyPageRequest {
     "id": string;
     "version": number;
     "handle": string;
@@ -286,6 +295,7 @@ export interface ChartProfileRequest {
     "type"?: string;
     "distribution"?: spreadsheets$0.DistributionOptions | null;
     "graph"?: spreadsheets$0.GraphOptions | null;
+    "hierarchy"?: spreadsheets$0.HierarchyOptions | null;
     "map"?: spreadsheets$0.MapOptions | null;
     "markIndex"?: number | null;
     "offset"?: number;

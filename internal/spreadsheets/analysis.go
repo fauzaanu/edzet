@@ -23,6 +23,7 @@ type AnalysisCalculation struct {
 // AnalysisSpec is a local typed recipe. Its materialized results never become
 // part of the workbook or the user's revision history.
 type AnalysisSpec struct {
+	Inference      *InferenceOptions     `json:"inference,omitempty" yaml:"inference,omitempty"`
 	Forecast       *ForecastOptions      `json:"forecast,omitempty" yaml:"forecast,omitempty"`
 	Model          *ModelOptions         `json:"model,omitempty" yaml:"model,omitempty"`
 	QuantileMethod string                `json:"quantileMethod,omitempty" yaml:"quantileMethod,omitempty"`
@@ -52,6 +53,7 @@ type AnalysisSpec struct {
 }
 
 type AnalysisRow struct {
+	Inference   *InferenceResult `json:"inference,omitempty"`
 	Forecast    *ForecastHorizon `json:"forecast,omitempty"`
 	Raw         *float64         `json:"raw,omitempty"`
 	Denominator *float64         `json:"denominator,omitempty"`
@@ -128,6 +130,9 @@ func (s AnalysisSpec) normalized() (AnalysisSpec, error) {
 	if s.Forecast != nil && s.Method != "forecast" {
 		return s, fmt.Errorf("forecast settings require the forecast method")
 	}
+	if s.Inference != nil && s.Method != "hypothesis" {
+		return s, fmt.Errorf("inference settings require the hypothesis method")
+	}
 	if s.Model != nil && s.Method != "model" {
 		return s, fmt.Errorf("model settings require the model method")
 	}
@@ -146,6 +151,10 @@ func (s AnalysisSpec) normalized() (AnalysisSpec, error) {
 		return s, fmt.Errorf("weight meaning requires a weight field")
 	}
 	switch s.Method {
+	case "hypothesis":
+		if err := normalizeInference(&s); err != nil {
+			return s, err
+		}
 	case "forecast":
 		if err := validateForecast(s); err != nil {
 			return s, err
@@ -189,12 +198,15 @@ func (s AnalysisSpec) normalized() (AnalysisSpec, error) {
 			s.Sort = "source"
 		}
 	default:
-		return s, fmt.Errorf("method must be summary, correlation, crosstab, regression, model, forecast or pivot")
+		return s, fmt.Errorf("method must be summary, correlation, crosstab, regression, model, forecast, hypothesis or pivot")
 	}
 	return s, nil
 }
 
 func (s AnalysisSpec) clone() AnalysisSpec {
+	if s.Inference != nil {
+		s.Inference = s.Inference.clone()
+	}
 	if s.Forecast != nil {
 		v := *s.Forecast
 		s.Forecast = &v

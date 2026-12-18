@@ -89,6 +89,10 @@ export function ReadChartGraphPage(request: app$0.ChartGraphPageRequest): $Cance
     return $Call.ByID(1350931562, request);
 }
 
+export function ReadChartHierarchyPage(request: app$0.ChartHierarchyPageRequest): $CancellablePromise<spreadsheets$0.HierarchyScenePage> {
+    return $Call.ByID(1203516965, request);
+}
+
 export function ReadChartMapPage(request: app$0.ChartMapPageRequest): $CancellablePromise<spreadsheets$0.MapScenePage> {
     return $Call.ByID(2920538976, request);
 }

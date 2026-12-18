@@ -76,6 +76,12 @@ type ChartMapPageRequest struct {
 	Offset   int `json:"offset"`
 }
 
+type ChartHierarchyPageRequest struct {
+	ChartJobRef
+	Sequence int `json:"sequence"`
+	Offset   int `json:"offset"`
+}
+
 type chartSnapshot struct {
 	wb    *spreadsheets.Workbook
 	bytes int64
@@ -461,6 +467,47 @@ func (m *ChartJobs) MapPage(ctx context.Context, in ChartMapPageRequest) (spread
 	}
 	if err := ctx.Err(); err != nil {
 		return spreadsheets.MapScenePage{}, err
+	}
+	return page, nil
+}
+
+func (m *ChartJobs) HierarchyPage(ctx context.Context, in ChartHierarchyPageRequest) (spreadsheets.HierarchyScenePage, error) {
+	if err := ctx.Err(); err != nil {
+		return spreadsheets.HierarchyScenePage{}, err
+	}
+	m.mu.Lock()
+	job := m.jobs[in.Handle]
+	m.mu.Unlock()
+	if job == nil || job.ref != in.ChartJobRef || !time.Now().Before(job.expires) {
+		return spreadsheets.HierarchyScenePage{}, chartConflict()
+	}
+	select {
+	case m.workers <- struct{}{}:
+		defer func() { <-m.workers }()
+	default:
+		return spreadsheets.HierarchyScenePage{}, &model.Error{Code: model.ErrUnavailable, Message: "wait for a chart page before requesting another"}
+	}
+	page, err := job.preview.HierarchyPage(ctx, in.Sequence, in.Offset)
+	if err != nil {
+		if ctx.Err() != nil {
+			return spreadsheets.HierarchyScenePage{}, ctx.Err()
+		}
+		return spreadsheets.HierarchyScenePage{}, invalid("%s", err)
+	}
+	_, _, err = m.check(ctx, in.ID, in.Version)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.jobs[in.Handle] != job || !time.Now().Before(job.expires) {
+		return spreadsheets.HierarchyScenePage{}, chartConflict()
+	}
+	if err != nil {
+		if errors.Is(err, model.ErrConflict) || errors.Is(err, model.ErrNotFound) {
+			m.removeLocked(job)
+		}
+		return spreadsheets.HierarchyScenePage{}, err
+	}
+	if err := ctx.Err(); err != nil {
+		return spreadsheets.HierarchyScenePage{}, err
 	}
 	return page, nil
 }

@@ -18,6 +18,7 @@ const maxChartResponse = 224 << 10
 // ChartChange never accepts arbitrary object merges. Pointer fields distinguish
 // leaving a property alone from explicitly clearing its value.
 type ChartChange struct {
+	Hierarchy      *spreadsheets.HierarchyOptions    `json:"hierarchy,omitempty" jsonschema:"Hierarchy role bindings and layout options for treemap and sunburst charts: id, value, optional parent or pathSep, optional label, sort (source, descending, ascending) and drill-down rootId."`
 	Map            *spreadsheets.MapOptions          `json:"map,omitempty" jsonschema:"Offline map options, geometry source (preset or project-relative assetPath), role bindings (geomap: key and optional value/category/label; markermap: lat+lon or key plus optional value/category/label/size; arcmap: fromLat+fromLon+toLat+toLon or fromKey+toKey plus optional weight/category/label/directed), and persisted camera (projection, centerLon, centerLat, zoom, width, height, tolerance, scaleMode, clusterRadius)."`
 	Graph          *spreadsheets.GraphOptions        `json:"graph,omitempty" jsonschema:"Graph role bindings and layout options. Network, sankey and chord bind source, target and weight (optional for network) plus optional nodeRange, nodeSheet, nodeId and nodeLabel; network also accepts layout (force, radial, packed), seed, iterations and directed; chord accepts directed. Alluvial binds 2 to 64 ordered stages and weight."`
 	Radar          *string                           `json:"radar,omitempty" jsonschema:"Radar style plain, markers or filled. Incomplete series remain unfilled."`
@@ -202,7 +203,7 @@ func (change ChartChange) apply(sheet *spreadsheets.Sheet) (ChartDelta, error) {
 			return delta, fmt.Errorf("position is outside the chart list")
 		}
 	}
-	if (change.Op == "delete" || change.Op == "reorder" || change.Op == "bind") && (change.Map != nil || change.Graph != nil || change.Radar != nil || change.Market != nil || change.Subtotals != nil || change.Distribution != nil || change.Scale != nil || change.Theme != nil || change.Points != nil || change.Spacing != nil || change.HideMarkers != nil || change.Stacking != nil || change.PrimaryTitle != nil || change.SecondaryTitle != nil || len(change.Series) > 0) {
+	if (change.Op == "delete" || change.Op == "reorder" || change.Op == "bind") && (change.Hierarchy != nil || change.Map != nil || change.Graph != nil || change.Radar != nil || change.Market != nil || change.Subtotals != nil || change.Distribution != nil || change.Scale != nil || change.Theme != nil || change.Points != nil || change.Spacing != nil || change.HideMarkers != nil || change.Stacking != nil || change.PrimaryTitle != nil || change.SecondaryTitle != nil || len(change.Series) > 0) {
 		return delta, fmt.Errorf("%s cannot change series properties", change.Op)
 	}
 	switch change.Op {
@@ -223,13 +224,14 @@ func (change ChartChange) apply(sheet *spreadsheets.Sheet) (ChartDelta, error) {
 		}
 		if change.Type != nil && chart.Type != *change.Type {
 			chart.Type = *change.Type
+			chart.Hierarchy = nil
 			chart.Map = nil
 			chart.Graph = nil
 			chart.Distribution = nil
 			chart.Radar = ""
 			chart.Market = nil
 			chart.Subtotals = nil
-			if spreadsheets.DistributionChart(chart.Type) || spreadsheets.StageChart(chart.Type) || spreadsheets.GraphChart(chart.Type) || spreadsheets.MapChart(chart.Type) || chart.Type == "stock" || chart.Type == "radar" {
+			if spreadsheets.DistributionChart(chart.Type) || spreadsheets.StageChart(chart.Type) || spreadsheets.GraphChart(chart.Type) || spreadsheets.MapChart(chart.Type) || spreadsheets.HierarchyChart(chart.Type) || chart.Type == "stock" || chart.Type == "radar" {
 				chart.Stacking = ""
 				chart.Orientation = ""
 			}
@@ -294,6 +296,9 @@ func (change ChartChange) apply(sheet *spreadsheets.Sheet) (ChartDelta, error) {
 			} else {
 				chart.Map = change.Map.Clone()
 			}
+		}
+		if change.Hierarchy != nil {
+			chart.Hierarchy = change.Hierarchy.Clone()
 		}
 		if change.Graph != nil {
 			chart.Graph = change.Graph.Clone()
