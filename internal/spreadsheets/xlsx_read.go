@@ -179,19 +179,21 @@ func readXLSX(data []byte, report *XLSXReport) (*Workbook, error) {
 
 	wb := &Workbook{}
 	names := map[string]bool{}
+	if len(book.Sheets.Sheet) > MaxSheets {
+		return nil, fmt.Errorf("the XLSX file contains more than %d sheets", MaxSheets)
+	}
+	for i, entry := range book.Sheets.Sheet {
+		wb.Sheets = append(wb.Sheets, NewSheet(uniqueSheetName(entry.Name, names, i), false))
+	}
 	cells := 0
 	for i, entry := range book.Sheets.Sheet {
-		if i >= MaxSheets {
-			return nil, fmt.Errorf("the XLSX file contains more than %d sheets", MaxSheets)
-		}
-		sheet := NewSheet(uniqueSheetName(entry.Name, names, i), false)
+		sheet := wb.Sheets[i]
 		target := targets[entry.ID]
 		if target == "" {
 			return nil, fmt.Errorf("sheet %q has no part", entry.Name)
 		}
 		if chartSheets[entry.ID] {
 			report.loss(sheet.Name, "", "chart_sheet", "Dedicated chart sheets require a separate layout")
-			wb.Sheets = append(wb.Sheets, sheet)
 			continue
 		}
 		reader, err := open(target)
@@ -199,7 +201,7 @@ func readXLSX(data []byte, report *XLSXReport) (*Workbook, error) {
 			return nil, err
 		}
 		var drawing string
-		err = readSheet(reader, sheet, shared, styles, &cells, &drawing)
+		err = readSheet(reader, wb, sheet, shared, styles, &cells, &drawing, report)
 		reader.Close()
 		if err != nil {
 			return nil, fmt.Errorf("sheet %q: %w", entry.Name, err)
@@ -209,7 +211,6 @@ func readXLSX(data []byte, report *XLSXReport) (*Workbook, error) {
 				return nil, fmt.Errorf("drawings on %q: %w", entry.Name, err)
 			}
 		}
-		wb.Sheets = append(wb.Sheets, sheet)
 	}
 	if len(wb.Sheets) == 0 {
 		return nil, fmt.Errorf("the XLSX file has no sheets")
@@ -441,7 +442,7 @@ func applyNumberFormat(style *Style, id int, code string) {
 	}
 }
 
-func readSheet(reader io.Reader, sheet *Sheet, shared []string, styles []Style, total *int, drawing *string) error {
+func readSheet(reader io.Reader, wb *Workbook, sheet *Sheet, shared []string, styles []Style, total *int, drawing *string, report *XLSXReport) error {
 	decoder := xml.NewDecoder(reader)
 	var (
 		ref, kind, formula, value string
@@ -472,6 +473,12 @@ func readSheet(reader io.Reader, sheet *Sheet, shared []string, styles []Style, 
 		switch t := token.(type) {
 		case xml.StartElement:
 			switch t.Name.Local {
+			case "sparklineGroup":
+				if t.Name.Space == nsSpark {
+					if err := readSparkGroup(decoder, t, wb, sheet, report, total); err != nil {
+						return err
+					}
+				}
 			case "drawing":
 				if *drawing != "" || attr(t, "id") == "" {
 					return fmt.Errorf("invalid sheet drawing reference")

@@ -20,8 +20,9 @@ const (
 // XLSXReport records chart conversion losses separately from cell fidelity.
 // Callers using the strict ReadXLSX and WriteXLSX APIs fail on any loss.
 type XLSXReport struct {
-	Charts int        `json:"charts"`
-	Losses []XLSXLoss `json:"losses"`
+	Sparklines int        `json:"sparklines"`
+	Charts     int        `json:"charts"`
+	Losses     []XLSXLoss `json:"losses"`
 }
 
 type XLSXLoss struct {

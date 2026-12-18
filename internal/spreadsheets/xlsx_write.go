@@ -54,7 +54,7 @@ func writeXLSX(w io.Writer, wb *Workbook, report *XLSXReport) error {
 				return err
 			}
 		}
-		if err := writeSheetPart(z, e, wb, i, styles); err != nil {
+		if err := writeSheetPart(z, e, wb, i, styles, report); err != nil {
 			return err
 		}
 	}
@@ -123,7 +123,7 @@ func workbookRels(sheets int) string {
 	return out.String()
 }
 
-func writeSheetPart(z *zip.Writer, e *Evaluator, wb *Workbook, index int, styles *styleTable) error {
+func writeSheetPart(z *zip.Writer, e *Evaluator, wb *Workbook, index int, styles *styleTable, report *XLSXReport) error {
 	sheet := wb.Sheets[index]
 	part, err := z.Create(fmt.Sprintf("xl/worksheets/sheet%d.xml", index+1))
 	if err != nil {
@@ -193,6 +193,7 @@ func writeSheetPart(z *zip.Writer, e *Evaluator, wb *Workbook, index int, styles
 		a, b := positions[i], positions[j]
 		return a.Row < b.Row || a.Row == b.Row && a.Col < b.Col
 	})
+	var sparks []xlsxSpark
 	row := -1
 	for _, cell := range positions {
 		if cell.Row != row {
@@ -206,7 +207,14 @@ func writeSheetPart(z *zip.Writer, e *Evaluator, wb *Workbook, index int, styles
 			}
 			out.WriteString(`>`)
 		}
-		writeCell(out, e, sheet, index, cell, styles.index(styled[cell]))
+		spark, ok, err := exportSpark(e, index, cell, sheet.Cells[cell.String()], report)
+		if err != nil {
+			return err
+		}
+		if ok {
+			sparks = append(sparks, spark)
+		}
+		writeCell(out, e, sheet, index, cell, styles.index(styled[cell]), ok)
 	}
 	if row >= 0 {
 		out.WriteString(`</row>`)
@@ -218,17 +226,18 @@ func writeSheetPart(z *zip.Writer, e *Evaluator, wb *Workbook, index int, styles
 	if len(sheet.Charts) > 0 {
 		out.WriteString(`<drawing r:id="rId1"/>`)
 	}
+	writeSparks(out, sparks)
 	out.WriteString(`</worksheet>`)
 	return out.Flush()
 }
 
-func writeCell(out *bufio.Writer, e *Evaluator, sheet *Sheet, index int, cell Cell, style int) {
+func writeCell(out *bufio.Writer, e *Evaluator, sheet *Sheet, index int, cell Cell, style int, spark bool) {
 	raw := sheet.Cells[cell.String()]
 	fmt.Fprintf(out, `<c r="%s"`, cell.String())
 	if style > 0 {
 		fmt.Fprintf(out, ` s="%d"`, style)
 	}
-	if raw == "" {
+	if raw == "" || spark {
 		out.WriteString(`/>`)
 		return
 	}
