@@ -1,8 +1,9 @@
 <script lang="ts">
   import { untrack } from 'svelte'
   import ChartView from './ChartView.svelte'
+  import { chartLayers, patchSeries, type ChartSeries } from './chartLayers'
   import { CHART_SCHEMA } from './chartRegistry'
-  import { CHART_TYPES, chartType, liveChart } from './chart'
+  import { CHART_COLORS, CHART_TYPES, chartType, liveChart } from './chart'
   import type { SheetController } from './controller.svelte'
   import { parseRange, rangeRef } from './refs'
   import { clampRange, MAX_CELL_TEXT, saveChart, sheetsOf, type Chart } from './workbook'
@@ -19,15 +20,32 @@
   let title = $state(initial?.title ?? '')
   let description = $state(initial?.description ?? '')
   let headers = $state(initial?.headers || 'auto')
+  let primaryTitle = $state(initial?.primaryTitle ?? '')
+  let secondaryTitle = $state(initial?.secondaryTitle ?? '')
+  let overrides = $state.raw<ChartSeries[]>(initial?.series ?? [])
+  let selectedColumn = $state('')
   const stale = $derived(ctl.sheet !== sheet)
   const range = $derived(parseRange(target))
   const data = $derived(range && !stale ? liveChart(ctl, range, headers, type, initial?.legacy) : null)
 
+  const selected = $derived(data?.series.find(s => s.column === selectedColumn) ?? data?.series[0])
+  const active = $derived(overrides.find(s => s.column === selected?.column))
+  const series = $derived(type === 'combo' ? overrides.filter(s => data?.series.some(field => field.column === s.column)) : undefined)
+  const plot = $derived(data ? chartLayers(data, type, series) : null)
+  const defaultColor = $derived(CHART_COLORS[(selected && data ? data.series.indexOf(selected) : 0) % CHART_COLORS.length])
+
+  function patch(change: Partial<ChartSeries>) {
+    if (selected) overrides = patchSeries(overrides, selected.column, change)
+  }
+
   function apply(event: SubmitEvent) {
     event.preventDefault()
-    if (!range || !data || data.problem || stale || ctl.locked) return
+    if (!range || !data || data.problem || plot?.invalid || stale || ctl.locked) return
     const next: Chart = {
       ...initial, id: initial?.id ?? crypto.randomUUID(), schema: CHART_SCHEMA, type, headers,
+      series: series?.length ? series : undefined,
+      primaryTitle: type === 'combo' ? primaryTitle.trim() || undefined : undefined,
+      secondaryTitle: type === 'combo' ? secondaryTitle.trim() || undefined : undefined,
       range: rangeRef(range), title: title.trim() || undefined, description: description.trim() || undefined, legacy: undefined,
     }
     ctl.change(wb => saveChart(sheetsOf(wb)[index], next, !!initial))
@@ -40,11 +58,15 @@
     title = initial?.title ?? ''
     description = initial?.description ?? ''
     headers = initial?.headers || 'auto'
+    primaryTitle = initial?.primaryTitle ?? ''
+    secondaryTitle = initial?.secondaryTitle ?? ''
+    selectedColumn = ''
+    overrides = initial?.series ?? []
   }
 </script>
 
 <form class="chart-dialog" onsubmit={apply}>
-  <div class="fields">
+  <div class="fields" class:combo={type === 'combo'}>
     <div class="segmented" role="group" aria-label="Chart type">
       {#each CHART_TYPES as item (item.value)}
         <button type="button" class="ghost" aria-pressed={type === item.value} onclick={() => { type = item.value }}>{item.label}</button>
@@ -60,31 +82,80 @@
     </label>
     <label>Title <input dir="auto" bind:value={title} maxlength={MAX_CELL_TEXT} placeholder="Optional" /></label>
     <label>Alt text <input dir="auto" bind:value={description} maxlength={MAX_CELL_TEXT} placeholder="Describe the chart" /></label>
+    {#if type === 'combo'}
+      <div class="pair">
+        <label>Left axis title <input dir="auto" bind:value={primaryTitle} maxlength={MAX_CELL_TEXT} /></label>
+        <label>Right axis title <input dir="auto" bind:value={secondaryTitle} maxlength={MAX_CELL_TEXT} /></label>
+      </div>
+      {#if data && selected}
+        <label class="series">Series
+          <select aria-label="Series" value={selected.column} onchange={event => { selectedColumn = event.currentTarget.value }}>
+            {#each data.series as field (field.column)}
+              <option value={field.column}>{field.column} · {field.name}</option>
+            {/each}
+          </select>
+        </label>
+        <div class="pair">
+          <label>Mark
+            <select aria-label="Mark" value={active?.mark || 'column'} onchange={event => patch({ mark: event.currentTarget.value })}>
+              <option value="column">Column</option>
+              <option value="line">Line</option>
+              <option value="area">Area</option>
+            </select>
+          </label>
+          <label>Axis
+            <select aria-label="Axis" value={active?.axis || 'primary'} onchange={event => patch({ axis: event.currentTarget.value })}>
+              <option value="primary">Left</option>
+              <option value="secondary">Right</option>
+            </select>
+          </label>
+        </div>
+        <div class="pair">
+          <label>Color
+            <input type="color" value={active?.color || defaultColor} oninput={event => patch({ color: event.currentTarget.value })} />
+          </label>
+          <label>Constant error ±
+            <input type="number" min="0" step="any" placeholder="None" value={active?.error || ''}
+              oninput={event => patch({ error: event.currentTarget.valueAsNumber || undefined })} />
+          </label>
+        </div>
+        <div class="options">
+          <label><input type="checkbox" checked={!!active?.trend} onchange={event => patch({ trend: event.currentTarget.checked })} /> Linear trend</label>
+          <button type="button" class="ghost sm" disabled={!active} onclick={() => { overrides = overrides.filter(s => s.column !== selected?.column) }}>Reset series</button>
+        </div>
+      {/if}
+    {/if}
   </div>
-  {#if data}
-    <div class="preview"><ChartView {data} {type} {title} {description} filtered={!!ctl.hiddenRows.size} /></div>
+  {#if data && plot}
+    <div class="preview"><ChartView {data} {type} {title} {description} {plot} {primaryTitle} {secondaryTitle} filtered={!!ctl.hiddenRows.size} /></div>
   {:else}
     <p class="empty" role="alert">{stale ? 'The sheet changed. Reopen the chart to continue.' : 'Enter a valid range such as A1:B10. The first column provides the labels.'}</p>
   {/if}
   <div class="actions">
     <button type="button" class="ghost" onclick={reset}>Reset</button>
     <button type="button" onclick={() => ondone()}>Cancel</button>
-    <button type="submit" class="primary" disabled={ctl.locked || !data || !!data.problem}>{initial ? 'Save changes' : 'Insert chart'}</button>
+    <button type="submit" class="primary" disabled={ctl.locked || !data || !!data.problem || plot?.invalid}>{initial ? 'Save changes' : 'Insert chart'}</button>
   </div>
 </form>
 
 <style>
   :global(dialog.wide[open]):has(.chart-dialog) { block-size: fit-content; }
-  .chart-dialog { display: grid; grid-template-columns: minmax(13rem, 1fr) minmax(0, 2fr); gap: 16px; font-variant-numeric: tabular-nums; }
+  .chart-dialog { display: grid; grid-template-columns: minmax(15rem, 1fr) minmax(0, 2fr); gap: 16px; font-variant-numeric: tabular-nums; }
   .fields { display: grid; align-content: start; gap: 14px; }
   label { display: grid; min-inline-size: 0; gap: 5px; font-size: var(--fs-12); color: var(--muted); font-weight: 500; }
   label input, label select { min-inline-size: 0; inline-size: 100%; min-block-size: var(--h-control); border-color: var(--bezel); font-variant-numeric: tabular-nums; }
-  .segmented { display: flex; gap: 2px; padding: 3px; border-radius: var(--r-control); background: var(--surface); }
-  .segmented button { flex: 1; min-block-size: 26px; padding: 0 6px; border-radius: 5px; color: var(--muted); }
+  .combo { gap: 9px; }
+  .pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .series { padding-block-start: 9px; border-block-start: 1px solid var(--line); }
+  .options, .options label { display: flex; align-items: center; justify-content: space-between; gap: 5px; }
+  .options input { inline-size: auto; min-block-size: 0; }
+  input[type="color"] { cursor: pointer; padding: 3px; }
+  .segmented { display: flex; flex-wrap: wrap; gap: 2px; padding: 3px; border-radius: var(--r-control); background: var(--surface); }
+  .segmented button { flex: 1; min-block-size: 26px; padding: 0 4px; font-size: var(--fs-12); border-radius: 5px; color: var(--muted); }
   .segmented button[aria-pressed="true"] { background: var(--paper); color: var(--ink); box-shadow: var(--raise-1); }
   .preview, .empty { min-inline-size: 0; padding: 14px; border: 1px solid var(--line); border-radius: var(--r-card); background: var(--paper); overflow-wrap: anywhere; }
   .empty { display: grid; align-content: center; margin: 0; color: var(--muted); text-align: center; font-size: var(--fs-13); }
   button:focus-visible { text-decoration: underline; }
   .actions { grid-column: 1 / -1; display: flex; justify-content: flex-end; gap: 8px; padding-block-start: 14px; border-block-start: 1px solid var(--line); }
-  @media (max-width: 660px) { .chart-dialog { grid-template-columns: minmax(0, 1fr); } }
+  @media (max-width: 720px) { .chart-dialog { grid-template-columns: minmax(0, 1fr); } }
 </style>

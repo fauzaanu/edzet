@@ -35,6 +35,7 @@ let L
 let H
 let C
 let Ch
+let Layers
 
 before(async () => {
   server = await createServer({
@@ -55,6 +56,7 @@ before(async () => {
   H = await server.ssrLoadModule('/src/lib/spreadsheets/history.ts')
   C = await server.ssrLoadModule('/src/lib/spreadsheets/controller.svelte.ts')
   Ch = await server.ssrLoadModule('/src/lib/spreadsheets/chart.ts')
+  Layers = await server.ssrLoadModule('/src/lib/spreadsheets/chartLayers.ts')
 })
 
 after(async () => { await server?.close() })
@@ -515,4 +517,64 @@ test('pie legend indexes skip gaps, reserve zero colors and refuse excessive sli
   assert.deepEqual(Ch.pieSlices(dense, 50, 50, 40), [])
   const sum = Ch.chartData({ start: cell('A1'), end: cell('A3') }, row => F.num(row ? 1 : 1e16), 'none', 'pie')
   assert.equal(sum.total, 1e16 + 2)
+})
+
+test('combo changes just the rate mark and retains overrides through structural edits, refresh and reopen', () => {
+  const ctl = new C.SheetController(() => {})
+  const chart = {
+    id: 'monthly', schema: 2, type: 'combo', range: 'A1:C4', primaryTitle: 'Sales (MVR)', secondaryTitle: 'Rate (fraction)',
+    series: [{ column: 'B', color: '#102030' }, { column: 'C', axis: 'secondary', color: '#b5475c', error: 0.02, trend: true }],
+  }
+  const cells = { A1: 'Month', B1: 'Sales', C1: 'Rate', A2: 'Jan', B2: '30000', C2: '10%', A3: 'Feb', B3: '70000', C3: '20%', A4: 'Mar', B4: '50000', C4: '30%' }
+  ctl.load(book(cells, { charts: [chart] }))
+  const read = () => ctl.sheet.charts[0]
+  const view = () => {
+    const [start, end] = read().range.split(':').map(cell)
+    const data = Ch.liveChart(ctl, { start, end }, 'first', 'combo')
+    return Layers.chartLayers(data, 'combo', read().series)
+  }
+  const before = view()
+  assert.deepEqual(before.layers.map(s => s.mark), ['column', 'column'])
+  assert.equal(before.primary.max, 80000)
+  assert.ok(before.secondary.max >= 0.32 && before.secondary.max < 1)
+  const updated = Layers.patchSeries(chart.series, 'C', { mark: 'line' })
+  ctl.change(wb => W.saveChart(wb.sheets[0], { ...chart, series: updated }, true))
+  assert.deepEqual(read().series, [chart.series[0], { ...chart.series[1], mark: 'line' }])
+  assert.deepEqual(view().primary, before.primary)
+  assert.deepEqual(view().secondary, before.secondary)
+  ctl.undo()
+  assert.deepEqual(read(), chart)
+  ctl.redo()
+  assert.equal(view().layers[1].mark, 'line')
+  ctl.change(wb => W.shiftCells(wb, 0, 'row', 2, 1))
+  assert.equal(read().range, 'A1:C5')
+  assert.deepEqual(read().series, updated)
+  ctl.change(wb => W.shiftCells(wb, 0, 'col', 2, 1))
+  assert.equal(read().range, 'A1:D5')
+  assert.equal(read().series[1].column, 'D')
+  ctl.change(wb => { wb.sheets[0].cells.D5 = '80%' })
+  ctl.load(JSON.parse(JSON.stringify(ctl.wb)))
+  const after = view()
+  assert.equal(after.layers[2].mark, 'line')
+  assert.equal(after.layers[2].color, '#b5475c')
+  assert.equal(after.layers[2].fit.count, 3)
+  assert.ok(after.secondary.max >= 0.82)
+  assert.deepEqual(after.primary, before.primary)
+  assert.equal(read().secondaryTitle, chart.secondaryTitle)
+  ctl.change(wb => W.shiftCells(wb, 0, 'col', 3, -1))
+  assert.deepEqual(read().series, [chart.series[0]])
+})
+
+test('combo trends keep the original ordinal spacing, handle extreme scales and refuse insufficient points', () => {
+  const fit = Layers.linearTrend([null, 2, null, 6, 8, null])
+  assert.deepEqual(fit, { count: 3, start: 1, end: 4, first: 2, last: 8 })
+  assert.equal(Layers.linearTrend([null, 2]), null)
+  assert.equal(Layers.linearTrend([null, null]), null)
+  assert.equal(Layers.linearTrend([0, 0]).last, 0)
+  assert.equal(Layers.linearTrend([1e300, 2e300, 3e300]).last, 3e300)
+  const data = Ch.chartData({ start: cell('A1'), end: cell('A3') }, row => F.num(2 * row + 2), 'none', 'combo')
+  const result = Layers.chartLayers(data, 'combo', [{ column: 'A', mark: 'area', error: 3 }])
+  assert.equal(result.layers[0].mark, 'area')
+  assert.ok(result.primary.min <= -1 && result.primary.max >= 9)
+  assert.equal(result.hasSecondary, false)
 })

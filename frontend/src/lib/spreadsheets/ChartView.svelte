@@ -1,8 +1,10 @@
 <script lang="ts">
-  import { CHART_COLORS, axis, chartSummary, pieSlices, reasons, type ChartData, type ChartType } from './chart'
+  import { CHART_COLORS, chartSummary, pieSlices, reasons, type ChartData, type ChartType } from './chart'
+  import type { ChartLayer, ChartPlot } from './chartLayers'
   import { numberText } from './formula'
 
-  let { data, type, title = '', description = '', filtered = false }: {
+  let { data, type, title = '', description = '', filtered = false, plot, primaryTitle, secondaryTitle }: {
+    plot: ChartPlot; primaryTitle?: string; secondaryTitle?: string
     data: ChartData; type: ChartType; title?: string; description?: string; filtered?: boolean
   } = $props()
 
@@ -10,17 +12,28 @@
   const height = 240
   const left = 64
   const bottom = 208
-  const plotW = width - left - 14
-  const scale = $derived(axis(data.series.flatMap(s => s.values.filter(v => v !== null))))
-  // Normalize first so a large positive and negative pair cannot overflow the span.
-  const unit = $derived(Math.max(Math.abs(scale.min), Math.abs(scale.max)))
-  const y = (v: number) => bottom - (v / unit - scale.min / unit) / (scale.max / unit - scale.min / unit) * 194
+  const right = $derived(width - (plot.hasSecondary ? 64 : 14))
+  const plotW = $derived(right - left)
   const count = $derived(Math.max(1, data.labels.length))
   const band = $derived(plotW / count)
   const x = (i: number) => left + band * (i + 0.5)
-  const barW = $derived(band * 0.8 / Math.max(1, data.series.length))
+  const widthRatio = $derived(type === 'combo' ? 0.75 : 0.8)
+  const barW = $derived(band * widthRatio / Math.max(1, plot.columns))
+  const center = (layer: ChartLayer, i: number) => layer.slot === -1 ? x(i) : left + band * (i + (1 - widthRatio) / 2) + barW * (layer.slot + 0.5)
+  function y(v: number, secondary: boolean) {
+    // Normalize first so a large positive and negative pair cannot overflow the span.
+    const { min, max } = secondary ? plot.secondary : plot.primary
+    const unit = Math.max(Math.abs(min), Math.abs(max))
+    return bottom - (v / unit - min / unit) / (max / unit - min / unit) * 194
+  }
   const slices = $derived(type === 'pie' ? pieSlices(data, width / 2, height / 2, 108) : [])
-  const legend = $derived(type === 'pie' ? slices.map(slice => slice.label + ' · ' + numberText(slice.value)) : data.series.map(s => s.name))
+  const legend = $derived(type === 'pie' ? slices.map(slice => slice.label + ' · ' + numberText(slice.value)) : plot.layers.map(layer => {
+    if (type !== 'combo') return layer.name
+    const info = [layer.name, layer.mark, layer.secondary ? 'right' : 'left']
+    if (layer.error > 0 && !layer.problem) info.push('±' + numberText(layer.error))
+    if (layer.fit) info.push('linear trend (n = ' + layer.fit.count + ')')
+    return info.join(' · ')
+  }))
   const summary = $derived(chartSummary(data, type))
   const short = (n: number) => String(n).length > 8 ? n.toExponential(2) : String(n)
   const ticks = $derived(Array.from({ length: Math.min(count, 5) }, (_, i) => Math.round(i * (count - 1) / Math.max(1, Math.min(count, 5) - 1))))
@@ -37,21 +50,39 @@
 
   // One path per series keeps dense charts out of the DOM node limit. A move
   // starts each independent line segment, including isolated observations.
-  function marks(values: (number | null)[], s: number) {
+  function marks(layer: ChartLayer) {
+    const { values, secondary, mark } = layer
     const path: string[] = []
-    const zero = y(0)
+    const zero = y(0, secondary)
     values.forEach((v, i) => {
       if (v === null) return
-      if (type === 'column') {
+      const cx = center(layer, i)
+      const cy = y(v, secondary)
+      if (mark === 'column') {
         // At subpixel widths an isolated maximum can disappear entirely.
         const w = Math.max(1.5, barW)
-        const center = left + band * (i + 0.1) + barW * (s + 0.5)
-        path.push(`M${center - w / 2},${zero}V${y(v)}h${w}V${zero}Z`)
+        path.push(`M${cx - w / 2},${zero}V${cy}h${w}V${zero}Z`)
       } else {
         const start = values[i - 1] == null
-        path.push(`${start ? 'M' : 'L'}${x(i)},${y(v)}`)
-        if (start && values[i + 1] == null) path.push('h0')
+        const end = values[i + 1] == null
+        if (mark === 'area' && start) path.push(`M${cx},${zero}`)
+        path.push(`${start && mark !== 'area' ? 'M' : 'L'}${cx},${cy}`)
+        if (mark === 'area' && end) path.push(`V${zero}Z`)
+        else if (start && end) path.push('h0')
       }
+    })
+    return path.join('')
+  }
+
+  function errorBars(layer: ChartLayer) {
+    const path: string[] = []
+    const cap = Math.min(4, (layer.mark === 'column' ? barW : band) / 3)
+    layer.values.forEach((v, i) => {
+      if (v === null || !Number.isFinite(v + layer.error) || !Number.isFinite(v - layer.error)) return
+      const cx = center(layer, i)
+      const top = y(v + layer.error, layer.secondary)
+      const base = y(v - layer.error, layer.secondary)
+      path.push(`M${cx},${top}V${base}M${cx - cap},${top}h${2 * cap}M${cx - cap},${base}h${2 * cap}`)
     })
     return path.join('')
   }
@@ -70,6 +101,12 @@
   {#if data.problem}
     <p class="review" role="alert">{data.problem}</p>
   {:else}
+    {#if type === 'combo'}
+      <div class="axis-titles">
+        <span>{#if plot.hasPrimary}Left · <bdi>{primaryTitle || 'Primary'}</bdi>{/if}</span>
+        {#if plot.hasSecondary}<span>Right · <bdi>{secondaryTitle || 'Secondary'}</bdi></span>{/if}
+      </div>
+    {/if}
     <svg viewBox="0 0 {width} {height}" role="img" aria-label={description || title || type + ' chart'}>
       <desc>{summary}</desc>
       {#if type === 'pie'}
@@ -79,38 +116,59 @@
           {/if}
         {/each}
       {:else}
-        {#each scale.ticks as t, i (i)}
-          <line x1={left} x2={width - 14} y1={y(t)} y2={y(t)} stroke={t ? 'var(--line)' : 'var(--muted)'} />
-          <text x={left - 6} y={y(t) + 4} text-anchor="end">{short(t)}</text>
-        {/each}
+        {#if plot.hasPrimary}
+          {#each plot.primary.ticks as t, i (i)}
+            <line x1={left} x2={right} y1={y(t, false)} y2={y(t, false)} stroke={t ? 'var(--line)' : 'var(--muted)'} />
+            <text x={left - 6} y={y(t, false) + 4} text-anchor="end">{short(t)}</text>
+          {/each}
+        {/if}
+        {#if plot.hasSecondary}
+          {#each plot.secondary.ticks as t, i (i)}
+            <line x1={plot.hasPrimary ? right - 5 : left} x2={right} y1={y(t, true)} y2={y(t, true)} stroke={plot.hasPrimary || !t ? 'var(--muted)' : 'var(--line)'} />
+            <text x={right + 6} y={y(t, true) + 4}>{short(t)}</text>
+          {/each}
+        {/if}
         {#each ticks as i (i)}
           {@const label = data.labels[i]}
           <text x={Math.min(width - 30, x(i))} y="228" text-anchor="middle" unicode-bidi="plaintext">{shorten(label)}<title>{label}</title></text>
         {/each}
-        {#each data.series as series, s (s)}
-          {@const colour = CHART_COLORS[s % CHART_COLORS.length]}
-          <path d={marks(series.values, s)} fill={type === 'column' ? colour : 'none'}
-            stroke={type === 'line' ? colour : 'none'} stroke-width="2" stroke-linejoin="round" stroke-linecap="round"><title>{series.name}</title></path>
+        {#each plot.paint as layer (layer.column)}
+          <path d={marks(layer)} fill={layer.mark === 'line' ? 'none' : layer.color} fill-opacity={layer.mark === 'area' ? 0.32 : 1}
+            stroke={layer.mark === 'column' ? 'none' : layer.color} stroke-width="2" stroke-linejoin="round" stroke-linecap="round"><title>{layer.name}</title></path>
           {#if data.labels.length * data.series.length <= 500}
-            {#each series.values as v, i (i)}
+            {#each layer.values as v, i (i)}
               {#if v !== null}
-                <circle cx={type === 'line' ? x(i) : left + band * (i + 0.1) + barW * (s + 0.5)}
-                  cy={y(v)} r={type === 'line' ? 2.5 : 3} fill={type === 'line' ? colour : 'transparent'}>
-                  <title>{series.name} · {data.labels[i]} · {v}</title>
+                <circle cx={center(layer, i)} cy={y(v, layer.secondary)} r={layer.mark === 'column' ? 3 : 2.5} fill={layer.mark === 'column' ? 'transparent' : layer.color}>
+                  <title>{layer.name} · {data.labels[i]} · {v}</title>
                 </circle>
               {/if}
             {/each}
           {/if}
         {/each}
+        {#each plot.layers as layer (layer.column)}
+          {#if layer.error > 0 && !layer.problem}
+            <path d={errorBars(layer)} fill="none" stroke="var(--ink)" stroke-width="1.25"><title>{layer.name} ±{layer.error}</title></path>
+          {/if}
+          {#if layer.fit}
+            <line x1={center(layer, layer.fit.start)} y1={y(layer.fit.first, layer.secondary)} x2={center(layer, layer.fit.end)} y2={y(layer.fit.last, layer.secondary)}
+              stroke={layer.color} stroke-dasharray="5 4" stroke-width="2"><title>{layer.name} · Linear trend</title></line>
+          {/if}
+        {/each}
       {/if}
     </svg>
     <ul class="key">
-      {#each legend as text, s (s)}<li><span style:background={CHART_COLORS[s % CHART_COLORS.length]}></span><bdi>{text}</bdi></li>{/each}
+      {#each legend as text, s (s)}<li><span style:background={type === 'pie' ? CHART_COLORS[s % CHART_COLORS.length] : plot.layers[s].color}></span><bdi>{text}</bdi></li>{/each}
     </ul>
+    {#if type === 'combo'}
+      {#if plot.hasPrimary && plot.hasSecondary}<p class="review">Two scales. Compare values against the axis named in the legend.</p>{/if}
+      {#each plot.layers as layer (layer.column)}
+        {#if layer.problem}<p class="review" role="alert"><bdi>{layer.name}</bdi> · {layer.problem}</p>{/if}
+      {/each}
+    {/if}
   {/if}
   {#if data.series.length}
     <p data-selectable>{summary}</p>
-    {#if !data.problem && type === 'column' && barW < 1.5}<p>Columns overlap at this scale. See source data for exact values.</p>{/if}
+    {#if !data.problem && plot.columns && barW < 1.5}<p>Columns overlap at this scale. See source data for exact values.</p>{/if}
     {#if filtered}<p class="review">Temporary sheet filters do not change chart data.</p>{/if}
     {#if data.labels.length}
       <details bind:open={expanded}>
@@ -153,6 +211,8 @@
   figcaption { font-weight: 600; font-size: var(--fs-13); }
   svg { inline-size: 100%; block-size: auto; }
   text { fill: var(--muted); font-size: 11px; font-family: var(--ui-font); }
+  .axis-titles { display: flex; justify-content: space-between; gap: 12px; font-weight: 600; }
+  .axis-titles span + span { text-align: end; }
   .key { display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 0; padding: 0; list-style: none; max-block-size: 7rem; overflow: auto; }
   .key li { display: inline-flex; align-items: center; gap: 5px; }
   .key span { flex: none; inline-size: 10px; block-size: 10px; border-radius: 2px; }
@@ -174,6 +234,6 @@
   @media print {
     details { display: none; }
     .key { max-block-size: none; overflow: visible; }
-    .chart { color: black; --paper: white; --muted: #333; --line: #ccc; --warning: #733800; print-color-adjust: exact; }
+    .chart { color: black; --ink: black; --paper: white; --muted: #333; --line: #ccc; --warning: #733800; print-color-adjust: exact; }
   }
 </style>

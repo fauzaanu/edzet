@@ -13,6 +13,7 @@
   import { exportChart, exportSpreadsheet, getWorkbook, saveWorkbook } from './api'
   import ChartDialog from './ChartDialog.svelte'
   import ChartView from './ChartView.svelte'
+  import { chartLayers } from './chartLayers'
   import { CHART_SCHEMA } from './chartRegistry'
   import { chartType, liveChart, revealChart } from './chart'
   import { SheetController } from './controller.svelte'
@@ -339,7 +340,8 @@
     return (ctl.sheet?.charts ?? []).map(chart => {
       const range = parseRange(chart.range)
       const type = chartType(chart.type)
-      return { chart, type, data: range && type && supportedChart(chart) ? liveChart(ctl, range, chart.headers, type, chart.legacy) : null }
+      const data = range && type && supportedChart(chart) ? liveChart(ctl, range, chart.headers, type, chart.legacy) : null
+      return { chart, type, data, plot: data && type ? chartLayers(data, type, chart.series) : null }
     })
   })
 
@@ -455,15 +457,16 @@
           </div>
           {#each charts as item (item.chart.id)}
             <div class="chart-card" data-chart-id={item.chart.id}>
-              {#if item.data && item.type}
-                <ChartView data={item.data} type={item.type} title={item.chart.title} description={item.chart.description} filtered={!!ctl.hiddenRows.size} />
+              {#if item.data && item.type && item.plot}
+                <ChartView data={item.data} type={item.type} title={item.chart.title} description={item.chart.description}
+                  plot={item.plot} primaryTitle={item.chart.primaryTitle} secondaryTitle={item.chart.secondaryTitle} filtered={!!ctl.hiddenRows.size} />
               {:else}
                 <p class="chart-problem" role="alert">{!supportedChart(item.chart) || !item.type ? 'Unsupported chart.' : 'Source unavailable. Edit the range to reconnect this chart.'}</p>
               {/if}
               <div class="chart-meta">
                 <span dir="ltr">{item.chart.range}</span>
                 <button type="button" class="ghost sm" disabled={ctl.locked} onclick={() => { editingChart = item.chart; dialog = 'chart' }}>Edit</button>
-                <button type="button" class="ghost sm" disabled={!item.data || !!item.data.problem || conflict} onclick={() => void saveSVG(item.chart)}>Export SVG</button>
+                <button type="button" class="ghost sm" disabled={!item.data || !!item.data.problem || item.plot?.invalid || conflict} onclick={() => void saveSVG(item.chart)}>Export SVG</button>
                 <button type="button" class="ghost sm" disabled={ctl.locked} onclick={() => removeChart(item.chart.id)}>Remove</button>
               </div>
             </div>

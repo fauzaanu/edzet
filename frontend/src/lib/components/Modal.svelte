@@ -145,7 +145,7 @@
   // the header hairline.
   function track(event: Event) {
     const target = event.target
-    if (target instanceof HTMLElement && dialog.contains(target)) scrolled = target.scrollTop > 0
+    if (target instanceof HTMLElement && dialog?.contains(target)) scrolled = target.scrollTop > 0
   }
 </script>
 

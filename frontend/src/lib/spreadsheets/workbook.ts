@@ -2,7 +2,7 @@
 // can undo and redo. The model mirrors internal/spreadsheets (model.go).
 import type { Chart, Sheet, Style, Workbook } from '../../../bindings/edzet/internal/spreadsheets/models'
 import { adjustFormula, compareValues, isFormula, renameSheetInFormula, shiftFormula, type Evaluator, type Value } from './formula'
-import { MAX_COLUMNS, MAX_ROWS, cellRef, normalizeRange, parseCell, parseRange, rangeRef, type Cell, type Range } from './refs'
+import { MAX_COLUMNS, MAX_ROWS, cellRef, columnName, normalizeRange, parseCell, parseRange, rangeRef, type Cell, type Range } from './refs'
 
 export type { Chart, Sheet, Style, Workbook }
 
@@ -388,7 +388,19 @@ export function shiftCells(wb: Workbook, sheetIndex: number, axis: 'row' | 'col'
   const adjust = (text: string) => adjustRange(text, axis, at, count)
   sheet.validation = (sheet.validation ?? []).flatMap(v => { const range = adjust(v.range); return range ? [{ ...v, range }] : [] })
   sheet.conditional = (sheet.conditional ?? []).flatMap(c => { const range = adjust(c.range); return range ? [{ ...c, range }] : [] })
-  sheet.charts = (sheet.charts ?? []).map(c => ({ ...c, range: adjust(c.range) || '#REF!' }))
+  sheet.charts = (sheet.charts ?? []).map(chart => {
+    const range = adjust(chart.range) || '#REF!'
+    if (axis !== 'col' || !chart.series?.length) return { ...chart, range }
+    const source = parseRange(range)
+    const series = chart.series.flatMap(style => {
+      const moved = move({ row: 0, col: columnIndexOf(style.column) })
+      if (!moved || !source) return []
+      // Deleting the label column can promote a former value column to labels.
+      if (source.start.col !== source.end.col && moved.col === source.start.col) return []
+      return [{ ...style, column: columnName(moved.col) }]
+    })
+    return { ...chart, range, series }
+  })
   const frozen = axis === 'row' ? sheet.freeze.rows : sheet.freeze.cols
   if (frozen > at) {
     const next = count > 0 ? frozen + count : Math.max(at, frozen + count)
