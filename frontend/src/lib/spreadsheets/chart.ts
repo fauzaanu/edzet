@@ -1,72 +1,167 @@
-// Chart data and SVG geometry. A chart reads a range: the first column holds
-// category labels and each further column is a series; a first row of text
-// names the series.
-import { valueText, type Value } from './formula'
-import type { Range } from './refs'
+// Chart bindings mirror the Go preview engine. Live edits use the grid evaluator.
+import type { SheetController } from './controller.svelte'
+import { isFormula, numberText, valueText, type Value } from './formula'
+import { columnName, rangeCols, rangeRows, type Range } from './refs'
 
-export type ChartType = 'bar' | 'line' | 'pie'
+import { CHART_TYPES, type ChartType } from './chartRegistry'
+export { CHART_TYPES, type ChartType }
+export type Headers = 'auto' | 'first' | 'none'
 
-export const CHART_TYPES: { value: ChartType; label: string }[] = [
-  { value: 'bar', label: 'Bar' },
-  { value: 'line', label: 'Line' },
-  { value: 'pie', label: 'Pie' },
-]
+export const reasons = {
+  blank: 'blank', formulaEmpty: 'empty formula result', error: 'error',
+  boolean: 'boolean', text: 'text', unusedSeries: 'outside first series',
+}
+type Reason = keyof typeof reasons
+export interface ChartData {
+  labels: string[]
+  series: { name: string; column: string; values: (number | null)[]; gaps: (Reason | undefined)[] }[]
+  header: boolean
+  firstRow: number
+  included: number
+  excluded: Partial<Record<Reason, number>>
+  problem: string
+  total: number
+  legacyReview: string
+}
 
-export interface ChartData { labels: string[]; series: { name: string; values: number[] }[] }
+/** The sheet has already changed. Match IDs as data, never as selectors. */
+export function revealChart(panel: HTMLElement | undefined, id: string) {
+  const cards = panel?.querySelectorAll<HTMLElement>('[data-chart-id]')
+  Array.from(cards ?? []).find(card => card.dataset.chartId === id)?.scrollIntoView({ block: 'nearest' })
+}
 
-export const MAX_CHART_POINTS = 200
+export function chartType(type: string): ChartType | undefined {
+  return type === 'bar' ? 'column' : CHART_TYPES.find(item => item.value === type)?.value
+}
 
-export function chartData(range: Range, value: (row: number, col: number) => Value): ChartData {
-  const rows = Math.min(range.end.row - range.start.row + 1, MAX_CHART_POINTS + 1)
-  const cols = Math.min(range.end.col - range.start.col + 1, 13)
-  const cell = (r: number, c: number) => value(range.start.row + r, range.start.col + c)
+export function liveChart(ctl: SheetController, range: Range, headers: string | undefined, type: ChartType, legacy = false) {
+  return chartData(range, (row, col) => ctl.value({ row, col }),
+    headers === 'first' || headers === 'none' ? headers : 'auto', type, legacy,
+    (row, col) => isFormula(ctl.raw({ row, col })))
+}
+
+export function chartData(range: Range, value: (row: number, col: number) => Value,
+  headers: Headers = 'auto', type: ChartType = 'column', legacy = false,
+  formula?: (row: number, col: number) => boolean): ChartData {
+  const rows = rangeRows(range)
+  const cols = rangeCols(range)
   const single = cols === 1
-  const header = rows > 1 && Array.from({ length: cols }, (_, c) => cell(0, c)).some((v, c) => (c > 0 || single) && v.kind === 'text')
-  const first = header ? 1 : 0
-  const labels: string[] = []
-  for (let r = first; r < rows; r++) labels.push(single ? String(r - first + 1) : valueText(cell(r, 0)))
-  const series: ChartData['series'] = []
-  for (let c = single ? 0 : 1; c < cols; c++) {
-    const values: number[] = []
+  const firstCol = single ? 0 : 1
+  const data: ChartData = {
+    labels: [], series: [], header: false, firstRow: range.start.row + 1, included: 0,
+    excluded: {}, problem: '', total: 0, legacyReview: '',
+  }
+  if (rows * cols > 100_000 || cols - firstCol > 256) {
+    data.problem = 'Choose a smaller range with at most 100,000 cells and 256 value columns.'
+    return data
+  }
+  const cell = (r: number, c: number) => value(range.start.row + r, range.start.col + c)
+  const top = Array.from({ length: cols - firstCol }, (_, i) => cell(0, i + firstCol))
+  data.header = headers === 'first' || (headers === 'auto' && rows > 1 &&
+    top.every(v => v.kind === 'text' && v.text.trim() !== ''))
+  const first = data.header ? 1 : 0
+  data.firstRow += first
+  for (let r = first; r < rows; r++) data.labels.push(single ? String(r - first + 1) : valueText(cell(r, 0)))
+  let correction = 0
+  let oldZeros = 0
+  const oldHeader = legacy && rows > 1 && top.slice(0, 13 - firstCol).some(v => v.kind === 'text')
+  for (let c = firstCol; c < cols; c++) {
+    const column = columnName(range.start.col + c)
+    const label = data.header ? valueText(top[c - firstCol]) : ''
+    const name = label.trim() ? label : 'Series ' + (data.series.length + 1)
+    const values: (number | null)[] = []
+    const gaps: (Reason | undefined)[] = []
     for (let r = first; r < rows; r++) {
       const v = cell(r, c)
-      values.push(v.kind === 'number' ? v.num : 0)
+      if (legacy && c < 13 && r < 201 && r >= Number(oldHeader) && v.kind !== 'number') oldZeros++
+      let gap: Reason | undefined
+      if (type === 'pie' && c > firstCol) gap = 'unusedSeries'
+      else if (v.kind === 'number' && Number.isFinite(v.num)) {
+        if (type === 'pie') {
+          if (v.num < 0 && !data.problem) data.problem = 'Negative pie weight at ' + column + (range.start.row + r + 1) + '. Choose a nonnegative series.'
+          const adjusted = v.num - correction
+          const sum = data.total + adjusted
+          correction = (sum - data.total) - adjusted
+          data.total = sum
+        }
+        data.included++
+      } else if (v.kind === 'empty') gap = 'blank'
+      else if (v.kind === 'bool') gap = 'boolean'
+      else if (v.kind === 'text') gap = !v.text && (!formula || formula(range.start.row + r, range.start.col + c)) ? 'formulaEmpty' : 'text'
+      else gap = 'error'
+      if (gap) data.excluded[gap] = (data.excluded[gap] ?? 0) + 1
+      gaps.push(gap)
+      values.push(!gap && v.kind === 'number' ? v.num : null)
     }
-    series.push({ name: header ? valueText(cell(0, c)) : 'Series ' + (series.length + 1), values })
+    data.series.push({ name, column, values, gaps })
   }
-  return { labels, series }
+  if (!data.included) data.problem = 'No numeric values. Check the range and header setting.'
+  else if (type === 'pie' && !data.problem && data.included > 1024) data.problem = 'Choose a smaller range with at most 1,024 numeric pie weights.'
+  else if (type === 'pie' && !data.problem && !data.total) data.problem = 'Pie weights total zero. Include a positive value.'
+  else if (type === 'pie' && !Number.isFinite(data.total)) data.problem = 'Pie total is too large. Rescale the values.'
+  if (legacy) {
+    const changes = []
+    if (rows > 201 || cols > 13) changes.push('Previously limited to ' + Math.min(rows, 201) + ' rows and ' + Math.min(cols, 13) + ' columns. Now using ' + rows + ' × ' + cols + '.')
+    if (oldZeros) changes.push(oldZeros + ' nonnumeric cells previously counted as zero now leave gaps.')
+    if (oldHeader !== data.header) changes.push(oldHeader ? 'The first row is now data.' : 'The first row is now a header.')
+    data.legacyReview = changes.join(' ')
+  }
+  return data
+}
+
+export function chartSummary(data: ChartData, type: ChartType) {
+  const excluded = Object.entries(data.excluded).map(([key, n]) => n + ' ' + reasons[key as Reason])
+  return [
+    data.labels.length + ' rows', data.included + ' numeric values',
+    data.header ? 'First row as headers' : 'No headers',
+    ...(type === 'pie' ? ['First series only', ...(!data.problem ? ['Total ' + numberText(data.total)] : [])] : []),
+    ...(excluded.length ? ['Excluded ' + excluded.join(', ')] : []),
+  ].join(' · ')
 }
 
 /** Round axis bounds and ticks covering the values. */
 export function axis(values: number[], ticks = 5): { min: number; max: number; step: number; ticks: number[] } {
-  let min = Math.min(0, ...values)
-  let max = Math.max(0, ...values)
+  let min = 0
+  let max = 0
+  for (const n of values) {
+    min = Math.min(min, n)
+    max = Math.max(max, n)
+  }
   if (min === max) max = min + 1
   const raw = (max - min) / ticks
   const magnitude = Math.pow(10, Math.floor(Math.log10(raw)))
   const step = [1, 2, 2.5, 5, 10].map(m => m * magnitude).find(s => s >= raw) ?? raw
-  min = Math.floor(min / step) * step
-  max = Math.ceil(max / step) * step
+  const lower = Math.floor(min / step) * step
+  const upper = Math.ceil(max / step) * step
+  if (!step || !Number.isFinite(upper - lower)) return { min, max, step: max - min, ticks: [min, max] }
+  min = lower
+  max = upper
   const list: number[] = []
-  for (let t = min; t <= max + step / 2; t += step) list.push(Number(t.toPrecision(12)))
+  for (let t = min; list.length < 16 && Number.isFinite(t) && t <= max + step / 2; t += step) list.push(Number(t.toPrecision(12)))
   return { min, max, step, ticks: list }
 }
 
 export interface Slice { label: string; value: number; start: number; end: number; path: string }
 
-/** Pie slices of the first series (negative values are left out). */
+/** Pie slices of the first series (invalid weights reject the whole pie). */
 export function pieSlices(data: ChartData, cx: number, cy: number, radius: number): Slice[] {
-  const values = (data.series[0]?.values ?? []).map(v => Math.max(0, v))
-  const total = values.reduce((a, b) => a + b, 0)
-  if (!total) return []
+  if (data.problem) return []
+  const values = data.series[0]?.values ?? []
+  if (values.some(v => v !== null && v < 0)) return []
+  const total = data.total || values.reduce<number>((a, b) => a + (b ?? 0), 0)
+  if (!total || !Number.isFinite(total)) return []
   const slices: Slice[] = []
   let angle = -Math.PI / 2
   values.forEach((value, i) => {
-    if (!value) return
+    if (value === null) return
+    if (!value) {
+      slices.push({ label: data.labels[i] ?? '', value, start: angle, end: angle, path: '' })
+      return
+    }
     const sweep = (value / total) * Math.PI * 2
     const end = angle + sweep
-    const point = (a: number) => `${(cx + radius * Math.cos(a)).toFixed(2)} ${(cy + radius * Math.sin(a)).toFixed(2)}`
-    const path = sweep >= Math.PI * 2 - 1e-9
+    const point = (a: number) => `${(cx + radius * Math.cos(a)).toFixed(8)} ${(cy + radius * Math.sin(a)).toFixed(8)}`
+    const path = sweep >= Math.PI * 2
       ? `M ${cx - radius} ${cy} a ${radius} ${radius} 0 1 0 ${radius * 2} 0 a ${radius} ${radius} 0 1 0 ${-radius * 2} 0`
       : `M ${cx} ${cy} L ${point(angle)} A ${radius} ${radius} 0 ${sweep > Math.PI ? 1 : 0} 1 ${point(end)} Z`
     slices.push({ label: data.labels[i] ?? '', value, start: angle, end, path })

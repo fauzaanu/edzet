@@ -10,10 +10,11 @@
   import { presence, type PresenceMode } from '../stores/presence.svelte'
   import { sheetIndex } from '../ai/itemFocus'
   import { sheetStatus } from '../stores/sheetStatus.svelte'
-  import { exportSpreadsheet, getWorkbook, saveWorkbook } from './api'
+  import { exportChart, exportSpreadsheet, getWorkbook, saveWorkbook } from './api'
   import ChartDialog from './ChartDialog.svelte'
   import ChartView from './ChartView.svelte'
-  import { chartData, type ChartType } from './chart'
+  import { CHART_SCHEMA } from './chartRegistry'
+  import { chartType, liveChart, revealChart } from './chart'
   import { SheetController } from './controller.svelte'
   import FindBar from './FindBar.svelte'
   import { formatValue } from './format'
@@ -25,7 +26,7 @@
   import Shortcuts from './Shortcuts.svelte'
   import Summary from './Summary.svelte'
   import Toolbar from './Toolbar.svelte'
-  import { clampRange, rangeValues, sheetsOf, summarize } from './workbook'
+  import { clampRange, rangeValues, sheetsOf, summarize, type Chart } from './workbook'
 
   let { documentId, title, version: listedVersion, locked, onexported }: {
     documentId: string
@@ -49,11 +50,15 @@
   let finding = $state(false)
   let dialog = $state<'shortcuts' | 'validation' | 'conditional' | 'chart' | 'summary' | null>(null)
   let showCharts = $state(true)
+  let chartPanel = $state<HTMLElement>()
+  let editingChart = $state.raw<Chart>()
+  const supportedChart = (chart: Chart) => (chart.schema ?? 0) >= 0 && (chart.schema ?? 0) <= CHART_SCHEMA
+  const unsupportedCharts = $derived(ctl.sheets.some(sheet => sheet.charts?.some(chart => !supportedChart(chart))))
   let nameBox = $state('')
   let notice = $state('')
   let noticeTimer: ReturnType<typeof setTimeout> | undefined
 
-  $effect(() => { ctl.locked = locked || !loaded || conflict || aiRuns.length > 0 })
+  $effect(() => { ctl.locked = locked || unsupportedCharts || !loaded || conflict || aiRuns.length > 0 })
 
   // AI presence: the grid and the touched sheet tab glow, and the view follows
   // the sheet (and range) an AI run last wrote while the run is live.
@@ -78,9 +83,18 @@
     const names = ctl.sheets.map(sheet => sheet.name)
     const index = sheetIndex(focus.item, names)
     untrack(() => {
+      if (focus.item.chartId && ctl.editing) return
       const range = focus.item.range && followedRange !== focus.key ? parseRange(focus.item.range) ?? undefined : undefined
       if (range) followedRange = focus.key
       if (index !== null || range) ctl.showSheet(index ?? ctl.sheetIndex, range)
+      const chartId = focus.item.chartId
+      if (chartId && (!focus.item.sheet || index !== null)) {
+        showCharts = true
+        void tick().then(() => {
+          if (aiFocus?.key !== focus.key) return
+          revealChart(chartPanel, chartId)
+        })
+      }
     })
   })
 
@@ -322,12 +336,27 @@
 
   const charts = $derived.by(() => {
     void ctl.revision
-    return (ctl.sheet?.charts ?? []).flatMap(chart => {
+    return (ctl.sheet?.charts ?? []).map(chart => {
       const range = parseRange(chart.range)
-      if (!range) return []
-      return [{ chart, data: chartData(clampRange(ctl.sheet, range), (row, col) => ctl.value({ row, col })) }]
+      const type = chartType(chart.type)
+      return { chart, type, data: range && type && supportedChart(chart) ? liveChart(ctl, range, chart.headers, type, chart.legacy) : null }
     })
   })
+
+  async function saveSVG(chart: Chart) {
+    const sheet = ctl.sheet.name
+    if (!await save()) {
+      report(saveError || 'Save the spreadsheet before exporting')
+      return
+    }
+    try {
+      const file = await exportChart(documentId, sheet, chart.id)
+      const result = await exportCustom(file.filename, file.dataBase64)
+      if (!result.cancelled && result.path) onexported({ path: result.path, filename: result.filename })
+    } catch (cause) {
+      report(errorMessage(cause))
+    }
+  }
 
   function removeChart(id: string) {
     const sheet = ctl.sheetIndex
@@ -372,6 +401,10 @@
 
   function closeDialog() {
     dialog = null
+    if (editingChart) {
+      editingChart = undefined
+      return
+    }
     void tick().then(() => grid?.focus())
   }
 </script>
@@ -381,6 +414,10 @@
     <div class="notice-row">
       <span class="notice" role="alert" dir="auto">{notice}<button type="button" class="icon ghost" aria-label="Dismiss" title="Dismiss" onclick={() => { notice = '' }}><X size={12} strokeWidth={1.75} /></button></span>
     </div>
+  {/if}
+
+  {#if unsupportedCharts}
+    <div class="conflict" role="alert">This workbook uses an unsupported chart version. It is read-only until you upgrade Edzet.</div>
   {/if}
 
   {#if conflict}
@@ -410,17 +447,25 @@
     <div class="body" class:ai-frame={aiRuns.length > 0 || !!gridGlow} data-ai={gridGlow ?? 'work'} aria-busy={aiRuns.length > 0}>
       {#if finding}<FindBar {ctl} onclose={() => { finding = false; grid?.focus() }} />{/if}
       <Grid bind:this={grid} {ctl} onfind={() => { finding = true }} onshortcuts={() => { dialog = 'shortcuts' }} onprint={() => void print()} />
-      {#if charts.length && showCharts}
-        <aside class="charts" aria-label="Charts">
+      {#if charts.length}
+        <aside bind:this={chartPanel} class="charts" class:collapsed={!showCharts} aria-label="Charts">
           <div class="charts-head">
             <span>Charts</span>
             <button type="button" class="icon ghost" aria-label="Hide charts" title="Hide charts" onclick={() => { showCharts = false }}><X size={14} strokeWidth={1.75} /></button>
           </div>
           {#each charts as item (item.chart.id)}
-            <div class="chart-card">
-              <ChartView data={item.data} type={item.chart.type as ChartType} title={item.chart.title} />
-              <div class="chart-meta"><span dir="ltr">{item.chart.range}</span>
-                <button type="button" class="ghost sm" disabled={ctl.locked} onclick={() => removeChart(item.chart.id)}>Remove</button></div>
+            <div class="chart-card" data-chart-id={item.chart.id}>
+              {#if item.data && item.type}
+                <ChartView data={item.data} type={item.type} title={item.chart.title} description={item.chart.description} filtered={!!ctl.hiddenRows.size} />
+              {:else}
+                <p class="chart-problem" role="alert">{!supportedChart(item.chart) || !item.type ? 'Unsupported chart.' : 'Source unavailable. Edit the range to reconnect this chart.'}</p>
+              {/if}
+              <div class="chart-meta">
+                <span dir="ltr">{item.chart.range}</span>
+                <button type="button" class="ghost sm" disabled={ctl.locked} onclick={() => { editingChart = item.chart; dialog = 'chart' }}>Edit</button>
+                <button type="button" class="ghost sm" disabled={!item.data || !!item.data.problem || conflict} onclick={() => void saveSVG(item.chart)}>Export SVG</button>
+                <button type="button" class="ghost sm" disabled={ctl.locked} onclick={() => removeChart(item.chart.id)}>Remove</button>
+              </div>
             </div>
           {/each}
         </aside>
@@ -464,7 +509,7 @@
 </section>
 
 {#if dialog}
-  <Modal title={dialogTitles[dialog]} onclose={closeDialog} size={dialog === 'chart' ? 'wide' : undefined}>
+  <Modal title={editingChart ? 'Edit chart' : dialogTitles[dialog]} onclose={closeDialog} size={dialog === 'chart' ? 'wide' : undefined}>
     {#if dialog === 'shortcuts'}
       <Shortcuts />
       <section class="print-options">
@@ -476,7 +521,7 @@
     {:else if dialog === 'validation' || dialog === 'conditional'}
       <Rules {ctl} kind={dialog} ondone={closeDialog} />
     {:else if dialog === 'chart'}
-      <ChartDialog {ctl} ondone={closeDialog} />
+      <ChartDialog {ctl} chart={editingChart} ondone={saved => { if (saved) showCharts = true; closeDialog() }} />
     {:else if dialog === 'summary'}
       <Summary {ctl} />
     {/if}
@@ -531,7 +576,11 @@
   .charts { flex: none; inline-size: min(26rem, 40%); overflow: auto; border-inline-start: 1px solid var(--line); background: var(--frame); padding: 8px; display: flex; flex-direction: column; gap: 10px; }
   .charts-head { display: flex; align-items: center; justify-content: space-between; font-size: var(--fs-12); color: var(--muted); }
   .chart-card { flex: none; padding: 10px; border-radius: var(--r-card); background: var(--paper); box-shadow: var(--raise-1); }
-  .chart-meta { display: flex; justify-content: space-between; align-items: center; color: var(--muted); font-size: var(--fs-12); font-family: var(--mono-font); }
+  .charts.collapsed { display: none; }
+  .chart-problem { font-size: var(--fs-12); color: var(--warning); }
+  .chart-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 3px; margin-block-start: 8px; padding-block-start: 5px; border-block-start: 1px solid var(--line); color: var(--muted); font-size: var(--fs-12); }
+  .chart-meta span { margin-inline-end: auto; font-family: var(--mono-font); overflow-wrap: anywhere; }
+  .chart-meta button:focus-visible { text-decoration: underline; }
   /* One quiet strip, matching Status.svelte: 28px, 12px muted text, hairline above. */
   .status-row {
     flex: none;
@@ -582,9 +631,12 @@
 
   @media print {
     :global(.masthead), :global(.dock-slot), :global(.chat-sidebar), :global(.status) { display: none !important; }
-    .notice-row, .formula-row, .status-row, .conflict, .charts { display: none; }
+    .notice-row, .formula-row, .status-row, .conflict, .charts-head, .chart-meta { display: none; }
     .spreadsheet { block-size: auto; background: none; }
-    .body { display: none; }
+    .body { display: block; flex: none; }
+    .body > :global(:not(.charts)) { display: none; }
+    .charts, .charts.collapsed { display: block; inline-size: 100%; max-block-size: none; overflow: visible; border: 0; padding: 0; background: none; }
+    .chart-card { max-inline-size: 150mm; margin: 0 auto 8mm; break-inside: avoid; box-shadow: none; background: white; }
     .print-sheet { display: table; border-collapse: collapse; font-size: 10pt; font-family: var(--writing-font, var(--ui-font)); }
     .print-sheet.fit { inline-size: 100%; table-layout: fixed; }
     .print-sheet th, .print-sheet td { padding: 2pt 4pt; border: 0.5pt solid #999; overflow-wrap: anywhere; vertical-align: top; }

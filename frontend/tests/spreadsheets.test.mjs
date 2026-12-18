@@ -342,7 +342,9 @@ test('find and replace, summaries and charts', () => {
   assert.deepEqual(groups.map(g => [g.key, g.count, g.sum]), [['F', 2, 30], ['M', 1, 5]])
   const data = Ch.chartData({ start: cell('A1'), end: cell('B3') }, (row, col) =>
     [[{ kind: 'text', text: 'Month' }, { kind: 'text', text: 'Sales' }], [{ kind: 'text', text: 'Jan' }, { kind: 'number', num: 3 }], [{ kind: 'text', text: 'Feb' }, { kind: 'number', num: 1 }]][row][col])
-  assert.deepEqual(data, { labels: ['Jan', 'Feb'], series: [{ name: 'Sales', values: [3, 1] }] })
+  assert.deepEqual(data.labels, ['Jan', 'Feb'])
+  assert.equal(data.series[0].name, 'Sales')
+  assert.deepEqual(data.series[0].values, [3, 1])
   assert.equal(Ch.pieSlices(data, 50, 50, 40).length, 2)
   assert.deepEqual(Ch.axis([0, 7]).ticks.at(-1) >= 7, true)
 })
@@ -413,4 +415,104 @@ test('a Home thumbnail reads the stored workbook text', async () => {
   assert.deepEqual(P.previewOf('<!-- edzet:workbook {broken -->\n', 1, 1), { rtl: false, sheets: 1, rows: [['']] })
   assert.deepEqual(P.previewOf('', 1, 1).rows, [['']])
   assert.deepEqual(P.gridOf({ A1: 'a', C2: 'c', bad: 'x' }, 2, 3), [['a', '', ''], ['', '', 'c']])
+})
+
+test('chart extraction keeps the last row, all series, RTL labels, gaps and genuine zero', () => {
+  const cells = { A1: 'މާލެ', B1: 'bad', C1: '0', B2: '=1/0', C2: '=""', D2: 'TRUE', N202: '77', O203: '=1000*10' }
+  const e = new F.Evaluator(book(cells).sheets)
+  const data = Ch.chartData({ start: cell('A1'), end: cell('O203') }, (row, col) => e.value(0, { row, col }))
+  assert.equal(data.labels.length, 203)
+  assert.equal(data.labels[0], 'މާލެ')
+  assert.equal(data.series.length, 14)
+  assert.equal(data.series[12].values[201], 77)
+  assert.equal(data.series[13].values[202], 10000)
+  assert.deepEqual(data.series[0].values.slice(0, 3), [null, null, null])
+  assert.deepEqual(data.series[1].values.slice(0, 2), [0, null])
+  assert.deepEqual(data.excluded, { text: 1, error: 1, blank: 2835, formulaEmpty: 1, boolean: 1 })
+  assert.equal(data.included, 3)
+})
+
+test('chart headers are overridable, negative pie weights are refused and excessive ranges are never scanned', () => {
+  const r = { start: cell('D4'), end: cell('E5') }
+  const value = row => row === 3 ? F.text('Title') : F.num(-1)
+  assert.equal(Ch.chartData(r, value, 'none').labels.length, 2)
+  const pie = Ch.chartData(r, value, 'first', 'pie')
+  assert.match(pie.problem, /E5/)
+  assert.deepEqual(Ch.pieSlices(pie, 20, 20, 10), [])
+  assert.match(Ch.chartData({ start: cell('A1'), end: cell('XFD1048576') }, () => assert.fail()).problem, /smaller/)
+})
+
+test('editing and repairing a chart is undoable and preserves extensions across reopen', () => {
+  const ctl = new C.SheetController(() => {})
+  const chart = { id: 'c', type: 'column', schema: 2, range: 'A1:B3', extensions: { future: true } }
+  ctl.load(book({ B2: '1' }, { charts: [chart] }))
+  ctl.change(wb => W.saveChart(wb.sheets[0], { ...chart, type: 'line', title: 'Scale' }, true))
+  ctl.undo()
+  assert.deepEqual(ctl.sheet.charts, [chart])
+  ctl.redo()
+  ctl.change(wb => W.shiftCells(wb, 0, 'row', 0, -3))
+  assert.equal(ctl.sheet.charts[0].range, '#REF!')
+  ctl.undo()
+  ctl.load(JSON.parse(JSON.stringify(ctl.wb)))
+  assert.deepEqual(ctl.sheet.charts, [{ ...chart, type: 'line', title: 'Scale' }])
+})
+
+test('chart preview matches the shared Go mixed data fixture', () => {
+  const { cells, expected, range } = JSON.parse(readFileSync(new URL('../../internal/spreadsheets/testdata/chart_mixed.json', import.meta.url), 'utf8'))
+  const [start, end] = range.split(':').map(cell)
+  const e = new F.Evaluator(book(cells).sheets)
+  const data = Ch.chartData({ start, end }, (row, col) => e.value(0, { row, col }), 'auto', 'column', true)
+  const vals = data.series.flatMap(s => s.values).filter(v => v !== null)
+  assert.deepEqual({
+    header: data.header, rows: data.labels.length, series: data.series.length, included: data.included,
+    excluded: data.excluded, min: Math.min(...vals), max: Math.max(...vals),
+  }, expected)
+  assert.match(data.legacyReview, /201 rows and 13 columns/)
+  assert.match(data.legacyReview, /counted as zero/)
+})
+
+test('chart follow reveals the exact card on a different sheet without recording a change', () => {
+  const wb = book({ A1: 'Start here' })
+  const id = 'sales[1]"'
+  wb.sheets.push({ ...W.newSheet('Totals'), charts: [{ id, range: 'A1:B3', type: 'column' }] })
+  const ctl = new C.SheetController(() => assert.fail('following must not save the workbook'))
+  ctl.load(wb)
+  ctl.locked = true
+  ctl.showSheet(1)
+  const scrolled = []
+  const panel = { querySelectorAll: selector => {
+    assert.equal(selector, '[data-chart-id]')
+    return ['sales', id].map(chartId => ({ dataset: { chartId }, scrollIntoView: () => scrolled.push(chartId) }))
+  } }
+  Ch.revealChart(panel, ctl.sheet.charts[0].id)
+  Ch.revealChart(panel, 'not present')
+  assert.deepEqual(scrolled, [id])
+  assert.equal(ctl.canUndo, false)
+})
+
+test('pies disclose unused columns, preserve all slices and reject zero totals', () => {
+  const range = { start: cell('A1'), end: cell('C12') }
+  const pie = Ch.chartData(range, (row, col) => col === 0 ? F.text('Label ' + row) : F.num(col), 'none', 'pie')
+  assert.equal(pie.total, 12)
+  assert.deepEqual(pie.excluded, { unusedSeries: 12 })
+  assert.equal(Ch.pieSlices(pie, 100, 100, 80).length, 12)
+  const zero = Ch.chartData(range, () => F.num(0), 'none', 'pie')
+  assert.match(zero.problem, /total zero/)
+  assert.equal(Ch.chartType('bar'), 'column')
+  assert.equal(Ch.chartType('unknown'), undefined)
+  assert.deepEqual(Ch.axis([-Number.MAX_VALUE, Number.MAX_VALUE]).ticks, [-Number.MAX_VALUE, Number.MAX_VALUE])
+})
+
+test('pie legend indexes skip gaps, reserve zero colors and refuse excessive slices', () => {
+  const values = [F.num(0), F.EMPTY, F.num(1), F.num(2)]
+  const data = Ch.chartData({ start: cell('A1'), end: cell('A4') }, row => values[row], 'none', 'pie')
+  const slices = Ch.pieSlices(data, 50, 50, 40)
+  assert.deepEqual(slices.map(s => s.value), [0, 1, 2])
+  assert.equal(slices[0].path, '')
+  assert.equal(slices[1].start, -Math.PI / 2)
+  const dense = Ch.chartData({ start: cell('A1'), end: cell('A1025') }, () => F.num(1), 'none', 'pie')
+  assert.match(dense.problem, /1,024/)
+  assert.deepEqual(Ch.pieSlices(dense, 50, 50, 40), [])
+  const sum = Ch.chartData({ start: cell('A1'), end: cell('A3') }, row => F.num(row ? 1 : 1e16), 'none', 'pie')
+  assert.equal(sum.total, 1e16 + 2)
 })

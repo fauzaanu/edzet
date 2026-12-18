@@ -1,10 +1,20 @@
 // Workbook editing operations. Each change returns a Patch that history.ts
 // can undo and redo. The model mirrors internal/spreadsheets (model.go).
-import type { Sheet, Style, Workbook } from '../../../bindings/edzet/internal/spreadsheets/models'
+import type { Chart, Sheet, Style, Workbook } from '../../../bindings/edzet/internal/spreadsheets/models'
 import { adjustFormula, compareValues, isFormula, renameSheetInFormula, shiftFormula, type Evaluator, type Value } from './formula'
 import { MAX_COLUMNS, MAX_ROWS, cellRef, normalizeRange, parseCell, parseRange, rangeRef, type Cell, type Range } from './refs'
 
-export type { Sheet, Style, Workbook }
+export type { Chart, Sheet, Style, Workbook }
+
+/** Apply in the controller's structural transaction. Never replace another chart or append a stale edit. */
+export function saveChart(sheet: Sheet, chart: Chart, editing: boolean) {
+  const charts = sheet.charts ??= []
+  const index = charts.findIndex(item => item.id === chart.id)
+  if (editing !== (index >= 0)) return false
+  if (editing) charts[index] = chart
+  else charts.push(chart)
+  return true
+}
 
 export const MAX_SHEETS = 200
 export const MAX_SHEET_NAME = 100
@@ -378,7 +388,7 @@ export function shiftCells(wb: Workbook, sheetIndex: number, axis: 'row' | 'col'
   const adjust = (text: string) => adjustRange(text, axis, at, count)
   sheet.validation = (sheet.validation ?? []).flatMap(v => { const range = adjust(v.range); return range ? [{ ...v, range }] : [] })
   sheet.conditional = (sheet.conditional ?? []).flatMap(c => { const range = adjust(c.range); return range ? [{ ...c, range }] : [] })
-  sheet.charts = (sheet.charts ?? []).flatMap(c => { const range = adjust(c.range); return range ? [{ ...c, range }] : [] })
+  sheet.charts = (sheet.charts ?? []).map(c => ({ ...c, range: adjust(c.range) || '#REF!' }))
   const frozen = axis === 'row' ? sheet.freeze.rows : sheet.freeze.cols
   if (frozen > at) {
     const next = count > 0 ? frozen + count : Math.max(at, frozen + count)
