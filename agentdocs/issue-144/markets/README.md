@@ -1,0 +1,7 @@
+# Stock chart observations
+
+The first selected column supplies categories in source order. A category need not be a date. Explicit, distinct column letters bind high, low and close, plus optional open and volume, in any order. Candles require open. Each selected value column must have a role. Up to 512 observations are supported after header removal, including gaps.
+
+Blank, empty-formula or error categories and nonnumeric role cells leave gaps. Price comparisons still apply wherever the corresponding cells are present. Negative volume is invalid. Complete observations alone set price and volume limits. The volume panel has a separate zero baseline. The first 16 diagnostics are bounded. Gap titles in SVG list all missing source references. Source values remain available through the chart data page. No complete observations means no SVG.
+
+Run `go test -p 1 ./internal/spreadsheets -run '^TestMarket' -count=1`. The hand-calculated fixture at `internal/spreadsheets/testdata/market_reference.json` checks reordered volume and OHLC with excluded extreme observations, as well as signed HLC with duplicate categories. Headless Chromium screenshots in private `_svg/` cover six variants with and without volume, including missing observations, Thaana labels, flat prices, zero volume, extreme and adjacent floating-point prices and 512 candles. At the observation cap, zoom the SVG or inspect the source table for individual values.

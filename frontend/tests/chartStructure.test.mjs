@@ -295,3 +295,17 @@ test('subtotal references track inserted fields, source sorts and deleted record
   W.shiftCells(wb,0,'col',2,-1)
   assert.equal(current().range,'#REF!')
 })
+
+test('stock roles retain identity across inserted columns and fail closed when a mapped field disappears', () => {
+  const wb = book('stock','A1:F5',[])
+  const market = { volume: 'B', low: 'C', close: 'D', high: 'E', open: 'F', candles: true }
+  Object.assign(chart(wb), { market, headers: 'first' })
+  W.shiftCells(wb,0,'col',3,2)
+  assert.deepEqual(chart(wb).market,{ ...market, close:'F', high:'G', open:'H' })
+  assert.equal(chart(wb).range,'A1:C5,F1:H5')
+  W.shiftCells(wb,0,'row',0,-1)
+  assert.equal(chart(wb).range,'A1:C4,F1:H4')
+  assert.equal(chart(wb).headers,'none')
+  W.shiftCells(wb,0,'col',1,-1)
+  assert.equal(chart(wb).range,'#REF!')
+})

@@ -72,6 +72,7 @@ export interface Border {
  * labels and the rest hold series.
  */
 export interface Chart {
+    "market"?: MarketOptions | null;
     "subtotals"?: string[] | null;
     "distribution"?: DistributionOptions | null;
     "extend"?: boolean;
@@ -194,6 +195,7 @@ export interface ChartPoint {
  * stay local to this revision and are never serialized with the workbook.
  */
 export interface ChartPreview {
+    "market"?: MarketProfile | null;
     "stages"?: Stage[] | null;
     "distribution"?: DistributionProfile | null;
     "seedRange"?: string;
@@ -329,6 +331,27 @@ export interface LinearOverlay {
     "end": number;
     "first": number;
     "last": number;
+}
+
+/**
+ * MarketOptions binds each price or volume role to an absolute source
+ * column. The first selected field supplies the observation labels.
+ */
+export interface MarketOptions {
+    "high": string;
+    "low": string;
+    "close": string;
+    "open"?: string;
+    "volume"?: string;
+    "candles"?: boolean;
+}
+
+export interface MarketProfile {
+    "count": number;
+    "missing": number;
+    "min": number;
+    "max": number;
+    "maxVolume": number;
 }
 
 /**

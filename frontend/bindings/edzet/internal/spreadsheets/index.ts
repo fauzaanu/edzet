@@ -27,6 +27,8 @@ export type {
     DistributionProfile,
     Freeze,
     LinearOverlay,
+    MarketOptions,
+    MarketProfile,
     Print,
     RangeCell,
     RegressionDiagnostic,

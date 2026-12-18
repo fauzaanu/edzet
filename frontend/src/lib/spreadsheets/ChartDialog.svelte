@@ -1,6 +1,7 @@
 <script lang="ts">
   import { tick, untrack } from 'svelte'
   import DistributionFields, { distributionDraft, prepareDistribution } from './DistributionFields.svelte'
+  import MarketFields, { marketDraft } from './MarketFields.svelte'
   import StageFields from './StageFields.svelte'
   import XYFields from './XYFields.svelte'
   import { xyChart } from './chartXY'
@@ -36,7 +37,7 @@
   let trigger: HTMLElement
   const selectedType = $derived(CHART_TYPES.find(item => item.value === type))
   const choices = $derived(CHART_TYPES.filter(item =>
-    [item.label, item.value, item.family, item.variant].join(' ').toLowerCase().includes(query.trim().toLowerCase())))
+    [item.label, item.value, item.family, item.variant, item.value === 'stock' ? 'candles candlestick volume' : ''].join(' ').toLowerCase().includes(query.trim().toLowerCase())))
   let stacking = $state(untrack(() => stackingFor(type, initial?.type === 'combo' ? undefined : initial?.stacking)))
   let stackAreas = $state(initial?.type === 'combo' && initial.stacking === 'stacked')
   const mode = $derived(type === 'combo' ? (stackAreas ? 'stacked' : 'grouped') : stacking)
@@ -45,6 +46,8 @@
   const scale = $derived(appliedScale(axis, type, stacking))
   let theme = $state(initial?.theme ?? '')
   let points = $state<ChartPoint[]>(initial?.points?.slice() ?? [])
+  let marketForm = $state.raw(marketDraft(initial?.market))
+  const market = $derived(type === 'stock' ? marketForm : undefined)
   let subtotalCells = $state.raw<string[]>(initial?.subtotals?.slice() ?? [])
   const stages = $derived(type === 'waterfall' || type === 'funnel')
   const subtotals = $derived(type === 'waterfall' && subtotalCells.length ? subtotalCells : undefined)
@@ -76,6 +79,7 @@
   const source = $derived(chartSource(target, xyChart(type), rowSeries))
   const range = $derived(source.range)
   const sourceHint = $derived.by(() => {
+    if (type === 'stock') return 'Select labels first, then 3–5 price and volume columns in any order. Include up to 512 observations.'
     if (stages) return 'Use one value column with optional labels to its left. Choose up to 128 stages.'
     if (type === 'box') return 'One box per column. Skip columns with A1:A10,C1:D10.'
     if (type === 'histogram' || type === 'pareto') return 'Use one numeric column, such as B1:B20.'
@@ -84,7 +88,7 @@
   })
   const prepared = $derived(prepareDistribution(type, distributionForm, range ? range.columns?.length ?? rangeCols(range) : 0))
   const distribution = $derived(prepared.options)
-  const data = $derived(range && !stale && !prepared.problem ? liveChart(ctl, range, headers, type, initial?.legacy, { subtotals, distribution, extend, orientation, sourceSheet, spacing, hideMarkers: !showMarkers }) : null)
+  const data = $derived(range && !stale && !prepared.problem ? liveChart(ctl, range, headers, type, initial?.legacy, { market, subtotals, distribution, extend, orientation, sourceSheet, spacing, hideMarkers: !showMarkers }) : null)
 
   const selected = $derived(data?.series.find(s => s.column === selectedColumn) ?? data?.series[0])
   const active = $derived(overrides.find(s => s.column === selected?.column))
@@ -109,7 +113,7 @@
     if ((rowSeries && points.length) || !source.range || !data || data.problem || plot?.invalid || stale || conflict) return
     return {
       ...initial, id, schema: CHART_SCHEMA, type, headers, orientation, extend: extend || undefined,
-      subtotals, distribution, scale, theme: theme || undefined, points: applied.length ? applied : undefined,
+      market, subtotals, distribution, scale, theme: theme || undefined, points: applied.length ? applied : undefined,
       spacing: supportsElapsed(type) ? spacing : undefined,
       hideMarkers: type === 'line' && !showMarkers ? true : undefined,
       stacking: (stackable(type) || type === 'combo') && mode !== 'grouped' ? mode : undefined,
@@ -145,6 +149,7 @@
     stackAreas = initial?.type === 'combo' && initial.stacking === 'stacked'
     spacing = initial?.spacing || 'category'
     axis = { ...initial?.scale }
+    marketForm = marketDraft(initial?.market)
     subtotalCells = initial?.subtotals?.slice() ?? []
     distributionForm = distributionDraft(initial?.distribution)
     theme = initial?.theme ?? ''
@@ -248,6 +253,8 @@
       <DistributionFields {type} bind:draft={distributionForm} />
     {:else if stages}
       <StageFields {type} {data} bind:subtotals={subtotalCells} />
+    {:else if type === 'stock'}
+      <MarketFields {data} bind:draft={marketForm} />
     {/if}
     <label>Title <input dir="auto" bind:value={title} maxlength={MAX_CELL_TEXT} placeholder="Optional" /></label>
     {#if data}

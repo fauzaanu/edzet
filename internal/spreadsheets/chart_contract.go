@@ -81,7 +81,7 @@ func ValidateChart(c Chart) error {
 	}
 	for k := range c.Extra {
 		switch k {
-		case "subtotals", "distribution", "extend", "id", "type", "range", "title", "schema", "headers", "description", "legacy", "primaryTitle", "secondaryTitle", "series", "stacking", "spacing", "hideMarkers", "theme", "points", "scale", "sourceSheet", "orientation":
+		case "market", "subtotals", "distribution", "extend", "id", "type", "range", "title", "schema", "headers", "description", "legacy", "primaryTitle", "secondaryTitle", "series", "stacking", "spacing", "hideMarkers", "theme", "points", "scale", "sourceSheet", "orientation":
 			return fmt.Errorf("chart extension conflicts with %q", k)
 		}
 	}
@@ -147,6 +147,9 @@ func ValidateChart(c Chart) error {
 	if err := c.validateStyle(r, columns); err != nil {
 		return err
 	}
+	if err := c.validateMarket(); err != nil {
+		return err
+	}
 	if len(c.Subtotals) != 0 && c.Type != "waterfall" {
 		return fmt.Errorf("subtotals require a waterfall")
 	}
@@ -186,6 +189,10 @@ func validateSheetCharts(sheet *Sheet) error {
 		// Deleting all source cells leaves a repairable card, never a new binding.
 		if c.Range == "#REF!" {
 			c.Range = "A1:B1"
+			if c.Type == "stock" {
+				c.Range = "A1:D2"
+				c.Market = &MarketOptions{High: "B", Low: "C", Close: "D"}
+			}
 			if DistributionChart(c.Type) {
 				c.Range = "A1:A2"
 			}

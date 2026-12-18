@@ -53,6 +53,12 @@ func svgLabel(label, ref string, limit int) string {
 }
 
 func chartExclusions(p *ChartPreview) string {
+	if p.Market != nil {
+		if p.Market.Missing == 0 {
+			return "All observations included"
+		}
+		return fmt.Sprintf("Incomplete observations excluded · %d", p.Market.Missing)
+	}
 	var parts []string
 	for _, reason := range []struct{ key, name string }{
 		{"blank", "blank"}, {"formulaEmpty", "empty formula"}, {"text", "text"}, {"boolean", "boolean"}, {"error", "error"}, {"unusedSeries", "outside first series"},
@@ -73,6 +79,12 @@ func exclusionLocations(p *ChartPreview) string {
 	var refs strings.Builder
 	write := func(reason string, start, end Cell) {
 		fmt.Fprintf(&refs, "%s %s. ", reason, Range{start, end}.String())
+	}
+	for i, reason := range p.categoryGaps {
+		if reason != "" {
+			cell := p.sourceCell(p.firstRow+i, p.categoryColumn)
+			write(reason, cell, cell)
+		}
 	}
 	for series, c := range p.columns {
 		columnAt := func(i int) int {
@@ -176,6 +188,10 @@ func ChartSVG(chart Chart, p *ChartPreview) ([]byte, error) {
 		s.pie(p)
 		if chart.Type == "doughnut" {
 			s.add(`<circle cx="420" cy="248" r="76" fill="white"/><text x="420" y="253" text-anchor="middle" font-weight="600">%s</text>`, strconv.FormatFloat(*p.Denominator, 'g', 8, 64))
+		}
+	} else if chart.Type == "stock" {
+		if err := s.market(chart, p); err != nil {
+			return nil, err
 		}
 	} else if StageChart(chart.Type) {
 		if err := s.stages(chart, p); err != nil {

@@ -449,6 +449,26 @@ export function shiftCells(wb: Workbook, sheetIndex: number, axis: 'row' | 'col'
       }
       return { ...chart, range }
     }
+    if (chart.type === 'stock' && chart.market) {
+      const before = chartSource(chart.range).range
+      if (!before) return { ...chart, range: '#REF!' }
+      const market = { ...chart.market }
+      const fields = [before.start.col]
+      for (const role of ['open', 'high', 'low', 'close', 'volume'] as const) {
+        const name = market[role]
+        if (!name) continue
+        const col = columnIndexOf(name)
+        const moved = move({ row: before.start.row, col })
+        if (axis === 'col' && !moved) return { ...chart, range: '#REF!' }
+        if (moved) market[role] = columnName(moved.col)
+        fields.push(col)
+      }
+      const parts = fields.sort((a,b) => a-b).map(col =>
+        adjust(rangeRef({ start: { ...before.start, col }, end: { ...before.end, col } })))
+      if (parts.includes(null)) return { ...chart, range: '#REF!' }
+      const headers = axis === 'row' && chart.headers === 'first' && !move(before.start) ? 'none' : chart.headers
+      return { ...chart, headers, market, range: chartSource(parts.join(',')).ref ?? '#REF!' }
+    }
     if (chart.type === 'waterfall' || chart.type === 'funnel') {
       const before = chartSource(chart.range).range
       if (!before) return { ...chart, range: '#REF!' }

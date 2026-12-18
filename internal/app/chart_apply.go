@@ -58,6 +58,9 @@ func chartResult(plan ChartPlan) ChartApplied {
 			if b == nil || a.Type != b.Type {
 				item.Fields = append(item.Fields, "type")
 			}
+			if b == nil && a.Market != nil || b != nil && !reflect.DeepEqual(a.Market, b.Market) {
+				item.Fields = append(item.Fields, "market")
+			}
 			if b == nil && len(a.Subtotals) != 0 || b != nil && !slices.Equal(a.Subtotals, b.Subtotals) {
 				item.Fields = append(item.Fields, "subtotals")
 			}
@@ -169,6 +172,9 @@ func (w *Workspace) ApplyChartChanges(ctx context.Context, in ChartApplyRequest)
 			return ChartApplied{}, chartConflict()
 		}
 		for i, d := range plan.Changes {
+			if d.Profile != nil && d.Profile.Market != nil && d.Profile.Market.Count == 0 {
+				return ChartApplied{}, invalid("changes[%d]: no complete stock observations", i)
+			}
 			if d.Profile != nil && (d.Profile.Included == 0 || d.Profile.Denominator != nil && *d.Profile.Denominator == 0) &&
 				chartBindingChanged(d) {
 				return ChartApplied{}, invalid("changes[%d]: select numeric data with a positive total for pie charts", i)

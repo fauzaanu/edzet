@@ -96,6 +96,7 @@ export interface ChartCellDelta {
  * leaving a property alone from explicitly clearing its value.
  */
 export interface ChartChange {
+    "market"?: spreadsheets$0.MarketOptions | null;
     "subtotals"?: string[] | null;
     "distribution"?: spreadsheets$0.DistributionOptions | null;
     "extend"?: boolean | null;

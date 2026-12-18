@@ -192,6 +192,27 @@ export const CHART_TYPES = [
       "pointColors": false,
       "disjoint": true
     },
+    "value": "stock",
+    "label": "Stock",
+    "family": "markets",
+    "variant": "ohlc",
+    "roles": [
+      "category",
+      "volume?",
+      "open?",
+      "high",
+      "low",
+      "close"
+    ]
+  },
+  {
+    "options": {
+      "rowSeries": false,
+      "elapsed": false,
+      "valueScale": false,
+      "pointColors": false,
+      "disjoint": true
+    },
     "value": "waterfall",
     "label": "Waterfall",
     "family": "contributions",

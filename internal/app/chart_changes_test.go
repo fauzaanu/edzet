@@ -267,3 +267,32 @@ func TestWaterfallBatchWithSubtotal(t *testing.T) {
 		t.Fatal("failed to clear subtotal")
 	}
 }
+
+func TestStockExplicitRolesAndProfile(t *testing.T) {
+	ctx := t.Context()
+	w, req, _, _ := chartSetup(t)
+	req.Version = must[WriteRangeResult](t)(w.WriteRange(ctx, WriteRangeRequest{ID: req.ID, Version: req.Version, Range: "A1", Values: [][]string{{"Day", "Volume", "Close", "Low", "High", "Open"}, {"Jun", "900000", "80", "70", "90", "84"}, {"=1/0", "100", "18", "10", "26", "12"}}})).Version
+	kind, rng := "stock", "A1:F3"
+	req.Changes = []ChartChange{{Op: "create", ChartID: "stock", Type: &kind, Range: &rng}}
+	if _, err := w.PreviewChart(ctx, req); err == nil {
+		t.Fatal("guessed stock roles")
+	}
+	m := &spreadsheets.MarketOptions{Open: "F", Close: "C", High: "E", Low: "D", Volume: "B", Candles: true}
+	req.Changes[0].Market = m
+	plan := must[ChartPlan](t)(w.PreviewChart(ctx, req))
+	p := plan.Changes[0].Profile
+	if p.Market.Count != 1 || p.Market.Missing != 1 || p.Market.Min != 70 || p.Market.Max != 90 || p.Market.MaxVolume != 900000 || p.Diagnostics[0].Ref != "A3" {
+		t.Fatal(p)
+	}
+	req.Version = must[ChartApplied](t)(w.ApplyChartChanges(ctx, ChartApplyRequest{ChartPreviewRequest: req, PreviewHash: plan.PreviewHash, IdempotencyKey: "stock"})).Version
+	m.Candles = false
+	req.Changes = []ChartChange{{Op: "patch", ChartID: "stock", Market: m}}
+	plan = must[ChartPlan](t)(w.PreviewChart(ctx, req))
+	if !plan.Changes[0].Before.Market.Candles || plan.Changes[0].After.Market.Candles {
+		t.Fatal(plan)
+	}
+	m.High, m.Low = m.Low, m.High
+	if _, err := w.PreviewChart(ctx, req); err == nil {
+		t.Fatal("accepted reversed high and low")
+	}
+}

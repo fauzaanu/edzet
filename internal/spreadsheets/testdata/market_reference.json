@@ -1,0 +1,32 @@
+[
+  {
+    "name":"volume then reordered OHLC",
+    "firstRow":7, "category":"B",
+    "labels":["Mon","މާލެ","Tue","","Fri","Sat"],
+    "categoryGaps":["","","","blank","",""],
+    "columns":[
+      {"column":"F","values":[200,0,700,900,20,null],"gaps":["","","","","","error"]},
+      {"column":"G","values":[15,10,25,23,14,12],"gaps":["","","","","",""]},
+      {"column":"H","values":[13,14,null,21,14,16],"gaps":["","","text","","",""]},
+      {"column":"I","values":[16,17,30,24,14,17],"gaps":["","","","","",""]},
+      {"column":"J","values":[11,8,2,20,14,9],"gaps":["","","","","",""]}
+    ],
+    "market":{"open":"H","high":"I","low":"J","close":"G","volume":"F","candles":true},
+    "expected":{"count":3,"missing":3,"min":8,"max":17,"maxVolume":200},
+    "included":[0,1,4]
+  },
+  {
+    "name":"negative HLC with tied labels",
+    "firstRow":2, "category":"A",
+    "labels":["Day","Day","Next"],
+    "categoryGaps":["","",""],
+    "columns":[
+      {"column":"B","values":[-1,0,1],"gaps":["","",""]},
+      {"column":"C","values":[-3,-2,-1],"gaps":["","",""]},
+      {"column":"D","values":[-2,-2,1],"gaps":["","",""]}
+    ],
+    "market":{"high":"B","low":"C","close":"D"},
+    "expected":{"count":3,"missing":0,"min":-3,"max":1,"maxVolume":0},
+    "included":[0,1,2]
+  }
+]

@@ -1,4 +1,5 @@
 // Chart bindings mirror the Go preview engine. Live edits use the grid evaluator.
+import { marketPlot, type MarketOptions, type MarketPlot } from './chartMarket'
 import { stagePlot } from './chartStages'
 import type { Stage } from '../../../bindings/edzet/internal/spreadsheets/models'
 import { distributionPlot, type DistributionOptions, type DistributionPlot } from './chartDistribution'
@@ -18,8 +19,11 @@ export const reasons = {
   boolean: 'boolean', text: 'text', unusedSeries: 'outside first series',
 }
 type Reason = keyof typeof reasons
-interface ChartDisplay { subtotals?: string[] | null; distribution?: DistributionOptions | null; extend?: boolean; orientation?: string; sourceSheet?: string; spacing?: string; hideMarkers?: boolean }
+interface ChartDisplay { market?: MarketOptions | null; subtotals?: string[] | null; distribution?: DistributionOptions | null; extend?: boolean; orientation?: string; sourceSheet?: string; spacing?: string; hideMarkers?: boolean }
 export interface ChartData {
+  market?: MarketPlot
+  categoryColumn?: string
+  categoryGaps?: (string | undefined)[]
   stages?: Stage[]
   distribution?: DistributionPlot
   options?: DistributionOptions
@@ -121,6 +125,10 @@ export function chartData(physical: ChartRange, value: (row: number, col: number
     top.every(v => v.kind === 'text' && v.text.trim() !== ''))
   const first = data.header ? 1 : 0
   data.firstRow += first
+  if (type === 'stock') {
+    data.categoryColumn = fieldID(0)
+    data.categoryGaps = []
+  }
   if (type === 'line' && display.hideMarkers) data.hideMarkers = true
   if (display.spacing === 'elapsed' && supportsElapsed(type)) {
     if (single) data.problem = rowSeries ? 'Select a date row followed by one or more value rows.' : 'Select a date column followed by one or more value columns.'
@@ -132,6 +140,10 @@ export function chartData(physical: ChartRange, value: (row: number, col: number
       continue
     }
     const category = cell(r, 0)
+    if (data.categoryGaps) {
+      data.categoryGaps.push(category.kind === 'empty' ? 'blank' : category.kind === 'error' ? 'error'
+        : category.kind === 'text' && !category.text && (!formula || read(formula, r, 0)) ? 'formulaEmpty' : undefined)
+    }
     let label = valueText(category)
     if (data.elapsed && !data.problem) {
       const ref = chartCellRef(data, fieldID(0), r - first)
@@ -184,6 +196,10 @@ export function chartData(physical: ChartRange, value: (row: number, col: number
   else if (circular(type) && !data.problem && !data.total) data.problem = 'Pie weights total zero. Include a positive value.'
   else if (circular(type) && !Number.isFinite(data.total)) data.problem = 'Pie total is too large. Rescale the values.'
   if (type === 'doughnut') data.problem = data.problem.replace('pie', 'doughnut').replace('Pie', 'Doughnut')
+  if (type === 'stock' && !data.problem) {
+    data.market = marketPlot(data, display.market)
+    data.problem = data.market.problem
+  }
   if ((type === 'waterfall' || type === 'funnel') && !data.problem) {
     const result = stagePlot(data, type, display.subtotals)
     data.stages = result.stages

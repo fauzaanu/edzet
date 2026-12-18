@@ -20,6 +20,13 @@ export function checkProfile(profile: ChartPreview, data: ChartData, plot: Chart
   if (profile.seedRange !== data.seedRange || (data.effectiveRange && profile.range !== data.effectiveRange)) disagreement('the automatic range')
   if ((profile.orientation === 'rows') !== !!data.rowSeries) disagreement('the series orientation')
   if ((profile.sourceSheet || '') !== (data.sourceSheet || '')) disagreement('the source sheet')
+  const market = data.market?.profile
+  if (market || profile.market) {
+    const remote = profile.market
+    if (!remote || !market || remote.count !== market.count || remote.missing !== market.missing ||
+        !sameNumber(remote.min, market.min) || !sameNumber(remote.max, market.max) ||
+        !sameNumber(remote.maxVolume, market.maxVolume)) disagreement('the stock observations')
+  }
   if (data.stages?.length !== profile.stages?.length) disagreement('the number of stages')
   data.stages?.forEach((stage, i) => {
     const remote = profile.stages?.[i]

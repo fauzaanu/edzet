@@ -23,29 +23,32 @@ const (
 // ChartPreview is a bounded profile for tools. Its unexported drawing inputs
 // stay local to this revision and are never serialized with the workbook.
 type ChartPreview struct {
-	Stages       []Stage              `json:"stages,omitempty"`
-	Distribution *DistributionProfile `json:"distribution,omitempty"`
-	distribution *distributionData
-	SeedRange    string              `json:"seedRange,omitempty"`
-	Orientation  string              `json:"orientation,omitempty"`
-	SourceSheet  string              `json:"sourceSheet,omitempty"`
-	Scale        *ResolvedChartScale `json:"scale,omitempty"`
-	Axes         *ChartAxes          `json:"axes,omitempty"`
-	Range        string              `json:"range"`
-	Fingerprint  string              `json:"fingerprint"`
-	Summary      string              `json:"summary"`
-	Rows         int                 `json:"rows"`
-	Series       int                 `json:"series"`
-	Header       bool                `json:"header"`
-	Cells        int                 `json:"cells"`
-	Included     int                 `json:"included"`
-	Excluded     map[string]int      `json:"excluded"`
-	Min          *float64            `json:"min,omitempty"`
-	Max          *float64            `json:"max,omitempty"`
-	Denominator  *float64            `json:"denominator,omitempty"`
-	Fields       []ChartField        `json:"fields"`
-	Diagnostics  []ChartDiagnostic   `json:"diagnostics,omitempty"`
-	Warnings     []string            `json:"warnings,omitempty"`
+	Market         *MarketProfile `json:"market,omitempty"`
+	categoryColumn int
+	categoryGaps   []string
+	Stages         []Stage              `json:"stages,omitempty"`
+	Distribution   *DistributionProfile `json:"distribution,omitempty"`
+	distribution   *distributionData
+	SeedRange      string              `json:"seedRange,omitempty"`
+	Orientation    string              `json:"orientation,omitempty"`
+	SourceSheet    string              `json:"sourceSheet,omitempty"`
+	Scale          *ResolvedChartScale `json:"scale,omitempty"`
+	Axes           *ChartAxes          `json:"axes,omitempty"`
+	Range          string              `json:"range"`
+	Fingerprint    string              `json:"fingerprint"`
+	Summary        string              `json:"summary"`
+	Rows           int                 `json:"rows"`
+	Series         int                 `json:"series"`
+	Header         bool                `json:"header"`
+	Cells          int                 `json:"cells"`
+	Included       int                 `json:"included"`
+	Excluded       map[string]int      `json:"excluded"`
+	Min            *float64            `json:"min,omitempty"`
+	Max            *float64            `json:"max,omitempty"`
+	Denominator    *float64            `json:"denominator,omitempty"`
+	Fields         []ChartField        `json:"fields"`
+	Diagnostics    []ChartDiagnostic   `json:"diagnostics,omitempty"`
+	Warnings       []string            `json:"warnings,omitempty"`
 
 	xy       *xyPlot
 	plot     *stackPlot
@@ -202,6 +205,10 @@ func PreviewChartContext(ctx context.Context, wb *Workbook, sheet *Sheet, chart 
 		p.SourceSheet = sheet.Name
 	}
 	p.labels = make([]string, p.Rows)
+	if chart.Type == "stock" {
+		p.categoryColumn = columns[0]
+		p.categoryGaps = make([]string, p.Rows)
+	}
 	if chart.Spacing == "elapsed" {
 		p.elapsed = make([]float64, p.Rows)
 	}
@@ -266,6 +273,9 @@ func PreviewChartContext(ctx context.Context, wb *Workbook, sheet *Sheet, chart 
 			i := row - first
 			if field.Role == "category" {
 				p.labels[i] = v.String()
+				if chart.Type == "stock" && (kind == "blank" || kind == "formulaEmpty" || kind == "error") {
+					p.categoryGaps[i] = kind
+				}
 				if p.elapsed != nil {
 					if kind != "number" || !(v.Num >= 61 && v.Num < 2958466) {
 						return nil, fmt.Errorf("%s: elapsed spacing requires a date from 1900-03-01 through 9999-12-31", cell)
@@ -324,6 +334,11 @@ func PreviewChartContext(ctx context.Context, wb *Workbook, sheet *Sheet, chart 
 		}
 	}
 	p.Fingerprint = hex.EncodeToString(h.Sum(nil))
+	if chart.Type == "stock" {
+		if err := p.prepareMarket(chart); err != nil {
+			return nil, err
+		}
+	}
 	if StageChart(chart.Type) {
 		if err := p.prepareStages(chart); err != nil {
 			return nil, err
@@ -359,6 +374,9 @@ func PreviewChartContext(ctx context.Context, wb *Workbook, sheet *Sheet, chart 
 	p.Summary = fmt.Sprintf("%s · %d %s · %d of %d %s included", scope, p.Rows, rowUnit, p.Included, p.Rows*p.Series, valueUnit)
 	if xyChart(chart.Type) {
 		p.Summary = fmt.Sprintf("%s · %d rows · %d of %d points included", p.Range, p.Rows, p.Included, p.Rows*p.Series)
+	}
+	if p.Market != nil {
+		p.Summary = fmt.Sprintf("%s · %d of %d complete observations", scope, p.Market.Count, p.Rows)
 	}
 	if p.Header && p.Orientation == "rows" {
 		p.Summary += " · first column is a header"
@@ -419,6 +437,7 @@ func (p *ChartPreview) ProfileOnly() *ChartPreview {
 	out.xy = nil
 	out.plot = nil
 	out.labels = nil
+	out.categoryGaps = nil
 	out.elapsed = nil
 	out.columns = nil
 	return &out

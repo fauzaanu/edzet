@@ -2,6 +2,7 @@
   import { circular, chartSummary, pieSlices, reasons, type ChartData, type ChartType } from './chart'
   import type { ChartLayer, ChartPlot } from './chartLayers'
   import { pageSize, type ChartReview } from './chartReview.svelte'
+  import MarketView from './MarketView.svelte'
   import StageView from './StageView.svelte'
   import DistributionView from './DistributionView.svelte'
   import XYPlot from './XYPlot.svelte'
@@ -166,6 +167,8 @@
   {#if data.legacyReview}<p class="review">{data.legacyReview}</p>{/if}
   {#if data.problem || plot.problem}
     <p class="review" role="alert">{data.problem || plot.problem}</p>
+  {:else if data.market}
+    <MarketView {data} market={data.market} palette={plot.palette} label={description || title || 'Stock chart'} {ondrill} />
   {:else if data.stages}
     <StageView {data} stages={data.stages} palette={plot.palette} label={description || title || type + ' chart'} funnel={type === 'funnel'} {ondrill} />
   {:else if data.distribution}
