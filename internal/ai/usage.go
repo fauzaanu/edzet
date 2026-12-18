@@ -34,16 +34,24 @@ type QuotaWindow struct {
 	Paused bool `json:"paused,omitempty"`
 }
 
+// CreditBalance is the provider's remaining credit in major currency units.
+type CreditBalance struct {
+	Amount   float64 `json:"amount"`
+	Currency string  `json:"currency"`
+}
+
 type HarnessUsage struct {
-	Harness   string        `json:"harness"`
-	Label     string        `json:"label"`
-	Available bool          `json:"available"`
-	Plan      string        `json:"plan"`
-	Quota     []QuotaWindow `json:"quota"`
-	// ObservedAt is when the CLI reported Quota. Claude Code reports it only
+	Harness                string         `json:"harness"`
+	Label                  string         `json:"label"`
+	Available              bool           `json:"available"`
+	Plan                   string         `json:"plan"`
+	Quota                  []QuotaWindow  `json:"quota"`
+	Balance                *CreditBalance `json:"balance,omitempty"`
+	PermissionsUnavailable bool           `json:"permissionsUnavailable,omitempty"`
+	// ObservedAt is when the provider reported usage. Claude Code reports it only
 	// while it runs, so this can be older than CheckedAt.
 	ObservedAt string `json:"observedAt,omitempty"`
-	// Unavailable explains why Quota is empty.
+	// Unavailable explains why the provider reported no usage.
 	Unavailable string `json:"unavailable,omitempty"`
 	CheckedAt   string `json:"checkedAt"`
 }
@@ -75,6 +83,10 @@ type usageFlight struct {
 func cloneUsage(usage []HarnessUsage) []HarnessUsage {
 	out := slices.Clone(usage)
 	for i := range out {
+		if balance := out[i].Balance; balance != nil {
+			copy := *balance
+			out[i].Balance = &copy
+		}
 		out[i].Quota = slices.Clone(out[i].Quota)
 		if out[i].Quota == nil {
 			out[i].Quota = []QuotaWindow{}
@@ -110,7 +122,6 @@ func (r *Runner) Usage(ctx context.Context) ([]HarnessUsage, error) {
 		return usage, nil
 	}
 	flight := r.usageFlight
-	generation := r.usageGeneration
 	if flight == nil {
 		flight = &usageFlight{done: make(chan struct{})}
 		r.usageFlight = flight
@@ -124,10 +135,12 @@ func (r *Runner) Usage(ctx context.Context) ([]HarnessUsage, error) {
 			flight.result = r.readUsage(probeCtx)
 			r.usageMu.Lock()
 			// A reading that missed a provider change is not reused.
-			if probeCtx.Err() == nil && generation == r.usageGeneration {
-				r.usageCached, r.usageAt = flight.result, time.Now()
+			if r.usageFlight == flight {
+				if probeCtx.Err() == nil {
+					r.usageCached, r.usageAt = flight.result, time.Now()
+				}
+				r.usageFlight = nil
 			}
-			r.usageFlight = nil
 			r.usageMu.Unlock()
 			close(flight.done)
 		}()

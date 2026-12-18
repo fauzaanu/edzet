@@ -1,43 +1,84 @@
 <script module lang="ts">
   /**
-   * `sidebar`: a compact footer, one quota line per CLI; click opens the detail popover.
+   * `sidebar`: a provider summary that expands in place above the workspace tools.
    * `compact`: the same quota lines with no footer chrome, for inline summaries.
    * `inline`: the full detail view (every window, plans, resets, refresh) laid out in place.
    */
   export type UsageMode = 'sidebar' | 'compact' | 'inline'
+
+  // Share display preferences across usage views. Never persist reports or balances.
+  const visibilityKey = 'edzet:usage:hidden'
+  function loadHidden(): string[] {
+    try {
+      const stored = JSON.parse(localStorage.getItem(visibilityKey) ?? '[]')
+      if (Array.isArray(stored)) return stored.filter(id => typeof id === 'string')
+    } catch { /* Storage is optional. */ }
+    return []
+  }
+  let hidden = $state.raw(loadHidden())
+
+  function setHidden(id: string, hide: boolean) {
+    hidden = hide ? [...hidden, id] : hidden.filter(item => item !== id)
+    try { localStorage.setItem(visibilityKey, JSON.stringify(hidden)) } catch { /* Session only. */ }
+  }
 </script>
 
 <script lang="ts">
-  import { RefreshCw, RotateCw } from '@lucide/svelte'
-  import { onMount } from 'svelte'
+  import { ChevronDown, ChevronUp, Eye, EyeOff, RefreshCw, RotateCw } from '@lucide/svelte'
+  import { onMount, tick } from 'svelte'
   import { ai, type HarnessUsage, type QuotaWindow } from '../api/ai'
-  import { bindingQuota, clampPercent, periodName, quotaGroups, quotaSummary, quotaTone, untilReset, usageHarness, usageName } from '../ai/quota'
+  import { bindingQuota, clampPercent, periodName, quotaGroups, quotaSummary, quotaTone, untilReset, usageBalance, usageHarness, usageName } from '../ai/quota'
   import { t, uiLanguage } from '../i18n.svelte'
-  import { providers } from '../ai/providers'
-  import Popover from './Popover.svelte'
+  import { onProvidersSynced, providers } from '../ai/providers'
+  import { creditReports, refreshCredits } from '../plugins/credits.svelte'
   import ProviderIcon from './ProviderIcon.svelte'
 
   let { mode = 'sidebar' }: { mode?: UsageMode } = $props()
 
-  let usage = $state<HarnessUsage[]>([])
+  let reports = $state<HarnessUsage[]>([])
+  const usage = $derived([...reports, ...creditReports])
+  let request = 0
+  let expanded = $state(false)
+  let trigger = $state<HTMLButtonElement>()
+  let detailList = $state<HTMLDivElement>()
+  const visible = $derived(usage.filter(entry => !hidden.includes(entry.harness)))
+  const concealed = $derived(usage.filter(entry => hidden.includes(entry.harness)))
   let loading = $state(true)
   let failed = $state(false)
   let now = $state(Date.now())
-  const refreshLabel = $derived(t('refresh') + ' · ' + t('quotaTitle'))
+  const refreshLabel = $derived(t('refresh') + ' · ' + t('usageTitle'))
   // Names and marks come from the provider list, so plugin providers show theirs.
   const name = (entry: HarnessUsage) => usageName(entry, providers)
 
+  async function expand(id: string) {
+    expanded = true
+    trigger?.focus()
+    await tick()
+    detailList?.querySelector(`[data-provider="${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'nearest' })
+  }
+
+  async function changeVisibility(event: MouseEvent, id: string, hide: boolean) {
+    setHidden(id, hide)
+    // The activated control moves between the report and the restoration list.
+    if (event.detail === 0) {
+      await tick()
+      detailList?.querySelector<HTMLButtonElement>(`button[data-provider="${CSS.escape(id)}"]`)?.focus()
+    }
+  }
+
   async function refresh() {
+    const current = ++request
     loading = true
     failed = false
     try {
       const entries = await ai.GetUsage()
-      usage = entries?.filter(entry => entry.available) ?? []
+      if (current !== request) return
+      reports = entries?.filter(entry => entry.available) ?? []
       now = Date.now()
     } catch {
-      failed = true
+      if (current === request) failed = true
     } finally {
-      loading = false
+      if (current === request) loading = false
     }
   }
 
@@ -45,7 +86,11 @@
     void refresh()
     // Keeps reset countdowns current without asking the CLIs again.
     const timer = setInterval(() => { now = Date.now() }, 60_000)
-    return () => clearInterval(timer)
+    const unsubscribe = onProvidersSynced(() => void refresh())
+    return () => {
+      clearInterval(timer)
+      unsubscribe()
+    }
   })
 
   const left = (window: QuotaWindow) => clampPercent(window.leftPercent)
@@ -68,28 +113,36 @@
 
 {#snippet brand(entry: HarnessUsage, size: number)}
   {@const harness = usageHarness(entry, providers)}
-  {#if harness}<ProviderIcon provider={harness} {size} />{/if}
+  <ProviderIcon provider={harness ?? entry.harness} {size} />
 {/snippet}
 
 {#snippet line(entry: HarnessUsage)}
-  {@const window = bindingQuota(entry)}
+  {@const balance = usageBalance(entry)}
+  {@const window = balance || entry.permissionsUnavailable ? undefined : bindingQuota(entry)}
   {@const tone = window && !window.paused ? quotaTone(window.leftPercent) : 'none'}
-  <span class="line" data-tone={tone}>
+  <span class="line" class:plain={!window} data-tone={tone}>
     <span class="brand">{@render brand(entry, 13)}</span>
     <span class="line-name" dir="auto">{name(entry)}</span>
     {#if window}
-      {@render bar(window, name(entry) + ' · ' + periodName(window.period))}
-      <span class="line-value">{window.paused ? '—' : left(window) + '%'}</span>
+      {@const reset = untilReset(window.resetAt, now)}
       <span class="line-period">{window.period}</span>
+      {#if mode === 'sidebar'}
+        <span class="reset">{#if reset && !window.paused}<RotateCw size={10} aria-hidden="true" />{reset}{/if}</span>
+      {/if}
+      <span class="line-value">{window.paused ? '—' : left(window) + '%'}</span>
+      {@render bar(window, name(entry) + ' · ' + periodName(window.period))}
+    {:else if balance}
+      <span class="credit" dir="ltr">{balance}</span>
     {:else}
-      <span class="line-value line-unavailable">{t('quotaUnavailable')}</span>
+      <span class="line-unavailable">{entry.permissionsUnavailable ? t('usagePermissionsUnavailable') : t('quotaUnavailable')}</span>
     {/if}
   </span>
 {/snippet}
 
 {#snippet status()}
   {#if failed}<p class="status" role="alert">{t('usageError')}</p>
-  {:else if !usage.length}<p class="status">{loading ? t('checking') : 'No CLI detected'}</p>{/if}
+  {:else if !usage.length}<p class="status">{loading ? t('checking') : t('usageEmpty')}</p>
+  {:else if !visible.length && !expanded && mode !== 'inline'}<p class="status">{t('usageAllHidden')}</p>{/if}
 {/snippet}
 
 {#snippet windowRow(window: QuotaWindow)}
@@ -107,109 +160,152 @@
   </div>
 {/snippet}
 
-{#snippet details(withHeader: boolean)}
-  <div class="details">
-    {#if withHeader}
-      <header class="details-header">
-        <span class="details-title">{t('quotaTitle')}</span>
-        <button class="ghost icon sm" type="button" aria-label={refreshLabel} title={refreshLabel}
-          disabled={loading} onclick={() => void refresh()}>
-          <RefreshCw size={14} strokeWidth={1.75} aria-hidden="true" class={loading ? 'spinning' : undefined} />
-        </button>
-      </header>
-    {/if}
+{#snippet refreshButton()}
+  <button class="ghost icon sm" type="button" aria-label={refreshLabel} title={refreshLabel}
+    disabled={loading} onclick={() => { void refreshCredits(); void refresh() }}>
+    <RefreshCw size={14} strokeWidth={1.75} aria-hidden="true" class={loading ? 'spinning' : undefined} />
+  </button>
+{/snippet}
+
+{#snippet details()}
+  <div class="details" bind:this={detailList}>
     <div aria-live="polite" aria-busy={loading}>{@render status()}</div>
-    {#each usage as entry (entry.harness)}
+    {#each visible as entry (entry.harness)}
+      {@const balance = usageBalance(entry)}
+      {@const hide = t('usageHide') + ' ' + name(entry)}
       {@const plan = entry.plan.trim()}
       {@const asOf = observed(entry)}
-      <section class="provider" aria-label={name(entry)}>
+      <section class="provider" data-provider={entry.harness} aria-label={name(entry)}>
         <div class="provider-head">
-          <span class="brand">{@render brand(entry, 15)}</span>
-          <span class="provider-name" dir="auto" title={entry.label}>{name(entry)}</span>
-          {#if plan}<span class="pill" dir="auto" title={plan} class:accent={plan !== 'Local CLI' && plan !== 'API'}>{plan}</span>{/if}
+          <div class="provider-info">
+            <span class="brand">{@render brand(entry, 15)}</span>
+            <span class="provider-name" dir="auto" title={entry.label}>{name(entry)}</span>
+            {#if plan}<span class="pill" dir="auto" title={plan} class:accent={plan !== 'Local CLI' && plan !== 'API'}>{plan}</span>{/if}
+          </div>
+          <button type="button" class="ghost icon sm hide" aria-label={hide} title={hide}
+            data-provider={entry.harness} onclick={event => changeVisibility(event, entry.harness, true)}><EyeOff size={14} aria-hidden="true" /></button>
         </div>
+        {#if balance}
+          <div class="balance"><span>{t('usageBalanceLabel')}</span><span class="credit" dir="ltr">{balance}</span></div>
+        {:else if entry.permissionsUnavailable}
+          <p class="unavailable">{t('usagePermissionsUnavailable')}</p>
+        {/if}
         {#if entry.quota?.length}
           {#each quotaGroups(entry) as { group, windows } (group)}
             {#if group}<span class="group-name" dir="auto">{group}</span>{/if}
             {#each windows as window (window.period)}{@render windowRow(window)}{/each}
           {/each}
           {#if asOf}<span class="window-meta">{asOf}</span>{/if}
-        {:else}
+        {:else if !balance && !entry.permissionsUnavailable}
           <p class="unavailable"><span class="window-value">{t('quotaUnavailable')}</span>
             {#if entry.unavailable}<span class="window-meta" dir="auto">{entry.unavailable}</span>{/if}</p>
         {/if}
       </section>
     {/each}
+    {#if concealed.length}
+      <section class="hidden-providers" aria-label={t('usageHidden')}>
+        <h4>{t('usageHidden')}</h4>
+        {#each concealed as entry (entry.harness)}
+          <button class="ghost restore" type="button" aria-label={t('usageShow') + ' ' + name(entry)}
+            data-provider={entry.harness} onclick={event => changeVisibility(event, entry.harness, false)}>
+            {@render brand(entry, 13)}<span class="line-name" dir="auto">{name(entry)}</span>
+            <Eye size={13} aria-hidden="true" />{t('usageShow')}
+          </button>
+        {/each}
+      </section>
+    {/if}
   </div>
 {/snippet}
 
 {#if mode === 'inline'}
-  <div class="usage-inline">{@render details(true)}</div>
+  <div class="usage-inline">
+    <header class="details-header"><span class="details-title">{t('usageTitle')}</span>{@render refreshButton()}</header>
+    {@render details()}
+  </div>
 {:else if mode === 'compact'}
-  <div class="usage-compact" aria-label={t('quotaTitle')} role="group">
+  <div class="usage-compact" aria-label={t('usageTitle')} role="group">
     {@render status()}
-    {#each usage as entry (entry.harness)}<span title={quotaSummary(entry, now)}>{@render line(entry)}</span>{/each}
+    {#each visible as entry (entry.harness)}<span title={quotaSummary(entry, now)}>{@render line(entry)}</span>{/each}
   </div>
 {:else}
-  <section class="sidebar-usage" aria-label={t('quotaTitle')}>
-    {#if usage.length}
-      <Popover label={t('quotaTitle')} title={t('quotaTitle') + '\n' + usage.map(entry => name(entry) + ': ' + quotaSummary(entry, now)).join('\n')}
-        triggerClass="ghost usage-trigger" width="21rem">
-        {#snippet trigger()}
-          {#each usage as entry (entry.harness)}{@render line(entry)}{/each}
-        {/snippet}
-        {#snippet children()}{@render details(true)}{/snippet}
-      </Popover>
-    {:else}
-      <div class="footer-status">{@render status()}</div>
-    {/if}
+  <section class="sidebar-usage" aria-label={t('usageTitle')}>
+    <div class="usage-panel">
+      <header class="details-header">
+        <button class="ghost usage-trigger" type="button" bind:this={trigger}
+          aria-label={t('usageTitle')} aria-expanded={expanded} onclick={() => expanded = !expanded}>
+          {t('usageTitle')}
+          {#if expanded}<ChevronDown size={14} aria-hidden="true" />{:else}<ChevronUp size={14} aria-hidden="true" />{/if}
+        </button>
+        {#if expanded}{@render refreshButton()}{/if}
+      </header>
+      {#if expanded}
+        <div class="usage-scroll">{@render details()}</div>
+      {:else}
+        <div class="usage-scroll summary">
+          {@render status()}
+          {#each visible as entry (entry.harness)}
+            <button type="button" class="ghost summary-row" title={quotaSummary(entry, now)} onclick={() => expand(entry.harness)}>
+              {@render line(entry)}
+            </button>
+          {/each}
+        </div>
+      {/if}
+    </div>
   </section>
 {/if}
 
 <style>
-  /* Footer: keeps its full height so no meter row clips; the file tree scrolls above it. */
   .sidebar-usage {
     flex: none;
-    display: flex;
-    flex-direction: column;
-    padding: 5px 8px;
+    min-inline-size: 0;
+    container: usage / inline-size;
+    padding: 8px 8px 0;
     border-block-start: 1px solid var(--line);
     font-variant-numeric: tabular-nums;
   }
-  .sidebar-usage :global(.usage-trigger) {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    justify-content: stretch;
-    align-content: start;
-    gap: 2px;
-    inline-size: 100%;
-    block-size: auto;
-    min-block-size: 0;
-    padding: 6px;
-    border: 0;
+  .usage-panel {
+    display: flex;
+    flex-direction: column;
+    max-block-size: 52vh;
+    padding: 3px;
+    background: var(--paper);
+    box-shadow: var(--raise-1);
     border-radius: var(--r-control);
+  }
+  .usage-scroll { overflow-y: auto; overscroll-behavior: contain; }
+  .summary { max-block-size: 26vh; }
+  .summary .status { padding: 4px 7px 7px; }
+  .sidebar-usage .usage-trigger {
+    flex: 1;
+    justify-content: space-between;
+    min-block-size: 28px;
+    padding-inline: 6px;
+    color: var(--ink);
     font-size: var(--fs-12);
+    font-weight: 600;
+  }
+  .summary-row {
+    display: block;
+    inline-size: 100%;
+    min-block-size: 0;
+    padding: 4px 6px;
     font-weight: 400;
   }
-  .sidebar-usage :global(.usage-trigger:hover) { background: var(--hover); }
-  .sidebar-usage :global(.usage-trigger[aria-expanded="true"]:enabled) {
-    background: var(--surface);
-    box-shadow: inset 0 0 0 1px var(--line);
+  .reset { display: flex; align-items: center; justify-content: end; gap: 3px; font-size: var(--fs-11); }
+  .sidebar-usage .line { grid-template-columns: 13px minmax(0, 1fr) auto auto auto; gap: 4px 5px; }
+  /* Keep a long quota period from taking the provider's entire column. */
+  .sidebar-usage .line-period { max-inline-size: max(6ch, 100cqi - 254px); }
+  .sidebar-usage .line .bar { grid-column: 1 / -1; block-size: 3px; }
+  @container usage (max-width: 220px) {
+    .sidebar-usage .line { grid-template-columns: 13px minmax(0, 1fr) auto auto; gap: 2px 4px; }
+    .reset { grid-column: 2 / -1; grid-row: 2; }
+    .reset:empty { display: none; }
+    .sidebar-usage .line-unavailable { grid-column: 2 / -1; grid-row: 2; text-align: start; }
+    .sidebar-usage .line .line-value { min-inline-size: 0; }
   }
-  .footer-status { padding: 4px 6px; }
-
-  /* The detail popover sits on the elevated surface, not glass. */
-  .sidebar-usage :global([popover]) {
-    padding: 0;
-    background: var(--elevated);
-    backdrop-filter: none;
-    border: 0;
-    border-radius: var(--r-card);
-    box-shadow: var(--raise-popover);
-    max-inline-size: calc(100vw - 24px);
-    max-block-size: calc(100vh - 32px);
-    overflow-y: auto;
-  }
+  .sidebar-usage .line-value { min-inline-size: 30px; font-weight: 600; }
+  .usage-compact .line-period { order: 2; }
+  .usage-compact .line-value { order: 1; }
 
   .line {
     display: grid;
@@ -230,7 +326,11 @@
   .line[data-tone="warning"] .line-value { color: var(--warning); }
   .line[data-tone="danger"] .line-value { color: var(--danger); }
   .line[data-tone="none"] .line-value { color: var(--quiet); }
-  .line-unavailable { grid-column: 3 / -1; font-size: var(--fs-11); }
+  .line.plain, .sidebar-usage .line.plain { grid-template-columns: 13px minmax(0, 1fr) fit-content(57%); gap: 5px; }
+  .line-unavailable, .credit { white-space: normal; overflow-wrap: anywhere; text-align: end; }
+  .line-unavailable { font-size: var(--fs-11); }
+  .credit { color: var(--ink); font-weight: 600; }
+  .balance { display: flex; flex-wrap: wrap; gap: 4px; justify-content: space-between; font-size: var(--fs-12); color: var(--muted); }
 
   .brand { display: inline-grid; place-items: center; flex: none; color: var(--ink); }
 
@@ -261,10 +361,29 @@
     grid-template-columns: minmax(0, 1fr);
     grid-auto-rows: max-content;
     align-content: start;
-    padding: 0 14px;
     font-variant-numeric: tabular-nums;
   }
-  .usage-inline .details { padding: 0; }
+  .sidebar-usage .details { padding: 3px 4px 4px; }
+  .sidebar-usage .details-header { flex: none; min-block-size: 0; border: 0; }
+  .sidebar-usage .provider {
+    padding: 7px 9px 10px;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--r-control);
+  }
+  .sidebar-usage .provider-name {
+    max-inline-size: calc(100% - 24px);
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .sidebar-usage .provider-head .pill {
+    max-inline-size: 100%;
+    block-size: auto;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .sidebar-usage .provider + .provider { margin-block-start: 7px; }
+  .sidebar-usage .details .status { padding: 6px 4px; }
   .details-header {
     display: flex;
     align-items: center;
@@ -278,11 +397,13 @@
   .details-header :global(.spinning) { animation: spin 900ms linear infinite; }
   .provider { display: grid; grid-template-columns: minmax(0, 1fr); gap: 9px; padding-block: 12px; }
   .provider + .provider { border-block-start: 1px solid var(--line); }
-  .provider-head { display: flex; align-items: center; gap: 8px; min-inline-size: 0; }
+  .provider-head { display: flex; align-items: start; gap: 4px; }
+  .provider-info { display: flex; min-inline-size: 0; min-block-size: var(--h-compact); flex-wrap: wrap; align-items: center; gap: 3px 6px; }
   .provider-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); font-size: var(--fs-13); font-weight: 600; }
+  .provider-head .hide { flex: none; margin-inline-start: auto; margin-inline-end: -4px; color: var(--muted); }
+  .provider-head .hide:hover { color: var(--ink); }
   .provider-head .pill {
     display: block;
-    margin-inline-start: auto;
     max-inline-size: 55%;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -299,7 +420,11 @@
   .window-meta { overflow-wrap: anywhere; color: var(--muted); font-size: var(--fs-11); }
   .group-name { margin-block-end: -6px; overflow-wrap: anywhere; color: var(--muted); font-size: var(--fs-11); font-weight: 600; }
   .unavailable { display: grid; gap: 2px; margin: 0; font-size: var(--fs-12); }
-  .status { padding: 2px 0; color: var(--quiet); font-size: var(--fs-12); }
+  .hidden-providers { margin-block-start: 4px; }
+  .hidden-providers h4 { margin: 0; padding: 5px 4px; color: var(--muted); font-size: var(--fs-11); font-weight: 500; }
+  .restore { inline-size: 100%; padding: 4px; color: var(--accent); font-size: var(--fs-12); }
+  .restore .line-name { flex: 1; }
+  .status { margin: 0; padding: 2px 0; color: var(--quiet); font-size: var(--fs-12); }
 
   @keyframes spin { to { transform: rotate(360deg); } }
   @media (prefers-reduced-motion: reduce) {

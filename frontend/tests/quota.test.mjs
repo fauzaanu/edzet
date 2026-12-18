@@ -2,7 +2,7 @@
 // Run with: npm test
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { bindingQuota, periodName, quotaGroups, quotaSummary, quotaTone, untilReset } from '../src/lib/ai/quota.ts'
+import { bindingQuota, periodName, quotaGroups, quotaSummary, quotaTone, untilReset, usageBalance } from '../src/lib/ai/quota.ts'
 
 const agy = {
   harness: 'agy', label: 'Antigravity', available: true, plan: 'Local CLI', checkedAt: '',
@@ -40,4 +40,13 @@ test('labels and summaries speak in quota left', () => {
   assert.match(summary, /Claude and GPT models 5h not in effect/)
   assert.doesNotMatch(summary, /run/)
   assert.equal(quotaSummary({ ...agy, quota: [], unavailable: 'No source.' }, now), 'Unavailable: No source.')
+})
+
+test('usage distinguishes credit, permissions and quota windows', () => {
+  const entry = { balance: { amount: 0, currency: 'USD' } }
+  assert.equal(usageBalance(entry), '$0.00')
+  assert.equal(usageBalance({ balance: { amount: -3, currency: 'EUR' } }), '-€3.00')
+  assert.equal(usageBalance({ balance: { amount: Infinity, currency: 'USD' } }), '')
+  assert.equal(quotaSummary({ permissionsUnavailable: true }, 0), 'Permissions unavailable')
+  assert.equal(quotaSummary({ ...entry, quota: [{ period: '5h', leftPercent: 30 }] }, 0), '$0.00 · 5h 30% left')
 })

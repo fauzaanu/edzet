@@ -425,27 +425,45 @@ export function createClient(api) {
   }
 
   /** The key's own limits from GET /key. */
-  async function keyInfo() {
-    const key = await secret()
-    const response = await send('/key', { key })
+  async function keyInfo(key) {
+    const response = await send('/key', { key, timeoutMs: 8000 })
     if (response.status !== 200) throw statusError(response.status, response.text, key, false)
     try { return JSON.parse(response.text).data ?? {} } catch { throw new Error(NO_CONNECTION) }
   }
 
-  async function quota() {
-    const info = await keyInfo()
-    if (typeof info.limit === 'number' && info.limit > 0) {
-      const left = typeof info.limit_remaining === 'number' ? info.limit_remaining : info.limit - (Number(info.usage) || 0)
-      return { plan: 'API', windows: [{ label: 'Credit', percentLeft: Math.max(0, Math.min(100, 100 * left / info.limit)) }] }
+  async function credits(key) {
+    const response = await send('/credits', { key, timeoutMs: 8000 })
+    if (response.status === 401 || response.status === 403) return { permissionsUnavailable: true }
+    if (response.status !== 200) throw statusError(response.status, response.text, key, false)
+    let data
+    try { data = JSON.parse(response.text)?.data } catch { /* Invalid response. */ }
+    if (!Number.isFinite(data?.total_credits) || !Number.isFinite(data?.total_usage)) {
+      throw new Error('OpenRouter returned no valid credit balance.')
     }
-    return { plan: 'API', unavailable: 'OpenRouter bills per request and has no quota window.' }
+    return { balance: { amount: data.total_credits - data.total_usage, currency: 'USD' } }
+  }
+
+  async function quota() {
+    const key = await secret()
+    // The key's spending cap is independent of the account's remaining credits.
+    const [account, info] = await Promise.all([
+      credits(key).catch(error => ({ unavailable: error.message })),
+      keyInfo(key).catch(() => null),
+    ])
+    const result = { plan: 'API', ...account }
+    if (Number.isFinite(info?.limit) && info.limit > 0) {
+      const left = Number.isFinite(info.limit_remaining) ? info.limit_remaining
+        : Number.isFinite(info.usage) ? info.limit - info.usage : null
+      if (left !== null) result.windows = [{ label: 'Key limit', percentLeft: Math.max(0, Math.min(100, 100 * left / info.limit)) }]
+    }
+    return result
   }
 
   return {
     run,
     generateImage,
     quota,
-    keyInfo,
+    keyInfo: async () => keyInfo(await secret()),
     listModels: async () => (await loadCatalog()).models,
     /** Forgets the catalog, so the next listing asks again. */
     forget() { generation++; catalog = null },

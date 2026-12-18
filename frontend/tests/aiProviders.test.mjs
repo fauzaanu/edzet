@@ -143,6 +143,34 @@ test('provider calls answer status, models and quota with bounded JSON', async (
   assert.match(answer('x1')[2], /not registered/)
 })
 
+test('provider quota keeps finite credit balances alongside limits and validates permission status', async () => {
+  let result
+  const dispose = globalThis.__api.ai.registerProvider({
+    id: 'credits', name: 'Credits', defaultModel: 'm', status: async () => ({ configured: true }),
+    listModels: async () => [], run: async () => {}, quota: async () => result,
+  })
+  try {
+    const query = async value => {
+      result = value
+      resolved.length = 0
+      await h.plugins.runProviderCall({ callId: 'credits', pluginId: 'echo', providerId: 'credits', op: 'quota' })
+      return JSON.parse(resolved[0][1])
+    }
+    const windows = [{ label: 'Daily', percentLeft: 25 }]
+    assert.deepEqual(await query({ balance: { amount: 0, currency: 'usd', extra: 'ignored' }, windows }),
+      { balance: { amount: 0, currency: 'USD' }, windows })
+    assert.deepEqual(await query({ balance: { amount: -1.2, currency: 'EUR' }, permissionsUnavailable: true }),
+      { balance: { amount: -1.2, currency: 'EUR' } })
+    assert.deepEqual(await query({ permissionsUnavailable: true }), { permissionsUnavailable: true })
+    for (const amount of [NaN, Infinity, null, '3', undefined]) {
+      assert.deepEqual(await query({ balance: { amount, currency: 'USD' }, permissionsUnavailable: 'yes' }), {})
+    }
+    assert.deepEqual(await query({ balance: { amount: 2, currency: 'US$' } }), {})
+  } finally {
+    dispose()
+  }
+})
+
 test('a run streams in order, flushes before a tool call and resolves with an empty result', async () => {
   streams.length = 0
   toolCalls.length = 0

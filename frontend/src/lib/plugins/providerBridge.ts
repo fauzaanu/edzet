@@ -149,13 +149,19 @@ function modelsValue(value: unknown): AIProviderModel[] {
   return models
 }
 
-function quotaValue(value: unknown): AIProviderQuota {
+export function quotaValue(value: unknown): AIProviderQuota {
   const quota = (value ?? {}) as Partial<AIProviderQuota>
   const result: AIProviderQuota = {}
   const plan = text(quota.plan, 40)
   if (plan) result.plan = plan
   const unavailable = text(quota.unavailable, 200)
   if (unavailable) result.unavailable = unavailable
+  const { amount, currency } = quota.balance ?? {}
+  if (typeof amount === 'number' && Number.isFinite(amount) && typeof currency === 'string' && /^[a-z]{3}$/i.test(currency)) {
+    result.balance = { amount, currency: currency.toUpperCase() }
+  } else if (quota.permissionsUnavailable === true) {
+    result.permissionsUnavailable = true
+  }
   if (Array.isArray(quota.windows)) {
     result.windows = quota.windows.slice(0, 16).flatMap(raw => {
       const label = text(raw?.label, 40)

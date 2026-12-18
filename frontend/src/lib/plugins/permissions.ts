@@ -38,7 +38,7 @@ const grants: Record<string, string[]> = {
   'voice:provider': ['voice.registerProvider'],
   'ui:css': ['ui.injectCSS'],
   'ui:chrome': ['ui.registerMastheadButton', 'ui.registerPanel', 'ui.registerDocumentView', 'ui.registerSelectionAction',
-    'ui.registerExportFormat', 'ui.registerStatusItem', 'ui.registerContextMenuItem', 'ui.registerSidebarBadge',
+    'ui.registerExportFormat', 'ui.registerStatusItem', 'ui.registerCreditBalance', 'ui.registerContextMenuItem', 'ui.registerSidebarBadge',
     'ui.openModal', 'ui.confirm', 'ui.showQuickPick', 'ui.notify', 'commands.registerSlashCommand',
     'commands.registerCommand', 'editor.registerBlockRenderer',
     // What a plugin draws in the page: live blocks, hover cards, margin marks, folds and inline widgets.

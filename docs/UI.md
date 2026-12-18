@@ -56,7 +56,7 @@ macOS Wails v3 renders in WKWebView (WebKit), not Chromium. Follow these rules i
 - Files view beside Search files can limit the list to pinned, current and working files. It also controls compact rows and project counts. Remember these preferences locally. Keep missing folders marked even when counts are hidden.
 - Switching folders saves unsaved edits and keeps chat turns alive. Keep the active project’s monogram, Add menu, file counts by type and unarchived top-level chat count when collapsed. Omit zero counts in that summary. Inactive cards switch projects with one click anywhere on the row, with a switch icon on the left and the total file count on the right. Keep management actions in the project context menu. Add folder in the Files header appends a folder. Remove from sidebar never deletes files.
 - Appearance → General and the agent appearance tool share `activeProjectColor` and `inactiveProjectColor`. Each accepts a `#RRGGBB` background or an empty string to restore the theme default.
-- Show quota left per AI CLI (percent left, window, and reset time) in the Files sidebar footer and its popover, never Edzet run or token counts (see [docs/AI_RUNTIME.md](AI_RUNTIME.md) for quota sources). Show `Unavailable` with the reason when a CLI reports none.
+- Keep Usage in the Files sidebar footer. Expand it in place for all windows, reset times, credit balances, refresh, and controls to hide and restore providers. Store only hidden IDs locally. Show provider-reported amounts and quotas (see [AI runtime](AI_RUNTIME.md)), with `Permissions unavailable` for denied balance access and `Unavailable` with a reason for missing data.
 
 ## Browser controls
 

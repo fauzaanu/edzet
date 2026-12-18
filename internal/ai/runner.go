@@ -144,7 +144,6 @@ type Runner struct {
 	providerHost    ProviderHost
 	providerSecrets func(pluginID string) []string
 	providerSync    sync.Mutex
-	usageGeneration int
 	// observers hear about every run that ends. See OnTerminal.
 	observers []func(Terminal)
 }

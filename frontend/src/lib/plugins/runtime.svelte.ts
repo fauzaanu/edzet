@@ -36,6 +36,7 @@ import {
 import {
   maxVoiceProvidersPerPlugin, registeredVoiceProvider, type RegisteredVoiceProvider,
 } from './voiceBridge'
+import { registerCreditBalance } from './credits.svelte'
 import { notifyProvidersSynced } from '../ai/providers'
 import { Events } from '@wailsio/runtime'
 import { cleanStylesheet, sanitizePluginHTML, scopeStylesheet, targetsCoreChrome, validScope } from './sanitize'
@@ -48,7 +49,7 @@ import type {
   InlineActionContext, InlineActionDefinition, InputRule, MastheadButton, MessageActionDefinition, ModalDefinition,
   NetRequestOptions, NetResponse, NetServerSentEvent, NetStreamHandle, NetStreamOptions, OAuthOptions, OAuthResult,
   PluginWebSocket, PanelDefinition, PanelHandle, PluginCommand, PluginEditorAPI, PluginModule, PublisherDefinition, QuickPickItem,
-  QuickPickOptions, SelectionAction, SettingsScope, SidebarBadge, SlashCommand, StatusItemDefinition, StatusItemHandle,
+  CreditBalanceDefinition, QuickPickOptions, SelectionAction, SettingsScope, SidebarBadge, SlashCommand, StatusItemDefinition, StatusItemHandle,
   IndexedDocument, IndexFilter, JobContext, JobRunContext, SearchDocumentsOptions, SearchProvider, SearchProviderMatch, VaultTask, VisibilityContext, When,
   SettingsTabContext, SettingsTabDefinition, VoiceProviderDefinition, VoiceState, WorkspacePageDefinition, WorkspacePageHandle, WorkspaceTabDefinition, WorkspaceTabHandle,
 } from './types'
@@ -2781,6 +2782,12 @@ class PluginRuntime {
           const entry: ExportFormatEntry = { key: key('export', requireId(format.id, 'An export format')), pluginId: id,
             label: requireLabel(format.label, 'An export format label'), ext, color, run: requireFunction(format.run, 'run') }
           return this.register(instance, () => this.exportFormats, next => { this.exportFormats = next }, entry)
+        },
+        registerCreditBalance: (source: CreditBalanceDefinition) => {
+          const harness = key('credit', requireId(source?.id, 'A credit balance'))
+          const label = requireText(source.label, 'A credit balance label', 40)
+          const read = requireFunction(source.read, 'read').bind(source)
+          return this.track(instance, registerCreditBalance(harness, label, read))
         },
         registerStatusItem: (item: StatusItemDefinition): StatusItemHandle => {
           let entry: StatusItemEntry = { key: key('status', requireId(item?.id, 'A status item')), pluginId: id,

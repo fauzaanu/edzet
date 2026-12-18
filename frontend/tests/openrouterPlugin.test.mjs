@@ -286,14 +286,48 @@ test('images come from chat completions or the Images API', async () => {
   assert.equal((await image(client.IMAGE_MODEL)).failure, 'OpenRouter returned no supported image within 16 MiB.')
 })
 
-test('quota reads GET /key', async () => {
+test('quota distinguishes the account balance from the API key spending cap', async () => {
+  const paths = []
   respond = (entry, res) => {
-    assert.deepEqual([entry.method, entry.url, entry.headers.authorization], ['GET', '/api/v1/key', 'Bearer ' + KEY])
-    json(res, 200, { data: { limit: 20, limit_remaining: 5 } })
+    assert.deepEqual([entry.method, entry.headers.authorization], ['GET', 'Bearer ' + KEY])
+    paths.push(entry.url)
+    json(res, 200, { data: entry.url === '/api/v1/key'
+      ? { limit: 20, limit_remaining: 5 }
+      : { total_credits: 100.5, total_usage: 25.75 } })
   }
-  assert.deepEqual((await call('quota')).result, { plan: 'API', windows: [{ label: 'Credit', percentLeft: 25 }] })
-  respond = (_, res) => json(res, 200, { data: { limit: null } })
-  assert.deepEqual((await call('quota')).result, { plan: 'API', unavailable: 'OpenRouter bills per request and has no quota window.' })
+  assert.deepEqual((await call('quota')).result, {
+    plan: 'API', balance: { amount: 74.75, currency: 'USD' }, windows: [{ label: 'Key limit', percentLeft: 25 }],
+  })
+  assert.deepEqual(paths.sort(), ['/api/v1/credits', '/api/v1/key'])
+})
+
+test('quota preserves zero and negative balances even when key info fails', async () => {
+  for (const amount of [0, -0.125]) {
+    respond = (entry, res) => entry.url === '/api/v1/key'
+      ? json(res, 500, {})
+      : json(res, 200, { data: { total_credits: 10, total_usage: 10 - amount } })
+    assert.deepEqual((await call('quota')).result, { plan: 'API', balance: { amount, currency: 'USD' } })
+  }
+})
+
+test('quota signals missing permissions without exposing response bodies or losing key limits', async () => {
+  for (const code of [401, 403]) {
+    respond = (entry, res) => entry.url === '/api/v1/key'
+      ? json(res, 200, { data: { limit: 20, usage: 5 } })
+      : json(res, code, { error: { message: KEY } })
+    assert.deepEqual((await call('quota')).result, {
+      plan: 'API', permissionsUnavailable: true, windows: [{ label: 'Key limit', percentLeft: 75 }],
+    })
+  }
+})
+
+test('malformed credits and server errors do not masquerade as zero or denied access', async () => {
+  for (const status of [200, 500]) {
+    respond = (_, res) => json(res, status, { data: { total_credits: 30, total_usage: null }, error: { message: KEY } })
+    const { result } = await call('quota')
+    assert.deepEqual(Object.keys(result).sort(), ['plan', 'unavailable'])
+    assert.ok(result.unavailable && !result.unavailable.includes(KEY))
+  }
 })
 
 test('the settings page saves, tests and clears the key without ever showing it', async () => {

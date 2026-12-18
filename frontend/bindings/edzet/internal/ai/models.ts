@@ -12,6 +12,14 @@ export interface ChatMessage {
     "text": string;
 }
 
+/**
+ * CreditBalance is the provider's remaining credit in major currency units.
+ */
+export interface CreditBalance {
+    "amount": number;
+    "currency": string;
+}
+
 export interface Event {
     "runId": string;
     "sequence": number;
@@ -63,15 +71,17 @@ export interface HarnessUsage {
     "available": boolean;
     "plan": string;
     "quota": QuotaWindow[] | null;
+    "balance"?: CreditBalance | null;
+    "permissionsUnavailable"?: boolean;
 
     /**
-     * ObservedAt is when the CLI reported Quota. Claude Code reports it only
+     * ObservedAt is when the provider reported usage. Claude Code reports it only
      * while it runs, so this can be older than CheckedAt.
      */
     "observedAt"?: string;
 
     /**
-     * Unavailable explains why Quota is empty.
+     * Unavailable explains why the provider reported no usage.
      */
     "unavailable"?: string;
     "checkedAt": string;

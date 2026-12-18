@@ -4,6 +4,7 @@
 export type {
     ChatAttachment,
     ChatMessage,
+    CreditBalance,
     Event,
     Harness,
     HarnessUsage,

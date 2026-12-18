@@ -187,7 +187,8 @@ func (r *Runner) SyncPluginProviders(list []ProviderInfo) {
 	r.mu.Unlock()
 	r.usageMu.Lock()
 	r.usageCached = nil
-	r.usageGeneration++
+	// The next caller needs the new provider list even during a startup probe.
+	r.usageFlight = nil
 	r.usageMu.Unlock()
 }
 
@@ -553,7 +554,9 @@ func (d *pluginDriver) RunImage(ctx context.Context, req Request, emit func(Even
 	return nil
 }
 
-// Usage reports the quota the provider itself reports.
+var currencyCode = regexp.MustCompile(`^[A-Za-z]{3}$`)
+
+// Usage reports the provider's remaining credits and quota windows.
 func (d *pluginDriver) Usage(ctx context.Context) (HarnessUsage, error) {
 	usage := HarnessUsage{Harness: d.ID(), Label: d.info.Name, Available: d.Available(ctx), Quota: []QuotaWindow{}}
 	if !usage.Available {
@@ -571,13 +574,23 @@ func (d *pluginDriver) Usage(ctx context.Context) (HarnessUsage, error) {
 			PercentLeft float64 `json:"percentLeft"`
 			ResetsAt    string  `json:"resetsAt"`
 		} `json:"windows"`
-		Unavailable string `json:"unavailable"`
+		Balance *struct {
+			Amount   *float64 `json:"amount"`
+			Currency string   `json:"currency"`
+		} `json:"balance"`
+		PermissionsUnavailable bool   `json:"permissionsUnavailable"`
+		Unavailable            string `json:"unavailable"`
 	}
 	if err := d.ask(ctx, "quota", &quota); err != nil {
 		usage.Unavailable = cmp.Or(d.clean(err.Error(), maxProviderStatus), d.info.Name+" reports no quota.")
 		return usage, err
 	}
 	usage.Plan = cmp.Or(d.clean(quota.Plan, 40), usage.Plan)
+	if b := quota.Balance; b != nil && b.Amount != nil && currencyCode.MatchString(b.Currency) {
+		usage.Balance = &CreditBalance{Amount: *b.Amount, Currency: strings.ToUpper(b.Currency)}
+	} else {
+		usage.PermissionsUnavailable = quota.PermissionsUnavailable
+	}
 	for _, window := range quota.Windows[:min(len(quota.Windows), maxProviderWindows)] {
 		if math.IsNaN(window.PercentLeft) {
 			continue
@@ -588,10 +601,10 @@ func (d *pluginDriver) Usage(ctx context.Context) (HarnessUsage, error) {
 		}
 		usage.Quota = append(usage.Quota, item)
 	}
-	if len(usage.Quota) == 0 {
-		usage.Unavailable = cmp.Or(d.clean(quota.Unavailable, maxProviderStatus), d.info.Name+" reports no quota.")
-	} else {
+	if usage.Balance != nil || len(usage.Quota) > 0 {
 		usage.ObservedAt = time.Now().UTC().Format(time.RFC3339)
+	} else if !usage.PermissionsUnavailable {
+		usage.Unavailable = cmp.Or(d.clean(quota.Unavailable, maxProviderStatus), d.info.Name+" reports no quota.")
 	}
 	return usage, nil
 }

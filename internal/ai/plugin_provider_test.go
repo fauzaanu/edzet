@@ -397,6 +397,47 @@ func TestPluginProviderStopSilenceDisableAndErrors(t *testing.T) {
 	}
 }
 
+func TestPluginProviderCreditBalance(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	for _, tc := range []struct {
+		name, quota         string
+		balance             *ai.CreditBalance
+		denied, unavailable bool
+	}{
+		{"zero", `{"balance":{"amount":0,"currency":"usd"}}`, &ai.CreditBalance{Amount: 0, Currency: "USD"}, false, false},
+		{"debt", `{"balance":{"amount":-3.42,"currency":"EUR"},"permissionsUnavailable":true}`, &ai.CreditBalance{Amount: -3.42, Currency: "EUR"}, false, false},
+		{"permission", `{"permissionsUnavailable":true}`, nil, true, false},
+		{"missing amount", `{"balance":{"currency":"USD"}}`, nil, false, true},
+		{"invalid currency", `{"balance":{"amount":42,"currency":"???!!"}}`, nil, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newPlugRig(t)
+			r.quota = tc.quota
+			read := func() ai.HarnessUsage {
+				rows, err := r.runner.Usage(t.Context())
+				if err != nil {
+					t.Fatal(err)
+				}
+				return rows[len(rows)-1]
+			}
+			row := read()
+			if row.Harness != plugID || row.PermissionsUnavailable != tc.denied || (row.Unavailable != "") != tc.unavailable ||
+				(row.ObservedAt != "") != (tc.balance != nil) || (row.Balance == nil) != (tc.balance == nil) {
+				t.Fatalf("usage: %+v", row)
+			}
+			if tc.balance != nil {
+				if *row.Balance != *tc.balance {
+					t.Fatalf("balance: %+v", row.Balance)
+				}
+				row.Balance.Amount++
+				if *read().Balance != *tc.balance {
+					t.Fatal("caller modified cached balance")
+				}
+			}
+		})
+	}
+}
+
 func TestPluginProviderListingUsageAndImage(t *testing.T) {
 	r := newPlugRig(t)
 	var found ai.Harness

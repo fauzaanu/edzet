@@ -802,6 +802,15 @@ export interface ExportFormatDefinition {
 /** A part of Edzet's own status strip that a plugin's status item can stand in for. */
 export type CoreStatusSlot = 'document-stats'
 
+export type CreditReport = Pick<AIProviderQuota, 'balance' | 'permissionsUnavailable' | 'unavailable'>
+
+export interface CreditBalanceDefinition {
+  id: string
+  label: string
+  /** Called on registration and when the writer refreshes Usage. */
+  read(): CreditReport | Promise<CreditReport>
+}
+
 export interface StatusItemDefinition {
   id: string
   align?: 'left' | 'right'
@@ -900,7 +909,11 @@ export interface AIProviderQuota {
   /** For example "API". */
   plan?: string
   windows?: { label: string; percentLeft: number; resetsAt?: string }[]
-  /** Why there is no quota, shown as "Unavailable — <reason>". */
+  /** Remaining credit in major currency units, including zero or debt. Use an ISO 4217 code. */
+  balance?: { amount: number; currency: string }
+  /** The current credentials lack permission to read the balance. */
+  permissionsUnavailable?: boolean
+  /** Why there is no usage data, shown as "Unavailable — <reason>". */
   unavailable?: string
 }
 
@@ -1656,6 +1669,8 @@ export interface EdzetPluginAPI {
     registerSettingsTab(tab: SettingsTabDefinition): Dispose
     registerSelectionAction(action: SelectionAction): Dispose
     registerExportFormat(format: ExportFormatDefinition): Dispose
+    /** Show a standalone credit balance in the sidebar without registering an AI provider. */
+    registerCreditBalance(source: CreditBalanceDefinition): Dispose
     registerStatusItem(item: StatusItemDefinition): StatusItemHandle
     registerContextMenuItem(item: ContextMenuItem): Dispose
     registerSidebarBadge(badge: SidebarBadge): Dispose

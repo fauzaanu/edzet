@@ -75,12 +75,20 @@ export function untilReset(resetAt: string | undefined, now: number): string {
   return Math.floor(hours / 24) + 'd ' + (hours % 24) + 'h'
 }
 
+/** Credits are amounts in major units. Keep zero distinct from a missing balance. */
+export function usageBalance(entry: Pick<HarnessUsage, 'balance'>): string {
+  const balance = entry.balance
+  if (!balance || !Number.isFinite(balance.amount) || !/^[A-Z]{3}$/.test(balance.currency)) return ''
+  return new Intl.NumberFormat('en-US', { style: 'currency', currency: balance.currency }).format(balance.amount)
+}
+
 /** "Codex 5h: 63% left, resets in 2h 5m" style summary for titles and labels. */
 export function quotaSummary(entry: HarnessUsage, now: number): string {
-  if (!entry.quota?.length) return 'Unavailable' + (entry.unavailable ? ': ' + entry.unavailable : '')
-  return entry.quota.map(window => {
+  const credit = usageBalance(entry) || (entry.permissionsUnavailable ? 'Permissions unavailable' : '')
+  if (!entry.quota?.length) return credit || 'Unavailable' + (entry.unavailable ? ': ' + entry.unavailable : '')
+  return [credit, ...entry.quota.map(window => {
     const reset = untilReset(window.resetAt, now)
     return (window.group ? window.group + ' ' : '') + window.period + ' '
       + (window.paused ? 'not in effect' : clampPercent(window.leftPercent) + '% left' + (reset ? ', resets in ' + reset : ''))
-  }).join(' · ')
+  })].filter(Boolean).join(' · ')
 }

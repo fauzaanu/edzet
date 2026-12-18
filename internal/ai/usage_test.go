@@ -279,3 +279,14 @@ func TestUsageHonoursCallerCancellation(t *testing.T) {
 		t.Fatalf("Usage did not return when its caller gave up: %v", err)
 	}
 }
+
+func TestProviderSyncDetachesPendingUsage(t *testing.T) {
+	r := NewRunner(t.TempDir(), nil, nil, nil)
+	t.Cleanup(r.stop)
+	// The sidebar may already be checking CLIs when plugins finish loading.
+	r.usageFlight = &usageFlight{done: make(chan struct{})}
+	r.SyncPluginProviders([]ProviderInfo{{HarnessID: "wallet", Name: "Wallet"}})
+	if r.usageFlight != nil {
+		t.Fatal("a refresh after plugin registration would join the old reading")
+	}
+}

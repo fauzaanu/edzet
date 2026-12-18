@@ -79,6 +79,7 @@ One ES module, no build or npm imports: `export function activate(api)`, optiona
   - `registerDocumentView({id,label,icon,mode:'replace'|'split',modes,when,render(el,doc),onUpdate(doc)})`→`{open,close,dispose}`
   - `registerSelectionAction({id,label,title,run(selection,ctx)})`
   - `registerExportFormat({id,label,ext,color,run(doc)})`: return string, `Uint8Array`, `ArrayBuffer`, `Blob` or `{content,filename}` (binary ≤16 MiB); nothing cancels
+  - `registerCreditBalance({id,label,read})`→disposer adds a standalone Usage row with ui:chrome. Return `{balance:{amount:12.50,currency:'USD'}}` or `{permissionsUnavailable:true}` from read on registration and refresh. AI providers should report credit through quota() instead.
   - `registerStatusItem({id,align:'left'|'right',priority,text,tooltip,icon,modes,when,onClick,replacesCoreSlot:'document-stats'})`→`{update({text,tooltip,icon}),dispose}`
   - `registerContextMenuItem({id,target:'canvas'|'document'|'folder'|'more',label,icon,when,run(ctx)})`
   - `registerSidebarBadge({id,forDocument(doc),forFolder(folder)})`→`{text?,icon?,title?}`
@@ -91,6 +92,7 @@ One ES module, no build or npm imports: `export function activate(api)`, optiona
   - `registerContextProvider({id,label,description,provide({document,query})})`
   - `registerMessageAction({id,label,icon,when,run({role,text})})`
   - `registerProvider({id,name,description,icon,iconSvg,monochrome,settingsTab,defaultModel,status(),listModels(),quota?(),run(request,ctx),generateImage?(request,ctx)})`: an AI provider (add `network` for a remote service; 4 per plugin). `request`: `{mode:'chat'|'inline'|'image',model,effort,system,prompt,history,attachments,tools,readOnly}`; `ctx`: `{signal,emitText,emitThinking,callTool(name,args),heartbeat()}`; `callTool` returns `{ok, text, images?}` with PNG or JPEG data URLs for image results such as screenshots. Send these as image parts to vision models. Throw an `Error` to fail the run; `generateImage` returns `{mime,data}` (base64)
+  - AI provider `quota()` can return `{balance:{amount:12.34,currency:"USD"}}` for Usage alongside optional `windows`. Report remaining credit in major units with an ISO 4217 currency code. Use `{permissionsUnavailable:true}` when credentials lack balance access and `{unavailable:"…"}` for other failures.
 - `voice`:
   - `registerProvider({id,name,description,icon,iconSvg,monochrome,settingsTab,local,defaultModel,languages,status(),listModels?(),prepare?(ctx),transcribe?(audio,options,ctx),startSession?(options,ctx)})`: a speech-to-text provider (`voice:provider`, plus `network`/`storage` as needed; up to 4 per plugin). Host owns microphone capture, 16 kHz mono PCM resampling, `audio.toWav()` 16-bit WAV helper, UI and target text insertion. Remote batch STT: send `audio.toWav()` via `api.net.request({multipart:[...]})` with key from `api.secrets`. Streaming STT: implement `startSession` using `api.net.connectWebSocket` + `ctx.emitInterim`/`ctx.emitFinal`. Local WASM/ONNX STT: set `local:true`, download models with `api.net.downloadToData` inside `api.jobs.run` and run in a Web Worker.
   - `getState()`→`{active,phase,providerKey}` (no permission)

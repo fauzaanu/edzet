@@ -3,7 +3,7 @@ import * as ai from '../../../bindings/edzet/internal/desktop/aiservice'
 import type { Event } from '../../../bindings/edzet/internal/ai/models'
 
 export { ai }
-export type { Event as RunEvent, ChatAttachment, ChatMessage, Harness, HarnessUsage, Model, QuotaWindow, Scope } from '../../../bindings/edzet/internal/ai/models'
+export type { Event as RunEvent, ChatAttachment, ChatMessage, CreditBalance, Harness, HarnessUsage, Model, QuotaWindow, Scope } from '../../../bindings/edzet/internal/ai/models'
 /**
  * A `ChatRequest` with `threadId` runs one turn of a stored chat thread: Edzet
  * saves its messages and provider session, fills an empty `history` or
