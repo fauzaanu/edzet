@@ -46,6 +46,9 @@ const (
 	// DocumentBrowser is a File-over-App research browser workspace stored as
 	// Trail and Annotations Markdown (see internal/browser/trail).
 	DocumentBrowser DocumentKind = "browser"
+	// DocumentCanvas is an infinite canvas board stored as a fenced edzet-canvas
+	// JSON block inside Markdown (see internal/canvas).
+	DocumentCanvas DocumentKind = "canvas"
 )
 
 // BuiltinDocumentKinds lists the core document kinds shipped with Edzet.
@@ -59,6 +62,7 @@ var BuiltinDocumentKinds = []DocumentKind{
 	DocumentPresentation,
 	DocumentSpreadsheet,
 	DocumentBrowser,
+	DocumentCanvas,
 }
 
 var documentKindPattern = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,47}$`)

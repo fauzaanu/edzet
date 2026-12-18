@@ -14,6 +14,7 @@ import (
 	"sync"
 
 	"edzet/internal/browser/trail"
+	"edzet/internal/canvas"
 	"edzet/internal/model"
 	"edzet/internal/store"
 	"edzet/internal/vault"
@@ -279,7 +280,28 @@ func newIndexEntry(document model.Document, file *vault.File) *indexEntry {
 		}
 	}
 	// A deck or a workbook stores structured data, not prose to scan.
-	if document.Kind != model.DocumentPresentation && document.Kind != model.DocumentSpreadsheet {
+	if document.Kind == model.DocumentCanvas {
+		for _, targetID := range canvas.ExtractBacklinkDocIDs(document.Body) {
+			entry.doc.Links = append(entry.doc.Links, model.WikiLink{Target: targetID})
+		}
+		for _, text := range canvas.ExtractNoteTexts(document.Body) {
+			parsed := vault.ParseIndex(text)
+			if len(parsed.Links) > 0 {
+				entry.doc.Links = append(entry.doc.Links, parsed.Links...)
+			}
+			for _, tag := range parsed.Tags {
+				addTag(tag)
+			}
+			for _, task := range parsed.Tasks {
+				entry.tasks = append(entry.tasks, task)
+				if task.Checked {
+					entry.doc.DoneTasks++
+				} else {
+					entry.doc.OpenTasks++
+				}
+			}
+		}
+	} else if document.Kind != model.DocumentPresentation && document.Kind != model.DocumentSpreadsheet {
 		indexBody := document.Body
 		if document.Kind == model.DocumentBrowser {
 			_, indexBody, _ = trail.SplitStored(document.Body)

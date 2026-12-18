@@ -297,6 +297,7 @@ const (
 	MinRetainedAutoRevisions = 6
 	MaxRevisionBytesDefault  = 16 << 20
 	MaxRevisionBytesSheet    = 64 << 20
+	MaxRevisionBytesCanvas   = 64 << 20
 )
 
 // SnapshotDigest encodes snapshot to canonical JSON and returns its SHA-256
@@ -456,8 +457,11 @@ func pruneRevisions(ctx context.Context, tx *sql.Tx, documentID string, docKind 
 		autos = autos[:MaxAutoRevisions]
 	}
 	byteCap := int64(MaxRevisionBytesDefault)
-	if docKind == model.DocumentSpreadsheet {
+	switch docKind {
+	case model.DocumentSpreadsheet:
 		byteCap = MaxRevisionBytesSheet
+	case model.DocumentCanvas:
+		byteCap = MaxRevisionBytesCanvas
 	}
 	var totalBytes int64
 	for _, r := range manuals {

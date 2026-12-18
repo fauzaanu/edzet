@@ -140,6 +140,13 @@ type OpenBrowser struct {
 	Annotations []OpenBrowserAnnotation
 }
 
+// OpenCanvas summarizes an open canvas board for AI chat prompts.
+type OpenCanvas struct {
+	ObjectCount    int
+	ReadOnly       bool
+	ReadOnlyReason string
+}
+
 // OpenItem is the document open in the chat's scope.
 type OpenItem struct {
 	ID    string
@@ -151,6 +158,8 @@ type OpenItem struct {
 	Sheets []string
 	// Browser summarizes an open browser workspace's Trail and Annotations.
 	Browser *OpenBrowser
+	// Canvas summarizes an open canvas board.
+	Canvas *OpenCanvas
 }
 
 func ChatPrompt(c WritingContext, scope Scope, message string) string {
@@ -262,7 +271,7 @@ func folderBlock(c WritingContext, scope Scope) string {
 		design = " Design a page by saving CSS on its document with edzet_update_document_design."
 	}
 	b.WriteString("Workspace rules (mandatory):\n")
-	fmt.Fprintf(&b, "- Create and save every document, letter, presentation and spreadsheet in project=%s with Edzet MCP tools (edzet_create_document, edzet_create_presentation, edzet_create_spreadsheet).%s\n", scope.ProjectID, design)
+	fmt.Fprintf(&b, "- Create and save every document, letter, presentation, spreadsheet and canvas in project=%s with Edzet MCP tools (edzet_create_document, edzet_create_presentation, edzet_create_spreadsheet, edzet_create_canvas).%s\n", scope.ProjectID, design)
 	b.WriteString("- NEVER write standalone .html, .md, .docx or other document files to disk in place of an Edzet document: the user cannot see them in Edzet.\n")
 	b.WriteString("- NEVER create folders or write files outside the user's Edzet folders. Use another folder only when the user asks for one already in Edzet (edzet_list_projects).\n")
 	b.WriteString("- If an Edzet tool cannot be found or fails, search again or report it; do not fall back to writing files.\n")
@@ -362,6 +371,21 @@ func openLine(c WritingContext) string {
 			}
 		}
 		return b.String()
+	case model.DocumentCanvas:
+		if c.Open == nil {
+			return "The document is a canvas board: use edzet_get_canvas and edzet_edit_canvas (discoverable via edzet_search_tools category canvas).\n"
+		}
+		state := "empty"
+		if c.Open.Canvas != nil {
+			if c.Open.Canvas.ObjectCount > 0 {
+				state = fmt.Sprintf("%d objects", c.Open.Canvas.ObjectCount)
+			}
+			if c.Open.Canvas.ReadOnly {
+				state += fmt.Sprintf(", read-only: %s", c.Open.Canvas.ReadOnlyReason)
+			}
+		}
+		return fmt.Sprintf("Open canvas: id=%s title=%q (%s). Inspect and edit it in place with edzet_get_canvas and edzet_edit_canvas; call edzet_create_canvas only when the user asks for a separate new board.\n",
+			c.Open.ID, oneLine(c.Open.Title), state)
 	}
 	if c.Open != nil {
 		return fmt.Sprintf("Open document: id=%s title=%q. Edit it in place with edzet_get_document and edzet_update_document unless the user asks for a new one.\n",

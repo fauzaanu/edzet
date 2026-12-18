@@ -138,6 +138,20 @@ class Presence {
     return this.actions.filter(action => action.documentId === documentId).at(-1)?.focus
   }
 
+  /** Directs an open presentation, spreadsheet, or canvas view to reveal a specific target without AI glow. */
+  revealItem(projectId: string, documentId: string, item: ItemRef) {
+    if (!projectId || !documentId) return
+    const key = 'reveal:' + documentId + ':' + Date.now() + ':' + Math.random().toString(36).slice(2, 6)
+    this.actions.push({
+      key,
+      projectId,
+      documentId,
+      until: Date.now() + MIN_VISIBLE_MS,
+      focus: { key, runId: '', item },
+    })
+    this.schedule()
+  }
+
   /** Slides or sheets glowing in an open item right now. */
   items(documentId: string | undefined): { mode: PresenceMode; item: ItemRef }[] {
     if (!documentId) return []

@@ -15,6 +15,9 @@ export {
 
 export type {
     Backlink,
+    CanvasDiff,
+    CanvasDiffItem,
+    CanvasPreview,
     CellDiffItem,
     Command,
     DeckDiff,

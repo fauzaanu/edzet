@@ -18,7 +18,7 @@ func TestProjectCountsMatchVisibleFilesAndChatHistory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, kind := range []model.DocumentKind{model.DocumentNote, model.DocumentLetter, model.DocumentPresentation, model.DocumentSpreadsheet, model.DocumentBrowser} {
+	for _, kind := range []model.DocumentKind{model.DocumentNote, model.DocumentLetter, model.DocumentPresentation, model.DocumentSpreadsheet, model.DocumentBrowser, model.DocumentCanvas} {
 		if _, err := s.CreateDocument(ctx, model.Document{ProjectID: project.ID, FolderID: &folder.ID, Kind: kind, Title: string(kind)}); err != nil {
 			t.Fatal(err)
 		}
@@ -31,7 +31,7 @@ func TestProjectCountsMatchVisibleFilesAndChatHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err := s.ProjectCounts(ctx, []string{project.ID, other.ID})
-	want := model.ProjectCounts{Documents: 2, Presentations: 1, Spreadsheets: 1, Browsers: 1, Chats: 1}
+	want := model.ProjectCounts{Documents: 2, Presentations: 1, Spreadsheets: 1, Browsers: 1, Canvases: 1, Chats: 1}
 	if err != nil || len(got) != 2 || got[project.ID] != want || got[other.ID] != (model.ProjectCounts{}) {
 		t.Fatalf("counts = %+v, %v", got, err)
 	}

@@ -25,9 +25,12 @@ const documents = [
 test('every kind belongs to one mode', () => {
   assert.equal(modeForKind('presentation'), 'presentations')
   assert.equal(modeForKind('spreadsheet'), 'spreadsheets')
+  assert.equal(modeForKind('canvas'), 'canvases')
   for (const kind of ['note', 'essay', 'article', 'letter', 'story', 'custom', undefined, '']) assert.equal(modeForKind(kind), 'documents')
   assert.equal(kindInMode('spreadsheet', 'spreadsheets'), true)
   assert.equal(kindInMode('spreadsheet', 'documents'), false)
+  assert.equal(kindInMode('canvas', 'canvases'), true)
+  assert.equal(kindInMode('canvas', 'documents'), false)
   // Browser files belong to the bundled Browser plugin workspace mode, never Docs.
   assert.equal(isBrowserKind('browser'), true)
   assert.equal(isBrowserKind('note'), false)
@@ -36,11 +39,13 @@ test('every kind belongs to one mode', () => {
   assert.equal(modeForDocumentKind('browser', 'plugin:browser:tab:custom'), 'plugin:browser:tab:custom')
   assert.equal(modeForDocumentKind('presentation'), 'presentations')
   assert.equal(modeForDocumentKind('spreadsheet'), 'spreadsheets')
+  assert.equal(modeForDocumentKind('canvas'), 'canvases')
   assert.equal(modeForDocumentKind('note'), 'documents')
   assert.equal(kindInMode('browser', BROWSER_WORKSPACE_MODE), true)
   assert.equal(kindInMode('browser', 'documents'), false)
   assert.equal(kindInMode('browser', 'presentations'), false)
   assert.equal(kindInMode('browser', 'spreadsheets'), false)
+  assert.equal(kindInMode('browser', 'canvases'), false)
   assert.equal(kindInMode('note', BROWSER_WORKSPACE_MODE), false)
 })
 
@@ -108,11 +113,12 @@ test('project switches restore the exact file across types, falling back locally
 test('compact file rows keep type, name and browser tab count in projects and search', () => {
   assert.equal(kindBadge('presentation'), 'ppt')
   assert.equal(kindBadge('spreadsheet'), 'sheet')
+  assert.equal(kindBadge('canvas'), 'canvas')
   assert.equal(kindBadge('browser'), 'web')
   for (const kind of ['note', 'essay', 'article', 'letter', 'story', 'custom', undefined]) assert.equal(kindBadge(kind), 'doc')
   assert.deepEqual(
-    [kindName('note'), kindName('presentation'), kindName('spreadsheet'), kindName('browser')],
-    ['Document', 'Presentation', 'Spreadsheet', 'Browser'],
+    [kindName('note'), kindName('presentation'), kindName('spreadsheet'), kindName('canvas'), kindName('browser')],
+    ['Document', 'Presentation', 'Spreadsheet', 'Canvas', 'Browser'],
   )
 
   const tree = read('../src/lib/components/DocumentTree.svelte')
@@ -133,6 +139,7 @@ test('the New file menu offers every kind and creates exactly what it names', ()
     ['Document', "() => createInTree('document')"],
     ['Presentation', "() => createInTree('presentation')"],
     ['Spreadsheet', "() => createInTree('spreadsheet')"],
+    ['Canvas', "() => createInTree('canvas')"],
     ['Browser', '() => createBrowserInTree(null)'],
     ['Folder', "() => createInTree('folder')"],
     ['Import', 'onimport'],
@@ -140,7 +147,7 @@ test('the New file menu offers every kind and creates exactly what it names', ()
   // The creator names its item by type alone; the current mode never changes it.
   const create = read('../src/lib/api/createItem.ts')
   assert.doesNotMatch(create, /workspaceMode/)
-  assert.match(create, /if \(type === 'spreadsheet'\)[^]*?createSpreadsheet[^]*?if \(type === 'presentation'\)[^]*?createPresentation[^]*?DocumentKind\.DocumentNote/)
+  assert.match(create, /if \(type === 'spreadsheet'\)[^]*?createSpreadsheet[^]*?if \(type === 'presentation'\)[^]*?createPresentation[^]*?if \(type === 'canvas'\)[^]*?createCanvas[^]*?DocumentKind\.DocumentNote/)
   assert.match(tree, /const created = await createItem\(type, projectId, parent,/)
 })
 
@@ -164,7 +171,7 @@ test('Home is gone and each mode opens onto the workspace canvas', () => {
   assert.match(empty, /class="primary lg"[^>]*onclick=\{\(\) => void create\(\)\}>\s*<Plus[^>]*\/>\{newItemLabels\[mode\]\}/)
   assert.match(empty, /onclick=\{\(\) => void studio\.openFolder\(\)\}>\s*<FolderOpen[^>]*\/>Open folder/)
   assert.doesNotMatch(empty, /\$effect|onMount/, 'nothing is created on a mode switch')
-  assert.deepEqual(newItemLabels, { documents: 'New document', presentations: 'New presentation', spreadsheets: 'New spreadsheet' })
+  assert.deepEqual(newItemLabels, { documents: 'New document', presentations: 'New presentation', spreadsheets: 'New spreadsheet', canvases: 'New canvas' })
 })
 
 test('files determine the editor without a global mode switch', () => {
@@ -173,7 +180,7 @@ test('files determine the editor without a global mode switch', () => {
   assert.doesNotMatch(masthead + read('../src/App.svelte'), /ModeSwitch|modeLead/)
   assert.equal(masthead.match(/id="files-toggle"/g).length, 1)
   assert.match(css, /\.masthead\.docked \{[^}]*flex-direction: column;/)
-  assert.match(masthead, /const titleShown = \$derived\(\(textOpen \|\| deck \|\| sheet\) && !studioOpen/)
+  assert.match(masthead, /const titleShown = \$derived\(\(textOpen \|\| deck \|\| sheet \|\| canvas\) && !studioOpen/)
   assert.match(masthead, /<bdi class="file-title" dir="auto" title=\{fileTitle\}>\{fileTitle\}<\/bdi>/)
   assert.doesNotMatch(masthead, /studio\.folder|breadcrumb|crumb/)
   // The name truncates and is never hidden on a narrow bar.
@@ -263,9 +270,9 @@ test('slides, documents and cells share typographic defaults', () => {
 
 test('project summaries prefer live file kinds and fall back to totals after external changes', async () => {
   const { liveFileCounts, projectSummary } = await import('../src/lib/modeOpen.ts')
-  const live = liveFileCounts(['note', 'custom', 'browser', 'presentation', 'spreadsheet'].map(kind => ({ kind })))
-  const cached = { documents: 6, presentations: 0, spreadsheets: 0, browsers: 0, chats: 2 }
-  assert.deepEqual(projectSummary(5, cached, live), { documents: 2, presentations: 1, spreadsheets: 1, browsers: 1, chats: 2 })
+  const live = liveFileCounts(['note', 'custom', 'browser', 'presentation', 'spreadsheet', 'canvas'].map(kind => ({ kind })))
+  const cached = { documents: 6, presentations: 0, spreadsheets: 0, browsers: 0, canvases: 0, chats: 2 }
+  assert.deepEqual(projectSummary(6, cached, live), { documents: 2, presentations: 1, spreadsheets: 1, browsers: 1, canvases: 1, chats: 2 })
   assert.deepEqual(projectSummary(6, cached), cached)
   assert.deepEqual(projectSummary(3, cached), { files: 3, chats: 2 })
   assert.deepEqual(projectSummary(0), { files: 0, chats: undefined })

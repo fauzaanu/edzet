@@ -1,7 +1,7 @@
 import { DocumentKind, record, type Document } from './workspace'
 import { writing } from './writing'
 
-export type ItemType = 'document' | 'presentation' | 'spreadsheet'
+export type ItemType = 'document' | 'presentation' | 'spreadsheet' | 'canvas'
 
 function uniqueName(base: string, names: string[]) {
   const taken = new Set(names)
@@ -32,6 +32,11 @@ export async function createItem(type: ItemType, projectId: string, folderId: st
     const row = await (await import('./presentationCreate')).createPresentation(
       projectId, folderId, siblings, presentation?.base, presentation?.body)
     return { id: row.id, row }
+  }
+  if (type === 'canvas') {
+    const { createCanvas } = await import('../canvas/api')
+    const created = await createCanvas(projectId, folderId, uniqueName('Untitled canvas', siblings.map(item => item.title)))
+    return { id: created.id }
   }
   // `styleId` is an inert legacy field the stored document shape still carries.
   const row = await writing.CreateDocument({ ...record(), projectId, folderId,

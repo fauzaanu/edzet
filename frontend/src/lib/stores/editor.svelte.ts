@@ -80,7 +80,9 @@ class Editor {
 
   private isTextDocument(doc: Document | undefined = this.draft?.document): boolean {
     if (!doc) return false
-    return doc.kind !== DocumentKind.DocumentPresentation && doc.kind !== DocumentKind.DocumentSpreadsheet
+    return doc.kind !== DocumentKind.DocumentPresentation
+      && doc.kind !== DocumentKind.DocumentSpreadsheet
+      && doc.kind !== DocumentKind.DocumentCanvas
   }
 
   private syncUndo() {

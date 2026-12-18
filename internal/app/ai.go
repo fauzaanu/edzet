@@ -16,6 +16,7 @@ import (
 
 	"edzet/internal/ai"
 	"edzet/internal/browser/trail"
+	"edzet/internal/canvas"
 	"edzet/internal/chat"
 	"edzet/internal/export"
 	"edzet/internal/model"
@@ -880,6 +881,19 @@ func openItem(doc model.Document) *ai.OpenItem {
 				})
 			}
 			item.Browser = ob
+		}
+		return item
+	case model.DocumentCanvas:
+		item := &ai.OpenItem{ID: doc.ID, Title: doc.Title}
+		parsed := canvas.ParseBody(doc.Body)
+		if !parsed.Corrupt {
+			summary := canvas.Summary(parsed.Scene)
+			item.Canvas = &ai.OpenCanvas{
+				ObjectCount:    summary.ObjectCount,
+				ReadOnly:       parsed.ReadOnly,
+				ReadOnlyReason: parsed.ReadOnlyReason,
+			}
+			item.Blank = summary.ObjectCount == 0
 		}
 		return item
 	}

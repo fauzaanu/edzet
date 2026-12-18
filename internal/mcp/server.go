@@ -39,6 +39,7 @@ var categoryOrder = []categoryInfo{
 	{Name: "folders", Description: "one-level vault folders"},
 	{Name: "documents", Description: "notes, search, import, editing, page layout, block formatting, merge fields and fonts"},
 	{Name: "spreadsheets", Description: "workbooks, sheets, A1 range reads and writes, CSV/TSV/XLSX"},
+	{Name: "canvas", Description: "infinite canvas boards: notes, text, shapes, frames, connectors, linked cards and strokes"},
 	{Name: "templates", Description: "reusable document templates"},
 	{Name: "revisions", Description: "snapshots and version restore"},
 	{Name: "media", Description: "vault assets/ media files"},

@@ -3,6 +3,7 @@ import type { Document } from './api/workspace'
 import { browserFeature } from './browser/feature.svelte'
 import { parseBrowserDocument } from './browser/trail'
 import { browserStore } from './stores/browser.svelte'
+import { canvasStatus } from './canvas/canvasStatus.svelte'
 import { editor } from './stores/editor.svelte'
 import { presence } from './stores/presence.svelte'
 import { sheetStatus } from './stores/sheetStatus.svelte'
@@ -28,6 +29,7 @@ function saveState(file: Document) {
   }
   const draft = editor.draft?.document
   const state = file.kind === 'spreadsheet' ? sheetStatus.documentId === id && sheetStatus
+    : file.kind === 'canvas' ? canvasStatus.documentId === id && canvasStatus
     : draft?.projectId === file.projectId && draft.id === id && editor
   if (state) return state.conflict ? 'conflict' : state.error ? 'failed' : state.saving ? 'saving' : state.dirty ? 'dirty' : undefined
 }

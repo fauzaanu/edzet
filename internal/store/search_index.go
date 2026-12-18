@@ -7,34 +7,63 @@ import (
 	_ "embed"
 	"strings"
 
+	"edzet/internal/canvas"
+	"edzet/internal/model"
 	"modernc.org/sqlite"
 )
 
 //go:embed migrations/008_document_search.sql
 var documentSearchMigration string
 
+//go:embed migrations/016_canvas_search.sql
+var canvasSearchMigration string
+
 // foldCase is the one case folding used by document search: the index stores
 // foldCase(title) and foldCase(body), and a query is folded the same way
 // before it is matched. SQLite's own lower() folds ASCII only.
 func foldCase(text string) string { return strings.ToLower(text) }
 
+func searchBodyText(kind, body string) string {
+	if model.DocumentKind(kind) == model.DocumentCanvas {
+		return foldCase(canvas.ExtractSearchText(body))
+	}
+	return foldCase(body)
+}
+
+func valueToString(v driver.Value) (string, bool) {
+	switch value := v.(type) {
+	case string:
+		return value, true
+	case []byte:
+		return string(value), true
+	default:
+		return "", false
+	}
+}
+
 func init() {
-	// The documents_fts triggers call edzet_fold on every document write.
+	// The documents_fts triggers call edzet_fold and edzet_search_body on every document write.
 	sqlite.MustRegisterDeterministicScalarFunction("edzet_fold", 1,
 		func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {
-			switch value := args[0].(type) {
-			case string:
-				return foldCase(value), nil
-			case []byte:
-				return foldCase(string(value)), nil
+			if s, ok := valueToString(args[0]); ok {
+				return foldCase(s), nil
 			}
 			return args[0], nil
+		})
+	sqlite.MustRegisterDeterministicScalarFunction("edzet_search_body", 2,
+		func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {
+			kind, _ := valueToString(args[0])
+			body, ok := valueToString(args[1])
+			if !ok {
+				return args[1], nil
+			}
+			return searchBodyText(kind, body), nil
 		})
 }
 
 const repopulateSearchIndex = `DELETE FROM documents_fts;
 	INSERT INTO documents_fts(rowid, id, title, body)
-	SELECT rowid, id, edzet_fold(title), edzet_fold(body) FROM documents;`
+	SELECT rowid, id, edzet_fold(title), edzet_search_body(kind, body) FROM documents;`
 
 // repairSearchIndex rebuilds the index if it no longer lines up with the
 // documents table. The triggers keep the two in step; this covers a database

@@ -1,0 +1,596 @@
+package app
+
+import (
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"testing"
+
+	"edzet/internal/canvas"
+	"edzet/internal/model"
+	"edzet/internal/presentations"
+	"edzet/internal/store"
+)
+
+func canvasTestWorkspace(t *testing.T) (*Workspace, *Exports, string, string) {
+	t.Helper()
+	dbDir := t.TempDir()
+	vaultDir := t.TempDir()
+	db, err := store.Open(t.Context(), dbDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	w := NewWorkspace(db, nil)
+	opened, err := w.OpenFolder(t.Context(), vaultDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return w, NewExports(w, dbDir), opened.Workspace.ID, vaultDir
+}
+
+func TestCanvasNativeLifecycleSearchHistoryAndRecovery(t *testing.T) {
+	w, exports, projectID, vaultDir := canvasTestWorkspace(t)
+	ctx := t.Context()
+
+	// Create board in root.
+	board, err := w.CreateCanvas(ctx, projectID, nil, "Field Strategy")
+	if err != nil {
+		t.Fatalf("CreateCanvas: %v", err)
+	}
+	if board.Version != 1 || board.ReadOnly || board.Corrupt || len(board.Scene.Objects) != 0 {
+		t.Fatalf("unexpected created board: %+v", board)
+	}
+
+	// Add objects via ApplyCanvasOps.
+	note := canvas.Object{
+		ID: "note_1", Type: canvas.TypeNote, X: 98765, Y: 43210, Width: 240, Height: 120,
+		Text: "Coral survey [[Research Note]] #ocean",
+	}
+	frame := canvas.Object{
+		ID: "frame_1", Type: canvas.TypeFrame, X: 0, Y: 0, Width: 600, Height: 400,
+		Title: "ދިވެހި ޕްލޭން",
+	}
+	opRes, err := w.ApplyCanvasOps(ctx, board.ID, board.Version, "op-1", []canvas.Op{
+		{Op: canvas.OpAddObject, Object: &frame},
+		{Op: canvas.OpAddObject, Object: &note},
+	})
+	if err != nil {
+		t.Fatalf("ApplyCanvasOps: %v", err)
+	}
+	if opRes.Version != 2 || len(opRes.Scene.Objects) != 2 {
+		t.Fatalf("opRes = %+v", opRes)
+	}
+
+	// Snapshot v2 before editing further.
+	snapV2, err := w.CreateSnapshot(ctx, model.SnapshotRequest{
+		VersionedID: model.VersionedID{ID: board.ID, Version: int(opRes.Version)},
+		Label:       "Baseline",
+		Source:      model.RevisionUser,
+	})
+	if err != nil {
+		t.Fatalf("CreateSnapshot: %v", err)
+	}
+
+	// Update note text and verify RevisionPreview & CompareRevisions.
+	opRes2, err := w.ApplyCanvasOps(ctx, board.ID, opRes.Version, "op-2", []canvas.Op{
+		{Op: canvas.OpUpdateObject, ID: "note_1", Patch: json.RawMessage(`{"text":"Updated coral survey #ocean"}`)},
+	})
+	if err != nil {
+		t.Fatalf("ApplyCanvasOps update: %v", err)
+	}
+	preview, err := w.PreviewRevision(ctx, snapV2.ID)
+	if err != nil || preview.Canvas == nil || preview.Canvas.ObjectCount != 2 {
+		t.Fatalf("PreviewRevision = %+v, err=%v", preview, err)
+	}
+	diff, err := w.CompareRevisionWithCurrent(ctx, board.ID, snapV2.ID)
+	if err != nil || diff.Canvas == nil || diff.Canvas.ModifiedCount != 1 {
+		t.Fatalf("CompareRevisionWithCurrent = %+v, err=%v", diff, err)
+	}
+
+	// Search matches visible text (English & Dhivehi) and excludes coordinates/IDs.
+	hits, err := w.SearchDocuments(ctx, "Updated coral survey", nil, 10)
+	if err != nil || len(hits) != 1 || hits[0].ID != board.ID {
+		t.Fatalf("SearchDocuments visible = %+v, err=%v", hits, err)
+	}
+	if strings.Contains(hits[0].Snippet, "98765") || strings.Contains(hits[0].Snippet, "edzet-canvas") {
+		t.Fatalf("SearchDocuments snippet leaked raw canvas JSON: %q", hits[0].Snippet)
+	}
+	noHits, err := w.SearchDocuments(ctx, "98765", nil, 10)
+	if err != nil || len(noHits) != 0 {
+		t.Fatalf("SearchDocuments unexpectedly matched coordinate: %+v, err=%v", noHits, err)
+	}
+
+	// Rename & move board into a folder.
+	folder, err := w.CreateFolder(ctx, model.Folder{ProjectID: projectID, Name: "Boards"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rawDoc, err := w.GetDocument(ctx, board.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rawDoc.Title = "Field Strategy Renamed"
+	renamed, err := w.UpdateDocument(ctx, rawDoc, rawDoc.Version)
+	if err != nil {
+		t.Fatal(err)
+	}
+	moved, err := w.MoveDocument(ctx, model.DocumentMove{
+		VersionedID: model.VersionedID{ID: renamed.ID, Version: renamed.Version},
+		ProjectID:   projectID,
+		FolderID:    &folder.ID,
+	})
+	if err != nil || moved.FolderID == nil || *moved.FolderID != folder.ID {
+		t.Fatalf("MoveDocument = %+v, err=%v", moved, err)
+	}
+
+	// Duplicate board has independent revision history.
+	dup, err := w.DuplicateDocument(ctx, moved.ID)
+	if err != nil || dup.Kind != model.DocumentCanvas {
+		t.Fatalf("DuplicateDocument = %+v, err=%v", dup, err)
+	}
+	dupRevs, err := w.ListRevisions(ctx, dup.ID)
+	if err != nil || len(dupRevs) != 0 {
+		t.Fatalf("duplicate should have empty independent history, got %d, err=%v", len(dupRevs), err)
+	}
+
+	// Restore revision on original board.
+	restored, err := w.RestoreRevision(ctx, model.RestoreRequest{
+		VersionedID: model.VersionedID{ID: moved.ID, Version: moved.Version},
+		RevisionID:  snapV2.ID,
+	})
+	if err != nil {
+		t.Fatalf("RestoreRevision: %v", err)
+	}
+	reloaded, err := w.GetCanvas(ctx, restored.ID)
+	if err != nil || len(reloaded.Scene.Objects) != 2 || reloaded.Scene.Objects[1].Text != "Coral survey [[Research Note]] #ocean" {
+		t.Fatalf("restored canvas = %+v, err=%v", reloaded, err)
+	}
+
+	// Guards reject document layout, generic exports, and mail merge on canvas.
+	if _, err := w.UpdateDocumentLayout(ctx, board.ID, int(reloaded.Version), map[string]any{"page": map[string]any{"size": "A4"}}); !errors.Is(err, model.ErrValidation) {
+		t.Fatalf("UpdateDocumentLayout expected ErrValidation, got %v", err)
+	}
+	if _, err := w.GetDocumentBlocks(ctx, board.ID, 0, 10); !errors.Is(err, model.ErrValidation) {
+		t.Fatalf("GetDocumentBlocks expected ErrValidation, got %v", err)
+	}
+	if _, err := w.GetDocumentReport(ctx, board.ID); !errors.Is(err, model.ErrValidation) {
+		t.Fatalf("GetDocumentReport expected ErrValidation, got %v", err)
+	}
+	if _, err := exports.ExportDocument(ctx, model.ExportRequest{DocumentID: board.ID, Format: model.ExportPDF}); !errors.Is(err, model.ErrValidation) {
+		t.Fatalf("ExportDocument expected ErrValidation, got %v", err)
+	}
+	if _, err := w.InspectMailMerge(ctx, InspectMailMergeRequest{DocumentID: board.ID}); !errors.Is(err, model.ErrValidation) {
+		t.Fatalf("InspectMailMerge expected ErrValidation, got %v", err)
+	}
+
+	// Write a corrupt board and a newer-version board directly on disk, plus a healthy note;
+	// reopen vault and verify the healthy files remain usable while bad boards open read-only.
+	corruptContent := "---\nedzet: 1\ntitle: Corrupt Board\nkind: canvas\n---\n\n```edzet-canvas\n{broken json\n```\n"
+	newerContent := "---\nedzet: 1\ntitle: Future Board\nkind: canvas\n---\n\n```edzet-canvas\n{\"version\":99,\"objects\":[]}\n```\n"
+	healthyNote := "---\nedzet: 1\ntitle: Healthy Note\nkind: note\n---\n\nStill completely usable.\n"
+	for name, content := range map[string]string{
+		"Corrupt Board.edzet": corruptContent,
+		"Future Board.edzet":  newerContent,
+		"Healthy Note.edzet":  healthyNote,
+	} {
+		if err := os.WriteFile(filepath.Join(vaultDir, name), []byte(content), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := w.OpenFolder(ctx, vaultDir); err != nil {
+		t.Fatalf("reopen vault with corrupt/newer boards failed: %v", err)
+	}
+	rootDocs, err := w.ListDocuments(ctx, projectID, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byTitle := map[string]model.Document{}
+	for _, d := range rootDocs {
+		byTitle[d.Title] = d
+	}
+	noteDoc, ok := byTitle["Healthy Note"]
+	if !ok || !strings.Contains(noteDoc.Body, "Still completely usable") {
+		t.Fatalf("healthy note damaged by corrupt canvas: %+v", byTitle)
+	}
+	corruptBoard, err := w.GetCanvas(ctx, byTitle["Corrupt Board"].ID)
+	if err != nil || !corruptBoard.Corrupt || !corruptBoard.ReadOnly || corruptBoard.ReadOnlyReason != "corrupt" || !strings.Contains(corruptBoard.RawBody, "{broken json") {
+		t.Fatalf("corruptBoard = %+v, err=%v", corruptBoard, err)
+	}
+	newerBoard, err := w.GetCanvas(ctx, byTitle["Future Board"].ID)
+	if err != nil || newerBoard.Corrupt || !newerBoard.ReadOnly || newerBoard.ReadOnlyReason != "newer_version" {
+		t.Fatalf("newerBoard = %+v, err=%v", newerBoard, err)
+	}
+
+	// Delete duplicate board cleanly.
+	if _, err := w.DeleteDocument(ctx, dup.ID, dup.Version); err != nil {
+		t.Fatalf("DeleteDocument canvas: %v", err)
+	}
+	_ = opRes2
+}
+
+func TestCanvasSaveIntegrityAndConflictSafety(t *testing.T) {
+	w, _, projectID, _ := canvasTestWorkspace(t)
+	ctx := t.Context()
+
+	// Create board with an unknown top-level key directly to test preservation across SaveCanvas.
+	rawWithExtra := "```edzet-canvas\n{\"version\":1,\"vendorFlag\":true,\"meta\":{\"background\":\"dots\",\"gridSize\":24},\"objects\":[]}\n```\n"
+	doc, err := w.CreateDocument(ctx, model.Document{
+		ProjectID: projectID, Kind: model.DocumentCanvas, Title: "Integrity Board", Body: rawWithExtra,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Stale version fails with ErrConflict.
+	opened, err := w.GetCanvas(ctx, doc.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scene := opened.Scene.Clone()
+	scene.Extra = nil // simulate frontend stripping unknown top-level key
+	scene.Objects = append(scene.Objects, canvas.Object{
+		ID: "n1", Type: canvas.TypeNote, X: 10, Y: 20, Width: 120, Height: 80, Text: "v2",
+	})
+	saved, err := w.SaveCanvas(ctx, doc.ID, opened.Version, scene)
+	if err != nil || saved.Version != 2 {
+		t.Fatalf("SaveCanvas v1->v2: %+v, %v", saved, err)
+	}
+	if _, err := w.SaveCanvas(ctx, doc.ID, 1, scene); !errors.Is(err, model.ErrConflict) {
+		t.Fatalf("stale SaveCanvas expected ErrConflict, got %v", err)
+	}
+
+	// Verify vendorFlag survived SaveCanvas!
+	afterSave, err := w.GetCanvas(ctx, doc.ID)
+	if err != nil || string(afterSave.Scene.Extra["vendorFlag"]) != "true" {
+		t.Fatalf("SaveCanvas dropped unknown extra key: %+v, err=%v", afterSave.Scene.Extra, err)
+	}
+
+	// Concurrent rename during save bumps version so save at old version gets ErrConflict and keeps new title!
+	curDoc, err := w.GetDocument(ctx, doc.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	curDoc.Title = "Renamed Concurrently"
+	renamed, err := w.UpdateDocument(ctx, curDoc, curDoc.Version)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.SaveCanvas(ctx, doc.ID, saved.Version, scene); !errors.Is(err, model.ErrConflict) {
+		t.Fatalf("save after concurrent rename expected ErrConflict, got %v", err)
+	}
+	checked, err := w.GetDocument(ctx, doc.ID)
+	if err != nil || checked.Title != "Renamed Concurrently" || checked.Version != renamed.Version {
+		t.Fatalf("concurrent rename lost: %+v", checked)
+	}
+
+	// Never overwrites corrupt or newer-version board.
+	corruptDoc, err := w.CreateDocument(ctx, model.Document{
+		ProjectID: projectID, Kind: model.DocumentCanvas, Title: "Corrupt", Body: "```edzet-canvas\n{invalid\n```",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.SaveCanvas(ctx, corruptDoc.ID, int64(corruptDoc.Version), canvas.NewScene()); !errors.Is(err, model.ErrValidation) {
+		t.Fatalf("SaveCanvas on corrupt board expected ErrValidation, got %v", err)
+	}
+	if _, err := w.ApplyCanvasOps(ctx, corruptDoc.ID, int64(corruptDoc.Version), "op", []canvas.Op{
+		{Op: canvas.OpAddObject, Object: &canvas.Object{ID: "x", Type: canvas.TypeNote, Width: 10, Height: 10}},
+	}); !errors.Is(err, model.ErrValidation) {
+		t.Fatalf("ApplyCanvasOps on corrupt board expected ErrValidation, got %v", err)
+	}
+	stillCorrupt, err := w.GetDocument(ctx, corruptDoc.ID)
+	if err != nil || stillCorrupt.Body != corruptDoc.Body {
+		t.Fatalf("corrupt body was mutated: %q", stillCorrupt.Body)
+	}
+
+	newerDoc, err := w.CreateDocument(ctx, model.Document{
+		ProjectID: projectID, Kind: model.DocumentCanvas, Title: "Newer", Body: "```edzet-canvas\n{\"version\":5,\"objects\":[]}\n```",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.SaveCanvas(ctx, newerDoc.ID, int64(newerDoc.Version), canvas.NewScene()); !errors.Is(err, model.ErrValidation) {
+		t.Fatalf("SaveCanvas on newer board expected ErrValidation, got %v", err)
+	}
+}
+
+func TestCanvasResolveCardPreviewAllSourcesIsolationAndBacklinks(t *testing.T) {
+	w, _, projectID, vaultDir := canvasTestWorkspace(t)
+	ctx := t.Context()
+
+	board, err := w.CreateCanvas(ctx, projectID, nil, "Research Board")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Presentation source with 2 slides.
+	deck := presentations.Deck{
+		Settings: presentations.DefaultSettings(presentations.Size16x9),
+		Slides: []presentations.Slide{
+			{ID: "slide-a", Layout: presentations.LayoutTitle, Elements: []presentations.Element{{ID: "t1", Type: presentations.ElementText, Placeholder: "title", Text: "Cover Slide"}}},
+			{ID: "slide-b", Layout: presentations.LayoutTitleContent, Elements: []presentations.Element{{ID: "t2", Type: presentations.ElementText, Placeholder: "title", Text: "Key Findings"}}},
+		},
+	}
+	deckBody := presentations.Serialize(deck)
+	deckDoc, err := w.CreateDocument(ctx, model.Document{
+		ProjectID: projectID, Kind: model.DocumentPresentation, Title: "Atoll Deck", Body: deckBody,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Cover preview.
+	pCover, err := w.ResolveCardPreview(ctx, board.ID, canvas.Object{
+		ID: "c-pres", Type: canvas.TypeCard, CardKind: canvas.CardPresentation, DocID: deckDoc.ID,
+	})
+	if err != nil || pCover.Status != CardStatusOK || pCover.Presentation == nil || pCover.Presentation.ResolvedSlideID != "slide-a" || pCover.Presentation.SlideCount != 2 {
+		t.Fatalf("presentation cover preview = %+v, err=%v", pCover, err)
+	}
+
+	// Pinned slide survives reorder!
+	reorderedDeck := deck
+	reorderedDeck.Slides = []presentations.Slide{deck.Slides[1], deck.Slides[0]}
+	deckDoc.Body = presentations.Serialize(reorderedDeck)
+	deckDoc, err = w.UpdateDocument(ctx, deckDoc, deckDoc.Version)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pPinned, err := w.ResolveCardPreview(ctx, board.ID, canvas.Object{
+		ID: "c-pres-pin", Type: canvas.TypeCard, CardKind: canvas.CardPresentation, DocID: deckDoc.ID,
+		Target: &canvas.CardTarget{Mode: "slide", SlideID: "slide-b"},
+	})
+	if err != nil || pPinned.Status != CardStatusOK || pPinned.Presentation.SlideIndex != 0 || pPinned.Presentation.ResolvedSlideID != "slide-b" {
+		t.Fatalf("pinned slide after reorder = %+v, err=%v", pPinned, err)
+	}
+
+	// Missing pinned slide returns missing_target (never silently jumps to another slide!).
+	pMissing, err := w.ResolveCardPreview(ctx, board.ID, canvas.Object{
+		ID: "c-pres-miss", Type: canvas.TypeCard, CardKind: canvas.CardPresentation, DocID: deckDoc.ID,
+		Target: &canvas.CardTarget{Mode: "slide", SlideID: "deleted-slide-id"},
+	})
+	if err != nil || pMissing.Status != CardStatusMissingTarget {
+		t.Fatalf("missing slide preview = %+v, err=%v", pMissing, err)
+	}
+	// Verify source presentation version & body untouched by previews.
+	deckAfter, _ := w.GetDocument(ctx, deckDoc.ID)
+	if deckAfter.Version != deckDoc.Version || deckAfter.Body != deckDoc.Body {
+		t.Fatal("ResolveCardPreview mutated source presentation")
+	}
+
+	// 2. Document source: heading, ambiguous headings, removed heading, move & rename.
+	noteDoc, err := w.CreateDocument(ctx, model.Document{
+		ProjectID: projectID, Kind: model.DocumentNote, Title: "Climate Note", Direction: model.DirectionAuto,
+		Body: "# Intro\nOpening paragraph.\n\n## Findings\nCoral bleaching summary.\n\n## Duplicate\nFirst.\n\n## Duplicate\nSecond.\n",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dHeading, err := w.ResolveCardPreview(ctx, board.ID, canvas.Object{
+		ID: "c-doc", Type: canvas.TypeCard, CardKind: canvas.CardDocument, DocID: noteDoc.ID,
+		Target: &canvas.CardTarget{Mode: "heading", HeadingSlug: "findings"},
+	})
+	if err != nil || dHeading.Status != CardStatusOK || dHeading.Document == nil || !strings.Contains(dHeading.Document.Excerpt, "Coral bleaching") {
+		t.Fatalf("doc heading preview = %+v, err=%v", dHeading, err)
+	}
+	dAmbig, err := w.ResolveCardPreview(ctx, board.ID, canvas.Object{
+		ID: "c-doc-ambig", Type: canvas.TypeCard, CardKind: canvas.CardDocument, DocID: noteDoc.ID,
+		Target: &canvas.CardTarget{Mode: "heading", HeadingSlug: "duplicate"},
+	})
+	if err != nil || dAmbig.Status != CardStatusMissingTarget || dAmbig.Document == nil || len(dAmbig.Document.AmbiguousHeadings) != 2 {
+		t.Fatalf("ambiguous heading preview = %+v, err=%v", dAmbig, err)
+	}
+	dGone, err := w.ResolveCardPreview(ctx, board.ID, canvas.Object{
+		ID: "c-doc-gone", Type: canvas.TypeCard, CardKind: canvas.CardDocument, DocID: noteDoc.ID,
+		Target: &canvas.CardTarget{Mode: "heading", HeadingSlug: "removed-section"},
+	})
+	if err != nil || dGone.Status != CardStatusMissingTarget {
+		t.Fatalf("removed heading preview = %+v, err=%v", dGone, err)
+	}
+
+	// Move & rename document -> card still resolves by docId!
+	folder, err := w.CreateFolder(ctx, model.Folder{ProjectID: projectID, Name: "Archive"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	noteDoc.Title = "Climate Note Renamed"
+	noteDoc, err = w.UpdateDocument(ctx, noteDoc, noteDoc.Version)
+	if err != nil {
+		t.Fatal(err)
+	}
+	noteDoc, err = w.MoveDocument(ctx, model.DocumentMove{
+		VersionedID: model.VersionedID{ID: noteDoc.ID, Version: noteDoc.Version}, ProjectID: projectID, FolderID: &folder.ID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dMoved, err := w.ResolveCardPreview(ctx, board.ID, canvas.Object{
+		ID: "c-doc-moved", Type: canvas.TypeCard, CardKind: canvas.CardDocument, DocID: noteDoc.ID,
+	})
+	if err != nil || dMoved.Status != CardStatusOK || dMoved.Title != "Climate Note Renamed" {
+		t.Fatalf("moved/renamed doc preview = %+v, err=%v", dMoved, err)
+	}
+
+	// 3. Spreadsheet source: B3:D6 with formula, error, RTL, and renamed tab -> missing_target.
+	wbDoc, err := w.CreateSpreadsheet(ctx, CreateSpreadsheetRequest{ProjectID: projectID, Title: "Sites Sheet", SheetName: "Sites", RTL: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.WriteRange(ctx, WriteRangeRequest{
+		ID: wbDoc.ID, Version: wbDoc.Version, Sheet: "Sites", Range: "B3:D5",
+		Values: [][]string{
+			{"Island", "Count", "Double"},
+			{"Addu", "12", "=C4*2"},
+			{"Fuvahmulah", "0", "=1/C5"},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	sPrev, err := w.ResolveCardPreview(ctx, board.ID, canvas.Object{
+		ID: "c-sheet", Type: canvas.TypeCard, CardKind: canvas.CardSpreadsheet, DocID: wbDoc.ID,
+		Target: &canvas.CardTarget{SheetName: "Sites", RangeRef: "B3:D6"},
+	})
+	if err != nil || sPrev.Status != CardStatusOK || sPrev.Spreadsheet == nil {
+		t.Fatalf("spreadsheet preview = %+v, err=%v", sPrev, err)
+	}
+	sp := sPrev.Spreadsheet
+	if !slices.Equal(sp.ColLabels, []string{"B", "C", "D"}) || !slices.Equal(sp.RowLabels, []string{"3", "4", "5", "6"}) || !sp.RTL {
+		t.Fatalf("spreadsheet labels/rtl = %+v", sp)
+	}
+	if sp.Cells[1][2].Display != "24" || !sp.Cells[1][2].IsFormula || sp.Cells[1][2].IsError {
+		t.Fatalf("formula cell D4 = %+v", sp.Cells[1][2])
+	}
+	if !sp.Cells[2][2].IsError || !sp.Cells[2][2].IsFormula {
+		t.Fatalf("error cell D5 = %+v", sp.Cells[2][2])
+	}
+	if !sp.Cells[3][0].IsEmpty {
+		t.Fatalf("empty cell B6 = %+v", sp.Cells[3][0])
+	}
+
+	// Renamed sheet tab returns missing_target (never jumps to another tab!).
+	wbLatest, _ := w.GetWorkbook(ctx, wbDoc.ID)
+	if _, err := w.RenameSheet(ctx, SheetChange{ID: wbDoc.ID, Version: wbLatest.Version, Sheet: "Sites", Name: "Atolls"}); err != nil {
+		t.Fatal(err)
+	}
+	sRenamed, err := w.ResolveCardPreview(ctx, board.ID, canvas.Object{
+		ID: "c-sheet-missing", Type: canvas.TypeCard, CardKind: canvas.CardSpreadsheet, DocID: wbDoc.ID,
+		Target: &canvas.CardTarget{SheetName: "Sites", RangeRef: "B3:D6"},
+	})
+	if err != nil || sRenamed.Status != CardStatusMissingTarget {
+		t.Fatalf("renamed sheet preview = %+v, err=%v", sRenamed, err)
+	}
+
+	// 4. Media source & security: valid asset, traversal blocked, symlink blocked.
+	imgPath, err := w.ImportMediaBytes("reef.png", "aW1hZ2U=")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mPrev, err := w.ResolveCardPreview(ctx, board.ID, canvas.Object{
+		ID: "c-media", Type: canvas.TypeCard, CardKind: canvas.CardMedia, Asset: imgPath,
+	})
+	if err != nil || mPrev.Status != CardStatusOK || mPrev.Media == nil || mPrev.Media.MediaKind != "image" || !strings.HasPrefix(mPrev.Media.MediaURL, "/edzet-media/") {
+		t.Fatalf("media preview = %+v, err=%v", mPrev, err)
+	}
+	mTrav, err := w.ResolveCardPreview(ctx, board.ID, canvas.Object{
+		ID: "c-media-bad", Type: canvas.TypeCard, CardKind: canvas.CardMedia, Asset: "assets/../secret.png",
+	})
+	if err != nil || mTrav.Status != CardStatusUnavailable {
+		t.Fatalf("traversal media preview = %+v, err=%v", mTrav, err)
+	}
+	if runtime.GOOS != "windows" {
+		outside := filepath.Join(t.TempDir(), "outside.png")
+		_ = os.WriteFile(outside, []byte("secret"), 0600)
+		_ = os.Symlink(outside, filepath.Join(vaultDir, "assets", "escape.png"))
+		mSym, err := w.ResolveCardPreview(ctx, board.ID, canvas.Object{
+			ID: "c-media-sym", Type: canvas.TypeCard, CardKind: canvas.CardMedia, Asset: "assets/escape.png",
+		})
+		if err != nil || mSym.Status == CardStatusOK {
+			t.Fatalf("symlink media preview should be blocked, got %+v, err=%v", mSym, err)
+		}
+	}
+
+	// 5. Inert URL card.
+	uPrev, err := w.ResolveCardPreview(ctx, board.ID, canvas.Object{
+		ID: "c-url", Type: canvas.TypeCard, CardKind: canvas.CardURL, URL: "https://edzet.com/docs",
+	})
+	if err != nil || uPrev.Status != CardStatusOK || uPrev.URL == nil || uPrev.URL.Host != "edzet.com" {
+		t.Fatalf("url preview = %+v, err=%v", uPrev, err)
+	}
+
+	// 6. Recursive canvas-in-canvas prevention & cross-vault isolation.
+	otherBoard, err := w.CreateCanvas(ctx, projectID, nil, "Other Board")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, targetID := range []string{board.ID, otherBoard.ID} {
+		rec, err := w.ResolveCardPreview(ctx, board.ID, canvas.Object{
+			ID: "c-rec", Type: canvas.TypeCard, CardKind: canvas.CardDocument, DocID: targetID,
+		})
+		if err != nil || rec.Status != CardStatusUnavailable {
+			t.Fatalf("recursive canvas preview (%s) = %+v, err=%v", targetID, rec, err)
+		}
+	}
+	otherProj, err := w.store.CreateProject(ctx, model.Project{Name: "OtherVault"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherDoc, err := w.store.CreateDocument(ctx, model.Document{
+		ProjectID: otherProj.ID, Kind: model.DocumentNote, Title: "Private", Body: "Secret",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	iso, err := w.ResolveCardPreview(ctx, board.ID, canvas.Object{
+		ID: "c-iso", Type: canvas.TypeCard, CardKind: canvas.CardDocument, DocID: otherDoc.ID,
+	})
+	if err != nil || iso.Status != CardStatusUnavailable {
+		t.Fatalf("cross-vault preview = %+v, err=%v", iso, err)
+	}
+
+	// 7. ListCardTargets for deck, doc, sheet, and rejection for canvas.
+	if opts, err := w.ListCardTargets(ctx, deckDoc.ID); err != nil || len(opts.Slides) != 2 {
+		t.Fatalf("ListCardTargets deck = %+v, %v", opts, err)
+	}
+	if opts, err := w.ListCardTargets(ctx, noteDoc.ID); err != nil || len(opts.Headings) != 4 {
+		t.Fatalf("ListCardTargets doc = %+v, %v", opts, err)
+	}
+	if opts, err := w.ListCardTargets(ctx, wbDoc.ID); err != nil || len(opts.Sheets) != 1 || opts.Sheets[0].Name != "Atolls" {
+		t.Fatalf("ListCardTargets sheet = %+v, %v", opts, err)
+	}
+	if _, err := w.ListCardTargets(ctx, otherBoard.ID); !errors.Is(err, model.ErrValidation) {
+		t.Fatalf("ListCardTargets canvas expected ErrValidation, got %v", err)
+	}
+
+	// 8. Backlinks & tags from canvas cards and notes.
+	if _, err := w.ApplyCanvasOps(ctx, board.ID, board.Version, "links", []canvas.Op{
+		{Op: canvas.OpAddObject, Object: &canvas.Object{ID: "card_link", Type: canvas.TypeCard, CardKind: canvas.CardDocument, DocID: noteDoc.ID, Width: 200, Height: 120}},
+		{Op: canvas.OpAddObject, Object: &canvas.Object{ID: "note_tag", Type: canvas.TypeNote, Width: 200, Height: 120, Text: "See [[Atoll Deck]] #marine"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	backlinks, err := w.Backlinks(noteDoc.ID)
+	if err != nil || len(backlinks) != 1 || backlinks[0].SourceID != board.ID {
+		t.Fatalf("canvas card backlinks = %+v, err=%v", backlinks, err)
+	}
+	deckBacklinks, err := w.Backlinks(deckDoc.ID)
+	if err != nil || len(deckBacklinks) != 1 || deckBacklinks[0].SourceID != board.ID {
+		t.Fatalf("canvas note wikilink backlinks = %+v, err=%v", deckBacklinks, err)
+	}
+	tags := w.TagCounts()
+	if !slices.ContainsFunc(tags, func(tc model.TagCount) bool { return tc.Tag == "marine" }) {
+		t.Fatalf("canvas note tag missing from TagCounts: %+v", tags)
+	}
+
+	// 9. JSON Canvas import/inspect/export via Workspace.
+	jcRaw := `{"nodes":[{"id":"n1","type":"text","x":10,"y":20,"width":200,"height":100,"text":"Imported"},{"id":"f1","type":"file","x":250,"y":20,"width":200,"height":120,"file":"assets/reef.png"}],"edges":[{"id":"e1","fromNode":"n1","toNode":"f1"}]}`
+	imp, err := w.ImportJSONCanvas(ctx, projectID, nil, "Imported Board", jcRaw)
+	if err != nil || len(imp.Document.Scene.Objects) != 3 {
+		t.Fatalf("ImportJSONCanvas = %+v, err=%v", imp, err)
+	}
+	// Add a stroke to make export lossy.
+	if _, err := w.ApplyCanvasOps(ctx, imp.Document.ID, imp.Document.Version, "ink", []canvas.Op{
+		{Op: canvas.OpAddStroke, Object: &canvas.Object{ID: "s1", Type: canvas.TypeStroke, X: 0, Y: 0, Points: [][]float64{{0, 0, 0.5}, {10, 10, 0.5}}}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	inspect, err := w.InspectJSONCanvasExport(ctx, imp.Document.ID)
+	if err != nil || !inspect.Lossy || inspect.DroppedCount != 1 {
+		t.Fatalf("InspectJSONCanvasExport = %+v, err=%v", inspect, err)
+	}
+	if _, err := w.ExportJSONCanvas(ctx, imp.Document.ID, false); !errors.Is(err, model.ErrValidation) {
+		t.Fatalf("ExportJSONCanvas(acceptLossy=false) expected ErrValidation, got %v", err)
+	}
+	exported, err := w.ExportJSONCanvas(ctx, imp.Document.ID, true)
+	if err != nil || !strings.Contains(exported, `"assets/reef.png"`) {
+		t.Fatalf("ExportJSONCanvas(acceptLossy=true) = %q, err=%v", exported, err)
+	}
+	// Verify native scene still has its stroke untouched.
+	afterExport, err := w.GetCanvas(ctx, imp.Document.ID)
+	if err != nil || len(afterExport.Scene.Objects) != 4 {
+		t.Fatalf("ExportJSONCanvas altered native scene: %+v", afterExport)
+	}
+}

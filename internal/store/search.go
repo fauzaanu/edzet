@@ -6,6 +6,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"edzet/internal/canvas"
 	"edzet/internal/model"
 )
 
@@ -92,7 +93,11 @@ func matchDocument(match *model.DocumentMatch, body, foldedTitle, foldedBody, ne
 		return false
 	}
 	match.Matches = strings.Count(foldedTitle, needle) + strings.Count(foldedBody, needle)
-	match.Snippet = snippet(body, foldedBody, first, len(needle))
+	snippetSource := body
+	if match.Kind == model.DocumentCanvas {
+		snippetSource = canvas.ExtractSearchText(body)
+	}
+	match.Snippet = snippet(snippetSource, foldedBody, first, len(needle))
 	return true
 }
 

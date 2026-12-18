@@ -56,8 +56,8 @@ export interface EditorBlock {
 export type Dispose = () => void
 export type DockSide = 'left' | 'right'
 export type SettingsScope = 'global' | 'vault'
-/** Edzet's own modes: Docs, Slides and Sheets. */
-export type StudioMode = 'documents' | 'presentations' | 'spreadsheets'
+/** Edzet's own modes: Docs, Slides, Sheets and Canvas. */
+export type StudioMode = 'documents' | 'presentations' | 'spreadsheets' | 'canvases'
 
 /** What a `when` predicate receives to decide whether something shows. */
 export interface VisibilityContext {

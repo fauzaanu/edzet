@@ -64,7 +64,7 @@ var chatSchedulesMigration string
 var scheduleDocumentMigration string
 
 const (
-	schemaVersion = 16
+	schemaVersion = 17
 	databaseName  = "workspace.sqlite"
 )
 
@@ -352,6 +352,11 @@ func migrateSchema(ctx context.Context, tx *sql.Tx) error {
 			if _, err := tx.ExecContext(ctx, scheduleDocumentMigration); err != nil {
 				return err
 			}
+		}
+		fallthrough
+	case 16:
+		if _, err := tx.ExecContext(ctx, canvasSearchMigration); err != nil {
+			return err
 		}
 	default:
 		return failure(model.ErrUnavailable, "unsupported workspace schema version %d", version)

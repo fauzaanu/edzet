@@ -34,6 +34,7 @@ type ProjectCounts struct {
 	Presentations int `json:"presentations"`
 	Spreadsheets  int `json:"spreadsheets"`
 	Browsers      int `json:"browsers"`
+	Canvases      int `json:"canvases"`
 	Chats         int `json:"chats"`
 }
 

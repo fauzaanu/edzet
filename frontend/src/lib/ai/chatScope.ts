@@ -1,7 +1,7 @@
 import type { Scope } from '../api/ai'
 import { isBrowserKind } from '../modeOpen'
 
-export type ChatScopeKind = 'browser' | 'presentation' | 'spreadsheet' | 'document' | 'vault'
+export type ChatScopeKind = 'browser' | 'presentation' | 'spreadsheet' | 'canvas' | 'document' | 'vault'
 
 export interface ScopedItem {
   id: string
@@ -27,6 +27,7 @@ export function chatScopeKind(kind: string | null | undefined): Exclude<ChatScop
   if (isBrowserKind(kind ?? undefined)) return 'browser'
   if (kind === 'presentation') return 'presentation'
   if (kind === 'spreadsheet') return 'spreadsheet'
+  if (kind === 'canvas') return 'canvas'
   return 'document'
 }
 

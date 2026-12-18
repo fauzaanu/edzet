@@ -11,6 +11,7 @@ interface OpenRequest {
   documentId: string
   expiresAt: number
   prepareChat?: boolean
+  item?: string
 }
 
 interface WorkspaceView {
@@ -19,6 +20,8 @@ interface WorkspaceView {
   browser(id: string, canReveal: () => Promise<boolean>): Promise<boolean>
   blocked(prepareChat?: boolean): boolean
   reveal(): Promise<boolean>
+  ready?(): Promise<boolean>
+  focusCanvasObject?(objectId: string): void
   visible(): boolean
 }
 
@@ -52,7 +55,14 @@ async function openRemote(request: OpenRequest, view: WorkspaceView, cancelled: 
   const current = () => !studio.switching && allowed() && !!editor.draft && matches(editor.draft.document)
   if (!current()) return false
   const mode = modeForKind(editor.draft?.document.kind)
-  return await view.reveal() && current() && workspaceMode.current === mode && view.visible()
+  const revealed = await view.reveal()
+  if (!revealed) return false
+  if (view.ready && !await view.ready()) return false
+  if (!current() || workspaceMode.current !== mode || !view.visible()) return false
+  if (editor.draft?.document.kind === 'canvas' && typeof request.item === 'string' && request.item) {
+    view.focusCanvasObject?.(request.item)
+  }
+  return true
 }
 
 export function listenRemoteNavigation(view: WorkspaceView) {

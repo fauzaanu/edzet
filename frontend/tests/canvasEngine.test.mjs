@@ -1,0 +1,936 @@
+// Headless unit tests and scale benchmark for Edzet Canvas Wave 1B engine
+// (types, codec, spatial index, geometry, history, and Canvas2D renderer).
+// Run with: cd frontend && node --test tests/canvasEngine.test.mjs
+
+import assert from 'node:assert/strict'
+import { performance } from 'node:perf_hooks'
+import { describe, test } from 'node:test'
+
+import {
+  CURRENT_SCHEMA_VERSION,
+  DARK_CANVAS_THEME,
+  LIGHT_CANVAS_THEME,
+  NOTE_PALETTE,
+  SHAPE_PALETTE,
+  resolveNoteSwatch,
+  resolveShapeSwatch,
+} from '../src/lib/canvas/types.ts'
+import {
+  createEmptyScene,
+  generateObjectId,
+  parseCanvasBody,
+  serializeCanvasBody,
+} from '../src/lib/canvas/codec.ts'
+import { SpatialIndex } from '../src/lib/canvas/spatial.ts'
+import {
+  attachConnectorEnd,
+  buildObjectMap,
+  computeSceneBounds,
+  connectorControlPoints,
+  detachConnectorsForDeleted,
+  expandWithFrameMembers,
+  fitBounds,
+  getResizeHandles,
+  hitTestConnector,
+  hitTestObject,
+  hitTestStroke,
+  homeCamera,
+  isThaanaText,
+  normalizeStrokePoints,
+  recomputeAttachedConnectors,
+  resizeObject,
+  resolveConnectorEndpoints,
+  resolveTextDir,
+  screenToWorld,
+  strokeIntersectsSegment,
+  worldToScreen,
+  zoomCameraAt,
+} from '../src/lib/canvas/geometry.ts'
+import { CanvasHistory } from '../src/lib/canvas/history.ts'
+import { renderCanvas } from '../src/lib/canvas/renderer.ts'
+
+// ---------------------------------------------------------------------------
+// 1. Types & Palettes
+// ---------------------------------------------------------------------------
+
+describe('types & theme palettes', () => {
+  test('note and shape palettes provide light and dark swatches', () => {
+    assert.equal(CURRENT_SCHEMA_VERSION, 1)
+    for (const key of ['yellow', 'blue', 'green', 'pink', 'purple', 'neutral']) {
+      assert.ok(NOTE_PALETTE[key].light.fill)
+      assert.ok(NOTE_PALETTE[key].dark.fill)
+    }
+    for (const key of ['blue', 'amber', 'mint', 'lavender', 'coral', 'neutral']) {
+      assert.ok(SHAPE_PALETTE[key].light.fill)
+      assert.ok(SHAPE_PALETTE[key].dark.border)
+    }
+    assert.equal(resolveNoteSwatch('yellow', false).fill, NOTE_PALETTE.yellow.light.fill)
+    assert.equal(resolveNoteSwatch('yellow', true).fill, NOTE_PALETTE.yellow.dark.fill)
+    assert.equal(resolveNoteSwatch('yellow', false, '#abcdef').fill, '#abcdef')
+    assert.equal(resolveShapeSwatch('amber', false).fill, SHAPE_PALETTE.amber.light.fill)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// 2. Codec
+// ---------------------------------------------------------------------------
+
+describe('codec: parseCanvasBody & serializeCanvasBody', () => {
+  test('empty or whitespace body initializes a clean editable v1 scene', () => {
+    for (const raw of ['', '   \n\t  ']) {
+      const res = parseCanvasBody(raw)
+      assert.equal(res.readOnly, false)
+      assert.equal(res.readOnlyReason, '')
+      assert.equal(res.corrupt, false)
+      assert.equal(res.scene.version, 1)
+      assert.deepEqual(res.scene.objects, [])
+      assert.equal(res.scene.meta.background, 'dots')
+      assert.equal(res.scene.meta.gridSize, 24)
+    }
+  })
+
+  test('round-trips all 7 object types and preserves literal assets/ paths', () => {
+    const scene = createEmptyScene()
+    scene.objects = [
+      {
+        id: 'frame_1',
+        type: 'frame',
+        x: 0,
+        y: 0,
+        width: 800,
+        height: 500,
+        title: 'Ocean Survey',
+        dir: 'auto',
+        background: 'assets/reef-bg.png',
+        backgroundStyle: 'cover',
+      },
+      {
+        id: 'shape_1',
+        type: 'shape',
+        x: 40,
+        y: 80,
+        width: 180,
+        height: 70,
+        frameId: 'frame_1',
+        shape: 'pill',
+        label: 'Check the tide',
+        style: { fillColor: '#e6effe', strokeColor: '#5a7bb5', strokeWidth: 2 },
+      },
+      {
+        id: 'note_1',
+        type: 'note',
+        x: 60,
+        y: 260,
+        width: 210,
+        height: 120,
+        rotation: -2.5,
+        text: 'Ask the crew about currents.',
+        dir: 'ltr',
+        style: { noteColor: 'yellow' },
+      },
+      {
+        id: 'text_1',
+        type: 'text',
+        x: 40,
+        y: 10,
+        width: 480,
+        height: 48,
+        text: 'How should we sample the reef?',
+        style: { fontSize: 28, fontFamily: 'serif' },
+      },
+      {
+        id: 'stroke_1',
+        type: 'stroke',
+        x: 45,
+        y: 56,
+        width: 200,
+        height: 12,
+        points: [
+          [0, 6, 0.4],
+          [100, 2, 0.7],
+          [200, 8, 0.3],
+        ],
+        style: { strokeColor: '#1e40af', strokeWidth: 3 },
+      },
+      {
+        id: 'card_1',
+        type: 'card',
+        x: 400,
+        y: 80,
+        width: 300,
+        height: 200,
+        cardKind: 'media',
+        asset: 'assets/dive-log.m4a',
+        title: 'Dive log.m4a',
+        description: 'East transect recording',
+        target: { mediaKind: 'audio', poster: 'assets/wave-poster.png' },
+      },
+      {
+        id: 'conn_1',
+        type: 'connector',
+        x: 220,
+        y: 115,
+        width: 180,
+        height: 65,
+        from: { x: 220, y: 115, objectId: 'shape_1', side: 'right', anchorX: 1, anchorY: 0.5 },
+        to: { x: 400, y: 180, objectId: 'card_1', side: 'left', anchorX: 0, anchorY: 0.5 },
+        label: 'Yes',
+        routing: 'elbow',
+        startArrow: 'none',
+        endArrow: 'arrow',
+      },
+    ]
+
+    const serialized = serializeCanvasBody(scene)
+    assert.ok(serialized.startsWith('```edzet-canvas\n'))
+    assert.ok(serialized.includes('"assets/dive-log.m4a"'))
+    assert.ok(serialized.includes('"assets/reef-bg.png"'))
+    assert.ok(serialized.includes('"assets/wave-poster.png"'))
+    assert.equal(serialized.includes('assets\\/'), false, 'must never escape slash in assets/')
+
+    const parsed = parseCanvasBody(serialized)
+    assert.equal(parsed.corrupt, false)
+    assert.equal(parsed.readOnly, false)
+    assert.deepEqual(parsed.scene, scene)
+  })
+
+  test('preserves unknown top-level, meta, object, style, connector-end, card-target, and unknown object types', () => {
+    const raw = [
+      '```edzet-canvas',
+      JSON.stringify(
+        {
+          version: 1,
+          futureTopFlag: { enabled: true },
+          objects: [
+            {
+              id: 'obj_known',
+              type: 'note',
+              x: 10,
+              y: 20,
+              width: 160,
+              height: 100,
+              text: 'Hello',
+              customAuthor: 'alice',
+              style: { noteColor: 'yellow', glowStrength: 0.8 },
+            },
+            {
+              id: 'obj_future',
+              type: 'future_widget',
+              x: 200,
+              y: 50,
+              width: 300,
+              height: 180,
+              widgetPayload: [1, 2, 3],
+            },
+          ],
+          meta: {
+            background: 'dots',
+            gridSize: 24,
+            themeHint: 'ocean',
+          },
+        },
+        null,
+        2,
+      ),
+      '```',
+    ].join('\n')
+
+    const parsed = parseCanvasBody(raw)
+    assert.equal(parsed.corrupt, false)
+    assert.equal(parsed.readOnly, false)
+    assert.deepEqual(parsed.scene.extra, { futureTopFlag: { enabled: true } })
+    assert.deepEqual(parsed.scene.meta.extra, { themeHint: 'ocean' })
+    assert.deepEqual(parsed.scene.objects[0].extra, { customAuthor: 'alice' })
+    assert.deepEqual(parsed.scene.objects[0].style?.extra, { glowStrength: 0.8 })
+    assert.equal(parsed.scene.objects[1].type, 'unknown')
+    if (parsed.scene.objects[1].type === 'unknown') {
+      assert.equal(parsed.scene.objects[1].unknownType, 'future_widget')
+      assert.deepEqual(parsed.scene.objects[1].extra, { widgetPayload: [1, 2, 3] })
+    }
+
+    const reserialized = serializeCanvasBody(parsed.scene)
+    const jsonMatch = reserialized.match(/```edzet-canvas\n([\s\S]*)\n```/)
+    assert.ok(jsonMatch)
+    const reobj = JSON.parse(jsonMatch[1])
+    assert.deepEqual(reobj.futureTopFlag, { enabled: true })
+    assert.equal(reobj.meta.themeHint, 'ocean')
+    assert.equal(reobj.objects[0].customAuthor, 'alice')
+    assert.equal(reobj.objects[0].style.glowStrength, 0.8)
+    assert.equal(reobj.objects[1].type, 'future_widget')
+    assert.deepEqual(reobj.objects[1].widgetPayload, [1, 2, 3])
+  })
+
+  test('newer schema version enters read-only mode without marking corrupt', () => {
+    const raw = '```edzet-canvas\n{"version": 2, "objects": [], "meta": {"background": "dots"}}\n```\n'
+    const res = parseCanvasBody(raw)
+    assert.equal(res.readOnly, true)
+    assert.equal(res.readOnlyReason, 'newer_version')
+    assert.equal(res.corrupt, false)
+    assert.equal(res.rawBody, raw)
+    assert.equal(res.scene.version, 2)
+  })
+
+  test('corrupt or missing canvas blocks return structured corrupt read-only state', () => {
+    for (const bad of [
+      'plain markdown without a canvas fence',
+      '```edzet-canvas\n{not valid json\n```',
+      '```edzet-canvas\n{"version": 0, "objects": []}\n```',
+      '```edzet-canvas\n{"version": 1, "objects": "oops"}\n```',
+      '```edzet-canvas\n{"version": 1, "objects": [{"id": "bad"}]}\n```',
+    ]) {
+      const res = parseCanvasBody(bad)
+      assert.equal(res.corrupt, true)
+      assert.equal(res.readOnly, true)
+      assert.equal(res.readOnlyReason, 'corrupt')
+      assert.equal(res.rawBody, bad)
+      assert.ok(res.errorMessage)
+    }
+  })
+
+  test('generateObjectId creates distinct prefixed ids', () => {
+    const ids = new Set()
+    for (let i = 0; i < 50; i++) ids.add(generateObjectId('note'))
+    assert.equal(ids.size, 50)
+    for (const id of ids) assert.match(id, /^note_[a-z0-9]+$/)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// 3. Spatial Index
+// ---------------------------------------------------------------------------
+
+describe('SpatialIndex', () => {
+  test('preserves back-to-front z-order and filters offscreen objects', () => {
+    const objs = [
+      { id: 'back', type: 'shape', x: 0, y: 0, width: 100, height: 100, shape: 'rectangle' },
+      { id: 'far', type: 'shape', x: 5000, y: 5000, width: 100, height: 100, shape: 'rectangle' },
+      { id: 'mid', type: 'note', x: 20, y: 20, width: 100, height: 100, text: 'mid' },
+      { id: 'front', type: 'text', x: 40, y: 40, width: 80, height: 30, text: 'front' },
+    ]
+    const index = new SpatialIndex(256)
+    index.rebuild(objs)
+
+    const hits = index.queryRect({ x: -10, y: -10, width: 200, height: 200 })
+    assert.deepEqual(
+      hits.map(o => o.id),
+      ['back', 'mid', 'front'],
+    )
+
+    const ptHits = index.queryPoint(50, 50, 4)
+    assert.deepEqual(
+      ptHits.map(o => o.id),
+      ['back', 'mid', 'front'],
+    )
+  })
+
+  test('returns connectors crossing the viewport even when BOTH endpoints are offscreen', () => {
+    const viewport = { x: 400, y: 400, width: 200, height: 200 }
+    const objects = [
+      // Straight diagonal connector: (-500, -500) -> (1500, 1500) crosses right through (500, 500)
+      {
+        id: 'conn_straight_cross',
+        type: 'connector',
+        x: 0,
+        y: 0,
+        width: 0,
+        height: 0,
+        from: { x: -500, y: -500 },
+        to: { x: 1500, y: 1500 },
+        routing: 'straight',
+      },
+      // Curved connector between two offscreen nodes whose curve passes through viewport
+      {
+        id: 'conn_curved_cross',
+        type: 'connector',
+        x: 0,
+        y: 0,
+        width: 0,
+        height: 0,
+        from: { x: -100, y: 500 },
+        to: { x: 1100, y: 500 },
+        routing: 'curved',
+      },
+      // Elbow connector whose vertical drop passes through viewport at x = 500
+      {
+        id: 'conn_elbow_cross',
+        type: 'connector',
+        x: 0,
+        y: 0,
+        width: 0,
+        height: 0,
+        from: { x: 100, y: 100 },
+        to: { x: 900, y: 900 },
+        routing: 'elbow',
+      },
+      // Straight connector completely missing the viewport (even though a loose bbox might be nearby)
+      {
+        id: 'conn_miss',
+        type: 'connector',
+        x: 0,
+        y: 0,
+        width: 0,
+        height: 0,
+        from: { x: 0, y: 0 },
+        to: { x: 1200, y: 50 },
+        routing: 'straight',
+      },
+    ]
+
+    const index = new SpatialIndex(256)
+    index.rebuild(objects)
+    const visible = index.queryRect(viewport).map(o => o.id)
+
+    assert.deepEqual(visible, ['conn_straight_cross', 'conn_curved_cross', 'conn_elbow_cross'])
+  })
+})
+
+// ---------------------------------------------------------------------------
+// 4. Geometry: Camera, Connectors, Strokes, Frames, Resize, Thaana RTL
+// ---------------------------------------------------------------------------
+
+describe('geometry: camera & coordinates', () => {
+  test('screenToWorld, worldToScreen, zoomCameraAt, and fitBounds work cleanly', () => {
+    const cam = { x: 120, y: -40, zoom: 1.5 }
+    const worldPt = { x: 340, y: 210 }
+    const screenPt = worldToScreen(worldPt, cam)
+    const back = screenToWorld(screenPt, cam)
+    assert.ok(Math.abs(back.x - worldPt.x) < 1e-9)
+    assert.ok(Math.abs(back.y - worldPt.y) < 1e-9)
+
+    // Zooming at a focal screen point keeps the underlying world coordinate stationary
+    const focalScreen = { x: 400, y: 300 }
+    const worldBefore = screenToWorld(focalScreen, cam)
+    const zoomed = zoomCameraAt(cam, 2, focalScreen)
+    assert.equal(zoomed.zoom, 3)
+    const worldAfter = screenToWorld(focalScreen, zoomed)
+    assert.ok(Math.abs(worldAfter.x - worldBefore.x) < 1e-9)
+    assert.ok(Math.abs(worldAfter.y - worldBefore.y) < 1e-9)
+
+    // Clamping zoom bounds
+    assert.equal(zoomCameraAt(cam, 100, focalScreen, 0.1, 5).zoom, 5)
+    assert.equal(zoomCameraAt(cam, 0.001, focalScreen, 0.1, 5).zoom, 0.1)
+
+    // Empty board camera helpers never produce NaN
+    assert.equal(computeSceneBounds([]), null)
+    const emptyFit = fitBounds(null, 1280, 800)
+    assert.deepEqual(emptyFit, homeCamera())
+
+    // Non-empty bounds center cleanly in viewport
+    const bounds = { x: 100, y: 200, width: 600, height: 400 }
+    const fitted = fitBounds(bounds, 1000, 800, 100)
+    const centerScreen = worldToScreen({ x: 400, y: 400 }, fitted)
+    assert.ok(Math.abs(centerScreen.x - 500) < 1e-6)
+    assert.ok(Math.abs(centerScreen.y - 400) < 1e-6)
+  })
+})
+
+describe('geometry: connectors, frames, strokes, hit testing & resizing', () => {
+  test('connector attach, move/resize follow, delete detach, and routing hit tests', () => {
+    const boxA = { id: 'a', type: 'shape', x: 0, y: 100, width: 120, height: 80, shape: 'rounded' }
+    const boxB = { id: 'b', type: 'shape', x: 320, y: 200, width: 120, height: 80, shape: 'rounded' }
+
+    // Snap near boxA right anchor (120, 140)
+    const snappedFrom = attachConnectorEnd({ x: 128, y: 136 }, [boxA, boxB], 24)
+    assert.equal(snappedFrom.objectId, 'a')
+    assert.equal(snappedFrom.side, 'right')
+    assert.equal(snappedFrom.x, 120)
+    assert.equal(snappedFrom.y, 140)
+
+    // Far point floats freely
+    const floating = attachConnectorEnd({ x: 900, y: 900 }, [boxA, boxB], 24)
+    assert.equal(floating.objectId, undefined)
+    assert.equal(floating.x, 900)
+    assert.equal(floating.y, 900)
+
+    const conn = {
+      id: 'c1',
+      type: 'connector',
+      x: 0,
+      y: 0,
+      width: 0,
+      height: 0,
+      from: snappedFrom,
+      to: { x: 320, y: 240, objectId: 'b', side: 'left', anchorX: 0, anchorY: 0.5 },
+      routing: 'curved',
+    }
+
+    // Move boxA by (+50, +30) and verify attached connector follows
+    const movedA = { ...boxA, x: 50, y: 130 }
+    const updated = recomputeAttachedConnectors([movedA, boxB, conn], ['a'])
+    const updatedConn = updated.find(o => o.id === 'c1')
+    assert.equal(updatedConn.from.x, 170)
+    assert.equal(updatedConn.from.y, 170)
+    assert.equal(updatedConn.to.x, 320)
+    assert.equal(updatedConn.to.y, 240)
+
+    // Hit test curved, straight, and elbow connectors at their midpoints
+    const map = buildObjectMap(updated)
+    for (const routing of ['straight', 'curved', 'elbow']) {
+      const testConn = { ...updatedConn, routing }
+      const path = connectorControlPoints(testConn, map)
+      assert.equal(hitTestConnector(path.midpoint, testConn, map, 8), true, `${routing} midpoint hit`)
+      assert.equal(hitTestConnector({ x: -500, y: -500 }, testConn, map, 8), false)
+    }
+
+    // Delete boxA -> connector survives with objectId cleared & last world (x, y) preserved
+    const afterDelete = detachConnectorsForDeleted(updated, ['a'])
+    assert.equal(afterDelete.some(o => o.id === 'a'), false)
+    const detached = afterDelete.find(o => o.id === 'c1')
+    assert.equal(detached.from.objectId, undefined)
+    assert.equal(detached.from.x, 170)
+    assert.equal(detached.from.y, 170)
+    assert.equal(detached.to.objectId, 'b')
+    const resolvedAfter = resolveConnectorEndpoints(detached, buildObjectMap(afterDelete))
+    assert.equal(resolvedAfter.from.x, 170)
+    assert.equal(resolvedAfter.from.y, 170)
+  })
+
+  test('frame move-with-contents uses explicit frameId only, never visual overlap', () => {
+    const frame = { id: 'f1', type: 'frame', x: 0, y: 0, width: 400, height: 300, title: 'Group' }
+    const member = { id: 'm1', type: 'note', x: 40, y: 40, width: 100, height: 100, text: 'in', frameId: 'f1' }
+    const overlappingNonMember = { id: 'o1', type: 'note', x: 160, y: 40, width: 100, height: 100, text: 'overlap' }
+    const objects = [frame, member, overlappingNonMember]
+
+    const expanded = expandWithFrameMembers(['f1'], objects)
+    assert.equal(expanded.has('f1'), true)
+    assert.equal(expanded.has('m1'), true)
+    assert.equal(expanded.has('o1'), false, 'visual overlap alone must not establish membership')
+
+    // Frame hit test: header & border hit, deep interior misses
+    assert.equal(hitTestObject({ x: 50, y: -10 }, frame), true, 'frame header hit')
+    assert.equal(hitTestObject({ x: 2, y: 150 }, frame), true, 'frame left border hit')
+    assert.equal(hitTestObject({ x: 200, y: 150 }, frame), false, 'frame interior does not intercept')
+  })
+
+  test('shape hit tests accurately distinguish diamond, ellipse, and triangle', () => {
+    const diamond = { id: 'd', type: 'shape', x: 0, y: 0, width: 100, height: 100, shape: 'diamond' }
+    assert.equal(hitTestObject({ x: 50, y: 50 }, diamond), true)
+    assert.equal(hitTestObject({ x: 5, y: 5 }, diamond, undefined, 2), false, 'diamond corner is outside')
+
+    const ellipse = { id: 'e', type: 'shape', x: 0, y: 0, width: 100, height: 100, shape: 'ellipse' }
+    assert.equal(hitTestObject({ x: 50, y: 50 }, ellipse), true)
+    assert.equal(hitTestObject({ x: 4, y: 4 }, ellipse, undefined, 2), false, 'ellipse corner is outside')
+
+    const tri = { id: 't', type: 'shape', x: 0, y: 0, width: 100, height: 100, shape: 'triangle' }
+    assert.equal(hitTestObject({ x: 50, y: 80 }, tri), true)
+    assert.equal(hitTestObject({ x: 5, y: 5 }, tri, undefined, 2), false, 'triangle top-left is outside')
+  })
+
+  test('stroke normalization, hit test, drag-eraser segment test, and resizing', () => {
+    // Straight collinear line with 50 samples should decimate cleanly
+    const raw = []
+    for (let i = 0; i <= 50; i++) {
+      raw.push([100 + i * 4, 200 + i * 2, 0.5 + (i / 100)])
+    }
+    const norm = normalizeStrokePoints(raw, 0.6)
+    assert.equal(norm.x, 100)
+    assert.equal(norm.y, 200)
+    assert.equal(norm.width, 200)
+    assert.equal(norm.height, 100)
+    assert.ok(norm.points.length < raw.length, 'RDP decimation reduces redundant collinear points')
+    assert.deepEqual(norm.points[0].slice(0, 2), [0, 0])
+    assert.deepEqual(norm.points[norm.points.length - 1].slice(0, 2), [200, 100])
+
+    const stroke = { id: 's1', type: 'stroke', ...norm, style: { strokeWidth: 3 } }
+    assert.equal(hitTestStroke({ x: 200, y: 250 }, stroke, 6), true)
+    assert.equal(hitTestStroke({ x: 200, y: 310 }, stroke, 6), false)
+
+    // Drag-eraser swipe crossing perpendicular to the stroke
+    assert.equal(strokeIntersectsSegment(stroke, { x: 180, y: 200 }, { x: 220, y: 300 }, 6), true)
+    assert.equal(strokeIntersectsSegment(stroke, { x: 0, y: 0 }, { x: 50, y: 50 }, 6), false)
+
+    // Resizing scales stroke points cleanly and enforces min dimensions
+    const handles = getResizeHandles({ x: 100, y: 200, width: 200, height: 100 })
+    assert.equal(handles.length, 8)
+    const doubled = resizeObject(stroke, 'se', 200, 100, false)
+    assert.equal(doubled.width, 400)
+    assert.equal(doubled.height, 200)
+    assert.deepEqual(doubled.points[doubled.points.length - 1].slice(0, 2), [400, 200])
+
+    const clamped = resizeObject(stroke, 'nw', 500, 500, false, 24, 24)
+    assert.equal(clamped.width, 24)
+    assert.equal(clamped.height, 24)
+    assert.equal(clamped.x + clamped.width, stroke.x + stroke.width)
+  })
+
+  test('Thaana and BiDi text direction resolution', () => {
+    assert.equal(isThaanaText('ދިވެހި ބަސް'), true)
+    assert.equal(isThaanaText('Hello Reef'), false)
+    assert.equal(resolveTextDir('ދިވެހި ބަސް', 'auto'), 'rtl')
+    assert.equal(resolveTextDir('123 ދިވެހި', 'auto'), 'rtl')
+    assert.equal(resolveTextDir('Survey plan', 'auto'), 'ltr')
+    assert.equal(resolveTextDir('ދިވެހި', 'ltr'), 'ltr')
+    assert.equal(resolveTextDir('Survey plan', 'rtl'), 'rtl')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// 5. History: Delete+Detach Undo, Multi-Stroke Eraser Undo, 100-step Cap
+// ---------------------------------------------------------------------------
+
+describe('CanvasHistory', () => {
+  test('deleting an object detaches connectors and undo restores BOTH object and bindings', () => {
+    const history = new CanvasHistory(100)
+    const box = { id: 'box1', type: 'shape', x: 20, y: 40, width: 120, height: 60, shape: 'rounded' }
+    const conn = {
+      id: 'conn1',
+      type: 'connector',
+      x: 140,
+      y: 70,
+      width: 160,
+      height: 10,
+      from: { x: 140, y: 70, objectId: 'box1', side: 'right', anchorX: 1, anchorY: 0.5 },
+      to: { x: 300, y: 70 },
+      routing: 'straight',
+    }
+    const before = { version: 1, objects: [box, conn], meta: { background: 'dots', gridSize: 24 } }
+    const after = {
+      ...before,
+      objects: detachConnectorsForDeleted(before.objects, ['box1']),
+    }
+
+    assert.equal(after.objects.length, 1)
+    assert.equal(after.objects[0].from.objectId, undefined)
+    assert.equal(after.objects[0].from.x, 140)
+
+    history.push(before, after, 'Delete shape')
+    assert.equal(history.canUndo, true)
+    assert.equal(history.canRedo, false)
+
+    const undone = history.undo(after)
+    assert.ok(undone)
+    assert.equal(undone.objects.length, 2)
+    assert.equal(undone.objects[0].id, 'box1')
+    assert.equal(undone.objects[1].from.objectId, 'box1')
+    assert.equal(undone.objects[1].from.side, 'right')
+
+    const redone = history.redo(undone)
+    assert.ok(redone)
+    assert.equal(redone.objects.length, 1)
+    assert.equal(redone.objects[0].from.objectId, undefined)
+  })
+
+  test('single eraser swipe removing multiple strokes is one atomic undoable transaction', () => {
+    const history = new CanvasHistory(100)
+    const strokes = [0, 1, 2, 3].map(i => ({
+      id: `s${i}`,
+      type: 'stroke',
+      x: i * 30,
+      y: 0,
+      width: 10,
+      height: 100,
+      points: [
+        [0, 0, 0.5],
+        [0, 100, 0.5],
+      ],
+    }))
+    const before = { version: 1, objects: strokes, meta: { background: 'dots', gridSize: 24 } }
+
+    // Swipe across strokes s0, s1, s2 (missing s3 at x=90)
+    const hitIds = new Set(
+      strokes
+        .filter(s => strokeIntersectsSegment(s, { x: -10, y: 50 }, { x: 70, y: 50 }, 6))
+        .map(s => s.id),
+    )
+    assert.deepEqual([...hitIds], ['s0', 's1', 's2'])
+
+    const after = {
+      ...before,
+      objects: before.objects.filter(o => !hitIds.has(o.id)),
+    }
+    history.push(before, after, 'Erase strokes')
+    assert.equal(history.undoCount, 1)
+
+    const restored = history.undo(after)
+    assert.deepEqual(
+      restored.objects.map(o => o.id),
+      ['s0', 's1', 's2', 's3'],
+    )
+  })
+
+  test('caps history depth at 100 transactions and clears cleanly', () => {
+    const history = new CanvasHistory(100)
+    let scene = createEmptyScene()
+    for (let i = 0; i < 120; i++) {
+      const next = {
+        ...scene,
+        objects: [
+          ...scene.objects,
+          { id: `n_${i}`, type: 'note', x: i * 10, y: 0, width: 80, height: 60, text: `#${i}` },
+        ],
+      }
+      history.push(scene, next, `Add ${i}`)
+      scene = next
+    }
+    assert.equal(history.undoCount, 100)
+    history.clear()
+    assert.equal(history.canUndo, false)
+    assert.equal(history.canRedo, false)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// 6. Renderer Headless Smoke Test (Light + Dark + LOD + Culling)
+// ---------------------------------------------------------------------------
+
+function createMockCtx() {
+  let ops = 0
+  const noop = () => {
+    ops += 1
+  }
+  return {
+    get ops() {
+      return ops
+    },
+    fillStyle: '#000',
+    strokeStyle: '#000',
+    lineWidth: 1,
+    lineCap: 'butt',
+    lineJoin: 'miter',
+    globalAlpha: 1,
+    font: '14px sans-serif',
+    textAlign: 'left',
+    textBaseline: 'top',
+    direction: 'ltr',
+    shadowColor: 'transparent',
+    shadowBlur: 0,
+    shadowOffsetX: 0,
+    shadowOffsetY: 0,
+    save: noop,
+    restore: noop,
+    setTransform: noop,
+    scale: noop,
+    translate: noop,
+    rotate: noop,
+    beginPath: noop,
+    closePath: noop,
+    moveTo: noop,
+    lineTo: noop,
+    quadraticCurveTo: noop,
+    bezierCurveTo: noop,
+    arc: noop,
+    arcTo: noop,
+    ellipse: noop,
+    rect: noop,
+    clip: noop,
+    fill: noop,
+    stroke: noop,
+    fillRect: noop,
+    strokeRect: noop,
+    fillText: noop,
+    setLineDash: noop,
+    measureText: text => ({ width: String(text).length * 7.5 }),
+  }
+}
+
+describe('renderer: headless Canvas2D smoke & LOD verification', () => {
+  test('renders all object types, Thaana RTL, overlays, culling, and distant LOD in light & dark themes', () => {
+    const scene = createEmptyScene()
+    scene.objects = [
+      { id: 'f1', type: 'frame', x: 0, y: 0, width: 700, height: 420, title: 'ރީފް ސާވޭ' },
+      { id: 's1', type: 'shape', x: 20, y: 40, width: 160, height: 60, shape: 'pill', label: 'Check the tide' },
+      { id: 's2', type: 'shape', x: 240, y: 30, width: 140, height: 110, shape: 'diamond', label: 'Safe to\ndive?' },
+      { id: 's3', type: 'shape', x: 460, y: 40, width: 160, height: 60, shape: 'rounded', label: 'Survey by boat' },
+      { id: 's4', type: 'shape', x: 460, y: 140, width: 160, height: 60, shape: 'triangle', label: 'Alert' },
+      { id: 's5', type: 'shape', x: 460, y: 240, width: 160, height: 60, shape: 'ellipse', label: 'Done' },
+      { id: 'n1', type: 'note', x: 40, y: 200, width: 180, height: 110, rotation: -2, text: 'މޫސުން ޗެކް ކުރޭ', style: { noteColor: 'yellow' } },
+      { id: 't1', type: 'text', x: 20, y: -50, width: 420, height: 40, text: 'How should we sample the reef?', style: { fontSize: 28 } },
+      {
+        id: 'st1',
+        type: 'stroke',
+        x: 20,
+        y: 120,
+        width: 140,
+        height: 20,
+        points: [
+          [0, 10, 0.3],
+          [40, 2, 0.7],
+          [90, 16, 0.8],
+          [140, 8, 0.4],
+        ],
+        style: { strokeColor: '#1e40af', strokeWidth: 3 },
+      },
+      {
+        id: 'c1',
+        type: 'connector',
+        x: 0,
+        y: 0,
+        width: 0,
+        height: 0,
+        from: { x: 180, y: 70, objectId: 's1', side: 'right' },
+        to: { x: 240, y: 85, objectId: 's2', side: 'left' },
+        routing: 'straight',
+      },
+      {
+        id: 'c2',
+        type: 'connector',
+        x: 0,
+        y: 0,
+        width: 0,
+        height: 0,
+        from: { x: 380, y: 85, objectId: 's2', side: 'right' },
+        to: { x: 460, y: 70, objectId: 's3', side: 'left' },
+        label: 'Yes',
+        routing: 'elbow',
+      },
+      {
+        id: 'c3',
+        type: 'connector',
+        x: 0,
+        y: 0,
+        width: 0,
+        height: 0,
+        from: { x: 220, y: 255, objectId: 'n1', side: 'right' },
+        to: { x: 310, y: 140, objectId: 's2', side: 'bottom' },
+        routing: 'curved',
+      },
+      {
+        id: 'card1',
+        type: 'card',
+        x: 240,
+        y: 220,
+        width: 200,
+        height: 140,
+        cardKind: 'spreadsheet',
+        title: 'Coral cover',
+        target: { sheetName: 'Sites', rangeRef: 'B3:D6' },
+      },
+      // Offscreen card to verify culling
+      { id: 'card_far', type: 'card', x: 8000, y: 8000, width: 240, height: 160, cardKind: 'document', title: 'Far away' },
+    ]
+
+    const index = new SpatialIndex(256)
+    index.rebuild(scene.objects)
+
+    for (const theme of [LIGHT_CANVAS_THEME, DARK_CANVAS_THEME]) {
+      const ctx = createMockCtx()
+      const metrics = renderCanvas(ctx, { width: 1200, height: 800, dpr: 2 }, scene, {
+        camera: { x: -100, y: -100, zoom: 1 },
+        theme,
+        spatialIndex: index,
+        selectedIds: new Set(['card1']),
+        focusedId: 's1',
+        activeTool: 'connector',
+        hoveredId: 's2',
+        marqueeRect: { x: 10, y: 10, width: 100, height: 80 },
+        activeStroke: {
+          points: [
+            [0, 0, 0.5],
+            [20, 10, 0.8],
+            [40, 5, 0.4],
+          ],
+          color: '#1e40af',
+          width: 3,
+        },
+        eraserTrail: [
+          { x: 0, y: 0 },
+          { x: 30, y: 20 },
+        ],
+      })
+      assert.equal(metrics.totalCount, scene.objects.length)
+      assert.equal(metrics.visibleCount, scene.objects.length - 1, 'offscreen card culled')
+      assert.equal(metrics.lodActive, false)
+      assert.ok(ctx.ops > 50)
+    }
+
+    // Verify distant LOD activates below 0.35 zoom
+    const lodCtx = createMockCtx()
+    const lodMetrics = renderCanvas(lodCtx, { width: 1200, height: 800 }, scene, {
+      camera: { x: -1000, y: -1000, zoom: 0.25 },
+      theme: LIGHT_CANVAS_THEME,
+      spatialIndex: index,
+    })
+    assert.equal(lodMetrics.lodActive, true)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// 7. Scale Benchmark: 1,000 Mixed Cards + 500 Dense Strokes
+// ---------------------------------------------------------------------------
+
+describe('scale benchmark', () => {
+  test('SpatialIndex handles 1,000 mixed cards + 500 dense strokes smoothly (< 2ms/query)', () => {
+    const objects = []
+    const cardKinds = ['document', 'presentation', 'spreadsheet', 'media', 'url']
+
+    // 1,000 mixed cards in a 40x25 grid (world ~14,000 x 6,000)
+    for (let i = 0; i < 1000; i++) {
+      const col = i % 40
+      const row = Math.floor(i / 40)
+      objects.push({
+        id: `card_${i}`,
+        type: 'card',
+        x: col * 340,
+        y: row * 240,
+        width: 280,
+        height: 180,
+        cardKind: cardKinds[i % cardKinds.length],
+        docId: `doc_${i}`,
+        title: `Card ${i}`,
+      })
+    }
+
+    // 100 connectors linking neighboring cards
+    for (let i = 0; i < 100; i++) {
+      const fromCol = i % 39
+      const row = Math.floor(i / 39)
+      const fromId = `card_${row * 40 + fromCol}`
+      const toId = `card_${row * 40 + fromCol + 1}`
+      objects.push({
+        id: `conn_${i}`,
+        type: 'connector',
+        x: 0,
+        y: 0,
+        width: 0,
+        height: 0,
+        from: { x: 0, y: 0, objectId: fromId, side: 'right' },
+        to: { x: 0, y: 0, objectId: toId, side: 'left' },
+        routing: i % 2 === 0 ? 'curved' : 'elbow',
+      })
+    }
+
+    // 500 dense strokes (40 points each = 20,000 vertices)
+    for (let s = 0; s < 500; s++) {
+      const bx = (s % 25) * 450 + 50
+      const by = Math.floor(s / 25) * 280 + 40
+      const pts = []
+      for (let p = 0; p < 40; p++) {
+        pts.push([p * 6, Math.sin(p * 0.4) * 24 + 24, 0.3 + (p % 10) * 0.06])
+      }
+      objects.push({
+        id: `stroke_${s}`,
+        type: 'stroke',
+        x: bx,
+        y: by,
+        width: 234,
+        height: 48,
+        points: pts,
+        style: { strokeColor: '#1e40af', strokeWidth: 2.5 },
+      })
+    }
+
+    const index = new SpatialIndex(256)
+    const tRebuild0 = performance.now()
+    index.rebuild(objects)
+    const rebuildMs = performance.now() - tRebuild0
+
+    let totalHits = 0
+    const tQuery0 = performance.now()
+    for (let q = 0; q < 100; q++) {
+      const vx = (q * 137) % 12000
+      const vy = (q * 97) % 5000
+      const hits = index.queryRect({ x: vx, y: vy, width: 1440, height: 900 })
+      totalHits += hits.length
+    }
+    const query100Ms = performance.now() - tQuery0
+    const avgQueryMs = query100Ms / 100
+
+    console.log(
+      `[canvas-bench] objects=${objects.length} rebuild=${rebuildMs.toFixed(2)}ms 100xQuery=${query100Ms.toFixed(2)}ms avgQuery=${avgQueryMs.toFixed(3)}ms avgVisible=${(totalHits / 100).toFixed(1)}`,
+    )
+
+    assert.ok(totalHits > 0, 'viewport queries should find visible objects')
+    assert.ok(rebuildMs < 150, `SpatialIndex.rebuild took ${rebuildMs.toFixed(2)}ms (expected < 150ms)`)
+    assert.ok(avgQueryMs < 2, `Average queryRect took ${avgQueryMs.toFixed(3)}ms (expected < 2ms)`)
+  })
+})

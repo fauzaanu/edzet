@@ -9,9 +9,9 @@ import type { Block } from '../docmodel/types'
 
 export type PresenceMode = 'read' | 'write'
 
-export type ItemKind = 'presentation' | 'spreadsheet' | 'document'
+export type ItemKind = 'presentation' | 'spreadsheet' | 'canvas' | 'document'
 
-/** The slide or sheet a presentation or spreadsheet tool works on. */
+/** The slide, sheet, or canvas object a presentation, spreadsheet, or canvas tool works on. */
 export interface ItemRef {
   /** A slide by its ID. */
   slideId?: string
@@ -23,6 +23,10 @@ export interface ItemRef {
   position?: number
   /** An A1 range, without its sheet prefix. */
   range?: string
+  /** A canvas object by its ID. */
+  objectId?: string
+  /** A canvas frame by its ID. */
+  frameId?: string
   /** The call adds a slide or sheet: without a position it lands last. */
   added?: boolean
 }
@@ -50,10 +54,12 @@ export interface CallTarget {
 const writeTool = /^edzet_(update|edit|create|delete|restore|import|apply|duplicate|move|reorder|batch|toggle|enable|disable|reload|call_plugin|set_slide|add_slide|set_presentation_sections|write_range|add_sheet|rename_sheet|set_sheet_rtl|set_document_meta|convert_to_merge_fields|configure_merge)/
 const presentationTool = /^edzet_(get_presentation|check_presentation|render_slide|get_slide|set_slide|set_slide_notes|add_slide|delete_slide|reorder_slides|update_presentation_theme|set_presentation_sections|export_presentation)$/
 const spreadsheetTool = /^edzet_(list_sheets|read_range|write_range|add_sheet|rename_sheet|delete_sheet|set_sheet_rtl|export_spreadsheet)$/
+const canvasTool = /^edzet_(get_canvas|edit_canvas)$/
 const createTools: Record<string, ItemKind> = {
   edzet_create_presentation: 'presentation',
   edzet_create_spreadsheet: 'spreadsheet',
   edzet_import_spreadsheet: 'spreadsheet',
+  edzet_create_canvas: 'canvas',
   edzet_create_document: 'document',
   edzet_apply_template: 'document',
   edzet_import_document: 'document',
@@ -98,11 +104,13 @@ export function callTarget(toolName: string, args: string): CallTarget {
     if (created === 'document' && toolName === 'edzet_duplicate_document') add(documentOf(parsed))
     return { mode, documents, created: { kind: created, ...(title && { title }) } }
   }
-  if (presentationTool.test(toolName) || spreadsheetTool.test(toolName)) {
-    const kind = presentationTool.test(toolName) ? 'presentation' : 'spreadsheet'
+  if (presentationTool.test(toolName) || spreadsheetTool.test(toolName) || canvasTool.test(toolName)) {
+    const kind = presentationTool.test(toolName) ? 'presentation' : spreadsheetTool.test(toolName) ? 'spreadsheet' : 'canvas'
     const id = text(parsed?.id) ?? text(parsed?.documentId)
     if (id) documents.push({ id })
-    const item = kind === 'presentation' ? slideRef(toolName, parsed) : sheetRef(toolName, parsed)
+    const item = kind === 'presentation' ? slideRef(toolName, parsed)
+      : kind === 'spreadsheet' ? sheetRef(toolName, parsed)
+      : canvasRef(parsed)
     return { mode, documents, kind, ...(item && { item }) }
   }
   if (parsed) {
@@ -228,9 +236,16 @@ function sheetRef(toolName: string, args: Json | undefined): ItemRef | undefined
   return { ...(sheet && { sheet }), ...(range && { range }) }
 }
 
+function canvasRef(args: Json | undefined): ItemRef | undefined {
+  const objectId = text(args?.objectId)
+  const frameId = text(args?.frameId)
+  if (!objectId && !frameId) return undefined
+  return { ...(objectId && { objectId }), ...(frameId && { frameId }) }
+}
+
 /** The kind of a listed document as the follow logic sees it. */
 export function itemKind(kind: string | undefined): ItemKind {
-  return kind === 'presentation' || kind === 'spreadsheet' ? kind : 'document'
+  return kind === 'presentation' || kind === 'spreadsheet' || kind === 'canvas' ? kind : 'document'
 }
 
 /** Compares blocks by their visible text, ignoring surrounding whitespace. */

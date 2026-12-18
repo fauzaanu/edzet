@@ -60,7 +60,7 @@
   import { settings } from '../stores/settings.svelte'
   import { accentPalette } from '../accent'
   import { ArrowLeftRight, Archive, ArchiveRestore, ChevronDown, ChevronRight, Pin, PinOff, ArrowDown, ArrowUp, Check, CircleAlert, Copy, Ellipsis, Folder as FolderIcon, SlidersHorizontal, FileCode, FileDown, FilePlus, FileText, FileOutput, FileUp,
-    FolderInput, FolderMinus, FolderOpen, FolderPlus, Globe, Hash, LayoutTemplate, MessageSquare, Files, Pencil, Plus, Presentation, RefreshCw, Search, Sheet, Trash2, X } from '@lucide/svelte'
+    FolderInput, FolderMinus, FolderOpen, FolderPlus, Globe, Hash, LayoutTemplate, MessageSquare, Files, Pencil, Plus, Presentation, RefreshCw, Search, Sheet, Trash2, VectorSquare, X } from '@lucide/svelte'
   import { errorMessage } from '../api/errors'
   import { browserFeature } from '../browser/feature.svelte'
   import { documentFormats } from '../export/formats'
@@ -95,6 +95,8 @@
   import { exportCustom } from '../api/exports'
   import { exportSpreadsheet } from '../spreadsheets/api'
   import { exportPPTX } from '../api/presentations'
+  import { exportJSONCanvasFile } from '../canvas/api'
+  import { canvasStatus } from '../canvas/canvasStatus.svelte'
   import FileSaveStatus from './FileSaveStatus.svelte'
   import FileListPane from './FileListPane.svelte'
   import SidebarUsage from './SidebarUsage.svelte'
@@ -102,7 +104,7 @@
   import { fileViewOptions, loadFileView, saveFileView } from './fileView'
   import { itemCurrent } from '../studioView'
 
-  let { onreview, onmode, onimport, onexported, onselectitem, onselectbrowser, oncreatebrowser, viewActive = false }: {
+  let { onreview, onmode, onimport, onexported, onexportcanvas, onselectitem, onselectbrowser, oncreatebrowser, viewActive = false }: {
     onreview: () => void
     onmode: (mode: WorkspaceMode) => void
     onimport: () => void
@@ -115,6 +117,8 @@
     /** A studio view fills the canvas: no row is the current one. */
     viewActive?: boolean
     onexported?: (file: { path: string; filename: string }) => void
+    /** Triggered when exporting the currently open canvas board so its export modal can open. */
+    onexportcanvas?: (id: string) => void
   } = $props()
 
   type Target = { type: 'folder'; row: Folder } | { type: 'document'; row: Document }
@@ -159,11 +163,11 @@
   // Reuse checks the user already ran, only for the same saved revision.
   let checked = $state<Record<string, { version: number; count: number }>>({})
 
-  const icons = { doc: FileText, ppt: Presentation, sheet: Sheet, web: Globe }
+  const icons = { doc: FileText, ppt: Presentation, sheet: Sheet, web: Globe, canvas: VectorSquare }
 
   const summaryTypes = [
     ['files', Files, 'file'], ['documents', FileText, 'document'], ['presentations', Presentation, 'presentation'],
-    ['spreadsheets', Sheet, 'spreadsheet'], ['browsers', Globe, 'browser'], ['chats', MessageSquare, 'chat'],
+    ['spreadsheets', Sheet, 'spreadsheet'], ['canvases', VectorSquare, 'canvas'], ['browsers', Globe, 'browser'], ['chats', MessageSquare, 'chat'],
   ] as const
   const liveCounts = $derived(liveFileCounts(studio.documents))
   let counts = $state.raw<Record<string, ProjectCounts | undefined>>({})
@@ -279,7 +283,8 @@
   // A plugin tab holds no files, so under one the sidebar still offers the core mode beneath it.
   const newLabel = $derived(newItemLabels[workspaceMode.core])
   const modeItem = $derived<ItemType>(workspaceMode.core === 'presentations' ? 'presentation'
-    : workspaceMode.core === 'spreadsheets' ? 'spreadsheet' : 'document')
+    : workspaceMode.core === 'spreadsheets' ? 'spreadsheet'
+    : workspaceMode.core === 'canvases' ? 'canvas' : 'document')
   // Document subtypes that plugins add. Each is still a Markdown document: it lists as `doc` and opens in Docs.
   const subtypes = $derived(plugins.documentKindList)
   const kindTitle = (document: Document) => {
@@ -728,9 +733,30 @@
     }
   }
 
+  async function exportCanvas(file: Document) {
+    error = ''
+    try {
+      if (editor.draft?.document.id === file.id) {
+        if (!await editor.flush()) {
+          error = editor.error || t('resolveBeforeExport')
+          return
+        }
+        if (onexportcanvas) {
+          onexportcanvas(file.id)
+          return
+        }
+      }
+      const result = await exportJSONCanvasFile(file.id, true)
+      if (!result.cancelled && result.path) onexported?.({ path: result.path, filename: result.filename })
+    } catch (cause) {
+      error = errorMessage(cause)
+    }
+  }
+
   function exportOptions(document: Document): MenuItem[] {
     const badge = kindBadge(document.kind)
     if (badge === 'sheet') return [{ label: 'Excel', icon: Sheet, run: () => exportOffice(document) }]
+    if (badge === 'canvas') return [{ label: 'Export JSON Canvas (.canvas)', icon: VectorSquare, run: () => exportCanvas(document) }]
     if (badge === 'doc') return [
       ...documentFormats().map(format => ({
         label: t(format.name), icon: format.icon, run: () => exportFrom(document, format.id),
@@ -750,7 +776,8 @@
   function documentMenu(event: MouseEvent, document: Document) {
     const item: Target = { type: 'document', row: document }
     const browser = isBrowserKind(document.kind)
-    const actions: MenuItem[] = browser ? [] : [
+    const canvas = document.kind === 'canvas'
+    const actions: MenuItem[] = browser || canvas ? [] : [
       { label: 'Save as template', icon: LayoutTemplate, disabled: busy, run: () => askTemplate(document) },
     ]
     if (['doc', 'ppt'].includes(kindBadge(document.kind))) {
@@ -902,7 +929,14 @@
     {#if renaming?.row.id === document.id}
       {@render inlineRename(document.title)}
     {:else}
-      <button class="ft-item" type="button" data-document={document.id} title={(folder ? folder + ' / ' + title : title) + ' · ' + kindTitle(document)}
+      <button class="ft-item" type="button" data-document={document.id} draggable="true"
+        ondragstart={event => {
+          if (!event.dataTransfer) return
+          event.dataTransfer.setData('application/x-edzet-document', JSON.stringify({ id: document.id, kind: document.kind, title }))
+          event.dataTransfer.effectAllowed = 'link'
+          event.stopPropagation()
+        }}
+        title={(folder ? folder + ' / ' + title : title) + ' · ' + kindTitle(document)}
         aria-current={active ? 'page' : undefined} onclick={() => void select(document.id)}
         ondblclick={() => void beginRename({ type: 'document', row: document })}>
         <span class="type-icon" data-kind={kindBadge(document.kind)} title={kindTitle(document)}>
@@ -1045,7 +1079,7 @@
             </div>
             <div class="card-side">
               <div class="card-actions">
-                <Popover label={'Add to ' + name} title="New document, presentation, spreadsheet, folder or import" triggerClass="ghost card-new" width={starterCardId === card.path ? '16.5rem' : '14rem'}
+                <Popover label={'Add to ' + name} title="New document, presentation, spreadsheet, canvas, folder or import" triggerClass="ghost card-new" width={starterCardId === card.path ? '16.5rem' : '14rem'}
                   disabled={studio.switching || card.missing || busy}
                   onclose={() => { if (starterCardId === card.path) starterCardId = null }}>
                   {#snippet trigger()}Add{/snippet}
@@ -1081,6 +1115,9 @@
                         </button>
                         <button class="ft-menu-row" type="button" onclick={() => { close(); void inCard(card, () => createInTree('spreadsheet')) }}>
                           <Sheet size={15} strokeWidth={1.75} /><span>Spreadsheet</span>
+                        </button>
+                        <button class="ft-menu-row" type="button" onclick={() => { close(); void inCard(card, () => createInTree('canvas')) }}>
+                          <VectorSquare size={15} strokeWidth={1.75} /><span>Canvas</span>
                         </button>
                         {#if browserFeature.enabled}
                           <button class="ft-menu-row" type="button" onclick={() => { close(); void inCard(card, () => createBrowserInTree(null)) }}>
@@ -1197,7 +1234,7 @@
   </div>
 
   {#if !viewActive && activeFile}
-    <FileSaveStatus browser={isBrowserKind(activeFile.kind)} sheet={activeFile.kind === 'spreadsheet'} {onreview} errorsOnly />
+    <FileSaveStatus browser={isBrowserKind(activeFile.kind)} sheet={activeFile.kind === 'spreadsheet'} canvas={activeFile.kind === 'canvas' ? canvasStatus : undefined} {onreview} errorsOnly />
   {/if}
 
   <!-- svelte-ignore a11y_no_static_element_interactions (Arrow-key navigation is delegated from the row buttons.) -->

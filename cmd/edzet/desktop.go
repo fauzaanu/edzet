@@ -534,6 +534,7 @@ func runDesktop() error {
 			application.NewService(desktop.NewWritingService(coreGate, domain)),
 			application.NewService(desktop.NewLibraryService(coreGate, domain)),
 			application.NewService(desktop.NewSpreadsheetService(coreGate, domain)),
+			application.NewService(desktop.NewCanvasService(coreGate, domain, exports, saveExport)),
 			application.NewService(desktop.NewPluginService(coreGate, pluginManager, crashGuard, safeModeReason, func() (string, error) {
 				return desktopApp.Dialog.OpenFile().CanChooseFiles(false).CanChooseDirectories(true).
 					AttachToWindow(window).PromptForSingleSelection()

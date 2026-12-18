@@ -350,6 +350,11 @@ func exportKindAllowed(kind model.DocumentKind, format model.ExportFormat) error
 		case model.ExportDOCX, model.ExportPDF, model.ExportHTMLPDF, model.ExportPPTX:
 			return &model.Error{Code: model.ErrValidation, Message: "Browser workspaces export as Markdown or HTML."}
 		}
+	case model.DocumentCanvas:
+		switch format {
+		case model.ExportMarkdown, model.ExportHTML, model.ExportDOCX, model.ExportPDF, model.ExportHTMLPDF, model.ExportPPTX:
+			return &model.Error{Code: model.ErrValidation, Message: "Canvases export as JSON Canvas (.canvas). Use canvas export."}
+		}
 	}
 	return nil
 }

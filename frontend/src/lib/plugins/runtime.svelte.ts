@@ -225,7 +225,7 @@ export function settingsLayout(schema: readonly SettingField[] | null | undefine
 /** Frontmatter keys Edzet owns, which a kind's frontmatterDefaults never set. */
 const reservedFrontmatter = new Set(['edzet', 'fuse', 'dives', 'id', 'title', 'kind', 'direction', 'version', 'created', 'updated',
   'createdat', 'updatedat', 'meta', 'html_css', 'htmlcss', 'style_id', 'styleid', 'position', 'folder', 'project'])
-const builtinKinds = new Set<string>([...Object.values(DocumentKind), 'presentation', 'spreadsheet'])
+const builtinKinds = new Set<string>([...Object.values(DocumentKind), 'presentation', 'spreadsheet', 'canvas'])
 
 /** What a kind's frontmatterDefaults add to a new document: its meta map and an optional direction. */
 export function kindFrontmatter(defaults: Record<string, unknown> | null | undefined) {
@@ -634,9 +634,9 @@ function sheetsBridge() {
 /** The modes a `modes` option names, or undefined for the default. */
 function modeList(value: unknown): StudioMode[] | undefined {
   if (value === undefined) return undefined
-  const all: StudioMode[] = ['documents', 'presentations', 'spreadsheets']
+  const all: StudioMode[] = ['documents', 'presentations', 'spreadsheets', 'canvases']
   if (!Array.isArray(value) || !value.length || value.some(mode => !all.includes(mode))) {
-    throw new TypeError('modes must list documents, presentations or spreadsheets.')
+    throw new TypeError('modes must list documents, presentations, spreadsheets or canvases.')
   }
   return all.filter(mode => value.includes(mode))
 }
