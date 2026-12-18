@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.43
+
+- **Edzet Remote for Android:** live rendering of Edzet Sheets charts (including Sankey, alluvial, chord, treemap, geomaps, and all 26 native chart types) directly on Canvas cards and tap-to-inspect dialogs, with automatic cache invalidation when linked spreadsheets change.
+- **Canvas:** normalize `text`/`label`/`title` aliases on create and edit (`#149`), document per-type fields in MCP schemas, and defensively render legacy boards saved with misplaced text keys.
+- **CI & Cross-Platform Reliability:** run the full 4-OS test matrix (`Linux amd64`, `Linux arm64`, `macOS arm64`, `Windows amd64`) on every `main` push, add shared desktop-session / PDF-browser / file-permission test guards, and add `make check-cross`.
+
 ## 0.4.42
 
 - **Canvas whiteboard** adds an infinite visual workspace with linked document, slide, live sheet chart, media, and browser cards, JSON Canvas 1.0 import/export, fill-mode image framing with optional fixed aspect ratios, and one-click Browser-to-Canvas clipping.
