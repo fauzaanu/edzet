@@ -1,0 +1,26 @@
+[
+  {
+    "name": "signed overlay",
+    "labels": ["North", "East", "South", "West"],
+    "series": [
+      {"name":"Baseline","values":[-8,-4,0,4],"expectedRadii":[18,45,72,99]},
+      {"name":"Current","values":[8,0,4,-4],"expectedRadii":[126,72,99,45]}
+    ],
+    "ticks": [-8,-4,0,4,8]
+  },
+  {
+    "name": "gaps",
+    "labels": ["އައްޑޫ","މާލެ","ތިނަދޫ","ފުވައްމުލައް","ކުޅުދުއްފުށި","އެއްދަފުށި"],
+    "series": [
+      {"name":"އަދަދު","values":[3,null,1,null,4,2],"expectedRadii":[99,null,45,null,126,72]},
+      {"name":"Average","values":[null,3,2,1,4,3],"expectedRadii":[null,99,72,45,126,99]}
+    ],
+    "ticks": [0,1,2,3,4]
+  },
+  {
+    "name": "zero",
+    "labels": ["A","B","C"],
+    "series": [{"name":"Zero","values":[0,0,0],"expectedRadii":[18,18,18]}],
+    "ticks": [0,0.25,0.5,0.75,1]
+  }
+]

@@ -449,6 +449,15 @@ export function shiftCells(wb: Workbook, sheetIndex: number, axis: 'row' | 'col'
       }
       return { ...chart, range }
     }
+    if (chart.type === 'radar') {
+      const before = chartSource(chart.range).range
+      if (!before) return { ...chart, range: '#REF!' }
+      const fields = before.columns ?? Array.from({ length: before.end.col - before.start.col + 1 }, (_, i) => before.start.col + i)
+      const parts = fields.map(col => adjust(rangeRef({ start: { ...before.start, col }, end: { ...before.end, col } })))
+      if (parts.includes(null)) return { ...chart, range: '#REF!' }
+      const headers = axis === 'row' && chart.headers === 'first' && !move(before.start) ? 'none' : chart.headers
+      return { ...chart, headers, range: chartSource(parts.join(',')).ref ?? '#REF!' }
+    }
     if (chart.type === 'stock' && chart.market) {
       const before = chartSource(chart.range).range
       if (!before) return { ...chart, range: '#REF!' }

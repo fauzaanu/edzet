@@ -41,6 +41,7 @@ func ChartCapabilities() []ChartCapability {
 		{ChartOptions{}, "step", "Stepped area", "series", "stepped", []string{"category?", "value+"}},
 		{ChartOptions{}, "doughnut", "Doughnut", "composition", "ring", []string{"category?", "weight"}},
 		{ChartOptions{}, "scatter", "Scatter", "xy", "points", []string{"x", "y"}},
+		{ChartOptions{}, "radar", "Radar", "multivariate", "spokes", []string{"category", "value+"}},
 		{ChartOptions{}, "stock", "Stock", "markets", "ohlc", []string{"category", "volume?", "open?", "high", "low", "close"}},
 		{ChartOptions{}, "waterfall", "Waterfall", "contributions", "running", []string{"category?", "change"}},
 		{ChartOptions{}, "funnel", "Funnel", "stages", "ordered", []string{"category?", "level"}},
@@ -52,7 +53,7 @@ func ChartCapabilities() []ChartCapability {
 	for i, item := range entries {
 		opts := &entries[i].Options
 		opts.Disjoint = !xyChart(item.Value)
-		opts.RowSeries = opts.Disjoint && item.Value != "combo" && !DistributionChart(item.Value) && !StageChart(item.Value) && item.Value != "stock"
+		opts.RowSeries = opts.Disjoint && item.Value != "combo" && !DistributionChart(item.Value) && !StageChart(item.Value) && item.Value != "stock" && item.Value != "radar"
 		switch item.Value {
 		case "line", "column", "horizontal", "area", "step":
 			opts.Stacking = []string{"grouped", "stacked", "percent"}

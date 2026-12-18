@@ -13,6 +13,7 @@ Generated from the native chart registry. See [the evidence ledger](README.md) f
 | Stepped area | category?, value+ | grouped, stacked, percent | ✓ | – | – | ✓ | ✓ |
 | Doughnut | category?, weight |  | – | – | ✓ | ✓ | ✓ |
 | Scatter | x, y |  | – | – | – | – | – |
+| Radar | category, value+ |  | – | – | – | ✓ | – |
 | Stock | category, volume?, open?, high, low, close |  | – | – | – | ✓ | – |
 | Waterfall | category?, change |  | – | – | – | ✓ | – |
 | Funnel | category?, level |  | – | – | – | ✓ | – |

@@ -2,6 +2,7 @@
   import { circular, chartSummary, pieSlices, reasons, type ChartData, type ChartType } from './chart'
   import type { ChartLayer, ChartPlot } from './chartLayers'
   import { pageSize, type ChartReview } from './chartReview.svelte'
+  import RadarView from './RadarView.svelte'
   import MarketView from './MarketView.svelte'
   import StageView from './StageView.svelte'
   import DistributionView from './DistributionView.svelte'
@@ -167,6 +168,8 @@
   {#if data.legacyReview}<p class="review">{data.legacyReview}</p>{/if}
   {#if data.problem || plot.problem}
     <p class="review" role="alert">{data.problem || plot.problem}</p>
+  {:else if data.radar}
+    <RadarView {data} radar={data.radar} palette={plot.palette} label={description || title || 'Radar chart'} {ondrill} />
   {:else if data.market}
     <MarketView {data} market={data.market} palette={plot.palette} label={description || title || 'Stock chart'} {ondrill} />
   {:else if data.stages}

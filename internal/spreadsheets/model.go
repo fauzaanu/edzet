@@ -105,6 +105,7 @@ type Conditional struct {
 // Chart is an SVG chart drawn from a range: the first column (or row) holds
 // labels and the rest hold series.
 type Chart struct {
+	Radar          string               `json:"radar,omitempty" yaml:"radar,omitempty"`
 	Market         *MarketOptions       `json:"market,omitempty" yaml:"market,omitempty"`
 	Subtotals      []string             `json:"subtotals,omitempty" yaml:"subtotals,omitempty"`
 	Distribution   *DistributionOptions `json:"distribution,omitempty" yaml:"distribution,omitempty"`

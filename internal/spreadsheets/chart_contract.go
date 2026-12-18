@@ -81,7 +81,7 @@ func ValidateChart(c Chart) error {
 	}
 	for k := range c.Extra {
 		switch k {
-		case "market", "subtotals", "distribution", "extend", "id", "type", "range", "title", "schema", "headers", "description", "legacy", "primaryTitle", "secondaryTitle", "series", "stacking", "spacing", "hideMarkers", "theme", "points", "scale", "sourceSheet", "orientation":
+		case "radar", "market", "subtotals", "distribution", "extend", "id", "type", "range", "title", "schema", "headers", "description", "legacy", "primaryTitle", "secondaryTitle", "series", "stacking", "spacing", "hideMarkers", "theme", "points", "scale", "sourceSheet", "orientation":
 			return fmt.Errorf("chart extension conflicts with %q", k)
 		}
 	}
@@ -146,6 +146,22 @@ func ValidateChart(c Chart) error {
 	}
 	if err := c.validateStyle(r, columns); err != nil {
 		return err
+	}
+	if c.Type == "radar" {
+		n := r.Cols()
+		if columns != nil {
+			n = len(columns)
+		}
+		if n < 2 || n > MaxRadarSeries+1 {
+			return fmt.Errorf("radar needs a leading label column and 1 to %d values", MaxRadarSeries)
+		}
+		switch c.Radar {
+		case "", "plain", "markers", "filled":
+		default:
+			return fmt.Errorf("radar must be plain, markers or filled")
+		}
+	} else if c.Radar != "" {
+		return fmt.Errorf("radar style requires a radar chart")
 	}
 	if err := c.validateMarket(); err != nil {
 		return err

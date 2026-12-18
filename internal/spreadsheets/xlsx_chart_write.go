@@ -32,6 +32,9 @@ func writeDrawings(z *zip.Writer, wb *Workbook, index int, types *strings.Builde
 		}
 		switch c.Type {
 		case "column", "horizontal", "line", "area", "pie", "doughnut", "combo", "scatter", "bubble":
+		case "radar":
+			report.loss(sheet.Name, c.ID, "radar_chart", "Editable radar conversion is unavailable. The chart is omitted and source cells are retained")
+			continue
 		case "stock":
 			report.loss(sheet.Name, c.ID, "stock_chart", "Editable stock conversion is unavailable. The chart is omitted and source cells are retained")
 			continue

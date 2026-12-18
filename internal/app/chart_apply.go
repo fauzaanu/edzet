@@ -58,6 +58,9 @@ func chartResult(plan ChartPlan) ChartApplied {
 			if b == nil || a.Type != b.Type {
 				item.Fields = append(item.Fields, "type")
 			}
+			if b == nil && a.Radar != "" || b != nil && a.Radar != b.Radar {
+				item.Fields = append(item.Fields, "radar")
+			}
 			if b == nil && a.Market != nil || b != nil && !reflect.DeepEqual(a.Market, b.Market) {
 				item.Fields = append(item.Fields, "market")
 			}

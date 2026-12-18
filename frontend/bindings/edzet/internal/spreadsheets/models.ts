@@ -72,6 +72,7 @@ export interface Border {
  * labels and the rest hold series.
  */
 export interface Chart {
+    "radar"?: string;
     "market"?: MarketOptions | null;
     "subtotals"?: string[] | null;
     "distribution"?: DistributionOptions | null;

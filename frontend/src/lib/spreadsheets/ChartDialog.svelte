@@ -46,6 +46,8 @@
   const scale = $derived(appliedScale(axis, type, stacking))
   let theme = $state(initial?.theme ?? '')
   let points = $state<ChartPoint[]>(initial?.points?.slice() ?? [])
+  let radarStyle = $state(initial?.radar || 'plain')
+  const radar = $derived(type === 'radar' ? radarStyle : undefined)
   let marketForm = $state.raw(marketDraft(initial?.market))
   const market = $derived(type === 'stock' ? marketForm : undefined)
   let subtotalCells = $state.raw<string[]>(initial?.subtotals?.slice() ?? [])
@@ -79,6 +81,7 @@
   const source = $derived(chartSource(target, xyChart(type), rowSeries))
   const range = $derived(source.range)
   const sourceHint = $derived.by(() => {
+    if (type === 'radar') return 'Select 3–64 spoke labels in the first column and up to 12 value columns. Missing points leave gaps.'
     if (type === 'stock') return 'Select labels first, then 3–5 price and volume columns in any order. Include up to 512 observations.'
     if (stages) return 'Use one value column with optional labels to its left. Choose up to 128 stages.'
     if (type === 'box') return 'One box per column. Skip columns with A1:A10,C1:D10.'
@@ -88,7 +91,7 @@
   })
   const prepared = $derived(prepareDistribution(type, distributionForm, range ? range.columns?.length ?? rangeCols(range) : 0))
   const distribution = $derived(prepared.options)
-  const data = $derived(range && !stale && !prepared.problem ? liveChart(ctl, range, headers, type, initial?.legacy, { market, subtotals, distribution, extend, orientation, sourceSheet, spacing, hideMarkers: !showMarkers }) : null)
+  const data = $derived(range && !stale && !prepared.problem ? liveChart(ctl, range, headers, type, initial?.legacy, { radar, market, subtotals, distribution, extend, orientation, sourceSheet, spacing, hideMarkers: !showMarkers }) : null)
 
   const selected = $derived(data?.series.find(s => s.column === selectedColumn) ?? data?.series[0])
   const active = $derived(overrides.find(s => s.column === selected?.column))
@@ -113,7 +116,7 @@
     if ((rowSeries && points.length) || !source.range || !data || data.problem || plot?.invalid || stale || conflict) return
     return {
       ...initial, id, schema: CHART_SCHEMA, type, headers, orientation, extend: extend || undefined,
-      market, subtotals, distribution, scale, theme: theme || undefined, points: applied.length ? applied : undefined,
+      radar, market, subtotals, distribution, scale, theme: theme || undefined, points: applied.length ? applied : undefined,
       spacing: supportsElapsed(type) ? spacing : undefined,
       hideMarkers: type === 'line' && !showMarkers ? true : undefined,
       stacking: (stackable(type) || type === 'combo') && mode !== 'grouped' ? mode : undefined,
@@ -149,6 +152,7 @@
     stackAreas = initial?.type === 'combo' && initial.stacking === 'stacked'
     spacing = initial?.spacing || 'category'
     axis = { ...initial?.scale }
+    radarStyle = initial?.radar || 'plain'
     marketForm = marketDraft(initial?.market)
     subtotalCells = initial?.subtotals?.slice() ?? []
     distributionForm = distributionDraft(initial?.distribution)
@@ -253,6 +257,17 @@
       <DistributionFields {type} bind:draft={distributionForm} />
     {:else if stages}
       <StageFields {type} {data} bind:subtotals={subtotalCells} />
+    {:else if type === 'radar'}
+      <label>Radar style
+        <select aria-label="Radar style" bind:value={radarStyle}>
+          <option value="plain">Lines</option>
+          <option value="markers">Lines and markers</option>
+          <option value="filled">Filled</option>
+        </select>
+      </label>
+      {#if radarStyle === 'filled' && data?.series.some(s => s.gaps.some(Boolean))}
+        <p>Only complete series have a fill.</p>
+      {/if}
     {:else if type === 'stock'}
       <MarketFields {data} bind:draft={marketForm} />
     {/if}

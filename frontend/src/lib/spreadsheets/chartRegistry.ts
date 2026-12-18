@@ -192,6 +192,23 @@ export const CHART_TYPES = [
       "pointColors": false,
       "disjoint": true
     },
+    "value": "radar",
+    "label": "Radar",
+    "family": "multivariate",
+    "variant": "spokes",
+    "roles": [
+      "category",
+      "value+"
+    ]
+  },
+  {
+    "options": {
+      "rowSeries": false,
+      "elapsed": false,
+      "valueScale": false,
+      "pointColors": false,
+      "disjoint": true
+    },
     "value": "stock",
     "label": "Stock",
     "family": "markets",

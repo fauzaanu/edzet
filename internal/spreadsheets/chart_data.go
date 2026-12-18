@@ -339,6 +339,11 @@ func PreviewChartContext(ctx context.Context, wb *Workbook, sheet *Sheet, chart 
 			return nil, err
 		}
 	}
+	if chart.Type == "radar" {
+		if err := p.prepareRadar(chart); err != nil {
+			return nil, err
+		}
+	}
 	if StageChart(chart.Type) {
 		if err := p.prepareStages(chart); err != nil {
 			return nil, err
