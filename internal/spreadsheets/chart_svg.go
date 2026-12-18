@@ -94,8 +94,12 @@ func exclusionLocations(p *ChartPreview) string {
 		}
 	}
 	if p.Excluded["unusedSeries"] > 0 {
-		col := p.columns[0].col
-		write("unusedSeries", Cell{p.firstRow, col + 1}, Cell{p.firstRow + p.Rows - 1, col + p.Series - 1})
+		for _, f := range p.Fields {
+			if f.Role == "unused" {
+				col := ColumnIndex(f.Column)
+				write("unusedSeries", Cell{p.firstRow, col}, Cell{p.firstRow + p.Rows - 1, col})
+			}
+		}
 	}
 	return refs.String()
 }
@@ -104,11 +108,11 @@ func ChartSVG(chart Chart, p *ChartPreview) ([]byte, error) {
 	if err := ValidateChart(chart); err != nil {
 		return nil, err
 	}
-	r, err := ParseRange(chart.Range)
+	r, columns, err := parseChartSource(chart.Range)
 	if err != nil {
 		return nil, err
 	}
-	if p == nil || p.kind != chart.Type || p.headers != chart.Headers || p.stacking != chart.Stacking || p.Range != r.String() || len(p.columns) == 0 {
+	if p == nil || p.kind != chart.Type || p.headers != chart.Headers || p.stacking != chart.Stacking || p.Range != chartSourceName(r, columns) || len(p.columns) == 0 {
 		return nil, fmt.Errorf("preview this chart before exporting")
 	}
 	if p.Included == 0 {

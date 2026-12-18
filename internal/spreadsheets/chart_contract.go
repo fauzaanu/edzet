@@ -2,6 +2,7 @@ package spreadsheets
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"unicode/utf8"
 )
@@ -73,9 +74,23 @@ func ValidateChart(c Chart) error {
 			return fmt.Errorf("chart extension conflicts with %q", k)
 		}
 	}
+	// A valid large rectangle must survive load and save even if it exceeds
+	// the interactive rendering budget. Only enumerate disjoint bindings here.
 	r, err := ParseRange(c.Range)
+	var columns []int
+	if strings.Contains(c.Range, ",") {
+		r, columns, err = parseChartSource(c.Range)
+	}
 	if err != nil {
 		return fmt.Errorf("chart.range: %w", err)
+	}
+	if xyChart(c.Type) && strings.Contains(c.Range, ",") {
+		return fmt.Errorf("XY charts use one rectangle with explicit X and Y columns")
+	}
+	for _, s := range c.Series {
+		if columns != nil && !slices.Contains(columns, ColumnIndex(s.Column)) {
+			return fmt.Errorf("series column %q is outside the chart binding", s.Column)
+		}
 	}
 	if c.Stacking != "" {
 		switch c.Type {
@@ -102,6 +117,9 @@ func validateSheetCharts(sheet *Sheet) error {
 		// Deleting all source cells leaves a repairable card, never a new binding.
 		if c.Range == "#REF!" {
 			c.Range = "A1"
+			if xyChart(c.Type) {
+				c.Range = "A1:C1"
+			}
 			c.Series = nil
 		}
 		if err := ValidateChart(c); err != nil {

@@ -132,12 +132,12 @@ func PreviewChartContext(ctx context.Context, wb *Workbook, sheet *Sheet, chart 
 	if actual != sheet {
 		return nil, fmt.Errorf("chart sheet does not belong to this workbook")
 	}
-	r, err := ParseRange(chart.Range)
+	r, columns, err := parseChartSource(chart.Range)
 	if err != nil {
 		return nil, err
 	}
-	n := max(1, r.Cols()-1)
-	if n > MaxChartSeries || r.Rows() > MaxChartCells/r.Cols() {
+	n := max(1, len(columns)-1)
+	if n > MaxChartSeries || r.Rows() > MaxChartCells/len(columns) {
 		return nil, fmt.Errorf("chart.range: select a smaller rectangle with at most %d cells and %d value series", MaxChartCells, MaxChartSeries)
 	}
 	eval := NewEvaluator(wb)
@@ -148,15 +148,15 @@ func PreviewChartContext(ctx context.Context, wb *Workbook, sheet *Sheet, chart 
 		}
 		return raw, ParseInput(raw)
 	}
-	startCol := r.End.Col - n + 1
+	startAt := len(columns) - n
 	if xyChart(chart.Type) {
-		startCol = r.Start.Col
+		startAt = 0
 	}
 	first := r.Start.Row
 	header := chart.Headers == "first"
 	if (chart.Headers == "" || chart.Headers == "auto") && r.Rows() > 1 {
 		header = true
-		for col := startCol; col <= r.End.Col; col++ {
+		for _, col := range columns[startAt:] {
 			_, v := read(Cell{first, col})
 			if v.Kind != KindText || strings.TrimSpace(v.Text) == "" {
 				header = false
@@ -167,10 +167,10 @@ func PreviewChartContext(ctx context.Context, wb *Workbook, sheet *Sheet, chart 
 	if header {
 		first++
 	}
-	p := &ChartPreview{Range: r.String(), Series: n, Header: header, Cells: r.Rows() * r.Cols(), Rows: r.End.Row - first + 1,
+	p := &ChartPreview{Range: chartSourceName(r, columns), Series: n, Header: header, Cells: r.Rows() * len(columns), Rows: r.End.Row - first + 1,
 		firstRow: first, kind: chart.Type, stacking: chart.Stacking, headers: chart.Headers, Excluded: map[string]int{}}
 	p.labels = make([]string, p.Rows)
-	if r.Cols() == 1 {
+	if len(columns) == 1 {
 		for i := range p.labels {
 			p.labels[i] = strconv.Itoa(i + 1)
 		}
@@ -182,17 +182,17 @@ func PreviewChartContext(ctx context.Context, wb *Workbook, sheet *Sheet, chart 
 	chartHashText(h, sheet.Name)
 	chartHashText(h, p.Range)
 	var correction float64
-	for col := r.Start.Col; col <= r.End.Col; col++ {
+	for position, col := range columns {
 		field := ChartField{Column: ColumnName(col), Role: "value", Types: map[string]int{}}
 		switch {
-		case col < startCol:
+		case position < startAt:
 			field.Role = "category"
-		case (chart.Type == "pie" || chart.Type == "doughnut") && col > startCol:
+		case (chart.Type == "pie" || chart.Type == "doughnut") && position > startAt:
 			field.Role = "unused"
 		}
 		var series chartColumn
 		if field.Role == "value" {
-			series = chartColumn{col: col, name: fmt.Sprintf("Series %d", col-startCol+1), values: make([]float64, p.Rows), gaps: make([]string, p.Rows)}
+			series = chartColumn{col: col, name: fmt.Sprintf("Series %d", position-startAt+1), values: make([]float64, p.Rows), gaps: make([]string, p.Rows)}
 		}
 		distinct := make(map[Value]struct{})
 		for row := r.Start.Row; row <= r.End.Row; row++ {
@@ -285,7 +285,11 @@ func PreviewChartContext(ctx context.Context, wb *Workbook, sheet *Sheet, chart 
 	if p.Rows*p.Series == 1 {
 		valueUnit = "value"
 	}
-	p.Summary = fmt.Sprintf("%s · %d %s · %d of %d %s included", p.Range, p.Rows, rowUnit, p.Included, p.Rows*p.Series, valueUnit)
+	scope := p.Range
+	if len(scope) > 32 {
+		scope = fmt.Sprintf("%d selected columns", len(columns))
+	}
+	p.Summary = fmt.Sprintf("%s · %d %s · %d of %d %s included", scope, p.Rows, rowUnit, p.Included, p.Rows*p.Series, valueUnit)
 	if xyChart(chart.Type) {
 		p.Summary = fmt.Sprintf("%s · %d rows · %d of %d points included", p.Range, p.Rows, p.Included, p.Rows*p.Series)
 	}

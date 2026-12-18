@@ -27,7 +27,7 @@ type ChartChange struct {
 	SourceID       string        `json:"sourceId,omitempty" jsonschema:"Existing chart ID for clone"`
 	Position       *int          `json:"position,omitempty" jsonschema:"Zero-based destination for reorder, create or clone"`
 	Type           *string       `json:"type,omitempty" jsonschema:"Native chart type from the capability registry"`
-	Range          *string       `json:"range,omitempty" jsonschema:"Local A1 range"`
+	Range          *string       `json:"range,omitempty" jsonschema:"Local A1 range or ascending spans with the same rows such as A1:A10,C1:D10"`
 	Headers        *string       `json:"headers,omitempty" jsonschema:"auto, first or none"`
 	Title          *string       `json:"title,omitempty"`
 	Description    *string       `json:"description,omitempty" jsonschema:"Accessible short description"`
