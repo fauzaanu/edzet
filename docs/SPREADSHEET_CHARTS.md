@@ -86,3 +86,9 @@ Use `offset` and `limit` to page the results. Set `resultIndex` to the zero-base
 Choose a single numeric column for Histogram or Pareto. Set a count, width or explicit cut points. Regular intervals include the right boundary. Underflow includes the cutoff. Overflow starts above it. Equal-frequency bins keep ties together. Each interval gets the same display width, even when cut points differ in spacing. Bar height shows count. Pareto orders bins by descending count and plots cumulative share against the right axis.
 
 For Box and whisker, choose up to 32 value columns. Each uses its own included rows. Inclusive quartiles include the middle observation in both halves of an odd-sized sample. Exclusive quartiles omit it from both halves. Whiskers reach the most extreme observed values within 1.5 IQR of the box. Use the statistics table to inspect group membership even when outlier markers are hidden. For tools, pass `type`, `distribution` and a zero-based `markIndex` to `edzet_profile_range` to page matching cells. Keep the returned version fixed across pages. Export SVG, PNG or PDF to preserve the chart. XLSX reports the omitted distribution chart and retains its source cells.
+
+## Track changes or stages
+
+Choose one value column, optionally preceded by labels. Waterfall starts with the first numeric amount, then adds signed changes in worksheet order. To display an intermediate total, mark the cell containing the current balance as a subtotal. For example, enter 10, 7, 17 and −4, then mark the third value. The final level is 13. An incorrect subtotal blocks saving the chart. Review subtotal assignments after sorting.
+
+Funnel widths follow the supplied nonnegative levels. A later stage can be wider than an earlier one. Each chart supports up to 128 rows including gaps. Drill into a stage to inspect its source cell. XLSX reports the omitted stage chart.

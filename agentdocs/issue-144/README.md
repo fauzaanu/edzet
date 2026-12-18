@@ -71,6 +71,8 @@ The chooser rows marked partial link to family-level fixtures. They record nativ
 - 23ac97b2 adds grouped simple regression. The [regression checks](regression/README.md) include R fits, log probabilities, NIST Norris and degenerate data. Reviewed 42 states under _regression. Multiple predictors, robust alternatives, model plots and prediction remain open.
 - 5de57039 covers the native L86 case. [Distribution checks](distribution/README.md) include 26 independent examples, ties, tails and 100,000 observations. The Go spreadsheet, app and MCP packages passed and 78 focused frontend tests passed. Reviewed 51 inspector and card states, including refreshed print views under _distribution_ui. XLSX reports loss. Platform parity remains open.
 
+- 6697165e covers native L85. [Hand-calculated balances](stages/README.md), TestWaterfallBatchWithSubtotal, and cross-tab structural tests verify opening levels, subtotal reconciliation, non-monotone funnels, sort and deletion behavior. Reviewed 38 inspector states, seven live cards and nine SVG cases. The limit is 128 observations.
+
 ## Resuming
 
 The M1 checkpoint through 4189b403 passed the full Go run with local Chromium rendering, frontend check, 731 frontend tests, Vite production build, make package-macos and strict signature verification in the prepared checkout. Reviewed 27 expanding-range states headlessly. The subsequent 0d79a2df adds the empty source tab regression and passed the focused app checks.
