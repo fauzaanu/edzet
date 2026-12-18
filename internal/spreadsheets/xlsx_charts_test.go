@@ -265,3 +265,41 @@ func TestXLSXChartWithOtherDrawings(t *testing.T) {
 		t.Fatal("unrelated drawing broke chart import", err)
 	}
 }
+
+func TestXLSXSingleMarkCombo(t *testing.T) {
+	wb := sampleWorkbook()
+	c := &wb.Sheets[0].Charts[0]
+	c.Type = "combo"
+	var out bytes.Buffer
+	if err := WriteXLSX(&out, wb); err != nil {
+		t.Fatal(err)
+	}
+	back, err := ReadXLSX(out.Bytes())
+	if err != nil || back.Sheets[0].Charts[0].Type != "combo" || back.Sheets[0].Charts[0].ID != c.ID {
+		t.Fatal("lost single-mark combo", err)
+	}
+	c.SecondaryTitle = "Orphan"
+	report, err := WriteXLSXWithReport(io.Discard, wb)
+	if err != nil || len(report.Losses) != 1 || report.Losses[0].Code != "unused_axis" {
+		t.Fatal(report, err)
+	}
+}
+
+func TestXLSXPercentImportWarnings(t *testing.T) {
+	wb := sampleWorkbook()
+	sheet := wb.Sheets[0]
+	sheet.Cells["C1"] = "Other"
+	sheet.Charts = []Chart{{ID: "signed", Schema: ChartSchema, Type: "column", Stacking: "percent", Range: "A1:C2", Headers: "first"}}
+	sheet.Cells["B2"] = "10"
+	for raw, want := range map[string]string{"-3": "signed_percent", "=B2": "unchecked_percent"} {
+		sheet.Cells["C2"] = raw
+		var out bytes.Buffer
+		if _, err := WriteXLSXWithReport(&out, wb); err != nil {
+			t.Fatal(err)
+		}
+		back, report, err := ReadXLSXWithReport(out.Bytes())
+		if err != nil || len(report.Losses) != 1 || report.Losses[0].Code != want || back.Sheets[0].Cells["C2"] != raw {
+			t.Fatal(report, err)
+		}
+	}
+}

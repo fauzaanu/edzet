@@ -218,6 +218,7 @@ func readXLSX(data []byte, report *XLSXReport) (*Workbook, error) {
 	if len(book.Views.View) > 0 && book.Views.View[0].ActiveTab < len(wb.Sheets) {
 		wb.Active = book.Views.View[0].ActiveTab
 	}
+	checkXLSXPercentSources(wb, report)
 	return wb, nil
 }
 

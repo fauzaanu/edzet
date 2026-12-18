@@ -15,6 +15,7 @@ const (
 	maxChartXML     = 16 << 20
 	xlsxAnchorKey   = "xlsx_anchor"
 	chartNamePrefix = "Edzet chart "
+	comboNamePrefix = "Edzet combo "
 )
 
 // XLSXReport records chart conversion losses separately from cell fidelity.
@@ -128,8 +129,12 @@ func (a xlsxAnchor) write(out *strings.Builder, chart Chart, number int) {
 	} else {
 		fmt.Fprintf(out, `<xdr:ext cx="%d" cy="%d"/>`, a.Ext.CX, a.Ext.CY)
 	}
+	prefix := chartNamePrefix
+	if chart.Type == "combo" {
+		prefix = comboNamePrefix
+	}
 	fmt.Fprintf(out, `<xdr:graphicFrame><xdr:nvGraphicFramePr><xdr:cNvPr id="%d" name="%s" descr="%s"/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr><xdr:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></xdr:xfrm><a:graphic><a:graphicData uri="%s"><c:chart r:id="rId%d"/></a:graphicData></a:graphic></xdr:graphicFrame><xdr:clientData/></xdr:%s>`,
-		number+1, escapeXML(chartNamePrefix+chart.ID), escapeXML(chart.Description), nsChart, number, element)
+		number+1, escapeXML(prefix+chart.ID), escapeXML(chart.Description), nsChart, number, element)
 }
 
 // xlsxVal is a DrawingML scalar encoded as an element's val attribute.

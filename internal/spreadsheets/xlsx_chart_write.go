@@ -60,6 +60,17 @@ func writeDrawings(z *zip.Writer, wb *Workbook, index int, types *strings.Builde
 		if (c.Type == "pie" || c.Type == "doughnut") && p.Series > 1 {
 			report.loss(sheet.Name, c.ID, "pie_series", "Only the first weight series is bound to this chart")
 		}
+		if c.Type == "combo" {
+			secondary := 0
+			for _, s := range c.Series {
+				if s.Axis == "secondary" {
+					secondary++
+				}
+			}
+			if secondary == 0 && c.SecondaryTitle != "" || secondary == p.Series && c.PrimaryTitle != "" {
+				report.loss(sheet.Name, c.ID, "unused_axis", "An axis with no series cannot carry an editable title")
+			}
+		}
 		if c.Type == "bubble" {
 			for _, series := range c.Series {
 				if series.Mark == "straight" || series.Mark == "smooth" {

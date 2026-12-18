@@ -171,7 +171,12 @@ func readDrawings(open xlsxOpen, owner, id string, sheet *Sheet, report *XLSXRep
 			return err
 		}
 		id := fmt.Sprintf("xlsx-%d", i+1)
-		if original, ok := strings.CutPrefix(anchor.Frame.NonVisual.Name, chartNamePrefix); ok && original != "" {
+		name := anchor.Frame.NonVisual.Name
+		original, combo := strings.CutPrefix(name, comboNamePrefix)
+		if !combo {
+			original, _ = strings.CutPrefix(name, chartNamePrefix)
+		}
+		if original != "" && original != name {
 			id = original
 		}
 		if ids[id] {
@@ -191,7 +196,7 @@ func readDrawings(open xlsxOpen, owner, id string, sheet *Sheet, report *XLSXRep
 		if source.Title.Formula != "" {
 			features["linkedTitle"] = true
 		}
-		if err := source.bind(&chart, sheet.Name, features); err != nil {
+		if err := source.bind(&chart, sheet.Name, features, combo); err != nil {
 			report.loss(sheet.Name, id, "binding", err.Error())
 			continue
 		}
@@ -229,7 +234,7 @@ func chartFormula(formula, sheet string) (Range, error) {
 	return r, nil
 }
 
-func (src xlsxChart) bind(c *Chart, sheet string, features map[string]bool) error {
+func (src xlsxChart) bind(c *Chart, sheet string, features map[string]bool, comboHint bool) error {
 	for _, g := range src.Plot.Groups {
 		if g.XMLName.Local == "scatterChart" || g.XMLName.Local == "bubbleChart" {
 			return src.bindXY(c, sheet, g, features)
@@ -404,6 +409,11 @@ func (src xlsxChart) bind(c *Chart, sheet string, features map[string]bool) erro
 	if r.Rows() > MaxChartCells/len(columns) {
 		return fmt.Errorf("chart source exceeds the supported range size")
 	}
+	// Native single-mark combo charts look identical to a plain chart.
+	// Only honor the drawing name for compatible axis and mark types.
+	if comboHint && c.Stacking == "" && (c.Type == "column" || c.Type == "line" || c.Type == "area") {
+		combo = true
+	}
 	if combo && (c.Stacking != "" || c.Type == "horizontal" || c.Type == "doughnut") {
 		features["seriesOverrides"] = true
 		c.PrimaryTitle, c.SecondaryTitle = "", ""
@@ -419,4 +429,48 @@ func (src xlsxChart) bind(c *Chart, sheet string, features map[string]bool) erro
 		c.Headers = "first"
 	}
 	return nil
+}
+
+// Check source signs without evaluating formulas from an untrusted workbook.
+// Count repeated references against one workbook-wide inspection budget.
+func checkXLSXPercentSources(wb *Workbook, report *XLSXReport) {
+	budget := MaxImportCells
+	for _, sheet := range wb.Sheets {
+		for _, c := range sheet.Charts {
+			if c.Stacking != "percent" {
+				continue
+			}
+			r, cols, err := parseChartSource(c.Range)
+			if err != nil || len(cols) < 3 {
+				continue
+			}
+			uncertain, mixed := false, false
+			for row := r.Start.Row + boolInt(c.Headers == "first"); row <= r.End.Row && !mixed; row++ {
+				if budget < len(cols)-1 {
+					uncertain = true
+					break
+				}
+				budget -= len(cols) - 1
+				pos, neg := false, false
+				for _, col := range cols[1:] {
+					raw := sheet.Cells[Cell{row, col}.String()]
+					if IsFormula(raw) {
+						uncertain = true
+						continue
+					}
+					v := ParseInput(raw)
+					if v.Kind == KindNumber {
+						pos = pos || v.Num > 0
+						neg = neg || v.Num < 0
+					}
+				}
+				mixed = pos && neg
+			}
+			if mixed {
+				report.loss(sheet.Name, c.ID, "signed_percent", "Edzet normalizes signs separately. Check the source spreadsheet's percentage denominators")
+			} else if uncertain {
+				report.loss(sheet.Name, c.ID, "unchecked_percent", "Check percentage denominators after recalculation. Some values could not be checked for mixed signs during import")
+			}
+		}
+	}
 }
