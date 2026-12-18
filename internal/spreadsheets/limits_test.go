@@ -81,6 +81,9 @@ func TestReadXLSXByteBudget(t *testing.T) {
 		_ = z.Close()
 		return buf.Bytes()
 	}
+	if _, err := ReadXLSX(archive(MaxSheets+1, 0)); err == nil || !strings.Contains(err.Error(), "sheets") {
+		t.Fatalf("expected a sheet limit error instead of a partial workbook: %v", err)
+	}
 	if _, err := ReadXLSX(archive(2, 1<<20)); err != nil {
 		t.Fatal(err)
 	}

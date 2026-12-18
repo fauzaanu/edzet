@@ -218,3 +218,7 @@ func (out *limitedOutput) Write(data []byte) (int, error) {
 	}
 	return out.buffer.Write(data)
 }
+
+func legacyAvailable(ext string) bool {
+	return ext == ".odt" || (ext != ".webarchive" && findOffice() != "")
+}

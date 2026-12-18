@@ -8,10 +8,11 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"runtime"
+	"slices"
 	"strings"
 
 	"edzet/internal/convert"
+	"edzet/internal/model"
 	"edzet/internal/vault"
 )
 
@@ -25,21 +26,31 @@ type ImportSource struct {
 }
 
 func sheetSource(name string) bool {
-	switch strings.ToLower(filepath.Ext(name)) {
-	case ".xlsx", ".csv", ".tsv":
-		return true
+	return slices.Contains(sheetExtensions, strings.ToLower(filepath.Ext(name)))
+}
+
+var sheetExtensions = []string{".xlsx", ".csv", ".tsv"}
+
+func ImportFilter() string {
+	exts := append(convert.DefaultRegistry.Supported(), sheetExtensions...)
+	exts = append(exts, ".pptx")
+	var patterns []string
+	for _, ext := range exts {
+		if sourceLimit(ext) > 0 {
+			patterns = append(patterns, "*"+ext)
+		}
 	}
-	return false
+	return strings.Join(patterns, ";")
 }
 
 func sourceLimit(name string) int64 {
 	if sheetSource(name) {
 		return MaxSpreadsheetImport
 	}
-	if vault.IsDocument(name) || !convert.Supported(name) || (runtime.GOOS != "darwin" && strings.EqualFold(filepath.Ext(name), ".webarchive")) {
+	if !strings.EqualFold(filepath.Ext(name), ".pptx") && !convert.Available(name) {
 		return 0
 	}
-	return convert.MaxSourceBytes
+	return int64(convert.SourceLimit(name))
 }
 
 func sourceKey(project, folder string, info fs.FileInfo) string {
@@ -87,7 +98,7 @@ func (w *Workspace) ListImportSources(ctx context.Context, project string) ([]Im
 		}
 		for _, file := range files {
 			name := file.Name()
-			if !file.Type().IsRegular() || strings.HasPrefix(name, ".") || strings.HasPrefix(name, "~$") {
+			if !file.Type().IsRegular() || vault.IsDocument(name) || strings.HasPrefix(name, ".") || strings.HasPrefix(name, "~$") {
 				continue
 			}
 			limit := sourceLimit(name)
@@ -148,12 +159,22 @@ func (w *Workspace) ImportProjectFile(ctx context.Context, project, key string) 
 		if err != nil || int64(len(data)) != info.Size() || sourceKey(project, src.FolderID, after) != key {
 			break
 		}
-		if sheetSource(src.Name) {
-			book, err := w.importSpreadsheet(ctx, project, src.FolderID, src.Name, data)
-			return book.ID, err
-		}
-		doc, err := w.importDocument(ctx, opened, src.FolderID, src.Name, data)
+		doc, err := w.importFile(ctx, opened, src.FolderID, src.Name, data)
 		return doc.ID, err
 	}
 	return "", invalid("the source file changed or is unavailable. Refresh the project and try again")
+}
+
+func (w *Workspace) importFile(ctx context.Context, opened model.OpenFolder, folderID, filename string, data []byte) (model.Document, error) {
+	if !filepath.IsLocal(filename) || strings.ContainsAny(filename, "/\\:") || len(filename) > 255 {
+		return model.Document{}, invalid("invalid import filename")
+	}
+	if sheetSource(filename) {
+		book, err := w.importSpreadsheet(ctx, opened.Workspace.ID, folderID, filename, data)
+		if err != nil {
+			return model.Document{}, err
+		}
+		return w.GetDocument(ctx, book.ID)
+	}
+	return w.importDocument(ctx, opened, folderID, filename, data)
 }

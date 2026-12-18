@@ -89,3 +89,5 @@ func findPDFToText() string {
 	}
 	return ""
 }
+
+func pdfAvailable() bool { return findPDFToText() != "" }

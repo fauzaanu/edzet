@@ -325,10 +325,8 @@ class Workspace {
       } else {
         for (const file of files) {
           try {
-            if (!/\.(pdf|docx?|rtf|odt|webarchive|html?|md|markdown|txt|edzet|fuse|dives)$/i.test(file.name)) {
-              throw new Error(t('importFileType'))
-            }
-            if (file.size > 16 * 1024 * 1024) throw new Error(t('importFileTooLarge'))
+            // Bound FileReader memory. The backend checks format availability and per-format limits.
+            if (file.size > 64 * 1024 * 1024) throw new Error(t('importFileTooLarge'))
             const encoded = await new Promise<string>((resolve, reject) => {
               const reader = new FileReader()
               reader.onload = () => resolve(String(reader.result).split(',', 2)[1])
@@ -343,6 +341,7 @@ class Workspace {
         }
       }
       if (!imported || !await editor.open(imported.id)) return false
+      workspaceMode.set(modeForKind(imported.kind))
       await this.refresh()
       return true
     } catch (cause) {

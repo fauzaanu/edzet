@@ -138,10 +138,10 @@ func ReadXLSX(data []byte) (*Workbook, error) {
 	wb := &Workbook{}
 	names := map[string]bool{}
 	cells := 0
+	if len(book.Sheets.Sheet) > MaxSheets {
+		return nil, fmt.Errorf("the XLSX file has more than %d sheets", MaxSheets)
+	}
 	for i, entry := range book.Sheets.Sheet {
-		if i >= MaxSheets {
-			break
-		}
 		sheet := NewSheet(uniqueSheetName(entry.Name, names, i), false)
 		target := targets[entry.ID]
 		if target == "" {

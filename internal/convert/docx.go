@@ -436,9 +436,22 @@ func (r *docxRenderer) image(n *wordNode) (string, error) {
 	if alt == "" {
 		alt = strings.TrimSuffix(path.Base(target), path.Ext(target))
 	}
-	destination, cached := r.saved[target]
+	destination, err := saveRaster(r.parts, r.saved, r.save, target)
+	if err != nil {
+		return "", err
+	}
+	if destination == "" {
+		return "", nil
+	}
+	escaped := (&url.URL{Path: destination}).EscapedPath()
+	escaped = strings.NewReplacer("(", "%28", ")", "%29", "|", "%7C").Replace(escaped)
+	return "![" + escapeMarkdown(strings.Join(strings.Fields(alt), " ")) + "](" + escaped + ")", nil
+}
+
+func saveRaster(parts map[string]*zip.File, saved map[string]string, save AssetSaver, target string) (string, error) {
+	destination, cached := saved[target]
 	if !cached {
-		entry := r.parts[target]
+		entry := parts[target]
 		if entry == nil {
 			return "", nil
 		}
@@ -453,22 +466,17 @@ func (r *docxRenderer) image(n *wordNode) (string, error) {
 		}
 		config, format, err := image.DecodeConfig(bytes.NewReader(data))
 		if err != nil || config.Width < 1 || config.Height < 1 || int64(config.Width)*int64(config.Height) > 40_000_000 {
-			return "", fmt.Errorf("invalid or oversized DOCX raster image")
+			return "", fmt.Errorf("invalid or oversized Office raster image")
 		}
 		ext := "." + format
 		if format == "jpeg" {
 			ext = ".jpg"
 		}
-		destination, err = r.save(strings.TrimSuffix(path.Base(target), path.Ext(target))+ext, data)
+		destination, err = save(strings.TrimSuffix(path.Base(target), path.Ext(target))+ext, data)
 		if err != nil {
 			return "", err
 		}
-		r.saved[target] = destination
+		saved[target] = destination
 	}
-	if destination == "" {
-		return "", nil
-	}
-	escaped := (&url.URL{Path: destination}).EscapedPath()
-	escaped = strings.NewReplacer("(", "%28", ")", "%29", "|", "%7C").Replace(escaped)
-	return "![" + escapeMarkdown(strings.Join(strings.Fields(alt), " ")) + "](" + escaped + ")", nil
+	return destination, nil
 }

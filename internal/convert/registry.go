@@ -161,8 +161,8 @@ func (r *Registry) Convert(ctx context.Context, filename string, data []byte, sa
 	if conv == nil || !utf8.ValidString(filename) || len(filename) > 255 || strings.ContainsAny(filename, "/\\:") || strings.ContainsFunc(filename, unicode.IsControl) {
 		return vault.File{}, fmt.Errorf("unsupported document filename")
 	}
-	if len(data) > MaxSourceBytes {
-		return vault.File{}, fmt.Errorf("document exceeds 16 MiB")
+	if limit := SourceLimit(filename); len(data) > limit {
+		return vault.File{}, fmt.Errorf("document exceeds %d MiB", limit>>20)
 	}
 
 	res, err := conv.Convert(ctx, filename, data, saveAsset)
@@ -195,6 +195,9 @@ func newDefaultRegistry() *Registry {
 		exts: []string{".pdf"},
 		fn: func(ctx context.Context, _ string, data []byte, _ AssetSaver) (Result, error) {
 			body, err := pdf(ctx, data)
+			if err == nil && strings.TrimSpace(body) == "" {
+				return Result{}, fmt.Errorf("PDF contains no selectable text. Run OCR first, then import again")
+			}
 			return Result{Body: body}, err
 		},
 	})

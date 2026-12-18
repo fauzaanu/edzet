@@ -137,8 +137,8 @@ func init() {
 	if len(os.Args) != 2 || os.Args[1] != pdfHelper || os.Getenv("EDZET_PDFKIT_IMPORT") != "1" {
 		return
 	}
-	data, err := io.ReadAll(io.LimitReader(os.Stdin, MaxSourceBytes+1))
-	if err != nil || len(data) == 0 || len(data) > MaxSourceBytes {
+	data, err := io.ReadAll(io.LimitReader(os.Stdin, MaxBinaryBytes+1))
+	if err != nil || len(data) == 0 || len(data) > MaxBinaryBytes {
 		os.Exit(1)
 	}
 	os.Exit(int(C.extractPDF(unsafe.Pointer(&data[0]), C.size_t(len(data)), C.size_t(MaxSourceBytes))))
@@ -180,3 +180,5 @@ func pdf(ctx context.Context, data []byte) (string, error) {
 	}
 	return strings.TrimSpace(clean.String()) + "\n", nil
 }
+
+func pdfAvailable() bool { return true }

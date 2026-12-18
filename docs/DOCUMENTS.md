@@ -4,6 +4,8 @@ Rules for vault storage, one-level folders, Rich Documents (`docmodel`), exports
 
 ## Vault storage and SQLite boundaries
 
+See [Importing files](IMPORTS.md) for the format matrix, platform dependencies, fidelity and file size limits.
+
 - Store documents as portable `.edzet` Markdown files using YAML frontmatter with `edzet: 1` and a Markdown body inside an open vault folder with **one-level folders** directly in the vault root (reject nested folders everywhere).
 - Support full-text title and body search, document duplication, import of common document formats, reusable templates (create, save from document, edit, delete, apply), and print, PDF, DOCX, Markdown, and HTML export.
 - Manage vault media safely inside `assets/` (list with document references and orphan detection, import, and delete with confirmation for referenced files).

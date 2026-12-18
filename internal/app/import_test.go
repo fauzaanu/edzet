@@ -8,10 +8,13 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"edzet/internal/model"
+	"edzet/internal/presentations"
+	"edzet/internal/spreadsheets"
 	"edzet/internal/store"
 	"edzet/internal/vault"
 )
@@ -223,7 +226,7 @@ func TestProjectImportSources(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"Drafts/data.CSV", "notes.md", "~$tmp.docx", ".private.txt", "ignored.bin", "deck.pptx"} {
+	for _, name := range []string{"Drafts/data.CSV", "notes.md", "~$tmp.docx", ".private.txt", "ignored.bin", "deck.ppt"} {
 		if err := os.WriteFile(filepath.Join(root, name), []byte("name,value\na,1"), 0600); err != nil {
 			t.Fatal(err)
 		}
@@ -265,5 +268,119 @@ func TestProjectImportSources(t *testing.T) {
 	}
 	if _, err := w.ImportProjectFile(ctx, project, "../notes.md"); err == nil {
 		t.Fatal("accepted traversal")
+	}
+}
+
+func TestOfficeImportRoutes(t *testing.T) {
+	ctx := t.Context()
+	w, opened, _ := spreadsheetWorkspace(t)
+	project := opened.Workspace.ID
+	const dv = "ދިވެހި"
+	deck := presentations.Deck{Settings: presentations.DefaultSettings("")}
+	for _, title := range []string{dv, "English"} {
+		slide := deck.NewSlide(presentations.LayoutTitleContent)
+		slide.SetPlaceholder("title", title)
+		deck.Slides = append(deck.Slides, slide)
+	}
+	deck.Slides[0].Elements = append(deck.Slides[0].Elements,
+		presentations.Element{ID: "table", Type: presentations.ElementTable, X: 20, Y: 300, W: 340, H: 100, Table: [][]string{{"Label", "Value"}, {dv, "42"}}},
+		presentations.Element{ID: "picture", Type: presentations.ElementImage, X: 500, Y: 300, W: 90, H: 90, Src: "assets/test.png"})
+	var picture bytes.Buffer
+	if err := png.Encode(&picture, image.NewRGBA(image.Rect(0, 0, 2, 2))); err != nil {
+		t.Fatal(err)
+	}
+	pptx, err := presentations.PPTX("Test", deck, func(string) ([]byte, error) { return picture.Bytes(), nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, second := spreadsheets.NewSheet("First", false), spreadsheets.NewSheet("Second", false)
+	first.Cells["A1"] = dv
+	second.Cells["B2"] = "=1+2"
+	var xlsx bytes.Buffer
+	if err := spreadsheets.WriteXLSX(&xlsx, &spreadsheets.Workbook{Sheets: []*spreadsheets.Sheet{first, second}}); err != nil {
+		t.Fatal(err)
+	}
+	docx, err := base64.StdEncoding.DecodeString(testDOCXAsset(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := map[string][]byte{"test.docx": docx, "test.pptx": pptx, "test.xlsx": xlsx.Bytes(), "test.tsv": []byte("English\t" + dv), "test.csv": []byte("English," + dv), "test.txt": []byte(dv), "test.md": []byte("## " + dv), "test.html": []byte("<p>" + dv + "</p>")}
+	for name, data := range files {
+		if !slices.Contains(strings.Split(ImportFilter(), ";"), "*"+filepath.Ext(name)) {
+			t.Fatalf("missing picker format %s", name)
+		}
+		if err := os.WriteFile(filepath.Join(opened.Path, name), data, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sources, err := w.ListImportSources(ctx, project)
+	if err != nil || len(sources) != len(files) {
+		t.Fatalf("%v %v", sources, err)
+	}
+	for _, src := range sources {
+		t.Run(src.Name, func(t *testing.T) {
+			path := filepath.Join(opened.Path, src.Name)
+			picked, err := w.ImportDocument(ctx, "", path, opened.Path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			id, err := w.ImportProjectFile(ctx, project, src.Key)
+			if err != nil || id == picked.ID {
+				t.Fatalf("repeat import %s: %v", id, err)
+			}
+			for _, key := range []string{id, picked.ID} {
+				doc, err := w.GetDocument(ctx, key)
+				if err != nil {
+					t.Fatal(err)
+				}
+				switch filepath.Ext(src.Name) {
+				case ".pptx":
+					_, got, err := w.GetPresentation(ctx, key)
+					if err != nil || len(got.Slides) != 2 || presentations.SlideTitle(got.Slides[0]) != dv || presentations.SlideTitle(got.Slides[1]) != "English" {
+						t.Fatalf("slide order: %v %v", got.Slides, err)
+					}
+					els := got.Slides[0].Elements
+					if len(els) != 3 || els[1].Table[1][0] != dv || !strings.HasPrefix(els[2].Src, "assets/") {
+						t.Fatalf("lost table or picture: %+v", els)
+					}
+					if data, err := os.ReadFile(filepath.Join(opened.Path, els[2].Src)); err != nil || !bytes.Equal(data, picture.Bytes()) {
+						t.Fatal("picture changed")
+					}
+				case ".xlsx", ".tsv", ".csv":
+					book, err := w.GetWorkbook(ctx, key)
+					if err != nil {
+						t.Fatal(err)
+					}
+					sheets := book.Workbook.Sheets
+					if src.Name == "test.xlsx" {
+						if len(sheets) != 2 || sheets[0].Name != "First" || sheets[0].Cells["A1"] != dv || sheets[1].Name != "Second" || sheets[1].Cells["B2"] != "=1+2" {
+							t.Fatalf("lost sheets or formula: %+v", sheets)
+						}
+					} else if sheets[0].Cells["B1"] != dv {
+						t.Fatal(sheets[0].Cells)
+					}
+				default:
+					want := dv
+					if src.Name == "test.docx" {
+						want = "assets/"
+					}
+					if doc.Kind != model.DocumentNote || !strings.Contains(doc.Body, want) {
+						t.Fatal(doc.Body)
+					}
+				}
+			}
+			if data, err := os.ReadFile(path); err != nil || !bytes.Equal(data, files[src.Name]) {
+				t.Fatal("source changed")
+			}
+		})
+	}
+	for _, ext := range []string{".ods", ".odp", ".xls", ".ppt", ".pptx", ".xlsx"} {
+		if _, err := w.ImportDocumentBytes(ctx, "", "broken"+ext, "YQ=="); err == nil {
+			t.Fatalf("accepted broken %s", ext)
+		}
+	}
+	docs, err := w.ListDocuments(ctx, project, nil)
+	if err != nil || len(docs) != 2*len(files) {
+		t.Fatalf("expected only successful copies, got %d, %v", len(docs), err)
 	}
 }

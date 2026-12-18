@@ -95,7 +95,7 @@ test('merged version maps keep the highest version of each entity', () => {
 
 const ids = {}
 for (const [file, names] of Object.entries({
-  workspaceservice: ['ListImportSources', 'ImportProjectFile', 'RemoveFolderCard', 'OpenFolder', 'GetOpenFolder', 'ListRecentFolders', 'ListFolderCards', 'ListFolders', 'GetSettings'],
+  workspaceservice: ['ImportDocument', 'ListImportSources', 'ImportProjectFile', 'RemoveFolderCard', 'OpenFolder', 'GetOpenFolder', 'ListRecentFolders', 'ListFolderCards', 'ListFolders', 'GetSettings'],
   writingservice: ['ListDocuments', 'ListProjectDocuments', 'GetDocument', 'UpdateDocument', 'ListRevisionSummaries'],
   libraryservice: ['ListTemplates'],
   remoteservice: ['Start', 'Stop', 'Status'],
@@ -673,4 +673,24 @@ test('removing the active project clears the editor and never opens an inactive 
   await studio.refresh()
   assert.deepEqual(studio.cards, [])
   assert.equal(studio.error, '')
+})
+
+test('picker opens the imported document in its own editor from a different mode', async () => {
+  await studio.refresh()
+  try {
+    for (const [kind, mode] of [['presentation', 'presentations'], ['spreadsheet', 'spreadsheets'], ['note', 'documents']]) {
+      const doc = { ...document('picked-' + kind, null), kind }
+      reply.ImportDocument = () => {
+        backend.documents.push(doc)
+        return doc
+      }
+      assert.equal(await studio.importDocuments(), true, studio.importError)
+      assert.equal(editor.draft.document.id, doc.id)
+      assert.equal(workspaceMode.current, mode)
+    }
+  } finally {
+    await editor.open(null)
+    backend.documents = backend.documents.filter(doc => !doc.id.startsWith('picked-'))
+    await studio.refresh()
+  }
 })

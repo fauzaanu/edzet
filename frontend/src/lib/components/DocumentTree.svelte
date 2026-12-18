@@ -933,7 +933,7 @@
   {#each sources as source (source.key)}
     {@const ext = source.name.slice(source.name.lastIndexOf('.'))}
     {@const spreadsheet = /^(xlsx|csv|tsv)$/i.test(ext.slice(1))}
-    {@const SourceIcon = spreadsheet ? Sheet : FileText}
+    {@const SourceIcon = spreadsheet ? Sheet : /^\.pptx$/i.test(ext) ? Presentation : FileText}
     <li class="ft-row file-card source" title={(source.folder ? source.folder + ' / ' : '') + source.name}>
       {#if /^\.docx?$/i.test(ext)}
         <svg width="16" height="18" viewBox="0 0 16 18" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" aria-hidden="true">
