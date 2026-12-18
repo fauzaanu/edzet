@@ -72,6 +72,7 @@ export interface Border {
  * labels and the rest hold series.
  */
 export interface Chart {
+    "subtotals"?: string[] | null;
     "distribution"?: DistributionOptions | null;
     "extend"?: boolean;
     "orientation"?: string;
@@ -193,6 +194,7 @@ export interface ChartPoint {
  * stay local to this revision and are never serialized with the workbook.
  */
 export interface ChartPreview {
+    "stages"?: Stage[] | null;
     "distribution"?: DistributionProfile | null;
     "seedRange"?: string;
     "orientation"?: string;
@@ -269,6 +271,10 @@ export interface DistributionBin {
     "cumulative": number;
 }
 
+/**
+ * DistributionBox has a stable shape for the bridge. At Count == 0 only
+ * Column, Count and Missing are meaningful. Skip its box and numeric labels.
+ */
 export interface DistributionBox {
     "column": string;
     "count": number;
@@ -384,6 +390,19 @@ export interface Sheet {
     "conditional"?: Conditional[] | null;
     "charts"?: Chart[] | null;
     "print": Print;
+}
+
+/**
+ * Stage links a waterfall contribution or funnel level to its physical value
+ * cell. A gap has no numeric value. Category labels stay in the paged source.
+ */
+export interface Stage {
+    "ref": string;
+    "kind": string;
+    "value"?: number | null;
+    "base": number;
+    "end": number;
+    "gap"?: string;
 }
 
 /**

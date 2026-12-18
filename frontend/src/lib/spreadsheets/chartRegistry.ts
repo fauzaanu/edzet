@@ -192,6 +192,40 @@ export const CHART_TYPES = [
       "pointColors": false,
       "disjoint": true
     },
+    "value": "waterfall",
+    "label": "Waterfall",
+    "family": "contributions",
+    "variant": "running",
+    "roles": [
+      "category?",
+      "change"
+    ]
+  },
+  {
+    "options": {
+      "rowSeries": false,
+      "elapsed": false,
+      "valueScale": false,
+      "pointColors": false,
+      "disjoint": true
+    },
+    "value": "funnel",
+    "label": "Funnel",
+    "family": "stages",
+    "variant": "ordered",
+    "roles": [
+      "category?",
+      "level"
+    ]
+  },
+  {
+    "options": {
+      "rowSeries": false,
+      "elapsed": false,
+      "valueScale": false,
+      "pointColors": false,
+      "disjoint": true
+    },
     "value": "histogram",
     "label": "Histogram",
     "family": "distribution",

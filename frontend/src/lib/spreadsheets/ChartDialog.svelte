@@ -1,6 +1,7 @@
 <script lang="ts">
   import { tick, untrack } from 'svelte'
   import DistributionFields, { distributionDraft, prepareDistribution } from './DistributionFields.svelte'
+  import StageFields from './StageFields.svelte'
   import XYFields from './XYFields.svelte'
   import { xyChart } from './chartXY'
   import ChartView from './ChartView.svelte'
@@ -44,6 +45,9 @@
   const scale = $derived(appliedScale(axis, type, stacking))
   let theme = $state(initial?.theme ?? '')
   let points = $state<ChartPoint[]>(initial?.points?.slice() ?? [])
+  let subtotalCells = $state.raw<string[]>(initial?.subtotals?.slice() ?? [])
+  const stages = $derived(type === 'waterfall' || type === 'funnel')
+  const subtotals = $derived(type === 'waterfall' && subtotalCells.length ? subtotalCells : undefined)
   let distributionForm = $state(distributionDraft(initial?.distribution))
   let showMarkers = $state(!initial?.hideMarkers)
   const originalSource = untrack(() => {
@@ -72,6 +76,7 @@
   const source = $derived(chartSource(target, xyChart(type), rowSeries))
   const range = $derived(source.range)
   const sourceHint = $derived.by(() => {
+    if (stages) return 'Use one value column with optional labels to its left. Choose up to 128 stages.'
     if (type === 'box') return 'One box per column. Skip columns with A1:A10,C1:D10.'
     if (type === 'histogram' || type === 'pareto') return 'Use one numeric column, such as B1:B20.'
     if (rowSeries) return 'Use one rectangle. The first row supplies labels when the range has multiple rows.'
@@ -79,7 +84,7 @@
   })
   const prepared = $derived(prepareDistribution(type, distributionForm, range ? range.columns?.length ?? rangeCols(range) : 0))
   const distribution = $derived(prepared.options)
-  const data = $derived(range && !stale && !prepared.problem ? liveChart(ctl, range, headers, type, initial?.legacy, { distribution, extend, orientation, sourceSheet, spacing, hideMarkers: !showMarkers }) : null)
+  const data = $derived(range && !stale && !prepared.problem ? liveChart(ctl, range, headers, type, initial?.legacy, { subtotals, distribution, extend, orientation, sourceSheet, spacing, hideMarkers: !showMarkers }) : null)
 
   const selected = $derived(data?.series.find(s => s.column === selectedColumn) ?? data?.series[0])
   const active = $derived(overrides.find(s => s.column === selected?.column))
@@ -104,7 +109,7 @@
     if ((rowSeries && points.length) || !source.range || !data || data.problem || plot?.invalid || stale || conflict) return
     return {
       ...initial, id, schema: CHART_SCHEMA, type, headers, orientation, extend: extend || undefined,
-      distribution, scale, theme: theme || undefined, points: applied.length ? applied : undefined,
+      subtotals, distribution, scale, theme: theme || undefined, points: applied.length ? applied : undefined,
       spacing: supportsElapsed(type) ? spacing : undefined,
       hideMarkers: type === 'line' && !showMarkers ? true : undefined,
       stacking: (stackable(type) || type === 'combo') && mode !== 'grouped' ? mode : undefined,
@@ -140,6 +145,7 @@
     stackAreas = initial?.type === 'combo' && initial.stacking === 'stacked'
     spacing = initial?.spacing || 'category'
     axis = { ...initial?.scale }
+    subtotalCells = initial?.subtotals?.slice() ?? []
     distributionForm = distributionDraft(initial?.distribution)
     theme = initial?.theme ?? ''
     points = initial?.points?.slice() ?? []
@@ -240,6 +246,8 @@
     </label>
     {#if selectedType?.family === 'distribution'}
       <DistributionFields {type} bind:draft={distributionForm} />
+    {:else if stages}
+      <StageFields {type} {data} bind:subtotals={subtotalCells} />
     {/if}
     <label>Title <input dir="auto" bind:value={title} maxlength={MAX_CELL_TEXT} placeholder="Optional" /></label>
     {#if data}

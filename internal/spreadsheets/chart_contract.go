@@ -81,7 +81,7 @@ func ValidateChart(c Chart) error {
 	}
 	for k := range c.Extra {
 		switch k {
-		case "distribution", "extend", "id", "type", "range", "title", "schema", "headers", "description", "legacy", "primaryTitle", "secondaryTitle", "series", "stacking", "spacing", "hideMarkers", "theme", "points", "scale", "sourceSheet", "orientation":
+		case "subtotals", "distribution", "extend", "id", "type", "range", "title", "schema", "headers", "description", "legacy", "primaryTitle", "secondaryTitle", "series", "stacking", "spacing", "hideMarkers", "theme", "points", "scale", "sourceSheet", "orientation":
 			return fmt.Errorf("chart extension conflicts with %q", k)
 		}
 	}
@@ -147,6 +147,29 @@ func ValidateChart(c Chart) error {
 	if err := c.validateStyle(r, columns); err != nil {
 		return err
 	}
+	if len(c.Subtotals) != 0 && c.Type != "waterfall" {
+		return fmt.Errorf("subtotals require a waterfall")
+	}
+	if StageChart(c.Type) {
+		n := r.Cols()
+		if columns != nil {
+			n = len(columns)
+		}
+		if n > 2 {
+			return fmt.Errorf("stages require a single value column and optional preceding category")
+		}
+		if len(c.Subtotals) > MaxChartStages {
+			return fmt.Errorf("select at most %d subtotals", MaxChartStages)
+		}
+		seen := map[string]bool{}
+		for _, ref := range c.Subtotals {
+			cell, err := ParseCell(ref)
+			if err != nil || cell.String() != ref || seen[ref] || cell.Col != r.End.Col || cell.Row < r.Start.Row || !c.Extend && cell.Row > r.End.Row {
+				return fmt.Errorf("use distinct subtotal cells from the value column")
+			}
+			seen[ref] = true
+		}
+	}
 	if err := c.validateDistribution(); err != nil {
 		return err
 	}
@@ -173,6 +196,7 @@ func validateSheetCharts(sheet *Sheet) error {
 				c.Range = "A1:C1"
 			}
 			c.Series = nil
+			c.Subtotals = nil
 			if c.Type == "combo" {
 				c.Stacking = ""
 			}

@@ -243,3 +243,27 @@ func TestDistributionProfileAndEdit(t *testing.T) {
 		t.Fatal(plan)
 	}
 }
+
+func TestWaterfallBatchWithSubtotal(t *testing.T) {
+	w, req, _, _ := chartSetup(t)
+	ctx := t.Context()
+	req.Version = must[WriteRangeResult](t)(w.WriteRange(ctx, WriteRangeRequest{ID: req.ID, Version: req.Version, Range: "A1", Values: [][]string{{"Stage", "Change"}, {"Opening", "10"}, {"Sales", "7"}, {"Subtotal", "17"}, {"Costs", "-4"}}})).Version
+	kind, ref := "waterfall", "A1:B5"
+	totals := []string{"B4"}
+	req.Changes = []ChartChange{{Op: "create", ChartID: "net", Type: &kind, Range: &ref, Subtotals: &totals}}
+	plan := must[ChartPlan](t)(w.PreviewChart(ctx, req))
+	if stages := plan.Changes[0].Profile.Stages; len(stages) != 4 || stages[3].End != 13 {
+		t.Fatal(stages)
+	}
+	req.Version = must[ChartApplied](t)(w.ApplyChartChanges(ctx, ChartApplyRequest{ChartPreviewRequest: req, PreviewHash: plan.PreviewHash, IdempotencyKey: "waterfall"})).Version
+	totals = []string{"B3"}
+	req.Changes = []ChartChange{{Op: "patch", ChartID: "net", Subtotals: &totals}}
+	if _, err := w.PreviewChart(ctx, req); err == nil {
+		t.Fatal("accepted incorrect subtotal")
+	}
+	totals = nil
+	plan = must[ChartPlan](t)(w.PreviewChart(ctx, req))
+	if plan.Changes[0].Profile.Stages[3].End != 30 {
+		t.Fatal("failed to clear subtotal")
+	}
+}

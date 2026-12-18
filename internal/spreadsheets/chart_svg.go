@@ -162,6 +162,9 @@ func ChartSVG(chart Chart, p *ChartPreview) ([]byte, error) {
 	p = &resolved
 	s := chartSVG{hideMarkers: chart.HideMarkers, chart: chart, points: chart.PointColors(p)}
 	height := 460 + ((entries+1)/2)*24
+	if chart.Type == "funnel" {
+		height += 24 * max(0, p.Rows-12)
+	}
 	exclusions := chartExclusions(p)
 
 	if p.Scale != nil && p.Scale.LogBase != 0 {
@@ -173,6 +176,10 @@ func ChartSVG(chart Chart, p *ChartPreview) ([]byte, error) {
 		s.pie(p)
 		if chart.Type == "doughnut" {
 			s.add(`<circle cx="420" cy="248" r="76" fill="white"/><text x="420" y="253" text-anchor="middle" font-weight="600">%s</text>`, strconv.FormatFloat(*p.Denominator, 'g', 8, 64))
+		}
+	} else if StageChart(chart.Type) {
+		if err := s.stages(chart, p); err != nil {
+			return nil, err
 		}
 	} else if DistributionChart(chart.Type) {
 		if err := s.distribution(chart, p); err != nil {

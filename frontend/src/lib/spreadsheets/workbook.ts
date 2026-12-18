@@ -449,6 +449,23 @@ export function shiftCells(wb: Workbook, sheetIndex: number, axis: 'row' | 'col'
       }
       return { ...chart, range }
     }
+    if (chart.type === 'waterfall' || chart.type === 'funnel') {
+      const before = chartSource(chart.range).range
+      if (!before) return { ...chart, range: '#REF!' }
+      // Keep label and value fields separate when inserting between them.
+      const parts = [...new Set([before.start.col, before.end.col])].map(col =>
+        adjust(rangeRef({ start: { ...before.start, col }, end: { ...before.end, col } })))
+      if (parts.includes(null)) return { ...chart, range: '#REF!' }
+      const range = chartSource(parts.join(',')).ref
+      if (!range) return { ...chart, range: '#REF!' }
+      const subtotals = chart.subtotals?.flatMap(ref => {
+        const cell = parseCell(ref)
+        const shifted = cell && move(cell)
+        return shifted ? [cellRef(shifted)] : []
+      })
+      const headers = axis === 'row' && chart.headers === 'first' && !move(before.start) ? 'none' : chart.headers
+      return { ...chart, range, subtotals, headers }
+    }
     // Losing a span could silently promote another series to labels.
     const spans = chart.range.split(',')
     const protectedFields = chart.points?.length || ring || chart.spacing === 'elapsed' || chart.stacking === 'stacked' || chart.stacking === 'percent'
@@ -640,6 +657,24 @@ export function sortRange(wb: Workbook, sheetIndex: number, range: Range, column
   })
   sheet.cells = cells
   sheet.styles = styles
+  // Subtotals follow their source records. A partial sort may move a
+  // subtotal outside its binding, which needs repair before rendering.
+  const destinations = new Map(rows.map(({ index }, i) => [index, first + i]))
+  updateSourceCharts(sheetsOf(wb), sheet, chart => {
+    if (!chart.subtotals?.length || chart.range === '#REF!') return chart
+    const range = chartSource(chart.range).range
+    if (!range) return chart
+    let lost = false
+    const subtotals = chart.subtotals.map(ref => {
+      const cell = parseCell(ref)
+      if (!cell || cell.col < r.start.col || cell.col > r.end.col) return ref
+      const row = destinations.get(cell.row)
+      if (row == null) return ref
+      if (row < range.start.row || (!chart.extend && row > range.end.row)) lost = true
+      return cellRef({ row, col: cell.col })
+    })
+    return { ...chart, subtotals, range: lost ? '#REF!' : chart.range }
+  })
 }
 
 /** A column filter: the display texts to show, or a text to contain. */

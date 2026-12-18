@@ -58,6 +58,9 @@ func chartResult(plan ChartPlan) ChartApplied {
 			if b == nil || a.Type != b.Type {
 				item.Fields = append(item.Fields, "type")
 			}
+			if b == nil && len(a.Subtotals) != 0 || b != nil && !slices.Equal(a.Subtotals, b.Subtotals) {
+				item.Fields = append(item.Fields, "subtotals")
+			}
 			if b == nil && a.Distribution != nil || b != nil && !reflect.DeepEqual(a.Distribution, b.Distribution) {
 				item.Fields = append(item.Fields, "distribution")
 			}

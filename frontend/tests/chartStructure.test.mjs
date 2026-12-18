@@ -275,3 +275,23 @@ test('saved analysis fields follow structural edits and never inherit a deleted 
   assert.equal(sheet.analyses[0].range, '#REF!')
   assert.deepEqual(sheet.analyses[0].columns, ['D'])
 })
+
+test('subtotal references track inserted fields, source sorts and deleted records across tabs', () => {
+  const wb = book('waterfall','A1:B4',[])
+  const src = wb.sheets[0]
+  const owner = W.newSheet('Report',false)
+  wb.sheets.push(owner)
+  owner.charts = [{ ...src.charts.pop(), sourceSheet: src.name, subtotals: ['B3'], headers: 'first' }]
+  const current = () => owner.charts[0]
+  W.sortRange(wb,0,parseRange('A1:B4'),1,true,cell=>({kind:'number',num:Number(src.cells['B'+(cell.row+1)])}),true)
+  assert.deepEqual(current().subtotals,['B2'])
+  W.shiftCells(wb,0,'col',1,1)
+  assert.equal(current().range,'A1:A4,C1:C4')
+  assert.deepEqual(current().subtotals,['C2'])
+  W.shiftCells(wb,0,'row',1,1)
+  assert.deepEqual(current().subtotals,['C3'])
+  W.shiftCells(wb,0,'row',2,-1)
+  assert.deepEqual(current().subtotals,[])
+  W.shiftCells(wb,0,'col',2,-1)
+  assert.equal(current().range,'#REF!')
+})

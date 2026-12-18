@@ -20,6 +20,12 @@ export function checkProfile(profile: ChartPreview, data: ChartData, plot: Chart
   if (profile.seedRange !== data.seedRange || (data.effectiveRange && profile.range !== data.effectiveRange)) disagreement('the automatic range')
   if ((profile.orientation === 'rows') !== !!data.rowSeries) disagreement('the series orientation')
   if ((profile.sourceSheet || '') !== (data.sourceSheet || '')) disagreement('the source sheet')
+  if (data.stages?.length !== profile.stages?.length) disagreement('the number of stages')
+  data.stages?.forEach((stage, i) => {
+    const remote = profile.stages?.[i]
+    if (!remote || remote.kind !== stage.kind || remote.ref !== stage.ref || remote.gap !== stage.gap ||
+        !sameNumber(remote.value, stage.value) || !sameNumber(remote.base, stage.base) || !sameNumber(remote.end, stage.end)) disagreement(stage.ref)
+  })
   const distribution = data.distribution?.profile
   const saved = profile.distribution
   if (distribution || saved) {

@@ -32,6 +32,7 @@ export type {
     RegressionDiagnostic,
     ResolvedChartScale,
     Sheet,
+    Stage,
     Style,
     Validation,
     Workbook

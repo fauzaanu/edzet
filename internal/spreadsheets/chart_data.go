@@ -23,6 +23,7 @@ const (
 // ChartPreview is a bounded profile for tools. Its unexported drawing inputs
 // stay local to this revision and are never serialized with the workbook.
 type ChartPreview struct {
+	Stages       []Stage              `json:"stages,omitempty"`
 	Distribution *DistributionProfile `json:"distribution,omitempty"`
 	distribution *distributionData
 	SeedRange    string              `json:"seedRange,omitempty"`
@@ -323,6 +324,11 @@ func PreviewChartContext(ctx context.Context, wb *Workbook, sheet *Sheet, chart 
 		}
 	}
 	p.Fingerprint = hex.EncodeToString(h.Sum(nil))
+	if StageChart(chart.Type) {
+		if err := p.prepareStages(chart); err != nil {
+			return nil, err
+		}
+	}
 	if DistributionChart(chart.Type) && p.Included > 0 {
 		if err := p.prepareDistribution(ctx, chart); err != nil {
 			return nil, err

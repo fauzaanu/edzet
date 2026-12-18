@@ -1,4 +1,6 @@
 // Chart bindings mirror the Go preview engine. Live edits use the grid evaluator.
+import { stagePlot } from './chartStages'
+import type { Stage } from '../../../bindings/edzet/internal/spreadsheets/models'
 import { distributionPlot, type DistributionOptions, type DistributionPlot } from './chartDistribution'
 import { sheetIndex } from '../ai/itemFocus'
 import { supportsElapsed } from './chartElapsed'
@@ -16,8 +18,9 @@ export const reasons = {
   boolean: 'boolean', text: 'text', unusedSeries: 'outside first series',
 }
 type Reason = keyof typeof reasons
-interface ChartDisplay { distribution?: DistributionOptions | null; extend?: boolean; orientation?: string; sourceSheet?: string; spacing?: string; hideMarkers?: boolean }
+interface ChartDisplay { subtotals?: string[] | null; distribution?: DistributionOptions | null; extend?: boolean; orientation?: string; sourceSheet?: string; spacing?: string; hideMarkers?: boolean }
 export interface ChartData {
+  stages?: Stage[]
   distribution?: DistributionPlot
   options?: DistributionOptions
   seedRange?: string
@@ -181,6 +184,11 @@ export function chartData(physical: ChartRange, value: (row: number, col: number
   else if (circular(type) && !data.problem && !data.total) data.problem = 'Pie weights total zero. Include a positive value.'
   else if (circular(type) && !Number.isFinite(data.total)) data.problem = 'Pie total is too large. Rescale the values.'
   if (type === 'doughnut') data.problem = data.problem.replace('pie', 'doughnut').replace('Pie', 'Doughnut')
+  if ((type === 'waterfall' || type === 'funnel') && !data.problem) {
+    const result = stagePlot(data, type, display.subtotals)
+    data.stages = result.stages
+    data.problem = result.problem
+  }
   if (distribution && !data.problem) {
     data.options = display.distribution ?? {}
     data.distribution = distributionPlot(data, type, data.options)
