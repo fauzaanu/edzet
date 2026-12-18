@@ -8,6 +8,7 @@
   import { CHART_SCHEMA } from './chartRegistry'
   import { CHART_COLORS, CHART_TYPES, chartType, liveChart } from './chart'
   import type { SheetController } from './controller.svelte'
+  import { supportsElapsed } from './chartElapsed'
   import { chartSource } from './chartSource'
   import { rangeRef } from './refs'
   import { clampRange, MAX_CELL_TEXT, saveChart, sheetsOf, type Chart } from './workbook'
@@ -27,6 +28,8 @@
   const choices = $derived(CHART_TYPES.filter(item =>
     [item.label, item.value, item.family, item.variant].join(' ').toLowerCase().includes(query.trim().toLowerCase())))
   let stacking = $state(untrack(() => stackingFor(type, initial?.stacking)))
+  let spacing = $state(initial?.spacing || 'category')
+  let showMarkers = $state(!initial?.hideMarkers)
   let target = $state(originalRange)
   let title = $state(initial?.title ?? '')
   let description = $state(initial?.description ?? '')
@@ -41,7 +44,7 @@
   const stale = $derived(ctl.sheet !== sheet)
   const source = $derived(chartSource(target, xyChart(type)))
   const range = $derived(source.range)
-  const data = $derived(range && !stale ? liveChart(ctl, range, headers, type, initial?.legacy) : null)
+  const data = $derived(range && !stale ? liveChart(ctl, range, headers, type, initial?.legacy, { spacing, hideMarkers: !showMarkers }) : null)
 
   const selected = $derived(data?.series.find(s => s.column === selectedColumn) ?? data?.series[0])
   const active = $derived(overrides.find(s => s.column === selected?.column))
@@ -62,6 +65,8 @@
     if (!source.range || !data || data.problem || plot?.invalid || stale || ctl.locked) return
     const next: Chart = {
       ...initial, id: initial?.id ?? crypto.randomUUID(), schema: CHART_SCHEMA, type, headers,
+      spacing: supportsElapsed(type) ? spacing : undefined,
+      hideMarkers: type === 'line' && !showMarkers ? true : undefined,
       stacking: stackable(type) && stacking !== 'grouped' ? stacking : undefined,
       series: series?.length ? series : undefined,
       primaryTitle: type === 'combo' || xyChart(type) ? primaryTitle.trim() || undefined : undefined,
@@ -77,6 +82,8 @@
     picker = false
     query = ''
     stacking = stackingFor(type, initial?.stacking)
+    spacing = initial?.spacing || 'category'
+    showMarkers = !initial?.hideMarkers
     target = originalRange
     title = initial?.title ?? ''
     description = initial?.description ?? ''
@@ -117,6 +124,17 @@
           <option value="percent">100% stacked</option>
         </select>
       </label>
+    {/if}
+    {#if supportsElapsed(type)}
+      <label>Horizontal spacing
+        <select aria-label="Horizontal spacing" bind:value={spacing}>
+          <option value="category">Equal spacing</option>
+          <option value="elapsed">Elapsed time</option>
+        </select>
+      </label>
+    {/if}
+    {#if type === 'line'}
+      <div class="options"><label><input type="checkbox" bind:checked={showMarkers} /> Show line markers</label></div>
     {/if}
     <div class="source">
       <label>Range <input dir="ltr" bind:value={target} aria-describedby="source-hint" /></label>

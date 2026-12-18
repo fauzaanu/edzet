@@ -2,7 +2,8 @@
   import { CHART_COLORS, circular, chartSummary, pieSlices, reasons, type ChartData, type ChartType } from './chart'
   import type { ChartLayer, ChartPlot } from './chartLayers'
   import XYPlot from './XYPlot.svelte'
-  import { numberText } from './formula'
+  import { dateTicks, dateX, markerVisible } from './chartElapsed'
+  import { numberText, serialDate } from './formula'
 
   let { data, type, title = '', description = '', filtered = false, plot, primaryTitle, secondaryTitle }: {
     plot: ChartPlot; primaryTitle?: string; secondaryTitle?: string
@@ -19,7 +20,10 @@
   const count = $derived(Math.max(1, data.labels.length))
   const origin = $derived(horizontal ? 14 : left)
   const band = $derived((horizontal ? bottom - origin : right - left) / count)
-  const category = (i: number) => origin + band * (i + 0.5)
+  const dateLeft = 66
+  const dateRight = width - 40
+  const category = (i: number) => data.elapsed ? dateX(data.elapsed, i, dateLeft, dateRight) : origin + band * (i + 0.5)
+  const dense = $derived(data.labels.length * data.series.length > 500)
   const widthRatio = $derived(type === 'combo' ? 0.75 : 0.8)
   const barW = $derived(band * widthRatio / Math.max(1, plot.columns))
   const center = (layer: ChartLayer, i: number) => layer.slot === -1 ? category(i) : origin + band * (i + (1 - widthRatio) / 2) + barW * (layer.slot + 0.5)
@@ -42,7 +46,7 @@
     ? ' · Positive and negative values each use their own total per category. Zeros remain zero.'
     : plot.mode === 'stacked' ? ' · Positive and negative values stack separately.' : ''))
   const short = (n: number) => plot.mode === 'percent' ? n + '%' : String(n).length > 8 ? n.toExponential(2) : String(n)
-  const ticks = $derived(Array.from({ length: Math.min(count, 5) }, (_, i) => Math.round(i * (count - 1) / Math.max(1, Math.min(count, 5) - 1))))
+  const ticks = $derived(data.elapsed ? dateTicks(data.elapsed, dateLeft, dateRight) : Array.from({ length: Math.min(count, 5) }, (_, i) => Math.round(i * (count - 1) / Math.max(1, Math.min(count, 5) - 1))))
   const segmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
   function shorten(label: string) {
     let text = ''
@@ -60,6 +64,7 @@
     const { values, secondary, mark, base } = layer
     const path: string[] = []
     const fill: string[] = []
+    const markers: string[] = []
     const stepped = mark === 'step'
     const area = stepped || mark === 'area'
     const baseline = (i: number) => position(base?.[i] ?? 0, secondary)
@@ -77,6 +82,8 @@
           : `M${cx - w / 2},${from}V${cy}h${w}V${from}Z`)
         return
       }
+      // Large series keep their markers in one stroked path instead of a DOM node per point.
+      if (dense && type === 'line' && markerVisible(values, i, data.hideMarkers)) markers.push(`M${cx},${cy}h0`)
       const start = values[i - 1] == null
       const end = values[i + 1] == null
       if (start) first = i
@@ -94,7 +101,7 @@
       }
       if (start) path.push('h0')
     })
-    return { path: path.join(''), fill: fill.join('') }
+    return { path: path.join(''), fill: fill.join(''), markers: markers.join('') }
   }
 
   function errorBars(layer: ChartLayer) {
@@ -161,7 +168,7 @@
         {#each ticks as i (i)}
           {@const label = data.labels[i]}
           <text x={horizontal ? left - 7 : Math.min(width - 30, category(i))} y={horizontal ? category(i) + 4 : 228}
-            text-anchor={horizontal ? 'end' : 'middle'} unicode-bidi="plaintext">{shorten(label)}<title>{label}</title></text>
+            text-anchor={horizontal ? 'end' : 'middle'} unicode-bidi="plaintext">{data.elapsed ? serialDate(data.elapsed[i]) : shorten(label)}<title>{label}</title></text>
         {/each}
         {#each plot.paint as layer (layer.column)}
           {@const source = data.series.find(field => field.column === layer.column)!}
@@ -171,9 +178,11 @@
           {/if}
           <path d={shape.path} fill={layer.slot >= 0 ? layer.color : 'none'}
             stroke={layer.slot >= 0 ? 'none' : layer.color} stroke-width="2" stroke-linejoin="round" stroke-linecap="round"><title>{layer.name}</title></path>
-          {#if data.labels.length * data.series.length <= 500}
+          {#if shape.markers}
+            <path d={shape.markers} stroke={layer.color} stroke-width="5" stroke-linecap="round" fill="none" />
+          {:else if !dense}
             {#each layer.values as v, i (i)}
-              {#if v !== null}
+              {#if v !== null && markerVisible(layer.values, i, data.hideMarkers)}
                 <circle cx={horizontal ? position(v, false) : center(layer, i)} cy={horizontal ? center(layer, i) : position(v, layer.secondary)}
                   r={layer.slot >= 0 ? 3 : 2.5} fill={layer.slot >= 0 ? 'transparent' : layer.color}>
                   <title>{layer.name} · {data.labels[i]} · {source.values[i]}{layer.shares ? ' · ' + numberText(layer.shares[i]) + '%' : ''}</title>

@@ -37,6 +37,7 @@ let C
 let Ch
 let Layers
 let XY
+let elapsed
 let chartSource
 
 before(async () => {
@@ -60,6 +61,7 @@ before(async () => {
   Ch = await server.ssrLoadModule('/src/lib/spreadsheets/chart.ts')
   Layers = await server.ssrLoadModule('/src/lib/spreadsheets/chartLayers.ts')
   chartSource = (await server.ssrLoadModule('/src/lib/spreadsheets/chartSource.ts')).chartSource
+  elapsed = await server.ssrLoadModule('/src/lib/spreadsheets/chartElapsed.ts')
   XY = await server.ssrLoadModule('/src/lib/spreadsheets/chartXY.ts')
 })
 
@@ -735,4 +737,44 @@ test('disjoint chart edits move each span and style, undo a deleted dependency a
   W.shiftCells(copy, 0, 'col', 1, -2)
   assert.equal(copy.sheets[0].charts[0].range, 'A1:C4')
   assert.deepEqual(copy.sheets[0].charts[0].series, [{ column: 'C', mark: 'line' }])
+})
+
+test('elapsed charts share tied coordinates, use calendar intervals and retain isolated line markers', () => {
+  const ctl = new C.SheetController(() => {})
+  const cells = { B1: 'Day', D1: 'Sales', B2: '2024-02-28', B3: '2024-02-29', B4: '45351',
+    B5: '45351.5', B6: '2024-03-09', D2: '1', D4: '3', D5: '4' }
+  const range = chartSource('B1:B6,D1:D6').range
+  const display = { spacing: 'elapsed', hideMarkers: true }
+  ctl.load(book(cells))
+  for (const type of ['line', 'step', 'area']) {
+    const data = Ch.liveChart(ctl, range, 'auto', type, false, display)
+    assert.equal(data.problem, '')
+    assert.deepEqual(data.elapsed, [45350, 45351, 45351, 45351.5, 45360])
+    assert.equal(data.labels[3], '2024-02-29 (45351.5)')
+    assert.deepEqual(data.elapsed.map((_, i) => elapsed.dateX(data.elapsed, i, 0, 100)), [0, 10, 10, 15, 100])
+    assert.deepEqual(elapsed.dateTicks(data.elapsed, 0, 300), [0, 4])
+    assert.equal(!!data.hideMarkers, type === 'line')
+    for (const mode of ['grouped', 'stacked', 'percent']) {
+      const { values } = Layers.chartLayers(data, type, [], mode).layers[0]
+      assert.ok(elapsed.markerVisible(values, 0, data.hideMarkers))
+      assert.equal(elapsed.markerVisible(values, 2, data.hideMarkers), type !== 'line')
+      assert.equal(elapsed.markerVisible(values, 3, data.hideMarkers), type !== 'line')
+    }
+  }
+  assert.equal(elapsed.dateX([61, 61], 1, 10, 20), 15)
+  assert.deepEqual(elapsed.dateTicks([61, 61], 0, 300), [0])
+  assert.equal(Ch.liveChart(ctl, range, 'auto', 'line').elapsed, undefined)
+})
+
+test('elapsed dates enforce Edzet bounds, reject decreasing dates without sorting, and keep cell references', () => {
+  const ctl = new C.SheetController(() => {})
+  const render = (value, range = 'C3:D4') => {
+    ctl.load(book({ C3: '62', C4: value, D3: '4', D4: '2' }))
+    return Ch.liveChart(ctl, chartSource(range).range, 'none', 'line', false, { spacing: 'elapsed' })
+  }
+  for (const input of ['60', '2958466', '=1/0', '2024-02-30', 'text', '']) assert.match(render(input).problem, /C4 needs a date/)
+  assert.match(render('61').problem, /C4 is earlier/)
+  assert.equal(render('2958465').labels[1], '9999-12-31')
+  assert.match(render('62', 'C3:C4').problem, /date column/)
+  assert.equal(render('62').problem, '')
 })

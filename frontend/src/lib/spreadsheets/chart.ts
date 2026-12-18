@@ -1,7 +1,8 @@
 // Chart bindings mirror the Go preview engine. Live edits use the grid evaluator.
+import { supportsElapsed } from './chartElapsed'
 import type { ChartRange } from './chartSource'
 import type { SheetController } from './controller.svelte'
-import { isFormula, numberText, valueText, type Value } from './formula'
+import { isFormula, numberText, serialDate, valueText, type Value } from './formula'
 import { columnName, rangeCols, rangeRows } from './refs'
 
 import { CHART_TYPES, type ChartType } from './chartRegistry'
@@ -13,7 +14,10 @@ export const reasons = {
   boolean: 'boolean', text: 'text', unusedSeries: 'outside first series',
 }
 type Reason = keyof typeof reasons
+interface ChartDisplay { spacing?: string; hideMarkers?: boolean }
 export interface ChartData {
+  elapsed?: number[]
+  hideMarkers?: boolean
   labels: string[]
   series: { name: string; column: string; values: (number | null)[]; gaps: (Reason | undefined)[] }[]
   header: boolean
@@ -39,15 +43,15 @@ export function chartType(type: string): ChartType | undefined {
   return type === 'bar' ? 'column' : CHART_TYPES.find(item => item.value === type)?.value
 }
 
-export function liveChart(ctl: SheetController, range: ChartRange, headers: string | undefined, type: ChartType, legacy = false) {
+export function liveChart(ctl: SheetController, range: ChartRange, headers: string | undefined, type: ChartType, legacy = false, display: ChartDisplay = {}) {
   return chartData(range, (row, col) => ctl.value({ row, col }),
     headers === 'first' || headers === 'none' ? headers : 'auto', type, legacy,
-    (row, col) => isFormula(ctl.raw({ row, col })))
+    (row, col) => isFormula(ctl.raw({ row, col })), display)
 }
 
 export function chartData(range: ChartRange, value: (row: number, col: number) => Value,
   headers: Headers = 'auto', type: ChartType = 'column', legacy = false,
-  formula?: (row: number, col: number) => boolean): ChartData {
+  formula?: (row: number, col: number) => boolean, display: ChartDisplay = {}): ChartData {
   const rows = rangeRows(range)
   const cols = range.columns?.length ?? rangeCols(range)
   const single = cols === 1
@@ -68,7 +72,31 @@ export function chartData(range: ChartRange, value: (row: number, col: number) =
     top.every(v => v.kind === 'text' && v.text.trim() !== ''))
   const first = data.header ? 1 : 0
   data.firstRow += first
-  for (let r = first; r < rows; r++) data.labels.push(single || xy ? String(r - first + 1) : valueText(cell(r, 0)))
+  if (type === 'line' && display.hideMarkers) data.hideMarkers = true
+  if (display.spacing === 'elapsed' && supportsElapsed(type)) {
+    if (single) data.problem = 'Select a date column followed by one or more value columns.'
+    else data.elapsed = []
+  }
+  for (let r = first; r < rows; r++) {
+    if (single || xy) {
+      data.labels.push(String(r - first + 1))
+      continue
+    }
+    const category = cell(r, 0)
+    let label = valueText(category)
+    if (data.elapsed && !data.problem) {
+      const ref = columnName(sourceCol(0)) + (range.start.row + r + 1)
+      if (category.kind !== 'number' || !(category.num >= 61 && category.num < 2958466)) {
+        data.problem = ref + ' needs a date from 1900-03-01 through 9999-12-31 for elapsed spacing.'
+      } else if (category.num < data.elapsed[data.elapsed.length - 1]) {
+        data.problem = ref + ' is earlier than the previous date. Use ascending dates or equal spacing.'
+      } else {
+        data.elapsed.push(category.num)
+        label = serialDate(category.num) + (Number.isInteger(category.num) ? '' : ' (' + label + ')')
+      }
+    }
+    data.labels.push(label)
+  }
   let correction = 0
   let oldZeros = 0
   const oldHeader = legacy && rows > 1 && top.slice(0, 13 - firstCol).some(v => v.kind === 'text')
@@ -102,7 +130,7 @@ export function chartData(range: ChartRange, value: (row: number, col: number) =
     }
     data.series.push({ name, column, values, gaps })
   }
-  if (!data.included) data.problem = 'No numeric values. Check the range and header setting.'
+  if (!data.included && !data.problem) data.problem = 'No numeric values. Check the range and header setting.'
   else if (circular(type) && !data.problem && data.included > 1024) data.problem = 'Choose a smaller range with at most 1,024 numeric pie weights.'
   else if (circular(type) && !data.problem && !data.total) data.problem = 'Pie weights total zero. Include a positive value.'
   else if (circular(type) && !Number.isFinite(data.total)) data.problem = 'Pie total is too large. Rescale the values.'
@@ -122,6 +150,7 @@ export function chartSummary(data: ChartData, type: ChartType) {
   return [
     data.labels.length + ' rows', data.included + ' numeric values',
     data.header ? 'First row as headers' : 'No headers',
+    ...(data.elapsed ? ['Elapsed time'] : []),
     ...(circular(type) ? ['First series only', ...(!data.problem ? ['Total ' + numberText(data.total)] : [])] : []),
     ...(excluded.length ? ['Excluded ' + excluded.join(', ')] : []),
   ].join(' · ')
