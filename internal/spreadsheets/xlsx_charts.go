@@ -154,8 +154,12 @@ func (t xlsxTitle) text() string {
 }
 
 type xlsxGroup struct {
-	Marker       xlsxVal `xml:"marker"`
-	BaseTimeUnit xlsxVal `xml:"baseTimeUnit"`
+	CrossAxis    xlsxVal     `xml:"crossAx"`
+	Crosses      xlsxVal     `xml:"crosses"`
+	CrossesAt    *xlsxVal    `xml:"crossesAt"`
+	Scaling      xlsxScaling `xml:"scaling"`
+	Marker       xlsxVal     `xml:"marker"`
+	BaseTimeUnit xlsxVal     `xml:"baseTimeUnit"`
 
 	ScatterStyle   xlsxVal `xml:"scatterStyle"`
 	SizeRepresents xlsxVal `xml:"sizeRepresents"`
@@ -208,11 +212,7 @@ type xlsxChart struct {
 	XMLName xml.Name  `xml:"http://schemas.openxmlformats.org/drawingml/2006/chart chartSpace"`
 	Title   xlsxTitle `xml:"chart>title"`
 	Plot    struct {
-		Axes []struct {
-			ID       xlsxVal   `xml:"axId"`
-			Position xlsxVal   `xml:"axPos"`
-			Title    xlsxTitle `xml:"title"`
-		} `xml:"valAx"`
-		Groups []xlsxGroup `xml:",any"`
+		Axes   []xlsxValueAxis `xml:"valAx"`
+		Groups []xlsxGroup     `xml:",any"`
 	} `xml:"chart>plotArea"`
 }

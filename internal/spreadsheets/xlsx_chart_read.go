@@ -79,7 +79,7 @@ func (r *chartTokens) Token() (xml.Token, error) {
 		case "dPt":
 			r.points++
 			r.features["dPt"] = true
-		case "AlternateContent", "extLst", "dLbls", "externalData", "pivotSource", "manualLayout", "pictureOptions", "gradFill", "pattFill", "logBase", "min", "max", "majorUnit", "minorUnit", "dispEq", "dispRSqr", "intercept", "forward", "backward", "explosion", "trendlineLbl":
+		case "AlternateContent", "extLst", "dLbls", "externalData", "pivotSource", "manualLayout", "pictureOptions", "gradFill", "pattFill", "majorUnit", "minorUnit", "minorGridlines", "dispEq", "dispRSqr", "intercept", "forward", "backward", "explosion", "trendlineLbl":
 			r.features[t.Name.Local] = true
 		case "dispBlanksAs", "smooth", "symbol", "holeSize":
 			for _, attr := range t.Attr {
@@ -206,6 +206,7 @@ func readDrawings(open xlsxOpen, owner, id string, sheet *Sheet, report *XLSXRep
 			continue
 		}
 		source.bindPoints(&chart, sheet, features)
+		source.bindScale(&chart, features)
 		if err := ValidateChart(chart); err != nil {
 			report.loss(sheet.Name, id, "invalid_chart", err.Error())
 			continue

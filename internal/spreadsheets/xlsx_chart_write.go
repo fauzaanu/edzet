@@ -263,11 +263,14 @@ func writeChartGroups(out *bufio.Writer, sheet string, c Chart, p *ChartPreview)
 			categorySide, side = "l", "b"
 		}
 		if c.Spacing == "elapsed" {
-			fmt.Fprintf(out, `<c:dateAx><c:axId val="%d"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:axPos val="b"/><c:numFmt formatCode="yyyy-mm-dd" sourceLinked="0"/><c:crossAx val="%d"/><c:crosses val="autoZero"/><c:auto val="0"/><c:baseTimeUnit val="days"/></c:dateAx>`, x, y)
+			fmt.Fprintf(out, `<c:dateAx><c:axId val="%d"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:axPos val="b"/><c:numFmt formatCode="yyyy-mm-dd" sourceLinked="0"/><c:crossAx val="%d"/>%s<c:auto val="0"/><c:baseTimeUnit val="days"/></c:dateAx>`, x, y, categoryCrossing(c.Scale))
 		} else {
-			fmt.Fprintf(out, `<c:catAx><c:axId val="%d"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="%d"/><c:axPos val="%s"/><c:crossAx val="%d"/><c:crosses val="autoZero"/></c:catAx>`, x, boolInt(i == 1 && axes[0]), categorySide, y)
+			fmt.Fprintf(out, `<c:catAx><c:axId val="%d"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="%d"/><c:axPos val="%s"/><c:crossAx val="%d"/>%s</c:catAx>`, x, boolInt(i == 1 && axes[0]), categorySide, y, categoryCrossing(c.Scale))
 		}
-		fmt.Fprintf(out, `<c:valAx><c:axId val="%d"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:axPos val="%s"/>`, y, side)
+		fmt.Fprintf(out, `<c:valAx><c:axId val="%d"/>`, y)
+		writeScaleLimits(out, c.Scale)
+		fmt.Fprintf(out, `<c:axPos val="%s"/>`, side)
+		writeScaleFormat(out, c)
 		writeChartTitle(out, title)
 		fmt.Fprintf(out, `<c:crossAx val="%d"/><c:crosses val="%s"/><c:crossBetween val="between"/></c:valAx>`, x, cross)
 	}
