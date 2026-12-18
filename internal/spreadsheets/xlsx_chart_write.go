@@ -78,6 +78,9 @@ func writeDrawings(z *zip.Writer, wb *Workbook, index int, types *strings.Builde
 			report.loss(sheet.Name, c.ID, "pie_series", "Only the first weight series is bound to this chart")
 		}
 		if c.Type == "combo" {
+			if c.Stacking == "stacked" && mixedAreaSigns(c, p) {
+				report.loss(sheet.Name, c.ID, "signed_area", "Area series stack positive and negative values separately in Edzet. Verify mixed-sign baselines in the destination spreadsheet")
+			}
 			secondary := 0
 			for _, s := range c.Series {
 				if s.Axis == "secondary" {
@@ -197,8 +200,9 @@ func writeChartGroups(out *bufio.Writer, sheet string, c Chart, p *ChartPreview)
 	}
 	colors := c.PointColors(p)
 	axes := [2]bool{}
-	for i := 0; i < len(marks); {
-		s := marks[i]
+	stackCombo := c.Type == "combo" && c.Stacking == "stacked"
+	for _, indexes := range xlsxSeriesGroups(marks, stackCombo) {
+		s := marks[indexes[0]]
 		axis := 0
 		if s.Axis == "secondary" {
 			axis = 1
@@ -219,7 +223,9 @@ func writeChartGroups(out *bufio.Writer, sheet string, c Chart, p *ChartPreview)
 		}
 		switch c.Stacking {
 		case "stacked":
-			grouping = "stacked"
+			if !stackCombo || s.Mark == "area" {
+				grouping = "stacked"
+			}
 		case "percent":
 			grouping = "percentStacked"
 		}
@@ -228,7 +234,7 @@ func writeChartGroups(out *bufio.Writer, sheet string, c Chart, p *ChartPreview)
 		} else {
 			fmt.Fprintf(out, `<c:grouping val="%s"/>`, grouping)
 		}
-		for ; i < len(marks) && marks[i].Axis == s.Axis && marks[i].Mark == s.Mark; i++ {
+		for _, i := range indexes {
 			writeChartSeries(out, sheet, rng, p, i, marks[i], c, colors)
 			if out.Flush() != nil {
 				return

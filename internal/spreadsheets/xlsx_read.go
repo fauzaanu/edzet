@@ -230,7 +230,7 @@ func readXLSX(data []byte, report *XLSXReport) (*Workbook, error) {
 			}
 		}
 	}
-	checkXLSXPercentSources(wb, report)
+	checkXLSXStackSources(wb, report)
 	checkXLSXScaleSources(wb, report)
 	return wb, nil
 }

@@ -11,6 +11,7 @@ Neither Python package ships with Edzet.
 | `xlsx_charts.xlsx` | Three two-cell anchors with offsets, mixed-script sheet and categories, quoted apostrophe, grouped columns, lines and pie. The openpyxl ChartSpace reader verifies native style IDs 1, 17 and 48. After changing B2 to 20, the exported B5 formula cache equals 12. The missing point at B4 stays absent. The checker also verifies a new one-cell combo chart, axis titles, independent scales, RGB overrides, linear trends and fixed error amounts. |
 | `xlsx_office.xlsx` | Ten editable charts through both readers. Includes one combo, stacked and percentage variants of columns, horizontal bars, lines and areas, and a single-ring doughnut. |
 | `xlsx_xy.xlsx` | openpyxl generated the scatter and bubble charts. Separate X columns preserve irregular order. The checker verifies straight and smooth connections, marker visibility, numeric axis titles, bubble area encoding and cache values. |
+| `xlsx_combo_stack.xlsx` | A primary stacked area shares a scale with an unstacked trend line. A second chart combines clustered columns and secondary stacked areas. openpyxl checks formulas and grouping. ElementTree checks the native axis links omitted by the high-level area reader. Go also checks nonadjacent interleaved areas on both axes, mixed signs, and unsupported unstacked combo bounds. |
 | `xlsx_scale.xlsx` | Native value bounds, category crossings, logarithmic base, major grid visibility and numeric labels on line, column, horizontal bar and area charts. The checker reads area axes using openpyxl’s NumericAxis and TextAxis XML readers because its high-level interface substitutes default axes. Go tests editing a value, refusing clipped exports and reporting imports that hide observations. |
 | `xlsx_colors.xlsx` | XlsxWriter point fills bind to January and March across four chart families. openpyxl checks the numeric source indexes across a blank in February. Go tests category reordering, duplicate labels, formulas, palette fills and nine themed chart types. |
 | `xlsx_elapsed.xlsx` | Repeated dates and gaps retain numeric category references and caches. openpyxl checks two line date axes with and without markers. It substitutes a text axis for the original and exported area charts, so ElementTree checks the native date axis, day unit and axis links directly. |
@@ -30,7 +31,7 @@ scripts=agentdocs/issue-144/xlsx
 go test ./internal/spreadsheets -run 'XLSX|Sparkline' -count=1
 go run "$scripts/roundtrip.go" "$work/check.xlsx"
 "$work/env/bin/python" "$scripts/fixture.py" "$work/check.xlsx"
-for kind in office sparks xy disjoint elapsed colors scale
+for kind in office sparks xy disjoint elapsed colors scale combo_stack
 do
   go run "$scripts/roundtrip.go" "$work/$kind.xlsx" "internal/spreadsheets/testdata/xlsx_$kind.xlsx"
   "$work/env/bin/python" "$scripts/$kind.py" "$work/$kind.xlsx"
@@ -69,6 +70,11 @@ notation with zero through six decimals. Visible automatic major grids and
 explicitly enabled major grids can share the same native representation.
 Imports with explicit limits or crossings flag formula-dependent domains for
 a recalculation check. The reader avoids executing formulas during these checks.
+In stacked combinations, each axis has an independent area stack. The
+writer retains source indexes and order while grouping nonadjacent columns.
+Mixed signs on one axis require checking the destination’s area baseline.
+Only the areas stack. Percentage combinations, trend and error overlays on
+stacked areas, and numeric limits on combo axes are unsupported.
 Percentage imports flag uncertain signs when formulas or the inspection
 budget prevent a check. Date axes use a day as the finest base unit.
 Fractional serials remain numeric, with an export warning about placement.

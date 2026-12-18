@@ -173,6 +173,7 @@ type xlsxGroup struct {
 }
 
 type xlsxSeries struct {
+	Order             xlsxVal     `xml:"order"`
 	Points            []xlsxPoint `xml:"dPt"`
 	X                 string      `xml:"xVal>numRef>f"`
 	Y                 string      `xml:"yVal>numRef>f"`

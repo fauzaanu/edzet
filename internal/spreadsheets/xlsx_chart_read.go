@@ -268,6 +268,9 @@ func (src xlsxChart) bind(c *Chart, sheet string, features map[string]bool, comb
 	var r Range
 	var hasCategory, hasHeader bool
 	var series []ChartSeries
+	var order []string
+	var stacks nativeAreaStacks
+	mixedMarks := false
 	hiddenMarkers := 0
 	lineSeries := 0
 	unsupportedSymbol := false
@@ -312,16 +315,16 @@ func (src xlsxChart) bind(c *Chart, sheet string, features map[string]bool, comb
 		default:
 			return fmt.Errorf("unsupported chart grouping")
 		}
-		if c.Type != "" && c.Stacking != stacking {
-			return fmt.Errorf("incompatible series groupings")
+		if stacking != "" {
+			c.Stacking = stacking
 		}
-		c.Stacking = stacking
 		if c.Type == "" {
 			c.Type = mark
 		} else if c.Type != mark {
-			if mark == "pie" || c.Type == "pie" || mark == "doughnut" || c.Type == "doughnut" {
-				return fmt.Errorf("mixed pies are unsupported")
+			if mark == "pie" || c.Type == "pie" || mark == "doughnut" || c.Type == "doughnut" || mark == "horizontal" || c.Type == "horizontal" {
+				return fmt.Errorf("circular and horizontal charts cannot be combined")
 			}
+			mixedMarks = true
 			combo = true
 		}
 		axis := "primary"
@@ -329,6 +332,9 @@ func (src xlsxChart) bind(c *Chart, sheet string, features map[string]bool, comb
 			if name, ok := axes[a.Value]; ok {
 				axis = name
 			}
+		}
+		if err := stacks.record(mark, axis, stacking, len(g.Series)); err != nil {
+			return err
 		}
 		for _, s := range g.Series {
 			if mark == "line" {
@@ -394,7 +400,11 @@ func (src xlsxChart) bind(c *Chart, sheet string, features map[string]bool, comb
 			}
 			r.End.Col = max(r.End.Col, values.Start.Col)
 			cfg := ChartSeries{Column: ColumnName(values.Start.Col), Axis: axis, Mark: mark}
-			if color := s.Fill.Value + s.Stroke.Value; color != "" && !(c.Theme != "" && strings.EqualFold("#"+color, c.ThemeColor(len(series)))) {
+			paletteIndex := len(series)
+			if index, err := strconv.Atoi(s.Order.Value); err == nil && index >= 0 && index < MaxChartSeries {
+				paletteIndex = index
+			}
+			if color := s.Fill.Value + s.Stroke.Value; color != "" && !(c.Theme != "" && strings.EqualFold("#"+color, c.ThemeColor(paletteIndex))) {
 				if chartHex.MatchString("#"+color) && mark != "pie" {
 					cfg.Color = "#" + color
 					combo = true
@@ -419,11 +429,27 @@ func (src xlsxChart) bind(c *Chart, sheet string, features map[string]bool, comb
 					features["errorBars"] = true
 				}
 			}
+			if mark == "area" && stacking == "stacked" && (cfg.Error != 0 || cfg.Trend) {
+				features["stackedAreaOverlay"] = true
+				cfg.Error, cfg.Trend = 0, false
+			}
+			order = append(order, s.Order.Value)
 			series = append(series, cfg)
 		}
 	}
 	if len(series) == 0 || (c.Type == "pie" || c.Type == "doughnut") && len(series) != 1 {
 		return fmt.Errorf("unsupported or empty chart series")
+	}
+	if stacks.otherStack && mixedMarks {
+		return fmt.Errorf("only area groups may stack within a combination chart")
+	}
+	stackedCombo := len(stacks.groups) > 0 && stacks.largest >= 2 && (combo || comboHint)
+	if mixedMarks && len(stacks.groups) > 0 && !stackedCombo {
+		return fmt.Errorf("a combination requires two stacked areas on a shared axis")
+	}
+	if stackedCombo {
+		series = orderedStackSeries(series, order)
+		combo = true
 	}
 	var columns []int
 	if hasCategory {
@@ -444,7 +470,7 @@ func (src xlsxChart) bind(c *Chart, sheet string, features map[string]bool, comb
 	if comboHint && c.Stacking == "" && (c.Type == "column" || c.Type == "line" || c.Type == "area") {
 		combo = true
 	}
-	if combo && (c.Spacing == "elapsed" || c.Stacking != "" || c.Type == "horizontal" || c.Type == "doughnut") {
+	if combo && (c.Spacing == "elapsed" || c.Stacking != "" && !stackedCombo || c.Type == "horizontal" || c.Type == "doughnut") {
 		features["seriesOverrides"] = true
 		c.PrimaryTitle, c.SecondaryTitle = "", ""
 		combo = false
@@ -475,42 +501,54 @@ func (src xlsxChart) bind(c *Chart, sheet string, features map[string]bool, comb
 
 // Check source signs without evaluating formulas from an untrusted workbook.
 // Count repeated references against one workbook-wide inspection budget.
-func checkXLSXPercentSources(wb *Workbook, report *XLSXReport) {
+func checkXLSXStackSources(wb *Workbook, report *XLSXReport) {
 	budget := MaxImportCells
 	for _, sheet := range wb.Sheets {
 		for _, c := range sheet.Charts {
-			if c.Stacking != "percent" {
+			area := c.Type == "combo" && c.Stacking == "stacked"
+			if !area && c.Stacking != "percent" {
 				continue
 			}
 			r, cols, err := parseChartSource(c.Range)
 			if err != nil || len(cols) < 3 {
 				continue
 			}
+			axes := map[int]int{}
+			if area {
+				axes = stackedAreaAxes(c)
+			} else {
+				for _, col := range cols[1:] {
+					axes[col] = 0
+				}
+			}
 			uncertain, mixed := false, false
 			for row := r.Start.Row + boolInt(c.Headers == "first"); row <= r.End.Row && !mixed; row++ {
-				if budget < len(cols)-1 {
+				if budget < len(axes) {
 					uncertain = true
 					break
 				}
-				budget -= len(cols) - 1
-				pos, neg := false, false
-				for _, col := range cols[1:] {
+				budget -= len(axes)
+				var signs stackSigns
+				for col, axis := range axes {
 					raw := sheet.Cells[Cell{row, col}.String()]
 					if IsFormula(raw) {
 						uncertain = true
 						continue
 					}
-					v := ParseInput(raw)
-					if v.Kind == KindNumber {
-						pos = pos || v.Num > 0
-						neg = neg || v.Num < 0
+					if v := ParseInput(raw); v.Kind == KindNumber && signs.mixed(axis, v.Num) {
+						mixed = true
+						break
 					}
 				}
-				mixed = pos && neg
 			}
-			if mixed {
+			switch {
+			case area && mixed:
+				report.loss(sheet.Name, c.ID, "signed_area", "Edzet stacks positive and negative areas separately. Check mixed-sign baselines against the source spreadsheet")
+			case area && uncertain:
+				report.loss(sheet.Name, c.ID, "unchecked_area", "Check stacked area baselines after recalculation. Some values could not be checked for mixed signs during import")
+			case mixed:
 				report.loss(sheet.Name, c.ID, "signed_percent", "Edzet normalizes signs separately. Check the source spreadsheet's percentage denominators")
-			} else if uncertain {
+			case uncertain:
 				report.loss(sheet.Name, c.ID, "unchecked_percent", "Check percentage denominators after recalculation. Some values could not be checked for mixed signs during import")
 			}
 		}
