@@ -891,11 +891,23 @@ func TestImageBatchAndPartialFailure(t *testing.T) {
 	if len(reqs) != 2 {
 		t.Fatalf("expected 2 image requests, got %d", len(reqs))
 	}
-	if !strings.Contains(reqs[0].Prompt, "minimalist editorial watercolor") || !strings.Contains(reqs[0].Prompt, "Aspect ratio: 16:9.") {
-		t.Fatalf("first image prompt = %q", reqs[0].Prompt)
+	var gotHero, gotBroken bool
+	for _, req := range reqs {
+		switch {
+		case strings.Contains(req.Prompt, "Sunrise over lagoon"):
+			if !strings.Contains(req.Prompt, "minimalist editorial watercolor") || !strings.Contains(req.Prompt, "Aspect ratio: 16:9.") {
+				t.Fatalf("hero image prompt = %q", req.Prompt)
+			}
+			gotHero = true
+		case strings.Contains(req.Prompt, "FAIL:bad-prompt"):
+			if !strings.Contains(req.Prompt, "transparent background") {
+				t.Fatalf("broken image prompt = %q", req.Prompt)
+			}
+			gotBroken = true
+		}
 	}
-	if !strings.Contains(reqs[1].Prompt, "transparent background") {
-		t.Fatalf("second image prompt = %q", reqs[1].Prompt)
+	if !gotHero || !gotBroken {
+		t.Fatalf("missing expected batch image requests: %+v", reqs)
 	}
 }
 
