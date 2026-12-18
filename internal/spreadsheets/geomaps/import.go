@@ -90,11 +90,12 @@ func each(ctx context.Context, data []byte, visit func(int, json.RawMessage) err
 	if t, err := d.Token(); err != nil || t != json.Delim('[') || !d.More() {
 		return fmt.Errorf("expected nonempty array")
 	}
+	// Visitors consume each value synchronously, so reuse its backing array.
+	var raw json.RawMessage
 	for i := 0; d.More(); i++ {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		var raw json.RawMessage
 		if err := d.Decode(&raw); err != nil {
 			return err
 		}
@@ -241,14 +242,28 @@ func (ds *Dataset) readPath(ctx context.Context, base string, p json.RawMessage)
 		if ds.positions > MaxPositions {
 			return fmt.Errorf("simplify dataset to %d positions", MaxPositions)
 		}
-		var a []*float64
-		if len(b) > 256 || json.Unmarshal(b, &a) != nil || len(a) < 2 || len(a) > 3 || a[0] == nil || a[1] == nil || (len(a) == 3 && a[2] == nil) {
-			return fmt.Errorf("expected two or three numbers")
+		// The enclosing JSON has already been validated. Parse the fixed-size
+		// numeric tuple directly to avoid a decoder and heap objects per number.
+		if len(b) > 256 || len(b) < 5 || b[0] != '[' || b[len(b)-1] != ']' {
+			return fmt.Errorf("expected position array")
 		}
-		if math.Abs(*a[0]) > 180 || math.Abs(*a[1]) > 90 {
-			return fmt.Errorf("position outside longitude/latitude bounds")
+		var a [3]float64
+		n := 0
+		for field := range bytes.SplitSeq(b[1:len(b)-1], []byte(",")) {
+			if n == len(a) {
+				return fmt.Errorf("too many position components")
+			}
+			value, err := strconv.ParseFloat(string(bytes.TrimSpace(field)), 64)
+			if err != nil || !finite(value) {
+				return fmt.Errorf("invalid position component")
+			}
+			a[n] = value
+			n++
 		}
-		line = append(line, Point{*a[0], *a[1]})
+		if n < 2 || math.Abs(a[0]) > 180 || math.Abs(a[1]) > 90 {
+			return fmt.Errorf("expected longitude and latitude in bounds")
+		}
+		line = append(line, Point{a[0], a[1]})
 		return nil
 	}
 	if base == "Point" {

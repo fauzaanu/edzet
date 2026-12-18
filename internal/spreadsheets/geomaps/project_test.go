@@ -115,3 +115,35 @@ func TestUnsupportedRings(t *testing.T) {
 		}
 	}
 }
+
+func TestWrappedHoleAndClippedRoute(t *testing.T) {
+	// Hole starts on the opposite side of the seam from its exterior.
+	polygon := featureJSON("Polygon", "[[[178,-3],[-178,-3],[-178,3],[178,3],[178,-3]],[[-179,-1],[179,-1],[179,1],[-179,1],[-179,-1]]]")
+	route := featureJSON("MultiLineString", "[[[-170,0],[170,0]],[[0,0],[1,1]]]")
+	ds, err := Import(t.Context(), collection(polygon, route), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := ds.Project(t.Context(), View{Width: 360, Height: 180})
+	if err != nil || len(s.Marks) != 5 {
+		t.Fatal(s, err)
+	}
+	for _, m := range s.Marks[:2] {
+		if len(m.Paths) != 2 || math.Abs(area(m.Paths[0])) != 12 || math.Abs(area(m.Paths[1])) != 2 {
+			t.Fatal(m)
+		}
+	}
+	if !reflect.DeepEqual(s.Marks[2].Paths[0], []Point{{10, 90}, {0, 90}}) || !reflect.DeepEqual(s.Marks[3].Paths[0], []Point{{360, 90}, {350, 90}}) {
+		t.Fatal(s.Marks)
+	}
+}
+
+func TestSceneBudget(t *testing.T) {
+	var s Scene
+	if err := s.charge(MaxScenePoints); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.charge(1); err == nil {
+		t.Fatal("accepted excessive scene")
+	}
+}
