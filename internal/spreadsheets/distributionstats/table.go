@@ -23,7 +23,7 @@ type Table struct {
 	Cells                   []Cell
 }
 
-func tabulate(ctx context.Context, rows []Row, indices []int, weighted bool) (*Table, error) {
+func tabulate(ctx context.Context, rows []Row, indices []int, weighted bool, remaining int) (*Table, error) {
 	t := &Table{RowTotals: map[string]Count{}, ColumnTotals: map[string]Count{}}
 	positions := map[[2]string]int{}
 	for j, i := range indices {
@@ -40,8 +40,8 @@ func tabulate(ctx context.Context, rows []Row, indices []int, weighted bool) (*T
 		key := [2]string{*r.RowKey, *r.ColumnKey}
 		pos, ok := positions[key]
 		if !ok {
-			if len(t.Cells) >= 4096 {
-				return nil, fmt.Errorf("reduce categories to 4096 observed cells per group")
+			if len(t.Cells) >= remaining {
+				return nil, fmt.Errorf("reduce categories to 4096 observed cells across all groups")
 			}
 			pos = len(t.Cells)
 			positions[key] = pos

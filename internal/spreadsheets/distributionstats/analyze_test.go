@@ -211,3 +211,55 @@ func TestReject(t *testing.T) {
 		t.Fatal(r, err)
 	}
 }
+
+type cancelDuringAnalysis struct {
+	context.Context
+	checks int
+}
+
+func (c *cancelDuringAnalysis) Err() error {
+	c.checks--
+	if c.checks <= 0 {
+		return context.Canceled
+	}
+	return nil
+}
+
+func TestCancellationAfterSummary(t *testing.T) {
+	rows := []Row{{ID: 1, Values: []*float64{ptr(1.), ptr(2.)}}, {ID: 2, Values: []*float64{ptr(3.), ptr(1.)}}}
+	ctx := &cancelDuringAnalysis{t.Context(), 6}
+	r, err := Analyze(ctx, rows, Options{Fields: []string{"x", "y"}, Pairs: true})
+	if err != context.Canceled || !reflect.DeepEqual(r, Report{}) {
+		t.Fatal(r, err)
+	}
+}
+
+func TestSparseTableOnly(t *testing.T) {
+	rows := []Row{
+		{ID: 4, RowKey: ptr("a"), ColumnKey: ptr("1")},
+		{ID: 1, RowKey: ptr("a"), ColumnKey: ptr("2")},
+		{ID: 7, RowKey: ptr("b"), ColumnKey: ptr("1")},
+		{ID: 2, RowKey: ptr("b")},
+	}
+	r := run(t, rows, Options{CrossTab: true})
+	tab := r.Groups[0].Table
+	if tab.Frequency != 3 || len(tab.Cells) != 3 || tab.RowTotals["a"] != (Count{2, 2}) || tab.ColumnTotals["1"] != (Count{2, 2}) || !slices.Equal(tab.Missing, []int{2}) {
+		t.Fatal(tab)
+	}
+}
+
+func TestReportLimits(t *testing.T) {
+	rows := make([]Row, 4097)
+	for i := range rows {
+		rows[i] = Row{ID: i + 1, Group: fmt.Sprint(i % 2), RowKey: ptr(fmt.Sprint(i)), ColumnKey: ptr("c")}
+	}
+	if _, err := Analyze(t.Context(), rows, Options{CrossTab: true}); err == nil {
+		t.Fatal("cross-group cell limit")
+	}
+	for i := range rows {
+		rows[i].Group = fmt.Sprint(i)
+	}
+	if _, err := Analyze(t.Context(), rows, Options{CrossTab: true}); err == nil {
+		t.Fatal("group limit")
+	}
+}

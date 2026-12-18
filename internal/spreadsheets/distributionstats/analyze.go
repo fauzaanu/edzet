@@ -102,7 +102,10 @@ func Analyze(ctx context.Context, rows []Row, o Options) (Report, error) {
 	}
 	groups := map[string]*bucket{}
 	ids := map[int]bool{}
-	blocks := max(1, n)
+	blocks := n
+	if o.CrossTab {
+		blocks++
+	}
 	if o.Pairs {
 		blocks += n * (n - 1) / 2
 	}
@@ -145,16 +148,21 @@ func Analyze(ctx context.Context, rows []Row, o Options) (Report, error) {
 		}
 		b.indices = append(b.indices, i)
 	}
+	remainingCells := 4096
 	for i := range result.Groups {
 		g := &result.Groups[i]
 		indices := groups[g.Key].indices
 		g.Rows = len(indices)
 		if o.CrossTab {
-			table, err := tabulate(ctx, rows, indices, o.Frequency)
+			table, err := tabulate(ctx, rows, indices, o.Frequency, remainingCells)
 			if err != nil {
 				return Report{}, err
 			}
 			g.Table = table
+			remainingCells -= len(table.Cells)
+		}
+		if n == 0 {
+			continue
 		}
 		obs := make([]observation, 0, len(indices))
 		for j, x := range o.Fields {
@@ -163,7 +171,7 @@ func Analyze(ctx context.Context, rows []Row, o Options) (Report, error) {
 				end = n
 			}
 			for k := j; k < end; k++ {
-				pop := Population{}
+				pop := Population{Included: make([]int, 0, len(indices))}
 				obs = obs[:0]
 				for pos, index := range indices {
 					if pos%512 == 0 {
