@@ -200,6 +200,7 @@ func (w *Workspace) importFile(ctx context.Context, opened model.OpenFolder, fol
 	// collisions and editor routing match a direct OOXML import.
 	ext := filepath.Ext(filename)
 	legacyText := slices.Contains([]string{".doc", ".odt", ".rtf"}, strings.ToLower(ext))
+	officeConverted := false
 	if needsOffice(filename) || (legacyText && convert.OfficeAvailable()) {
 		target, limit := ".pptx", convert.MaxBinaryBytes
 		if legacyText {
@@ -218,9 +219,10 @@ func (w *Workspace) importFile(ctx context.Context, opened model.OpenFolder, fol
 		}
 		filename = strings.TrimSuffix(filename, ext) + target
 		data = converted
+		officeConverted = true
 	}
 	if sheetSource(filename) {
-		book, err := w.importSpreadsheet(ctx, opened.Workspace.ID, folderID, filename, data)
+		book, err := w.importSpreadsheet(ctx, opened.Workspace.ID, folderID, filename, data, officeConverted)
 		if err != nil {
 			return model.Document{}, err
 		}

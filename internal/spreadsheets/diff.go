@@ -1,6 +1,7 @@
 package spreadsheets
 
 import (
+	"reflect"
 	"slices"
 	"strings"
 
@@ -155,6 +156,10 @@ func DiffWorkbooks(fromWB, toWB *Workbook, maxCellsPerSheet int) *model.Spreadsh
 		if !matched {
 			diff.SheetsAdded = append(diff.SheetsAdded, toSheet.Name)
 			item := diffSheetCells(nil, toSheet, "added", "", maxCellsPerSheet)
+			diff.TotalChangedAnalyses += item.ChangedAnalyses
+			diff.TotalChangedCharts += item.ChangedCharts
+			diff.TotalChangedDashboards += item.ChangedDashboards
+			diff.TotalChangedStories += item.ChangedStories
 			diff.TotalChangedCells += item.ChangedCells
 			diff.Sheets = append(diff.Sheets, item)
 			continue
@@ -168,9 +173,13 @@ func DiffWorkbooks(fromWB, toWB *Workbook, maxCellsPerSheet int) *model.Spreadsh
 			prevName = fromSheet.Name
 		}
 		item := diffSheetCells(fromSheet, toSheet, status, prevName, maxCellsPerSheet)
-		if !wasRenamed && item.ChangedCells > 0 {
+		if !wasRenamed && (item.ChangedCells > 0 || item.ChangedCharts > 0 || item.ChangedAnalyses > 0 || item.ChangedDashboards > 0 || item.ChangedStories > 0) {
 			item.Status = "modified"
 		}
+		diff.TotalChangedAnalyses += item.ChangedAnalyses
+		diff.TotalChangedCharts += item.ChangedCharts
+		diff.TotalChangedDashboards += item.ChangedDashboards
+		diff.TotalChangedStories += item.ChangedStories
 		diff.TotalChangedCells += item.ChangedCells
 		diff.Sheets = append(diff.Sheets, item)
 	}
@@ -182,6 +191,10 @@ func DiffWorkbooks(fromWB, toWB *Workbook, maxCellsPerSheet int) *model.Spreadsh
 		}
 		diff.SheetsRemoved = append(diff.SheetsRemoved, fromSheet.Name)
 		item := diffSheetCells(fromSheet, nil, "removed", fromSheet.Name, maxCellsPerSheet)
+		diff.TotalChangedAnalyses += item.ChangedAnalyses
+		diff.TotalChangedCharts += item.ChangedCharts
+		diff.TotalChangedDashboards += item.ChangedDashboards
+		diff.TotalChangedStories += item.ChangedStories
 		diff.TotalChangedCells += item.ChangedCells
 		diff.Sheets = append(diff.Sheets, item)
 	}
@@ -273,6 +286,7 @@ func diffSheetCells(fromSheet, toSheet *Sheet, status, prevName string, maxCells
 		Status:       status,
 		Cells:        []model.CellDiffItem{},
 	}
+	diffSheetCharts(&item, fromSheet, toSheet, maxCells)
 	for _, r := range refs {
 		before := fromCells[r.ref]
 		after := toCells[r.ref]
@@ -302,4 +316,49 @@ func classifyCellDiff(before, after string) string {
 		return "formula"
 	}
 	return "value"
+}
+
+// Order is visible, so a move also changes the displaced entries.
+func diffSheetCharts(item *model.SheetDiffItem, before, after *Sheet, limit int) {
+	var a, b Sheet
+	if before != nil {
+		a = *before
+	}
+	if after != nil {
+		b = *after
+	}
+	item.ChartIDs, item.ChangedCharts = diffItems(a.Charts, b.Charts, limit, func(c Chart) string { return c.ID })
+	item.AnalysisIDs, item.ChangedAnalyses = diffItems(a.Analyses, b.Analyses, limit, func(s AnalysisSpec) string { return s.ID })
+	item.DashboardIDs, item.ChangedDashboards = diffItems(a.Dashboards, b.Dashboards, limit, func(d DashboardSpec) string { return d.ID })
+	item.StoryIDs, item.ChangedStories = diffItems(a.Stories, b.Stories, limit, func(s StorySpec) string { return s.ID })
+	if item.ChangedCharts > limit || item.ChangedAnalyses > limit || item.ChangedDashboards > limit || item.ChangedStories > limit {
+		item.Truncated = true
+	}
+}
+func diffItems[T any](before, after []T, limit int, id func(T) string) ([]string, int) {
+	old := map[string]int{}
+	for i, v := range before {
+		old[id(v)] = i
+	}
+	var ids []string
+	n := 0
+	changed := func(k string) {
+		n++
+		if len(ids) < limit {
+			ids = append(ids, k)
+		}
+	}
+	for i, v := range after {
+		k := id(v)
+		if j, ok := old[k]; !ok || i != j || !reflect.DeepEqual(before[j], v) {
+			changed(k)
+		}
+		delete(old, k)
+	}
+	for _, v := range before {
+		if _, ok := old[id(v)]; ok {
+			changed(id(v))
+		}
+	}
+	return ids, n
 }

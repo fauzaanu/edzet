@@ -661,7 +661,15 @@
 
         {:else if isSheets && sheetDiff}
           <div class="diff-legend wrap">
+            {#if sheetDiff.totalChangedCharts}
+              <span class="legend accent">{sheetDiff.totalChangedCharts} changed {sheetDiff.totalChangedCharts === 1 ? 'chart' : 'charts'}</span>
+            {/if}
+            {#if sheetDiff.totalChangedAnalyses}
+              <span class="legend accent">{sheetDiff.totalChangedAnalyses} changed {sheetDiff.totalChangedAnalyses === 1 ? 'analysis' : 'analyses'}</span>
+            {/if}
+            {#if sheetDiff.totalChangedCells || (!sheetDiff.totalChangedCharts && !sheetDiff.totalChangedAnalyses)}
             <span class="legend accent">{sheetDiff.totalChangedCells} changed {sheetDiff.totalChangedCells === 1 ? 'cell' : 'cells'}</span>
+            {/if}
             {#each sheetDiff.sheetsAdded ?? [] as name (name)}
               <span class="legend add">+ Sheet: {name}</span>
             {/each}
@@ -688,9 +696,19 @@
                       {/if}
                     </span>
                     <span class={['status-pill', sheet.status]}>{slideStatusLabel(sheet.status)}</span>
-                    <span class="sheet-diff-count">{sheet.changedCells} {sheet.changedCells === 1 ? 'cell' : 'cells'}</span>
+                    <span class="sheet-diff-count">
+                      {#if sheet.changedAnalyses}
+                        {sheet.changedAnalyses} {sheet.changedAnalyses === 1 ? 'analysis' : 'analyses'}{sheet.changedCharts || sheet.changedCells ? ' · ' : ''}
+                      {/if}
+                      {#if sheet.changedCharts}
+                        {sheet.changedCharts} {sheet.changedCharts === 1 ? 'chart' : 'charts'}{sheet.changedCells ? ' · ' : ''}
+                      {/if}
+                      {#if sheet.changedCells || (!sheet.changedCharts && !sheet.changedAnalyses)}
+                        {sheet.changedCells} {sheet.changedCells === 1 ? 'cell' : 'cells'}
+                      {/if}
+                    </span>
                   </header>
-                  {#if sheet.truncated}
+                  {#if sheet.truncated && sheet.changedCells > (sheet.cells?.length ?? 0)}
                     <p class="truncation-note">
                       <Info size={13} strokeWidth={1.8} aria-hidden="true" />
                       Showing first {sheet.cells?.length ?? 0} of {sheet.changedCells} changed cells.

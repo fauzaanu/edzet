@@ -221,6 +221,11 @@ func (w *Workspace) SaveWorkbook(ctx context.Context, id string, version int, wb
 		return WorkbookSaved{}, &model.Error{Code: model.ErrConflict, Message: "the spreadsheet changed since it was opened"}
 	}
 	meta, _ := spreadsheets.SplitStored(doc.Body)
+	// Validate the saved revision too. A replacement from an older client
+	// can omit every chart field that would otherwise trigger the guard.
+	if err := meta.CheckChartVersions(); err != nil {
+		return WorkbookSaved{}, invalid("%s", err)
+	}
 	if wb.Extra == nil {
 		wb.Extra = meta.Extra
 	}
@@ -266,35 +271,6 @@ type SpreadsheetChartInfo struct {
 	Type      string `json:"type"`
 	Range     string `json:"range"`
 	Title     string `json:"title,omitempty"`
-}
-
-// ListCharts lists all charts across a spreadsheet's sheets (or one sheet when
-// sheetName is non-empty), along with the workbook version.
-func (w *Workspace) ListCharts(ctx context.Context, id, sheetName string) ([]SpreadsheetChartInfo, int, error) {
-	doc, wb, err := w.spreadsheet(ctx, id)
-	if err != nil {
-		return nil, 0, err
-	}
-	filter := strings.TrimSpace(sheetName)
-	charts := make([]SpreadsheetChartInfo, 0)
-	for _, sheet := range wb.Sheets {
-		if sheet == nil {
-			continue
-		}
-		if filter != "" && !strings.EqualFold(sheet.Name, filter) {
-			continue
-		}
-		for _, ch := range sheet.Charts {
-			charts = append(charts, SpreadsheetChartInfo{
-				ID:        ch.ID,
-				SheetName: sheet.Name,
-				Type:      ch.Type,
-				Range:     ch.Range,
-				Title:     ch.Title,
-			})
-		}
-	}
-	return charts, doc.Version, nil
 }
 
 // RangeResult is a range read with the version it was read at.
@@ -351,6 +327,9 @@ func (w *Workspace) WriteRange(ctx context.Context, request WriteRangeRequest) (
 	if doc.Version != request.Version {
 		return WriteRangeResult{}, &model.Error{Code: model.ErrConflict, Message: "the spreadsheet changed: read it again and retry at the new version"}
 	}
+	if err := wb.CheckChartVersions(); err != nil {
+		return WriteRangeResult{}, invalid("%s", err)
+	}
 	index, changes, err := spreadsheets.WriteRange(wb, request.Sheet, request.Range, request.Values)
 	if err != nil {
 		return WriteRangeResult{}, invalid("%s", err)
@@ -396,6 +375,9 @@ func (w *Workspace) changeSheets(ctx context.Context, change SheetChange, apply 
 	}
 	if doc.Version != change.Version {
 		return SheetsResult{}, &model.Error{Code: model.ErrConflict, Message: "the spreadsheet changed: read it again and retry at the new version"}
+	}
+	if err := wb.CheckChartVersions(); err != nil {
+		return SheetsResult{}, invalid("%s", err)
 	}
 	if err := apply(wb); err != nil {
 		var domain *model.Error
@@ -502,10 +484,10 @@ const MaxSpreadsheetImport = 32 << 20
 // ImportSpreadsheet creates a spreadsheet from CSV, TSV or XLSX bytes in the
 // open vault's root or one of its folders.
 func (w *Workspace) ImportSpreadsheet(ctx context.Context, folderID, filename string, data []byte) (WorkbookDocument, error) {
-	return w.importSpreadsheet(ctx, "", folderID, filename, data)
+	return w.importSpreadsheet(ctx, "", folderID, filename, data, false)
 }
 
-func (w *Workspace) importSpreadsheet(ctx context.Context, project, folderID, filename string, data []byte) (WorkbookDocument, error) {
+func (w *Workspace) importSpreadsheet(ctx context.Context, project, folderID, filename string, data []byte, allowChartLoss bool) (WorkbookDocument, error) {
 	if len(data) > MaxSpreadsheetImport {
 		return WorkbookDocument{}, invalid("the file exceeds 32 MiB")
 	}
@@ -539,7 +521,12 @@ func (w *Workspace) importSpreadsheet(ctx context.Context, project, folderID, fi
 		wb = &spreadsheets.Workbook{Sheets: []*spreadsheets.Sheet{sheet}}
 	case ".xlsx":
 		var err error
-		if wb, err = spreadsheets.ReadXLSX(data); err != nil {
+		if allowChartLoss {
+			wb, _, err = spreadsheets.ReadXLSXWithReport(data)
+		} else {
+			wb, err = spreadsheets.ReadXLSX(data)
+		}
+		if err != nil {
 			return WorkbookDocument{}, invalid("could not import %s: %s", filepath.Base(filename), err)
 		}
 	default:
@@ -582,9 +569,13 @@ func (s *Exports) ExportSpreadsheet(ctx context.Context, request SpreadsheetExpo
 	if err != nil {
 		return model.ExportResult{}, err
 	}
+	return s.exportSpreadsheetFile(file, request.Destination)
+}
+
+func (s *Exports) exportSpreadsheetFile(file SpreadsheetFile, destination string) (model.ExportResult, error) {
 	extension := filepath.Ext(file.Filename)
-	result := model.ExportResult{Format: model.ExportFormat(strings.ToLower(request.Format)), Filename: file.Filename, MediaType: file.MediaType}
-	if destination := request.Destination; destination != "" {
+	result := model.ExportResult{Format: model.ExportFormat(strings.TrimPrefix(extension, ".")), Filename: file.Filename, MediaType: file.MediaType}
+	if destination != "" {
 		if !safeRelative(destination) || !strings.EqualFold(filepath.Ext(destination), extension) {
 			return model.ExportResult{}, invalid("destination must be a relative export filename with extension %s", extension)
 		}
@@ -597,7 +588,7 @@ func (s *Exports) ExportSpreadsheet(ctx context.Context, request SpreadsheetExpo
 	if len(file.Data) > MaxInlineExport {
 		return model.ExportResult{}, invalid("export is too large to return inline; pass a destination")
 	}
-	if extension == ".xlsx" {
+	if extension == ".xlsx" || extension == ".pdf" || extension == ".png" {
 		result.Encoding, result.Content = "base64", base64.StdEncoding.EncodeToString(file.Data)
 	} else {
 		result.Encoding, result.Content = "utf-8", string(file.Data)

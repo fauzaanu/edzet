@@ -22,12 +22,40 @@ import * as spreadsheets$0 from "../spreadsheets/models.js";
 // @ts-ignore: Unused imports
 import * as $models from "./models.js";
 
+export function ApplyChartChanges(request: app$0.ChartApplyRequest): $CancellablePromise<app$0.ChartApplied> {
+    return $Call.ByID(983300538, request);
+}
+
+export function ApplyDashboardChanges(request: app$0.DashboardApplyRequest): $CancellablePromise<app$0.DashboardApplied> {
+    return $Call.ByID(1963352826, request);
+}
+
 export function CreateSpreadsheet(request: app$0.CreateSpreadsheetRequest): $CancellablePromise<app$0.WorkbookDocument> {
     return $Call.ByID(3316543553, request);
 }
 
+export function EvaluateDashboard(request: app$0.DashboardEvalRequest): $CancellablePromise<app$0.DashboardEvalResponse> {
+    return $Call.ByID(1912424506, request);
+}
+
+export function ExportChart(request: app$0.ChartExportRequest): $CancellablePromise<$models.SpreadsheetExport> {
+    return $Call.ByID(4161733293, request);
+}
+
 export function ExportSpreadsheet(id: string, format: string, sheet: string): $CancellablePromise<$models.SpreadsheetExport> {
     return $Call.ByID(4240571431, id, format, sheet);
+}
+
+export function ExportStory(request: app$0.StoryExportRequest): $CancellablePromise<$models.DesktopStoryExport> {
+    return $Call.ByID(309693272, request);
+}
+
+export function GetAnalysis(request: app$0.GetAnalysisRequest): $CancellablePromise<app$0.AnalysisResult> {
+    return $Call.ByID(171205321, request);
+}
+
+export function GetChart(request: app$0.ChartRef): $CancellablePromise<app$0.ChartDetail> {
+    return $Call.ByID(4071299601, request);
 }
 
 export function GetWorkbook(id: string): $CancellablePromise<app$0.WorkbookDocument> {
@@ -42,12 +70,67 @@ export function ImportSpreadsheet(folderID: string, filename: string, dataBase64
     return $Call.ByID(3471189830, folderID, filename, dataBase64);
 }
 
+export function ListCharts(request: app$0.ChartListRequest): $CancellablePromise<app$0.ChartList> {
+    return $Call.ByID(3608467516, request);
+}
+
+export function ListDashboards(request: app$0.DashboardListRequest): $CancellablePromise<app$0.DashboardList> {
+    return $Call.ByID(3572734828, request);
+}
+
 export function ListSpreadsheets(projectID: string): $CancellablePromise<app$0.SpreadsheetSummary[] | null> {
     return $Call.ByID(3116823714, projectID);
 }
 
+/**
+ * Cancelling the Wails promise cancels the extraction through its context.
+ */
+export function OpenChartJob(request: app$0.ChartJobRequest): $CancellablePromise<app$0.ChartJobInfo> {
+    return $Call.ByID(2938071222, request);
+}
+
+export function PreviewChart(request: app$0.ChartPreviewRequest): $CancellablePromise<app$0.ChartPlan> {
+    return $Call.ByID(4004246449, request);
+}
+
+export function PreviewDashboard(request: app$0.DashboardPreviewRequest): $CancellablePromise<app$0.DashboardPlan> {
+    return $Call.ByID(2509791169, request);
+}
+
+export function ProfileRange(request: app$0.ChartProfileRequest): $CancellablePromise<app$0.ChartProfile> {
+    return $Call.ByID(3166121867, request);
+}
+
+export function ReadAnalysisVisual($in: app$0.AnalysisVisualRequest): $CancellablePromise<app$0.AnalysisResult> {
+    return $Call.ByID(2436522703, $in);
+}
+
+export function ReadChartGraphPage(request: app$0.ChartGraphPageRequest): $CancellablePromise<spreadsheets$0.GraphScenePage> {
+    return $Call.ByID(1350931562, request);
+}
+
+export function ReadChartHierarchyPage(request: app$0.ChartHierarchyPageRequest): $CancellablePromise<spreadsheets$0.HierarchyScenePage> {
+    return $Call.ByID(1203516965, request);
+}
+
+export function ReadChartMapPage(request: app$0.ChartMapPageRequest): $CancellablePromise<spreadsheets$0.MapScenePage> {
+    return $Call.ByID(2920538976, request);
+}
+
+export function ReadChartPage(request: app$0.ChartPageRequest): $CancellablePromise<spreadsheets$0.ChartPage> {
+    return $Call.ByID(1233724720, request);
+}
+
 export function ReadRange(id: string, sheet: string, ref: string, maxCells: number): $CancellablePromise<app$0.RangeResult> {
     return $Call.ByID(2989778338, id, sheet, ref, maxCells);
+}
+
+export function ReleaseChartJob(ref: app$0.ChartJobRef): $CancellablePromise<void> {
+    return $Call.ByID(606339957, ref);
+}
+
+export function RunAnalysis(request: app$0.RunAnalysisRequest): $CancellablePromise<app$0.AnalysisResult> {
+    return $Call.ByID(951224952, request);
 }
 
 /**

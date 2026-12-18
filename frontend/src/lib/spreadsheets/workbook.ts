@@ -1,10 +1,26 @@
 // Workbook editing operations. Each change returns a Patch that history.ts
 // can undo and redo. The model mirrors internal/spreadsheets (model.go).
-import type { Sheet, Style, Workbook } from '../../../bindings/edzet/internal/spreadsheets/models'
+import type { Chart, Sheet, Style, Workbook } from '../../../bindings/edzet/internal/spreadsheets/models'
+import { isGraphChart } from './chartGraph'
+import { HIERARCHY_ROLE_FIELDS, isHierarchyChart } from './chartHierarchy'
+import { isMapChart, MAP_ROLE_FIELDS } from './chartMap'
+import { hasAreaPair } from './chartStacks'
+import { chartSource } from './chartSource'
+import { defaultXY, xyChart } from './chartXY'
 import { adjustFormula, compareValues, isFormula, renameSheetInFormula, shiftFormula, type Evaluator, type Value } from './formula'
-import { MAX_COLUMNS, MAX_ROWS, cellRef, normalizeRange, parseCell, parseRange, rangeRef, type Cell, type Range } from './refs'
+import { MAX_COLUMNS, MAX_ROWS, cellRef, columnName, normalizeRange, parseCell, parseRange, rangeRef, type Cell, type Range } from './refs'
 
-export type { Sheet, Style, Workbook }
+export type { Chart, Sheet, Style, Workbook }
+
+/** Apply in the controller's structural transaction. Never replace another chart or append a stale edit. */
+export function saveChart(sheet: Sheet, chart: Chart, editing: boolean) {
+  const charts = sheet.charts ??= []
+  const index = charts.findIndex(item => item.id === chart.id)
+  if (editing !== (index >= 0)) return false
+  if (editing) charts[index] = chart
+  else charts.push(chart)
+  return true
+}
 
 export const MAX_SHEETS = 200
 export const MAX_SHEET_NAME = 100
@@ -359,6 +375,19 @@ export function toTSV(rows: string[][]): string {
 
 // --------------------------------------------- insert and delete rows/cols
 
+// A blank source follows its owner. An explicit source follows that named
+// tab even when a chart is copied to another tab or tabs are reordered.
+function updateSourceCharts(sheets: Sheet[], source: Sheet, update: (chart: Chart) => Chart) {
+  const name = source.name.toLowerCase()
+  for (const owner of sheets) {
+    if (!owner.charts?.length) continue
+    owner.charts = owner.charts.map(chart => {
+      const matches = chart.sourceSheet ? chart.sourceSheet.toLowerCase() === name : owner === source
+      return matches ? update(chart) : chart
+    })
+  }
+}
+
 /**
  * Inserts (count > 0) or deletes (count < 0) rows or columns at `at` of a
  * sheet, moving cells, styles, sizes, rules and charts, and updating every
@@ -404,9 +433,295 @@ export function shiftCells(wb: Workbook, sheetIndex: number, axis: 'row' | 'col'
     }
   }
   const adjust = (text: string) => adjustRange(text, axis, at, count)
+  if (sheet.analyses) sheet.analyses = sheet.analyses.map(spec => {
+    const before = parseRange(spec.range)
+    const range = adjust(spec.range)
+    if (!before || !range) return { ...spec, range: '#REF!' }
+    if (axis === 'row') {
+      const headers = spec.headers === 'first' && !move(before.start) ? 'none' : spec.headers
+      return { ...spec, range, headers }
+    }
+    let removed = false
+    const shift = (name: string) => {
+      const moved = move({ row: 0, col: columnIndexOf(name) })
+      if (moved) return columnName(moved.col)
+      removed = true
+      return name
+    }
+    const next = {
+      ...spec, range,
+      groups: spec.groups?.map(shift), columns: spec.columns?.map(shift),
+      model: spec.model && {
+        ...spec.model,
+        factors: spec.model.factors && Object.fromEntries(Object.entries(spec.model.factors).map(([key, ref]) => [shift(key), ref])),
+        interactions: spec.model.interactions?.map(pair => ({ left: shift(pair.left), right: shift(pair.right) })),
+        offset: spec.model.offset && shift(spec.model.offset),
+      },
+      inference: spec.inference && {
+        ...spec.inference,
+        pairId: spec.inference.pairId ? shift(spec.inference.pairId) : spec.inference.pairId,
+      },
+      multivariate: spec.multivariate && {
+        ...spec.multivariate,
+        groupFold: spec.multivariate.groupFold ? shift(spec.multivariate.groupFold) : spec.multivariate.groupFold,
+      },
+      survival: spec.survival && {
+        ...spec.survival,
+        time: spec.survival.time ? shift(spec.survival.time) : spec.survival.time,
+        event: spec.survival.event ? shift(spec.survival.event) : spec.survival.event,
+      },
+      mixed: spec.mixed && {
+        ...spec.mixed,
+        group: spec.mixed.group ? shift(spec.mixed.group) : spec.mixed.group,
+      },
+      values: spec.values?.map(shift) ?? null, weight: spec.weight && shift(spec.weight),
+      dateBins: spec.dateBins && Object.fromEntries(Object.entries(spec.dateBins).map(([key, bin]) => [shift(key), bin])),
+      calculations: spec.calculations?.map(c => ({ ...c, left: shift(c.left), right: shift(c.right) })),
+    }
+    return removed ? { ...spec, range: '#REF!' } : next
+  })
   sheet.validation = (sheet.validation ?? []).flatMap(v => { const range = adjust(v.range); return range ? [{ ...v, range }] : [] })
   sheet.conditional = (sheet.conditional ?? []).flatMap(c => { const range = adjust(c.range); return range ? [{ ...c, range }] : [] })
-  sheet.charts = (sheet.charts ?? []).flatMap(c => { const range = adjust(c.range); return range ? [{ ...c, range }] : [] })
+  updateSourceCharts(sheets, sheet, chart => {
+    const ring = chart.type === 'pie' || chart.type === 'doughnut'
+    if (chart.orientation === 'rows') {
+      const before = parseRange(chart.range)
+      const range = adjust(chart.range)
+      const after = range && parseRange(range)
+      if (!before || !range || !after) return { ...chart, range: '#REF!' }
+      if (axis === 'col') {
+        // Removing a fixed heading must not consume the first observation.
+        if (chart.headers === 'first' && !move(before.start)) return { ...chart, range, headers: 'none' }
+      } else if (before.start.row !== before.end.row) {
+        // Losing labels or every value would promote a different row. Rings
+        // also depend on the first weight row and cannot skip inserted rows.
+        if (!move(before.start) || after.start.row === after.end.row) return { ...chart, range: '#REF!' }
+        const weight = before.start.row + 1
+        if (ring && (!move({ row: weight, col: before.start.col }) || (count > 0 && at === weight))) {
+          return { ...chart, range: '#REF!' }
+        }
+      }
+      return { ...chart, range }
+    }
+    if (isGraphChart(chart.type) && chart.graph) {
+      if (chart.range === '#REF!') return chart
+      const before = chartSource(chart.range).range
+      if (!before) return { ...chart, range: '#REF!' }
+      const spans = chart.range.split(',')
+      const parts = spans.map(adjust)
+      if (parts.includes(null)) return { ...chart, range: '#REF!' }
+      const range = chartSource(parts.join(',')).ref
+      if (!range) return { ...chart, range: '#REF!' }
+      const headers = axis === 'row' && chart.headers === 'first' && !move(before.start) ? 'none' : chart.headers
+      if (axis !== 'col') return { ...chart, range, headers }
+      const graph = { ...chart.graph }
+      const shiftCol = (name?: string) => {
+        if (!name) return { value: undefined as string | undefined, lost: false }
+        const moved = move({ row: before.start.row, col: columnIndexOf(name) })
+        return moved ? { value: columnName(moved.col), lost: false } : { value: name, lost: true }
+      }
+      if (chart.type === 'alluvial') {
+        const stages: string[] = []
+        for (const col of graph.stages ?? []) {
+          const shifted = shiftCol(col)
+          if (shifted.lost || !shifted.value) return { ...chart, range: '#REF!' }
+          stages.push(shifted.value)
+        }
+        const weight = shiftCol(graph.weight)
+        if (weight.lost) return { ...chart, range: '#REF!' }
+        graph.stages = stages
+        if (weight.value) graph.weight = weight.value
+      } else {
+        const src = shiftCol(graph.source)
+        const dst = shiftCol(graph.target)
+        const weight = shiftCol(graph.weight)
+        if (src.lost || dst.lost || weight.lost) return { ...chart, range: '#REF!' }
+        if (src.value) graph.source = src.value
+        if (dst.value) graph.target = dst.value
+        if (weight.value) graph.weight = weight.value
+      }
+      return { ...chart, range, headers, graph }
+    }
+    if (isMapChart(chart.type) && chart.map) {
+      if (chart.range === '#REF!') return chart
+      const before = chartSource(chart.range).range
+      if (!before) return { ...chart, range: '#REF!' }
+      const spans = chart.range.split(',')
+      const parts = spans.map(adjust)
+      if (parts.includes(null)) return { ...chart, range: '#REF!' }
+      const range = chartSource(parts.join(',')).ref
+      if (!range) return { ...chart, range: '#REF!' }
+      const headers = axis === 'row' && chart.headers === 'first' && !move(before.start) ? 'none' : chart.headers
+      if (axis !== 'col') return { ...chart, range, headers }
+      const map = { ...chart.map }
+      for (const role of MAP_ROLE_FIELDS) {
+        const name = map[role]
+        if (!name) continue
+        const moved = move({ row: before.start.row, col: columnIndexOf(name) })
+        if (!moved) return { ...chart, range: '#REF!' }
+        map[role] = columnName(moved.col)
+      }
+      return { ...chart, range, headers, map }
+    }
+    if (isHierarchyChart(chart.type) && chart.hierarchy) {
+      if (chart.range === '#REF!') return chart
+      const before = chartSource(chart.range).range
+      if (!before) return { ...chart, range: '#REF!' }
+      const spans = chart.range.split(',')
+      const parts = spans.map(adjust)
+      if (parts.includes(null)) return { ...chart, range: '#REF!' }
+      const range = chartSource(parts.join(',')).ref
+      if (!range) return { ...chart, range: '#REF!' }
+      const headers = axis === 'row' && chart.headers === 'first' && !move(before.start) ? 'none' : chart.headers
+      if (axis !== 'col') return { ...chart, range, headers }
+      const hierarchy = { ...chart.hierarchy }
+      for (const role of HIERARCHY_ROLE_FIELDS) {
+        const name = hierarchy[role]
+        if (!name) continue
+        const moved = move({ row: before.start.row, col: columnIndexOf(name) })
+        if (!moved) return { ...chart, range: '#REF!' }
+        hierarchy[role] = columnName(moved.col)
+      }
+      return { ...chart, range, headers, hierarchy }
+    }
+    if (chart.type === 'radar') {
+      const before = chartSource(chart.range).range
+      if (!before) return { ...chart, range: '#REF!' }
+      const fields = before.columns ?? Array.from({ length: before.end.col - before.start.col + 1 }, (_, i) => before.start.col + i)
+      const parts = fields.map(col => adjust(rangeRef({ start: { ...before.start, col }, end: { ...before.end, col } })))
+      if (parts.includes(null)) return { ...chart, range: '#REF!' }
+      const headers = axis === 'row' && chart.headers === 'first' && !move(before.start) ? 'none' : chart.headers
+      return { ...chart, headers, range: chartSource(parts.join(',')).ref ?? '#REF!' }
+    }
+    if (chart.type === 'stock' && chart.market) {
+      const before = chartSource(chart.range).range
+      if (!before) return { ...chart, range: '#REF!' }
+      const market = { ...chart.market }
+      const fields = [before.start.col]
+      for (const role of ['open', 'high', 'low', 'close', 'volume'] as const) {
+        const name = market[role]
+        if (!name) continue
+        const col = columnIndexOf(name)
+        const moved = move({ row: before.start.row, col })
+        if (axis === 'col' && !moved) return { ...chart, range: '#REF!' }
+        if (moved) market[role] = columnName(moved.col)
+        fields.push(col)
+      }
+      const parts = fields.sort((a,b) => a-b).map(col =>
+        adjust(rangeRef({ start: { ...before.start, col }, end: { ...before.end, col } })))
+      if (parts.includes(null)) return { ...chart, range: '#REF!' }
+      const headers = axis === 'row' && chart.headers === 'first' && !move(before.start) ? 'none' : chart.headers
+      return { ...chart, headers, market, range: chartSource(parts.join(',')).ref ?? '#REF!' }
+    }
+    if (chart.type === 'waterfall' || chart.type === 'funnel') {
+      const before = chartSource(chart.range).range
+      if (!before) return { ...chart, range: '#REF!' }
+      // Keep label and value fields separate when inserting between them.
+      const parts = [...new Set([before.start.col, before.end.col])].map(col =>
+        adjust(rangeRef({ start: { ...before.start, col }, end: { ...before.end, col } })))
+      if (parts.includes(null)) return { ...chart, range: '#REF!' }
+      const range = chartSource(parts.join(',')).ref
+      if (!range) return { ...chart, range: '#REF!' }
+      const subtotals = chart.subtotals?.flatMap(ref => {
+        const cell = parseCell(ref)
+        const shifted = cell && move(cell)
+        return shifted ? [cellRef(shifted)] : []
+      })
+      const headers = axis === 'row' && chart.headers === 'first' && !move(before.start) ? 'none' : chart.headers
+      return { ...chart, range, subtotals, headers }
+    }
+    // Losing a span could silently promote another series to labels.
+    const spans = chart.range.split(',')
+    const protectedFields = chart.points?.length || ring || chart.spacing === 'elapsed' || chart.stacking === 'stacked' || chart.stacking === 'percent'
+    if (axis === 'col' && protectedFields) {
+      const first = parseRange(spans[0])
+      // A surviving value must never become a replacement category key.
+      if (!first || !move(first.start)) return { ...chart, range: '#REF!' }
+      if (ring) {
+        // Rings always read the first selected value. Exclude new columns
+        // inserted between the labels and the original slice weights.
+        const weight = first.start.col < first.end.col ? first.start.col + 1 : parseRange(spans[1] ?? '')?.start.col
+        if (weight !== undefined && !move({ row: 0, col: weight })) return { ...chart, range: '#REF!' }
+        if (count > 0 && at === first.start.col + 1 && at <= first.end.col) {
+          spans.splice(0, 1,
+            rangeRef({ start: first.start, end: { ...first.end, col: first.start.col } }),
+            rangeRef({ start: { ...first.start, col: at }, end: first.end }))
+        }
+      }
+    }
+    const parts = spans.map(adjust)
+    if (parts.includes(null)) return { ...chart, range: '#REF!' }
+    const source = chartSource(parts.join(','), xyChart(chart.type))
+    const range = source.ref ?? '#REF!'
+    if (axis !== 'col' || range === '#REF!' || range === chart.range) return { ...chart, range }
+    if (xyChart(chart.type)) {
+      const before = parseRange(chart.range)
+      if (!before || before.end.col - before.start.col > 256) return { ...chart, range: '#REF!' }
+      const fields = Array.from({ length: before.end.col - before.start.col + 1 }, (_, i) => columnName(before.start.col + i))
+      const bindings = chart.series?.length ? chart.series : defaultXY(fields, chart.type)
+      const shift = (name?: string) => {
+        if (!name) return undefined
+        const moved = move({ row: 0, col: columnIndexOf(name) })
+        return moved ? columnName(moved.col) : undefined
+      }
+      const series = []
+      for (const layer of bindings) {
+        const column = shift(layer.column)
+        const xColumn = shift(layer.xColumn)
+        const sizeColumn = shift(layer.sizeColumn)
+        if (!column || !xColumn || (layer.sizeColumn && !sizeColumn)) return { ...chart, range: '#REF!' }
+        series.push({ ...layer, column, xColumn, sizeColumn })
+      }
+      return { ...chart, range, series }
+    }
+    // Row edits leave the category keys intact. Missing or duplicate labels
+    // suspend their colors until they become unique again.
+    if (protectedFields && source.range?.start.col === source.range?.end.col) {
+      const before = parseRange(chart.range)
+      if (!before || before.start.col !== before.end.col) return { ...chart, range: '#REF!' }
+    }
+    const next = { ...chart, range }
+    const shiftStyle = <T extends { column: string }>(style: T): T[] => {
+      const moved = move({ row: 0, col: columnIndexOf(style.column) })
+      if (!moved || !source.range) return []
+      // Deleting the label column can promote a former value column to labels.
+      if (source.range.start.col !== source.range.end.col && moved.col === source.range.start.col) return []
+      return [{ ...style, column: columnName(moved.col) }]
+    }
+    if (chart.series?.length) next.series = chart.series.flatMap(shiftStyle)
+    if (chart.type === 'combo' && chart.stacking === 'stacked' && !hasAreaPair(next.series)) {
+      // Preserve the full spec for repair. Saving an invalid partial stack
+      // would prevent unrelated workbook edits from being persisted.
+      return { ...chart, range: '#REF!' }
+    }
+    if (chart.points?.length) next.points = chart.points.flatMap(shiftStyle)
+    return next
+  })
+  const sheetLower = sheet.name.toLowerCase()
+  for (const owner of sheets) {
+    if (!owner.charts?.length) continue
+    owner.charts = owner.charts.map(chart => {
+      if (!isGraphChart(chart.type) || !chart.graph?.nodeRange || chart.range === '#REF!') return chart
+      const nodeSheetName = (chart.graph.nodeSheet || chart.sourceSheet || owner.name).toLowerCase()
+      if (nodeSheetName !== sheetLower) return chart
+      const nr = parseRange(chart.graph.nodeRange)
+      const nextNodeRange = adjust(chart.graph.nodeRange)
+      if (!nr || !nextNodeRange) return { ...chart, range: '#REF!' }
+      const graph = { ...chart.graph, nodeRange: nextNodeRange }
+      if (axis === 'col') {
+        const idCol = graph.nodeId ? columnIndexOf(graph.nodeId) : nr.start.col
+        const movedId = move({ row: nr.start.row, col: idCol })
+        if (!movedId) return { ...chart, range: '#REF!' }
+        if (graph.nodeId) graph.nodeId = columnName(movedId.col)
+        if (graph.nodeLabel) {
+          const movedLabel = move({ row: nr.start.row, col: columnIndexOf(graph.nodeLabel) })
+          if (!movedLabel) return { ...chart, range: '#REF!' }
+          graph.nodeLabel = columnName(movedLabel.col)
+        }
+      }
+      return { ...chart, graph }
+    })
+  }
   const frozen = axis === 'row' ? sheet.freeze.rows : sheet.freeze.cols
   if (frozen > at) {
     const next = count > 0 ? frozen + count : Math.max(at, frozen + count)
@@ -459,6 +774,16 @@ export function addSheet(wb: Workbook, name = nextSheetName(wb), rtl = false): n
 export function renameSheet(wb: Workbook, index: number, name: string) {
   const sheets = sheetsOf(wb)
   const from = sheets[index].name
+  const fromLower = from.toLowerCase()
+  updateSourceCharts(sheets, sheets[index], chart => chart.sourceSheet ? { ...chart, sourceSheet: name } : chart)
+  for (const owner of sheets) {
+    if (!owner.charts?.length) continue
+    owner.charts = owner.charts.map(chart =>
+      chart.graph?.nodeSheet && chart.graph.nodeSheet.toLowerCase() === fromLower
+        ? { ...chart, graph: { ...chart.graph, nodeSheet: name } }
+        : chart,
+    )
+  }
   sheets[index].name = name
   for (const s of sheets) {
     for (const [ref, raw] of Object.entries(s.cells ?? {})) {
@@ -469,8 +794,25 @@ export function renameSheet(wb: Workbook, index: number, name: string) {
 
 export function deleteSheet(wb: Workbook, index: number) {
   const sheets = sheetsOf(wb)
-  if (sheets.length <= 1) return false
-  sheets.splice(index, 1)
+  if (sheets.length <= 1 || !sheets[index]) return false
+  const [removed] = sheets.splice(index, 1)
+  // Preserve styles for repair but sever the binding permanently. Reusing
+  // the deleted name must not reconnect the chart to unrelated data.
+  updateSourceCharts(sheets, removed, chart => {
+    const broken = { ...chart, range: '#REF!' }
+    delete broken.sourceSheet
+    return broken
+  })
+  const removedLower = removed.name.toLowerCase()
+  for (const owner of sheets) {
+    if (!owner.charts?.length) continue
+    owner.charts = owner.charts.map(chart => {
+      if (chart.graph?.nodeSheet?.toLowerCase() !== removedLower) return chart
+      const graph = { ...chart.graph }
+      delete graph.nodeSheet
+      return { ...chart, range: '#REF!', graph }
+    })
+  }
   if (wb.active >= sheets.length || wb.active > index) wb.active = Math.max(0, wb.active - 1)
 }
 
@@ -523,6 +865,24 @@ export function sortRange(wb: Workbook, sheetIndex: number, range: Range, column
   })
   sheet.cells = cells
   sheet.styles = styles
+  // Subtotals follow their source records. A partial sort may move a
+  // subtotal outside its binding, which needs repair before rendering.
+  const destinations = new Map(rows.map(({ index }, i) => [index, first + i]))
+  updateSourceCharts(sheetsOf(wb), sheet, chart => {
+    if (!chart.subtotals?.length || chart.range === '#REF!') return chart
+    const range = chartSource(chart.range).range
+    if (!range) return chart
+    let lost = false
+    const subtotals = chart.subtotals.map(ref => {
+      const cell = parseCell(ref)
+      if (!cell || cell.col < r.start.col || cell.col > r.end.col) return ref
+      const row = destinations.get(cell.row)
+      if (row == null) return ref
+      if (row < range.start.row || (!chart.extend && row > range.end.row)) lost = true
+      return cellRef({ row, col: cell.col })
+    })
+    return { ...chart, subtotals, range: lost ? '#REF!' : chart.range }
+  })
 }
 
 /** A column filter: the display texts to show, or a text to contain. */

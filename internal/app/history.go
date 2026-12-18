@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log"
 	"maps"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -615,6 +616,15 @@ func isSignificantDelta(current, next model.Document) bool {
 		nextMeta, _ := spreadsheets.SplitStored(next.Body)
 		if len(curMeta.Sheets) != len(nextMeta.Sheets) {
 			return true
+		}
+		for i, sheet := range curMeta.Sheets {
+			nextSheet := nextMeta.Sheets[i]
+			if !reflect.DeepEqual(sheet.Charts, nextSheet.Charts) ||
+				!reflect.DeepEqual(sheet.Analyses, nextSheet.Analyses) ||
+				!reflect.DeepEqual(sheet.Dashboards, nextSheet.Dashboards) ||
+				!reflect.DeepEqual(sheet.Stories, nextSheet.Stories) {
+				return true
+			}
 		}
 	case model.DocumentBrowser:
 		curDoc, errA := trail.Parse(current.Body)

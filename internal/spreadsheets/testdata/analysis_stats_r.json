@@ -1,0 +1,408 @@
+{
+  "R": "4.6.0",
+  "webR": "0.6.1",
+  "summaries": [
+    {
+      "name": "signed ties and missing",
+      "x": [
+        0,
+        -3,
+        8,
+        null,
+        2,
+        0,
+        15,
+        2
+      ],
+      "p": 0.13,
+      "rows": [
+        1,
+        2,
+        3,
+        5,
+        6,
+        7,
+        8
+      ],
+      "expected": {
+        "count": 7,
+        "missing": 1,
+        "sum": 24,
+        "mean": 3.4285714285714284,
+        "min": -3,
+        "max": 15,
+        "varianceSample": 37.285714285714285,
+        "variancePopulation": 31.959183673469386,
+        "median": 2,
+        "mad": 2.9652,
+        "iqr": 5,
+        "percentile": -0.6599999999999999
+      }
+    },
+    {
+      "name": "frequency weights",
+      "x": [
+        2,
+        -4,
+        1,
+        null,
+        30,
+        7,
+        12
+      ],
+      "p": 0.83,
+      "weights": [
+        3,
+        1,
+        2,
+        4,
+        0,
+        2,
+        null
+      ],
+      "rows": [
+        1,
+        2,
+        3,
+        6
+      ],
+      "expected": {
+        "count": 4,
+        "missing": 2,
+        "frequency": 8,
+        "zeroWeight": 1,
+        "sum": 18,
+        "mean": 2.25,
+        "min": -4,
+        "max": 7,
+        "varianceSample": 12.5,
+        "variancePopulation": 10.9375,
+        "median": 2,
+        "mad": 1.4826,
+        "iqr": 2.25,
+        "percentile": 6.049999999999998
+      }
+    },
+    {
+      "name": "constant",
+      "x": [
+        2,
+        2,
+        2,
+        2
+      ],
+      "p": 0.8,
+      "rows": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "expected": {
+        "count": 4,
+        "missing": 0,
+        "sum": 8,
+        "mean": 2,
+        "min": 2,
+        "max": 2,
+        "varianceSample": 0,
+        "variancePopulation": 0,
+        "median": 2,
+        "mad": 0,
+        "iqr": 0,
+        "percentile": 2
+      }
+    },
+    {
+      "name": "singleton",
+      "x": [
+        null,
+        12
+      ],
+      "p": 1,
+      "rows": [
+        2
+      ],
+      "expected": {
+        "count": 1,
+        "missing": 1,
+        "sum": 12,
+        "mean": 12,
+        "min": 12,
+        "max": 12,
+        "varianceSample": null,
+        "variancePopulation": 0,
+        "median": 12,
+        "mad": 0,
+        "iqr": 0,
+        "percentile": 12
+      }
+    },
+    {
+      "name": "all missing",
+      "x": [
+        null,
+        null
+      ],
+      "p": 0.5,
+      "rows": [],
+      "expected": {
+        "count": 0,
+        "missing": 2,
+        "sum": null,
+        "mean": null,
+        "min": null,
+        "max": null,
+        "varianceSample": null,
+        "variancePopulation": null,
+        "median": null,
+        "mad": null,
+        "iqr": null,
+        "percentile": null
+      }
+    },
+    {
+      "name": "replicated singleton",
+      "x": [
+        3,
+        7
+      ],
+      "p": 0.4,
+      "weights": [
+        0,
+        4
+      ],
+      "rows": [
+        2
+      ],
+      "expected": {
+        "count": 1,
+        "missing": 0,
+        "frequency": 4,
+        "zeroWeight": 1,
+        "sum": 28,
+        "mean": 7,
+        "min": 7,
+        "max": 7,
+        "varianceSample": 0,
+        "variancePopulation": 0,
+        "median": 7,
+        "mad": 0,
+        "iqr": 0,
+        "percentile": 7
+      }
+    },
+    {
+      "name": "NIST NumAcc1",
+      "x": [
+        10000001,
+        10000003,
+        10000002
+      ],
+      "p": 0.5,
+      "rows": [
+        1,
+        2,
+        3
+      ],
+      "expected": {
+        "count": 3,
+        "missing": 0,
+        "sum": 30000006,
+        "mean": 10000002,
+        "min": 10000001,
+        "max": 10000003,
+        "varianceSample": 1,
+        "variancePopulation": 0.6666666666666666,
+        "median": 10000002,
+        "mad": 1.4826,
+        "iqr": 1,
+        "percentile": 10000002
+      }
+    }
+  ],
+  "pairs": [
+    {
+      "name": "independent ties",
+      "x": [
+        1,
+        2,
+        2,
+        5,
+        8,
+        null,
+        7,
+        1,
+        2,
+        2
+      ],
+      "y": [
+        3,
+        6,
+        6,
+        2,
+        2,
+        1,
+        null,
+        7,
+        4,
+        2
+      ],
+      "rows": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        8,
+        9,
+        10
+      ],
+      "expected": {
+        "covariance": -2.857142857142857,
+        "pearson": -0.5711372491708258,
+        "spearman": -0.6320715773801678,
+        "kendall": -0.5345224838248488
+      }
+    },
+    {
+      "name": "inverse",
+      "x": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "y": [
+        4,
+        3,
+        2,
+        1
+      ],
+      "rows": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "expected": {
+        "covariance": -1.6666666666666667,
+        "pearson": -1,
+        "spearman": -1,
+        "kendall": -1
+      }
+    },
+    {
+      "name": "constant margin",
+      "x": [
+        5,
+        5,
+        5
+      ],
+      "y": [
+        2,
+        3,
+        7
+      ],
+      "rows": [
+        1,
+        2,
+        3
+      ],
+      "expected": {
+        "covariance": 0,
+        "pearson": null,
+        "spearman": null,
+        "kendall": null
+      }
+    },
+    {
+      "name": "insufficient",
+      "x": [
+        1,
+        2,
+        null
+      ],
+      "y": [
+        null,
+        3,
+        2
+      ],
+      "rows": [
+        2
+      ],
+      "expected": {
+        "covariance": null,
+        "pearson": null,
+        "spearman": null,
+        "kendall": null
+      }
+    },
+    {
+      "name": "near collinear",
+      "x": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7
+      ],
+      "y": [
+        2,
+        4,
+        6.00001,
+        8,
+        9.99999,
+        12,
+        14
+      ],
+      "rows": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7
+      ],
+      "expected": {
+        "covariance": 9.33333,
+        "pearson": 0.999999999999171,
+        "spearman": 0.9999999999999998,
+        "kendall": 1
+      }
+    },
+    {
+      "name": "large offset",
+      "x": [
+        999999999998,
+        999999999999,
+        1000000000000,
+        1000000000001,
+        1000000000002
+      ],
+      "y": [
+        7,
+        1,
+        2,
+        9,
+        6
+      ],
+      "rows": [
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "expected": {
+        "covariance": 1.5,
+        "pearson": 0.2797514424720941,
+        "spearman": 0.19999999999999996,
+        "kendall": 0.19999999999999996
+      }
+    }
+  ]
+}

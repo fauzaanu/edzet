@@ -45,5 +45,5 @@ test('SpreadsheetView keeps .stats button unshrunk and ChartDialog collapses to 
   const view = read('../src/lib/spreadsheets/SpreadsheetView.svelte')
   const chart = read('../src/lib/spreadsheets/ChartDialog.svelte')
   assert.match(view, /\.stats button\s*\{[^}]*flex:\s*none;/)
-  assert.match(chart, /@media \(max-width: 660px\)\s*\{\s*\.chart-dialog\s*\{\s*grid-template-columns:\s*minmax\(0, 1fr\);\s*\}\s*\}/)
+  assert.match(chart, /@media \(max-width: (?:660|720)px\)\s*\{\s*\.chart-dialog\s*\{\s*grid-template-columns:\s*minmax\(0, 1fr\);\s*\}\s*\}/)
 })

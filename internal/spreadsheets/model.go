@@ -6,6 +6,7 @@ package spreadsheets
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"unicode/utf8"
 )
@@ -31,6 +32,9 @@ type Workbook struct {
 // Sheet is one tab of a workbook. Cells maps A1 references to raw input:
 // a formula starting with "=", a number, TRUE/FALSE, or text ("'" forces text).
 type Sheet struct {
+	Analyses    []AnalysisSpec    `json:"analyses,omitempty"`
+	Dashboards  []DashboardSpec   `json:"dashboards,omitempty"`
+	Stories     []StorySpec       `json:"stories,omitempty"`
 	Name        string            `json:"name"`
 	RTL         bool              `json:"rtl"`
 	Cells       map[string]string `json:"cells"`
@@ -103,10 +107,34 @@ type Conditional struct {
 // Chart is an SVG chart drawn from a range: the first column (or row) holds
 // labels and the rest hold series.
 type Chart struct {
-	ID    string `json:"id" yaml:"id"`
-	Type  string `json:"type" yaml:"type"` // bar, line, pie
-	Range string `json:"range" yaml:"range"`
-	Title string `json:"title,omitempty" yaml:"title,omitempty"`
+	Hierarchy      *HierarchyOptions    `json:"hierarchy,omitempty" yaml:"hierarchy,omitempty"`
+	Map            *MapOptions          `json:"map,omitempty" yaml:"map,omitempty"`
+	Graph          *GraphOptions        `json:"graph,omitempty" yaml:"graph,omitempty"`
+	Radar          string               `json:"radar,omitempty" yaml:"radar,omitempty"`
+	Market         *MarketOptions       `json:"market,omitempty" yaml:"market,omitempty"`
+	Subtotals      []string             `json:"subtotals,omitempty" yaml:"subtotals,omitempty"`
+	Distribution   *DistributionOptions `json:"distribution,omitempty" yaml:"distribution,omitempty"`
+	Extend         bool                 `json:"extend,omitempty" yaml:"extend,omitempty"`
+	Orientation    string               `json:"orientation,omitempty" yaml:"orientation,omitempty"`
+	SourceSheet    string               `json:"sourceSheet,omitempty" yaml:"sourceSheet,omitempty"`
+	Scale          *ChartScale          `json:"scale,omitempty" yaml:"scale,omitempty"`
+	Theme          string               `json:"theme,omitempty" yaml:"theme,omitempty"`
+	Points         []ChartPoint         `json:"points,omitempty" yaml:"points,omitempty"`
+	Spacing        string               `json:"spacing,omitempty" yaml:"spacing,omitempty"`
+	HideMarkers    bool                 `json:"hideMarkers,omitempty" yaml:"hideMarkers,omitempty"`
+	Stacking       string               `json:"stacking,omitempty" yaml:"stacking,omitempty"`
+	PrimaryTitle   string               `json:"primaryTitle,omitempty" yaml:"primaryTitle,omitempty"`
+	SecondaryTitle string               `json:"secondaryTitle,omitempty" yaml:"secondaryTitle,omitempty"`
+	Series         []ChartSeries        `json:"series,omitempty" yaml:"series,omitempty"`
+	Schema         int                  `json:"schema,omitempty" yaml:"schema,omitempty"`
+	Headers        string               `json:"headers,omitempty" yaml:"headers,omitempty"`
+	Description    string               `json:"description,omitempty" yaml:"description,omitempty"`
+	Legacy         bool                 `json:"legacy,omitempty" yaml:"legacy,omitempty"`
+	Extra          map[string]any       `json:"extra,omitempty" yaml:",inline"`
+	ID             string               `json:"id" yaml:"id"`
+	Type           string               `json:"type" yaml:"type"`
+	Range          string               `json:"range" yaml:"range"`
+	Title          string               `json:"title,omitempty" yaml:"title,omitempty"`
 }
 
 // NewWorkbook returns a workbook with one empty sheet.
@@ -186,6 +214,18 @@ func (w *Workbook) Validate() error {
 		if err := w.ValidateSheetName(sheet.Name, i); err != nil {
 			return err
 		}
+		if err := validateSheetAnalyses(sheet); err != nil {
+			return err
+		}
+		if err := validateSheetCharts(sheet); err != nil {
+			return fmt.Errorf("%s: %w", sheet.Name, err)
+		}
+		if err := validateSheetDashboards(sheet); err != nil {
+			return fmt.Errorf("%s: %w", sheet.Name, err)
+		}
+		if err := validateSheetStories(sheet); err != nil {
+			return fmt.Errorf("%s: %w", sheet.Name, err)
+		}
 		for ref, value := range sheet.Cells {
 			if _, err := ParseCell(ref); err != nil {
 				return fmt.Errorf("%s: %w", sheet.Name, err)
@@ -221,6 +261,7 @@ func (w *Workbook) Normalize() {
 			cells[ref] = value
 		}
 		sheet.Cells = cells
+		migrateCharts(sheet)
 	}
 }
 
@@ -243,6 +284,33 @@ func (w *Workbook) Clone() *Workbook {
 	result := &Workbook{Active: w.Active, Extra: w.Extra}
 	for _, sheet := range w.Sheets {
 		copied := *sheet
+		copied.Analyses = slices.Clone(sheet.Analyses)
+		for i, a := range copied.Analyses {
+			copied.Analyses[i] = a.clone()
+		}
+		copied.Dashboards = slices.Clone(sheet.Dashboards)
+		for i, d := range copied.Dashboards {
+			copied.Dashboards[i] = d.Clone()
+		}
+		copied.Stories = slices.Clone(sheet.Stories)
+		for i, s := range copied.Stories {
+			copied.Stories[i] = s.Clone()
+		}
+		copied.Charts = slices.Clone(sheet.Charts)
+		for i, c := range copied.Charts {
+			copied.Charts[i].Hierarchy = c.Hierarchy.Clone()
+			copied.Charts[i].Map = c.Map.Clone()
+			copied.Charts[i].Graph = c.Graph.Clone()
+			copied.Charts[i].Distribution = c.Distribution.Clone()
+			copied.Charts[i].Subtotals = slices.Clone(c.Subtotals)
+			if c.Market != nil {
+				m := *c.Market
+				copied.Charts[i].Market = &m
+			}
+			copied.Charts[i].Scale = c.Scale.Clone()
+			copied.Charts[i].Points = slices.Clone(c.Points)
+			copied.Charts[i].Series = slices.Clone(c.Series)
+		}
 		copied.Cells = make(map[string]string, len(sheet.Cells))
 		for ref, value := range sheet.Cells {
 			copied.Cells[ref] = value

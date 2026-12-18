@@ -28,16 +28,42 @@ const (
 
 // WriteXLSX writes a workbook as an Office Open XML spreadsheet.
 func WriteXLSX(w io.Writer, wb *Workbook) error {
+	report, err := WriteXLSXWithReport(w, wb)
+	if err != nil {
+		return err
+	}
+	return report.strict()
+}
+
+// WriteXLSXWithReport returns a loss ledger for callers that review the
+// conversion before publishing the generated archive.
+func WriteXLSXWithReport(w io.Writer, wb *Workbook) (XLSXReport, error) {
+	report := XLSXReport{Losses: []XLSXLoss{}}
+	err := writeXLSX(w, wb, &report)
+	return report, err
+}
+
+func writeXLSX(w io.Writer, wb *Workbook, report *XLSXReport) error {
 	z := zip.NewWriter(w)
 	styles := newStyleTable()
 	e := NewEvaluator(wb)
+	var drawings strings.Builder
+	drawingBudget := maxXLSXTotal
 	for i := range wb.Sheets {
-		if err := writeSheetPart(z, e, wb, i, styles); err != nil {
+		for _, a := range wb.Sheets[i].Analyses {
+			report.loss(wb.Sheets[i].Name, a.ID, "analysis_recipe", "Saved analysis recipes are omitted. The source cells are exported")
+		}
+		if len(wb.Sheets[i].Charts) > 0 {
+			if err := writeDrawings(z, wb, i, &drawings, report, &drawingBudget); err != nil {
+				return err
+			}
+		}
+		if err := writeSheetPart(z, e, wb, i, styles, report); err != nil {
 			return err
 		}
 	}
 	parts := []struct{ name, body string }{
-		{"[Content_Types].xml", contentTypes(len(wb.Sheets))},
+		{"[Content_Types].xml", contentTypes(len(wb.Sheets), drawings.String())},
 		{"_rels/.rels", xml.Header + `<Relationships xmlns="` + nsPackageRels + `"><Relationship Id="rId1" Type="` + relOfficeDoc + `" Target="xl/workbook.xml"/></Relationships>`},
 		{"xl/workbook.xml", workbookPart(wb)},
 		{"xl/_rels/workbook.xml.rels", workbookRels(len(wb.Sheets))},
@@ -55,7 +81,7 @@ func WriteXLSX(w io.Writer, wb *Workbook) error {
 	return z.Close()
 }
 
-func contentTypes(sheets int) string {
+func contentTypes(sheets int, drawings string) string {
 	var out strings.Builder
 	out.WriteString(xml.Header + `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">` +
 		`<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>` +
@@ -65,6 +91,7 @@ func contentTypes(sheets int) string {
 	for i := 1; i <= sheets; i++ {
 		fmt.Fprintf(&out, `<Override PartName="/xl/worksheets/sheet%d.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`, i)
 	}
+	out.WriteString(drawings)
 	out.WriteString(`</Types>`)
 	return out.String()
 }
@@ -100,7 +127,7 @@ func workbookRels(sheets int) string {
 	return out.String()
 }
 
-func writeSheetPart(z *zip.Writer, e *Evaluator, wb *Workbook, index int, styles *styleTable) error {
+func writeSheetPart(z *zip.Writer, e *Evaluator, wb *Workbook, index int, styles *styleTable, report *XLSXReport) error {
 	sheet := wb.Sheets[index]
 	part, err := z.Create(fmt.Sprintf("xl/worksheets/sheet%d.xml", index+1))
 	if err != nil {
@@ -192,6 +219,7 @@ func writeSheetPart(z *zip.Writer, e *Evaluator, wb *Workbook, index int, styles
 			}
 		}
 	}
+	var sparks []xlsxSpark
 	var scratch [64]byte
 	row := -1
 	for _, cell := range positions {
@@ -210,11 +238,19 @@ func writeSheetPart(z *zip.Writer, e *Evaluator, wb *Workbook, index int, styles
 			}
 			out.WriteByte('>')
 		}
+		raw := idx.raw[packCellPos(cell)]
+		spark, ok, err := exportSpark(e, index, cell, raw, report)
+		if err != nil {
+			return err
+		}
+		if ok {
+			sparks = append(sparks, spark)
+		}
 		styleIdx := 0
 		if styled != nil {
 			styleIdx = styles.index(styled[cell])
 		}
-		writeCell(out, e, idx, index, cell, styleIdx, &scratch)
+		writeCell(out, e, idx, index, cell, styleIdx, ok, &scratch)
 	}
 	if row >= 0 {
 		out.WriteString(`</row>`)
@@ -223,11 +259,15 @@ func writeSheetPart(z *zip.Writer, e *Evaluator, wb *Workbook, index int, styles
 	if sheet.Print.FitWidth {
 		out.WriteString(`<pageSetup fitToWidth="1" fitToHeight="0"/>`)
 	}
+	if len(sheet.Charts) > 0 {
+		out.WriteString(`<drawing r:id="rId1"/>`)
+	}
+	writeSparks(out, sparks)
 	out.WriteString(`</worksheet>`)
 	return out.Flush()
 }
 
-func writeCell(out *bufio.Writer, e *Evaluator, idx *sheetIndex, index int, cell Cell, style int, scratch *[64]byte) {
+func writeCell(out *bufio.Writer, e *Evaluator, idx *sheetIndex, index int, cell Cell, style int, spark bool, scratch *[64]byte) {
 	raw := idx.raw[packCellPos(cell)]
 	out.WriteString(`<c r="`)
 	out.Write(appendCellRef(scratch[:0], cell))
@@ -237,7 +277,7 @@ func writeCell(out *bufio.Writer, e *Evaluator, idx *sheetIndex, index int, cell
 		out.Write(strconv.AppendInt(scratch[:0], int64(style), 10))
 		out.WriteByte('"')
 	}
-	if raw == "" {
+	if raw == "" || spark {
 		out.WriteString(`/>`)
 		return
 	}

@@ -39,14 +39,12 @@ func TestXLSXWorkbookFeaturesReopen(t *testing.T) {
  <dataValidation type="decimal" operator="between" sqref="B2:B3"><formula1>0</formula1><formula2>50</formula2></dataValidation></dataValidations>
  <pageSetup fitToHeight="0"/><drawing r:id="draw"/></worksheet>`)
 	add("worksheets/_rels/records.xml.rels", `<Relationships><Relationship Id="draw" Type="`+nsRelationships+`/drawing" Target="../drawings/d.xml"/></Relationships>`)
-	add("drawings/d.xml", `<wsDr xmlns:r="`+nsRelationships+`"><twoCellAnchor><graphicFrame><graphic><graphicData><chart r:id="plot"/></graphicData></graphic></graphicFrame></twoCellAnchor>
- <oneCellAnchor><graphicFrame><graphic><graphicData><chart r:id="outside"/></graphicData></graphic></graphicFrame></oneCellAnchor></wsDr>`)
-	add("drawings/_rels/d.xml.rels", `<Relationships><Relationship Id="plot" Type="`+nsRelationships+`/chart" Target="/xl/charts/c.xml"/>
- <Relationship Id="outside" Type="`+nsRelationships+`/chart" TargetMode="External" Target="/xl/charts/c.xml"/></Relationships>`)
-	add("charts/c.xml", `<chartSpace><chart><title><tx><rich><p><r><t>Sales report</t></r></p></rich></tx></title>
- <plotArea><barChart><ser><tx><strRef><f>'Sales data'!$B$1</f></strRef></tx>
+	add("drawings/d.xml", `<wsDr xmlns="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:r="`+nsRelationships+`"><twoCellAnchor><from><col>4</col><colOff>0</colOff><row>1</row><rowOff>0</rowOff></from><to><col>10</col><colOff>0</colOff><row>14</row><rowOff>0</rowOff></to><graphicFrame><nvGraphicFramePr><cNvPr id="2" name="Sales chart"/></nvGraphicFramePr><graphic><graphicData><chart xmlns="http://schemas.openxmlformats.org/drawingml/2006/chart" r:id="plot"/></graphicData></graphic></graphicFrame></twoCellAnchor></wsDr>`)
+	add("drawings/_rels/d.xml.rels", `<Relationships><Relationship Id="plot" Type="`+nsRelationships+`/chart" Target="/xl/charts/c.xml"/></Relationships>`)
+	add("charts/c.xml", `<chartSpace xmlns="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><chart><title><tx><rich><a:p><a:r><a:t>Sales report</a:t></a:r></a:p></rich></tx></title>
+ <plotArea><barChart><barDir val="col"/><grouping val="clustered"/><ser><idx val="0"/><order val="0"/><tx><strRef><f>'Sales data'!$B$1</f></strRef></tx>
  <cat><numRef><f>'Sales data'!$A$2:$A$3</f></numRef></cat>
- <val><numRef><f>'Sales data'!$B$2:$B$3</f></numRef></val></ser></barChart></plotArea></chart></chartSpace>`)
+ <val><numRef><f>'Sales data'!$B$2:$B$3</f></numRef></val></ser><axId val="1"/><axId val="2"/></barChart><catAx><axId val="1"/><axPos val="b"/><crossAx val="2"/></catAx><valAx><axId val="2"/><axPos val="l"/><crossAx val="1"/></valAx></plotArea></chart></chartSpace>`)
 	if err := z.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +66,7 @@ func TestXLSXWorkbookFeaturesReopen(t *testing.T) {
 	if st := sheet.Styles["A2"]; st.Bold || !st.Italic || st.Underline {
 		t.Errorf("font toggles: %+v", st)
 	}
-	if !reflect.DeepEqual(sheet.Charts, []Chart{{ID: "xlsx-1", Type: "bar", Range: "A1:B3", Title: "Sales report"}}) {
+	if len(sheet.Charts) != 1 || sheet.Charts[0].ID != "xlsx-1" || sheet.Charts[0].Type != "column" || sheet.Charts[0].Range != "A1:B3" || sheet.Charts[0].Title != "Sales report" || sheet.Charts[0].Schema != ChartSchema {
 		t.Errorf("charts: %+v", sheet.Charts)
 	}
 	if !reflect.DeepEqual(sheet.Conditional, []Conditional{{Range: "B2:B3", Op: "gt", Value: "14", Style: Style{Fill: "#f2e48c"}}}) {

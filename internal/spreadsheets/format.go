@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"slices"
 	"sort"
 	"strconv"
@@ -29,6 +30,9 @@ type Meta struct {
 }
 
 type SheetMeta struct {
+	Analyses    []AnalysisSpec   `yaml:"analyses,omitempty"`
+	Dashboards  []DashboardSpec  `yaml:"dashboards,omitempty"`
+	Stories     []StorySpec      `yaml:"stories,omitempty"`
 	Name        string           `yaml:"name"`
 	RTL         bool             `yaml:"rtl,omitempty"`
 	Cols        map[string]int   `yaml:"cols,omitempty"`
@@ -74,7 +78,8 @@ func Encode(w *Workbook) (Meta, string) {
 func sheetMetaOf(sheet *Sheet) SheetMeta {
 	item := SheetMeta{
 		Name: sheet.Name, RTL: sheet.RTL, Cols: sheet.Cols, Rows: sheet.Rows, Styles: sheet.Styles,
-		Validation: sheet.Validation, Conditional: sheet.Conditional, Charts: sheet.Charts, Extra: sheet.Extra,
+		Validation: sheet.Validation, Conditional: sheet.Conditional, Charts: sheet.Charts,
+		Analyses: sheet.Analyses, Dashboards: sheet.Dashboards, Stories: sheet.Stories, Extra: sheet.Extra,
 	}
 	if sheet.Freeze != (Freeze{}) {
 		freeze := sheet.Freeze
@@ -112,8 +117,21 @@ func StoredValidated(w *Workbook) (string, error) {
 		if sheet == nil {
 			return "", fmt.Errorf("sheet %d is missing", i+1)
 		}
+		migrateCharts(sheet)
 		if err := w.ValidateSheetName(sheet.Name, i); err != nil {
 			return "", err
+		}
+		if err := validateSheetAnalyses(sheet); err != nil {
+			return "", err
+		}
+		if err := validateSheetCharts(sheet); err != nil {
+			return "", fmt.Errorf("%s: %w", sheet.Name, err)
+		}
+		if err := validateSheetDashboards(sheet); err != nil {
+			return "", fmt.Errorf("%s: %w", sheet.Name, err)
+		}
+		if err := validateSheetStories(sheet); err != nil {
+			return "", fmt.Errorf("%s: %w", sheet.Name, err)
 		}
 	}
 	if w.Active < 0 || w.Active >= len(w.Sheets) {
@@ -259,6 +277,9 @@ func Decode(meta Meta, body string) *Workbook {
 				sheet.Name = m.Name
 			}
 			sheet.RTL, sheet.Cols, sheet.Rows, sheet.Styles = m.RTL, m.Cols, m.Rows, m.Styles
+			sheet.Analyses = m.Analyses
+			sheet.Dashboards = m.Dashboards
+			sheet.Stories = m.Stories
 			sheet.Validation, sheet.Conditional, sheet.Charts, sheet.Extra = m.Validation, m.Conditional, m.Charts, m.Extra
 			if m.Freeze != nil {
 				sheet.Freeze = *m.Freeze
@@ -267,6 +288,7 @@ func Decode(meta Meta, body string) *Workbook {
 				sheet.Print = *m.Print
 			}
 		}
+		migrateCharts(sheet)
 		sheet.Name = uniqueSheetName(sheet.Name, names, i)
 		w.Sheets = append(w.Sheets, sheet)
 	}
@@ -413,17 +435,119 @@ type storedPrint struct {
 	RepeatRows int  `json:"repeat_rows,omitempty"`
 }
 
+func jsonKnownKeys(t reflect.Type) map[string]struct{} {
+	keys := make(map[string]struct{}, t.NumField())
+	for i := 0; i < t.NumField(); i++ {
+		f := t.Field(i)
+		if f.Name == "Extra" {
+			continue
+		}
+		tag := f.Tag.Get("json")
+		if tag == "" || tag == "-" {
+			continue
+		}
+		name, _, _ := strings.Cut(tag, ",")
+		if name != "" {
+			keys[name] = struct{}{}
+		}
+	}
+	return keys
+}
+
+type storedChart Chart
+
+var storedChartKnownKeys = jsonKnownKeys(reflect.TypeOf(Chart{}))
+
+func (c storedChart) MarshalJSON() ([]byte, error) {
+	v := Chart(c)
+	extra := v.Extra
+	v.Extra = nil
+	return marshalJSONWithExtra(v, extra)
+}
+
+func (c *storedChart) UnmarshalJSON(data []byte) error {
+	var v Chart
+	if err := unmarshalJSONWithExtra(data, &v, storedChartKnownKeys, &v.Extra); err != nil {
+		return err
+	}
+	*c = storedChart(v)
+	return nil
+}
+
+type storedAnalysis AnalysisSpec
+
+var storedAnalysisKnownKeys = jsonKnownKeys(reflect.TypeOf(AnalysisSpec{}))
+
+func (a storedAnalysis) MarshalJSON() ([]byte, error) {
+	v := AnalysisSpec(a)
+	extra := v.Extra
+	v.Extra = nil
+	return marshalJSONWithExtra(v, extra)
+}
+
+func (a *storedAnalysis) UnmarshalJSON(data []byte) error {
+	var v AnalysisSpec
+	if err := unmarshalJSONWithExtra(data, &v, storedAnalysisKnownKeys, &v.Extra); err != nil {
+		return err
+	}
+	*a = storedAnalysis(v)
+	return nil
+}
+
+type storedDashboard DashboardSpec
+
+var storedDashboardKnownKeys = jsonKnownKeys(reflect.TypeOf(DashboardSpec{}))
+
+func (d storedDashboard) MarshalJSON() ([]byte, error) {
+	v := DashboardSpec(d)
+	extra := v.Extra
+	v.Extra = nil
+	return marshalJSONWithExtra(v, extra)
+}
+
+func (d *storedDashboard) UnmarshalJSON(data []byte) error {
+	var v DashboardSpec
+	if err := unmarshalJSONWithExtra(data, &v, storedDashboardKnownKeys, &v.Extra); err != nil {
+		return err
+	}
+	*d = storedDashboard(v)
+	return nil
+}
+
+type storedStory StorySpec
+
+var storedStoryKnownKeys = jsonKnownKeys(reflect.TypeOf(StorySpec{}))
+
+func (s storedStory) MarshalJSON() ([]byte, error) {
+	v := StorySpec(s)
+	extra := v.Extra
+	v.Extra = nil
+	return marshalJSONWithExtra(v, extra)
+}
+
+func (s *storedStory) UnmarshalJSON(data []byte) error {
+	var v StorySpec
+	if err := unmarshalJSONWithExtra(data, &v, storedStoryKnownKeys, &v.Extra); err != nil {
+		return err
+	}
+	*s = storedStory(v)
+	return nil
+}
+
 type storedSheetMetaWire struct {
-	Name        string           `json:"name"`
-	RTL         bool             `json:"rtl,omitempty"`
-	Cols        map[string]int   `json:"cols,omitempty"`
-	Rows        map[string]int   `json:"rows,omitempty"`
-	Freeze      *storedFreeze    `json:"freeze,omitempty"`
-	Styles      map[string]Style `json:"styles,omitempty"`
-	Validation  []Validation     `json:"validation,omitempty"`
-	Conditional []Conditional    `json:"conditional,omitempty"`
-	Charts      []Chart          `json:"charts,omitempty"`
-	Print       *storedPrint     `json:"print,omitempty"`
+	Analyses    []storedAnalysis  `json:"analyses,omitempty"`
+	Dashboards  []storedDashboard `json:"dashboards,omitempty"`
+	Stories     []storedStory     `json:"stories,omitempty"`
+	Name        string            `json:"name"`
+	RTL         bool              `json:"rtl,omitempty"`
+	Cols        map[string]int    `json:"cols,omitempty"`
+	Rows        map[string]int    `json:"rows,omitempty"`
+	Freeze      *storedFreeze     `json:"freeze,omitempty"`
+	Styles      map[string]Style  `json:"styles,omitempty"`
+	Validation  []Validation      `json:"validation,omitempty"`
+	Conditional []Conditional     `json:"conditional,omitempty"`
+	Charts      []storedChart     `json:"charts,omitempty"`
+	Print       *storedPrint      `json:"print,omitempty"`
 }
 
 type storedSheetMeta struct {
@@ -432,6 +556,7 @@ type storedSheetMeta struct {
 }
 
 var storedSheetKnownKeys = map[string]struct{}{
+	"analyses": {}, "dashboards": {}, "stories": {},
 	"name": {}, "rtl": {}, "cols": {}, "rows": {}, "freeze": {},
 	"styles": {}, "validation": {}, "conditional": {}, "charts": {}, "print": {},
 }
@@ -547,9 +672,33 @@ func JoinStored(meta Meta, body string) (string, error) {
 			sm := storedSheetMeta{
 				wire: storedSheetMetaWire{
 					Name: s.Name, RTL: s.RTL, Cols: s.Cols, Rows: s.Rows,
-					Styles: s.Styles, Validation: s.Validation, Conditional: s.Conditional, Charts: s.Charts,
+					Styles: s.Styles, Validation: s.Validation, Conditional: s.Conditional,
 				},
 				extra: s.Extra,
+			}
+			if len(s.Analyses) > 0 {
+				sm.wire.Analyses = make([]storedAnalysis, len(s.Analyses))
+				for j, a := range s.Analyses {
+					sm.wire.Analyses[j] = storedAnalysis(a)
+				}
+			}
+			if len(s.Dashboards) > 0 {
+				sm.wire.Dashboards = make([]storedDashboard, len(s.Dashboards))
+				for j, d := range s.Dashboards {
+					sm.wire.Dashboards[j] = storedDashboard(d)
+				}
+			}
+			if len(s.Stories) > 0 {
+				sm.wire.Stories = make([]storedStory, len(s.Stories))
+				for j, st := range s.Stories {
+					sm.wire.Stories[j] = storedStory(st)
+				}
+			}
+			if len(s.Charts) > 0 {
+				sm.wire.Charts = make([]storedChart, len(s.Charts))
+				for j, c := range s.Charts {
+					sm.wire.Charts[j] = storedChart(c)
+				}
 			}
 			if s.Freeze != nil {
 				sm.wire.Freeze = &storedFreeze{Rows: s.Freeze.Rows, Cols: s.Freeze.Cols}
@@ -596,8 +745,32 @@ func SplitStored(stored string) (Meta, string) {
 		for i, sm := range wire.wire.Sheets {
 			s := SheetMeta{
 				Name: sm.wire.Name, RTL: sm.wire.RTL, Cols: sm.wire.Cols, Rows: sm.wire.Rows,
-				Styles: sm.wire.Styles, Validation: sm.wire.Validation, Conditional: sm.wire.Conditional, Charts: sm.wire.Charts,
+				Styles: sm.wire.Styles, Validation: sm.wire.Validation, Conditional: sm.wire.Conditional,
 				Extra: sm.extra,
+			}
+			if len(sm.wire.Analyses) > 0 {
+				s.Analyses = make([]AnalysisSpec, len(sm.wire.Analyses))
+				for j, a := range sm.wire.Analyses {
+					s.Analyses[j] = AnalysisSpec(a)
+				}
+			}
+			if len(sm.wire.Dashboards) > 0 {
+				s.Dashboards = make([]DashboardSpec, len(sm.wire.Dashboards))
+				for j, d := range sm.wire.Dashboards {
+					s.Dashboards[j] = DashboardSpec(d)
+				}
+			}
+			if len(sm.wire.Stories) > 0 {
+				s.Stories = make([]StorySpec, len(sm.wire.Stories))
+				for j, st := range sm.wire.Stories {
+					s.Stories[j] = StorySpec(st)
+				}
+			}
+			if len(sm.wire.Charts) > 0 {
+				s.Charts = make([]Chart, len(sm.wire.Charts))
+				for j, c := range sm.wire.Charts {
+					s.Charts[j] = Chart(c)
+				}
 			}
 			if sm.wire.Freeze != nil {
 				s.Freeze = &Freeze{Rows: sm.wire.Freeze.Rows, Cols: sm.wire.Freeze.Cols}

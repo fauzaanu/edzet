@@ -4,6 +4,9 @@
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
 import * as trail$0 from "../browser/trail/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import * as spreadsheets$0 from "../spreadsheets/models.js";
 
 /**
  * BrowserAdBlockStatus reports the built-in ad blocker status and counters for
@@ -345,6 +348,15 @@ export interface BrowserViewportRect {
     "width": number;
     "height": number;
     "dpr": number;
+}
+
+/**
+ * DesktopStoryExport carries the exported static SVG or HTML story file
+ * together with its explicit data audit report.
+ */
+export interface DesktopStoryExport {
+    "file": SpreadsheetExport;
+    "dataAudit": spreadsheets$0.ExportDataAudit;
 }
 
 /**

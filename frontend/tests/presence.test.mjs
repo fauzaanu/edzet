@@ -199,3 +199,46 @@ test('block navigation distinguishes repeated text and includes nested blocks', 
   const nested = '> Quoted paragraph.\n\nNext.'
   assert.equal(helpers.blockOffset(nested, { index: 2 }), nested.indexOf('Next.'))
 })
+
+test('chart calls follow the sheet and chart during dispatch without changing the chat target', () => {
+  const scope = { projectId: 'p', documentId: 'note' }
+  presence.start('charts', 'chat', 'codex', scope)
+  for (const [name, fields] of Object.entries({
+    run_analysis: { range: 'A1:O203' }, get_analysis: { range: 'B1:C6' }, list_charts: {}, get_chart: { chartId: 'sales' }, profile_range: { range: 'A1:O203' },
+    preview_chart: { range: 'A1:O203', chartId: 'sales' },
+    apply_chart_changes: { chartId: 'sales' }, export_chart: { chartId: 'sales' },
+  })) {
+    const event = { runId: 'charts', callId: name, toolName: 'edzet_' + name, scope,
+      arguments: args({ id: 'book', sheet: 'ބަޖެޓް', ...fields }), status: 'Running' }
+    presence.follow(event, 'p')
+    assert.equal(presence.request.documentId, 'book')
+    assert.deepEqual(presence.focus('book').item, { sheet: 'ބަޖެޓް', ...fields })
+    assert.equal(presence.runs.charts.scope.documentId, 'note')
+    assert.equal(helpers.callMode(event.toolName), name === 'apply_chart_changes' ? 'write' : 'read')
+    presence.settle(name)
+    presence.follow({ ...event, status: 'Done', scope: { projectId: 'p' } }, 'p')
+  }
+  assert.deepEqual(helpers.callTarget('edzet_apply_chart_changes', args({ id: 'book',
+    changes: [{ chartId: 'sales', range: 'Data!B2:D9' }] })).item,
+  { sheet: 'Data', chartId: 'sales', range: 'B2:D9' })
+  assert.deepEqual(helpers.callTarget('edzet_apply_chart_changes', args({ id: 'book',
+    changes: [{ chartId: 'monthly', range: "'Sales, Q2'!B2:B9, D2:E9" }] })).item,
+  { sheet: 'Sales, Q2', chartId: 'monthly', range: 'B2:B9' })
+  for (const [name, fields] of [['run_analysis', { spec: { range: 'A1:B7' } }], ['preview_chart', { analyses: [{ spec: { range: 'A1:B7' } }] }]]) {
+    assert.deepEqual(helpers.callTarget('edzet_' + name, args({ id: 'book', sheet: 'Data', ...fields })).item,
+      { sheet: 'Data', range: 'A1:B7' })
+  }
+  presence.end('charts')
+})
+
+test('chart follow targets the owner without highlighting a different sheet’s coordinates', () => {
+  for (const [name, props] of [
+    ['edzet_apply_chart_changes', { changes: [{ chartId: 'totals', sourceSheet: 'Data', range: 'B2:B9,D2:E9' }] }],
+    ['edzet_preview_chart', { chartId: 'totals', sourceSheet: 'Data', range: 'B2:E9' }],
+  ]) {
+    assert.deepEqual(helpers.callTarget(name, args({ id: 'book', sheet: 'Dashboard', ...props })).item,
+      { sheet: 'Dashboard', chartId: 'totals' })
+  }
+  assert.deepEqual(helpers.callTarget('edzet_preview_chart', args({ id: 'book', sheet: 'Dashboard', chartId: 'local',
+    sourceSheet: 'dashboard', range: 'C2:C9,F2:G9' })).item, { sheet: 'Dashboard', chartId: 'local', range: 'C2:C9' })
+})

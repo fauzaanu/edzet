@@ -1,10 +1,13 @@
 package mcp
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 
 	"edzet/internal/ai"
+	"edzet/internal/model"
+	"edzet/internal/spreadsheets"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -172,4 +175,129 @@ func followResult(name string, result *sdk.CallToolResult) string {
 		return target.DocumentIDs[len(target.DocumentIDs)-1]
 	}
 	return target.ID
+}
+
+// Chart activity can include descriptions, labels, a destination and a retry
+// key. Only forward navigation coordinates on either event stream. Check the
+// actual run grant before asking the desktop to reveal a document.
+func chartActivity(ctx context.Context, cat *toolCatalog, name string, raw json.RawMessage, redact func(string) string) (string, bool) {
+	switch name {
+	case "edzet_run_analysis", "edzet_get_analysis", "edzet_list_charts", "edzet_get_chart", "edzet_profile_range", "edzet_preview_chart", "edzet_apply_chart_changes", "edzet_export_chart",
+		"edzet_list_dashboards", "edzet_evaluate_dashboard", "edzet_preview_dashboard", "edzet_apply_dashboard_changes", "edzet_export_story":
+	default:
+		return "", false
+	}
+	entry := cat.byName[name]
+	if entry == nil || !cat.available(entry) || cat.workspace == nil {
+		return "{}", true
+	}
+	var in struct {
+		ID          string                  `json:"id"`
+		Sheet       string                  `json:"sheet,omitempty"`
+		Range       string                  `json:"range,omitempty"`
+		ChartID     string                  `json:"chartId,omitempty"`
+		DashboardID string                  `json:"dashboardId,omitempty"`
+		StoryID     string                  `json:"storyId,omitempty"`
+		Background  bool                    `json:"background,omitempty"`
+		Spec        *struct{ Range string } `json:"spec,omitempty"`
+		AnalysisID  string                  `json:"analysisId,omitempty"`
+		Analyses    []struct {
+			AnalysisID string
+			Spec       *struct{ Range string }
+		} `json:"analyses,omitempty"`
+		Dashboards []struct {
+			DashboardID string `json:"dashboardId,omitempty"`
+		} `json:"dashboards,omitempty"`
+		Stories []struct {
+			StoryID string `json:"storyId,omitempty"`
+		} `json:"stories,omitempty"`
+		Changes []struct {
+			ChartID, Range string
+			SourceSheet    *string
+		} `json:"changes,omitempty"`
+	}
+	if json.Unmarshal(raw, &in) != nil || in.Background || in.ID == "" {
+		return "{}", true
+	}
+	doc, err := cat.workspace.GetDocument(ctx, in.ID)
+	if err != nil || doc.Kind != model.DocumentSpreadsheet || cat.run != nil && cat.run.ProjectID != "" && cat.run.ProjectID != doc.ProjectID {
+		return "{}", true
+	}
+	if _, err := targetProject(ctx, cat.workspace, doc.ProjectID); err != nil {
+		return "{}", true
+	}
+	var (
+		parsedMeta spreadsheets.Meta
+		haveMeta   bool
+	)
+	loadMeta := func() spreadsheets.Meta {
+		if !haveMeta {
+			parsedMeta, _ = spreadsheets.SplitStored(doc.Body)
+			haveMeta = true
+		}
+		return parsedMeta
+	}
+	if in.Sheet == "" {
+		meta := loadMeta()
+		if meta.Active >= 0 && meta.Active < len(meta.Sheets) {
+			in.Sheet = meta.Sheets[meta.Active].Name
+		}
+	}
+	if len(in.Analyses) > 0 {
+		in.Spec = in.Analyses[0].Spec
+		in.AnalysisID = in.Analyses[0].AnalysisID
+	}
+	if in.Spec != nil {
+		in.Range = in.Spec.Range
+	} else if in.AnalysisID != "" {
+		meta := loadMeta()
+		for _, owner := range meta.Sheets {
+			if !strings.EqualFold(owner.Name, in.Sheet) {
+				continue
+			}
+			for _, a := range owner.Analyses {
+				if a.ID == in.AnalysisID {
+					in.Range = a.Range
+					break
+				}
+			}
+		}
+	}
+	in.Spec = nil
+	in.Analyses = nil
+	in.AnalysisID = ""
+	if len(in.Dashboards) > 0 && in.DashboardID == "" {
+		in.DashboardID = in.Dashboards[0].DashboardID
+	}
+	if len(in.Stories) > 0 && in.StoryID == "" {
+		in.StoryID = in.Stories[0].StoryID
+	}
+	in.Dashboards = nil
+	in.Stories = nil
+	if len(in.Changes) > 0 {
+		first := in.Changes[0]
+		in.ChartID, in.Range = first.ChartID, first.Range
+		// The chart stays on the owner tab. A source on another tab cannot
+		// be highlighted in the owner grid without pointing at unrelated cells.
+		if first.SourceSheet != nil {
+			if *first.SourceSheet != "" && !strings.EqualFold(*first.SourceSheet, in.Sheet) {
+				in.Range = ""
+			}
+		} else if in.Range != "" && first.ChartID != "" {
+			meta, _ := spreadsheets.SplitStored(doc.Body)
+			for _, owner := range meta.Sheets {
+				if !strings.EqualFold(owner.Name, in.Sheet) {
+					continue
+				}
+				for _, c := range owner.Charts {
+					if c.ID == first.ChartID && c.SourceSheet != "" && !strings.EqualFold(c.SourceSheet, in.Sheet) {
+						in.Range = ""
+					}
+				}
+			}
+		}
+		in.Changes = nil
+	}
+	data, _ := json.Marshal(in)
+	return ai.RedactArguments(data, redact), true
 }

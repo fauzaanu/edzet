@@ -26,7 +26,7 @@
   import { dimensions } from '../presentations/deck'
   import SlideView from '../presentations/SlideView.svelte'
   import ChartView from '../spreadsheets/ChartView.svelte'
-  import type { ChartType } from '../spreadsheets/chart'
+  import { canvasChartPreview } from './chartPreview'
   import { browserStore } from '../stores/browser.svelte'
   import { studio } from '../stores/workspace.svelte'
   import {
@@ -932,10 +932,12 @@
         {:else if card.cardKind === 'spreadsheet'}
           {#if preview?.spreadsheet?.chart}
             {@const ch = preview.spreadsheet.chart}
+            {@const chartViewData = canvasChartPreview(ch)}
             <div class="chart-card-body">
               <ChartView
-                data={{ labels: ch.labels, series: ch.series }}
-                type={ch.type as ChartType}
+                data={chartViewData.data}
+                type={chartViewData.type}
+                plot={chartViewData.plot}
                 title={ch.title || ''}
               />
             </div>

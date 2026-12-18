@@ -2,6 +2,7 @@
 // (formula.go, value.go, evaluate.go, functions.go) so the grid recalculates
 // instantly and agrees with the values AI tools and exports see. Both engines
 // run internal/spreadsheets/testdata/formulas.json.
+import { sparklineKind, sparklineScale, type Sparkline } from './sparkline'
 import {
   MAX_COLUMNS, MAX_ROWS, cellRef, columnIndex, columnName, normalizeRange, parseRef, quoteSheet,
   type Cell, type Range,
@@ -19,7 +20,7 @@ export function isErrorValue(text: string): boolean {
 export type Value =
   | { kind: 'empty' }
   | { kind: 'number'; num: number }
-  | { kind: 'text'; text: string }
+  | { kind: 'text'; text: string; sparkline?: Sparkline }
   | { kind: 'bool'; bool: boolean }
   | { kind: 'error'; text: string }
 
@@ -37,7 +38,8 @@ function numberResult(n: number): Value {
 export function round15(n: number): number {
   if (n === 0 || !Number.isFinite(n)) return n
   if (Math.trunc(n) === n && Math.abs(n) < 1e15) return n
-  return Number(n.toPrecision(15))
+  const rounded = Number(n.toPrecision(15))
+  return Number.isFinite(rounded) ? rounded : n
 }
 
 /** A number as text: 15 significant digits, exponent form beyond 1e21 and below 1e-6. */
@@ -1297,6 +1299,38 @@ function side(left: boolean): Fn {
 }
 
 const functions: Record<string, Fn> = {
+  SPARKLINE: (e, sheet, args) => {
+    if (!arity(args, 1, 4) || args.length === 3) return fail(ERR.value)
+    const range = e.rangeArg(sheet, args[0])
+    if (isValue(range)) return scalar(range)
+    const rows = refRows(range)
+    const cols = refCols(range)
+    if (rows > 1 && cols > 1) return fail(ERR.value)
+    const length = Math.max(rows, cols)
+    if (length > 256) return fail(ERR.num)
+    const name = args.length > 1 ? textArg(e, sheet, args[1]) : 'line'
+    if (typeof name !== 'string') return scalar(name)
+    const kind = sparklineKind(name)
+    if (!kind) return fail(ERR.value)
+    const values = Array.from({ length }, (_, i) => {
+      const v = e.at(range, Math.floor(i / cols), i % cols)
+      return v.kind === 'number' ? v.num : null
+    })
+    if (values.every(v => v === null)) return fail(ERR.na)
+    let limits: [number, number] | undefined
+    if (args.length === 4) {
+      const a = numberArg(e, sheet, args[2])
+      if (typeof a !== 'number') return scalar(a)
+      const b = numberArg(e, sheet, args[3])
+      if (typeof b !== 'number') return scalar(b)
+      limits = [a, b]
+    }
+    const scale = sparklineScale(kind, values, limits)
+    if (!scale) return fail(ERR.num)
+    const { min, max, count } = scale
+    const summary = `${kind} · values ${count}/${length} · gaps ${length - count} · scale ${numberText(min)} to ${numberText(max)}`
+    return scalar({ kind: 'text', text: summary, sparkline: { kind, values, min, max } })
+  },
   SUM: (e, sheet, args) => {
     const values = numbers(e, sheet, args)
     return Array.isArray(values) ? scalar(numberResult(round15(total(values)))) : scalar(values)

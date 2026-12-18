@@ -673,8 +673,8 @@ func TestCanvasParitySlidesChartsBrowserAndListCanvases(t *testing.T) {
 	if opts, err := w.ListCardTargets(ctx, wbDoc.ID); err != nil || len(opts.Charts) != 1 || opts.Charts[0].ID != "ch_rev" {
 		t.Fatalf("ListCardTargets charts = %+v, err=%v", opts, err)
 	}
-	if charts, _, err := w.ListCharts(ctx, wbDoc.ID, ""); err != nil || len(charts) != 1 || charts[0].ID != "ch_rev" {
-		t.Fatalf("ListCharts = %+v, err=%v", charts, err)
+	if list, err := w.ListCharts(ctx, ChartListRequest{ChartTarget: ChartTarget{ID: wbDoc.ID}, AllSheets: true}); err != nil || len(list.Charts) != 1 || list.Charts[0].ID != "ch_rev" || len(list.WorkbookCharts) != 1 || list.WorkbookCharts[0].SheetName != "Sales" {
+		t.Fatalf("ListCharts = %+v, err=%v", list, err)
 	}
 
 	// 3. Browser trail card preview & ListCardTargets.

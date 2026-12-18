@@ -84,12 +84,17 @@ func observeTools(server *sdk.Server, emit func(ai.Event), redact func(string) s
 				ctx = context.WithValue(ctx, delegationIDKey{}, event.CallID)
 				event.CallID = "delegate-" + event.CallID
 			}
+			coordinates, chart := chartActivity(ctx, cat, toolName, rawArgs, redact)
 			if emit != nil {
-				event.Arguments = ai.RedactArguments(rawArgs, argRedact)
+				if chart {
+					event.Arguments = coordinates
+				} else {
+					event.Arguments = ai.RedactArguments(rawArgs, argRedact)
+				}
 				emit(event)
 			}
 			live := ai.Event{Kind: "mcp", ToolName: event.ToolName, CallID: event.CallID, Status: event.Status}
-			if follow != nil {
+			if follow != nil && (!chart || coordinates != "{}") {
 				if cat.run != nil {
 					live.RunID = cat.run.RunID
 					live.Scope.ProjectID = cat.run.ProjectID
@@ -101,7 +106,9 @@ func observeTools(server *sdk.Server, emit func(ai.Event), redact func(string) s
 						ctx = browser.WithAgentProject(ctx, live.Scope.ProjectID)
 					}
 				}
-				if entry := cat.byName[toolName]; entry != nil && cat.available(entry) {
+				if chart {
+					live.Arguments = coordinates
+				} else if entry := cat.byName[toolName]; entry != nil && cat.available(entry) {
 					live.Arguments = followCoordinates(toolName, rawArgs, redact)
 				} else if entry == nil && toolName != searchToolName {
 					live.ToolName = "edzet_call_plugin_tool"
@@ -117,7 +124,7 @@ func observeTools(server *sdk.Server, emit func(ai.Event), redact func(string) s
 			if emit != nil {
 				emit(event)
 			}
-			if follow != nil {
+			if follow != nil && (!chart || coordinates != "{}") {
 				live.Status = event.Status
 				live.Arguments = ""
 				if event.Status == "Done" {

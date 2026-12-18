@@ -724,6 +724,14 @@ export interface SheetDiffItem {
      * added, removed, renamed, modified, unchanged
      */
     "status": string;
+    "changedAnalyses"?: number;
+    "analysisIds"?: string[] | null;
+    "changedCharts"?: number;
+    "chartIds"?: string[] | null;
+    "changedDashboards"?: number;
+    "dashboardIds"?: string[] | null;
+    "changedStories"?: number;
+    "storyIds"?: string[] | null;
     "changedCells": number;
     "truncated"?: boolean;
     "cells": CellDiffItem[] | null;
@@ -804,6 +812,10 @@ export interface SpreadsheetDiff {
     "sheetsAdded": string[] | null;
     "sheetsRemoved": string[] | null;
     "sheetsRenamed": SheetRename[] | null;
+    "totalChangedAnalyses"?: number;
+    "totalChangedCharts"?: number;
+    "totalChangedDashboards"?: number;
+    "totalChangedStories"?: number;
     "totalChangedCells": number;
     "sheets": SheetDiffItem[] | null;
 }

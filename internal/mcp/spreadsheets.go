@@ -17,12 +17,6 @@ type sheetList struct {
 	Sheets  []spreadsheets.SheetInfo `json:"sheets"`
 }
 
-type chartList struct {
-	ID      string                     `json:"id"`
-	Version int                        `json:"version"`
-	Charts  []app.SpreadsheetChartInfo `json:"charts"`
-}
-
 type versionedSheet struct {
 	ID      string `json:"id" jsonschema:"Spreadsheet document ID"`
 	Version int    `json:"version" jsonschema:"Expected spreadsheet version from the last read; a stale version is a conflict"`
@@ -53,14 +47,6 @@ func registerSpreadsheetTools(cat *toolCatalog, w *app.Workspace, e *app.Exports
 		sheets, version, err := w.ListSheets(ctx, in.ID)
 		return sheetList{ID: in.ID, Version: version, Sheets: sheets}, err
 	})
-	tool(cat, "spreadsheets", "list_charts", "List charts defined in a spreadsheet workbook (optionally filtered to one sheet), returning chart IDs, types, titles, ranges, and sheet names so they can be inspected or linked onto a Canvas board.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
-		ID      string `json:"id" jsonschema:"Spreadsheet document ID"`
-		Sheet   string `json:"sheet,omitempty" jsonschema:"Optional sheet name filter"`
-		ChartID string `json:"chartId,omitempty" jsonschema:"Optional chart ID to highlight in live desktop view"`
-	}) (chartList, error) {
-		charts, version, err := w.ListCharts(ctx, in.ID, in.Sheet)
-		return chartList{ID: in.ID, Version: version, Charts: charts}, err
-	})
 	tool(cat, "spreadsheets", "read_range", "Read an A1 range such as A1:D20, 'Sheet 2'!B:B or Data!A1. Returns evaluated display text row by row, and each non-empty cell's value and raw formula. Omit range for the used range. Results stop at maxCells (default 2000, at most 10000) and 1000 rows, with truncated set.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
 		ID       string `json:"id" jsonschema:"Spreadsheet document ID"`
 		Sheet    string `json:"sheet,omitempty" jsonschema:"Sheet name; omit for the active sheet or a sheet named in range"`
@@ -69,7 +55,7 @@ func registerSpreadsheetTools(cat *toolCatalog, w *app.Workspace, e *app.Exports
 	}) (app.RangeResult, error) {
 		return w.ReadRange(ctx, in.ID, in.Sheet, in.Range, in.MaxCells)
 	})
-	tool(cat, "spreadsheets", "write_range", "Write rows of raw cell input starting at the top-left cell of range, at the expected version. Input is a number, TRUE/FALSE, text, an ISO date, or a formula starting with = (SUM, AVERAGE, MIN, MAX, COUNT, COUNTA, IF, AND, OR, NOT, COUNTIF, SUMIF, SUMIFS, ROUND, ROUNDUP, ROUNDDOWN, ABS, IFERROR, CONCAT, LEN, TRIM, LEFT, RIGHT, MID, VLOOKUP, INDEX, MATCH). Prefix text with ' to keep it literal; an empty string clears a cell. Returns each changed cell's input before and after, its new value, and the new version. At most 5000 cells.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
+	tool(cat, "spreadsheets", "write_range", "Write rows of raw cell input starting at the top-left cell of range, at the expected version. Input is a number, TRUE/FALSE, text, an ISO date, or a formula starting with = (SUM, AVERAGE, MIN, MAX, COUNT, COUNTA, IF, AND, OR, NOT, COUNTIF, SUMIF, SUMIFS, ROUND, ROUNDUP, ROUNDDOWN, ABS, IFERROR, CONCAT, LEN, TRIM, LEFT, RIGHT, MID, VLOOKUP, INDEX, MATCH, SPARKLINE). Use SPARKLINE(A1:F1, \"column\", -10, 20) for up to 256 cells in one row or column. Kind defaults to line. Also supports bar (signed stacks) and winloss (fixed -1 to 1). Omit both limits for automatic scaling. Prefix text with ' to keep it literal; an empty string clears a cell. Returns each changed cell's input before and after, its new value, and the new version. At most 5000 cells.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
 		versionedSheet
 		Sheet  string     `json:"sheet,omitempty" jsonschema:"Sheet name; omit for the active sheet"`
 		Range  string     `json:"range" jsonschema:"Top-left cell or range, such as B2 or Data!B2"`
@@ -132,4 +118,6 @@ func registerSpreadsheetTools(cat *toolCatalog, w *app.Workspace, e *app.Exports
 		}
 		return sheetList{ID: created.ID, Version: created.Version, Sheets: created.Workbook.SheetInfos()}, nil
 	})
+
+	registerChartTools(cat, w, e)
 }

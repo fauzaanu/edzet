@@ -26,6 +26,54 @@ import * as presentations$0 from "../presentations/models.js";
 // @ts-ignore: Unused imports
 import * as spreadsheets$0 from "../spreadsheets/models.js";
 
+export interface AnalysisChange {
+    "op": string;
+    "analysisId": string;
+    "spec"?: spreadsheets$0.AnalysisSpec | null;
+    "previewHash"?: string;
+}
+
+export interface AnalysisDelta {
+    "op": string;
+    "analysisId": string;
+    "before"?: spreadsheets$0.AnalysisSpec | null;
+    "after"?: spreadsheets$0.AnalysisSpec | null;
+    "resultCount": number;
+}
+
+export interface AnalysisResult {
+    "visual"?: spreadsheets$0.AnalysisVisual | null;
+    "warnings"?: string[] | null;
+    "diagnostics"?: spreadsheets$0.RegressionDiagnostic[] | null;
+    "id": string;
+    "sheet": string;
+    "version": number;
+    "spec": spreadsheets$0.AnalysisSpec;
+    "profile": spreadsheets$0.AnalysisProfile;
+    "results": spreadsheets$0.AnalysisRow[] | null;
+    "total": number;
+    "offset": number;
+    "previewHash": string;
+    "sourceRows"?: number[] | null;
+    "sourceCount"?: number;
+    "sourceChanged"?: boolean;
+}
+
+/**
+ * AnalysisVisualRequest is desktop-only. A visual is pinned to the exact
+ * preview, including the document version, field roles and evaluated inputs.
+ */
+export interface AnalysisVisualRequest {
+    "id": string;
+    "sheet"?: string;
+    "background"?: boolean;
+    "version": number;
+    "spec": spreadsheets$0.AnalysisSpec;
+    "previewHash": string;
+    "index": number;
+    "offset": number;
+}
+
 export interface ApplyInlineRequest {
     "runId": string;
     "text": string;
@@ -194,6 +242,244 @@ export interface CardTrailNodeOption {
     "active"?: boolean;
 }
 
+export interface ChartApplied {
+    "id": string;
+    "version": number;
+    "sheet": string;
+    "revisionId": string;
+    "changedIds": string[] | null;
+    "changes": ChartEditSummary[] | null;
+    "warnings"?: string[] | null;
+}
+
+export interface ChartApplyRequest {
+    "id": string;
+    "sheet"?: string;
+    "background"?: boolean;
+    "version": number;
+    "changes"?: ChartChange[] | null;
+    "analyses"?: AnalysisChange[] | null;
+    "previewHash": string;
+    "idempotencyKey": string;
+}
+
+export interface ChartCellDelta {
+    "sheet"?: string;
+    "ref": string;
+    "raw": string;
+}
+
+/**
+ * ChartChange never accepts arbitrary object merges. Pointer fields distinguish
+ * leaving a property alone from explicitly clearing its value.
+ */
+export interface ChartChange {
+    "hierarchy"?: spreadsheets$0.HierarchyOptions | null;
+    "map"?: MapPatch | null;
+    "graph"?: spreadsheets$0.GraphOptions | null;
+    "radar"?: string | null;
+    "market"?: spreadsheets$0.MarketOptions | null;
+    "subtotals"?: string[] | null;
+    "distribution"?: spreadsheets$0.DistributionOptions | null;
+    "extend"?: boolean | null;
+    "orientation"?: string | null;
+    "sourceSheet"?: string | null;
+    "scale"?: spreadsheets$0.ChartScale | null;
+    "theme"?: string | null;
+    "points"?: spreadsheets$0.ChartPoint[] | null;
+    "spacing"?: string | null;
+    "hideMarkers"?: boolean | null;
+    "stacking"?: string | null;
+    "primaryTitle"?: string | null;
+    "secondaryTitle"?: string | null;
+    "series"?: SeriesPatch[] | null;
+    "op": string;
+    "chartId": string;
+    "sourceId"?: string;
+    "position"?: number | null;
+    "type"?: string | null;
+    "range"?: string | null;
+    "headers"?: string | null;
+    "title"?: string | null;
+    "description"?: string | null;
+}
+
+export interface ChartDelta {
+    "op": string;
+    "chartId": string;
+    "before"?: spreadsheets$0.Chart | null;
+    "after"?: spreadsheets$0.Chart | null;
+    "from"?: number | null;
+    "to"?: number | null;
+    "profile"?: spreadsheets$0.ChartPreview | null;
+}
+
+export interface ChartDetail {
+    "id": string;
+    "sheet": string;
+    "version": number;
+    "chart": spreadsheets$0.Chart;
+    "position": number;
+}
+
+/**
+ * A receipt names the affected properties and revision, never cell values,
+ * user-supplied labels, or the caller's idempotency key.
+ */
+export interface ChartEditSummary {
+    "op": string;
+    "chartId"?: string;
+    "analysisId"?: string;
+    "fields"?: string[] | null;
+    "from"?: number | null;
+    "to"?: number | null;
+}
+
+export interface ChartExportRequest {
+    "id": string;
+    "sheet"?: string;
+    "background"?: boolean;
+    "chartId": string;
+    "format"?: string;
+}
+
+export interface ChartGraphPageRequest {
+    "id": string;
+    "version": number;
+    "handle": string;
+    "sequence": number;
+    "offset": number;
+}
+
+export interface ChartHierarchyPageRequest {
+    "id": string;
+    "version": number;
+    "handle": string;
+    "sequence": number;
+    "offset": number;
+}
+
+export interface ChartJobInfo {
+    "id": string;
+    "version": number;
+    "handle": string;
+    "sheet": string;
+    "expiresAt": number;
+    "profile": spreadsheets$0.ChartPreview | null;
+}
+
+export interface ChartJobRef {
+    "id": string;
+    "version": number;
+    "handle": string;
+}
+
+/**
+ * Supply either an existing chart ID or a full transient spec. Deltas default
+ * to the target sheet and can include precedents on another sheet.
+ */
+export interface ChartJobRequest {
+    "id": string;
+    "version": number;
+    "sheet"?: string;
+    "chartId"?: string;
+    "spec"?: spreadsheets$0.Chart | null;
+    "deltas"?: ChartCellDelta[] | null;
+}
+
+export interface ChartList {
+    "analysisIds"?: string[] | null;
+    "registryVersion"?: number;
+    "capabilities"?: spreadsheets$0.ChartCapability[] | null;
+    "id": string;
+    "sheet": string;
+    "version": number;
+    "charts": spreadsheets$0.Chart[] | null;
+    "workbookCharts"?: SpreadsheetChartInfo[] | null;
+    "nextOffset"?: number | null;
+}
+
+export interface ChartListRequest {
+    "capabilities"?: boolean;
+    "allSheets"?: boolean;
+    "chartId"?: string;
+    "id": string;
+    "sheet"?: string;
+    "background"?: boolean;
+    "offset"?: number;
+    "limit"?: number;
+}
+
+export interface ChartMapPageRequest {
+    "id": string;
+    "version": number;
+    "handle": string;
+    "sequence": number;
+    "offset": number;
+}
+
+export interface ChartPageRequest {
+    "id": string;
+    "version": number;
+    "handle": string;
+    "sequence": number;
+    "offset": number;
+    "limit": number;
+}
+
+export interface ChartPlan {
+    "analyses"?: AnalysisDelta[] | null;
+    "id": string;
+    "sheet": string;
+    "version": number;
+    "changes": ChartDelta[] | null;
+    "previewHash": string;
+    "estimatedCells": number;
+}
+
+export interface ChartPreviewRequest {
+    "id": string;
+    "sheet"?: string;
+    "background"?: boolean;
+    "version": number;
+    "changes"?: ChartChange[] | null;
+    "analyses"?: AnalysisChange[] | null;
+}
+
+export interface ChartProfile {
+    "sourceCells"?: string[] | null;
+    "sourceCount"?: number;
+    "id": string;
+    "sheet": string;
+    "version": number;
+    "profile": spreadsheets$0.ChartPreview | null;
+}
+
+export interface ChartProfileRequest {
+    "type"?: string;
+    "distribution"?: spreadsheets$0.DistributionOptions | null;
+    "graph"?: spreadsheets$0.GraphOptions | null;
+    "hierarchy"?: spreadsheets$0.HierarchyOptions | null;
+    "map"?: spreadsheets$0.MapOptions | null;
+    "markIndex"?: number | null;
+    "offset"?: number;
+    "version"?: number;
+    "extend"?: boolean;
+    "orientation"?: string;
+    "id": string;
+    "sheet"?: string;
+    "background"?: boolean;
+    "range": string;
+    "headers"?: string;
+}
+
+export interface ChartRef {
+    "id": string;
+    "sheet"?: string;
+    "background"?: boolean;
+    "chartId": string;
+}
+
 export interface ChatRequest {
     "scope": ai$0.Scope;
     "harness": string;
@@ -281,6 +567,101 @@ export interface CreateSpreadsheetRequest {
     "title": string;
     "sheetName"?: string;
     "rtl"?: boolean;
+}
+
+export interface DashboardApplied {
+    "id": string;
+    "version": number;
+    "sheet": string;
+    "revisionId": string;
+    "changedIds": string[] | null;
+    "changes": DashboardEditSummary[] | null;
+    "warnings"?: string[] | null;
+}
+
+export interface DashboardApplyRequest {
+    "id": string;
+    "sheet"?: string;
+    "background"?: boolean;
+    "version": number;
+    "dashboards"?: DashboardChange[] | null;
+    "stories"?: StoryChange[] | null;
+    "previewHash": string;
+    "idempotencyKey": string;
+}
+
+export interface DashboardChange {
+    "op": string;
+    "dashboardId": string;
+    "spec"?: spreadsheets$0.DashboardSpec | null;
+    "title"?: string | null;
+    "description"?: string | null;
+    "panels"?: spreadsheets$0.DashboardPanel[] | null;
+    "controls"?: spreadsheets$0.DashboardControl[] | null;
+    "links"?: spreadsheets$0.CrossFilterLink[] | null;
+    "defaults"?: spreadsheets$0.SelectionState | null;
+}
+
+export interface DashboardDelta {
+    "op": string;
+    "dashboardId": string;
+    "before"?: spreadsheets$0.DashboardSpec | null;
+    "after"?: spreadsheets$0.DashboardSpec | null;
+}
+
+export interface DashboardEditSummary {
+    "op": string;
+    "dashboardId"?: string;
+    "storyId"?: string;
+    "fields"?: string[] | null;
+}
+
+export interface DashboardEvalRequest {
+    "id": string;
+    "sheet"?: string;
+    "background"?: boolean;
+    "version"?: number;
+    "dashboardId": string;
+    "selection"?: spreadsheets$0.SelectionState;
+}
+
+export interface DashboardEvalResponse {
+    "id": string;
+    "sheet": string;
+    "version": number;
+    "evaluation": spreadsheets$0.DashboardEvaluation | null;
+}
+
+export interface DashboardList {
+    "id": string;
+    "sheet": string;
+    "version": number;
+    "dashboards": spreadsheets$0.DashboardSpec[] | null;
+    "stories": spreadsheets$0.StorySpec[] | null;
+}
+
+export interface DashboardListRequest {
+    "id": string;
+    "sheet"?: string;
+    "background"?: boolean;
+}
+
+export interface DashboardPlan {
+    "id": string;
+    "sheet": string;
+    "version": number;
+    "dashboards"?: DashboardDelta[] | null;
+    "stories"?: StoryDelta[] | null;
+    "previewHash": string;
+}
+
+export interface DashboardPreviewRequest {
+    "id": string;
+    "sheet"?: string;
+    "background"?: boolean;
+    "version": number;
+    "dashboards"?: DashboardChange[] | null;
+    "stories"?: StoryChange[] | null;
 }
 
 /**
@@ -400,6 +781,18 @@ export interface DocumentReport {
     "suggestions": docmodel$0.Suggestion[] | null;
     "outline": docmodel$0.OutlineEntry[] | null;
     "blocks": number;
+}
+
+export interface GetAnalysisRequest {
+    "id": string;
+    "sheet"?: string;
+    "background"?: boolean;
+    "offset"?: number;
+    "limit"?: number;
+    "resultIndex"?: number | null;
+    "sourceOffset"?: number;
+    "analysisId": string;
+    "version"?: number;
 }
 
 /**
@@ -543,6 +936,47 @@ export interface MailMergeSource {
 }
 
 /**
+ * MapPatch mirrors spreadsheets.MapOptions with pointer camera fields so partial
+ * map patches preserve saved centerLon, centerLat, zoom, and tolerance unless
+ * explicitly supplied.
+ */
+export interface MapPatch {
+    "preset"?: string;
+    "assetPath"?: string;
+    "assetHash"?: string;
+    "datasetVersion"?: string;
+    "attribution"?: string;
+    "license"?: string;
+    "source"?: string;
+    "idProperty"?: string;
+    "nameProperty"?: string;
+    "key"?: string;
+    "value"?: string;
+    "category"?: string;
+    "label"?: string;
+    "lat"?: string;
+    "lon"?: string;
+    "size"?: string;
+    "fromKey"?: string;
+    "toKey"?: string;
+    "fromLat"?: string;
+    "fromLon"?: string;
+    "toLat"?: string;
+    "toLon"?: string;
+    "weight"?: string;
+    "directed"?: boolean;
+    "projection"?: string;
+    "centerLon"?: number | null;
+    "centerLat"?: number | null;
+    "zoom"?: number | null;
+    "width"?: number;
+    "height"?: number;
+    "tolerance"?: number | null;
+    "scaleMode"?: string;
+    "clusterRadius"?: number;
+}
+
+/**
  * MediaCardPreview describes a validated vault media file inside assets/.
  */
 export interface MediaCardPreview {
@@ -613,6 +1047,31 @@ export interface RangeResult {
     "version": number;
 }
 
+export interface RunAnalysisRequest {
+    "id": string;
+    "sheet"?: string;
+    "background"?: boolean;
+    "offset"?: number;
+    "limit"?: number;
+    "resultIndex"?: number | null;
+    "sourceOffset"?: number;
+    "version": number;
+    "spec": spreadsheets$0.AnalysisSpec;
+}
+
+export interface SeriesPatch {
+    "xColumn"?: string | null;
+    "sizeColumn"?: string | null;
+    "hideMarkers"?: boolean | null;
+    "column": string;
+    "mark"?: string | null;
+    "axis"?: string | null;
+    "color"?: string | null;
+    "trend"?: boolean | null;
+    "error"?: number | null;
+    "reset"?: boolean;
+}
+
 /**
  * SpreadsheetCardPreview renders a bounded slice of a worksheet with actual A1 labels,
  * or an evaluated live chart when the card targets a chart.
@@ -628,6 +1087,17 @@ export interface SpreadsheetCardPreview {
     "sheetNames"?: string[] | null;
     "charts"?: CardChartOption[] | null;
     "chart"?: SpreadsheetChartPreview | null;
+}
+
+/**
+ * SpreadsheetChartInfo summarizes one chart inside a spreadsheet workbook.
+ */
+export interface SpreadsheetChartInfo {
+    "id": string;
+    "sheetName": string;
+    "type": string;
+    "range": string;
+    "title"?: string;
 }
 
 /**
@@ -674,6 +1144,30 @@ export interface SpreadsheetSummary {
     "version": number;
     "updatedAt": string;
     "sheets": string[] | null;
+}
+
+export interface StoryChange {
+    "op": string;
+    "storyId": string;
+    "spec"?: spreadsheets$0.StorySpec | null;
+    "title"?: string | null;
+    "description"?: string | null;
+    "steps"?: spreadsheets$0.StoryStep[] | null;
+}
+
+export interface StoryDelta {
+    "op": string;
+    "storyId": string;
+    "before"?: spreadsheets$0.StorySpec | null;
+    "after"?: spreadsheets$0.StorySpec | null;
+}
+
+export interface StoryExportRequest {
+    "id": string;
+    "sheet"?: string;
+    "background"?: boolean;
+    "storyId": string;
+    "format"?: string;
 }
 
 /**

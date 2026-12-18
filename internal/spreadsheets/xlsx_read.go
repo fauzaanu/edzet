@@ -62,6 +62,25 @@ func (p *xlsxPart) Read(b []byte) (int, error) {
 // sheets, bold, italic, underline, colors, fills, alignment, wrap and number
 // formats. It also maps supported print settings, rules and charts.
 func ReadXLSX(data []byte) (*Workbook, error) {
+	wb, report, err := ReadXLSXWithReport(data)
+	if err != nil {
+		return nil, err
+	}
+	if err := report.strict(); err != nil {
+		return nil, err
+	}
+	return wb, nil
+}
+
+// ReadXLSXWithReport permits callers to review unsupported chart properties
+// before accepting the converted workbook.
+func ReadXLSXWithReport(data []byte) (*Workbook, XLSXReport, error) {
+	report := XLSXReport{Losses: []XLSXLoss{}}
+	wb, err := readXLSX(data, &report)
+	return wb, report, err
+}
+
+func readXLSX(data []byte, report *XLSXReport) (*Workbook, error) {
 	archive, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
 		return nil, fmt.Errorf("not an XLSX file: %w", err)
@@ -71,7 +90,14 @@ func ReadXLSX(data []byte) (*Workbook, error) {
 	}
 	files := map[string]*zip.File{}
 	for _, file := range archive.File {
-		files[strings.TrimPrefix(file.Name, "/")] = file
+		if file.FileInfo().IsDir() {
+			continue
+		}
+		name := strings.TrimPrefix(file.Name, "/")
+		if name == "" || strings.Contains(name, "\\") || path.Clean(name) != name || strings.HasPrefix(name, "../") || files[name] != nil {
+			return nil, fmt.Errorf("invalid or duplicate XLSX part name")
+		}
+		files[name] = file
 	}
 	budget := &xlsxBudget{}
 	open := func(name string) (io.ReadCloser, error) {
@@ -122,18 +148,34 @@ func ReadXLSX(data []byte) (*Workbook, error) {
 		Items []struct {
 			ID     string `xml:"Id,attr"`
 			Target string `xml:"Target,attr"`
+			Type   string `xml:"Type,attr"`
+			Mode   string `xml:"TargetMode,attr"`
 		} `xml:"Relationship"`
 	}
 	if err := decode("xl/_rels/workbook.xml.rels", &rels); err != nil {
 		return nil, fmt.Errorf("workbook relationships: %w", err)
 	}
 	targets := map[string]string{}
+	chartSheets := map[string]bool{}
 	for _, item := range rels.Items {
+		if item.Type != relWorksheet && item.Type != nsRelationships+"/chartsheet" && item.Type != "" {
+			continue
+		}
+		if item.Mode != "" && item.Mode != "Internal" {
+			return nil, fmt.Errorf("external worksheet relationships are not supported")
+		}
+		if targets[item.ID] != "" {
+			return nil, fmt.Errorf("duplicate sheet relationship")
+		}
+		chartSheets[item.ID] = item.Type == nsRelationships+"/chartsheet"
 		target := item.Target
 		if strings.HasPrefix(target, "/") {
 			target = strings.TrimPrefix(target, "/")
 		} else {
 			target = path.Join("xl", target)
+		}
+		if !strings.HasPrefix(target, "xl/") || path.Clean(target) != target {
+			return nil, fmt.Errorf("invalid worksheet part")
 		}
 		targets[item.ID] = target
 	}
@@ -149,33 +191,50 @@ func ReadXLSX(data []byte) (*Workbook, error) {
 
 	wb := &Workbook{}
 	names := map[string]bool{}
-	importer := xlsxImporter{shared: shared, styles: styles, differential: differential, date1904: xlsxTrue(book.Properties.Date1904), budget: budget}
+	date1904 := xlsxTrue(book.Properties.Date1904)
+	importer := xlsxImporter{shared: shared, styles: styles, differential: differential, date1904: date1904, budget: budget, wb: wb, report: report}
 	if len(book.Sheets.Sheet) > MaxSheets {
-		return nil, fmt.Errorf("the XLSX file has more than %d sheets", MaxSheets)
+		return nil, fmt.Errorf("the XLSX file contains more than %d sheets", MaxSheets)
 	}
 	for i, entry := range book.Sheets.Sheet {
-		sheet := NewSheet(uniqueSheetName(entry.Name, names, i), false)
+		wb.Sheets = append(wb.Sheets, NewSheet(uniqueSheetName(entry.Name, names, i), false))
+	}
+	drawings := make([]string, len(wb.Sheets))
+	var sources []xlsxSourceSheet
+	for i, entry := range book.Sheets.Sheet {
+		sheet := wb.Sheets[i]
 		target := targets[entry.ID]
 		if target == "" {
 			return nil, fmt.Errorf("sheet %q has no part", entry.Name)
+		}
+		if chartSheets[entry.ID] {
+			report.loss(sheet.Name, "", "chart_sheet", "Dedicated chart sheets require a separate layout")
+			continue
 		}
 		reader, err := open(target)
 		if err != nil {
 			return nil, err
 		}
-		var drawing string
-		err = importer.readSheet(reader, sheet, &drawing)
+		err = importer.readSheet(reader, sheet, &drawings[i])
 		reader.Close()
 		if err != nil {
 			return nil, fmt.Errorf("sheet %q: %w", entry.Name, err)
 		}
-		if drawing != "" {
-			readCharts(sheet, target, drawing, decode)
-			if budget.err != nil {
-				return nil, budget.err
-			}
+		sources = append(sources, xlsxSourceSheet{entry.Name, sheet})
+	}
+	// A chart on an earlier worksheet may need later cells for point keys
+	// and axis validation. Only follow drawings once every sheet is loaded.
+	for i, drawing := range drawings {
+		if drawing == "" {
+			continue
 		}
-		wb.Sheets = append(wb.Sheets, sheet)
+		entry := book.Sheets.Sheet[i]
+		if err := readDrawings(open, targets[entry.ID], drawing, wb.Sheets[i], sources, report); err != nil {
+			return nil, fmt.Errorf("drawings on %q: %w", entry.Name, err)
+		}
+		if budget.err != nil {
+			return nil, budget.err
+		}
 	}
 	if len(wb.Sheets) == 0 {
 		return nil, fmt.Errorf("the XLSX file has no sheets")
@@ -189,6 +248,17 @@ func ReadXLSX(data []byte) (*Workbook, error) {
 	if len(book.Views.View) > 0 && book.Views.View[0].ActiveTab >= 0 && book.Views.View[0].ActiveTab < len(wb.Sheets) {
 		wb.Active = book.Views.View[0].ActiveTab
 	}
+	if date1904 {
+		for _, sheet := range wb.Sheets {
+			for _, c := range sheet.Charts {
+				if c.Spacing == "elapsed" {
+					report.loss(sheet.Name, c.ID, "epoch_1904", "Workbook uses the 1904 epoch. Rebase source dates before using this elapsed axis")
+				}
+			}
+		}
+	}
+	checkXLSXStackSources(wb, report)
+	checkXLSXScaleSources(wb, report)
 	return wb, nil
 }
 
@@ -439,6 +509,8 @@ type xlsxImporter struct {
 	styles, differential []Style
 	date1904             bool
 	budget               *xlsxBudget
+	wb                   *Workbook
+	report               *XLSXReport
 }
 
 func (imp xlsxImporter) readSheet(reader io.Reader, sheet *Sheet, drawing *string) error {
@@ -479,6 +551,12 @@ func (imp xlsxImporter) readSheet(reader io.Reader, sheet *Sheet, drawing *strin
 		switch t := token.(type) {
 		case xml.StartElement:
 			switch t.Name.Local {
+			case "sparklineGroup":
+				if t.Name.Space == nsSpark && imp.wb != nil && imp.report != nil {
+					if err := readSparkGroup(decoder, t, imp.wb, sheet, imp.report, &budget.cells); err != nil {
+						return err
+					}
+				}
 			case "pageSetUpPr":
 				sheet.Print.FitWidth = xlsxTrue(attr(t, "fitToPage"))
 			case "pageSetup":
@@ -486,6 +564,9 @@ func (imp xlsxImporter) readSheet(reader io.Reader, sheet *Sheet, drawing *strin
 					sheet.Print.FitWidth = false
 				}
 			case "drawing":
+				if *drawing != "" || attr(t, "id") == "" {
+					return fmt.Errorf("invalid sheet drawing reference")
+				}
 				*drawing = attr(t, "id")
 			case "conditionalFormatting":
 				conditionalRange = attr(t, "sqref")

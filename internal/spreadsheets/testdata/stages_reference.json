@@ -1,0 +1,42 @@
+[
+  {
+    "name": "opening, gain, subtotal and loss",
+    "type": "waterfall", "firstRow": 5, "column": "F",
+    "values": [10, 7, 17, -4], "gaps": ["", "", "", ""], "subtotals": ["F7"],
+    "expected": [
+      {"ref":"F5","kind":"start","value":10,"base":0,"end":10},
+      {"ref":"F6","kind":"gain","value":7,"base":10,"end":17},
+      {"ref":"F7","kind":"subtotal","value":17,"base":0,"end":17},
+      {"ref":"F8","kind":"loss","value":-4,"base":17,"end":13}
+    ]
+  },
+  {
+    "name": "negative start, gaps and multiple subtotals",
+    "type": "waterfall", "firstRow": 9, "column": "AA",
+    "values": [null, -5, 0, null, 8, 3, -4, -1],
+    "gaps": ["blank", "", "", "error", "", "", "", ""], "subtotals": ["AA14", "AA16"],
+    "expected": [
+      {"ref":"AA9","kind":"gap","base":0,"end":0,"gap":"blank"},
+      {"ref":"AA10","kind":"start","value":-5,"base":0,"end":-5},
+      {"ref":"AA11","kind":"zero","value":0,"base":-5,"end":-5},
+      {"ref":"AA12","kind":"gap","base":-5,"end":-5,"gap":"error"},
+      {"ref":"AA13","kind":"gain","value":8,"base":-5,"end":3},
+      {"ref":"AA14","kind":"subtotal","value":3,"base":0,"end":3},
+      {"ref":"AA15","kind":"loss","value":-4,"base":3,"end":-1},
+      {"ref":"AA16","kind":"subtotal","value":-1,"base":0,"end":-1}
+    ]
+  },
+  {
+    "name": "funnel preserves nonmonotone steps, zero and text",
+    "type": "funnel", "firstRow": 2, "column": "B",
+    "values": [80, 55, 105, null, 0, 25], "gaps": ["", "", "", "text", "", ""], "subtotals": [],
+    "expected": [
+      {"ref":"B2","kind":"stage","value":80,"base":0,"end":80},
+      {"ref":"B3","kind":"stage","value":55,"base":0,"end":55},
+      {"ref":"B4","kind":"stage","value":105,"base":0,"end":105},
+      {"ref":"B5","kind":"gap","base":0,"end":0,"gap":"text"},
+      {"ref":"B6","kind":"stage","value":0,"base":0,"end":0},
+      {"ref":"B7","kind":"stage","value":25,"base":0,"end":25}
+    ]
+  }
+]

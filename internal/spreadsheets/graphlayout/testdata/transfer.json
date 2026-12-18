@@ -1,0 +1,20 @@
+{
+  "graph": {
+    "nodes": [
+      {"id":"port", "label":"ބަނދަރު", "ref":"A2"},
+      {"id":"hub", "label":"Depot", "ref":"A3"},
+      {"id":"east", "label":"Depot", "ref":"A4"},
+      {"id":"west", "label":"West", "ref":"A5"}
+    ],
+    "edges": [
+      {"id":"unload", "source":"port", "target":"hub", "weight":12, "ref":"F2"},
+      {"id":"ship", "source":"hub", "target":"east", "weight":6, "ref":"F3"},
+      {"id":"second", "source":"hub", "target":"east", "weight":2, "ref":"F4"},
+      {"id":"reserve", "source":"hub", "target":"west", "weight":0, "ref":"F5"},
+      {"id":"road", "source":"hub", "target":"west", "weight":1, "ref":"F6"}
+    ]
+  },
+  "difference": {"port":-12,"hub":3,"east":8,"west":1},
+  "heights": {"port":1,"hub":1,"east":0.6666666666666666,"west":0.08333333333333333},
+  "endpointCounts": {"port":12,"hub":21,"east":8,"west":1}
+}

@@ -114,7 +114,11 @@ func round15(n float64) float64 {
 	}
 	var buf [32]byte
 	b := strconv.AppendFloat(buf[:0], n, 'g', 15, 64)
-	result, _ := strconv.ParseFloat(string(b), 64)
+	result, err := strconv.ParseFloat(string(b), 64)
+	// Near MaxFloat64, rounding can push a finite input above the limit.
+	if err != nil {
+		return n
+	}
 	return result
 }
 
@@ -322,7 +326,8 @@ func DateSerial(year, month, day string) (float64, bool) {
 	if y < 1900 || date.Year() != y || int(date.Month()) != m || date.Day() != d {
 		return 0, false
 	}
-	return math.Round(date.Sub(excelEpochDays).Hours() / 24), true
+	// A time.Duration saturates for dates more than 292 years from the epoch.
+	return float64(date.Unix()-excelEpochDays.Unix()) / 86400, true
 }
 
 // SerialDate converts a date serial back to an ISO date.

@@ -1,0 +1,17 @@
+{
+  "range": "A1:O203",
+  "cells": {
+    "A1": "ރަށް", "B1": "Total", "C1": "Rate", "D1": "Income", "E1": "Costs",
+    "F1": "Units", "G1": "Returns", "H1": "Discounts", "I1": "Orders", "J1": "Visits",
+    "K1": "Days", "L1": "Hours", "M1": "Distance", "N1": "Balance", "O1": "އަދަދު",
+    "A2": "މާލެ", "B2": "0", "C2": "25%", "D2": "=-2*3", "E2": "=1/0",
+    "F2": "=\"\"", "G2": "n/a", "H2": "TRUE",
+    "A202": "North", "B202": "5", "N202": "=B202*2",
+    "A203": "އައްޑޫ", "B203": "9", "O203": "=B203*10000"
+  },
+  "expected": {
+    "header": true, "rows": 202, "series": 14, "included": 7,
+    "excluded": {"blank": 2817, "error": 1, "formulaEmpty": 1, "text": 1, "boolean": 1},
+    "min": -6, "max": 90000
+  }
+}

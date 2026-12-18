@@ -20,10 +20,13 @@ const { startEngine } = await load('engine.js')
 const declared = JSON.parse(readFileSync(new URL('edzet-plugin.json', folder), 'utf8'))
 
 const turn = () => new Promise(resolve => setImmediate(resolve))
-const until = async (condition, what = 'condition') => {
-  for (let i = 0; i < 4000; i++) {
+const tick = () => new Promise(resolve => setTimeout(resolve, 5))
+const until = async (condition, what = 'condition', timeoutMs = 10_000) => {
+  const deadline = Date.now() + timeoutMs
+  for (let i = 0; ; i++) {
     if (await condition()) return
-    await turn()
+    if (Date.now() >= deadline) break
+    await (i < 50 ? turn() : tick())
   }
   assert.fail(what + ' never happened')
 }

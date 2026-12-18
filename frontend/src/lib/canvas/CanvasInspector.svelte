@@ -20,7 +20,7 @@
   import { encodeMediaPath } from '../media'
   import SlideView from '../presentations/SlideView.svelte'
   import ChartView from '../spreadsheets/ChartView.svelte'
-  import type { ChartType } from '../spreadsheets/chart'
+  import { canvasChartPreview } from './chartPreview'
   import { browserStore } from '../stores/browser.svelte'
   import {
     listCardTargets,
@@ -474,14 +474,16 @@
         {:else if card.cardKind === 'spreadsheet' && preview?.spreadsheet}
           {@const sp = preview.spreadsheet}
           {#if sp.chart}
+            {@const chartViewData = canvasChartPreview(sp.chart)}
             <div class="preview-meta">
               <span>{sp.chart.sheetName}</span>
               <span>{sp.chart.rangeRef}</span>
             </div>
             <div class="chart-box">
               <ChartView
-                data={{ labels: sp.chart.labels, series: sp.chart.series }}
-                type={sp.chart.type as ChartType}
+                data={chartViewData.data}
+                type={chartViewData.type}
+                plot={chartViewData.plot}
                 title={sp.chart.title || ''}
               />
             </div>
