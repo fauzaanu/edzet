@@ -18,6 +18,10 @@ func ChartCapabilities() []ChartCapability {
 		{"line", "Line", "series", "categorical", []string{"category?", "value+"}},
 		{"pie", "Pie", "composition", "single", []string{"category?", "weight"}},
 		{"combo", "Combo", "mixed", "dual-axis", []string{"category?", "value+"}},
+		{"horizontal", "Bar", "comparison", "horizontal", []string{"category?", "value+"}},
+		{"area", "Area", "series", "area", []string{"category?", "value+"}},
+		{"step", "Stepped area", "series", "stepped", []string{"category?", "value+"}},
+		{"doughnut", "Doughnut", "composition", "ring", []string{"category?", "weight"}},
 	}
 }
 

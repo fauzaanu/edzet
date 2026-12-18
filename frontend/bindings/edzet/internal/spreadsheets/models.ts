@@ -16,6 +16,7 @@ export interface Border {
  * labels and the rest hold series.
  */
 export interface Chart {
+    "stacking"?: string;
     "primaryTitle"?: string;
     "secondaryTitle"?: string;
     "series"?: ChartSeries[] | null;
@@ -25,10 +26,6 @@ export interface Chart {
     "legacy"?: boolean;
     "extra"?: { [_ in string]?: any } | null;
     "id": string;
-
-    /**
-     * column, line, pie
-     */
     "type": string;
     "range": string;
     "title"?: string;

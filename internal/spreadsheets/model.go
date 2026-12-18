@@ -104,6 +104,7 @@ type Conditional struct {
 // Chart is an SVG chart drawn from a range: the first column (or row) holds
 // labels and the rest hold series.
 type Chart struct {
+	Stacking       string         `json:"stacking,omitempty" yaml:"stacking,omitempty"`
 	PrimaryTitle   string         `json:"primaryTitle,omitempty" yaml:"primaryTitle,omitempty"`
 	SecondaryTitle string         `json:"secondaryTitle,omitempty" yaml:"secondaryTitle,omitempty"`
 	Series         []ChartSeries  `json:"series,omitempty" yaml:"series,omitempty"`
@@ -113,7 +114,7 @@ type Chart struct {
 	Legacy         bool           `json:"legacy,omitempty" yaml:"legacy,omitempty"`
 	Extra          map[string]any `json:"extra,omitempty" yaml:",inline"`
 	ID             string         `json:"id" yaml:"id"`
-	Type           string         `json:"type" yaml:"type"` // column, line, pie
+	Type           string         `json:"type" yaml:"type"`
 	Range          string         `json:"range" yaml:"range"`
 	Title          string         `json:"title,omitempty" yaml:"title,omitempty"`
 }

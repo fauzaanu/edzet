@@ -18,6 +18,7 @@ const maxChartResponse = 224 << 10
 // ChartChange never accepts arbitrary object merges. Pointer fields distinguish
 // leaving a property alone from explicitly clearing its value.
 type ChartChange struct {
+	Stacking       *string       `json:"stacking,omitempty" jsonschema:"grouped, stacked or percent. Positive and negative values use separate totals."`
 	PrimaryTitle   *string       `json:"primaryTitle,omitempty"`
 	SecondaryTitle *string       `json:"secondaryTitle,omitempty"`
 	Series         []SeriesPatch `json:"series,omitempty" jsonschema:"Patch only named combo columns. Omitted fields keep their values."`
@@ -25,7 +26,7 @@ type ChartChange struct {
 	ChartID        string        `json:"chartId" jsonschema:"Target ID. For create or clone supply a new unique ID"`
 	SourceID       string        `json:"sourceId,omitempty" jsonschema:"Existing chart ID for clone"`
 	Position       *int          `json:"position,omitempty" jsonschema:"Zero-based destination for reorder, create or clone"`
-	Type           *string       `json:"type,omitempty" jsonschema:"column, line, pie or combo"`
+	Type           *string       `json:"type,omitempty" jsonschema:"Native chart type from the capability registry"`
 	Range          *string       `json:"range,omitempty" jsonschema:"Local A1 range"`
 	Headers        *string       `json:"headers,omitempty" jsonschema:"auto, first or none"`
 	Title          *string       `json:"title,omitempty"`
@@ -91,7 +92,7 @@ func planChartChanges(ctx context.Context, doc model.Document, wb *spreadsheets.
 			if err != nil {
 				return ChartPlan{}, invalid("changes[%d]: %s", i, err)
 			}
-			if delta.After.Type == "pie" && delta.Profile.Included > 1024 {
+			if (delta.After.Type == "pie" || delta.After.Type == "doughnut") && delta.Profile.Included > 1024 {
 				return ChartPlan{}, invalid("changes[%d]: select at most 1024 pie weights", i)
 			}
 			delta.Profile = delta.Profile.ProfileOnly()
@@ -176,7 +177,7 @@ func (change ChartChange) apply(sheet *spreadsheets.Sheet) (ChartDelta, error) {
 			return delta, fmt.Errorf("position is outside the chart list")
 		}
 	}
-	if (change.Op == "delete" || change.Op == "reorder" || change.Op == "bind") && (change.PrimaryTitle != nil || change.SecondaryTitle != nil || len(change.Series) > 0) {
+	if (change.Op == "delete" || change.Op == "reorder" || change.Op == "bind") && (change.Stacking != nil || change.PrimaryTitle != nil || change.SecondaryTitle != nil || len(change.Series) > 0) {
 		return delta, fmt.Errorf("%s cannot change series properties", change.Op)
 	}
 	switch change.Op {
@@ -197,11 +198,17 @@ func (change ChartChange) apply(sheet *spreadsheets.Sheet) (ChartDelta, error) {
 		}
 		if change.Type != nil {
 			chart.Type = *change.Type
+			if chart.Type == "pie" || chart.Type == "doughnut" || chart.Type == "combo" {
+				chart.Stacking = ""
+			}
 			if chart.Type != "combo" {
 				chart.Series = nil
 				chart.PrimaryTitle = ""
 				chart.SecondaryTitle = ""
 			}
+		}
+		if change.Stacking != nil {
+			chart.Stacking = *change.Stacking
 		}
 		if change.Range != nil {
 			chart.Range = *change.Range

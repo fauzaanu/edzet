@@ -69,13 +69,25 @@ func ValidateChart(c Chart) error {
 	}
 	for k := range c.Extra {
 		switch k {
-		case "id", "type", "range", "title", "schema", "headers", "description", "legacy", "primaryTitle", "secondaryTitle", "series":
+		case "id", "type", "range", "title", "schema", "headers", "description", "legacy", "primaryTitle", "secondaryTitle", "series", "stacking":
 			return fmt.Errorf("chart extension conflicts with %q", k)
 		}
 	}
 	r, err := ParseRange(c.Range)
 	if err != nil {
 		return fmt.Errorf("chart.range: %w", err)
+	}
+	if c.Stacking != "" {
+		switch c.Type {
+		case "horizontal", "column", "area", "step", "line":
+		default:
+			return fmt.Errorf("chart.stacking is unavailable for %s", c.Type)
+		}
+		switch c.Stacking {
+		case "grouped", "stacked", "percent":
+		default:
+			return fmt.Errorf("chart.stacking must be grouped, stacked or percent")
+		}
 	}
 	return validateSeries(c, r)
 }

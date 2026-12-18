@@ -58,6 +58,7 @@ export interface ChartApplyRequest {
  * leaving a property alone from explicitly clearing its value.
  */
 export interface ChartChange {
+    "stacking"?: string | null;
     "primaryTitle"?: string | null;
     "secondaryTitle"?: string | null;
     "series"?: SeriesPatch[] | null;

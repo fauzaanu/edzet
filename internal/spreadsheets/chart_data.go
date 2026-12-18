@@ -39,10 +39,12 @@ type ChartPreview struct {
 	Diagnostics []ChartDiagnostic `json:"diagnostics,omitempty"`
 	Warnings    []string          `json:"warnings,omitempty"`
 
+	plot     *stackPlot
 	labels   []string
 	columns  []chartColumn
 	firstRow int
 	kind     string
+	stacking string
 	headers  string
 }
 
@@ -152,14 +154,14 @@ func PreviewChart(wb *Workbook, sheet *Sheet, chart Chart) (*ChartPreview, error
 		first++
 	}
 	p := &ChartPreview{Range: r.String(), Series: n, Header: header, Cells: r.Rows() * r.Cols(), Rows: r.End.Row - first + 1,
-		firstRow: first, kind: chart.Type, headers: chart.Headers, Excluded: map[string]int{}}
+		firstRow: first, kind: chart.Type, stacking: chart.Stacking, headers: chart.Headers, Excluded: map[string]int{}}
 	p.labels = make([]string, p.Rows)
 	if r.Cols() == 1 {
 		for i := range p.labels {
 			p.labels[i] = strconv.Itoa(i + 1)
 		}
 	}
-	if chart.Type == "pie" {
+	if chart.Type == "pie" || chart.Type == "doughnut" {
 		p.Denominator = new(float64)
 	}
 	h := sha256.New()
@@ -171,7 +173,7 @@ func PreviewChart(wb *Workbook, sheet *Sheet, chart Chart) (*ChartPreview, error
 		switch {
 		case col < startCol:
 			field.Role = "category"
-		case chart.Type == "pie" && col > startCol:
+		case (chart.Type == "pie" || chart.Type == "doughnut") && col > startCol:
 			field.Role = "unused"
 		}
 		var series chartColumn
@@ -278,6 +280,11 @@ func PreviewChart(wb *Workbook, sheet *Sheet, chart Chart) (*ChartPreview, error
 			p.Warnings = append(p.Warnings, "Pie total is zero. No slices to display.")
 		}
 	}
+	if chart.Stacking == "stacked" || chart.Stacking == "percent" || chart.Type == "horizontal" || chart.Type == "area" || chart.Type == "step" {
+		if err := p.prepareStacks(chart.Stacking); err != nil {
+			return nil, err
+		}
+	}
 	if chart.Type == "combo" {
 		if err := p.prepareCombo(chart); err != nil {
 			return nil, err
@@ -293,6 +300,7 @@ func (p *ChartPreview) ProfileOnly() *ChartPreview {
 		return nil
 	}
 	out := *p
+	out.plot = nil
 	out.labels = nil
 	out.columns = nil
 	return &out

@@ -102,14 +102,14 @@ func ChartSVG(chart Chart, p *ChartPreview) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if p == nil || p.kind != chart.Type || p.headers != chart.Headers || p.Range != r.String() || len(p.columns) == 0 {
+	if p == nil || p.kind != chart.Type || p.headers != chart.Headers || p.stacking != chart.Stacking || p.Range != r.String() || len(p.columns) == 0 {
 		return nil, fmt.Errorf("preview this chart before exporting")
 	}
 	if p.Included == 0 {
 		return nil, fmt.Errorf("no numeric values, check the range and header setting")
 	}
 	entries := len(p.columns)
-	if chart.Type == "pie" {
+	if chart.Type == "pie" || chart.Type == "doughnut" {
 		if *p.Denominator == 0 {
 			return nil, fmt.Errorf("pie total is zero, include a positive value")
 		}
@@ -120,15 +120,24 @@ func ChartSVG(chart Chart, p *ChartPreview) ([]byte, error) {
 	}
 	title := chart.Title
 	if title == "" {
-		title = map[string]string{"column": "Column", "bar": "Column", "line": "Line", "pie": "Pie", "combo": "Combo"}[chart.Type] + " chart"
+		title = "Column chart"
+		for _, item := range ChartCapabilities() {
+			if chart.Type == item.Value {
+				title = item.Label + " chart"
+				break
+			}
+		}
 	}
 	var s chartSVG
 	height := 460 + ((entries+1)/2)*24
 	exclusions := chartExclusions(p)
 	s.add(`<svg xmlns="http://www.w3.org/2000/svg" width="840" height="%d" viewBox="0 0 840 %d" role="img" aria-labelledby="title desc" font-family="system-ui, Faruma, Noto Sans Thaana, sans-serif" font-size="13" fill="#263644"><title id="title">%s</title><desc id="desc">%s %s. %s.</desc><rect width="100%%" height="100%%" fill="white"/>`, height, height, svgText(title), svgText(chart.Description), svgText(p.Summary), svgText(exclusions))
 	s.add(`<g text-anchor="middle"><text x="420" y="35" font-size="21" font-weight="600" unicode-bidi="plaintext">%s</text><text x="420" y="60">%s</text><text x="420" y="81" fill="#485969">%s<title>%s</title></text></g>`, svgLabel(title, "Chart", 36), svgText(p.Summary), svgText(exclusions), svgText(exclusionLocations(p)))
-	if chart.Type == "pie" {
+	if chart.Type == "pie" || chart.Type == "doughnut" {
 		s.pie(p)
+		if chart.Type == "doughnut" {
+			s.add(`<circle cx="420" cy="248" r="76" fill="white"/><text x="420" y="253" text-anchor="middle" font-weight="600">%s</text>`, strconv.FormatFloat(*p.Denominator, 'g', 8, 64))
+		}
 	} else if chart.Type == "combo" {
 		// Only validated overrides from the requested spec can reach SVG attributes.
 		resolved := *p
@@ -138,7 +147,11 @@ func ChartSVG(chart Chart, p *ChartPreview) ([]byte, error) {
 		}
 		s.combo(chart, &resolved)
 	} else {
-		s.cartesian(p)
+		if p.plot != nil {
+			s.stacks(p)
+		} else {
+			s.cartesian(p)
+		}
 	}
 	s.add("</svg>")
 	if s.err != nil {
