@@ -119,7 +119,11 @@ func xlsxParts(t *testing.T, raw []byte) map[string]string {
 
 func changeXLSX(t *testing.T, part, from, to string) []byte {
 	t.Helper()
-	files := xlsxParts(t, xlsxFixture(t))
+	return changeXLSXPart(t, xlsxFixture(t), part, from, to)
+}
+func changeXLSXPart(t *testing.T, raw []byte, part, from, to string) []byte {
+	t.Helper()
+	files := xlsxParts(t, raw)
 	if !strings.Contains(files[part], from) {
 		t.Fatalf("missing pattern %s", from)
 	}

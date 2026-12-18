@@ -261,6 +261,9 @@ func (src xlsxChart) bind(c *Chart, sheet string, features map[string]bool, comb
 	var r Range
 	var hasCategory, hasHeader bool
 	var series []ChartSeries
+	hiddenMarkers := 0
+	lineSeries := 0
+	unsupportedSymbol := false
 	for _, g := range src.Plot.Groups {
 		var mark string
 		switch g.XMLName.Local {
@@ -281,6 +284,12 @@ func (src xlsxChart) bind(c *Chart, sheet string, features map[string]bool, comb
 			mark = "line"
 		case "areaChart":
 			mark = "area"
+		case "dateAx":
+			c.Spacing = "elapsed"
+			if g.BaseTimeUnit.Value != "" && g.BaseTimeUnit.Value != "days" {
+				features["baseTimeUnit"] = true
+			}
+			continue
 		case "layout", "catAx", "spPr", "extLst":
 			continue
 		default:
@@ -315,6 +324,20 @@ func (src xlsxChart) bind(c *Chart, sheet string, features map[string]bool, comb
 			}
 		}
 		for _, s := range g.Series {
+			if mark == "line" {
+				lineSeries++
+				switch s.Symbol.Value {
+				case "none":
+					hiddenMarkers++
+				case "":
+					if g.Marker.Value == "0" || g.Marker.Value == "false" {
+						hiddenMarkers++
+					}
+				case "circle", "auto":
+				default:
+					unsupportedSymbol = true
+				}
+			}
 			values, err := chartFormula(s.Values, sheet)
 			if err != nil {
 				return err
@@ -414,7 +437,7 @@ func (src xlsxChart) bind(c *Chart, sheet string, features map[string]bool, comb
 	if comboHint && c.Stacking == "" && (c.Type == "column" || c.Type == "line" || c.Type == "area") {
 		combo = true
 	}
-	if combo && (c.Stacking != "" || c.Type == "horizontal" || c.Type == "doughnut") {
+	if combo && (c.Spacing == "elapsed" || c.Stacking != "" || c.Type == "horizontal" || c.Type == "doughnut") {
 		features["seriesOverrides"] = true
 		c.PrimaryTitle, c.SecondaryTitle = "", ""
 		combo = false
@@ -422,6 +445,18 @@ func (src xlsxChart) bind(c *Chart, sheet string, features map[string]bool, comb
 	if combo {
 		c.Type = "combo"
 		c.Series = series
+	}
+	if c.Type == "line" {
+		if !unsupportedSymbol {
+			delete(features, "symbol")
+		}
+		c.HideMarkers = hiddenMarkers == lineSeries
+		if hiddenMarkers > 0 && !c.HideMarkers {
+			features["mixedLineMarkers"] = true
+		}
+	}
+	if c.Spacing == "elapsed" && (!hasCategory || (c.Type != "line" && c.Type != "area")) {
+		return fmt.Errorf("date axes require a line or area chart with a date source")
 	}
 	c.Range = chartSourceName(r, columns)
 	c.Headers = "none"

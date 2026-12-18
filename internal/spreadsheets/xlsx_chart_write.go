@@ -6,6 +6,7 @@ import (
 	"encoding/xml"
 	"fmt"
 	"io"
+	"math"
 	"strconv"
 	"strings"
 )
@@ -53,6 +54,12 @@ func writeDrawings(z *zip.Writer, wb *Workbook, index int, types *strings.Builde
 		}
 		if p.Rows == 0 {
 			return fmt.Errorf("chart %q has a header but no data rows", c.ID)
+		}
+		for _, serial := range p.elapsed {
+			if math.Trunc(serial) != serial {
+				report.loss(sheet.Name, c.ID, "subday_axis", "Date axes in XLSX have a minimum base unit of one day. Fractional serials are retained but may share a position")
+				break
+			}
 		}
 		if c.Stacking == "percent" && hasMixedSigns(p) {
 			report.loss(sheet.Name, c.ID, "signed_percent", "Edzet normalizes signs separately. Verify the destination spreadsheet's percentage denominators")
@@ -204,10 +211,13 @@ func writeChartGroups(out *bufio.Writer, sheet string, c Chart, p *ChartPreview)
 			fmt.Fprintf(out, `<c:grouping val="%s"/>`, grouping)
 		}
 		for ; i < len(marks) && marks[i].Axis == s.Axis && marks[i].Mark == s.Mark; i++ {
-			writeChartSeries(out, sheet, rng, p, i, marks[i])
+			writeChartSeries(out, sheet, rng, p, i, marks[i], c.Type == "line", c.HideMarkers)
 			if out.Flush() != nil {
 				return
 			}
+		}
+		if c.Type == "line" {
+			fmt.Fprintf(out, `<c:marker val="%d"/>`, boolInt(!c.HideMarkers))
 		}
 		if element == "barChart" && grouping != "clustered" {
 			out.WriteString(`<c:overlap val="100"/>`)
@@ -234,14 +244,18 @@ func writeChartGroups(out *bufio.Writer, sheet string, c Chart, p *ChartPreview)
 		if c.Type == "horizontal" {
 			categorySide, side = "l", "b"
 		}
-		fmt.Fprintf(out, `<c:catAx><c:axId val="%d"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="%d"/><c:axPos val="%s"/><c:crossAx val="%d"/><c:crosses val="autoZero"/></c:catAx>`, x, boolInt(i == 1 && axes[0]), categorySide, y)
+		if c.Spacing == "elapsed" {
+			fmt.Fprintf(out, `<c:dateAx><c:axId val="%d"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:axPos val="b"/><c:numFmt formatCode="yyyy-mm-dd" sourceLinked="0"/><c:crossAx val="%d"/><c:crosses val="autoZero"/><c:auto val="0"/><c:baseTimeUnit val="days"/></c:dateAx>`, x, y)
+		} else {
+			fmt.Fprintf(out, `<c:catAx><c:axId val="%d"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="%d"/><c:axPos val="%s"/><c:crossAx val="%d"/><c:crosses val="autoZero"/></c:catAx>`, x, boolInt(i == 1 && axes[0]), categorySide, y)
+		}
 		fmt.Fprintf(out, `<c:valAx><c:axId val="%d"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:axPos val="%s"/>`, y, side)
 		writeChartTitle(out, title)
 		fmt.Fprintf(out, `<c:crossAx val="%d"/><c:crosses val="%s"/><c:crossBetween val="between"/></c:valAx>`, x, cross)
 	}
 }
 
-func writeChartSeries(out *bufio.Writer, sheet string, r Range, p *ChartPreview, i int, s ChartSeries) {
+func writeChartSeries(out *bufio.Writer, sheet string, r Range, p *ChartPreview, i int, s ChartSeries, line, hideMarkers bool) {
 	col := p.columns[i]
 	writeSeriesHeader(out, sheet, p, i)
 	if s.Color != "" {
@@ -251,13 +265,22 @@ func writeChartSeries(out *bufio.Writer, sheet string, r Range, p *ChartPreview,
 		}
 		out.WriteString("<c:spPr>" + fill + "</c:spPr>")
 	}
+	if line {
+		symbol := "circle"
+		if hideMarkers {
+			symbol = "none"
+		}
+		fmt.Fprintf(out, `<c:marker><c:symbol val="%s"/></c:marker>`, symbol)
+	}
 	if s.Trend {
 		out.WriteString(`<c:trendline><c:trendlineType val="linear"/></c:trendline>`)
 	}
 	if s.Error > 0 {
 		fmt.Fprintf(out, `<c:errBars><c:errDir val="y"/><c:errBarType val="both"/><c:errValType val="fixedVal"/><c:val val="%s"/></c:errBars>`, strconv.FormatFloat(s.Error, 'g', -1, 64))
 	}
-	if r.Cols() > 1 {
+	if len(p.elapsed) > 0 {
+		writeNumberCache(out, "cat", sheet, p.firstRow, r.Start.Col, p.elapsed, nil)
+	} else if r.Cols() > 1 {
 		fmt.Fprintf(out, `<c:cat><c:strRef><c:f>%s</c:f><c:strCache><c:ptCount val="%d"/>`, absoluteChartRef(sheet, r.Start.Col, p.firstRow, r.End.Row), p.Rows)
 		for row, label := range p.labels {
 			if label != "" {
@@ -292,7 +315,7 @@ func writeSeriesHeader(out *bufio.Writer, sheet string, p *ChartPreview, i int) 
 func writeNumberCache(out *bufio.Writer, role, sheet string, first, column int, values []float64, gaps []string) {
 	fmt.Fprintf(out, `<c:%s><c:numRef><c:f>%s</c:f><c:numCache><c:formatCode>General</c:formatCode><c:ptCount val="%d"/>`, role, absoluteChartRef(sheet, column, first, first+len(values)-1), len(values))
 	for row, value := range values {
-		if gaps[row] == "" {
+		if gaps == nil || gaps[row] == "" {
 			fmt.Fprintf(out, `<c:pt idx="%d"><c:v>%s</c:v></c:pt>`, row, strconv.FormatFloat(value, 'g', -1, 64))
 		}
 	}

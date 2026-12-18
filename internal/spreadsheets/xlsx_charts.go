@@ -156,6 +156,9 @@ func (t xlsxTitle) text() string {
 }
 
 type xlsxGroup struct {
+	Marker       xlsxVal `xml:"marker"`
+	BaseTimeUnit xlsxVal `xml:"baseTimeUnit"`
+
 	ScatterStyle   xlsxVal `xml:"scatterStyle"`
 	SizeRepresents xlsxVal `xml:"sizeRepresents"`
 	Bubble3D       xlsxVal `xml:"bubble3D"`

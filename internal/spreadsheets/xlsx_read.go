@@ -117,6 +117,9 @@ func readXLSX(data []byte, report *XLSXReport) (*Workbook, error) {
 	}
 
 	var book struct {
+		Properties struct {
+			Date1904 bool `xml:"date1904,attr"`
+		} `xml:"workbookPr"`
 		Views struct {
 			View []struct {
 				ActiveTab int `xml:"activeTab,attr"`
@@ -217,6 +220,15 @@ func readXLSX(data []byte, report *XLSXReport) (*Workbook, error) {
 	}
 	if len(book.Views.View) > 0 && book.Views.View[0].ActiveTab < len(wb.Sheets) {
 		wb.Active = book.Views.View[0].ActiveTab
+	}
+	if book.Properties.Date1904 {
+		for _, sheet := range wb.Sheets {
+			for _, c := range sheet.Charts {
+				if c.Spacing == "elapsed" {
+					report.loss(sheet.Name, c.ID, "epoch_1904", "Workbook uses the 1904 epoch. Rebase source dates before using this elapsed axis")
+				}
+			}
+		}
 	}
 	checkXLSXPercentSources(wb, report)
 	return wb, nil
@@ -556,7 +568,7 @@ func readSheet(reader io.Reader, wb *Workbook, sheet *Sheet, shared []string, st
 					}
 					sheet.Styles[cell.String()] = styles[style]
 					if styles[style].Format == "date" && raw != "" && !IsFormula(raw) {
-						if n, err := strconv.ParseFloat(raw, 64); err == nil && n > 0 && n < 2958466 {
+						if n, err := strconv.ParseFloat(raw, 64); err == nil && n >= 61 && n < 2958466 && n == float64(int(n)) {
 							raw = SerialDate(n)
 						}
 					}
