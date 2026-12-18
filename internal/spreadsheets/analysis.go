@@ -26,6 +26,9 @@ type AnalysisSpec struct {
 	Inference      *InferenceOptions     `json:"inference,omitempty" yaml:"inference,omitempty"`
 	Forecast       *ForecastOptions      `json:"forecast,omitempty" yaml:"forecast,omitempty"`
 	Model          *ModelOptions         `json:"model,omitempty" yaml:"model,omitempty"`
+	Multivariate   *MultivariateOptions  `json:"multivariate,omitempty" yaml:"multivariate,omitempty"`
+	Survival       *SurvivalOptions      `json:"survival,omitempty" yaml:"survival,omitempty"`
+	Mixed          *MixedOptions         `json:"mixed,omitempty" yaml:"mixed,omitempty"`
 	QuantileMethod string                `json:"quantileMethod,omitempty" yaml:"quantileMethod,omitempty"`
 	WhiskerRule    string                `json:"whiskerRule,omitempty" yaml:"whiskerRule,omitempty"`
 	WeightMeaning  string                `json:"weightMeaning,omitempty" yaml:"weightMeaning,omitempty"`
@@ -53,8 +56,11 @@ type AnalysisSpec struct {
 }
 
 type AnalysisRow struct {
-	Inference   *InferenceResult `json:"inference,omitempty"`
-	Forecast    *ForecastHorizon `json:"forecast,omitempty"`
+	Inference    *InferenceResult    `json:"inference,omitempty"`
+	Forecast     *ForecastHorizon    `json:"forecast,omitempty"`
+	Multivariate *MultivariateResult `json:"multivariate,omitempty"`
+	Survival     *SurvivalResult     `json:"survival,omitempty"`
+	Mixed        *MixedResult        `json:"mixed,omitempty"`
 	Raw         *float64         `json:"raw,omitempty"`
 	Denominator *float64         `json:"denominator,omitempty"`
 	Frequency   int64            `json:"frequency,omitempty"`
@@ -121,8 +127,21 @@ func (s AnalysisSpec) normalized() (AnalysisSpec, error) {
 	if s.Headers != "auto" && s.Headers != "none" && s.Headers != "first" {
 		return s, fmt.Errorf("headers must be auto, first or none")
 	}
-	if len(s.Values) == 0 || len(s.Values) > 16 || len(s.Groups) > 4 || len(s.Columns) > 4 || len(s.Calculations) > 8 || len(s.Measures) > 5 {
-		return s, fmt.Errorf("choose 1–16 value fields, at most four row and four column groups, five measures and eight calculations")
+	maxValues := 16
+	minValues := 1
+	switch s.Method {
+	case "multivariate":
+		maxValues = 32
+	case "survival":
+		minValues = 0
+	case "mixed":
+		maxValues = 17
+	}
+	if len(s.Values) < minValues || len(s.Values) > maxValues || len(s.Groups) > 4 || len(s.Columns) > 4 || len(s.Calculations) > 8 || len(s.Measures) > 5 {
+		if maxValues == 16 && minValues == 1 {
+			return s, fmt.Errorf("choose 1–16 value fields, at most four row and four column groups, five measures and eight calculations")
+		}
+		return s, fmt.Errorf("choose %d–%d value fields, at most four row and four column groups, five measures and eight calculations", minValues, maxValues)
 	}
 	if s.Method != "pivot" && (len(s.Columns) > 0 || len(s.Measures) > 0 || len(s.DateBins) > 0 || len(s.Calculations) > 0 || s.Totals || s.Top != 0 || s.ShowAs != "" || s.Sort != "") {
 		return s, fmt.Errorf("only pivot analyses support pivot settings")
@@ -135,6 +154,15 @@ func (s AnalysisSpec) normalized() (AnalysisSpec, error) {
 	}
 	if s.Model != nil && s.Method != "model" {
 		return s, fmt.Errorf("model settings require the model method")
+	}
+	if s.Multivariate != nil && s.Method != "multivariate" {
+		return s, fmt.Errorf("multivariate settings require the multivariate method")
+	}
+	if s.Survival != nil && s.Method != "survival" {
+		return s, fmt.Errorf("survival settings require the survival method")
+	}
+	if s.Mixed != nil && s.Method != "mixed" {
+		return s, fmt.Errorf("mixed settings require the mixed method")
 	}
 	if s.Method != "summary" && (s.Quantile != 0 || s.QuantileMethod != "" || s.WhiskerRule != "") {
 		return s, fmt.Errorf("quantile settings require a summary")
@@ -187,6 +215,18 @@ func (s AnalysisSpec) normalized() (AnalysisSpec, error) {
 		if len(s.Values) < 2 {
 			return s, fmt.Errorf("correlation needs at least two value columns")
 		}
+	case "multivariate":
+		if err := normalizeMultivariate(&s); err != nil {
+			return s, err
+		}
+	case "survival":
+		if err := normalizeSurvival(&s); err != nil {
+			return s, err
+		}
+	case "mixed":
+		if err := normalizeMixed(&s); err != nil {
+			return s, err
+		}
 	case "pivot":
 		if len(s.Measures) == 0 {
 			s.Measures = []string{"sum"}
@@ -198,7 +238,7 @@ func (s AnalysisSpec) normalized() (AnalysisSpec, error) {
 			s.Sort = "source"
 		}
 	default:
-		return s, fmt.Errorf("method must be summary, correlation, crosstab, regression, model, forecast, hypothesis or pivot")
+		return s, fmt.Errorf("method must be summary, correlation, crosstab, regression, model, forecast, hypothesis, multivariate, survival, mixed or pivot")
 	}
 	return s, nil
 }
@@ -216,6 +256,17 @@ func (s AnalysisSpec) clone() AnalysisSpec {
 		m.Factors = maps.Clone(m.Factors)
 		m.Interactions = slices.Clone(m.Interactions)
 		s.Model = &m
+	}
+	if s.Multivariate != nil {
+		s.Multivariate = s.Multivariate.clone()
+	}
+	if s.Survival != nil {
+		v := *s.Survival
+		s.Survival = &v
+	}
+	if s.Mixed != nil {
+		v := *s.Mixed
+		s.Mixed = &v
 	}
 	s.Groups = slices.Clone(s.Groups)
 	s.Values = slices.Clone(s.Values)

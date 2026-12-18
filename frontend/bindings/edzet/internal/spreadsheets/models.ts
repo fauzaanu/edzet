@@ -27,6 +27,9 @@ export interface AnalysisProfile {
 export interface AnalysisRow {
     "inference"?: InferenceResult | null;
     "forecast"?: ForecastHorizon | null;
+    "multivariate"?: MultivariateResult | null;
+    "survival"?: SurvivalResult | null;
+    "mixed"?: MixedResult | null;
     "raw"?: number | null;
     "denominator"?: number | null;
     "frequency"?: number;
@@ -51,6 +54,9 @@ export interface AnalysisSpec {
     "inference"?: InferenceOptions | null;
     "forecast"?: ForecastOptions | null;
     "model"?: ModelOptions | null;
+    "multivariate"?: MultivariateOptions | null;
+    "survival"?: SurvivalOptions | null;
+    "mixed"?: MixedOptions | null;
     "quantileMethod"?: string;
     "whiskerRule"?: string;
     "weightMeaning"?: string;
@@ -110,6 +116,14 @@ export interface Border {
     "right"?: string;
     "bottom"?: string;
     "left"?: string;
+}
+
+export interface CalibrationBin {
+    "binLower": number;
+    "binUpper": number;
+    "count": number;
+    "meanPredicted": number;
+    "observedRate": number;
 }
 
 /**
@@ -301,6 +315,48 @@ export interface ChartSeries {
     "error"?: number;
 }
 
+export interface ClassifyResult {
+    "outcomeField": string;
+    "positiveLabel": string;
+    "negativeLabel": string;
+    "folds": number;
+    "groupFold"?: string;
+    "groupCount"?: number;
+    "prevalence": number;
+    "confusion": ConfusionMatrix;
+    "rocAUC": number;
+    "averagePrecision": number;
+    "brierScore": number;
+    "logLoss": number;
+    "roc": ROCPoint[] | null;
+    "pr": PRPoint[] | null;
+    "calibration": CalibrationBin[] | null;
+    "foldResults": FoldMetrics[] | null;
+}
+
+export interface ClusterResult {
+    "clusters": ClusterSummary[] | null;
+    "totalSS": number;
+    "totalWithinSS": number;
+    "betweenSS": number;
+    "silhouette"?: number | null;
+    "silhouetteSampled"?: boolean;
+    "silhouetteSampleSize"?: number;
+    "iterations"?: number;
+    "converged"?: boolean;
+    "bestRestart"?: number;
+    "dendrogram"?: DendrogramMerge[] | null;
+}
+
+export interface ClusterSummary {
+    "cluster": number;
+    "size": number;
+    "withinSS": number;
+    "meanSilhouette"?: number | null;
+    "centroid": number[] | null;
+    "centroidRaw"?: number[] | null;
+}
+
 /**
  * Conditional highlights the cells of a range whose value matches a rule.
  */
@@ -314,6 +370,44 @@ export interface Conditional {
     "value": string;
     "value2"?: string;
     "style": Style;
+}
+
+export interface ConfusionMatrix {
+    "threshold": number;
+    "tp": number;
+    "fp": number;
+    "tn": number;
+    "fn": number;
+    "accuracy": number;
+    "precision": number;
+    "recall": number;
+    "specificity": number;
+    "f1": number;
+}
+
+export interface CoxResult {
+    "terms": CoxTerm[] | null;
+    "logLik": number;
+    "nullLogLik": number;
+    "lrStat": number;
+    "lrDF": number;
+    "lrPValue": number;
+    "lrLogP": number;
+    "concordance": number;
+    "iterations": number;
+    "schoenfeld"?: SchoenfeldDiagnostic | null;
+}
+
+export interface CoxTerm {
+    "term": string;
+    "coef": number;
+    "hazardRatio": number;
+    "se": number;
+    "waldZ": number;
+    "pValue": number;
+    "logP": number;
+    "hrLower": number;
+    "hrUpper": number;
 }
 
 /**
@@ -450,6 +544,15 @@ export interface DashboardSpec {
     "extra"?: { [_ in string]?: any } | null;
 }
 
+export interface DendrogramMerge {
+    "step": number;
+    "left": number;
+    "right": number;
+    "clusterId": number;
+    "height": number;
+    "size": number;
+}
+
 export interface DistributionBin {
     "lower"?: number | null;
     "upper"?: number | null;
@@ -517,6 +620,18 @@ export interface ExportDataAudit {
     "zeroRemoteUrls": boolean;
     "reducedMotion": boolean;
     "notes"?: string[] | null;
+}
+
+export interface FoldMetrics {
+    "fold": number;
+    "trainCount": number;
+    "testCount": number;
+    "groupCount"?: number;
+    "accuracy": number;
+    "rocAUC"?: number | null;
+    "brierScore": number;
+    "logLoss": number;
+    "iterations": number;
 }
 
 /**
@@ -789,6 +904,20 @@ export interface InferenceResult {
     "warnings"?: string[] | null;
 }
 
+export interface KaplanMeierStratum {
+    "stratum": string;
+    "observations": number;
+    "events": number;
+    "censored": number;
+    "median"?: number | null;
+    "medianLower"?: number | null;
+    "medianUpper"?: number | null;
+    "riskTableTotal": number;
+    "riskTableSampled"?: boolean;
+    "riskTable": SurvivalRiskRow[] | null;
+    "censorMarks"?: SurvivalCensorMark[] | null;
+}
+
 /**
  * LinearOverlay records the observation count and fitted endpoints. Start
  * and End are zero-based indexes in the original categories, including gaps.
@@ -799,6 +928,15 @@ export interface LinearOverlay {
     "end": number;
     "first": number;
     "last": number;
+}
+
+export interface LogRankResult {
+    "chiSquare": number;
+    "df": number;
+    "pValue": number;
+    "logP": number;
+    "observed": { [_ in string]?: number } | null;
+    "expected": { [_ in string]?: number } | null;
 }
 
 /**
@@ -1013,6 +1151,75 @@ export interface MarketProfile {
     "maxVolume": number;
 }
 
+export interface MixedFixedEffect {
+    "term": string;
+    "estimate": number;
+    "se": number;
+    "tValue": number;
+    "df": number;
+    "pValue": number;
+    "logP": number;
+    "ciLower": number;
+    "ciUpper": number;
+}
+
+/**
+ * MixedOptions configures method: "mixed" (Random-Intercept Linear Mixed Model).
+ */
+export interface MixedOptions {
+    /**
+     * "reml" (default) or "ml"
+     */
+    "estimator"?: string;
+
+    /**
+     * optional alias synced with Groups[0]
+     */
+    "group"?: string;
+
+    /**
+     * default 0.05
+     */
+    "alpha"?: number;
+}
+
+export interface MixedRandomEffect {
+    "group": string;
+    "count": number;
+    "intercept": number;
+    "conditionalSE": number;
+    "ciLower": number;
+    "ciUpper": number;
+}
+
+/**
+ * MixedResult holds structured REML/ML random-intercept linear mixed model output.
+ */
+export interface MixedResult {
+    "estimator": string;
+    "outcomeField": string;
+    "groupField": string;
+    "alpha": number;
+    "observations": number;
+    "groups": number;
+    "residualDF": number;
+    "theta": number;
+    "sigmaGroup": number;
+    "sigmaResidual": number;
+    "icc": number;
+    "isSingular": boolean;
+    "singularTolerance": number;
+    "logLik": number;
+    "criterion": number;
+    "aic": number;
+    "bic": number;
+    "fixedEffects": MixedFixedEffect[] | null;
+    "randomEffectsTotal": number;
+    "randomEffectsTruncated"?: boolean;
+    "randomEffects": MixedRandomEffect[] | null;
+    "warnings"?: string[] | null;
+}
+
 export interface ModelInteraction {
     "left": string;
     "right": string;
@@ -1026,11 +1233,84 @@ export interface ModelOptions {
 }
 
 /**
+ * MultivariateOptions configures method: "multivariate" (PCA, K-Means, HClust, Classify).
+ */
+export interface MultivariateOptions {
+    "task": string;
+    "center"?: boolean | null;
+    "scale"?: boolean;
+    "components"?: number;
+    "clusters"?: number;
+    "distance"?: string;
+    "linkage"?: string;
+    "restarts"?: number;
+    "seed"?: number;
+    "folds"?: number;
+    "groupFold"?: string;
+    "positiveLabel"?: string;
+}
+
+/**
+ * MultivariateResult holds structured output for PCA, clustering, or classification.
+ */
+export interface MultivariateResult {
+    "task": string;
+    "center": boolean;
+    "scale": boolean;
+    "distance"?: string;
+    "linkage"?: string;
+    "restarts"?: number;
+    "seed"?: number;
+    "rng"?: string;
+    "observations": number;
+    "features": number;
+    "featureNames"?: string[] | null;
+    "pca"?: PCAResult | null;
+    "cluster"?: ClusterResult | null;
+    "classify"?: ClassifyResult | null;
+    "warnings"?: string[] | null;
+}
+
+/**
  * NumericRangeSelection bounds numeric values [Min, Max].
  */
 export interface NumericRangeSelection {
     "min"?: number | null;
     "max"?: number | null;
+}
+
+export interface PCABiplotPoint {
+    "row": number;
+    "pc1": number;
+    "pc2"?: number;
+}
+
+export interface PCAComponent {
+    "name": string;
+    "eigenvalue": number;
+    "stdDev": number;
+    "varianceRatio": number;
+    "cumulativeVariance": number;
+    "loadings": number[] | null;
+    "scoreMin": number;
+    "scoreMax": number;
+}
+
+export interface PCAResult {
+    "totalVariance": number;
+    "featureMeans": number[] | null;
+    "featureStdDevs": number[] | null;
+    "tiedEigenvalues"?: boolean;
+    "components": PCAComponent[] | null;
+    "biplotTotal": number;
+    "biplotSampled"?: boolean;
+    "biplot"?: PCABiplotPoint[] | null;
+}
+
+export interface PRPoint {
+    "threshold": number;
+    "recall": number;
+    "precision": number;
 }
 
 /**
@@ -1059,6 +1339,12 @@ export interface PanelSortOverride {
 export interface Print {
     "fitWidth": boolean;
     "repeatRows": number;
+}
+
+export interface ROCPoint {
+    "threshold": number;
+    "fpr": number;
+    "tpr": number;
 }
 
 /**
@@ -1099,6 +1385,26 @@ export interface ResolvedChartScale {
     "ticks": number[] | null;
     "labels": string[] | null;
     "grid": boolean;
+}
+
+export interface SchoenfeldDiagnostic {
+    "transform": string;
+    "terms": SchoenfeldTerm[] | null;
+    "globalChiSquare": number;
+    "globalDF": number;
+    "globalPValue": number;
+    "globalLogP": number;
+    "violated"?: boolean;
+}
+
+export interface SchoenfeldTerm {
+    "term": string;
+    "rho": number;
+    "chiSquare": number;
+    "df": number;
+    "pValue": number;
+    "logP": number;
+    "violated"?: boolean;
 }
 
 export interface ScorecardResult {
@@ -1224,6 +1530,54 @@ export interface Style {
      */
     "currency"?: string;
     "border"?: Border | null;
+}
+
+export interface SurvivalCensorMark {
+    "time": number;
+    "count": number;
+    "survival": number;
+}
+
+/**
+ * SurvivalOptions configures method: "survival" (Kaplan-Meier or Cox PH).
+ */
+export interface SurvivalOptions {
+    "task": string;
+    "time": string;
+    "event": string;
+    "timeOrigin"?: string;
+    "ties"?: string;
+    "alpha"?: number;
+}
+
+/**
+ * SurvivalResult holds Kaplan-Meier or Cox PH output attached to AnalysisRow.Survival.
+ */
+export interface SurvivalResult {
+    "task": string;
+    "timeField": string;
+    "eventField": string;
+    "timeOrigin": string;
+    "ties"?: string;
+    "alpha": number;
+    "observations": number;
+    "events": number;
+    "censored": number;
+    "strata"?: KaplanMeierStratum[] | null;
+    "logRank"?: LogRankResult | null;
+    "cox"?: CoxResult | null;
+    "warnings"?: string[] | null;
+}
+
+export interface SurvivalRiskRow {
+    "time": number;
+    "atRisk": number;
+    "events": number;
+    "censored": number;
+    "survival": number;
+    "se": number;
+    "ciLower"?: number | null;
+    "ciUpper"?: number | null;
 }
 
 export interface TableCell {

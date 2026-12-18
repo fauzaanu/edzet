@@ -69,6 +69,29 @@ func analysisFields(s AnalysisSpec, r Range) ([]int, error) {
 			return nil, err
 		}
 	}
+	if s.Multivariate != nil && s.Multivariate.GroupFold != "" {
+		if err := add(s.Multivariate.GroupFold, false); err != nil {
+			return nil, err
+		}
+	}
+	if s.Survival != nil {
+		kmReusable := s.Survival.Task == "kaplan_meier"
+		if s.Survival.Time != "" {
+			if err := add(s.Survival.Time, kmReusable); err != nil {
+				return nil, err
+			}
+		}
+		if s.Survival.Event != "" {
+			if err := add(s.Survival.Event, kmReusable); err != nil {
+				return nil, err
+			}
+		}
+	}
+	if s.Mixed != nil && s.Mixed.Group != "" {
+		if err := add(s.Mixed.Group, true); err != nil {
+			return nil, err
+		}
+	}
 	if s.Weight != "" {
 		if err := add(s.Weight, false); err != nil {
 			return nil, err
@@ -164,8 +187,11 @@ func RunAnalysis(ctx context.Context, wb *Workbook, sheet *Sheet, spec AnalysisS
 		values := make([]Value, n)
 		data.fields[name] = values
 		isGroup := slices.Contains(s.Groups, name) || slices.Contains(s.Columns, name)
-		isCategory := (s.Method == "crosstab" || (s.Method == "hypothesis" && s.Inference != nil && (s.Inference.Test == "chi_square" || s.Inference.Test == "fisher_exact"))) && slices.Contains(s.Values, name)
-		isPairID := s.Method == "hypothesis" && s.Inference != nil && s.Inference.PairID == name
+		isCategory := (s.Method == "crosstab" ||
+			(s.Method == "hypothesis" && s.Inference != nil && (s.Inference.Test == "chi_square" || s.Inference.Test == "fisher_exact")) ||
+			(s.Method == "multivariate" && s.Multivariate != nil && s.Multivariate.Task == "classify" && len(s.Values) > 0 && s.Values[0] == name)) && slices.Contains(s.Values, name)
+		isPairID := (s.Method == "hypothesis" && s.Inference != nil && s.Inference.PairID == name) ||
+			(s.Method == "multivariate" && s.Multivariate != nil && s.Multivariate.GroupFold == name)
 		isFactor := false
 		if s.Model != nil {
 			_, isFactor = s.Model.Factors[name]
@@ -212,6 +238,12 @@ func RunAnalysis(ctx context.Context, wb *Workbook, sheet *Sheet, spec AnalysisS
 		results, out.Warnings, err = analyzeForecast(ctx, s, &data)
 	} else if s.Method == "model" {
 		results, out.Warnings, err = analyzeModel(ctx, s, &data)
+	} else if s.Method == "multivariate" {
+		results, out.Warnings, err = analyzeMultivariate(ctx, s, &data)
+	} else if s.Method == "survival" {
+		results, out.Warnings, err = analyzeSurvival(ctx, s, &data)
+	} else if s.Method == "mixed" {
+		results, out.Warnings, err = analyzeMixed(ctx, s, &data)
 	} else if s.Method == "regression" {
 		results, err = analyzeRegression(ctx, s, &data)
 	} else {
