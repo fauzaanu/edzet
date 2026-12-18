@@ -64,6 +64,13 @@ The native L79 case uses TestSignedChartStacks and TestChartStackOverflow, L81 u
 
 The chooser rows marked partial link to family-level fixtures. They record native operations and keep exact starter parity open. Office platform tests remain unknown until tested in those environments.
 
+## M2 verified increments
+
+- 88493733 and 5aebf282 add the paged desktop bridge, saved recipes, history and analysis inspector. Reviewed 46 inspector states under _analysis and three history states under _history. The desktop tests used a simulated bridge backed by the compiled Go engine.
+- 15625c7a adds scoped read tools, atomic recipe operations and live follow. TestSavedAnalysisStdio and TestChartToolsHybridAccessAndFollow cover discovery, access and bounded range events.
+- 23ac97b2 adds grouped simple regression. The [regression checks](regression/README.md) include R fits, log probabilities, NIST Norris and degenerate data. Reviewed 42 states under _regression. Multiple predictors, robust alternatives, model plots and prediction remain open.
+- 5de57039 covers the native L86 case. [Distribution checks](distribution/README.md) include 26 independent examples, ties, tails and 100,000 observations. The Go spreadsheet, app and MCP packages passed and 78 focused frontend tests passed. Reviewed 51 inspector and card states, including refreshed print views under _distribution_ui. XLSX reports loss. Platform parity remains open.
+
 ## Resuming
 
 The M1 checkpoint through 4189b403 passed the full Go run with local Chromium rendering, frontend check, 731 frontend tests, Vite production build, make package-macos and strict signature verification in the prepared checkout. Reviewed 27 expanding-range states headlessly. The subsequent 0d79a2df adds the empty source tab regression and passed the focused app checks.

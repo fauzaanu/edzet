@@ -57,3 +57,32 @@ Choose SVG for a self-contained vector file. The PNG 2× and single-page PDF opt
 Editable XLSX conversions have a separate [compatibility report](../agentdocs/issue-144/xlsx/README.md). Automatic growth becomes a fixed range on conversion. Inspect warnings before relying on an external application to reproduce a chart. Keep the Edzet workbook for the editable original.
 
 A preview accepts up to 100,000 selected cells and 256 value series. Large requests fail explicitly. Split wide reports, and keep circular charts to at most 1,024 included weights. The [native options](../agentdocs/issue-144/native.md) list supported controls by chart family.
+
+## Analyze a range
+
+Select cells and open **Analyze**. Pick a method, assign fields by their worksheet letters and preview. To see which rows contributed to a result, select its included count. The source table links back to the grid. Save a recipe to repeat the calculation later. Edzet stores its settings and the input fingerprint. Reopening the recipe evaluates current cells, including formula results. If the source changed, review the new estimates before saving the updated recipe.
+
+In the Monthly example, choose A1:C5, use the first row as headers and start with these assignments.
+
+| Method | Fields | What to check |
+|---|---|---|
+| Summary | Values B | Four sales records. The mean is 1,215. A frequency field would replicate records by nonnegative integer weights. |
+| Correlation | Values B and C | Compare Pearson, Spearman and Kendall estimates on the same complete pairs. |
+| Linear regression | Predictor C and outcome B | Fit a line with an intercept. Inspect the slope interval and row diagnostics before interpreting the relationship. Four months offer little evidence about future periods. |
+| Pivot | Rows A, values B, measures sum and count | Enable totals. The sum is 4,860 and the count is four. |
+
+A recipe can use one rectangle of up to 100,000 cells and return up to 1,024 results. Text, logical values and errors in numeric fields are excluded. Review missing counts, exclusion reasons and status before using estimates. Grouping fields retain typed labels. A frequency weight is a count of observations, unsuitable for survey or inverse-variance weighting. Linear regression uses complete pairs without weights. The usual confidence intervals assume independent, normally distributed errors of constant variance and a correctly specified straight line.
+
+For tools, read the workbook version and saved analysis IDs with `edzet_list_charts`. Pass the workbook ID, sheet, version and a `spec` like the following to `edzet_run_analysis`.
+
+```json
+{"schema":1,"id":"monthly-sales","method":"pivot","range":"A1:C5","headers":"first","groups":["A"],"values":["B"],"measures":["sum","count"],"totals":true}
+```
+
+Use `offset` and `limit` to page the results. Set `resultIndex` to the zero-based result to inspect and `sourceOffset` to page through up to 200 source row numbers at a time. Regression also returns diagnostics on those pages. To save, send `edzet_preview_chart` the same target and version with an `analyses` array. Each create or replace entry takes `op`, `analysisId`, the returned `spec` and its `previewHash`. A delete entry takes just `op` and `analysisId`. Pass the whole batch with its outer preview hash and a fresh idempotency key to `edzet_apply_chart_changes`. Use `edzet_get_analysis` with the saved ID to recompute and check `sourceChanged`. The workbook can hold 64 recipes per sheet. XLSX conversion reports their omission.
+
+## Inspect a distribution
+
+Choose a single numeric column for Histogram or Pareto. Set a count, width or explicit cut points. Regular intervals include the right boundary. Underflow includes the cutoff. Overflow starts above it. Equal-frequency bins keep ties together. Each interval gets the same display width, even when cut points differ in spacing. Bar height shows count. Pareto orders bins by descending count and plots cumulative share against the right axis.
+
+For Box and whisker, choose up to 32 value columns. Each uses its own included rows. Inclusive quartiles include the middle observation in both halves of an odd-sized sample. Exclusive quartiles omit it from both halves. Whiskers reach the most extreme observed values within 1.5 IQR of the box. Use the statistics table to inspect group membership even when outlier markers are hidden. For tools, pass `type`, `distribution` and a zero-based `markIndex` to `edzet_profile_range` to page matching cells. Keep the returned version fixed across pages. Export SVG, PNG or PDF to preserve the chart. XLSX reports the omitted distribution chart and retains its source cells.
