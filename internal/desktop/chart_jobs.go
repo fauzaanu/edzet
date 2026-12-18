@@ -1,0 +1,30 @@
+package desktop
+
+import (
+	"context"
+
+	"edzet/internal/app"
+	"edzet/internal/spreadsheets"
+)
+
+// Cancelling the Wails promise cancels the extraction through its context.
+func (s *SpreadsheetService) OpenChartJob(ctx context.Context, request app.ChartJobRequest) (app.ChartJobInfo, error) {
+	if err := s.check(ctx); err != nil {
+		return app.ChartJobInfo{}, err
+	}
+	return s.chartJobs.Open(ctx, request)
+}
+
+func (s *SpreadsheetService) ReadChartPage(ctx context.Context, request app.ChartPageRequest) (spreadsheets.ChartPage, error) {
+	if err := s.check(ctx); err != nil {
+		return spreadsheets.ChartPage{}, err
+	}
+	return s.chartJobs.Page(ctx, request)
+}
+
+func (s *SpreadsheetService) ReleaseChartJob(ctx context.Context, ref app.ChartJobRef) error {
+	if err := s.check(ctx); err != nil {
+		return err
+	}
+	return s.chartJobs.Release(ref)
+}

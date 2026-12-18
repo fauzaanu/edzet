@@ -53,6 +53,12 @@ export interface ChartApplyRequest {
     "idempotencyKey": string;
 }
 
+export interface ChartCellDelta {
+    "sheet"?: string;
+    "ref": string;
+    "raw": string;
+}
+
 /**
  * ChartChange never accepts arbitrary object merges. Pointer fields distinguish
  * leaving a property alone from explicitly clearing its value.
@@ -103,6 +109,34 @@ export interface ChartEditSummary {
     "to"?: number | null;
 }
 
+export interface ChartJobInfo {
+    "id": string;
+    "version": number;
+    "handle": string;
+    "sheet": string;
+    "expiresAt": number;
+    "profile": spreadsheets$0.ChartPreview | null;
+}
+
+export interface ChartJobRef {
+    "id": string;
+    "version": number;
+    "handle": string;
+}
+
+/**
+ * Supply either an existing chart ID or a full transient spec. Deltas default
+ * to the target sheet and can include precedents on another sheet.
+ */
+export interface ChartJobRequest {
+    "id": string;
+    "version": number;
+    "sheet"?: string;
+    "chartId"?: string;
+    "spec"?: spreadsheets$0.Chart | null;
+    "deltas"?: ChartCellDelta[] | null;
+}
+
 export interface ChartList {
     "id": string;
     "sheet": string;
@@ -117,6 +151,15 @@ export interface ChartListRequest {
     "background"?: boolean;
     "offset"?: number;
     "limit"?: number;
+}
+
+export interface ChartPageRequest {
+    "id": string;
+    "version": number;
+    "handle": string;
+    "sequence": number;
+    "offset": number;
+    "limit": number;
 }
 
 export interface ChartPlan {

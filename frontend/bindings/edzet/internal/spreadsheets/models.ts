@@ -64,6 +64,35 @@ export interface ChartLayer {
 }
 
 /**
+ * ChartPage uses a zero-based offset for paging and a one-based sheet row for
+ * drill-through. A nil NextOffset means that the full range has been read.
+ */
+export interface ChartPage {
+    "sequence": number;
+    "offset": number;
+    "nextOffset"?: number | null;
+    "firstRow": number;
+    "labels": string[] | null;
+    "columns": ChartPageColumn[] | null;
+}
+
+/**
+ * Values always carry original observations, including on percent stacks.
+ * Missing marks use null in each vector. Gaps carries the exclusion reason.
+ */
+export interface ChartPageColumn {
+    "column": string;
+    "values": (number | null)[] | null;
+    "gaps": string[] | null;
+    "xColumn"?: string;
+    "x"?: (number | null)[] | null;
+    "sizeColumn"?: string;
+    "size"?: (number | null)[] | null;
+    "base"?: (number | null)[] | null;
+    "end"?: (number | null)[] | null;
+}
+
+/**
  * ChartPreview is a bounded profile for tools. Its unexported drawing inputs
  * stay local to this revision and are never serialized with the workbook.
  */

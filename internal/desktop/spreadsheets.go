@@ -15,10 +15,11 @@ import (
 type SpreadsheetService struct {
 	core
 	workspace *app.Workspace
+	chartJobs *app.ChartJobs
 }
 
 func NewSpreadsheetService(gate *CoreGate, workspace *app.Workspace) *SpreadsheetService {
-	return &SpreadsheetService{core: core{gate}, workspace: workspace}
+	return &SpreadsheetService{core: core{gate}, workspace: workspace, chartJobs: app.NewChartJobs(workspace)}
 }
 
 func (s *SpreadsheetService) ListSpreadsheets(ctx context.Context, projectID string) ([]app.SpreadsheetSummary, error) {

@@ -62,6 +62,13 @@ export function ListSpreadsheets(projectID: string): $CancellablePromise<app$0.S
     return $Call.ByID(3116823714, projectID);
 }
 
+/**
+ * Cancelling the Wails promise cancels the extraction through its context.
+ */
+export function OpenChartJob(request: app$0.ChartJobRequest): $CancellablePromise<app$0.ChartJobInfo> {
+    return $Call.ByID(2938071222, request);
+}
+
 export function PreviewChart(request: app$0.ChartPreviewRequest): $CancellablePromise<app$0.ChartPlan> {
     return $Call.ByID(4004246449, request);
 }
@@ -70,8 +77,16 @@ export function ProfileRange(request: app$0.ChartProfileRequest): $CancellablePr
     return $Call.ByID(3166121867, request);
 }
 
+export function ReadChartPage(request: app$0.ChartPageRequest): $CancellablePromise<spreadsheets$0.ChartPage> {
+    return $Call.ByID(1233724720, request);
+}
+
 export function ReadRange(id: string, sheet: string, ref: string, maxCells: number): $CancellablePromise<app$0.RangeResult> {
     return $Call.ByID(2989778338, id, sheet, ref, maxCells);
+}
+
+export function ReleaseChartJob(ref: app$0.ChartJobRef): $CancellablePromise<void> {
+    return $Call.ByID(606339957, ref);
 }
 
 /**

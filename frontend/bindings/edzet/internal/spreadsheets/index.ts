@@ -8,6 +8,8 @@ export type {
     ChartDiagnostic,
     ChartField,
     ChartLayer,
+    ChartPage,
+    ChartPageColumn,
     ChartPreview,
     ChartSeries,
     Conditional,
