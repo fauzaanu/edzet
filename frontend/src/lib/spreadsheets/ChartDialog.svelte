@@ -54,6 +54,9 @@
   let target = $state(originalRange)
   let title = $state(initial?.title ?? '')
   let description = $state(initial?.description ?? '')
+  let direction = $state(initial?.orientation === 'rows' ? 'rows' : 'columns')
+  const rowSeries = $derived(!!selectedType?.options.rowSeries && direction === 'rows')
+  const orientation = $derived(rowSeries ? 'rows' : undefined)
   let headers = $state(initial?.headers || 'auto')
   let primaryTitle = $state(initial?.primaryTitle ?? '')
   let secondaryTitle = $state(initial?.secondaryTitle ?? '')
@@ -63,9 +66,9 @@
   let bubble = $state.raw<ChartSeries[]>(originalSeries('bubble'))
   let selectedColumn = $state('')
   const stale = $derived(ctl.sheet !== sheet)
-  const source = $derived(chartSource(target, xyChart(type)))
+  const source = $derived(chartSource(target, xyChart(type), rowSeries))
   const range = $derived(source.range)
-  const data = $derived(range && !stale ? liveChart(ctl, range, headers, type, initial?.legacy, { sourceSheet, spacing, hideMarkers: !showMarkers }) : null)
+  const data = $derived(range && !stale ? liveChart(ctl, range, headers, type, initial?.legacy, { orientation, sourceSheet, spacing, hideMarkers: !showMarkers }) : null)
 
   const selected = $derived(data?.series.find(s => s.column === selectedColumn) ?? data?.series[0])
   const active = $derived(overrides.find(s => s.column === selected?.column))
@@ -75,7 +78,7 @@
     if (type === 'bubble') return bubble
     if (type === 'combo') return overrides.filter(s => data?.series.some(field => field.column === s.column))
   })
-  const fields = $derived(data ? pointFields(type, data, !!range && range.start.col !== range.end.col) : [])
+  const fields = $derived(data && !rowSeries ? pointFields(type, data, !!range && range.start.col !== range.end.col) : [])
   const applied = $derived(points.filter(point => fields.some(field => field.column === point.column)))
   const palette = $derived(chartPalette(theme))
   const plot = $derived(data ? chartLayers(data, type, series, mode, theme, applied, scale) : null)
@@ -87,9 +90,9 @@
 
   const id = initial?.id ?? crypto.randomUUID()
   const spec = $derived.by((): Chart | undefined => {
-    if (!source.range || !data || data.problem || plot?.invalid || stale || conflict) return
+    if ((rowSeries && points.length) || !source.range || !data || data.problem || plot?.invalid || stale || conflict) return
     return {
-      ...initial, id, schema: CHART_SCHEMA, type, headers,
+      ...initial, id, schema: CHART_SCHEMA, type, headers, orientation,
       scale, theme: theme || undefined, points: applied.length ? applied : undefined,
       spacing: supportsElapsed(type) ? spacing : undefined,
       hideMarkers: type === 'line' && !showMarkers ? true : undefined,
@@ -133,6 +136,7 @@
     target = originalRange
     title = initial?.title ?? ''
     description = initial?.description ?? ''
+    direction = initial?.orientation === 'rows' ? 'rows' : 'columns'
     headers = initial?.headers || 'auto'
     primaryTitle = initial?.primaryTitle ?? ''
     secondaryTitle = initial?.secondaryTitle ?? ''
@@ -196,21 +200,33 @@
         </select>
       </label>
     {/if}
+    {#if selectedType?.options.rowSeries}
+      <label>Series in
+        <select aria-label="Series in" bind:value={direction}>
+          <option value="columns">Columns</option>
+          <option value="rows">Rows</option>
+        </select>
+      </label>
+    {/if}
     <div class="source">
       <label>Range <input dir="ltr" bind:value={target} aria-describedby="source-hint" /></label>
-      <span id="source-hint">{xyChart(type) ? 'Use one rectangle for all series.' : 'Skip columns with A1:A10,C1:D10. Keep the same rows.'}</span>
+      <span id="source-hint">{rowSeries ? 'Use one rectangle. The first row supplies labels when the range has multiple rows.' : xyChart(type) ? 'Use one rectangle for all series.' : 'Skip columns with A1:A10,C1:D10. Keep the same rows.'}</span>
     </div>
     <label>Headers
-      <select bind:value={headers}>
+      <select aria-label="Headers" bind:value={headers}>
         <option value="auto">Detect automatically</option>
-        <option value="first">Use first row</option>
+        <option value="first">{rowSeries ? 'Use first column' : 'Use first row'}</option>
         <option value="none">No headers</option>
       </select>
     </label>
     <label>Title <input dir="auto" bind:value={title} maxlength={MAX_CELL_TEXT} placeholder="Optional" /></label>
     {#if data}
       <ChartStyleFields {data} {fields} bind:points bind:theme round={type === 'pie' || type === 'doughnut'} />
-      {#if applied.length < points.length}<p class="problem">Saving this binding will remove colors for points outside it.</p>{/if}
+      {#if rowSeries && points.length}
+        <p class="problem" role="alert">Reset point colors under Colors before using row series, or switch back to columns.</p>
+      {:else if applied.length < points.length}
+        <p class="problem">Saving this binding will remove colors for points outside it.</p>
+      {/if}
     {/if}
     <label>Alt text <input dir="auto" bind:value={description} maxlength={MAX_CELL_TEXT} placeholder="Describe the chart" /></label>
     {#if xyChart(type)}

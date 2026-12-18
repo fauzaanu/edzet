@@ -40,7 +40,7 @@ let XY
 let elapsed
 let review
 let scale
-let chartSource
+let chartSource, chartCellRef, observationID
 
 before(async () => {
   server = await createServer({
@@ -62,7 +62,10 @@ before(async () => {
   C = await server.ssrLoadModule('/src/lib/spreadsheets/controller.svelte.ts')
   Ch = await server.ssrLoadModule('/src/lib/spreadsheets/chart.ts')
   Layers = await server.ssrLoadModule('/src/lib/spreadsheets/chartLayers.ts')
-  chartSource = (await server.ssrLoadModule('/src/lib/spreadsheets/chartSource.ts')).chartSource
+  const source = await server.ssrLoadModule('/src/lib/spreadsheets/chartSource.ts')
+  chartSource = source.chartSource
+  chartCellRef = source.chartCellRef
+  observationID = source.observationID
   scale = await server.ssrLoadModule('/src/lib/spreadsheets/chartScale.ts')
   review = await server.ssrLoadModule('/src/lib/spreadsheets/chartReview.svelte.ts')
   elapsed = await server.ssrLoadModule('/src/lib/spreadsheets/chartElapsed.ts')
@@ -1003,4 +1006,62 @@ test('chart source tabs resolve all roles and dirty precedents without changing 
   ctl.load(copy)
   assert.equal(read(ctl.sheet.charts[0].sourceSheet).series[0].values[0], 10)
   assert.equal(ctl.sheets[1].charts.length, 0)
+})
+
+test('row series transpose only bindings and preserve physical addresses, gaps, formula precedents and drill-through', () => {
+  const ctl = new C.SheetController(() => {})
+  const sourceSheet = 'Data މާލެ'
+  const owner = { ...W.newSheet('Summary'), cells: { A1: '7' } }
+  const source = { ...W.newSheet(sourceSheet, true), cells: {
+    C7: 'Month', D7: 'Jan', E7: 'Feb', F7: 'މާލެ', G7: 'Apr', H7: 'May',
+    C8: 'ޚަރަދު', D8: '2', E8: '=1/0', F8: '0', G8: '=D8*3', H8: '=Summary!A1+G8',
+    C9: 'Sales', D9: '5', E9: '4', G9: '=""', H9: '9',
+  } }
+  ctl.load({ active: 0, sheets: [owner, source] })
+  const orientation = 'rows'
+  const read = (type, headers = 'auto', range = 'C7:H9', spacing) =>
+    Ch.liveChart(ctl, chartSource(range).range, headers, type, false, { sourceSheet, orientation, spacing })
+  const data = read('line')
+  assert.deepEqual(data.labels, ['Jan', 'Feb', 'މާލެ', 'Apr', 'May'])
+  assert.deepEqual(data.series.map(field => field.column), ['8', '9'])
+  assert.deepEqual(data.series[0].values, [2, null, 0, 6, 13])
+  assert.deepEqual(data.excluded, { error: 1, blank: 1, formulaEmpty: 1 })
+  assert.match(Ch.chartSummary(data, 'line'), /5 columns.*First column as headers/)
+  assert.equal(observationID(data, 0), 'D')
+  assert.equal(chartCellRef(data, '8', 4), 'H8')
+  assert.equal(chartCellRef({ firstRow: 9 }, 'E', 3), 'E12')
+  assert.equal(chartCellRef({ firstRow: 16384, rowSeries: true }, '1048576', 0), 'XFD1048576')
+  const page = { offset: 1, firstRow: 5, orientation, labels: data.labels.slice(1, 4),
+    columns: data.series.map(f => ({ column: f.column, values: f.values.slice(1, 4), gaps: f.gaps.slice(1, 4) })) }
+  const plot = Layers.chartLayers(data, 'line')
+  assert.equal(review.reviewRows(page, data, plot)[1].values.get('8'), 0)
+  assert.throws(() => review.reviewRows({ ...page, orientation: undefined }, data, plot), /orientation/)
+  page.columns[0].values[1] = 7
+  assert.throws(() => review.reviewRows(page, data, plot), /F8/)
+  assert.match(scale.resolveScale(data, 'line', 'grouped', { logBase: 10 }).problem, /F8/)
+  assert.match(scale.resolveScale(data, 'line', 'grouped', { max: 10 }).problem, /H8/)
+  assert.match(read('line', 'auto', 'C7:H9', 'elapsed').problem, /D7/)
+  assert.deepEqual(read('column', 'first', 'C8:H8').labels, ['1', '2', '3', '4', '5'])
+  assert.equal(read('area', 'none').labels[0], 'Month')
+  for (const type of ['pie', 'doughnut']) {
+    assert.equal(read(type).total, 21)
+    assert.equal(read(type).excluded.unusedSeries, 5)
+  }
+  ctl.setInput(cell('A1'), '20')
+  assert.equal(read('column').series[0].values[4], 26)
+  ctl.change(wb => { wb.sheets[1].cells.D8 = '-1' })
+  assert.match(read('pie').problem, /D8/)
+  ctl.change(wb => { wb.sheets[1].cells.D8 = wb.sheets[1].cells.D9 = '1e308' })
+  assert.match(Layers.chartLayers(read('area'), 'area', null, 'stacked').problem, /D9/)
+})
+
+test('row series reject disjoint ranges, unsupported types and oversized physical height before reading', () => {
+  assert.match(chartSource('A1:A2,C1:C2', false, true).problem, /one rectangle/)
+  const read = (range, type) => Ch.chartData(chartSource(range).range, () => assert.fail('unexpected read'),
+    'auto', type, false, undefined, { orientation: 'rows' })
+  assert.match(read('A1:B258', 'column').problem, /256 value rows/)
+  for (const type of ['combo', 'scatter', 'bubble']) assert.match(read('A1:B2', type).problem, /supported chart/)
+  const wide = Ch.chartData(chartSource('A2:XFD3').range, () => F.num(1), 'none', 'line', false, undefined, { orientation: 'rows' })
+  assert.equal(wide.included, 16384)
+  assert.equal(chartCellRef(wide, '3', 16383), 'XFD3')
 })

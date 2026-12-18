@@ -1,3 +1,4 @@
+import { chartCellRef, observationID } from './chartSource'
 import { errorMessage } from '../api/errors'
 import type { ChartPreview } from '../../../bindings/edzet/internal/spreadsheets/models'
 import { ChartJobClient, type ChartJobInput, type ChartPage } from './chartJobs'
@@ -16,6 +17,7 @@ function sameNumber(a?: number | null, b?: number | null) {
 }
 
 export function checkProfile(profile: ChartPreview, data: ChartData, plot: ChartPlot) {
+  if ((profile.orientation === 'rows') !== !!data.rowSeries) disagreement('the series orientation')
   if ((profile.sourceSheet || '') !== (data.sourceSheet || '')) disagreement('the source sheet')
   const local = plot.xy ?? data
   if (plot.scale || profile.scale) {
@@ -43,28 +45,29 @@ export interface ReviewRow {
 export function reviewRows(page: ChartPage, data: ChartData, plot: ChartPlot): ReviewRow[] {
   // Circular charts report all bound fields in the profile but page only the weight column.
   const count = data.excluded.unusedSeries ? 1 : plot.xy?.layers.length ?? data.series.length
+  if ((page.orientation === 'rows') !== !!data.rowSeries) disagreement('the series orientation')
   if (page.firstRow !== data.firstRow + page.offset || page.columns?.length !== count) disagreement()
   const columns = page.columns
   return (page.labels ?? []).map((label, i) => {
     const row = page.offset + i
-    const ref = page.firstRow + i
-    if ((!plot.xy && label !== data.labels[row]) || !sameNumber(page.elapsed?.[i], data.elapsed?.[row])) disagreement('row ' + ref)
+    const ref = observationID(data, row)
+    if ((!plot.xy && label !== data.labels[row]) || !sameNumber(page.elapsed?.[i], data.elapsed?.[row])) disagreement((data.rowSeries ? 'column ' : 'row ') + ref)
     const values = new Map<string, number>()
     for (const [k, column] of columns.entries()) {
       const xy = plot.xy?.layers[k]
       const field = xy?.y ?? data.series[k]
       if (column.column !== field.column || column.xColumn !== xy?.x.column || column.sizeColumn !== xy?.size?.column) disagreement()
       const gap = xy ? [xy.x, xy.y, xy.size].find(s => s?.gaps[row])?.gaps[row] : field.gaps[row]
-      if ((column.gaps?.[i] || undefined) !== gap) disagreement(field.column + ref)
+      if ((column.gaps?.[i] || undefined) !== gap) disagreement(chartCellRef(data, field.column, row))
       const check = (source: typeof field, value?: number | null) => {
-        if (!sameNumber(value, gap ? null : source.values[row])) disagreement(source.column + ref)
+        if (!sameNumber(value, gap ? null : source.values[row])) disagreement(chartCellRef(data, source.column, row))
         if (value != null) values.set(source.column, value)
       }
       check(field, column.values?.[i])
       if (plot.mixed) {
         const layer = plot.layers[k]
         if (!sameNumber(column.base?.[i], gap ? null : layer.base?.[row] ?? 0) ||
-            !sameNumber(column.end?.[i], layer.values[row])) disagreement(field.column + ref)
+            !sameNumber(column.end?.[i], layer.values[row])) disagreement(chartCellRef(data, field.column, row))
       }
       if (xy) check(xy.x, column.x?.[i])
       if (xy?.size) check(xy.size, column.size?.[i])

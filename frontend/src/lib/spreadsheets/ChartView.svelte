@@ -3,12 +3,13 @@
   import type { ChartLayer, ChartPlot } from './chartLayers'
   import { pageSize, type ChartReview } from './chartReview.svelte'
   import XYPlot from './XYPlot.svelte'
+  import { chartCellRef, observationID } from './chartSource'
   import { scalePosition } from './chartScale'
   import { dateTicks, dateX, markerVisible } from './chartElapsed'
   import { numberText, serialDate } from './formula'
 
-  let { data, review, type, title = '', description = '', plot, primaryTitle, secondaryTitle }: {
-    review?: ChartReview; plot: ChartPlot; primaryTitle?: string; secondaryTitle?: string
+  let { data, review, ondrill, type, title = '', description = '', plot, primaryTitle, secondaryTitle }: {
+    ondrill?: (ref: string) => void; review?: ChartReview; plot: ChartPlot; primaryTitle?: string; secondaryTitle?: string
     data: ChartData; type: ChartType; title?: string; description?: string
   } = $props()
 
@@ -291,23 +292,30 @@
             </div>
           {/if}
           {#if plot.mixed && !plot.problem}<p>Area cells show the raw value, then the stack base → total.</p>{/if}
+          {#if ondrill}<p>Select a value to go to its source cell.</p>{/if}
           <div class="scroll" data-selectable>
             <table aria-label={(title || 'Chart source data') + (data.sheetName ? ' · ' + data.sheetName : '')}>
-              <thead><tr><th scope="col">Row</th>{#if !plot.xy}<th scope="col">Label</th>{/if}
+              <thead><tr><th scope="col">{data.rowSeries ? 'Column' : 'Row'}</th>{#if !plot.xy}<th scope="col">Label</th>{/if}
                 {#each data.series as series, s (series.column)}
-                  <th scope="col">{series.column} · <bdi>{series.name}</bdi>{plot.mixed ? (plot.layers[s].secondary ? ' · right' : ' · left') : ''}</th>
+                  <th scope="col">{data.rowSeries ? 'Row ' : ''}{series.column} · <bdi>{series.name}</bdi>{plot.mixed ? (plot.layers[s].secondary ? ' · right' : ' · left') : ''}</th>
                 {/each}
                 {#if plot.xy}<th scope="col">Excluded observations</th>{/if}
               </tr></thead>
               <tbody>
                 {#each (review ? review.rows.map(r => r.label) : data.labels.slice(start, start + pageSize)) as label, i (i)}
                   {@const row = start + i}
-                  <tr><th scope="row">{data.firstRow + row}</th>{#if !plot.xy}<td><bdi>{label}</bdi></td>{/if}
+                  <tr><th scope="row">{observationID(data, row)}</th>{#if !plot.xy}<td><bdi>{label}</bdi></td>{/if}
                     {#each data.series as series, s (series.column)}
                       {@const reason = series.gaps[row]}
                       {@const shares = plot.layers[s].shares}
-                      <td class:gap={reason}>
-                        {reason ? reasons[reason] : numberText(review?.rows[i].values.get(series.column) ?? series.values[row]!)}
+                      {@const ref = chartCellRef(data, series.column, row)}
+                      {@const text = reason ? reasons[reason] : numberText(review?.rows[i].values.get(series.column) ?? series.values[row]!)}
+                      <td class:gap={reason} title={ref}>
+                        {#if ondrill}
+                          <button type="button" class="cell-link" aria-label={text + ' · Go to ' + ref} onclick={() => ondrill?.(ref)}>{text}</button>
+                        {:else}
+                          {text}
+                        {/if}
                         {#if !reason && plot.mixed && plot.layers[s].base && !plot.problem}
                           <span class="band" dir="ltr">{bandLabel(plot.layers[s], row)}</span>
                         {/if}
@@ -352,6 +360,9 @@
   td { min-inline-size: 5rem; }
   .band { display: block; white-space: nowrap; color: var(--muted); }
   .share { white-space: nowrap; color: var(--muted); }
+  .cell-link { padding: 0; min-block-size: 0; background: transparent; color: inherit; border: 0; box-shadow: none; font: inherit; text-align: inherit; text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 3px; }
+  .cell-link:focus { background-color: var(--selection); color: var(--accent); text-decoration-color: currentColor; }
+  .cell-link:hover, .cell-link:focus-visible { color: var(--accent); text-decoration-color: currentColor; }
   .gap { color: var(--muted); font-style: italic; }
   .pager { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
   .pager label { display: flex; align-items: center; gap: 4px; }

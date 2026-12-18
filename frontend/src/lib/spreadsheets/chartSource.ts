@@ -1,11 +1,13 @@
-import { parseRange, rangeCols, rangeRef, type Range } from './refs'
+import type { ChartData } from './chart'
+import { columnName, parseRange, rangeCols, rangeRef, type Range } from './refs'
 
 export type ChartRange = Range & { columns?: number[] }
 type Source = { range: ChartRange; ref: string; problem?: never } | { problem: string; range?: never; ref?: never }
 
 /** Preserve source identities without evaluating cells between selected spans. */
-export function chartSource(text: string, xy = false): Source {
+export function chartSource(text: string, xy = false, rowSeries = false): Source {
   const parts = text.split(',', 258)
+  if (rowSeries && parts.length > 1) return { problem: 'Use one rectangle for row series or switch to columns.' }
   if (xy && parts.length > 1) return { problem: 'Use one rectangle for X and Y, then choose columns in the series settings.' }
   const spans: Range[] = []
   const columns: number[] = []
@@ -24,4 +26,13 @@ export function chartSource(text: string, xy = false): Source {
     else spans.push(span)
   }
   return { range: { start: spans[0].start, end: spans.at(-1)!.end, columns }, ref: spans.map(rangeRef).join(',') }
+}
+
+/** firstRow is the first physical observation coordinate, one-based on either axis. */
+export function observationID(data: ChartData, i: number) {
+  return data.rowSeries ? columnName(data.firstRow + i - 1) : String(data.firstRow + i)
+}
+
+export function chartCellRef(data: ChartData, field: string, i: number) {
+  return data.rowSeries ? observationID(data, i) + field : field + observationID(data, i)
 }

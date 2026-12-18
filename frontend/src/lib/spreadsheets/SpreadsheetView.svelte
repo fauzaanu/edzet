@@ -18,7 +18,7 @@
   import { chartSource } from './chartSource'
   import { xyChart } from './chartXY'
   import { CHART_SCHEMA } from './chartRegistry'
-  import { chartType, liveChart, revealChart } from './chart'
+  import { chartSheetIndex, chartType, liveChart, revealChart } from './chart'
   import { SheetController } from './controller.svelte'
   import FindBar from './FindBar.svelte'
   import { formatValue } from './format'
@@ -349,12 +349,20 @@
   const charts = $derived.by(() => {
     void ctl.revision
     return (ctl.sheet?.charts ?? []).map(chart => {
-      const { range } = chartSource(chart.range, xyChart(chart.type))
+      const { range } = chartSource(chart.range, xyChart(chart.type), chart.orientation === 'rows')
       const type = chartType(chart.type)
       const data = range && type && supportedChart(chart) ? liveChart(ctl, range, chart.headers, type, chart.legacy, chart) : null
       return { chart, type, data, plot: data && type ? chartLayers(data, type, chart.series, chart.stacking, chart.theme, chart.points, chart.scale) : null }
     })
   })
+
+  function showSource(chart: Chart, ref: string) {
+    const index = chartSheetIndex(ctl, chart.sourceSheet)
+    const range = parseRange(ref)
+    if (index === null || !range || ctl.editing || ctl.locked) return
+    ctl.showSheet(index, range)
+    void tick().then(() => grid?.focus())
+  }
 
   async function saveChartFile(chart: Chart, format: 'svg' | 'png' | 'pdf') {
     const sheet = ctl.sheet.name
@@ -470,6 +478,7 @@
             <div class="chart-card" data-chart-id={item.chart.id}>
               {#if item.data && item.type && item.plot}
                 <ChartView data={item.data} type={item.type} title={item.chart.title} description={item.chart.description}
+                  ondrill={ctl.locked || ctl.editing ? undefined : ref => showSource(item.chart, ref)}
                   plot={item.plot} primaryTitle={item.chart.primaryTitle} secondaryTitle={item.chart.secondaryTitle} />
               {:else}
                 <p class="chart-problem" role="alert">

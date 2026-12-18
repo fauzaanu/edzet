@@ -1,3 +1,4 @@
+import { chartCellRef } from './chartSource'
 import type { ChartScale, ResolvedChartScale } from '../../../bindings/edzet/internal/spreadsheets/models'
 import type { ChartData } from './chart'
 import { formatValue } from './format'
@@ -110,8 +111,8 @@ export function resolveScale(data: ChartData, type: string, stacking: string, sp
     for (let i = 0; i < field.values.length; i++) {
       const value = field.values[i]
       if (value == null) continue
-      if (logBase && value <= 0) return { problem: field.column + (i + data.firstRow) + ' must be positive for a logarithmic axis.' }
-      if (value < (spec.min ?? -Infinity) || value > (spec.max ?? Infinity)) return { problem: 'These bounds would hide the value at ' + field.column + (i + data.firstRow) + '.' }
+      if (logBase && value <= 0) return { problem: chartCellRef(data, field.column, i) + ' must be positive for a logarithmic axis.' }
+      if (value < (spec.min ?? -Infinity) || value > (spec.max ?? Infinity)) return { problem: 'These bounds would hide the value at ' + chartCellRef(data, field.column, i) + '.' }
       min = Math.min(min, value)
       max = Math.max(max, value)
     }

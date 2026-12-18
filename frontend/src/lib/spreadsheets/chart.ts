@@ -1,7 +1,7 @@
 // Chart bindings mirror the Go preview engine. Live edits use the grid evaluator.
 import { sheetIndex } from '../ai/itemFocus'
 import { supportsElapsed } from './chartElapsed'
-import type { ChartRange } from './chartSource'
+import { chartCellRef, type ChartRange } from './chartSource'
 import type { SheetController } from './controller.svelte'
 import { isFormula, numberText, serialDate, valueText, type Value } from './formula'
 import { columnName, rangeCols, rangeRows } from './refs'
@@ -15,8 +15,9 @@ export const reasons = {
   boolean: 'boolean', text: 'text', unusedSeries: 'outside first series',
 }
 type Reason = keyof typeof reasons
-interface ChartDisplay { sourceSheet?: string; spacing?: string; hideMarkers?: boolean }
+interface ChartDisplay { orientation?: string; sourceSheet?: string; spacing?: string; hideMarkers?: boolean }
 export interface ChartData {
+  rowSeries?: boolean
   sourceSheet?: string
   sheetName?: string
   filtered?: boolean
@@ -64,24 +65,38 @@ export function liveChart(ctl: SheetController, range: ChartRange, headers: stri
   return data
 }
 
-export function chartData(range: ChartRange, value: (row: number, col: number) => Value,
+export function chartData(physical: ChartRange, value: (row: number, col: number) => Value,
   headers: Headers = 'auto', type: ChartType = 'column', legacy = false,
   formula?: (row: number, col: number) => boolean, display: ChartDisplay = {}): ChartData {
+  // Transpose the logical coordinates only. Formula reads and diagnostics
+  // continue to use physical cells, including on a different source sheet.
+  const rowSeries = display.orientation === 'rows'
+  const range: ChartRange = rowSeries ? {
+    start: { row: physical.start.col, col: physical.start.row },
+    end: { row: physical.end.col, col: physical.end.row },
+  } : physical
   const rows = rangeRows(range)
   const cols = range.columns?.length ?? rangeCols(range)
   const single = cols === 1
   const xy = type === 'scatter' || type === 'bubble'
   const firstCol = single || xy ? 0 : 1
   const data: ChartData = {
-    labels: [], series: [], header: false, firstRow: range.start.row + 1, included: 0,
+    rowSeries, labels: [], series: [], header: false, firstRow: range.start.row + 1, included: 0,
     excluded: {}, problem: '', total: 0, legacyReview: '',
   }
+  if (rowSeries && (physical.columns || !CHART_TYPES.find(entry => entry.value === type)?.options.rowSeries)) {
+    data.problem = 'Row series need a supported chart type and one rectangular range.'
+    return data
+  }
   if (rows * cols > 100_000 || cols - 1 > 256) {
-    data.problem = 'Choose a smaller range with at most 100,000 cells and 256 value columns.'
+    data.problem = 'Choose a smaller range with at most 100,000 cells and 256 value ' + (rowSeries ? 'rows.' : 'columns.')
     return data
   }
   const sourceCol = (c: number) => range.columns?.[c] ?? range.start.col + c
-  const cell = (r: number, c: number) => value(range.start.row + r, sourceCol(c))
+  const fieldID = (c: number) => rowSeries ? String(sourceCol(c) + 1) : columnName(sourceCol(c))
+  const read = <T>(fn: (row: number, col: number) => T, r: number, c: number) =>
+    rowSeries ? fn(sourceCol(c), range.start.row + r) : fn(range.start.row + r, sourceCol(c))
+  const cell = (r: number, c: number) => read(value, r, c)
   const top = Array.from({ length: cols - firstCol }, (_, i) => cell(0, i + firstCol))
   data.header = headers === 'first' || (headers === 'auto' && rows > 1 &&
     top.every(v => v.kind === 'text' && v.text.trim() !== ''))
@@ -89,7 +104,7 @@ export function chartData(range: ChartRange, value: (row: number, col: number) =
   data.firstRow += first
   if (type === 'line' && display.hideMarkers) data.hideMarkers = true
   if (display.spacing === 'elapsed' && supportsElapsed(type)) {
-    if (single) data.problem = 'Select a date column followed by one or more value columns.'
+    if (single) data.problem = rowSeries ? 'Select a date row followed by one or more value rows.' : 'Select a date column followed by one or more value columns.'
     else data.elapsed = []
   }
   for (let r = first; r < rows; r++) {
@@ -100,7 +115,7 @@ export function chartData(range: ChartRange, value: (row: number, col: number) =
     const category = cell(r, 0)
     let label = valueText(category)
     if (data.elapsed && !data.problem) {
-      const ref = columnName(sourceCol(0)) + (range.start.row + r + 1)
+      const ref = chartCellRef(data, fieldID(0), r - first)
       if (category.kind !== 'number' || !(category.num >= 61 && category.num < 2958466)) {
         data.problem = ref + ' needs a date from 1900-03-01 through 9999-12-31 for elapsed spacing.'
       } else if (category.num < data.elapsed[data.elapsed.length - 1]) {
@@ -116,7 +131,7 @@ export function chartData(range: ChartRange, value: (row: number, col: number) =
   let oldZeros = 0
   const oldHeader = legacy && rows > 1 && top.slice(0, 13 - firstCol).some(v => v.kind === 'text')
   for (let c = firstCol; c < cols; c++) {
-    const column = columnName(sourceCol(c))
+    const column = fieldID(c)
     const label = data.header ? valueText(top[c - firstCol]) : ''
     const name = label.trim() ? label : 'Series ' + (data.series.length + 1)
     const values: (number | null)[] = []
@@ -128,7 +143,7 @@ export function chartData(range: ChartRange, value: (row: number, col: number) =
       if (circular(type) && c > firstCol) gap = 'unusedSeries'
       else if (v.kind === 'number' && Number.isFinite(v.num)) {
         if (circular(type)) {
-          if (v.num < 0 && !data.problem) data.problem = 'Negative pie weight at ' + column + (range.start.row + r + 1) + '. Choose a nonnegative series.'
+          if (v.num < 0 && !data.problem) data.problem = 'Negative pie weight at ' + chartCellRef(data, column, r - first) + '. Choose a nonnegative series.'
           const adjusted = v.num - correction
           const sum = data.total + adjusted
           correction = (sum - data.total) - adjusted
@@ -137,7 +152,7 @@ export function chartData(range: ChartRange, value: (row: number, col: number) =
         data.included++
       } else if (v.kind === 'empty') gap = 'blank'
       else if (v.kind === 'bool') gap = 'boolean'
-      else if (v.kind === 'text') gap = !v.text && (!formula || formula(range.start.row + r, sourceCol(c))) ? 'formulaEmpty' : 'text'
+      else if (v.kind === 'text') gap = !v.text && (!formula || read(formula, r, c)) ? 'formulaEmpty' : 'text'
       else gap = 'error'
       if (gap) data.excluded[gap] = (data.excluded[gap] ?? 0) + 1
       gaps.push(gap)
@@ -150,7 +165,7 @@ export function chartData(range: ChartRange, value: (row: number, col: number) =
   else if (circular(type) && !data.problem && !data.total) data.problem = 'Pie weights total zero. Include a positive value.'
   else if (circular(type) && !Number.isFinite(data.total)) data.problem = 'Pie total is too large. Rescale the values.'
   if (type === 'doughnut') data.problem = data.problem.replace('pie', 'doughnut').replace('Pie', 'Doughnut')
-  if (legacy) {
+  if (legacy && !rowSeries) {
     const changes = []
     if (rows > 201 || cols > 13) changes.push('Previously limited to ' + Math.min(rows, 201) + ' rows and ' + Math.min(cols, 13) + ' columns. Now using ' + rows + ' × ' + cols + '.')
     if (oldZeros) changes.push(oldZeros + ' nonnumeric cells previously counted as zero now leave gaps.')
@@ -163,8 +178,8 @@ export function chartData(range: ChartRange, value: (row: number, col: number) =
 export function chartSummary(data: ChartData, type: ChartType) {
   const excluded = Object.entries(data.excluded).map(([key, n]) => n + ' ' + reasons[key as Reason])
   return [
-    data.labels.length + ' rows', data.included + ' numeric values',
-    data.header ? 'First row as headers' : 'No headers',
+    data.labels.length + (data.rowSeries ? ' columns · Series in rows' : ' rows'), data.included + ' numeric values',
+    data.header ? (data.rowSeries ? 'First column as headers' : 'First row as headers') : 'No headers',
     ...(data.elapsed ? ['Elapsed time'] : []),
     ...(circular(type) ? ['First series only', ...(!data.problem ? ['Total ' + numberText(data.total)] : [])] : []),
     ...(excluded.length ? ['Excluded ' + excluded.join(', ')] : []),

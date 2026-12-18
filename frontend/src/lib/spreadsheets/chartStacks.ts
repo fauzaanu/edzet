@@ -1,3 +1,4 @@
+import { chartCellRef } from './chartSource'
 import type { ChartSeries } from '../../../bindings/edzet/internal/spreadsheets/models'
 import type { ChartData, ChartType } from './chart'
 
@@ -30,7 +31,7 @@ export function chartStacks(data: ChartData, mode: Stacking) {
       const base = value < 0 ? negative : positive
       const end = base + value
       if (!Number.isFinite(end)) {
-        return { series, problem: 'Stack total exceeds the numeric range at ' + data.series[s].column + (data.firstRow + i) + '. Rescale the values.' }
+        return { series, problem: 'Stack total exceeds the numeric range at ' + chartCellRef(data, data.series[s].column, i) + '. Rescale the values.' }
       }
       field.base![i] = base
       field.values[i] = end
