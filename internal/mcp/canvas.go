@@ -52,35 +52,35 @@ type canvasEditResult struct {
 // fields are optional here because strokes auto-compute bounds, connectors
 // derive bounds from endpoints, and omitted IDs are generated automatically.
 type canvasObjectInput struct {
-	ID              string               `json:"id,omitempty"`
+	ID              string               `json:"id,omitempty" jsonschema:"Optional unique object ID (auto-generated when omitted)"`
 	Type            string               `json:"type" jsonschema:"Object type: stroke, text, note, shape, frame, connector, or card"`
-	X               float64              `json:"x,omitempty"`
-	Y               float64              `json:"y,omitempty"`
-	Width           float64              `json:"width,omitempty"`
-	Height          float64              `json:"height,omitempty"`
-	Rotation        float64              `json:"rotation,omitempty"`
-	Locked          bool                 `json:"locked,omitempty"`
-	FrameID         string               `json:"frameId,omitempty"`
-	Style           *canvas.Style        `json:"style,omitempty"`
-	Points          [][]float64          `json:"points,omitempty"`
-	Text            string               `json:"text,omitempty"`
-	Dir             string               `json:"dir,omitempty"`
-	Shape           string               `json:"shape,omitempty"`
-	Label           string               `json:"label,omitempty"`
-	Title           string               `json:"title,omitempty"`
-	Background      string               `json:"background,omitempty"`
-	BackgroundStyle string               `json:"backgroundStyle,omitempty"`
-	From            *canvas.ConnectorEnd `json:"from,omitempty"`
-	To              *canvas.ConnectorEnd `json:"to,omitempty"`
-	Routing         string               `json:"routing,omitempty"`
-	StartArrow      string               `json:"startArrow,omitempty"`
-	EndArrow        string               `json:"endArrow,omitempty"`
-	CardKind        string               `json:"cardKind,omitempty"`
-	DocID           string               `json:"docId,omitempty"`
-	Asset           string               `json:"asset,omitempty"`
-	URL             string               `json:"url,omitempty"`
-	Description     string               `json:"description,omitempty"`
-	Target          *canvas.CardTarget   `json:"target,omitempty"`
+	X               float64              `json:"x,omitempty" jsonschema:"World X coordinate (optional for stroke/connector)"`
+	Y               float64              `json:"y,omitempty" jsonschema:"World Y coordinate (optional for stroke/connector)"`
+	Width           float64              `json:"width,omitempty" jsonschema:"Object width in world units (optional for stroke/connector)"`
+	Height          float64              `json:"height,omitempty" jsonschema:"Object height in world units (optional for stroke/connector)"`
+	Rotation        float64              `json:"rotation,omitempty" jsonschema:"Rotation angle in degrees"`
+	Locked          bool                 `json:"locked,omitempty" jsonschema:"When true, prevents moving, editing, or deleting the object"`
+	FrameID         string               `json:"frameId,omitempty" jsonschema:"Optional parent frame object ID"`
+	Style           *canvas.Style        `json:"style,omitempty" jsonschema:"Optional visual style overrides (strokeColor, fillColor, textColor, strokeWidth, opacity, fontSize, fontFamily, textAlign, cornerRadius, dash, noteColor)"`
+	Points          [][]float64          `json:"points,omitempty" jsonschema:"For stroke: list of [dx, dy] or [dx, dy, pressure] points relative to (x, y)"`
+	Text            string               `json:"text,omitempty" jsonschema:"For text and note: visible body text"`
+	Dir             string               `json:"dir,omitempty" jsonschema:"For text, note, shape, frame, and connector: text direction (auto, ltr, or rtl)"`
+	Shape           string               `json:"shape,omitempty" jsonschema:"For shape: rectangle, rounded (default), pill, ellipse, diamond, or triangle"`
+	Label           string               `json:"label,omitempty" jsonschema:"For shape and connector: visible label text"`
+	Title           string               `json:"title,omitempty" jsonschema:"For frame and card: visible title text"`
+	Background      string               `json:"background,omitempty" jsonschema:"For frame: optional vault-relative assets/<file> background image path"`
+	BackgroundStyle string               `json:"backgroundStyle,omitempty" jsonschema:"For frame: background sizing — cover, ratio, or repeat"`
+	From            *canvas.ConnectorEnd `json:"from,omitempty" jsonschema:"For connector: start endpoint ({x, y, objectId, side, anchorX, anchorY})"`
+	To              *canvas.ConnectorEnd `json:"to,omitempty" jsonschema:"For connector: end endpoint ({x, y, objectId, side, anchorX, anchorY})"`
+	Routing         string               `json:"routing,omitempty" jsonschema:"For connector: straight, curved, or elbow"`
+	StartArrow      string               `json:"startArrow,omitempty" jsonschema:"For connector: start arrowhead — none, arrow, or dot"`
+	EndArrow        string               `json:"endArrow,omitempty" jsonschema:"For connector: end arrowhead — none, arrow, or dot"`
+	CardKind        string               `json:"cardKind,omitempty" jsonschema:"For card: document, presentation, spreadsheet, media, browser, or url"`
+	DocID           string               `json:"docId,omitempty" jsonschema:"For card: linked vault document ID (document, presentation, spreadsheet, or browser)"`
+	Asset           string               `json:"asset,omitempty" jsonschema:"For card: vault-relative assets/<file> path (media card)"`
+	URL             string               `json:"url,omitempty" jsonschema:"For card: inert http/https URL (url or browser card; never fetched)"`
+	Description     string               `json:"description,omitempty" jsonschema:"For card: optional caption or description text"`
+	Target          *canvas.CardTarget   `json:"target,omitempty" jsonschema:"For card: optional sub-target (slideId, headingSlug, sheetName/rangeRef/chartId, mediaKind/poster, or browser clip fields)"`
 }
 
 func (o canvasObjectInput) toCanvasObject() canvas.Object {
@@ -260,7 +260,7 @@ func registerCanvasTools(cat *toolCatalog, w *app.Workspace) {
 		return paginate(items, in.pagination, err)
 	})
 
-	tool(cat, "canvas", "create_canvas", "Create an Edzet Canvas board (.edzet file with kind canvas) in the open folder or a specified folder, optionally seeded with initial objects (notes, text, shapes, frames, connectors, cards).", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
+	tool(cat, "canvas", "create_canvas", "Create an Edzet Canvas board (.edzet file with kind canvas) in the open folder or a specified folder, optionally seeded with initial objects (notes, text, shapes, frames, connectors, cards). Text fields: text for text/note, label for shape/connector, title for frame/card.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
 		ProjectID string              `json:"projectId,omitempty" jsonschema:"Workspace ID; omit for the open folder"`
 		FolderID  *string             `json:"folderId,omitempty" jsonschema:"Direct subfolder ID; omit for the vault root"`
 		Title     string              `json:"title" jsonschema:"Board title"`
@@ -316,7 +316,7 @@ func registerCanvasTools(cat *toolCatalog, w *app.Workspace) {
 		return formatCanvasSummary(doc, in.IncludePoints, in.Offset, limit), nil
 	})
 
-	tool(cat, "canvas", "edit_canvas", "Apply 1 to 100 atomic operations to a canvas board at the expected version: add_object, update_object, move_objects, delete_objects, add_stroke, erase_strokes, reorder_objects, set_locked, connect, or add_card.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
+	tool(cat, "canvas", "edit_canvas", "Apply 1 to 100 atomic operations to a canvas board at the expected version: add_object, update_object, move_objects, delete_objects, add_stroke, erase_strokes, reorder_objects, set_locked, connect, or add_card. Text fields: text for text/note, label for shape/connector, title for frame/card.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
 		ID         string         `json:"id" jsonschema:"Canvas document ID"`
 		Version    int64          `json:"version" jsonschema:"Expected canvas version from edzet_get_canvas; a stale version is a conflict"`
 		ObjectID   string         `json:"objectId,omitempty" jsonschema:"Optional focus object ID for live desktop following"`

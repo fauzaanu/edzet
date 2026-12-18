@@ -143,3 +143,127 @@ func TestCanvasMCPToolsAndLiveFollowing(t *testing.T) {
 	}
 	_ = workspace
 }
+
+func TestCanvasMCPAliasNormalizationAndSchemaDocs(t *testing.T) {
+	loop, workspace, _, _, _ := hybridLoopback(t)
+	loop.SetSubagents(nil)
+	session := overHTTP(t, loop.URL+"?mode=full", loop.Token)
+
+	// 1. Verify create_canvas and edit_canvas tool descriptions and canvasObjectInput schema docs.
+	toolsRes, err := session.ListTools(t.Context(), nil)
+	if err != nil {
+		t.Fatalf("ListTools: %v", err)
+	}
+	toolByName := map[string]string{}
+	schemaByName := map[string]string{}
+	for _, tl := range toolsRes.Tools {
+		toolByName[tl.Name] = tl.Description
+		rawSchema, _ := json.Marshal(tl.InputSchema)
+		schemaByName[tl.Name] = string(rawSchema)
+	}
+	for _, name := range []string{"edzet_create_canvas", "edzet_edit_canvas"} {
+		desc := toolByName[name]
+		if !strings.Contains(desc, "label for shape/connector") || !strings.Contains(desc, "title for frame/card") {
+			t.Errorf("%s description missing canonical text field summary: %q", name, desc)
+		}
+		schema := schemaByName[name]
+		for _, want := range []string{
+			"For shape and connector: visible label text",
+			"For text and note: visible body text",
+			"For frame and card: visible title text",
+			"rectangle, rounded (default), pill, ellipse, diamond, or triangle",
+		} {
+			if !strings.Contains(schema, want) {
+				t.Errorf("%s input schema missing %q", name, want)
+			}
+		}
+	}
+
+	// 2. Create canvas passing text on shape, label on note, text on frame, text on card (with description).
+	rawCreated := successful(t, session, "create_canvas", `{
+		"title": "Alias Test Board",
+		"objects": [
+			{"id": "s1", "type": "shape", "x": 0, "y": 0, "width": 160, "height": 70, "shape": "pill", "text": "Start Step"},
+			{"id": "n1", "type": "note", "x": 0, "y": 100, "width": 180, "height": 100, "label": "Sticky From Label"},
+			{"id": "t1", "type": "text", "x": 220, "y": 100, "width": 180, "height": 40, "title": "Heading From Title"},
+			{"id": "f1", "type": "frame", "x": -20, "y": -20, "width": 500, "height": 300, "text": "Frame From Text"},
+			{"id": "c1", "type": "card", "x": 220, "y": 0, "width": 240, "height": 140, "cardKind": "url", "url": "https://example.com", "text": "Card From Text", "description": "Preserved Description"}
+		]
+	}`)
+	var created canvasSummaryResult
+	if err := json.Unmarshal(rawCreated, &created); err != nil {
+		t.Fatal(err)
+	}
+	objs := map[string]canvas.Object{}
+	for _, o := range created.Objects {
+		objs[o.ID] = o
+	}
+	if o := objs["s1"]; o.Label != "Start Step" || o.Text != "" || o.Title != "" {
+		t.Fatalf("create_canvas shape alias = %+v", o)
+	}
+	if o := objs["n1"]; o.Text != "Sticky From Label" || o.Label != "" || o.Title != "" {
+		t.Fatalf("create_canvas note alias = %+v", o)
+	}
+	if o := objs["t1"]; o.Text != "Heading From Title" || o.Label != "" || o.Title != "" {
+		t.Fatalf("create_canvas text alias = %+v", o)
+	}
+	if o := objs["f1"]; o.Title != "Frame From Text" || o.Text != "" || o.Label != "" {
+		t.Fatalf("create_canvas frame alias = %+v", o)
+	}
+	if o := objs["c1"]; o.Title != "Card From Text" || o.Description != "Preserved Description" || o.Text != "" || o.Label != "" {
+		t.Fatalf("create_canvas card alias = %+v", o)
+	}
+
+	// Verify ExtractSearchText & MatchObjectID on the saved document body.
+	savedDoc, err := workspace.GetDocument(t.Context(), created.ID)
+	if err != nil {
+		t.Fatalf("GetDocument: %v", err)
+	}
+	if got := canvas.ExtractSearchText(savedDoc.Body); !strings.Contains(got, "Start Step") {
+		t.Fatalf("ExtractSearchText missing normalized shape label: %q", got)
+	}
+	if got := canvas.MatchObjectID(savedDoc.Body, "Start Step"); got != "s1" {
+		t.Fatalf("MatchObjectID = %q, want s1", got)
+	}
+
+	// 3. Edit canvas: add shape & connector with text alias, and patch existing shape/note/frame/card via aliases.
+	successful(t, session, "edit_canvas", `{
+		"id": "`+created.ID+`",
+		"version": 2,
+		"operations": [
+			{"op": "add_object", "object": {"id": "s2", "type": "shape", "x": 300, "y": 200, "width": 160, "height": 70, "text": "End Step"}},
+			{"op": "add_object", "object": {"id": "conn1", "type": "connector", "from": {"x": 0, "y": 0, "objectId": "s1"}, "to": {"x": 0, "y": 0, "objectId": "s2"}, "text": "Flows To"}},
+			{"op": "update_object", "id": "s1", "patch": {"text": "Renamed Start"}},
+			{"op": "update_object", "id": "n1", "patch": {"title": "Renamed Sticky"}},
+			{"op": "update_object", "id": "f1", "patch": {"label": "Renamed Frame"}},
+			{"op": "update_object", "id": "c1", "patch": {"label": "Renamed Card"}}
+		]
+	}`)
+
+	var after canvasSummaryResult
+	if err := json.Unmarshal(successful(t, session, "get_canvas", `{"id":"`+created.ID+`"}`), &after); err != nil {
+		t.Fatal(err)
+	}
+	afterObjs := map[string]canvas.Object{}
+	for _, o := range after.Objects {
+		afterObjs[o.ID] = o
+	}
+	if o := afterObjs["s1"]; o.Label != "Renamed Start" || o.Text != "" {
+		t.Fatalf("patched s1 = %+v", o)
+	}
+	if o := afterObjs["s2"]; o.Label != "End Step" || o.Text != "" {
+		t.Fatalf("added s2 = %+v", o)
+	}
+	if o := afterObjs["conn1"]; o.Label != "Flows To" || o.Text != "" {
+		t.Fatalf("added conn1 = %+v", o)
+	}
+	if o := afterObjs["n1"]; o.Text != "Renamed Sticky" || o.Title != "" || o.Label != "" {
+		t.Fatalf("patched n1 = %+v", o)
+	}
+	if o := afterObjs["f1"]; o.Title != "Renamed Frame" || o.Label != "" || o.Text != "" {
+		t.Fatalf("patched f1 = %+v", o)
+	}
+	if o := afterObjs["c1"]; o.Title != "Renamed Card" || o.Description != "Preserved Description" || o.Label != "" || o.Text != "" {
+		t.Fatalf("patched c1 = %+v", o)
+	}
+}

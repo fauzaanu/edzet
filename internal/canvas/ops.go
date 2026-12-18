@@ -180,6 +180,7 @@ func applyAddObject(scene *Scene, op Op, requireStroke bool) (*Op, error) {
 	if strings.TrimSpace(obj.ID) == "" {
 		return nil, errors.New("object id is required")
 	}
+	normalizeObjectTextAliases(&obj)
 	byID := indexByID(scene.Objects)
 	if _, exists := byID[obj.ID]; exists {
 		return nil, fmt.Errorf("object id %q already exists", obj.ID)
@@ -239,9 +240,15 @@ func applyUpdateObject(scene *Scene, op Op) (*Op, error) {
 			return nil, errors.New("cannot change object type")
 		}
 	}
+	hasCanonicalText := normalizeObjectPatchAliases(current.Type, patchMap)
 	merged, err := mergeObjectPatch(current, patchMap)
 	if err != nil {
 		return nil, err
+	}
+	if hasCanonicalText {
+		clearObjectTextAliases(&merged)
+	} else {
+		normalizeObjectTextAliases(&merged)
 	}
 	if merged.Type == TypeStroke && (patchMap["points"] != nil) {
 		normalizeStrokeBounds(&merged)
@@ -640,6 +647,116 @@ func applyReplaceObjects(scene *Scene, op Op) (*Op, error) {
 		Op:              opReplaceObjects,
 		ReplacedObjects: before,
 	}, nil
+}
+
+// textAliasSpec returns the canonical JSON key and ordered alias keys for
+// built-in canvas object types that carry primary human-visible text.
+// Unknown/future types and strokes return ("", nil) so they remain untouched.
+func textAliasSpec(objType string) (canonical string, aliases []string) {
+	switch objType {
+	case TypeShape, TypeConnector:
+		return "label", []string{"text", "title"}
+	case TypeNote, TypeText:
+		return "text", []string{"label", "title"}
+	case TypeFrame, TypeCard:
+		return "title", []string{"label", "text"}
+	default:
+		return "", nil
+	}
+}
+
+// normalizeObjectTextAliases promotes misplaced text/label/title aliases into
+// the canonical field for known built-in object types and clears unused alias
+// fields. Unknown/future object types and card.description are left untouched.
+func normalizeObjectTextAliases(obj *Object) {
+	switch obj.Type {
+	case TypeShape, TypeConnector:
+		if obj.Label == "" {
+			if obj.Text != "" {
+				obj.Label = obj.Text
+			} else if obj.Title != "" {
+				obj.Label = obj.Title
+			}
+		}
+		obj.Text = ""
+		obj.Title = ""
+	case TypeNote, TypeText:
+		if obj.Text == "" {
+			if obj.Label != "" {
+				obj.Text = obj.Label
+			} else if obj.Title != "" {
+				obj.Text = obj.Title
+			}
+		}
+		obj.Label = ""
+		obj.Title = ""
+	case TypeFrame, TypeCard:
+		if obj.Title == "" {
+			if obj.Label != "" {
+				obj.Title = obj.Label
+			} else if obj.Text != "" {
+				obj.Title = obj.Text
+			}
+		}
+		obj.Label = ""
+		obj.Text = ""
+	}
+}
+
+// clearObjectTextAliases clears non-canonical text alias fields on known
+// built-in object types without modifying the canonical field or card.description.
+func clearObjectTextAliases(obj *Object) {
+	switch obj.Type {
+	case TypeShape, TypeConnector:
+		obj.Text = ""
+		obj.Title = ""
+	case TypeNote, TypeText:
+		obj.Label = ""
+		obj.Title = ""
+	case TypeFrame, TypeCard:
+		obj.Label = ""
+		obj.Text = ""
+	}
+}
+
+// normalizeObjectPatchAliases remaps misplaced alias keys in a JSON patch to
+// the object type's canonical text key whenever the canonical key is not
+// already present in the patch, and strips stray alias keys on known built-in
+// types. Returns true if the canonical key is present in patch after
+// normalization. Unknown/future object types are left untouched.
+func normalizeObjectPatchAliases(objType string, patch map[string]json.RawMessage) bool {
+	canonical, aliases := textAliasSpec(objType)
+	if canonical == "" {
+		return false
+	}
+	_, hasCanonical := patch[canonical]
+	if !hasCanonical {
+		var chosen json.RawMessage
+		foundAny := false
+		for _, alias := range aliases {
+			raw, ok := patch[alias]
+			if !ok {
+				continue
+			}
+			if !foundAny {
+				chosen = raw
+				foundAny = true
+			}
+			var s string
+			if err := json.Unmarshal(raw, &s); err == nil && s != "" {
+				chosen = raw
+				break
+			}
+		}
+		if foundAny {
+			patch[canonical] = chosen
+			hasCanonical = true
+		}
+	}
+	for _, alias := range aliases {
+		delete(patch, alias)
+	}
+	return hasCanonical
 }
 
 // mergeObjectPatch merges a partial JSON patch object onto current, preserving

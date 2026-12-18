@@ -52,16 +52,10 @@ func ExtractSearchText(body string) string {
 	}
 	for _, obj := range parsed.Scene.Objects {
 		switch obj.Type {
-		case TypeNote, TypeText:
-			add(obj.Text)
-		case TypeShape:
-			add(obj.Label)
-		case TypeFrame:
-			add(obj.Title)
-		case TypeConnector:
-			add(obj.Label)
+		case TypeNote, TypeText, TypeShape, TypeFrame, TypeConnector:
+			add(canonicalObjectText(obj))
 		case TypeCard:
-			add(obj.Title)
+			add(canonicalObjectText(obj))
 			add(obj.Description)
 			if obj.Target != nil {
 				add(obj.Target.Excerpt)
@@ -87,20 +81,12 @@ func MatchObjectID(body, query string) string {
 	}
 	for _, obj := range parsed.Scene.Objects {
 		switch obj.Type {
-		case TypeNote, TypeText:
-			if matches(obj.Text) {
-				return obj.ID
-			}
-		case TypeShape, TypeConnector:
-			if matches(obj.Label) {
-				return obj.ID
-			}
-		case TypeFrame:
-			if matches(obj.Title) {
+		case TypeNote, TypeText, TypeShape, TypeConnector, TypeFrame:
+			if matches(canonicalObjectText(obj)) {
 				return obj.ID
 			}
 		case TypeCard:
-			if matches(obj.Title) || matches(obj.Description) || (obj.Target != nil && matches(obj.Target.Excerpt)) {
+			if matches(canonicalObjectText(obj)) || matches(obj.Description) || (obj.Target != nil && matches(obj.Target.Excerpt)) {
 				return obj.ID
 			}
 		}
@@ -149,8 +135,8 @@ func ExtractNoteTexts(body string) []string {
 		if obj.Type != TypeNote && obj.Type != TypeText {
 			continue
 		}
-		if strings.TrimSpace(obj.Text) != "" {
-			texts = append(texts, obj.Text)
+		if text := canonicalObjectText(obj); strings.TrimSpace(text) != "" {
+			texts = append(texts, text)
 		}
 	}
 	return texts
@@ -292,20 +278,41 @@ func Diff(fromBody, toBody string) *model.CanvasDiff {
 	return diff
 }
 
-func objectSummaryLabel(obj Object) string {
-	var raw string
+func canonicalObjectText(obj Object) string {
 	switch obj.Type {
 	case TypeNote, TypeText:
-		raw = obj.Text
-	case TypeShape, TypeConnector:
-		raw = obj.Label
-	case TypeFrame:
-		raw = obj.Title
-	case TypeCard:
-		raw = obj.Title
-		if raw == "" {
-			raw = obj.Description
+		if obj.Text != "" {
+			return obj.Text
 		}
+		if obj.Label != "" {
+			return obj.Label
+		}
+		return obj.Title
+	case TypeShape, TypeConnector:
+		if obj.Label != "" {
+			return obj.Label
+		}
+		if obj.Text != "" {
+			return obj.Text
+		}
+		return obj.Title
+	case TypeFrame, TypeCard:
+		if obj.Title != "" {
+			return obj.Title
+		}
+		if obj.Label != "" {
+			return obj.Label
+		}
+		return obj.Text
+	default:
+		return ""
+	}
+}
+
+func objectSummaryLabel(obj Object) string {
+	raw := canonicalObjectText(obj)
+	if obj.Type == TypeCard && raw == "" {
+		raw = obj.Description
 	}
 	raw = strings.Join(strings.Fields(strings.TrimSpace(raw)), " ")
 	runes := []rune(raw)

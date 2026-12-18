@@ -300,6 +300,36 @@ function parseDir(raw: unknown): TextDir | undefined {
   return undefined
 }
 
+function resolveTextField(
+  raw: Record<string, unknown>,
+  canonicalKey: string,
+  aliasKeys: readonly string[],
+): { value: string | undefined; consumedAlias?: string } {
+  const canonical = typeof raw[canonicalKey] === 'string' ? (raw[canonicalKey] as string) : undefined
+  if (canonical !== undefined && canonical.length > 0) {
+    return { value: canonical }
+  }
+  for (const alias of aliasKeys) {
+    const candidate = raw[alias]
+    if (typeof candidate === 'string' && candidate.length > 0) {
+      return { value: candidate, consumedAlias: alias }
+    }
+  }
+  return { value: canonical }
+}
+
+function collectExtraExcluding(
+  raw: Record<string, unknown>,
+  knownKeys: ReadonlySet<string>,
+  extraKnown: readonly string[],
+  consumedAlias?: string,
+): Record<string, unknown> | undefined {
+  if (!consumedAlias) {
+    return collectExtra(raw, knownKeys, extraKnown)
+  }
+  return collectExtra(raw, knownKeys, [...extraKnown, consumedAlias])
+}
+
 function parseObject(raw: unknown): CanvasObject | null {
   if (!isPlainObject(raw)) return null
   if (typeof raw.type !== 'string' || raw.type.length === 0) return null
@@ -334,10 +364,9 @@ function parseObject(raw: unknown): CanvasObject | null {
     return unknownObj
   }
 
-  const extra = collectExtra(raw, KNOWN_BASE_OBJ_KEYS, typeKeys)
-
   switch (type) {
     case 'stroke': {
+      const extra = collectExtra(raw, KNOWN_BASE_OBJ_KEYS, typeKeys)
       const obj: StrokeObject = {
         ...base,
         type: 'stroke',
@@ -347,28 +376,34 @@ function parseObject(raw: unknown): CanvasObject | null {
       return obj
     }
     case 'text': {
+      const resolved = resolveTextField(raw, 'text', ['label', 'title'])
+      const extra = collectExtraExcluding(raw, KNOWN_BASE_OBJ_KEYS, typeKeys, resolved.consumedAlias)
       const dir = parseDir(raw.dir)
       const obj: TextObject = {
         ...base,
         type: 'text',
-        text: typeof raw.text === 'string' ? raw.text : '',
+        text: resolved.value ?? '',
         ...(dir ? { dir } : {}),
         ...(extra ? { extra } : {}),
       }
       return obj
     }
     case 'note': {
+      const resolved = resolveTextField(raw, 'text', ['label', 'title'])
+      const extra = collectExtraExcluding(raw, KNOWN_BASE_OBJ_KEYS, typeKeys, resolved.consumedAlias)
       const dir = parseDir(raw.dir)
       const obj: NoteObject = {
         ...base,
         type: 'note',
-        text: typeof raw.text === 'string' ? raw.text : '',
+        text: resolved.value ?? '',
         ...(dir ? { dir } : {}),
         ...(extra ? { extra } : {}),
       }
       return obj
     }
     case 'shape': {
+      const resolved = resolveTextField(raw, 'label', ['text', 'title'])
+      const extra = collectExtraExcluding(raw, KNOWN_BASE_OBJ_KEYS, typeKeys, resolved.consumedAlias)
       const shape =
         typeof raw.shape === 'string' && VALID_SHAPES.has(raw.shape as ShapeKind)
           ? (raw.shape as ShapeKind)
@@ -378,13 +413,15 @@ function parseObject(raw: unknown): CanvasObject | null {
         ...base,
         type: 'shape',
         shape,
-        ...(typeof raw.label === 'string' ? { label: raw.label } : {}),
+        ...(resolved.value !== undefined ? { label: resolved.value } : {}),
         ...(dir ? { dir } : {}),
         ...(extra ? { extra } : {}),
       }
       return obj
     }
     case 'frame': {
+      const resolved = resolveTextField(raw, 'title', ['label', 'text'])
+      const extra = collectExtraExcluding(raw, KNOWN_BASE_OBJ_KEYS, typeKeys, resolved.consumedAlias)
       const dir = parseDir(raw.dir)
       const backgroundStyle =
         typeof raw.backgroundStyle === 'string' &&
@@ -394,7 +431,7 @@ function parseObject(raw: unknown): CanvasObject | null {
       const obj: FrameObject = {
         ...base,
         type: 'frame',
-        title: typeof raw.title === 'string' ? raw.title : '',
+        title: resolved.value ?? '',
         ...(dir ? { dir } : {}),
         ...(typeof raw.background === 'string' ? { background: raw.background } : {}),
         ...(backgroundStyle ? { backgroundStyle } : {}),
@@ -403,6 +440,8 @@ function parseObject(raw: unknown): CanvasObject | null {
       return obj
     }
     case 'connector': {
+      const resolved = resolveTextField(raw, 'label', ['text', 'title'])
+      const extra = collectExtraExcluding(raw, KNOWN_BASE_OBJ_KEYS, typeKeys, resolved.consumedAlias)
       const dir = parseDir(raw.dir)
       const routing =
         typeof raw.routing === 'string' && VALID_ROUTING.has(raw.routing as ConnectorRouting)
@@ -421,7 +460,7 @@ function parseObject(raw: unknown): CanvasObject | null {
         type: 'connector',
         from: parseConnectorEnd(raw.from),
         to: parseConnectorEnd(raw.to),
-        ...(typeof raw.label === 'string' ? { label: raw.label } : {}),
+        ...(resolved.value !== undefined ? { label: resolved.value } : {}),
         ...(dir ? { dir } : {}),
         ...(routing ? { routing } : {}),
         ...(startArrow ? { startArrow } : {}),
@@ -431,6 +470,8 @@ function parseObject(raw: unknown): CanvasObject | null {
       return obj
     }
     case 'card': {
+      const resolved = resolveTextField(raw, 'title', ['label', 'text'])
+      const extra = collectExtraExcluding(raw, KNOWN_BASE_OBJ_KEYS, typeKeys, resolved.consumedAlias)
       // Preserve unknown non-empty cardKind strings so future card kinds round-trip cleanly.
       const rawKind = typeof raw.cardKind === 'string' ? raw.cardKind.trim() : ''
       const cardKind: CardKind = rawKind.length > 0
@@ -441,7 +482,7 @@ function parseObject(raw: unknown): CanvasObject | null {
         ...base,
         type: 'card',
         cardKind,
-        title: typeof raw.title === 'string' ? raw.title : '',
+        title: resolved.value ?? '',
         ...(typeof raw.docId === 'string' ? { docId: raw.docId } : {}),
         ...(typeof raw.asset === 'string' ? { asset: raw.asset } : {}),
         ...(typeof raw.url === 'string' ? { url: raw.url } : {}),

@@ -583,3 +583,206 @@ func TestJSONCanvasImportAndExport(t *testing.T) {
 		t.Fatalf("exported JSON lost vendor unknown fields:\n%s", exported)
 	}
 }
+
+func TestTextAliasNormalizationOnAddAndUpdate(t *testing.T) {
+	scene := NewScene()
+
+	// 1. Add objects using misplaced text/label/title aliases.
+	s1, _, err := ApplyOps(scene, []Op{
+		{
+			Op: OpAddObject,
+			Object: &Object{
+				ID: "shp_from_text", Type: TypeShape, X: 0, Y: 0, Width: 180, Height: 80,
+				Shape: "rounded", Text: "Shape From Text", Title: "Ignored Title",
+			},
+		},
+		{
+			Op: OpAddObject,
+			Object: &Object{
+				ID: "shp_from_title", Type: TypeShape, X: 200, Y: 0, Width: 180, Height: 80,
+				Title: "Shape From Title",
+			},
+		},
+		{
+			Op: OpAddObject,
+			Object: &Object{
+				ID: "shp_keep_label", Type: TypeShape, X: 400, Y: 0, Width: 180, Height: 80,
+				Label: "Canonical Label", Text: "Stray Text",
+			},
+		},
+		{
+			Op: OpAddObject,
+			Object: &Object{
+				ID: "conn_1", Type: TypeConnector,
+				From: &ConnectorEnd{ObjectID: "shp_from_text"},
+				To:   &ConnectorEnd{ObjectID: "shp_from_title"},
+				Text: "Connector From Text",
+			},
+		},
+		{
+			Op: OpAddObject,
+			Object: &Object{
+				ID: "note_1", Type: TypeNote, X: 0, Y: 120, Width: 160, Height: 100,
+				Label: "Note From Label", Title: "Unused Note Title",
+			},
+		},
+		{
+			Op: OpAddObject,
+			Object: &Object{
+				ID: "text_1", Type: TypeText, X: 200, Y: 120, Width: 160, Height: 40,
+				Title: "Text From Title",
+			},
+		},
+		{
+			Op: OpAddObject,
+			Object: &Object{
+				ID: "frame_1", Type: TypeFrame, X: 0, Y: 260, Width: 400, Height: 200,
+				Label: "Frame From Label", Text: "Unused Frame Text",
+			},
+		},
+		{
+			Op: OpAddObject,
+			Object: &Object{
+				ID: "card_1", Type: TypeCard, X: 450, Y: 260, Width: 260, Height: 160,
+				CardKind: CardURL, URL: "https://example.com",
+				Text: "Card From Text", Description: "Keep This Description",
+			},
+		},
+		{
+			Op: OpAddObject,
+			Object: &Object{
+				ID: "alien_1", Type: "future_widget", X: 750, Y: 0, Width: 120, Height: 120,
+				Text: "Alien Text", Label: "Alien Label", Title: "Alien Title",
+				Extra: map[string]json.RawMessage{"custom": json.RawMessage(`"ok"`)},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("ApplyOps add aliases failed: %v", err)
+	}
+
+	byID := make(map[string]Object, len(s1.Objects))
+	for _, o := range s1.Objects {
+		byID[o.ID] = o
+	}
+
+	if o := byID["shp_from_text"]; o.Label != "Shape From Text" || o.Text != "" || o.Title != "" {
+		t.Fatalf("shp_from_text = %+v", o)
+	}
+	if o := byID["shp_from_title"]; o.Label != "Shape From Title" || o.Text != "" || o.Title != "" {
+		t.Fatalf("shp_from_title = %+v", o)
+	}
+	if o := byID["shp_keep_label"]; o.Label != "Canonical Label" || o.Text != "" || o.Title != "" {
+		t.Fatalf("shp_keep_label = %+v", o)
+	}
+	if o := byID["conn_1"]; o.Label != "Connector From Text" || o.Text != "" || o.Title != "" {
+		t.Fatalf("conn_1 = %+v", o)
+	}
+	if o := byID["note_1"]; o.Text != "Note From Label" || o.Label != "" || o.Title != "" {
+		t.Fatalf("note_1 = %+v", o)
+	}
+	if o := byID["text_1"]; o.Text != "Text From Title" || o.Label != "" || o.Title != "" {
+		t.Fatalf("text_1 = %+v", o)
+	}
+	if o := byID["frame_1"]; o.Title != "Frame From Label" || o.Label != "" || o.Text != "" {
+		t.Fatalf("frame_1 = %+v", o)
+	}
+	if o := byID["card_1"]; o.Title != "Card From Text" || o.Description != "Keep This Description" || o.Label != "" || o.Text != "" {
+		t.Fatalf("card_1 = %+v", o)
+	}
+	if o := byID["alien_1"]; o.Text != "Alien Text" || o.Label != "Alien Label" || o.Title != "Alien Title" || string(o.Extra["custom"]) != `"ok"` {
+		t.Fatalf("unknown object type mutated: %+v", o)
+	}
+
+	// Verify ExtractSearchText and MatchObjectID find normalized objects.
+	body, err := Serialize(s1)
+	if err != nil {
+		t.Fatalf("Serialize failed: %v", err)
+	}
+	searchText := ExtractSearchText(body)
+	for _, want := range []string{
+		"Shape From Text", "Shape From Title", "Canonical Label",
+		"Connector From Text", "Note From Label", "Text From Title",
+		"Frame From Label", "Card From Text", "Keep This Description",
+	} {
+		if !strings.Contains(searchText, want) {
+			t.Errorf("ExtractSearchText missing %q in:\n%s", want, searchText)
+		}
+	}
+	if got := MatchObjectID(body, "Shape From Text"); got != "shp_from_text" {
+		t.Fatalf("MatchObjectID(shape) = %q, want shp_from_text", got)
+	}
+	if got := MatchObjectID(body, "Connector From Text"); got != "conn_1" {
+		t.Fatalf("MatchObjectID(connector) = %q, want conn_1", got)
+	}
+
+	// 2. Patch existing objects with alias keys (overwriting existing canonical values)
+	// while keeping canonical keys dominant when both appear and leaving unknown types untouched.
+	s2, _, err := ApplyOps(s1, []Op{
+		{Op: OpUpdateObject, ID: "shp_from_text", Patch: json.RawMessage(`{"text":"Updated Shape Label"}`)},
+		{Op: OpUpdateObject, ID: "shp_keep_label", Patch: json.RawMessage(`{"label":"Explicit Label","text":"Dropped Alias"}`)},
+		{Op: OpUpdateObject, ID: "conn_1", Patch: json.RawMessage(`{"title":"Updated Connector"}`)},
+		{Op: OpUpdateObject, ID: "note_1", Patch: json.RawMessage(`{"label":"Updated Note"}`)},
+		{Op: OpUpdateObject, ID: "text_1", Patch: json.RawMessage(`{"label":"Updated Text"}`)},
+		{Op: OpUpdateObject, ID: "frame_1", Patch: json.RawMessage(`{"text":"Updated Frame"}`)},
+		{Op: OpUpdateObject, ID: "card_1", Patch: json.RawMessage(`{"label":"Updated Card"}`)},
+		{Op: OpUpdateObject, ID: "alien_1", Patch: json.RawMessage(`{"text":"Alien Text 2","custom":"still_ok"}`)},
+	})
+	if err != nil {
+		t.Fatalf("ApplyOps patch aliases failed: %v", err)
+	}
+
+	byID2 := make(map[string]Object, len(s2.Objects))
+	for _, o := range s2.Objects {
+		byID2[o.ID] = o
+	}
+
+	if o := byID2["shp_from_text"]; o.Label != "Updated Shape Label" || o.Text != "" || o.Title != "" {
+		t.Fatalf("patched shp_from_text = %+v", o)
+	}
+	if o := byID2["shp_keep_label"]; o.Label != "Explicit Label" || o.Text != "" || o.Title != "" {
+		t.Fatalf("patched shp_keep_label = %+v", o)
+	}
+	if o := byID2["conn_1"]; o.Label != "Updated Connector" || o.Text != "" || o.Title != "" {
+		t.Fatalf("patched conn_1 = %+v", o)
+	}
+	if o := byID2["note_1"]; o.Text != "Updated Note" || o.Label != "" || o.Title != "" {
+		t.Fatalf("patched note_1 = %+v", o)
+	}
+	if o := byID2["text_1"]; o.Text != "Updated Text" || o.Label != "" || o.Title != "" {
+		t.Fatalf("patched text_1 = %+v", o)
+	}
+	if o := byID2["frame_1"]; o.Title != "Updated Frame" || o.Label != "" || o.Text != "" {
+		t.Fatalf("patched frame_1 = %+v", o)
+	}
+	if o := byID2["card_1"]; o.Title != "Updated Card" || o.Description != "Keep This Description" || o.Label != "" || o.Text != "" {
+		t.Fatalf("patched card_1 = %+v", o)
+	}
+	if o := byID2["alien_1"]; o.Text != "Alien Text 2" || o.Label != "Alien Label" || o.Title != "Alien Title" || string(o.Extra["custom"]) != `"still_ok"` {
+		t.Fatalf("patched alien_1 = %+v", o)
+	}
+
+	// 3. Explicit empty canonical patch clears label even if a previously saved board had stray text.
+	legacyScene := NewScene()
+	legacyScene.Objects = []Object{
+		{ID: "legacy_shp", Type: TypeShape, X: 0, Y: 0, Width: 100, Height: 60, Label: "Old", Text: "OldStray"},
+	}
+	s3, _, err := ApplyOps(legacyScene, []Op{
+		{Op: OpUpdateObject, ID: "legacy_shp", Patch: json.RawMessage(`{"label":""}`)},
+	})
+	if err != nil {
+		t.Fatalf("ApplyOps clear legacy shape failed: %v", err)
+	}
+	if o := s3.Objects[0]; o.Label != "" || o.Text != "" || o.Title != "" {
+		t.Fatalf("clearing canonical label resurrected stray text: %+v", o)
+	}
+
+	// 4. Previously saved legacy board with shape.text is still discoverable by ExtractSearchText / MatchObjectID.
+	legacyBody := "```edzet-canvas\n{\"version\":1,\"objects\":[{\"id\":\"old_shp\",\"type\":\"shape\",\"x\":0,\"y\":0,\"width\":120,\"height\":60,\"text\":\"Legacy Saved Shape\"}]}\n```\n"
+	if got := ExtractSearchText(legacyBody); !strings.Contains(got, "Legacy Saved Shape") {
+		t.Fatalf("ExtractSearchText missed legacy shape.text: %q", got)
+	}
+	if got := MatchObjectID(legacyBody, "legacy saved"); got != "old_shp" {
+		t.Fatalf("MatchObjectID missed legacy shape.text: %q", got)
+	}
+}

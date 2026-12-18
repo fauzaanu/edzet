@@ -265,6 +265,146 @@ describe('codec: parseCanvasBody & serializeCanvasBody', () => {
     assert.deepEqual(reobj.objects[1].widgetPayload, [1, 2, 3])
   })
 
+  test('defensively maps misplaced text/label/title aliases on read without polluting extra', () => {
+    const raw = [
+      '```edzet-canvas',
+      JSON.stringify(
+        {
+          version: 1,
+          objects: [
+            {
+              id: 'shp_text',
+              type: 'shape',
+              x: 0,
+              y: 0,
+              width: 160,
+              height: 70,
+              shape: 'rounded',
+              text: 'Legacy Shape Text',
+            },
+            {
+              id: 'shp_title',
+              type: 'shape',
+              x: 200,
+              y: 0,
+              width: 160,
+              height: 70,
+              title: 'Legacy Shape Title',
+              customKeep: 1,
+            },
+            {
+              id: 'conn_text',
+              type: 'connector',
+              x: 0,
+              y: 0,
+              width: 100,
+              height: 20,
+              from: { x: 0, y: 0 },
+              to: { x: 100, y: 20 },
+              text: 'Legacy Edge Text',
+            },
+            {
+              id: 'frame_label',
+              type: 'frame',
+              x: 0,
+              y: 100,
+              width: 400,
+              height: 250,
+              label: 'Legacy Frame Label',
+            },
+            {
+              id: 'card_text',
+              type: 'card',
+              x: 20,
+              y: 140,
+              width: 240,
+              height: 140,
+              cardKind: 'url',
+              url: 'https://example.com',
+              text: 'Legacy Card Text',
+              description: 'Card Caption',
+            },
+            {
+              id: 'note_label',
+              type: 'note',
+              x: 300,
+              y: 140,
+              width: 180,
+              height: 110,
+              label: 'Legacy Note Label',
+            },
+            {
+              id: 'text_title',
+              type: 'text',
+              x: 300,
+              y: 280,
+              width: 220,
+              height: 40,
+              title: 'Legacy Text Title',
+            },
+            {
+              id: 'unknown_1',
+              type: 'future_widget',
+              x: 500,
+              y: 0,
+              width: 100,
+              height: 100,
+              text: 'Keep Raw Text',
+              label: 'Keep Raw Label',
+              title: 'Keep Raw Title',
+            },
+          ],
+          meta: { background: 'dots', gridSize: 24 },
+        },
+        null,
+        2,
+      ),
+      '```',
+    ].join('\n')
+
+    const parsed = parseCanvasBody(raw)
+    assert.equal(parsed.corrupt, false)
+    assert.equal(parsed.readOnly, false)
+
+    const byId = Object.fromEntries(parsed.scene.objects.map(o => [o.id, o]))
+
+    assert.equal(byId.shp_text.type, 'shape')
+    assert.equal(byId.shp_text.label, 'Legacy Shape Text')
+    assert.equal(byId.shp_text.extra, undefined)
+
+    assert.equal(byId.shp_title.type, 'shape')
+    assert.equal(byId.shp_title.label, 'Legacy Shape Title')
+    assert.deepEqual(byId.shp_title.extra, { customKeep: 1 })
+
+    assert.equal(byId.conn_text.type, 'connector')
+    assert.equal(byId.conn_text.label, 'Legacy Edge Text')
+    assert.equal(byId.conn_text.extra, undefined)
+
+    assert.equal(byId.frame_label.type, 'frame')
+    assert.equal(byId.frame_label.title, 'Legacy Frame Label')
+    assert.equal(byId.frame_label.extra, undefined)
+
+    assert.equal(byId.card_text.type, 'card')
+    assert.equal(byId.card_text.title, 'Legacy Card Text')
+    assert.equal(byId.card_text.description, 'Card Caption')
+    assert.equal(byId.card_text.extra, undefined)
+
+    assert.equal(byId.note_label.type, 'note')
+    assert.equal(byId.note_label.text, 'Legacy Note Label')
+    assert.equal(byId.note_label.extra, undefined)
+
+    assert.equal(byId.text_title.type, 'text')
+    assert.equal(byId.text_title.text, 'Legacy Text Title')
+    assert.equal(byId.text_title.extra, undefined)
+
+    assert.equal(byId.unknown_1.type, 'unknown')
+    assert.deepEqual(byId.unknown_1.extra, {
+      text: 'Keep Raw Text',
+      label: 'Keep Raw Label',
+      title: 'Keep Raw Title',
+    })
+  })
+
   test('newer schema version enters read-only mode without marking corrupt', () => {
     const raw = '```edzet-canvas\n{"version": 2, "objects": [], "meta": {"background": "dots"}}\n```\n'
     const res = parseCanvasBody(raw)
