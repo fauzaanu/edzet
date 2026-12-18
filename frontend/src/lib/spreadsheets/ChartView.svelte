@@ -1,12 +1,13 @@
 <script lang="ts">
   import { CHART_COLORS, circular, chartSummary, pieSlices, reasons, type ChartData, type ChartType } from './chart'
   import type { ChartLayer, ChartPlot } from './chartLayers'
+  import { pageSize, type ChartReview } from './chartReview.svelte'
   import XYPlot from './XYPlot.svelte'
   import { dateTicks, dateX, markerVisible } from './chartElapsed'
   import { numberText, serialDate } from './formula'
 
-  let { data, type, title = '', description = '', filtered = false, plot, primaryTitle, secondaryTitle }: {
-    plot: ChartPlot; primaryTitle?: string; secondaryTitle?: string
+  let { data, review, type, title = '', description = '', filtered = false, plot, primaryTitle, secondaryTitle }: {
+    review?: ChartReview; plot: ChartPlot; primaryTitle?: string; secondaryTitle?: string
     data: ChartData; type: ChartType; title?: string; description?: string; filtered?: boolean
   } = $props()
 
@@ -119,9 +120,13 @@
 
   let expanded = $state(false)
   let requestedPage = $state(0)
-  const pageSize = 20
+  const profile = $derived(review?.profile)
   const pages = $derived(Math.ceil(data.labels.length / pageSize))
-  const page = $derived(Math.max(0, Math.min(requestedPage, pages - 1)))
+  const page = $derived(review ? review.offset / pageSize : Math.max(0, Math.min(requestedPage, pages - 1)))
+  function goTo(index: number) {
+    requestedPage = Math.max(0, Math.min(index, pages - 1))
+    if (review && !review.busy) void review.read(requestedPage * pageSize)
+  }
   const start = $derived(page * pageSize)
 </script>
 
@@ -214,18 +219,29 @@
   {/if}
   {#if data.series.length}
     <p data-selectable>{summary}</p>
+    {#if profile}
+      <details>
+        <summary>Preview details</summary>
+        <p data-selectable>{profile.summary}</p>
+        {#each profile.warnings ?? [] as message, index (index)}<p>{message}</p>{/each}
+        {#each profile.diagnostics ?? [] as issue, index (index)}
+          <p><bdi>{issue.ref}</bdi> · {reasons[issue.reason as keyof typeof reasons] ?? issue.reason}{issue.error ? ' · ' + issue.error : ''}</p>
+        {/each}
+        <p data-selectable>Source fingerprint · <bdi>{profile.fingerprint}</bdi></p>
+      </details>
+    {/if}
     {#if !data.problem && !plot.problem && plot.columns && barW < 1.5}<p>{horizontal ? 'Bars' : 'Columns'} overlap at this scale. See source data for exact values.</p>{/if}
     {#if filtered}<p class="review">Temporary sheet filters do not change chart data.</p>{/if}
-    {#if data.labels.length}
+    {#if data.labels.length && (!review || profile)}
       <details bind:open={expanded}>
         <summary>Source data</summary>
         {#if expanded}
           {#if pages > 1}
             <div class="pager">
-              <button type="button" class="ghost sm" disabled={!page} onclick={() => { requestedPage = page - 1 }}>Previous</button>
-              <label>Page <input type="number" min="1" max={pages} value={page + 1}
-                onchange={event => { requestedPage = Math.trunc(event.currentTarget.valueAsNumber || 1) - 1 }} /> of {pages}</label>
-              <button type="button" class="ghost sm" disabled={page >= pages - 1} onclick={() => { requestedPage = page + 1 }}>Next</button>
+              <button type="button" class="ghost sm" disabled={!page || review?.busy} onclick={() => goTo(page - 1)}>Previous</button>
+              <label>Page <input type="number" min="1" max={pages} value={page + 1} disabled={review?.busy}
+                onchange={event => goTo(Math.trunc(event.currentTarget.valueAsNumber || 1) - 1)} /> of {pages}</label>
+              <button type="button" class="ghost sm" disabled={page >= pages - 1 || review?.busy} onclick={() => goTo(page + 1)}>Next</button>
             </div>
           {/if}
           <div class="scroll" data-selectable>
@@ -235,14 +251,14 @@
                 {#if plot.xy}<th scope="col">Excluded observations</th>{/if}
               </tr></thead>
               <tbody>
-                {#each data.labels.slice(start, start + pageSize) as label, i (i)}
+                {#each (review ? review.rows.map(r => r.label) : data.labels.slice(start, start + pageSize)) as label, i (i)}
                   {@const row = start + i}
                   <tr><th scope="row">{data.firstRow + row}</th>{#if !plot.xy}<td><bdi>{label}</bdi></td>{/if}
                     {#each data.series as series, s (series.column)}
                       {@const reason = series.gaps[row]}
                       {@const shares = plot.layers[s].shares}
                       <td class:gap={reason}>
-                        {reason ? reasons[reason] : numberText(series.values[row]!)}
+                        {reason ? reasons[reason] : numberText(review?.rows[i].values.get(series.column) ?? series.values[row]!)}
                         {#if !reason && shares && !plot.problem}<span class="share"> ({numberText(shares[row])}%)</span>{/if}
                       </td>
                     {/each}

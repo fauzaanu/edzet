@@ -38,6 +38,7 @@ let Ch
 let Layers
 let XY
 let elapsed
+let review
 let chartSource
 
 before(async () => {
@@ -61,6 +62,7 @@ before(async () => {
   Ch = await server.ssrLoadModule('/src/lib/spreadsheets/chart.ts')
   Layers = await server.ssrLoadModule('/src/lib/spreadsheets/chartLayers.ts')
   chartSource = (await server.ssrLoadModule('/src/lib/spreadsheets/chartSource.ts')).chartSource
+  review = await server.ssrLoadModule('/src/lib/spreadsheets/chartReview.svelte.ts')
   elapsed = await server.ssrLoadModule('/src/lib/spreadsheets/chartElapsed.ts')
   XY = await server.ssrLoadModule('/src/lib/spreadsheets/chartXY.ts')
 })
@@ -777,4 +779,54 @@ test('elapsed dates enforce Edzet bounds, reject decreasing dates without sortin
   assert.equal(render('2958465').labels[1], '9999-12-31')
   assert.match(render('62', 'C3:C4').problem, /date column/)
   assert.equal(render('62').problem, '')
+})
+
+test('inspector rejects stale summaries, changed page values, shifted rows and inconsistent gaps', () => {
+  const ctl = new C.SheetController(() => {})
+  ctl.load(book({ A1: 'Month', A2: 'May', A3: 'June', C1: 'Total', C2: '8', C3: '=1/0' }))
+  const data = Ch.liveChart(ctl, chartSource('A1:A3,C1:C3').range, 'auto', 'column')
+  const plot = Layers.chartLayers(data, 'column')
+  const profile = { header: true, rows: 2, series: 1, included: 1, excluded: { error: 1 } }
+  review.checkProfile(profile, data, plot)
+  for (const patch of [{ header: false }, { rows: 4 }, { included: 0 }, { excluded: { blank: 1 } }]) {
+    assert.throws(() => review.checkProfile({ ...profile, ...patch }, data, plot), /differs/)
+  }
+  const column = { column: 'C', values: [8, null], gaps: ['', 'error'] }
+  const page = { offset: 0, firstRow: 2, labels: ['May', 'June'], columns: [column] }
+  const rows = review.reviewRows(page, data, plot)
+  assert.equal(rows[0].values.get('C'), 8)
+  assert.equal(rows[1].values.size, 0)
+  assert.throws(() => review.reviewRows({ ...page, firstRow: 3 }, data, plot), /differs/)
+  assert.throws(() => review.reviewRows({ ...page, labels: ['June', 'May'] }, data, plot), /row 2/)
+  for (const patch of [{ values: [0, null] }, { gaps: ['', 'blank'] }, { column: 'B' }]) {
+    assert.throws(() => review.reviewRows({ ...page, columns: [{ ...column, ...patch }] }, data, plot), /differs/)
+  }
+})
+
+test('inspector validates XY roles and sizes without replacing incomplete observations with zeros', () => {
+  const ctl = new C.SheetController(() => {})
+  ctl.load(book({ A1: '5', B1: '7', C1: '0', B2: '6', C2: '4' }))
+  const data = Ch.liveChart(ctl, chartSource('A1:C2').range, 'none', 'bubble')
+  const plot = Layers.chartLayers(data, 'bubble')
+  review.checkProfile({ header: false, rows: 2, series: 1, included: 1, excluded: { blank: 1 } }, data, plot)
+  const column = { column: 'B', xColumn: 'A', sizeColumn: 'C', x: [5, null], values: [7, null], size: [0, null], gaps: ['', 'blank'] }
+  const page = { offset: 0, firstRow: 1, labels: ['', ''], columns: [column] }
+  const rows = review.reviewRows(page, data, plot)
+  assert.equal(rows[0].values.get('C'), 0)
+  assert.equal(rows[1].values.size, 0)
+  assert.equal(data.series[1].values[1], 6)
+  column.x[0] = 0
+  assert.throws(() => review.reviewRows(page, data, plot), /A1/)
+})
+
+test('pie pages carry one weight column even when the profile reports extra bound fields', () => {
+  const ctl = new C.SheetController(() => {})
+  ctl.load(book({ A1: 'Jan', B1: '25', C1: '11', A2: 'Feb', B2: '50', C2: '15' }))
+  const data = Ch.liveChart(ctl, chartSource('A1:C2').range, 'none', 'pie')
+  const plot = Layers.chartLayers(data, 'pie')
+  review.checkProfile({ header: false, rows: 2, series: 2, included: 2, denominator: 75, excluded: { unusedSeries: 2 } }, data, plot)
+  const rows = review.reviewRows({ offset: 0, firstRow: 1, labels: ['Jan', 'Feb'],
+    columns: [{ column: 'B', values: [25, 50], gaps: ['', ''] }] }, data, plot)
+  assert.equal(rows[0].values.get('B'), 25)
+  assert.equal(rows[0].values.has('C'), false)
 })

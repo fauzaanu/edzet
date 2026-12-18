@@ -30,7 +30,7 @@
   import Shortcuts from './Shortcuts.svelte'
   import Summary from './Summary.svelte'
   import Toolbar from './Toolbar.svelte'
-  import { clampRange, rangeValues, sheetsOf, summarize, type Chart } from './workbook'
+  import { clampRange, rangeValues, sheetsOf, summarize, type Chart, type Workbook } from './workbook'
 
   let { documentId, title, version: listedVersion, locked, onexported }: {
     documentId: string
@@ -44,6 +44,7 @@
   let version = $state(0)
   let loaded = $state(false)
   let loadError = $state('')
+  let baseline = $state.raw<Workbook>()
   let dirty = $state(false)
   let saving = $state(false)
   let saveError = $state('')
@@ -106,6 +107,7 @@
     try {
       const doc = await getWorkbook(documentId)
       if (!doc.workbook) throw new Error('The spreadsheet has no workbook')
+      baseline = doc.workbook
       ctl.load(doc.workbook)
       version = doc.version
       editor.syncExternalVersion(documentId, doc.version)
@@ -139,6 +141,7 @@
           dirty = false
           const snapshot = structuredClone(ctl.wb)
           const saved = await saveWorkbook(documentId, version, snapshot)
+          baseline = snapshot
           version = saved.version
           editor.syncExternalVersion(documentId, saved.version)
         }
@@ -171,6 +174,7 @@
     try {
       const doc = await getWorkbook(documentId)
       if (!doc.workbook) return
+      baseline = doc.workbook
       ctl.replace(doc.workbook)
       version = doc.version
       editor.syncExternalVersion(documentId, doc.version)
@@ -536,7 +540,7 @@
     {:else if dialog === 'validation' || dialog === 'conditional'}
       <Rules {ctl} kind={dialog} ondone={closeDialog} />
     {:else if dialog === 'chart'}
-      <ChartDialog {ctl} chart={editingChart} ondone={saved => { if (saved) showCharts = true; closeDialog() }} />
+      <ChartDialog {ctl} {documentId} {version} baseline={dirty || saving ? baseline : undefined} {conflict} chart={editingChart} ondone={saved => { if (saved) showCharts = true; closeDialog() }} />
     {:else if dialog === 'summary'}
       <Summary {ctl} />
     {/if}

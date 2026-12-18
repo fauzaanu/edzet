@@ -1,0 +1,129 @@
+import { errorMessage } from '../api/errors'
+import type { ChartPreview } from '../../../bindings/edzet/internal/spreadsheets/models'
+import { ChartJobClient, type ChartJobInput, type ChartPage } from './chartJobs'
+import type { ChartData } from './chart'
+import type { ChartPlot } from './chartLayers'
+import { numberText } from './formula'
+
+export const pageSize = 20
+
+function disagreement(ref = ''): never {
+  throw new Error('Chart preview differs from the grid' + (ref ? ' at ' + ref : '') + '. Refresh before saving.')
+}
+
+function sameNumber(a?: number | null, b?: number | null) {
+  return a === b || (a != null && b != null && numberText(a) === numberText(b))
+}
+
+export function checkProfile(profile: ChartPreview, data: ChartData, plot: ChartPlot) {
+  const local = plot.xy ?? data
+  if (profile.header !== data.header || profile.rows !== data.labels.length ||
+      profile.series !== (plot.xy?.layers.length ?? data.series.length) || profile.included !== local.included ||
+      (profile.denominator != null && !sameNumber(profile.denominator, data.total))) disagreement()
+  const expected: Record<string, number | undefined> = local.excluded
+  for (const key of new Set([...Object.keys(profile.excluded ?? {}), ...Object.keys(expected)])) {
+    if ((profile.excluded?.[key] ?? 0) !== (expected[key] ?? 0)) disagreement()
+  }
+}
+
+export interface ReviewRow {
+  label: string
+  // Unbound fields and incomplete XY observations stay available from the raw grid.
+  values: Map<string, number>
+}
+
+export function reviewRows(page: ChartPage, data: ChartData, plot: ChartPlot): ReviewRow[] {
+  // Circular charts report all bound fields in the profile but page only the weight column.
+  const count = data.excluded.unusedSeries ? 1 : plot.xy?.layers.length ?? data.series.length
+  if (page.firstRow !== data.firstRow + page.offset || page.columns?.length !== count) disagreement()
+  const columns = page.columns
+  return (page.labels ?? []).map((label, i) => {
+    const row = page.offset + i
+    const ref = page.firstRow + i
+    if ((!plot.xy && label !== data.labels[row]) || !sameNumber(page.elapsed?.[i], data.elapsed?.[row])) disagreement('row ' + ref)
+    const values = new Map<string, number>()
+    for (const [k, column] of columns.entries()) {
+      const xy = plot.xy?.layers[k]
+      const field = xy?.y ?? data.series[k]
+      if (column.column !== field.column || column.xColumn !== xy?.x.column || column.sizeColumn !== xy?.size?.column) disagreement()
+      const gap = xy ? [xy.x, xy.y, xy.size].find(s => s?.gaps[row])?.gaps[row] : field.gaps[row]
+      if ((column.gaps?.[i] || undefined) !== gap) disagreement(field.column + ref)
+      const check = (source: typeof field, value?: number | null) => {
+        if (!sameNumber(value, gap ? null : source.values[row])) disagreement(source.column + ref)
+        if (value != null) values.set(source.column, value)
+      }
+      check(field, column.values?.[i])
+      if (xy) check(xy.x, column.x?.[i])
+      if (xy?.size) check(xy.size, column.size?.[i])
+    }
+    return { label, values }
+  })
+}
+
+/** One session per spec and workbook revision. Keep just the visible page. */
+export class ChartReview {
+  profile = $state.raw<ChartPreview>()
+  rows = $state.raw<ReviewRow[]>([])
+  offset = $state(0)
+  busy = $state(true)
+  problem = $state('')
+  private client = new ChartJobClient()
+  private expiry?: ReturnType<typeof setTimeout>
+  private active = true
+
+  constructor(private request: ChartJobInput, private data: ChartData, private plot: ChartPlot) {}
+
+  start() {
+    const timer = setTimeout(() => void this.open(), 200)
+    return () => {
+      this.active = false
+      clearTimeout(timer)
+      clearTimeout(this.expiry)
+      void this.client.close()
+    }
+  }
+
+  private fail(cause: unknown) {
+    if (!this.active) return
+    this.problem = errorMessage(cause) || 'Chart preview unavailable. Refresh to try again.'
+    this.profile = undefined
+    this.rows = []
+    this.busy = false
+    clearTimeout(this.expiry)
+    void this.client.close()
+  }
+
+  private async open() {
+    try {
+      const info = await this.client.open(this.request)
+      if (!this.active || !info?.profile) return
+      checkProfile(info.profile, this.data, this.plot)
+      this.profile = info.profile
+      this.expiry = setTimeout(() => this.fail('Chart preview expired. Refresh before saving.'), info.expiresAt - Date.now())
+      await this.read(0)
+    } catch (cause) {
+      this.fail(cause)
+    }
+  }
+
+  async read(offset: number) {
+    if (!this.active || !this.profile) return
+    this.busy = true
+    this.offset = offset
+    this.rows = []
+    const rows: ReviewRow[] = []
+    try {
+      // The bridge may shorten a page for long labels. Never skip the remainder.
+      while (rows.length < pageSize && offset + rows.length < this.profile.rows) {
+        const page = await this.client.page(offset + rows.length, pageSize - rows.length)
+        if (!this.active || !page) return
+        rows.push(...reviewRows(page, this.data, this.plot))
+        if (page.nextOffset == null) break
+      }
+      this.rows = rows
+      this.busy = false
+    } catch (cause) {
+      this.fail(cause)
+    }
+  }
+}

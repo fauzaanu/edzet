@@ -9,11 +9,15 @@
   import { CHART_COLORS, CHART_TYPES, chartType, liveChart } from './chart'
   import type { SheetController } from './controller.svelte'
   import { supportsElapsed } from './chartElapsed'
+  import { ChartReview } from './chartReview.svelte'
   import { chartSource } from './chartSource'
   import { rangeRef } from './refs'
-  import { clampRange, MAX_CELL_TEXT, saveChart, sheetsOf, type Chart } from './workbook'
+  import { clampRange, MAX_CELL_TEXT, saveChart, sheetsOf, type Chart, type Workbook } from './workbook'
 
-  let { ctl, chart, ondone }: { ctl: SheetController; chart?: Chart; ondone: (saved?: boolean) => void } = $props()
+  let { ctl, chart, documentId, version, baseline, conflict, ondone }: {
+    ctl: SheetController; chart?: Chart; documentId: string; version: number; baseline?: Workbook
+    conflict: boolean; ondone: (saved?: boolean) => void
+  } = $props()
 
   // Snapshot the target. A remote reload or sheet switch must not redirect an open editor.
   const initial = untrack(() => chart)
@@ -60,11 +64,11 @@
     if (selected) overrides = patchSeries(overrides, selected.column, change)
   }
 
-  function apply(event: SubmitEvent) {
-    event.preventDefault()
-    if (!source.range || !data || data.problem || plot?.invalid || stale || ctl.locked) return
-    const next: Chart = {
-      ...initial, id: initial?.id ?? crypto.randomUUID(), schema: CHART_SCHEMA, type, headers,
+  const id = initial?.id ?? crypto.randomUUID()
+  const spec = $derived.by((): Chart | undefined => {
+    if (!source.range || !data || data.problem || plot?.invalid || stale || conflict) return
+    return {
+      ...initial, id, schema: CHART_SCHEMA, type, headers,
       spacing: supportsElapsed(type) ? spacing : undefined,
       hideMarkers: type === 'line' && !showMarkers ? true : undefined,
       stacking: stackable(type) && stacking !== 'grouped' ? stacking : undefined,
@@ -73,6 +77,21 @@
       secondaryTitle: type === 'combo' || xyChart(type) ? secondaryTitle.trim() || undefined : undefined,
       range: source.ref, title: title.trim() || undefined, description: description.trim() || undefined, legacy: undefined,
     }
+  })
+  let refresh = $state(0)
+  const review = $derived.by(() => {
+    void refresh
+    if (!spec || !plot || !data) return
+    const changes = baseline ? { saved: baseline, current: ctl.wb } : {}
+    return new ChartReview({ id: documentId, version, sheet: sheet.name, spec, ...changes }, data, plot)
+  })
+  $effect(() => review?.start())
+  const disabled = $derived(ctl.locked || !review?.profile || review.busy || !!review.problem)
+
+  function apply(event: SubmitEvent) {
+    event.preventDefault()
+    const next = spec
+    if (!next || disabled) return
     ctl.change(wb => saveChart(sheetsOf(wb)[index], next, !!initial))
     ondone(true)
   }
@@ -204,14 +223,24 @@
     {/if}
   </div>
   {#if data && plot}
-    <div class="preview"><ChartView {data} {type} {title} {description} {plot} {primaryTitle} {secondaryTitle} filtered={!!ctl.hiddenRows.size} /></div>
+    <div class="preview">
+      <ChartView {data} {type} {title} {description} {plot} {review} {primaryTitle} {secondaryTitle} filtered={!!ctl.hiddenRows.size} />
+      {#if conflict}
+        <p class="problem" role="alert">The workbook changed elsewhere. Resolve the conflict before editing charts.</p>
+      {:else if review?.problem}
+        <p class="problem" role="alert">{review.problem}</p>
+        <button type="button" class="ghost sm" onclick={() => refresh++}>Refresh preview</button>
+      {:else if review?.busy}
+        <p class="checking" role="status">Checking chart data…</p>
+      {/if}
+    </div>
   {:else}
     <p class="empty" role="alert">{stale ? 'The sheet changed. Reopen the chart to continue.' : source.problem}</p>
   {/if}
   <div class="actions">
     <button type="button" class="ghost" onclick={reset}>Reset</button>
     <button type="button" onclick={() => ondone()}>Cancel</button>
-    <button type="submit" class="primary" disabled={ctl.locked || !data || !!data.problem || plot?.invalid}>{initial ? 'Save changes' : 'Insert chart'}</button>
+    <button type="submit" class="primary" {disabled}>{initial ? 'Save changes' : 'Insert chart'}</button>
   </div>
 </form>
 
@@ -237,6 +266,8 @@
   .choices button[aria-pressed="true"] { background: var(--surface); color: var(--accent); font-weight: 600; }
   .choices span { grid-column: 1 / -1; padding: 4px 8px; }
   .preview, .empty { min-inline-size: 0; padding: 14px; border: 1px solid var(--line); border-radius: var(--r-card); background: var(--paper); overflow-wrap: anywhere; }
+  .checking, .problem { margin: 8px 0 0; color: var(--muted); font-size: var(--fs-12); }
+  .problem { color: var(--warning); }
   .empty { display: grid; align-content: center; margin: 0; color: var(--muted); text-align: center; font-size: var(--fs-13); }
   button:focus-visible { text-decoration: underline; }
   .actions { grid-column: 1 / -1; display: flex; justify-content: flex-end; gap: 8px; padding-block-start: 14px; border-block-start: 1px solid var(--line); }
