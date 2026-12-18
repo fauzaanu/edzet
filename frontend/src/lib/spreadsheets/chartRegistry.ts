@@ -40,6 +40,46 @@ export const CHART_TYPES = [
       "category?",
       "value+"
     ]
+  },
+  {
+    "value": "horizontal",
+    "label": "Bar",
+    "family": "comparison",
+    "variant": "horizontal",
+    "roles": [
+      "category?",
+      "value+"
+    ]
+  },
+  {
+    "value": "area",
+    "label": "Area",
+    "family": "series",
+    "variant": "area",
+    "roles": [
+      "category?",
+      "value+"
+    ]
+  },
+  {
+    "value": "step",
+    "label": "Stepped area",
+    "family": "series",
+    "variant": "stepped",
+    "roles": [
+      "category?",
+      "value+"
+    ]
+  },
+  {
+    "value": "doughnut",
+    "label": "Doughnut",
+    "family": "composition",
+    "variant": "ring",
+    "roles": [
+      "category?",
+      "weight"
+    ]
   }
 ] as const
 export type ChartType = typeof CHART_TYPES[number]['value']

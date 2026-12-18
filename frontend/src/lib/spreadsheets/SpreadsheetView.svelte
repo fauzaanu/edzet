@@ -342,7 +342,7 @@
       const range = parseRange(chart.range)
       const type = chartType(chart.type)
       const data = range && type && supportedChart(chart) ? liveChart(ctl, range, chart.headers, type, chart.legacy) : null
-      return { chart, type, data, plot: data && type ? chartLayers(data, type, chart.series) : null }
+      return { chart, type, data, plot: data && type ? chartLayers(data, type, chart.series, chart.stacking) : null }
     })
   })
 

@@ -578,3 +578,63 @@ test('combo trends keep the original ordinal spacing, handle extreme scales and 
   assert.ok(result.primary.min <= -1 && result.primary.max >= 9)
   assert.equal(result.hasSecondary, false)
 })
+
+test('office charts normalize each side independently and preserve the original values, errors and zeros', () => {
+  // Same categories as TestSignedChartStacks in the Go exporter.
+  const ctl = new C.SheetController(() => {})
+  ctl.load(book({
+    A1: 'Month', B1: 'Total', C1: 'ޚަރަދު', D1: 'Refunds',
+    A2: 'Jan', B2: '2', C2: '6', D2: '-1',
+    A3: 'Feb', B3: '4', C3: '-3', D3: '-1',
+    A4: 'މާލެ', B4: '0', C4: '0', D4: '0',
+    A5: 'Apr', B5: '3', C5: '=1/0', D5: '2',
+    A6: 'May', B6: '1', C6: '3', D6: '2',
+  }))
+  for (const type of ['column', 'horizontal', 'line', 'area', 'step']) {
+    assert.equal(Ch.chartType(type), type)
+    const data = Ch.liveChart(ctl, { start: cell('A1'), end: cell('D6') }, 'auto', type)
+    const original = structuredClone(data)
+    const grouped = Layers.chartLayers(data, type)
+    const stacked = Layers.chartLayers(data, type, null, 'stacked')
+    const percent = Layers.chartLayers(data, type, null, 'percent')
+    assert.deepEqual(grouped.layers[1].values, [6, -3, 0, null, 3])
+    assert.deepEqual(stacked.layers[1].values, [8, -3, 0, null, 4])
+    assert.deepEqual(stacked.layers[2].values, [-1, -4, 0, 5, 6])
+    assert.deepEqual(percent.layers[1].values.slice(0, 4), [100, -75, 0, null])
+    assert.deepEqual(percent.layers[2].values, [-100, -100, 0, 100, 100])
+    assert.equal(percent.layers[1].base[0], 25)
+    assert.equal(percent.layers[1].shares[0], 75)
+    assert.equal(percent.layers[2].base[1], -75)
+    assert.equal(percent.layers[2].shares[1], -25)
+    assert.equal(percent.layers[2].base[3], 60)
+    assert.deepEqual(data, original)
+    assert.equal(data.excluded.error, 1)
+    assert.equal(percent.primary.min, -100)
+    assert.equal(percent.primary.max, 100)
+    if (type === 'column' || type === 'horizontal') {
+      assert.equal(grouped.columns, 3)
+      assert.equal(percent.columns, 1)
+      assert.equal(stacked.layers[1].slot, 0)
+    }
+    const huge = Ch.chartData({ start: cell('B2'), end: cell('D2') }, () => F.num(1e308), 'none', type)
+    for (const mode of ['stacked', 'percent']) {
+      const overflow = Layers.chartLayers(huge, type, null, mode)
+      assert.ok(overflow.invalid)
+      assert.match(overflow.problem, /D2/)
+    }
+  }
+})
+
+test('doughnut uses a complete inner arc, skips gaps and refuses negative or zero totals', () => {
+  const range = { start: cell('A1'), end: cell('C3') }
+  const data = Ch.chartData(range, (row, col) => col === 1 ? [F.num(7), F.EMPTY, F.num(0)][row] : F.num(12), 'none', 'doughnut')
+  assert.equal(data.total, 7)
+  assert.deepEqual(data.excluded, { blank: 1, unusedSeries: 3 })
+  const slices = Ch.pieSlices(data, 100, 100, 90, 50)
+  assert.equal(slices.length, 2)
+  assert.match(slices[0].path, /a 50 50/)
+  assert.equal(slices[1].path, '')
+  const negative = Ch.chartData(range, () => F.num(-1), 'none', 'doughnut')
+  assert.match(negative.problem, /doughnut weight at B1/)
+  assert.match(Ch.chartData(range, () => F.num(0), 'none', 'doughnut').problem, /total zero/)
+})

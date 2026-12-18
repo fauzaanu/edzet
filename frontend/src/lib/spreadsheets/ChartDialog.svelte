@@ -1,7 +1,8 @@
 <script lang="ts">
-  import { untrack } from 'svelte'
+  import { tick, untrack } from 'svelte'
   import ChartView from './ChartView.svelte'
   import { chartLayers, patchSeries, type ChartSeries } from './chartLayers'
+  import { stackable, stackingFor } from './chartStacks'
   import { CHART_SCHEMA } from './chartRegistry'
   import { CHART_COLORS, CHART_TYPES, chartType, liveChart } from './chart'
   import type { SheetController } from './controller.svelte'
@@ -16,6 +17,13 @@
   const index = untrack(() => ctl.sheetIndex)
   const originalRange = initial?.range ?? untrack(() => rangeRef(clampRange(sheet, ctl.range)))
   let type = $state(chartType(initial?.type ?? '') ?? 'column')
+  let picker = $state(false)
+  let query = $state('')
+  let trigger: HTMLElement
+  const selectedType = $derived(CHART_TYPES.find(item => item.value === type))
+  const choices = $derived(CHART_TYPES.filter(item =>
+    [item.label, item.value, item.family, item.variant].join(' ').toLowerCase().includes(query.trim().toLowerCase())))
+  let stacking = $state(untrack(() => stackingFor(type, initial?.stacking)))
   let target = $state(originalRange)
   let title = $state(initial?.title ?? '')
   let description = $state(initial?.description ?? '')
@@ -31,7 +39,7 @@
   const selected = $derived(data?.series.find(s => s.column === selectedColumn) ?? data?.series[0])
   const active = $derived(overrides.find(s => s.column === selected?.column))
   const series = $derived(type === 'combo' ? overrides.filter(s => data?.series.some(field => field.column === s.column)) : undefined)
-  const plot = $derived(data ? chartLayers(data, type, series) : null)
+  const plot = $derived(data ? chartLayers(data, type, series, stacking) : null)
   const defaultColor = $derived(CHART_COLORS[(selected && data ? data.series.indexOf(selected) : 0) % CHART_COLORS.length])
 
   function patch(change: Partial<ChartSeries>) {
@@ -43,6 +51,7 @@
     if (!range || !data || data.problem || plot?.invalid || stale || ctl.locked) return
     const next: Chart = {
       ...initial, id: initial?.id ?? crypto.randomUUID(), schema: CHART_SCHEMA, type, headers,
+      stacking: stackable(type) && stacking !== 'grouped' ? stacking : undefined,
       series: series?.length ? series : undefined,
       primaryTitle: type === 'combo' ? primaryTitle.trim() || undefined : undefined,
       secondaryTitle: type === 'combo' ? secondaryTitle.trim() || undefined : undefined,
@@ -54,6 +63,9 @@
 
   function reset() {
     type = chartType(initial?.type ?? '') ?? 'column'
+    picker = false
+    query = ''
+    stacking = stackingFor(type, initial?.stacking)
     target = originalRange
     title = initial?.title ?? ''
     description = initial?.description ?? ''
@@ -67,11 +79,32 @@
 
 <form class="chart-dialog" onsubmit={apply}>
   <div class="fields" class:combo={type === 'combo'}>
-    <div class="segmented" role="group" aria-label="Chart type">
-      {#each CHART_TYPES as item (item.value)}
-        <button type="button" class="ghost" aria-pressed={type === item.value} onclick={() => { type = item.value }}>{item.label}</button>
-      {/each}
-    </div>
+    <details class="picker" bind:open={picker}>
+      <summary bind:this={trigger}>Chart type · {selectedType?.label}</summary>
+      <input type="search" aria-label="Search chart types" placeholder="Search chart types" bind:value={query}
+        onkeydown={event => { if (event.key === 'Enter') event.preventDefault() }} />
+      <div class="choices" role="group" aria-label="Chart type">
+        {#each choices as item (item.value)}
+          <button type="button" class="ghost" aria-pressed={type === item.value} onclick={() => {
+            type = item.value
+            picker = false
+            query = ''
+            void tick().then(() => trigger?.focus())
+          }}>{item.label}</button>
+        {:else}
+          <span role="status">No matching charts</span>
+        {/each}
+      </div>
+    </details>
+    {#if stackable(type)}
+      <label>Stacking
+        <select aria-label="Stacking" bind:value={stacking}>
+          <option value="grouped">{type === 'column' || type === 'horizontal' ? 'Grouped' : 'Unstacked'}</option>
+          <option value="stacked">Stacked</option>
+          <option value="percent">100% stacked</option>
+        </select>
+      </label>
+    {/if}
     <label>Range <input dir="ltr" bind:value={target} /></label>
     <label>Headers
       <select bind:value={headers}>
@@ -150,9 +183,14 @@
   .options, .options label { display: flex; align-items: center; justify-content: space-between; gap: 5px; }
   .options input { inline-size: auto; min-block-size: 0; }
   input[type="color"] { cursor: pointer; padding: 3px; }
-  .segmented { display: flex; flex-wrap: wrap; gap: 2px; padding: 3px; border-radius: var(--r-control); background: var(--surface); }
-  .segmented button { flex: 1; min-block-size: 26px; padding: 0 4px; font-size: var(--fs-12); border-radius: 5px; color: var(--muted); }
-  .segmented button[aria-pressed="true"] { background: var(--paper); color: var(--ink); box-shadow: var(--raise-1); }
+  .picker { min-inline-size: 0; color: var(--muted); font-size: var(--fs-12); }
+  .picker summary { color: var(--ink); font-weight: 600; cursor: pointer; padding: 8px 10px; border-radius: var(--r-control); background: var(--surface); }
+  .picker summary:focus-visible { text-decoration: underline; }
+  .picker input { margin-block: 6px; inline-size: 100%; }
+  .choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px; }
+  .choices button { justify-content: start; min-block-size: 28px; padding: 4px 8px; font-size: var(--fs-12); white-space: normal; text-align: start; }
+  .choices button[aria-pressed="true"] { background: var(--surface); color: var(--accent); font-weight: 600; }
+  .choices span { grid-column: 1 / -1; padding: 4px 8px; }
   .preview, .empty { min-inline-size: 0; padding: 14px; border: 1px solid var(--line); border-radius: var(--r-card); background: var(--paper); overflow-wrap: anywhere; }
   .empty { display: grid; align-content: center; margin: 0; color: var(--muted); text-align: center; font-size: var(--fs-13); }
   button:focus-visible { text-decoration: underline; }

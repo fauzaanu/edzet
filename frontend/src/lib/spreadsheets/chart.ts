@@ -30,6 +30,10 @@ export function revealChart(panel: HTMLElement | undefined, id: string) {
   Array.from(cards ?? []).find(card => card.dataset.chartId === id)?.scrollIntoView({ block: 'nearest' })
 }
 
+export function circular(type: ChartType) {
+  return type === 'pie' || type === 'doughnut'
+}
+
 export function chartType(type: string): ChartType | undefined {
   return type === 'bar' ? 'column' : CHART_TYPES.find(item => item.value === type)?.value
 }
@@ -75,9 +79,9 @@ export function chartData(range: Range, value: (row: number, col: number) => Val
       const v = cell(r, c)
       if (legacy && c < 13 && r < 201 && r >= Number(oldHeader) && v.kind !== 'number') oldZeros++
       let gap: Reason | undefined
-      if (type === 'pie' && c > firstCol) gap = 'unusedSeries'
+      if (circular(type) && c > firstCol) gap = 'unusedSeries'
       else if (v.kind === 'number' && Number.isFinite(v.num)) {
-        if (type === 'pie') {
+        if (circular(type)) {
           if (v.num < 0 && !data.problem) data.problem = 'Negative pie weight at ' + column + (range.start.row + r + 1) + '. Choose a nonnegative series.'
           const adjusted = v.num - correction
           const sum = data.total + adjusted
@@ -96,9 +100,10 @@ export function chartData(range: Range, value: (row: number, col: number) => Val
     data.series.push({ name, column, values, gaps })
   }
   if (!data.included) data.problem = 'No numeric values. Check the range and header setting.'
-  else if (type === 'pie' && !data.problem && data.included > 1024) data.problem = 'Choose a smaller range with at most 1,024 numeric pie weights.'
-  else if (type === 'pie' && !data.problem && !data.total) data.problem = 'Pie weights total zero. Include a positive value.'
-  else if (type === 'pie' && !Number.isFinite(data.total)) data.problem = 'Pie total is too large. Rescale the values.'
+  else if (circular(type) && !data.problem && data.included > 1024) data.problem = 'Choose a smaller range with at most 1,024 numeric pie weights.'
+  else if (circular(type) && !data.problem && !data.total) data.problem = 'Pie weights total zero. Include a positive value.'
+  else if (circular(type) && !Number.isFinite(data.total)) data.problem = 'Pie total is too large. Rescale the values.'
+  if (type === 'doughnut') data.problem = data.problem.replace('pie', 'doughnut').replace('Pie', 'Doughnut')
   if (legacy) {
     const changes = []
     if (rows > 201 || cols > 13) changes.push('Previously limited to ' + Math.min(rows, 201) + ' rows and ' + Math.min(cols, 13) + ' columns. Now using ' + rows + ' × ' + cols + '.')
@@ -114,7 +119,7 @@ export function chartSummary(data: ChartData, type: ChartType) {
   return [
     data.labels.length + ' rows', data.included + ' numeric values',
     data.header ? 'First row as headers' : 'No headers',
-    ...(type === 'pie' ? ['First series only', ...(!data.problem ? ['Total ' + numberText(data.total)] : [])] : []),
+    ...(circular(type) ? ['First series only', ...(!data.problem ? ['Total ' + numberText(data.total)] : [])] : []),
     ...(excluded.length ? ['Excluded ' + excluded.join(', ')] : []),
   ].join(' · ')
 }
@@ -144,7 +149,7 @@ export function axis(values: number[], ticks = 5): { min: number; max: number; s
 export interface Slice { label: string; value: number; start: number; end: number; path: string }
 
 /** Pie slices of the first series (invalid weights reject the whole pie). */
-export function pieSlices(data: ChartData, cx: number, cy: number, radius: number): Slice[] {
+export function pieSlices(data: ChartData, cx: number, cy: number, radius: number, inner = 0): Slice[] {
   if (data.problem) return []
   const values = data.series[0]?.values ?? []
   if (values.some(v => v !== null && v < 0)) return []
@@ -160,10 +165,13 @@ export function pieSlices(data: ChartData, cx: number, cy: number, radius: numbe
     }
     const sweep = (value / total) * Math.PI * 2
     const end = angle + sweep
-    const point = (a: number) => `${(cx + radius * Math.cos(a)).toFixed(8)} ${(cy + radius * Math.sin(a)).toFixed(8)}`
+    const point = (a: number, r: number) => `${(cx + r * Math.cos(a)).toFixed(8)} ${(cy + r * Math.sin(a)).toFixed(8)}`
+    const circle = (r: number) => `M ${cx - r} ${cy} a ${r} ${r} 0 1 0 ${r * 2} 0 a ${r} ${r} 0 1 0 ${-r * 2} 0 Z`
+    const large = sweep > Math.PI ? 1 : 0
+    const outer = `M ${point(angle, radius)} A ${radius} ${radius} 0 ${large} 1 ${point(end, radius)}`
     const path = sweep >= Math.PI * 2
-      ? `M ${cx - radius} ${cy} a ${radius} ${radius} 0 1 0 ${radius * 2} 0 a ${radius} ${radius} 0 1 0 ${-radius * 2} 0`
-      : `M ${cx} ${cy} L ${point(angle)} A ${radius} ${radius} 0 ${sweep > Math.PI ? 1 : 0} 1 ${point(end)} Z`
+      ? circle(radius) + (inner ? circle(inner) : '')
+      : outer + (inner ? ` L ${point(end, inner)} A ${inner} ${inner} 0 ${large} 0 ${point(angle, inner)} Z` : ` L ${cx} ${cy} Z`)
     slices.push({ label: data.labels[i] ?? '', value, start: angle, end, path })
     angle = end
   })

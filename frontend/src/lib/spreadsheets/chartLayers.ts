@@ -1,6 +1,7 @@
 // Resolve combo overrides against live source columns. The array order controls
 // the default palette, while an explicit colour and axis belong to the field.
 import type { ChartSeries } from '../../../bindings/edzet/internal/spreadsheets/models'
+import { chartStacks, stackingFor } from './chartStacks'
 import { CHART_COLORS, axis, type ChartData, type ChartType } from './chart'
 
 export type { ChartSeries }
@@ -39,10 +40,13 @@ export function linearTrend(values: (number | null)[]) {
   return { count, start, end, first, last }
 }
 
-export function chartLayers(data: ChartData, type: ChartType, overrides?: ChartSeries[] | null) {
+export function chartLayers(data: ChartData, type: ChartType, overrides?: ChartSeries[] | null, stacking?: string) {
+  const mode = stackingFor(type, stacking)
+  const stacks = chartStacks(data, mode)
   const bounds = { primary: [0, 0], secondary: [0, 0] }
   let columns = 0
   const layers = data.series.map((series, index) => {
+    const stack = stacks.series[index]
     const style = type === 'combo' ? overrides?.find(o => o.column === series.column) : undefined
     const mark = type === 'combo' ? style?.mark || 'column' : type
     const secondary = style?.axis === 'secondary'
@@ -50,7 +54,7 @@ export function chartLayers(data: ChartData, type: ChartType, overrides?: ChartS
     const color = style?.color && /^#[a-f\d]{6}$/i.test(style.color) ? style.color : CHART_COLORS[index % CHART_COLORS.length]
     const error = style?.error ?? 0
     let problem = error < 0 || !Number.isFinite(error) ? 'Enter a nonnegative, finite error amount.' : ''
-    for (const v of series.values) {
+    for (const v of stack.values) {
       if (v === null) continue
       domain[0] = Math.min(domain[0], v)
       domain[1] = Math.max(domain[1], v)
@@ -69,13 +73,18 @@ export function chartLayers(data: ChartData, type: ChartType, overrides?: ChartS
     } else if (style?.trend) {
       problem = 'A linear trend needs at least two numeric points and finite endpoints.'
     }
-    return { ...series, mark, secondary, color, error, fit, problem, slot: mark === 'column' ? columns++ : -1 }
+    let slot = -1
+    if (mark === 'column' || mark === 'horizontal') {
+      slot = mode === 'grouped' ? columns : 0
+      columns = slot + 1
+    }
+    return { ...series, ...stack, mark, secondary, color, error, fit, problem, slot }
   })
   return {
-    layers, columns,
+    layers, columns, mode, problem: stacks.problem,
     // Series order defines the legend, not paint order. Lines stay above bars.
     paint: type === 'combo' ? ['column', 'area', 'line'].flatMap(mark => layers.filter(layer => layer.mark === mark)) : layers,
-    invalid: layers.some(layer => !!layer.problem),
+    invalid: !!stacks.problem || layers.some(layer => !!layer.problem),
     primary: axis(bounds.primary), secondary: axis(bounds.secondary),
     hasPrimary: layers.some(layer => !layer.secondary), hasSecondary: layers.some(layer => layer.secondary),
   }
