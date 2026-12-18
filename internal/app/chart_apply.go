@@ -18,11 +18,12 @@ import (
 // A receipt names the affected properties and revision, never cell values,
 // user-supplied labels, or the caller's idempotency key.
 type ChartEditSummary struct {
-	Op      string   `json:"op"`
-	ChartID string   `json:"chartId"`
-	Fields  []string `json:"fields,omitempty"`
-	From    *int     `json:"from,omitempty"`
-	To      *int     `json:"to,omitempty"`
+	Op         string   `json:"op"`
+	ChartID    string   `json:"chartId,omitempty"`
+	AnalysisID string   `json:"analysisId,omitempty"`
+	Fields     []string `json:"fields,omitempty"`
+	From       *int     `json:"from,omitempty"`
+	To         *int     `json:"to,omitempty"`
 }
 
 type ChartApplied struct {
@@ -43,6 +44,10 @@ type chartReceipt struct {
 
 func chartResult(plan ChartPlan) ChartApplied {
 	result := ChartApplied{ID: plan.ID, Sheet: plan.Sheet}
+	for _, a := range plan.Analyses {
+		result.ChangedIDs = append(result.ChangedIDs, a.AnalysisID)
+		result.Changes = append(result.Changes, ChartEditSummary{Op: a.Op, AnalysisID: a.AnalysisID, Fields: []string{"analysis"}})
+	}
 	for _, d := range plan.Changes {
 		if !slices.Contains(result.ChangedIDs, d.ChartID) {
 			result.ChangedIDs = append(result.ChangedIDs, d.ChartID)
@@ -226,7 +231,14 @@ func (w *Workspace) ApplyChartChanges(ctx context.Context, in ChartApplyRequest)
 				return chartConflict()
 			}
 		} else {
-			meta := model.RevisionMeta{Label: "Before chart changes", Source: actor.Source, Kind: model.RevisionKindAutoHuman, CreatedAt: w.nowTimestamp()}
+			label := "Before chart changes"
+			if len(in.Analyses) > 0 {
+				label = "Before analysis changes"
+				if len(in.Changes) > 0 {
+					label = "Before chart and analysis changes"
+				}
+			}
+			meta := model.RevisionMeta{Label: label, Source: actor.Source, Kind: model.RevisionKindAutoHuman, CreatedAt: w.nowTimestamp()}
 			if actor.Source == model.RevisionMCP {
 				meta.Kind = model.RevisionKindMCPBefore
 				meta.Tools = []string{"edzet_apply_chart_changes"}

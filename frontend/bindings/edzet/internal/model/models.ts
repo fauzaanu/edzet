@@ -673,6 +673,8 @@ export interface SheetDiffItem {
      * added, removed, renamed, modified, unchanged
      */
     "status": string;
+    "changedAnalyses"?: number;
+    "analysisIds"?: string[] | null;
     "changedCharts"?: number;
     "chartIds"?: string[] | null;
     "changedCells": number;
@@ -755,6 +757,7 @@ export interface SpreadsheetDiff {
     "sheetsAdded": string[] | null;
     "sheetsRemoved": string[] | null;
     "sheetsRenamed": SheetRename[] | null;
+    "totalChangedAnalyses"?: number;
     "totalChangedCharts"?: number;
     "totalChangedCells": number;
     "sheets": SheetDiffItem[] | null;

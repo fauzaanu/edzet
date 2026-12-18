@@ -33,6 +33,7 @@ type ChartListRequest struct {
 }
 
 type ChartList struct {
+	AnalysisIDs     []string                       `json:"analysisIds,omitempty"`
 	RegistryVersion int                            `json:"registryVersion,omitempty"`
 	Capabilities    []spreadsheets.ChartCapability `json:"capabilities,omitempty"`
 	ID              string                         `json:"id"`
@@ -103,6 +104,9 @@ func (w *Workspace) ListCharts(ctx context.Context, request ChartListRequest) (C
 	start := min(request.Offset, len(sheet.Charts))
 	end := min(start+request.Limit, len(sheet.Charts))
 	out := ChartList{ID: doc.ID, Sheet: sheet.Name, Version: doc.Version, Charts: []spreadsheets.Chart{}}
+	for _, a := range sheet.Analyses {
+		out.AnalysisIDs = append(out.AnalysisIDs, a.ID)
+	}
 	size := 0
 	if request.Capabilities {
 		out.RegistryVersion = spreadsheets.ChartRegistryVersion

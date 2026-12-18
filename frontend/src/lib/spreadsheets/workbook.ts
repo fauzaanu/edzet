@@ -402,6 +402,30 @@ export function shiftCells(wb: Workbook, sheetIndex: number, axis: 'row' | 'col'
     }
   }
   const adjust = (text: string) => adjustRange(text, axis, at, count)
+  if (sheet.analyses) sheet.analyses = sheet.analyses.map(spec => {
+    const before = parseRange(spec.range)
+    const range = adjust(spec.range)
+    if (!before || !range) return { ...spec, range: '#REF!' }
+    if (axis === 'row') {
+      const headers = spec.headers === 'first' && !move(before.start) ? 'none' : spec.headers
+      return { ...spec, range, headers }
+    }
+    let removed = false
+    const shift = (name: string) => {
+      const moved = move({ row: 0, col: columnIndexOf(name) })
+      if (moved) return columnName(moved.col)
+      removed = true
+      return name
+    }
+    const next = {
+      ...spec, range,
+      groups: spec.groups?.map(shift), columns: spec.columns?.map(shift),
+      values: spec.values?.map(shift) ?? null, weight: spec.weight && shift(spec.weight),
+      dateBins: spec.dateBins && Object.fromEntries(Object.entries(spec.dateBins).map(([key, bin]) => [shift(key), bin])),
+      calculations: spec.calculations?.map(c => ({ ...c, left: shift(c.left), right: shift(c.right) })),
+    }
+    return removed ? { ...spec, range: '#REF!' } : next
+  })
   sheet.validation = (sheet.validation ?? []).flatMap(v => { const range = adjust(v.range); return range ? [{ ...v, range }] : [] })
   sheet.conditional = (sheet.conditional ?? []).flatMap(c => { const range = adjust(c.range); return range ? [{ ...c, range }] : [] })
   updateSourceCharts(sheets, sheet, chart => {

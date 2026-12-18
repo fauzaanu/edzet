@@ -256,3 +256,22 @@ test('stacked and elapsed charts never promote replacement labels after structur
     assert.equal(chart(wb).range, '#REF!')
   }
 })
+
+test('saved analysis fields follow structural edits and never inherit a deleted field’s replacement', () => {
+  const wb = book('column')
+  const sheet = wb.sheets[0]
+  sheet.analyses = [{ id: 'sales', range: 'A1:C4', headers: 'first', groups: ['A'], columns: ['B'], values: ['C'],
+    dateBins: { B: 'year' }, calculations: [{ name: 'net', left: 'C', right: 'B', op: 'subtract' }] }]
+  W.shiftCells(wb, 0, 'col', 1, 2)
+  const [recipe] = sheet.analyses
+  assert.equal(recipe.range, 'A1:E4')
+  assert.deepEqual(recipe.values, ['E'])
+  assert.deepEqual(recipe.columns, ['D'])
+  assert.deepEqual(recipe.dateBins, { D: 'year' })
+  assert.deepEqual(recipe.calculations[0], { name: 'net', left: 'E', right: 'D', op: 'subtract' })
+  W.shiftCells(wb, 0, 'row', 0, -1)
+  assert.equal(sheet.analyses[0].headers, 'none')
+  W.shiftCells(wb, 0, 'col', 3, -1)
+  assert.equal(sheet.analyses[0].range, '#REF!')
+  assert.deepEqual(sheet.analyses[0].columns, ['D'])
+})

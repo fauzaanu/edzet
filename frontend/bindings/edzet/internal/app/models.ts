@@ -23,6 +23,36 @@ import * as presentations$0 from "../presentations/models.js";
 // @ts-ignore: Unused imports
 import * as spreadsheets$0 from "../spreadsheets/models.js";
 
+export interface AnalysisChange {
+    "op": string;
+    "analysisId": string;
+    "spec"?: spreadsheets$0.AnalysisSpec | null;
+    "previewHash"?: string;
+}
+
+export interface AnalysisDelta {
+    "op": string;
+    "analysisId": string;
+    "before"?: spreadsheets$0.AnalysisSpec | null;
+    "after"?: spreadsheets$0.AnalysisSpec | null;
+    "resultCount": number;
+}
+
+export interface AnalysisResult {
+    "id": string;
+    "sheet": string;
+    "version": number;
+    "spec": spreadsheets$0.AnalysisSpec;
+    "profile": spreadsheets$0.AnalysisProfile;
+    "results": spreadsheets$0.AnalysisRow[] | null;
+    "total": number;
+    "offset": number;
+    "previewHash": string;
+    "sourceRows"?: number[] | null;
+    "sourceCount"?: number;
+    "sourceChanged"?: boolean;
+}
+
 export interface ApplyInlineRequest {
     "runId": string;
     "text": string;
@@ -48,7 +78,8 @@ export interface ChartApplyRequest {
     "sheet"?: string;
     "background"?: boolean;
     "version": number;
-    "changes": ChartChange[] | null;
+    "changes"?: ChartChange[] | null;
+    "analyses"?: AnalysisChange[] | null;
     "previewHash": string;
     "idempotencyKey": string;
 }
@@ -111,7 +142,8 @@ export interface ChartDetail {
  */
 export interface ChartEditSummary {
     "op": string;
-    "chartId": string;
+    "chartId"?: string;
+    "analysisId"?: string;
     "fields"?: string[] | null;
     "from"?: number | null;
     "to"?: number | null;
@@ -154,6 +186,7 @@ export interface ChartJobRequest {
 }
 
 export interface ChartList {
+    "analysisIds"?: string[] | null;
     "registryVersion"?: number;
     "capabilities"?: spreadsheets$0.ChartCapability[] | null;
     "id": string;
@@ -182,6 +215,7 @@ export interface ChartPageRequest {
 }
 
 export interface ChartPlan {
+    "analyses"?: AnalysisDelta[] | null;
     "id": string;
     "sheet": string;
     "version": number;
@@ -195,7 +229,8 @@ export interface ChartPreviewRequest {
     "sheet"?: string;
     "background"?: boolean;
     "version": number;
-    "changes": ChartChange[] | null;
+    "changes"?: ChartChange[] | null;
+    "analyses"?: AnalysisChange[] | null;
 }
 
 export interface ChartProfile {
@@ -417,6 +452,18 @@ export interface DocumentReport {
     "blocks": number;
 }
 
+export interface GetAnalysisRequest {
+    "id": string;
+    "sheet"?: string;
+    "background"?: boolean;
+    "offset"?: number;
+    "limit"?: number;
+    "resultIndex"?: number | null;
+    "sourceOffset"?: number;
+    "analysisId": string;
+    "version"?: number;
+}
+
 /**
  * ImportSource identifies a particular revision of a non-native project file.
  * The renderer never supplies a filesystem path to the importer.
@@ -587,6 +634,18 @@ export interface RangeResult {
     "usedRange": string;
     "id": string;
     "version": number;
+}
+
+export interface RunAnalysisRequest {
+    "id": string;
+    "sheet"?: string;
+    "background"?: boolean;
+    "offset"?: number;
+    "limit"?: number;
+    "resultIndex"?: number | null;
+    "sourceOffset"?: number;
+    "version": number;
+    "spec": spreadsheets$0.AnalysisSpec;
 }
 
 export interface SeriesPatch {

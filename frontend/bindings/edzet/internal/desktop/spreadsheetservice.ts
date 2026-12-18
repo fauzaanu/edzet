@@ -38,6 +38,10 @@ export function ExportSpreadsheet(id: string, format: string, sheet: string): $C
     return $Call.ByID(4240571431, id, format, sheet);
 }
 
+export function GetAnalysis(request: app$0.GetAnalysisRequest): $CancellablePromise<app$0.AnalysisResult> {
+    return $Call.ByID(171205321, request);
+}
+
 export function GetChart(request: app$0.ChartRef): $CancellablePromise<app$0.ChartDetail> {
     return $Call.ByID(4071299601, request);
 }
@@ -87,6 +91,10 @@ export function ReadRange(id: string, sheet: string, ref: string, maxCells: numb
 
 export function ReleaseChartJob(ref: app$0.ChartJobRef): $CancellablePromise<void> {
     return $Call.ByID(606339957, ref);
+}
+
+export function RunAnalysis(request: app$0.RunAnalysisRequest): $CancellablePromise<app$0.AnalysisResult> {
+    return $Call.ByID(951224952, request);
 }
 
 /**

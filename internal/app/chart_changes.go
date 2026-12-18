@@ -43,8 +43,9 @@ type ChartChange struct {
 
 type ChartPreviewRequest struct {
 	ChartTarget
-	Version int           `json:"version" jsonschema:"Expected spreadsheet document version"`
-	Changes []ChartChange `json:"changes" jsonschema:"One to sixteen operations in order"`
+	Version  int              `json:"version" jsonschema:"Expected spreadsheet document version"`
+	Changes  []ChartChange    `json:"changes,omitempty" jsonschema:"Chart operations in order. At most sixteen total changes."`
+	Analyses []AnalysisChange `json:"analyses,omitempty" jsonschema:"Save, replace or delete recipes after previewing with run_analysis"`
 }
 
 type ChartApplyRequest struct {
@@ -64,12 +65,13 @@ type ChartDelta struct {
 }
 
 type ChartPlan struct {
-	ID             string       `json:"id"`
-	Sheet          string       `json:"sheet"`
-	Version        int          `json:"version"`
-	Changes        []ChartDelta `json:"changes"`
-	PreviewHash    string       `json:"previewHash"`
-	EstimatedCells int          `json:"estimatedCells"`
+	Analyses       []AnalysisDelta `json:"analyses,omitempty"`
+	ID             string          `json:"id"`
+	Sheet          string          `json:"sheet"`
+	Version        int             `json:"version"`
+	Changes        []ChartDelta    `json:"changes"`
+	PreviewHash    string          `json:"previewHash"`
+	EstimatedCells int             `json:"estimatedCells"`
 }
 
 // Both preview and commit work on a fresh private workbook. Never mutate a
@@ -78,15 +80,23 @@ func planChartChanges(ctx context.Context, doc model.Document, wb *spreadsheets.
 	if in.Version != doc.Version {
 		return ChartPlan{}, chartConflict()
 	}
-	if len(in.Changes) < 1 || len(in.Changes) > 16 {
+	if n := len(in.Changes) + len(in.Analyses); n < 1 || n > 16 {
 		return ChartPlan{}, invalid("provide 1 to 16 changes")
 	}
 	if err := wb.CheckChartVersions(); err != nil {
 		return ChartPlan{}, invalid("%s", err)
 	}
 	initial := slices.Clone(sheet.Charts)
-	out := ChartPlan{ID: doc.ID, Sheet: sheet.Name, Version: doc.Version}
-	size := 0
+	initialAnalyses := slices.Clone(sheet.Analyses)
+	out := ChartPlan{Changes: []ChartDelta{}, ID: doc.ID, Sheet: sheet.Name, Version: doc.Version}
+	if err := planAnalysisChanges(ctx, wb, sheet, in, &out); err != nil {
+		return ChartPlan{}, err
+	}
+	encodedPlan, err := json.Marshal(out)
+	if err != nil || len(encodedPlan) > maxChartResponse {
+		return ChartPlan{}, invalid("reduce the number or size of analysis recipes")
+	}
+	size := len(encodedPlan)
 	for i, change := range in.Changes {
 		if err := ctx.Err(); err != nil {
 			return ChartPlan{}, err
@@ -116,15 +126,16 @@ func planChartChanges(ctx context.Context, doc model.Document, wb *spreadsheets.
 		}
 		out.Changes = append(out.Changes, delta)
 	}
-	if reflect.DeepEqual(initial, sheet.Charts) || len(initial) == 0 && len(sheet.Charts) == 0 {
+	if reflect.DeepEqual(initialAnalyses, sheet.Analyses) && (reflect.DeepEqual(initial, sheet.Charts) || len(initial) == 0 && len(sheet.Charts) == 0) {
 		return ChartPlan{}, invalid("the batch makes no chart changes")
 	}
 	// The normalized plan includes source fingerprints, diagnostics, identities
 	// and order. Bind the exact operations too, even if two normalize alike.
 	data, err := json.Marshal(struct {
-		Plan    ChartPlan
-		Changes []ChartChange
-	}{out, in.Changes})
+		Plan     ChartPlan
+		Changes  []ChartChange
+		Analyses []AnalysisChange `json:"analyses,omitempty"`
+	}{out, in.Changes, in.Analyses})
 	if err != nil {
 		return ChartPlan{}, err
 	}
