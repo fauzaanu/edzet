@@ -4,106 +4,87 @@ Rules for Edzet's Svelte 5 desktop UI, layout, typography, editor chrome, sideba
 
 ## Visual verification (mandatory for every UI change)
 
-- Whenever any new UI surface, component, popover, modal, layout, or CSS change is added or modified, render it **headlessly** (e.g. headless Chromium / Playwright against the Vite dev or preview build — strictly headless, never launching a visible GUI window) and capture and visually inspect real screenshots of every affected state (including open popovers and modals, narrow and normal panel widths, and RTL/Dhivehi text where relevant) before reporting done or committing.
-- **Always mount components inside `<div class="app" style="color-scheme: light">` (matching `App.svelte` / `app.css`)** when capturing headless screenshots, because Edzet's design tokens (`--surface`, `--pill`, `--paper`, `--line`, `--bezel`, `--elevated`, `--muted`, `--accent`, `--r-control`, etc.) are scoped to `.app` — never inspect screenshots rendered without `.app` tokens!
-- Inspect every screenshot for:
-  - alignment, text wrapping, and ellipsis
-  - unwanted horizontal scrollbars
-  - global `app.css` `button` defaults (`justify-content: center`, `white-space: nowrap`, `min-block-size`)
-  - clipping, spacing, and duplicate items
-- Save temporary verification screenshots under `agentdocs/` (never in the repo root).
+- Render every new/modified UI surface, popover, modal, layout, or CSS change **headlessly** (Chromium/Playwright against Vite dev/preview — never visible GUI) and inspect screenshots of all affected states (open popovers/modals, narrow & normal widths, RTL/Dhivehi) before finishing or committing.
+- **Always mount inside `<div class="app" style="color-scheme: light">` (matching `App.svelte`/`app.css`)** so scoped tokens (`--surface`, `--pill`, `--paper`, `--line`, `--bezel`, `--elevated`, `--muted`, `--accent`, `--r-control`) apply.
+- Check alignment, wrapping/ellipsis, unwanted horizontal scrollbars, global `app.css` `button` defaults (`justify-content: center`, `white-space: nowrap`, `min-block-size`), clipping, spacing, and duplicates. Save temp screenshots under `agentdocs/` (never repo root).
 
 ## WebKit / WKWebView CSS rules
 
-macOS Wails v3 renders in WKWebView (WebKit), not Chromium. Follow these rules in every popover, modal, and scrollable list or grid:
+macOS Wails v3 uses WKWebView (WebKit), not Chromium. In every popover, modal, and scrollable list/grid:
 
-- Never put `max-block-size` and `overflow-y: auto` directly on a `display: grid` container — wrap the grid in a dedicated scroll container and set `align-content: start; grid-auto-rows: max-content;` on the grid so WebKit scrolls instead of compressing grid tracks.
-- Never rely on `aspect-ratio` alone inside a `<button>` flex column — use `display: block` on `<button>` with an inner flex `<span>` wrapper and an explicit `block-size` on thumbnails.
-- Never put `overflow: hidden` on card `<button>` elements where it can clip text labels, and set `flex: none` on scrollable list rows and `<li>` items so WebKit never squishes them.
+- Never put `max-block-size` and `overflow-y: auto` directly on `display: grid` — wrap the grid in a dedicated scroll container and set `align-content: start; grid-auto-rows: max-content;` on the grid so WebKit scrolls instead of compressing tracks.
+- Never rely on `aspect-ratio` alone inside a `<button>` flex column — use `display: block` on `<button>` with an inner flex `<span>` wrapper and explicit `block-size` on thumbnails.
+- Never put `overflow: hidden` on card `<button>` elements where it clips labels; set `flex: none` on scrollable list rows and `<li>` items so WebKit never squishes them.
 
 ## Language, direction, and typography
 
-- Keep the desktop UI chrome English-only and left to right (`lang="en"`, `dir="ltr"`).
-- Use `dir="auto"` for document content, titles, chat paragraphs, and user-entered metadata so Dhivehi/Thaana (`RTL`), English (`LTR`), and mixed-script paragraphs flow naturally. Keep code blocks LTR.
-- Preserve native typing, IME composition, selection, clipboard, and punctuation handling.
-- Document profiles include Faruma for Thaana text, MV Waheed for Dhivehi headings and Source Serif 4 for English. List these alongside installed fonts. Provide searchable system-font dropdown pickers in Settings for Dhivehi (`dhivehiFontFamily`), English (`englishFontFamily`), and interface (`uiFontFamily`) fonts alongside font size and line-height, falling back cleanly to system defaults when set to Automatic.
+- Desktop chrome: English-only LTR (`lang="en"`, `dir="ltr"`).
+- Document content, titles, chat paragraphs, and user metadata: `dir="auto"` (Thaana RTL, English LTR, mixed flow); code blocks stay LTR. Preserve native typing, IME composition, selection, clipboard, and punctuation.
+- Document profiles include Faruma (Thaana), MV Waheed (Dhivehi headings), and Source Serif 4 (English) plus installed fonts. Settings offers searchable system-font pickers (`dhivehiFontFamily`, `englishFontFamily`, `uiFontFamily`), font size, and line-height, falling back cleanly to system defaults on Automatic.
 
 ## Layout, chrome, and controls
 
-- Keep the writing canvas dominant and group workspace tools on the canvas-facing edge of Projects. Use icons or icons with a one-word label where possible. Cap button labels at three words and use `title` tooltips for longer descriptions, with accessible labels for icon-only actions.
-- There is no Home screen. The workspace opens directly into Docs, Slides, or Sheets, reopening the item last opened per folder and mode, or showing a minimal blank canvas (`modeOpen.ts`, `EmptyCanvas.svelte`).
-- Projects and Chat run the full window height. With Projects open the canvas starts at the window top. Keep save errors and retry actions accessible above the file list. Keep Usage in the footer. Start the vertical toolbar with icons only and let users expand it to show labels. Chat stays on the right rail. Selecting a file opens its editor. Keep file-type switches out of the dock and top bar. The sidebar header owns collapse, with a single reopen button in the top bar while collapsed (Cmd/Ctrl+\).
-- Settings → Appearance stores the interface accent as `accentColor` in `#RRGGBB` format. Use `--accent` for foregrounds and `--accent-solid` with `--on-accent` for filled controls. Use the theme tokens for selections and keyboard focus so custom colors follow both themes.
-- Mark the active Files mode with an underline and the active right sidebar panel with a straight rule on its inner edge.
-- **Never use coloured dots as status indicators**, green dots least of all. Show state with text, dimming, or a proper meaningful icon: `ProviderIcon.svelte` brand logos for AI providers and a fitting `@lucide/svelte` icon per plugin. Drop an indicator that repeats a control already showing the state, such as an enabled toggle.
-- Put settings (including typography, vault media, and Agent Skills), templates, revision previews, conflict review, and AI setup in accessible `Modal.svelte` dialogs or compact popovers. Avoid permanent configuration walls and disclosure chevrons `▸` and `▼`. Use functional copy and preserve keyboard focus, modal dismissal, and focus return.
-- Keep desktop chrome unselectable. Allow selection in editable fields, documents, chat messages, code and other copyable content. Use `data-selectable` for new copyable regions and keep controls outside them where possible.
-- Never add browser focus outlines or ring shadows. Use a surface tint, text change or underline to show keyboard focus. Preserve editing indicators such as carets, spreadsheet selections and object handles.
-- **Never draw a focus box around document text.** Focusable blocks show keyboard focus as a rule in the margin, and fields inside the inline slip show it on their container. Keep focus cues subtle and native.
+- Keep the writing canvas dominant; group workspace tools on the canvas-facing edge of Projects. Prefer icons or icon + 1 word; cap button labels at 3 words, with `title` tooltips and accessible labels for icon-only actions.
+- No Home screen: open directly into Docs, Slides, or Sheets (reopening last item per folder/mode or blank canvas via `modeOpen.ts`, `EmptyCanvas.svelte`).
+- Projects and Chat span full window height; canvas starts at window top. Save errors/retry stay above the file list; Usage stays in the footer. Vertical toolbar starts icon-only and expands to labels; Chat sits on the right rail; selecting a file opens its editor; keep file-type switches out of dock/top bar. Sidebar header owns collapse; top bar has one reopen button (`Cmd/Ctrl+\`).
+- Appearance stores `accentColor` (`#RRGGBB`): `--accent` for foregrounds, `--accent-solid` + `--on-accent` for filled controls, theme tokens for selections/focus.
+- Active Files mode gets an underline; active right sidebar panel gets a straight inner-edge rule.
+- **Zero coloured dots as status indicators** (no green/red dots). Show state with text, dimming, `ProviderIcon.svelte`, or `@lucide/svelte`; drop indicators that duplicate a toggle/control.
+- Put settings (typography, vault media, Agent Skills), templates, revision previews, conflict review, and AI setup in accessible `Modal.svelte` dialogs or compact popovers. Avoid config walls and `▸`/`▼` disclosure chevrons; preserve focus, dismissal, and focus return.
+- Chrome is unselectable; editable/copyable content is selectable (`data-selectable` for new copyable regions, controls outside).
+- **No browser focus outlines or ring shadows** — use surface tint, text change, or underline (keep carets, sheet selections, object handles). **Never draw a focus box around document text** (margin rule for focusable blocks; container cue inside inline slip).
 
 ## Document views
 
-- Keep Document tools in the document status strip, collapsed by default. Remember its visibility locally. Keep Export visible in the status strip whether Document tools is collapsed or expanded, including when Projects is hidden. When expanded, show formatting, undo, redo, page setup and history. Keep the selection bubble for plugin actions and for formatting when the strip is collapsed.
-- Keep the document view selector visible in the status strip. Open each document in Editing. Keep text formatted when the caret enters a block or table cell. Source edits the Markdown body directly. Reading shows the paginated `PagePreview` and stays read-only when clicked.
-- While AI holds the document read-only, show Reading and keep live block highlighting and navigation available. Restore the selected view when the run ends.
-- Render blocks in place on `PageSheet`. Use `FormatPopover` for block and selection formatting, `PageStyles` for page setup, type, styles, headers and numbering, and `TableEditor` for tables.
-- `Tab` and `Shift+Tab` indent, move between table cells, or insert tabs (`tabKey.ts`), never during IME composition.
+- Keep Document tools in the status strip, collapsed by default (saved locally). Keep Export visible even when collapsed or Projects is hidden. Expanded strip shows formatting, undo/redo, page setup, history; selection bubble covers plugin actions and collapsed formatting.
+- View selector stays in status strip: Editing opens by default (formatted at caret), Source edits Markdown, Reading renders paginated `PagePreview` read-only. Under an AI read-only lock, switch to Reading with live block highlights/navigation and restore view on finish.
+- Render blocks on `PageSheet` with `FormatPopover`, `PageStyles`, and `TableEditor`. `Tab`/`Shift+Tab` (`tabKey.ts`) indent, move table cells, or insert tabs — never during IME composition.
 
 ## Projects sidebar (files and quota footer)
 
-- Show the current project, pins and projects used within seven days in one list. Show the active project first, then pins, then other recent projects. Preserve insertion order within each group. Settled holds older and manually settled folders. Opening a settled project restores it. Keep pinned files and live work above the remaining file cards without duplicates. Use single-line rows with a type icon and a name in `dir="auto"`. Default rows are 32px tall with 8px between them. Keep the browser tab count at the trailing edge. Put file actions in the context menu.
-- Keep the active project header outside the file scroll area. Show a flat file list in a rounded inset panel with a persistent draggable scrollbar only when files overflow. Let short lists shrink and keep the inactive projects accessible below the panel. Include the subfolder in the title tooltip. Manage folders in the active project menu lists empty folders and folder actions.
-- Show supported external files with a tinted row, visible extension and an Import button. Preserve the source and open the new Edzet copy. Hide the imported revision while its copy exists.
-- Files view beside Search files can limit the list to pinned, current and working files. It also controls compact rows and project counts. Remember these preferences locally. Keep missing folders marked even when counts are hidden.
-- Switching folders saves unsaved edits and keeps chat turns alive. Keep the active project expanded. Its heading shows the monogram, Add menu, file counts by type and unarchived top-level chat count. Omit zero counts in that summary. Inactive cards switch projects with one click anywhere on the row, with a switch icon on the left and the total file count on the right. Keep management actions in the project context menu. Add folder in the Files header appends a folder. Remove from sidebar never deletes files.
-- Appearance → General and the agent appearance tool share `activeProjectColor` and `inactiveProjectColor`. Each accepts a `#RRGGBB` background or an empty string to restore the theme default.
-- Set the file browser position in Appearance → General → File browser position. Keep the Projects header focused on adding folders and collapsing the sidebar.
-- Keep Usage in the Files sidebar footer. Expand it in place for all windows, reset times, credit balances, refresh, and controls to hide and restore providers. Store only hidden IDs locally. Show provider-reported amounts and quotas (see [AI runtime](AI_RUNTIME.md)), with `Permissions unavailable` for denied balance access and `Unavailable` with a reason for missing data.
+- Project order: active, pinned, then recent (<= 7 days) in insertion order; `Settled` holds older/manual folders (opening restores). Within a project, pinned + live working files precede remaining cards without duplicates. Single-line rows (`32px` tall, `8px` gap): type icon, `dir="auto"` name, trailing browser tab count, context-menu actions.
+- Active header sits outside the rounded inset scroll panel (persistent draggable scrollbar only on overflow; short lists shrink; subfolder in title tooltip; Manage folders in menu lists empty folders/actions).
+- External supported files show tinted row, extension, and Import button (keeps source, opens Edzet copy, hides imported revision while copy exists).
+- Files view beside Search files filters to pinned/current/working and toggles compact rows & project counts (saved locally; missing folders stay marked).
+- Folder switch saves edits and keeps chat turns alive. Active heading shows monogram, Add menu, non-zero type counts, and unarchived top-level chat count. Inactive cards switch in 1 click (switch icon left, total right; management in context menu). Add folder appends; Remove never deletes files.
+- `activeProjectColor` / `inactiveProjectColor` (Appearance → General & agent tool) accept `#RRGGBB` or `""` (theme default). File browser position lives in Appearance → General.
+- Usage in Files footer expands in place for windows, reset times, credits, refresh, and hide/restore providers (hidden IDs stored locally). Show provider-reported amounts ([AI runtime](AI_RUNTIME.md)), `Permissions unavailable` for denied balance access, or `Unavailable` + reason.
 
 ## Browser controls
 
-- Keep the Pages toggle, navigation and address field on the main row. Float individual page cards with favicons and titles over the full page. Indent children, leave extra space between roots, search across folded branches and preserve the user’s collapse choice when agents change tabs. Keep Notes and contextual bars in flow.
-- In the Browser workspace, aim for 680px of page width with Chat beside it. Temporarily fold Projects when space runs short and keep Chat accessible from the rail in overlay mode. Keep Pages in the toolbar by default below 800px of page width or at window widths up to 1100px. Restore wider layout preferences when space returns.
-- Give the active Pages card a steady inset Edzet green glow. Reveal all visible titles for two seconds after a selection (including agent switches), then fade inactive cards. Restore them immediately on hover, keyboard focus, drag or menu use. Skip animation for reduced motion and keep titles visible for increased contrast.
-- Native CEF and WebView2 cutouts expose the app surface. Keep glass tint, highlights and glow inside the rounded bounds. Never capture the page to simulate transparency.
-- Keep browser controls in the trusted app. Send a separate non-overlapping rounded rectangle for the handle, each visible card (up to 16) and any flyout with viewport bounds for native clipping and hit testing. Never expose Wails bindings to page content.
-- Adaptive Browser multi-engine controls (shown only when the platform exposes more than one engine, such as Chromium and WebKit on macOS) stay in flow above `BrowserViewport` (`BrowserEngineBar` for per-tab engine switching, reload/separate-cookie notice, remember-for-site, and dirty-form confirmation; `BrowserCompatBanner` for Automatic compatibility suggestions and Ask-first AI switch approval). Tab cards show a muted text badge (never a colored dot) when running a non-default engine, and open engine-switch actions through the shared `contextMenu` so native views yield cleanly while open.
-- Settings, Plugins and Benchmark have direct buttons in the Projects footer. Connect via MCP is in More tools. When Projects is hidden the same tools move above the canvas.
+- Main row: Pages toggle, navigation, address field. Float page cards (favicons + titles) over full page; indent children, root gap, search folded branches, preserve user collapse state across agent tab switches. Notes and contextual bars stay in flow.
+- Target `680px` page width beside Chat (auto-fold Projects when tight; overlay Chat from rail; default Pages into toolbar below `800px` page / `1100px` window; restore when space returns).
+- Active Pages card gets a steady inset Edzet green glow; reveal visible titles for 2 s after selection/agent switch, then fade inactive (instant restore on hover/focus/drag/menu; respect reduced motion / increased contrast).
+- CEF/WebView2 cutouts expose app surface; keep glass/glow inside rounded bounds and never capture pages to fake transparency. Trusted app owns controls, sending <= 16 non-overlapping rounded card rects + handle/flyout bounds for native clipping/hit-testing; never expose Wails bindings to page content.
+- Multi-engine controls (multi-engine platforms only) stay in flow above `BrowserViewport`: `BrowserEngineBar` (switch, reload/cookie notice, remember-for-site, dirty-form confirm) and `BrowserCompatBanner` (Automatic suggestions, Ask-first AI approval). Non-default engine tab cards show a muted text badge (never a colored dot); switch menus use shared `contextMenu` so native views yield.
+- Settings, Plugins, Benchmark live in Projects footer; Connect via MCP in More tools (moving above canvas when Projects is hidden).
 
 ## Right sidebar, Chat, and Sub-agents UI
 
-- Show chat as a resizable, full-height right sidebar, open by default, with its composer pinned at the bottom, beside the Plugins view; in narrow windows it starts closed and overlays the workspace.
-- There is only ever **one right sidebar**: right-docked plugin panels and Outline show in it in place of Chat at the same width (Chat stays mounted, hidden, and inert), switched from a slim far-right icon rail (Chat first, then each right panel) that shows only while a right-side panel exists. Clicking the active rail button collapses the sidebar.
-- Give the Chat header two compact icon triggers: Chat history (`History`) and New chat (`MessageSquarePlus`). Chat history is a `Modal.svelte` switcher (`ChatHistory.svelte`) with project-wide search, Show archived, inline rename, archive and unarchive, and delete behind a confirmation that names the messages and sub-agent threads going with it. Chats belong to a project. File switches keep the active conversation, draft, and running turn in place. Capture the open file as context at send time. Opening a chat from history leaves the current file open. A new chat's thread is created with its first message.
-- Render chat messages as safe formatted Markdown with `dir="auto"`. Keep active turns and event subscriptions alive across navigation, thread switches, and chat collapse.
-- Show live Thinking and MCP activity in the chat. Use exact `edzet_*` names (resolving inner tool names dispatched through `edzet_call_tool`), formatted redacted arguments, and `Running`, `Done`, and `Failed` status.
-- Provide a per-chat Skills Manager (`SkillsManager.svelte`) beside `ModelPicker` in the chat composer, and a `SubagentToggle.svelte` (`Workflow` icon, state in words) to switch sub-agents on/off per thread.
-- **Chat composer hierarchy & single-row footer:** Keep the writing input the primary, dominant element of the chat bar (`min-block-size >= 3.25rem`, taller than the control row). The controls footer MUST stay strictly one single 32px row (`flex-wrap: nowrap`) at every sidebar width, collapsing secondary options (`Skills`, `Sub-agents`) into a single compact `SlidersHorizontal` trigger that opens `ChatOptionsModal` below `490px`.
-- Voice input is exclusive to the Chat composer. The microphone and voice model picker share one control beside Send. Keep listening, progress, interim text, transcript recovery and errors inside the composer. `Mod+Shift+M` and voice commands reveal Chat first. Dictation edits the draft without sending it.
-- Show each sub-agent as a card inside the assistant turn that started it (`SubagentCard.svelte`): provider logo, role icon, title, model, status in words with a Lucide icon (`Clock`, `Loader`, `Check`, `CircleX`, `Ban`), a short result or error, Open thread, and, while it runs, Cancel task.
-- Open thread shows the sub-agent's own thread read-only inside the Chat sidebar (`SubagentInspector.svelte`, Back to chat), streaming live while it runs; it is never a second right sidebar. The wake-up turn streams in the parent chat like any other turn.
+- Resizable full-height right sidebar open by default (overlay in narrow windows), composer pinned at foot, beside Plugins view.
+- **Strictly one right sidebar:** right-docked plugin panels and Outline replace Chat at the same width (Chat stays mounted, hidden, inert), switched via a slim far-right icon rail (Chat first, visible only when a right panel exists; clicking active button collapses).
+- Chat header: `History` (`ChatHistory.svelte` modal: project-wide search, Show archived, inline rename, archive/unarchive, delete confirm naming messages & sub-agent threads) and New chat (`MessageSquarePlus`, thread created on first message). Project-scoped chats survive file switches (open file captured at send time).
+- Safe Markdown with `dir="auto"`; active turns & subscriptions survive navigation/collapse. Show live Thinking and exact `edzet_*` MCP activity (resolving inner `edzet_call_tool` names) with redacted args and `Running`/`Done`/`Failed`.
+- Composer includes `SkillsManager.svelte` beside `ModelPicker` and `SubagentToggle.svelte` (`Workflow`, state in words).
+- **Composer hierarchy & single-row footer:** dominant input (`min-block-size >= 3.25rem`); controls footer MUST stay one `32px` row (`flex-wrap: nowrap`) at every width, collapsing secondary options (`Skills`, `Sub-agents`) into `SlidersHorizontal` → `ChatOptionsModal` below `490px`.
+- **Voice input is exclusive to Chat composer:** shared mic + voice picker beside Send; listening, progress, interim text (`dir="auto"`), recovery, and errors stay inside composer; `Mod+Shift+M` and voice commands reveal Chat first; dictation edits draft without sending.
+- Sub-agents render inside their parent turn via `SubagentCard.svelte` (provider logo, role icon, title, model, status words + Lucide `Clock`/`Loader`/`Check`/`CircleX`/`Ban`, summary/error, Open thread, Cancel task while running). Open thread opens read-only live-streaming `SubagentInspector.svelte` inside Chat sidebar (never a second sidebar); wake-up turns stream in parent chat.
 
 ## ModelPicker and `dhivehiFit`
 
-- Build `ModelPicker.svelte` around the writer, not a provider rail: one single-column sheet used by both the chat composer and the inline action slip, matching the chat sidebar's width in chat and compact in the slip, with filter chips for `All`, `Picks`, `Dhivehi`, `Pinned`, and each provider.
-- It opens on the writer's picks — `Best Dhivehi`, `Cheapest good`, and `Most quota left` — each naming the model and provider it resolves to (the tested `writerPicks`, which follows `dhivehiFit`, passes over a provider that is nearly out of quota, and names the providers to set up when none offers a pick).
-- Below come pinned models, then every provider under its brand logo with quota left in words and its models, including `Default`; a long list is shortened until opened and search covers every provider's whole list and words such as `dhivehi` or `cheapest`, so every model stays reachable (`pickerSections`).
-- Thinking Level is one row for the model in use or under the keyboard (hide the control for models without reported levels). Keep one shared choice for chat and slip, arrow keys, Enter, Escape, and `Cmd/Ctrl+1` to `9`, and a layout that works in narrow windows.
-- In `ModelPicker`, mark every Gemini and Claude model from any provider (including OpenRouter, and all Claude Code models) as great at Dhivehi with the `Languages` icon and a title, mark Claude Haiku `Cheapest`, and mark Gemini Hydrogen `Best` (picking it uses Low thinking). Keep the rule in the one tested `dhivehiFit` function.
+- Single-column `ModelPicker.svelte` shared by chat & inline slip (chips: `All`, `Picks`, `Dhivehi`, `Pinned`, providers).
+- Opens on `writerPicks` (`Best Dhivehi`, `Cheapest good`, `Most quota left`, skipping nearly-exhausted providers and naming setup providers if none match), then pinned models, then providers with brand logo, quota in words, and `Default` (`pickerSections`; full search covers `dhivehi`/`cheapest`).
+- Thinking Level row for active/focused model (hidden if none). Shared choice across chat/slip; supports arrows, Enter, Escape, `Cmd/Ctrl+1`–`9`, narrow windows.
+- `dhivehiFit` (single tested rule): mark all Gemini & Claude models from any provider (incl. OpenRouter & Claude Code) with `Languages` icon + title, Claude Haiku = `Cheapest`, Gemini Hydrogen = `Best` (uses Low thinking).
 
 ## AI presence glow and document lock
 
-- Show where the AI works on the open document: map each Edzet MCP call of any chat or inline run (all four providers) to its paragraphs from the tool name and arguments, or from the before and after text, and give them a rounded emerald gradient glow — a softer sweep for reads and a gradient rim for writes — held long enough that even an instant call shows. Glow the page when no paragraph can be named.
-- Save pending edits and lock each document a run holds. Keep a steady green outline around each working file card, including search results. Animate only the soft light inside the row. Announce provider and activity to screen readers. If Projects is hidden, use the same outline around the open file title. Keep the indicator visible between calls and across file switches, with a static border for reduced motion. Unlock on completion, failure, cancellation, Stop or lost connection. Runs stop from the chat composer or inline slip.
-- Sub-agent runs hold and glow the documents they work on like chat runs, while the delegation, status, cancel, and chat-thread tools themselves never glow or lock a document.
-- Respect reduced motion, and never print or export the glow.
+- Map every Edzet MCP call from chat, inline, or sub-agent runs (all four providers; excluding delegation/status/cancel/chat-thread tools) to target paragraphs (from tool/args or before/after diff, or page if unnamed) with a rounded emerald gradient glow (soft sweep for reads, gradient rim for writes), held long enough for instant calls.
+- Save pending edits and lock held docs. Working file cards (incl. search results) or open file title (if Projects hidden) show a steady green outline + soft interior light animation (static for reduced motion), screen-reader announcements, and persistence across calls/file switches. Unlock on done, failure, cancel, Stop, or disconnect; never print/export glows.
 
 ## Inline Action Slip (`InlineSlip.svelte`)
 
-- Offer inline Draft, Rewrite/Polish, Translate, Grammar/Spelling/Flow, Continue, Insert, HTML Design (while its plugin is enabled), and Image Generation through one surface, the compact action slip (`InlineSlip.svelte`).
-- Keep margin marks hidden at rest. Reveal only the hovered block’s mark, including when the pointer is in its gutter, or the keyboard-focused block’s mark. The mark moves beside a selection and fills in. Open the slip from the mark, `Cmd/Ctrl+K`, or `/` on an empty line, never mid-sentence or during IME composition.
-- Keep the slip in the page flow under its text, joined by a rule in the margin, so it never covers the selection.
-- Its ask line filters actions, takes a free instruction, and repeats the last action with Again. It dismisses itself after an accepted apply, and after a short beat when there are no changes.
-- Show live Thinking with Stop, then the diff in the page with each change kept or reverted on its own, or an editable preview. Errors keep the instruction and offer Retry or another AI.
-- Apply only on explicit review confirmation and against the revision reviewed by the user. Keep Edzet's MCP server read-only for inline runs until apply; the model's native tools stay unrestricted.
-- Margin marks follow the document direction and never print or export.
+- One in-flow surface for Draft, Rewrite/Polish, Translate, Grammar/Spelling/Flow, Continue, Insert, HTML Design (plugin-gated), and Image Generation.
+- Margin marks stay hidden at rest, show on block/gutter hover or focus, move beside selections and fill in, follow doc direction, and never print/export. Open via mark, `Cmd/Ctrl+K`, or `/` on empty line (never mid-sentence or IME).
+- Render in-flow below target text joined by a margin rule (never covering selection). Ask line filters, accepts free instructions, supports Again, and auto-dismisses after apply or no-change beat.
+- Show live Thinking + Stop, then in-page diff (per-change keep/revert) or editable preview; errors preserve instruction + Retry/other AI. Apply only on confirmation against reviewed revision; inline MCP stays read-only until apply (native tools unrestricted).

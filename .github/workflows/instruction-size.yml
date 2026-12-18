@@ -4,12 +4,11 @@ on:
   push:
     branches: [main]
     paths:
-      - AGENTS.md
-      - GEMINI.md
-      - CLAUDE.md
-      - CONTRIBUTING.md
-      - PLAN.md
-      - 'docs/*.md'
+      - '**/*.md'
+      - '!CONTRIBUTING.md'
+      - '!README.md'
+      - '!CHANGELOG.md'
+      - '!agentdocs/**'
       - .github/workflows/instruction-size.yml
   workflow_dispatch:
 
@@ -36,9 +35,54 @@ jobs:
             })
             if (tree.truncated) throw new Error('Incomplete Git tree for main')
 
-            const roots = ['AGENTS.md', 'GEMINI.md', 'CLAUDE.md', 'CONTRIBUTING.md', 'PLAN.md']
-            const files = tree.tree.filter(f => f.type === 'blob' &&
-              (roots.includes(f.path) || /^docs\/[^/]+\.md$/.test(f.path)))
+            const path = require('path')
+            const blobs = new Map(
+              tree.tree.filter(f => f.type === 'blob').map(f => [f.path, f])
+            )
+            const excluded = new Set(['CONTRIBUTING.md', 'README.md', 'CHANGELOG.md'])
+            const roots = ['AGENTS.md', 'GEMINI.md', 'CLAUDE.md']
+
+            function extractMdRefs(filePath, text) {
+              const dir = path.posix.dirname(filePath)
+              const refs = new Set()
+              for (const m of text.matchAll(/\[[^\]]*\]\(([^)\s]+)\)/g)) {
+                const raw = m[1].split('#')[0].split('?')[0]
+                if (!raw || /^[a-z]+:/i.test(raw) || !raw.endsWith('.md')) continue
+                const target = path.posix.normalize(
+                  raw.startsWith('/') ? raw.slice(1) : path.posix.join(dir, raw)
+                )
+                if (!target.startsWith('..')) refs.add(target)
+              }
+              for (const m of text.matchAll(/(?:^|\s)@([^\s`"]+\.md)\b/gm)) {
+                const target = path.posix.normalize(path.posix.join(dir, m[1]))
+                if (!target.startsWith('..')) refs.add(target)
+              }
+              return refs
+            }
+
+            // Follow single- and multi-level .md references starting from the root agent instructions.
+            const tracked = new Set()
+            const queue = []
+            for (const root of roots) {
+              if (blobs.has(root) && !excluded.has(root)) {
+                tracked.add(root)
+                queue.push(root)
+              }
+            }
+            while (queue.length > 0) {
+              const current = queue.shift()
+              const { data: blob } = await github.rest.git.getBlob({
+                ...repo, file_sha: blobs.get(current).sha
+              })
+              const text = Buffer.from(blob.content, 'base64').toString('utf8')
+              for (const target of extractMdRefs(current, text)) {
+                if (blobs.has(target) && !excluded.has(target) && !tracked.has(target)) {
+                  tracked.add(target)
+                  queue.push(target)
+                }
+              }
+            }
+            const files = [...tracked].map(p => blobs.get(p))
             files.sort((a, b) => b.size - a.size)
             const total = files.reduce((sum, f) => sum + f.size, 0)
             const report = [

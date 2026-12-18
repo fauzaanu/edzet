@@ -1,81 +1,71 @@
 # AI Runtime, Harnesses, Skills, Sub-agents, and Security Guide
 
-Rules for local AI CLI harnesses, AI provider plugins, Agent Skills, Chat persistence, Sub-agents, MCP Tool Search Mode, Thinking Level, Quota, and security/credential hygiene.
+Rules for local AI CLI harnesses, provider plugins, Agent Skills, chat persistence, schedules, sub-agents, MCP Tool Search Mode, Thinking Level, Quota, and credential isolation.
 
 ## Do not control the models
 
-- Codex, Claude Code, and Antigravity runs (chat, inline, and image) keep every native tool and the user's own CLI configuration, MCP servers, plugins, and skills, with full access: shell commands, file writes, and network, without approval prompts:
-  - Codex: `danger-full-access` with approval policy `never`
+- Codex, Claude Code, and Antigravity runs (chat, inline, image) keep all native tools and the user's CLI config, MCP servers, plugins, and skills with full access (shell, files, network) and no approval prompts:
+  - Codex: `danger-full-access`, approval policy `never`
   - Claude Code: `--dangerously-skip-permissions`
   - Antigravity: `agy acp --dangerously-skip-permissions`
-  - Every approval or permission request is accepted.
-- Never add disable flags, tool allow or deny lists, sandboxes, or permission denials.
-- Add Edzet's MCP server alongside, and run each CLI in the open vault (a temporary directory when there is none). The owner accepted that text in a document can steer a model into running commands as the user.
+  - Accept every approval/permission request.
+- Never add disable flags, tool allow/deny lists, sandboxes, or permission denials. Attach Edzet's MCP server alongside and run each CLI in the open vault (or temp dir if none).
 
 ## Harnesses, discovery, Thinking Level, and Quota
 
-- Offer Codex (`codex`), Claude Code (`claude`), Antigravity (`agy`), and the providers plugins add (OpenRouter among them) with a `Default` model choice and discovered models per provider. Persist model selection per harness in `localStorage`.
-- Discover models from each CLI's supported source:
-  - Codex: app-server `model/list`
-  - Antigravity: ACP session options including `thought_level`
-  - Claude Code: documented aliases with `--effort` levels from `claude --help`
-- **Codex**: run chat and inline turns through `codex app-server` so replies and reasoning stream; keep `codex exec` for the one-shot inline Image action only. Save each `imageGeneration` item of an app-server turn into the vault `assets/` through the safe media writer, show it as `image_generation` activity, and steer the turn with the asset path so the model can place it. Scope `default_tools_approval_mode="approve"` to `mcp_servers.edzet` so authenticated Edzet MCP writes and deletes can finish.
-- **Antigravity**: must use standard JSON-RPC ACP exclusively through the installed, unmodified `agy acp` or `antigravity-acp` binary. Use native `oauth-personal` sign-in and pass authenticated loopback HTTP MCP via ACP `mcpServers`. Refuse an agent that reports `mcpCapabilities.http` false or omits it, except the Antigravity ACP Server, which omits it since 1.5.22 while accepting HTTP servers; session setup still fails closed if it rejects the server. Use run-scoped, server-observed Edzet MCP events to avoid duplicate tool activity from ACP updates. Antigravity has no image item, so tell it to copy images into `assets/` itself. Keep `edzet_search_tools` results under about 10 KB, naming the tools left out. Never invoke the Antigravity print flags (`-p` or `--print`), scrape or proxy OAuth tokens, or query undocumented quota endpoints. Use the CLI's own profile, so never write its settings.
-- **Thinking Level**: offer only where the provider really applies it — Codex `turn/start` effort, Claude Code `--effort`, a plugin provider's reported efforts (OpenRouter `reasoning.effort`), and Antigravity effort model variants (or `thought_level`). List only each model's reported levels and hide the control for models without any. There is no Default level: a model with levels starts at Low (or its lowest level without Low) and sends it, and runs use a higher level only after the user picks one, which is persisted per model.
-- **Quota**: read quota left only from each CLI's supported source — Codex app-server `account/rateLimits/read`, `agy usage --json`, and the latest Claude Code stream-json `rate_limit_event` from an Edzet run (Claude Code has no on-demand quota command). Show `Unavailable` with the reason when a CLI reports none.
-- **Errors and timeouts**: show each provider's own bounded, redacted error instead of a generic failure, and never show error, quota, refusal, or pre-tool narration text as a reply. End a run for silence (no provider output or MCP activity), never for total run time, and cancel CLIs gracefully before force-killing them.
+- Offer `codex`, `claude`, `agy`, and plugin providers (incl. `openrouter`), each with `Default` + discovered models persisted per harness in `localStorage`: Codex app-server `model/list`, Antigravity ACP session options (`thought_level`), Claude Code documented aliases + `--effort` from `claude --help`.
+- **Codex:** chat/inline via `codex app-server` (streaming replies/reasoning); `codex exec` only for one-shot Image. Save `imageGeneration` items to `assets/` via safe media writer, emit `image_generation` activity, and steer turn with each path. Scope `default_tools_approval_mode="approve"` to `mcp_servers.edzet`.
+- **Antigravity:** unmodified `agy acp` / `antigravity-acp` JSON-RPC ACP only, `oauth-personal` sign-in, CLI's own profile (never edit its settings), loopback HTTP MCP via ACP `mcpServers`. Refuse `mcpCapabilities.http` false/omitted except Antigravity ACP Server (omits since 1.5.22; fail closed if rejected). Use server-observed MCP events (no duplicate ACP activity), instruct it to copy images to `assets/`, keep `edzet_search_tools` under ~10 KB naming omitted tools. **Never** invoke `-p`/`--print`, scrape/proxy OAuth tokens, or query undocumented quota endpoints.
+- **Thinking Level:** show only where applied (Codex `turn/start` effort, Claude `--effort`, plugin efforts / OpenRouter `reasoning.effort`, Antigravity variants or `thought_level`); hide when unsupported. No Default level: start at Low (or lowest) and raise only after user pick (persisted per model).
+- **Quota:** read only supported sources — Codex `account/rateLimits/read`, `agy usage --json`, latest Claude Code `rate_limit_event` (saved owner-only to `<appData>/claude-quota.json`), or plugin quota. Show `Unavailable` + reason when absent; never count Edzet runs as quota.
+- **Errors and timeouts:** show bounded, redacted provider errors (never show errors, quota, refusals, or pre-tool narration as reply text). End runs only for silence (10 min no output/MCP activity), never total runtime; cancel gracefully (`turn/interrupt` / `session/cancel` / SIGTERM) before force-kill (2 s).
 
 ## Bundled AI and audio plugins
 
-- **OpenRouter (`openrouter`)**: bundled plugin, enabled by default for new and existing plugin registries. It owns the OpenRouter requests, models, images, quota, and settings page; core holds no OpenRouter code. A key from an earlier version (`<appData>/openrouter.key`) moves to the plugin's secure storage, and the file is deleted only after the stored key reads back identical. The `openrouter` provider id belongs to the bundled plugin.
-- **Read Aloud (`read-aloud`)**: opt-in bundled plugin (disabled by default): Kokoro-82M v1.0 in WebAssembly inside the webview, in a web worker and never an OS process. Bundle only its small JavaScript, JSON, and CSS; the model, ONNX Runtime Web, the phonemizer, and the voices are downloaded on demand with pinned SHA-256 checksums into `api.data` (global scope) through `api.net.downloadToData` inside `api.jobs.run`, and reading works offline afterwards. Kokoro v1.0 reads English: Dhivehi (Thaana) text is skipped with a clear notice.
+- **OpenRouter (`openrouter`):** bundled, default-on; owns requests, models, images, quota, settings, and provider ID `openrouter` (zero core code). Migrate `<appData>/openrouter.key` to secure storage; delete file only after readback matches.
+- **Read Aloud (`read-aloud`):** opt-in bundled (default-off); Kokoro-82M v1.0 WASM in a web worker (never OS process). Bundle JS/JSON/CSS only; download model, ONNX Runtime Web, phonemizer, and voices on demand with pinned SHA-256 into global `api.data` via `api.net.downloadToData` in `api.jobs.run` (offline after). English only: skip Thaana with notice.
 
 ## Agent Skills (`SKILL.md` / `skills.md`)
 
-- All 8 bundled default skills ship inside bundled plugins enabled by default (`html-design` owns `document-designer`, `slide-design` owns `presentation-designer`, plus `moodboard-designer`, `writing-styles`, `dhivehi-thaana`, `plugin-builder`, `workspace-organizer`, and `writing-assistant`).
-- Installed plugins can ship `skills/<name>/SKILL.md`. Writable user skills (`<appData>/skills/`) and optional read-only vault skills (`<vaultRoot>/.edzet/skills/`) keep precedence with `os.Root`-confined companion `references/` and `assets/` files.
-- Skills can declare `metadata.edzet-default-for` (e.g. `presentation`) so new manual-mode chats on matching document kinds preselect them automatically. New Canvas chats preselect `moodboard-designer` while enabled. Its instructions apply only to mood boards and visual direction.
-- Chats have two skills modes (`skillMode`):
-  - `manual` (default): only the skills the user selected apply (none when nothing is selected), their full `SKILL.md` instructions go straight into the prompt, and the run has no `edzet_list_skills`, `edzet_read_skill`, `edzet_read_skill_file`, or `edzet_toggle_skill` (not listed, not searchable, refused when called).
-  - `auto`: lists the allowed skills at Level 1 and lets the model read only those.
-- No run or client can read a turned-off skill.
+- All **8 bundled default skills** ship in default-on plugins (`document-designer` in `html-design`, `presentation-designer` in `slide-design`, plus `moodboard-designer`, `writing-styles`, `dhivehi-thaana`, `plugin-builder`, `workspace-organizer`, `writing-assistant`).
+- Plugins may ship `skills/<name>/SKILL.md`. Precedence: writable user `<appData>/skills/`, read-only vault `<vaultRoot>/.edzet/skills/`, with `os.Root`-confined `references/` and `assets/`.
+- `metadata.edzet-default-for` (e.g. `presentation`) preselects skills in new manual-mode chats on matching kinds. New Canvas chats preselect `moodboard-designer` while enabled (applies only to mood boards and visual direction).
+- Two `skillMode` modes:
+  - `manual` (default): only user-selected skills inject in full (none if empty); `edzet_list_skills`, `edzet_read_skill`, `edzet_read_skill_file`, and `edzet_toggle_skill` are hidden, unsearchable, and refused.
+  - `auto`: injects Level-1 summaries of allowed skills and lets the model read only those.
+- Turned-off skills are unreadable by any run or client.
 
 ## Bare-bones prompts and workspace scoping
 
-- Keep hardcoded chat and inline system prompts bare-bones: identity, active scope pointer, a tools hint (call core Edzet tools directly; use `edzet_search_tools` / `edzet_call_tool` only for the rest), and the loaded skills only (full instructions in Manual mode, a compact Level-1 list in Auto mode and inline runs; disabled or per-chat unloaded skills omitted completely).
-- **The one exception that must never be trimmed away**: every chat turn, for every provider, states the active folder name, its exact working directory, the project ID, the blank-folder or open-document state, and the workspace rules (create and save Edzet documents in that folder through Edzet MCP tools; never create unadded folders, write standalone document files, or write outside the user's Edzet folders). Run the CLI in that folder.
-- New content goes only where the user can see it: MCP create tools default an omitted `projectId` to the open folder and reject projects that are neither open nor a sidebar card. This is prompt and MCP scoping, not a sandbox on the models' native tools.
+- Keep hardcoded chat/inline system prompts minimal: identity, active scope pointer, tools hint (call core tools directly; `edzet_search_tools`/`edzet_call_tool` for the rest), and loaded skills only (full in `manual`, Level-1 in `auto`/inline; disabled/unloaded omitted).
+- **Never trim workspace scoping:** every chat turn for every provider states active folder name, working directory, project ID, blank-folder vs. open-doc state, and workspace rules (create/save Edzet docs via MCP in that folder; never create unadded folders, standalone doc files, or writes outside Edzet folders). Run CLIs in that folder. MCP create tools default omitted `projectId` to open folder and reject projects neither open nor a sidebar card (scoping, not a native-tool sandbox).
 
 ## Chat persistence (`internal/chat`)
 
-- Persist chats in SQLite (`internal/chat`, `chat_*` tables, schema 16) as threads per project: every message, each harness's `SessionID`, and the thread's settings (skills, sub-agents, harness, model, and effort).
-- Use `allDocuments` for project history, including older file chats. The thread's document ID is the latest turn's context. Sending a message captures the open file or an empty folder context. Changing files alone never switches chats. Validate project membership before updating a thread.
-- There is no message cap in storage; a turn still sends only the latest 50 messages as its prompt window, and the chat loads messages in pages with Load earlier.
-- Chats an earlier version kept in `localStorage` (`edzet.chat.v1.*`) are imported once per storage key and the keys are never deleted. Only per-device conveniences stay in `localStorage` (sidebar width, the last open thread per project, model picks).
+- Store project-scoped threads in SQLite (`chat_*`, schema 16): uncapped messages (latest 50 sent/turn; paged Load earlier), per-harness `SessionID`, and thread settings (skills, sub-agents, harness, model, effort).
+- `allDocuments` covers project history; `documentId` tracks latest turn context (captured at send). File switches never switch chats. Validate project membership before updates.
+- Import `localStorage` (`edzet.chat.v1.*`) once per key without deleting keys; keep only UI conveniences (sidebar width, last thread/project, model picks) in `localStorage`.
 
 ## Scheduled follow-ups
 
-- A stored top-level chat can use `edzet_schedule_task` independently of the sub-agent toggle. Provide a task and either `delaySeconds` or an RFC3339 `runAt` with time zone, up to 30 days ahead. Each chat can have one pending task. After ten consecutive scheduled turns, another user message is required.
-- Pending tasks survive restart. Only the desktop runs them, once providers have loaded and the thread is idle. The continuation uses the thread’s folder, the document captured when scheduled, current settings, session and recent history. It emits a wake event and saves the assistant reply with origin `scheduled`.
-- Chat shows the task, local time and Cancel. Stopping the chat, archiving it or deleting it cancels pending work. A task is claimed before starting the provider so a crash cannot replay an action automatically. If the provider cannot start, Chat reports the failure.
+- Stored top-level chats call `edzet_schedule_task` (independent of sub-agent toggle) with a task + `delaySeconds` or RFC3339 `runAt` (with timezone, <= 30 days). Limits: 1 pending/chat, <= 10 consecutive scheduled turns before a user message.
+- Survives restart; runs desktop-only once providers load and thread is idle, using thread folder, captured doc, current settings, session, and recent history; emits wake and saves reply (`origin: scheduled`).
+- Claim before provider start to prevent crash replay; report start errors in Chat. Stopping, archiving, or deleting cancels pending work.
 
 ## Sub-agents
 
-- Sub-agents are a core chat feature, not a plugin one: a chat run can hand tasks to another run on any available provider (`edzet_orchestrator_capabilities`, `edzet_delegate_task`, `edzet_task_status`, `edzet_task_cancel`), and read stored chats (`edzet_list_chat_threads`, `edzet_read_chat_thread`).
-- For a named model, call `edzet_orchestrator_capabilities` once with a query such as `{"query":"5.6 Luna"}` (`search` remains an alias). Reuse the available harness and model IDs as `target.harness` and `target.model` across parallel tasks. Ask for clarification when the match is ambiguous or unavailable. Omit the entire target to inherit the parent provider and model with a fresh session. Specifying only a harness selects its default model.
-- `edzet_delegate_task` also supports image batches (`images` + `style`), `illustration` SVG fallback, and child `skills`.
-- Limits are constants: **one level deep**, **3 running at once**, **20 per chat**.
-- When sub-agents finish, Edzet continues the chat that started them with one turn (the completion wake-up, `chat:changed` with `wake`), never while the chat is archived, deleted, or stopped by its user, and each result is delivered once. Plugins cannot auto-invoke Edzet Chat or the AI CLIs.
-- Sub-agents are on by default per thread and switch off from the composer (`SubagentToggle.svelte`).
+- Core chat feature (default on/thread via `SubagentToggle.svelte`): `edzet_orchestrator_capabilities`, `edzet_delegate_task` (batch `images`+`style`, `illustration` SVG fallback, child `skills`), `edzet_task_status`, `edzet_task_cancel`, plus read-only `edzet_list_chat_threads` / `edzet_read_chat_thread`.
+- Named models: call `edzet_orchestrator_capabilities` once with `{"query":"..."}` (`search` alias), reuse harness/model IDs across parallel tasks, ask if ambiguous/unavailable. Omit `target` to inherit parent (fresh session); harness-only picks its default model.
+- Constant limits: **depth 1**, **3 running**, **20 per chat**.
+- Settled sub-agents trigger one parent wake-up (`chat:changed` `wake`), delivered once, never if archived/deleted/user-stopped. Plugins cannot auto-invoke Chat or CLIs.
 
 ## MCP transport and Hybrid Tool Search Mode
 
-- Serve authenticated Streamable HTTP in-process on `127.0.0.1:0` with a cryptographically random, per-session bearer token. Provide `edzet mcp` over stdio for external clients and keep the same catalog and validation in both transports.
-- Default both transports to **hybrid MCP Tool Search Mode**: the core everyday tools are listed directly (document get, list, search, create, and update; `edzet_update_document_layout` and `edzet_edit_document_blocks`; folder and open-folder lists; HTML Design get and update while that plugin is on; embedded browser tools while the desktop browser plugin is on; presentation create, get, set slide, add slide, update theme, `edzet_list_deck_designs`, and `edzet_check_presentation`; spreadsheet create, list sheets, read and write range; `edzet_read_attachment` when files are attached; `edzet_read_skill` and `edzet_read_skill_file` unless the run is in Manual skills mode) beside `edzet_search_tools` and `edzet_call_tool` for everything else, respecting read-only grants and plugin gates, with direct calls reporting the same activity as dispatched ones, and a flat-catalog opt-out via `?mode=full` on HTTP and `--full` on `edzet mcp`.
-- Provide `edzet_*` parity across workspace/projects (read/update), one-level folders, documents (including search, duplicate, and import), templates, snapshots/revisions, vault media, exports, non-secret settings, batch operations, Plugins 2.0/3.0 (including live dynamic plugin tools and the HTML Design tools while that plugin is enabled), read-only update checks, and Agent Skills (plus run-scoped `edzet_read_attachment` for chat attachments).
-- `edzet_search_tools` never answers a free-text query with nothing: fall back to partial matches, then the category directory.
+- Authenticated Streamable HTTP on `127.0.0.1:0` (random per-session bearer token) + `edzet mcp` stdio with shared catalog and validation.
+- Default both to **hybrid MCP Tool Search Mode**: core direct tools (doc get/list/search/create/update, `edzet_update_document_layout`, `edzet_edit_document_blocks`, folder/open-folder lists, HTML Design tools while on, browser tools while desktop plugin on, core presentation & spreadsheet tools, `edzet_read_attachment` when attached, `edzet_read_skill`/`edzet_read_skill_file` except Manual mode) alongside `edzet_search_tools` & `edzet_call_tool` (respecting read-only grants/plugin gates, emitting resolved inner names). Flat opt-out: `?mode=full` / `--full`.
+- Maintain `edzet_*` parity across workspace/projects, 1-level folders, documents, templates, revisions, media, exports, non-secret settings, batch, Plugins 3.0 (incl. live dynamic tools), read-only updates, and Skills. `edzet_search_tools` never returns empty (partial matches → category directory).
 
 ## Security and credential isolation
 
-- Use only locally installed CLI login mechanisms or credentials explicitly designated for Edzet. Never search for, read, copy, export, inject, or borrow another project's credentials, including from process environments, caches, logs, thread history, or test fixtures. Spinoff is a read-only source reference. If Edzet credentials or a CLI login are unavailable, continue independent work and report which login or credential is missing. Never print secrets.
-- Keep tokens out of URLs, arguments, logs, Wails events, and `localStorage`. Minimize the subprocess environment. Protect token-bearing temporary files with owner-only permissions and remove them when their session ends. Redact nested secret fields and token values before emitting or persisting activity.
+- Use only local CLI logins or Edzet-designated credentials. Never read, copy, export, inject, or borrow another project's secrets from envs, caches, logs, threads, or fixtures (Spinoff is read-only reference); never print secrets. Report missing logins and continue independent work.
+- Keep tokens out of URLs, args, logs, Wails events, and `localStorage`. Minimize subprocess envs, use owner-only temp files removed on session end, and redact nested secrets/tokens before emitting or persisting activity.
