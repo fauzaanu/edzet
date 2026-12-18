@@ -661,7 +661,7 @@ func (d *pluginDriver) Usage(ctx context.Context) (HarnessUsage, error) {
 		return usage, err
 	}
 	usage.Plan = cmp.Or(d.clean(quota.Plan, 40), usage.Plan)
-	if b := quota.Balance; b != nil && b.Amount != nil {
+	if b := quota.Balance; b != nil && b.Amount != nil && !math.IsNaN(*b.Amount) && !math.IsInf(*b.Amount, 0) {
 		if currencyCode.MatchString(b.Currency) {
 			usage.Balance = &CreditBalance{Amount: *b.Amount, Currency: strings.ToUpper(b.Currency)}
 		} else if unit := d.clean(b.Unit, 32); unit != "" {

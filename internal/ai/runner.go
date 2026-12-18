@@ -127,10 +127,11 @@ type runState struct {
 	// remove stops the run because its plugin provider went away.
 	remove   func(name string)
 	idle     *idleWatchdog
-	sequence int
-	target   any
-	done     chan struct{}
-	silent   bool
+	sequence    int
+	target      any
+	done        chan struct{}
+	silent      bool
+	evictOnDone bool
 }
 
 type Runner struct {
@@ -457,7 +458,9 @@ func (r *Runner) Start(req Request) (string, error) {
 			}
 		}
 		close(state.done)
-		if !state.silent {
+		if state.evictOnDone {
+			delete(r.runs, id)
+		} else if !state.silent {
 			r.recordCompletedLocked(id, state.target != nil)
 		}
 		ended := Terminal{Run: state.Run, Error: terminal.Text}
@@ -540,9 +543,17 @@ func (r *Runner) RunSync(ctx context.Context, req Request) (Run, error) {
 	}
 	run, err := r.Get(id)
 	// Silent RunSync runs are never fetched again after RunSync returns, so
-	// drop them once finished to avoid retaining up to 2 MiB per call.
+	// drop them once finished (or mark evictOnDone if still unwinding) to avoid
+	// retaining up to 2 MiB per timed-out call.
 	r.mu.Lock()
-	r.evictIfInactiveLocked(id)
+	if st := r.runs[id]; st != nil {
+		select {
+		case <-st.done:
+			r.evictIfInactiveLocked(id)
+		default:
+			st.evictOnDone = true
+		}
+	}
 	r.mu.Unlock()
 	if err != nil {
 		return Run{}, err

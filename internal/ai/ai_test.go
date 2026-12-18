@@ -366,3 +366,26 @@ func TestRunnerResumesProjectChatAcrossFiles(t *testing.T) {
 	turn(other, false)
 	turn(req, true)
 }
+
+func TestStreamBufCompactSplitBearerAndInlineSecret(t *testing.T) {
+	redactor := TextRedactor("tok-secret-123")
+
+	// Split Bearer token across a compaction boundary (no newline yet).
+	var b streamBuf
+	prefix := strings.Repeat("a ", 1200)
+	b.appendDelta(prefix+"Authorization: Bearer eyJhbGciOi", 512, redactor)
+	b.appendDelta("JIUzI1NiJ9.payload.signature\n", 512, redactor)
+	out := b.snapshot(redactor(string(b.tail)))
+	if strings.Contains(out, "JIUzI1NiJ9") || strings.Contains(out, "eyJhbGciOi") {
+		t.Fatalf("split Bearer token leaked after compaction: %q", out[max(0, len(out)-200):])
+	}
+
+	// Split inline secret across a compaction boundary (unclosed quote).
+	var b2 streamBuf
+	b2.appendDelta(prefix+`api_key="sk-abc`, 512, redactor)
+	b2.appendDelta(`def123456789"`, 512, redactor)
+	out2 := b2.snapshot(redactor(string(b2.tail)))
+	if strings.Contains(out2, "def123456789") || strings.Contains(out2, "sk-abc") {
+		t.Fatalf("split inline secret leaked after compaction: %q", out2[max(0, len(out2)-200):])
+	}
+}

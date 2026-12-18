@@ -129,31 +129,33 @@ func (b *streamBuf) appendDelta(delta string, window int, redact func(string) st
 	}
 }
 
-// compact redacts tail and commits its safe prefix into committed, keeping at
-// least window bytes in tail so secrets split across chunk boundaries are still
-// caught completely on subsequent deltas.
+// compact commits the safe prefix of tail into committed (redacting only the
+// committed prefix) and keeps the raw unredacted trailing window bytes in tail
+// so secrets split across chunk boundaries are still caught completely on
+// subsequent deltas.
 func (b *streamBuf) compact(window int, redact func(string) string) {
-	clean := redact(string(b.tail))
-	if len(clean) <= window {
-		b.tail = append(b.tail[:0], clean...)
+	if len(b.tail) <= window {
 		return
 	}
-	cut := len(clean) - window
+	cut := len(b.tail) - window
 	// Prefer splitting right after a newline so single-line bearer / inline
 	// secret patterns cannot straddle the commit boundary.
-	if nl := strings.LastIndexByte(clean[:cut], '\n'); nl >= cut/4 {
+	if nl := bytes.LastIndexByte(b.tail[:cut], '\n'); nl >= cut/4 {
 		cut = nl + 1
+	} else if ws := bytes.LastIndexAny(b.tail[:cut], " \t\r"); ws >= cut/4 {
+		cut = ws + 1
 	} else {
-		for cut > 0 && !utf8.RuneStart(clean[cut]) {
+		for cut > 0 && !utf8.RuneStart(b.tail[cut]) {
 			cut--
 		}
 	}
 	if cut <= 0 {
-		b.tail = append(b.tail[:0], clean...)
 		return
 	}
-	b.committed = append(b.committed, clean[:cut]...)
-	b.tail = append(b.tail[:0], clean[cut:]...)
+	cleanPrefix := redact(string(b.tail[:cut]))
+	b.committed = append(b.committed, cleanPrefix...)
+	n := copy(b.tail, b.tail[cut:])
+	b.tail = b.tail[:n]
 }
 
 func (b *streamBuf) snapshot(cleanTail string) string {
@@ -544,6 +546,10 @@ func (s *stream) cleanPartial(text string) string {
 }
 
 func (s *stream) flush() {
+	if s.thinkingBuf.totalLen() > 0 {
+		cleanThinkTail := s.redact(string(s.thinkingBuf.tail))
+		s.emit(Event{Kind: "thinking", Text: s.thinkingBuf.snapshot(cleanThinkTail)})
+	}
 	cleanTail := s.redact(string(s.replyBuf.tail))
 	if len(s.replyBuf.committed) == 0 {
 		s.emit(Event{Kind: "response", Text: cleanTail})
