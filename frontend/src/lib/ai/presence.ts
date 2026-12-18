@@ -53,10 +53,10 @@ export interface CallTarget {
   created?: { kind: ItemKind; title?: string }
 }
 
-const writeTool = /^edzet_(update|edit|create|delete|restore|import|apply|duplicate|move|reorder|batch|toggle|enable|disable|reload|call_plugin|set_slide|add_slide|set_presentation_sections|write_range|add_sheet|rename_sheet|set_sheet_rtl|set_document_meta|convert_to_merge_fields|configure_merge)/
+const writeTool = /^edzet_(update|edit|create|delete|restore|import|apply|duplicate|move|reorder|batch|toggle|enable|disable|reload|call_plugin|set_slide|add_slide|set_presentation_sections|write_range|add_sheet|rename_sheet|set_sheet_rtl|set_document_meta|convert_to_merge_fields|configure_merge|browser_clip_to_canvas)/
 const presentationTool = /^edzet_(get_presentation|check_presentation|render_slide|get_slide|set_slide|set_slide_notes|add_slide|delete_slide|reorder_slides|update_presentation_theme|set_presentation_sections|export_presentation)$/
 const spreadsheetTool = /^edzet_(list_sheets|read_range|write_range|add_sheet|rename_sheet|delete_sheet|set_sheet_rtl|export_spreadsheet|list_charts|get_chart|run_analysis|get_analysis|profile_range|preview_chart|apply_chart_changes|export_chart)$/
-const canvasTool = /^edzet_(get_canvas|edit_canvas)$/
+const canvasTool = /^edzet_(get_canvas|edit_canvas|browser_clip_to_canvas)$/
 const createTools: Record<string, ItemKind> = {
   edzet_create_presentation: 'presentation',
   edzet_create_spreadsheet: 'spreadsheet',

@@ -1036,7 +1036,7 @@
           {@const displayHost = preview?.browser?.host || preview?.url?.host || badge || 'Web link'}
           <div class="web-card-body" class:has-snapshot={Boolean(snapSrc)}>
             {#if snapSrc}
-              <div class="web-snapshot-frame">
+              <div class="web-snapshot-frame" class:element-clip={Boolean(card.target?.selector)}>
                 <img src={snapSrc} alt={title} draggable="false" />
               </div>
               {#if excerpt}
@@ -1616,7 +1616,7 @@
   .media-img-body img {
     inline-size: 100%;
     block-size: 100%;
-    object-fit: cover;
+    object-fit: contain;
   }
 
   .audio-card-body {
@@ -1717,6 +1717,18 @@
     block-size: 100%;
     object-fit: cover;
     object-position: top center;
+  }
+
+  .web-snapshot-frame.element-clip {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 4px;
+  }
+
+  .web-snapshot-frame.element-clip img {
+    object-fit: contain;
+    object-position: center;
   }
 
   .web-text-pane {

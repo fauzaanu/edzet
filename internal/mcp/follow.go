@@ -41,6 +41,24 @@ func (l *Loopback) observer(cat *toolCatalog, emit func(ai.Event), redact func(s
 // chat argument limit. Never send content, browser data, queries or plugin
 // arguments through the desktop channel.
 func followCoordinates(tool string, raw json.RawMessage, redact func(string) string) string {
+	if tool == "edzet_browser_clip_to_canvas" {
+		var clipArgs struct {
+			CanvasID string `json:"canvasId,omitempty"`
+			FrameID  string `json:"frameId,omitempty"`
+		}
+		if json.Unmarshal(raw, &clipArgs) != nil {
+			return "{}"
+		}
+		out := struct {
+			ID      string `json:"id,omitempty"`
+			FrameID string `json:"frameId,omitempty"`
+		}{
+			ID:      clipArgs.CanvasID,
+			FrameID: clipArgs.FrameID,
+		}
+		data, _ := json.Marshal(out)
+		return ai.RedactArguments(data, redact)
+	}
 	if (strings.HasPrefix(tool, "edzet_browser_") && !strings.Contains(tool, "annotation")) || strings.HasPrefix(tool, "edzet_plugin_") {
 		return "{}"
 	}
@@ -152,7 +170,7 @@ func followCoordinates(tool string, raw json.RawMessage, redact func(string) str
 // file when two agents create files concurrently or the sidebar is delayed.
 func followResult(name string, result *sdk.CallToolResult) string {
 	switch name {
-	case "edzet_create_document", "edzet_import_document", "edzet_duplicate_document", "edzet_apply_template", "edzet_create_presentation", "edzet_create_spreadsheet", "edzet_import_spreadsheet", "edzet_create_canvas", "edzet_get_revision", "edzet_batch", "edzet_browser_list_annotations", "edzet_browser_add_annotation":
+	case "edzet_create_document", "edzet_import_document", "edzet_duplicate_document", "edzet_apply_template", "edzet_create_presentation", "edzet_create_spreadsheet", "edzet_import_spreadsheet", "edzet_create_canvas", "edzet_get_revision", "edzet_batch", "edzet_browser_list_annotations", "edzet_browser_add_annotation", "edzet_browser_clip_to_canvas":
 	default:
 		return ""
 	}
@@ -162,11 +180,15 @@ func followResult(name string, result *sdk.CallToolResult) string {
 	}
 	var target struct {
 		ID          string
+		CanvasID    string
 		DocumentID  string
 		DocumentIDs []string
 	}
 	if json.Unmarshal(data, &target) != nil {
 		return ""
+	}
+	if name == "edzet_browser_clip_to_canvas" {
+		return target.CanvasID
 	}
 	if name == "edzet_get_revision" || strings.HasPrefix(name, "edzet_browser_") {
 		return target.DocumentID
@@ -175,6 +197,31 @@ func followResult(name string, result *sdk.CallToolResult) string {
 		return target.DocumentIDs[len(target.DocumentIDs)-1]
 	}
 	return target.ID
+}
+
+// followResultCoordinates forwards non-sensitive focus coordinates (such as
+// newly created canvas objectId / frameId) on completion without exposing any
+// user content, URLs, titles, or selectors.
+func followResultCoordinates(name string, result *sdk.CallToolResult, redact func(string) string) string {
+	if name != "edzet_browser_clip_to_canvas" || result == nil || result.StructuredContent == nil {
+		return ""
+	}
+	data, err := json.Marshal(result.StructuredContent)
+	if err != nil {
+		return ""
+	}
+	var target struct {
+		ObjectID string `json:"objectId,omitempty"`
+		FrameID  string `json:"frameId,omitempty"`
+	}
+	if json.Unmarshal(data, &target) != nil || (target.ObjectID == "" && target.FrameID == "") {
+		return ""
+	}
+	encoded, err := json.Marshal(target)
+	if err != nil {
+		return ""
+	}
+	return ai.RedactArguments(encoded, redact)
 }
 
 // Chart activity can include descriptions, labels, a destination and a retry

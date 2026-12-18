@@ -28,6 +28,8 @@ import {
   type BrowserEngineSwitchRequest,
   type BrowserFileDTO,
   type BrowserFindResult,
+  type BrowserSavedScreenshot,
+  type BrowserScreenshotOptions,
   type BrowserSettings,
   type BrowserSwitchEngineOptions,
   type BrowserSwitchEngineResult,
@@ -199,6 +201,23 @@ interface TabNavMeta {
   staleFaviconUrl: string
 }
 
+export interface PendingBrowserElementClip {
+  tabId: string
+  url: string
+  title: string
+  browserDocId?: string
+  trailNodeId?: string
+  faviconUrl?: string
+  assetPath: string
+  width: number
+  height: number
+  selector: string
+  elementLabel: string
+  capturedAt: string
+}
+
+export const CLIP_MODE_TOKEN = '__edzet_clip__'
+
 export interface BrowserHostHooks {
   currentProject?: () => string
   onAgentPage?: (projectId: string) => boolean
@@ -278,7 +297,13 @@ export class BrowserStore {
 
   pinModeActive = $state(false)
   repinAnnotationId = $state<string | null>(null)
+  clippingElement = $state(false)
+  pendingElementClip = $state.raw<PendingBrowserElementClip | null>(null)
   commentsPanelOpen = $state(false)
+
+  get clipModeActive(): boolean {
+    return this.pinModeActive && this.repinAnnotationId === CLIP_MODE_TOKEN
+  }
   private wideTrailOpen = $state(true)
   private narrowTrailOpen = $state(false)
   narrowWorkspace = $state(false)
@@ -1885,6 +1910,20 @@ export class BrowserStore {
     }
   }
 
+  async startClipElementMode(): Promise<void> {
+    if (this.clipModeActive) {
+      await this.cancelPinMode()
+      return
+    }
+    await this.startPinMode(CLIP_MODE_TOKEN)
+  }
+
+  consumePendingElementClip(): PendingBrowserElementClip | null {
+    const clip = this.pendingElementClip
+    if (clip) this.pendingElementClip = null
+    return clip
+  }
+
   async cancelPinMode(): Promise<void> {
     const tabId = this.activeTab?.id
     this.pinModeActive = false
@@ -2051,6 +2090,47 @@ export class BrowserStore {
         this.repinAnnotationId = null
         this.applyTrailDocument(nextDoc, { saveNow: true })
         await this.syncActiveAnnotations(tabId || this.activeTab?.id)
+        return
+      }
+
+      case 'clip_element': {
+        this.pinModeActive = false
+        this.repinAnnotationId = null
+        const targetTabId = tabId || this.activeTab?.id || ''
+        const selector = (event.selector ?? '').trim()
+        if (!targetTabId || !selector) return
+        this.clippingElement = true
+        try {
+          const shot = await this.saveTabScreenshotToVault(targetTabId, {
+            selector,
+            padding: 8,
+            scrollIntoView: false,
+            format: 'png',
+          })
+          if (!shot || !shot.assetPath) return
+          const tab = this.tabs.find(t => t.id === targetTabId) ?? this.activeTab
+          const url = (shot.url || tab?.url || this.activeTrailNode?.url || '').trim()
+          const label = (shot.elementLabel || event.elementLabel || '').trim()
+          const title = label || shot.title || tab?.title || this.activeTrailNode?.title || url || 'Element clip'
+          this.pendingElementClip = {
+            tabId: targetTabId,
+            url,
+            title,
+            browserDocId: this.activeFile?.id || tab?.documentId || undefined,
+            trailNodeId: this.activeTrailNode?.id || undefined,
+            faviconUrl: tab?.faviconUrl || undefined,
+            assetPath: shot.assetPath,
+            width: shot.width,
+            height: shot.height,
+            selector: shot.selector || selector,
+            elementLabel: label,
+            capturedAt: shot.capturedAt || new Date().toISOString(),
+          }
+        } catch (cause) {
+          this.error = errorMessage(cause)
+        } finally {
+          this.clippingElement = false
+        }
         return
       }
 
@@ -2950,6 +3030,24 @@ export class BrowserStore {
       return (await this.api.saveTabSnapshotToVault(resolvedId)) || ''
     } catch {
       return ''
+    }
+  }
+
+  /**
+   * Captures a viewport, full-page, element, or region screenshot of tabId
+   * via BrowserService.SaveTabScreenshotToVault and persists it in vault assets/.
+   */
+  async saveTabScreenshotToVault(
+    tabId?: string,
+    options: BrowserScreenshotOptions = {},
+  ): Promise<BrowserSavedScreenshot | null> {
+    if (typeof this.api.saveTabScreenshotToVault !== 'function') return null
+    try {
+      const resolvedId = (tabId ?? this.activeTab?.id ?? '').trim()
+      const res = await this.api.saveTabScreenshotToVault(resolvedId, options)
+      return res?.assetPath ? res : null
+    } catch {
+      return null
     }
   }
 

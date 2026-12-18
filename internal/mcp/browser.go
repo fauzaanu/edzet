@@ -19,7 +19,7 @@ import (
 // issue these additional calls. Keep evaluation, downloads and edits out.
 func researchBrowserTool(name string) bool {
 	switch name {
-	case "edzet_browser_open", "edzet_browser_navigate", "edzet_browser_wait_for", "edzet_browser_act", "edzet_browser_switch_engine":
+	case "edzet_browser_open", "edzet_browser_navigate", "edzet_browser_wait_for", "edzet_browser_act", "edzet_browser_switch_engine", "edzet_browser_history":
 		return true
 	}
 	return false
@@ -885,6 +885,7 @@ func registerBrowserTools(cat *toolCatalog) {
 		}, nil
 	})
 
+	registerBrowserVisualTools(cat, mgr, w)
 	cat.gate(plugins.Browser, browserToolNames...)
 }
 
@@ -896,6 +897,10 @@ var browserToolNames = []string{
 	"edzet_browser_diagnostics",
 	"edzet_browser_switch_engine",
 	"edzet_browser_snapshot",
+	"edzet_browser_screenshot",
+	"edzet_browser_inspect_elements",
+	"edzet_browser_history",
+	"edzet_browser_clip_to_canvas",
 	"edzet_browser_open",
 	"edzet_browser_navigate",
 	"edzet_browser_act",

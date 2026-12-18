@@ -202,3 +202,16 @@ type CDPDiagnosticsProvider interface {
 type CDPDirtyFormProvider interface {
 	CheckDirtyForm(ctx context.Context, endpoint, tabID string) (DirtyFormState, error)
 }
+
+// CDPScreenshotProvider is optionally implemented by a CDPProvider (such as
+// *CDPBridge) to capture viewport, full-page, element, or region screenshots.
+type CDPScreenshotProvider interface {
+	CaptureScreenshot(ctx context.Context, endpoint, tabID string, opts ScreenshotOptions) (ScreenshotResult, error)
+}
+
+// ScreenshotBackend is an optional native capability interface for engines
+// (such as macOS WebKit or test backends) that capture viewport, element, or
+// region screenshots directly without a CDP WebSocket.
+type ScreenshotBackend interface {
+	CaptureScreenshot(ctx context.Context, tabID string, opts ScreenshotOptions) (ScreenshotResult, error)
+}

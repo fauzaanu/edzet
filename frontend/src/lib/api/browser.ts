@@ -299,6 +299,38 @@ export interface UninstallEngineOptions {
   deleteSessionData?: boolean
 }
 
+export interface BrowserScreenshotClip {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+export interface BrowserScreenshotOptions {
+  selector?: string
+  ref?: string
+  clip?: BrowserScreenshotClip | null
+  fullPage?: boolean
+  padding?: number
+  scrollIntoView?: boolean | null
+  format?: 'png' | 'jpeg'
+  quality?: number
+  includeAnnotations?: boolean
+  filename?: string
+}
+
+export interface BrowserSavedScreenshot {
+  assetPath: string
+  width: number
+  height: number
+  url: string
+  title: string
+  selector?: string
+  elementLabel?: string
+  targetKind: string
+  capturedAt: string
+}
+
 export type BrowserOverlayEventType =
   | 'ready'
   | 'create'
@@ -310,6 +342,7 @@ export type BrowserOverlayEventType =
   | 'pin_mode_changed'
   | 'context_target'
   | 'select'
+  | 'clip_element'
 
 export interface BrowserOverlayEvent {
   type: BrowserOverlayEventType | string
@@ -392,6 +425,7 @@ export interface BrowserBridge {
   setViewportVisible(visible: boolean): Promise<void>
   captureViewportPreview?(tabId?: string): Promise<string>
   saveTabSnapshotToVault?(tabId?: string): Promise<string>
+  saveTabScreenshotToVault?(tabId: string, options?: BrowserScreenshotOptions): Promise<BrowserSavedScreenshot>
   getAdBlockStatus(tabId?: string): Promise<BrowserAdBlockStatus>
   setAdBlockEnabled(enabled: boolean): Promise<BrowserAdBlockStatus>
   toggleAdBlockSite(hostOrUrl: string): Promise<BrowserAdBlockStatus>
@@ -820,6 +854,19 @@ export function createWailsBrowserBridge(): BrowserBridge {
     setViewportVisible: visible => BrowserServiceBindings.SetViewportVisible(visible),
     captureViewportPreview: (tabId = '') => BrowserServiceBindings.CaptureViewportPreview(tabId),
     saveTabSnapshotToVault: (tabId = '') => BrowserServiceBindings.SaveTabSnapshotToVault(tabId),
+    saveTabScreenshotToVault: (tabId = '', options = {}) =>
+      BrowserServiceBindings.SaveTabScreenshotToVault(tabId, {
+        selector: options.selector,
+        ref: options.ref,
+        clip: options.clip ?? null,
+        fullPage: options.fullPage,
+        padding: options.padding,
+        scrollIntoView: options.scrollIntoView ?? null,
+        format: options.format,
+        quality: options.quality,
+        includeAnnotations: options.includeAnnotations,
+        filename: options.filename,
+      }),
     getAdBlockStatus: (tabId = '') =>
       BrowserServiceBindings.GetAdBlockStatus(tabId).then(fromWireAdBlockStatus),
     setAdBlockEnabled: enabled =>

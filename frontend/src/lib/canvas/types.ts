@@ -168,6 +168,8 @@ export interface CardTarget {
   capturedAt?: string
   excerpt?: string
   anchorColor?: string
+  selector?: string
+  elementLabel?: string
   extra?: Record<string, unknown>
 }
 

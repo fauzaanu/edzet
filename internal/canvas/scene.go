@@ -211,6 +211,8 @@ type CardTarget struct {
 	CapturedAt    string                     `json:"capturedAt,omitempty"`
 	Excerpt       string                     `json:"excerpt,omitempty"`
 	AnchorColor   string                     `json:"anchorColor,omitempty"`
+	Selector      string                     `json:"selector,omitempty"`
+	ElementLabel  string                     `json:"elementLabel,omitempty"`
 	Extra         map[string]json.RawMessage `json:"-"`
 }
 
@@ -233,6 +235,8 @@ type cardTargetWire struct {
 	CapturedAt    string `json:"capturedAt,omitempty"`
 	Excerpt       string `json:"excerpt,omitempty"`
 	AnchorColor   string `json:"anchorColor,omitempty"`
+	Selector      string `json:"selector,omitempty"`
+	ElementLabel  string `json:"elementLabel,omitempty"`
 }
 
 var cardTargetKnownKeys = map[string]struct{}{
@@ -240,6 +244,7 @@ var cardTargetKnownKeys = map[string]struct{}{
 	"sheetName": {}, "rangeRef": {}, "chartId": {}, "mediaKind": {}, "poster": {},
 	"browserDocId": {}, "trailNodeId": {}, "annotationId": {}, "faviconUrl": {},
 	"snapshotAsset": {}, "capturedAt": {}, "excerpt": {}, "anchorColor": {},
+	"selector": {}, "elementLabel": {},
 }
 
 func (t CardTarget) MarshalJSON() ([]byte, error) {
@@ -251,6 +256,7 @@ func (t CardTarget) MarshalJSON() ([]byte, error) {
 		BrowserDocID: t.BrowserDocID, TrailNodeID: t.TrailNodeID, AnnotationID: t.AnnotationID,
 		FaviconURL: t.FaviconURL, SnapshotAsset: t.SnapshotAsset, CapturedAt: t.CapturedAt,
 		Excerpt: t.Excerpt, AnchorColor: t.AnchorColor,
+		Selector: t.Selector, ElementLabel: t.ElementLabel,
 	}, t.Extra)
 }
 
@@ -266,6 +272,7 @@ func (t *CardTarget) UnmarshalJSON(data []byte) error {
 	t.BrowserDocID, t.TrailNodeID, t.AnnotationID = w.BrowserDocID, w.TrailNodeID, w.AnnotationID
 	t.FaviconURL, t.SnapshotAsset, t.CapturedAt = w.FaviconURL, w.SnapshotAsset, w.CapturedAt
 	t.Excerpt, t.AnchorColor = w.Excerpt, w.AnchorColor
+	t.Selector, t.ElementLabel = w.Selector, w.ElementLabel
 	return nil
 }
 

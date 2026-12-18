@@ -42,7 +42,13 @@ const (
 	EventPinModeChanged = "pin_mode_changed"
 	EventContextTarget  = "context_target"
 	EventSelect         = "select"
+	EventClipElement    = "clip_element"
 )
+
+// ClipModeToken is passed as repinAnnotationID to StartPinMode to enter
+// one-shot element clipping mode (hover & click any DOM element to screenshot
+// and send it to a Canvas board without creating a page annotation).
+const ClipModeToken = "__edzet_clip__"
 
 //go:embed overlay.js
 var overlayScript string

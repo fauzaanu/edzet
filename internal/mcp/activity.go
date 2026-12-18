@@ -129,6 +129,9 @@ func observeTools(server *sdk.Server, emit func(ai.Event), redact func(string) s
 				live.Arguments = ""
 				if event.Status == "Done" {
 					live.Scope.DocumentID = redact(followResult(toolName, typed))
+					if resultCoords := followResultCoordinates(toolName, typed, redact); resultCoords != "" {
+						live.Arguments = resultCoords
+					}
 				}
 				follow(live)
 			}

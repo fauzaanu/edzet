@@ -21,6 +21,8 @@ export interface SendToCanvasItem {
   title: string
   description?: string
   target?: CardTarget
+  imageWidth?: number
+  imageHeight?: number
 }
 
 export interface SendToCanvasToast {
@@ -28,6 +30,35 @@ export interface SendToCanvasToast {
   canvasTitle: string
   count: number
   firstObjectId: string
+}
+
+export function dimensionsForImageCard(
+  imgW: number,
+  imgH: number,
+  options?: { hasCaption?: boolean },
+): { width: number; height: number } {
+  if (!Number.isFinite(imgW) || !Number.isFinite(imgH) || imgW <= 0 || imgH <= 0) {
+    return { width: 320, height: 224 }
+  }
+  const ratio = imgW / imgH
+  let width: number
+  if (imgW < 240 && imgH < 240) {
+    width = Math.max(180, Math.min(280, imgW))
+  } else if (ratio >= 2.0) {
+    width = 400
+  } else if (ratio >= 1.2) {
+    width = 340
+  } else if (ratio >= 0.85) {
+    width = 300
+  } else {
+    width = 260
+  }
+  const imgFrameH = Math.max(100, Math.min(480, width / ratio))
+  const chromeH = 34 + (options?.hasCaption ? 36 : 0)
+  return {
+    width: Math.round(width),
+    height: Math.max(120, Math.round(imgFrameH + chromeH)),
+  }
 }
 
 function dimensionsFor(item: SendToCanvasItem): { width: number; height: number } {
@@ -38,10 +69,20 @@ function dimensionsFor(item: SendToCanvasItem): { width: number; height: number 
   }
   if (item.cardKind === 'media') {
     if (item.target?.mediaKind === 'audio') return { width: 284, height: 96 }
+    if (item.imageWidth && item.imageHeight) {
+      return dimensionsForImageCard(item.imageWidth, item.imageHeight)
+    }
     return { width: 280, height: 210 }
   }
   if (item.cardKind === 'url' || item.cardKind === 'browser') {
-    if (item.target?.snapshotAsset) return { width: 320, height: 224 }
+    if (item.target?.snapshotAsset) {
+      if (item.imageWidth && item.imageHeight) {
+        return dimensionsForImageCard(item.imageWidth, item.imageHeight, {
+          hasCaption: Boolean(item.target?.excerpt || item.description),
+        })
+      }
+      return { width: 320, height: 224 }
+    }
     if (item.target?.excerpt) return { width: 300, height: 156 }
     return { width: 284, height: 124 }
   }

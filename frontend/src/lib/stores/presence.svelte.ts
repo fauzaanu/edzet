@@ -118,8 +118,15 @@ class Presence {
       action.until = Date.now() + MIN_VISIBLE_MS
       const id = event.scope.documentId
       if (id && event.status === 'Done' && action.projectId === projectId) {
+        action.documentId = id
+        if (event.arguments) {
+          const doneTarget = callTarget(event.toolName, event.arguments)
+          if (doneTarget.item) {
+            action.focus = { key, runId: event.runId ?? '', item: doneTarget.item }
+          }
+        }
         const created = /^edzet_(create_|import_|duplicate_|apply_template)/.test(event.toolName)
-        if (created && run && !run.written.includes(id)) run.written.push(id)
+        if ((created || event.toolName === 'edzet_browser_clip_to_canvas') && run && !run.written.includes(id)) run.written.push(id)
         if (this.latestTarget === key) this.request = { key, projectId, documentId: id, created }
       }
       if (event.status === 'Failed' && this.request?.key === key) this.request = null

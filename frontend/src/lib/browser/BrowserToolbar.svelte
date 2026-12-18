@@ -3,6 +3,7 @@
     ArrowLeft,
     ArrowRight,
     Compass,
+    Crop,
     Globe,
     Lock,
     PanelLeft,
@@ -64,13 +65,51 @@
   }
 
   let sendingToCanvas = $state(false)
+
+  $effect(() => {
+    const clip = store.pendingElementClip
+    if (!clip) return
+    const consumed = store.consumePendingElementClip()
+    if (!consumed) return
+    sendToCanvas.open([{
+      cardKind: 'url',
+      url: consumed.url,
+      title: consumed.title,
+      imageWidth: consumed.width,
+      imageHeight: consumed.height,
+      target: {
+        ...(consumed.browserDocId ? { browserDocId: consumed.browserDocId } : {}),
+        ...(consumed.trailNodeId ? { trailNodeId: consumed.trailNodeId } : {}),
+        ...(consumed.faviconUrl ? { faviconUrl: consumed.faviconUrl } : {}),
+        snapshotAsset: consumed.assetPath,
+        capturedAt: consumed.capturedAt,
+        ...(consumed.selector ? { selector: consumed.selector } : {}),
+        ...(consumed.elementLabel ? { elementLabel: consumed.elementLabel } : {}),
+      },
+    }])
+  })
+
   async function addCurrentTabToCanvas() {
     if (sendingToCanvas) return
     const url = activeUrl.trim()
     if (!url || url === 'about:blank') return
     sendingToCanvas = true
     try {
-      const snap = activeTab ? await store.saveTabSnapshotToVault(activeTab.id) : ''
+      let snap = ''
+      let imageWidth: number | undefined
+      let imageHeight: number | undefined
+      let capturedAt = new Date().toISOString()
+      if (activeTab) {
+        const shot = await store.saveTabScreenshotToVault(activeTab.id, { format: 'png' })
+        if (shot?.assetPath) {
+          snap = shot.assetPath
+          imageWidth = shot.width
+          imageHeight = shot.height
+          if (shot.capturedAt) capturedAt = shot.capturedAt
+        } else {
+          snap = await store.saveTabSnapshotToVault(activeTab.id)
+        }
+      }
       const title = activeTab?.title || store.activeTrailNode?.title || url
       const docId = store.activeFile?.id || activeTab?.documentId || ''
       const nodeId = store.activeTrailNode?.id || ''
@@ -79,11 +118,12 @@
         cardKind: 'url',
         url,
         title,
+        ...(imageWidth && imageHeight ? { imageWidth, imageHeight } : {}),
         target: {
           ...(docId ? { browserDocId: docId } : {}),
           ...(nodeId ? { trailNodeId: nodeId } : {}),
           ...(faviconUrl ? { faviconUrl } : {}),
-          ...(snap ? { snapshotAsset: snap, capturedAt: new Date().toISOString() } : {}),
+          ...(snap ? { snapshotAsset: snap, capturedAt } : {}),
         },
       }])
     } finally {
@@ -205,17 +245,29 @@
     {#if activeUrl && activeUrl !== 'about:blank'}
       <button
         type="button"
+        class="ghost sm icon clip-btn"
+        class:active={store.clipModeActive}
+        disabled={store.clippingElement || !activeTab}
+        aria-pressed={store.clipModeActive}
+        aria-label={store.clipModeActive ? 'Cancel element clip' : 'Clip element to Canvas'}
+        title={store.clipModeActive ? 'Cancel element clip (Esc)' : 'Clip an element to Canvas…'}
+        onclick={() => void store.startClipElementMode()}
+      >
+        <Crop size={14} strokeWidth={1.75} />
+      </button>
+      <button
+        type="button"
         class="ghost sm icon"
         disabled={sendingToCanvas}
         aria-label="Add current tab to Canvas"
-        title="Add current tab to Canvas…"
+        title="Capture page to Canvas…"
         onclick={() => void addCurrentTabToCanvas()}
       >
         <VectorSquare size={14} strokeWidth={1.75} />
       </button>
     {/if}
 
-    {#if store.pinModeActive && !sidebarOpen}
+    {#if store.pinModeActive && !store.clipModeActive && !sidebarOpen}
       <button class="ghost sm icon" title="Cancel pin mode (Esc)" aria-label="Cancel pin mode" onclick={() => void store.cancelPinMode()}>
         <X size={14} />
       </button>
@@ -316,7 +368,8 @@
   .engine-toggle:hover:not(:disabled) {
     color: var(--ink);
   }
-  .engine-toggle[aria-expanded='true'] {
+  .engine-toggle[aria-expanded='true'],
+  .clip-btn.active {
     color: var(--accent);
     background: var(--selection);
   }

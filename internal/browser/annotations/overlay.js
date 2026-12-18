@@ -2005,6 +2005,16 @@
     const snippet = extractElementSnippet(target);
     const rect = computeRelativeRect(target, x, y);
 
+    if (repinId === '__edzet_clip__') {
+      emit({
+        type: 'clip_element',
+        selector: selector,
+        elementLabel: elementLabel,
+        exact: snippet.exact
+      });
+      return;
+    }
+
     if (repinId) {
       emit({
         type: 'repin',
@@ -2040,9 +2050,11 @@
     closePopover();
     const repinId = typeof repinAnnotationId === 'string' ? repinAnnotationId : '';
     pinMode = { active: true, repinId: repinId };
-    pinBannerText.textContent = repinId
-      ? 'Click an element to re-pin note'
-      : 'Click any element to pin a note';
+    pinBannerText.textContent = repinId === '__edzet_clip__'
+      ? 'Click any element to clip to Canvas'
+      : repinId
+        ? 'Click an element to re-pin note'
+        : 'Click any element to pin a note';
     pinShield.hidden = false;
     pinShield.style.display = 'block';
     pinShield.classList.add('is-active');

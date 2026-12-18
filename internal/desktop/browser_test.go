@@ -1,9 +1,13 @@
 package desktop
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"image"
+	"image/color"
+	"image/png"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -115,6 +119,26 @@ func (b *stubBrowserBackend) Evaluate(context.Context, string, browser.EvalReque
 }
 func (b *stubBrowserBackend) HandleDialog(context.Context, string, bool, string) error { return nil }
 func (b *stubBrowserBackend) ClearBrowsingData(context.Context) error                  { return nil }
+func (b *stubBrowserBackend) CaptureScreenshot(_ context.Context, tabID string, opts browser.ScreenshotOptions) (browser.ScreenshotResult, error) {
+	img := image.NewRGBA(image.Rect(0, 0, 320, 200))
+	for y := 0; y < 200; y++ {
+		for x := 0; x < 320; x++ {
+			img.Set(x, y, color.RGBA{R: 26, G: 114, B: 230, A: 255})
+		}
+	}
+	var buf bytes.Buffer
+	_ = png.Encode(&buf, img)
+	return browser.ScreenshotResult{
+		TabID:        tabID,
+		URL:          b.tabs[tabID].URL,
+		Title:        b.tabs[tabID].Title,
+		Format:       "png",
+		MIMEType:     "image/png",
+		Data:         buf.Bytes(),
+		Selector:     opts.Selector,
+		ElementLabel: "Pricing Card",
+	}, nil
+}
 
 func TestBrowserServiceRequiresCoreOnEveryMethod(t *testing.T) {
 	gate, err := NewCoreGate()
@@ -130,7 +154,7 @@ func TestBrowserServiceRequiresCoreOnEveryMethod(t *testing.T) {
 		"SetSiteEnginePreference", "ClearSiteEnginePreferences", "RespondEngineSwitchRequest",
 		"ListTabs", "OpenTab", "CloseTab", "ActivateTab", "Navigate", "GoBack", "GoForward", "Reload",
 		"Stop", "SetZoom", "SetMuted", "SetAppearance", "SetViewport", "FindInPage", "StopFindInPage",
-		"SyncBounds", "SetViewportVisible", "CaptureViewportPreview", "SaveTabSnapshotToVault",
+		"SyncBounds", "SetViewportVisible", "CaptureViewportPreview", "SaveTabSnapshotToVault", "SaveTabScreenshotToVault",
 		"ClearBrowsingData",
 		"GetAdBlockStatus", "SetAdBlockEnabled", "ToggleAdBlockSite",
 		"SyncAnnotations", "StartPinMode", "CancelPinMode", "FocusAnnotation", "SetPinsVisible",
@@ -968,5 +992,72 @@ func TestBrowserServiceMultiEngineAndEvents(t *testing.T) {
 	afterApprovalSettings, err := svc.GetSettings(ctx)
 	if err != nil || afterApprovalSettings.SiteEnginePreferences["video.example.com"] != "chromium" {
 		t.Fatalf("expected remembered site preference after approval(remember=true), got %+v, %v", afterApprovalSettings.SiteEnginePreferences, err)
+	}
+}
+
+func TestBrowserServiceSaveTabScreenshotToVault(t *testing.T) {
+	gate, err := NewCoreGate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := gate.WithCore(context.Background())
+	dir := t.TempDir()
+	t.Setenv("EDZET_VAULT_DIR", t.TempDir())
+
+	db, err := store.Open(ctx, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	ws := app.NewWorkspace(db, nil)
+	if err := ws.InitVault(ctx); err != nil {
+		t.Fatal(err)
+	}
+	backend := newStubBrowserBackend()
+	mgr, err := browser.NewManager(browser.ManagerOptions{
+		ResolveFile: ws.ResolveBrowserFile,
+		AppDataDir:  dir,
+		Backend:     backend,
+		InstallerOptions: &browser.InstallerOptions{
+			GOOS:   "darwin",
+			GOARCH: "arm64",
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mgr.Close()
+
+	svc := NewBrowserService(gate, mgr)
+	AttachBrowserWorkspace(svc, ws)
+
+	tab, err := svc.OpenTab(ctx, BrowserOpenTabOptions{URL: "https://example.com/pricing?token=secret"})
+	if err != nil {
+		t.Fatalf("OpenTab: %v", err)
+	}
+	saved, err := svc.SaveTabScreenshotToVault(ctx, tab.ID, BrowserScreenshotOptions{
+		Selector: "#pricing-card",
+		Padding:  8,
+		Format:   "png",
+	})
+	if err != nil {
+		t.Fatalf("SaveTabScreenshotToVault: %v", err)
+	}
+	if !strings.HasPrefix(saved.AssetPath, "assets/") || !strings.HasSuffix(saved.AssetPath, ".png") {
+		t.Fatalf("unexpected AssetPath: %+v", saved)
+	}
+	if saved.Width != 320 || saved.Height != 200 || saved.Selector != "#pricing-card" || saved.ElementLabel != "Pricing Card" || saved.TargetKind != "element" {
+		t.Fatalf("unexpected saved screenshot metadata: %+v", saved)
+	}
+	if strings.Contains(saved.URL, "secret") {
+		t.Fatalf("expected URL redaction, got %q", saved.URL)
+	}
+	assetsDir, err := ws.AssetsDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(assetsDir, filepath.Base(saved.AssetPath))); err != nil {
+		t.Fatalf("expected saved screenshot file on disk: %v", err)
 	}
 }

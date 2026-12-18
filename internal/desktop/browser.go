@@ -336,6 +336,42 @@ type BrowserFileSavePayload struct {
 	Annotations []trail.Annotation        `json:"annotations"`
 }
 
+// BrowserScreenshotClip specifies a capture rectangle in CSS pixels.
+type BrowserScreenshotClip struct {
+	X      float64 `json:"x"`
+	Y      float64 `json:"y"`
+	Width  float64 `json:"width"`
+	Height float64 `json:"height"`
+}
+
+// BrowserScreenshotOptions configures SaveTabScreenshotToVault from desktop UI.
+type BrowserScreenshotOptions struct {
+	Selector           string                 `json:"selector,omitempty"`
+	Ref                string                 `json:"ref,omitempty"`
+	Clip               *BrowserScreenshotClip `json:"clip,omitempty"`
+	FullPage           bool                   `json:"fullPage,omitempty"`
+	Padding            float64                `json:"padding,omitempty"`
+	ScrollIntoView     *bool                  `json:"scrollIntoView,omitempty"`
+	Format             string                 `json:"format,omitempty"`
+	Quality            int                    `json:"quality,omitempty"`
+	IncludeAnnotations bool                   `json:"includeAnnotations,omitempty"`
+	Filename           string                 `json:"filename,omitempty"`
+}
+
+// BrowserSavedScreenshot describes a screenshot persisted into the open vault's
+// assets/ directory by SaveTabScreenshotToVault.
+type BrowserSavedScreenshot struct {
+	AssetPath    string `json:"assetPath"`
+	Width        int    `json:"width"`
+	Height       int    `json:"height"`
+	URL          string `json:"url"`
+	Title        string `json:"title"`
+	Selector     string `json:"selector,omitempty"`
+	ElementLabel string `json:"elementLabel,omitempty"`
+	TargetKind   string `json:"targetKind"`
+	CapturedAt   string `json:"capturedAt"`
+}
+
 // BrowserService exposes Edzet's built-in Chromium browser to the desktop
 // webview, strictly behind CoreGate.
 type BrowserService struct {
@@ -867,6 +903,72 @@ func (s *BrowserService) SaveTabSnapshotToVault(ctx context.Context, tabID strin
 		return "", nil
 	}
 	return assetPath, nil
+}
+
+// SaveTabScreenshotToVault captures a viewport, full-page, element, or region
+// screenshot of tabID (or the active tab when tabID is empty), saves it into
+// the open vault's assets/ directory, notifies workspace media listeners, and
+// returns the saved asset path and measured dimensions.
+func (s *BrowserService) SaveTabScreenshotToVault(ctx context.Context, tabID string, opts BrowserScreenshotOptions) (BrowserSavedScreenshot, error) {
+	if err := s.check(ctx); err != nil {
+		return BrowserSavedScreenshot{}, err
+	}
+	mgr, err := s.requireManager()
+	if err != nil {
+		return BrowserSavedScreenshot{}, err
+	}
+	ws, err := s.requireWorkspace()
+	if err != nil {
+		return BrowserSavedScreenshot{}, err
+	}
+	assetsDir, err := ws.AssetsDir()
+	if err != nil {
+		return BrowserSavedScreenshot{}, err
+	}
+
+	domainOpts := browser.ScreenshotOptions{
+		Selector:           opts.Selector,
+		Ref:                opts.Ref,
+		FullPage:           opts.FullPage,
+		Padding:            opts.Padding,
+		ScrollIntoView:     opts.ScrollIntoView,
+		Format:             opts.Format,
+		Quality:            opts.Quality,
+		IncludeAnnotations: opts.IncludeAnnotations,
+	}
+	if opts.Clip != nil {
+		domainOpts.Clip = &browser.ScreenshotClip{
+			X:      opts.Clip.X,
+			Y:      opts.Clip.Y,
+			Width:  opts.Clip.Width,
+			Height: opts.Clip.Height,
+		}
+	}
+
+	captureCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	shot, err := mgr.CaptureScreenshot(captureCtx, tabID, domainOpts)
+	if err != nil {
+		return BrowserSavedScreenshot{}, err
+	}
+
+	assetPath, _, err := mgr.SaveScreenshotToVault(ctx, assetsDir, opts.Filename, shot)
+	if err != nil {
+		return BrowserSavedScreenshot{}, err
+	}
+	ws.NotifyMediaAdded(assetPath)
+
+	return BrowserSavedScreenshot{
+		AssetPath:    assetPath,
+		Width:        shot.Width,
+		Height:       shot.Height,
+		URL:          shot.URL,
+		Title:        shot.Title,
+		Selector:     shot.Selector,
+		ElementLabel: shot.ElementLabel,
+		TargetKind:   shot.TargetKind,
+		CapturedAt:   shot.CapturedAt,
+	}, nil
 }
 
 // ClearBrowsingData wipes cookies, cache, and site storage for the default

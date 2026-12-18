@@ -268,7 +268,8 @@ func readTool(name string) bool {
 		name == "lookup_dhivehi" || name == "check_dhivehi" ||
 		name == "run_analysis" || name == "profile_range" || name == "preview_chart" ||
 		name == "evaluate_dashboard" || name == "preview_dashboard" ||
-		name == "browser_status" || name == "browser_snapshot" || name == "browser_list_annotations" ||
+		name == "browser_status" || name == "browser_snapshot" || name == "browser_screenshot" ||
+		name == "browser_inspect_elements" || name == "browser_list_annotations" ||
 		name == "browser_engines" || name == "browser_diagnostics" ||
 		strings.HasPrefix(name, "get_") || strings.HasPrefix(name, "list_") || strings.HasPrefix(name, "read_") || strings.HasPrefix(name, "search_") || strings.HasPrefix(name, "inspect_")
 }

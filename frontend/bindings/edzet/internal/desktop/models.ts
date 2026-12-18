@@ -211,6 +211,48 @@ export interface BrowserOpenTabOptions {
 }
 
 /**
+ * BrowserSavedScreenshot describes a screenshot persisted into the open vault's
+ * assets/ directory by SaveTabScreenshotToVault.
+ */
+export interface BrowserSavedScreenshot {
+    "assetPath": string;
+    "width": number;
+    "height": number;
+    "url": string;
+    "title": string;
+    "selector"?: string;
+    "elementLabel"?: string;
+    "targetKind": string;
+    "capturedAt": string;
+}
+
+/**
+ * BrowserScreenshotClip specifies a capture rectangle in CSS pixels.
+ */
+export interface BrowserScreenshotClip {
+    "x": number;
+    "y": number;
+    "width": number;
+    "height": number;
+}
+
+/**
+ * BrowserScreenshotOptions configures SaveTabScreenshotToVault from desktop UI.
+ */
+export interface BrowserScreenshotOptions {
+    "selector"?: string;
+    "ref"?: string;
+    "clip"?: BrowserScreenshotClip | null;
+    "fullPage"?: boolean;
+    "padding"?: number;
+    "scrollIntoView"?: boolean | null;
+    "format"?: string;
+    "quality"?: number;
+    "includeAnnotations"?: boolean;
+    "filename"?: string;
+}
+
+/**
  * BrowserSettings matches BrowserSettings in frontend/src/lib/api/browser.ts.
  */
 export interface BrowserSettings {

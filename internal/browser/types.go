@@ -398,3 +398,57 @@ type ChangedEvent struct {
 	VaultPath       string      `json:"vaultPath,omitempty"`
 	SizeBytes       int64       `json:"sizeBytes,omitempty"`
 }
+
+const (
+	// MaxScreenshotBytes caps the raw encoded PNG/JPEG bytes returned by CaptureScreenshot.
+	MaxScreenshotBytes = 16 << 20
+	// MaxScreenshotDimension caps screenshot clip/image width and height.
+	MaxScreenshotDimension = 16384
+	// MaxScreenshotPadding caps extra padding around an element screenshot in CSS pixels.
+	MaxScreenshotPadding = 200.0
+	// DefaultScreenshotQuality is the default JPEG quality (1..100).
+	DefaultScreenshotQuality = 85
+)
+
+// ScreenshotClip specifies a capture rectangle in CSS pixels.
+type ScreenshotClip struct {
+	X      float64 `json:"x"`
+	Y      float64 `json:"y"`
+	Width  float64 `json:"width"`
+	Height float64 `json:"height"`
+}
+
+// ScreenshotOptions configures a browser screenshot capture.
+type ScreenshotOptions struct {
+	Selector           string          `json:"selector,omitempty"`
+	Ref                string          `json:"ref,omitempty"`
+	Clip               *ScreenshotClip `json:"clip,omitempty"`
+	FullPage           bool            `json:"fullPage,omitempty"`
+	Padding            float64         `json:"padding,omitempty"`
+	ScrollIntoView     *bool           `json:"scrollIntoView,omitempty"`
+	Format             string          `json:"format,omitempty"`
+	Quality            int             `json:"quality,omitempty"`
+	IncludeAnnotations bool            `json:"includeAnnotations,omitempty"`
+	Epoch              uint64          `json:"epoch,omitempty"`
+}
+
+// ScreenshotResult contains the captured image bytes and normalized metadata.
+type ScreenshotResult struct {
+	TabID        string          `json:"tabId"`
+	DocumentID   string          `json:"documentId,omitempty"`
+	URL          string          `json:"url"`
+	Title        string          `json:"title"`
+	Engine       EngineID        `json:"engine"`
+	Format       string          `json:"format"`
+	MIMEType     string          `json:"mimeType"`
+	Data         []byte          `json:"-"`
+	Width        int             `json:"width"`
+	Height       int             `json:"height"`
+	Bytes        int             `json:"bytes"`
+	CapturedAt   string          `json:"capturedAt"`
+	TargetKind   string          `json:"targetKind"`
+	Selector     string          `json:"selector,omitempty"`
+	Ref          string          `json:"ref,omitempty"`
+	ElementLabel string          `json:"elementLabel,omitempty"`
+	Clip         *ScreenshotClip `json:"clip,omitempty"`
+}

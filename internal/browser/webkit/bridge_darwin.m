@@ -1486,6 +1486,86 @@ void edzet_wk_capture_snapshot(int64_t req_id,
     });
 }
 
+void edzet_wk_capture_screenshot(int64_t req_id,
+                                 const char *tab_id,
+                                 int format,
+                                 int quality,
+                                 int has_rect,
+                                 double x,
+                                 double y,
+                                 double width,
+                                 double height) {
+    EdzetWKTabController *ctrl = edzet_wk_lookup_tab(tab_id);
+    if (ctrl == nil) {
+        edzet_wk_reply_error(req_id, @"WebKit tab not found");
+        return;
+    }
+    if (quality < 1) quality = 85;
+    if (quality > 100) quality = 100;
+    double qualityFloat = (double)quality / 100.0;
+    BOOL useJPEG = (format == 1);
+
+    edzet_wk_main_async(^{
+        if (ctrl.closed || ctrl.webView == nil) {
+            edzet_wk_reply_error(req_id, @"WebKit tab is closed");
+            return;
+        }
+        WKSnapshotConfiguration *cfg = [[WKSnapshotConfiguration alloc] init];
+        cfg.afterScreenUpdates = YES;
+        if (has_rect != 0 && width > 0 && height > 0) {
+            CGRect viewBounds = ctrl.webView.bounds;
+            CGFloat zoom = ctrl.webView.pageZoom;
+            if (zoom <= 0.0) zoom = 1.0;
+            CGRect scaled = CGRectMake(x * zoom, y * zoom, width * zoom, height * zoom);
+            CGRect target = CGRectIntersection(viewBounds, scaled);
+            if (CGRectIsEmpty(target) || target.size.width < 1.0 || target.size.height < 1.0) {
+                edzet_wk_reply_error(req_id, @"requested screenshot region is outside the visible viewport");
+                return;
+            }
+            cfg.rect = target;
+        }
+
+        [ctrl.webView takeSnapshotWithConfiguration:cfg
+                                  completionHandler:^(NSImage *snapshotImage, NSError *error) {
+            if (error != nil || snapshotImage == nil) {
+                edzet_wk_reply_error(req_id, error.localizedDescription ?: @"WebKit screenshot failed");
+                return;
+            }
+            NSBitmapImageRep *rep = nil;
+            CGImageRef cgImg = [snapshotImage CGImageForProposedRect:NULL context:nil hints:nil];
+            if (cgImg != NULL) {
+                rep = [[NSBitmapImageRep alloc] initWithCGImage:cgImg];
+            } else {
+                NSData *tiff = [snapshotImage TIFFRepresentation];
+                if (tiff != nil) {
+                    rep = [NSBitmapImageRep imageRepWithData:tiff];
+                }
+            }
+            if (rep == nil) {
+                edzet_wk_reply_error(req_id, @"failed to encode WebKit screenshot");
+                return;
+            }
+            NSData *encoded = nil;
+            if (useJPEG) {
+                encoded = [rep representationUsingType:NSBitmapImageFileTypeJPEG
+                                            properties:@{NSImageCompressionFactor: @(qualityFloat)}];
+            } else {
+                encoded = [rep representationUsingType:NSBitmapImageFileTypePNG
+                                            properties:@{}];
+            }
+            if (encoded == nil || encoded.length == 0) {
+                edzet_wk_reply_error(req_id, @"failed to encode WebKit screenshot image");
+                return;
+            }
+            if (encoded.length > (16U << 20)) {
+                edzet_wk_reply_error(req_id, @"screenshot exceeds 16 MiB limit");
+                return;
+            }
+            edzet_wk_reply_bytes(req_id, encoded.bytes, encoded.length);
+        }];
+    });
+}
+
 void edzet_wk_find_in_page(int64_t req_id,
                            const char *tab_id,
                            const char *query,

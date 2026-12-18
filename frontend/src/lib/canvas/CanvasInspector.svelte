@@ -546,6 +546,11 @@
           <div class="url-box" data-selectable>
             <div class="url-host">{preview?.browser?.host || preview?.url?.host || 'Web link'}</div>
             <div class="url-full">{preview?.browser?.url || preview?.url?.url || card.url || ''}</div>
+            {#if card.target?.elementLabel || card.target?.selector}
+              <div class="url-clip-meta" dir="auto">
+                Element clip: {card.target.elementLabel || card.target.selector}
+              </div>
+            {/if}
             {#if preview?.browser?.excerpt || preview?.url?.excerpt || card.target?.excerpt}
               <blockquote class="web-quote" dir="auto">
                 {preview?.browser?.excerpt || preview?.url?.excerpt || card.target?.excerpt}
@@ -1048,6 +1053,12 @@
     font-size: var(--fs-11);
     color: var(--muted);
     word-break: break-all;
+  }
+
+  .url-clip-meta {
+    font-size: var(--fs-11);
+    color: var(--muted);
+    overflow-wrap: anywhere;
   }
 
   .web-quote {

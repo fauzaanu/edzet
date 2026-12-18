@@ -42,6 +42,7 @@ var _ [C.EDZET_WK_CHROME_VALUES]float64 = [browser.MaxChromeRects * 5]float64{}
 var (
 	_ browser.Backend               = (*Backend)(nil)
 	_ browser.OverlayBackend        = (*Backend)(nil)
+	_ browser.ScreenshotBackend     = (*Backend)(nil)
 	_ browser.CookieBackend         = (*Backend)(nil)
 	_ browser.ContentRulesBackend   = (*Backend)(nil)
 	_ browser.DirtyFormProbeBackend = (*Backend)(nil)
@@ -1406,6 +1407,178 @@ func (b *Backend) CaptureViewportPreview(ctx context.Context, tabID string) (str
 		return "", nil
 	}
 	return "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(jpegBytes), nil
+}
+
+// CaptureScreenshot implements browser.ScreenshotBackend for macOS WebKit
+// (supporting viewport, DOM element via selector/ref, and CSS-pixel clip regions).
+func (b *Backend) CaptureScreenshot(ctx context.Context, tabID string, opts browser.ScreenshotOptions) (browser.ScreenshotResult, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if !b.isReady() {
+		return browser.ScreenshotResult{}, browser.NewError(model.ErrUnavailable, "WebKit backend is not initialized")
+	}
+	norm, targetKind, err := browser.NormalizeScreenshotOptions(opts)
+	if err != nil {
+		return browser.ScreenshotResult{}, err
+	}
+	if norm.FullPage {
+		return browser.ScreenshotResult{}, browser.NewError(
+			browser.ErrEngineUnsupported,
+			"WebKit supports viewport, element, and region screenshots; switch the tab to Chromium for full-page screenshots",
+		)
+	}
+
+	b.mu.RLock()
+	tab, ok := b.tabs[tabID]
+	var tabURL, tabTitle string
+	if ok && tab != nil {
+		tabURL = tab.url
+		tabTitle = tab.title
+	}
+	b.mu.RUnlock()
+	if !ok {
+		return browser.ScreenshotResult{}, browser.NewError(model.ErrNotFound, fmt.Sprintf("WebKit tab %q not found", tabID))
+	}
+
+	// Temporarily hide the Shadow DOM annotation overlay host when IncludeAnnotations is false.
+	if !norm.IncludeAnnotations {
+		rawHide, hideErr := b.callAsyncJS(ctx, tabID, C.EDZET_WK_WORLD_CLIENT,
+			`const host = document.getElementById('edzet-annotation-overlay-root');
+if (!host) return JSON.stringify({ hidden: false, prev: '' });
+const prev = host.style.display || '';
+host.style.display = 'none';
+return JSON.stringify({ hidden: true, prev: prev });`,
+			nil, 2*time.Second)
+		if hideErr == nil {
+			var hiddenState struct {
+				Hidden bool   `json:"hidden"`
+				Prev   string `json:"prev"`
+			}
+			if json.Unmarshal(rawHide, &hiddenState) == nil && hiddenState.Hidden {
+				defer func() {
+					restoreCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+					defer cancel()
+					_, _ = b.callAsyncJS(restoreCtx, tabID, C.EDZET_WK_WORLD_CLIENT,
+						`const host = document.getElementById('edzet-annotation-overlay-root');
+if (host) host.style.display = prev;`,
+						map[string]any{"prev": hiddenState.Prev}, 2*time.Second)
+				}()
+			}
+		}
+	}
+
+	var (
+		appliedClip  *browser.ScreenshotClip
+		elementLabel string
+		hasRect      C.int
+		rx, ry       C.double
+		rw, rh       C.double
+	)
+
+	if norm.Selector != "" || norm.Ref != "" {
+		scroll := true
+		if norm.ScrollIntoView != nil {
+			scroll = *norm.ScrollIntoView
+		}
+		rawLoc, locErr := b.callAsyncJS(ctx, tabID, C.EDZET_WK_WORLD_CLIENT,
+			`if (!window.__edzetWKAutomation || !window.__edzetWKAutomation.locateForScreenshot) {
+  return JSON.stringify({ ok: false, errorCode: 'unavailable', error: 'WebKit automation helper not ready' });
+}
+const res = await window.__edzetWKAutomation.locateForScreenshot(opts);
+return JSON.stringify(res);`,
+			map[string]any{
+				"opts": map[string]any{
+					"selector":       norm.Selector,
+					"ref":            norm.Ref,
+					"padding":        norm.Padding,
+					"scrollIntoView": scroll,
+				},
+			}, 5*time.Second)
+		if locErr != nil {
+			return browser.ScreenshotResult{}, browser.NewError(model.ErrUnavailable, browser.RedactError(locErr))
+		}
+		var loc struct {
+			OK        bool    `json:"ok"`
+			X         float64 `json:"x"`
+			Y         float64 `json:"y"`
+			Width     float64 `json:"width"`
+			Height    float64 `json:"height"`
+			Label     string  `json:"label"`
+			ErrorCode string  `json:"errorCode"`
+			Error     string  `json:"error"`
+		}
+		if err := json.Unmarshal(rawLoc, &loc); err != nil {
+			return browser.ScreenshotResult{}, browser.NewError(model.ErrUnavailable, "failed to decode WebKit element bounds")
+		}
+		if !loc.OK {
+			switch loc.ErrorCode {
+			case "stale_ref":
+				return browser.ScreenshotResult{}, browser.NewError(model.ErrConflict, loc.Error)
+			case "not_found":
+				return browser.ScreenshotResult{}, browser.NewError(model.ErrNotFound, loc.Error)
+			case "invalid_ref", "validation":
+				return browser.ScreenshotResult{}, browser.NewError(model.ErrValidation, loc.Error)
+			default:
+				return browser.ScreenshotResult{}, browser.NewError(model.ErrUnavailable, loc.Error)
+			}
+		}
+		appliedClip = &browser.ScreenshotClip{X: loc.X, Y: loc.Y, Width: loc.Width, Height: loc.Height}
+		elementLabel = loc.Label
+		hasRect = 1
+		rx, ry, rw, rh = C.double(loc.X), C.double(loc.Y), C.double(loc.Width), C.double(loc.Height)
+	} else if norm.Clip != nil {
+		cp := *norm.Clip
+		appliedClip = &cp
+		hasRect = 1
+		rx, ry, rw, rh = C.double(cp.X), C.double(cp.Y), C.double(cp.Width), C.double(cp.Height)
+	}
+
+	fmtCode := C.int(0)
+	if norm.Format == "jpeg" {
+		fmtCode = 1
+	}
+
+	reqID, ch := b.newAsyncReq()
+	cTab := C.CString(tabID)
+	C.edzet_wk_capture_screenshot(C.int64_t(reqID), cTab, fmtCode, C.int(norm.Quality), hasRect, rx, ry, rw, rh)
+	C.free(unsafe.Pointer(cTab))
+
+	rep, err := b.waitAsync(ctx, reqID, ch, 8*time.Second)
+	if err != nil {
+		return browser.ScreenshotResult{}, err
+	}
+	if !rep.ok {
+		msg := browser.RedactSecrets(rep.err)
+		if strings.Contains(msg, "outside the visible viewport") || strings.Contains(msg, "exceeds 16 MiB") {
+			return browser.ScreenshotResult{}, browser.NewError(model.ErrValidation, msg)
+		}
+		return browser.ScreenshotResult{}, browser.NewError(model.ErrUnavailable, msg)
+	}
+
+	w, h, fmtName, mimeType, decErr := browser.DecodeScreenshotDimensions(rep.data, norm.Format)
+	if decErr != nil {
+		return browser.ScreenshotResult{}, decErr
+	}
+
+	return browser.ScreenshotResult{
+		TabID:        tabID,
+		URL:          browser.RedactURL(tabURL),
+		Title:        tabTitle,
+		Engine:       browser.EngineWebKit,
+		Format:       fmtName,
+		MIMEType:     mimeType,
+		Data:         rep.data,
+		Width:        w,
+		Height:       h,
+		Bytes:        len(rep.data),
+		CapturedAt:   time.Now().UTC().Format(time.RFC3339),
+		TargetKind:   targetKind,
+		Selector:     norm.Selector,
+		Ref:          norm.Ref,
+		ElementLabel: elementLabel,
+		Clip:         appliedClip,
+	}, nil
 }
 
 func (b *Backend) InvalidateRefs(tabID string, epoch uint64) {

@@ -15,6 +15,7 @@ type Backend struct{}
 var (
 	_ browser.Backend               = (*Backend)(nil)
 	_ browser.OverlayBackend        = (*Backend)(nil)
+	_ browser.ScreenshotBackend     = (*Backend)(nil)
 	_ browser.CookieBackend         = (*Backend)(nil)
 	_ browser.ContentRulesBackend   = (*Backend)(nil)
 	_ browser.DirtyFormProbeBackend = (*Backend)(nil)
@@ -97,6 +98,9 @@ func (b *Backend) SyncCosmeticCSS(context.Context, string, string) error {
 }
 func (b *Backend) CaptureViewportPreview(context.Context, string) (string, error) {
 	return "", errWebKitUnavailable()
+}
+func (b *Backend) CaptureScreenshot(context.Context, string, browser.ScreenshotOptions) (browser.ScreenshotResult, error) {
+	return browser.ScreenshotResult{}, errWebKitUnavailable()
 }
 func (b *Backend) InvalidateRefs(string, uint64) {}
 

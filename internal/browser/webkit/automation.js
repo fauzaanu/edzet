@@ -1075,6 +1075,76 @@
     };
   }
 
+  async function locateForScreenshot(opts) {
+    opts = opts || {};
+    let el = null;
+    if (opts.ref) {
+      const resolved = resolveRefElement(opts.ref);
+      if (resolved.error) {
+        return { ok: false, errorCode: resolved.errorCode || 'stale_ref', error: resolved.error };
+      }
+      el = resolved.element;
+    } else if (opts.selector) {
+      try {
+        el = document.querySelector(opts.selector);
+      } catch (e) {
+        return { ok: false, errorCode: 'validation', error: 'invalid CSS selector: ' + String((e && e.message) || e) };
+      }
+      if (!el) {
+        return { ok: false, errorCode: 'not_found', error: 'element not found for selector: ' + opts.selector };
+      }
+    } else {
+      return { ok: false, errorCode: 'validation', error: 'selector or ref is required' };
+    }
+
+    if (opts.scrollIntoView !== false && typeof el.scrollIntoView === 'function') {
+      try { el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' }); }
+      catch (_) { try { el.scrollIntoView(); } catch (_) {} }
+      await new Promise((r) => {
+        let done = false;
+        const fin = () => { if (!done) { done = true; r(); } };
+        setTimeout(fin, 200);
+        requestAnimationFrame(() => requestAnimationFrame(fin));
+      });
+    }
+
+    const rect = el.getBoundingClientRect();
+    const cs = typeof getComputedStyle === 'function' ? getComputedStyle(el) : null;
+    const visible = rect.width > 0 && rect.height > 0 && (!cs || (cs.display !== 'none' && cs.visibility !== 'hidden' && cs.opacity !== '0'));
+    if (!visible) {
+      return { ok: false, errorCode: 'validation', error: 'target element is hidden or has zero size' };
+    }
+    const pad = Math.max(0, Math.min(200, Number(opts.padding) || 0));
+    const vw = window.innerWidth || document.documentElement.clientWidth || 0;
+    const vh = window.innerHeight || document.documentElement.clientHeight || 0;
+    let x = Math.max(0, rect.left - pad);
+    let y = Math.max(0, rect.top - pad);
+    let right = rect.right + pad;
+    let bottom = rect.bottom + pad;
+    if (vw > 0) right = Math.min(vw, right);
+    if (vh > 0) bottom = Math.min(vh, bottom);
+    const width = right - x;
+    const height = bottom - y;
+    if (width <= 0 || height <= 0) {
+      return { ok: false, errorCode: 'validation', error: 'target element is outside the visible viewport' };
+    }
+    const tag = (el.tagName || 'element').toLowerCase();
+    const label = (
+      (el.getAttribute && (el.getAttribute('aria-label') || el.getAttribute('alt') || el.getAttribute('title'))) ||
+      (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 64) ||
+      (el.id ? tag + '#' + el.id : tag)
+    ).slice(0, 80);
+
+    return {
+      ok: true,
+      x: Math.round(x * 100) / 100,
+      y: Math.round(y * 100) / 100,
+      width: Math.round(width * 100) / 100,
+      height: Math.round(height * 100) / 100,
+      label: label
+    };
+  }
+
   window.__edzetWKAutomation = {
     __installed: true,
     init: initRefStore,
@@ -1086,6 +1156,7 @@
     setMuted: setMuted,
     remotePointer: remotePointer,
     remoteKeyboard: remoteKeyboard,
-    viewportSize: viewportSize
+    viewportSize: viewportSize,
+    locateForScreenshot: locateForScreenshot
   };
 })();

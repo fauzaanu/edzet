@@ -1493,12 +1493,24 @@
 
   async function refreshCardSnapshot(card: CardObject, tabId: string) {
     if (effectiveReadOnly) return
-    const assetPath = await browserStore.saveTabSnapshotToVault(tabId)
+    const selector = card.target?.selector?.trim() || ''
+    let assetPath = ''
+    let capturedAt = new Date().toISOString()
+    const shot = await browserStore.saveTabScreenshotToVault(tabId, {
+      ...(selector ? { selector, padding: 8 } : {}),
+      format: 'png',
+    })
+    if (shot?.assetPath) {
+      assetPath = shot.assetPath
+      if (shot.capturedAt) capturedAt = shot.capturedAt
+    } else if (!selector) {
+      assetPath = await browserStore.saveTabSnapshotToVault(tabId)
+    }
     if (!assetPath) return
     updateCardTarget(card.id, {
       ...(card.target ?? {}),
       snapshotAsset: assetPath,
-      capturedAt: new Date().toISOString(),
+      capturedAt,
     })
     announce('Updated card snapshot')
   }

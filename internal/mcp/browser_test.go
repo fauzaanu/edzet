@@ -170,6 +170,10 @@ var allBrowserToolNames = []string{
 	"edzet_browser_diagnostics",
 	"edzet_browser_switch_engine",
 	"edzet_browser_snapshot",
+	"edzet_browser_screenshot",
+	"edzet_browser_inspect_elements",
+	"edzet_browser_history",
+	"edzet_browser_clip_to_canvas",
 	"edzet_browser_open",
 	"edzet_browser_navigate",
 	"edzet_browser_act",
@@ -204,13 +208,13 @@ func TestBrowserMCPToolsDiscoveryExecutionAndGating(t *testing.T) {
 	searchSess := overHTTP(t, loop.URL, loop.Token)
 	fullSess := overHTTP(t, loop.URL+"?mode=full", loop.Token)
 
-	// 1. Search Mode discovers all 17 browser tools in the "browser" category.
+	// 1. Search Mode discovers all 21 browser tools in the "browser" category.
 	var catRes searchToolsResult
 	if err := json.Unmarshal(successful(t, searchSess, "search_tools", `{"category":"browser"}`), &catRes); err != nil {
 		t.Fatal(err)
 	}
-	if catRes.TotalTools != 17 {
-		t.Fatalf("expected 17 browser tools, got %+v", catRes)
+	if catRes.TotalTools != 21 {
+		t.Fatalf("expected 21 browser tools, got %+v", catRes)
 	}
 	fullCat := catalog(t, fullSess)
 	for _, name := range allBrowserToolNames {
@@ -348,8 +352,8 @@ func TestBrowserMCPToolsDiscoveryExecutionAndGating(t *testing.T) {
 	if err := json.Unmarshal(successful(t, roSearch, "search_tools", `{"category":"browser"}`), &roCat); err != nil {
 		t.Fatal(err)
 	}
-	if roCat.TotalTools != 5 {
-		t.Fatalf("read-only browser category expected 5 tools, got %+v", roCat)
+	if roCat.TotalTools != 7 {
+		t.Fatalf("read-only browser category expected 7 tools, got %+v", roCat)
 	}
 	if res := call(t, roSearch, "call_tool", viaCallTool("edzet_browser_open", `{"url":"https://example.com"}`)); !res.IsError || !strings.Contains(res.Content[0].(*sdk.TextContent).Text, "read-only") {
 		t.Fatalf("expected read-only rejection for edzet_browser_open, got %+v", res)
@@ -915,7 +919,7 @@ func TestProjectChatListsBrowserToolsDirectly(t *testing.T) {
 		t.Helper()
 		tools := catalog(t, s)
 		for _, name := range allBrowserToolNames {
-			read := name == "edzet_browser_status" || name == "edzet_browser_engines" || name == "edzet_browser_diagnostics" || name == "edzet_browser_snapshot" || name == "edzet_browser_list_annotations"
+			read := name == "edzet_browser_status" || name == "edzet_browser_engines" || name == "edzet_browser_diagnostics" || name == "edzet_browser_snapshot" || name == "edzet_browser_screenshot" || name == "edzet_browser_inspect_elements" || name == "edzet_browser_list_annotations"
 			if _, listed := tools[name]; listed != (enabled && (!readonly || read)) {
 				t.Errorf("%s directly listed=%v for enabled=%v readOnly=%v", name, listed, enabled, readonly)
 			}

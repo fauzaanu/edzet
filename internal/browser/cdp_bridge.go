@@ -20,6 +20,7 @@ var (
 	_ CDPProvider            = (*CDPBridge)(nil)
 	_ CDPDiagnosticsProvider = (*CDPBridge)(nil)
 	_ CDPDirtyFormProvider   = (*CDPBridge)(nil)
+	_ CDPScreenshotProvider  = (*CDPBridge)(nil)
 )
 
 const defaultCDPMediaErrorDebounce = 1500 * time.Millisecond
@@ -679,6 +680,65 @@ func (b *CDPBridge) CaptureViewportPreview(ctx context.Context, endpoint, tabID 
 		return "", mapCDPError(err)
 	}
 	return dataURL, nil
+}
+
+// CaptureScreenshot captures a viewport, full-page, element, or region
+// screenshot on tabID via CDP Page.captureScreenshot.
+func (b *CDPBridge) CaptureScreenshot(ctx context.Context, endpoint, tabID string, opts ScreenshotOptions) (ScreenshotResult, error) {
+	sess, err := b.getOrConnect(ctx, endpoint, tabID)
+	if err != nil {
+		return ScreenshotResult{}, err
+	}
+	var cdpClip *cdp.ScreenshotClip
+	if opts.Clip != nil {
+		c := cdp.ScreenshotClip{
+			X:      opts.Clip.X,
+			Y:      opts.Clip.Y,
+			Width:  opts.Clip.Width,
+			Height: opts.Clip.Height,
+		}
+		cdpClip = &c
+	}
+	raw, err := sess.CaptureScreenshot(ctx, cdp.ScreenshotOptions{
+		Selector:           opts.Selector,
+		Ref:                opts.Ref,
+		Clip:               cdpClip,
+		FullPage:           opts.FullPage,
+		Padding:            opts.Padding,
+		ScrollIntoView:     opts.ScrollIntoView,
+		Format:             opts.Format,
+		Quality:            opts.Quality,
+		IncludeAnnotations: opts.IncludeAnnotations,
+	})
+	if err != nil {
+		return ScreenshotResult{}, mapCDPError(err)
+	}
+	var outClip *ScreenshotClip
+	if raw.Clip != nil {
+		c := ScreenshotClip{
+			X:      raw.Clip.X,
+			Y:      raw.Clip.Y,
+			Width:  raw.Clip.Width,
+			Height: raw.Clip.Height,
+		}
+		outClip = &c
+	}
+	return ScreenshotResult{
+		TabID:        tabID,
+		Engine:       EngineChromium,
+		Format:       raw.Format,
+		MIMEType:     raw.MIMEType,
+		Data:         raw.Data,
+		Width:        raw.Width,
+		Height:       raw.Height,
+		Bytes:        len(raw.Data),
+		CapturedAt:   time.Now().UTC().Format(time.RFC3339),
+		TargetKind:   raw.TargetKind,
+		Selector:     raw.Selector,
+		Ref:          raw.Ref,
+		ElementLabel: raw.ElementLabel,
+		Clip:         outClip,
+	}, nil
 }
 
 // GetCookies retrieves session cookies matching targetURL for tabID via CDP

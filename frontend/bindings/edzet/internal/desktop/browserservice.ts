@@ -233,6 +233,16 @@ export function SaveBrowserFile(docID: string, payload: $models.BrowserFileSaveP
 }
 
 /**
+ * SaveTabScreenshotToVault captures a viewport, full-page, element, or region
+ * screenshot of tabID (or the active tab when tabID is empty), saves it into
+ * the open vault's assets/ directory, notifies workspace media listeners, and
+ * returns the saved asset path and measured dimensions.
+ */
+export function SaveTabScreenshotToVault(tabID: string, opts: $models.BrowserScreenshotOptions): $CancellablePromise<$models.BrowserSavedScreenshot> {
+    return $Call.ByID(3326283288, tabID, opts);
+}
+
+/**
  * SaveTabSnapshotToVault captures a user-initiated viewport snapshot of tabID
  * (or the active tab when tabID is empty), persists the JPEG/PNG image into
  * the active vault's assets/ directory, and returns the vault-relative asset
