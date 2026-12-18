@@ -1,6 +1,8 @@
 <script lang="ts">
   import { tick, untrack } from 'svelte'
   import DistributionFields, { distributionDraft, prepareDistribution } from './DistributionFields.svelte'
+  import GraphFields, { graphDraft } from './GraphFields.svelte'
+  import { isGraphChart, normalizeGraphOptions, type GraphOptions } from './chartGraph'
   import MarketFields, { marketDraft } from './MarketFields.svelte'
   import StageFields from './StageFields.svelte'
   import XYFields from './XYFields.svelte'
@@ -18,7 +20,7 @@
   import { supportsElapsed } from './chartElapsed'
   import { ChartReview } from './chartReview.svelte'
   import { chartSource } from './chartSource'
-  import { rangeCols, rangeRef } from './refs'
+  import { columnName, rangeCols, rangeRef } from './refs'
   import { clampRange, MAX_CELL_TEXT, saveChart, sheetsOf, type Chart, type Workbook } from './workbook'
 
   let { ctl, chart, documentId, version, baseline, conflict, ondone }: {
@@ -37,7 +39,11 @@
   let trigger: HTMLElement
   const selectedType = $derived(CHART_TYPES.find(item => item.value === type))
   const choices = $derived(CHART_TYPES.filter(item =>
-    [item.label, item.value, item.family, item.variant, item.value === 'stock' ? 'candles candlestick volume' : ''].join(' ').toLowerCase().includes(query.trim().toLowerCase())))
+    [
+      item.label, item.value, item.family, item.variant,
+      item.value === 'stock' ? 'candles candlestick volume' : '',
+      item.family === 'graph' ? 'nodes edges links flow' : '',
+    ].join(' ').toLowerCase().includes(query.trim().toLowerCase())))
   let stacking = $state(untrack(() => stackingFor(type, initial?.type === 'combo' ? undefined : initial?.stacking)))
   let stackAreas = $state(initial?.type === 'combo' && initial.stacking === 'stacked')
   const mode = $derived(type === 'combo' ? (stackAreas ? 'stacked' : 'grouped') : stacking)
@@ -50,6 +56,8 @@
   const radar = $derived(type === 'radar' ? radarStyle : undefined)
   let marketForm = $state.raw(marketDraft(initial?.market))
   const market = $derived(type === 'stock' ? marketForm : undefined)
+  let graphForm = $state.raw<GraphOptions>(untrack(() => isGraphChart(type) ? graphDraft(type, initial?.graph) : {}))
+  const graph = $derived(isGraphChart(type) ? normalizeGraphOptions(type, graphForm) : undefined)
   let subtotalCells = $state.raw<string[]>(initial?.subtotals?.slice() ?? [])
   const stages = $derived(type === 'waterfall' || type === 'funnel')
   const subtotals = $derived(type === 'waterfall' && subtotalCells.length ? subtotalCells : undefined)
@@ -83,6 +91,10 @@
   const sourceHint = $derived.by(() => {
     if (type === 'radar') return 'Select 3–64 spoke labels in the first column and up to 12 value columns. Missing points leave gaps.'
     if (type === 'stock') return 'Select labels first, then 3–5 price and volume columns in any order. Include up to 512 observations.'
+    if (type === 'network') return 'Select source and target columns with an optional weight column. Skip columns with A1:B20,E1:E20.'
+    if (type === 'sankey') return 'Select source, target and nonnegative weight columns for directed flows.'
+    if (type === 'alluvial') return 'Select 2–64 ordered stage columns and a nonnegative weight column.'
+    if (type === 'chord') return 'Select source, target and nonnegative weight columns for circular relationships.'
     if (stages) return 'Use one value column with optional labels to its left. Choose up to 128 stages.'
     if (type === 'box') return 'One box per column. Skip columns with A1:A10,C1:D10.'
     if (type === 'histogram' || type === 'pareto') return 'Use one numeric column, such as B1:B20.'
@@ -91,7 +103,7 @@
   })
   const prepared = $derived(prepareDistribution(type, distributionForm, range ? range.columns?.length ?? rangeCols(range) : 0))
   const distribution = $derived(prepared.options)
-  const data = $derived(range && !stale && !prepared.problem ? liveChart(ctl, range, headers, type, initial?.legacy, { radar, market, subtotals, distribution, extend, orientation, sourceSheet, spacing, hideMarkers: !showMarkers }) : null)
+  const data = $derived(range && !stale && !prepared.problem ? liveChart(ctl, range, headers, type, initial?.legacy, { radar, market, graph, subtotals, distribution, extend, orientation, sourceSheet, spacing, hideMarkers: !showMarkers }) : null)
 
   const selected = $derived(data?.series.find(s => s.column === selectedColumn) ?? data?.series[0])
   const active = $derived(overrides.find(s => s.column === selected?.column))
@@ -116,7 +128,7 @@
     if ((rowSeries && points.length) || !source.range || !data || data.problem || plot?.invalid || stale || conflict) return
     return {
       ...initial, id, schema: CHART_SCHEMA, type, headers, orientation, extend: extend || undefined,
-      radar, market, subtotals, distribution, scale, theme: theme || undefined, points: applied.length ? applied : undefined,
+      radar, market, graph, subtotals, distribution, scale, theme: theme || undefined, points: applied.length ? applied : undefined,
       spacing: supportsElapsed(type) ? spacing : undefined,
       hideMarkers: type === 'line' && !showMarkers ? true : undefined,
       stacking: (stackable(type) || type === 'combo') && mode !== 'grouped' ? mode : undefined,
@@ -154,6 +166,7 @@
     axis = { ...initial?.scale }
     radarStyle = initial?.radar || 'plain'
     marketForm = marketDraft(initial?.market)
+    graphForm = isGraphChart(type) ? graphDraft(type, initial?.graph) : {}
     subtotalCells = initial?.subtotals?.slice() ?? []
     distributionForm = distributionDraft(initial?.distribution)
     theme = initial?.theme ?? ''
@@ -184,7 +197,15 @@
       <div class="choices" role="group" aria-label="Chart type">
         {#each choices as item (item.value)}
           <button type="button" class="ghost" aria-pressed={type === item.value} onclick={() => {
+            const prevType = type
             type = item.value
+            if (isGraphChart(item.value)) {
+              const cols = range
+                ? (range.columns ?? Array.from({ length: rangeCols(range) }, (_, i) => range.start.col + i))
+                    .map(c => ({ column: columnName(c), name: '' }))
+                : []
+              graphForm = graphDraft(item.value, isGraphChart(prevType) ? graphForm : initial?.graph, cols)
+            }
             picker = false
             query = ''
             void tick().then(() => trigger?.focus())
@@ -270,6 +291,14 @@
       {/if}
     {:else if type === 'stock'}
       <MarketFields {data} bind:draft={marketForm} />
+    {:else if isGraphChart(type)}
+      <GraphFields
+        {type}
+        columns={data?.graph?.columns ?? []}
+        sheets={ctl.sheets.map(s => s.name)}
+        sourceSheetName={data?.sheetName ?? (sourceSheet || sheet.name)}
+        bind:draft={graphForm}
+      />
     {/if}
     <label>Title <input dir="auto" bind:value={title} maxlength={MAX_CELL_TEXT} placeholder="Optional" /></label>
     {#if data}
@@ -344,7 +373,7 @@
       {:else if review?.problem}
         <p class="problem" role="alert">{review.problem}</p>
         <button type="button" class="ghost sm" onclick={() => refresh++}>Refresh preview</button>
-      {:else if review?.busy}
+      {:else if review?.busy && !review?.graphLoading}
         <p class="checking" role="status">Checking chart data…</p>
       {/if}
     </div>

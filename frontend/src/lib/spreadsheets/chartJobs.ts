@@ -1,9 +1,10 @@
 // Manual inspector requests only. Never send the workbook over the chart bridge.
 import * as Service from '../../../bindings/edzet/internal/desktop/spreadsheetservice'
 import type { ChartCellDelta, ChartJobInfo, ChartJobRef, ChartJobRequest } from '../../../bindings/edzet/internal/app/models'
-import type { Chart, ChartPage, Workbook } from '../../../bindings/edzet/internal/spreadsheets/models'
+import type { Chart, ChartPage, GraphScenePage, Workbook } from '../../../bindings/edzet/internal/spreadsheets/models'
+import { loadGraphScene, validateGraphScenePage, type GraphScene, type LoadGraphSceneOptions } from './chartGraph'
 
-export type { ChartJobInfo, ChartPage }
+export type { ChartJobInfo, ChartPage, GraphScene, GraphScenePage }
 export type ChartJobInput = {
   id: string
   version: number
@@ -56,9 +57,11 @@ export function chartJobRequest(input: ChartJobInput): ChartJobRequest {
   return request
 }
 
-type Bridge = Pick<typeof Service, 'OpenChartJob' | 'ReadChartPage' | 'ReleaseChartJob'>
+type Bridge = Pick<typeof Service, 'OpenChartJob' | 'ReadChartPage' | 'ReleaseChartJob'> &
+  Partial<Pick<typeof Service, 'ReadChartGraphPage'>>
 type Opening = ReturnType<Bridge['OpenChartJob']>
 type Reading = ReturnType<Bridge['ReadChartPage']>
+type GraphReading = ReturnType<typeof Service.ReadChartGraphPage>
 
 function refOf({ id, version, handle }: ChartJobInfo): ChartJobRef {
   return { id, version, handle }
@@ -70,6 +73,7 @@ export class ChartJobClient {
   private opening?: Opening
   private job?: ChartJobInfo
   private reading?: Reading
+  private graphReading?: GraphReading
   private sequence = 0
   private inFlight = 0
 
@@ -143,13 +147,63 @@ export class ChartJobClient {
     }
   }
 
+  /** Reads one byte-bounded graph scene page from the active preview job. */
+  async graphPage(offset: number): Promise<GraphScenePage | undefined> {
+    const job = this.job
+    if (!job?.profile) throw new Error('Open a chart preview first.')
+    if (!this.bridge.ReadChartGraphPage) throw new Error('Graph scene paging is unavailable.')
+    if (job.expiresAt <= Date.now()) {
+      void this.close()
+      throw new Error('Chart preview expired. Refresh the inspector.')
+    }
+    if (!Number.isSafeInteger(offset) || offset < 0) {
+      throw new Error('Invalid graph scene offset.')
+    }
+    if (this.inFlight >= 2) throw new Error('Wait for the current chart page to finish.')
+    void this.graphReading?.cancel()
+    const sequence = ++this.sequence
+    const request = { ...refOf(job), sequence, offset }
+    const call = this.graphReading = this.bridge.ReadChartGraphPage(request)
+    this.inFlight++
+    try {
+      const page = await call
+      if (this.graphReading !== call) return
+      if (job.expiresAt <= Date.now()) throw new Error('Chart preview expired. Refresh the inspector.')
+      validateGraphScenePage(page, sequence, offset)
+      return page
+    } catch (error) {
+      if (this.graphReading === call) {
+        void this.close()
+        throw error
+      }
+    } finally {
+      this.inFlight--
+      if (this.graphReading === call) this.graphReading = undefined
+    }
+  }
+
+  /** Sequentially pages and merges the complete graph scene for the open job. */
+  async graphScene(options: Omit<LoadGraphSceneOptions, 'startSequence' | 'checkSequence'> = {}): Promise<GraphScene | undefined> {
+    const job = this.job
+    if (!job?.profile) throw new Error('Open a chart preview first.')
+    return loadGraphScene(
+      offset => {
+        if (this.job !== job) return Promise.resolve(undefined)
+        return this.graphPage(offset)
+      },
+      { ...options, checkSequence: false },
+    )
+  }
+
   close(): Promise<void> {
     const job = this.job
     this.job = undefined
     void this.opening?.cancel()
     void this.reading?.cancel()
+    void this.graphReading?.cancel()
     this.opening = undefined
     this.reading = undefined
+    this.graphReading = undefined
     return job ? this.release(job) : Promise.resolve()
   }
 

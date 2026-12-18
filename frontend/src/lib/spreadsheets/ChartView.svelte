@@ -4,6 +4,7 @@
   import { pageSize, type ChartReview } from './chartReview.svelte'
   import RadarView from './RadarView.svelte'
   import MarketView from './MarketView.svelte'
+  import GraphView from './GraphView.svelte'
   import StageView from './StageView.svelte'
   import DistributionView from './DistributionView.svelte'
   import XYPlot from './XYPlot.svelte'
@@ -172,6 +173,16 @@
     <RadarView {data} radar={data.radar} palette={plot.palette} label={description || title || 'Radar chart'} {ondrill} />
   {:else if data.market}
     <MarketView {data} market={data.market} palette={plot.palette} label={description || title || 'Stock chart'} {ondrill} />
+  {:else if data.graph && (review?.graphScene || data.graph.scene)}
+    <GraphView
+      scene={(review?.graphScene ?? data.graph.scene)!}
+      palette={plot.palette}
+      label={description || title || type + ' chart'}
+      sourceSheet={data.sheetName}
+      loading={!!review?.graphLoading}
+      progress={review?.graphProgress}
+      {ondrill}
+    />
   {:else if data.stages}
     <StageView {data} stages={data.stages} palette={plot.palette} label={description || title || type + ' chart'} funnel={type === 'funnel'} {ondrill} />
   {:else if data.distribution}
@@ -294,7 +305,7 @@
     {/if}
     {#if !data.problem && !plot.problem && plot.columns && barW < 1.5}<p>{horizontal ? 'Bars' : 'Columns'} overlap at this scale. See source data for exact values.</p>{/if}
     {#if data.filtered}<p class="review">Temporary sheet filters do not change chart data.</p>{/if}
-    {#if data.labels.length && (!review || profile)}
+    {#if !data.graph && data.labels.length && (!review || profile)}
       <details bind:open={expanded}>
         <summary>Source data</summary>
         {#if expanded}

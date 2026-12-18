@@ -320,3 +320,90 @@ test('model factors, interactions and offsets move with predictor columns', () =
   W.shiftCells(wb,0,'col',5,-1)
   assert.equal(sheet.analyses[0].range,'#REF!')
 })
+
+test('graph chart roles, alluvial stages and same-sheet node tables track column and row edits', () => {
+  const wb = book('network', 'A1:C5', [])
+  chart(wb).headers = 'first'
+  chart(wb).graph = {
+    source: 'A', target: 'B', weight: 'C',
+    nodeRange: 'E1:F4', nodeId: 'E', nodeLabel: 'F',
+    layout: 'force', seed: 7, directed: true,
+  }
+  wb.sheets[0].charts.push({
+    id: 'alluvial-1', type: 'alluvial', range: 'A1:D5', headers: 'first',
+    graph: { stages: ['A', 'B', 'C'], weight: 'D' },
+  })
+  // Insert 2 columns at B -> B->D, C->E, D->F, E1:F4->G1:H4
+  W.shiftCells(wb, 0, 'col', 1, 2)
+  assert.equal(chart(wb).range, 'A1:E5')
+  assert.deepEqual(chart(wb).graph, {
+    source: 'A', target: 'D', weight: 'E',
+    nodeRange: 'G1:H4', nodeId: 'G', nodeLabel: 'H',
+    layout: 'force', seed: 7, directed: true,
+  })
+  assert.equal(wb.sheets[0].charts[1].range, 'A1:F5')
+  assert.deepEqual(wb.sheets[0].charts[1].graph, { stages: ['A', 'D', 'E'], weight: 'F' })
+
+  // Deleting an unused inserted column (col B) shifts roles back cleanly
+  W.shiftCells(wb, 0, 'col', 1, -1)
+  assert.equal(chart(wb).range, 'A1:D5')
+  assert.equal(chart(wb).graph.target, 'C')
+  assert.equal(chart(wb).graph.weight, 'D')
+  assert.equal(chart(wb).graph.nodeRange, 'F1:G4')
+  assert.equal(chart(wb).graph.nodeId, 'F')
+  assert.equal(chart(wb).graph.nodeLabel, 'G')
+  assert.deepEqual(wb.sheets[0].charts[1].graph, { stages: ['A', 'C', 'D'], weight: 'E' })
+
+  // Deleting the fixed header row switches headers to none
+  W.shiftCells(wb, 0, 'row', 0, -1)
+  assert.equal(chart(wb).headers, 'none')
+  assert.equal(wb.sheets[0].charts[1].headers, 'none')
+
+  // Deleting a required bound column (target C) breaks network & alluvial stage 2, undo restores
+  const edit = W.structural(wb, draft => W.shiftCells(draft, 0, 'col', 2, -1))
+  assert.equal(chart(edit.wb).range, '#REF!')
+  assert.equal(edit.wb.sheets[0].charts[1].range, '#REF!')
+  assert.deepEqual(W.applyPatch(edit.wb, edit.patch, false), wb)
+})
+
+test('graph nodeSheet follows cross-sheet shifts, renames and fails closed on sheet deletion', () => {
+  const edges = W.newSheet('Edges')
+  const nodes = W.newSheet('Nodes')
+  const dash = W.newSheet('Dashboard')
+  dash.charts = [{
+    id: 'sankey-cross',
+    type: 'sankey',
+    sourceSheet: 'Edges',
+    range: 'A1:C5',
+    graph: { source: 'A', target: 'B', weight: 'C', nodeSheet: 'Nodes', nodeRange: 'B1:C6', nodeId: 'B', nodeLabel: 'C' },
+  }]
+  const wb = { active: 2, sheets: [edges, nodes, dash] }
+  const read = () => wb.sheets.find(s => s.name === 'Dashboard').charts[0]
+
+  // Shift columns on Nodes -> moves only nodeRange/nodeId/nodeLabel
+  W.shiftCells(wb, 1, 'col', 0, 1)
+  assert.equal(read().range, 'A1:C5')
+  assert.equal(read().graph.nodeRange, 'C1:D6')
+  assert.equal(read().graph.nodeId, 'C')
+  assert.equal(read().graph.nodeLabel, 'D')
+
+  // Rename Nodes and Edges -> updates both nodeSheet and sourceSheet
+  W.renameSheet(wb, 1, 'Entities')
+  W.renameSheet(wb, 0, 'Flows')
+  assert.equal(read().sourceSheet, 'Flows')
+  assert.equal(read().graph.nodeSheet, 'Entities')
+
+  // Deleting the bound nodeLabel column (D = col 3) on Entities breaks the chart
+  const colDel = W.structural(wb, draft => W.shiftCells(draft, 1, 'col', 3, -1))
+  assert.equal(colDel.wb.sheets[2].charts[0].range, '#REF!')
+  assert.deepEqual(W.applyPatch(colDel.wb, colDel.patch, false), wb)
+
+  // Deleting Entities sheet severs nodeSheet permanently even if recreated
+  const del = W.structural(wb, draft => W.deleteSheet(draft, 1))
+  assert.equal(del.wb.sheets[1].charts[0].range, '#REF!')
+  assert.equal(del.wb.sheets[1].charts[0].graph.nodeSheet, undefined)
+  const recreated = W.addSheet(del.wb, 'Entities')
+  W.shiftCells(del.wb, recreated, 'col', 0, 1)
+  assert.equal(del.wb.sheets[1].charts[0].range, '#REF!')
+  assert.deepEqual(W.applyPatch(del.wb, del.patch, false), wb)
+})

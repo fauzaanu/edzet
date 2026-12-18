@@ -1,7 +1,7 @@
 import { chartCellRef, observationID } from './chartSource'
 import { errorMessage } from '../api/errors'
 import type { ChartPreview } from '../../../bindings/edzet/internal/spreadsheets/models'
-import { ChartJobClient, type ChartJobInput, type ChartPage } from './chartJobs'
+import { ChartJobClient, type ChartJobInput, type ChartPage, type GraphScene } from './chartJobs'
 import type { ChartData } from './chart'
 import type { ChartPlot } from './chartLayers'
 import { numberText } from './formula'
@@ -20,6 +20,31 @@ export function checkProfile(profile: ChartPreview, data: ChartData, plot: Chart
   if (profile.seedRange !== data.seedRange || (data.effectiveRange && profile.range !== data.effectiveRange)) disagreement('the automatic range')
   if ((profile.orientation === 'rows') !== !!data.rowSeries) disagreement('the series orientation')
   if ((profile.sourceSheet || '') !== (data.sourceSheet || '')) disagreement('the source sheet')
+  if (profile.graph || data.graph) {
+    const remote = profile.graph
+    const local = data.graph?.scene?.summary
+    if (!remote || !local || !data.graph) disagreement('the graph summary')
+    if (
+      remote.kind !== local.kind ||
+      remote.nodeCount !== local.nodeCount ||
+      remote.edgeCount !== local.edgeCount ||
+      remote.isolatedCount !== local.isolatedCount ||
+      (remote.imbalancedCount ?? 0) !== (local.imbalancedCount ?? 0) ||
+      (remote.stageCount ?? 0) !== (local.stageCount ?? 0) ||
+      !sameNumber(remote.totalWeight, local.totalWeight)
+    ) disagreement('the graph summary')
+    if (
+      profile.header !== data.header ||
+      profile.rows !== data.labels.length ||
+      profile.series !== data.graph.seriesCount ||
+      profile.included !== data.graph.included
+    ) disagreement()
+    const expected: Record<string, number | undefined> = data.graph.excluded
+    for (const key of new Set([...Object.keys(profile.excluded ?? {}), ...Object.keys(expected)])) {
+      if ((profile.excluded?.[key] ?? 0) !== (expected[key] ?? 0)) disagreement()
+    }
+    return
+  }
   const market = data.market?.profile
   if (market || profile.market) {
     const remote = profile.market
@@ -113,10 +138,14 @@ export function reviewRows(page: ChartPage, data: ChartData, plot: ChartPlot): R
 export class ChartReview {
   profile = $state.raw<ChartPreview>()
   rows = $state.raw<ReviewRow[]>([])
+  graphScene = $state.raw<GraphScene>()
+  graphLoading = $state(false)
+  graphProgress = $state<{ loaded: number; total: number } | null>(null)
   offset = $state(0)
   busy = $state(true)
   problem = $state('')
   private client = new ChartJobClient()
+  private graphAbort?: AbortController
   private expiry?: ReturnType<typeof setTimeout>
   private active = true
 
@@ -128,6 +157,8 @@ export class ChartReview {
       this.active = false
       clearTimeout(timer)
       clearTimeout(this.expiry)
+      this.graphAbort?.abort()
+      this.graphAbort = undefined
       void this.client.close()
     }
   }
@@ -137,8 +168,13 @@ export class ChartReview {
     this.problem = errorMessage(cause) || 'Chart preview unavailable. Refresh to try again.'
     this.profile = undefined
     this.rows = []
+    this.graphScene = undefined
+    this.graphLoading = false
+    this.graphProgress = null
     this.busy = false
     clearTimeout(this.expiry)
+    this.graphAbort?.abort()
+    this.graphAbort = undefined
     void this.client.close()
   }
 
@@ -149,9 +185,41 @@ export class ChartReview {
       checkProfile(info.profile, this.data, this.plot)
       this.profile = info.profile
       this.expiry = setTimeout(() => this.fail('Chart preview expired. Refresh before saving.'), info.expiresAt - Date.now())
-      await this.read(0)
+      if (info.profile.graph) {
+        await this.readGraph()
+      } else {
+        await this.read(0)
+      }
     } catch (cause) {
       this.fail(cause)
+    }
+  }
+
+  private async readGraph() {
+    if (!this.active || !this.profile?.graph) return
+    this.busy = true
+    this.graphLoading = true
+    this.graphProgress = null
+    this.graphAbort?.abort()
+    const controller = new AbortController()
+    this.graphAbort = controller
+    try {
+      const scene = await this.client.graphScene({
+        signal: controller.signal,
+        onProgress: (loaded, total) => {
+          if (this.active && !controller.signal.aborted) {
+            this.graphProgress = { loaded, total }
+          }
+        },
+      })
+      if (!this.active || controller.signal.aborted || !scene) return
+      this.graphScene = scene
+      this.graphLoading = false
+      this.busy = false
+    } catch (cause) {
+      if (!controller.signal.aborted) this.fail(cause)
+    } finally {
+      if (this.graphAbort === controller) this.graphAbort = undefined
     }
   }
 

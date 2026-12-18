@@ -1,6 +1,7 @@
 // Chart bindings mirror the Go preview engine. Live edits use the grid evaluator.
 import { radarPlot, type RadarPlot } from './chartRadar'
 import { marketPlot, type MarketOptions, type MarketPlot } from './chartMarket'
+import { buildLocalGraphPlot, isGraphChart, type GraphNodeTableSource, type GraphOptions, type GraphPlot } from './chartGraph'
 import { stagePlot } from './chartStages'
 import type { Stage } from '../../../bindings/edzet/internal/spreadsheets/models'
 import { distributionPlot, type DistributionOptions, type DistributionPlot } from './chartDistribution'
@@ -20,10 +21,24 @@ export const reasons = {
   boolean: 'boolean', text: 'text', unusedSeries: 'outside first series',
 }
 type Reason = keyof typeof reasons
-interface ChartDisplay { radar?: string; market?: MarketOptions | null; subtotals?: string[] | null; distribution?: DistributionOptions | null; extend?: boolean; orientation?: string; sourceSheet?: string; spacing?: string; hideMarkers?: boolean }
+interface ChartDisplay {
+  radar?: string
+  market?: MarketOptions | null
+  graph?: GraphOptions | null
+  graphNodeSource?: GraphNodeTableSource | null
+  sheetNames?: readonly string[]
+  subtotals?: string[] | null
+  distribution?: DistributionOptions | null
+  extend?: boolean
+  orientation?: string
+  sourceSheet?: string
+  spacing?: string
+  hideMarkers?: boolean
+}
 export interface ChartData {
   radar?: RadarPlot
   market?: MarketPlot
+  graph?: GraphPlot
   categoryColumn?: string
   categoryGaps?: (string | undefined)[]
   stages?: Stage[]
@@ -72,9 +87,25 @@ export function liveChart(ctl: SheetController, range: ChartRange, headers: stri
   if (index === null) return null
   const raw = (row: number, col: number) => ctl.raw({ row, col }, index)
   const effective = display.extend ? extendChartRange(range, display.orientation === 'rows', raw) : range
+  let nextDisplay = display
+  if (isGraphChart(type)) {
+    const sheetNames = ctl.sheets.map(s => s.name)
+    let graphNodeSource: GraphNodeTableSource | null = null
+    const nodeSheet = display.graph?.nodeSheet?.trim()
+    const nodeIndex = nodeSheet ? chartSheetIndex(ctl, nodeSheet) : index
+    if (display.graph?.nodeRange?.trim() && nodeIndex !== null) {
+      graphNodeSource = {
+        sheetName: ctl.sheets[nodeIndex].name,
+        explicitSheet: !!nodeSheet,
+        value: (row: number, col: number) => ctl.value({ row, col }, nodeIndex),
+        formula: (row: number, col: number) => isFormula(ctl.raw({ row, col }, nodeIndex)),
+      }
+    }
+    nextDisplay = { ...display, graphNodeSource, sheetNames }
+  }
   const data = chartData(effective, (row, col) => ctl.value({ row, col }, index),
     headers === 'first' || headers === 'none' ? headers : 'auto', type, legacy,
-    (row, col) => isFormula(raw(row, col)), display)
+    (row, col) => isFormula(raw(row, col)), nextDisplay)
   if (display.extend) {
     data.seedRange = chartRangeRef(range)
     if (effective !== range && rangeRows(effective) * (effective.columns?.length ?? rangeCols(effective)) > chartCellLimit) {
@@ -115,6 +146,27 @@ export function chartData(physical: ChartRange, value: (row: number, col: number
   }
   if (rows * cols > chartCellLimit || cols - 1 > 256) {
     data.problem = 'Choose a smaller range with at most 100,000 cells and 256 value ' + (rowSeries ? 'rows.' : 'columns.')
+    return data
+  }
+  if (isGraphChart(type)) {
+    const plot = buildLocalGraphPlot(
+      range,
+      value,
+      headers,
+      type,
+      display.graph,
+      formula,
+      display.graphNodeSource,
+      display.sheetNames,
+    )
+    data.graph = plot
+    data.header = plot.header
+    data.firstRow = plot.firstRow
+    data.labels = Array.from({ length: plot.rows }, (_, i) => String(i + 1))
+    data.series = plot.columns.map(col => ({ name: col.name, column: col.column, values: [], gaps: [] }))
+    data.included = plot.included
+    data.excluded = plot.excluded as ChartData['excluded']
+    data.problem = plot.problem
     return data
   }
   const sourceCol = (c: number) => range.columns?.[c] ?? range.start.col + c
@@ -228,6 +280,18 @@ export function chartData(physical: ChartRange, value: (row: number, col: number
 
 export function chartSummary(data: ChartData, type: ChartType) {
   const excluded = Object.entries(data.excluded).map(([key, n]) => n + ' ' + reasons[key as Reason])
+  if (data.graph?.scene) {
+    const s = data.graph.scene.summary
+    return [
+      `${s.nodeCount} ${s.nodeCount === 1 ? 'node' : 'nodes'}`,
+      `${s.edgeCount} ${s.edgeCount === 1 ? 'edge' : 'edges'}`,
+      `Total ${numberText(s.totalWeight)}`,
+      data.header ? 'First row as headers' : 'No headers',
+      ...(s.imbalancedCount ? [`${s.imbalancedCount} imbalanced`] : []),
+      ...(s.isolatedCount ? [`${s.isolatedCount} isolated`] : []),
+      ...(excluded.length ? ['Excluded ' + excluded.join(', ')] : []),
+    ].join(' · ')
+  }
   return [
     data.labels.length + (data.rowSeries ? ' columns · Series in rows' : ' rows'), data.included + ' numeric values',
     data.header ? (data.rowSeries ? 'First column as headers' : 'First row as headers') : 'No headers',

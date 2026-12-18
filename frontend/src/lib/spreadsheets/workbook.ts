@@ -1,6 +1,7 @@
 // Workbook editing operations. Each change returns a Patch that history.ts
 // can undo and redo. The model mirrors internal/spreadsheets (model.go).
 import type { Chart, Sheet, Style, Workbook } from '../../../bindings/edzet/internal/spreadsheets/models'
+import { isGraphChart } from './chartGraph'
 import { hasAreaPair } from './chartStacks'
 import { chartSource } from './chartSource'
 import { defaultXY, xyChart } from './chartXY'
@@ -455,6 +456,45 @@ export function shiftCells(wb: Workbook, sheetIndex: number, axis: 'row' | 'col'
       }
       return { ...chart, range }
     }
+    if (isGraphChart(chart.type) && chart.graph) {
+      if (chart.range === '#REF!') return chart
+      const before = chartSource(chart.range).range
+      if (!before) return { ...chart, range: '#REF!' }
+      const spans = chart.range.split(',')
+      const parts = spans.map(adjust)
+      if (parts.includes(null)) return { ...chart, range: '#REF!' }
+      const range = chartSource(parts.join(',')).ref
+      if (!range) return { ...chart, range: '#REF!' }
+      const headers = axis === 'row' && chart.headers === 'first' && !move(before.start) ? 'none' : chart.headers
+      if (axis !== 'col') return { ...chart, range, headers }
+      const graph = { ...chart.graph }
+      const shiftCol = (name?: string) => {
+        if (!name) return { value: undefined as string | undefined, lost: false }
+        const moved = move({ row: before.start.row, col: columnIndexOf(name) })
+        return moved ? { value: columnName(moved.col), lost: false } : { value: name, lost: true }
+      }
+      if (chart.type === 'alluvial') {
+        const stages: string[] = []
+        for (const col of graph.stages ?? []) {
+          const shifted = shiftCol(col)
+          if (shifted.lost || !shifted.value) return { ...chart, range: '#REF!' }
+          stages.push(shifted.value)
+        }
+        const weight = shiftCol(graph.weight)
+        if (weight.lost) return { ...chart, range: '#REF!' }
+        graph.stages = stages
+        if (weight.value) graph.weight = weight.value
+      } else {
+        const src = shiftCol(graph.source)
+        const dst = shiftCol(graph.target)
+        const weight = shiftCol(graph.weight)
+        if (src.lost || dst.lost || weight.lost) return { ...chart, range: '#REF!' }
+        if (src.value) graph.source = src.value
+        if (dst.value) graph.target = dst.value
+        if (weight.value) graph.weight = weight.value
+      }
+      return { ...chart, range, headers, graph }
+    }
     if (chart.type === 'radar') {
       const before = chartSource(chart.range).range
       if (!before) return { ...chart, range: '#REF!' }
@@ -568,6 +608,31 @@ export function shiftCells(wb: Workbook, sheetIndex: number, axis: 'row' | 'col'
     if (chart.points?.length) next.points = chart.points.flatMap(shiftStyle)
     return next
   })
+  const sheetLower = sheet.name.toLowerCase()
+  for (const owner of sheets) {
+    if (!owner.charts?.length) continue
+    owner.charts = owner.charts.map(chart => {
+      if (!isGraphChart(chart.type) || !chart.graph?.nodeRange || chart.range === '#REF!') return chart
+      const nodeSheetName = (chart.graph.nodeSheet || chart.sourceSheet || owner.name).toLowerCase()
+      if (nodeSheetName !== sheetLower) return chart
+      const nr = parseRange(chart.graph.nodeRange)
+      const nextNodeRange = adjust(chart.graph.nodeRange)
+      if (!nr || !nextNodeRange) return { ...chart, range: '#REF!' }
+      const graph = { ...chart.graph, nodeRange: nextNodeRange }
+      if (axis === 'col') {
+        const idCol = graph.nodeId ? columnIndexOf(graph.nodeId) : nr.start.col
+        const movedId = move({ row: nr.start.row, col: idCol })
+        if (!movedId) return { ...chart, range: '#REF!' }
+        if (graph.nodeId) graph.nodeId = columnName(movedId.col)
+        if (graph.nodeLabel) {
+          const movedLabel = move({ row: nr.start.row, col: columnIndexOf(graph.nodeLabel) })
+          if (!movedLabel) return { ...chart, range: '#REF!' }
+          graph.nodeLabel = columnName(movedLabel.col)
+        }
+      }
+      return { ...chart, graph }
+    })
+  }
   const frozen = axis === 'row' ? sheet.freeze.rows : sheet.freeze.cols
   if (frozen > at) {
     const next = count > 0 ? frozen + count : Math.max(at, frozen + count)
@@ -620,7 +685,16 @@ export function addSheet(wb: Workbook, name = nextSheetName(wb), rtl = false): n
 export function renameSheet(wb: Workbook, index: number, name: string) {
   const sheets = sheetsOf(wb)
   const from = sheets[index].name
+  const fromLower = from.toLowerCase()
   updateSourceCharts(sheets, sheets[index], chart => chart.sourceSheet ? { ...chart, sourceSheet: name } : chart)
+  for (const owner of sheets) {
+    if (!owner.charts?.length) continue
+    owner.charts = owner.charts.map(chart =>
+      chart.graph?.nodeSheet && chart.graph.nodeSheet.toLowerCase() === fromLower
+        ? { ...chart, graph: { ...chart.graph, nodeSheet: name } }
+        : chart,
+    )
+  }
   sheets[index].name = name
   for (const s of sheets) {
     for (const [ref, raw] of Object.entries(s.cells ?? {})) {
@@ -640,6 +714,16 @@ export function deleteSheet(wb: Workbook, index: number) {
     delete broken.sourceSheet
     return broken
   })
+  const removedLower = removed.name.toLowerCase()
+  for (const owner of sheets) {
+    if (!owner.charts?.length) continue
+    owner.charts = owner.charts.map(chart => {
+      if (chart.graph?.nodeSheet?.toLowerCase() !== removedLower) return chart
+      const graph = { ...chart.graph }
+      delete graph.nodeSheet
+      return { ...chart, range: '#REF!', graph }
+    })
+  }
   if (wb.active >= sheets.length || wb.active > index) wb.active = Math.max(0, wb.active - 1)
 }
 
