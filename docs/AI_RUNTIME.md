@@ -32,9 +32,9 @@ Rules for local AI CLI harnesses, AI provider plugins, Agent Skills, Chat persis
 
 ## Agent Skills (`SKILL.md` / `skills.md`)
 
-- All 7 bundled default skills ship inside bundled plugins enabled by default (`html-design` owns `document-designer`, `slide-design` owns `presentation-designer`, plus `writing-styles`, `dhivehi-thaana`, `plugin-builder`, `workspace-organizer`, and `writing-assistant`).
+- All 8 bundled default skills ship inside bundled plugins enabled by default (`html-design` owns `document-designer`, `slide-design` owns `presentation-designer`, plus `moodboard-designer`, `writing-styles`, `dhivehi-thaana`, `plugin-builder`, `workspace-organizer`, and `writing-assistant`).
 - Installed plugins can ship `skills/<name>/SKILL.md`. Writable user skills (`<appData>/skills/`) and optional read-only vault skills (`<vaultRoot>/.edzet/skills/`) keep precedence with `os.Root`-confined companion `references/` and `assets/` files.
-- Skills can declare `metadata.edzet-default-for` (e.g. `presentation`) so new manual-mode chats on matching document kinds preselect them automatically.
+- Skills can declare `metadata.edzet-default-for` (e.g. `presentation`) so new manual-mode chats on matching document kinds preselect them automatically. New Canvas chats preselect `moodboard-designer` while enabled. Its instructions apply only to mood boards and visual direction.
 - Chats have two skills modes (`skillMode`):
   - `manual` (default): only the skills the user selected apply (none when nothing is selected), their full `SKILL.md` instructions go straight into the prompt, and the run has no `edzet_list_skills`, `edzet_read_skill`, `edzet_read_skill_file`, or `edzet_toggle_skill` (not listed, not searchable, refused when called).
   - `auto`: lists the allowed skills at Level 1 and lets the model read only those.

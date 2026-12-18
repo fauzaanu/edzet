@@ -514,7 +514,7 @@ func TestPluginTools(t *testing.T) {
 	var listed page[plugins.Plugin]
 	// A new registry holds only the built-in plugins: Browser, HTML Design,
 	// OpenRouter, OpenRouter Voice, Whisper Voice and the skill plugins start enabled, the other starters disabled.
-	if err := json.Unmarshal(successful(t, session, "list_plugins", "{}"), &listed); err != nil || len(listed.Items) != 16 {
+	if err := json.Unmarshal(successful(t, session, "list_plugins", "{}"), &listed); err != nil || len(listed.Items) != 17 {
 		t.Fatalf("new registry: %+v, %v", listed, err)
 	}
 	for _, item := range listed.Items {
@@ -533,8 +533,8 @@ func TestPluginTools(t *testing.T) {
 	if _, err := manager.AddLocal(source); err != nil {
 		t.Fatal(err)
 	}
-	if err := json.Unmarshal(successful(t, session, "list_plugins", "{}"), &listed); err != nil || len(listed.Items) != 17 ||
-		listed.Items[16].ID != "word-count" || listed.Items[16].Source != plugins.SourceLocal || !listed.Items[16].Enabled {
+	if err := json.Unmarshal(successful(t, session, "list_plugins", "{}"), &listed); err != nil || len(listed.Items) != 18 ||
+		listed.Items[17].ID != "word-count" || listed.Items[17].Source != plugins.SourceLocal || !listed.Items[17].Enabled {
 		t.Fatalf("listed plugin: %+v, %v", listed, err)
 	}
 	var plugin plugins.Plugin

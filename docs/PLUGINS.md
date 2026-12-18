@@ -24,15 +24,16 @@ Every plugin API keeps these. A plugin cannot opt out of any of them.
 
 ---
 
-## Bundled plugins (16)
+## Bundled plugins (17)
 
-Edzet ships **16 bundled plugins**. **11 are enabled by default**: 7 own the 7 default Agent Skills (including `slide-design`, which ships declarative deck themes, layouts, starters and the `presentation-designer` skill), one adds the OpenRouter AI provider, one adds OpenRouter Voice cloud dictation, one adds offline Whisper Voice dictation, and one adds the embedded Edzet Browser; **5 are opt-in starters**. Bundled plugins cannot be removed or edited in place. Read their files in Plugins Studio or with `edzet_read_plugin_file`: they are working examples of the public API and use nothing else.
+Edzet ships **17 bundled plugins**. **12 are enabled by default**: 8 own the 8 default Agent Skills (including `slide-design`, which ships declarative deck themes, layouts, starters and the `presentation-designer` skill), one adds the OpenRouter AI provider, one adds OpenRouter Voice cloud dictation, one adds offline Whisper Voice dictation, and one adds the embedded Edzet Browser; **5 are opt-in starters**. Bundled plugins cannot be removed or edited in place. Read their files in Plugins Studio or with `edzet_read_plugin_file`: they are working examples of the public API and use nothing else.
 
 | Plugin | ID | Default | Adds |
 | --- | --- | --- | --- |
 | Browser | `browser` | Enabled | Embedded Chromium browser in a workspace tab or side pane, with isolated profiles (`default`, named persistent profiles, and ephemeral `incognito`), zoom, find-in-page, Take Control / Hand Back, a `Settings → Browser` page, and the 11 plugin-gated `edzet_browser_*` MCP tools. Downloads its Chromium runtime on demand. Turning it off tears down active tabs and hides the browser MCP tools without deleting the installed runtime or user profiles. |
 | HTML Design | `html-design` | Enabled | The HTML view and CSS editor (a document view that Edzet host-mounts its designer into), the masthead HTML toggle, the Design inline action, designed PDF export, the saved design as the base of HTML exports, the `edzet_get_document_design` / `edzet_update_document_design` MCP tools and the `document-designer` skill. Turning it off hides all of these and keeps every saved `html_css`. |
 | Slide Design | `slide-design` | Enabled | Declarative presentation design packs (`decks/themes/*.json`, `decks/layouts/*.json`, `decks/starters/*.json`) and the `presentation-designer` Agent Skill (`metadata: { edzet-default-for: "presentation" }`). Turning it off removes the pack themes, layouts, starters and skill while keeping core presentations and the `core:edzet` fallback theme working. |
+| Moodboard Designer | `moodboard-designer` | Enabled | The `moodboard-designer` Agent Skill for editable Canvas mood boards. It needs no plugin permissions. |
 | Writing Styles | `writing-styles` | Enabled | The `writing-styles` Agent Skill: registers and tones. |
 | Dhivehi & Thaana | `dhivehi-thaana` | Enabled | The `dhivehi-thaana` Agent Skill. |
 | Plugin Builder | `plugin-builder` | Enabled | The `plugin-builder` Agent Skill for writing plugins with AI. |

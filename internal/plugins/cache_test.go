@@ -251,7 +251,7 @@ func BenchmarkManagerList(b *testing.B) {
 			b.ReportAllocs()
 			b.RunParallel(func(pb *testing.PB) {
 				for pb.Next() {
-					if list, err := manager.List(); err != nil || len(list) != 16 {
+					if list, err := manager.List(); err != nil || len(list) != len(starterPlugins) {
 						b.Fatalf("List = %d, %v", len(list), err)
 					}
 					manager.IsEnabled("plugin-00")

@@ -1,0 +1,11 @@
+{
+  "apiVersion": 1,
+  "id": "moodboard-designer",
+  "name": "Moodboard Designer",
+  "version": "1.0.0",
+  "description": "Curate visual references and compose editable mood boards in Edzet Canvas.",
+  "author": "Edzet",
+  "icon": "Palette",
+  "entry": "index.js",
+  "permissions": []
+}

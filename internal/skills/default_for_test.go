@@ -125,3 +125,17 @@ Vault instructions.
 		}
 	}
 }
+
+func TestMoodboardDesignerCanvasDefault(t *testing.T) {
+	m := NewManager(t.TempDir(), nil, nil)
+	const name = "moodboard-designer"
+	if plugins.SkillOwner(name) != name || !slices.Equal(m.DefaultSkillsForKind("canvas"), []string{name}) {
+		t.Fatal("expected bundled Moodboard Designer for Canvas")
+	}
+	if _, err := m.Toggle(name, false); err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(m.DefaultSkillsForKind("canvas"), name) {
+		t.Fatal("disabled Moodboard Designer still selected")
+	}
+}

@@ -9,14 +9,14 @@ import (
 	"testing"
 )
 
-var skillPluginIDs = []string{HTMLDesign, SlideDesign, "dhivehi-thaana", "plugin-builder", "workspace-organizer", "writing-assistant", "writing-styles"}
+var skillPluginIDs = []string{HTMLDesign, SlideDesign, "dhivehi-thaana", "moodboard-designer", "plugin-builder", "workspace-organizer", "writing-assistant", "writing-styles"}
 
 func TestBundledSkillsBelongToPlugins(t *testing.T) {
 	var names []string
 	for _, item := range BundledSkills() {
 		names = append(names, item.Name)
 	}
-	want := []string{"dhivehi-thaana", "document-designer", "plugin-builder", "presentation-designer", "workspace-organizer", "writing-assistant", "writing-styles"}
+	want := []string{"dhivehi-thaana", "document-designer", "moodboard-designer", "plugin-builder", "presentation-designer", "workspace-organizer", "writing-assistant", "writing-styles"}
 	if !slices.Equal(names, want) {
 		t.Fatalf("BundledSkills = %v", names)
 	}
