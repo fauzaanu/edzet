@@ -13,7 +13,7 @@ func (s *Session) htmlPreview(ctx context.Context, ap activeProject, d model.Doc
 		return failure("denied")
 	}
 	switch d.Kind {
-	case model.DocumentBrowser, model.DocumentPresentation, model.DocumentSpreadsheet:
+	case model.DocumentBrowser, model.DocumentPresentation, model.DocumentSpreadsheet, model.DocumentCanvas:
 		return failure("denied")
 	}
 	caps := s.capsFor(ctx)

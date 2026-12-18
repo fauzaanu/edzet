@@ -156,30 +156,73 @@ internal class Screens(context: Context) : StudioUi(context) {
 
     fun connection(pairing: Pairing, online: Boolean, connecting: Boolean, warning: String,
                    back: (() -> Unit)?, retry: () -> Unit, forget: () -> Unit,
-                   activeProjectName: String = pairing.projectName) = column().apply {
+                   activeProjectName: String = pairing.projectName,
+                   retryAtMs: Long = 0L, failures: Int = 0) = column().apply {
+        val transport = TransportKind.fromOrigin(pairing.origin)
         addView(toolbar("Desktop connection", back), FULL, WRAP)
         if (connecting) progress()
         scroll().apply {
             notice(warning)
+            var statusCopy: android.widget.TextView? = null
             panel {
                 val symbol = when {
                     online -> R.drawable.pairing_connected
                     connecting -> R.drawable.ic_devices
                     else -> R.drawable.ic_offline
                 }
-                intro(symbol, "Edzet desktop", when {
+                val initialDesc = when {
                     online -> "Edzet Remote is connected to this computer."
                     connecting -> "Reconnecting…"
+                    retryAtMs > 0L -> {
+                        val secs = ((retryAtMs - android.os.SystemClock.elapsedRealtime() + 999L) / 1000L).coerceAtLeast(1L)
+                        "Offline · Retrying in ${secs}s…"
+                    }
                     else -> "Offline. Edzet will retry automatically. Your phone is still paired."
-                })
+                }
+                val headerRow = row().apply {
+                    addView(icon(symbol, p.accent, 44, pad = 10).apply {
+                        background = surface(androidx.core.graphics.ColorUtils.setAlphaComponent(ctx.getColor(R.color.solid), 26), 12)
+                    })
+                    addView(View(ctx), dp(12), 1)
+                    fill(column().apply {
+                        label("Edzet desktop", TypeScale.TitleLarge).apply {
+                            textSize = 15f
+                            letterSpacing = -.01f
+                            isAccessibilityHeading = true
+                        }
+                        space(3)
+                        statusCopy = copy(initialDesc)
+                    })
+                    accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+                }
+                addView(headerRow, FULL, WRAP)
+                if (!online && !connecting && retryAtMs > 0L) {
+                    val ticker = object : Runnable {
+                        override fun run() {
+                            val rem = retryAtMs - android.os.SystemClock.elapsedRealtime()
+                            if (rem > 0L) {
+                                val secs = ((rem + 999L) / 1000L).coerceAtLeast(1L)
+                                statusCopy?.text = "Offline · Retrying in ${secs}s…"
+                                headerRow.postDelayed(this, 1000L)
+                            } else {
+                                statusCopy?.text = "Reconnecting…"
+                            }
+                        }
+                    }
+                    headerRow.doOnAttach { headerRow.postDelayed(ticker, 1000L) }
+                    headerRow.doOnDetach { headerRow.removeCallbacks(ticker) }
+                }
                 space(if (compact) 8 else 16)
                 property(R.drawable.pairing_folder, "Active project", activeProjectName.ifBlank { "None open" }, project = true)
-                val relay = pairing.origin.startsWith("wss://")
-                property(if (relay) R.drawable.pairing_globe else R.drawable.pairing_wifi,
-                    "Connection", if (relay) "Remote tunnel" else "Local Wi-Fi")
+                property(if (transport != TransportKind.LOCAL_WIFI) R.drawable.pairing_globe else R.drawable.pairing_wifi,
+                    "Connection", transport.label)
                 divider()
                 space(12)
                 copy(access)
+            }
+            if (!online && transport == TransportKind.CLOUDFLARE_QUICK && failures >= 2) {
+                space(if (compact) 8 else 12)
+                copy("Quick Tunnels expire when Edzet restarts. Pair again on your desktop.", p.accent)
             }
             space(if (compact) 8 else 14)
             copy(if (online) "Follows desktop project switches. Stays paired when you quit Edzet."
@@ -263,11 +306,11 @@ internal class Detail(context: Context, private val doc: Document, private val p
             addView(View(ctx).apply { setBackgroundColor(p.line) }, FULL, dp(1))
         }
         fill(content)
-        if (doc.kind == "browser") return@apply
+        if (doc.kind == "browser" || mode == "canvas") return@apply
         addView(feedback, FULL, WRAP)
         addView(View(ctx).apply { setBackgroundColor(p.line) }, FULL, dp(1))
         addView(row().apply {
-            inset(8)
+            inset(8, 2, 2)
             if (doc.paged || doc.kind == "presentation") addView(workspaceModes(doc, mode, switch))
             fill(text(doc.metric, TypeScale.BodySmall, p.muted, 1).apply {
                 setPadding(dp(6), 0, dp(6), 0)
@@ -285,6 +328,15 @@ internal class Detail(context: Context, private val doc: Document, private val p
         content.fill(browser)
     }
 
+    fun showCanvas(reader: CanvasReader) {
+        loadingText = null
+        content.removeAllViews()
+        content.inset(0)
+        available = true
+        content.fill(reader)
+        busy(false)
+    }
+
     fun loading(stage: String = "Loading preview…") {
         available = false
         stale = false
@@ -292,7 +344,9 @@ internal class Detail(context: Context, private val doc: Document, private val p
         content.removeAllViews()
         content.inset(0)
         content.progress()
-        loadingText = message(stage)
+        val skeleton = if (mode == "canvas") skeletonCanvas(stage) else skeletonDocument(stage)
+        content.fill(skeleton)
+        loadingText = skeleton.findViewWithTag("skeleton_stage") as? android.widget.TextView
     }
 
     fun progressStatus(stage: String) {

@@ -109,7 +109,12 @@ internal class HistoryPanel(
         sheet.window?.apply {
             setBackgroundDrawable(surface(p.elevated, 14))
             setLayout(minOf(dp(620), ctx.resources.displayMetrics.widthPixels - dp(32)), WRAP)
-            setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+            if (android.os.Build.VERSION.SDK_INT >= 30) {
+                setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN)
+            } else {
+                @Suppress("DEPRECATION")
+                setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+            }
         }
     }
 

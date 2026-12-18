@@ -1,14 +1,18 @@
 package com.edzet.remote
 
 import android.Manifest
+import android.animation.ValueAnimator
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.View
 import android.view.WindowManager
+import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
@@ -123,7 +127,12 @@ class MainActivity : AppCompatActivity() {
     private var download: PageDownload? = null
     private var activePreviewRid: Long = 0L
     private var activeBrowserPanel: BrowserPanel? = null
+    private var activeCanvasReader: CanvasReader? = null
+    private var activeCanvasBoard: CanvasBoard? = null
+    private data class CanvasReturnEntry(val doc: Document, val camera: CanvasCamera)
+    private val canvasReturnStack = ArrayDeque<CanvasReturnEntry>()
     private var immersiveBrowser = false
+    private var retryAtMs = 0L
     private var lastInsetLeft = 0
     private var lastInsetTop = 0
     private var lastInsetRight = 0
@@ -223,11 +232,7 @@ class MainActivity : AppCompatActivity() {
         }
         setContentView(root)
 
-        val lightChrome = !Palette.of(this).dark
-        WindowInsetsControllerCompat(window, root).apply {
-            isAppearanceLightStatusBars = lightChrome
-            isAppearanceLightNavigationBars = lightChrome
-        }
+        syncSystemBars()
 
         ViewCompat.setOnApplyWindowInsetsListener(root) { view, windowInsets ->
             val barsAndCutout = windowInsets.getInsets(
@@ -256,6 +261,24 @@ class MainActivity : AppCompatActivity() {
             windowInsets
         }
         ViewCompat.requestApplyInsets(root)
+    }
+
+    private fun syncSystemBars() {
+        val lightChrome = !Palette.of(this).dark
+        WindowInsetsControllerCompat(window, root).apply {
+            isAppearanceLightStatusBars = lightChrome
+            isAppearanceLightNavigationBars = lightChrome
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        syncSystemBars()
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        syncSystemBars()
     }
 
     private fun setBrowserImmersive(enabled: Boolean, showSystemBars: Boolean = false) {
@@ -350,12 +373,16 @@ class MainActivity : AppCompatActivity() {
         download = null
         selected = null
         activeBrowserPanel = null
+        activeCanvasReader = null
+        activeCanvasBoard = null
+        canvasReturnStack.clear()
         if (immersiveBrowser) setBrowserImmersive(false)
         library = null
         filter = Filter()
         opening = false
         confirming = false
         failures = 0
+        retryAtMs = 0L
         saving = false
         closeCamera()
     }
@@ -376,6 +403,16 @@ class MainActivity : AppCompatActivity() {
         root.addView(view, FULL, FULL)
         if (browserFullscreen) {
             setBrowserImmersive(true)
+        } else if (scanner == null && ValueAnimator.areAnimatorsEnabled()) {
+            val shift = 8f * resources.displayMetrics.density
+            view.alpha = 0f
+            view.translationY = shift
+            view.animate()
+                .alpha(1f)
+                .translationY(0f)
+                .setDuration(140L)
+                .setInterpolator(DecelerateInterpolator(1.6f))
+                .start()
         }
     }
 
@@ -484,6 +521,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun online(next: Project) {
         failures = 0
+        retryAtMs = 0L
         if (project != null && project?.id != next.id) {
             destination.clearCaches()
         }
@@ -521,6 +559,8 @@ class MainActivity : AppCompatActivity() {
         download = null
         selected = null
         activeBrowserPanel = null
+        activeCanvasReader = null
+        activeCanvasBoard = null
         if (immersiveBrowser) setBrowserImmersive(false)
         uncertain = uncertain || opening
         opening = false
@@ -531,6 +571,7 @@ class MainActivity : AppCompatActivity() {
         }
         val delay = (1_000L shl failures.coerceAtMost(5)).coerceAtMost(30_000L)
         failures++
+        retryAtMs = SystemClock.elapsedRealtime() + delay
         main.removeCallbacks(retry)
         if (!confirming) {
             connection()
@@ -542,6 +583,7 @@ class MainActivity : AppCompatActivity() {
         val saved = pairing ?: return
         if (confirming || remote != null) return
         main.removeCallbacks(retry)
+        retryAtMs = 0L
         connection(connecting = true)
         // Reconnect always re-lists. A lost open acknowledgement is never replayed.
         connect(saved.invitation())
@@ -557,6 +599,9 @@ class MainActivity : AppCompatActivity() {
         documentId = null
         previewMode = null
         activeBrowserPanel = null
+        activeCanvasReader = null
+        activeCanvasBoard = null
+        canvasReturnStack.clear()
         if (immersiveBrowser) setBrowserImmersive(false)
         filter = Filter()
         destination.clearCaches()
@@ -646,7 +691,9 @@ class MainActivity : AppCompatActivity() {
         val activeName = if (online) project?.name.orEmpty() else saved.projectName
         show(ui.connection(saved, online, connecting,
             if (uncertain) "Open wasn’t confirmed. Check your desktop." else "",
-            back, ::reconnect, ::confirmForget, activeName), back)
+            back, ::reconnect, ::confirmForget, activeName,
+            retryAtMs = if (online || connecting) 0L else retryAtMs,
+            failures = failures), back)
     }
 
     private fun confirmForget() {
@@ -683,10 +730,14 @@ class MainActivity : AppCompatActivity() {
         download?.close()
         download = null
         selected = null
+        activeCanvasReader = null
+        activeCanvasBoard = null
+        canvasReturnStack.clear()
         documentId = null
         previewMode = null
         val list = Library(this, current, filter, { preview(it) }, ::refresh, { connection() },
-            { chat(null) }, ::sidebarAction, remote?.supports("projects") == true, ::openProjectSwitcher)
+            { chat(null) }, ::sidebarAction, remote?.supports("projects") == true, ::openProjectSwitcher,
+            online = remote != null)
         remote?.let(list::watchSidebar)
         library = list
         show(list.view())
@@ -842,21 +893,33 @@ class MainActivity : AppCompatActivity() {
 
     private fun preview(doc: Document, mode: String = when {
         doc.kind == "browser" -> "browser"
+        doc.kind == "canvas" -> "canvas"
         doc.paged && doc.design -> "design"
         doc.paged || doc.kind == "presentation" -> "pages"
         doc.kind == "spreadsheet" -> "workbook"
         else -> "preview"
-    }, relist: Boolean = false) {
+    }, relist: Boolean = false, restoredCamera: CanvasCamera? = null) {
         val current = project ?: return
         val link = remote ?: return
         cancelActivePreview()
         download?.close()
         download = null
+        activeCanvasReader = null
+        activeCanvasBoard = null
         documentId = doc.id
         previewMode = mode
         library = null
         project = current.copy(activeId = doc.id)
-        val page = Detail(this, doc, current, ::files, {
+        val leavePreview: () -> Unit = {
+            val prev = if (canvasReturnStack.isNotEmpty()) canvasReturnStack.removeLast() else null
+            if (prev != null) {
+                val latestCanvas = project?.files?.find { it.id == prev.doc.id } ?: prev.doc
+                preview(latestCanvas, "canvas", restoredCamera = prev.camera)
+            } else {
+                files()
+            }
+        }
+        val page = Detail(this, doc, current, leavePreview, {
             destination.cache.invalidateDocument(current.id, doc.id)
             preview(doc, mode, relist = true)
         }, { open(doc) }, { chat(doc, mode) }, mode, { preview(doc, it) })
@@ -867,7 +930,7 @@ class MainActivity : AppCompatActivity() {
                 remote = link,
                 project = current,
                 doc = doc,
-                onExit = ::files,
+                onExit = leavePreview,
                 onTrail = { preview(doc, "preview") },
                 onChat = { chat(doc, "browser") },
                 onToggleSystemBars = { showBars -> setBrowserImmersive(true, showSystemBars = showBars) },
@@ -875,21 +938,38 @@ class MainActivity : AppCompatActivity() {
             )
             activeBrowserPanel = panel
             page.live(panel)
-            show(page.view, { if (!panel.consumeBack()) files() }, browserFullscreen = true)
+            show(page.view, { if (!panel.consumeBack()) leavePreview() }, browserFullscreen = true)
             return
         }
-        page.loading(if (mode == "pages" || mode == "design") "Rendering on desktop…" else "Loading preview…")
-        show(page.view, ::files)
+        page.loading(when (mode) {
+            "pages", "design" -> "Rendering on desktop…"
+            "canvas" -> "Loading canvas…"
+            else -> "Loading preview…"
+        })
+        show(page.view, leavePreview)
         if (relist) return reload(doc, mode)
-        if (doc.kind != "browser") watchPreview(page, link, current, doc)
+        if (doc.kind != "browser") watchPreview(page, link, current, doc, mode)
         link.whenIdle {
-            if (selected === page && remote === link) loadPreview(page, link, current, doc, mode)
+            if (selected === page && remote === link) loadPreview(page, link, current, doc, mode, restoredCamera)
         }
     }
 
     // Keep the current page and zoom while someone saves on desktop.
     // Use lightweight docState op when supported, falling back to list on legacy desktop.
-    private fun watchPreview(page: Detail, link: Remote, current: Project, doc: Document) {
+    private fun watchPreview(page: Detail, link: Remote, current: Project, doc: Document, mode: String) {
+        var knownVersion = doc.version
+        var knownUpdatedAt = doc.updatedAt
+        fun handleUpdate(nextVersion: Int, nextUpdatedAt: String) {
+            if (mode == "canvas" && activeCanvasReader != null) {
+                if (activeCanvasReader?.isGesturing == true) return
+                knownVersion = nextVersion
+                knownUpdatedAt = nextUpdatedAt
+                destination.cache.invalidateDocument(current.id, doc.id)
+                reloadCanvasInPlace(page, link, current, doc.copy(version = nextVersion, updatedAt = nextUpdatedAt))
+            } else {
+                page.busy(false, "New version saved · Refresh")
+            }
+        }
         val check = object : Runnable {
             override fun run() {
                 if (selected !== page || remote !== link) return
@@ -917,10 +997,10 @@ class MainActivity : AppCompatActivity() {
                             refresh()
                             return@send
                         }
-                        val v = result.optInt("version", doc.version)
+                        val v = result.optInt("version", knownVersion)
                         val updatedAt = result.optString("updatedAt")
-                        if (v != doc.version || (updatedAt.isNotEmpty() && updatedAt != doc.updatedAt)) {
-                            page.busy(false, "New version saved · Refresh")
+                        if (v != knownVersion || (updatedAt.isNotEmpty() && updatedAt != knownUpdatedAt)) {
+                            handleUpdate(v, updatedAt.ifEmpty { knownUpdatedAt })
                         }
                     }
                     return
@@ -943,8 +1023,8 @@ class MainActivity : AppCompatActivity() {
                         project = latest
                         files()
                         library?.notice("This file is no longer available.")
-                    } else if (file.version != doc.version || file.updatedAt != doc.updatedAt) {
-                        page.busy(false, "New version saved · Refresh")
+                    } else if (file.version != knownVersion || file.updatedAt != knownUpdatedAt) {
+                        handleUpdate(file.version, file.updatedAt)
                     }
                 }
             }
@@ -953,7 +1033,18 @@ class MainActivity : AppCompatActivity() {
         page.view.doOnDetach { page.view.removeCallbacks(check) }
     }
 
-    private fun loadPreview(page: Detail, link: Remote, current: Project, doc: Document, mode: String) {
+    private fun loadPreview(
+        page: Detail,
+        link: Remote,
+        current: Project,
+        doc: Document,
+        mode: String,
+        restoredCamera: CanvasCamera? = null,
+    ) {
+        if (mode == "canvas") {
+            loadCanvas(page, link, current, doc, restoredCamera)
+            return
+        }
         if (mode == "pages" || mode == "design") {
             if (link.supports("pages_v2")) {
                 loadPagesProgressive(page, link, current, doc, mode)
@@ -1244,6 +1335,200 @@ class MainActivity : AppCompatActivity() {
             }
         }
         activePreviewRid = wbRid
+    }
+
+    private fun loadCanvas(
+        page: Detail,
+        link: Remote,
+        current: Project,
+        doc: Document,
+        restoredCamera: CanvasCamera? = null,
+    ) {
+        fun mountBoard(board: CanvasBoard) {
+            if (selected !== page || remote !== link) return
+            activeCanvasBoard = board
+            val reader = CanvasReader(
+                context = this,
+                initialBoard = board,
+                actionsEnabled = true,
+                onOpenFile = { targetDocId ->
+                    val proj = project ?: current
+                    val target = proj.files.find { it.id == targetDocId }
+                    if (target != null) {
+                        val savedCam = activeCanvasReader?.camera() ?: CanvasCamera()
+                        canvasReturnStack.addLast(CanvasReturnEntry(doc.copy(version = board.version.takeIf { it > 0 } ?: doc.version), savedCam))
+                        preview(target)
+                    } else {
+                        activeCanvasReader?.showStatus("Linked file isn’t available in this project.", error = true)
+                    }
+                },
+                onOpenOnDesktop = { targetDocId ->
+                    val proj = project ?: current
+                    val target = proj.files.find { it.id == targetDocId } ?: Document(targetDocId, "", "note")
+                    link.whenIdle {
+                        if (remote !== link) return@whenIdle
+                        link.send("open", proj, target) { res ->
+                            if (selected !== page) return@send
+                            if (!res.optBoolean("ok") && res.optString("error") == "project_changed") {
+                                handleProjectChanged()
+                                return@send
+                            }
+                            activeCanvasReader?.showStatus(
+                                if (res.optBoolean("ok")) "Opened on desktop" else "Couldn’t open on desktop.",
+                                error = !res.optBoolean("ok"),
+                            )
+                        }
+                    }
+                },
+                onAddNote = { text, color ->
+                    sendCanvasAction(page, link, current, doc, "addNote", text, color, null)
+                },
+                onEditNote = { objId, text, color ->
+                    sendCanvasAction(page, link, current, doc, "editNote", text, color, objId)
+                },
+            )
+            activeCanvasReader = reader
+            page.showCanvas(reader)
+            if (restoredCamera != null) {
+                reader.setCamera(restoredCamera, animated = false)
+            }
+        }
+
+        val cached = destination.cache.getCanvas(current.id, doc.id, doc.version)
+        if (cached != null) {
+            io.execute {
+                val parsed = runCatching { parseCanvasBoardJson(cached) }.getOrNull()
+                main.post {
+                    if (selected !== page || remote !== link) return@post
+                    if (parsed != null && parsed.ok) {
+                        mountBoard(parsed)
+                    } else {
+                        destination.cache.invalidateDocument(current.id, doc.id)
+                        loadCanvas(page, link, current, doc, restoredCamera)
+                    }
+                }
+            }
+            return
+        }
+
+        var reqRid = 0L
+        reqRid = link.sendRich("canvas", current, doc) { reply ->
+            if (activePreviewRid == reqRid) activePreviewRid = 0L
+            if (selected !== page || remote !== link) return@sendRich
+            val json = reply.json
+            if (!json.optBoolean("ok")) {
+                when (json.optString("error")) {
+                    "project_changed" -> handleProjectChanged()
+                    "denied" -> { files(); refresh() }
+                    else -> page.show(json)
+                }
+                return@sendRich
+            }
+            val raw = json.toString()
+            io.execute {
+                val board = runCatching { parseCanvasBoardJson(raw) }.getOrNull()
+                if (board != null && board.ok) {
+                    val v = board.version.takeIf { it > 0 } ?: doc.version
+                    destination.cache.putCanvas(current.id, doc.id, v, raw)
+                    if (v != doc.version) destination.cache.putCanvas(current.id, doc.id, doc.version, raw)
+                }
+                main.post {
+                    if (selected !== page || remote !== link) return@post
+                    if (board == null || !board.ok) page.show(JSONObject())
+                    else mountBoard(board)
+                }
+            }
+        }
+        activePreviewRid = reqRid
+    }
+
+    private fun reloadCanvasInPlace(
+        page: Detail,
+        link: Remote,
+        current: Project,
+        doc: Document,
+        focusObjectId: String? = null,
+        statusMessage: String = "",
+    ) {
+        link.whenIdle {
+            if (selected !== page || remote !== link) return@whenIdle
+            link.sendRich("canvas", current, doc) { reply ->
+                if (selected !== page || remote !== link) return@sendRich
+                val json = reply.json
+                if (!json.optBoolean("ok")) {
+                    if (json.optString("error") == "project_changed") handleProjectChanged()
+                    return@sendRich
+                }
+                val raw = json.toString()
+                io.execute {
+                    val board = runCatching { parseCanvasBoardJson(raw) }.getOrNull()
+                    if (board != null && board.ok) {
+                        val v = board.version.takeIf { it > 0 } ?: doc.version
+                        destination.cache.putCanvas(current.id, doc.id, v, raw)
+                    }
+                    main.post {
+                        if (selected !== page || remote !== link || board == null || !board.ok) return@post
+                        activeCanvasBoard = board
+                        val reader = activeCanvasReader
+                        if (reader != null) {
+                            reader.updateBoard(board, preserveCamera = true, focusObjectId = focusObjectId)
+                            if (statusMessage.isNotEmpty()) reader.showStatus(statusMessage)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun sendCanvasAction(
+        page: Detail,
+        link: Remote,
+        current: Project,
+        doc: Document,
+        kind: String,
+        text: String,
+        color: String,
+        objectId: String?,
+    ) {
+        val boardVersion = activeCanvasBoard?.version?.takeIf { it > 0 } ?: doc.version
+        activeCanvasReader?.showStatus(if (kind == "addNote") "Adding note…" else "Saving note…")
+        val fields = linkedMapOf<String, Any>(
+            "version" to boardVersion,
+            "kind" to kind,
+            "text" to text,
+            "color" to color,
+        )
+        if (!objectId.isNullOrEmpty()) fields["objectId"] = objectId
+        link.whenIdle {
+            if (selected !== page || remote !== link) return@whenIdle
+            link.sendRich("canvasAction", current, doc, fields = fields) { reply ->
+                if (selected !== page || remote !== link) return@sendRich
+                val json = reply.json
+                if (json.optBoolean("ok")) {
+                    destination.cache.invalidateDocument(current.id, doc.id)
+                    val newVersion = json.optInt("version", boardVersion)
+                    val newObjectId = if (kind == "addNote") json.optString("objectId").takeIf { it.isNotEmpty() } else null
+                    reloadCanvasInPlace(
+                        page = page,
+                        link = link,
+                        current = current,
+                        doc = doc.copy(version = newVersion),
+                        focusObjectId = newObjectId,
+                    )
+                    return@sendRich
+                }
+                when (json.optString("error")) {
+                    "project_changed" -> handleProjectChanged()
+                    "conflict" -> {
+                        destination.cache.invalidateDocument(current.id, doc.id)
+                        reloadCanvasInPlace(page, link, current, doc, statusMessage = "Canvas changed on desktop · Updated")
+                    }
+                    "denied", "read_only" -> activeCanvasReader?.showStatus("Read-only or access denied on desktop.", error = true)
+                    "corrupt" -> activeCanvasReader?.showStatus("Canvas couldn’t be modified.", error = true)
+                    else -> activeCanvasReader?.showStatus("Couldn’t save note. Check your desktop.", error = true)
+                }
+            }
+        }
     }
 
     private fun open(doc: Document) {

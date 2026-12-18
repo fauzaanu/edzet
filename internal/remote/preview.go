@@ -2,10 +2,12 @@ package remote
 
 import (
 	"context"
+	"fmt"
 	"strconv"
 	"strings"
 	"unicode/utf8"
 
+	"edzet/internal/canvas"
 	"edzet/internal/docmodel"
 	"edzet/internal/model"
 	"edzet/internal/presentations"
@@ -33,6 +35,12 @@ func preview(ctx context.Context, d model.Document) []byte {
 		}
 		p.Format = "slides"
 		p.deck(ctx, deck)
+	case model.DocumentCanvas:
+		if len(d.Body) > 8<<20 {
+			return failure("too_large")
+		}
+		p.Format = "document"
+		p.canvasBoard(d)
 	default:
 		p.Format = "document"
 		body := p.excerpt(d.Body, 64<<10)
@@ -291,5 +299,50 @@ func (p *savedPreview) workbook(ctx context.Context, wb *spreadsheets.Workbook) 
 			out.Rows = append(out.Rows, cells)
 		}
 		p.Sheets = append(p.Sheets, out)
+	}
+}
+
+func (p *savedPreview) canvasBoard(d model.Document) {
+	parsed := canvas.ParseBody(d.Body)
+	if parsed.Corrupt {
+		p.Blocks = append(p.Blocks, previewBlock{
+			Kind: "paragraph",
+			Runs: []previewRun{{Text: "Canvas board could not be parsed.", Italic: true}},
+		})
+		return
+	}
+	summary := canvas.Summary(parsed.Scene)
+	if summary.ObjectCount == 0 {
+		p.Blocks = append(p.Blocks, previewBlock{
+			Kind: "paragraph",
+			Runs: []previewRun{{Text: "Empty canvas board.", Italic: true}},
+		})
+		return
+	}
+	unit := "items"
+	if summary.ObjectCount == 1 {
+		unit = "item"
+	}
+	p.Blocks = append(p.Blocks, previewBlock{
+		Kind:  "heading",
+		Level: 2,
+		Runs:  []previewRun{{Text: fmt.Sprintf("Canvas board (%d %s)", summary.ObjectCount, unit), Bold: true}},
+	})
+	rawText := catalogText(canvas.ExtractSearchText(d.Body))
+	added := 0
+	for _, line := range strings.Split(rawText, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		if added >= 12 {
+			p.Truncated = true
+			break
+		}
+		p.Blocks = append(p.Blocks, previewBlock{
+			Kind: "paragraph",
+			Runs: []previewRun{{Text: p.excerpt(line, 256)}},
+		})
+		added++
 	}
 }

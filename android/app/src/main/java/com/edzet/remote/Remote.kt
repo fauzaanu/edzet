@@ -36,7 +36,36 @@ internal data class DesktopProject(
 
 internal data class Reply(val json: JSONObject, val binary: ByteArray? = null)
 
-internal val CLIENT_CAPS = listOf("gzip", "bin", "mux", "pages_v2", "wb_v2", "chat_delta", "browser_v2", "projects")
+internal val CLIENT_CAPS = listOf("gzip", "bin", "mux", "pages_v2", "wb_v2", "chat_delta", "browser_v2", "projects", "canvas_v1")
+
+internal enum class TransportKind(val label: String) {
+    LOCAL_WIFI("Local Wi-Fi"),
+    CLOUDFLARE_QUICK("Cloudflare Quick Tunnel"),
+    SECURE_TUNNEL("Cloudflare / Secure Tunnel");
+
+    companion object {
+        fun hostFromOrigin(origin: String): String {
+            val trimmed = origin.trim()
+            val afterScheme = trimmed.substringAfter("://", "")
+            if (afterScheme.isEmpty()) return ""
+            val authority = afterScheme.substringBefore('/').substringBefore('?').substringBefore('#')
+            val hostPort = authority.substringAfterLast('@')
+            return if (hostPort.startsWith("[")) {
+                hostPort.substringAfter('[').substringBefore(']')
+            } else {
+                hostPort.substringBefore(':')
+            }.trim().lowercase()
+        }
+
+        fun fromOrigin(origin: String): TransportKind {
+            val trimmed = origin.trim().lowercase()
+            if (trimmed.startsWith("ws://") || trimmed.startsWith("http://")) return LOCAL_WIFI
+            val host = hostFromOrigin(trimmed)
+            if (host == "trycloudflare.com" || host.endsWith(".trycloudflare.com")) return CLOUDFLARE_QUICK
+            return if (trimmed.startsWith("wss://") || trimmed.startsWith("https://")) SECURE_TUNNEL else LOCAL_WIFI
+        }
+    }
+}
 
 internal fun JSONObject.project(): Project {
     val noProject = optBoolean("noProject", false)
@@ -170,6 +199,7 @@ internal class Remote(invitation: Invitation, private val lost: () -> Unit) {
 
     // A LAN connection must go straight to the scanned IP, even when the
     // device has an HTTP proxy. All messages still use the encrypted channel.
+    val transportKind = TransportKind.fromOrigin(invitation.endpoint)
     val relay = invitation.endpoint.startsWith("wss://")
     private val transport = if (!relay)
         client.newBuilder().proxy(java.net.Proxy.NO_PROXY).build() else client

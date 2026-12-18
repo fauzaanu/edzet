@@ -157,6 +157,8 @@ type command struct {
 	Kind     string  `json:"kind"`
 	FolderID string  `json:"folderId"`
 	Value    string  `json:"value"`
+	ObjectID string  `json:"objectId,omitempty"`
+	Color    string  `json:"color,omitempty"`
 }
 
 func (q command) onlySidebarFields() bool {
@@ -218,6 +220,8 @@ func (s *Session) action(ctx context.Context, q command, bin []byte) []byte {
 	bad := failure("unavailable")
 	answer := map[string]any{"ok": true}
 	switch q.Op {
+	case "canvasAction":
+		return s.handleCanvasAction(ctx, q)
 	case "chatRename", "chatArchive", "chatRestore", "chatArchived":
 		return s.chatHistoryAction(ctx, ap, q)
 	case "chatSettings":

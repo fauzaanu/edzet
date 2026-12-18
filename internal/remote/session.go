@@ -20,7 +20,7 @@ import (
 
 type Navigate func(ctx context.Context, projectID, documentID string) error
 
-var serverCaps = []string{"gzip", "bin", "mux", "pages_v2", "wb_v2", "chat_delta", "browser_v2", "projects"}
+var serverCaps = []string{"gzip", "bin", "mux", "pages_v2", "wb_v2", "chat_delta", "browser_v2", "projects", "canvas_v1"}
 
 type peerCaps struct {
 	gzip      bool
@@ -31,6 +31,7 @@ type peerCaps struct {
 	chatDelta bool
 	browserV2 bool
 	projects  bool
+	canvasV1  bool
 }
 
 type activeProject struct {
@@ -188,6 +189,8 @@ func (s *Session) setCaps(ctx context.Context, list []string) {
 			c.browserV2 = true
 		case "projects":
 			c.projects = true
+		case "canvas_v1":
+			c.canvasV1 = true
 		}
 	}
 	s.mu.Lock()
@@ -336,7 +339,7 @@ func (s *Session) handleCommand(ctx context.Context, req command, bin []byte) []
 	// background ops (list, sidebar, messages, search, browser, workbookSlice)
 	// must never abort an in-progress chunk transfer.
 	switch req.Op {
-	case "source", "html", "preview", "pages", "design", "workbook", "open":
+	case "source", "html", "preview", "pages", "design", "workbook", "canvas", "open":
 		s.clearPages(ctx)
 	}
 	switch req.Op {
@@ -350,7 +353,7 @@ func (s *Session) handleCommand(ctx context.Context, req command, bin []byte) []
 			return failure("invalid")
 		}
 		return s.handleSwitchProject(ctx, req)
-	case "rename", "duplicate", "move", "reorder":
+	case "rename", "duplicate", "move", "reorder", "canvasAction":
 		if req.Offset != 0 || req.Version <= 0 {
 			return failure("invalid")
 		}
@@ -420,6 +423,8 @@ func (s *Session) handleCommand(ctx context.Context, req command, bin []byte) []
 			return fail
 		}
 		return s.docState(ctx, ap, req.DocumentID)
+	case "canvas":
+		return s.handleCanvas(ctx, req)
 	case "open", "source", "html", "workbook", "workbookSlice", "preview", "pages", "design", "pagesStart", "chunk":
 		if req.DocumentID == "" {
 			s.clearPages(ctx)

@@ -158,6 +158,12 @@ func (s *Session) sidebarCreate(ctx context.Context, ap activeProject, kind, tit
 		}
 		wb, err := s.workspace.CreateSpreadsheet(ctx, app.CreateSpreadsheetRequest{ProjectID: ap.project.ID, FolderID: folder, Title: title})
 		return s.sidebarResult(ctx, ap, "documentId", wb.ID, wb.Version, err)
+	case "canvas":
+		if fail := s.sidebarActive(ctx, ap); fail != nil {
+			return fail
+		}
+		board, err := s.workspace.CreateCanvas(ctx, ap.project.ID, folder, title)
+		return s.sidebarResult(ctx, ap, "documentId", board.ID, int(board.Version), err)
 	case "note", "presentation", "browser":
 	default:
 		return failure("denied")

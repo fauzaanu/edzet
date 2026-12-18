@@ -52,7 +52,7 @@ func (s *Session) dropPages() {
 }
 
 func (s *Session) startPages(ctx context.Context, ap activeProject, d model.Document, mode string) []byte {
-	if d.Kind == model.DocumentBrowser || d.Kind == model.DocumentPresentation || d.Kind == model.DocumentSpreadsheet {
+	if d.Kind == model.DocumentBrowser || d.Kind == model.DocumentPresentation || d.Kind == model.DocumentSpreadsheet || d.Kind == model.DocumentCanvas {
 		return failure("denied")
 	}
 	if len(d.Body) > 2<<20 {
@@ -235,7 +235,7 @@ func (s *Session) startPagesV2(ctx context.Context, ap activeProject, d model.Do
 	if mode != "pages" && mode != "design" {
 		return failure("invalid")
 	}
-	if d.Kind == model.DocumentBrowser || d.Kind == model.DocumentSpreadsheet {
+	if d.Kind == model.DocumentBrowser || d.Kind == model.DocumentSpreadsheet || d.Kind == model.DocumentCanvas {
 		return failure("denied")
 	}
 	if d.Kind == model.DocumentPresentation {
@@ -475,7 +475,7 @@ func (s *Session) getPageV2(ctx context.Context, ap activeProject, req command) 
 	if req.Version > 0 && info.Version != req.Version {
 		return failure("denied")
 	}
-	if info.Kind == model.DocumentBrowser || info.Kind == model.DocumentSpreadsheet {
+	if info.Kind == model.DocumentBrowser || info.Kind == model.DocumentSpreadsheet || info.Kind == model.DocumentCanvas {
 		return failure("denied")
 	}
 	if info.Kind == model.DocumentPresentation && mode != "pages" {

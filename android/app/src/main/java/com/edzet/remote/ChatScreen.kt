@@ -185,9 +185,30 @@ internal class ChatScreen(
     private var history = ChatHistory()
     private val deltaState = ChatDeltaState()
     private var threadTitle = "New chat"
-    private val bar = HistoryHeader(ctx, project.name, { showHistory() }, { select(null) }, back)
+    private val bar = HistoryHeader(
+        context = ctx,
+        project = file?.displayTitle?.takeIf { it.isNotBlank() } ?: project.name,
+        history = { showHistory() },
+        fresh = { select(null) },
+        close = back,
+        contextIcon = file?.fileType?.symbol ?: R.drawable.ic_folder,
+        contextKind = if (file != null) file.fileType.label else "Project",
+    )
     private val body = column().apply { inset(0, 16, 24) }
     private val scroll = TranscriptScroll(ctx, body)
+    private val jumpToBottom = icon(R.drawable.ic_down, p.ink, 36, pad = 9).apply {
+        background = surface(p.elevated, 18, p.line)
+        elevation = dp(4).toFloat()
+        foreground = feedback()
+        contentDescription = "Scroll to latest message"
+        tooltipText = "Scroll to latest"
+        visibility = View.GONE
+        setOnClickListener {
+            tapHaptic(it)
+            scroll.smoothScrollTo(0, body.height)
+            visibility = View.GONE
+        }
+    }
     private val activity = column()
     private fun activityView(events: List<ChatActivity>) =
         ActivityViews(ctx, history.expandedGroups).render(events)
@@ -296,7 +317,22 @@ internal class ChatScreen(
     fun view(resume: ChatSnapshot? = null): View = column().apply {
         setBackgroundColor(p.canvas)
         addView(bar.view, FULL, WRAP)
-        fill(scroll)
+        val transcriptFrame = android.widget.FrameLayout(ctx).apply {
+            addView(scroll, android.widget.FrameLayout.LayoutParams(FULL, FULL))
+            addView(jumpToBottom, android.widget.FrameLayout.LayoutParams(dp(36), dp(36), android.view.Gravity.BOTTOM or android.view.Gravity.END).apply {
+                marginEnd = dp(14)
+                bottomMargin = dp(12)
+            })
+        }
+        scroll.onScrollEdgeChanged = { nearBottom ->
+            val scrollable = body.height > scroll.height + dp(64)
+            jumpToBottom.visibility = if (scrollable && !nearBottom && (history.messages.isNotEmpty() || running)) {
+                View.VISIBLE
+            } else {
+                View.GONE
+            }
+        }
+        fill(transcriptFrame)
         addView(composerPanel(composer, notice, retry, picker, submit, tools), FULL, WRAP)
         if (resume != null && resume.projectId == project.id && resume.documentId == file?.id) {
             thread = resume.active.id
@@ -426,7 +462,7 @@ internal class ChatScreen(
     private fun refreshChoices() {
         body.removeAllViews()
         ready = false
-        body.label("Loading chats…", color = p.muted)
+        body.addView(skeletonChatList("Loading chats…"), FULL, WRAP)
         request("threads", mapOf("cursor" to "")) { reply ->
             updateProviders(reply)
             if (thread.isNotEmpty()) loadMessages() else {
@@ -675,7 +711,7 @@ internal class ChatScreen(
         error()
         body.removeAllViews()
         if (choice == null) refreshChoices() else {
-            body.label("Loading messages…", color = p.muted)
+            body.addView(skeletonChatList("Loading messages…"), FULL, WRAP)
             loadMessages()
         }
     }

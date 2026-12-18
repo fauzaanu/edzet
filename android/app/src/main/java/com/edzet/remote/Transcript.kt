@@ -1,5 +1,7 @@
 package com.edzet.remote
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Typeface
 import android.view.Gravity
@@ -8,6 +10,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.core.graphics.ColorUtils
+import androidx.core.view.doOnDetach
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -16,6 +19,7 @@ import kotlin.math.roundToLong
 
 internal class TranscriptScroll(context: Context, body: LinearLayout) : ScrollView(context) {
     private val unit = resources.displayMetrics.density
+    var onScrollEdgeChanged: ((nearBottom: Boolean) -> Unit)? = null
 
     init {
         isFillViewport = true
@@ -23,6 +27,11 @@ internal class TranscriptScroll(context: Context, body: LinearLayout) : ScrollVi
     }
 
     fun nearBottom() = getChildAt(0).height - height - scrollY < 48 * unit
+
+    override fun onScrollChanged(l: Int, t: Int, oldl: Int, oldt: Int) {
+        super.onScrollChanged(l, t, oldl, oldt)
+        onScrollEdgeChanged?.invoke(nearBottom())
+    }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val width = MeasureSpec.getSize(widthMeasureSpec)
@@ -43,6 +52,7 @@ internal class TranscriptScroll(context: Context, body: LinearLayout) : ScrollVi
         super.onLayout(changed, l, t, r, b)
         if (followResize) scrollTo(0, getChildAt(0).height)
         followResize = false
+        onScrollEdgeChanged?.invoke(nearBottom())
     }
 }
 
@@ -206,21 +216,61 @@ internal fun StudioUi.transcriptReply(source: String): View {
         for ((open, close) in fences.chunked(2)) {
             val before = source.substring(offset, open.range.first).trim('\r', '\n')
             appendProse(before)
+            val lang = source.substring(open.range.first + 3, open.range.last + 1).trim()
             val literal = source.substring(open.range.last + 1, close.range.first)
                 .removePrefix("\r").removePrefix("\n").removeSuffix("\n").removeSuffix("\r")
-            appendBlock(text(literal).apply {
-                textSize = 12.5f
-                typeface = Typeface.MONOSPACE
-                textDirection = View.TEXT_DIRECTION_LTR
-                background = surface(p.container, 10)
-                setPadding(dp(14), dp(10), dp(14), dp(10))
-                setTextIsSelectable(true)
-            })
+            appendBlock(codeBlockView(literal, lang))
             offset = close.range.last + 1
         }
         val tail = source.substring(offset).trimStart('\r', '\n')
         appendProse(tail)
     }
+}
+
+private fun StudioUi.codeBlockView(literal: String, language: String): View = column().apply {
+    layoutDirection = View.LAYOUT_DIRECTION_LTR
+    background = surface(p.container, 10, p.line)
+    val copyBtn = text("Copy", TypeScale.BodySmall, p.muted, 1).apply {
+        typeface = Typeface.create(Typeface.DEFAULT, 500, false)
+        gravity = Gravity.CENTER
+        minHeight = dp(28)
+        setPadding(dp(10), dp(4), dp(10), dp(4))
+        background = surface(p.elevated, 6, p.line)
+        foreground = feedback()
+        contentDescription = "Copy code"
+        tooltipText = "Copy code"
+    }
+    val revert = Runnable {
+        copyBtn.text = "Copy"
+        copyBtn.setTextColor(p.muted)
+    }
+    copyBtn.setOnClickListener {
+        val clipboard = ctx.getSystemService(ClipboardManager::class.java)
+        clipboard?.setPrimaryClip(ClipData.newPlainText("Code", literal))
+        tapHaptic(it)
+        copyBtn.text = "Copied"
+        copyBtn.setTextColor(p.accent)
+        copyBtn.removeCallbacks(revert)
+        copyBtn.postDelayed(revert, 1500L)
+    }
+    copyBtn.doOnDetach { copyBtn.removeCallbacks(revert) }
+
+    addView(row().apply {
+        setPadding(dp(12), dp(6), dp(8), dp(4))
+        fill(text(language.ifBlank { "code" }, TypeScale.BodySmall, p.quiet, 1).apply {
+            typeface = Typeface.MONOSPACE
+            textSize = 11f
+        })
+        addView(copyBtn, WRAP, WRAP)
+    }, FULL, WRAP)
+    addView(View(ctx).apply { setBackgroundColor(p.line) }, FULL, dp(1))
+    addView(text(literal).apply {
+        textSize = 12.5f
+        typeface = Typeface.MONOSPACE
+        textDirection = View.TEXT_DIRECTION_LTR
+        setPadding(dp(14), dp(8), dp(14), dp(10))
+        setTextIsSelectable(true)
+    }, FULL, WRAP)
 }
 
 // Reuse the document tokenizer so escaped pipes and inline code survive.

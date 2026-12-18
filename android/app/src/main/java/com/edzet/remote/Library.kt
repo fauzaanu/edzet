@@ -23,6 +23,7 @@ internal class Library(
     private val action: (String, String, String) -> Unit = { _, _, _ -> },
     private val canSwitchProjects: Boolean = false,
     private val switchProjects: (View) -> Unit = {},
+    private val online: Boolean = true,
 ) : StudioUi(context) {
     private val ui = ProjectCard(ctx, project)
     private val prefs = ctx.getSharedPreferences("edzet.files-view", Context.MODE_PRIVATE)
@@ -187,12 +188,29 @@ internal class Library(
             chatTool.visibility = if (project.noProject) View.GONE else View.VISIBLE
             topBarChat = chatTool
             addView(chatTool)
-            addView(ui.tool(R.drawable.ic_monitor, "Connection", 44) { connection() })
-        }, FULL, dp(43))
+            val connBtn = ui.tool(R.drawable.ic_monitor, "Connection", 44) { connection() }
+            val connWrapper = android.widget.FrameLayout(ctx).apply {
+                addView(connBtn, android.widget.FrameLayout.LayoutParams(dp(44), dp(40), android.view.Gravity.CENTER))
+                if (online) {
+                    val dot = View(ctx).apply {
+                        background = android.graphics.drawable.GradientDrawable().apply {
+                            shape = android.graphics.drawable.GradientDrawable.OVAL
+                            setColor(if (p.dark) 0xff4ade80.toInt() else 0xff16a34a.toInt())
+                            setStroke(dp(1), p.canvas)
+                        }
+                    }
+                    addView(dot, android.widget.FrameLayout.LayoutParams(dp(8), dp(8), android.view.Gravity.TOP or android.view.Gravity.END).apply {
+                        topMargin = dp(8)
+                        marginEnd = dp(9)
+                    })
+                }
+            }
+            addView(connWrapper, dp(44), dp(40))
+        }, FULL, dp(40))
         addView(View(ctx).apply { setBackgroundColor(p.line) }, FULL, dp(1))
         val bar = searchBar()
         searchBarView = bar
-        addView(bar, FULL, dp(43))
+        addView(bar, FULL, dp(40))
         announcement.apply {
             visibility = View.GONE
             maxLines = 4
@@ -212,8 +230,8 @@ internal class Library(
             })
         }
         panel.addView(header, FULL, WRAP)
-        panel.addView(files, FULL, WRAP)
-        addView(panel, android.widget.LinearLayout.LayoutParams(FULL, WRAP).apply {
+        panel.addView(files, android.widget.LinearLayout.LayoutParams(FULL, 0, 1f))
+        addView(panel, android.widget.LinearLayout.LayoutParams(FULL, 0, 1f).apply {
             leftMargin = dp(6)
             rightMargin = dp(6)
         })

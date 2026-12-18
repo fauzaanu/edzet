@@ -5,7 +5,7 @@ import java.io.File
 import java.util.Base64
 import org.json.JSONObject
 
-internal val Document.paged get() = kind != "browser" && kind != "presentation" && kind != "spreadsheet"
+internal val Document.paged get() = kind != "browser" && kind != "presentation" && kind != "spreadsheet" && kind != "canvas"
 
 internal fun createUnlinkedPdfFd(cache: File, bytes: ByteArray): ParcelFileDescriptor {
     require(bytes.size >= 5 && bytes.copyOfRange(0, 5).decodeToString() == "%PDF-")

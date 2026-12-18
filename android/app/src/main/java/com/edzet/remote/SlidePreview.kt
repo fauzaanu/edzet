@@ -8,10 +8,12 @@ import android.graphics.Typeface
 import android.graphics.drawable.InsetDrawable
 import android.view.GestureDetector
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -26,8 +28,23 @@ internal class SlidePreview(context: Context, slides: JSONArray, truncated: Bool
     private val ui = StudioUi(context)
     private val deck = List(slides.length()) { Slide(slides.getJSONObject(it)) }
     private val pane = ui.column()
+    private val countLabel = ui.text(
+        if (deck.size == 1) "1 slide" else "${deck.size} slides",
+        TypeScale.BodySmall,
+        ui.p.muted,
+    )
+    private val paneDivider = View(context).apply { setBackgroundColor(ui.p.line) }
     private val strip = ui.column()
     private val scroll = ScrollView(context)
+    private val hStrip = ui.row()
+    private val hScroll = HorizontalScrollView(context).apply {
+        isHorizontalScrollBarEnabled = false
+        visibility = GONE
+    }
+    private val truncatedNote = if (truncated) ui.text("Showing part of this file", TypeScale.BodySmall, ui.p.muted).apply {
+        setPadding(ui.dp(10), ui.dp(6), ui.dp(6), ui.dp(6))
+    } else null
+
     private val canvasView = SlideImage(context, deck.first())
     private val solid = context.getColor(R.color.solid)
     private val selectedRowBg = ui.surface(ColorUtils.setAlphaComponent(solid, 26), 6)
@@ -84,16 +101,18 @@ internal class SlidePreview(context: Context, slides: JSONArray, truncated: Bool
     }
     private val dividerView = View(context).apply { setBackgroundColor(ui.p.line) }
     private var current = -1
+    private var portraitStripMode = false
 
     init {
         layoutDirection = LAYOUT_DIRECTION_LTR
         orientation = HORIZONTAL
         setBackgroundColor(ui.p.canvas)
-        pane.addView(ui.text(if (deck.size == 1) "1 slide" else "${deck.size} slides",
-            TypeScale.BodySmall, ui.p.muted).apply {
-            setPadding(ui.dp(10), ui.dp(8), ui.dp(6), ui.dp(8))
-        })
-        pane.addView(View(context).apply { setBackgroundColor(ui.p.line) }, FULL, ui.dp(1))
+
+        countLabel.setPadding(ui.dp(10), ui.dp(8), ui.dp(6), ui.dp(8))
+        pane.addView(countLabel, FULL, WRAP)
+        pane.addView(paneDivider, FULL, ui.dp(1))
+
+        // Vertical rail thumbnails (landscape / tablet / square)
         strip.setPadding(ui.dp(5), ui.dp(9), ui.dp(6), ui.dp(19))
         deck.forEachIndexed { index, slide ->
             val option = ui.row().apply {
@@ -103,7 +122,10 @@ internal class SlidePreview(context: Context, slides: JSONArray, truncated: Bool
                 contentDescription = "Slide ${index + 1} of ${deck.size}"
                 isFocusable = true
                 foreground = ui.feedback()
-                setOnClickListener { select(index) }
+                setOnClickListener {
+                    performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    select(index)
+                }
                 addView(ui.text("${index + 1}", TypeScale.BodySmall, ui.p.muted).apply {
                     textAlignment = TEXT_ALIGNMENT_GRAVITY
                     gravity = Gravity.END
@@ -111,7 +133,6 @@ internal class SlidePreview(context: Context, slides: JSONArray, truncated: Bool
                     setPadding(0, ui.dp(2), ui.dp(5), 0)
                     importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
                 }, ui.dp(26), WRAP)
-                // Reserve the 2dp outline outside the 28dp gutter and slide bounds.
                 addView(SlideImage(context, slide, ui.dp(2)).apply {
                     background = unselectedRingBg
                 }, FULL, WRAP)
@@ -120,11 +141,42 @@ internal class SlidePreview(context: Context, slides: JSONArray, truncated: Bool
         }
         scroll.addView(strip, FULL, WRAP)
         pane.addView(scroll, LayoutParams(FULL, 0, 1f))
-        if (truncated) pane.addView(ui.text("Showing part of this file", TypeScale.BodySmall, ui.p.muted).apply {
-            setPadding(ui.dp(10), ui.dp(6), ui.dp(6), ui.dp(6))
-        })
+
+        // Horizontal bottom strip thumbnails (portrait phone: ~45% larger slides!)
+        hStrip.setPadding(ui.dp(10), ui.dp(6), ui.dp(10), ui.dp(6))
+        deck.forEachIndexed { index, slide ->
+            val option = ui.column().apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                minimumWidth = ui.dp(84)
+                setPadding(ui.dp(4), ui.dp(3), ui.dp(4), ui.dp(3))
+                contentDescription = "Slide ${index + 1} of ${deck.size}"
+                isFocusable = true
+                foreground = ui.feedback()
+                setOnClickListener {
+                    performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    select(index)
+                }
+                addView(SlideImage(context, slide, ui.dp(2)).apply {
+                    background = unselectedRingBg
+                }, ui.dp(92), WRAP)
+                addView(ui.text("${index + 1}", TypeScale.BodySmall, ui.p.muted).apply {
+                    gravity = Gravity.CENTER
+                    textAlignment = TEXT_ALIGNMENT_CENTER
+                    typeface = normalTypeface
+                    setPadding(0, ui.dp(3), 0, 0)
+                    importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+                }, WRAP, WRAP)
+            }
+            hStrip.addView(option, LayoutParams(WRAP, WRAP).apply { marginEnd = ui.dp(6) })
+        }
+        hScroll.addView(hStrip, WRAP, WRAP)
+        pane.addView(hScroll, LayoutParams(FULL, WRAP))
+
+        truncatedNote?.let { pane.addView(it, FULL, WRAP) }
+
         addView(pane, ui.dp(124), FULL)
         addView(dividerView, ui.dp(1), FULL)
+
         stage.setBackgroundColor(if (ui.p.dark) 0xff141518.toInt() else 0xffebedf2.toInt())
         stage.setWillNotDraw(false)
         val initialInset = ui.dp(if (context.resources.configuration.screenWidthDp <= 560) 10 else 18)
@@ -135,13 +187,61 @@ internal class SlidePreview(context: Context, slides: JSONArray, truncated: Bool
         select(0)
     }
 
+    private fun applyStripMode(portrait: Boolean) {
+        if (portraitStripMode == portrait) return
+        portraitStripMode = portrait
+        scroll.visibility = if (portrait) GONE else VISIBLE
+        hScroll.visibility = if (portrait) VISIBLE else GONE
+        paneDivider.visibility = if (portrait) GONE else VISIBLE
+        countLabel.setPadding(ui.dp(12), ui.dp(if (portrait) 6 else 8), ui.dp(12), ui.dp(if (portrait) 2 else 8))
+        updateOptionStates()
+    }
+
+    private fun updateOptionStates() {
+        for (i in deck.indices) {
+            val isSel = i == current
+            val vOpt = strip.getChildAt(i) as LinearLayout
+            vOpt.isSelected = !portraitStripMode && isSel
+            vOpt.background = if (isSel) selectedRowBg else null
+            val vNum = vOpt.getChildAt(0) as TextView
+            vNum.setTextColor(if (isSel) ui.p.accent else ui.p.muted)
+            vNum.typeface = if (isSel) boldTypeface else normalTypeface
+            vOpt.getChildAt(1).background = if (isSel) selectedRingBg else unselectedRingBg
+
+            val hOpt = hStrip.getChildAt(i) as LinearLayout
+            hOpt.isSelected = portraitStripMode && isSel
+            hOpt.background = if (isSel) selectedRowBg else null
+            hOpt.getChildAt(0).background = if (isSel) selectedRingBg else unselectedRingBg
+            val hNum = hOpt.getChildAt(1) as TextView
+            hNum.setTextColor(if (isSel) ui.p.accent else ui.p.muted)
+            hNum.typeface = if (isSel) boldTypeface else normalTypeface
+        }
+    }
+
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val width = MeasureSpec.getSize(widthMeasureSpec)
         val height = MeasureSpec.getSize(heightMeasureSpec)
+        val portrait = height > width && width <= ui.dp(520)
+        applyStripMode(portrait)
+
+        val dividerSize = ui.dp(1)
+        if (portrait) {
+            val inset = ui.dp(8)
+            if (stage.paddingLeft != inset) stage.setPadding(inset, inset, inset, inset)
+            val wSpec = MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY)
+            pane.measure(wSpec, MeasureSpec.makeMeasureSpec(height, MeasureSpec.AT_MOST))
+            val paneH = pane.measuredHeight.coerceAtMost((height * 0.28f).roundToInt().coerceAtLeast(ui.dp(96)))
+            pane.measure(wSpec, MeasureSpec.makeMeasureSpec(paneH, MeasureSpec.EXACTLY))
+            dividerView.measure(wSpec, MeasureSpec.makeMeasureSpec(dividerSize, MeasureSpec.EXACTLY))
+            val stageH = (height - paneH - dividerSize).coerceAtLeast(0)
+            stage.measure(wSpec, MeasureSpec.makeMeasureSpec(stageH, MeasureSpec.EXACTLY))
+            setMeasuredDimension(width, height)
+            return
+        }
+
         val rail = if (width <= ui.dp(440)) ui.dp(124)
             else (width * .23f).roundToInt().coerceIn(ui.dp(152), ui.dp(194))
-        val dividerW = ui.dp(1)
-        val paneW = (rail - dividerW).coerceAtLeast(0)
+        val paneW = (rail - dividerSize).coerceAtLeast(0)
         val stageW = (width - rail).coerceAtLeast(0)
         val inset = ui.dp(if (width <= ui.dp(560)) 10 else 18)
         if (stage.paddingLeft != inset) {
@@ -149,29 +249,27 @@ internal class SlidePreview(context: Context, slides: JSONArray, truncated: Bool
         }
         val hSpec = MeasureSpec.makeMeasureSpec(height, MeasureSpec.getMode(heightMeasureSpec))
         pane.measure(MeasureSpec.makeMeasureSpec(paneW, MeasureSpec.EXACTLY), hSpec)
-        dividerView.measure(MeasureSpec.makeMeasureSpec(dividerW, MeasureSpec.EXACTLY), hSpec)
+        dividerView.measure(MeasureSpec.makeMeasureSpec(dividerSize, MeasureSpec.EXACTLY), hSpec)
         stage.measure(MeasureSpec.makeMeasureSpec(stageW, MeasureSpec.EXACTLY), hSpec)
         setMeasuredDimension(width, height)
     }
 
     override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+        val w = r - l
         val h = b - t
+        if (portraitStripMode) {
+            val stageH = stage.measuredHeight
+            val divH = dividerView.measuredHeight
+            stage.layout(0, 0, w, stageH)
+            dividerView.layout(0, stageH, w, stageH + divH)
+            pane.layout(0, stageH + divH, w, h)
+            return
+        }
         val paneW = pane.measuredWidth
         val divW = dividerView.measuredWidth
         pane.layout(0, 0, paneW, h)
         dividerView.layout(paneW, 0, paneW + divW, h)
-        stage.layout(paneW + divW, 0, r - l, h)
-    }
-
-    private fun styleOption(i: Int, selected: Boolean) {
-        if (i !in 0 until strip.childCount) return
-        val option = strip.getChildAt(i) as LinearLayout
-        option.isSelected = selected
-        option.background = if (selected) selectedRowBg else null
-        val number = option.getChildAt(0) as TextView
-        number.setTextColor(if (selected) ui.p.accent else ui.p.muted)
-        number.typeface = if (selected) boldTypeface else normalTypeface
-        option.getChildAt(1).background = if (selected) selectedRingBg else unselectedRingBg
+        stage.layout(paneW + divW, 0, w, h)
     }
 
     private fun select(index: Int) {
@@ -179,14 +277,24 @@ internal class SlidePreview(context: Context, slides: JSONArray, truncated: Bool
         val prev = current
         if (next == prev) return
         current = next
-        if (prev >= 0) styleOption(prev, false)
-        styleOption(current, true)
-        val option = strip.getChildAt(current)
-        if (option.top < scroll.scrollY) scroll.scrollTo(0, option.top - ui.dp(10))
-        else if (option.bottom > scroll.scrollY + scroll.height)
-            scroll.scrollTo(0, option.bottom - scroll.height + ui.dp(10))
+        updateOptionStates()
+        countLabel.text = if (portraitStripMode) {
+            "Slide ${current + 1} of ${deck.size}"
+        } else {
+            if (deck.size == 1) "1 slide" else "${deck.size} slides"
+        }
+        val vOption = strip.getChildAt(current)
+        if (vOption.top < scroll.scrollY) scroll.scrollTo(0, vOption.top - ui.dp(10))
+        else if (vOption.bottom > scroll.scrollY + scroll.height)
+            scroll.scrollTo(0, vOption.bottom - scroll.height + ui.dp(10))
+
+        val hOption = hStrip.getChildAt(current)
+        if (hOption.left < hScroll.scrollX) hScroll.smoothScrollTo((hOption.left - ui.dp(12)).coerceAtLeast(0), 0)
+        else if (hOption.right > hScroll.scrollX + hScroll.width)
+            hScroll.smoothScrollTo(hOption.right - hScroll.width + ui.dp(12), 0)
+
         canvasView.slide = deck[current]
-        canvasView.contentDescription = "${option.contentDescription}\n${deck[current].description}".trim()
+        canvasView.contentDescription = "${vOption.contentDescription}\n${deck[current].description}".trim()
         canvasView.requestLayout()
         canvasView.invalidate()
         stage.invalidate()
@@ -202,7 +310,8 @@ internal class SlidePreview(context: Context, slides: JSONArray, truncated: Bool
                 else -> return super.dispatchKeyEvent(event)
             }
             select(target)
-            strip.getChildAt(current).requestFocus()
+            val activeStrip = if (portraitStripMode) hStrip else strip
+            activeStrip.getChildAt(current).requestFocus()
             return true
         }
         return super.dispatchKeyEvent(event)

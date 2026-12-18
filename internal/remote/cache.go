@@ -39,6 +39,13 @@ type htmlCacheKey struct {
 	allowGzip bool
 }
 
+type canvasCacheKey struct {
+	projectID string
+	docID     string
+	version   int64
+	allowGzip bool
+}
+
 type workbookCacheKey struct {
 	projectID string
 	docID     string

@@ -8,12 +8,18 @@ import android.widget.ScrollView
 import android.widget.TextView
 
 internal fun StudioUi.workspaceTool(symbol: Int, label: String, click: () -> Unit) =
-    icon(symbol, p.muted, 48, pad = 16).apply {
+    icon(symbol, p.muted, 42, pad = 13).apply {
+        layoutParams = android.widget.LinearLayout.LayoutParams(dp(44), dp(42))
         contentDescription = label
         isFocusable = true
         tooltipText = label
-        foreground = InsetDrawable(feedback(), dp(10))
-        setOnClickListener { if (isAttachedToWindow) click() }
+        foreground = InsetDrawable(feedback(), dp(6))
+        setOnClickListener {
+            if (isAttachedToWindow) {
+                tapHaptic(it)
+                click()
+            }
+        }
     }
 
 // The visible 24dp status controls sit inside larger touch targets.
@@ -21,12 +27,12 @@ internal fun StudioUi.workspaceButton(label: String, symbol: Int, selector: Bool
     text(label, TypeScale.LabelLarge, lines = 1).apply {
         gravity = Gravity.CENTER
         textAlignment = View.TEXT_ALIGNMENT_CENTER
-        minHeight = dp(48)
+        minHeight = dp(42)
         isFocusable = true
-        minWidth = dp(if (selector) 84 else 48)
-        background = InsetDrawable(surface(p.pill, 6, if (selector) p.line else p.fieldLine), 0, dp(12), 0, dp(12))
-        foreground = InsetDrawable(feedback(), 0, dp(12), 0, dp(12))
-        setPadding(dp(8), dp(14), dp(8), dp(14))
+        minWidth = dp(if (selector) 80 else 44)
+        background = InsetDrawable(surface(p.pill, 6, if (selector) p.line else p.fieldLine), 0, dp(9), 0, dp(9))
+        foreground = InsetDrawable(feedback(), 0, dp(9), 0, dp(9))
+        setPadding(dp(8), dp(11), dp(8), dp(11))
         val glyph = ctx.getDrawable(symbol)!!.mutate().apply {
             setTint(p.ink)
             val size = dp(if (selector) 12 else 14)

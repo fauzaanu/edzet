@@ -13,7 +13,8 @@ internal class Filter(var query: String = "", var first: Int = 0) {
 
 internal enum class ProjectFileType(val label: String, val kind: String) {
     DOC("Document", "note"), PPT("Presentation", "presentation"),
-    SHEET("Spreadsheet", "spreadsheet"), WEB("Browser", "browser")
+    SHEET("Spreadsheet", "spreadsheet"), WEB("Browser", "browser"),
+    CANVAS("Canvas", "canvas")
 }
 
 internal val Document.fileType get() = ProjectFileType.entries.firstOrNull { it.kind == kind } ?: ProjectFileType.DOC

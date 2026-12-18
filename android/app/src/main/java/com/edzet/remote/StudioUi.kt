@@ -9,9 +9,11 @@ import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.InsetDrawable
 import android.graphics.drawable.LayerDrawable
+import android.graphics.drawable.RippleDrawable
 import android.graphics.drawable.StateListDrawable
 import android.text.TextUtils
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
@@ -108,11 +110,99 @@ internal open class StudioUi(val ctx: Context) {
         if (border != 0) setStroke(dp(1), border)
     }
 
-    fun feedback() = StateListDrawable().apply {
-        addState(intArrayOf(-android.R.attr.state_enabled), surface(Color.TRANSPARENT, 8))
-        addState(intArrayOf(android.R.attr.state_pressed), surface(p.pressed, 8))
-        addState(intArrayOf(android.R.attr.state_focused), surface(Color.TRANSPARENT, 8, p.focusRing))
-        addState(intArrayOf(android.R.attr.state_hovered), surface(p.hover, 8))
+    fun feedback(): Drawable {
+        val state = StateListDrawable().apply {
+            addState(intArrayOf(-android.R.attr.state_enabled), surface(Color.TRANSPARENT, 8))
+            addState(intArrayOf(android.R.attr.state_focused), surface(Color.TRANSPARENT, 8, p.focusRing))
+            addState(intArrayOf(android.R.attr.state_hovered), surface(p.hover, 8))
+        }
+        return RippleDrawable(ColorStateList.valueOf(p.pressed), state, surface(Color.WHITE, 8))
+    }
+
+    fun tapHaptic(view: View) {
+        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+    }
+
+    fun skeletonBlock(heightDp: Int, radiusDp: Int = 8, widthFraction: Float = 1f): View {
+        val tint = ColorUtils.setAlphaComponent(p.ink, if (p.dark) 22 else 15)
+        return View(ctx).apply {
+            background = surface(tint, radiusDp)
+            layoutParams = LinearLayout.LayoutParams(
+                if (widthFraction >= 0.99f) FULL else (ctx.resources.displayMetrics.widthPixels * widthFraction).toInt().coerceAtLeast(dp(64)),
+                dp(heightDp),
+            )
+        }
+    }
+
+    fun skeletonDocument(stage: String = "Loading preview…"): LinearLayout = column().apply {
+        inset(20, 22, 20)
+        addView(skeletonBlock(20, 6, 0.56f))
+        space(14)
+        addView(skeletonBlock(12, 6, 0.92f))
+        space(8)
+        addView(skeletonBlock(12, 6, 0.84f))
+        space(8)
+        addView(skeletonBlock(12, 6, 0.72f))
+        space(18)
+        addView(skeletonBlock(120, 12, 1f))
+        space(16)
+        addView(skeletonBlock(12, 6, 0.88f))
+        space(8)
+        addView(skeletonBlock(12, 6, 0.64f))
+        if (stage.isNotBlank()) {
+            space(20)
+            addView(text(stage, TypeScale.BodySmall, p.muted).apply {
+                gravity = Gravity.CENTER
+                textAlignment = View.TEXT_ALIGNMENT_CENTER
+                accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+                tag = "skeleton_stage"
+            }, FULL, WRAP)
+        }
+    }
+
+    fun skeletonCanvas(stage: String = "Loading canvas…"): LinearLayout = column().apply {
+        inset(18, 22, 18)
+        addView(row().apply {
+            addView(skeletonBlock(96, 12, 0.44f), LinearLayout.LayoutParams(0, dp(96), 1f))
+            addView(View(ctx), dp(12), 1)
+            addView(skeletonBlock(96, 12, 0.44f), LinearLayout.LayoutParams(0, dp(96), 1f))
+        }, FULL, WRAP)
+        space(14)
+        addView(skeletonBlock(136, 14, 1f))
+        space(14)
+        addView(row().apply {
+            addView(skeletonBlock(82, 12, 0.35f), LinearLayout.LayoutParams(0, dp(82), 1f))
+            addView(View(ctx), dp(12), 1)
+            addView(skeletonBlock(82, 12, 0.55f), LinearLayout.LayoutParams(0, dp(82), 1.4f))
+        }, FULL, WRAP)
+        if (stage.isNotBlank()) {
+            space(20)
+            addView(text(stage, TypeScale.BodySmall, p.muted).apply {
+                gravity = Gravity.CENTER
+                textAlignment = View.TEXT_ALIGNMENT_CENTER
+                accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+                tag = "skeleton_stage"
+            }, FULL, WRAP)
+        }
+    }
+
+    fun skeletonChatList(stage: String = "Loading messages…"): LinearLayout = column().apply {
+        inset(4, 10, 10)
+        for (i in 0 until 3) {
+            if (i > 0) space(16)
+            addView(row().apply {
+                gravity = if (i % 2 == 0) Gravity.END else Gravity.START
+                addView(skeletonBlock(if (i % 2 == 0) 38 else 56, 12, if (i % 2 == 0) 0.52f else 0.78f))
+            }, FULL, WRAP)
+        }
+        if (stage.isNotBlank()) {
+            space(16)
+            addView(text(stage, TypeScale.BodySmall, p.muted).apply {
+                gravity = Gravity.CENTER
+                textAlignment = View.TEXT_ALIGNMENT_CENTER
+                accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+            }, FULL, WRAP)
+        }
     }
 
     fun text(value: String, style: TypeScale = TypeScale.BodyMedium,

@@ -6,13 +6,14 @@ import (
 	"strings"
 
 	"edzet/internal/browser/trail"
+	"edzet/internal/canvas"
 	"edzet/internal/model"
 	"edzet/internal/presentations"
 	"edzet/internal/spreadsheets"
 )
 
 func language(d model.Document) string {
-	if d.Kind == model.DocumentBrowser || d.Kind == model.DocumentSpreadsheet || d.Kind == model.DocumentPresentation {
+	if d.Kind == model.DocumentBrowser || d.Kind == model.DocumentSpreadsheet || d.Kind == model.DocumentPresentation || d.Kind == model.DocumentCanvas {
 		return ""
 	}
 	if d.Direction == model.DirectionRTL {
@@ -35,6 +36,8 @@ func metric(d model.Document) string {
 		unit, n = "slide", len(deck.Slides)
 	case model.DocumentSpreadsheet:
 		unit, n = "sheet", len(spreadsheets.FromStored(d.Body).Sheets)
+	case model.DocumentCanvas:
+		unit, n = "item", len(canvas.ParseBody(d.Body).Scene.Objects)
 	default:
 		n = len(strings.Fields(d.Body))
 	}

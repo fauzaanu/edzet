@@ -1,5 +1,6 @@
 package com.edzet.remote
 
+import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -15,6 +16,7 @@ import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import android.view.View
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.animation.DecelerateInterpolator
 import android.widget.OverScroller
 import java.io.File
 import java.util.concurrent.Executors
@@ -96,12 +98,30 @@ internal class PageReader private constructor(
     private val badgeHeight = maxOf(22 * density, label.descent() - label.ascent() + 4 * density)
     private val gap = 24 * density + badgeHeight
     private val badge = RectF()
+    private val pillRect = RectF()
     private val shadowRect = RectF()
     private val skeletonRect = RectF()
 
     // Pre-allocated paints — zero allocations and zero setShadowLayer() in onDraw().
     private val badgeFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = if (palette.dark) palette.container else palette.canvas
+    }
+    private val pillFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = if (palette.dark) 0xd81f2228.toInt() else 0xe6ffffff.toInt()
+    }
+    private val pillBorder = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = density
+        color = palette.bezel
+    }
+    private val pillText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = palette.ink
+        textSize = android.util.TypedValue.applyDimension(
+            android.util.TypedValue.COMPLEX_UNIT_SP, 12f, resources.displayMetrics
+        )
+        typeface = android.graphics.Typeface.create(android.graphics.Typeface.DEFAULT, 600, false)
+        textAlign = Paint.Align.CENTER
+        fontFeatureSettings = "tnum"
     }
     private val badgeBorder = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
@@ -126,6 +146,10 @@ internal class PageReader private constructor(
     private var yOffset = 0f
     private var rendering = false
     private var closed = false
+    private var zoomAnimator: ValueAnimator? = null
+    private var scrollPillAlpha = 0f
+    private var scrollPillFade: ValueAnimator? = null
+    private val hideScrollPill = Runnable { fadeOutScrollPill() }
     private val fling = OverScroller(context)
     private val maxX get() = width * (zoom - 1)
     private val maxY get() = maxOf(0f, (pages.lastOrNull()?.bottom ?: 0f) * zoom + bottom - height)
@@ -288,6 +312,57 @@ internal class PageReader private constructor(
                 }
             }
         }
+
+        // Subtle floating "Page X / N" pill during scroll
+        if (scrollPillAlpha > 0.01f && pages.size > 1) {
+            val activePage = currentViewportPage()
+            val text = "Page ${activePage + 1} / ${pages.size}"
+            val tw = pillText.measureText(text)
+            val pw = tw + 24f * density
+            val ph = 28f * density
+            val topY = 12f * density
+            pillRect.set((width - pw) / 2f, topY, (width + pw) / 2f, topY + ph)
+            val a = (scrollPillAlpha * 255f).toInt().coerceIn(0, 255)
+            pillFill.alpha = (a * 0.90f).toInt()
+            pillBorder.alpha = (a * 0.45f).toInt()
+            pillText.alpha = a
+            canvas.drawRoundRect(pillRect, ph / 2f, ph / 2f, pillFill)
+            canvas.drawRoundRect(pillRect, ph / 2f, ph / 2f, pillBorder)
+            canvas.drawText(text, pillRect.centerX(), pillRect.centerY() - (pillText.ascent() + pillText.descent()) / 2f, pillText)
+        }
+    }
+
+    private fun currentViewportPage(): Int {
+        val midWorldY = (yOffset + height * 0.4f) / zoom
+        for ((i, rect) in pages.withIndex()) {
+            if (midWorldY <= rect.bottom + gap * 0.5f) return i
+        }
+        return (pages.size - 1).coerceAtLeast(0)
+    }
+
+    private fun pokeScrollPill() {
+        if (pages.size <= 1) return
+        scrollPillFade?.cancel()
+        scrollPillAlpha = 1f
+        removeCallbacks(hideScrollPill)
+        postDelayed(hideScrollPill, 1100L)
+    }
+
+    private fun fadeOutScrollPill() {
+        scrollPillFade?.cancel()
+        if (!ValueAnimator.areAnimatorsEnabled()) {
+            scrollPillAlpha = 0f
+            invalidate()
+            return
+        }
+        scrollPillFade = ValueAnimator.ofFloat(scrollPillAlpha, 0f).apply {
+            duration = 240L
+            addUpdateListener {
+                scrollPillAlpha = it.animatedValue as Float
+                invalidate()
+            }
+            start()
+        }
     }
 
     private fun drawPlaceholder(canvas: Canvas, rect: RectF, index: Int) {
@@ -420,7 +495,37 @@ internal class PageReader private constructor(
         move((xOffset + x) * factor - x, (yOffset + y) * factor - y)
     }
 
+    private fun animateScale(targetZoom: Float, focusX: Float, focusY: Float) {
+        zoomAnimator?.cancel()
+        val endZoom = targetZoom.coerceIn(1f, 4f)
+        if (!ValueAnimator.areAnimatorsEnabled()) {
+            scale(endZoom, focusX, focusY)
+            return
+        }
+        val startZoom = zoom
+        val startX = xOffset
+        val startY = yOffset
+        val factor = endZoom / startZoom
+        val endX = ((startX + focusX) * factor - focusX).coerceIn(0f, width * (endZoom - 1f))
+        val endMaxY = maxOf(0f, (pages.lastOrNull()?.bottom ?: 0f) * endZoom + bottom - height)
+        val endY = ((startY + focusY) * factor - focusY).coerceIn(0f, endMaxY)
+        zoomAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 220L
+            interpolator = DecelerateInterpolator(2f)
+            addUpdateListener { anim ->
+                val t = anim.animatedValue as Float
+                zoom = startZoom + (endZoom - startZoom) * t
+                move(startX + (endX - startX) * t, startY + (endY - startY) * t, animate = true)
+            }
+            start()
+        }
+    }
+
     private val pinch = ScaleGestureDetector(context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+        override fun onScaleBegin(detector: ScaleGestureDetector): Boolean {
+            zoomAnimator?.cancel()
+            return true
+        }
         override fun onScale(d: ScaleGestureDetector): Boolean {
             scale(zoom * d.scaleFactor, d.focusX, d.focusY)
             return true
@@ -430,18 +535,23 @@ internal class PageReader private constructor(
 
     private val gestures = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
         override fun onDown(e: MotionEvent): Boolean {
+            zoomAnimator?.cancel()
             fling.forceFinished(true)
             return true
         }
         override fun onDoubleTap(e: MotionEvent): Boolean {
-            scale(if (zoom > 1f) 1f else 2f, e.x, e.y)
+            animateScale(if (zoom > 1.05f) 1f else 2f, e.x, e.y)
             return true
         }
         override fun onScroll(e: MotionEvent?, end: MotionEvent, dx: Float, dy: Float): Boolean {
-            if (!pinch.isInProgress) move(xOffset + dx, yOffset + dy)
+            if (!pinch.isInProgress) {
+                pokeScrollPill()
+                move(xOffset + dx, yOffset + dy)
+            }
             return true
         }
         override fun onFling(e: MotionEvent?, end: MotionEvent, vx: Float, vy: Float): Boolean {
+            pokeScrollPill()
             fling.fling(xOffset.toInt(), yOffset.toInt(), -vx.toInt(), -vy.toInt(), 0, maxX.toInt(), 0, maxY.toInt())
             postInvalidateOnAnimation()
             return true
@@ -450,6 +560,7 @@ internal class PageReader private constructor(
 
     override fun computeScroll() {
         if (fling.computeScrollOffset()) {
+            pokeScrollPill()
             move(fling.currX.toFloat(), fling.currY.toFloat(), animate = true)
         }
     }
@@ -483,6 +594,9 @@ internal class PageReader private constructor(
 
     override fun onDetachedFromWindow() {
         closed = true
+        zoomAnimator?.cancel()
+        scrollPillFade?.cancel()
+        removeCallbacks(hideScrollPill)
         val cancel = cancelRequest
         if (cancel != null) {
             for (rid in inFlightRids.values) cancel(rid)

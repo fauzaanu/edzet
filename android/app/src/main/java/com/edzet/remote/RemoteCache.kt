@@ -37,6 +37,15 @@ internal class RemoteCache(private val maxBytes: Int = 32 shl 20) {
     fun getJson(key: Key): String? = (map[key] as? Entry.Json)?.raw
 
     @Synchronized
+    fun getCanvas(projectId: String, docId: String, version: Int): String? =
+        getJson(Key(projectId, docId, version, "canvas"))
+
+    @Synchronized
+    fun putCanvas(projectId: String, docId: String, version: Int, raw: String) {
+        put(Key(projectId, docId, version, "canvas"), Entry.Json(raw))
+    }
+
+    @Synchronized
     fun getPagesManifest(key: Key): Entry.PagesManifest? = map[key] as? Entry.PagesManifest
 
     @Synchronized

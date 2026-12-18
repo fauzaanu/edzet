@@ -23,6 +23,7 @@ internal val ProjectFileType.symbol get() = when (this) {
     ProjectFileType.PPT -> R.drawable.tree_presentation
     ProjectFileType.SHEET -> R.drawable.tree_sheet
     ProjectFileType.WEB -> R.drawable.tree_globe
+    ProjectFileType.CANVAS -> R.drawable.tree_canvas
 }
 
 internal class ProjectCard(context: Context, var project: Project) : StudioUi(context) {
@@ -148,8 +149,8 @@ internal class ProjectCard(context: Context, var project: Project) : StudioUi(co
             isBaselineAligned = false
             clipToPadding = false
             clipChildren = false
-            inset(if (narrow) 11 else 14, if (narrow) 12 else 13, if (narrow) 12 else 13)
-            minimumHeight = dp(if (narrow) 71 else 75)
+            inset(if (narrow) 11 else 14, 9, 9)
+            minimumHeight = dp(if (narrow) 60 else 64)
             val pin = tool(R.drawable.project_card_pin, "Unpin project", 19) { unpin() }.apply {
                 setPadding(dp(3), dp(3), dp(3), dp(3))
                 background = box(fileSurface, 10)
@@ -314,6 +315,7 @@ internal class ProjectCard(context: Context, var project: Project) : StudioUi(co
         private val pptTypeColor = Color.parseColor(if (p.dark) "#f8b58e" else "#a14820")
         private val sheetTypeColor = Color.parseColor(if (p.dark) "#d7ccc8" else "#635446")
         private val webTypeColor = Color.parseColor(if (p.dark) "#6ad9ec" else "#08768e")
+        private val canvasTypeColor = Color.parseColor(if (p.dark) "#6ee7b7" else "#0f766e")
         private val checksGlyph = glyph(R.drawable.sidebar_alert, 14, secondary)
         private val heading = row().apply {
             title.setPadding(0, 0, dp(if (narrow) 4 else 8), 0)
@@ -445,6 +447,7 @@ internal class ProjectCard(context: Context, var project: Project) : StudioUi(co
                 ProjectFileType.PPT -> pptTypeColor
                 ProjectFileType.SHEET -> sheetTypeColor
                 ProjectFileType.WEB -> webTypeColor
+                ProjectFileType.CANVAS -> canvasTypeColor
             })
             metric.text = doc.metric
             metric.visibility = if (details && doc.metric.isNotBlank()) View.VISIBLE else View.GONE

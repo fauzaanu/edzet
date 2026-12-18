@@ -16,6 +16,7 @@ import android.os.SystemClock
 import android.util.Base64
 import android.view.GestureDetector
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
@@ -821,7 +822,7 @@ internal class BrowserPanel(
                 flight = null
                 staleRetries = 0
                 navigation(input.pending == null || input.pending?.kind == "scroll")
-                status.text = if (input.pending != null) "Updating…" else if (relay) "Live · Relay" else "Live"
+                status.text = if (input.pending != null) "Updating…" else if (relay) "Live · Tunnel" else "Live"
                 updateStatusDot(if (input.pending != null) 2 else 1)
                 schedule(nextPollDelay(0))
                 return@sendRich
@@ -858,7 +859,7 @@ internal class BrowserPanel(
                     notice.visibility = GONE
                     navigation(input.pending == null || input.pending?.kind == "scroll")
                     page.visibility = VISIBLE
-                    status.text = if (input.pending != null) "Updating…" else if (relay) "Live · Relay" else "Live"
+                    status.text = if (input.pending != null) "Updating…" else if (relay) "Live · Tunnel" else "Live"
                     updateStatusDot(if (input.pending != null) 2 else 1)
                     schedule(nextPollDelay(wireSize))
                 }
@@ -909,7 +910,10 @@ private class BrowserPage(
         override fun onSingleTapUp(e: MotionEvent): Boolean {
             if (!doubleTapEnabled && !multiTouch) {
                 onInteract()
-                viewport.tap(e.x, e.y)?.let { action(BrowserCommand("tap", it)) }
+                viewport.tap(e.x, e.y)?.let {
+                    performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    action(BrowserCommand("tap", it))
+                }
             }
             return true
         }
@@ -917,7 +921,10 @@ private class BrowserPage(
         override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
             if (doubleTapEnabled && !multiTouch) {
                 onInteract()
-                viewport.tap(e.x, e.y)?.let { action(BrowserCommand("tap", it)) }
+                viewport.tap(e.x, e.y)?.let {
+                    performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    action(BrowserCommand("tap", it))
+                }
             }
             return true
         }

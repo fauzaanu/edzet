@@ -20,7 +20,13 @@ internal fun StudioUi.historyAction(id: Int, label: String, action: () -> Unit, 
     }
 
 internal class HistoryHeader(
-    context: Context, project: String, history: () -> Unit, fresh: () -> Unit, close: () -> Unit,
+    context: Context,
+    project: String,
+    history: () -> Unit,
+    fresh: () -> Unit,
+    close: () -> Unit,
+    contextIcon: Int = R.drawable.ic_folder,
+    contextKind: String = "Project",
 ) : StudioUi(context) {
     private val list = historyAction(R.drawable.ic_history, "Chat history", history, 16)
     private val start = historyAction(R.drawable.ic_new_chat, "New chat", fresh, 16)
@@ -40,9 +46,8 @@ internal class HistoryHeader(
                     background = surface(p.container, 12, p.line)
                     minimumHeight = dp(24)
                     setPadding(dp(8), 0, dp(9), 0)
-                    tooltipText = "Project: $project"
-                    addView(icon(R.drawable.ic_folder,
-                        p.quiet, 12))
+                    tooltipText = "$contextKind: $project"
+                    addView(icon(contextIcon, p.quiet, 12))
                     addView(text(project, TypeScale.BodySmall, p.muted, 1).apply {
                         setPadding(dp(5), 0, 0, 0)
                         maxWidth = dp(310)

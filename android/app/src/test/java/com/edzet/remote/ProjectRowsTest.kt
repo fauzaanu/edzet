@@ -1,6 +1,8 @@
 package com.edzet.remote
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ProjectRowsTest {
@@ -21,5 +23,15 @@ class ProjectRowsTest {
         val hits = linkedMapOf("c" to "b", "a" to "b", "b" to "b", "foreign" to "b")
         val rows = project.rows(Filter("b"), setOf("c"), true, hits)
         assertEquals(listOf("b", "a", "c"), rows.ids())
+    }
+
+    @Test fun canvasFileTypeAndNonPagedBehavior() {
+        val canvasDoc = Document("c1", "Mind map", "canvas")
+        val noteDoc = Document("n1", "Field notes", "note")
+        assertEquals(ProjectFileType.CANVAS, canvasDoc.fileType)
+        assertEquals("Canvas", canvasDoc.fileType.label)
+        assertEquals("canvas", canvasDoc.fileType.kind)
+        assertFalse(canvasDoc.paged)
+        assertTrue(noteDoc.paged)
     }
 }
