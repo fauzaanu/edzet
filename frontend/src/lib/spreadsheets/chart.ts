@@ -50,12 +50,13 @@ export function chartData(range: Range, value: (row: number, col: number) => Val
   const rows = rangeRows(range)
   const cols = rangeCols(range)
   const single = cols === 1
-  const firstCol = single ? 0 : 1
+  const xy = type === 'scatter' || type === 'bubble'
+  const firstCol = single || xy ? 0 : 1
   const data: ChartData = {
     labels: [], series: [], header: false, firstRow: range.start.row + 1, included: 0,
     excluded: {}, problem: '', total: 0, legacyReview: '',
   }
-  if (rows * cols > 100_000 || cols - firstCol > 256) {
+  if (rows * cols > 100_000 || cols - 1 > 256) {
     data.problem = 'Choose a smaller range with at most 100,000 cells and 256 value columns.'
     return data
   }
@@ -65,7 +66,7 @@ export function chartData(range: Range, value: (row: number, col: number) => Val
     top.every(v => v.kind === 'text' && v.text.trim() !== ''))
   const first = data.header ? 1 : 0
   data.firstRow += first
-  for (let r = first; r < rows; r++) data.labels.push(single ? String(r - first + 1) : valueText(cell(r, 0)))
+  for (let r = first; r < rows; r++) data.labels.push(single || xy ? String(r - first + 1) : valueText(cell(r, 0)))
   let correction = 0
   let oldZeros = 0
   const oldHeader = legacy && rows > 1 && top.slice(0, 13 - firstCol).some(v => v.kind === 'text')

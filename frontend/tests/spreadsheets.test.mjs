@@ -36,6 +36,7 @@ let H
 let C
 let Ch
 let Layers
+let XY
 
 before(async () => {
   server = await createServer({
@@ -57,6 +58,7 @@ before(async () => {
   C = await server.ssrLoadModule('/src/lib/spreadsheets/controller.svelte.ts')
   Ch = await server.ssrLoadModule('/src/lib/spreadsheets/chart.ts')
   Layers = await server.ssrLoadModule('/src/lib/spreadsheets/chartLayers.ts')
+  XY = await server.ssrLoadModule('/src/lib/spreadsheets/chartXY.ts')
 })
 
 after(async () => { await server?.close() })
@@ -637,4 +639,58 @@ test('doughnut uses a complete inner arc, skips gaps and refuses negative or zer
   const negative = Ch.chartData(range, () => F.num(-1), 'none', 'doughnut')
   assert.match(negative.problem, /doughnut weight at B1/)
   assert.match(Ch.chartData(range, () => F.num(0), 'none', 'doughnut').problem, /total zero/)
+})
+
+test('XY charts retain independent X positions, break paths at gaps and scale bubble area from complete rows', () => {
+  const cells = {
+    A1: 'X', B1: 'އަދަދު', C1: 'Size', D1: 'Time', E1: 'Rate',
+    A2: '1', B2: '12', C2: '1', D2: '3', E2: '6',
+    A3: '2', B3: '5', C3: '4', D3: '11', E3: '10',
+    A4: '3', B4: '=1/0', C4: '25', D4: '13', E4: '5',
+    A5: '10', B5: '7', C5: '2', D5: '7', E5: '13',
+  }
+  const ctl = new C.SheetController(() => {})
+  ctl.load(book(cells))
+  const data = Ch.liveChart(ctl, { start: cell('A1'), end: cell('E5') }, 'auto', 'scatter')
+  assert.equal(data.header, true)
+  assert.equal(XY.xyPlot(data, 'scatter').layers.length, 4)
+  assert.match(XY.xyPlot(data, 'bubble').problem, /assign/)
+  const bindings = [{ column: 'B', xColumn: 'A' }, { column: 'E', xColumn: 'D', color: '#974758' }]
+  for (const mark of ['points', 'straight', 'smooth']) {
+    for (const hideMarkers of [false, true]) {
+      const xy = XY.xyPlot(data, 'scatter', bindings.map(s => ({ ...s, mark, hideMarkers })))
+      if (mark === 'points' && hideMarkers) {
+        assert.match(xy.problem, /markers/)
+        continue
+      }
+      assert.equal(xy.problem, '')
+      assert.equal(xy.included, 7)
+      assert.deepEqual(xy.excluded, { error: 1 })
+      assert.deepEqual(xy.layers[1].x.values, [3, 11, 13, 7])
+      const path = XY.xyPath(xy.layers[0], x => x, y => y, 0)
+      assert.equal(path.line, { points: '', straight: 'M1,12L2,5M10,7', smooth: 'M1,12C1.5,12 1.5,5 2,5M10,7' }[mark])
+      assert.equal(path.markers.split('M').length - 1, hideMarkers ? 1 : 3)
+    }
+  }
+  const sizes = [{ column: 'B', xColumn: 'A', sizeColumn: 'C' }]
+  const bubble = XY.xyPlot(data, 'bubble', sizes)
+  assert.equal(bubble.maxSize, 4)
+  assert.equal(XY.bubbleRadius(4, 4), 2 * XY.bubbleRadius(1, 4))
+  assert.equal(XY.bubbleRadius(0, 0), 0)
+  assert.equal(bubble.layers[0].gaps[2], 'B4 · error')
+  assert.match(bubble.summary, /Unbound columns D, E/)
+  data.series[2].values[2] = -1
+  assert.match(XY.xyPlot(data, 'bubble', sizes).problem, /C4/)
+  assert.match(XY.xyPlot(data, 'scatter', [{ column: 'B', xColumn: 'B' }]).problem, /distinct/)
+})
+
+test('XY structural edits shift all bound roles and expose deleted dependencies for repair', () => {
+  const chart = { id: 'sizes', type: 'bubble', range: 'A1:C5' }
+  const wb = book({}, { charts: [chart] })
+  W.shiftCells(wb, 0, 'col', 1, 1)
+  assert.deepEqual(wb.sheets[0].charts[0].series, [{ xColumn: 'A', column: 'C', sizeColumn: 'D' }])
+  W.shiftCells(wb, 0, 'col', 0, 1)
+  assert.deepEqual(wb.sheets[0].charts[0].series, [{ xColumn: 'B', column: 'D', sizeColumn: 'E' }])
+  W.shiftCells(wb, 0, 'col', 4, -1)
+  assert.equal(wb.sheets[0].charts[0].range, '#REF!')
 })

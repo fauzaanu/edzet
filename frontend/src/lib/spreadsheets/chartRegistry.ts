@@ -80,6 +80,27 @@ export const CHART_TYPES = [
       "category?",
       "weight"
     ]
+  },
+  {
+    "value": "scatter",
+    "label": "Scatter",
+    "family": "xy",
+    "variant": "points",
+    "roles": [
+      "x",
+      "y"
+    ]
+  },
+  {
+    "value": "bubble",
+    "label": "Bubble",
+    "family": "xy",
+    "variant": "area",
+    "roles": [
+      "x",
+      "y",
+      "size"
+    ]
   }
 ] as const
 export type ChartType = typeof CHART_TYPES[number]['value']

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { CHART_COLORS, circular, chartSummary, pieSlices, reasons, type ChartData, type ChartType } from './chart'
   import type { ChartLayer, ChartPlot } from './chartLayers'
+  import XYPlot from './XYPlot.svelte'
   import { numberText } from './formula'
 
   let { data, type, title = '', description = '', filtered = false, plot, primaryTitle, secondaryTitle }: {
@@ -37,7 +38,7 @@
     if (layer.fit) info.push('linear trend (n = ' + layer.fit.count + ')')
     return info.join(' · ')
   }))
-  const summary = $derived(chartSummary(data, type) + (plot.mode === 'percent'
+  const summary = $derived(plot.xy?.summary ?? chartSummary(data, type) + (plot.mode === 'percent'
     ? ' · Positive and negative values each use their own total per category. Zeros remain zero.'
     : plot.mode === 'stacked' ? ' · Positive and negative values stack separately.' : ''))
   const short = (n: number) => plot.mode === 'percent' ? n + '%' : String(n).length > 8 ? n.toExponential(2) : String(n)
@@ -122,6 +123,8 @@
   {#if data.legacyReview}<p class="review">{data.legacyReview}</p>{/if}
   {#if data.problem || plot.problem}
     <p class="review" role="alert">{data.problem || plot.problem}</p>
+  {:else if plot.xy}
+    <XYPlot plot={plot.xy} label={description || title || type + ' chart'} {primaryTitle} {secondaryTitle} />
   {:else}
     {#if type === 'combo'}
       <div class="axis-titles">
@@ -218,13 +221,14 @@
           {/if}
           <div class="scroll" data-selectable>
             <table aria-label={title || 'Chart source data'}>
-              <thead><tr><th scope="col">Row</th><th scope="col">Label</th>
+              <thead><tr><th scope="col">Row</th>{#if !plot.xy}<th scope="col">Label</th>{/if}
                 {#each data.series as series (series.column)}<th scope="col">{series.column} · <bdi>{series.name}</bdi></th>{/each}
+                {#if plot.xy}<th scope="col">Excluded observations</th>{/if}
               </tr></thead>
               <tbody>
                 {#each data.labels.slice(start, start + pageSize) as label, i (i)}
                   {@const row = start + i}
-                  <tr><th scope="row">{data.firstRow + row}</th><td><bdi>{label}</bdi></td>
+                  <tr><th scope="row">{data.firstRow + row}</th>{#if !plot.xy}<td><bdi>{label}</bdi></td>{/if}
                     {#each data.series as series, s (series.column)}
                       {@const reason = series.gaps[row]}
                       {@const shares = plot.layers[s].shares}
@@ -233,6 +237,9 @@
                         {#if !reason && shares && !plot.problem}<span class="share"> ({numberText(shares[row])}%)</span>{/if}
                       </td>
                     {/each}
+                    {#if plot.xy}
+                      <td>{plot.xy.layers.flatMap(layer => layer.gaps[row] ? ['Y ' + layer.y.column + ' · ' + layer.gaps[row]] : []).join(', ') || '—'}</td>
+                    {/if}
                   </tr>
                 {/each}
               </tbody>

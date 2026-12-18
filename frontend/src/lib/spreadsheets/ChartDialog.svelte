@@ -1,5 +1,7 @@
 <script lang="ts">
   import { tick, untrack } from 'svelte'
+  import XYFields from './XYFields.svelte'
+  import { xyChart } from './chartXY'
   import ChartView from './ChartView.svelte'
   import { chartLayers, patchSeries, type ChartSeries } from './chartLayers'
   import { stackable, stackingFor } from './chartStacks'
@@ -30,7 +32,10 @@
   let headers = $state(initial?.headers || 'auto')
   let primaryTitle = $state(initial?.primaryTitle ?? '')
   let secondaryTitle = $state(initial?.secondaryTitle ?? '')
-  let overrides = $state.raw<ChartSeries[]>(initial?.series ?? [])
+  const originalSeries = (kind: string) => initial?.type === kind ? initial.series ?? [] : []
+  let overrides = $state.raw<ChartSeries[]>(originalSeries('combo'))
+  let scatter = $state.raw<ChartSeries[]>(originalSeries('scatter'))
+  let bubble = $state.raw<ChartSeries[]>(originalSeries('bubble'))
   let selectedColumn = $state('')
   const stale = $derived(ctl.sheet !== sheet)
   const range = $derived(parseRange(target))
@@ -38,7 +43,11 @@
 
   const selected = $derived(data?.series.find(s => s.column === selectedColumn) ?? data?.series[0])
   const active = $derived(overrides.find(s => s.column === selected?.column))
-  const series = $derived(type === 'combo' ? overrides.filter(s => data?.series.some(field => field.column === s.column)) : undefined)
+  const series = $derived.by(() => {
+    if (type === 'scatter') return scatter
+    if (type === 'bubble') return bubble
+    if (type === 'combo') return overrides.filter(s => data?.series.some(field => field.column === s.column))
+  })
   const plot = $derived(data ? chartLayers(data, type, series, stacking) : null)
   const defaultColor = $derived(CHART_COLORS[(selected && data ? data.series.indexOf(selected) : 0) % CHART_COLORS.length])
 
@@ -53,8 +62,8 @@
       ...initial, id: initial?.id ?? crypto.randomUUID(), schema: CHART_SCHEMA, type, headers,
       stacking: stackable(type) && stacking !== 'grouped' ? stacking : undefined,
       series: series?.length ? series : undefined,
-      primaryTitle: type === 'combo' ? primaryTitle.trim() || undefined : undefined,
-      secondaryTitle: type === 'combo' ? secondaryTitle.trim() || undefined : undefined,
+      primaryTitle: type === 'combo' || xyChart(type) ? primaryTitle.trim() || undefined : undefined,
+      secondaryTitle: type === 'combo' || xyChart(type) ? secondaryTitle.trim() || undefined : undefined,
       range: rangeRef(range), title: title.trim() || undefined, description: description.trim() || undefined, legacy: undefined,
     }
     ctl.change(wb => saveChart(sheetsOf(wb)[index], next, !!initial))
@@ -73,12 +82,14 @@
     primaryTitle = initial?.primaryTitle ?? ''
     secondaryTitle = initial?.secondaryTitle ?? ''
     selectedColumn = ''
-    overrides = initial?.series ?? []
+    overrides = originalSeries('combo')
+    scatter = originalSeries('scatter')
+    bubble = originalSeries('bubble')
   }
 </script>
 
 <form class="chart-dialog" onsubmit={apply}>
-  <div class="fields" class:combo={type === 'combo'}>
+  <div class="fields" class:combo={type === 'combo' || xyChart(type)}>
     <details class="picker" bind:open={picker}>
       <summary bind:this={trigger}>Chart type · {selectedType?.label}</summary>
       <input type="search" aria-label="Search chart types" placeholder="Search chart types" bind:value={query}
@@ -115,7 +126,17 @@
     </label>
     <label>Title <input dir="auto" bind:value={title} maxlength={MAX_CELL_TEXT} placeholder="Optional" /></label>
     <label>Alt text <input dir="auto" bind:value={description} maxlength={MAX_CELL_TEXT} placeholder="Describe the chart" /></label>
-    {#if type === 'combo'}
+    {#if xyChart(type)}
+      <div class="pair">
+        <label>Y axis title <input dir="auto" bind:value={primaryTitle} maxlength={MAX_CELL_TEXT} /></label>
+        <label>X axis title <input dir="auto" bind:value={secondaryTitle} maxlength={MAX_CELL_TEXT} /></label>
+      </div>
+      {#if data}
+        {#key type}
+          <XYFields {data} {type} {series} change={next => { if (type === 'bubble') bubble = next; else scatter = next }} />
+        {/key}
+      {/if}
+    {:else if type === 'combo'}
       <div class="pair">
         <label>Left axis title <input dir="auto" bind:value={primaryTitle} maxlength={MAX_CELL_TEXT} /></label>
         <label>Right axis title <input dir="auto" bind:value={secondaryTitle} maxlength={MAX_CELL_TEXT} /></label>

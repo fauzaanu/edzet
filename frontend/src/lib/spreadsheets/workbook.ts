@@ -1,6 +1,7 @@
 // Workbook editing operations. Each change returns a Patch that history.ts
 // can undo and redo. The model mirrors internal/spreadsheets (model.go).
 import type { Chart, Sheet, Style, Workbook } from '../../../bindings/edzet/internal/spreadsheets/models'
+import { defaultXY, xyChart } from './chartXY'
 import { adjustFormula, compareValues, isFormula, renameSheetInFormula, shiftFormula, type Evaluator, type Value } from './formula'
 import { MAX_COLUMNS, MAX_ROWS, cellRef, columnName, normalizeRange, parseCell, parseRange, rangeRef, type Cell, type Range } from './refs'
 
@@ -390,7 +391,28 @@ export function shiftCells(wb: Workbook, sheetIndex: number, axis: 'row' | 'col'
   sheet.conditional = (sheet.conditional ?? []).flatMap(c => { const range = adjust(c.range); return range ? [{ ...c, range }] : [] })
   sheet.charts = (sheet.charts ?? []).map(chart => {
     const range = adjust(chart.range) || '#REF!'
-    if (axis !== 'col' || !chart.series?.length) return { ...chart, range }
+    if (axis !== 'col' || range === '#REF!' || range === chart.range) return { ...chart, range }
+    if (xyChart(chart.type)) {
+      const before = parseRange(chart.range)
+      if (!before || before.end.col - before.start.col > 256) return { ...chart, range: '#REF!' }
+      const fields = Array.from({ length: before.end.col - before.start.col + 1 }, (_, i) => columnName(before.start.col + i))
+      const bindings = chart.series?.length ? chart.series : defaultXY(fields, chart.type)
+      const shift = (name?: string) => {
+        if (!name) return undefined
+        const moved = move({ row: 0, col: columnIndexOf(name) })
+        return moved ? columnName(moved.col) : undefined
+      }
+      const series = []
+      for (const layer of bindings) {
+        const column = shift(layer.column)
+        const xColumn = shift(layer.xColumn)
+        const sizeColumn = shift(layer.sizeColumn)
+        if (!column || !xColumn || (layer.sizeColumn && !sizeColumn)) return { ...chart, range: '#REF!' }
+        series.push({ ...layer, column, xColumn, sizeColumn })
+      }
+      return { ...chart, range, series }
+    }
+    if (!chart.series?.length) return { ...chart, range }
     const source = parseRange(range)
     const series = chart.series.flatMap(style => {
       const moved = move({ row: 0, col: columnIndexOf(style.column) })
