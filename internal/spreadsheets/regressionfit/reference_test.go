@@ -97,3 +97,43 @@ func TestR460(t *testing.T) {
 		})
 	}
 }
+
+// NIST StRD Longley, https://www.itl.nist.gov/div898/strd/lls/data/LINKS/DATA/Longley.dat
+func TestNISTLongley(t *testing.T) {
+	data, err := os.ReadFile("testdata/reference.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ref map[string][]float64
+	if err = json.Unmarshal(data, &ref); err != nil {
+		t.Fatal(err)
+	}
+	d, o := fixture("long", ref["longData"])
+	for i := range d.Y {
+		d.Y[i] = math.Round(d.Y[i] * 1000)
+		for j, factor := range []float64{1, 1000, 10, 10, 1000, 1} {
+			if factor != 1 {
+				d.Fields[j].Values[i] = math.Round(d.Fields[j].Values[i] * factor)
+			}
+		}
+	}
+	r, err := Fit(t.Context(), d, o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for j, want := range [][2]float64{
+		{-3482258.63459582, 890420.383607373},
+		{15.0618722713733, 84.9149257747669},
+		{-.035819179292591, .0334910077722432},
+		{-2.02022980381683, .488399681651699},
+		{-1.03322686717359, .214274163161675},
+		{-.0511041056535807, .226073200069370},
+		{1829.15146461355, 455.478499142212},
+	} {
+		near(t, r.Coefficients[j].Estimate, want[0])
+		near(t, r.Coefficients[j].SE, want[1])
+	}
+	near(t, *r.RSquared, .995479004577296)
+	near(t, math.Sqrt(r.Dispersion), 304.854073561965)
+	near(t, r.Deviance, 836424.055505915)
+}
