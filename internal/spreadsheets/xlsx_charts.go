@@ -151,25 +151,36 @@ func (t xlsxTitle) text() string {
 }
 
 type xlsxGroup struct {
-	XMLName   xml.Name
-	Direction xlsxVal      `xml:"barDir"`
-	Grouping  xlsxVal      `xml:"grouping"`
-	Series    []xlsxSeries `xml:"ser"`
-	AxisIDs   []xlsxVal    `xml:"axId"`
+	ScatterStyle   xlsxVal `xml:"scatterStyle"`
+	SizeRepresents xlsxVal `xml:"sizeRepresents"`
+	Bubble3D       xlsxVal `xml:"bubble3D"`
+	BubbleScale    xlsxVal `xml:"bubbleScale"`
+	XMLName        xml.Name
+	Direction      xlsxVal      `xml:"barDir"`
+	Grouping       xlsxVal      `xml:"grouping"`
+	Series         []xlsxSeries `xml:"ser"`
+	AxisIDs        []xlsxVal    `xml:"axId"`
 }
 
 type xlsxSeries struct {
-	Header            string  `xml:"tx>strRef>f"`
-	Name              string  `xml:"tx>v"`
-	Categories        string  `xml:"cat>strRef>f"`
-	NumericCategories string  `xml:"cat>numRef>f"`
-	Values            string  `xml:"val>numRef>f"`
-	Fill              xlsxVal `xml:"spPr>solidFill>srgbClr"`
-	Stroke            xlsxVal `xml:"spPr>ln>solidFill>srgbClr"`
-	Trend             xlsxVal `xml:"trendline>trendlineType"`
-	ErrorType         xlsxVal `xml:"errBars>errValType"`
-	ErrorCenter       xlsxVal `xml:"errBars>errBarType"`
-	Error             xlsxVal `xml:"errBars>val"`
+	X                 string    `xml:"xVal>numRef>f"`
+	Y                 string    `xml:"yVal>numRef>f"`
+	Size              string    `xml:"bubbleSize>numRef>f"`
+	Symbol            xlsxVal   `xml:"marker>symbol"`
+	MarkerColor       xlsxVal   `xml:"marker>spPr>solidFill>srgbClr"`
+	Smooth            xlsxVal   `xml:"smooth"`
+	NoLine            *struct{} `xml:"spPr>ln>noFill"`
+	Header            string    `xml:"tx>strRef>f"`
+	Name              string    `xml:"tx>v"`
+	Categories        string    `xml:"cat>strRef>f"`
+	NumericCategories string    `xml:"cat>numRef>f"`
+	Values            string    `xml:"val>numRef>f"`
+	Fill              xlsxVal   `xml:"spPr>solidFill>srgbClr"`
+	Stroke            xlsxVal   `xml:"spPr>ln>solidFill>srgbClr"`
+	Trend             xlsxVal   `xml:"trendline>trendlineType"`
+	ErrorType         xlsxVal   `xml:"errBars>errValType"`
+	ErrorCenter       xlsxVal   `xml:"errBars>errBarType"`
+	Error             xlsxVal   `xml:"errBars>val"`
 }
 
 type xlsxChart struct {

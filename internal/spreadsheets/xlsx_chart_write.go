@@ -30,7 +30,7 @@ func writeDrawings(z *zip.Writer, wb *Workbook, index int, types *strings.Builde
 			c.Type = "column"
 		}
 		switch c.Type {
-		case "column", "horizontal", "line", "area", "pie", "doughnut", "combo":
+		case "column", "horizontal", "line", "area", "pie", "doughnut", "combo", "scatter", "bubble":
 		case "step":
 			report.loss(sheet.Name, c.ID, "step", "Stepped area would become a straight-segment area chart")
 			c.Type = "area"
@@ -59,6 +59,14 @@ func writeDrawings(z *zip.Writer, wb *Workbook, index int, types *strings.Builde
 		}
 		if (c.Type == "pie" || c.Type == "doughnut") && p.Series > 1 {
 			report.loss(sheet.Name, c.ID, "pie_series", "Only the first weight series is bound to this chart")
+		}
+		if c.Type == "bubble" {
+			for _, series := range c.Series {
+				if series.Mark == "straight" || series.Mark == "smooth" {
+					report.loss(sheet.Name, c.ID, "bubble_line", "Bubble connections cannot be represented in XLSX")
+					break
+				}
+			}
 		}
 		partNumber := report.Charts + 1
 		name := fmt.Sprintf("xl/charts/chart%d.xml", partNumber)
@@ -118,6 +126,14 @@ func writeChartXML(out *bufio.Writer, sheet string, c Chart, p *ChartPreview) {
 	out.WriteString(xml.Header + `<c:chartSpace xmlns:c="` + nsChart + `" xmlns:a="` + nsDrawing + `"><c:chart>`)
 	writeChartTitle(out, c.Title)
 	out.WriteString(`<c:plotArea><c:layout/>`)
+	if xyChart(c.Type) {
+		writeChartXY(out, sheet, c, p)
+	} else {
+		writeChartGroups(out, sheet, c, p)
+	}
+	out.WriteString(`</c:plotArea><c:legend><c:legendPos val="r"/></c:legend><c:plotVisOnly val="0"/><c:dispBlanksAs val="gap"/></c:chart></c:chartSpace>`)
+}
+func writeChartGroups(out *bufio.Writer, sheet string, c Chart, p *ChartPreview) {
 	rng, _ := ParseRange(c.Range)
 	configured := map[string]ChartSeries{}
 	for _, series := range c.Series {
@@ -204,23 +220,11 @@ func writeChartXML(out *bufio.Writer, sheet string, c Chart, p *ChartPreview) {
 		writeChartTitle(out, title)
 		fmt.Fprintf(out, `<c:crossAx val="%d"/><c:crosses val="%s"/><c:crossBetween val="between"/></c:valAx>`, x, cross)
 	}
-	out.WriteString(`</c:plotArea><c:legend><c:legendPos val="r"/></c:legend><c:plotVisOnly val="0"/><c:dispBlanksAs val="gap"/></c:chart></c:chartSpace>`)
 }
 
 func writeChartSeries(out *bufio.Writer, sheet string, r Range, p *ChartPreview, i int, s ChartSeries) {
 	col := p.columns[i]
-	ref := func(column, first, last int) string {
-		letter := ColumnName(column)
-		f := fmt.Sprintf("%s!$%s$%d", QuoteSheet(sheet), letter, first+1)
-		if last != first {
-			f += fmt.Sprintf(":$%s$%d", letter, last+1)
-		}
-		return escapeXML(f)
-	}
-	fmt.Fprintf(out, `<c:ser><c:idx val="%d"/><c:order val="%d"/>`, i, i)
-	if p.Header {
-		fmt.Fprintf(out, `<c:tx><c:strRef><c:f>%s</c:f><c:strCache><c:ptCount val="1"/><c:pt idx="0"><c:v>%s</c:v></c:pt></c:strCache></c:strRef></c:tx>`, ref(col.col, r.Start.Row, r.Start.Row), escapeXML(col.name))
-	}
+	writeSeriesHeader(out, sheet, p, i)
 	if s.Color != "" {
 		fill := `<a:solidFill><a:srgbClr val="` + s.Color[1:] + `"/></a:solidFill>`
 		if s.Mark == "line" {
@@ -235,7 +239,7 @@ func writeChartSeries(out *bufio.Writer, sheet string, r Range, p *ChartPreview,
 		fmt.Fprintf(out, `<c:errBars><c:errDir val="y"/><c:errBarType val="both"/><c:errValType val="fixedVal"/><c:val val="%s"/></c:errBars>`, strconv.FormatFloat(s.Error, 'g', -1, 64))
 	}
 	if r.Cols() > 1 {
-		fmt.Fprintf(out, `<c:cat><c:strRef><c:f>%s</c:f><c:strCache><c:ptCount val="%d"/>`, ref(r.Start.Col, p.firstRow, r.End.Row), p.Rows)
+		fmt.Fprintf(out, `<c:cat><c:strRef><c:f>%s</c:f><c:strCache><c:ptCount val="%d"/>`, absoluteChartRef(sheet, r.Start.Col, p.firstRow, r.End.Row), p.Rows)
 		for row, label := range p.labels {
 			if label != "" {
 				fmt.Fprintf(out, `<c:pt idx="%d"><c:v>%s</c:v></c:pt>`, row, escapeXML(label))
@@ -243,13 +247,35 @@ func writeChartSeries(out *bufio.Writer, sheet string, r Range, p *ChartPreview,
 		}
 		out.WriteString(`</c:strCache></c:strRef></c:cat>`)
 	}
-	fmt.Fprintf(out, `<c:val><c:numRef><c:f>%s</c:f><c:numCache><c:formatCode>General</c:formatCode><c:ptCount val="%d"/>`, ref(col.col, p.firstRow, r.End.Row), p.Rows)
-	for row, value := range col.values {
-		if col.gaps[row] == "" {
+	writeNumberCache(out, "val", sheet, p.firstRow, col.col, col.values, col.gaps)
+	out.WriteString("</c:ser>")
+}
+
+func absoluteChartRef(sheet string, column, first, last int) string {
+	letter := ColumnName(column)
+	f := fmt.Sprintf("%s!$%s$%d", QuoteSheet(sheet), letter, first+1)
+	if last != first {
+		f += fmt.Sprintf(":$%s$%d", letter, last+1)
+	}
+	return escapeXML(f)
+}
+
+func writeSeriesHeader(out *bufio.Writer, sheet string, p *ChartPreview, i int) {
+	col := p.columns[i]
+	fmt.Fprintf(out, `<c:ser><c:idx val="%d"/><c:order val="%d"/>`, i, i)
+	if p.Header {
+		fmt.Fprintf(out, `<c:tx><c:strRef><c:f>%s</c:f><c:strCache><c:ptCount val="1"/><c:pt idx="0"><c:v>%s</c:v></c:pt></c:strCache></c:strRef></c:tx>`, absoluteChartRef(sheet, col.col, p.firstRow-1, p.firstRow-1), escapeXML(col.name))
+	}
+}
+
+func writeNumberCache(out *bufio.Writer, role, sheet string, first, column int, values []float64, gaps []string) {
+	fmt.Fprintf(out, `<c:%s><c:numRef><c:f>%s</c:f><c:numCache><c:formatCode>General</c:formatCode><c:ptCount val="%d"/>`, role, absoluteChartRef(sheet, column, first, first+len(values)-1), len(values))
+	for row, value := range values {
+		if gaps[row] == "" {
 			fmt.Fprintf(out, `<c:pt idx="%d"><c:v>%s</c:v></c:pt>`, row, strconv.FormatFloat(value, 'g', -1, 64))
 		}
 	}
-	out.WriteString(`</c:numCache></c:numRef></c:val></c:ser>`)
+	fmt.Fprintf(out, `</c:numCache></c:numRef></c:%s>`, role)
 }
 
 func hasMixedSigns(p *ChartPreview) bool {

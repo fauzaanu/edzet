@@ -1,0 +1,59 @@
+# Editable XLSX chart checks
+
+On 18 December 2026, XlsxWriter 3.2.5 and openpyxl 3.1.5 produced the original workbooks in
+`internal/spreadsheets/testdata/xlsx_*.xlsx`. The Go reader followed the
+worksheet and drawing relationships. The Go writer rebuilt the chart caches
+from the current cells. openpyxl 3.1.5 then opened the chart exports.
+Neither Python package ships with Edzet.
+
+| Fixture | Verified evidence |
+|---|---|
+| `xlsx_charts.xlsx` | Three two-cell anchors with offsets, mixed-script sheet and categories, quoted apostrophe, grouped columns, lines and pie. After changing B2 to 20, the exported B5 formula cache equals 12. The missing point at B4 stays absent. The checker also verifies a new one-cell combo chart, axis titles, independent scales, RGB overrides, linear trends and fixed error amounts. |
+| `xlsx_office.xlsx` | Ten editable charts through both readers. Includes one combo, stacked and percentage variants of columns, horizontal bars, lines and areas, and a single-ring doughnut. |
+| `xlsx_xy.xlsx` | openpyxl generated the scatter and bubble charts. Separate X columns preserve irregular order. The checker verifies straight and smooth connections, marker visibility, numeric axis titles, bubble area encoding and cache values. |
+| `xlsx_sparks.xlsx` | Three native Excel 2010 sparkline groups. The Go tests cover a blank and custom numeric limits. Python's XML parser independently checks the output groups, source and destination references and fixed limits. openpyxl does not preserve this worksheet extension. |
+
+## Reproduce from the repository root
+
+The scripts use a fresh temporary directory and leave the current fixtures
+untouched when given a file to check.
+
+```sh
+work=$(mktemp -d)
+uv venv "$work/env"
+uv pip install --python "$work/env/bin/python" xlsxwriter==3.2.5 openpyxl==3.1.5
+scripts=agentdocs/issue-144/xlsx
+go test ./internal/spreadsheets -run 'XLSX|Sparkline' -count=1
+go run "$scripts/roundtrip.go" "$work/check.xlsx"
+"$work/env/bin/python" "$scripts/fixture.py" "$work/check.xlsx"
+for kind in office sparks xy
+do
+  go run "$scripts/roundtrip.go" "$work/$kind.xlsx" "internal/spreadsheets/testdata/xlsx_$kind.xlsx"
+  "$work/env/bin/python" "$scripts/$kind.py" "$work/$kind.xlsx"
+done
+```
+
+Running a Python script without arguments regenerates its fixture. Test
+assertions compare chart semantics independently of XML prefixes, ZIP layout
+and whether the reader groups anchors by kind.
+
+## Conversion boundaries
+
+The strict Go entry points reject reported losses. The corresponding
+`ReadXLSXWithReport` and `WriteXLSXWithReport` APIs return structured codes
+with sheet, chart ID or sparkline cell, and detail. Callers must review
+losses before publishing converted files. Source formulas take precedence
+over third-party point caches. Category charts require ordered contiguous
+columns in one sheet with aligned data rows. XY series may select separate
+columns within the same row window. The import keeps one-cell and
+two-cell anchor geometry in chart extension metadata.
+
+Separate chart sheets, disjoint chart bindings, unsupported styling and
+unknown extensions remain incomplete. The report flags recognized losses,
+including point overrides, unsupported grouping, mixed-sign percentage
+export, extra pie series, linked sparkline limits and stepped-area conversion.
+The reader does not guarantee coverage of every possible vendor extension.
+Native Excel sparklines occupy a worksheet extension and have no equivalent
+Edzet scalar summary in their host cell. Check dependent formulas separately.
+No Microsoft Excel, Google Sheets or mobile application was used. Application
+rendering, hidden-source semantics and complete formatting parity remain open.

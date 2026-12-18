@@ -227,6 +227,11 @@ func chartFormula(formula, sheet string) (Range, error) {
 }
 
 func (src xlsxChart) bind(c *Chart, sheet string, features map[string]bool) error {
+	for _, g := range src.Plot.Groups {
+		if g.XMLName.Local == "scatterChart" || g.XMLName.Local == "bubbleChart" {
+			return src.bindXY(c, sheet, g, features)
+		}
+	}
 	axes := map[string]string{}
 	combo := false
 	for _, axis := range src.Plot.Axes {
