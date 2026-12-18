@@ -57,3 +57,55 @@ func TestComboRefusesInvalidOverrides(t *testing.T) {
 		t.Fatal("fit with one observation")
 	}
 }
+
+func TestComboStackedAreas(t *testing.T) {
+	wb, c := monthlyCombo()
+	s := wb.Sheets[0]
+	c.Stacking = "stacked"
+	c.Series = append(c.Series, ChartSeries{Column: "B", Mark: "area"})
+	c.Range = "A1:E5"
+	s.Cells["E1"] = "Count"
+	s.Cells["E2"] = "70"
+	s.Cells["E3"] = "300"
+	s.Cells["E4"] = "250"
+	s.Cells["E5"] = "440"
+	for _, mode := range []string{"positive", "signed", "axes"} {
+		if mode == "signed" {
+			s.Cells["D3"] = "-700"
+			s.Cells["B4"] = "-1300"
+			s.Cells["D4"] = "-1000"
+		}
+		if mode == "axes" {
+			c.Series = append(c.Series, ChartSeries{Column: "E", Mark: "area", Axis: "secondary"})
+		}
+		p, err := PreviewChart(wb, s, c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		page, err := p.Page(t.Context(), 0, 0, 4)
+		if err != nil {
+			t.Fatal(err)
+		}
+		d := page.Columns[2]
+		if *d.Values[0] != 900 || *d.Base[0] != 1200 || *d.End[0] != 2100 || *page.Columns[3].Base[0] != 0 || *page.Columns[3].End[0] != 70 || *page.Columns[1].End[0] != 2 {
+			t.Fatal("wrong stack or population")
+		}
+		if mode != "positive" && (*d.Base[1] != 0 || *d.End[1] != -700 || *d.End[2] != -2300) {
+			t.Fatal("negative stack mixed signs")
+		}
+		svg, err := ChartSVG(c, p)
+		if err != nil || !strings.Contains(string(svg), "area · stacked") {
+			t.Fatal(err)
+		}
+	}
+	c.Series[1].Axis = "secondary"
+	c.Series = c.Series[:3]
+	if ValidateChart(c) == nil {
+		t.Fatal("accepted a stack split across axes")
+	}
+	c.Range = "#REF!"
+	s.Charts = []Chart{c}
+	if _, err := Stored(wb); err != nil {
+		t.Fatal(err)
+	}
+}

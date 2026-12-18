@@ -341,7 +341,7 @@ func PreviewChartContext(ctx context.Context, wb *Workbook, sheet *Sheet, chart 
 			p.Warnings = append(p.Warnings, "The value axis excludes zero. Compare changes using the axis labels.")
 		}
 	}
-	if chart.Stacking == "stacked" || chart.Stacking == "percent" || chart.Type == "horizontal" || chart.Type == "area" || chart.Type == "step" {
+	if chart.Type != "combo" && (chart.Stacking == "stacked" || chart.Stacking == "percent" || chart.Type == "horizontal" || chart.Type == "area" || chart.Type == "step") {
 		if err := p.prepareStacks(chart.Stacking); err != nil {
 			return nil, err
 		}

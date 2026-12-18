@@ -30,6 +30,7 @@ func validateSeries(c Chart, r Range) error {
 	if c.Type != "combo" && (len(c.Series) > 0 || c.PrimaryTitle != "" || c.SecondaryTitle != "") {
 		return fmt.Errorf("series and axis settings require a combo chart")
 	}
+	var areas [2]int
 	seen := map[string]bool{}
 	for i, s := range c.Series {
 		if s.XColumn != "" || s.SizeColumn != "" || s.HideMarkers {
@@ -50,12 +51,25 @@ func validateSeries(c Chart, r Range) error {
 		default:
 			return fmt.Errorf("series[%d].axis must be primary or secondary", i)
 		}
+		if c.Stacking == "stacked" && s.Mark == "area" {
+			if s.Error != 0 || s.Trend {
+				return fmt.Errorf("column %s: stacked areas cannot use trends or error bars", s.Column)
+			}
+			if s.Axis == "secondary" {
+				areas[1]++
+			} else {
+				areas[0]++
+			}
+		}
 		if s.Color != "" && !chartHex.MatchString(s.Color) {
 			return fmt.Errorf("series[%d].color must be #RRGGBB", i)
 		}
 		if s.Error < 0 || math.IsInf(s.Error, 0) || math.IsNaN(s.Error) {
 			return fmt.Errorf("series[%d].error must be finite and nonnegative", i)
 		}
+	}
+	if c.Type == "combo" && c.Stacking == "stacked" && max(areas[0], areas[1]) < 2 {
+		return fmt.Errorf("stacked combo requires at least two area series on the same axis")
 	}
 	return nil
 }
@@ -124,6 +138,13 @@ func (p *ChartPreview) prepareCombo(chart Chart) error {
 	for _, series := range chart.Series {
 		overrides[series.Column] = series
 	}
+	p.plot = nil
+	if chart.Stacking == "stacked" {
+		if err := p.stackComboAreas(overrides); err != nil {
+			return err
+		}
+		p.Warnings = append(p.Warnings, "Areas stack separately above and below zero on each axis. Columns and lines show original values.")
+	}
 	axes := &ChartAxes{}
 	var lo, hi [2]float64
 	var used [2]bool
@@ -148,6 +169,9 @@ func (p *ChartPreview) prepareCombo(chart Chart) error {
 		for j, v := range c.values {
 			if c.gaps[j] != "" {
 				continue
+			}
+			if p.plot != nil {
+				v = p.plot.columns[i].end[j]
 			}
 			low, high := v-layer.Error, v+layer.Error
 			if math.IsInf(low, 0) || math.IsInf(high, 0) {
@@ -175,5 +199,41 @@ func (p *ChartPreview) prepareCombo(chart Chart) error {
 		p.Warnings = append(p.Warnings, "Two independent scales. Compare each series with its own axis.")
 	}
 	p.Axes = axes
+	return nil
+}
+
+// Share the ordinary signed stack calculation while preserving original
+// series order in chart pages and keeping the two axis populations separate.
+func (p *ChartPreview) stackComboAreas(overrides map[string]ChartSeries) error {
+	plot := &stackPlot{mode: "stacked", columns: make([]stackColumn, len(p.columns))}
+	var groups [2][]int
+	for i, c := range p.columns {
+		s := overrides[ColumnName(c.col)]
+		if s.Mark != "area" {
+			plot.columns[i] = stackColumn{base: make([]float64, p.Rows), end: c.values}
+			continue
+		}
+		a := 0
+		if s.Axis == "secondary" {
+			a = 1
+		}
+		groups[a] = append(groups[a], i)
+	}
+	for _, indexes := range groups {
+		if len(indexes) == 0 {
+			continue
+		}
+		subset := ChartPreview{Rows: p.Rows, firstRow: p.firstRow}
+		for _, i := range indexes {
+			subset.columns = append(subset.columns, p.columns[i])
+		}
+		if err := subset.prepareStacks("stacked"); err != nil {
+			return err
+		}
+		for j, i := range indexes {
+			plot.columns[i] = subset.plot.columns[j]
+		}
+	}
+	p.plot = plot
 	return nil
 }

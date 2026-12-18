@@ -23,7 +23,7 @@ type ChartChange struct {
 	Points         *[]spreadsheets.ChartPoint `json:"points,omitempty" jsonschema:"Replace point colors keyed by value column and unique category. An empty list resets all."`
 	Spacing        *string                    `json:"spacing,omitempty" jsonschema:"category or elapsed, using ascending dates in the first column for lines and areas"`
 	HideMarkers    *bool                      `json:"hideMarkers,omitempty" jsonschema:"Hide connected line markers while retaining isolated values"`
-	Stacking       *string                    `json:"stacking,omitempty" jsonschema:"grouped, stacked or percent. Positive and negative values use separate totals."`
+	Stacking       *string                    `json:"stacking,omitempty" jsonschema:"grouped, stacked or percent. Stack signs separately. Combo stacks only area series on each axis and does not accept percent."`
 	PrimaryTitle   *string                    `json:"primaryTitle,omitempty"`
 	SecondaryTitle *string                    `json:"secondaryTitle,omitempty"`
 	Series         []SeriesPatch              `json:"series,omitempty" jsonschema:"Patch only named combo columns. Omitted fields keep their values."`

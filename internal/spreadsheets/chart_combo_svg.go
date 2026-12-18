@@ -57,6 +57,9 @@ func (s *chartSVG) combo(chart Chart, p *ChartPreview) {
 			side = "Right"
 		}
 		key := side + " · " + l.Mark
+		if p.plot != nil && l.Mark == "area" {
+			key += " · stacked"
+		}
 		if l.Trend {
 			key += " · fit"
 		}
@@ -68,7 +71,11 @@ func (s *chartSVG) combo(chart Chart, p *ChartPreview) {
 	}
 	width := band * 0.75 / float64(max(1, bars))
 	slot := 0
-	for _, mark := range []string{"column", "area", "line"} {
+	order := []string{"column", "area", "line"}
+	if p.plot != nil {
+		order[0], order[1] = order[1], order[0]
+	}
+	for _, mark := range order {
 		for j, l := range axes.Layers {
 			if l.Mark != mark {
 				continue
@@ -78,6 +85,12 @@ func (s *chartSVG) combo(chart Chart, p *ChartPreview) {
 				a = 1
 			}
 			c := p.columns[j]
+			values := c.values
+			baseline := func(i int) float64 { return 0 }
+			if p.plot != nil && mark == "area" {
+				values = p.plot.columns[j].end
+				baseline = func(i int) float64 { return p.plot.columns[j].base[i] }
+			}
 			offset := 0.
 			if mark == "column" {
 				offset = width*(float64(slot)+0.5) - band*0.375
@@ -91,15 +104,15 @@ func (s *chartSVG) combo(chart Chart, p *ChartPreview) {
 				if c.gaps[i] != "" {
 					continue
 				}
-				px, py := x(i)+offset, y(a, v)
+				px, py := x(i)+offset, y(a, values[i])
 				caption := svgText(fmt.Sprintf("%s · %s · %s", Cell{p.firstRow + i, c.col}, p.labels[i], strconv.FormatFloat(v, 'g', -1, 64)))
 				if mark == "column" {
 					s.add(`<rect x="%.5f" y="%.5f" width="%.5f" height="%.5f" fill="%s"><title>%s</title></rect>`, px-width/2, min(py, zero), width, math.Abs(py-zero), l.Color, caption)
 				} else {
 					if i > 0 && c.gaps[i-1] == "" {
-						prev := y(a, c.values[i-1])
+						prev := y(a, values[i-1])
 						if mark == "area" {
-							s.add(`<path d="M%.4f %.4fV%.4fL%.4f %.4fV%.4fZ" fill="%s" fill-opacity=".24"/>`, x(i-1), zero, prev, px, py, zero, l.Color)
+							s.add(`<path d="M%.4f %.4fV%.4fL%.4f %.4fV%.4fZ" fill="%s" fill-opacity=".24"/>`, x(i-1), y(a, baseline(i-1)), prev, px, py, y(a, baseline(i)), l.Color)
 						}
 						s.add(`<path d="M%.4f %.4fL%.4f %.4f" fill="none" stroke="%s" stroke-width="2"/>`, x(i-1), prev, px, py, l.Color)
 					}

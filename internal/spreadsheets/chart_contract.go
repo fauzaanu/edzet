@@ -111,6 +111,10 @@ func ValidateChart(c Chart) error {
 	}
 	if c.Stacking != "" {
 		switch c.Type {
+		case "combo":
+			if c.Stacking == "percent" {
+				return fmt.Errorf("combo charts support stacked areas or grouped marks")
+			}
 		case "horizontal", "column", "area", "step", "line":
 		default:
 			return fmt.Errorf("chart.stacking is unavailable for %s", c.Type)
@@ -144,6 +148,9 @@ func validateSheetCharts(sheet *Sheet) error {
 				c.Range = "A1:C1"
 			}
 			c.Series = nil
+			if c.Type == "combo" {
+				c.Stacking = ""
+			}
 			c.Points = nil
 		}
 		if err := ValidateChart(c); err != nil {
