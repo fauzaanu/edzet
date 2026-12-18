@@ -1,5 +1,5 @@
 // Run with webr@0.6.1 and ws installed in a temporary directory.
-// node --input-type=module < generate.mjs > reference.json
+// node generate.mjs > reference.json
 import { WebR } from 'webr'
 import { readFileSync } from 'node:fs'
 const webR = new WebR()
