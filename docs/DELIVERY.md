@@ -24,7 +24,9 @@ Run the post-wave checks after each delegate wave and inspect the results from a
 
 ## macOS packaging
 
-- Package with the `Makefile` and `build/macos/package.sh`.
+- For local macOS builds, run `make build` (also the default for `make`) from the repository root. It regenerates bindings, builds the frontend and Go executable, and runs `build/macos/package.sh --app-only`. A successful build prints the path to the ready-to-launch `release/Edzet.app`. Leave any running instance alone. The next launch from that path uses the new build.
+- Use `make package-macos` for the app plus a verified disk image. Local builds leave existing disk images unchanged.
+- Run `sh build/macos/test-build.sh` to exercise first publication, replacement, disk image creation and failed-build preservation in a temporary directory.
 - Stage the Apple Silicon app, lint `Info.plist`, ad-hoc sign it, strictly verify it with `codesign --verify --strict`, and publish locally to `release/Edzet.app` only after verification. Preserve the last valid app if a packaging attempt fails.
 
 ## Self-update (`internal/updater`)

@@ -1,6 +1,13 @@
 #!/bin/sh
 set -eu
 
+# CI and make package-macos also need the disk image.
+case "$#:${1-}" in
+    0:) dmg=yes ;;
+    1:--app-only) dmg=no ;;
+    *) echo "usage: $0 [--app-only]" >&2; exit 2 ;;
+esac
+
 if [ "$(uname -s)" != Darwin ]; then
     echo "Build the Apple Silicon app bundle on macOS." >&2
     exit 1
@@ -30,12 +37,14 @@ fi
 codesign --force --sign - "$app"
 codesign --verify --strict "$app"
 
-dmg_stage="$stage/dmg"
-mkdir -p "$dmg_stage"
-ditto "$app" "$dmg_stage/Edzet.app"
-ln -s /Applications "$dmg_stage/Applications"
-hdiutil create -quiet -volname "Edzet" -srcfolder "$dmg_stage" -ov -format UDZO "$stage/Edzet-macos-arm64.dmg"
-hdiutil verify -quiet "$stage/Edzet-macos-arm64.dmg"
+if [ "$dmg" = yes ]; then
+    dmg_stage="$stage/dmg"
+    mkdir -p "$dmg_stage"
+    ditto "$app" "$dmg_stage/Edzet.app"
+    ln -s /Applications "$dmg_stage/Applications"
+    hdiutil create -quiet -volname "Edzet" -srcfolder "$dmg_stage" -ov -format UDZO "$stage/Edzet-macos-arm64.dmg"
+    hdiutil verify -quiet "$stage/Edzet-macos-arm64.dmg"
+fi
 
 # Both bundles are on the same volume. Swap them in a single filesystem
 # operation so a failed publication leaves the previous app at its path.
@@ -58,6 +67,8 @@ int main(int argc, char **argv) {
 }
 C
 "$stage/publish" "$app" release/Edzet.app
-mv -f "$stage/Edzet-macos-arm64.dmg" release/Edzet-macos-arm64.dmg
-printf 'App bundle written to %s\n' release/Edzet.app
-printf 'Disk image written to %s\n' release/Edzet-macos-arm64.dmg
+if [ "$dmg" = yes ]; then
+    mv -f "$stage/Edzet-macos-arm64.dmg" release/Edzet-macos-arm64.dmg
+    printf 'Disk image written to %s\n' release/Edzet-macos-arm64.dmg
+fi
+printf 'Edzet %s is ready at %s/release/Edzet.app\n' "$version" "$PWD"

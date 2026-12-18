@@ -8,8 +8,12 @@ CROSS_OUT := build/bin/cross
 
 export EDZET_VERSION
 
-.PHONY: bindings test frontend frontend-assets build package package-macos package-windows \
+.PHONY: bindings test frontend frontend-assets build macos-binary package package-macos package-windows \
 	package-linux package-all check-cross check-linux hooks icons clean
+
+# The default local build updates the bundle used on the next launch.
+build: macos-binary
+	sh build/macos/package.sh --app-only
 
 # The CLI is built without cgo off macOS: with cgo on Linux it needs GTK 4 and
 # WebKitGTK 6.0 headers, and syso generation for Windows never uses them.
@@ -31,12 +35,11 @@ test:
 
 # frontend-assets builds the embedded UI from the committed bindings. It runs
 # on any host; frontend also regenerates bindings first.
-frontend-assets: $(FRONTEND_DEPS)
+frontend: bindings
+frontend frontend-assets: $(FRONTEND_DEPS)
 	npm run build --prefix frontend
 
-frontend: bindings frontend-assets
-
-build: frontend
+macos-binary: frontend
 	GOOS=darwin GOARCH=arm64 CGO_ENABLED=1 MACOSX_DEPLOYMENT_TARGET=$(MACOS_MIN_VERSION) go build -tags production -trimpath \
 		-ldflags "-extldflags=-mmacosx-version-min=$(MACOS_MIN_VERSION)" -o build/bin/edzet ./cmd/edzet
 
@@ -44,7 +47,7 @@ build: frontend
 # release/Edzet.app and release/Edzet-macos-arm64.dmg.
 package: package-macos
 
-package-macos: build
+package-macos: macos-binary
 	sh build/macos/package.sh
 
 # Native Windows GUI builds cross-compiled from any host (WebView2, no cgo):

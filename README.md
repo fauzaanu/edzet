@@ -53,6 +53,16 @@ From one project chat, ask Edzet to compare sources in the browser, put the figu
 
 Install Go 1.26.2 or later, Node.js 22.12+ with npm, and Make. On macOS, install the Xcode command line tools.
 
+For a local Apple Silicon build, run this from the repository root.
+
+```sh
+make build
+```
+
+This builds the current working tree and replaces the signed, verified `release/Edzet.app`. If Edzet is running, quit it and relaunch that same app to use the new build. A failed build leaves the previous app in place.
+
+For contributor setup, tests and distribution packages, use the relevant targets below.
+
 ```sh
 make hooks           # once per clone
 make test            # Go tests
@@ -61,7 +71,7 @@ make package-windows
 make package-linux
 ```
 
-Choose the package target for your platform. The macOS target creates an ad-hoc signed `release/Edzet.app`. In [frontend](frontend/), run `npm ci`, `npm run check`, `npm test` and `npm run build`.
+Choose the package target for your platform. The macOS package target also produces `release/Edzet-macos-arm64.dmg`. In [frontend](frontend/), run `npm ci`, `npm run check`, `npm test` and `npm run build`.
 
 Set `EDZET_VAULT_DIR` to change the document folder or `EDZET_DATA_DIR` to choose the app data directory (default on macOS is `~/Library/Application Support/Edzet/`).
 
