@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.4.42
+
+- **Canvas whiteboard** adds an infinite visual workspace with linked document, slide, live sheet chart, media, and browser cards, JSON Canvas 1.0 import/export, fill-mode image framing with optional fixed aspect ratios, and one-click Browser-to-Canvas clipping.
+- **Sheets expansion** introduces network, Sankey, alluvial, chord, treemap, sunburst, and offline geomap visualizations alongside interactive dashboards, slicers, timelines, offline story playback, calendar-aware forecasting, specialist statistics (multivariate, survival, mixed effects, and hypothesis testing), live editable charts with 2× PNG/PDF/SVG export, and native XLSX chart and sparkline round-tripping.
+- **Adaptive Browser** supports per-tab engine routing with native macOS WebKit (`WKWebView`) and fullscreen playback, element inspection, screenshot capture, navigation history, and hardened bridge and loopback isolation.
+- **Edzet Remote** adds multi-project switching, native Cloudflare Tunnel support with hardened tunnel management, simplified Phone Settings, native Canvas viewing on Android, faster progressive transport, and fullscreen browser mode.
+- **Voice Input & workspace UX** aligns dictation controls with Chat using a simplified picker and processing state, moves workspace actions to an expandable sidebar rail with customizable project card colors, and surfaces OpenRouter and plugin credit balances in sidebar Usage.
+- **Bundled `moodboard-designer` plugin** ships enabled by default to preselect visual direction and mood-board guidance for Canvas chats (17 bundled plugins, 12 enabled by default, 8 default Agent Skills).
+- **Security, performance, and reliability** hardens Canvas boundaries, AI streaming redaction, vault writes, slide/Office/PDF/DOCX rendering, popover focus and RTL context menus, Dhivehi lexicon handling, and backend storage/search indexing.
+
+**Upgrading** from 0.4.41 moves the workspace database from schema 16 to 18. Migrations `016_canvas_search.sql` and `017_performance_indexes.sql` add Canvas-aware full-text search indexing and workspace query indexes. Older builds cannot open the upgraded database. Back up the Edzet app data folder before upgrading if you may need to go back.
+
 ## 0.4.41
 
 - **Edzet Remote for Android** pairs with your desktop from Settings → Phone. Use a trusted phone to read saved files, preview slides, chat and manage files in the current project.
