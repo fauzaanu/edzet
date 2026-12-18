@@ -1,7 +1,7 @@
 <script lang="ts">
   import {
     ArrowDownWideNarrow, ArrowLeftRight, ArrowUpNarrowWide, Baseline, Bold, ChartColumn, Columns3, FileDown, Funnel, Grid3x3,
-    Italic, Keyboard, ListChecks, PaintBucket, Printer, Redo2, Rows3, Search, Sigma, Snowflake, TextAlignCenter, TextAlignEnd,
+    Italic, Keyboard, ListChecks, PaintBucket, Printer, Redo2, Rows3, Search, Sigma, TableProperties, Snowflake, TextAlignCenter, TextAlignEnd,
     TextAlignStart, Underline, Undo2, WrapText, Highlighter,
   } from '@lucide/svelte'
   import Popover from '../components/Popover.svelte'
@@ -12,7 +12,7 @@
   import { displayStyle } from './Grid.svelte'
   import { cellRef } from './refs'
 
-  let { ctl, onfind, onshortcuts, onprint, onexport, onrules, onchart, onsummary }: {
+  let { ctl, onfind, onshortcuts, onprint, onexport, onrules, onchart, onsummary, onanalysis }: {
     ctl: SheetController
     onfind: () => void
     onshortcuts: () => void
@@ -21,6 +21,7 @@
     onrules: (kind: 'validation' | 'conditional') => void
     onchart: () => void
     onsummary: () => void
+    onanalysis: () => void
   } = $props()
 
   const current = $derived.by(() => {
@@ -61,7 +62,7 @@
   const TABS: ToolbarTab[] = [
     { id: 'home', label: 'Home', title: 'Number format, text style, colours, alignment and borders' },
     { id: 'insert', label: 'Insert', title: 'Rows, columns, charts and summaries' },
-    { id: 'data', label: 'Data', title: 'Sort, filter, validation and conditional formatting' },
+    { id: 'data', label: 'Data', title: 'Analyze, sort, filter, validate and format data' },
     { id: 'view', label: 'View', title: 'Freeze, direction, export and shortcuts' },
   ]
 
@@ -146,6 +147,8 @@
       <button type="button" class="ghost labelled" title="Insert chart" aria-label="Insert chart" {disabled} onclick={onchart}><ChartColumn size={15} strokeWidth={1.75} /><span class="tt-label">Chart</span></button>
       <button type="button" class="ghost labelled" title="Summary by group" aria-label="Summary by group" onclick={onsummary}><Sigma size={15} strokeWidth={1.75} /><span class="tt-label">Summary</span></button>
     {:else if tab === 'data'}
+      <button type="button" class="ghost labelled" title="Analyze data" aria-label="Analyze data" {disabled} onclick={onanalysis}><TableProperties size={15} strokeWidth={1.75} /><span class="tt-label">Analyze</span></button>
+      <span class="tt-sep" aria-hidden="true"></span>
       <button type="button" class="ghost labelled" title="Sort ascending" aria-label="Sort ascending" {disabled} onclick={() => ctl.sort(true)}><ArrowUpNarrowWide size={15} strokeWidth={1.75} /><span class="tt-label">Sort A–Z</span></button>
       <button type="button" class="ghost labelled" title="Sort descending" aria-label="Sort descending" {disabled} onclick={() => ctl.sort(false)}><ArrowDownWideNarrow size={15} strokeWidth={1.75} /><span class="tt-label">Sort Z–A</span></button>
       <button type="button" class="ghost labelled" title="Filter rows" aria-label="Filter" aria-pressed={!!ctl.filters[ctl.sheetIndex]} onclick={() => ctl.toggleFilter()}><Funnel size={15} strokeWidth={1.75} /><span class="tt-label">Filter</span></button>

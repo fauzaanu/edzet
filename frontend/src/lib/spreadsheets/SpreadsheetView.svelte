@@ -11,6 +11,7 @@
   import { sheetIndex } from '../ai/itemFocus'
   import { sheetStatus } from '../stores/sheetStatus.svelte'
   import { exportChart, exportSpreadsheet, getWorkbook, saveWorkbook } from './api'
+  import AnalysisDialog from './AnalysisDialog.svelte'
   import ChartDialog from './ChartDialog.svelte'
   import ChartView from './ChartView.svelte'
   import ChartExport from './ChartExport.svelte'
@@ -54,7 +55,7 @@
   let pending: Promise<boolean> | null = null
   let grid = $state<ReturnType<typeof Grid>>()
   let finding = $state(false)
-  let dialog = $state<'shortcuts' | 'validation' | 'conditional' | 'chart' | 'summary' | null>(null)
+  let dialog = $state<'shortcuts' | 'validation' | 'conditional' | 'chart' | 'summary' | 'analysis' | null>(null)
   let showCharts = $state(true)
   let chartPanel = $state<HTMLElement>()
   let editingChart = $state.raw<Chart>()
@@ -417,7 +418,7 @@
   onDestroy(() => sheetStatus.clear(documentId))
   const dialogTitles = {
     shortcuts: 'Keyboard shortcuts', validation: 'Data validation', conditional: 'Conditional formatting',
-    chart: 'Insert chart', summary: 'Summary by group',
+    chart: 'Insert chart', summary: 'Summary by group', analysis: 'Analyze data',
   }
 
   function closeDialog() {
@@ -453,7 +454,8 @@
     <div class="conflict" role="alert"><p>{loadError}</p><button type="button" onclick={() => void load()}>Retry</button></div>
   {:else if loaded}
     <Toolbar {ctl} onfind={() => { finding = true }} onshortcuts={() => { dialog = 'shortcuts' }} onprint={() => void print()}
-      onexport={format => void runExport(format)} onrules={kind => { dialog = kind }} onchart={() => { dialog = 'chart' }} onsummary={() => { dialog = 'summary' }} />
+      onexport={format => void runExport(format)} onrules={kind => { dialog = kind }} onchart={() => { dialog = 'chart' }} onsummary={() => { dialog = 'summary' }}
+      onanalysis={() => { if (ctl.commitEdit()) dialog = 'analysis' }} />
 
     <div class="formula-row">
       <form class="name-box" onsubmit={jump}>
@@ -545,7 +547,7 @@
 </section>
 
 {#if dialog}
-  <Modal title={editingChart ? 'Edit chart' : dialogTitles[dialog]} onclose={closeDialog} size={dialog === 'chart' ? 'wide' : undefined}>
+  <Modal title={editingChart ? 'Edit chart' : dialogTitles[dialog]} onclose={closeDialog} size={dialog === 'analysis' ? 'xl' : dialog === 'chart' ? 'wide' : undefined}>
     {#if dialog === 'shortcuts'}
       <Shortcuts />
       <section class="print-options">
@@ -558,6 +560,8 @@
       <Rules {ctl} kind={dialog} ondone={closeDialog} />
     {:else if dialog === 'chart'}
       <ChartDialog {ctl} {documentId} {version} baseline={dirty || saving ? baseline : undefined} {conflict} chart={editingChart} ondone={saved => { if (saved) showCharts = true; closeDialog() }} />
+    {:else if dialog === 'analysis'}
+      <AnalysisDialog {ctl} {documentId} {version} {save} {saveError} {conflict} ondone={closeDialog} />
     {:else if dialog === 'summary'}
       <Summary {ctl} />
     {/if}

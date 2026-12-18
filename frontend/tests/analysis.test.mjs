@@ -1,0 +1,91 @@
+import assert from 'node:assert/strict'
+import { after, before, test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { createServer } from 'vite'
+
+let server, A, W, parseRange
+before(async () => {
+  server = await createServer({
+    root: fileURLToPath(new URL('..', import.meta.url)),
+    configFile: false, appType: 'custom', logLevel: 'silent',
+    cacheDir: fileURLToPath(new URL('../node_modules/.vite-analysis', import.meta.url)),
+    server: { middlewareMode: true, hmr: false, ws: false, watch: null },
+  })
+  A = await server.ssrLoadModule('/src/lib/spreadsheets/analysis.ts')
+  W = await server.ssrLoadModule('/src/lib/spreadsheets/workbook.ts')
+  parseRange = (await server.ssrLoadModule('/src/lib/spreadsheets/refs.ts')).parseRange
+})
+after(async () => { await server?.close() })
+
+const pivot = { id: 'recipe', schema: 1, method: 'pivot', range: 'A1:F400', groups: ['A'], columns: ['B'],
+  dateBins: { B: 'month' }, values: ['D'], measures: ['sum', 'count'], showAs: 'percent', sort: 'descending',
+  top: 5, totals: true, calculations: [{ name: 'Gain', left: 'D', op: '-', right: 'E' }] }
+const spec = { id: 'recipe', schema: 1, method: 'summary', range: 'B2:D400', groups: ['B'], values: ['C'],
+  weight: 'D', quantile: 0.75, sourceVersion: 2, sourceHash: 'source' }
+
+test('selected rectangle seeds a local recipe, method changes remove incompatible settings and stale date bins', () => {
+  const draft = A.newRecipe(parseRange('BC10:BE120'))
+  assert.deepEqual(draft.values, ['BE'])
+  assert.equal(draft.range, 'BC10:BE120')
+  const p = A.analysisSpec({ ...pivot, weight: 'E', quantile: 0.5, dateBins: { B: 'month', E: 'quarter' } })
+  assert.deepEqual(p.dateBins, { B: 'month' })
+  assert.equal(p.weight, undefined)
+  assert.equal(A.analysisProblem(p), '')
+  assert.deepEqual(A.numericFields(p), ['D', 'E'])
+  const c = A.analysisSpec({ ...p, method: 'correlation', values: ['D', 'F'] })
+  assert.equal(c.columns, undefined)
+  assert.equal(c.measures, undefined)
+  assert.equal(c.calculations, undefined)
+  assert.equal(A.analysisProblem(c), '')
+  assert.equal(A.recipeKey({ ...spec, range: '$b$2:$d$400' }), A.recipeKey({ ...spec, headers: 'auto', sourceHash: 'new' }))
+  assert.notEqual(A.recipeKey(p), A.recipeKey({ ...p, dateBins: { B: 'year' } }))
+  assert.notEqual(A.recipeKey(p), A.recipeKey({ ...p, measures: ['count', 'sum'] }))
+  assert.notEqual(A.recipeKey(p), A.recipeKey({ ...p, calculations: [{ ...p.calculations[0], op: '+' }] }))
+})
+
+test('reject contradictory roles, malformed ranges, out-of-range references and incompatible pivot measures', () => {
+  for (const [overrides, pattern] of [
+    [{ range: 'A1:A5,C1:C5' }, /one range/], [{ values: [] }, /value field/],
+    [{ range: 'A1:B50001' }, /100,000/], [{ range: 'A1:C8' }, /instead of D/],
+    [{ values: ['B'] }, /one role/], [{ method: 'correlation' }, /two value/],
+    [{ method: 'summary', quantile: -1 }, /quantile/], [{ measures: ['mean'] }, /sum or count/],
+    [{ top: 1024 }, /1,023/], [{ groups: [] }, /row field/],
+    [{ calculations: [{ name: '', left: 'D', op: '+', right: 'A' }] }, /Name each/],
+  ]) assert.match(A.analysisProblem(A.analysisSpec({ ...pivot, ...overrides })), pattern)
+  assert.equal(A.groupLabel(['text:މާލެ'], ['B', 'C']), 'text:މާލެ · Subtotal')
+  assert.equal(A.groupLabel(['(Other)'], ['A', 'B']), '(Other)')
+  assert.equal(A.groupLabel(null, ['A']), 'Grand total')
+  assert.notEqual(A.groupLabel(['text:1'], ['A']), A.groupLabel(['number:1'], ['A']))
+})
+
+test('one undoable operation saves, updates or removes only the matching recipe and preserves other schema versions', () => {
+  const future = { ...spec, id: 'future', schema: 2 }
+  const sheet = { ...W.newSheet('Sales'), analyses: [future] }
+  const wb = { active: 0, sheets: [sheet] }
+  const change = (wb, ...args) => W.structural(wb, book => A.changeAnalysis(book.sheets[0], ...args))
+  const a = change(wb, undefined, spec)
+  assert.deepEqual(a.wb.sheets[0].analyses, [future, spec])
+  assert.notEqual(a.wb.sheets[0].analyses[1].values, spec.values)
+  assert.equal(change(a.wb, undefined, spec), null)
+  assert.equal(change(a.wb, future), null)
+  assert.equal(change(a.wb, { ...spec, weight: 'B' }), null)
+  const b = change(a.wb, spec, pivot)
+  assert.deepEqual(b.wb.sheets[0].analyses, [future, pivot])
+  const c = change(b.wb, pivot)
+  assert.deepEqual(c.wb.sheets[0].analyses, [future])
+  const restored = W.applyPatch(c.wb, c.patch, false)
+  assert.deepEqual(restored, b.wb)
+  assert.deepEqual(W.applyPatch(restored, c.patch, true), c.wb)
+})
+
+test('reject stale, misdirected, shortened and inconsistent result or drill pages before publishing them', () => {
+  const result = { id: 'book', sheet: 'Sales', version: 2, previewHash: 'hash', spec, offset: 20, total: 21,
+    profile: { fingerprint: 'source', firstRow: 3, rows: 398 }, results: [{ count: 202 }], sourceCount: 202, sourceRows: [305, 400] }
+  const expected = { id: 'book', sheet: 'Sales', version: 2, offset: 20, resultIndex: 20, sourceOffset: 200, key: A.recipeKey(spec), hash: 'hash' }
+  A.validatePage(result, expected)
+  for (const other of [{ id: 'other' }, { version: 3 }, { sheet: 'other' }, { previewHash: 'changed' },
+    { spec: { ...spec, sourceVersion: 1 } }, { spec: { ...spec, values: ['B'] } }, { spec: { ...spec, sourceHash: 'older' } },
+    { offset: 0 }, { results: [] }, { total: 22 }, { sourceCount: 201 }, { sourceRows: [2, 5] }, { sourceRows: [3, 401] }]) {
+    assert.throws(() => A.validatePage({ ...result, ...other }, expected))
+  }
+})
