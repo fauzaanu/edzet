@@ -160,19 +160,19 @@ test('inserted text becomes a block of its own unless it lands mid-sentence', ()
 test('no focus box is drawn around text in any state', () => {
   const editor = read('../src/lib/editor/ThaanaEditor.svelte')
   const slip = read('../src/lib/editor/InlineSlip.svelte')
-  // Focusable text containers override the global keyboard ring with a margin rule.
+  // Focusable text containers use a margin rule for keyboard focus.
   assert.match(editor, /\.writing-preview:is\(:focus, :focus-visible\) \{ outline: none; \}/)
   assert.match(editor, /\.writing-append:is\(:focus, :focus-visible\) \{ outline: none; \}/)
   assert.match(editor, /\.change:is\(:focus, :focus-visible\) \{ outline: none; \}/)
-  assert.match(editor, /\.writing-preview:focus-visible \{[^}]*box-shadow: inset 2px 0 0 var\(--focus-ring\)/)
+  assert.match(editor, /\.writing-preview:focus-visible \{[^}]*box-shadow: inset 2px 0 0 var\(--accent\)/)
   assert.doesNotMatch(editor, /class="[^"]*(?:writing-target|target-text)[^"]*"[^>]*tabindex/, 'the text under a slip never takes focus')
   // Fields inside the slip show focus on their container, and the slip itself is never focusable.
   assert.match(slip, /\.ask input:is\(:focus, :focus-visible, :hover\) \{ outline: none; border: 0; box-shadow: none; \}/)
   assert.match(slip, /\.proposed textarea:is\(:focus, :focus-visible, :hover\) \{ outline: none; border: 0; box-shadow: none; \}/)
   assert.doesNotMatch(slip, /<section class="inline-slip"[^>]*tabindex/)
   assert.doesNotMatch(slip, /contenteditable/)
-  // The field's container carries the keyboard ring.
-  assert.match(slip, /\.ask:focus-within \{ box-shadow: var\(--slip-ring\); \}/)
+  // The field's container shows focus with an underline.
+  assert.match(slip, /\.ask:focus-within \{ box-shadow: var\(--slip-underline\); \}/)
 })
 
 test('margin marks stay out of print, follow the page direction and use no dots', () => {

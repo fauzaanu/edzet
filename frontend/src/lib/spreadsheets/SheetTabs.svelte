@@ -157,7 +157,7 @@
   .tab bdi { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .tab:hover:not([aria-selected="true"]) { background: var(--pill); color: var(--ink); }
   .rename { flex: none; inline-size: min(10rem, 100%); min-block-size: 22px; padding-block: 0; border-radius: var(--r-chip); font-size: var(--fs-13); }
-  .rename[aria-invalid="true"] { outline: 2px solid var(--danger); }
+  .rename[aria-invalid="true"] { background: var(--danger-tint); color: var(--danger); }
   .problem { margin: 0; color: var(--danger); font-size: var(--fs-12); }
   .menu { display: flex; flex-direction: column; }
   @media print { .sheet-tabs { display: none; } }

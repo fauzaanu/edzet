@@ -259,7 +259,7 @@
     cursor: text;
   }
   .search:hover { border-color: var(--field-line); }
-  .search:focus-within { border-color: color-mix(in srgb, var(--focus-ring) 60%, var(--field-line)); background: var(--paper); color: var(--muted); }
+  .search:focus-within { background: var(--paper); color: var(--muted); }
   .palette .search input {
     flex: 1;
     min-inline-size: 0;

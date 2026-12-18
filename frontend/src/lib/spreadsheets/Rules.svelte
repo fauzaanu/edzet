@@ -145,7 +145,6 @@
   form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-items: end; }
   label { display: grid; min-inline-size: 0; gap: 5px; font-size: var(--fs-12); color: var(--muted); font-weight: 500; }
   label :is(input:not([type="checkbox"]), select) { inline-size: 100%; min-block-size: var(--h-control); border-color: var(--bezel); font-variant-numeric: tabular-nums; }
-  label :is(input:not([type="checkbox"]), select):focus { border-color: var(--focus-ring); }
   .appearance { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; padding: 10px 12px; }
   .appearance label { display: flex; align-items: center; gap: 6px; }
   .appearance input[type="color"] { inline-size: 36px; min-block-size: 26px; padding: 0 2px; border: 1px solid var(--bezel); border-radius: 5px; cursor: pointer; }

@@ -889,7 +889,7 @@
      the rule in the margin. It never covers the text, and every state is one
      compact bar (plus the action list while asking, or the proposed text). */
   .inline-slip {
-    --slip-ring: inset 0 -1px var(--focus-ring);
+    --slip-underline: inset 0 -1px var(--accent);
     position: relative;
     flex: none;
     border-inline-start: 2px solid var(--accent-solid);
@@ -951,7 +951,7 @@
     border-radius: 6px;
     background: var(--surface);
   }
-  .merge-input-wrap:focus-within { box-shadow: var(--slip-ring); }
+  .merge-input-wrap:focus-within { box-shadow: var(--slip-underline); }
   .merge-input-wrap input {
     flex: 1;
     min-inline-size: 0;
@@ -1009,7 +1009,7 @@
     box-shadow: inset 0 -1px var(--line);
     color: var(--muted);
   }
-  .ask:focus-within { box-shadow: var(--slip-ring); }
+  .ask:focus-within { box-shadow: var(--slip-underline); }
   .ask > :global(svg) { flex: none; }
   .ask :global(.picker-trigger.slip) { block-size: 26px; background: var(--surface); border-color: transparent; }
   .ask :global(.picker-trigger.slip:is(:hover, [aria-expanded="true"])) { background: var(--selection); }
@@ -1061,7 +1061,7 @@
   }
   .option:hover:not(:disabled) { background: transparent; }
   .option[aria-selected='true'], .option[aria-selected='true']:hover {
-    background: var(--selection); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 10%, transparent);
+    background: var(--selection);
     font-weight: 550;
   }
   .glyph { display: grid; place-items: center; flex: none; inline-size: 16px; color: var(--muted); }
@@ -1090,7 +1090,7 @@
     line-height: var(--writing-leading);
     text-align: start;
   }
-  .proposed:focus-within { box-shadow: var(--slip-ring); }
+  .proposed:focus-within { box-shadow: var(--slip-underline); }
   .proposed.image { padding: 6px 10px; }
   .proposed textarea, .proposed .text-measure { margin: 0; padding: 6px 10px; border: 0; }
   .proposed textarea { overflow: hidden; border-radius: 7px; background: transparent; color: var(--ink); }
@@ -1120,9 +1120,6 @@
   }
   .dhivehi-warn-pill:hover {
     background: color-mix(in srgb, var(--warning, #c8891a) 16%, var(--surface));
-  }
-  .dhivehi-warn-pill:focus-visible {
-    box-shadow: 0 0 0 2px var(--line);
   }
   .dhivehi-warn-list {
     margin: 0;

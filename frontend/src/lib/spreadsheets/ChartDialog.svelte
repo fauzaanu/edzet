@@ -60,7 +60,6 @@
   .fields { display: grid; align-content: start; gap: 14px; }
   label { display: grid; min-inline-size: 0; gap: 5px; font-size: var(--fs-12); color: var(--muted); font-weight: 500; }
   label input { inline-size: 100%; min-block-size: var(--h-control); border-color: var(--bezel); font-variant-numeric: tabular-nums; }
-  label input:focus { border-color: var(--focus-ring); }
   .segmented { display: flex; gap: 2px; padding: 3px; border-radius: var(--r-control); background: var(--surface); }
   .segmented button { flex: 1; min-block-size: 26px; padding: 0 6px; border-radius: 5px; color: var(--muted); }
   .segmented button[aria-checked="true"] { background: var(--paper); color: var(--ink); box-shadow: var(--raise-1); }

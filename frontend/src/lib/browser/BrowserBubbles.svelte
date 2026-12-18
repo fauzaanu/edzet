@@ -359,8 +359,8 @@
     }
   }
   @media (prefers-contrast: more), (forced-colors: active) {
-    .card, .controls { background:var(--paper); outline:1px solid currentColor; outline-offset:-1px; }
-    .card.active, .controls.dot { outline:2px solid currentColor; outline-offset:-3px; }
+    .card, .controls { background:var(--paper); border:1px solid currentColor; }
+    .card.active, .controls.dot { border-width:2px; }
   }
   .card button.page {
     flex:1; justify-content:flex-start; height:100%; gap:9px; padding:0 5px 0 12px;
@@ -374,7 +374,6 @@
   .actions { display:flex; width:0; opacity:0; pointer-events:none; }
   .card:is(:hover,:has(:focus-visible)) .actions { width:auto; opacity:1; pointer-events:auto; }
   .actions button, .card button.fold { flex:none; }
-  .rail button:focus-visible, .heading button:focus-visible { outline:2px solid var(--accent); outline-offset:-3px; }
   .flyout {
     max-height:calc(100% - 16px); overflow:auto; overscroll-behavior:contain;
     background:var(--chrome); border-radius:14px; padding:1px;

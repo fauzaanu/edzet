@@ -306,7 +306,6 @@
   }
   .voice-split.active {
     background: var(--selection);
-    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent-solid) 35%, transparent);
   }
   .voice-trigger {
     display: inline-flex;

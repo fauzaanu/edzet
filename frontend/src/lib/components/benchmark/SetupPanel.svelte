@@ -379,7 +379,7 @@
   .sizes { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 6px; }
   .size { display: grid; gap: 2px; justify-items: center; padding: 8px 6px; border-radius: var(--r-control); background: var(--surface); }
   .size small { color: var(--muted); font-size: var(--fs-11); }
-  .size.on { background: var(--selection); color: var(--accent); box-shadow: inset 0 0 0 1px var(--focus-ring); }
+  .size.on { background: var(--selection); color: var(--accent); }
   .go { display: flex; flex-wrap: wrap; gap: 8px; }
   .go input { flex: 1 1 140px; min-inline-size: 0; block-size: var(--h-control); }
   .go .primary { block-size: var(--h-control); }

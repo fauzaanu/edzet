@@ -1334,7 +1334,7 @@
     transition: border-color 120ms var(--ease), background-color 120ms var(--ease);
   }
   .ft-search:hover { border-color: var(--field-line); }
-  .ft-search:focus-within { border-color: color-mix(in srgb, var(--focus-ring) 60%, var(--field-line)); background: var(--paper); color: var(--muted); }
+  .ft-search:focus-within { background: var(--paper); color: var(--muted); }
   @media (prefers-reduced-motion: reduce) {
     .ft-search { transition: none; }
   }
@@ -1460,7 +1460,7 @@
     color: var(--ink);
     border-radius: 7px;
   }
-  button.card-title:focus-visible { outline: 2px solid var(--muted); outline-offset: 2px; }
+  .card-head .card-title:focus-visible { background: color-mix(in srgb, var(--ink) 9%, transparent); }
   .monogram {
     display: grid;
     place-items: center;
@@ -1556,7 +1556,7 @@
   }
   .ft-row:is(:hover, .menu-open) { --row-bg: var(--hover); }
   .ft-row.menu-open { box-shadow: inset 0 0 0 1px var(--line); }
-  .ft-row:has(.ft-item:focus-visible) { box-shadow: inset 0 0 0 2px var(--muted); }
+  .ft-row:has(.ft-item:focus-visible) { --row-bg: var(--selection); color: var(--accent); }
   .ft-item {
     flex: 1;
     min-inline-size: 0;
@@ -1669,7 +1669,7 @@
     min-block-size: var(--file-height);
     margin-inline-start: 5px;
     padding: 0 8px;
-    border: 1px solid var(--focus-ring);
+    border: 1px solid var(--field-line);
     border-radius: 6px;
     background: var(--paper);
     font-size: var(--fs-13);

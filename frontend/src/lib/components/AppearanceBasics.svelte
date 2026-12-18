@@ -149,7 +149,7 @@
     background: var(--surface);
     box-shadow: inset 0 0 0 1px var(--line);
   }
-  .stepper:focus-within { box-shadow: inset 0 0 0 1px var(--field-line); }
+  .stepper:focus-within { background: var(--accent-tint); }
   .stepper input[type="number"] {
     inline-size: 100%;
     border: 0;

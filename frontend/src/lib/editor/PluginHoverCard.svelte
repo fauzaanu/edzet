@@ -428,9 +428,6 @@
     background: var(--pill);
     border-color: var(--accent);
   }
-  .phrase-alt-btn:focus-visible {
-    box-shadow: 0 0 0 2px var(--line);
-  }
   .alt-orig {
     color: var(--muted);
   }
@@ -480,9 +477,6 @@
   .hover-action.stop-btn {
     min-block-size: 22px;
     padding: 2px 8px;
-  }
-  .hover-action:focus-visible {
-    box-shadow: 0 0 0 2px var(--line);
   }
   @media print { .plugin-hover-card { display: none; } }
 </style>

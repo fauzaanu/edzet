@@ -180,7 +180,7 @@
   }
   .band.header::before { inset-block-end: 0; }
   .band.footer::before { inset-block-start: 0; }
-  .band:is(:hover:enabled, :focus-visible)::before { border-color: var(--focus-ring); }
+  .band:is(:hover:enabled, :focus-visible)::before { border-color: var(--field-line); }
   .band::after {
     content: '';
     position: absolute;
@@ -190,7 +190,7 @@
   }
   .band.header::after { inset-block-end: 0; }
   .band.footer::after { inset-block-start: 0; }
-  .band:hover:enabled::after, .band:focus-visible::after { border-block-start-color: var(--focus-ring); }
+  .band:hover:enabled::after, .band:focus-visible::after { border-block-start-color: var(--accent); }
   .band.rule::after { border-block-start: 1px solid color-mix(in srgb, currentColor 45%, transparent); }
 
   .slots { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, auto) minmax(0, 1fr); align-items: baseline; gap: 12px; inline-size: 100%; }

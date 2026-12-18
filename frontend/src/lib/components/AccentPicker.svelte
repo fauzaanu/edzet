@@ -69,11 +69,11 @@
     color: white;
     box-shadow: inset 0 0 0 1px var(--line);
   }
-  .swatch[aria-pressed="true"] .sample, .custom.selected .sample { box-shadow: 0 0 0 2px var(--paper), 0 0 0 3px var(--accent); }
+  .swatch[aria-pressed="true"] .sample, .custom.selected .sample { transform: scale(1.12); }
   .custom { color: var(--muted); }
   .custom:hover { background: var(--hover); }
   .custom.selected .sample { color: var(--custom-ink); }
-  .custom:focus-within { outline: 1px solid var(--focus-ring); }
+  .custom:focus-within, .swatch:focus-visible { background: var(--selection); }
   .custom input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; margin: 0; }
   .ghost { color: var(--muted); }
 </style>

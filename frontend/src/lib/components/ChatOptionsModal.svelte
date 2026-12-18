@@ -262,7 +262,6 @@
   }
   .seg:hover:not(:disabled) { color: var(--ink); }
   .seg[aria-checked="true"] { background: var(--selection); color: var(--ink); }
-  .seg:focus-visible { outline: none; box-shadow: inset 0 0 0 1px var(--field-line); }
 
   .search {
     display: flex;

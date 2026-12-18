@@ -199,7 +199,6 @@
     border-radius: 6px;
     font-size: var(--fs-13);
   }
-  :global(.sheet-toolbar) select:focus { border-color: var(--focus-ring); }
   /* The number format keeps room for its chevron, so the label never runs under it. */
   :global(.sheet-toolbar) select { padding-inline: 8px 26px; background-position: right 13px center, right 9px center; }
   :global(.sheet-toolbar) .number-format { min-inline-size: 7.5rem; }
@@ -230,7 +229,7 @@
   .color:has(:disabled) { opacity: .55; cursor: default; }
   .color:hover:not(:has(:disabled)) { background: var(--pill); color: var(--ink); }
   .color input { position: absolute; inset: 0; opacity: 0; cursor: inherit; inline-size: 100%; block-size: 100%; }
-  .color:focus-within { box-shadow: 0 0 0 2px var(--focus-ring); }
+  .color:focus-within { background-color: var(--selection); }
   .menu { display: flex; flex-direction: column; gap: 1px; font-variant-numeric: tabular-nums; }
   .segmented { display: flex; gap: 2px; padding: 2px; border-radius: var(--r-control); background: var(--surface); margin-block-end: 4px; }
   .segmented button { flex: 1; min-block-size: 26px; padding: 0 5px; border-radius: 5px; font-size: var(--fs-12); }

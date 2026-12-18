@@ -981,7 +981,6 @@
   }
   .slide-tab[aria-selected="true"] {
     background: var(--selection);
-    box-shadow: inset 0 0 0 1px var(--accent);
     color: var(--accent);
   }
   .slide-tab-num {
@@ -1061,7 +1060,6 @@
   }
   .sheet-tab[aria-selected="true"] {
     background: var(--selection);
-    box-shadow: inset 0 0 0 1px var(--accent);
     color: var(--accent);
   }
   .sheet-dims { flex: none; color: var(--quiet); font-size: var(--fs-12); font-variant-numeric: tabular-nums; }

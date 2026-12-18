@@ -10,7 +10,7 @@
 }
 
 * { box-sizing: border-box; }
-body { margin: 0; }
+body { margin: 0; -webkit-user-select: none; user-select: none; }
 [hidden] { display: none !important; }
 
 /* ==========================================================================
@@ -54,8 +54,6 @@ body { margin: 0; }
   --accent-solid: light-dark(var(--accent-fill, #1a72e6), var(--accent-dark, #a3c7f6));
   --accent-tint: color-mix(in srgb, var(--accent-solid) 10%, transparent);
   --selection: color-mix(in srgb, var(--accent-solid) 13%, transparent);
-  --focus-ring: color-mix(in srgb, var(--accent) 80%, transparent);
-  --ring: 0 0 0 1px color-mix(in srgb, var(--accent) 26%, transparent);
   --primary: var(--accent-solid);
   --on-accent: light-dark(#fff, #141518);
   accent-color: var(--accent-solid);
@@ -88,8 +86,6 @@ body { margin: 0; }
     0 2px 5px light-dark(rgb(16 24 40 / 8%), rgb(0 0 0 / 22%)),
     0 10px 26px -6px light-dark(rgb(16 24 40 / 16%), rgb(0 0 0 / 36%)),
     var(--sheen);
-  /* Hover highlight: a crisp accent-tinted edge instead of a lift shadow. */
-  --hover-ring: 0 0 0 1px color-mix(in srgb, var(--accent) 48%, transparent);
   --raise-3: var(--raise-popover);
   --glass-shadow: var(--raise-popover);
   --shadow: var(--raise-popover);
@@ -126,13 +122,21 @@ body { margin: 0; }
   /* One row: the sidebars run full height; the 44px top bar lives in the centre column. */
   grid-template-rows: minmax(0, 1fr);
   overflow: hidden;
-  user-select: none;
-  -webkit-user-select: none;
 }
 
-.app :is(input, textarea, [contenteditable], .writing-preview, .writing-input, .markdown-content, .reply, .bubble, .notes, .slide-text, code, pre) {
-  user-select: text;
+/* Selection belongs to content. Controls inside previews and chat remain chrome. */
+.app :is(input, textarea, [contenteditable]:not([contenteditable="false"]), [data-cell],
+  .writing-preview, .markdown-content, .user-text, .reply, .message .error,
+  .thinking > p, .call dd, .notes-text, .slide-text, .ann-body, .ann-quote,
+  pre, code, [data-selectable]) {
   -webkit-user-select: text;
+  user-select: text;
+}
+.app :is(button, select, summary, [role="button"], [role="menuitem"], [role="tab"],
+  [role="option"], [role="toolbar"], .file-label, .message-actions),
+.app :is(button, summary, [role="button"], [role="menuitem"], [role="tab"], [role="option"]) :is(code, pre, .markdown-content, .slide-text) {
+  -webkit-user-select: none;
+  user-select: none;
 }
 
 .app[data-theme="dark"] { color-scheme: dark; }
@@ -212,10 +216,23 @@ button.ghost:disabled { background: transparent; }
 :is(input, select, textarea):disabled { color: var(--quiet); cursor: default; }
 :is(input, select, textarea):disabled::placeholder { color: color-mix(in srgb, var(--quiet) 70%, transparent); }
 
-/* Native desktop focus: no browser blue outlines; subtle surface/border cues only. */
-:focus, :focus-visible { outline: none; }
-button:where(:focus-visible):not(.writing-append) { outline: 1px solid var(--focus-ring); outline-offset: -1px; }
-:is(input, textarea, select):focus-visible { border-color: var(--focus-ring); }
+/* Keep the keyboard location visible without a browser outline. Do not
+   intercept selection events or alter content inside embedded documents. */
+:focus { outline: none !important; }
+.app :is(button, [role="button"], [role="menuitem"], [role="tab"], [role="option"], summary):focus-visible:not(.primary, .solid, .swatch, .writing-append, .ft-item) {
+  background-color: var(--selection);
+  color: var(--accent);
+}
+.app :is(button.primary, button.solid):focus-visible { filter: brightness(.85); }
+.app :is(a, summary):focus-visible { text-decoration: underline; }
+.app :is(input, textarea):focus-visible { caret-color: var(--accent); }
+.app select:focus-visible { background-color: var(--selection); }
+@media (forced-colors: active) {
+  .app :is(button, [tabindex], input, textarea, select, summary, a):focus-visible {
+    background-color: Highlight;
+    color: HighlightText;
+  }
+}
 /* Borderless fields whose container shows focus instead. */
 :is(.grow-text > textarea, .bottom-chat .grow textarea, .slash-command input):focus-visible { outline: none; box-shadow: none; border-color: transparent; }
 

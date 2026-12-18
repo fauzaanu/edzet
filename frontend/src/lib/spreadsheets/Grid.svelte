@@ -732,7 +732,6 @@
     font-variant-numeric: tabular-nums;
   }
   .filter-menu input[type="search"] { border-color: var(--bezel); }
-  .filter-menu input[type="search"]:focus { border-color: var(--focus-ring); }
   .filter-menu ul { min-block-size: 0; overflow: auto; margin: 0; padding: 4px 0; list-style: none; border-block: 1px solid var(--line); }
   .filter-menu li { flex: none; }
   .filter-menu label { display: flex; gap: 7px; align-items: center; min-block-size: 27px; padding-inline: 4px; border-radius: var(--r-chip); }

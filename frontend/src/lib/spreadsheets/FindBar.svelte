@@ -89,7 +89,7 @@
   }
   .find-row, .options { display: flex; align-items: center; gap: 3px; min-inline-size: 0; }
   .find-row input { flex: 1; inline-size: 0; min-block-size: var(--h-compact); padding: 4px 8px; border-color: var(--bezel); border-radius: 6px; }
-  .find-row input:focus { border-color: var(--focus-ring); background: var(--paper); }
+  .find-row input:focus { background: var(--paper); }
   .find-bar button { flex: none; min-block-size: var(--h-compact); padding: 0 7px; border-radius: 6px; }
   .find-bar button.icon { inline-size: var(--h-compact); padding: 0; }
   .find-bar .close { margin-inline-start: 3px; }

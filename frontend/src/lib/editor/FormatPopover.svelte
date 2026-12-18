@@ -497,7 +497,7 @@
     border-radius: var(--r-chip); background: var(--surface);
   }
   .row :global(.font-picker .trigger:hover) { border-color: var(--field-line); }
-  .row :global(.font-picker .trigger[aria-expanded="true"]) { border-color: var(--focus-ring); }
+  .row :global(.font-picker .trigger[aria-expanded="true"]) { border-color: var(--field-line); }
   /* Cancel the writing sheet's outer margins on the nested font menu. */
   .row :global(.font-picker .sheet) { margin: 0; max-inline-size: calc(100vw - 48px); }
   .row-label { display: block; color: var(--muted); font-size: var(--fs-12); font-weight: 500; }
@@ -508,7 +508,6 @@
     min-block-size: var(--h-compact); padding-block: 2px; padding-inline-start: 8px;
     border-radius: var(--r-chip); border-color: var(--line); font-size: var(--fs-13);
   }
-  :is(select, input):focus-visible { border-color: var(--focus-ring); }
   input[type='number'] { font-variant-numeric: tabular-nums; appearance: textfield; }
   input[type='number']::-webkit-inner-spin-button { appearance: none; }
   .row > select { inline-size: 100%; }
@@ -545,21 +544,21 @@
     border: 0;
     border-radius: 5px;
     background: var(--swatch, var(--surface));
-    box-shadow: inset 0 0 0 1px rgb(0 0 0 / 20%), 0 0 0 1px var(--hover);
+    box-shadow: inset 0 0 0 1px rgb(0 0 0 / 20%);
   }
   .swatch.clear { color: var(--muted); }
   .swatch:is(:hover, [aria-pressed='true']):enabled {
     background: var(--swatch, var(--surface));
-    box-shadow: inset 0 0 0 1px rgb(0 0 0 / 20%), 0 0 0 2px var(--elevated), 0 0 0 3px var(--field-line);
+    transform: scale(1.08);
   }
   .swatch[aria-pressed='true']:enabled, .swatch:focus-visible:enabled {
-    box-shadow: inset 0 0 0 1px rgb(0 0 0 / 20%), 0 0 0 2px var(--elevated), 0 0 0 3.5px var(--accent-solid);
+    transform: scale(1.16);
     color: var(--accent);
   }
   .custom { inline-size: 24px; padding: 2px; cursor: pointer; }
   .custom::-webkit-color-swatch-wrapper { padding: 0; }
   .custom::-webkit-color-swatch { border: 1px solid rgb(0 0 0 / 20%); border-radius: 3px; }
-  .custom:focus-visible { box-shadow: var(--hover-ring); }
+  .custom:focus-visible { background: var(--selection); }
 
   .trio { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; padding-block-start: 2px; }
   .quad { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }

@@ -50,7 +50,6 @@
   .fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; }
   label { display: grid; min-inline-size: 0; gap: 5px; font-size: var(--fs-12); color: var(--muted); font-weight: 500; }
   label select { inline-size: 100%; min-block-size: var(--h-control); border-color: var(--bezel); font-variant-numeric: tabular-nums; }
-  label select:focus { border-color: var(--focus-ring); }
   label.check { grid-column: 1 / -1; display: flex; align-items: center; gap: 5px; }
   .table-wrap { max-block-size: 50vh; overflow: auto; border: 1px solid var(--bezel); border-radius: var(--r-control); background: var(--paper); }
   table { inline-size: 100%; border-spacing: 0; font-size: var(--fs-13); font-variant-numeric: tabular-nums; user-select: text; }

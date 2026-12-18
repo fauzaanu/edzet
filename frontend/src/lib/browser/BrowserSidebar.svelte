@@ -270,7 +270,7 @@
     border-radius: 16px;
     color: var(--muted);
   }
-  .filter:focus-within { outline: 1px solid var(--focus-ring); }
+  .filter:focus-within { background: var(--paper); }
   .filter input {
     min-inline-size: 0;
     font-size: var(--fs-12);
@@ -322,8 +322,7 @@
   }
   .stack .page.active {
     background: light-dark(var(--elevated), color-mix(in srgb, var(--ink) 12%, var(--chrome)));
-    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 32%, transparent),
-      0 2px 5px rgb(0 0 0 / 9%);
+    box-shadow: 0 2px 5px rgb(0 0 0 / 9%);
   }
   button.disclosure {
     flex: none;

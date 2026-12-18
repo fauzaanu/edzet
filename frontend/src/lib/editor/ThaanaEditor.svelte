@@ -3206,10 +3206,10 @@
      in the margin, never as a box drawn around the text. */
   .writing-preview { position: relative; }
   .writing-preview:is(:focus, :focus-visible) { outline: none; }
-  .writing-preview:focus-visible { border-radius: 0; box-shadow: inset 2px 0 0 var(--focus-ring); }
-  .writing-body[dir='rtl'] .writing-preview:focus-visible { box-shadow: inset -2px 0 0 var(--focus-ring); }
+  .writing-preview:focus-visible { border-radius: 0; box-shadow: inset 2px 0 0 var(--accent); }
+  .writing-body[dir='rtl'] .writing-preview:focus-visible { box-shadow: inset -2px 0 0 var(--accent); }
   .writing-append:is(:focus, :focus-visible) { outline: none; }
-  .writing-append:focus-visible { background: linear-gradient(var(--focus-ring), var(--focus-ring)) no-repeat left top / 2px 1.6em; }
+  .writing-append:focus-visible { background: linear-gradient(var(--accent), var(--accent)) no-repeat left top / 2px 1.6em; }
   .writing-body[dir='rtl'] .writing-append:focus-visible { background-position: right top; }
 
   /* Keep the transparent button in the gutter so moving directly onto it
@@ -3244,7 +3244,7 @@
   }
   .writing-body:not(.keyboard-marks) .writing-preview:hover > .margin-mark:enabled,
   .writing-body.keyboard-marks .writing-preview:focus-within > .margin-mark:enabled { opacity: 1; }
-  .margin-mark:hover:not(:disabled) { background: var(--accent-tint); color: var(--accent); box-shadow: var(--ring); }
+  .margin-mark:hover:not(:disabled) { background: var(--accent-tint); color: var(--accent); }
   .margin-mark.selected, .margin-mark.selected:hover:not(:disabled) {
     background: var(--accent-solid); color: var(--on-accent); box-shadow: var(--raise-1);
   }
@@ -3373,7 +3373,7 @@
   .margin-note[data-severity='error'] { color: var(--danger); }
   .margin-note:hover { background: var(--hover); }
   .margin-note:is(:focus, :focus-visible) { outline: none; }
-  .margin-note:focus-visible { box-shadow: 0 0 0 2px var(--focus-ring); }
+  .margin-note:focus-visible { background-color: var(--selection); }
   .ai-glow > .margin-note { visibility: hidden; }
   .diagnostic {
     position: absolute;
@@ -3441,7 +3441,7 @@
   .gutter-item[aria-expanded='false'] { opacity: 1; }
   button.gutter-item:hover { background: var(--hover); color: var(--ink); }
   button.gutter-item:is(:focus, :focus-visible) { outline: none; }
-  button.gutter-item:focus-visible { box-shadow: 0 0 0 2px var(--focus-ring); }
+  button.gutter-item:focus-visible { background-color: var(--selection); }
   .ai-glow > .plugin-gutter { visibility: hidden; }
   /* On a narrow desk the margin holds one column, so the row drops under the margin mark. */
   @container desk (max-width: 520px) {
@@ -3467,7 +3467,7 @@
   }
   .fold-note:hover { color: var(--ink); }
   .fold-note:is(:focus, :focus-visible) { outline: none; }
-  .fold-note:focus-visible { box-shadow: 0 0 0 2px var(--focus-ring); }
+  .fold-note:focus-visible { background-color: var(--selection); }
   /* Folds and margin marks are for the screen: paper gets the whole text and none of the controls. */
   @media print {
     .plugin-gutter, .fold-note { display: none; }

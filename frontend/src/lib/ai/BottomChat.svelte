@@ -1249,10 +1249,6 @@
     box-shadow: var(--raise-2);
     transition: border-color 120ms var(--ease), box-shadow 120ms var(--ease);
   }
-  .composer:focus-within {
-    border-color: var(--field-line);
-    box-shadow: var(--paper-shadow), var(--sheen);
-  }
   .composer.dragging { border-color: var(--accent-solid); border-style: dashed; background: color-mix(in srgb, var(--selection) 60%, var(--elevated)); }
   .grow { position: relative; min-inline-size: 0; }
   .grow div, .grow textarea {

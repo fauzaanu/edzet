@@ -209,7 +209,6 @@
     gap: 4px;
   }
   .address-form:focus-within {
-    border-color: var(--focus-ring);
     background: var(--paper);
   }
 

@@ -831,9 +831,6 @@
     color: var(--ink);
     box-shadow: var(--raise-subtle, 0 1px 2px rgba(0, 0, 0, 0.08));
   }
-  .dict-tabs button:focus-visible {
-    box-shadow: 0 0 0 2px var(--line);
-  }
   .tab-count {
     font-size: 11px;
     padding: 0 5px;

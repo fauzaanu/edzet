@@ -370,9 +370,6 @@
     background: var(--paper);
     box-shadow: var(--raise-1);
   }
-  .quick-url-form:focus-within {
-    border-color: var(--focus-ring);
-  }
 
   .quick-url-input {
     flex: 1 1 auto;

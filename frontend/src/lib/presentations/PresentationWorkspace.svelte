@@ -1309,7 +1309,7 @@
   .format-bar .swatch input { inline-size: 18px; block-size: 18px; padding: 0; border: 0; border-radius: 4px; background: none; cursor: pointer; box-shadow: var(--raise-1); }
   .swatch input::-webkit-color-swatch-wrapper { padding: 0; }
   .swatch input::-webkit-color-swatch { border: none; border-radius: 4px; }
-  .swatch:focus-within { box-shadow: inset 0 0 0 1px var(--focus-ring); }
+  .swatch:focus-within { background: var(--selection); }
   .sr-only { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .danger { color: var(--danger); }
   .deck-body { flex: 1; min-block-size: 0; min-inline-size: 0; display: flex; }
@@ -1358,8 +1358,8 @@
   li[role="option"] :global(.slide-view) { border-radius: 3px; box-shadow: var(--raise-1); }
   li[role="option"]:hover :global(.slide-view) { box-shadow: var(--raise-2); }
   li[aria-selected="true"] :global(.slide-view),
-  li[aria-selected="true"]:hover :global(.slide-view) { box-shadow: 0 0 0 2px var(--accent-solid), var(--raise-1); }
-  .filmstrip:focus-visible li[aria-selected="true"] { outline: 1px solid var(--focus-ring); }
+  li[aria-selected="true"]:hover :global(.slide-view) { box-shadow: var(--raise-1); }
+  .filmstrip:focus-visible li[aria-selected="true"] { background: var(--selection); }
   .number { flex: none; color: var(--muted); font-size: var(--fs-12); text-align: end; font-variant-numeric: tabular-nums; }
   .filmstrip .number { inline-size: var(--number-gutter); padding-inline-end: 7px; }
   li[aria-selected="true"] .number { color: var(--accent); font-weight: 600; }

@@ -103,7 +103,7 @@
     overscroll-behavior-x: contain;
     scroll-snap-type: x proximity;
     scroll-padding-inline: 4px;
-    /* Room for the hover lift, shadow and focus ring inside the scroller's clip. */
+    /* Room for the hover lift and shadow inside the scroller's clip. */
     padding: 8px 4px 14px;
     margin: -8px -4px -14px;
     scrollbar-width: none;
@@ -138,7 +138,7 @@
   }
   .tile-open:hover:not(:disabled), .tile-open:active:not(:disabled) { background: transparent; }
   .tile-open:focus-visible { outline: none; }
-  .tile-open:focus-visible :global(.paper-thumbnail) { outline: 2px solid var(--focus-ring); outline-offset: 3px; }
+  .tile-open:focus-visible :global(.paper-thumbnail) { box-shadow: var(--raise-popover); }
   .tile:has(.tile-open:hover:not(:disabled)) :global(.paper-thumbnail),
   .tile:has(.tile-open:hover:not(:disabled)) .tile-actions {
     transform: translateY(-2px);
@@ -170,7 +170,7 @@
     transition: background-color 150ms var(--ease), color 150ms var(--ease), transform 150ms var(--ease);
   }
   .blank:hover:not(:disabled) :global(.paper-thumbnail) {
-    box-shadow: 0 0 0 2px var(--accent-solid), var(--raise-popover);
+    box-shadow: var(--raise-popover);
   }
   .blank:hover:not(:disabled) .plus { color: var(--on-accent); background: var(--accent-solid); }
   .blank:disabled .plus { color: var(--quiet); background: var(--surface); }

@@ -1384,8 +1384,7 @@
   .field-group select:focus-visible,
   .field-group input:focus-visible {
     outline: none;
-    border-color: var(--accent);
-    box-shadow: var(--ring);
+    background: var(--accent-tint);
   }
 
   .inline-grid {
@@ -1575,8 +1574,7 @@
 
   .column-select:focus-visible {
     outline: none;
-    border-color: var(--accent);
-    box-shadow: var(--ring);
+    background: var(--accent-tint);
   }
 
   .filename-preview {
