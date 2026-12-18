@@ -29,6 +29,8 @@ export type {
     LinearOverlay,
     MarketOptions,
     MarketProfile,
+    ModelInteraction,
+    ModelOptions,
     Print,
     RangeCell,
     RegressionDiagnostic,

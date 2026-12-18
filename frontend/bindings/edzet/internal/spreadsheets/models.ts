@@ -18,6 +18,11 @@ export interface AnalysisProfile {
 }
 
 export interface AnalysisRow {
+    "raw"?: number | null;
+    "denominator"?: number | null;
+    "frequency"?: number;
+    "constantX"?: boolean;
+    "constantY"?: boolean;
     "group"?: string[] | null;
     "column"?: string[] | null;
     "field": string;
@@ -34,6 +39,10 @@ export interface AnalysisRow {
  * part of the workbook or the user's revision history.
  */
 export interface AnalysisSpec {
+    "model"?: ModelOptions | null;
+    "quantileMethod"?: string;
+    "whiskerRule"?: string;
+    "weightMeaning"?: string;
     "schema": number;
     "id": string;
     "method": string;
@@ -355,6 +364,18 @@ export interface MarketProfile {
     "maxVolume": number;
 }
 
+export interface ModelInteraction {
+    "left": string;
+    "right": string;
+}
+
+export interface ModelOptions {
+    "family": string;
+    "factors"?: { [_ in string]?: string } | null;
+    "interactions"?: ModelInteraction[] | null;
+    "offset"?: string;
+}
+
 /**
  * Print controls the printed layout of a sheet.
  */
@@ -378,6 +399,12 @@ export interface RangeCell {
  * summary response and paged alongside the physical worksheet row IDs.
  */
 export interface RegressionDiagnostic {
+    "meanLower95"?: number | null;
+    "meanUpper95"?: number | null;
+    "predictionLower95"?: number | null;
+    "predictionUpper95"?: number | null;
+    "scaleLocation"?: number | null;
+    "qqNormal"?: number | null;
     "row": number;
     "fitted"?: number | null;
     "residual"?: number | null;

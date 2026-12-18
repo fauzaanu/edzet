@@ -10,13 +10,19 @@ import (
 // RegressionDiagnostic retains one included observation. It is held off the
 // summary response and paged alongside the physical worksheet row IDs.
 type RegressionDiagnostic struct {
-	Row          int      `json:"row"`
-	Fitted       *float64 `json:"fitted,omitempty"`
-	Residual     *float64 `json:"residual,omitempty"`
-	Leverage     *float64 `json:"leverage,omitempty"`
-	Standardized *float64 `json:"standardized,omitempty"`
-	CookDistance *float64 `json:"cookDistance,omitempty"`
-	Status       string   `json:"status"`
+	MeanLower95       *float64 `json:"meanLower95,omitempty"`
+	MeanUpper95       *float64 `json:"meanUpper95,omitempty"`
+	PredictionLower95 *float64 `json:"predictionLower95,omitempty"`
+	PredictionUpper95 *float64 `json:"predictionUpper95,omitempty"`
+	ScaleLocation     *float64 `json:"scaleLocation,omitempty"`
+	QQNormal          *float64 `json:"qqNormal,omitempty"`
+	Row               int      `json:"row"`
+	Fitted            *float64 `json:"fitted,omitempty"`
+	Residual          *float64 `json:"residual,omitempty"`
+	Leverage          *float64 `json:"leverage,omitempty"`
+	Standardized      *float64 `json:"standardized,omitempty"`
+	CookDistance      *float64 `json:"cookDistance,omitempty"`
+	Status            string   `json:"status"`
 }
 
 // Allocate these values in a single block per fit to avoid a heap allocation
@@ -37,7 +43,7 @@ func (r AnalysisRow) RegressionPage(offset int) ([]RegressionDiagnostic, error) 
 	page := slices.Clone(r.diagnostics[offset:min(len(r.diagnostics), offset+200)])
 	for i := range page {
 		d := &page[i]
-		for _, v := range []**float64{&d.Fitted, &d.Residual, &d.Leverage, &d.Standardized, &d.CookDistance} {
+		for _, v := range []**float64{&d.Fitted, &d.Residual, &d.Leverage, &d.Standardized, &d.CookDistance, &d.MeanLower95, &d.MeanUpper95, &d.PredictionLower95, &d.PredictionUpper95, &d.ScaleLocation, &d.QQNormal} {
 			if *v != nil {
 				value := **v
 				*v = &value

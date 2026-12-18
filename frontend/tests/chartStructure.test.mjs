@@ -309,3 +309,14 @@ test('stock roles retain identity across inserted columns and fail closed when a
   W.shiftCells(wb,0,'col',1,-1)
   assert.equal(chart(wb).range,'#REF!')
 })
+
+test('model factors, interactions and offsets move with predictor columns', () => {
+  const wb = book('column')
+  const sheet = wb.sheets[0]
+  sheet.analyses = [{ id: 'rate', method: 'model', range: 'A1:D6', values: ['A','B','C'],
+    model: { family: 'poisson', factors: { C: 'Base' }, interactions: [{ left: 'B', right: 'C' }], offset: 'D' } }]
+  W.shiftCells(wb,0,'col',2,2)
+  assert.deepEqual(sheet.analyses[0].model,{ family: 'poisson', factors: { E: 'Base' }, interactions: [{ left: 'B', right: 'E' }], offset: 'F' })
+  W.shiftCells(wb,0,'col',5,-1)
+  assert.equal(sheet.analyses[0].range,'#REF!')
+})

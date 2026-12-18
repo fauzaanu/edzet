@@ -32,6 +32,7 @@ type GetAnalysisRequest struct {
 }
 
 type AnalysisResult struct {
+	Warnings      []string                            `json:"warnings,omitempty"`
 	Diagnostics   []spreadsheets.RegressionDiagnostic `json:"diagnostics,omitempty"`
 	ID            string                              `json:"id"`
 	Sheet         string                              `json:"sheet"`
@@ -97,7 +98,7 @@ func analysisPage(ctx context.Context, wb *spreadsheets.Workbook, sheet *spreads
 		return empty, invalid("result offset is outside this analysis")
 	}
 	computed.Spec.SourceVersion = in.Version
-	out := AnalysisResult{ID: in.ID, Sheet: sheet.Name, Version: in.Version, Spec: computed.Spec, Profile: computed.Profile, Offset: in.Offset, Total: n, SourceChanged: in.Spec.SourceHash != "" && in.Spec.SourceHash != computed.Profile.Fingerprint}
+	out := AnalysisResult{Warnings: computed.Warnings, ID: in.ID, Sheet: sheet.Name, Version: in.Version, Spec: computed.Spec, Profile: computed.Profile, Offset: in.Offset, Total: n, SourceChanged: in.Spec.SourceHash != "" && in.Spec.SourceHash != computed.Profile.Fingerprint}
 	// Hash the normalized recipe and evaluated input, independent of paging.
 	raw, err := json.Marshal(struct {
 		ID, Sheet string

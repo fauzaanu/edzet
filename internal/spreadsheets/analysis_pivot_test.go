@@ -244,7 +244,7 @@ func TestPivotCalculatedExclusionReasons(t *testing.T) {
 	s.Groups = nil
 	s.Calculations = []AnalysisCalculation{{Name: "Ratio", Left: "B", Right: "C", Op: "/"}}
 	var p AnalysisProfile
-	if err := pivotCalculationExclusions(context.Background(), s, d, &p); err != nil {
+	if _, err := runPivot(context.Background(), s, d, &p); err != nil {
 		t.Fatal(err)
 	}
 	if p.Missing["Ratio"] != 5 || !reflect.DeepEqual(p.Excluded["Ratio"], map[string]int{"missingOperand": 1, "nonFiniteOperand": 1, "divisionByZero": 1, "overflow": 1, "underflow": 1}) {
@@ -301,7 +301,7 @@ func TestPivotValidation(t *testing.T) {
 		func(s *AnalysisSpec) { s.Measures = []string{"sum", "sum"} },
 		func(s *AnalysisSpec) { s.Measures = []string{"mean"}; s.ShowAs = "running" },
 		func(s *AnalysisSpec) { s.Measures = []string{"max"}; s.ShowAs = "percent" },
-		func(s *AnalysisSpec) { s.DateBins = map[string]string{"A": "day"} },
+		func(s *AnalysisSpec) { s.DateBins = map[string]string{"A": "decade"} },
 		func(s *AnalysisSpec) { s.DateBins = map[string]string{"B": "year"} },
 		func(s *AnalysisSpec) {
 			s.Calculations = []AnalysisCalculation{{Name: "B", Left: "B", Right: "C", Op: "+"}}
@@ -406,4 +406,8 @@ func TestPivotEditedInputsAndExclusions(t *testing.T) {
 	if err != nil || before.Profile.Fingerprint == after.Profile.Fingerprint || *after.Results[1].Estimate != 12 || after.Profile.Missing["Rate"] != 0 {
 		t.Fatal(after, err)
 	}
+}
+
+func analyzePivot(ctx context.Context, s AnalysisSpec, d *analysisData) ([]AnalysisRow, error) {
+	return runPivot(ctx, s, d, &AnalysisProfile{})
 }

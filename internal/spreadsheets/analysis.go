@@ -23,30 +23,39 @@ type AnalysisCalculation struct {
 // AnalysisSpec is a local typed recipe. Its materialized results never become
 // part of the workbook or the user's revision history.
 type AnalysisSpec struct {
-	Schema        int                   `json:"schema" yaml:"schema"`
-	ID            string                `json:"id" yaml:"id"`
-	Method        string                `json:"method" yaml:"method"`
-	Range         string                `json:"range" yaml:"range"`
-	Headers       string                `json:"headers,omitempty" yaml:"headers,omitempty"`
-	Groups        []string              `json:"groups,omitempty" yaml:"groups,omitempty"`
-	Values        []string              `json:"values" yaml:"values"`
-	Weight        string                `json:"weight,omitempty" yaml:"weight,omitempty"`
-	Quantile      float64               `json:"quantile,omitempty" yaml:"quantile,omitempty"`
-	Columns       []string              `json:"columns,omitempty" yaml:"columns,omitempty"`
-	Measures      []string              `json:"measures,omitempty" yaml:"measures,omitempty"`
-	DateBins      map[string]string     `json:"dateBins,omitempty" yaml:"dateBins,omitempty"`
-	Totals        bool                  `json:"totals,omitempty" yaml:"totals,omitempty"`
-	ShowAs        string                `json:"showAs,omitempty" yaml:"showAs,omitempty"`
-	Top           int                   `json:"top,omitempty" yaml:"top,omitempty"`
-	Sort          string                `json:"sort,omitempty" yaml:"sort,omitempty"`
-	Calculations  []AnalysisCalculation `json:"calculations,omitempty" yaml:"calculations,omitempty"`
-	Engine        string                `json:"engine,omitempty" yaml:"engine,omitempty"`
-	SourceVersion int                   `json:"sourceVersion,omitempty" yaml:"sourceVersion,omitempty"`
-	SourceHash    string                `json:"sourceHash,omitempty" yaml:"sourceHash,omitempty"`
-	Extra         map[string]any        `json:"extra,omitempty" yaml:",inline"`
+	Model          *ModelOptions         `json:"model,omitempty" yaml:"model,omitempty"`
+	QuantileMethod string                `json:"quantileMethod,omitempty" yaml:"quantileMethod,omitempty"`
+	WhiskerRule    string                `json:"whiskerRule,omitempty" yaml:"whiskerRule,omitempty"`
+	WeightMeaning  string                `json:"weightMeaning,omitempty" yaml:"weightMeaning,omitempty"`
+	Schema         int                   `json:"schema" yaml:"schema"`
+	ID             string                `json:"id" yaml:"id"`
+	Method         string                `json:"method" yaml:"method"`
+	Range          string                `json:"range" yaml:"range"`
+	Headers        string                `json:"headers,omitempty" yaml:"headers,omitempty"`
+	Groups         []string              `json:"groups,omitempty" yaml:"groups,omitempty"`
+	Values         []string              `json:"values" yaml:"values"`
+	Weight         string                `json:"weight,omitempty" yaml:"weight,omitempty"`
+	Quantile       float64               `json:"quantile,omitempty" yaml:"quantile,omitempty"`
+	Columns        []string              `json:"columns,omitempty" yaml:"columns,omitempty"`
+	Measures       []string              `json:"measures,omitempty" yaml:"measures,omitempty"`
+	DateBins       map[string]string     `json:"dateBins,omitempty" yaml:"dateBins,omitempty"`
+	Totals         bool                  `json:"totals,omitempty" yaml:"totals,omitempty"`
+	ShowAs         string                `json:"showAs,omitempty" yaml:"showAs,omitempty"`
+	Top            int                   `json:"top,omitempty" yaml:"top,omitempty"`
+	Sort           string                `json:"sort,omitempty" yaml:"sort,omitempty"`
+	Calculations   []AnalysisCalculation `json:"calculations,omitempty" yaml:"calculations,omitempty"`
+	Engine         string                `json:"engine,omitempty" yaml:"engine,omitempty"`
+	SourceVersion  int                   `json:"sourceVersion,omitempty" yaml:"sourceVersion,omitempty"`
+	SourceHash     string                `json:"sourceHash,omitempty" yaml:"sourceHash,omitempty"`
+	Extra          map[string]any        `json:"extra,omitempty" yaml:",inline"`
 }
 
 type AnalysisRow struct {
+	Raw         *float64 `json:"raw,omitempty"`
+	Denominator *float64 `json:"denominator,omitempty"`
+	Frequency   int64    `json:"frequency,omitempty"`
+	ConstantX   bool     `json:"constantX,omitempty"`
+	ConstantY   bool     `json:"constantY,omitempty"`
 	Group       []string `json:"group,omitempty"`
 	Column      []string `json:"column,omitempty"`
 	Field       string   `json:"field"`
@@ -114,11 +123,38 @@ func (s AnalysisSpec) normalized() (AnalysisSpec, error) {
 	if s.Method != "pivot" && (len(s.Columns) > 0 || len(s.Measures) > 0 || len(s.DateBins) > 0 || len(s.Calculations) > 0 || s.Totals || s.Top != 0 || s.ShowAs != "" || s.Sort != "") {
 		return s, fmt.Errorf("only pivot analyses support pivot settings")
 	}
-	if s.Method != "summary" && (s.Quantile != 0 || s.Weight != "") {
-		return s, fmt.Errorf("weights and quantiles require a summary")
+	if s.Model != nil && s.Method != "model" {
+		return s, fmt.Errorf("model settings require the model method")
+	}
+	if s.Method != "summary" && (s.Quantile != 0 || s.QuantileMethod != "" || s.WhiskerRule != "") {
+		return s, fmt.Errorf("quantile settings require a summary")
+	}
+	if s.Weight != "" {
+		if s.Method != "summary" && s.Method != "correlation" && s.Method != "crosstab" {
+			return s, fmt.Errorf("weights require a summary, correlation or crosstab")
+		}
+		if s.WeightMeaning != "" && s.WeightMeaning != "frequency" {
+			return s, fmt.Errorf("only frequency weights are supported")
+		}
+		s.WeightMeaning = "frequency"
+	} else if s.WeightMeaning != "" {
+		return s, fmt.Errorf("weight meaning requires a weight field")
 	}
 	switch s.Method {
+	case "model":
+		if err := validateModel(s); err != nil {
+			return s, err
+		}
+	case "crosstab":
+		if len(s.Values) != 2 {
+			return s, fmt.Errorf("crosstab requires two category fields")
+		}
 	case "summary":
+		if s.QuantileMethod != "" && s.QuantileMethod != "type7" || s.WhiskerRule != "" && s.WhiskerRule != "1.5iqr" {
+			return s, fmt.Errorf("use type7 quantiles and 1.5iqr whiskers")
+		}
+		s.QuantileMethod = "type7"
+		s.WhiskerRule = "1.5iqr"
 		if s.Quantile == 0 {
 			s.Quantile = .5
 		}
@@ -144,12 +180,18 @@ func (s AnalysisSpec) normalized() (AnalysisSpec, error) {
 			s.Sort = "source"
 		}
 	default:
-		return s, fmt.Errorf("method must be summary, correlation, regression or pivot")
+		return s, fmt.Errorf("method must be summary, correlation, crosstab, regression, model or pivot")
 	}
 	return s, nil
 }
 
 func (s AnalysisSpec) clone() AnalysisSpec {
+	if s.Model != nil {
+		m := *s.Model
+		m.Factors = maps.Clone(m.Factors)
+		m.Interactions = slices.Clone(m.Interactions)
+		s.Model = &m
+	}
 	s.Groups = slices.Clone(s.Groups)
 	s.Values = slices.Clone(s.Values)
 	s.Columns = slices.Clone(s.Columns)

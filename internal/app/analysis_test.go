@@ -111,3 +111,33 @@ func TestAnalysisRegressionDiagnosticsPage(t *testing.T) {
 		t.Fatal(last.Diagnostics)
 	}
 }
+
+func TestProjectedAnalysisAdapters(t *testing.T) {
+	ctx := t.Context()
+	w, req, _, _ := chartSetup(t)
+	rows := [][]string{{"Month", "Group", "Count", "Time"}}
+	for i := 1; i <= 208; i++ {
+		rows = append(rows, []string{"45360", "A", strconv.Itoa(i + i%3), strconv.Itoa(i)})
+	}
+	version := must[WriteRangeResult](t)(w.WriteRange(ctx, WriteRangeRequest{ID: req.ID, Version: req.Version, Range: "A1", Values: rows})).Version
+	zero := 0
+	run := func(s spreadsheets.AnalysisSpec) AnalysisResult {
+		s.ID = "report"
+		s.Schema = 1
+		s.Range = "A1:D209"
+		s.Headers = "first"
+		return must[AnalysisResult](t)(w.RunAnalysis(ctx, RunAnalysisRequest{ChartTarget: req.ChartTarget, Version: version, Spec: s, AnalysisPageRequest: AnalysisPageRequest{ResultIndex: &zero, SourceOffset: 200}}))
+	}
+	pivot := run(spreadsheets.AnalysisSpec{Method: "pivot", Groups: []string{"A"}, DateBins: map[string]string{"A": "week"}, Values: []string{"C"}, Totals: true, ShowAs: "percent"})
+	if len(pivot.Results) != 2 || pivot.SourceCount != 208 || len(pivot.SourceRows) != 8 || pivot.SourceRows[7] != 209 || pivot.Results[0].Denominator == nil || *pivot.Results[0].Raw != *pivot.Results[1].Raw {
+		t.Fatal(pivot)
+	}
+	tab := run(spreadsheets.AnalysisSpec{Method: "crosstab", Values: []string{"A", "B"}, Weight: "D"})
+	if len(tab.Results) != 4 || tab.Results[0].Frequency != 21736 || len(tab.SourceRows) != 8 || tab.Spec.WeightMeaning != "frequency" {
+		t.Fatal(tab)
+	}
+	fitted := run(spreadsheets.AnalysisSpec{Method: "model", Values: []string{"C", "D"}, Model: &spreadsheets.ModelOptions{Family: "linear"}})
+	if len(fitted.Diagnostics) != 8 || fitted.Diagnostics[7].Row != 209 || fitted.Diagnostics[0].PredictionLower95 == nil {
+		t.Fatal(fitted)
+	}
+}

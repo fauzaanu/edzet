@@ -19,9 +19,10 @@ type AnalysisProfile struct {
 }
 
 type AnalysisOutput struct {
-	Spec    AnalysisSpec
-	Profile AnalysisProfile
-	Results []AnalysisRow
+	Warnings []string
+	Spec     AnalysisSpec
+	Profile  AnalysisProfile
+	Results  []AnalysisRow
 }
 
 func (r AnalysisRow) Drill(offset int) ([]int, int, error) {
@@ -55,6 +56,11 @@ func analysisFields(s AnalysisSpec, r Range) ([]int, error) {
 			if err := add(name, false); err != nil {
 				return nil, err
 			}
+		}
+	}
+	if s.Model != nil && s.Model.Offset != "" {
+		if err := add(s.Model.Offset, false); err != nil {
+			return nil, err
 		}
 	}
 	if s.Weight != "" {
@@ -152,6 +158,11 @@ func RunAnalysis(ctx context.Context, wb *Workbook, sheet *Sheet, spec AnalysisS
 		values := make([]Value, n)
 		data.fields[name] = values
 		isGroup := slices.Contains(s.Groups, name) || slices.Contains(s.Columns, name)
+		isCategory := s.Method == "crosstab" && slices.Contains(s.Values, name)
+		isFactor := false
+		if s.Model != nil {
+			_, isFactor = s.Model.Factors[name]
+		}
 		for row := r.Start.Row; row <= r.End.Row; row++ {
 			if (row-r.Start.Row)%128 == 0 {
 				if err = ctx.Err(); err != nil {
@@ -164,11 +175,18 @@ func RunAnalysis(ctx context.Context, wb *Workbook, sheet *Sheet, spec AnalysisS
 			if row < first {
 				continue
 			}
-			if isGroup && len(v.Text) > 256 {
+			if (isGroup || isCategory || isFactor) && len(v.Text) > 256 {
 				return out, fmt.Errorf("%s: use a group label no longer than 256 bytes", Cell{row, col})
 			}
 			values[row-first] = v
-			if !isGroup && v.Kind != KindNumber {
+			missing := v.Kind != KindNumber
+			if isCategory {
+				missing = statsCategory(v) == nil
+			}
+			if isFactor {
+				missing = !modelFactorValue(v)
+			}
+			if !isGroup && missing {
 				p.Missing[name]++
 				if p.Excluded[name] == nil {
 					p.Excluded[name] = map[string]int{}
@@ -180,10 +198,9 @@ func RunAnalysis(ctx context.Context, wb *Workbook, sheet *Sheet, spec AnalysisS
 	p.Fingerprint = hex.EncodeToString(h.Sum(nil))
 	var results []AnalysisRow
 	if s.Method == "pivot" {
-		if err = pivotCalculationExclusions(ctx, s, &data, &p); err != nil {
-			return out, err
-		}
-		results, err = analyzePivot(ctx, s, &data)
+		results, err = runPivot(ctx, s, &data, &p)
+	} else if s.Method == "model" {
+		results, out.Warnings, err = analyzeModel(ctx, s, &data)
 	} else if s.Method == "regression" {
 		results, err = analyzeRegression(ctx, s, &data)
 	} else {
@@ -199,5 +216,5 @@ func RunAnalysis(ctx context.Context, wb *Workbook, sheet *Sheet, spec AnalysisS
 		return out, fmt.Errorf("reduce group cardinality to keep at most 1024 results")
 	}
 	s.SourceHash = p.Fingerprint
-	return AnalysisOutput{Spec: s, Profile: p, Results: results}, nil
+	return AnalysisOutput{Spec: s, Profile: p, Results: results, Warnings: out.Warnings}, nil
 }

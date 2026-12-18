@@ -420,6 +420,12 @@ export function shiftCells(wb: Workbook, sheetIndex: number, axis: 'row' | 'col'
     const next = {
       ...spec, range,
       groups: spec.groups?.map(shift), columns: spec.columns?.map(shift),
+      model: spec.model && {
+        ...spec.model,
+        factors: spec.model.factors && Object.fromEntries(Object.entries(spec.model.factors).map(([key, ref]) => [shift(key), ref])),
+        interactions: spec.model.interactions?.map(pair => ({ left: shift(pair.left), right: shift(pair.right) })),
+        offset: spec.model.offset && shift(spec.model.offset),
+      },
       values: spec.values?.map(shift) ?? null, weight: spec.weight && shift(spec.weight),
       dateBins: spec.dateBins && Object.fromEntries(Object.entries(spec.dateBins).map(([key, bin]) => [shift(key), bin])),
       calculations: spec.calculations?.map(c => ({ ...c, left: shift(c.left), right: shift(c.right) })),

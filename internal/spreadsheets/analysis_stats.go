@@ -5,6 +5,9 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"strconv"
+
+	"edzet/internal/spreadsheets/distributionstats"
 )
 
 const (
@@ -13,9 +16,8 @@ const (
 )
 
 type statsGroup struct {
-	labels    []string
-	indices   []int
-	frequency int
+	labels  []string
+	indices []int
 }
 
 // Validate projected work before creating per-pair data. The selected cell
@@ -28,9 +30,11 @@ func analyzeStats(ctx context.Context, spec AnalysisSpec, data *analysisData) ([
 	if n < 1 || n > 16 || len(spec.Groups) > 4 || data.rows < 0 || data.rows > MaxChartCells/n {
 		return nil, fmt.Errorf("select at most 16 numeric fields, four group fields and 100,000 cells")
 	}
+	opts := distributionstats.Options{Fields: spec.Values, Frequency: spec.Weight != ""}
 	perGroup := 12 * n
 	switch spec.Method {
 	case "summary":
+		opts.Probabilities = []float64{spec.Quantile}
 		if !(spec.Quantile >= 0 && spec.Quantile <= 1) {
 			return nil, fmt.Errorf("percentile probability must be between 0 and 1")
 		}
@@ -38,10 +42,17 @@ func analyzeStats(ctx context.Context, spec AnalysisSpec, data *analysisData) ([
 			perGroup += 2 * n
 		}
 	case "correlation":
-		if n < 2 || spec.Weight != "" {
-			return nil, fmt.Errorf("correlations require at least two numeric fields and no weight")
+		if n < 2 {
+			return nil, fmt.Errorf("correlations require at least two numeric fields")
 		}
+		opts.Pairs = true
 		perGroup = 4 * n * (n - 1) / 2
+	case "crosstab":
+		if n != 2 {
+			return nil, fmt.Errorf("crosstab requires two category fields")
+		}
+		opts.Fields, opts.CrossTab = nil, true
+		perGroup = 1 // At least the grand total. Check sparse cells and margins below.
 	default:
 		return nil, fmt.Errorf("unknown statistical method")
 	}
@@ -50,13 +61,16 @@ func analyzeStats(ctx context.Context, spec AnalysisSpec, data *analysisData) ([
 			return nil, fmt.Errorf("analysis field %s does not span the source", col)
 		}
 	}
-	groups := []statsGroup{}
-	byLabel := map[[4]string]int{}
-	var weights []int
-	if spec.Weight != "" {
-		weights = make([]int, data.rows)
+	type bucket struct {
+		key       string
+		labels    []string
+		frequency int
 	}
-	for i := 0; i < data.rows; i++ {
+	groups := make([]*bucket, 0)
+	byLabel := map[[4]string]*bucket{}
+	rows := make([]distributionstats.Row, data.rows)
+	values := make([]*float64, data.rows*len(opts.Fields))
+	for i := range rows {
 		if i%256 == 0 {
 			if err := ctx.Err(); err != nil {
 				return nil, err
@@ -66,49 +80,90 @@ func analyzeStats(ctx context.Context, spec AnalysisSpec, data *analysisData) ([
 		for j, col := range spec.Groups {
 			key[j] = analysisLabel(data.fields[col][i])
 		}
-		index, ok := byLabel[key]
-		if !ok {
+		g := byLabel[key]
+		if g == nil {
 			if (len(groups)+1)*perGroup > statsMaxRows {
-				return nil, fmt.Errorf("analysis exceeds %d output rows, select fewer groups or values", statsMaxRows)
+				return nil, statsLimitError()
 			}
-			index = len(groups)
-			byLabel[key] = index
-			groups = append(groups, statsGroup{labels: slices.Clone(key[:len(spec.Groups)])})
+			// Opaque IDs keep arbitrary typed tuples collision-free. Analyze
+			// returns the groups in this same first-encounter order.
+			g = &bucket{key: strconv.Itoa(len(groups)), labels: slices.Clone(key[:len(spec.Groups)])}
+			byLabel[key] = g
+			groups = append(groups, g)
 		}
-		g := &groups[index]
-		g.indices = append(g.indices, i)
-		if spec.Weight != "" {
-			v := data.fields[spec.Weight][i]
+		r := &rows[i]
+		r.ID, r.Group = data.firstRow+i, g.key
+		if opts.CrossTab {
+			r.RowKey = statsCategory(data.fields[spec.Values[0]][i])
+			r.ColumnKey = statsCategory(data.fields[spec.Values[1]][i])
+		} else {
+			r.Values = values[i*n : (i+1)*n]
+			for j, col := range spec.Values {
+				v := &data.fields[col][i]
+				if statsNumber(*v) {
+					r.Values[j] = &v.Num
+				}
+			}
+		}
+		if opts.Frequency {
+			v := &data.fields[spec.Weight][i]
 			if v.Kind != KindNumber {
-				weights[i] = -1
 				continue
 			}
-			if !statsNumber(v) || v.Num < 0 || math.Trunc(v.Num) != v.Num {
-				return nil, fmt.Errorf("%s%d: frequency weights must be finite nonnegative integers", spec.Weight, data.firstRow+i)
+			if !statsNumber(*v) || v.Num < 0 || math.Trunc(v.Num) != v.Num {
+				return nil, fmt.Errorf("%s%d: frequency weights must be finite nonnegative integers", spec.Weight, r.ID)
 			}
 			if v.Num > float64(statsMaxFrequency-g.frequency) {
-				return nil, fmt.Errorf("%s%d: total frequency exceeds %d in this group", spec.Weight, data.firstRow+i, statsMaxFrequency)
+				return nil, fmt.Errorf("%s%d: total frequency exceeds %d in this group", spec.Weight, r.ID, statsMaxFrequency)
 			}
-			weights[i] = int(v.Num)
-			g.frequency += weights[i]
+			r.Weight = &v.Num
+			g.frequency += int(v.Num)
 		}
 	}
+	report, err := distributionstats.Analyze(ctx, rows, opts)
+	if err != nil {
+		return nil, err
+	}
 	out := make([]AnalysisRow, 0, len(groups)*perGroup)
-	for _, g := range groups {
-		for j, col := range spec.Values {
-			if err := ctx.Err(); err != nil {
-				return nil, err
+	for i, group := range report.Groups {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		labels := groups[i].labels
+		switch spec.Method {
+		case "summary":
+			for _, s := range group.Summaries {
+				b := statsPopulation(&out, labels, s.Field, s.Population)
+				b.emit("count", float64(b.base.Count), "ok")
+				b.emit("missing", float64(b.base.Missing), "ok")
+				if opts.Frequency {
+					b.emit("frequency", float64(s.Frequency), "ok")
+					b.emit("zeroWeight", float64(len(s.ZeroWeight)), "ok")
+				}
+				b.estimate("sum", s.Sum)
+				b.estimate("mean", s.Mean)
+				b.estimate("min", s.Min)
+				b.estimate("max", s.Max)
+				b.estimate("varianceSample", s.VarianceSample)
+				b.estimate("variancePopulation", s.VariancePopulation)
+				b.estimate("median", s.Median)
+				b.estimate("mad", s.MAD)
+				b.estimate("iqr", s.IQR)
+				b.estimate("percentile", s.Percentiles[0])
 			}
-			if spec.Method == "summary" {
-				if err := statsSummary(ctx, &out, data, g, col, weights, spec.Quantile); err != nil {
-					return nil, err
-				}
-			} else {
-				for _, other := range spec.Values[j+1:] {
-					if err := statsPair(ctx, &out, data, g, col, other); err != nil {
-						return nil, err
-					}
-				}
+		case "correlation":
+			for _, p := range group.Pairs {
+				b := statsPopulation(&out, labels, p.X, p.Population)
+				b.base.Other = p.Y
+				b.base.ConstantX, b.base.ConstantY = p.ConstantX, p.ConstantY
+				b.estimate("covariance", p.CovarianceSample)
+				b.estimate("pearson", p.Pearson)
+				b.estimate("spearman", p.Spearman)
+				b.estimate("kendall", p.Kendall)
+			}
+		case "crosstab":
+			if err := statsTable(ctx, &out, spec.Values, labels, group.Table, rows, data.firstRow); err != nil {
+				return nil, err
 			}
 		}
 	}
@@ -116,6 +171,20 @@ func analyzeStats(ctx context.Context, spec AnalysisSpec, data *analysisData) ([
 		return nil, err
 	}
 	return out, nil
+}
+
+func statsLimitError() error {
+	return fmt.Errorf("analysis exceeds %d output rows, select fewer groups or values", statsMaxRows)
+}
+
+func statsPopulation(out *[]AnalysisRow, labels []string, field string, p distributionstats.Population) statsBlock {
+	return statsBlock{AnalysisRow{Group: labels, Field: field, Count: len(p.Included), Frequency: p.Frequency, Missing: len(p.Missing), sourceRows: p.Included}, out}
+}
+
+func (b statsBlock) estimate(metric string, e distributionstats.Estimate) {
+	r := b.base
+	r.Metric, r.Status, r.Estimate = metric, e.Status, e.Value
+	*b.out = append(*b.out, r)
 }
 
 func statsNumber(v Value) bool {
@@ -166,138 +235,3 @@ func (a *statsSum) add(v float64) {
 }
 
 func (a statsSum) total() float64 { return a.sum + a.correction }
-
-type statsObservation struct {
-	value  float64
-	weight int
-}
-
-func statsSort(obs []statsObservation) {
-	slices.SortFunc(obs, func(a, b statsObservation) int {
-		if a.value < b.value {
-			return -1
-		}
-		if a.value > b.value {
-			return 1
-		}
-		return 0
-	})
-}
-
-// Type 7 on conceptual replicated data. Locate both order statistics in a
-// single pass without allocating any expanded observations.
-func statsQuantile(obs []statsObservation, total int, p float64) float64 {
-	position := float64(total-1) * p
-	lo, hi := int(math.Floor(position)), int(math.Ceil(position))
-	at := 0
-	var left float64
-	for _, o := range obs {
-		end := at + o.weight
-		if at <= lo && lo < end {
-			left = o.value
-		}
-		if hi < end {
-			if left == o.value {
-				return left
-			}
-			f := position - float64(lo)
-			if math.Signbit(left) == math.Signbit(o.value) {
-				return left + (o.value-left)*f
-			}
-			return (1-f)*left + f*o.value
-		}
-		at = end
-	}
-	return obs[len(obs)-1].value
-}
-
-func statsSummary(ctx context.Context, out *[]AnalysisRow, d *analysisData, g statsGroup, col string, weights []int, q float64) error {
-	obs := make([]statsObservation, 0, len(g.indices))
-	rows := make([]int, 0, len(g.indices))
-	total, missing, zero := 0, 0, 0
-	for j, i := range g.indices {
-		if j%512 == 0 {
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-		}
-		v := d.fields[col][i]
-		weight := 1
-		if weights != nil {
-			weight = weights[i]
-		}
-		if !statsNumber(v) || weight < 0 {
-			missing++
-			continue
-		}
-		if weight == 0 {
-			zero++
-			continue
-		}
-		obs = append(obs, statsObservation{v.Num, weight})
-		total += weight
-		rows = append(rows, d.firstRow+i)
-	}
-	b := statsBlock{AnalysisRow{Group: g.labels, Field: col, Count: len(rows), Missing: missing, sourceRows: rows}, out}
-	b.emit("count", float64(len(rows)), "ok")
-	b.emit("missing", float64(missing), "ok")
-	if weights != nil {
-		b.emit("frequency", float64(total), "ok")
-		b.emit("zeroWeight", float64(zero), "ok")
-	}
-	if total == 0 {
-		for _, metric := range []string{"sum", "mean", "min", "max", "varianceSample", "variancePopulation", "median", "mad", "iqr", "percentile"} {
-			b.emit(metric, 0, "insufficient")
-		}
-		return nil
-	}
-	statsSort(obs)
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	low, high := obs[0].value, obs[len(obs)-1].value
-	_, exp := math.Frexp(max(math.Abs(low), math.Abs(high)))
-	// Exact power-of-two rescaling avoids overflowing the difference between
-	// extreme opposite signs. Center relative to an observed value so a large
-	// offset cannot erase a small sample variance.
-	origin := math.Ldexp(low, -exp)
-	var sum, deltas statsSum
-	for _, o := range obs {
-		v := math.Ldexp(o.value, -exp)
-		sum.add(v * float64(o.weight))
-		deltas.add((v - origin) * float64(o.weight))
-	}
-	meanDelta := deltas.total() / float64(total)
-	var squares statsSum
-	for _, o := range obs {
-		delta := (math.Ldexp(o.value, -exp) - origin) - meanDelta
-		squares.add(delta * delta * float64(o.weight))
-	}
-	b.scaled("sum", sum.total(), exp)
-	b.scaled("mean", sum.total()/float64(total), exp)
-	b.emit("min", low, "ok")
-	b.emit("max", high, "ok")
-	if total > 1 {
-		b.scaled("varianceSample", squares.total()/float64(total-1), 2*exp)
-	} else {
-		b.emit("varianceSample", 0, "insufficient")
-	}
-	b.scaled("variancePopulation", squares.total()/float64(total), 2*exp)
-	median := statsQuantile(obs, total, .5)
-	iqr := statsQuantile(obs, total, .75) - statsQuantile(obs, total, .25)
-	percentile := statsQuantile(obs, total, q)
-	// Do not normalize deviations by the largest outlier. A very large
-	// extreme must not erase the spread of a much smaller majority.
-	for i, o := range obs {
-		obs[i].value = math.Abs(o.value - median)
-	}
-	statsSort(obs)
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	b.emit("median", median, "ok")
-	b.emit("mad", statsQuantile(obs, total, .5)*1.4826, "ok")
-	b.emit("iqr", iqr, "ok")
-	b.emit("percentile", percentile, "ok")
-	return nil
-}

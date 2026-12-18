@@ -208,8 +208,10 @@ func TestAnalysisStatsKendallTies(t *testing.T) {
 			x[i] = float64((i*7 + n) % 11)
 			y[i] = float64((i*i + i*5 + n) % 13)
 		}
-		order, rx, nx := statsRanks(x)
-		_, ry, ny := statsRanks(y)
+		d := &analysisData{rows: n, firstRow: 1, fields: map[string][]Value{"A": make([]Value, n), "B": make([]Value, n)}}
+		for i := range n {
+			d.fields["A"][i], d.fields["B"][i] = Number(x[i]), Number(y[i])
+		}
 		var score, xd, yd float64
 		for i := range n {
 			for j := 0; j < i; j++ {
@@ -227,23 +229,30 @@ func TestAnalysisStatsKendallTies(t *testing.T) {
 				}
 			}
 		}
-		got, err := statsKendall(t.Context(), order, rx, ry, nx, ny)
-		if err != nil || got != score/math.Sqrt(xd*yd) {
+		got, err := analyzeStats(t.Context(), AnalysisSpec{Method: "correlation", Values: []string{"A", "B"}}, d)
+		if err != nil || *statsMetric(t, got, "kendall").Estimate != score/math.Sqrt(xd*yd) {
 			t.Fatal(n, got, score, err)
 		}
 	}
 }
 
 func BenchmarkAnalysisStats(b *testing.B) {
-	for _, method := range []string{"summary", "correlation"} {
+	for _, method := range []string{"summary", "correlation", "crosstab"} {
 		b.Run(method, func(b *testing.B) {
 			n := 25000
 			data := &analysisData{rows: n, firstRow: 2, fields: map[string][]Value{}}
 			s := AnalysisSpec{Method: method, Values: []string{"A", "B", "C", "D"}, Quantile: .9}
+			if method == "crosstab" {
+				s.Values, s.Quantile = []string{"A", "B"}, 0
+				n, data.rows = 50000, 50000
+			}
 			for j, col := range s.Values {
 				values := make([]Value, n)
 				for i := range values {
 					values[i] = Number(float64((i * (j + 31)) % 997))
+					if method == "crosstab" {
+						values[i] = Number(float64((i / (1 + j*19)) % 20))
+					}
 				}
 				data.fields[col] = values
 			}
@@ -257,8 +266,7 @@ func BenchmarkAnalysisStats(b *testing.B) {
 	}
 }
 
-// Cancel deterministically during the second field, after the first field
-// has already emitted its metrics into the private working slice.
+// Cancel deterministically after the statistics engine has done work.
 type statsCancelContext struct {
 	context.Context
 	checks int
@@ -311,5 +319,128 @@ func TestAnalysisStatsFormulaDrill(t *testing.T) {
 	next, err := RunAnalysis(t.Context(), wb, s, spec)
 	if err != nil || next.Profile.Fingerprint == out.Profile.Fingerprint || *statsMetric(t, next.Results, "mean").Estimate != 28./3 {
 		t.Fatal(err, next.Profile)
+	}
+}
+
+func TestAnalysisStatsWeightedPairR(t *testing.T) {
+	data, err := os.ReadFile("distributionstats/testdata/reference.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fixture struct {
+		X, Y  []*float64
+		Cases []struct {
+			Weights []*float64
+			Paired  []int
+			Pair    []float64
+		}
+	}
+	if err = json.Unmarshal(data, &fixture); err != nil || len(fixture.Cases) != 2 {
+		t.Fatal("invalid pair fixture", err)
+	}
+	ref := fixture.Cases[1]
+	d := &analysisData{firstRow: 1, rows: len(fixture.X), fields: map[string][]Value{"A": statsValues(fixture.X), "B": statsValues(fixture.Y), "C": statsValues(ref.Weights)}}
+	spec := AnalysisSpec{Method: "correlation", Values: []string{"A", "B"}, Weight: "C"}
+	got, err := analyzeStats(t.Context(), spec, d)
+	if err != nil || len(got) != 4 {
+		t.Fatal(got, err)
+	}
+	for i, metric := range []string{"covariance", "pearson", "spearman", "kendall"} {
+		r := got[i]
+		// R fixture includes population covariance at position 2.
+		want := ref.Pair[[]int{1, 3, 4, 5}[i]]
+		if r.Metric != metric || r.Count != 8 || r.Missing != 3 || r.Frequency != int64(ref.Pair[0]) || r.ConstantX || r.ConstantY || !slices.Equal(r.sourceRows, ref.Paired) || r.Status != "ok" || r.Estimate == nil || math.Abs(*r.Estimate-want) > 1e-12+1e-9*math.Abs(want) {
+			t.Fatal(metric, r, want)
+		}
+	}
+	for i := range d.fields["B"] {
+		d.fields["B"][i] = Number(2)
+	}
+	got, err = analyzeStats(t.Context(), spec, d)
+	if err != nil || got[0].ConstantX || !got[0].ConstantY || *got[0].Estimate != 0 || got[1].Status != "constant" || got[1].Estimate != nil {
+		t.Fatal(got, err)
+	}
+}
+
+func TestAnalysisStatsCrossTab(t *testing.T) {
+	d := &analysisData{firstRow: 5, rows: 9, fields: map[string][]Value{
+		"A": {Text("g"), Text("g"), Text("g"), Text("g"), Text("g"), Text("g"), Text("g"), Text("g"), Text("other")},
+		"B": {Text("1"), Text("1"), Number(1), Text("1"), {}, Bool(false), Text(""), Text(""), Text("")},
+		"C": {Bool(true), Text(""), Bool(true), Bool(true), Text(""), Error(ErrNA), Text(""), Text(""), Text("")},
+		"D": {Number(2), Number(1), Number(4), Number(3), Number(0), Number(2), {}, Number(0), Number(0)},
+	}}
+	s := AnalysisSpec{Method: "crosstab", Groups: []string{"A"}, Values: []string{"B", "C"}, Weight: "D"}
+	got, err := analyzeStats(t.Context(), s, d)
+	if err != nil || len(got) != 9 {
+		t.Fatal(got, err)
+	}
+	for i, tt := range []struct {
+		metric, group, col string
+		frequency          int64
+		ids                []int
+	}{
+		{"frequency", "text:g/text:1", "boolean:TRUE", 5, []int{5, 8}},
+		{"frequency", "text:g/text:1", "text:", 1, []int{6}},
+		{"frequency", "text:g/number:1", "boolean:TRUE", 4, []int{7}},
+		{"rowTotal", "text:g/text:1", "", 6, []int{5, 6, 8}},
+		{"rowTotal", "text:g/number:1", "", 4, []int{7}},
+		{"columnTotal", "text:g", "boolean:TRUE", 9, []int{5, 7, 8}},
+		{"columnTotal", "text:g", "text:", 1, []int{6}},
+		{"grandTotal", "text:g", "", 10, []int{5, 6, 7, 8}},
+		{"grandTotal", "text:other", "", 0, nil},
+	} {
+		r := got[i]
+		if r.Metric != tt.metric || r.Field != "B" || r.Other != "C" || strings.Join(r.Group, "/") != tt.group || strings.Join(r.Column, "/") != tt.col || r.Count != len(tt.ids) || !slices.Equal(r.sourceRows, tt.ids) || r.Frequency != tt.frequency || r.Status != "ok" || *r.Estimate != float64(tt.frequency) || (i < 8 && r.Missing != 3) || (i == 8 && r.Missing != 0) {
+			t.Fatal(i, r)
+		}
+	}
+	d.fields["B"][0] = Text(strings.Repeat("a", 252))
+	if out, err := analyzeStats(t.Context(), s, d); err == nil || out != nil || !strings.Contains(err.Error(), "256") {
+		t.Fatal(out, err)
+	}
+}
+
+func TestAnalysisStatsCrossTabOutputLimit(t *testing.T) {
+	d := &analysisData{firstRow: 1, rows: 512, fields: map[string][]Value{"A": make([]Value, 512), "B": make([]Value, 512)}}
+	for i := range d.rows {
+		d.fields["A"][i], d.fields["B"][i] = Number(float64(i)), Bool(false)
+	}
+	s := AnalysisSpec{Method: "crosstab", Values: []string{"A", "B"}}
+	if out, err := analyzeStats(t.Context(), s, d); err == nil || out != nil || !strings.Contains(err.Error(), "1024") {
+		t.Fatal(len(out), err)
+	}
+	d.fields["A"][511] = Number(0)
+	if out, err := analyzeStats(t.Context(), s, d); err != nil || len(out) != 1024 {
+		t.Fatal(len(out), err)
+	}
+}
+
+func TestAnalysisStatsWorkbookMethods(t *testing.T) {
+	wb := NewWorkbook("Data", true)
+	sheet := wb.Sheets[0]
+	sheet.Cells = map[string]string{
+		"A1": "Group", "B1": "X", "C1": "Y", "D1": "Weight",
+		"A2": "one", "B2": "=1+2", "C2": "=7-1", "D2": "2",
+		"A3": "one", "B3": "=1/0", "C3": "3", "D3": "1",
+		"A4": "one", "B4": "5", "C4": "4", "D4": "1",
+		"A5": "one", "B5": "text", "C5": "4", "D5": "1",
+	}
+	spec := AnalysisSpec{Schema: AnalysisSchema, ID: "weighted", Range: "A1:D5", Method: "crosstab", Groups: []string{"A"}, Values: []string{"B", "C"}, Weight: "D"}
+	table, err := RunAnalysis(t.Context(), wb, sheet, spec)
+	if err != nil || table.Profile.Missing["B"] != 1 || table.Spec.WeightMeaning != "frequency" {
+		t.Fatal(table, err)
+	}
+	total := statsMetric(t, table.Results, "grandTotal")
+	if total.Frequency != 4 || total.Missing != 1 || !slices.Equal(total.sourceRows, []int{2, 4, 5}) {
+		t.Fatal(total)
+	}
+	spec.Method = "correlation"
+	pair, err := RunAnalysis(t.Context(), wb, sheet, spec)
+	if err != nil || pair.Profile.Missing["B"] != 2 || pair.Spec.WeightMeaning != "frequency" {
+		t.Fatal(pair, err)
+	}
+	r := statsMetric(t, pair.Results, "pearson")
+	if r.Frequency != 3 || r.Missing != 2 || !slices.Equal(r.sourceRows, []int{2, 4}) || math.Abs(*r.Estimate+1) > 1e-12 {
+		t.Fatal(r)
 	}
 }
