@@ -96,6 +96,7 @@
   import { exportSpreadsheet } from '../spreadsheets/api'
   import { exportPPTX } from '../api/presentations'
   import FileSaveStatus from './FileSaveStatus.svelte'
+  import FileListPane from './FileListPane.svelte'
   import SidebarUsage from './SidebarUsage.svelte'
   import type { ImportSource } from '../../../bindings/edzet/internal/app'
   import { fileViewOptions, loadFileView, saveFileView } from './fileView'
@@ -151,6 +152,7 @@
   const path = $derived(studio.folder?.path ?? '')
   const groups = $derived(projects(studio.cards, focus, now))
   const visible = $derived(settled ? groups.settled.filter(card => matches(nameOf(card))) : groups.active)
+  const split = $derived(!needle && !settled && !!visible[0]?.active)
   const pins = $derived(new Set(focus[path]?.files ?? []))
   const running = $derived(presence.workingFiles(studio.projectId))
   const files = $derived(projectFiles(studio.documents, pins, running))
@@ -1005,9 +1007,9 @@
   </ul>
 {/snippet}
 
-{#snippet cards()}
+{#snippet cards(items: FolderCard[])}
   <ul class="cards" aria-label={t('files')}>
-    {#each visible as card (card.path)}
+    {#each items as card (card.path)}
       {@const expanded = card.active && !collapsed}
       {@const name = nameOf(card)}
       {@const color = card.active ? settings.appearance.activeProjectColor : settings.appearance.inactiveProjectColor}
@@ -1126,10 +1128,10 @@
           {/if}
         </div>
         {#if expanded && studio.project}
-          <div class="card-body">
+          <FileListPane label={name + ' files'}>
             {@render tree()}
             {#if !studio.documents.length && !sources.length}<p class="ft-empty">No files yet</p>{/if}
-          </div>
+          </FileListPane>
         {/if}
       </li>
     {/each}
@@ -1207,13 +1209,22 @@
   {/if}
 
   <!-- svelte-ignore a11y_no_static_element_interactions (Arrow-key navigation is delegated from the row buttons.) -->
-  <div class="tree-scroll" class:searching={!!needle} bind:this={treeRoot} onkeydown={navigate} oncontextmenu={spaceMenu}>
+  <div class="tree-scroll" class:searching={!!needle} class:split bind:this={treeRoot}
+    style:--switchers={Math.min(2, Math.max(0, visible.length - 1))}
+    onkeydown={navigate} oncontextmenu={spaceMenu}>
     {#if studio.cards.length || settled}
       {#if settled}
         <p class="result-group">Settled projects</p>
-        {@render cards()}
+        {@render cards(visible)}
         {#if !visible.length}<p class="ft-empty">{needle ? 'No matching projects' : 'No settled projects'}</p>{/if}
-      {:else if needle}{@render results()}{:else}{@render cards()}{/if}
+      {:else if needle}
+        {@render results()}
+      {:else if split}
+        {@render cards(visible.slice(0, 1))}
+        {#if visible.length > 1}{@render cards(visible.slice(1))}{/if}
+      {:else}
+        {@render cards(visible)}
+      {/if}
     {/if}
     {#if error && !action}<p role="alert" class="error ft-error">{error}</p>{/if}
   </div>
@@ -1287,7 +1298,7 @@
   }
 
   /* Add folder lives in the dock header. Each New menu targets its own project. */
-  .ft-header { flex: none; padding: 9px 8px 6px; }
+  .ft-header { flex: none; padding: 9px 8px 12px; }
   .ft-toolbar { display: flex; align-items: center; gap: 4px; }
   .ft-toolbar :global(.view-options) { color: var(--muted); }
   .ft-toolbar :global(.view-options[aria-expanded="true"]) { background: var(--hover); color: var(--ink); }
@@ -1388,7 +1399,7 @@
     min-block-size: 76px;
     overflow: auto;
     padding-block-end: 12px;
-    scroll-padding-block: 77px 12px;
+    scroll-padding-block: 4px 12px;
     margin-block-end: 6px;
     scrollbar-width: thin;
     scrollbar-color: var(--field-line) transparent;
@@ -1406,19 +1417,32 @@
     margin-block-end: 11px;
   }
   .card.active { --project-bg: light-dark(#e7f0ff, #233752); }
-  .card.custom :is(.card-title, .card-body) {
+  .card.custom .card-title {
     --ink: var(--project-ink);
+    --muted: var(--project-ink);
     --paper: var(--project-bg);
-    --muted: color-mix(in srgb, var(--ink) 80%, var(--paper));
-    --quiet: var(--muted);
-    --hover: color-mix(in srgb, var(--ink) 7%, transparent);
   }
-  .card.custom .ft-row.source { --source-color: var(--project-ink); }
+  /* The active card sizes to its files. Leave room for the switcher below it. */
+  .tree-scroll.split { display: flex; flex-direction: column; padding-block-end: 0; }
+  .split > .cards:first-child {
+    display: flex;
+    flex-direction: column;
+    flex: none;
+    max-block-size: max(144px, 100% - min(var(--switchers) * 59px, 35%));
+  }
+  .split > .cards + .cards { overflow: auto; flex: 1 1 auto; min-block-size: 48px; }
+  .card.active {
+    --file-panel: color-mix(in srgb, var(--paper) 90%, var(--project-bg));
+    display: flex;
+    flex-direction: column;
+    flex: 0 1 auto;
+    min-block-size: 0;
+  }
+  .card.active .card-head { flex: none; }
+  .card.active .ft-branch { --project-bg: var(--file-panel); }
+  .card.active .file-card.current { --row-bg: color-mix(in srgb, var(--accent-solid) 10%, var(--file-panel)); }
   .card:has(.card-title:hover), .card.menu-open { border-color: color-mix(in srgb, var(--ink) 19%, transparent); }
   .card-head {
-    position: sticky;
-    inset-block-start: 0;
-    z-index: 1;
     background: var(--project-bg);
     border-radius: 16px;
     padding: 13px 14px;
@@ -1516,9 +1540,8 @@
   }
   .card:not(.active) .card-name { font-size: 14px; letter-spacing: normal; }
   .card:not(.active) .card-title :global(svg) { opacity: .75; }
-  .card-body { padding: 0 9px 9px; container-type: inline-size; }
-  .card-body .ft-row { margin-inline: 0; }
-  .card-body .ft-empty { padding-inline: 14px; }
+  .card.active .ft-row { margin-inline: 0; }
+  .card.active .ft-empty { padding-inline: 8px; }
 
   .ft-row {
     --row-bg: transparent;

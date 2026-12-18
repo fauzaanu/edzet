@@ -1,0 +1,98 @@
+<script lang="ts">
+  import type { Snippet } from 'svelte'
+
+  let { label, children }: { label: string; children: Snippet } = $props()
+  let viewport: HTMLDivElement
+  let height = $state(0)
+  let content = $state(0)
+  let offset = $state(0)
+  let grab = 0
+
+  // macOS can hide native scrollbars while idle. Keep the native scrolling
+  // behavior and draw a persistent thumb only when the file list overflows.
+  const overflow = $derived(content > height && height > 0)
+  const track = $derived(Math.max(0, height - 16))
+  const thumb = $derived(overflow ? Math.min(track, Math.max(24, track * height / content)) : 0)
+  const travel = $derived(track - thumb)
+  const position = $derived(overflow ? travel * Math.max(0, Math.min(1, offset / (content - height))) : 0)
+
+  function drag(event: PointerEvent & { currentTarget: HTMLDivElement }) {
+    const rail = event.currentTarget
+    if (!rail.hasPointerCapture(event.pointerId) || !travel) return
+    viewport.scrollTop = (event.clientY - rail.getBoundingClientRect().top - grab) * (content - height) / travel
+  }
+
+  function start(event: PointerEvent & { currentTarget: HTMLDivElement }) {
+    if (event.button !== 0 || !event.isPrimary) return
+    event.preventDefault()
+    const rail = event.currentTarget
+    const y = event.clientY - rail.getBoundingClientRect().top - position
+    grab = y >= 0 && y <= thumb ? y : thumb / 2
+    rail.setPointerCapture(event.pointerId)
+    drag(event)
+  }
+</script>
+
+<div class="pane">
+  <div class="viewport" role="region" aria-label={label} bind:this={viewport}
+    bind:clientHeight={height} onscroll={() => offset = viewport.scrollTop}>
+    {#if overflow}
+      <!-- Keep the rail inside the viewport so wheel gestures over it still scroll files. -->
+      <div class="anchor">
+        <div class="rail" aria-hidden="true" style:height={track + 'px'} onpointerdown={start} onpointermove={drag}>
+          <div class="thumb" style:height={thumb + 'px'} style:transform={'translateY(' + position + 'px)'}></div>
+        </div>
+      </div>
+    {/if}
+    <div class="contents" class:overflow bind:offsetHeight={content}>
+      {@render children()}
+    </div>
+  </div>
+</div>
+
+<style>
+  .pane {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    min-block-size: 46px;
+    margin: 0 8px 8px;
+    border: 1px solid color-mix(in srgb, var(--ink) 11%, transparent);
+    border-radius: 12px;
+    background: var(--file-panel);
+    overflow: hidden;
+  }
+  .viewport {
+    min-block-size: 0;
+    overflow: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: none;
+    scroll-padding-block: 5px;
+  }
+  .viewport::-webkit-scrollbar { display: none; }
+  .contents { display: flow-root; padding: 5px 6px; container-type: inline-size; }
+  .contents.overflow { padding-inline-end: 17px; }
+  .anchor {
+    position: sticky;
+    inset-block-start: 0;
+    block-size: 0;
+    z-index: 1;
+  }
+  .rail {
+    position: absolute;
+    inset-block-start: 8px;
+    inset-inline-end: 0;
+    inline-size: 16px;
+    touch-action: none;
+    cursor: pointer;
+  }
+  .rail::before, .thumb {
+    position: absolute;
+    inset-inline: 5px;
+    border-radius: 6px;
+    background: color-mix(in srgb, var(--ink) 6%, transparent);
+  }
+  .rail::before { content: ''; inset-block: 0; }
+  .thumb { background: color-mix(in srgb, var(--ink) 44%, transparent); }
+  .rail:is(:hover, :active) .thumb { background: color-mix(in srgb, var(--ink) 65%, transparent); }
+</style>
