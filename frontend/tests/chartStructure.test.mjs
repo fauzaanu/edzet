@@ -1,0 +1,100 @@
+import assert from 'node:assert/strict'
+import { after, before, test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { createServer } from 'vite'
+
+let server, W, parseRange
+before(async () => {
+  server = await createServer({
+    root: fileURLToPath(new URL('..', import.meta.url)),
+    configFile: false, appType: 'custom', logLevel: 'silent',
+    cacheDir: fileURLToPath(new URL('../node_modules/.vite-chart-structure', import.meta.url)),
+    server: { middlewareMode: true, hmr: false, ws: false, watch: null },
+  })
+  W = await server.ssrLoadModule('/src/lib/spreadsheets/workbook.ts')
+  parseRange = (await server.ssrLoadModule('/src/lib/spreadsheets/refs.ts')).parseRange
+})
+after(async () => { await server?.close() })
+
+const point = column => ({ column, category: 'މާލެ', color: '#146B8C' })
+function book(type, range = 'A1:C4', points = [point('B')]) {
+  const data = W.newSheet('Data', true)
+  data.cells = { A1: 'Place', A2: 'East', A3: 'މާލެ', A4: 'West', B2: '6', B3: '4', B4: '8', C3: '1' }
+  data.charts.push({ id: 'places', type, range, theme: 'ocean', points })
+  return { active: 0, sheets: [data] }
+}
+const chart = wb => wb.sheets[0].charts[0]
+
+test('point category survives sorting, row insertion, removal and reopen without rebinding to a row', () => {
+  for (const type of ['column', 'horizontal', 'pie', 'doughnut']) {
+    const wb = book(type)
+    W.sortRange(wb, 0, parseRange('A1:C4'), 1, true, cell => ({ kind: 'number', num: Number(wb.sheets[0].cells['B' + (cell.row + 1)]) }), true)
+    assert.equal(wb.sheets[0].cells.A2, 'މާލެ')
+    W.shiftCells(wb, 0, 'row', 1, 2)
+    assert.equal(wb.sheets[0].cells.A4, 'މާލެ')
+    assert.equal(chart(wb).range, 'A1:C6')
+    assert.deepEqual(chart(wb).points, [point('B')])
+    W.shiftCells(wb, 0, 'row', 3, -1)
+    assert.equal(wb.sheets[0].cells.A4, 'East')
+    assert.deepEqual(chart(JSON.parse(JSON.stringify(wb))).points, [point('B')])
+  }
+})
+
+test('point styles shift independently of series styles and drop only the deleted value', () => {
+  for (const type of ['column', 'horizontal']) {
+    const wb = book(type, 'A1:C4', [point('B'), point('C')])
+    W.shiftCells(wb, 0, 'col', 1, 2)
+    assert.deepEqual(chart(wb).points, [point('D'), point('E')])
+    assert.equal(wb.sheets[0].cells.D3, '4')
+    assert.equal(wb.sheets[0].cells.E3, '1')
+    W.shiftCells(wb, 0, 'col', 3, -1)
+    assert.deepEqual(chart(wb).points, [point('D')])
+    assert.equal(wb.sheets[0].cells.D3, '1')
+    assert.equal(chart(wb).theme, 'ocean')
+  }
+})
+
+test('styled rings skip inserted weights, rejoin adjacent spans and reject a deleted dependency', () => {
+  for (const type of ['pie', 'doughnut']) {
+    const wb = book(type)
+    W.shiftCells(wb, 0, 'col', 1, 2)
+    assert.equal(chart(wb).range, 'A1:A4,D1:E4')
+    assert.deepEqual(chart(wb).points, [point('D')])
+    W.shiftCells(wb, 0, 'col', 1, -2)
+    assert.equal(chart(wb).range, 'A1:C4')
+    assert.deepEqual(chart(wb).points, [point('B')])
+    W.shiftCells(wb, 0, 'col', 1, -1)
+    assert.equal(chart(wb).range, '#REF!')
+  }
+})
+
+test('a deleted category never promotes another field to a color key and undo restores the original chart', () => {
+  for (const type of ['column', 'horizontal', 'pie', 'doughnut']) {
+    const wb = book(type)
+    const edit = W.structural(wb, draft => W.shiftCells(draft, 0, 'col', 0, -1))
+    assert.equal(chart(edit.wb).range, '#REF!')
+    const restored = W.applyPatch(edit.wb, edit.patch, false)
+    assert.deepEqual(restored, wb)
+    assert.equal(chart(W.applyPatch(restored, edit.patch, true)).range, '#REF!')
+    const single = book(type, 'A1:B4')
+    W.shiftCells(single, 0, 'col', 1, -1)
+    assert.equal(chart(single).range, '#REF!')
+  }
+})
+
+test('disjoint spans shift across Z, keep matching series styles and survive a JSON round trip', () => {
+  const wb = book('column', 'A1:A4,Z1:AA4', [point('Z'), point('AA')])
+  wb.sheets[0].charts.push({
+    id: 'secondary', type: 'combo', range: chart(wb).range,
+    series: [{ column: 'AA', color: '#112233' }],
+  })
+  W.shiftCells(wb, 0, 'col', 24, 1)
+  assert.equal(chart(wb).range, 'A1:A4,AA1:AB4')
+  assert.deepEqual(chart(wb).points, [point('AA'), point('AB')])
+  assert.deepEqual(wb.sheets[0].charts[1].series, [{ column: 'AB', color: '#112233' }])
+  const copy = JSON.parse(JSON.stringify(wb))
+  W.shiftCells(copy, 0, 'col', 1, -25)
+  assert.equal(chart(copy).range, 'A1:C4')
+  assert.deepEqual(chart(copy).points, [point('B'), point('C')])
+  assert.equal(copy.sheets[0].charts[1].series[0].column, 'C')
+})

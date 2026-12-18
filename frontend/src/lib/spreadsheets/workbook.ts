@@ -392,7 +392,23 @@ export function shiftCells(wb: Workbook, sheetIndex: number, axis: 'row' | 'col'
   sheet.conditional = (sheet.conditional ?? []).flatMap(c => { const range = adjust(c.range); return range ? [{ ...c, range }] : [] })
   sheet.charts = (sheet.charts ?? []).map(chart => {
     // Losing a span could silently promote another series to labels.
-    const parts = chart.range.split(',').map(adjust)
+    const spans = chart.range.split(',')
+    if (axis === 'col' && chart.points?.length) {
+      const first = parseRange(spans[0])
+      // A surviving value must never become a replacement category key.
+      if (!first || !move(first.start)) return { ...chart, range: '#REF!' }
+      if (chart.type === 'pie' || chart.type === 'doughnut') {
+        // Rings always read the first selected value. Exclude new columns
+        // inserted between the labels and the original slice weights.
+        if (!move({ row: 0, col: columnIndexOf(chart.points[0].column) })) return { ...chart, range: '#REF!' }
+        if (count > 0 && at === first.start.col + 1 && at <= first.end.col) {
+          spans.splice(0, 1,
+            rangeRef({ start: first.start, end: { ...first.end, col: first.start.col } }),
+            rangeRef({ start: { ...first.start, col: at }, end: first.end }))
+        }
+      }
+    }
+    const parts = spans.map(adjust)
     if (parts.includes(null)) return { ...chart, range: '#REF!' }
     const source = chartSource(parts.join(','), xyChart(chart.type))
     const range = source.ref ?? '#REF!'
@@ -417,15 +433,20 @@ export function shiftCells(wb: Workbook, sheetIndex: number, axis: 'row' | 'col'
       }
       return { ...chart, range, series }
     }
-    if (!chart.series?.length) return { ...chart, range }
-    const series = chart.series.flatMap(style => {
+    // Row edits leave the category keys intact. Missing or duplicate labels
+    // suspend their colors until they become unique again.
+    if (chart.points?.length && source.range?.start.col === source.range?.end.col) return { ...chart, range: '#REF!' }
+    const next = { ...chart, range }
+    const shiftStyle = <T extends { column: string }>(style: T): T[] => {
       const moved = move({ row: 0, col: columnIndexOf(style.column) })
       if (!moved || !source.range) return []
       // Deleting the label column can promote a former value column to labels.
       if (source.range.start.col !== source.range.end.col && moved.col === source.range.start.col) return []
       return [{ ...style, column: columnName(moved.col) }]
-    })
-    return { ...chart, range, series }
+    }
+    if (chart.series?.length) next.series = chart.series.flatMap(shiftStyle)
+    if (chart.points?.length) next.points = chart.points.flatMap(shiftStyle)
+    return next
   })
   const frozen = axis === 'row' ? sheet.freeze.rows : sheet.freeze.cols
   if (frozen > at) {
