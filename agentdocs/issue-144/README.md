@@ -35,6 +35,19 @@ Node 26.0.0 with a cached evaluator, ten warmups and 30 repetitions. At 203 × 1
 
 The first wave passed go test ./..., 685 frontend tests, Svelte checks, the Vite production build, macOS packaging and strict signing verification. Desktop chart navigation was exercised through a simulated bridge. Hardware and assistive technology measurements remain pending. No portal or online publishing is involved.
 
+## M1 evidence
+
+| Change | Evidence and remaining limits |
+|---|---|
+| e1605406, e6b9890f, 5624514e | Grouped and signed stacks, independent positive and negative percent denominators, stepped area and doughnut. The [interchange checks](xlsx/README.md) record unsupported conversions. |
+| cef22162, 02703a6d | In-cell line, column, win/loss and bar calculations, print rendering, native XLSX sparkline groups where available. |
+| fbd92723, d3fd1a96, 6866054f | Independent numeric X, Y and size fields, path and marker settings. Headless inspection covered 24 inspector states and five static exports. |
+| 9ea17afb, 256a37f7, 3a9b69f7, b6284a64 | TestChartDisjointSource, 21 inspector and follow states, static column and pie exports. Same rows and ascending distinct columns only. The first span is highlighted. XY uses explicit role bindings within one rectangle. |
+| 9bc4319d | Revision-bound job handles and pages, dirty cells, cancellation and eviction. M4, 30 samples. BenchmarkChartJobDesktop median 20.86 ms for 10,000 rows by five columns including SQLite, 2,048-row first page, JSON and release. The 78,427-byte response excludes native IPC. BenchmarkChartPage median 743.1 μs, 77,618 bytes. Fifty smaller cycles retained 59,856 live Go heap bytes. Cache admission is estimated and individual formulas cannot be interrupted mid-evaluation. |
+| 205cd602, e8b9a846 | TestChartElapsed and four inspected SVG states. Date ties preserve row order. Connected line markers can be hidden while isolated points stay visible. Elapsed dates use days from 1899-12-30 starting at 1900-03-01. Independent day-axis and cache checks include repeated dates and missing values. |
+
+The chooser rows marked partial link to family-level fixtures. They record native operations and keep exact starter parity open. Office platform tests remain unknown until tested in those environments.
+
 ## Resuming
 
-M1 is in progress. Check editable workbook interchange with independent fixtures, grouped and signed stacks, sparklines, multi-range binding, typed axes and the remaining office variants. Keep M2 through M5 and the cross-cutting gates open. The native registry in internal/spreadsheets/chart_registry.go feeds validation and MCP enumeration. Run go generate ./internal/spreadsheets after changing the registry and make bindings after a Go contract edit. Evidence from an individual module cannot establish full platform parity.
+M1 is in progress. Connect the desktop preview job client, complete elapsed axis inspector checks, verify styling and overrides through edits, and continue the remaining office variants and interchange gates. Keep M2 through M5 and the cross-cutting gates open. The native registry in internal/spreadsheets/chart_registry.go feeds validation and MCP enumeration. Run go generate ./internal/spreadsheets after changing the registry and make bindings after a Go contract edit. Evidence from an individual module cannot establish full platform parity.
