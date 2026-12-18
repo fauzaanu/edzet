@@ -52,9 +52,10 @@ type ChartDetail struct {
 }
 
 type ChartProfileRequest struct {
-	Type         string                            `json:"type,omitempty" jsonschema:"Use histogram, pareto or box for numeric distributions, or network, sankey, alluvial or chord for graph tables"`
+	Type         string                            `json:"type,omitempty" jsonschema:"Use histogram, pareto or box for numeric distributions, network, sankey, alluvial or chord for graph tables, or geomap, markermap or arcmap for offline maps"`
 	Distribution *spreadsheets.DistributionOptions `json:"distribution,omitempty"`
 	Graph        *spreadsheets.GraphOptions        `json:"graph,omitempty" jsonschema:"Graph role bindings and layout options when type is network, sankey, alluvial or chord"`
+	Map          *spreadsheets.MapOptions          `json:"map,omitempty" jsonschema:"Offline map options and role bindings when type is geomap, markermap or arcmap"`
 	MarkIndex    *int                              `json:"markIndex,omitempty" jsonschema:"Zero-based bin or box index for source cell references"`
 	Offset       int                               `json:"offset,omitempty"`
 	Version      int                               `json:"version,omitempty"`
@@ -173,8 +174,8 @@ func (w *Workspace) ProfileRange(ctx context.Context, in ChartProfileRequest) (C
 	if in.Type == "" {
 		in.Type = "column"
 	}
-	if in.Type != "column" && !spreadsheets.DistributionChart(in.Type) && !spreadsheets.GraphChart(in.Type) {
-		return ChartProfile{}, invalid("use histogram, pareto or box for distribution profiles, or network, sankey, alluvial or chord for graph profiles")
+	if in.Type != "column" && !spreadsheets.DistributionChart(in.Type) && !spreadsheets.GraphChart(in.Type) && !spreadsheets.MapChart(in.Type) {
+		return ChartProfile{}, invalid("use histogram, pareto or box for distribution profiles, network, sankey, alluvial or chord for graph profiles, or geomap, markermap or arcmap for map profiles")
 	}
 	if in.Offset != 0 && in.MarkIndex == nil {
 		return ChartProfile{}, invalid("offset requires markIndex")
@@ -182,11 +183,11 @@ func (w *Workspace) ProfileRange(ctx context.Context, in ChartProfileRequest) (C
 	if in.MarkIndex != nil && !spreadsheets.DistributionChart(in.Type) {
 		return ChartProfile{}, invalid("markIndex requires histogram, pareto or box")
 	}
-	spec := spreadsheets.Chart{ID: "profile", Schema: spreadsheets.ChartSchema, Type: in.Type, Distribution: in.Distribution, Graph: in.Graph, Range: in.Range, Extend: in.Extend, Headers: in.Headers, Orientation: in.Orientation}
+	spec := spreadsheets.Chart{ID: "profile", Schema: spreadsheets.ChartSchema, Type: in.Type, Distribution: in.Distribution, Graph: in.Graph, Map: in.Map, Range: in.Range, Extend: in.Extend, Headers: in.Headers, Orientation: in.Orientation}
 	if err := spreadsheets.ValidateChart(spec); err != nil {
 		return ChartProfile{}, invalid("%s", err)
 	}
-	preview, err := spreadsheets.PreviewChartContext(ctx, wb, sheet, spec)
+	preview, err := spreadsheets.PreviewChartContext(w.withMapAssetLoader(ctx, doc.ProjectID), wb, sheet, spec)
 	if err != nil {
 		return ChartProfile{}, invalid("%s", err)
 	}
@@ -216,7 +217,7 @@ func (w *Workspace) RenderChart(ctx context.Context, ref ChartRef) (SpreadsheetF
 	if err := spreadsheets.ValidateChart(spec); err != nil {
 		return SpreadsheetFile{}, invalid("%s", err)
 	}
-	preview, err := spreadsheets.PreviewChartContext(ctx, wb, sheet, spec)
+	preview, err := spreadsheets.PreviewChartContext(w.withMapAssetLoader(ctx, doc.ProjectID), wb, sheet, spec)
 	if err != nil {
 		return SpreadsheetFile{}, invalid("%s", err)
 	}

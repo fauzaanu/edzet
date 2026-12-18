@@ -21,6 +21,7 @@ export type {
     ChartJobRequest,
     ChartList,
     ChartListRequest,
+    ChartMapPageRequest,
     ChartPageRequest,
     ChartPlan,
     ChartPreviewRequest,

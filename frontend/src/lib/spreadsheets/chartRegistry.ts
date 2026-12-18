@@ -392,6 +392,62 @@ export const CHART_TYPES = [
       "target",
       "weight"
     ]
+  },
+  {
+    "options": {
+      "rowSeries": false,
+      "elapsed": false,
+      "valueScale": false,
+      "pointColors": false,
+      "disjoint": true
+    },
+    "value": "geomap",
+    "label": "Projection map",
+    "family": "map",
+    "variant": "choropleth",
+    "roles": [
+      "key",
+      "value?"
+    ]
+  },
+  {
+    "options": {
+      "rowSeries": false,
+      "elapsed": false,
+      "valueScale": false,
+      "pointColors": false,
+      "disjoint": true
+    },
+    "value": "markermap",
+    "label": "Marker map",
+    "family": "map",
+    "variant": "markers",
+    "roles": [
+      "lat",
+      "lon",
+      "value?",
+      "label?"
+    ]
+  },
+  {
+    "options": {
+      "rowSeries": false,
+      "elapsed": false,
+      "valueScale": false,
+      "pointColors": false,
+      "disjoint": true
+    },
+    "value": "arcmap",
+    "label": "Arc map",
+    "family": "map",
+    "variant": "arcs",
+    "roles": [
+      "fromLat",
+      "fromLon",
+      "toLat",
+      "toLon",
+      "weight?"
+    ]
   }
 ] as const
 export type ChartType = typeof CHART_TYPES[number]['value']

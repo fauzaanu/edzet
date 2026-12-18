@@ -18,6 +18,7 @@ const maxChartResponse = 224 << 10
 // ChartChange never accepts arbitrary object merges. Pointer fields distinguish
 // leaving a property alone from explicitly clearing its value.
 type ChartChange struct {
+	Map            *spreadsheets.MapOptions          `json:"map,omitempty" jsonschema:"Offline map options, geometry source (preset or project-relative assetPath), role bindings (geomap: key and optional value/category/label; markermap: lat+lon or key plus optional value/category/label/size; arcmap: fromLat+fromLon+toLat+toLon or fromKey+toKey plus optional weight/category/label/directed), and persisted camera (projection, centerLon, centerLat, zoom, width, height, tolerance, scaleMode, clusterRadius)."`
 	Graph          *spreadsheets.GraphOptions        `json:"graph,omitempty" jsonschema:"Graph role bindings and layout options. Network, sankey and chord bind source, target and weight (optional for network) plus optional nodeRange, nodeSheet, nodeId and nodeLabel; network also accepts layout (force, radial, packed), seed, iterations and directed; chord accepts directed. Alluvial binds 2 to 64 ordered stages and weight."`
 	Radar          *string                           `json:"radar,omitempty" jsonschema:"Radar style plain, markers or filled. Incomplete series remain unfilled."`
 	Market         *spreadsheets.MarketOptions       `json:"market,omitempty" jsonschema:"Map stock high, low and close plus optional open and volume to uppercase field letters. The first field labels observations. Candles require open."`
@@ -157,7 +158,7 @@ func (w *Workspace) PreviewChart(ctx context.Context, request ChartPreviewReques
 	if err != nil {
 		return ChartPlan{}, err
 	}
-	return planChartChanges(ctx, doc, wb, sheet, request)
+	return planChartChanges(w.withMapAssetLoader(ctx, doc.ProjectID), doc, wb, sheet, request)
 }
 
 func (change ChartChange) apply(sheet *spreadsheets.Sheet) (ChartDelta, error) {
@@ -201,7 +202,7 @@ func (change ChartChange) apply(sheet *spreadsheets.Sheet) (ChartDelta, error) {
 			return delta, fmt.Errorf("position is outside the chart list")
 		}
 	}
-	if (change.Op == "delete" || change.Op == "reorder" || change.Op == "bind") && (change.Graph != nil || change.Radar != nil || change.Market != nil || change.Subtotals != nil || change.Distribution != nil || change.Scale != nil || change.Theme != nil || change.Points != nil || change.Spacing != nil || change.HideMarkers != nil || change.Stacking != nil || change.PrimaryTitle != nil || change.SecondaryTitle != nil || len(change.Series) > 0) {
+	if (change.Op == "delete" || change.Op == "reorder" || change.Op == "bind") && (change.Map != nil || change.Graph != nil || change.Radar != nil || change.Market != nil || change.Subtotals != nil || change.Distribution != nil || change.Scale != nil || change.Theme != nil || change.Points != nil || change.Spacing != nil || change.HideMarkers != nil || change.Stacking != nil || change.PrimaryTitle != nil || change.SecondaryTitle != nil || len(change.Series) > 0) {
 		return delta, fmt.Errorf("%s cannot change series properties", change.Op)
 	}
 	switch change.Op {
@@ -222,12 +223,13 @@ func (change ChartChange) apply(sheet *spreadsheets.Sheet) (ChartDelta, error) {
 		}
 		if change.Type != nil && chart.Type != *change.Type {
 			chart.Type = *change.Type
+			chart.Map = nil
 			chart.Graph = nil
 			chart.Distribution = nil
 			chart.Radar = ""
 			chart.Market = nil
 			chart.Subtotals = nil
-			if spreadsheets.DistributionChart(chart.Type) || spreadsheets.StageChart(chart.Type) || spreadsheets.GraphChart(chart.Type) || chart.Type == "stock" || chart.Type == "radar" {
+			if spreadsheets.DistributionChart(chart.Type) || spreadsheets.StageChart(chart.Type) || spreadsheets.GraphChart(chart.Type) || spreadsheets.MapChart(chart.Type) || chart.Type == "stock" || chart.Type == "radar" {
 				chart.Stacking = ""
 				chart.Orientation = ""
 			}
@@ -252,6 +254,45 @@ func (change ChartChange) apply(sheet *spreadsheets.Sheet) (ChartDelta, error) {
 			if chart.Type != "combo" && chart.Type != "scatter" && chart.Type != "bubble" {
 				chart.PrimaryTitle = ""
 				chart.SecondaryTitle = ""
+			}
+		}
+		if change.Map != nil {
+			if change.Op == "patch" && chart.Map != nil && !change.Map.HasBindingOrSource() {
+				merged := chart.Map.Clone()
+				if change.Map.Projection != "" {
+					merged.Projection = change.Map.Projection
+				}
+				merged.CenterLon = change.Map.CenterLon
+				merged.CenterLat = change.Map.CenterLat
+				merged.Zoom = change.Map.Zoom
+				merged.Tolerance = change.Map.Tolerance
+				if change.Map.Width != 0 {
+					merged.Width = change.Map.Width
+				}
+				if change.Map.Height != 0 {
+					merged.Height = change.Map.Height
+				}
+				if change.Map.ScaleMode != "" {
+					merged.ScaleMode = change.Map.ScaleMode
+				}
+				if change.Map.ClusterRadius != 0 {
+					merged.ClusterRadius = change.Map.ClusterRadius
+				}
+				if change.Map.Attribution != "" {
+					merged.Attribution = change.Map.Attribution
+				}
+				if change.Map.Source != "" {
+					merged.Source = change.Map.Source
+				}
+				if change.Map.License != "" {
+					merged.License = change.Map.License
+				}
+				if change.Map.DatasetVersion != "" {
+					merged.DatasetVersion = change.Map.DatasetVersion
+				}
+				chart.Map = merged
+			} else {
+				chart.Map = change.Map.Clone()
 			}
 		}
 		if change.Graph != nil {

@@ -3,6 +3,9 @@
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as geomaps$0 from "./geomaps/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as graphlayout$0 from "./graphlayout/models.js";
 
 export interface AnalysisCalculation {
@@ -103,6 +106,7 @@ export interface Border {
  * labels and the rest hold series.
  */
 export interface Chart {
+    "map"?: MapOptions | null;
     "graph"?: GraphOptions | null;
     "radar"?: string;
     "market"?: MarketOptions | null;
@@ -228,6 +232,7 @@ export interface ChartPoint {
  * stay local to this revision and are never serialized with the workbook.
  */
 export interface ChartPreview {
+    "map"?: MapSummary | null;
     "graph"?: GraphSummary | null;
     "market"?: MarketProfile | null;
     "stages"?: Stage[] | null;
@@ -470,6 +475,187 @@ export interface LinearOverlay {
     "end": number;
     "first": number;
     "last": number;
+}
+
+/**
+ * MapArc is one projected origin-to-destination flow arc, split cleanly across
+ * the antimeridian when crossing ±180° and tagged explicitly for self-links.
+ */
+export interface MapArc {
+    "id": string;
+    "ref"?: string;
+    "from"?: string;
+    "to"?: string;
+    "label"?: string;
+    "category"?: string;
+    "weight": number;
+    "directed"?: boolean;
+    "selfLink"?: boolean;
+    "datelineSplit"?: boolean;
+    "anchor"?: geomaps$0.Point | null;
+    "segments"?: (geomaps$0.Point[] | null)[] | null;
+}
+
+/**
+ * MapDiagnostic reports exact key join or source row mismatches.
+ */
+export interface MapDiagnostic {
+    "code": string;
+    "id"?: string;
+    "indices"?: number[] | null;
+    "refs"?: string[] | null;
+}
+
+/**
+ * MapMarkerCluster is one projected marker or overlapping coordinate cluster.
+ */
+export interface MapMarkerCluster {
+    "id": string;
+    "x": number;
+    "y": number;
+    "lon": number;
+    "lat": number;
+    "count": number;
+    "label"?: string;
+    "category"?: string;
+    "hasValue"?: boolean;
+    "value"?: number | null;
+    "size"?: number | null;
+    "refs"?: string[] | null;
+}
+
+/**
+ * MapOptions configures offline geometry, column role bindings, camera view,
+ * and styling for geomap, markermap, and arcmap charts.
+ */
+export interface MapOptions {
+    /**
+     * Offline geometry source. Preset and AssetPath are mutually exclusive.
+     */
+    "preset"?: string;
+    "assetPath"?: string;
+    "assetHash"?: string;
+    "datasetVersion"?: string;
+    "attribution"?: string;
+    "license"?: string;
+    "source"?: string;
+    "idProperty"?: string;
+    "nameProperty"?: string;
+
+    /**
+     * Role bindings (uppercase column letters inside chart.range).
+     */
+    "key"?: string;
+    "value"?: string;
+    "category"?: string;
+    "label"?: string;
+    "lat"?: string;
+    "lon"?: string;
+    "size"?: string;
+    "fromKey"?: string;
+    "toKey"?: string;
+    "fromLat"?: string;
+    "fromLon"?: string;
+    "toLat"?: string;
+    "toLon"?: string;
+    "weight"?: string;
+    "directed"?: boolean;
+
+    /**
+     * Persisted camera and projection settings.
+     */
+    "projection"?: string;
+    "centerLon"?: number;
+    "centerLat"?: number;
+    "zoom"?: number;
+    "width"?: number;
+    "height"?: number;
+    "tolerance"?: number;
+    "scaleMode"?: string;
+    "clusterRadius"?: number;
+}
+
+/**
+ * MapRegionMark is one projected GeoJSON region mark (or one chunk of a very
+ * large polygon ring when PointTotal > 0).
+ */
+export interface MapRegionMark {
+    "feature": number;
+    "part": number;
+    "kind": string;
+    "id": string;
+    "name"?: string;
+    "label"?: string;
+    "row": number;
+    "ref"?: string;
+    "hasValue"?: boolean;
+    "value"?: number | null;
+    "category"?: string;
+    "tiny"?: boolean;
+    "locator"?: geomaps$0.Point | null;
+    "paths": (geomaps$0.Point[] | null)[] | null;
+    "pathOffset"?: number;
+    "pointOffset"?: number;
+    "pointTotal"?: number;
+    "continued"?: boolean;
+}
+
+/**
+ * MapScenePage transfers one byte-bounded slice of a projected map scene.
+ * Items are ordered: marks, clusters, arcs, diagnostics.
+ */
+export interface MapScenePage {
+    "sequence": number;
+    "offset": number;
+    "nextOffset"?: number | null;
+    "totalItems": number;
+    "summary": MapSummary;
+    "marks"?: MapRegionMark[] | null;
+    "clusters"?: MapMarkerCluster[] | null;
+    "arcs"?: MapArc[] | null;
+    "diagnostics"?: MapDiagnostic[] | null;
+}
+
+/**
+ * MapSummary is the compact, bounded metadata returned inside ChartPreview.
+ */
+export interface MapSummary {
+    "kind": string;
+    "projection": string;
+    "width": number;
+    "height": number;
+    "centerLon": number;
+    "centerLat": number;
+    "zoom": number;
+    "tolerance": number;
+    "scaleMode"?: string;
+    "preset"?: string;
+    "assetPath"?: string;
+    "assetHash"?: string;
+    "datasetVersion"?: string;
+    "attribution"?: string;
+    "source"?: string;
+    "license"?: string;
+    "featureCount": number;
+    "matchedCount": number;
+    "unmatchedFeatureCount"?: number;
+    "unmatchedRowCount"?: number;
+    "duplicateCount"?: number;
+    "missingRowCount"?: number;
+    "missingValueCount"?: number;
+    "zeroValueCount"?: number;
+    "tinyPolygonCount"?: number;
+    "markerCount"?: number;
+    "markerClusterCount"?: number;
+    "arcCount"?: number;
+    "selfLinkCount"?: number;
+    "datelineSplitCount"?: number;
+    "directed"?: boolean;
+    "valueMin"?: number | null;
+    "valueMax"?: number | null;
+    "categories"?: string[] | null;
+    "diagnosticCount"?: number;
+    "diagnostics"?: MapDiagnostic[] | null;
 }
 
 /**

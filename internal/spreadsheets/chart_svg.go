@@ -53,6 +53,31 @@ func svgLabel(label, ref string, limit int) string {
 }
 
 func chartExclusions(p *ChartPreview) string {
+	if p.Map != nil {
+		var parts []string
+		if p.Map.DuplicateCount > 0 {
+			parts = append(parts, fmt.Sprintf("%d duplicate", p.Map.DuplicateCount))
+		}
+		if p.Map.UnmatchedRowCount > 0 {
+			parts = append(parts, fmt.Sprintf("%d unmatched rows", p.Map.UnmatchedRowCount))
+		}
+		if p.Map.UnmatchedFeatureCount > 0 {
+			parts = append(parts, fmt.Sprintf("%d unmatched features", p.Map.UnmatchedFeatureCount))
+		}
+		if p.Map.MissingRowCount > 0 {
+			parts = append(parts, fmt.Sprintf("%d missing keys", p.Map.MissingRowCount))
+		}
+		if p.Map.MissingValueCount > 0 {
+			parts = append(parts, fmt.Sprintf("%d missing values", p.Map.MissingValueCount))
+		}
+		if p.Map.ZeroValueCount > 0 {
+			parts = append(parts, fmt.Sprintf("%d zero values", p.Map.ZeroValueCount))
+		}
+		if len(parts) == 0 {
+			return "All map records matched"
+		}
+		return "Map status · " + strings.Join(parts, " · ")
+	}
 	if p.Market != nil {
 		if p.Market.Missing == 0 {
 			return "All observations included"
@@ -77,6 +102,19 @@ func chartExclusions(p *ChartPreview) string {
 // excluded values. Adjacent gaps of the same kind form one A1 range.
 func exclusionLocations(p *ChartPreview) string {
 	var refs strings.Builder
+	if p.Map != nil {
+		for _, d := range p.Map.Diagnostics {
+			if len(d.Refs) > 0 {
+				fmt.Fprintf(&refs, "%s %s (%s). ", d.Code, d.ID, strings.Join(d.Refs, ","))
+			} else {
+				fmt.Fprintf(&refs, "%s %s. ", d.Code, d.ID)
+			}
+		}
+		for _, d := range p.Diagnostics {
+			fmt.Fprintf(&refs, "%s %s. ", d.Reason, d.Ref)
+		}
+		return refs.String()
+	}
 	if p.Graph != nil {
 		for _, d := range p.Diagnostics {
 			fmt.Fprintf(&refs, "%s %s. ", d.Reason, d.Ref)
@@ -141,12 +179,16 @@ func ChartSVG(chart Chart, p *ChartPreview) ([]byte, error) {
 		}
 		ref = p.Range
 	}
-	if p == nil || chart.Extend != (p.SeedRange != "") || !strings.EqualFold(p.SourceSheet, chart.SourceSheet) || p.kind != chart.Type || p.headers != chart.Headers || p.stacking != chart.Stacking || (p.elapsed != nil) != (chart.Spacing == "elapsed") || p.Range != ref || (p.Orientation == "rows") != (chart.Orientation == "rows") || (!GraphChart(chart.Type) && len(p.columns) == 0) || (GraphChart(chart.Type) && !p.matchesGraphOptions(chart)) {
+	if p == nil || chart.Extend != (p.SeedRange != "") || !strings.EqualFold(p.SourceSheet, chart.SourceSheet) || p.kind != chart.Type || p.headers != chart.Headers || p.stacking != chart.Stacking || (p.elapsed != nil) != (chart.Spacing == "elapsed") || p.Range != ref || (p.Orientation == "rows") != (chart.Orientation == "rows") || (!GraphChart(chart.Type) && !MapChart(chart.Type) && len(p.columns) == 0) || (GraphChart(chart.Type) && !p.matchesGraphOptions(chart)) || (MapChart(chart.Type) && !p.matchesMapOptions(chart)) {
 		return nil, fmt.Errorf("preview this chart before exporting")
 	}
 	if GraphChart(chart.Type) {
 		if p.Graph == nil || p.Graph.NodeCount == 0 {
 			return nil, fmt.Errorf("graph chart needs at least one node")
+		}
+	} else if MapChart(chart.Type) {
+		if p.Map == nil || p.geoMap == nil {
+			return nil, fmt.Errorf("preview this map chart before exporting")
 		}
 	} else if p.Included == 0 {
 		return nil, fmt.Errorf("no numeric values, check the range and header setting")
@@ -190,6 +232,9 @@ func ChartSVG(chart Chart, p *ChartPreview) ([]byte, error) {
 			height = 576
 		}
 	}
+	if MapChart(chart.Type) {
+		height = 610
+	}
 	if chart.Type == "funnel" {
 		height += 24 * max(0, p.Rows-12)
 	}
@@ -207,6 +252,10 @@ func ChartSVG(chart Chart, p *ChartPreview) ([]byte, error) {
 		}
 	} else if GraphChart(chart.Type) {
 		if err := s.graph(chart, p); err != nil {
+			return nil, err
+		}
+	} else if MapChart(chart.Type) {
+		if err := s.geoMap(chart, p); err != nil {
 			return nil, err
 		}
 	} else if chart.Type == "radar" {

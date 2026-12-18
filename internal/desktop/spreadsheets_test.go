@@ -106,4 +106,43 @@ func TestChartBindingsShareWorkspace(t *testing.T) {
 	if err := service.ReleaseChartJob(ctx, jobInfo.ChartJobRef); err != nil {
 		t.Fatal(err)
 	}
+	// Map chart job + ReadChartMapPage bridge path.
+	wbDoc2, err := service.GetWorkbook(ctx, doc.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wbDoc2.Workbook.Sheets[0].Cells = map[string]string{
+		"A1": "ID", "B1": "Score",
+		"A2": "'001", "B2": "42",
+		"A3": "'003", "B3": "0",
+	}
+	wbSaved2, err := service.SaveWorkbook(ctx, doc.ID, wbDoc2.Version, wbDoc2.Workbook)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mapJob, err := service.OpenChartJob(ctx, app.ChartJobRequest{
+		ID:      doc.ID,
+		Version: wbSaved2.Version,
+		Spec: &spreadsheets.Chart{
+			Schema: spreadsheets.ChartSchema,
+			ID:     "m",
+			Type:   "geomap",
+			Range:  "A1:B3",
+			Map:    &spreadsheets.MapOptions{Preset: spreadsheets.DefaultMapPreset, Key: "A", Value: "B"},
+		},
+	})
+	if err != nil || mapJob.Profile.Map == nil || mapJob.Profile.Map.MatchedCount != 2 || mapJob.Profile.Map.ZeroValueCount != 1 {
+		t.Fatalf("map job open: %+v %v", mapJob, err)
+	}
+	mpage, err := service.ReadChartMapPage(ctx, app.ChartMapPageRequest{
+		ChartJobRef: mapJob.ChartJobRef,
+		Sequence:    1,
+		Offset:      0,
+	})
+	if err != nil || len(mpage.Marks) == 0 || mpage.Summary.FeatureCount != 8 {
+		t.Fatalf("map job page: %+v %v", mpage, err)
+	}
+	if err := service.ReleaseChartJob(ctx, mapJob.ChartJobRef); err != nil {
+		t.Fatal(err)
+	}
 }

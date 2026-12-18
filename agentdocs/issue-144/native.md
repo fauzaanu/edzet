@@ -25,3 +25,6 @@ Generated from the native chart registry. See [the evidence ledger](README.md) f
 | Sankey | source, target, weight |  | – | – | – | ✓ | – |
 | Alluvial | stage+, weight |  | – | – | – | ✓ | – |
 | Chord | source, target, weight |  | – | – | – | ✓ | – |
+| Projection map | key, value? |  | – | – | – | ✓ | – |
+| Marker map | lat, lon, value?, label? |  | – | – | – | ✓ | – |
+| Arc map | fromLat, fromLon, toLat, toLon, weight? |  | – | – | – | ✓ | – |

@@ -357,3 +357,105 @@ func TestGraphChartToolsStdioAndHybridFollow(t *testing.T) {
 	other := overHTTP(t, otherAccess.URL, otherAccess.Token)
 	wantError(t, dispatch(t, other, "profile_range", `{"id":"`+hdoc.ID+`","type":"network","range":"A1:C3","graph":{"source":"A","target":"B","weight":"C"}}`), model.ErrValidation)
 }
+
+func TestMapChartToolsStdioAndHybridFollow(t *testing.T) {
+	t.Setenv("EDZET_VAULT_DIR", t.TempDir())
+	dir := t.TempDir()
+	session := stdioFull(t, dir)
+	doc := decode[sheetList](t, successful(t, session, "create_spreadsheet", `{"title":"OfflineMaps","sheetName":"Atolls"}`))
+	written := decode[app.WriteRangeResult](t, successful(t, session, "write_range", `{`+versioned(doc.ID, doc.Version)+`,"range":"A1","values":[["Key","Val","FLat","FLon","TLat","TLon","W"],["'001","42","35.7","139.7","21.3","-157.8","100"],["'003","0","4.17","73.51","4.17","73.51","20"],["'006","11","","","","",""]]}`))
+	target := `"id":"` + doc.ID + `","sheet":"Atolls"`
+
+	// ProfileRange for offline geomap.
+	prof := decode[app.ChartProfile](t, successful(t, session, "profile_range", `{`+target+`,"type":"geomap","range":"A1:B4","map":{"preset":"edzet-islands-v1","key":"A","value":"B"}}`))
+	if prof.Profile.Map == nil || prof.Profile.Map.FeatureCount != 8 || prof.Profile.Map.MatchedCount != 3 || prof.Profile.Map.ZeroValueCount != 1 {
+		t.Fatalf("unexpected map profile: %+v", prof.Profile.Map)
+	}
+
+	// Preview + apply geomap and arcmap via MCP stdio.
+	req := versioned(doc.ID, written.Version) + `,"sheet":"Atolls","changes":[{"op":"create","chartId":"m-geo","type":"geomap","range":"A1:B4","title":"Islands & <Map>","map":{"preset":"edzet-islands-v1","key":"A","value":"B","zoom":2,"centerLon":73.2,"centerLat":3.0}},{"op":"create","chartId":"m-arc","type":"arcmap","range":"C1:G3","title":"Pacific Routes","map":{"preset":"edzet-regions-v1","fromLat":"C","fromLon":"D","toLat":"E","toLon":"F","weight":"G","directed":true}}]`
+	plan := decode[app.ChartPlan](t, successful(t, session, "preview_chart", `{`+req+`}`))
+	if len(plan.PreviewHash) != 64 || plan.Changes[0].Profile.Map.TinyPolygonCount < 1 || plan.Changes[1].Profile.Map.DatelineSplitCount != 1 || plan.Changes[1].Profile.Map.SelfLinkCount != 1 {
+		t.Fatalf("unexpected map plan: %+v", plan)
+	}
+	applied := decode[app.ChartApplied](t, successful(t, session, "apply_chart_changes", `{`+req+`,"previewHash":"`+plan.PreviewHash+`","idempotencyKey":"map-mcp-1"}`))
+	if applied.Version != written.Version+1 {
+		t.Fatalf("unexpected map apply: %+v", applied)
+	}
+
+	// Verify capabilities include all 3 map types.
+	listed := decode[app.ChartList](t, successful(t, session, "list_charts", `{`+target+`,"capabilities":true}`))
+	capNames := make([]string, 0, len(listed.Capabilities))
+	for _, cap := range listed.Capabilities {
+		capNames = append(capNames, cap.Value)
+	}
+	for _, kind := range []string{"geomap", "markermap", "arcmap"} {
+		if !slices.Contains(capNames, kind) {
+			t.Fatalf("missing map capability %q", kind)
+		}
+	}
+
+	// Verify SVG exports contain Thaana/English labels, escaped XML, and attribution.
+	geoExport := decode[model.ExportResult](t, successful(t, session, "export_chart", `{`+target+`,"chartId":"m-geo"}`))
+	if geoExport.MediaType != "image/svg+xml" || !strings.Contains(geoExport.Content, "Harbour މާލެ") || strings.Contains(geoExport.Content, "<Map>") || !strings.Contains(geoExport.Content, "Attribution:") {
+		t.Fatal("invalid geomap SVG export")
+	}
+	arcExport := decode[model.ExportResult](t, successful(t, session, "export_chart", `{`+target+`,"chartId":"m-arc"}`))
+	if arcExport.MediaType != "image/svg+xml" || !strings.Contains(arcExport.Content, "dateline split") || !strings.Contains(arcExport.Content, "self-link") {
+		t.Fatal("invalid arcmap SVG export")
+	}
+
+	// Hybrid live-follow, read-only & project-scope enforcement for map charts.
+	loop, w, _, _, _ := hybridLoopback(t)
+	ctx := t.Context()
+	hdoc, err := w.CreateSpreadsheet(ctx, app.CreateSpreadsheetRequest{Title: "HybridMap", SheetName: "Geo"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hwritten, err := w.WriteRange(ctx, app.WriteRangeRequest{
+		ID: hdoc.ID, Version: hdoc.Version, Range: "A1",
+		Values: [][]string{{"ID", "V"}, {"'001", "5"}, {"'003", "0"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	events := make(chan ai.Event, 32)
+	loop.SetFollow(func(event ai.Event) {
+		if event.ToolName != searchToolName {
+			events <- event
+		}
+	})
+	grant := func(project string, readOnly bool) ai.Access {
+		access, revoke := loop.Grant(ai.WithGrantOptions(ctx, ai.GrantOptions{ProjectID: project, RunID: "map-run"}), readOnly, nil, nil)
+		t.Cleanup(revoke)
+		return access
+	}
+	roAccess := grant(hdoc.ProjectID, true)
+	reader := overHTTP(t, roAccess.URL, roAccess.Token)
+	hReq := versioned(hdoc.ID, hwritten.Version) + `,"sheet":"Geo","changes":[{"op":"create","chartId":"map1","type":"geomap","range":"A1:B3","map":{"preset":"edzet-islands-v1","key":"A","value":"B","projection":"mercator","zoom":4,"centerLon":73.3,"centerLat":4.0}}]`
+	hPlan := dispatched[app.ChartPlan](t, reader, "preview_chart", `{`+hReq+`}`)
+	if hPlan.PreviewHash == "" || hPlan.Changes[0].Profile.Map.Projection != "mercator" {
+		t.Fatalf("unexpected hybrid map plan: %+v", hPlan)
+	}
+	first, last := <-events, <-events
+	args := decode[map[string]string](t, []byte(first.Arguments))
+	if first.Status != "Running" || last.Status != "Done" || first.ToolName != "edzet_preview_chart" || args["id"] != hdoc.ID || args["sheet"] != "Geo" || args["range"] != "A1:B3" || args["chartId"] != "map1" || len(args) != 4 {
+		t.Fatalf("unexpected map follow payload: %+v %+v", first, args)
+	}
+	if !dispatch(t, reader, "apply_chart_changes", `{`+hReq+`,"previewHash":"`+hPlan.PreviewHash+`","idempotencyKey":"ro-map-fail"}`).IsError {
+		t.Fatal("read-only grant applied map chart")
+	}
+	rwAccess := grant(hdoc.ProjectID, false)
+	writer := overHTTP(t, rwAccess.URL, rwAccess.Token)
+	hApplied := dispatched[app.ChartApplied](t, writer, "apply_chart_changes", `{`+hReq+`,"previewHash":"`+hPlan.PreviewHash+`","idempotencyKey":"rw-map-ok"}`)
+	if hApplied.Version != hwritten.Version+1 {
+		t.Fatalf("unexpected hybrid map apply: %+v", hApplied)
+	}
+	ev1, ev2 := <-events, <-events
+	if ev1.ToolName != "edzet_apply_chart_changes" || ev1.Status != "Running" || ev2.Status != "Done" {
+		t.Fatalf("missing map apply follow events: %+v %+v", ev1, ev2)
+	}
+	otherAccess := grant("wrong-project", false)
+	other := overHTTP(t, otherAccess.URL, otherAccess.Token)
+	wantError(t, dispatch(t, other, "profile_range", `{"id":"`+hdoc.ID+`","type":"geomap","range":"A1:B3","map":{"preset":"edzet-islands-v1","key":"A","value":"B"}}`), model.ErrValidation)
+}

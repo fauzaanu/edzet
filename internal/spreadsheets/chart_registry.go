@@ -34,6 +34,10 @@ func GraphChart(kind string) bool {
 	return kind == "network" || kind == "sankey" || kind == "alluvial" || kind == "chord"
 }
 
+func MapChart(kind string) bool {
+	return kind == "geomap" || kind == "markermap" || kind == "arcmap"
+}
+
 func ChartCapabilities() []ChartCapability {
 	entries := []ChartCapability{
 		{ChartOptions{}, "column", "Column", "comparison", "grouped", []string{"category?", "value+"}},
@@ -57,11 +61,14 @@ func ChartCapabilities() []ChartCapability {
 		{ChartOptions{}, "sankey", "Sankey", "graph", "flow", []string{"source", "target", "weight"}},
 		{ChartOptions{}, "alluvial", "Alluvial", "graph", "stages", []string{"stage+", "weight"}},
 		{ChartOptions{}, "chord", "Chord", "graph", "chord", []string{"source", "target", "weight"}},
+		{ChartOptions{}, "geomap", "Projection map", "map", "choropleth", []string{"key", "value?"}},
+		{ChartOptions{}, "markermap", "Marker map", "map", "markers", []string{"lat", "lon", "value?", "label?"}},
+		{ChartOptions{}, "arcmap", "Arc map", "map", "arcs", []string{"fromLat", "fromLon", "toLat", "toLon", "weight?"}},
 	}
 	for i, item := range entries {
 		opts := &entries[i].Options
 		opts.Disjoint = !xyChart(item.Value)
-		opts.RowSeries = opts.Disjoint && item.Value != "combo" && !DistributionChart(item.Value) && !StageChart(item.Value) && !GraphChart(item.Value) && item.Value != "stock" && item.Value != "radar"
+		opts.RowSeries = opts.Disjoint && item.Value != "combo" && !DistributionChart(item.Value) && !StageChart(item.Value) && !GraphChart(item.Value) && !MapChart(item.Value) && item.Value != "stock" && item.Value != "radar"
 		switch item.Value {
 		case "line", "column", "horizontal", "area", "step":
 			opts.Stacking = []string{"grouped", "stacked", "percent"}
