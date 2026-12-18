@@ -4,9 +4,13 @@ import { columnIndex, columnName, parseRange, rangeCols, rangeRef, rangeRows, ty
 
 export type { AnalysisResult, AnalysisSpec }
 export const maxRecipes = 64
-export const methods = { summary: 'Summary', correlation: 'Correlation', regression: 'Linear regression', pivot: 'Pivot table' }
+export const methods = { summary: 'Summary', correlation: 'Correlation', regression: 'Linear regression', model: 'Multiple regression', crosstab: 'Cross tabulation', pivot: 'Pivot table' }
+export const families = { linear: 'Linear', binomial: 'Binomial (logit)', poisson: 'Poisson (log)' }
 export const measures = { sum: 'Sum', count: 'Count', mean: 'Mean', min: 'Minimum', max: 'Maximum' }
 const metrics: Record<string, string> = {
+  coefficient: 'Coefficient', coefficientSE: 'Standard error', coefficientLower95: 'Lower 95%', coefficientUpper95: 'Upper 95%',
+  rank: 'Rank', deviance: 'Deviance', dispersion: 'Dispersion', iterations: 'Iterations',
+  rowTotal: 'Row total', columnTotal: 'Column total', grandTotal: 'Grand total',
   intercept: 'Intercept', interceptSE: 'Intercept standard error', interceptT: 'Intercept t', interceptP: 'Intercept p',
   interceptLogP: 'Intercept ln(p)', interceptLower95: 'Intercept lower 95%', interceptUpper95: 'Intercept upper 95%',
   slope: 'Slope', slopeSE: 'Slope standard error', slopeT: 'Slope t', slopeP: 'Slope p', slopeLogP: 'Slope ln(p)',
@@ -18,7 +22,9 @@ const metrics: Record<string, string> = {
   pearson: 'Pearson r', spearman: 'Spearman ρ', kendall: 'Kendall τ-b',
 }
 
-export function metricLabel(metric: string) {
+export function metricLabel(metric: string, method?: string) {
+  if (method === 'model' && metric === 'pearson') return 'Pearson sum of squares'
+  if (method === 'crosstab' && metric === 'frequency') return 'Frequency'
   return Object.hasOwn(metrics, metric) ? metrics[metric] : metric
 }
 
@@ -32,7 +38,10 @@ export function statusLabel(status: string) {
 }
 
 export function supported(spec: AnalysisSpec) {
-  return spec.schema === 1 && (!spec.engine || spec.engine === 'edzet-stats/1') && Object.hasOwn(methods, spec.method)
+  return spec.schema === 1 && (!spec.engine || spec.engine === 'edzet-stats/1') && Object.hasOwn(methods, spec.method) &&
+    (!spec.weightMeaning || spec.weightMeaning === 'frequency') && (!spec.quantileMethod || spec.quantileMethod === 'type7') &&
+    (!spec.whiskerRule || spec.whiskerRule === '1.5iqr') &&
+    (spec.method !== 'model' || !!spec.model && Object.hasOwn(families, spec.model.family))
 }
 
 export function newRecipe(range: Range): AnalysisSpec {
@@ -46,9 +55,18 @@ export function analysisSpec(draft: AnalysisSpec): AnalysisSpec {
   const range = parseRange(draft.range)
   const spec: AnalysisSpec = { schema, id, method, headers: headers || 'auto', groups, values, extra,
     range: range ? rangeRef(range) : draft.range }
-  if (method === 'summary') {
+  if (method === 'summary' || method === 'correlation' || method === 'crosstab') {
     spec.weight = draft.weight || undefined
-    spec.quantile = draft.quantile ?? 0.5
+    if (spec.weight) spec.weightMeaning = 'frequency'
+    if (method === 'summary') {
+      spec.quantile = draft.quantile ?? 0.5
+      spec.quantileMethod = 'type7'
+      spec.whiskerRule = '1.5iqr'
+    }
+  } else if (method === 'model' && draft.model) {
+    spec.groups = []
+    const { family, factors, interactions, offset } = draft.model
+    spec.model = { family, factors: factors ?? {}, interactions: interactions ?? [], offset: offset || undefined }
   } else if (method === 'pivot') {
     const fields = [...(groups ?? []), ...(draft.columns ?? [])]
     spec.dateBins = Object.fromEntries(Object.entries(draft.dateBins ?? {}).filter(([field, bin]) => fields.includes(field) && bin))
@@ -69,9 +87,28 @@ export function analysisProblem(spec: AnalysisSpec) {
   if (rangeRows(range) * rangeCols(range) > 100_000) return 'Choose a range with at most 100,000 cells.'
   if (spec.headers === 'first' && rangeRows(range) === 1) return 'Include data below the header.'
   if (spec.method === 'regression' && (spec.values?.length !== 2 || !spec.values.every(Boolean))) return 'Choose exactly one predictor X and one outcome Y.'
+  if (spec.method === 'crosstab' && (spec.values?.length !== 2 || !spec.values.every(Boolean))) return 'Choose one row category and one column category.'
+  if (spec.method === 'model') {
+    const m = spec.model
+    if (!m || !Object.hasOwn(families, m.family)) return 'Choose a model family.'
+    if (!spec.values?.[0] || spec.values.length < 2 || spec.values.length > 16) return 'Choose an outcome and 1–15 predictors.'
+    const predictors = spec.values.slice(1)
+    for (const [field, label] of Object.entries(m.factors ?? {})) {
+      if (!predictors.includes(field)) return 'Use only predictors as factors.'
+      if (!label?.trim() || new TextEncoder().encode(label).length > 128) return 'Enter a reference label of 1–128 bytes for ' + field + '.'
+    }
+    const pairs = new Set<string>()
+    for (const { left, right } of m.interactions ?? []) {
+      const pair = [left, right].sort().join(':')
+      if (left === right || !predictors.includes(left) || !predictors.includes(right) || pairs.has(pair)) return 'Choose unique interactions between distinct predictors.'
+      pairs.add(pair)
+    }
+    if (pairs.size + spec.values.length > 64) return 'Reduce the model to at most 64 terms.'
+  }
   if (!spec.values?.length) return 'Choose a value field.'
   if (spec.method === 'correlation' && spec.values.length < 2) return 'Choose at least two value fields.'
   const fields = [...spec.values, ...(spec.groups ?? []), ...(spec.columns ?? []), ...(spec.weight ? [spec.weight] : [])]
+  if (spec.model?.offset) fields.push(spec.model.offset)
   if (new Set(fields).size !== fields.length) return 'Assign each field to only one role.'
   for (const calc of spec.calculations ?? []) fields.push(calc.left, calc.right)
   for (const field of fields) {
@@ -107,8 +144,9 @@ export function changeAnalysis(sheet: Sheet, initial?: AnalysisSpec, next?: Anal
 /** Match the engine's omitted defaults across requests and saved workbook round trips. */
 export function recipeKey(spec: AnalysisSpec) {
   const normalized = analysisSpec(spec)
-  const { groups, columns, dateBins, calculations, totals, extra: _extra, ...rest } = normalized
-  return JSON.stringify({ ...rest, groups: groups ?? [], columns: columns ?? [], totals: !!totals,
+  const { groups, columns, dateBins, calculations, totals, model, extra: _extra, ...rest } = normalized
+  return JSON.stringify({ ...rest, model: model && [model.family, model.offset, Object.entries(model.factors ?? {}).sort(),
+    model.interactions?.map(p => [p.left, p.right])], groups: groups ?? [], columns: columns ?? [], totals: !!totals,
     dateBins: Object.entries(dateBins ?? {}).sort(), calculations: calculations?.map(c => [c.name, c.left, c.op, c.right]) ?? [] })
 }
 
@@ -135,7 +173,7 @@ export function validatePage(result: AnalysisResult, expected: AnalysisPage & {
       sources.some(r => !Number.isSafeInteger(r) || r < profile.firstRow || r >= profile.firstRow + profile.rows)) {
       throw new Error('The source rows do not match this result. Preview again.')
     }
-    if (spec.method === 'regression') {
+    if (spec.method === 'regression' || spec.method === 'model') {
       const diagnostics = result.diagnostics ?? []
       if (diagnostics.length !== sources.length || diagnostics.some((d, i) => d.row !== sources[i])) {
         throw new Error('The diagnostics do not match the source rows. Preview again.')
@@ -145,7 +183,8 @@ export function validatePage(result: AnalysisResult, expected: AnalysisPage & {
 }
 
 export function numericFields(spec: AnalysisSpec) {
-  return Array.from(new Set([...(spec.values ?? []), ...(spec.weight ? [spec.weight] : []),
+  const values = spec.method === 'crosstab' ? [] : (spec.values ?? []).filter(f => !Object.hasOwn(spec.model?.factors ?? {}, f))
+  return Array.from(new Set([...values, ...(spec.model?.offset ? [spec.model.offset] : []), ...(spec.weight ? [spec.weight] : []),
     ...(spec.calculations ?? []).flatMap(c => [c.left, c.right])]))
 }
 

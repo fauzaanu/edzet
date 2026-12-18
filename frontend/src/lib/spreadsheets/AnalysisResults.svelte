@@ -9,15 +9,28 @@
   } = $props()
   const spec = $derived(result.spec)
   const regression = $derived(spec.method === 'regression')
-  const diagnosticFields = ['fitted', 'residual', 'leverage', 'standardized', 'cookDistance'] as const
+  const model = $derived(spec.method === 'model')
+  const crosstab = $derived(spec.method === 'crosstab')
+  const correlation = $derived(spec.method === 'correlation')
+  const diagnostics = $derived(regression || model)
+  const percentages = $derived(spec.showAs === 'percent' && result.results?.some(r => r.raw != null || r.denominator != null))
+  const diagnosticFields = $derived([
+    ['fitted', 'Fitted'], ['residual', 'Residual'], ['leverage', 'Leverage'],
+    ['standardized', 'Standardized residual'], ['cookDistance', 'Cook’s distance'],
+    ...(model ? [['scaleLocation', 'Scale–location'], ['qqNormal', 'Normal quantile'],
+      ['meanLower95', 'Mean lower 95%'], ['meanUpper95', 'Mean upper 95%']] as const : []),
+    ...(model && spec.model?.family === 'linear'
+      ? [['predictionLower95', 'Prediction lower 95%'], ['predictionUpper95', 'Prediction upper 95%']] as const : []),
+  ] as const)
   let full = $state(false)
   const profile = $derived(result.profile)
-  const groups = $derived(spec.groups ?? [])
-  const columns = $derived(spec.columns ?? [])
+  const groups = $derived(crosstab ? [...(spec.groups ?? []), spec.values![0]] : spec.groups ?? [])
+  const columns = $derived(crosstab ? [spec.values![1]] : spec.columns ?? [])
   const rows = $derived(result.results ?? [])
   const selected = $derived(page.resultIndex !== undefined ? rows[page.resultIndex - page.offset] : undefined)
   const source = $derived(result.sourceRows ?? [])
-  const sourceFields = $derived([...new Set([...groups, ...columns, ...numericFields(spec)])])
+  const inputs = $derived([...new Set([...(spec.values ?? []), ...numericFields(spec)])])
+  const sourceFields = $derived([...new Set([...(spec.groups ?? []), ...(spec.columns ?? []), ...inputs])])
   const reasons = { blank: 'Blank', text: 'Text', boolean: 'Boolean', error: 'Error', formulaEmpty: 'Empty formula' }
   function display(row: number, field: string) {
     return ctl.display({ row: row - 1, col: columnIndex(field) })
@@ -36,26 +49,28 @@
   </div>
 {/snippet}
 
+{#each result.warnings ?? [] as warning}<p class="warning" role="status" data-selectable>{warning}</p>{/each}
 {#if selected}
   <button class="ghost sm" type="button" onclick={() => onpage({ offset: page.offset })}>Back to results</button>
-  <p data-selectable>{metricLabel(selected.metric)} · {selected.field}{selected.other ? (regression ? ' → ' : ' × ') + selected.other : ''}
+  <p data-selectable>{metricLabel(selected.metric, spec.method)} · <bdi>{selected.field}</bdi>{selected.other ? (diagnostics ? ' → ' : ' × ') + selected.other : ''}
     {#if groups.length} · <bdi>{groupLabel(selected.group, groups)}</bdi>{/if}
     {#if columns.length} · <bdi>{groupLabel(selected.column, columns)}</bdi>{/if}
   </p>
   <p>Choose a row to close the preview and select its source. Unsaved recipe edits will be discarded.</p>
-  {#if regression}
-    <p>Standardized residuals are internally studentized. Cook’s distance measures influence. A dash means the diagnostic is unavailable.</p>
+  {#if diagnostics}
+    <p>{model && spec.model?.family !== 'linear' ? 'Standardized residuals use Pearson residuals and influence uses the final linearization.' : 'Standardized residuals are internally studentized.'} Cook’s distance measures influence. A dash means the diagnostic is unavailable.</p>
+    {#if model}<p>Scale–location is the square root of the absolute standardized residual. Normal quantiles follow residual rank. Intervals are pointwise.</p>{/if}
     <label><input type="checkbox" bind:checked={full} /> Full precision</label>
   {/if}
   {@render pager(page.sourceOffset ?? 0, source.length, result.sourceCount ?? 0, true)}
   <div class="scroll">
-    <table class:regression data-selectable aria-label="Contributing source rows">
+    <table class:regression={diagnostics} data-selectable aria-label="Contributing source rows">
       <thead><tr>
         <th scope="col">Row</th>
         {#each sourceFields as field}<th scope="col">{field}{#if profile.header} · <bdi>{display(profile.firstRow - 1, field)}</bdi>{/if}</th>{/each}
-        {#if regression}
-          <th scope="col">Fitted</th><th scope="col">Residual</th><th scope="col">Leverage</th>
-          <th scope="col">Standardized residual</th><th scope="col">Cook’s distance</th><th scope="col">Status</th>
+        {#if diagnostics}
+          {#each diagnosticFields as [, title]}<th scope="col">{title}</th>{/each}
+          <th scope="col">Status</th>
         {/if}
       </tr></thead>
       <tbody>
@@ -64,8 +79,8 @@
           <tr>
             <th scope="row"><button type="button" class="ghost sm" onclick={() => onjump(row)}>{ctl.hiddenRows.has(row - 1) ? 'Clear filter · ' : ''}{row}</button></th>
             {#each sourceFields as field}<td title={field + row}><bdi>{display(row, field)}</bdi></td>{/each}
-            {#if regression && diagnostic}
-              {#each diagnosticFields as field}
+            {#if diagnostics && diagnostic}
+              {#each diagnosticFields as [field]}
                 {@const value = diagnostic[field]}
                 <td title={value == null ? undefined : String(value)}>{value == null ? '—' : full ? value : Number(value.toPrecision(6))}</td>
               {/each}
@@ -81,11 +96,11 @@
   {#if result.sourceChanged}<p role="status">Source data changed since this recipe was saved. Results use the latest data.</p>{/if}
   <details>
     <summary>Missing values and source</summary>
-    <p>Non-numeric inputs by field, before combining fields or applying weights. Includes filtered rows.</p>
+    <p>Missing or invalid inputs by field, before combining fields or applying weights. Includes filtered rows.</p>
     <div class="scroll">
       <table data-selectable aria-label="Missing values by field">
         <thead><tr><th scope="col">Field</th><th scope="col">Missing</th>{#each Object.values(reasons) as reason}<th scope="col">{reason}</th>{/each}</tr></thead>
-        <tbody>{#each numericFields(spec) as field}
+        <tbody>{#each inputs as field}
           <tr><th scope="row">{field}{#if profile.header} · <bdi>{display(profile.firstRow - 1, field)}</bdi>{/if}</th><td>{profile.missing?.[field] ?? 0}</td>
             {#each Object.keys(reasons) as reason}<td>{profile.excluded?.[field]?.[reason] ?? 0}</td>{/each}
           </tr>
@@ -95,18 +110,22 @@
     <p data-selectable>{spec.engine} · Version {result.version} · Source fingerprint {profile.fingerprint}</p>
   </details>
   {#if spec.showAs === 'running'}<p>Running totals follow displayed rows in each column. Subtotals and grand totals use the original aggregates.</p>{/if}
-  {#if regression}
+  {#if model}
+    <p>Outcome {spec.values?.[0]} · Select an included count for fitted values, intervals and influence diagnostics.</p>
+  {:else if regression}
     <p>Model · Y ({spec.values?.[1]}) = intercept + slope × X ({spec.values?.[0]}). Select an included count for fitted values, residuals and influence diagnostics.</p>
   {:else}
     <p>Select an included count to inspect its contributing rows.</p>
   {/if}
   {@render pager(page.offset, rows.length, result.total, false)}
   <div class="scroll">
-    <table data-selectable aria-label="Analysis results">
+    <table class:grouped={crosstab || spec.method === "pivot"} data-selectable aria-label="Analysis results">
       <thead><tr>
         {#if groups.length}<th scope="col">Rows · {groups.join(', ')}</th>{/if}
         {#if columns.length}<th scope="col">Columns · {columns.join(', ')}</th>{/if}
-        <th scope="col">{regression ? 'X → Y' : 'Field'}</th><th scope="col">Measure</th><th scope="col">{spec.showAs === 'percent' ? '% of total' : 'Estimate'}</th>
+        <th scope="col">{model ? 'Term → outcome' : regression ? 'X → Y' : 'Field'}</th><th scope="col">Measure</th><th scope="col">{spec.showAs === 'percent' ? '% of total' : 'Estimate'}</th>
+        {#if percentages}<th scope="col">Raw</th><th scope="col">Denominator</th>{/if}
+        {#if correlation}<th scope="col">Frequency</th>{/if}
         <th scope="col">Included</th><th scope="col">Missing</th><th scope="col">Status</th>
       </tr></thead>
       <tbody>
@@ -114,14 +133,21 @@
           <tr>
             {#if groups.length}<td><bdi>{groupLabel(row.group, groups)}</bdi></td>{/if}
             {#if columns.length}<td><bdi>{groupLabel(row.column, columns)}</bdi></td>{/if}
-            <th scope="row" class:pair={regression}><bdi>{row.field}</bdi>{row.other ? (regression ? ' → ' : ' × ') + row.other : ''}</th>
-            <td>{metricLabel(row.metric)}{row.metric === 'percentile' ? ' · ' + spec.quantile : ''}</td>
+            <th scope="row" class:pair={regression || correlation || crosstab} class:term={model}><bdi>{row.field}</bdi>{row.other ? (diagnostics ? ' → ' : ' × ') + row.other : ''}</th>
+            <td>{metricLabel(row.metric, spec.method)}{row.metric === 'percentile' ? ' · ' + spec.quantile : ''}</td>
             <td>{row.estimate ?? '—'}</td>
+            {#if percentages}<td>{row.raw ?? '—'}</td><td>{row.denominator ?? '—'}</td>{/if}
+            {#if correlation}<td>{row.frequency ?? 0}</td>{/if}
             <td>{#if row.count}
               <button type="button" class="ghost sm" aria-label={'Result ' + (page.offset + i + 1) + ' · Inspect ' + row.count + ' included rows'}
                 onclick={() => onpage({ offset: page.offset, resultIndex: page.offset + i })}>{row.count}</button>
             {:else}0{/if}</td>
-            <td>{row.missing}</td><td class:warning={row.status !== 'ok'}>{statusLabel(row.status)}</td>
+            <td>{row.missing}</td><td class:warning={row.status !== 'ok' || row.constantX || row.constantY}>
+              {#if row.constantX || row.constantY}
+                {#if row.status !== 'ok' && row.status !== 'constant'}{statusLabel(row.status)} · {/if}
+                Constant {[row.constantX && row.field, row.constantY && row.other].filter(Boolean).join(', ')}
+              {:else}{statusLabel(row.status)}{/if}
+            </td>
           </tr>
         {/each}
       </tbody>
@@ -147,7 +173,9 @@
   tbody tr + tr > * { border-block-start: 1px solid var(--line); }
   tbody tr:hover, tbody tr:focus-within { background: var(--hover); }
   th.pair, .regression td { white-space: nowrap; }
-  th.pair bdi { min-inline-size: 0; }
+  th.pair bdi, th.term bdi { min-inline-size: 0; }
+  th.term { min-inline-size: 13ch; }
+  .grouped td bdi { min-inline-size: 11ch; }
   .regression thead bdi { min-inline-size: 6ch; }
   .regression th:first-child { position: sticky; inset-inline-start: 0; background: var(--paper); }
   .regression thead th:first-child { z-index: 2; background: var(--chrome); }

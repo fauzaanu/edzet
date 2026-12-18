@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ModelFields from './ModelFields.svelte'
   import { X } from '@lucide/svelte'
   import type { SheetController } from './controller.svelte'
   import { measures, methods, type AnalysisSpec } from './analysis'
@@ -7,8 +8,11 @@
   let { ctl, draft = $bindable() }: { ctl: SheetController; draft: AnalysisSpec } = $props()
   const range = $derived(parseRange(draft.range))
   const regression = $derived(draft.method === 'regression')
+  const model = $derived(draft.method === 'model')
+  const crosstab = $derived(draft.method === 'crosstab')
   const pivot = $derived(draft.method === 'pivot')
   const summary = $derived(draft.method === 'summary')
+  const weighted = $derived(summary || crosstab || draft.method === 'correlation')
   let from = $state('')
   // Keep native option lists bounded, including on a whole-row selection.
   const wide = $derived(range && rangeCols(range) > 128)
@@ -24,10 +28,20 @@
     return name ? field + ' · ' + name.slice(0, 60) : field
   }
   type Role = 'values' | 'groups' | 'columns'
-  const assigned = $derived([...(draft.values ?? []), ...(draft.groups ?? []), ...(pivot ? draft.columns ?? [] : []), summary ? draft.weight : ''])
+  const assigned = $derived([...(draft.values ?? []), ...(model ? [] : draft.groups ?? []),
+    ...(pivot ? draft.columns ?? [] : []), weighted ? draft.weight : '', model ? draft.model?.offset : ''])
   function add(role: Role, select: HTMLSelectElement) {
     if (select.value) draft[role] = [...(draft[role] ?? []), select.value]
     select.value = ''
+  }
+  function changeMethod(method: string) {
+    draft.method = method
+    if (method !== 'model' || !draft.model) return
+    const predictors = draft.values?.slice(1) ?? []
+    const m = draft.model
+    m.factors = Object.fromEntries(Object.entries(m.factors ?? {}).filter(([field]) => predictors.includes(field)))
+    m.interactions = m.interactions?.filter(p => predictors.includes(p.left) && predictors.includes(p.right))
+    if (m.offset && draft.values?.includes(m.offset)) m.offset = ''
   }
   function usedRange() {
     draft.range = rangeRef({ start: { row: 0, col: 0 }, end: { row: Math.max(0, ctl.used.rows - 1), col: Math.max(0, ctl.used.cols - 1) } })
@@ -58,6 +72,7 @@
           <select aria-label={'Date grouping for ' + field} value={draft.dateBins?.[field] ?? ''}
             onchange={e => draft.dateBins = { ...draft.dateBins, [field]: e.currentTarget.value }}>
             <option value="">Exact</option><option value="year">Year</option><option value="quarter">Quarter</option><option value="month">Month</option>
+            <option value="week">Week</option><option value="day">Day</option>
           </select>
         {/if}
         <button type="button" class="icon ghost" title={'Remove ' + field} aria-label={'Remove ' + field + ' from ' + title}
@@ -69,7 +84,7 @@
 
 <div class="fields">
   <label>Method
-    <select aria-label="Method" bind:value={draft.method}>
+    <select aria-label="Method" value={draft.method} onchange={e => changeMethod(e.currentTarget.value)}>
       {#each Object.entries(methods) as [method, label]}<option value={method}>{label}</option>{/each}
     </select>
   </label>
@@ -83,8 +98,10 @@
     </select>
   </label>
   {#if wide}<label>Show up to 128 fields starting at<input maxlength="3" placeholder={columnName(range!.start.col)} bind:value={from} /></label>{/if}
-  {#if regression && (draft.values?.length ?? 0) <= 2}
-    {#each ['Predictor X', 'Outcome Y'] as role, i}
+  {#if model && draft.model}
+    <ModelFields bind:values={draft.values} bind:model={draft.model} {label} {options} />
+  {:else if (regression || crosstab) && (draft.values?.length ?? 0) <= 2}
+    {#each crosstab ? ['Row category', 'Column category'] : ['Predictor X', 'Outcome Y'] as role, i}
       {@const field = draft.values?.[i] ?? ''}
       <label>{role}
         <select aria-label={role} value={field} disabled={i === 1 && !draft.values?.[0]}
@@ -94,21 +111,26 @@
       </label>
     {/each}
     {#if draft.values?.length === 2}
-      <button class="ghost sm" type="button" onclick={() => draft.values = draft.values!.slice().reverse()}>Swap X/Y</button>
+      <button class="ghost sm" type="button" onclick={() => draft.values = draft.values!.slice().reverse()}>{crosstab ? 'Swap categories' : 'Swap X/Y'}</button>
     {/if}
   {:else}
     {@render roles('values', 'Values')}
   {/if}
-  {@render roles('groups', pivot ? 'Rows' : 'Group by')}
-  {#if summary}
-    <div class="pair">
+  {#if !model}{@render roles('groups', pivot ? 'Rows' : 'Group by')}{/if}
+  {#if weighted}
+    <div class:pair={summary}>
       <label>Frequency weight
         <select aria-label="Frequency weight" bind:value={draft.weight}><option value="">None</option>{@render options(draft.weight)}</select>
       </label>
-      <label>Quantile <input type="number" step="any" min="0" max="1" bind:value={draft.quantile} /></label>
+      {#if summary}<label>Quantile <input type="number" step="any" min="0" max="1" bind:value={draft.quantile} /></label>{/if}
     </div>
-    <p>Type 7 quantiles. Median absolute deviation uses a factor of 1.4826.</p>
-    {#if draft.weight}<p>Weights must be nonnegative whole numbers. Zero weights are reported separately. Counts refer to included rows.</p>{/if}
+    {#if summary}<p>Type 7 quantiles. Median absolute deviation uses a factor of 1.4826.</p>{/if}
+    {#if draft.weight}<p>Weights must be nonnegative whole numbers. {summary ? 'Zero weights are reported separately.' : 'Zero weights are excluded.'} Counts refer to included rows.</p>{/if}
+    {#if crosstab}
+      <p>Frequencies include observed combinations and totals within each group. Blank and error categories are excluded.</p>
+    {:else if !summary}
+      <p>Each pair uses rows with numbers in both fields. Missing values are excluded separately for each pair.</p>
+    {/if}
   {:else if pivot}
     {@render roles('columns', 'Columns')}
     <fieldset><legend>Measures</legend>
@@ -152,8 +174,6 @@
   {:else if regression}
     <p>Ordinary least squares fits Y = intercept + slope × X within each group. Only rows with numeric X and Y are included. No weights or automatic outlier removal.</p>
     <p>Tests and 95% confidence intervals assume a linear mean, fixed X and independent normal errors with equal variance. Coefficient p-values are two-sided and unadjusted. ln(p) uses the natural logarithm.</p>
-  {:else}
-    <p>Each pair uses rows with numbers in both fields. Missing values are excluded separately for each pair.</p>
   {/if}
 </div>
 

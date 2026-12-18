@@ -23,7 +23,7 @@
   let initial = $state.raw<AnalysisSpec>()
   function fields(spec?: AnalysisSpec): AnalysisSpec {
     const value = spec ? structuredClone(spec) : newRecipe(seed)
-    return { ...value, headers: value.headers || 'auto', quantile: value.quantile || 0.5,
+    return { ...value, model: value.model ?? { family: 'linear' }, headers: value.headers || 'auto', quantile: value.quantile || 0.5,
       measures: value.measures?.length ? value.measures : ['sum'], showAs: value.showAs || 'value', sort: value.sort || 'source' }
   }
   let draft = $state(fields())

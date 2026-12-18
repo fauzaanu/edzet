@@ -109,8 +109,8 @@ test('regression preserves ordered X/Y and grouping while excluding weights and 
   assert.equal(A.metricLabel('adjustedRSquared'), 'Adjusted R²')
 })
 
-test('regression diagnostics follow the exact physical rows even on the second source page and for unavailable fits', () => {
-  const fit = { ...spec, method: 'regression', weight: undefined, quantile: undefined, values: ['C', 'D'] }
+for (const method of ['regression', 'model']) test(method + ' diagnostics follow the exact physical rows even on the second source page and for unavailable fits', () => {
+  const fit = { ...spec, method, model: method === 'model' ? { family: 'poisson' } : undefined, weight: undefined, quantile: undefined, values: ['C', 'D'] }
   const result = { id: 'book', sheet: 'Sales', version: 2, previewHash: 'hash', spec: fit, offset: 0, total: 1,
     profile: { fingerprint: 'source', firstRow: 3, rows: 398 }, results: [{ count: 202 }], sourceCount: 202, sourceRows: [305, 400] }
   const expected = { id: 'book', sheet: 'Sales', version: 2, offset: 0, resultIndex: 0, sourceOffset: 200, key: A.recipeKey(fit), hash: 'hash' }
@@ -130,4 +130,46 @@ test('the 64 recipe limit blocks insertion while preserving update and delete', 
   assert.ok(A.changeAnalysis(sheet, sheet.analyses[3]))
   assert.ok(A.changeAnalysis(sheet, undefined, spec))
   assert.equal(sheet.analyses.length, 64)
+})
+
+test('model recipes retain ordered predictors and references across serialization, with independent offset and no weights or groups', () => {
+  const model = { family: 'linear', factors: { B: 'މާލެ', C: 'North' }, offset: 'F', interactions: [{ left: 'B', right: 'D' }] }
+  const fit = A.analysisSpec({ ...pivot, method: 'model', values: ['A', 'B', 'C', 'D'], model, weight: 'E' })
+  assert.equal(A.analysisProblem(fit), '')
+  assert.deepEqual(A.numericFields(fit), ['A', 'D', 'F'])
+  assert.deepEqual(fit.groups, [])
+  assert.equal(fit.weight, undefined)
+  assert.equal(A.analysisSpec({ ...fit, method: 'summary' }).model, undefined)
+  assert.equal(A.recipeKey(fit), A.recipeKey({ ...fit, model: { ...model, factors: { C: 'North', B: 'މާލެ' } } }))
+  for (const edit of [{ family: 'poisson' }, { family: 'binomial' }, { offset: 'E' }, { factors: { B: 'Other' } }, { interactions: [] }]) {
+    const changed = { ...fit, model: { ...model, ...edit } }
+    assert.equal(A.analysisProblem(changed), '')
+    assert.notEqual(A.recipeKey(changed), A.recipeKey(fit))
+  }
+  assert.equal(A.supported({ ...fit, model: { family: 'unknown' } }), false)
+  for (const [edit, message] of [
+    [{ factors: { C: ' ' } }, /reference label/], [{ factors: { C: 'މ'.repeat(65) } }, /reference label/],
+    [{ factors: { A: 'North' } }, /predictors/], [{ offset: 'A' }, /one role/], [{ offset: 'G' }, /instead of G/],
+    [{ interactions: [{ left: 'A', right: 'B' }] }, /interactions/],
+    [{ interactions: [...model.interactions, { left: 'D', right: 'B' }] }, /interactions/],
+  ]) assert.match(A.analysisProblem({ ...fit, model: { ...model, ...edit } }), message)
+  assert.equal(A.metricLabel('pearson', 'model'), 'Pearson sum of squares')
+  assert.equal(A.metricLabel('pearson', 'correlation'), 'Pearson r')
+})
+
+test('crosstabs use two categories, separate groups and frequency weights, correlations use numeric values', () => {
+  const tab = A.analysisSpec({ ...pivot, method: 'crosstab', values: ['B', 'C'], weight: 'D' })
+  assert.deepEqual(A.numericFields(tab), ['D'])
+  assert.deepEqual(tab.groups, ['A'])
+  assert.equal(tab.weightMeaning, 'frequency')
+  assert.equal(A.analysisProblem(tab), '')
+  assert.match(A.analysisProblem({ ...tab, weight: 'A' }), /one role/)
+  for (const values of [[], ['B'], ['B', 'C', 'E']]) assert.match(A.analysisProblem({ ...tab, values }), /category/)
+  const pair = A.analysisSpec({ ...tab, method: 'correlation' })
+  assert.deepEqual(A.numericFields(pair), ['B', 'C', 'D'])
+  assert.notEqual(A.recipeKey(pair), A.recipeKey({ ...pair, weight: '' }))
+  assert.equal(A.supported({ ...pair, weightMeaning: 'survey' }), false)
+  assert.equal(A.recipeKey(spec), A.recipeKey({ ...spec, weightMeaning: 'frequency', quantileMethod: 'type7', whiskerRule: '1.5iqr' }))
+  const week = { ...pivot, dateBins: { B: 'week' } }
+  assert.notEqual(A.recipeKey(week), A.recipeKey({ ...week, dateBins: { B: 'day' } }))
 })
