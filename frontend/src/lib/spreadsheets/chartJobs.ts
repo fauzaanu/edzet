@@ -1,10 +1,11 @@
 // Manual inspector requests only. Never send the workbook over the chart bridge.
 import * as Service from '../../../bindings/edzet/internal/desktop/spreadsheetservice'
 import type { ChartCellDelta, ChartJobInfo, ChartJobRef, ChartJobRequest } from '../../../bindings/edzet/internal/app/models'
-import type { Chart, ChartPage, GraphScenePage, Workbook } from '../../../bindings/edzet/internal/spreadsheets/models'
+import type { Chart, ChartPage, GraphScenePage, MapScenePage, Workbook } from '../../../bindings/edzet/internal/spreadsheets/models'
 import { loadGraphScene, validateGraphScenePage, type GraphScene, type LoadGraphSceneOptions } from './chartGraph'
+import { loadMapScene, validateMapScenePage, type LoadMapSceneOptions, type MapScene } from './chartMap'
 
-export type { ChartJobInfo, ChartPage, GraphScene, GraphScenePage }
+export type { ChartJobInfo, ChartPage, GraphScene, GraphScenePage, MapScene, MapScenePage }
 export type ChartJobInput = {
   id: string
   version: number
@@ -58,10 +59,11 @@ export function chartJobRequest(input: ChartJobInput): ChartJobRequest {
 }
 
 type Bridge = Pick<typeof Service, 'OpenChartJob' | 'ReadChartPage' | 'ReleaseChartJob'> &
-  Partial<Pick<typeof Service, 'ReadChartGraphPage'>>
+  Partial<Pick<typeof Service, 'ReadChartGraphPage' | 'ReadChartMapPage'>>
 type Opening = ReturnType<Bridge['OpenChartJob']>
 type Reading = ReturnType<Bridge['ReadChartPage']>
 type GraphReading = ReturnType<typeof Service.ReadChartGraphPage>
+type MapReading = ReturnType<typeof Service.ReadChartMapPage>
 
 function refOf({ id, version, handle }: ChartJobInfo): ChartJobRef {
   return { id, version, handle }
@@ -74,6 +76,7 @@ export class ChartJobClient {
   private job?: ChartJobInfo
   private reading?: Reading
   private graphReading?: GraphReading
+  private mapReading?: MapReading
   private sequence = 0
   private inFlight = 0
 
@@ -195,15 +198,65 @@ export class ChartJobClient {
     )
   }
 
+  /** Reads one byte-bounded map scene page from the active preview job. */
+  async mapPage(offset: number): Promise<MapScenePage | undefined> {
+    const job = this.job
+    if (!job?.profile) throw new Error('Open a chart preview first.')
+    if (!this.bridge.ReadChartMapPage) throw new Error('Map scene paging is unavailable.')
+    if (job.expiresAt <= Date.now()) {
+      void this.close()
+      throw new Error('Chart preview expired. Refresh the inspector.')
+    }
+    if (!Number.isSafeInteger(offset) || offset < 0) {
+      throw new Error('Invalid map scene offset.')
+    }
+    if (this.inFlight >= 2) throw new Error('Wait for the current chart page to finish.')
+    void this.mapReading?.cancel()
+    const sequence = ++this.sequence
+    const request = { ...refOf(job), sequence, offset }
+    const call = this.mapReading = this.bridge.ReadChartMapPage(request)
+    this.inFlight++
+    try {
+      const page = await call
+      if (this.mapReading !== call) return
+      if (job.expiresAt <= Date.now()) throw new Error('Chart preview expired. Refresh the inspector.')
+      validateMapScenePage(page, sequence, offset)
+      return page
+    } catch (error) {
+      if (this.mapReading === call) {
+        void this.close()
+        throw error
+      }
+    } finally {
+      this.inFlight--
+      if (this.mapReading === call) this.mapReading = undefined
+    }
+  }
+
+  /** Sequentially pages and merges the complete map scene for the open job. */
+  async mapScene(options: Omit<LoadMapSceneOptions, 'startSequence' | 'checkSequence'> = {}): Promise<MapScene | undefined> {
+    const job = this.job
+    if (!job?.profile) throw new Error('Open a chart preview first.')
+    return loadMapScene(
+      offset => {
+        if (this.job !== job) return Promise.resolve(undefined)
+        return this.mapPage(offset)
+      },
+      { ...options, checkSequence: false },
+    )
+  }
+
   close(): Promise<void> {
     const job = this.job
     this.job = undefined
     void this.opening?.cancel()
     void this.reading?.cancel()
     void this.graphReading?.cancel()
+    void this.mapReading?.cancel()
     this.opening = undefined
     this.reading = undefined
     this.graphReading = undefined
+    this.mapReading = undefined
     return job ? this.release(job) : Promise.resolve()
   }
 

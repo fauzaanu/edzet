@@ -1,7 +1,7 @@
 import { chartCellRef, observationID } from './chartSource'
 import { errorMessage } from '../api/errors'
 import type { ChartPreview } from '../../../bindings/edzet/internal/spreadsheets/models'
-import { ChartJobClient, type ChartJobInput, type ChartPage, type GraphScene } from './chartJobs'
+import { ChartJobClient, type ChartJobInput, type ChartPage, type GraphScene, type MapScene } from './chartJobs'
 import type { ChartData } from './chart'
 import type { ChartPlot } from './chartLayers'
 import { numberText } from './formula'
@@ -42,6 +42,26 @@ export function checkProfile(profile: ChartPreview, data: ChartData, plot: Chart
     const expected: Record<string, number | undefined> = data.graph.excluded
     for (const key of new Set([...Object.keys(profile.excluded ?? {}), ...Object.keys(expected)])) {
       if ((profile.excluded?.[key] ?? 0) !== (expected[key] ?? 0)) disagreement()
+    }
+    return
+  }
+  if (profile.map || data.map) {
+    const remote = profile.map
+    const local = data.map?.scene?.summary
+    if (!remote || !data.map) disagreement('the map summary')
+    if (remote.kind !== data.map.kind) disagreement('the map kind')
+    if (
+      profile.header !== data.header ||
+      profile.rows !== data.labels.length ||
+      profile.series !== data.map.seriesCount
+    ) disagreement()
+    if (local && !data.map.hasLocalAsset) {
+      if (
+        remote.featureCount !== local.featureCount ||
+        remote.matchedCount !== local.matchedCount ||
+        (remote.markerCount ?? 0) !== (local.markerCount ?? 0) ||
+        (remote.arcCount ?? 0) !== (local.arcCount ?? 0)
+      ) disagreement('the map summary')
     }
     return
   }
@@ -141,11 +161,15 @@ export class ChartReview {
   graphScene = $state.raw<GraphScene>()
   graphLoading = $state(false)
   graphProgress = $state<{ loaded: number; total: number } | null>(null)
+  mapScene = $state.raw<MapScene>()
+  mapLoading = $state(false)
+  mapProgress = $state<{ loaded: number; total: number } | null>(null)
   offset = $state(0)
   busy = $state(true)
   problem = $state('')
   private client = new ChartJobClient()
   private graphAbort?: AbortController
+  private mapAbort?: AbortController
   private expiry?: ReturnType<typeof setTimeout>
   private active = true
 
@@ -159,6 +183,8 @@ export class ChartReview {
       clearTimeout(this.expiry)
       this.graphAbort?.abort()
       this.graphAbort = undefined
+      this.mapAbort?.abort()
+      this.mapAbort = undefined
       void this.client.close()
     }
   }
@@ -171,10 +197,15 @@ export class ChartReview {
     this.graphScene = undefined
     this.graphLoading = false
     this.graphProgress = null
+    this.mapScene = undefined
+    this.mapLoading = false
+    this.mapProgress = null
     this.busy = false
     clearTimeout(this.expiry)
     this.graphAbort?.abort()
     this.graphAbort = undefined
+    this.mapAbort?.abort()
+    this.mapAbort = undefined
     void this.client.close()
   }
 
@@ -187,6 +218,8 @@ export class ChartReview {
       this.expiry = setTimeout(() => this.fail('Chart preview expired. Refresh before saving.'), info.expiresAt - Date.now())
       if (info.profile.graph) {
         await this.readGraph()
+      } else if (info.profile.map) {
+        await this.readMap()
       } else {
         await this.read(0)
       }
@@ -220,6 +253,34 @@ export class ChartReview {
       if (!controller.signal.aborted) this.fail(cause)
     } finally {
       if (this.graphAbort === controller) this.graphAbort = undefined
+    }
+  }
+
+  private async readMap() {
+    if (!this.active || !this.profile?.map) return
+    this.busy = true
+    this.mapLoading = true
+    this.mapProgress = null
+    this.mapAbort?.abort()
+    const controller = new AbortController()
+    this.mapAbort = controller
+    try {
+      const scene = await this.client.mapScene({
+        signal: controller.signal,
+        onProgress: (loaded, total) => {
+          if (this.active && !controller.signal.aborted) {
+            this.mapProgress = { loaded, total }
+          }
+        },
+      })
+      if (!this.active || controller.signal.aborted || !scene) return
+      this.mapScene = scene
+      this.mapLoading = false
+      this.busy = false
+    } catch (cause) {
+      if (!controller.signal.aborted) this.fail(cause)
+    } finally {
+      if (this.mapAbort === controller) this.mapAbort = undefined
     }
   }
 

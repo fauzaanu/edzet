@@ -2,6 +2,7 @@
 // can undo and redo. The model mirrors internal/spreadsheets (model.go).
 import type { Chart, Sheet, Style, Workbook } from '../../../bindings/edzet/internal/spreadsheets/models'
 import { isGraphChart } from './chartGraph'
+import { isMapChart, MAP_ROLE_FIELDS } from './chartMap'
 import { hasAreaPair } from './chartStacks'
 import { chartSource } from './chartSource'
 import { defaultXY, xyChart } from './chartXY'
@@ -494,6 +495,27 @@ export function shiftCells(wb: Workbook, sheetIndex: number, axis: 'row' | 'col'
         if (weight.value) graph.weight = weight.value
       }
       return { ...chart, range, headers, graph }
+    }
+    if (isMapChart(chart.type) && chart.map) {
+      if (chart.range === '#REF!') return chart
+      const before = chartSource(chart.range).range
+      if (!before) return { ...chart, range: '#REF!' }
+      const spans = chart.range.split(',')
+      const parts = spans.map(adjust)
+      if (parts.includes(null)) return { ...chart, range: '#REF!' }
+      const range = chartSource(parts.join(',')).ref
+      if (!range) return { ...chart, range: '#REF!' }
+      const headers = axis === 'row' && chart.headers === 'first' && !move(before.start) ? 'none' : chart.headers
+      if (axis !== 'col') return { ...chart, range, headers }
+      const map = { ...chart.map }
+      for (const role of MAP_ROLE_FIELDS) {
+        const name = map[role]
+        if (!name) continue
+        const moved = move({ row: before.start.row, col: columnIndexOf(name) })
+        if (!moved) return { ...chart, range: '#REF!' }
+        map[role] = columnName(moved.col)
+      }
+      return { ...chart, range, headers, map }
     }
     if (chart.type === 'radar') {
       const before = chartSource(chart.range).range

@@ -5,6 +5,7 @@
   import RadarView from './RadarView.svelte'
   import MarketView from './MarketView.svelte'
   import GraphView from './GraphView.svelte'
+  import MapView, { type MapCameraPatch } from './MapView.svelte'
   import StageView from './StageView.svelte'
   import DistributionView from './DistributionView.svelte'
   import XYPlot from './XYPlot.svelte'
@@ -13,10 +14,15 @@
   import { dateTicks, dateX, markerVisible } from './chartElapsed'
   import { numberText, serialDate } from './formula'
 
-  let { data, review, ondrill, type, title = '', description = '', plot, primaryTitle, secondaryTitle }: {
-    ondrill?: (ref: string) => void; review?: ChartReview; plot: ChartPlot; primaryTitle?: string; secondaryTitle?: string
-    data: ChartData; type: ChartType; title?: string; description?: string
+  let { data, review, ondrill, onmapcamera, onmapresetcamera, type, title = '', description = '', theme = '', plot, primaryTitle, secondaryTitle }: {
+    ondrill?: (ref: string) => void; onmapcamera?: (patch: MapCameraPatch) => void; onmapresetcamera?: () => void
+    review?: ChartReview; plot: ChartPlot; primaryTitle?: string; secondaryTitle?: string
+    data: ChartData; type: ChartType; title?: string; description?: string; theme?: string
   } = $props()
+
+  const resolvedTheme = $derived(
+    theme || (plot.palette[0] === '#006b83' ? 'ocean' : plot.palette[0] === '#b8402a' ? 'ember' : ''),
+  )
 
   const width = 420
   const height = 240
@@ -65,7 +71,7 @@
     if (layer.fit) info.push('linear trend (n = ' + layer.fit.count + ')')
     return info.join(' · ')
   }))
-  const summary = $derived(plot.xy?.summary ?? chartSummary(data, type) + (plot.mode === 'percent'
+  const summary = $derived(plot.xy?.summary ?? chartSummary(data, type, review?.mapScene?.summary ?? review?.profile?.map ?? undefined) + (plot.mode === 'percent'
     ? ' · Positive and negative values each use their own total per category. Zeros remain zero.'
     : plot.mixed ? ' · Only areas stack. Each axis has separate positive and negative totals.'
     : plot.mode === 'stacked' ? ' · Positive and negative values stack separately.' : ''))
@@ -182,6 +188,19 @@
       loading={!!review?.graphLoading}
       progress={review?.graphProgress}
       {ondrill}
+    />
+  {:else if data.map && (review?.mapScene || data.map.scene)}
+    <MapView
+      scene={(review?.mapScene ?? data.map.scene)!}
+      palette={plot.palette}
+      theme={resolvedTheme}
+      label={description || title || type + ' chart'}
+      hasValueOrCatBinding={!!(data.map.options?.value || data.map.options?.category)}
+      loading={!!review?.mapLoading}
+      progress={review?.mapProgress}
+      {ondrill}
+      oncamera={onmapcamera}
+      onresetcamera={onmapresetcamera}
     />
   {:else if data.stages}
     <StageView {data} stages={data.stages} palette={plot.palette} label={description || title || type + ' chart'} funnel={type === 'funnel'} {ondrill} />
@@ -305,7 +324,7 @@
     {/if}
     {#if !data.problem && !plot.problem && plot.columns && barW < 1.5}<p>{horizontal ? 'Bars' : 'Columns'} overlap at this scale. See source data for exact values.</p>{/if}
     {#if data.filtered}<p class="review">Temporary sheet filters do not change chart data.</p>{/if}
-    {#if !data.graph && data.labels.length && (!review || profile)}
+    {#if !data.graph && !data.map && data.labels.length && (!review || profile)}
       <details bind:open={expanded}>
         <summary>Source data</summary>
         {#if expanded}

@@ -407,3 +407,99 @@ test('graph nodeSheet follows cross-sheet shifts, renames and fails closed on sh
   assert.equal(del.wb.sheets[1].charts[0].range, '#REF!')
   assert.deepEqual(W.applyPatch(del.wb, del.patch, false), wb)
 })
+
+test('map chart role bindings follow column/row edits and fail closed to #REF! when a bound column disappears', () => {
+  const wb = book('geomap', 'A1:D5', [])
+  chart(wb).headers = 'first'
+  chart(wb).map = {
+    preset: 'edzet-islands-v1',
+    key: 'A',
+    value: 'B',
+    category: 'C',
+    label: 'D',
+    zoom: 5,
+    centerLon: 73.2,
+    centerLat: 3.2,
+  }
+  wb.sheets[0].charts.push(
+    {
+      id: 'markers-1',
+      type: 'markermap',
+      range: 'A1:E5',
+      headers: 'first',
+      map: { preset: 'edzet-islands-v1', lat: 'A', lon: 'B', value: 'C', size: 'D', label: 'E', clusterRadius: 14 },
+    },
+    {
+      id: 'arcs-keys',
+      type: 'arcmap',
+      range: 'A1:C5',
+      headers: 'first',
+      map: { preset: 'edzet-regions-v1', fromKey: 'A', toKey: 'B', weight: 'C', directed: true },
+    },
+    {
+      id: 'arcs-coords',
+      type: 'arcmap',
+      range: 'A1:E5',
+      headers: 'first',
+      map: { fromLat: 'A', fromLon: 'B', toLat: 'C', toLon: 'D', weight: 'E', directed: true },
+    },
+  )
+
+  // Insert 2 columns at B -> B..E shift to D..G
+  W.shiftCells(wb, 0, 'col', 1, 2)
+  assert.equal(chart(wb).range, 'A1:F5')
+  assert.deepEqual(chart(wb).map, {
+    preset: 'edzet-islands-v1',
+    key: 'A',
+    value: 'D',
+    category: 'E',
+    label: 'F',
+    zoom: 5,
+    centerLon: 73.2,
+    centerLat: 3.2,
+  })
+  assert.deepEqual(wb.sheets[0].charts[1].map, {
+    preset: 'edzet-islands-v1',
+    lat: 'A',
+    lon: 'D',
+    value: 'E',
+    size: 'F',
+    label: 'G',
+    clusterRadius: 14,
+  })
+  assert.deepEqual(wb.sheets[0].charts[2].map, {
+    preset: 'edzet-regions-v1',
+    fromKey: 'A',
+    toKey: 'D',
+    weight: 'E',
+    directed: true,
+  })
+  assert.deepEqual(wb.sheets[0].charts[3].map, {
+    fromLat: 'A',
+    fromLon: 'D',
+    toLat: 'E',
+    toLon: 'F',
+    weight: 'G',
+    directed: true,
+  })
+
+  // Delete an unused inserted column (col B = index 1) -> roles shift back cleanly
+  W.shiftCells(wb, 0, 'col', 1, -1)
+  assert.equal(chart(wb).range, 'A1:E5')
+  assert.equal(chart(wb).map.value, 'C')
+  assert.equal(wb.sheets[0].charts[1].map.lon, 'C')
+  assert.equal(wb.sheets[0].charts[2].map.toKey, 'C')
+  assert.equal(wb.sheets[0].charts[3].map.fromLon, 'C')
+
+  // Deleting fixed header row updates headers to none
+  W.shiftCells(wb, 0, 'row', 0, -1)
+  assert.equal(chart(wb).headers, 'none')
+  assert.equal(wb.sheets[0].charts[1].headers, 'none')
+
+  // Deleting bound column A (key / lat / fromKey / fromLat) fails closed to #REF! and undo restores
+  const edit = W.structural(wb, draft => W.shiftCells(draft, 0, 'col', 0, -1))
+  for (const ch of edit.wb.sheets[0].charts) {
+    assert.equal(ch.range, '#REF!', ch.id)
+  }
+  assert.deepEqual(W.applyPatch(edit.wb, edit.patch, false), wb)
+})

@@ -2,6 +2,7 @@
 import { radarPlot, type RadarPlot } from './chartRadar'
 import { marketPlot, type MarketOptions, type MarketPlot } from './chartMarket'
 import { buildLocalGraphPlot, isGraphChart, type GraphNodeTableSource, type GraphOptions, type GraphPlot } from './chartGraph'
+import { buildLocalMapPlot, isMapChart, type MapOptions, type MapPlot } from './chartMap'
 import { stagePlot } from './chartStages'
 import type { Stage } from '../../../bindings/edzet/internal/spreadsheets/models'
 import { distributionPlot, type DistributionOptions, type DistributionPlot } from './chartDistribution'
@@ -26,6 +27,7 @@ interface ChartDisplay {
   market?: MarketOptions | null
   graph?: GraphOptions | null
   graphNodeSource?: GraphNodeTableSource | null
+  map?: MapOptions | null
   sheetNames?: readonly string[]
   subtotals?: string[] | null
   distribution?: DistributionOptions | null
@@ -39,6 +41,7 @@ export interface ChartData {
   radar?: RadarPlot
   market?: MarketPlot
   graph?: GraphPlot
+  map?: MapPlot
   categoryColumn?: string
   categoryGaps?: (string | undefined)[]
   stages?: Stage[]
@@ -169,6 +172,18 @@ export function chartData(physical: ChartRange, value: (row: number, col: number
     data.problem = plot.problem
     return data
   }
+  if (isMapChart(type)) {
+    const plot = buildLocalMapPlot(range, value, headers, type, display.map, formula)
+    data.map = plot
+    data.header = plot.header
+    data.firstRow = plot.firstRow
+    data.labels = Array.from({ length: plot.rows }, (_, i) => String(i + 1))
+    data.series = plot.columns.map(col => ({ name: col.name, column: col.column, values: [], gaps: [] }))
+    data.included = plot.included
+    data.excluded = plot.excluded as ChartData['excluded']
+    data.problem = plot.problem
+    return data
+  }
   const sourceCol = (c: number) => range.columns?.[c] ?? range.start.col + c
   const fieldID = (c: number) => rowSeries ? String(sourceCol(c) + 1) : columnName(sourceCol(c))
   const read = <T>(fn: (row: number, col: number) => T, r: number, c: number) =>
@@ -278,7 +293,7 @@ export function chartData(physical: ChartRange, value: (row: number, col: number
   return data
 }
 
-export function chartSummary(data: ChartData, type: ChartType) {
+export function chartSummary(data: ChartData, type: ChartType, mapSummaryOverride?: import('./chartMap').MapSummary) {
   const excluded = Object.entries(data.excluded).map(([key, n]) => n + ' ' + reasons[key as Reason])
   if (data.graph?.scene) {
     const s = data.graph.scene.summary
@@ -289,6 +304,28 @@ export function chartSummary(data: ChartData, type: ChartType) {
       data.header ? 'First row as headers' : 'No headers',
       ...(s.imbalancedCount ? [`${s.imbalancedCount} imbalanced`] : []),
       ...(s.isolatedCount ? [`${s.isolatedCount} isolated`] : []),
+      ...(excluded.length ? ['Excluded ' + excluded.join(', ')] : []),
+    ].join(' · ')
+  }
+  const mapSummary = mapSummaryOverride ?? data.map?.scene?.summary
+  if (mapSummary) {
+    const s = mapSummary
+    const head =
+      s.kind === 'geomap'
+        ? !mapSummaryOverride && data.map?.hasLocalAsset
+          ? 'Local GeoJSON dataset'
+          : `${s.matchedCount} of ${s.featureCount} features matched`
+        : s.kind === 'markermap'
+          ? `${s.markerCount ?? 0} markers in ${s.markerClusterCount ?? 0} clusters`
+          : `${s.arcCount ?? 0} arcs`
+    return [
+      head,
+      `${s.projection || 'equirectangular'} · zoom ${s.zoom.toFixed(1)}`,
+      data.header ? 'First row as headers' : 'No headers',
+      ...(s.datelineSplitCount ? [`${s.datelineSplitCount} dateline-split`] : []),
+      ...(s.selfLinkCount ? [`${s.selfLinkCount} self-links`] : []),
+      ...(s.tinyPolygonCount ? [`${s.tinyPolygonCount} tiny polygons`] : []),
+      ...(s.duplicateCount ? [`${s.duplicateCount} duplicates`] : []),
       ...(excluded.length ? ['Excluded ' + excluded.join(', ')] : []),
     ].join(' · ')
   }

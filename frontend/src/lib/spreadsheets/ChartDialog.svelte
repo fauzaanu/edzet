@@ -3,6 +3,9 @@
   import DistributionFields, { distributionDraft, prepareDistribution } from './DistributionFields.svelte'
   import GraphFields, { graphDraft } from './GraphFields.svelte'
   import { isGraphChart, normalizeGraphOptions, type GraphOptions } from './chartGraph'
+  import MapFields, { mapDraft } from './MapFields.svelte'
+  import { isMapChart, normalizeMapOptions, type MapOptions } from './chartMap'
+  import type { MapCameraPatch } from './MapView.svelte'
   import MarketFields, { marketDraft } from './MarketFields.svelte'
   import StageFields from './StageFields.svelte'
   import XYFields from './XYFields.svelte'
@@ -43,6 +46,7 @@
       item.label, item.value, item.family, item.variant,
       item.value === 'stock' ? 'candles candlestick volume' : '',
       item.family === 'graph' ? 'nodes edges links flow' : '',
+      item.family === 'map' ? 'geo choropleth projection marker arc coordinates geojson offline' : '',
     ].join(' ').toLowerCase().includes(query.trim().toLowerCase())))
   let stacking = $state(untrack(() => stackingFor(type, initial?.type === 'combo' ? undefined : initial?.stacking)))
   let stackAreas = $state(initial?.type === 'combo' && initial.stacking === 'stacked')
@@ -58,6 +62,8 @@
   const market = $derived(type === 'stock' ? marketForm : undefined)
   let graphForm = $state.raw<GraphOptions>(untrack(() => isGraphChart(type) ? graphDraft(type, initial?.graph) : {}))
   const graph = $derived(isGraphChart(type) ? normalizeGraphOptions(type, graphForm) : undefined)
+  let mapForm = $state.raw<MapOptions>(untrack(() => isMapChart(type) ? mapDraft(type, initial?.map) : {}))
+  const map = $derived(isMapChart(type) ? normalizeMapOptions(type, mapForm) : undefined)
   let subtotalCells = $state.raw<string[]>(initial?.subtotals?.slice() ?? [])
   const stages = $derived(type === 'waterfall' || type === 'funnel')
   const subtotals = $derived(type === 'waterfall' && subtotalCells.length ? subtotalCells : undefined)
@@ -95,6 +101,9 @@
     if (type === 'sankey') return 'Select source, target and nonnegative weight columns for directed flows.'
     if (type === 'alluvial') return 'Select 2–64 ordered stage columns and a nonnegative weight column.'
     if (type === 'chord') return 'Select source, target and nonnegative weight columns for circular relationships.'
+    if (type === 'geomap') return 'Select a region key column with optional value, category and label columns. Skip columns with A1:B20,E1:E20.'
+    if (type === 'markermap') return 'Select latitude and longitude columns (or a region key column) with optional value, size and label columns.'
+    if (type === 'arcmap') return 'Select From/To region keys or From/To Lat & Lon columns with optional weight and label columns.'
     if (stages) return 'Use one value column with optional labels to its left. Choose up to 128 stages.'
     if (type === 'box') return 'One box per column. Skip columns with A1:A10,C1:D10.'
     if (type === 'histogram' || type === 'pareto') return 'Use one numeric column, such as B1:B20.'
@@ -103,7 +112,7 @@
   })
   const prepared = $derived(prepareDistribution(type, distributionForm, range ? range.columns?.length ?? rangeCols(range) : 0))
   const distribution = $derived(prepared.options)
-  const data = $derived(range && !stale && !prepared.problem ? liveChart(ctl, range, headers, type, initial?.legacy, { radar, market, graph, subtotals, distribution, extend, orientation, sourceSheet, spacing, hideMarkers: !showMarkers }) : null)
+  const data = $derived(range && !stale && !prepared.problem ? liveChart(ctl, range, headers, type, initial?.legacy, { radar, market, graph, map, subtotals, distribution, extend, orientation, sourceSheet, spacing, hideMarkers: !showMarkers }) : null)
 
   const selected = $derived(data?.series.find(s => s.column === selectedColumn) ?? data?.series[0])
   const active = $derived(overrides.find(s => s.column === selected?.column))
@@ -128,7 +137,7 @@
     if ((rowSeries && points.length) || !source.range || !data || data.problem || plot?.invalid || stale || conflict) return
     return {
       ...initial, id, schema: CHART_SCHEMA, type, headers, orientation, extend: extend || undefined,
-      radar, market, graph, subtotals, distribution, scale, theme: theme || undefined, points: applied.length ? applied : undefined,
+      radar, market, graph, map, subtotals, distribution, scale, theme: theme || undefined, points: applied.length ? applied : undefined,
       spacing: supportsElapsed(type) ? spacing : undefined,
       hideMarkers: type === 'line' && !showMarkers ? true : undefined,
       stacking: (stackable(type) || type === 'combo') && mode !== 'grouped' ? mode : undefined,
@@ -167,6 +176,7 @@
     radarStyle = initial?.radar || 'plain'
     marketForm = marketDraft(initial?.market)
     graphForm = isGraphChart(type) ? graphDraft(type, initial?.graph) : {}
+    mapForm = isMapChart(type) ? mapDraft(type, initial?.map) : {}
     subtotalCells = initial?.subtotals?.slice() ?? []
     distributionForm = distributionDraft(initial?.distribution)
     theme = initial?.theme ?? ''
@@ -185,6 +195,31 @@
     overrides = originalSeries('combo')
     scatter = originalSeries('scatter')
     bubble = originalSeries('bubble')
+  }
+
+  function updateMapCamera(patch: MapCameraPatch) {
+    const next = { ...mapForm }
+    if (patch.zoom !== undefined) {
+      if (patch.zoom === 0) delete next.zoom
+      else next.zoom = patch.zoom
+    }
+    if (patch.centerLon !== undefined) {
+      if (patch.centerLon === 0) delete next.centerLon
+      else next.centerLon = patch.centerLon
+    }
+    if (patch.centerLat !== undefined) {
+      if (patch.centerLat === 0) delete next.centerLat
+      else next.centerLat = patch.centerLat
+    }
+    mapForm = next
+  }
+
+  function resetMapCamera() {
+    const next = { ...mapForm }
+    delete next.zoom
+    delete next.centerLon
+    delete next.centerLat
+    mapForm = next
   }
 </script>
 
@@ -205,6 +240,12 @@
                     .map(c => ({ column: columnName(c), name: '' }))
                 : []
               graphForm = graphDraft(item.value, isGraphChart(prevType) ? graphForm : initial?.graph, cols)
+            } else if (isMapChart(item.value)) {
+              const cols = range
+                ? (range.columns ?? Array.from({ length: rangeCols(range) }, (_, i) => range.start.col + i))
+                    .map(c => ({ column: columnName(c), name: '' }))
+                : []
+              mapForm = mapDraft(item.value, isMapChart(prevType) ? mapForm : initial?.map, cols)
             }
             picker = false
             query = ''
@@ -299,6 +340,13 @@
         sourceSheetName={data?.sheetName ?? (sourceSheet || sheet.name)}
         bind:draft={graphForm}
       />
+    {:else if isMapChart(type)}
+      <MapFields
+        {type}
+        columns={data?.map?.columns ?? []}
+        summary={review?.profile?.map ?? data?.map?.scene?.summary ?? null}
+        bind:draft={mapForm}
+      />
     {/if}
     <label>Title <input dir="auto" bind:value={title} maxlength={MAX_CELL_TEXT} placeholder="Optional" /></label>
     {#if data}
@@ -367,13 +415,25 @@
   </div>
   {#if data && plot}
     <div class="preview">
-      <ChartView {data} {type} {title} {description} {plot} {review} {primaryTitle} {secondaryTitle} />
+      <ChartView
+        {data}
+        {type}
+        {title}
+        {description}
+        {plot}
+        {review}
+        {theme}
+        {primaryTitle}
+        {secondaryTitle}
+        onmapcamera={isMapChart(type) ? updateMapCamera : undefined}
+        onmapresetcamera={isMapChart(type) ? resetMapCamera : undefined}
+      />
       {#if conflict}
         <p class="problem" role="alert">The workbook changed elsewhere. Resolve the conflict before editing charts.</p>
       {:else if review?.problem}
         <p class="problem" role="alert">{review.problem}</p>
         <button type="button" class="ghost sm" onclick={() => refresh++}>Refresh preview</button>
-      {:else if review?.busy && !review?.graphLoading}
+      {:else if review?.busy && !review?.graphLoading && !review?.mapLoading}
         <p class="checking" role="status">Checking chart data…</p>
       {/if}
     </div>
