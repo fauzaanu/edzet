@@ -22,6 +22,9 @@ func writeChartXY(out *bufio.Writer, sheet string, c Chart, p *ChartPreview) {
 	for i, layer := range p.xy.layers {
 		col := p.columns[i]
 		s := layer.style
+		if s.Color == "" && c.Theme != "" {
+			s.Color = c.ThemeColor(i)
+		}
 		writeSeriesHeader(out, sheet, p, i)
 		fill := ""
 		if s.Color != "" {
@@ -176,6 +179,9 @@ func (src xlsxChart) bindXY(c *Chart, sheet string, g xlsxGroup, features map[st
 				}
 				style.Color = "#" + color
 			}
+		}
+		if c.Theme != "" && strings.EqualFold(style.Color, c.ThemeColor(i)) {
+			style.Color = ""
 		}
 		c.Series = append(c.Series, style)
 	}

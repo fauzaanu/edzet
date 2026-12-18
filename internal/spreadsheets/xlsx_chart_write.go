@@ -62,6 +62,9 @@ func writeDrawings(z *zip.Writer, wb *Workbook, index int, types *strings.Builde
 		if p.Rows == 0 {
 			return fmt.Errorf("chart %q has a header but no data rows", c.ID)
 		}
+		if len(c.PointColors(p)) < len(c.Points) {
+			report.loss(sheet.Name, c.ID, "suspended_points", "Missing or duplicated category labels prevent exporting all point fills")
+		}
 		for _, serial := range p.elapsed {
 			if math.Trunc(serial) != serial {
 				report.loss(sheet.Name, c.ID, "subday_axis", "Date axes in XLSX have a minimum base unit of one day. Fractional serials are retained but may share a position")
@@ -187,8 +190,12 @@ func writeChartGroups(out *bufio.Writer, sheet string, c Chart, p *ChartPreview)
 		if s.Axis == "" {
 			s.Axis = "primary"
 		}
+		if s.Color == "" && c.Theme != "" && c.Type != "pie" && c.Type != "doughnut" {
+			s.Color = c.ThemeColor(i)
+		}
 		marks[i] = s
 	}
+	colors := c.PointColors(p)
 	axes := [2]bool{}
 	for i := 0; i < len(marks); {
 		s := marks[i]
@@ -222,7 +229,7 @@ func writeChartGroups(out *bufio.Writer, sheet string, c Chart, p *ChartPreview)
 			fmt.Fprintf(out, `<c:grouping val="%s"/>`, grouping)
 		}
 		for ; i < len(marks) && marks[i].Axis == s.Axis && marks[i].Mark == s.Mark; i++ {
-			writeChartSeries(out, sheet, rng, p, i, marks[i], c.Type == "line", c.HideMarkers)
+			writeChartSeries(out, sheet, rng, p, i, marks[i], c, colors)
 			if out.Flush() != nil {
 				return
 			}
@@ -266,7 +273,7 @@ func writeChartGroups(out *bufio.Writer, sheet string, c Chart, p *ChartPreview)
 	}
 }
 
-func writeChartSeries(out *bufio.Writer, sheet string, r Range, p *ChartPreview, i int, s ChartSeries, line, hideMarkers bool) {
+func writeChartSeries(out *bufio.Writer, sheet string, r Range, p *ChartPreview, i int, s ChartSeries, c Chart, colors map[Cell]string) {
 	col := p.columns[i]
 	writeSeriesHeader(out, sheet, p, i)
 	if s.Color != "" {
@@ -276,13 +283,14 @@ func writeChartSeries(out *bufio.Writer, sheet string, r Range, p *ChartPreview,
 		}
 		out.WriteString("<c:spPr>" + fill + "</c:spPr>")
 	}
-	if line {
+	if c.Type == "line" {
 		symbol := "circle"
-		if hideMarkers {
+		if c.HideMarkers {
 			symbol = "none"
 		}
 		fmt.Fprintf(out, `<c:marker><c:symbol val="%s"/></c:marker>`, symbol)
 	}
+	writePointColors(out, c, p, i, colors)
 	if s.Trend {
 		out.WriteString(`<c:trendline><c:trendlineType val="linear"/></c:trendline>`)
 	}

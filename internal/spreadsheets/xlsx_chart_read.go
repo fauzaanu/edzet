@@ -53,9 +53,9 @@ func drawingRelationships(open xlsxOpen, owner, kind string) (map[string]string,
 // Count structural elements before the decoder can allocate slices. Cached
 // points remain untrusted and are skipped. Live cell references are authoritative.
 type chartTokens struct {
-	d                                             *xml.Decoder
-	depth, series, anchors, relationships, groups int
-	features                                      map[string]bool
+	d                                                     *xml.Decoder
+	depth, series, anchors, relationships, groups, points int
+	features                                              map[string]bool
 }
 
 func (r *chartTokens) Token() (xml.Token, error) {
@@ -76,7 +76,10 @@ func (r *chartTokens) Token() (xml.Token, error) {
 			r.anchors++
 		case "Relationship":
 			r.relationships++
-		case "AlternateContent", "extLst", "dPt", "dLbls", "externalData", "pivotSource", "manualLayout", "pictureOptions", "gradFill", "pattFill", "logBase", "min", "max", "majorUnit", "minorUnit", "dispEq", "dispRSqr", "intercept", "forward", "backward", "explosion", "trendlineLbl":
+		case "dPt":
+			r.points++
+			r.features["dPt"] = true
+		case "AlternateContent", "extLst", "dLbls", "externalData", "pivotSource", "manualLayout", "pictureOptions", "gradFill", "pattFill", "logBase", "min", "max", "majorUnit", "minorUnit", "dispEq", "dispRSqr", "intercept", "forward", "backward", "explosion", "trendlineLbl":
 			r.features[t.Name.Local] = true
 		case "dispBlanksAs", "smooth", "symbol", "holeSize":
 			for _, attr := range t.Attr {
@@ -90,7 +93,7 @@ func (r *chartTokens) Token() (xml.Token, error) {
 		if r.depth <= 4 {
 			r.groups++
 		}
-		if r.depth > 64 || r.series > MaxChartSeries || r.anchors > maxXLSXCharts || r.relationships > maxXLSXParts || r.groups > maxXLSXParts*4 {
+		if r.points > MaxChartCells || r.depth > 64 || r.series > MaxChartSeries || r.anchors > maxXLSXCharts || r.relationships > maxXLSXParts || r.groups > maxXLSXParts*4 {
 			return nil, fmt.Errorf("excessive XLSX drawing structure")
 		}
 	case xml.EndElement:
@@ -170,20 +173,12 @@ func readDrawings(open xlsxOpen, owner, id string, sheet *Sheet, report *XLSXRep
 		if err != nil {
 			return err
 		}
-		id := fmt.Sprintf("xlsx-%d", i+1)
-		name := anchor.Frame.NonVisual.Name
-		original, combo := strings.CutPrefix(name, comboNamePrefix)
-		if !combo {
-			original, _ = strings.CutPrefix(name, chartNamePrefix)
-		}
-		if original != "" && original != name {
-			id = original
-		}
+		id, theme, combo := chartDrawingIdentity(anchor.Frame.NonVisual.Name, fmt.Sprintf("xlsx-%d", i+1))
 		if ids[id] {
 			return fmt.Errorf("duplicate chart identity")
 		}
 		ids[id] = true
-		chart := Chart{Schema: ChartSchema, ID: id, Title: source.Title.text(), Description: anchor.Frame.NonVisual.Description}
+		chart := Chart{Schema: ChartSchema, ID: id, Theme: theme, Title: source.Title.text(), Description: anchor.Frame.NonVisual.Description}
 		if !anchor.valid() {
 			report.loss(sheet.Name, id, "anchor", "Unsupported anchor, using a default position")
 		} else {
@@ -210,6 +205,7 @@ func readDrawings(open xlsxOpen, owner, id string, sheet *Sheet, report *XLSXRep
 			report.loss(sheet.Name, id, "binding", err.Error())
 			continue
 		}
+		source.bindPoints(&chart, sheet, features)
 		if err := ValidateChart(chart); err != nil {
 			report.loss(sheet.Name, id, "invalid_chart", err.Error())
 			continue
@@ -397,7 +393,7 @@ func (src xlsxChart) bind(c *Chart, sheet string, features map[string]bool, comb
 			}
 			r.End.Col = max(r.End.Col, values.Start.Col)
 			cfg := ChartSeries{Column: ColumnName(values.Start.Col), Axis: axis, Mark: mark}
-			if color := s.Fill.Value + s.Stroke.Value; color != "" {
+			if color := s.Fill.Value + s.Stroke.Value; color != "" && !(c.Theme != "" && strings.EqualFold("#"+color, c.ThemeColor(len(series)))) {
 				if chartHex.MatchString("#"+color) && mark != "pie" {
 					cfg.Color = "#" + color
 					combo = true

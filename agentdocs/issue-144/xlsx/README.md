@@ -11,6 +11,7 @@ Neither Python package ships with Edzet.
 | `xlsx_charts.xlsx` | Three two-cell anchors with offsets, mixed-script sheet and categories, quoted apostrophe, grouped columns, lines and pie. The openpyxl ChartSpace reader verifies native style IDs 1, 17 and 48. After changing B2 to 20, the exported B5 formula cache equals 12. The missing point at B4 stays absent. The checker also verifies a new one-cell combo chart, axis titles, independent scales, RGB overrides, linear trends and fixed error amounts. |
 | `xlsx_office.xlsx` | Ten editable charts through both readers. Includes one combo, stacked and percentage variants of columns, horizontal bars, lines and areas, and a single-ring doughnut. |
 | `xlsx_xy.xlsx` | openpyxl generated the scatter and bubble charts. Separate X columns preserve irregular order. The checker verifies straight and smooth connections, marker visibility, numeric axis titles, bubble area encoding and cache values. |
+| `xlsx_colors.xlsx` | XlsxWriter point fills bind to January and March across four chart families. openpyxl checks the numeric source indexes across a blank in February. Go tests category reordering, duplicate labels, formulas, palette fills and nine themed chart types. |
 | `xlsx_elapsed.xlsx` | Repeated dates and gaps retain numeric category references and caches. openpyxl checks two line date axes with and without markers. It substitutes a text axis for the original and exported area charts, so ElementTree checks the native date axis, day unit and axis links directly. |
 | `xlsx_disjoint.xlsx` | Column, line, pie and doughnut charts share categories in A and use values in C or C and D. The checker verifies the formulas and confirms the skipped value in B never enters chart caches. Go also tests a dual-axis combo. |
 | `xlsx_sparks.xlsx` | Three native Excel 2010 sparkline groups. The Go tests cover a blank and custom numeric limits. Python's XML parser independently checks the output groups, source and destination references and fixed limits. openpyxl does not preserve this worksheet extension. |
@@ -28,7 +29,7 @@ scripts=agentdocs/issue-144/xlsx
 go test ./internal/spreadsheets -run 'XLSX|Sparkline' -count=1
 go run "$scripts/roundtrip.go" "$work/check.xlsx"
 "$work/env/bin/python" "$scripts/fixture.py" "$work/check.xlsx"
-for kind in office sparks xy disjoint elapsed
+for kind in office sparks xy disjoint elapsed colors
 do
   go run "$scripts/roundtrip.go" "$work/$kind.xlsx" "internal/spreadsheets/testdata/xlsx_$kind.xlsx"
   "$work/env/bin/python" "$scripts/$kind.py" "$work/$kind.xlsx"
@@ -50,11 +51,15 @@ columns in one sheet with aligned data rows. XY series may select separate
 columns within the same row window. The import keeps one-cell and
 two-cell anchor geometry in chart extension metadata. Built-in style IDs
 1 through 48 survive Edzet storage for re-export. Their rendered appearance
-depends on the destination workbook theme.
+depends on the destination workbook theme. Explicit Edzet palettes use
+editable RGB series and point fills. A drawing name carries the palette
+identifier so matching generated colors can be recognized on reimport.
+The importer treats colors equal to the palette as inherited. Formula-derived
+labels or weights may require a manual check of point overrides.
 
 Separate chart sheets, cross-sheet chart bindings, unsupported styling and
 unknown extensions remain incomplete. The report flags recognized losses,
-including point overrides, unsupported grouping, unbound axis titles, mixed-sign percentage
+including ambiguous point overrides, unsupported grouping, unbound axis titles, mixed-sign percentage
 conversions, extra pie series, linked sparkline limits and stepped-area conversion.
 Percentage imports flag uncertain signs when formulas or the inspection
 budget prevent a check. Date axes use a day as the finest base unit.
