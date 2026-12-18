@@ -76,7 +76,11 @@ func round15(n float64) float64 {
 	if n == 0 || math.IsNaN(n) || math.IsInf(n, 0) {
 		return n
 	}
-	result, _ := strconv.ParseFloat(strconv.FormatFloat(n, 'g', 15, 64), 64)
+	result, err := strconv.ParseFloat(strconv.FormatFloat(n, 'g', 15, 64), 64)
+	// Near MaxFloat64, rounding can push a finite input above the limit.
+	if err != nil {
+		return n
+	}
 	return result
 }
 

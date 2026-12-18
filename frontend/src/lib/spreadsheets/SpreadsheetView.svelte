@@ -21,6 +21,7 @@
   import { formatValue } from './format'
   import { isFormula, numberText } from './formula'
   import Grid from './Grid.svelte'
+  import Sparkline from './Sparkline.svelte'
   import { cellRef, parseRange, rangeRef, splitSheetRef } from './refs'
   import Rules from './Rules.svelte'
   import SheetTabs from './SheetTabs.svelte'
@@ -491,18 +492,27 @@
       </div>
     </div>
 
+    {#snippet printValue(row: number, col: number)}
+      {@const value = ctl.value({ row, col })}
+      {#if value.kind === 'text' && value.sparkline}
+        <Sparkline data={value.sparkline} summary={value.text} />
+      {:else}
+        <span dir="auto">{ctl.display({ row, col })}</span>
+      {/if}
+    {/snippet}
+
     <!-- Printed instead of the grid: the used range as a table whose header rows repeat on every page. -->
     <table class="print-sheet" class:fit={ctl.sheet?.print?.fitWidth} dir={ctl.rtl ? 'rtl' : 'ltr'} aria-hidden="true">
       {#if printRows.head.length}
         <thead>
           {#each printRows.head as row (row)}
-            <tr>{#each printRows.cols as col (col)}<th style:text-align={ctl.value({ row, col }).kind === 'number' ? 'end' : 'start'}><span dir="auto">{ctl.display({ row, col })}</span></th>{/each}</tr>
+            <tr>{#each printRows.cols as col (col)}<th style:text-align={ctl.value({ row, col }).kind === 'number' ? 'end' : 'start'}>{@render printValue(row, col)}</th>{/each}</tr>
           {/each}
         </thead>
       {/if}
       <tbody>
         {#each printRows.body as row (row)}
-          <tr>{#each printRows.cols as col (col)}<td style:text-align={ctl.value({ row, col }).kind === 'number' ? 'end' : 'start'}><span dir="auto">{ctl.display({ row, col })}</span></td>{/each}</tr>
+          <tr>{#each printRows.cols as col (col)}<td style:text-align={ctl.value({ row, col }).kind === 'number' ? 'end' : 'start'}>{@render printValue(row, col)}</td>{/each}</tr>
         {/each}
       </tbody>
     </table>
@@ -640,7 +650,7 @@
     .body > :global(:not(.charts)) { display: none; }
     .charts, .charts.collapsed { display: block; inline-size: 100%; max-block-size: none; overflow: visible; border: 0; padding: 0; background: none; }
     .chart-card { max-inline-size: 150mm; margin: 0 auto 8mm; break-inside: avoid; box-shadow: none; background: white; }
-    .print-sheet { display: table; border-collapse: collapse; font-size: 10pt; font-family: var(--writing-font, var(--ui-font)); }
+    .print-sheet { display: table; color-scheme: light; color: black; background: white; border-collapse: collapse; font-size: 10pt; font-family: var(--writing-font, var(--ui-font)); }
     .print-sheet.fit { inline-size: 100%; table-layout: fixed; }
     .print-sheet th, .print-sheet td { padding: 2pt 4pt; border: 0.5pt solid #999; overflow-wrap: anywhere; vertical-align: top; }
     .print-sheet thead { display: table-header-group; }

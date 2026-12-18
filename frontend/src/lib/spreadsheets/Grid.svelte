@@ -31,6 +31,7 @@
   import type { SheetController } from './controller.svelte'
   import { alignCss, styleCss, validationFor } from './format'
   import { isFormula } from './formula'
+  import Sparkline from './Sparkline.svelte'
   import { Axis, DEFAULT_COL_WIDTH, DEFAULT_ROW_HEIGHT, HEADER_HEIGHT, HEADER_WIDTH, cellBox, gridExtent } from './layout'
   import { MAX_COLUMNS, MAX_ROWS, cellRef, columnName, rangeContains, type Cell } from './refs'
   import { at, isWholeColumns, isWholeRows, moveSelection, selectAll, selectColumns, selectRows } from './selection'
@@ -456,7 +457,8 @@
       <span class="fill-handle" title="Drag to fill from the last row or column" aria-hidden="true"></span>
     {/if}
     {#if value}
-      {#if value.kind === 'number'}<span dir="ltr">{ctl.display({ row, col })}</span>
+      {#if value.kind === 'text' && value.sparkline}<Sparkline data={value.sparkline} summary={value.text} />
+      {:else if value.kind === 'number'}<span dir="ltr">{ctl.display({ row, col })}</span>
       {:else}<span dir="auto">{ctl.display({ row, col })}</span>{/if}
     {/if}
     {#if filter && row === filter.range.start.row && col >= filter.range.start.col && col <= filter.range.end.col}

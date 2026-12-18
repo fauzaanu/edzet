@@ -1,0 +1,32 @@
+{
+  "cells": {
+    "A1": "-4", "B1": "=1/0", "C1": "0", "E1": "6", "F1": "3", "G1": "-10", "H1": "20",
+    "A2": "-2", "B2": "2", "C2": "1", "D2": "bad", "E2": "TRUE", "F2": "=1+1",
+    "A3": "0", "B3": "0", "A4": "-1e300", "B4": "1e300",
+    "A5": "1e308", "B5": "1e308", "A6": "=SPARKLINE(A6:A7)",
+    "A8": "-1.7976931348623157e308", "B8": "1.7976931348623157e308"
+  },
+  "cases": [
+    ["SPARKLINE(A1:F1)", "line · values 4/6 · gaps 2 · scale -4 to 6"],
+    ["SPARKLINE(A1:F1,\"column\",$G$1,$H$1)", "column · values 4/6 · gaps 2 · scale -10 to 20"],
+    ["SPARKLINE(A1:F1,\"bar\")", "bar · values 4/6 · gaps 2 · scale -4 to 9"],
+    ["SPARKLINE(A1:F1,\"WIN/LOSS\")", "winloss · values 4/6 · gaps 2 · scale -1 to 1"],
+    ["SPARKLINE(A2:F2,\"winloss\")", "winloss · values 4/6 · gaps 2 · scale -1 to 1"],
+    ["SPARKLINE(A3:B3)", "line · values 2/2 · gaps 0 · scale 0 to 1"],
+    ["SPARKLINE(A4:B4)", "line · values 2/2 · gaps 0 · scale -1e+300 to 1e+300"],
+    ["SPARKLINE(A1:A3,\"line\",-5,10)", "line · values 3/3 · gaps 0 · scale -5 to 10"],
+    ["SPARKLINE(F1,\"column\")", "column · values 1/1 · gaps 0 · scale 0 to 3"],
+    ["SPARKLINE(A5:B5,\"bar\")", "#NUM!"],
+    ["SPARKLINE(A1:F1,\"bar\",-4,6)", "#NUM!"],
+    ["SPARKLINE(A1:F1,\"column\",1,1)", "#NUM!"],
+    ["SPARKLINE(A1:F1,\"line\",0,1)", "#NUM!"],
+    ["SPARKLINE(A1:F1,\"line\",0)", "#VALUE!"],
+    ["SPARKLINE(A1:F1,\"bogus\")", "#VALUE!"],
+    ["SPARKLINE(A1:B2)", "#VALUE!"],
+    ["SPARKLINE(A1:A257)", "#NUM!"],
+    ["SPARKLINE(D6:D10)", "#N/A"],
+    ["SPARKLINE(A6)", "#N/A"],
+    ["SPARKLINE(A8:B8)", "line · values 2/2 · gaps 0 · scale -1.7976931348623157e+308 to 1.7976931348623157e+308"],
+    ["A6", "#CYCLE!"]
+  ]
+}

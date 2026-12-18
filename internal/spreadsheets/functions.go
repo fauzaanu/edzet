@@ -14,6 +14,7 @@ var functions map[string]function
 func init() {
 	functions = map[string]function{
 		"SUM":       fnSum,
+		"SPARKLINE": fnSparkline,
 		"AVERAGE":   fnAverage,
 		"MIN":       fnMinMax(false),
 		"MAX":       fnMinMax(true),
