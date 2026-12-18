@@ -669,7 +669,7 @@
 
   function shortcuts(event: KeyboardEvent) {
     if (event.defaultPrevented || composing(event) || event.repeat ||
-        (event.target instanceof Element && event.target.closest('dialog, .context-menu'))) return
+        (event.target instanceof Element && event.target.closest('dialog, [popover], .context-menu'))) return
     if (event.key === 'Escape') {
       if (voice.active) return
       event.preventDefault()

@@ -157,7 +157,7 @@
   import { editor } from '../stores/editor.svelte'
   import { studio } from '../stores/workspace.svelte'
   import { sidebarChecks } from '../remoteSidebar'
-  import { tick, untrack, onMount } from 'svelte'
+  import { tick, untrack, onDestroy, onMount } from 'svelte'
   import { matchesShortcut, modKey, type MenuItem } from './ContextMenu.svelte'
   import { deleteAnchor, type DeleteAnchor } from './deleteAnchor'
   import Modal from './Modal.svelte'
@@ -210,6 +210,13 @@
   let templateName = $state('')
   /** The row whose context menu is open, so it stays visibly targeted. */
   let menuTarget = $state<string | null>(null)
+  let ownsMenu = false
+  function closeTreeMenu() {
+    if (!ownsMenu && !menuTarget) return
+    ownsMenu = false
+    menuTarget = null
+    contextMenu.close(false)
+  }
   const needle = $derived(query.trim().toLocaleLowerCase())
   const matches = (text: string) => !needle || text.toLocaleLowerCase().includes(needle)
   // Content matches come from SearchDocuments; titles still match locally.
@@ -257,6 +264,7 @@
     return () => { current = false }
   })
 
+  onDestroy(closeTreeMenu)
   onMount(() => sidebarChecks(() => checked))
   onMount(() => {
     const stop = onChatChanged(event => {
@@ -274,6 +282,7 @@
   $effect(() => {
     const current = path
     untrack(() => {
+      closeTreeMenu()
       if (current) update(current, { last: Date.now() })
       managingFolders = settled = false
       query = ''
@@ -282,6 +291,7 @@
   })
 
   function toggleSettled() {
+    closeTreeMenu()
     settled = !settled
     query = ''
     treeRoot?.scrollTo(0, 0)
@@ -816,10 +826,14 @@
 
   /** Opens a row menu and keeps that row marked until the menu closes. */
   function openMenu(event: MouseEvent, id: string, entries: MenuItem[]) {
-    menuTarget = id
-    contextMenu.open(event, entries as MenuEntry[], () => { if (menuTarget === id) menuTarget = null },
-      () => browserStore.viewportMounted ? browserStore.lastBounds : null)
-    if (!contextMenu.current) menuTarget = null
+    const opened = contextMenu.open(event, entries as MenuEntry[], () => {
+      ownsMenu = false
+      if (menuTarget === id) menuTarget = null
+    }, () => browserStore.viewportMounted ? browserStore.lastBounds : null)
+    if (opened) {
+      ownsMenu = true
+      menuTarget = id
+    }
   }
 
   async function exportOffice(file: Document) {
@@ -979,7 +993,7 @@
   function spaceMenu(event: MouseEvent) {
     if (event.target instanceof Element && event.target.closest('.ft-row')) return
     const ready = !!studio.project && !busy && !studio.switching
-    contextMenu.open(event, [
+    const opened = contextMenu.open(event, [
       { label: newLabel, icon: FilePlus, disabled: !ready, run: () => createInTree(modeItem) },
       ...subtypeRows(null, ready),
       { label: t('newFolder'), icon: FolderPlus, disabled: !ready, run: () => createInTree('folder') },
@@ -988,7 +1002,8 @@
       'divider',
       { label: t('refreshFolder'), icon: RefreshCw, disabled: !studio.folder || studio.switching, run: () => studio.refreshFolder() },
       { label: t('addFolder') + '…', icon: FolderOpen, disabled: studio.switching, run: () => studio.openFolder() },
-    ] satisfies MenuEntry[])
+    ] satisfies MenuEntry[], () => { ownsMenu = false })
+    if (opened) ownsMenu = true
   }
 
   const nameOf = (card: FolderCard) => card.name || card.path
@@ -1128,7 +1143,9 @@
 
 {#snippet importRows()}
   {#each sources as source (source.key)}
-    {@const ext = source.name.slice(source.name.lastIndexOf('.'))}
+    {@const dot = source.name.lastIndexOf('.')}
+    {@const ext = dot > 0 ? source.name.slice(dot) : ''}
+    {@const stem = dot > 0 ? source.name.slice(0, dot) : source.name}
     {@const spreadsheet = /^(xlsx?|ods|csv|tsv)$/i.test(ext.slice(1))}
     {@const SourceIcon = spreadsheet ? Sheet : /^\.(pptx?|odp)$/i.test(ext) ? Presentation : FileText}
     <li class="ft-row file-card source" title={(source.folder ? source.folder + ' / ' : '') + source.name}>
@@ -1139,7 +1156,7 @@
       {:else}
         <SourceIcon size={16} aria-hidden="true" />
       {/if}
-      <span class="source-name"><bdi class="ft-label" dir="auto">{source.name.slice(0, -ext.length)}</bdi><span>{ext}</span></span>
+      <span class="source-name"><bdi class="ft-label" dir="auto">{stem}</bdi>{#if ext}<span>{ext}</span>{/if}</span>
       <button class="import-action" type="button" aria-label={'Import ' + source.name} disabled={busy || !!importing || studio.switching}
         onclick={() => void importSource(source)}>{importing === source.key ? 'Importing…' : 'Import'}</button>
     </li>
@@ -1404,29 +1421,31 @@
     </div>
   </div>
 
-  {#if !viewActive && activeFile}
+  {#if activeFile}
     <FileSaveStatus browser={isBrowserKind(activeFile.kind)} sheet={activeFile.kind === 'spreadsheet'} canvas={activeFile.kind === 'canvas' ? canvasStatus : undefined} {onreview} errorsOnly />
   {/if}
+  {#if error && !action}<p role="alert" class="error ft-error">{error}</p>{/if}
 
   <!-- svelte-ignore a11y_no_static_element_interactions (Arrow-key navigation is delegated from the row buttons.) -->
   <div class="tree-scroll" class:searching={!!needle} class:split bind:this={treeRoot}
     style:--switchers={Math.min(2, Math.max(0, visible.length - 1))}
     onkeydown={navigate} oncontextmenu={spaceMenu}>
-    {#if studio.cards.length || settled}
-      {#if settled}
-        <p class="result-group">Settled projects</p>
-        {@render cards(visible)}
-        {#if !visible.length}<p class="ft-empty">{needle ? 'No matching projects' : 'No settled projects'}</p>{/if}
-      {:else if needle}
-        {@render results()}
-      {:else if split}
-        {@render cards(visible.slice(0, 1))}
-        {#if visible.length > 1}{@render cards(visible.slice(1))}{/if}
-      {:else}
-        {@render cards(visible)}
-      {/if}
+    {#if settled}
+      <p class="result-group">Settled projects</p>
+      {@render cards(visible)}
+      {#if !visible.length}<p class="ft-empty">{needle ? 'No matching projects' : 'No settled projects'}</p>{/if}
+    {:else if !studio.cards.length}
+      <p class="ft-empty">{needle ? 'No open projects to search' : 'No open projects'}</p>
+    {:else if needle}
+      {@render results()}
+    {:else if !visible.length}
+      <p class="ft-empty">All projects are settled</p>
+    {:else if split}
+      {@render cards(visible.slice(0, 1))}
+      {#if visible.length > 1}{@render cards(visible.slice(1))}{/if}
+    {:else}
+      {@render cards(visible)}
     {/if}
-    {#if error && !action}<p role="alert" class="error ft-error">{error}</p>{/if}
   </div>
   {#if settled || groups.settled.length}
     <button type="button" class="settled" aria-pressed={settled} onclick={toggleSettled}>
@@ -1631,15 +1650,16 @@
   .split > .cards:first-child {
     display: flex;
     flex-direction: column;
-    flex: none;
-    max-block-size: max(180px, 100% - var(--switchers) * 59px);
+    flex: 0 1 auto;
+    min-block-size: 0;
+    max-block-size: max(0px, 100% - var(--switchers) * 59px);
   }
   /* Reserve one complete switcher on short panels instead of cutting through the next label. */
   @container project-stack (max-height: 330px) {
-    .split > .cards:first-child { max-block-size: max(180px, 100% - min(var(--switchers), 1) * 59px); }
+    .split > .cards:first-child { max-block-size: max(0px, 100% - min(var(--switchers), 1) * 59px); }
   }
   @container project-stack (max-height: 227px) {
-    .split > .cards:first-child { max-block-size: max(144px, 100% - min(var(--switchers), 1) * 48px); }
+    .split > .cards:first-child { max-block-size: max(0px, 100% - min(var(--switchers), 1) * 48px); }
     .split .card.active { margin-block-end: 6px; }
     .split .card.active .card-head { padding-block: 5px; min-block-size: 60px; }
   }
@@ -1725,7 +1745,6 @@
     .project-summary { column-gap: 9px; line-height: 16px; }
     .project-summary > span + .chats { padding-left: 8px; }
     .card-actions { gap: 2px; }
-    .card-head :global(.card-new) { padding-inline: 11px; }
   }
   @container (max-width: 330px) {
     .project-summary { column-gap: 5px; font-size: 11px; }
@@ -1867,8 +1886,10 @@
   }
   .source :global(svg) { color: var(--source-color); }
   .source-name { display: flex; min-inline-size: 0; flex: 1; }
-  .source-name span { color: var(--muted); }
+  .source-name span { flex: none; white-space: nowrap; color: var(--muted); }
   .import-action {
+    flex: none;
+    white-space: nowrap;
     color: var(--source-color);
     background: color-mix(in srgb, currentColor 12%, transparent);
     font-size: 12px;
@@ -1914,7 +1935,7 @@
     color: var(--ink);
   }
   .ft-empty { padding: 8px 14px; color: var(--quiet); font-size: var(--fs-13); }
-  .ft-error { padding: 6px 14px; font-size: var(--fs-13); }
+  .ft-error { flex: none; padding: 6px 14px; font-size: var(--fs-13); }
   .manage-target { font-weight: 600; }
 
 </style>

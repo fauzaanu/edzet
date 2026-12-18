@@ -97,7 +97,7 @@
       <Info size={14} strokeWidth={1.75} />
     {/if}
   </span>
-  <span class="finding-body">
+  <span class="finding-body" data-selectable>
     <span class="finding-msg">{finding.message}</span>
     {#if finding.suggestion}
       <span class="finding-sug">{finding.suggestion}</span>
@@ -220,7 +220,7 @@
   .sev-error { color: var(--danger); }
   .sev-warning { color: var(--warning); }
   .sev-info { color: var(--muted); }
-  .finding-body { display: flex; flex-direction: column; flex: 1 1 auto; gap: 2px; min-inline-size: 0; }
+  .finding-body { display: flex; flex-direction: column; flex: 1 1 auto; gap: 2px; min-inline-size: 0; -webkit-user-select: text; user-select: text; }
   .finding-msg { color: var(--ink); font-size: var(--fs-13); font-weight: 500; line-height: 1.35; white-space: normal; overflow-wrap: anywhere; }
   .finding-sug { color: var(--muted); font-weight: 400; line-height: 1.3; white-space: normal; overflow-wrap: anywhere; }
 </style>

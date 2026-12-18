@@ -648,7 +648,7 @@
   .stats .readout { flex: 0 1 auto; display: flex; min-inline-size: 0; align-items: center; gap: 9px; }
   .readout bdi { padding-inline: 9px 0; overflow: hidden; text-overflow: ellipsis; }
   .readout bdi:dir(rtl) { border-inline-end: 1px solid var(--bezel); padding-inline: 0 9px; }
-  .stats button { min-block-size: 22px; padding: 0 8px; border-radius: var(--r-chip); color: var(--muted); font-size: var(--fs-12); }
+  .stats button { flex: none; min-block-size: 22px; padding: 0 8px; border-radius: var(--r-chip); color: var(--muted); font-size: var(--fs-12); }
   .stats button:hover { background: var(--pill); color: var(--ink); }
   .loading { padding: 24px; color: var(--muted); }
   .print-options { display: grid; gap: 8px; margin-block-start: 16px; font-size: var(--fs-13); }

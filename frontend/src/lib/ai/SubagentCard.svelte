@@ -47,9 +47,9 @@
     <span class="role-name">{card.roleLabel}</span>
   </div>
   {#if card.detailKind !== 'none'}
-    <p class="detail" class:error={card.detailKind === 'error'} dir="auto">{card.detail}</p>
+    <p class="detail" class:error={card.detailKind === 'error'} dir="auto" data-selectable>{card.detail}</p>
   {/if}
-  {#if failure}<p class="detail error" role="alert" dir="auto">{failure}</p>{/if}
+  {#if failure}<p class="detail error" role="alert" dir="auto" data-selectable>{failure}</p>{/if}
   <div class="actions" lang="en" dir="ltr">
     {#if card.canOpen}
       <button type="button" class="ghost sm" title="Open this sub-agent's thread" onclick={() => chatThreads.inspect(card.taskId)}>Open thread</button>
@@ -109,6 +109,7 @@
   .role-name::before { content: '·'; margin-inline-end: 8px; }
   .detail {
     margin-block-start: 2px;
+    -webkit-user-select: text;
     user-select: text;
     display: -webkit-box;
     -webkit-box-orient: vertical;

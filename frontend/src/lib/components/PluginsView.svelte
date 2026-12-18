@@ -248,11 +248,18 @@
     else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus() }
   }
 
-  function outside(event: PointerEvent) {
-    if (!installOpen || !(event.target instanceof Node)) return
-    if (installForm?.contains(event.target) || installTrigger?.contains(event.target)) return
-    closeInstall(false)
-  }
+  $effect(() => {
+    if (!installOpen) return
+    const outside = (event: PointerEvent) => {
+      const path = event.composedPath()
+      if ((installForm && path.includes(installForm)) || (installTrigger && path.includes(installTrigger))) return
+      closeInstall(false)
+    }
+    document.addEventListener('pointerdown', outside, true)
+    return () => {
+      document.removeEventListener('pointerdown', outside, true)
+    }
+  })
 
   function addLocal() {
     trust = { action: 'add', proceed: () => void run('local', async () => {
@@ -638,8 +645,6 @@
     document.getElementById(titleId + '-tab-' + next.id)?.focus()
   }
 </script>
-
-<svelte:window onpointerdown={outside} />
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <section class="plugins-view" class:comfortable={layout.comfortable} aria-labelledby={titleId} bind:this={view} onkeydown={keydown}>

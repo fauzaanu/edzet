@@ -151,6 +151,9 @@ body { margin: 0; -webkit-user-select: none; user-select: none; }
 /* Selection belongs to content. Controls inside previews and chat remain chrome. */
 .app :is(input, textarea, [contenteditable]:not([contenteditable="false"]), [data-cell],
   .writing-preview, .markdown-content, .user-text, .reply, .message .error,
+  .workspace-error, .ft-error, .plugin-view-error, .composer .error,
+  .thread > .error, .inspector .error, .empty-canvas .error, .appearance-view .error,
+  .sidebar-usage .status[role="alert"], .publish-url,
   .thinking > p, .call dd, .notes-text, .slide-text, .ann-body, .ann-quote,
   pre, code, [data-selectable]) {
   -webkit-user-select: text;
@@ -244,14 +247,45 @@ button.ghost:disabled { background: transparent; }
 /* Keep the keyboard location visible without a browser outline. Do not
    intercept selection events or alter content inside embedded documents. */
 :focus { outline: none !important; }
-.app :is(button, [role="button"], [role="menuitem"], [role="tab"], [role="option"], summary):focus-visible:not(.primary, .solid, .swatch, .writing-append, .ft-item) {
+.app :where(button, [role="button"], [role="menuitem"], [role="tab"], [role="option"], summary):focus-visible:where(:not(.primary, .solid, .swatch, .writing-append, .ft-item, .switch, .send.ready, .send.stop, .direction-option[aria-pressed="true"])) {
   background-color: var(--selection);
   color: var(--accent);
 }
-.app :is(button.primary, button.solid):focus-visible { filter: brightness(.85); }
-.app :is(a, summary):focus-visible { text-decoration: underline; }
-.app :is(input, textarea):focus-visible { caret-color: var(--accent); }
-.app select:focus-visible { background-color: var(--selection); }
+.app :where(button.primary, button.solid, button.switch, .switch, .send.ready):focus-visible { filter: brightness(.85); }
+.app :where(.send.stop):focus-visible { opacity: .78; }
+.app :where(button.switch, .switch):not([aria-checked="true"]):focus-visible::after {
+  background: color-mix(in srgb, var(--accent-solid) 32%, #fff);
+}
+.app :where(a, summary):focus-visible { text-decoration: underline; }
+.app :where(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"]), textarea):focus-visible {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--field-line));
+  caret-color: var(--accent);
+}
+.app :where(select):focus-visible {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--field-line));
+  background-color: var(--selection);
+}
+.app :where(input[type="checkbox"], input[type="radio"]):focus-visible {
+  accent-color: color-mix(in srgb, var(--accent-solid) 75%, var(--ink));
+  filter: brightness(.88);
+}
+.app :where(label):has(> input:is([type="checkbox"], [type="radio"]):focus-visible) {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.app :where(input[type="range"]):focus-visible {
+  background-color: var(--selection);
+  border-radius: 4px;
+  filter: brightness(.88);
+}
+.app :where(input[type="color"]):focus-visible {
+  background-color: var(--selection);
+  border-color: var(--accent);
+}
+.app :where(.timeline, .scroller)[tabindex="0"]:focus-visible {
+  background-color: color-mix(in srgb, var(--selection) 45%, transparent);
+}
 @media (forced-colors: active) {
   .app :is(button, [tabindex], input, textarea, select, summary, a):focus-visible {
     background-color: Highlight;
@@ -266,7 +300,7 @@ input:where(:not([type="checkbox"], [type="radio"], [type="range"], [type="color
   transition: border-color 120ms var(--ease), background-color 120ms var(--ease);
 }
 input::placeholder, textarea::placeholder { color: var(--quiet); }
-:is(input, textarea, select):hover:not(:disabled, :focus-visible) { border-color: var(--field-line); }
+.app :where(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"]), textarea, select):hover:not(:disabled) { border-color: var(--field-line); }
 textarea { resize: vertical; line-height: 1.5; }
 select {
   appearance: none;
@@ -684,6 +718,15 @@ button.popover-row:active:enabled { background: var(--pressed); }
   font-weight: 600;
   color: var(--ink);
   box-shadow: var(--raise-1);
+}
+.direction-pill .direction-option[aria-pressed="true"]:focus-visible {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.direction-pill .direction-option:not([aria-pressed="true"]):focus-visible {
+  background-color: var(--selection);
+  color: var(--accent);
 }
 .direction-pill .direction-option:disabled { color: var(--quiet); }
 @container status (max-width: 350px) {

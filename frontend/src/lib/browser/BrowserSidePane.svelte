@@ -26,12 +26,36 @@
   let paneEl: HTMLElement | undefined
   let toolbar = $state<{ focusAddressBar?: () => void }>()
   let dragging = $state(false)
-  let dragStartX = 0
-  let dragStartWidth = 0
+  let activeDrag: {
+    pointerId: number
+    handleEl: HTMLElement
+    startX: number
+    startWidth: number
+  } | null = null
+
+  function handleWindowBlur() {
+    finishResize()
+  }
+
+  function finishResize(pointerId?: number) {
+    if (!activeDrag) return
+    if (pointerId !== undefined && activeDrag.pointerId !== pointerId) return
+    const drag = activeDrag
+    activeDrag = null
+    dragging = false
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('blur', handleWindowBlur)
+    }
+    if (drag.handleEl.hasPointerCapture?.(drag.pointerId)) {
+      drag.handleEl.releasePointerCapture(drag.pointerId)
+    }
+    store.requestBoundsSync()
+  }
 
   onMount(() => {
     store.setSurfaceMode('side-pane')
     return () => {
+      finishResize()
       if (store.surfaceMode === 'side-pane') {
         store.setSurfaceMode('hidden')
       }
@@ -40,28 +64,32 @@
 
   function startResize(event: PointerEvent) {
     if (event.button !== 0) return
-    dragging = true
-    dragStartX = event.clientX
+    finishResize()
+    const handleEl = event.currentTarget as HTMLElement
     const measuredWidth = paneEl ? Math.round(paneEl.getBoundingClientRect().width) : 0
-    dragStartWidth = measuredWidth > 0 ? measuredWidth : store.sidePaneWidth
-    ;(event.currentTarget as HTMLElement).setPointerCapture(event.pointerId)
+    const startWidth = measuredWidth > 0 ? measuredWidth : store.sidePaneWidth
+    activeDrag = {
+      pointerId: event.pointerId,
+      handleEl,
+      startX: event.clientX,
+      startWidth,
+    }
+    dragging = true
+    handleEl.setPointerCapture?.(event.pointerId)
+    if (typeof window !== 'undefined') {
+      window.addEventListener('blur', handleWindowBlur)
+    }
     event.preventDefault()
   }
 
   function moveResize(event: PointerEvent) {
-    if (!dragging) return
-    const delta = dragStartX - event.clientX
-    store.setSidePaneWidth(dragStartWidth + delta)
+    if (!activeDrag || event.pointerId !== activeDrag.pointerId) return
+    const delta = activeDrag.startX - event.clientX
+    store.setSidePaneWidth(activeDrag.startWidth + delta)
   }
 
   function endResize(event: PointerEvent) {
-    if (!dragging) return
-    dragging = false
-    const el = event.currentTarget as HTMLElement
-    if (el.hasPointerCapture?.(event.pointerId)) {
-      el.releasePointerCapture(event.pointerId)
-    }
-    store.requestBoundsSync()
+    finishResize(event.pointerId)
   }
 
   function resizeByKey(event: KeyboardEvent) {
@@ -119,6 +147,7 @@
     onpointermove={moveResize}
     onpointerup={endResize}
     onpointercancel={endResize}
+    onlostpointercapture={endResize}
     onkeydown={resizeByKey}
   ></div>
 
@@ -204,11 +233,12 @@
   .resize-handle {
     position: absolute;
     inset-block: 0;
-    inset-inline-start: -3px;
+    inset-inline-start: 0;
     inline-size: 6px;
     z-index: 3;
     cursor: col-resize;
     background: transparent;
+    touch-action: none;
     transition: background-color 120ms var(--ease);
   }
   .resize-handle:hover,

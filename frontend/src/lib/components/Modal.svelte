@@ -51,6 +51,7 @@
 
   let dialog: HTMLDialogElement
   let openedAt = 0
+  let backdropDown = false
   let scrolled = $state(false)
   const heading = $props.id()
   const wide = $derived((size ?? host.size) === 'wide')
@@ -111,7 +112,17 @@
     }
   })
 
+  function isOutsideDialog(event: MouseEvent | PointerEvent) {
+    const rect = dialog.getBoundingClientRect()
+    return event.target === dialog && (event.clientX < rect.left || event.clientX > rect.right
+      || event.clientY < rect.top || event.clientY > rect.bottom)
+  }
+
   function trap(event: KeyboardEvent) {
+    if (event.key === 'Escape' && !canClose) {
+      event.preventDefault()
+      return
+    }
     if (event.key !== 'Tab') return
     const stops = [...dialog.querySelectorAll<HTMLElement>('button, input, select, textarea, a[href], [tabindex]')]
       .filter(item => item.tabIndex >= 0 && !item.matches(':disabled') && item.getClientRects().length)
@@ -133,11 +144,15 @@
     }
   }
 
+  function onBackdropPointerDown(event: PointerEvent) {
+    backdropDown = isOutsideDialog(event)
+  }
+
   function backdrop(event: MouseEvent) {
-    if (!canClose) return
-    const rect = dialog.getBoundingClientRect()
-    if (event.target === dialog && (event.clientX < rect.left || event.clientX > rect.right
-      || event.clientY < rect.top || event.clientY > rect.bottom)) onclose()
+    const startedOutside = backdropDown
+    backdropDown = false
+    if (!canClose || !startedOutside) return
+    if (isOutsideDialog(event)) onclose()
   }
 
   // Scroll does not bubble, but it is visible in the capture phase, so any
@@ -151,6 +166,7 @@
 
 <dialog bind:this={dialog} class:anchored={!!deleteFrom} class:wide class:xl class:flush={edgeToEdge} aria-labelledby={heading}
   onmousedowncapture={guardRepeat} onclickcapture={guardRepeat}
+  onpointerdown={onBackdropPointerDown}
   oncancel={event => { event.preventDefault(); if (canClose) onclose() }}
   onclick={backdrop} onkeydown={trap} onscrollcapture={track}>
   <header class="dialog-heading" class:scrolled>

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Folder as FolderIcon, FolderOpen, FolderPlus, PanelLeftClose } from '@lucide/svelte'
+  import { Folder as FolderIcon, FolderOpen, FolderPlus, PanelLeftClose, PanelRightClose } from '@lucide/svelte'
   import { tick } from 'svelte'
   import { t } from '../i18n.svelte'
   import { layout } from '../stores/layout.svelte'
@@ -42,7 +42,11 @@
   </Popover>
   <button id="files-collapse" class="ghost icon collapse-files" type="button" aria-label="Hide files" title="Hide files (⌘\ / Ctrl+\)"
     aria-expanded="true" onclick={() => void collapse()}>
-    <PanelLeftClose size={15} strokeWidth={1.75} aria-hidden="true" />
+    {#if layout.isRight('files')}
+      <PanelRightClose size={15} strokeWidth={1.75} aria-hidden="true" />
+    {:else}
+      <PanelLeftClose size={15} strokeWidth={1.75} aria-hidden="true" />
+    {/if}
   </button>
 </div>
 

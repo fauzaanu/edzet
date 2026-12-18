@@ -1690,6 +1690,7 @@
     overflow: hidden;
     display: -webkit-box;
     -webkit-line-clamp: 3;
+    line-clamp: 3;
     -webkit-box-orient: vertical;
   }
 
@@ -1704,6 +1705,7 @@
     background: var(--chrome);
     border-block-start: 1px solid var(--line);
     -webkit-line-clamp: 2;
+    line-clamp: 2;
   }
 
   .url-card-host {

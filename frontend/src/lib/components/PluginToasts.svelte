@@ -18,10 +18,9 @@
 
 <style>
   .plugin-toasts {
-    position: absolute;
-    z-index: 4;
-    inset-block-end: 40px;
-    inset-inline: 16px;
+    position: relative;
+    flex: none;
+    inline-size: 100%;
     display: grid;
     justify-items: center;
     gap: 6px;

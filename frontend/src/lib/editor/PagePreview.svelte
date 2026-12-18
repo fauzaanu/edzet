@@ -78,7 +78,8 @@
           label.textContent = 'Page ' + page.dataset.ezPage + ' of ' + pages.length;
           page.before(label);
         }
-        page.style.setProperty('--preview-scale', Math.min(1, Math.max(1, width - 40) / parseFloat(page.style.width)));
+        const pageWidth = parseFloat(page.style.width) || width;
+        if (pageWidth > 0) page.style.setProperty('--preview-scale', Math.min(1, Math.max(1, width - 40) / pageWidth));
       }
     };
     new MutationObserver(fit).observe(document, { subtree: true, attributeFilter: ['data-ez-page'] });

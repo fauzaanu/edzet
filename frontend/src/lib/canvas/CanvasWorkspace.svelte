@@ -1527,13 +1527,15 @@
       openBrowserCard(card)
       return
     }
-    if (
-      card.cardKind !== 'presentation' &&
-      card.cardKind !== 'document' &&
-      card.cardKind !== 'spreadsheet'
-    ) {
-      return
-    }
+    const cardKind: OpenLinkAction['cardKind'] | null =
+      card.cardKind === 'presentation'
+        ? 'presentation'
+        : card.cardKind === 'document'
+          ? 'document'
+          : card.cardKind === 'spreadsheet'
+            ? 'spreadsheet'
+            : null
+    if (!cardKind) return
     await flush()
     canvasStatus.setReturnToCanvas({
       canvasId: documentId,
@@ -1544,7 +1546,7 @@
       sourceDocId: card.docId,
     })
     onopenlink?.({
-      cardKind: card.cardKind,
+      cardKind,
       docId: card.docId,
       ...(includeTarget && card.target?.slideId ? { slideId: card.target.slideId } : {}),
       ...(includeTarget && card.target?.headingSlug ? { headingSlug: card.target.headingSlug } : {}),

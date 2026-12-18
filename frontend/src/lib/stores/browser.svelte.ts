@@ -2156,6 +2156,7 @@ export class BrowserStore {
           reason: options.reason,
           dirtyFieldCount: result.dirtyFieldCount ?? 0,
         }
+        this.activeToolbarBar = 'engine'
         this.requestBoundsSync()
         return result
       }
@@ -2178,6 +2179,7 @@ export class BrowserStore {
     } catch (cause) {
       this.pendingEngineSwitchTabId = null
       this.engineSwitchError = errorMessage(cause)
+      this.activeToolbarBar = 'engine'
       this.requestBoundsSync()
       return null
     } finally {

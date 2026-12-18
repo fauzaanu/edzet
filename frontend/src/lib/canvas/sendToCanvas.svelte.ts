@@ -161,6 +161,7 @@ class SendToCanvasStore {
 
   async createAndSend(title: string): Promise<SendToCanvasToast> {
     const projectId = studio.projectId
+    if (!projectId) throw new Error('Open a project before creating a canvas.')
     const created = await createCanvas(projectId, null, title.trim() || 'Untitled canvas')
     await studio.refreshFolder?.()
     return this.sendToExisting(created.id)

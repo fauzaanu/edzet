@@ -290,10 +290,12 @@
     const trigger = anchor
     panel.showPopover()
 
-    let raf = 0
+    function setStyle(prop: 'top' | 'bottom' | 'left' | 'width' | 'maxHeight', value: string) {
+      if (panel.style[prop] !== value) panel.style[prop] = value
+    }
 
     function position() {
-      // Batch all DOM reads before any style writes to avoid forced synchronous reflow.
+      // Read anchor and viewport geometry first so placement never depends on stale scrollHeight.
       const rect = trigger.getBoundingClientRect()
       const edge = 8
       const gap = 6
@@ -308,38 +310,35 @@
 
       // In chat the sheet takes the sidebar's own width and stays inside it; it never spills over the workspace.
       const host = variant === 'chat' ? trigger.closest<HTMLElement>('.chat-sidebar, .bottom-chat')?.getBoundingClientRect() : undefined
-      const panelRect = panel.getBoundingClientRect()
-      const scrollHeight = panel.scrollHeight
-
-      const below = bottom - rect.bottom - gap
-      const above = rect.top - gap - edge
+      const below = Math.max(0, bottom - Math.max(edge, rect.bottom + gap))
+      const above = Math.max(0, Math.min(bottom, rect.top - gap) - edge)
       const placeAbove = above >= 300 || above >= below
-      const maxH = Math.max(180, Math.min(480, placeAbove ? above : below))
-      const width = host && host.width > 0 ? Math.max(240, Math.min(host.width - 16, vw - 2 * edge)) : panelRect.width
-      const height = Math.min(scrollHeight || panelRect.height, maxH)
+      const maxH = Math.max(0, Math.min(480, placeAbove ? above : below))
+
+      // Apply width and maxHeight before reading the final panel width for horizontal clamping.
+      const maxWidth = host && host.width > 0 ? Math.max(0, Math.min(host.width - 16, vw - 2 * edge)) : 0
+      setStyle('maxHeight', maxH + 'px')
+      setStyle('width', maxWidth > 0 ? maxWidth + 'px' : '')
+
+      const width = maxWidth > 0 ? maxWidth : panel.getBoundingClientRect().width
       const minLeft = host ? Math.max(edge, host.left + 8) : edge
       const maxLeft = Math.max(minLeft, (host ? Math.min(right, host.right - 8) : right) - width)
       const left = Math.max(minLeft, Math.min(rect.right - width, maxLeft))
-      const top = placeAbove ? rect.top - gap - height : rect.bottom + gap
-      const clampedTop = Math.max(edge, Math.min(top, bottom - height))
+      setStyle('left', left + 'px')
 
-      panel.style.maxHeight = maxH + 'px'
-      if (host && host.width > 0) panel.style.width = Math.max(240, Math.min(host.width - 16, vw - 2 * edge)) + 'px'
-      panel.style.left = left + 'px'
-      panel.style.top = clampedTop + 'px'
-    }
-
-    function schedulePosition() {
-      if (raf) return
-      raf = requestAnimationFrame(() => {
-        raf = 0
-        position()
-      })
+      // Anchor to the trigger-facing edge so dynamic height changes grow away from the composer.
+      if (placeAbove) {
+        setStyle('bottom', (vh - Math.min(bottom, rect.top - gap)) + 'px')
+        setStyle('top', 'auto')
+      } else {
+        setStyle('top', Math.max(edge, rect.bottom + gap) + 'px')
+        setStyle('bottom', 'auto')
+      }
     }
 
     function onScroll(event: Event) {
       if (event.target instanceof Node && panel.contains(event.target)) return
-      schedulePosition()
+      position()
     }
 
     function outside(event: Event) {
@@ -350,23 +349,23 @@
 
     position()
     void tick().then(() => {
+      if (!open || surface !== panel) return
       position()
       searchInput?.focus({ preventScroll: true })
     })
 
-    const observer = new ResizeObserver(schedulePosition)
+    const observer = new ResizeObserver(position)
     observer.observe(trigger)
     observer.observe(panel)
-    window.addEventListener('resize', schedulePosition)
+    window.addEventListener('resize', position)
     window.addEventListener('scroll', onScroll, true)
     document.addEventListener('pointerdown', outside, true)
     document.addEventListener('focusin', outside, true)
     document.addEventListener('keydown', handlePopoverKeydown, true)
 
     return () => {
-      if (raf) cancelAnimationFrame(raf)
       observer.disconnect()
-      window.removeEventListener('resize', schedulePosition)
+      window.removeEventListener('resize', position)
       window.removeEventListener('scroll', onScroll, true)
       document.removeEventListener('pointerdown', outside, true)
       document.removeEventListener('focusin', outside, true)
@@ -465,7 +464,8 @@
     class="model-picker-popover"
     class:slip={variant === 'slip'}
   >
-    <div class="search-bar">
+    <div class="picker-shell">
+      <div class="search-bar">
       <Search size={14} strokeWidth={1.9} class="search-icon" aria-hidden="true" />
       <input
         bind:this={searchInput}
@@ -629,6 +629,7 @@
         <span>AI Setup</span>
       </button>
     </footer>
+    </div>
   </div>
 {/if}
 
@@ -734,16 +735,25 @@
     min-block-size: 0;
     display: flex;
     flex-direction: column;
-    overflow-y: auto;
+    overflow: hidden;
     color: var(--ink);
     background: var(--elevated);
     border: 0;
-    container: picker / inline-size;
     border-radius: var(--r-card);
     box-shadow: var(--raise-popover);
   }
   .model-picker-popover.slip { inline-size: min(310px, calc(100vw - 16px)); }
-  .model-picker-popover > :not(.model-list) { flex: none; }
+  .picker-shell {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    min-block-size: 0;
+    max-block-size: inherit;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    container: picker / inline-size;
+  }
+  .picker-shell > :not(.model-list) { flex: none; }
 
   .filters {
     display: grid;
@@ -769,7 +779,7 @@
     font-size: var(--fs-12);
     line-height: 1;
   }
-  .filter-chip.provider { flex: 1 0 0; background: transparent; border-color: var(--line); }
+  .filter-chip.provider { flex: 1 0 auto; padding-inline: 8px; background: transparent; border-color: var(--line); }
   .filter-chip:hover:not(:disabled) { background: var(--hover); color: var(--ink); }
   .filter-chip[aria-pressed="true"] {
     border-color: color-mix(in srgb, var(--accent) 25%, transparent);
@@ -781,7 +791,7 @@
   @container picker (max-width: 370px) {
     .chip-name { display: none; }
     .filter-chip { padding-inline: 2px; font-size: var(--fs-11); }
-    .filter-chip.provider { min-inline-size: 32px; }
+    .filter-chip.provider { min-inline-size: 32px; padding-inline: 2px; }
   }
 
   .search-bar {
@@ -828,8 +838,7 @@
 
   .model-list {
     flex: 1 1 auto;
-    /* In very short windows the sheet itself scrolls before the list disappears. */
-    min-block-size: 80px;
+    min-block-size: 0;
     overflow-y: auto;
     overscroll-behavior: contain;
     padding: 0 8px 8px;

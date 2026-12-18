@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy, tick } from 'svelte'
   import { t } from '../i18n.svelte'
-  import { ChevronsLeft, ChevronsRight, Ellipsis, FileDown, FileCog, Globe, History, Gauge, Palette, Settings, Smartphone, SmartphoneNfc, WifiOff, PanelLeftOpen, Puzzle, Redo2, RotateCcw, Undo2 } from '@lucide/svelte'
+  import { ChevronsLeft, ChevronsRight, Ellipsis, FileDown, FileCog, Globe, History, Gauge, Palette, Settings, Smartphone, SmartphoneNfc, WifiOff, PanelLeftOpen, PanelRightOpen, Puzzle, Redo2, RotateCcw, Undo2 } from '@lucide/svelte'
   import { browserFeature } from '../browser/feature.svelte'
   import { browserStore } from '../stores/browser.svelte'
   import { canvasStatus } from '../canvas/canvasStatus.svelte'
@@ -87,6 +87,53 @@
   let notice = $state('')
   let exportFailed = $state(false)
   let noticeTimer: ReturnType<typeof setTimeout>
+  let headerEl = $state<HTMLElement>()
+  let noticeEl = $state<HTMLDivElement>()
+
+  function positionNotice() {
+    if (!noticeEl || !headerEl) return
+    const rect = headerEl.getBoundingClientRect()
+    const vw = window.innerWidth
+    const vh = window.innerHeight
+    const w = noticeEl.offsetWidth || 0
+    const h = noticeEl.offsetHeight || 0
+    let top = docked ? rect.top + 8 : rect.bottom + 6
+    top = Math.max(8, Math.min(top, Math.max(8, vh - h - 8)))
+    if (docked && !onRight) {
+      const left = Math.max(8, Math.min(rect.right + 6, Math.max(8, vw - w - 8)))
+      noticeEl.style.left = `${left}px`
+      noticeEl.style.right = 'auto'
+    } else if (docked && onRight) {
+      const left = Math.max(8, Math.min(rect.left - w - 6, Math.max(8, vw - w - 8)))
+      noticeEl.style.left = `${left}px`
+      noticeEl.style.right = 'auto'
+    } else {
+      const right = Math.max(8, Math.min(vw - rect.right + 8, Math.max(8, vw - w - 8)))
+      noticeEl.style.right = `${right}px`
+      noticeEl.style.left = 'auto'
+    }
+    noticeEl.style.top = `${top}px`
+  }
+
+  $effect(() => {
+    const message = notice
+    const el = noticeEl
+    void [docked, onRight, toolWidth]
+    if (!el || typeof el.showPopover !== 'function') return
+    if (!message) {
+      try { if (el.matches(':popover-open')) el.hidePopover() } catch { /* Already closed. */ }
+      return
+    }
+    try { if (!el.matches(':popover-open')) el.showPopover() } catch { /* Detached or unsupported. */ }
+    positionNotice()
+    const onMove = () => positionNotice()
+    window.addEventListener('resize', onMove)
+    window.addEventListener('scroll', onMove, true)
+    return () => {
+      window.removeEventListener('resize', onMove)
+      window.removeEventListener('scroll', onMove, true)
+    }
+  })
   // The popovers and version preview load on first use.
   const exportOptions = lazy(() => import('../popovers/ExportOptions.svelte'))
   const historyOptions = lazy(() => import('../popovers/HistoryOptions.svelte'))
@@ -269,12 +316,16 @@
 <svelte:window onkeydown={printShortcut} />
 
 <header class="masthead" class:docked class:expanded={docked && toolsExpanded} class:onRight
-  style:inline-size={docked ? toolWidth + 'px' : undefined}>
+  bind:this={headerEl} style:inline-size={docked ? toolWidth + 'px' : undefined}>
   {#if !docked}
     <div class="masthead-lead">
       <button id="files-toggle" class="icon ghost" type="button" aria-label="Show files" title="Show files (⌘\ / Ctrl+\)"
         aria-expanded="false" onclick={() => void showFiles()}>
-        <PanelLeftOpen size={16} strokeWidth={1.75} />
+        {#if onRight}
+          <PanelRightOpen size={16} strokeWidth={1.75} />
+        {:else}
+          <PanelLeftOpen size={16} strokeWidth={1.75} />
+        {/if}
       </button>
     </div>
     <div class="masthead-title" class:live={!!working} role="group" aria-label="Open file">
@@ -394,7 +445,7 @@
       </Popover>
     </div>
   </nav>
-  <div class="export-notice" class:error={exportFailed} dir="auto" role={exportFailed ? 'alert' : 'status'}>{notice}</div>
+  <div class="export-notice" class:error={exportFailed} bind:this={noticeEl} popover="manual" dir="auto" role={exportFailed ? 'alert' : 'status'}>{notice}</div>
 </header>
 
 {#if previewTarget}
@@ -435,13 +486,16 @@
   .plugin-button span { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .popover-empty { padding: 6px 8px; color: var(--muted); font-size: var(--fs-12); }
 
-  .docked .export-notice { inset-block-start: 8px; inset-inline: calc(100% + 6px) auto; inline-size: max-content; }
-  .docked.onRight .export-notice { inset-inline: auto calc(100% + 6px); }
   .export-notice {
-    position: absolute;
-    z-index: 1;
-    inset-block-start: calc(100% + 6px);
-    inset-inline-end: 8px;
+    position: fixed;
+    inset: auto;
+    z-index: 20;
+    margin: 0;
+    border: 0;
+    padding: 0;
+    background: transparent;
+    color: inherit;
+    inline-size: max-content;
     max-inline-size: min(28rem, calc(100vw - 16px));
     overflow-wrap: anywhere;
     pointer-events: none;

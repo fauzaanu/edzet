@@ -37,18 +37,36 @@
     field?.select()
   }
 
-  function finishRename(save: boolean) {
+  function finishRename(save: boolean, fromBlur: boolean) {
     if (renaming === null) return
     if (save) {
       const error = ctl.renameSheet(renaming, draft)
       if (error) {
-        problem = error
+        ctl.notice = error
+        if (fromBlur) {
+          renaming = null
+          problem = ''
+        } else {
+          problem = error
+        }
         return
       }
     }
     renaming = null
     problem = ''
-    onselect()
+    if (!fromBlur) onselect()
+  }
+
+  function renameKeydown(event: KeyboardEvent) {
+    if (event.isComposing || event.keyCode === 229) return
+    if (event.key === 'Enter') {
+      event.preventDefault()
+      finishRename(true, false)
+    } else if (event.key === 'Escape') {
+      event.preventDefault()
+      event.stopPropagation()
+      finishRename(false, false)
+    }
   }
 
   function keydown(event: KeyboardEvent, index: number) {
@@ -86,8 +104,8 @@
       {#if renaming === index}
         <input bind:this={field} class="rename" dir="auto" bind:value={draft} aria-label="Sheet name" aria-invalid={!!problem}
           title={problem || 'Enter to rename, Escape to cancel'}
-          onkeydown={event => { if (event.key === 'Enter') { event.preventDefault(); finishRename(true) } else if (event.key === 'Escape') { event.preventDefault(); finishRename(false) } }}
-          onblur={() => finishRename(true)} />
+          onkeydown={renameKeydown}
+          onblur={() => finishRename(true, true)} />
       {:else}
         <button type="button" class="tab" class:ai-glow={glow?.has(index)} data-ai={glow?.get(index)} role="tab" data-tab={index} aria-selected={index === ctl.sheetIndex} tabindex={index === ctl.sheetIndex ? 0 : -1}
           draggable={!ctl.locked} title="Double-click to rename; Alt+arrow keys to move"
@@ -114,7 +132,6 @@
   <button type="button" class="icon ghost" title="Add sheet" aria-label="Add sheet" disabled={ctl.locked} onclick={() => { ctl.addSheet(); onselect() }}>
     <Plus size={14} strokeWidth={1.75} />
   </button>
-  {#if problem}<p class="problem" role="alert">{problem}</p>{/if}
 </div>
 
 {#if deleting !== null}
@@ -174,7 +191,6 @@
   .tab:hover:not([aria-selected="true"]) { background: var(--pill); color: var(--ink); }
   .rename { flex: none; inline-size: min(10rem, 100%); min-block-size: 22px; padding-block: 0; border-radius: var(--r-chip); font-size: var(--fs-13); }
   .rename[aria-invalid="true"] { background: var(--danger-tint); color: var(--danger); }
-  .problem { margin: 0; color: var(--danger); font-size: var(--fs-12); }
   .menu { display: flex; flex-direction: column; }
   @media print { .sheet-tabs { display: none; } }
 </style>

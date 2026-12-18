@@ -338,7 +338,7 @@
     paletteOpen,
     updateModalOpen: updates.modalOpen,
     pageStylesOpen,
-    contextMenuOpen: contextMenu.occludesBrowser,
+    contextMenuOpen: Boolean(contextMenu.current),
     pluginModalOpen,
     chatOverlayOpen: false,
   }))
@@ -912,10 +912,17 @@
   const updateModal = lazy(() => import('./lib/updater/UpdateModal.svelte'))
   const loadFailed = (cause: unknown) => { studio.error = errorMessage(cause) }
   $effect(() => {
-    if (panel) void dialogs[panel].load().catch(loadFailed)
+    const requested = panel
+    if (requested) void dialogs[requested].load().catch(cause => {
+      if (panel === requested) panel = null
+      loadFailed(cause)
+    })
   })
   $effect(() => {
-    if (updates.modalOpen) void updateModal.load().catch(loadFailed)
+    if (updates.modalOpen) void updateModal.load().catch(cause => {
+      if (updates.modalOpen) updates.close()
+      loadFailed(cause)
+    })
   })
   $effect(() => {
     if (studioView) void studioComponents[studioView].load().catch(loadFailed)
@@ -933,10 +940,16 @@
     if (rightPanel?.id === 'dictionary') void dictionaryPanel.load().catch(loadFailed)
   })
   $effect(() => {
-    if (paletteOpen) void commandPalette.load().catch(loadFailed)
+    if (paletteOpen) void commandPalette.load().catch(cause => {
+      paletteOpen = false
+      loadFailed(cause)
+    })
   })
   $effect(() => {
-    if (pageStylesOpen) void pageStyles.load().catch(loadFailed)
+    if (pageStylesOpen) void pageStyles.load().catch(cause => {
+      editor.pageSetup = null
+      loadFailed(cause)
+    })
   })
 
   const titles = $derived({
@@ -1186,6 +1199,13 @@
   })
 
   let holdToTalkActive = false
+  let chatSidebarWidth = $state(0)
+  let canvasNoticesWidth = $state(0)
+  const overlayChatInset = $derived(
+    chatOverlay && layout.rightOpen && canvasNoticesWidth - chatSidebarWidth >= 260
+      ? chatSidebarWidth
+      : 0,
+  )
 
   $effect(() => {
     if (voice.phase === 'idle') holdToTalkActive = false
@@ -1200,7 +1220,7 @@
 
   function shortcuts(event: KeyboardEvent) {
     if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return
-    if (event.key === 'Escape' && voice.active) {
+    if (event.key === 'Escape' && voice.active && !document.querySelector('dialog:modal, :popover-open')) {
       event.preventDefault()
       event.stopPropagation()
       holdToTalkActive = false
@@ -1305,6 +1325,9 @@
 {/snippet}
 
 <svelte:window bind:innerWidth={windowWidth} onkeydown={shortcuts} onkeyup={handleKeyup} onblur={releaseHoldToTalk} oncontextmenu={event => {
+  if (contextMenu.current && !(event.target instanceof Element && event.target.closest('.context-menu'))) {
+    contextMenu.close(false)
+  }
   // Text fields keep the native editing menu; other surfaces offer their own menus.
   if (!(event.target instanceof Element) || !event.target.closest('input, textarea, [contenteditable="true"]')) event.preventDefault()
 }} />
@@ -1318,43 +1341,7 @@
   style:--writing-size={settings.appearance.fontSize + 'px'}
   style:--writing-leading={String(settings.appearance.lineHeight)}>
   <div class="workspace-region">
-    {#if exported && exportToast.component}
-      {#key exported}
-        <exportToast.component file={exported} {platform} onclose={() => { exported = null }} />
-      {/key}
-    {/if}
-    {#if plugins.safeMode.active}
-      <div class="safe-mode" role="status">
-        <ShieldAlert size={15} aria-hidden="true" />
-        <span class="safe-mode-label">Safe Mode</span>
-        <span class="safe-mode-text">
-          {plugins.safeMode.reason === 'crash_guard' ? 'Edzet did not start cleanly twice. Added plugins are paused.' : 'Added plugins are paused.'}
-        </span>
-        <button type="button" class="ghost sm" title="Review plugins in Plugins Studio" onclick={() => { studioView = 'plugins' }}>Open Plugins</button>
-        <button type="button" class="ghost sm" title="Resume the paused plugins now" disabled={leavingSafeMode} onclick={() => void exitSafeMode()}>Exit Safe Mode</button>
-      </div>
-    {/if}
     <AppearanceRequests />
-    <PluginToasts />
-    <VoiceBar />
-    {#if plugins.activePublish}
-      {@const job = plugins.activePublish}
-      <div class="publish-strip" role="status" aria-live="polite">
-        <span class="publish-label" dir="auto">{job.label}</span>
-        <span class="publish-state" dir="auto">
-          {job.status === 'running' ? (job.message || 'Publishing') + (job.fraction !== null ? ' · ' + Math.round(job.fraction * 100) + '%' : '')
-            : job.status === 'done' ? job.message || 'Published' : job.status === 'failed' ? job.message || 'Publishing failed' : 'Cancelled'}
-        </span>
-        {#if job.status === 'done' && job.url}<span class="publish-url" dir="ltr" title={job.url}>{job.url}</span>{/if}
-        {#if job.status === 'running'}
-          <button type="button" class="ghost sm" title="Cancel publishing" onclick={() => job.cancel()}>Cancel</button>
-        {:else}
-          <button type="button" class="ghost sm icon" aria-label="Dismiss" title="Dismiss" onclick={() => plugins.dismissPublish()}>
-            <X size={14} strokeWidth={1.75} />
-          </button>
-        {/if}
-      </div>
-    {/if}
     <!-- Docks, the centre column and chat. Studio views show inside the centre column, never over the sidebars. -->
     <div class="workspace-scroll" dir="ltr">
       <div class="workspace" role="presentation" style:min-inline-size={workspaceMinWidth + 'px'} bind:this={workspaceSurface} ondragover={dragOver} ondrop={dropPanel}
@@ -1522,6 +1509,46 @@
                     </div>
                   {/if}
                 </div>
+                {#if plugins.safeMode.active}
+                  <div class="safe-mode" role="status" style:--overlay-chat-inset={overlayChatInset + 'px'}>
+                    <ShieldAlert size={15} aria-hidden="true" />
+                    <span class="safe-mode-label">Safe Mode</span>
+                    <span class="safe-mode-text">
+                      {plugins.safeMode.reason === 'crash_guard' ? 'Edzet did not start cleanly twice. Added plugins are paused.' : 'Added plugins are paused.'}
+                    </span>
+                    <button type="button" class="ghost sm" title="Review plugins in Plugins Studio" onclick={() => { studioView = 'plugins' }}>Open Plugins</button>
+                    <button type="button" class="ghost sm" title="Resume the paused plugins now" disabled={leavingSafeMode} onclick={() => void exitSafeMode()}>Exit Safe Mode</button>
+                  </div>
+                {/if}
+                <div class="canvas-notices-anchor" bind:clientWidth={canvasNoticesWidth} style:--overlay-chat-inset={overlayChatInset + 'px'}>
+                  <div class="canvas-notices">
+                    <PluginToasts />
+                    {#if exported && exportToast.component}
+                      {#key exported}
+                        <exportToast.component file={exported} {platform} onclose={() => { exported = null }} />
+                      {/key}
+                    {/if}
+                    <VoiceBar />
+                    {#if plugins.activePublish}
+                      {@const job = plugins.activePublish}
+                      <div class="publish-strip" role="status" aria-live="polite">
+                        <span class="publish-label" dir="auto">{job.label}</span>
+                        <span class="publish-state" dir="auto">
+                          {job.status === 'running' ? (job.message || 'Publishing') + (job.fraction !== null ? ' · ' + Math.round(job.fraction * 100) + '%' : '')
+                            : job.status === 'done' ? job.message || 'Published' : job.status === 'failed' ? job.message || 'Publishing failed' : 'Cancelled'}
+                        </span>
+                        {#if job.status === 'done' && job.url}<span class="publish-url" dir="ltr" title={job.url}>{job.url}</span>{/if}
+                        {#if job.status === 'running'}
+                          <button type="button" class="ghost sm" title="Cancel publishing" onclick={() => job.cancel()}>Cancel</button>
+                        {:else}
+                          <button type="button" class="ghost sm icon" aria-label="Dismiss" title="Dismiss" onclick={() => plugins.dismissPublish()}>
+                            <X size={14} strokeWidth={1.75} />
+                          </button>
+                        {/if}
+                      </div>
+                    {/if}
+                  </div>
+                </div>
                 {#if followOffer && followOffer.projectId === studio.projectId && followToast.component}
                   {@const offer = followOffer}
                   <followToast.component title={offer.title} kind={offer.kind} created={offer.created}
@@ -1553,7 +1580,7 @@
 
     <!-- One full-height right sidebar: Chat, or a right-side panel in its place at the same width.
          Chat stays mounted while collapsed or covered, keeping active turns and subscriptions alive. -->
-    <div class="chat-sidebar" class:open={layout.rightOpen} class:overlay={chatOverlay} style:--rail-width={railWidth + 'px'}>
+    <div class="chat-sidebar" class:open={layout.rightOpen} class:overlay={chatOverlay} bind:clientWidth={chatSidebarWidth} style:--rail-width={railWidth + 'px'}>
       {#if rightPanel?.id === 'files'}{@render workspaceTools()}{/if}
       <BottomChat bind:this={chat} open={chatOpen} sidebarOpen={layout.rightOpen}
         canvasWidth={browserWorkspace ? BROWSER_COMFORT_MIN : undefined} reservedWidth={chatOverlay ? railWidth + rightToolWidth : dockWidth} overlay={chatOverlay}
@@ -1641,11 +1668,11 @@
 
   {#if panel}
     <Modal title={titles[panel]} onclose={close}>
-      {#if panel === 'settings'}{#if dialogs.settings.component}<dialogs.settings.component initialSection={settingsInitialSection} ondone={close} onopenappearance={() => { close(); showAppearance() }} />{/if}
-      {:else if panel === 'templates'}{#if dialogs.templates.component}<dialogs.templates.component oncreated={() => void created()} />{/if}
+      {#if panel === 'settings'}{#if dialogs.settings.component}<dialogs.settings.component initialSection={settingsInitialSection} ondone={close} onopenappearance={() => { close(); showAppearance() }} />{:else}<p class="modal-loading" role="status">Loading…</p>{/if}
+      {:else if panel === 'templates'}{#if dialogs.templates.component}<dialogs.templates.component oncreated={() => void created()} />{:else}<p class="modal-loading" role="status">Loading…</p>{/if}
       {:else if panel === 'setup'}{#if dialogs.setup.component}<dialogs.setup.component focusHarness={setupFocusHarness}
-          onopenplugins={() => { close(); studioView = 'plugins' }} />{/if}
-      {:else if panel === 'mcp'}{#if dialogs.mcp.component}<dialogs.mcp.component />{/if}
+          onopenplugins={() => { close(); studioView = 'plugins' }} />{:else}<p class="modal-loading" role="status">Loading…</p>{/if}
+      {:else if panel === 'mcp'}{#if dialogs.mcp.component}<dialogs.mcp.component />{:else}<p class="modal-loading" role="status">Loading…</p>{/if}
       {:else if panel === 'mailmerge' && editor.draft && !isPresentation && !isSpreadsheet && !isCanvas}
         {#if dialogs.mailmerge.component}
           <dialogs.mailmerge.component
@@ -1656,8 +1683,9 @@
             onconfigured={() => { if (editor.draft) void editor.reconcile(editor.draft.document.id) }}
             onclose={close}
           />
-        {/if}
-      {:else if dialogs.conflict.component}<dialogs.conflict.component ondone={close} />{/if}
+        {:else}<p class="modal-loading" role="status">Loading…</p>{/if}
+      {:else if dialogs.conflict.component}<dialogs.conflict.component ondone={close} />
+      {:else}<p class="modal-loading" role="status">Loading…</p>{/if}
     </Modal>
   {/if}
 </div>
@@ -1669,9 +1697,9 @@
   .chat-sidebar { flex: none; display: flex; min-block-size: 0; max-inline-size: 100%; }
   .chat-sidebar:not(.open) { display: none; }
   /* Narrow windows, or docks that leave the canvas too little room: chat overlays the workspace instead of squeezing it. */
-  .chat-sidebar.overlay { position: absolute; z-index: 4; inset-block: 0; inset-inline-end: var(--rail-width, 0px); box-shadow: var(--raise-popover); }
+  .chat-sidebar.overlay { position: absolute; z-index: 4; inset-block: 0; inset-inline-end: var(--rail-width, 0px); max-inline-size: calc(100% - var(--rail-width, 0px)); box-shadow: var(--raise-popover); }
   @media (max-width: 900px) {
-    .chat-sidebar { position: absolute; z-index: 4; inset-block: 0; inset-inline-end: var(--rail-width, 0px); box-shadow: var(--raise-popover); }
+    .chat-sidebar { position: absolute; z-index: 4; inset-block: 0; inset-inline-end: var(--rail-width, 0px); max-inline-size: calc(100% - var(--rail-width, 0px)); box-shadow: var(--raise-popover); }
   }
   /* The far-right rail switches the right sidebar between Chat and right-side panels. */
   .right-rail {
@@ -1718,7 +1746,7 @@
 
   /* The canvas column holds the desk and the status strip. */
   .canvas-column { flex: 1 1 0; min-inline-size: 0; min-block-size: 0; display: flex; flex-direction: column; }
-  .canvas-stage { flex: 1; min-inline-size: 0; min-block-size: 0; display: flex; flex-direction: column;
+  .canvas-stage { position: relative; isolation: isolate; flex: 1; min-inline-size: 0; min-block-size: 0; display: flex; flex-direction: column;
     container-type: inline-size; container-name: canvas; }
   /* Plugins, Benchmark and any later studio view: the main content area under the top bar, between the sidebars. */
   .studio-stage { flex: 1; min-inline-size: 0; min-block-size: 0; display: flex; flex-direction: column; background: var(--frame); }
@@ -1825,19 +1853,32 @@
   .plugin-view-error { margin: 10px; padding: 8px 10px; border-radius: 8px; background: var(--danger-tint); color: var(--danger); }
   @media print { .plugin-view { display: none; } }
 
-  .publish-strip { position: absolute; z-index: 5; inset-block-end: 12px; inset-inline-start: 50%; transform: translateX(-50%);
-    display: flex; align-items: center; gap: 10px; max-inline-size: min(560px, calc(100% - 24px)); padding: 6px 6px 6px 12px;
+  .canvas-notices-anchor { position: relative; flex: none; inline-size: 100%; block-size: 0; z-index: 5; pointer-events: none; }
+  .canvas-notices {
+    position: absolute;
+    inset-block-end: 12px;
+    inset-inline: 12px calc(12px + var(--overlay-chat-inset, 0px));
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+    pointer-events: none;
+  }
+  .canvas-stage:has(.canvas-workspace:not([hidden]) :global(.studio-status)) .canvas-notices { inset-block-end: 40px; }
+  .canvas-stage:has(.canvas-workspace:not([hidden]) :global(#document-tools)) .canvas-notices { inset-block-end: 82px; }
+  .publish-strip { position: relative; flex: none; pointer-events: auto;
+    display: flex; align-items: center; gap: 10px; max-inline-size: min(560px, 100%); padding: 6px 6px 6px 12px;
     border-radius: 10px; background: var(--surface); box-shadow: var(--raise-1), 0 0 0 1px var(--line); font-size: var(--fs-13); }
   .publish-label { font-weight: 600; }
-  .safe-mode { position: absolute; z-index: 5; inset-block-start: 52px; inset-inline-start: 50%; transform: translateX(-50%);
-    display: flex; align-items: center; gap: 8px; max-inline-size: min(640px, calc(100% - 24px)); padding: 5px 6px 5px 10px;
+  .safe-mode { position: absolute; z-index: 5; inset-block-start: 12px; inset-inline: 12px calc(12px + var(--overlay-chat-inset, 0px)); margin-inline: auto; inline-size: fit-content;
+    display: flex; align-items: center; gap: 8px; max-inline-size: min(640px, calc(100% - 24px - var(--overlay-chat-inset, 0px))); padding: 5px 6px 5px 10px;
     border-radius: 10px; background: var(--surface); box-shadow: var(--raise-1), 0 0 0 1px var(--line); font-size: var(--fs-13); }
   .safe-mode :global(svg) { flex: none; }
   .safe-mode-label { flex: none; font-weight: 600; }
   .safe-mode-text { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
   .safe-mode button { flex: none; }
   @media (max-width: 720px) { .safe-mode-text { display: none; } }
-  @media print { .safe-mode { display: none; } }
+  @media print { .safe-mode, .canvas-notices-anchor { display: none; } }
   .publish-state, .publish-url { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
 
   /* DockPanel owns its chrome tone and inner hairline. */
@@ -1854,4 +1895,5 @@
     border-radius: 6px;
     background: var(--selection);
   }
+  .modal-loading { margin: 0; padding: 24px 0; color: var(--muted); font-size: var(--fs-13); text-align: center; }
 </style>

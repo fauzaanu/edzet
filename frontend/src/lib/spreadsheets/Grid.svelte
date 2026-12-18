@@ -52,9 +52,12 @@
   let dragging = false
   let filling = false
   let dragRect: DOMRect | null = null
+  let activePointerId: number | null = null
   let fillEnd = $state<Cell | null>(null)
   let filterField = $state<HTMLInputElement>()
-  let filterMenu = $state<{ col: number; values: string[]; checked: Set<string>; contains: string } | null>(null)
+  let filterMenuEl = $state<HTMLDivElement>()
+  let filterMenu = $state<{ sheet: number; col: number; values: string[]; checked: Set<string>; contains: string } | null>(null)
+  const supportsFieldSizing = typeof CSS !== 'undefined' && typeof CSS.supports === 'function' && CSS.supports('field-sizing', 'content')
 
   const sheet = $derived(ctl.sheet)
   const rtl = $derived(ctl.rtl)
@@ -157,6 +160,50 @@
     void tick().then(() => reveal(cell))
   })
 
+  function sizeInput() {
+    if (!input || supportsFieldSizing) return
+    if (!editing) {
+      input.style.inlineSize = ''
+      input.style.blockSize = ''
+      return
+    }
+    const maxInline = Math.max(box.width, Math.floor(viewWidth * 0.6))
+    input.style.inlineSize = box.width + 'px'
+    input.style.blockSize = box.height + 'px'
+    const nextWidth = Math.min(maxInline, Math.max(box.width, input.scrollWidth))
+    input.style.inlineSize = nextWidth + 'px'
+    const nextHeight = Math.max(box.height, input.scrollHeight)
+    input.style.blockSize = nextHeight + 'px'
+  }
+
+  $effect(() => {
+    if (supportsFieldSizing) return
+    void editing?.value
+    void box.width
+    void box.height
+    void viewWidth
+    void tick().then(sizeInput)
+  })
+
+  $effect(() => {
+    const currentSheet = ctl.sheetIndex
+    const locked = ctl.locked
+    const activeFilter = filter
+    if (filterMenu && (locked || !activeFilter || filterMenu.sheet !== currentSheet || filterMenu.col < activeFilter.range.start.col || filterMenu.col > activeFilter.range.end.col)) {
+      filterMenu = null
+    }
+  })
+
+  $effect(() => {
+    if (!filterMenu) return
+    document.addEventListener('pointerdown', dismissFilter, true)
+    document.addEventListener('focusin', dismissFilter, true)
+    return () => {
+      document.removeEventListener('pointerdown', dismissFilter, true)
+      document.removeEventListener('focusin', dismissFilter, true)
+    }
+  })
+
   const filled = (cell: Cell) => !!ctl.raw(cell)
 
   function keydown(event: KeyboardEvent) {
@@ -212,8 +259,7 @@
       return
     }
     if (key === 'Escape') {
-      filling = false
-      fillEnd = null
+      clearPointerState()
       ctl.notice = ''
       filterMenu = null
       return
@@ -274,9 +320,11 @@
         return
       }
       ctl.startEdit(input.value, 'enter')
+      sizeInput()
       return
     }
     ctl.editing.value = input.value
+    sizeInput()
   }
 
   function compositionstart() {
@@ -313,8 +361,25 @@
     return cellAtPoint(cols, rows, inline, block, scroll, frozen, frozenWidth, frozenHeight)
   }
 
+  function clearPointerState() {
+    if (activePointerId !== null && scroller?.hasPointerCapture?.(activePointerId)) {
+      try { scroller.releasePointerCapture(activePointerId) } catch {}
+    }
+    dragging = false
+    filling = false
+    resizing = null
+    dragRect = null
+    fillEnd = null
+    activePointerId = null
+  }
+
+  function lostpointercapture(event: PointerEvent) {
+    if (activePointerId === null || event.pointerId !== activePointerId) return
+    clearPointerState()
+  }
+
   function pointerdown(event: PointerEvent) {
-    if (event.button !== 0 || !(event.target instanceof Element)) return
+    if (event.button !== 0 || activePointerId !== null || !(event.target instanceof Element)) return
     if (event.target.closest('.resize, .filter-button, .filter-menu, .list-pick, textarea')) return
     dragRect = scroller?.getBoundingClientRect() ?? null
     const cell = cellFrom(event)
@@ -330,6 +395,7 @@
     focus()
     if (event.target.closest('.fill-handle')) {
       filling = true
+      activePointerId = event.pointerId
       scroller?.setPointerCapture(event.pointerId)
       return
     }
@@ -346,10 +412,12 @@
       ctl.selection = event.shiftKey ? { anchor: ctl.selection.anchor, active: cell } : at(cell)
     }
     dragging = true
+    activePointerId = event.pointerId
     ;(event.currentTarget as HTMLElement).setPointerCapture(event.pointerId)
   }
 
   function pointermove(event: PointerEvent) {
+    if (activePointerId === null || event.pointerId !== activePointerId) return
     if (resizing) {
       const delta = (resizing.axis === 'col' ? event.clientX : event.clientY) - resizing.start
       resizing.current = Math.max(16, resizing.size + (resizing.axis === 'col' && rtl ? -delta : delta))
@@ -380,32 +448,32 @@
   }
 
   function pointerup(event: PointerEvent) {
-    dragging = false
-    dragRect = null
-    if (filling) {
+    if (activePointerId === null || event.pointerId !== activePointerId) return
+    const shouldCommit = event.type === 'pointerup'
+    const wasFilling = filling
+    const activeFillEnd = fillEnd
+    const activeResize = resizing
+    const startRange = range
+    clearPointerState()
+    if (wasFilling && activeFillEnd && shouldCommit && !ctl.locked) {
       // Extend only the outer row or column, preserving the original selection.
-      if (fillEnd && event.type === 'pointerup' && !ctl.locked) {
-        const down = fillEnd.row > range.end.row
-        const start = down ? { ...range.start, row: range.end.row } : { ...range.start, col: range.end.col }
-        ctl.commit(fill(ctl.wb, ctl.sheetIndex, { start, end: fillEnd }, down ? 'down' : 'right'))
-        ctl.selection = { anchor: range.start, active: fillEnd }
-      }
-      filling = false
-      fillEnd = null
+      const down = activeFillEnd.row > startRange.end.row
+      const start = down ? { ...startRange.start, row: startRange.end.row } : { ...startRange.start, col: startRange.end.col }
+      ctl.commit(fill(ctl.wb, ctl.sheetIndex, { start, end: activeFillEnd }, down ? 'down' : 'right'))
+      ctl.selection = { anchor: startRange.start, active: activeFillEnd }
     }
-    if (resizing) {
-      const { axis, index, current, size } = resizing
-      resizing = null
-      if (current !== size) ctl.resize(axis, index, current)
+    if (activeResize && shouldCommit && activeResize.current !== activeResize.size) {
+      ctl.resize(activeResize.axis, activeResize.index, activeResize.current)
     }
   }
 
   function startResize(event: PointerEvent, axis: 'row' | 'col', index: number) {
     event.preventDefault()
     event.stopPropagation()
-    if (ctl.locked) return
+    if (ctl.locked || activePointerId !== null) return
     const size = axis === 'col' ? cols.size(index) : rows.size(index)
     resizing = { axis, index, start: axis === 'col' ? event.clientX : event.clientY, size, current: size }
+    activePointerId = event.pointerId
     scroller?.setPointerCapture(event.pointerId)
   }
 
@@ -428,20 +496,26 @@
   // --------------------------------------------------------------- filter
 
   function openFilter(col: number) {
-    if (!filter) return
-    if (filterMenu?.col === col) {
+    if (!filter || ctl.locked) return
+    if (filterMenu?.col === col && filterMenu.sheet === ctl.sheetIndex) {
       filterMenu = null
       focus()
       return
     }
     const values = columnValues(filter.range, col, cell => ctl.display(cell))
     const current = filter.columns.find(c => c.col === col)
-    filterMenu = { col, values, checked: new Set(current?.values ?? values), contains: current?.contains ?? '' }
+    filterMenu = { sheet: ctl.sheetIndex, col, values, checked: new Set(current?.values ?? values), contains: current?.contains ?? '' }
     void tick().then(() => filterField?.focus())
   }
 
+  function isInsideFilter(event: Event): boolean {
+    const path = event.composedPath()
+    if (filterMenuEl && path.includes(filterMenuEl)) return true
+    return path.some(node => node instanceof Element && (node.classList.contains('filter-menu') || node.classList.contains('filter-button')))
+  }
+
   function dismissFilter(event: Event) {
-    if (filterMenu && event.target instanceof Element && !event.target.closest('.filter-menu, .filter-button')) filterMenu = null
+    if (filterMenu && !isInsideFilter(event)) filterMenu = null
   }
 
   function applyFilter() {
@@ -528,12 +602,12 @@
   </div>
 {/snippet}
 
-<svelte:window onpointerdown={dismissFilter} onfocusin={dismissFilter} />
+<svelte:window onblur={clearPointerState} />
 
 <div class="grid" dir={rtl ? 'rtl' : 'ltr'} class:locked={ctl.locked} bind:clientWidth={viewWidth} bind:clientHeight={viewHeight}>
   <div class="scroller" bind:this={scroller} {onscroll} role="grid" tabindex="-1" aria-label={(sheet?.name ?? 'Sheet') + ' grid'}
     aria-rowcount={extentRows} aria-colcount={extentCols} aria-multiselectable="true"
-    onpointerdown={pointerdown} onpointermove={pointermove} onpointerup={pointerup} onpointercancel={pointerup} ondblclick={dblclick}>
+    onpointerdown={pointerdown} onpointermove={pointermove} onpointerup={pointerup} onpointercancel={pointerup} onlostpointercapture={lostpointercapture} ondblclick={dblclick}>
     <div class="sizer" style:inline-size={totalWidth + 'px'} style:block-size={totalHeight + 'px'}>
       <div class="viewport" style:inline-size={viewWidth + 'px'} style:block-size={viewHeight + 'px'}>
         {@render pane('main', mainRows, mainCols, HEADER_WIDTH + frozenWidth, HEADER_HEIGHT + frozenHeight, mainWidth, mainHeight)}
@@ -556,9 +630,12 @@
           style:right={rtl ? box.inline + 'px' : undefined} style:left={rtl ? undefined : box.inline + 'px'} style:top={box.block + 'px'}
           style:min-inline-size={box.width + 'px'} style:min-block-size={box.height + 'px'}></textarea>
 
-        {#if listRule?.type === 'list' && !editing && !ctl.locked}
+        {#if listRule?.type === 'list' && !editing && !ctl.locked && box.width > 0}
+          {@const pickWidth = Math.min(22, box.width)}
           <select class="list-pick" aria-label={'Choose a value for ' + cellRef(active)} title="Choose a value"
-            style:inset-inline-start={box.inline + box.width - 22 + 'px'} style:top={box.block + 'px'} style:block-size={box.height + 'px'}
+            style:inset-inline-start={box.inline + Math.max(0, box.width - pickWidth) + 'px'}
+            style:inline-size={pickWidth + 'px'}
+            style:top={box.block + 'px'} style:block-size={box.height + 'px'}
             value="" onchange={event => { ctl.setInput(active, event.currentTarget.value); focus() }}>
             <option value="" disabled>Choose</option>
             {#each listRule.values ?? [] as option (option)}<option value={option}>{option}</option>{/each}
@@ -571,7 +648,7 @@
   {#if filterMenu}
     {@const menu = filterMenu}
     {@const anchor = cellBox(cols, rows, { row: filter?.range.start.row ?? 0, col: menu.col }, scroll, frozen)}
-    <div class="filter-menu" role="dialog" tabindex="-1" dir="ltr" aria-label={'Filter column ' + columnName(menu.col)}
+    <div bind:this={filterMenuEl} class="filter-menu" role="dialog" tabindex="-1" dir="ltr" aria-label={'Filter column ' + columnName(menu.col)}
       style:--anchor={(rtl ? viewWidth - anchor.inline - anchor.width : anchor.inline + anchor.width) + 'px'}
       style:--below={anchor.block + anchor.height + 4 + 'px'}
       onkeydown={event => { if (event.key === 'Escape' && !event.isComposing) { event.preventDefault(); filterMenu = null; focus() } }}>
@@ -712,6 +789,9 @@
     outline: none;
   }
   .cell-input.open { opacity: 1; pointer-events: auto; box-shadow: inset 0 0 0 2px var(--accent-solid), var(--raise-1); }
+  @supports not (field-sizing: content) {
+    .cell-input { overflow: auto; }
+  }
   .list-pick {
     position: absolute;
     z-index: 2;

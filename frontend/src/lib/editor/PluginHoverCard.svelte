@@ -36,6 +36,9 @@
   // When actions, phrase alternatives, or an active AI lookup are present it
   // becomes interactive so the pointer can move in without collapsing the card.
   import { LoaderCircle, Square } from '@lucide/svelte'
+  import { untrack } from 'svelte'
+  import { browserFeature } from '../browser/feature.svelte'
+  import { browserStore } from '../stores/browser.svelte'
   import { showInTopLayer } from './slash'
 
   let {
@@ -68,7 +71,14 @@
   )
   const left = $derived(Math.max(8, Math.min(x - width / 2, viewportWidth - width - 8)))
   // Below the pointer, or above it when there is no room below.
-  const top = $derived(y + 12 + height <= viewportHeight - 8 || y - 10 - height < 8 ? y + 12 : y - 10 - height)
+  const top = $derived(y + 12 + height <= viewportHeight - 8 || y - 10 - height < 8
+    ? Math.min(y + 12, Math.max(8, viewportHeight - height - 8))
+    : Math.max(8, y - 10 - height))
+
+  $effect(() => {
+    if (!browserFeature.enabled) return
+    return untrack(() => browserStore.pushOverlay())
+  })
 </script>
 
 <svelte:window bind:innerWidth={viewportWidth} bind:innerHeight={viewportHeight} />

@@ -376,3 +376,35 @@ test('file metrics count stored slides, cells by sheet, browser pages and readab
   assert.equal(fileLanguage('123', ''), undefined)
   assert.equal(fileLanguage('日本語', ''), undefined)
 })
+
+test('wave 4A slides fixes keep filmstrip containment, IME guards, canvas drag/edit safety, and selectable findings', () => {
+  const workspace = readFileSync(new URL('../src/lib/presentations/PresentationWorkspace.svelte', import.meta.url), 'utf8')
+  const canvas = readFileSync(new URL('../src/lib/presentations/SlideCanvas.svelte', import.meta.url), 'utf8')
+  const check = readFileSync(new URL('../src/lib/presentations/DesignCheckPopover.svelte', import.meta.url), 'utf8')
+
+  // H17: filmstrip shrinks cleanly, thumbnails avoid paint containment clipping, drop indicator stays inside bounds.
+  assert.match(workspace, /\.filmstrip-pane\s*\{[^}]*min-block-size:\s*0;/)
+  assert.match(workspace, /li\[role="option"\]\s*\{[^}]*contain:\s*layout style;[^}]*contain-intrinsic-block-size:\s*auto var\(--thumb-block-size,/)
+  assert.doesNotMatch(workspace, /li\[role="option"\]\s*\{[^}]*contain:[^;]*paint/)
+  assert.match(workspace, /\.sorter li\[role="option"\]\s*\{[^}]*contain-intrinsic-block-size:\s*auto var\(--sorter-block-size,/)
+  assert.match(workspace, /\.drop-target::before\s*\{[^}]*inset-block-start:\s*0;/)
+  // Section rename guards IME composition and isolates Escape.
+  assert.match(workspace, /renamingSectionTitle[\s\S]*?e\.isComposing \|\| e\.keyCode === 229[\s\S]*?e\.preventDefault\(\); e\.stopPropagation\(\); renamingSectionId = null/)
+  // Format bar buttons keep focus on the active canvas textarea.
+  assert.match(workspace, /class="format-bar"[^>]*\n\s*onmousedown=\{event => \{ if \(\(event\.target as HTMLElement\)\.closest\('button'\)\) event\.preventDefault\(\) \}\}/)
+
+  // SlideCanvas: focusout across stage + format-bar ends inline edit when leaving both.
+  assert.match(canvas, /document\.addEventListener\('focusout', onFocusOut\)/)
+  assert.match(canvas, /stage\?\.contains\(next\) \|\| formatBar\?\.contains\(next\)/)
+  // Drag tracks pointerId and cleans up on lostpointercapture + window blur.
+  assert.match(canvas, /type Drag = \{ pointerId: number;/)
+  assert.match(canvas, /if \(!drag \|\| drag\.pointerId !== event\.pointerId\) return/)
+  assert.match(canvas, /onlostpointercapture=\{event => \{ if \(drag\?\.pointerId === event\.pointerId\) cancelDrag\(\) \}\}/)
+  assert.match(canvas, /<svelte:window onblur=\{cancelDrag\} \/>/)
+  // Inline text / table editing guards IME composition.
+  assert.match(canvas, /function editKeys\(event: KeyboardEvent\)\s*\{\s*if \(event\.isComposing \|\| event\.keyCode === 229\) return/)
+
+  // DesignCheckPopover: finding body and suggestion text allow selection.
+  assert.match(check, /class="finding-body" data-selectable/)
+  assert.match(check, /\.finding-body\s*\{[^}]*-webkit-user-select:\s*text;[^}]*user-select:\s*text;/)
+})

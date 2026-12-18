@@ -1086,7 +1086,9 @@
             <FolderPlus size={13} strokeWidth={1.75} /><span>Section</span>
           </button>
         </div>
-        <ol class="filmstrip" bind:this={filmstrip} bind:contentRect={stripBox} style:--number-gutter={numberGutter + 'px'} role="listbox" aria-label="Slides" tabindex="0"
+        <ol class="filmstrip" bind:this={filmstrip} bind:contentRect={stripBox} style:--number-gutter={numberGutter + 'px'}
+          style:--thumb-block-size={thumbnailHeight > 0 ? Math.round(thumbnailHeight + 10) + 'px' : undefined}
+          role="listbox" aria-label="Slides" tabindex="0"
           aria-activedescendant={deck.slides[deckEditor.current] ? `slide-${deck.slides[deckEditor.current].id}` : undefined}>
           {#if sectionedSlides}
             {#each sectionedSlides.sections as sec (sec.id)}
@@ -1101,7 +1103,11 @@
                   {#if renamingSectionId === sec.id}
                     <input class="section-rename" dir="auto" aria-label="Section title" bind:value={renamingSectionTitle}
                       onblur={() => commitRenameSection(sec.id)}
-                      onkeydown={e => { if (e.key === 'Enter') commitRenameSection(sec.id); if (e.key === 'Escape') renamingSectionId = null }} />
+                      onkeydown={e => {
+                        if (e.isComposing || e.keyCode === 229) return
+                        if (e.key === 'Enter') { e.preventDefault(); commitRenameSection(sec.id) }
+                        else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); renamingSectionId = null }
+                      }} />
                   {:else}
                     <button type="button" class="section-title" dir="auto" title={sec.title + ' · Double-click to rename section'}
                       ondblclick={() => startRenameSection(sec.id, sec.title)}>{sec.title}</button>
@@ -1163,7 +1169,9 @@
         {/if}
       </section>
     {:else if deckEditor.view === 'sorter'}
-      <ol class="sorter" bind:this={sorterEl} bind:contentRect={sorterBox} role="listbox" aria-label="Slide sorter">
+      <ol class="sorter" bind:this={sorterEl} bind:contentRect={sorterBox}
+        style:--sorter-block-size={sorterHeight > 0 ? Math.round(sorterHeight + 44) + 'px' : undefined}
+        role="listbox" aria-label="Slide sorter">
         {#each deck.slides as slide, index (slide.id)}
           <li role="option" aria-selected={index === deckEditor.current} class:hidden-slide={slide.hidden}
             class:ai-frame={slideGlow.has(index)} data-ai={slideGlow.get(index)}
@@ -1235,7 +1243,9 @@
 
 {#snippet formatBar()}
   {@const el = selected!}
-  <div class="format-bar" role="toolbar" aria-label="Format">
+  <!-- svelte-ignore a11y_interactive_supports_focus (Preserve canvas textarea focus and selection when clicking format buttons.) -->
+  <div class="format-bar" role="toolbar" aria-label="Format"
+    onmousedown={event => { if ((event.target as HTMLElement).closest('button')) event.preventDefault() }}>
     {#if el.type === 'text' || el.type === 'shape' || el.type === 'table'}
       <input class="font" list="deck-fonts" placeholder="Font" title="Font family (empty uses the theme)" value={el.style?.fontFamily ?? ''}
         onchange={event => setStyle({ fontFamily: event.currentTarget.value.trim() || undefined })} />
@@ -1468,6 +1478,7 @@
   .filmstrip-pane {
     flex: none;
     inline-size: clamp(152px, 23cqi, 194px);
+    min-block-size: 0;
     border-inline-end: 1px solid var(--line);
     background: var(--chrome);
     display: flex;
@@ -1503,8 +1514,9 @@
   .section-variant:hover { color: var(--ink); border-color: var(--field-line); }
   .ungrouped-label { font-size: var(--fs-12); font-weight: 600; color: var(--muted); padding: 2px 5px; }
   button.xs { flex: none; min-block-size: 22px; block-size: 22px; inline-size: 22px; padding: 0; }
-  li[role="option"] { align-items: flex-start; cursor: pointer; border-radius: var(--r-chip); content-visibility: auto; contain: layout style paint; }
+  li[role="option"] { align-items: flex-start; cursor: pointer; border-radius: var(--r-chip); content-visibility: auto; contain: layout style; contain-intrinsic-block-size: auto var(--thumb-block-size, 96px); }
   .filmstrip li[role="option"] { margin-inline-end: -6px; padding-inline-end: 6px; padding-block: 5px; }
+  .sorter li[role="option"] { contain-intrinsic-block-size: auto var(--sorter-block-size, 170px); }
   li[role="option"]:hover { background: var(--hover); }
   li[aria-selected="true"] { background: var(--accent-tint); }
   li[role="option"] :global(.slide-view), li[role="option"] .slide-placeholder { border-radius: 3px; box-shadow: var(--raise-1); flex: none; }
@@ -1517,7 +1529,7 @@
   .filmstrip .number { inline-size: var(--number-gutter); padding-inline-end: 7px; }
   li[aria-selected="true"] .number { color: var(--accent); font-weight: 600; }
   .hidden-slide :global(.slide-view), .hidden-slide .slide-placeholder { opacity: .45; }
-  .drop-target::before { content: ''; position: absolute; inset-inline: 0; inset-block-start: -3px; block-size: 2px; background: var(--accent); }
+  .drop-target::before { content: ''; position: absolute; inset-inline: 0; inset-block-start: 0; block-size: 2px; border-radius: 1px; background: var(--accent); z-index: 2; pointer-events: none; }
   .stage-column { flex: 1; min-inline-size: 0; display: flex; flex-direction: column; }
 
   .canvas-frame { position: relative; display: grid; place-items: center; }
