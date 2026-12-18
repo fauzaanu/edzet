@@ -59,3 +59,17 @@ func TestAlluvial(t *testing.T) {
 		t.Fatal("missing stage")
 	}
 }
+
+func TestInvalidPaths(t *testing.T) {
+	good := Path{ID: "x", Stages: []Node{{ID: "a"}, {ID: "b"}}, Weight: 1}
+	for _, rows := range [][]Path{
+		nil, {good, good}, {{ID: "a", Stages: make([]Node, MaxStages+1)}},
+		{{ID: "a", Stages: []Node{{ID: "a"}, {}}}},
+		{{ID: "a", Stages: good.Stages, Weight: -1}},
+		append([]Path{good}, make([]Path, MaxEdges)...),
+	} {
+		if _, err := Alluvial(t.Context(), rows); err == nil {
+			t.Fatal("accepted invalid paths")
+		}
+	}
+}
