@@ -26,3 +26,17 @@ for _ in range(10):
 s,e = objective(p,q)
 print(p,q,s,e)
 print(x[-1]+p*z[-1]+q*e)
+
+# Exact ACF and Yule-Walker PACF via rational Gaussian elimination.
+from fractions import Fraction as F
+series = [2, 5, 1, 7, 4, 8, 3, 9]
+y = [v-F(sum(series),len(series)) for v in series]
+r = [sum(a*b for a,b in zip(y,y[i:])) for i in range(5)]
+print([v/r[0] for v in r])
+for i in range(1,5):
+    m = [[r[abs(j-k)] for k in range(i)]+[r[j+1]] for j in range(i)]
+    for k in range(i):
+        m[k] = [v/m[k][k] for v in m[k]]
+        for j in range(k+1,i):
+            m[j] = [a-m[j][k]*b for a,b in zip(m[j],m[k])]
+    print(m[-1][-1])

@@ -281,5 +281,13 @@ func minimize(fn func(float64) (float64, float64, float64, error)) (float64, err
 			lo = mid
 		}
 	}
-	return (lo + hi) / 2, nil
+	theta := (lo + hi) / 2
+	value, _, grad, err := fn(theta)
+	if err != nil {
+		return 0, err
+	}
+	if value > best+1e-12*math.Max(1, best) || math.Abs(grad) > 1e-6*math.Max(1, value) {
+		return 0, fmt.Errorf("MA search failed to locate an interior minimum, reconsider orders")
+	}
+	return theta, nil
 }

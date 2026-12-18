@@ -118,7 +118,7 @@ func Prepare(ctx context.Context, in []Observation, c Calendar) ([]Period, error
 	if c.Gaps != RejectGaps && c.Gaps != Carry {
 		return nil, fmt.Errorf("choose gap policy reject or carry")
 	}
-	var out []Period
+	out := make([]Period, 0, len(in))
 	add := func(p Period) error {
 		if len(out) >= MaxPeriods {
 			return fmt.Errorf("reduce expanded calendar to %d periods", MaxPeriods)

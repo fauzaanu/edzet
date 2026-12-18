@@ -134,3 +134,47 @@ func BenchmarkRun(b *testing.B) {
 		})
 	}
 }
+
+func TestFailuresAndWarnings(t *testing.T) {
+	s := spec(Model{Method: Naive})
+	for _, in := range [][]Observation{daily(1, 2, 3, 4, 5, math.MaxFloat64, -math.MaxFloat64), daily(1, 2, 3, 4, 5, 6, math.NaN())} {
+		if r, err := Run(t.Context(), in, s); err == nil || r.Engine != "" {
+			t.Fatal(r, err)
+		}
+	}
+	in := daily(8, 8, 8, 8, 8, 8, 8, 8)
+	r, err := Run(t.Context(), in, s)
+	if err != nil || len(r.Warnings) < 3 || r.ResidualCorrelation != nil || r.Fit.Sigma != 0 {
+		t.Fatal(r, err)
+	}
+	s.Step = 2
+	s.Origins = 2
+	r, err = Run(t.Context(), in, s)
+	if err != nil || r.Trials[2].TrainSize != 6 {
+		t.Fatal(r, err)
+	}
+}
+
+func FuzzRun(f *testing.F) {
+	f.Add([]byte{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}, 1, 0, 1)
+	f.Fuzz(func(t *testing.T, data []byte, p, d, q int) {
+		if len(data) > 512 {
+			return
+		}
+		x := make([]float64, len(data))
+		for i, v := range data {
+			x[i] = float64(v)
+		}
+		s := spec(Model{Method: ARIMA, P: p, D: d, Q: q})
+		r, err := Run(t.Context(), daily(x...), s)
+		if err != nil {
+			if !reflect.DeepEqual(r, Result{}) {
+				t.Fatal("partial fit")
+			}
+			return
+		}
+		if _, err := json.Marshal(r); err != nil {
+			t.Fatal(err)
+		}
+	})
+}

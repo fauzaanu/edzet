@@ -39,9 +39,9 @@ func Estimate(n int, s Spec) (Cost, error) {
 	if s.Lags >= n-max(1, s.Model.Season, s.Model.D+s.Model.P) {
 		return Cost{}, fmt.Errorf("reduce lags below residual count")
 	}
-	passes := int64(5)
+	passes := int64(12)
 	if s.Model.Q == 1 {
-		passes = 225
+		passes = 230
 	}
 	cost := Cost{first, int64(n) * int64(s.Origins+1) * passes, s.Origins * s.Horizon}
 	if cost.TrainingVisits > 100000000 || cost.ValidationPairs > 50000 {
@@ -182,6 +182,9 @@ func Run(ctx context.Context, in []Observation, s Spec) (Result, error) {
 		return Result{}, fmt.Errorf("final fit: %w", err)
 	}
 	r.Fit = f
+	if s.Origins < 10 {
+		r.Warnings = append(r.Warnings, "Fewer than ten origins. Empirical coverage and error estimates may be unstable.")
+	}
 	if f.Sigma == 0 {
 		r.Warnings = append(r.Warnings, "Zero estimated innovation scale. Collapsed bands do not imply certainty.")
 	}
