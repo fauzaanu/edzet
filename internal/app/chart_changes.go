@@ -196,13 +196,13 @@ func (change ChartChange) apply(sheet *spreadsheets.Sheet) (ChartDelta, error) {
 		if change.Op == "bind" && (change.Range == nil || change.Type != nil || change.Title != nil || change.Description != nil) {
 			return delta, fmt.Errorf("bind requires range and accepts only headers alongside it")
 		}
-		if change.Type != nil {
+		if change.Type != nil && chart.Type != *change.Type {
 			chart.Type = *change.Type
-			if chart.Type == "pie" || chart.Type == "doughnut" || chart.Type == "combo" {
+			if chart.Type == "pie" || chart.Type == "doughnut" || chart.Type == "combo" || chart.Type == "scatter" || chart.Type == "bubble" {
 				chart.Stacking = ""
 			}
-			if chart.Type != "combo" {
-				chart.Series = nil
+			chart.Series = nil
+			if chart.Type != "combo" && chart.Type != "scatter" && chart.Type != "bubble" {
 				chart.PrimaryTitle = ""
 				chart.SecondaryTitle = ""
 			}
@@ -250,21 +250,24 @@ func (change ChartChange) apply(sheet *spreadsheets.Sheet) (ChartDelta, error) {
 }
 
 type SeriesPatch struct {
-	Column string   `json:"column" jsonschema:"Absolute source column letters such as C"`
-	Mark   *string  `json:"mark,omitempty" jsonschema:"column, line or area"`
-	Axis   *string  `json:"axis,omitempty" jsonschema:"primary or secondary"`
-	Color  *string  `json:"color,omitempty" jsonschema:"Hex color or empty for inherited"`
-	Trend  *bool    `json:"trend,omitempty" jsonschema:"Linear fit on category positions"`
-	Error  *float64 `json:"error,omitempty" jsonschema:"Constant absolute error on each side, zero to disable"`
-	Reset  bool     `json:"reset,omitempty"`
+	XColumn     *string  `json:"xColumn,omitempty" jsonschema:"X column for scatter or bubble"`
+	SizeColumn  *string  `json:"sizeColumn,omitempty" jsonschema:"Nonnegative bubble area column"`
+	HideMarkers *bool    `json:"hideMarkers,omitempty"`
+	Column      string   `json:"column" jsonschema:"Absolute source column letters such as C"`
+	Mark        *string  `json:"mark,omitempty" jsonschema:"column, line or area for combo. points, straight or smooth for XY"`
+	Axis        *string  `json:"axis,omitempty" jsonschema:"primary or secondary"`
+	Color       *string  `json:"color,omitempty" jsonschema:"Hex color or empty for inherited"`
+	Trend       *bool    `json:"trend,omitempty" jsonschema:"Linear fit on category positions"`
+	Error       *float64 `json:"error,omitempty" jsonschema:"Constant absolute error on each side, zero to disable"`
+	Reset       bool     `json:"reset,omitempty"`
 }
 
 func patchSeries(c *spreadsheets.Chart, patches []SeriesPatch) error {
 	if len(patches) == 0 {
 		return nil
 	}
-	if len(patches) > spreadsheets.MaxChartSeries || c.Type != "combo" {
-		return fmt.Errorf("series requires a combo chart with up to %d series", spreadsheets.MaxChartSeries)
+	if len(patches) > spreadsheets.MaxChartSeries || (c.Type != "combo" && c.Type != "scatter" && c.Type != "bubble") {
+		return fmt.Errorf("series requires a combo, scatter or bubble chart with up to %d series", spreadsheets.MaxChartSeries)
 	}
 	c.Series = slices.Clone(c.Series)
 	seen := map[string]bool{}
@@ -275,7 +278,7 @@ func patchSeries(c *spreadsheets.Chart, patches []SeriesPatch) error {
 		seen[p.Column] = true
 		i := slices.IndexFunc(c.Series, func(s spreadsheets.ChartSeries) bool { return s.Column == p.Column })
 		if p.Reset {
-			if i < 0 || p.Mark != nil || p.Axis != nil || p.Color != nil || p.Trend != nil || p.Error != nil {
+			if i < 0 || p.XColumn != nil || p.SizeColumn != nil || p.HideMarkers != nil || p.Mark != nil || p.Axis != nil || p.Color != nil || p.Trend != nil || p.Error != nil {
 				return fmt.Errorf("reset requires an existing override and no other series properties")
 			}
 			c.Series = slices.Delete(c.Series, i, i+1)
@@ -286,6 +289,15 @@ func patchSeries(c *spreadsheets.Chart, patches []SeriesPatch) error {
 			c.Series = append(c.Series, spreadsheets.ChartSeries{Column: p.Column})
 		}
 		s := &c.Series[i]
+		if p.XColumn != nil {
+			s.XColumn = *p.XColumn
+		}
+		if p.SizeColumn != nil {
+			s.SizeColumn = *p.SizeColumn
+		}
+		if p.HideMarkers != nil {
+			s.HideMarkers = *p.HideMarkers
+		}
 		if p.Mark != nil {
 			s.Mark = *p.Mark
 		}

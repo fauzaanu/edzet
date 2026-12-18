@@ -51,6 +51,9 @@ export interface ChartField {
 }
 
 export interface ChartLayer {
+    "xColumn"?: string;
+    "sizeColumn"?: string;
+    "hideMarkers"?: boolean;
     "column": string;
     "mark"?: string;
     "axis"?: string;
@@ -88,6 +91,9 @@ export interface ChartPreview {
  * other units, labels and colors untouched.
  */
 export interface ChartSeries {
+    "xColumn"?: string;
+    "sizeColumn"?: string;
+    "hideMarkers"?: boolean;
     "column": string;
     "mark"?: string;
     "axis"?: string;

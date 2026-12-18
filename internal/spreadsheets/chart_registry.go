@@ -22,6 +22,8 @@ func ChartCapabilities() []ChartCapability {
 		{"area", "Area", "series", "area", []string{"category?", "value+"}},
 		{"step", "Stepped area", "series", "stepped", []string{"category?", "value+"}},
 		{"doughnut", "Doughnut", "composition", "ring", []string{"category?", "weight"}},
+		{"scatter", "Scatter", "xy", "points", []string{"x", "y"}},
+		{"bubble", "Bubble", "xy", "area", []string{"x", "y", "size"}},
 	}
 }
 

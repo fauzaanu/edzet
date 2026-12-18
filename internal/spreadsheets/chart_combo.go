@@ -9,22 +9,32 @@ import (
 // ChartSeries is keyed by the source column so changing one mark leaves
 // other units, labels and colors untouched.
 type ChartSeries struct {
-	Column string  `json:"column" yaml:"column"`
-	Mark   string  `json:"mark,omitempty" yaml:"mark,omitempty"`
-	Axis   string  `json:"axis,omitempty" yaml:"axis,omitempty"`
-	Color  string  `json:"color,omitempty" yaml:"color,omitempty"`
-	Trend  bool    `json:"trend,omitempty" yaml:"trend,omitempty"`
-	Error  float64 `json:"error,omitempty" yaml:"error,omitempty"`
+	XColumn     string  `json:"xColumn,omitempty" yaml:"xColumn,omitempty"`
+	SizeColumn  string  `json:"sizeColumn,omitempty" yaml:"sizeColumn,omitempty"`
+	HideMarkers bool    `json:"hideMarkers,omitempty" yaml:"hideMarkers,omitempty"`
+	Column      string  `json:"column" yaml:"column"`
+	Mark        string  `json:"mark,omitempty" yaml:"mark,omitempty"`
+	Axis        string  `json:"axis,omitempty" yaml:"axis,omitempty"`
+	Color       string  `json:"color,omitempty" yaml:"color,omitempty"`
+	Trend       bool    `json:"trend,omitempty" yaml:"trend,omitempty"`
+	Error       float64 `json:"error,omitempty" yaml:"error,omitempty"`
 }
 
 var chartHex = regexp.MustCompile("^#[a-fA-F0-9]{6}$")
 
 func validateSeries(c Chart, r Range) error {
+	if xyChart(c.Type) {
+		_, err := xyBindings(c, r)
+		return err
+	}
 	if c.Type != "combo" && (len(c.Series) > 0 || c.PrimaryTitle != "" || c.SecondaryTitle != "") {
 		return fmt.Errorf("series and axis settings require a combo chart")
 	}
 	seen := map[string]bool{}
 	for i, s := range c.Series {
+		if s.XColumn != "" || s.SizeColumn != "" || s.HideMarkers {
+			return fmt.Errorf("XY options require scatter or bubble charts")
+		}
 		idx := ColumnIndex(s.Column)
 		if idx < r.Start.Col || idx > r.End.Col || (r.Cols() > 1 && idx == r.Start.Col) || ColumnName(idx) != s.Column || seen[s.Column] {
 			return fmt.Errorf("series[%d].column must name a unique value column in %s", i, c.Range)

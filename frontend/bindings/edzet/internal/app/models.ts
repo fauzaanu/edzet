@@ -526,6 +526,9 @@ export interface RangeResult {
 }
 
 export interface SeriesPatch {
+    "xColumn"?: string | null;
+    "sizeColumn"?: string | null;
+    "hideMarkers"?: boolean | null;
     "column": string;
     "mark"?: string | null;
     "axis"?: string | null;

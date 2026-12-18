@@ -73,17 +73,23 @@ func exclusionLocations(p *ChartPreview) string {
 	write := func(reason string, start, end Cell) {
 		fmt.Fprintf(&refs, "%s %s. ", reason, Range{start, end}.String())
 	}
-	for _, c := range p.columns {
+	for series, c := range p.columns {
+		columnAt := func(i int) int {
+			if p.xy != nil {
+				return p.xy.layers[series].gapColumns[i]
+			}
+			return c.col
+		}
 		for i := 0; i < len(c.gaps); {
 			if c.gaps[i] == "" {
 				i++
 				continue
 			}
 			j := i + 1
-			for j < len(c.gaps) && c.gaps[j] == c.gaps[i] {
+			for j < len(c.gaps) && c.gaps[j] == c.gaps[i] && columnAt(i) == columnAt(j) {
 				j++
 			}
-			write(c.gaps[i], Cell{p.firstRow + i, c.col}, Cell{p.firstRow + j - 1, c.col})
+			write(c.gaps[i], Cell{p.firstRow + i, columnAt(i)}, Cell{p.firstRow + j - 1, columnAt(i)})
 			i = j
 		}
 	}
@@ -138,6 +144,8 @@ func ChartSVG(chart Chart, p *ChartPreview) ([]byte, error) {
 		if chart.Type == "doughnut" {
 			s.add(`<circle cx="420" cy="248" r="76" fill="white"/><text x="420" y="253" text-anchor="middle" font-weight="600">%s</text>`, strconv.FormatFloat(*p.Denominator, 'g', 8, 64))
 		}
+	} else if xyChart(chart.Type) {
+		s.xy(chart, p)
 	} else if chart.Type == "combo" {
 		// Only validated overrides from the requested spec can reach SVG attributes.
 		resolved := *p

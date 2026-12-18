@@ -1,6 +1,7 @@
 package spreadsheets
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
@@ -39,6 +40,7 @@ type ChartPreview struct {
 	Diagnostics []ChartDiagnostic `json:"diagnostics,omitempty"`
 	Warnings    []string          `json:"warnings,omitempty"`
 
+	xy       *xyPlot
 	plot     *stackPlot
 	labels   []string
 	columns  []chartColumn
@@ -111,6 +113,15 @@ func (p *ChartPreview) include(value float64) {
 // PreviewChart uses one evaluator per snapshot for all formula dependencies.
 // Avoid building a second map of every literal and blank in a sparse range.
 func PreviewChart(wb *Workbook, sheet *Sheet, chart Chart) (*ChartPreview, error) {
+	return PreviewChartContext(context.Background(), wb, sheet, chart)
+}
+
+// PreviewChartContext allows desktop jobs to cancel between extraction chunks.
+// Only a complete profile is returned.
+func PreviewChartContext(ctx context.Context, wb *Workbook, sheet *Sheet, chart Chart) (*ChartPreview, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if err := ValidateChart(chart); err != nil {
 		return nil, err
 	}
@@ -138,6 +149,9 @@ func PreviewChart(wb *Workbook, sheet *Sheet, chart Chart) (*ChartPreview, error
 		return raw, ParseInput(raw)
 	}
 	startCol := r.End.Col - n + 1
+	if xyChart(chart.Type) {
+		startCol = r.Start.Col
+	}
 	first := r.Start.Row
 	header := chart.Headers == "first"
 	if (chart.Headers == "" || chart.Headers == "auto") && r.Rows() > 1 {
@@ -182,6 +196,11 @@ func PreviewChart(wb *Workbook, sheet *Sheet, chart Chart) (*ChartPreview, error
 		}
 		distinct := make(map[Value]struct{})
 		for row := r.Start.Row; row <= r.End.Row; row++ {
+			if (row-r.Start.Row)%256 == 0 {
+				if err := ctx.Err(); err != nil {
+					return nil, err
+				}
+			}
 			cell := Cell{row, col}
 			raw, v := read(cell)
 			chartHashText(h, raw)
@@ -254,6 +273,11 @@ func PreviewChart(wb *Workbook, sheet *Sheet, chart Chart) (*ChartPreview, error
 		}
 	}
 	p.Fingerprint = hex.EncodeToString(h.Sum(nil))
+	if xyChart(chart.Type) {
+		if err := p.prepareXY(chart, r); err != nil {
+			return nil, err
+		}
+	}
 	rowUnit, valueUnit := "rows", "values"
 	if p.Rows == 1 {
 		rowUnit = "row"
@@ -262,6 +286,9 @@ func PreviewChart(wb *Workbook, sheet *Sheet, chart Chart) (*ChartPreview, error
 		valueUnit = "value"
 	}
 	p.Summary = fmt.Sprintf("%s · %d %s · %d of %d %s included", p.Range, p.Rows, rowUnit, p.Included, p.Rows*p.Series, valueUnit)
+	if xyChart(chart.Type) {
+		p.Summary = fmt.Sprintf("%s · %d rows · %d of %d points included", p.Range, p.Rows, p.Included, p.Rows*p.Series)
+	}
 	if p.Header {
 		p.Summary += " · first row is a header"
 	}
@@ -290,6 +317,9 @@ func PreviewChart(wb *Workbook, sheet *Sheet, chart Chart) (*ChartPreview, error
 			return nil, err
 		}
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	return p, nil
 }
 
@@ -300,6 +330,7 @@ func (p *ChartPreview) ProfileOnly() *ChartPreview {
 		return nil
 	}
 	out := *p
+	out.xy = nil
 	out.plot = nil
 	out.labels = nil
 	out.columns = nil
