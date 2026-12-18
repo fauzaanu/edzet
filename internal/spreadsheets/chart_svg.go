@@ -77,6 +77,12 @@ func chartExclusions(p *ChartPreview) string {
 // excluded values. Adjacent gaps of the same kind form one A1 range.
 func exclusionLocations(p *ChartPreview) string {
 	var refs strings.Builder
+	if p.Graph != nil {
+		for _, d := range p.Diagnostics {
+			fmt.Fprintf(&refs, "%s %s. ", d.Reason, d.Ref)
+		}
+		return refs.String()
+	}
 	write := func(reason string, start, end Cell) {
 		fmt.Fprintf(&refs, "%s %s. ", reason, Range{start, end}.String())
 	}
@@ -135,10 +141,14 @@ func ChartSVG(chart Chart, p *ChartPreview) ([]byte, error) {
 		}
 		ref = p.Range
 	}
-	if p == nil || chart.Extend != (p.SeedRange != "") || !strings.EqualFold(p.SourceSheet, chart.SourceSheet) || p.kind != chart.Type || p.headers != chart.Headers || p.stacking != chart.Stacking || (p.elapsed != nil) != (chart.Spacing == "elapsed") || p.Range != ref || (p.Orientation == "rows") != (chart.Orientation == "rows") || len(p.columns) == 0 {
+	if p == nil || chart.Extend != (p.SeedRange != "") || !strings.EqualFold(p.SourceSheet, chart.SourceSheet) || p.kind != chart.Type || p.headers != chart.Headers || p.stacking != chart.Stacking || (p.elapsed != nil) != (chart.Spacing == "elapsed") || p.Range != ref || (p.Orientation == "rows") != (chart.Orientation == "rows") || (!GraphChart(chart.Type) && len(p.columns) == 0) || (GraphChart(chart.Type) && !p.matchesGraphOptions(chart)) {
 		return nil, fmt.Errorf("preview this chart before exporting")
 	}
-	if p.Included == 0 {
+	if GraphChart(chart.Type) {
+		if p.Graph == nil || p.Graph.NodeCount == 0 {
+			return nil, fmt.Errorf("graph chart needs at least one node")
+		}
+	} else if p.Included == 0 {
 		return nil, fmt.Errorf("no numeric values, check the range and header setting")
 	}
 	entries := len(p.columns)
@@ -174,6 +184,12 @@ func ChartSVG(chart Chart, p *ChartPreview) ([]byte, error) {
 	p = &resolved
 	s := chartSVG{hideMarkers: chart.HideMarkers, chart: chart, points: chart.PointColors(p)}
 	height := 460 + ((entries+1)/2)*24
+	if GraphChart(chart.Type) {
+		height = 560
+		if p.Graph != nil && p.Graph.ImbalancedCount > 0 {
+			height = 576
+		}
+	}
 	if chart.Type == "funnel" {
 		height += 24 * max(0, p.Rows-12)
 	}
@@ -188,6 +204,10 @@ func ChartSVG(chart Chart, p *ChartPreview) ([]byte, error) {
 		s.pie(p)
 		if chart.Type == "doughnut" {
 			s.add(`<circle cx="420" cy="248" r="76" fill="white"/><text x="420" y="253" text-anchor="middle" font-weight="600">%s</text>`, strconv.FormatFloat(*p.Denominator, 'g', 8, 64))
+		}
+	} else if GraphChart(chart.Type) {
+		if err := s.graph(chart, p); err != nil {
+			return nil, err
 		}
 	} else if chart.Type == "radar" {
 		if err := s.radar(chart, p); err != nil {

@@ -23,6 +23,8 @@ const (
 // ChartPreview is a bounded profile for tools. Its unexported drawing inputs
 // stay local to this revision and are never serialized with the workbook.
 type ChartPreview struct {
+	Graph          *GraphSummary  `json:"graph,omitempty"`
+	graph          *graphSceneData
 	Market         *MarketProfile `json:"market,omitempty"`
 	categoryColumn int
 	categoryGaps   []string
@@ -167,6 +169,9 @@ func PreviewChartContext(ctx context.Context, wb *Workbook, sheet *Sheet, chart 
 		if err != nil {
 			return nil, err
 		}
+	}
+	if GraphChart(chart.Type) {
+		return previewGraphChart(ctx, wb, sheet, index, chart, r, columns, ref, seed)
 	}
 	p := &ChartPreview{SeedRange: seed, Range: ref, Series: n, Cells: r.Rows() * len(columns),
 		kind: chart.Type, stacking: chart.Stacking, headers: chart.Headers, Excluded: map[string]int{}}
@@ -438,6 +443,7 @@ func (p *ChartPreview) ProfileOnly() *ChartPreview {
 		return nil
 	}
 	out := *p
+	out.graph = nil
 	out.distribution = nil
 	out.xy = nil
 	out.plot = nil

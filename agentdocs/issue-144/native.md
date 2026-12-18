@@ -21,3 +21,7 @@ Generated from the native chart registry. See [the evidence ledger](README.md) f
 | Pareto | value |  | – | – | – | ✓ | – |
 | Box and whisker | value+ |  | – | – | – | ✓ | – |
 | Bubble | x, y, size |  | – | – | – | – | – |
+| Network | source, target, weight? |  | – | – | – | ✓ | – |
+| Sankey | source, target, weight |  | – | – | – | ✓ | – |
+| Alluvial | stage+, weight |  | – | – | – | ✓ | – |
+| Chord | source, target, weight |  | – | – | – | ✓ | – |

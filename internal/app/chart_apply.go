@@ -58,6 +58,9 @@ func chartResult(plan ChartPlan) ChartApplied {
 			if b == nil || a.Type != b.Type {
 				item.Fields = append(item.Fields, "type")
 			}
+			if b == nil && a.Graph != nil || b != nil && !reflect.DeepEqual(a.Graph, b.Graph) {
+				item.Fields = append(item.Fields, "graph")
+			}
 			if b == nil && a.Radar != "" || b != nil && a.Radar != b.Radar {
 				item.Fields = append(item.Fields, "radar")
 			}
@@ -142,6 +145,9 @@ func chartBindingChanged(d ChartDelta) bool {
 			return x.Column == y.Column && x.XColumn == y.XColumn && x.SizeColumn == y.SizeColumn
 		})
 	}
+	if spreadsheets.GraphChart(b.Type) {
+		return !reflect.DeepEqual(a.Graph, b.Graph)
+	}
 	return false
 }
 
@@ -177,6 +183,12 @@ func (w *Workspace) ApplyChartChanges(ctx context.Context, in ChartApplyRequest)
 		for i, d := range plan.Changes {
 			if d.Profile != nil && d.Profile.Market != nil && d.Profile.Market.Count == 0 {
 				return ChartApplied{}, invalid("changes[%d]: no complete stock observations", i)
+			}
+			if d.Profile != nil && d.Profile.Graph != nil {
+				if d.Profile.Graph.NodeCount == 0 && chartBindingChanged(d) {
+					return ChartApplied{}, invalid("changes[%d]: graph requires at least one node", i)
+				}
+				continue
 			}
 			if d.Profile != nil && (d.Profile.Included == 0 || d.Profile.Denominator != nil && *d.Profile.Denominator == 0) &&
 				chartBindingChanged(d) {

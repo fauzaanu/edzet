@@ -53,6 +53,7 @@ func (p *ChartPreview) CacheBytes() int64 {
 	}
 	n += int64(len(p.categoryGaps) * 16)
 	n += int64(len(p.Stages) * 160)
+	n += p.graph.cacheBytes()
 	if p.distribution != nil {
 		for _, refs := range p.distribution.refs {
 			n += int64(256 + cap(refs)*16)

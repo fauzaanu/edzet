@@ -85,6 +85,10 @@ export function ReadAnalysisVisual($in: app$0.AnalysisVisualRequest): $Cancellab
     return $Call.ByID(2436522703, $in);
 }
 
+export function ReadChartGraphPage(request: app$0.ChartGraphPageRequest): $CancellablePromise<spreadsheets$0.GraphScenePage> {
+    return $Call.ByID(1350931562, request);
+}
+
 export function ReadChartPage(request: app$0.ChartPageRequest): $CancellablePromise<spreadsheets$0.ChartPage> {
     return $Call.ByID(1233724720, request);
 }

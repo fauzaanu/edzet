@@ -18,6 +18,7 @@ const maxChartResponse = 224 << 10
 // ChartChange never accepts arbitrary object merges. Pointer fields distinguish
 // leaving a property alone from explicitly clearing its value.
 type ChartChange struct {
+	Graph          *spreadsheets.GraphOptions        `json:"graph,omitempty" jsonschema:"Graph role bindings and layout options. Network, sankey and chord bind source, target and weight (optional for network) plus optional nodeRange, nodeSheet, nodeId and nodeLabel; network also accepts layout (force, radial, packed), seed, iterations and directed; chord accepts directed. Alluvial binds 2 to 64 ordered stages and weight."`
 	Radar          *string                           `json:"radar,omitempty" jsonschema:"Radar style plain, markers or filled. Incomplete series remain unfilled."`
 	Market         *spreadsheets.MarketOptions       `json:"market,omitempty" jsonschema:"Map stock high, low and close plus optional open and volume to uppercase field letters. The first field labels observations. Candles require open."`
 	Subtotals      *[]string                         `json:"subtotals,omitempty" jsonschema:"Replace the waterfall subtotal value cell references. The values must agree with accumulated changes. Empty array clears."`
@@ -200,7 +201,7 @@ func (change ChartChange) apply(sheet *spreadsheets.Sheet) (ChartDelta, error) {
 			return delta, fmt.Errorf("position is outside the chart list")
 		}
 	}
-	if (change.Op == "delete" || change.Op == "reorder" || change.Op == "bind") && (change.Radar != nil || change.Market != nil || change.Subtotals != nil || change.Distribution != nil || change.Scale != nil || change.Theme != nil || change.Points != nil || change.Spacing != nil || change.HideMarkers != nil || change.Stacking != nil || change.PrimaryTitle != nil || change.SecondaryTitle != nil || len(change.Series) > 0) {
+	if (change.Op == "delete" || change.Op == "reorder" || change.Op == "bind") && (change.Graph != nil || change.Radar != nil || change.Market != nil || change.Subtotals != nil || change.Distribution != nil || change.Scale != nil || change.Theme != nil || change.Points != nil || change.Spacing != nil || change.HideMarkers != nil || change.Stacking != nil || change.PrimaryTitle != nil || change.SecondaryTitle != nil || len(change.Series) > 0) {
 		return delta, fmt.Errorf("%s cannot change series properties", change.Op)
 	}
 	switch change.Op {
@@ -221,11 +222,12 @@ func (change ChartChange) apply(sheet *spreadsheets.Sheet) (ChartDelta, error) {
 		}
 		if change.Type != nil && chart.Type != *change.Type {
 			chart.Type = *change.Type
+			chart.Graph = nil
 			chart.Distribution = nil
 			chart.Radar = ""
 			chart.Market = nil
 			chart.Subtotals = nil
-			if spreadsheets.DistributionChart(chart.Type) || spreadsheets.StageChart(chart.Type) || chart.Type == "stock" || chart.Type == "radar" {
+			if spreadsheets.DistributionChart(chart.Type) || spreadsheets.StageChart(chart.Type) || spreadsheets.GraphChart(chart.Type) || chart.Type == "stock" || chart.Type == "radar" {
 				chart.Stacking = ""
 				chart.Orientation = ""
 			}
@@ -251,6 +253,9 @@ func (change ChartChange) apply(sheet *spreadsheets.Sheet) (ChartDelta, error) {
 				chart.PrimaryTitle = ""
 				chart.SecondaryTitle = ""
 			}
+		}
+		if change.Graph != nil {
+			chart.Graph = change.Graph.Clone()
 		}
 		if change.Radar != nil {
 			chart.Radar = *change.Radar

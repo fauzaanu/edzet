@@ -105,6 +105,7 @@ type Conditional struct {
 // Chart is an SVG chart drawn from a range: the first column (or row) holds
 // labels and the rest hold series.
 type Chart struct {
+	Graph          *GraphOptions        `json:"graph,omitempty" yaml:"graph,omitempty"`
 	Radar          string               `json:"radar,omitempty" yaml:"radar,omitempty"`
 	Market         *MarketOptions       `json:"market,omitempty" yaml:"market,omitempty"`
 	Subtotals      []string             `json:"subtotals,omitempty" yaml:"subtotals,omitempty"`
@@ -279,6 +280,7 @@ func (w *Workbook) Clone() *Workbook {
 		}
 		copied.Charts = slices.Clone(sheet.Charts)
 		for i, c := range copied.Charts {
+			copied.Charts[i].Graph = c.Graph.Clone()
 			copied.Charts[i].Distribution = c.Distribution.Clone()
 			copied.Charts[i].Subtotals = slices.Clone(c.Subtotals)
 			if c.Market != nil {

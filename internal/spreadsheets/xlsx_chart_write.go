@@ -44,6 +44,9 @@ func writeDrawings(z *zip.Writer, wb *Workbook, index int, types *strings.Builde
 		case "histogram", "pareto", "box":
 			report.loss(sheet.Name, c.ID, "distribution_chart", "This distribution has no editable XLSX conversion. The chart is omitted and source cells are retained")
 			continue
+		case "network", "sankey", "alluvial", "chord":
+			report.loss(sheet.Name, c.ID, "graph_chart", "This graph chart has no editable XLSX conversion. The chart is omitted and source cells are retained")
+			continue
 		case "step":
 			report.loss(sheet.Name, c.ID, "step", "Stepped area would become a straight-segment area chart")
 			c.Type = "area"

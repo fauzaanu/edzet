@@ -321,6 +321,77 @@ export const CHART_TYPES = [
       "y",
       "size"
     ]
+  },
+  {
+    "options": {
+      "rowSeries": false,
+      "elapsed": false,
+      "valueScale": false,
+      "pointColors": false,
+      "disjoint": true
+    },
+    "value": "network",
+    "label": "Network",
+    "family": "graph",
+    "variant": "network",
+    "roles": [
+      "source",
+      "target",
+      "weight?"
+    ]
+  },
+  {
+    "options": {
+      "rowSeries": false,
+      "elapsed": false,
+      "valueScale": false,
+      "pointColors": false,
+      "disjoint": true
+    },
+    "value": "sankey",
+    "label": "Sankey",
+    "family": "graph",
+    "variant": "flow",
+    "roles": [
+      "source",
+      "target",
+      "weight"
+    ]
+  },
+  {
+    "options": {
+      "rowSeries": false,
+      "elapsed": false,
+      "valueScale": false,
+      "pointColors": false,
+      "disjoint": true
+    },
+    "value": "alluvial",
+    "label": "Alluvial",
+    "family": "graph",
+    "variant": "stages",
+    "roles": [
+      "stage+",
+      "weight"
+    ]
+  },
+  {
+    "options": {
+      "rowSeries": false,
+      "elapsed": false,
+      "valueScale": false,
+      "pointColors": false,
+      "disjoint": true
+    },
+    "value": "chord",
+    "label": "Chord",
+    "family": "graph",
+    "variant": "chord",
+    "roles": [
+      "source",
+      "target",
+      "weight"
+    ]
   }
 ] as const
 export type ChartType = typeof CHART_TYPES[number]['value']

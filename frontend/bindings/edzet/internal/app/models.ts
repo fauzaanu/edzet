@@ -113,6 +113,7 @@ export interface ChartCellDelta {
  * leaving a property alone from explicitly clearing its value.
  */
 export interface ChartChange {
+    "graph"?: spreadsheets$0.GraphOptions | null;
     "radar"?: string | null;
     "market"?: spreadsheets$0.MarketOptions | null;
     "subtotals"?: string[] | null;
@@ -177,6 +178,14 @@ export interface ChartExportRequest {
     "background"?: boolean;
     "chartId": string;
     "format"?: string;
+}
+
+export interface ChartGraphPageRequest {
+    "id": string;
+    "version": number;
+    "handle": string;
+    "sequence": number;
+    "offset": number;
 }
 
 export interface ChartJobInfo {
@@ -267,6 +276,7 @@ export interface ChartProfile {
 export interface ChartProfileRequest {
     "type"?: string;
     "distribution"?: spreadsheets$0.DistributionOptions | null;
+    "graph"?: spreadsheets$0.GraphOptions | null;
     "markIndex"?: number | null;
     "offset"?: number;
     "version"?: number;

@@ -263,3 +263,97 @@ func TestSavedAnalysisStdio(t *testing.T) {
 		t.Fatal(ids)
 	}
 }
+
+func TestGraphChartToolsStdioAndHybridFollow(t *testing.T) {
+	t.Setenv("EDZET_VAULT_DIR", t.TempDir())
+	dir := t.TempDir()
+	session := stdioFull(t, dir)
+	doc := decode[sheetList](t, successful(t, session, "create_spreadsheet", `{"title":"Graphs","sheetName":"Data"}`))
+	written := decode[app.WriteRangeResult](t, successful(t, session, "write_range", `{`+versioned(doc.ID, doc.Version)+`,"range":"A1","values":[["ID","Label","Src","Dst","W"],["port","ބަނދަރު","port","hub","12"],["hub","Depot","hub","east","6"],["east","East","hub","east","3"]]}`))
+	target := `"id":"` + doc.ID + `","sheet":"Data"`
+
+	// ProfileRange for sankey graph.
+	prof := decode[app.ChartProfile](t, successful(t, session, "profile_range", `{`+target+`,"type":"sankey","range":"C1:E4","graph":{"source":"C","target":"D","weight":"E","nodeRange":"A1:B4","nodeId":"A","nodeLabel":"B"}}`))
+	if prof.Profile.Graph == nil || prof.Profile.Graph.NodeCount != 3 || prof.Profile.Graph.EdgeCount != 3 || prof.Profile.Graph.ImbalancedCount != 1 {
+		t.Fatalf("unexpected graph profile: %+v", prof.Profile.Graph)
+	}
+
+	// Preview + apply graph charts via MCP stdio.
+	req := versioned(doc.ID, written.Version) + `,"sheet":"Data","changes":[{"op":"create","chartId":"g-flow","type":"sankey","range":"C1:E4","title":"Transfer & <flow>","graph":{"source":"C","target":"D","weight":"E","nodeRange":"A1:B4","nodeId":"A","nodeLabel":"B"}}]`
+	plan := decode[app.ChartPlan](t, successful(t, session, "preview_chart", `{`+req+`}`))
+	if len(plan.PreviewHash) != 64 || plan.Changes[0].Profile.Graph.ImbalancedCount != 1 {
+		t.Fatalf("unexpected graph plan: %+v", plan)
+	}
+	applied := decode[app.ChartApplied](t, successful(t, session, "apply_chart_changes", `{`+req+`,"previewHash":"`+plan.PreviewHash+`","idempotencyKey":"graph-mcp-1"}`))
+	if applied.Version != written.Version+1 {
+		t.Fatalf("unexpected apply: %+v", applied)
+	}
+	listed := decode[app.ChartList](t, successful(t, session, "list_charts", `{`+target+`,"capabilities":true}`))
+	capNames := make([]string, 0, len(listed.Capabilities))
+	for _, cap := range listed.Capabilities {
+		capNames = append(capNames, cap.Value)
+	}
+	for _, kind := range []string{"network", "sankey", "alluvial", "chord"} {
+		if !slices.Contains(capNames, kind) {
+			t.Fatalf("missing graph capability %q", kind)
+		}
+	}
+	export := decode[model.ExportResult](t, successful(t, session, "export_chart", `{`+target+`,"chartId":"g-flow"}`))
+	if export.MediaType != "image/svg+xml" || !strings.Contains(export.Content, "ބަނދަރު") || strings.Contains(export.Content, "<flow>") || !strings.Contains(export.Content, "Δ +3") {
+		t.Fatal("invalid graph SVG export")
+	}
+
+	// Hybrid live-follow, read-only & project-scope enforcement for graph charts.
+	loop, w, _, _, _ := hybridLoopback(t)
+	ctx := t.Context()
+	hdoc, err := w.CreateSpreadsheet(ctx, app.CreateSpreadsheetRequest{Title: "HybridGraph", SheetName: "Net"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hwritten, err := w.WriteRange(ctx, app.WriteRangeRequest{
+		ID: hdoc.ID, Version: hdoc.Version, Range: "A1",
+		Values: [][]string{{"S", "T", "W"}, {"a", "b", "5"}, {"b", "c", "3"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	events := make(chan ai.Event, 32)
+	loop.SetFollow(func(event ai.Event) {
+		if event.ToolName != searchToolName {
+			events <- event
+		}
+	})
+	grant := func(project string, readOnly bool) ai.Access {
+		access, revoke := loop.Grant(ai.WithGrantOptions(ctx, ai.GrantOptions{ProjectID: project, RunID: "graph-run"}), readOnly, nil, nil)
+		t.Cleanup(revoke)
+		return access
+	}
+	roAccess := grant(hdoc.ProjectID, true)
+	reader := overHTTP(t, roAccess.URL, roAccess.Token)
+	hReq := versioned(hdoc.ID, hwritten.Version) + `,"sheet":"Net","changes":[{"op":"create","chartId":"net1","type":"network","range":"A1:C3","graph":{"source":"A","target":"B","weight":"C","layout":"packed","seed":7}}]`
+	hPlan := dispatched[app.ChartPlan](t, reader, "preview_chart", `{`+hReq+`}`)
+	if hPlan.PreviewHash == "" || hPlan.Changes[0].Profile.Graph.Layout != "packed" {
+		t.Fatalf("unexpected hybrid graph plan: %+v", hPlan)
+	}
+	first, last := <-events, <-events
+	args := decode[map[string]string](t, []byte(first.Arguments))
+	if first.Status != "Running" || last.Status != "Done" || first.ToolName != "edzet_preview_chart" || args["id"] != hdoc.ID || args["sheet"] != "Net" || args["range"] != "A1:C3" || args["chartId"] != "net1" || len(args) != 4 {
+		t.Fatalf("unexpected follow payload: %+v %+v", first, args)
+	}
+	if !dispatch(t, reader, "apply_chart_changes", `{`+hReq+`,"previewHash":"`+hPlan.PreviewHash+`","idempotencyKey":"ro-fail"}`).IsError {
+		t.Fatal("read-only grant applied graph chart")
+	}
+	rwAccess := grant(hdoc.ProjectID, false)
+	writer := overHTTP(t, rwAccess.URL, rwAccess.Token)
+	hApplied := dispatched[app.ChartApplied](t, writer, "apply_chart_changes", `{`+hReq+`,"previewHash":"`+hPlan.PreviewHash+`","idempotencyKey":"rw-ok"}`)
+	if hApplied.Version != hwritten.Version+1 {
+		t.Fatalf("unexpected hybrid apply: %+v", hApplied)
+	}
+	ev1, ev2 := <-events, <-events
+	if ev1.ToolName != "edzet_apply_chart_changes" || ev1.Status != "Running" || ev2.Status != "Done" {
+		t.Fatalf("missing apply follow events: %+v %+v", ev1, ev2)
+	}
+	otherAccess := grant("wrong-project", false)
+	other := overHTTP(t, otherAccess.URL, otherAccess.Token)
+	wantError(t, dispatch(t, other, "profile_range", `{"id":"`+hdoc.ID+`","type":"network","range":"A1:C3","graph":{"source":"A","target":"B","weight":"C"}}`), model.ErrValidation)
+}

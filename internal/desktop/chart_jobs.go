@@ -22,6 +22,13 @@ func (s *SpreadsheetService) ReadChartPage(ctx context.Context, request app.Char
 	return s.chartJobs.Page(ctx, request)
 }
 
+func (s *SpreadsheetService) ReadChartGraphPage(ctx context.Context, request app.ChartGraphPageRequest) (spreadsheets.GraphScenePage, error) {
+	if err := s.check(ctx); err != nil {
+		return spreadsheets.GraphScenePage{}, err
+	}
+	return s.chartJobs.GraphPage(ctx, request)
+}
+
 func (s *SpreadsheetService) ReleaseChartJob(ctx context.Context, ref app.ChartJobRef) error {
 	if err := s.check(ctx); err != nil {
 		return err

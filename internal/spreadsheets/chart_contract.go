@@ -81,7 +81,7 @@ func ValidateChart(c Chart) error {
 	}
 	for k := range c.Extra {
 		switch k {
-		case "radar", "market", "subtotals", "distribution", "extend", "id", "type", "range", "title", "schema", "headers", "description", "legacy", "primaryTitle", "secondaryTitle", "series", "stacking", "spacing", "hideMarkers", "theme", "points", "scale", "sourceSheet", "orientation":
+		case "graph", "radar", "market", "subtotals", "distribution", "extend", "id", "type", "range", "title", "schema", "headers", "description", "legacy", "primaryTitle", "secondaryTitle", "series", "stacking", "spacing", "hideMarkers", "theme", "points", "scale", "sourceSheet", "orientation":
 			return fmt.Errorf("chart extension conflicts with %q", k)
 		}
 	}
@@ -163,6 +163,9 @@ func ValidateChart(c Chart) error {
 	} else if c.Radar != "" {
 		return fmt.Errorf("radar style requires a radar chart")
 	}
+	if err := c.validateGraph(); err != nil {
+		return err
+	}
 	if err := c.validateMarket(); err != nil {
 		return err
 	}
@@ -208,6 +211,14 @@ func validateSheetCharts(sheet *Sheet) error {
 			if c.Type == "stock" {
 				c.Range = "A1:D2"
 				c.Market = &MarketOptions{High: "B", Low: "C", Close: "D"}
+			}
+			if GraphChart(c.Type) {
+				c.Range = "A1:C2"
+				if c.Type == "alluvial" {
+					c.Graph = &GraphOptions{Stages: []string{"A", "B"}, Weight: "C"}
+				} else {
+					c.Graph = &GraphOptions{Source: "A", Target: "B", Weight: "C"}
+				}
 			}
 			if DistributionChart(c.Type) {
 				c.Range = "A1:A2"

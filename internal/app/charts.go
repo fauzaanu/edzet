@@ -52,8 +52,9 @@ type ChartDetail struct {
 }
 
 type ChartProfileRequest struct {
-	Type         string                            `json:"type,omitempty" jsonschema:"Use histogram, pareto or box to profile numeric distributions"`
+	Type         string                            `json:"type,omitempty" jsonschema:"Use histogram, pareto or box for numeric distributions, or network, sankey, alluvial or chord for graph tables"`
 	Distribution *spreadsheets.DistributionOptions `json:"distribution,omitempty"`
+	Graph        *spreadsheets.GraphOptions        `json:"graph,omitempty" jsonschema:"Graph role bindings and layout options when type is network, sankey, alluvial or chord"`
 	MarkIndex    *int                              `json:"markIndex,omitempty" jsonschema:"Zero-based bin or box index for source cell references"`
 	Offset       int                               `json:"offset,omitempty"`
 	Version      int                               `json:"version,omitempty"`
@@ -172,13 +173,16 @@ func (w *Workspace) ProfileRange(ctx context.Context, in ChartProfileRequest) (C
 	if in.Type == "" {
 		in.Type = "column"
 	}
-	if in.Type != "column" && !spreadsheets.DistributionChart(in.Type) {
-		return ChartProfile{}, invalid("use histogram, pareto or box for distribution profiles")
+	if in.Type != "column" && !spreadsheets.DistributionChart(in.Type) && !spreadsheets.GraphChart(in.Type) {
+		return ChartProfile{}, invalid("use histogram, pareto or box for distribution profiles, or network, sankey, alluvial or chord for graph profiles")
 	}
 	if in.Offset != 0 && in.MarkIndex == nil {
 		return ChartProfile{}, invalid("offset requires markIndex")
 	}
-	spec := spreadsheets.Chart{ID: "profile", Schema: spreadsheets.ChartSchema, Type: in.Type, Distribution: in.Distribution, Range: in.Range, Extend: in.Extend, Headers: in.Headers, Orientation: in.Orientation}
+	if in.MarkIndex != nil && !spreadsheets.DistributionChart(in.Type) {
+		return ChartProfile{}, invalid("markIndex requires histogram, pareto or box")
+	}
+	spec := spreadsheets.Chart{ID: "profile", Schema: spreadsheets.ChartSchema, Type: in.Type, Distribution: in.Distribution, Graph: in.Graph, Range: in.Range, Extend: in.Extend, Headers: in.Headers, Orientation: in.Orientation}
 	if err := spreadsheets.ValidateChart(spec); err != nil {
 		return ChartProfile{}, invalid("%s", err)
 	}

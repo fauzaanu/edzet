@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"edzet/internal/app"
+	"edzet/internal/spreadsheets"
 	"edzet/internal/store"
 )
 
@@ -65,5 +66,44 @@ func TestChartBindingsShareWorkspace(t *testing.T) {
 	actual, err := workspace.RenderChart(ctx, ref)
 	if err != nil || !bytes.Equal(raw, actual.Data) {
 		t.Fatal("desktop and saved SVG differ", err)
+	}
+	// Graph chart job + ReadChartGraphPage bridge path.
+	wbDoc, err := service.GetWorkbook(ctx, doc.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wbDoc.Workbook.Sheets[0].Cells = map[string]string{
+		"A1": "Src", "B1": "Dst", "C1": "W",
+		"A2": "port", "B2": "hub", "C2": "12",
+		"A3": "hub", "B3": "east", "C3": "9",
+	}
+	wbSaved, err := service.SaveWorkbook(ctx, doc.ID, wbDoc.Version, wbDoc.Workbook)
+	if err != nil {
+		t.Fatal(err)
+	}
+	jobInfo, err := service.OpenChartJob(ctx, app.ChartJobRequest{
+		ID:      doc.ID,
+		Version: wbSaved.Version,
+		Spec: &spreadsheets.Chart{
+			Schema: spreadsheets.ChartSchema,
+			ID:     "g",
+			Type:   "sankey",
+			Range:  "A1:C3",
+			Graph:  &spreadsheets.GraphOptions{Source: "A", Target: "B", Weight: "C"},
+		},
+	})
+	if err != nil || jobInfo.Profile.Graph == nil || jobInfo.Profile.Graph.ImbalancedCount != 1 {
+		t.Fatalf("graph job open: %+v %v", jobInfo, err)
+	}
+	gpage, err := service.ReadChartGraphPage(ctx, app.ChartGraphPageRequest{
+		ChartJobRef: jobInfo.ChartJobRef,
+		Sequence:    1,
+		Offset:      0,
+	})
+	if err != nil || len(gpage.FlowNodes) != 3 || len(gpage.FlowLinks) != 2 || gpage.NextOffset != nil {
+		t.Fatalf("graph job page: %+v %v", gpage, err)
+	}
+	if err := service.ReleaseChartJob(ctx, jobInfo.ChartJobRef); err != nil {
+		t.Fatal(err)
 	}
 }

@@ -64,6 +64,12 @@ type ChartPageRequest struct {
 	Limit    int `json:"limit"`
 }
 
+type ChartGraphPageRequest struct {
+	ChartJobRef
+	Sequence int `json:"sequence"`
+	Offset   int `json:"offset"`
+}
+
 type chartSnapshot struct {
 	wb    *spreadsheets.Workbook
 	bytes int64
@@ -367,6 +373,47 @@ func (m *ChartJobs) Page(ctx context.Context, in ChartPageRequest) (spreadsheets
 	}
 	if err := ctx.Err(); err != nil {
 		return spreadsheets.ChartPage{}, err
+	}
+	return page, nil
+}
+
+func (m *ChartJobs) GraphPage(ctx context.Context, in ChartGraphPageRequest) (spreadsheets.GraphScenePage, error) {
+	if err := ctx.Err(); err != nil {
+		return spreadsheets.GraphScenePage{}, err
+	}
+	m.mu.Lock()
+	job := m.jobs[in.Handle]
+	m.mu.Unlock()
+	if job == nil || job.ref != in.ChartJobRef || !time.Now().Before(job.expires) {
+		return spreadsheets.GraphScenePage{}, chartConflict()
+	}
+	select {
+	case m.workers <- struct{}{}:
+		defer func() { <-m.workers }()
+	default:
+		return spreadsheets.GraphScenePage{}, &model.Error{Code: model.ErrUnavailable, Message: "wait for a chart page before requesting another"}
+	}
+	page, err := job.preview.GraphPage(ctx, in.Sequence, in.Offset)
+	if err != nil {
+		if ctx.Err() != nil {
+			return spreadsheets.GraphScenePage{}, ctx.Err()
+		}
+		return spreadsheets.GraphScenePage{}, invalid("%s", err)
+	}
+	_, err = m.check(ctx, in.ID, in.Version)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.jobs[in.Handle] != job || !time.Now().Before(job.expires) {
+		return spreadsheets.GraphScenePage{}, chartConflict()
+	}
+	if err != nil {
+		if errors.Is(err, model.ErrConflict) || errors.Is(err, model.ErrNotFound) {
+			m.removeLocked(job)
+		}
+		return spreadsheets.GraphScenePage{}, err
+	}
+	if err := ctx.Err(); err != nil {
+		return spreadsheets.GraphScenePage{}, err
 	}
 	return page, nil
 }
