@@ -1,7 +1,7 @@
 <script lang="ts">
   import {
     ArrowDownWideNarrow, ArrowLeftRight, ArrowUpNarrowWide, Baseline, Bold, ChartColumn, Columns3, FileDown, Funnel, Grid3x3,
-    Italic, Keyboard, ListChecks, PaintBucket, Printer, Redo2, Rows3, Search, Sigma, TableProperties, Snowflake, TextAlignCenter, TextAlignEnd,
+    Italic, Keyboard, LayoutDashboard, ListChecks, PaintBucket, Printer, Redo2, Rows3, Search, Sigma, TableProperties, Snowflake, TextAlignCenter, TextAlignEnd,
     TextAlignStart, Underline, Undo2, WrapText, Highlighter,
   } from '@lucide/svelte'
   import Popover from '../components/Popover.svelte'
@@ -12,7 +12,7 @@
   import { displayStyle } from './Grid.svelte'
   import { cellRef } from './refs'
 
-  let { ctl, onfind, onshortcuts, onprint, onexport, onrules, onchart, onsummary, onanalysis }: {
+  let { ctl, onfind, onshortcuts, onprint, onexport, onrules, onchart, onsummary, onanalysis, ondashboard }: {
     ctl: SheetController
     onfind: () => void
     onshortcuts: () => void
@@ -22,6 +22,7 @@
     onchart: () => void
     onsummary: () => void
     onanalysis: () => void
+    ondashboard: () => void
   } = $props()
 
   const current = $derived.by(() => {
@@ -148,6 +149,7 @@
       <button type="button" class="ghost labelled" title="Summary by group" aria-label="Summary by group" onclick={onsummary}><Sigma size={15} strokeWidth={1.75} /><span class="tt-label">Summary</span></button>
     {:else if tab === 'data'}
       <button type="button" class="ghost labelled" title="Analyze data" aria-label="Analyze data" {disabled} onclick={onanalysis}><TableProperties size={15} strokeWidth={1.75} /><span class="tt-label">Analyze</span></button>
+      <button type="button" class="ghost labelled" title="Interactive dashboards and stories" aria-label="Dashboards" onclick={ondashboard}><LayoutDashboard size={15} strokeWidth={1.75} /><span class="tt-label">Dashboards</span></button>
       <span class="tt-sep" aria-hidden="true"></span>
       <button type="button" class="ghost labelled" title="Sort ascending" aria-label="Sort ascending" {disabled} onclick={() => ctl.sort(true)}><ArrowUpNarrowWide size={15} strokeWidth={1.75} /><span class="tt-label">Sort A–Z</span></button>
       <button type="button" class="ghost labelled" title="Sort descending" aria-label="Sort descending" {disabled} onclick={() => ctl.sort(false)}><ArrowDownWideNarrow size={15} strokeWidth={1.75} /><span class="tt-label">Sort Z–A</span></button>
