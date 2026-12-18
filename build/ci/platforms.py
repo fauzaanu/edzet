@@ -12,8 +12,16 @@ RUNNERS = {
 }
 
 
-def matrix(paths=None):
-    # Missing history, scheduled runs, manual builds and tags use every runner.
+def is_main_push(event_name, ref):
+    return event_name == "push" and ref == "refs/heads/main"
+
+
+def matrix(paths=None, *, event_name=None, ref=None):
+    # Pushes to main, missing history, scheduled runs, manual builds and tags
+    # always run every OS test runner so cross-platform issues surface
+    # immediately rather than waiting for release day.
+    if is_main_push(event_name, ref):
+        paths = None
     selected = {"Linux amd64"} if paths is not None else set(RUNNERS)
     for path in paths or ():
         if path == "build/ci/linux-packages.txt":
@@ -49,6 +57,15 @@ def changed_paths():
         return None
 
 
+def select_matrix(env=None, get_changed_paths=changed_paths):
+    env = os.environ if env is None else env
+    event_name = env.get("GITHUB_EVENT_NAME")
+    ref = env.get("GITHUB_REF")
+    if is_main_push(event_name, ref):
+        return matrix(None, event_name=event_name, ref=ref)
+    return matrix(get_changed_paths(), event_name=event_name, ref=ref)
+
+
 if __name__ == "__main__":
     with open(os.environ["GITHUB_OUTPUT"], "a") as output:
-        print("matrix=" + json.dumps(matrix(changed_paths())), file=output)
+        print("matrix=" + json.dumps(select_matrix()), file=output)

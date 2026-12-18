@@ -56,6 +56,8 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 2
+      # Pushes to main always run all 4 OS runners via GITHUB_EVENT_NAME and
+      # GITHUB_REF; pull requests use BASE_SHA for path-based selection.
       - name: Select test platforms
         id: tests
         env:

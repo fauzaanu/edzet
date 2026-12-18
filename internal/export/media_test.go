@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"edzet/internal/model"
+	"edzet/internal/testutil"
 	"edzet/internal/vault"
 )
 
@@ -106,13 +107,16 @@ func TestVaultMediaExport(t *testing.T) {
 	requireMarkup(t, string(xml), []string{"clip.mp4", "Recording (voice.mp3)", "Remote"}, []string{"example.invalid", "private.png"})
 
 	if runtime.GOOS == "darwin" {
-		pdf, err := Render(t.Context(), d, model.ExportPDF)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !bytes.Contains(pdf, []byte("/Subtype /Image")) {
-			t.Fatal("WebKit PDF is missing the embedded image")
-		}
+		t.Run("pdf", func(t *testing.T) {
+			testutil.RequireDesktopSession(t)
+			pdf, err := Render(t.Context(), d, model.ExportPDF)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Contains(pdf, []byte("/Subtype /Image")) {
+				t.Fatal("WebKit PDF is missing the embedded image")
+			}
+		})
 	}
 }
 

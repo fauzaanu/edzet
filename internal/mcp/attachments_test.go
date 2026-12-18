@@ -16,9 +16,11 @@ import (
 	"edzet/internal/model"
 	"edzet/internal/plugins"
 	"edzet/internal/skills"
+	"edzet/internal/testutil"
 )
 
 func TestRunScopedReadAttachment(t *testing.T) {
+	testutil.RequireDesktopSession(t)
 	dir := t.TempDir()
 	w, exports, _ := testWorkspace(t, dir)
 	loop, err := StartLoopback(w, exports, plugins.NewManager(dir, nil), skills.NewManager(dir, w.OpenVaultPath, nil))

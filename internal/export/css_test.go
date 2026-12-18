@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"edzet/internal/model"
+	"edzet/internal/testutil"
 )
 
 func TestSanitizeCSS(t *testing.T) {
@@ -58,6 +59,7 @@ func TestPublicationDesignExports(t *testing.T) {
 			if runtime.GOOS != "darwin" {
 				t.Skip("requires macOS WebKit")
 			}
+			testutil.RequireDesktopSession(t)
 			pdf, err := Render(t.Context(), d, format)
 			if err != nil {
 				t.Fatal(err)

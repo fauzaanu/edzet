@@ -11,7 +11,7 @@ CROSS_OUT := build/bin/cross
 export EDZET_VERSION
 
 .PHONY: bindings test frontend frontend-assets build macos-binary package package-macos package-windows \
-	package-linux package-all check-cross check-linux hooks icons clean
+	package-linux package-all check-cross check-cross-desktop check-linux hooks icons clean
 
 # The default local build updates the bundle used on the next launch.
 build: macos-binary
@@ -73,9 +73,14 @@ package-linux: frontend
 
 package-all: package-macos package-windows package-linux
 
+# Fast local cross-platform compile & static preflight (windows/amd64,
+# linux/arm64, and POSIX file-mode test guard).
+check-cross:
+	sh build/ci/check-cross.sh
+
 # Compiles every package and the full desktop app for Windows and Linux
 # without packaging. Output goes to build/bin/cross, which is ignored.
-check-cross: check-linux
+check-cross-desktop: check-linux
 	@for arch in amd64 arm64; do \
 		echo "== windows/$$arch: vet and desktop build"; \
 		GOOS=windows GOARCH=$$arch CGO_ENABLED=0 go vet ./... || exit 1; \

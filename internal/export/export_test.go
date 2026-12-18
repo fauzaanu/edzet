@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"edzet/internal/model"
+	"edzet/internal/testutil"
 )
 
 func TestWritingFormats(t *testing.T) {
@@ -105,6 +106,7 @@ func TestNativePDF(t *testing.T) {
 	if runtime.GOOS != "darwin" {
 		t.Skip("requires macOS WebKit")
 	}
+	testutil.RequireDesktopSession(t)
 	const sentence = "ދިވެހި English 2026."
 	d := FromSnapshot(model.DocumentSnapshot{Kind: model.DocumentKindCustom, CustomTypeName: "Field Report", Title: "ސިޓީ", Body: richManuscript + "\n\n" + strings.Repeat(sentence+"\n\n", 90)})
 	data, err := Render(t.Context(), d, model.ExportPDF)

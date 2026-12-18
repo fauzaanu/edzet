@@ -8,9 +8,11 @@ import (
 
 	"edzet/internal/export"
 	"edzet/internal/model"
+	"edzet/internal/testutil"
 )
 
 func TestPDFRoundTrip(t *testing.T) {
+	testutil.RequireDesktopSession(t)
 	const thaana = "މިއީ ދިވެހިބަހުގެ ލިޔުމެއް"
 	const arabic = "سلام العالم"
 	text := thaana + "\n\nMixed English paragraph\n\n" + arabic

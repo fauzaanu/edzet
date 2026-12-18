@@ -10,9 +10,11 @@ import (
 
 	"edzet/internal/export"
 	"edzet/internal/model"
+	"edzet/internal/testutil"
 )
 
 func TestPDFImportIntoDocs(t *testing.T) {
+	testutil.RequireDesktopSession(t)
 	ctx := t.Context()
 	w, opened, _ := spreadsheetWorkspace(t)
 	text := "ދިވެހި"

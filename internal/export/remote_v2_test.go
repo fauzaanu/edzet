@@ -59,11 +59,7 @@ func TestDownscaleRemoteImage(t *testing.T) {
 }
 
 func TestRemotePagesProgressiveAndSlideSingle(t *testing.T) {
-	if ok, err := PDFEngineAvailable(); err != nil {
-		t.Fatal(err)
-	} else if !ok {
-		t.Skip("headless PDF browser unavailable")
-	}
+	RequirePDFBrowser(t)
 	ctx := context.Background()
 	doc := Document{
 		Title:   "Progressive Test",

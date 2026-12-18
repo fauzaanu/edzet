@@ -35,15 +35,14 @@ matrix)
     ;;
 lint)
     python3 -B build/ci/platforms_test.py
+    sh build/ci/check-cross.sh --static-only
     go run "github.com/rhysd/actionlint/cmd/actionlint@$actionlint_version"
     shellcheck build/ci/*.sh build/icons/*.sh build/linux/*.sh build/macos/*.sh build/windows/*.sh .githooks/pre-push
     ;;
 test)
     case "$(uname -s)" in
         Darwin)
-            # These tests drive native WebKit and PDFKit sessions that need a
-            # logged-in desktop; the remaining suite runs headless.
-            gotest -skip 'TestNativePDF|TestPDFRoundTrip|TestVaultMediaExport|TestRunScopedReadAttachment|TestPublicationDesignExports/(pdf|html_pdf)' ./internal/...
+            gotest ./internal/...
             ;;
         Linux)
             # Use the runner's packaged Chrome with its installed sandbox.
