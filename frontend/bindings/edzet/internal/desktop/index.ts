@@ -53,6 +53,7 @@ export type {
     BrowserTabList,
     BrowserVerifyResult,
     BrowserViewportRect,
+    DesktopStoryExport,
     PickedMailMergeFile,
     SafeModeStatus,
     SpreadsheetExport

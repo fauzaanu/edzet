@@ -185,3 +185,15 @@ func (s *Store) SaveChartReceipts(ctx context.Context, data json.RawMessage) err
  version=version+1,updated_at=excluded.updated_at`, string(data), timestamp())
 	return classify(err)
 }
+
+// SaveDashboardReceipts keeps a bounded retry journal for atomic dashboard and
+// story writes in the same transaction as the document update.
+func (s *Store) SaveDashboardReceipts(ctx context.Context, data json.RawMessage) error {
+	if s.tx == nil || len(data) > 1<<20 || !json.Valid(data) {
+		return failure(model.ErrValidation, "invalid dashboard receipt transaction")
+	}
+	_, err := s.tx.ExecContext(ctx, `INSERT INTO settings (key,value_json,version,updated_at)
+ VALUES ('dashboardReceipts',?,1,?) ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json,
+ version=version+1,updated_at=excluded.updated_at`, string(data), timestamp())
+	return classify(err)
+}

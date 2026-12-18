@@ -77,6 +77,15 @@ export interface AnalysisSpec {
     "extra"?: { [_ in string]?: any } | null;
 }
 
+export interface AnalysisSummary {
+    "analysisId": string;
+    "method": string;
+    "profile": AnalysisProfile;
+    "results": AnalysisRow[] | null;
+    "total": number;
+    "warnings"?: string[] | null;
+}
+
 /**
  * AnalysisVisual pages physical observations for one selected group. Only
  * the local inspector requests these vectors. Ordinary tool results omit them.
@@ -307,6 +316,140 @@ export interface Conditional {
     "style": Style;
 }
 
+/**
+ * CrossFilterLink propagates brush/entity selections from a source panel to targets.
+ */
+export interface CrossFilterLink {
+    "id": string;
+    "sourcePanelId": string;
+    "targetPanelIds": string[] | null;
+    "field": string;
+
+    /**
+     * oneWay (default) or bidirectional
+     */
+    "direction"?: string;
+}
+
+/**
+ * DashboardControl is an interactive slicer, date timeline, numeric range, or measure picker.
+ */
+export interface DashboardControl {
+    "id": string;
+
+    /**
+     * slicer, timeline, range, measure
+     */
+    "kind": string;
+    "label"?: string;
+    "range"?: string;
+    "field": string;
+    "targetPanelIds"?: string[] | null;
+    "multiSelect"?: boolean;
+    "private"?: boolean;
+}
+
+export interface DashboardControlState {
+    "id": string;
+    "kind": string;
+    "label"?: string;
+    "field": string;
+    "private"?: boolean;
+    "hasSessionOverride"?: boolean;
+    "distinctValues"?: TypedFilterValue[] | null;
+    "minValue"?: number | null;
+    "maxValue"?: number | null;
+    "minDate"?: string;
+    "maxDate"?: string;
+}
+
+export interface DashboardEvaluation {
+    "dashboardId": string;
+    "title"?: string;
+    "sheet": string;
+    "fingerprint": string;
+    "usingDefaults": boolean;
+    "effectiveSelection": SelectionState;
+    "sessionPrivateControlIds"?: string[] | null;
+    "controls"?: DashboardControlState[] | null;
+    "panels": DashboardPanelResult[] | null;
+    "warnings"?: string[] | null;
+}
+
+/**
+ * DashboardPanel describes one positioned panel in a dashboard grid.
+ */
+export interface DashboardPanel {
+    "id": string;
+
+    /**
+     * chart, analysis, scorecard, gauge, table
+     */
+    "kind": string;
+    "title"?: string;
+    "chartId"?: string;
+    "analysisId"?: string;
+    "range"?: string;
+    "sourceSheet"?: string;
+    "headers"?: string;
+
+    /**
+     * sum, avg, min, max, count, latest
+     */
+    "aggregate"?: string;
+    "valueField"?: string;
+    "baselineField"?: string;
+    "target"?: number | null;
+    "min"?: number | null;
+    "max"?: number | null;
+    "thresholds"?: GaugeThreshold[] | null;
+    "columns"?: string[] | null;
+    "sortField"?: string;
+    "sortDir"?: string;
+    "page"?: number;
+    "pageSize"?: number;
+    "col": number;
+    "row": number;
+    "colSpan": number;
+    "rowSpan": number;
+    "refitModels"?: boolean;
+}
+
+export interface DashboardPanelResult {
+    "panelId": string;
+    "kind": string;
+    "title"?: string;
+    "totalRows": number;
+    "matchedRows": number;
+    "filteredOutRows": number;
+    "filtersApplied": boolean;
+    "refitModels": boolean;
+    "refitApplied": boolean;
+    "filteredSourceRows"?: number[] | null;
+    "chart"?: ChartPreview | null;
+    "analysis"?: AnalysisSummary | null;
+    "scorecard"?: ScorecardResult | null;
+    "gauge"?: GaugeResult | null;
+    "table"?: TableResult | null;
+    "warnings"?: string[] | null;
+}
+
+/**
+ * DashboardSpec is a portable, versioned dashboard definition persisted on a sheet.
+ * Generated evaluations and session selections never overwrite saved defaults.
+ */
+export interface DashboardSpec {
+    "schema": number;
+    "id": string;
+    "title"?: string;
+    "description"?: string;
+    "panels": DashboardPanel[] | null;
+    "controls"?: DashboardControl[] | null;
+    "links"?: CrossFilterLink[] | null;
+    "defaults"?: SelectionState;
+    "extra"?: { [_ in string]?: any } | null;
+}
+
 export interface DistributionBin {
     "lower"?: number | null;
     "upper"?: number | null;
@@ -360,6 +503,23 @@ export interface DistributionProfile {
 }
 
 /**
+ * ExportDataAudit documents exactly which fields and rows were included in a
+ * static export and confirms hidden/unselected columns, scripts, and remote
+ * URLs were stripped.
+ */
+export interface ExportDataAudit {
+    "includedFields": string[] | null;
+    "strippedFields": string[] | null;
+    "includedRows": number;
+    "strippedRows": number;
+    "hiddenColsClean": boolean;
+    "zeroScripts": boolean;
+    "zeroRemoteUrls": boolean;
+    "reducedMotion": boolean;
+    "notes"?: string[] | null;
+}
+
+/**
  * The first horizon carries the bounded history and residual diagnostics once.
  */
 export interface ForecastHorizon {
@@ -410,6 +570,35 @@ export interface ForecastPoint {
 export interface Freeze {
     "rows": number;
     "cols": number;
+}
+
+export interface GaugeResult {
+    "valueField": string;
+    "aggregate": string;
+    "value"?: number | null;
+    "min": number;
+    "max": number;
+    "target"?: number | null;
+    "normalized"?: number | null;
+    "clampedRatio"?: number | null;
+    "thresholdBand"?: string;
+    "thresholdHex"?: string;
+    "count": number;
+    "missing": number;
+
+    /**
+     * ok, over_limit, under_limit, missing
+     */
+    "status": string;
+}
+
+/**
+ * GaugeThreshold defines one ordered threshold band on a gauge tile.
+ */
+export interface GaugeThreshold {
+    "label"?: string;
+    "value": number;
+    "color"?: string;
 }
 
 /**
@@ -632,6 +821,16 @@ export interface MapArc {
 }
 
 /**
+ * MapCameraStep saves a deterministic map camera state for a story step.
+ */
+export interface MapCameraStep {
+    "projection"?: string;
+    "centerLon": number;
+    "centerLat": number;
+    "zoom": number;
+}
+
+/**
  * MapDiagnostic reports exact key join or source row mismatches.
  */
 export interface MapDiagnostic {
@@ -827,6 +1026,34 @@ export interface ModelOptions {
 }
 
 /**
+ * NumericRangeSelection bounds numeric values [Min, Max].
+ */
+export interface NumericRangeSelection {
+    "min"?: number | null;
+    "max"?: number | null;
+}
+
+/**
+ * PanelBrushSelection captures brushed values, stable entity IDs, or source row numbers.
+ */
+export interface PanelBrushSelection {
+    "field"?: string;
+    "values"?: TypedFilterValue[] | null;
+    "entityIds"?: string[] | null;
+    "rowRefs"?: number[] | null;
+}
+
+/**
+ * PanelSortOverride applies session-level table sorting and pagination.
+ */
+export interface PanelSortOverride {
+    "field"?: string;
+    "dir"?: string;
+    "page"?: number;
+    "pageSize"?: number;
+}
+
+/**
  * Print controls the printed layout of a sheet.
  */
 export interface Print {
@@ -874,12 +1101,46 @@ export interface ResolvedChartScale {
     "grid": boolean;
 }
 
+export interface ScorecardResult {
+    "valueField": string;
+    "baselineField"?: string;
+    "aggregate": string;
+    "value"?: number | null;
+    "baseline"?: number | null;
+    "delta"?: number | null;
+    "percentDelta"?: number | null;
+    "zeroBaseline"?: boolean;
+    "count": number;
+    "missing": number;
+
+    /**
+     * ok, missing
+     */
+    "status": string;
+}
+
+/**
+ * SelectionState represents typed interactive filter/brush/sort state.
+ * Set Reset=true to clear session overrides and restore saved DashboardSpec.Defaults.
+ */
+export interface SelectionState {
+    "reset"?: boolean;
+    "slicers"?: { [_ in string]?: TypedFilterValue[] | null } | null;
+    "timelines"?: { [_ in string]?: TimelineSelection } | null;
+    "ranges"?: { [_ in string]?: NumericRangeSelection } | null;
+    "measures"?: { [_ in string]?: string } | null;
+    "brushes"?: { [_ in string]?: PanelBrushSelection } | null;
+    "sort"?: { [_ in string]?: PanelSortOverride } | null;
+}
+
 /**
  * Sheet is one tab of a workbook. Cells maps A1 references to raw input:
  * a formula starting with "=", a number, TRUE/FALSE, or text ("'" forces text).
  */
 export interface Sheet {
     "analyses"?: AnalysisSpec[] | null;
+    "dashboards"?: DashboardSpec[] | null;
+    "stories"?: StorySpec[] | null;
     "name": string;
     "rtl": boolean;
     "cells": { [_ in string]?: string } | null;
@@ -904,6 +1165,35 @@ export interface Stage {
     "base": number;
     "end": number;
     "gap"?: string;
+}
+
+/**
+ * StorySpec is an ordered sequence of views, captions, highlights, and camera states.
+ */
+export interface StorySpec {
+    "schema": number;
+    "id": string;
+    "title"?: string;
+    "description"?: string;
+    "steps": StoryStep[] | null;
+    "extra"?: { [_ in string]?: any } | null;
+}
+
+/**
+ * StoryStep is one ordered view delta in a narrative story.
+ */
+export interface StoryStep {
+    "id": string;
+    "title"?: string;
+    "caption"?: string;
+    "altText"?: string;
+    "dashboardId"?: string;
+    "targetChartIds"?: string[] | null;
+    "selection"?: SelectionState;
+    "camera"?: MapCameraStep | null;
+    "highlightIds"?: string[] | null;
+    "durationMs"?: number;
+    "reducedMotion"?: boolean;
 }
 
 /**
@@ -934,6 +1224,62 @@ export interface Style {
      */
     "currency"?: string;
     "border"?: Border | null;
+}
+
+export interface TableCell {
+    "display": string;
+    "kind": string;
+    "num"?: number | null;
+    "bool"?: boolean | null;
+}
+
+export interface TableColumn {
+    "key": string;
+    "label": string;
+
+    /**
+     * number, text, boolean, empty, mixed
+     */
+    "type": string;
+}
+
+export interface TableResult {
+    "columns": TableColumn[] | null;
+    "rows": TableRow[] | null;
+    "totalRows": number;
+    "page": number;
+    "pageSize": number;
+    "totalPages": number;
+    "sortField"?: string;
+    "sortDir"?: string;
+}
+
+export interface TableRow {
+    "sourceRow": number;
+    "cells": TableCell[] | null;
+}
+
+/**
+ * TimelineSelection bounds UTC spreadsheet date serials [StartSerial, EndSerial].
+ */
+export interface TimelineSelection {
+    "startSerial"?: number | null;
+    "endSerial"?: number | null;
+    "startDate"?: string;
+    "endDate"?: string;
+}
+
+/**
+ * TypedFilterValue preserves exact spreadsheet scalar types for slicer/brush matching.
+ */
+export interface TypedFilterValue {
+    /**
+     * text, number, bool, empty
+     */
+    "kind": string;
+    "text"?: string;
+    "num"?: number | null;
+    "bool"?: boolean | null;
 }
 
 /**

@@ -147,7 +147,7 @@ func TestSpreadsheetToolsInSearchModeAndReadOnly(t *testing.T) {
 	if err := json.Unmarshal(successful(t, session, "search_tools", `{"category":"spreadsheets"}`), &found); err != nil {
 		t.Fatal(err)
 	}
-	if found.TotalTools != 19 || len(found.Tools)+len(found.Omitted) != 19 {
+	if found.TotalTools != 24 || len(found.Tools)+len(found.Omitted) != 24 {
 		t.Fatalf("spreadsheet tools in search mode = %d", len(found.Tools))
 	}
 	created := successful(t, session, "call_tool", `{"name":"edzet_create_spreadsheet","arguments":{"title":"Search mode"}}`)
@@ -164,7 +164,7 @@ func TestSpreadsheetToolsInSearchModeAndReadOnly(t *testing.T) {
 			names = append(names, strings.TrimPrefix(entry.name, "edzet_"))
 		}
 	}
-	if strings.Join(names, " ") != "list_spreadsheets list_sheets read_range list_charts get_chart profile_range run_analysis get_analysis preview_chart" {
+	if strings.Join(names, " ") != "list_spreadsheets list_sheets read_range list_charts get_chart profile_range run_analysis get_analysis preview_chart list_dashboards evaluate_dashboard preview_dashboard" {
 		t.Fatalf("read-only spreadsheet tools = %v", names)
 	}
 }

@@ -157,6 +157,8 @@ func DiffWorkbooks(fromWB, toWB *Workbook, maxCellsPerSheet int) *model.Spreadsh
 			item := diffSheetCells(nil, toSheet, "added", "", maxCellsPerSheet)
 			diff.TotalChangedAnalyses += item.ChangedAnalyses
 			diff.TotalChangedCharts += item.ChangedCharts
+			diff.TotalChangedDashboards += item.ChangedDashboards
+			diff.TotalChangedStories += item.ChangedStories
 			diff.TotalChangedCells += item.ChangedCells
 			diff.Sheets = append(diff.Sheets, item)
 			continue
@@ -170,11 +172,13 @@ func DiffWorkbooks(fromWB, toWB *Workbook, maxCellsPerSheet int) *model.Spreadsh
 			prevName = fromSheet.Name
 		}
 		item := diffSheetCells(fromSheet, toSheet, status, prevName, maxCellsPerSheet)
-		if !wasRenamed && (item.ChangedCells > 0 || item.ChangedCharts > 0 || item.ChangedAnalyses > 0) {
+		if !wasRenamed && (item.ChangedCells > 0 || item.ChangedCharts > 0 || item.ChangedAnalyses > 0 || item.ChangedDashboards > 0 || item.ChangedStories > 0) {
 			item.Status = "modified"
 		}
 		diff.TotalChangedAnalyses += item.ChangedAnalyses
 		diff.TotalChangedCharts += item.ChangedCharts
+		diff.TotalChangedDashboards += item.ChangedDashboards
+		diff.TotalChangedStories += item.ChangedStories
 		diff.TotalChangedCells += item.ChangedCells
 		diff.Sheets = append(diff.Sheets, item)
 	}
@@ -188,6 +192,8 @@ func DiffWorkbooks(fromWB, toWB *Workbook, maxCellsPerSheet int) *model.Spreadsh
 		item := diffSheetCells(fromSheet, nil, "removed", fromSheet.Name, maxCellsPerSheet)
 		diff.TotalChangedAnalyses += item.ChangedAnalyses
 		diff.TotalChangedCharts += item.ChangedCharts
+		diff.TotalChangedDashboards += item.ChangedDashboards
+		diff.TotalChangedStories += item.ChangedStories
 		diff.TotalChangedCells += item.ChangedCells
 		diff.Sheets = append(diff.Sheets, item)
 	}
@@ -322,7 +328,9 @@ func diffSheetCharts(item *model.SheetDiffItem, before, after *Sheet, limit int)
 	}
 	item.ChartIDs, item.ChangedCharts = diffItems(a.Charts, b.Charts, limit, func(c Chart) string { return c.ID })
 	item.AnalysisIDs, item.ChangedAnalyses = diffItems(a.Analyses, b.Analyses, limit, func(s AnalysisSpec) string { return s.ID })
-	if item.ChangedCharts > limit || item.ChangedAnalyses > limit {
+	item.DashboardIDs, item.ChangedDashboards = diffItems(a.Dashboards, b.Dashboards, limit, func(d DashboardSpec) string { return d.ID })
+	item.StoryIDs, item.ChangedStories = diffItems(a.Stories, b.Stories, limit, func(s StorySpec) string { return s.ID })
+	if item.ChangedCharts > limit || item.ChangedAnalyses > limit || item.ChangedDashboards > limit || item.ChangedStories > limit {
 		item.Truncated = true
 	}
 }

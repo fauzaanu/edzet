@@ -26,8 +26,16 @@ export function ApplyChartChanges(request: app$0.ChartApplyRequest): $Cancellabl
     return $Call.ByID(983300538, request);
 }
 
+export function ApplyDashboardChanges(request: app$0.DashboardApplyRequest): $CancellablePromise<app$0.DashboardApplied> {
+    return $Call.ByID(1963352826, request);
+}
+
 export function CreateSpreadsheet(request: app$0.CreateSpreadsheetRequest): $CancellablePromise<app$0.WorkbookDocument> {
     return $Call.ByID(3316543553, request);
+}
+
+export function EvaluateDashboard(request: app$0.DashboardEvalRequest): $CancellablePromise<app$0.DashboardEvalResponse> {
+    return $Call.ByID(1912424506, request);
 }
 
 export function ExportChart(request: app$0.ChartExportRequest): $CancellablePromise<$models.SpreadsheetExport> {
@@ -36,6 +44,10 @@ export function ExportChart(request: app$0.ChartExportRequest): $CancellableProm
 
 export function ExportSpreadsheet(id: string, format: string, sheet: string): $CancellablePromise<$models.SpreadsheetExport> {
     return $Call.ByID(4240571431, id, format, sheet);
+}
+
+export function ExportStory(request: app$0.StoryExportRequest): $CancellablePromise<$models.DesktopStoryExport> {
+    return $Call.ByID(309693272, request);
 }
 
 export function GetAnalysis(request: app$0.GetAnalysisRequest): $CancellablePromise<app$0.AnalysisResult> {
@@ -62,6 +74,10 @@ export function ListCharts(request: app$0.ChartListRequest): $CancellablePromise
     return $Call.ByID(3608467516, request);
 }
 
+export function ListDashboards(request: app$0.DashboardListRequest): $CancellablePromise<app$0.DashboardList> {
+    return $Call.ByID(3572734828, request);
+}
+
 export function ListSpreadsheets(projectID: string): $CancellablePromise<app$0.SpreadsheetSummary[] | null> {
     return $Call.ByID(3116823714, projectID);
 }
@@ -75,6 +91,10 @@ export function OpenChartJob(request: app$0.ChartJobRequest): $CancellablePromis
 
 export function PreviewChart(request: app$0.ChartPreviewRequest): $CancellablePromise<app$0.ChartPlan> {
     return $Call.ByID(4004246449, request);
+}
+
+export function PreviewDashboard(request: app$0.DashboardPreviewRequest): $CancellablePromise<app$0.DashboardPlan> {
+    return $Call.ByID(2509791169, request);
 }
 
 export function ProfileRange(request: app$0.ChartProfileRequest): $CancellablePromise<app$0.ChartProfile> {

@@ -33,6 +33,8 @@ type Workbook struct {
 // a formula starting with "=", a number, TRUE/FALSE, or text ("'" forces text).
 type Sheet struct {
 	Analyses    []AnalysisSpec    `json:"analyses,omitempty"`
+	Dashboards  []DashboardSpec   `json:"dashboards,omitempty"`
+	Stories     []StorySpec       `json:"stories,omitempty"`
 	Name        string            `json:"name"`
 	RTL         bool              `json:"rtl"`
 	Cells       map[string]string `json:"cells"`
@@ -218,6 +220,12 @@ func (w *Workbook) Validate() error {
 		if err := validateSheetCharts(sheet); err != nil {
 			return fmt.Errorf("%s: %w", sheet.Name, err)
 		}
+		if err := validateSheetDashboards(sheet); err != nil {
+			return fmt.Errorf("%s: %w", sheet.Name, err)
+		}
+		if err := validateSheetStories(sheet); err != nil {
+			return fmt.Errorf("%s: %w", sheet.Name, err)
+		}
 		for ref, value := range sheet.Cells {
 			if _, err := ParseCell(ref); err != nil {
 				return fmt.Errorf("%s: %w", sheet.Name, err)
@@ -279,6 +287,14 @@ func (w *Workbook) Clone() *Workbook {
 		copied.Analyses = slices.Clone(sheet.Analyses)
 		for i, a := range copied.Analyses {
 			copied.Analyses[i] = a.clone()
+		}
+		copied.Dashboards = slices.Clone(sheet.Dashboards)
+		for i, d := range copied.Dashboards {
+			copied.Dashboards[i] = d.Clone()
+		}
+		copied.Stories = slices.Clone(sheet.Stories)
+		for i, s := range copied.Stories {
+			copied.Stories[i] = s.Clone()
 		}
 		copied.Charts = slices.Clone(sheet.Charts)
 		for i, c := range copied.Charts {

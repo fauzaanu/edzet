@@ -125,7 +125,8 @@ func followResult(name string, result *sdk.CallToolResult) string {
 // actual run grant before asking the desktop to reveal a document.
 func chartActivity(ctx context.Context, cat *toolCatalog, name string, raw json.RawMessage, redact func(string) string) (string, bool) {
 	switch name {
-	case "edzet_run_analysis", "edzet_get_analysis", "edzet_list_charts", "edzet_get_chart", "edzet_profile_range", "edzet_preview_chart", "edzet_apply_chart_changes", "edzet_export_chart":
+	case "edzet_run_analysis", "edzet_get_analysis", "edzet_list_charts", "edzet_get_chart", "edzet_profile_range", "edzet_preview_chart", "edzet_apply_chart_changes", "edzet_export_chart",
+		"edzet_list_dashboards", "edzet_evaluate_dashboard", "edzet_preview_dashboard", "edzet_apply_dashboard_changes", "edzet_export_story":
 	default:
 		return "", false
 	}
@@ -134,17 +135,25 @@ func chartActivity(ctx context.Context, cat *toolCatalog, name string, raw json.
 		return "{}", true
 	}
 	var in struct {
-		ID         string                  `json:"id"`
-		Sheet      string                  `json:"sheet,omitempty"`
-		Range      string                  `json:"range,omitempty"`
-		ChartID    string                  `json:"chartId,omitempty"`
-		Background bool                    `json:"background,omitempty"`
-		Spec       *struct{ Range string } `json:"spec,omitempty"`
-		AnalysisID string                  `json:"analysisId,omitempty"`
-		Analyses   []struct {
+		ID          string                  `json:"id"`
+		Sheet       string                  `json:"sheet,omitempty"`
+		Range       string                  `json:"range,omitempty"`
+		ChartID     string                  `json:"chartId,omitempty"`
+		DashboardID string                  `json:"dashboardId,omitempty"`
+		StoryID     string                  `json:"storyId,omitempty"`
+		Background  bool                    `json:"background,omitempty"`
+		Spec        *struct{ Range string } `json:"spec,omitempty"`
+		AnalysisID  string                  `json:"analysisId,omitempty"`
+		Analyses    []struct {
 			AnalysisID string
 			Spec       *struct{ Range string }
 		} `json:"analyses,omitempty"`
+		Dashboards []struct {
+			DashboardID string `json:"dashboardId,omitempty"`
+		} `json:"dashboards,omitempty"`
+		Stories []struct {
+			StoryID string `json:"storyId,omitempty"`
+		} `json:"stories,omitempty"`
 		Changes []struct {
 			ChartID, Range string
 			SourceSheet    *string
@@ -189,6 +198,14 @@ func chartActivity(ctx context.Context, cat *toolCatalog, name string, raw json.
 	in.Spec = nil
 	in.Analyses = nil
 	in.AnalysisID = ""
+	if len(in.Dashboards) > 0 && in.DashboardID == "" {
+		in.DashboardID = in.Dashboards[0].DashboardID
+	}
+	if len(in.Stories) > 0 && in.StoryID == "" {
+		in.StoryID = in.Stories[0].StoryID
+	}
+	in.Dashboards = nil
+	in.Stories = nil
 	if len(in.Changes) > 0 {
 		first := in.Changes[0]
 		in.ChartID, in.Range = first.ChartID, first.Range

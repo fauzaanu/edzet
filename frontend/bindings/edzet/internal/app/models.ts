@@ -405,6 +405,101 @@ export interface CreateSpreadsheetRequest {
     "rtl"?: boolean;
 }
 
+export interface DashboardApplied {
+    "id": string;
+    "version": number;
+    "sheet": string;
+    "revisionId": string;
+    "changedIds": string[] | null;
+    "changes": DashboardEditSummary[] | null;
+    "warnings"?: string[] | null;
+}
+
+export interface DashboardApplyRequest {
+    "id": string;
+    "sheet"?: string;
+    "background"?: boolean;
+    "version": number;
+    "dashboards"?: DashboardChange[] | null;
+    "stories"?: StoryChange[] | null;
+    "previewHash": string;
+    "idempotencyKey": string;
+}
+
+export interface DashboardChange {
+    "op": string;
+    "dashboardId": string;
+    "spec"?: spreadsheets$0.DashboardSpec | null;
+    "title"?: string | null;
+    "description"?: string | null;
+    "panels"?: spreadsheets$0.DashboardPanel[] | null;
+    "controls"?: spreadsheets$0.DashboardControl[] | null;
+    "links"?: spreadsheets$0.CrossFilterLink[] | null;
+    "defaults"?: spreadsheets$0.SelectionState | null;
+}
+
+export interface DashboardDelta {
+    "op": string;
+    "dashboardId": string;
+    "before"?: spreadsheets$0.DashboardSpec | null;
+    "after"?: spreadsheets$0.DashboardSpec | null;
+}
+
+export interface DashboardEditSummary {
+    "op": string;
+    "dashboardId"?: string;
+    "storyId"?: string;
+    "fields"?: string[] | null;
+}
+
+export interface DashboardEvalRequest {
+    "id": string;
+    "sheet"?: string;
+    "background"?: boolean;
+    "version"?: number;
+    "dashboardId": string;
+    "selection"?: spreadsheets$0.SelectionState;
+}
+
+export interface DashboardEvalResponse {
+    "id": string;
+    "sheet": string;
+    "version": number;
+    "evaluation": spreadsheets$0.DashboardEvaluation | null;
+}
+
+export interface DashboardList {
+    "id": string;
+    "sheet": string;
+    "version": number;
+    "dashboards": spreadsheets$0.DashboardSpec[] | null;
+    "stories": spreadsheets$0.StorySpec[] | null;
+}
+
+export interface DashboardListRequest {
+    "id": string;
+    "sheet"?: string;
+    "background"?: boolean;
+}
+
+export interface DashboardPlan {
+    "id": string;
+    "sheet": string;
+    "version": number;
+    "dashboards"?: DashboardDelta[] | null;
+    "stories"?: StoryDelta[] | null;
+    "previewHash": string;
+}
+
+export interface DashboardPreviewRequest {
+    "id": string;
+    "sheet"?: string;
+    "background"?: boolean;
+    "version": number;
+    "dashboards"?: DashboardChange[] | null;
+    "stories"?: StoryChange[] | null;
+}
+
 /**
  * DeckDesignRegistry is the merged catalog of themes, layouts, and starters
  * from Edzet Core, enabled plugins, writer packs, and vault packs.
@@ -731,6 +826,30 @@ export interface SpreadsheetSummary {
     "version": number;
     "updatedAt": string;
     "sheets": string[] | null;
+}
+
+export interface StoryChange {
+    "op": string;
+    "storyId": string;
+    "spec"?: spreadsheets$0.StorySpec | null;
+    "title"?: string | null;
+    "description"?: string | null;
+    "steps"?: spreadsheets$0.StoryStep[] | null;
+}
+
+export interface StoryDelta {
+    "op": string;
+    "storyId": string;
+    "before"?: spreadsheets$0.StorySpec | null;
+    "after"?: spreadsheets$0.StorySpec | null;
+}
+
+export interface StoryExportRequest {
+    "id": string;
+    "sheet"?: string;
+    "background"?: boolean;
+    "storyId": string;
+    "format"?: string;
 }
 
 /**

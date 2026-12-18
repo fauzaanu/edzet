@@ -36,4 +36,5 @@ func registerChartTools(cat *toolCatalog, w *app.Workspace, e *app.Exports) {
 	}) (model.ExportResult, error) {
 		return e.ExportChart(ctx, in.ChartExportRequest, in.Destination)
 	})
+	registerDashboardTools(cat, w, e)
 }
