@@ -65,7 +65,15 @@ func (a *access) chatModels(ctx context.Context, h ai.Harness, only string) []ch
 	models := []chatModel{{Label: "Default", Efforts: []string{}}}
 	seen := map[string]bool{}
 	redact := ai.TextRedactor()
-	for _, m := range a.ai.ListModels(ctx, h.ID) {
+	list := []ai.Model(nil)
+	if refresher, ok := a.ai.(interface {
+		RefreshModels(context.Context, string) []ai.Model
+	}); ok {
+		list = refresher.RefreshModels(ctx, h.ID)
+	} else {
+		list = a.ai.ListModels(ctx, h.ID)
+	}
+	for _, m := range list {
 		// Sends still revalidate against a fresh listing, but only need
 		// metadata for the selected ID, not every label and variant.
 		if only != "" && m.ID != only {

@@ -91,7 +91,7 @@ internal open class StudioButton(context: Context, kind: ButtonKind) : Button(co
 }
 
 internal open class StudioUi(val ctx: Context) {
-    val p = Palette(ctx)
+    val p = Palette.of(ctx)
     fun dp(n: Int) = (ctx.resources.displayMetrics.density * n + .5f).toInt()
     fun column() = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
     fun row() = LinearLayout(ctx).apply { gravity = Gravity.CENTER_VERTICAL; isBaselineAligned = false }

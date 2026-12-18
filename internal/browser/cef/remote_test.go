@@ -118,3 +118,95 @@ func TestRemoteHeadlessPage(t *testing.T) {
 	color(2)
 	t.Logf("scroll to changed JPEG pixel %v", time.Since(start))
 }
+
+type mockPageCaller struct {
+	*fakeLoader
+	calls       []string
+	params      []any
+	failWebP    bool
+	layoutCalls int
+}
+
+func (m *mockPageCaller) callPage(_ context.Context, _ string, method string, params, out any) error {
+	m.calls = append(m.calls, method)
+	m.params = append(m.params, params)
+	switch method {
+	case "Page.getLayoutMetrics":
+		m.layoutCalls++
+		return json.Unmarshal([]byte(`{"cssVisualViewport":{"clientWidth":1200,"clientHeight":800}}`), out)
+	case "Page.captureScreenshot":
+		p, _ := params.(map[string]any)
+		if m.failWebP && p["format"] == "webp" {
+			return errPageUnavailable
+		}
+		return json.Unmarshal([]byte(`{"data":"AQID"}`), out)
+	}
+	return nil
+}
+
+func TestCEFRemoteLayoutCacheViewportAndKeyboard(t *testing.T) {
+	ctx := t.Context()
+	caller := &mockPageCaller{fakeLoader: newFakeLoader(), failWebP: true}
+	tab := &cefTab{state: browser.TabState{ID: "t1", Visible: true, Epoch: 1}, dpr: 2}
+	b := &Backend{
+		loader: caller,
+		loaded: true,
+		tabs:   map[string]*cefTab{"t1": tab},
+	}
+
+	// CapturePageOptions queries layout metrics once, applies clip scale, and falls back from webp to jpeg.
+	data, format, cssW, cssH, err := b.CapturePageOptions(ctx, "t1", browser.CaptureOptions{
+		Format:   "webp",
+		Quality:  75,
+		MaxWidth: 1200,
+	})
+	if err != nil || format != "jpeg" || len(data) != 3 || cssW != 1200 || cssH != 800 {
+		t.Fatalf("CapturePageOptions failed: err=%v format=%q css=%vx%v", err, format, cssW, cssH)
+	}
+	if caller.layoutCalls != 1 {
+		t.Fatalf("expected 1 layout metrics call, got %d", caller.layoutCalls)
+	}
+
+	// Subsequent PagePointer calls in the same epoch reuse cached layout metrics!
+	if err := b.PagePointer(ctx, "t1", "scroll", 0.5, 0.5, 10, -50, func() bool { return true }); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.PagePointer(ctx, "t1", "click", 0.25, 0.5, 0, 0, func() bool { return true }); err != nil {
+		t.Fatal(err)
+	}
+	if caller.layoutCalls != 1 {
+		t.Fatalf("layout metrics cache missed in same epoch: %d calls", caller.layoutCalls)
+	}
+
+	// SetRemoteViewport invalidates cached layout metrics.
+	if err := b.SetRemoteViewport(ctx, "t1", browser.RemoteViewportOverride{Width: 390, Height: 844, DPR: 2, Mobile: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.PagePointer(ctx, "t1", "scroll", 0.5, 0.5, 0, 100, func() bool { return true }); err != nil {
+		t.Fatal(err)
+	}
+	if caller.layoutCalls != 2 {
+		t.Fatalf("expected layout metrics refresh after viewport change, got %d", caller.layoutCalls)
+	}
+
+	// Reset viewport works even if tab is hidden (e.g. during disconnect cleanup).
+	tab.state.Visible = false
+	if err := b.SetRemoteViewport(ctx, "t1", browser.RemoteViewportOverride{Reset: true}); err != nil {
+		t.Fatal(err)
+	}
+	tab.state.Visible = true
+
+	// Keyboard text & allowlisted key dispatch.
+	if err := b.PageKeyboard(ctx, "t1", "hello", "", func() bool { return true }); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.PageKeyboard(ctx, "t1", "", "Enter", func() bool { return true }); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.PageKeyboard(ctx, "t1", "search query", "Enter", func() bool { return true }); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.PageKeyboard(ctx, "t1", "", "F12", func() bool { return true }); err == nil {
+		t.Fatal("accepted disallowed key")
+	}
+}

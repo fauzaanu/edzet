@@ -233,6 +233,7 @@ internal class Detail(context: Context, private val doc: Document, private val p
     private val action = workspaceButton("Open on desktop", R.drawable.ic_monitor) { open() }
     private var stale = false
     private var available = false
+    private var loadingText: android.widget.TextView? = null
     private val bar = row().apply {
         addView(workspaceTool(R.drawable.workspace_panel_left_open, "Back", back))
         val heading = row().apply {
@@ -256,8 +257,10 @@ internal class Detail(context: Context, private val doc: Document, private val p
 
     val view = column().apply {
         setBackgroundColor(p.canvas)
-        addView(bar, FULL, WRAP)
-        addView(View(ctx).apply { setBackgroundColor(p.line) }, FULL, dp(1))
+        if (mode != "browser") {
+            addView(bar, FULL, WRAP)
+            addView(View(ctx).apply { setBackgroundColor(p.line) }, FULL, dp(1))
+        }
         fill(content)
         if (doc.kind == "browser") return@apply
         addView(feedback, FULL, WRAP)
@@ -275,32 +278,40 @@ internal class Detail(context: Context, private val doc: Document, private val p
     }
 
     fun live(browser: View) {
+        loadingText = null
         content.removeAllViews()
         content.inset(0)
         content.fill(browser)
     }
 
-    fun loading() {
+    fun loading(stage: String = "Loading preview…") {
         available = false
         stale = false
         busy(true)
         content.removeAllViews()
         content.inset(0)
         content.progress()
-        message("Loading preview…")
+        loadingText = message(stage)
     }
 
-    private fun message(value: String) {
-        content.fill(text(value, TypeScale.BodyMedium, p.muted).apply {
+    fun progressStatus(stage: String) {
+        loadingText?.text = stage
+    }
+
+    private fun message(value: String): android.widget.TextView {
+        val label = text(value, TypeScale.BodyMedium, p.muted).apply {
             textSize = 13f
             gravity = Gravity.CENTER
             textAlignment = View.TEXT_ALIGNMENT_CENTER
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
             setPadding(dp(16), 0, dp(16), 0)
-        })
+        }
+        content.fill(label)
+        return label
     }
 
     fun read(file: android.os.ParcelFileDescriptor) {
+        loadingText = null
         content.removeAllViews()
         content.inset(0)
         content.fill(PageReader(ctx, file, ready = {
@@ -309,7 +320,47 @@ internal class Detail(context: Context, private val doc: Document, private val p
         }) { show(JSONObject()) })
     }
 
+    fun readProgressive(
+        cacheDir: java.io.File,
+        pageSizes: List<Pair<Int, Int>>,
+        pageZeroBytes: ByteArray,
+        getCachedPage: (Int) -> ByteArray?,
+        fetchPage: (Int, (ByteArray?) -> Unit) -> Long,
+        cancelRequest: (Long) -> Unit,
+    ) {
+        loadingText = null
+        content.removeAllViews()
+        content.inset(0)
+        content.fill(PageReader(
+            context = ctx,
+            cacheDir = cacheDir,
+            pageSizes = pageSizes,
+            pageZeroBytes = pageZeroBytes,
+            getCachedPage = getCachedPage,
+            fetchPage = fetchPage,
+            cancelRequest = cancelRequest,
+            ready = {
+                available = true
+                busy(false)
+            },
+            failed = { show(JSONObject()) },
+        ))
+    }
+
+    fun showWorkbookSlice(
+        bundle: WorkbookSliceBundle,
+        fetchSlice: (Int, Int, Int, (JSONObject?) -> Unit) -> Unit,
+    ) {
+        loadingText = null
+        content.removeAllViews()
+        content.inset(0)
+        available = true
+        content.fill(workbookSliceView(ctx, bundle, fetchSlice))
+        busy(false)
+    }
+
     fun show(reply: JSONObject) {
+        loadingText = null
         content.removeAllViews()
         content.inset(if (mode == "workbook" || mode == "html") 0 else 8)
         available = reply.optBoolean("ok")

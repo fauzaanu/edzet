@@ -3,11 +3,14 @@ package com.edzet.remote
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.util.Base64
+import android.util.LruCache
 import org.json.JSONObject
 
 internal data class SidebarFile(
     val active: Boolean, val updatedAt: String, val save: String, val startedAt: Long?, val checks: Int?, val icons: List<String>,
 )
+
+private val faviconCache = LruCache<String, Bitmap>(64)
 
 internal fun Project.sidebar(reply: JSONObject): Map<String, SidebarFile> {
     if (!reply.optBoolean("ok") || reply.optString("projectId") != id) return emptyMap()
@@ -39,6 +42,7 @@ internal fun Project.sidebar(reply: JSONObject): Map<String, SidebarFile> {
 
 internal fun sidebarIcon(value: String): Bitmap? {
     if (value.length != 1368) return null
+    faviconCache.get(value)?.takeIf { !it.isRecycled }?.let { return it }
     val bytes = try { Base64.decode(value, Base64.NO_WRAP) } catch (_: IllegalArgumentException) { return null }
     if (bytes.size != 1024) return null
     fun channel(i: Int) = bytes[i].toInt() and 255
@@ -46,5 +50,7 @@ internal fun sidebarIcon(value: String): Bitmap? {
         val i = it * 4
         Color.argb(channel(i + 3), channel(i), channel(i + 1), channel(i + 2))
     }
-    return Bitmap.createBitmap(pixels, 16, 16, Bitmap.Config.ARGB_8888)
+    val bitmap = Bitmap.createBitmap(pixels, 16, 16, Bitmap.Config.ARGB_8888)
+    faviconCache.put(value, bitmap)
+    return bitmap
 }

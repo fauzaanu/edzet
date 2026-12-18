@@ -174,7 +174,7 @@ func TestModelParityCatalogPages(t *testing.T) {
 		for i := 1; i < count; i++ {
 			host.models = append(host.models, ai.Model{ID: fmt.Sprintf("vendor/model-%04d", i)})
 		}
-		want := runner.ListModels(t.Context(), "openrouter")
+		want := runner.RefreshModels(t.Context(), "openrouter")
 		before := host.listings
 		q := command{request: request{Op: "chatSettings"}, Harness: "openrouter"}
 		for offset := 0; offset < len(want); {

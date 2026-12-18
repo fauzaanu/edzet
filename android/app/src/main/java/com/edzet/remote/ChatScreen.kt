@@ -30,6 +30,7 @@ internal class ChatModelButton(context: Context) : StudioButton(context, ButtonK
     private var quota = ""
     private var compact = false
     private var showQuota = false
+    private var currentMark: ComposerMark? = null
 
     init {
         maxLines = 1
@@ -62,15 +63,18 @@ internal class ChatModelButton(context: Context) : StudioButton(context, ButtonK
         setTextColor(color)
         val provider = choice
         if (provider == null) {
+            currentMark = null
             text = "Choose provider"
             return
         }
         val mark = ui.providerIcon(provider.id, source = provider.source, tint = color).drawable
+        val span = ComposerMark(mark, ui.dp(14), gap)
+        currentMark = span
         // Replace just the provider prefix. TalkBack retains the full selection
         // while Android handles bidi layout and end ellipsis for the model.
         val prefix = provider.label + " · "
         text = SpannableString(prefix + model).apply {
-            setSpan(ComposerMark(mark, ui.dp(14), gap), 0, prefix.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            setSpan(span, 0, prefix.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
     }
 
@@ -90,14 +94,17 @@ internal class ChatModelButton(context: Context) : StudioButton(context, ButtonK
         val narrow = width < maxOf(ui.dp(146), ui.dp(108) + effortWidth)
         if (narrow != compact) {
             compact = narrow
-            refreshLabel()
+            currentMark?.gap = gap
         }
         var end = ui.dp(if (compact) 7 else 9) + ui.dp(13) + gap
         if (!compact) end += effortWidth
         val quotaWidth = small.measureText(quota).toInt() + gap
         showQuota = !compact && quota.isNotEmpty() && width - end - quotaWidth >= ui.dp(84)
         if (showQuota) end += quotaWidth
-        setPadding(ui.dp(if (compact) 7 else 10), 0, end, 0)
+        val startPad = ui.dp(if (compact) 7 else 10)
+        if (paddingLeft != startPad || paddingRight != end) {
+            setPadding(startPad, 0, end, 0)
+        }
         super.onMeasure(MeasureSpec.makeMeasureSpec(minOf(width, ui.dp(266)), MeasureSpec.AT_MOST), heightMeasureSpec)
     }
 
@@ -149,6 +156,8 @@ internal class ChatScreen(
     private val file: Document?,
     private val back: () -> Unit,
     private val changed: () -> Unit,
+    private val getCachedCatalog: () -> ChatCatalog? = { null },
+    private val saveCachedCatalog: (ChatCatalog) -> Unit = {},
 ) : StudioUi(context) {
     private val main = Handler(Looper.getMainLooper())
     private val poll = Runnable { loadMessages() }
@@ -173,6 +182,7 @@ internal class ChatScreen(
     private val provider get() = providers.find { it.id == settings.harness }
     private val drafts = mutableMapOf<String, String>()
     private var history = ChatHistory()
+    private val deltaState = ChatDeltaState()
     private var threadTitle = "New chat"
     private val bar = HistoryHeader(ctx, project.name, { showHistory() }, { select(null) }, back)
     private val body = column().apply { inset(0, 16, 24) }
@@ -522,9 +532,9 @@ internal class ChatScreen(
     }
 
     private fun showPicker() {
-        request("threads", mapOf("cursor" to "")) { reply ->
-            updateProviders(reply)
-            val models = ChatPicker(ctx, providers, settings, field("Search models"), ::chooseModel)
+        val cached = getCachedCatalog()
+        fun openSheet(initial: ChatCatalog?) {
+            val models = ChatPicker(ctx, providers, settings, field("Search models"), initial, ::chooseModel)
             models.trigger = picker
             show(models.sheet)
             var delay = 2500L
@@ -533,6 +543,7 @@ internal class ChatScreen(
                 if (!active()) return
                 val next = models.catalog.request(models.preferred)
                 if (next == null) {
+                    saveCachedCatalog(models.catalog)
                     fun refresh(manual: Boolean) {
                         if (!active() || models.onRefresh == null) return
                         models.onRefresh = null
@@ -542,6 +553,7 @@ internal class ChatScreen(
                             val ok = update.optBoolean("ok")
                             if (ok) updateProviders(update)
                             models.refresh(providers, settings, force = manual, failed = !ok)
+                            saveCachedCatalog(models.catalog)
                             if (ok && provider?.available == true) error() else controls()
                             load()
                         }
@@ -561,6 +573,7 @@ internal class ChatScreen(
                     if (!active()) return@send
                     val rows = page.chatModels(source.id)
                     models.catalog.append(source, cursor, rows, page.optString("cursor"))
+                    saveCachedCatalog(models.catalog)
                     if (source.id == settings.harness) {
                         rows?.find { it.id == settings.model }?.let {
                             modelLabels[source.id to it.id] = it.label
@@ -572,6 +585,14 @@ internal class ChatScreen(
                 }
             }
             load()
+        }
+        if (cached != null && providers.isNotEmpty()) {
+            openSheet(cached)
+            return
+        }
+        request("threads", mapOf("cursor" to "")) { reply ->
+            updateProviders(reply)
+            openSheet(cached)
         }
     }
 
@@ -635,6 +656,7 @@ internal class ChatScreen(
         bindDraft()
         threadTitle = choice?.label ?: "New chat"
         history = ChatHistory()
+        deltaState.reset()
         resolvedDefault = null
         activity.removeAllViews()
         settings = selections[thread] ?: choice?.settings ?: ChatSettings("")
@@ -692,12 +714,39 @@ internal class ChatScreen(
                 fun part(index: Int, start: Int, offset: Int) {
                     if (index == files.size) return submitTurn()
                     val data = files[index].bytes
-                    val size = minOf(21 * 1024, data.size - start)
-                    val encoded = android.util.Base64.encodeToString(data, start, size, android.util.Base64.NO_WRAP)
-                    request("chatUpload", mapOf("thread" to thread, "upload" to token,
-                        "offset" to offset.toString(), "value" to encoded)) {
-                        val end = start + size == data.size
-                        part(if (end) index + 1 else index, if (end) 0 else start + size, offset + size)
+                    if (remote.supports("bin")) {
+                        val size = minOf(256 * 1024, data.size - start)
+                        val chunk = data.copyOfRange(start, start + size)
+                        if (closed || pending) return
+                        pending = true
+                        controls()
+                        remote.sendRich(
+                            op = "chatUpload",
+                            project = project,
+                            file = file,
+                            fields = mapOf("thread" to thread, "upload" to token, "offset" to offset, "binary" to true),
+                            binary = chunk,
+                        ) { reply ->
+                            if (closed) return@sendRich
+                            pending = false
+                            if (!reply.json.optBoolean("ok")) {
+                                sending = false
+                                error("Couldn’t send files. Check the file types and try again.")
+                                controls()
+                                return@sendRich
+                            }
+                            controls()
+                            val end = start + size == data.size
+                            part(if (end) index + 1 else index, if (end) 0 else start + size, offset + size)
+                        }
+                    } else {
+                        val size = minOf(21 * 1024, data.size - start)
+                        val encoded = android.util.Base64.encodeToString(data, start, size, android.util.Base64.NO_WRAP)
+                        request("chatUpload", mapOf("thread" to thread, "upload" to token,
+                            "offset" to offset.toString(), "value" to encoded)) {
+                            val end = start + size == data.size
+                            part(if (end) index + 1 else index, if (end) 0 else start + size, offset + size)
+                        }
                     }
                 }
                 part(0, 0, 0)
@@ -731,22 +780,34 @@ internal class ChatScreen(
     private fun loadMessages(earlier: Boolean = false) {
         val target = history
         val cursor = if (earlier) history.cursor else ""
-        request("messages", mapOf("thread" to thread, "cursor" to cursor)) { reply ->
-            val items = reply.getJSONArray("items")
+        val useDelta = remote.supports("chat_delta") && !earlier && ready
+        val typedFields = mutableMapOf<String, Any>("thread" to thread, "cursor" to cursor)
+        if (useDelta) {
+            typedFields["streamOffset"] = deltaState.streamOffset
+            typedFields["activityCount"] = deltaState.activityCount
+            if (deltaState.lastMessageId.isNotEmpty()) typedFields["lastMessageId"] = deltaState.lastMessageId
+            if (deltaState.lastMessageCount > 0) typedFields["lastMessageCount"] = deltaState.lastMessageCount
+        }
+        fun handleReply(reply: JSONObject) {
             val now = android.os.SystemClock.elapsedRealtime()
-            val latest = history.timed(parseActivity(reply.optJSONArray("activity")), now)
+            val isDelta = reply.optBoolean("delta", false) && !earlier
+            val itemsUnchanged = isDelta && (reply.optBoolean("itemsUnchanged", false) || !reply.has("items"))
+            val items = reply.optJSONArray("items")
             val previousActivity = reply.optJSONObject("activityByItem")
-            val page = List(items.length()) { index ->
-                val item = items.getJSONObject(index)
-                ChatMessage(item.getString("role"), item.optString("text"), item.optString("status"),
-                    harness = item.optString("harness"), model = item.optString("model"),
-                    createdAt = item.optString("createdAt"),
-                    files = reply.optJSONObject("filesByItem")?.optJSONArray(index.toString())?.let { names ->
-                        List(minOf(8, names.length())) { names.getString(it) }
-                    }.orEmpty(),
-                    activity = history.timed(parseActivity(previousActivity?.optJSONArray(index.toString())), now))
-            }.filter { it.role in listOf("assistant", "user", "tool") }
-            if (!earlier) {
+            val page = if (items != null && !itemsUnchanged) {
+                List(items.length()) { index ->
+                    val item = items.getJSONObject(index)
+                    ChatMessage(item.getString("role"), item.optString("text"), item.optString("status"),
+                        harness = item.optString("harness"), model = item.optString("model"),
+                        createdAt = item.optString("createdAt"),
+                        files = reply.optJSONObject("filesByItem")?.optJSONArray(index.toString())?.let { names ->
+                            List(minOf(8, names.length())) { names.getString(it) }
+                        }.orEmpty(),
+                        activity = history.timed(parseActivity(previousActivity?.optJSONArray(index.toString())), now))
+                }.filter { it.role in listOf("assistant", "user", "tool") }
+            } else null
+
+            if (!earlier && !isDelta) {
                 reply.optJSONObject("options")?.let { defaults = it }
                 val harness = reply.optString("harness", settings.harness)
                 val previous = settings.takeIf { it.harness == harness }
@@ -754,18 +815,38 @@ internal class ChatScreen(
                     reply.optString("model", previous?.model.orEmpty()),
                     reply.optString("effort", previous?.effort.orEmpty()))
                 if (provider?.available != true) error("Choose an available provider to continue.")
+                val lastId = reply.optString("lastMessageId").ifEmpty {
+                    items?.takeIf { it.length() > 0 }?.optJSONObject(0)?.optString("id").orEmpty()
+                }
+                val totalCount = reply.optInt("messageCount", page?.size ?: deltaState.lastMessageCount)
+                deltaState.updateMessageMarker(lastId, totalCount)
             }
             val wasRunning = running
-            // Only the latest page can carry the final assistant reply.
-            // If it finished during pagination, fetch that page once more.
             running = reply.optBoolean("running") || (earlier && wasRunning)
             ready = true
-            val redraw = history.update(page, reply.optString("cursor"), earlier)
+            val redraw = if (page != null) history.update(page, reply.optString("cursor"), earlier) else false
             val follow = !earlier && scroll.nearBottom()
             val oldHeight = body.height
             val oldY = scroll.scrollY
-            val stream = reply.optString("stream")
+
             if (!earlier) {
+                val streamDelta = if (reply.has("streamDelta")) reply.optString("streamDelta") else null
+                val fullStream = if (reply.has("stream")) reply.optString("stream") else null
+                val serverStreamOffset = if (reply.has("streamOffset")) reply.optInt("streamOffset") else null
+                val streamReset = reply.optBoolean("streamReset", false)
+                val activityDeltaArr = reply.optJSONArray("liveActivityDelta") ?: reply.optJSONArray("activityDelta")
+                val fullActivityArr = reply.optJSONArray("activity")
+                val merged = deltaState.merge(
+                    isDelta = isDelta,
+                    streamDelta = streamDelta,
+                    fullStream = fullStream,
+                    serverStreamOffset = serverStreamOffset,
+                    streamReset = streamReset,
+                    activityDelta = activityDeltaArr?.let { history.timed(parseActivity(it), now) },
+                    fullActivity = fullActivityArr?.let { history.timed(parseActivity(it), now) },
+                )
+                val stream = merged.stream
+                val latest = merged.activity
                 val waiting = running && stream.isBlank() && latest.isEmpty()
                 val events = if (waiting) listOf(ChatActivity("", "", "running", "", thought = true)) else latest
                 if (history.updateActivity(events, false)) {
@@ -786,10 +867,40 @@ internal class ChatScreen(
             }
             if (!running) {
                 stopping = false
+                if (!earlier) deltaState.reset()
                 scheduleDiscovery()
                 if (!earlier) resolveSelection()
                 if (wasRunning) changed()
             } else if (stopping) stop() else schedule()
+        }
+        if (useDelta) {
+            if (closed || pending) return
+            main.removeCallbacks(poll)
+            resolving = false
+            pending = true
+            controls()
+            remote.sendRich("messages", project, file, fields = typedFields) { reply ->
+                if (closed) return@sendRich
+                pending = false
+                if (!reply.json.optBoolean("ok")) {
+                    stopping = false
+                    val msg = when (reply.json.optString("error")) {
+                        "denied" -> "This chat or model is unavailable on desktop."
+                        "too_large" -> "This chat is too large to load on the phone."
+                        else -> "Couldn’t load chat. Check your desktop."
+                    }
+                    error(msg, true)
+                    controls()
+                    return@sendRich
+                }
+                error()
+                handleReply(reply.json)
+                controls()
+            }
+        } else {
+            request("messages", mapOf("thread" to thread, "cursor" to cursor)) { reply ->
+                handleReply(reply)
+            }
         }
     }
 

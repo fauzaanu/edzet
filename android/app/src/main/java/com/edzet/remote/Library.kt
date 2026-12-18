@@ -48,6 +48,7 @@ internal class Library(
     private val adapter = FilesAdapter()
 
     private var sidebarLink: Remote? = null
+    private var sidebarRev = ""
     private var expires = 0L
     private var nextPoll = 0L
     private var nextList = android.os.SystemClock.elapsedRealtime() + 6000
@@ -57,6 +58,7 @@ internal class Library(
         project = next
         ui.project = next
         ui.sidebar = emptyMap()
+        sidebarRev = ""
         nextPoll = 0
         hits = emptyMap()
         update()
@@ -65,6 +67,7 @@ internal class Library(
 
     fun watchSidebar(link: Remote) {
         sidebarLink = link
+        nextList = android.os.SystemClock.elapsedRealtime() + if (link.relay) 12000L else 6000L
     }
 
     private fun workingIds() = ui.sidebar.filterValues { it.startedAt != null }.keys
@@ -92,17 +95,28 @@ internal class Library(
             showSidebar(null)
         }
         if (link.busy || !panel.isShown || panel.windowVisibility != View.VISIBLE) return
+        val listInterval = if (link.relay) 12000L else 6000L
+        val pollInterval = if (link.relay) 4000L else 2000L
         if (now >= nextList) {
-            nextList = now + 6000
+            nextList = now + listInterval
             return refresh()
         }
         if (now < nextPoll) return
-        nextPoll = now + 2000
-        link.send("sidebar", project, null) { reply ->
+        nextPoll = now + pollInterval
+        val fields = if (sidebarRev.isNotEmpty()) mapOf("rev" to sidebarRev) else emptyMap()
+        link.send("sidebar", project, null, fields = fields) { reply ->
             if (!files.isAttachedToWindow || link !== sidebarLink) return@send
             if (reply.optString("error") == "invalid") nextPoll = Long.MAX_VALUE
-            val live = reply.optBoolean("ok") && reply.optString("projectId") == project.id && reply.optJSONArray("rows") != null
-            expires = if (live) android.os.SystemClock.elapsedRealtime() + 6000 else 0
+            val ok = reply.optBoolean("ok")
+            if (ok && reply.optBoolean("unchanged")) {
+                expires = android.os.SystemClock.elapsedRealtime() + pollInterval * 3
+                freshness.visibility = View.GONE
+                return@send
+            }
+            val rev = reply.optString("rev")
+            if (ok && rev.isNotEmpty()) sidebarRev = rev
+            val live = ok && reply.optString("projectId") == project.id && reply.optJSONArray("rows") != null
+            expires = if (live) android.os.SystemClock.elapsedRealtime() + pollInterval * 3 else 0
             showSidebar(if (live) project.sidebar(reply) else null)
         }
     }

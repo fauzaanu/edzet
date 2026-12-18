@@ -1044,6 +1044,9 @@
 
   function remoteKeyboard(text, key) {
     const target = document.activeElement || document.body || document.documentElement;
+    if (!text && !key) {
+      return { ok: false, error: 'empty remote keyboard input' };
+    }
     if (text) {
       if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA') {
         const start = typeof target.selectionStart === 'number' ? target.selectionStart : target.value.length;
@@ -1052,22 +1055,17 @@
         setNativeValue(target, next);
         try { target.setSelectionRange(start + text.length, start + text.length); } catch (_) {}
         target.dispatchEvent(new Event('input', { bubbles: true }));
-        return { ok: true };
-      }
-      if (target.isContentEditable) {
+      } else if (target.isContentEditable) {
         try { document.execCommand('insertText', false, text); } catch (_) {
           target.textContent = (target.textContent || '') + text;
         }
         target.dispatchEvent(new Event('input', { bubbles: true }));
-        return { ok: true };
       }
-      return { ok: true };
     }
     if (key) {
       dispatchKeyPress(target, key, {});
-      return { ok: true };
     }
-    return { ok: false, error: 'empty remote keyboard input' };
+    return { ok: true };
   }
 
   function viewportSize() {

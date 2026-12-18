@@ -115,3 +115,96 @@ internal class ChatHistory {
         return true
     }
 }
+
+/**
+ * Pure in-memory state for incremental chat_delta streaming & activity updates.
+ * Allows appending streaming text and activity events without re-parsing or
+ * tearing down the entire transcript on every poll.
+ */
+internal class ChatDeltaState {
+    private val streamBuf = StringBuilder()
+    var streamByteOffset: Int = 0
+        private set
+    var activity: List<ChatActivity> = emptyList()
+        private set
+    var lastMessageId: String = ""
+        private set
+    var lastMessageCount: Int = 0
+        private set
+
+    val streamOffset: Int get() = streamByteOffset
+    val activityCount: Int get() = activity.size
+    val streamText: String get() = streamBuf.toString()
+
+    data class MergeResult(
+        val streamChanged: Boolean,
+        val activityChanged: Boolean,
+        val stream: String,
+        val activity: List<ChatActivity>,
+    )
+
+    fun reset() {
+        streamBuf.setLength(0)
+        streamByteOffset = 0
+        activity = emptyList()
+        lastMessageId = ""
+        lastMessageCount = 0
+    }
+
+    fun updateMessageMarker(lastId: String, count: Int) {
+        if (lastId.isNotEmpty()) lastMessageId = lastId
+        if (count >= 0) lastMessageCount = count
+    }
+
+    fun merge(
+        isDelta: Boolean,
+        streamDelta: String? = null,
+        fullStream: String? = null,
+        serverStreamOffset: Int? = null,
+        streamReset: Boolean = false,
+        activityDelta: List<ChatActivity>? = null,
+        fullActivity: List<ChatActivity>? = null,
+    ): MergeResult {
+        val oldStream = streamBuf.toString()
+        val oldActivity = activity
+
+        if (!isDelta) {
+            streamBuf.setLength(0)
+            if (fullStream != null) streamBuf.append(fullStream)
+            streamByteOffset = serverStreamOffset ?: streamBuf.toString().toByteArray(Charsets.UTF_8).size
+            if (fullActivity != null) activity = fullActivity
+        } else {
+            when {
+                streamReset -> {
+                    streamBuf.setLength(0)
+                    if (streamDelta != null) streamBuf.append(streamDelta)
+                    else if (fullStream != null) streamBuf.append(fullStream)
+                }
+                streamDelta != null -> streamBuf.append(streamDelta)
+                fullStream != null -> {
+                    streamBuf.setLength(0)
+                    streamBuf.append(fullStream)
+                }
+            }
+            streamByteOffset = serverStreamOffset ?: streamBuf.toString().toByteArray(Charsets.UTF_8).size
+            if (fullActivity != null) {
+                activity = fullActivity
+            } else if (!activityDelta.isNullOrEmpty()) {
+                val merged = activity.toMutableList()
+                for (ev in activityDelta) {
+                    val idx = if (ev.id.isNotEmpty()) merged.indexOfFirst { it.id == ev.id } else -1
+                    if (idx >= 0) merged[idx] = ev else merged.add(ev)
+                }
+                activity = merged
+            }
+        }
+
+        val nextStream = streamBuf.toString()
+        return MergeResult(
+            streamChanged = nextStream != oldStream,
+            activityChanged = activity != oldActivity,
+            stream = nextStream,
+            activity = activity,
+        )
+    }
+}

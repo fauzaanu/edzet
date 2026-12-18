@@ -55,7 +55,29 @@ func chatQuota(windows []ai.QuotaWindow) *int {
 	return best
 }
 
+const chatProvidersTTL = 15 * time.Second
+
+type cachedProviders struct {
+	project string
+	at      time.Time
+	items   []chatProvider
+}
+
+func (a *access) invalidateProviders() {
+	a.mu.Lock()
+	a.providersCache = nil
+	a.mu.Unlock()
+}
+
 func (a *access) chatProviders(ctx context.Context, project string) []chatProvider {
+	a.mu.Lock()
+	if c := a.providersCache; c != nil && c.project == project && time.Since(c.at) < chatProvidersTTL {
+		out := append([]chatProvider(nil), c.items...)
+		a.mu.Unlock()
+		return out
+	}
+	a.mu.Unlock()
+
 	providers := []chatProvider{}
 	redact := ai.TextRedactor()
 	quota := map[string]*int{}
@@ -95,6 +117,16 @@ func (a *access) chatProviders(ctx context.Context, project string) []chatProvid
 		providers = append(providers, p)
 	}
 	a.preferences.providers(ctx, project, providers)
+
+	a.mu.Lock()
+	if a.enabled.Load() {
+		a.providersCache = &cachedProviders{
+			project: project,
+			at:      time.Now(),
+			items:   append([]chatProvider(nil), providers...),
+		}
+	}
+	a.mu.Unlock()
 	return providers
 }
 

@@ -110,6 +110,47 @@ func chatActivity(projectID string, thread chat.Thread, page chat.MessagePage, r
 	return out
 }
 
+// livePhoneActivity projects live activity rows for an active run without
+// requiring a committed MessagePage (used by chat_delta streaming).
+func livePhoneActivity(projectID string, seq int, run ai.Run) []phoneActivity {
+	out := []phoneActivity{}
+	if projectID == "" || run.RunID == "" || run.Scope.ProjectID != projectID {
+		return out
+	}
+	calls := liveActivityCalls(run)
+	const limit = 2048
+	start := max(0, len(calls)-limit)
+	for i := start; i < len(calls); i++ {
+		call := calls[i]
+		id := strconv.Itoa(seq) + "-" + strconv.Itoa(i)
+		if call.Kind == "thinking" {
+			row := phoneActivity{ID: id, Name: "thinking", Title: "Thought", Status: "done"}
+			if i == len(calls)-1 && (run.Status == "running" || run.Status == "queued") && run.Text == "" {
+				row.Status = "running"
+				row.Title = "Thinking…"
+			}
+			out = append(out, row)
+			continue
+		}
+		if (call.Kind != "tool" && call.Kind != "mcp") || call.ToolName == "" {
+			continue
+		}
+		row := phoneActivity{ID: id, Name: activityName(call.ToolName), Title: activityTitle(call.ToolName)}
+		switch call.Status {
+		case "Running":
+			row.Status, row.Summary = "running", "In progress"
+		case "Done":
+			row.Status, row.Summary = "done", "Tool completed"
+		case "Failed":
+			row.Status, row.Summary = "failed", "Tool failed"
+		default:
+			continue
+		}
+		out = append(out, row)
+	}
+	return out
+}
+
 // Match desktop Chat's call ordering and ignore stale starts after completion.
 func liveActivityCalls(run ai.Run) []activityCall {
 	var calls []activityCall

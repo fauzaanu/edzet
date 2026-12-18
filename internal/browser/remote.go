@@ -276,14 +276,15 @@ func (m *Manager) RemoteKeyInput(ctx context.Context, documentID string, expecte
 	if !current() {
 		return errRemotePage
 	}
-	if (text == "") == (key == "") {
+	if text == "" && key == "" {
 		return errRemotePage
 	}
 	if text != "" {
 		if len(text) > 512 || !utf8.ValidString(text) || strings.ContainsFunc(text, unicode.IsControl) {
 			return errRemotePage
 		}
-	} else if !allowedRemoteKeys[key] {
+	}
+	if key != "" && !allowedRemoteKeys[key] {
 		return errRemotePage
 	}
 	route, err := m.resolveTabRoute(expected.ID)

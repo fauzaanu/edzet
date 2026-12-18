@@ -74,6 +74,11 @@ class DesktopTest {
                 browserGesture(true)
                 waitFor("Live")
                 capture("browser-scroll")
+                scenario.onActivity { activity ->
+                    activity.views().firstOrNull {
+                        it.isClickable && it.contentDescription?.startsWith("Browser controls") == true
+                    }?.performClick()
+                }
                 tap("Browser Trail")
                 waitFor("Lagoon study")
                 capture("trail")

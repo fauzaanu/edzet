@@ -34,15 +34,31 @@ function saveState(file: Document) {
   if (state) return state.conflict ? 'conflict' : state.error ? 'failed' : state.saving ? 'saving' : state.dirty ? 'dirty' : undefined
 }
 
+const MAX_ICON_CACHE = 256
+const iconPixelCache = new Map<string, string | undefined>()
+
+function rememberIconPixels(source: string, value: string | undefined) {
+  if (iconPixelCache.size >= MAX_ICON_CACHE && !iconPixelCache.has(source)) {
+    const oldest = iconPixelCache.keys().next().value
+    if (oldest !== undefined) iconPixelCache.delete(oldest)
+  }
+  iconPixelCache.set(source, value)
+}
+
 // Rasterize only small inline PNGs. Never request a network resource or
 // forward an image container (including its ancillary chunks).
 async function pixels(source: string) {
+  if (iconPixelCache.has(source)) return iconPixelCache.get(source)
+  let result: string | undefined
   try {
     const raw = atob(source.slice(22))
     const bytes = Uint8Array.from(raw, c => c.charCodeAt(0))
     const header = new DataView(bytes.buffer)
     if (header.getUint32(0) !== 0x89504e47 || header.getUint32(4) !== 0x0d0a1a0a ||
-        header.getUint32(16) > 256 || header.getUint32(20) > 256) return
+        header.getUint32(16) > 256 || header.getUint32(20) > 256) {
+      rememberIconPixels(source, undefined)
+      return
+    }
     const image = await createImageBitmap(new Blob([bytes], { type: 'image/png' }))
     try {
       const canvas = document.createElement('canvas')
@@ -50,9 +66,11 @@ async function pixels(source: string) {
       const ctx = canvas.getContext('2d')
       if (!ctx) return
       ctx.drawImage(image, 0, 0, 16, 16)
-      return btoa(String.fromCharCode(...ctx.getImageData(0, 0, 16, 16).data))
+      result = btoa(String.fromCharCode(...ctx.getImageData(0, 0, 16, 16).data))
     } finally { image.close() }
-  } catch { return }
+  } catch { result = undefined }
+  rememberIconPixels(source, result)
+  return result
 }
 
 async function savedIcons(file: Document) {

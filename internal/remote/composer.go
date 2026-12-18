@@ -78,7 +78,10 @@ func (a *access) options(raw string, t *chat.Thread) (*bool, bool) {
 	return o.Agents, true
 }
 
-const maxUpload = 8 << 20
+const (
+	maxUpload            = 8 << 20
+	maxBinaryUploadChunk = 256 << 10
+)
 
 type phoneFile struct {
 	Name string `json:"name"`
@@ -100,7 +103,9 @@ func safeFileName(n string) bool {
 
 // One transient batch per grant. The original encrypted peer, thread and
 // document must all match. An interrupted upload never stages desktop files.
-func (a *access) uploadPart(peer context.Context, q command) []byte {
+// Supports both legacy base64 chunks in q.Value and raw binary 0x02 chunks up
+// to 256 KiB when q.Binary is true.
+func (a *access) uploadPart(peer context.Context, q command, bin []byte) []byte {
 	if _, ok := a.ai.(composerService); !ok {
 		return failure("unavailable")
 	}
@@ -110,7 +115,7 @@ func (a *access) uploadPart(peer context.Context, q command) []byte {
 		return failure("denied")
 	}
 	if q.Upload == "" {
-		if q.Offset != 0 {
+		if q.Offset != 0 || len(bin) > 0 || q.Binary {
 			return failure("invalid")
 		}
 		var files []phoneFile
@@ -141,8 +146,20 @@ func (a *access) uploadPart(peer context.Context, q command) []byte {
 	if !u.matches(peer, q) || q.Offset != len(u.data) {
 		return failure("denied")
 	}
-	b, err := base64.StdEncoding.Strict().DecodeString(q.Value)
-	if err != nil || len(b) == 0 || len(b) > u.size-len(u.data) {
+	var b []byte
+	if q.Binary || len(bin) > 0 {
+		if !q.Binary || q.Value != "" || len(bin) == 0 || len(bin) > maxBinaryUploadChunk {
+			return failure("invalid")
+		}
+		b = bin
+	} else {
+		var err error
+		b, err = base64.StdEncoding.Strict().DecodeString(q.Value)
+		if err != nil || len(b) == 0 {
+			return failure("invalid")
+		}
+	}
+	if len(b) > u.size-len(u.data) {
 		return failure("invalid")
 	}
 	u.data = append(u.data, b...)

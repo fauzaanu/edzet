@@ -3,10 +3,12 @@ package remote
 import (
 	"cmp"
 	"context"
+	"reflect"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"unicode/utf8"
 
 	"edzet/internal/ai"
 	"edzet/internal/app"
@@ -21,6 +23,13 @@ type assistant interface {
 	CancelRun(string) error
 }
 
+type threadMsgState struct {
+	count    int
+	lastID   string
+	seq      int
+	lastLive []phoneActivity
+}
+
 type access struct {
 	enabled     atomic.Bool
 	catalog     chatCatalog
@@ -28,11 +37,13 @@ type access struct {
 	chats       *app.Chats
 	ai          assistant
 
-	mu     sync.Mutex
-	life   context.Context
-	cancel context.CancelFunc
-	upload *chatUpload
-	runs   map[string]string // only turns started by this grant
+	mu             sync.Mutex
+	life           context.Context
+	cancel         context.CancelFunc
+	upload         *chatUpload
+	runs           map[string]string // only turns started by this grant
+	providersCache *cachedProviders
+	threadLastMsg  map[string]threadMsgState
 }
 
 // Revocation can run under the manager lock. Never call the runner under
@@ -51,6 +62,8 @@ func (a *access) revoke() {
 		a.upload = nil
 	}
 	a.catalog = nil
+	a.providersCache = nil
+	a.threadLastMsg = nil
 	a.mu.Unlock()
 	if len(runs) != 0 {
 		go func() {
@@ -86,6 +99,38 @@ func (m *Manager) ConfigureChat(chats *app.Chats, assistant assistant) {
 
 type command struct {
 	request
+	RID      *int64   `json:"rid,omitempty"`
+	Caps     []string `json:"caps,omitempty"`
+	Rev      string   `json:"rev,omitempty"`
+	Mode     string   `json:"mode,omitempty"`
+	Index    int      `json:"index,omitempty"`
+	Sheet    *int     `json:"sheet,omitempty"`
+	RowStart int      `json:"rowStart,omitempty"`
+	RowCount int      `json:"rowCount,omitempty"`
+	Binary   bool     `json:"binary,omitempty"`
+	// Chat delta streaming parameters
+	StreamOffset     *int   `json:"streamOffset,omitempty"`
+	ActivityCount    *int   `json:"activityCount,omitempty"`
+	LastMessageID    string `json:"lastMessageId,omitempty"`
+	LastMessageCount *int   `json:"lastMessageCount,omitempty"`
+	// Browser v2 parameters
+	Format    string   `json:"format,omitempty"`
+	Quality   int      `json:"quality,omitempty"`
+	MaxWidth  int      `json:"maxWidth,omitempty"`
+	MaxHeight int      `json:"maxHeight,omitempty"`
+	LastHash  string   `json:"lastHash,omitempty"`
+	X         *float64 `json:"x,omitempty"`
+	Y         *float64 `json:"y,omitempty"`
+	DX        *float64 `json:"dx,omitempty"`
+	DY        *float64 `json:"dy,omitempty"`
+	Width     int      `json:"width,omitempty"`
+	Height    int      `json:"height,omitempty"`
+	DPR       float64  `json:"dpr,omitempty"`
+	Mobile    bool     `json:"mobile,omitempty"`
+	Reset     bool     `json:"reset,omitempty"`
+	Text      string   `json:"text,omitempty"`
+	Key       string   `json:"key,omitempty"`
+
 	Options  string  `json:"options,omitempty"`
 	Upload   string  `json:"upload,omitempty"`
 	Version  int     `json:"version"`
@@ -101,6 +146,27 @@ type command struct {
 	Value    string  `json:"value"`
 }
 
+func (q command) onlySidebarFields(projectID string) bool {
+	if q.Op != "sidebar" || q.ProjectID != projectID {
+		return false
+	}
+	cleared := q
+	cleared.Op, cleared.ProjectID, cleared.RID, cleared.Rev = "", "", nil, ""
+	return reflect.ValueOf(cleared).IsZero()
+}
+
+func (q command) onlyBrowserFields() bool {
+	cleared := q
+	cleared.request = request{}
+	cleared.RID = nil
+	cleared.Kind, cleared.Value = "", ""
+	cleared.Format, cleared.Quality, cleared.MaxWidth, cleared.MaxHeight, cleared.LastHash = "", 0, 0, 0, ""
+	cleared.X, cleared.Y, cleared.DX, cleared.DY = nil, nil, nil, nil
+	cleared.Width, cleared.Height, cleared.DPR, cleared.Mobile, cleared.Reset = 0, 0, 0, false, false
+	cleared.Text, cleared.Key = "", ""
+	return reflect.ValueOf(cleared).IsZero()
+}
+
 func (s *Session) allowed() bool { return s.access != nil && s.access.enabled.Load() }
 
 func (s *Session) chatDocument(ctx context.Context, id string) bool {
@@ -111,7 +177,7 @@ func (s *Session) chatDocument(ctx context.Context, id string) bool {
 	return ok
 }
 
-func (s *Session) action(ctx context.Context, q command) []byte {
+func (s *Session) action(ctx context.Context, q command, bin []byte) []byte {
 	denied := failure("denied")
 	if !s.allowed() || q.ProjectID != s.projectID {
 		return denied
@@ -121,7 +187,7 @@ func (s *Session) action(ctx context.Context, q command) []byte {
 	if life == nil {
 		return denied
 	}
-	peer := ctx
+	peer := peerOf(ctx)
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	stop := context.AfterFunc(life, cancel)
@@ -135,6 +201,7 @@ func (s *Session) action(ctx context.Context, q command) []byte {
 	case "chatRename", "chatArchive", "chatRestore", "chatArchived":
 		return s.chatHistoryAction(ctx, q)
 	case "chatSettings":
+		a.invalidateProviders()
 		if !s.chatDocument(ctx, q.DocumentID) || !a.chatSettings(ctx, q, answer) {
 			return denied
 		}
@@ -212,7 +279,7 @@ func (s *Session) action(ctx context.Context, q command) []byte {
 			if tracked {
 				return failure("busy")
 			}
-			return a.uploadPart(peer, q)
+			return a.uploadPart(peer, q, bin)
 		case "send":
 			if tracked {
 				return failure("busy")
@@ -223,16 +290,60 @@ func (s *Session) action(ctx context.Context, q command) []byte {
 				return bad
 			}
 		case "messages":
+			// Fast chat_delta path: when a run is active and committed messages
+			// haven't changed, skip ListMessages and historical activityByItem.
+			if tracked && q.Cursor == "" && (q.StreamOffset != nil || q.ActivityCount != nil || q.LastMessageID != "" || q.LastMessageCount != nil) {
+				if delta, ok := a.tryMessageDelta(s.projectID, t, run, q); ok {
+					if _, active := s.active(ctx); !active || life.Err() != nil {
+						return denied
+					}
+					return encode(delta)
+				}
+			}
 			page, err := a.chats.ListMessages(ctx, t.ID, q.Cursor, 16)
 			if err != nil {
 				return bad
 			}
-			if q.Cursor == "" && !tracked {
-				answer["options"] = a.threadOptions(t)
+			if q.Cursor == "" {
+				lastID, lastSeq := "", 0
+				if len(page.Items) > 0 {
+					lastID = page.Items[0].ID
+					lastSeq = page.Items[0].Seq
+				}
+				a.mu.Lock()
+				if a.threadLastMsg == nil {
+					a.threadLastMsg = make(map[string]threadMsgState)
+				}
+				a.threadLastMsg[t.ID] = threadMsgState{count: t.MessageCount, lastID: lastID, seq: lastSeq}
+				a.mu.Unlock()
+				answer["messageCount"] = t.MessageCount
+				if lastID != "" {
+					answer["lastMessageId"] = lastID
+				}
+				if !tracked {
+					answer["options"] = a.threadOptions(t)
+				}
 			}
 			answer["harness"], answer["model"], answer["effort"] = t.Harness, t.Model, t.Effort
 			messagePage(answer, page, run, tracked, q.Cursor == "")
 			projectActivity(answer, s.projectID, t, page, run, q.Cursor == "")
+			if q.Cursor == "" {
+				if stream, ok := answer["stream"].(string); ok {
+					answer["streamOffset"] = len(stream)
+				}
+				if acts, ok := answer["activity"].([]phoneActivity); ok {
+					answer["activityOffset"] = len(acts)
+					if tracked {
+						snap := append([]phoneActivity(nil), acts...)
+						a.mu.Lock()
+						if st, exists := a.threadLastMsg[t.ID]; exists {
+							st.lastLive = snap
+							a.threadLastMsg[t.ID] = st
+						}
+						a.mu.Unlock()
+					}
+				}
+			}
 		}
 	default:
 		return s.sidebarAction(ctx, q)
@@ -316,6 +427,68 @@ func (s *Session) send(ctx, life, peer context.Context, t chat.Thread, q command
 		return failure("unavailable")
 	}
 	return encode(map[string]bool{"ok": true})
+}
+
+func (a *access) tryMessageDelta(projectID string, t chat.Thread, run ai.Run, q command) (map[string]any, bool) {
+	a.mu.Lock()
+	cached, hasCached := a.threadLastMsg[t.ID]
+	a.mu.Unlock()
+	if !hasCached {
+		return nil, false
+	}
+	if q.LastMessageCount == nil || *q.LastMessageCount != t.MessageCount || cached.count != t.MessageCount {
+		return nil, false
+	}
+	if q.LastMessageID != "" && q.LastMessageID != cached.lastID {
+		return nil, false
+	}
+	streamText := phoneText(run.Text, 64<<10)
+	streamOff := 0
+	if q.StreamOffset != nil {
+		streamOff = *q.StreamOffset
+	}
+	if streamOff < 0 || streamOff > len(streamText) {
+		return nil, false
+	}
+	// If the stream hit the 64 KiB clip boundary and the client hasn't received
+	// the clipped text yet, or if streamOff lands inside a multibyte UTF-8 rune,
+	// fall back to a full snapshot so we never split a UTF-8 sequence.
+	if len(run.Text) > 64<<10 && streamOff != len(streamText) {
+		return nil, false
+	}
+	if streamOff < len(streamText) && !utf8.RuneStart(streamText[streamOff]) {
+		return nil, false
+	}
+	live := livePhoneActivity(projectID, cached.seq+1, run)
+	actOff := 0
+	if q.ActivityCount != nil {
+		actOff = *q.ActivityCount
+	}
+	if actOff < 0 || actOff > len(live) {
+		return nil, false
+	}
+	liveDelta := make([]phoneActivity, 0, len(live)-actOff)
+	for i, row := range live {
+		if i >= actOff || i >= len(cached.lastLive) || cached.lastLive[i] != row {
+			liveDelta = append(liveDelta, row)
+		}
+	}
+	snap := append([]phoneActivity(nil), live...)
+	a.mu.Lock()
+	if st, exists := a.threadLastMsg[t.ID]; exists && st.count == cached.count && st.lastID == cached.lastID {
+		st.lastLive = snap
+		a.threadLastMsg[t.ID] = st
+	}
+	a.mu.Unlock()
+	return map[string]any{
+		"ok":                true,
+		"delta":             true,
+		"running":           true,
+		"streamOffset":      len(streamText),
+		"streamDelta":       streamText[streamOff:],
+		"activityOffset":    len(live),
+		"liveActivityDelta": liveDelta,
+	}, true
 }
 
 // Bound the projection, including JSON escaping, without exposing provider

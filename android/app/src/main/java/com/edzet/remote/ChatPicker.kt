@@ -40,9 +40,10 @@ internal class ChatPicker(
     providers: List<ChatChoice>,
     private var current: ChatSettings,
     private val search: EditText,
+    initialCatalog: ChatCatalog? = null,
     private val choose: (ChatOption, String) -> Unit,
 ) : StudioUi(context) {
-    var catalog = ChatCatalog(providers)
+    var catalog = initialCatalog?.refreshed(providers) ?: ChatCatalog(providers)
         private set
     var preferred = providers.find { it.id == current.harness }
         private set
@@ -87,46 +88,252 @@ internal class ChatPicker(
     }
     private var items = emptyList<Item>()
     private var highlight = -1
+    private val highlightBg = surface(p.tint, 8)
     private val adapter = object : BaseAdapter() {
         override fun getCount() = items.size
         override fun getItem(position: Int) = items[position]
         override fun getItemId(position: Int) = position.toLong()
         override fun areAllItemsEnabled() = false
         override fun isEnabled(position: Int) = getItem(position).enabled
-        override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
+        override fun getViewTypeCount() = 5
+        override fun getItemViewType(position: Int): Int {
             val item = getItem(position)
             return when {
-                item.note != null -> column().apply {
-                    if (item.reset) {
-                        gravity = Gravity.CENTER_HORIZONTAL
-                        inset(12, 20, 20)
-                    } else inset(10, 6, 6)
-                    addView(text(item.note, TypeScale.BodySmall, p.muted, 3).apply {
-                        if (item.reset) {
-                            textSize = 13f
-                            textAlignment = View.TEXT_ALIGNMENT_CENTER
-                        }
-                    })
-                    if (item.reset) {
-                        space(6)
-                        addView(action("Show all").apply {
-                            minHeight = dp(28)
-                            background = surface(p.container, 7)
-                            setOnClickListener { reset() }
-                        }, WRAP, WRAP)
-                    }
-                }
-                item.more > 0 -> caption("${item.more} more models", 12).apply {
-                    setPadding(dp(9), 0, 0, 0)
-                    minHeight = dp(32)
-                }
-                item.option != null -> modelRow(item.option, item.source == null)
-                else -> header(item, position > 0)
-            }.apply {
-                tag = item
-                if (position == highlight) background = surface(p.tint, 8)
+                item.note != null -> 0
+                item.more > 0 -> 1
+                item.option != null -> if (item.option.pick.isNotEmpty()) 2 else 3
+                else -> 4
             }
         }
+        override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
+            val item = getItem(position)
+            val view = when (getItemViewType(position)) {
+                0 -> bindNote(convertView, item)
+                1 -> bindMore(convertView, item)
+                2 -> bindPickRow(convertView, item.option!!)
+                3 -> bindModelRow(convertView, item.option!!, item.source == null)
+                else -> bindHeader(convertView, item, position > 0)
+            }
+            view.tag = item
+            view.background = if (position == highlight) highlightBg else null
+            return view
+        }
+    }
+
+    private fun bindNote(recycled: View?, item: Item): View {
+        val box = (recycled as? LinearLayout) ?: column().apply {
+            addView(text("", TypeScale.BodySmall, p.muted, 3))
+            space(6)
+            addView(action("Show all").apply {
+                minHeight = dp(28)
+                background = surface(p.container, 7)
+                setOnClickListener { reset() }
+            }, WRAP, WRAP)
+        }
+        if (item.reset) {
+            box.gravity = Gravity.CENTER_HORIZONTAL
+            box.inset(12, 20, 20)
+        } else {
+            box.gravity = Gravity.START
+            box.inset(10, 6, 6)
+        }
+        val msg = box.getChildAt(0) as TextView
+        msg.text = item.note
+        msg.textSize = if (item.reset) 13f else TypeScale.BodySmall.size
+        msg.textAlignment = if (item.reset) View.TEXT_ALIGNMENT_CENTER else View.TEXT_ALIGNMENT_TEXT_START
+        val vis = if (item.reset) View.VISIBLE else View.GONE
+        box.getChildAt(1).visibility = vis
+        box.getChildAt(2).visibility = vis
+        return box
+    }
+
+    private fun bindMore(recycled: View?, item: Item): View {
+        val label = (recycled as? TextView) ?: caption("", 12).apply {
+            setPadding(dp(9), 0, 0, 0)
+            minHeight = dp(32)
+        }
+        label.text = "${item.more} more models"
+        return label
+    }
+
+    private fun bindHeader(recycled: View?, item: Item, divider: Boolean): View {
+        val box = (recycled as? LinearLayout) ?: column().apply {
+            space(4)
+            rule()
+            addView(row().apply {
+                minimumHeight = dp(28)
+                setPadding(dp(9), 0, dp(6), 0)
+                addView(android.widget.FrameLayout(ctx), WRAP, WRAP)
+                gap(7)
+                fill(caption("", weight = 600).apply { isAccessibilityHeading = true })
+                addView(caption("", 11, p.muted, 500).apply { maxWidth = dp(160) })
+            })
+        }
+        val divVis = if (divider) View.VISIBLE else View.GONE
+        box.getChildAt(0).visibility = divVis
+        box.getChildAt(1).visibility = divVis
+        val strip = box.getChildAt(2) as LinearLayout
+        val iconSlot = strip.getChildAt(0) as android.widget.FrameLayout
+        val gapView = strip.getChildAt(1)
+        val titleView = strip.getChildAt(2) as TextView
+        val metaView = strip.getChildAt(3) as TextView
+        val source = item.source
+        iconSlot.removeAllViews()
+        if (source != null) {
+            iconSlot.addView(providerIcon(source.id, 14, source.available, source.source))
+            iconSlot.visibility = View.VISIBLE
+            gapView.visibility = View.VISIBLE
+        } else {
+            iconSlot.visibility = View.GONE
+            gapView.visibility = View.GONE
+        }
+        titleView.text = item.section
+        if (source != null) {
+            if (source.available) {
+                val left = source.quotaLeft
+                if (left != null) {
+                    metaView.visibility = View.VISIBLE
+                    metaView.text = "$left% left"
+                    metaView.setTextColor(when {
+                        left <= 5 -> p.danger
+                        left <= 20 -> if (p.dark) 0xffffbc67.toInt() else 0xff995400.toInt()
+                        else -> p.muted
+                    })
+                } else metaView.visibility = View.GONE
+            } else {
+                metaView.visibility = View.VISIBLE
+                metaView.text = source.reason.ifBlank { "Set up on desktop" }
+                metaView.setTextColor(p.muted)
+            }
+        } else {
+            metaView.visibility = View.GONE
+        }
+        return box
+    }
+
+    private inner class ModelRowView(ctx: Context) : LinearLayout(ctx) {
+        val providerSlot = android.widget.FrameLayout(ctx)
+        val providerGap = View(ctx)
+        val label = caption("", 13, p.ink)
+        val badgeGap = View(ctx)
+        val badgeIcon = icon(R.drawable.picker_languages, p.muted, 12)
+        val badgeRankGap = View(ctx)
+        val badgeRankText = caption("", color = p.ink)
+        val badge = row().apply {
+            addView(badgeIcon)
+            addView(badgeRankGap, dp(3), 1)
+            addView(badgeRankText)
+        }
+        val rankBg = surface(p.container, 6)
+        val pin = icon(R.drawable.picker_pin, p.quiet, 32, pad = 9).apply {
+            addOnLayoutChangeListener { view, _, _, _, _, _, _, _, _ ->
+                val bounds = android.graphics.Rect()
+                view.getHitRect(bounds)
+                bounds.inset(-dp(8), 0)
+                (view.parent as View).touchDelegate = android.view.TouchDelegate(bounds, view)
+            }
+            foreground = feedback()
+        }
+        val check = icon(R.drawable.ic_check, p.accent, 16, pad = 1).apply {
+            contentDescription = "In use"
+        }
+        var currentOption: ChatOption? = null
+        var currentProviderKey: String = ""
+
+        init {
+            gravity = Gravity.CENTER_VERTICAL
+            isBaselineAligned = false
+            minimumHeight = dp(32)
+            setPadding(dp(9), 0, dp(6), 0)
+            addView(providerSlot, WRAP, WRAP)
+            addView(providerGap, dp(8), 1)
+            val middle = object : LinearLayout(ctx) {
+                init { gravity = Gravity.CENTER_VERTICAL }
+                override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                    super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+                    val natural = kotlin.math.ceil(label.paint.measureText(label.text.toString())).toInt() + dp(2)
+                    if (label.measuredWidth > natural) label.measure(
+                        MeasureSpec.makeMeasureSpec(natural, MeasureSpec.EXACTLY),
+                        MeasureSpec.makeMeasureSpec(label.measuredHeight, MeasureSpec.EXACTLY))
+                }
+            }.apply {
+                addView(label, LinearLayout.LayoutParams(0, WRAP, 1f))
+                addView(badgeGap, dp(8), 1)
+                addView(badge)
+            }
+            fill(middle)
+            pin.setOnClickListener {
+                val opt = currentOption ?: return@setOnClickListener
+                val pinned = opt.pinned(pins, unpinned)
+                if (pinned) {
+                    pins.remove(opt.key)
+                    unpinned.add(opt.key)
+                } else {
+                    pins.add(opt.key)
+                    unpinned.remove(opt.key)
+                }
+                prefs.edit().putStringSet("pins", pins.toSet())
+                    .putStringSet("unpinned", unpinned.toSet()).apply()
+                render()
+            }
+            addView(pin)
+            addView(View(ctx), dp(4), 1)
+            addView(check)
+        }
+    }
+
+    private fun bindPickRow(recycled: View?, option: ChatOption): View {
+        return modelRow(option, false)
+    }
+
+    private fun bindModelRow(recycled: View?, option: ChatOption, special: Boolean): View {
+        val holder = (recycled as? ModelRowView) ?: ModelRowView(ctx)
+        val source = option.provider
+        val model = option.model
+        val selected = source.available && option.selected(current)
+        holder.currentOption = option
+        holder.isActivated = selected
+        if (special) {
+            val key = "${source.id}|${source.source}"
+            if (holder.currentProviderKey != key) {
+                holder.currentProviderKey = key
+                holder.providerSlot.removeAllViews()
+                holder.providerSlot.addView(providerIcon(source.id, source = source.source))
+            }
+            holder.providerSlot.visibility = View.VISIBLE
+            holder.providerGap.visibility = View.VISIBLE
+        } else {
+            holder.providerSlot.visibility = View.GONE
+            holder.providerGap.visibility = View.GONE
+        }
+        holder.label.text = model.label
+        if (option.fit.isNotEmpty()) {
+            holder.badgeGap.visibility = View.VISIBLE
+            holder.badge.visibility = View.VISIBLE
+            holder.badge.contentDescription = option.fit
+            if (model.rank.isNotBlank()) {
+                holder.badge.inset(5, 2, 2)
+                holder.badge.background = holder.rankBg
+                holder.badgeRankGap.visibility = View.VISIBLE
+                holder.badgeRankText.visibility = View.VISIBLE
+                holder.badgeRankText.text = if (model.rank == "best") "Best" else "Cheapest"
+            } else {
+                holder.badge.setPadding(0, 0, 0, 0)
+                holder.badge.background = null
+                holder.badgeRankGap.visibility = View.GONE
+                holder.badgeRankText.visibility = View.GONE
+            }
+        } else {
+            holder.badgeGap.visibility = View.GONE
+            holder.badge.visibility = View.GONE
+        }
+        val pinned = option.pinned(pins, unpinned)
+        holder.pin.setImageResource(if (pinned) R.drawable.picker_pin_filled else R.drawable.picker_pin)
+        holder.pin.imageTintList = android.content.res.ColorStateList.valueOf(if (pinned) p.accent else p.quiet)
+        holder.pin.isSelected = pinned
+        holder.pin.contentDescription = (if (pinned) "Unpin " else "Pin ") + model.label
+        holder.check.visibility = if (selected) View.VISIBLE else View.INVISIBLE
+        return holder
     }
 
     private fun caption(value: String, size: Int = 11, color: Int = p.muted, weight: Int = 400) =

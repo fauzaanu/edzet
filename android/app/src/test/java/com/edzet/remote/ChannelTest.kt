@@ -97,4 +97,77 @@ class ChannelTest {
         frame[0] = frame[0].inc()
         assertThrows(AEADBadTagException::class.java) { other.open(frame) }
     }
+
+    @Test fun v2EnvelopeJsonAndGzipRoundTrip() {
+        val small = """{"op":"list","ok":true}""".toByteArray(Charsets.UTF_8)
+        val encodedSmall = encodeJsonEnvelope(small, allowGzip = true)
+        assertEquals(ENVELOPE_JSON, encodedSmall[0])
+        val decodedSmall = decodeEnvelope(encodedSmall)
+        assertEquals(ENVELOPE_JSON, decodedSmall.kind)
+        assertArrayEquals(small, decodedSmall.json)
+        assertNull(decodedSmall.binary)
+
+        val large = ("""{"ok":true,"body":"""" + "hello edzet ".repeat(200) + """"}""").toByteArray(Charsets.UTF_8)
+        val encodedGzip = encodeJsonEnvelope(large, allowGzip = true)
+        assertEquals(ENVELOPE_GZIP_JSON, encodedGzip[0])
+        assertTrue("Gzip should shrink repetitive JSON", encodedGzip.size < large.size)
+        val decodedGzip = decodeEnvelope(encodedGzip)
+        assertEquals(ENVELOPE_GZIP_JSON, decodedGzip.kind)
+        assertArrayEquals(large, decodedGzip.json)
+        assertNull(decodedGzip.binary)
+
+        val plainLarge = encodeJsonEnvelope(large, allowGzip = false)
+        assertEquals(ENVELOPE_JSON, plainLarge[0])
+        assertArrayEquals(large, decodeEnvelope(plainLarge).json)
+    }
+
+    @Test fun v2EnvelopeBinaryAndGzipBinaryRoundTrip() {
+        val header = """{"ok":true,"format":"browser","width":640,"height":480,"rid":7}""".toByteArray(Charsets.UTF_8)
+        // Incompressible pseudo-random bytes -> 0x02 raw binary
+        val raw = ByteArray(1024) { ((it * 73 + 19) xor (it ushr 2)).toByte() }
+        val frameBin = encodeBinaryEnvelope(header, raw, allowGzip = false)
+        assertEquals(ENVELOPE_BINARY, frameBin[0])
+        val decodedBin = decodeEnvelope(frameBin)
+        assertEquals(ENVELOPE_BINARY, decodedBin.kind)
+        assertArrayEquals(header, decodedBin.json)
+        assertArrayEquals(raw, decodedBin.binary)
+
+        // Compressible payload -> 0x03 gzip+binary
+        val compressible = ByteArray(4096) { (it % 4).toByte() }
+        val frameGzBin = encodeBinaryEnvelope(header, compressible, allowGzip = true)
+        assertEquals(ENVELOPE_GZIP_BINARY, frameGzBin[0])
+        assertTrue(frameGzBin.size < 5 + header.size + compressible.size)
+        val decodedGzBin = decodeEnvelope(frameGzBin)
+        assertEquals(ENVELOPE_GZIP_BINARY, decodedGzBin.kind)
+        assertArrayEquals(header, decodedGzBin.json)
+        assertArrayEquals(compressible, decodedGzBin.binary)
+    }
+
+    @Test fun rejectMalformedAndOversizedEnvelopes() {
+        assertThrows(IllegalArgumentException::class.java) { decodeEnvelope(byteArrayOf()) }
+        assertThrows(IllegalArgumentException::class.java) { decodeEnvelope(byteArrayOf(0x09, 0x01)) }
+        assertThrows(IllegalArgumentException::class.java) { decodeEnvelope(byteArrayOf(ENVELOPE_BINARY, 0, 0)) }
+        assertThrows(IllegalArgumentException::class.java) {
+            decodeEnvelope(byteArrayOf(ENVELOPE_BINARY, 0, 0, 0, 100, '{'.code.toByte(), '}'.code.toByte()))
+        }
+        val huge = ("""{"a":"""" + "x".repeat(4096) + """"}""").toByteArray(Charsets.UTF_8)
+        val gz = encodeJsonEnvelope(huge, allowGzip = true)
+        assertThrows(IllegalArgumentException::class.java) { decodeEnvelope(gz, maxDecoded = 512) }
+    }
+
+    @Test fun relayPacerAllowsNormalRttWithZeroDelayAndThrottlesBurst() {
+        var nowNanos = 0L
+        val pacer = RelayPacer(clockNanos = { nowNanos })
+        // Normal RTT spacing (50ms between 128 KiB frames) -> 0ms sleep
+        for (i in 0 until 10) {
+            assertEquals(0L, pacer.delayMsFor(128 * 1024))
+            nowNanos += 50_000_000L
+        }
+        // Instant sustained burst > 1 MiB at t=0 -> computes positive pacing delay
+        var throttled = false
+        for (i in 0 until 10) {
+            if (pacer.delayMsFor(512 * 1024) > 0L) throttled = true
+        }
+        assertTrue("Expected burst above 8 MiB/s budget to be paced", throttled)
+    }
 }

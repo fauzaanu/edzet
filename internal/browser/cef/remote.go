@@ -251,7 +251,12 @@ func (b *Backend) PageKeyboard(ctx context.Context, id, text, key string, curren
 		return errPageUnavailable
 	}
 	if text != "" {
-		return caller.callPage(ctx, id, "Input.insertText", map[string]any{"text": text}, nil)
+		if err := caller.callPage(ctx, id, "Input.insertText", map[string]any{"text": text}, nil); err != nil {
+			return err
+		}
+		if key == "" {
+			return nil
+		}
 	}
 	spec, ok := allowedRemoteKeys[key]
 	if !ok {

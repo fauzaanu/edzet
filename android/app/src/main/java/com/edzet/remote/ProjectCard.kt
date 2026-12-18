@@ -298,6 +298,23 @@ internal class ProjectCard(context: Context, var project: Project) : StudioUi(co
             setPadding(dp(6), 0, 0, 0)
         }
         private val icons = row()
+        private val iconSlots = List(3) {
+            android.widget.ImageView(ctx).apply {
+                visibility = View.GONE
+                val lp = LinearLayout.LayoutParams(dp(13), dp(13)).apply { leftMargin = dp(4) }
+                icons.addView(this, lp)
+            }
+        }
+        private val cardFeedback = feedback()
+        private val currentCardBg = box(fileSurface, 10, 0x16888888)
+        private val alertAgeBg = box(ColorUtils.setAlphaComponent(p.danger, 26), 5)
+        private val activeTitleTypeface = Typeface.create(Typeface.DEFAULT, 620, false)
+        private val idleTitleTypeface = Typeface.create(Typeface.DEFAULT, 480, false)
+        private val docTypeColor = Color.parseColor(if (p.dark) "#bbadff" else "#6654bf")
+        private val pptTypeColor = Color.parseColor(if (p.dark) "#f8b58e" else "#a14820")
+        private val sheetTypeColor = Color.parseColor(if (p.dark) "#d7ccc8" else "#635446")
+        private val webTypeColor = Color.parseColor(if (p.dark) "#6ad9ec" else "#08768e")
+        private val checksGlyph = glyph(R.drawable.sidebar_alert, 14, secondary)
         private val heading = row().apply {
             title.setPadding(0, 0, dp(if (narrow) 4 else 8), 0)
             fill(title)
@@ -360,11 +377,11 @@ internal class ProjectCard(context: Context, var project: Project) : StudioUi(co
             card.apply {
                 isFocusable = true
                 isSelected = current
-                foreground = feedback()
+                if (foreground == null) foreground = cardFeedback
                 background = when {
                     sidebar[doc.id]?.startedAt != null -> ProjectCardGlow(resources.displayMetrics.density,
                         if (current) fileSurface else Color.TRANSPARENT)
-                    current -> box(fileSurface, 10, 0x16888888)
+                    current -> currentCardBg
                     else -> null
                 }
                 val vertical = if (compact) 4 else 10
@@ -389,7 +406,7 @@ internal class ProjectCard(context: Context, var project: Project) : StudioUi(co
                 else -> 18f
             }
             title.letterSpacing = if (thaana) 0f else -.35f * ctx.resources.displayMetrics.density / title.textSize
-            title.typeface = Typeface.create(Typeface.DEFAULT, if (current) 620 else 480, false)
+            title.typeface = if (current) activeTitleTypeface else idleTitleTypeface
             title.text = if (item.snippet.isNullOrEmpty()) highlight(doc.displayTitle, query) else doc.displayTitle
             val state = sidebar[doc.id]
             live = state
@@ -399,13 +416,19 @@ internal class ProjectCard(context: Context, var project: Project) : StudioUi(co
             indicator.text = checks.toString()
             indicator.setTextColor(if (!working) secondary else if (p.dark) 0xff83f5cb.toInt() else 0xff006849.toInt())
             indicator.compoundDrawablePadding = dp(5)
-            indicator.setCompoundDrawables(if (working) null else glyph(R.drawable.sidebar_alert, 14, secondary),
+            indicator.setCompoundDrawables(if (working) null else checksGlyph,
                 null, null, null)
             indicator.contentDescription = if (working) null else "Checks · $checks"
-            icons.removeAllViews()
-            if (!working) state?.icons?.mapNotNull(::sidebarIcon)?.forEach { bitmap ->
-                icons.gap(4)
-                icons.addView(android.widget.ImageView(ctx).apply { setImageBitmap(bitmap) }, dp(13), dp(13))
+            val bitmaps = if (!working) state?.icons?.mapNotNull(::sidebarIcon).orEmpty() else emptyList()
+            for (slotIdx in iconSlots.indices) {
+                val slot = iconSlots[slotIdx]
+                val bm = bitmaps.getOrNull(slotIdx)
+                if (bm != null) {
+                    slot.setImageBitmap(bm)
+                    slot.visibility = View.VISIBLE
+                } else {
+                    slot.visibility = View.GONE
+                }
             }
             chats.visibility = if (!working && doc.chats > 0) View.VISIBLE else View.GONE
             linked.text = doc.chats.toString()
@@ -417,12 +440,12 @@ internal class ProjectCard(context: Context, var project: Project) : StudioUi(co
             val kind = doc.fileType
             type.setImageResource(kind.symbol)
             type.contentDescription = kind.label
-            type.setColorFilter(Color.parseColor(when (kind) {
-                ProjectFileType.DOC -> if (p.dark) "#bbadff" else "#6654bf"
-                ProjectFileType.PPT -> if (p.dark) "#f8b58e" else "#a14820"
-                ProjectFileType.SHEET -> if (p.dark) "#d7ccc8" else "#635446"
-                ProjectFileType.WEB -> if (p.dark) "#6ad9ec" else "#08768e"
-            }))
+            type.setColorFilter(when (kind) {
+                ProjectFileType.DOC -> docTypeColor
+                ProjectFileType.PPT -> pptTypeColor
+                ProjectFileType.SHEET -> sheetTypeColor
+                ProjectFileType.WEB -> webTypeColor
+            })
             metric.text = doc.metric
             metric.visibility = if (details && doc.metric.isNotBlank()) View.VISIBLE else View.GONE
             language.text = doc.language.uppercase()
@@ -443,8 +466,7 @@ internal class ProjectCard(context: Context, var project: Project) : StudioUi(co
                 null, "" -> secondary
                 else -> p.muted
             })
-            age.background = if (statusIcon == R.drawable.sidebar_alert)
-                box(ColorUtils.setAlphaComponent(p.danger, 26), 5) else null
+            age.background = if (statusIcon == R.drawable.sidebar_alert) alertAgeBg else null
             val padding = if (age.background != null) dp(4) else 0
             age.setPadding(padding, 0, padding, 0)
             age.compoundDrawablePadding = dp(5)

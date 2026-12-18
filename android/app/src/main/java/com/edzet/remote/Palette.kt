@@ -1,6 +1,7 @@
 package com.edzet.remote
 
 import android.content.Context
+import android.content.res.Configuration
 
 internal class Palette(context: Context) {
     val dark = !context.resources.getBoolean(R.bool.light_chrome)
@@ -22,4 +23,21 @@ internal class Palette(context: Context) {
     val onTint = context.getColor(R.color.on_tint)
     val container = context.getColor(R.color.container)
     val danger = context.getColor(R.color.danger)
+
+    companion object {
+        @Volatile private var lightCache: Palette? = null
+        @Volatile private var darkCache: Palette? = null
+
+        fun of(context: Context): Palette {
+            val nightBits = context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
+            val isDark = if (nightBits == Configuration.UI_MODE_NIGHT_YES) true
+            else if (nightBits == Configuration.UI_MODE_NIGHT_NO) false
+            else !context.resources.getBoolean(R.bool.light_chrome)
+            return if (isDark) {
+                darkCache ?: Palette(context).also { darkCache = it }
+            } else {
+                lightCache ?: Palette(context).also { lightCache = it }
+            }
+        }
+    }
 }
