@@ -76,7 +76,7 @@ func (r *chartTokens) Token() (xml.Token, error) {
 			r.anchors++
 		case "Relationship":
 			r.relationships++
-		case "extLst", "dPt", "dLbls", "externalData", "pivotSource", "manualLayout", "pictureOptions", "gradFill", "pattFill", "logBase", "min", "max", "majorUnit", "minorUnit", "dispEq", "dispRSqr", "intercept", "forward", "backward", "explosion", "trendlineLbl":
+		case "AlternateContent", "extLst", "dPt", "dLbls", "externalData", "pivotSource", "manualLayout", "pictureOptions", "gradFill", "pattFill", "logBase", "min", "max", "majorUnit", "minorUnit", "dispEq", "dispRSqr", "intercept", "forward", "backward", "explosion", "trendlineLbl":
 			r.features[t.Name.Local] = true
 		case "dispBlanksAs", "smooth", "symbol", "holeSize":
 			for _, attr := range t.Attr {
@@ -192,6 +192,16 @@ func readDrawings(open xlsxOpen, owner, id string, sheet *Sheet, report *XLSXRep
 				return err
 			}
 			chart.Extra = map[string]any{xlsxAnchorKey: string(raw)}
+		}
+		if source.Style != nil {
+			if nativeChartStyle(source.Style.Value) == 0 {
+				features["style"] = true
+			} else {
+				if chart.Extra == nil {
+					chart.Extra = map[string]any{}
+				}
+				chart.Extra[xlsxStyleKey] = source.Style.Value
+			}
 		}
 		if source.Title.Formula != "" {
 			features["linkedTitle"] = true

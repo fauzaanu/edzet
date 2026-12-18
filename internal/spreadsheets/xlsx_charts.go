@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"encoding/xml"
 	"fmt"
+	"strconv"
 	"strings"
 )
 
@@ -14,6 +15,7 @@ const (
 	maxXLSXCharts   = 512
 	maxChartXML     = 16 << 20
 	xlsxAnchorKey   = "xlsx_anchor"
+	xlsxStyleKey    = "xlsx_style"
 	chartNamePrefix = "Edzet chart "
 	comboNamePrefix = "Edzet combo "
 )
@@ -191,7 +193,21 @@ type xlsxSeries struct {
 	Error             xlsxVal   `xml:"errBars>val"`
 }
 
+// Numeric IDs are inert. Never replay an imported XML style fragment.
+func nativeChartStyle(value any) int {
+	text, ok := value.(string)
+	if !ok || len(text) > 2 {
+		return 0
+	}
+	id, err := strconv.Atoi(text)
+	if err != nil || id < 1 || id > 48 || strconv.Itoa(id) != text {
+		return 0
+	}
+	return id
+}
+
 type xlsxChart struct {
+	Style   *xlsxVal  `xml:"style"`
 	XMLName xml.Name  `xml:"http://schemas.openxmlformats.org/drawingml/2006/chart chartSpace"`
 	Title   xlsxTitle `xml:"chart>title"`
 	Plot    struct {

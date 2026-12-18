@@ -8,7 +8,7 @@ Neither Python package ships with Edzet.
 
 | Fixture | Verified evidence |
 |---|---|
-| `xlsx_charts.xlsx` | Three two-cell anchors with offsets, mixed-script sheet and categories, quoted apostrophe, grouped columns, lines and pie. After changing B2 to 20, the exported B5 formula cache equals 12. The missing point at B4 stays absent. The checker also verifies a new one-cell combo chart, axis titles, independent scales, RGB overrides, linear trends and fixed error amounts. |
+| `xlsx_charts.xlsx` | Three two-cell anchors with offsets, mixed-script sheet and categories, quoted apostrophe, grouped columns, lines and pie. The openpyxl ChartSpace reader verifies native style IDs 1, 17 and 48. After changing B2 to 20, the exported B5 formula cache equals 12. The missing point at B4 stays absent. The checker also verifies a new one-cell combo chart, axis titles, independent scales, RGB overrides, linear trends and fixed error amounts. |
 | `xlsx_office.xlsx` | Ten editable charts through both readers. Includes one combo, stacked and percentage variants of columns, horizontal bars, lines and areas, and a single-ring doughnut. |
 | `xlsx_xy.xlsx` | openpyxl generated the scatter and bubble charts. Separate X columns preserve irregular order. The checker verifies straight and smooth connections, marker visibility, numeric axis titles, bubble area encoding and cache values. |
 | `xlsx_elapsed.xlsx` | Repeated dates and gaps retain numeric category references and caches. openpyxl checks two line date axes with and without markers. It substitutes a text axis for the original and exported area charts, so ElementTree checks the native date axis, day unit and axis links directly. |
@@ -48,7 +48,9 @@ losses before publishing converted files. Source formulas take precedence
 over third-party point caches. Category charts require ordered, distinct
 columns in one sheet with aligned data rows. XY series may select separate
 columns within the same row window. The import keeps one-cell and
-two-cell anchor geometry in chart extension metadata.
+two-cell anchor geometry in chart extension metadata. Built-in style IDs
+1 through 48 survive Edzet storage for re-export. Their rendered appearance
+depends on the destination workbook theme.
 
 Separate chart sheets, cross-sheet chart bindings, unsupported styling and
 unknown extensions remain incomplete. The report flags recognized losses,

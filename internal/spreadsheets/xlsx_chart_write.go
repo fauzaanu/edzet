@@ -42,8 +42,15 @@ func writeDrawings(z *zip.Writer, wb *Workbook, index int, types *strings.Builde
 		if err != nil {
 			return err
 		}
+		style := 0
+		if raw, ok := c.Extra[xlsxStyleKey]; ok {
+			style = nativeChartStyle(raw)
+			if style == 0 {
+				return fmt.Errorf("chart %q has an invalid native style ID", c.ID)
+			}
+		}
 		for key := range c.Extra {
-			if key != xlsxAnchorKey {
+			if key != xlsxAnchorKey && key != xlsxStyleKey {
 				report.loss(sheet.Name, c.ID, "extension", "Custom chart metadata cannot be represented in XLSX")
 				break
 			}
@@ -93,7 +100,7 @@ func writeDrawings(z *zip.Writer, wb *Workbook, index int, types *strings.Builde
 			return err
 		}
 		out := bufio.NewWriter(&chartPartWriter{dst: file, remaining: maxChartXML, budget: budget})
-		writeChartXML(out, sheet.Name, c, p)
+		writeChartXML(out, sheet.Name, c, p, style)
 		if err := out.Flush(); err != nil {
 			return err
 		}
@@ -148,8 +155,12 @@ func writeChartTitle(w io.Writer, title string) {
 	}
 }
 
-func writeChartXML(out *bufio.Writer, sheet string, c Chart, p *ChartPreview) {
-	out.WriteString(xml.Header + `<c:chartSpace xmlns:c="` + nsChart + `" xmlns:a="` + nsDrawing + `"><c:chart>`)
+func writeChartXML(out *bufio.Writer, sheet string, c Chart, p *ChartPreview, style int) {
+	out.WriteString(xml.Header + `<c:chartSpace xmlns:c="` + nsChart + `" xmlns:a="` + nsDrawing + `">`)
+	if style != 0 {
+		fmt.Fprintf(out, `<c:style val="%d"/>`, style)
+	}
+	out.WriteString(`<c:chart>`)
 	writeChartTitle(out, c.Title)
 	out.WriteString(`<c:plotArea><c:layout/>`)
 	if xyChart(c.Type) {

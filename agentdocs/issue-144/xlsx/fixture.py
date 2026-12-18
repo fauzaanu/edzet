@@ -2,6 +2,8 @@
 from datetime import datetime
 from pathlib import Path
 import sys
+from xml.etree import ElementTree
+from zipfile import ZipFile
 
 sheet_name = "ދާއިރާ O'Brien"
 fixture = Path("internal/spreadsheets/testdata/xlsx_charts.xlsx")
@@ -22,6 +24,7 @@ def write_fixture():
         tab.write_formula("B5", "=B2-B3", None, 4)
         for index, mark in enumerate(["column", "line", "pie"]):
             chart = book.add_chart({"type": mark})
+            chart.set_style([1, 17, 48][index])
             for col in range(1, 2 if mark == "pie" else 3):
                 chart.add_series({
                     "name": [sheet_name, 0, col],
@@ -35,6 +38,13 @@ def write_fixture():
 def check_export(path):
     import openpyxl
 
+    from openpyxl.chart.chartspace import ChartSpace
+
+    # openpyxl's high-level plot reader drops chartSpace styles.
+    with ZipFile(path) as book:
+        for i, style in enumerate([1, 17, 48], 1):
+            root = ElementTree.fromstring(book.read(f"xl/charts/chart{i}.xml"))
+            assert ChartSpace.from_tree(root).style == style
     loaded = openpyxl.load_workbook(path)
     tab = loaded[sheet_name]
     assert tab["B5"].value == "=B2-B3"

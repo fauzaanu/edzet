@@ -162,6 +162,7 @@ func TestXLSXChartDefenses(t *testing.T) {
 		}
 	}
 	for _, tc := range []struct{ from, to, code string }{
+		{`<c:style val="1"/>`, `<c:style val="49"/>`, "property"},
 		{"<c:barDir val=\"col\"/>", "<c:barDir val=\"unsupported\"/>", "binding"},
 		{"$B$2:$B$5", "$B$2:$B$6", "binding"},
 		{"<c:ser>", "<c:ser><c:dPt><c:idx val=\"0\"/></c:dPt>", "property"},
@@ -304,6 +305,29 @@ func TestXLSXPercentImportWarnings(t *testing.T) {
 		back, report, err := ReadXLSXWithReport(out.Bytes())
 		if err != nil || len(report.Losses) != 1 || report.Losses[0].Code != want || back.Sheets[0].Cells["C2"] != raw {
 			t.Fatal(report, err)
+		}
+	}
+}
+
+func TestXLSXChartStylePersistence(t *testing.T) {
+	wb, err := ReadXLSX(xlsxFixture(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := Stored(wb)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wb = FromStored(raw)
+	for i, want := range []string{"1", "17", "48"} {
+		if got := wb.Sheets[0].Charts[i].Extra[xlsxStyleKey]; got != want {
+			t.Fatal(got, want)
+		}
+	}
+	for _, bad := range []any{"0", "49", "+1", 1.5, `1"/><c:extLst/>`} {
+		wb.Sheets[0].Charts[0].Extra[xlsxStyleKey] = bad
+		if err := WriteXLSX(io.Discard, wb); err == nil {
+			t.Fatalf("accepted style %v", bad)
 		}
 	}
 }
