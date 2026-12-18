@@ -53,12 +53,18 @@ func (s *Session) cachedMetric(ctx context.Context, summary model.Document) stri
 		return cached.(string)
 	}
 	full := summary
+	shouldCache := true
 	if full.Body == "" {
-		if d, err := s.workspace.GetDocument(ctx, summary.ID); err == nil && d.ProjectID == s.projectID {
+		d, err := s.workspace.GetDocument(ctx, summary.ID)
+		if err != nil || d.ProjectID != s.projectID || d.Version != summary.Version {
+			shouldCache = false
+		} else {
 			full = d
 		}
 	}
 	m := metric(full)
-	cache.Put(key, m, len(m)+64)
+	if shouldCache {
+		cache.Put(key, m, len(m)+64)
+	}
 	return m
 }

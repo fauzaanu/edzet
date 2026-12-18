@@ -403,7 +403,6 @@ func runDesktop() error {
 		close(browserSyncDone)
 	} else {
 		browserManager = bm
-		browserManager.SetContentRulesCompiler(webkit.CompileAdBlockRules)
 		phone.Browser = bm
 		if err := browserManager.BlockLoopbackURL(loopback.URL); err != nil {
 			slog.Warn("could not block MCP loopback origin in browser URL policy", "error", err)

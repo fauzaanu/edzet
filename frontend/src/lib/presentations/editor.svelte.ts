@@ -113,7 +113,7 @@ export class DeckEditor {
    * replaces the deck and keeps the slide position.
    */
   load(documentId: string, body: string) {
-    if (!this.dirtyBody && documentId === this.documentId && body === this.body) return
+    if (documentId === this.documentId && body === this.body) return
     if (this.serializeTimer !== undefined) {
       clearTimeout(this.serializeTimer)
       this.serializeTimer = undefined

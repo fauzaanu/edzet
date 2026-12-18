@@ -31,6 +31,7 @@
     type CardTargetOptions,
     type JSONCanvasImportData,
   } from './api'
+  import { normalizeSafeCardUrl } from './codec'
   import { isThaanaText } from './geometry'
   import type { CardTarget } from './types'
 
@@ -364,10 +365,7 @@
   }
 
   function normalizeManualUrl(raw: string): string {
-    const trimmed = raw.trim()
-    if (!trimmed) return ''
-    if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)) return trimmed
-    return `https://${trimmed}`
+    return normalizeSafeCardUrl(raw)
   }
 
   async function handleConfirmInsert() {

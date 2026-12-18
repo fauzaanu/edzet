@@ -250,18 +250,23 @@ func (s *Session) finalizeReply(ctx context.Context, req command, reply []byte) 
 		if caps.gzip && len(reply) >= transport.GzipThreshold && !bytes.Contains(reply, []byte(`"resumeKey"`)) {
 			reply = transport.PackJSON(reply, true)
 		}
-		if len(reply) > transport.MaxFramePayload {
-			reply = failure("too_large")
-			if req.RID != nil {
-				reply = transport.InjectRIDJSON(reply, *req.RID)
-			}
+	}
+	if len(reply) > transport.MaxFramePayload {
+		reply = failure("too_large")
+		if req.RID != nil {
+			reply = transport.InjectRIDJSON(reply, *req.RID)
 		}
 	}
 	return reply
 }
 
 func (s *Session) handleCommand(ctx context.Context, req command, bin []byte) []byte {
-	if req.Op != "chunk" && req.Op != "page" && req.Op != "pagesStart" && req.Op != "docState" {
+	// Only clear legacy chunked page transfers on commands that actually
+	// start/replace a document view or legacy transfer; concurrent multiplexed
+	// background ops (list, sidebar, messages, search, browser, workbookSlice)
+	// must never abort an in-progress chunk transfer.
+	switch req.Op {
+	case "source", "html", "preview", "pages", "design", "workbook", "open":
 		s.clearPages(ctx)
 	}
 	switch req.Op {

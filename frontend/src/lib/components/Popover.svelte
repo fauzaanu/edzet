@@ -28,10 +28,27 @@
     onopen?.()
   }
 
+  function showPopoverSafe(el: HTMLElement) {
+    try {
+      if (!el.matches(':popover-open')) el.showPopover()
+    } catch {
+      // Ignore environments where Popover API is unavailable or element is detached.
+    }
+  }
+
+  function hidePopoverSafe(el: HTMLElement | undefined) {
+    if (!el) return
+    try {
+      if (el.matches(':popover-open')) el.hidePopover()
+    } catch {
+      // Ignore environments where Popover API is unavailable or element is already closed.
+    }
+  }
+
   function close(restoreFocus = true) {
     if (!open) return
     open = false
-    surface?.hidePopover()
+    hidePopoverSafe(surface)
     onclose?.()
     if (restoreFocus) anchor.focus({ preventScroll: true })
   }
@@ -44,7 +61,6 @@
   $effect(() => {
     if (!surface) return
     const panel: HTMLDivElement = surface
-    panel.showPopover()
 
     const rtl = getComputedStyle(anchor).direction === 'rtl'
     let awaitingInitialFocus = false
@@ -161,7 +177,7 @@
     function outside(event: Event) {
       const path = event.composedPath()
       if (path.includes(panel) || path.includes(anchor)) return
-      close(event.type === 'pointerdown')
+      close(false)
     }
 
     function escape(event: KeyboardEvent) {
@@ -171,7 +187,18 @@
       close()
     }
 
-    position()
+    // Register dismissal listeners BEFORE showPopover() or positioning so an error
+    // or rapid remount can never leave the popover stuck open without listeners.
+    window.addEventListener('resize', position)
+    window.addEventListener('scroll', onScroll, true)
+    document.addEventListener('pointerdown', outside, true)
+    document.addEventListener('focusin', outside, true)
+    document.addEventListener('keydown', escape, true)
+
+    showPopoverSafe(panel)
+    try {
+      position()
+    } catch { /* keep popover dismissible even if geometry fails */ }
     const first = firstFocusable()
     if (first) {
       first.focus({ preventScroll: true })
@@ -194,11 +221,6 @@
     observer.observe(anchor)
     observer.observe(panel)
     if (panel.firstElementChild) observer.observe(panel.firstElementChild)
-    window.addEventListener('resize', position)
-    window.addEventListener('scroll', onScroll, true)
-    document.addEventListener('pointerdown', outside, true)
-    document.addEventListener('focusin', outside, true)
-    document.addEventListener('keydown', escape, true)
     return () => {
       stopAwaitingInitialFocus()
       observer.disconnect()
@@ -207,6 +229,7 @@
       document.removeEventListener('pointerdown', outside, true)
       document.removeEventListener('focusin', outside, true)
       document.removeEventListener('keydown', escape, true)
+      hidePopoverSafe(panel)
     }
   })
 </script>

@@ -221,6 +221,9 @@ func (c canvasEditOp) toCanvasOp() (canvas.Op, error) {
 		return canvas.Op{Op: canvas.OpAddObject, Object: card}, nil
 
 	default:
+		if c.Op == "restore_objects" || c.Op == "replace_objects" {
+			return canvas.Op{}, fmt.Errorf("unsupported canvas operation %q", c.Op)
+		}
 		var objPtr *canvas.Object
 		if c.Object != nil {
 			obj := c.Object.toCanvasObject()

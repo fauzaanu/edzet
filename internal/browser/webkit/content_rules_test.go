@@ -47,12 +47,17 @@ func TestCompileLoopbackSecurityRules(t *testing.T) {
 		`^wails://`,
 		`^chrome://`,
 		`^devtools://`,
-		`:18080/`,
-		`:54321/`,
-		`localhost:54321/`,
-		`\.localhost:54321/`,
-		`\[::1\]:54321/`,
-		`0\.0\.0\.0:54321/`,
+		`:18080[/?#]`,
+		`:54321[/?#]`,
+		`localhost:54321[/?#]`,
+		`localhost\.:54321[/?#]`,
+		`\.localhost:54321[/?#]`,
+		`\.localhost\.:54321[/?#]`,
+		`\[::1\]:54321[/?#]`,
+		`\[::\]:54321[/?#]`,
+		`\[::ffff:127\.[0-9]+\.[0-9]+\.[0-9]+\]:54321[/?#]`,
+		`\[::ffff:7f[0-9a-f][0-9a-f]:[0-9a-f:]+\]:54321[/?#]`,
+		`0\.[0-9]+\.[0-9]+\.[0-9]+:54321[/?#]`,
 	} {
 		if !strings.Contains(joined, mustHave) {
 			t.Errorf("expected loopback security rules to contain %q", mustHave)

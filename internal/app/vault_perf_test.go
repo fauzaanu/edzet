@@ -17,6 +17,7 @@ func TestOpenFolderPopulatesSnapshotNoImmediateWatchResync(t *testing.T) {
 	}
 	defer db.Close()
 	w := NewWorkspace(db, nil)
+	defer w.CloseMediaVault()
 
 	root := t.TempDir()
 	for i := range 20 {
@@ -57,6 +58,7 @@ func TestUpdateDocumentNoWatchEchoAndIncrementalLinks(t *testing.T) {
 	}
 	defer db.Close()
 	w := NewWorkspace(db, nil)
+	defer w.CloseMediaVault()
 
 	root := t.TempDir()
 	writeVaultFile(t, root, "Target.edzet", "---\nedzet: 1\ntitle: Target\n---\nTarget body\n")

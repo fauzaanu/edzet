@@ -253,6 +253,60 @@ func (p *URLPolicy) ValidateDownloadURL(rawURL string) (string, error) {
 	return validated, nil
 }
 
+// ValidateFaviconURL validates a tab favicon URL before storing it or rendering
+// it inside the trusted desktop UI. Only non-loopback http:// or https:// URLs
+// and safe raster data:image/ URLs (excluding SVG) are permitted.
+func (p *URLPolicy) ValidateFaviconURL(rawURL string) (string, error) {
+	trimmed := strings.TrimSpace(rawURL)
+	if trimmed == "" {
+		return "", nil
+	}
+	if err := p.ValidateResourceURL(trimmed); err != nil {
+		return "", err
+	}
+	parsed, err := url.Parse(trimmed)
+	if err != nil {
+		return "", NewError(model.ErrValidation, "invalid favicon URL")
+	}
+	scheme := strings.ToLower(parsed.Scheme)
+	switch scheme {
+	case "http", "https":
+		if len(trimmed) > 4096 {
+			return "", NewError(model.ErrValidation, "favicon URL is too long")
+		}
+		host := parsed.Hostname()
+		if host == "" {
+			return "", NewError(model.ErrValidation, "favicon URL must include a host")
+		}
+		if isLoopbackHost(host) {
+			return "", NewError(ErrURLBlocked, "favicon URL cannot target loopback hosts")
+		}
+		parsed.Scheme = scheme
+		return parsed.String(), nil
+	case "data":
+		if len(trimmed) > 256*1024 {
+			return "", NewError(model.ErrValidation, "favicon data URL is too large")
+		}
+		lower := strings.ToLower(trimmed)
+		for _, prefix := range []string{
+			"data:image/png;base64,",
+			"data:image/jpeg;base64,",
+			"data:image/jpg;base64,",
+			"data:image/gif;base64,",
+			"data:image/webp;base64,",
+			"data:image/x-icon;base64,",
+			"data:image/vnd.microsoft.icon;base64,",
+		} {
+			if strings.HasPrefix(lower, prefix) {
+				return trimmed, nil
+			}
+		}
+		return "", NewError(ErrURLBlocked, "favicon data URL must be a base64 raster image")
+	default:
+		return "", NewError(ErrURLBlocked, fmt.Sprintf("favicon URL scheme %q is not allowed", scheme))
+	}
+}
+
 // ValidateSearchEngine checks whether engine is a supported search engine.
 func ValidateSearchEngine(engine SearchEngine) (SearchEngine, error) {
 	normalized := SearchEngine(strings.ToLower(strings.TrimSpace(string(engine))))

@@ -737,3 +737,29 @@ func TestDataFoldersRenameAndUninstall(t *testing.T) {
 		t.Fatalf("vault data was discovered as a plugin: %+v", found)
 	}
 }
+
+func TestDataNestedMkdirAndRenameRespectMaxFileCount(t *testing.T) {
+	f := newDataFixture(t)
+	f.store.SetQuota(DataQuota{
+		MaxGlobalBytes: 1 << 20,
+		MaxVaultBytes:  1 << 20,
+		MaxFileCount:   4,
+		MaxPathDepth:   16,
+	})
+	// Occupy 3 entries (leaves room for only 1 more entry).
+	f.put(t, f.alpha, ScopeGlobal, "a.txt", []byte("1"))
+	f.put(t, f.alpha, ScopeGlobal, "b.txt", []byte("2"))
+	f.put(t, f.alpha, ScopeGlobal, "c.txt", []byte("3"))
+
+	// Nested Mkdir creating 3 directories must fail MaxFileCount quota.
+	wantCode(t, f.store.Mkdir(f.alpha, ScopeGlobal, "d1/d2/d3"), ErrDataQuota)
+	// Rename creating 2 missing parent directories must also fail MaxFileCount quota.
+	wantCode(t, f.store.Rename(f.alpha, ScopeGlobal, "a.txt", "p1/p2/a.txt"), ErrDataQuota)
+	// Write creating a parent dir + new file (2 entries) must fail MaxFileCount quota.
+	_, err := f.store.Write(t.Context(), f.alpha, ScopeGlobal, "sub/new.txt", strings.NewReader("x"), "", nil)
+	wantCode(t, err, ErrDataQuota)
+	// Single-directory Mkdir fits the exact remaining 1 slot.
+	if err := f.store.Mkdir(f.alpha, ScopeGlobal, "okdir"); err != nil {
+		t.Fatalf("single Mkdir within quota failed: %v", err)
+	}
+}

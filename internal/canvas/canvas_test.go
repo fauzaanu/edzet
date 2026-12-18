@@ -204,13 +204,18 @@ func TestOpsConnectorBindingsFrameMoveLockAndUndo(t *testing.T) {
 		t.Fatalf("connector did not track frame child move: %+v", s2.Objects[3])
 	}
 
-	// Undo move restores exact pre-move coordinates.
-	s2Undo, _, err := ApplyOps(s2, invMove)
+	// Undo move restores exact pre-move coordinates via ApplyInverseOps.
+	s2Undo, _, err := ApplyInverseOps(s2, invMove)
 	if err != nil {
 		t.Fatalf("undo move failed: %v", err)
 	}
 	if s2Undo.Objects[1].X != 20 || s2Undo.Objects[3].From.X != 120 {
 		t.Fatalf("undo move mismatch: n1=%+v c1=%+v", s2Undo.Objects[1], s2Undo.Objects[3])
+	}
+
+	// Public ApplyOps must reject internal undo ops (restore_objects / replace_objects).
+	if _, _, err := ApplyOps(s2, invMove); err == nil {
+		t.Fatal("expected public ApplyOps to reject internal replace_objects op")
 	}
 
 	// Deleting n1 detaches c1.From while preserving its last (170, 105) coordinates;
@@ -228,7 +233,10 @@ func TestOpsConnectorBindingsFrameMoveLockAndUndo(t *testing.T) {
 	if cAfterDel.From.ObjectID != "" || cAfterDel.From.X != 170 || cAfterDel.From.Y != 105 || cAfterDel.To.ObjectID != "n2" {
 		t.Fatalf("connector after delete = %+v", cAfterDel)
 	}
-	s3Undo, _, err := ApplyOps(s3, invDel)
+	if _, _, err := ApplyOps(s3, invDel); err == nil {
+		t.Fatal("expected public ApplyOps to reject internal restore_objects op")
+	}
+	s3Undo, _, err := ApplyInverseOps(s3, invDel)
 	if err != nil {
 		t.Fatalf("undo delete failed: %v", err)
 	}
@@ -276,7 +284,7 @@ func TestOpsConnectorBindingsFrameMoveLockAndUndo(t *testing.T) {
 	if err != nil || len(sErased.Objects) != 4 {
 		t.Fatalf("erase stroke failed: %v", err)
 	}
-	sRestored, _, err := ApplyOps(sErased, invErase)
+	sRestored, _, err := ApplyInverseOps(sErased, invErase)
 	if err != nil || len(sRestored.Objects) != 5 {
 		t.Fatalf("undo erase stroke failed: %v", err)
 	}
@@ -284,9 +292,46 @@ func TestOpsConnectorBindingsFrameMoveLockAndUndo(t *testing.T) {
 	if err != nil || sReordered.Objects[len(sReordered.Objects)-1].ID != "f1" {
 		t.Fatalf("reorder front failed: %v, order=%+v", err, sReordered.Objects)
 	}
-	sReorderedUndo, _, err := ApplyOps(sReordered, invReorder)
+	sReorderedUndo, _, err := ApplyInverseOps(sReordered, invReorder)
 	if err != nil || sReorderedUndo.Objects[0].ID != "f1" {
 		t.Fatalf("undo reorder failed: %v", err)
+	}
+}
+
+func TestJSONCanvasColorEditInvalidatesJCColorAndRejectsBadURL(t *testing.T) {
+	if _, _, err := ImportJSONCanvas([]byte(`{"nodes":[{"id":"l1","type":"link","x":0,"y":0,"width":100,"height":80,"url":"javascript:alert(1)"}]}`), nil); err == nil {
+		t.Fatal("expected javascript: link URL to be rejected on JSON Canvas import")
+	}
+
+	imported, _, err := ImportJSONCanvas([]byte(`{"nodes":[{"id":"t1","type":"text","x":0,"y":0,"width":120,"height":80,"color":"3","text":"Note"}]}`), nil)
+	if err != nil {
+		t.Fatalf("ImportJSONCanvas: %v", err)
+	}
+	// Editing style color via ApplyOps must clear stale jcColor so export uses the new color.
+	edited, _, err := ApplyOps(imported, []Op{
+		{Op: OpUpdateObject, ID: "t1", Patch: json.RawMessage(`{"style":{"noteColor":"sage","fillColor":"#dff0e4"}}`)},
+	})
+	if err != nil {
+		t.Fatalf("ApplyOps style update: %v", err)
+	}
+	if _, has := edited.Objects[0].Extra["jcColor"]; has {
+		t.Fatal("expected jcColor to be cleared when style color changed via ApplyOps")
+	}
+	exported, _, err := ExportJSONCanvas(edited)
+	if err != nil {
+		t.Fatalf("ExportJSONCanvas: %v", err)
+	}
+	if strings.Contains(string(exported), `"color": "3"`) {
+		t.Fatalf("expected updated color in export, got:\n%s", string(exported))
+	}
+
+	// MergePreservedExtra must also drop jcColor when colors change on full save.
+	next := imported.Clone()
+	next.Objects[0].Style = &Style{NoteColor: "rose", FillColor: "#f7dce0"}
+	next.Objects[0].Extra = nil
+	merged := MergePreservedExtra(imported, next)
+	if _, has := merged.Objects[0].Extra["jcColor"]; has {
+		t.Fatal("expected MergePreservedExtra to drop stale jcColor after color edit")
 	}
 }
 

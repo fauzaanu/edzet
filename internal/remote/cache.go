@@ -159,6 +159,7 @@ func (c *renderCache) Clear() {
 // requests can wait on pages already being produced instead of duplicating work.
 type pageRenderJob struct {
 	key    pagesMetaCacheKey
+	ctx    context.Context
 	cancel context.CancelFunc
 
 	mu        sync.Mutex
@@ -170,9 +171,10 @@ type pageRenderJob struct {
 	err       error
 }
 
-func newPageRenderJob(key pagesMetaCacheKey, cancel context.CancelFunc) *pageRenderJob {
+func newPageRenderJob(key pagesMetaCacheKey, ctx context.Context, cancel context.CancelFunc) *pageRenderJob {
 	return &pageRenderJob{
 		key:    key,
+		ctx:    ctx,
 		cancel: cancel,
 		notify: make(chan struct{}),
 		pages:  make(map[int]cachedPagePDF),

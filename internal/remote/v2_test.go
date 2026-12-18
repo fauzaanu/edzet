@@ -545,10 +545,24 @@ func TestPagesV2ProgressiveDocsSlidesAndBinaryChunks(t *testing.T) {
 	if err != nil || cKind != transport.FrameBinary || len(cBin) != binaryPageChunk || !bytes.Contains(cHdr, []byte(`"binary":true`)) {
 		t.Fatalf("expected 850KiB 0x02 binary chunk, err=%v kind=0x%x len=%d hdr=%s", err, cKind, len(cBin), cHdr)
 	}
-	// Concurrent docState poll must NOT cancel an in-flight chunk transfer!
+	// Concurrent docState, list, and sidebar polls must NOT cancel an in-flight chunk transfer!
 	docStateDuringChunk := s.Handle(ctx, encode(command{request: request{Op: "docState", ProjectID: p, DocumentID: note.ID}}))
 	if !bytes.Contains(docStateDuringChunk, []byte(`"exists":true`)) {
 		t.Fatalf("docState during chunk failed: %s", docStateDuringChunk)
+	}
+	listDuringChunk := s.Handle(ctx, encode(command{request: request{Op: "list"}}))
+	listJSON, _, _, listErr := transport.UnpackFrame(listDuringChunk, transport.MaxFramePayload)
+	if listErr != nil || !bytes.Contains(listJSON, []byte(`"ok":true`)) {
+		t.Fatalf("list during chunk failed: err=%v json=%s", listErr, listJSON)
+	}
+	s.sidebarReader = func(context.Context, string, bool) []byte {
+		b, _ := json.Marshal([]sidebarRow{{ID: note.ID, Version: note.Version, Active: true, Save: "saved"}})
+		return b
+	}
+	sidebarDuringChunk := s.Handle(ctx, encode(command{request: request{Op: "sidebar", ProjectID: p}}))
+	sidebarJSON, _, _, sidebarErr := transport.UnpackFrame(sidebarDuringChunk, transport.MaxFramePayload)
+	if sidebarErr != nil || !bytes.Contains(sidebarJSON, []byte(`"ok":true`)) {
+		t.Fatalf("sidebar during chunk failed: err=%v json=%s", sidebarErr, sidebarJSON)
 	}
 	secondChunk := s.Handle(ctx, encode(command{
 		request: request{Op: "chunk", ProjectID: p, DocumentID: note.ID},

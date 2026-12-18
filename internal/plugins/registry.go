@@ -153,9 +153,10 @@ type Manager struct {
 
 	// mu guards the registry and vault plugin state. It is never held across
 	// manifest reads, so asset requests and enabled checks do not wait on the disk.
-	mu      sync.RWMutex
-	loaded  bool
-	records []record
+	mu       sync.RWMutex
+	loaded   bool
+	records  []record
+	removing map[string]chan struct{}
 	// bundled holds the built-in plugins. Tests may replace it before first use.
 	bundled *bundledSet
 
@@ -857,9 +858,30 @@ func (m *Manager) AddLocal(folder string) (Plugin, error) {
 	return plugin, nil
 }
 
+// waitRemovingLocked blocks until any in-flight Remove for id finishes deleting
+// secrets, data, and managed files. The caller holds m.mu.
+func (m *Manager) waitRemovingLocked(id string) {
+	for {
+		ch := m.removing[id]
+		if ch == nil {
+			return
+		}
+		m.mu.Unlock()
+		<-ch
+		m.mu.Lock()
+	}
+}
+
+func (m *Manager) waitRemoving(id string) {
+	m.mu.Lock()
+	m.waitRemovingLocked(id)
+	m.mu.Unlock()
+}
+
 // idTaken refuses an id that a registered plugin or a plugin of the open
 // vault already uses. The caller holds m.mu.
 func (m *Manager) idTaken(id string) error {
+	m.waitRemovingLocked(id)
 	if m.find(id) >= 0 {
 		return failure(model.ErrConflict, "a plugin with id "+id+" is already installed")
 	}
@@ -985,6 +1007,7 @@ func (m *Manager) setEnabled(id string, enabled bool) (Plugin, error) {
 // the manifest and bumps the revision so the webview loads the files afresh.
 // The registry lock is released while the network fetch runs.
 func (m *Manager) Update(ctx context.Context, id string) (Plugin, error) {
+	m.waitRemoving(id)
 	current, err := m.Get(id)
 	if err != nil {
 		return Plugin{}, err
@@ -1043,6 +1066,7 @@ func (m *Manager) Update(ctx context.Context, id string) (Plugin, error) {
 // leaves a dangling record pointing at a deleted directory.
 func (m *Manager) Remove(id string) error {
 	m.mu.Lock()
+	m.waitRemovingLocked(id)
 	index, err := m.lookup(id)
 	if err != nil {
 		m.mu.Unlock()
@@ -1066,7 +1090,18 @@ func (m *Manager) Remove(id string) error {
 		m.mu.Unlock()
 		return err
 	}
+	if m.removing == nil {
+		m.removing = map[string]chan struct{}{}
+	}
+	done := make(chan struct{})
+	m.removing[id] = done
 	m.mu.Unlock()
+	defer func() {
+		m.mu.Lock()
+		delete(m.removing, id)
+		close(done)
+		m.mu.Unlock()
+	}()
 
 	// Release m.mu before Keychain subprocesses and recursive disk deletes so
 	// readers (IsEnabled, Middleware, SessionManager.Resolve) never stall.
@@ -1150,6 +1185,7 @@ func (m *Manager) GetSettings(id string) (map[string]any, error) {
 
 // SetSettings replaces a plugin's settings with a JSON object.
 func (m *Manager) SetSettings(id string, settings map[string]any) (map[string]any, error) {
+	m.waitRemoving(id)
 	// The caller's map is not changed.
 	settings = maps.Clone(settings)
 	if settings == nil {

@@ -450,6 +450,24 @@ function parseObject(raw: unknown): CanvasObject | null {
   }
 }
 
+export function isSafeCardUrl(raw: string | undefined | null): boolean {
+  const trimmed = (raw ?? '').trim()
+  if (!trimmed || /[\r\n\0]/.test(trimmed)) return false
+  try {
+    const parsed = new URL(trimmed)
+    return (parsed.protocol === 'http:' || parsed.protocol === 'https:') && Boolean(parsed.host)
+  } catch {
+    return false
+  }
+}
+
+export function normalizeSafeCardUrl(raw: string | undefined | null): string {
+  const trimmed = (raw ?? '').trim()
+  if (!trimmed || /[\r\n\0]/.test(trimmed)) return ''
+  const candidate = /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed) ? trimmed : `https://${trimmed}`
+  return isSafeCardUrl(candidate) ? candidate : ''
+}
+
 function parseMeta(raw: unknown): CanvasMeta {
   if (!isPlainObject(raw)) {
     return { background: 'dots', gridSize: DEFAULT_GRID_SIZE }
@@ -460,7 +478,7 @@ function parseMeta(raw: unknown): CanvasMeta {
   } else {
     meta.background = 'dots'
   }
-  if (typeof raw.gridSize === 'number' && Number.isFinite(raw.gridSize) && raw.gridSize > 0) {
+  if (typeof raw.gridSize === 'number' && Number.isFinite(raw.gridSize) && raw.gridSize >= 1 && raw.gridSize <= 1000) {
     meta.gridSize = raw.gridSize
   } else {
     meta.gridSize = DEFAULT_GRID_SIZE
@@ -471,26 +489,39 @@ function parseMeta(raw: unknown): CanvasMeta {
 }
 
 /**
- * Extract the payload inside the first fenced ```edzet-canvas block.
- * Scans line by line so backticks inside JSON strings never truncate the block.
+ * Extract the payload inside the first fenced `edzet-canvas` block.
+ * Matches Go's extractFencedCanvasJSON: 0–3 leading spaces, backtick or tilde
+ * fences of length >= 3, optional trailing info tokens, and closing fence of the
+ * same character with length >= opening fence length.
  */
 function extractCanvasFence(body: string): string | null {
   const lines = body.replace(/\r\n/g, '\n').split('\n')
+  let openFenceChar = ''
   let openFenceLen = 0
   let startLine = -1
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]
     if (openFenceLen === 0) {
-      const m = /^(`{3,})edzet-canvas[ \t]*$/.exec(line)
+      const m = /^ {0,3}(`{3,}|~{3,})[ \t]*edzet-canvas(?:[ \t].*)?$/.exec(line)
       if (m) {
+        openFenceChar = m[1][0]
         openFenceLen = m[1].length
         startLine = i + 1
       }
     } else {
-      const closeRe = new RegExp(`^\`{${openFenceLen}}[ \\t]*$`)
-      if (closeRe.test(line)) {
-        return lines.slice(startLine, i).join('\n')
+      const trimmed = line.replace(/^ {0,3}/, '').replace(/[ \t]+$/, '')
+      if (trimmed.length >= openFenceLen) {
+        let allSame = true
+        for (let k = 0; k < trimmed.length; k++) {
+          if (trimmed[k] !== openFenceChar) {
+            allSame = false
+            break
+          }
+        }
+        if (allSame) {
+          return lines.slice(startLine, i).join('\n')
+        }
       }
     }
   }
@@ -498,49 +529,9 @@ function extractCanvasFence(body: string): string | null {
 }
 
 /**
- * Parse a `.edzet` markdown body containing a fenced `edzet-canvas` JSON block.
- * - Empty / whitespace body -> fresh v1 empty scene.
- * - `version > 1` -> read-only (`readOnlyReason: 'newer_version'`), rawBody preserved.
- * - Missing block or invalid JSON -> `corrupt: true`, `readOnly: true`, `readOnlyReason: 'corrupt'`.
+ * Normalize an already-decoded canvas scene object directly without JSON/fence round-tripping.
  */
-export function parseCanvasBody(body: string): CanvasParseResult {
-  const rawBody = typeof body === 'string' ? body : ''
-  if (rawBody.trim() === '') {
-    return {
-      scene: createEmptyScene(),
-      readOnly: false,
-      readOnlyReason: '',
-      corrupt: false,
-      rawBody,
-    }
-  }
-
-  const jsonPayload = extractCanvasFence(rawBody)
-  if (jsonPayload === null) {
-    return {
-      scene: createEmptyScene(),
-      readOnly: true,
-      readOnlyReason: 'corrupt',
-      corrupt: true,
-      rawBody,
-      errorMessage: 'Missing fenced edzet-canvas block',
-    }
-  }
-
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(jsonPayload)
-  } catch (err) {
-    return {
-      scene: createEmptyScene(),
-      readOnly: true,
-      readOnlyReason: 'corrupt',
-      corrupt: true,
-      rawBody,
-      errorMessage: err instanceof Error ? err.message : 'Invalid JSON in edzet-canvas block',
-    }
-  }
-
+export function parseCanvasObject(parsed: unknown, rawBody = ''): CanvasParseResult {
   if (!isPlainObject(parsed)) {
     return {
       scene: createEmptyScene(),
@@ -630,6 +621,53 @@ export function parseCanvasBody(body: string): CanvasParseResult {
     corrupt: false,
     rawBody,
   }
+}
+
+/**
+ * Parse a `.edzet` markdown body containing a fenced `edzet-canvas` JSON block.
+ * - Empty / whitespace body -> fresh v1 empty scene.
+ * - `version > 1` -> read-only (`readOnlyReason: 'newer_version'`), rawBody preserved.
+ * - Missing block or invalid JSON -> `corrupt: true`, `readOnly: true`, `readOnlyReason: 'corrupt'`.
+ */
+export function parseCanvasBody(body: string): CanvasParseResult {
+  const rawBody = typeof body === 'string' ? body : ''
+  if (rawBody.trim() === '') {
+    return {
+      scene: createEmptyScene(),
+      readOnly: false,
+      readOnlyReason: '',
+      corrupt: false,
+      rawBody,
+    }
+  }
+
+  const jsonPayload = extractCanvasFence(rawBody)
+  if (jsonPayload === null) {
+    return {
+      scene: createEmptyScene(),
+      readOnly: true,
+      readOnlyReason: 'corrupt',
+      corrupt: true,
+      rawBody,
+      errorMessage: 'Missing fenced edzet-canvas block',
+    }
+  }
+
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(jsonPayload)
+  } catch (err) {
+    return {
+      scene: createEmptyScene(),
+      readOnly: true,
+      readOnlyReason: 'corrupt',
+      corrupt: true,
+      rawBody,
+      errorMessage: err instanceof Error ? err.message : 'Invalid JSON in edzet-canvas block',
+    }
+  }
+
+  return parseCanvasObject(parsed, rawBody)
 }
 
 function serializeStyle(style: CanvasStyle): Record<string, unknown> {
@@ -749,10 +787,9 @@ function serializeObject(obj: CanvasObject): Record<string, unknown> {
 }
 
 /**
- * Serialize a `CanvasScene` into a clean fenced ```` ```edzet-canvas ```` block.
- * Preserves unknown top-level, meta, object, style, connector-end, and card-target fields.
+ * Serialize a `CanvasScene` directly to a plain JSON-compatible object (no fence/string round-trip).
  */
-export function serializeCanvasBody(scene: CanvasScene): string {
+export function serializeCanvasObject(scene: CanvasScene): Record<string, unknown> {
   const metaOut: Record<string, unknown> = scene.meta?.extra ? { ...scene.meta.extra } : {}
   metaOut.background = scene.meta?.background ?? 'dots'
   metaOut.gridSize = scene.meta?.gridSize ?? DEFAULT_GRID_SIZE
@@ -761,6 +798,14 @@ export function serializeCanvasBody(scene: CanvasScene): string {
   root.version = scene.version || CURRENT_SCHEMA_VERSION
   root.objects = scene.objects.map(serializeObject)
   root.meta = metaOut
+  return root
+}
 
+/**
+ * Serialize a `CanvasScene` into a clean fenced ```` ```edzet-canvas ```` block.
+ * Preserves unknown top-level, meta, object, style, connector-end, and card-target fields.
+ */
+export function serializeCanvasBody(scene: CanvasScene): string {
+  const root = serializeCanvasObject(scene)
   return '```edzet-canvas\n' + JSON.stringify(root, null, 2) + '\n```\n'
 }

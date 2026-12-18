@@ -18,6 +18,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"math"
 	"regexp"
 	"strconv"
 	"strings"
@@ -69,6 +70,18 @@ type wkTab struct {
 	activeMatch   int
 }
 
+type wkDiagBucket struct {
+	tokens     float64
+	lastRefill time.Time
+}
+
+const (
+	wkDiagMaxPayloadBytes = 8192
+	wkDiagBurst           = 16.0
+	wkDiagRefillPerSec    = 4.0
+	wkMaxAsyncResultBytes = 64 << 20
+)
+
 // Backend implements Edzet's macOS Apple WKWebView browser engine.
 type Backend struct {
 	opts BackendOptions
@@ -80,6 +93,11 @@ type Backend struct {
 	onAnnotation func(tabID, instanceToken string, ev annotations.OverlayEvent)
 	onDiagnostic func(tabID, instanceToken string, ev browser.DiagnosticEvent)
 	lastAdHash   string
+
+	adBlockMu sync.Mutex
+
+	diagLimiterMu sync.Mutex
+	diagBuckets   map[string]*wkDiagBucket
 
 	reqSeq    atomic.Int64
 	pendingMu sync.Mutex
@@ -93,53 +111,120 @@ func NewBackend(opts ...BackendOptions) *Backend {
 		o = opts[0]
 	}
 	return &Backend{
-		opts:    o,
-		tabs:    make(map[string]*wkTab),
-		pending: make(map[int64]chan asyncReply),
+		opts:        o,
+		tabs:        make(map[string]*wkTab),
+		diagBuckets: make(map[string]*wkDiagBucket),
+		pending:     make(map[int64]chan asyncReply),
 	}
+}
+
+func (b *Backend) allowDiagnostic(tabID string, now time.Time) bool {
+	b.diagLimiterMu.Lock()
+	defer b.diagLimiterMu.Unlock()
+	if b.diagBuckets == nil {
+		b.diagBuckets = make(map[string]*wkDiagBucket)
+	}
+	bucket, ok := b.diagBuckets[tabID]
+	if !ok {
+		if len(b.diagBuckets) > 256 {
+			for k, v := range b.diagBuckets {
+				if now.Sub(v.lastRefill) > 2*time.Minute {
+					delete(b.diagBuckets, k)
+				}
+			}
+		}
+		bucket = &wkDiagBucket{tokens: wkDiagBurst, lastRefill: now}
+		b.diagBuckets[tabID] = bucket
+	}
+	elapsed := now.Sub(bucket.lastRefill).Seconds()
+	if elapsed > 0 {
+		bucket.tokens += elapsed * wkDiagRefillPerSec
+		if bucket.tokens > wkDiagBurst {
+			bucket.tokens = wkDiagBurst
+		}
+		bucket.lastRefill = now
+	}
+	if bucket.tokens < 1.0 {
+		return false
+	}
+	bucket.tokens -= 1.0
+	return true
 }
 
 // Global bridge routing for C -> Go callbacks.
 var (
 	wkBridgeMu      sync.RWMutex
 	wkActiveBackend *Backend
+	wkCriticalCh    chan func()
 	wkEventCh       chan func()
+	wkEventStopCh   chan struct{}
 	wkEventWG       sync.WaitGroup
 )
 
 func attachActiveBackend(b *Backend) {
 	wkBridgeMu.Lock()
-	oldCh := wkEventCh
+	oldStop := wkEventStopCh
 	wkActiveBackend = b
-	ch := make(chan func(), 512)
-	wkEventCh = ch
+	critCh := make(chan func(), 512)
+	lowCh := make(chan func(), 256)
+	stopCh := make(chan struct{})
+	wkCriticalCh = critCh
+	wkEventCh = lowCh
+	wkEventStopCh = stopCh
 	wkEventWG.Add(1)
 	wkBridgeMu.Unlock()
 
-	if oldCh != nil {
-		close(oldCh)
+	if oldStop != nil {
+		close(oldStop)
 	}
 
 	go func() {
 		defer wkEventWG.Done()
-		for fn := range ch {
-			fn()
+		drain := func() {
+			for {
+				select {
+				case fn := <-critCh:
+					fn()
+				default:
+					return
+				}
+			}
+		}
+		for {
+			// Always prioritize critical lifecycle/dialog/navigation events.
+			select {
+			case fn := <-critCh:
+				fn()
+				continue
+			default:
+			}
+			select {
+			case fn := <-critCh:
+				fn()
+			case fn := <-lowCh:
+				fn()
+			case <-stopCh:
+				drain()
+				return
+			}
 		}
 	}()
 }
 
 func detachActiveBackend(b *Backend) {
 	wkBridgeMu.Lock()
-	var ch chan func()
+	var stopCh chan struct{}
 	if wkActiveBackend == b {
 		wkActiveBackend = nil
-		ch = wkEventCh
+		stopCh = wkEventStopCh
+		wkCriticalCh = nil
 		wkEventCh = nil
+		wkEventStopCh = nil
 	}
 	wkBridgeMu.Unlock()
 
-	if ch != nil {
-		close(ch)
+	if stopCh != nil {
+		close(stopCh)
 		wkEventWG.Wait()
 	}
 }
@@ -149,6 +234,24 @@ func currentActiveBackend() *Backend {
 	b := wkActiveBackend
 	wkBridgeMu.RUnlock()
 	return b
+}
+
+func enqueueWKCriticalEvent(guaranteed bool, fn func(b *Backend)) {
+	wkBridgeMu.RLock()
+	ch := wkCriticalCh
+	b := wkActiveBackend
+	if ch == nil || b == nil {
+		wkBridgeMu.RUnlock()
+		return
+	}
+	select {
+	case ch <- func() { fn(b) }:
+	default:
+		if guaranteed {
+			go fn(b)
+		}
+	}
+	wkBridgeMu.RUnlock()
 }
 
 func enqueueWKEvent(fn func(b *Backend)) {
@@ -1114,10 +1217,27 @@ const __t = typeof __val;
 if (__val === undefined) {
   return JSON.stringify({ type: 'undefined' });
 }
+const __utf8Len = (s) => {
+  if (typeof TextEncoder !== 'undefined') return new TextEncoder().encode(s).length;
+  return unescape(encodeURIComponent(s)).length;
+};
 try {
   const __json = JSON.stringify(__val);
   if (__json === undefined) {
-    return JSON.stringify({ type: __t, fallback: String(__val) });
+    const __fb = String(__val);
+    if (maxBytes > 0) {
+      const __fbBytes = __utf8Len(__fb);
+      if (__fbBytes > maxBytes) {
+        return JSON.stringify({ type: __t, truncated: true, byteLen: __fbBytes });
+      }
+    }
+    return JSON.stringify({ type: __t, fallback: __fb });
+  }
+  if (maxBytes > 0) {
+    const __bytes = __utf8Len(__json);
+    if (__bytes > maxBytes) {
+      return JSON.stringify({ type: __t, truncated: true, byteLen: __bytes });
+    }
   }
   return JSON.stringify({ type: __t, raw: __json });
 } catch (__se) {
@@ -1144,6 +1264,7 @@ func (b *Backend) Evaluate(ctx context.Context, tabID string, req browser.EvalRe
 	raw, err := b.callAsyncJS(ctx, tabID, C.EDZET_WK_WORLD_PAGE, evalPageWorldScript, map[string]any{
 		"expr":         req.Expression,
 		"awaitPromise": req.AwaitPromise,
+		"maxBytes":     MaxEvaluateReturnBytes,
 	}, timeout)
 	if err != nil {
 		msg := browser.RedactError(err)
@@ -1155,6 +1276,8 @@ func (b *Backend) Evaluate(ctx context.Context, tabID string, req browser.EvalRe
 		Raw       string `json:"raw"`
 		Fallback  string `json:"fallback"`
 		Exception string `json:"exception"`
+		Truncated bool   `json:"truncated"`
+		ByteLen   int    `json:"byteLen"`
 	}
 	if err := json.Unmarshal(raw, &resp); err != nil {
 		return browser.EvalResult{}, browser.NewError(model.ErrUnavailable, "failed to decode WebKit evaluation result")
@@ -1163,8 +1286,12 @@ func (b *Backend) Evaluate(ctx context.Context, tabID string, req browser.EvalRe
 		msg := browser.RedactSecrets(resp.Exception)
 		return browser.EvalResult{Exception: msg}, browser.NewError(model.ErrUnavailable, "evaluate exception: "+msg)
 	}
-	if len(resp.Raw) > MaxEvaluateReturnBytes {
-		msg := fmt.Sprintf("evaluate return value exceeds 64 KB limit: got %d bytes", len(resp.Raw))
+	if resp.Truncated || len(resp.Raw) > MaxEvaluateReturnBytes {
+		gotBytes := resp.ByteLen
+		if gotBytes <= 0 {
+			gotBytes = len(resp.Raw)
+		}
+		msg := fmt.Sprintf("evaluate return value exceeds 64 KB limit: got %d bytes", gotBytes)
 		return browser.EvalResult{
 			Truncated: true,
 			Exception: msg,
@@ -1352,14 +1479,26 @@ func (b *Backend) GetCookies(ctx context.Context, _ string, targetURL string) ([
 }
 
 func (b *Backend) SyncAdBlockRules(ctx context.Context, enabled bool, rulesJSON string) error {
+	b.adBlockMu.Lock()
+	defer b.adBlockMu.Unlock()
+
 	if !b.isReady() {
 		return nil
 	}
-	if !enabled || strings.TrimSpace(rulesJSON) == "" || strings.TrimSpace(rulesJSON) == "[]" {
-		b.mu.Lock()
-		b.lastAdHash = ""
-		b.mu.Unlock()
-		return b.setContentRules(ctx, C.EDZET_WK_RULES_ADBLOCK, "edzet-adblock", "[]")
+	trimmed := strings.TrimSpace(rulesJSON)
+	if !enabled || trimmed == "" || trimmed == "[]" {
+		b.mu.RLock()
+		alreadyCleared := b.lastAdHash == ""
+		b.mu.RUnlock()
+		if err := b.setContentRules(ctx, C.EDZET_WK_RULES_ADBLOCK, "edzet-adblock", "[]"); err != nil {
+			return err
+		}
+		if !alreadyCleared {
+			b.mu.Lock()
+			b.lastAdHash = ""
+			b.mu.Unlock()
+		}
+		return nil
 	}
 
 	sum := sha256.Sum256([]byte(rulesJSON))
@@ -1538,10 +1677,13 @@ func edzetWKGoOnBeforeNavigate(cTabID *C.char, cToken *C.char, cURL *C.char, isM
 	b.mu.RUnlock()
 
 	if isMainFrame != 0 {
+		validatedURL := rawURL
 		if policy != nil {
-			if _, err := policy.ValidateNavigationURL(rawURL); err != nil {
+			v, err := policy.ValidateNavigationURL(rawURL)
+			if err != nil {
 				return 1
 			}
+			validatedURL = v
 		}
 		if checkFile != nil {
 			if err := checkFile(); err != nil {
@@ -1549,9 +1691,10 @@ func edzetWKGoOnBeforeNavigate(cTabID *C.char, cToken *C.char, cURL *C.char, isM
 			}
 		}
 		if targetFrameNil != 0 {
-			// target="_blank": cancel in-place navigation and request a managed tab.
-			if isUserGesture != 0 || rawURL != "" {
-				enqueueWKEvent(func(be *Backend) {
+			// target="_blank": cancel in-place navigation and request a managed tab
+			// only when initiated by a user gesture.
+			if isUserGesture != 0 && validatedURL != "" {
+				enqueueWKCriticalEvent(false, func(be *Backend) {
 					be.mu.RLock()
 					onPopup := be.cfg.OnPopupRequested
 					be.mu.RUnlock()
@@ -1560,7 +1703,7 @@ func edzetWKGoOnBeforeNavigate(cTabID *C.char, cToken *C.char, cURL *C.char, isM
 							ParentTabID:   tabID,
 							Engine:        browser.EngineWebKit,
 							InstanceToken: token,
-							URL:           rawURL,
+							URL:           validatedURL,
 						})
 					}
 				})
@@ -1588,7 +1731,7 @@ func edzetWKGoOnPopup(cTabID *C.char, cToken *C.char, cURL *C.char, isUserGestur
 	token := C.GoString(cToken)
 	rawURL := C.GoString(cURL)
 
-	enqueueWKEvent(func(b *Backend) {
+	enqueueWKCriticalEvent(false, func(b *Backend) {
 		b.mu.RLock()
 		policy := b.cfg.URLPolicy
 		onPopup := b.cfg.OnPopupRequested
@@ -1617,7 +1760,7 @@ func edzetWKGoOnURLChange(cTabID *C.char, cToken *C.char, cURL *C.char) {
 	token := C.GoString(cToken)
 	urlStr := C.GoString(cURL)
 
-	enqueueWKEvent(func(b *Backend) {
+	enqueueWKCriticalEvent(false, func(b *Backend) {
 		b.mu.Lock()
 		if t := b.tabs[tabID]; t != nil && (token == "" || t.instanceToken == token) {
 			if t.url != urlStr {
@@ -1643,7 +1786,7 @@ func edzetWKGoOnTitleChange(cTabID *C.char, cToken *C.char, cTitle *C.char) {
 	token := C.GoString(cToken)
 	title := C.GoString(cTitle)
 
-	enqueueWKEvent(func(b *Backend) {
+	enqueueWKCriticalEvent(false, func(b *Backend) {
 		b.mu.Lock()
 		if t := b.tabs[tabID]; t != nil && (token == "" || t.instanceToken == token) {
 			t.title = title
@@ -1668,7 +1811,7 @@ func edzetWKGoOnLoadingChange(cTabID *C.char, cToken *C.char, isLoading C.int, c
 	back := canGoBack != 0
 	fwd := canGoForward != 0
 
-	enqueueWKEvent(func(b *Backend) {
+	enqueueWKCriticalEvent(false, func(b *Backend) {
 		status := browser.NavStatusLoaded
 		if loading {
 			status = browser.NavStatusLoading
@@ -1712,7 +1855,7 @@ func edzetWKGoOnLoadError(cTabID *C.char, cToken *C.char, errorCode C.int, cErro
 	failedURL := C.GoString(cFailedURL)
 	code := int(errorCode)
 
-	enqueueWKEvent(func(b *Backend) {
+	enqueueWKCriticalEvent(false, func(b *Backend) {
 		msg := browser.RedactSecrets(errText)
 		if msg == "" {
 			msg = fmt.Sprintf("Navigation failed (code %d)", code)
@@ -1740,7 +1883,7 @@ func edzetWKGoOnProcessTerminated(cTabID *C.char, cToken *C.char) {
 	tabID := C.GoString(cTabID)
 	token := C.GoString(cToken)
 
-	enqueueWKEvent(func(b *Backend) {
+	enqueueWKCriticalEvent(true, func(b *Backend) {
 		diag := browser.SanitizeDiagnosticEvent(browser.DiagnosticEvent{
 			Kind:     browser.DiagRendererTerminated,
 			Severity: "error",
@@ -1767,7 +1910,7 @@ func edzetWKGoOnJSDialog(cTabID *C.char, cToken *C.char, cOrigin *C.char, cType 
 	msg := C.GoString(cMessage)
 	defPrompt := C.GoString(cDefaultPrompt)
 
-	enqueueWKEvent(func(b *Backend) {
+	enqueueWKCriticalEvent(true, func(b *Backend) {
 		b.mu.Lock()
 		if t := b.tabs[tabID]; t != nil && (token == "" || t.instanceToken == token) {
 			t.hasDialog = true
@@ -1796,7 +1939,7 @@ func edzetWKGoOnContextMenuAddNote(cTabID *C.char, cToken *C.char, x C.int, y C.
 	token := C.GoString(cToken)
 	px, py := int(x), int(y)
 
-	enqueueWKEvent(func(b *Backend) {
+	enqueueWKCriticalEvent(false, func(b *Backend) {
 		b.mu.RLock()
 		tab := b.tabs[tabID]
 		cb := b.cfg.OnContextMenuAddNote
@@ -1817,9 +1960,9 @@ func edzetWKGoOnScriptMessage(cTabID *C.char, cToken *C.char, cChannel *C.char, 
 	channel := C.GoString(cChannel)
 	payload := C.GoString(cPayload)
 
-	enqueueWKEvent(func(b *Backend) {
-		switch channel {
-		case "edzetAnnotation":
+	switch channel {
+	case "edzetAnnotation":
+		enqueueWKCriticalEvent(false, func(b *Backend) {
 			ev, err := annotations.ParseOverlayEvent(payload)
 			if err != nil {
 				return
@@ -1830,8 +1973,19 @@ func edzetWKGoOnScriptMessage(cTabID *C.char, cToken *C.char, cChannel *C.char, 
 			if cb != nil {
 				cb(tabID, token, ev)
 			}
+		})
 
-		case "edzetDiag":
+	case "edzetDiag":
+		// Page-world IPC is untrusted: bound payload size and rate-limit per tab
+		// BEFORE enqueueing so a hostile page cannot starve critical tab events.
+		if len(payload) > wkDiagMaxPayloadBytes {
+			return
+		}
+		active := currentActiveBackend()
+		if active == nil || !active.allowDiagnostic(tabID, time.Now()) {
+			return
+		}
+		enqueueWKEvent(func(b *Backend) {
 			ev, ok := browser.ParseDiagnosticPayload(payload)
 			if !ok {
 				return
@@ -1845,8 +1999,10 @@ func edzetWKGoOnScriptMessage(cTabID *C.char, cToken *C.char, cChannel *C.char, 
 			if cb != nil {
 				cb(tabID, token, ev)
 			}
+		})
 
-		case "edzetMeta":
+	case "edzetMeta":
+		enqueueWKEvent(func(b *Backend) {
 			var meta struct {
 				Type string `json:"type"`
 				URL  string `json:"url"`
@@ -1855,16 +2011,23 @@ func edzetWKGoOnScriptMessage(cTabID *C.char, cToken *C.char, cChannel *C.char, 
 				return
 			}
 			if meta.Type == "favicon" && meta.URL != "" {
+				b.mu.RLock()
+				policy := b.cfg.URLPolicy
+				b.mu.RUnlock()
+				validated, err := policy.ValidateFaviconURL(meta.URL)
+				if err != nil || validated == "" {
+					return
+				}
 				b.emitTabEvent(browser.TabEvent{
 					Kind:          browser.TabEventFavicon,
 					TabID:         tabID,
 					Engine:        browser.EngineWebKit,
 					InstanceToken: token,
-					FaviconURL:    meta.URL,
+					FaviconURL:    validated,
 				})
 			}
-		}
-	})
+		})
+	}
 }
 
 //export edzetWKGoOnBeforeDownload
@@ -1920,7 +2083,7 @@ func edzetWKGoOnDownloadUpdated(cTabID *C.char, cToken *C.char, cFullPath *C.cha
 	state := C.GoString(cState)
 	bytes := int64(receivedBytes)
 
-	enqueueWKEvent(func(b *Backend) {
+	enqueueWKCriticalEvent(false, func(b *Backend) {
 		b.mu.RLock()
 		onUpd := b.cfg.OnDownloadUpdated
 		tab := b.tabs[tabID]
@@ -1942,9 +2105,14 @@ func edzetWKGoOnAsyncResult(reqID C.int64_t, ok C.int, data unsafe.Pointer, data
 	}
 	rep := asyncReply{ok: ok != 0}
 	if data != nil && dataLen > 0 {
-		rep.data = C.GoBytes(data, C.int(dataLen))
+		if uint64(dataLen) > math.MaxInt32 || uint64(dataLen) > wkMaxAsyncResultBytes {
+			rep.ok = false
+			rep.err = fmt.Sprintf("WebKit async result too large (%d bytes)", uint64(dataLen))
+		} else {
+			rep.data = C.GoBytes(data, C.int(dataLen))
+		}
 	}
-	if errMsg != nil {
+	if errMsg != nil && rep.err == "" {
 		rep.err = C.GoString(errMsg)
 	}
 	b.resolveAsyncReq(int64(reqID), rep)

@@ -178,8 +178,18 @@ func (s *Session) workbookSlice(ctx context.Context, d model.Document, req comma
 	if rowCount > maxSliceRowCount {
 		rowCount = maxSliceRowCount
 	}
+	totalRows := wb.meta[sheetIdx].Rows
 	rowStart := req.RowStart
+	if rowStart < 0 {
+		rowStart = 0
+	}
+	if rowStart > totalRows {
+		rowStart = totalRows
+	}
 	rowEnd := rowStart + rowCount
+	if rowEnd < rowStart || rowEnd > totalRows {
+		rowEnd = totalRows
+	}
 
 	src := wb.sheets[sheetIdx]
 	sliced := workbookSheet{
@@ -200,7 +210,7 @@ func (s *Session) workbookSlice(ctx context.Context, d model.Document, req comma
 			sliced.Cells = append(sliced.Cells, cell)
 		}
 	}
-	hasMore := wb.meta[sheetIdx].Rows > rowEnd
+	hasMore := rowEnd < totalRows
 	return encode(map[string]any{
 		"ok":          true,
 		"format":      "workbook_v2",

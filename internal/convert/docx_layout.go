@@ -356,12 +356,52 @@ func wordImageAttrs(drawing, section *wordNode) string {
 }
 
 // Rich syntax must remain literal when it comes from a source text run.
-var richEscapes = strings.NewReplacer(
+// Single-pass escaping keeps literal HTML entities (like "&lt;") intact instead
+// of round-tripping through "&amp;" and unescaping them back to "<".
+var richMarkdownEscapes = strings.NewReplacer(
+	"\\", "\\\\", "*", "\\*", "_", "\\_", "~", "\\~", "=", "\\=", "`", "\\`",
+	"[", "\\[", "]", "\\]", "<", `\<`, ">", `\>`,
+	"#", "\\#", "!", "\\!", "|", "\\|",
 	"{", `\{`, "$", `\$`, "^", `\^`, ":::", `\:::`,
-	"&lt;", `\<`, "&gt;", `\>`, "&amp;", "&",
 )
 
-func richText(s string) string { return richEscapes.Replace(escapeMarkdown(s)) }
+func escapeLeadingBlockMarker(value string) string {
+	if trimmed := strings.TrimLeft(value, " \t"); trimmed != "" {
+		offset := len(value) - len(trimmed)
+		if trimmed[0] == '-' || trimmed[0] == '+' {
+			return value[:offset] + "\\" + trimmed
+		}
+		digits := strings.TrimLeft(trimmed, "0123456789")
+		if len(digits) < len(trimmed) && len(digits) > 1 && (digits[0] == '.' || digits[0] == ')') && digits[1] == ' ' {
+			at := len(value) - len(digits)
+			return value[:at] + "\\" + value[at:]
+		}
+	}
+	return value
+}
+
+func escapeEntityAmpersands(s string) string {
+	if !strings.ContainsRune(s, '&') {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s) + 4)
+	for i := 0; i < len(s); i++ {
+		if s[i] == '&' && i+1 < len(s) {
+			next := s[i+1]
+			if next == '#' || (next >= 'a' && next <= 'z') || (next >= 'A' && next <= 'Z') {
+				b.WriteString(`\&`)
+				continue
+			}
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
+}
+
+func richText(s string) string {
+	return escapeLeadingBlockMarker(escapeEntityAmpersands(richMarkdownEscapes.Replace(s)))
+}
 
 func wordTitle(n *wordNode) string {
 	var title strings.Builder

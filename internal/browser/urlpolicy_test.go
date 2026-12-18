@@ -290,3 +290,37 @@ func TestCustomSearchURLAndBlockedSchemesNeverFallThroughToSearch(t *testing.T) 
 		}
 	}
 }
+
+func TestValidateFaviconURL(t *testing.T) {
+	policy := NewURLPolicy("http://127.0.0.1:49152/mcp")
+
+	for _, allowed := range []string{
+		"",
+		"https://example.com/favicon.ico",
+		"http://cdn.example.org/icon.png",
+		"data:image/png;base64,iVBORw0KGgo=",
+		"data:image/x-icon;base64,AAAA",
+	} {
+		if _, err := policy.ValidateFaviconURL(allowed); err != nil {
+			t.Fatalf("ValidateFaviconURL(%q) unexpected error: %v", allowed, err)
+		}
+	}
+
+	for _, blocked := range []string{
+		"http://127.0.0.1:49152/mcp",
+		"http://localhost:3000/favicon.ico",
+		"http://localhost./favicon.ico",
+		"http://[::1]:8080/icon.png",
+		"http://0.0.0.0/icon.png",
+		"file:///etc/passwd",
+		"javascript:alert(1)",
+		"data:image/svg+xml;base64,PHN2Zz4=",
+		"data:text/html,<script>alert(1)</script>",
+		"blob:https://example.com/1234",
+		"ws://example.com/icon",
+	} {
+		if got, err := policy.ValidateFaviconURL(blocked); err == nil {
+			t.Fatalf("ValidateFaviconURL(%q) unexpectedly succeeded with %q", blocked, got)
+		}
+	}
+}

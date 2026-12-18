@@ -659,7 +659,7 @@ test('the built-in starter plugins work against the real plugin API', async () =
 
   // The panel follows edits (debounced 150ms on document:change) and clears immediately when the document closes.
   editor.editDocument({ body: '' })
-  await new Promise(resolve => setTimeout(resolve, 200))
+  await new Promise(resolve => startTimer(resolve, 200))
   await flush()
   assert.equal(time.textContent, 'Start writing')
   assert.equal(await editor.open(null), true)

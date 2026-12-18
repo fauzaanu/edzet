@@ -2724,12 +2724,14 @@ export class BrowserStore {
   }
 
   async updateSettings(patch: Partial<BrowserSettings>): Promise<void> {
+    const previous = this.settings
     const optimistic = { ...this.settings, ...patch }
     this.applySettings(optimistic)
     try {
       const saved = await this.api.updateSettings(patch)
       this.applySettings(saved)
     } catch (cause) {
+      this.applySettings(previous)
       this.error = errorMessage(cause)
     }
   }

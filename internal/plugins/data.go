@@ -511,17 +511,6 @@ func (d *DataStore) Usage(session *PluginSession, scope string) (DataUsage, erro
 	return DataUsage{UsedBytes: j.state.used + j.state.reserved, QuotaBytes: j.max, FileCount: j.state.entries}, nil
 }
 
-// roomForEntry refuses a new file or folder once the plugin has too many.
-func (j *jail) roomForEntry() error {
-	j.state.mu.Lock()
-	defer j.state.mu.Unlock()
-	j.ensureMeasured()
-	if j.quota.MaxFileCount > 0 && j.state.entries+j.state.writers >= j.quota.MaxFileCount {
-		return dataFailure(ErrDataQuota, "this plugin stores too many files")
-	}
-	return nil
-}
-
 // Mkdir creates a folder and the folders above it.
 func (d *DataStore) Mkdir(session *PluginSession, scope, raw string) error {
 	j, rel, err := d.resolve(session, scope, raw, true, false)
@@ -529,19 +518,21 @@ func (d *DataStore) Mkdir(session *PluginSession, scope, raw string) error {
 		return err
 	}
 	defer j.close()
-	if err := j.roomForEntry(); err != nil {
-		return err
-	}
+	j.state.mu.Lock()
+	defer j.state.mu.Unlock()
+	j.ensureMeasured()
 	created := countMissingDirs(j.root, rel)
+	if created > 0 && j.quota.MaxFileCount > 0 && j.state.entries+j.state.writers+created > j.quota.MaxFileCount {
+		return dataFailure(ErrDataQuota, "this plugin stores too many files")
+	}
 	if err := j.root.MkdirAll(filepath.FromSlash(rel), 0700); err != nil {
+		if created > 0 {
+			j.state.measured = false
+		}
 		return invalid("the folder could not be created")
 	}
-	if created > 0 {
-		j.state.mu.Lock()
-		if j.state.measured {
-			j.state.entries += created
-		}
-		j.state.mu.Unlock()
+	if created > 0 && j.state.measured {
+		j.state.entries += created
 	}
 	return nil
 }
@@ -630,17 +621,24 @@ func (d *DataStore) Rename(session *PluginSession, scope, from, to string) error
 	if target == source || strings.HasPrefix(target, source+"/") {
 		return invalid("a folder cannot move into itself")
 	}
+	j.state.mu.Lock()
+	j.ensureMeasured()
 	created := countMissingDirs(j.root, path.Dir(target))
-	if err := j.root.MkdirAll(filepath.FromSlash(path.Dir(target)), 0700); err != nil {
-		return invalid("the folder could not be created")
+	if created > 0 && j.quota.MaxFileCount > 0 && j.state.entries+j.state.writers+created > j.quota.MaxFileCount {
+		j.state.mu.Unlock()
+		return dataFailure(ErrDataQuota, "this plugin stores too many files")
 	}
-	if created > 0 {
-		j.state.mu.Lock()
-		if j.state.measured {
-			j.state.entries += created
+	if err := j.root.MkdirAll(filepath.FromSlash(path.Dir(target)), 0700); err != nil {
+		if created > 0 {
+			j.state.measured = false
 		}
 		j.state.mu.Unlock()
+		return invalid("the folder could not be created")
 	}
+	if created > 0 && j.state.measured {
+		j.state.entries += created
+	}
+	j.state.mu.Unlock()
 	if err := j.root.Rename(filepath.FromSlash(source), filepath.FromSlash(target)); err != nil {
 		return dataFailure(model.ErrUnavailable, "the plugin data could not be renamed")
 	}
@@ -703,31 +701,41 @@ func (d *DataStore) beginWrite(session *PluginSession, scope, raw string) (*data
 		// The file this write replaces no longer counts once it is done.
 		credit = info.Size()
 	}
+	dir := path.Dir(rel)
 	j.state.mu.Lock()
 	j.ensureMeasured()
-	if isNew && j.quota.MaxFileCount > 0 && j.state.entries+j.state.writers >= j.quota.MaxFileCount {
+	createdDirs := countMissingDirs(j.root, dir)
+	needed := createdDirs
+	if isNew {
+		needed++
+	}
+	if needed > 0 && j.quota.MaxFileCount > 0 && j.state.entries+j.state.writers+needed > j.quota.MaxFileCount {
 		j.state.mu.Unlock()
 		j.close()
 		return nil, dataFailure(ErrDataQuota, "this plugin stores too many files")
 	}
+	if createdDirs > 0 {
+		if err := j.root.MkdirAll(filepath.FromSlash(dir), 0700); err != nil {
+			j.state.measured = false
+			j.state.mu.Unlock()
+			j.close()
+			return nil, dataFailure(model.ErrUnavailable, "the folder could not be created")
+		}
+		if j.state.measured {
+			j.state.entries += createdDirs
+		}
+	}
 	j.state.writers++
+	if j.state.writers > 1 {
+		// Concurrent writers in the same scope can target the same path,
+		// so re-measure lazily on the next quota check instead of drifting.
+		j.state.measured = false
+	}
 	j.state.mu.Unlock()
 	write := &dataWrite{jail: j, rel: rel, hash: sha256.New(), credit: credit, isNew: isNew}
 	fail := func(message string) (*dataWrite, error) {
 		write.Abort()
 		return nil, dataFailure(model.ErrUnavailable, message)
-	}
-	dir := path.Dir(rel)
-	createdDirs := countMissingDirs(j.root, dir)
-	if err := j.root.MkdirAll(filepath.FromSlash(dir), 0700); err != nil {
-		return fail("the folder could not be created")
-	}
-	if createdDirs > 0 {
-		j.state.mu.Lock()
-		if j.state.measured {
-			j.state.entries += createdDirs
-		}
-		j.state.mu.Unlock()
 	}
 	suffix := make([]byte, 12)
 	if _, err := rand.Read(suffix); err != nil {

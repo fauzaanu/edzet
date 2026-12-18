@@ -46,6 +46,52 @@ func TestBuildSlideHTML(t *testing.T) {
 	}
 }
 
+func TestBuildSlideHTMLSanitizesThemeFontsAndBgFocus(t *testing.T) {
+	assets := t.TempDir()
+	// Write a tiny valid 1x1 PNG so image background CSS branch runs.
+	png1x1 := []byte{
+		0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
+		0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+		0x08, 0x02, 0x00, 0x00, 0x00, 0x90, 0x77, 0x53, 0xde, 0x00, 0x00, 0x00,
+		0x0c, 0x49, 0x44, 0x41, 0x54, 0x08, 0xd7, 0x63, 0xf8, 0xcf, 0xc0, 0x00,
+		0x00, 0x03, 0x01, 0x01, 0x00, 0x18, 0xdd, 0x8d, 0xb0, 0x00, 0x00, 0x00,
+		0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+	}
+	if err := os.WriteFile(filepath.Join(assets, "bg.png"), png1x1, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	deck := presentations.Deck{
+		Settings: presentations.DefaultSettings(presentations.Size16x9),
+		Slides: []presentations.Slide{
+			{
+				ID:     "s1",
+				Layout: presentations.LayoutCover,
+				BackgroundFill: &presentations.Background{
+					Type:  "image",
+					Src:   "assets/bg.png",
+					Focus: "center; background-image: url(https://evil.example/beacon)",
+				},
+				Slots: map[string]any{"title": "Safe"},
+			},
+		},
+	}
+	deck.Settings.Design = 2
+	deck.Settings.Theme.HeadingFont = `</style><script>alert(1)</script>`
+	deck.Settings.Theme.BodyFont = `Inter; } body { display: none`
+
+	htmlOut, err := BuildSlideHTML(deck, 0, assets, 1280, 720)
+	if err != nil {
+		t.Fatalf("BuildSlideHTML failed: %v", err)
+	}
+	if strings.Contains(htmlOut, "<script>") || strings.Contains(htmlOut, "evil.example") || strings.Contains(htmlOut, "display: none") {
+		t.Fatalf("slide HTML contained unsanitized font or focus injection:\n%s", htmlOut)
+	}
+	if !strings.Contains(htmlOut, "background-position: center;") {
+		t.Fatalf("expected invalid bg.Focus to fall back to center:\n%s", htmlOut)
+	}
+}
+
 func TestRenderSlidePNGAndRasterizeSVGWithFakeBrowser(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("shell script test is unix-only")

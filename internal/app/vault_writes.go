@@ -432,7 +432,11 @@ func (f *fileChanges) sync(ctx context.Context, tx *store.Store, active string, 
 			old = entry
 			if old.ProjectID == row.ProjectID {
 				oldDisk = disk
-			} else if oldRoot, err := tx.VaultRoot(ctx, old.ProjectID); err == nil {
+			} else {
+				oldRoot, err := tx.VaultRoot(ctx, old.ProjectID)
+				if err != nil {
+					return err
+				}
 				oldDisk, err = f.open(oldRoot)
 				if err != nil {
 					return err

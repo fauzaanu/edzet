@@ -1275,6 +1275,18 @@ export function getResizeHandles(bounds: Rect): ResizeHandle[] {
   ]
 }
 
+export const MAX_CANVAS_COORD = 1e6
+
+export function clampCoord(v: number): number {
+  if (!Number.isFinite(v)) return 0
+  return Math.max(-MAX_CANVAS_COORD, Math.min(MAX_CANVAS_COORD, v))
+}
+
+export function clampDim(v: number): number {
+  if (!Number.isFinite(v)) return 0
+  return Math.max(0, Math.min(MAX_CANVAS_COORD, v))
+}
+
 export function resizeObject<T extends CanvasObject>(
   obj: T,
   handle: HandleKind,
@@ -1284,6 +1296,19 @@ export function resizeObject<T extends CanvasObject>(
   minWidth = MIN_OBJ_W,
   minHeight = MIN_OBJ_H,
 ): T {
+  // For rotated objects, project world delta into the object's local axes so
+  // resize handles track the pointer in rotated space and keep the opposite anchor fixed.
+  const rotDeg = obj.rotation ?? 0
+  let localDx = dx
+  let localDy = dy
+  if (rotDeg) {
+    const rad = (-rotDeg * Math.PI) / 180
+    const cos = Math.cos(rad)
+    const sin = Math.sin(rad)
+    localDx = dx * cos - dy * sin
+    localDy = dx * sin + dy * cos
+  }
+
   const right0 = obj.x + obj.width
   const bottom0 = obj.y + obj.height
 
@@ -1298,19 +1323,19 @@ export function resizeObject<T extends CanvasObject>(
   const movesS = handle === 'sw' || handle === 's' || handle === 'se'
 
   if (movesW) {
-    const newW = Math.max(minWidth, obj.width - dx)
+    const newW = clampDim(Math.max(minWidth, obj.width - localDx))
     x = right0 - newW
     width = newW
   } else if (movesE) {
-    width = Math.max(minWidth, obj.width + dx)
+    width = clampDim(Math.max(minWidth, obj.width + localDx))
   }
 
   if (movesN) {
-    const newH = Math.max(minHeight, obj.height - dy)
+    const newH = clampDim(Math.max(minHeight, obj.height - localDy))
     y = bottom0 - newH
     height = newH
   } else if (movesS) {
-    height = Math.max(minHeight, obj.height + dy)
+    height = clampDim(Math.max(minHeight, obj.height + localDy))
   }
 
   if (keepAspect && obj.width > 0 && obj.height > 0) {
@@ -1320,28 +1345,48 @@ export function resizeObject<T extends CanvasObject>(
       const scaleW = width / obj.width
       const scaleH = height / obj.height
       if (Math.abs(scaleW - 1) >= Math.abs(scaleH - 1)) {
-        height = Math.max(minHeight, width / aspect)
-        width = height * aspect
+        height = clampDim(Math.max(minHeight, width / aspect))
+        width = clampDim(height * aspect)
       } else {
-        width = Math.max(minWidth, height * aspect)
-        height = width / aspect
+        width = clampDim(Math.max(minWidth, height * aspect))
+        height = clampDim(width / aspect)
       }
       if (movesW) x = right0 - width
       if (movesN) y = bottom0 - height
     } else if (movesW || movesE) {
       const cy = obj.y + obj.height / 2
-      height = Math.max(minHeight, width / aspect)
-      width = height * aspect
+      height = clampDim(Math.max(minHeight, width / aspect))
+      width = clampDim(height * aspect)
       if (movesW) x = right0 - width
       y = cy - height / 2
     } else if (movesN || movesS) {
       const cx = obj.x + obj.width / 2
-      width = Math.max(minWidth, height * aspect)
-      height = width / aspect
+      width = clampDim(Math.max(minWidth, height * aspect))
+      height = clampDim(width / aspect)
       x = cx - width / 2
       if (movesN) y = bottom0 - height
     }
   }
+
+  if (rotDeg) {
+    // Adjust center in world space so the anchor opposite the dragged handle stays fixed.
+    const oldCx = obj.x + obj.width / 2
+    const oldCy = obj.y + obj.height / 2
+    const localShiftX = (x + width / 2) - oldCx
+    const localShiftY = (y + height / 2) - oldCy
+    const rad = (rotDeg * Math.PI) / 180
+    const cos = Math.cos(rad)
+    const sin = Math.sin(rad)
+    const newCx = oldCx + localShiftX * cos - localShiftY * sin
+    const newCy = oldCy + localShiftX * sin + localShiftY * cos
+    x = newCx - width / 2
+    y = newCy - height / 2
+  }
+
+  x = clampCoord(x)
+  y = clampCoord(y)
+  width = clampDim(width)
+  height = clampDim(height)
 
   if (obj.type === 'stroke') {
     const sx = obj.width > 1e-6 ? width / obj.width : 1

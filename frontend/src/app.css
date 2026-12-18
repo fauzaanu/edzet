@@ -246,17 +246,33 @@ button.ghost:disabled { background: transparent; }
 
 /* Keep the keyboard location visible without a browser outline. Do not
    intercept selection events or alter content inside embedded documents. */
-:focus { outline: none !important; }
+:focus { outline: none; }
 .app :where(button, [role="button"], [role="menuitem"], [role="tab"], [role="option"], summary):focus-visible:where(:not(.primary, .solid, .swatch, .writing-append, .ft-item, .switch, .send.ready, .send.stop, .direction-option[aria-pressed="true"])) {
   background-color: var(--selection);
   color: var(--accent);
 }
-.app :where(button.primary, button.solid, button.switch, .switch, .send.ready):focus-visible { filter: brightness(.85); }
+.app :where(button.primary, button.solid, .send.ready):focus-visible {
+  filter: brightness(.85);
+  border-color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.app :where(button.switch, .switch):focus-visible {
+  filter: brightness(.88);
+  border-color: var(--ink);
+}
 .app :where(.send.stop):focus-visible { opacity: .78; }
 .app :where(button.switch, .switch):not([aria-checked="true"]):focus-visible::after {
   background: color-mix(in srgb, var(--accent-solid) 32%, #fff);
 }
-.app :where(a, summary):focus-visible { text-decoration: underline; }
+.app :where(a, summary):focus-visible {
+  background-color: var(--selection);
+  color: var(--accent);
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 2px;
+  border-radius: 3px;
+}
 .app :where(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"]), textarea):focus-visible {
   border-color: color-mix(in srgb, var(--accent) 55%, var(--field-line));
   caret-color: var(--accent);
@@ -287,7 +303,9 @@ button.ghost:disabled { background: transparent; }
   background-color: color-mix(in srgb, var(--selection) 45%, transparent);
 }
 @media (forced-colors: active) {
-  .app :is(button, [tabindex], input, textarea, select, summary, a):focus-visible {
+  .app :is(button, [role="button"], [role="menuitem"], [role="tab"], [role="option"], [tabindex], [contenteditable="true"], input, textarea, select, summary, a):focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
     background-color: Highlight;
     color: HighlightText;
   }

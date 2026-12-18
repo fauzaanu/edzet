@@ -34,6 +34,54 @@ import type {
 const DEG_TO_RAD = Math.PI / 180
 const DEFAULT_LOD_ZOOM = 0.35
 
+function polylineArcMidpoint(pts: readonly Point[]): Point {
+  if (pts.length === 0) return { x: 0, y: 0 }
+  if (pts.length === 1) return pts[0]
+  let total = 0
+  for (let i = 1; i < pts.length; i++) {
+    total += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y)
+  }
+  const half = total / 2
+  let acc = 0
+  for (let i = 1; i < pts.length; i++) {
+    const seg = Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y)
+    if (acc + seg >= half && seg > 1e-6) {
+      const t = (half - acc) / seg
+      return {
+        x: pts[i - 1].x + (pts[i].x - pts[i - 1].x) * t,
+        y: pts[i - 1].y + (pts[i].y - pts[i - 1].y) * t,
+      }
+    }
+    acc += seg
+  }
+  return pts[Math.floor(pts.length / 2)]
+}
+
+function rectsOverlap2d(a: Rect, b: Rect): boolean {
+  return (
+    a.x <= b.x + b.width &&
+    a.x + a.width >= b.x &&
+    a.y <= b.y + b.height &&
+    a.y + a.height >= b.y
+  )
+}
+
+function simpleObjRect(obj: CanvasObject, objectMap: ReadonlyMap<string, CanvasObject>): Rect {
+  if (obj.type === 'connector') {
+    const f = resolveEndPoint(obj.from, obj.to, objectMap).pt
+    const t = resolveEndPoint(obj.to, obj.from, objectMap).pt
+    const minX = Math.min(f.x, t.x)
+    const minY = Math.min(f.y, t.y)
+    return {
+      x: minX,
+      y: minY,
+      width: Math.max(1, Math.max(f.x, t.x) - minX),
+      height: Math.max(1, Math.max(f.y, t.y) - minY),
+    }
+  }
+  return { x: obj.x, y: obj.y, width: obj.width, height: obj.height }
+}
+
 export interface CanvasViewport {
   width: number
   height: number
@@ -1063,11 +1111,7 @@ function drawConnector(
       -toDir.x,
       -toDir.y,
     )
-    const midIdx = Math.floor(pts.length / 2)
-    mid = {
-      x: (pts[midIdx - 1].x + pts[midIdx].x) / 2,
-      y: (pts[midIdx - 1].y + pts[midIdx].y) / 2,
-    }
+    mid = polylineArcMidpoint(pts)
   } else {
     const dist = Math.hypot(to.x - from.x, to.y - from.y)
     const h = Math.max(32, Math.min(180, dist * 0.42))
@@ -1801,16 +1845,19 @@ export function renderCanvas(
       return m
     })()
 
-  // Locate lowest visible DOM card so objects layered above DOM cards render on the foreground pass
-  let firstDomCardIdx = -1
+  // Collect visible DOM cards with their z-indices so non-card objects interleaved
+  // between cards stay behind any later overlapping DOM card instead of jumping in front.
+  const domCards: Array<{ idx: number; bounds: Rect }> = []
   if (layer !== 'all' && state.domOverlayCardIds && state.domOverlayCardIds.size > 0) {
     for (let i = 0; i < visibleObjects.length; i++) {
       if (state.domOverlayCardIds.has(visibleObjects[i].id)) {
-        firstDomCardIdx = i
-        break
+        const c = visibleObjects[i]
+        domCards.push({ idx: i, bounds: { x: c.x, y: c.y, width: c.width, height: c.height } })
       }
     }
   }
+  const firstDomCardIdx = domCards.length > 0 ? domCards[0].idx : -1
+  const lastDomCardIdx = domCards.length > 0 ? domCards[domCards.length - 1].idx : -1
 
   // 3. Apply camera world-to-screen transform
   ctx.save()
@@ -1821,7 +1868,28 @@ export function renderCanvas(
   for (let i = 0; i < visibleObjects.length; i++) {
     const obj = visibleObjects[i]
     if (layer !== 'all' && firstDomCardIdx >= 0) {
-      const isForegroundObj = obj.type !== 'card' && i > firstDomCardIdx
+      let isForegroundObj = false
+      if (obj.type !== 'card' && i > firstDomCardIdx) {
+        if (i > lastDomCardIdx) {
+          isForegroundObj = true
+        } else {
+          // Interleaved between cards: only promote to foreground if it overlaps an earlier card
+          // and does NOT overlap any card above it in z-order.
+          const objBounds = simpleObjRect(obj, objectMap)
+          let overlapsBelow = false
+          let overlapsAbove = false
+          for (let c = 0; c < domCards.length; c++) {
+            const dc = domCards[c]
+            if (dc.idx < i && !overlapsBelow && rectsOverlap2d(objBounds, dc.bounds)) {
+              overlapsBelow = true
+            } else if (dc.idx > i && rectsOverlap2d(objBounds, dc.bounds)) {
+              overlapsAbove = true
+              break
+            }
+          }
+          isForegroundObj = overlapsBelow && !overlapsAbove
+        }
+      }
       if (layer === 'background' && isForegroundObj) continue
       if (layer === 'foreground' && !isForegroundObj) continue
     } else if (layer === 'foreground') {

@@ -102,10 +102,16 @@ internal data class BrowserFrameParams(
 
 private val decoder = Executors.newSingleThreadExecutor()
 
-// Double-buffered 2-slot mutable RGB_565 bitmap pool (touched only on decode thread).
+// Triple-buffered mutable RGB_565 bitmap pool. Tracks the currently displayed
+// UI bitmap so background decoding never reuses a bitmap being drawn on the UI thread.
 private class FrameBitmapPool {
-    private val slots = arrayOfNulls<Bitmap>(2)
+    private val slots = arrayOfNulls<Bitmap>(3)
     private var nextSlot = 0
+    @Volatile private var displayed: Bitmap? = null
+
+    fun setDisplayed(bitmap: Bitmap?) {
+        displayed = bitmap
+    }
 
     fun decode(bytes: ByteArray, expectedWidth: Int, expectedHeight: Int): Bitmap? {
         if (bytes.isEmpty() || bytes.size > MAX_MESSAGE) return null
@@ -123,10 +129,18 @@ private class FrameBitmapPool {
         val outW = bounds.outWidth / sample
         val outH = bounds.outHeight / sample
 
-        val slotIndex = nextSlot
-        nextSlot = (nextSlot + 1) and 1
+        val pinned = displayed
+        var slotIndex = nextSlot
+        for (attempt in slots.indices) {
+            val candidate = (nextSlot + attempt) % slots.size
+            if (slots[candidate] !== pinned) {
+                slotIndex = candidate
+                break
+            }
+        }
+        nextSlot = (slotIndex + 1) % slots.size
         val reusable = slots[slotIndex]?.takeIf {
-            !it.isRecycled && it.isMutable && it.config == Bitmap.Config.RGB_565 &&
+            it !== pinned && !it.isRecycled && it.isMutable && it.config == Bitmap.Config.RGB_565 &&
                 it.width == outW && it.height == outH
         }
 
@@ -150,8 +164,8 @@ private class FrameBitmapPool {
     }
 
     fun clear() {
-        slots[0] = null
-        slots[1] = null
+        displayed = null
+        slots.fill(null)
     }
 }
 
@@ -504,6 +518,20 @@ internal class BrowserPanel(
         }
     }
 
+    val isSystemBarsVisible: Boolean get() = systemBarsVisible
+
+    fun consumeBack(): Boolean {
+        if (inputVisible) {
+            hideInputBar()
+            return true
+        }
+        if (pillExpanded) {
+            setPillExpanded(false)
+            return true
+        }
+        return false
+    }
+
     private fun hideInputBar() {
         if (!inputVisible) return
         inputVisible = false
@@ -649,6 +677,7 @@ internal class BrowserPanel(
     private fun stop(clearCanvas: Boolean) {
         pauseStreaming()
         if (clearCanvas) {
+            bitmapPool.setDisplayed(null)
             page.clear()
             bitmapPool.clear()
             lastHash = ""
@@ -815,6 +844,7 @@ internal class BrowserPanel(
                     receivedFrame = true
                     staleRetries = 0
                     if (hash.isNotEmpty()) lastHash = hash
+                    bitmapPool.setDisplayed(bitmap)
                     page.show(bitmap, cssWidth, cssHeight)
                     notice.visibility = GONE
                     navigation(input.pending == null || input.pending?.kind == "scroll")

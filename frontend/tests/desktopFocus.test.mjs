@@ -13,9 +13,10 @@ test('desktop keyboard focus never draws an outline or ring shadow', () => {
     if (!css) continue
     postcss.parse(css, { from: file }).walkRules(rule => {
       if (!rule.selector.replace(/:not\([^)]*\)/g, '').includes(':focus')) return
+      const inForcedColors = rule.parent?.type === 'atrule' && rule.parent.name === 'media' && rule.parent.params.includes('forced-colors')
       rule.walkDecls(decl => {
         const location = file + ' ' + rule.selector
-        if (decl.prop === 'outline') assert.match(decl.value, /^(none|0)\b/, location)
+        if (decl.prop === 'outline' && !inForcedColors) assert.match(decl.value, /^(none|0)\b/, location)
         if (decl.prop === 'box-shadow') {
           assert.doesNotMatch(decl.value, /\b0\s+0\s+0\s+[1-9]|var\(--(?:focus-)?ring\)/, location)
         }

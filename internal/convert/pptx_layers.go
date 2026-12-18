@@ -273,9 +273,10 @@ func (r *pptReader) slide(ctx context.Context, slide *presentations.Slide, page 
 
 	// Slide's own layer (unique per slide).
 	if bg := page.root.child("cSld").child("bg"); bg != nil {
-		slide.Background = layers.color(bg.child("bgPr").child("solidFill"))
-		if slide.Background == "" {
-			slide.Background = layers.color(bg.child("bgRef"))
+		if c := layers.color(bg.child("bgPr").child("solidFill")); c != "" {
+			slide.Background = c
+		} else if c := layers.color(bg.child("bgRef")); c != "" {
+			slide.Background = c
 		}
 	}
 	if err := r.shapes(ctx, slide, layers, page, page.tree, canvas); err != nil {
@@ -416,6 +417,9 @@ func (r *pptReader) shapes(ctx context.Context, slide *presentations.Slide, laye
 					if cell.Name.Local == "tc" {
 						text := pptText(cell.child("txBody"))
 						r.content += len(text) + 3
+						if r.content > MaxSourceBytes {
+							return fmt.Errorf("PPTX exceeds 20000 elements or 16 MiB content")
+						}
 						cells = append(cells, text)
 					}
 				}

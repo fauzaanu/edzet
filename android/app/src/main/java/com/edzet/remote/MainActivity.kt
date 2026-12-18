@@ -46,18 +46,19 @@ internal class RemoteDestination : ViewModel() {
 
     private val handler = Handler(Looper.getMainLooper())
     private var graceTask: Runnable? = null
+    var onGraceExpire: (() -> Unit)? = null
 
     class Screen(
         val pairing: ByteArray, val projectId: String, val documentId: String?,
         val mode: String?, val chat: ChatSnapshot?,
     )
 
-    fun scheduleGraceDisconnect(delayMs: Long = 20_000L, onExpire: () -> Unit) {
+    fun scheduleGraceDisconnect(delayMs: Long = 20_000L) {
         cancelGraceDisconnect()
         val task = Runnable {
             graceTask = null
             clearSession()
-            onExpire()
+            onGraceExpire?.invoke()
         }
         graceTask = task
         handler.postDelayed(task, delayMs)
@@ -278,9 +279,13 @@ class MainActivity : AppCompatActivity() {
     override fun onStart() {
         super.onStart()
         destination.cancelGraceDisconnect()
+        destination.onGraceExpire = {
+            resetUiOnly()
+            root.removeAllViews()
+        }
         // If session survived transient backgrounding (file picker, permission dialog, quick switch), keep it alive!
         if (remote != null && pairing != null && project != null && root.childCount > 0) {
-            if (immersiveBrowser) setBrowserImmersive(true)
+            if (immersiveBrowser) setBrowserImmersive(true, showSystemBars = activeBrowserPanel?.isSystemBarsVisible == true)
             return
         }
         if (remote != null && pairing != null && project != null) {
@@ -317,11 +322,13 @@ class MainActivity : AppCompatActivity() {
         closeCamera()
         // Keep WebSocket & in-memory session cache alive across a 20s grace window
         // so file picker, transient dialogs, and quick app switches never drop state.
-        destination.scheduleGraceDisconnect(20_000L) {
-            resetUiOnly()
-            root.removeAllViews()
-        }
+        destination.scheduleGraceDisconnect(20_000L)
         super.onStop()
+    }
+
+    override fun onDestroy() {
+        destination.onGraceExpire = null
+        super.onDestroy()
     }
 
     private fun cancelActivePreview() {
@@ -774,7 +781,7 @@ class MainActivity : AppCompatActivity() {
             )
             activeBrowserPanel = panel
             page.live(panel)
-            show(page.view, ::files, browserFullscreen = true)
+            show(page.view, { if (!panel.consumeBack()) files() }, browserFullscreen = true)
             return
         }
         page.loading(if (mode == "pages" || mode == "design") "Rendering on desktop…" else "Loading preview…")
@@ -878,8 +885,9 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        activePreviewRid = link.send(mode, current, doc) { reply ->
-            activePreviewRid = 0L
+        var reqRid = 0L
+        reqRid = link.send(mode, current, doc) { reply ->
+            if (activePreviewRid == reqRid) activePreviewRid = 0L
             if (selected !== page) return@send
             if (reply.optString("error") == "denied") { files(); return@send refresh() }
             if (mode == "source" && reply.optBoolean("ok")) {
@@ -899,6 +907,7 @@ class MainActivity : AppCompatActivity() {
                 page.show(reply)
             }
         }
+        activePreviewRid = reqRid
     }
 
     private fun loadPagesProgressive(page: Detail, link: Remote, current: Project, doc: Document, mode: String) {
@@ -957,8 +966,9 @@ class MainActivity : AppCompatActivity() {
         }
 
         page.progressStatus("Rendering on desktop…")
-        activePreviewRid = link.sendRich("pagesStart", current, doc, fields = mapOf("mode" to mode)) { reply ->
-            activePreviewRid = 0L
+        var startRid = 0L
+        startRid = link.sendRich("pagesStart", current, doc, fields = mapOf("mode" to mode)) { reply ->
+            if (activePreviewRid == startRid) activePreviewRid = 0L
             if (selected !== page || remote !== link) return@sendRich
             val json = reply.json
             if (!json.optBoolean("ok")) {
@@ -1004,6 +1014,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
+        activePreviewRid = startRid
     }
 
     private fun loadPagesLegacy(page: Detail, link: Remote, current: Project, doc: Document, mode: String) {
@@ -1017,8 +1028,9 @@ class MainActivity : AppCompatActivity() {
                 fields["offset"] = transfer.offset
                 fields["version"] = transfer.version
             }
-            activePreviewRid = link.sendRich(op, current, doc, fields = fields) { reply ->
-                activePreviewRid = 0L
+            var chunkRid = 0L
+            chunkRid = link.sendRich(op, current, doc, fields = fields) { reply ->
+                if (activePreviewRid == chunkRid) activePreviewRid = 0L
                 if (download !== transfer) return@sendRich
                 if (!reply.json.optBoolean("ok")) {
                     transfer.close()
@@ -1055,19 +1067,21 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
             }
+            activePreviewRid = chunkRid
         }
         request()
     }
 
     private fun loadWorkbookProgressive(page: Detail, link: Remote, current: Project, doc: Document) {
         page.progressStatus("Loading spreadsheet…")
-        activePreviewRid = link.sendRich(
+        var wbRid = 0L
+        wbRid = link.sendRich(
             op = "workbookSlice",
             project = current,
             file = doc,
             fields = mapOf("sheet" to -1, "rowStart" to 0, "rowCount" to 150),
         ) { reply ->
-            activePreviewRid = 0L
+            if (activePreviewRid == wbRid) activePreviewRid = 0L
             if (selected !== page || remote !== link) return@sendRich
             if (!reply.json.optBoolean("ok")) {
                 when (reply.json.optString("error")) {
@@ -1106,6 +1120,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
+        activePreviewRid = wbRid
     }
 
     private fun open(doc: Document) {

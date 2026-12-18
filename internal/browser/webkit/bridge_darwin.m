@@ -245,6 +245,8 @@ static NSMutableDictionary<NSString *, EdzetWKTabController *> *g_wk_tabs = nil;
 static WKWebsiteDataStore *g_wk_data_store = nil; // Main thread only
 static WKContentRuleList *g_wk_security_rules = nil; // Main thread only
 static WKContentRuleList *g_wk_adblock_rules = nil; // Main thread only
+static uint64_t g_wk_security_rules_seq = 0; // Main thread only
+static uint64_t g_wk_adblock_rules_seq = 0; // Main thread only
 static NSString *g_wk_automation_js = nil; // Main thread only
 static NSString *g_wk_overlay_js = nil; // Main thread only
 static NSString *g_wk_diagnostics_js = nil; // Main thread only
@@ -426,7 +428,13 @@ static void edzet_wk_reply_string(int64_t req_id, NSString *str) {
         [wv removeFromSuperview];
     }
     [self.host removeFromSuperview];
+    NSArray<WKDownload *> *activeDownloads = [[self.downloadPaths keyEnumerator] allObjects];
     [self.downloadPaths removeAllObjects];
+    for (WKDownload *dl in activeDownloads) {
+        [dl cancel:^(NSData *resumeData) {
+            (void)resumeData;
+        }];
+    }
     self.webView = nil;
     self.host = nil;
 }
@@ -549,7 +557,10 @@ static void edzet_wk_reply_string(int64_t req_id, NSString *str) {
             for (NSString *k in httpResp.allHeaderFields) {
                 if ([k isKindOfClass:[NSString class]] && [k caseInsensitiveCompare:@"Content-Disposition"] == NSOrderedSame) {
                     NSString *val = [NSString stringWithFormat:@"%@", httpResp.allHeaderFields[k]];
-                    if ([val.lowercaseString containsString:@"attachment"]) {
+                    NSRange semi = [val rangeOfString:@";"];
+                    NSString *dispType = (semi.location == NSNotFound) ? val : [val substringToIndex:semi.location];
+                    dispType = [dispType stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+                    if ([dispType caseInsensitiveCompare:@"attachment"] == NSOrderedSame) {
                         forceDownload = YES;
                     }
                     break;
@@ -750,8 +761,7 @@ static void edzet_wk_reply_string(int64_t req_id, NSString *str) {
     if (self.closed) return nil;
     NSString *urlStr = navigationAction.request.URL.absoluteString ?: @"";
     BOOL isUserGesture = (navigationAction.navigationType == WKNavigationTypeLinkActivated ||
-                          navigationAction.navigationType == WKNavigationTypeFormSubmitted ||
-                          navigationAction.navigationType == WKNavigationTypeOther);
+                          navigationAction.navigationType == WKNavigationTypeFormSubmitted);
     if (urlStr.length > 0) {
         edzetWKGoOnPopup((char *)self.tabID.UTF8String,
                          (char *)(self.instanceToken ?: @"").UTF8String,
@@ -1346,9 +1356,18 @@ void edzet_wk_call_async_js(int64_t req_id,
         return;
     }
     NSString *scriptStr = [NSString stringWithUTF8String:script];
-    NSString *argsStr = (args_json != NULL && args_json[0] != '\0')
-        ? [NSString stringWithUTF8String:args_json]
-        : nil;
+    if (scriptStr == nil) {
+        edzet_wk_reply_error(req_id, @"invalid UTF-8 in JavaScript script");
+        return;
+    }
+    NSString *argsStr = nil;
+    if (args_json != NULL && args_json[0] != '\0') {
+        argsStr = [NSString stringWithUTF8String:args_json];
+        if (argsStr == nil) {
+            edzet_wk_reply_error(req_id, @"invalid UTF-8 in JavaScript arguments");
+            return;
+        }
+    }
 
     edzet_wk_main_async(^{
         if (ctrl.closed || ctrl.webView == nil) {
@@ -1580,15 +1599,35 @@ void edzet_wk_set_content_rules(int64_t req_id,
                                 int kind,
                                 const char *identifier,
                                 const char *rules_json) {
-    NSString *ident = (identifier != NULL && identifier[0] != '\0')
-        ? [NSString stringWithUTF8String:identifier]
-        : (kind == EDZET_WK_RULES_SECURITY ? @"edzet-security-loopback" : @"edzet-adblock");
-    NSString *jsonStr = (rules_json != NULL) ? [NSString stringWithUTF8String:rules_json] : @"";
+    NSString *ident = nil;
+    if (identifier != NULL && identifier[0] != '\0') {
+        ident = [NSString stringWithUTF8String:identifier];
+        if (ident == nil) {
+            edzet_wk_reply_error(req_id, @"invalid UTF-8 in content rules identifier");
+            return;
+        }
+    } else {
+        ident = (kind == EDZET_WK_RULES_SECURITY ? @"edzet-security-loopback" : @"edzet-adblock");
+    }
+    NSString *jsonStr = @"";
+    if (rules_json != NULL) {
+        jsonStr = [NSString stringWithUTF8String:rules_json];
+        if (jsonStr == nil) {
+            edzet_wk_reply_error(req_id, @"invalid UTF-8 in content rules JSON");
+            return;
+        }
+    }
 
     edzet_wk_main_async(^{
         if (atomic_load(&g_wk_ready) == 0) {
             edzet_wk_reply_error(req_id, @"WebKit bridge is not initialized");
             return;
+        }
+        uint64_t seq = 0;
+        if (kind == EDZET_WK_RULES_SECURITY) {
+            seq = ++g_wk_security_rules_seq;
+        } else {
+            seq = ++g_wk_adblock_rules_seq;
         }
         NSString *trimmed = [jsonStr stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
         if (trimmed.length == 0 || [trimmed isEqualToString:@"[]"]) {
@@ -1605,7 +1644,12 @@ void edzet_wk_set_content_rules(int64_t req_id,
                 return;
             }
             if (atomic_load(&g_wk_ready) != 0) {
-                edzet_wk_swap_content_rule_list_on_main(kind, list);
+                uint64_t currentSeq = (kind == EDZET_WK_RULES_SECURITY)
+                    ? g_wk_security_rules_seq
+                    : g_wk_adblock_rules_seq;
+                if (seq == currentSeq) {
+                    edzet_wk_swap_content_rule_list_on_main(kind, list);
+                }
             }
             edzet_wk_reply_string(req_id, @"");
         }];

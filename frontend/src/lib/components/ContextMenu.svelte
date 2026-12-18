@@ -136,9 +136,15 @@
       const { width, height } = panel.getBoundingClientRect()
       const viewportWidth = document.documentElement.clientWidth
       const viewportHeight = document.documentElement.clientHeight
+      const dirTarget = menu.opener?.isConnected ? menu.opener : (menu.trigger?.isConnected ? menu.trigger : document.documentElement)
+      const rtl = getComputedStyle(dirTarget).direction === 'rtl'
       // Flip to the other side of the pointer when the preferred side would clip.
-      let x = menu.x + OFFSET
-      if (x + width > viewportWidth - EDGE) x = menu.x - OFFSET - width
+      let x = rtl ? menu.x - OFFSET - width : menu.x + OFFSET
+      if (rtl) {
+        if (x < EDGE) x = menu.x + OFFSET
+      } else if (x + width > viewportWidth - EDGE) {
+        x = menu.x - OFFSET - width
+      }
       const viewport = untrack(() => menu.viewport?.())
       if (viewport && viewport.width > 0) {
         x = sidebarMenuLeft(menu.x, width, viewport, EDGE, viewportWidth) ?? x
@@ -185,11 +191,16 @@
       const viewportWidth = document.documentElement.clientWidth
       const viewportHeight = document.documentElement.clientHeight
       const viewport = untrack(() => contextMenu.current?.viewport?.())
+      const menuRef = untrack(() => contextMenu.current)
+      const dirTarget = menuRef?.opener?.isConnected ? menuRef.opener : (menuRef?.trigger?.isConnected ? menuRef.trigger : panel)
+      const rtl = getComputedStyle(dirTarget).direction === 'rtl'
       const rightX = parent.right - 4
       const leftX = parent.left + 4 - subRect.width
       const fitsLeft = leftX >= EDGE
-      const flip = rightX + subRect.width > viewportWidth - EDGE ||
-        Boolean(viewport && parent.right <= viewport.x && rightX + subRect.width > viewport.x && fitsLeft)
+      const fitsRight = rightX + subRect.width <= viewportWidth - EDGE
+      const flip = rtl
+        ? (fitsLeft || !fitsRight)
+        : (!fitsRight || Boolean(viewport && parent.right <= viewport.x && rightX + subRect.width > viewport.x && fitsLeft))
       subFlip = flip
       const rawX = flip ? leftX : rightX
       subLeft = Math.max(EDGE, Math.min(rawX, viewportWidth - subRect.width - EDGE))

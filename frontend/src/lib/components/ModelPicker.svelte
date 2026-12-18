@@ -173,10 +173,23 @@
     highlightedIndex = Math.max(0, rows.findIndex(row => isActiveEntry(rowEntry(row))))
   }
 
+  function showPopoverSafe(el: HTMLElement) {
+    try {
+      if (!el.matches(':popover-open')) el.showPopover()
+    } catch { /* ignore */ }
+  }
+
+  function hidePopoverSafe(el: HTMLElement | undefined) {
+    if (!el) return
+    try {
+      if (el.matches(':popover-open')) el.hidePopover()
+    } catch { /* ignore */ }
+  }
+
   export function closePicker(restoreFocus = true) {
     if (!open) return
     open = false
-    surface?.hidePopover()
+    hidePopoverSafe(surface)
     if (restoreFocus) anchor?.focus({ preventScroll: true })
   }
 
@@ -288,7 +301,6 @@
     if (!open || !surface || !anchor) return
     const panel = surface
     const trigger = anchor
-    panel.showPopover()
 
     function setStyle(prop: 'top' | 'bottom' | 'left' | 'width' | 'maxHeight', value: string) {
       if (panel.style[prop] !== value) panel.style[prop] = value
@@ -344,24 +356,28 @@
     function outside(event: Event) {
       const path = event.composedPath()
       if (path.includes(panel) || path.includes(trigger)) return
-      closePicker(event.type === 'pointerdown')
+      closePicker(false)
     }
 
-    position()
+    window.addEventListener('resize', position)
+    window.addEventListener('scroll', onScroll, true)
+    document.addEventListener('pointerdown', outside, true)
+    document.addEventListener('focusin', outside, true)
+    document.addEventListener('keydown', handlePopoverKeydown, true)
+
+    showPopoverSafe(panel)
+    try {
+      position()
+    } catch { /* keep dismissible */ }
     void tick().then(() => {
       if (!open || surface !== panel) return
-      position()
+      try { position() } catch { /* ignore */ }
       searchInput?.focus({ preventScroll: true })
     })
 
     const observer = new ResizeObserver(position)
     observer.observe(trigger)
     observer.observe(panel)
-    window.addEventListener('resize', position)
-    window.addEventListener('scroll', onScroll, true)
-    document.addEventListener('pointerdown', outside, true)
-    document.addEventListener('focusin', outside, true)
-    document.addEventListener('keydown', handlePopoverKeydown, true)
 
     return () => {
       observer.disconnect()
@@ -370,6 +386,7 @@
       document.removeEventListener('pointerdown', outside, true)
       document.removeEventListener('focusin', outside, true)
       document.removeEventListener('keydown', handlePopoverKeydown, true)
+      hidePopoverSafe(panel)
     }
   })
 </script>

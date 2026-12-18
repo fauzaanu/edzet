@@ -119,11 +119,19 @@ export function handleBrowserCommand(
         }
         const targetUrl = detail?.url?.trim()
         if (targetUrl) {
-          const existing = store.tabs.find(t => t.url === targetUrl)
+          let safeTarget = ''
+          try {
+            const parsed = new URL(targetUrl)
+            if ((parsed.protocol === 'http:' || parsed.protocol === 'https:') && parsed.host) {
+              safeTarget = parsed.toString()
+            }
+          } catch { /* ignore invalid scheme/URL */ }
+          if (!safeTarget) return
+          const existing = store.tabs.find(t => t.url === safeTarget)
           if (existing) {
             await store.activateTab(existing.id)
           } else if (store.installed || store.hasAnyReadyEngine) {
-            await store.openTab({ url: targetUrl, activate: true })
+            await store.openTab({ url: safeTarget, activate: true })
           }
         }
       })()
@@ -137,8 +145,17 @@ export function handleBrowserCommand(
         actions.leaveStudioView?.()
       }
       if (store.installed) {
+        let safeUrl: string | undefined
+        if (detail?.url) {
+          try {
+            const parsed = new URL(detail.url.trim())
+            if ((parsed.protocol === 'http:' || parsed.protocol === 'https:') && parsed.host) {
+              safeUrl = parsed.toString()
+            }
+          } catch { /* ignore */ }
+        }
         void store.openTab({
-          ...(detail?.url ? { url: detail.url } : {}),
+          ...(safeUrl ? { url: safeUrl } : {}),
           activate: true,
         })
       }

@@ -423,9 +423,13 @@ func (s *SecretStore) prime(pluginID string) {
 	s.mu.Unlock()
 
 	fetched := make(map[string]string, len(missing))
+	hadError := false
 	for _, key := range missing {
-		if value, err := s.backend.Get(SecretService, secretAccount(pluginID, key)); err == nil {
+		value, err := s.backend.Get(SecretService, secretAccount(pluginID, key))
+		if err == nil {
 			fetched[key] = value
+		} else if !errors.Is(err, ErrSecretNotFound) {
+			hadError = true
 		}
 	}
 
@@ -435,7 +439,9 @@ func (s *SecretStore) prime(pluginID string) {
 			s.remember(pluginID, key, value)
 		}
 	}
-	s.primed[pluginID] = true
+	if !hadError {
+		s.primed[pluginID] = true
+	}
 	delete(s.redactors, pluginID)
 	if len(fetched) > 0 {
 		s.version.Add(1)

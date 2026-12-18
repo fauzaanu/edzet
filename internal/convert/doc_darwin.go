@@ -27,9 +27,8 @@ func legacyDocument(ctx context.Context, extension string, data []byte) (string,
 	if err != nil {
 		return "", err
 	}
-	defer os.Remove(dir)
+	defer os.RemoveAll(dir)
 	source := filepath.Join(dir, "document"+extension)
-	defer os.Remove(source)
 	if err := writeSource(source, data, parts); err != nil {
 		return "", err
 	}

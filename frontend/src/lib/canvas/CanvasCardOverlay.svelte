@@ -119,7 +119,7 @@
     }
     const onPointerDown = (event: PointerEvent) => {
       const target = event.target as HTMLElement | null
-      if (target?.closest('.card-popover, .card-badge-btn, .card-hdr-pill')) return
+      if (target?.closest('.card-popover, .card-badge-btn, .card-hdr-pill, .card-pop-trigger')) return
       openPopover = null
     }
     window.addEventListener('keydown', onKeyDown, true)
@@ -216,6 +216,7 @@
       inFlight.clear()
       cardPreviewCache.invalidateVault(lastVaultPath)
       lastKeyByCardId.clear()
+      brokenFavicons = new Set()
       previews = new Map()
       onpreviewschange?.(previews)
     }
@@ -406,19 +407,71 @@
     })
   }
 
+  const RASTER_FAVICON_DATA_RE = /^data:image\/(?:png|jpeg|jpg|gif|webp|x-icon|vnd\.microsoft\.icon);base64,/i
+
+  function safeLocalOrLiveFavicon(
+    persisted: string | undefined,
+    liveFavicon: string | undefined,
+  ): string {
+    // Respect inert-link guarantee: never auto-fetch persisted remote http(s) favicons.
+    // Only render locally cached /edzet-media/ assets, safe raster data:image/ URIs,
+    // or the in-memory favicon of an already-live browser tab.
+    const checkLocal = (raw: string | undefined): string => {
+      const s = (raw ?? '').trim()
+      if (!s) return ''
+      if (s.startsWith('/edzet-media/') || RASTER_FAVICON_DATA_RE.test(s)) return s
+      return ''
+    }
+    const local = checkLocal(persisted)
+    if (local) return local
+
+    const live = (liveFavicon ?? '').trim()
+    if (!live) return ''
+    if (checkLocal(live)) return live
+    try {
+      const parsed = new URL(live)
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return ''
+      const host = parsed.hostname.toLowerCase().replace(/\.$/, '').replace(/^\[|\]$/g, '')
+      if (
+        !host ||
+        host === 'localhost' ||
+        host.endsWith('.localhost') ||
+        host === '::1' ||
+        host === '::' ||
+        host.startsWith('127.') ||
+        host.startsWith('0.') ||
+        host.startsWith('::ffff:127.') ||
+        host.startsWith('::ffff:7f')
+      ) {
+        return ''
+      }
+      return parsed.toString()
+    } catch {
+      return ''
+    }
+  }
+
   function mediaSrcFor(card: CardObject, preview: DesktopCardPreview | undefined): string {
+    const blocked = preview?.status === 'unavailable' || preview?.status === 'missing_source'
     const base =
       preview?.media?.mediaUrl ||
-      (card.asset ? `/edzet-media/${encodeMediaPath(card.asset)}` : '')
+      (!blocked && card.asset ? `/edzet-media/${encodeMediaPath(card.asset)}` : '')
+    if (!base) return ''
+    return mediaVersion > 0 ? `${base}${base.includes('?') ? '&' : '?'}v=${mediaVersion}` : base
+  }
+
+  function posterSrcFor(preview: DesktopCardPreview | undefined): string {
+    const base = preview?.media?.posterUrl || ''
     if (!base) return ''
     return mediaVersion > 0 ? `${base}${base.includes('?') ? '&' : '?'}v=${mediaVersion}` : base
   }
 
   function snapshotSrcFor(card: CardObject, preview: DesktopCardPreview | undefined): string {
+    const blocked = preview?.status === 'unavailable' || preview?.status === 'missing_source'
     const base =
       preview?.browser?.snapshotUrl ||
       preview?.url?.snapshotUrl ||
-      (card.target?.snapshotAsset ? `/edzet-media/${encodeMediaPath(card.target.snapshotAsset)}` : '')
+      (!blocked && card.target?.snapshotAsset ? `/edzet-media/${encodeMediaPath(card.target.snapshotAsset)}` : '')
     if (!base) return ''
     return mediaVersion > 0 ? `${base}${base.includes('?') ? '&' : '?'}v=${mediaVersion}` : base
   }
@@ -460,17 +513,7 @@
       openPopover = { cardId, kind }
     }
   }
-
-  function handleWindowPointerDown(event: PointerEvent) {
-    if (!openPopover) return
-    if (event.target instanceof Element && event.target.closest('.card-popover, .card-pop-trigger')) {
-      return
-    }
-    openPopover = null
-  }
 </script>
-
-<svelte:window onpointerdown={handleWindowPointerDown} />
 
 <div class="card-overlay-layer" class:pass-through={passThrough} dir="ltr">
   {#each cards as card (card.id)}
@@ -485,7 +528,10 @@
     {@const isPopoverOpen = openPopover?.cardId === card.id}
     {@const liveTab = (card.cardKind === 'url' || card.cardKind === 'browser') ? matchingLiveTab(card, preview) : null}
     {@const favicon = (card.cardKind === 'url' || card.cardKind === 'browser')
-      ? (card.target?.faviconUrl || preview?.browser?.faviconUrl || preview?.url?.faviconUrl || liveTab?.faviconUrl || '')
+      ? safeLocalOrLiveFavicon(
+          card.target?.faviconUrl || preview?.browser?.faviconUrl || preview?.url?.faviconUrl,
+          liveTab?.faviconUrl,
+        )
       : ''}
     <div
       class="canvas-card"
@@ -965,7 +1011,7 @@
               {#if preview?.media?.posterUrl}
                 <img
                   class="video-poster"
-                  src={preview.media.posterUrl}
+                  src={posterSrcFor(preview)}
                   alt={title}
                   draggable="false"
                 />

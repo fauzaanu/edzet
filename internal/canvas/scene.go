@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"net/url"
 	"slices"
 	"strings"
 
@@ -789,6 +790,33 @@ func validateNonNegCoord(name string, v float64) error {
 	return nil
 }
 
+// IsSafeCardURL reports whether raw is a syntactically valid http:// or https://
+// URL with a non-empty host and no control characters.
+func IsSafeCardURL(raw string) bool {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || strings.ContainsAny(trimmed, "\r\n\x00") {
+		return false
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil {
+		return false
+	}
+	scheme := strings.ToLower(u.Scheme)
+	return (scheme == "http" || scheme == "https") && u.Host != ""
+}
+
+func styleColorsChanged(a, b *Style) bool {
+	var aNote, aFill, aStroke string
+	if a != nil {
+		aNote, aFill, aStroke = a.NoteColor, a.FillColor, a.StrokeColor
+	}
+	var bNote, bFill, bStroke string
+	if b != nil {
+		bNote, bFill, bStroke = b.NoteColor, b.FillColor, b.StrokeColor
+	}
+	return aNote != bNote || aFill != bFill || aStroke != bStroke
+}
+
 // MergePreservedExtra carries forward unknown keys from current into next when
 // next omits them, preventing desktop saves from stripping unknown fields.
 func MergePreservedExtra(current, next Scene) Scene {
@@ -805,6 +833,9 @@ func MergePreservedExtra(current, next Scene) Scene {
 			continue
 		}
 		out.Objects[i].Extra = mergeRawMaps(prev.Extra, out.Objects[i].Extra)
+		if styleColorsChanged(prev.Style, out.Objects[i].Style) && out.Objects[i].Extra != nil {
+			delete(out.Objects[i].Extra, "jcColor")
+		}
 		if out.Objects[i].Style != nil && prev.Style != nil {
 			out.Objects[i].Style.Extra = mergeRawMaps(prev.Style.Extra, out.Objects[i].Style.Extra)
 		}
