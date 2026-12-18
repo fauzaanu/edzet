@@ -54,13 +54,7 @@ func ValidateChart(c Chart) error {
 	if strings.TrimSpace(c.ID) == "" || len(c.ID) > 256 || !utf8.ValidString(c.ID) {
 		return fmt.Errorf("chart.id must contain 1 to 256 UTF-8 bytes")
 	}
-	switch c.Type {
-	case "column", "line", "pie":
-	case "bar":
-		if c.Schema == ChartSchema {
-			return fmt.Errorf("chart.type: use column for vertical bars")
-		}
-	default:
+	if !supportedChartType(c.Type) && !(c.Type == "bar" && c.Schema < ChartSchema) {
 		return fmt.Errorf("unsupported chart.type %q", c.Type)
 	}
 	switch c.Headers {

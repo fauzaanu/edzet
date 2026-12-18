@@ -42,6 +42,7 @@ type ChartPreview struct {
 	columns  []chartColumn
 	firstRow int
 	kind     string
+	headers  string
 }
 
 type ChartField struct {
@@ -150,7 +151,7 @@ func PreviewChart(wb *Workbook, sheet *Sheet, chart Chart) (*ChartPreview, error
 		first++
 	}
 	p := &ChartPreview{Range: r.String(), Series: n, Header: header, Cells: r.Rows() * r.Cols(), Rows: r.End.Row - first + 1,
-		firstRow: first, kind: chart.Type, Excluded: map[string]int{}}
+		firstRow: first, kind: chart.Type, headers: chart.Headers, Excluded: map[string]int{}}
 	p.labels = make([]string, p.Rows)
 	if r.Cols() == 1 {
 		for i := range p.labels {
@@ -250,7 +251,14 @@ func PreviewChart(wb *Workbook, sheet *Sheet, chart Chart) (*ChartPreview, error
 		}
 	}
 	p.Fingerprint = hex.EncodeToString(h.Sum(nil))
-	p.Summary = fmt.Sprintf("%s · %d rows · %d of %d values included", p.Range, p.Rows, p.Included, p.Rows*p.Series)
+	rowUnit, valueUnit := "rows", "values"
+	if p.Rows == 1 {
+		rowUnit = "row"
+	}
+	if p.Rows*p.Series == 1 {
+		valueUnit = "value"
+	}
+	p.Summary = fmt.Sprintf("%s · %d %s · %d of %d %s included", p.Range, p.Rows, rowUnit, p.Included, p.Rows*p.Series, valueUnit)
 	if p.Header {
 		p.Summary += " · first row is a header"
 	}
@@ -270,4 +278,16 @@ func PreviewChart(wb *Workbook, sheet *Sheet, chart Chart) (*ChartPreview, error
 		}
 	}
 	return p, nil
+}
+
+// ProfileOnly drops per-row rendering inputs before retaining profiles across
+// a batch. The returned summary shares read-only aggregate slices and maps.
+func (p *ChartPreview) ProfileOnly() *ChartPreview {
+	if p == nil {
+		return nil
+	}
+	out := *p
+	out.labels = nil
+	out.columns = nil
+	return &out
 }
