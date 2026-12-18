@@ -3,7 +3,7 @@
 import type { ChartSeries } from '../../../bindings/edzet/internal/spreadsheets/models'
 import { resolveScale, type ChartScale } from './chartScale'
 import { xyChart, xyPlot } from './chartXY'
-import { chartStacks, stackingFor } from './chartStacks'
+import { chartStacks, comboStacks, stackingFor } from './chartStacks'
 import { chartPalette, pointColors, type ChartPoint } from './chartStyle'
 import { axis, type ChartData, type ChartType } from './chart'
 
@@ -48,7 +48,10 @@ export function chartLayers(data: ChartData, type: ChartType, overrides?: ChartS
   const { colors, suspended } = pointColors(data, points)
   const xy = xyChart(type) ? xyPlot(data, type, overrides, palette) : null
   const mode = stackingFor(type, stacking)
-  const stacks = chartStacks(data, mode)
+  const mixed = type === 'combo' && mode === 'stacked'
+  const stacks = mixed ? comboStacks(data, overrides) : chartStacks(data, mode)
+  if (type === 'combo' && stacking === 'percent') stacks.problem = 'Combo charts do not support percentage stacking.'
+  const order = mixed ? ['area', 'column', 'line'] : ['column', 'area', 'line']
   const resolved = resolveScale(data, type, mode, spec)
   const bounds = { primary: [0, 0], secondary: [0, 0] }
   let columns = 0
@@ -82,15 +85,15 @@ export function chartLayers(data: ChartData, type: ChartType, overrides?: ChartS
     }
     let slot = -1
     if (mark === 'column' || mark === 'horizontal') {
-      slot = mode === 'grouped' ? columns : 0
+      slot = mode === 'grouped' || mixed ? columns : 0
       columns = slot + 1
     }
     return { ...series, ...stack, mark, secondary, color, error, fit, problem, slot }
   })
   return {
-    layers, columns, mode, xy, palette, colors, suspended, scale: resolved.scale, problem: xy?.problem || stacks.problem || resolved.problem,
+    layers, columns, mixed, mode, xy, palette, colors, suspended, scale: resolved.scale, problem: xy?.problem || stacks.problem || resolved.problem,
     // Series order defines the legend, not paint order. Lines stay above bars.
-    paint: type === 'combo' ? ['column', 'area', 'line'].flatMap(mark => layers.filter(layer => layer.mark === mark)) : layers,
+    paint: type === 'combo' ? order.flatMap(mark => layers.filter(layer => layer.mark === mark)) : layers,
     invalid: !!xy?.problem || !!stacks.problem || !!resolved.problem || layers.some(layer => !!layer.problem),
     primary: axis(bounds.primary), secondary: axis(bounds.secondary),
     hasPrimary: layers.some(layer => !layer.secondary), hasSecondary: layers.some(layer => layer.secondary),

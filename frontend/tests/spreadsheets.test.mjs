@@ -907,3 +907,63 @@ test('logarithmic scales reject nonpositive values and preserve precise relative
     assert.ok(axis.ticks.every((t, i) => Number.isFinite(t) && (!i || t > axis.ticks[i - 1])))
   }
 })
+
+test('combo area stacks split by axis and sign without changing columns, lines, gaps or source values', () => {
+  const ctl = new C.SheetController(() => {})
+  ctl.load(book({
+    A1: 'Month', B1: 'Online', C1: 'At store', D1: 'Returns', E1: 'Base', F1: 'Fees', G1: 'Rate', H1: 'Tax',
+    A2: 'Jan', B2: '10', C2: '20', D2: '-4', E2: '100', F2: '300', G2: '60', H2: '9',
+    A3: 'Feb', B3: '-20', C3: '-30', D3: '6', E3: '-20', F3: '30', G3: '30', H3: '4',
+    A4: 'Mar', B4: '5', C4: '=1/0', D4: '2', E4: '15', F4: '-90', G4: '20', H4: '2',
+    A5: 'Apr', B5: '5', C5: '0', D5: '3', E5: '0', F5: '0', G5: '10', H5: '8',
+  }))
+  const data = Ch.liveChart(ctl, chartSource('A1:H5').range, 'auto', 'combo')
+  const styles = [
+    { column: 'C', mark: 'area' }, { column: 'B', mark: 'area' },
+    { column: 'E', mark: 'area', axis: 'secondary' }, { column: 'F', mark: 'area', axis: 'secondary' },
+    { column: 'G', mark: 'line', axis: 'secondary', error: 3, trend: true }, { column: 'D', mark: 'column', error: 1 },
+  ]
+  const plot = Layers.chartLayers(data, 'combo', styles, 'stacked')
+  assert.ok(plot.mixed && !plot.invalid)
+  assert.equal(plot.columns, 2)
+  assert.deepEqual(plot.paint.map(l => l.column), ['B', 'C', 'E', 'F', 'D', 'H', 'G'])
+  assert.deepEqual([...plot.layers[1].base], [10, -20, 0, 5])
+  assert.deepEqual(plot.layers[1].values, [30, -50, null, 5])
+  assert.deepEqual(data.series[1].values, [20, -30, null, 0])
+  assert.deepEqual(plot.layers[4].values, [400, 30, -90, 0])
+  assert.equal(plot.layers[2].slot, 0)
+  assert.equal(plot.layers[6].slot, 1)
+  assert.equal(plot.layers[5].fit.count, 4)
+  assert.equal(plot.layers[5].error, 3)
+  assert.equal(plot.layers[5].base, null)
+  assert.ok(plot.primary.min <= -50 && plot.secondary.max >= 400)
+  const columns = data.series.map((s, k) => ({
+    column: s.column, values: s.values, gaps: s.gaps, base: s.values.map((v, i) => v == null ? null : plot.layers[k].base?.[i] ?? 0),
+    end: plot.layers[k].values.slice(),
+  }))
+  const page = { firstRow: 2, labels: data.labels, offset: 0, columns }
+  assert.equal(review.reviewRows(page, data, plot)[0].values.get('C'), 20)
+  columns[1].end[0] = 20
+  assert.throws(() => review.reviewRows(page, data, plot), /C2/)
+  for (const patch of [{ trend: true }, { error: 2 }]) {
+    assert.match(Layers.chartLayers(data, 'combo', Layers.patchSeries(styles, 'B', patch), 'stacked').problem, /area series B/)
+  }
+  assert.match(Layers.chartLayers(data, 'combo', styles, 'percent').problem, /percentage/)
+  const split = [styles[0], styles[2]]
+  assert.match(Layers.chartLayers(data, 'combo', split, 'stacked').problem, /same axis/)
+  data.series[0].values[0] = data.series[1].values[0] = Number.MAX_VALUE
+  assert.match(Layers.chartLayers(data, 'combo', styles, 'stacked').problem, /C2/)
+})
+
+test('deleting a required area exposes a repairable stacked chart and undo restores the pair', () => {
+  const ctl = new C.SheetController(() => {})
+  const series = [{ column: 'B', mark: 'area' }, { column: 'C', mark: 'area' }]
+  const chart = { id: 'mixed', type: 'combo', range: 'A1:D5', stacking: 'stacked', series }
+  ctl.load(book({}, { charts: [chart] }))
+  ctl.change(wb => W.shiftCells(wb, 0, 'col', 2, -1))
+  assert.deepEqual(ctl.sheet.charts[0], { ...chart, range: '#REF!' })
+  ctl.undo()
+  assert.deepEqual(ctl.sheet.charts[0], chart)
+  ctl.change(wb => W.shiftCells(wb, 0, 'col', 3, -1))
+  assert.deepEqual(ctl.sheet.charts[0], { ...chart, range: 'A1:C5' })
+})

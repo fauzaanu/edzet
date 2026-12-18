@@ -1,6 +1,7 @@
 // Workbook editing operations. Each change returns a Patch that history.ts
 // can undo and redo. The model mirrors internal/spreadsheets (model.go).
 import type { Chart, Sheet, Style, Workbook } from '../../../bindings/edzet/internal/spreadsheets/models'
+import { hasAreaPair } from './chartStacks'
 import { chartSource } from './chartSource'
 import { defaultXY, xyChart } from './chartXY'
 import { adjustFormula, compareValues, isFormula, renameSheetInFormula, shiftFormula, type Evaluator, type Value } from './formula'
@@ -445,6 +446,11 @@ export function shiftCells(wb: Workbook, sheetIndex: number, axis: 'row' | 'col'
       return [{ ...style, column: columnName(moved.col) }]
     }
     if (chart.series?.length) next.series = chart.series.flatMap(shiftStyle)
+    if (chart.type === 'combo' && chart.stacking === 'stacked' && !hasAreaPair(next.series)) {
+      // Preserve the full spec for repair. Saving an invalid partial stack
+      // would prevent unrelated workbook edits from being persisted.
+      return { ...chart, range: '#REF!' }
+    }
     if (chart.points?.length) next.points = chart.points.flatMap(shiftStyle)
     return next
   })

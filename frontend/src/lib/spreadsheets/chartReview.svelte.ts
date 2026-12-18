@@ -60,6 +60,11 @@ export function reviewRows(page: ChartPage, data: ChartData, plot: ChartPlot): R
         if (value != null) values.set(source.column, value)
       }
       check(field, column.values?.[i])
+      if (plot.mixed) {
+        const layer = plot.layers[k]
+        if (!sameNumber(column.base?.[i], gap ? null : layer.base?.[row] ?? 0) ||
+            !sameNumber(column.end?.[i], layer.values[row])) disagreement(field.column + ref)
+      }
       if (xy) check(xy.x, column.x?.[i])
       if (xy?.size) check(xy.size, column.size?.[i])
     }

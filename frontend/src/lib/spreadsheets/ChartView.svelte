@@ -54,14 +54,19 @@
   }
   const legend = $derived(round ? slices.map(slice => slice.label + ' · ' + numberText(slice.value)) : plot.layers.map(layer => {
     if (type !== 'combo') return layer.name
-    const info = [layer.name, layer.mark, layer.secondary ? 'right' : 'left']
+    const info = [layer.name, plot.mixed && layer.mark === 'area' ? 'stacked area' : layer.mark, layer.secondary ? 'right' : 'left']
     if (layer.error > 0 && !layer.problem) info.push('±' + numberText(layer.error))
     if (layer.fit) info.push('linear trend (n = ' + layer.fit.count + ')')
     return info.join(' · ')
   }))
   const summary = $derived(plot.xy?.summary ?? chartSummary(data, type) + (plot.mode === 'percent'
     ? ' · Positive and negative values each use their own total per category. Zeros remain zero.'
+    : plot.mixed ? ' · Only areas stack. Each axis has separate positive and negative totals.'
     : plot.mode === 'stacked' ? ' · Positive and negative values stack separately.' : ''))
+  function bandLabel(layer: ChartLayer, i: number) {
+    if (!plot.mixed || !layer.base || layer.values[i] == null || plot.problem) return ''
+    return numberText(layer.base[i]) + ' → ' + numberText(layer.values[i])
+  }
   const short = (n: number) => plot.mode === 'percent' ? n + '%' : String(n).length > 8 ? n.toExponential(2) : String(n)
   const ticks = $derived(data.elapsed ? dateTicks(data.elapsed, dateLeft, dateRight) : Array.from({ length: Math.min(count, 5) }, (_, i) => Math.round(i * (count - 1) / Math.max(1, Math.min(count, 5) - 1))))
   const segmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
@@ -212,7 +217,7 @@
           {@const source = data.series.find(field => field.column === layer.column)!}
           {@const shape = marks(layer)}
           {#if shape.fill}
-            <path d={shape.fill} fill={layer.color} fill-opacity={layer.base ? 0.72 : 0.32} />
+            <path d={shape.fill} fill={layer.color} fill-opacity={plot.mixed ? 0.24 : layer.base ? 0.72 : 0.32} />
           {/if}
           <path d={shape.path} fill={layer.slot >= 0 ? layer.color : 'none'}
             stroke={layer.slot >= 0 ? 'none' : layer.color} stroke-width="2" stroke-linejoin="round" stroke-linecap="round"><title>{layer.name}</title></path>
@@ -226,7 +231,7 @@
               {#if v !== null && markerVisible(layer.values, i, data.hideMarkers)}
                 <circle cx={horizontal ? position(v, false) : center(layer, i)} cy={horizontal ? center(layer, i) : position(v, layer.secondary)}
                   r={layer.slot >= 0 ? 3 : 2.5} fill={layer.slot >= 0 ? 'transparent' : layer.color}>
-                  <title>{layer.name} · {data.labels[i]} · {source.values[i]}{layer.shares ? ' · ' + numberText(layer.shares[i]) + '%' : ''}</title>
+                  <title>{layer.name} · {data.labels[i]} · {source.values[i]}{plot.mixed && layer.base ? ' · ' + bandLabel(layer, i) : ''}{layer.shares ? ' · ' + numberText(layer.shares[i]) + '%' : ''}</title>
                 </circle>
               {/if}
             {/each}
@@ -243,7 +248,7 @@
         {/each}
       {/if}
     </svg>
-    <ul class="key">
+    <ul class="key" class:mixed={plot.mixed}>
       {#each legend as text, s (s)}<li><span style:background={round ? sliceColor(s) : plot.layers[s].color}></span><bdi>{text}</bdi></li>{/each}
     </ul>
     {#if type === 'combo'}
@@ -284,10 +289,13 @@
               <button type="button" class="ghost sm" disabled={page >= pages - 1 || review?.busy} onclick={() => goTo(page + 1)}>Next</button>
             </div>
           {/if}
+          {#if plot.mixed && !plot.problem}<p>Area cells show the raw value, then the stack base → total.</p>{/if}
           <div class="scroll" data-selectable>
             <table aria-label={title || 'Chart source data'}>
               <thead><tr><th scope="col">Row</th>{#if !plot.xy}<th scope="col">Label</th>{/if}
-                {#each data.series as series (series.column)}<th scope="col">{series.column} · <bdi>{series.name}</bdi></th>{/each}
+                {#each data.series as series, s (series.column)}
+                  <th scope="col">{series.column} · <bdi>{series.name}</bdi>{plot.mixed ? (plot.layers[s].secondary ? ' · right' : ' · left') : ''}</th>
+                {/each}
                 {#if plot.xy}<th scope="col">Excluded observations</th>{/if}
               </tr></thead>
               <tbody>
@@ -299,6 +307,9 @@
                       {@const shares = plot.layers[s].shares}
                       <td class:gap={reason}>
                         {reason ? reasons[reason] : numberText(review?.rows[i].values.get(series.column) ?? series.values[row]!)}
+                        {#if !reason && plot.mixed && plot.layers[s].base && !plot.problem}
+                          <span class="band" dir="ltr">{bandLabel(plot.layers[s], row)}</span>
+                        {/if}
                         {#if !reason && shares && !plot.problem}<span class="share"> ({numberText(shares[row])}%)</span>{/if}
                       </td>
                     {/each}
@@ -324,6 +335,7 @@
   .axis-titles { display: flex; justify-content: space-between; gap: 12px; font-weight: 600; }
   .axis-titles span + span { text-align: end; }
   .key { display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 0; padding: 0; list-style: none; max-block-size: 7rem; overflow: auto; }
+  @media screen { .key.mixed { max-block-size: 14rem; } }
   .key li { display: inline-flex; align-items: center; gap: 5px; }
   .key span { flex: none; inline-size: 10px; block-size: 10px; border-radius: 2px; }
   p { margin: 0; color: var(--muted); line-height: 1.5; }
@@ -337,6 +349,7 @@
   thead th { inset-block-start: 0; z-index: 1; }
   tbody th { inset-inline-start: 0; }
   td { min-inline-size: 5rem; }
+  .band { display: block; white-space: nowrap; color: var(--muted); }
   .share { white-space: nowrap; color: var(--muted); }
   .gap { color: var(--muted); font-style: italic; }
   .pager { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }

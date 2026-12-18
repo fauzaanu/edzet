@@ -35,7 +35,9 @@
   const selectedType = $derived(CHART_TYPES.find(item => item.value === type))
   const choices = $derived(CHART_TYPES.filter(item =>
     [item.label, item.value, item.family, item.variant].join(' ').toLowerCase().includes(query.trim().toLowerCase())))
-  let stacking = $state(untrack(() => stackingFor(type, initial?.stacking)))
+  let stacking = $state(untrack(() => stackingFor(type, initial?.type === 'combo' ? undefined : initial?.stacking)))
+  let stackAreas = $state(initial?.type === 'combo' && initial.stacking === 'stacked')
+  const mode = $derived(type === 'combo' ? (stackAreas ? 'stacked' : 'grouped') : stacking)
   let spacing = $state(initial?.spacing || 'category')
   let axis = $state<ChartScale>({ ...initial?.scale })
   const scale = $derived(appliedScale(axis, type, stacking))
@@ -60,6 +62,7 @@
 
   const selected = $derived(data?.series.find(s => s.column === selectedColumn) ?? data?.series[0])
   const active = $derived(overrides.find(s => s.column === selected?.column))
+  const stackedArea = $derived(type === 'combo' && stackAreas && active?.mark === 'area')
   const series = $derived.by(() => {
     if (type === 'scatter') return scatter
     if (type === 'bubble') return bubble
@@ -68,7 +71,7 @@
   const fields = $derived(data ? pointFields(type, data, !!range && range.start.col !== range.end.col) : [])
   const applied = $derived(points.filter(point => fields.some(field => field.column === point.column)))
   const palette = $derived(chartPalette(theme))
-  const plot = $derived(data ? chartLayers(data, type, series, stacking, theme, applied, scale) : null)
+  const plot = $derived(data ? chartLayers(data, type, series, mode, theme, applied, scale) : null)
   const defaultColor = $derived(palette[(selected && data ? data.series.indexOf(selected) : 0) % palette.length])
 
   function patch(change: Partial<ChartSeries>) {
@@ -83,7 +86,7 @@
       scale, theme: theme || undefined, points: applied.length ? applied : undefined,
       spacing: supportsElapsed(type) ? spacing : undefined,
       hideMarkers: type === 'line' && !showMarkers ? true : undefined,
-      stacking: stackable(type) && stacking !== 'grouped' ? stacking : undefined,
+      stacking: (stackable(type) || type === 'combo') && mode !== 'grouped' ? mode : undefined,
       series: series?.length ? series : undefined,
       primaryTitle: type === 'combo' || xyChart(type) ? primaryTitle.trim() || undefined : undefined,
       secondaryTitle: type === 'combo' || xyChart(type) ? secondaryTitle.trim() || undefined : undefined,
@@ -112,7 +115,8 @@
     type = chartType(initial?.type ?? '') ?? 'column'
     picker = false
     query = ''
-    stacking = stackingFor(type, initial?.stacking)
+    stacking = stackingFor(type, initial?.type === 'combo' ? undefined : initial?.stacking)
+    stackAreas = initial?.type === 'combo' && initial.stacking === 'stacked'
     spacing = initial?.spacing || 'category'
     axis = { ...initial?.scale }
     theme = initial?.theme ?? ''
@@ -201,6 +205,7 @@
         {/key}
       {/if}
     {:else if type === 'combo'}
+      <div class="options"><label><input type="checkbox" bind:checked={stackAreas} /> Stack area series</label></div>
       <div class="pair">
         <label>Left axis title <input dir="auto" bind:value={primaryTitle} maxlength={MAX_CELL_TEXT} /></label>
         <label>Right axis title <input dir="auto" bind:value={secondaryTitle} maxlength={MAX_CELL_TEXT} /></label>
@@ -233,12 +238,12 @@
             <input type="color" value={active?.color || defaultColor} oninput={event => patch({ color: event.currentTarget.value })} />
           </label>
           <label>Constant error ±
-            <input type="number" min="0" step="any" placeholder="None" value={active?.error || ''}
+            <input type="number" min="0" step="any" placeholder="None" disabled={stackedArea && !active?.error} value={active?.error || ''}
               oninput={event => patch({ error: event.currentTarget.valueAsNumber || undefined })} />
           </label>
         </div>
         <div class="options">
-          <label><input type="checkbox" checked={!!active?.trend} onchange={event => patch({ trend: event.currentTarget.checked })} /> Linear trend</label>
+          <label><input type="checkbox" disabled={stackedArea && !active?.trend} checked={!!active?.trend} onchange={event => patch({ trend: event.currentTarget.checked })} /> Linear trend</label>
           <button type="button" class="ghost sm" disabled={!active} onclick={() => { overrides = overrides.filter(s => s.column !== selected?.column) }}>Reset series</button>
         </div>
       {/if}
