@@ -47,6 +47,7 @@ type ChartPreview struct {
 	firstRow int
 	kind     string
 	stacking string
+	elapsed  []float64
 	headers  string
 }
 
@@ -170,6 +171,9 @@ func PreviewChartContext(ctx context.Context, wb *Workbook, sheet *Sheet, chart 
 	p := &ChartPreview{Range: chartSourceName(r, columns), Series: n, Header: header, Cells: r.Rows() * len(columns), Rows: r.End.Row - first + 1,
 		firstRow: first, kind: chart.Type, stacking: chart.Stacking, headers: chart.Headers, Excluded: map[string]int{}}
 	p.labels = make([]string, p.Rows)
+	if chart.Spacing == "elapsed" {
+		p.elapsed = make([]float64, p.Rows)
+	}
 	if len(columns) == 1 {
 		for i := range p.labels {
 			p.labels[i] = strconv.Itoa(i + 1)
@@ -228,6 +232,19 @@ func PreviewChartContext(ctx context.Context, wb *Workbook, sheet *Sheet, chart 
 			i := row - first
 			if field.Role == "category" {
 				p.labels[i] = v.String()
+				if p.elapsed != nil {
+					if kind != "number" || !(v.Num >= 61 && v.Num < 2958466) {
+						return nil, fmt.Errorf("%s: elapsed spacing requires a date from 1900-03-01 through 9999-12-31", cell)
+					}
+					if i > 0 && v.Num < p.elapsed[i-1] {
+						return nil, fmt.Errorf("%s: elapsed dates must be in ascending order, ties are allowed", cell)
+					}
+					p.elapsed[i] = v.Num
+					p.labels[i] = SerialDate(v.Num)
+					if math.Trunc(v.Num) != v.Num {
+						p.labels[i] += " (" + v.String() + ")"
+					}
+				}
 				continue
 			}
 			if field.Role == "unused" {

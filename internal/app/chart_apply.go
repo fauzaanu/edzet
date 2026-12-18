@@ -51,6 +51,12 @@ func chartResult(plan ChartPlan) ChartApplied {
 			if b == nil || a.Type != b.Type {
 				item.Fields = append(item.Fields, "type")
 			}
+			if b == nil && a.Spacing != "" || b != nil && a.Spacing != b.Spacing {
+				item.Fields = append(item.Fields, "spacing")
+			}
+			if b == nil && a.HideMarkers || b != nil && a.HideMarkers != b.HideMarkers {
+				item.Fields = append(item.Fields, "hideMarkers")
+			}
 			if b == nil && a.Stacking != "" || b != nil && a.Stacking != b.Stacking {
 				item.Fields = append(item.Fields, "stacking")
 			}

@@ -104,6 +104,8 @@ type Conditional struct {
 // Chart is an SVG chart drawn from a range: the first column (or row) holds
 // labels and the rest hold series.
 type Chart struct {
+	Spacing        string         `json:"spacing,omitempty" yaml:"spacing,omitempty"`
+	HideMarkers    bool           `json:"hideMarkers,omitempty" yaml:"hideMarkers,omitempty"`
 	Stacking       string         `json:"stacking,omitempty" yaml:"stacking,omitempty"`
 	PrimaryTitle   string         `json:"primaryTitle,omitempty" yaml:"primaryTitle,omitempty"`
 	SecondaryTitle string         `json:"secondaryTitle,omitempty" yaml:"secondaryTitle,omitempty"`

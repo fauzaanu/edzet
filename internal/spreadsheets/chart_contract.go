@@ -70,7 +70,7 @@ func ValidateChart(c Chart) error {
 	}
 	for k := range c.Extra {
 		switch k {
-		case "id", "type", "range", "title", "schema", "headers", "description", "legacy", "primaryTitle", "secondaryTitle", "series", "stacking":
+		case "id", "type", "range", "title", "schema", "headers", "description", "legacy", "primaryTitle", "secondaryTitle", "series", "stacking", "spacing", "hideMarkers":
 			return fmt.Errorf("chart extension conflicts with %q", k)
 		}
 	}
@@ -90,6 +90,20 @@ func ValidateChart(c Chart) error {
 	for _, s := range c.Series {
 		if columns != nil && !slices.Contains(columns, ColumnIndex(s.Column)) {
 			return fmt.Errorf("series column %q is outside the chart binding", s.Column)
+		}
+	}
+	if c.HideMarkers && c.Type != "line" {
+		return fmt.Errorf("hideMarkers requires a line chart")
+	}
+	if c.Spacing != "" {
+		if c.Type != "line" && c.Type != "area" && c.Type != "step" {
+			return fmt.Errorf("spacing requires a line or area chart")
+		}
+		if c.Spacing != "category" && c.Spacing != "elapsed" {
+			return fmt.Errorf("spacing must be category or elapsed")
+		}
+		if c.Spacing == "elapsed" && r.Cols() < 2 {
+			return fmt.Errorf("elapsed spacing requires a date column and a value column")
 		}
 	}
 	if c.Stacking != "" {
@@ -116,7 +130,7 @@ func validateSheetCharts(sheet *Sheet) error {
 		ids[c.ID] = true
 		// Deleting all source cells leaves a repairable card, never a new binding.
 		if c.Range == "#REF!" {
-			c.Range = "A1"
+			c.Range = "A1:B1"
 			if xyChart(c.Type) {
 				c.Range = "A1:C1"
 			}

@@ -90,7 +90,7 @@ func (s *chartSVG) stacks(p *ChartPreview) {
 		band = 266 / float64(p.Rows)
 		origin = 110
 	}
-	category := func(i int) float64 { return origin + (float64(i)+0.5)*band }
+	category := func(i int) float64 { return p.categoryX(i, origin, band) }
 	for _, tick := range ticks {
 		label := strconv.FormatFloat(tick, 'g', 6, 64)
 		if plot.mode == "percent" {
@@ -107,14 +107,18 @@ func (s *chartSVG) stacks(p *ChartPreview) {
 			s.add(`<path d="M100 %.4fH800" stroke="%s"/><text x="90" y="%.4f" text-anchor="end">%s</text>`, v, color, v+4, label)
 		}
 	}
-	count := min(p.Rows, 7)
-	for i := 0; i < count; i++ {
-		row := int(math.Round(float64(i*(p.Rows-1)) / float64(max(1, count-1))))
-		label := svgLabel(p.labels[row], strconv.Itoa(row+p.firstRow+1), 8)
-		if horizontal {
-			s.add(`<text x="107" y="%.4f" text-anchor="end" unicode-bidi="plaintext">%s</text>`, category(row)+4, label)
-		} else {
-			s.add(`<text x="%.4f" y="397" text-anchor="middle" unicode-bidi="plaintext">%s</text>`, min(category(row), 785), label)
+	if p.elapsed != nil {
+		s.dateLabels(p, category, 397)
+	} else {
+		count := min(p.Rows, 7)
+		for i := 0; i < count; i++ {
+			row := int(math.Round(float64(i*(p.Rows-1)) / float64(max(1, count-1))))
+			label := svgLabel(p.labels[row], strconv.Itoa(row+p.firstRow+1), 8)
+			if horizontal {
+				s.add(`<text x="107" y="%.4f" text-anchor="end" unicode-bidi="plaintext">%s</text>`, category(row)+4, label)
+			} else {
+				s.add(`<text x="%.4f" y="397" text-anchor="middle" unicode-bidi="plaintext">%s</text>`, min(category(row), 785), label)
+			}
 		}
 	}
 	if plot.mode == "percent" {
@@ -166,7 +170,9 @@ func (s *chartSVG) stacks(p *ChartPreview) {
 					s.add(`<path d="M%.4f %.4fL%.4f %.4f" stroke="%s" stroke-width="2"/>`, prev, top, x, end, color)
 				}
 			}
-			s.add(`<circle cx="%.4f" cy="%.4f" r="3" fill="%s"><title>%s</title></circle>`, x, end, color, svgText(desc))
+			if s.markerVisible(c, i) {
+				s.add(`<circle cx="%.4f" cy="%.4f" r="3" fill="%s"><title>%s</title></circle>`, x, end, color, svgText(desc))
+			}
 		}
 	}
 }

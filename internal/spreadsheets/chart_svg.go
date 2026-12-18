@@ -20,7 +20,8 @@ func chartColor(i int) string { return chartPalette[i%len(chartPalette)] }
 
 type chartSVG struct {
 	bytes.Buffer
-	err error
+	hideMarkers bool
+	err         error
 }
 
 func (s *chartSVG) add(format string, args ...any) {
@@ -112,7 +113,7 @@ func ChartSVG(chart Chart, p *ChartPreview) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if p == nil || p.kind != chart.Type || p.headers != chart.Headers || p.stacking != chart.Stacking || p.Range != chartSourceName(r, columns) || len(p.columns) == 0 {
+	if p == nil || p.kind != chart.Type || p.headers != chart.Headers || p.stacking != chart.Stacking || (p.elapsed != nil) != (chart.Spacing == "elapsed") || p.Range != chartSourceName(r, columns) || len(p.columns) == 0 {
 		return nil, fmt.Errorf("preview this chart before exporting")
 	}
 	if p.Included == 0 {
@@ -138,7 +139,7 @@ func ChartSVG(chart Chart, p *ChartPreview) ([]byte, error) {
 			}
 		}
 	}
-	var s chartSVG
+	s := chartSVG{hideMarkers: chart.HideMarkers}
 	height := 460 + ((entries+1)/2)*24
 	exclusions := chartExclusions(p)
 	s.add(`<svg xmlns="http://www.w3.org/2000/svg" width="840" height="%d" viewBox="0 0 840 %d" role="img" aria-labelledby="title desc" font-family="system-ui, Faruma, Noto Sans Thaana, sans-serif" font-size="13" fill="#263644"><title id="title">%s</title><desc id="desc">%s %s. %s.</desc><rect width="100%%" height="100%%" fill="white"/>`, height, height, svgText(title), svgText(chart.Description), svgText(p.Summary), svgText(exclusions))
@@ -245,11 +246,15 @@ func (s *chartSVG) cartesian(p *ChartPreview) {
 	}
 	s.add(`<path d="M100 %.4f H812" stroke="#63788b"/>`, y(0))
 	band := 712 / float64(p.Rows)
-	x := func(i int) float64 { return 100 + band*(float64(i)+0.5) }
-	labelCount := min(7, p.Rows)
-	for j := 0; j < labelCount; j++ {
-		i := int(math.Round(float64(j*(p.Rows-1)) / float64(max(1, labelCount-1))))
-		s.add(`<text x="%.4f" y="417" text-anchor="middle" unicode-bidi="plaintext">%s</text>`, min(788, x(i)), svgLabel(p.labels[i], strconv.Itoa(p.firstRow+i+1), 8))
+	x := func(i int) float64 { return p.categoryX(i, 100, band) }
+	if p.elapsed != nil {
+		s.dateLabels(p, x, 417)
+	} else {
+		labelCount := min(7, p.Rows)
+		for j := 0; j < labelCount; j++ {
+			i := int(math.Round(float64(j*(p.Rows-1)) / float64(max(1, labelCount-1))))
+			s.add(`<text x="%.4f" y="417" text-anchor="middle" unicode-bidi="plaintext">%s</text>`, min(788, x(i)), svgLabel(p.labels[i], strconv.Itoa(p.firstRow+i+1), 8))
+		}
 	}
 	bar := band * 0.75 / float64(len(p.columns))
 	var callout string
@@ -269,7 +274,9 @@ func (s *chartSVG) cartesian(p *ChartPreview) {
 				if i > 0 && c.gaps[i-1] == "" {
 					s.add(`<path d="M%.4f %.4f L%.4f %.4f" stroke="%s" stroke-width="2"/>`, x(i-1), y(c.values[i-1]), x(i), y(v), color)
 				}
-				s.add(`<circle cx="%.4f" cy="%.4f" r="3" fill="%s"><title>%s</title></circle>`, x(i), y(v), color, caption)
+				if s.markerVisible(c, i) {
+					s.add(`<circle cx="%.4f" cy="%.4f" r="3" fill="%s"><title>%s</title></circle>`, x(i), y(v), color, caption)
+				}
 			} else {
 				left := x(i) - band*0.375 + float64(j)*bar
 				if bar < 1 && callout == "" && math.Abs(v) == math.Max(math.Abs(*p.Max), math.Abs(*p.Min)) && v != 0 {

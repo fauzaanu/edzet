@@ -18,6 +18,8 @@ const maxChartResponse = 224 << 10
 // ChartChange never accepts arbitrary object merges. Pointer fields distinguish
 // leaving a property alone from explicitly clearing its value.
 type ChartChange struct {
+	Spacing        *string       `json:"spacing,omitempty" jsonschema:"category or elapsed, using ascending dates in the first column for lines and areas"`
+	HideMarkers    *bool         `json:"hideMarkers,omitempty" jsonschema:"Hide connected line markers while retaining isolated values"`
 	Stacking       *string       `json:"stacking,omitempty" jsonschema:"grouped, stacked or percent. Positive and negative values use separate totals."`
 	PrimaryTitle   *string       `json:"primaryTitle,omitempty"`
 	SecondaryTitle *string       `json:"secondaryTitle,omitempty"`
@@ -177,7 +179,7 @@ func (change ChartChange) apply(sheet *spreadsheets.Sheet) (ChartDelta, error) {
 			return delta, fmt.Errorf("position is outside the chart list")
 		}
 	}
-	if (change.Op == "delete" || change.Op == "reorder" || change.Op == "bind") && (change.Stacking != nil || change.PrimaryTitle != nil || change.SecondaryTitle != nil || len(change.Series) > 0) {
+	if (change.Op == "delete" || change.Op == "reorder" || change.Op == "bind") && (change.Spacing != nil || change.HideMarkers != nil || change.Stacking != nil || change.PrimaryTitle != nil || change.SecondaryTitle != nil || len(change.Series) > 0) {
 		return delta, fmt.Errorf("%s cannot change series properties", change.Op)
 	}
 	switch change.Op {
@@ -198,6 +200,12 @@ func (change ChartChange) apply(sheet *spreadsheets.Sheet) (ChartDelta, error) {
 		}
 		if change.Type != nil && chart.Type != *change.Type {
 			chart.Type = *change.Type
+			if chart.Type != "line" {
+				chart.HideMarkers = false
+			}
+			if chart.Type != "line" && chart.Type != "area" && chart.Type != "step" {
+				chart.Spacing = ""
+			}
 			if chart.Type == "pie" || chart.Type == "doughnut" || chart.Type == "combo" || chart.Type == "scatter" || chart.Type == "bubble" {
 				chart.Stacking = ""
 			}
@@ -206,6 +214,12 @@ func (change ChartChange) apply(sheet *spreadsheets.Sheet) (ChartDelta, error) {
 				chart.PrimaryTitle = ""
 				chart.SecondaryTitle = ""
 			}
+		}
+		if change.Spacing != nil {
+			chart.Spacing = *change.Spacing
+		}
+		if change.HideMarkers != nil {
+			chart.HideMarkers = *change.HideMarkers
 		}
 		if change.Stacking != nil {
 			chart.Stacking = *change.Stacking

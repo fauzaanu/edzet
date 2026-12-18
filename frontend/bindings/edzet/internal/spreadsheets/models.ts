@@ -16,6 +16,8 @@ export interface Border {
  * labels and the rest hold series.
  */
 export interface Chart {
+    "spacing"?: string;
+    "hideMarkers"?: boolean;
     "stacking"?: string;
     "primaryTitle"?: string;
     "secondaryTitle"?: string;
@@ -68,6 +70,7 @@ export interface ChartLayer {
  * drill-through. A nil NextOffset means that the full range has been read.
  */
 export interface ChartPage {
+    "elapsed"?: number[] | null;
     "sequence": number;
     "offset": number;
     "nextOffset"?: number | null;

@@ -15,6 +15,7 @@ const maxPageRows = 2048
 // ChartPage uses a zero-based offset for paging and a one-based sheet row for
 // drill-through. A nil NextOffset means that the full range has been read.
 type ChartPage struct {
+	Elapsed    []float64         `json:"elapsed,omitempty"`
 	Sequence   int               `json:"sequence"`
 	Offset     int               `json:"offset"`
 	NextOffset *int              `json:"nextOffset,omitempty"`
@@ -41,7 +42,7 @@ type ChartPageColumn struct {
 // its source workbook. Charge shared XY vectors again and allow aggregate
 // metadata overhead per field. String lengths are in bytes, not runes.
 func (p *ChartPreview) CacheBytes() int64 {
-	n := int64(8192 + len(p.Fields)*2048 + len(p.labels)*16)
+	n := int64(8192 + len(p.elapsed)*8 + len(p.Fields)*2048 + len(p.labels)*16)
 	for _, s := range p.labels {
 		n += int64(len(s))
 	}
@@ -89,6 +90,9 @@ func (p *ChartPreview) Page(ctx context.Context, sequence, offset, limit int) (C
 			return ChartPage{}, err
 		}
 		page := ChartPage{Sequence: sequence, Offset: offset, FirstRow: p.firstRow + offset + 1, Labels: make([]string, end-offset), Columns: make([]ChartPageColumn, len(p.columns))}
+		if p.elapsed != nil {
+			page.Elapsed = slices.Clone(p.elapsed[offset:end])
+		}
 		if end < p.Rows {
 			next := end
 			page.NextOffset = &next
