@@ -1,6 +1,7 @@
 <script lang="ts">
-  import { ChartColumn, X } from '@lucide/svelte'
+  import { ChartColumn, VectorSquare, X } from '@lucide/svelte'
   import { flushSync, onDestroy, onMount, tick, untrack } from 'svelte'
+  import { sendToCanvas } from '../canvas/sendToCanvas.svelte'
   import Modal from '../components/Modal.svelte'
   import { errorCode, errorMessage } from '../api/errors'
   import { exportCustom } from '../api/exports'
@@ -50,6 +51,8 @@
   let printing = $state(false)
   let dialog = $state<'shortcuts' | 'validation' | 'conditional' | 'chart' | 'summary' | null>(null)
   let showCharts = $state(true)
+  let focusedChartId = $state('')
+  let focusedChartTimer: ReturnType<typeof setTimeout> | undefined
   let nameBox = $state('')
   let notice = $state('')
   let noticeTimer: ReturnType<typeof setTimeout> | undefined
@@ -73,17 +76,69 @@
   const gridGlow = $derived(tabGlow.get(ctl.sheetIndex) ?? (aiItems.length ? null : aiGlow.page))
   const aiFocus = $derived(presence.focus(documentId))
   let followedRange = ''
+  let followedChartKey = ''
   $effect(() => {
     const focus = aiFocus
     if (!focus || !loaded) return
     const names = ctl.sheets.map(sheet => sheet.name)
-    const index = sheetIndex(focus.item, names)
+    let index = sheetIndex(focus.item, names)
     untrack(() => {
-      const range = focus.item.range && followedRange !== focus.key ? parseRange(focus.item.range) ?? undefined : undefined
+      const wantChartId = focus.item.chartId?.trim() || ''
+      let range = focus.item.range && followedRange !== focus.key ? parseRange(focus.item.range) ?? undefined : undefined
+      if (wantChartId && followedChartKey !== focus.key) {
+        followedChartKey = focus.key
+        for (let si = 0; si < ctl.sheets.length; si++) {
+          const match = ctl.sheets[si]?.charts?.find(c => c.id === wantChartId)
+          if (match) {
+            index = si
+            const parsed = parseRange(match.range)
+            if (parsed) range = parsed
+            showCharts = true
+            focusedChartId = match.id
+            clearTimeout(focusedChartTimer)
+            focusedChartTimer = setTimeout(() => { focusedChartId = '' }, 2600)
+            void tick().then(() => {
+              document.querySelector<HTMLElement>(`.chart-card[data-chart-id="${CSS.escape(match.id)}"]`)
+                ?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+            })
+            break
+          }
+        }
+      }
       if (range) followedRange = focus.key
       if (index !== null || range) ctl.showSheet(index ?? ctl.sheetIndex, range)
     })
   })
+
+  function sendSelectionToCanvas() {
+    const sheetName = ctl.sheet?.name || ''
+    const selRange = rangeRef(ctl.range)
+    sendToCanvas.open([{
+      cardKind: 'spreadsheet',
+      docId: documentId,
+      title: title || sheetName || 'Spreadsheet',
+      target: {
+        mode: 'range',
+        sheetName: sheetName || undefined,
+        rangeRef: selRange || undefined,
+      },
+    }])
+  }
+
+  function sendChartToCanvas(chart: { id: string; range: string; title?: string }) {
+    const sheetName = ctl.sheet?.name || ''
+    sendToCanvas.open([{
+      cardKind: 'spreadsheet',
+      docId: documentId,
+      title: chart.title || title || 'Chart',
+      target: {
+        mode: 'chart',
+        sheetName: sheetName || undefined,
+        chartId: chart.id,
+        rangeRef: chart.range || undefined,
+      },
+    }])
+  }
 
   async function load() {
     try {
@@ -406,7 +461,8 @@
     <div class="conflict" role="alert"><p>{loadError}</p><button type="button" onclick={() => void load()}>Retry</button></div>
   {:else if loaded}
     <Toolbar {ctl} onfind={() => { finding = true }} onshortcuts={() => { dialog = 'shortcuts' }} onprint={() => void print()}
-      onexport={format => void runExport(format)} onrules={kind => { dialog = kind }} onchart={() => { dialog = 'chart' }} onsummary={() => { dialog = 'summary' }} />
+      onexport={format => void runExport(format)} onrules={kind => { dialog = kind }} onchart={() => { dialog = 'chart' }} onsummary={() => { dialog = 'summary' }}
+      onsendtocanvas={sendSelectionToCanvas} />
 
     <div class="formula-row">
       <form class="name-box" onsubmit={jump}>
@@ -428,10 +484,18 @@
             <button type="button" class="icon ghost" aria-label="Hide charts" title="Hide charts" onclick={() => { showCharts = false }}><X size={14} strokeWidth={1.75} /></button>
           </div>
           {#each charts as item (item.chart.id)}
-            <div class="chart-card">
+            <div class="chart-card" class:chart-focused={focusedChartId === item.chart.id} data-chart-id={item.chart.id}>
               <ChartView data={item.data} type={item.chart.type as ChartType} title={item.chart.title} />
-              <div class="chart-meta"><span dir="ltr">{item.chart.range}</span>
-                <button type="button" class="ghost sm" disabled={ctl.locked} onclick={() => removeChart(item.chart.id)}>Remove</button></div>
+              <div class="chart-meta">
+                <span dir="ltr">{item.chart.range}</span>
+                <div class="chart-actions">
+                  <button type="button" class="ghost sm" title="Place this chart on a Canvas board" onclick={() => sendChartToCanvas(item.chart)}>
+                    <VectorSquare size={12} strokeWidth={1.75} />
+                    <span>Add to canvas</span>
+                  </button>
+                  <button type="button" class="ghost sm" disabled={ctl.locked} onclick={() => removeChart(item.chart.id)}>Remove</button>
+                </div>
+              </div>
             </div>
           {/each}
         </aside>
@@ -439,7 +503,7 @@
     </div>
 
     <div class="status-row">
-      <SheetTabs {ctl} glow={tabGlow} onselect={() => grid?.focus()} />
+      <SheetTabs {ctl} {documentId} documentTitle={title} glow={tabGlow} onselect={() => grid?.focus()} />
       <div class="stats" role="status" aria-live="polite">
         {#if stats}
           {#if stats.numbers}<span>Sum <b dir="ltr">{statText(stats.sum)}</b></span>
@@ -553,8 +617,10 @@
   }
   .charts { flex: none; inline-size: min(26rem, 40%); overflow: auto; border-inline-start: 1px solid var(--line); background: var(--frame); padding: 8px; display: flex; flex-direction: column; gap: 10px; }
   .charts-head { display: flex; align-items: center; justify-content: space-between; font-size: var(--fs-12); color: var(--muted); }
-  .chart-card { flex: none; padding: 10px; border-radius: var(--r-card); background: var(--paper); box-shadow: var(--raise-1); }
-  .chart-meta { display: flex; justify-content: space-between; align-items: center; color: var(--muted); font-size: var(--fs-12); font-family: var(--mono-font); }
+  .chart-card { flex: none; padding: 10px; border-radius: var(--r-card); background: var(--paper); box-shadow: var(--raise-1); transition: box-shadow 0.2s ease; }
+  .chart-card.chart-focused { box-shadow: 0 0 0 2px var(--accent-solid), var(--raise-2); }
+  .chart-meta { display: flex; justify-content: space-between; align-items: center; gap: 6px; color: var(--muted); font-size: var(--fs-12); font-family: var(--mono-font); }
+  .chart-actions { display: inline-flex; align-items: center; gap: 4px; font-family: var(--ui-font); }
   /* One quiet strip, matching Status.svelte: 28px, 12px muted text, hairline above. */
   .status-row {
     flex: none;

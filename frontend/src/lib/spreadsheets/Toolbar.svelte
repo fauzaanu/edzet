@@ -2,7 +2,7 @@
   import {
     ArrowDownWideNarrow, ArrowLeftRight, ArrowUpNarrowWide, Baseline, Bold, ChartColumn, Columns3, FileDown, Funnel, Grid3x3,
     Italic, Keyboard, ListChecks, PaintBucket, Printer, Redo2, Rows3, Search, Sigma, Snowflake, TextAlignCenter, TextAlignEnd,
-    TextAlignStart, Underline, Undo2, WrapText, Highlighter,
+    TextAlignStart, Underline, Undo2, VectorSquare, WrapText, Highlighter,
   } from '@lucide/svelte'
   import Popover from '../components/Popover.svelte'
   import ToolbarTabs from '../components/ToolbarTabs.svelte'
@@ -12,7 +12,7 @@
   import { displayStyle } from './Grid.svelte'
   import { cellRef } from './refs'
 
-  let { ctl, onfind, onshortcuts, onprint, onexport, onrules, onchart, onsummary }: {
+  let { ctl, onfind, onshortcuts, onprint, onexport, onrules, onchart, onsummary, onsendtocanvas }: {
     ctl: SheetController
     onfind: () => void
     onshortcuts: () => void
@@ -21,6 +21,7 @@
     onrules: (kind: 'validation' | 'conditional') => void
     onchart: () => void
     onsummary: () => void
+    onsendtocanvas?: () => void
   } = $props()
 
   const current = $derived.by(() => {
@@ -145,6 +146,9 @@
       </Popover>
       <button type="button" class="ghost labelled" title="Insert chart" aria-label="Insert chart" {disabled} onclick={onchart}><ChartColumn size={15} strokeWidth={1.75} /><span class="tt-label">Chart</span></button>
       <button type="button" class="ghost labelled" title="Summary by group" aria-label="Summary by group" onclick={onsummary}><Sigma size={15} strokeWidth={1.75} /><span class="tt-label">Summary</span></button>
+      {#if onsendtocanvas}
+        <button type="button" class="ghost labelled" title="Send current sheet selection to a Canvas board" aria-label="Send to canvas" onclick={onsendtocanvas}><VectorSquare size={15} strokeWidth={1.75} /><span class="tt-label">To canvas</span></button>
+      {/if}
     {:else if tab === 'data'}
       <button type="button" class="ghost labelled" title="Sort ascending" aria-label="Sort ascending" {disabled} onclick={() => ctl.sort(true)}><ArrowUpNarrowWide size={15} strokeWidth={1.75} /><span class="tt-label">Sort A–Z</span></button>
       <button type="button" class="ghost labelled" title="Sort descending" aria-label="Sort descending" {disabled} onclick={() => ctl.sort(false)}><ArrowDownWideNarrow size={15} strokeWidth={1.75} /><span class="tt-label">Sort Z–A</span></button>

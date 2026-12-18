@@ -11,6 +11,8 @@
     ExternalLink,
     Eye,
     Focus,
+    Frame,
+    Globe,
     House,
     Layers,
     Link2,
@@ -28,8 +30,11 @@
     Type,
   } from '@lucide/svelte'
   import { onDestroy, onMount, tick, untrack } from 'svelte'
+  import * as WorkspaceService from '../../../bindings/edzet/internal/desktop/workspaceservice'
   import { errorCode, errorMessage } from '../api/errors'
-  import { encodeMediaPath } from '../media'
+  import { BROWSER_COMMAND_EVENT } from '../browser/feature.svelte'
+  import { encodeMediaPath, mediaKind as detectMediaKind } from '../media'
+  import { browserStore } from '../stores/browser.svelte'
   import { contextMenu, type MenuEntry } from '../stores/contextMenu.svelte'
   import { editor } from '../stores/editor.svelte'
   import {
@@ -39,7 +44,7 @@
   } from './api'
   import CanvasCardOverlay from './CanvasCardOverlay.svelte'
   import CanvasExportModal from './CanvasExportModal.svelte'
-  import CanvasInsertModal from './CanvasInsertModal.svelte'
+  import CanvasInsertModal, { type InsertCardPayload, type InsertTab } from './CanvasInsertModal.svelte'
   import CanvasInspector from './CanvasInspector.svelte'
   import CanvasMediaViewer from './CanvasMediaViewer.svelte'
   import CanvasObjectList from './CanvasObjectList.svelte'
@@ -93,6 +98,7 @@
     resolveNoteSwatch,
     resolveShapeSwatch,
     type ArrowHead,
+    type BackgroundKind,
     type CameraState,
     type CanvasObject,
     type CanvasScene,
@@ -102,6 +108,7 @@
     type ConnectorEnd,
     type ConnectorObject,
     type ConnectorRouting,
+    type ConnectorSide,
     type FrameObject,
     type HandleKind,
     type NoteColor,
@@ -125,6 +132,7 @@
     headingText?: string
     sheetName?: string
     rangeRef?: string
+    chartId?: string
   }
 
   interface Props {
@@ -213,7 +221,9 @@
   let showInspector = $state(false)
   let showInsertModal = $state(false)
   let insertModalMode = $state<'insert' | 'relink'>('insert')
+  let insertModalInitialTab = $state<InsertTab>('document')
   let relinkCardId = $state<string | null>(null)
+  let lastVoiceNoteId = $state<string | null>(null)
   let showExportModal = $state(false)
   let mediaViewerState = $state<{
     open: boolean
@@ -234,6 +244,10 @@
   // Live card previews reported by CanvasCardOverlay
   let cardPreviews = $state.raw<Map<string, DesktopCardPreview>>(new Map())
   let cardOverlayRef = $state<ReturnType<typeof CanvasCardOverlay> | null>(null)
+  let toolbarHeight = $state(40)
+  const panelTopOffset = $derived(
+    viewportWidth < 1188 ? Math.max(62, toolbarHeight + 22) : 14,
+  )
 
   // Live accessibility status message
   let liveAnnouncement = $state('')
@@ -348,6 +362,34 @@
 
   const editingObject = $derived(editingId ? objectMap.get(editingId) ?? null : null)
 
+  // Object showing 4 edge connector anchor handles (single selected or hovered connectable node)
+  const connectorAnchorTarget = $derived.by((): CanvasObject | null => {
+    void sceneRevision
+    if (effectiveReadOnly || editingId) return null
+    if (effectiveTool !== 'select' && effectiveTool !== 'connector') return null
+    if (selectedObjects.length === 1) {
+      const only = selectedObjects[0]
+      if (only.type !== 'connector' && only.type !== 'stroke') return only
+    }
+    if (hoveredId) {
+      const hov = objectMap.get(hoveredId)
+      if (hov && hov.type !== 'connector' && hov.type !== 'stroke') return hov
+    }
+    return null
+  })
+
+  const connectorAnchorPoints = $derived.by((): Array<{ side: Exclude<ConnectorSide, 'auto'>; x: number; y: number }> => {
+    const obj = connectorAnchorTarget
+    if (!obj) return []
+    const offset = 14 / Math.max(0.25, camera.zoom)
+    return [
+      { side: 'top', x: obj.x + obj.width / 2, y: obj.y - offset },
+      { side: 'right', x: obj.x + obj.width + offset, y: obj.y + obj.height / 2 },
+      { side: 'bottom', x: obj.x + obj.width / 2, y: obj.y + obj.height + offset },
+      { side: 'left', x: obj.x - offset, y: obj.y + obj.height / 2 },
+    ]
+  })
+
   function announce(msg: string) {
     liveAnnouncement = ''
     clearTimeout(announceTimer)
@@ -404,6 +446,12 @@
     }
 
     const splitLayers = domOverlayCardIds.size > 0 && Boolean(fgCanvasEl)
+    // Only draw Canvas2D anchor dots during active connector tool/drag; in select mode
+    // the DOM .connector-anchor-handle overlay renders outer grips without overlapping resize handles.
+    const canvas2dAnchorId =
+      effectiveTool === 'connector' || gesture?.kind === 'connector'
+        ? (snappedAnchor?.objectId ?? hoveredId)
+        : null
     const baseState = {
       camera,
       theme: canvasTheme,
@@ -420,6 +468,7 @@
       eraserRadius: 12 / Math.max(0.25, camera.zoom),
       cardPreviews,
       domOverlayCardIds,
+      showConnectorAnchorsForId: canvas2dAnchorId,
       snappedAnchor,
       lodZoomThreshold: LOD_ZOOM_THRESHOLD,
     }
@@ -629,6 +678,10 @@
       }
 
       loaded = true
+      const pendingFocusId = canvasStatus.consumePendingFocus(id)
+      if (pendingFocusId && objectMap.has(pendingFocusId)) {
+        focusObject(pendingFocusId)
+      }
       reportStatus()
       scheduleRender()
       readyResolve?.()
@@ -690,6 +743,9 @@
     if (showInspector && !selectedCard) {
       showInspector = false
     }
+    if (viewportWidth < 820 && showInspector && showObjectList) {
+      showObjectList = false
+    }
   })
 
   // Attach flush callback to editor store & watch resize / theme
@@ -720,13 +776,35 @@
     const onWheelNative = (e: WheelEvent) => handleWheel(e)
     stageEl?.addEventListener('wheel', onWheelNative, { passive: false })
 
+    const onWindowPaste = (e: ClipboardEvent) => { void handlePaste(e) }
+    window.addEventListener('paste', onWindowPaste)
+
+    const onWindowBlur = () => {
+      spacePanning = false
+      cancelGesture()
+    }
+    window.addEventListener('blur', onWindowBlur)
+
+    const onVisibilityChange = () => {
+      spacePanning = false
+      if (document.hidden) cancelGesture()
+    }
+    document.addEventListener('visibilitychange', onVisibilityChange)
+
     return () => {
       detachEditor()
       ro.disconnect()
       mo.disconnect()
       mq?.removeEventListener?.('change', onSchemeChange)
       stageEl?.removeEventListener('wheel', onWheelNative)
+      window.removeEventListener('paste', onWindowPaste)
+      window.removeEventListener('blur', onWindowBlur)
+      document.removeEventListener('visibilitychange', onVisibilityChange)
     }
+  })
+
+  $effect(() => {
+    canvasStatus.registerVoiceSink(documentId, (text) => addVoiceNote(text))
   })
 
   onDestroy(() => {
@@ -745,9 +823,13 @@
     return readyPromise
   }
 
-  export function focusObject(objectId: string): void {
+  export function hasObject(objectId: string): boolean {
+    return objectMap.has(objectId)
+  }
+
+  export function focusObject(objectId: string): boolean {
     const obj = objectMap.get(objectId)
-    if (!obj) return
+    if (!obj) return false
     selectedIds = new Set([objectId])
     focusedId = objectId
     const b = getObjectBounds(obj, objectMap)
@@ -766,9 +848,67 @@
     }
     announce(`Focused ${obj.type}`)
     scheduleRender()
+    return true
+  }
+
+  export function openInsert(tab: InsertTab = 'document'): void {
+    openInsertModal(tab)
+  }
+
+  export function fitAll(): void {
+    fitAllObjects()
+  }
+
+  export function toggleObjectList(): void {
+    showObjectList = !showObjectList
+    if (showObjectList && viewportWidth < 820) showInspector = false
+  }
+
+  export function addVoiceNote(rawText: string): boolean {
+    if (effectiveReadOnly) return false
+    const text = rawText.trim()
+    if (!text) return false
+    // Append to the currently selected/recent voice sticky note if one is active, else create a new sticky note.
+    const existingId =
+      (selectedObjects.length === 1 && selectedObjects[0].type === 'note' ? selectedObjects[0].id : null) ??
+      (lastVoiceNoteId && objectMap.has(lastVoiceNoteId) ? lastVoiceNoteId : null)
+    if (existingId) {
+      const existing = objectMap.get(existingId)
+      if (existing && existing.type === 'note' && !existing.locked) {
+        const joined = existing.text.trim() ? `${existing.text.trim()} ${text}` : text
+        const nextObjects = scene.objects.map(o =>
+          o.id === existingId && o.type === 'note' ? { ...o, text: joined } : o,
+        )
+        replaceObjects(nextObjects, 'Voice note')
+        selectedIds = new Set([existingId])
+        focusedId = existingId
+        lastVoiceNoteId = existingId
+        announce('Appended voice dictation to sticky note')
+        return true
+      }
+    }
+    const center = screenToWorld({ x: viewportWidth / 2, y: viewportHeight / 2 }, camera)
+    const note: NoteObject = {
+      id: generateObjectId('note'),
+      type: 'note',
+      x: Math.round(center.x - 120),
+      y: Math.round(center.y - 84),
+      width: 240,
+      height: 168,
+      text,
+      dir: 'auto',
+      style: { noteColor, fontSize: 15 },
+    }
+    lastVoiceNoteId = note.id
+    selectedIds = new Set([note.id])
+    focusedId = note.id
+    replaceObjects([...scene.objects, note], 'Voice sticky note')
+    announce('Created sticky note from voice dictation')
+    return true
   }
 
   export function openExport(): void {
+    spacePanning = false
     void flush().finally(() => {
       showExportModal = true
     })
@@ -873,12 +1013,24 @@
   function isFloatingChromeTarget(target: EventTarget | null): boolean {
     if (!(target instanceof Element)) return false
     return Boolean(
-      target.closest('.toolbar-stack, .object-list-panel, .inspector-panel, .resize-handle, .inline-editor'),
+      target.closest('.toolbar-stack, .object-list-panel, .inspector-panel, .resize-handle, .connector-anchor-handle, .inline-editor, .card-popover'),
     )
+  }
+
+  function isScrollableCardBodyTarget(target: EventTarget | null): boolean {
+    if (!(target instanceof Element)) return false
+    const scrollable = target.closest<HTMLElement>('.doc-body, .sheet-body, .web-text-pane, .card-popover')
+    if (!scrollable) return false
+    const canScrollY = scrollable.scrollHeight > scrollable.clientHeight + 1
+    const canScrollX = scrollable.scrollWidth > scrollable.clientWidth + 1
+    return canScrollY || canScrollX
   }
 
   function handleWheel(event: WheelEvent) {
     if (isFloatingChromeTarget(event.target)) return
+    if (!event.ctrlKey && !event.metaKey && isScrollableCardBodyTarget(event.target)) {
+      return
+    }
     event.preventDefault()
     const rect = stageEl?.getBoundingClientRect()
     if (!rect) return
@@ -1294,6 +1446,7 @@
         ? `${baseUrl}${baseUrl.includes('?') ? '&' : '?'}v=${mediaVersion}`
         : baseUrl
       if (!url) return
+      spacePanning = false
       mediaViewerState = {
         open: true,
         mediaKind: mk,
@@ -1305,9 +1458,8 @@
       }
       return
     }
-    if (card.cardKind === 'url') {
-      selectedIds = new Set([card.id])
-      showInspector = true
+    if (card.cardKind === 'url' || card.cardKind === 'browser') {
+      openBrowserCard(card, resolved)
       return
     }
     if (!card.docId) return
@@ -1318,8 +1470,63 @@
     await openLinkedSource(card, true)
   }
 
+  function openBrowserCard(card: CardObject, preview?: DesktopCardPreview) {
+    const resolved = preview ?? cardPreviews.get(card.id)
+    const url = (resolved?.browser?.url || resolved?.url?.url || card.url || '').trim()
+    const browserDocId = (
+      (card.cardKind === 'browser' ? card.docId : '') ||
+      card.target?.browserDocId ||
+      resolved?.browser?.browserDocId ||
+      resolved?.url?.browserDocId ||
+      ''
+    ).trim()
+    const trailNodeId = (card.target?.trailNodeId || resolved?.browser?.trailNodeId || '').trim()
+    const annotationId = (card.target?.annotationId || resolved?.browser?.annotationId || '').trim()
+    if (!url && !browserDocId) {
+      selectedIds = new Set([card.id])
+      showInspector = true
+      if (viewportWidth < 820) showObjectList = false
+      return
+    }
+    window.dispatchEvent(new CustomEvent(BROWSER_COMMAND_EVENT, {
+      detail: {
+        action: 'open-link',
+        ...(url ? { url } : {}),
+        ...(browserDocId ? { browserDocId } : {}),
+        ...(trailNodeId ? { trailNodeId } : {}),
+        ...(annotationId ? { annotationId } : {}),
+        openInSidePane: true,
+      },
+    }))
+    announce('Opened link in Browser')
+  }
+
+  async function refreshCardSnapshot(card: CardObject, tabId: string) {
+    if (effectiveReadOnly) return
+    const assetPath = await browserStore.saveTabSnapshotToVault(tabId)
+    if (!assetPath) return
+    updateCardTarget(card.id, {
+      ...(card.target ?? {}),
+      snapshotAsset: assetPath,
+      capturedAt: new Date().toISOString(),
+    })
+    announce('Updated card snapshot')
+  }
+
+  function updateCardFields(cardId: string, patch: Partial<CardObject>) {
+    if (effectiveReadOnly) return
+    const nextObjects = scene.objects.map(o =>
+      o.id === cardId && o.type === 'card' ? { ...o, ...patch } : o,
+    )
+    replaceObjects(nextObjects, 'Update card details')
+  }
+
   async function openLinkedSource(card: CardObject, includeTarget: boolean) {
     if (!card.docId) return
+    if (card.cardKind === 'browser') {
+      openBrowserCard(card)
+      return
+    }
     if (
       card.cardKind !== 'presentation' &&
       card.cardKind !== 'document' &&
@@ -1344,28 +1551,30 @@
       ...(includeTarget && card.target?.headingText ? { headingText: card.target.headingText } : {}),
       ...(includeTarget && card.target?.sheetName ? { sheetName: card.target.sheetName } : {}),
       ...(includeTarget && card.target?.rangeRef ? { rangeRef: card.target.rangeRef } : {}),
+      ...(includeTarget && card.target?.chartId ? { chartId: card.target.chartId } : {}),
     })
   }
 
-  function defaultCardDimensions(cardKind: CardObject['cardKind'], mediaKind?: string): { width: number; height: number } {
+  function defaultCardDimensions(cardKind: CardObject['cardKind'], target?: CardTarget): { width: number; height: number } {
     if (cardKind === 'presentation') return { width: 320, height: 224 }
-    if (cardKind === 'spreadsheet') return { width: 320, height: 204 }
+    if (cardKind === 'spreadsheet') {
+      if (target?.mode === 'chart' || target?.chartId) return { width: 360, height: 260 }
+      return { width: 320, height: 204 }
+    }
     if (cardKind === 'media') {
-      if (mediaKind === 'audio') return { width: 284, height: 96 }
+      if (target?.mediaKind === 'audio') return { width: 284, height: 96 }
       return { width: 280, height: 210 }
     }
-    if (cardKind === 'url') return { width: 280, height: 112 }
+    if (cardKind === 'url' || cardKind === 'browser') {
+      if (target?.snapshotAsset) return { width: 320, height: 224 }
+      if (target?.excerpt) return { width: 300, height: 156 }
+      return { width: 284, height: 124 }
+    }
     return { width: 300, height: 196 }
   }
 
   function placeCard(
-    item: {
-      cardKind: 'document' | 'presentation' | 'spreadsheet' | 'media'
-      docId?: string
-      asset?: string
-      title: string
-      target?: CardTarget
-    },
+    item: InsertCardPayload,
     worldCenter?: Point,
   ) {
     if (effectiveReadOnly) return
@@ -1379,6 +1588,8 @@
           cardKind: item.cardKind,
           docId: item.docId,
           asset: item.asset,
+          url: item.url,
+          description: item.description,
           title: item.title,
           target: item.target,
         }
@@ -1389,13 +1600,15 @@
     }
 
     const center = worldCenter ?? screenToWorld({ x: viewportWidth / 2, y: viewportHeight / 2 }, camera)
-    const dims = defaultCardDimensions(item.cardKind, item.target?.mediaKind)
+    const dims = defaultCardDimensions(item.cardKind, item.target)
     const card: CardObject = {
       id: generateObjectId('card'),
       type: 'card',
       cardKind: item.cardKind,
       docId: item.docId,
       asset: item.asset,
+      url: item.url,
+      description: item.description,
       title: item.title,
       target: item.target,
       x: Math.round(center.x - dims.width / 2),
@@ -1410,16 +1623,72 @@
     announce(`Placed ${item.title} on canvas`)
   }
 
-  function openInsertModal() {
+  function placeCards(items: InsertCardPayload[]) {
+    if (effectiveReadOnly || items.length === 0) return
+    if (items.length === 1) {
+      placeCard(items[0])
+      return
+    }
+    const center = screenToWorld({ x: viewportWidth / 2, y: viewportHeight / 2 }, camera)
+    const cols = Math.min(3, items.length)
+    const gap = 24
+    const dims = defaultCardDimensions(items[0].cardKind, items[0].target)
+    const totalW = cols * dims.width + (cols - 1) * gap
+    const rows = Math.ceil(items.length / cols)
+    const totalH = rows * dims.height + (rows - 1) * gap
+    const startX = Math.round(center.x - totalW / 2)
+    const startY = Math.round(center.y - totalH / 2)
+
+    const placed: CardObject[] = items.map((item, idx) => {
+      const col = idx % cols
+      const row = Math.floor(idx / cols)
+      const d = defaultCardDimensions(item.cardKind, item.target)
+      return {
+        id: generateObjectId('card'),
+        type: 'card',
+        cardKind: item.cardKind,
+        docId: item.docId,
+        asset: item.asset,
+        url: item.url,
+        description: item.description,
+        title: item.title,
+        target: item.target,
+        x: startX + col * (dims.width + gap),
+        y: startY + row * (dims.height + gap),
+        width: d.width,
+        height: d.height,
+      }
+    })
+    selectedIds = new Set(placed.map(c => c.id))
+    focusedId = placed[0]?.id ?? null
+    activeTool = 'select'
+    replaceObjects([...scene.objects, ...placed], `Insert ${placed.length} cards`)
+    announce(`Placed ${placed.length} cards on canvas`)
+  }
+
+  function openInsertModal(tab: InsertTab = 'document') {
     if (effectiveReadOnly) return
+    spacePanning = false
     insertModalMode = 'insert'
+    insertModalInitialTab = tab
     relinkCardId = null
     showInsertModal = true
   }
 
   function openRelinkForCard(card: CardObject) {
     if (effectiveReadOnly) return
+    spacePanning = false
     insertModalMode = 'relink'
+    insertModalInitialTab =
+      card.cardKind === 'presentation'
+        ? 'presentation'
+        : card.cardKind === 'spreadsheet'
+          ? 'spreadsheet'
+          : card.cardKind === 'media'
+            ? 'media'
+            : card.cardKind === 'browser' || card.cardKind === 'url'
+              ? 'browser'
+              : 'document'
     relinkCardId = card.id
     showInsertModal = true
   }
@@ -1432,45 +1701,209 @@
     replaceObjects(nextObjects, 'Update card target')
   }
 
-  // Drag-and-drop from DocumentTree (`application/x-edzet-document`)
+  async function readFileAsBase64(file: File): Promise<string> {
+    const buf = new Uint8Array(await file.arrayBuffer())
+    let binary = ''
+    for (let i = 0; i < buf.length; i += 0x8000) {
+      binary += String.fromCharCode(...buf.subarray(i, i + 0x8000))
+    }
+    return btoa(binary)
+  }
+
+  async function importAndPlaceMediaFiles(files: File[], worldPt: Point) {
+    if (effectiveReadOnly) return
+    const supported = files.filter(f => detectMediaKind(f.name) !== null || f.type.startsWith('image/') || f.type.startsWith('audio/') || f.type.startsWith('video/'))
+    if (supported.length === 0) return
+    const items: InsertCardPayload[] = []
+    for (const file of supported) {
+      try {
+        const ext = file.name.includes('.') ? '' : file.type === 'image/jpeg' ? '.jpg' : file.type === 'image/webp' ? '.webp' : '.png'
+        const name = (file.name || `pasted-${Date.now()}`) + ext
+        const b64 = await readFileAsBase64(file)
+        const assetPath = await WorkspaceService.ImportMediaBytes(name, b64)
+        const mKind = detectMediaKind(name) ?? (file.type.startsWith('audio/') ? 'audio' : file.type.startsWith('video/') ? 'video' : 'image')
+        items.push({
+          cardKind: 'media',
+          asset: assetPath,
+          title: name,
+          target: { mediaKind: mKind },
+        })
+      } catch {
+        // Ignore unsupported or oversized individual file.
+      }
+    }
+    if (items.length === 1) placeCard(items[0], worldPt)
+    else if (items.length > 1) placeCards(items)
+  }
+
+  async function handlePaste(event: ClipboardEvent) {
+    if (effectiveReadOnly || showInsertModal || showExportModal || mediaViewerState.open) return
+    if (isEditableTarget(event.target)) return
+    // Only handle clipboard paste when this canvas workspace is focused or active
+    const activeEl = document.activeElement
+    if (activeEl && rootEl && activeEl !== document.body && !rootEl.contains(activeEl)) return
+    const items = event.clipboardData?.items
+    if (!items) return
+    const imageFiles: File[] = []
+    for (const item of items) {
+      if (item.kind === 'file' && item.type.startsWith('image/')) {
+        const file = item.getAsFile()
+        if (file) imageFiles.push(file)
+      }
+    }
+    if (imageFiles.length === 0) return
+    event.preventDefault()
+    const center = screenToWorld({ x: viewportWidth / 2, y: viewportHeight / 2 }, camera)
+    await importAndPlaceMediaFiles(imageFiles, center)
+  }
+
+  // Drag-and-drop from DocumentTree, Presentations, Spreadsheets, Browser Trail, URLs, and OS media files
   function handleDragOver(event: DragEvent) {
     if (effectiveReadOnly) return
-    if (event.dataTransfer?.types.includes('application/x-edzet-document')) {
+    const types = event.dataTransfer?.types
+    if (!types) return
+    if (
+      types.includes('application/x-edzet-document') ||
+      types.includes('application/x-edzet-slide') ||
+      types.includes('application/x-edzet-sheet') ||
+      types.includes('application/x-edzet-browser-node') ||
+      types.includes('text/uri-list') ||
+      types.includes('Files')
+    ) {
       event.preventDefault()
-      event.dataTransfer.dropEffect = 'copy'
+      event.dataTransfer!.dropEffect = 'copy'
     }
   }
 
   function handleDrop(event: DragEvent) {
     if (effectiveReadOnly) return
-    const raw = event.dataTransfer?.getData('application/x-edzet-document')
-    if (!raw) return
-    event.preventDefault()
-    try {
-      const payload = JSON.parse(raw) as { id?: string; kind?: string; title?: string }
-      if (!payload.id || payload.id === documentId) return
-      if (payload.kind === 'canvas' || payload.kind === 'browser') return
-      const cardKind =
-        payload.kind === 'presentation'
-          ? 'presentation'
-          : payload.kind === 'spreadsheet'
-            ? 'spreadsheet'
-            : 'document'
-      const rect = stageEl?.getBoundingClientRect()
-      const screenPt: Point = rect
-        ? { x: event.clientX - rect.left, y: event.clientY - rect.top }
-        : { x: viewportWidth / 2, y: viewportHeight / 2 }
-      placeCard(
-        {
-          cardKind,
-          docId: payload.id,
-          title: payload.title || 'Untitled',
-          target: cardKind === 'presentation' ? { mode: 'cover' } : cardKind === 'document' ? { mode: 'start' } : undefined,
-        },
-        screenToWorld(screenPt, camera),
-      )
-    } catch {
-      // Ignore invalid drop payload.
+    const dt = event.dataTransfer
+    if (!dt) return
+    const rect = stageEl?.getBoundingClientRect()
+    const screenPt: Point = rect
+      ? { x: event.clientX - rect.left, y: event.clientY - rect.top }
+      : { x: viewportWidth / 2, y: viewportHeight / 2 }
+    const worldPt = screenToWorld(screenPt, camera)
+
+    // 1. Pinned slide drag from PresentationWorkspace
+    const rawSlide = dt.getData('application/x-edzet-slide')
+    if (rawSlide && rawSlide.startsWith('{')) {
+      event.preventDefault()
+      try {
+        const payload = JSON.parse(rawSlide) as { docId?: string; slideId?: string; slideTitle?: string; title?: string }
+        if (payload.docId && payload.slideId) {
+          placeCard({
+            cardKind: 'presentation',
+            docId: payload.docId,
+            title: payload.slideTitle || payload.title || 'Slide',
+            target: { mode: 'slide', slideId: payload.slideId, slideTitle: payload.slideTitle || undefined },
+          }, worldPt)
+          return
+        }
+      } catch { /* fall through */ }
+    }
+
+    // 2. Sheet tab drag from Spreadsheet SheetTabs
+    const rawSheet = dt.getData('application/x-edzet-sheet')
+    if (rawSheet) {
+      event.preventDefault()
+      try {
+        const payload = JSON.parse(rawSheet) as { docId?: string; sheetName?: string; title?: string }
+        if (payload.docId && payload.sheetName) {
+          placeCard({
+            cardKind: 'spreadsheet',
+            docId: payload.docId,
+            title: payload.title || payload.sheetName,
+            target: { mode: 'range', sheetName: payload.sheetName },
+          }, worldPt)
+          return
+        }
+      } catch { /* fall through */ }
+    }
+
+    // 3. Browser Trail node drag from BrowserSidebar
+    const rawBrowserNode = dt.getData('application/x-edzet-browser-node')
+    if (rawBrowserNode) {
+      event.preventDefault()
+      try {
+        const payload = JSON.parse(rawBrowserNode) as { docId?: string; nodeId?: string; title?: string; url?: string; faviconUrl?: string }
+        if (payload.url || payload.docId) {
+          placeCard({
+            cardKind: payload.docId ? 'browser' : 'url',
+            docId: payload.docId || undefined,
+            url: payload.url || undefined,
+            title: payload.title || payload.url || 'Browser page',
+            target: {
+              ...(payload.docId ? { browserDocId: payload.docId } : {}),
+              ...(payload.nodeId ? { trailNodeId: payload.nodeId } : {}),
+              ...(payload.faviconUrl ? { faviconUrl: payload.faviconUrl } : {}),
+            },
+          }, worldPt)
+          return
+        }
+      } catch { /* fall through */ }
+    }
+
+    // 4. Vault document drag from DocumentTree
+    const rawDoc = dt.getData('application/x-edzet-document')
+    if (rawDoc) {
+      event.preventDefault()
+      try {
+        const payload = JSON.parse(rawDoc) as { id?: string; kind?: string; title?: string }
+        if (!payload.id || payload.id === documentId) return
+        if (payload.kind === 'canvas') return
+        const cardKind: InsertCardPayload['cardKind'] =
+          payload.kind === 'presentation'
+            ? 'presentation'
+            : payload.kind === 'spreadsheet'
+              ? 'spreadsheet'
+              : payload.kind === 'browser'
+                ? 'browser'
+                : 'document'
+        placeCard(
+          {
+            cardKind,
+            docId: payload.id,
+            title: payload.title || 'Untitled',
+            target:
+              cardKind === 'presentation'
+                ? { mode: 'cover' }
+                : cardKind === 'document'
+                  ? { mode: 'start' }
+                  : cardKind === 'browser'
+                    ? { browserDocId: payload.id }
+                    : undefined,
+          },
+          worldPt,
+        )
+        return
+      } catch { /* fall through */ }
+    }
+
+    // 5. OS media files dropped from disk
+    if (dt.files && dt.files.length > 0) {
+      event.preventDefault()
+      void importAndPlaceMediaFiles(Array.from(dt.files), worldPt)
+      return
+    }
+
+    // 6. Dropped URL (`text/uri-list` or URL text) — strictly inert, never fetched!
+    const uriList = dt.getData('text/uri-list') || dt.getData('text/plain')
+    if (uriList) {
+      const firstUrl = uriList
+        .split(/\r?\n/)
+        .map(l => l.trim())
+        .find(l => l && !l.startsWith('#') && /^https?:\/\//i.test(l))
+      if (firstUrl) {
+        event.preventDefault()
+        let hostTitle = firstUrl
+        try { hostTitle = new URL(firstUrl).host || firstUrl } catch { /* keep */ }
+        placeCard({
+          cardKind: 'url',
+          url: firstUrl,
+          title: hostTitle,
+        }, worldPt)
+      }
     }
   }
 
@@ -1507,6 +1940,89 @@
       if (dx * dx + dy * dy <= hitRSq) return h.kind
     }
     return null
+  }
+
+  function startConnectorFromAnchor(
+    obj: CanvasObject,
+    side: Exclude<ConnectorSide, 'auto'>,
+    event: PointerEvent,
+  ) {
+    if (effectiveReadOnly) return
+    event.preventDefault()
+    event.stopPropagation()
+    const edgePt: Point =
+      side === 'top'
+        ? { x: obj.x + obj.width / 2, y: obj.y }
+        : side === 'right'
+          ? { x: obj.x + obj.width, y: obj.y + obj.height / 2 }
+          : side === 'bottom'
+            ? { x: obj.x + obj.width / 2, y: obj.y + obj.height }
+            : { x: obj.x, y: obj.y + obj.height / 2 }
+    const fromEnd: ConnectorEnd = {
+      x: edgePt.x,
+      y: edgePt.y,
+      objectId: obj.id,
+      side,
+    }
+    const worldPt = screenToWorld(localScreenPoint(event), camera)
+    activeConnector = {
+      from: edgePt,
+      to: worldPt,
+      routing: connectorRouting,
+    }
+    snappedAnchor = { objectId: obj.id, side, x: edgePt.x, y: edgePt.y }
+    stageEl?.setPointerCapture?.(event.pointerId)
+    gesture = {
+      kind: 'connector',
+      fromEnd,
+      startWorld: edgePt,
+      pointerId: event.pointerId,
+    }
+    scheduleRender()
+  }
+
+  function groupSelectionIntoFrame() {
+    if (effectiveReadOnly) return
+    const members = selectedObjects.filter(o => o.type !== 'frame' && !o.locked)
+    if (members.length === 0) return
+    const bounds = computeSceneBounds(members, objectMap)
+    if (!bounds) return
+    const padX = 36
+    const padTop = 52
+    const padBottom = 36
+    const frame: FrameObject = {
+      id: generateObjectId('frame'),
+      type: 'frame',
+      title: 'Frame',
+      dir: 'auto',
+      x: Math.round(bounds.x - padX),
+      y: Math.round(bounds.y - padTop),
+      width: Math.round(bounds.width + padX * 2),
+      height: Math.round(bounds.height + padTop + padBottom),
+    }
+    const memberIds = new Set(members.map(m => m.id))
+    const updated = scene.objects.map(o =>
+      memberIds.has(o.id) ? { ...o, frameId: frame.id } : o,
+    )
+    selectedIds = new Set([frame.id])
+    focusedId = frame.id
+    replaceObjects([frame, ...updated], 'Group selection into frame')
+    announce('Grouped selection into frame')
+  }
+
+  function setBoardBackground(bg: BackgroundKind) {
+    if (effectiveReadOnly) return
+    commitScene(
+      {
+        ...scene,
+        meta: {
+          ...scene.meta,
+          background: bg,
+        },
+      },
+      `Set background to ${bg}`,
+    )
+    announce(`Board background: ${bg}`)
   }
 
   function startResizeGesture(handle: HandleKind, event: PointerEvent) {
@@ -1558,6 +2074,15 @@
     }
 
     if (effectiveReadOnly || card.locked) return
+
+    const targetEl = event.target instanceof Element
+      ? event.target
+      : event.target instanceof Node
+        ? event.target.parentElement
+        : null
+    if (targetEl?.closest('[data-selectable]') && !targetEl.closest('.card-header')) {
+      return
+    }
 
     const expanded = expandWithFrameMembers(selectedIds, scene.objects)
     const movable = new Set<string>()
@@ -1993,6 +2518,39 @@
     }
   }
 
+  function cancelGesture(pointerId?: number) {
+    if (!gesture) return
+    if (pointerId !== undefined && gesture.pointerId !== pointerId) return
+    const current = gesture
+    gesture = null
+    if (stageEl?.hasPointerCapture?.(current.pointerId)) {
+      try {
+        stageEl.releasePointerCapture(current.pointerId)
+      } catch {
+        // Ignore if capture was already released by the browser.
+      }
+    }
+
+    if ('beforeScene' in current) {
+      scene = current.beforeScene
+      rebuildIndex()
+    }
+    if (current.kind === 'marquee') {
+      selectedIds = new Set(current.baseSelection)
+    } else if (current.kind === 'shape' || current.kind === 'frame') {
+      const nextSel = new Set(selectedIds)
+      nextSel.delete(current.objectId)
+      selectedIds = nextSel
+      if (focusedId === current.objectId) focusedId = null
+    }
+    activeStroke = null
+    activeConnector = null
+    snappedAnchor = null
+    marqueeRect = null
+    eraserTrail = null
+    scheduleRender()
+  }
+
   function handleStagePointerUp(event: PointerEvent) {
     if (!gesture || gesture.pointerId !== event.pointerId) return
     const current = gesture
@@ -2159,6 +2717,7 @@
         run: () => {
           selectedIds = new Set([obj.id])
           showInspector = true
+          if (viewportWidth < 820) showObjectList = false
         },
       })
       if (obj.cardKind !== 'url') {
@@ -2230,8 +2789,16 @@
           run: () => reorderSelection('back'),
         },
       )
-      if (obj.frameId) {
+      if (obj.type !== 'frame') {
         entries.push('divider', {
+          label: 'Group into frame',
+          icon: Frame,
+          disabled: Boolean(obj.locked),
+          run: groupSelectionIntoFrame,
+        })
+      }
+      if (obj.frameId) {
+        entries.push({
           label: 'Detach from frame',
           run: () => attachSelectionToFrame(null),
         })
@@ -2249,6 +2816,7 @@
 
   function handleStageContextMenu(event: MouseEvent) {
     if (isFloatingChromeTarget(event.target)) return
+    spacePanning = false
     const worldPt = screenToWorld(localScreenPoint(event), camera)
     const hit = hitTestTopObject(worldPt)
     if (hit) {
@@ -2265,7 +2833,12 @@
             {
               label: 'Insert vault card…',
               icon: Plus,
-              run: openInsertModal,
+              run: () => openInsertModal('document'),
+            },
+            {
+              label: 'Add web / browser link…',
+              icon: Globe,
+              run: () => openInsertModal('browser'),
             },
             {
               label: 'Add sticky note',
@@ -2328,6 +2901,7 @@
   }
 
   function handleCardContextMenu(event: MouseEvent, card: CardObject) {
+    spacePanning = false
     if (!selectedIds.has(card.id)) {
       selectedIds = new Set([card.id])
       focusedId = card.id
@@ -2347,6 +2921,7 @@
   }
 
   function handleKeyDown(event: KeyboardEvent) {
+    if (event.isComposing || event.keyCode === 229) return
     if (isEditableTarget(event.target)) return
     if (showInsertModal || showExportModal || mediaViewerState.open) return
 
@@ -2396,17 +2971,27 @@
     }
 
     if (event.key === 'Escape') {
-      event.preventDefault()
+      if (event.defaultPrevented) return
       if (editingId) {
+        event.preventDefault()
+        event.stopPropagation()
         cancelInlineEdit()
       } else if (showInspector) {
+        event.preventDefault()
+        event.stopPropagation()
         showInspector = false
       } else if (showObjectList) {
+        event.preventDefault()
+        event.stopPropagation()
         showObjectList = false
       } else if (activeTool !== 'select') {
+        event.preventDefault()
+        event.stopPropagation()
         activeTool = 'select'
         announce('Select tool')
       } else if (selectedIds.size > 0) {
+        event.preventDefault()
+        event.stopPropagation()
         selectedIds = new Set()
         focusedId = null
         announce('Selection cleared')
@@ -2641,6 +3226,7 @@
   aria-label={`Canvas board: ${boardTitle || title || 'Untitled canvas'}`}
   onkeydown={handleKeyDown}
   onkeyup={handleKeyUp}
+  onblur={() => { spacePanning = false }}
 >
   <div class="sr-only" aria-live="polite" aria-atomic="true">{liveAnnouncement}</div>
 
@@ -2686,12 +3272,14 @@
   <div
     bind:this={stageEl}
     class={`canvas-stage ${cursorClass}`}
+    style:--canvas-panel-top={`${panelTopOffset}px`}
     role="region"
     aria-label="Infinite canvas viewport"
     onpointerdown={handleStagePointerDown}
     onpointermove={handleStagePointerMove}
     onpointerup={handleStagePointerUp}
-    onpointercancel={handleStagePointerUp}
+    onpointercancel={(e) => cancelGesture(e.pointerId)}
+    onlostpointercapture={(e) => cancelGesture(e.pointerId)}
     ondblclick={handleStageDoubleClick}
     oncontextmenu={handleStageContextMenu}
     ondragover={handleDragOver}
@@ -2721,27 +3309,46 @@
       onrelink={openRelinkForCard}
       onremove={removeSpecificCard}
       onopenparent={(card) => void openLinkedSource(card, false)}
+      onupdatetarget={updateCardTarget}
+      onopenbrowser={openBrowserCard}
+      onrefreshsnapshot={refreshCardSnapshot}
       onpreviewschange={(map) => { cardPreviews = map }}
     />
 
     <!-- Transparent foreground canvas for ink & annotations layered above DOM cards -->
     <canvas bind:this={fgCanvasEl} class="canvas-foreground" aria-hidden="true"></canvas>
 
-    <!-- Top overlay for crisp resize handles above DOM cards -->
-    {#if resizableSelectionBounds}
-      {@const handles = getResizeHandles(resizableSelectionBounds)}
+    <!-- Top overlay for crisp resize handles & connector anchor grips above DOM cards -->
+    {#if resizableSelectionBounds || (connectorAnchorTarget && connectorAnchorPoints.length > 0)}
       <div class="handle-overlay" aria-hidden="true">
-        {#each handles as h (h.kind)}
-          {@const pt = worldToScreen({ x: h.x, y: h.y }, camera)}
-          <div
-            class="resize-handle"
-            role="presentation"
-            style:left={`${pt.x}px`}
-            style:top={`${pt.y}px`}
-            style:cursor={HANDLE_CURSORS[h.kind]}
-            onpointerdown={(e) => startResizeGesture(h.kind, e)}
-          ></div>
-        {/each}
+        {#if resizableSelectionBounds}
+          {@const handles = getResizeHandles(resizableSelectionBounds)}
+          {#each handles as h (h.kind)}
+            {@const pt = worldToScreen({ x: h.x, y: h.y }, camera)}
+            <div
+              class="resize-handle"
+              role="presentation"
+              style:left={`${pt.x}px`}
+              style:top={`${pt.y}px`}
+              style:cursor={HANDLE_CURSORS[h.kind]}
+              onpointerdown={(e) => startResizeGesture(h.kind, e)}
+            ></div>
+          {/each}
+        {/if}
+        {#if connectorAnchorTarget}
+          {@const anchorObj = connectorAnchorTarget}
+          {#each connectorAnchorPoints as anchor (anchor.side)}
+            {@const pt = worldToScreen({ x: anchor.x, y: anchor.y }, camera)}
+            <div
+              class="connector-anchor-handle"
+              role="presentation"
+              title="Drag to connect"
+              style:left={`${pt.x}px`}
+              style:top={`${pt.y}px`}
+              onpointerdown={(e) => startConnectorFromAnchor(anchorObj, anchor.side, e)}
+            ></div>
+          {/each}
+        {/if}
       </div>
     {/if}
 
@@ -2767,6 +3374,7 @@
           onpointerdown={(e) => e.stopPropagation()}
           onblur={commitInlineEdit}
           onkeydown={(e) => {
+            if (e.isComposing || e.keyCode === 229) return
             if (e.key === 'Escape') {
               e.preventDefault()
               e.stopPropagation()
@@ -2799,6 +3407,7 @@
           onpointerdown={(e) => e.stopPropagation()}
           onblur={commitInlineEdit}
           onkeydown={(e) => {
+            if (e.isComposing || e.keyCode === 229) return
             if (e.key === 'Escape') {
               e.preventDefault()
               e.stopPropagation()
@@ -2817,6 +3426,9 @@
       activeTool={effectiveTool}
       readOnly={effectiveReadOnly}
       dark={isDark}
+      {canUndo}
+      {canRedo}
+      background={scene.meta?.background ?? 'dots'}
       {penColor}
       {penWidth}
       {noteColor}
@@ -2827,7 +3439,10 @@
       {selectedObjects}
       {frames}
       onselecttool={(tool) => { activeTool = tool }}
-      onopeninsert={openInsertModal}
+      onopeninsert={() => openInsertModal('document')}
+      onundo={undo}
+      onredo={redo}
+      onbackground={setBoardBackground}
       onpencolor={handlePenColor}
       onpenwidth={handlePenWidth}
       onnotecolor={handleNoteColor}
@@ -2840,6 +3455,7 @@
       onduplicate={duplicateSelection}
       onreorder={reorderSelection}
       onattachframe={attachSelectionToFrame}
+      ongroupframe={groupSelectionIntoFrame}
       ondelete={deleteSelection}
       oninspectcard={() => {
         if (selectedCard) {
@@ -2850,6 +3466,7 @@
       onopencard={() => {
         if (selectedCard) void activateCard(selectedCard)
       }}
+      onheightchange={(h) => { toolbarHeight = h }}
     />
 
     {#if showObjectList}
@@ -2877,7 +3494,10 @@
         readOnly={effectiveReadOnly}
         {mediaVersion}
         onupdatetarget={(target) => updateCardTarget(selectedCard.id, target)}
+        onupdatecard={(patch) => updateCardFields(selectedCard.id, patch)}
         onopenlink={() => void openLinkedSource(selectedCard, true)}
+        onopenbrowser={() => openBrowserCard(selectedCard, cardPreviews.get(selectedCard.id))}
+        onrefreshsnapshot={(tabId) => refreshCardSnapshot(selectedCard, tabId)}
         onopenmedia={() => void activateCard(selectedCard, cardPreviews.get(selectedCard.id))}
         onrelink={() => openRelinkForCard(selectedCard)}
         onretry={() => cardOverlayRef?.retryCard(selectedCard)}
@@ -3033,8 +3653,10 @@
       {folderId}
       currentDocumentId={documentId}
       mode={insertModalMode}
+      initialTab={insertModalInitialTab}
       onclose={() => { showInsertModal = false; relinkCardId = null }}
       oninsert={(item) => placeCard(item)}
+      oninsertmany={(items) => placeCards(items)}
       onimported={(docId) => onimported?.(docId)}
     />
   {/if}
@@ -3062,6 +3684,8 @@
 <style>
   .canvas-workspace {
     position: relative;
+    container-type: inline-size;
+    container-name: canvas-workspace;
     display: flex;
     flex-direction: column;
     inline-size: 100%;
@@ -3195,6 +3819,25 @@
     box-shadow: 0 1px 2px rgb(0 0 0 / 16%);
   }
 
+  .connector-anchor-handle {
+    position: absolute;
+    inline-size: 11px;
+    block-size: 11px;
+    transform: translate(-50%, -50%);
+    border-radius: 999px;
+    background: var(--elevated);
+    border: 2px solid var(--accent-solid);
+    pointer-events: auto;
+    cursor: crosshair;
+    box-shadow: 0 1px 3px rgb(0 0 0 / 20%);
+    transition: transform 0.1s ease, background-color 0.1s ease;
+  }
+
+  .connector-anchor-handle:hover {
+    transform: translate(-50%, -50%) scale(1.25);
+    background: var(--accent-solid);
+  }
+
   .inline-editor {
     position: absolute;
     z-index: 6;
@@ -3224,7 +3867,13 @@
     border-block-start: 1px solid var(--line);
     font-size: var(--fs-12);
     color: var(--muted);
+    overflow-x: auto;
+    scrollbar-width: none;
     z-index: 15;
+  }
+
+  .status-strip::-webkit-scrollbar {
+    display: none;
   }
 
   .status-left,
@@ -3236,7 +3885,24 @@
   }
 
   .status-left {
+    flex: none;
     min-inline-size: 0;
+  }
+
+  .status-right {
+    flex: none;
+  }
+
+  @container canvas-workspace (max-width: 560px) {
+    .status-strip {
+      padding: 0 8px;
+      gap: 6px;
+    }
+
+    .status-left .strip-sep,
+    .status-left .count-label {
+      display: none;
+    }
   }
 
   .save-indicator {

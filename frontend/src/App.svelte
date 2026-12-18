@@ -6,6 +6,9 @@
   import { resolvePluginIcon } from './lib/plugins/icons'
   import { editorBridge } from './lib/plugins/editorBridge'
   import { canvasStatus } from './lib/canvas/canvasStatus.svelte'
+  import { createCanvas } from './lib/canvas/api'
+  import { sendToCanvas } from './lib/canvas/sendToCanvas.svelte'
+  import SendToCanvasModal from './lib/canvas/SendToCanvasModal.svelte'
   import { presence, type FollowRequest } from './lib/stores/presence.svelte'
   import { Events } from '@wailsio/runtime'
   import { listenRemoteModelPreferences } from './lib/remoteModelPreferences'
@@ -583,11 +586,16 @@
     headingText?: string
     sheetName?: string
     rangeRef?: string
+    chartId?: string
   }
   type CanvasWorkspaceHandle = {
     ready(): Promise<void>
-    focusObject(objectId: string): void
+    hasObject?(objectId: string): boolean
+    focusObject(objectId: string): boolean | void
     openExport(): void
+    openInsert?(tab?: string): void
+    fitAll?(): void
+    toggleObjectList?(): void
     undo(): void
     redo(): void
   }
@@ -606,23 +614,85 @@
     if (isCanvas) void canvasView.load().catch(loadFailed)
   })
 
-  // Live main-view following for canvas MCP calls: focus the targeted object or frame once the board is ready.
+  // Live main-view following for canvas MCP calls: focus the targeted object or frame once it exists in the reloaded board.
+  const openCanvasListedVersion = $derived(
+    isCanvas && openDocument
+      ? studio.documents.find(d => d.id === openDocument)?.version ?? 0
+      : 0,
+  )
   let followedCanvasFocusKey = ''
   $effect(() => {
     if (!isCanvas || !openDocument || !canvasWorkspace) return
+    void openCanvasListedVersion
     const focus = presence.focus(openDocument)
     const targetId = focus?.item.objectId || focus?.item.frameId
     if (!focus || !targetId || focus.key === followedCanvasFocusKey) return
-    followedCanvasFocusKey = focus.key
+    const focusKey = focus.key
+    const docId = openDocument
     untrack(() => {
       const workspaceRef = canvasWorkspace
-      void workspaceRef?.ready().then(() => {
-        if (editor.draft?.document.id === openDocument) {
-          workspaceRef.focusObject(targetId)
+      void workspaceRef?.ready().then(async () => {
+        if (editor.draft?.document.id !== docId) return
+        if (workspaceRef.focusObject(targetId) === true) {
+          followedCanvasFocusKey = focusKey
+          return
+        }
+        // Retry briefly if the board is reloading after listedVersion changed.
+        await new Promise<void>(resolve => setTimeout(resolve, 120))
+        if (editor.draft?.document.id === docId && workspaceRef.focusObject(targetId) === true) {
+          followedCanvasFocusKey = focusKey
         }
       })
     })
   })
+
+  async function createNewCanvasFromCommand() {
+    if (!studio.projectId || studio.switching) return
+    if (!await editor.flush()) return
+    studioView = null
+    const created = await createCanvas(studio.projectId, null, 'Untitled canvas')
+    await studio.refreshFolder?.()
+    await studio.selectDocument(created.id)
+  }
+
+  function addCurrentFileToCanvas() {
+    const doc = editor.draft?.document
+    if (!doc || doc.kind === 'canvas') return
+    const cardKind =
+      doc.kind === 'presentation'
+        ? 'presentation'
+        : doc.kind === 'spreadsheet'
+          ? 'spreadsheet'
+          : doc.kind === 'browser'
+            ? 'browser'
+            : 'document'
+    sendToCanvas.open([{
+      cardKind,
+      docId: doc.id,
+      title: doc.title || 'Untitled',
+      target: cardKind === 'presentation'
+        ? { mode: 'cover' }
+        : cardKind === 'document'
+          ? { mode: 'start' }
+          : cardKind === 'browser'
+            ? { browserDocId: doc.id }
+            : undefined,
+    }])
+  }
+
+  async function openCanvasFromToast(canvasId: string, objectId?: string) {
+    if (!canvasId || studio.switching) return
+    if (!await editor.flush()) return
+    studioView = null
+    if (objectId) canvasStatus.requestFocusObject(canvasId, objectId)
+    await studio.selectDocument(canvasId)
+    if (objectId && editor.draft?.document.id === canvasId) {
+      await tick()
+      void canvasWorkspace?.ready().then(() => {
+        canvasWorkspace?.focusObject(objectId)
+      })
+    }
+  }
 
   const showReturnToCanvas = $derived(
     !!canvasStatus.returnToCanvas &&
@@ -654,10 +724,11 @@
     studioView = null
     if (action.cardKind === 'presentation' && action.slideId) {
       presence.revealItem(projectId, action.docId, { slideId: action.slideId })
-    } else if (action.cardKind === 'spreadsheet' && (action.sheetName || action.rangeRef)) {
+    } else if (action.cardKind === 'spreadsheet' && (action.sheetName || action.rangeRef || action.chartId)) {
       presence.revealItem(projectId, action.docId, {
         ...(action.sheetName && { sheet: action.sheetName }),
         ...(action.rangeRef && { range: action.rangeRef }),
+        ...(action.chartId && { chartId: action.chartId }),
       })
     }
     await studio.selectDocument(action.docId)
@@ -1541,6 +1612,7 @@
   {/snippet}
   {#snippet vaultHeading()}<FolderCardsHeading />{/snippet}
   <ContextMenu />
+  <SendToCanvasModal onopencanvas={(canvasId, objectId) => void openCanvasFromToast(canvasId, objectId)} />
 
   <PluginModalHost />
   {#if paletteOpen && commandPalette.component}
@@ -1548,6 +1620,12 @@
       onopenappearance={showAppearance}
       onopenbenchmark={() => toggleStudio('benchmark')}
       onopendictionary={() => layout.open('dictionary')}
+      onnewcanvas={studio.projectId ? () => void createNewCanvasFromCommand() : undefined}
+      oncanvasinsert={isCanvas && canvasWorkspace ? () => canvasWorkspace?.openInsert?.() : undefined}
+      oncanvasexport={isCanvas && canvasWorkspace ? () => canvasWorkspace?.openExport() : undefined}
+      oncanvasfit={isCanvas && canvasWorkspace ? () => canvasWorkspace?.fitAll?.() : undefined}
+      oncanvasobjects={isCanvas && canvasWorkspace ? () => canvasWorkspace?.toggleObjectList?.() : undefined}
+      onaddtocanvas={editor.draft && !isCanvas ? addCurrentFileToCanvas : undefined}
       onvoicedictate={plugins.voiceProviders.length ? () => void voice.toggle() : undefined}
       onvoicestop={plugins.voiceProviders.length && voice.active ? () => (voice.phase === 'listening' ? void voice.stop('user') : voice.cancel('cancel')) : undefined}
       onvoicepicker={plugins.voiceProviders.length && statusMounted ? () => voice.requestOpenPicker() : undefined} />

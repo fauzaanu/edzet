@@ -7,8 +7,10 @@
     Lock,
     PanelLeft,
     RotateCw,
+    VectorSquare,
     X,
   } from '@lucide/svelte'
+  import { sendToCanvas } from '../canvas/sendToCanvas.svelte'
   import { browserStore, type BrowserStore } from '../stores/browser.svelte'
 
   let {
@@ -59,6 +61,34 @@
     editingAddress = false
     addressEl?.blur()
     if (target) void store.navigate(target)
+  }
+
+  let sendingToCanvas = $state(false)
+  async function addCurrentTabToCanvas() {
+    if (sendingToCanvas) return
+    const url = activeUrl.trim()
+    if (!url || url === 'about:blank') return
+    sendingToCanvas = true
+    try {
+      const snap = activeTab ? await store.saveTabSnapshotToVault(activeTab.id) : ''
+      const title = activeTab?.title || store.activeTrailNode?.title || url
+      const docId = store.activeFile?.id || activeTab?.documentId || ''
+      const nodeId = store.activeTrailNode?.id || ''
+      const faviconUrl = activeTab?.faviconUrl || ''
+      sendToCanvas.open([{
+        cardKind: 'url',
+        url,
+        title,
+        target: {
+          ...(docId ? { browserDocId: docId } : {}),
+          ...(nodeId ? { trailNodeId: nodeId } : {}),
+          ...(faviconUrl ? { faviconUrl } : {}),
+          ...(snap ? { snapshotAsset: snap, capturedAt: new Date().toISOString() } : {}),
+        },
+      }])
+    } finally {
+      sendingToCanvas = false
+    }
   }
 </script>
 
@@ -169,6 +199,19 @@
           <Globe size={13} strokeWidth={1.8} />
         {/if}
         <span class="engine-label">{activeEngineLabel}</span>
+      </button>
+    {/if}
+
+    {#if activeUrl && activeUrl !== 'about:blank'}
+      <button
+        type="button"
+        class="ghost sm icon"
+        disabled={sendingToCanvas}
+        aria-label="Add current tab to Canvas"
+        title="Add current tab to Canvas…"
+        onclick={() => void addCurrentTabToCanvas()}
+      >
+        <VectorSquare size={14} strokeWidth={1.75} />
       </button>
     {/if}
 

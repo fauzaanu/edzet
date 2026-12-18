@@ -61,7 +61,7 @@ export type TextAlign = 'start' | 'center' | 'end'
 export type FontFamily = 'sans' | 'serif' | 'mono' | 'hand'
 export type BackgroundKind = 'dots' | 'grid' | 'plain'
 export type BackgroundStyle = 'cover' | 'ratio' | 'repeat'
-export type CardKind = 'document' | 'presentation' | 'spreadsheet' | 'media' | 'url'
+export type CardKind = 'document' | 'presentation' | 'spreadsheet' | 'media' | 'url' | 'browser' | (string & {})
 export type KnownObjectType = 'stroke' | 'text' | 'note' | 'shape' | 'frame' | 'connector' | 'card'
 
 export interface CanvasStyle {
@@ -150,15 +150,24 @@ export interface ConnectorObject extends CanvasObjectBase {
 }
 
 export interface CardTarget {
-  mode?: 'cover' | 'slide' | 'start' | 'heading' | string
+  mode?: 'cover' | 'slide' | 'start' | 'heading' | 'range' | 'chart' | string
   slideId?: string
   slideTitle?: string
   headingSlug?: string
   headingText?: string
   sheetName?: string
   rangeRef?: string
+  chartId?: string
   mediaKind?: 'image' | 'audio' | 'video' | string
   poster?: string
+  browserDocId?: string
+  trailNodeId?: string
+  annotationId?: string
+  faviconUrl?: string
+  snapshotAsset?: string
+  capturedAt?: string
+  excerpt?: string
+  anchorColor?: string
   extra?: Record<string, unknown>
 }
 
@@ -226,6 +235,7 @@ export interface PresentationCardPreview {
   slideTitle?: string
   thumbnailDataUrl?: string
   deckSubset?: unknown
+  slides?: { id: string; index: number; title: string; layout?: string }[]
 }
 
 export interface DocumentCardPreview {
@@ -235,12 +245,32 @@ export interface DocumentCardPreview {
   excerpt?: string
   direction?: 'ltr' | 'rtl'
   ambiguousHeadings?: boolean
+  headings?: { slug: string; text: string; level: number; line: number }[]
 }
 
 export interface SpreadsheetCellPreview {
   display: string
   formula?: boolean
   numeric?: boolean
+}
+
+export interface SpreadsheetChartOptionPreview {
+  id: string
+  sheetName: string
+  type: string
+  range: string
+  title?: string
+}
+
+export interface SpreadsheetChartDataPreview {
+  chartId: string
+  type: 'bar' | 'line' | 'pie'
+  title?: string
+  rangeRef: string
+  sheetName: string
+  labels: string[]
+  series: { name: string; values: number[] }[]
+  rtl?: boolean
 }
 
 export interface SpreadsheetCardPreview {
@@ -252,6 +282,9 @@ export interface SpreadsheetCardPreview {
   cells: SpreadsheetCellPreview[][]
   rtl?: boolean
   truncated?: boolean
+  sheetNames?: string[]
+  charts?: SpreadsheetChartOptionPreview[]
+  chart?: SpreadsheetChartDataPreview
 }
 
 export interface MediaCardPreview {
@@ -269,6 +302,34 @@ export interface UrlCardPreview {
   kind?: 'url'
   url: string
   host: string
+  browserDocId?: string
+  trailNodeId?: string
+  annotationId?: string
+  faviconUrl?: string
+  snapshotAsset?: string
+  snapshotUrl?: string
+  capturedAt?: string
+  excerpt?: string
+  anchorColor?: string
+}
+
+export interface BrowserCardPreview {
+  kind?: 'browser'
+  url?: string
+  host?: string
+  browserDocId?: string
+  trailNodeId?: string
+  trailTitle?: string
+  annotationId?: string
+  faviconUrl?: string
+  snapshotAsset?: string
+  snapshotUrl?: string
+  capturedAt?: string
+  excerpt?: string
+  anchorColor?: string
+  nodeCount?: number
+  annotationCount?: number
+  nodes?: { id: string; title: string; url: string; active?: boolean }[]
 }
 
 export interface CardPreview {
@@ -283,6 +344,7 @@ export interface CardPreview {
   spreadsheet?: SpreadsheetCardPreview
   media?: MediaCardPreview
   url?: UrlCardPreview
+  browser?: BrowserCardPreview
 }
 
 export type CanvasOp =

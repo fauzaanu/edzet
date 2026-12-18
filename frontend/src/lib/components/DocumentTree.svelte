@@ -173,6 +173,7 @@
   import type { ImportSource } from '../../../bindings/edzet/internal/app'
   import { fileViewOptions, loadFileView, saveFileView } from './fileView'
   import { itemCurrent } from '../studioView'
+  import { sendToCanvas, type SendToCanvasItem } from '../canvas/sendToCanvas.svelte'
 
   let { onreview, onmode, onimport, onexported, onexportcanvas, onselectitem, onselectbrowser, oncreatebrowser, viewActive = false }: {
     onreview: () => void
@@ -212,7 +213,7 @@
   const needle = $derived(query.trim().toLocaleLowerCase())
   const matches = (text: string) => !needle || text.toLocaleLowerCase().includes(needle)
   // Content matches come from SearchDocuments; titles still match locally.
-  let contentHits = $state.raw<Map<string, string>>(new Map())
+  let contentHits = $state.raw<Map<string, { snippet: string; objectId?: string }>>(new Map())
   let searchRequest = 0
   const titleOf = (item: Document) => item.title || t('untitled')
   const folderNames = $derived(new Map(studio.folders.map(folder => [folder.id, folder.name])))
@@ -297,9 +298,9 @@
   const textResults = $derived.by(() => {
     if (!needle) return []
     const byId = new Map(studio.documents.map(item => [item.id, item]))
-    return [...contentHits].flatMap(([id, snippet]) => {
+    return [...contentHits].flatMap(([id, hit]) => {
       const item = byId.get(id)
-      return item && !matches(titleOf(item)) ? [{ item, snippet: excerpt(snippet, needle) }] : []
+      return item && !matches(titleOf(item)) ? [{ item, snippet: excerpt(hit.snippet, needle), objectId: hit.objectId }] : []
     })
   })
   const sources = $derived(studio.importSources.filter(item => !needle || matches(item.name)))
@@ -317,7 +318,13 @@
     const timer = setTimeout(async () => {
       try {
         const found = await writing.SearchDocuments(text, null, 100)
-        if (request === searchRequest) contentHits = new Map((found ?? []).filter(hit => hit.bodyMatch).map(hit => [hit.id, hit.snippet]))
+        if (request === searchRequest) {
+          contentHits = new Map(
+            (found ?? [])
+              .filter(hit => hit.bodyMatch)
+              .map(hit => [hit.id, { snippet: hit.snippet, objectId: (hit as { objectId?: string }).objectId }]),
+          )
+        }
       } catch {
         if (request === searchRequest) contentHits = new Map()
       }
@@ -883,6 +890,33 @@
         run: () => { review = { file: document, checks: true } } })
     }
     if (!browser) actions.push({ label: t('export'), icon: FileDown, run: () => {}, submenu: exportOptions(document) })
+    if (!canvas) {
+      const cardKind =
+        document.kind === 'presentation'
+          ? 'presentation'
+          : document.kind === 'spreadsheet'
+            ? 'spreadsheet'
+            : browser
+              ? 'browser'
+              : 'document'
+      actions.unshift({
+        label: 'Add to Canvas…',
+        icon: VectorSquare,
+        disabled: busy,
+        run: () => sendToCanvas.open([{
+          cardKind,
+          docId: document.id,
+          title: titleOf(document),
+          target: cardKind === 'presentation'
+            ? { mode: 'cover' }
+            : cardKind === 'document'
+              ? { mode: 'start' }
+              : cardKind === 'browser'
+                ? { browserDocId: document.id }
+                : undefined,
+        }]),
+      })
+    }
     openMenu(event, document.id, [
       { label: pins.has(document.id) ? 'Unpin file' : 'Pin file', icon: pins.has(document.id) ? PinOff : Pin, run: () => pinFile(document.id) },
       { label: t('rename'), icon: Pencil, shortcut: 'F2', disabled: busy, run: () => beginRename(item) },
@@ -899,9 +933,40 @@
 
   function folderMenu(event: MouseEvent, folder: Folder) {
     const item: Target = { type: 'folder', row: folder }
+    const folderDocs = studio.documents.filter(d => d.folderId === folder.id && d.kind !== 'canvas')
     openMenu(event, folder.id, [
       { label: newLabel, icon: FilePlus, disabled: busy, run: () => createInTree(modeItem, folder.id) },
       ...subtypeRows(folder.id),
+      ...(folderDocs.length > 0 ? [{
+        label: 'Add folder to Canvas…',
+        icon: VectorSquare,
+        disabled: busy,
+        run: () => {
+          const items: SendToCanvasItem[] = folderDocs.map(d => {
+            const cardKind =
+              d.kind === 'presentation'
+                ? 'presentation'
+                : d.kind === 'spreadsheet'
+                  ? 'spreadsheet'
+                  : isBrowserKind(d.kind)
+                    ? 'browser'
+                    : 'document'
+            return {
+              cardKind,
+              docId: d.id,
+              title: titleOf(d),
+              target: cardKind === 'presentation'
+                ? { mode: 'cover' }
+                : cardKind === 'document'
+                  ? { mode: 'start' }
+                  : cardKind === 'browser'
+                    ? { browserDocId: d.id }
+                    : undefined,
+            }
+          })
+          sendToCanvas.open(items, { frameTitle: folder.name })
+        },
+      }] : []),
       { label: t('rename'), icon: Pencil, shortcut: 'F2', disabled: busy, run: () => beginRename(item) },
       { label: 'Reorder…', icon: ArrowDown, disabled: busy, run: () => open('manage', item, folder.parentId ?? '') },
       ...importerRows(folder.id),
@@ -1012,7 +1077,7 @@
   {/each}
 {/snippet}
 
-{#snippet fileCard(document: Document, search = false, snippet?: string)}
+{#snippet fileCard(document: Document, search = false, snippet?: string, focusObjectId?: string)}
   {@const title = titleOf(document)}
   {@const folder = folderName(document.folderId)}
   {@const active = itemCurrent(viewActive, activeDocumentId, document.id)}
@@ -1036,7 +1101,12 @@
           event.stopPropagation()
         }}
         title={(folder ? folder + ' / ' + title : title) + ' · ' + kindLabel}
-        aria-current={active ? 'page' : undefined} onclick={() => void select(document.id)}
+        aria-current={active ? 'page' : undefined} onclick={() => {
+          if (focusObjectId && document.kind === 'canvas') {
+            canvasStatus.requestFocusObject(document.id, focusObjectId)
+          }
+          void select(document.id)
+        }}
         ondblclick={() => void beginRename({ type: 'document', row: document })}>
         <span class="type-icon" data-kind={badge} title={kindLabel}>
           <Icon size={15} strokeWidth={1.75} aria-hidden="true" />
@@ -1279,7 +1349,7 @@
   {#if textResults.length}
     <p class="result-group" id="ft-group-text">In text</p>
     <ul class="ft-branch" aria-labelledby="ft-group-text">
-      {#each textResults as hit (hit.item.id)}{@render fileCard(hit.item, true, hit.snippet)}{/each}
+      {#each textResults as hit (hit.item.id)}{@render fileCard(hit.item, true, hit.snippet, hit.objectId)}{/each}
     </ul>
   {/if}
   {#if sources.length}

@@ -1,13 +1,14 @@
 // Target capture and safe text insertion for host Voice Input across
 // Chat Composer, Inline Action Slip, Document Editor, and focused Slides/Sheets
 // or generic inputs. Pure smart-spacing logic is exported for Node tests.
+import { canvasStatus } from '../canvas/canvasStatus.svelte'
 import { editorBridge, type EditorSelection } from '../plugins/editorBridge'
 import { editor } from '../stores/editor.svelte'
 import { workspaceMode } from '../stores/mode.svelte'
 import { presence } from '../stores/presence.svelte'
 import { studio } from '../stores/workspace.svelte'
 
-export type VoiceTargetKind = 'chat' | 'inline' | 'document' | 'input' | 'contenteditable' | 'none'
+export type VoiceTargetKind = 'chat' | 'inline' | 'document' | 'canvas' | 'input' | 'contenteditable' | 'none'
 
 export interface ExplicitVoiceTarget {
   kind?: VoiceTargetKind
@@ -43,7 +44,12 @@ export function setDocumentCanvasCovered(covered: boolean) {
 
 function isDocumentSurfaceVisible(): boolean {
   if (!editor.draft) return false
-  if (editor.draft.document.kind === 'presentation' || editor.draft.document.kind === 'spreadsheet') return false
+  if (
+    editor.draft.document.kind === 'presentation' ||
+    editor.draft.document.kind === 'spreadsheet' ||
+    editor.draft.document.kind === 'canvas' ||
+    editor.draft.document.kind === 'browser'
+  ) return false
   if (!editorBridge.current || editorBridge.current.documentId !== editor.draft.document.id) return false
   if (editor.pagesView || workspaceMode.pluginTab || documentCanvasCovered) return false
   if (typeof document !== 'undefined' && typeof document.querySelector === 'function') {
@@ -155,6 +161,18 @@ export function captureVoiceTarget(explicit?: ExplicitVoiceTarget): VoiceTargetS
       kind: 'document',
       documentId: editor.draft.document.id,
       documentSelection: editorBridge.current?.getSelection() ?? null,
+    }
+  }
+
+  // When Canvas mode is active with no focused inline editor, dictate onto a sticky note.
+  if (
+    editor.draft?.document.kind === 'canvas' &&
+    !workspaceMode.pluginTab &&
+    !documentCanvasCovered
+  ) {
+    return {
+      kind: 'canvas',
+      documentId: editor.draft.document.id,
     }
   }
 
@@ -330,6 +348,10 @@ export function insertIntoVoiceTarget(
   }
   if (target.kind === 'document') {
     return insertIntoDocument(target, rawText)
+  }
+  if (target.kind === 'canvas' && target.documentId) {
+    const ok = canvasStatus.insertVoiceText(target.documentId, rawText)
+    return ok ? { inserted: true } : { inserted: false, reason: 'Canvas board is not editable right now.' }
   }
   if (target.kind === 'contenteditable' && target.element) {
     return insertIntoContentEditable(target.element, target, rawText)

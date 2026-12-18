@@ -1142,6 +1142,13 @@ function cardSubtitle(card: CardObject, preview?: CardPreview): string {
     return preview?.document?.heading || card.target?.headingText || ''
   }
   if (card.cardKind === 'spreadsheet') {
+    const ch = preview?.spreadsheet?.chart
+    if (ch) {
+      return ch.title || `${ch.sheetName} · ${ch.type}`
+    }
+    if (card.target?.mode === 'chart' || card.target?.chartId) {
+      return card.target.sheetName ? `${card.target.sheetName} · Chart` : 'Chart'
+    }
     const sheet = preview?.spreadsheet?.sheetName || card.target?.sheetName || ''
     const range = preview?.spreadsheet?.rangeRef || card.target?.rangeRef || ''
     if (sheet && range) return `${sheet} · ${range}`
@@ -1155,7 +1162,8 @@ function cardSubtitle(card: CardObject, preview?: CardPreview): string {
     }
     return card.target?.mediaKind || 'Media'
   }
-  if (card.cardKind === 'url') {
+  if (card.cardKind === 'url' || card.cardKind === 'browser') {
+    if (preview?.browser?.host) return preview.browser.host
     if (preview?.url?.host) return preview.url.host
     if (card.url) {
       try {
@@ -1164,6 +1172,7 @@ function cardSubtitle(card: CardObject, preview?: CardPreview): string {
         return card.url
       }
     }
+    if (card.cardKind === 'browser') return 'Browser'
   }
   return ''
 }
@@ -1213,7 +1222,7 @@ function drawCardKindIcon(
       ctx.lineTo(bx, y + (size + bh) / 2)
     }
     ctx.stroke()
-  } else if (kind === 'url') {
+  } else if (kind === 'url' || kind === 'browser') {
     ctx.beginPath()
     ctx.arc(x + size / 2, y + size / 2, size * 0.42, 0, Math.PI * 2)
     ctx.stroke()
@@ -1272,24 +1281,89 @@ function drawCard(
     const headerH = Math.min(36, Math.max(24, card.height * 0.25))
 
     if (isLod) {
-      // Distant LOD: simplified tinted header + crisp placeholder content bars
+      // Distant LOD: simplified tinted header + crisp kind-aware placeholder glyph
       ctx.save()
       roundedRectPath(ctx, card.x, card.y, card.width, card.height, r)
       ctx.clip()
       ctx.fillStyle = theme.cardHeaderFill
       ctx.fillRect(card.x, card.y, card.width, headerH)
+      drawCardKindIcon(ctx, card.cardKind, card.x + 10, card.y + (headerH - 12) / 2, 12, theme.muted)
       ctx.fillStyle = theme.cardBorder
-      ctx.fillRect(card.x + 14, card.y + headerH * 0.35, Math.min(card.width * 0.55, 120), 6)
-      const barY = card.y + headerH + 14
+      ctx.fillRect(card.x + 28, card.y + headerH * 0.35, Math.min(card.width * 0.52, 112), 6)
+      const bodyTop = card.y + headerH + 12
+      const bodyAvailH = Math.max(0, card.height - headerH - 22)
       const barW = Math.max(20, card.width - 28)
-      if (card.height > headerH + 28) {
-        ctx.fillRect(card.x + 14, barY, barW * 0.82, 7)
-      }
-      if (card.height > headerH + 46) {
-        ctx.fillRect(card.x + 14, barY + 16, barW * 0.64, 7)
-      }
-      if (card.height > headerH + 64) {
-        ctx.fillRect(card.x + 14, barY + 32, barW * 0.48, 7)
+      const isChartCard =
+        card.cardKind === 'spreadsheet' &&
+        (card.target?.mode === 'chart' || Boolean(card.target?.chartId) || Boolean(preview?.spreadsheet?.chart))
+      if (isChartCard && bodyAvailH >= 24) {
+        const chartType = preview?.spreadsheet?.chart?.type ?? 'bar'
+        ctx.save()
+        if (chartType === 'pie') {
+          const rad = Math.min(barW, bodyAvailH) * 0.36
+          const cx = card.x + card.width * 0.5
+          const cy = bodyTop + bodyAvailH * 0.5
+          ctx.fillStyle = theme.accentSolid
+          ctx.beginPath()
+          ctx.moveTo(cx, cy)
+          ctx.arc(cx, cy, rad, -Math.PI / 2, Math.PI * 0.65)
+          ctx.closePath()
+          ctx.fill()
+          ctx.fillStyle = theme.accentTint
+          ctx.beginPath()
+          ctx.moveTo(cx, cy)
+          ctx.arc(cx, cy, rad, Math.PI * 0.65, Math.PI * 1.5)
+          ctx.closePath()
+          ctx.fill()
+        } else if (chartType === 'line') {
+          const pts = [0.75, 0.42, 0.58, 0.25, 0.38]
+          ctx.strokeStyle = theme.accentSolid
+          ctx.lineWidth = 2.5
+          ctx.lineJoin = 'round'
+          ctx.beginPath()
+          for (let i = 0; i < pts.length; i++) {
+            const px = card.x + 18 + (barW - 8) * (i / (pts.length - 1))
+            const py = bodyTop + bodyAvailH * pts[i]
+            if (i === 0) ctx.moveTo(px, py)
+            else ctx.lineTo(px, py)
+          }
+          ctx.stroke()
+        } else {
+          const heights = [0.45, 0.85, 0.62, 0.92, 0.55]
+          const slotW = barW / heights.length
+          const bW = Math.max(4, slotW * 0.62)
+          ctx.fillStyle = theme.accentSolid
+          for (let i = 0; i < heights.length; i++) {
+            const bh = bodyAvailH * heights[i]
+            roundedRectPath(ctx, card.x + 14 + i * slotW + (slotW - bW) / 2, bodyTop + bodyAvailH - bh, bW, bh, 2)
+            ctx.fill()
+          }
+        }
+        ctx.restore()
+      } else if ((card.cardKind === 'browser' || card.cardKind === 'url') && bodyAvailH >= 20) {
+        const sub = cardSubtitle(card, preview)
+        if (sub) {
+          ctx.font = `500 11px ${theme.uiFont}`
+          ctx.fillStyle = theme.muted
+          ctx.textAlign = 'left'
+          ctx.textBaseline = 'top'
+          ctx.fillText(sub, card.x + 14, bodyTop, barW)
+        }
+        if (bodyAvailH >= 40) {
+          ctx.fillStyle = theme.cardBorder
+          ctx.fillRect(card.x + 14, bodyTop + 18, barW * 0.72, 6)
+        }
+      } else {
+        const barY = card.y + headerH + 14
+        if (card.height > headerH + 28) {
+          ctx.fillRect(card.x + 14, barY, barW * 0.82, 7)
+        }
+        if (card.height > headerH + 46) {
+          ctx.fillRect(card.x + 14, barY + 16, barW * 0.64, 7)
+        }
+        if (card.height > headerH + 64) {
+          ctx.fillRect(card.x + 14, barY + 32, barW * 0.48, 7)
+        }
       }
       ctx.restore()
       return

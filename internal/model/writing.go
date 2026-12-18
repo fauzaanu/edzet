@@ -298,6 +298,7 @@ type DocumentMatch struct {
 	BodyMatch  bool         `json:"bodyMatch"`
 	Matches    int          `json:"matches"`
 	Snippet    string       `json:"snippet"`
+	ObjectID   string       `json:"objectId,omitempty"`
 }
 
 // MediaItem describes one file in the vault assets folder.

@@ -1,12 +1,18 @@
 <script lang="ts">
   import {
     AudioLines,
+    Camera,
+    ChartColumn,
+    ChevronLeft,
+    ChevronRight,
     ExternalLink,
     FileText,
     Film,
     Globe,
+    Hash,
     Image as ImageIcon,
     Link2,
+    MapPin,
     Play,
     Presentation,
     RefreshCw,
@@ -14,8 +20,14 @@
     Trash,
     TriangleExclamationPoint,
   } from '@lucide/svelte'
-  import SlideView from '../presentations/SlideView.svelte'
+  import { onDestroy } from 'svelte'
+  import { renderMarkdown } from '../markdown'
   import { encodeMediaPath } from '../media'
+  import { dimensions } from '../presentations/deck'
+  import SlideView from '../presentations/SlideView.svelte'
+  import ChartView from '../spreadsheets/ChartView.svelte'
+  import type { ChartType } from '../spreadsheets/chart'
+  import { browserStore } from '../stores/browser.svelte'
   import { studio } from '../stores/workspace.svelte'
   import {
     cardPreviewCache,
@@ -24,7 +36,7 @@
     type DesktopCardPreview,
   } from './api'
   import { isThaanaText } from './geometry'
-  import type { CameraState, CardObject, ToolKind } from './types'
+  import type { CameraState, CardObject, CardTarget, ToolKind } from './types'
 
   interface Props {
     canvasId: string
@@ -43,6 +55,9 @@
     onrelink: (card: CardObject) => void
     onremove: (card: CardObject) => void
     onopenparent: (card: CardObject) => void
+    onupdatetarget?: (cardId: string, nextTarget: CardTarget) => void
+    onopenbrowser?: (card: CardObject, preview?: DesktopCardPreview) => void
+    onrefreshsnapshot?: (card: CardObject, tabId: string) => void | Promise<void>
     onpreviewschange?: (map: Map<string, DesktopCardPreview>) => void
   }
 
@@ -63,10 +78,13 @@
     onrelink,
     onremove,
     onopenparent,
+    onupdatetarget,
+    onopenbrowser,
+    onrefreshsnapshot,
     onpreviewschange,
   }: Props = $props()
 
-  // Static waveform bars for audio card preview (matches mockup-desktop.png, never autoplays).
+  // Static waveform bars for audio card preview (never autoplays).
   const WAVE_BARS = [
     10, 22, 14, 30, 18, 36, 24, 14, 28, 40, 20, 12, 34, 26, 18, 38, 22, 16, 30, 14, 26, 36, 20,
     12, 28, 34, 18, 24, 14, 32, 20, 12,
@@ -74,7 +92,43 @@
 
   let previews = $state.raw<Map<string, DesktopCardPreview>>(new Map())
   const inFlight = new Set<string>()
+  const lastKeyByCardId = new Map<string, string>()
   let lastVaultPath = ''
+  let vaultEpoch = 0
+  let disposed = false
+
+  // Per-card open popover state ('slide' | 'sheet' | 'heading')
+  let openPopover = $state<{ cardId: string; kind: 'slide' | 'sheet' | 'heading' } | null>(null)
+  let brokenFavicons = $state.raw<Set<string>>(new Set())
+  let refreshingCardId = $state<string | null>(null)
+
+  onDestroy(() => {
+    disposed = true
+    inFlight.clear()
+    lastKeyByCardId.clear()
+  })
+
+  $effect(() => {
+    if (!openPopover) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        openPopover = null
+        event.preventDefault()
+        event.stopPropagation()
+      }
+    }
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target as HTMLElement | null
+      if (target?.closest('.card-popover, .card-badge-btn, .card-hdr-pill')) return
+      openPopover = null
+    }
+    window.addEventListener('keydown', onKeyDown, true)
+    window.addEventListener('pointerdown', onPointerDown, true)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true)
+      window.removeEventListener('pointerdown', onPointerDown, true)
+    }
+  })
 
   const docVersions = $derived.by(() => {
     const map = new Map<string, number>()
@@ -98,11 +152,22 @@
 
   function sourceVersionFor(card: CardObject): number | string {
     if (card.cardKind === 'media') return mediaVersion
-    if (card.cardKind === 'url') return 0
+    if (card.cardKind === 'url') {
+      return card.target?.snapshotAsset ? `snap:${mediaVersion}` : 0
+    }
+    if (card.cardKind === 'browser') {
+      const docVer = card.docId ? (docVersions.get(card.docId) ?? 0) : 0
+      return `${docVer}:${card.target?.snapshotAsset ? mediaVersion : 0}`
+    }
     return card.docId ? (docVersions.get(card.docId) ?? 0) : 0
   }
 
+  function isCardStillMounted(cardId: string): boolean {
+    return !disposed && cards.some(c => c.id === cardId)
+  }
+
   function publishPreview(cardId: string, preview: DesktopCardPreview) {
+    if (!isCardStillMounted(cardId)) return
     const next = new Map(previews)
     next.set(cardId, preview)
     previews = next
@@ -118,27 +183,39 @@
       }
     }
     if (inFlight.has(cacheKey)) return
+    const reqVaultPath = vaultPath
+    const reqEpoch = vaultEpoch
     inFlight.add(cacheKey)
     try {
       const resolved = await resolveCardPreview(canvasId, card)
+      if (disposed || vaultEpoch !== reqEpoch || vaultPath !== reqVaultPath) return
       cardPreviewCache.set(cacheKey, resolved)
-      publishPreview(card.id, resolved)
+      // Guard against stale async completion if card target/source changed or card unmounted.
+      if (lastKeyByCardId.get(card.id) === cacheKey && isCardStillMounted(card.id)) {
+        publishPreview(card.id, resolved)
+      }
     } catch {
-      publishPreview(card.id, {
-        objectId: card.id,
-        status: 'unavailable',
-        cardKind: card.cardKind,
-        title: card.title,
-        errorMessage: 'Unable to resolve preview',
-      })
+      if (disposed || vaultEpoch !== reqEpoch || vaultPath !== reqVaultPath) return
+      if (lastKeyByCardId.get(card.id) === cacheKey && isCardStillMounted(card.id)) {
+        publishPreview(card.id, {
+          objectId: card.id,
+          status: 'unavailable',
+          cardKind: card.cardKind,
+          title: card.title,
+          errorMessage: 'Unable to resolve preview',
+        })
+      }
     } finally {
-      inFlight.delete(cacheKey)
+      if (vaultEpoch === reqEpoch) inFlight.delete(cacheKey)
     }
   }
 
   $effect(() => {
     if (lastVaultPath && lastVaultPath !== vaultPath) {
+      vaultEpoch++
+      inFlight.clear()
       cardPreviewCache.invalidateVault(lastVaultPath)
+      lastKeyByCardId.clear()
       previews = new Map()
       onpreviewschange?.(previews)
     }
@@ -146,16 +223,39 @@
   })
 
   $effect(() => {
-    // Re-resolve visible cards when cards, vaultPath, mediaVersion, or doc versions change.
-    const _v = vaultPath
-    const _mv = mediaVersion
-    const _dv = docVersions
-    void _v
-    void _mv
-    void _dv
+    // Only re-resolve cards whose specific computed cache key changed (avoiding docVersions churn).
+    const activeIds = new Set<string>()
     for (const card of cards) {
+      activeIds.add(card.id)
       const key = cardPreviewCacheKey(vaultPath, card, sourceVersionFor(card))
+      if (lastKeyByCardId.get(card.id) === key && previews.has(card.id)) continue
+      lastKeyByCardId.set(card.id, key)
       void fetchCardPreview(card, key, false)
+    }
+    // Prune state for unmounted / deleted cards
+    let removed = false
+    for (const id of [...lastKeyByCardId.keys()]) {
+      if (!activeIds.has(id)) {
+        lastKeyByCardId.delete(id)
+        removed = true
+      }
+    }
+    if (removed) {
+      const next = new Map(previews)
+      let mutated = false
+      for (const id of [...next.keys()]) {
+        if (!activeIds.has(id)) {
+          next.delete(id)
+          mutated = true
+        }
+      }
+      if (mutated) {
+        previews = next
+        onpreviewschange?.(next)
+      }
+    }
+    if (openPopover && !activeIds.has(openPopover.cardId)) {
+      openPopover = null
     }
   })
 
@@ -163,14 +263,15 @@
     const key = cardPreviewCacheKey(vaultPath, card, sourceVersionFor(card))
     if (card.docId) cardPreviewCache.invalidateSource(card.docId)
     if (card.asset) cardPreviewCache.invalidateSource(card.asset)
+    lastKeyByCardId.set(card.id, key)
     void fetchCardPreview(card, key, true)
   }
 
   function badgeFor(card: CardObject, preview: DesktopCardPreview | undefined): string {
     if (card.cardKind === 'presentation') {
-      if (preview?.presentation) {
+      if (preview?.presentation && preview.presentation.slideCount > 0) {
         const idx = (preview.presentation.slideIndex ?? 0) + 1
-        return `Slide ${idx} of ${preview.presentation.slideCount}`
+        return `${idx} / ${preview.presentation.slideCount}`
       }
       return card.target?.mode === 'slide' ? (card.target.slideTitle || 'Slide') : 'Cover'
     }
@@ -178,6 +279,9 @@
       return preview?.document?.heading || card.target?.headingText || ''
     }
     if (card.cardKind === 'spreadsheet') {
+      if (preview?.spreadsheet?.chart) {
+        return preview.spreadsheet.chart.sheetName || preview.spreadsheet.sheetName || 'Chart'
+      }
       const sh = preview?.spreadsheet?.sheetName || card.target?.sheetName || ''
       const rng = preview?.spreadsheet?.rangeRef || card.target?.rangeRef || ''
       return sh && rng ? `${sh} · ${rng}` : sh || rng
@@ -192,11 +296,14 @@
       const mk = preview?.media?.mediaKind ?? card.target?.mediaKind
       return mk ? mk.charAt(0).toUpperCase() + mk.slice(1) : 'Media'
     }
-    if (card.cardKind === 'url') {
+    if (card.cardKind === 'url' || card.cardKind === 'browser') {
+      if (preview?.browser?.host) return preview.browser.host
       if (preview?.url?.host) return preview.url.host
-      if (card.url) {
-        try { return new URL(card.url).host } catch { return 'Link' }
+      const rawUrl = preview?.browser?.url || preview?.url?.url || card.url
+      if (rawUrl) {
+        try { return new URL(rawUrl).host } catch { return 'Web' }
       }
+      if (card.cardKind === 'browser') return 'Browser'
     }
     return ''
   }
@@ -213,6 +320,92 @@
     return deck.slides[idx] ?? deck.slides[0]
   }
 
+  function slideFitWidth(card: CardObject, preview: DesktopCardPreview | undefined): number {
+    const size = dimensions(preview?.presentationDeck?.settings.size ?? '16:9')
+    const availH = Math.max(40, card.height - 34)
+    return Math.max(80, Math.floor(Math.min(card.width, (availH * size[0]) / size[1])))
+  }
+
+  function stepSlide(card: CardObject, preview: DesktopCardPreview | undefined, delta: -1 | 1) {
+    if (readOnly || !onupdatetarget) return
+    const slides = preview?.presentation?.slides
+    if (!slides || slides.length === 0) return
+    const curIdx = preview?.presentation?.slideIndex ?? 0
+    const nextIdx = (curIdx + delta + slides.length) % slides.length
+    const targetSlide = slides[nextIdx]
+    if (!targetSlide) return
+    onupdatetarget(card.id, {
+      ...(card.target ?? {}),
+      mode: 'slide',
+      slideId: targetSlide.id,
+      slideTitle: targetSlide.title || undefined,
+    })
+  }
+
+  function pickSlide(card: CardObject, slide: { id: string; title: string }) {
+    if (readOnly || !onupdatetarget) return
+    openPopover = null
+    onupdatetarget(card.id, {
+      ...(card.target ?? {}),
+      mode: 'slide',
+      slideId: slide.id,
+      slideTitle: slide.title || undefined,
+    })
+  }
+
+  function pickSheet(card: CardObject, sheetName: string) {
+    if (readOnly || !onupdatetarget) return
+    openPopover = null
+    onupdatetarget(card.id, {
+      mode: 'range',
+      sheetName,
+    })
+  }
+
+  function pickChart(card: CardObject, chart: { id: string; sheetName: string; range: string }) {
+    if (readOnly || !onupdatetarget) return
+    openPopover = null
+    onupdatetarget(card.id, {
+      mode: 'chart',
+      sheetName: chart.sheetName,
+      chartId: chart.id,
+      rangeRef: chart.range || undefined,
+    })
+  }
+
+  function toggleSpreadsheetMode(card: CardObject, preview: DesktopCardPreview | undefined) {
+    if (readOnly || !onupdatetarget) return
+    const sp = preview?.spreadsheet
+    if (!sp) return
+    if (sp.chart) {
+      onupdatetarget(card.id, {
+        mode: 'range',
+        sheetName: sp.chart.sheetName || sp.sheetName || undefined,
+        rangeRef: sp.chart.rangeRef || undefined,
+      })
+      return
+    }
+    const firstChart =
+      sp.charts?.find(c => c.sheetName === sp.sheetName) ?? sp.charts?.[0]
+    if (firstChart) {
+      pickChart(card, firstChart)
+    }
+  }
+
+  function pickHeading(card: CardObject, heading: { slug: string; text: string } | null) {
+    if (readOnly || !onupdatetarget) return
+    openPopover = null
+    if (!heading) {
+      onupdatetarget(card.id, { mode: 'start' })
+      return
+    }
+    onupdatetarget(card.id, {
+      mode: 'heading',
+      headingSlug: heading.slug,
+      headingText: heading.text,
+    })
+  }
+
   function mediaSrcFor(card: CardObject, preview: DesktopCardPreview | undefined): string {
     const base =
       preview?.media?.mediaUrl ||
@@ -220,7 +413,64 @@
     if (!base) return ''
     return mediaVersion > 0 ? `${base}${base.includes('?') ? '&' : '?'}v=${mediaVersion}` : base
   }
+
+  function snapshotSrcFor(card: CardObject, preview: DesktopCardPreview | undefined): string {
+    const base =
+      preview?.browser?.snapshotUrl ||
+      preview?.url?.snapshotUrl ||
+      (card.target?.snapshotAsset ? `/edzet-media/${encodeMediaPath(card.target.snapshotAsset)}` : '')
+    if (!base) return ''
+    return mediaVersion > 0 ? `${base}${base.includes('?') ? '&' : '?'}v=${mediaVersion}` : base
+  }
+
+  function matchingLiveTab(card: CardObject, preview: DesktopCardPreview | undefined) {
+    const rawUrl = (preview?.browser?.url || preview?.url?.url || card.url || '').trim()
+    const bDocId = (card.docId || card.target?.browserDocId || preview?.browser?.browserDocId || preview?.url?.browserDocId || '').trim()
+    for (const tab of browserStore.tabs) {
+      if (rawUrl && tab.url === rawUrl) return tab
+      if (bDocId && tab.documentId === bDocId) return tab
+    }
+    return null
+  }
+
+  function anchorColorCss(color?: string): string {
+    switch ((color || '').toLowerCase()) {
+      case 'blue': return 'var(--accent-solid)'
+      case 'green': return 'var(--success)'
+      case 'rose': return 'var(--danger)'
+      case 'violet': return '#7c3aed'
+      default: return 'var(--warning)'
+    }
+  }
+
+  async function triggerRefreshSnapshot(card: CardObject, tabId: string) {
+    if (!onrefreshsnapshot || refreshingCardId === card.id) return
+    refreshingCardId = card.id
+    try {
+      await onrefreshsnapshot(card, tabId)
+    } finally {
+      if (refreshingCardId === card.id) refreshingCardId = null
+    }
+  }
+
+  function togglePopover(cardId: string, kind: 'slide' | 'sheet' | 'heading') {
+    if (openPopover?.cardId === cardId && openPopover.kind === kind) {
+      openPopover = null
+    } else {
+      openPopover = { cardId, kind }
+    }
+  }
+
+  function handleWindowPointerDown(event: PointerEvent) {
+    if (!openPopover) return
+    if (event.target instanceof Element && event.target.closest('.card-popover, .card-pop-trigger')) {
+      return
+    }
+    openPopover = null
+  }
 </script>
+
+<svelte:window onpointerdown={handleWindowPointerDown} />
 
 <div class="card-overlay-layer" class:pass-through={passThrough} dir="ltr">
   {#each cards as card (card.id)}
@@ -232,10 +482,16 @@
     {@const screenY = (card.y - camera.y) * camera.zoom}
     {@const badge = badgeFor(card, preview)}
     {@const title = preview?.title || card.title || 'Untitled'}
+    {@const isPopoverOpen = openPopover?.cardId === card.id}
+    {@const liveTab = (card.cardKind === 'url' || card.cardKind === 'browser') ? matchingLiveTab(card, preview) : null}
+    {@const favicon = (card.cardKind === 'url' || card.cardKind === 'browser')
+      ? (card.target?.faviconUrl || preview?.browser?.faviconUrl || preview?.url?.faviconUrl || liveTab?.faviconUrl || '')
+      : ''}
     <div
       class="canvas-card"
       class:selected
       class:focused
+      class:popover-open={isPopoverOpen}
       class:locked={Boolean(card.locked)}
       style:width={`${card.width}px`}
       style:height={`${card.height}px`}
@@ -246,7 +502,12 @@
       onpointerdown={(e) => oncardpointerdown(e, card)}
       ondblclick={(e) => {
         e.stopPropagation()
-        onactivate(card, preview)
+        if (card.cardKind === 'url' || card.cardKind === 'browser') {
+          if (onopenbrowser) onopenbrowser(card, preview)
+          else onactivate(card, preview)
+        } else {
+          onactivate(card, preview)
+        }
       }}
       oncontextmenu={(e) => oncardcontextmenu(e, card)}
     >
@@ -255,7 +516,11 @@
           {#if card.cardKind === 'presentation'}
             <Presentation size={14} strokeWidth={1.75} />
           {:else if card.cardKind === 'spreadsheet'}
-            <Table2 size={14} strokeWidth={1.75} />
+            {#if preview?.spreadsheet?.chart || card.target?.mode === 'chart' || card.target?.chartId}
+              <ChartColumn size={14} strokeWidth={1.75} />
+            {:else}
+              <Table2 size={14} strokeWidth={1.75} />
+            {/if}
           {:else if card.cardKind === 'media'}
             {#if (preview?.media?.mediaKind ?? card.target?.mediaKind) === 'audio'}
               <AudioLines size={14} strokeWidth={1.75} />
@@ -264,12 +529,25 @@
             {:else}
               <ImageIcon size={14} strokeWidth={1.75} />
             {/if}
-          {:else if card.cardKind === 'url'}
-            <Globe size={14} strokeWidth={1.75} />
+          {:else if card.cardKind === 'url' || card.cardKind === 'browser'}
+            {#if favicon && !brokenFavicons.has(favicon)}
+              <img
+                class="card-favicon"
+                src={favicon}
+                alt=""
+                width="14"
+                height="14"
+                draggable="false"
+                onerror={() => { brokenFavicons = new Set(brokenFavicons).add(favicon) }}
+              />
+            {:else}
+              <Globe size={14} strokeWidth={1.75} />
+            {/if}
           {:else}
             <FileText size={14} strokeWidth={1.75} />
           {/if}
         </span>
+
         <span
           class="card-title"
           dir="auto"
@@ -277,10 +555,190 @@
         >
           {title}
         </span>
-        {#if badge}
+
+        {#if card.cardKind === 'presentation' && preview?.presentation?.slides && preview.presentation.slides.length > 0 && !readOnly && onupdatetarget}
+          <div class="card-slide-nav" class:always-show={selected || isPopoverOpen}>
+            <button
+              type="button"
+              class="card-hdr-btn"
+              aria-label="Previous slide"
+              title="Previous slide"
+              onpointerdown={(e) => e.stopPropagation()}
+              onclick={(e) => { e.stopPropagation(); stepSlide(card, preview, -1) }}
+            >
+              <ChevronLeft size={13} strokeWidth={2} />
+            </button>
+            <button
+              type="button"
+              class="card-badge-btn card-pop-trigger"
+              aria-expanded={openPopover?.cardId === card.id && openPopover.kind === 'slide'}
+              title="Choose slide"
+              onpointerdown={(e) => e.stopPropagation()}
+              onclick={(e) => { e.stopPropagation(); togglePopover(card.id, 'slide') }}
+            >
+              {badge || `${(preview.presentation.slideIndex ?? 0) + 1} / ${preview.presentation.slideCount}`}
+            </button>
+            <button
+              type="button"
+              class="card-hdr-btn"
+              aria-label="Next slide"
+              title="Next slide"
+              onpointerdown={(e) => e.stopPropagation()}
+              onclick={(e) => { e.stopPropagation(); stepSlide(card, preview, 1) }}
+            >
+              <ChevronRight size={13} strokeWidth={2} />
+            </button>
+          </div>
+        {:else if card.cardKind === 'spreadsheet' && preview?.spreadsheet && ((preview.spreadsheet.sheetNames?.length ?? 0) > 1 || (preview.spreadsheet.charts?.length ?? 0) > 0) && !readOnly && onupdatetarget}
+          <div class="card-quick-controls" class:always-show={selected || isPopoverOpen}>
+            {#if (preview.spreadsheet.charts?.length ?? 0) > 0}
+              <button
+                type="button"
+                class="card-hdr-pill"
+                title={preview.spreadsheet.chart ? 'Switch to table view' : 'Switch to chart view'}
+                onpointerdown={(e) => e.stopPropagation()}
+                onclick={(e) => { e.stopPropagation(); toggleSpreadsheetMode(card, preview) }}
+              >
+                {#if preview.spreadsheet.chart}
+                  <Table2 size={11} strokeWidth={1.85} />
+                  <span>Table</span>
+                {:else}
+                  <ChartColumn size={11} strokeWidth={1.85} />
+                  <span>Chart</span>
+                {/if}
+              </button>
+            {/if}
+            <button
+              type="button"
+              class="card-badge-btn card-pop-trigger"
+              aria-expanded={openPopover?.cardId === card.id && openPopover.kind === 'sheet'}
+              title="Switch sheet or chart"
+              onpointerdown={(e) => e.stopPropagation()}
+              onclick={(e) => { e.stopPropagation(); togglePopover(card.id, 'sheet') }}
+            >
+              {preview.spreadsheet.sheetName || 'Sheet'}
+            </button>
+          </div>
+        {:else if card.cardKind === 'document' && (preview?.document?.headings?.length ?? 0) > 0 && !readOnly && onupdatetarget}
+          <button
+            type="button"
+            class="card-badge-btn card-pop-trigger"
+            aria-expanded={openPopover?.cardId === card.id && openPopover.kind === 'heading'}
+            title="Switch document section"
+            onpointerdown={(e) => e.stopPropagation()}
+            onclick={(e) => { e.stopPropagation(); togglePopover(card.id, 'heading') }}
+          >
+            <Hash size={11} strokeWidth={1.85} />
+            <span>{badge || 'Start'}</span>
+          </button>
+        {:else if (card.cardKind === 'url' || card.cardKind === 'browser')}
+          <div class="card-web-meta">
+            {#if liveTab}
+              <span class="live-tab-tag" title="Open in Browser">Live</span>
+            {/if}
+            {#if badge}
+              <span class="card-badge" dir="auto">{badge}</span>
+            {/if}
+          </div>
+        {:else if badge}
           <span class="card-badge" dir="auto">{badge}</span>
         {/if}
       </div>
+
+      {#if openPopover?.cardId === card.id && openPopover.kind === 'slide' && preview?.presentation?.slides}
+        <div
+          class="card-popover"
+          role="listbox"
+          tabindex="-1"
+          aria-label="Choose slide"
+          onpointerdown={(e) => e.stopPropagation()}
+        >
+          {#each preview.presentation.slides as slide (slide.id)}
+            {@const isCurrent = (preview.presentation.resolvedSlideId || card.target?.slideId) === slide.id}
+            <button
+              type="button"
+              class="card-pop-item"
+              class:active={isCurrent}
+              onclick={(e) => { e.stopPropagation(); pickSlide(card, slide) }}
+            >
+              <span class="pop-num">{slide.index + 1}.</span>
+              <span class="pop-label" dir="auto" lang={isThaanaText(slide.title) ? 'dv' : undefined}>
+                {slide.title || `Slide ${slide.index + 1}`}
+              </span>
+            </button>
+          {/each}
+        </div>
+      {:else if openPopover?.cardId === card.id && openPopover.kind === 'sheet' && preview?.spreadsheet}
+        <div
+          class="card-popover"
+          role="listbox"
+          tabindex="-1"
+          aria-label="Choose sheet or chart"
+          onpointerdown={(e) => e.stopPropagation()}
+        >
+          {#if preview.spreadsheet.sheetNames && preview.spreadsheet.sheetNames.length > 0}
+            <div class="pop-group-label">Sheets</div>
+            {#each preview.spreadsheet.sheetNames as sName (sName)}
+              <button
+                type="button"
+                class="card-pop-item"
+                class:active={!preview.spreadsheet.chart && preview.spreadsheet.sheetName === sName}
+                onclick={(e) => { e.stopPropagation(); pickSheet(card, sName) }}
+              >
+                <Table2 size={12} strokeWidth={1.75} />
+                <span class="pop-label" dir="auto">{sName}</span>
+              </button>
+            {/each}
+          {/if}
+          {#if preview.spreadsheet.charts && preview.spreadsheet.charts.length > 0}
+            <div class="pop-group-label">Charts</div>
+            {#each preview.spreadsheet.charts as ch (ch.id)}
+              <button
+                type="button"
+                class="card-pop-item"
+                class:active={preview.spreadsheet.chart?.chartId === ch.id}
+                onclick={(e) => { e.stopPropagation(); pickChart(card, ch) }}
+              >
+                <ChartColumn size={12} strokeWidth={1.75} />
+                <span class="pop-label" dir="auto">
+                  {ch.title || `${ch.type.toUpperCase()} (${ch.range})`}
+                </span>
+                <span class="pop-sub">{ch.sheetName}</span>
+              </button>
+            {/each}
+          {/if}
+        </div>
+      {:else if openPopover?.cardId === card.id && openPopover.kind === 'heading' && preview?.document?.headings}
+        <div
+          class="card-popover"
+          role="listbox"
+          tabindex="-1"
+          aria-label="Choose heading"
+          onpointerdown={(e) => e.stopPropagation()}
+        >
+          <button
+            type="button"
+            class="card-pop-item"
+            class:active={!card.target?.headingSlug}
+            onclick={(e) => { e.stopPropagation(); pickHeading(card, null) }}
+          >
+            <span class="pop-label">Document start</span>
+          </button>
+          {#each preview.document.headings as h (h.slug + ':' + h.line)}
+            <button
+              type="button"
+              class="card-pop-item"
+              class:active={card.target?.headingSlug === h.slug}
+              style:padding-inline-start={`${8 + Math.min(3, Math.max(0, h.level - 1)) * 10}px`}
+              onclick={(e) => { e.stopPropagation(); pickHeading(card, h) }}
+            >
+              <span class="pop-label" dir="auto" lang={isThaanaText(h.text) ? 'dv' : undefined}>
+                {h.text}
+              </span>
+            </button>
+          {/each}
+        </div>
+      {/if}
 
       <div class="card-body">
         {#if status === 'missing_source'}
@@ -325,7 +783,7 @@
           <div class="broken-state">
             <div class="broken-head">
               <TriangleExclamationPoint size={15} strokeWidth={1.75} />
-              <span>Linked target not found</span>
+              <span>{preview?.errorMessage || 'Linked target not found'}</span>
             </div>
             <div class="broken-actions">
               <button
@@ -338,14 +796,34 @@
                 <span>Open parent</span>
               </button>
               {#if !readOnly}
-                <button
-                  type="button"
-                  class="card-action-btn"
-                  onpointerdown={(e) => e.stopPropagation()}
-                  onclick={(e) => { e.stopPropagation(); oninspect(card, preview) }}
-                >
-                  <span>Choose target</span>
-                </button>
+                {#if card.cardKind === 'presentation' && (preview?.presentation?.slides?.length ?? 0) > 0 && onupdatetarget}
+                  <button
+                    type="button"
+                    class="card-action-btn card-pop-trigger"
+                    onpointerdown={(e) => e.stopPropagation()}
+                    onclick={(e) => { e.stopPropagation(); togglePopover(card.id, 'slide') }}
+                  >
+                    <span>Pick slide</span>
+                  </button>
+                {:else if card.cardKind === 'spreadsheet' && ((preview?.spreadsheet?.charts?.length ?? 0) > 0 || (preview?.spreadsheet?.sheetNames?.length ?? 0) > 0) && onupdatetarget}
+                  <button
+                    type="button"
+                    class="card-action-btn card-pop-trigger"
+                    onpointerdown={(e) => e.stopPropagation()}
+                    onclick={(e) => { e.stopPropagation(); togglePopover(card.id, 'sheet') }}
+                  >
+                    <span>Pick target</span>
+                  </button>
+                {:else}
+                  <button
+                    type="button"
+                    class="card-action-btn"
+                    onpointerdown={(e) => e.stopPropagation()}
+                    onclick={(e) => { e.stopPropagation(); oninspect(card, preview) }}
+                  >
+                    <span>Choose target</span>
+                  </button>
+                {/if}
               {/if}
             </div>
           </div>
@@ -363,7 +841,7 @@
               <SlideView
                 deck={preview.presentationDeck}
                 {slide}
-                width={Math.max(120, card.width)}
+                width={slideFitWidth(card, preview)}
                 media="static"
                 {mediaVersion}
               />
@@ -378,7 +856,7 @@
           {@const heading = preview?.document?.heading || card.target?.headingText || ''}
           {@const excerpt = preview?.document?.excerpt || card.description || ''}
           <div class="doc-body" data-selectable>
-            {#if heading}
+            {#if heading && !excerpt.trimStart().startsWith('#')}
               <div
                 class="doc-card-heading"
                 dir="auto"
@@ -388,15 +866,13 @@
               </div>
             {/if}
             {#if excerpt}
-              {#each excerpt.split(/\n+/) as para}
-                <p
-                  class="doc-card-excerpt"
-                  dir="auto"
-                  lang={isThaanaText(para) ? 'dv' : undefined}
-                >
-                  {para}
-                </p>
-              {/each}
+              <div
+                class="doc-card-markdown"
+                dir={preview?.document?.direction ?? 'auto'}
+                lang={isThaanaText(excerpt) ? 'dv' : undefined}
+              >
+                {@html renderMarkdown(excerpt, 'auto', true)}
+              </div>
             {:else if status === 'loading'}
               <div class="skeleton-lines">
                 <span class="skel" style:width="82%"></span>
@@ -408,7 +884,16 @@
             {/if}
           </div>
         {:else if card.cardKind === 'spreadsheet'}
-          {#if preview?.spreadsheet}
+          {#if preview?.spreadsheet?.chart}
+            {@const ch = preview.spreadsheet.chart}
+            <div class="chart-card-body">
+              <ChartView
+                data={{ labels: ch.labels, series: ch.series }}
+                type={ch.type as ChartType}
+                title={ch.title || ''}
+              />
+            </div>
+          {:else if preview?.spreadsheet}
             {@const sp = preview.spreadsheet}
             <div class="sheet-body">
               <table class="card-sheet" dir={sp.rtl ? 'rtl' : 'ltr'}>
@@ -494,10 +979,98 @@
               </button>
             </div>
           {/if}
-        {:else if card.cardKind === 'url'}
-          <div class="url-card-body" data-selectable>
-            <div class="url-card-host">{preview?.url?.host || badge || 'Web link'}</div>
-            <div class="url-card-href">{preview?.url?.url || card.url || ''}</div>
+        {:else if card.cardKind === 'url' || card.cardKind === 'browser'}
+          {@const snapSrc = snapshotSrcFor(card, preview)}
+          {@const excerpt = preview?.browser?.excerpt || preview?.url?.excerpt || card.target?.excerpt || card.description || ''}
+          {@const anchorColor = preview?.browser?.anchorColor || preview?.url?.anchorColor || card.target?.anchorColor || ''}
+          {@const annotationId = preview?.browser?.annotationId || preview?.url?.annotationId || card.target?.annotationId || ''}
+          {@const displayHref = preview?.browser?.url || preview?.url?.url || card.url || ''}
+          {@const displayHost = preview?.browser?.host || preview?.url?.host || badge || 'Web link'}
+          <div class="web-card-body" class:has-snapshot={Boolean(snapSrc)}>
+            {#if snapSrc}
+              <div class="web-snapshot-frame">
+                <img src={snapSrc} alt={title} draggable="false" />
+              </div>
+              {#if excerpt}
+                <div
+                  class="web-excerpt compact"
+                  style:--anchor-accent={anchorColor ? anchorColorCss(anchorColor) : undefined}
+                  class:has-anchor={Boolean(anchorColor)}
+                  dir="auto"
+                  lang={isThaanaText(excerpt) ? 'dv' : undefined}
+                  data-selectable
+                >
+                  {excerpt}
+                </div>
+              {/if}
+            {:else}
+              <div class="web-text-pane" data-selectable>
+                {#if excerpt}
+                  <blockquote
+                    class="web-excerpt"
+                    style:--anchor-accent={anchorColor ? anchorColorCss(anchorColor) : 'var(--accent-solid)'}
+                    class:has-anchor={true}
+                    dir="auto"
+                    lang={isThaanaText(excerpt) ? 'dv' : undefined}
+                  >
+                    {excerpt}
+                  </blockquote>
+                {/if}
+                <div class="url-card-host">{displayHost}</div>
+                {#if displayHref}
+                  <div class="url-card-href">{displayHref}</div>
+                {/if}
+                {#if preview?.browser?.nodeCount}
+                  <div class="web-trail-meta">
+                    {preview.browser.nodeCount} {preview.browser.nodeCount === 1 ? 'page' : 'pages'}
+                    {#if preview.browser.annotationCount}
+                      · {preview.browser.annotationCount} {preview.browser.annotationCount === 1 ? 'note' : 'notes'}
+                    {/if}
+                  </div>
+                {/if}
+              </div>
+            {/if}
+
+            <div class="web-card-actions" class:always-show={selected}>
+              {#if onopenbrowser}
+                <button
+                  type="button"
+                  class="card-action-btn"
+                  title="Open in Browser"
+                  onpointerdown={(e) => e.stopPropagation()}
+                  onclick={(e) => { e.stopPropagation(); onopenbrowser(card, preview) }}
+                >
+                  <ExternalLink size={11} strokeWidth={1.85} />
+                  <span>{annotationId ? 'Focus Note' : 'Open'}</span>
+                </button>
+              {/if}
+              {#if liveTab && onrefreshsnapshot && !readOnly}
+                <button
+                  type="button"
+                  class="card-action-btn"
+                  disabled={refreshingCardId === card.id}
+                  title="Refresh page snapshot from open Browser tab"
+                  onpointerdown={(e) => e.stopPropagation()}
+                  onclick={(e) => { e.stopPropagation(); void triggerRefreshSnapshot(card, liveTab.id) }}
+                >
+                  <Camera size={11} strokeWidth={1.85} />
+                  <span>{refreshingCardId === card.id ? 'Saving…' : 'Snapshot'}</span>
+                </button>
+              {/if}
+              {#if annotationId && !onopenbrowser}
+                <span class="annotation-pill">
+                  <MapPin size={11} strokeWidth={1.85} />
+                  <span>Note</span>
+                </span>
+              {/if}
+            </div>
+          </div>
+        {:else}
+          <div class="broken-state">
+            <div class="broken-head">
+              <FileText size={15} strokeWidth={1.75} />
+              <span>{card.title || card.cardKind}</span>
+            </div>
           </div>
         {/if}
       </div>
@@ -530,6 +1103,11 @@
     cursor: default;
   }
 
+  .canvas-card.popover-open {
+    overflow: visible;
+    z-index: 15;
+  }
+
   .card-overlay-layer.pass-through .canvas-card {
     pointer-events: none;
   }
@@ -551,11 +1129,13 @@
     flex: none;
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 6px;
     block-size: 34px;
-    padding: 0 12px;
+    padding: 0 10px;
     background: var(--chrome);
     border-block-end: 1px solid var(--line);
+    border-start-start-radius: inherit;
+    border-start-end-radius: inherit;
   }
 
   .card-kind-icon {
@@ -563,6 +1143,13 @@
     display: inline-flex;
     align-items: center;
     color: var(--muted);
+  }
+
+  .card-favicon {
+    inline-size: 14px;
+    block-size: 14px;
+    border-radius: 3px;
+    object-fit: contain;
   }
 
   .card-title {
@@ -586,12 +1173,189 @@
     white-space: nowrap;
   }
 
+  .card-web-meta {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    max-inline-size: 52%;
+  }
+
+  .live-tab-tag {
+    flex: none;
+    padding: 1px 5px;
+    border-radius: var(--r-chip);
+    background: var(--accent-tint);
+    color: var(--accent);
+    font-size: 10px;
+    font-weight: 600;
+    line-height: 1.3;
+    letter-spacing: 0.01em;
+  }
+
+  .card-slide-nav,
+  .card-quick-controls {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+  }
+
+  .card-slide-nav .card-hdr-btn {
+    opacity: 0;
+    transition: opacity 0.12s ease;
+  }
+
+  .canvas-card:hover .card-slide-nav .card-hdr-btn,
+  .card-slide-nav.always-show .card-hdr-btn {
+    opacity: 1;
+  }
+
+  .card-hdr-btn {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    inline-size: 20px;
+    block-size: 20px;
+    min-block-size: 20px;
+    padding: 0;
+    border: 0;
+    border-radius: var(--r-chip);
+    background: transparent;
+    color: var(--muted);
+    white-space: nowrap;
+  }
+
+  .card-hdr-btn:hover {
+    background: var(--hover);
+    color: var(--ink);
+  }
+
+  .card-hdr-pill,
+  .card-badge-btn {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    block-size: 21px;
+    min-block-size: 21px;
+    max-inline-size: 120px;
+    padding: 0 6px;
+    border: 1px solid transparent;
+    border-radius: var(--r-chip);
+    background: transparent;
+    color: var(--muted);
+    font-size: 11px;
+    font-weight: 500;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .card-hdr-pill {
+    border-color: var(--line);
+    background: var(--surface);
+    color: var(--ink);
+  }
+
+  .card-hdr-pill:hover,
+  .card-badge-btn:hover,
+  .card-badge-btn[aria-expanded='true'] {
+    background: var(--hover);
+    color: var(--ink);
+    border-color: var(--bezel);
+  }
+
+  .card-popover {
+    position: absolute;
+    inset-block-start: 36px;
+    inset-inline-end: 8px;
+    min-inline-size: 170px;
+    max-inline-size: min(260px, calc(100% - 16px));
+    max-block-size: 196px;
+    overflow-y: auto;
+    padding: 4px;
+    border: 1px solid var(--bezel);
+    border-radius: var(--r-control);
+    background: var(--elevated);
+    box-shadow: var(--raise-popover);
+    z-index: 30;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .pop-group-label {
+    flex: none;
+    padding: 4px 8px 2px;
+    font-size: 10px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--quiet);
+  }
+
+  .card-pop-item {
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 6px;
+    inline-size: 100%;
+    min-block-size: 26px;
+    padding: 4px 8px;
+    border: 0;
+    border-radius: var(--r-chip);
+    background: transparent;
+    color: var(--ink);
+    font-size: 12px;
+    text-align: start;
+    white-space: nowrap;
+  }
+
+  .card-pop-item:hover {
+    background: var(--hover);
+  }
+
+  .card-pop-item.active {
+    background: var(--selection);
+    color: var(--accent);
+    font-weight: 600;
+  }
+
+  .pop-num {
+    flex: none;
+    color: var(--quiet);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .pop-label {
+    flex: 1 1 auto;
+    min-inline-size: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .pop-sub {
+    flex: none;
+    font-size: 10.5px;
+    color: var(--quiet);
+  }
+
   .card-body {
     flex: 1 1 auto;
     min-block-size: 0;
     display: flex;
     flex-direction: column;
     overflow: hidden;
+    border-end-start-radius: inherit;
+    border-end-end-radius: inherit;
+  }
+
+  .card-body [data-selectable] {
+    cursor: text;
   }
 
   .presentation-body {
@@ -606,29 +1370,93 @@
 
   .doc-body {
     flex: 1 1 auto;
-    padding: 14px 16px;
+    min-block-size: 0;
+    padding: 12px 14px;
     display: flex;
     flex-direction: column;
-    gap: 8px;
-    overflow: hidden;
+    gap: 6px;
+    overflow-y: auto;
   }
 
   .doc-card-heading {
     font-family: var(--writing-font, Georgia, serif);
-    font-size: 17px;
+    font-size: 16px;
     font-weight: 700;
     line-height: 1.3;
     color: var(--ink);
   }
 
-  .doc-card-excerpt {
-    margin: 0;
+  .doc-card-markdown {
     font-family: var(--writing-font, Georgia, serif);
-    font-size: 13.5px;
+    font-size: 13px;
     line-height: 1.55;
+    color: var(--ink);
+  }
+
+  .doc-card-markdown :global(h1),
+  .doc-card-markdown :global(h2),
+  .doc-card-markdown :global(h3) {
+    margin: 0 0 6px;
+    font-size: 14.5px;
+    font-weight: 700;
+    line-height: 1.3;
+    color: var(--ink);
+  }
+
+  .doc-card-markdown :global(p) {
+    margin: 0 0 6px;
     color: var(--muted);
-    white-space: pre-wrap;
-    overflow: hidden;
+  }
+
+  .doc-card-markdown :global(ul),
+  .doc-card-markdown :global(ol) {
+    margin: 0 0 6px;
+    padding-inline-start: 18px;
+    color: var(--muted);
+  }
+
+  .doc-card-markdown :global(li) {
+    margin-block: 2px;
+  }
+
+  .doc-card-markdown :global(blockquote) {
+    margin: 4px 0 6px;
+    padding-inline-start: 10px;
+    border-inline-start: 2.5px solid var(--accent-solid);
+    color: var(--muted);
+  }
+
+  .doc-card-markdown :global(code) {
+    font-family: var(--mono-font);
+    font-size: 11.5px;
+    padding: 1px 4px;
+    border-radius: 4px;
+    background: var(--surface);
+    color: var(--ink);
+  }
+
+  .doc-card-markdown :global(pre) {
+    margin: 4px 0 6px;
+    padding: 7px 9px;
+    border-radius: var(--r-chip);
+    background: var(--surface);
+    overflow-x: auto;
+    font-family: var(--mono-font);
+    font-size: 11px;
+    direction: ltr;
+  }
+
+  .doc-card-markdown :global(table) {
+    border-collapse: collapse;
+    inline-size: 100%;
+    font-size: 11.5px;
+    margin-block: 4px;
+  }
+
+  .doc-card-markdown :global(th),
+  .doc-card-markdown :global(td) {
+    border: 1px solid var(--line);
+    padding: 3px 6px;
   }
 
   .doc-card-empty {
@@ -637,10 +1465,47 @@
     color: var(--quiet);
   }
 
+  .chart-card-body {
+    flex: 1 1 auto;
+    min-block-size: 0;
+    padding: 8px 10px 6px;
+    display: flex;
+    flex-direction: column;
+    background: var(--paper);
+    overflow: hidden;
+  }
+
+  .chart-card-body :global(.chart) {
+    flex: 1 1 auto;
+    min-block-size: 0;
+    block-size: 100%;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .chart-card-body :global(figcaption) {
+    flex: none;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .chart-card-body :global(svg) {
+    flex: 1 1 auto;
+    min-block-size: 0;
+    inline-size: 100%;
+    block-size: 100%;
+  }
+
+  .chart-card-body :global(.key) {
+    flex: none;
+  }
+
   .sheet-body {
     flex: 1 1 auto;
     min-block-size: 0;
-    overflow: hidden;
+    overflow: auto;
     background: var(--paper);
   }
 
@@ -781,58 +1646,143 @@
     white-space: nowrap;
   }
 
-  .url-card-body {
+  .web-card-body {
+    position: relative;
     flex: 1 1 auto;
+    min-block-size: 0;
+    display: flex;
+    flex-direction: column;
+    background: var(--paper);
+    overflow: hidden;
+  }
+
+  .web-snapshot-frame {
+    flex: 1 1 auto;
+    min-block-size: 0;
+    background: var(--surface);
+    overflow: hidden;
+  }
+
+  .web-snapshot-frame img {
+    display: block;
+    inline-size: 100%;
+    block-size: 100%;
+    object-fit: cover;
+    object-position: top center;
+  }
+
+  .web-text-pane {
+    flex: 1 1 auto;
+    min-block-size: 0;
     padding: 12px 14px;
     display: flex;
     flex-direction: column;
     justify-content: center;
-    gap: 4px;
+    gap: 5px;
+    overflow-y: auto;
+  }
+
+  .web-excerpt {
+    margin: 0;
+    font-size: 12.5px;
+    line-height: 1.45;
+    color: var(--ink);
+    overflow: hidden;
+    display: -webkit-box;
+    -webkit-line-clamp: 3;
+    -webkit-box-orient: vertical;
+  }
+
+  .web-excerpt.has-anchor {
+    padding-inline-start: 9px;
+    border-inline-start: 3px solid var(--anchor-accent, var(--warning));
+  }
+
+  .web-excerpt.compact {
+    flex: none;
+    padding: 6px 10px;
+    background: var(--chrome);
+    border-block-start: 1px solid var(--line);
+    -webkit-line-clamp: 2;
   }
 
   .url-card-host {
     font-size: 13px;
     font-weight: 600;
     color: var(--ink);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .url-card-href {
     font-family: var(--mono-font);
-    font-size: 11.5px;
-    color: var(--muted);
-    word-break: break-all;
+    font-size: 11px;
+    color: var(--quiet);
     overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .web-trail-meta {
+    font-size: 11px;
+    color: var(--quiet);
+  }
+
+  .web-card-actions {
+    position: absolute;
+    inset-block-end: 8px;
+    inset-inline-end: 8px;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    opacity: 0;
+    transition: opacity 0.12s ease;
+  }
+
+  .canvas-card:hover .web-card-actions,
+  .web-card-actions.always-show {
+    opacity: 1;
+  }
+
+  .annotation-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    padding: 2px 6px;
+    border-radius: var(--r-chip);
+    background: var(--elevated);
+    border: 1px solid var(--bezel);
+    font-size: 11px;
+    color: var(--muted);
   }
 
   .broken-state {
     flex: 1 1 auto;
+    padding: 12px;
     display: flex;
     flex-direction: column;
-    align-items: center;
     justify-content: center;
     gap: 10px;
-    padding: 14px;
-    text-align: center;
-    background: color-mix(in srgb, var(--surface) 55%, var(--paper));
+    background: var(--surface);
   }
 
   .broken-head {
-    display: inline-flex;
+    display: flex;
     align-items: center;
-    gap: 6px;
+    gap: 7px;
     font-size: 12.5px;
     font-weight: 500;
-    color: var(--muted);
+    color: var(--ink);
   }
 
   .broken-head :global(svg) {
+    flex: none;
     color: var(--warning);
   }
 
   .broken-actions {
     display: flex;
-    align-items: center;
-    justify-content: center;
     flex-wrap: wrap;
     gap: 6px;
   }
@@ -843,32 +1793,36 @@
     align-items: center;
     justify-content: center;
     gap: 4px;
-    min-block-size: 26px;
-    block-size: 26px;
-    padding: 0 9px;
-    border: 1px solid var(--line);
+    min-block-size: 24px;
+    block-size: 24px;
+    padding: 0 8px;
+    border: 1px solid var(--bezel);
     border-radius: var(--r-chip);
     background: var(--elevated);
     color: var(--ink);
-    font-size: 11.5px;
+    font-size: 11px;
     font-weight: 500;
     white-space: nowrap;
+    box-shadow: var(--raise-1);
   }
 
-  .card-action-btn:hover {
+  .card-action-btn:hover:not(:disabled) {
     background: var(--hover);
+    border-color: var(--accent-solid);
   }
 
   .card-action-btn.danger {
     color: var(--danger);
   }
 
-  .card-action-btn.danger:hover {
+  .card-action-btn.danger:hover:not(:disabled) {
     background: var(--danger-tint);
+    border-color: var(--danger);
   }
 
   .skeleton-lines {
-    padding: 16px;
+    flex: 1 1 auto;
+    padding: 14px 16px;
     display: flex;
     flex-direction: column;
     gap: 10px;
@@ -877,7 +1831,7 @@
   .skel {
     display: block;
     block-size: 9px;
-    border-radius: 4px;
-    background: var(--surface);
+    border-radius: 5px;
+    background: var(--line);
   }
 </style>

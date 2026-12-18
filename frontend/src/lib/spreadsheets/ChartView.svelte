@@ -17,6 +17,17 @@
   const slices = $derived(type === 'pie' ? pieSlices(data, 120, height / 2, 96) : [])
   const short = (n: number) => Math.abs(n) >= 1e6 ? (n / 1e6).toPrecision(3) + 'M' : Math.abs(n) >= 1e3 ? (n / 1e3).toPrecision(3) + 'k' : String(n)
   const labelEvery = $derived(Math.ceil(count / 12))
+  const segmenter = typeof Intl !== 'undefined' && 'Segmenter' in Intl
+    ? new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+    : null
+  function truncateGraphemes(text: string, max: number): string {
+    if (!text) return ''
+    const graphemes = segmenter
+      ? Array.from(segmenter.segment(text), s => s.segment)
+      : Array.from(text)
+    if (graphemes.length <= max) return text
+    return graphemes.slice(0, Math.max(1, max - 1)).join('') + '…'
+  }
 </script>
 
 <figure class="chart">
@@ -28,7 +39,7 @@
       {/each}
       {#each slices.slice(0, 10) as slice, i (i)}
         <rect x="236" y={20 + i * 20} width="10" height="10" rx="2" fill={CHART_COLORS[i % CHART_COLORS.length]} />
-        <text x="252" y={29 + i * 20} class="legend">{slice.label.slice(0, 22)}</text>
+        <text x="252" y={29 + i * 20} class="legend">{truncateGraphemes(slice.label, 22)}</text>
       {/each}
     {:else}
       {#each scale.ticks as t (t)}
@@ -37,7 +48,7 @@
       {/each}
       {#each data.labels as label, i (i)}
         {#if i % labelEvery === 0}
-          <text x={pad.start + band * i + band / 2} y={height - pad.bottom + 16} text-anchor="middle" class="tick">{label.slice(0, 10)}</text>
+          <text x={pad.start + band * i + band / 2} y={height - pad.bottom + 16} text-anchor="middle" class="tick">{truncateGraphemes(label, 10)}</text>
         {/if}
       {/each}
       {#each data.series as series, s (s)}

@@ -51,6 +51,7 @@ func followCoordinates(tool string, raw json.RawMessage, redact func(string) str
 		Position   *int   `json:"position,omitempty"`
 		Sheet      string `json:"sheet,omitempty"`
 		Range      string `json:"range,omitempty"`
+		ChartID    string `json:"chartId,omitempty"`
 		From       *int   `json:"from,omitempty"`
 		Operations []struct {
 			Ref  string `json:"ref,omitempty"`
@@ -68,6 +69,24 @@ func followCoordinates(tool string, raw json.RawMessage, redact func(string) str
 		var rename struct{ Name string }
 		if json.Unmarshal(raw, &rename) == nil && rename.Name != "" {
 			args.Sheet = rename.Name
+		}
+	}
+	if tool == "edzet_create_canvas" && args.ObjectID == "" && args.FrameID == "" {
+		var createArgs struct {
+			Objects []struct {
+				ID      string `json:"id"`
+				FrameID string `json:"frameId"`
+			} `json:"objects"`
+		}
+		if json.Unmarshal(raw, &createArgs) == nil {
+			for _, obj := range createArgs.Objects {
+				if args.ObjectID == "" && obj.ID != "" {
+					args.ObjectID = obj.ID
+				}
+				if args.FrameID == "" && obj.FrameID != "" {
+					args.FrameID = obj.FrameID
+				}
+			}
 		}
 	}
 	if tool == "edzet_edit_canvas" && args.ObjectID == "" && args.FrameID == "" {

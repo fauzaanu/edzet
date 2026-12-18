@@ -23,6 +23,8 @@ export interface ItemRef {
   position?: number
   /** An A1 range, without its sheet prefix. */
   range?: string
+  /** A spreadsheet chart by its ID. */
+  chartId?: string
   /** A canvas object by its ID. */
   objectId?: string
   /** A canvas frame by its ID. */
@@ -53,7 +55,7 @@ export interface CallTarget {
 
 const writeTool = /^edzet_(update|edit|create|delete|restore|import|apply|duplicate|move|reorder|batch|toggle|enable|disable|reload|call_plugin|set_slide|add_slide|set_presentation_sections|write_range|add_sheet|rename_sheet|set_sheet_rtl|set_document_meta|convert_to_merge_fields|configure_merge)/
 const presentationTool = /^edzet_(get_presentation|check_presentation|render_slide|get_slide|set_slide|set_slide_notes|add_slide|delete_slide|reorder_slides|update_presentation_theme|set_presentation_sections|export_presentation)$/
-const spreadsheetTool = /^edzet_(list_sheets|read_range|write_range|add_sheet|rename_sheet|delete_sheet|set_sheet_rtl|export_spreadsheet)$/
+const spreadsheetTool = /^edzet_(list_sheets|list_charts|read_range|write_range|add_sheet|rename_sheet|delete_sheet|set_sheet_rtl|export_spreadsheet)$/
 const canvasTool = /^edzet_(get_canvas|edit_canvas)$/
 const createTools: Record<string, ItemKind> = {
   edzet_create_presentation: 'presentation',
@@ -232,8 +234,9 @@ function sheetRef(toolName: string, args: Json | undefined): ItemRef | undefined
   const split = text(args?.range) ? splitRange(String(args?.range)) : undefined
   const sheet = text(args?.sheet) ?? split?.sheet
   const range = split?.range || undefined
-  if (!sheet && !range) return undefined
-  return { ...(sheet && { sheet }), ...(range && { range }) }
+  const chartId = text(args?.chartId)
+  if (!sheet && !range && !chartId) return undefined
+  return { ...(sheet && { sheet }), ...(range && { range }), ...(chartId && { chartId }) }
 }
 
 function canvasRef(args: Json | undefined): ItemRef | undefined {

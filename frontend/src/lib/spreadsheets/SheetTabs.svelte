@@ -6,7 +6,13 @@
   import Popover from '../components/Popover.svelte'
   import type { SheetController } from './controller.svelte'
 
-  let { ctl, onselect, glow }: { ctl: SheetController; onselect: () => void; glow?: Map<number, 'read' | 'write'> } = $props()
+  let { ctl, onselect, glow, documentId = '', documentTitle = '' }: {
+    ctl: SheetController
+    onselect: () => void
+    glow?: Map<number, 'read' | 'write'>
+    documentId?: string
+    documentTitle?: string
+  } = $props()
 
   let renaming = $state<number | null>(null)
   let draft = $state('')
@@ -86,7 +92,17 @@
         <button type="button" class="tab" class:ai-glow={glow?.has(index)} data-ai={glow?.get(index)} role="tab" data-tab={index} aria-selected={index === ctl.sheetIndex} tabindex={index === ctl.sheetIndex ? 0 : -1}
           draggable={!ctl.locked} title="Double-click to rename; Alt+arrow keys to move"
           onclick={() => { ctl.selectSheet(index); onselect() }} ondblclick={() => void startRename(index)} onkeydown={event => keydown(event, index)}
-          ondragstart={event => { dragFrom = index; event.dataTransfer?.setData('text/plain', sheet.name) }}
+          ondragstart={event => {
+            dragFrom = index
+            event.dataTransfer?.setData('text/plain', sheet.name)
+            if (documentId) {
+              event.dataTransfer?.setData('application/x-edzet-sheet', JSON.stringify({
+                docId: documentId,
+                sheetName: sheet.name,
+                title: documentTitle || sheet.name,
+              }))
+            }
+          }}
           ondragover={event => { if (dragFrom !== null) event.preventDefault() }}
           ondrop={event => { event.preventDefault(); if (dragFrom !== null) ctl.moveSheet(dragFrom, index); dragFrom = null }}
           ondragend={() => { dragFrom = null }}>

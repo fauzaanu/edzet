@@ -259,6 +259,44 @@ func (w *Workspace) ListSheets(ctx context.Context, id string) ([]spreadsheets.S
 	return wb.SheetInfos(), doc.Version, nil
 }
 
+// SpreadsheetChartInfo summarizes one chart inside a spreadsheet workbook.
+type SpreadsheetChartInfo struct {
+	ID        string `json:"id"`
+	SheetName string `json:"sheetName"`
+	Type      string `json:"type"`
+	Range     string `json:"range"`
+	Title     string `json:"title,omitempty"`
+}
+
+// ListCharts lists all charts across a spreadsheet's sheets (or one sheet when
+// sheetName is non-empty), along with the workbook version.
+func (w *Workspace) ListCharts(ctx context.Context, id, sheetName string) ([]SpreadsheetChartInfo, int, error) {
+	doc, wb, err := w.spreadsheet(ctx, id)
+	if err != nil {
+		return nil, 0, err
+	}
+	filter := strings.TrimSpace(sheetName)
+	charts := make([]SpreadsheetChartInfo, 0)
+	for _, sheet := range wb.Sheets {
+		if sheet == nil {
+			continue
+		}
+		if filter != "" && !strings.EqualFold(sheet.Name, filter) {
+			continue
+		}
+		for _, ch := range sheet.Charts {
+			charts = append(charts, SpreadsheetChartInfo{
+				ID:        ch.ID,
+				SheetName: sheet.Name,
+				Type:      ch.Type,
+				Range:     ch.Range,
+				Title:     ch.Title,
+			})
+		}
+	}
+	return charts, doc.Version, nil
+}
+
 // RangeResult is a range read with the version it was read at.
 type RangeResult struct {
 	spreadsheets.RangeRead

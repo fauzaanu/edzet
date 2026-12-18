@@ -40,6 +40,25 @@ func TestCanvasMCPToolsAndLiveFollowing(t *testing.T) {
 	if strings.Contains(first.Arguments, "Secret Sticky") || strings.Contains(first.Arguments, "Private Frame") {
 		t.Fatalf("create_canvas follow leaked content: %s", first.Arguments)
 	}
+	if !strings.Contains(first.Arguments, `"f1"`) {
+		t.Fatalf("create_canvas follow should forward first objectId/frameId: %s", first.Arguments)
+	}
+
+	// 1b. list_canvases discovers the created board.
+	var listed struct {
+		Items []struct {
+			ID          string `json:"id"`
+			ObjectCount int    `json:"objectCount"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(successful(t, session, "list_canvases", `{}`), &listed); err != nil {
+		t.Fatal(err)
+	}
+	<-events
+	<-events
+	if len(listed.Items) != 1 || listed.Items[0].ID != created.ID || listed.Items[0].ObjectCount != 3 {
+		t.Fatalf("list_canvases = %+v", listed)
+	}
 
 	// 2. Get canvas omits stroke points by default and includes them when includePoints=true.
 	var gotDefault canvasSummaryResult
@@ -53,11 +72,13 @@ func TestCanvasMCPToolsAndLiveFollowing(t *testing.T) {
 	}
 
 	var gotPoints canvasSummaryResult
-	if err := json.Unmarshal(successful(t, session, "get_canvas", `{"id":"`+created.ID+`","includePoints":true}`), &gotPoints); err != nil {
+	if err := json.Unmarshal(successful(t, session, "get_canvas", `{"id":"`+created.ID+`","includePoints":true,"objectId":"n1"}`), &gotPoints); err != nil {
 		t.Fatal(err)
 	}
-	<-events
-	<-events
+	getStart, _ := <-events, <-events
+	if !strings.Contains(getStart.Arguments, `"objectId"`) || !strings.Contains(getStart.Arguments, `"n1"`) {
+		t.Fatalf("get_canvas follow missing objectId: %s", getStart.Arguments)
+	}
 	if len(gotPoints.Objects[2].Points) != 2 {
 		t.Fatalf("expected stroke points included, got %+v", gotPoints.Objects[2].Points)
 	}
@@ -117,8 +138,8 @@ func TestCanvasMCPToolsAndLiveFollowing(t *testing.T) {
 	if err := json.Unmarshal(successful(t, searchSession, "search_tools", `{"category":"canvas"}`), &catRes); err != nil {
 		t.Fatal(err)
 	}
-	if catRes.TotalTools != 3 {
-		t.Fatalf("expected 3 tools in canvas category, got %+v", catRes)
+	if catRes.TotalTools != 4 {
+		t.Fatalf("expected 4 tools in canvas category, got %+v", catRes)
 	}
 	_ = workspace
 }

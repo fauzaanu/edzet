@@ -1,10 +1,14 @@
 <script lang="ts">
+  import { onDestroy, untrack } from 'svelte'
   import {
     AudioLines,
+    ChartColumn,
     Check,
     FileText,
     Film,
+    Globe,
     Image as ImageIcon,
+    Link2,
     Loader,
     Presentation,
     Search,
@@ -12,11 +16,14 @@
     TriangleExclamationPoint,
     Upload,
   } from '@lucide/svelte'
-  import { DocumentKind, type Document, type MediaItem } from '../api/workspace'
-  import { listMedia } from '../api/presentations'
+  import * as WorkspaceService from '../../../bindings/edzet/internal/desktop/workspaceservice'
+  import type { BrowserTab } from '../api/browser'
   import { errorMessage } from '../api/errors'
-  import { encodeMediaPath, mediaKind as detectMediaKind } from '../media'
+  import { listMedia } from '../api/presentations'
+  import { DocumentKind, type Document, type MediaItem } from '../api/workspace'
   import Modal from '../components/Modal.svelte'
+  import { encodeMediaPath, mediaKind as detectMediaKind } from '../media'
+  import { browserStore } from '../stores/browser.svelte'
   import { studio } from '../stores/workspace.svelte'
   import {
     importJSONCanvas,
@@ -27,7 +34,17 @@
   import { isThaanaText } from './geometry'
   import type { CardTarget } from './types'
 
-  type InsertTab = 'document' | 'presentation' | 'spreadsheet' | 'media' | 'import'
+  export type InsertTab = 'document' | 'presentation' | 'spreadsheet' | 'browser' | 'media' | 'import'
+
+  export interface InsertCardPayload {
+    cardKind: 'document' | 'presentation' | 'spreadsheet' | 'media' | 'url' | 'browser'
+    docId?: string
+    asset?: string
+    url?: string
+    description?: string
+    title: string
+    target?: CardTarget
+  }
 
   interface Props {
     projectId: string
@@ -36,13 +53,8 @@
     mode?: 'insert' | 'relink'
     initialTab?: InsertTab
     onclose: () => void
-    oninsert: (item: {
-      cardKind: 'document' | 'presentation' | 'spreadsheet' | 'media'
-      docId?: string
-      asset?: string
-      title: string
-      target?: CardTarget
-    }) => void
+    oninsert: (item: InsertCardPayload) => void
+    oninsertmany?: (items: InsertCardPayload[]) => void
     onimported?: (docId: string) => void
   }
 
@@ -54,6 +66,7 @@
     initialTab = 'document',
     onclose,
     oninsert,
+    oninsertmany,
     onimported,
   }: Props = $props()
 
@@ -61,20 +74,51 @@
   let search = $state('')
   let mediaItems = $state<MediaItem[]>([])
   let loadingMedia = $state(false)
+  let mediaAttempted = $state(false)
   let mediaError = $state('')
+  let uploadingMedia = $state(false)
+  let mediaUploadEl = $state<HTMLInputElement | null>(null)
 
-  // Selected document/media item before confirming insert
+  // Modal lifecycle and async selection guards
+  let closed = false
+  let disposed = false
+  let selectRequestId = 0
+
+  onDestroy(() => {
+    closed = true
+    disposed = true
+    selectRequestId++
+  })
+
+  function closeModal() {
+    if (closed) return
+    closed = true
+    selectRequestId++
+    onclose()
+  }
+
+  // Selected document / media / browser tab before confirming insert
   let selectedDocId = $state<string | null>(null)
   let selectedMediaPath = $state<string | null>(null)
+  let browserSubMode = $state<'tabs' | 'trails' | 'url'>('tabs')
+  let selectedBrowserTabId = $state<string | null>(null)
+  let selectedTrailNodeId = $state('')
+  let selectedAnnotationId = $state('')
+  let manualUrl = $state('')
+  let manualTitle = $state('')
+  let manualDesc = $state('')
+  let capturingTab = $state(false)
 
   // Target options for selected document
   let targetOptions = $state<CardTargetOptions | null>(null)
   let loadingTargets = $state(false)
   let targetMode = $state<'default' | 'slide' | 'heading'>('default')
-  let selectedSlideId = $state('')
+  let selectedSlideIds = $state<string[]>([])
   let selectedHeadingSlug = $state('')
+  let sheetInsertMode = $state<'range' | 'chart'>('range')
   let selectedSheetName = $state('')
   let rangeRef = $state('')
+  let selectedChartId = $state('')
 
   // JSON Canvas import state
   let importTitle = $state('')
@@ -87,6 +131,10 @@
 
   $effect(() => {
     activeTab = mode === 'relink' && initialTab === 'import' ? 'document' : initialTab
+    if (initialTab === 'browser' && browserStore.tabs.length === 0) {
+      const hasTrailFiles = studio.documents.some(d => d.kind === DocumentKind.DocumentBrowser)
+      browserSubMode = hasTrailFiles ? 'trails' : 'url'
+    }
   })
 
   function isPlainDocument(doc: Document): boolean {
@@ -102,14 +150,24 @@
     const q = search.trim().toLowerCase()
     return studio.documents.filter(doc => {
       if (doc.id === currentDocumentId) return false
-      if (doc.kind === DocumentKind.DocumentCanvas || doc.kind === DocumentKind.DocumentBrowser) {
-        return false
-      }
+      if (doc.kind === DocumentKind.DocumentCanvas) return false
       if (activeTab === 'document' && !isPlainDocument(doc)) return false
       if (activeTab === 'presentation' && doc.kind !== DocumentKind.DocumentPresentation) return false
       if (activeTab === 'spreadsheet' && doc.kind !== DocumentKind.DocumentSpreadsheet) return false
+      if (activeTab === 'browser' && doc.kind !== DocumentKind.DocumentBrowser) return false
       if (q && !(doc.title || '').toLowerCase().includes(q)) return false
       return true
+    })
+  })
+
+  const filteredTabs = $derived.by(() => {
+    const q = search.trim().toLowerCase()
+    return browserStore.tabs.filter(tab => {
+      if (!q) return true
+      return (
+        (tab.title || '').toLowerCase().includes(q) ||
+        (tab.url || '').toLowerCase().includes(q)
+      )
     })
   })
 
@@ -131,83 +189,168 @@
     selectedMediaPath ? mediaItems.find(m => m.path === selectedMediaPath) ?? null : null,
   )
 
-  async function ensureMediaLoaded() {
-    if (loadingMedia) return
+  const selectedBrowserTab = $derived<BrowserTab | null>(
+    selectedBrowserTabId ? browserStore.tabs.find(t => t.id === selectedBrowserTabId) ?? null : null,
+  )
+
+  async function ensureMediaLoaded(force = false) {
+    if (loadingMedia || (!force && mediaAttempted) || disposed) return
     loadingMedia = true
+    mediaAttempted = true
     mediaError = ''
     try {
-      mediaItems = await listMedia()
+      const items = await listMedia()
+      if (disposed) return
+      mediaItems = items
     } catch (cause) {
+      if (disposed) return
       mediaError = errorMessage(cause)
     } finally {
-      loadingMedia = false
+      if (!disposed) loadingMedia = false
     }
   }
 
   $effect(() => {
-    if (activeTab === 'media' && mediaItems.length === 0 && !loadingMedia) {
-      void ensureMediaLoaded()
+    if (activeTab === 'media' && !mediaAttempted && !loadingMedia) {
+      untrack(() => void ensureMediaLoaded())
     }
   })
 
-  async function selectDocument(doc: Document) {
+  async function selectDocument(doc: Document): Promise<boolean> {
+    const reqId = ++selectRequestId
     selectedDocId = doc.id
     selectedMediaPath = null
+    selectedBrowserTabId = null
     targetOptions = null
     targetMode = 'default'
-    selectedSlideId = ''
+    selectedSlideIds = []
     selectedHeadingSlug = ''
+    sheetInsertMode = 'range'
     selectedSheetName = ''
     rangeRef = ''
+    selectedChartId = ''
+    selectedTrailNodeId = ''
+    selectedAnnotationId = ''
     loadingTargets = true
     try {
       const opts = await listCardTargets(doc.id)
-      if (selectedDocId !== doc.id) return
+      if (closed || disposed || selectRequestId !== reqId || selectedDocId !== doc.id) return false
       targetOptions = opts
       if (opts.sheets && opts.sheets.length > 0) {
         selectedSheetName = opts.sheets[0].name
         rangeRef = opts.sheets[0].usedRange || 'A1:E10'
       }
+      if (opts.charts && opts.charts.length > 0) {
+        selectedChartId = opts.charts[0].id
+      }
+      return true
     } catch {
-      if (selectedDocId === doc.id) targetOptions = null
+      if (closed || disposed || selectRequestId !== reqId || selectedDocId !== doc.id) return false
+      targetOptions = null
+      return true
     } finally {
-      if (selectedDocId === doc.id) loadingTargets = false
+      if (!disposed && selectRequestId === reqId && selectedDocId === doc.id) loadingTargets = false
     }
   }
 
+  async function confirmDocumentInsert(doc: Document) {
+    const isCurrent = await selectDocument(doc)
+    if (!isCurrent || closed || disposed) return
+    if (activeTab === 'media' || activeTab === 'import') return
+    if (selectedDocId !== doc.id) return
+    await handleConfirmInsert()
+  }
+
   function selectMedia(item: MediaItem) {
+    selectRequestId++
     selectedMediaPath = item.path
     selectedDocId = null
+    selectedBrowserTabId = null
     targetOptions = null
+    loadingTargets = false
   }
 
   function switchTab(tab: InsertTab) {
+    selectRequestId++
     activeTab = tab
     selectedDocId = null
     selectedMediaPath = null
+    selectedBrowserTabId = null
     targetOptions = null
+    loadingTargets = false
+    if (tab === 'browser') {
+      if (browserStore.tabs.length > 0) browserSubMode = 'tabs'
+      else if (studio.documents.some(d => d.kind === DocumentKind.DocumentBrowser)) browserSubMode = 'trails'
+      else browserSubMode = 'url'
+    }
+  }
+
+  function toggleSlideSelection(slideId: string) {
+    if (mode === 'relink') {
+      targetMode = 'slide'
+      selectedSlideIds = [slideId]
+      return
+    }
+    if (selectedSlideIds.includes(slideId)) {
+      selectedSlideIds = selectedSlideIds.filter(id => id !== slideId)
+      if (selectedSlideIds.length === 0) targetMode = 'default'
+    } else {
+      targetMode = 'slide'
+      selectedSlideIds = [...selectedSlideIds, slideId]
+    }
+  }
+
+  function selectAllSlides() {
+    const all = (targetOptions?.slides ?? []).map(s => s.id)
+    if (all.length === 0) return
+    targetMode = 'slide'
+    selectedSlideIds = all
   }
 
   function buildTargetForDoc(doc: Document): CardTarget | undefined {
     if (doc.kind === DocumentKind.DocumentPresentation) {
-      if (targetMode === 'slide' && selectedSlideId) {
-        const slide = targetOptions?.slides?.find(s => s.id === selectedSlideId)
+      if (targetMode === 'slide' && selectedSlideIds.length > 0) {
+        const sid = selectedSlideIds[0]
+        const slide = targetOptions?.slides?.find(s => s.id === sid)
         return {
           mode: 'slide',
-          slideId: selectedSlideId,
+          slideId: sid,
           slideTitle: slide?.title || undefined,
         }
       }
       return { mode: 'cover' }
     }
     if (doc.kind === DocumentKind.DocumentSpreadsheet) {
+      if (sheetInsertMode === 'chart' && selectedChartId) {
+        const ch = targetOptions?.charts?.find(c => c.id === selectedChartId)
+        return {
+          mode: 'chart',
+          sheetName: ch?.sheetName || selectedSheetName || undefined,
+          chartId: selectedChartId,
+          rangeRef: ch?.range || undefined,
+        }
+      }
       if (selectedSheetName) {
         return {
+          mode: 'range',
           sheetName: selectedSheetName,
           rangeRef: rangeRef.trim() || undefined,
         }
       }
       return undefined
+    }
+    if (doc.kind === DocumentKind.DocumentBrowser) {
+      const ann = targetOptions?.annotations?.find(a => a.id === selectedAnnotationId)
+      const nodeId = selectedTrailNodeId || ann?.nodeId || ''
+      return {
+        browserDocId: doc.id,
+        ...(nodeId ? { trailNodeId: nodeId } : {}),
+        ...(ann ? {
+          annotationId: ann.id,
+          excerpt: ann.quote || ann.body || undefined,
+          anchorColor: ann.color || undefined,
+        } : {}),
+      }
     }
     if (targetMode === 'heading' && selectedHeadingSlug) {
       const heading = targetOptions?.headings?.find(h => h.slug === selectedHeadingSlug)
@@ -220,23 +363,119 @@
     return { mode: 'start' }
   }
 
-  function handleConfirmInsert() {
+  function normalizeManualUrl(raw: string): string {
+    const trimmed = raw.trim()
+    if (!trimmed) return ''
+    if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)) return trimmed
+    return `https://${trimmed}`
+  }
+
+  async function handleConfirmInsert() {
+    if (closed || disposed || capturingTab) return
+
+    if (activeTab === 'browser') {
+      if (browserSubMode === 'tabs' && selectedBrowserTab) {
+        capturingTab = true
+        try {
+          const snapAsset = await browserStore.saveTabSnapshotToVault(selectedBrowserTab.id)
+          if (closed || disposed) return
+          const tabUrl = selectedBrowserTab.url || ''
+          let fallbackTitle = selectedBrowserTab.title || tabUrl || 'Browser tab'
+          if (!selectedBrowserTab.title && tabUrl) {
+            try { fallbackTitle = new URL(tabUrl).host } catch { /* keep */ }
+          }
+          oninsert({
+            cardKind: 'url',
+            url: tabUrl,
+            title: fallbackTitle,
+            target: {
+              ...(selectedBrowserTab.documentId ? { browserDocId: selectedBrowserTab.documentId } : {}),
+              ...(selectedBrowserTab.faviconUrl ? { faviconUrl: selectedBrowserTab.faviconUrl } : {}),
+              ...(snapAsset ? { snapshotAsset: snapAsset, capturedAt: new Date().toISOString() } : {}),
+            },
+          })
+          closeModal()
+        } finally {
+          if (!disposed) capturingTab = false
+        }
+        return
+      }
+
+      if (browserSubMode === 'url') {
+        const cleanUrl = normalizeManualUrl(manualUrl)
+        if (!cleanUrl) return
+        let hostTitle = manualTitle.trim()
+        if (!hostTitle) {
+          try { hostTitle = new URL(cleanUrl).host || cleanUrl } catch { hostTitle = cleanUrl }
+        }
+        oninsert({
+          cardKind: 'url',
+          url: cleanUrl,
+          title: hostTitle,
+          description: manualDesc.trim() || undefined,
+        })
+        closeModal()
+        return
+      }
+    }
+
     if (selectedDoc) {
-      const cardKind =
+      if (
+        selectedDoc.kind === DocumentKind.DocumentPresentation &&
+        mode === 'insert' &&
+        targetMode === 'slide' &&
+        selectedSlideIds.length > 1 &&
+        oninsertmany
+      ) {
+        const slides = targetOptions?.slides ?? []
+        const items: InsertCardPayload[] = selectedSlideIds.map(sid => {
+          const slide = slides.find(s => s.id === sid)
+          return {
+            cardKind: 'presentation',
+            docId: selectedDoc.id,
+            title: slide?.title || selectedDoc.title || 'Untitled',
+            target: {
+              mode: 'slide',
+              slideId: sid,
+              slideTitle: slide?.title || undefined,
+            },
+          }
+        })
+        oninsertmany(items)
+        closeModal()
+        return
+      }
+
+      const cardKind: InsertCardPayload['cardKind'] =
         selectedDoc.kind === DocumentKind.DocumentPresentation
           ? 'presentation'
           : selectedDoc.kind === DocumentKind.DocumentSpreadsheet
             ? 'spreadsheet'
-            : 'document'
+            : selectedDoc.kind === DocumentKind.DocumentBrowser
+              ? 'browser'
+              : 'document'
+
+      let cardUrl: string | undefined
+      let cardTitle = selectedDoc.title || 'Untitled'
+      if (cardKind === 'browser') {
+        const node = targetOptions?.trailNodes?.find(n => n.id === selectedTrailNodeId)
+          ?? targetOptions?.trailNodes?.find(n => n.active)
+          ?? targetOptions?.trailNodes?.[0]
+        if (node?.url) cardUrl = node.url
+        if (selectedTrailNodeId && node?.title) cardTitle = node.title
+      }
+
       oninsert({
         cardKind,
         docId: selectedDoc.id,
-        title: selectedDoc.title || 'Untitled',
+        url: cardUrl,
+        title: cardTitle,
         target: buildTargetForDoc(selectedDoc),
       })
-      onclose()
+      closeModal()
       return
     }
+
     if (selectedMedia) {
       const kind = detectMediaKind(selectedMedia.name) || 'image'
       const assetPath = selectedMedia.path.startsWith('assets/')
@@ -248,7 +487,7 @@
         title: selectedMedia.name,
         target: { mediaKind: kind },
       })
-      onclose()
+      closeModal()
     }
   }
 
@@ -256,6 +495,39 @@
     selectedSheetName = name
     const sheet = targetOptions?.sheets?.find(s => s.name === name)
     if (sheet?.usedRange) rangeRef = sheet.usedRange
+  }
+
+  async function readBase64(file: File): Promise<string> {
+    const buf = new Uint8Array(await file.arrayBuffer())
+    let binary = ''
+    for (let i = 0; i < buf.length; i += 0x8000) {
+      binary += String.fromCharCode(...buf.subarray(i, i + 0x8000))
+    }
+    return btoa(binary)
+  }
+
+  async function handleMediaUpload(event: Event) {
+    const input = event.currentTarget as HTMLInputElement
+    const file = input.files?.[0]
+    input.value = ''
+    if (!file || uploadingMedia) return
+    uploadingMedia = true
+    mediaError = ''
+    try {
+      const b64 = await readBase64(file)
+      const importedPath = await WorkspaceService.ImportMediaBytes(file.name, b64)
+      if (disposed) return
+      await ensureMediaLoaded(true)
+      if (disposed) return
+      const match = mediaItems.find(m => m.path === importedPath || `assets/${m.name}` === importedPath)
+      if (match) {
+        selectMedia(match)
+      }
+    } catch (cause) {
+      if (!disposed) mediaError = errorMessage(cause)
+    } finally {
+      if (!disposed) uploadingMedia = false
+    }
   }
 
   async function handleFileSelected(event: Event) {
@@ -290,7 +562,7 @@
         res.danglingEdges.length > 0
       if (!hasNotes) {
         onimported?.(res.document.id)
-        onclose()
+        closeModal()
       }
     } catch (cause) {
       importError = errorMessage(cause)
@@ -302,19 +574,38 @@
   function openImportedBoard() {
     if (!importResult) return
     onimported?.(importResult.document.id)
-    onclose()
+    closeModal()
   }
 
-  const canConfirm = $derived(
-    activeTab !== 'import' && (selectedDoc !== null || selectedMedia !== null),
-  )
+  const canConfirm = $derived.by(() => {
+    if (activeTab === 'import' || capturingTab) return false
+    if (activeTab === 'browser') {
+      if (browserSubMode === 'tabs') return selectedBrowserTab !== null
+      if (browserSubMode === 'url') return manualUrl.trim().length > 0
+      return selectedDoc !== null
+    }
+    return selectedDoc !== null || selectedMedia !== null
+  })
+
+  const confirmLabel = $derived.by(() => {
+    if (capturingTab) return 'Capturing…'
+    if (mode === 'relink') return 'Relink card'
+    if (
+      selectedDoc?.kind === DocumentKind.DocumentPresentation &&
+      targetMode === 'slide' &&
+      selectedSlideIds.length > 1
+    ) {
+      return `Place ${selectedSlideIds.length} slides`
+    }
+    return 'Place on canvas'
+  })
 </script>
 
 <Modal
   title={mode === 'relink' ? 'Relink canvas card' : 'Insert onto canvas'}
   size="wide"
   flush
-  onclose={onclose}
+  onclose={closeModal}
 >
   <div class="insert-layout" dir="ltr">
     <div class="tab-bar" role="tablist" aria-label="Insert category">
@@ -347,6 +638,16 @@
       >
         <Table2 size={14} strokeWidth={1.75} />
         <span>Spreadsheets</span>
+      </button>
+      <button
+        type="button"
+        role="tab"
+        class="tab-btn"
+        aria-selected={activeTab === 'browser'}
+        onclick={() => switchTab('browser')}
+      >
+        <Globe size={14} strokeWidth={1.75} />
+        <span>Browser / Web</span>
       </button>
       <button
         type="button"
@@ -460,6 +761,226 @@
           </div>
         {/if}
       </div>
+    {:else if activeTab === 'browser'}
+      <div class="browser-pane">
+        <div class="browser-subtabs" role="tablist" aria-label="Browser source">
+          <button
+            type="button"
+            role="tab"
+            class="subtab-btn"
+            aria-selected={browserSubMode === 'tabs'}
+            onclick={() => { browserSubMode = 'tabs'; selectedDocId = null }}
+          >
+            <span>Open Tabs ({browserStore.tabs.length})</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            class="subtab-btn"
+            aria-selected={browserSubMode === 'trails'}
+            onclick={() => { browserSubMode = 'trails'; selectedBrowserTabId = null }}
+          >
+            <span>Browser Trails ({filteredDocs.length})</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            class="subtab-btn"
+            aria-selected={browserSubMode === 'url'}
+            onclick={() => { browserSubMode = 'url'; selectedDocId = null; selectedBrowserTabId = null }}
+          >
+            <span>Web URL</span>
+          </button>
+        </div>
+
+        {#if browserSubMode === 'url'}
+          <div class="url-form-pane">
+            <label class="field-label">
+              <span>Web URL</span>
+              <input
+                type="url"
+                placeholder="https://example.com/article"
+                bind:value={manualUrl}
+                onkeydown={(e) => { if (e.key === 'Enter' && manualUrl.trim()) void handleConfirmInsert() }}
+              />
+            </label>
+            <label class="field-label">
+              <span>Title (optional)</span>
+              <input
+                type="text"
+                dir="auto"
+                placeholder="Card title"
+                bind:value={manualTitle}
+              />
+            </label>
+            <label class="field-label">
+              <span>Description or note (optional)</span>
+              <input
+                type="text"
+                dir="auto"
+                placeholder="Short summary or excerpt"
+                bind:value={manualDesc}
+              />
+            </label>
+            <p class="muted-note">
+              Links placed on the canvas stay strictly inert and are never fetched automatically. Open them in the Browser pane whenever you choose.
+            </p>
+          </div>
+        {:else}
+          <div class="picker-body">
+            <div class="picker-left">
+              <div class="search-bar">
+                <Search size={14} strokeWidth={1.75} class="search-icon" />
+                <input
+                  type="search"
+                  class="search-field"
+                  placeholder={browserSubMode === 'tabs' ? 'Filter open tabs…' : 'Search browser trails…'}
+                  bind:value={search}
+                />
+              </div>
+              <div class="picker-scroll">
+                {#if browserSubMode === 'tabs'}
+                  {#if filteredTabs.length === 0}
+                    <div class="empty-msg">No open browser tabs right now.</div>
+                  {:else}
+                    <ul class="doc-list">
+                      {#each filteredTabs as tab (tab.id)}
+                        <li class="doc-item">
+                          <button
+                            type="button"
+                            class="doc-row"
+                            class:selected={selectedBrowserTabId === tab.id}
+                            onclick={() => { selectedBrowserTabId = tab.id }}
+                            ondblclick={() => { selectedBrowserTabId = tab.id; void handleConfirmInsert() }}
+                          >
+                            <span class="doc-icon" aria-hidden="true">
+                              {#if tab.faviconUrl}
+                                <img class="row-favicon" src={tab.faviconUrl} alt="" width="14" height="14" />
+                              {:else}
+                                <Globe size={15} strokeWidth={1.75} />
+                              {/if}
+                            </span>
+                            <span class="doc-title" dir="auto">
+                              {tab.title || tab.url || 'Untitled tab'}
+                            </span>
+                          </button>
+                        </li>
+                      {/each}
+                    </ul>
+                  {/if}
+                {:else if filteredDocs.length === 0}
+                  <div class="empty-msg">No Browser Trail files in this project.</div>
+                {:else}
+                  <ul class="doc-list">
+                    {#each filteredDocs as doc (doc.id)}
+                      <li class="doc-item">
+                        <button
+                          type="button"
+                          class="doc-row"
+                          class:selected={selectedDocId === doc.id}
+                          onclick={() => void selectDocument(doc)}
+                          ondblclick={() => void confirmDocumentInsert(doc)}
+                        >
+                          <span class="doc-icon" aria-hidden="true">
+                            <Globe size={15} strokeWidth={1.75} />
+                          </span>
+                          <span
+                            class="doc-title"
+                            dir="auto"
+                            lang={isThaanaText(doc.title || '') ? 'dv' : undefined}
+                          >
+                            {doc.title || 'Untitled'}
+                          </span>
+                        </button>
+                      </li>
+                    {/each}
+                  </ul>
+                {/if}
+              </div>
+            </div>
+
+            <div class="picker-right">
+              {#if browserSubMode === 'tabs' && selectedBrowserTab}
+                <div class="target-header">
+                  <strong dir="auto">{selectedBrowserTab.title || 'Open tab'}</strong>
+                  <span class="target-hint" data-selectable>{selectedBrowserTab.url}</span>
+                </div>
+                <p class="muted-note">
+                  Captures a local JPEG snapshot into vault <code>assets/</code> when the browser view is ready, and links the card back to this tab.
+                </p>
+              {:else if browserSubMode === 'trails' && selectedDoc}
+                <div class="target-header">
+                  <strong dir="auto">{selectedDoc.title || 'Browser trail'}</strong>
+                  <span class="target-hint">Optional page or annotation target</span>
+                </div>
+                {#if loadingTargets}
+                  <div class="empty-msg">
+                    <Loader size={15} strokeWidth={1.75} class="spin" />
+                    <span>Loading trail…</span>
+                  </div>
+                {:else}
+                  <div class="target-options">
+                    <label class="target-radio">
+                      <input
+                        type="radio"
+                        name="trail-target"
+                        checked={!selectedTrailNodeId && !selectedAnnotationId}
+                        onchange={() => { selectedTrailNodeId = ''; selectedAnnotationId = '' }}
+                      />
+                      <span>Whole trail (active page)</span>
+                    </label>
+                    {#if targetOptions?.trailNodes && targetOptions.trailNodes.length > 0}
+                      <div class="target-list-scroll">
+                        <ul class="target-list">
+                          {#each targetOptions.trailNodes as node (node.id)}
+                            <li class="target-list-row">
+                              <label class="target-radio">
+                                <input
+                                  type="radio"
+                                  name="trail-target"
+                                  checked={selectedTrailNodeId === node.id && !selectedAnnotationId}
+                                  onchange={() => { selectedTrailNodeId = node.id; selectedAnnotationId = '' }}
+                                />
+                                <span dir="auto">{node.title || node.url}</span>
+                              </label>
+                            </li>
+                          {/each}
+                        </ul>
+                      </div>
+                    {/if}
+                    {#if targetOptions?.annotations && targetOptions.annotations.length > 0}
+                      <div class="target-hint">Annotations ({targetOptions.annotations.length})</div>
+                      <div class="target-list-scroll">
+                        <ul class="target-list">
+                          {#each targetOptions.annotations as ann (ann.id)}
+                            <li class="target-list-row">
+                              <label class="target-radio">
+                                <input
+                                  type="radio"
+                                  name="trail-target"
+                                  checked={selectedAnnotationId === ann.id}
+                                  onchange={() => { selectedAnnotationId = ann.id; selectedTrailNodeId = ann.nodeId }}
+                                />
+                                <span dir="auto">{ann.quote || ann.body || 'Annotation'}</span>
+                              </label>
+                            </li>
+                          {/each}
+                        </ul>
+                      </div>
+                    {/if}
+                  </div>
+                {/if}
+              {:else}
+                <div class="empty-msg">
+                  {browserSubMode === 'tabs'
+                    ? 'Select an open browser tab to capture and link onto the canvas.'
+                    : 'Select a Browser Trail file to link its pages or annotations.'}
+                </div>
+              {/if}
+            </div>
+          </div>
+        {/if}
+      </div>
     {:else}
       <div class="picker-body">
         <div class="picker-left">
@@ -471,6 +992,24 @@
               placeholder={activeTab === 'media' ? 'Search vault media…' : 'Search vault files…'}
               bind:value={search}
             />
+            {#if activeTab === 'media'}
+              <input
+                bind:this={mediaUploadEl}
+                type="file"
+                accept="image/*,audio/*,video/*"
+                class="hidden-file-input"
+                onchange={handleMediaUpload}
+              />
+              <button
+                type="button"
+                class="secondary sm upload-inline-btn"
+                disabled={uploadingMedia}
+                onclick={() => mediaUploadEl?.click()}
+              >
+                <Upload size={13} strokeWidth={1.75} />
+                <span>{uploadingMedia ? 'Uploading…' : 'Upload…'}</span>
+              </button>
+            {/if}
           </div>
 
           <div class="picker-scroll">
@@ -494,7 +1033,7 @@
                       class="media-card-btn"
                       class:selected={isSel}
                       onclick={() => selectMedia(item)}
-                      ondblclick={() => { selectMedia(item); handleConfirmInsert() }}
+                      ondblclick={() => { selectMedia(item); void handleConfirmInsert() }}
                     >
                       <span class="media-card-inner">
                         <span class="media-thumb">
@@ -529,7 +1068,7 @@
                       class="doc-row"
                       class:selected={isSel}
                       onclick={() => void selectDocument(doc)}
-                      ondblclick={() => { void selectDocument(doc).then(handleConfirmInsert) }}
+                      ondblclick={() => { void confirmDocumentInsert(doc) }}
                     >
                       <span class="doc-icon" aria-hidden="true">
                         {#if doc.kind === DocumentKind.DocumentPresentation}
@@ -571,28 +1110,36 @@
               </div>
             {:else if selectedDoc.kind === DocumentKind.DocumentPresentation}
               <div class="target-options">
-                <label class="target-radio">
-                  <input
-                    type="radio"
-                    name="slide-target"
-                    checked={targetMode === 'default'}
-                    onchange={() => { targetMode = 'default'; selectedSlideId = '' }}
-                  />
-                  <span>Cover slide</span>
-                </label>
+                <div class="slide-pick-header">
+                  <label class="target-radio">
+                    <input
+                      type="radio"
+                      name="slide-target-cover"
+                      checked={targetMode === 'default' && selectedSlideIds.length === 0}
+                      onchange={() => { targetMode = 'default'; selectedSlideIds = [] }}
+                    />
+                    <span>Cover slide</span>
+                  </label>
+                  {#if mode === 'insert' && (targetOptions?.slides?.length ?? 0) > 1}
+                    <button type="button" class="link-btn" onclick={selectAllSlides}>
+                      Select all ({targetOptions?.slides?.length})
+                    </button>
+                  {/if}
+                </div>
                 {#if targetOptions?.slides && targetOptions.slides.length > 0}
                   <div class="target-list-scroll">
                     <ul class="target-list">
                       {#each targetOptions.slides as slide (slide.id)}
+                        {@const checked = targetMode === 'slide' && selectedSlideIds.includes(slide.id)}
                         <li class="target-list-row">
                           <label class="target-radio">
                             <input
-                              type="radio"
+                              type={mode === 'relink' ? 'radio' : 'checkbox'}
                               name="slide-target"
-                              checked={targetMode === 'slide' && selectedSlideId === slide.id}
-                              onchange={() => { targetMode = 'slide'; selectedSlideId = slide.id }}
+                              {checked}
+                              onchange={() => toggleSlideSelection(slide.id)}
                             />
-                            <span dir="auto">
+                            <span dir="auto" lang={isThaanaText(slide.title || '') ? 'dv' : undefined}>
                               Slide {slide.index + 1}{slide.title ? ` — ${slide.title}` : ''}
                             </span>
                           </label>
@@ -604,7 +1151,52 @@
               </div>
             {:else if selectedDoc.kind === DocumentKind.DocumentSpreadsheet}
               <div class="target-options">
-                {#if targetOptions?.sheets && targetOptions.sheets.length > 0}
+                {#if targetOptions?.charts && targetOptions.charts.length > 0}
+                  <div class="mode-switch" role="radiogroup" aria-label="Spreadsheet card type">
+                    <button
+                      type="button"
+                      role="radio"
+                      class="mode-switch-btn"
+                      aria-checked={sheetInsertMode === 'range'}
+                      onclick={() => { sheetInsertMode = 'range' }}
+                    >
+                      <Table2 size={12} strokeWidth={1.75} />
+                      <span>Table / Range</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="radio"
+                      class="mode-switch-btn"
+                      aria-checked={sheetInsertMode === 'chart'}
+                      onclick={() => { sheetInsertMode = 'chart' }}
+                    >
+                      <ChartColumn size={12} strokeWidth={1.75} />
+                      <span>Chart ({targetOptions.charts.length})</span>
+                    </button>
+                  </div>
+                {/if}
+
+                {#if sheetInsertMode === 'chart' && targetOptions?.charts && targetOptions.charts.length > 0}
+                  <div class="target-list-scroll">
+                    <ul class="target-list">
+                      {#each targetOptions.charts as ch (ch.id)}
+                        <li class="target-list-row">
+                          <label class="target-radio">
+                            <input
+                              type="radio"
+                              name="chart-target"
+                              checked={selectedChartId === ch.id}
+                              onchange={() => { selectedChartId = ch.id }}
+                            />
+                            <span dir="auto">
+                              {ch.title || `${ch.type.toUpperCase()} chart`} · {ch.sheetName}!{ch.range}
+                            </span>
+                          </label>
+                        </li>
+                      {/each}
+                    </ul>
+                  </div>
+                {:else if targetOptions?.sheets && targetOptions.sheets.length > 0}
                   <label class="field-label">
                     <span>Sheet tab</span>
                     <select
@@ -682,7 +1274,7 @@
 
   {#snippet footer()}
     {#if activeTab === 'import'}
-      <button type="button" class="secondary" onclick={onclose} disabled={importing}>Cancel</button>
+      <button type="button" class="secondary" onclick={closeModal} disabled={importing}>Cancel</button>
       {#if importResult}
         <button type="button" class="primary" onclick={openImportedBoard}>Open imported board</button>
       {:else}
@@ -702,14 +1294,19 @@
         </button>
       {/if}
     {:else}
-      <button type="button" class="secondary" onclick={onclose}>Cancel</button>
+      <button type="button" class="secondary" onclick={closeModal}>Cancel</button>
       <button
         type="button"
         class="primary"
-        onclick={handleConfirmInsert}
+        onclick={() => void handleConfirmInsert()}
         disabled={!canConfirm}
       >
-        {mode === 'relink' ? 'Relink card' : 'Place on canvas'}
+        {#if capturingTab}
+          <Loader size={14} strokeWidth={1.75} class="spin" />
+        {:else if activeTab === 'browser' && browserSubMode === 'url'}
+          <Link2 size={14} strokeWidth={1.75} />
+        {/if}
+        <span>{confirmLabel}</span>
       </button>
     {/if}
   {/snippet}
@@ -767,6 +1364,64 @@
     margin-inline-start: auto;
   }
 
+  .browser-pane {
+    flex: 1 1 auto;
+    min-block-size: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  .browser-subtabs {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 14px;
+    border-block-end: 1px solid var(--line);
+    background: var(--surface);
+  }
+
+  .subtab-btn {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-block-size: 26px;
+    block-size: 26px;
+    padding: 0 10px;
+    border: 1px solid transparent;
+    border-radius: var(--r-chip);
+    background: transparent;
+    color: var(--muted);
+    font-size: var(--fs-12);
+    font-weight: 500;
+    white-space: nowrap;
+  }
+
+  .subtab-btn:hover {
+    background: var(--hover);
+    color: var(--ink);
+  }
+
+  .subtab-btn[aria-selected="true"] {
+    background: var(--elevated);
+    border-color: var(--bezel);
+    color: var(--ink);
+    box-shadow: var(--raise-1);
+  }
+
+  .url-form-pane {
+    flex: 1 1 auto;
+    min-block-size: 0;
+    overflow-y: auto;
+    padding: 18px 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    max-inline-size: 520px;
+  }
+
   .picker-body {
     flex: 1 1 auto;
     min-block-size: 0;
@@ -787,6 +1442,7 @@
     position: relative;
     display: flex;
     align-items: center;
+    gap: 8px;
     padding: 10px 12px;
     border-block-end: 1px solid var(--line);
   }
@@ -799,12 +1455,23 @@
   }
 
   .search-field {
+    flex: 1 1 auto;
+    min-inline-size: 0;
     inline-size: 100%;
-    padding: 6px 10px 6px 30px;
+    padding-block: 6px;
+    padding-inline: 30px 10px;
     border: 1px solid var(--line);
     border-radius: var(--r-control);
     background: var(--surface);
     font-size: var(--fs-13);
+  }
+
+  .upload-inline-btn {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    white-space: nowrap;
   }
 
   .picker-scroll {
@@ -859,6 +1526,13 @@
     color: var(--muted);
   }
 
+  .row-favicon {
+    inline-size: 14px;
+    block-size: 14px;
+    border-radius: 3px;
+    object-fit: contain;
+  }
+
   .doc-row.selected .doc-icon {
     color: var(--accent);
   }
@@ -870,7 +1544,6 @@
     text-overflow: ellipsis;
   }
 
-  /* WKWebView rule: grid sits inside .picker-scroll, never max-block-size + overflow-y directly on grid */
   .media-grid {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
@@ -879,7 +1552,6 @@
     grid-auto-rows: max-content;
   }
 
-  /* WKWebView rule: display: block on <button>, inner flex <span>, explicit block-size on thumb, no overflow: hidden on button */
   .media-card-btn {
     display: block;
     inline-size: 100%;
@@ -959,6 +1631,9 @@
   .target-hint {
     font-size: var(--fs-11);
     color: var(--quiet);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .target-options {
@@ -969,10 +1644,66 @@
     flex: 1 1 auto;
   }
 
+  .slide-pick-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .link-btn {
+    flex: none;
+    padding: 2px 6px;
+    min-block-size: 22px;
+    border: 0;
+    border-radius: var(--r-chip);
+    background: transparent;
+    color: var(--accent);
+    font-size: var(--fs-11);
+    font-weight: 500;
+  }
+
+  .link-btn:hover {
+    background: var(--hover);
+  }
+
+  .mode-switch {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 4px;
+    padding: 3px;
+    border-radius: var(--r-control);
+    background: var(--surface);
+    border: 1px solid var(--line);
+  }
+
+  .mode-switch-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    min-block-size: 26px;
+    block-size: 26px;
+    padding: 0 8px;
+    border: 0;
+    border-radius: var(--r-chip);
+    background: transparent;
+    color: var(--muted);
+    font-size: var(--fs-12);
+    font-weight: 500;
+    white-space: nowrap;
+  }
+
+  .mode-switch-btn[aria-checked="true"] {
+    background: var(--elevated);
+    color: var(--ink);
+    box-shadow: var(--raise-1);
+  }
+
   .target-list-scroll {
     flex: 1 1 auto;
     min-block-size: 0;
-    max-block-size: 240px;
+    max-block-size: 220px;
     overflow-y: auto;
     border: 1px solid var(--line);
     border-radius: var(--r-control);
@@ -1023,6 +1754,7 @@
     border-radius: var(--r-control);
     background: var(--paper);
     color: var(--ink);
+    padding: 6px 9px;
   }
 
   .muted-note {
@@ -1041,6 +1773,10 @@
     font-size: var(--fs-13);
     color: var(--quiet);
     text-align: center;
+  }
+
+  .empty-msg.error {
+    color: var(--danger);
   }
 
   .import-pane {

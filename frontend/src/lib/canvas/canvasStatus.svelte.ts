@@ -115,6 +115,10 @@ class CanvasStatusStore {
   returnToCanvas = $state.raw<ReturnToCanvasState | null>(null)
   /** One-shot restoration state consumed when returning to that canvas board. */
   private pendingRestore: ReturnToCanvasState | null = null
+  /** One-shot object focus request (e.g. jumping from Global Search to a canvas node). */
+  private pendingFocus: { canvasId: string; objectId: string } | null = null
+  /** Active board voice-dictation note sink. */
+  private voiceSink: { canvasId: string; addNote: (text: string) => boolean } | null = null
 
   report(
     documentId: string,
@@ -149,6 +153,9 @@ class CanvasStatusStore {
   }
 
   clear(documentId: string) {
+    if (this.voiceSink?.canvasId === documentId) {
+      this.voiceSink = null
+    }
     if (this.documentId !== documentId) return
     this.documentId = null
     this.state = 'idle'
@@ -193,6 +200,27 @@ class CanvasStatusStore {
     const restored = this.pendingRestore
     this.pendingRestore = null
     return restored
+  }
+
+  requestFocusObject(canvasId: string, objectId: string) {
+    if (!canvasId || !objectId) return
+    this.pendingFocus = { canvasId, objectId }
+  }
+
+  consumePendingFocus(canvasId: string): string | null {
+    if (!this.pendingFocus || this.pendingFocus.canvasId !== canvasId) return null
+    const id = this.pendingFocus.objectId
+    this.pendingFocus = null
+    return id
+  }
+
+  registerVoiceSink(canvasId: string, addNote: (text: string) => boolean) {
+    this.voiceSink = { canvasId, addNote }
+  }
+
+  insertVoiceText(canvasId: string, text: string): boolean {
+    if (!this.voiceSink || this.voiceSink.canvasId !== canvasId) return false
+    return this.voiceSink.addNote(text)
   }
 }
 

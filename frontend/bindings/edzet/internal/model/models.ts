@@ -247,6 +247,7 @@ export interface DocumentMatch {
     "bodyMatch": boolean;
     "matches": number;
     "snippet": string;
+    "objectId"?: string;
 }
 
 export interface DocumentMove {

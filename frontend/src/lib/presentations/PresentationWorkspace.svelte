@@ -2,9 +2,10 @@
   import {
     ChartColumn, Copy, Eye, EyeOff, FileDown, Folder, FolderOpen, FolderPlus, Image as ImageIcon, LayoutTemplate, ListOrdered, List, MonitorPlay,
     Play, Plus, Presentation, Printer, Redo2, Shapes, Sparkles, Table, TextAlignCenter, TextAlignEnd, TextAlignStart,
-    Trash, Type, Undo2, Video, X, ListIndentIncrease, ListIndentDecrease, Layers, ArrowUp, ArrowDown, Timer,
+    Trash, Type, Undo2, VectorSquare, Video, X, ListIndentIncrease, ListIndentDecrease, Layers, ArrowUp, ArrowDown, Timer,
   } from '@lucide/svelte'
   import { onDestroy, onMount, tick, untrack } from 'svelte'
+  import { sendToCanvas } from '../canvas/sendToCanvas.svelte'
   import type { Document } from '../api/workspace'
   import { errorMessage } from '../api/errors'
   import { exportPPTX, importMediaFile, listDeckDesigns, listMedia, pickMedia, printLayout, printSlides, saveSlidesPDF } from '../api/presentations'
@@ -736,8 +737,18 @@
   let dropAt = $state<number | null>(null)
   function slideDragStart(event: DragEvent, index: number) {
     if (locked || !event.dataTransfer) return
-    event.dataTransfer.setData('application/x-edzet-slide', String(index))
-    event.dataTransfer.effectAllowed = 'move'
+    const slide = deck.slides[index]
+    const payload = slide
+      ? JSON.stringify({
+          index,
+          docId: doc.id,
+          slideId: slide.id,
+          slideTitle: slideTitle(slide) || '',
+          title: doc.title || 'Presentation',
+        })
+      : String(index)
+    event.dataTransfer.setData('application/x-edzet-slide', payload)
+    event.dataTransfer.effectAllowed = 'copyMove'
     dragFrom = index
   }
   function slideDragOver(event: DragEvent, index: number) {
@@ -778,6 +789,20 @@
       { label: slide?.hidden ? 'Show in slide show' : 'Hide in slide show', icon: slide?.hidden ? Eye : EyeOff,
         disabled: locked, run: () => { deckEditor.commit(d => { const s = d.slides[index]; if (s) s.hidden = !s.hidden || undefined }) } },
       { label: 'Present from here', icon: Play, run: () => present('show', index) },
+      ...(slide ? [{
+        label: 'Add slide to canvas…',
+        icon: VectorSquare,
+        run: () => sendToCanvas.open([{
+          cardKind: 'presentation',
+          docId: doc.id,
+          title: slideTitle(slide) || doc.title || `Slide ${index + 1}`,
+          target: {
+            mode: 'slide',
+            slideId: slide.id,
+            slideTitle: slideTitle(slide) || undefined,
+          },
+        }]),
+      }] : []),
       ...sectionItems,
       'divider',
       { label: 'Delete', icon: Trash, danger: true, disabled: locked || deck.slides.length <= 1, run: () => deleteSlide(index) },

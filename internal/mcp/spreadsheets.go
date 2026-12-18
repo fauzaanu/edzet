@@ -17,6 +17,12 @@ type sheetList struct {
 	Sheets  []spreadsheets.SheetInfo `json:"sheets"`
 }
 
+type chartList struct {
+	ID      string                     `json:"id"`
+	Version int                        `json:"version"`
+	Charts  []app.SpreadsheetChartInfo `json:"charts"`
+}
+
 type versionedSheet struct {
 	ID      string `json:"id" jsonschema:"Spreadsheet document ID"`
 	Version int    `json:"version" jsonschema:"Expected spreadsheet version from the last read; a stale version is a conflict"`
@@ -43,9 +49,17 @@ func registerSpreadsheetTools(cat *toolCatalog, w *app.Workspace, e *app.Exports
 		}
 		return sheetList{ID: created.ID, Version: created.Version, Sheets: created.Workbook.SheetInfos()}, nil
 	})
-	tool(cat, "spreadsheets", "list_sheets", "List a spreadsheet's sheets with their used range, cell count and right-to-left flag, and the spreadsheet version for writes.", func(ctx context.Context, _ *sdk.CallToolRequest, in idInput) (sheetList, error) {
+	tool(cat, "spreadsheets", "list_sheets", "List a spreadsheet's sheets with their used range, cell count, chart count, and right-to-left flag, and the spreadsheet version for writes.", func(ctx context.Context, _ *sdk.CallToolRequest, in idInput) (sheetList, error) {
 		sheets, version, err := w.ListSheets(ctx, in.ID)
 		return sheetList{ID: in.ID, Version: version, Sheets: sheets}, err
+	})
+	tool(cat, "spreadsheets", "list_charts", "List charts defined in a spreadsheet workbook (optionally filtered to one sheet), returning chart IDs, types, titles, ranges, and sheet names so they can be inspected or linked onto a Canvas board.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
+		ID      string `json:"id" jsonschema:"Spreadsheet document ID"`
+		Sheet   string `json:"sheet,omitempty" jsonschema:"Optional sheet name filter"`
+		ChartID string `json:"chartId,omitempty" jsonschema:"Optional chart ID to highlight in live desktop view"`
+	}) (chartList, error) {
+		charts, version, err := w.ListCharts(ctx, in.ID, in.Sheet)
+		return chartList{ID: in.ID, Version: version, Charts: charts}, err
 	})
 	tool(cat, "spreadsheets", "read_range", "Read an A1 range such as A1:D20, 'Sheet 2'!B:B or Data!A1. Returns evaluated display text row by row, and each non-empty cell's value and raw formula. Omit range for the used range. Results stop at maxCells (default 2000, at most 10000) and 1000 rows, with truncated set.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
 		ID       string `json:"id" jsonschema:"Spreadsheet document ID"`

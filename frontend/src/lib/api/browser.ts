@@ -391,6 +391,7 @@ export interface BrowserBridge {
   syncBounds(rect: BrowserViewportRect): Promise<void>
   setViewportVisible(visible: boolean): Promise<void>
   captureViewportPreview?(tabId?: string): Promise<string>
+  saveTabSnapshotToVault?(tabId?: string): Promise<string>
   getAdBlockStatus(tabId?: string): Promise<BrowserAdBlockStatus>
   setAdBlockEnabled(enabled: boolean): Promise<BrowserAdBlockStatus>
   toggleAdBlockSite(hostOrUrl: string): Promise<BrowserAdBlockStatus>
@@ -818,6 +819,7 @@ export function createWailsBrowserBridge(): BrowserBridge {
     syncBounds: rect => BrowserServiceBindings.SyncBounds(rect),
     setViewportVisible: visible => BrowserServiceBindings.SetViewportVisible(visible),
     captureViewportPreview: (tabId = '') => BrowserServiceBindings.CaptureViewportPreview(tabId),
+    saveTabSnapshotToVault: (tabId = '') => BrowserServiceBindings.SaveTabSnapshotToVault(tabId),
     getAdBlockStatus: (tabId = '') =>
       BrowserServiceBindings.GetAdBlockStatus(tabId).then(fromWireAdBlockStatus),
     setAdBlockEnabled: enabled =>

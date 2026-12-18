@@ -102,6 +102,9 @@ func matchDocument(match *model.DocumentMatch, body, foldedTitle, foldedBody, ne
 	snippetSource := body
 	if match.Kind == model.DocumentCanvas {
 		snippetSource = canvas.ExtractSearchText(body)
+		if match.BodyMatch {
+			match.ObjectID = canvas.MatchObjectID(body, needle)
+		}
 	}
 	match.Snippet = snippet(snippetSource, foldedBody, first, len(needle))
 	return true

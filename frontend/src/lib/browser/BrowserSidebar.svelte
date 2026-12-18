@@ -3,8 +3,9 @@
   import {
     Check, ChevronDown, ChevronRight, Compass, FilePlus2, Globe, LocateFixed,
     MessageSquare, MessageSquarePlus, PanelRight, Search, Shield,
-    ShieldOff, SlidersHorizontal, X,
+    ShieldOff, SlidersHorizontal, VectorSquare, X,
   } from '@lucide/svelte'
+  import { sendToCanvas } from '../canvas/sendToCanvas.svelte'
   import { browserStore, type BrowserStore } from '../stores/browser.svelte'
   import { contextMenu, type MenuEntry } from '../stores/contextMenu.svelte'
   import { trailPageRows, type TrailNode } from './trail'
@@ -162,6 +163,23 @@
     }
     if (store.activeFile) {
       entries.push({
+        label: 'Add to Canvas…',
+        icon: VectorSquare,
+        run: () => {
+          const docId = store.activeFile?.id || ''
+          sendToCanvas.open([{
+            cardKind: docId ? 'browser' : 'url',
+            docId: docId || undefined,
+            url: node.url || undefined,
+            title: node.title || node.url || 'Browser page',
+            target: {
+              ...(docId ? { browserDocId: docId } : {}),
+              trailNodeId: node.id,
+            },
+          }])
+        },
+      })
+      entries.push({
         label: 'Save page',
         icon: FilePlus2,
         run: () => void savePage(node.id),
@@ -205,6 +223,19 @@
               {@const engineBadge = nonDefaultEngineLabel(id)}
               <!-- svelte-ignore a11y_no_static_element_interactions -->
               <div class="page" class:active={id === activeId} data-trail-node={id}
+                draggable="true"
+                ondragstart={event => {
+                  if (!event.dataTransfer) return
+                  const docId = store.activeFile?.id || ''
+                  event.dataTransfer.setData('application/x-edzet-browser-node', JSON.stringify({
+                    docId,
+                    nodeId: id,
+                    title: row.node.title || row.title,
+                    url: row.node.url,
+                    faviconUrl: row.favicon || '',
+                  }))
+                  event.dataTransfer.effectAllowed = 'copy'
+                }}
                 oncontextmenu={event => openNodeMenu(event, row.node)}>
                 <button class="ghost trail-select" aria-current={id === activeId ? 'page' : undefined}
                   title={[row.node.title || row.title, row.node.url, engineBadge && `Engine: ${engineBadge}`, row.parentTitle && 'From ' + row.parentTitle].filter(Boolean).join('\n')}

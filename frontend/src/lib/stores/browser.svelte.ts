@@ -2934,6 +2934,21 @@ export class BrowserStore {
     }
   }
 
+  /**
+   * Captures a live browser tab viewport preview and saves it into the active
+   * vault's assets/ directory for Canvas browser/web cards. Returns '' when
+   * unavailable (e.g. engine not running or offline).
+   */
+  async saveTabSnapshotToVault(tabId?: string): Promise<string> {
+    if (typeof this.api.saveTabSnapshotToVault !== 'function') return ''
+    try {
+      const resolvedId = (tabId ?? this.activeTab?.id ?? '').trim()
+      return (await this.api.saveTabSnapshotToVault(resolvedId)) || ''
+    } catch {
+      return ''
+    }
+  }
+
   private cacheTabPreview(tabId: string, url: string, dataUrl: string): void {
     if (!tabId || !dataUrl) return
     if (this.tabPreviewCache.has(tabId)) {

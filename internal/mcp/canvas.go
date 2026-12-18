@@ -125,13 +125,13 @@ type canvasEditOp struct {
 	Width       float64            `json:"width,omitempty" jsonschema:"Width for add_card (defaults to 280)"`
 	Height      float64            `json:"height,omitempty" jsonschema:"Height for add_card (defaults to 180)"`
 	FrameID     string             `json:"frameId,omitempty" jsonschema:"Optional parent frame ID for add_card"`
-	CardKind    string             `json:"cardKind,omitempty" jsonschema:"Card kind for add_card: document, presentation, spreadsheet, media, or url"`
-	DocID       string             `json:"docId,omitempty" jsonschema:"Vault document ID for linked document/presentation/spreadsheet card"`
+	CardKind    string             `json:"cardKind,omitempty" jsonschema:"Card kind for add_card: document, presentation, spreadsheet, media, browser, or url"`
+	DocID       string             `json:"docId,omitempty" jsonschema:"Vault document ID for linked document/presentation/spreadsheet/browser card"`
 	Asset       string             `json:"asset,omitempty" jsonschema:"Vault-relative assets/<file> path for media card"`
-	URL         string             `json:"url,omitempty" jsonschema:"Inert URL for url card (never fetched)"`
+	URL         string             `json:"url,omitempty" jsonschema:"Inert URL for url/browser card (never fetched)"`
 	Title       string             `json:"title,omitempty" jsonschema:"Display title for add_card"`
 	Description string             `json:"description,omitempty" jsonschema:"Optional caption/description for add_card"`
-	Target      *canvas.CardTarget `json:"target,omitempty" jsonschema:"Optional sub-target (slideId, headingSlug, sheetName/rangeRef, or mediaKind/poster)"`
+	Target      *canvas.CardTarget `json:"target,omitempty" jsonschema:"Optional sub-target (slideId, headingSlug, sheetName/rangeRef/chartId, mediaKind/poster, or browserDocId/trailNodeId/annotationId/snapshotAsset/excerpt/anchorColor)"`
 }
 
 func (c canvasEditOp) toCanvasOp() (canvas.Op, error) {
@@ -249,6 +249,14 @@ func (c canvasEditOp) toCanvasOp() (canvas.Op, error) {
 }
 
 func registerCanvasTools(cat *toolCatalog, w *app.Workspace) {
+	tool(cat, "canvas", "list_canvases", "List all Edzet Canvas boards (.edzet files with kind canvas) in the open vault or a specified project, with object counts and versions.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
+		pagination
+		ProjectID string `json:"projectId,omitempty" jsonschema:"Workspace ID; omit for the open vault"`
+	}) (page[app.CanvasSummaryItem], error) {
+		items, err := w.ListCanvases(ctx, in.ProjectID)
+		return paginate(items, in.pagination, err)
+	})
+
 	tool(cat, "canvas", "create_canvas", "Create an Edzet Canvas board (.edzet file with kind canvas) in the open folder or a specified folder, optionally seeded with initial objects (notes, text, shapes, frames, connectors, cards).", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
 		ProjectID string              `json:"projectId,omitempty" jsonschema:"Workspace ID; omit for the open folder"`
 		FolderID  *string             `json:"folderId,omitempty" jsonschema:"Direct subfolder ID; omit for the vault root"`
@@ -288,6 +296,8 @@ func registerCanvasTools(cat *toolCatalog, w *app.Workspace) {
 		IncludePoints bool   `json:"includePoints,omitempty" jsonschema:"Include raw freehand stroke point arrays (default false)"`
 		Offset        int    `json:"offset,omitempty" jsonschema:"Zero-based starting object index"`
 		Limit         int    `json:"limit,omitempty" jsonschema:"Maximum objects to return (default 200, max 500)"`
+		ObjectID      string `json:"objectId,omitempty" jsonschema:"Optional focus object ID for live desktop following"`
+		FrameID       string `json:"frameId,omitempty" jsonschema:"Optional focus frame ID for live desktop following"`
 	}) (canvasSummaryResult, error) {
 		if in.Offset < 0 || in.Limit < 0 || in.Limit > maxCanvasObjectLimit {
 			return canvasSummaryResult{}, &model.Error{Code: model.ErrValidation, Message: fmt.Sprintf("offset must be nonnegative and limit must be 1 to %d", maxCanvasObjectLimit)}

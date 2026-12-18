@@ -8,8 +8,10 @@
     StickyNote,
     Trash2,
     TriangleAlert,
+    VectorSquare,
     X,
   } from '@lucide/svelte'
+  import { sendToCanvas } from '../canvas/sendToCanvas.svelte'
   import { browserStore, type BrowserStore } from '../stores/browser.svelte'
   import type { AnnotationColor, BrowserAnnotation } from './trail'
 
@@ -68,6 +70,27 @@
   async function handleStartPin() {
     if (pinActive) await store.cancelPinMode()
     else await store.startPinMode()
+  }
+
+  function sendAnnotationToCanvas(ann: BrowserAnnotation) {
+    const docId = store.activeFile?.id || ''
+    const node = store.activeFile?.nodes?.find(n => n.id === ann.node)
+    const excerpt = quotePreview(ann) || ann.body || ''
+    const title = node?.title || store.activeFile?.title || 'Browser note'
+    sendToCanvas.open([{
+      cardKind: docId ? 'browser' : 'url',
+      docId: docId || undefined,
+      url: node?.url || store.activeTab?.url || undefined,
+      title,
+      description: ann.body && ann.body !== excerpt ? ann.body : undefined,
+      target: {
+        ...(docId ? { browserDocId: docId } : {}),
+        ...(ann.node ? { trailNodeId: ann.node } : {}),
+        annotationId: ann.id,
+        ...(excerpt ? { excerpt } : {}),
+        ...(ann.color ? { anchorColor: ann.color } : {}),
+      },
+    }])
   }
 </script>
 
@@ -227,6 +250,15 @@
                   {/if}
                 </button>
 
+                <button
+                  type="button"
+                  class="ghost icon ann-delete"
+                  title="Send note to Canvas"
+                  aria-label="Send note to Canvas"
+                  onclick={() => sendAnnotationToCanvas(ann)}
+                >
+                  <VectorSquare size={12} strokeWidth={1.75} />
+                </button>
                 <button
                   type="button"
                   class="ghost icon ann-delete"

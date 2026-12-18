@@ -13,6 +13,7 @@ import (
 	"edzet/internal/canvas"
 	"edzet/internal/model"
 	"edzet/internal/presentations"
+	"edzet/internal/spreadsheets"
 	"edzet/internal/store"
 )
 
@@ -592,5 +593,115 @@ func TestCanvasResolveCardPreviewAllSourcesIsolationAndBacklinks(t *testing.T) {
 	afterExport, err := w.GetCanvas(ctx, imp.Document.ID)
 	if err != nil || len(afterExport.Scene.Objects) != 4 {
 		t.Fatalf("ExportJSONCanvas altered native scene: %+v", afterExport)
+	}
+}
+
+func TestCanvasParitySlidesChartsBrowserAndListCanvases(t *testing.T) {
+	w, _, projectID, _ := canvasTestWorkspace(t)
+	ctx := t.Context()
+
+	board, err := w.CreateCanvas(ctx, projectID, nil, "Parity Board")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Presentation missing slide still returns Slides list so UI can recover inline.
+	deck := presentations.Deck{
+		Settings: presentations.DefaultSettings(presentations.Size16x9),
+		Slides: []presentations.Slide{
+			{ID: "s1", Layout: presentations.LayoutTitle, Elements: []presentations.Element{{ID: "e1", Type: presentations.ElementText, Placeholder: "title", Text: "Intro"}}},
+			{ID: "s2", Layout: presentations.LayoutTitleContent, Elements: []presentations.Element{{ID: "e2", Type: presentations.ElementText, Placeholder: "title", Text: "Metrics"}}},
+		},
+	}
+	deckDoc, err := w.CreateDocument(ctx, model.Document{
+		ProjectID: projectID,
+		Kind:      model.DocumentPresentation,
+		Title:     "Q4 Review",
+		Body:      presentations.Serialize(deck),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	missingSlide, err := w.ResolveCardPreview(ctx, board.ID, canvas.Object{
+		ID: "p_miss", Type: canvas.TypeCard, CardKind: canvas.CardPresentation, DocID: deckDoc.ID,
+		Target: &canvas.CardTarget{Mode: "slide", SlideID: "deleted-slide"},
+	})
+	if err != nil || missingSlide.Status != CardStatusMissingTarget || missingSlide.Presentation == nil || len(missingSlide.Presentation.Slides) != 2 {
+		t.Fatalf("expected missing_target with 2 slide options, got %+v, err=%v", missingSlide, err)
+	}
+
+	// 2. Spreadsheet live chart preview + sheet rename fallback + ListCharts + ListCardTargets.
+	wb := spreadsheets.NewWorkbook("Sales", false)
+	wb.Sheets[0].Cells = map[string]string{
+		"A1": "Quarter", "B1": "Revenue", "C1": "Profit",
+		"A2": "Q1", "B2": "100", "C2": "=B2*0.25",
+		"A3": "Q2", "B3": "160", "C3": "=B3*0.25",
+	}
+	wb.Sheets[0].Charts = []spreadsheets.Chart{
+		{ID: "ch_rev", Type: "bar", Range: "A1:C3", Title: "Quarterly Growth"},
+	}
+	storedWB, err := spreadsheets.StoredValidated(wb)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wbDoc, err := w.CreateDocument(ctx, model.Document{
+		ProjectID: projectID,
+		Kind:      model.DocumentSpreadsheet,
+		Title:     "Finance",
+		Body:      storedWB,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	chartPrev, err := w.ResolveCardPreview(ctx, board.ID, canvas.Object{
+		ID: "c_chart", Type: canvas.TypeCard, CardKind: canvas.CardSpreadsheet, DocID: wbDoc.ID,
+		Target: &canvas.CardTarget{Mode: "chart", SheetName: "OldRenamedSheet", ChartID: "ch_rev"},
+	})
+	if err != nil || chartPrev.Status != CardStatusOK || chartPrev.Spreadsheet == nil || chartPrev.Spreadsheet.Chart == nil {
+		t.Fatalf("chart preview failed: %+v, err=%v", chartPrev, err)
+	}
+	if len(chartPrev.Spreadsheet.Chart.Labels) != 2 || len(chartPrev.Spreadsheet.Chart.Series) != 2 || chartPrev.Spreadsheet.Chart.Series[1].Values[1] != 40 {
+		t.Fatalf("unexpected evaluated chart data: %+v", chartPrev.Spreadsheet.Chart)
+	}
+	missingChart, err := w.ResolveCardPreview(ctx, board.ID, canvas.Object{
+		ID: "c_chart_gone", Type: canvas.TypeCard, CardKind: canvas.CardSpreadsheet, DocID: wbDoc.ID,
+		Target: &canvas.CardTarget{Mode: "chart", ChartID: "gone"},
+	})
+	if err != nil || missingChart.Status != CardStatusMissingTarget || missingChart.Spreadsheet == nil || len(missingChart.Spreadsheet.Charts) != 1 {
+		t.Fatalf("expected missing_target with chart options, got %+v, err=%v", missingChart, err)
+	}
+	if opts, err := w.ListCardTargets(ctx, wbDoc.ID); err != nil || len(opts.Charts) != 1 || opts.Charts[0].ID != "ch_rev" {
+		t.Fatalf("ListCardTargets charts = %+v, err=%v", opts, err)
+	}
+	if charts, _, err := w.ListCharts(ctx, wbDoc.ID, ""); err != nil || len(charts) != 1 || charts[0].ID != "ch_rev" {
+		t.Fatalf("ListCharts = %+v, err=%v", charts, err)
+	}
+
+	// 3. Browser trail card preview & ListCardTargets.
+	browserBody := "<!-- edzet:browser {\"active_node\":\"n1\",\"zoom\":1,\"appearance\":\"system\",\"viewport\":\"responsive\"} -->\n## Trail\n\n- [n1] [Edzet Docs](https://edzet.com/docs) *(active)*\n"
+	browserDoc, err := w.CreateDocument(ctx, model.Document{
+		ProjectID: projectID,
+		Kind:      model.DocumentBrowser,
+		Title:     "Research Trail",
+		Body:      browserBody,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bPrev, err := w.ResolveCardPreview(ctx, board.ID, canvas.Object{
+		ID: "c_web", Type: canvas.TypeCard, CardKind: canvas.CardBrowser, DocID: browserDoc.ID,
+		Target: &canvas.CardTarget{BrowserDocID: browserDoc.ID, TrailNodeID: "n1"},
+	})
+	if err != nil || bPrev.Status != CardStatusOK || bPrev.Browser == nil || bPrev.Browser.Host != "edzet.com" {
+		t.Fatalf("browser card preview = %+v, err=%v", bPrev, err)
+	}
+	if opts, err := w.ListCardTargets(ctx, browserDoc.ID); err != nil || len(opts.TrailNodes) != 1 || opts.TrailNodes[0].ID != "n1" {
+		t.Fatalf("ListCardTargets browser = %+v, err=%v", opts, err)
+	}
+
+	// 4. ListCanvases
+	canvases, err := w.ListCanvases(ctx, projectID)
+	if err != nil || len(canvases) != 1 || canvases[0].ID != board.ID {
+		t.Fatalf("ListCanvases = %+v, err=%v", canvases, err)
 	}
 }

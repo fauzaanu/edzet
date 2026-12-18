@@ -3,6 +3,7 @@ package desktop
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"time"
@@ -812,6 +813,60 @@ func (s *BrowserService) CaptureViewportPreview(ctx context.Context, tabID strin
 		return "", nil
 	}
 	return dataURL, nil
+}
+
+// SaveTabSnapshotToVault captures a user-initiated viewport snapshot of tabID
+// (or the active tab when tabID is empty), persists the JPEG/PNG image into
+// the active vault's assets/ directory, and returns the vault-relative asset
+// path (e.g. "assets/browser-snap-....jpg"). Returns "" without error when the
+// browser engine or active vault is not ready so offline/headless callers stay resilient.
+func (s *BrowserService) SaveTabSnapshotToVault(ctx context.Context, tabID string) (string, error) {
+	if err := s.check(ctx); err != nil {
+		return "", err
+	}
+	mgr, err := s.requireManager()
+	if err != nil {
+		return "", nil
+	}
+	s.mu.RLock()
+	ws := s.workspace
+	s.mu.RUnlock()
+	if ws == nil {
+		return "", nil
+	}
+	captureCtx, cancel := context.WithTimeout(ctx, 2500*time.Millisecond)
+	defer cancel()
+	dataURL, capErr := mgr.CaptureViewportPreview(captureCtx, tabID)
+	if capErr != nil || strings.TrimSpace(dataURL) == "" {
+		return "", nil
+	}
+	ext := "jpg"
+	var payload string
+	switch {
+	case strings.HasPrefix(dataURL, "data:image/jpeg;base64,"):
+		payload = strings.TrimPrefix(dataURL, "data:image/jpeg;base64,")
+		ext = "jpg"
+	case strings.HasPrefix(dataURL, "data:image/jpg;base64,"):
+		payload = strings.TrimPrefix(dataURL, "data:image/jpg;base64,")
+		ext = "jpg"
+	case strings.HasPrefix(dataURL, "data:image/png;base64,"):
+		payload = strings.TrimPrefix(dataURL, "data:image/png;base64,")
+		ext = "png"
+	case strings.HasPrefix(dataURL, "data:image/webp;base64,"):
+		payload = strings.TrimPrefix(dataURL, "data:image/webp;base64,")
+		ext = "webp"
+	default:
+		return "", nil
+	}
+	if strings.TrimSpace(payload) == "" {
+		return "", nil
+	}
+	filename := fmt.Sprintf("browser-snap-%d.%s", time.Now().UnixMilli(), ext)
+	assetPath, importErr := ws.ImportMediaBytes(filename, payload)
+	if importErr != nil {
+		return "", nil
+	}
+	return assetPath, nil
 }
 
 // ClearBrowsingData wipes cookies, cache, and site storage for the default
