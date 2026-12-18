@@ -2,6 +2,8 @@
 
 Track [issue 144](https://github.com/fauzaanu/edzet/issues/144) against the 18 December 2026 snapshot. The ledger covers Sheets development. A milestone stays open until all its exit tests pass. A CSV row records the state of the comparison test, so an untested interchange route says nothing about whether a vendor supports the feature.
 
+[Chart editing and tool examples](../../docs/SPREADSHEET_CHARTS.md) · [Generated native options](native.md)
+
 ## Inventory
 
 - [Acceptance checks](gates.md) retain the issue line numbers, including statistical validation, performance, offline maps, accessibility and export checks.
@@ -49,9 +51,19 @@ The first wave passed go test ./..., 685 frontend tests, Svelte checks, the Vite
 | ffabbcdb, ed501a27, 50b5ef73 | Palette, series and category colors. TestChartPointIdentity, TestChartPatchTheme, five structural change cases and the save/reopen harness. Reviewed five SVG and 22 inspector or card states. Category colors apply only to unique labels in bar, column, pie and doughnut charts. |
 | dd52166a, d9be1887 | Independent readers verify native style IDs, RGB series and point fills. On reimport a fill equal to a generated palette color can become inherited. |
 | 2e33da27 | TestChartValueAxisExport, TestChartPatchScale and numeric scale tests cover explicit bounds, positive log lines, ticks, overflow and clipping refusal. Four SVG states inspected. Applies to unstacked lines, areas, columns and bars. |
+| 47515c0f, 449bc62f | Independent axis fixtures and 35 inspected UI states including rounding in the editor, saved card and print. Explicit scales on formula-dependent ranges receive an XLSX warning. |
+| fc6ce4e0 | TestChartImageChromium and TestChartToolsFullStdio exercise 2× PNG and PDF with EDZET_TEST_CHART_RENDER=1 and EDZET_PDF_BROWSER pointing to a local headless Chromium shell. Six chart pairs inspected with pdftoppm and PNG, including RTL. Text extracted with pdftotext, no embedded raster images reported by pdfimages. Chromium page height rounding reached 0.12 pt. Eight export UI states reviewed using mock native save dialogs. |
+| 84866dfe, d996fc38, 4b4c3ce3 | TestComboStackedAreas and independent XLSX groups, three SVG exports and 24 inspector states. Stacked areas accumulate by axis and sign, preserving the original values for lookup. Stacked area trends and errors are refused. |
+| 8dd73865, a2369424, 6f4a7630 | TestChartCrossSheetLifecycle, hybrid permission and follow tests, 22 inspector states. A dirty third-tab precedent updates the chart. Native tab deletion survives name reuse as a broken reference. |
+| 07f9571e, f30ed892, 1734d043 | TestChartOrientationRowDrillAndReopen and four other row-mode tests including XFD and physical source errors. Inspected ten SVG exports. A row series requires a contiguous rectangle. |
+| 693d835e | TestChartGrowth, TestChartGrowthXY and TestXLSXMaterializesOnlyResolvedExtent. Nine independent fixture suites verified 37 editable conversions from shortened ranges. Strict XLSX refuses to discard future growth. |
+
+The row inspector in a5df78f8 passed 64 targeted tests with the spreadsheet engine, job client and structural editor. The 35 inspected states include keyboard navigation to H8 on a second tab and to an error at B3 locally.
+
+The native L79 case uses TestSignedChartStacks and TestChartStackOverflow, L81 uses TestComboScalesAndExport, TestPatchOnlyRateMark and TestComboStackedAreas, and L82 uses TestXYBindingsAndArea and TestXYMissingRolesHaveExactReferences. The platform ledger stays separate.
 
 The chooser rows marked partial link to family-level fixtures. They record native operations and keep exact starter parity open. Office platform tests remain unknown until tested in those environments.
 
 ## Resuming
 
-M1 is in progress. Complete axis inspection and conversion checks, chart-only PNG/PDF, then continue office styling, sources and advanced combinations. Independent Excel and Sheets platform tests and physical screen reader checks remain pending. Keep M2 through M5 and the cross-cutting gates open. The native registry in internal/spreadsheets/chart_registry.go feeds validation and MCP enumeration. Run go generate ./internal/spreadsheets after changing the registry and make bindings after a Go contract edit. Evidence from an individual module cannot establish full platform parity.
+M1 is in progress. Complete expanding source inspector checks. Remaining office work includes reusable named tables, hidden records, cumulative labels, broader formatting, dedicated layouts and specialty variants. Independent Excel and Sheets platform tests and physical screen reader checks remain pending. Keep M2 through M5 and the cross-cutting gates open. The native registry in internal/spreadsheets/chart_registry.go feeds validation and MCP enumeration. Run go generate ./internal/spreadsheets after changing the registry and make bindings after a Go contract edit. Evidence from an individual module cannot establish full platform parity.

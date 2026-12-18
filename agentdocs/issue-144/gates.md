@@ -1,6 +1,6 @@
 # Issue 144 acceptance evidence
 
-Each unchecked entry needs a passing example and failure test. The row number refers to the 18 December 2026 issue snapshot. For progress see README.md.
+Checks on the office matrix cover the native acceptance case. Platform comparisons are tracked separately in variants.csv. Each unchecked entry needs a passing example and failure test. The row number refers to the 18 December 2026 issue snapshot. For progress see README.md.
 
 
 
@@ -40,10 +40,10 @@ Each unchecked entry needs a passing example and failure test. The row number re
 
 ## Office coverage and regression cases
 
-- [ ] L79 Category comparison · Clustered, stacked and 100% stacked columns and horizontal bars · Same group · M1. Flip orientation, group and normalize mixed-sign series with explicit positive/negative policy. Guard zero totals.
+- [x] L79 Category comparison · Clustered, stacked and 100% stacked columns and horizontal bars · Same group · M1. Flip orientation, group and normalize mixed-sign series with explicit positive/negative policy. Guard zero totals.
 - [ ] L80 Series and areas · Line with optional markers, area, both regular/stacked/100% · Line, area and stepped area including stacked and 100% areas · M1. Switch between category and elapsed-time spacing. Verify gaps, steps, marker-only points, duplicate dates and cumulative labels.
-- [ ] L81 Mixed marks · Clustered column + line, secondary line axis, stacked area + columns, custom combinations · Column/line/area combo, [second axis](https://support.google.com/docs/answer/9085334?hl=en) · M1. Bind revenue and margin to separately titled scales. Changing one unit must leave the other scale intact.
-- [ ] L82 XY and size · Points, straight/smooth paths ± markers, bubble · Scatter with per-series line/marker styles, bubble · M1. Preserve irregular X, independent series X ranges and source order. A 4× value yields 2× radius under area encoding.
+- [x] L81 Mixed marks · Clustered column + line, secondary line axis, stacked area + columns, custom combinations · Column/line/area combo, [second axis](https://support.google.com/docs/answer/9085334?hl=en) · M1. Bind revenue and margin to separately titled scales. Changing one unit must leave the other scale intact.
+- [x] L82 XY and size · Points, straight/smooth paths ± markers, bubble · Scatter with per-series line/marker styles, bubble · M1. Preserve irregular X, independent series X ranges and source order. A 4× value yields 2× radius under area encoding.
 - [ ] L83 Composition · Pie, exploded, pie-of-pie, bar-of-pie, multi-ring doughnut · Pie, doughnut · M1 core, M2 splits and rings. Verify secondary slices reconcile to their parent, reject negative weights and label zero totals.
 - [ ] L84 Hierarchy · Treemap, sunburst · Treemap, organizational tree · M2. Use stable parent IDs, reject cycles, diagnose missing parents, reconcile parent totals and retain repeated display names.
 - [ ] L85 Contributions and stages · Waterfall, funnel · Waterfall · M2. A start of 10, gain of 7 and loss of 4 ends at 13 even with a subtotal. Preserve funnel stage order through a non-monotone step.
