@@ -30,7 +30,10 @@ func writeDrawings(z *zip.Writer, wb *Workbook, index int, types *strings.Builde
 			c.Type = "column"
 		}
 		switch c.Type {
-		case "column", "line", "pie", "combo":
+		case "column", "horizontal", "line", "area", "pie", "doughnut", "combo":
+		case "step":
+			report.loss(sheet.Name, c.ID, "step", "Stepped area would become a straight-segment area chart")
+			c.Type = "area"
 		default:
 			return fmt.Errorf("chart %q has no editable XLSX representation", c.ID)
 		}
@@ -51,8 +54,11 @@ func writeDrawings(z *zip.Writer, wb *Workbook, index int, types *strings.Builde
 		if p.Rows == 0 {
 			return fmt.Errorf("chart %q has a header but no data rows", c.ID)
 		}
-		if c.Type == "pie" && p.Series > 1 {
-			report.loss(sheet.Name, c.ID, "pie_series", "Only the first weight series can be bound to a pie")
+		if c.Stacking == "percent" && hasMixedSigns(p) {
+			report.loss(sheet.Name, c.ID, "signed_percent", "Edzet normalizes signs separately. Verify the destination spreadsheet's percentage denominators")
+		}
+		if (c.Type == "pie" || c.Type == "doughnut") && p.Series > 1 {
+			report.loss(sheet.Name, c.ID, "pie_series", "Only the first weight series is bound to this chart")
 		}
 		partNumber := report.Charts + 1
 		name := fmt.Sprintf("xl/charts/chart%d.xml", partNumber)
@@ -138,22 +144,43 @@ func writeChartXML(out *bufio.Writer, sheet string, c Chart, p *ChartPreview) {
 			axis = 1
 		}
 		element := s.Mark + "Chart"
-		if s.Mark == "column" {
+		if s.Mark == "column" || s.Mark == "horizontal" {
 			element = "barChart"
 		}
 		out.WriteString("<c:" + element + ">")
-		switch s.Mark {
-		case "column":
-			out.WriteString(`<c:barDir val="col"/><c:grouping val="clustered"/>`)
-		case "line", "area":
-			out.WriteString(`<c:grouping val="standard"/>`)
-		case "pie":
+		grouping := "standard"
+		if element == "barChart" {
+			direction := "col"
+			if s.Mark == "horizontal" {
+				direction = "bar"
+			}
+			fmt.Fprintf(out, `<c:barDir val="%s"/>`, direction)
+			grouping = "clustered"
+		}
+		switch c.Stacking {
+		case "stacked":
+			grouping = "stacked"
+		case "percent":
+			grouping = "percentStacked"
+		}
+		if s.Mark == "pie" || s.Mark == "doughnut" {
 			out.WriteString(`<c:varyColors val="1"/>`)
+		} else {
+			fmt.Fprintf(out, `<c:grouping val="%s"/>`, grouping)
 		}
 		for ; i < len(marks) && marks[i].Axis == s.Axis && marks[i].Mark == s.Mark; i++ {
 			writeChartSeries(out, sheet, rng, p, i, marks[i])
+			if out.Flush() != nil {
+				return
+			}
 		}
-		if s.Mark != "pie" {
+		if element == "barChart" && grouping != "clustered" {
+			out.WriteString(`<c:overlap val="100"/>`)
+		}
+		if s.Mark == "doughnut" {
+			out.WriteString(`<c:holeSize val="50"/>`)
+		}
+		if s.Mark != "pie" && s.Mark != "doughnut" {
 			axes[axis] = true
 			fmt.Fprintf(out, `<c:axId val="%d"/><c:axId val="%d"/>`, axis*2+1, axis*2+2)
 		}
@@ -168,7 +195,11 @@ func writeChartXML(out *bufio.Writer, sheet string, c Chart, p *ChartPreview) {
 		if i == 1 {
 			side, cross, title = "r", "max", c.SecondaryTitle
 		}
-		fmt.Fprintf(out, `<c:catAx><c:axId val="%d"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="%d"/><c:axPos val="b"/><c:crossAx val="%d"/><c:crosses val="autoZero"/></c:catAx>`, x, boolInt(i == 1 && axes[0]), y)
+		categorySide := "b"
+		if c.Type == "horizontal" {
+			categorySide, side = "l", "b"
+		}
+		fmt.Fprintf(out, `<c:catAx><c:axId val="%d"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="%d"/><c:axPos val="%s"/><c:crossAx val="%d"/><c:crosses val="autoZero"/></c:catAx>`, x, boolInt(i == 1 && axes[0]), categorySide, y)
 		fmt.Fprintf(out, `<c:valAx><c:axId val="%d"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:axPos val="%s"/>`, y, side)
 		writeChartTitle(out, title)
 		fmt.Fprintf(out, `<c:crossAx val="%d"/><c:crosses val="%s"/><c:crossBetween val="between"/></c:valAx>`, x, cross)
@@ -219,4 +250,18 @@ func writeChartSeries(out *bufio.Writer, sheet string, r Range, p *ChartPreview,
 		}
 	}
 	out.WriteString(`</c:numCache></c:numRef></c:val></c:ser>`)
+}
+
+func hasMixedSigns(p *ChartPreview) bool {
+	for i := 0; i < p.Rows; i++ {
+		positive, negative := false, false
+		for _, series := range p.columns {
+			positive = positive || series.values[i] > 0
+			negative = negative || series.values[i] < 0
+		}
+		if positive && negative {
+			return true
+		}
+	}
+	return false
 }

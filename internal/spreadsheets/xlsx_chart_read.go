@@ -78,10 +78,10 @@ func (r *chartTokens) Token() (xml.Token, error) {
 			r.relationships++
 		case "extLst", "dPt", "dLbls", "externalData", "pivotSource", "manualLayout", "pictureOptions", "gradFill", "pattFill", "logBase", "min", "max", "majorUnit", "minorUnit", "dispEq", "dispRSqr", "intercept", "forward", "backward", "explosion", "trendlineLbl":
 			r.features[t.Name.Local] = true
-		case "dispBlanksAs", "smooth", "symbol":
+		case "dispBlanksAs", "smooth", "symbol", "holeSize":
 			for _, attr := range t.Attr {
 				if attr.Name.Local == "val" {
-					if t.Name.Local == "dispBlanksAs" && attr.Value != "gap" || t.Name.Local == "smooth" && attr.Value != "0" && attr.Value != "false" || t.Name.Local == "symbol" && attr.Value != "none" {
+					if t.Name.Local == "dispBlanksAs" && attr.Value != "gap" || t.Name.Local == "smooth" && attr.Value != "0" && attr.Value != "false" || t.Name.Local == "symbol" && attr.Value != "none" || t.Name.Local == "holeSize" && attr.Value != "50" {
 						r.features[t.Name.Local] = true
 					}
 				}
@@ -252,29 +252,45 @@ func (src xlsxChart) bind(c *Chart, sheet string, features map[string]bool) erro
 		var mark string
 		switch g.XMLName.Local {
 		case "barChart":
-			if g.Direction.Value != "col" {
-				return fmt.Errorf("horizontal bars need another orientation")
+			switch g.Direction.Value {
+			case "col":
+				mark = "column"
+			case "bar":
+				mark = "horizontal"
+			default:
+				return fmt.Errorf("bar chart has no recognized orientation")
 			}
-			mark = "column"
+		case "doughnutChart":
+			mark = "doughnut"
 		case "pieChart":
 			mark = "pie"
 		case "lineChart":
 			mark = "line"
 		case "areaChart":
 			mark = "area"
-			combo = true
 		case "layout", "catAx", "spPr", "extLst":
 			continue
 		default:
 			return fmt.Errorf("unsupported chart family or coordinate system")
 		}
-		if g.Grouping.Value != "" && g.Grouping.Value != "clustered" && g.Grouping.Value != "standard" {
-			return fmt.Errorf("stacked series require a different baseline")
+		stacking := ""
+		switch g.Grouping.Value {
+		case "stacked":
+			stacking = "stacked"
+		case "percentStacked":
+			stacking = "percent"
+		case "standard", "clustered", "":
+		default:
+			return fmt.Errorf("unsupported chart grouping")
 		}
+		if c.Type != "" && c.Stacking != stacking {
+			return fmt.Errorf("incompatible series groupings")
+		}
+		c.Stacking = stacking
 		if c.Type == "" {
 			c.Type = mark
 		} else if c.Type != mark {
-			if mark == "pie" || c.Type == "pie" {
+			if mark == "pie" || c.Type == "pie" || mark == "doughnut" || c.Type == "doughnut" {
 				return fmt.Errorf("mixed pies are unsupported")
 			}
 			combo = true
@@ -359,7 +375,7 @@ func (src xlsxChart) bind(c *Chart, sheet string, features map[string]bool) erro
 			series = append(series, cfg)
 		}
 	}
-	if len(series) == 0 || c.Type == "pie" && len(series) != 1 {
+	if len(series) == 0 || (c.Type == "pie" || c.Type == "doughnut") && len(series) != 1 {
 		return fmt.Errorf("unsupported or empty chart series")
 	}
 	for i, s := range series {
@@ -369,6 +385,11 @@ func (src xlsxChart) bind(c *Chart, sheet string, features map[string]bool) erro
 	}
 	if r.Rows() > MaxChartCells/r.Cols() {
 		return fmt.Errorf("chart source exceeds the supported range size")
+	}
+	if combo && (c.Stacking != "" || c.Type == "horizontal" || c.Type == "doughnut") {
+		features["seriesOverrides"] = true
+		c.PrimaryTitle, c.SecondaryTitle = "", ""
+		combo = false
 	}
 	if combo {
 		c.Type = "combo"

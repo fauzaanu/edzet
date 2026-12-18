@@ -157,7 +157,7 @@ func TestXLSXChartDefenses(t *testing.T) {
 		}
 	}
 	for _, tc := range []struct{ from, to, code string }{
-		{"<c:barDir val=\"col\"/>", "<c:barDir val=\"bar\"/>", "binding"},
+		{"<c:barDir val=\"col\"/>", "<c:barDir val=\"unsupported\"/>", "binding"},
 		{"$B$2:$B$5", "$B$2:$B$6", "binding"},
 		{"<c:ser>", "<c:ser><c:dPt><c:idx val=\"0\"/></c:dPt>", "property"},
 		{"</c:chartSpace>", "<c:extLst><c:ext uri=\"example\"/></c:extLst></c:chartSpace>", "property"},
@@ -183,5 +183,59 @@ func TestXLSXChartExtensionLoss(t *testing.T) {
 	raw, _ := json.Marshal(report)
 	if err != nil || !strings.Contains(string(raw), `"code":"extension"`) || strings.Contains(string(raw), "opaque") {
 		t.Fatal(fmt.Sprint(report), err)
+	}
+}
+
+func TestXLSXIndependentOfficeCharts(t *testing.T) {
+	raw, err := os.ReadFile("testdata/xlsx_office.xlsx")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wb, report, err := ReadXLSXWithReport(raw)
+	if err != nil || report.Charts != 10 || len(report.Losses) > 0 {
+		t.Fatalf("office import: %+v %v", report, err)
+	}
+	charts := wb.Sheets[0].Charts
+	combo := charts[0]
+	if combo.Type != "combo" || combo.SecondaryTitle != "Rate (%)" || combo.PrimaryTitle != "Sales (USD)" || len(combo.Series) != 2 || !combo.Series[0].Trend || combo.Series[0].Error != 4.5 || combo.Series[1].Axis != "secondary" || combo.Series[1].Color != "#FEA012" {
+		t.Fatalf("combo %+v", combo)
+	}
+	for i, kind := range []string{"column", "horizontal", "line", "area"} {
+		for j, group := range []string{"stacked", "percent"} {
+			c := charts[1+i*2+j]
+			if c.Type != kind || c.Stacking != group || c.Range != "A1:C4" {
+				t.Fatalf("%+v", c)
+			}
+		}
+	}
+	if charts[9].Type != "doughnut" || charts[9].Range != "A1:B4" {
+		t.Fatal(charts[9])
+	}
+	var out bytes.Buffer
+	if err := WriteXLSX(&out, wb); err != nil {
+		t.Fatal(err)
+	}
+	back, err := ReadXLSX(out.Bytes())
+	if err != nil || !reflect.DeepEqual(charts, back.Sheets[0].Charts) {
+		t.Fatalf("office roundtrip %v", err)
+	}
+}
+
+func TestXLSXChartLossPolicy(t *testing.T) {
+	wb := sampleWorkbook()
+	sheet := wb.Sheets[0]
+	sheet.Cells["C1"] = "Other"
+	sheet.Cells["C2"] = "-4"
+	sheet.Charts[0].Range = "A1:C3"
+	for _, tc := range []struct{ mark, stacking, code string }{{"step", "", "step"}, {"area", "percent", "signed_percent"}, {"doughnut", "", "pie_series"}} {
+		sheet.Charts[0].Type = tc.mark
+		sheet.Charts[0].Stacking = tc.stacking
+		if err := WriteXLSX(io.Discard, wb); err == nil {
+			t.Fatalf("no %s loss error", tc.code)
+		}
+		report, err := WriteXLSXWithReport(io.Discard, wb)
+		if err != nil || len(report.Losses) != 1 || report.Losses[0].Code != tc.code {
+			t.Fatalf("expected %s, got %+v %v", tc.code, report, err)
+		}
 	}
 }
