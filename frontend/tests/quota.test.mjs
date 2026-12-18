@@ -45,6 +45,8 @@ test('labels and summaries speak in quota left', () => {
 test('usage distinguishes credit, permissions and quota windows', () => {
   const entry = { balance: { amount: 0, currency: 'USD' } }
   assert.equal(usageBalance(entry), '$0.00')
+  assert.equal(usageBalance({ balance: { amount: 1250.5, unit: 'credits' } }), '1,250.5 credits')
+  assert.equal(usageBalance({ balance: { amount: 0, unit: 'minutes' } }), '0 minutes')
   assert.equal(usageBalance({ balance: { amount: -3, currency: 'EUR' } }), '-€3.00')
   assert.equal(usageBalance({ balance: { amount: Infinity, currency: 'USD' } }), '')
   assert.equal(quotaSummary({ permissionsUnavailable: true }, 0), 'Permissions unavailable')

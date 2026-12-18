@@ -75,10 +75,12 @@ export function untilReset(resetAt: string | undefined, now: number): string {
   return Math.floor(hours / 24) + 'd ' + (hours % 24) + 'h'
 }
 
-/** Credits are amounts in major units. Keep zero distinct from a missing balance. */
+/** Preserve the provider's unit and keep zero distinct from a missing balance. */
 export function usageBalance(entry: Pick<HarnessUsage, 'balance'>): string {
   const balance = entry.balance
-  if (!balance || !Number.isFinite(balance.amount) || !/^[A-Z]{3}$/.test(balance.currency)) return ''
+  if (!balance || !Number.isFinite(balance.amount)) return ''
+  if (balance.unit) return balance.amount.toLocaleString('en-US', { maximumFractionDigits: 20 }) + ' ' + balance.unit
+  if (!balance.currency || !/^[A-Z]{3}$/.test(balance.currency)) return ''
   return new Intl.NumberFormat('en-US', { style: 'currency', currency: balance.currency }).format(balance.amount)
 }
 

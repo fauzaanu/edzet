@@ -19,6 +19,10 @@ test('standalone credits respect chrome permission, refresh races and plugin cle
   assert.equal(creditReports[0].harness, 'wallet:credit:account')
   assert.deepEqual(creditReports[0].balance, { amount: 0, currency: 'USD' })
   assert.throws(() => globalThis.__creditAPI.registerCreditBalance(source), /already registered/)
+  read = () => ({ balance: { amount: 42, unit: 'points' } })
+  refreshCredits()
+  await settle()
+  assert.deepEqual(creditReports[0].balance, { amount: 42, unit: 'points' })
   let finish
   read = () => new Promise(resolve => { finish = resolve })
   refreshCredits()

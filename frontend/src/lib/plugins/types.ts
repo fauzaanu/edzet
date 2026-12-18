@@ -865,8 +865,8 @@ export interface AIProviderQuota {
   /** For example "API". */
   plan?: string
   windows?: { label: string; percentLeft: number; resetsAt?: string }[]
-  /** Remaining credit in major currency units, including zero or debt. Use an ISO 4217 code. */
-  balance?: { amount: number; currency: string }
+  /** Remaining amount in major currency units (ISO 4217) or a display unit such as "credits". */
+  balance?: { amount: number; currency: string; unit?: never } | { amount: number; unit: string; currency?: never }
   /** The current credentials lack permission to read the balance. */
   permissionsUnavailable?: boolean
   /** Why there is no usage data, shown as "Unavailable — <reason>". */

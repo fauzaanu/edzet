@@ -240,7 +240,7 @@ const messages = {
   quotaAsOfRun: "As of last Claude run",
   quotaReset: "Resets",
   usageTitle: "Usage",
-  usageBalanceLabel: "Credit balance",
+  usageBalanceLabel: "Balance",
   usagePermissionsUnavailable: "Permissions unavailable",
   usageHidden: "Hidden providers",
   usageHide: "Hide",

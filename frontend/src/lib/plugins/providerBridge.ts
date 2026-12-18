@@ -156,10 +156,16 @@ export function quotaValue(value: unknown): AIProviderQuota {
   if (plan) result.plan = plan
   const unavailable = text(quota.unavailable, 200)
   if (unavailable) result.unavailable = unavailable
-  const { amount, currency } = quota.balance ?? {}
-  if (typeof amount === 'number' && Number.isFinite(amount) && typeof currency === 'string' && /^[a-z]{3}$/i.test(currency)) {
-    result.balance = { amount, currency: currency.toUpperCase() }
-  } else if (quota.permissionsUnavailable === true) {
+  const { amount, currency, unit } = quota.balance ?? {}
+  if (typeof amount === 'number' && Number.isFinite(amount)) {
+    if (typeof currency === 'string' && /^[a-z]{3}$/i.test(currency)) {
+      result.balance = { amount, currency: currency.toUpperCase() }
+    } else if (typeof unit === 'string') {
+      const label = Array.from(unit.trim().replace(/\s+/g, ' ')).slice(0, 32).join('')
+      if (label) result.balance = { amount, unit: label }
+    }
+  }
+  if (!result.balance && quota.permissionsUnavailable === true) {
     result.permissionsUnavailable = true
   }
   if (Array.isArray(quota.windows)) {

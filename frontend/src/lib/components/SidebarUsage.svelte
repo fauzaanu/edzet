@@ -129,8 +129,16 @@
       {#if mode === 'sidebar'}
         <span class="reset">{#if reset && !window.paused}<RotateCw size={10} aria-hidden="true" />{reset}{/if}</span>
       {/if}
-      <span class="line-value">{window.paused ? '—' : left(window) + '%'}</span>
-      {@render bar(window, name(entry) + ' · ' + periodName(window.period))}
+      <span class="line-value">
+        {#if mode === 'sidebar' && !window.paused}
+          <svg class="ring" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
+            <circle cx="8" cy="8" r="6" />
+            <circle cx="8" cy="8" r="6" pathLength="100" stroke-dasharray={left(window) + ' 100'} transform="rotate(-90 8 8)" />
+          </svg>
+        {/if}
+        {window.paused ? '—' : left(window) + '%'}
+      </span>
+      {#if mode === 'compact'}{@render bar(window, name(entry) + ' · ' + periodName(window.period))}{/if}
     {:else if balance}
       <span class="credit" dir="ltr">{balance}</span>
     {:else}
@@ -295,7 +303,10 @@
   .sidebar-usage .line { grid-template-columns: 13px minmax(0, 1fr) auto auto auto; gap: 4px 5px; }
   /* Keep a long quota period from taking the provider's entire column. */
   .sidebar-usage .line-period { max-inline-size: max(6ch, 100cqi - 254px); }
-  .sidebar-usage .line .bar { grid-column: 1 / -1; block-size: 3px; }
+  .ring { fill: none; stroke: var(--bezel); stroke-width: 2.5; }
+  .ring circle + circle { stroke: var(--accent-solid); }
+  .line[data-tone="warning"] .ring circle + circle,
+  .line[data-tone="danger"] .ring circle + circle { stroke: currentColor; }
   @container usage (max-width: 220px) {
     .sidebar-usage .line { grid-template-columns: 13px minmax(0, 1fr) auto auto; gap: 2px 4px; }
     .reset { grid-column: 2 / -1; grid-row: 2; }
@@ -303,7 +314,7 @@
     .sidebar-usage .line-unavailable { grid-column: 2 / -1; grid-row: 2; text-align: start; }
     .sidebar-usage .line .line-value { min-inline-size: 0; }
   }
-  .sidebar-usage .line-value { min-inline-size: 30px; font-weight: 600; }
+  .sidebar-usage .line-value { display: flex; align-items: center; justify-content: end; gap: 5px; min-inline-size: 52px; font-weight: 600; }
   .usage-compact .line-period { order: 2; }
   .usage-compact .line-value { order: 1; }
 
@@ -398,7 +409,7 @@
   .provider { display: grid; grid-template-columns: minmax(0, 1fr); gap: 9px; padding-block: 12px; }
   .provider + .provider { border-block-start: 1px solid var(--line); }
   .provider-head { display: flex; align-items: start; gap: 4px; }
-  .provider-info { display: flex; min-inline-size: 0; min-block-size: var(--h-compact); flex-wrap: wrap; align-items: center; gap: 3px 6px; }
+  .provider-info { display: flex; flex: 1; min-inline-size: 0; min-block-size: var(--h-compact); flex-wrap: wrap; align-items: center; gap: 3px 6px; }
   .provider-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); font-size: var(--fs-13); font-weight: 600; }
   .provider-head .hide { flex: none; margin-inline-start: auto; margin-inline-end: -4px; color: var(--muted); }
   .provider-head .hide:hover { color: var(--ink); }

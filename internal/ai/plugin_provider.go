@@ -577,6 +577,7 @@ func (d *pluginDriver) Usage(ctx context.Context) (HarnessUsage, error) {
 		Balance *struct {
 			Amount   *float64 `json:"amount"`
 			Currency string   `json:"currency"`
+			Unit     string   `json:"unit"`
 		} `json:"balance"`
 		PermissionsUnavailable bool   `json:"permissionsUnavailable"`
 		Unavailable            string `json:"unavailable"`
@@ -586,9 +587,14 @@ func (d *pluginDriver) Usage(ctx context.Context) (HarnessUsage, error) {
 		return usage, err
 	}
 	usage.Plan = cmp.Or(d.clean(quota.Plan, 40), usage.Plan)
-	if b := quota.Balance; b != nil && b.Amount != nil && currencyCode.MatchString(b.Currency) {
-		usage.Balance = &CreditBalance{Amount: *b.Amount, Currency: strings.ToUpper(b.Currency)}
-	} else {
+	if b := quota.Balance; b != nil && b.Amount != nil {
+		if currencyCode.MatchString(b.Currency) {
+			usage.Balance = &CreditBalance{Amount: *b.Amount, Currency: strings.ToUpper(b.Currency)}
+		} else if unit := d.clean(b.Unit, 32); unit != "" {
+			usage.Balance = &CreditBalance{Amount: *b.Amount, Unit: unit}
+		}
+	}
+	if usage.Balance == nil {
 		usage.PermissionsUnavailable = quota.PermissionsUnavailable
 	}
 	for _, window := range quota.Windows[:min(len(quota.Windows), maxProviderWindows)] {

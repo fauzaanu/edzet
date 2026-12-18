@@ -161,6 +161,9 @@ test('provider quota keeps finite credit balances alongside limits and validates
       { balance: { amount: 0, currency: 'USD' }, windows })
     assert.deepEqual(await query({ balance: { amount: -1.2, currency: 'EUR' }, permissionsUnavailable: true }),
       { balance: { amount: -1.2, currency: 'EUR' } })
+    assert.deepEqual(await query({ balance: { amount: 12.5, unit: ' GPU  hours ' } }),
+      { balance: { amount: 12.5, unit: 'GPU hours' } })
+    assert.deepEqual(await query({ balance: { amount: 2, unit: ' ' } }), {})
     assert.deepEqual(await query({ permissionsUnavailable: true }), { permissionsUnavailable: true })
     for (const amount of [NaN, Infinity, null, '3', undefined]) {
       assert.deepEqual(await query({ balance: { amount, currency: 'USD' }, permissionsUnavailable: 'yes' }), {})

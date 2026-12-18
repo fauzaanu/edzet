@@ -13,11 +13,12 @@ export interface ChatMessage {
 }
 
 /**
- * CreditBalance is the provider's remaining credit in major currency units.
+ * CreditBalance is the provider's remaining amount in either a currency or a named unit.
  */
 export interface CreditBalance {
     "amount": number;
-    "currency": string;
+    "currency"?: string;
+    "unit"?: string;
 }
 
 export interface Event {

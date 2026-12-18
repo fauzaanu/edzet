@@ -34,10 +34,11 @@ type QuotaWindow struct {
 	Paused bool `json:"paused,omitempty"`
 }
 
-// CreditBalance is the provider's remaining credit in major currency units.
+// CreditBalance is the provider's remaining amount in either a currency or a named unit.
 type CreditBalance struct {
 	Amount   float64 `json:"amount"`
-	Currency string  `json:"currency"`
+	Currency string  `json:"currency,omitempty"`
+	Unit     string  `json:"unit,omitempty"`
 }
 
 type HarnessUsage struct {

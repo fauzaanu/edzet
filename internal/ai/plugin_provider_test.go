@@ -406,6 +406,7 @@ func TestPluginProviderCreditBalance(t *testing.T) {
 	}{
 		{"zero", `{"balance":{"amount":0,"currency":"usd"}}`, &ai.CreditBalance{Amount: 0, Currency: "USD"}, false, false},
 		{"debt", `{"balance":{"amount":-3.42,"currency":"EUR"},"permissionsUnavailable":true}`, &ai.CreditBalance{Amount: -3.42, Currency: "EUR"}, false, false},
+		{"credits", `{"balance":{"amount":1250.5,"unit":" credits "}}`, &ai.CreditBalance{Amount: 1250.5, Unit: "credits"}, false, false},
 		{"permission", `{"permissionsUnavailable":true}`, nil, true, false},
 		{"missing amount", `{"balance":{"currency":"USD"}}`, nil, false, true},
 		{"invalid currency", `{"balance":{"amount":42,"currency":"???!!"}}`, nil, false, true},
