@@ -568,7 +568,7 @@ func (s *Exports) exportSpreadsheetFile(file SpreadsheetFile, destination string
 	if len(file.Data) > MaxInlineExport {
 		return model.ExportResult{}, invalid("export is too large to return inline; pass a destination")
 	}
-	if extension == ".xlsx" {
+	if extension == ".xlsx" || extension == ".pdf" || extension == ".png" {
 		result.Encoding, result.Content = "base64", base64.StdEncoding.EncodeToString(file.Data)
 	} else {
 		result.Encoding, result.Content = "utf-8", string(file.Data)

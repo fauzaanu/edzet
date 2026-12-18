@@ -30,7 +30,7 @@ export function CreateSpreadsheet(request: app$0.CreateSpreadsheetRequest): $Can
     return $Call.ByID(3316543553, request);
 }
 
-export function ExportChart(request: app$0.ChartRef): $CancellablePromise<$models.SpreadsheetExport> {
+export function ExportChart(request: app$0.ChartExportRequest): $CancellablePromise<$models.SpreadsheetExport> {
     return $Call.ByID(4161733293, request);
 }
 

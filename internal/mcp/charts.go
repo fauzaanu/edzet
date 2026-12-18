@@ -24,10 +24,10 @@ func registerChartTools(cat *toolCatalog, w *app.Workspace, e *app.Exports) {
 	tool(cat, "spreadsheets", "apply_chart_changes", "Apply the exact preview_chart request with its previewHash and a fresh idempotencyKey. One atomic edit with a restore revision. On conflict re-read and preview again.", func(ctx context.Context, _ *sdk.CallToolRequest, in app.ChartApplyRequest) (app.ChartApplied, error) {
 		return w.ApplyChartChanges(ctx, in)
 	})
-	tool(cat, "spreadsheets", "export_chart", "Export one saved chart as self-contained SVG with its displayed labels, summary and warnings. Returns inline SVG unless destination is supplied.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
-		app.ChartRef
-		Destination string `json:"destination,omitempty" jsonschema:"New relative .svg filename in the workspace exports folder"`
+	tool(cat, "spreadsheets", "export_chart", "Export a saved chart with its displayed labels and summary. SVG is self-contained. PNG and PDF require local Chromium. Returns inline text or base64 unless destination is supplied.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
+		app.ChartExportRequest
+		Destination string `json:"destination,omitempty" jsonschema:"New relative filename matching the requested format in the workspace exports folder"`
 	}) (model.ExportResult, error) {
-		return e.ExportChart(ctx, in.ChartRef, in.Destination)
+		return e.ExportChart(ctx, in.ChartExportRequest, in.Destination)
 	})
 }

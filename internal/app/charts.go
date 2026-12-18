@@ -4,6 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
+	"strings"
+
+	"edzet/internal/convert"
 
 	"edzet/internal/ai"
 	"edzet/internal/model"
@@ -143,7 +146,7 @@ func (w *Workspace) ProfileRange(ctx context.Context, in ChartProfileRequest) (C
 	if err := spreadsheets.ValidateChart(spec); err != nil {
 		return ChartProfile{}, invalid("%s", err)
 	}
-	preview, err := spreadsheets.PreviewChart(wb, sheet, spec)
+	preview, err := spreadsheets.PreviewChartContext(ctx, wb, sheet, spec)
 	if err != nil {
 		return ChartProfile{}, invalid("%s", err)
 	}
@@ -167,7 +170,7 @@ func (w *Workspace) RenderChart(ctx context.Context, ref ChartRef) (SpreadsheetF
 	if err := spreadsheets.ValidateChart(spec); err != nil {
 		return SpreadsheetFile{}, invalid("%s", err)
 	}
-	preview, err := spreadsheets.PreviewChart(wb, sheet, spec)
+	preview, err := spreadsheets.PreviewChartContext(ctx, wb, sheet, spec)
 	if err != nil {
 		return SpreadsheetFile{}, invalid("%s", err)
 	}
@@ -178,8 +181,39 @@ func (w *Workspace) RenderChart(ctx context.Context, ref ChartRef) (SpreadsheetF
 	return SpreadsheetFile{Filename: suggestedName(doc.Title) + " - chart.svg", MediaType: "image/svg+xml", Data: data}, nil
 }
 
-func (s *Exports) ExportChart(ctx context.Context, ref ChartRef, destination string) (model.ExportResult, error) {
-	file, err := s.workspace.RenderChart(ctx, ref)
+type ChartExportRequest struct {
+	ChartRef
+	Format string `json:"format,omitempty" jsonschema:"svg (default), png (2x), or pdf (one page). PNG and PDF use a local headless browser."`
+}
+
+// Only renderer-generated markup reaches the local image encoder. Callers
+// cannot provide HTML, external resources or browser options.
+func (w *Workspace) RenderChartFile(ctx context.Context, req ChartExportRequest) (SpreadsheetFile, error) {
+	switch req.Format {
+	case "", "svg":
+		return w.RenderChart(ctx, req.ChartRef)
+	case "pdf", "png":
+	default:
+		return SpreadsheetFile{}, invalid("chart format must be svg, png or pdf")
+	}
+	file, err := w.RenderChart(ctx, req.ChartRef)
+	if err != nil {
+		return SpreadsheetFile{}, err
+	}
+	file.Data, err = convert.RenderChartImage(ctx, file.Data, req.Format)
+	if err != nil {
+		return SpreadsheetFile{}, err
+	}
+	file.Filename = strings.TrimSuffix(file.Filename, ".svg") + "." + req.Format
+	file.MediaType = "image/png"
+	if req.Format == "pdf" {
+		file.MediaType = "application/pdf"
+	}
+	return file, nil
+}
+
+func (s *Exports) ExportChart(ctx context.Context, req ChartExportRequest, destination string) (model.ExportResult, error) {
+	file, err := s.workspace.RenderChartFile(ctx, req)
 	if err != nil {
 		return model.ExportResult{}, err
 	}

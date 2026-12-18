@@ -114,6 +114,14 @@ export interface ChartEditSummary {
     "to"?: number | null;
 }
 
+export interface ChartExportRequest {
+    "id": string;
+    "sheet"?: string;
+    "background"?: boolean;
+    "chartId": string;
+    "format"?: string;
+}
+
 export interface ChartJobInfo {
     "id": string;
     "version": number;

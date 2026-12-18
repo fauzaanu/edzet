@@ -54,7 +54,7 @@ func TestChartBindingsShareWorkspace(t *testing.T) {
 	if err != nil || detail.Chart.Type != "pie" {
 		t.Fatal("chart detail", err)
 	}
-	file, err := service.ExportChart(ctx, ref)
+	file, err := service.ExportChart(ctx, app.ChartExportRequest{ChartRef: ref})
 	if err != nil {
 		t.Fatal(err)
 	}

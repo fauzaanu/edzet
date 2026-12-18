@@ -10,6 +10,7 @@ export type {
     ChartDelta,
     ChartDetail,
     ChartEditSummary,
+    ChartExportRequest,
     ChartJobInfo,
     ChartJobRef,
     ChartJobRequest,

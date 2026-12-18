@@ -13,6 +13,7 @@
   import { exportChart, exportSpreadsheet, getWorkbook, saveWorkbook } from './api'
   import ChartDialog from './ChartDialog.svelte'
   import ChartView from './ChartView.svelte'
+  import ChartExport from './ChartExport.svelte'
   import { chartLayers } from './chartLayers'
   import { chartSource } from './chartSource'
   import { xyChart } from './chartXY'
@@ -352,14 +353,14 @@
     })
   })
 
-  async function saveSVG(chart: Chart) {
+  async function saveChartFile(chart: Chart, format: 'svg' | 'png' | 'pdf') {
     const sheet = ctl.sheet.name
     if (!await save()) {
       report(saveError || 'Save the spreadsheet before exporting')
       return
     }
     try {
-      const file = await exportChart(documentId, sheet, chart.id)
+      const file = await exportChart(documentId, sheet, chart.id, format)
       const result = await exportCustom(file.filename, file.dataBase64)
       if (!result.cancelled && result.path) onexported({ path: result.path, filename: result.filename })
     } catch (cause) {
@@ -473,7 +474,7 @@
               <div class="chart-meta">
                 <span dir="ltr">{item.chart.range}</span>
                 <button type="button" class="ghost sm" disabled={ctl.locked} onclick={() => { editingChart = item.chart; dialog = 'chart' }}>Edit</button>
-                <button type="button" class="ghost sm" disabled={!item.data || !!item.data.problem || item.plot?.invalid || conflict} onclick={() => void saveSVG(item.chart)}>Export SVG</button>
+                <ChartExport disabled={!item.data || !!item.data.problem || !!item.plot?.invalid || conflict} save={format => saveChartFile(item.chart, format)} />
                 <button type="button" class="ghost sm" disabled={ctl.locked} onclick={() => removeChart(item.chart.id)}>Remove</button>
               </div>
             </div>

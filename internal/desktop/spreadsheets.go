@@ -136,11 +136,11 @@ func (s *SpreadsheetService) ApplyChartChanges(ctx context.Context, request app.
 	return s.workspace.ApplyChartChanges(ctx, request)
 }
 
-func (s *SpreadsheetService) ExportChart(ctx context.Context, request app.ChartRef) (SpreadsheetExport, error) {
+func (s *SpreadsheetService) ExportChart(ctx context.Context, request app.ChartExportRequest) (SpreadsheetExport, error) {
 	if err := s.check(ctx); err != nil {
 		return SpreadsheetExport{}, err
 	}
-	file, err := s.workspace.RenderChart(ctx, request)
+	file, err := s.workspace.RenderChartFile(ctx, request)
 	if err != nil {
 		return SpreadsheetExport{}, err
 	}

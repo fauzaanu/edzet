@@ -1,6 +1,8 @@
 package mcp
 
 import (
+	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -50,6 +52,22 @@ func TestChartToolsFullStdio(t *testing.T) {
 	export := decode[model.ExportResult](t, successful(t, session, "export_chart", `{`+ref+`}`))
 	if export.MediaType != "image/svg+xml" || !strings.Contains(export.Content, "<svg") || strings.Contains(export.Content, "<sample>") {
 		t.Fatal("invalid SVG export")
+	}
+	wantError(t, call(t, session, "export_chart", `{`+ref+`,"format":"html"}`), model.ErrValidation)
+	if os.Getenv("EDZET_TEST_CHART_RENDER") == "1" {
+		for _, tc := range []struct{ format, media, signature string }{{"png", "image/png", "\x89PNG"}, {"pdf", "application/pdf", "%PDF-"}} {
+			out := decode[model.ExportResult](t, successful(t, session, "export_chart", `{`+ref+`,"format":"`+tc.format+`"}`))
+			b, err := base64.StdEncoding.DecodeString(out.Content)
+			if err != nil || out.Encoding != "base64" || out.MediaType != tc.media || !bytes.HasPrefix(b, []byte(tc.signature)) {
+				t.Fatalf("invalid %s inline result", tc.format)
+			}
+			dest := "chart." + tc.format
+			successful(t, session, "export_chart", `{`+ref+`,"format":"`+tc.format+`","destination":"`+dest+`"}`)
+			b, err = os.ReadFile(filepath.Join(dir, "exports", dest))
+			if err != nil || !bytes.HasPrefix(b, []byte(tc.signature)) {
+				t.Fatalf("invalid %s file", tc.format)
+			}
+		}
 	}
 	for _, dest := range []string{"../escape.svg", "bad.html", "/escape.svg"} {
 		wantError(t, call(t, session, "export_chart", `{`+ref+`,"destination":"`+dest+`"}`), model.ErrValidation)
