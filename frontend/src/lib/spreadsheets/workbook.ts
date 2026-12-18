@@ -405,16 +405,38 @@ export function shiftCells(wb: Workbook, sheetIndex: number, axis: 'row' | 'col'
   sheet.validation = (sheet.validation ?? []).flatMap(v => { const range = adjust(v.range); return range ? [{ ...v, range }] : [] })
   sheet.conditional = (sheet.conditional ?? []).flatMap(c => { const range = adjust(c.range); return range ? [{ ...c, range }] : [] })
   updateSourceCharts(sheets, sheet, chart => {
+    const ring = chart.type === 'pie' || chart.type === 'doughnut'
+    if (chart.orientation === 'rows') {
+      const before = parseRange(chart.range)
+      const range = adjust(chart.range)
+      const after = range && parseRange(range)
+      if (!before || !range || !after) return { ...chart, range: '#REF!' }
+      if (axis === 'col') {
+        // Removing a fixed heading must not consume the first observation.
+        if (chart.headers === 'first' && !move(before.start)) return { ...chart, range, headers: 'none' }
+      } else if (before.start.row !== before.end.row) {
+        // Losing labels or every value would promote a different row. Rings
+        // also depend on the first weight row and cannot skip inserted rows.
+        if (!move(before.start) || after.start.row === after.end.row) return { ...chart, range: '#REF!' }
+        const weight = before.start.row + 1
+        if (ring && (!move({ row: weight, col: before.start.col }) || (count > 0 && at === weight))) {
+          return { ...chart, range: '#REF!' }
+        }
+      }
+      return { ...chart, range }
+    }
     // Losing a span could silently promote another series to labels.
     const spans = chart.range.split(',')
-    if (axis === 'col' && chart.points?.length) {
+    const protectedFields = chart.points?.length || ring || chart.spacing === 'elapsed' || chart.stacking === 'stacked' || chart.stacking === 'percent'
+    if (axis === 'col' && protectedFields) {
       const first = parseRange(spans[0])
       // A surviving value must never become a replacement category key.
       if (!first || !move(first.start)) return { ...chart, range: '#REF!' }
-      if (chart.type === 'pie' || chart.type === 'doughnut') {
+      if (ring) {
         // Rings always read the first selected value. Exclude new columns
         // inserted between the labels and the original slice weights.
-        if (!move({ row: 0, col: columnIndexOf(chart.points[0].column) })) return { ...chart, range: '#REF!' }
+        const weight = first.start.col < first.end.col ? first.start.col + 1 : parseRange(spans[1] ?? '')?.start.col
+        if (weight !== undefined && !move({ row: 0, col: weight })) return { ...chart, range: '#REF!' }
         if (count > 0 && at === first.start.col + 1 && at <= first.end.col) {
           spans.splice(0, 1,
             rangeRef({ start: first.start, end: { ...first.end, col: first.start.col } }),
@@ -449,7 +471,10 @@ export function shiftCells(wb: Workbook, sheetIndex: number, axis: 'row' | 'col'
     }
     // Row edits leave the category keys intact. Missing or duplicate labels
     // suspend their colors until they become unique again.
-    if (chart.points?.length && source.range?.start.col === source.range?.end.col) return { ...chart, range: '#REF!' }
+    if (protectedFields && source.range?.start.col === source.range?.end.col) {
+      const before = parseRange(chart.range)
+      if (!before || before.start.col !== before.end.col) return { ...chart, range: '#REF!' }
+    }
     const next = { ...chart, range }
     const shiftStyle = <T extends { column: string }>(style: T): T[] => {
       const moved = move({ row: 0, col: columnIndexOf(style.column) })

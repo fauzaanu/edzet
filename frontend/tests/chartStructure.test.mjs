@@ -189,3 +189,70 @@ test('deletion severs links through undo, redo, reopening and same-name recreati
   assert.equal(dashboard.charts[0].sourceSheet, undefined)
   assert.equal(dashboard.charts[1].range, 'B2:C5')
 })
+
+test('row-oriented sheets shift ranges by physical axis and preserve observations after deleting fixed headers', () => {
+  const wb = linkedBook()
+  const dashboard = wb.sheets[1]
+  dashboard.charts[0] = {
+    id: 'remote', type: 'line', sourceSheet: 'Data', range: 'C7:H9', headers: 'first', orientation: 'rows', spacing: 'elapsed',
+  }
+  const read = () => dashboard.charts[0]
+  W.shiftCells(wb, 1, 'row', 0, 2)
+  assert.equal(read().range, 'C7:H9')
+  W.shiftCells(wb, 0, 'row', 0, 2)
+  assert.equal(read().range, 'C9:H11')
+  W.shiftCells(wb, 0, 'col', 4, 1)
+  assert.equal(read().range, 'C9:I11')
+  W.shiftCells(wb, 0, 'col', 2, -1)
+  assert.equal(read().range, 'C9:H11')
+  assert.equal(read().headers, 'none')
+  W.shiftCells(wb, 0, 'row', 9, -1)
+  assert.equal(read().range, 'C9:H10')
+  W.shiftCells(wb, 0, 'row', 9, -1)
+  assert.equal(read().range, '#REF!')
+})
+
+test('deleting a label row or the only value row leaves a repairable row chart', () => {
+  for (const type of ['column', 'horizontal', 'line', 'area', 'step', 'pie', 'doughnut']) {
+    const wb = book(type, 'C7:H9', [])
+    chart(wb).orientation = 'rows'
+    for (const [at, count] of [[6, -1], [7, -2]]) {
+      const edit = W.structural(wb, draft => W.shiftCells(draft, 0, 'row', at, count))
+      assert.equal(chart(edit.wb).range, '#REF!', type)
+      assert.deepEqual(W.applyPatch(edit.wb, edit.patch, false), wb)
+    }
+    chart(wb).range = 'C7:H7'
+    W.shiftCells(wb, 0, 'row', 6, 1)
+    assert.equal(chart(wb).range, 'C8:H8')
+    W.shiftCells(wb, 0, 'row', 7, -1)
+    assert.equal(chart(wb).range, '#REF!')
+  }
+})
+
+test('ring weights stay bound without point colors and row rings reject unrepresentable gaps', () => {
+  for (const type of ['pie', 'doughnut']) {
+    for (const count of [-1, 1]) {
+      const wb = book(type, 'C7:H9', [])
+      chart(wb).orientation = 'rows'
+      W.shiftCells(wb, 0, 'row', 7, count)
+      assert.equal(chart(wb).range, '#REF!')
+    }
+    const wb = book(type, 'B2:D6', [])
+    W.shiftCells(wb, 0, 'col', 2, 1)
+    assert.equal(chart(wb).range, 'B2:B6,D2:E6')
+    W.shiftCells(wb, 0, 'col', 3, -1)
+    assert.equal(chart(wb).range, '#REF!')
+    chart(wb).range = 'B2:B6'
+    W.shiftCells(wb, 0, 'col', 0, 1)
+    assert.equal(chart(wb).range, 'C2:C6')
+  }
+})
+
+test('stacked and elapsed charts never promote replacement labels after structural deletion', () => {
+  for (const options of [{ stacking: 'stacked' }, { stacking: 'percent' }, { spacing: 'elapsed' }]) {
+    const wb = book('line', 'B2:D6', [])
+    Object.assign(chart(wb), options)
+    W.shiftCells(wb, 0, 'col', 1, -1)
+    assert.equal(chart(wb).range, '#REF!')
+  }
+})
