@@ -159,6 +159,9 @@ type ranking struct {
 
 func rankRows(ctx context.Context, s Spec, d Source, first field, limit int) (ranking, error) {
 	a := newAxis(s.Groups, s, d)
+	// A single-level ranking can hold up to 100k keys. Avoid storing
+	// three empty strings per key and hashing every empty level.
+	single := map[string]int{}
 	index := map[path]int{}
 	ranked := s.Top > 0 || s.Sort != "source"
 	r := ranking{ids: make([]uint32, d.Rows), order: order{}}
@@ -177,7 +180,13 @@ func rankRows(ctx context.Context, s Spec, d Source, first field, limit int) (ra
 		if err != nil {
 			return ranking{}, err
 		}
-		j, ok := index[p]
+		var j int
+		var ok bool
+		if len(a) == 1 {
+			j, ok = single[p[0]]
+		} else {
+			j, ok = index[p]
+		}
 		if !ok {
 			j = len(r.entries)
 			if j >= limit && (s.Top == 0 || s.Top >= limit) {
@@ -189,7 +198,11 @@ func rankRows(ctx context.Context, s Spec, d Source, first field, limit int) (ra
 			if j >= maxRanks || bytesLeft < 0 {
 				return ranking{}, fmt.Errorf("pivot ranking exceeds group or label budget, filter or bin the row keys")
 			}
-			index[p] = j
+			if len(a) == 1 {
+				single[p[0]] = j
+			} else {
+				index[p] = j
+			}
 			if len(block) == 0 {
 				block = make([]rank, min(256, d.Rows-j))
 			}
@@ -268,7 +281,9 @@ func rankRows(ctx context.Context, s Spec, d Source, first field, limit int) (ra
 		p = p.prefix(depth)
 		p[depth] = Other
 		r.entries[i].key = p
-		r.order.record(p)
+		if _, exists := r.order[p]; !exists {
+			r.order.record(p)
+		}
 	}
 	return r, nil
 }
