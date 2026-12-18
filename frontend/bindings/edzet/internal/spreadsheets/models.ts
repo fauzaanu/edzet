@@ -18,6 +18,7 @@ export interface AnalysisProfile {
 }
 
 export interface AnalysisRow {
+    "forecast"?: ForecastHorizon | null;
     "raw"?: number | null;
     "denominator"?: number | null;
     "frequency"?: number;
@@ -39,6 +40,7 @@ export interface AnalysisRow {
  * part of the workbook or the user's revision history.
  */
 export interface AnalysisSpec {
+    "forecast"?: ForecastOptions | null;
     "model"?: ModelOptions | null;
     "quantileMethod"?: string;
     "whiskerRule"?: string;
@@ -324,6 +326,54 @@ export interface DistributionProfile {
     "boxes"?: DistributionBox[] | null;
     "binning"?: string;
     "quartiles"?: string;
+}
+
+/**
+ * The first horizon carries the bounded history and residual diagnostics once.
+ */
+export interface ForecastHorizon {
+    "horizon": number;
+    "time": string;
+    "naive": number;
+    "lower80": number;
+    "upper80": number;
+    "lower95": number;
+    "upper95": number;
+    "modelScore": ForecastMetrics;
+    "naiveScore": ForecastMetrics;
+    "historyCount"?: number;
+    "history"?: ForecastPoint[] | null;
+    "residualACF"?: number[] | null;
+    "residualPACF"?: number[] | null;
+}
+
+export interface ForecastMetrics {
+    "mae": number;
+    "rmse": number;
+    "coverage80": number;
+    "coverage95": number;
+}
+
+export interface ForecastOptions {
+    "model": string;
+    "grain": string;
+    "duplicates": string;
+    "gaps": string;
+    "horizon": number;
+    "origins": number;
+    "step": number;
+    "lags": number;
+    "season"?: number;
+    "alpha"?: number;
+    "p"?: number;
+    "d"?: number;
+    "q"?: number;
+}
+
+export interface ForecastPoint {
+    "time": string;
+    "value": number;
+    "imputed": boolean;
 }
 
 export interface Freeze {

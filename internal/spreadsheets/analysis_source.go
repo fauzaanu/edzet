@@ -199,6 +199,8 @@ func RunAnalysis(ctx context.Context, wb *Workbook, sheet *Sheet, spec AnalysisS
 	var results []AnalysisRow
 	if s.Method == "pivot" {
 		results, err = runPivot(ctx, s, &data, &p)
+	} else if s.Method == "forecast" {
+		results, out.Warnings, err = analyzeForecast(ctx, s, &data)
 	} else if s.Method == "model" {
 		results, out.Warnings, err = analyzeModel(ctx, s, &data)
 	} else if s.Method == "regression" {

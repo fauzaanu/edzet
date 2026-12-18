@@ -23,6 +23,7 @@ type AnalysisCalculation struct {
 // AnalysisSpec is a local typed recipe. Its materialized results never become
 // part of the workbook or the user's revision history.
 type AnalysisSpec struct {
+	Forecast       *ForecastOptions      `json:"forecast,omitempty" yaml:"forecast,omitempty"`
 	Model          *ModelOptions         `json:"model,omitempty" yaml:"model,omitempty"`
 	QuantileMethod string                `json:"quantileMethod,omitempty" yaml:"quantileMethod,omitempty"`
 	WhiskerRule    string                `json:"whiskerRule,omitempty" yaml:"whiskerRule,omitempty"`
@@ -51,20 +52,21 @@ type AnalysisSpec struct {
 }
 
 type AnalysisRow struct {
-	Raw         *float64 `json:"raw,omitempty"`
-	Denominator *float64 `json:"denominator,omitempty"`
-	Frequency   int64    `json:"frequency,omitempty"`
-	ConstantX   bool     `json:"constantX,omitempty"`
-	ConstantY   bool     `json:"constantY,omitempty"`
-	Group       []string `json:"group,omitempty"`
-	Column      []string `json:"column,omitempty"`
-	Field       string   `json:"field"`
-	Other       string   `json:"other,omitempty"`
-	Metric      string   `json:"metric"`
-	Estimate    *float64 `json:"estimate,omitempty"`
-	Count       int      `json:"count"`
-	Missing     int      `json:"missing"`
-	Status      string   `json:"status"`
+	Forecast    *ForecastHorizon `json:"forecast,omitempty"`
+	Raw         *float64         `json:"raw,omitempty"`
+	Denominator *float64         `json:"denominator,omitempty"`
+	Frequency   int64            `json:"frequency,omitempty"`
+	ConstantX   bool             `json:"constantX,omitempty"`
+	ConstantY   bool             `json:"constantY,omitempty"`
+	Group       []string         `json:"group,omitempty"`
+	Column      []string         `json:"column,omitempty"`
+	Field       string           `json:"field"`
+	Other       string           `json:"other,omitempty"`
+	Metric      string           `json:"metric"`
+	Estimate    *float64         `json:"estimate,omitempty"`
+	Count       int              `json:"count"`
+	Missing     int              `json:"missing"`
+	Status      string           `json:"status"`
 	sourceRows  []int
 	diagnostics []RegressionDiagnostic
 }
@@ -123,6 +125,9 @@ func (s AnalysisSpec) normalized() (AnalysisSpec, error) {
 	if s.Method != "pivot" && (len(s.Columns) > 0 || len(s.Measures) > 0 || len(s.DateBins) > 0 || len(s.Calculations) > 0 || s.Totals || s.Top != 0 || s.ShowAs != "" || s.Sort != "") {
 		return s, fmt.Errorf("only pivot analyses support pivot settings")
 	}
+	if s.Forecast != nil && s.Method != "forecast" {
+		return s, fmt.Errorf("forecast settings require the forecast method")
+	}
 	if s.Model != nil && s.Method != "model" {
 		return s, fmt.Errorf("model settings require the model method")
 	}
@@ -141,6 +146,10 @@ func (s AnalysisSpec) normalized() (AnalysisSpec, error) {
 		return s, fmt.Errorf("weight meaning requires a weight field")
 	}
 	switch s.Method {
+	case "forecast":
+		if err := validateForecast(s); err != nil {
+			return s, err
+		}
 	case "model":
 		if err := validateModel(s); err != nil {
 			return s, err
@@ -180,12 +189,16 @@ func (s AnalysisSpec) normalized() (AnalysisSpec, error) {
 			s.Sort = "source"
 		}
 	default:
-		return s, fmt.Errorf("method must be summary, correlation, crosstab, regression, model or pivot")
+		return s, fmt.Errorf("method must be summary, correlation, crosstab, regression, model, forecast or pivot")
 	}
 	return s, nil
 }
 
 func (s AnalysisSpec) clone() AnalysisSpec {
+	if s.Forecast != nil {
+		v := *s.Forecast
+		s.Forecast = &v
+	}
 	if s.Model != nil {
 		m := *s.Model
 		m.Factors = maps.Clone(m.Factors)
