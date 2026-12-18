@@ -304,3 +304,30 @@ test('DocumentTree, FileSaveStatus, Masthead, editor, remoteSidebar, remoteNavig
   assert.match(app, /canvasStatus\.clearReturnToCanvas\(\)/)
   assert.match(app, /workspaceRef\.focusObject\(targetId\)/)
 })
+
+test('presence classifies edzet_list_charts with chartId and canvasStatus handles pendingFocus & voiceSink', () => {
+  const target = presenceHelpers.callTarget('edzet_list_charts', JSON.stringify({
+    id: 'wb-1',
+    sheet: 'Summary',
+    chartId: 'ch-1',
+  }))
+  assert.equal(target.kind, 'spreadsheet')
+  assert.equal(target.mode, 'read')
+  assert.deepEqual(target.item, { sheet: 'Summary', chartId: 'ch-1' })
+
+  const { canvasStatus } = canvasStatusMod
+  canvasStatus.requestFocusObject('board-9', 'note-42')
+  assert.equal(canvasStatus.consumePendingFocus('board-other'), null)
+  assert.equal(canvasStatus.consumePendingFocus('board-9'), 'note-42')
+  assert.equal(canvasStatus.consumePendingFocus('board-9'), null)
+
+  let dictated = ''
+  canvasStatus.registerVoiceSink('board-9', text => {
+    dictated = text
+    return true
+  })
+  assert.equal(canvasStatus.insertVoiceText('board-9', 'Hello canvas'), true)
+  assert.equal(dictated, 'Hello canvas')
+  canvasStatus.clear('board-9')
+  assert.equal(canvasStatus.insertVoiceText('board-9', 'ignored'), false)
+})

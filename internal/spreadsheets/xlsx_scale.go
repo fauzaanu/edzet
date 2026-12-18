@@ -211,10 +211,13 @@ func writeScaleLimits(out *bufio.Writer, s *ChartScale) {
 	out.WriteString("</c:scaling>")
 }
 
-func writeScaleFormat(out *bufio.Writer, c Chart) {
+func writeScaleGridlines(out *bufio.Writer, c Chart) {
 	if supportsValueScale(c) && (c.Scale == nil || c.Scale.Grid != "off") {
 		out.WriteString("<c:majorGridlines/>")
 	}
+}
+
+func writeScaleNumFmt(out *bufio.Writer, c Chart) {
 	if code := chartScaleCode(c.Scale); code != "" {
 		fmt.Fprintf(out, `<c:numFmt formatCode="%s" sourceLinked="0"/>`, escapeXML(code))
 	}

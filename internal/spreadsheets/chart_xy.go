@@ -90,6 +90,7 @@ func (p *ChartPreview) prepareXY(c Chart, r Range) error {
 	p.Included = 0
 	p.Series = len(bindings)
 	var xlo, xhi float64
+	hasX := false
 	roles := map[string]string{}
 	for _, s := range bindings {
 		x, y := column(s.XColumn), column(s.Column)
@@ -122,7 +123,11 @@ func (p *ChartPreview) prepareXY(c Chart, r Range) error {
 			if y.gaps[i] != "" {
 				continue
 			}
-			xlo, xhi = min(xlo, x.values[i]), max(xhi, x.values[i])
+			if !hasX {
+				xlo, xhi, hasX = x.values[i], x.values[i], true
+			} else {
+				xlo, xhi = min(xlo, x.values[i]), max(xhi, x.values[i])
+			}
 			p.include(y.values[i])
 			if layer.size != nil {
 				p.xy.maxSize = max(p.xy.maxSize, layer.size[i])

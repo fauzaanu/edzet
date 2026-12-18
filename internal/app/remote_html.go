@@ -25,6 +25,12 @@ import (
 // RenderRemoteHTML renders the authorized saved body in flow mode. Only the
 // built-in stylesheet is trusted. Design CSS and plugin output stay on desktop.
 func (w *Workspace) RenderRemoteHTML(ctx context.Context, path string, d model.Document) (string, error) {
+	return w.RenderRemoteHTMLWithBudget(ctx, path, d, 1<<20, 512<<10)
+}
+
+// RenderRemoteHTMLWithBudget renders flow-mode HTML with configurable pre-wire
+// output and image byte budgets (e.g. larger when the peer supports gzip).
+func (w *Workspace) RenderRemoteHTMLWithBudget(ctx context.Context, path string, d model.Document, maxMarkup, maxImages int) (string, error) {
 	w.vaultMu.Lock()
 	if w.opened != path || w.activeProject != d.ProjectID {
 		w.vaultMu.Unlock()
@@ -39,7 +45,7 @@ func (w *Workspace) RenderRemoteHTML(ctx context.Context, path string, d model.D
 	layout, _ := docmodel.ParseLayout(d.Layout)
 	doc := docmodel.Parse(d.Body, layout, docmodel.Options{Direction: string(d.Direction)})
 	fragment, _ := docmodel.HTML(docmodel.Resolve(doc, docmodel.ResolveBase{}), docmodel.HTMLOptions{Title: d.Title, Date: time.Now().Format("2006-01-02"), NoMath: true})
-	return remoteHTML(ctx, disk, fragment)
+	return remoteHTMLBudget(ctx, disk, fragment, maxMarkup, maxImages)
 }
 
 const readerHead = `<!doctype html><html><head><meta charset="utf-8">
@@ -57,15 +63,19 @@ body{margin:0;padding:20px;background:white}
 // Rebuild from display elements only. In particular never forward URLs,
 // comments, style attributes, field metadata, or document-supplied data URIs.
 func remoteHTML(ctx context.Context, disk *vault.Disk, fragment string) (string, error) {
+	return remoteHTMLBudget(ctx, disk, fragment, 1<<20, 512<<10)
+}
+
+func remoteHTMLBudget(ctx context.Context, disk *vault.Disk, fragment string, maxMarkup, maxImages int) (string, error) {
 	var out strings.Builder
 	out.WriteString(readerHead + docmodel.DocumentCSS() + readerBody)
-	assets := readerAssets{disk: disk, remaining: 512 << 10, attempts: 24, pixels: 24 << 20}
+	assets := readerAssets{disk: disk, remaining: maxImages, attempts: 24, pixels: 24 << 20}
 	z := html.NewTokenizer(strings.NewReader(fragment))
 	for {
 		if err := ctx.Err(); err != nil {
 			return "", err
 		}
-		if out.Len() > 1<<20 {
+		if out.Len() > maxMarkup {
 			return "", nil // Empty markup signals that the response cannot fit the wire limit.
 		}
 		switch z.Next() {

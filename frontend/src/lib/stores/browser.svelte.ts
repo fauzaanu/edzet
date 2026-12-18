@@ -2156,6 +2156,7 @@ export class BrowserStore {
           reason: options.reason,
           dirtyFieldCount: result.dirtyFieldCount ?? 0,
         }
+        this.activeToolbarBar = 'engine'
         this.requestBoundsSync()
         return result
       }
@@ -2178,6 +2179,7 @@ export class BrowserStore {
     } catch (cause) {
       this.pendingEngineSwitchTabId = null
       this.engineSwitchError = errorMessage(cause)
+      this.activeToolbarBar = 'engine'
       this.requestBoundsSync()
       return null
     } finally {
@@ -2931,6 +2933,21 @@ export class BrowserStore {
       if (timer !== null) {
         clearTimeout(timer)
       }
+    }
+  }
+
+  /**
+   * Captures a live browser tab viewport preview and saves it into the active
+   * vault's assets/ directory for Canvas browser/web cards. Returns '' when
+   * unavailable (e.g. engine not running or offline).
+   */
+  async saveTabSnapshotToVault(tabId?: string): Promise<string> {
+    if (typeof this.api.saveTabSnapshotToVault !== 'function') return ''
+    try {
+      const resolvedId = (tabId ?? this.activeTab?.id ?? '').trim()
+      return (await this.api.saveTabSnapshotToVault(resolvedId)) || ''
+    } catch {
+      return ''
     }
   }
 

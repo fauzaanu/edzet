@@ -25,11 +25,13 @@ private fun JSONArray.objects() = (0 until length()).asSequence().map { getJSONO
 
 private val runKeys = listOf("bold", "italic", "underline", "u", "strike", "highlight", "code", "color", "bg",
     "size", "font", "enFont", "dvFont", "dvSize", "weight", "dir", "sup", "sub", "href", "style")
+private val headingStyleRegex = Regex("Heading[1-6]")
 
 internal class EdzetMarkdownPreview(
     private val layout: JSONObject,
     refs: Map<String, Pair<String, String>>,
     private val rich: Boolean,
+    private val includeStructure: Boolean = true,
 ) {
     private val inline = EdzetMarkdownInline(rich, refs)
     private val blocks = JSONArray()
@@ -57,15 +59,18 @@ internal class EdzetMarkdownPreview(
         }
         for (node in roots) {
             finish(node)
-            tree.put(node.data)
+            if (includeStructure) tree.put(node.data)
         }
         for ((id, node) in notes) {
             finish(node)
-            footnotes.put(id, node.data)
+            if (includeStructure) footnotes.put(id, node.data)
         }
-        return JSONObject().put("ok", true).put("format", "document").put("dialect", if (rich) 2 else 1)
-            .put("blocks", blocks).put("structure", tree).put("layout", layout)
-            .put("footnotes", footnotes).put("truncated", truncated || inline.truncated)
+        val out = JSONObject().put("ok", true).put("format", "document").put("dialect", if (rich) 2 else 1)
+            .put("blocks", blocks).put("truncated", truncated || inline.truncated)
+        if (includeStructure) {
+            out.put("structure", tree).put("layout", layout).put("footnotes", footnotes)
+        }
+        return out
     }
 
     private fun style(base: JSONObject, attrs: JSONObject, fallback: String = ""): JSONObject {
@@ -74,7 +79,7 @@ internal class EdzetMarkdownPreview(
         fun apply(name: String, depth: Int) {
             if (depth >= 8 || name.isEmpty()) return
             val named = styles?.optJSONObject(name)
-            if (name == "Title" || name.matches(Regex("Heading[1-6]"))) props.put("bold", true)
+            if (name == "Title" || headingStyleRegex.matches(name)) props.put("bold", true)
             if (name == "Subtitle" || name == "Heading6" || name == "Caption") props.put("italic", true)
             if (named != null) {
                 apply(named.optString("basedOn"), depth + 1)
@@ -99,7 +104,11 @@ internal class EdzetMarkdownPreview(
             "math" -> props.put("code", true)
         }
         if (node.children.isNotEmpty()) {
-            obj.put("children", JSONArray(node.children.map { run(it, props, runs) }))
+            if (includeStructure) {
+                obj.put("children", JSONArray(node.children.map { run(it, props, runs) }))
+            } else {
+                for (child in node.children) run(child, props, runs)
+            }
         } else {
             obj.put("text", node.source)
             val r = JSONObject().overlay(obj)
@@ -172,8 +181,12 @@ internal class EdzetMarkdownPreview(
         val runs = JSONArray()
         if (b.kind == "code" || b.kind == "math") obj.put("literal", b.source)
         if (content.isNotEmpty()) {
-            val inlines = JSONArray(content.map { run(it, props, runs) })
-            if (b.kind !in listOf("code", "math", "image")) obj.put("inlines", inlines)
+            if (includeStructure) {
+                val inlines = JSONArray(content.map { run(it, props, runs) })
+                if (b.kind !in listOf("code", "math", "image")) obj.put("inlines", inlines)
+            } else {
+                for (child in content) run(child, props, runs)
+            }
             obj.put("runs", runs)
         }
         var detected = if (b.kind == "code" || b.kind == "math") "" else direction(content.joinToString("") {

@@ -43,7 +43,7 @@ func registerSpreadsheetTools(cat *toolCatalog, w *app.Workspace, e *app.Exports
 		}
 		return sheetList{ID: created.ID, Version: created.Version, Sheets: created.Workbook.SheetInfos()}, nil
 	})
-	tool(cat, "spreadsheets", "list_sheets", "List a spreadsheet's sheets with their used range, cell count and right-to-left flag, and the spreadsheet version for writes.", func(ctx context.Context, _ *sdk.CallToolRequest, in idInput) (sheetList, error) {
+	tool(cat, "spreadsheets", "list_sheets", "List a spreadsheet's sheets with their used range, cell count, chart count, and right-to-left flag, and the spreadsheet version for writes.", func(ctx context.Context, _ *sdk.CallToolRequest, in idInput) (sheetList, error) {
 		sheets, version, err := w.ListSheets(ctx, in.ID)
 		return sheetList{ID: in.ID, Version: version, Sheets: sheets}, err
 	})

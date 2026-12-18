@@ -3,10 +3,12 @@
   import { formatForecastTime, type ForecastPanelState } from './analysisForecast'
   import { visualDrillPage, visualGroupKey, visualGroupLabel, visualGroups, type VisualGroup, type VisualPanelState } from './analysisMatrix'
   import AnalysisMatrix from './AnalysisMatrix.svelte'
-  import ForecastView from './ForecastView.svelte'
-  import InferenceView from './InferenceView.svelte'
-  import SpecialistView from './SpecialistView.svelte'
+  import { lazy } from '../lazy.svelte'
   import { isSpecialistMethod } from './analysisSpecialist'
+
+  const forecastView = lazy(() => import('./ForecastView.svelte'))
+  const inferenceView = lazy(() => import('./InferenceView.svelte'))
+  const specialistView = lazy(() => import('./SpecialistView.svelte'))
   import { columnIndex } from './refs'
   import type { SheetController } from './controller.svelte'
 
@@ -28,6 +30,11 @@
   const isForecast = $derived(spec.method === 'forecast')
   const isHypothesis = $derived(spec.method === 'hypothesis')
   const isSpecialist = $derived(isSpecialistMethod(spec.method))
+  $effect(() => {
+    if (isForecast) void forecastView.load()
+    else if (isHypothesis) void inferenceView.load()
+    else if (isSpecialist) void specialistView.load()
+  })
   const crosstab = $derived(spec.method === 'crosstab')
   const correlation = $derived(spec.method === 'correlation')
   const diagnostics = $derived(regression || model)
@@ -173,12 +180,27 @@
         {#if onforecastretry}<button type="button" class="ghost sm" onclick={onforecastretry}>Retry</button>{/if}
       </div>
     {:else if forecastRows?.length}
-      <ForecastView {result} rows={forecastRows} {ctl} onselect={onpage} />
+      {#if forecastView.component}
+        {@const ForecastView = forecastView.component}
+        <ForecastView {result} rows={forecastRows} {ctl} onselect={onpage} />
+      {:else}
+        <p role="status">Loading forecast view…</p>
+      {/if}
     {/if}
   {:else if isHypothesis}
-    <InferenceView {result} {page} {onpage} />
+    {#if inferenceView.component}
+      {@const InferenceView = inferenceView.component}
+      <InferenceView {result} {page} {onpage} />
+    {:else}
+      <p role="status">Loading inference view…</p>
+    {/if}
   {:else if isSpecialist}
-    <SpecialistView {result} {page} {ctl} {onpage} />
+    {#if specialistView.component}
+      {@const SpecialistView = specialistView.component}
+      <SpecialistView {result} {page} {ctl} {onpage} />
+    {:else}
+      <p role="status">Loading specialist view…</p>
+    {/if}
   {:else}
   {#if supportsVisual}
     {#if groups.length && availableGroups.length > 1}

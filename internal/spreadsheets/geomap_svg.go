@@ -37,26 +37,39 @@ func mapRamp(theme string) [5]string {
 
 func mapContinuousColor(theme string, val, lo, hi float64) string {
 	ramp := mapRamp(theme)
-	if hi <= lo {
+	if math.IsNaN(val) || math.IsInf(val, 0) || math.IsNaN(lo) || math.IsNaN(hi) || hi <= lo {
 		return ramp[2]
 	}
 	t := max(0.0, min(1.0, (val-lo)/(hi-lo)))
+	if math.IsNaN(t) || math.IsInf(t, 0) {
+		return ramp[2]
+	}
 	idx := int(math.Floor(t * float64(len(ramp)-1)))
-	if idx >= len(ramp) {
+	if idx < 0 {
+		idx = 0
+	} else if idx >= len(ramp) {
 		idx = len(ramp) - 1
 	}
 	return ramp[idx]
 }
 
 func mapDivergingColor(val, lo, hi float64) string {
+	if math.IsNaN(val) || math.IsInf(val, 0) || math.IsNaN(lo) || math.IsNaN(hi) {
+		return mapDiverging[2]
+	}
 	span := max(math.Abs(lo), math.Abs(hi))
-	if span == 0 || val == 0 {
+	if span == 0 || math.IsNaN(span) || math.IsInf(span, 0) || val == 0 {
 		return mapDiverging[2]
 	}
 	t := max(-1.0, min(1.0, val/span))
 	norm := (t + 1.0) / 2.0
+	if math.IsNaN(norm) || math.IsInf(norm, 0) {
+		return mapDiverging[2]
+	}
 	idx := int(math.Floor(norm * float64(len(mapDiverging)-1)))
-	if idx >= len(mapDiverging) {
+	if idx < 0 {
+		idx = 0
+	} else if idx >= len(mapDiverging) {
 		idx = len(mapDiverging) - 1
 	}
 	return mapDiverging[idx]

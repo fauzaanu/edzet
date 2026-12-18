@@ -1,9 +1,11 @@
 <script lang="ts">
   import ModelFields from './ModelFields.svelte'
-  import ForecastFields from './ForecastFields.svelte'
-  import InferenceFields from './InferenceFields.svelte'
-  import SpecialistFields from './SpecialistFields.svelte'
+  import { lazy } from '../lazy.svelte'
   import { X } from '@lucide/svelte'
+
+  const forecastFields = lazy(() => import('./ForecastFields.svelte'))
+  const inferenceFields = lazy(() => import('./InferenceFields.svelte'))
+  const specialistFields = lazy(() => import('./SpecialistFields.svelte'))
   import type { SheetController } from './controller.svelte'
   import { measures, methods, type AnalysisSpec } from './analysis'
   import { hydrateForecastOptions } from './analysisForecast'
@@ -18,6 +20,11 @@
   const forecast = $derived(draft.method === 'forecast')
   const hypothesis = $derived(draft.method === 'hypothesis')
   const specialist = $derived(isSpecialistMethod(draft.method))
+  $effect(() => {
+    if (forecast) void forecastFields.load()
+    else if (hypothesis) void inferenceFields.load()
+    else if (specialist) void specialistFields.load()
+  })
   const crosstab = $derived(draft.method === 'crosstab')
   const pivot = $derived(draft.method === 'pivot')
   const summary = $derived(draft.method === 'summary')
@@ -150,22 +157,37 @@
   {#if model && draft.model}
     <ModelFields bind:values={draft.values} bind:model={draft.model} {label} {options} />
   {:else if forecast && draft.forecast}
-    <ForecastFields bind:values={draft.values} bind:forecast={draft.forecast} {options} />
+    {#if forecastFields.component}
+      {@const ForecastFields = forecastFields.component}
+      <ForecastFields bind:values={draft.values} bind:forecast={draft.forecast} {options} />
+    {:else}
+      <p role="status">Loading forecast options…</p>
+    {/if}
   {:else if hypothesis && draft.inference}
-    <InferenceFields bind:values={draft.values} bind:groups={draft.groups} bind:inference={draft.inference} {fields} {assigned} {label} {options} />
+    {#if inferenceFields.component}
+      {@const InferenceFields = inferenceFields.component}
+      <InferenceFields bind:values={draft.values} bind:groups={draft.groups} bind:inference={draft.inference} {fields} {assigned} {label} {options} />
+    {:else}
+      <p role="status">Loading inference options…</p>
+    {/if}
   {:else if specialist && draft.multivariate && draft.survival && draft.mixed}
-    <SpecialistFields
-      method={draft.method as 'multivariate' | 'survival' | 'mixed'}
-      bind:values={draft.values}
-      bind:groups={draft.groups}
-      bind:multivariate={draft.multivariate}
-      bind:survival={draft.survival}
-      bind:mixed={draft.mixed}
-      {fields}
-      {assigned}
-      {label}
-      {options}
-    />
+    {#if specialistFields.component}
+      {@const SpecialistFields = specialistFields.component}
+      <SpecialistFields
+        method={draft.method as 'multivariate' | 'survival' | 'mixed'}
+        bind:values={draft.values}
+        bind:groups={draft.groups}
+        bind:multivariate={draft.multivariate}
+        bind:survival={draft.survival}
+        bind:mixed={draft.mixed}
+        {fields}
+        {assigned}
+        {label}
+        {options}
+      />
+    {:else}
+      <p role="status">Loading model options…</p>
+    {/if}
   {:else if (regression || crosstab) && (draft.values?.length ?? 0) <= 2}
     {#each crosstab ? ['Row category', 'Column category'] : ['Predictor X', 'Outcome Y'] as role, i}
       {@const field = draft.values?.[i] ?? ''}

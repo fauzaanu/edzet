@@ -100,7 +100,7 @@
       <section class="task" aria-label="Task">
         <h3 dir="auto">{card.title}</h3>
         <p class="kind">{card.roleLabel} sub-agent task</p>
-        <p class="prompt" dir="auto">{task.task}</p>
+        <p class="prompt" dir="auto" data-selectable>{task.task}</p>
       </section>
 
       {#if thread?.nextCursor}
@@ -108,14 +108,14 @@
       {/if}
       {#each entries as entry (entry.id)}
         {#if entry.role === 'user'}
-          <p class="prompt follow-up" dir="auto">{entry.text}</p>
+          <p class="prompt follow-up" dir="auto" data-selectable>{entry.text}</p>
         {:else}
           <article class="reply-block" aria-label="Sub-agent reply">
             {#if entry.activity?.length}
               <RunActivity items={entry.activity} live={false} durations={entry.thoughts ?? []} />
             {/if}
             {#if entry.text}<div class="reply"><MarkdownContent text={entry.text} /></div>{/if}
-            {#if entry.error}<p class="error" dir="auto">{entry.error}</p>{/if}
+            {#if entry.error}<p class="error" dir="auto" data-selectable>{entry.error}</p>{/if}
           </article>
         {/if}
       {/each}
@@ -123,7 +123,7 @@
         <article class="reply-block" aria-label="Sub-agent reply" aria-busy="true">
           <RunActivity items={run.activity} live={!run.text} />
           {#if liveText}<div class="reply"><MarkdownContent text={liveText} streaming /></div>{/if}
-          {#if run.connectionError || run.error}<p class="error" role="alert" dir="auto">{run.connectionError || run.error}</p>{/if}
+          {#if run.connectionError || run.error}<p class="error" role="alert" dir="auto" data-selectable>{run.connectionError || run.error}</p>{/if}
         </article>
       {:else if !hasReply}
         {#if thread?.loading}
@@ -138,13 +138,13 @@
           <p class="note">This task ended without a result.</p>
         {/if}
       {/if}
-      {#if task.error && !entries.some(entry => entry.error)}<p class="error" dir="auto">{task.error}</p>{/if}
-      {#if thread?.error}<p class="error" role="alert" dir="auto">{thread.error}</p>{/if}
+      {#if task.error && !entries.some(entry => entry.error)}<p class="error" dir="auto" data-selectable>{task.error}</p>{/if}
+      {#if thread?.error}<p class="error" role="alert" dir="auto" data-selectable>{thread.error}</p>{/if}
     </div>
   </div>
 
   <footer class="foot" lang="en" dir="ltr">
-    {#if failure}<p class="error" role="alert" dir="auto">{failure}</p>{/if}
+    {#if failure}<p class="error" role="alert" dir="auto" data-selectable>{failure}</p>{/if}
     <span class="note">{card.live ? 'Read-only. The chat continues when this task finishes.' : delivery || 'Read-only.'}</span>
     {#if card.canCancel}
       <button type="button" class="sm" title="Cancel this sub-agent task" disabled={cancelling} onclick={() => void cancel()}>Cancel task</button>
@@ -226,7 +226,7 @@
   h3 { margin: 0; font-size: var(--fs-control); font-weight: 600; line-height: 1.4; }
   h3:dir(rtl), .prompt:dir(rtl) { font-family: var(--writing-font); }
   .kind { margin: 0; color: var(--muted); font-size: var(--fs-12); }
-  .prompt { user-select: text; margin: 4px 0 0; white-space: pre-wrap; color: var(--ink); font-size: 14px; line-height: 1.55; }
+  .prompt { -webkit-user-select: text; user-select: text; margin: 4px 0 0; white-space: pre-wrap; color: var(--ink); font-size: 14px; line-height: 1.55; }
   .prompt.follow-up { margin: 0; padding: 8px 12px; border-radius: 10px; background: var(--pill); }
   .earlier { justify-self: center; color: var(--muted); }
   .reply-block { display: grid; gap: 8px; min-inline-size: 0; }
@@ -238,7 +238,7 @@
   .reply :global(.markdown-content :not(pre) > code) { background: var(--pill); font-size: .84em; }
   .reply :global(.markdown-content pre) { background: var(--surface); border-radius: 10px; font-size: 12.5px; }
   .note { margin: 0; color: var(--muted); font-size: var(--fs-12); }
-  .error { margin: 0; font-size: var(--fs-13); }
+  .error { -webkit-user-select: text; user-select: text; margin: 0; font-size: var(--fs-13); }
 
   .foot {
     display: flex;

@@ -119,23 +119,63 @@ func (r *relay) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
-	// Bound memory to one frame in flight in each direction. Disconnect
-	// flooding senders instead of growing an outbound queue.
+	// Bound memory to one frame in flight in each direction. Smoothly pace
+	// bursts using token buckets instead of abruptly disconnecting peers.
 	c.SetReadLimit(maxFrame)
-	start := time.Now()
-	bytes, frames := 0, 0
+	byteBucket := newTokenBucket(16<<20, 8<<20)
+	frameBucket := newTokenBucket(128, 64)
 	for {
 		data, ok := readBinary(s.ctx, c)
 		if !ok {
 			return
 		}
-		if time.Since(start) >= time.Second {
-			start, bytes, frames = time.Now(), 0, 0
-		}
-		bytes += len(data)
-		frames++
-		if frames > 64 || bytes > 8<<20 || !writeBinary(s.ctx, dst, data) {
+		if !frameBucket.wait(s.ctx, 1) || !byteBucket.wait(s.ctx, float64(len(data))) {
 			return
 		}
+		if !writeBinaryWithTimeout(s.ctx, dst, data, writeTimeout) {
+			return
+		}
+	}
+}
+
+type tokenBucket struct {
+	tokens float64
+	cap    float64
+	rate   float64
+	last   time.Time
+}
+
+func newTokenBucket(capacity, ratePerSec float64) *tokenBucket {
+	return &tokenBucket{
+		tokens: capacity,
+		cap:    capacity,
+		rate:   ratePerSec,
+		last:   time.Now(),
+	}
+}
+
+func (b *tokenBucket) wait(ctx context.Context, cost float64) bool {
+	now := time.Now()
+	if elapsed := now.Sub(b.last).Seconds(); elapsed > 0 {
+		b.tokens = min(b.cap, b.tokens+elapsed*b.rate)
+		b.last = now
+	}
+	b.tokens -= cost
+	if b.tokens >= 0 {
+		return true
+	}
+	delay := time.Duration((-b.tokens / b.rate) * float64(time.Second))
+	if delay <= 0 {
+		return true
+	}
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		b.last = time.Now()
+		b.tokens = 0
+		return true
 	}
 }

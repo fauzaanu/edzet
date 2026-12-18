@@ -37,6 +37,7 @@
   const run = $derived(assistant.runs[runId])
   const thinking = $derived(generating || !!run && !run.settled)
   const stale = $derived(draftCss !== null && editVersion !== version)
+  const panelOpen = $derived(thinking || drawer || !!operationError || !!previewError || stale)
   const canKeep = $derived(draftCss !== null && !stale && !previewError &&
     preview?.css === draftCss && preview?.version === version)
 
@@ -241,12 +242,13 @@
     <span class="bar-divider" aria-hidden="true"></span>
     <button type="button" class="ghost sm icon" title={t('resetDesign')} aria-label={t('resetDesign')} disabled={!savedCss || thinking || saving}
       onclick={() => void save(true)}><RotateCcw size={15} strokeWidth={1.75} /></button>
-    <button type="button" class="ghost sm icon" aria-pressed={drawer} aria-expanded={drawer} aria-controls="design-css"
+    <button type="button" class="ghost sm icon" aria-pressed={drawer} aria-expanded={drawer}
+      aria-controls={panelOpen ? 'design-css' : undefined}
       title={t('editDesignCSS')} aria-label={t('editDesignCSS')}
       onclick={() => { drawer = !drawer }}><CodeXml size={15} strokeWidth={1.75} /></button>
   </div>
 
-  {#if thinking || drawer || operationError || previewError || stale}
+  {#if panelOpen}
     <div class="design-panel">
       {#if thinking}
         <div class="design-progress" role="status">

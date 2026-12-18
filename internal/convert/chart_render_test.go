@@ -79,9 +79,142 @@ func TestValidChartPage(t *testing.T) {
 			t.Fatal(string(data))
 		}
 	}
+	if !validChartPage([]byte("/MediaBox [0 0 630 457.5]"), 840, 610) {
+		t.Fatal("expected h=610 map PDF MediaBox 457.5pt to be accepted")
+	}
 	for _, bad := range []string{"", "/MediaBox [0 0 630 NaN]", "/MediaBox [0 0 612 792]", "/MediaBox [0 0 630 363] /MediaBox [0 0 630 363]"} {
 		if validChartPage([]byte(bad), 840, 484) {
 			t.Fatal(bad)
+		}
+	}
+}
+
+func TestChartDimensionsAllChartFamilies(t *testing.T) {
+	ctx := t.Context()
+	// Radar
+	{
+		wb := spreadsheets.NewWorkbook("Radar", false)
+		s := wb.Sheets[0]
+		s.Cells = map[string]string{
+			"A1": "Metric", "B1": "Plan", "C1": "Actual",
+			"A2": "Speed", "B2": "80", "C2": "90",
+			"A3": "Cost", "B3": "70", "C3": "65",
+			"A4": "Quality", "B4": "85", "C4": "88",
+		}
+		c := spreadsheets.Chart{Schema: 2, ID: "r1", Type: "radar", Range: "A1:C4", Headers: "first", Title: "Radar"}
+		p, err := spreadsheets.PreviewChart(wb, s, c)
+		if err != nil {
+			t.Fatalf("radar preview: %v", err)
+		}
+		svg, err := spreadsheets.ChartSVG(c, p)
+		if err != nil {
+			t.Fatalf("radar svg: %v", err)
+		}
+		if w, h, err := chartDimensions(ctx, svg); err != nil || w != 840 || h < 484 {
+			t.Fatalf("radar chartDimensions = (%d,%d,%v)", w, h, err)
+		}
+	}
+	// Graph (network, sankey, alluvial, chord)
+	{
+		wb := spreadsheets.NewWorkbook("Graph", false)
+		s := wb.Sheets[0]
+		s.Cells = map[string]string{
+			"A1": "Src", "B1": "Dst", "C1": "Weight",
+			"A2": "A", "B2": "B", "C2": "10",
+			"A3": "B", "B3": "C", "C3": "6",
+			"A4": "A", "B4": "C", "C4": "4",
+		}
+		for _, kind := range []string{"network", "sankey", "chord"} {
+			c := spreadsheets.Chart{
+				Schema: 2, ID: "g-" + kind, Type: kind, Range: "A1:C4", Headers: "first", Title: kind,
+				Graph: &spreadsheets.GraphOptions{Source: "A", Target: "B", Weight: "C", Directed: kind == "network"},
+			}
+			p, err := spreadsheets.PreviewChart(wb, s, c)
+			if err != nil {
+				t.Fatalf("%s preview: %v", kind, err)
+			}
+			svg, err := spreadsheets.ChartSVG(c, p)
+			if err != nil {
+				t.Fatalf("%s svg: %v", kind, err)
+			}
+			if w, h, err := chartDimensions(ctx, svg); err != nil || w != 840 || (h != 560 && h != 576) {
+				t.Fatalf("%s chartDimensions = (%d,%d,%v)", kind, w, h, err)
+			}
+		}
+	}
+	// Hierarchy (treemap, sunburst)
+	{
+		wb := spreadsheets.NewWorkbook("Hier", false)
+		s := wb.Sheets[0]
+		s.Cells = map[string]string{
+			"A1": "ID", "B1": "Parent", "C1": "Val",
+			"A2": "Root", "B2": "", "C2": "",
+			"A3": "North", "B3": "Root", "C3": "40",
+			"A4": "South", "B4": "Root", "C4": "60",
+		}
+		for _, kind := range []string{"treemap", "sunburst"} {
+			c := spreadsheets.Chart{
+				Schema: 2, ID: "h-" + kind, Type: kind, Range: "A1:C4", Headers: "first", Title: kind,
+				Hierarchy: &spreadsheets.HierarchyOptions{ID: "A", Parent: "B", Value: "C"},
+			}
+			p, err := spreadsheets.PreviewChart(wb, s, c)
+			if err != nil {
+				t.Fatalf("%s preview: %v", kind, err)
+			}
+			svg, err := spreadsheets.ChartSVG(c, p)
+			if err != nil {
+				t.Fatalf("%s svg: %v", kind, err)
+			}
+			if w, h, err := chartDimensions(ctx, svg); err != nil || w != 840 || h != 560 {
+				t.Fatalf("%s chartDimensions = (%d,%d,%v)", kind, w, h, err)
+			}
+		}
+	}
+	// GeoMap (geomap, markermap, arcmap)
+	{
+		wb := spreadsheets.NewWorkbook("Map", false)
+		s := wb.Sheets[0]
+		s.Cells = map[string]string{
+			"A1": "Atoll", "B1": "Val", "C1": "Lat", "D1": "Lon", "E1": "DstLat", "F1": "DstLon",
+			"A2": "MV-MLE", "B2": "100", "C2": "4.175", "D2": "73.509", "E2": "-0.63", "F2": "73.158",
+			"A3": "MV-01", "B3": "65", "C3": "-0.63", "D3": "73.158", "E3": "4.175", "F3": "73.509",
+		}
+		mapCases := []spreadsheets.Chart{
+			{
+				Schema: 2, ID: "m-geo", Type: "geomap", Range: "A1:B3", Headers: "first", Title: "Geo",
+				Map: &spreadsheets.MapOptions{Preset: spreadsheets.DefaultMapPreset, Projection: "mercator", Key: "A", Value: "B"},
+			},
+			{
+				Schema: 2, ID: "m-mk", Type: "markermap", Range: "A1:D3", Headers: "first", Title: "Markers",
+				Map: &spreadsheets.MapOptions{Preset: spreadsheets.DefaultMapPreset, Projection: "mercator", Label: "A", Value: "B", Lat: "C", Lon: "D"},
+			},
+			{
+				Schema: 2, ID: "m-arc", Type: "arcmap", Range: "A1:F3", Headers: "first", Title: "Arcs",
+				Map: &spreadsheets.MapOptions{Preset: spreadsheets.DefaultMapPreset, Projection: "mercator", FromLat: "C", FromLon: "D", ToLat: "E", ToLon: "F", Weight: "B", Directed: true},
+			},
+		}
+		for _, c := range mapCases {
+			p, err := spreadsheets.PreviewChart(wb, s, c)
+			if err != nil {
+				t.Fatalf("%s preview: %v", c.Type, err)
+			}
+			svg, err := spreadsheets.ChartSVG(c, p)
+			if err != nil {
+				t.Fatalf("%s svg: %v", c.Type, err)
+			}
+			if w, h, err := chartDimensions(ctx, svg); err != nil || w != 840 || h != 610 {
+				t.Fatalf("%s chartDimensions = (%d,%d,%v)", c.Type, w, h, err)
+			}
+		}
+	}
+	// Reject remote URLs on clip-path / marker-end
+	svg := chartRenderFixture(t)
+	for _, bad := range []string{
+		strings.Replace(string(svg), "</svg>", `<g clip-path="url(https://evil.example/#c)"></g></svg>`, 1),
+		strings.Replace(string(svg), "</svg>", `<path marker-end="url(http://evil.example/#m)"/></svg>`, 1),
+	} {
+		if _, _, err := chartDimensions(ctx, []byte(bad)); !errors.Is(err, model.ErrValidation) {
+			t.Fatalf("expected ErrValidation for remote url(), got %v", err)
 		}
 	}
 }

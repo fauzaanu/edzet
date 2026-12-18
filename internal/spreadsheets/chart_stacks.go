@@ -15,6 +15,8 @@ type stackPlot struct {
 	mode      string
 }
 
+const percentStackNote = "Positive and negative totals each represent 100% of their side. Zero totals stay at zero."
+
 func (p *ChartPreview) prepareStacks(mode string) error {
 	plot := &stackPlot{mode: mode}
 	for _, c := range p.columns {
@@ -64,7 +66,7 @@ func (p *ChartPreview) prepareStacks(mode string) error {
 		}
 	}
 	if mode == "percent" {
-		p.Warnings = append(p.Warnings, "Positive and negative totals each represent 100% of their side. Zero totals stay at zero.")
+		p.Warnings = append(p.Warnings, percentStackNote)
 	}
 	p.plot = plot
 	return nil
@@ -132,7 +134,7 @@ func (s *chartSVG) stacks(p *ChartPreview) {
 		}
 	}
 	if plot.mode == "percent" {
-		s.add(`<text x="420" y="420" text-anchor="middle">%s</text>`, svgText(p.Warnings[len(p.Warnings)-1]))
+		s.add(`<text x="420" y="420" text-anchor="middle">%s</text>`, svgText(percentStackNote))
 	}
 	width := band * 0.76
 	if grouped {

@@ -1,6 +1,8 @@
 <script lang="ts">
   import {
     AudioLines,
+    Camera,
+    ChartColumn,
     ExternalLink,
     FileText,
     Film,
@@ -15,8 +17,11 @@
     TriangleExclamationPoint,
     X,
   } from '@lucide/svelte'
-  import SlideView from '../presentations/SlideView.svelte'
   import { encodeMediaPath } from '../media'
+  import SlideView from '../presentations/SlideView.svelte'
+  import ChartView from '../spreadsheets/ChartView.svelte'
+  import { canvasChartPreview } from './chartPreview'
+  import { browserStore } from '../stores/browser.svelte'
   import {
     listCardTargets,
     type CardTargetOptions,
@@ -31,7 +36,10 @@
     readOnly?: boolean
     mediaVersion?: number
     onupdatetarget: (target: CardTarget) => void
+    onupdatecard?: (patch: Partial<CardObject>) => void
     onopenlink: () => void
+    onopenbrowser?: () => void
+    onrefreshsnapshot?: (tabId: string) => void | Promise<void>
     onopenmedia: () => void
     onrelink: () => void
     onretry: () => void
@@ -45,7 +53,10 @@
     readOnly = false,
     mediaVersion = 0,
     onupdatetarget,
+    onupdatecard,
     onopenlink,
+    onopenbrowser,
+    onrefreshsnapshot,
     onopenmedia,
     onrelink,
     onretry,
@@ -58,6 +69,14 @@
   let loadingTargets = $state(false)
   let sheetNameDraft = $state('')
   let rangeDraft = $state('')
+  let sheetViewMode = $state<'range' | 'chart'>('range')
+  let chartIdDraft = $state('')
+
+  // Editable web/browser card drafts
+  let urlDraft = $state('')
+  let titleDraft = $state('')
+  let descDraft = $state('')
+  let refreshingSnap = $state(false)
 
   const status = $derived(preview?.status ?? 'loading')
 
@@ -76,6 +95,12 @@
   $effect(() => {
     sheetNameDraft = card.target?.sheetName ?? preview?.spreadsheet?.sheetName ?? ''
     rangeDraft = card.target?.rangeRef ?? preview?.spreadsheet?.rangeRef ?? ''
+    const isChart = card.target?.mode === 'chart' || Boolean(card.target?.chartId) || Boolean(preview?.spreadsheet?.chart)
+    sheetViewMode = isChart ? 'chart' : 'range'
+    chartIdDraft = card.target?.chartId ?? preview?.spreadsheet?.chart?.chartId ?? ''
+    urlDraft = card.url ?? preview?.browser?.url ?? preview?.url?.url ?? ''
+    titleDraft = card.title ?? ''
+    descDraft = card.description ?? ''
   })
 
   $effect(() => {
@@ -85,6 +110,21 @@
       return
     }
     void loadTargets(docId)
+  })
+
+  const availableSlides = $derived(
+    targets?.slides?.length ? targets.slides : (preview?.presentation?.slides ?? []),
+  )
+
+  const availableCharts = $derived(
+    targets?.charts?.length ? targets.charts : (preview?.spreadsheet?.charts ?? []),
+  )
+
+  const matchingTab = $derived.by(() => {
+    if (card.cardKind !== 'url' && card.cardKind !== 'browser') return null
+    const rawUrl = (card.url || preview?.browser?.url || preview?.url?.url || '').trim()
+    const bDocId = (card.docId || card.target?.browserDocId || '').trim()
+    return browserStore.tabs.find(t => (rawUrl && t.url === rawUrl) || (bDocId && t.documentId === bDocId)) ?? null
   })
 
   const resolvedSlide = $derived.by(() => {
@@ -107,12 +147,21 @@
     return mediaVersion > 0 ? `${base}${base.includes('?') ? '&' : '?'}v=${mediaVersion}` : base
   }
 
+  function snapshotSrc(): string {
+    const base =
+      preview?.browser?.snapshotUrl ||
+      preview?.url?.snapshotUrl ||
+      (card.target?.snapshotAsset ? `/edzet-media/${encodeMediaPath(card.target.snapshotAsset)}` : '')
+    if (!base) return ''
+    return mediaVersion > 0 ? `${base}${base.includes('?') ? '&' : '?'}v=${mediaVersion}` : base
+  }
+
   function applySlideChoice(value: string) {
     if (!value) {
       onupdatetarget({ mode: 'cover' })
       return
     }
-    const slide = targets?.slides?.find(s => s.id === value)
+    const slide = availableSlides.find(s => s.id === value)
     onupdatetarget({
       mode: 'slide',
       slideId: value,
@@ -135,6 +184,7 @@
 
   function applySheetTarget() {
     onupdatetarget({
+      mode: 'range',
       sheetName: sheetNameDraft || undefined,
       rangeRef: rangeDraft.trim() || undefined,
     })
@@ -147,7 +197,72 @@
     applySheetTarget()
   }
 
+  function applyChartChoice(id: string) {
+    chartIdDraft = id
+    const ch = availableCharts.find(c => c.id === id)
+    if (!ch) return
+    onupdatetarget({
+      mode: 'chart',
+      sheetName: ch.sheetName,
+      chartId: ch.id,
+      rangeRef: ch.range || undefined,
+    })
+  }
+
+  function switchSpreadsheetView(mode: 'range' | 'chart') {
+    sheetViewMode = mode
+    if (mode === 'range') {
+      applySheetTarget()
+    } else {
+      const ch = availableCharts.find(c => c.id === chartIdDraft) ?? availableCharts[0]
+      if (ch) applyChartChoice(ch.id)
+    }
+  }
+
+  function applyWebEdits() {
+    if (readOnly || !onupdatecard) return
+    onupdatecard({
+      url: urlDraft.trim() || undefined,
+      title: titleDraft.trim() || card.title,
+      description: descDraft.trim() || undefined,
+    })
+  }
+
+  function applyTrailNodeChoice(nodeId: string) {
+    const node = targets?.trailNodes?.find(n => n.id === nodeId)
+    onupdatetarget({
+      ...(card.target ?? {}),
+      browserDocId: card.docId || card.target?.browserDocId,
+      trailNodeId: nodeId || undefined,
+    })
+    if (node?.url && onupdatecard) {
+      onupdatecard({
+        url: node.url,
+        title: node.title || card.title,
+      })
+    }
+  }
+
+  function clearSnapshot() {
+    if (readOnly) return
+    const next: CardTarget = { ...(card.target ?? {}) }
+    delete next.snapshotAsset
+    delete next.capturedAt
+    onupdatetarget(next)
+  }
+
+  async function handleRefreshSnapshot(tabId: string) {
+    if (!onrefreshsnapshot || refreshingSnap) return
+    refreshingSnap = true
+    try {
+      await onrefreshsnapshot(tabId)
+    } finally {
+      refreshingSnap = false
+    }
+  }
+
   function handleWindowKeydown(event: KeyboardEvent) {
+    if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return
     if (event.key === 'Escape' && panelEl && event.target instanceof Node && panelEl.contains(event.target)) {
       event.preventDefault()
       event.stopPropagation()
@@ -170,7 +285,11 @@
         {#if card.cardKind === 'presentation'}
           <Presentation size={15} strokeWidth={1.75} />
         {:else if card.cardKind === 'spreadsheet'}
-          <Table2 size={15} strokeWidth={1.75} />
+          {#if preview?.spreadsheet?.chart}
+            <ChartColumn size={15} strokeWidth={1.75} />
+          {:else}
+            <Table2 size={15} strokeWidth={1.75} />
+          {/if}
         {:else if card.cardKind === 'media'}
           {#if (preview?.media?.mediaKind ?? card.target?.mediaKind) === 'audio'}
             <AudioLines size={15} strokeWidth={1.75} />
@@ -179,7 +298,7 @@
           {:else}
             <ImageIcon size={15} strokeWidth={1.75} />
           {/if}
-        {:else if card.cardKind === 'url'}
+        {:else if card.cardKind === 'url' || card.cardKind === 'browser'}
           <Globe size={15} strokeWidth={1.75} />
         {:else}
           <FileText size={15} strokeWidth={1.75} />
@@ -239,7 +358,7 @@
         <TriangleExclamationPoint size={16} strokeWidth={1.75} />
         <div class="insp-warning-copy">
           <strong>Target not found</strong>
-          <p>{preview?.errorMessage || 'The linked slide, heading, or sheet range could not be found.'}</p>
+          <p>{preview?.errorMessage || 'The linked slide, heading, chart, or sheet range could not be found.'}</p>
         </div>
       </div>
     {:else if status === 'unavailable'}
@@ -293,36 +412,52 @@
           </p>
         {:else if card.cardKind === 'spreadsheet' && preview?.spreadsheet}
           {@const sp = preview.spreadsheet}
-          <div class="preview-meta">
-            <span>{sp.sheetName}</span>
-            <span>{sp.rangeRef}</span>
-          </div>
-          <div class="sheet-scroll">
-            <table class="mini-sheet" dir={sp.rtl ? 'rtl' : 'ltr'}>
-              <thead>
-                <tr>
-                  <th class="corner-th"></th>
-                  {#each sp.colLabels as col}
-                    <th>{col}</th>
-                  {/each}
-                </tr>
-              </thead>
-              <tbody>
-                {#each sp.cells as row, rIdx}
+          {#if sp.chart}
+            {@const chartViewData = canvasChartPreview(sp.chart)}
+            <div class="preview-meta">
+              <span>{sp.chart.sheetName}</span>
+              <span>{sp.chart.rangeRef}</span>
+            </div>
+            <div class="chart-box">
+              <ChartView
+                data={chartViewData.data}
+                type={chartViewData.type}
+                plot={chartViewData.plot}
+                title={sp.chart.title || ''}
+              />
+            </div>
+          {:else}
+            <div class="preview-meta">
+              <span>{sp.sheetName}</span>
+              <span>{sp.rangeRef}</span>
+            </div>
+            <div class="sheet-scroll">
+              <table class="mini-sheet" dir={sp.rtl ? 'rtl' : 'ltr'}>
+                <thead>
                   <tr>
-                    <th class="row-th">{sp.rowLabels[rIdx] ?? rIdx + 1}</th>
-                    {#each row as cell}
-                      <td class:numeric={cell.numeric} class:formula={cell.formula} data-selectable>
-                        {cell.display}
-                      </td>
+                    <th class="corner-th"></th>
+                    {#each sp.colLabels as col}
+                      <th>{col}</th>
                     {/each}
                   </tr>
-                {/each}
-              </tbody>
-            </table>
-          </div>
-          {#if sp.truncated}
-            <span class="trunc-note">Showing bounded preview of range.</span>
+                </thead>
+                <tbody>
+                  {#each sp.cells as row, rIdx}
+                    <tr>
+                      <th class="row-th">{sp.rowLabels[rIdx] ?? rIdx + 1}</th>
+                      {#each row as cell}
+                        <td class:numeric={cell.numeric} class:formula={cell.formula} data-selectable>
+                          {cell.display}
+                        </td>
+                      {/each}
+                    </tr>
+                  {/each}
+                </tbody>
+              </table>
+            </div>
+            {#if sp.truncated}
+              <span class="trunc-note">Showing bounded preview of range.</span>
+            {/if}
           {/if}
         {:else if card.cardKind === 'media' && preview?.media}
           {@const mk = preview.media.mediaKind}
@@ -340,11 +475,101 @@
               <span dir="auto" data-selectable>{preview.media.filename}</span>
             </div>
           {/if}
-        {:else if card.cardKind === 'url'}
+        {:else if card.cardKind === 'url' || card.cardKind === 'browser'}
+          {@const snap = snapshotSrc()}
+          {#if snap}
+            <div class="media-preview-box">
+              <img src={snap} alt={card.title} draggable="false" />
+            </div>
+          {/if}
           <div class="url-box" data-selectable>
-            <div class="url-host">{preview?.url?.host || 'External link'}</div>
-            <div class="url-full">{preview?.url?.url || card.url || ''}</div>
-            <p class="url-note">Links on the canvas stay inert and are never fetched automatically.</p>
+            <div class="url-host">{preview?.browser?.host || preview?.url?.host || 'Web link'}</div>
+            <div class="url-full">{preview?.browser?.url || preview?.url?.url || card.url || ''}</div>
+            {#if preview?.browser?.excerpt || preview?.url?.excerpt || card.target?.excerpt}
+              <blockquote class="web-quote" dir="auto">
+                {preview?.browser?.excerpt || preview?.url?.excerpt || card.target?.excerpt}
+              </blockquote>
+            {/if}
+            <p class="url-note">Links stay inert on the canvas and are never fetched automatically.</p>
+          </div>
+        {/if}
+      </section>
+    {/if}
+
+    {#if !readOnly && (card.cardKind === 'url' || card.cardKind === 'browser')}
+      <section class="target-section">
+        <div class="section-label">Web &amp; Browser details</div>
+        {#if onupdatecard}
+          <label class="insp-field">
+            <span>Title</span>
+            <input
+              type="text"
+              class="range-input"
+              dir="auto"
+              bind:value={titleDraft}
+              onblur={applyWebEdits}
+              onkeydown={(e) => { if (e.key === 'Enter') applyWebEdits() }}
+            />
+          </label>
+          <label class="insp-field">
+            <span>URL</span>
+            <input
+              type="url"
+              class="range-input"
+              placeholder="https://example.com"
+              bind:value={urlDraft}
+              onblur={applyWebEdits}
+              onkeydown={(e) => { if (e.key === 'Enter') applyWebEdits() }}
+            />
+          </label>
+          <label class="insp-field">
+            <span>Description</span>
+            <input
+              type="text"
+              class="range-input"
+              dir="auto"
+              placeholder="Optional note…"
+              bind:value={descDraft}
+              onblur={applyWebEdits}
+              onkeydown={(e) => { if (e.key === 'Enter') applyWebEdits() }}
+            />
+          </label>
+        {/if}
+
+        {#if card.docId && targets?.trailNodes && targets.trailNodes.length > 0}
+          <label class="insp-field">
+            <span>Trail page</span>
+            <select
+              class="insp-select"
+              value={card.target?.trailNodeId ?? ''}
+              onchange={(e) => applyTrailNodeChoice(e.currentTarget.value)}
+            >
+              <option value="">Active page</option>
+              {#each targets.trailNodes as node (node.id)}
+                <option value={node.id}>{node.title || node.url}</option>
+              {/each}
+            </select>
+          </label>
+        {/if}
+
+        {#if matchingTab || card.target?.snapshotAsset}
+          <div class="snap-actions">
+            {#if matchingTab && onrefreshsnapshot}
+              <button
+                type="button"
+                class="secondary sm"
+                disabled={refreshingSnap}
+                onclick={() => void handleRefreshSnapshot(matchingTab.id)}
+              >
+                <Camera size={13} strokeWidth={1.75} />
+                <span>{refreshingSnap ? 'Capturing…' : 'Refresh snapshot'}</span>
+              </button>
+            {/if}
+            {#if card.target?.snapshotAsset}
+              <button type="button" class="secondary sm" onclick={clearSnapshot}>
+                <span>Clear snapshot</span>
+              </button>
+            {/if}
           </div>
         {/if}
       </section>
@@ -353,7 +578,7 @@
     {#if !readOnly && card.docId && status !== 'missing_source' && (card.cardKind === 'presentation' || card.cardKind === 'document' || card.cardKind === 'spreadsheet')}
       <section class="target-section">
         <div class="section-label">Linked target</div>
-        {#if loadingTargets}
+        {#if loadingTargets && availableSlides.length === 0 && availableCharts.length === 0}
           <div class="insp-state small">
             <Loader size={13} strokeWidth={1.75} class="spin" />
             <span>Loading targets…</span>
@@ -366,7 +591,7 @@
             onchange={(e) => applySlideChoice(e.currentTarget.value)}
           >
             <option value="">Cover slide</option>
-            {#each targets?.slides ?? [] as slide (slide.id)}
+            {#each availableSlides as slide (slide.id)}
               <option value={slide.id}>
                 Slide {slide.index + 1}{slide.title ? ` — ${slide.title}` : ''}
               </option>
@@ -386,29 +611,74 @@
           </select>
         {:else if card.cardKind === 'spreadsheet'}
           <div class="sheet-controls">
-            {#if targets?.sheets && targets.sheets.length > 0}
+            {#if availableCharts.length > 0}
+              <div class="mode-toggle" role="radiogroup" aria-label="Spreadsheet card mode">
+                <button
+                  type="button"
+                  role="radio"
+                  class="mode-btn"
+                  aria-checked={sheetViewMode === 'range'}
+                  onclick={() => switchSpreadsheetView('range')}
+                >
+                  <Table2 size={12} strokeWidth={1.75} />
+                  <span>Table</span>
+                </button>
+                <button
+                  type="button"
+                  role="radio"
+                  class="mode-btn"
+                  aria-checked={sheetViewMode === 'chart'}
+                  onclick={() => switchSpreadsheetView('chart')}
+                >
+                  <ChartColumn size={12} strokeWidth={1.75} />
+                  <span>Chart</span>
+                </button>
+              </div>
+            {/if}
+
+            {#if sheetViewMode === 'chart' && availableCharts.length > 0}
               <select
                 class="insp-select"
-                aria-label="Sheet tab"
-                value={sheetNameDraft}
-                onchange={(e) => handleSheetSelect(e.currentTarget.value)}
+                aria-label="Linked chart"
+                value={chartIdDraft}
+                onchange={(e) => applyChartChoice(e.currentTarget.value)}
               >
-                {#each targets.sheets as sh (sh.name)}
-                  <option value={sh.name}>{sh.name}</option>
+                {#each availableCharts as ch (ch.id)}
+                  <option value={ch.id}>
+                    {ch.title || `${ch.type.toUpperCase()} chart`} ({ch.sheetName} · {ch.range})
+                  </option>
                 {/each}
               </select>
+              {#if preview?.spreadsheet?.chart}
+                <span class="trunc-note">
+                  Source range: <code>{preview.spreadsheet.chart.sheetName}!{preview.spreadsheet.chart.rangeRef}</code>
+                </span>
+              {/if}
+            {:else}
+              {#if targets?.sheets && targets.sheets.length > 0}
+                <select
+                  class="insp-select"
+                  aria-label="Sheet tab"
+                  value={sheetNameDraft}
+                  onchange={(e) => handleSheetSelect(e.currentTarget.value)}
+                >
+                  {#each targets.sheets as sh (sh.name)}
+                    <option value={sh.name}>{sh.name}</option>
+                  {/each}
+                </select>
+              {/if}
+              <div class="range-row">
+                <input
+                  type="text"
+                  class="range-input"
+                  aria-label="Cell range"
+                  placeholder="B3:D6"
+                  bind:value={rangeDraft}
+                  onkeydown={(e) => { if (e.key === 'Enter') applySheetTarget() }}
+                />
+                <button type="button" class="secondary sm" onclick={applySheetTarget}>Apply</button>
+              </div>
             {/if}
-            <div class="range-row">
-              <input
-                type="text"
-                class="range-input"
-                aria-label="Cell range"
-                placeholder="B3:D6"
-                bind:value={rangeDraft}
-                onkeydown={(e) => { if (e.key === 'Enter') applySheetTarget() }}
-              />
-              <button type="button" class="secondary sm" onclick={applySheetTarget}>Apply</button>
-            </div>
           </div>
         {/if}
       </section>
@@ -420,6 +690,11 @@
       <button type="button" class="primary sm" onclick={onopenmedia}>
         <ExternalLink size={13} strokeWidth={1.75} />
         <span>Open viewer</span>
+      </button>
+    {:else if (card.cardKind === 'url' || card.cardKind === 'browser') && onopenbrowser}
+      <button type="button" class="primary sm" onclick={onopenbrowser}>
+        <ExternalLink size={13} strokeWidth={1.75} />
+        <span>Open in Browser</span>
       </button>
     {:else if card.docId && status !== 'missing_source'}
       <button type="button" class="primary sm" onclick={onopenlink}>
@@ -439,8 +714,8 @@
 <style>
   .inspector-panel {
     position: absolute;
-    inset-block-start: 14px;
-    inset-block-end: 50px;
+    inset-block-start: var(--canvas-panel-top, 14px);
+    inset-block-end: 14px;
     inset-inline-end: 14px;
     inline-size: 320px;
     max-inline-size: calc(100% - 28px);
@@ -559,7 +834,8 @@
     line-height: 1.4;
   }
 
-  .insp-broken-actions {
+  .insp-broken-actions,
+  .snap-actions {
     display: flex;
     flex-wrap: wrap;
     gap: 6px;
@@ -580,11 +856,16 @@
     color: var(--quiet);
   }
 
-  .slide-frame {
+  .slide-frame,
+  .chart-box {
     border-radius: var(--r-control);
     overflow: hidden;
     border: 1px solid var(--line);
-    background: var(--surface);
+    background: var(--paper);
+  }
+
+  .chart-box {
+    padding: 8px;
   }
 
   .doc-heading {
@@ -659,14 +940,14 @@
     border-radius: var(--r-control);
     border: 1px solid var(--line);
     background: var(--surface);
-    padding: 8px;
+    padding: 6px;
     display: flex;
     justify-content: center;
   }
 
   .media-preview-box img {
     max-inline-size: 100%;
-    max-block-size: 190px;
+    max-block-size: 180px;
     object-fit: contain;
     border-radius: var(--r-chip);
   }
@@ -708,6 +989,14 @@
     word-break: break-all;
   }
 
+  .web-quote {
+    margin: 2px 0;
+    padding-inline-start: 8px;
+    border-inline-start: 2.5px solid var(--accent-solid);
+    font-size: var(--fs-12);
+    color: var(--ink);
+  }
+
   .url-note {
     margin: 0;
     font-size: var(--fs-11);
@@ -728,6 +1017,14 @@
     color: var(--muted);
   }
 
+  .insp-field {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    font-size: var(--fs-11);
+    color: var(--muted);
+  }
+
   .insp-select {
     inline-size: 100%;
     border: 1px solid var(--line);
@@ -735,6 +1032,39 @@
     background-color: var(--paper);
     color: var(--ink);
     font-size: var(--fs-12);
+  }
+
+  .mode-toggle {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 4px;
+    padding: 3px;
+    border-radius: var(--r-control);
+    background: var(--surface);
+    border: 1px solid var(--line);
+  }
+
+  .mode-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    min-block-size: 26px;
+    block-size: 26px;
+    padding: 0 8px;
+    border: 0;
+    border-radius: var(--r-chip);
+    background: transparent;
+    color: var(--muted);
+    font-size: var(--fs-12);
+    font-weight: 500;
+    white-space: nowrap;
+  }
+
+  .mode-btn[aria-checked='true'] {
+    background: var(--elevated);
+    color: var(--ink);
+    box-shadow: var(--raise-1);
   }
 
   .sheet-controls {
@@ -755,8 +1085,9 @@
     border: 1px solid var(--line);
     border-radius: var(--r-control);
     background: var(--paper);
+    color: var(--ink);
     font-size: var(--fs-12);
-    font-family: var(--mono-font);
+    padding: 5px 8px;
   }
 
   .insp-footer {

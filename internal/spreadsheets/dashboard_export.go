@@ -3,12 +3,16 @@ package spreadsheets
 import (
 	"bytes"
 	"context"
+	"encoding/xml"
 	"fmt"
 	"html"
+	"io"
 	"math"
 	"regexp"
 	"slices"
 	"strings"
+
+	xnethtml "golang.org/x/net/html"
 )
 
 const maxStoryExportBytes = 8 << 20
@@ -52,12 +56,21 @@ type StoryExportBundle struct {
 }
 
 var (
-	htmlTagPattern      = regexp.MustCompile(`<[^>]*>`)
-	unsafeTagName       = regexp.MustCompile(`(?i)^<\s*/?\s*(script|iframe|object|embed|foreignobject)\b`)
-	attrNameValueRegex  = regexp.MustCompile(`(?i)\s+([a-z][a-z0-9:_-]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>/]+))`)
-	unsafeStyleRemote   = regexp.MustCompile(`(?i)url\(\s*["']?\s*(https?:|//)|@import\b`)
-	styleBlockExtractor = regexp.MustCompile(`(?is)<style[^>]*>(.*?)</style>`)
+	unsafeStyleCSS = regexp.MustCompile(`(?i)url\s*\(|@import\b|expression\s*\(|javascript\s*:|vbscript\s*:`)
 )
+
+var safeStoryExportTags = map[string]bool{
+	// HTML container/text tags emitted by renderStoryStaticHTML.
+	"html": true, "head": true, "meta": true, "title": true, "style": true,
+	"body": true, "main": true, "header": true, "h1": true, "h2": true,
+	"p": true, "bdi": true, "section": true, "figure": true, "figcaption": true,
+	"table": true, "thead": true, "tbody": true, "tr": true, "th": true, "td": true,
+	"footer": true, "strong": true,
+	// Static SVG tags emitted by renderStoryStepSVG / composeStorySequenceSVG.
+	"svg": true, "desc": true, "rect": true, "text": true, "g": true,
+	"path": true, "circle": true, "line": true, "polygon": true, "tspan": true,
+	"defs": true, "clippath": true, "marker": true,
+}
 
 func isHiddenColumn(sheet *Sheet, colIdx int) bool {
 	if sheet == nil || len(sheet.Cols) == 0 {
@@ -99,19 +112,32 @@ func RenderStorySequence(ctx context.Context, wb *Workbook, sheet *Sheet, story 
 	eval := NewEvaluator(wb)
 	_, ownerIdx := wb.Sheet(sheet.Name)
 
+	auditKey := func(s *Sheet, col int) string {
+		name := ColumnName(col)
+		if s == nil || s == sheet {
+			return name
+		}
+		return s.Name + "!" + name
+	}
+
+	seenSheets := map[*Sheet]bool{sheet: true}
 	recordSheetColumns := func(s *Sheet, r Range, selectedCols map[int]bool) {
+		if s == nil {
+			s = sheet
+		}
+		seenSheets[s] = true
 		for col := r.Start.Col; col <= r.End.Col; col++ {
-			name := ColumnName(col)
+			key := auditKey(s, col)
 			if isHiddenColumn(s, col) || !selectedCols[col] {
-				strippedSet[name] = true
+				strippedSet[key] = true
 			} else {
-				includedSet[name] = true
+				includedSet[key] = true
 			}
 		}
-		for col := 0; col < usedCols; col++ {
-			name := ColumnName(col)
+		_, sUsedCols := s.Bounds()
+		for col := 0; col < sUsedCols; col++ {
 			if isHiddenColumn(s, col) {
-				strippedSet[name] = true
+				strippedSet[auditKey(s, col)] = true
 			}
 		}
 	}
@@ -119,8 +145,12 @@ func RenderStorySequence(ctx context.Context, wb *Workbook, sheet *Sheet, story 
 	stepExports := make([]StoryStepExport, 0, len(evalRes.Steps))
 	stepHeights := make([]int, 0, len(evalRes.Steps))
 	const frameWidth = 840
+	hiddenColsClean := true
+	var auditNotes []string
+	auditNotes = append(auditNotes, "Self-contained offline static export; unselected and hidden columns stripped.")
 
-	for i, stepEv := range evalRes.Steps {
+	for i := range evalRes.Steps {
+		stepEv := &evalRes.Steps[i]
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
@@ -129,7 +159,7 @@ func RenderStorySequence(ctx context.Context, wb *Workbook, sheet *Sheet, story 
 			allReduced = false
 		}
 
-		// Audit columns and strip any hidden columns from table panels before rendering.
+		// Audit columns and strip/redact any hidden columns from all panel kinds before rendering.
 		if stepEv.Dashboard != nil {
 			dash := dashByID[stepSpec.DashboardID]
 			panelByID := make(map[string]DashboardPanel, len(dash.Panels))
@@ -156,7 +186,7 @@ func RenderStorySequence(ctx context.Context, wb *Workbook, sheet *Sheet, story 
 						for ci, col := range pr.Table.Columns {
 							colNum := ColumnIndex(col.Key)
 							if isHiddenColumn(srcSheet, colNum) {
-								strippedSet[col.Key] = true
+								strippedSet[auditKey(srcSheet, colNum)] = true
 								continue
 							}
 							selectedCols[colNum] = true
@@ -188,13 +218,30 @@ func RenderStorySequence(ctx context.Context, wb *Workbook, sheet *Sheet, story 
 					if r, err := ParseRange(pSpec.Range); err == nil {
 						_, hasHeader := detectTableHeader(eval, srcSheet, srcIdx, r, pSpec.Headers)
 						selectedCols := map[int]bool{}
-						if ci, ok := resolveFieldColumn(eval, srcSheet, srcIdx, r, hasHeader, pSpec.ValueField); ok && !isHiddenColumn(srcSheet, ci) {
-							selectedCols[ci] = true
-						}
-						if pSpec.BaselineField != "" {
-							if ci, ok := resolveFieldColumn(eval, srcSheet, srcIdx, r, hasHeader, pSpec.BaselineField); ok && !isHiddenColumn(srcSheet, ci) {
+						referencesHidden := false
+						if ci, ok := resolveFieldColumn(eval, srcSheet, srcIdx, r, hasHeader, pSpec.ValueField); ok {
+							if isHiddenColumn(srcSheet, ci) {
+								referencesHidden = true
+								strippedSet[auditKey(srcSheet, ci)] = true
+							} else {
 								selectedCols[ci] = true
 							}
+						}
+						if pSpec.BaselineField != "" {
+							if ci, ok := resolveFieldColumn(eval, srcSheet, srcIdx, r, hasHeader, pSpec.BaselineField); ok {
+								if isHiddenColumn(srcSheet, ci) {
+									referencesHidden = true
+									strippedSet[auditKey(srcSheet, ci)] = true
+								} else {
+									selectedCols[ci] = true
+								}
+							}
+						}
+						if referencesHidden {
+							pr.Scorecard = nil
+							pr.Gauge = nil
+							pr.Warnings = append(pr.Warnings, "Panel redacted from static export because it references a hidden column.")
+							selectedCols = map[int]bool{}
 						}
 						recordSheetColumns(srcSheet, r, selectedCols)
 					}
@@ -206,10 +253,19 @@ func RenderStorySequence(ctx context.Context, wb *Workbook, sheet *Sheet, story 
 								srcSheet = sheet
 							}
 							selectedCols := map[int]bool{}
+							referencesHidden := false
 							for _, c := range cols {
-								if !isHiddenColumn(srcSheet, c) {
+								if isHiddenColumn(srcSheet, c) {
+									referencesHidden = true
+									strippedSet[auditKey(srcSheet, c)] = true
+								} else {
 									selectedCols[c] = true
 								}
+							}
+							if referencesHidden {
+								pr.Chart = nil
+								pr.Warnings = append(pr.Warnings, "Chart panel redacted from static export because it references a hidden column.")
+								selectedCols = map[int]bool{}
 							}
 							recordSheetColumns(srcSheet, r, selectedCols)
 						}
@@ -220,10 +276,19 @@ func RenderStorySequence(ctx context.Context, wb *Workbook, sheet *Sheet, story 
 							if a.ID == pr.Analysis.AnalysisID {
 								if _, r, fields, err := validateAnalysis(a); err == nil {
 									selectedCols := map[int]bool{}
+									referencesHidden := false
 									for _, f := range fields {
-										if !isHiddenColumn(sheet, f) {
+										if isHiddenColumn(sheet, f) {
+											referencesHidden = true
+											strippedSet[auditKey(sheet, f)] = true
+										} else {
 											selectedCols[f] = true
 										}
+									}
+									if referencesHidden {
+										pr.Analysis = nil
+										pr.Warnings = append(pr.Warnings, "Analysis panel redacted from static export because it references a hidden column.")
+										selectedCols = map[int]bool{}
 									}
 									recordSheetColumns(sheet, r, selectedCols)
 								}
@@ -243,17 +308,28 @@ func RenderStorySequence(ctx context.Context, wb *Workbook, sheet *Sheet, story 
 						srcSheet = sheet
 					}
 					selectedCols := map[int]bool{}
+					referencesHidden := false
 					for _, c := range cols {
-						if !isHiddenColumn(srcSheet, c) {
+						if isHiddenColumn(srcSheet, c) {
+							referencesHidden = true
+							strippedSet[auditKey(srcSheet, c)] = true
+						} else {
 							selectedCols[c] = true
 						}
+					}
+					if referencesHidden && stepEv.Charts != nil {
+						if cp, exists := stepEv.Charts[cid]; exists {
+							cp.Summary = "Redacted from static export: references hidden column."
+							stepEv.Charts[cid] = cp
+						}
+						selectedCols = map[int]bool{}
 					}
 					recordSheetColumns(srcSheet, r, selectedCols)
 				}
 			}
 		}
 
-		frameSVG, frameHeight := renderStoryStepSVG(stepEv, frameWidth)
+		frameSVG, frameHeight := renderStoryStepSVG(*stepEv, frameWidth)
 		stepHeights = append(stepHeights, frameHeight)
 		stepExports = append(stepExports, StoryStepExport{
 			Index:        stepEv.Index,
@@ -267,19 +343,36 @@ func RenderStorySequence(ctx context.Context, wb *Workbook, sheet *Sheet, story 
 		})
 	}
 
-	// Ensure any column in the sheet that was never explicitly included is marked stripped.
+	// Ensure any column in the owner sheet that was never explicitly included is marked stripped.
 	for col := 0; col < usedCols; col++ {
-		name := ColumnName(col)
-		if !includedSet[name] {
-			strippedSet[name] = true
+		key := auditKey(sheet, col)
+		if !includedSet[key] {
+			strippedSet[key] = true
 		}
 	}
-	// Never list a field as both included and stripped if hidden.
-	for col := 0; col < usedCols; col++ {
-		name := ColumnName(col)
-		if isHiddenColumn(sheet, col) {
-			delete(includedSet, name)
-			strippedSet[name] = true
+	// Never list a hidden column from any referenced sheet as included.
+	for s := range seenSheets {
+		_, sUsedCols := s.Bounds()
+		for col := 0; col < sUsedCols; col++ {
+			if isHiddenColumn(s, col) {
+				key := auditKey(s, col)
+				if includedSet[key] {
+					hiddenColsClean = false
+				}
+				delete(includedSet, key)
+				strippedSet[key] = true
+			}
+		}
+		for colName, width := range s.Cols {
+			if width <= 0 {
+				col := ColumnIndex(colName)
+				key := auditKey(s, col)
+				if includedSet[key] {
+					hiddenColsClean = false
+				}
+				delete(includedSet, key)
+				strippedSet[key] = true
+			}
 		}
 	}
 
@@ -302,13 +395,11 @@ func RenderStorySequence(ctx context.Context, wb *Workbook, sheet *Sheet, story 
 		StrippedFields:  strippedFields,
 		IncludedRows:    totalIncludedRows,
 		StrippedRows:    totalStrippedRows,
-		HiddenColsClean: true,
+		HiddenColsClean: hiddenColsClean,
 		ZeroScripts:     true,
 		ZeroRemoteURLs:  true,
-		ReducedMotion:   allReduced || true, // Static export is always reduced-motion safe.
-		Notes: []string{
-			"Self-contained offline static export; unselected and hidden columns stripped.",
-		},
+		ReducedMotion:   allReduced,
+		Notes:           auditNotes,
 	}
 
 	combinedSVG := composeStorySequenceSVG(story, stepExports, stepHeights, frameWidth)
@@ -317,7 +408,7 @@ func RenderStorySequence(ctx context.Context, wb *Workbook, sheet *Sheet, story 
 	if len(combinedSVG) > maxStoryExportBytes || len(staticHTML) > maxStoryExportBytes {
 		return nil, fmt.Errorf("story export exceeds %d MiB safety limit", maxStoryExportBytes>>20)
 	}
-	if err := verifySafeStaticExport(combinedSVG); err != nil {
+	if err := verifySafeStaticSVG(combinedSVG); err != nil {
 		return nil, fmt.Errorf("story SVG failed safety verification: %w", err)
 	}
 	if err := verifySafeStaticExport(staticHTML); err != nil {
@@ -334,35 +425,109 @@ func RenderStorySequence(ctx context.Context, wb *Workbook, sheet *Sheet, story 
 	}, nil
 }
 
-func verifySafeStaticExport(markup string) error {
-	for _, tag := range htmlTagPattern.FindAllString(markup, -1) {
-		if unsafeTagName.MatchString(tag) {
-			return fmt.Errorf("detected prohibited executable or embedded tag")
+func verifySafeStaticAttr(name, val string) error {
+	nameLower := strings.ToLower(strings.TrimSpace(name))
+	valTrim := strings.TrimSpace(val)
+	valLower := strings.ToLower(valTrim)
+	if nameLower == "xmlns" {
+		if valTrim == "http://www.w3.org/2000/svg" {
+			return nil
 		}
-		for _, m := range attrNameValueRegex.FindAllStringSubmatch(tag, -1) {
-			name := strings.ToLower(m[1])
-			val := strings.TrimSpace(m[2] + m[3] + m[4])
-			valLower := strings.ToLower(val)
-			if strings.HasPrefix(name, "on") {
-				return fmt.Errorf("detected prohibited event handler attribute %q", name)
-			}
-			switch name {
-			case "href", "src", "xlink:href", "action", "formaction":
-				if strings.HasPrefix(valLower, "javascript:") {
-					return fmt.Errorf("detected prohibited javascript URL in %q", name)
-				}
-				if strings.HasPrefix(valLower, "http:") || strings.HasPrefix(valLower, "https:") || strings.HasPrefix(valLower, "//") {
-					return fmt.Errorf("detected prohibited remote URL in %q", name)
-				}
-			}
-		}
+		return fmt.Errorf("detected prohibited xmlns value %q", valTrim)
 	}
-	for _, m := range styleBlockExtractor.FindAllStringSubmatch(markup, -1) {
-		if len(m) > 1 && unsafeStyleRemote.MatchString(m[1]) {
-			return fmt.Errorf("detected prohibited remote stylesheet resource")
+	if strings.HasPrefix(nameLower, "on") {
+		return fmt.Errorf("detected prohibited event handler attribute %q", nameLower)
+	}
+	if nameLower == "style" {
+		if unsafeStyleCSS.MatchString(valTrim) {
+			return fmt.Errorf("detected prohibited inline style resource")
+		}
+		return nil
+	}
+	switch nameLower {
+	case "href", "src", "xlink:href", "action", "formaction", "data", "poster", "background":
+		return fmt.Errorf("detected prohibited link or media attribute %q", nameLower)
+	}
+	if strings.Contains(valLower, "javascript:") || strings.Contains(valLower, "vbscript:") ||
+		strings.Contains(valLower, "file:") || strings.Contains(valLower, "ftp:") ||
+		strings.Contains(valLower, "http://") || strings.Contains(valLower, "https://") {
+		return fmt.Errorf("detected prohibited URL scheme in attribute %q", nameLower)
+	}
+	if strings.Contains(valLower, "url(") {
+		return fmt.Errorf("detected prohibited url() reference in attribute %q", nameLower)
+	}
+	return nil
+}
+
+func verifySafeStaticSVG(markup string) error {
+	dec := xml.NewDecoder(strings.NewReader(markup))
+	for {
+		tok, err := dec.Token()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("invalid SVG XML: %w", err)
+		}
+		switch t := tok.(type) {
+		case xml.StartElement:
+			tag := strings.ToLower(t.Name.Local)
+			if !safeStoryExportTags[tag] || tag == "style" {
+				return fmt.Errorf("detected prohibited SVG tag %q", t.Name.Local)
+			}
+			for _, attr := range t.Attr {
+				if attr.Name.Space != "" && attr.Name.Space != "xmlns" {
+					return fmt.Errorf("detected prohibited namespaced attribute %q", attr.Name.Local)
+				}
+				if err := verifySafeStaticAttr(attr.Name.Local, attr.Value); err != nil {
+					return err
+				}
+			}
+		case xml.ProcInst, xml.Directive:
+			return fmt.Errorf("detected prohibited XML processing instruction or directive")
 		}
 	}
 	return nil
+}
+
+func verifySafeStaticExport(markup string) error {
+	z := xnethtml.NewTokenizer(strings.NewReader(markup))
+	inStyle := false
+	for {
+		tt := z.Next()
+		switch tt {
+		case xnethtml.ErrorToken:
+			if z.Err() == io.EOF {
+				return nil
+			}
+			return fmt.Errorf("invalid HTML markup: %w", z.Err())
+		case xnethtml.StartTagToken, xnethtml.SelfClosingTagToken:
+			nameBytes, hasAttr := z.TagName()
+			tag := strings.ToLower(string(nameBytes))
+			if !safeStoryExportTags[tag] {
+				return fmt.Errorf("detected prohibited tag %q", tag)
+			}
+			if tag == "style" && tt == xnethtml.StartTagToken {
+				inStyle = true
+			}
+			for hasAttr {
+				keyBytes, valBytes, more := z.TagAttr()
+				hasAttr = more
+				if err := verifySafeStaticAttr(string(keyBytes), string(valBytes)); err != nil {
+					return err
+				}
+			}
+		case xnethtml.EndTagToken:
+			nameBytes, _ := z.TagName()
+			if strings.EqualFold(string(nameBytes), "style") {
+				inStyle = false
+			}
+		case xnethtml.TextToken:
+			if inStyle && unsafeStyleCSS.Match(z.Text()) {
+				return fmt.Errorf("detected prohibited stylesheet resource")
+			}
+		}
+	}
 }
 
 func renderStoryStepSVG(step StoryStepEvaluation, width int) (string, int) {

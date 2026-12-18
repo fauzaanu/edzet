@@ -47,6 +47,7 @@ type Manager struct {
 }
 
 type grant struct {
+	session *Session
 	access  *access
 	pairing pairing
 	peer    context.Context
@@ -107,6 +108,9 @@ func (m *Manager) finish(state string) Status {
 	if m.current != nil {
 		if m.current.expiry != nil {
 			m.current.expiry.Stop()
+		}
+		if m.current.session != nil {
+			m.current.session.clearCache()
 		}
 		if m.current.access != nil {
 			m.current.access.revoke()
@@ -235,7 +239,7 @@ func (m *Manager) serve(s *Session, p pairing, listener net.Listener) {
 	s.sidebarReader = m.Sidebar
 	s.browser = m.Browser
 	life, cancel := context.WithCancel(context.Background())
-	g := &grant{cancel: cancel, pairing: p}
+	g := &grant{session: s, cancel: cancel, pairing: p}
 	if m.chats != nil && m.ai != nil {
 		s.access = &access{preferences: m.ModelPreferences, chats: m.chats, ai: m.ai, runs: map[string]string{}}
 		g.access = s.access
@@ -301,7 +305,8 @@ func (m *Manager) serve(s *Session, p pairing, listener net.Listener) {
 	})
 }
 
-func (m *Manager) dispatch(g *grant, s *Session, peer context.Context, data []byte) []byte {
+func (m *Manager) dispatch(g *grant, s *Session, ctx context.Context, data []byte) []byte {
+	peer := peerOf(ctx)
 	m.mu.Lock()
 	if g != m.current || peer.Err() != nil {
 		m.mu.Unlock()
@@ -309,21 +314,26 @@ func (m *Manager) dispatch(g *grant, s *Session, peer context.Context, data []by
 	}
 	if g.peer == peer {
 		m.mu.Unlock()
-		return s.Handle(peer, data)
+		return s.Handle(ctx, data)
 	}
 	// Every fresh connection starts with a list. Never execute an open as a
 	// handshake, including when another peer is finishing its disconnect.
 	var hello struct {
 		Op string `json:"op"`
 	}
-	if (g.peer != nil && g.peer.Err() == nil) || len(data) > 4096 || json.Unmarshal(data, &hello) != nil || hello.Op != "list" {
+	hdrJSON, _, _, unpackErr := transport.UnpackFrame(data, 4096)
+	if (g.peer != nil && g.peer.Err() == nil) || unpackErr != nil || len(hdrJSON) > 4096 || json.Unmarshal(hdrJSON, &hello) != nil || hello.Op != "list" {
 		m.mu.Unlock()
 		return failure("denied")
 	}
 	m.mu.Unlock()
-	answer := s.Handle(peer, data)
+	answer := s.Handle(ctx, data)
+	answerJSON, _, _, err := transport.UnpackFrame(answer, transport.MaxFramePayload)
+	if err != nil {
+		return answer
+	}
 	var list map[string]json.RawMessage
-	if json.Unmarshal(answer, &list) != nil || string(list["ok"]) != "true" {
+	if json.Unmarshal(answerJSON, &list) != nil || string(list["ok"]) != "true" {
 		return answer
 	}
 	m.mu.Lock()
@@ -332,7 +342,7 @@ func (m *Manager) dispatch(g *grant, s *Session, peer context.Context, data []by
 		return failure("denied")
 	}
 	// The list may have taken long enough for the desktop to change folders.
-	if _, ok := s.active(peer); !ok {
+	if _, ok := s.active(ctx); !ok {
 		return failure("denied")
 	}
 	// Advertise the paired capabilities on the very first list, but keep
@@ -350,9 +360,21 @@ func (m *Manager) dispatch(g *grant, s *Session, peer context.Context, data []by
 	if g.access != nil {
 		list["actions"] = json.RawMessage("true")
 	}
-	answer, err := json.Marshal(list)
-	if err != nil || len(answer) > 1<<20 {
+	answerJSON, err = json.Marshal(list)
+	if err != nil {
 		return failure("too_large")
+	}
+	// Never gzip replies containing resumeKey (spec invariant).
+	if waiting {
+		if len(answerJSON) > 1<<20 {
+			return failure("too_large")
+		}
+		answer = answerJSON
+	} else {
+		answer = s.packJSON(ctx, answerJSON)
+		if len(answer) > 1<<20 {
+			return failure("too_large")
+		}
 	}
 	if waiting {
 		g.pairing.Key = next

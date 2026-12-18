@@ -2,14 +2,20 @@ package com.edzet.remote
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.View
+import android.view.WindowManager
 import android.widget.FrameLayout
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.core.view.doOnDetach
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -17,6 +23,7 @@ import com.google.zxing.BarcodeFormat
 import com.journeyapps.barcodescanner.BarcodeView
 import com.journeyapps.barcodescanner.CameraPreview
 import com.journeyapps.barcodescanner.DefaultDecoderFactory
+import java.util.Base64
 import java.util.concurrent.Executors
 import org.json.JSONObject
 
@@ -25,10 +32,64 @@ import org.json.JSONObject
 internal class RemoteDestination : ViewModel() {
     var screen: Screen? = null
     var picking: ComposerDraft? = null
+
+    // Hoisted session state survives transient backgrounding (file picker,
+    // permission dialogs, quick app switches) via a 20s grace timer.
+    var pairing: Pairing? = null
+    var remote: Remote? = null
+    var project: Project? = null
+    var projectRev: String = ""
+    var supportsDocState: Boolean = true
+    val cache = RemoteCache()
+    var cachedCatalogProjectId: String = ""
+    var cachedCatalog: ChatCatalog? = null
+
+    private val handler = Handler(Looper.getMainLooper())
+    private var graceTask: Runnable? = null
+
     class Screen(
         val pairing: ByteArray, val projectId: String, val documentId: String?,
         val mode: String?, val chat: ChatSnapshot?,
     )
+
+    fun scheduleGraceDisconnect(delayMs: Long = 20_000L, onExpire: () -> Unit) {
+        cancelGraceDisconnect()
+        val task = Runnable {
+            graceTask = null
+            clearSession()
+            onExpire()
+        }
+        graceTask = task
+        handler.postDelayed(task, delayMs)
+    }
+
+    fun cancelGraceDisconnect() {
+        graceTask?.let { handler.removeCallbacks(it) }
+        graceTask = null
+    }
+
+    fun clearCaches() {
+        cache.clear()
+        cachedCatalog = null
+        cachedCatalogProjectId = ""
+        projectRev = ""
+    }
+
+    fun clearSession() {
+        cancelGraceDisconnect()
+        remote?.close()
+        remote = null
+        project = null
+        pairing?.erase()
+        pairing = null
+        supportsDocState = true
+        clearCaches()
+    }
+
+    override fun onCleared() {
+        clearSession()
+        super.onCleared()
+    }
 }
 
 private fun Pairing.identity(): ByteArray {
@@ -46,13 +107,28 @@ class MainActivity : AppCompatActivity() {
     private lateinit var root: FrameLayout
     private val main = Handler(Looper.getMainLooper())
     private var generation = 0
-    private var pairing: Pairing? = null
-    private var remote: Remote? = null
-    private var project: Project? = null
+    private var pairing: Pairing?
+        get() = destination.pairing
+        set(value) { destination.pairing = value }
+    private var remote: Remote?
+        get() = destination.remote
+        set(value) { destination.remote = value }
+    private var project: Project?
+        get() = destination.project
+        set(value) { destination.project = value }
     private var scanner: BarcodeView? = null
     private var filter = Filter()
     private var library: Library? = null
     private var download: PageDownload? = null
+    private var activePreviewRid: Long = 0L
+    private var activeBrowserPanel: BrowserPanel? = null
+    private var immersiveBrowser = false
+    private var lastInsetLeft = 0
+    private var lastInsetTop = 0
+    private var lastInsetRight = 0
+    private var lastInsetBottom = 0
+    private var lastInsetImeBottom = 0
+
     private val documents = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         val draft = destination.picking ?: return@registerForActivityResult
         destination.picking = null
@@ -117,30 +193,100 @@ class MainActivity : AppCompatActivity() {
         // Serialize key creation, file changes and reads across activity restarts.
         private val disk = Executors.newSingleThreadExecutor()
         private val reads = Executors.newSingleThreadExecutor()
+        // Dedicated I/O & parsing executor (separate from Keystore disk executor).
+        private val io = Executors.newSingleThreadExecutor()
     }
 
+    @Suppress("DEPRECATION")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        if (Build.VERSION.SDK_INT >= 30) {
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            }
+        } else if (Build.VERSION.SDK_INT >= 28) {
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
+        window.statusBarColor = Color.TRANSPARENT
+        window.navigationBarColor = Color.TRANSPARENT
+
         onBackPressedDispatcher.addCallback(this, navigation)
         root = FrameLayout(this).apply {
             importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
             if (Build.VERSION.SDK_INT >= 29) {
                 importantForContentCapture = View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS
             }
-            if (Build.VERSION.SDK_INT >= 35) {
-                setOnApplyWindowInsetsListener { view, insets ->
-                    val safe = insets.getInsets(android.view.WindowInsets.Type.systemBars() or
-                        android.view.WindowInsets.Type.ime() or android.view.WindowInsets.Type.displayCutout())
-                    view.setPadding(safe.left, safe.top, safe.right, safe.bottom)
-                    insets
-                }
-            }
         }
         setContentView(root)
+
+        val lightChrome = !Palette.of(this).dark
+        WindowInsetsControllerCompat(window, root).apply {
+            isAppearanceLightStatusBars = lightChrome
+            isAppearanceLightNavigationBars = lightChrome
+        }
+
+        ViewCompat.setOnApplyWindowInsetsListener(root) { view, windowInsets ->
+            val barsAndCutout = windowInsets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+            )
+            val ime = windowInsets.getInsets(WindowInsetsCompat.Type.ime())
+            val safe = windowInsets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or
+                    WindowInsetsCompat.Type.displayCutout() or
+                    WindowInsetsCompat.Type.ime()
+            )
+            lastInsetLeft = barsAndCutout.left
+            lastInsetTop = barsAndCutout.top
+            lastInsetRight = barsAndCutout.right
+            lastInsetBottom = barsAndCutout.bottom
+            lastInsetImeBottom = ime.bottom
+            if (immersiveBrowser) {
+                view.setPadding(0, 0, 0, 0)
+                activeBrowserPanel?.applyInsets(
+                    barsAndCutout.left, barsAndCutout.top,
+                    barsAndCutout.right, barsAndCutout.bottom, ime.bottom
+                )
+            } else {
+                view.setPadding(safe.left, safe.top, safe.right, safe.bottom)
+            }
+            windowInsets
+        }
+        ViewCompat.requestApplyInsets(root)
+    }
+
+    private fun setBrowserImmersive(enabled: Boolean, showSystemBars: Boolean = false) {
+        immersiveBrowser = enabled
+        val controller = WindowInsetsControllerCompat(window, root)
+        controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        if (enabled && !showSystemBars) {
+            controller.hide(WindowInsetsCompat.Type.systemBars())
+        } else {
+            controller.show(WindowInsetsCompat.Type.systemBars())
+        }
+        if (enabled) {
+            root.setPadding(0, 0, 0, 0)
+            activeBrowserPanel?.applyInsets(
+                lastInsetLeft, lastInsetTop, lastInsetRight, lastInsetBottom, lastInsetImeBottom
+            )
+        }
+        ViewCompat.requestApplyInsets(root)
     }
 
     override fun onStart() {
         super.onStart()
+        destination.cancelGraceDisconnect()
+        // If session survived transient backgrounding (file picker, permission dialog, quick switch), keep it alive!
+        if (remote != null && pairing != null && project != null && root.childCount > 0) {
+            if (immersiveBrowser) setBrowserImmersive(true)
+            return
+        }
+        if (remote != null && pairing != null && project != null) {
+            online(project!!)
+            return
+        }
         val epoch = ++generation
         disk.execute {
             val saved = runCatching { storage.load() }
@@ -168,28 +314,38 @@ class MainActivity : AppCompatActivity() {
     override fun onStop() {
         uncertain = uncertain || opening
         rememberScreen()
-        reset()
-        root.removeAllViews()
+        closeCamera()
+        // Keep WebSocket & in-memory session cache alive across a 20s grace window
+        // so file picker, transient dialogs, and quick app switches never drop state.
+        destination.scheduleGraceDisconnect(20_000L) {
+            resetUiOnly()
+            root.removeAllViews()
+        }
         super.onStop()
     }
 
-    private fun reset() {
+    private fun cancelActivePreview() {
+        if (activePreviewRid > 0L) {
+            remote?.cancel(activePreviewRid)
+            activePreviewRid = 0L
+        }
+    }
+
+    private fun resetUiOnly() {
         back = null
         navigation.isEnabled = false
         generation++
         main.removeCallbacks(retry)
+        cancelActivePreview()
         conversation?.close()
         conversation = null
-        remote?.close()
-        remote = null
-        project = null
         download?.close()
         download = null
         selected = null
+        activeBrowserPanel = null
+        if (immersiveBrowser) setBrowserImmersive(false)
         library = null
         filter = Filter()
-        pairing?.erase()
-        pairing = null
         opening = false
         confirming = false
         failures = 0
@@ -197,11 +353,23 @@ class MainActivity : AppCompatActivity() {
         closeCamera()
     }
 
-    private fun show(view: View, goBack: (() -> Unit)? = null) {
+    private fun reset() {
+        resetUiOnly()
+        destination.clearSession()
+    }
+
+    private fun show(view: View, goBack: (() -> Unit)? = null, browserFullscreen: Boolean = false) {
         back = goBack
         navigation.isEnabled = goBack != null
+        if (!browserFullscreen) {
+            activeBrowserPanel = null
+            if (immersiveBrowser) setBrowserImmersive(false)
+        }
         root.removeAllViews()
         root.addView(view, FULL, FULL)
+        if (browserFullscreen) {
+            setBrowserImmersive(true)
+        }
     }
 
     private fun closeCamera() {
@@ -267,11 +435,20 @@ class MainActivity : AppCompatActivity() {
         remote = connection
         connection.start { reply ->
             if (remote !== connection) return@start
-            if (!reply.getBoolean("ok")) return@start lost()
+            if (!reply.optBoolean("ok")) return@start lost()
             val next = reply.project()
+            val rev = reply.optString("rev")
+            if (rev.isNotEmpty()) destination.projectRev = rev
+            val previousProjectId = project?.id
+            if (previousProjectId != null && previousProjectId != next.id) {
+                destination.clearCaches()
+            }
             val saved = pairing
             if (saved != null) {
-                if (next.id != saved.projectId) return@start lost()
+                if (next.id != saved.projectId) {
+                    destination.clearCaches()
+                    return@start lost()
+                }
                 online(next)
                 return@start
             }
@@ -304,6 +481,9 @@ class MainActivity : AppCompatActivity() {
 
     private fun online(next: Project) {
         failures = 0
+        if (project != null && project?.id != next.id) {
+            destination.clearCaches()
+        }
         project = next
         val screen = destination.screen
         destination.screen = null
@@ -327,6 +507,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun lost() {
         rememberScreen()
+        cancelActivePreview()
         conversation?.close()
         conversation = null
         remote?.close()
@@ -336,10 +517,15 @@ class MainActivity : AppCompatActivity() {
         download?.close()
         download = null
         selected = null
+        activeBrowserPanel = null
+        if (immersiveBrowser) setBrowserImmersive(false)
         uncertain = uncertain || opening
         opening = false
         if (saving) return
-        if (pairing == null) return welcome("Couldn’t reach or verify Edzet. Check your connection and scan a fresh code.")
+        if (pairing == null) {
+            destination.clearCaches()
+            return welcome("Couldn’t reach or verify Edzet. Check your connection and scan a fresh code.")
+        }
         val delay = (1_000L shl failures.coerceAtMost(5)).coerceAtMost(30_000L)
         failures++
         main.removeCallbacks(retry)
@@ -398,6 +584,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun files() {
         val current = project ?: return
+        cancelActivePreview()
         download?.close()
         download = null
         selected = null
@@ -422,11 +609,20 @@ class MainActivity : AppCompatActivity() {
         fun active() = remote === link && (list != null && library === list || detail != null && selected === detail)
         link.whenIdle {
             if (!active()) return@whenIdle
-            link.send("list", current, null) { result ->
+            val fields = if (returnTo == null && destination.projectRev.isNotEmpty()) {
+                mapOf("rev" to destination.projectRev)
+            } else emptyMap()
+            link.send("list", current, null, fields = fields) { result ->
                 if (!active()) return@send
                 if (!result.optBoolean("ok")) return@send lost()
+                if (result.optBoolean("unchanged") && returnTo == null) return@send
+                val rev = result.optString("rev")
+                if (rev.isNotEmpty()) destination.projectRev = rev
                 val updated = result.project()
-                if (updated.id != current.id) return@send lost()
+                if (updated.id != current.id) {
+                    destination.clearCaches()
+                    return@send lost()
+                }
                 val file = updated.files.find { it.id == current.activeId }
                 val next = updated.copy(activeId = file?.id.orEmpty())
                 project = next
@@ -441,6 +637,7 @@ class MainActivity : AppCompatActivity() {
     private fun chat(doc: Document?, mode: String? = null, resume: ChatSnapshot? = null) {
         val current = project ?: return
         val link = remote ?: return
+        cancelActivePreview()
         download?.close()
         download = null
         library = null
@@ -457,7 +654,21 @@ class MainActivity : AppCompatActivity() {
                 refresh()
             }
         }
-        val screen = ChatScreen(this, link, current, doc, ::leave, {})
+        val screen = ChatScreen(
+            context = this,
+            remote = link,
+            project = current,
+            file = doc,
+            back = ::leave,
+            changed = {},
+            getCachedCatalog = {
+                if (destination.cachedCatalogProjectId == current.id) destination.cachedCatalog else null
+            },
+            saveCachedCatalog = { cat ->
+                destination.cachedCatalogProjectId = current.id
+                destination.cachedCatalog = cat
+            },
+        )
         conversation = screen
         show(screen.view(resume), ::leave)
     }
@@ -508,10 +719,12 @@ class MainActivity : AppCompatActivity() {
                 if (library !== list) return@send
                 if (reply.optBoolean("ok")) {
                     list.notice("")
+                    destination.projectRev = ""
                     return@send refresh()
                 }
                 list.notice(when (reply.optString("error")) {
                     "conflict" -> {
+                        destination.projectRev = ""
                         refresh()
                         if (doc == null) "The folder changed. Check the latest version and try again."
                         else "The file changed. Check the latest version and try again."
@@ -536,20 +749,37 @@ class MainActivity : AppCompatActivity() {
     }, relist: Boolean = false) {
         val current = project ?: return
         val link = remote ?: return
+        cancelActivePreview()
         download?.close()
         download = null
         documentId = doc.id
         previewMode = mode
         library = null
         project = current.copy(activeId = doc.id)
-        val page = Detail(this, doc, current, ::files, { preview(doc, mode, relist = true) }, { open(doc) },
-            { chat(doc, mode) }, mode, { preview(doc, it) })
+        val page = Detail(this, doc, current, ::files, {
+            destination.cache.invalidateDocument(current.id, doc.id)
+            preview(doc, mode, relist = true)
+        }, { open(doc) }, { chat(doc, mode) }, mode, { preview(doc, it) })
         selected = page
-        if (mode == "browser" && !relist) page.live(browserView(this, link, current, doc))
-        else page.loading()
+        if (mode == "browser" && !relist) {
+            val panel = browserView(
+                context = this,
+                remote = link,
+                project = current,
+                doc = doc,
+                onExit = ::files,
+                onTrail = { preview(doc, "preview") },
+                onChat = { chat(doc, "browser") },
+                onToggleSystemBars = { showBars -> setBrowserImmersive(true, showSystemBars = showBars) },
+            )
+            activeBrowserPanel = panel
+            page.live(panel)
+            show(page.view, ::files, browserFullscreen = true)
+            return
+        }
+        page.loading(if (mode == "pages" || mode == "design") "Rendering on desktop…" else "Loading preview…")
         show(page.view, ::files)
         if (relist) return reload(doc, mode)
-        if (mode == "browser") return
         if (doc.kind != "browser") watchPreview(page, link, current, doc)
         link.whenIdle {
             if (selected === page && remote === link) loadPreview(page, link, current, doc, mode)
@@ -557,16 +787,49 @@ class MainActivity : AppCompatActivity() {
     }
 
     // Keep the current page and zoom while someone saves on desktop.
-    // Chat and explicit refresh re-list before opening the new version.
+    // Use lightweight docState op when supported, falling back to list on legacy desktop.
     private fun watchPreview(page: Detail, link: Remote, current: Project, doc: Document) {
         val check = object : Runnable {
             override fun run() {
                 if (selected !== page || remote !== link) return
                 page.view.postDelayed(this, if (link.relay) 12000 else 6000)
                 if (link.busy || !page.view.isShown || download != null) return
-                link.send("list", current, null) { result ->
+                if (destination.supportsDocState && link.caps.isNotEmpty()) {
+                    link.send("docState", current, doc) { result ->
+                        if (selected !== page || remote !== link) return@send
+                        if (!result.optBoolean("ok")) {
+                            when (result.optString("error")) {
+                                "invalid" -> destination.supportsDocState = false
+                                "denied", "not_found" -> {
+                                    files()
+                                    library?.notice("This file is no longer available.")
+                                    refresh()
+                                }
+                            }
+                            return@send
+                        }
+                        if (result.optBoolean("deleted") || result.optBoolean("missing") ||
+                            (result.has("exists") && !result.optBoolean("exists"))) {
+                            files()
+                            library?.notice("This file is no longer available.")
+                            refresh()
+                            return@send
+                        }
+                        val v = result.optInt("version", doc.version)
+                        val updatedAt = result.optString("updatedAt")
+                        if (v != doc.version || (updatedAt.isNotEmpty() && updatedAt != doc.updatedAt)) {
+                            page.busy(false, "New version saved · Refresh")
+                        }
+                    }
+                    return
+                }
+                val fields = if (destination.projectRev.isNotEmpty()) mapOf("rev" to destination.projectRev) else emptyMap()
+                link.send("list", current, null, fields = fields) { result ->
                     if (selected !== page || remote !== link) return@send
                     if (!result.optBoolean("ok")) return@send lost()
+                    if (result.optBoolean("unchanged")) return@send
+                    val rev = result.optString("rev")
+                    if (rev.isNotEmpty()) destination.projectRev = rev
                     val latest = result.project()
                     if (latest.id != current.id) return@send lost()
                     val file = latest.files.find { it.id == doc.id }
@@ -580,60 +843,268 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
-        page.view.postDelayed(check, 6000)
+        page.view.postDelayed(check, if (link.relay) 10000 else 6000)
         page.view.doOnDetach { page.view.removeCallbacks(check) }
     }
 
     private fun loadPreview(page: Detail, link: Remote, current: Project, doc: Document, mode: String) {
         if (mode == "pages" || mode == "design") {
-            val transfer = PageDownload(cacheDir, current.id, doc.id)
-            download = transfer
-            fun request() {
-                if (download !== transfer) return
-                link.send(if (transfer.offset == 0) mode else "chunk", current, doc,
-                    transfer.offset, transfer.version) { reply ->
-                    if (download !== transfer) return@send
-                    if (!reply.optBoolean("ok")) {
-                        transfer.close()
-                        download = null
-                        if (reply.optString("error") == "denied") { files(); refresh() }
-                        else page.show(reply)
-                        return@send
-                    }
-                    val file = try { transfer.append(reply) } catch (_: Exception) {
-                        transfer.close()
-                        download = null
-                        page.show(org.json.JSONObject())
-                        return@send
-                    }
-                    if (file != null) {
-                        download = null
-                        page.read(file)
-                    } else {
-                        // Keep relay traffic under its 8 MiB/s encrypted frame budget.
-                        main.postDelayed({ request() }, if (link.relay) 100L else 0L)
-                    }
-                }
+            if (link.supports("pages_v2")) {
+                loadPagesProgressive(page, link, current, doc, mode)
+                return
             }
-            request()
+            loadPagesLegacy(page, link, current, doc, mode)
             return
         }
         if (mode == "workbook") {
-            downloadWorkbook(link, current, doc, main, disk, { selected === page && remote === link }) { reply ->
+            if (link.supports("wb_v2")) {
+                loadWorkbookProgressive(page, link, current, doc)
+                return
+            }
+            downloadWorkbook(link, current, doc, main, io, { selected === page && remote === link },
+                progress = { stage -> page.progressStatus(stage) }) { reply ->
                 if (reply.optString("error") == "denied") { files(); refresh() } else page.show(reply)
             }
             return
         }
-        link.send(mode, current, doc) { reply ->
+
+        // Check in-memory session cache for source / html / preview.
+        val cacheKey = RemoteCache.Key(current.id, doc.id, doc.version, mode)
+        destination.cache.getJson(cacheKey)?.let { cachedJson ->
+            val parsed = runCatching { JSONObject(cachedJson) }.getOrNull()
+            if (parsed != null && parsed.optBoolean("ok")) {
+                page.show(parsed)
+                return
+            }
+        }
+
+        activePreviewRid = link.send(mode, current, doc) { reply ->
+            activePreviewRid = 0L
             if (selected !== page) return@send
             if (reply.optString("error") == "denied") { files(); return@send refresh() }
             if (mode == "source" && reply.optBoolean("ok")) {
-                disk.execute {
-                    val parsed = runCatching { parseEdzetMarkdown(reply.getString("body"), reply.optString("layout")) }
-                        .getOrElse { JSONObject() }
+                io.execute {
+                    val parsed = runCatching {
+                        parseEdzetMarkdownBlocks(reply.getString("body"), reply.optString("layout"))
+                    }.getOrElse { JSONObject() }
+                    if (parsed.optBoolean("ok")) {
+                        destination.cache.put(cacheKey, RemoteCache.Entry.Json(parsed.toString()))
+                    }
                     main.post { if (selected === page) page.show(parsed) }
                 }
-            } else page.show(reply)
+            } else {
+                if (reply.optBoolean("ok")) {
+                    destination.cache.put(cacheKey, RemoteCache.Entry.Json(reply.toString()))
+                }
+                page.show(reply)
+            }
+        }
+    }
+
+    private fun loadPagesProgressive(page: Detail, link: Remote, current: Project, doc: Document, mode: String) {
+        val manifestKey = RemoteCache.Key(current.id, doc.id, doc.version, mode, "manifest")
+        val page0Key = RemoteCache.Key(current.id, doc.id, doc.version, mode, "page:0")
+
+        fun mountProgressive(pageSizes: List<Pair<Int, Int>>, resolvedVersion: Int, pageZeroBytes: ByteArray) {
+            page.readProgressive(
+                cacheDir = cacheDir,
+                pageSizes = pageSizes,
+                pageZeroBytes = pageZeroBytes,
+                getCachedPage = { idx ->
+                    destination.cache.getBytes(RemoteCache.Key(current.id, doc.id, resolvedVersion, mode, "page:$idx"))
+                },
+                fetchPage = { idx, onReady ->
+                    if (selected !== page || remote !== link) {
+                        onReady(null)
+                        0L
+                    } else {
+                        link.sendRich(
+                            op = "page",
+                            project = current,
+                            file = doc,
+                            fields = mapOf("version" to resolvedVersion, "mode" to mode, "index" to idx),
+                        ) { reply ->
+                            if (selected !== page || remote !== link) return@sendRich
+                            if (!reply.json.optBoolean("ok")) {
+                                onReady(null)
+                                return@sendRich
+                            }
+                            io.execute {
+                                val bytes = reply.binary ?: runCatching {
+                                    Base64.getDecoder().decode(reply.json.getString("data"))
+                                }.getOrNull()
+                                if (bytes != null) {
+                                    destination.cache.put(
+                                        RemoteCache.Key(current.id, doc.id, resolvedVersion, mode, "page:$idx"),
+                                        RemoteCache.Entry.Bytes(bytes),
+                                    )
+                                }
+                                main.post { onReady(bytes) }
+                            }
+                        }
+                    }
+                },
+                cancelRequest = { rid -> link.cancel(rid) },
+            )
+        }
+
+        // Instant mount if manifest + Page 0 are already cached in memory!
+        val cachedManifest = destination.cache.getPagesManifest(manifestKey)
+        val cachedPage0 = destination.cache.getBytes(page0Key)
+        if (cachedManifest != null && cachedPage0 != null && cachedManifest.sizes.isNotEmpty()) {
+            mountProgressive(cachedManifest.sizes, cachedManifest.version, cachedPage0)
+            return
+        }
+
+        page.progressStatus("Rendering on desktop…")
+        activePreviewRid = link.sendRich("pagesStart", current, doc, fields = mapOf("mode" to mode)) { reply ->
+            activePreviewRid = 0L
+            if (selected !== page || remote !== link) return@sendRich
+            val json = reply.json
+            if (!json.optBoolean("ok")) {
+                when (json.optString("error")) {
+                    "denied" -> { files(); refresh() }
+                    "invalid", "too_large" -> loadPagesLegacy(page, link, current, doc, mode)
+                    else -> page.show(json)
+                }
+                return@sendRich
+            }
+            page.progressStatus("Loading page 1…")
+            io.execute {
+                val parsed = runCatching {
+                    val version = json.optInt("version", doc.version).takeIf { it > 0 } ?: doc.version
+                    val count = json.optInt("pageCount", 1).coerceIn(1, 500)
+                    val pagesArr = json.optJSONArray("pages")
+                    val sizes = List(count) { i ->
+                        val item = pagesArr?.optJSONObject(i)
+                        val w = item?.optInt("width", 595)?.takeIf { it > 0 } ?: 595
+                        val h = item?.optInt("height", 842)?.takeIf { it > 0 } ?: 842
+                        w to h
+                    }
+                    val bytes = reply.binary ?: Base64.getDecoder().decode(json.getString("data"))
+                    require(bytes.size >= 5)
+                    Triple(sizes, version, bytes)
+                }.getOrNull()
+                main.post {
+                    if (selected !== page || remote !== link) return@post
+                    if (parsed == null) {
+                        page.show(JSONObject())
+                        return@post
+                    }
+                    val (sizes, version, pageZeroBytes) = parsed
+                    destination.cache.put(
+                        RemoteCache.Key(current.id, doc.id, version, mode, "manifest"),
+                        RemoteCache.Entry.PagesManifest(sizes.size, sizes, version),
+                    )
+                    destination.cache.put(
+                        RemoteCache.Key(current.id, doc.id, version, mode, "page:0"),
+                        RemoteCache.Entry.Bytes(pageZeroBytes),
+                    )
+                    mountProgressive(sizes, version, pageZeroBytes)
+                }
+            }
+        }
+    }
+
+    private fun loadPagesLegacy(page: Detail, link: Remote, current: Project, doc: Document, mode: String) {
+        val transfer = PageDownload(cacheDir, current.id, doc.id)
+        download = transfer
+        fun request() {
+            if (download !== transfer) return
+            val op = if (transfer.offset == 0) mode else "chunk"
+            val fields = mutableMapOf<String, Any>()
+            if (op == "chunk") {
+                fields["offset"] = transfer.offset
+                fields["version"] = transfer.version
+            }
+            activePreviewRid = link.sendRich(op, current, doc, fields = fields) { reply ->
+                activePreviewRid = 0L
+                if (download !== transfer) return@sendRich
+                if (!reply.json.optBoolean("ok")) {
+                    transfer.close()
+                    download = null
+                    if (reply.json.optString("error") == "denied") { files(); refresh() }
+                    else page.show(reply.json)
+                    return@sendRich
+                }
+                io.execute {
+                    val result = runCatching { transfer.append(reply.json, reply.binary) }
+                    main.post {
+                        if (download !== transfer) {
+                            result.getOrNull()?.close()
+                            return@post
+                        }
+                        if (result.isFailure) {
+                            transfer.close()
+                            download = null
+                            page.show(JSONObject())
+                            return@post
+                        }
+                        val file = result.getOrNull()
+                        if (file != null) {
+                            download = null
+                            page.read(file)
+                        } else {
+                            if (transfer.totalSize > 0) {
+                                val mbDone = transfer.offset / (1024f * 1024f)
+                                val mbTotal = transfer.totalSize / (1024f * 1024f)
+                                page.progressStatus(String.format("Downloading %.1f / %.1f MiB", mbDone, mbTotal))
+                            }
+                            request()
+                        }
+                    }
+                }
+            }
+        }
+        request()
+    }
+
+    private fun loadWorkbookProgressive(page: Detail, link: Remote, current: Project, doc: Document) {
+        page.progressStatus("Loading spreadsheet…")
+        activePreviewRid = link.sendRich(
+            op = "workbookSlice",
+            project = current,
+            file = doc,
+            fields = mapOf("sheet" to -1, "rowStart" to 0, "rowCount" to 150),
+        ) { reply ->
+            activePreviewRid = 0L
+            if (selected !== page || remote !== link) return@sendRich
+            if (!reply.json.optBoolean("ok")) {
+                when (reply.json.optString("error")) {
+                    "denied" -> { files(); refresh() }
+                    "invalid" -> downloadWorkbook(link, current, doc, main, io, { selected === page && remote === link },
+                        progress = { stage -> page.progressStatus(stage) }) { legacyReply ->
+                        if (legacyReply.optString("error") == "denied") { files(); refresh() } else page.show(legacyReply)
+                    }
+                    else -> page.show(reply.json)
+                }
+                return@sendRich
+            }
+            io.execute {
+                val bundle = runCatching { parseWorkbookSliceBundle(reply.json) }.getOrNull()
+                main.post {
+                    if (selected !== page || remote !== link) return@post
+                    if (bundle == null) {
+                        page.show(JSONObject())
+                        return@post
+                    }
+                    page.showWorkbookSlice(bundle) { sheetIndex, rowStart, rowCount, done ->
+                        if (selected !== page || remote !== link) {
+                            done(null)
+                            return@showWorkbookSlice
+                        }
+                        link.sendRich(
+                            op = "workbookSlice",
+                            project = current,
+                            file = doc,
+                            fields = mapOf("sheet" to sheetIndex, "rowStart" to rowStart, "rowCount" to rowCount),
+                        ) { sliceReply ->
+                            if (selected !== page || remote !== link) return@sendRich
+                            done(sliceReply.json)
+                        }
+                    }
+                }
+            }
         }
     }
 

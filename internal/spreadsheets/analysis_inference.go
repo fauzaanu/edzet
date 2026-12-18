@@ -340,6 +340,9 @@ func logBetaInc(a, b, logX, logY float64) (float64, error) {
 	}
 	logVal := logFront + math.Log(cf/a)
 	if complement {
+		if math.IsNaN(logVal) || logVal > 1e-12 {
+			return 0, errors.New("failed to evaluate incomplete beta probability")
+		}
 		if logVal >= 0 {
 			return math.Inf(-1), nil
 		}
@@ -789,6 +792,9 @@ func runTwoSampleT(ctx context.Context, opt *InferenceOptions, x, y []float64, x
 		}
 		se = math.Sqrt(sp2 * (1.0/float64(n1) + 1.0/float64(n2)))
 	}
+	if math.IsNaN(se) || math.IsInf(se, 0) || math.IsNaN(diff) || math.IsInf(diff, 0) || math.IsNaN(df) || math.IsInf(df, 0) {
+		return AnalysisRow{}, errors.New("two-sample t-test variance or difference overflows float64; rescale values")
+	}
 	tStat := diff / se
 	p, logP, err := studentTLogP(tStat, df, opt.Alternative)
 	if err != nil {
@@ -895,6 +901,9 @@ func runPairedT(ctx context.Context, opt *InferenceOptions, diffs []float64, src
 	row.Estimate = fptr(meanD)
 	df := float64(n - 1)
 	inf.DF1 = fptr(df)
+	if math.IsNaN(varD) || math.IsInf(varD, 0) || math.IsNaN(meanD) || math.IsInf(meanD, 0) {
+		return AnalysisRow{}, errors.New("paired_t variance or mean difference overflows float64; rescale values")
+	}
 	if varD <= 0 {
 		row.Status = "constant"
 		inf.SE = fptr(0)
@@ -902,6 +911,9 @@ func runPairedT(ctx context.Context, opt *InferenceOptions, diffs []float64, src
 		return row, nil
 	}
 	se := math.Sqrt(varD / float64(n))
+	if math.IsNaN(se) || math.IsInf(se, 0) {
+		return AnalysisRow{}, errors.New("paired_t standard error overflows float64; rescale values")
+	}
 	tStat := meanD / se
 	p, logP, err := studentTLogP(tStat, df, opt.Alternative)
 	if err != nil {
@@ -1010,16 +1022,21 @@ func runMannWhitney(ctx context.Context, opt *InferenceOptions, x, y []float64, 
 			rankSum1.add(ranks[i])
 		}
 	}
-	u1 := rankSum1.total() - float64(n1*(n1+1))/2.0
+	u1 := rankSum1.total() - float64(int64(n1)*int64(n1+1))/2.0
 	inf.Statistic = fptr(u1)
 
 	// Hodges-Lehmann location shift estimate.
+	n1n2 := int64(n1) * int64(n2)
 	var shift float64
-	if n1*n2 <= 100000 {
-		pairDiffs := make([]float64, 0, n1*n2)
+	if n1n2 <= 100000 {
+		pairDiffs := make([]float64, 0, int(n1n2))
 		for _, a := range x {
 			for _, b := range y {
-				pairDiffs = append(pairDiffs, a-b)
+				d := a - b
+				if math.IsNaN(d) || math.IsInf(d, 0) {
+					return AnalysisRow{}, errors.New("mann_whitney pairwise difference overflows float64; rescale values")
+				}
+				pairDiffs = append(pairDiffs, d)
 			}
 		}
 		slices.Sort(pairDiffs)
@@ -1030,14 +1047,17 @@ func runMannWhitney(ctx context.Context, opt *InferenceOptions, x, y []float64, 
 		slices.Sort(xs)
 		slices.Sort(ys)
 		shift = quantileType7Sorted(xs, 0.5) - quantileType7Sorted(ys, 0.5)
+		if math.IsNaN(shift) || math.IsInf(shift, 0) {
+			return AnalysisRow{}, errors.New("mann_whitney shift estimate overflows float64; rescale values")
+		}
 	}
 	inf.Effect = fptr(shift)
 	row.Estimate = fptr(shift)
 
-	mu := float64(n1*n2) / 2.0
+	mu := float64(n1n2) / 2.0
 	var varU float64
 	if N > 1 {
-		varU = (float64(n1*n2) / 12.0) * (float64(N+1) - tieTerm/float64(N*(N-1)))
+		varU = (float64(n1n2) / 12.0) * (float64(N+1) - tieTerm/(float64(N)*float64(N-1)))
 	}
 	if varU <= 0 {
 		row.Status = "constant"
@@ -1046,7 +1066,7 @@ func runMannWhitney(ctx context.Context, opt *InferenceOptions, x, y []float64, 
 	}
 
 	var p, logP float64
-	if tieCount == 0 && N <= 50 && n1*n2 <= 2000 {
+	if tieCount == 0 && N <= 50 && n1n2 <= 2000 {
 		inf.Approximation = "exact"
 		uInt := int(math.Round(u1))
 		switch opt.Alternative {
@@ -1182,7 +1202,7 @@ func runWilcoxonSigned(ctx context.Context, opt *InferenceOptions, diffs []float
 		walsh := make([]float64, 0, m*(m+1)/2)
 		for i := 0; i < m; i++ {
 			for j := i; j < m; j++ {
-				walsh = append(walsh, 0.5*(nonZero[i]+nonZero[j]))
+				walsh = append(walsh, 0.5*nonZero[i]+0.5*nonZero[j])
 			}
 		}
 		slices.Sort(walsh)
@@ -1504,7 +1524,7 @@ func runChiSquare(ctx context.Context, opt *InferenceOptions, rowKeys, colKeys [
 	for r := 0; r < R; r++ {
 		expected[r] = make([]float64, C)
 		for c := 0; c < C; c++ {
-			e := float64(rowSums[r]*colSums[c]) / float64(total)
+			e := (float64(rowSums[r]) * float64(colSums[c])) / float64(total)
 			expected[r][c] = e
 			if e < minExp {
 				minExp = e
@@ -1641,7 +1661,7 @@ func runFisherExact(ctx context.Context, opt *InferenceOptions, rowKeys, colKeys
 	inf.PValue = fptr(p)
 	inf.LogP = fptr(logP)
 	if b > 0 && c > 0 {
-		or := float64(a*d) / float64(b*c)
+		or := (float64(a) * float64(d)) / (float64(b) * float64(c))
 		inf.Effect = fptr(or)
 		inf.Statistic = fptr(or)
 		row.Estimate = fptr(or)
@@ -1722,18 +1742,23 @@ func resampleTwoSample(ctx context.Context, opt *InferenceOptions, x, y []float6
 					rs.add(ranks[i])
 				}
 			}
-			stat = rs.total() - float64(n1*(n1+1))/2.0
+			stat = rs.total() - float64(int64(n1)*int64(n1+1))/2.0
 		}
-		if isExtremeStat(stat, obsStat, opt.Test, opt.Alternative, float64(n1*n2)/2.0) {
+		if isExtremeStat(stat, obsStat, opt.Test, opt.Alternative, float64(int64(n1)*int64(n2))/2.0) {
 			extreme++
 		}
 	}
 	resP := float64(extreme+1) / float64(opt.Resamples+1)
 
-	// Bootstrap percentile CI for mean/median difference.
+	// Bootstrap percentile CI matching the reported EffectName estimator.
 	boot := make([]float64, opt.Resamples)
 	bx := make([]float64, n1)
 	by := make([]float64, n2)
+	useHLBoot := opt.Test == "mann_whitney" && int64(n1)*int64(n2) <= 4096
+	var pairBuf []float64
+	if useHLBoot {
+		pairBuf = make([]float64, n1*n2)
+	}
 	for b := 0; b < opt.Resamples; b++ {
 		if b%64 == 0 {
 			if err := ctx.Err(); err != nil {
@@ -1747,9 +1772,21 @@ func resampleTwoSample(ctx context.Context, opt *InferenceOptions, x, y []float6
 			by[i] = y[rng.IntN(n2)]
 		}
 		if opt.Test == "mann_whitney" {
-			slices.Sort(bx)
-			slices.Sort(by)
-			boot[b] = quantileType7Sorted(bx, 0.5) - quantileType7Sorted(by, 0.5)
+			if useHLBoot {
+				idx := 0
+				for _, a := range bx {
+					for _, bv := range by {
+						pairBuf[idx] = a - bv
+						idx++
+					}
+				}
+				slices.Sort(pairBuf)
+				boot[b] = quantileType7Sorted(pairBuf, 0.5)
+			} else {
+				slices.Sort(bx)
+				slices.Sort(by)
+				boot[b] = quantileType7Sorted(bx, 0.5) - quantileType7Sorted(by, 0.5)
+			}
 		} else {
 			m1, _ := shiftedMeanVar(bx)
 			m2, _ := shiftedMeanVar(by)
@@ -1783,7 +1820,7 @@ func resamplePaired(ctx context.Context, opt *InferenceOptions, diffs []float64,
 				m++
 			}
 		}
-		nullCenter = float64(m*(m+1)) / 4.0
+		nullCenter = float64(int64(m)*int64(m+1)) / 4.0
 	}
 	for b := 0; b < opt.Resamples; b++ {
 		if b%64 == 0 {
@@ -1833,6 +1870,11 @@ func resamplePaired(ctx context.Context, opt *InferenceOptions, diffs []float64,
 
 	boot := make([]float64, opt.Resamples)
 	sample := make([]float64, n)
+	useWalshBoot := opt.Test == "wilcoxon_signed" && n <= 128
+	var walshBuf []float64
+	if useWalshBoot {
+		walshBuf = make([]float64, 0, n*(n+1)/2)
+	}
 	for b := 0; b < opt.Resamples; b++ {
 		if b%64 == 0 {
 			if err := ctx.Err(); err != nil {
@@ -1843,8 +1885,29 @@ func resamplePaired(ctx context.Context, opt *InferenceOptions, diffs []float64,
 			sample[i] = diffs[rng.IntN(n)]
 		}
 		if opt.Test == "wilcoxon_signed" {
-			slices.Sort(sample)
-			boot[b] = quantileType7Sorted(sample, 0.5)
+			if useWalshBoot {
+				walshBuf = walshBuf[:0]
+				for i := 0; i < n; i++ {
+					if sample[i] == 0 {
+						continue
+					}
+					for j := i; j < n; j++ {
+						if sample[j] == 0 {
+							continue
+						}
+						walshBuf = append(walshBuf, 0.5*sample[i]+0.5*sample[j])
+					}
+				}
+				if len(walshBuf) == 0 {
+					boot[b] = 0
+				} else {
+					slices.Sort(walshBuf)
+					boot[b] = quantileType7Sorted(walshBuf, 0.5)
+				}
+			} else {
+				slices.Sort(sample)
+				boot[b] = quantileType7Sorted(sample, 0.5)
+			}
 		} else {
 			mD, _ := shiftedMeanVar(sample)
 			boot[b] = mD
@@ -1978,7 +2041,7 @@ func resampleContingency(ctx context.Context, opt *InferenceOptions, rowSums, co
 		var chi2 statsSum
 		for r := 0; r < R; r++ {
 			for c := 0; c < C; c++ {
-				e := float64(rowSums[r]*colSums[c]) / float64(total)
+				e := (float64(rowSums[r]) * float64(colSums[c])) / float64(total)
 				if e > 0 {
 					d := float64(table[r*C+c]) - e
 					chi2.add((d * d) / e)
@@ -2214,7 +2277,11 @@ func analyzePaired(ctx context.Context, s AnalysisSpec, d *analysisData) ([]Anal
 				excludedPairs++
 				continue
 			}
-			diffs = append(diffs, v1.Num-v2.Num)
+			diff := v1.Num - v2.Num
+			if math.IsNaN(diff) || math.IsInf(diff, 0) {
+				return nil, nil, fmt.Errorf("%s%d: paired difference overflows float64; rescale values", c1, row)
+			}
+			diffs = append(diffs, diff)
 			srcRows = append(srcRows, row)
 		}
 		var r AnalysisRow
@@ -2308,7 +2375,11 @@ func analyzePaired(ctx context.Context, s AnalysisSpec, d *analysisData) ([]Anal
 				excludedPairs++
 				continue
 			}
-			diffs = append(diffs, v1.Num-v2.Num)
+			diff := v1.Num - v2.Num
+			if math.IsNaN(diff) || math.IsInf(diff, 0) {
+				return nil, nil, fmt.Errorf("%s%d: paired difference overflows float64; rescale values", valCol, slot.rows[0])
+			}
+			diffs = append(diffs, diff)
 			srcRows = append(srcRows, slot.rows[0], slot.rows[1])
 		}
 		var r AnalysisRow
@@ -2466,7 +2537,10 @@ func analyzeCategorical(ctx context.Context, s AnalysisSpec, d *analysisData) ([
 		type obsPair struct{ r, c, row int }
 		obs := make([]obsPair, 0, len(st.indices))
 		missing := 0
-		for _, i := range st.indices {
+		for idx, i := range st.indices {
+			if idx%256 == 0 && ctx.Err() != nil {
+				return nil, nil, ctx.Err()
+			}
 			rl, ok1 := inferenceCategoryLabel(d.fields[rCol][i])
 			cl, ok2 := inferenceCategoryLabel(d.fields[cCol][i])
 			if !ok1 || !ok2 {

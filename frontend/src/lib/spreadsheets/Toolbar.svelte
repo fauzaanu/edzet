@@ -2,7 +2,7 @@
   import {
     ArrowDownWideNarrow, ArrowLeftRight, ArrowUpNarrowWide, Baseline, Bold, ChartColumn, Columns3, FileDown, Funnel, Grid3x3,
     Italic, Keyboard, LayoutDashboard, ListChecks, PaintBucket, Printer, Redo2, Rows3, Search, Sigma, TableProperties, Snowflake, TextAlignCenter, TextAlignEnd,
-    TextAlignStart, Underline, Undo2, WrapText, Highlighter,
+    TextAlignStart, Underline, Undo2, VectorSquare, WrapText, Highlighter,
   } from '@lucide/svelte'
   import Popover from '../components/Popover.svelte'
   import ToolbarTabs from '../components/ToolbarTabs.svelte'
@@ -12,7 +12,7 @@
   import { displayStyle } from './Grid.svelte'
   import { cellRef } from './refs'
 
-  let { ctl, onfind, onshortcuts, onprint, onexport, onrules, onchart, onsummary, onanalysis, ondashboard }: {
+  let { ctl, onfind, onshortcuts, onprint, onexport, onrules, onchart, onsummary, onanalysis, ondashboard, onsendtocanvas }: {
     ctl: SheetController
     onfind: () => void
     onshortcuts: () => void
@@ -23,6 +23,7 @@
     onsummary: () => void
     onanalysis: () => void
     ondashboard: () => void
+    onsendtocanvas?: () => void
   } = $props()
 
   const current = $derived.by(() => {
@@ -147,6 +148,9 @@
       </Popover>
       <button type="button" class="ghost labelled" title="Insert chart" aria-label="Insert chart" {disabled} onclick={onchart}><ChartColumn size={15} strokeWidth={1.75} /><span class="tt-label">Chart</span></button>
       <button type="button" class="ghost labelled" title="Summary by group" aria-label="Summary by group" onclick={onsummary}><Sigma size={15} strokeWidth={1.75} /><span class="tt-label">Summary</span></button>
+      {#if onsendtocanvas}
+        <button type="button" class="ghost labelled" title="Send current sheet selection to a Canvas board" aria-label="Send to canvas" onclick={onsendtocanvas}><VectorSquare size={15} strokeWidth={1.75} /><span class="tt-label">To canvas</span></button>
+      {/if}
     {:else if tab === 'data'}
       <button type="button" class="ghost labelled" title="Analyze data" aria-label="Analyze data" {disabled} onclick={onanalysis}><TableProperties size={15} strokeWidth={1.75} /><span class="tt-label">Analyze</span></button>
       <button type="button" class="ghost labelled" title="Interactive dashboards and stories" aria-label="Dashboards" onclick={ondashboard}><LayoutDashboard size={15} strokeWidth={1.75} /><span class="tt-label">Dashboards</span></button>

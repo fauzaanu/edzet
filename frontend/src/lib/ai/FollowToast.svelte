@@ -15,7 +15,8 @@
   const noun = $derived(kind === 'presentation' ? 'presentation' : kind === 'spreadsheet' ? 'spreadsheet' : kind === 'canvas' ? 'canvas' : 'document')
 
   function keydown(event: KeyboardEvent) {
-    if (event.key === 'Escape' && !event.defaultPrevented && !event.isComposing && !document.querySelector('dialog:modal')) onclose()
+    if (event.key === 'Escape' && !event.defaultPrevented && !event.isComposing &&
+        !document.querySelector('dialog:modal, :popover-open')) onclose()
   }
 </script>
 

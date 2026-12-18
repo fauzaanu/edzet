@@ -157,7 +157,7 @@
   import { editor } from '../stores/editor.svelte'
   import { studio } from '../stores/workspace.svelte'
   import { sidebarChecks } from '../remoteSidebar'
-  import { tick, untrack, onMount } from 'svelte'
+  import { tick, untrack, onDestroy, onMount } from 'svelte'
   import { matchesShortcut, modKey, type MenuItem } from './ContextMenu.svelte'
   import { deleteAnchor, type DeleteAnchor } from './deleteAnchor'
   import Modal from './Modal.svelte'
@@ -173,6 +173,7 @@
   import type { ImportSource } from '../../../bindings/edzet/internal/app'
   import { fileViewOptions, loadFileView, saveFileView } from './fileView'
   import { itemCurrent } from '../studioView'
+  import { sendToCanvas, type SendToCanvasItem } from '../canvas/sendToCanvas.svelte'
 
   let { onreview, onmode, onimport, onexported, onexportcanvas, onselectitem, onselectbrowser, oncreatebrowser, viewActive = false }: {
     onreview: () => void
@@ -209,10 +210,17 @@
   let templateName = $state('')
   /** The row whose context menu is open, so it stays visibly targeted. */
   let menuTarget = $state<string | null>(null)
+  let ownsMenu = false
+  function closeTreeMenu() {
+    if (!ownsMenu && !menuTarget) return
+    ownsMenu = false
+    menuTarget = null
+    contextMenu.close(false)
+  }
   const needle = $derived(query.trim().toLocaleLowerCase())
   const matches = (text: string) => !needle || text.toLocaleLowerCase().includes(needle)
   // Content matches come from SearchDocuments; titles still match locally.
-  let contentHits = $state.raw<Map<string, string>>(new Map())
+  let contentHits = $state.raw<Map<string, { snippet: string; objectId?: string }>>(new Map())
   let searchRequest = 0
   const titleOf = (item: Document) => item.title || t('untitled')
   const folderNames = $derived(new Map(studio.folders.map(folder => [folder.id, folder.name])))
@@ -256,6 +264,7 @@
     return () => { current = false }
   })
 
+  onDestroy(closeTreeMenu)
   onMount(() => sidebarChecks(() => checked))
   onMount(() => {
     const stop = onChatChanged(event => {
@@ -273,6 +282,7 @@
   $effect(() => {
     const current = path
     untrack(() => {
+      closeTreeMenu()
       if (current) update(current, { last: Date.now() })
       managingFolders = settled = false
       query = ''
@@ -281,6 +291,7 @@
   })
 
   function toggleSettled() {
+    closeTreeMenu()
     settled = !settled
     query = ''
     treeRoot?.scrollTo(0, 0)
@@ -297,9 +308,9 @@
   const textResults = $derived.by(() => {
     if (!needle) return []
     const byId = new Map(studio.documents.map(item => [item.id, item]))
-    return [...contentHits].flatMap(([id, snippet]) => {
+    return [...contentHits].flatMap(([id, hit]) => {
       const item = byId.get(id)
-      return item && !matches(titleOf(item)) ? [{ item, snippet: excerpt(snippet, needle) }] : []
+      return item && !matches(titleOf(item)) ? [{ item, snippet: excerpt(hit.snippet, needle), objectId: hit.objectId }] : []
     })
   })
   const sources = $derived(studio.importSources.filter(item => !needle || matches(item.name)))
@@ -317,7 +328,13 @@
     const timer = setTimeout(async () => {
       try {
         const found = await writing.SearchDocuments(text, null, 100)
-        if (request === searchRequest) contentHits = new Map((found ?? []).filter(hit => hit.bodyMatch).map(hit => [hit.id, hit.snippet]))
+        if (request === searchRequest) {
+          contentHits = new Map(
+            (found ?? [])
+              .filter(hit => hit.bodyMatch)
+              .map(hit => [hit.id, { snippet: hit.snippet, objectId: (hit as { objectId?: string }).objectId }]),
+          )
+        }
       } catch {
         if (request === searchRequest) contentHits = new Map()
       }
@@ -809,10 +826,14 @@
 
   /** Opens a row menu and keeps that row marked until the menu closes. */
   function openMenu(event: MouseEvent, id: string, entries: MenuItem[]) {
-    menuTarget = id
-    contextMenu.open(event, entries as MenuEntry[], () => { if (menuTarget === id) menuTarget = null },
-      () => browserStore.viewportMounted ? browserStore.lastBounds : null)
-    if (!contextMenu.current) menuTarget = null
+    const opened = contextMenu.open(event, entries as MenuEntry[], () => {
+      ownsMenu = false
+      if (menuTarget === id) menuTarget = null
+    }, () => browserStore.viewportMounted ? browserStore.lastBounds : null)
+    if (opened) {
+      ownsMenu = true
+      menuTarget = id
+    }
   }
 
   async function exportOffice(file: Document) {
@@ -883,6 +904,33 @@
         run: () => { review = { file: document, checks: true } } })
     }
     if (!browser) actions.push({ label: t('export'), icon: FileDown, run: () => {}, submenu: exportOptions(document) })
+    if (!canvas) {
+      const cardKind =
+        document.kind === 'presentation'
+          ? 'presentation'
+          : document.kind === 'spreadsheet'
+            ? 'spreadsheet'
+            : browser
+              ? 'browser'
+              : 'document'
+      actions.unshift({
+        label: 'Add to Canvas…',
+        icon: VectorSquare,
+        disabled: busy,
+        run: () => sendToCanvas.open([{
+          cardKind,
+          docId: document.id,
+          title: titleOf(document),
+          target: cardKind === 'presentation'
+            ? { mode: 'cover' }
+            : cardKind === 'document'
+              ? { mode: 'start' }
+              : cardKind === 'browser'
+                ? { browserDocId: document.id }
+                : undefined,
+        }]),
+      })
+    }
     openMenu(event, document.id, [
       { label: pins.has(document.id) ? 'Unpin file' : 'Pin file', icon: pins.has(document.id) ? PinOff : Pin, run: () => pinFile(document.id) },
       { label: t('rename'), icon: Pencil, shortcut: 'F2', disabled: busy, run: () => beginRename(item) },
@@ -899,9 +947,40 @@
 
   function folderMenu(event: MouseEvent, folder: Folder) {
     const item: Target = { type: 'folder', row: folder }
+    const folderDocs = studio.documents.filter(d => d.folderId === folder.id && d.kind !== 'canvas')
     openMenu(event, folder.id, [
       { label: newLabel, icon: FilePlus, disabled: busy, run: () => createInTree(modeItem, folder.id) },
       ...subtypeRows(folder.id),
+      ...(folderDocs.length > 0 ? [{
+        label: 'Add folder to Canvas…',
+        icon: VectorSquare,
+        disabled: busy,
+        run: () => {
+          const items: SendToCanvasItem[] = folderDocs.map(d => {
+            const cardKind =
+              d.kind === 'presentation'
+                ? 'presentation'
+                : d.kind === 'spreadsheet'
+                  ? 'spreadsheet'
+                  : isBrowserKind(d.kind)
+                    ? 'browser'
+                    : 'document'
+            return {
+              cardKind,
+              docId: d.id,
+              title: titleOf(d),
+              target: cardKind === 'presentation'
+                ? { mode: 'cover' }
+                : cardKind === 'document'
+                  ? { mode: 'start' }
+                  : cardKind === 'browser'
+                    ? { browserDocId: d.id }
+                    : undefined,
+            }
+          })
+          sendToCanvas.open(items, { frameTitle: folder.name })
+        },
+      }] : []),
       { label: t('rename'), icon: Pencil, shortcut: 'F2', disabled: busy, run: () => beginRename(item) },
       { label: 'Reorder…', icon: ArrowDown, disabled: busy, run: () => open('manage', item, folder.parentId ?? '') },
       ...importerRows(folder.id),
@@ -914,7 +993,7 @@
   function spaceMenu(event: MouseEvent) {
     if (event.target instanceof Element && event.target.closest('.ft-row')) return
     const ready = !!studio.project && !busy && !studio.switching
-    contextMenu.open(event, [
+    const opened = contextMenu.open(event, [
       { label: newLabel, icon: FilePlus, disabled: !ready, run: () => createInTree(modeItem) },
       ...subtypeRows(null, ready),
       { label: t('newFolder'), icon: FolderPlus, disabled: !ready, run: () => createInTree('folder') },
@@ -923,7 +1002,8 @@
       'divider',
       { label: t('refreshFolder'), icon: RefreshCw, disabled: !studio.folder || studio.switching, run: () => studio.refreshFolder() },
       { label: t('addFolder') + '…', icon: FolderOpen, disabled: studio.switching, run: () => studio.openFolder() },
-    ] satisfies MenuEntry[])
+    ] satisfies MenuEntry[], () => { ownsMenu = false })
+    if (opened) ownsMenu = true
   }
 
   const nameOf = (card: FolderCard) => card.name || card.path
@@ -1012,7 +1092,7 @@
   {/each}
 {/snippet}
 
-{#snippet fileCard(document: Document, search = false, snippet?: string)}
+{#snippet fileCard(document: Document, search = false, snippet?: string, focusObjectId?: string)}
   {@const title = titleOf(document)}
   {@const folder = folderName(document.folderId)}
   {@const active = itemCurrent(viewActive, activeDocumentId, document.id)}
@@ -1036,7 +1116,12 @@
           event.stopPropagation()
         }}
         title={(folder ? folder + ' / ' + title : title) + ' · ' + kindLabel}
-        aria-current={active ? 'page' : undefined} onclick={() => void select(document.id)}
+        aria-current={active ? 'page' : undefined} onclick={() => {
+          if (focusObjectId && document.kind === 'canvas') {
+            canvasStatus.requestFocusObject(document.id, focusObjectId)
+          }
+          void select(document.id)
+        }}
         ondblclick={() => void beginRename({ type: 'document', row: document })}>
         <span class="type-icon" data-kind={badge} title={kindLabel}>
           <Icon size={15} strokeWidth={1.75} aria-hidden="true" />
@@ -1058,7 +1143,9 @@
 
 {#snippet importRows()}
   {#each sources as source (source.key)}
-    {@const ext = source.name.slice(source.name.lastIndexOf('.'))}
+    {@const dot = source.name.lastIndexOf('.')}
+    {@const ext = dot > 0 ? source.name.slice(dot) : ''}
+    {@const stem = dot > 0 ? source.name.slice(0, dot) : source.name}
     {@const spreadsheet = /^(xlsx?|ods|csv|tsv)$/i.test(ext.slice(1))}
     {@const SourceIcon = spreadsheet ? Sheet : /^\.(pptx?|odp)$/i.test(ext) ? Presentation : FileText}
     <li class="ft-row file-card source" title={(source.folder ? source.folder + ' / ' : '') + source.name}>
@@ -1069,7 +1156,7 @@
       {:else}
         <SourceIcon size={16} aria-hidden="true" />
       {/if}
-      <span class="source-name"><bdi class="ft-label" dir="auto">{source.name.slice(0, -ext.length)}</bdi><span>{ext}</span></span>
+      <span class="source-name"><bdi class="ft-label" dir="auto">{stem}</bdi>{#if ext}<span>{ext}</span>{/if}</span>
       <button class="import-action" type="button" aria-label={'Import ' + source.name} disabled={busy || !!importing || studio.switching}
         onclick={() => void importSource(source)}>{importing === source.key ? 'Importing…' : 'Import'}</button>
     </li>
@@ -1279,7 +1366,7 @@
   {#if textResults.length}
     <p class="result-group" id="ft-group-text">In text</p>
     <ul class="ft-branch" aria-labelledby="ft-group-text">
-      {#each textResults as hit (hit.item.id)}{@render fileCard(hit.item, true, hit.snippet)}{/each}
+      {#each textResults as hit (hit.item.id)}{@render fileCard(hit.item, true, hit.snippet, hit.objectId)}{/each}
     </ul>
   {/if}
   {#if sources.length}
@@ -1334,29 +1421,31 @@
     </div>
   </div>
 
-  {#if !viewActive && activeFile}
+  {#if activeFile}
     <FileSaveStatus browser={isBrowserKind(activeFile.kind)} sheet={activeFile.kind === 'spreadsheet'} canvas={activeFile.kind === 'canvas' ? canvasStatus : undefined} {onreview} errorsOnly />
   {/if}
+  {#if error && !action}<p role="alert" class="error ft-error">{error}</p>{/if}
 
   <!-- svelte-ignore a11y_no_static_element_interactions (Arrow-key navigation is delegated from the row buttons.) -->
   <div class="tree-scroll" class:searching={!!needle} class:split bind:this={treeRoot}
     style:--switchers={Math.min(2, Math.max(0, visible.length - 1))}
     onkeydown={navigate} oncontextmenu={spaceMenu}>
-    {#if studio.cards.length || settled}
-      {#if settled}
-        <p class="result-group">Settled projects</p>
-        {@render cards(visible)}
-        {#if !visible.length}<p class="ft-empty">{needle ? 'No matching projects' : 'No settled projects'}</p>{/if}
-      {:else if needle}
-        {@render results()}
-      {:else if split}
-        {@render cards(visible.slice(0, 1))}
-        {#if visible.length > 1}{@render cards(visible.slice(1))}{/if}
-      {:else}
-        {@render cards(visible)}
-      {/if}
+    {#if settled}
+      <p class="result-group">Settled projects</p>
+      {@render cards(visible)}
+      {#if !visible.length}<p class="ft-empty">{needle ? 'No matching projects' : 'No settled projects'}</p>{/if}
+    {:else if !studio.cards.length}
+      <p class="ft-empty">{needle ? 'No open projects to search' : 'No open projects'}</p>
+    {:else if needle}
+      {@render results()}
+    {:else if !visible.length}
+      <p class="ft-empty">All projects are settled</p>
+    {:else if split}
+      {@render cards(visible.slice(0, 1))}
+      {#if visible.length > 1}{@render cards(visible.slice(1))}{/if}
+    {:else}
+      {@render cards(visible)}
     {/if}
-    {#if error && !action}<p role="alert" class="error ft-error">{error}</p>{/if}
   </div>
   {#if settled || groups.settled.length}
     <button type="button" class="settled" aria-pressed={settled} onclick={toggleSettled}>
@@ -1561,15 +1650,16 @@
   .split > .cards:first-child {
     display: flex;
     flex-direction: column;
-    flex: none;
-    max-block-size: max(180px, 100% - var(--switchers) * 59px);
+    flex: 0 1 auto;
+    min-block-size: 0;
+    max-block-size: max(0px, 100% - var(--switchers) * 59px);
   }
   /* Reserve one complete switcher on short panels instead of cutting through the next label. */
   @container project-stack (max-height: 330px) {
-    .split > .cards:first-child { max-block-size: max(180px, 100% - min(var(--switchers), 1) * 59px); }
+    .split > .cards:first-child { max-block-size: max(0px, 100% - min(var(--switchers), 1) * 59px); }
   }
   @container project-stack (max-height: 227px) {
-    .split > .cards:first-child { max-block-size: max(144px, 100% - min(var(--switchers), 1) * 48px); }
+    .split > .cards:first-child { max-block-size: max(0px, 100% - min(var(--switchers), 1) * 48px); }
     .split .card.active { margin-block-end: 6px; }
     .split .card.active .card-head { padding-block: 5px; min-block-size: 60px; }
   }
@@ -1655,7 +1745,6 @@
     .project-summary { column-gap: 9px; line-height: 16px; }
     .project-summary > span + .chats { padding-left: 8px; }
     .card-actions { gap: 2px; }
-    .card-head :global(.card-new) { padding-inline: 11px; }
   }
   @container (max-width: 330px) {
     .project-summary { column-gap: 5px; font-size: 11px; }
@@ -1797,8 +1886,10 @@
   }
   .source :global(svg) { color: var(--source-color); }
   .source-name { display: flex; min-inline-size: 0; flex: 1; }
-  .source-name span { color: var(--muted); }
+  .source-name span { flex: none; white-space: nowrap; color: var(--muted); }
   .import-action {
+    flex: none;
+    white-space: nowrap;
     color: var(--source-color);
     background: color-mix(in srgb, currentColor 12%, transparent);
     font-size: 12px;
@@ -1844,7 +1935,7 @@
     color: var(--ink);
   }
   .ft-empty { padding: 8px 14px; color: var(--quiet); font-size: var(--fs-13); }
-  .ft-error { padding: 6px 14px; font-size: var(--fs-13); }
+  .ft-error { flex: none; padding: 6px 14px; font-size: var(--fs-13); }
   .manage-target { font-weight: 600; }
 
 </style>

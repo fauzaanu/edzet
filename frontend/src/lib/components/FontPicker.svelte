@@ -1,7 +1,9 @@
 <script lang="ts">
-  import { tick } from 'svelte'
+  import { tick, untrack } from 'svelte'
   import { Check, ChevronsUpDown } from '@lucide/svelte'
   import type { SystemFont } from '../api/workspace'
+  import { browserFeature } from '../browser/feature.svelte'
+  import { browserStore } from '../stores/browser.svelte'
 
   interface Props {
     label: string
@@ -17,12 +19,15 @@
 
   let { label, value, fonts, filter, automaticLabel, loading = false, disabled = false, onchange }: Props = $props()
 
+  const EDGE = 8
+  const GAP = 4
   const id = $props.id()
   let open = $state(false)
   let query = $state('')
   let showAll = $state(false)
   let active = $state(0)
   let trigger = $state<HTMLButtonElement>()
+  let sheet = $state<HTMLDivElement>()
   let search = $state<HTMLInputElement>()
   let list = $state<HTMLUListElement>()
   let root = $state<HTMLDivElement>()
@@ -76,6 +81,121 @@
     void tick().then(() => list?.querySelector('[data-active="true"]')?.scrollIntoView({ block: 'nearest' }))
   }
 
+  function showPopoverSafe(el: HTMLElement) {
+    try {
+      if (!el.matches(':popover-open')) el.showPopover()
+    } catch {
+      // Ignore environments where Popover API is unavailable or element is detached.
+    }
+  }
+
+  function hidePopoverSafe(el: HTMLElement) {
+    try {
+      if (el.matches(':popover-open')) el.hidePopover()
+    } catch {
+      // Ignore environments where Popover API is unavailable or element is already closed.
+    }
+  }
+
+  $effect(() => {
+    if (!open || !browserFeature.enabled) return
+    return untrack(() => browserStore.pushOverlay())
+  })
+
+  $effect(() => {
+    if (!open || !sheet || !trigger) return
+    const panel = sheet
+    const btn = trigger
+
+    function position() {
+      const rect = btn.getBoundingClientRect()
+      const vw = document.documentElement.clientWidth
+      const vh = document.documentElement.clientHeight
+      if (rect.bottom <= 0 || rect.top >= vh || rect.right <= 0 || rect.left >= vw) {
+        close(false)
+        return
+      }
+      const rtl = getComputedStyle(btn).direction === 'rtl'
+      const width = Math.max(rect.width, 260)
+      const clampedWidth = Math.min(width, Math.max(0, vw - 2 * EDGE))
+      panel.style.inlineSize = clampedWidth + 'px'
+
+      const below = Math.max(0, vh - EDGE - Math.max(EDGE, rect.bottom + GAP))
+      const above = Math.max(0, Math.min(vh - EDGE, rect.top - GAP) - EDGE)
+      const listHeight = Math.min(240, list?.scrollHeight ?? 0)
+      const searchHeight = search?.offsetHeight ?? 0
+      const toggleHeight = panel.querySelector<HTMLElement>('.toggle')?.offsetHeight ?? 0
+      const gapTotal = toggleHeight ? 12 : 6
+      const needed = listHeight + searchHeight + toggleHeight + gapTotal + 14
+      const placeAbove = needed > below && above > below
+      const maxH = Math.max(0, placeAbove ? above : below)
+      panel.style.maxBlockSize = maxH + 'px'
+
+      const preferredLeft = rtl ? rect.left : rect.right - clampedWidth
+      const clampedLeft = Math.max(EDGE, Math.min(preferredLeft, vw - clampedWidth - EDGE))
+      panel.style.left = clampedLeft + 'px'
+
+      if (placeAbove) {
+        panel.style.bottom = (vh - Math.min(vh - EDGE, rect.top - GAP)) + 'px'
+        panel.style.top = 'auto'
+      } else {
+        panel.style.top = Math.max(EDGE, rect.bottom + GAP) + 'px'
+        panel.style.bottom = 'auto'
+      }
+    }
+
+    function outside(event: Event) {
+      const path = event.composedPath()
+      if (path.includes(panel) || path.includes(btn)) return
+      close(false)
+    }
+
+    function onScroll(event: Event) {
+      if (event.target instanceof Node && panel.contains(event.target)) return
+      position()
+    }
+
+    function onDocumentKeydown(event: KeyboardEvent) {
+      if (event.isComposing) return
+      if (event.key === 'Escape') {
+        if (event.defaultPrevented) return
+        event.preventDefault()
+        event.stopPropagation()
+        close()
+      } else if (event.key === 'Tab') {
+        const focusable = [...panel.querySelectorAll<HTMLElement>('input, button, select, textarea, [tabindex]')]
+          .filter(el => el.tabIndex >= 0 && !el.matches(':disabled'))
+        const first = focusable[0]
+        const last = focusable.at(-1)
+        if ((event.shiftKey && event.target === first) || (!event.shiftKey && event.target === last)) {
+          close(false)
+        }
+      }
+    }
+
+    const observer = new ResizeObserver(position)
+    observer.observe(btn)
+    observer.observe(panel)
+    window.addEventListener('resize', position)
+    window.addEventListener('scroll', onScroll, true)
+    document.addEventListener('pointerdown', outside, true)
+    document.addEventListener('focusin', outside, true)
+    document.addEventListener('keydown', onDocumentKeydown, true)
+
+    showPopoverSafe(panel)
+    position()
+
+    return () => {
+      observer.disconnect()
+      window.removeEventListener('resize', position)
+      window.removeEventListener('scroll', onScroll, true)
+      document.removeEventListener('pointerdown', outside, true)
+      document.removeEventListener('focusin', outside, true)
+      document.removeEventListener('keydown', onDocumentKeydown, true)
+      hidePopoverSafe(panel)
+    }
+  })
+
   function key(event: KeyboardEvent) {
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault()
@@ -86,23 +206,11 @@
       event.preventDefault()
       const choice = choices[active]
       if (choice) pick(choice)
-    } else if (event.key === 'Escape') {
-      event.preventDefault()
-      event.stopPropagation()
-      close()
-    } else if (event.key === 'Tab') {
-      close(false)
     }
-  }
-
-  function outside(event: PointerEvent) {
-    if (open && root && !root.contains(event.target as Node)) close(false)
   }
 
   const family = (name: string) => name ? '"' + name + '", system-ui, sans-serif' : undefined
 </script>
-
-<svelte:window onpointerdown={outside} />
 
 <div class="font-picker" bind:this={root}>
   <button type="button" class="trigger" bind:this={trigger} id={id + '-trigger'}
@@ -114,7 +222,7 @@
     <ChevronsUpDown size={13} strokeWidth={1.75} aria-hidden="true" />
   </button>
   {#if open}
-    <div class="sheet">
+    <div class="sheet" popover="manual" bind:this={sheet}>
       <input bind:this={search} bind:value={query} type="text" role="combobox" dir="auto"
         placeholder={'Search fonts'} aria-label={'Search ' + label}
         aria-expanded="true" aria-controls={id + '-list'} aria-autocomplete="list"
@@ -158,13 +266,39 @@
   .value { flex: 1; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .note { color: var(--muted); font-size: var(--fs-11); white-space: nowrap; }
   .sheet {
-    position: absolute; inset-inline-end: 0; inset-block-start: calc(100% + 4px); z-index: 30;
-    inline-size: max(100%, 260px); display: grid; gap: 6px; padding: 6px;
-    border: 1px solid var(--line); border-radius: 10px; background: var(--elevated); box-shadow: var(--raise-popover);
+    position: fixed;
+    inset: auto;
+    margin: 0;
+    inline-size: 260px;
+    max-inline-size: calc(100vw - 16px);
+    max-block-size: calc(100vh - 16px);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 6px;
+    overflow: hidden;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--elevated);
+    box-shadow: var(--raise-popover);
+    color: var(--ink);
+    font-family: var(--ui-font);
+    user-select: none;
   }
-  .sheet input[type='text'] { inline-size: 100%; }
-  .options { list-style: none; margin: 0; padding: 0; max-block-size: 240px; overflow-y: auto; }
+  .sheet:popover-open { display: flex; }
+  .sheet input[type='text'] { flex: none; inline-size: 100%; }
+  .options {
+    flex: 1 1 auto;
+    min-block-size: 0;
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    max-block-size: 240px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
   .options li {
+    flex: none;
     display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 6px; cursor: pointer;
     color: var(--ink); font-size: 14px;
   }
@@ -172,5 +306,5 @@
   .options li[aria-selected='true'] { color: var(--accent); }
   .options .name { flex: 1; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .options .empty { color: var(--muted); cursor: default; font-size: var(--fs-13); }
-  .toggle { display: flex; align-items: center; gap: 6px; padding: 2px 4px; color: var(--muted); font-size: var(--fs-11); }
+  .toggle { flex: none; display: flex; align-items: center; gap: 6px; padding: 2px 4px; color: var(--muted); font-size: var(--fs-11); }
 </style>

@@ -13,9 +13,19 @@ func (s *chartSVG) combo(chart Chart, p *ChartPreview) {
 	titles := [2]string{chart.PrimaryTitle, chart.SecondaryTitle}
 	y := func(a int, v float64) float64 {
 		ts := ticks[a]
+		if len(ts) == 0 {
+			return bottom
+		}
 		lo, hi := ts[0], ts[len(ts)-1]
 		unit := math.Max(-lo, hi)
-		return bottom - (bottom-top)*(v/unit-lo/unit)/(hi/unit-lo/unit)
+		if unit == 0 || hi == lo {
+			return bottom
+		}
+		denom := hi/unit - lo/unit
+		if denom == 0 || math.IsNaN(denom) || math.IsInf(denom, 0) {
+			return bottom
+		}
+		return bottom - (bottom-top)*(v/unit-lo/unit)/denom
 	}
 	for a, ts := range ticks {
 		if len(ts) == 0 {

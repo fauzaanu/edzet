@@ -1,5 +1,6 @@
 // Headless checks for the per-chat skills selection helpers. Run with: npm test
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { after, before, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { createServer } from 'vite'
@@ -80,4 +81,20 @@ test('skillsRequest auto', () => {
   for (const sel of [undefined, null, [], ['a']]) {
     assert.deepEqual(m.skillsRequest('auto', sel, available), { skillMode: 'auto', skillNames: null })
   }
+})
+
+test('SkillsManager uses top-layer popover, flex column layout, reactive positioning, and capture dismissal', () => {
+  const source = readFileSync(new URL('../src/lib/components/SkillsManager.svelte', import.meta.url), 'utf8')
+  assert.match(source, /popover="manual"/)
+  assert.match(source, /browserStore\.pushOverlay\(\)/)
+  assert.match(source, /\.skills-sheet \{[^}]*display: flex;[^}]*flex-direction: column;/s)
+  assert.doesNotMatch(source, /grid-template-rows:/)
+  assert.match(source, /ul \{[^}]*flex: 1 1 auto;[^}]*min-block-size: 0;[^}]*overflow-y: auto;/s)
+  assert.match(source, /const placeAbove = above >= below/)
+  assert.match(source, /new ResizeObserver\(position\)/)
+  assert.match(source, /window\.addEventListener\('resize', position\)/)
+  assert.match(source, /window\.addEventListener\('scroll', onScroll, true\)/)
+  assert.match(source, /document\.addEventListener\('pointerdown', outside, true\)/)
+  assert.match(source, /document\.addEventListener\('focusin', outside, true\)/)
+  assert.match(source, /document\.addEventListener\('keydown', handleDocumentKeydown, true\)/)
 })

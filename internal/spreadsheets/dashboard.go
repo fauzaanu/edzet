@@ -1073,6 +1073,7 @@ type StoryEvaluation struct {
 type rowPredicate struct {
 	sourceKind    string
 	sourceID      string
+	sourceSheet   string
 	field         string
 	controlRange  string
 	allowedValues []TypedFilterValue
@@ -1210,8 +1211,25 @@ func EvaluateDashboard(ctx context.Context, wb *Workbook, sheet *Sheet, spec Das
 	measureOverrideByPanel := make(map[string]string)
 
 	allPanelIDs := make([]string, len(spec.Panels))
+	panelSheetName := make(map[string]string, len(spec.Panels))
+	chartSourceSheet := make(map[string]string, len(sheet.Charts))
+	for _, ch := range sheet.Charts {
+		if strings.TrimSpace(ch.SourceSheet) != "" {
+			chartSourceSheet[ch.ID] = ch.SourceSheet
+		} else {
+			chartSourceSheet[ch.ID] = sheet.Name
+		}
+	}
 	for i, p := range spec.Panels {
 		allPanelIDs[i] = p.ID
+		switch {
+		case strings.TrimSpace(p.SourceSheet) != "":
+			panelSheetName[p.ID] = p.SourceSheet
+		case p.Kind == "chart" && p.ChartID != "" && chartSourceSheet[p.ChartID] != "":
+			panelSheetName[p.ID] = chartSourceSheet[p.ChartID]
+		default:
+			panelSheetName[p.ID] = sheet.Name
+		}
 	}
 
 	for _, c := range spec.Controls {
@@ -1228,6 +1246,7 @@ func EvaluateDashboard(ctx context.Context, wb *Workbook, sheet *Sheet, spec Das
 			pred := rowPredicate{
 				sourceKind:    "slicer",
 				sourceID:      c.ID,
+				sourceSheet:   sheet.Name,
 				field:         c.Field,
 				controlRange:  c.Range,
 				allowedValues: vals,
@@ -1250,6 +1269,7 @@ func EvaluateDashboard(ctx context.Context, wb *Workbook, sheet *Sheet, spec Das
 			pred := rowPredicate{
 				sourceKind:   "timeline",
 				sourceID:     c.ID,
+				sourceSheet:  sheet.Name,
 				field:        c.Field,
 				controlRange: c.Range,
 				dateStart:    start,
@@ -1266,6 +1286,7 @@ func EvaluateDashboard(ctx context.Context, wb *Workbook, sheet *Sheet, spec Das
 			pred := rowPredicate{
 				sourceKind:   "range",
 				sourceID:     c.ID,
+				sourceSheet:  sheet.Name,
 				field:        c.Field,
 				controlRange: c.Range,
 				numMin:       rng.Min,
@@ -1285,9 +1306,19 @@ func EvaluateDashboard(ctx context.Context, wb *Workbook, sheet *Sheet, spec Das
 
 	// Propagate cross-filter brushes without feedback loops (strictly BFS from explicit brush sources).
 	if len(effective.Brushes) > 0 && len(spec.Links) > 0 {
-		for srcPanel, brush := range effective.Brushes {
+		brushPanels := make([]string, 0, len(effective.Brushes))
+		for srcPanel := range effective.Brushes {
+			brushPanels = append(brushPanels, srcPanel)
+		}
+		slices.Sort(brushPanels)
+		for _, srcPanel := range brushPanels {
+			brush := effective.Brushes[srcPanel]
 			if len(brush.Values) == 0 && len(brush.EntityIDs) == 0 && len(brush.RowRefs) == 0 {
 				continue
+			}
+			brushSheet := panelSheetName[srcPanel]
+			if brushSheet == "" {
+				brushSheet = sheet.Name
 			}
 			visited := map[string]bool{srcPanel: true}
 			type hop struct {
@@ -1310,13 +1341,14 @@ func EvaluateDashboard(ctx context.Context, wb *Workbook, sheet *Sheet, spec Das
 							continue
 						}
 						visited[next] = true
-						field := link.Field
-						if cur.field != "" {
-							field = cur.field
+						field := cur.field
+						if link.Field != "" {
+							field = link.Field
 						}
 						predicatesByPanel[next] = append(predicatesByPanel[next], rowPredicate{
 							sourceKind:    "crossFilter",
 							sourceID:      link.ID,
+							sourceSheet:   brushSheet,
 							field:         field,
 							allowedValues: brush.Values,
 							entityIDs:     brush.EntityIDs,
@@ -1578,19 +1610,20 @@ func filterSheetRows(ctx context.Context, eval *Evaluator, sheet *Sheet, sheetId
 	}
 	resolved := make([]resolvedPred, 0, len(preds))
 	for _, p := range preds {
+		sameSheet := p.sourceSheet == "" || strings.EqualFold(p.sourceSheet, sheet.Name)
 		colIdx, ok := resolveFieldColumn(eval, sheet, sheetIdx, r, hasHeader, p.field)
-		if !ok && p.controlRange != "" {
+		if !ok && p.controlRange != "" && sameSheet {
 			if cr, err := ParseRange(p.controlRange); err == nil {
 				_, cHeader := detectTableHeader(eval, sheet, sheetIdx, cr, "auto")
 				colIdx, ok = resolveFieldColumn(eval, sheet, sheetIdx, cr, cHeader, p.field)
 			}
 		}
-		if !ok && len(p.rowRefs) == 0 {
+		if !ok && (!sameSheet || len(p.rowRefs) == 0) {
 			// If a predicate targets a field not present in this panel's range, skip cleanly only if range doesn't overlap; otherwise match nothing.
 			colIdx = -1
 		}
 		var rowSet map[int]bool
-		if len(p.rowRefs) > 0 {
+		if len(p.rowRefs) > 0 && sameSheet {
 			rowSet = make(map[int]bool, len(p.rowRefs))
 			for _, rr := range p.rowRefs {
 				rowSet[rr] = true
@@ -1850,6 +1883,10 @@ func evaluateChartPanel(ctx context.Context, wb *Workbook, sheet *Sheet, ownerId
 		}
 	}
 	if len(preds) == 0 || chart.Orientation == "rows" {
+		if len(preds) > 0 && chart.Orientation == "rows" {
+			res.FiltersApplied = false
+			res.Warnings = append(res.Warnings, "Row-oriented charts do not support dashboard row filtering; showing unfiltered data.")
+		}
 		preview, err := PreviewChartContext(ctx, wb, sheet, chart)
 		if err != nil {
 			return res, err
@@ -1896,6 +1933,50 @@ func evaluateChartPanel(ctx context.Context, wb *Workbook, sheet *Sheet, ownerId
 		filteredChart.Headers = "first"
 	} else {
 		filteredChart.Headers = "none"
+	}
+	if chart.Graph != nil && strings.TrimSpace(chart.Graph.NodeRange) != "" {
+		gCopy := *chart.Graph
+		nodeSheet, nodeIdx, nErr := resolvePanelSourceSheet(wb, srcSheet, srcIdx, chart.Graph.NodeSheet)
+		if nErr == nil && nodeSheet != nil {
+			if nr, rErr := ParseRange(chart.Graph.NodeRange); rErr == nil {
+				nsName := "__nodes"
+				if nodeSheet != srcSheet && nodeSheet.Name != ts.Name {
+					nsName = nodeSheet.Name
+				}
+				ns := NewSheet(nsName, nodeSheet.RTL)
+				for row := nr.Start.Row; row <= nr.End.Row; row++ {
+					for col := nr.Start.Col; col <= nr.End.Col; col++ {
+						v := readEvaluatedCell(eval, nodeSheet, nodeIdx, Cell{Row: row, Col: col})
+						if lit := formatLiteralCell(v); lit != "" {
+							ns.Cells[Cell{Row: row, Col: col}.String()] = lit
+						}
+					}
+				}
+				twb.Sheets = append(twb.Sheets, ns)
+				gCopy.NodeSheet = ns.Name
+			}
+		}
+		filteredChart.Graph = &gCopy
+	}
+	if len(chart.Subtotals) > 0 {
+		rowMap := make(map[int]int, len(matchedRows))
+		destRow := r.Start.Row
+		if hasHeader {
+			destRow++
+		}
+		for _, srcRow := range matchedRows {
+			rowMap[srcRow] = destRow
+			destRow++
+		}
+		remapped := make([]string, 0, len(chart.Subtotals))
+		for _, ref := range chart.Subtotals {
+			if c, cErr := ParseCell(ref); cErr == nil {
+				if newRow, ok := rowMap[c.Row]; ok {
+					remapped = append(remapped, Cell{Row: newRow, Col: c.Col}.String())
+				}
+			}
+		}
+		filteredChart.Subtotals = remapped
 	}
 
 	preview, err := PreviewChartContext(ctx, twb, ts, filteredChart)

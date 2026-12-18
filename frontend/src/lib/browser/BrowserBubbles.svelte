@@ -41,6 +41,8 @@
   const step = $derived(width < 400 ? 10 : 14)
   const indent = $derived(Math.min(4, Math.max(0, ...visible.map(r => r.depth))) * step)
   let saved = $state('')
+  let savedTimer: ReturnType<typeof setTimeout> | undefined
+  let ignoreClickTimer: ReturnType<typeof setTimeout> | undefined
   let opener: HTMLButtonElement | undefined
   let drag = $state.raw<{ id: number; x: number; y: number; moved: boolean }>()
   let revealed = $state(true)
@@ -82,11 +84,38 @@
     if (!expanded) mode = null
   })
   $effect(() => {
+    if (!expanded || !mode) return
+    const onOutside = (e: Event) => {
+      const target = e.target as Node | null
+      if (target && (flyout?.contains(target) || (target instanceof Element && target.closest('[data-bubble-flyout-trigger]')))) return
+      dismiss(false)
+    }
+    const onWindowBlur = () => dismiss(false)
+    document.addEventListener('pointerdown', onOutside, true)
+    document.addEventListener('focusin', onOutside, true)
+    window.addEventListener('blur', onWindowBlur)
+    return () => {
+      document.removeEventListener('pointerdown', onOutside, true)
+      document.removeEventListener('focusin', onOutside, true)
+      window.removeEventListener('blur', onWindowBlur)
+    }
+  })
+  $effect(() => {
     // Moving or folding a branch can change cutouts without resizing the group.
     void [left, top, railHeight, railWidth, expanded, visible, step, hidden, flyout, flyTop, flyLeft, flyWidth, flyHeight]
     onchange()
   })
-  onDestroy(() => { if (rail) onchange() })
+  onDestroy(() => {
+    clearTimeout(savedTimer)
+    clearTimeout(ignoreClickTimer)
+    if (rail) onchange()
+  })
+
+  function markSaved(id: string) {
+    saved = id
+    clearTimeout(savedTimer)
+    savedTimer = setTimeout(() => { saved = '' }, 1800)
+  }
 
   function show(index: number) {
     if (index < 0) return
@@ -117,6 +146,7 @@
   }
   function begin(e: PointerEvent) {
     if (e.button !== 0) return
+    clearTimeout(ignoreClickTimer)
     ignoreClick = false
     dismiss(false)
     drag = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: false }
@@ -141,6 +171,8 @@
     ignoreClick = drag.moved
     drag = undefined
     if (!ignoreClick) return
+    clearTimeout(ignoreClickTimer)
+    ignoreClickTimer = setTimeout(() => { ignoreClick = false }, 0)
     const snap = (n: number, span: number) => n * span < 22 ? 0 : (1 - n) * span < 22 ? 1 : n
     position = {
       x: snap(position.x, rangeX),
@@ -163,6 +195,7 @@
     persist()
   }
   function toggle(e: MouseEvent) {
+    clearTimeout(ignoreClickTimer)
     if (!ignoreClick || !e.detail) store.toggleTrailPanel(compact ? 'side-pane' : 'workspace')
     ignoreClick = false
   }
@@ -226,7 +259,7 @@
       entries.push({
         label: 'Save page',
         icon: FilePlus2,
-        run: async () => { if (await store.extractTrailNode(node.id)) saved = node.id },
+        run: async () => { if (await store.extractTrailNode(node.id)) markSaved(node.id) },
       })
     }
     entries.push({
@@ -297,6 +330,7 @@
       </button>
       {#if expanded}
         <button class="ghost" aria-label="Search pages" title="Search pages" aria-expanded={mode === 'search'}
+          data-bubble-flyout-trigger
           onclick={e => open('search', e.currentTarget)}><Search size={15}/></button>
         <button class="ghost" aria-label="New branch" title="New branch (Cmd/Ctrl+T)"
           onclick={() => void store.addNewTrailBranch()}><Plus size={17}/></button>
@@ -308,6 +342,7 @@
           <button class="ghost" title="Next pages" aria-label="Next pages" disabled={start === last} onclick={() => scrollByRows(capacity)}><ChevronDown size={15}/></button>
         {/if}
         <button class="ghost" title="Browser tools" aria-label="Browser tools" aria-expanded={mode === 'tools'}
+          data-bubble-flyout-trigger
           onclick={e => open('tools', e.currentTarget)}><Ellipsis size={17}/></button>
       {/if}
     </div>
@@ -337,7 +372,7 @@
             </button>
             <div class="actions">
               <button class="ghost" title="Save page as standalone browser file" aria-label="Save page"
-                onclick={async () => { if (await store.extractTrailNode(node.id)) saved = node.id }}>
+                onclick={async () => { if (await store.extractTrailNode(node.id)) markSaved(node.id) }}>
                 {#if saved === node.id}<Check size={14}/>{:else}<FilePlus2 size={14}/>{/if}
               </button>
               <button class="ghost" title="Close page" aria-label="Close page"
@@ -393,7 +428,7 @@
   .dot button.grip { width:40px; height:40px; }
   .controls button[aria-expanded=true]:not(.grip) { background:var(--pill); }
   .tree { margin-top:8px; }
-  .card { height:40px; border-radius:13px; padding:0 6px 0 0; }
+  .card { height:40px; border-radius:13px; padding:0 6px 0 0; overflow:hidden; }
   .card + .card { margin-top:3px; }
   .card + .card.root { margin-top:12px; }
   .card.active, .controls.dot {
@@ -420,7 +455,7 @@
     .card.active, .controls.dot { border-width:2px; }
   }
   .card button.page {
-    flex:1; justify-content:flex-start; height:100%; gap:9px; padding:0 5px 0 12px;
+    flex:1 1 auto; min-inline-size:0; justify-content:flex-start; height:100%; gap:9px; padding:0 5px 0 12px;
     border-radius:13px; color:var(--ink); font-size:var(--fs-13); font-weight:500;
     background:transparent;
   }
@@ -428,13 +463,15 @@
   .card:not(.active):hover { background-color:color-mix(in srgb, var(--paper) 94%, var(--ink)); }
   .page .page-title { flex:1 1 auto; min-inline-size:0; text-align:start; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .engine-badge {
-    flex:none; padding:1px 5px; border-radius:var(--r-chip);
+    flex:0 1 auto; min-inline-size:0; max-inline-size:76px; overflow:hidden; text-overflow:ellipsis;
+    padding:1px 5px; border-radius:var(--r-chip);
     background:var(--surface); color:var(--muted);
     font-size:10.5px; font-weight:500; line-height:1.35; white-space:nowrap;
   }
+  .card:is(:hover,:has(:focus-visible)) .engine-badge { display:none; }
   .rail img { flex:none; border-radius:4px; }
-  .actions { display:flex; width:0; opacity:0; pointer-events:none; }
-  .card:is(:hover,:has(:focus-visible)) .actions { width:auto; opacity:1; pointer-events:auto; }
+  .actions { display:flex; flex:none; width:0; opacity:0; overflow:hidden; pointer-events:none; }
+  .card:is(:hover,:has(:focus-visible)) .actions { width:auto; opacity:1; overflow:visible; pointer-events:auto; }
   .actions button, .card button.fold { flex:none; }
   .flyout {
     max-height:calc(100% - 16px); overflow:auto; overscroll-behavior:contain;

@@ -63,9 +63,49 @@ func ExtractSearchText(body string) string {
 		case TypeCard:
 			add(obj.Title)
 			add(obj.Description)
+			if obj.Target != nil {
+				add(obj.Target.Excerpt)
+			}
 		}
 	}
 	return strings.Join(parts, "\n")
+}
+
+// MatchObjectID finds the first canvas object whose human-visible text contains
+// query (case-insensitive) so global search can jump straight to the matching node.
+func MatchObjectID(body, query string) string {
+	needle := strings.ToLower(strings.TrimSpace(query))
+	if needle == "" {
+		return ""
+	}
+	parsed := ParseBody(body)
+	if parsed.Corrupt || len(parsed.Scene.Objects) == 0 {
+		return ""
+	}
+	matches := func(s string) bool {
+		return s != "" && strings.Contains(strings.ToLower(s), needle)
+	}
+	for _, obj := range parsed.Scene.Objects {
+		switch obj.Type {
+		case TypeNote, TypeText:
+			if matches(obj.Text) {
+				return obj.ID
+			}
+		case TypeShape, TypeConnector:
+			if matches(obj.Label) {
+				return obj.ID
+			}
+		case TypeFrame:
+			if matches(obj.Title) {
+				return obj.ID
+			}
+		case TypeCard:
+			if matches(obj.Title) || matches(obj.Description) || (obj.Target != nil && matches(obj.Target.Excerpt)) {
+				return obj.ID
+			}
+		}
+	}
+	return ""
 }
 
 // ExtractBacklinkDocIDs returns unique vault document IDs linked by cards on the
@@ -85,6 +125,13 @@ func ExtractBacklinkDocIDs(body string) []string {
 		if docID != "" && !seen[docID] {
 			seen[docID] = true
 			ids = append(ids, docID)
+		}
+		if obj.Target != nil {
+			browserDocID := strings.TrimSpace(obj.Target.BrowserDocID)
+			if browserDocID != "" && !seen[browserDocID] {
+				seen[browserDocID] = true
+				ids = append(ids, browserDocID)
+			}
 		}
 	}
 	return ids
@@ -136,6 +183,9 @@ func ExtractAssetPaths(body string) []string {
 		}
 		if obj.Target != nil && obj.Target.Poster != "" {
 			add(obj.Target.Poster)
+		}
+		if obj.Target != nil && obj.Target.SnapshotAsset != "" {
+			add(obj.Target.SnapshotAsset)
 		}
 		if obj.Background != "" {
 			add(obj.Background)

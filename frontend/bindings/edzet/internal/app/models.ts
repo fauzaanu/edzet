@@ -85,6 +85,28 @@ export interface ApplyInlineRequest {
 }
 
 /**
+ * BrowserCardPreview describes a linked browser trail document or web snapshot card.
+ */
+export interface BrowserCardPreview {
+    "url"?: string;
+    "host"?: string;
+    "scheme"?: string;
+    "browserDocId"?: string;
+    "trailNodeId"?: string;
+    "trailTitle"?: string;
+    "annotationId"?: string;
+    "faviconUrl"?: string;
+    "snapshotAsset"?: string;
+    "snapshotUrl"?: string;
+    "capturedAt"?: string;
+    "excerpt"?: string;
+    "anchorColor"?: string;
+    "nodeCount"?: number;
+    "annotationCount"?: number;
+    "nodes"?: CardTrailNodeOption[] | null;
+}
+
+/**
  * CanvasDocument is an open canvas board: document metadata plus parsed scene
  * and read-only/corrupt diagnostics. RawBody is populated when read-only or
  * corrupt so the UI can offer inspection or recovery without losing bytes.
@@ -126,6 +148,28 @@ export interface CanvasSaved {
 }
 
 /**
+ * CardAnnotationOption identifies one highlight or note inside a kind: browser trail document.
+ */
+export interface CardAnnotationOption {
+    "id": string;
+    "nodeId": string;
+    "quote"?: string;
+    "body"?: string;
+    "color"?: string;
+}
+
+/**
+ * CardChartOption identifies one chart in a spreadsheet for target selection.
+ */
+export interface CardChartOption {
+    "id": string;
+    "sheetName": string;
+    "type": string;
+    "range": string;
+    "title"?: string;
+}
+
+/**
  * CardHeadingOption identifies one heading in a document.
  */
 export interface CardHeadingOption {
@@ -149,6 +193,7 @@ export interface CardPreview {
     "spreadsheet"?: SpreadsheetCardPreview | null;
     "media"?: MediaCardPreview | null;
     "url"?: URLCardPreview | null;
+    "browser"?: BrowserCardPreview | null;
 }
 
 /**
@@ -182,6 +227,19 @@ export interface CardTargetOptions {
     "slides"?: CardSlideOption[] | null;
     "headings"?: CardHeadingOption[] | null;
     "sheets"?: CardSheetOption[] | null;
+    "charts"?: CardChartOption[] | null;
+    "trailNodes"?: CardTrailNodeOption[] | null;
+    "annotations"?: CardAnnotationOption[] | null;
+}
+
+/**
+ * CardTrailNodeOption identifies one visited page inside a kind: browser trail document.
+ */
+export interface CardTrailNodeOption {
+    "id": string;
+    "title": string;
+    "url": string;
+    "active"?: boolean;
 }
 
 export interface ChartApplied {
@@ -217,7 +275,7 @@ export interface ChartCellDelta {
  */
 export interface ChartChange {
     "hierarchy"?: spreadsheets$0.HierarchyOptions | null;
-    "map"?: spreadsheets$0.MapOptions | null;
+    "map"?: MapPatch | null;
     "graph"?: spreadsheets$0.GraphOptions | null;
     "radar"?: string | null;
     "market"?: spreadsheets$0.MarketOptions | null;
@@ -337,11 +395,14 @@ export interface ChartList {
     "sheet": string;
     "version": number;
     "charts": spreadsheets$0.Chart[] | null;
+    "workbookCharts"?: SpreadsheetChartInfo[] | null;
     "nextOffset"?: number | null;
 }
 
 export interface ChartListRequest {
     "capabilities"?: boolean;
+    "allSheets"?: boolean;
+    "chartId"?: string;
     "id": string;
     "sheet"?: string;
     "background"?: boolean;
@@ -687,6 +748,7 @@ export interface DocumentCardPreview {
     "excerpt": string;
     "direction": string;
     "ambiguousHeadings"?: CardHeadingOption[] | null;
+    "headings"?: CardHeadingOption[] | null;
 }
 
 /**
@@ -874,6 +936,47 @@ export interface MailMergeSource {
 }
 
 /**
+ * MapPatch mirrors spreadsheets.MapOptions with pointer camera fields so partial
+ * map patches preserve saved centerLon, centerLat, zoom, and tolerance unless
+ * explicitly supplied.
+ */
+export interface MapPatch {
+    "preset"?: string;
+    "assetPath"?: string;
+    "assetHash"?: string;
+    "datasetVersion"?: string;
+    "attribution"?: string;
+    "license"?: string;
+    "source"?: string;
+    "idProperty"?: string;
+    "nameProperty"?: string;
+    "key"?: string;
+    "value"?: string;
+    "category"?: string;
+    "label"?: string;
+    "lat"?: string;
+    "lon"?: string;
+    "size"?: string;
+    "fromKey"?: string;
+    "toKey"?: string;
+    "fromLat"?: string;
+    "fromLon"?: string;
+    "toLat"?: string;
+    "toLon"?: string;
+    "weight"?: string;
+    "directed"?: boolean;
+    "projection"?: string;
+    "centerLon"?: number | null;
+    "centerLat"?: number | null;
+    "zoom"?: number | null;
+    "width"?: number;
+    "height"?: number;
+    "tolerance"?: number | null;
+    "scaleMode"?: string;
+    "clusterRadius"?: number;
+}
+
+/**
  * MediaCardPreview describes a validated vault media file inside assets/.
  */
 export interface MediaCardPreview {
@@ -915,6 +1018,7 @@ export interface PresentationCardPreview {
     "size"?: string;
     "deckBody": string;
     "deck"?: presentations$0.Deck | null;
+    "slides"?: CardSlideOption[] | null;
 }
 
 /**
@@ -969,7 +1073,8 @@ export interface SeriesPatch {
 }
 
 /**
- * SpreadsheetCardPreview renders a bounded slice of a worksheet with actual A1 labels.
+ * SpreadsheetCardPreview renders a bounded slice of a worksheet with actual A1 labels,
+ * or an evaluated live chart when the card targets a chart.
  */
 export interface SpreadsheetCardPreview {
     "sheetName": string;
@@ -979,6 +1084,42 @@ export interface SpreadsheetCardPreview {
     "cells": (SpreadsheetPreviewCell[] | null)[] | null;
     "rtl"?: boolean;
     "truncated"?: boolean;
+    "sheetNames"?: string[] | null;
+    "charts"?: CardChartOption[] | null;
+    "chart"?: SpreadsheetChartPreview | null;
+}
+
+/**
+ * SpreadsheetChartInfo summarizes one chart inside a spreadsheet workbook.
+ */
+export interface SpreadsheetChartInfo {
+    "id": string;
+    "sheetName": string;
+    "type": string;
+    "range": string;
+    "title"?: string;
+}
+
+/**
+ * SpreadsheetChartPreview holds evaluated chart data ready for ChartView rendering.
+ */
+export interface SpreadsheetChartPreview {
+    "chartId": string;
+    "type": string;
+    "title"?: string;
+    "rangeRef": string;
+    "sheetName": string;
+    "labels": string[] | null;
+    "series": SpreadsheetChartSeries[] | null;
+    "rtl"?: boolean;
+}
+
+/**
+ * SpreadsheetChartSeries holds one numeric series evaluated for a chart card.
+ */
+export interface SpreadsheetChartSeries {
+    "name": string;
+    "values": number[] | null;
 }
 
 /**
@@ -1030,12 +1171,22 @@ export interface StoryExportRequest {
 }
 
 /**
- * URLCardPreview describes an inert external link card (never fetched).
+ * URLCardPreview describes an inert external link card (never fetched), optionally
+ * enriched with a vault-saved browser snapshot, trail link, or annotation excerpt.
  */
 export interface URLCardPreview {
     "url": string;
     "host"?: string;
     "scheme"?: string;
+    "browserDocId"?: string;
+    "trailNodeId"?: string;
+    "annotationId"?: string;
+    "faviconUrl"?: string;
+    "snapshotAsset"?: string;
+    "snapshotUrl"?: string;
+    "capturedAt"?: string;
+    "excerpt"?: string;
+    "anchorColor"?: string;
 }
 
 /**

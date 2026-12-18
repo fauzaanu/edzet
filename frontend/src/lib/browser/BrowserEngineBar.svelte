@@ -14,11 +14,12 @@
   const activeTab = $derived(store.activeTab)
   const activeEngineId = $derived(store.activeTabEngine)
   const switching = $derived(Boolean(activeTab && store.switchingTabId === activeTab.id))
-  const dirtyConfirm = $derived(
-    activeTab && store.pendingDirtyConfirm?.tabId === activeTab.id
-      ? store.pendingDirtyConfirm
-      : null,
+  const dirtyConfirm = $derived(store.pendingDirtyConfirm)
+  const dirtyTab = $derived(
+    dirtyConfirm ? store.tabs.find(t => t.id === dirtyConfirm.tabId) ?? null : null,
   )
+  const dirtyOtherTab = $derived(Boolean(dirtyConfirm && dirtyConfirm.tabId !== activeTab?.id))
+  const dirtySwitching = $derived(Boolean(dirtyConfirm && store.switchingTabId === dirtyConfirm.tabId))
 
   const currentHost = $derived.by(() => {
     const raw = (activeTab?.url ?? '').trim()
@@ -147,6 +148,9 @@
       <div class="dirty-copy">
         <TriangleAlert size={14} strokeWidth={1.85} />
         <span>
+          {#if dirtyOtherTab}
+            <bdi dir="auto">{dirtyTab?.title || 'Background tab'}</bdi>:
+          {/if}
           {#if dirtyConfirm.dirtyFieldCount > 0}
             Unsaved form input ({dirtyConfirm.dirtyFieldCount} {dirtyConfirm.dirtyFieldCount === 1 ? 'field' : 'fields'}) will be lost on reload.
           {:else}
@@ -158,13 +162,13 @@
         <button
           type="button"
           class="primary sm"
-          disabled={switching}
+          disabled={dirtySwitching}
           onclick={() => void store.confirmDirtySwitch()}
         >Switch anyway</button>
         <button
           type="button"
           class="sm"
-          disabled={switching}
+          disabled={dirtySwitching}
           onclick={() => store.cancelDirtySwitch()}
         >Cancel</button>
       </div>
@@ -180,7 +184,10 @@
         class="ghost sm icon close-btn"
         aria-label="Dismiss error"
         title="Dismiss"
-        onclick={() => { store.engineSwitchError = null }}
+        onclick={() => {
+          store.engineSwitchError = null
+          store.requestBoundsSync()
+        }}
       >
         <X size={12} strokeWidth={1.85} />
       </button>

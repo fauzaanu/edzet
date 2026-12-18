@@ -8,14 +8,15 @@ import (
 
 // SheetInfo summarizes a sheet for listings.
 type SheetInfo struct {
-	Index     int    `json:"index"`
-	Name      string `json:"name"`
-	RTL       bool   `json:"rtl"`
-	Rows      int    `json:"rows"`
-	Cols      int    `json:"cols"`
-	Cells     int    `json:"cells"`
-	UsedRange string `json:"usedRange"`
-	Active    bool   `json:"active"`
+	Index      int    `json:"index"`
+	Name       string `json:"name"`
+	RTL        bool   `json:"rtl"`
+	Rows       int    `json:"rows"`
+	Cols       int    `json:"cols"`
+	Cells      int    `json:"cells"`
+	ChartCount int    `json:"chartCount,omitempty"`
+	UsedRange  string `json:"usedRange"`
+	Active     bool   `json:"active"`
 }
 
 // SheetInfos lists the sheets of a workbook with their used extent.
@@ -28,7 +29,7 @@ func (w *Workbook) SheetInfos() []SheetInfo {
 			used = Range{Cell{0, 0}, Cell{rows - 1, cols - 1}}.String()
 		}
 		result[i] = SheetInfo{Index: i, Name: sheet.Name, RTL: sheet.RTL, Rows: rows, Cols: cols, Cells: len(sheet.Cells),
-			UsedRange: used, Active: i == w.Active}
+			ChartCount: len(sheet.Charts), UsedRange: used, Active: i == w.Active}
 	}
 	return result
 }
@@ -83,6 +84,16 @@ func (w *Workbook) RenameSheet(from, to string) error {
 			if strings.EqualFold(c.SourceSheet, old) {
 				other.Charts[i].SourceSheet = to
 			}
+			if c.Graph != nil && strings.EqualFold(c.Graph.NodeSheet, old) {
+				other.Charts[i].Graph.NodeSheet = to
+			}
+		}
+		for di := range other.Dashboards {
+			for pi := range other.Dashboards[di].Panels {
+				if strings.EqualFold(other.Dashboards[di].Panels[pi].SourceSheet, old) {
+					other.Dashboards[di].Panels[pi].SourceSheet = to
+				}
+			}
 		}
 		for ref, raw := range other.Cells {
 			if IsFormula(raw) {
@@ -110,6 +121,18 @@ func (w *Workbook) DeleteSheet(name string) error {
 			if strings.EqualFold(c.SourceSheet, sheet.Name) {
 				owner.Charts[i].Range = "#REF!"
 				owner.Charts[i].SourceSheet = ""
+			}
+			if c.Graph != nil && strings.EqualFold(c.Graph.NodeSheet, sheet.Name) {
+				owner.Charts[i].Graph.NodeRange = "#REF!"
+				owner.Charts[i].Graph.NodeSheet = ""
+			}
+		}
+		for di := range owner.Dashboards {
+			for pi := range owner.Dashboards[di].Panels {
+				if strings.EqualFold(owner.Dashboards[di].Panels[pi].SourceSheet, sheet.Name) {
+					owner.Dashboards[di].Panels[pi].Range = "#REF!"
+					owner.Dashboards[di].Panels[pi].SourceSheet = ""
+				}
 			}
 		}
 	}

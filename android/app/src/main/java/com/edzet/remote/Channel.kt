@@ -1,9 +1,13 @@
 package com.edzet.remote
 
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.net.URI
 import java.nio.ByteBuffer
 import java.security.SecureRandom
 import java.util.Base64
+import java.util.zip.GZIPInputStream
+import java.util.zip.GZIPOutputStream
 import javax.crypto.Cipher
 import javax.crypto.Mac
 import javax.crypto.spec.GCMParameterSpec
@@ -12,6 +16,111 @@ import okhttp3.Request
 import okio.ByteString.Companion.toByteString
 
 internal const val MAX_MESSAGE = 1 shl 20
+internal const val MAX_DECODED_PAYLOAD = 16 shl 20
+internal const val MAX_HEADER_JSON = 64 shl 10
+internal const val GZIP_THRESHOLD = 512
+
+internal const val ENVELOPE_JSON: Byte = '{'.code.toByte()
+internal const val ENVELOPE_GZIP_JSON: Byte = 0x01
+internal const val ENVELOPE_BINARY: Byte = 0x02
+internal const val ENVELOPE_GZIP_BINARY: Byte = 0x03
+
+internal class WireEnvelope(val json: ByteArray, val binary: ByteArray? = null, val kind: Byte = ENVELOPE_JSON)
+
+internal fun gzipBytes(src: ByteArray): ByteArray {
+    val out = ByteArrayOutputStream(minOf(src.size, 64 shl 10))
+    GZIPOutputStream(out).use { it.write(src) }
+    return out.toByteArray()
+}
+
+internal fun gunzipBytes(src: ByteArray, offset: Int, length: Int, limit: Int = MAX_DECODED_PAYLOAD): ByteArray {
+    val out = ByteArrayOutputStream(minOf(length * 2, 64 shl 10).coerceAtLeast(64))
+    val buf = ByteArray(8192)
+    var total = 0
+    GZIPInputStream(ByteArrayInputStream(src, offset, length)).use { gz ->
+        while (true) {
+            val n = gz.read(buf)
+            if (n < 0) break
+            total += n
+            require(total <= limit) { "Compressed payload exceeds limit" }
+            out.write(buf, 0, n)
+        }
+    }
+    return out.toByteArray()
+}
+
+internal fun encodeJsonEnvelope(jsonBytes: ByteArray, allowGzip: Boolean): ByteArray {
+    require(jsonBytes.isNotEmpty() && jsonBytes[0] == ENVELOPE_JSON)
+    if (!allowGzip || jsonBytes.size < GZIP_THRESHOLD) return jsonBytes
+    val gz = gzipBytes(jsonBytes)
+    if (1 + gz.size >= jsonBytes.size || 1 + gz.size > MAX_MESSAGE) return jsonBytes
+    return ByteArray(1 + gz.size).also {
+        it[0] = ENVELOPE_GZIP_JSON
+        gz.copyInto(it, 1)
+    }
+}
+
+internal fun encodeBinaryEnvelope(headerJson: ByteArray, binary: ByteArray, allowGzip: Boolean = false): ByteArray {
+    require(headerJson.size in 2..MAX_HEADER_JSON && headerJson[0] == ENVELOPE_JSON)
+    if (allowGzip && binary.size >= GZIP_THRESHOLD) {
+        val gz = gzipBytes(binary)
+        if (gz.size < binary.size && 5 + headerJson.size + gz.size <= MAX_MESSAGE) {
+            return packBinaryFrame(ENVELOPE_GZIP_BINARY, headerJson, gz)
+        }
+    }
+    require(5 + headerJson.size + binary.size <= MAX_MESSAGE)
+    return packBinaryFrame(ENVELOPE_BINARY, headerJson, binary)
+}
+
+private fun packBinaryFrame(kind: Byte, headerJson: ByteArray, payload: ByteArray): ByteArray {
+    val out = ByteArray(5 + headerJson.size + payload.size)
+    out[0] = kind
+    val hdrLen = headerJson.size
+    out[1] = (hdrLen ushr 24).toByte()
+    out[2] = (hdrLen ushr 16).toByte()
+    out[3] = (hdrLen ushr 8).toByte()
+    out[4] = hdrLen.toByte()
+    headerJson.copyInto(out, 5)
+    payload.copyInto(out, 5 + hdrLen)
+    return out
+}
+
+internal fun decodeEnvelope(frame: ByteArray, maxDecoded: Int = MAX_DECODED_PAYLOAD): WireEnvelope {
+    require(frame.isNotEmpty()) { "Empty frame" }
+    return when (val kind = frame[0]) {
+        ENVELOPE_JSON -> {
+            require(frame.size <= maxDecoded)
+            WireEnvelope(frame, null, kind)
+        }
+        ENVELOPE_GZIP_JSON -> {
+            require(frame.size > 1)
+            val json = gunzipBytes(frame, 1, frame.size - 1, maxDecoded)
+            require(json.isNotEmpty() && json[0] == ENVELOPE_JSON)
+            WireEnvelope(json, null, kind)
+        }
+        ENVELOPE_BINARY, ENVELOPE_GZIP_BINARY -> {
+            require(frame.size >= 5) { "Truncated binary header" }
+            val hdrLen = ((frame[1].toInt() and 0xff) shl 24) or
+                ((frame[2].toInt() and 0xff) shl 16) or
+                ((frame[3].toInt() and 0xff) shl 8) or
+                (frame[4].toInt() and 0xff)
+            require(hdrLen in 2..MAX_HEADER_JSON && 5 + hdrLen <= frame.size) { "Invalid binary header length" }
+            val hdr = frame.copyOfRange(5, 5 + hdrLen)
+            require(hdr[0] == ENVELOPE_JSON)
+            val payloadOffset = 5 + hdrLen
+            val payloadLen = frame.size - payloadOffset
+            val bin = if (kind == ENVELOPE_BINARY) {
+                require(payloadLen <= maxDecoded)
+                frame.copyOfRange(payloadOffset, frame.size)
+            } else {
+                require(payloadLen > 0)
+                gunzipBytes(frame, payloadOffset, payloadLen, maxDecoded)
+            }
+            WireEnvelope(hdr, bin, kind)
+        }
+        else -> throw IllegalArgumentException("Unknown frame type: ${kind.toInt() and 0xff}")
+    }
+}
 
 // A QR code is untrusted input. Do not interpret a scanned URL as a
 // deep link, route it to another app, or resolve names to validate a LAN IP.
@@ -69,8 +178,8 @@ internal fun pairingKey(encoded: String): ByteArray {
 internal class Channel(private val secret: ByteArray) {
     val room = derive("edzet-v1-room").toByteString().hex()
     val challenge = ByteArray(32).also { SecureRandom().nextBytes(it) }
-    private var sender: Stream? = null
-    private var receiver: Stream? = null
+    @Volatile private var sender: Stream? = null
+    @Volatile private var receiver: Stream? = null
 
     fun handshake(reply: ByteArray) {
         require(reply.size == 32 && sender == null)

@@ -666,6 +666,18 @@ func extractNumericMatrix(ctx context.Context, d *analysisData, cols []string, m
 
 // standardizeMatrix computes sample means and sample standard deviations per feature
 // and returns a working transformed matrix Z (centered and/or scaled according to options).
+// isNonConstantSD reports whether a column with sample standard deviation sd
+// and mean is non-constant without falsely rejecting small-scale data.
+func isNonConstantSD(sd, mean float64) bool {
+	if math.IsNaN(sd) || math.IsInf(sd, 0) || !(sd > 0) {
+		return false
+	}
+	if mean == 0 {
+		return true
+	}
+	return sd > 1e-15*math.Abs(mean)
+}
+
 func standardizeMatrix(ctx context.Context, x [][]float64, cols []string, center, scale bool) (z [][]float64, means, sds []float64, err error) {
 	n := len(x)
 	p := len(cols)
@@ -686,7 +698,7 @@ func standardizeMatrix(ctx context.Context, x [][]float64, cols []string, center
 		}
 		means[j] = mean
 		sds[j] = sd
-		if scale && !(sd > 1e-15*max(1.0, math.Abs(mean))) {
+		if scale && !isNonConstantSD(sd, mean) {
 			return nil, nil, nil, fmt.Errorf("column %s has zero variance and cannot be scaled; set scale=false or remove the constant column", cols[j])
 		}
 	}
@@ -962,11 +974,29 @@ func analyzeKMeans(ctx context.Context, s AnalysisSpec, d *analysisData) ([]Anal
 		}
 		zMean[j] = sSum.total() / float64(n)
 	}
+	dataScale := 0.0
+	for i := range n {
+		for j := range p {
+			if av := math.Abs(z[i][j] - zMean[j]); av > dataScale {
+				dataScale = av
+			}
+		}
+	}
+	if math.IsNaN(dataScale) || math.IsInf(dataScale, 0) {
+		return nil, nil, errors.New("kmeans coordinates overflow float64; enable scale=true or rescale values")
+	}
 	var totalSSAcc statsSum
 	for i := range n {
 		totalSSAcc.add(sqEuclidean(z[i], zMean))
 	}
 	totalSS := totalSSAcc.total()
+	if math.IsNaN(totalSS) || math.IsInf(totalSS, 0) {
+		return nil, nil, errors.New("kmeans squared distances overflow float64; enable scale=true or rescale values")
+	}
+	shiftTol := 1e-12 * max(dataScale, math.Sqrt(totalSS/float64(n)))
+	if shiftTol == 0 {
+		shiftTol = 1e-12
+	}
 
 	rng := rand.New(rand.NewPCG(opt.Seed, 1))
 	bestWCSS := math.Inf(1)
@@ -997,6 +1027,9 @@ func analyzeKMeans(ctx context.Context, s AnalysisSpec, d *analysisData) ([]Anal
 				sumD2.add(d2[i])
 			}
 			tot := sumD2.total()
+			if math.IsNaN(tot) || math.IsInf(tot, 0) {
+				return nil, nil, errors.New("kmeans squared distances overflow float64; enable scale=true or rescale values")
+			}
 			chosen := 0
 			if tot > 0 {
 				target := rng.Float64() * tot
@@ -1107,7 +1140,7 @@ func analyzeKMeans(ctx context.Context, s AnalysisSpec, d *analysisData) ([]Anal
 				}
 			}
 			centroids = nextC
-			if !changed || maxShift <= 1e-12 {
+			if !changed || maxShift <= shiftTol {
 				converged = true
 				break
 			}
@@ -1119,6 +1152,9 @@ func analyzeKMeans(ctx context.Context, s AnalysisSpec, d *analysisData) ([]Anal
 			wcssAcc.add(sqEuclidean(z[i], centroids[assign[i]]))
 		}
 		wcss := wcssAcc.total()
+		if math.IsNaN(wcss) || math.IsInf(wcss, 0) {
+			return nil, nil, errors.New("kmeans within-cluster sum of squares overflows float64; enable scale=true or rescale values")
+		}
 		if bestAssign == nil || wcss < bestWCSS-1e-12*max(1.0, bestWCSS) {
 			bestWCSS = wcss
 			bestAssign = slices.Clone(assign)
@@ -1136,7 +1172,7 @@ func analyzeKMeans(ctx context.Context, s AnalysisSpec, d *analysisData) ([]Anal
 	}
 	slices.SortStableFunc(order, func(a, b int) int {
 		for j := range p {
-			if math.Abs(bestCentroids[a][j]-bestCentroids[b][j]) > 1e-12 {
+			if math.Abs(bestCentroids[a][j]-bestCentroids[b][j]) > shiftTol {
 				return stdcmp.Compare(bestCentroids[a][j], bestCentroids[b][j])
 			}
 		}
@@ -1165,6 +1201,14 @@ func analyzeKMeans(ctx context.Context, s AnalysisSpec, d *analysisData) ([]Anal
 	}
 
 	clusters, clusterRows, totalWithinSS := buildClusterSummaries(z, x, rows, canonAssign, k, silPerCluster)
+	if math.IsNaN(totalWithinSS) || math.IsInf(totalWithinSS, 0) {
+		return nil, nil, errors.New("kmeans within-cluster sum of squares overflows float64; enable scale=true or rescale values")
+	}
+	for _, cl := range clusters {
+		if math.IsNaN(cl.WithinSS) || math.IsInf(cl.WithinSS, 0) {
+			return nil, nil, errors.New("kmeans cluster sum of squares overflows float64; enable scale=true or rescale values")
+		}
+	}
 	betweenSS := max(0.0, totalSS-totalWithinSS)
 	_ = means
 	_ = sds
@@ -1197,11 +1241,10 @@ func analyzeKMeans(ctx context.Context, s AnalysisSpec, d *analysisData) ([]Anal
 
 	out := make([]AnalysisRow, k)
 	for c, cl := range clusters {
-		wss := cl.WithinSS
 		row := AnalysisRow{
 			Field:      fmt.Sprintf("cluster_%d", cl.Cluster),
 			Metric:     "withinSS",
-			Estimate:   &wss,
+			Estimate:   fptr(cl.WithinSS),
 			Count:      cl.Size,
 			Missing:    missing,
 			Status:     "ok",
@@ -1232,15 +1275,45 @@ func pointDistance(a, b []float64, metric string) float64 {
 		}
 		return s.total()
 	}
-	return math.Sqrt(sqEuclidean(a, b))
+	// Overflow- and underflow-safe Euclidean norm via max-component scaling.
+	maxDiff := 0.0
+	for i := range a {
+		if d := math.Abs(a[i] - b[i]); d > maxDiff {
+			maxDiff = d
+		}
+	}
+	if maxDiff == 0 || math.IsNaN(maxDiff) || math.IsInf(maxDiff, 0) {
+		return maxDiff
+	}
+	var s statsSum
+	for i := range a {
+		r := (a[i] - b[i]) / maxDiff
+		s.add(r * r)
+	}
+	return maxDiff * math.Sqrt(s.total())
 }
 
 func hasAtLeastKDistinct(z [][]float64, k int) bool {
+	if k <= 1 {
+		return len(z) >= k
+	}
+	maxCoord := 0.0
+	for _, row := range z {
+		for _, v := range row {
+			if av := math.Abs(v); av > maxCoord {
+				maxCoord = av
+			}
+		}
+	}
+	if maxCoord == 0 {
+		return false
+	}
+	tol := 1e-12 * maxCoord
 	seen := make([][]float64, 0, k)
 	for _, row := range z {
 		dup := false
 		for _, prev := range seen {
-			if sqEuclidean(row, prev) <= 1e-24 {
+			if pointDistance(row, prev, "euclidean") <= tol {
 				dup = true
 				break
 			}
@@ -1409,7 +1482,7 @@ func analyzeHClust(ctx context.Context, s AnalysisSpec, d *analysisData) ([]Anal
 	if err != nil {
 		return nil, nil, err
 	}
-	wsBytes := distBytes + int64(n)*int64(p)*16 + int64(n)*128 + 65536
+	wsBytes := 2*distBytes + int64(n)*int64(p)*16 + int64(n)*128 + 65536
 	release, err := reserveSpecialistWorkspace(wsBytes)
 	if err != nil {
 		return nil, nil, err
@@ -1437,10 +1510,17 @@ func analyzeHClust(ctx context.Context, s AnalysisSpec, d *analysisData) ([]Anal
 		}
 		for j := i + 1; j < n; j++ {
 			dij := pointDistance(z[i], z[j], opt.Distance)
+			if math.IsNaN(dij) || math.IsInf(dij, 0) {
+				return nil, nil, errors.New("hclust pairwise distance overflows float64; enable scale=true or rescale values")
+			}
 			pos := condensedIdx(i, j)
 			origDist[pos] = dij
 			if opt.Linkage == "ward" {
-				workDist[pos] = dij * dij
+				d2 := dij * dij
+				if math.IsNaN(d2) || math.IsInf(d2, 0) {
+					return nil, nil, errors.New("hclust Ward squared distance overflows float64; enable scale=true or rescale values")
+				}
+				workDist[pos] = d2
 			} else {
 				workDist[pos] = dij
 			}
@@ -1539,6 +1619,9 @@ func analyzeHClust(ctx context.Context, s AnalysisSpec, d *analysisData) ([]Anal
 					dn = 0
 				}
 			}
+			if math.IsNaN(dn) || math.IsInf(dn, 0) {
+				return nil, nil, errors.New("hclust linkage distance overflowed float64; enable scale=true or rescale values")
+			}
 			workDist[condensedIdx(bestA, m)] = dn
 		}
 
@@ -1615,11 +1698,10 @@ func analyzeHClust(ctx context.Context, s AnalysisSpec, d *analysisData) ([]Anal
 
 	out := make([]AnalysisRow, k)
 	for c, cl := range clusters {
-		wss := cl.WithinSS
 		row := AnalysisRow{
 			Field:      fmt.Sprintf("cluster_%d", cl.Cluster),
 			Metric:     "withinSS",
-			Estimate:   &wss,
+			Estimate:   fptr(cl.WithinSS),
 			Count:      cl.Size,
 			Missing:    missing,
 			Status:     "ok",
@@ -1966,7 +2048,7 @@ func analyzeClassify(ctx context.Context, s AnalysisSpec, d *analysisData) ([]An
 			}
 			trainMeans[j] = m
 			trainSDs[j] = sd
-			if opt.Scale && !(sd > 1e-15*max(1.0, math.Abs(m))) {
+			if opt.Scale && !isNonConstantSD(sd, m) {
 				return nil, nil, fmt.Errorf("fold %d: predictor %s has zero variance in training fold", f+1, predCols[j])
 			}
 		}
@@ -2170,6 +2252,39 @@ func binaryLogLoss(y, p float64) float64 {
 func fitLogisticIRLS(ctx context.Context, x [][]float64, y []float64) ([]float64, int, error) {
 	n := len(x)
 	k := len(x[0]) // intercept + p predictors
+
+	// Always center and scale predictors internally so small/large feature scales
+	// never cause false separation rejections or ill-conditioned Fisher matrices.
+	xMeans := make([]float64, k)
+	xSDs := make([]float64, k)
+	xSDs[0] = 1.0
+	colBuf := make([]float64, n)
+	for j := 1; j < k; j++ {
+		for i := range n {
+			colBuf[i] = x[i][j]
+		}
+		m, v := shiftedMeanVar(colBuf)
+		sd := 0.0
+		if v > 0 {
+			sd = math.Sqrt(v)
+		}
+		if !isNonConstantSD(sd, m) {
+			return nil, 0, errors.New("singular or collinear Fisher information matrix (constant predictor in training fold)")
+		}
+		xMeans[j] = m
+		xSDs[j] = sd
+	}
+	flatS := make([]float64, n*k)
+	xs := make([][]float64, n)
+	for i := range n {
+		row := flatS[i*k : (i+1)*k]
+		row[0] = 1.0
+		for j := 1; j < k; j++ {
+			row[j] = (x[i][j] - xMeans[j]) / xSDs[j]
+		}
+		xs[i] = row
+	}
+
 	var pos float64
 	for _, yi := range y {
 		pos += yi
@@ -2178,7 +2293,7 @@ func fitLogisticIRLS(ctx context.Context, x [][]float64, y []float64) ([]float64
 	beta := make([]float64, k)
 	beta[0] = math.Log(pBar / (1.0 - pBar))
 
-	ll := logisticLogLik(x, y, beta)
+	ll := logisticLogLik(xs, y, beta)
 	h := make([][]float64, k)
 	for a := range k {
 		h[a] = make([]float64, k)
@@ -2191,12 +2306,6 @@ func fitLogisticIRLS(ctx context.Context, x [][]float64, y []float64) ([]float64
 		if err := ctx.Err(); err != nil {
 			return nil, 0, err
 		}
-		for a := range k {
-			g[a] = 0
-			for b := range k {
-				h[a][b] = 0
-			}
-		}
 		maxEta := 0.0
 		gSum := make([]statsSum, k)
 		hSum := make([][]statsSum, k)
@@ -2206,7 +2315,7 @@ func fitLogisticIRLS(ctx context.Context, x [][]float64, y []float64) ([]float64
 		for i := range n {
 			var eta statsSum
 			for a := range k {
-				eta.add(x[i][a] * beta[a])
+				eta.add(xs[i][a] * beta[a])
 			}
 			e := eta.total()
 			if ae := math.Abs(e); ae > maxEta {
@@ -2216,11 +2325,11 @@ func fitLogisticIRLS(ctx context.Context, x [][]float64, y []float64) ([]float64
 			w := mu * (1.0 - mu)
 			res := y[i] - mu
 			for a := range k {
-				xa := x[i][a]
+				xa := xs[i][a]
 				gSum[a].add(xa * res)
 				wxa := w * xa
 				for b := a; b < k; b++ {
-					hSum[a][b].add(wxa * x[i][b])
+					hSum[a][b].add(wxa * xs[i][b])
 				}
 			}
 		}
@@ -2269,7 +2378,7 @@ func fitLogisticIRLS(ctx context.Context, x [][]float64, y []float64) ([]float64
 			for a := range k {
 				cand[a] = beta[a] + step*delta[a]
 			}
-			cLL := logisticLogLik(x, y, cand)
+			cLL := logisticLogLik(xs, y, cand)
 			if !math.IsNaN(cLL) && !math.IsInf(cLL, 0) && cLL >= ll-1e-12*max(1.0, math.Abs(ll)) {
 				nextLL = cLL
 				accepted = true
@@ -2291,7 +2400,15 @@ func fitLogisticIRLS(ctx context.Context, x [][]float64, y []float64) ([]float64
 					return nil, iter, errors.New("complete or quasi-complete separation detected at convergence")
 				}
 			}
-			return beta, iter, nil
+			// Back-transform coefficients to caller's x coordinates.
+			rawBeta := make([]float64, k)
+			rawBeta[0] = beta[0]
+			for j := 1; j < k; j++ {
+				bj := beta[j] / xSDs[j]
+				rawBeta[j] = bj
+				rawBeta[0] -= bj * xMeans[j]
+			}
+			return rawBeta, iter, nil
 		}
 	}
 	return nil, maxIter, errors.New("logistic regression IRLS did not converge within 50 iterations")

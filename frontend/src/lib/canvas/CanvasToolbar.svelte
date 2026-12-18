@@ -10,6 +10,8 @@
     ExternalLink,
     Eye,
     Frame,
+    Grid2x2,
+    Grip,
     Hand,
     Lock,
     LockOpen,
@@ -17,17 +19,20 @@
     Pencil,
     Plus,
     RectangleHorizontal,
+    Redo2,
     Shapes,
     Square,
     StickyNote,
     Trash,
     Triangle,
     Type,
+    Undo2,
   } from '@lucide/svelte'
   import {
     NOTE_PALETTE,
     SHAPE_PALETTE,
     type ArrowHead,
+    type BackgroundKind,
     type CanvasObject,
     type ConnectorRouting,
     type FrameObject,
@@ -41,6 +46,9 @@
     activeTool: ToolKind
     readOnly?: boolean
     dark?: boolean
+    canUndo?: boolean
+    canRedo?: boolean
+    background?: BackgroundKind
     penColor: string
     penWidth: number
     noteColor: NoteColor
@@ -52,6 +60,9 @@
     frames: readonly FrameObject[]
     onselecttool: (tool: ToolKind) => void
     onopeninsert: () => void
+    onundo?: () => void
+    onredo?: () => void
+    onbackground?: (bg: BackgroundKind) => void
     onpencolor: (color: string) => void
     onpenwidth: (width: number) => void
     onnotecolor: (color: NoteColor) => void
@@ -64,15 +75,20 @@
     onduplicate: () => void
     onreorder: (action: 'front' | 'back' | 'forward' | 'backward') => void
     onattachframe: (frameId: string | null) => void
+    ongroupframe?: () => void
     ondelete: () => void
     oninspectcard?: () => void
     onopencard?: () => void
+    onheightchange?: (height: number) => void
   }
 
   let {
     activeTool,
     readOnly = false,
     dark = false,
+    canUndo = false,
+    canRedo = false,
+    background = 'dots',
     penColor,
     penWidth,
     noteColor,
@@ -84,6 +100,9 @@
     frames,
     onselecttool,
     onopeninsert,
+    onundo,
+    onredo,
+    onbackground,
     onpencolor,
     onpenwidth,
     onnotecolor,
@@ -96,10 +115,33 @@
     onduplicate,
     onreorder,
     onattachframe,
+    ongroupframe,
     ondelete,
     oninspectcard,
     onopencard,
+    onheightchange,
   }: Props = $props()
+
+  let toolbarEl = $state<HTMLDivElement | null>(null)
+
+  $effect(() => {
+    if (!toolbarEl || !onheightchange || typeof ResizeObserver === 'undefined') return
+    const report = () => {
+      if (!toolbarEl) return
+      onheightchange(Math.round(toolbarEl.getBoundingClientRect().height))
+    }
+    report()
+    const ro = new ResizeObserver(report)
+    ro.observe(toolbarEl)
+    return () => ro.disconnect()
+  })
+
+  const BG_CYCLE: readonly BackgroundKind[] = ['dots', 'grid', 'plain']
+  function cycleBackground() {
+    if (!onbackground) return
+    const idx = BG_CYCLE.indexOf(background)
+    onbackground(BG_CYCLE[(idx + 1) % BG_CYCLE.length])
+  }
 
   const INK_COLORS = [
     { key: 'ink', label: 'Ink', light: '#1b1d21', dark: '#eff1f5' },
@@ -183,6 +225,22 @@
   const activeShapeKind = $derived(
     primarySelected?.type === 'shape' ? primarySelected.shape : shapeKind,
   )
+  const activeShapePalette = $derived.by((): ShapePaletteKey | null => {
+    if (primarySelected?.type !== 'shape') return shapePalette
+    const fill = primarySelected.style?.fillColor?.toLowerCase()
+    const border = primarySelected.style?.strokeColor?.toLowerCase()
+    if (!fill && !border) return shapePalette
+    for (const pk of SHAPE_PALETTE_KEYS) {
+      const { light, dark: darkSwatch } = SHAPE_PALETTE[pk]
+      if (
+        (fill && (light.fill.toLowerCase() === fill || darkSwatch.fill.toLowerCase() === fill)) ||
+        (border && (light.border.toLowerCase() === border || darkSwatch.border.toLowerCase() === border))
+      ) {
+        return pk
+      }
+    }
+    return null
+  })
   const activeRouting = $derived(
     primarySelected?.type === 'connector' ? (primarySelected.routing ?? 'curved') : connectorRouting,
   )
@@ -197,7 +255,7 @@
   )
 </script>
 
-<div class="toolbar-stack" dir="ltr">
+<div bind:this={toolbarEl} class="toolbar-stack" dir="ltr">
   <div class="tool-pill" role="toolbar" aria-label="Canvas tools">
     <button
       type="button"
@@ -310,11 +368,58 @@
       class="tool-btn"
       disabled={readOnly}
       aria-label="Insert card or import canvas"
-      title="Insert vault card or import .canvas"
+      title="Insert vault card, web link, or import .canvas"
       onclick={onopeninsert}
     >
       <Plus size={18} strokeWidth={1.85} />
     </button>
+
+    {#if onundo || onredo || onbackground}
+      <span class="pill-sep" aria-hidden="true"></span>
+    {/if}
+
+    {#if onundo}
+      <button
+        type="button"
+        class="tool-btn"
+        disabled={readOnly || !canUndo}
+        aria-label="Undo"
+        title="Undo (Cmd/Ctrl+Z)"
+        onclick={onundo}
+      >
+        <Undo2 size={16} strokeWidth={1.75} />
+      </button>
+    {/if}
+    {#if onredo}
+      <button
+        type="button"
+        class="tool-btn"
+        disabled={readOnly || !canRedo}
+        aria-label="Redo"
+        title="Redo (Cmd/Ctrl+Shift+Z)"
+        onclick={onredo}
+      >
+        <Redo2 size={16} strokeWidth={1.75} />
+      </button>
+    {/if}
+    {#if onbackground}
+      <button
+        type="button"
+        class="tool-btn"
+        disabled={readOnly}
+        aria-label={`Board background: ${background}`}
+        title={`Background: ${background} (click to switch dots / grid / plain)`}
+        onclick={cycleBackground}
+      >
+        {#if background === 'grid'}
+          <Grid2x2 size={16} strokeWidth={1.75} />
+        {:else if background === 'plain'}
+          <Square size={15} strokeWidth={1.75} />
+        {:else}
+          <Grip size={16} strokeWidth={1.75} />
+        {/if}
+      </button>
+    {/if}
   </div>
 
   {#if showContextBar}
@@ -407,7 +512,7 @@
             <button
               type="button"
               class="swatch-btn"
-              class:active={shapePalette === pk && !primarySelected}
+              class:active={activeShapePalette === pk}
               aria-label={`Shape style ${pk}`}
               title={pk.charAt(0).toUpperCase() + pk.slice(1)}
               onclick={() => onshapepalette(pk)}
@@ -490,15 +595,15 @@
             <Eye size={13} strokeWidth={1.75} />
             <span>Inspect</span>
           </button>
-          {#if primarySelected?.type === 'card' && primarySelected.cardKind !== 'url'}
+          {#if primarySelected?.type === 'card'}
             <button
               type="button"
               class="ctx-text-btn"
-              title="Open linked source (Enter)"
+              title={primarySelected.cardKind === 'url' || primarySelected.cardKind === 'browser' ? 'Open in Browser' : 'Open linked source (Enter)'}
               onclick={() => onopencard?.()}
             >
               <ExternalLink size={13} strokeWidth={1.75} />
-              <span>Open</span>
+              <span>{primarySelected.cardKind === 'url' || primarySelected.cardKind === 'browser' ? 'Browser' : 'Open'}</span>
             </button>
           {/if}
         </div>
@@ -554,6 +659,19 @@
             <ArrowDown size={14} strokeWidth={1.75} />
           </button>
 
+          {#if ongroupframe && selectedObjects.some(o => o.type !== 'frame')}
+            <button
+              type="button"
+              class="ctx-text-btn"
+              disabled={!anyUnlocked}
+              title="Group selected items into a new frame"
+              onclick={ongroupframe}
+            >
+              <Frame size={13} strokeWidth={1.75} />
+              <span>Group</span>
+            </button>
+          {/if}
+
           {#if canAssignFrame}
             <select
               class="frame-select"
@@ -596,7 +714,7 @@
     flex-direction: column;
     align-items: center;
     gap: 8px;
-    z-index: 20;
+    z-index: 28;
     pointer-events: none;
     max-inline-size: calc(100% - 28px);
   }

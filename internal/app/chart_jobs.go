@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
-	"errors"
 	"maps"
 	"slices"
 	"strings"
@@ -114,26 +113,26 @@ func NewChartJobs(w *Workspace) *ChartJobs {
 	return &ChartJobs{workspace: w, jobs: make(map[string]*chartJob), opening: make(chan struct{}, 1), workers: make(chan struct{}, 2), ttl: chartJobTTL}
 }
 
-func (m *ChartJobs) check(ctx context.Context, id string, version int) (string, int, error) {
+func (m *ChartJobs) check(ctx context.Context, id string, version int) (string, int, bool, error) {
 	if err := ctx.Err(); err != nil {
-		return "", 0, err
+		return "", 0, false, err
 	}
 	project, current, size, err := m.workspace.store.ChartSourceRevision(ctx, id)
 	if err != nil {
-		return "", 0, err
+		return "", 0, true, err
 	}
 	if grant, ok := ai.GrantOptionsFromContext(ctx); ok && grant.ProjectID != "" && grant.ProjectID != project {
-		return "", 0, invalid("spreadsheet is outside this run's project")
+		return "", 0, false, invalid("spreadsheet is outside this run's project")
 	}
 	if _, err := m.workspace.SidebarFolder(ctx, project); err != nil {
 		if allowed, fallbackErr := m.workspace.UnboundProject(ctx, project); fallbackErr != nil || !allowed {
-			return "", 0, err
+			return "", 0, true, err
 		}
 	}
 	if current != version {
-		return "", 0, chartConflict()
+		return "", 0, true, chartConflict()
 	}
-	return project, size, nil
+	return project, size, false, nil
 }
 
 func (m *ChartJobs) removeLocked(job *chartJob) {
@@ -256,7 +255,7 @@ func (m *ChartJobs) Open(ctx context.Context, in ChartJobRequest) (ChartJobInfo,
 	if err != nil || len(raw) > maxChartResponse {
 		return ChartJobInfo{}, invalid("chart request exceeds the bridge budget, save edits before previewing")
 	}
-	project, size, err := m.check(ctx, in.ID, in.Version)
+	project, size, _, err := m.check(ctx, in.ID, in.Version)
 	if err != nil {
 		return ChartJobInfo{}, err
 	}
@@ -324,7 +323,7 @@ func (m *ChartJobs) Open(ctx context.Context, in ChartJobRequest) (ChartJobInfo,
 		}
 	}
 	// A save while computing must never publish a superseded handle.
-	if _, _, err := m.check(ctx, in.ID, in.Version); err != nil {
+	if _, _, _, err := m.check(ctx, in.ID, in.Version); err != nil {
 		return ChartJobInfo{}, err
 	}
 	job.expires = time.Now().Add(m.ttl)
@@ -346,6 +345,23 @@ func (m *ChartJobs) Open(ctx context.Context, in ChartJobRequest) (ChartJobInfo,
 	return out, nil
 }
 
+func (m *ChartJobs) verifyJobAccess(ctx context.Context, job *chartJob, id string, version int) error {
+	_, _, evict, err := m.check(ctx, id, version)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.jobs[job.ref.Handle] != job || !time.Now().Before(job.expires) {
+		return chartConflict()
+	}
+	if err != nil {
+		if evict && ctx.Err() == nil {
+			// Evict handle on revision conflict, deletion, or revoked sidebar/project access.
+			m.removeLocked(job)
+		}
+		return err
+	}
+	return ctx.Err()
+}
+
 func (m *ChartJobs) Page(ctx context.Context, in ChartPageRequest) (spreadsheets.ChartPage, error) {
 	if err := ctx.Err(); err != nil {
 		return spreadsheets.ChartPage{}, err
@@ -355,6 +371,9 @@ func (m *ChartJobs) Page(ctx context.Context, in ChartPageRequest) (spreadsheets
 	m.mu.Unlock()
 	if job == nil || job.ref != in.ChartJobRef || !time.Now().Before(job.expires) {
 		return spreadsheets.ChartPage{}, chartConflict()
+	}
+	if err := m.verifyJobAccess(ctx, job, in.ID, in.Version); err != nil {
+		return spreadsheets.ChartPage{}, err
 	}
 	select {
 	case m.workers <- struct{}{}:
@@ -371,19 +390,7 @@ func (m *ChartJobs) Page(ctx context.Context, in ChartPageRequest) (spreadsheets
 	}
 	// Check visibility and revision immediately before delivery. A concurrent
 	// release or timeout also invalidates an already-computed page.
-	_, _, err = m.check(ctx, in.ID, in.Version)
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.jobs[in.Handle] != job || !time.Now().Before(job.expires) {
-		return spreadsheets.ChartPage{}, chartConflict()
-	}
-	if err != nil {
-		if errors.Is(err, model.ErrConflict) || errors.Is(err, model.ErrNotFound) {
-			m.removeLocked(job)
-		}
-		return spreadsheets.ChartPage{}, err
-	}
-	if err := ctx.Err(); err != nil {
+	if err := m.verifyJobAccess(ctx, job, in.ID, in.Version); err != nil {
 		return spreadsheets.ChartPage{}, err
 	}
 	return page, nil
@@ -399,6 +406,9 @@ func (m *ChartJobs) GraphPage(ctx context.Context, in ChartGraphPageRequest) (sp
 	if job == nil || job.ref != in.ChartJobRef || !time.Now().Before(job.expires) {
 		return spreadsheets.GraphScenePage{}, chartConflict()
 	}
+	if err := m.verifyJobAccess(ctx, job, in.ID, in.Version); err != nil {
+		return spreadsheets.GraphScenePage{}, err
+	}
 	select {
 	case m.workers <- struct{}{}:
 		defer func() { <-m.workers }()
@@ -412,19 +422,7 @@ func (m *ChartJobs) GraphPage(ctx context.Context, in ChartGraphPageRequest) (sp
 		}
 		return spreadsheets.GraphScenePage{}, invalid("%s", err)
 	}
-	_, _, err = m.check(ctx, in.ID, in.Version)
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.jobs[in.Handle] != job || !time.Now().Before(job.expires) {
-		return spreadsheets.GraphScenePage{}, chartConflict()
-	}
-	if err != nil {
-		if errors.Is(err, model.ErrConflict) || errors.Is(err, model.ErrNotFound) {
-			m.removeLocked(job)
-		}
-		return spreadsheets.GraphScenePage{}, err
-	}
-	if err := ctx.Err(); err != nil {
+	if err := m.verifyJobAccess(ctx, job, in.ID, in.Version); err != nil {
 		return spreadsheets.GraphScenePage{}, err
 	}
 	return page, nil
@@ -440,6 +438,9 @@ func (m *ChartJobs) MapPage(ctx context.Context, in ChartMapPageRequest) (spread
 	if job == nil || job.ref != in.ChartJobRef || !time.Now().Before(job.expires) {
 		return spreadsheets.MapScenePage{}, chartConflict()
 	}
+	if err := m.verifyJobAccess(ctx, job, in.ID, in.Version); err != nil {
+		return spreadsheets.MapScenePage{}, err
+	}
 	select {
 	case m.workers <- struct{}{}:
 		defer func() { <-m.workers }()
@@ -453,19 +454,7 @@ func (m *ChartJobs) MapPage(ctx context.Context, in ChartMapPageRequest) (spread
 		}
 		return spreadsheets.MapScenePage{}, invalid("%s", err)
 	}
-	_, _, err = m.check(ctx, in.ID, in.Version)
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.jobs[in.Handle] != job || !time.Now().Before(job.expires) {
-		return spreadsheets.MapScenePage{}, chartConflict()
-	}
-	if err != nil {
-		if errors.Is(err, model.ErrConflict) || errors.Is(err, model.ErrNotFound) {
-			m.removeLocked(job)
-		}
-		return spreadsheets.MapScenePage{}, err
-	}
-	if err := ctx.Err(); err != nil {
+	if err := m.verifyJobAccess(ctx, job, in.ID, in.Version); err != nil {
 		return spreadsheets.MapScenePage{}, err
 	}
 	return page, nil
@@ -481,6 +470,9 @@ func (m *ChartJobs) HierarchyPage(ctx context.Context, in ChartHierarchyPageRequ
 	if job == nil || job.ref != in.ChartJobRef || !time.Now().Before(job.expires) {
 		return spreadsheets.HierarchyScenePage{}, chartConflict()
 	}
+	if err := m.verifyJobAccess(ctx, job, in.ID, in.Version); err != nil {
+		return spreadsheets.HierarchyScenePage{}, err
+	}
 	select {
 	case m.workers <- struct{}{}:
 		defer func() { <-m.workers }()
@@ -494,19 +486,7 @@ func (m *ChartJobs) HierarchyPage(ctx context.Context, in ChartHierarchyPageRequ
 		}
 		return spreadsheets.HierarchyScenePage{}, invalid("%s", err)
 	}
-	_, _, err = m.check(ctx, in.ID, in.Version)
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.jobs[in.Handle] != job || !time.Now().Before(job.expires) {
-		return spreadsheets.HierarchyScenePage{}, chartConflict()
-	}
-	if err != nil {
-		if errors.Is(err, model.ErrConflict) || errors.Is(err, model.ErrNotFound) {
-			m.removeLocked(job)
-		}
-		return spreadsheets.HierarchyScenePage{}, err
-	}
-	if err := ctx.Err(); err != nil {
+	if err := m.verifyJobAccess(ctx, job, in.ID, in.Version); err != nil {
 		return spreadsheets.HierarchyScenePage{}, err
 	}
 	return page, nil

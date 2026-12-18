@@ -2,8 +2,10 @@ package remote
 
 import (
 	"context"
+	"encoding/json"
 
 	"edzet/internal/model"
+	"edzet/internal/remote/transport"
 )
 
 func (s *Session) htmlPreview(ctx context.Context, d model.Document) []byte {
@@ -14,15 +16,53 @@ func (s *Session) htmlPreview(ctx context.Context, d model.Document) []byte {
 	case model.DocumentBrowser, model.DocumentPresentation, model.DocumentSpreadsheet:
 		return failure("denied")
 	}
-	if len(d.Body) > 512<<10 {
+	caps := s.capsFor(ctx)
+	maxBody := 512 << 10
+	maxMarkup := 1 << 20
+	maxImages := 512 << 10
+	if caps.gzip {
+		// HTML compresses 4-6x under gzip; raise pre-compression budget safely
+		// while still enforcing the 1 MiB post-compression wire limit below.
+		maxBody = 2 << 20
+		maxMarkup = 3 << 20
+		maxImages = 1 << 20
+	}
+	if len(d.Body) > maxBody {
 		return failure("too_large")
 	}
-	markup, err := s.workspace.RenderRemoteHTML(ctx, s.path, d)
+	cache := s.getCache()
+	key := htmlCacheKey{projectID: s.projectID, docID: d.ID, version: d.Version, allowGzip: caps.gzip}
+	var markup string
+	if cached, ok := cache.Get(key); ok {
+		markup = cached.(string)
+	} else {
+		var err error
+		if caps.gzip {
+			markup, err = s.workspace.RenderRemoteHTMLWithBudget(ctx, s.path, d, maxMarkup, maxImages)
+		} else {
+			markup, err = s.workspace.RenderRemoteHTML(ctx, s.path, d)
+		}
+		if err != nil {
+			return failure("unavailable")
+		}
+		if markup == "" {
+			return failure("too_large")
+		}
+		cache.Put(key, markup, len(markup))
+	}
+	raw, err := json.Marshal(map[string]any{"ok": true, "version": d.Version, "html": markup})
 	if err != nil {
-		return failure("unavailable")
-	}
-	if markup == "" {
 		return failure("too_large")
 	}
-	return encode(map[string]any{"ok": true, "version": d.Version, "html": markup})
+	if caps.gzip {
+		packed := transport.PackJSON(raw, true)
+		if len(packed) > transport.MaxFramePayload {
+			return failure("too_large")
+		}
+		return packed
+	}
+	if len(raw) > transport.MaxFramePayload {
+		return failure("too_large")
+	}
+	return raw
 }

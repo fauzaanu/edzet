@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"edzet/internal/model"
+	"edzet/internal/remote/transport"
 	"edzet/internal/spreadsheets"
 )
 
@@ -33,11 +35,32 @@ type workbookSheet struct {
 	Cells [][4]any `json:"cells"`
 }
 
+type workbookSheetMeta struct {
+	Name       string `json:"name"`
+	RTL        bool   `json:"rtl,omitempty"`
+	Rows       int    `json:"rows"`
+	Cols       int    `json:"cols"`
+	FrozenRows int    `json:"frozenRows,omitempty"`
+	FrozenCols int    `json:"frozenCols,omitempty"`
+}
+
+type evaluatedWorkbook struct {
+	version     int
+	active      int
+	sheets      []workbookSheet
+	meta        []workbookSheetMeta
+	styles      []workbookStyle
+	fullJSON    []byte
+	approxBytes int
+}
+
 // The phone retains the decoded cells while viewing the grid. Bound both
 // the encoded bytes and the number of objects, independently of frame size.
 const (
-	maxWorkbookBytes = 8 << 20
-	maxWorkbookCells = 100_000
+	maxWorkbookBytes      = 8 << 20
+	maxWorkbookCells      = 100_000
+	defaultSliceRowCount  = 150
+	maxSliceRowCount      = 1000
 )
 
 func transferFormat(kind model.DocumentKind) string {
@@ -47,33 +70,174 @@ func transferFormat(kind model.DocumentKind) string {
 	return "pdf"
 }
 
+// jsonStringLen computes the exact byte length of encoding/json.Marshal(s)
+// without allocating. Accounts for quotes, ASCII escapes, HTML escapes
+// (<, >, &), U+2028/U+2029, and invalid UTF-8 replacement bytes.
+func jsonStringLen(s string) int {
+	n := 2 // surrounding quotes
+	for i := 0; i < len(s); {
+		b := s[i]
+		if b < utf8.RuneSelf {
+			switch b {
+			case '"', '\\', '\n', '\r', '\t':
+				n += 2
+			case '<', '>', '&':
+				n += 6
+			default:
+				if b < 0x20 {
+					n += 6
+				} else {
+					n++
+				}
+			}
+			i++
+			continue
+		}
+		r, size := utf8.DecodeRuneInString(s[i:])
+		if r == utf8.RuneError && size == 1 {
+			n += 6 // \ufffd
+		} else if r == '\u2028' || r == '\u2029' {
+			n += 6
+		} else {
+			n += size
+		}
+		i += size
+	}
+	return n
+}
+
+func (s *Session) getEvaluatedWorkbook(ctx context.Context, d model.Document) (*evaluatedWorkbook, string) {
+	cache := s.getCache()
+	key := workbookCacheKey{projectID: s.projectID, docID: d.ID, version: d.Version}
+	if cached, ok := cache.Get(key); ok {
+		if wb, ok := cached.(*evaluatedWorkbook); ok && wb != nil {
+			return wb, ""
+		}
+	}
+	wb, errCode := evaluateWorkbook(ctx, d)
+	if errCode != "" {
+		return nil, errCode
+	}
+	cache.Put(key, wb, wb.approxBytes)
+	return wb, ""
+}
+
 func (s *Session) startWorkbook(ctx context.Context, d model.Document) []byte {
 	if d.Kind != model.DocumentSpreadsheet || d.ProjectID != s.projectID {
 		return failure("denied")
 	}
-	data := workbookPreview(ctx, d)
+	wb, errCode := s.getEvaluatedWorkbook(ctx, d)
+	if errCode != "" {
+		return failure(errCode)
+	}
 	if ctx.Err() != nil {
 		return failure("cancelled")
 	}
+	data := wb.fullJSON
 	if len(data) < 1<<20 {
 		return data
+	}
+	caps := s.capsFor(ctx)
+	if caps.gzip {
+		// Most workbooks compress 6-10x via gzip and fit into a single 0x01 frame.
+		if packed := transport.PackJSON(data, true); len(packed) <= transport.MaxFramePayload {
+			return packed
+		}
 	}
 	return s.transferPages(ctx, d, data)
 }
 
-func workbookPreview(ctx context.Context, d model.Document) []byte {
-	if len(d.Body) > 4<<20 {
-		return failure("too_large")
+func (s *Session) workbookSlice(ctx context.Context, d model.Document, req command) []byte {
+	if d.Kind != model.DocumentSpreadsheet || d.ProjectID != s.projectID {
+		return failure("denied")
+	}
+	if req.RowStart < 0 || req.RowCount < 0 {
+		return failure("invalid")
+	}
+	wb, errCode := s.getEvaluatedWorkbook(ctx, d)
+	if errCode != "" {
+		return failure(errCode)
 	}
 	if ctx.Err() != nil {
 		return failure("cancelled")
 	}
+	if len(wb.sheets) == 0 {
+		return failure("unsupported")
+	}
+	sheetIdx := wb.active
+	if req.Sheet != nil && *req.Sheet >= 0 {
+		sheetIdx = *req.Sheet
+	}
+	if sheetIdx < 0 || sheetIdx >= len(wb.sheets) {
+		return failure("invalid")
+	}
+	rowCount := req.RowCount
+	if rowCount == 0 {
+		rowCount = defaultSliceRowCount
+	}
+	if rowCount > maxSliceRowCount {
+		rowCount = maxSliceRowCount
+	}
+	rowStart := req.RowStart
+	rowEnd := rowStart + rowCount
+
+	src := wb.sheets[sheetIdx]
+	sliced := workbookSheet{
+		Name:    src.Name,
+		RTL:     src.RTL,
+		Widths:  src.Widths,
+		Heights: map[int]int{},
+		Cells:   [][4]any{},
+	}
+	for r, h := range src.Heights {
+		if r >= rowStart && r < rowEnd {
+			sliced.Heights[r] = h
+		}
+	}
+	for _, cell := range src.Cells {
+		r := cell[0].(int)
+		if r >= rowStart && r < rowEnd {
+			sliced.Cells = append(sliced.Cells, cell)
+		}
+	}
+	hasMore := wb.meta[sheetIdx].Rows > rowEnd
+	return encode(map[string]any{
+		"ok":          true,
+		"format":      "workbook_v2",
+		"version":     wb.version,
+		"activeSheet": wb.active,
+		"sheetIndex":  sheetIdx,
+		"rowStart":    rowStart,
+		"rowCount":    rowCount,
+		"hasMore":     hasMore,
+		"sheets":      wb.meta,
+		"sheet":       sliced,
+		"styles":      wb.styles,
+	})
+}
+
+func workbookPreview(ctx context.Context, d model.Document) []byte {
+	wb, errCode := evaluateWorkbook(ctx, d)
+	if errCode != "" {
+		return failure(errCode)
+	}
+	return wb.fullJSON
+}
+
+func evaluateWorkbook(ctx context.Context, d model.Document) (*evaluatedWorkbook, string) {
+	if len(d.Body) > 4<<20 {
+		return nil, "too_large"
+	}
+	if ctx.Err() != nil {
+		return nil, "cancelled"
+	}
 	wb := spreadsheets.FromStored(d.Body)
 	if wb.Validate() != nil {
-		return failure("unsupported")
+		return nil, "unsupported"
 	}
 	eval := spreadsheets.NewEvaluator(wb)
 	sheets := make([]workbookSheet, 0, len(wb.Sheets))
+	meta := make([]workbookSheetMeta, 0, len(wb.Sheets))
 	styles := []workbookStyle{}
 	ids := map[workbookStyle]int{}
 	// Reject oversized results early, including formulas that expand short
@@ -82,20 +246,27 @@ func workbookPreview(ctx context.Context, d model.Document) []byte {
 	cellsLeft := maxWorkbookCells
 	for i, s := range wb.Sheets {
 		if ctx.Err() != nil {
-			return failure("cancelled")
+			return nil, "cancelled"
 		}
 		if len(s.Cells) > cellsLeft {
-			return failure("too_large")
+			return nil, "too_large"
 		}
 		out := workbookSheet{Name: s.Name, RTL: s.RTL, Widths: map[int]int{}, Heights: map[int]int{}, Cells: [][4]any{}}
+		maxRow, maxCol := 0, 0
 		for key, n := range s.Cols {
 			if col := spreadsheets.ColumnIndex(key); col >= 0 && n > 0 {
 				out.Widths[col] = min(n, 1024)
+				if col+1 > maxCol {
+					maxCol = col + 1
+				}
 			}
 		}
 		for key, n := range s.Rows {
 			if row, err := strconv.Atoi(key); err == nil && row >= 1 && row <= spreadsheets.MaxRows && n > 0 {
 				out.Heights[row-1] = min(n, 1024)
+				if row > maxRow {
+					maxRow = row
+				}
 			}
 		}
 		refs := make(map[string]string, len(s.Cells))
@@ -109,7 +280,7 @@ func workbookPreview(ctx context.Context, d model.Document) []byte {
 		}
 		cellsLeft -= len(refs)
 		if cellsLeft < 0 || len(refs) > remaining/11 {
-			return failure("too_large")
+			return nil, "too_large"
 		}
 		rules := []workbookRule{}
 		for _, r := range s.Conditional {
@@ -119,7 +290,7 @@ func workbookPreview(ctx context.Context, d model.Document) []byte {
 		}
 		for _, key := range spreadsheets.SortedRefs(refs) {
 			if ctx.Err() != nil {
-				return failure("cancelled")
+				return nil, "cancelled"
 			}
 			c, _ := spreadsheets.ParseCell(key)
 			v := eval.Value(i, c)
@@ -150,26 +321,44 @@ func workbookPreview(ctx context.Context, d model.Document) []byte {
 			}
 			text := spreadsheets.FormatValue(v, base)
 			if len(text) > remaining {
-				return failure("too_large")
+				return nil, "too_large"
 			}
-			// HTML escaping can expand each input byte sixfold.
-			encoded, err := json.Marshal(text)
-			if err != nil {
-				return failure("unsupported")
-			}
-			remaining -= len(encoded) + 9
+			// Zero-alloc JSON-escaped string length accounting.
+			remaining -= jsonStringLen(text) + 9
 			if remaining < 0 {
-				return failure("too_large")
+				return nil, "too_large"
+			}
+			if c.Row+1 > maxRow {
+				maxRow = c.Row + 1
+			}
+			if c.Col+1 > maxCol {
+				maxCol = c.Col + 1
 			}
 			out.Cells = append(out.Cells, [4]any{c.Row, c.Col, text, id})
 		}
 		sheets = append(sheets, out)
+		meta = append(meta, workbookSheetMeta{
+			Name:       s.Name,
+			RTL:        s.RTL,
+			Rows:       maxRow,
+			Cols:       maxCol,
+			FrozenRows: s.Freeze.Rows,
+			FrozenCols: s.Freeze.Cols,
+		})
 	}
 	result, err := json.Marshal(map[string]any{"ok": true, "version": d.Version, "format": "sheets", "active": wb.Active, "sheets": sheets, "styles": styles})
 	if err != nil || len(result) > maxWorkbookBytes {
-		return failure("too_large")
+		return nil, "too_large"
 	}
-	return result
+	return &evaluatedWorkbook{
+		version:     d.Version,
+		active:      wb.Active,
+		sheets:      sheets,
+		meta:        meta,
+		styles:      styles,
+		fullJSON:    result,
+		approxBytes: len(result) * 2,
+	}, ""
 }
 
 func displayStyle(s spreadsheets.Style) workbookStyle {

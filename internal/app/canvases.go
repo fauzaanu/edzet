@@ -55,6 +55,18 @@ type CanvasOpResult struct {
 	Scene     canvas.Scene `json:"scene"`
 }
 
+// CanvasSummaryItem summarizes one canvas board for workspace/MCP listings.
+type CanvasSummaryItem struct {
+	ID          string              `json:"id"`
+	ProjectID   string              `json:"projectId"`
+	FolderID    *string             `json:"folderId"`
+	Title       string              `json:"title"`
+	Version     int64               `json:"version"`
+	UpdatedAt   string              `json:"updatedAt"`
+	ObjectCount int                 `json:"objectCount"`
+	Summary     canvas.SceneSummary `json:"summary"`
+}
+
 // CardPreview status values.
 const (
 	CardStatusOK            = "ok"
@@ -75,6 +87,7 @@ type CardPreview struct {
 	Spreadsheet  *SpreadsheetCardPreview  `json:"spreadsheet,omitempty"`
 	Media        *MediaCardPreview        `json:"media,omitempty"`
 	URL          *URLCardPreview          `json:"url,omitempty"`
+	Browser      *BrowserCardPreview      `json:"browser,omitempty"`
 }
 
 // PresentationCardPreview renders a single cover or pinned slide from a deck.
@@ -88,6 +101,7 @@ type PresentationCardPreview struct {
 	Size            string              `json:"size,omitempty"`
 	DeckBody        string              `json:"deckBody"`
 	Deck            *presentations.Deck `json:"deck,omitempty"`
+	Slides          []CardSlideOption   `json:"slides,omitempty"`
 }
 
 // CardHeadingOption identifies one heading in a document.
@@ -106,6 +120,7 @@ type DocumentCardPreview struct {
 	Excerpt           string              `json:"excerpt"`
 	Direction         string              `json:"direction"`
 	AmbiguousHeadings []CardHeadingOption `json:"ambiguousHeadings,omitempty"`
+	Headings          []CardHeadingOption `json:"headings,omitempty"`
 }
 
 // SpreadsheetPreviewCell holds display text and formula/error metadata for one cell.
@@ -117,15 +132,46 @@ type SpreadsheetPreviewCell struct {
 	IsEmpty   bool   `json:"isEmpty,omitempty"`
 }
 
-// SpreadsheetCardPreview renders a bounded slice of a worksheet with actual A1 labels.
+// CardChartOption identifies one chart in a spreadsheet for target selection.
+type CardChartOption struct {
+	ID        string `json:"id"`
+	SheetName string `json:"sheetName"`
+	Type      string `json:"type"`
+	Range     string `json:"range"`
+	Title     string `json:"title,omitempty"`
+}
+
+// SpreadsheetChartSeries holds one numeric series evaluated for a chart card.
+type SpreadsheetChartSeries struct {
+	Name   string    `json:"name"`
+	Values []float64 `json:"values"`
+}
+
+// SpreadsheetChartPreview holds evaluated chart data ready for ChartView rendering.
+type SpreadsheetChartPreview struct {
+	ChartID   string                   `json:"chartId"`
+	Type      string                   `json:"type"`
+	Title     string                   `json:"title,omitempty"`
+	RangeRef  string                   `json:"rangeRef"`
+	SheetName string                   `json:"sheetName"`
+	Labels    []string                 `json:"labels"`
+	Series    []SpreadsheetChartSeries `json:"series"`
+	RTL       bool                     `json:"rtl,omitempty"`
+}
+
+// SpreadsheetCardPreview renders a bounded slice of a worksheet with actual A1 labels,
+// or an evaluated live chart when the card targets a chart.
 type SpreadsheetCardPreview struct {
-	SheetName string                     `json:"sheetName"`
-	RangeRef  string                     `json:"rangeRef"`
-	ColLabels []string                   `json:"colLabels"`
-	RowLabels []string                   `json:"rowLabels"`
-	Cells     [][]SpreadsheetPreviewCell `json:"cells"`
-	RTL       bool                       `json:"rtl,omitempty"`
-	Truncated bool                       `json:"truncated,omitempty"`
+	SheetName  string                     `json:"sheetName"`
+	RangeRef   string                     `json:"rangeRef"`
+	ColLabels  []string                   `json:"colLabels"`
+	RowLabels  []string                   `json:"rowLabels"`
+	Cells      [][]SpreadsheetPreviewCell `json:"cells"`
+	RTL        bool                       `json:"rtl,omitempty"`
+	Truncated  bool                       `json:"truncated,omitempty"`
+	SheetNames []string                   `json:"sheetNames,omitempty"`
+	Charts     []CardChartOption          `json:"charts,omitempty"`
+	Chart      *SpreadsheetChartPreview   `json:"chart,omitempty"`
 }
 
 // MediaCardPreview describes a validated vault media file inside assets/.
@@ -139,11 +185,58 @@ type MediaCardPreview struct {
 	PosterURL string `json:"posterUrl,omitempty"`
 }
 
-// URLCardPreview describes an inert external link card (never fetched).
+// URLCardPreview describes an inert external link card (never fetched), optionally
+// enriched with a vault-saved browser snapshot, trail link, or annotation excerpt.
 type URLCardPreview struct {
+	URL           string `json:"url"`
+	Host          string `json:"host,omitempty"`
+	Scheme        string `json:"scheme,omitempty"`
+	BrowserDocID  string `json:"browserDocId,omitempty"`
+	TrailNodeID   string `json:"trailNodeId,omitempty"`
+	AnnotationID  string `json:"annotationId,omitempty"`
+	FaviconURL    string `json:"faviconUrl,omitempty"`
+	SnapshotAsset string `json:"snapshotAsset,omitempty"`
+	SnapshotURL   string `json:"snapshotUrl,omitempty"`
+	CapturedAt    string `json:"capturedAt,omitempty"`
+	Excerpt       string `json:"excerpt,omitempty"`
+	AnchorColor   string `json:"anchorColor,omitempty"`
+}
+
+// CardTrailNodeOption identifies one visited page inside a kind: browser trail document.
+type CardTrailNodeOption struct {
+	ID     string `json:"id"`
+	Title  string `json:"title"`
 	URL    string `json:"url"`
-	Host   string `json:"host,omitempty"`
-	Scheme string `json:"scheme,omitempty"`
+	Active bool   `json:"active,omitempty"`
+}
+
+// CardAnnotationOption identifies one highlight or note inside a kind: browser trail document.
+type CardAnnotationOption struct {
+	ID     string `json:"id"`
+	NodeID string `json:"nodeId"`
+	Quote  string `json:"quote,omitempty"`
+	Body   string `json:"body,omitempty"`
+	Color  string `json:"color,omitempty"`
+}
+
+// BrowserCardPreview describes a linked browser trail document or web snapshot card.
+type BrowserCardPreview struct {
+	URL             string                `json:"url,omitempty"`
+	Host            string                `json:"host,omitempty"`
+	Scheme          string                `json:"scheme,omitempty"`
+	BrowserDocID    string                `json:"browserDocId,omitempty"`
+	TrailNodeID     string                `json:"trailNodeId,omitempty"`
+	TrailTitle      string                `json:"trailTitle,omitempty"`
+	AnnotationID    string                `json:"annotationId,omitempty"`
+	FaviconURL      string                `json:"faviconUrl,omitempty"`
+	SnapshotAsset   string                `json:"snapshotAsset,omitempty"`
+	SnapshotURL     string                `json:"snapshotUrl,omitempty"`
+	CapturedAt      string                `json:"capturedAt,omitempty"`
+	Excerpt         string                `json:"excerpt,omitempty"`
+	AnchorColor     string                `json:"anchorColor,omitempty"`
+	NodeCount       int                   `json:"nodeCount,omitempty"`
+	AnnotationCount int                   `json:"annotationCount,omitempty"`
+	Nodes           []CardTrailNodeOption `json:"nodes,omitempty"`
 }
 
 // CardSlideOption identifies one slide in a presentation for target selection.
@@ -165,12 +258,15 @@ type CardSheetOption struct {
 
 // CardTargetOptions lists selectable sub-targets for linking a vault document.
 type CardTargetOptions struct {
-	DocID    string              `json:"docId"`
-	Title    string              `json:"title"`
-	Kind     model.DocumentKind  `json:"kind"`
-	Slides   []CardSlideOption   `json:"slides,omitempty"`
-	Headings []CardHeadingOption `json:"headings,omitempty"`
-	Sheets   []CardSheetOption   `json:"sheets,omitempty"`
+	DocID       string                 `json:"docId"`
+	Title       string                 `json:"title"`
+	Kind        model.DocumentKind     `json:"kind"`
+	Slides      []CardSlideOption      `json:"slides,omitempty"`
+	Headings    []CardHeadingOption    `json:"headings,omitempty"`
+	Sheets      []CardSheetOption      `json:"sheets,omitempty"`
+	Charts      []CardChartOption      `json:"charts,omitempty"`
+	TrailNodes  []CardTrailNodeOption  `json:"trailNodes,omitempty"`
+	Annotations []CardAnnotationOption `json:"annotations,omitempty"`
 }
 
 // JSONCanvasImportResult returns the newly created board and any import diagnostics.
@@ -186,7 +282,44 @@ const (
 	maxCardDocExcerptLines = 12
 	maxCardSheetRows       = 24
 	maxCardSheetCols       = 12
+	maxCardChartPoints     = 200
+	maxCardChartCols       = 13
 )
+
+// ListCanvases lists all canvas boards in projectID (or the open vault when
+// projectID is empty), returning lightweight object-count summaries.
+func (w *Workspace) ListCanvases(ctx context.Context, projectID string) ([]CanvasSummaryItem, error) {
+	if strings.TrimSpace(projectID) == "" {
+		opened, err := w.GetOpenFolder(ctx)
+		if err != nil {
+			return nil, err
+		}
+		projectID = opened.Workspace.ID
+	}
+	docs, err := w.ListProjectDocuments(ctx, projectID)
+	if err != nil {
+		return nil, err
+	}
+	items := make([]CanvasSummaryItem, 0)
+	for _, d := range docs {
+		if d.Kind != model.DocumentCanvas {
+			continue
+		}
+		parsed := canvas.ParseBody(d.Body)
+		summary := canvas.Summary(parsed.Scene)
+		items = append(items, CanvasSummaryItem{
+			ID:          d.ID,
+			ProjectID:   d.ProjectID,
+			FolderID:    d.FolderID,
+			Title:       d.Title,
+			Version:     int64(d.Version),
+			UpdatedAt:   d.UpdatedAt,
+			ObjectCount: summary.ObjectCount,
+			Summary:     summary,
+		})
+	}
+	return items, nil
+}
 
 func notCanvas() error {
 	return invalid("the document is not a canvas")
@@ -389,7 +522,12 @@ func (w *Workspace) ResolveCardPreview(ctx context.Context, canvasID string, car
 
 	switch kind {
 	case canvas.CardURL:
-		return resolveURLCardPreview(card), nil
+		return w.resolveURLCardPreview(canvasDoc, card), nil
+	case canvas.CardBrowser:
+		if strings.TrimSpace(card.DocID) != "" {
+			return w.resolveLinkedDocCardPreview(ctx, canvasDoc, card, kind)
+		}
+		return w.resolveBrowserOnlyCardPreview(canvasDoc, card), nil
 	case canvas.CardMedia:
 		return w.resolveMediaCardPreview(canvasDoc, card), nil
 	case canvas.CardPresentation, canvas.CardDocument, canvas.CardSpreadsheet:
@@ -404,7 +542,34 @@ func (w *Workspace) ResolveCardPreview(ctx context.Context, canvasID string, car
 	}
 }
 
-func resolveURLCardPreview(card canvas.Object) CardPreview {
+func (w *Workspace) resolveVaultAssetURL(canvasDoc model.Document, asset string) string {
+	asset = strings.TrimSpace(asset)
+	if asset == "" {
+		return ""
+	}
+	if _, err := vault.MediaName(asset); err != nil {
+		return ""
+	}
+	w.vaultMu.Lock()
+	activeProject := w.activeProject
+	disk, err := w.openMediaVault()
+	w.vaultMu.Unlock()
+	if err != nil || activeProject != canvasDoc.ProjectID {
+		if disk != nil {
+			_ = disk.Close()
+		}
+		return ""
+	}
+	defer disk.Close()
+	f, _, err := disk.OpenMedia(asset)
+	if err != nil {
+		return ""
+	}
+	_ = f.Close()
+	return vault.MediaPrefix + vault.MediaURL(asset)
+}
+
+func (w *Workspace) resolveURLCardPreview(canvasDoc model.Document, card canvas.Object) CardPreview {
 	rawURL := strings.TrimSpace(card.URL)
 	if rawURL == "" {
 		return CardPreview{
@@ -426,15 +591,79 @@ func resolveURLCardPreview(card canvas.Object) CardPreview {
 	if title == "" {
 		title = rawURL
 	}
+	up := &URLCardPreview{
+		URL:    rawURL,
+		Host:   host,
+		Scheme: scheme,
+	}
+	if card.Target != nil {
+		up.BrowserDocID = strings.TrimSpace(card.Target.BrowserDocID)
+		up.TrailNodeID = strings.TrimSpace(card.Target.TrailNodeID)
+		up.AnnotationID = strings.TrimSpace(card.Target.AnnotationID)
+		up.FaviconURL = strings.TrimSpace(card.Target.FaviconURL)
+		up.SnapshotAsset = strings.TrimSpace(card.Target.SnapshotAsset)
+		up.CapturedAt = strings.TrimSpace(card.Target.CapturedAt)
+		up.Excerpt = strings.TrimSpace(card.Target.Excerpt)
+		up.AnchorColor = strings.TrimSpace(card.Target.AnchorColor)
+		if up.SnapshotAsset != "" {
+			up.SnapshotURL = w.resolveVaultAssetURL(canvasDoc, up.SnapshotAsset)
+		}
+	}
 	return CardPreview{
 		Status:   CardStatusOK,
 		CardKind: canvas.CardURL,
 		Title:    title,
-		URL: &URLCardPreview{
-			URL:    rawURL,
-			Host:   host,
-			Scheme: scheme,
-		},
+		URL:      up,
+	}
+}
+
+func (w *Workspace) resolveBrowserOnlyCardPreview(canvasDoc model.Document, card canvas.Object) CardPreview {
+	rawURL := strings.TrimSpace(card.URL)
+	var host, scheme string
+	if rawURL != "" {
+		if u, err := url.Parse(rawURL); err == nil {
+			host = u.Host
+			scheme = u.Scheme
+		}
+	}
+	title := card.Title
+	if title == "" {
+		title = host
+	}
+	if title == "" {
+		title = rawURL
+	}
+	bp := &BrowserCardPreview{
+		URL:    rawURL,
+		Host:   host,
+		Scheme: scheme,
+	}
+	if card.Target != nil {
+		bp.BrowserDocID = strings.TrimSpace(card.Target.BrowserDocID)
+		bp.TrailNodeID = strings.TrimSpace(card.Target.TrailNodeID)
+		bp.AnnotationID = strings.TrimSpace(card.Target.AnnotationID)
+		bp.FaviconURL = strings.TrimSpace(card.Target.FaviconURL)
+		bp.SnapshotAsset = strings.TrimSpace(card.Target.SnapshotAsset)
+		bp.CapturedAt = strings.TrimSpace(card.Target.CapturedAt)
+		bp.Excerpt = strings.TrimSpace(card.Target.Excerpt)
+		bp.AnchorColor = strings.TrimSpace(card.Target.AnchorColor)
+		if bp.SnapshotAsset != "" {
+			bp.SnapshotURL = w.resolveVaultAssetURL(canvasDoc, bp.SnapshotAsset)
+		}
+	}
+	if rawURL == "" && bp.BrowserDocID == "" && bp.SnapshotAsset == "" {
+		return CardPreview{
+			Status:   CardStatusMissingSource,
+			Message:  "browser card has no URL or trail document",
+			CardKind: canvas.CardBrowser,
+			Title:    title,
+		}
+	}
+	return CardPreview{
+		Status:   CardStatusOK,
+		CardKind: canvas.CardBrowser,
+		Title:    title,
+		Browser:  bp,
 	}
 }
 
@@ -598,8 +827,136 @@ func (w *Workspace) resolveLinkedDocCardPreview(ctx context.Context, canvasDoc m
 		return resolvePresentationCardPreview(targetDoc, card.Target), nil
 	case model.DocumentSpreadsheet:
 		return resolveSpreadsheetCardPreview(targetDoc, card.Target), nil
+	case model.DocumentBrowser:
+		return w.resolveBrowserDocCardPreview(canvasDoc, targetDoc, card), nil
 	default:
 		return resolveDocumentCardPreview(targetDoc, card.Target), nil
+	}
+}
+
+func (w *Workspace) resolveBrowserDocCardPreview(canvasDoc, doc model.Document, card canvas.Object) CardPreview {
+	parsed, err := trail.Parse(doc.Body)
+	if err != nil {
+		parsed = trail.NewDocument()
+	}
+	nodes := make([]CardTrailNodeOption, 0, len(parsed.Nodes))
+	for _, n := range parsed.Nodes {
+		nodes = append(nodes, CardTrailNodeOption{
+			ID:     n.ID,
+			Title:  n.Title,
+			URL:    n.URL,
+			Active: n.Active,
+		})
+	}
+	var chosenNode *trail.TrailNode
+	wantNodeID := ""
+	wantAnnID := ""
+	if card.Target != nil {
+		wantNodeID = strings.TrimSpace(card.Target.TrailNodeID)
+		wantAnnID = strings.TrimSpace(card.Target.AnnotationID)
+	}
+	if wantNodeID != "" {
+		chosenNode = parsed.FindNode(wantNodeID)
+	}
+	if chosenNode == nil {
+		chosenNode = parsed.ActiveNode()
+	}
+	if chosenNode == nil && len(parsed.Nodes) > 0 {
+		chosenNode = &parsed.Nodes[0]
+	}
+
+	rawURL := strings.TrimSpace(card.URL)
+	trailTitle := doc.Title
+	if chosenNode != nil {
+		if chosenNode.URL != "" {
+			rawURL = chosenNode.URL
+		}
+		if chosenNode.Title != "" {
+			trailTitle = chosenNode.Title
+		}
+	}
+	var host, scheme string
+	if rawURL != "" {
+		if u, err := url.Parse(rawURL); err == nil {
+			host = u.Host
+			scheme = u.Scheme
+		}
+	}
+
+	excerpt := ""
+	anchorColor := ""
+	if wantAnnID != "" {
+		for _, ann := range parsed.Annotations {
+			if ann.ID == wantAnnID {
+				if ann.Quote != "" {
+					excerpt = ann.Quote
+				} else if ann.Body != "" {
+					excerpt = ann.Body
+				}
+				anchorColor = ann.Color
+				if chosenNode == nil && ann.NodeID != "" {
+					if n := parsed.FindNode(ann.NodeID); n != nil {
+						chosenNode = n
+						if n.URL != "" {
+							rawURL = n.URL
+							if u, err := url.Parse(rawURL); err == nil {
+								host = u.Host
+								scheme = u.Scheme
+							}
+						}
+					}
+				}
+				break
+			}
+		}
+	}
+	if card.Target != nil {
+		if excerpt == "" {
+			excerpt = strings.TrimSpace(card.Target.Excerpt)
+		}
+		if anchorColor == "" {
+			anchorColor = strings.TrimSpace(card.Target.AnchorColor)
+		}
+	}
+
+	bp := &BrowserCardPreview{
+		URL:             rawURL,
+		Host:            host,
+		Scheme:          scheme,
+		BrowserDocID:    doc.ID,
+		TrailTitle:      trailTitle,
+		AnnotationID:    wantAnnID,
+		Excerpt:         excerpt,
+		AnchorColor:     anchorColor,
+		NodeCount:       len(parsed.Nodes),
+		AnnotationCount: len(parsed.Annotations),
+		Nodes:           nodes,
+	}
+	if chosenNode != nil {
+		bp.TrailNodeID = chosenNode.ID
+	}
+	if card.Target != nil {
+		bp.FaviconURL = strings.TrimSpace(card.Target.FaviconURL)
+		bp.SnapshotAsset = strings.TrimSpace(card.Target.SnapshotAsset)
+		bp.CapturedAt = strings.TrimSpace(card.Target.CapturedAt)
+		if bp.SnapshotAsset != "" {
+			bp.SnapshotURL = w.resolveVaultAssetURL(canvasDoc, bp.SnapshotAsset)
+		}
+	}
+
+	title := card.Title
+	if title == "" {
+		title = trailTitle
+	}
+	if title == "" {
+		title = doc.Title
+	}
+	return CardPreview{
+		Status:   CardStatusOK,
+		CardKind: canvas.CardBrowser,
+		DocID:    doc.ID,
+		Title:    title,
+		Browser:  bp,
 	}
 }
 
@@ -624,6 +981,16 @@ func resolvePresentationCardPreview(doc model.Document, target *canvas.CardTarge
 		}
 	}
 
+	slides := make([]CardSlideOption, 0, len(deck.Slides))
+	for i, s := range deck.Slides {
+		slides = append(slides, CardSlideOption{
+			ID:     s.ID,
+			Index:  i,
+			Title:  presentations.SlideTitle(s),
+			Layout: s.Layout,
+		})
+	}
+
 	slideIndex := 0
 	if target != nil && target.Mode == "slide" {
 		if wantID := strings.TrimSpace(target.SlideID); wantID != "" {
@@ -642,6 +1009,10 @@ func resolvePresentationCardPreview(doc model.Document, target *canvas.CardTarge
 					CardKind: canvas.CardPresentation,
 					DocID:    doc.ID,
 					Title:    doc.Title,
+					Presentation: &PresentationCardPreview{
+						SlideCount: len(deck.Slides),
+						Slides:     slides,
+					},
 				}
 			}
 			if matches > 1 {
@@ -651,6 +1022,10 @@ func resolvePresentationCardPreview(doc model.Document, target *canvas.CardTarge
 					CardKind: canvas.CardPresentation,
 					DocID:    doc.ID,
 					Title:    doc.Title,
+					Presentation: &PresentationCardPreview{
+						SlideCount: len(deck.Slides),
+						Slides:     slides,
+					},
 				}
 			}
 			slideIndex = matchedIdx
@@ -670,6 +1045,10 @@ func resolvePresentationCardPreview(doc model.Document, target *canvas.CardTarge
 					CardKind: canvas.CardPresentation,
 					DocID:    doc.ID,
 					Title:    doc.Title,
+					Presentation: &PresentationCardPreview{
+						SlideCount: len(deck.Slides),
+						Slides:     slides,
+					},
 				}
 			}
 			if matches > 1 {
@@ -679,6 +1058,10 @@ func resolvePresentationCardPreview(doc model.Document, target *canvas.CardTarge
 					CardKind: canvas.CardPresentation,
 					DocID:    doc.ID,
 					Title:    doc.Title,
+					Presentation: &PresentationCardPreview{
+						SlideCount: len(deck.Slides),
+						Slides:     slides,
+					},
 				}
 			}
 			slideIndex = matchedIdx
@@ -706,6 +1089,7 @@ func resolvePresentationCardPreview(doc model.Document, target *canvas.CardTarge
 			Size:            deck.Settings.Size,
 			DeckBody:        presentations.Serialize(subset),
 			Deck:            &subset,
+			Slides:          slides,
 		},
 	}
 }
@@ -722,12 +1106,39 @@ func resolveSpreadsheetCardPreview(doc model.Document, target *canvas.CardTarget
 		}
 	}
 
+	sheetNames := make([]string, 0, len(wb.Sheets))
+	allCharts := make([]CardChartOption, 0)
+	for _, s := range wb.Sheets {
+		if s == nil {
+			continue
+		}
+		sheetNames = append(sheetNames, s.Name)
+		for _, ch := range s.Charts {
+			allCharts = append(allCharts, CardChartOption{
+				ID:        ch.ID,
+				SheetName: s.Name,
+				Type:      ch.Type,
+				Range:     ch.Range,
+				Title:     ch.Title,
+			})
+		}
+	}
+
 	sheetName := ""
 	rangeRef := ""
+	chartID := ""
+	wantChart := false
 	if target != nil {
 		sheetName = strings.TrimSpace(target.SheetName)
 		rangeRef = strings.TrimSpace(target.RangeRef)
+		chartID = strings.TrimSpace(target.ChartID)
+		wantChart = target.Mode == "chart" || chartID != ""
 	}
+
+	if wantChart {
+		return resolveSpreadsheetChartCardPreview(doc, wb, sheetName, chartID, sheetNames, allCharts)
+	}
+
 	if sheetName != "" {
 		if sheet, _ := wb.Sheet(sheetName); sheet == nil {
 			return CardPreview{
@@ -736,6 +1147,10 @@ func resolveSpreadsheetCardPreview(doc model.Document, target *canvas.CardTarget
 				CardKind: canvas.CardSpreadsheet,
 				DocID:    doc.ID,
 				Title:    doc.Title,
+				Spreadsheet: &SpreadsheetCardPreview{
+					SheetNames: sheetNames,
+					Charts:     allCharts,
+				},
 			}
 		}
 	}
@@ -748,6 +1163,10 @@ func resolveSpreadsheetCardPreview(doc model.Document, target *canvas.CardTarget
 			CardKind: canvas.CardSpreadsheet,
 			DocID:    doc.ID,
 			Title:    doc.Title,
+			Spreadsheet: &SpreadsheetCardPreview{
+				SheetNames: sheetNames,
+				Charts:     allCharts,
+			},
 		}
 	}
 
@@ -802,13 +1221,169 @@ func resolveSpreadsheetCardPreview(doc model.Document, target *canvas.CardTarget
 		DocID:    doc.ID,
 		Title:    doc.Title,
 		Spreadsheet: &SpreadsheetCardPreview{
-			SheetName: sheet.Name,
-			RangeRef:  r.String(),
-			ColLabels: colLabels,
-			RowLabels: rowLabels,
-			Cells:     cells,
-			RTL:       sheet.RTL,
-			Truncated: truncated,
+			SheetName:  sheet.Name,
+			RangeRef:   r.String(),
+			ColLabels:  colLabels,
+			RowLabels:  rowLabels,
+			Cells:      cells,
+			RTL:        sheet.RTL,
+			Truncated:  truncated,
+			SheetNames: sheetNames,
+			Charts:     allCharts,
+		},
+	}
+}
+
+func resolveSpreadsheetChartCardPreview(
+	doc model.Document,
+	wb *spreadsheets.Workbook,
+	sheetName string,
+	chartID string,
+	sheetNames []string,
+	allCharts []CardChartOption,
+) CardPreview {
+	foundIdx := -1
+	var foundChart *spreadsheets.Chart
+
+	// 1. Try matching inside the specified sheet first.
+	if sheetName != "" {
+		if s, idx := wb.Sheet(sheetName); s != nil {
+			for i := range s.Charts {
+				if chartID == "" || s.Charts[i].ID == chartID {
+					foundIdx = idx
+					foundChart = &s.Charts[i]
+					break
+				}
+			}
+		}
+	}
+	// 2. Fallback across all sheets (handles sheet renames gracefully).
+	if foundChart == nil {
+		for idx, s := range wb.Sheets {
+			if s == nil {
+				continue
+			}
+			for i := range s.Charts {
+				if chartID == "" || s.Charts[i].ID == chartID {
+					foundIdx = idx
+					foundChart = &s.Charts[i]
+					break
+				}
+			}
+			if foundChart != nil {
+				break
+			}
+		}
+	}
+	if foundChart == nil {
+		return CardPreview{
+			Status:   CardStatusMissingTarget,
+			Message:  "linked chart was removed",
+			CardKind: canvas.CardSpreadsheet,
+			DocID:    doc.ID,
+			Title:    doc.Title,
+			Spreadsheet: &SpreadsheetCardPreview{
+				SheetNames: sheetNames,
+				Charts:     allCharts,
+			},
+		}
+	}
+
+	sheet := wb.Sheets[foundIdx]
+	chartSheetIdx, r, err := spreadsheets.ResolveRange(wb, sheet.Name, foundChart.Range)
+	if err != nil {
+		return CardPreview{
+			Status:   CardStatusMissingTarget,
+			Message:  err.Error(),
+			CardKind: canvas.CardSpreadsheet,
+			DocID:    doc.ID,
+			Title:    doc.Title,
+			Spreadsheet: &SpreadsheetCardPreview{
+				SheetName:  sheet.Name,
+				SheetNames: sheetNames,
+				Charts:     allCharts,
+			},
+		}
+	}
+
+	// Mirror frontend/src/lib/spreadsheets/chart.ts (chartData)
+	rows := min(r.Rows(), maxCardChartPoints+1)
+	cols := min(r.Cols(), maxCardChartCols)
+	eval := spreadsheets.NewEvaluator(wb)
+	cellAt := func(dr, dc int) spreadsheets.Value {
+		return eval.Value(chartSheetIdx, spreadsheets.Cell{Row: r.Start.Row + dr, Col: r.Start.Col + dc})
+	}
+	single := cols == 1
+	header := false
+	if rows > 1 {
+		for c := 0; c < cols; c++ {
+			if (c > 0 || single) && cellAt(0, c).Kind == spreadsheets.KindText {
+				header = true
+				break
+			}
+		}
+	}
+	first := 0
+	if header {
+		first = 1
+	}
+	labels := make([]string, 0, max(0, rows-first))
+	for dr := first; dr < rows; dr++ {
+		if single {
+			labels = append(labels, strconv.Itoa(dr-first+1))
+		} else {
+			labels = append(labels, cellAt(dr, 0).String())
+		}
+	}
+	startCol := 1
+	if single {
+		startCol = 0
+	}
+	series := make([]SpreadsheetChartSeries, 0, max(0, cols-startCol))
+	for c := startCol; c < cols; c++ {
+		vals := make([]float64, 0, max(0, rows-first))
+		for dr := first; dr < rows; dr++ {
+			v := cellAt(dr, c)
+			if v.Kind == spreadsheets.KindNumber && !math.IsNaN(v.Num) && !math.IsInf(v.Num, 0) {
+				vals = append(vals, v.Num)
+			} else {
+				vals = append(vals, 0)
+			}
+		}
+		name := fmt.Sprintf("Series %d", len(series)+1)
+		if header {
+			if h := cellAt(0, c).String(); h != "" {
+				name = h
+			}
+		}
+		series = append(series, SpreadsheetChartSeries{Name: name, Values: vals})
+	}
+
+	chartType := strings.ToLower(strings.TrimSpace(foundChart.Type))
+	if chartType != "bar" && chartType != "line" && chartType != "pie" {
+		chartType = "bar"
+	}
+	return CardPreview{
+		Status:   CardStatusOK,
+		CardKind: canvas.CardSpreadsheet,
+		DocID:    doc.ID,
+		Title:    doc.Title,
+		Spreadsheet: &SpreadsheetCardPreview{
+			SheetName:  sheet.Name,
+			RangeRef:   r.String(),
+			RTL:        sheet.RTL,
+			SheetNames: sheetNames,
+			Charts:     allCharts,
+			Chart: &SpreadsheetChartPreview{
+				ChartID:   foundChart.ID,
+				Type:      chartType,
+				Title:     foundChart.Title,
+				RangeRef:  r.String(),
+				SheetName: sheet.Name,
+				Labels:    labels,
+				Series:    series,
+				RTL:       sheet.RTL,
+			},
 		},
 	}
 }
@@ -822,6 +1397,11 @@ func resolveDocumentCardPreview(doc model.Document, target *canvas.CardTarget) C
 	if dir == "" {
 		dir = string(model.DirectionAuto)
 	}
+	parsedIndex := vault.ParseIndex(body)
+	headings := make([]CardHeadingOption, 0, len(parsedIndex.Headings))
+	for _, h := range parsedIndex.Headings {
+		headings = append(headings, CardHeadingOption{Slug: h.Slug, Text: h.Text, Level: h.Level, Line: h.Line})
+	}
 
 	if target != nil && target.Mode == "heading" {
 		wantSlug := strings.ToLower(strings.TrimSpace(target.HeadingSlug))
@@ -829,9 +1409,8 @@ func resolveDocumentCardPreview(doc model.Document, target *canvas.CardTarget) C
 		if wantSlug == "" && wantText != "" {
 			wantSlug = vault.HeadingSlug(wantText)
 		}
-		parsed := vault.ParseIndex(body)
 		var matches []model.DocumentHeading
-		for _, h := range parsed.Headings {
+		for _, h := range parsedIndex.Headings {
 			if (wantSlug != "" && strings.EqualFold(h.Slug, wantSlug)) ||
 				(wantText != "" && strings.EqualFold(strings.TrimSpace(h.Text), wantText)) {
 				matches = append(matches, h)
@@ -847,6 +1426,7 @@ func resolveDocumentCardPreview(doc model.Document, target *canvas.CardTarget) C
 				Document: &DocumentCardPreview{
 					Title:     doc.Title,
 					Direction: dir,
+					Headings:  headings,
 				},
 			}
 		}
@@ -865,11 +1445,12 @@ func resolveDocumentCardPreview(doc model.Document, target *canvas.CardTarget) C
 					Title:             doc.Title,
 					Direction:         dir,
 					AmbiguousHeadings: ambiguous,
+					Headings:          headings,
 				},
 			}
 		}
 		chosen := matches[0]
-		section := extractHeadingSection(body, parsed.Headings, chosen)
+		section := extractHeadingSection(body, parsedIndex.Headings, chosen)
 		return CardPreview{
 			Status:   CardStatusOK,
 			CardKind: canvas.CardDocument,
@@ -881,6 +1462,7 @@ func resolveDocumentCardPreview(doc model.Document, target *canvas.CardTarget) C
 				HeadingSlug: chosen.Slug,
 				Excerpt:     clipExcerpt(section, maxCardDocExcerptRunes, maxCardDocExcerptLines),
 				Direction:   dir,
+				Headings:    headings,
 			},
 		}
 	}
@@ -894,6 +1476,7 @@ func resolveDocumentCardPreview(doc model.Document, target *canvas.CardTarget) C
 			Title:     doc.Title,
 			Excerpt:   clipExcerpt(body, maxCardDocExcerptRunes, maxCardDocExcerptLines),
 			Direction: dir,
+			Headings:  headings,
 		},
 	}
 }
@@ -982,12 +1565,46 @@ func (w *Workspace) ListCardTargets(ctx context.Context, docID string) (CardTarg
 				RTL:       info.RTL,
 			})
 		}
-	default:
-		body := doc.Body
-		if doc.Kind == model.DocumentBrowser {
-			_, body, _ = trail.SplitStored(body)
+		opts.Charts = make([]CardChartOption, 0)
+		for _, s := range wb.Sheets {
+			if s == nil {
+				continue
+			}
+			for _, ch := range s.Charts {
+				opts.Charts = append(opts.Charts, CardChartOption{
+					ID:        ch.ID,
+					SheetName: s.Name,
+					Type:      ch.Type,
+					Range:     ch.Range,
+					Title:     ch.Title,
+				})
+			}
 		}
-		parsed := vault.ParseIndex(body)
+	case model.DocumentBrowser:
+		parsed, err := trail.Parse(doc.Body)
+		if err == nil {
+			opts.TrailNodes = make([]CardTrailNodeOption, 0, len(parsed.Nodes))
+			for _, n := range parsed.Nodes {
+				opts.TrailNodes = append(opts.TrailNodes, CardTrailNodeOption{
+					ID:     n.ID,
+					Title:  n.Title,
+					URL:    n.URL,
+					Active: n.Active,
+				})
+			}
+			opts.Annotations = make([]CardAnnotationOption, 0, len(parsed.Annotations))
+			for _, a := range parsed.Annotations {
+				opts.Annotations = append(opts.Annotations, CardAnnotationOption{
+					ID:     a.ID,
+					NodeID: a.NodeID,
+					Quote:  a.Quote,
+					Body:   a.Body,
+					Color:  a.Color,
+				})
+			}
+		}
+	default:
+		parsed := vault.ParseIndex(doc.Body)
 		opts.Headings = make([]CardHeadingOption, 0, len(parsed.Headings))
 		for _, h := range parsed.Headings {
 			opts.Headings = append(opts.Headings, CardHeadingOption{
@@ -1089,6 +1706,8 @@ func (w *Workspace) buildJSONCanvasImportResolver(ctx context.Context, projectID
 			return canvas.CardPresentation
 		case model.DocumentSpreadsheet:
 			return canvas.CardSpreadsheet
+		case model.DocumentBrowser:
+			return canvas.CardBrowser
 		default:
 			return canvas.CardDocument
 		}

@@ -47,66 +47,115 @@
     panel.showPopover()
 
     const rtl = getComputedStyle(anchor).direction === 'rtl'
-    let raf = 0
+    let awaitingInitialFocus = false
+    let mutationObserver: MutationObserver | undefined
+
+    function setStyle(prop: 'top' | 'bottom' | 'left' | 'maxHeight', value: string) {
+      if (panel.style[prop] !== value) panel.style[prop] = value
+    }
+
+    function setVar(name: string, value: string) {
+      if (panel.style.getPropertyValue(name) !== value) panel.style.setProperty(name, value)
+    }
+
+    function firstFocusable(): HTMLElement | undefined {
+      return [...panel.querySelectorAll<HTMLElement>('button, input, select, textarea, a[href], [tabindex]')]
+        .find(element => element !== panel && element.tabIndex >= 0 && !element.matches(':disabled') && element.getClientRects().length > 0)
+    }
+
+    function stopAwaitingInitialFocus() {
+      awaitingInitialFocus = false
+      mutationObserver?.disconnect()
+      mutationObserver = undefined
+    }
+
+    function tryTransferInitialFocus() {
+      if (!awaitingInitialFocus) return
+      if (document.activeElement !== panel) {
+        stopAwaitingInitialFocus()
+        return
+      }
+      const next = firstFocusable()
+      if (next) {
+        stopAwaitingInitialFocus()
+        next.focus({ preventScroll: true })
+      }
+    }
 
     function position() {
-      // Batch all DOM reads before any style writes to avoid forced synchronous reflow.
       const rect = anchor.getBoundingClientRect()
       const edge = 12
       const gap = 6
-      const bottom = document.documentElement.clientHeight - edge
-      const right = document.documentElement.clientWidth - edge
-      if (rect.bottom <= 0 || rect.top >= bottom + edge || rect.right <= 0 || rect.left >= right + edge) {
+      const vh = document.documentElement.clientHeight
+      const vw = document.documentElement.clientWidth
+      const bottom = vh - edge
+      const right = vw - edge
+      if (rect.bottom <= 0 || rect.top >= vh || rect.right <= 0 || rect.left >= vw) {
         close(false)
         return
       }
 
       const rail = anchor.closest('.masthead.docked')
       const railBounds = rail?.getBoundingClientRect()
-      const panelRect = panel.getBoundingClientRect()
-      const scrollHeight = panel.scrollHeight
-      const width = panelRect.width
+      const width = panel.getBoundingClientRect().width
 
       // Open rail menus toward the canvas, with a vertical fallback on narrow windows.
       if (rail && railBounds) {
         const left = rail.classList.contains('onRight') ? railBounds.left - gap - width : railBounds.right + gap
         if (left >= edge && left + width <= right) {
           const maxH = Math.max(0, bottom - edge)
-          const height = Math.min(scrollHeight || panelRect.height, maxH)
-          panel.style.maxHeight = maxH + 'px'
-          panel.style.left = left + 'px'
-          panel.style.top = Math.max(edge, Math.min(rect.top, bottom - height)) + 'px'
+          setVar('--popover-max-height', maxH + 'px')
+          setStyle('maxHeight', maxH + 'px')
+          const height = Math.min(panel.getBoundingClientRect().height, maxH)
+          setStyle('left', left + 'px')
+          // Anchor to the viewport bottom when content would extend below it so lazy growth shifts upward.
+          if (rect.top + height > bottom) {
+            setVar('--entry-y', '2px')
+            setStyle('bottom', edge + 'px')
+            setStyle('top', 'auto')
+          } else {
+            setVar('--entry-y', '-2px')
+            setStyle('top', Math.max(edge, rect.top) + 'px')
+            setStyle('bottom', 'auto')
+          }
           return
         }
       }
-      const below = bottom - rect.bottom - gap
-      const above = rect.top - gap - edge
-      const needed = scrollHeight + 2
+
+      const below = Math.max(0, bottom - Math.max(edge, rect.bottom + gap))
+      const above = Math.max(0, Math.min(bottom, rect.top - gap) - edge)
+      // Measure the inner content wrapper so a previous maxHeight never skews placement.
+      const contentHeight = (panel.firstElementChild?.getBoundingClientRect().height ?? 0) + 10
+      const needed = Math.max(contentHeight, panel.scrollHeight) + 2
       const placeAbove = needed > below && above > below
       const maxH = Math.max(0, placeAbove ? above : below)
-      const height = Math.min(scrollHeight || panelRect.height, maxH)
-      const left = rtl ? rect.right - width : rect.left
-      const clampedLeft = Math.max(edge, Math.min(left, right - width))
-      const top = placeAbove ? rect.top - gap - height : rect.bottom + gap
-      const clampedTop = Math.max(edge, Math.min(top, bottom - height))
 
-      panel.style.setProperty('--entry-y', placeAbove ? '2px' : '-2px')
-      panel.style.maxHeight = maxH + 'px'
-      panel.style.left = clampedLeft + 'px'
-      panel.style.top = clampedTop + 'px'
+      setVar('--entry-y', placeAbove ? '2px' : '-2px')
+      setVar('--popover-max-height', maxH + 'px')
+      setStyle('maxHeight', maxH + 'px')
+
+      const finalWidth = panel.getBoundingClientRect().width
+      const left = rtl ? rect.right - finalWidth : rect.left
+      const clampedLeft = Math.max(edge, Math.min(left, right - finalWidth))
+      setStyle('left', clampedLeft + 'px')
+
+      if (placeAbove) {
+        setStyle('bottom', (vh - Math.min(bottom, rect.top - gap)) + 'px')
+        setStyle('top', 'auto')
+      } else {
+        setStyle('top', Math.max(edge, rect.bottom + gap) + 'px')
+        setStyle('bottom', 'auto')
+      }
     }
 
-    function schedulePosition() {
-      if (raf) return
-      raf = requestAnimationFrame(() => {
-        raf = 0
-        position()
-      })
+    function onResize() {
+      position()
+      tryTransferInitialFocus()
     }
 
     function onScroll(event: Event) {
       if (event.target instanceof Node && panel.contains(event.target)) return
-      schedulePosition()
+      position()
     }
 
     function outside(event: Event) {
@@ -123,24 +172,37 @@
     }
 
     position()
-    const first = [...panel.querySelectorAll<HTMLElement>('button, input, select, textarea, [tabindex]')]
-      .find(element => element.tabIndex >= 0 && !element.matches(':disabled') && element.getClientRects().length)
-    const initialFocus = first ?? panel
-    initialFocus.focus({ preventScroll: true })
+    const first = firstFocusable()
+    if (first) {
+      first.focus({ preventScroll: true })
+    } else {
+      awaitingInitialFocus = true
+      panel.focus({ preventScroll: true })
+      mutationObserver = new MutationObserver(() => {
+        position()
+        tryTransferInitialFocus()
+      })
+      mutationObserver.observe(panel, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ['disabled', 'hidden', 'style', 'class', 'tabindex'],
+      })
+    }
 
-    const observer = new ResizeObserver(schedulePosition)
+    const observer = new ResizeObserver(onResize)
     observer.observe(anchor)
     observer.observe(panel)
     if (panel.firstElementChild) observer.observe(panel.firstElementChild)
-    window.addEventListener('resize', schedulePosition)
+    window.addEventListener('resize', position)
     window.addEventListener('scroll', onScroll, true)
     document.addEventListener('pointerdown', outside, true)
     document.addEventListener('focusin', outside, true)
     document.addEventListener('keydown', escape, true)
     return () => {
-      if (raf) cancelAnimationFrame(raf)
+      stopAwaitingInitialFocus()
       observer.disconnect()
-      window.removeEventListener('resize', schedulePosition)
+      window.removeEventListener('resize', position)
       window.removeEventListener('scroll', onScroll, true)
       document.removeEventListener('pointerdown', outside, true)
       document.removeEventListener('focusin', outside, true)
@@ -163,11 +225,14 @@
 <style>
   [popover] {
     position: fixed;
+    display: flex;
+    flex-direction: column;
     min-block-size: 0;
     inset: auto;
     margin: 0;
     padding: 5px;
     inline-size: min(var(--popover-width), calc(100vw - 24px));
+    max-block-size: var(--popover-max-height, calc(100vh - 24px));
     overflow: auto;
     overscroll-behavior: contain;
     color: var(--ink);
@@ -175,6 +240,10 @@
     border: 0;
     border-radius: 10px;
     box-shadow: var(--raise-popover);
+  }
+  .popover-content {
+    flex: 1 0 auto;
+    min-block-size: 0;
   }
   @media (prefers-reduced-motion: no-preference) {
     [popover].pointerOpen { animation: popover-in 120ms var(--ease); }

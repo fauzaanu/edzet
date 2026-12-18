@@ -16,30 +16,79 @@ import android.view.ScaleGestureDetector
 import android.view.View
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.OverScroller
+import java.io.File
 import java.util.concurrent.Executors
 import kotlin.math.sqrt
 
 // Only the worker touches the renderer. Keep one render in flight and
 // prioritize the current viewport again after each page or gesture.
-internal class PageReader(context: Context, descriptor: ParcelFileDescriptor,
-                          private val ready: () -> Unit = {}, private val failed: () -> Unit) :
-    View(context) {
+internal class PageReader private constructor(
+    context: Context,
+    private val ready: () -> Unit,
+    private val failed: () -> Unit,
+) : View(context) {
+
+    // Legacy full-PDF descriptor mode
+    constructor(
+        context: Context,
+        descriptor: ParcelFileDescriptor,
+        ready: () -> Unit = {},
+        failed: () -> Unit,
+    ) : this(context, ready, failed) {
+        initFullPdf(descriptor)
+    }
+
+    // Progressive pages_v2 mode (immediate Page 0 mount + on-demand per-page fetch & prefetch)
+    constructor(
+        context: Context,
+        cacheDir: File,
+        pageSizes: List<Pair<Int, Int>>,
+        pageZeroBytes: ByteArray,
+        getCachedPage: (Int) -> ByteArray?,
+        fetchPage: (Int, (ByteArray?) -> Unit) -> Long,
+        cancelRequest: (Long) -> Unit,
+        ready: () -> Unit = {},
+        failed: () -> Unit,
+    ) : this(context, ready, failed) {
+        this.progressive = true
+        this.pdfCacheDir = cacheDir
+        this.getCachedPage = getCachedPage
+        this.fetchPage = fetchPage
+        this.cancelRequest = cancelRequest
+        initProgressive(pageSizes, pageZeroBytes)
+    }
+
     private val worker = Executors.newSingleThreadExecutor()
-    private lateinit var pdf: PdfRenderer
+    private var pdf: PdfRenderer? = null
+    private var progressive = false
+    private var pdfCacheDir: File? = null
+    private var getCachedPage: ((Int) -> ByteArray?)? = null
+    private var fetchPage: ((Int, (ByteArray?) -> Unit) -> Long)? = null
+    private var cancelRequest: ((Long) -> Unit)? = null
+    private val pageBytes = HashMap<Int, ByteArray>()
+    private val fetchingPages = HashSet<Int>()
+    private val failedPages = HashSet<Int>()
+    private val inFlightRids = HashMap<Int, Long>()
+
     private val naturalSizes = mutableListOf<Pair<Int, Int>>()
     private val pages = mutableListOf<RectF>()
     private val ink = Paint(Paint.FILTER_BITMAP_FLAG)
+    // RGB_565 bitmaps use 2 bytes/px — doubles cached page capacity in RAM.
     private val cache = object : LruCache<Int, Bitmap>(32 shl 20) {
         override fun sizeOf(key: Int, value: Bitmap) = value.byteCount
     }
+    // Single reusable ARGB_8888 scratch buffer on worker (PdfRenderer requires ARGB_8888).
+    private var renderScratch: Bitmap? = null
+
     private val density = resources.displayMetrics.density
-    private val palette = Palette(context)
+    private val palette = Palette.of(context)
     private val gutter = density * 20
     private val bottom = density * 8
     private val label = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = palette.muted
-        textSize = android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP,
-            12f, resources.displayMetrics)
+        textSize = android.util.TypedValue.applyDimension(
+            android.util.TypedValue.COMPLEX_UNIT_SP, 12f, resources.displayMetrics
+        )
         typeface = android.graphics.Typeface.create(android.graphics.Typeface.DEFAULT, 500, false)
         textAlign = Paint.Align.CENTER
         fontFeatureSettings = "tnum"
@@ -47,7 +96,30 @@ internal class PageReader(context: Context, descriptor: ParcelFileDescriptor,
     private val badgeHeight = maxOf(22 * density, label.descent() - label.ascent() + 4 * density)
     private val gap = 24 * density + badgeHeight
     private val badge = RectF()
-    private val decoration = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val shadowRect = RectF()
+    private val skeletonRect = RectF()
+
+    // Pre-allocated paints — zero allocations and zero setShadowLayer() in onDraw().
+    private val badgeFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = if (palette.dark) palette.container else palette.canvas
+    }
+    private val badgeBorder = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = density
+        color = palette.bezel
+    }
+    private val pageShadow = Paint().apply {
+        color = if (palette.dark) 0x44000000 else 0x18101828
+    }
+    private val pageFill = Paint().apply { color = Color.WHITE }
+    private val pageBorder = Paint().apply {
+        style = Paint.Style.STROKE
+        color = 0x24101828
+    }
+    private val skeletonBar = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xffe8eaef.toInt()
+    }
+
     private var firstRender = true
     private var zoom = 1f
     private var xOffset = 0f
@@ -61,32 +133,69 @@ internal class PageReader(context: Context, descriptor: ParcelFileDescriptor,
     init {
         setBackgroundColor(if (palette.dark) 0xff141518.toInt() else 0xffebedf2.toInt())
         if (Build.VERSION.SDK_INT >= 29) isForceDarkAllowed = false
+    }
+
+    private fun initFullPdf(descriptor: ParcelFileDescriptor) {
         worker.execute {
             try {
-                pdf = PdfRenderer(descriptor)
-                require(pdf.pageCount in 1..500)
-                val sizes = List(pdf.pageCount) { index ->
-                    pdf.openPage(index).use { page ->
-                        require(page.height.toFloat() / page.width in 0.1f..10f)
-                        page.width to page.height
-                    }
+                val renderer = PdfRenderer(descriptor)
+                pdf = renderer
+                val count = renderer.pageCount
+                require(count in 1..500)
+                // Open Page 0 first so it lays out and renders immediately before scanning pages 1..N-1.
+                val first = renderer.openPage(0).use { p ->
+                    require(p.height.toFloat() / p.width in 0.1f..10f)
+                    p.width to p.height
                 }
+                val provisional = List(count) { first }
                 post {
                     if (!closed) {
-                        naturalSizes.addAll(sizes)
-                        repeat(sizes.size) { pages.add(RectF()) }
+                        naturalSizes.clear()
+                        naturalSizes.addAll(provisional)
+                        pages.clear()
+                        repeat(count) { pages.add(RectF()) }
                         layoutPages()
                     }
                 }
+                if (count > 1 && !closed) {
+                    val actual = MutableList(count) { first }
+                    var changed = false
+                    for (index in 1 until count) {
+                        if (closed) break
+                        val size = renderer.openPage(index).use { p ->
+                            require(p.height.toFloat() / p.width in 0.1f..10f)
+                            p.width to p.height
+                        }
+                        actual[index] = size
+                        if (size != first) changed = true
+                    }
+                    if (changed && !closed) {
+                        post {
+                            if (!closed) {
+                                naturalSizes.clear()
+                                naturalSizes.addAll(actual)
+                                layoutPages()
+                            }
+                        }
+                    }
+                }
             } catch (_: Exception) {
-                if (!::pdf.isInitialized) descriptor.close()
+                if (pdf == null) runCatching { descriptor.close() }
                 post { if (!closed) failed() }
             }
         }
     }
 
+    private fun initProgressive(pageSizes: List<Pair<Int, Int>>, pageZeroBytes: ByteArray) {
+        require(pageSizes.size in 1..500)
+        pageBytes[0] = pageZeroBytes
+        naturalSizes.addAll(pageSizes)
+        repeat(pageSizes.size) { pages.add(RectF()) }
+        layoutPages()
+    }
+
     private fun layoutPages() {
-        if (width <= gutter * 2) return
+        if (width <= gutter * 2 || pages.isEmpty()) return
         var top = gap
         for ((i, page) in pages.withIndex()) {
             val (w, h) = naturalSizes[i]
@@ -107,75 +216,201 @@ internal class PageReader(context: Context, descriptor: ParcelFileDescriptor,
             return
         }
         var requested = false
+        var lastVisible = -1
         for ((i, rect) in pages.withIndex()) {
             if (rect.bottom * zoom < yOffset) continue
             if ((rect.top - gap) * zoom > yOffset + height) break
             if (rect.isEmpty) continue
+            lastVisible = i
+
             val caption = "Page ${i + 1} of ${pages.size}"
             val half = label.measureText(caption) / 2 + density * 9
             val y = rect.top * zoom - yOffset - 10 * density
             badge.set(width / 2f - half, y - badgeHeight, width / 2f + half, y)
-            decoration.color = if (palette.dark) palette.container else palette.canvas
-            decoration.setShadowLayer(density, 0f, 0f, palette.bezel)
-            canvas.drawRoundRect(badge, 6 * density, 6 * density, decoration)
+            canvas.drawRoundRect(badge, 6 * density, 6 * density, badgeFill)
+            canvas.drawRoundRect(badge, 6 * density, 6 * density, badgeBorder)
             canvas.drawText(caption, badge.centerX(), badge.centerY() - (label.ascent() + label.descent()) / 2, label)
+
             canvas.save()
             canvas.translate(-xOffset, -yOffset)
             canvas.scale(zoom, zoom)
-            decoration.color = Color.WHITE
-            decoration.setShadowLayer(9 * density, 0f, 4 * density, 0x29101828)
-            canvas.drawRect(rect, decoration)
-            decoration.clearShadowLayer()
+
+            // Lightweight drop-offset shadow (avoids setShadowLayer software blur overhead).
+            val drop = 2f * density / zoom
+            shadowRect.set(rect.left + drop * 0.5f, rect.top + drop, rect.right + drop * 0.5f, rect.bottom + drop)
+            canvas.drawRect(shadowRect, pageShadow)
+            canvas.drawRect(rect, pageFill)
+
             val bitmap = cache.get(i)
-            if (bitmap != null) canvas.drawBitmap(bitmap, null, rect, ink)
-            else canvas.drawText("Loading preview…", rect.centerX(), rect.centerY(), label)
-            decoration.style = Paint.Style.STROKE
-            decoration.strokeWidth = density / zoom
-            decoration.color = 0x24101828
-            canvas.drawRect(rect, decoration)
-            decoration.style = Paint.Style.FILL
+            if (bitmap != null) {
+                canvas.drawBitmap(bitmap, null, rect, ink)
+            } else {
+                drawPlaceholder(canvas, rect, i)
+            }
+
+            pageBorder.strokeWidth = density / zoom
+            canvas.drawRect(rect, pageBorder)
             canvas.restore()
-            val scale = minOf(zoom, sqrt(3_000_000f / (rect.width() * rect.height())))
-            val w = (rect.width() * scale).toInt().coerceAtLeast(1)
-            val h = (rect.height() * scale).toInt().coerceAtLeast(1)
+
+            val (w, h) = targetSize(rect)
             if (!requested && !rendering && !closed && !pinch.isInProgress &&
                 (bitmap == null || bitmap.width < w)) {
-                requested = true
-                render(i, w, h)
+                if (progressive) {
+                    val bytes = resolveProgressiveBytes(i)
+                    if (bytes != null) {
+                        requested = true
+                        renderProgressive(i, bytes, w, h)
+                    } else {
+                        ensurePageFetched(i)
+                    }
+                } else {
+                    requested = true
+                    renderFullPdf(i, w, h)
+                }
+            }
+        }
+
+        // Prefetch adjacent page (lastVisible + 1) once visible pages are satisfied.
+        val next = lastVisible + 1
+        if (!requested && !rendering && !closed && !pinch.isInProgress && next in pages.indices) {
+            val rect = pages[next]
+            if (!rect.isEmpty) {
+                val (w, h) = targetSize(rect)
+                val cached = cache.get(next)
+                if (cached == null || cached.width < w) {
+                    if (progressive) {
+                        val bytes = resolveProgressiveBytes(next)
+                        if (bytes != null) renderProgressive(next, bytes, w, h)
+                        else ensurePageFetched(next)
+                    } else {
+                        renderFullPdf(next, w, h)
+                    }
+                }
             }
         }
     }
 
-    private fun render(index: Int, w: Int, h: Int) {
+    private fun drawPlaceholder(canvas: Canvas, rect: RectF, index: Int) {
+        val padX = rect.width() * 0.1f
+        val barH = (rect.height() * 0.022f).coerceIn(6f, 18f)
+        val topStart = rect.top + rect.height() * 0.14f
+        val widths = floatArrayOf(0.52f, 0.80f, 0.76f, 0.68f, 0.80f, 0.44f)
+        for ((row, frac) in widths.withIndex()) {
+            val y = topStart + row * barH * 2.4f
+            if (y + barH > rect.bottom - rect.height() * 0.25f) break
+            skeletonRect.set(rect.left + padX, y, rect.left + padX + (rect.width() - 2 * padX) * frac, y + barH)
+            canvas.drawRoundRect(skeletonRect, barH / 2f, barH / 2f, skeletonBar)
+        }
+        val text = if (index in failedPages) "Couldn’t load page ${index + 1}" else "Loading page ${index + 1}…"
+        canvas.drawText(text, rect.centerX(), rect.centerY() + rect.height() * 0.12f, label)
+    }
+
+    private fun targetSize(rect: RectF): Pair<Int, Int> {
+        val scale = minOf(zoom, sqrt(3_000_000f / (rect.width() * rect.height()).coerceAtLeast(1f)))
+        val w = (rect.width() * scale).toInt().coerceAtLeast(1)
+        val h = (rect.height() * scale).toInt().coerceAtLeast(1)
+        return w to h
+    }
+
+    private fun resolveProgressiveBytes(index: Int): ByteArray? {
+        pageBytes[index]?.let { return it }
+        val fromCache = getCachedPage?.invoke(index)
+        if (fromCache != null) {
+            pageBytes[index] = fromCache
+            return fromCache
+        }
+        return null
+    }
+
+    private fun ensurePageFetched(index: Int) {
+        if (closed || index in fetchingPages || index in failedPages) return
+        val fetcher = fetchPage ?: return
+        fetchingPages.add(index)
+        val rid = fetcher(index) { bytes ->
+            if (closed) return@fetcher
+            fetchingPages.remove(index)
+            inFlightRids.remove(index)
+            if (bytes != null) {
+                pageBytes[index] = bytes
+            } else {
+                failedPages.add(index)
+            }
+            invalidate()
+        }
+        if (rid > 0L) inFlightRids[index] = rid
+    }
+
+    private fun renderPageToRgb565(page: PdfRenderer.Page, w: Int, h: Int): Bitmap {
+        var scratch = renderScratch
+        if (scratch == null || scratch.isRecycled || scratch.width != w || scratch.height != h) {
+            scratch?.recycle()
+            scratch = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            renderScratch = scratch
+        }
+        scratch.eraseColor(Color.WHITE)
+        page.render(scratch, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+        val rgb = Bitmap.createBitmap(w, h, Bitmap.Config.RGB_565)
+        Canvas(rgb).drawBitmap(scratch, 0f, 0f, null)
+        return rgb
+    }
+
+    private fun renderFullPdf(index: Int, w: Int, h: Int) {
         rendering = true
         worker.execute {
             val image = runCatching {
-                pdf.openPage(index).use { page ->
-                    Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also {
-                        it.eraseColor(Color.WHITE)
-                        page.render(it, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                val renderer = pdf ?: return@runCatching null
+                renderer.openPage(index).use { page -> renderPageToRgb565(page, w, h) }
+            }.getOrNull()
+            post {
+                if (closed) return@post
+                rendering = false
+                if (image == null) return@post failed()
+                publishBitmap(index, image)
+            }
+        }
+    }
+
+    private fun renderProgressive(index: Int, bytes: ByteArray, w: Int, h: Int) {
+        val dir = pdfCacheDir ?: return
+        rendering = true
+        worker.execute {
+            val image = runCatching {
+                createUnlinkedPdfFd(dir, bytes).use { fd ->
+                    PdfRenderer(fd).use { renderer ->
+                        require(renderer.pageCount >= 1)
+                        renderer.openPage(0).use { page -> renderPageToRgb565(page, w, h) }
                     }
                 }
             }.getOrNull()
             post {
                 if (closed) return@post
                 rendering = false
-                if (image == null) return@post failed()
-                cache.put(index, image)
-                if (firstRender) {
-                    firstRender = false
-                    contentDescription = "Document, ${pages.size} pages"
-                    ready()
+                if (image == null) {
+                    if (index == 0) failed() else {
+                        failedPages.add(index)
+                        invalidate()
+                    }
+                    return@post
                 }
-                invalidate()
+                publishBitmap(index, image)
             }
         }
     }
 
-    private fun move(x: Float, y: Float) {
+    private fun publishBitmap(index: Int, image: Bitmap) {
+        cache.put(index, image)
+        if (firstRender) {
+            firstRender = false
+            contentDescription = "Document, ${pages.size} pages"
+            ready()
+        }
+        invalidate()
+    }
+
+    private fun move(x: Float, y: Float, animate: Boolean = false) {
         xOffset = x.coerceIn(0f, maxX)
         yOffset = y.coerceIn(0f, maxY)
-        invalidate()
+        if (animate) postInvalidateOnAnimation() else invalidate()
     }
 
     private fun scale(value: Float, x: Float, y: Float) {
@@ -214,7 +449,9 @@ internal class PageReader(context: Context, descriptor: ParcelFileDescriptor,
     })
 
     override fun computeScroll() {
-        if (fling.computeScrollOffset()) move(fling.currX.toFloat(), fling.currY.toFloat())
+        if (fling.computeScrollOffset()) {
+            move(fling.currX.toFloat(), fling.currY.toFloat(), animate = true)
+        }
     }
 
     override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
@@ -246,8 +483,20 @@ internal class PageReader(context: Context, descriptor: ParcelFileDescriptor,
 
     override fun onDetachedFromWindow() {
         closed = true
+        val cancel = cancelRequest
+        if (cancel != null) {
+            for (rid in inFlightRids.values) cancel(rid)
+        }
+        inFlightRids.clear()
+        fetchingPages.clear()
+        pageBytes.clear()
         cache.evictAll()
-        worker.execute { if (::pdf.isInitialized) pdf.close() }
+        worker.execute {
+            runCatching { pdf?.close() }
+            pdf = null
+            renderScratch?.recycle()
+            renderScratch = null
+        }
         worker.shutdown()
         super.onDetachedFromWindow()
     }

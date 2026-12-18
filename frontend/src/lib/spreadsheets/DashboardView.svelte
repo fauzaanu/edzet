@@ -540,7 +540,7 @@
                 />
 
                 <!-- Threshold tick marks -->
-                {#each g.thresholds as th (th.value)}
+                {#each g.thresholds as th, i (`${th.value}:${th.label}:${i}`)}
                   {@const pOuter = polarPoint(cx, cy, r + 9, th.ratio)}
                   {@const pInner = polarPoint(cx, cy, r - 9, th.ratio)}
                   <line

@@ -307,8 +307,9 @@ func writeChartGroups(out *bufio.Writer, sheet string, c Chart, p *ChartPreview)
 		fmt.Fprintf(out, `<c:valAx><c:axId val="%d"/>`, y)
 		writeScaleLimits(out, c.Scale)
 		fmt.Fprintf(out, `<c:axPos val="%s"/>`, side)
-		writeScaleFormat(out, c)
+		writeScaleGridlines(out, c)
 		writeChartTitle(out, title)
+		writeScaleNumFmt(out, c)
 		fmt.Fprintf(out, `<c:crossAx val="%d"/><c:crosses val="%s"/><c:crossBetween val="between"/></c:valAx>`, x, cross)
 	}
 }

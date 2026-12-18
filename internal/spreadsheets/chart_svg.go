@@ -34,9 +34,31 @@ func (s *chartSVG) add(format string, args ...any) {
 	}
 }
 
+func stripInvalidXMLRunes(v string) string {
+	clean := true
+	for _, r := range v {
+		if (r < 0x20 && r != '\t' && r != '\n' && r != '\r') || r == 0xFFFE || r == 0xFFFF {
+			clean = false
+			break
+		}
+	}
+	if clean {
+		return v
+	}
+	var out strings.Builder
+	out.Grow(len(v))
+	for _, r := range v {
+		if (r < 0x20 && r != '\t' && r != '\n' && r != '\r') || r == 0xFFFE || r == 0xFFFF {
+			continue
+		}
+		out.WriteRune(r)
+	}
+	return out.String()
+}
+
 func svgText(v string) string {
 	var b bytes.Buffer
-	_ = xml.EscapeText(&b, []byte(v))
+	_ = xml.EscapeText(&b, []byte(stripInvalidXMLRunes(v)))
 	return b.String()
 }
 
@@ -199,7 +221,7 @@ func ChartSVG(chart Chart, p *ChartPreview) ([]byte, error) {
 	}
 	entries := len(p.columns)
 	if chart.Type == "pie" || chart.Type == "doughnut" {
-		if *p.Denominator == 0 {
+		if p.Denominator == nil || *p.Denominator == 0 {
 			return nil, fmt.Errorf("pie total is zero, include a positive value")
 		}
 		entries = p.Included
@@ -358,9 +380,23 @@ func (s *chartSVG) pie(p *ChartPreview) {
 // overflow the span or underflow the step, so fall back to the endpoints.
 func chartTicks(lo, hi float64) []float64 {
 	if lo == hi {
-		hi = 1
+		if lo == 0 {
+			hi = 1
+		} else {
+			delta := max(1.0, math.Abs(lo)*0.1)
+			if math.IsInf(lo-delta, 0) || math.IsInf(hi+delta, 0) {
+				return []float64{lo, hi}
+			}
+			lo, hi = lo-delta, hi+delta
+		}
+	}
+	if lo > hi {
+		lo, hi = hi, lo
 	}
 	raw := (hi - lo) / 5
+	if !(raw > 0) || math.IsNaN(raw) || math.IsInf(raw, 0) {
+		return []float64{lo, hi}
+	}
 	magnitude := math.Pow(10, math.Floor(math.Log10(raw)))
 	for _, factor := range []float64{1, 2, 2.5, 5, 10} {
 		step := factor * magnitude
@@ -385,7 +421,16 @@ func (s *chartSVG) cartesian(p *ChartPreview) {
 	ticks := chartTicks(min(0, *p.Min), max(0, *p.Max))
 	lo, hi := ticks[0], ticks[len(ticks)-1]
 	scale := math.Max(-lo, hi)
-	y := func(v float64) float64 { return 390 - 280*(v/scale-lo/scale)/(hi/scale-lo/scale) }
+	y := func(v float64) float64 {
+		if scale == 0 || hi == lo {
+			return 390
+		}
+		denom := hi/scale - lo/scale
+		if denom == 0 || math.IsNaN(denom) || math.IsInf(denom, 0) {
+			return 390
+		}
+		return 390 - 280*(v/scale-lo/scale)/denom
+	}
 	if p.Scale != nil {
 		y = func(v float64) float64 { return 390 - 280*p.Scale.Position(v) }
 		s.valueAxis(p.Scale, y, false, 812)

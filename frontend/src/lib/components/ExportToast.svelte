@@ -36,7 +36,7 @@
 
   function shortcuts(event: KeyboardEvent) {
     if (event.key === 'Escape' && !event.defaultPrevented && !event.isComposing &&
-        !document.querySelector('dialog:modal')) dismiss()
+        !document.querySelector('dialog:modal, :popover-open')) dismiss()
   }
 
   async function launch(action: (path: string) => PromiseLike<void>) {
@@ -84,13 +84,13 @@
 
 <style>
   .toast {
-    position: absolute;
-    z-index: 4;
-    inset-block-end: 40px;
-    inset-inline-end: 16px;
+    position: relative;
+    flex: none;
+    align-self: flex-end;
+    pointer-events: auto;
     inline-size: max-content;
-    min-inline-size: min(18rem, calc(100% - 32px));
-    max-inline-size: min(24rem, calc(100% - 32px));
+    min-inline-size: min(18rem, 100%);
+    max-inline-size: min(24rem, 100%);
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
     align-items: center;

@@ -267,30 +267,44 @@ func analyzeKaplanMeier(ctx context.Context, s AnalysisSpec, d *analysisData) ([
 		if !ok {
 			continue
 		}
-		label := "all"
+		key := "all"
+		display := "all"
 		if groupCol != "" {
 			gv := d.fields[groupCol][i]
-			if statsCategory(gv) == nil {
+			cat := statsCategory(gv)
+			if cat == nil {
 				continue
 			}
-			label = gv.String()
+			key = *cat
+			display = gv.String()
 		}
 		totalN++
 		if totalN > kmMaxN {
 			return nil, nil, fmt.Errorf("kaplan_meier supports at most %d complete observations", kmMaxN)
 		}
 		totalEvents += eVal
-		b := byLabel[label]
+		b := byLabel[key]
 		if b == nil {
 			if len(buckets) >= kmMaxStrata {
 				return nil, nil, fmt.Errorf("kaplan_meier supports at most %d strata", kmMaxStrata)
 			}
-			b = &stratumBucket{label: label}
-			byLabel[label] = b
+			b = &stratumBucket{label: display}
+			byLabel[key] = b
 			buckets = append(buckets, b)
 		}
 		b.obs = append(b.obs, kmObs{time: tVal, event: eVal, row: row})
 		b.rows = append(b.rows, row)
+	}
+	if len(buckets) > 1 {
+		displayCount := make(map[string]int, len(buckets))
+		for _, b := range buckets {
+			displayCount[b.label]++
+		}
+		for key, b := range byLabel {
+			if displayCount[b.label] > 1 {
+				b.label = key
+			}
+		}
 	}
 	if totalN == 0 {
 		return nil, nil, errors.New("no complete survival observations")
@@ -811,7 +825,7 @@ func analyzeCox(ctx context.Context, s AnalysisSpec, d *analysisData) ([]Analysi
 		if variance > 0 {
 			sd = math.Sqrt(variance)
 		}
-		if !(sd > 1e-15*max(1.0, math.Abs(mean))) {
+		if !isNonConstantSD(sd, mean) {
 			return nil, nil, fmt.Errorf("covariate %s has zero variance and cannot be included in Cox regression", predCols[j])
 		}
 		sds[j] = sd
@@ -840,7 +854,7 @@ func analyzeCox(ctx context.Context, s AnalysisSpec, d *analysisData) ([]Analysi
 	}
 
 	beta := make([]float64, p)
-	nullLL, _, _, err := coxEval(obs, blocks, beta, opt.Ties, false)
+	nullLL, _, _, err := coxEval(ctx, obs, blocks, beta, opt.Ties, false)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -857,7 +871,7 @@ func analyzeCox(ctx context.Context, s AnalysisSpec, d *analysisData) ([]Analysi
 			return nil, nil, err
 		}
 		iters = iter
-		llCur, sc, inf, err := coxEval(obs, blocks, beta, opt.Ties, true)
+		llCur, sc, inf, err := coxEval(ctx, obs, blocks, beta, opt.Ties, true)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -893,10 +907,16 @@ func analyzeCox(ctx context.Context, s AnalysisSpec, d *analysisData) ([]Analysi
 		accepted := false
 		nextLL := ll
 		for range 25 {
+			if err := ctx.Err(); err != nil {
+				return nil, nil, err
+			}
 			for j := range p {
 				cand[j] = beta[j] + step*delta[j]
 			}
-			cLL, _, _, cErr := coxEval(obs, blocks, cand, opt.Ties, false)
+			cLL, _, _, cErr := coxEval(ctx, obs, blocks, cand, opt.Ties, false)
+			if cErr != nil && ctx.Err() != nil {
+				return nil, nil, cErr
+			}
 			if cErr == nil && !math.IsNaN(cLL) && !math.IsInf(cLL, 0) && cLL >= ll-1e-12*max(1.0, math.Abs(ll)) {
 				nextLL = cLL
 				accepted = true
@@ -921,7 +941,7 @@ func analyzeCox(ctx context.Context, s AnalysisSpec, d *analysisData) ([]Analysi
 	}
 
 	// Re-evaluate final logLik, score, and information matrix at converged beta.
-	ll, _, info, err = coxEval(obs, blocks, beta, opt.Ties, true)
+	ll, _, info, err = coxEval(ctx, obs, blocks, beta, opt.Ties, true)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -952,16 +972,22 @@ func analyzeCox(ctx context.Context, s AnalysisSpec, d *analysisData) ([]Analysi
 		if logP > 0 {
 			logP = 0
 		}
+		hr := math.Exp(beta[j])
+		hrLower := math.Exp(beta[j] - zCrit*se)
+		hrUpper := math.Exp(beta[j] + zCrit*se)
+		if math.IsNaN(hr) || math.IsInf(hr, 0) || math.IsNaN(hrLower) || math.IsInf(hrLower, 0) || math.IsNaN(hrUpper) || math.IsInf(hrUpper, 0) {
+			return nil, nil, fmt.Errorf("covariate %s hazard ratio overflows float64 (beta=%.4g); rescale covariate %s to larger units", name, beta[j], name)
+		}
 		terms[j] = CoxTerm{
 			Term:        name,
 			Coef:        beta[j],
-			HazardRatio: math.Exp(beta[j]),
+			HazardRatio: hr,
 			SE:          se,
 			WaldZ:       z,
 			PValue:      math.Exp(logP),
 			LogP:        logP,
-			HRLower:     math.Exp(beta[j] - zCrit*se),
-			HRUpper:     math.Exp(beta[j] + zCrit*se),
+			HRLower:     hrLower,
+			HRUpper:     hrUpper,
 		}
 	}
 
@@ -1015,12 +1041,11 @@ func analyzeCox(ctx context.Context, s AnalysisSpec, d *analysisData) ([]Analysi
 	missing := d.rows - nComplete
 	out := make([]AnalysisRow, p)
 	for j, term := range terms {
-		hr := term.HazardRatio
 		row := AnalysisRow{
 			Field:      term.Term,
 			Other:      timeCol,
 			Metric:     "hazardRatio",
-			Estimate:   &hr,
+			Estimate:   fptr(term.HazardRatio),
 			Count:      nComplete,
 			Missing:    missing,
 			Status:     "ok",
@@ -1036,7 +1061,7 @@ func analyzeCox(ctx context.Context, s AnalysisSpec, d *analysisData) ([]Analysi
 
 // coxEval evaluates the Cox partial log-likelihood, score vector, and negative Hessian
 // in O(n p^2) via a dynamically shifted backward risk-set scan (overflow- and underflow-free).
-func coxEval(obs []coxObs, blocks []coxBlock, beta []float64, ties string, needDeriv bool) (ll float64, score []float64, info [][]float64, err error) {
+func coxEval(ctx context.Context, obs []coxObs, blocks []coxBlock, beta []float64, ties string, needDeriv bool) (ll float64, score []float64, info [][]float64, err error) {
 	p := len(beta)
 	var llSum statsSum
 	var scoreSum []statsSum
@@ -1066,6 +1091,9 @@ func coxEval(obs []coxObs, blocks []coxBlock, beta []float64, ties string, needD
 	shift := math.Inf(-1)
 
 	for bi := len(blocks) - 1; bi >= 0; bi-- {
+		if (len(blocks)-1-bi)%256 == 0 && ctx.Err() != nil {
+			return 0, nil, nil, ctx.Err()
+		}
 		blk := blocks[bi]
 		m := blk.end - blk.start
 		if cap(etaBlock) < m {
@@ -1356,7 +1384,11 @@ func computeSchoenfeldPH(ctx context.Context, obs []coxObs, blocks []coxBlock, p
 			dk := float64(blk.events)
 			for r := range blk.events {
 				frac := float64(r) / dk
-				invD := 1.0 / (s0 - frac*d0)
+				denom := s0 - frac*d0
+				if !(denom > 0) || math.IsNaN(denom) || math.IsInf(denom, 0) {
+					return nil, nil, errors.New("degenerate risk set in Schoenfeld Efron tie calculation")
+				}
+				invD := 1.0 / denom
 				for a := range p {
 					xbar[a] += (s1[a] - frac*d1[a]) * invD / dk
 				}

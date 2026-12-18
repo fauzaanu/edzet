@@ -202,7 +202,7 @@
 
 <style>
   .document-view {
-    flex: none; inline-size: 84px; min-block-size: 24px; padding: 2px 5px;
+    flex: none; min-inline-size: 96px; min-block-size: 24px; padding-block: 2px; padding-inline: 8px 26px;
     font: inherit; font-weight: 500; color: var(--ink); background-color: var(--pill);
     border: 1px solid var(--line); border-radius: var(--r-control);
   }

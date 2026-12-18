@@ -42,9 +42,9 @@ class IntegrationChatTest {
                 })
                 fun reply(payload: JSONObject) {
                     check(remote.busy)
-                    Remote::class.java.getDeclaredMethod("receive", JSONObject::class.java).apply {
+                    Remote::class.java.getDeclaredMethod("receive", Reply::class.java).apply {
                         isAccessible = true
-                    }.invoke(remote, payload.put("ok", true))
+                    }.invoke(remote, Reply(payload.put("ok", true)))
                 }
                 val prompt = "Create a document about business types in Maldives law"
                 val model = "GPT-6.3-Astra"

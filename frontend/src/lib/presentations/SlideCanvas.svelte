@@ -61,6 +61,22 @@
   // Locking (an AI run, a switch) ends typing; every keystroke is already saved.
   $effect(() => { if (disabled && editing) stopEditing() })
 
+  // Leaving the stage + format bar pair ends inline editing even when focus
+  // moved from the textarea into a format bar input or select first.
+  $effect(() => {
+    if (!editing) return
+    const onFocusOut = (event: FocusEvent) => {
+      const formatBar = stage?.closest('.deck-workspace')?.querySelector<HTMLElement>('.format-bar') ?? null
+      const target = event.target as HTMLElement | null
+      const next = event.relatedTarget as HTMLElement | null
+      if (!target || (!stage?.contains(target) && !formatBar?.contains(target))) return
+      if (next && (stage?.contains(next) || formatBar?.contains(next))) return
+      stopEditing()
+    }
+    document.addEventListener('focusout', onFocusOut)
+    return () => document.removeEventListener('focusout', onFocusOut)
+  })
+
   function stopEditing() {
     editing = null
   }
@@ -82,15 +98,20 @@
     } else stage?.querySelector<HTMLInputElement>('.cell-grid input')?.focus()
   }
 
-  type Drag = { id: string; handle: Handle | 'move'; startX: number; startY: number; box: { x: number; y: number; w: number; h: number }; moved: boolean }
+  type Drag = { pointerId: number; id: string; handle: Handle | 'move'; startX: number; startY: number; box: { x: number; y: number; w: number; h: number }; moved: boolean }
   let drag: Drag | null = null
   let dragPreview = $state<{ id: string; x: number; y: number; w: number; h: number } | null>(null)
+
+  function cancelDrag() {
+    drag = null
+    dragPreview = null
+  }
 
   const displayBox = (el: { id: string; x: number; y: number; w: number; h: number }) =>
     dragPreview && dragPreview.id === el.id ? dragPreview : el
 
   function pointerDown(event: PointerEvent) {
-    if (disabled || event.button !== 0) return
+    if (disabled || event.button !== 0 || drag) return
     const target = event.target as HTMLElement
     if (target.closest('textarea, input, button, audio, video, .cell-grid')) return
     const handle = target.closest<HTMLElement>('[data-handle]')?.dataset.handle as Handle | undefined
@@ -105,7 +126,7 @@
     editor.selected = id
     const el = elements.find(item => item.id === id)
     if (!el || editing === id) return
-    drag = { id, handle: handle ?? 'move', startX: event.clientX, startY: event.clientY, box: { x: el.x, y: el.y, w: el.w, h: el.h }, moved: false }
+    drag = { pointerId: event.pointerId, id, handle: handle ?? 'move', startX: event.clientX, startY: event.clientY, box: { x: el.x, y: el.y, w: el.w, h: el.h }, moved: false }
     dragPreview = null
     ;(event.currentTarget as HTMLElement).setPointerCapture(event.pointerId)
     stage?.focus({ preventScroll: true })
@@ -113,7 +134,7 @@
   }
 
   function pointerMove(event: PointerEvent) {
-    if (!drag) return
+    if (!drag || drag.pointerId !== event.pointerId) return
     const dx = (event.clientX - drag.startX) / scale
     const dy = (event.clientY - drag.startY) / scale
     if (!drag.moved && Math.hypot(dx, dy) < 2 / scale) return
@@ -134,11 +155,11 @@
   }
 
   function pointerUp(event: PointerEvent) {
+    if (!drag || drag.pointerId !== event.pointerId) return
     const activeDrag = drag
     const preview = dragPreview
-    drag = null
-    dragPreview = null
-    if (activeDrag?.moved && preview && event.type === 'pointerup') {
+    cancelDrag()
+    if (activeDrag.moved && preview && event.type === 'pointerup') {
       editor.updateElement(activeDrag.id, { x: preview.x, y: preview.y, w: preview.w, h: preview.h }, 'geometry')
     }
   }
@@ -158,6 +179,7 @@
   }
 
   function editKeys(event: KeyboardEvent) {
+    if (event.isComposing || event.keyCode === 229) return
     if (event.key === 'Escape') {
       event.preventDefault()
       event.stopPropagation()
@@ -169,10 +191,13 @@
   const px = (value: number) => value * scale + 'px'
 </script>
 
+<svelte:window onblur={cancelDrag} />
+
 <!-- The canvas: the rendered slide with a selection layer drawn over it. -->
 <div class="canvas-frame" style:inline-size={width + 'px'} style:block-size={size[1] * scale + 'px'}>
   <div class="stage" bind:this={stage} tabindex="-1" role="application" aria-label="Slide canvas" aria-roledescription="slide editor"
-    onpointerdown={pointerDown} onpointermove={pointerMove} onpointerup={pointerUp} onpointercancel={pointerUp} ondblclick={doubleClick}>
+    onpointerdown={pointerDown} onpointermove={pointerMove} onpointerup={pointerUp} onpointercancel={pointerUp}
+    onlostpointercapture={event => { if (drag?.pointerId === event.pointerId) cancelDrag() }} ondblclick={doubleClick}>
     <div class="slide-scale" style:transform={`scale(${scale})`}>
       {#if view && slideFrame}
         <div class="ez-slide" style={slideFrame.style}>

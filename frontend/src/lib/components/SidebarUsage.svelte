@@ -258,8 +258,11 @@
 
 <style>
   .sidebar-usage {
-    flex: none;
+    flex: 0 1 auto;
+    display: flex;
+    flex-direction: column;
     min-inline-size: 0;
+    min-block-size: 0;
     container: usage / inline-size;
     padding: 8px;
     border-block-start: 1px solid var(--line);
@@ -268,14 +271,16 @@
   .usage-panel {
     display: flex;
     flex-direction: column;
-    max-block-size: 52vh;
+    flex: 0 1 auto;
+    min-block-size: 0;
+    max-block-size: clamp(38px, calc(100vh - 240px), 52vh);
     padding: 3px;
     background: var(--paper);
     box-shadow: var(--raise-1);
     border-radius: var(--r-control);
   }
-  .usage-scroll { overflow-y: auto; overscroll-behavior: contain; }
-  .summary { max-block-size: 26vh; }
+  .usage-scroll { flex: 0 1 auto; min-block-size: 0; overflow-y: auto; overscroll-behavior: contain; }
+  .summary { max-block-size: min(26vh, max(56px, calc(100vh - 290px))); }
   .summary .status { padding: 4px 7px 7px; }
   .sidebar-usage .usage-trigger {
     flex: 1;
@@ -378,7 +383,7 @@
     border-radius: var(--r-control);
   }
   .sidebar-usage .provider-name {
-    max-inline-size: calc(100% - 24px);
+    max-inline-size: 100%;
     white-space: normal;
     overflow-wrap: anywhere;
   }

@@ -5,6 +5,8 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
+	"hash/fnv"
 	"time"
 
 	"edzet/internal/model"
@@ -57,7 +59,7 @@ type sidebarRow struct {
 }
 
 func (s *Session) sidebar(ctx context.Context, req command, read SidebarReader) []byte {
-	if read == nil || req != (command{request: request{Op: "sidebar", ProjectID: s.projectID}}) {
+	if read == nil || !req.onlySidebarFields(s.projectID) {
 		return failure("invalid")
 	}
 	if _, ok := s.active(ctx); !ok {
@@ -71,8 +73,8 @@ func (s *Session) sidebar(ctx context.Context, req command, read SidebarReader) 
 	if poll.Err() != nil || len(raw) > 256<<10 || json.Unmarshal(raw, &rows) != nil || rows == nil {
 		return failure("unavailable")
 	}
-	// Re-resolve membership and revision after the asynchronous UI response.
-	docs, err := s.workspace.ListProjectDocuments(ctx, s.projectID)
+	// Re-resolve membership and revision without loading full document bodies.
+	docs, err := s.workspace.ListProjectDocumentSummaries(ctx, s.projectID)
 	if err != nil {
 		return failure("unavailable")
 	}
@@ -80,7 +82,19 @@ func (s *Session) sidebar(ctx context.Context, req command, read SidebarReader) 
 	if _, ok := s.active(ctx); !ok || (allowed && !s.allowed()) {
 		return failure("denied")
 	}
-	return encode(map[string]any{"ok": true, "projectId": s.projectID, "rows": out})
+	rev := sidebarRev(s.projectID, out)
+	if req.Rev != "" && req.Rev == rev {
+		return encode(map[string]any{"ok": true, "unchanged": true, "rev": rev})
+	}
+	return encode(map[string]any{"ok": true, "projectId": s.projectID, "rev": rev, "rows": out})
+}
+
+func sidebarRev(projectID string, rows []sidebarRow) string {
+	h := fnv.New64a()
+	_, _ = h.Write([]byte(projectID))
+	raw, _ := json.Marshal(rows)
+	_, _ = h.Write(raw)
+	return fmt.Sprintf("%016x", h.Sum64())
 }
 
 func sidebarRows(project string, docs []model.Document, rows []sidebarRow, actions bool, now int64) []sidebarRow {

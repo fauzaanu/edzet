@@ -49,6 +49,8 @@
   import { hasHoverLookupModifier, isAltKeyEvent, isHoverLookupHotkey, resolveDhivehiHoverMode, shouldDismissHoverOnKeydown } from './hoverLookup'
   import { studio } from '../stores/workspace.svelte'
   import { layout as workspaceLayout } from '../stores/layout.svelte'
+  import { browserFeature } from '../browser/feature.svelte'
+  import { browserStore } from '../stores/browser.svelte'
 
   let { documentId, documentVersion = 0, title = '', value, layout = null, direction = 'auto', oninput, onsetup, ondesign, onoutline, label, disabled = false, toolsOpen = false }: {
     documentId: string
@@ -1870,6 +1872,12 @@
     anchor = null
   }
 
+  const bubbleOpen = $derived(!!anchor && (!toolsOpen || plugins.selectionActions.length > 0))
+  $effect(() => {
+    if (!bubbleOpen || !browserFeature.enabled) return
+    return untrack(() => browserStore.pushOverlay())
+  })
+
   function positionBubble() {
     const sel = canvas?.selectionSnapshot()
     const start = sel?.start
@@ -1887,9 +1895,10 @@
     // The margin mark follows the first selected line.
     const origin = canvas.node.parentElement!.getBoundingClientRect().top
     selectionTop = all[0] ? all[0].top - origin + (all[0].height - 22) / 2 : null
-    const rects = all.map(rect => new DOMRect(
-      rect.left - canvas.node.scrollLeft, rect.top - canvas.node.scrollTop, rect.width, rect.height,
-    )).filter(rect => rect.bottom > Math.max(0, pane?.top ?? 0) && rect.top < Math.min(viewportHeight, pane?.bottom ?? viewportHeight))
+    // Range.getClientRects() already returns viewport-relative coordinates reflecting scroll.
+    const rects = all.filter(
+      rect => rect.bottom > Math.max(0, pane?.top ?? 0) && rect.top < Math.min(viewportHeight, pane?.bottom ?? viewportHeight),
+    )
     const first = rects[0]
     if (!first) {
       anchor = null
@@ -2810,7 +2819,74 @@
       : []),
   ])
   let diagnostic = $state<number | null>(null)
+  let diagnosticEl = $state<HTMLDivElement>()
   const emptyDecorations: PlacedDecoration[] = []
+
+  $effect(() => {
+    if (diagnostic === null || !browserFeature.enabled) return
+    return untrack(() => browserStore.pushOverlay())
+  })
+
+  function positionDiagnostic() {
+    const surface = diagnosticEl
+    if (diagnostic === null || !surface) return
+    const noteEl = writingBody?.querySelector<HTMLElement>('[data-block-start="' + diagnostic + '"] .margin-note')
+    if (!noteEl) {
+      diagnostic = null
+      return
+    }
+    const edge = 8
+    const gap = 6
+    const vw = document.documentElement.clientWidth || window.innerWidth
+    const vh = document.documentElement.clientHeight || window.innerHeight
+    const rect = noteEl.getBoundingClientRect()
+    if (rect.bottom <= 0 || rect.top >= vh || rect.right <= 0 || rect.left >= vw) {
+      diagnostic = null
+      return
+    }
+    const content = surface.firstElementChild
+    const style = getComputedStyle(surface)
+    const padY = (parseFloat(style.paddingTop) || 0) + (parseFloat(style.paddingBottom) || 0)
+    const needed = content ? content.getBoundingClientRect().height + padY : surface.scrollHeight
+    const width = Math.min(surface.getBoundingClientRect().width || 320, Math.max(0, vw - 2 * edge))
+    const rtl = resolvedDocumentDirection === 'rtl'
+    const preferredLeft = rtl ? rect.left : rect.right - width
+    const left = Math.max(edge, Math.min(preferredLeft, vw - width - edge))
+    const below = Math.max(0, vh - edge - Math.max(edge, rect.bottom + gap))
+    const above = Math.max(0, Math.min(vh - edge, rect.top - gap) - edge)
+    const placeAbove = needed > below && above > below
+    const maxH = Math.max(0, placeAbove ? above : below)
+    surface.style.left = left + 'px'
+    surface.style.maxBlockSize = maxH + 'px'
+    if (placeAbove) {
+      surface.style.bottom = (vh - Math.min(vh - edge, rect.top - gap)) + 'px'
+      surface.style.top = 'auto'
+    } else {
+      surface.style.top = Math.max(edge, rect.bottom + gap) + 'px'
+      surface.style.bottom = 'auto'
+    }
+  }
+
+  $effect(() => {
+    const surface = diagnosticEl
+    if (diagnostic === null || !surface) return
+    void resolvedDocumentDirection
+    positionDiagnostic()
+    const observer = new ResizeObserver(positionDiagnostic)
+    if (writingBody) observer.observe(writingBody)
+    observer.observe(surface)
+    const onScroll = (event: Event) => {
+      if (event.target instanceof Node && surface.contains(event.target)) return
+      positionDiagnostic()
+    }
+    window.addEventListener('resize', positionDiagnostic)
+    window.addEventListener('scroll', onScroll, true)
+    return () => {
+      observer.disconnect()
+      window.removeEventListener('resize', positionDiagnostic)
+      window.removeEventListener('scroll', onScroll, true)
+    }
+  })
 
   // O(B + D log D) sweep-line index mapping each block slot to its overlapping decorations.
   const decorationsBySlot = $derived.by(() => {
@@ -3044,27 +3120,31 @@
     aria-label={items.length + (items.length === 1 ? ' note' : ' notes') + ', ' + severityLabel[severity]} title={summary}
     onpointerdown={event => event.preventDefault()} onmousedown={event => event.preventDefault()}
     onclick={event => { event.stopPropagation(); diagnostic = diagnostic === block.start ? null : block.start }}
-    onkeydown={event => event.stopPropagation()}>
+    onkeydown={event => { if (event.key === 'Escape') closeDiagnostic(event); event.stopPropagation() }}>
     <Icon size={13} strokeWidth={2} />
   </button>
   {#if diagnostic === block.start}
     <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions (Clicks are only stopped from reaching the block; the buttons inside are the controls.) -->
     <div class="diagnostic" role="dialog" tabindex="-1" aria-label="Notes" dir="ltr" lang="en"
-      onclick={event => event.stopPropagation()} onkeydown={event => event.stopPropagation()}>
-      {#each items as item (item.id)}
-        <div class="diagnostic-item" data-severity={item.severity}>
-          <strong>{severityLabel[item.severity]}</strong>
-          {#if item.message}<p dir="auto">{item.message}</p>{/if}
-          {#if item.fixes?.length}
-            <div class="diagnostic-fixes">
-              {#each item.fixes as fix, index (index)}
-                <button type="button" class="ghost" disabled={disabled || slipBusy}
-                  title={'Replace with “' + fix.text + '”'} onclick={() => applyFix(item, fix)}>{fix.label}</button>
-              {/each}
-            </div>
-          {/if}
-        </div>
-      {/each}
+      popover="manual" use:showInTopLayer bind:this={diagnosticEl}
+      onclick={event => event.stopPropagation()}
+      onkeydown={event => { if (event.key === 'Escape') closeDiagnostic(event); event.stopPropagation() }}>
+      <div class="diagnostic-list">
+        {#each items as item (item.id)}
+          <div class="diagnostic-item" data-severity={item.severity}>
+            <strong>{severityLabel[item.severity]}</strong>
+            {#if item.message}<p dir="auto">{item.message}</p>{/if}
+            {#if item.fixes?.length}
+              <div class="diagnostic-fixes">
+                {#each item.fixes as fix, index (index)}
+                  <button type="button" class="ghost" disabled={disabled || slipBusy}
+                    title={'Replace with “' + fix.text + '”'} onclick={() => applyFix(item, fix)}>{fix.label}</button>
+                {/each}
+              </div>
+            {/if}
+          </div>
+        {/each}
+      </div>
     </div>
   {/if}
 {/snippet}
@@ -3172,7 +3252,7 @@
         rtl={activeBlockDirection === 'rtl'} onpick={pickSuggestion}
         onactive={index => { if (suggester) suggester = { ...suggester, active: index } }} />
     {/if}
-    {#if anchor && (!toolsOpen || plugins.selectionActions.length)}
+    {#if bubbleOpen && anchor}
       <div class="format-bubble" role="group" aria-label={t('formatText')}
         popover="manual" use:showInTopLayer bind:this={bubble} bind:offsetWidth={bubbleWidth} bind:offsetHeight={bubbleHeight}
         style:left={Math.max(8, Math.min(anchor.x - bubbleWidth / 2, viewportWidth - bubbleWidth - 8)) + 'px'}
@@ -3564,6 +3644,11 @@
     cursor: pointer;
   }
   .writing-body[dir='rtl'] .margin-note { right: auto; left: -22px; }
+  /* Match .margin-mark on narrow desks so the note stays clear of the paper's edge. */
+  @container desk (max-width: 520px) {
+    .margin-note { right: -18px; inline-size: 18px; }
+    .writing-body[dir='rtl'] .margin-note { right: auto; left: -18px; }
+  }
   .margin-note[data-severity='warning'] { color: var(--warning, var(--ink)); }
   .margin-note[data-severity='error'] { color: var(--danger); }
   .margin-note:hover { background: var(--hover); }
@@ -3571,14 +3656,15 @@
   .margin-note:focus-visible { background-color: var(--selection); }
   .ai-glow > .margin-note { visibility: hidden; }
   .diagnostic {
-    position: absolute;
-    z-index: 5;
-    top: calc(var(--mark-gap, 0em) + 1.6em);
-    right: -22px;
-    display: grid;
-    gap: 8px;
-    inline-size: min(320px, 80vw);
+    position: fixed;
+    inset: auto;
+    margin: 0;
+    display: none;
+    inline-size: min(320px, calc(100vw - 16px));
+    max-block-size: calc(100vh - 16px);
+    overflow-y: auto;
     padding: 10px 12px;
+    border: 0;
     border-radius: var(--r-card);
     background: var(--elevated);
     box-shadow: var(--raise-popover);
@@ -3588,7 +3674,8 @@
     line-height: 1.45;
     text-align: left;
   }
-  .writing-body[dir='rtl'] .diagnostic { right: auto; left: -22px; }
+  .diagnostic:popover-open { display: block; }
+  .diagnostic-list { display: grid; gap: 8px; align-content: start; grid-auto-rows: max-content; }
   .diagnostic-item { display: grid; gap: 4px; }
   .diagnostic-item strong { font-weight: 600; color: var(--muted); }
   .diagnostic-item[data-severity='error'] strong { color: var(--danger); }

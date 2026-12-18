@@ -934,3 +934,78 @@ describe('scale benchmark', () => {
     assert.ok(avgQueryMs < 2, `Average queryRect took ${avgQueryMs.toFixed(3)}ms (expected < 2ms)`)
   })
 })
+
+describe('canvas parity: unknown cardKind preservation, extended CardTarget & chart/browser LOD', () => {
+  test('preserves unknown cardKind and round-trips chart & browser CardTarget fields', () => {
+    const raw = '```edzet-canvas\n' + JSON.stringify({
+      version: 1,
+      meta: { background: 'grid', gridSize: 24 },
+      objects: [
+        {
+          id: 'c_future',
+          type: 'card',
+          cardKind: 'future_widget',
+          title: 'Plugin Widget',
+          x: 0,
+          y: 0,
+          width: 240,
+          height: 160,
+        },
+        {
+          id: 'c_chart',
+          type: 'card',
+          cardKind: 'spreadsheet',
+          docId: 'wb-1',
+          title: 'Q4 Chart',
+          x: 280,
+          y: 0,
+          width: 360,
+          height: 260,
+          target: {
+            mode: 'chart',
+            sheetName: 'Sales',
+            rangeRef: 'A1:C5',
+            chartId: 'ch-9',
+          },
+        },
+        {
+          id: 'c_web',
+          type: 'card',
+          cardKind: 'browser',
+          docId: 'br-1',
+          url: 'https://edzet.com',
+          title: 'Edzet',
+          x: 680,
+          y: 0,
+          width: 320,
+          height: 224,
+          target: {
+            browserDocId: 'br-1',
+            trailNodeId: 'n1',
+            annotationId: 'c2',
+            faviconUrl: 'https://edzet.com/favicon.ico',
+            snapshotAsset: 'assets/browser-snap-1.jpg',
+            capturedAt: '2026-12-18T10:00:00Z',
+            excerpt: 'Quoted excerpt text',
+            anchorColor: 'green',
+          },
+        },
+      ],
+    }) + '\n```\n'
+
+    const parsed = parseCanvasBody(raw)
+    assert.equal(parsed.corrupt, false)
+    assert.equal(parsed.scene.objects.length, 3)
+    assert.equal(parsed.scene.objects[0].cardKind, 'future_widget')
+    assert.equal(parsed.scene.objects[1].target?.chartId, 'ch-9')
+    assert.equal(parsed.scene.objects[1].target?.mode, 'chart')
+    assert.equal(parsed.scene.objects[2].cardKind, 'browser')
+    assert.equal(parsed.scene.objects[2].target?.snapshotAsset, 'assets/browser-snap-1.jpg')
+    assert.equal(parsed.scene.objects[2].target?.anchorColor, 'green')
+
+    const reparsed = parseCanvasBody(serializeCanvasBody(parsed.scene))
+    assert.equal(reparsed.scene.objects[0].cardKind, 'future_widget')
+    assert.equal(reparsed.scene.objects[1].target?.chartId, 'ch-9')
+    assert.equal(reparsed.scene.objects[2].target?.excerpt, 'Quoted excerpt text')
+  })
+})

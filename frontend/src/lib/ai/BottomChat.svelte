@@ -76,6 +76,8 @@
   let resizeStart: { x: number; width: number; pointer: number } | undefined
   let resizing = $state(false)
   let prompt = $state<HTMLTextAreaElement>()
+  let contextTrigger = $state<HTMLButtonElement>()
+  let suggestionsEl = $state<HTMLDivElement>()
   let timeline = $state<HTMLDivElement>()
   let modelPickerRef = $state<ReturnType<typeof ModelPicker>>()
   let follow = true
@@ -355,9 +357,30 @@
     if (event.currentTarget instanceof HTMLElement) event.currentTarget.setPointerCapture(event.pointerId)
   }
 
+  $effect(() => {
+    void [key, threadId, open]
+    untrack(() => { contextMenu = false })
+  })
+
+  $effect(() => {
+    if (!contextMenu) return
+    const dismiss = (event: Event) => {
+      const target = event.target
+      if (!(target instanceof Node)) return
+      if (suggestionsEl?.contains(target) || contextTrigger?.contains(target) || prompt?.contains(target)) return
+      contextMenu = false
+    }
+    document.addEventListener('pointerdown', dismiss, true)
+    document.addEventListener('focusin', dismiss, true)
+    return () => {
+      document.removeEventListener('pointerdown', dismiss, true)
+      document.removeEventListener('focusin', dismiss, true)
+    }
+  })
+
   function moveResize(event: PointerEvent) {
     if (resizeStart?.pointer !== event.pointerId) return
-    dragWidth = Math.min(maxWidth, Math.round(resizeStart.width + resizeStart.x - event.clientX))
+    dragWidth = Math.max(minWidth, Math.min(maxWidth, Math.round(resizeStart.width + resizeStart.x - event.clientX)))
   }
 
   function endResize() {
@@ -731,7 +754,8 @@
   <div class="resize" role="separator" tabindex="0" aria-label="Sidebar width" aria-orientation="vertical"
     title="Drag to resize sidebar"
     aria-valuemin={minWidth} aria-valuemax={maxWidth} aria-valuenow={width}
-    onkeydown={resizeKey} onpointerdown={beginResize} onpointermove={moveResize} onlostpointercapture={endResize}></div>
+    onkeydown={resizeKey} onpointerdown={beginResize} onpointermove={moveResize}
+    onpointerup={endResize} onpointercancel={endResize} onlostpointercapture={endResize}></div>
   {#if panel && !open}
     <div class="panel-view" data-right-panel>
       <header class="chat-header">
@@ -862,53 +886,55 @@
       onpaste={paste} ondragover={dragOver} ondrop={drop} ondragleave={event => {
         if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) dragging = false
       }}>
-      {#if conversation.files.length}
-        <div class="files">
-          {#each conversation.files as file, index (file.path)}
-            <div class="file-chip">
-              {@render fileLabel(file)}
-              <button type="button" class="ghost icon" aria-label={'Remove ' + file.name} title="Remove attachment"
-                disabled={conversation.pending} onclick={() => conversation.files.splice(index, 1)}><X size={12} /></button>
-            </div>
-          {/each}
+      <div class="composer-body">
+        {#if conversation.files.length}
+          <div class="files">
+            {#each conversation.files as file, index (file.path)}
+              <div class="file-chip">
+                {@render fileLabel(file)}
+                <button type="button" class="ghost icon" aria-label={'Remove ' + file.name} title="Remove attachment"
+                  disabled={conversation.pending} onclick={() => conversation.files.splice(index, 1)}><X size={12} /></button>
+              </div>
+            {/each}
+          </div>
+        {/if}
+        {#if conversation.contexts?.length}
+          <div class="files">
+            {#each conversation.contexts as chip (chip.id)}
+              <div class="file-chip" title={chip.text.slice(0, 400)}>
+                <span class="file-label"><AtSign size={13} /><bdi dir="auto">{chip.label}</bdi></span>
+                <button type="button" class="ghost icon" aria-label={'Remove ' + chip.label} title="Remove context"
+                  disabled={conversation.pending} onclick={() => { conversation.contexts = conversation.contexts?.filter(item => item.id !== chip.id) }}><X size={12} /></button>
+              </div>
+            {/each}
+          </div>
+        {/if}
+        {#if suggestions.length}
+          <div class="suggestions" bind:this={suggestionsEl} role="listbox" aria-label={suggestions[0].kind === 'command' ? 'Chat commands' : 'Context'} lang="en" dir="ltr">
+            {#each suggestions as item, index (item.entry.key)}
+              <button type="button" class="suggestion" role="option" aria-selected={index === currentSuggestion} tabindex="-1"
+                onpointermove={() => { suggestion = index }} onmousedown={event => event.preventDefault()}
+                onclick={() => pickSuggestion(index)}>
+                {#if item.kind === 'command'}
+                  <span class="token">/{item.entry.token}</span>
+                  <span class="hint" dir="auto">{item.entry.description || item.entry.name}</span>
+                {:else}
+                  <AtSign size={13} aria-hidden="true" />
+                  <span class="token" dir="auto">{item.entry.label}</span>
+                  <span class="hint" dir="auto">{item.entry.description}</span>
+                {/if}
+              </button>
+            {/each}
+          </div>
+        {/if}
+        <div class="grow">
+          <div aria-hidden="true">{conversation.text + '\u200b'}</div>
+          <textarea bind:this={prompt} bind:value={conversation.text} rows="1" dir="auto"
+            aria-label="Chat message" {placeholder}
+            onkeydown={composerKey} oninput={() => { suggestion = 0 }} readonly={conversation.pending}></textarea>
         </div>
-      {/if}
-      {#if conversation.contexts?.length}
-        <div class="files">
-          {#each conversation.contexts as chip (chip.id)}
-            <div class="file-chip" title={chip.text.slice(0, 400)}>
-              <span class="file-label"><AtSign size={13} /><bdi dir="auto">{chip.label}</bdi></span>
-              <button type="button" class="ghost icon" aria-label={'Remove ' + chip.label} title="Remove context"
-                disabled={conversation.pending} onclick={() => { conversation.contexts = conversation.contexts?.filter(item => item.id !== chip.id) }}><X size={12} /></button>
-            </div>
-          {/each}
-        </div>
-      {/if}
-      {#if suggestions.length}
-        <div class="suggestions" role="listbox" aria-label={suggestions[0].kind === 'command' ? 'Chat commands' : 'Context'} lang="en" dir="ltr">
-          {#each suggestions as item, index (item.entry.key)}
-            <button type="button" class="suggestion" role="option" aria-selected={index === currentSuggestion} tabindex="-1"
-              onpointermove={() => { suggestion = index }} onmousedown={event => event.preventDefault()}
-              onclick={() => pickSuggestion(index)}>
-              {#if item.kind === 'command'}
-                <span class="token">/{item.entry.token}</span>
-                <span class="hint" dir="auto">{item.entry.description || item.entry.name}</span>
-              {:else}
-                <AtSign size={13} aria-hidden="true" />
-                <span class="token" dir="auto">{item.entry.label}</span>
-                <span class="hint" dir="auto">{item.entry.description}</span>
-              {/if}
-            </button>
-          {/each}
-        </div>
-      {/if}
-      <div class="grow">
-        <div aria-hidden="true">{conversation.text + '\u200b'}</div>
-        <textarea bind:this={prompt} bind:value={conversation.text} rows="1" dir="auto"
-          aria-label="Chat message" {placeholder}
-          onkeydown={composerKey} oninput={() => { suggestion = 0 }} readonly={conversation.pending}></textarea>
+        {#if conversation.error}<p class="error" role="alert" dir="auto">{conversation.error}</p>{/if}
       </div>
-      {#if conversation.error}<p class="error" role="alert" dir="auto">{conversation.error}</p>{/if}
       <div class="composer-actions">
         <div class="composer-tools">
           <button class="ghost sm icon attach" type="button" aria-label="Attach files" title="Attach files, PDFs or screenshots"
@@ -916,7 +942,7 @@
             <Paperclip size={16} strokeWidth={1.9} aria-hidden="true" />
           </button>
           {#if plugins.contextProviders.length}
-            <button class="ghost sm icon attach" type="button" aria-label="Add context" title="Add plugin context (@)"
+            <button class="ghost sm icon attach" type="button" bind:this={contextTrigger} aria-label="Add context" title="Add plugin context (@)"
               aria-pressed={contextMenu} disabled={contextBusy || conversation.pending || !!runId}
               onclick={() => { contextMenu = !contextMenu; suggestion = 0; void focusComposer() }}>
               <AtSign size={16} strokeWidth={1.9} aria-hidden="true" />
@@ -1051,7 +1077,7 @@
 {/snippet}
 
 <style>
-  .suggestions { display: flex; flex-direction: column; gap: 1px; max-block-size: 220px; overflow: auto; padding: 4px; border-radius: 8px;
+  .suggestions { display: flex; flex: none; flex-direction: column; gap: 1px; max-block-size: min(220px, 26vh); overflow: auto; padding: 4px; border-radius: 8px;
     background: var(--surface); box-shadow: 0 0 0 1px var(--line); }
   .suggestion { display: flex; flex: none; justify-content: flex-start; align-items: center; gap: 8px; min-inline-size: 0; padding: 5px 8px; border-radius: 6px;
     background: none; text-align: start; font-size: var(--fs-13); }
@@ -1078,6 +1104,7 @@
     --column: 720px;
     position: relative;
     inline-size: var(--chat-width);
+    min-inline-size: 0;
     max-inline-size: min(100%, 100vw);
     block-size: 100%;
     min-block-size: 0;
@@ -1099,7 +1126,7 @@
   /* Resize grip: a quiet 36x3 handle on a 12px hit area. */
   .resize {
     position: absolute;
-    z-index: 2;
+    z-index: 4;
     inset-block: 0;
     inset-inline-start: -6px;
     inline-size: 12px;
@@ -1262,9 +1289,12 @@
   .composer {
     inline-size: calc(100% - 32px);
     max-inline-size: var(--column);
+    max-block-size: max(112px, min(52vh, calc(100vh - 180px)));
+    min-block-size: 0;
     justify-self: center;
     container-type: inline-size;
-    display: grid;
+    display: flex;
+    flex-direction: column;
     gap: 6px;
     padding-block: 9px 8px;
     padding-inline: 12px 8px;
@@ -1274,12 +1304,21 @@
     box-shadow: var(--raise-2);
     transition: border-color 120ms var(--ease), box-shadow 120ms var(--ease);
   }
+  .composer-body {
+    display: flex;
+    flex: 0 1 auto;
+    flex-direction: column;
+    gap: 6px;
+    min-block-size: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
   .composer.dragging { border-color: var(--accent-solid); border-style: dashed; background: color-mix(in srgb, var(--selection) 60%, var(--elevated)); }
-  .grow { position: relative; min-inline-size: 0; }
+  .grow { position: relative; flex: none; min-inline-size: 0; }
   .grow div, .grow textarea {
     padding: 4px 2px 6px;
     min-block-size: max(3.25rem, 56px);
-    max-block-size: 12rem;
+    max-block-size: min(12rem, 30vh);
     font: inherit;
     font-size: 14.5px;
     line-height: 1.5;
@@ -1303,6 +1342,7 @@
   .grow textarea:focus-visible { outline: none; }
   .composer-actions {
     display: flex;
+    flex: none;
     flex-wrap: nowrap;
     align-items: center;
     justify-content: space-between;
@@ -1365,12 +1405,12 @@
   .send.stop:disabled { background: var(--surface); color: var(--quiet); }
 
   .files { display: flex; flex-wrap: wrap; gap: 4px; min-inline-size: 0; }
-  .composer .files { max-block-size: 52px; overflow: auto; padding-block: 2px 4px; }
+  .composer .files { flex: none; max-block-size: 52px; overflow: auto; padding-block: 2px 4px; }
   .file-chip, .file-label { border-radius: var(--r-chip); min-inline-size: 0; }
   .file-chip { background: var(--surface); max-inline-size: 15rem; }
   .file-label { padding: 2px 6px; gap: 5px; color: var(--muted); font-size: var(--fs-12); }
   .bubble .file-label { background: color-mix(in srgb, var(--elevated) 60%, transparent); }
   .file-label bdi { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .file-chip button { flex: none; min-block-size: 20px; inline-size: 20px; padding: 0; }
-  .error { margin: 0; font-size: var(--fs-13); }
+  .error { flex: none; margin: 0; font-size: var(--fs-13); }
 </style>

@@ -1547,6 +1547,41 @@ test('Files menus leave a disjoint native page live and suppress overlapping sur
   assert.equal(contextMenu.occludesBrowser, true, 'unmeasured global menus stay conservative')
 })
 
+test('contextMenu.open returns boolean, skips empty menus, and closes replaced menu callback', async t => {
+  const { contextMenu } = await server.ssrLoadModule('/src/lib/stores/contextMenu.svelte.ts')
+  globalThis.document = { activeElement: null }
+  globalThis.HTMLElement = class {}
+  t.after(() => {
+    contextMenu.close(false)
+    delete globalThis.document
+    delete globalThis.HTMLElement
+  })
+  const event = { clientX: 100, clientY: 120, preventDefault() {}, stopPropagation() {} }
+  const closed = []
+  assert.equal(contextMenu.open(event, []), false, 'empty entries return false')
+  assert.equal(contextMenu.open(event, ['divider', 'divider']), false, 'divider-only entries return false')
+  assert.equal(contextMenu.current, null)
+
+  const openedFirst = contextMenu.open(event, [{ label: 'First', run() {} }], () => closed.push('first'))
+  assert.equal(openedFirst, true)
+  assert.equal(contextMenu.current?.entries[0]?.label, 'First')
+
+  // Replacing with an empty menu does not replace the open menu.
+  assert.equal(contextMenu.open(event, []), false)
+  assert.equal(contextMenu.current?.entries[0]?.label, 'First')
+  assert.deepEqual(closed, [])
+
+  // Replacing with a valid menu calls the previous menu's onclose callback first.
+  const openedSecond = contextMenu.open(event, [{ label: 'Second', run() {} }], () => closed.push('second'))
+  assert.equal(openedSecond, true)
+  assert.deepEqual(closed, ['first'])
+  assert.equal(contextMenu.current?.entries[0]?.label, 'Second')
+
+  contextMenu.close(false)
+  assert.deepEqual(closed, ['first', 'second'])
+  assert.equal(contextMenu.current, null)
+})
+
 test('pushOverlay / popOverlay ref-counts overlays and hides/restores native viewport cleanly', async () => {
   const bridge = createFakeBridge({
     status: { state: 'installed', installed: true, version: '132.0.0' },
@@ -2781,5 +2816,81 @@ test('presence.follow excludes edzet_browser_engines alongside edzet_browser_sta
     assert.equal(presenceStore.request, null)
   } finally {
     presenceStore.request = prevReq
+  }
+})
+
+test('wave 3A: switchTabEngine opens engine bar for dirty confirm and errors, including background tabs', async () => {
+  const file = makeBrowserFile('wave3a-doc', {
+    nodes: [
+      { id: 'n1', parentId: '', title: 'Active Page', url: 'https://a.example.com', active: true },
+      { id: 'n2', parentId: '', title: 'Background Form', url: 'https://b.example.com', active: false },
+    ],
+  })
+  const bridge = createFakeBridge({
+    status: { state: 'installed', installed: true, version: '134.0.0' },
+    settings: { defaultEngine: 'chromium', agentEngineSwitchPolicy: 'automatic', siteEnginePreferences: {} },
+    enginesStatus: makeMacEngines(true, 'chromium'),
+    files: [file],
+    tabs: [
+      makeTab('tab-1', { projectId: 'proj-1', documentId: 'wave3a-doc', url: 'https://a.example.com', title: 'Active Page', engine: 'chromium', active: true }),
+      makeTab('tab-2', { projectId: 'proj-1', documentId: 'wave3a-doc', url: 'https://b.example.com', title: 'Background Form', engine: 'chromium', active: false }),
+    ],
+    activeTabId: 'tab-1',
+    dirtySwitch: true,
+    dirtyFieldCount: 2,
+  })
+  const store = new BrowserStore(bridge)
+  await store.hydrate()
+  await store.openBrowserFile('wave3a-doc')
+
+  // Engine bar starts closed; switching a background tab with dirty fields must open it.
+  assert.equal(store.activeToolbarBar, null)
+  const dirtyRes = await store.switchTabEngine('tab-2', 'webkit')
+  assert.equal(dirtyRes?.needsConfirmation, true)
+  assert.equal(store.activeToolbarBar, 'engine')
+  const bgBarHtml = render(BrowserEngineBar, { props: { store } }).body
+  assert.match(bgBarHtml, /data-browser-dirty-confirm/)
+  assert.match(bgBarHtml, /Background Form/)
+  assert.match(bgBarHtml, /Unsaved form input \(2 fields\) will be lost on reload\./)
+
+  // Close engine bar, then trigger a switch error; engine bar must open again.
+  store.closeToolbarBar()
+  assert.equal(store.activeToolbarBar, null)
+  bridge.switchTabEngine = async () => { throw new Error('Engine launch failed') }
+  const errRes = await store.switchTabEngine('tab-1', 'webkit')
+  assert.equal(errRes, null)
+  assert.equal(store.activeToolbarBar, 'engine')
+  assert.match(store.engineSwitchError ?? '', /Engine launch failed/)
+  const errBarHtml = render(BrowserEngineBar, { props: { store } }).body
+  assert.match(errBarHtml, /data-browser-engine-error/)
+  assert.match(errBarHtml, /Engine launch failed/)
+})
+
+test('wave 3A: BrowserAnnotationsPopover places selectable quote and body outside jump button', async () => {
+  const file = makeBrowserFile('ann-select-doc', {
+    nodes: [{ id: 'n1', parentId: '', title: 'Notes Page', url: 'https://notes.example.com', active: true }],
+    annotations: [
+      { id: 'a1', node: 'n1', color: 'amber', quote: 'Quoted line to copy', body: 'Selectable body text', pageLevel: false },
+    ],
+  })
+  const bridge = createFakeBridge({
+    status: { state: 'installed', installed: true, version: '134.0.0' },
+    files: [file],
+    tabs: [makeTab('tab-1', { projectId: 'proj-1', documentId: 'ann-select-doc', url: 'https://notes.example.com', active: true })],
+    activeTabId: 'tab-1',
+  })
+  const store = new BrowserStore(bridge)
+  await store.hydrate()
+  await store.openBrowserFile('ann-select-doc')
+
+  const html = render(BrowserAnnotationsPopover, { props: { store } }).body
+  assert.match(html, /Jump to pin/)
+  assert.match(html, /<blockquote class="ann-quote[^>]*data-selectable[^>]*>Quoted line to copy<\/blockquote>/)
+  assert.match(html, /<p class="ann-body[^>]*data-selectable[^>]*>Selectable body text<\/p>/)
+  // Neither quote nor body may be nested inside a <button>.
+  const buttonBlocks = html.match(/<button\b[\s\S]*?<\/button>/g) ?? []
+  for (const btn of buttonBlocks) {
+    assert.ok(!btn.includes('Quoted line to copy'), 'quote must not be inside <button>')
+    assert.ok(!btn.includes('Selectable body text'), 'body must not be inside <button>')
   }
 })

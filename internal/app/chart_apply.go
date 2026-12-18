@@ -213,7 +213,10 @@ func (w *Workspace) ApplyChartChanges(ctx context.Context, in ChartApplyRequest)
 			}
 			if d.Profile != nil && (d.Profile.Included == 0 || d.Profile.Denominator != nil && *d.Profile.Denominator == 0) &&
 				chartBindingChanged(d) {
-				return ChartApplied{}, invalid("changes[%d]: select numeric data with a positive total for pie charts", i)
+				if d.After != nil && (d.After.Type == "pie" || d.After.Type == "doughnut") {
+					return ChartApplied{}, invalid("changes[%d]: select numeric data with a positive total for pie charts", i)
+				}
+				return ChartApplied{}, invalid("changes[%d]: select numeric data for this chart", i)
 			}
 		}
 		receipt.Result = chartResult(plan)

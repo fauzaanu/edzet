@@ -26,7 +26,9 @@ type ChartRef struct {
 }
 
 type ChartListRequest struct {
-	Capabilities bool `json:"capabilities,omitempty" jsonschema:"Include supported native chart marks, roles and editing options"`
+	Capabilities bool   `json:"capabilities,omitempty" jsonschema:"Include supported native chart marks, roles and editing options"`
+	AllSheets    bool   `json:"allSheets,omitempty" jsonschema:"List charts across all sheets in the workbook when sheet is omitted"`
+	ChartID      string `json:"chartId,omitempty" jsonschema:"Optional chart ID to highlight in live desktop view"`
 	ChartTarget
 	Offset int `json:"offset,omitempty"`
 	Limit  int `json:"limit,omitempty"`
@@ -40,6 +42,7 @@ type ChartList struct {
 	Sheet           string                         `json:"sheet"`
 	Version         int                            `json:"version"`
 	Charts          []spreadsheets.Chart           `json:"charts"`
+	WorkbookCharts  []SpreadsheetChartInfo         `json:"workbookCharts,omitempty"`
 	NextOffset      *int                           `json:"nextOffset,omitempty"`
 }
 
@@ -104,19 +107,40 @@ func (w *Workspace) ListCharts(ctx context.Context, request ChartListRequest) (C
 	if request.Offset < 0 || request.Limit < 0 || request.Limit > 100 {
 		return ChartList{}, invalid("offset must be nonnegative and limit must be 1 to 100")
 	}
-	doc, _, sheet, err := w.chartSource(ctx, request.ChartTarget)
+	doc, wb, sheet, err := w.chartSource(ctx, request.ChartTarget)
 	if err != nil {
 		return ChartList{}, err
 	}
 	if request.Limit == 0 {
 		request.Limit = 50
 	}
-	start := min(request.Offset, len(sheet.Charts))
-	end := min(start+request.Limit, len(sheet.Charts))
-	out := ChartList{ID: doc.ID, Sheet: sheet.Name, Version: doc.Version, Charts: []spreadsheets.Chart{}}
-	for _, a := range sheet.Analyses {
-		out.AnalysisIDs = append(out.AnalysisIDs, a.ID)
+	type listedChart struct {
+		sheetName string
+		chart     spreadsheets.Chart
 	}
+	allSheets := request.AllSheets && strings.TrimSpace(request.Sheet) == ""
+	var items []listedChart
+	out := ChartList{ID: doc.ID, Sheet: sheet.Name, Version: doc.Version, Charts: []spreadsheets.Chart{}}
+	if allSheets {
+		out.Sheet = ""
+		for _, sh := range wb.Sheets {
+			if sh == nil {
+				continue
+			}
+			for _, ch := range sh.Charts {
+				items = append(items, listedChart{sheetName: sh.Name, chart: ch})
+			}
+		}
+	} else {
+		for _, ch := range sheet.Charts {
+			items = append(items, listedChart{sheetName: sheet.Name, chart: ch})
+		}
+		for _, a := range sheet.Analyses {
+			out.AnalysisIDs = append(out.AnalysisIDs, a.ID)
+		}
+	}
+	start := min(request.Offset, len(items))
+	end := min(start+request.Limit, len(items))
 	size := 0
 	if request.Capabilities {
 		out.RegistryVersion = spreadsheets.ChartRegistryVersion
@@ -128,21 +152,40 @@ func (w *Workspace) ListCharts(ctx context.Context, request ChartListRequest) (C
 		size = len(raw)
 	}
 	for i := start; i < end; i++ {
-		data, err := json.Marshal(sheet.Charts[i])
+		data, err := json.Marshal(items[i].chart)
 		if err != nil {
 			return ChartList{}, err
 		}
-		if size+len(data) > maxChartResponse {
+		var info SpreadsheetChartInfo
+		infoLen := 0
+		if allSheets {
+			info = SpreadsheetChartInfo{
+				ID:        items[i].chart.ID,
+				SheetName: items[i].sheetName,
+				Type:      items[i].chart.Type,
+				Range:     items[i].chart.Range,
+				Title:     items[i].chart.Title,
+			}
+			infoData, err := json.Marshal(info)
+			if err != nil {
+				return ChartList{}, err
+			}
+			infoLen = len(infoData)
+		}
+		if size+len(data)+infoLen > maxChartResponse {
 			if i == start {
 				return ChartList{}, invalid("chart metadata is too large to list")
 			}
 			end = i
 			break
 		}
-		size += len(data)
-		out.Charts = append(out.Charts, sheet.Charts[i])
+		size += len(data) + infoLen
+		out.Charts = append(out.Charts, items[i].chart)
+		if allSheets {
+			out.WorkbookCharts = append(out.WorkbookCharts, info)
+		}
 	}
-	if end < len(sheet.Charts) {
+	if end < len(items) {
 		out.NextOffset = &end
 	}
 	return out, nil

@@ -2,18 +2,21 @@
   import { circular, chartSummary, pieSlices, reasons, type ChartData, type ChartType } from './chart'
   import type { ChartLayer, ChartPlot } from './chartLayers'
   import { pageSize, type ChartReview } from './chartReview.svelte'
-  import RadarView from './RadarView.svelte'
-  import MarketView from './MarketView.svelte'
-  import GraphView from './GraphView.svelte'
-  import HierarchyView from './HierarchyView.svelte'
-  import MapView, { type MapCameraPatch } from './MapView.svelte'
+  import { lazy } from '../lazy.svelte'
+  import type { MapCameraPatch } from './MapView.svelte'
   import StageView from './StageView.svelte'
-  import DistributionView from './DistributionView.svelte'
   import XYPlot from './XYPlot.svelte'
   import { chartCellRef, observationID } from './chartSource'
   import { scalePosition } from './chartScale'
   import { dateTicks, dateX, markerVisible } from './chartElapsed'
   import { numberText, serialDate } from './formula'
+
+  const radarView = lazy(() => import('./RadarView.svelte'))
+  const marketView = lazy(() => import('./MarketView.svelte'))
+  const graphView = lazy(() => import('./GraphView.svelte'))
+  const hierarchyView = lazy(() => import('./HierarchyView.svelte'))
+  const mapView = lazy(() => import('./MapView.svelte'))
+  const distributionView = lazy(() => import('./DistributionView.svelte'))
 
   let { data, review, ondrill, onmapcamera, onmapresetcamera, onhierarchyroot, type, title = '', description = '', theme = '', plot, primaryTitle, secondaryTitle }: {
     ondrill?: (ref: string) => void; onmapcamera?: (patch: MapCameraPatch) => void; onmapresetcamera?: () => void
@@ -168,6 +171,16 @@
     if (review && !review.busy) void review.read(requestedPage * pageSize)
   }
   const start = $derived(page * pageSize)
+
+  $effect(() => {
+    if (data.problem || plot.problem) return
+    if (data.radar) void radarView.load()
+    else if (data.market) void marketView.load()
+    else if (data.graph && (review?.graphScene || data.graph.scene)) void graphView.load()
+    else if (data.map && (review?.mapScene || data.map.scene)) void mapView.load()
+    else if (data.hierarchy && (review?.hierarchyScene || data.hierarchy.scene)) void hierarchyView.load()
+    else if (data.distribution) void distributionView.load()
+  })
 </script>
 
 <figure class="chart">
@@ -178,49 +191,79 @@
   {#if data.problem || plot.problem}
     <p class="review" role="alert">{data.problem || plot.problem}</p>
   {:else if data.radar}
-    <RadarView {data} radar={data.radar} palette={plot.palette} label={description || title || 'Radar chart'} {ondrill} />
+    {#if radarView.component}
+      {@const RadarView = radarView.component}
+      <RadarView {data} radar={data.radar} palette={plot.palette} label={description || title || 'Radar chart'} {ondrill} />
+    {:else}
+      <p role="status">Loading radar chart…</p>
+    {/if}
   {:else if data.market}
-    <MarketView {data} market={data.market} palette={plot.palette} label={description || title || 'Stock chart'} {ondrill} />
+    {#if marketView.component}
+      {@const MarketView = marketView.component}
+      <MarketView {data} market={data.market} palette={plot.palette} label={description || title || 'Stock chart'} {ondrill} />
+    {:else}
+      <p role="status">Loading stock chart…</p>
+    {/if}
   {:else if data.graph && (review?.graphScene || data.graph.scene)}
-    <GraphView
-      scene={(review?.graphScene ?? data.graph.scene)!}
-      palette={plot.palette}
-      label={description || title || type + ' chart'}
-      sourceSheet={data.sheetName}
-      loading={!!review?.graphLoading}
-      progress={review?.graphProgress}
-      {ondrill}
-    />
+    {#if graphView.component}
+      {@const GraphView = graphView.component}
+      <GraphView
+        scene={(review?.graphScene ?? data.graph.scene)!}
+        palette={plot.palette}
+        label={description || title || type + ' chart'}
+        sourceSheet={data.sheetName}
+        loading={!!review?.graphLoading}
+        progress={review?.graphProgress}
+        {ondrill}
+      />
+    {:else}
+      <p role="status">Loading graph chart…</p>
+    {/if}
   {:else if data.map && (review?.mapScene || data.map.scene)}
-    <MapView
-      scene={(review?.mapScene ?? data.map.scene)!}
-      palette={plot.palette}
-      theme={resolvedTheme}
-      label={description || title || type + ' chart'}
-      hasValueOrCatBinding={!!(data.map.options?.value || data.map.options?.category)}
-      loading={!!review?.mapLoading}
-      progress={review?.mapProgress}
-      {ondrill}
-      oncamera={onmapcamera}
-      onresetcamera={onmapresetcamera}
-    />
+    {#if mapView.component}
+      {@const MapView = mapView.component}
+      <MapView
+        scene={(review?.mapScene ?? data.map.scene)!}
+        palette={plot.palette}
+        theme={resolvedTheme}
+        label={description || title || type + ' chart'}
+        hasValueOrCatBinding={!!(data.map.options?.value || data.map.options?.category)}
+        loading={!!review?.mapLoading}
+        progress={review?.mapProgress}
+        {ondrill}
+        oncamera={onmapcamera}
+        onresetcamera={onmapresetcamera}
+      />
+    {:else}
+      <p role="status">Loading map chart…</p>
+    {/if}
   {:else if data.hierarchy && (review?.hierarchyScene || data.hierarchy.scene)}
-    <HierarchyView
-      scene={(review?.hierarchyScene ?? data.hierarchy.scene)!}
-      palette={plot.palette}
-      label={description || title || type + ' chart'}
-      allNodes={data.hierarchy.allNodes}
-      loading={!!review?.hierarchyLoading}
-      progress={review?.hierarchyProgress}
-      {ondrill}
-      ondrillroot={onhierarchyroot}
-    />
+    {#if hierarchyView.component}
+      {@const HierarchyView = hierarchyView.component}
+      <HierarchyView
+        scene={(review?.hierarchyScene ?? data.hierarchy.scene)!}
+        palette={plot.palette}
+        label={description || title || type + ' chart'}
+        allNodes={data.hierarchy.allNodes}
+        loading={!!review?.hierarchyLoading}
+        progress={review?.hierarchyProgress}
+        {ondrill}
+        ondrillroot={onhierarchyroot}
+      />
+    {:else}
+      <p role="status">Loading hierarchy chart…</p>
+    {/if}
   {:else if data.stages}
     <StageView {data} stages={data.stages} palette={plot.palette} label={description || title || type + ' chart'} funnel={type === 'funnel'} {ondrill} />
   {:else if data.distribution}
-    {#key data.distribution}
-      <DistributionView {data} dist={data.distribution} palette={plot.palette} pareto={type === 'pareto'} label={description || title || type + ' chart'} {ondrill} />
-    {/key}
+    {#if distributionView.component}
+      {@const DistributionView = distributionView.component}
+      {#key data.distribution}
+        <DistributionView {data} dist={data.distribution} palette={plot.palette} pareto={type === 'pareto'} label={description || title || type + ' chart'} {ondrill} />
+      {/key}
+    {:else}
+      <p role="status">Loading distribution chart…</p>
+    {/if}
   {:else if plot.xy}
     <XYPlot plot={plot.xy} label={description || title || type + ' chart'} {primaryTitle} {secondaryTitle} />
   {:else}

@@ -57,12 +57,13 @@
   })
 
   // Local overrides when defaults are saved while waiting for reload sync
-  let localDefaultOverrides = $state.raw<Record<string, SelectionState>>({})
+  let localDefaultOverrides = $state.raw<Record<string, { version: number; selection: SelectionState }>>({})
 
   const dashboards = $derived(
-    sheetDashboards.map(d =>
-      localDefaultOverrides[d.id] ? { ...d, defaults: localDefaultOverrides[d.id] } : d,
-    ),
+    sheetDashboards.map(d => {
+      const override = localDefaultOverrides[d.id]
+      return override && version < override.version ? { ...d, defaults: override.selection } : d
+    }),
   )
   const stories = $derived(sheetStories)
 
@@ -87,8 +88,10 @@
   let exportError = $state('')
 
   // Request cancellation tokens & active Wails cancellable promises
+  let destroyed = false
   let evalSeq = 0
   let evalOp: { cancel?: () => unknown } | undefined
+  let saveDefaultsSeq = 0
   let storyEvalSeq = 0
   let storyEvalOp: { cancel?: () => unknown } | undefined
   let exportSeq = 0
@@ -116,9 +119,33 @@
   }
 
   onDestroy(() => {
+    destroyed = true
+    saveDefaultsSeq++
     cancelEval()
     cancelStoryEval()
     cancelExport()
+  })
+
+  // Clear synced local overrides once sheetDashboards / version catches up,
+  // and invalidate cached story step evaluations on workbook version changes.
+  let lastSyncedVersion = untrack(() => version)
+  $effect(() => {
+    const currentVersion = version
+    void sheetDashboards
+    untrack(() => {
+      if (currentVersion !== lastSyncedVersion) {
+        lastSyncedVersion = currentVersion
+        cancelStoryEval()
+        storyStepEvals = {}
+      }
+      const entries = Object.entries(localDefaultOverrides)
+      if (entries.length > 0) {
+        const remaining = entries.filter(([, ov]) => currentVersion < ov.version)
+        if (remaining.length !== entries.length) {
+          localDefaultOverrides = Object.fromEntries(remaining)
+        }
+      }
+    })
   })
 
   // Keep selected IDs valid whenever available dashboards/stories change
@@ -228,6 +255,8 @@
 
   async function handleSaveDefaults() {
     if (!activeDashboard || conflict || ctl.locked || savingDefaults) return
+    const targetDash = activeDashboard
+    const ticket = ++saveDefaultsSeq
     savingDefaults = true
     evalError = ''
     saveNotice = ''
@@ -236,14 +265,15 @@
         throw new Error(saveError || 'Save pending sheet edits before saving defaults.')
       }
       await tick()
-      const privateIds = (activeDashboard.controls ?? [])
+      if (destroyed || ticket !== saveDefaultsSeq) return
+      const privateIds = (targetDash.controls ?? [])
         .filter(c => c.private)
         .map(c => c.id)
       const nextDefaults = sanitizeSelectionForDefaults(effectiveSelection, privateIds)
 
       const changes = [{
         op: 'patch',
-        dashboardId: activeDashboard.id,
+        dashboardId: targetDash.id,
         defaults: nextDefaults,
       }]
       const plan = await PreviewDashboard({
@@ -252,8 +282,9 @@
         version,
         dashboards: changes,
       })
-      const idempotencyKey = `dash-defaults-${activeDashboard.id}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
-      await ApplyDashboardChanges({
+      if (destroyed || ticket !== saveDefaultsSeq) return
+      const idempotencyKey = `dash-defaults-${targetDash.id}-${crypto.randomUUID()}`
+      const applied = await ApplyDashboardChanges({
         id: documentId,
         sheet: sheet.name,
         version: plan.version,
@@ -261,19 +292,26 @@
         previewHash: plan.previewHash,
         idempotencyKey,
       })
+      if (destroyed || ticket !== saveDefaultsSeq) return
       localDefaultOverrides = {
         ...localDefaultOverrides,
-        [activeDashboard.id]: nextDefaults,
+        [targetDash.id]: { version: applied.version, selection: nextDefaults },
       }
       sessionByDashboard = {
         ...sessionByDashboard,
-        [activeDashboard.id]: resetSelection(),
+        [targetDash.id]: resetSelection(),
       }
+      cancelStoryEval()
+      storyStepEvals = {}
       saveNotice = 'Saved current filters as dashboard defaults.'
     } catch (cause) {
-      evalError = errorMessage(cause)
+      if (!destroyed && ticket === saveDefaultsSeq) {
+        evalError = errorMessage(cause)
+      }
     } finally {
-      savingDefaults = false
+      if (!destroyed && ticket === saveDefaultsSeq) {
+        savingDefaults = false
+      }
     }
   }
 

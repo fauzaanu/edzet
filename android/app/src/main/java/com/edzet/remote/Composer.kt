@@ -16,7 +16,7 @@ import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 
-internal class ComposerMark(private val icon: Drawable, private val size: Int, private val gap: Int) : ReplacementSpan() {
+internal class ComposerMark(private val icon: Drawable, private val size: Int, var gap: Int) : ReplacementSpan() {
     override fun getSize(paint: Paint, text: CharSequence, start: Int, end: Int, fm: Paint.FontMetricsInt?) = size + gap
 
     override fun draw(canvas: Canvas, text: CharSequence, start: Int, end: Int, x: Float,
@@ -145,10 +145,29 @@ internal fun StudioUi.composerPanel(input: EditText, notice: View, retry: View,
         }, LinearLayout.LayoutParams(FULL, dp(48)).apply { topMargin = -dp(2); if (tools != null) leftMargin = -dp(5) })
     }
     return object : FrameLayout(ctx) {
+        private val topPad = dp(6)
+        private val bottomPad = dp(12)
+        private val minSide = dp(16)
+        private val maxContent = dp(720)
+
+        init {
+            setPadding(minSide, topPad, minSide, bottomPad)
+        }
+
         override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-            val side = maxOf(dp(16), (MeasureSpec.getSize(widthMeasureSpec) - dp(720)) / 2)
-            setPadding(side, dp(6), side, dp(12))
-            super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+            val avail = MeasureSpec.getSize(widthMeasureSpec)
+            val side = maxOf(minSide, (avail - maxContent) / 2)
+            val childWidth = (avail - side * 2).coerceAtLeast(0)
+            card.measure(
+                MeasureSpec.makeMeasureSpec(childWidth, MeasureSpec.EXACTLY),
+                MeasureSpec.makeMeasureSpec(MeasureSpec.getSize(heightMeasureSpec), MeasureSpec.UNSPECIFIED)
+            )
+            setMeasuredDimension(avail, card.measuredHeight + topPad + bottomPad)
+        }
+
+        override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+            val side = ((right - left) - card.measuredWidth) / 2
+            card.layout(side, topPad, side + card.measuredWidth, topPad + card.measuredHeight)
         }
     }.apply {
         addView(card, FrameLayout.LayoutParams(FULL, WRAP, Gravity.CENTER_HORIZONTAL))

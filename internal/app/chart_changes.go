@@ -15,11 +15,107 @@ import (
 // Keep a response below one 256 KiB bridge page, leaving room for envelopes.
 const maxChartResponse = 224 << 10
 
+// MapPatch mirrors spreadsheets.MapOptions with pointer camera fields so partial
+// map patches preserve saved centerLon, centerLat, zoom, and tolerance unless
+// explicitly supplied.
+type MapPatch struct {
+	Preset         string   `json:"preset,omitempty"`
+	AssetPath      string   `json:"assetPath,omitempty"`
+	AssetHash      string   `json:"assetHash,omitempty"`
+	DatasetVersion string   `json:"datasetVersion,omitempty"`
+	Attribution    string   `json:"attribution,omitempty"`
+	License        string   `json:"license,omitempty"`
+	Source         string   `json:"source,omitempty"`
+	IDProperty     string   `json:"idProperty,omitempty"`
+	NameProperty   string   `json:"nameProperty,omitempty"`
+	Key            string   `json:"key,omitempty"`
+	Value          string   `json:"value,omitempty"`
+	Category       string   `json:"category,omitempty"`
+	Label          string   `json:"label,omitempty"`
+	Lat            string   `json:"lat,omitempty"`
+	Lon            string   `json:"lon,omitempty"`
+	Size           string   `json:"size,omitempty"`
+	FromKey        string   `json:"fromKey,omitempty"`
+	ToKey          string   `json:"toKey,omitempty"`
+	FromLat        string   `json:"fromLat,omitempty"`
+	FromLon        string   `json:"fromLon,omitempty"`
+	ToLat          string   `json:"toLat,omitempty"`
+	ToLon          string   `json:"toLon,omitempty"`
+	Weight         string   `json:"weight,omitempty"`
+	Directed       bool     `json:"directed,omitempty"`
+	Projection     string   `json:"projection,omitempty"`
+	CenterLon      *float64 `json:"centerLon,omitempty"`
+	CenterLat      *float64 `json:"centerLat,omitempty"`
+	Zoom           *float64 `json:"zoom,omitempty"`
+	Width          int      `json:"width,omitempty"`
+	Height         int      `json:"height,omitempty"`
+	Tolerance      *float64 `json:"tolerance,omitempty"`
+	ScaleMode      string   `json:"scaleMode,omitempty"`
+	ClusterRadius  float64  `json:"clusterRadius,omitempty"`
+}
+
+func (m *MapPatch) toOptions() *spreadsheets.MapOptions {
+	if m == nil {
+		return nil
+	}
+	out := &spreadsheets.MapOptions{
+		Preset:         m.Preset,
+		AssetPath:      m.AssetPath,
+		AssetHash:      m.AssetHash,
+		DatasetVersion: m.DatasetVersion,
+		Attribution:    m.Attribution,
+		License:        m.License,
+		Source:         m.Source,
+		IDProperty:     m.IDProperty,
+		NameProperty:   m.NameProperty,
+		Key:            m.Key,
+		Value:          m.Value,
+		Category:       m.Category,
+		Label:          m.Label,
+		Lat:            m.Lat,
+		Lon:            m.Lon,
+		Size:           m.Size,
+		FromKey:        m.FromKey,
+		ToKey:          m.ToKey,
+		FromLat:        m.FromLat,
+		FromLon:        m.FromLon,
+		ToLat:          m.ToLat,
+		ToLon:          m.ToLon,
+		Weight:         m.Weight,
+		Directed:       m.Directed,
+		Projection:     m.Projection,
+		Width:          m.Width,
+		Height:         m.Height,
+		ScaleMode:      m.ScaleMode,
+		ClusterRadius:  m.ClusterRadius,
+	}
+	if m.CenterLon != nil {
+		out.CenterLon = *m.CenterLon
+	}
+	if m.CenterLat != nil {
+		out.CenterLat = *m.CenterLat
+	}
+	if m.Zoom != nil {
+		out.Zoom = *m.Zoom
+	}
+	if m.Tolerance != nil {
+		out.Tolerance = *m.Tolerance
+	}
+	return out
+}
+
+func (m *MapPatch) hasBindingOrSource() bool {
+	if m == nil {
+		return false
+	}
+	return m.toOptions().HasBindingOrSource()
+}
+
 // ChartChange never accepts arbitrary object merges. Pointer fields distinguish
 // leaving a property alone from explicitly clearing its value.
 type ChartChange struct {
 	Hierarchy      *spreadsheets.HierarchyOptions    `json:"hierarchy,omitempty" jsonschema:"Hierarchy role bindings and layout options for treemap and sunburst charts: id, value, optional parent or pathSep, optional label, sort (source, descending, ascending) and drill-down rootId."`
-	Map            *spreadsheets.MapOptions          `json:"map,omitempty" jsonschema:"Offline map options, geometry source (preset or project-relative assetPath), role bindings (geomap: key and optional value/category/label; markermap: lat+lon or key plus optional value/category/label/size; arcmap: fromLat+fromLon+toLat+toLon or fromKey+toKey plus optional weight/category/label/directed), and persisted camera (projection, centerLon, centerLat, zoom, width, height, tolerance, scaleMode, clusterRadius)."`
+	Map            *MapPatch                         `json:"map,omitempty" jsonschema:"Offline map options, geometry source (preset or project-relative assetPath), role bindings (geomap: key and optional value/category/label; markermap: lat+lon or key plus optional value/category/label/size; arcmap: fromLat+fromLon+toLat+toLon or fromKey+toKey plus optional weight/category/label/directed), and persisted camera (projection, centerLon, centerLat, zoom, width, height, tolerance, scaleMode, clusterRadius)."`
 	Graph          *spreadsheets.GraphOptions        `json:"graph,omitempty" jsonschema:"Graph role bindings and layout options. Network, sankey and chord bind source, target and weight (optional for network) plus optional nodeRange, nodeSheet, nodeId and nodeLabel; network also accepts layout (force, radial, packed), seed, iterations and directed; chord accepts directed. Alluvial binds 2 to 64 ordered stages and weight."`
 	Radar          *string                           `json:"radar,omitempty" jsonschema:"Radar style plain, markers or filled. Incomplete series remain unfilled."`
 	Market         *spreadsheets.MarketOptions       `json:"market,omitempty" jsonschema:"Map stock high, low and close plus optional open and volume to uppercase field letters. The first field labels observations. Candles require open."`
@@ -259,15 +355,23 @@ func (change ChartChange) apply(sheet *spreadsheets.Sheet) (ChartDelta, error) {
 			}
 		}
 		if change.Map != nil {
-			if change.Op == "patch" && chart.Map != nil && !change.Map.HasBindingOrSource() {
+			if change.Op == "patch" && chart.Map != nil && !change.Map.hasBindingOrSource() {
 				merged := chart.Map.Clone()
 				if change.Map.Projection != "" {
 					merged.Projection = change.Map.Projection
 				}
-				merged.CenterLon = change.Map.CenterLon
-				merged.CenterLat = change.Map.CenterLat
-				merged.Zoom = change.Map.Zoom
-				merged.Tolerance = change.Map.Tolerance
+				if change.Map.CenterLon != nil {
+					merged.CenterLon = *change.Map.CenterLon
+				}
+				if change.Map.CenterLat != nil {
+					merged.CenterLat = *change.Map.CenterLat
+				}
+				if change.Map.Zoom != nil {
+					merged.Zoom = *change.Map.Zoom
+				}
+				if change.Map.Tolerance != nil {
+					merged.Tolerance = *change.Map.Tolerance
+				}
 				if change.Map.Width != 0 {
 					merged.Width = change.Map.Width
 				}
@@ -294,7 +398,7 @@ func (change ChartChange) apply(sheet *spreadsheets.Sheet) (ChartDelta, error) {
 				}
 				chart.Map = merged
 			} else {
-				chart.Map = change.Map.Clone()
+				chart.Map = change.Map.toOptions()
 			}
 		}
 		if change.Hierarchy != nil {

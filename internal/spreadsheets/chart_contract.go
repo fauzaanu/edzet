@@ -39,25 +39,25 @@ func (w *Workbook) CheckChartVersions() error {
 		if s == nil {
 			continue
 		}
-		if err := checkSheetVersions(s.Analyses, s.Charts); err != nil {
+		if err := checkSheetVersions(s.Analyses, s.Charts, s.Dashboards, s.Stories); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// CheckChartVersions checks chart and analysis versions from frontmatter
-// metadata without decoding cell bodies.
+// CheckChartVersions checks chart, analysis, dashboard, and story versions from
+// frontmatter metadata without decoding cell bodies.
 func (m Meta) CheckChartVersions() error {
 	for _, s := range m.Sheets {
-		if err := checkSheetVersions(s.Analyses, s.Charts); err != nil {
+		if err := checkSheetVersions(s.Analyses, s.Charts, s.Dashboards, s.Stories); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func checkSheetVersions(analyses []AnalysisSpec, charts []Chart) error {
+func checkSheetVersions(analyses []AnalysisSpec, charts []Chart, dashboards []DashboardSpec, stories []StorySpec) error {
 	for _, a := range analyses {
 		if a.Schema != AnalysisSchema || (a.Engine != "" && a.Engine != AnalysisEngine) {
 			return fmt.Errorf("unsupported analysis schema %d or engine %q", a.Schema, a.Engine)
@@ -66,6 +66,16 @@ func checkSheetVersions(analyses []AnalysisSpec, charts []Chart) error {
 	for _, c := range charts {
 		if err := chartVersion(c); err != nil {
 			return err
+		}
+	}
+	for _, d := range dashboards {
+		if d.Schema < 0 || d.Schema > DashboardSchema {
+			return fmt.Errorf("dashboard %q uses unsupported schema %d. Open read-only or upgrade Edzet", d.ID, d.Schema)
+		}
+	}
+	for _, st := range stories {
+		if st.Schema < 0 || st.Schema > StorySchema {
+			return fmt.Errorf("story %q uses unsupported schema %d. Open read-only or upgrade Edzet", st.ID, st.Schema)
 		}
 	}
 	return nil

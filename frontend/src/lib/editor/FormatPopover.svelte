@@ -3,8 +3,11 @@
     Ban, Bold, IndentDecrease, IndentIncrease, Italic, Plus, RefreshCw, SlidersHorizontal, Strikethrough,
     Subscript, Superscript, TextAlignCenter, TextAlignEnd, TextAlignJustify, TextAlignStart, Trash2, X,
   } from '@lucide/svelte'
+  import { untrack } from 'svelte'
   import FontPicker from '../components/FontPicker.svelte'
   import Modal from '../components/Modal.svelte'
+  import { browserFeature } from '../browser/feature.svelte'
+  import { browserStore } from '../stores/browser.svelte'
   import {
     canonicalLength, formatTwipsPt, parseBorder, parseColor, parseLengthText, parseTabs, validName, type TabStop,
   } from '../docmodel/values'
@@ -47,8 +50,6 @@
 
   const id = $props.id()
   let panel = $state<HTMLDivElement>()
-  let top = $state(EDGE)
-  let left = $state(EDGE)
   let moreOpen = $state(false)
   let naming = $state(false)
   let newName = $state('')
@@ -154,56 +155,146 @@
   }
 
   // --- popover lifecycle ----------------------------------------------------
-  $effect(() => {
-    const surface = panel
-    if (!open || !surface) return
-    const opener = document.activeElement
-    surface.showPopover()
-    surface.focus({ preventScroll: true })
-    return () => {
-      moreOpen = false
-      naming = false
-      if (surface.isConnected && surface.matches(':popover-open')) surface.hidePopover()
-      if (opener instanceof HTMLElement && opener.isConnected) opener.focus({ preventScroll: true })
+  function showPopoverSafe(el: HTMLElement) {
+    try {
+      if (!el.matches(':popover-open')) el.showPopover()
+    } catch {
+      // Ignore environments where Popover API is unavailable or element is detached.
     }
-  })
+  }
+
+  function hidePopoverSafe(el: HTMLElement) {
+    try {
+      if (el.matches(':popover-open')) el.hidePopover()
+    } catch {
+      // Ignore environments where Popover API is unavailable or element is already closed.
+    }
+  }
+
+  function setStyle(surface: HTMLElement, prop: 'top' | 'bottom' | 'left' | 'maxBlockSize', value: string) {
+    if (surface.style[prop] !== value) surface.style[prop] = value
+  }
 
   function place() {
     const surface = panel
     if (!open || !surface) return
-    const { width, height } = surface.getBoundingClientRect()
     const viewportWidth = document.documentElement.clientWidth
     const viewportHeight = document.documentElement.clientHeight
-    let x = (viewportWidth - width) / 2
-    let y = (viewportHeight - height) / 2
-    if (anchorRect) {
-      x = anchorRect.left + anchorRect.width / 2 - width / 2
-      y = anchorRect.bottom + GAP
-      // Flip above the anchor when there is more room there.
-      if (y + height > viewportHeight - EDGE && anchorRect.top - GAP - height >= EDGE) y = anchorRect.top - GAP - height
+    const rect = anchorRect
+    if (rect && (rect.bottom <= 0 || rect.top >= viewportHeight || rect.right <= 0 || rect.left >= viewportWidth)) {
+      onClose()
+      return
     }
-    left = Math.max(EDGE, Math.min(x, viewportWidth - width - EDGE))
-    top = Math.max(EDGE, Math.min(y, viewportHeight - height - EDGE))
+    const content = surface.firstElementChild
+    const contentHeight = content ? content.getBoundingClientRect().height : 0
+    const padStyle = getComputedStyle(surface)
+    const chromeY = (parseFloat(padStyle.paddingTop) || 0) + (parseFloat(padStyle.paddingBottom) || 0)
+      + (parseFloat(padStyle.borderTopWidth) || 0) + (parseFloat(padStyle.borderBottomWidth) || 0)
+    const needed = Math.max(contentHeight + chromeY, surface.scrollHeight)
+    const width = surface.getBoundingClientRect().width
+
+    if (rect) {
+      const below = Math.max(0, viewportHeight - EDGE - Math.max(EDGE, rect.bottom + GAP))
+      const above = Math.max(0, Math.min(viewportHeight - EDGE, rect.top - GAP) - EDGE)
+      const placeAbove = needed > below && above > below
+      const maxH = Math.max(0, placeAbove ? above : below)
+      setStyle(surface, 'maxBlockSize', maxH + 'px')
+      const x = rect.left + rect.width / 2 - width / 2
+      setStyle(surface, 'left', Math.max(EDGE, Math.min(x, viewportWidth - width - EDGE)) + 'px')
+      if (placeAbove) {
+        setStyle(surface, 'bottom', (viewportHeight - Math.min(viewportHeight - EDGE, rect.top - GAP)) + 'px')
+        setStyle(surface, 'top', 'auto')
+      } else {
+        setStyle(surface, 'top', Math.max(EDGE, rect.bottom + GAP) + 'px')
+        setStyle(surface, 'bottom', 'auto')
+      }
+    } else {
+      const maxH = Math.max(0, viewportHeight - 2 * EDGE)
+      setStyle(surface, 'maxBlockSize', maxH + 'px')
+      const height = Math.min(needed || surface.getBoundingClientRect().height, maxH)
+      const x = (viewportWidth - width) / 2
+      const y = (viewportHeight - height) / 2
+      setStyle(surface, 'left', Math.max(EDGE, Math.min(x, viewportWidth - width - EDGE)) + 'px')
+      setStyle(surface, 'top', Math.max(EDGE, Math.min(y, viewportHeight - height - EDGE)) + 'px')
+      setStyle(surface, 'bottom', 'auto')
+    }
   }
+
+  $effect(() => {
+    if (!open || !browserFeature.enabled) return
+    return untrack(() => browserStore.pushOverlay())
+  })
+
+  $effect(() => {
+    const surface = panel
+    if (!open || !surface) return
+    const opener = document.activeElement
+
+    const outside = (event: Event) => {
+      if (moreOpen) return
+      if (event.composedPath().includes(surface)) return
+      onClose()
+    }
+    const onScroll = (event: Event) => {
+      if (moreOpen) return
+      const target = event.target
+      // Ignore scrolls inside the popover or its nested top-layer FontPicker.
+      if (target instanceof Node && surface.contains(target)) return
+      if (
+        target === document ||
+        target === document.scrollingElement ||
+        target === document.documentElement ||
+        target === document.body ||
+        (target instanceof Node && target.contains(surface))
+      ) {
+        onClose()
+        return
+      }
+      place()
+    }
+
+    const observer = new ResizeObserver(place)
+    observer.observe(surface)
+    if (surface.firstElementChild) observer.observe(surface.firstElementChild)
+    window.addEventListener('resize', place)
+    window.addEventListener('scroll', onScroll, true)
+    document.addEventListener('pointerdown', outside, true)
+    document.addEventListener('focusin', outside, true)
+
+    showPopoverSafe(surface)
+    place()
+    surface.focus({ preventScroll: true })
+
+    return () => {
+      moreOpen = false
+      naming = false
+      observer.disconnect()
+      window.removeEventListener('resize', place)
+      window.removeEventListener('scroll', onScroll, true)
+      document.removeEventListener('pointerdown', outside, true)
+      document.removeEventListener('focusin', outside, true)
+      hidePopoverSafe(surface)
+      if (opener instanceof HTMLElement && opener.isConnected) opener.focus({ preventScroll: true })
+    }
+  })
+
   $effect(() => {
     // Re-place when the anchor moves or the content changes height.
     void anchorRect; void selection; void naming
     place()
   })
 
-  function outside(event: PointerEvent) {
-    if (!open || moreOpen || !panel) return
-    if (event.target instanceof Node && !panel.contains(event.target)) onClose()
-  }
   function keydown(event: KeyboardEvent) {
-    if (!open || moreOpen || event.key !== 'Escape' || event.defaultPrevented) return
+    if (!open || moreOpen || event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return
+    if (panel?.querySelector(':popover-open')) return
     event.preventDefault()
+    event.stopPropagation()
     if (naming) naming = false
     else onClose()
   }
 </script>
 
-<svelte:window onpointerdown={outside} onkeydown={keydown} onresize={place} />
+<svelte:window onkeydown={keydown} />
 
 {#snippet swatches(key: string, label: string, palette: string[])}
   <div class="row">
@@ -242,7 +333,7 @@
 
 {#if open}
   <div class="format-popover" bind:this={panel} popover="manual" role="dialog" tabindex="-1" dir="ltr" lang="en"
-    aria-label={selection ? 'Format selection' : 'Format block'} style:top="{top}px" style:left="{left}px">
+    aria-label={selection ? 'Format selection' : 'Format block'}>
     <fieldset {disabled}>
       <section class="group" aria-label="Style">
         {#if naming}
@@ -498,8 +589,6 @@
   }
   .row :global(.font-picker .trigger:hover) { border-color: var(--field-line); }
   .row :global(.font-picker .trigger[aria-expanded="true"]) { border-color: var(--field-line); }
-  /* Cancel the writing sheet's outer margins on the nested font menu. */
-  .row :global(.font-picker .sheet) { margin: 0; max-inline-size: calc(100vw - 48px); }
   .row-label { display: block; color: var(--muted); font-size: var(--fs-12); font-weight: 500; }
   .inline { display: flex; align-items: center; gap: 4px; min-inline-size: 0; }
   .grow { flex: 1 1 auto; min-inline-size: 0; }

@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -122,14 +123,23 @@ func validChartPage(data []byte, w, h int) bool {
 	if len(parts) != 4 || string(parts[0]) != "0" || string(parts[1]) != "0" {
 		return false
 	}
-	width, height := w*3/4, h*3/4
-	for i, want := range []int{width, height} {
+	width, height := float64(w)*3/4, float64(h)*3/4
+	for i, want := range []float64{width, height} {
 		v, err := strconv.ParseFloat(string(parts[i+2]), 64)
-		if err != nil || !(math.Abs(v-float64(want)) <= 0.2) {
+		if err != nil || !(math.Abs(v-want) <= 0.2) {
 			return false
 		}
 	}
 	return true
+}
+
+var localSVGURLRef = regexp.MustCompile(`^url\(#[a-zA-Z0-9_-]+\)$`)
+
+func validChartSVGHeight(h int) bool {
+	if h == 560 || h == 576 || h == 610 {
+		return true
+	}
+	return h >= 484 && h <= 12748 && (h-460)%24 == 0
 }
 
 // Restrict input to the small SVG dialect and canvas envelope emitted by
@@ -174,12 +184,12 @@ func chartDimensions(ctx context.Context, svg []byte) (int, int, error) {
 						box = attr.Value
 					}
 				}
-				if w != 840 || h < 484 || h > 12748 || (h-460)%24 != 0 || box != fmt.Sprintf("0 0 %d %d", w, h) {
+				if w != 840 || !validChartSVGHeight(h) || box != fmt.Sprintf("0 0 %d %d", w, h) {
 					return 0, 0, invalid
 				}
 			case "text":
 				text = true
-			case "title", "desc", "g", "circle", "rect", "path":
+			case "title", "desc", "g", "circle", "rect", "path", "defs", "clipPath", "marker", "line", "polygon", "tspan":
 			default:
 				return 0, 0, invalid
 			}
@@ -190,8 +200,13 @@ func chartDimensions(ctx context.Context, svg []byte) (int, int, error) {
 					}
 				}
 				name := strings.ToLower(attr.Name.Local)
-				if attr.Name.Space != "" || strings.HasPrefix(name, "on") || name == "href" || name == "style" || strings.Contains(strings.ToLower(attr.Value), "url(") {
+				if attr.Name.Space != "" || strings.HasPrefix(name, "on") || name == "href" || name == "style" {
 					return 0, 0, invalid
+				}
+				if strings.Contains(strings.ToLower(attr.Value), "url(") {
+					if (name != "clip-path" && name != "marker-end") || !localSVGURLRef.MatchString(attr.Value) {
+						return 0, 0, invalid
+					}
 				}
 			}
 			depth++

@@ -48,6 +48,7 @@ const (
 	CardSpreadsheet  = "spreadsheet"
 	CardMedia        = "media"
 	CardURL          = "url"
+	CardBrowser      = "browser"
 )
 
 // SceneMeta holds board-level presentation metadata stored inside the canvas file.
@@ -188,43 +189,67 @@ func (c *ConnectorEnd) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// CardTarget pins a linked card to a specific slide, heading, spreadsheet range, or media kind.
+// CardTarget pins a linked card to a specific slide, heading, spreadsheet range/chart,
+// browser trail/annotation/snapshot, or media kind.
 type CardTarget struct {
-	Mode        string                     `json:"mode,omitempty"`
-	SlideID     string                     `json:"slideId,omitempty"`
-	SlideTitle  string                     `json:"slideTitle,omitempty"`
-	HeadingSlug string                     `json:"headingSlug,omitempty"`
-	HeadingText string                     `json:"headingText,omitempty"`
-	SheetName   string                     `json:"sheetName,omitempty"`
-	RangeRef    string                     `json:"rangeRef,omitempty"`
-	MediaKind   string                     `json:"mediaKind,omitempty"`
-	Poster      string                     `json:"poster,omitempty"`
-	Extra       map[string]json.RawMessage `json:"-"`
+	Mode          string                     `json:"mode,omitempty"`
+	SlideID       string                     `json:"slideId,omitempty"`
+	SlideTitle    string                     `json:"slideTitle,omitempty"`
+	HeadingSlug   string                     `json:"headingSlug,omitempty"`
+	HeadingText   string                     `json:"headingText,omitempty"`
+	SheetName     string                     `json:"sheetName,omitempty"`
+	RangeRef      string                     `json:"rangeRef,omitempty"`
+	ChartID       string                     `json:"chartId,omitempty"`
+	MediaKind     string                     `json:"mediaKind,omitempty"`
+	Poster        string                     `json:"poster,omitempty"`
+	BrowserDocID  string                     `json:"browserDocId,omitempty"`
+	TrailNodeID   string                     `json:"trailNodeId,omitempty"`
+	AnnotationID  string                     `json:"annotationId,omitempty"`
+	FaviconURL    string                     `json:"faviconUrl,omitempty"`
+	SnapshotAsset string                     `json:"snapshotAsset,omitempty"`
+	CapturedAt    string                     `json:"capturedAt,omitempty"`
+	Excerpt       string                     `json:"excerpt,omitempty"`
+	AnchorColor   string                     `json:"anchorColor,omitempty"`
+	Extra         map[string]json.RawMessage `json:"-"`
 }
 
 type cardTargetWire struct {
-	Mode        string `json:"mode,omitempty"`
-	SlideID     string `json:"slideId,omitempty"`
-	SlideTitle  string `json:"slideTitle,omitempty"`
-	HeadingSlug string `json:"headingSlug,omitempty"`
-	HeadingText string `json:"headingText,omitempty"`
-	SheetName   string `json:"sheetName,omitempty"`
-	RangeRef    string `json:"rangeRef,omitempty"`
-	MediaKind   string `json:"mediaKind,omitempty"`
-	Poster      string `json:"poster,omitempty"`
+	Mode          string `json:"mode,omitempty"`
+	SlideID       string `json:"slideId,omitempty"`
+	SlideTitle    string `json:"slideTitle,omitempty"`
+	HeadingSlug   string `json:"headingSlug,omitempty"`
+	HeadingText   string `json:"headingText,omitempty"`
+	SheetName     string `json:"sheetName,omitempty"`
+	RangeRef      string `json:"rangeRef,omitempty"`
+	ChartID       string `json:"chartId,omitempty"`
+	MediaKind     string `json:"mediaKind,omitempty"`
+	Poster        string `json:"poster,omitempty"`
+	BrowserDocID  string `json:"browserDocId,omitempty"`
+	TrailNodeID   string `json:"trailNodeId,omitempty"`
+	AnnotationID  string `json:"annotationId,omitempty"`
+	FaviconURL    string `json:"faviconUrl,omitempty"`
+	SnapshotAsset string `json:"snapshotAsset,omitempty"`
+	CapturedAt    string `json:"capturedAt,omitempty"`
+	Excerpt       string `json:"excerpt,omitempty"`
+	AnchorColor   string `json:"anchorColor,omitempty"`
 }
 
 var cardTargetKnownKeys = map[string]struct{}{
 	"mode": {}, "slideId": {}, "slideTitle": {}, "headingSlug": {}, "headingText": {},
-	"sheetName": {}, "rangeRef": {}, "mediaKind": {}, "poster": {},
+	"sheetName": {}, "rangeRef": {}, "chartId": {}, "mediaKind": {}, "poster": {},
+	"browserDocId": {}, "trailNodeId": {}, "annotationId": {}, "faviconUrl": {},
+	"snapshotAsset": {}, "capturedAt": {}, "excerpt": {}, "anchorColor": {},
 }
 
 func (t CardTarget) MarshalJSON() ([]byte, error) {
 	return marshalWithExtra(cardTargetWire{
 		Mode: t.Mode, SlideID: t.SlideID, SlideTitle: t.SlideTitle,
 		HeadingSlug: t.HeadingSlug, HeadingText: t.HeadingText,
-		SheetName: t.SheetName, RangeRef: t.RangeRef,
+		SheetName: t.SheetName, RangeRef: t.RangeRef, ChartID: t.ChartID,
 		MediaKind: t.MediaKind, Poster: t.Poster,
+		BrowserDocID: t.BrowserDocID, TrailNodeID: t.TrailNodeID, AnnotationID: t.AnnotationID,
+		FaviconURL: t.FaviconURL, SnapshotAsset: t.SnapshotAsset, CapturedAt: t.CapturedAt,
+		Excerpt: t.Excerpt, AnchorColor: t.AnchorColor,
 	}, t.Extra)
 }
 
@@ -235,8 +260,11 @@ func (t *CardTarget) UnmarshalJSON(data []byte) error {
 	}
 	t.Mode, t.SlideID, t.SlideTitle = w.Mode, w.SlideID, w.SlideTitle
 	t.HeadingSlug, t.HeadingText = w.HeadingSlug, w.HeadingText
-	t.SheetName, t.RangeRef = w.SheetName, w.RangeRef
+	t.SheetName, t.RangeRef, t.ChartID = w.SheetName, w.RangeRef, w.ChartID
 	t.MediaKind, t.Poster = w.MediaKind, w.Poster
+	t.BrowserDocID, t.TrailNodeID, t.AnnotationID = w.BrowserDocID, w.TrailNodeID, w.AnnotationID
+	t.FaviconURL, t.SnapshotAsset, t.CapturedAt = w.FaviconURL, w.SnapshotAsset, w.CapturedAt
+	t.Excerpt, t.AnchorColor = w.Excerpt, w.AnchorColor
 	return nil
 }
 
@@ -717,6 +745,11 @@ func ValidateObject(obj Object) error {
 	if obj.Target != nil && obj.Target.Poster != "" {
 		if _, err := vault.MediaName(obj.Target.Poster); err != nil {
 			return fmt.Errorf("invalid card poster media path %q: %w", obj.Target.Poster, err)
+		}
+	}
+	if obj.Target != nil && obj.Target.SnapshotAsset != "" {
+		if _, err := vault.MediaName(obj.Target.SnapshotAsset); err != nil {
+			return fmt.Errorf("invalid card snapshot media path %q: %w", obj.Target.SnapshotAsset, err)
 		}
 	}
 	return nil

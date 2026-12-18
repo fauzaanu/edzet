@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { CheckCircle2, ChevronRight, FolderTree, RotateCcw } from '@lucide/svelte'
+  import { AlertTriangle, CheckCircle2, ChevronRight, FolderTree, RotateCcw } from '@lucide/svelte'
   import {
     buildHierarchyBreadcrumbs,
     duplicateLabelCounts,
@@ -184,10 +184,16 @@
       <span
         class="pill"
         class:ok={reconciled}
-        title={reconciled ? 'All parent values match bottom-up sums of their child nodes' : 'Check node values'}
+        class:warn={!reconciled}
+        title={reconciled ? 'All parent values match bottom-up sums of their child nodes' : 'Parent values do not reconcile with bottom-up child sums'}
       >
-        <CheckCircle2 size={12} strokeWidth={1.75} aria-hidden="true" />
-        <span>Reconciled · <span dir="ltr">{hierarchyNumber(scene.summary.totalValue)}</span></span>
+        {#if reconciled}
+          <CheckCircle2 size={12} strokeWidth={1.75} aria-hidden="true" />
+          <span>Reconciled · <span dir="ltr">{hierarchyNumber(scene.summary.totalValue)}</span></span>
+        {:else}
+          <AlertTriangle size={12} strokeWidth={1.75} aria-hidden="true" />
+          <span>Unreconciled · <span dir="ltr">{hierarchyNumber(scene.summary.totalValue)}</span></span>
+        {/if}
       </span>
       <span class="pill">Sort: {scene.summary.sort || 'source'}</span>
       {#if scene.summary.pathMode}<span class="pill">Path mode</span>{/if}
@@ -436,6 +442,7 @@
   .reconcile-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
   .pill { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: var(--r-chip); background: var(--surface); color: var(--muted); font-size: var(--fs-11); font-weight: 500; white-space: nowrap; }
   .pill.ok { background: var(--success-tint); color: var(--success); }
+  .pill.warn { background: var(--warning-tint); color: var(--warning); }
 
   .stage { border: 1px solid var(--line); border-radius: var(--r-control); background: var(--paper); padding: 6px; overflow: hidden; }
   svg { display: block; inline-size: 100%; block-size: auto; }

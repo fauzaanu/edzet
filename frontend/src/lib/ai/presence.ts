@@ -19,11 +19,12 @@ export interface ItemRef {
   number?: number
   /** A sheet by its name. */
   sheet?: string
-  chartId?: string
   /** The zero-based tab position of an added sheet. */
   position?: number
   /** An A1 range, without its sheet prefix. */
   range?: string
+  /** A spreadsheet chart by its ID. */
+  chartId?: string
   /** A canvas object by its ID. */
   objectId?: string
   /** A canvas frame by its ID. */

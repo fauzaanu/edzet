@@ -1698,6 +1698,16 @@ func projectPointsViaGeomaps(ctx context.Context, markers []rawMarker, view geom
 	return out, nil
 }
 
+func wrapDeltaLon(d float64) float64 {
+	for d > 180 {
+		d -= 360
+	}
+	for d <= -180 {
+		d += 360
+	}
+	return d
+}
+
 // clusterProjectedMarkers groups overlapping or nearby projected markers
 // deterministically in source order using a spatial hash grid of cell size radius.
 func clusterProjectedMarkers(projected []projectedMarker, markers []rawMarker, radius float64) []MapMarkerCluster {
@@ -1706,16 +1716,20 @@ func clusterProjectedMarkers(projected []projectedMarker, markers []rawMarker, r
 	}
 	type clusterAcc struct {
 		anchorX, anchorY float64
+		anchorLon        float64
 		sumX, sumY       float64
-		sumLon, sumLat   float64
+		sumLonDelta      float64
+		sumLat           float64
 		count            int
 		firstLabel       string
 		category         string
 		mixedCat         bool
 		hasVal           bool
 		valSum           float64
+		valOverflow      bool
 		hasSize          bool
 		sizeSum          float64
+		sizeOverflow     bool
 		refs             []string
 	}
 	cellSize := max(1.0, radius)
@@ -1746,16 +1760,17 @@ func clusterProjectedMarkers(projected []projectedMarker, markers []rawMarker, r
 		if best < 0 {
 			cid := len(accs)
 			acc := clusterAcc{
-				anchorX:    pm.pt.X,
-				anchorY:    pm.pt.Y,
-				sumX:       pm.pt.X,
-				sumY:       pm.pt.Y,
-				sumLon:     mk.lon,
-				sumLat:     mk.lat,
-				count:      1,
-				firstLabel: mk.label,
-				category:   mk.category,
-				refs:       []string{mk.ref},
+				anchorX:     pm.pt.X,
+				anchorY:     pm.pt.Y,
+				anchorLon:   mk.lon,
+				sumX:        pm.pt.X,
+				sumY:        pm.pt.Y,
+				sumLonDelta: 0,
+				sumLat:      mk.lat,
+				count:       1,
+				firstLabel:  mk.label,
+				category:    mk.category,
+				refs:        []string{mk.ref},
 			}
 			if mk.val != nil {
 				acc.hasVal = true
@@ -1772,7 +1787,7 @@ func clusterProjectedMarkers(projected []projectedMarker, markers []rawMarker, r
 		a := &accs[best]
 		a.sumX += pm.pt.X
 		a.sumY += pm.pt.Y
-		a.sumLon += mk.lon
+		a.sumLonDelta += wrapDeltaLon(mk.lon - a.anchorLon)
 		a.sumLat += mk.lat
 		a.count++
 		if mk.category != "" {
@@ -1784,11 +1799,21 @@ func clusterProjectedMarkers(projected []projectedMarker, markers []rawMarker, r
 		}
 		if mk.val != nil {
 			a.hasVal = true
-			a.valSum += *mk.val
+			nextVal := a.valSum + *mk.val
+			if math.IsNaN(nextVal) || math.IsInf(nextVal, 0) {
+				a.valOverflow = true
+			} else {
+				a.valSum = nextVal
+			}
 		}
 		if mk.size != nil {
 			a.hasSize = true
-			a.sizeSum += *mk.size
+			nextSize := a.sizeSum + *mk.size
+			if math.IsNaN(nextSize) || math.IsInf(nextSize, 0) {
+				a.sizeOverflow = true
+			} else {
+				a.sizeSum = nextSize
+			}
 		}
 		if len(a.refs) < maxClusterRefs {
 			a.refs = append(a.refs, mk.ref)
@@ -1806,23 +1831,24 @@ func clusterProjectedMarkers(projected []projectedMarker, markers []rawMarker, r
 		if a.mixedCat {
 			cat = "mixed"
 		}
+		hasVal := a.hasVal && !a.valOverflow && !math.IsNaN(a.valSum) && !math.IsInf(a.valSum, 0)
 		cl := MapMarkerCluster{
 			ID:       fmt.Sprintf("c%d", i),
 			X:        a.sumX / n,
 			Y:        a.sumY / n,
-			Lon:      normalizeLon(a.sumLon / n),
+			Lon:      normalizeLon(a.anchorLon + a.sumLonDelta/n),
 			Lat:      a.sumLat / n,
 			Count:    a.count,
 			Label:    label,
 			Category: cat,
-			HasValue: a.hasVal,
+			HasValue: hasVal,
 			Refs:     a.refs,
 		}
-		if a.hasVal {
+		if hasVal {
 			v := a.valSum
 			cl.Value = &v
 		}
-		if a.hasSize {
+		if a.hasSize && !a.sizeOverflow && !math.IsNaN(a.sizeSum) && !math.IsInf(a.sizeSum, 0) {
 			s := a.sizeSum
 			cl.Size = &s
 		}

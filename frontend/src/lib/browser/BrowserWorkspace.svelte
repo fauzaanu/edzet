@@ -56,6 +56,7 @@
       window.removeEventListener('pointermove', handleWindowPointerMove)
       window.removeEventListener('pointerup', handleWindowPointerUp)
       window.removeEventListener('pointercancel', handleWindowPointerUp)
+      window.removeEventListener('blur', handleWindowBlur)
     }
     if (drag.handleEl.hasPointerCapture?.(drag.pointerId)) {
       drag.handleEl.releasePointerCapture(drag.pointerId)
@@ -65,6 +66,10 @@
 
   function handleWindowPointerUp(event: PointerEvent) {
     finishPanelResize(event.pointerId)
+  }
+
+  function handleWindowBlur() {
+    finishPanelResize()
   }
 
   function startPanelResize(event: PointerEvent) {
@@ -84,6 +89,7 @@
       window.addEventListener('pointermove', handleWindowPointerMove)
       window.addEventListener('pointerup', handleWindowPointerUp)
       window.addEventListener('pointercancel', handleWindowPointerUp)
+      window.addEventListener('blur', handleWindowBlur)
     }
     event.preventDefault()
   }
@@ -226,6 +232,7 @@
             tabindex="0"
             data-resize-handle="comments"
             onpointerdown={event => startPanelResize(event)}
+            onlostpointercapture={event => finishPanelResize(event.pointerId)}
             ondblclick={() => store.resetCommentsPanelWidth()}
             onkeydown={event => resizePanelByKey(event)}
           ></div>

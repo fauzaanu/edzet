@@ -149,7 +149,7 @@ func TestGeoMapAuthorizedAssetConfinementAndSecurity(t *testing.T) {
 			Type:    strPtr("geomap"),
 			Range:   strPtr("A1:B3"),
 			Title:   strPtr("Local Survey"),
-			Map: &spreadsheets.MapOptions{
+			Map: &MapPatch{
 				AssetPath:      "maps/local.geojson",
 				AssetHash:      localHash,
 				Source:         "Project local survey",
@@ -157,9 +157,9 @@ func TestGeoMapAuthorizedAssetConfinementAndSecurity(t *testing.T) {
 				DatasetVersion: "2",
 				Key:            "A",
 				Value:          "B",
-				CenterLon:      73.3,
-				CenterLat:      4.0,
-				Zoom:           6,
+				CenterLon:      floatPtr(73.3),
+				CenterLat:      floatPtr(4.0),
+				Zoom:           floatPtr(6),
 			},
 		}},
 	}
@@ -198,20 +198,20 @@ func TestMapChartLifecycleCameraPatchAndExport(t *testing.T) {
 		Changes: []ChartChange{
 			{
 				Op: "create", ChartID: "geo", Type: strPtr("geomap"), Range: strPtr("A1:B4"), Title: strPtr("Islands"),
-				Map: &spreadsheets.MapOptions{
+				Map: &MapPatch{
 					Preset: spreadsheets.DefaultMapPreset, Key: "A", Value: "B",
-					Projection: geomaps.Equirectangular, CenterLon: 73.2, CenterLat: 3.0, Zoom: 2,
+					Projection: geomaps.Equirectangular, CenterLon: floatPtr(73.2), CenterLat: floatPtr(3.0), Zoom: floatPtr(2),
 				},
 			},
 			{
 				Op: "create", ChartID: "mk", Type: strPtr("markermap"), Range: strPtr("C1:E4"), Title: strPtr("Ports"),
-				Map: &spreadsheets.MapOptions{
-					Preset: spreadsheets.DefaultMapPreset, Lat: "C", Lon: "D", Label: "E", ClusterRadius: 12, Zoom: 5, CenterLon: 73.3, CenterLat: 2.0,
+				Map: &MapPatch{
+					Preset: spreadsheets.DefaultMapPreset, Lat: "C", Lon: "D", Label: "E", ClusterRadius: 12, Zoom: floatPtr(5), CenterLon: floatPtr(73.3), CenterLat: floatPtr(2.0),
 				},
 			},
 			{
 				Op: "create", ChartID: "arc", Type: strPtr("arcmap"), Range: strPtr("G1:K3"), Title: strPtr("Routes"),
-				Map: &spreadsheets.MapOptions{
+				Map: &MapPatch{
 					Preset: "edzet-regions-v1", FromLat: "G", FromLon: "H", ToLat: "I", ToLon: "J", Weight: "K", Directed: true,
 				},
 			},
@@ -239,12 +239,12 @@ func TestMapChartLifecycleCameraPatchAndExport(t *testing.T) {
 		Changes: []ChartChange{
 			{
 				Op: "patch", ChartID: "geo",
-				Map: &spreadsheets.MapOptions{
+				Map: &MapPatch{
 					Projection: geomaps.Mercator,
-					CenterLon:  73.3005,
-					CenterLat:  2.0005,
-					Zoom:       10,
-					Tolerance:  0.25,
+					CenterLon:  floatPtr(73.3005),
+					CenterLat:  floatPtr(2.0005),
+					Zoom:       floatPtr(10),
+					Tolerance:  floatPtr(0.25),
 				},
 			},
 			{Op: "clone", ChartID: "geo-copy", SourceID: "geo"},
@@ -267,13 +267,27 @@ func TestMapChartLifecycleCameraPatchAndExport(t *testing.T) {
 		t.Fatalf("camera patch did not persist cleanly: %+v", detail.Chart.Map)
 	}
 
+	// Verify partial map patch (only Projection) preserves saved CenterLon, CenterLat, Zoom, Tolerance.
+	partialPatch := ChartPreviewRequest{
+		ChartTarget: target,
+		Version:     camApplied.Version,
+		Changes: []ChartChange{{
+			Op: "patch", ChartID: "geo",
+			Map: &MapPatch{Projection: geomaps.Equirectangular},
+		}},
+	}
+	partialPlan := must[ChartPlan](t)(reopened2.PreviewChart(ctx, partialPatch))
+	if partialPlan.Changes[0].After.Map.CenterLon != 73.3005 || partialPlan.Changes[0].After.Map.CenterLat != 2.0005 || partialPlan.Changes[0].After.Map.Zoom != 10 || partialPlan.Changes[0].After.Map.Tolerance != 0.25 {
+		t.Fatalf("partial map patch zeroed saved camera fields: %+v", partialPlan.Changes[0].After.Map)
+	}
+
 	// Verify bind rejects Map field.
 	if _, err := reopened2.PreviewChart(ctx, ChartPreviewRequest{
 		ChartTarget: target,
 		Version:     camApplied.Version,
 		Changes: []ChartChange{{
 			Op: "bind", ChartID: "geo", Range: strPtr("A1:B4"),
-			Map: &spreadsheets.MapOptions{Zoom: 4},
+			Map: &MapPatch{Zoom: floatPtr(4)},
 		}},
 	}); err == nil {
 		t.Fatal("bind accepted map options")
@@ -408,3 +422,5 @@ func TestChartJobsMapPagingConflictAndCancellation(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func floatPtr(v float64) *float64 { return &v }

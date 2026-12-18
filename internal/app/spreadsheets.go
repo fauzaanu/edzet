@@ -264,6 +264,15 @@ func (w *Workspace) ListSheets(ctx context.Context, id string) ([]spreadsheets.S
 	return wb.SheetInfos(), doc.Version, nil
 }
 
+// SpreadsheetChartInfo summarizes one chart inside a spreadsheet workbook.
+type SpreadsheetChartInfo struct {
+	ID        string `json:"id"`
+	SheetName string `json:"sheetName"`
+	Type      string `json:"type"`
+	Range     string `json:"range"`
+	Title     string `json:"title,omitempty"`
+}
+
 // RangeResult is a range read with the version it was read at.
 type RangeResult struct {
 	spreadsheets.RangeRead

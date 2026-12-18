@@ -4,7 +4,14 @@ import org.json.JSONObject
 
 // Parsing is local and read-only. URLs and asset paths remain inert strings.
 // "structure" retains containers and list items, "blocks" is the reader projection.
-internal fun parseEdzetMarkdown(body: String, layout: String): JSONObject {
+internal fun parseEdzetMarkdown(body: String, layout: String): JSONObject =
+    parseEdzetMarkdownInternal(body, layout, includeStructure = true)
+
+// Lightweight direct-to-blocks path for runtime preview rendering (skips unused structure/inlines JSON trees).
+internal fun parseEdzetMarkdownBlocks(body: String, layout: String): JSONObject =
+    parseEdzetMarkdownInternal(body, layout, includeStructure = false)
+
+private fun parseEdzetMarkdownInternal(body: String, layout: String, includeStructure: Boolean): JSONObject {
     val settings = runCatching { JSONObject(layout) }.getOrNull() ?: JSONObject()
     val rich = settings.optInt("dialect") == 2
     val parser = EdzetMarkdownParser(rich)
@@ -12,7 +19,7 @@ internal fun parseEdzetMarkdown(body: String, layout: String): JSONObject {
     // hundreds of thousands of rows, items, or Android views.
     val lines = body.lineSequence().take(32769).toList()
     val roots = parser.blocks(lines.take(32768))
-    val doc = EdzetMarkdownPreview(settings, parser.references, rich).document(roots, parser.notes)
+    val doc = EdzetMarkdownPreview(settings, parser.references, rich, includeStructure).document(roots, parser.notes)
     if (parser.truncated || lines.size > 32768) doc.put("truncated", true)
     return doc
 }
@@ -32,6 +39,9 @@ internal fun JSONObject.overlay(other: JSONObject?): JSONObject = apply {
 }
 
 private val attrItem = Regex("""([#.])([\p{L}\p{N}_-]{1,64})|([A-Za-z][A-Za-z0-9_-]{0,31})=("[^"\n\\]*+(?:\\.[^"\n\\]*+)*+"|[^ \t"{}\n]+)""")
+private val unescapeAttr = Regex("""\\(.)""")
+private val whitespaceRun = Regex("""\s+""")
+private val trailingHashes = Regex("""(?:^|[ \t]+)#+$""")
 
 // Return the first position after the closing brace. Quoted captions may contain braces.
 internal fun edzetAttrs(s: String, start: Int = 0): Pair<JSONObject, Int>? {
@@ -46,7 +56,7 @@ internal fun edzetAttrs(s: String, start: Int = 0): Pair<JSONObject, Int>? {
         }
         val match = attrItem.matchAt(s, i) ?: return null
         val (prefix, name, key, raw) = match.destructured
-        val value = if (raw.startsWith('"')) raw.drop(1).dropLast(1).replace(Regex("""\\(.)"""), "$1") else raw
+        val value = if (raw.startsWith('"')) raw.drop(1).dropLast(1).replace(unescapeAttr, "$1") else raw
         when (prefix) {
             "#" -> attrs.put("id", name)
             "." -> attrs.put("style", name)
@@ -61,7 +71,7 @@ internal fun edzetAttrs(s: String, start: Int = 0): Pair<JSONObject, Int>? {
     return null
 }
 
-internal fun edzetLabel(s: String) = s.trim().lowercase().replace(Regex("""\s+"""), " ")
+internal fun edzetLabel(s: String) = s.trim().lowercase().replace(whitespaceRun, " ")
 
 private val heading = Regex("""^ {0,3}(#{1,6})(?:[ \t]+(.*))?$""")
 private val setext = Regex("""^ {0,3}(=+|-+)[ \t]*$""")
@@ -143,20 +153,24 @@ private class EdzetMarkdownParser(private val rich: Boolean) {
         var i = 0
         while (i < lines.size) {
             val s = lines[i]
-            if (s.isNotBlank() && !reserve()) break
+            if (s.isBlank()) {
+                pending = JSONObject()
+                i++
+                continue
+            }
+            if (!reserve()) break
             val parent = stack.last()
             val a = pending
             pending = JSONObject()
             fun add(kind: String, text: String = "") = EdzetMarkdownNode(kind, text, a).also { parent.children.add(it) }
-            val open = if (rich) container.matchEntire(s) else null
-            val h = heading.matchEntire(s)
+            val open = if (rich && ':' in s) container.matchEntire(s) else null
+            val h = if ('#' in s) heading.matchEntire(s) else null
             val m = marker.find(s)
-            val f = fence.matchEntire(s)
-            val n = if (rich) note.find(s) else null
-            val ref = if (a.length() == 0) reference.matchEntire(s) else null
-            val attr = attrs(s)
+            val f = if ('`' in s || '~' in s) fence.matchEntire(s) else null
+            val n = if (rich && "[^" in s) note.find(s) else null
+            val ref = if (a.length() == 0 && '[' in s && ':' in s) reference.matchEntire(s) else null
+            val attr = if (rich && '{' in s) attrs(s) else null
             when {
-                s.isBlank() -> i++
                 f != null || rich && s.trim() == "$$" -> {
                     val t = s.trim()
                     val delimiter = t.takeWhile { it == t[0] }
@@ -214,7 +228,7 @@ private class EdzetMarkdownParser(private val rich: Boolean) {
                     add("code", content.dropLastWhile { it.isBlank() }.joinToString("\n"))
                 }
                 h != null -> {
-                    var text = h.groupValues[2].trim().replace(Regex("""(?:^|[ \t]+)#+$"""), "")
+                    var text = h.groupValues[2].trim().replace(trailingHashes, "")
                     if (rich && text.endsWith('}')) {
                         val k = text.indexOfLast { it == '{' }
                         if (k >= 0 && (k == 0 || text[k - 1].isWhitespace())) attrs(text.substring(k))?.let {

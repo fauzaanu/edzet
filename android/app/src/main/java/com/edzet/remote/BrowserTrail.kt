@@ -29,6 +29,7 @@ private class BrowserTrail(context: Context, nodes: JSONArray) : StudioUi(contex
     private val action = icon(R.drawable.project_card_x, p.muted, 48, pad = 17).apply {
         foreground = feedback()
     }
+    private val debounce = Runnable { render() }
     private val search = EditText(ctx).apply {
         hint = "Search pages"
         setHintTextColor(p.muted)
@@ -41,7 +42,11 @@ private class BrowserTrail(context: Context, nodes: JSONArray) : StudioUi(contex
         imeOptions = EditorInfo.IME_ACTION_DONE or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
         importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
         minimumHeight = dp(48)
-        doAfterTextChanged { render() }
+        doAfterTextChanged {
+            removeCallbacks(debounce)
+            if (isAttachedToWindow && !it.isNullOrEmpty()) postDelayed(debounce, 150)
+            else render()
+        }
     }
     private val filter = row().apply {
         addView(icon(R.drawable.ic_search, p.muted, 13))

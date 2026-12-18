@@ -18,6 +18,7 @@ type OpenMenu = {
   y: number
   entries: MenuEntry[]
   trigger: HTMLElement | null
+  opener: Element | null
   returnFocus: HTMLElement | null
   onclose?: () => void
   viewport?: () => Viewport | null
@@ -46,23 +47,36 @@ export const contextMenu = {
     return surfaces.some(rect => rect.right > viewport.x && rect.left < viewport.x + viewport.width)
   },
   measure(rects: Span[]) { surfaces = rects },
-  open(event: MouseEvent, entries: MenuEntry[], onclose?: () => void, viewport?: () => Viewport | null) {
+  open(event: MouseEvent, entries: MenuEntry[], onclose?: () => void, viewport?: () => Viewport | null): boolean {
     event.preventDefault()
     event.stopPropagation()
     const visible = entries.filter((entry, index, list) => entry !== 'divider'
       || (index > 0 && index < list.length - 1 && list[index - 1] !== 'divider'))
-    if (!visible.some(entry => entry !== 'divider')) return
+    if (!visible.some(entry => entry !== 'divider')) return false
+    const previous = current
+    if (previous) {
+      current = null
+      surfaces = []
+      previous.onclose?.()
+    }
     let { clientX: x, clientY: y } = event
     // Keyboard-invoked menus (Shift+F10, the context key) report no pointer.
-    if (!x && !y && event.currentTarget instanceof Element) {
+    if (!x && !y && typeof Element !== 'undefined' && event.currentTarget instanceof Element) {
       const rect = event.currentTarget.getBoundingClientRect()
       x = rect.left + 12
       y = rect.bottom - 4
     }
     surfaces = []
     const trigger = event.currentTarget
-    current = { viewport, x, y, entries: visible, trigger: trigger instanceof HTMLElement ? trigger : null,
-      returnFocus: document.activeElement instanceof HTMLElement ? document.activeElement : null, onclose }
+    const triggerEl = typeof HTMLElement !== 'undefined' && trigger instanceof HTMLElement ? trigger : null
+    const opener = typeof Element !== 'undefined'
+      ? (event.target instanceof Element ? event.target : (trigger instanceof Element ? trigger : null))
+      : null
+    const returnFocus = typeof HTMLElement !== 'undefined' && document.activeElement instanceof HTMLElement
+      ? document.activeElement
+      : null
+    current = { viewport, x, y, entries: visible, trigger: triggerEl, opener, returnFocus, onclose }
+    return true
   },
   close(restoreFocus = true) {
     const menu = current

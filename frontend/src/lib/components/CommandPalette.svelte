@@ -8,7 +8,22 @@
   import Modal from './Modal.svelte'
   import { fuzzyScore } from './PluginModalHost.svelte'
 
-  let { open, onclose, onopenappearance, onopenbenchmark, onopendictionary, onvoicedictate, onvoicestop, onvoicepicker }: {
+  let {
+    open,
+    onclose,
+    onopenappearance,
+    onopenbenchmark,
+    onopendictionary,
+    onvoicedictate,
+    onvoicestop,
+    onvoicepicker,
+    onnewcanvas,
+    oncanvasinsert,
+    oncanvasexport,
+    oncanvasfit,
+    oncanvasobjects,
+    onaddtocanvas,
+  }: {
     open: boolean
     onclose: () => void
     onopenappearance?: () => void
@@ -17,6 +32,12 @@
     onvoicedictate?: () => void
     onvoicestop?: () => void
     onvoicepicker?: () => void
+    onnewcanvas?: () => void
+    oncanvasinsert?: () => void
+    oncanvasexport?: () => void
+    oncanvasfit?: () => void
+    oncanvasobjects?: () => void
+    onaddtocanvas?: () => void
   } = $props()
 
   /** Edzet's own commands, listed before plugin commands. */
@@ -28,6 +49,18 @@
       description: 'Compare AI models on Dhivehi tasks (dv-bench)', keywords: 'benchmark dv-bench', chord: 'Mod+Shift+B', run: onopenbenchmark }] : []),
     ...(onopendictionary ? [{ key: 'core:dictionary', name: 'Dhivehi Dictionary',
       description: 'Search Radheef, check Thaana issues, and manage offline packs', keywords: 'dictionary radheef spell', chord: 'Mod+Shift+D', run: onopendictionary }] : []),
+    ...(onnewcanvas ? [{ key: 'core:canvas-new', name: 'New Canvas',
+      description: 'Create a new infinite canvas whiteboard in the open folder', keywords: 'canvas whiteboard board new create', chord: '', run: onnewcanvas }] : []),
+    ...(oncanvasinsert ? [{ key: 'core:canvas-insert', name: 'Insert Card…',
+      description: 'Insert a document, slide, spreadsheet, chart, web link, or media card', keywords: 'canvas insert card link chart slide web', chord: '', run: oncanvasinsert }] : []),
+    ...(oncanvasexport ? [{ key: 'core:canvas-export', name: 'Export Canvas…',
+      description: 'Export the active canvas board to JSON Canvas 1.0 (.canvas)', keywords: 'canvas export jsoncanvas', chord: '', run: oncanvasexport }] : []),
+    ...(oncanvasfit ? [{ key: 'core:canvas-fit', name: 'Fit All Objects',
+      description: 'Zoom and pan the canvas to show every object on the board', keywords: 'canvas zoom fit all frame', chord: '', run: oncanvasfit }] : []),
+    ...(oncanvasobjects ? [{ key: 'core:canvas-objects', name: 'Toggle Object List',
+      description: 'Show or hide the canvas board objects panel', keywords: 'canvas objects layers list sidebar', chord: '', run: oncanvasobjects }] : []),
+    ...(onaddtocanvas ? [{ key: 'core:canvas-add-current', name: 'Add Current File to Canvas',
+      description: 'Place the open document, deck, sheet, or browser trail onto a Canvas board', keywords: 'canvas send add link current file', chord: '', run: onaddtocanvas }] : []),
     ...(onvoicedictate ? [{ key: 'core:voice-toggle', name: 'Dictate (Toggle Voice Input)',
       description: 'Start or stop voice dictation into the active field', keywords: 'voice dictate microphone speech stt', chord: 'Mod+Shift+M', defer: true, run: onvoicedictate }] : []),
     ...(onvoicestop ? [{ key: 'core:voice-stop', name: 'Stop Dictation',

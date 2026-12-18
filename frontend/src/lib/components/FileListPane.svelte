@@ -48,9 +48,11 @@
     if (scrollRaf) cancelAnimationFrame(scrollRaf)
   })
 
+  let activePointer: number | null = null
+
   function drag(event: PointerEvent & { currentTarget: HTMLDivElement }) {
     const rail = event.currentTarget
-    if (!rail.hasPointerCapture(event.pointerId) || !travel) return
+    if (activePointer !== event.pointerId || !rail.hasPointerCapture(event.pointerId) || !travel) return
     viewport.scrollTop = (event.clientY - rail.getBoundingClientRect().top - grab) * (content - height) / travel
     syncThumb()
   }
@@ -62,8 +64,17 @@
     const rail = event.currentTarget
     const y = event.clientY - rail.getBoundingClientRect().top - thumbY
     grab = y >= 0 && y <= thumb ? y : thumb / 2
+    activePointer = event.pointerId
     rail.setPointerCapture(event.pointerId)
     drag(event)
+  }
+
+  function stop(event: PointerEvent & { currentTarget: HTMLDivElement }) {
+    if (activePointer !== event.pointerId) return
+    activePointer = null
+    grab = 0
+    const rail = event.currentTarget
+    if (rail.hasPointerCapture(event.pointerId)) rail.releasePointerCapture(event.pointerId)
   }
 </script>
 
@@ -73,7 +84,9 @@
     {#if overflow}
       <!-- Keep the rail inside the viewport so wheel gestures over it still scroll files. -->
       <div class="anchor">
-        <div class="rail" aria-hidden="true" style:height={track + 'px'} onpointerdown={start} onpointermove={drag}>
+        <div class="rail" aria-hidden="true" style:height={track + 'px'}
+          onpointerdown={start} onpointermove={drag}
+          onpointerup={stop} onpointercancel={stop} onlostpointercapture={stop}>
           <div class="thumb" bind:this={thumbEl} style:height={thumb + 'px'}></div>
         </div>
       </div>

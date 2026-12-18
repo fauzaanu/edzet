@@ -618,7 +618,11 @@ func isSignificantDelta(current, next model.Document) bool {
 			return true
 		}
 		for i, sheet := range curMeta.Sheets {
-			if !reflect.DeepEqual(sheet.Charts, nextMeta.Sheets[i].Charts) {
+			nextSheet := nextMeta.Sheets[i]
+			if !reflect.DeepEqual(sheet.Charts, nextSheet.Charts) ||
+				!reflect.DeepEqual(sheet.Analyses, nextSheet.Analyses) ||
+				!reflect.DeepEqual(sheet.Dashboards, nextSheet.Dashboards) ||
+				!reflect.DeepEqual(sheet.Stories, nextSheet.Stories) {
 				return true
 			}
 		}

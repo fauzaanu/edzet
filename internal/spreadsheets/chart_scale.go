@@ -183,6 +183,12 @@ func (s *ChartScale) Resolve(kind, stacking string, p *ChartPreview) (*ResolvedC
 // Position maps the domain to [0,1]. Use local differences on narrow domains
 // and normalize opposite signs before subtracting if their span overflows.
 func (a *ResolvedChartScale) Position(v float64) float64 {
+	if v == a.Min {
+		return 0
+	}
+	if v == a.Max {
+		return 1
+	}
 	if a.LogBase != 0 {
 		return scaleLogRatio(v, a.Min) / scaleLogRatio(a.Max, a.Min)
 	}
@@ -193,10 +199,17 @@ func (a *ResolvedChartScale) Position(v float64) float64 {
 }
 
 func scaleLogRatio(v, lo float64) float64 {
-	if v-lo <= lo {
+	if v == lo {
+		return 0
+	}
+	if v > lo && v-lo <= lo {
 		return math.Log1p((v - lo) / lo)
 	}
-	return math.Log(v) - math.Log(lo)
+	// Separate mantissa and exponent so subnormal bounds (e.g. 5e-324) produce
+	// identical results across amd64 and arm64 without losing precision.
+	fv, ev := math.Frexp(v)
+	fl, el := math.Frexp(lo)
+	return math.Log(fv/fl) + float64(ev-el)*math.Ln2
 }
 
 func (a *ResolvedChartScale) boundedTicks() []float64 {

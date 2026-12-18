@@ -9,7 +9,7 @@ import (
 )
 
 func registerChartTools(cat *toolCatalog, w *app.Workspace, e *app.Exports) {
-	tool(cat, "spreadsheets", "list_charts", "List saved analysis IDs and editable charts in sheet order with their IDs, bindings and spreadsheet version. Omit sheet for the active sheet.", func(ctx context.Context, _ *sdk.CallToolRequest, in app.ChartListRequest) (app.ChartList, error) {
+	tool(cat, "spreadsheets", "list_charts", "List saved analysis IDs and editable charts in sheet order with their IDs, bindings and spreadsheet version. Omit sheet for the active sheet, or set allSheets to list chart summaries across all sheets (for inspecting or linking onto a Canvas board).", func(ctx context.Context, _ *sdk.CallToolRequest, in app.ChartListRequest) (app.ChartList, error) {
 		return w.ListCharts(ctx, in)
 	})
 	tool(cat, "spreadsheets", "get_chart", "Read one chart's current specification, position and spreadsheet version, including broken bindings.", func(ctx context.Context, _ *sdk.CallToolRequest, in app.ChartRef) (app.ChartDetail, error) {

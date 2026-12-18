@@ -7,9 +7,19 @@ import (
 )
 
 func xyFraction(ticks []float64, v float64) float64 {
+	if len(ticks) == 0 {
+		return 0
+	}
 	lo, hi := ticks[0], ticks[len(ticks)-1]
 	scale := math.Max(-lo, hi)
-	return (v/scale - lo/scale) / (hi/scale - lo/scale)
+	if scale == 0 || hi == lo {
+		return 0.5
+	}
+	denom := hi/scale - lo/scale
+	if denom == 0 || math.IsNaN(denom) || math.IsInf(denom, 0) {
+		return 0.5
+	}
+	return (v/scale - lo/scale) / denom
 }
 
 func bubbleRadius(size, maximum float64) float64 {

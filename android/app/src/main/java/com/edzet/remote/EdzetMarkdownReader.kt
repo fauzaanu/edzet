@@ -23,9 +23,13 @@ internal class EdzetMarkdownReader(context: Context, private val rich: Boolean) 
 
     fun document(blocks: JSONArray): View = column().apply {
         setPadding(dp(20), dp(18), dp(20), dp(22))
-        if (blocks.length() == 0) addView(note("No saved text"))
+        val total = blocks.length()
+        if (total == 0) {
+            addView(note("No saved text"))
+            return@apply
+        }
         var previousList = false
-        for (i in 0 until blocks.length()) {
+        fun appendBlock(i: Int) {
             val block = blocks.getJSONObject(i)
             val kind = block.getString("kind")
             val level = block.optInt("listLevel")
@@ -53,6 +57,28 @@ internal class EdzetMarkdownReader(context: Context, private val rich: Boolean) 
             }
             addView(item, LinearLayout.LayoutParams(MATCH_PARENT, if (kind == "rule") dp(1) else WRAP_CONTENT).apply {
                 topMargin = dp(gap)
+            })
+        }
+        // Attach the first screen immediately; stream remaining blocks in chunks so large docs never freeze UI.
+        val initial = if (total > 40) 30 else total
+        for (i in 0 until initial) appendBlock(i)
+        if (initial < total) {
+            var nextIndex = initial
+            val chunkPump = object : Runnable {
+                override fun run() {
+                    if (!isAttachedToWindow) return
+                    val end = minOf(nextIndex + 30, total)
+                    while (nextIndex < end) appendBlock(nextIndex++)
+                    if (nextIndex < total) post(this)
+                }
+            }
+            addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+                override fun onViewAttachedToWindow(v: View) {
+                    if (nextIndex < total) post(chunkPump)
+                }
+                override fun onViewDetachedFromWindow(v: View) {
+                    removeCallbacks(chunkPump)
+                }
             })
         }
     }

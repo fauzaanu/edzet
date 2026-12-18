@@ -3,6 +3,7 @@ import type { BrowserStore } from '../stores/browser.svelte'
 export type BrowserCommandAction =
   | 'open-browser'
   | 'new-tab'
+  | 'open-link'
   | 'toggle-side-pane'
   | 'open-settings'
   | 'plugin-deactivated'
@@ -10,6 +11,10 @@ export type BrowserCommandAction =
 export interface BrowserCommandDetail {
   action?: string
   url?: string
+  browserDocId?: string
+  trailNodeId?: string
+  annotationId?: string
+  openInSidePane?: boolean
 }
 
 export interface BrowserHostActions {
@@ -90,6 +95,40 @@ export function handleBrowserCommand(
         store.toggleSidePane()
       }
       return true
+
+    case 'open-link': {
+      if (detail?.openInSidePane && !actions.isWorkspaceTabOpen()) {
+        actions.leaveStudioView?.()
+        if (!store.sidePaneOpen) store.toggleSidePane()
+      } else if (!actions.isWorkspaceTabOpen() && !store.sidePaneOpen) {
+        actions.leaveStudioView?.()
+        store.toggleSidePane()
+      } else if (store.sidePaneOpen) {
+        actions.leaveStudioView?.()
+      }
+      void (async () => {
+        if (detail?.browserDocId) {
+          await store.openBrowserFile(detail.browserDocId)
+          if (detail.trailNodeId) {
+            await store.switchTrailNode(detail.trailNodeId)
+          }
+          if (detail.annotationId) {
+            await store.focusAnnotation(detail.annotationId)
+          }
+          return
+        }
+        const targetUrl = detail?.url?.trim()
+        if (targetUrl) {
+          const existing = store.tabs.find(t => t.url === targetUrl)
+          if (existing) {
+            await store.activateTab(existing.id)
+          } else if (store.installed || store.hasAnyReadyEngine) {
+            await store.openTab({ url: targetUrl, activate: true })
+          }
+        }
+      })()
+      return true
+    }
 
     case 'new-tab': {
       if (!actions.isWorkspaceTabOpen() && !store.sidePaneOpen) {

@@ -69,8 +69,11 @@
   function objectTypeLabel(obj: CanvasObject): string {
     if (obj.type === 'card') {
       if (obj.cardKind === 'presentation') return 'Slides'
-      if (obj.cardKind === 'spreadsheet') return 'Sheet'
+      if (obj.cardKind === 'spreadsheet') {
+        return obj.target?.mode === 'chart' || obj.target?.chartId ? 'Chart' : 'Sheet'
+      }
       if (obj.cardKind === 'media') return 'Media'
+      if (obj.cardKind === 'browser') return 'Web'
       if (obj.cardKind === 'url') return 'Link'
       return 'Doc'
     }
@@ -80,8 +83,35 @@
     return obj.type.charAt(0).toUpperCase() + obj.type.slice(1)
   }
 
+  function objectSearchHaystack(obj: CanvasObject): string {
+    const parts: string[] = [objectLabel(obj), objectTypeLabel(obj), obj.type]
+    switch (obj.type) {
+      case 'note':
+      case 'text':
+        if (obj.text) parts.push(obj.text)
+        break
+      case 'shape':
+      case 'connector':
+        if (obj.label) parts.push(obj.label)
+        break
+      case 'frame':
+        if (obj.title) parts.push(obj.title)
+        break
+      case 'card':
+        if (obj.title) parts.push(obj.title)
+        if (obj.description) parts.push(obj.description)
+        if (obj.url) parts.push(obj.url)
+        if (obj.asset) parts.push(obj.asset)
+        if (obj.target?.excerpt) parts.push(obj.target.excerpt)
+        if (obj.target?.sheetName) parts.push(obj.target.sheetName)
+        if (obj.target?.slideTitle) parts.push(obj.target.slideTitle)
+        break
+    }
+    return parts.join(' ').normalize('NFKC').toLocaleLowerCase()
+  }
+
   const orderedObjects = $derived.by(() => {
-    const q = query.trim().toLowerCase()
+    const q = query.trim().normalize('NFKC').toLocaleLowerCase()
     const list: CanvasObject[] = []
     // Front-to-back order (topmost layer first)
     for (let i = objects.length - 1; i >= 0; i--) {
@@ -90,9 +120,7 @@
         list.push(obj)
         continue
       }
-      const label = objectLabel(obj).toLowerCase()
-      const typeLabel = objectTypeLabel(obj).toLowerCase()
-      if (label.includes(q) || typeLabel.includes(q) || obj.type.toLowerCase().includes(q)) {
+      if (objectSearchHaystack(obj).includes(q)) {
         list.push(obj)
       }
     }
@@ -100,6 +128,7 @@
   })
 
   function handleWindowKeydown(event: KeyboardEvent) {
+    if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return
     if (event.key === 'Escape' && panelEl && event.target instanceof Node && panelEl.contains(event.target)) {
       event.preventDefault()
       event.stopPropagation()
@@ -190,7 +219,7 @@
                     {:else}
                       <ImageIcon size={14} strokeWidth={1.75} />
                     {/if}
-                  {:else if obj.cardKind === 'url'}
+                  {:else if obj.cardKind === 'url' || obj.cardKind === 'browser'}
                     <Globe size={14} strokeWidth={1.75} />
                   {:else}
                     <FileText size={14} strokeWidth={1.75} />
@@ -241,8 +270,8 @@
 <style>
   .object-list-panel {
     position: absolute;
-    inset-block-start: 14px;
-    inset-block-end: 50px;
+    inset-block-start: var(--canvas-panel-top, 14px);
+    inset-block-end: 14px;
     inset-inline-start: 14px;
     inline-size: 268px;
     max-inline-size: calc(100% - 28px);
@@ -322,7 +351,8 @@
 
   .search-input {
     inline-size: 100%;
-    padding: 5px 10px 5px 28px;
+    padding-block: 5px;
+    padding-inline: 28px 10px;
     border: 1px solid var(--line);
     border-radius: var(--r-control);
     background: var(--surface);

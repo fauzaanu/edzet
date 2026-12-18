@@ -161,17 +161,15 @@
 
 <style>
   .voice-bar {
-    position: absolute;
-    z-index: 6;
-    inset-block-end: 38px;
-    inset-inline-start: 50%;
-    transform: translateX(-50%);
+    position: relative;
+    flex: none;
+    pointer-events: auto;
     display: flex;
     flex-direction: column;
     gap: 6px;
     inline-size: max-content;
-    min-inline-size: min(320px, calc(100% - 24px));
-    max-inline-size: min(560px, calc(100% - 24px));
+    min-inline-size: min(320px, 100%);
+    max-inline-size: min(560px, 100%);
     padding: 6px 8px 6px 12px;
     border-radius: 10px;
     background: var(--elevated);

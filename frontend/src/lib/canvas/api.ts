@@ -8,11 +8,14 @@ import type {
   CanvasDocument as GoCanvasDocument,
   CanvasOpResult as GoCanvasOpResult,
   CanvasSaved as GoCanvasSaved,
+  CardAnnotationOption,
+  CardChartOption,
   CardHeadingOption,
   CardPreview as GoCardPreview,
   CardSheetOption,
   CardSlideOption,
   CardTargetOptions,
+  CardTrailNodeOption,
   JSONCanvasImportResult as GoJSONCanvasImportResult,
 } from '../../../bindings/edzet/internal/app/models'
 import type {
@@ -23,6 +26,7 @@ import type { ExportResult } from '../../../bindings/edzet/internal/model/models
 import { parse as parseDeck, type Deck } from '../presentations/deck'
 import { createEmptyScene, parseCanvasBody, serializeCanvasBody } from './codec'
 import type {
+  BrowserCardPreview,
   CanvasObject,
   CanvasScene,
   CardKind,
@@ -39,10 +43,13 @@ import type {
 } from './types'
 
 export type {
+  CardAnnotationOption,
+  CardChartOption,
   CardHeadingOption,
   CardSheetOption,
   CardSlideOption,
   CardTargetOptions,
+  CardTrailNodeOption,
   ExportResult,
   JSONCanvasExportReport,
 }
@@ -168,16 +175,9 @@ function mapPreviewStatus(status?: string): CardPreviewStatus {
 }
 
 function mapCardKind(kind?: string): CardKind | undefined {
-  if (
-    kind === 'document' ||
-    kind === 'presentation' ||
-    kind === 'spreadsheet' ||
-    kind === 'media' ||
-    kind === 'url'
-  ) {
-    return kind
-  }
-  return undefined
+  const trimmed = kind?.trim()
+  if (!trimmed) return undefined
+  return trimmed as CardKind
 }
 
 function mapCardPreview(objectId: string, raw: GoCardPreview): DesktopCardPreview {
@@ -202,6 +202,7 @@ function mapCardPreview(objectId: string, raw: GoCardPreview): DesktopCardPrevie
       resolvedSlideId: p.resolvedSlideId || undefined,
       slideTitle: p.slideTitle || undefined,
       deckSubset: presentationDeck ?? p.deck ?? undefined,
+      slides: p.slides?.length ? p.slides : undefined,
     }
   }
 
@@ -217,6 +218,7 @@ function mapCardPreview(objectId: string, raw: GoCardPreview): DesktopCardPrevie
       excerpt: d.excerpt || '',
       direction: d.direction === 'rtl' ? 'rtl' : 'ltr',
       ambiguousHeadings: Boolean(ambiguousHeadings && ambiguousHeadings.length > 1),
+      headings: d.headings?.length ? d.headings : undefined,
     }
   }
 
@@ -237,6 +239,9 @@ function mapCardPreview(objectId: string, raw: GoCardPreview): DesktopCardPrevie
         }
       }),
     )
+    const rawChart = s.chart
+    const chartType =
+      rawChart?.type === 'line' || rawChart?.type === 'pie' ? rawChart.type : 'bar'
     spreadsheet = {
       kind: 'spreadsheet',
       sheetName: s.sheetName || '',
@@ -246,6 +251,23 @@ function mapCardPreview(objectId: string, raw: GoCardPreview): DesktopCardPrevie
       cells,
       rtl: Boolean(s.rtl),
       truncated: Boolean(s.truncated),
+      sheetNames: s.sheetNames?.length ? s.sheetNames : undefined,
+      charts: s.charts?.length ? s.charts : undefined,
+      chart: rawChart
+        ? {
+            chartId: rawChart.chartId || '',
+            type: chartType,
+            title: rawChart.title || undefined,
+            rangeRef: rawChart.rangeRef || '',
+            sheetName: rawChart.sheetName || s.sheetName || '',
+            labels: rawChart.labels ?? [],
+            series: (rawChart.series ?? []).map(ser => ({
+              name: ser?.name ?? '',
+              values: ser?.values ?? [],
+            })),
+            rtl: Boolean(rawChart.rtl),
+          }
+        : undefined,
     }
   }
 
@@ -273,6 +295,37 @@ function mapCardPreview(objectId: string, raw: GoCardPreview): DesktopCardPrevie
       kind: 'url',
       url: raw.url.url || '',
       host: raw.url.host || '',
+      browserDocId: raw.url.browserDocId || undefined,
+      trailNodeId: raw.url.trailNodeId || undefined,
+      annotationId: raw.url.annotationId || undefined,
+      faviconUrl: raw.url.faviconUrl || undefined,
+      snapshotAsset: raw.url.snapshotAsset || undefined,
+      snapshotUrl: raw.url.snapshotUrl || undefined,
+      capturedAt: raw.url.capturedAt || undefined,
+      excerpt: raw.url.excerpt || undefined,
+      anchorColor: raw.url.anchorColor || undefined,
+    }
+  }
+
+  let browser: BrowserCardPreview | undefined
+  if (raw.browser) {
+    browser = {
+      kind: 'browser',
+      url: raw.browser.url || undefined,
+      host: raw.browser.host || undefined,
+      browserDocId: raw.browser.browserDocId || undefined,
+      trailNodeId: raw.browser.trailNodeId || undefined,
+      trailTitle: raw.browser.trailTitle || undefined,
+      annotationId: raw.browser.annotationId || undefined,
+      faviconUrl: raw.browser.faviconUrl || undefined,
+      snapshotAsset: raw.browser.snapshotAsset || undefined,
+      snapshotUrl: raw.browser.snapshotUrl || undefined,
+      capturedAt: raw.browser.capturedAt || undefined,
+      excerpt: raw.browser.excerpt || undefined,
+      anchorColor: raw.browser.anchorColor || undefined,
+      nodeCount: raw.browser.nodeCount || undefined,
+      annotationCount: raw.browser.annotationCount || undefined,
+      nodes: raw.browser.nodes?.length ? raw.browser.nodes : undefined,
     }
   }
 
@@ -291,6 +344,7 @@ function mapCardPreview(objectId: string, raw: GoCardPreview): DesktopCardPrevie
     media,
     mediaMime,
     url,
+    browser,
   }
 }
 

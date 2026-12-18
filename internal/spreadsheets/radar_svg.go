@@ -50,7 +50,8 @@ func (s *chartSVG) radar(c Chart, p *ChartPreview) error {
 		color := c.ThemeColor(index)
 		if index >= len(chartPalette) {
 			// The shared theme palettes contain eight entries.
-			color = [...]string{"#87482d", "#723379", "#286041", "#22406a"}[index-len(chartPalette)]
+			extra := [...]string{"#87482d", "#723379", "#286041", "#22406a"}
+			color = extra[(index-len(chartPalette))%len(extra)]
 		}
 		points := make([]string, p.Rows)
 		for i, v := range col.values {

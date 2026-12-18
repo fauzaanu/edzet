@@ -174,10 +174,15 @@ func (src xlsxChart) bindXY(c *Chart, sheet string, g xlsxGroup, features map[st
 		}
 		for _, color := range []string{s.Stroke.Value, s.Fill.Value, s.MarkerColor.Value} {
 			if color != "" {
-				if style.Color != "" && !strings.EqualFold(style.Color, "#"+color) {
+				candidate := "#" + color
+				if !chartHex.MatchString(candidate) {
+					features["color"] = true
+					continue
+				}
+				if style.Color != "" && !strings.EqualFold(style.Color, candidate) {
 					features["markerColor"] = true
 				}
-				style.Color = "#" + color
+				style.Color = candidate
 			}
 		}
 		if c.Theme != "" && strings.EqualFold(style.Color, c.ThemeColor(i)) {

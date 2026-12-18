@@ -274,13 +274,15 @@ func analyzeMixed(ctx context.Context, s AnalysisSpec, d *analysisData) ([]Analy
 	// First pass: count complete rows and groups before allocating matrices.
 	nComplete := 0
 	groupSizes := map[string]int{}
+	groupDisplays := map[string]string{}
 	var groupOrder []string
 	for i := range d.rows {
 		if i%256 == 0 && ctx.Err() != nil {
 			return nil, nil, ctx.Err()
 		}
 		gv := d.fields[groupCol][i]
-		if statsCategory(gv) == nil {
+		cat := statsCategory(gv)
+		if cat == nil {
 			continue
 		}
 		ok := true
@@ -297,14 +299,27 @@ func analyzeMixed(ctx context.Context, s AnalysisSpec, d *analysisData) ([]Analy
 		if nComplete > mixedMaxN {
 			return nil, nil, fmt.Errorf("mixed model supports at most %d complete observations", mixedMaxN)
 		}
-		lbl := gv.String()
-		if _, exists := groupSizes[lbl]; !exists {
+		key := *cat
+		if _, exists := groupSizes[key]; !exists {
 			if len(groupOrder) >= mixedMaxGroups {
 				return nil, nil, fmt.Errorf("mixed model supports at most %d groups", mixedMaxGroups)
 			}
-			groupOrder = append(groupOrder, lbl)
+			groupOrder = append(groupOrder, key)
+			groupDisplays[key] = gv.String()
 		}
-		groupSizes[lbl]++
+		groupSizes[key]++
+	}
+	displayCount := make(map[string]int, len(groupOrder))
+	for _, key := range groupOrder {
+		displayCount[groupDisplays[key]]++
+	}
+	groupLabels := make([]string, len(groupOrder))
+	for gi, key := range groupOrder {
+		if displayCount[groupDisplays[key]] > 1 {
+			groupLabels[gi] = key
+		} else {
+			groupLabels[gi] = groupDisplays[key]
+		}
 	}
 	nGroups := len(groupOrder)
 	if nGroups < mixedMinGroups {
@@ -351,7 +366,8 @@ func analyzeMixed(ctx context.Context, s AnalysisSpec, d *analysisData) ([]Analy
 			return nil, nil, ctx.Err()
 		}
 		gv := d.fields[groupCol][i]
-		if statsCategory(gv) == nil {
+		cat := statsCategory(gv)
+		if cat == nil {
 			continue
 		}
 		ok := true
@@ -368,20 +384,39 @@ func analyzeMixed(ctx context.Context, s AnalysisSpec, d *analysisData) ([]Analy
 		for j, col := range predCols {
 			xRaw[j][idx] = d.fields[col][i].Num
 		}
-		grpOf[idx] = groupIndex[gv.String()]
+		grpOf[idx] = groupIndex[*cat]
 		rows[idx] = d.firstRow + i
 		idx++
 	}
 	missing := d.rows - nComplete
 
-	// Center outcome y and standardize fixed predictors for large-offset numerical stability.
-	yMean, yVar := shiftedMeanVar(yRaw)
-	if !(yVar > 0) {
+	// Center and scale outcome y internally (overflow-safe even for |y| ~ 1e200),
+	// and standardize fixed predictors for numerical stability.
+	var yMeanAcc statsSum
+	invN := 1.0 / float64(nComplete)
+	for _, yv := range yRaw {
+		yMeanAcc.add(yv * invN)
+	}
+	yMean := yMeanAcc.total()
+	yScale := 0.0
+	for _, yv := range yRaw {
+		if d := math.Abs(yv - yMean); d > yScale {
+			yScale = d
+		}
+	}
+	if !(yScale > 0) || math.IsNaN(yScale) || math.IsInf(yScale, 0) {
+		if math.IsInf(yScale, 0) || math.IsNaN(yScale) {
+			return nil, nil, fmt.Errorf("outcome %s exceeds numeric range; rescale values", outcomeCol)
+		}
 		return nil, nil, fmt.Errorf("outcome %s is constant; cannot fit mixed effects model", outcomeCol)
 	}
 	yC := make([]float64, nComplete)
 	for i := range nComplete {
-		yC[i] = yRaw[i] - yMean
+		yC[i] = (yRaw[i] - yMean) / yScale
+	}
+	_, yCVar := shiftedMeanVar(yC)
+	if !(yCVar > 0) {
+		return nil, nil, fmt.Errorf("outcome %s is constant; cannot fit mixed effects model", outcomeCol)
 	}
 
 	xMeans := make([]float64, pPred)
@@ -394,7 +429,7 @@ func analyzeMixed(ctx context.Context, s AnalysisSpec, d *analysisData) ([]Analy
 		if v > 0 {
 			sd = math.Sqrt(v)
 		}
-		if !(sd > 1e-15*max(1.0, math.Abs(m))) {
+		if !isNonConstantSD(sd, m) {
 			return nil, nil, fmt.Errorf("predictor %s has zero variance and cannot be included in mixed model", predCols[j])
 		}
 		xMeans[j] = m
@@ -433,7 +468,7 @@ func analyzeMixed(ctx context.Context, s AnalysisSpec, d *analysisData) ([]Analy
 			xb[j+1] = grpXSum[g][j].total() / nf
 		}
 		groups[g] = mixedGroupSummary{
-			label: groupOrder[g],
+			label: groupLabels[g],
 			n:     grpCounts[g],
 			xbar:  xb,
 			ybar:  grpYSum[g].total() / nf,
@@ -582,10 +617,12 @@ func analyzeMixed(ctx context.Context, s AnalysisSpec, d *analysisData) ([]Analy
 		return nil, nil, errors.New("mixed effects optimization failed at final variance ratio")
 	}
 
-	sigmaE := math.Sqrt(fit.sigma2)
-	sigmaU := thetaOpt * sigmaE
-	sigmaU2 := sigmaU * sigmaU
-	sigmaE2 := fit.sigma2
+	sigmaES := math.Sqrt(fit.sigma2)
+	sigmaUS := thetaOpt * sigmaES
+	sigmaU2S := sigmaUS * sigmaUS
+	sigmaE2S := fit.sigma2
+	sigmaE := sigmaES * yScale
+	sigmaU := sigmaUS * yScale
 	icc := (thetaOpt * thetaOpt) / (1.0 + thetaOpt*thetaOpt)
 	isSingular := thetaOpt <= mixedSingularTol
 
@@ -597,8 +634,9 @@ func analyzeMixed(ctx context.Context, s AnalysisSpec, d *analysisData) ([]Analy
 		warnings = append(warnings, "REML is used for unbiased variance components; switch estimator to ml before comparing AIC/BIC across models with different fixed effects.")
 	}
 
-	// Transform beta and Cov(beta) from standardized coordinates back to original units:
-	// beta_raw = [yMean, 0...] + B * beta_s, Cov(beta_raw) = B * Cov(beta_s) * B^T.
+	// Transform beta from standardized coordinates back to original units,
+	// keeping Satterthwaite df in y-scaled coordinates (degree-0 invariant in yScale)
+	// to prevent overflow/underflow at extreme y magnitudes.
 	bMat := make([][]float64, p)
 	for a := range p {
 		bMat[a] = make([]float64, p)
@@ -610,14 +648,14 @@ func analyzeMixed(ctx context.Context, s AnalysisSpec, d *analysisData) ([]Analy
 	}
 
 	betaRaw := make([]float64, p)
-	betaRaw[0] = yMean + fit.betaS[0]
+	betaRaw[0] = yMean + yScale*fit.betaS[0]
 	for j := range pPred {
-		bRaw := fit.betaS[j+1] / xSDs[j]
+		bRaw := (yScale * fit.betaS[j+1]) / xSDs[j]
 		betaRaw[j+1] = bRaw
 		betaRaw[0] -= bRaw * xMeans[j]
 	}
 
-	covRawAt := func(sU2, sE2 float64) ([]float64, bool) {
+	covScaledAt := func(sU2, sE2 float64) ([]float64, bool) {
 		if !(sE2 > 0) || sU2 < 0 {
 			return nil, false
 		}
@@ -645,14 +683,14 @@ func analyzeMixed(ctx context.Context, s AnalysisSpec, d *analysisData) ([]Analy
 		return diag, true
 	}
 
-	varRaw, ok := covRawAt(sigmaU2, sigmaE2)
+	varScaled, ok := covScaledAt(sigmaU2S, sigmaE2S)
 	if !ok {
 		return nil, nil, errors.New("failed to compute fixed-effect covariance matrix")
 	}
 
-	// Compute Satterthwaite degrees of freedom for non-singular fits; fallback to residual df N-p on singular boundary.
+	// Compute Satterthwaite degrees of freedom in y-scaled coordinates; fallback to residual df N-p on singular boundary.
 	residDF := float64(nComplete - p)
-	sattDF := computeSatterthwaiteDF(md, sigmaU2, sigmaE2, varRaw, covRawAt, residDF, isSingular)
+	sattDF := computeSatterthwaiteDF(md, sigmaU2S, sigmaE2S, varScaled, covScaledAt, residDF, isSingular)
 
 	termNames := make([]string, p)
 	termNames[0] = "(Intercept)"
@@ -662,7 +700,7 @@ func analyzeMixed(ctx context.Context, s AnalysisSpec, d *analysisData) ([]Analy
 
 	fixedEffects := make([]MixedFixedEffect, p)
 	for k := range p {
-		se := math.Sqrt(max(0.0, varRaw[k]))
+		se := math.Sqrt(max(0.0, varScaled[k])) * yScale
 		tVal := 0.0
 		if se > 0 {
 			tVal = betaRaw[k] / se
@@ -701,10 +739,10 @@ func analyzeMixed(ctx context.Context, s AnalysisSpec, d *analysisData) ([]Analy
 		rbar := grp.ybar - pred.total()
 		nf := float64(grp.n)
 		shrink := (nf * th2) / (1.0 + nf*th2)
-		uHat := shrink * rbar
+		uHat := shrink * rbar * yScale
 		condSE := 0.0
-		if sigmaU2 > 0 {
-			condSE = math.Sqrt((sigmaU2 * sigmaE2) / (nf*sigmaU2 + sigmaE2))
+		if sigmaU2S > 0 {
+			condSE = math.Sqrt((sigmaU2S*sigmaE2S)/(nf*sigmaU2S+sigmaE2S)) * yScale
 		}
 		allBLUPs[g] = MixedRandomEffect{
 			Group:         grp.label,
@@ -723,10 +761,15 @@ func analyzeMixed(ctx context.Context, s AnalysisSpec, d *analysisData) ([]Analy
 		warnings = append(warnings, fmt.Sprintf("Random-effect BLUP table shows the first %d of %d groups to stay within page limits; all %d groups were included in the fit.", mixedMaxBLUPPublish, nGroups, nGroups))
 	}
 
-	logLik := -0.5 * fit.criterion
+	dfCrit := float64(nComplete)
+	if opt.Estimator == "reml" {
+		dfCrit = float64(nComplete - p)
+	}
+	criterion := fit.criterion + 2.0*dfCrit*math.Log(yScale)
+	logLik := -0.5 * criterion
 	kParams := float64(p + 2)
-	aic := fit.criterion + 2.0*kParams
-	bic := fit.criterion + kParams*math.Log(float64(nComplete))
+	aic := criterion + 2.0*kParams
+	bic := criterion + kParams*math.Log(float64(nComplete))
 
 	res := &MixedResult{
 		Estimator:              opt.Estimator,
@@ -743,7 +786,7 @@ func analyzeMixed(ctx context.Context, s AnalysisSpec, d *analysisData) ([]Analy
 		IsSingular:             isSingular,
 		SingularTolerance:      mixedSingularTol,
 		LogLik:                 logLik,
-		Criterion:              fit.criterion,
+		Criterion:              criterion,
 		AIC:                    aic,
 		BIC:                    bic,
 		FixedEffects:           fixedEffects,

@@ -2,6 +2,7 @@ package com.edzet.remote
 
 import android.os.Handler
 import android.os.Looper
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -10,6 +11,7 @@ import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import okio.ByteString
 import okio.ByteString.Companion.toByteString
+import org.json.JSONArray
 import org.json.JSONObject
 
 internal data class Document(
@@ -24,6 +26,10 @@ internal data class Project(val id: String, val name: String, val files: List<Do
 ) {
     val chatCount get() = chats
 }
+
+internal data class Reply(val json: JSONObject, val binary: ByteArray? = null)
+
+internal val CLIENT_CAPS = listOf("gzip", "bin", "mux", "pages_v2", "wb_v2", "chat_delta", "browser_v2")
 
 internal fun JSONObject.project(): Project {
     val files = getJSONArray("files")
@@ -45,10 +51,44 @@ internal fun JSONObject.project(): Project {
     }, optInt("chats"), names, versions)
 }
 
-// Serialize requests and completion on the main thread. The OkHttp reader
-// authenticates and decodes replies before handing them to the activity.
+/**
+ * Timestamp-based token-bucket pacer for relay frames (8 MiB/s bytes, 64 fps).
+ * Returns 0ms under normal internet RTTs and only throttles sustained bursts.
+ */
+internal class RelayPacer(
+    private val bytesPerSec: Double = 8.0 * 1024.0 * 1024.0,
+    private val maxByteBurst: Double = 1024.0 * 1024.0,
+    private val framesPerSec: Double = 64.0,
+    private val maxFrameBurst: Double = 8.0,
+    private val clockNanos: () -> Long = System::nanoTime,
+) {
+    private var byteTokens = maxByteBurst
+    private var frameTokens = maxFrameBurst
+    private var lastNanos = clockNanos()
+
+    fun delayMsFor(bytes: Int): Long {
+        val now = clockNanos()
+        val elapsedSec = ((now - lastNanos).coerceAtLeast(0L)) / 1_000_000_000.0
+        lastNanos = now
+        byteTokens = minOf(maxByteBurst, byteTokens + elapsedSec * bytesPerSec)
+        frameTokens = minOf(maxFrameBurst, frameTokens + elapsedSec * framesPerSec)
+
+        val needBytes = bytes.coerceAtLeast(1).toDouble()
+        val byteWaitSec = if (byteTokens >= needBytes) 0.0 else (needBytes - byteTokens) / bytesPerSec
+        val frameWaitSec = if (frameTokens >= 1.0) 0.0 else (1.0 - frameTokens) / framesPerSec
+        val waitSec = maxOf(byteWaitSec, frameWaitSec)
+
+        byteTokens -= needBytes
+        frameTokens -= 1.0
+        return if (waitSec <= 0.0) 0L else kotlin.math.ceil(waitSec * 1000.0).toLong()
+    }
+}
+
+// Serialize state transitions on the main thread, while JSON serialization,
+// gzip, AES-GCM sealing, and decryption run off the main thread.
 internal class Remote(invitation: Invitation, private val lost: () -> Unit) {
     companion object {
+        private const val MAX_INFLIGHT = 8
         private val client = OkHttpClient.Builder()
             .followRedirects(false)
             .retryOnConnectionFailure(false)
@@ -57,6 +97,12 @@ internal class Remote(invitation: Invitation, private val lost: () -> Unit) {
             .build()
     }
 
+    private class PendingCall(
+        val rid: Long,
+        val done: (Reply) -> Unit,
+        val timeout: Runnable,
+    )
+
     // A LAN connection must go straight to the scanned IP, even when the
     // device has an HTTP proxy. All messages still use the encrypted channel.
     val relay = invitation.endpoint.startsWith("wss://")
@@ -64,25 +110,62 @@ internal class Remote(invitation: Invitation, private val lost: () -> Unit) {
         client.newBuilder().proxy(java.net.Proxy.NO_PROXY).build() else client
 
     private val main = Handler(Looper.getMainLooper())
+    private val sendExecutor = Executors.newSingleThreadExecutor()
+    private val pacer = if (relay) RelayPacer() else null
     private val channel = Channel(invitation.key)
     private val request = Request.Builder().url(invitation.endpoint).header("X-Edzet-Room", channel.room).build()
     private var socket: WebSocket? = null
-    private var pending: ((JSONObject) -> Unit)? = null
-    val busy get() = pending != null
-    private val timeout = Runnable { fail() }
+    @Volatile private var closed = false
 
-    // Only one command may be on the wire. Defer UI work until the current
-    // reply (including any continuation it starts) has been handled.
+    private var legacyPending: ((Reply) -> Unit)? = null
+    private val legacyTimeout = Runnable { fail() }
+
+    private var nextRid = 1L
+    private val inflight = linkedMapOf<Long, PendingCall>()
+
+    @Volatile
+    var caps: Set<String> = emptySet()
+        private set
+
+    fun supports(cap: String): Boolean = cap in caps
+
+    val busy get() = if (supports("mux")) inflight.size >= MAX_INFLIGHT else legacyPending != null
+
+    // In non-mux mode, only one command may be on the wire. In mux mode,
+    // defer only if the concurrency window is full.
     private val waiting = ArrayDeque<() -> Unit>()
 
     fun whenIdle(work: () -> Unit) {
-        if (socket == null) return
+        if (socket == null || closed) return
         if (busy) waiting.addLast(work) else work()
     }
 
     fun start(onList: (JSONObject) -> Unit) {
-        pending = onList
-        main.postDelayed(timeout, 20_000)
+        var retriedLegacy = false
+        lateinit var handleInitialList: (Reply) -> Unit
+        handleInitialList = { reply ->
+            val json = reply.json
+            if (!json.optBoolean("ok") && json.optString("error") == "invalid" && !retriedLegacy) {
+                // Legacy v1 desktop with DisallowUnknownFields rejected "caps" on list.
+                retriedLegacy = true
+                legacyPending = handleInitialList
+                main.postDelayed(legacyTimeout, 20_000)
+                enqueueFrame(JSONObject().put("op", "list"), null, allowGzip = false)
+            } else {
+                val advertised = json.optJSONArray("caps")
+                if (advertised != null) {
+                    val set = linkedSetOf<String>()
+                    for (i in 0 until advertised.length()) {
+                        val cap = advertised.optString(i)
+                        if (cap.isNotEmpty()) set.add(cap)
+                    }
+                    caps = set
+                }
+                onList(json)
+            }
+        }
+        legacyPending = handleInitialList
+        main.postDelayed(legacyTimeout, 20_000)
         socket = transport.newWebSocket(request, object : WebSocketListener() {
             private var first = true
 
@@ -96,9 +179,13 @@ internal class Remote(invitation: Invitation, private val lost: () -> Unit) {
                     if (first) {
                         first = false
                         channel.handshake(bytes.toByteArray())
-                        check(webSocket.send(channel.seal("""{"op":"list"}""".toByteArray()).toByteString()))
+                        val listReq = JSONObject().put("op", "list").put("caps", JSONArray(CLIENT_CAPS))
+                        enqueueFrame(listReq, null, allowGzip = false)
                     } else {
-                        val reply = JSONObject(channel.open(bytes.toByteArray()).decodeToString())
+                        val plain = channel.open(bytes.toByteArray())
+                        val envelope = decodeEnvelope(plain)
+                        val json = JSONObject(envelope.json.decodeToString())
+                        val reply = Reply(json, envelope.binary)
                         main.post { receive(reply) }
                     }
                 } catch (_: Exception) {
@@ -112,51 +199,173 @@ internal class Remote(invitation: Invitation, private val lost: () -> Unit) {
         })
     }
 
-    fun send(op: String, project: Project, file: Document?, offset: Int = 0, version: Int = 0, fields: Map<String, String> = emptyMap(), done: (JSONObject) -> Unit) {
-        if (socket == null) return
-        if (busy) {
-            val snapshot = fields.toMap()
-            return whenIdle { send(op, project, file, offset, version, snapshot, done) }
+    fun send(
+        op: String,
+        project: Project,
+        file: Document?,
+        offset: Int = 0,
+        version: Int = 0,
+        fields: Map<String, String> = emptyMap(),
+        done: (JSONObject) -> Unit,
+    ): Long {
+        val typed = mutableMapOf<String, Any>()
+        if (op != "list") {
+            for ((key, value) in fields) {
+                if (op == "chatUpload" && key == "offset") typed[key] = value.toInt()
+                else typed[key] = value
+            }
+        } else {
+            for ((key, value) in fields) typed[key] = value
         }
+        if (op == "chunk") typed["offset"] = offset
+        if (version != 0) typed["version"] = version
+        return sendRich(op, project, file, typed, null, null) { reply -> done(reply.json) }
+    }
+
+    fun sendRich(
+        op: String,
+        project: Project,
+        file: Document? = null,
+        fields: Map<String, Any> = emptyMap(),
+        binary: ByteArray? = null,
+        timeoutMs: Long? = null,
+        done: (Reply) -> Unit,
+    ): Long {
+        if (socket == null || closed) return 0L
+        val mux = supports("mux")
+        if (!mux && busy) {
+            val snapshot = fields.toMap()
+            whenIdle { sendRich(op, project, file, snapshot, binary, timeoutMs, done) }
+            return 0L
+        }
+        if (mux && busy) {
+            val snapshot = fields.toMap()
+            whenIdle { sendRich(op, project, file, snapshot, binary, timeoutMs, done) }
+            return 0L
+        }
+
         val message = JSONObject().put("op", op)
         if (op != "list") {
             message.put("projectId", project.id)
-            for ((key, value) in fields) {
-                if (op == "chatUpload" && key == "offset") message.put(key, value.toInt())
-                else message.put(key, value)
-            }
+        }
+        for ((key, value) in fields) {
+            message.put(key, value)
         }
         if (file != null) message.put("projectId", project.id).put("documentId", file.id)
-        if (op == "chunk") message.put("offset", offset)
-        if (version != 0) message.put("version", version)
-        pending = done
-        main.postDelayed(timeout, if (op == "pages" || op == "design" || op == "chatSettings") 50_000 else 20_000)
-        if (socket?.send(channel.seal(message.toString().toByteArray()).toByteString()) != true) fail()
+
+        val effectiveTimeout = timeoutMs ?: when (op) {
+            "pages", "design", "pagesStart", "page", "chatSettings" -> 50_000L
+            else -> 20_000L
+        }
+
+        val rid: Long
+        if (mux) {
+            rid = nextRid++
+            message.put("rid", rid)
+            val timer = Runnable {
+                val expired = inflight.remove(rid)
+                if (expired != null) fail()
+            }
+            inflight[rid] = PendingCall(rid, done, timer)
+            main.postDelayed(timer, effectiveTimeout)
+        } else {
+            rid = 0L
+            legacyPending = done
+            main.postDelayed(legacyTimeout, effectiveTimeout)
+        }
+
+        enqueueFrame(message, binary, allowGzip = supports("gzip"))
+        return rid
     }
 
-    private fun receive(reply: JSONObject) {
-        main.removeCallbacks(timeout)
-        val done = pending ?: return fail()
-        pending = null
+    fun cancel(requestId: Long) {
+        if (requestId <= 0L || closed) return
+        val removed = inflight.remove(requestId)
+        if (removed != null) {
+            main.removeCallbacks(removed.timeout)
+        }
+        if (supports("mux") && socket != null) {
+            val msg = JSONObject().put("op", "cancel").put("rid", requestId)
+            enqueueFrame(msg, null, allowGzip = false)
+        }
+        drainWaiting()
+    }
+
+    private fun enqueueFrame(message: JSONObject, binary: ByteArray?, allowGzip: Boolean) {
+        if (closed) return
+        try {
+            sendExecutor.execute {
+                if (closed) return@execute
+                val ws = socket ?: return@execute
+                try {
+                    val jsonBytes = message.toString().toByteArray(Charsets.UTF_8)
+                    val payload = if (binary != null && supports("bin")) {
+                        encodeBinaryEnvelope(jsonBytes, binary, allowGzip = allowGzip)
+                    } else {
+                        encodeJsonEnvelope(jsonBytes, allowGzip = allowGzip)
+                    }
+                    pacer?.let {
+                        val waitMs = it.delayMsFor(payload.size + 16)
+                        if (waitMs > 0L) Thread.sleep(waitMs)
+                    }
+                    if (closed) return@execute
+                    val sealed = channel.seal(payload).toByteString()
+                    if (!ws.send(sealed)) main.post { fail() }
+                } catch (_: Exception) {
+                    main.post { fail() }
+                }
+            }
+        } catch (_: java.util.concurrent.RejectedExecutionException) {
+            // Executor already shut down during close().
+        }
+    }
+
+    private fun receive(reply: Reply) {
+        if (closed) return
+        val rid = reply.json.optLong("rid", 0L)
+        if (rid > 0L && supports("mux")) {
+            val call = inflight.remove(rid) ?: return // Cancelled or already discarded
+            main.removeCallbacks(call.timeout)
+            try {
+                call.done(reply)
+                drainWaiting()
+            } catch (_: org.json.JSONException) {
+                fail()
+            }
+            return
+        }
+        main.removeCallbacks(legacyTimeout)
+        val done = legacyPending ?: return fail()
+        legacyPending = null
         try {
             done(reply)
-            while (!busy && waiting.isNotEmpty()) waiting.removeFirst().invoke()
+            drainWaiting()
         } catch (_: org.json.JSONException) {
             fail()
         }
     }
 
+    private fun drainWaiting() {
+        while (!busy && waiting.isNotEmpty() && !closed) {
+            waiting.removeFirst().invoke()
+        }
+    }
+
     private fun fail() {
-        if (socket == null) return
+        if (socket == null && closed) return
         close()
         lost()
     }
 
     fun close() {
-        main.removeCallbacks(timeout)
-        pending = null
+        closed = true
+        main.removeCallbacks(legacyTimeout)
+        legacyPending = null
+        for (call in inflight.values) main.removeCallbacks(call.timeout)
+        inflight.clear()
         waiting.clear()
         socket?.cancel()
         socket = null
+        sendExecutor.shutdownNow()
     }
 }

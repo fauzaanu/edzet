@@ -2,8 +2,11 @@
   // The list a plugin suggester opens under the caret. Focus stays in the
   // writing canvas, which handles the arrow keys, Enter, Tab and Escape and
   // points at the active option with aria-activedescendant.
+  import { untrack } from 'svelte'
+  import { browserFeature } from '../browser/feature.svelte'
   import { resolvePluginIcon } from '../plugins/icons'
   import type { SuggestionItem } from '../plugins/types'
+  import { browserStore } from '../stores/browser.svelte'
   import { showInTopLayer, type CaretAnchor } from './slash'
 
   let { id, items, active, anchor, rtl = false, onpick, onactive }: {
@@ -26,6 +29,11 @@
   const left = $derived(Math.max(8, Math.min(rtl ? anchor.x - width : anchor.x, viewportWidth - width - 8)))
   const top = $derived(anchor.bottom + height + 14 <= viewportHeight || anchor.top < height + 14
     ? Math.min(anchor.bottom + 6, Math.max(8, viewportHeight - height - 8)) : anchor.top - height - 6)
+
+  $effect(() => {
+    if (!browserFeature.enabled) return
+    return untrack(() => browserStore.pushOverlay())
+  })
 
   $effect(() => {
     list?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' })

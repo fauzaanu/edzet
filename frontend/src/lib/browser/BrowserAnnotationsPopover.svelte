@@ -8,8 +8,10 @@
     StickyNote,
     Trash2,
     TriangleAlert,
+    VectorSquare,
     X,
   } from '@lucide/svelte'
+  import { sendToCanvas } from '../canvas/sendToCanvas.svelte'
   import { browserStore, type BrowserStore } from '../stores/browser.svelte'
   import type { AnnotationColor, BrowserAnnotation } from './trail'
 
@@ -68,6 +70,27 @@
   async function handleStartPin() {
     if (pinActive) await store.cancelPinMode()
     else await store.startPinMode()
+  }
+
+  function sendAnnotationToCanvas(ann: BrowserAnnotation) {
+    const docId = store.activeFile?.id || ''
+    const node = store.activeFile?.nodes?.find(n => n.id === ann.node)
+    const excerpt = quotePreview(ann) || ann.body || ''
+    const title = node?.title || store.activeFile?.title || 'Browser note'
+    sendToCanvas.open([{
+      cardKind: docId ? 'browser' : 'url',
+      docId: docId || undefined,
+      url: node?.url || store.activeTab?.url || undefined,
+      title,
+      description: ann.body && ann.body !== excerpt ? ann.body : undefined,
+      target: {
+        ...(docId ? { browserDocId: docId } : {}),
+        ...(ann.node ? { trailNodeId: ann.node } : {}),
+        annotationId: ann.id,
+        ...(excerpt ? { excerpt } : {}),
+        ...(ann.color ? { anchorColor: ann.color } : {}),
+      },
+    }])
   }
 </script>
 
@@ -152,10 +175,10 @@
                 <div class="ann-page" dir="auto">{pageTitle}</div>
               {/if}
               {#if quote}
-                <blockquote class="ann-quote" dir="auto">{quote}</blockquote>
+                <blockquote class="ann-quote" dir="auto" data-selectable>{quote}</blockquote>
               {/if}
               {#if ann.body}
-                <p class="ann-body" dir="auto">{ann.body}</p>
+                <p class="ann-body" dir="auto" data-selectable>{ann.body}</p>
               {/if}
               <div class="unanchored-actions">
                 <button
@@ -214,19 +237,24 @@
                       <span class="ann-kind"><FileText size={11} strokeWidth={1.75} aria-hidden="true" />Page note</span>
                     {:else if ann.elementLabel && !ann.quote}
                       <span class="ann-kind"><MapPin size={11} strokeWidth={1.75} aria-hidden="true" />{ann.elementLabel}</span>
+                    {:else}
+                      <span class="ann-kind"><MapPin size={11} strokeWidth={1.75} aria-hidden="true" />Jump to pin</span>
                     {/if}
                     {#if scope === 'trail' && pageTitle}
                       <bdi class="ann-page-inline" dir="auto">{pageTitle}</bdi>
                     {/if}
                   </span>
-                  {#if quote && !(ann.elementLabel && !ann.quote)}
-                    <span class="ann-quote inline" dir="auto">{quote}</span>
-                  {/if}
-                  {#if ann.body}
-                    <span class="ann-body" dir="auto">{ann.body}</span>
-                  {/if}
                 </button>
 
+                <button
+                  type="button"
+                  class="ghost icon ann-delete"
+                  title="Send note to Canvas"
+                  aria-label="Send note to Canvas"
+                  onclick={() => sendAnnotationToCanvas(ann)}
+                >
+                  <VectorSquare size={12} strokeWidth={1.75} />
+                </button>
                 <button
                   type="button"
                   class="ghost icon ann-delete"
@@ -237,6 +265,12 @@
                   <Trash2 size={12} strokeWidth={1.75} />
                 </button>
               </div>
+              {#if quote && !(ann.elementLabel && !ann.quote)}
+                <blockquote class="ann-quote" dir="auto" data-selectable>{quote}</blockquote>
+              {/if}
+              {#if ann.body}
+                <p class="ann-body" dir="auto" data-selectable>{ann.body}</p>
+              {/if}
             </li>
           {/each}
         </ul>
@@ -281,13 +315,16 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 6px;
+    flex-wrap: wrap;
+    gap: 4px 6px;
+    min-inline-size: 0;
     padding: 7px 8px 6px 10px;
     background: var(--chrome);
     border-block-end: 1px solid var(--line);
   }
 
   .ann-heading {
+    min-inline-size: 0;
     font-size: var(--fs-11);
     font-weight: 600;
     text-transform: uppercase;
@@ -321,7 +358,9 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 6px;
+    flex-wrap: wrap;
+    gap: 6px 8px;
+    min-inline-size: 0;
     padding: 7px 10px;
     border-block-end: 1px solid var(--line);
   }
@@ -329,6 +368,9 @@
   .scope-switch {
     display: inline-flex;
     align-items: center;
+    flex-wrap: wrap;
+    max-inline-size: 100%;
+    min-inline-size: 0;
     gap: 2px;
     padding: 2px;
     border-radius: var(--r-control);
@@ -336,6 +378,7 @@
   }
 
   .scope-btn {
+    flex: none;
     min-block-size: 24px;
     padding: 2px 8px;
     font-size: var(--fs-12);
@@ -349,6 +392,8 @@
   }
 
   .quiet-btn {
+    flex: none;
+    margin-inline-start: auto;
     min-block-size: 26px;
     padding: 2px 7px;
     font-size: var(--fs-12);
@@ -439,8 +484,9 @@
 
   .ann-card-row {
     display: flex;
-    align-items: flex-start;
+    align-items: center;
     gap: 4px;
+    min-inline-size: 0;
   }
 
   .ann-jump {
@@ -448,11 +494,11 @@
     min-inline-size: 0;
     min-block-size: 0;
     display: flex;
-    flex-direction: column;
-    align-items: stretch;
+    flex-direction: row;
+    align-items: center;
     justify-content: flex-start;
     gap: 4px;
-    padding: 0;
+    padding: 1px 0;
     text-align: start;
     white-space: normal;
     background: transparent;
@@ -461,11 +507,15 @@
   .ann-jump:hover:not(:disabled) {
     background: transparent;
   }
+  .ann-jump:hover:not(:disabled) .ann-kind {
+    color: var(--ink);
+  }
 
   .ann-meta {
     display: flex;
     align-items: center;
     flex-wrap: wrap;
+    min-inline-size: 0;
     gap: 6px;
   }
   .ann-meta:empty {
@@ -486,6 +536,8 @@
 
   .ann-page,
   .ann-page-inline {
+    min-inline-size: 0;
+    max-inline-size: 100%;
     font-size: var(--fs-11);
     color: var(--quiet);
     overflow: hidden;

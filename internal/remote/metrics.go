@@ -1,6 +1,7 @@
 package remote
 
 import (
+	"context"
 	"fmt"
 	"strings"
 
@@ -41,4 +42,23 @@ func metric(d model.Document) string {
 		unit += "s"
 	}
 	return fmt.Sprintf("%d %s", n, unit)
+}
+
+// cachedMetric returns the display metric for a document summary, reading the
+// full document body from SQLite only on cache misses for (docID, version).
+func (s *Session) cachedMetric(ctx context.Context, summary model.Document) string {
+	cache := s.getCache()
+	key := metricCacheKey{docID: summary.ID, version: summary.Version}
+	if cached, ok := cache.Get(key); ok {
+		return cached.(string)
+	}
+	full := summary
+	if full.Body == "" {
+		if d, err := s.workspace.GetDocument(ctx, summary.ID); err == nil && d.ProjectID == s.projectID {
+			full = d
+		}
+	}
+	m := metric(full)
+	cache.Put(key, m, len(m)+64)
+	return m
 }

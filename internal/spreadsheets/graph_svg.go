@@ -303,7 +303,11 @@ func (s *chartSVG) flowGraph(c Chart, p *ChartPreview) error {
 		banner := fmt.Sprintf("Warning: %d %s (Δ = in − out shown; no synthetic balancing links added)", p.Graph.ImbalancedCount, noun)
 		s.add(`<rect x="88" y="514" width="664" height="24" rx="4" fill="#fff4e6" stroke="#b83b2a" stroke-width="1"/><text x="420" y="530" text-anchor="middle" font-size="11" font-weight="600" fill="#8f2b1e">%s</text>`, svgText(banner))
 	} else {
-		footer := fmt.Sprintf("%s flow · %d stages · balanced internal nodes", strings.ToUpper(p.Graph.Kind[:1])+p.Graph.Kind[1:], p.Graph.StageCount)
+		kindLabel := "Graph"
+		if len(p.Graph.Kind) > 0 {
+			kindLabel = strings.ToUpper(p.Graph.Kind[:1]) + p.Graph.Kind[1:]
+		}
+		footer := fmt.Sprintf("%s flow · %d stages · balanced internal nodes", kindLabel, p.Graph.StageCount)
 		s.add(`<text x="420" y="536" text-anchor="middle" font-size="12" fill="#485969">%s</text>`, svgText(footer))
 	}
 	return s.err

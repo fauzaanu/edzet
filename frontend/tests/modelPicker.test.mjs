@@ -293,7 +293,15 @@ test('the picker sheet matches the chat sidebar and stays compact in the slip', 
   assert.match(source, /pickerSections\(entriesByHarness, \{\s*query,\s*filter,/)
   // In chat the sheet takes the sidebar's width and stays inside it; the slip panel is about 310px.
   assert.match(source, /variant === 'chat' \? trigger\.closest<HTMLElement>\('\.chat-sidebar, \.bottom-chat'\)\?\.getBoundingClientRect\(\)/)
-  assert.match(source, /panel\.style\.width = Math\.max\(240, Math\.min\(host\.width - 16, vw - 2 \* edge\)\) \+ 'px'/)
+  assert.match(source, /const maxWidth = host && host\.width > 0 \? Math\.max\(0, Math\.min\(host\.width - 16, vw - 2 \* edge\)\) : 0/)
+  assert.match(source, /setStyle\('width', maxWidth > 0 \? maxWidth \+ 'px' : ''\)/)
+  assert.match(source, /setStyle\('bottom', \(vh - Math\.min\(bottom, rect\.top - gap\)\) \+ 'px'\)\s*setStyle\('top', 'auto'\)/)
+  assert.match(source, /const maxH = Math\.max\(0, Math\.min\(480, placeAbove \? above : below\)\)/)
+  assert.doesNotMatch(source, /requestAnimationFrame/)
+  assert.match(source, /\.picker-shell \{[^}]*container: picker \/ inline-size;/)
+  assert.doesNotMatch(source, /\.model-picker-popover \{[^}]*container:/)
+  assert.match(source, /\.filter-chip\.provider \{ flex: 1 0 auto;/)
+  assert.match(source, /\.model-list \{[^}]*min-block-size: 0;/)
   assert.match(source, /\.model-picker-popover\.slip \{ inline-size: min\(310px, calc\(100vw - 16px\)\); \}/)
   assert.doesNotMatch(source, /inline-size: min\(420px/)
   // Thinking Level stays one row and the writer's keys stay with the picker.

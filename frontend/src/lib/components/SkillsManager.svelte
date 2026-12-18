@@ -1,6 +1,8 @@
 <script lang="ts">
   import { BookOpen, Check, Search } from '@lucide/svelte'
-  import { onDestroy, onMount, tick } from 'svelte'
+  import { onMount, tick, untrack } from 'svelte'
+  import { browserFeature } from '../browser/feature.svelte'
+  import { browserStore } from '../stores/browser.svelte'
   import { skillSourceLabel } from '../api/skills'
   import { allSkills, loadedSkills, noSkills, toggleSkill, type SkillMode, type SkillSelection } from '../ai/skillsManager'
   import { skillsManager } from '../stores/skillsManager.svelte'
@@ -24,7 +26,6 @@
   let active = $state(0)
   let trigger = $state<HTMLButtonElement>()
   let sheet = $state<HTMLDivElement>()
-  let position = $state('')
 
   const available = $derived(skillsManager.available)
   const auto = $derived(mode === 'auto')
@@ -44,42 +45,147 @@
   })
 
   onMount(() => skillsManager.start())
-  onDestroy(() => { if (typeof window !== 'undefined') window.removeEventListener('pointerdown', outside, true) })
 
-  function place() {
-    if (!trigger) return
-    const rect = trigger.getBoundingClientRect()
-    const width = Math.min(360, window.innerWidth - 16)
-    const left = Math.max(8, Math.min(rect.right - width, window.innerWidth - width - 8))
-    position = `left:${left}px;bottom:${Math.max(8, window.innerHeight - rect.top + 6)}px;inline-size:${width}px`
+  function showPopoverSafe(panel: HTMLDivElement) {
+    if (typeof panel.showPopover !== 'function') return
+    try {
+      if (!panel.matches(':popover-open')) panel.showPopover()
+    } catch {
+      // Ignore top-layer errors if already open or detached.
+    }
   }
 
-  async function toggle(next = !open) {
+  function hidePopoverSafe(panel: HTMLDivElement | undefined) {
+    if (!panel || typeof panel.hidePopover !== 'function') return
+    try {
+      if (panel.matches(':popover-open')) panel.hidePopover()
+    } catch {
+      // Ignore top-layer errors if already closed or detached.
+    }
+  }
+
+  function toggle(next = !open) {
     if (next && disabled) return
-    open = next
-    if (open) {
-      void skillsManager.refresh()
+    if (next === open) return
+    if (next) {
       query = ''
       active = 0
-      place()
-      window.addEventListener('pointerdown', outside, true)
-      await tick()
-      focusRow(0)
+      open = true
+      void skillsManager.refresh()
     } else {
-      window.removeEventListener('pointerdown', outside, true)
+      open = false
+      hidePopoverSafe(sheet)
     }
   }
 
   function close(returnFocus = true) {
-    void toggle(false)
-    if (returnFocus) trigger?.focus()
+    if (!open) return
+    toggle(false)
+    if (returnFocus) trigger?.focus({ preventScroll: true })
   }
 
-  function outside(event: PointerEvent) {
-    const target = event.target as Node
-    if (sheet?.contains(target) || trigger?.contains(target)) return
-    close(false)
-  }
+  $effect(() => {
+    if (!open || !browserFeature.enabled) return
+    return untrack(() => browserStore.pushOverlay())
+  })
+
+  $effect(() => {
+    if (!open || !sheet || !trigger) return
+    const panel = sheet
+    const btn = trigger
+    showPopoverSafe(panel)
+
+    function setStyle(prop: 'top' | 'bottom' | 'left' | 'width' | 'maxHeight', value: string) {
+      if (panel.style[prop] !== value) panel.style[prop] = value
+    }
+
+    function position() {
+      const rect = btn.getBoundingClientRect()
+      const edge = 8
+      const gap = 6
+      const vw = document.documentElement.clientWidth
+      const vh = document.documentElement.clientHeight
+      const bottom = vh - edge
+      const right = vw - edge
+      if (rect.bottom <= 0 || rect.top >= vh || rect.right <= 0 || rect.left >= vw) {
+        close(false)
+        return
+      }
+
+      const below = Math.max(0, bottom - Math.max(edge, rect.bottom + gap))
+      const above = Math.max(0, Math.min(bottom, rect.top - gap) - edge)
+      const placeAbove = above >= below
+      const maxH = Math.max(0, Math.min(420, placeAbove ? above : below))
+      const width = Math.max(0, Math.min(360, vw - 2 * edge))
+      const left = Math.max(edge, Math.min(rect.right - width, right - width))
+
+      setStyle('width', width + 'px')
+      setStyle('maxHeight', maxH + 'px')
+      setStyle('left', left + 'px')
+      if (placeAbove) {
+        setStyle('bottom', (vh - Math.min(bottom, rect.top - gap)) + 'px')
+        setStyle('top', 'auto')
+      } else {
+        setStyle('top', Math.max(edge, rect.bottom + gap) + 'px')
+        setStyle('bottom', 'auto')
+      }
+    }
+
+    function onScroll(event: Event) {
+      if (event.target instanceof Node && panel.contains(event.target)) return
+      position()
+    }
+
+    function outside(event: Event) {
+      const path = event.composedPath()
+      if (path.includes(panel) || path.includes(btn)) return
+      close(event.type === 'pointerdown')
+    }
+
+    function handleDocumentKeydown(event: KeyboardEvent) {
+      if (!open) return
+      if (event.key === 'Escape' && !event.isComposing) {
+        event.preventDefault()
+        event.stopPropagation()
+        close(true)
+        return
+      }
+      if (!panel.contains(event.target as Node)) return
+      if (event.key === 'ArrowDown' && !auto) {
+        event.preventDefault()
+        focusRow(active + 1)
+      } else if (event.key === 'ArrowUp' && !auto) {
+        event.preventDefault()
+        focusRow(active - 1)
+      }
+    }
+
+    position()
+    void tick().then(() => {
+      if (!open || sheet !== panel) return
+      position()
+      focusRow(0)
+    })
+
+    const observer = new ResizeObserver(position)
+    observer.observe(btn)
+    observer.observe(panel)
+    window.addEventListener('resize', position)
+    window.addEventListener('scroll', onScroll, true)
+    document.addEventListener('pointerdown', outside, true)
+    document.addEventListener('focusin', outside, true)
+    document.addEventListener('keydown', handleDocumentKeydown, true)
+
+    return () => {
+      observer.disconnect()
+      window.removeEventListener('resize', position)
+      window.removeEventListener('scroll', onScroll, true)
+      document.removeEventListener('pointerdown', outside, true)
+      document.removeEventListener('focusin', outside, true)
+      document.removeEventListener('keydown', handleDocumentKeydown, true)
+      hidePopoverSafe(panel)
+    }
+  })
 
   function focusRow(index: number) {
     const rows = sheet?.querySelectorAll<HTMLButtonElement>('[data-skill-row]')
@@ -136,20 +242,6 @@
     onmodechange(modes[next].id)
     void tick().then(() => sheet?.querySelectorAll<HTMLButtonElement>('[data-mode]')[next]?.focus())
   }
-
-  function keydown(event: KeyboardEvent) {
-    if (event.key === 'Escape') {
-      event.preventDefault()
-      event.stopPropagation()
-      close()
-    } else if (event.key === 'ArrowDown' && !auto) {
-      event.preventDefault()
-      focusRow(active + 1)
-    } else if (event.key === 'ArrowUp' && !auto) {
-      event.preventDefault()
-      focusRow(active - 1)
-    }
-  }
 </script>
 
 <button
@@ -162,16 +254,14 @@
   aria-haspopup="dialog"
   aria-expanded={open}
   aria-controls={open ? popoverId : undefined}
-  onclick={() => void toggle()}
+  onclick={() => toggle()}
 >
   <BookOpen size={14} strokeWidth={2} aria-hidden="true" />
   <span>{label}</span>
 </button>
 
 {#if open}
-  <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-  <div bind:this={sheet} id={popoverId} class="skills-sheet" role="dialog" aria-label="Chat skills" tabindex="-1"
-    style={position} onkeydown={keydown}>
+  <div bind:this={sheet} id={popoverId} popover="manual" class="skills-sheet" role="dialog" aria-label="Chat skills" tabindex="-1">
     <header>
       <h2>Chat Skills</h2>
       <div class="modes" role="radiogroup" aria-label="Skills mode">
@@ -269,11 +359,12 @@
 
   .skills-sheet {
     position: fixed;
-    z-index: 60;
-    display: grid;
-    grid-template-rows: auto auto auto minmax(0, 1fr);
-    max-inline-size: calc(100vw - 24px);
-    max-block-size: min(420px, calc(100vh - 32px));
+    inset: auto;
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+    max-inline-size: calc(100vw - 16px);
+    max-block-size: min(420px, calc(100vh - 16px));
     overflow: hidden;
     color: var(--ink);
     background: var(--elevated);
@@ -285,6 +376,7 @@
     -webkit-user-select: none;
   }
   header {
+    flex: none;
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -294,6 +386,7 @@
   h2 { margin: 0; font-size: var(--fs-13); font-weight: 600; }
   .quick { display: flex; gap: 2px; flex: none; }
   .subhead {
+    flex: none;
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -324,6 +417,7 @@
   .readonly .static { color: var(--muted); }
   .readonly .static .name { color: var(--muted); }
   .search {
+    flex: none;
     display: flex;
     align-items: center;
     gap: 6px;
@@ -344,7 +438,16 @@
     font-size: var(--fs-13);
     outline: none;
   }
-  ul { margin: 0; padding: 2px 6px 8px; list-style: none; overflow-y: auto; overflow-x: hidden; }
+  ul {
+    flex: 1 1 auto;
+    min-block-size: 0;
+    margin: 0;
+    padding: 2px 6px 8px;
+    list-style: none;
+    overflow-y: auto;
+    overflow-x: hidden;
+    overscroll-behavior: contain;
+  }
   li { flex: none; }
   .row {
     display: flex;
@@ -394,7 +497,7 @@
     white-space: normal;
     overflow-wrap: anywhere;
   }
-  .empty { margin: 0; padding: 8px 14px 14px; color: var(--muted); font-size: var(--fs-12); }
+  .empty { flex: none; margin: 0; padding: 8px 14px 14px; color: var(--muted); font-size: var(--fs-12); }
   .default-for {
     font-size: 11px;
     color: var(--muted);

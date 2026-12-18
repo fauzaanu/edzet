@@ -585,7 +585,11 @@ func buildJSONCanvasExport(scene Scene, resolvePath func(docID string) string) (
 			exportedNodes[obj.ID] = true
 
 		case TypeCard:
-			if obj.CardKind == CardURL {
+			if obj.CardKind == CardURL || (obj.CardKind == CardBrowser && strings.TrimSpace(obj.URL) != "") {
+				if obj.CardKind == CardBrowser || (obj.Target != nil && (obj.Target.BrowserDocID != "" || obj.Target.TrailNodeID != "" || obj.Target.AnnotationID != "" || obj.Target.SnapshotAsset != "" || obj.Target.Excerpt != "")) {
+					addItem(obj, "downgraded", "browser/web card metadata (snapshots, trail links, or annotations) downgraded to plain JSON Canvas link")
+					addWarning("Browser cards (snapshots, trail links, and annotations) were simplified to plain JSON Canvas link nodes.")
+				}
 				m := map[string]any{
 					"id":     obj.ID,
 					"type":   "link",
@@ -605,6 +609,10 @@ func buildJSONCanvasExport(scene Scene, resolvePath func(docID string) string) (
 				nodes = append(nodes, raw)
 				exportedNodes[obj.ID] = true
 				continue
+			}
+			if obj.CardKind == CardBrowser {
+				addItem(obj, "downgraded", "browser trail card exported as a file node in JSON Canvas 1.0")
+				addWarning("Browser cards (snapshots, trail links, and annotations) were simplified for JSON Canvas 1.0.")
 			}
 
 			filePath := ""
@@ -643,9 +651,9 @@ func buildJSONCanvasExport(scene Scene, resolvePath func(docID string) string) (
 					addItem(obj, "downgraded", "rich Edzet card target simplified to JSON Canvas subpath")
 					addWarning("Rich card targets (pinned slides or spreadsheet ranges) were simplified to JSON Canvas subpath strings.")
 				}
-			} else if obj.Target != nil && (obj.Target.SlideID != "" || obj.Target.RangeRef != "" || obj.Target.SheetName != "" || obj.Target.Poster != "") {
+			} else if obj.Target != nil && (obj.Target.SlideID != "" || obj.Target.RangeRef != "" || obj.Target.SheetName != "" || obj.Target.ChartID != "" || obj.Target.Poster != "") {
 				addItem(obj, "downgraded", "rich Edzet card target metadata cannot be fully represented in JSON Canvas 1.0")
-				addWarning("Rich card targets (pinned slides, spreadsheet ranges, or media posters) cannot be fully represented in JSON Canvas 1.0.")
+				addWarning("Rich card targets (pinned slides, spreadsheet ranges/charts, or media posters) cannot be fully represented in JSON Canvas 1.0.")
 			}
 			if color != "" {
 				m["color"] = color
@@ -787,8 +795,16 @@ func parseJCSubpath(cardKind, subpath string) *CardTarget {
 		}
 		return &CardTarget{Mode: "slide", SlideTitle: trimmed}
 	case CardSpreadsheet:
-		if sheet, rng, ok := strings.Cut(trimmed, "!"); ok {
-			return &CardTarget{SheetName: strings.Trim(strings.TrimSpace(sheet), "'"), RangeRef: strings.TrimSpace(rng)}
+		if sheet, rest, ok := strings.Cut(trimmed, "!"); ok {
+			sheetName := strings.Trim(strings.TrimSpace(sheet), "'")
+			rest = strings.TrimSpace(rest)
+			if chartID, isChart := strings.CutPrefix(rest, "chart:"); isChart {
+				return &CardTarget{Mode: "chart", SheetName: sheetName, ChartID: strings.TrimSpace(chartID)}
+			}
+			return &CardTarget{SheetName: sheetName, RangeRef: rest}
+		}
+		if chartID, isChart := strings.CutPrefix(trimmed, "chart:"); isChart {
+			return &CardTarget{Mode: "chart", ChartID: strings.TrimSpace(chartID)}
 		}
 		return &CardTarget{SheetName: trimmed}
 	default:
@@ -832,6 +848,14 @@ func formatJCSubpath(obj Object) (string, bool) {
 			}
 		}
 	case CardSpreadsheet:
+		if obj.Target.Mode == "chart" || obj.Target.ChartID != "" {
+			if obj.Target.SheetName != "" && obj.Target.ChartID != "" {
+				return "#" + obj.Target.SheetName + "!chart:" + obj.Target.ChartID, true
+			}
+			if obj.Target.ChartID != "" {
+				return "#chart:" + obj.Target.ChartID, true
+			}
+		}
 		if obj.Target.SheetName != "" && obj.Target.RangeRef != "" {
 			return "#" + obj.Target.SheetName + "!" + obj.Target.RangeRef, true
 		}

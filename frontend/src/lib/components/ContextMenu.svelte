@@ -30,6 +30,8 @@
   const EDGE = 12
   /** The menu opens just past the pointer so the clicked label stays readable. */
   const OFFSET = 2
+  /** Grace period for diagonal pointer movement from a row into its submenu. */
+  const SUB_CLOSE_DELAY = 180
 
   let surface = $state<HTMLDivElement>()
   let left = $state(0)
@@ -37,49 +39,169 @@
   let openSub = $state<number | null>(null)
   let subSurface = $state<HTMLDivElement>()
   let subFlip = $state(false)
-  let subShift = $state(0)
+  let subLeft = $state(0)
+  let subTop = $state(0)
+  let subCloseTimer: ReturnType<typeof setTimeout> | null = null
 
   const isSub = (entry: MenuItem): entry is SubmenuAction => entry !== 'divider' && 'submenu' in entry
   const rows = (root: HTMLElement | undefined) =>
     [...(root?.querySelectorAll<HTMLButtonElement>(':scope > button:not(:disabled)') ?? [])]
+
+  function clearSubTimers() {
+    if (subCloseTimer !== null) {
+      clearTimeout(subCloseTimer)
+      subCloseTimer = null
+    }
+  }
+
+  function scheduleSubClose() {
+    clearSubTimers()
+    subCloseTimer = setTimeout(() => {
+      subCloseTimer = null
+      if (openSub !== null) openSub = null
+    }, SUB_CLOSE_DELAY)
+  }
+
+  function showPopoverSafe(el: HTMLElement) {
+    try {
+      if (!el.matches(':popover-open')) el.showPopover()
+    } catch {
+      // Ignore environments where Popover API is unavailable or element is detached.
+    }
+  }
+
+  function hidePopoverSafe(el: HTMLElement) {
+    try {
+      if (el.matches(':popover-open')) el.hidePopover()
+    } catch {
+      // Ignore environments where Popover API is unavailable or element is already closed.
+    }
+  }
 
   $effect(() => {
     const menu = contextMenu.current
     const panel = surface
     if (!menu || !panel) return
     openSub = null
-    panel.showPopover()
-    const { width, height } = panel.getBoundingClientRect()
-    const viewportWidth = document.documentElement.clientWidth
-    const viewportHeight = document.documentElement.clientHeight
-    // Flip to the other side of the pointer when the preferred side would clip.
-    let x = menu.x + OFFSET
-    if (x + width > viewportWidth - EDGE) x = menu.x - OFFSET - width
-    const viewport = untrack(() => menu.viewport?.())
-    if (viewport && viewport.width > 0) {
-      x = sidebarMenuLeft(menu.x, width, viewport, EDGE, viewportWidth) ?? x
-    }
-    let y = menu.y + OFFSET
-    if (y + height > viewportHeight - EDGE) y = menu.y - OFFSET - height
-    left = Math.max(EDGE, Math.min(x, viewportWidth - width - EDGE))
-    top = Math.max(EDGE, Math.min(y, viewportHeight - height - EDGE))
-    void tick().then(() => rows(panel)[0]?.focus({ preventScroll: true }))
+    clearSubTimers()
 
     const outside = (event: Event) => {
-      if (!event.composedPath().includes(panel)) contextMenu.close(event.type !== 'pointerdown')
+      const path = event.composedPath()
+      if (!path.includes(panel) && (!subSurface || !path.includes(subSurface))) {
+        contextMenu.close(event.type !== 'pointerdown')
+      }
     }
     const dismiss = () => contextMenu.close(false)
+    const onVisibility = () => {
+      if (document.hidden) contextMenu.close(false)
+    }
+    const onScroll = (event: Event) => {
+      const target = event.target
+      // Ignore scroll events originating inside the menu or its submenu.
+      if (target instanceof Node && panel.contains(target)) {
+        if (subSurface && subSurface.contains(target)) return
+        // Close an open submenu if the parent menu scrolls so it doesn't detach from its row.
+        if (openSub !== null) closeSub(false)
+        return
+      }
+      // Dismiss on document scroll or when an ancestor of the opener/trigger scrolls.
+      if (
+        target === document ||
+        target === document.scrollingElement ||
+        target === document.documentElement ||
+        target === document.body
+      ) {
+        contextMenu.close(false)
+        return
+      }
+      if (target instanceof Node) {
+        const anchor = menu.opener?.isConnected ? menu.opener : (menu.trigger?.isConnected ? menu.trigger : null)
+        if (anchor && target.contains(anchor)) contextMenu.close(false)
+      }
+    }
+
+    // Register all dismissal listeners BEFORE showPopover() or positioning math
+    // so an error or rapid reassignment can never leave a menu stuck open without listeners.
     document.addEventListener('pointerdown', outside, true)
     document.addEventListener('focusin', outside, true)
-    window.addEventListener('scroll', dismiss, true)
+    document.addEventListener('keydown', keydown, true)
+    document.addEventListener('visibilitychange', onVisibility)
+    window.addEventListener('scroll', onScroll, true)
     window.addEventListener('resize', dismiss)
     window.addEventListener('blur', dismiss)
+
+    let active = true
+    showPopoverSafe(panel)
+    try {
+      const { width, height } = panel.getBoundingClientRect()
+      const viewportWidth = document.documentElement.clientWidth
+      const viewportHeight = document.documentElement.clientHeight
+      // Flip to the other side of the pointer when the preferred side would clip.
+      let x = menu.x + OFFSET
+      if (x + width > viewportWidth - EDGE) x = menu.x - OFFSET - width
+      const viewport = untrack(() => menu.viewport?.())
+      if (viewport && viewport.width > 0) {
+        x = sidebarMenuLeft(menu.x, width, viewport, EDGE, viewportWidth) ?? x
+      }
+      let y = menu.y + OFFSET
+      if (y + height > viewportHeight - EDGE) y = menu.y - OFFSET - height
+      left = Math.max(EDGE, Math.min(x, viewportWidth - width - EDGE))
+      top = Math.max(EDGE, Math.min(y, viewportHeight - height - EDGE))
+    } catch {
+      left = Math.max(EDGE, menu.x)
+      top = Math.max(EDGE, menu.y)
+    }
+    void tick().then(() => {
+      if (active && contextMenu.current === menu) rows(panel)[0]?.focus({ preventScroll: true })
+    })
+
     return () => {
+      active = false
+      clearSubTimers()
       document.removeEventListener('pointerdown', outside, true)
       document.removeEventListener('focusin', outside, true)
-      window.removeEventListener('scroll', dismiss, true)
+      document.removeEventListener('keydown', keydown, true)
+      document.removeEventListener('visibilitychange', onVisibility)
+      window.removeEventListener('scroll', onScroll, true)
       window.removeEventListener('resize', dismiss)
       window.removeEventListener('blur', dismiss)
+      hidePopoverSafe(panel)
+    }
+  })
+
+  /** Places an open submenu beside its row as a top-layer popover clamped to both axes. */
+  $effect(() => {
+    const sub = subSurface
+    const index = openSub
+    const panel = surface
+    if (index === null || !sub || !panel) return
+    showPopoverSafe(sub)
+    const position = () => {
+      const menuPadding = 5
+      const parent = panel.getBoundingClientRect()
+      const row = panel.querySelector<HTMLElement>(`:scope > button[data-index="${index}"]`)
+      const rowRect = row?.getBoundingClientRect() ?? parent
+      const subRect = sub.getBoundingClientRect()
+      const viewportWidth = document.documentElement.clientWidth
+      const viewportHeight = document.documentElement.clientHeight
+      const viewport = untrack(() => contextMenu.current?.viewport?.())
+      const rightX = parent.right - 4
+      const leftX = parent.left + 4 - subRect.width
+      const fitsLeft = leftX >= EDGE
+      const flip = rightX + subRect.width > viewportWidth - EDGE ||
+        Boolean(viewport && parent.right <= viewport.x && rightX + subRect.width > viewport.x && fitsLeft)
+      subFlip = flip
+      const rawX = flip ? leftX : rightX
+      subLeft = Math.max(EDGE, Math.min(rawX, viewportWidth - subRect.width - EDGE))
+      const rawY = rowRect.top - menuPadding
+      subTop = Math.max(EDGE, Math.min(rawY, viewportHeight - subRect.height - EDGE))
+    }
+    try { position() } catch { /* keep mounted submenu safe */ }
+    const observer = new ResizeObserver(() => { try { position() } catch { /* ignore */ } })
+    observer.observe(sub)
+    return () => {
+      observer.disconnect()
+      hidePopoverSafe(sub)
     }
   })
 
@@ -89,7 +211,7 @@
     const panel = surface
     if (!contextMenu.current?.viewport || !panel) return
     const sub = subSurface
-    void [left, subFlip]
+    void [left, top, subFlip, subLeft, subTop]
     const measure = () => contextMenu.measure([panel, ...(sub ? [sub] : [])].map(el => el.getBoundingClientRect()))
     // Wait for the position and flip class to reach the DOM. Measuring
     // the initial (0, 0) would briefly hide a page beside a right dock.
@@ -104,28 +226,19 @@
     }
   })
 
-  /** Places an open submenu beside its row, flipping or shifting to stay on screen. */
-  $effect(() => {
-    const sub = subSurface
-    if (openSub === null || !sub || !surface) return
-    const rect = sub.getBoundingClientRect()
-    const parent = surface.getBoundingClientRect()
-    const viewport = contextMenu.current?.viewport?.()
-    const fitsLeft = parent.left + 4 - rect.width >= EDGE
-    const right = parent.right - 4 + rect.width
-    subFlip = right > document.documentElement.clientWidth - EDGE ||
-      Boolean(viewport && parent.right <= viewport.x && right > viewport.x && fitsLeft)
-    subShift = Math.min(0, document.documentElement.clientHeight - EDGE - (rect.bottom - untrack(() => subShift)))
-  })
-
   async function showSub(index: number, focus: boolean) {
+    clearSubTimers()
+    const menu = contextMenu.current
     openSub = index
     if (!focus) return
     await tick()
-    rows(subSurface)[0]?.focus({ preventScroll: true })
+    if (contextMenu.current === menu && openSub === index) {
+      rows(subSurface)[0]?.focus({ preventScroll: true })
+    }
   }
 
   function closeSub(focusParent: boolean) {
+    clearSubTimers()
     const index = openSub
     openSub = null
     if (focusParent && index !== null) surface?.querySelector<HTMLButtonElement>(`:scope > button[data-index="${index}"]`)?.focus()
@@ -162,24 +275,37 @@
     }
     if (event.key === 'ArrowLeft' && inSub) {
       event.preventDefault()
+      event.stopPropagation()
       closeSub(true)
       return
     }
     const focused = document.activeElement
-    if (!inSub && focused instanceof HTMLButtonElement && focused.dataset.submenu !== undefined
+    if (!inSub && focused instanceof HTMLButtonElement && surface?.contains(focused) && focused.dataset.submenu !== undefined
       && (event.key === 'ArrowRight' || event.key === 'Enter' || event.key === ' ')) {
       event.preventDefault()
+      event.stopPropagation()
       void showSub(Number(focused.dataset.index), true)
       return
     }
-    if (runShortcut(event, contextMenu.current.entries as MenuItem[])) return
+    if (runShortcut(event, contextMenu.current.entries as MenuItem[])) {
+      event.stopPropagation()
+      return
+    }
     const list = rows(inSub ? subSurface : surface)
     const index = list.indexOf(focused as HTMLButtonElement)
-    const next = { ArrowDown: index + 1, ArrowUp: index - 1, Home: 0, End: list.length - 1 }[event.key]
+    const next = event.key === 'ArrowDown'
+      ? (index < 0 ? 0 : index + 1)
+      : event.key === 'ArrowUp'
+        ? (index < 0 ? list.length - 1 : index - 1)
+        : ({ Home: 0, End: list.length - 1 } as Record<string, number>)[event.key]
     if (next === undefined || !list.length) return
     event.preventDefault()
+    event.stopPropagation()
     list[(next + list.length) % list.length].focus()
-    if (!inSub) openSub = null
+    if (!inSub) {
+      clearSubTimers()
+      openSub = null
+    }
   }
 
   function choose(entry: MenuAction, event: MouseEvent | KeyboardEvent) {
@@ -202,7 +328,16 @@
     data-index={sub ? undefined : index} data-submenu={nested ? '' : undefined}
     aria-haspopup={nested ? 'menu' : undefined} aria-expanded={nested ? openSub === index : undefined}
     class:open={nested && openSub === index}
-    onpointerenter={() => { if (!sub) { if (nested) void showSub(index, false); else openSub = null } }}
+    onpointerenter={() => {
+      if (sub) {
+        clearSubTimers()
+      } else if (nested) {
+        void showSub(index, false)
+      } else if (openSub !== null) {
+        scheduleSubClose()
+      }
+    }}
+    onpointerleave={() => { if (nested && openSub === index) scheduleSubClose() }}
     onclick={event => { if (nested) void showSub(index, true); else choose(entry, event) }}>
     <span class="menu-icon" aria-hidden="true">{#if entry.icon}<entry.icon size={15} strokeWidth={1.75} />{/if}</span>
     <span class="menu-label" dir="auto">{entry.label}</span>
@@ -217,15 +352,25 @@
 {#if contextMenu.current}
   {@const entries = contextMenu.current.entries as MenuItem[]}
   <div class="context-menu" bind:this={surface} popover="manual" role="menu" tabindex="-1" aria-label="Context menu"
-    style:left={left + 'px'} style:top={top + 'px'} onkeydown={keydown} oncontextmenu={event => event.preventDefault()}>
+    style:left={left + 'px'} style:top={top + 'px'} oncontextmenu={event => event.preventDefault()}>
     {#each entries as entry, index (index)}
       {#if entry === 'divider'}
         <hr />
       {:else}
         {@render item(entry, index, false)}
         {#if isSub(entry) && openSub === index}
-          <div class="submenu" class:flip={subFlip} bind:this={subSurface} role="menu" tabindex="-1" aria-label={entry.label}
-            style:translate={`0 ${subShift}px`}>
+          <div class="submenu" class:flip={subFlip} bind:this={subSurface} popover="manual" role="menu" tabindex="-1" aria-label={entry.label}
+            style:left={subLeft + 'px'} style:top={subTop + 'px'}
+            onpointerenter={clearSubTimers}
+            onpointerleave={scheduleSubClose}
+            onfocusout={event => {
+              const next = event.relatedTarget
+              if (next instanceof Node && !subSurface?.contains(next) &&
+                !(next instanceof Element && surface?.contains(next) && next.getAttribute('data-index') === String(openSub))) {
+                clearSubTimers()
+                openSub = null
+              }
+            }}>
             {#each entry.submenu as child, childIndex (childIndex)}
               {#if child === 'divider'}<hr />{:else}{@render item(child, childIndex, true)}{/if}
             {/each}
@@ -240,6 +385,9 @@
   .context-menu, .submenu {
     min-inline-size: 13.5rem;
     max-inline-size: min(20rem, calc(100vw - 24px));
+    max-block-size: calc(100vh - 24px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
     --menu-padding: 5px;
     padding: var(--menu-padding);
     color: var(--ink);
@@ -249,22 +397,15 @@
     box-shadow: var(--raise-popover);
     font-size: var(--fs-13, 13px);
   }
-  .context-menu {
+  .context-menu, .submenu {
     position: fixed;
     inset: auto;
     margin: 0;
-    overflow: visible;
   }
   .submenu {
-    position: absolute;
-    z-index: 1;
-    inset-inline-start: calc(100% - 4px);
-    /* Absolute with an auto top sits right under its row; pull it up to align. */
-    margin-block-start: calc(-1 * (var(--h-compact) + var(--menu-padding)));
     inline-size: max-content;
     min-inline-size: 11rem;
   }
-  .submenu.flip { inset-inline-start: auto; inset-inline-end: calc(100% - 4px); }
   button {
     display: grid;
     grid-template-columns: 16px minmax(0, 1fr) auto;

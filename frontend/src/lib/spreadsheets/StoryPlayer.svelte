@@ -13,7 +13,7 @@
     ShieldCheck,
     Sparkles,
   } from '@lucide/svelte'
-  import { onDestroy, onMount } from 'svelte'
+  import { onDestroy, onMount, untrack } from 'svelte'
   import {
     canAutoPlay,
     describeMapCamera,
@@ -102,7 +102,9 @@
       playing = false
       clearTimeout(playTimer)
       currentIndex = 0
-      if (steps[0]) onstepchange?.(0, steps[0])
+      untrack(() => {
+        if (steps[0]) onstepchange?.(0, steps[0])
+      })
     }
   })
 
@@ -359,7 +361,7 @@
                     Highlighted entities
                   </span>
                   <div class="meta-chips">
-                    {#each currentStep.highlightIds as hid (hid)}
+                    {#each currentStep.highlightIds as hid, i (`${hid}:${i}`)}
                       <span class="highlight-pill" dir="auto"><bdi>{hid}</bdi></span>
                     {/each}
                   </div>

@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"edzet/internal/spreadsheets/graphlayout"
 )
@@ -415,12 +416,14 @@ func previewGraphChart(ctx context.Context, wb *Workbook, sheet *Sheet, index in
 			if header {
 				_, v := read(Cell{r.Start.Row, col})
 				if text := strings.TrimSpace(v.String()); text != "" {
-					stageNames[s] = text
+					stageNames[s] = truncateUTF8Bytes(text, graphlayout.MaxLabelBytes)
 				}
 			}
 		}
 		wCol := ColumnIndex(g.Weight)
-		paths := make([]graphlayout.Path, 0, max(0, p.Rows))
+		maxPaths := graphlayout.MaxEdges / max(1, len(stageCols)-1)
+		paths := make([]graphlayout.Path, 0, min(max(0, p.Rows), maxPaths))
+		seenStageNodes := map[string]struct{}{}
 		var pathTotal graphSum
 		for row := first; row <= r.End.Row; row++ {
 			if (row-first)%256 == 0 {
@@ -460,6 +463,18 @@ func previewGraphChart(ctx context.Context, wb *Workbook, sheet *Sheet, index in
 			}
 			if skip {
 				continue
+			}
+			if len(paths) >= maxPaths {
+				return nil, fmt.Errorf("select 2–%d stages and at most %d transitions", graphlayout.MaxStages, graphlayout.MaxEdges)
+			}
+			for s, st := range stages {
+				key := fmt.Sprintf("%d:%s", s, st.ID)
+				if _, ok := seenStageNodes[key]; !ok {
+					if len(seenStageNodes) >= graphlayout.MaxNodes {
+						return nil, fmt.Errorf("select at most %d stage categories", graphlayout.MaxNodes)
+					}
+					seenStageNodes[key] = struct{}{}
+				}
 			}
 			paths = append(paths, graphlayout.Path{
 				ID:     fmt.Sprintf("r%d", row+1),
@@ -584,7 +599,14 @@ func previewGraphChart(ctx context.Context, wb *Workbook, sheet *Sheet, index in
 					label = vLbl.String()
 				}
 			}
-			nodes = append(nodes, graphlayout.Node{ID: idText, Label: label, Ref: idCell.String()})
+			if len(nodes) >= graphlayout.MaxNodes {
+				return nil, fmt.Errorf("select 1–%d nodes and at most %d edges", graphlayout.MaxNodes, graphlayout.MaxEdges)
+			}
+			nodeRef := idCell.String()
+			if nodeSheet != sheet {
+				nodeRef = nodeSheet.Name + "!" + nodeRef
+			}
+			nodes = append(nodes, graphlayout.Node{ID: idText, Label: label, Ref: nodeRef})
 		}
 	}
 
@@ -595,7 +617,7 @@ func previewGraphChart(ctx context.Context, wb *Workbook, sheet *Sheet, index in
 		wCol = ColumnIndex(g.Weight)
 	}
 	derived := map[string]string{}
-	edges := make([]graphlayout.Edge, 0, max(0, p.Rows))
+	edges := make([]graphlayout.Edge, 0, min(max(0, p.Rows), graphlayout.MaxEdges))
 	var edgeTotal graphSum
 	for row := first; row <= r.End.Row; row++ {
 		if (row-first)%256 == 0 {
@@ -648,11 +670,20 @@ func previewGraphChart(ctx context.Context, wb *Workbook, sheet *Sheet, index in
 		}
 		if g.NodeRange == "" {
 			if _, ok := derived[srcText]; !ok {
+				if len(derived) >= graphlayout.MaxNodes {
+					return nil, fmt.Errorf("select 1–%d nodes and at most %d edges", graphlayout.MaxNodes, graphlayout.MaxEdges)
+				}
 				derived[srcText] = srcCell.String()
 			}
 			if _, ok := derived[dstText]; !ok {
+				if len(derived) >= graphlayout.MaxNodes {
+					return nil, fmt.Errorf("select 1–%d nodes and at most %d edges", graphlayout.MaxNodes, graphlayout.MaxEdges)
+				}
 				derived[dstText] = dstCell.String()
 			}
+		}
+		if len(edges) >= graphlayout.MaxEdges {
+			return nil, fmt.Errorf("select 1–%d nodes and at most %d edges", graphlayout.MaxNodes, graphlayout.MaxEdges)
 		}
 		edges = append(edges, graphlayout.Edge{
 			ID:     fmt.Sprintf("row:%d", row+1),
@@ -977,4 +1008,15 @@ func (p *ChartPreview) GraphPage(ctx context.Context, sequence, offset int) (Gra
 		}
 		end = offset + (end-offset)/2
 	}
+}
+
+func truncateUTF8Bytes(s string, maxBytes int) string {
+	if maxBytes <= 0 || len(s) <= maxBytes {
+		return s
+	}
+	end := maxBytes
+	for end > 0 && !utf8.RuneStart(s[end]) {
+		end--
+	}
+	return s[:end]
 }

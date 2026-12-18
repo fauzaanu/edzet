@@ -106,7 +106,17 @@ func (m *design) report(ctx context.Context, d Data, f Family, s solution) (*Res
 	if f == Linear {
 		critical = t975(n - p)
 	}
-	mean := average(d.Y)
+	mean := 0.0
+	if f == Linear {
+		if len(d.Offset) == len(d.Y) {
+			for i, y := range d.Y {
+				mean += y - d.Offset[i]
+			}
+			mean /= float64(len(d.Y))
+		} else {
+			mean = average(d.Y)
+		}
+	}
 	var total, maxDeviation float64
 	for i, y := range d.Y {
 		if i%128 == 0 && ctx.Err() != nil {
@@ -119,9 +129,10 @@ func (m *design) report(ctx context.Context, d Data, f Family, s solution) (*Res
 		z.Fitted = inverse(f, eta)
 		z.Residual = y - z.Fitted
 		if f == Linear {
-			z.Residual = ((y - offset(d, i)) - s.shift) - delta
-			maxDeviation = max(maxDeviation, math.Abs(y-offset(d, i)-s.shift))
-			total += (y - mean) * (y - mean)
+			yAdj := y - offset(d, i)
+			z.Residual = (yAdj - s.shift) - delta
+			maxDeviation = max(maxDeviation, math.Abs(yAdj-s.shift))
+			total += (yAdj - mean) * (yAdj - mean)
 		}
 		for k := range p {
 			v := 0.

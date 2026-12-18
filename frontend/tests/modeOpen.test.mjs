@@ -128,7 +128,7 @@ test('compact file rows keep type, name and browser tab count in projects and se
   assert.doesNotMatch(row, /class="quick"|class="metric"|class="language"|FileSaveStatus/)
   assert.match(tree, /<FileSaveStatus [^>]*errorsOnly/)
   assert.match(tree, /<bdi class="ft-label" dir="auto">/)
-  assert.match(tree, /@render fileCard\(hit.item, true, hit.snippet\)/)
+  assert.match(tree, /@render fileCard\(hit\.item, true, hit\.snippet(?:, hit\.objectId)?\)/)
 })
 
 test('the New file menu offers every kind and creates exactly what it names', () => {

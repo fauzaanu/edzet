@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/coder/websocket"
@@ -26,6 +27,9 @@ const (
 	maxFrame         = maxPayload + 16 // GCM tag
 	roomHeader       = "X-Edzet-Room"
 	handshakeTimeout = 10 * time.Second
+	writeTimeout     = 30 * time.Second
+	muxWorkers       = 4
+	muxMaxPending    = 64
 )
 
 // ValidRelayURL accepts an origin only. Cleartext WebSocket is for local tests.
@@ -136,9 +140,58 @@ func exchange(ctx context.Context, c *websocket.Conn, key [32]byte, handle func(
 	frames := make(chan []byte)
 	go readRequests(ctx, c, frames, cancel)
 
-	// One request and one reply share a sequence number under distinct keys.
-	// A missing, duplicate, reordered or altered frame ends the session.
-	var ciphertext []byte
+	// Reading/decrypting inbound frames stays strictly sequential in readSeq
+	// order. Writing/sealing outbound frames is serialized in writeSeq order.
+	// Legacy requests without "rid" run sequentially; requests with "rid" run
+	// concurrently in a bounded worker pool with fast-lane cancellation.
+	var (
+		writeMu         sync.Mutex
+		writeSeq        uint64
+		writeCiphertext []byte
+	)
+	writeReply := func(reply []byte) bool {
+		if len(reply) > maxPayload || ctx.Err() != nil {
+			cancel()
+			return false
+		}
+		writeMu.Lock()
+		defer writeMu.Unlock()
+		if ctx.Err() != nil {
+			return false
+		}
+		writeSeq++
+		if writeSeq > 1<<20 {
+			cancel()
+			return false
+		}
+		var nonce [12]byte
+		binary.BigEndian.PutUint64(nonce[4:], writeSeq)
+		// Writes are serialized. Only reuse ciphertext storage, never
+		// mutate a reply owned by the application.
+		writeCiphertext = response.Seal(writeCiphertext[:0], nonce[:], reply, nil)
+		if !writeBinaryWithTimeout(ctx, c, writeCiphertext, writeTimeout) {
+			cancel()
+			return false
+		}
+		return true
+	}
+
+	type flightEntry struct {
+		token  uint64
+		cancel context.CancelFunc
+	}
+	var (
+		inFlightMu sync.Mutex
+		inFlight   = make(map[int64]flightEntry)
+		workerSem  = make(chan struct{}, muxWorkers)
+		pendingSem = make(chan struct{}, muxMaxPending)
+		wg         sync.WaitGroup
+	)
+	defer func() {
+		cancel()
+		wg.Wait()
+	}()
+
 	for seq := uint64(1); seq <= 1<<20; seq++ {
 		var frame []byte
 		select {
@@ -152,17 +205,102 @@ func exchange(ctx context.Context, c *websocket.Conn, key [32]byte, handle func(
 		if err != nil || ctx.Err() != nil {
 			return
 		}
-		reply := handle(ctx, plain)
-		if len(reply) > maxPayload || ctx.Err() != nil {
+		op, rid, targetRid, hasRID := peekRequestMeta(plain)
+		if !hasRID {
+			reply := handle(ctx, plain)
+			if len(reply) > maxPayload || ctx.Err() != nil {
+				return
+			}
+			if !writeReply(reply) {
+				return
+			}
+			continue
+		}
+		if op == "cancel" {
+			inFlightMu.Lock()
+			if entry, ok := inFlight[targetRid]; ok {
+				entry.cancel()
+			}
+			inFlightMu.Unlock()
+			ack := cancelAckReply(rid)
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				writeReply(ack)
+			}()
+			continue
+		}
+		select {
+		case pendingSem <- struct{}{}:
+		case <-ctx.Done():
 			return
 		}
-		// Writes are synchronous. Only reuse ciphertext storage, never
-		// mutate a reply owned by the application.
-		ciphertext = response.Seal(ciphertext[:0], nonce[:], reply, nil)
-		if !writeBinary(ctx, c, ciphertext) {
-			return
+		reqCtx, reqCancel := context.WithCancel(ctx)
+		token := seq
+		inFlightMu.Lock()
+		if prev, exists := inFlight[rid]; exists {
+			prev.cancel()
 		}
+		inFlight[rid] = flightEntry{token: token, cancel: reqCancel}
+		inFlightMu.Unlock()
+
+		wg.Add(1)
+		go func(reqPlain []byte, reqRID int64, tok uint64, rCtx context.Context, rCancel context.CancelFunc) {
+			defer wg.Done()
+			defer func() {
+				inFlightMu.Lock()
+				if cur, ok := inFlight[reqRID]; ok && cur.token == tok {
+					delete(inFlight, reqRID)
+				}
+				inFlightMu.Unlock()
+				rCancel()
+				<-pendingSem
+			}()
+			select {
+			case workerSem <- struct{}{}:
+				defer func() { <-workerSem }()
+			case <-rCtx.Done():
+				if ctx.Err() == nil {
+					writeReply(cancelledReply(reqRID))
+				}
+				return
+			}
+			reply := handle(withPeerContext(rCtx, ctx), reqPlain)
+			if ctx.Err() != nil {
+				return
+			}
+			if rCtx.Err() != nil {
+				writeReply(cancelledReply(reqRID))
+				return
+			}
+			if len(reply) > maxPayload {
+				cancel()
+				return
+			}
+			reply = EnsureRID(reply, reqRID)
+			if len(reply) > maxPayload {
+				cancel()
+				return
+			}
+			writeReply(reply)
+		}(plain, rid, token, reqCtx, reqCancel)
 	}
+}
+
+func cancelAckReply(rid int64) []byte {
+	b := make([]byte, 0, 48)
+	b = append(b, `{"ok":true,"op":"cancel","rid":`...)
+	b = strconv.AppendInt(b, rid, 10)
+	b = append(b, '}')
+	return b
+}
+
+func cancelledReply(rid int64) []byte {
+	b := make([]byte, 0, 56)
+	b = append(b, `{"ok":false,"error":"cancelled","rid":`...)
+	b = strconv.AppendInt(b, rid, 10)
+	b = append(b, '}')
+	return b
 }
 
 // Keep reading while desktop navigation is pending. Losing the phone then
@@ -210,7 +348,11 @@ func readBinary(ctx context.Context, c *websocket.Conn) ([]byte, bool) {
 }
 
 func writeBinary(ctx context.Context, c *websocket.Conn, data []byte) bool {
-	ctx, cancel := context.WithTimeout(ctx, handshakeTimeout)
+	return writeBinaryWithTimeout(ctx, c, data, handshakeTimeout)
+}
+
+func writeBinaryWithTimeout(ctx context.Context, c *websocket.Conn, data []byte, timeout time.Duration) bool {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	return c.Write(ctx, websocket.MessageBinary, data) == nil
 }

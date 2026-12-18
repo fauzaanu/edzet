@@ -75,8 +75,17 @@ const KNOWN_CARD_TARGET_KEYS = new Set([
   'headingText',
   'sheetName',
   'rangeRef',
+  'chartId',
   'mediaKind',
   'poster',
+  'browserDocId',
+  'trailNodeId',
+  'annotationId',
+  'faviconUrl',
+  'snapshotAsset',
+  'capturedAt',
+  'excerpt',
+  'anchorColor',
 ])
 
 const KNOWN_TYPES: Readonly<Record<string, readonly string[]>> = {
@@ -106,6 +115,7 @@ const VALID_CARD_KINDS = new Set<CardKind>([
   'spreadsheet',
   'media',
   'url',
+  'browser',
 ])
 const VALID_DIRS = new Set<TextDir>(['auto', 'ltr', 'rtl'])
 const VALID_BG = new Set<BackgroundKind>(['dots', 'grid', 'plain'])
@@ -243,8 +253,17 @@ function parseCardTarget(raw: unknown): CardTarget | undefined {
   if (typeof raw.headingText === 'string') target.headingText = raw.headingText
   if (typeof raw.sheetName === 'string') target.sheetName = raw.sheetName
   if (typeof raw.rangeRef === 'string') target.rangeRef = raw.rangeRef
+  if (typeof raw.chartId === 'string') target.chartId = raw.chartId
   if (typeof raw.mediaKind === 'string') target.mediaKind = raw.mediaKind
   if (typeof raw.poster === 'string') target.poster = raw.poster
+  if (typeof raw.browserDocId === 'string') target.browserDocId = raw.browserDocId
+  if (typeof raw.trailNodeId === 'string') target.trailNodeId = raw.trailNodeId
+  if (typeof raw.annotationId === 'string') target.annotationId = raw.annotationId
+  if (typeof raw.faviconUrl === 'string') target.faviconUrl = raw.faviconUrl
+  if (typeof raw.snapshotAsset === 'string') target.snapshotAsset = raw.snapshotAsset
+  if (typeof raw.capturedAt === 'string') target.capturedAt = raw.capturedAt
+  if (typeof raw.excerpt === 'string') target.excerpt = raw.excerpt
+  if (typeof raw.anchorColor === 'string') target.anchorColor = raw.anchorColor
   const extra = collectExtra(raw, KNOWN_CARD_TARGET_KEYS)
   if (extra) target.extra = extra
   return target
@@ -406,10 +425,11 @@ function parseObject(raw: unknown): CanvasObject | null {
       return obj
     }
     case 'card': {
-      const cardKind =
-        typeof raw.cardKind === 'string' && VALID_CARD_KINDS.has(raw.cardKind as CardKind)
-          ? (raw.cardKind as CardKind)
-          : 'document'
+      // Preserve unknown non-empty cardKind strings so future card kinds round-trip cleanly.
+      const rawKind = typeof raw.cardKind === 'string' ? raw.cardKind.trim() : ''
+      const cardKind: CardKind = rawKind.length > 0
+        ? (VALID_CARD_KINDS.has(rawKind as CardKind) ? (rawKind as CardKind) : rawKind)
+        : 'document'
       const target = parseCardTarget(raw.target)
       const obj: CardObject = {
         ...base,
@@ -648,8 +668,17 @@ function serializeCardTarget(target: CardTarget): Record<string, unknown> {
   if (target.headingText !== undefined) out.headingText = target.headingText
   if (target.sheetName !== undefined) out.sheetName = target.sheetName
   if (target.rangeRef !== undefined) out.rangeRef = target.rangeRef
+  if (target.chartId !== undefined) out.chartId = target.chartId
   if (target.mediaKind !== undefined) out.mediaKind = target.mediaKind
   if (target.poster !== undefined) out.poster = target.poster
+  if (target.browserDocId !== undefined) out.browserDocId = target.browserDocId
+  if (target.trailNodeId !== undefined) out.trailNodeId = target.trailNodeId
+  if (target.annotationId !== undefined) out.annotationId = target.annotationId
+  if (target.faviconUrl !== undefined) out.faviconUrl = target.faviconUrl
+  if (target.snapshotAsset !== undefined) out.snapshotAsset = target.snapshotAsset
+  if (target.capturedAt !== undefined) out.capturedAt = target.capturedAt
+  if (target.excerpt !== undefined) out.excerpt = target.excerpt
+  if (target.anchorColor !== undefined) out.anchorColor = target.anchorColor
   return out
 }
 

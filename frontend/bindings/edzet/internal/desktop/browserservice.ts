@@ -233,6 +233,17 @@ export function SaveBrowserFile(docID: string, payload: $models.BrowserFileSaveP
 }
 
 /**
+ * SaveTabSnapshotToVault captures a user-initiated viewport snapshot of tabID
+ * (or the active tab when tabID is empty), persists the JPEG/PNG image into
+ * the active vault's assets/ directory, and returns the vault-relative asset
+ * path (e.g. "assets/browser-snap-....jpg"). Returns "" without error when the
+ * browser engine or active vault is not ready so offline/headless callers stay resilient.
+ */
+export function SaveTabSnapshotToVault(tabID: string): $CancellablePromise<string> {
+    return $Call.ByID(1503694188, tabID);
+}
+
+/**
  * SetAdBlockEnabled toggles the built-in ad blocker globally and persists the setting.
  */
 export function SetAdBlockEnabled(enabled: boolean): $CancellablePromise<$models.BrowserAdBlockStatus> {
