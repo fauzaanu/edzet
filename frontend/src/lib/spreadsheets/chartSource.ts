@@ -1,5 +1,5 @@
 import type { ChartData } from './chart'
-import { columnName, parseRange, rangeCols, rangeRef, type Range } from './refs'
+import { MAX_COLUMNS, MAX_ROWS, columnName, parseRange, rangeCols, rangeRef, rangeRows, type Range } from './refs'
 
 export type ChartRange = Range & { columns?: number[] }
 type Source = { range: ChartRange; ref: string; problem?: never } | { problem: string; range?: never; ref?: never }
@@ -35,4 +35,46 @@ export function observationID(data: ChartData, i: number) {
 
 export function chartCellRef(data: ChartData, field: string, i: number) {
   return data.rowSeries ? observationID(data, i) + field : field + observationID(data, i)
+}
+
+/** Reassemble an effective range without including omitted columns. */
+export function chartRangeRef(range: ChartRange) {
+  const { columns, start, end } = range
+  if (!columns) return rangeRef(range)
+  const parts: string[] = []
+  for (let i = 0; i < columns.length; i++) {
+    const first = columns[i]
+    while (columns[i + 1] === columns[i] + 1) i++
+    parts.push(rangeRef({ start: { row: start.row, col: first }, end: { row: end.row, col: columns[i] } }))
+  }
+  return parts.join(',')
+}
+
+export const chartCellLimit = 100_000
+
+/** Stop at the first empty record. Only raw input counts, including formulas
+ * that display an empty string. Never evaluate formulas during discovery. */
+export function extendChartRange(seed: ChartRange, rowSeries: boolean, raw: (row: number, col: number) => string) {
+  const fields = rowSeries ? rangeRows(seed) : seed.columns?.length ?? rangeCols(seed)
+  const direction = rowSeries ? 'col' : 'row'
+  const max = rowSeries ? MAX_COLUMNS : MAX_ROWS
+  const first = seed.start[direction]
+  const last = seed.end[direction]
+  if (fields > 257 || (last - first + 1) * fields > chartCellLimit) return seed
+  const result = { ...seed, end: { ...seed.end } }
+  for (let i = last + 1; i < max; i++) {
+    let present = false
+    for (let j = 0; j < fields; j++) {
+      if (rowSeries ? raw(seed.start.row + j, i) : raw(i, seed.columns?.[j] ?? seed.start.col + j)) {
+        present = true
+        break
+      }
+    }
+    if (!present) break
+    // Pass the first over-budget extent to the normal refusal path. Do not
+    // return a truncated chart or scan the remainder of a very large sheet.
+    result.end[direction] = i
+    if ((i - first + 1) * fields > chartCellLimit) break
+  }
+  return result
 }

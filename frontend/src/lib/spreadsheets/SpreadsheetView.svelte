@@ -488,7 +488,7 @@
                 </p>
               {/if}
               <div class="chart-meta">
-                <span dir="ltr">{item.chart.range}</span>
+                <span dir="ltr">{item.chart.extend ? 'Starting range · ' : ''}{item.chart.range}</span>
                 <button type="button" class="ghost sm" disabled={ctl.locked} onclick={() => { editingChart = item.chart; dialog = 'chart' }}>Edit</button>
                 <ChartExport disabled={!item.data || !!item.data.problem || !!item.plot?.invalid || conflict} save={format => saveChartFile(item.chart, format)} />
                 <button type="button" class="ghost sm" disabled={ctl.locked} onclick={() => removeChart(item.chart.id)}>Remove</button>

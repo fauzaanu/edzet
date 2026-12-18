@@ -1065,3 +1065,62 @@ test('row series reject disjoint ranges, unsupported types and oversized physica
   assert.equal(wide.included, 16384)
   assert.equal(chartCellRef(wide, '3', 16383), 'XFD3')
 })
+
+test('automatic growth follows contiguous raw inputs on the selected tab and retains the saved seed', () => {
+  const ctl = new C.SheetController(() => {})
+  const chart = { id: 'a', type: 'line', sourceSheet: 'Data', range: 'A1:A2,C1:C2', extend: true }
+  const wb = book({ C5: 'Owner value' }, { charts: [chart] })
+  wb.sheets.push({ ...W.newSheet('Data', true), cells: {
+    A1: 'City', C1: 'Total', A2: 'North', C2: '4', C3: '=""', A4: 'East', C4: '=C2*3',
+    B5: 'Unselected', A6: 'Other', C6: '90000',
+  } })
+  ctl.load(wb)
+  const seed = chartSource(chart.range).range
+  const read = (extend = true) => Ch.liveChart(ctl, seed, 'auto', 'line', false, { ...chart, extend })
+  const data = read()
+  assert.equal(data.seedRange, chart.range)
+  assert.equal(data.effectiveRange, 'A1:A4,C1:C4')
+  assert.deepEqual(data.series[0].values, [4, null, 12])
+  assert.deepEqual(data.excluded, { formulaEmpty: 1 })
+  assert.equal(chartCellRef(data, 'C', 2), 'C4')
+  assert.equal(read(false).effectiveRange, undefined)
+  assert.deepEqual(read(false).series[0].values, [4])
+  const plot = Layers.chartLayers(data, 'line')
+  assert.throws(() => review.checkProfile({ seedRange: chart.range, range: chart.range }, data, plot), /automatic range/)
+  assert.throws(() => review.checkProfile({ range: data.effectiveRange }, data, plot), /automatic range/)
+  ctl.selectSheet(1)
+  ctl.setInput(cell('A5'), 'New')
+  ctl.selectSheet(0)
+  assert.equal(read().effectiveRange, 'A1:A6,C1:C6')
+  assert.deepEqual(read().series[0].values, [4, null, 12, null, 90000])
+  assert.equal(ctl.sheet.charts[0].range, chart.range)
+  ctl.undo()
+  ctl.selectSheet(0)
+  assert.equal(read().effectiveRange, data.effectiveRange)
+  ctl.change(w => { delete w.sheets[1].cells.C3 })
+  assert.equal(read().effectiveRange, chart.range)
+  assert.deepEqual(read().series[0].values, [4])
+})
+
+test('automatic growth respects orientation, XY roles, physical limits and the cell budget', () => {
+  const ctl = new C.SheetController(() => {})
+  ctl.load(book({ A1: '1', B1: '2', C1: '1', A2: '3', B2: '4', C2: '8', E1: '42', A50001: 'End',
+    XFD1048576: '6', XFC1048576: '5', XFD1048575: '7' }))
+  const read = (range, type, orientation) =>
+    Ch.liveChart(ctl, chartSource(range).range, 'none', type, false, { extend: true, orientation })
+  for (const type of ['scatter', 'bubble', 'combo']) {
+    const data = read('A1:C1', type)
+    assert.equal(data.effectiveRange, 'A1:C2')
+    assert.deepEqual(data.series.at(-1).values, [1, 8])
+  }
+  const data = read('A1:B2', 'doughnut', 'rows')
+  assert.equal(data.effectiveRange, 'A1:C2')
+  assert.equal(data.total, 15)
+  assert.equal(chartCellRef(data, '2', 2), 'C2')
+  assert.equal(read('XFC1048576', 'area', 'rows').effectiveRange, 'XFC1048576:XFD1048576')
+  assert.equal(read('XFD1048575', 'line').effectiveRange, 'XFD1048575:XFD1048576')
+  const over = read('A1:B50000', 'column')
+  assert.match(over.problem, /Automatic growth exceeds 100,000/)
+  assert.equal(over.series.length, 0)
+  assert.equal(over.effectiveRange, undefined)
+})

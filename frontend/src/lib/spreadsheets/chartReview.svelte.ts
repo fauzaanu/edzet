@@ -17,6 +17,7 @@ function sameNumber(a?: number | null, b?: number | null) {
 }
 
 export function checkProfile(profile: ChartPreview, data: ChartData, plot: ChartPlot) {
+  if (profile.seedRange !== data.seedRange || (data.effectiveRange && profile.range !== data.effectiveRange)) disagreement('the automatic range')
   if ((profile.orientation === 'rows') !== !!data.rowSeries) disagreement('the series orientation')
   if ((profile.sourceSheet || '') !== (data.sourceSheet || '')) disagreement('the source sheet')
   const local = plot.xy ?? data

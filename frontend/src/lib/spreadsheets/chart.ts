@@ -1,7 +1,7 @@
 // Chart bindings mirror the Go preview engine. Live edits use the grid evaluator.
 import { sheetIndex } from '../ai/itemFocus'
 import { supportsElapsed } from './chartElapsed'
-import { chartCellRef, type ChartRange } from './chartSource'
+import { chartCellLimit, chartCellRef, chartRangeRef, extendChartRange, type ChartRange } from './chartSource'
 import type { SheetController } from './controller.svelte'
 import { isFormula, numberText, serialDate, valueText, type Value } from './formula'
 import { columnName, rangeCols, rangeRows } from './refs'
@@ -15,8 +15,10 @@ export const reasons = {
   boolean: 'boolean', text: 'text', unusedSeries: 'outside first series',
 }
 type Reason = keyof typeof reasons
-interface ChartDisplay { orientation?: string; sourceSheet?: string; spacing?: string; hideMarkers?: boolean }
+interface ChartDisplay { extend?: boolean; orientation?: string; sourceSheet?: string; spacing?: string; hideMarkers?: boolean }
 export interface ChartData {
+  seedRange?: string
+  effectiveRange?: string
   rowSeries?: boolean
   sourceSheet?: string
   sheetName?: string
@@ -56,9 +58,19 @@ export function chartSheetIndex(ctl: SheetController, sourceSheet?: string) {
 export function liveChart(ctl: SheetController, range: ChartRange, headers: string | undefined, type: ChartType, legacy = false, display: ChartDisplay = {}) {
   const index = chartSheetIndex(ctl, display.sourceSheet)
   if (index === null) return null
-  const data = chartData(range, (row, col) => ctl.value({ row, col }, index),
+  const raw = (row: number, col: number) => ctl.raw({ row, col }, index)
+  const effective = display.extend ? extendChartRange(range, display.orientation === 'rows', raw) : range
+  const data = chartData(effective, (row, col) => ctl.value({ row, col }, index),
     headers === 'first' || headers === 'none' ? headers : 'auto', type, legacy,
-    (row, col) => isFormula(ctl.raw({ row, col }, index)), display)
+    (row, col) => isFormula(raw(row, col)), display)
+  if (display.extend) {
+    data.seedRange = chartRangeRef(range)
+    if (effective !== range && rangeRows(effective) * (effective.columns?.length ?? rangeCols(effective)) > chartCellLimit) {
+      data.problem = 'Automatic growth exceeds 100,000 cells. Turn it off or shorten the table.'
+    } else {
+      data.effectiveRange = chartRangeRef(effective)
+    }
+  }
   data.sheetName = ctl.sheets[index].name
   if (display.sourceSheet) data.sourceSheet = data.sheetName
   data.filtered = index === ctl.sheetIndex ? !!ctl.hiddenRows.size : !!ctl.filters[index]
@@ -88,7 +100,7 @@ export function chartData(physical: ChartRange, value: (row: number, col: number
     data.problem = 'Row series need a supported chart type and one rectangular range.'
     return data
   }
-  if (rows * cols > 100_000 || cols - 1 > 256) {
+  if (rows * cols > chartCellLimit || cols - 1 > 256) {
     data.problem = 'Choose a smaller range with at most 100,000 cells and 256 value ' + (rowSeries ? 'rows.' : 'columns.')
     return data
   }

@@ -54,6 +54,7 @@
   let target = $state(originalRange)
   let title = $state(initial?.title ?? '')
   let description = $state(initial?.description ?? '')
+  let extend = $state(!!initial?.extend)
   let direction = $state(initial?.orientation === 'rows' ? 'rows' : 'columns')
   const rowSeries = $derived(!!selectedType?.options.rowSeries && direction === 'rows')
   const orientation = $derived(rowSeries ? 'rows' : undefined)
@@ -68,7 +69,7 @@
   const stale = $derived(ctl.sheet !== sheet)
   const source = $derived(chartSource(target, xyChart(type), rowSeries))
   const range = $derived(source.range)
-  const data = $derived(range && !stale ? liveChart(ctl, range, headers, type, initial?.legacy, { orientation, sourceSheet, spacing, hideMarkers: !showMarkers }) : null)
+  const data = $derived(range && !stale ? liveChart(ctl, range, headers, type, initial?.legacy, { extend, orientation, sourceSheet, spacing, hideMarkers: !showMarkers }) : null)
 
   const selected = $derived(data?.series.find(s => s.column === selectedColumn) ?? data?.series[0])
   const active = $derived(overrides.find(s => s.column === selected?.column))
@@ -92,7 +93,7 @@
   const spec = $derived.by((): Chart | undefined => {
     if ((rowSeries && points.length) || !source.range || !data || data.problem || plot?.invalid || stale || conflict) return
     return {
-      ...initial, id, schema: CHART_SCHEMA, type, headers, orientation,
+      ...initial, id, schema: CHART_SCHEMA, type, headers, orientation, extend: extend || undefined,
       scale, theme: theme || undefined, points: applied.length ? applied : undefined,
       spacing: supportsElapsed(type) ? spacing : undefined,
       hideMarkers: type === 'line' && !showMarkers ? true : undefined,
@@ -136,6 +137,7 @@
     target = originalRange
     title = initial?.title ?? ''
     description = initial?.description ?? ''
+    extend = !!initial?.extend
     direction = initial?.orientation === 'rows' ? 'rows' : 'columns'
     headers = initial?.headers || 'auto'
     primaryTitle = initial?.primaryTitle ?? ''
@@ -211,6 +213,12 @@
     <div class="source">
       <label>Range <input dir="ltr" bind:value={target} aria-describedby="source-hint" /></label>
       <span id="source-hint">{rowSeries ? 'Use one rectangle. The first row supplies labels when the range has multiple rows.' : xyChart(type) ? 'Use one rectangle for all series.' : 'Skip columns with A1:A10,C1:D10. Keep the same rows.'}</span>
+    </div>
+    <div class="source">
+      <div class="options"><label><input type="checkbox" bind:checked={extend} aria-describedby={extend ? 'growth-hint' : undefined} /> Extend automatically</label></div>
+      {#if extend}
+        <span id="growth-hint">Include new {rowSeries ? 'columns' : 'rows'} until the first empty one in the selected range. Formulas count even when they display nothing.</span>
+      {/if}
     </div>
     <label>Headers
       <select aria-label="Headers" bind:value={headers}>

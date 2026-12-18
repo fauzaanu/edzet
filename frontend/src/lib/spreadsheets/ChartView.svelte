@@ -160,6 +160,7 @@
 <figure class="chart">
   {#if title}<figcaption dir="auto">{title}</figcaption>{/if}
   {#if data.sourceSheet}<p>Source sheet · <bdi>{data.sourceSheet}</bdi></p>{/if}
+  {#if data.effectiveRange}<p data-selectable>Automatic range · <bdi dir="ltr">{data.effectiveRange}</bdi></p>{/if}
   {#if data.legacyReview}<p class="review">{data.legacyReview}</p>{/if}
   {#if data.problem || plot.problem}
     <p class="review" role="alert">{data.problem || plot.problem}</p>
