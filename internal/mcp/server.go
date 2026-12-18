@@ -15,6 +15,7 @@ import (
 	"edzet/internal/model"
 	"edzet/internal/plugins"
 	"edzet/internal/skills"
+	"edzet/internal/spreadsheets"
 	"edzet/internal/version"
 	"github.com/google/jsonschema-go/jsonschema"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -261,6 +262,7 @@ func readTool(name string) bool {
 	// and inspect_* are pure reads.
 	return name == "screenshot_ui" || name == "check_updates" || name == "orchestrator_capabilities" || name == "task_status" ||
 		name == "lookup_dhivehi" || name == "check_dhivehi" ||
+		name == "profile_range" || name == "preview_chart" ||
 		name == "browser_status" || name == "browser_snapshot" || name == "browser_list_annotations" ||
 		strings.HasPrefix(name, "get_") || strings.HasPrefix(name, "list_") || strings.HasPrefix(name, "read_") || strings.HasPrefix(name, "search_") || strings.HasPrefix(name, "inspect_")
 }
@@ -309,7 +311,13 @@ func toolRaw[In, Out any](cat *toolCatalog, category, name, description string, 
 		inputSchema:   schemaMap,
 		resolvedInput: resolved,
 		addToServer: func(s *sdk.Server) {
+			var schema any
+			switch reflect.TypeFor[In]() {
+			case reflect.TypeFor[app.ChartPreviewRequest](), reflect.TypeFor[app.ChartApplyRequest]():
+				schema = schemaMap
+			}
 			sdk.AddTool(s, &sdk.Tool{
+				InputSchema: schema,
 				Name:        fullName,
 				Description: description,
 				Annotations: &sdk.ToolAnnotations{ReadOnlyHint: isRead},
@@ -403,6 +411,14 @@ func inputSchemaFor[In any](fullName string) (map[string]any, *jsonschema.Resolv
 	schema, err := jsonschema.For[In](nil)
 	if err != nil {
 		panic("edzet mcp schema for " + fullName + ": " + err.Error())
+	}
+	// The picker, native validation and both MCP catalogs accept the same marks.
+	switch key {
+	case reflect.TypeFor[app.ChartPreviewRequest](), reflect.TypeFor[app.ChartApplyRequest]():
+		kind := schema.Properties["changes"].Items.Properties["type"]
+		for _, capability := range spreadsheets.ChartCapabilities() {
+			kind.Enum = append(kind.Enum, capability.Value)
+		}
 	}
 	resolved, err := schema.Resolve(nil)
 	if err != nil {

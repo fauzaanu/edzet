@@ -118,4 +118,6 @@ func registerSpreadsheetTools(cat *toolCatalog, w *app.Workspace, e *app.Exports
 		}
 		return sheetList{ID: created.ID, Version: created.Version, Sheets: created.Workbook.SheetInfos()}, nil
 	})
+
+	registerChartTools(cat, w, e)
 }

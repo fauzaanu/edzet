@@ -1,0 +1,191 @@
+package mcp
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"edzet/internal/ai"
+	"edzet/internal/app"
+	"edzet/internal/model"
+	"edzet/internal/spreadsheets"
+)
+
+func TestChartToolsFullStdio(t *testing.T) {
+	t.Setenv("EDZET_VAULT_DIR", t.TempDir())
+	dir := t.TempDir()
+	session := stdioFull(t, dir)
+	doc := decode[sheetList](t, successful(t, session, "create_spreadsheet", `{"title":"Chart","sheetName":"Data"}`))
+	written := decode[app.WriteRangeResult](t, successful(t, session, "write_range", `{`+versioned(doc.ID, doc.Version)+`,"range":"A1","values":[["Name","Value"],["މާލެ","2"],["West","=1/0"],["North","0"]]}`))
+	target := `"id":"` + doc.ID + `","sheet":"Data"`
+	profile := decode[app.ChartProfile](t, successful(t, session, "profile_range", `{`+target+`,"range":"A1:B4"}`))
+	if profile.Profile.Included != 2 || profile.Profile.Excluded["error"] != 1 {
+		t.Fatal(profile)
+	}
+	request := versioned(doc.ID, written.Version) + `,"sheet":"Data","changes":[{"op":"create","chartId":"one","type":"column","range":"A1:B4","title":"Data & <sample>"}]`
+	plan := decode[app.ChartPlan](t, successful(t, session, "preview_chart", `{`+request+`}`))
+	if len(plan.PreviewHash) != 64 || plan.Changes[0].Profile.Fingerprint != profile.Profile.Fingerprint {
+		t.Fatal(plan)
+	}
+	apply := `{` + request + `,"previewHash":"` + plan.PreviewHash + `","idempotencyKey":"retry"}`
+	applied := decode[app.ChartApplied](t, successful(t, session, "apply_chart_changes", apply))
+	if applied.Version != written.Version+1 || applied.RevisionID == "" {
+		t.Fatal(applied)
+	}
+	if decode[app.ChartApplied](t, successful(t, session, "apply_chart_changes", apply)).Version != applied.Version {
+		t.Fatal("duplicate write")
+	}
+	listed := decode[app.ChartList](t, successful(t, session, "list_charts", `{`+target+`}`))
+	if len(listed.Charts) != 1 || listed.Charts[0].ID != "one" {
+		t.Fatal(listed)
+	}
+	ref := target + `,"chartId":"one"`
+	detail := decode[app.ChartDetail](t, successful(t, session, "get_chart", `{`+ref+`}`))
+	if detail.Version != applied.Version || detail.Chart.Title != "Data & <sample>" {
+		t.Fatal(detail)
+	}
+	export := decode[model.ExportResult](t, successful(t, session, "export_chart", `{`+ref+`}`))
+	if export.MediaType != "image/svg+xml" || !strings.Contains(export.Content, "<svg") || strings.Contains(export.Content, "<sample>") {
+		t.Fatal("invalid SVG export")
+	}
+	for _, dest := range []string{"../escape.svg", "bad.html", "/escape.svg"} {
+		wantError(t, call(t, session, "export_chart", `{`+ref+`,"destination":"`+dest+`"}`), model.ErrValidation)
+	}
+	successful(t, session, "export_chart", `{`+ref+`,"destination":"chart.svg"}`)
+	data, err := os.ReadFile(filepath.Join(dir, "exports", "chart.svg"))
+	if err != nil || string(data) != export.Content {
+		t.Fatalf("disk export mismatch, %v", err)
+	}
+	if !call(t, session, "export_chart", `{`+ref+`,"destination":"chart.svg"}`).IsError {
+		t.Fatal("overwrote an existing file")
+	}
+}
+
+func TestChartToolsHybridAccessAndFollow(t *testing.T) {
+	loop, w, _, _, _ := hybridLoopback(t)
+	ctx := t.Context()
+	doc, err := w.CreateSpreadsheet(ctx, app.CreateSpreadsheetRequest{Title: "Chart follow", SheetName: "Data"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	written, err := w.WriteRange(ctx, app.WriteRangeRequest{ID: doc.ID, Version: doc.Version, Range: "A1", Values: [][]string{{"X", "Y"}, {"A", "3"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	events := make(chan ai.Event, 32)
+	loop.SetFollow(func(event ai.Event) {
+		if event.ToolName != searchToolName {
+			events <- event
+		}
+	})
+	grant := func(project string, readOnly bool) ai.Access {
+		access, revoke := loop.Grant(ai.WithGrantOptions(ctx, ai.GrantOptions{ProjectID: project, RunID: "chart-run"}), readOnly, nil, nil)
+		t.Cleanup(revoke)
+		return access
+	}
+	access := grant(doc.ProjectID, true)
+	reader := overHTTP(t, access.URL, access.Token)
+	for _, name := range []string{"list_charts", "get_chart", "profile_range", "preview_chart"} {
+		if !slices.Contains(found(t, reader, `{"names":["edzet_`+name+`"]}`), "edzet_"+name) {
+			t.Fatalf("missing read tool %s", name)
+		}
+	}
+	for _, name := range []string{"apply_chart_changes", "export_chart"} {
+		if !dispatch(t, reader, name, `{"id":"`+doc.ID+`"}`).IsError {
+			t.Fatalf("read-only invoked %s", name)
+		}
+	}
+	request := versioned(doc.ID, written.Version) + `,"sheet":"Data","changes":[{"op":"create","chartId":"one","type":"line","range":"A1:B2","description":"` + strings.Repeat("private", 1700) + `"}]`
+	plan := dispatched[app.ChartPlan](t, reader, "preview_chart", `{`+request+`}`)
+	if plan.PreviewHash == "" {
+		t.Fatal("missing preview hash")
+	}
+	check := func(tool string) {
+		t.Helper()
+		var first, last ai.Event
+		select {
+		case first = <-events:
+		default:
+			t.Fatal("missing running event")
+		}
+		select {
+		case last = <-events:
+		default:
+			t.Fatal("missing completion event")
+		}
+		args := decode[map[string]string](t, []byte(first.Arguments))
+		if first.Status != "Running" || last.Status != "Done" || first.ToolName != "edzet_"+tool || first.CallID != last.CallID || first.Scope.ProjectID != doc.ProjectID || len(args) != 4 || args["id"] != doc.ID || args["sheet"] != "Data" || args["range"] != "A1:B2" || args["chartId"] != "one" {
+			t.Fatal("bad or unbounded follow payload")
+		}
+	}
+	check("preview_chart")
+	denied := grant("different-project", false)
+	other := overHTTP(t, denied.URL, denied.Token)
+	wantError(t, dispatch(t, other, "list_charts", `{"id":"`+doc.ID+`"}`), model.ErrValidation)
+	dispatched[app.ChartList](t, reader, "list_charts", `{"id":"`+doc.ID+`","background":true}`)
+	if len(events) != 0 {
+		t.Fatal("background or unauthorized call moved the main view")
+	}
+	access = grant(doc.ProjectID, false)
+	writer := overHTTP(t, access.URL, access.Token)
+	apply := `{` + request + `,"previewHash":"` + plan.PreviewHash + `","idempotencyKey":"private-retry"}`
+	result := dispatched[app.ChartApplied](t, writer, "apply_chart_changes", apply)
+	if result.Version != written.Version+1 {
+		t.Fatal(result)
+	}
+	check("apply_chart_changes")
+	if !dispatch(t, reader, "apply_chart_changes", apply).IsError {
+		t.Fatal("read-only grant replayed mutation")
+	}
+	if !dispatch(t, reader, "export_chart", `{"id":"`+doc.ID+`","chartId":"one"}`).IsError {
+		t.Fatal("read-only grant exported data")
+	}
+	raw, _ := json.Marshal(result)
+	if strings.Contains(string(raw), "private") {
+		t.Fatal("result disclosed chart text or retry key")
+	}
+}
+
+func TestChartCatalogMatchesRegistry(t *testing.T) {
+	loop, _, _, _, _ := hybridLoopback(t)
+	full := catalog(t, overHTTP(t, loop.URL+"?mode=full", loop.Token))
+	hybrid := overHTTP(t, loop.URL, loop.Token)
+	var marks []string
+	for _, capability := range spreadsheets.ChartCapabilities() {
+		marks = append(marks, capability.Value)
+	}
+	for _, name := range []string{"edzet_preview_chart", "edzet_apply_chart_changes"} {
+		found := decode[searchToolsResult](t, successful(t, hybrid, "search_tools", `{"names":["`+name+`"]}`))
+		if len(found.Tools) != 1 {
+			t.Fatalf("%s was not discoverable", name)
+		}
+		raw, err := json.Marshal(found.Tools[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, schema := range [][]byte{raw, []byte(full[name])} {
+			var tool struct {
+				InputSchema struct {
+					Properties struct {
+						Changes struct {
+							Items struct {
+								Properties struct {
+									Type struct{ Enum []string }
+								}
+							}
+						}
+					}
+				}
+			}
+			if err := json.Unmarshal(schema, &tool); err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(tool.InputSchema.Properties.Changes.Items.Properties.Type.Enum, marks) {
+				t.Fatalf("%s chart marks differ from registry", name)
+			}
+		}
+	}
+}

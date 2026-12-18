@@ -199,3 +199,27 @@ test('block navigation distinguishes repeated text and includes nested blocks', 
   const nested = '> Quoted paragraph.\n\nNext.'
   assert.equal(helpers.blockOffset(nested, { index: 2 }), nested.indexOf('Next.'))
 })
+
+test('chart calls follow the sheet and chart during dispatch without changing the chat target', () => {
+  const scope = { projectId: 'p', documentId: 'note' }
+  presence.start('charts', 'chat', 'codex', scope)
+  for (const [name, fields] of Object.entries({
+    list_charts: {}, get_chart: { chartId: 'sales' }, profile_range: { range: 'A1:O203' },
+    preview_chart: { range: 'A1:O203', chartId: 'sales' },
+    apply_chart_changes: { chartId: 'sales' }, export_chart: { chartId: 'sales' },
+  })) {
+    const event = { runId: 'charts', callId: name, toolName: 'edzet_' + name, scope,
+      arguments: args({ id: 'book', sheet: 'ބަޖެޓް', ...fields }), status: 'Running' }
+    presence.follow(event, 'p')
+    assert.equal(presence.request.documentId, 'book')
+    assert.deepEqual(presence.focus('book').item, { sheet: 'ބަޖެޓް', ...fields })
+    assert.equal(presence.runs.charts.scope.documentId, 'note')
+    assert.equal(helpers.callMode(event.toolName), name === 'apply_chart_changes' ? 'write' : 'read')
+    presence.settle(name)
+    presence.follow({ ...event, status: 'Done', scope: { projectId: 'p' } }, 'p')
+  }
+  assert.deepEqual(helpers.callTarget('edzet_apply_chart_changes', args({ id: 'book',
+    changes: [{ chartId: 'sales', range: 'Data!B2:D9' }] })).item,
+  { sheet: 'Data', chartId: 'sales', range: 'B2:D9' })
+  presence.end('charts')
+})
