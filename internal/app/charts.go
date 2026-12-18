@@ -51,6 +51,7 @@ type ChartDetail struct {
 }
 
 type ChartProfileRequest struct {
+	Extend      bool   `json:"extend,omitempty" jsonschema:"Include contiguous appended records until the first fully empty record"`
 	Orientation string `json:"orientation,omitempty" jsonschema:"columns or rows"`
 	ChartTarget
 	Range   string `json:"range" jsonschema:"Local A1 range, e.g. A1:C20"`
@@ -154,7 +155,7 @@ func (w *Workspace) ProfileRange(ctx context.Context, in ChartProfileRequest) (C
 	if err != nil {
 		return ChartProfile{}, err
 	}
-	spec := spreadsheets.Chart{ID: "profile", Schema: spreadsheets.ChartSchema, Type: "column", Range: in.Range, Headers: in.Headers, Orientation: in.Orientation}
+	spec := spreadsheets.Chart{ID: "profile", Schema: spreadsheets.ChartSchema, Type: "column", Range: in.Range, Extend: in.Extend, Headers: in.Headers, Orientation: in.Orientation}
 	if err := spreadsheets.ValidateChart(spec); err != nil {
 		return ChartProfile{}, invalid("%s", err)
 	}

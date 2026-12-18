@@ -76,7 +76,7 @@ func ValidateChart(c Chart) error {
 	}
 	for k := range c.Extra {
 		switch k {
-		case "id", "type", "range", "title", "schema", "headers", "description", "legacy", "primaryTitle", "secondaryTitle", "series", "stacking", "spacing", "hideMarkers", "theme", "points", "scale", "sourceSheet", "orientation":
+		case "extend", "id", "type", "range", "title", "schema", "headers", "description", "legacy", "primaryTitle", "secondaryTitle", "series", "stacking", "spacing", "hideMarkers", "theme", "points", "scale", "sourceSheet", "orientation":
 			return fmt.Errorf("chart extension conflicts with %q", k)
 		}
 	}

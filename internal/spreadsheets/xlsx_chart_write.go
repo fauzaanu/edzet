@@ -62,6 +62,12 @@ func writeDrawings(z *zip.Writer, wb *Workbook, index int, types *strings.Builde
 		if p.Rows == 0 {
 			return fmt.Errorf("chart %q has a header but no data rows", c.ID)
 		}
+		if c.Extend {
+			// Native references below must include the same observations as
+			// the caches. Only materialize the local export copy.
+			c.Range, c.Extend = p.Range, false
+			report.loss(sheet.Name, c.ID, "dynamic_range", "The current data is exported as fixed references. The XLSX chart will not automatically expand")
+		}
 		if len(c.PointColors(p)) < len(c.Points) {
 			report.loss(sheet.Name, c.ID, "suspended_points", "Missing or duplicated category labels prevent exporting all point fills")
 		}

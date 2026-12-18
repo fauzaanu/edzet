@@ -117,7 +117,13 @@ func ChartSVG(chart Chart, p *ChartPreview) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if p == nil || !strings.EqualFold(p.SourceSheet, chart.SourceSheet) || p.kind != chart.Type || p.headers != chart.Headers || p.stacking != chart.Stacking || (p.elapsed != nil) != (chart.Spacing == "elapsed") || p.Range != ref || (p.Orientation == "rows") != (chart.Orientation == "rows") || len(p.columns) == 0 {
+	if chart.Extend {
+		if p == nil || p.SeedRange != ref {
+			return nil, fmt.Errorf("preview this chart before exporting")
+		}
+		ref = p.Range
+	}
+	if p == nil || chart.Extend != (p.SeedRange != "") || !strings.EqualFold(p.SourceSheet, chart.SourceSheet) || p.kind != chart.Type || p.headers != chart.Headers || p.stacking != chart.Stacking || (p.elapsed != nil) != (chart.Spacing == "elapsed") || p.Range != ref || (p.Orientation == "rows") != (chart.Orientation == "rows") || len(p.columns) == 0 {
 		return nil, fmt.Errorf("preview this chart before exporting")
 	}
 	if p.Included == 0 {

@@ -38,7 +38,20 @@ do
   go run "$scripts/roundtrip.go" "$work/$kind.xlsx" "internal/spreadsheets/testdata/xlsx_$kind.xlsx"
   "$work/env/bin/python" "$scripts/$kind.py" "$work/$kind.xlsx"
 done
+for kind in office xy disjoint elapsed colors scale combo_stack cross_sheet rows
+do
+  go run "$scripts/roundtrip.go" "$work/$kind-fixed.xlsx" "internal/spreadsheets/testdata/xlsx_$kind.xlsx" --extend
+  "$work/env/bin/python" "$scripts/$kind.py" "$work/$kind-fixed.xlsx"
+done
 ```
+
+The `--extend` pass shortens each seed to its header and first observation
+and enables automatic growth. All nine readers above confirmed the exported
+fixed formulas and caches still span the original observations. The conversion
+report must list one `dynamic_range` loss per chart, even when the seed did
+not grow. The strict exporter rejects that loss. Go tests check stop-on-blank
+behavior, source immutability and rejection when growth exceeds the cell
+budget.
 
 Running a Python script without arguments regenerates its fixture. Test
 assertions compare chart semantics independently of XML prefixes, ZIP layout

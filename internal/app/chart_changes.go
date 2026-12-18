@@ -18,6 +18,7 @@ const maxChartResponse = 224 << 10
 // ChartChange never accepts arbitrary object merges. Pointer fields distinguish
 // leaving a property alone from explicitly clearing its value.
 type ChartChange struct {
+	Extend         *bool                      `json:"extend,omitempty" jsonschema:"Grow beyond the selected range until the first completely empty record. Formulas count as occupied."`
 	Orientation    *string                    `json:"orientation,omitempty" jsonschema:"columns (default) or rows. Rows require one rectangle with series in rows and observations in columns."`
 	SourceSheet    *string                    `json:"sourceSheet,omitempty" jsonschema:"Source sheet in the same workbook. Empty resets to the chart owner."`
 	Scale          *spreadsheets.ChartScale   `json:"scale,omitempty" jsonschema:"Replace value axis settings. Send an empty object to restore automatic limits and formatting."`
@@ -189,7 +190,7 @@ func (change ChartChange) apply(sheet *spreadsheets.Sheet) (ChartDelta, error) {
 	}
 	switch change.Op {
 	case "reorder", "delete":
-		if change.Orientation != nil || change.SourceSheet != nil || change.Type != nil || change.Title != nil || change.Description != nil || change.Range != nil || change.Headers != nil {
+		if change.Extend != nil || change.Orientation != nil || change.SourceSheet != nil || change.Type != nil || change.Title != nil || change.Description != nil || change.Range != nil || change.Headers != nil {
 			return delta, fmt.Errorf("%s cannot change chart properties", change.Op)
 		}
 		if change.Op == "reorder" && change.Position == nil {
@@ -201,7 +202,7 @@ func (change ChartChange) apply(sheet *spreadsheets.Sheet) (ChartDelta, error) {
 		}
 	case "create", "patch", "clone", "bind":
 		if change.Op == "bind" && (change.Range == nil || change.Type != nil || change.Title != nil || change.Description != nil) {
-			return delta, fmt.Errorf("bind requires range and accepts only orientation, sourceSheet and headers alongside it")
+			return delta, fmt.Errorf("bind requires range and accepts only extend, orientation, sourceSheet and headers alongside it")
 		}
 		if change.Type != nil && chart.Type != *change.Type {
 			chart.Type = *change.Type
@@ -248,6 +249,9 @@ func (change ChartChange) apply(sheet *spreadsheets.Sheet) (ChartDelta, error) {
 		}
 		if change.Stacking != nil {
 			chart.Stacking = *change.Stacking
+		}
+		if change.Extend != nil {
+			chart.Extend = *change.Extend
 		}
 		if change.Orientation != nil {
 			chart.Orientation = *change.Orientation

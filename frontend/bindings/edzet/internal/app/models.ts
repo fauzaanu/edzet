@@ -64,6 +64,7 @@ export interface ChartCellDelta {
  * leaving a property alone from explicitly clearing its value.
  */
 export interface ChartChange {
+    "extend"?: boolean | null;
     "orientation"?: string | null;
     "sourceSheet"?: string | null;
     "scale"?: spreadsheets$0.ChartScale | null;
@@ -205,6 +206,7 @@ export interface ChartProfile {
 }
 
 export interface ChartProfileRequest {
+    "extend"?: boolean;
     "orientation"?: string;
     "id": string;
     "sheet"?: string;

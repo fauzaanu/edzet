@@ -23,6 +23,7 @@ const (
 // ChartPreview is a bounded profile for tools. Its unexported drawing inputs
 // stay local to this revision and are never serialized with the workbook.
 type ChartPreview struct {
+	SeedRange   string              `json:"seedRange,omitempty"`
 	Orientation string              `json:"orientation,omitempty"`
 	SourceSheet string              `json:"sourceSheet,omitempty"`
 	Scale       *ResolvedChartScale `json:"scale,omitempty"`
@@ -150,7 +151,15 @@ func PreviewChartContext(ctx context.Context, wb *Workbook, sheet *Sheet, chart 
 	if n > MaxChartSeries || r.Rows() > MaxChartCells/len(columns) {
 		return nil, fmt.Errorf("chart.range: select a smaller rectangle with at most %d cells and %d value series", MaxChartCells, MaxChartSeries)
 	}
-	p := &ChartPreview{Range: ref, Series: n, Cells: r.Rows() * len(columns),
+	var seed string
+	if chart.Extend {
+		seed = ref
+		r, ref, err = extendChartRange(ctx, sheet, r, columns, chart.Orientation == "rows")
+		if err != nil {
+			return nil, err
+		}
+	}
+	p := &ChartPreview{SeedRange: seed, Range: ref, Series: n, Cells: r.Rows() * len(columns),
 		kind: chart.Type, stacking: chart.Stacking, headers: chart.Headers, Excluded: map[string]int{}}
 	if chart.Orientation == "rows" {
 		p.Orientation = "rows"

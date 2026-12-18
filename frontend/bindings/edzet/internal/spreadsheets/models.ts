@@ -16,6 +16,7 @@ export interface Border {
  * labels and the rest hold series.
  */
 export interface Chart {
+    "extend"?: boolean;
     "orientation"?: string;
     "sourceSheet"?: string;
     "scale"?: ChartScale | null;
@@ -135,6 +136,7 @@ export interface ChartPoint {
  * stay local to this revision and are never serialized with the workbook.
  */
 export interface ChartPreview {
+    "seedRange"?: string;
     "orientation"?: string;
     "sourceSheet"?: string;
     "scale"?: ResolvedChartScale | null;
