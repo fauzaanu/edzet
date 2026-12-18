@@ -15,6 +15,7 @@ import (
 
 	"edzet/internal/ai"
 	"edzet/internal/browser/trail"
+	"edzet/internal/canvas"
 	"edzet/internal/model"
 	"edzet/internal/presentations"
 	"edzet/internal/spreadsheets"
@@ -626,6 +627,14 @@ func isSignificantDelta(current, next model.Document) bool {
 		nextDoc, errB := trail.Parse(next.Body)
 		if errA == nil && errB == nil {
 			if len(curDoc.Nodes) != len(nextDoc.Nodes) || len(curDoc.Annotations) != len(nextDoc.Annotations) {
+				return true
+			}
+		}
+	case model.DocumentCanvas:
+		curCanvas := canvas.ParseBody(current.Body)
+		nextCanvas := canvas.ParseBody(next.Body)
+		if !curCanvas.Corrupt && !nextCanvas.Corrupt {
+			if len(curCanvas.Scene.Objects) != len(nextCanvas.Scene.Objects) {
 				return true
 			}
 		}

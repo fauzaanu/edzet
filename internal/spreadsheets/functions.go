@@ -60,10 +60,10 @@ func arity(args []node, least, most int) bool {
 	return len(args) >= least && (most < 0 || len(args) <= most)
 }
 
-// numbers collects the numeric arguments of an aggregate. Ranges contribute
-// their numbers only; direct arguments are coerced. The first error wins.
-func numbers(e *Evaluator, sheet int, args []node) ([]float64, *Value) {
-	var result []float64
+// forEachNumber visits the numeric arguments of an aggregate without allocating
+// a slice. Ranges contribute their numbers only; direct arguments are coerced.
+// The first error wins.
+func forEachNumber(e *Evaluator, sheet int, args []node, visit func(float64)) *Value {
 	for _, arg := range args {
 		value := e.eval(sheet, arg)
 		if value.isRange {
@@ -71,7 +71,7 @@ func numbers(e *Evaluator, sheet int, args []node) ([]float64, *Value) {
 			value.rng.each(e, func(v Value) bool {
 				switch v.Kind {
 				case KindNumber:
-					result = append(result, v.Num)
+					visit(v.Num)
 				case KindError:
 					failure = &v
 					return false
@@ -79,34 +79,30 @@ func numbers(e *Evaluator, sheet int, args []node) ([]float64, *Value) {
 				return true
 			})
 			if failure != nil {
-				return nil, failure
+				return failure
 			}
 			continue
 		}
 		v := value.value
 		if v.Kind == KindError {
-			return nil, &v
+			return &v
 		}
 		if v.Kind == KindEmpty {
 			continue
 		}
 		n, failure := toNumber(v)
 		if failure != nil {
-			return nil, failure
+			return failure
 		}
-		result = append(result, n)
+		visit(n)
 	}
-	return result, nil
+	return nil
 }
 
 func fnSum(e *Evaluator, sheet int, args []node) operand {
-	values, failure := numbers(e, sheet, args)
-	if failure != nil {
-		return scalar(*failure)
-	}
 	total := 0.0
-	for _, n := range values {
-		total += n
+	if failure := forEachNumber(e, sheet, args, func(n float64) { total += n }); failure != nil {
+		return scalar(*failure)
 	}
 	return scalar(numberResult(round15(total)))
 }
@@ -115,34 +111,35 @@ func fnAverage(e *Evaluator, sheet int, args []node) operand {
 	if !arity(args, 1, -1) {
 		return fail(ErrValue)
 	}
-	values, failure := numbers(e, sheet, args)
-	if failure != nil {
+	total := 0.0
+	count := 0
+	if failure := forEachNumber(e, sheet, args, func(n float64) {
+		total += n
+		count++
+	}); failure != nil {
 		return scalar(*failure)
 	}
-	if len(values) == 0 {
+	if count == 0 {
 		return fail(ErrDiv0)
 	}
-	total := 0.0
-	for _, n := range values {
-		total += n
-	}
-	return scalar(numberResult(round15(total / float64(len(values)))))
+	return scalar(numberResult(round15(total / float64(count))))
 }
 
 func fnMinMax(largest bool) function {
 	return func(e *Evaluator, sheet int, args []node) operand {
-		values, failure := numbers(e, sheet, args)
-		if failure != nil {
-			return scalar(*failure)
-		}
-		if len(values) == 0 {
-			return scalar(Number(0))
-		}
-		result := values[0]
-		for _, n := range values[1:] {
+		seen := false
+		result := 0.0
+		if failure := forEachNumber(e, sheet, args, func(n float64) {
+			if !seen {
+				result = n
+				seen = true
+				return
+			}
 			if largest && n > result || !largest && n < result {
 				result = n
 			}
+		}); failure != nil {
+			return scalar(*failure)
 		}
 		return scalar(Number(result))
 	}
@@ -289,7 +286,7 @@ type criteria struct {
 	pattern *regexp.Regexp
 }
 
-func parseCriteria(v Value) criteria {
+func parseCriteria(e *Evaluator, v Value) criteria {
 	switch v.Kind {
 	case KindNumber:
 		n := v.Num
@@ -320,7 +317,7 @@ func parseCriteria(v Value) criteria {
 		return c
 	}
 	if (op == "=" || op == "<>") && strings.ContainsAny(text, "*?") {
-		c.pattern = wildcard(text)
+		c.pattern = e.wildcardRegex(text)
 	}
 	return c
 }
@@ -376,7 +373,7 @@ func (c criteria) matches(v Value) bool {
 		if v.Kind != KindNumber {
 			return result(0, false)
 		}
-		return result(cmpFloat(round15(v.Num), round15(*c.number)), true)
+		return result(compareNumbers(v.Num, *c.number), true)
 	case c.boolean != nil:
 		if v.Kind != KindBool {
 			return result(0, false)
@@ -400,7 +397,7 @@ func (c criteria) matches(v Value) bool {
 		if v.Kind != KindText {
 			return result(0, false)
 		}
-		return result(strings.Compare(lower(v.Text), lower(c.text)), true)
+		return result(compareFold(v.Text, c.text), true)
 	}
 }
 
@@ -429,19 +426,20 @@ func fnCountIf(e *Evaluator, sheet int, args []node) operand {
 	if test.Kind == KindError {
 		return scalar(test)
 	}
-	c := parseCriteria(test)
-	count := 0
+	c := parseCriteria(e, test)
 	if c.matches(Value{}) {
-		// Blank cells match: walk every cell of the range.
-		for row := 0; row < rng.rows(); row++ {
-			for col := 0; col < rng.cols(); col++ {
-				if c.matches(rng.at(e, row, col)) {
-					count++
-				}
+		// Every empty cell in rng matches: start from total area and subtract
+		// populated cells that do not match.
+		count := rng.rows() * rng.cols()
+		rng.each(e, func(v Value) bool {
+			if !c.matches(v) {
+				count--
 			}
-		}
+			return true
+		})
 		return scalar(Number(float64(count)))
 	}
+	count := 0
 	rng.each(e, func(v Value) bool {
 		if c.matches(v) {
 			count++
@@ -451,29 +449,91 @@ func fnCountIf(e *Evaluator, sheet int, args []node) operand {
 	return scalar(Number(float64(count)))
 }
 
-// conditionalSum sums sumRange cells whose positions match every criterion.
+// conditionalSum sums populated sumRange cells whose positions match every criterion.
 func conditionalSum(e *Evaluator, sum rangeRef, tests []rangeRef, conditions []criteria) Value {
+	rows, cols := sum.rows(), sum.cols()
+	for _, test := range tests {
+		rows = min(rows, test.rows())
+		cols = min(cols, test.cols())
+	}
+	if rows <= 0 || cols <= 0 {
+		return Number(0)
+	}
+	clip := func(r rangeRef) rangeRef {
+		return rangeRef{
+			sheet: r.sheet,
+			r:     Range{Start: r.r.Start, End: Cell{r.r.Start.Row + rows - 1, r.r.Start.Col + cols - 1}},
+		}
+	}
+	estimate := func(r rangeRef) int {
+		idx := e.index(r.sheet)
+		endRow := min(r.r.End.Row, idx.rows-1)
+		endCol := min(r.r.End.Col, idx.cols-1)
+		if endRow < r.r.Start.Row || endCol < r.r.Start.Col {
+			return 0
+		}
+		span := len(idx.rowSlice(r.r.Start.Row, endRow))
+		area := int64(endRow-r.r.Start.Row+1) * int64(endCol-r.r.Start.Col+1)
+		if area < int64(span) {
+			return int(area)
+		}
+		return span
+	}
+
+	// Empty cells in sum never contribute to total or produce errors, so we only
+	// ever need to visit populated cells of sum (or an even sparser test range
+	// whose criterion rejects empty cells).
+	driver := clip(sum)
+	driverIdx := -1 // -1 means sum is the driver
+	bestCount := estimate(driver)
+	for i, test := range tests {
+		if conditions[i].matches(Value{}) {
+			continue
+		}
+		cand := clip(test)
+		if n := estimate(cand); n < bestCount {
+			bestCount = n
+			driver = cand
+			driverIdx = i
+		}
+	}
+	if bestCount == 0 {
+		return Number(0)
+	}
+
 	total := 0.0
-	for row := 0; row < sum.rows(); row++ {
-		for col := 0; col < sum.cols(); col++ {
-			matched := true
-			for i, test := range tests {
-				if row >= test.rows() || col >= test.cols() || !conditions[i].matches(test.at(e, row, col)) {
-					matched = false
-					break
-				}
+	var failure *Value
+	driver.eachCell(e, func(cell Cell, dv Value) bool {
+		row := cell.Row - driver.r.Start.Row
+		col := cell.Col - driver.r.Start.Col
+		for i, test := range tests {
+			var tv Value
+			if i == driverIdx {
+				tv = dv
+			} else {
+				tv = test.at(e, row, col)
 			}
-			if !matched {
-				continue
-			}
-			v := sum.at(e, row, col)
-			if v.Kind == KindError {
-				return v
-			}
-			if v.Kind == KindNumber {
-				total += v.Num
+			if !conditions[i].matches(tv) {
+				return true
 			}
 		}
+		var v Value
+		if driverIdx < 0 {
+			v = dv
+		} else {
+			v = sum.at(e, row, col)
+		}
+		if v.Kind == KindError {
+			failure = &v
+			return false
+		}
+		if v.Kind == KindNumber {
+			total += v.Num
+		}
+		return true
+	})
+	if failure != nil {
+		return *failure
 	}
 	return numberResult(round15(total))
 }
@@ -513,7 +573,7 @@ func fnSumIf(e *Evaluator, sheet int, args []node) operand {
 		sum.empty = test.empty
 	}
 	test, sum = sparseRows(e, test), sparseRows(e, sum)
-	return scalar(conditionalSum(e, sum, []rangeRef{test}, []criteria{parseCriteria(condition)}))
+	return scalar(conditionalSum(e, sum, []rangeRef{test}, []criteria{parseCriteria(e, condition)}))
 }
 
 func fnSumIfs(e *Evaluator, sheet int, args []node) operand {
@@ -539,7 +599,7 @@ func fnSumIfs(e *Evaluator, sheet int, args []node) operand {
 			return scalar(condition)
 		}
 		tests = append(tests, sparseRows(e, test))
-		conditions = append(conditions, parseCriteria(condition))
+		conditions = append(conditions, parseCriteria(e, condition))
 	}
 	return scalar(conditionalSum(e, sparseRows(e, sum), tests, conditions))
 }
@@ -730,37 +790,208 @@ func fnMid(e *Evaluator, sheet int, args []node) operand {
 	return scalar(Text(string(runes[from:to])))
 }
 
-// lookupEqual compares a lookup value with a cell for exact matches.
-func lookupEqual(target, v Value) bool {
+func makeLookupScalarKey(v Value) (lookupScalarKey, bool) {
+	switch v.Kind {
+	case KindNumber:
+		n := round15(v.Num)
+		if n == 0 {
+			n = 0 // normalize -0.0
+		}
+		return lookupScalarKey{kind: KindNumber, num: n}, true
+	case KindText:
+		return lookupScalarKey{kind: KindText, text: strings.ToLower(v.Text)}, true
+	case KindBool:
+		return lookupScalarKey{kind: KindBool, b: v.Bool}, true
+	}
+	return lookupScalarKey{}, false
+}
+
+// vectorPositions collects the populated offsets of a 1D lookup range in ascending
+// order without evaluating any formulas.
+func vectorPositions(e *Evaluator, vec rangeRef, vertical bool) []int {
+	if vec.empty {
+		return nil
+	}
+	idx := e.index(vec.sheet)
+	if vertical {
+		col := vec.r.Start.Col
+		endRow := min(vec.r.End.Row, idx.rows-1)
+		if endRow < vec.r.Start.Row {
+			return nil
+		}
+		span := idx.rowSlice(vec.r.Start.Row, endRow)
+		if len(span) == 0 {
+			return nil
+		}
+		rows := endRow - vec.r.Start.Row + 1
+		if rows*2 < len(span) {
+			raw := idx.raw
+			var positions []int
+			for row := vec.r.Start.Row; row <= endRow; row++ {
+				if raw[uint64(row)<<16|uint64(col)] != "" {
+					positions = append(positions, row-vec.r.Start.Row)
+				}
+			}
+			return positions
+		}
+		var positions []int
+		for _, cell := range span {
+			if cell.Col == col {
+				positions = append(positions, cell.Row-vec.r.Start.Row)
+			}
+		}
+		return positions
+	}
+	row := vec.r.Start.Row
+	endCol := min(vec.r.End.Col, idx.cols-1)
+	if endCol < vec.r.Start.Col {
+		return nil
+	}
+	span := idx.rowSlice(row, row)
+	var positions []int
+	for _, cell := range span {
+		if cell.Col >= vec.r.Start.Col && cell.Col <= endCol {
+			positions = append(positions, cell.Col-vec.r.Start.Col)
+		}
+	}
+	return positions
+}
+
+// exactLookup finds the first position in a 1D range matching target.
+// Wildcard targets use a cached regex over populated cells; plain exact targets
+// use a lazy, cursor-based per-range hash index so repeated lookups are O(1)
+// while preserving first-match and cycle semantics.
+func exactLookup(e *Evaluator, vec rangeRef, vertical bool, target Value) int {
+	if vec.empty {
+		return -1
+	}
 	if target.Kind == KindText && strings.ContainsAny(target.Text, "*?~") {
-		return v.Kind == KindText && wildcard(target.Text).MatchString(v.Text)
+		re := e.wildcardRegex(target.Text)
+		found := -1
+		vec.eachCell(e, func(cell Cell, v Value) bool {
+			if v.Kind == KindText && re.MatchString(v.Text) {
+				if vertical {
+					found = cell.Row - vec.r.Start.Row
+				} else {
+					found = cell.Col - vec.r.Start.Col
+				}
+				return false
+			}
+			return true
+		})
+		return found
 	}
-	if v.Kind == KindEmpty || v.Kind == KindError || typeRank(target) != typeRank(v) {
-		return false
+	targetKey, ok := makeLookupScalarKey(target)
+	if !ok {
+		return -1
 	}
-	return compareValues(target, v) == 0
+	vecKey := lookupVecKey{sheet: vec.sheet, r: vec.r, vertical: vertical}
+	idx := e.exactLookups[vecKey]
+	if idx == nil {
+		if e.exactLookups == nil {
+			e.exactLookups = make(map[lookupVecKey]*exactLookupIndex)
+		}
+		positions := vectorPositions(e, vec, vertical)
+		idx = &exactLookupIndex{
+			entries:   make(map[lookupScalarKey]int),
+			positions: positions,
+		}
+		e.exactLookups[vecKey] = idx
+	}
+	if pos, found := idx.entries[targetKey]; found {
+		return pos
+	}
+	for idx.posIdx < len(idx.positions) {
+		pos := idx.positions[idx.posIdx]
+		idx.posIdx++
+		var cell Cell
+		if vertical {
+			cell = Cell{vec.r.Start.Row + pos, vec.r.Start.Col}
+		} else {
+			cell = Cell{vec.r.Start.Row, vec.r.Start.Col + pos}
+		}
+		v := e.Value(vec.sheet, cell)
+		if k, valid := makeLookupScalarKey(v); valid {
+			if _, exists := idx.entries[k]; !exists {
+				idx.entries[k] = pos
+			}
+			if k == targetKey {
+				return pos
+			}
+		}
+	}
+	return -1
 }
 
 // approximate finds the last position whose value is not greater than the
 // target (descending false) or not less than it (descending true), assuming
 // the values are sorted. Values of another kind are skipped.
 func approximate(count int, at func(int) Value, target Value, descending bool) int {
+	if count <= 0 || target.Kind == KindEmpty || target.Kind == KindError {
+		return -1
+	}
+	targetRank := typeRank(target)
+	comparable := func(v Value) bool {
+		return v.Kind != KindEmpty && v.Kind != KindError && typeRank(v) == targetRank
+	}
+	lo, hi := 0, count
 	found := -1
-	for i := 0; i < count; i++ {
-		v := at(i)
-		if v.Kind == KindEmpty || v.Kind == KindError || typeRank(v) != typeRank(target) {
+	for lo < hi {
+		mid := lo + (hi-lo)/2
+		v := at(mid)
+		if comparable(v) {
+			order := compareValues(v, target)
+			if descending {
+				order = -order
+			}
+			if order > 0 {
+				hi = mid
+			} else {
+				found = mid
+				lo = mid + 1
+			}
 			continue
 		}
-		order := compareValues(v, target)
+		// Midpoint is empty or a different type: probe outward in lockstep to
+		// find the nearest comparable cell within [lo, hi).
+		probe := -1
+		var pv Value
+		for step := 1; mid+step < hi || mid-step >= lo; step++ {
+			if r := mid + step; r < hi {
+				if rv := at(r); comparable(rv) {
+					probe, pv = r, rv
+					break
+				}
+			}
+			if l := mid - step; l >= lo {
+				if lv := at(l); comparable(lv) {
+					probe, pv = l, lv
+					break
+				}
+			}
+		}
+		if probe < 0 {
+			break
+		}
+		order := compareValues(pv, target)
 		if descending {
 			order = -order
 		}
 		if order > 0 {
-			break
-		}
-		found = i
-		if order == 0 && !descending {
-			continue
+			if probe > mid {
+				hi = mid
+			} else {
+				hi = probe
+			}
+		} else {
+			if probe > found {
+				found = probe
+			}
+			if probe < mid {
+				lo = mid + 1
+			} else {
+				lo = probe + 1
+			}
 		}
 	}
 	return found
@@ -800,17 +1031,17 @@ func fnVLookup(e *Evaluator, sheet int, args []node) operand {
 		return fail(ErrRef)
 	}
 	table = sparseRows(e, table)
-	at := func(i int) Value { return table.at(e, i, 0) }
 	row := -1
 	if sorted {
+		at := func(i int) Value { return table.at(e, i, 0) }
 		row = approximate(table.rows(), at, target, false)
 	} else {
-		for i := 0; i < table.rows(); i++ {
-			if lookupEqual(target, at(i)) {
-				row = i
-				break
-			}
+		firstCol := rangeRef{
+			sheet: table.sheet,
+			r:     Range{Start: table.r.Start, End: Cell{table.r.End.Row, table.r.Start.Col}},
+			empty: table.empty,
 		}
+		row = exactLookup(e, firstCol, true, target)
 	}
 	if row < 0 {
 		return fail(ErrNA)
@@ -882,24 +1113,25 @@ func fnMatch(e *Evaluator, sheet int, args []node) operand {
 	if vertical {
 		count = list.rows()
 	}
-	at := func(i int) Value {
-		if vertical {
-			return list.at(e, i, 0)
-		}
-		return list.at(e, 0, i)
-	}
 	found := -1
 	switch {
 	case mode == 0:
-		for i := 0; i < count; i++ {
-			if lookupEqual(target, at(i)) {
-				found = i
-				break
-			}
-		}
+		found = exactLookup(e, list, vertical, target)
 	case mode > 0:
+		at := func(i int) Value {
+			if vertical {
+				return list.at(e, i, 0)
+			}
+			return list.at(e, 0, i)
+		}
 		found = approximate(count, at, target, false)
 	default:
+		at := func(i int) Value {
+			if vertical {
+				return list.at(e, i, 0)
+			}
+			return list.at(e, 0, i)
+		}
 		found = approximate(count, at, target, true)
 	}
 	if found < 0 {

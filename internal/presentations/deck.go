@@ -785,11 +785,25 @@ func (d *Deck) Resolved(slide Slide) []Element {
 	if len(slide.Slots) > 0 || isV2Archetype(slide.Layout, d.Settings.Layouts) {
 		return ResolveLayout(*d, slide, d.Settings.Layouts)
 	}
+	return d.resolvedMaster(slide)
+}
+
+func (d *Deck) resolvedWith(slide Slide, rt ResolvedTheme, roles ResolvedRoles) []Element {
+	if len(slide.Slots) > 0 || isV2Archetype(slide.Layout, d.Settings.Layouts) {
+		return resolveLayoutWith(*d, slide, d.Settings.Layouts, rt, roles)
+	}
+	return d.resolvedMaster(slide)
+}
+
+func (d *Deck) resolvedMaster(slide Slide) []Element {
 	master := d.Settings.Masters[slide.Layout]
 	var out []Element
-	byName := map[string]Element{}
+	var byName map[string]Element
 	for _, el := range master.Elements {
 		if el.Placeholder != "" {
+			if byName == nil {
+				byName = make(map[string]Element, len(master.Elements))
+			}
 			byName[el.Placeholder] = el
 		} else {
 			out = append(out, el)

@@ -94,23 +94,27 @@ func ReadRange(wb *Workbook, sheetName, ref string, maxCells int) (RangeRead, er
 	}
 	result.Range = r.String()
 	e := NewEvaluator(wb)
-	for row := r.Start.Row; row <= r.End.Row; row++ {
-		line := make([]string, r.Cols())
-		for col := r.Start.Col; col <= r.End.Col; col++ {
-			cell := Cell{row, col}
-			raw := sheet.Cells[cell.String()]
-			if raw == "" {
-				continue
-			}
-			value := e.Value(index, cell)
-			line[col-r.Start.Col] = value.String()
-			item := RangeCell{Ref: cell.String(), Value: value.JSON(), Display: value.String()}
-			if IsFormula(raw) {
-				item.Formula = raw
-			}
-			result.Cells = append(result.Cells, item)
+	idx := e.index(index)
+	result.Rows = make([][]string, r.Rows())
+	for i := range result.Rows {
+		result.Rows[i] = make([]string, r.Cols())
+	}
+	for _, cell := range idx.rowSlice(r.Start.Row, r.End.Row) {
+		if cell.Col < r.Start.Col || cell.Col > r.End.Col {
+			continue
 		}
-		result.Rows = append(result.Rows, line)
+		raw := idx.raw[packCellPos(cell)]
+		if raw == "" {
+			continue
+		}
+		value := e.Value(index, cell)
+		display := value.String()
+		result.Rows[cell.Row-r.Start.Row][cell.Col-r.Start.Col] = display
+		item := RangeCell{Ref: cell.String(), Value: value.JSON(), Display: display}
+		if IsFormula(raw) {
+			item.Formula = raw
+		}
+		result.Cells = append(result.Cells, item)
 	}
 	if result.Cells == nil {
 		result.Cells = []RangeCell{}

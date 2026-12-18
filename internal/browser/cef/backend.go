@@ -101,6 +101,7 @@ type BackendOptions struct {
 
 type cefTab struct {
 	checkFile         func() error
+	instanceToken     string
 	state             browser.TabState
 	browserID         int
 	viewHandle        uintptr
@@ -113,6 +114,10 @@ type cefTab struct {
 	lastFindQuery     string
 	lastFindMatchCase bool
 	lastFindResult    browser.FindResult
+	layoutEpoch       uint64
+	layoutCSSW        float64
+	layoutCSSH        float64
+	layoutValid       bool
 }
 
 // Backend implements browser.Backend backed by a dynamically loaded CEF
@@ -597,13 +602,14 @@ func (b *Backend) OpenTab(ctx context.Context, req browser.OpenTabRequest) (brow
 	rc := b.ensureRequestContextLocked(req.ProfileDir)
 	rc.TabCount++
 	b.tabs[req.TabID] = &cefTab{
-		checkFile:    req.CheckFile,
-		state:        tabState,
-		viewHandle:   childHandle,
-		bounds:       bounds,
-		dpr:          bounds.DeviceScaleFactor,
-		history:      []string{validated},
-		historyIndex: 0,
+		checkFile:     req.CheckFile,
+		instanceToken: req.InstanceToken,
+		state:         tabState,
+		viewHandle:    childHandle,
+		bounds:        bounds,
+		dpr:           bounds.DeviceScaleFactor,
+		history:       []string{validated},
+		historyIndex:  0,
 	}
 	b.mu.Unlock()
 
@@ -612,6 +618,7 @@ func (b *Backend) OpenTab(ctx context.Context, req browser.OpenTabRequest) (brow
 		// RequestContext opened at <rootCache>/Default during cef_initialize.
 		openErr := live.OpenLiveTab(LiveTabConfig{
 			TabID:              req.TabID,
+			InstanceToken:      req.InstanceToken,
 			ProfileID:          browser.DefaultProfileID,
 			CachePath:          "",
 			Ephemeral:          false,
@@ -696,6 +703,8 @@ func (b *Backend) Navigate(ctx context.Context, tabID, rawURL string) error {
 	onEvent := b.cfg.OnTabEvent
 	canBack := tab.state.CanGoBack
 	canFwd := tab.state.CanGoForward
+	token := tab.instanceToken
+	engineID := b.engineIDLocked()
 	live := b.liveBridge
 	b.mu.Unlock()
 
@@ -710,12 +719,14 @@ func (b *Backend) Navigate(ctx context.Context, tabID, rawURL string) error {
 	b.schedulePump(0)
 	if onEvent != nil {
 		onEvent(browser.TabEvent{
-			Kind:         browser.TabEventNavigated,
-			TabID:        tabID,
-			URL:          validated,
-			Status:       browser.NavStatusLoaded,
-			CanGoBack:    &canBack,
-			CanGoForward: &canFwd,
+			Kind:          browser.TabEventNavigated,
+			TabID:         tabID,
+			Engine:        engineID,
+			InstanceToken: token,
+			URL:           validated,
+			Status:        browser.NavStatusLoaded,
+			CanGoBack:     &canBack,
+			CanGoForward:  &canFwd,
 		})
 	}
 	return nil
@@ -1175,6 +1186,16 @@ func (b *Backend) currentLiveBridge() LiveBridge {
 	return b.liveBridge
 }
 
+func (b *Backend) engineIDLocked() browser.EngineID {
+	if b.cfg.EngineID != "" {
+		return b.cfg.EngineID
+	}
+	if b.goos == "windows" {
+		return browser.EngineWebView2
+	}
+	return browser.EngineChromium
+}
+
 func (b *Backend) buildLiveCallbacks() LiveCallbacks {
 	return LiveCallbacks{
 		OnAfterCreated: func(tabID string, browserID int, viewHandle uintptr) {
@@ -1187,65 +1208,85 @@ func (b *Backend) buildLiveCallbacks() LiveCallbacks {
 		},
 		OnBeforeClose: func(tabID string) {
 			b.mu.Lock()
-			_, existed := b.tabs[tabID]
+			tab, existed := b.tabs[tabID]
+			var token string
 			if existed {
+				token = tab.instanceToken
 				delete(b.tabs, tabID)
 			}
+			engineID := b.engineIDLocked()
 			onEvent := b.cfg.OnTabEvent
 			b.mu.Unlock()
 			if existed && onEvent != nil {
 				onEvent(browser.TabEvent{
-					Kind:  browser.TabEventClosed,
-					TabID: tabID,
+					Kind:          browser.TabEventClosed,
+					TabID:         tabID,
+					Engine:        engineID,
+					InstanceToken: token,
 				})
 			}
 		},
 		OnAddressChange: func(tabID, newURL string) {
 			b.mu.Lock()
+			var token string
 			if tab, ok := b.tabs[tabID]; ok {
+				token = tab.instanceToken
 				prevURL := tab.state.URL
 				tab.state.URL = newURL
 				if !sameOriginURL(prevURL, newURL) {
 					tab.state.FaviconURL = ""
 				}
 			}
+			engineID := b.engineIDLocked()
 			onEvent := b.cfg.OnTabEvent
 			b.mu.Unlock()
 			if onEvent != nil {
 				onEvent(browser.TabEvent{
-					Kind:  browser.TabEventNavigated,
-					TabID: tabID,
-					URL:   newURL,
+					Kind:          browser.TabEventNavigated,
+					TabID:         tabID,
+					Engine:        engineID,
+					InstanceToken: token,
+					URL:           newURL,
 				})
 			}
 		},
 		OnTitleChange: func(tabID, title string) {
 			b.mu.Lock()
+			var token string
 			if tab, ok := b.tabs[tabID]; ok {
+				token = tab.instanceToken
 				tab.state.Title = title
 			}
+			engineID := b.engineIDLocked()
 			onEvent := b.cfg.OnTabEvent
 			b.mu.Unlock()
 			if onEvent != nil {
 				onEvent(browser.TabEvent{
-					Kind:  browser.TabEventTitle,
-					TabID: tabID,
-					Title: title,
+					Kind:          browser.TabEventTitle,
+					TabID:         tabID,
+					Engine:        engineID,
+					InstanceToken: token,
+					Title:         title,
 				})
 			}
 		},
 		OnFaviconChange: func(tabID, faviconURL string) {
 			b.mu.Lock()
+			var token string
 			if tab, ok := b.tabs[tabID]; ok {
+				token = tab.instanceToken
 				tab.state.FaviconURL = faviconURL
 			}
+			engineID := b.engineIDLocked()
 			onEvent := b.cfg.OnTabEvent
 			b.mu.Unlock()
 			if onEvent != nil {
 				onEvent(browser.TabEvent{
-					Kind:       browser.TabEventFavicon,
-					TabID:      tabID,
-					FaviconURL: faviconURL,
+					Kind:          browser.TabEventFavicon,
+					TabID:         tabID,
+					Engine:        engineID,
+					InstanceToken: token,
+					FaviconURL:    faviconURL,
 				})
 			}
 		},
@@ -1255,7 +1296,9 @@ func (b *Backend) buildLiveCallbacks() LiveCallbacks {
 				status = browser.NavStatusLoading
 			}
 			b.mu.Lock()
+			var token string
 			if tab, ok := b.tabs[tabID]; ok {
+				token = tab.instanceToken
 				tab.state.Status = status
 				tab.state.CanGoBack = canGoBack
 				tab.state.CanGoForward = canGoForward
@@ -1263,16 +1306,19 @@ func (b *Backend) buildLiveCallbacks() LiveCallbacks {
 					tab.state.LastError = ""
 				}
 			}
+			engineID := b.engineIDLocked()
 			onEvent := b.cfg.OnTabEvent
 			b.mu.Unlock()
 			if onEvent != nil {
 				cb, cf := canGoBack, canGoForward
 				onEvent(browser.TabEvent{
-					Kind:         browser.TabEventStatus,
-					TabID:        tabID,
-					Status:       status,
-					CanGoBack:    &cb,
-					CanGoForward: &cf,
+					Kind:          browser.TabEventStatus,
+					TabID:         tabID,
+					Engine:        engineID,
+					InstanceToken: token,
+					Status:        status,
+					CanGoBack:     &cb,
+					CanGoForward:  &cf,
 				})
 			}
 		},
@@ -1282,22 +1328,27 @@ func (b *Backend) buildLiveCallbacks() LiveCallbacks {
 				msg = fmt.Sprintf("Failed to load page (CEF error %d)", errorCode)
 			}
 			b.mu.Lock()
+			var token string
 			if tab, ok := b.tabs[tabID]; ok {
+				token = tab.instanceToken
 				tab.state.Status = browser.NavStatusError
 				tab.state.LastError = msg
 				if failedURL != "" {
 					tab.state.URL = failedURL
 				}
 			}
+			engineID := b.engineIDLocked()
 			onEvent := b.cfg.OnTabEvent
 			b.mu.Unlock()
 			if onEvent != nil {
 				onEvent(browser.TabEvent{
-					Kind:   browser.TabEventError,
-					TabID:  tabID,
-					URL:    failedURL,
-					Status: browser.NavStatusError,
-					Error:  msg,
+					Kind:          browser.TabEventError,
+					TabID:         tabID,
+					Engine:        engineID,
+					InstanceToken: token,
+					URL:           failedURL,
+					Status:        browser.NavStatusError,
+					Error:         msg,
 				})
 			}
 		},
@@ -1325,6 +1376,13 @@ func (b *Backend) buildLiveCallbacks() LiveCallbacks {
 			if err != nil || dec.Action == PopupActionBlock {
 				return true // cancel popup
 			}
+			b.mu.RLock()
+			var token string
+			if tab, ok := b.tabs[tabID]; ok {
+				token = tab.instanceToken
+			}
+			engineID := b.engineIDLocked()
+			b.mu.RUnlock()
 			switch dec.Action {
 			case PopupActionNavigate:
 				if live := b.currentLiveBridge(); live != nil {
@@ -1339,6 +1397,8 @@ func (b *Backend) buildLiveCallbacks() LiveCallbacks {
 				}
 				b.dispatchPopupRequest(browser.PopupRequest{
 					ParentTabID:    tabID,
+					Engine:         engineID,
+					InstanceToken:  token,
 					URL:            dec.TargetURL,
 					Background:     disposition == PopupDispositionNewBackgroundTab,
 					IsOAuth:        true,
@@ -1348,6 +1408,8 @@ func (b *Backend) buildLiveCallbacks() LiveCallbacks {
 			default:
 				b.dispatchPopupRequest(browser.PopupRequest{
 					ParentTabID:    tabID,
+					Engine:         engineID,
+					InstanceToken:  token,
 					URL:            dec.TargetURL,
 					Background:     disposition == PopupDispositionNewBackgroundTab,
 					IsOAuth:        false,
@@ -1362,19 +1424,35 @@ func (b *Backend) buildLiveCallbacks() LiveCallbacks {
 				reason = fmt.Sprintf("Renderer process terminated (status=%d, code=%d)", status, errorCode)
 			}
 			b.mu.Lock()
+			var token string
 			if tab, ok := b.tabs[tabID]; ok {
+				token = tab.instanceToken
 				tab.state.Status = browser.NavStatusError
 				tab.state.LastError = reason
 				tab.devToolsEndpoint = ""
 			}
+			engineID := b.engineIDLocked()
 			onEvent := b.cfg.OnTabEvent
+			onDiag := b.cfg.OnDiagnostic
 			b.mu.Unlock()
+			diag := browser.SanitizeDiagnosticEvent(browser.DiagnosticEvent{
+				Kind:     browser.DiagRendererTerminated,
+				Severity: "error",
+				Summary:  reason,
+			})
+			if onDiag != nil {
+				onDiag(tabID, token, diag)
+			}
 			if onEvent != nil {
+				dCopy := diag
 				onEvent(browser.TabEvent{
-					Kind:   browser.TabEventError,
-					TabID:  tabID,
-					Status: browser.NavStatusError,
-					Error:  reason,
+					Kind:          browser.TabEventError,
+					TabID:         tabID,
+					Engine:        engineID,
+					InstanceToken: token,
+					Status:        browser.NavStatusError,
+					Error:         reason,
+					Diagnostic:    &dCopy,
 				})
 			}
 		},
@@ -1385,17 +1463,22 @@ func (b *Backend) buildLiveCallbacks() LiveCallbacks {
 				Final:       finalUpdate,
 			}
 			b.mu.Lock()
+			var token string
 			if tab, ok := b.tabs[tabID]; ok {
+				token = tab.instanceToken
 				tab.lastFindResult = res
 			}
+			engineID := b.engineIDLocked()
 			onEvent := b.cfg.OnTabEvent
 			b.mu.Unlock()
 			if onEvent != nil {
 				r := res
 				onEvent(browser.TabEvent{
-					Kind:  browser.TabEventFind,
-					TabID: tabID,
-					Find:  &r,
+					Kind:          browser.TabEventFind,
+					TabID:         tabID,
+					Engine:        engineID,
+					InstanceToken: token,
+					Find:          &r,
 				})
 			}
 		},
@@ -1408,35 +1491,45 @@ func (b *Backend) buildLiveCallbacks() LiveCallbacks {
 				URL:           originURL,
 			}
 			b.mu.Lock()
+			var token string
 			if tab, ok := b.tabs[tabID]; ok {
+				token = tab.instanceToken
 				dCopy := d
 				tab.dialog = &dCopy
 				tab.state.Dialog = &dCopy
 			}
+			engineID := b.engineIDLocked()
 			onEvent := b.cfg.OnTabEvent
 			b.mu.Unlock()
 			if onEvent != nil {
 				dCopy := d
 				onEvent(browser.TabEvent{
-					Kind:   browser.TabEventDialog,
-					TabID:  tabID,
-					Dialog: &dCopy,
+					Kind:          browser.TabEventDialog,
+					TabID:         tabID,
+					Engine:        engineID,
+					InstanceToken: token,
+					Dialog:        &dCopy,
 				})
 			}
 		},
 		OnDialogClosed: func(tabID string) {
 			b.mu.Lock()
+			var token string
 			if tab, ok := b.tabs[tabID]; ok {
+				token = tab.instanceToken
 				tab.dialog = nil
 				tab.state.Dialog = nil
 			}
+			engineID := b.engineIDLocked()
 			onEvent := b.cfg.OnTabEvent
 			b.mu.Unlock()
 			if onEvent != nil {
 				onEvent(browser.TabEvent{
-					Kind:   browser.TabEventDialog,
-					TabID:  tabID,
-					Dialog: nil,
+					Kind:          browser.TabEventDialog,
+					TabID:         tabID,
+					Engine:        engineID,
+					InstanceToken: token,
+					Dialog:        nil,
 				})
 			}
 		},

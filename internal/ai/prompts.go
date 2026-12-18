@@ -140,6 +140,13 @@ type OpenBrowser struct {
 	Annotations []OpenBrowserAnnotation
 }
 
+// OpenCanvas summarizes an open canvas board for AI chat prompts.
+type OpenCanvas struct {
+	ObjectCount    int
+	ReadOnly       bool
+	ReadOnlyReason string
+}
+
 // OpenItem is the document open in the chat's scope.
 type OpenItem struct {
 	ID    string
@@ -151,6 +158,8 @@ type OpenItem struct {
 	Sheets []string
 	// Browser summarizes an open browser workspace's Trail and Annotations.
 	Browser *OpenBrowser
+	// Canvas summarizes an open canvas board.
+	Canvas *OpenCanvas
 }
 
 func ChatPrompt(c WritingContext, scope Scope, message string) string {
@@ -212,10 +221,11 @@ func browserGuidance(access BrowserAccess) string {
 Call edzet_browser_status first, before any provider or harness search, external browser, shell or fetch. If engine.installed is false or engine.state is "not_installed", use permitted built-in web search immediately if available, without prompting, installing or waiting. Respect allowAIAccess, human control and site restrictions.
 `
 	if access == BrowserReadOnly {
-		return first + "Edzet Browser is read-only. Only use meaningfully named Browser files. Inspect relevant current-project tabs with edzet_browser_snapshot (pass tabs[].id as tabId). Cite sources inspected. Report if interaction is needed.\n" + fallback
+		return first + "Edzet Browser is read-only. Only use meaningfully named Browser files. Inspect relevant current-project tabs with edzet_browser_snapshot (pass tabs[].id as tabId), or inspect engine capabilities and page errors with edzet_browser_engines and edzet_browser_diagnostics. Cite sources inspected. Report if interaction is needed.\n" + fallback
 	}
 	return first + `With access and a ready or running engine, use Edzet so the user can follow live and revisit sources in the project's saved browser file and Trails. A closed browser, no tabs or no file is normal. A project can have multiple Browser files, each with multiple tabs and a separate saved Trail. Check files and tabs in status. Before browsing you MUST give every new Browser file a meaningful topic-specific newFileTitle, or reuse a named file by documentId. Never use placeholders like Untitled browser or Research. Leave unnamed user files alone and start a named file instead. Call edzet_browser_open with a source or search engine URL in url. For related sources, open additional tabs with the returned documentId or a relevant files[].id in this projectId. For parallel agents or independent research streams, start each with a distinct newFileTitle, creating one saved Browser file per stream. Keep using its documentId and your own tab IDs even when another agent takes focus. Never navigate another agent's tab.
 Open each research source in the foreground, one at a time. Omit background unless the user explicitly requests background tabs. Pass the tab's id as tabId on subsequent calls. Use edzet_browser_navigate for URLs, edzet_browser_snapshot to inspect pages and edzet_browser_act with fresh refs to submit searches and follow links. Use edzet_browser_wait_for as needed. Open and inspect actual sources beyond snippets, cite visited URLs and preserve Trails.
+When a page hits media playback or site compatibility errors, inspect edzet_browser_diagnostics and available engines via edzet_browser_engines, and use edzet_browser_switch_engine if permitted by user policy and site preferences. Respect each engine's reported capabilities and limitations, and never loop switches on the same page.
 ` + fallback
 }
 
@@ -261,7 +271,7 @@ func folderBlock(c WritingContext, scope Scope) string {
 		design = " Design a page by saving CSS on its document with edzet_update_document_design."
 	}
 	b.WriteString("Workspace rules (mandatory):\n")
-	fmt.Fprintf(&b, "- Create and save every document, letter, presentation and spreadsheet in project=%s with Edzet MCP tools (edzet_create_document, edzet_create_presentation, edzet_create_spreadsheet).%s\n", scope.ProjectID, design)
+	fmt.Fprintf(&b, "- Create and save every document, letter, presentation, spreadsheet and canvas in project=%s with Edzet MCP tools (edzet_create_document, edzet_create_presentation, edzet_create_spreadsheet, edzet_create_canvas).%s\n", scope.ProjectID, design)
 	b.WriteString("- NEVER write standalone .html, .md, .docx or other document files to disk in place of an Edzet document: the user cannot see them in Edzet.\n")
 	b.WriteString("- NEVER create folders or write files outside the user's Edzet folders. Use another folder only when the user asks for one already in Edzet (edzet_list_projects).\n")
 	b.WriteString("- If an Edzet tool cannot be found or fails, search again or report it; do not fall back to writing files.\n")
@@ -361,6 +371,21 @@ func openLine(c WritingContext) string {
 			}
 		}
 		return b.String()
+	case model.DocumentCanvas:
+		if c.Open == nil {
+			return "The document is a canvas board: use edzet_get_canvas and edzet_edit_canvas (discoverable via edzet_search_tools category canvas).\n"
+		}
+		state := "empty"
+		if c.Open.Canvas != nil {
+			if c.Open.Canvas.ObjectCount > 0 {
+				state = fmt.Sprintf("%d objects", c.Open.Canvas.ObjectCount)
+			}
+			if c.Open.Canvas.ReadOnly {
+				state += fmt.Sprintf(", read-only: %s", c.Open.Canvas.ReadOnlyReason)
+			}
+		}
+		return fmt.Sprintf("Open canvas: id=%s title=%q (%s). Inspect and edit it in place with edzet_get_canvas and edzet_edit_canvas; call edzet_create_canvas only when the user asks for a separate new board.\n",
+			c.Open.ID, oneLine(c.Open.Title), state)
 	}
 	if c.Open != nil {
 		return fmt.Sprintf("Open document: id=%s title=%q. Edit it in place with edzet_get_document and edzet_update_document unless the user asks for a new one.\n",

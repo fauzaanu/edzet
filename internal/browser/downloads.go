@@ -372,17 +372,24 @@ func (m *Manager) releaseReservedDownload(fullPath string) {
 }
 
 func (m *Manager) cookieHeaderForURL(ctx context.Context, tabID, targetURL string) string {
-	if tabID == "" || !m.isBackendReady() {
+	if tabID == "" {
+		return ""
+	}
+	route, err := m.resolveTabRoute(tabID)
+	if err != nil || route.backend == nil || !m.isEngineReady(route.engine) {
 		return ""
 	}
 	cookieCtx, cancel := context.WithTimeout(ctx, cookieFetchTimeout)
 	defer cancel()
 
-	cdp, endpoint := m.resolveCDP(cookieCtx, tabID)
-	if cdp == nil || endpoint == "" {
+	var cookies []Cookie
+	if cdp, endpoint, _ := m.resolveTabCDP(cookieCtx, tabID); cdp != nil && endpoint != "" {
+		cookies, err = cdp.GetCookies(cookieCtx, endpoint, tabID, targetURL)
+	} else if cb, ok := route.backend.(CookieBackend); ok {
+		cookies, err = cb.GetCookies(cookieCtx, tabID, targetURL)
+	} else {
 		return ""
 	}
-	cookies, err := cdp.GetCookies(cookieCtx, endpoint, tabID, targetURL)
 	if err != nil || len(cookies) == 0 {
 		return ""
 	}

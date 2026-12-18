@@ -17,6 +17,11 @@ let dm
 before(async () => {
   server = await createServer({ root, configFile: false, logLevel: 'silent', server: { middlewareMode: true, hmr: false }, appType: 'custom' })
   dm = await server.ssrLoadModule('/src/lib/docmodel/index.ts')
+  assert.equal(dm.isMathEngineLoaded(), false, 'temml should stay unloaded until needed')
+  const pending = dm.renderMath('x^2', false)
+  assert.match(pending, /ez-math-pending/)
+  await dm.ensureMathEngine()
+  assert.equal(dm.isMathEngineLoaded(), true, 'ensureMathEngine loads temml')
 })
 
 after(async () => {

@@ -26,25 +26,24 @@
 <script lang="ts">
   import { ChevronDown, ChevronUp, Eye, EyeOff, RefreshCw, RotateCw } from '@lucide/svelte'
   import { onMount, tick } from 'svelte'
-  import { ai, type HarnessUsage, type QuotaWindow } from '../api/ai'
+  import { type HarnessUsage, type QuotaWindow } from '../api/ai'
   import { bindingQuota, clampPercent, periodName, quotaGroups, quotaSummary, quotaTone, untilReset, usageBalance, usageHarness, usageName } from '../ai/quota'
   import { t, uiLanguage } from '../i18n.svelte'
   import { onProvidersSynced, providers } from '../ai/providers'
   import { creditReports, refreshCredits } from '../plugins/credits.svelte'
+  import { sharedUsage } from '../stores/modelPicker.svelte'
   import ProviderIcon from './ProviderIcon.svelte'
 
   let { mode = 'sidebar' }: { mode?: UsageMode } = $props()
 
-  let reports = $state<HarnessUsage[]>([])
-  const usage = $derived([...reports, ...creditReports])
-  let request = 0
+  const usage = $derived([...sharedUsage.entries, ...creditReports])
   let expanded = $state(false)
   let trigger = $state<HTMLButtonElement>()
   let detailList = $state<HTMLDivElement>()
   const visible = $derived(usage.filter(entry => !hidden.includes(entry.harness)))
   const concealed = $derived(usage.filter(entry => hidden.includes(entry.harness)))
-  let loading = $state(true)
-  let failed = $state(false)
+  const loading = $derived(sharedUsage.loading || (!sharedUsage.updatedAt && !sharedUsage.failed))
+  const failed = $derived(sharedUsage.failed)
   let now = $state(Date.now())
   const refreshLabel = $derived(t('refresh') + ' · ' + t('usageTitle'))
   // Names and marks come from the provider list, so plugin providers show theirs.
@@ -66,27 +65,22 @@
     }
   }
 
-  async function refresh() {
-    const current = ++request
-    loading = true
-    failed = false
-    try {
-      const entries = await ai.GetUsage()
-      if (current !== request) return
-      reports = entries?.filter(entry => entry.available) ?? []
-      now = Date.now()
-    } catch {
-      if (current === request) failed = true
-    } finally {
-      if (current === request) loading = false
-    }
+  async function refresh(force = false) {
+    await sharedUsage.load(force)
+    now = Date.now()
   }
 
   onMount(() => {
-    void refresh()
+    let providerSignature = providers.map(p => p.id).join(',')
+    void refresh(false)
     // Keeps reset countdowns current without asking the CLIs again.
     const timer = setInterval(() => { now = Date.now() }, 60_000)
-    const unsubscribe = onProvidersSynced(() => void refresh())
+    const unsubscribe = onProvidersSynced(() => {
+      const nextSignature = providers.map(p => p.id).join(',')
+      const changed = nextSignature !== providerSignature
+      providerSignature = nextSignature
+      void refresh(changed)
+    })
     return () => {
       clearInterval(timer)
       unsubscribe()
@@ -107,7 +101,7 @@
   {@const tone = !window.paused ? quotaTone(window.leftPercent) : 'none'}
   <span class="bar" data-tone={tone} role="meter" aria-label={label} aria-valuemin={0} aria-valuemax={100}
     aria-valuenow={left(window)} aria-valuetext={leftText(window)}>
-    {#if !window.paused}<span class="bar-fill" style:inline-size={left(window) + '%'}></span>{/if}
+    {#if !window.paused}<span class="bar-fill" style:transform={`scaleX(${left(window) / 100})`}></span>{/if}
   </span>
 {/snippet}
 
@@ -170,7 +164,7 @@
 
 {#snippet refreshButton()}
   <button class="ghost icon sm" type="button" aria-label={refreshLabel} title={refreshLabel}
-    disabled={loading} onclick={() => { void refreshCredits(); void refresh() }}>
+    disabled={loading} onclick={() => { void refreshCredits(); void refresh(true) }}>
     <RefreshCw size={14} strokeWidth={1.75} aria-hidden="true" class={loading ? 'spinning' : undefined} />
   </button>
 {/snippet}
@@ -356,12 +350,13 @@
   }
   .bar-fill {
     position: absolute;
-    inset-block: 0;
-    inset-inline-start: 0;
+    inset: 0;
     border-radius: inherit;
     background: var(--accent-solid);
-    transition: inline-size 140ms var(--ease);
+    transform-origin: left center;
+    transition: transform 140ms var(--ease);
   }
+  :global([dir="rtl"]) .bar-fill { transform-origin: right center; }
   .bar[data-tone="warning"] .bar-fill { background: var(--warning); }
   .bar[data-tone="danger"] .bar-fill { background: var(--danger); }
 

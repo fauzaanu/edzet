@@ -208,8 +208,24 @@ export interface ToolGroupSummary {
   detail: string
 }
 
+/** Resolves a tool's short display label without parsing JSON arguments except for ACP search/fetch titles. */
+function toolLabel(toolName: string, args = ''): string {
+  const name = toolName.trim() || 'tool'
+  const mcp = mcpParts(name)
+  if (mcp) return mcp[0] + ' · ' + mcp[1]
+  if (/^(search|fetch)$/i.test(name) && args) {
+    const title = text(parse(args).title).trim()
+    if (/\b(web|google|internet|online)\b/i.test(title)) return 'Web search'
+  }
+  for (const [pattern, label] of rules) {
+    if (pattern.test(name)) return label
+  }
+  if (name === 'other' || name === 'tool') return 'Tool'
+  return name
+}
+
 function callName(call: CallActivity): string {
-  return call.kind === 'tool' ? describeTool(call.toolName, call.arguments).label : call.toolName
+  return call.kind === 'tool' ? toolLabel(call.toolName, call.arguments) : call.toolName
 }
 
 export function summarizeToolGroup(calls: readonly CallActivity[]): ToolGroupSummary {

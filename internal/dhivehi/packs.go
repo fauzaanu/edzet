@@ -730,6 +730,7 @@ func (m *Manager) DeleteDataset(ctx context.Context, id string) (Status, error) 
 		return Status{}, errors.New("dataset id is required")
 	}
 
+	m.waitLexiconReady()
 	m.dbMu.Lock()
 	if id == "custom" {
 		_, err := m.db.ExecContext(ctx, `DELETE FROM entries WHERE source LIKE 'custom:%'`)
@@ -748,17 +749,19 @@ func (m *Manager) DeleteDataset(ctx context.Context, id string) (Status, error) 
 	m.dbMu.Unlock()
 
 	m.mu.Lock()
-	manifest := m.loadManifestLocked()
+	if m.manifest.Packs == nil {
+		m.manifest.Packs = map[string]packRecord{}
+	}
 	if id == "custom" {
-		for k := range manifest.Packs {
+		for k := range m.manifest.Packs {
 			if strings.HasPrefix(k, "custom:") {
-				delete(manifest.Packs, k)
+				delete(m.manifest.Packs, k)
 			}
 		}
 	} else {
-		delete(manifest.Packs, id)
+		delete(m.manifest.Packs, id)
 	}
-	_ = m.saveManifestLocked(manifest)
+	_ = m.saveManifestLocked(m.manifest)
 	m.mu.Unlock()
 
 	if err := m.reloadLexicon(); err != nil {

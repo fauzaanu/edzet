@@ -4,8 +4,8 @@ import type { ProjectCounts } from './api/workspace'
  * Which item a workspace mode opens, and how an item's kind is named. Pure, so
  * the shell, the Files sidebar and the tests share one rule.
  */
-export const CORE_MODES = ['documents', 'presentations', 'spreadsheets'] as const
-/** Docs, Slides and Sheets: the modes Edzet owns. Files live only in these. */
+export const CORE_MODES = ['documents', 'presentations', 'spreadsheets', 'canvases'] as const
+/** Docs, Slides, Sheets and Canvas: the modes Edzet owns. Files live only in these. */
 export type CoreWorkspaceMode = (typeof CORE_MODES)[number]
 /** A plugin's workspace tab or page: plugin:<plugin id>:<tab or page>:<id>. */
 export type PluginWorkspaceMode = `plugin:${string}:${string}`
@@ -28,7 +28,11 @@ export function isBrowserKind(kind: string | undefined): boolean {
 }
 
 /** The document kind each core mode owns; Documents takes every other core kind. */
-const modeKinds: Readonly<Record<string, CoreWorkspaceMode>> = { presentation: 'presentations', spreadsheet: 'spreadsheets' }
+const modeKinds: Readonly<Record<string, CoreWorkspaceMode>> = {
+  presentation: 'presentations',
+  spreadsheet: 'spreadsheets',
+  canvas: 'canvases',
+}
 
 /**
  * The core studio mode for a document kind (Docs, Slides or Sheets).
@@ -57,12 +61,13 @@ export function kindInMode(kind: string | undefined, mode: WorkspaceMode) {
   return modeForDocumentKind(kind) === mode
 }
 
-export type KindBadge = 'doc' | 'ppt' | 'sheet' | 'web'
+export type KindBadge = 'doc' | 'ppt' | 'sheet' | 'web' | 'canvas'
 
 /** The micro-badge a file row shows for its kind. */
 export function kindBadge(kind: string | undefined): KindBadge {
   if (kind === 'presentation') return 'ppt'
   if (kind === 'spreadsheet') return 'sheet'
+  if (kind === 'canvas') return 'canvas'
   if (isBrowserKind(kind)) return 'web'
   return 'doc'
 }
@@ -71,13 +76,14 @@ export function kindBadge(kind: string | undefined): KindBadge {
 export function kindName(kind: string | undefined) {
   if (kind === 'presentation') return 'Presentation'
   if (kind === 'spreadsheet') return 'Spreadsheet'
+  if (kind === 'canvas') return 'Canvas'
   if (isBrowserKind(kind)) return 'Browser'
   return 'Document'
 }
 
 /** The one primary action of a mode with nothing in it yet. Plugin tabs hold no items. */
 export const newItemLabels: Readonly<Record<WorkspaceMode, string>> = {
-  documents: 'New document', presentations: 'New presentation', spreadsheets: 'New spreadsheet',
+  documents: 'New document', presentations: 'New presentation', spreadsheets: 'New spreadsheet', canvases: 'New canvas',
 }
 
 type Listed = { id: string; kind?: string; updatedAt?: string }
@@ -153,8 +159,8 @@ type Summary = Partial<ProjectCounts> & { files?: number }
 
 /** The open tree has live kinds, even while the index is refreshing. */
 export function liveFileCounts(items: readonly { kind?: string }[]) {
-  const result = { documents: 0, presentations: 0, spreadsheets: 0, browsers: 0 }
-  const types = { doc: 'documents', ppt: 'presentations', sheet: 'spreadsheets', web: 'browsers' } as const
+  const result = { documents: 0, presentations: 0, spreadsheets: 0, browsers: 0, canvases: 0 }
+  const types = { doc: 'documents', ppt: 'presentations', sheet: 'spreadsheets', web: 'browsers', canvas: 'canvases' } as const
   for (const item of items) result[types[kindBadge(item.kind)]]++
   return result
 }
@@ -162,6 +168,6 @@ export function liveFileCounts(items: readonly { kind?: string }[]) {
 /** A closed folder may have changed on disk since it was last indexed. */
 export function projectSummary(total: number, indexed?: ProjectCounts, live?: ReturnType<typeof liveFileCounts>): Summary {
   if (live) return { ...live, chats: indexed?.chats }
-  if (indexed && indexed.documents + indexed.presentations + indexed.spreadsheets + indexed.browsers === total) return indexed
+  if (indexed && indexed.documents + indexed.presentations + indexed.spreadsheets + indexed.browsers + (indexed.canvases ?? 0) === total) return indexed
   return { files: total, chats: indexed?.chats }
 }

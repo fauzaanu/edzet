@@ -24,6 +24,14 @@ export interface CheckReport {
 }
 
 /**
+ * Deck is a whole presentation: its settings and its slides in order.
+ */
+export interface Deck {
+    "settings": Settings;
+    "slides": Slide[] | null;
+}
+
+/**
  * Finding is one actionable design issue discovered by CheckDeck.
  */
 export interface Finding {
@@ -71,6 +79,17 @@ export interface LayoutRegion {
     "align"?: string;
     "noMirror"?: boolean;
 }
+
+/**
+ * Settings are the deck-wide values stored in the file's `deck` frontmatter.
+ */
+export type Settings = any;
+
+/**
+ * Slide is one slide. Elements that name a placeholder inherit their
+ * position and style from the layout's master unless they set their own.
+ */
+export type Slide = any;
 
 /**
  * SlotSpec describes one declarative slot in a LayoutDef.

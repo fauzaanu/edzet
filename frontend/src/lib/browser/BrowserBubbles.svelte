@@ -1,10 +1,11 @@
 <script lang="ts">
   import { onDestroy, tick, untrack } from 'svelte'
   import {
-    Check, ChevronDown, ChevronRight, ChevronUp, Ellipsis, FilePlus2, Globe, GripHorizontal,
+    Check, ChevronDown, ChevronRight, ChevronUp, Compass, Ellipsis, FilePlus2, Globe, GripHorizontal,
     LocateFixed, Plus, Search, X,
   } from '@lucide/svelte'
   import type { BrowserStore } from '../stores/browser.svelte'
+  import { contextMenu, type MenuEntry } from '../stores/contextMenu.svelte'
   import { formatTrailTitleAndSite, type TrailNode } from './trail'
   import BrowserSidebar from './BrowserSidebar.svelte'
 
@@ -187,6 +188,56 @@
     await tick()
     await focusPage(rows.findIndex(row => row.node.id === activeId))
   }
+  function tabForNode(nodeId: string) {
+    return store.liveTabForNode(nodeId) ?? (nodeId === activeId ? store.activeTab : null)
+  }
+
+  function nonDefaultEngineLabel(nodeId: string): string {
+    if (store.engines.length <= 1) return ''
+    const live = tabForNode(nodeId)
+    const eng = (live?.engine ?? '').trim().toLowerCase()
+    const def = (store.defaultEngine || store.settings.defaultEngine || '').trim().toLowerCase()
+    if (!eng || !def || eng === def) return ''
+    return store.engineDisplayName(eng)
+  }
+
+  function openNodeMenu(event: MouseEvent, node: TrailNode) {
+    const live = tabForNode(node.id)
+    const entries: MenuEntry[] = []
+    if (store.engines.length > 1 && live) {
+      const currentEng = (live.engine || store.defaultEngine || '').toLowerCase()
+      for (const eng of store.engines) {
+        const isCurrent = eng.id.toLowerCase() === currentEng
+        const ready = eng.installed || eng.ready
+        entries.push({
+          label: isCurrent
+            ? `${eng.displayName} (Active)`
+            : ready
+              ? `Switch to ${eng.displayName}`
+              : `${eng.displayName} (Not installed)`,
+          icon: eng.id === 'webkit' ? Compass : Globe,
+          disabled: isCurrent || !ready || store.switchingTabId === live.id,
+          run: () => void store.switchTabEngine(live.id, eng.id),
+        })
+      }
+      entries.push('divider')
+    }
+    if (store.activeFile) {
+      entries.push({
+        label: 'Save page',
+        icon: FilePlus2,
+        run: async () => { if (await store.extractTrailNode(node.id)) saved = node.id },
+      })
+    }
+    entries.push({
+      label: 'Close page',
+      icon: X,
+      danger: true,
+      run: () => void store.closeTrailNode(node.id),
+    })
+    contextMenu.open(event, entries)
+  }
+
   function navigate(e: KeyboardEvent, index: number) {
     if (e.altKey || e.metaKey || e.ctrlKey) return
     const row = rows[index]
@@ -265,18 +316,24 @@
         {#each visible as row, i (row.node.id)}
           {@const node = row.node}
           {@const info = formatTrailTitleAndSite(node.title, node.url)}
-          {@const label = [info.title, info.site].filter(Boolean).join(' · ')}
+          {@const engineBadge = nonDefaultEngineLabel(node.id)}
+          {@const label = [info.title, info.site, engineBadge].filter(Boolean).join(' · ')}
           {@const folded = store.isTrailNodeCollapsed(node.id)}
+          <!-- svelte-ignore a11y_no_static_element_interactions -->
           <div class="card" class:root={!row.depth} class:active={node.id === activeId}
             data-browser-cutout={replace ? undefined : 13}
-            style:margin-left="{Math.min(4, row.depth)*step}px" style:width="calc(100% - {indent}px)">
+            style:margin-left="{Math.min(4, row.depth)*step}px" style:width="calc(100% - {indent}px)"
+            oncontextmenu={e => openNodeMenu(e, node)}>
             <button class="ghost page" data-trail-node={node.id} title={label} aria-label={label}
               aria-current={node.id === activeId ? 'page' : undefined}
               aria-expanded={row.children.length ? !folded : undefined}
               aria-keyshortcuts="F2" onkeydown={e => navigate(e, start + i)}
               onclick={() => { mode = null; void store.switchTrailNode(node.id) }}>
               {@render favicon(node)}
-              <span dir="auto">{info.title}</span>
+              <span class="page-title" dir="auto">{info.title}</span>
+              {#if engineBadge}
+                <span class="engine-badge" data-engine-badge>{engineBadge}</span>
+              {/if}
             </button>
             <div class="actions">
               <button class="ghost" title="Save page as standalone browser file" aria-label="Save page"
@@ -369,7 +426,12 @@
   }
   .card.active button.page { font-weight:600; }
   .card:not(.active):hover { background-color:color-mix(in srgb, var(--paper) 94%, var(--ink)); }
-  .page span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .page .page-title { flex:1 1 auto; min-inline-size:0; text-align:start; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .engine-badge {
+    flex:none; padding:1px 5px; border-radius:var(--r-chip);
+    background:var(--surface); color:var(--muted);
+    font-size:10.5px; font-weight:500; line-height:1.35; white-space:nowrap;
+  }
   .rail img { flex:none; border-radius:4px; }
   .actions { display:flex; width:0; opacity:0; pointer-events:none; }
   .card:is(:hover,:has(:focus-visible)) .actions { width:auto; opacity:1; pointer-events:auto; }

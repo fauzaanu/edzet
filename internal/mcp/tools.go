@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -204,8 +205,8 @@ func registerTools(cat *toolCatalog, w *app.Workspace, e *app.Exports, p *plugin
 				return documentWithWarnings{}, err
 			}
 		}
-		if in.Kind == model.DocumentBrowser && (len(in.Layout) > 0 || strings.TrimSpace(in.Preset) != "") {
-			return documentWithWarnings{}, &model.Error{Code: model.ErrValidation, Message: "browser workspaces have no document layout or preset"}
+		if (in.Kind == model.DocumentBrowser || in.Kind == model.DocumentCanvas) && (len(in.Layout) > 0 || strings.TrimSpace(in.Preset) != "") {
+			return documentWithWarnings{}, &model.Error{Code: model.ErrValidation, Message: "browser workspaces and canvases have no document layout or preset"}
 		}
 		created, err := w.CreateDocument(ctx, model.Document{ProjectID: projectID, FolderID: in.FolderID, Kind: in.Kind, Title: in.Title, Body: in.Body, Direction: in.Direction, Position: in.Position, Layout: in.Layout, Preset: in.Preset})
 		if err != nil {
@@ -279,6 +280,7 @@ func registerTools(cat *toolCatalog, w *app.Workspace, e *app.Exports, p *plugin
 	registerDesignTools(cat, w)
 	registerPresentationTools(cat, w, e)
 	registerSpreadsheetTools(cat, w, e)
+	registerCanvasTools(cat, w)
 	registerMailMergeTools(cat, w, e)
 
 	// templates
@@ -606,11 +608,27 @@ func patch[T, Out any](ctx context.Context, req *sdk.CallToolRequest, target mod
 	if len(fields) == 0 {
 		return zero, &model.Error{Code: model.ErrValidation, Message: "provide at least one field to update"}
 	}
-	encoded, err := json.Marshal(fields)
-	if err != nil {
-		return zero, err
+	// Assemble the filtered JSON object directly from the already-validated
+	// json.RawMessage slices so large bodies are not re-compacted/re-escaped.
+	var buf bytes.Buffer
+	buf.Grow(len(req.Params.Arguments))
+	buf.WriteByte('{')
+	first := true
+	for k, v := range fields {
+		if !first {
+			buf.WriteByte(',')
+		}
+		first = false
+		keyBytes, err := json.Marshal(k)
+		if err != nil {
+			return zero, err
+		}
+		buf.Write(keyBytes)
+		buf.WriteByte(':')
+		buf.Write(v)
 	}
-	if err := json.Unmarshal(encoded, &current); err != nil {
+	buf.WriteByte('}')
+	if err := json.Unmarshal(buf.Bytes(), &current); err != nil {
 		return zero, err
 	}
 	return update(ctx, current, target.Version)

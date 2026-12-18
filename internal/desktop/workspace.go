@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"edzet/internal/app"
-	"edzet/internal/convert"
 	"edzet/internal/mcp"
 	"edzet/internal/model"
 	"edzet/internal/vault"
@@ -107,7 +106,7 @@ func (s *WorkspaceService) ImportDocument(ctx context.Context, folderID, sourceP
 			return nil, err
 		}
 		expectedVault = folder.Path
-		sourcePath, err = s.pickFile("Documents", convert.FileFilter())
+		sourcePath, err = s.pickFile("Documents", app.ImportFilter())
 		if err != nil || sourcePath == "" {
 			return nil, err
 		}

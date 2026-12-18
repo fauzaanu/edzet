@@ -1,4 +1,4 @@
-import { documentFontCSS } from '../documentFonts'
+import { loadDocumentFontCSS } from '../documentFonts'
 
 // Render the workspace only. Never request desktop recording permission,
 // fetch remote resources, or include credential fields and embedded pages.
@@ -16,14 +16,17 @@ export function includeInCapture(node: Node) {
 export async function captureWorkspace() {
   const root = document.querySelector<HTMLElement>('.app')
   if (!root) throw Error('Workspace unavailable')
-  const { domToPng } = await import('modern-screenshot')
+  const [{ domToPng }, cssText] = await Promise.all([
+    import('modern-screenshot'),
+    loadDocumentFontCSS(),
+  ])
   const data = await domToPng(root, {
     width: innerWidth,
     height: innerHeight,
     scale: Math.min(1, 2560 / Math.max(innerWidth, innerHeight)),
     timeout: 2500,
     features: { restoreScrollPosition: true },
-    font: { cssText: documentFontCSS },
+    font: { cssText },
     filter: includeInCapture,
     // HTML serialization reads selected attributes and textarea content,
     // whereas the live form state is held in value properties.

@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"edzet/internal/model"
@@ -91,7 +92,15 @@ type SecretStore struct {
 	values map[string]map[string]string
 	// primed records the plugins whose values were all read once.
 	primed map[string]bool
+	// redactors caches compiled *Redactor instances per plugin until mutated.
+	redactors map[string]*Redactor
+	// pluginLocks serializes slow OS backend I/O per plugin without holding s.mu.
+	pluginLocks map[string]*sync.Mutex
+	// version bumps monotonically on every secret value or membership change.
+	version atomic.Uint64
 }
+
+var emptyRedactor = &Redactor{}
 
 // NewSecretStore keeps the key registry in dir. A nil backend picks the
 // platform's secure storage.
@@ -99,8 +108,37 @@ func NewSecretStore(dir string, backend SecretBackend) *SecretStore {
 	if backend == nil {
 		backend = defaultSecretBackend(dir)
 	}
-	return &SecretStore{dir: dir, backend: backend, keys: map[string][]string{},
-		values: map[string]map[string]string{}, primed: map[string]bool{}}
+	return &SecretStore{
+		dir: dir, backend: backend,
+		keys:        map[string][]string{},
+		values:      map[string]map[string]string{},
+		primed:      map[string]bool{},
+		redactors:   map[string]*Redactor{},
+		pluginLocks: map[string]*sync.Mutex{},
+	}
+}
+
+// Version returns a monotonic counter bumped whenever any secret is set,
+// deleted, or primed from secure storage.
+func (s *SecretStore) Version() uint64 {
+	if s == nil {
+		return 0
+	}
+	return s.version.Load()
+}
+
+func (s *SecretStore) pluginLock(pluginID string) *sync.Mutex {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.pluginLocks == nil {
+		s.pluginLocks = map[string]*sync.Mutex{}
+	}
+	pl := s.pluginLocks[pluginID]
+	if pl == nil {
+		pl = &sync.Mutex{}
+		s.pluginLocks[pluginID] = pl
+	}
+	return pl
 }
 
 func secretUnavailable(message string) error {
@@ -176,14 +214,33 @@ func (s *SecretStore) Get(pluginID, key string) (value string, found bool, err e
 		return "", false, err
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	s.load()
 	if !slices.Contains(s.keys[pluginID], key) {
+		s.mu.Unlock()
 		return "", false, nil
 	}
 	if cached, ok := s.values[pluginID][key]; ok {
+		s.mu.Unlock()
 		return cached, true, nil
 	}
+	s.mu.Unlock()
+
+	pl := s.pluginLock(pluginID)
+	pl.Lock()
+	defer pl.Unlock()
+
+	s.mu.Lock()
+	s.load()
+	if !slices.Contains(s.keys[pluginID], key) {
+		s.mu.Unlock()
+		return "", false, nil
+	}
+	if cached, ok := s.values[pluginID][key]; ok {
+		s.mu.Unlock()
+		return cached, true, nil
+	}
+	s.mu.Unlock()
+
 	value, err = s.backend.Get(SecretService, secretAccount(pluginID, key))
 	if errors.Is(err, ErrSecretNotFound) {
 		return "", false, nil
@@ -191,7 +248,14 @@ func (s *SecretStore) Get(pluginID, key string) (value string, found bool, err e
 	if err != nil {
 		return "", false, secretUnavailable("the secret could not be read from secure storage")
 	}
-	s.remember(pluginID, key, value)
+
+	s.mu.Lock()
+	if slices.Contains(s.keys[pluginID], key) {
+		s.remember(pluginID, key, value)
+		delete(s.redactors, pluginID)
+		s.version.Add(1)
+	}
+	s.mu.Unlock()
 	return value, true, nil
 }
 
@@ -206,12 +270,16 @@ func (s *SecretStore) Set(pluginID, key, value string) error {
 	if len(value) > maxSecretBytes {
 		return invalid("a secret can be at most 8 KiB")
 	}
+	pl := s.pluginLock(pluginID)
+	pl.Lock()
+	defer pl.Unlock()
+
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	s.load()
 	known := slices.Contains(s.keys[pluginID], key)
 	if !known {
 		if len(s.keys[pluginID]) >= maxSecretsPerPlugin {
+			s.mu.Unlock()
 			return invalid("a plugin can store at most %d secrets", maxSecretsPerPlugin)
 		}
 		// The name is recorded first: a secret that Edzet cannot find again
@@ -220,13 +288,21 @@ func (s *SecretStore) Set(pluginID, key, value string) error {
 		sort.Strings(s.keys[pluginID])
 		if err := s.save(); err != nil {
 			s.keys[pluginID] = slices.DeleteFunc(s.keys[pluginID], func(other string) bool { return other == key })
+			s.mu.Unlock()
 			return err
 		}
 	}
+	s.mu.Unlock()
+
 	if err := s.backend.Set(SecretService, secretAccount(pluginID, key), value); err != nil {
 		return secretUnavailable("the secret could not be saved to secure storage")
 	}
+
+	s.mu.Lock()
 	s.remember(pluginID, key, value)
+	delete(s.redactors, pluginID)
+	s.version.Add(1)
+	s.mu.Unlock()
 	return nil
 }
 
@@ -235,25 +311,33 @@ func (s *SecretStore) Delete(pluginID, key string) error {
 	if err := checkSecretKey(pluginID, key); err != nil {
 		return err
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.load()
-	return s.deleteLocked(pluginID, key)
-}
+	pl := s.pluginLock(pluginID)
+	pl.Lock()
+	defer pl.Unlock()
 
-func (s *SecretStore) deleteLocked(pluginID, key string) error {
+	s.mu.Lock()
+	s.load()
 	if !slices.Contains(s.keys[pluginID], key) {
+		s.mu.Unlock()
 		return nil
 	}
+	s.mu.Unlock()
+
 	if err := s.backend.Delete(SecretService, secretAccount(pluginID, key)); err != nil && !errors.Is(err, ErrSecretNotFound) {
 		return secretUnavailable("the secret could not be removed from secure storage")
 	}
+
+	s.mu.Lock()
 	delete(s.values[pluginID], key)
+	delete(s.redactors, pluginID)
 	s.keys[pluginID] = slices.DeleteFunc(s.keys[pluginID], func(other string) bool { return other == key })
 	if len(s.keys[pluginID]) == 0 {
 		delete(s.keys, pluginID)
 	}
-	return s.save()
+	s.version.Add(1)
+	err := s.save()
+	s.mu.Unlock()
+	return err
 }
 
 // Has reports whether a plugin stored a secret by that key. It reads only the
@@ -275,46 +359,162 @@ func (s *SecretStore) Keys(pluginID string) []string {
 
 // DeleteAll removes every secret of a plugin, as on uninstall.
 func (s *SecretStore) DeleteAll(pluginID string) error {
+	pl := s.pluginLock(pluginID)
+	pl.Lock()
+	defer pl.Unlock()
+
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	s.load()
+	keys := slices.Clone(s.keys[pluginID])
+	s.mu.Unlock()
+
 	var first error
-	for _, key := range slices.Clone(s.keys[pluginID]) {
-		if err := s.deleteLocked(pluginID, key); err != nil && first == nil {
+	var deleted []string
+	for _, key := range keys {
+		if err := s.backend.Delete(SecretService, secretAccount(pluginID, key)); err != nil && !errors.Is(err, ErrSecretNotFound) {
+			if first == nil {
+				first = secretUnavailable("the secret could not be removed from secure storage")
+			}
+			continue
+		}
+		deleted = append(deleted, key)
+	}
+
+	s.mu.Lock()
+	if len(deleted) > 0 {
+		for _, key := range deleted {
+			delete(s.values[pluginID], key)
+			s.keys[pluginID] = slices.DeleteFunc(s.keys[pluginID], func(other string) bool { return other == key })
+		}
+		if len(s.keys[pluginID]) == 0 {
+			delete(s.keys, pluginID)
+		}
+		if err := s.save(); err != nil && first == nil {
 			first = err
 		}
 	}
 	delete(s.values, pluginID)
 	delete(s.primed, pluginID)
+	delete(s.redactors, pluginID)
+	s.version.Add(1)
+	s.mu.Unlock()
 	return first
 }
 
-// Redactor returns a scrubber for every secret a plugin stores. A plugin with
-// no secrets costs nothing: secure storage is read only for recorded keys.
-func (s *SecretStore) Redactor(pluginID string) *Redactor {
+// prime loads every recorded secret value of pluginID into memory without
+// holding s.mu across backend calls.
+func (s *SecretStore) prime(pluginID string) {
+	pl := s.pluginLock(pluginID)
+	pl.Lock()
+	defer pl.Unlock()
+
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.load()
+	if len(s.keys[pluginID]) == 0 || s.primed[pluginID] {
+		s.mu.Unlock()
+		return
+	}
+	var missing []string
+	for _, key := range s.keys[pluginID] {
+		if _, cached := s.values[pluginID][key]; !cached {
+			missing = append(missing, key)
+		}
+	}
+	s.mu.Unlock()
+
+	fetched := make(map[string]string, len(missing))
+	for _, key := range missing {
+		if value, err := s.backend.Get(SecretService, secretAccount(pluginID, key)); err == nil {
+			fetched[key] = value
+		}
+	}
+
+	s.mu.Lock()
+	for key, value := range fetched {
+		if slices.Contains(s.keys[pluginID], key) {
+			s.remember(pluginID, key, value)
+		}
+	}
+	s.primed[pluginID] = true
+	delete(s.redactors, pluginID)
+	if len(fetched) > 0 {
+		s.version.Add(1)
+	}
+	s.mu.Unlock()
+}
+
+// Values returns the plugin's redactable secret values (len >= minRedactLength)
+// and the store's current monotonic version without constructing a Redactor.
+func (s *SecretStore) Values(pluginID string) ([]string, uint64) {
+	s.mu.Lock()
 	s.load()
 	keys := s.keys[pluginID]
 	if len(keys) == 0 {
-		return &Redactor{}
+		ver := s.version.Load()
+		s.mu.Unlock()
+		return nil, ver
 	}
-	if !s.primed[pluginID] {
-		for _, key := range keys {
-			if _, cached := s.values[pluginID][key]; cached {
-				continue
-			}
-			if value, err := s.backend.Get(SecretService, secretAccount(pluginID, key)); err == nil {
-				s.remember(pluginID, key, value)
-			}
+	primed := s.primed[pluginID]
+	s.mu.Unlock()
+
+	if !primed {
+		s.prime(pluginID)
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	keys = s.keys[pluginID]
+	var values []string
+	for _, key := range keys {
+		if value := s.values[pluginID][key]; len(value) >= minRedactLength {
+			values = append(values, value)
 		}
-		s.primed[pluginID] = true
+	}
+	return values, s.version.Load()
+}
+
+// Redactor returns a cached scrubber for every secret a plugin stores. A plugin
+// with no secrets costs nothing: secure storage is read only for recorded keys.
+func (s *SecretStore) Redactor(pluginID string) *Redactor {
+	s.mu.Lock()
+	s.load()
+	keys := s.keys[pluginID]
+	if len(keys) == 0 {
+		s.mu.Unlock()
+		return emptyRedactor
+	}
+	if s.primed[pluginID] {
+		if cached := s.redactors[pluginID]; cached != nil {
+			s.mu.Unlock()
+			return cached
+		}
+	}
+	primed := s.primed[pluginID]
+	s.mu.Unlock()
+
+	if !primed {
+		s.prime(pluginID)
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	keys = s.keys[pluginID]
+	if len(keys) == 0 {
+		return emptyRedactor
+	}
+	if cached := s.redactors[pluginID]; cached != nil {
+		return cached
 	}
 	values := make([]string, 0, len(keys))
 	for _, key := range keys {
 		values = append(values, s.values[pluginID][key])
 	}
-	return NewRedactor(values...)
+	r := NewRedactor(values...)
+	if s.redactors == nil {
+		s.redactors = map[string]*Redactor{}
+	}
+	s.redactors[pluginID] = r
+	return r
 }
 
 // Redactor replaces known secret values with [REDACTED].

@@ -95,7 +95,7 @@ test('merged version maps keep the highest version of each entity', () => {
 
 const ids = {}
 for (const [file, names] of Object.entries({
-  workspaceservice: ['ListImportSources', 'ImportProjectFile', 'RemoveFolderCard', 'OpenFolder', 'GetOpenFolder', 'ListRecentFolders', 'ListFolderCards', 'ListFolders', 'GetSettings'],
+  workspaceservice: ['ImportDocument', 'ImportDocumentBytes', 'ListImportSources', 'ImportProjectFile', 'RemoveFolderCard', 'OpenFolder', 'GetOpenFolder', 'ListRecentFolders', 'ListFolderCards', 'ListFolders', 'GetSettings'],
   writingservice: ['ListDocuments', 'ListProjectDocuments', 'GetDocument', 'UpdateDocument', 'ListRevisionSummaries'],
   libraryservice: ['ListTemplates'],
   remoteservice: ['Start', 'Stop', 'Status'],
@@ -217,6 +217,7 @@ test('sidebar imports hide only the imported revision while its Edzet copy exist
     assert.equal(studio.importSources.length, 1)
     assert.equal(await studio.importProjectFile(studio.importSources[0]), 'imported')
     assert.equal(count('ImportProjectFile'), 1)
+    assert.equal(studio.importNoticeId, 'imported')
     assert.deepEqual(studio.importSources, [])
     await studio.refresh()
     assert.deepEqual(studio.importSources, [])
@@ -673,4 +674,57 @@ test('removing the active project clears the editor and never opens an inactive 
   await studio.refresh()
   assert.deepEqual(studio.cards, [])
   assert.equal(studio.error, '')
+})
+
+test('picker opens the imported document in its own editor from a different mode', async () => {
+  await studio.refresh()
+  try {
+    for (const [kind, mode] of [['presentation', 'presentations'], ['spreadsheet', 'spreadsheets'], ['note', 'documents']]) {
+      const doc = { ...document('picked-' + kind, null), kind }
+      reply.ImportDocument = () => {
+        backend.documents.push(doc)
+        return doc
+      }
+      assert.equal(await studio.importDocuments(), true, studio.importError)
+      assert.equal(editor.draft.document.id, doc.id)
+      assert.equal(workspaceMode.current, mode)
+    }
+  } finally {
+    await editor.open(null)
+    backend.documents = backend.documents.filter(doc => !doc.id.startsWith('picked-'))
+    await studio.refresh()
+  }
+})
+
+test('dropped Office files use the backend editor kind and preserve the destination', async () => {
+  await studio.refresh()
+  const original = globalThis.FileReader
+  globalThis.FileReader = class {
+    readAsDataURL() {
+      this.result = 'data:application/octet-stream;base64,YQ=='
+      this.onload()
+    }
+  }
+  try {
+    for (const ext of ['odp', 'ods', 'ppt', 'xls']) {
+      const kind = ['odp', 'ppt'].includes(ext) ? 'presentation' : 'spreadsheet'
+      const doc = { ...document('drop-' + ext, 'A'), kind }
+      reply.ImportDocumentBytes = (folder, name, data) => {
+        assert.deepEqual([folder, name, data], ['A', 'file.' + ext, 'YQ=='])
+        backend.documents.push(doc)
+        return doc
+      }
+      assert.equal(await studio.importDocuments([{ name: 'file.' + ext, size: 1 }], 'A'), true, studio.importError)
+      assert.equal(studio.importNoticeId, doc.id)
+      assert.equal(editor.draft.document.id, doc.id)
+      assert.equal(workspaceMode.current, kind + 's')
+    }
+  } finally {
+    if (original) globalThis.FileReader = original
+    else delete globalThis.FileReader
+    delete reply.ImportDocumentBytes
+    await editor.open(null)
+    backend.documents = backend.documents.filter(doc => !doc.id.startsWith('drop-'))
+    await studio.refresh()
+  }
 })

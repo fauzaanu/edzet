@@ -8,14 +8,8 @@ import (
 	"encoding/xml"
 	"fmt"
 	"io"
-	"net/url"
-	"os"
-	"os/exec"
-	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
-	"time"
 )
 
 const textNamespace = "urn:oasis:names:tc:opendocument:xmlns:text:1.0"
@@ -129,92 +123,14 @@ func attr(element xml.StartElement, local string) string {
 	return ""
 }
 
-// officeDocument converts through LibreOffice to HTML, then to Markdown, so
-// headings and emphasis survive. LibreOffice runs headless with a throwaway
-// profile, an argument array and a bounded timeout.
 func officeDocument(ctx context.Context, extension string, data []byte) (string, error) {
-	office := findOffice()
-	if office == "" {
-		return "", fmt.Errorf("%s import needs LibreOffice. Install LibreOffice, or save the file as .docx and import it again", extension)
-	}
-	dir, err := os.MkdirTemp("", "edzet-import-")
+	html, err := runOffice(ctx, extension, data, nil, "html", MaxSourceBytes)
 	if err != nil {
 		return "", err
 	}
-	defer os.RemoveAll(dir)
-	source := filepath.Join(dir, "document"+extension)
-	if err := os.WriteFile(source, data, 0600); err != nil {
-		return "", err
-	}
-	output := filepath.Join(dir, "out")
-	profile := (&url.URL{Scheme: "file", Path: "/" + strings.TrimPrefix(filepath.ToSlash(filepath.Join(dir, "profile")), "/")}).String()
-	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, office, "--headless", "--norestore", "--nologo", "--nodefault", "--nolockcheck",
-		"-env:UserInstallation="+profile, "--convert-to", "html", "--outdir", output, source)
-	cmd.Dir = dir
-	cmd.Env = toolEnvironment(dir)
-	cmd.WaitDelay = 5 * time.Second
-	if err := cmd.Run(); err != nil {
-		if ctx.Err() != nil {
-			return "", fmt.Errorf("LibreOffice timed out converting the document")
-		}
-		return "", fmt.Errorf("LibreOffice could not convert the document")
-	}
-	file, err := os.Open(filepath.Join(output, "document.html"))
-	if err != nil {
-		return "", fmt.Errorf("LibreOffice produced no document")
-	}
-	defer file.Close()
-	var out limitedOutput
-	if _, err := io.Copy(&out, file); err != nil {
-		return "", err
-	}
-	return htmlMarkdown(out.buffer.Bytes())
+	return htmlMarkdown(html)
 }
 
-func findOffice() string {
-	for _, name := range []string{"soffice", "libreoffice"} {
-		if path, err := exec.LookPath(name); err == nil && filepath.IsAbs(path) {
-			return path
-		}
-	}
-	if runtime.GOOS == "windows" {
-		for _, base := range []string{os.Getenv("ProgramFiles"), os.Getenv("ProgramFiles(x86)")} {
-			path := filepath.Join(base, "LibreOffice", "program", "soffice.exe")
-			if filepath.IsAbs(base) && regularFile(path) {
-				return path
-			}
-		}
-	}
-	return ""
-}
-
-func regularFile(path string) bool {
-	info, err := os.Stat(path)
-	return err == nil && info.Mode().IsRegular()
-}
-
-// toolEnvironment gives converter tools only what they need to find system
-// libraries and fonts, with home and temporary paths inside dir.
-func toolEnvironment(dir string) []string {
-	env := []string{"HOME=" + dir, "TMPDIR=" + dir, "TEMP=" + dir, "TMP=" + dir}
-	if runtime.GOOS == "windows" {
-		env = append(env, "USERPROFILE="+dir, "APPDATA="+dir, "LOCALAPPDATA="+dir)
-	}
-	for _, name := range []string{"PATH", "LANG", "LC_ALL", "LC_CTYPE", "FONTCONFIG_PATH", "SystemRoot", "SYSTEMROOT", "windir", "ProgramFiles", "ProgramFiles(x86)", "ProgramData"} {
-		if value, ok := os.LookupEnv(name); ok {
-			env = append(env, name+"="+value)
-		}
-	}
-	return env
-}
-
-type limitedOutput struct{ buffer bytes.Buffer }
-
-func (out *limitedOutput) Write(data []byte) (int, error) {
-	if out.buffer.Len()+len(data) > MaxSourceBytes {
-		return 0, fmt.Errorf("native conversion output exceeds 16 MiB")
-	}
-	return out.buffer.Write(data)
+func legacyAvailable(ext string) bool {
+	return ext == ".odt" || (ext != ".webarchive" && findOffice() != "")
 }

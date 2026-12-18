@@ -37,6 +37,7 @@ function numberResult(n: number): Value {
 /** Rounds to 15 significant digits, the precision spreadsheets show. */
 export function round15(n: number): number {
   if (n === 0 || !Number.isFinite(n)) return n
+  if (Math.trunc(n) === n && Math.abs(n) < 1e15) return n
   const rounded = Number(n.toPrecision(15))
   return Number.isFinite(rounded) ? rounded : n
 }
@@ -144,7 +145,10 @@ export function compareValues(a: Value, b: Value): number {
   const ra = typeRank(a)
   const rb = typeRank(b)
   if (ra !== rb) return sign(ra, rb)
-  if (a.kind === 'number' && b.kind === 'number') return sign(round15(a.num), round15(b.num))
+  if (a.kind === 'number' && b.kind === 'number') {
+    if (a.num === b.num) return 0
+    return sign(round15(a.num), round15(b.num))
+  }
   if (a.kind === 'text' && b.kind === 'text') return compareText(a.text.toLowerCase(), b.text.toLowerCase())
   if (a.kind === 'bool' && b.kind === 'bool') return sign(Number(a.bool), Number(b.bool))
   return 0
@@ -153,13 +157,16 @@ export function compareValues(a: Value, b: Value): number {
 /** Compares by code point, like Go's byte-wise comparison of UTF-8. */
 function compareText(a: string, b: string): number {
   if (a === b) return 0
-  const x = [...a]
-  const y = [...b]
-  for (let i = 0; i < Math.min(x.length, y.length); i++) {
-    const d = (x[i].codePointAt(0) ?? 0) - (y[i].codePointAt(0) ?? 0)
-    if (d) return d < 0 ? -1 : 1
+  let i = 0
+  let j = 0
+  while (i < a.length && j < b.length) {
+    const ca = a.codePointAt(i)!
+    const cb = b.codePointAt(j)!
+    if (ca !== cb) return ca < cb ? -1 : 1
+    i += ca > 0xffff ? 2 : 1
+    j += cb > 0xffff ? 2 : 1
   }
-  return sign(x.length, y.length)
+  return i < a.length ? 1 : j < b.length ? -1 : 0
 }
 
 // ---------------------------------------------------------------- tokenizer
@@ -454,10 +461,55 @@ interface SheetIndex { cells: Cell[]; rows: number; cols: number }
 
 const scalar = (value: Value): Operand => ({ range: false, value })
 const fail = (code: string): Operand => scalar(error(code))
-const key = (sheet: number, cell: Cell) => sheet * 2 ** 35 + cell.row * MAX_COLUMNS + cell.col
+const SHEET_STRIDE = 2 ** 35
+const key = (sheet: number, cell: Cell) => sheet * SHEET_STRIDE + cell.row * MAX_COLUMNS + cell.col
+function decodeKey(id: number): { sheet: number; row: number; col: number } {
+  const sheet = Math.floor(id / SHEET_STRIDE)
+  const rem = id - sheet * SHEET_STRIDE
+  const col = rem % MAX_COLUMNS
+  const row = (rem - col) / MAX_COLUMNS
+  return { sheet, row, col }
+}
 const refRows = (r: RangeRef) => r.empty ? 0 : r.r.end.row - r.r.start.row + 1
 const refCols = (r: RangeRef) => r.empty ? 0 : r.r.end.col - r.r.start.col + 1
 const contains = (r: Range, c: Cell) => c.row >= r.start.row && c.row <= r.end.row && c.col >= r.start.col && c.col <= r.end.col
+
+function lowerBoundRow(cells: Cell[], row: number): number {
+  let lo = 0
+  let hi = cells.length
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1
+    if (cells[mid].row < row) lo = mid + 1
+    else hi = mid
+  }
+  return lo
+}
+
+function lowerBoundCell(cells: Cell[], cell: Cell): number {
+  let lo = 0
+  let hi = cells.length
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1
+    const cur = cells[mid]
+    if (cur.row < cell.row || (cur.row === cell.row && cur.col < cell.col)) lo = mid + 1
+    else hi = mid
+  }
+  return lo
+}
+
+function scalarLookupKey(v: Value): string | null {
+  switch (v.kind) {
+    case 'number': {
+      const r = round15(v.num)
+      return 'n:' + (r === 0 ? 0 : r)
+    }
+    case 'text': return 't:' + v.text.toLowerCase()
+    case 'bool': return v.bool ? 'b:1' : 'b:0'
+  }
+  return null
+}
+
+interface RangeDep { sheet: number; range: Range; owner: number; sig: string }
 
 /**
  * Computes cell values on demand and caches them. Cells in a dependency
@@ -470,15 +522,179 @@ export class Evaluator {
   private stack: number[] = []
   private cycle = new Set<number>()
   private indexes: (SheetIndex | undefined)[] = []
+  private sheetByName = new Map<string, number>()
+  private exactLookups = new Map<string, Map<string, number>>()
+  private lookupHits = new Map<string, number>()
+  private directDeps = new Map<number, Set<number>>()
+  private ownerDirectDeps = new Map<number, Set<number>>()
+  private rangeDepsBySheet = new Map<number, Set<RangeDep>>()
+  private ownerRangeDeps = new Map<number, Map<string, RangeDep>>()
+  private suppressCallerDepDepth = -1
   private depth = 0
 
-  constructor(private sheets: SheetSource[]) {}
+  constructor(private sheets: SheetSource[]) {
+    this.rebuildSheetMap()
+  }
 
-  /** Forgets cached values, after cells changed. */
+  private rebuildSheetMap() {
+    this.sheetByName.clear()
+    for (let i = 0; i < this.sheets.length; i++) {
+      const lower = this.sheets[i].name.toLowerCase()
+      if (!this.sheetByName.has(lower)) this.sheetByName.set(lower, i)
+    }
+  }
+
+  /** Switches backing sheets while preserving the parsed formula AST cache. */
+  setSheets(sheets: SheetSource[]) {
+    this.sheets = sheets
+    this.rebuildSheetMap()
+    this.reset()
+  }
+
+  /** Forgets cached values, after cells changed, keeping parsed formula ASTs. */
   reset() {
     this.values.clear()
     this.cycle.clear()
     this.indexes = []
+    this.exactLookups.clear()
+    this.lookupHits.clear()
+    this.directDeps.clear()
+    this.ownerDirectDeps.clear()
+    this.rangeDepsBySheet.clear()
+    this.ownerRangeDeps.clear()
+  }
+
+  private addDirectDep(target: number, owner: number) {
+    let deps = this.directDeps.get(target)
+    if (!deps) {
+      deps = new Set()
+      this.directDeps.set(target, deps)
+    }
+    deps.add(owner)
+    let owned = this.ownerDirectDeps.get(owner)
+    if (!owned) {
+      owned = new Set()
+      this.ownerDirectDeps.set(owner, owned)
+    }
+    owned.add(target)
+  }
+
+  private addRangeDep(sheet: number, range: Range, owner: number) {
+    const sig = `${sheet}:${range.start.row}:${range.start.col}:${range.end.row}:${range.end.col}`
+    let owned = this.ownerRangeDeps.get(owner)
+    if (owned?.has(sig)) return
+    if (!owned) {
+      owned = new Map()
+      this.ownerRangeDeps.set(owner, owned)
+    }
+    const dep: RangeDep = { sheet, range, owner, sig }
+    owned.set(sig, dep)
+    let bySheet = this.rangeDepsBySheet.get(sheet)
+    if (!bySheet) {
+      bySheet = new Set()
+      this.rangeDepsBySheet.set(sheet, bySheet)
+    }
+    bySheet.add(dep)
+  }
+
+  private removeOwnerDeps(owner: number) {
+    const ownedDirect = this.ownerDirectDeps.get(owner)
+    if (ownedDirect) {
+      for (const target of ownedDirect) {
+        const set = this.directDeps.get(target)
+        if (set) {
+          set.delete(owner)
+          if (set.size === 0) this.directDeps.delete(target)
+        }
+      }
+      this.ownerDirectDeps.delete(owner)
+    }
+    const ownedRanges = this.ownerRangeDeps.get(owner)
+    if (ownedRanges) {
+      for (const dep of ownedRanges.values()) {
+        const bySheet = this.rangeDepsBySheet.get(dep.sheet)
+        if (bySheet) {
+          bySheet.delete(dep)
+          if (bySheet.size === 0) this.rangeDepsBySheet.delete(dep.sheet)
+        }
+      }
+      this.ownerRangeDeps.delete(owner)
+    }
+  }
+
+  /**
+   * Incrementally invalidates only the edited cells and their transitive
+   * dependents, preserving unaffected cached values and parsed formula ASTs.
+   */
+  invalidateCells(sheet: number, changes: { cell: Cell; before: string; after: string }[]) {
+    if (!changes.length) return
+    const index = this.indexes[sheet]
+    if (index) {
+      let recomputeBounds = false
+      for (const { cell, before, after } of changes) {
+        const had = !!before
+        const has = !!after
+        if (!had && has) {
+          const pos = lowerBoundCell(index.cells, cell)
+          const existing = index.cells[pos]
+          if (!existing || existing.row !== cell.row || existing.col !== cell.col) {
+            index.cells.splice(pos, 0, cell)
+          }
+          if (cell.row + 1 > index.rows) index.rows = cell.row + 1
+          if (cell.col + 1 > index.cols) index.cols = cell.col + 1
+        } else if (had && !has) {
+          const pos = lowerBoundCell(index.cells, cell)
+          const existing = index.cells[pos]
+          if (existing && existing.row === cell.row && existing.col === cell.col) {
+            index.cells.splice(pos, 1)
+          }
+          if (cell.row + 1 === index.rows || cell.col + 1 === index.cols) recomputeBounds = true
+        }
+      }
+      if (recomputeBounds) {
+        index.rows = index.cells.length ? index.cells[index.cells.length - 1].row + 1 : 0
+        let cols = 0
+        for (let i = 0; i < index.cells.length; i++) {
+          const c = index.cells[i].col + 1
+          if (c > cols) cols = c
+        }
+        index.cols = cols
+      }
+    }
+
+    this.exactLookups.clear()
+    this.lookupHits.clear()
+
+    const visited = new Set<number>()
+    const queue: number[] = []
+    const enqueue = (id: number) => {
+      if (visited.has(id)) return
+      visited.add(id)
+      queue.push(id)
+    }
+    for (const { cell } of changes) enqueue(key(sheet, cell))
+    if (this.cycle.size > 0) {
+      for (const member of this.cycle) enqueue(member)
+      this.cycle.clear()
+    }
+
+    for (let head = 0; head < queue.length; head++) {
+      const id = queue[head]
+      this.values.delete(id)
+      this.removeOwnerDeps(id)
+      const direct = this.directDeps.get(id)
+      if (direct) {
+        for (const owner of direct) enqueue(owner)
+        this.directDeps.delete(id)
+      }
+      const pos = decodeKey(id)
+      const bySheet = this.rangeDepsBySheet.get(pos.sheet)
+      if (bySheet) {
+        for (const dep of bySheet) {
+          if (contains(dep.range, pos)) enqueue(dep.owner)
+        }
+      }
+    }
   }
 
   raw(sheet: number, cell: Cell): string {
@@ -487,6 +703,8 @@ export class Evaluator {
 
   value(sheet: number, cell: Cell): Value {
     const id = key(sheet, cell)
+    const caller = this.stack.length > 0 && this.stack.length !== this.suppressCallerDepDepth ? this.stack[this.stack.length - 1] : -1
+    if (caller >= 0 && caller !== id) this.addDirectDep(id, caller)
     const cached = this.values.get(id)
     if (cached) return cached
     const position = this.active.get(id)
@@ -495,6 +713,7 @@ export class Evaluator {
       return error(ERR.cycle)
     }
     const raw = this.raw(sheet, cell)
+    if (!raw) return EMPTY
     if (!isFormula(raw)) {
       const value = parseInput(raw)
       this.values.set(id, value)
@@ -565,9 +784,8 @@ export class Evaluator {
   /** Visits the non-empty cells of a range in row order. */
   each(r: RangeRef, fn: (v: Value) => boolean | void) {
     if (r.empty) return
-    const index = this.index(r.sheet)
     const area = (r.r.end.row - r.r.start.row + 1) * (r.r.end.col - r.r.start.col + 1)
-    if (area <= 2 * index.cells.length + 16) {
+    if (area <= 32) {
       for (let row = r.r.start.row; row <= r.r.end.row; row++) {
         for (let col = r.r.start.col; col <= r.r.end.col; col++) {
           const cell = { row, col }
@@ -577,15 +795,101 @@ export class Evaluator {
       }
       return
     }
-    for (const cell of index.cells) {
-      if (contains(r.r, cell) && fn(this.value(r.sheet, cell)) === false) return
+    const cells = this.index(r.sheet).cells
+    const startCol = r.r.start.col
+    const endCol = r.r.end.col
+    const endRow = r.r.end.row
+    for (let i = lowerBoundRow(cells, r.r.start.row); i < cells.length; i++) {
+      const cell = cells[i]
+      if (cell.row > endRow) break
+      if (cell.col >= startCol && cell.col <= endCol) {
+        if (fn(this.value(r.sheet, cell)) === false) return
+      }
     }
+  }
+
+  /** Indexed exact lookup for a single row or column vector (VLOOKUP exact / MATCH 0). */
+  exactLookup(range: RangeRef, vertical: boolean, target: Value): number {
+    const count = vertical ? refRows(range) : refCols(range)
+    if (count <= 0) return -1
+    if (target.kind === 'text' && /[*?~]/.test(target.text)) {
+      const re = wildcard(target.text)
+      for (let i = 0; i < count; i++) {
+        const v = vertical ? this.at(range, i, 0) : this.at(range, 0, i)
+        if (v.kind === 'text' && re.test(v.text)) return i
+      }
+      return -1
+    }
+    const targetKey = scalarLookupKey(target)
+    if (targetKey === null) return -1
+
+    // Avoid eagerly scanning past a match if the caller sits inside the lookup vector.
+    let callerInside = false
+    if (this.stack.length > 0) {
+      const pos = decodeKey(this.stack[this.stack.length - 1])
+      if (pos.sheet === range.sheet) {
+        const vecEndRow = vertical ? range.r.end.row : range.r.start.row
+        const vecEndCol = vertical ? range.r.start.col : range.r.end.col
+        callerInside = pos.row >= range.r.start.row && pos.row <= vecEndRow && pos.col >= range.r.start.col && pos.col <= vecEndCol
+      }
+    }
+
+    if (!callerInside) {
+      const vecEndRow = vertical ? range.r.end.row : range.r.start.row
+      const vecEndCol = vertical ? range.r.start.col : range.r.end.col
+      const lookupKey = `${range.sheet}:${range.r.start.row}:${range.r.start.col}:${vecEndRow}:${vecEndCol}:${vertical ? 'v' : 'h'}`
+      let map = this.exactLookups.get(lookupKey)
+      if (!map) {
+        const hits = (this.lookupHits.get(lookupKey) ?? 0) + 1
+        this.lookupHits.set(lookupKey, hits)
+        if (count > 32 || hits >= 2) {
+          map = new Map<string, number>()
+          const prevSuppress = this.suppressCallerDepDepth
+          this.suppressCallerDepDepth = this.stack.length
+          try {
+            const cells = this.index(range.sheet).cells
+            if (vertical) {
+              const col = range.r.start.col
+              const startRow = range.r.start.row
+              const endRow = range.r.end.row
+              for (let idx = lowerBoundRow(cells, startRow); idx < cells.length; idx++) {
+                const cell = cells[idx]
+                if (cell.row > endRow) break
+                if (cell.col !== col) continue
+                const k = scalarLookupKey(this.value(range.sheet, cell))
+                if (k !== null && !map.has(k)) map.set(k, cell.row - startRow)
+              }
+            } else {
+              const row = range.r.start.row
+              const startCol = range.r.start.col
+              const endCol = range.r.end.col
+              for (let idx = lowerBoundRow(cells, row); idx < cells.length; idx++) {
+                const cell = cells[idx]
+                if (cell.row > row) break
+                if (cell.col < startCol || cell.col > endCol) continue
+                const k = scalarLookupKey(this.value(range.sheet, cell))
+                if (k !== null && !map.has(k)) map.set(k, cell.col - startCol)
+              }
+            }
+          } finally {
+            this.suppressCallerDepDepth = prevSuppress
+          }
+          this.exactLookups.set(lookupKey, map)
+        }
+      }
+      if (map) return map.get(targetKey) ?? -1
+    }
+
+    for (let i = 0; i < count; i++) {
+      const v = vertical ? this.at(range, i, 0) : this.at(range, 0, i)
+      if (lookupEqual(target, v)) return i
+    }
+    return -1
   }
 
   sheetIndex(current: number, name: string | null): number {
     if (name === null) return current
-    const lower = name.toLowerCase()
-    return this.sheets.findIndex(sheet => sheet.name.toLowerCase() === lower)
+    return this.sheetByName.get(name.toLowerCase()) ?? -1
   }
 
   eval(sheet: number, n: Node): Operand {
@@ -613,6 +917,9 @@ export class Evaluator {
       case 'range': {
         const target = this.sheetIndex(sheet, n.sheet)
         if (target < 0) return fail(ERR.ref)
+        if (this.stack.length > 0 && this.stack.length !== this.suppressCallerDepDepth) {
+          this.addRangeDep(target, n.range, this.stack[this.stack.length - 1])
+        }
         const r = { start: { ...n.range.start }, end: { ...n.range.end } }
         if (n.whole) {
           const index = this.index(target)
@@ -763,8 +1070,12 @@ function parseCriteria(v: Value): Criteria {
   return c
 }
 
+const wildcardCache = new Map<string, RegExp>()
+
 /** * matches any text, ? one character, ~ escapes; ignoring case. */
 export function wildcard(pattern: string): RegExp {
+  const cached = wildcardCache.get(pattern)
+  if (cached) return cached
   let source = '^'
   const chars = [...pattern]
   for (let i = 0; i < chars.length; i++) {
@@ -774,7 +1085,10 @@ export function wildcard(pattern: string): RegExp {
     else if (ch === '?') source += '.'
     else source += escapeRegExp(ch)
   }
-  return new RegExp(source + '$', 'isu')
+  const re = new RegExp(source + '$', 'isu')
+  if (wildcardCache.size >= 512) wildcardCache.clear()
+  wildcardCache.set(pattern, re)
+  return re
 }
 
 const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\/-]/g, '\\$&')
@@ -811,21 +1125,30 @@ function matches(c: Criteria, v: Value): boolean {
 }
 
 function conditionalSum(e: Evaluator, sum: RangeRef, tests: RangeRef[], conditions: Criteria[]): Value {
+  if (sum.empty) return num(0)
   let result = 0
-  for (let row = 0; row < refRows(sum); row++) {
-    for (let col = 0; col < refCols(sum); col++) {
-      let matched = true
-      for (let i = 0; i < tests.length; i++) {
-        if (row >= refRows(tests[i]) || col >= refCols(tests[i]) || !matches(conditions[i], e.at(tests[i], row, col))) {
-          matched = false
-          break
-        }
+  const cells = e.index(sum.sheet).cells
+  const startRow = sum.r.start.row
+  const endRow = sum.r.end.row
+  const startCol = sum.r.start.col
+  const endCol = sum.r.end.col
+  for (let idx = lowerBoundRow(cells, startRow); idx < cells.length; idx++) {
+    const cell = cells[idx]
+    if (cell.row > endRow) break
+    if (cell.col < startCol || cell.col > endCol) continue
+    const row = cell.row - startRow
+    const col = cell.col - startCol
+    let matched = true
+    for (let i = 0; i < tests.length; i++) {
+      if (row >= refRows(tests[i]) || col >= refCols(tests[i]) || !matches(conditions[i], e.at(tests[i], row, col))) {
+        matched = false
+        break
       }
-      if (!matched) continue
-      const v = e.at(sum, row, col)
-      if (v.kind === 'error') return v
-      if (v.kind === 'number') result += v.num
     }
+    if (!matched) continue
+    const v = e.value(sum.sheet, cell)
+    if (v.kind === 'error') return v
+    if (v.kind === 'number') result += v.num
   }
   return numberResult(round15(result))
 }
@@ -848,14 +1171,39 @@ function lookupEqual(target: Value, v: Value): boolean {
 }
 
 function approximate(count: number, at: (i: number) => Value, target: Value, descending: boolean): number {
-  let found = -1
-  for (let i = 0; i < count; i++) {
+  if (count <= 0 || target.kind === 'empty' || target.kind === 'error') return -1
+  const targetRank = typeRank(target)
+  const comparableAt = (i: number): Value | null => {
     const v = at(i)
-    if (v.kind === 'empty' || v.kind === 'error' || typeRank(v) !== typeRank(target)) continue
+    return v.kind === 'empty' || v.kind === 'error' || typeRank(v) !== targetRank ? null : v
+  }
+  let lo = 0
+  let hi = count - 1
+  let found = -1
+  while (lo <= hi) {
+    const mid = (lo + hi) >>> 1
+    let probe = mid
+    let v = comparableAt(probe)
+    if (!v) {
+      let l = mid - 1
+      while (l >= lo) {
+        v = comparableAt(l)
+        if (v) { probe = l; break }
+        l--
+      }
+      if (!v) {
+        lo = mid + 1
+        continue
+      }
+    }
     let order = compareValues(v, target)
     if (descending) order = -order
-    if (order > 0) break
-    found = i
+    if (order <= 0) {
+      if (probe > found) found = probe
+      lo = mid + 1
+    } else {
+      hi = probe - 1
+    }
   }
   return found
 }
@@ -865,7 +1213,13 @@ function minMax(largest: boolean): Fn {
     const values = numbers(e, sheet, args)
     if (!Array.isArray(values)) return scalar(values)
     if (!values.length) return scalar(num(0))
-    return scalar(num(largest ? Math.max(...values) : Math.min(...values)))
+    let best = values[0]
+    if (largest) {
+      for (let i = 1; i < values.length; i++) if (values[i] > best) best = values[i]
+    } else {
+      for (let i = 1; i < values.length; i++) if (values[i] < best) best = values[i]
+    }
+    return scalar(num(best))
   }
 }
 
@@ -1019,13 +1373,17 @@ const functions: Record<string, Fn> = {
     const test = e.scalarOf(sheet, args[1])
     if (test.kind === 'error') return scalar(test)
     const c = parseCriteria(test)
-    let count = 0
     if (matches(c, EMPTY)) {
-      for (let row = 0; row < refRows(range); row++) {
-        for (let col = 0; col < refCols(range); col++) if (matches(c, e.at(range, row, col))) count++
-      }
-      return scalar(num(count))
+      const totalCells = refRows(range) * refCols(range)
+      let populated = 0
+      let matchedPopulated = 0
+      e.each(range, v => {
+        populated++
+        if (matches(c, v)) matchedPopulated++
+      })
+      return scalar(num(totalCells - populated + matchedPopulated))
     }
+    let count = 0
     e.each(range, v => { if (matches(c, v)) count++ })
     return scalar(num(count))
   },
@@ -1142,11 +1500,7 @@ const functions: Record<string, Fn> = {
     table = e.sparseRows(table)
     const range = table
     const at = (i: number) => e.at(range, i, 0)
-    let row = -1
-    if (sorted) row = approximate(refRows(table), at, target, false)
-    else {
-      for (let i = 0; i < refRows(table); i++) if (lookupEqual(target, at(i))) { row = i; break }
-    }
+    const row = sorted ? approximate(refRows(table), at, target, false) : e.exactLookup(table, true, target)
     return row < 0 ? fail(ERR.na) : scalar(e.at(table, row, col - 1))
   },
   INDEX: (e, sheet, args) => {
@@ -1187,12 +1541,7 @@ const functions: Record<string, Fn> = {
     const range = list
     const count = vertical ? refRows(range) : refCols(range)
     const at = (i: number) => vertical ? e.at(range, i, 0) : e.at(range, 0, i)
-    let found = -1
-    if (mode === 0) {
-      for (let i = 0; i < count; i++) if (lookupEqual(target, at(i))) { found = i; break }
-    } else {
-      found = approximate(count, at, target, mode < 0)
-    }
+    const found = mode === 0 ? e.exactLookup(range, vertical, target) : approximate(count, at, target, mode < 0)
     return found < 0 ? fail(ERR.na) : scalar(num(found + 1))
   },
 }

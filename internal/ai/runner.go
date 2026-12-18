@@ -20,8 +20,23 @@ import (
 	"github.com/google/uuid"
 )
 
-const eventLimit = 256
-const responseLimit = 2 << 20
+const (
+	eventLimit       = 256
+	responseLimit    = 2 << 20
+	maxCompletedRuns = 64
+	maxReviewRuns    = 16
+	modelsTTL        = 60 * time.Second
+)
+
+type cachedModels struct {
+	models []Model
+	at     time.Time
+}
+
+type modelsFlight struct {
+	done   chan struct{}
+	models []Model
+}
 
 // lineLimit bounds one line of CLI output, which can carry tool output or one
 // base64 image of vault.MaxMediaBytes.
@@ -126,24 +141,30 @@ type Runner struct {
 	usage         *store.Store
 	mu            sync.Mutex
 	emitMu        sync.Mutex
-	runs          map[string]*runState
-	sessions      map[string]sessionOwner
-	attachments   map[string]AttachedFile
-	attachmentDir string
-	active        map[string]*runState
-	quotaMu       sync.Mutex
-	usageMu       sync.Mutex
-	usageCached   []HarnessUsage
-	usageAt       time.Time
-	usageFlight   *usageFlight
-	root          context.Context
-	stop          context.CancelFunc
-	wg            sync.WaitGroup
+	runs             map[string]*runState
+	completed        []string
+	completedReviews []string
+	sessions         map[string]sessionOwner
+	attachments      map[string]AttachedFile
+	attachmentDir    string
+	active           map[string]*runState
+	quotaMu          sync.Mutex
+	usageMu          sync.Mutex
+	usageCached      []HarnessUsage
+	usageAt          time.Time
+	usageFlight      *usageFlight
+	modelsMu         sync.Mutex
+	modelsCache      map[string]cachedModels
+	modelsFlight     map[string]*modelsFlight
+	root             context.Context
+	stop             context.CancelFunc
+	wg               sync.WaitGroup
 	// providerHost reaches plugin AI providers and providerSecrets lists the
 	// values to redact. See plugin_provider.go.
-	providerHost    ProviderHost
-	providerSecrets func(pluginID string) []string
-	providerSync    sync.Mutex
+	providerHost       ProviderHost
+	providerSecrets    func(pluginID string) []string
+	providerSecretsVer func() uint64
+	providerSync       sync.Mutex
 	// observers hear about every run that ends. See OnTerminal.
 	observers []func(Terminal)
 }
@@ -162,7 +183,9 @@ var safeSession = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`)
 func NewRunner(dir string, grant Grant, publish func(Event), usage *store.Store) *Runner {
 	ctx, cancel := context.WithCancel(context.Background())
 	r := &Runner{dir: dir, registry: NewHarnessRegistry(), grant: grant, publish: publish, runs: make(map[string]*runState),
-		sessions: make(map[string]sessionOwner), attachments: make(map[string]AttachedFile), active: make(map[string]*runState), root: ctx, stop: cancel, usage: usage}
+		sessions: make(map[string]sessionOwner), attachments: make(map[string]AttachedFile), active: make(map[string]*runState),
+		modelsCache: make(map[string]cachedModels), modelsFlight: make(map[string]*modelsFlight),
+		root: ctx, stop: cancel, usage: usage}
 	registerBuiltinHarnesses(r.registry, r)
 	return r
 }
@@ -171,7 +194,34 @@ func NewRunner(dir string, grant Grant, publish func(Event), usage *store.Store)
 func (r *Runner) Registry() *HarnessRegistry { return r.registry }
 
 // RegisterHarness registers a custom AI harness driver on the runner.
-func (r *Runner) RegisterHarness(d HarnessDriver) { r.registry.Register(d) }
+func (r *Runner) RegisterHarness(d HarnessDriver) {
+	r.registry.Register(d)
+	r.InvalidateModelCache(d.ID())
+}
+
+// InvalidateModelCache clears cached model discovery for one harness, or for
+// all harnesses when harness is "".
+func (r *Runner) InvalidateModelCache(harness string) {
+	r.modelsMu.Lock()
+	defer r.modelsMu.Unlock()
+	if harness == "" {
+		clear(r.modelsCache)
+		clear(r.modelsFlight)
+		return
+	}
+	delete(r.modelsCache, harness)
+	delete(r.modelsFlight, harness)
+}
+
+func cloneModels(models []Model) []Model {
+	out := slices.Clone(models)
+	for i := range out {
+		if len(out[i].Efforts) > 0 {
+			out[i].Efforts = slices.Clone(out[i].Efforts)
+		}
+	}
+	return out
+}
 
 func (r *Runner) ListHarnesses() []Harness {
 	list := ListHarnesses()
@@ -202,16 +252,75 @@ func (r *Runner) ListHarnesses() []Harness {
 }
 
 func (r *Runner) ListModels(ctx context.Context, harness string) []Model {
+	return r.listModelsCached(ctx, harness, false)
+}
+
+// RefreshModels bypasses the model TTL cache for harness and stores the fresh result.
+func (r *Runner) RefreshModels(ctx context.Context, harness string) []Model {
+	return r.listModelsCached(ctx, harness, true)
+}
+
+func (r *Runner) listModelsCached(ctx context.Context, harness string, force bool) []Model {
+	r.modelsMu.Lock()
+	if !force {
+		if cached, ok := r.modelsCache[harness]; ok && time.Since(cached.at) < modelsTTL {
+			out := cloneModels(cached.models)
+			r.modelsMu.Unlock()
+			return out
+		}
+	}
+	if r.modelsFlight == nil {
+		r.modelsFlight = make(map[string]*modelsFlight)
+	}
+	if r.modelsCache == nil {
+		r.modelsCache = make(map[string]cachedModels)
+	}
+	var flight *modelsFlight
+	if !force {
+		flight = r.modelsFlight[harness]
+	}
+	if flight == nil {
+		flight = &modelsFlight{done: make(chan struct{})}
+		r.modelsFlight[harness] = flight
+		probeCtx := r.root
+		if probeCtx == nil {
+			probeCtx = context.Background()
+		}
+		go func() {
+			models, cacheable := r.fetchModels(probeCtx, harness)
+			flight.models = models
+			r.modelsMu.Lock()
+			if r.modelsFlight[harness] == flight {
+				if cacheable && probeCtx.Err() == nil {
+					r.modelsCache[harness] = cachedModels{models: cloneModels(models), at: time.Now()}
+				}
+				delete(r.modelsFlight, harness)
+			}
+			r.modelsMu.Unlock()
+			close(flight.done)
+		}()
+	}
+	r.modelsMu.Unlock()
+
+	select {
+	case <-flight.done:
+		return cloneModels(flight.models)
+	case <-ctx.Done():
+		return []Model{{Label: "Default"}}
+	}
+}
+
+func (r *Runner) fetchModels(ctx context.Context, harness string) ([]Model, bool) {
 	if !isBuiltinHarness(harness) {
 		if d, ok := r.registry.Get(harness); ok {
 			models, err := d.ListModels(ctx)
 			if err == nil {
-				return models
+				return models, true
 			}
-			return []Model{{Label: "Default"}}
+			return []Model{{Label: "Default"}}, false
 		}
 	}
-	return listModels(ctx, harness, r.dir)
+	return listModels(ctx, harness, r.dir), true
 }
 
 func (r *Runner) Start(req Request) (string, error) {
@@ -348,6 +457,9 @@ func (r *Runner) Start(req Request) (string, error) {
 			}
 		}
 		close(state.done)
+		if !state.silent {
+			r.recordCompletedLocked(id, state.target != nil)
+		}
 		ended := Terminal{Run: state.Run, Error: terminal.Text}
 		ended.Run.Events = slices.Clone(state.Events)
 		observers := slices.Clone(r.observers)
@@ -357,6 +469,45 @@ func (r *Runner) Start(req Request) (string, error) {
 		}
 	}()
 	return id, nil
+}
+
+// recordCompletedLocked bounds r.runs so finished runs cannot grow heap memory
+// without limit. Active runs are never evicted, and completed inline review
+// targets get their own dedicated cap. Caller must hold r.mu.
+func (r *Runner) recordCompletedLocked(id string, hasReview bool) {
+	if hasReview {
+		r.completedReviews = append(r.completedReviews, id)
+		for len(r.completedReviews) > maxReviewRuns {
+			oldID := r.completedReviews[0]
+			r.completedReviews = r.completedReviews[1:]
+			r.evictIfInactiveLocked(oldID)
+		}
+		return
+	}
+	r.completed = append(r.completed, id)
+	for len(r.completed) > maxCompletedRuns {
+		oldID := r.completed[0]
+		r.completed = r.completed[1:]
+		r.evictIfInactiveLocked(oldID)
+	}
+}
+
+func (r *Runner) evictIfInactiveLocked(id string) {
+	old := r.runs[id]
+	if old == nil {
+		return
+	}
+	select {
+	case <-old.done:
+	default:
+		return
+	}
+	for _, active := range r.active {
+		if active == old {
+			return
+		}
+	}
+	delete(r.runs, id)
 }
 
 // cancelGrace is how long RunSync waits for a cancelled run to end.
@@ -388,6 +539,11 @@ func (r *Runner) RunSync(ctx context.Context, req Request) (Run, error) {
 		}
 	}
 	run, err := r.Get(id)
+	// Silent RunSync runs are never fetched again after RunSync returns, so
+	// drop them once finished to avoid retaining up to 2 MiB per call.
+	r.mu.Lock()
+	r.evictIfInactiveLocked(id)
+	r.mu.Unlock()
 	if err != nil {
 		return Run{}, err
 	}
@@ -573,7 +729,8 @@ func (r *Runner) execute(ctx context.Context, path, id string, req Request) stri
 	procCtx, stopProcess := context.WithCancel(ctx)
 	defer stopProcess()
 	cmd := exec.CommandContext(procCtx, path, args...)
-	configureProcess(cmd)
+	stopKill := configureProcess(cmd)
+	defer stopKill()
 	cmd.Dir = dir
 	cmd.Env = childEnv()
 	cmd.Stdin = strings.NewReader(input)
@@ -610,6 +767,7 @@ func (r *Runner) execute(ctx context.Context, path, id string, req Request) stri
 		_ = stdout.Close()
 	}
 	waitErr := cmd.Wait()
+	stopKill()
 	if stream.quota != nil {
 		r.saveClaudeQuota(stream.quota, time.Now())
 	}
@@ -617,7 +775,7 @@ func (r *Runner) execute(ctx context.Context, path, id string, req Request) stri
 		return ""
 	}
 	if waitErr != nil || scanner.Err() != nil || stream.failed ||
-		(req.SaveImage == nil && strings.TrimSpace(stream.reply) == "") {
+		(req.SaveImage == nil && stream.replyEmpty()) {
 		// Prefer the provider's own error, refusal or truncation notice.
 		if failure := stream.failure(provider); failure != "" {
 			return failure
@@ -643,17 +801,43 @@ func cliFailure(provider string, stderr *tailBuffer, redact func(string) string)
 
 // configureProcess ends a cancelled CLI gracefully: SIGTERM lets Claude Code
 // and Codex stop the turn and save the session, and the process group is
-// force-killed only if it is still running two seconds later.
-func configureProcess(cmd *exec.Cmd) {
+// force-killed only if it is still running two seconds later. Call the
+// returned cleanup function after cmd.Wait() so no stray SIGKILL timer fires.
+func configureProcess(cmd *exec.Cmd) func() {
 	setProcessGroup(cmd)
-	cmd.Cancel = func() error { return stopProcessGroup(cmd.Process.Pid) }
+	var mu sync.Mutex
+	var killTimer *time.Timer
+	var done bool
+	cmd.Cancel = func() error {
+		mu.Lock()
+		if done || cmd.Process == nil {
+			mu.Unlock()
+			return nil
+		}
+		pid := cmd.Process.Pid
+		err := signalProcessGroup(pid, false)
+		if killTimer == nil {
+			killTimer = time.AfterFunc(2*time.Second, func() {
+				mu.Lock()
+				stillRunning := !done
+				mu.Unlock()
+				if stillRunning {
+					_ = signalProcessGroup(pid, true)
+				}
+			})
+		}
+		mu.Unlock()
+		return err
+	}
 	cmd.WaitDelay = 2 * time.Second
-}
-
-func stopProcessGroup(pid int) error {
-	err := signalProcessGroup(pid, false)
-	time.AfterFunc(2*time.Second, func() { _ = signalProcessGroup(pid, true) })
-	return err
+	return func() {
+		mu.Lock()
+		done = true
+		if killTimer != nil {
+			killTimer.Stop()
+		}
+		mu.Unlock()
+	}
 }
 
 func childEnv() []string {

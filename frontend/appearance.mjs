@@ -1,6 +1,6 @@
 // Derive the catalog and the CSS fallbacks from the same source. Keep the
 // component's original declaration (including responsive rules) until edited.
-import { readFileSync, readdirSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { basename, dirname, join, relative, sep } from 'node:path'
 import { parse } from 'svelte/compiler'
 import postcss from 'postcss'
@@ -120,15 +120,34 @@ export function instrument(source, file, tokens) {
 export function appearancePlugin(src) {
   const catalogPath = join(src, 'lib/appearance/generated.ts')
   const files = new Map()
+  let tokens = new Map()
+  const skipped = /\/(AudienceView|SlideCanvas|SlideView|BlockView|RichStyle)\.svelte$/
+
+  function readTokens() {
+    const css = readFileSync(join(src, 'app.css'), 'utf8')
+    return new Map([...css.matchAll(/(--[\w-]+): ([\d.]+px);/g)].map(m => [m[1], m[2]]))
+  }
+
+  function sameTokens(a, b) {
+    if (a.size !== b.size) return false
+    for (const [k, v] of a) if (b.get(k) !== v) return false
+    return true
+  }
+
+  function scanFile(file) {
+    if (file !== 'app.css' && !file.endsWith('.svelte')) return false
+    if (skipped.test(file)) return false
+    const full = join(src, file)
+    if (!existsSync(full)) return files.delete(file)
+    files.set(file, instrument(readFileSync(full, 'utf8'), file, tokens))
+    return true
+  }
+
   function scan() {
     files.clear()
-    const css = readFileSync(join(src, 'app.css'), 'utf8')
-    const tokens = new Map([...css.matchAll(/(--[\w-]+): ([\d.]+px);/g)].map(m => [m[1], m[2]]))
+    tokens = readTokens()
     for (const path of readdirSync(src, { recursive: true }).sort()) {
-      const file = path.split(sep).join('/')
-      if (file !== 'app.css' && !file.endsWith('.svelte')) continue
-      if (/\/(AudienceView|SlideCanvas|SlideView|BlockView|RichStyle)\.svelte$/.test(file)) continue
-      files.set(file, instrument(readFileSync(join(src, file), 'utf8'), file, tokens))
+      scanFile(path.split(sep).join('/'))
     }
   }
   return {
@@ -146,7 +165,14 @@ export function appearancePlugin(src) {
     },
     handleHotUpdate({ file, server, modules }) {
       if (!file.startsWith(src) || !/\.(svelte|css)$/.test(file)) return
-      scan()
+      const rel = relative(src, file).split(sep).join('/')
+      if (rel === 'app.css') {
+        const nextTokens = readTokens()
+        if (!sameTokens(tokens, nextTokens)) scan()
+        else scanFile(rel)
+      } else if (!scanFile(rel)) {
+        return
+      }
       const catalog = server.moduleGraph.getModuleById(catalogPath)
       if (catalog) return [...modules, catalog]
     },

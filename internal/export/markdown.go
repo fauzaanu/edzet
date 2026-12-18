@@ -48,7 +48,10 @@ func Markdown(d Document) []byte {
 // docmodel.PlainMarkdown drops attribute syntax that other readers would
 // show as text, and keeps the words, structure, links, images and notes.
 func richMarkdown(d Document) ([]byte, []docmodel.Warning) {
-	m := d.model()
+	return richMarkdownFromModel(d, d.model(), nil)
+}
+
+func richMarkdownFromModel(d Document, m *richModel, fields []docmodel.MergeFieldInfo) ([]byte, []docmodel.Warning) {
 	warnings := append([]docmodel.Warning(nil), m.warnings...)
 	title := d.Title
 	if d.MergeValues != nil && strings.Contains(title, "{{") {
@@ -66,7 +69,10 @@ func richMarkdown(d Document) ([]byte, []docmodel.Warning) {
 	if d.MergeValues != nil {
 		md = docmodel.PlainMarkdownWithMerge(m.doc, d.MergeValues)
 		if d.WarnUnresolvedMerge {
-			for _, field := range docmodel.ExtractMergeFields(m.doc) {
+			if fields == nil {
+				fields = docmodel.ExtractMergeFields(m.doc)
+			}
+			for _, field := range fields {
 				if d.MergeValues[field.Name] == "" && field.Default == "" {
 					warnings = append(warnings, docmodel.Warning{Code: docmodel.WarnUnresolvedMerge, Message: "unresolved merge field " + field.Name})
 				}
@@ -75,7 +81,10 @@ func richMarkdown(d Document) ([]byte, []docmodel.Warning) {
 	} else {
 		md = docmodel.PlainMarkdown(m.doc)
 		if d.WarnUnresolvedMerge {
-			for _, field := range docmodel.ExtractMergeFields(m.doc) {
+			if fields == nil {
+				fields = docmodel.ExtractMergeFields(m.doc)
+			}
+			for _, field := range fields {
 				warnings = append(warnings, docmodel.Warning{Code: docmodel.WarnUnresolvedMerge, Message: "unresolved merge field " + field.Name})
 			}
 		}

@@ -70,18 +70,109 @@ func (v Value) JSON() any {
 	return nil
 }
 
+var pow10f = [...]float64{
+	1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10,
+	1e11, 1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22,
+}
+
 // round15 rounds to 15 significant digits, the precision spreadsheets show,
 // so binary rounding noise such as 0.1+0.2 does not leak into results.
 func round15(n float64) float64 {
 	if n == 0 || math.IsNaN(n) || math.IsInf(n, 0) {
 		return n
 	}
-	result, err := strconv.ParseFloat(strconv.FormatFloat(n, 'g', 15, 64), 64)
+	abs := math.Abs(n)
+	if abs < 1e15 && math.Trunc(n) == n {
+		return n
+	}
+	if abs >= 1e-7 && abs < 1e15 {
+		exp := int(math.Floor(math.Log10(abs)))
+		shift := 14 - exp
+		if shift >= 0 && shift < len(pow10f) {
+			scale := pow10f[shift]
+			scaled := abs * scale
+			if scaled >= 1e15 && shift > 0 {
+				shift--
+				scale = pow10f[shift]
+				scaled = abs * scale
+			} else if scaled < 1e14 && shift+1 < len(pow10f) {
+				shift++
+				scale = pow10f[shift]
+				scaled = abs * scale
+			}
+			// Guard against double-rounding near halfway (.5) ties where
+			// exact decimal conversion is needed to break ties identically
+			// to strconv.FormatFloat(..., 'g', 15, 64).
+			if math.Abs(scaled-math.Floor(scaled)-0.5) > 1e-3 {
+				rounded := math.RoundToEven(scaled) / scale
+				if n < 0 {
+					return -rounded
+				}
+				return rounded
+			}
+		}
+	}
+	var buf [32]byte
+	b := strconv.AppendFloat(buf[:0], n, 'g', 15, 64)
+	result, err := strconv.ParseFloat(string(b), 64)
 	// Near MaxFloat64, rounding can push a finite input above the limit.
 	if err != nil {
 		return n
 	}
 	return result
+}
+
+// compareNumbers compares two float64 values at 15-significant-digit precision.
+func compareNumbers(a, b float64) int {
+	if a == b {
+		return 0
+	}
+	m := math.Abs(a)
+	if mb := math.Abs(b); mb > m {
+		m = mb
+	}
+	if math.Abs(a-b) > 1e-12*m {
+		if a < b {
+			return -1
+		}
+		return 1
+	}
+	return cmpFloat(round15(a), round15(b))
+}
+
+// compareFold compares two strings case-insensitively with a zero-allocation ASCII fast path.
+func compareFold(a, b string) int {
+	n := len(a)
+	if len(b) < n {
+		n = len(b)
+	}
+	for i := 0; i < n; i++ {
+		ca, cb := a[i], b[i]
+		if ca >= 0x80 || cb >= 0x80 {
+			return strings.Compare(strings.ToLower(a), strings.ToLower(b))
+		}
+		if ca >= 'A' && ca <= 'Z' {
+			ca += 'a' - 'A'
+		}
+		if cb >= 'A' && cb <= 'Z' {
+			cb += 'a' - 'A'
+		}
+		if ca != cb {
+			if ca < cb {
+				return -1
+			}
+			return 1
+		}
+	}
+	if len(a) == len(b) {
+		return 0
+	}
+	// Check if remaining tail has non-ASCII bytes? Not needed: shorter prefix is always < longer string
+	// because strings.ToLower never maps a non-empty UTF-8 string to empty.
+	if len(a) < len(b) {
+		return -1
+	}
+	return 1
 }
 
 // NumberText formats a number as text: up to 15 significant digits, plain
@@ -116,8 +207,18 @@ func ParseNumber(text string) (float64, bool) {
 	if text == "" {
 		return 0, false
 	}
-	if match := isoDateInput.FindStringSubmatch(text); match != nil {
-		return DateSerial(match[1], match[2], match[3])
+	c0 := text[0]
+	if !((c0 >= '0' && c0 <= '9') || c0 == '+' || c0 == '-' || c0 == '.') {
+		return 0, false
+	}
+	if len(text) == 10 && text[4] == '-' && text[7] == '-' {
+		if match := isoDateInput.FindStringSubmatch(text); match != nil {
+			return DateSerial(match[1], match[2], match[3])
+		}
+	}
+	// Fast path for plain ASCII numbers without commas (the overwhelming majority of cells).
+	if n, ok, handled := parsePlainNumber(text); handled {
+		return n, ok
 	}
 	if !numberInput.MatchString(text) && !groupedInput.MatchString(text) {
 		return 0, false
@@ -132,6 +233,87 @@ func ParseNumber(text string) (float64, bool) {
 		n = round15(n / 100)
 	}
 	return n, true
+}
+
+// parsePlainNumber handles ^[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?%?$ without regexes.
+// Returns handled=false if a comma is present so groupedInput can run.
+func parsePlainNumber(text string) (float64, bool, bool) {
+	s := text
+	percent := false
+	if s[len(s)-1] == '%' {
+		percent = true
+		s = s[:len(s)-1]
+		if s == "" {
+			return 0, false, true
+		}
+	}
+	i := 0
+	if s[i] == '+' || s[i] == '-' {
+		i++
+		if i == len(s) {
+			return 0, false, true
+		}
+	}
+	intDigits := 0
+	for i < len(s) && s[i] >= '0' && s[i] <= '9' {
+		intDigits++
+		i++
+	}
+	if i < len(s) && s[i] == ',' {
+		return 0, false, false
+	}
+	// Fast path for pure integers up to 15 digits (no decimal, no exponent, no percent).
+	if i == len(s) && intDigits > 0 && intDigits <= 15 && !percent {
+		neg := s[0] == '-'
+		start := 0
+		if s[0] == '+' || s[0] == '-' {
+			start = 1
+		}
+		var v int64
+		for j := start; j < len(s); j++ {
+			v = v*10 + int64(s[j]-'0')
+		}
+		if neg {
+			return -float64(v), true, true
+		}
+		return float64(v), true, true
+	}
+	fracDigits := 0
+	if i < len(s) && s[i] == '.' {
+		i++
+		for i < len(s) && s[i] >= '0' && s[i] <= '9' {
+			fracDigits++
+			i++
+		}
+	}
+	if intDigits == 0 && fracDigits == 0 {
+		return 0, false, true
+	}
+	if i < len(s) && (s[i] == 'e' || s[i] == 'E') {
+		i++
+		if i < len(s) && (s[i] == '+' || s[i] == '-') {
+			i++
+		}
+		expDigits := 0
+		for i < len(s) && s[i] >= '0' && s[i] <= '9' {
+			expDigits++
+			i++
+		}
+		if expDigits == 0 {
+			return 0, false, true
+		}
+	}
+	if i != len(s) {
+		return 0, false, true
+	}
+	n, err := strconv.ParseFloat(s, 64)
+	if err != nil || math.IsInf(n, 0) {
+		return 0, false, true
+	}
+	if percent {
+		n = round15(n / 100)
+	}
+	return n, true, true
 }
 
 // DateSerial converts a calendar date to a spreadsheet date serial: days
@@ -158,19 +340,20 @@ func ParseInput(raw string) Value {
 	if raw == "" {
 		return Value{}
 	}
-	if strings.HasPrefix(raw, "'") {
+	if raw[0] == '\'' {
 		return Text(raw[1:])
 	}
-	switch strings.ToUpper(strings.TrimSpace(raw)) {
-	case "TRUE":
+	trimmed := strings.TrimSpace(raw)
+	if len(trimmed) == 4 && strings.EqualFold(trimmed, "TRUE") {
 		return Bool(true)
-	case "FALSE":
+	}
+	if len(trimmed) == 5 && strings.EqualFold(trimmed, "FALSE") {
 		return Bool(false)
 	}
-	if IsErrorValue(strings.TrimSpace(raw)) {
-		return Error(strings.ToUpper(strings.TrimSpace(raw)))
+	if len(trimmed) > 0 && trimmed[0] == '#' && IsErrorValue(trimmed) {
+		return Error(strings.ToUpper(trimmed))
 	}
-	if n, ok := ParseNumber(raw); ok {
+	if n, ok := ParseNumber(trimmed); ok {
 		return Number(n)
 	}
 	return Text(raw)
@@ -251,9 +434,9 @@ func compareValues(a, b Value) int {
 	}
 	switch a.Kind {
 	case KindNumber:
-		return cmpFloat(round15(a.Num), round15(b.Num))
+		return compareNumbers(a.Num, b.Num)
 	case KindText:
-		return strings.Compare(strings.ToLower(a.Text), strings.ToLower(b.Text))
+		return compareFold(a.Text, b.Text)
 	case KindBool:
 		return cmp(boolInt(a.Bool), boolInt(b.Bool))
 	}

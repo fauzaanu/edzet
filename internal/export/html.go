@@ -69,8 +69,14 @@ func HTML(d Document) ([]byte, error) {
 // through the html:head filter. Only inert meta and link tags survive
 // SanitizeHeadHTML, so the page's Content-Security-Policy stays in force.
 func HTMLWithHead(d Document, headHTML string) ([]byte, error) {
+	return htmlWithPrepared(d, headHTML, nil, nil, nil)
+}
+
+func htmlWithPrepared(d Document, headHTML string, preCSS, preHead *string, sharedMedia *embeddedMediaShared) ([]byte, error) {
 	var css string
-	if d.HTMLCSS != nil {
+	if preCSS != nil {
+		css = *preCSS
+	} else if d.HTMLCSS != nil {
 		var err error
 		css, err = SanitizeCSS(*d.HTMLCSS)
 		if err != nil {
@@ -79,7 +85,13 @@ func HTMLWithHead(d Document, headHTML string) ([]byte, error) {
 	}
 	markdownRenderer := manuscriptMarkdown.Renderer()
 	if d.Media != nil {
-		markdownRenderer = newManuscriptRenderer(&embeddedMedia{disk: d.Media, remaining: maxEmbeddedMedia})
+		markdownRenderer = newManuscriptRenderer(&embeddedMedia{disk: d.Media, remaining: maxEmbeddedMedia, shared: sharedMedia})
+	}
+	sanitizedHead := ""
+	if preHead != nil {
+		sanitizedHead = *preHead
+	} else {
+		sanitizedHead = SanitizeHeadHTML(headHTML)
 	}
 	type htmlBlock struct {
 		Block
@@ -99,7 +111,7 @@ func HTMLWithHead(d Document, headHTML string) ([]byte, error) {
 		CustomCSS:   template.CSS(css),
 		WritingFont: template.CSS(d.Typography.Stack()),
 		FontCSS:     template.CSS(fonts.DocumentCSS()),
-		HeadTags:    template.HTML(SanitizeHeadHTML(headHTML)),
+		HeadTags:    template.HTML(sanitizedHead),
 	}
 	if strings.TrimSpace(d.RenderedHTML) != "" {
 		data.PreRenderedHTML = template.HTML(SanitizeHTML(d.RenderedHTML))

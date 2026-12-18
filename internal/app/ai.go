@@ -16,6 +16,7 @@ import (
 
 	"edzet/internal/ai"
 	"edzet/internal/browser/trail"
+	"edzet/internal/canvas"
 	"edzet/internal/chat"
 	"edzet/internal/export"
 	"edzet/internal/model"
@@ -163,6 +164,12 @@ func NewAI(workspace *Workspace, runner *ai.Runner) *AI {
 func (a *AI) ListHarnesses() []ai.Harness { return a.runner.ListHarnesses() }
 func (a *AI) ListModels(ctx context.Context, harness string) []ai.Model {
 	return a.runner.ListModels(ctx, harness)
+}
+
+// RefreshModels bypasses the runner's model TTL cache so callers validating a
+// selection or refreshing a catalog see up-to-date provider models.
+func (a *AI) RefreshModels(ctx context.Context, harness string) []ai.Model {
+	return a.runner.RefreshModels(ctx, harness)
 }
 
 func (a *AI) PickChatAttachments(paths []string) ([]ai.ChatAttachment, error) {
@@ -482,7 +489,8 @@ func (a *AI) chatRunFor(ctx context.Context, request ChatRequest, turn threadTur
 	} else if err := a.loadSkillBodies(writing.Skills); err != nil {
 		return ai.Request{}, err
 	}
-	if folder, err := a.workspace.SidebarFolder(ctx, scope.ProjectID); err == nil {
+	folder, folderErr := a.workspace.SidebarFolder(ctx, scope.ProjectID)
+	if folderErr == nil {
 		writing.Folder = &ai.ActiveFolder{Name: folder.Name, Path: folder.Path}
 		writing.HTMLDesign = a.workspace.RequireHTMLDesign() == nil
 	}
@@ -492,7 +500,9 @@ func (a *AI) chatRunFor(ctx context.Context, request ChatRequest, turn threadTur
 		BrowserAccess: writing.BrowserAccess, SkillMode: mode, AllowedSkills: allowed, ThreadID: turn.threadID, Delegation: turn.delegation,
 		PromptSummary: summarizePrompt(request.Message),
 		Prompt:        ai.ChatPrompt(writing, scope, request.Message), Attachments: request.Attachments, History: request.History}
-	a.useVault(ctx, &run)
+	if folderErr == nil {
+		a.applyVault(&run, folder)
+	}
 	return run, nil
 }
 
@@ -519,6 +529,10 @@ func (a *AI) useVault(ctx context.Context, run *ai.Request) {
 	if err != nil {
 		return
 	}
+	a.applyVault(run, folder)
+}
+
+func (a *AI) applyVault(run *ai.Request, folder model.OpenFolder) {
 	run.Dir = folder.Path
 	if run.Harness == "codex" && run.SaveImage == nil {
 		run.ImageStore = a.vaultImageWriter(folder.Path)
@@ -880,6 +894,19 @@ func openItem(doc model.Document) *ai.OpenItem {
 				})
 			}
 			item.Browser = ob
+		}
+		return item
+	case model.DocumentCanvas:
+		item := &ai.OpenItem{ID: doc.ID, Title: doc.Title}
+		parsed := canvas.ParseBody(doc.Body)
+		if !parsed.Corrupt {
+			summary := canvas.Summary(parsed.Scene)
+			item.Canvas = &ai.OpenCanvas{
+				ObjectCount:    summary.ObjectCount,
+				ReadOnly:       parsed.ReadOnly,
+				ReadOnlyReason: parsed.ReadOnlyReason,
+			}
+			item.Blank = summary.ObjectCount == 0
 		}
 		return item
 	}

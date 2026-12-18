@@ -1,6 +1,6 @@
 <script lang="ts">
   import { ChartColumn, X } from '@lucide/svelte'
-  import { onDestroy, onMount, tick, untrack } from 'svelte'
+  import { flushSync, onDestroy, onMount, tick, untrack } from 'svelte'
   import Modal from '../components/Modal.svelte'
   import { errorCode, errorMessage } from '../api/errors'
   import { exportCustom } from '../api/exports'
@@ -56,6 +56,7 @@
   let pending: Promise<boolean> | null = null
   let grid = $state<ReturnType<typeof Grid>>()
   let finding = $state(false)
+  let printing = $state(false)
   let dialog = $state<'shortcuts' | 'validation' | 'conditional' | 'chart' | 'summary' | 'analysis' | 'dashboard' | null>(null)
   let showCharts = $state(true)
   let chartPanel = $state<HTMLElement>()
@@ -216,7 +217,17 @@
   onMount(() => {
     initialLoad = load()
     const detach = editor.attach(save)
+    const onBeforePrint = () => {
+      if (!printing) flushSync(() => { printing = true })
+    }
+    const onAfterPrint = () => {
+      if (printing) printing = false
+    }
+    window.addEventListener('beforeprint', onBeforePrint)
+    window.addEventListener('afterprint', onAfterPrint)
     return () => {
+      window.removeEventListener('beforeprint', onBeforePrint)
+      window.removeEventListener('afterprint', onAfterPrint)
       detach()
       void save()
     }
@@ -286,14 +297,19 @@
 
   async function print() {
     if (ctl.editing) ctl.commitEdit()
+    printing = true
     await tick()
-    window.print()
+    try {
+      window.print()
+    } finally {
+      printing = false
+    }
   }
 
   // ------------------------------------------------------------ formula bar
 
   const active = $derived(ctl.selection.active)
-  const selectionLabel = $derived(ctl.sheet ? rangeRef(clampRange(ctl.sheet, ctl.range)) : '')
+  const selectionLabel = $derived(ctl.sheet ? rangeRef(clampRange(ctl.sheet, ctl.range, 0, ctl.used)) : '')
   $effect(() => { nameBox = selectionLabel })
   const barValue = $derived(ctl.editing ? ctl.editing.value : ctl.raw(active))
 
@@ -338,11 +354,11 @@
   // ------------------------------------------------------------- status bar
 
   const stats = $derived.by(() => {
-    void ctl.revision
+    void ctl.dataRevision
     if (!ctl.sheet) return null
     const r = ctl.range
     if (r.start.row === r.end.row && r.start.col === r.end.col) return null
-    return summarize(rangeValues(ctl.sheet, ctl.sheetIndex, r, ctl.evaluator))
+    return summarize(rangeValues(ctl.sheet, ctl.sheetIndex, clampRange(ctl.sheet, r, 0, ctl.used), ctl.evaluator))
   })
   const statText = (n: number) => numberText(Math.round(n * 1e9) / 1e9)
 
@@ -382,19 +398,16 @@
   }
 
   function removeChart(id: string) {
-    const sheet = ctl.sheetIndex
-    ctl.change(wb => {
-      const s = sheetsOf(wb)[sheet]
-      s.charts = (s.charts ?? []).filter(chart => chart.id !== id)
-    })
+    ctl.changeMeta('charts', current => (current ?? []).filter(chart => chart.id !== id))
   }
 
   // ------------------------------------------------------------------ print
 
   const printRows = $derived.by(() => {
+    if (!printing) return { head: [] as number[], body: [] as number[], cols: [] as number[] }
     void ctl.revision
     const sheet = ctl.sheet
-    if (!sheet) return { head: [], body: [] as number[], cols: [] as number[] }
+    if (!sheet) return { head: [] as number[], body: [] as number[], cols: [] as number[] }
     const used = ctl.used
     const cols = Array.from({ length: Math.min(used.cols, 200) }, (_, i) => i)
     const all = Array.from({ length: Math.min(used.rows, 20000) }, (_, i) => i).filter(row => !ctl.hiddenRows.has(row))
@@ -403,13 +416,11 @@
   })
 
   function setRepeatRows(count: number) {
-    const sheet = ctl.sheetIndex
-    ctl.change(wb => { const s = sheetsOf(wb)[sheet]; s.print = { ...s.print, repeatRows: count } })
+    ctl.changeMeta('print', current => ({ ...current, repeatRows: count }))
   }
 
   function setFitWidth(fit: boolean) {
-    const sheet = ctl.sheetIndex
-    ctl.change(wb => { const s = sheetsOf(wb)[sheet]; s.print = { ...s.print, fitWidth: fit } })
+    ctl.changeMeta('print', current => ({ ...current, fitWidth: fit }))
   }
 
   // The file name and save state show in the top bar, as for documents and presentations.
@@ -518,30 +529,41 @@
       </div>
     </div>
 
-    {#snippet printValue(row: number, col: number)}
-      {@const value = ctl.value({ row, col })}
+    {#snippet printValue(row: number, col: number, value: ReturnType<typeof ctl.value>)}
       {#if value.kind === 'text' && value.sparkline}
         <Sparkline data={value.sparkline} summary={value.text} />
       {:else}
-        <span dir="auto">{ctl.display({ row, col })}</span>
+        <span dir="auto">{value.kind === 'empty' ? '' : formatValue(value, ctl.sheet?.styles?.[cellRef({ row, col })])}</span>
       {/if}
     {/snippet}
 
-    <!-- Printed instead of the grid: the used range as a table whose header rows repeat on every page. -->
-    <table class="print-sheet" class:fit={ctl.sheet?.print?.fitWidth} dir={ctl.rtl ? 'rtl' : 'ltr'} aria-hidden="true">
-      {#if printRows.head.length}
-        <thead>
-          {#each printRows.head as row (row)}
-            <tr>{#each printRows.cols as col (col)}<th style:text-align={ctl.value({ row, col }).kind === 'number' ? 'end' : 'start'}>{@render printValue(row, col)}</th>{/each}</tr>
+    <!-- Printed instead of the grid: mounted only while printing so normal editing stays fully virtualized. -->
+    {#if printing}
+      <table class="print-sheet" class:fit={ctl.sheet?.print?.fitWidth} dir={ctl.rtl ? 'rtl' : 'ltr'} aria-hidden="true">
+        {#if printRows.head.length}
+          <thead>
+            {#each printRows.head as row (row)}
+              <tr>
+                {#each printRows.cols as col (col)}
+                  {@const val = ctl.value({ row, col })}
+                  <th style:text-align={val.kind === 'number' ? 'end' : 'start'}>{@render printValue(row, col, val)}</th>
+                {/each}
+              </tr>
+            {/each}
+          </thead>
+        {/if}
+        <tbody>
+          {#each printRows.body as row (row)}
+            <tr>
+              {#each printRows.cols as col (col)}
+                {@const val = ctl.value({ row, col })}
+                <td style:text-align={val.kind === 'number' ? 'end' : 'start'}>{@render printValue(row, col, val)}</td>
+              {/each}
+            </tr>
           {/each}
-        </thead>
-      {/if}
-      <tbody>
-        {#each printRows.body as row (row)}
-          <tr>{#each printRows.cols as col (col)}<td style:text-align={ctl.value({ row, col }).kind === 'number' ? 'end' : 'start'}>{@render printValue(row, col)}</td>{/each}</tr>
-        {/each}
-      </tbody>
-    </table>
+        </tbody>
+      </table>
+    {/if}
   {:else}
     <p class="loading" role="status">Opening the spreadsheet</p>
   {/if}

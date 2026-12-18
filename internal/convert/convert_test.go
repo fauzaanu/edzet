@@ -233,3 +233,28 @@ func nativeFixture(t *testing.T, extension string, content []byte) []byte {
 	}
 	return data
 }
+
+func TestLargeOfficeSource(t *testing.T) {
+	// A stored media entry pushes a small text document above the old 16 MiB limit.
+	var buf bytes.Buffer
+	archive := zip.NewWriter(&buf)
+	for name, data := range map[string][]byte{
+		"word/document.xml":     []byte(`<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Large file</w:t></w:r></w:p></w:body></w:document>`),
+		"word/media/unused.bin": make([]byte, MaxSourceBytes),
+	} {
+		f, err := archive.CreateHeader(&zip.FileHeader{Name: name, Method: zip.Store})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = f.Write(data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := archive.Close(); err != nil {
+		t.Fatal(err)
+	}
+	file, err := Document(t.Context(), "large.docx", buf.Bytes(), nil)
+	if err != nil || !strings.Contains(file.Body, "Large file") {
+		t.Fatalf("large DOCX: %q %v", file.Body, err)
+	}
+}

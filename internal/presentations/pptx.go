@@ -3,10 +3,10 @@ package presentations
 import (
 	"archive/zip"
 	"bytes"
+	"crypto/sha256"
 	"encoding/xml"
 	"fmt"
 	"image"
-	imgcolor "image/color"
 	"image/png"
 	"math"
 	"net/url"
@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -55,7 +56,16 @@ func PPTX(title string, deck Deck, media MediaReader) ([]byte, error) {
 // PPTXWithWarnings renders a deck as PPTX and returns any fidelity warnings.
 func PPTXWithWarnings(title string, deck Deck, media MediaReader, opts PPTXOptions) ([]byte, []string, error) {
 	deck.Normalize()
-	w := &pptxWriter{deck: deck, media: media, opts: opts, files: map[string][]byte{}, types: map[string]string{}}
+	w := &pptxWriter{
+		deck:         deck,
+		media:        media,
+		opts:         opts,
+		rt:           ResolveTheme(deck.Settings.Theme),
+		files:        map[string][]byte{},
+		types:        map[string]string{},
+		mediaCache:   map[string]string{},
+		contentCache: map[mediaContentKey]string{},
+	}
 	data, err := w.write(title)
 	return data, w.warnings, err
 }
@@ -87,16 +97,25 @@ func ExportPPTXWithWarnings(deck Deck, assetsDir string, opts PPTXOptions) ([]by
 	return PPTXWithWarnings(title, deck, reader, opts)
 }
 
+type mediaContentKey struct {
+	hash [sha256.Size]byte
+	ext  string
+}
+
 type pptxWriter struct {
-	deck     Deck
-	media    MediaReader
-	opts     PPTXOptions
-	files    map[string][]byte
-	order    []string
-	types    map[string]string // part name -> content type override
-	images   int
-	budget   int
-	warnings []string
+	deck           Deck
+	media          MediaReader
+	opts           PPTXOptions
+	rt             ResolvedTheme
+	files          map[string][]byte
+	order          []string
+	types          map[string]string // part name -> content type override
+	mediaCache     map[string]string // logical asset/svg/icon key -> "imageN.ext"
+	contentCache   map[mediaContentKey]string
+	svgSourceCache map[string][]byte // svg name -> raw bytes
+	images         int
+	budget         int
+	warnings       []string
 }
 
 func (w *pptxWriter) warn(msg string) {
@@ -251,7 +270,12 @@ func (w *pptxWriter) write(title string) ([]byte, error) {
 	var out bytes.Buffer
 	zw := zip.NewWriter(&out)
 	write := func(name string, data []byte) error {
-		f, err := zw.CreateHeader(&zip.FileHeader{Name: name, Method: zip.Deflate, Modified: time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)})
+		method := zip.Deflate
+		switch strings.ToLower(path.Ext(name)) {
+		case ".png", ".jpg", ".jpeg", ".gif":
+			method = zip.Store
+		}
+		f, err := zw.CreateHeader(&zip.FileHeader{Name: name, Method: method, Modified: time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)})
 		if err != nil {
 			return err
 		}
@@ -308,7 +332,7 @@ func (w *pptxWriter) sectionsXML() string {
 
 func (w *pptxWriter) theme(name string) string {
 	t := w.deck.Settings.Theme
-	rt := ResolveTheme(t)
+	rt := w.rt
 	roles := rt.Roles
 	font := func(value, fallback string) string {
 		if strings.TrimSpace(value) != "" {
@@ -396,7 +420,7 @@ func (w *pptxWriter) slideBackground(slide Slide, roles ResolvedRoles, slideRels
 
 func (w *pptxWriter) slide(slide Slide, slideRels *[]string) string {
 	settings := w.deck.Settings
-	roles := ResolveSlideVariant(w.deck, slide)
+	roles := resolveSlideVariantWith(w.deck, slide, w.rt)
 	bgXML, scrimXML := w.slideBackground(slide, roles, slideRels)
 	var shapes strings.Builder
 	if scrimXML != "" {
@@ -404,7 +428,7 @@ func (w *pptxWriter) slide(slide Slide, slideRels *[]string) string {
 	}
 	id := 2
 	next := func() int { id++; return id }
-	for _, el := range w.deck.Resolved(slide) {
+	for _, el := range w.deck.resolvedWith(slide, w.rt, roles) {
 		shapes.WriteString(w.element(el, next, slideRels))
 	}
 	show := ""
@@ -667,6 +691,12 @@ func shadowXML(shadow string) string {
 	}
 }
 
+func (w *pptxWriter) linkMedia(target string, slideRels *[]string) string {
+	relID := fmt.Sprintf("rId%d", len(*slideRels)+1)
+	*slideRels = append(*slideRels, rel(relID, "image", "../media/"+target))
+	return relID
+}
+
 func (w *pptxWriter) embedImageAsset(src string, slideRels *[]string, targetW, targetH int) string {
 	if w.media == nil || src == "" {
 		return ""
@@ -677,42 +707,78 @@ func (w *pptxWriter) embedImageAsset(src string, slideRels *[]string, targetW, t
 	}
 	ext := strings.ToLower(path.Ext(name))
 	if ext == ".svg" {
-		data, err := w.media(name)
-		if err != nil || len(data) == 0 {
-			return ""
+		rw, rh := max(targetW, 64), max(targetH, 64)
+		svgKey := fmt.Sprintf("svg:%s:%dx%d", name, rw, rh)
+		if target, ok := w.mediaCache[svgKey]; ok {
+			return w.linkMedia(target, slideRels)
+		}
+		var data []byte
+		if w.svgSourceCache != nil {
+			data = w.svgSourceCache[name]
+		}
+		if len(data) == 0 {
+			var err error
+			data, err = w.media(name)
+			if err != nil || len(data) == 0 {
+				return ""
+			}
+			if w.svgSourceCache == nil {
+				w.svgSourceCache = map[string][]byte{}
+			}
+			w.svgSourceCache[name] = data
 		}
 		if w.opts.RasterizeSVG == nil {
 			w.warn(fmt.Sprintf("SVG image %q could not be rasterized (no RasterizeSVG callback); rendered fallback box", src))
 			return ""
 		}
-		pngBytes, err := w.opts.RasterizeSVG(data, max(targetW, 64), max(targetH, 64))
+		pngBytes, err := w.opts.RasterizeSVG(data, rw, rh)
 		if err != nil || len(pngBytes) == 0 {
 			w.warn(fmt.Sprintf("SVG image %q rasterization failed: %v", src, err))
 			return ""
 		}
-		return w.embedImageBytes(pngBytes, ".png", slideRels)
+		return w.embedImageBytesCached(pngBytes, ".png", svgKey, slideRels)
 	}
 	if _, ok := imageTypes[ext]; !ok {
 		return ""
+	}
+	imgKey := "img:" + name
+	if target, ok := w.mediaCache[imgKey]; ok {
+		return w.linkMedia(target, slideRels)
 	}
 	data, err := w.media(name)
 	if err != nil || len(data) == 0 {
 		return ""
 	}
-	return w.embedImageBytes(data, ext, slideRels)
+	return w.embedImageBytesCached(data, ext, imgKey, slideRels)
 }
 
-func (w *pptxWriter) embedImageBytes(data []byte, ext string, slideRels *[]string) string {
-	if len(data) == 0 || w.budget+len(data) > maxMedia {
+func (w *pptxWriter) embedImageBytesCached(data []byte, ext, cacheKey string, slideRels *[]string) string {
+	if len(data) == 0 {
+		return ""
+	}
+	ck := mediaContentKey{hash: sha256.Sum256(data), ext: ext}
+	if target, ok := w.contentCache[ck]; ok {
+		if cacheKey != "" {
+			w.mediaCache[cacheKey] = target
+		}
+		return w.linkMedia(target, slideRels)
+	}
+	if w.budget+len(data) > maxMedia {
 		return ""
 	}
 	w.budget += len(data)
 	w.images++
 	target := fmt.Sprintf("image%d%s", w.images, ext)
 	w.addBytes("ppt/media/"+target, data)
-	relID := fmt.Sprintf("rId%d", len(*slideRels)+1)
-	*slideRels = append(*slideRels, rel(relID, "image", "../media/"+target))
-	return relID
+	w.contentCache[ck] = target
+	if cacheKey != "" {
+		w.mediaCache[cacheKey] = target
+	}
+	return w.linkMedia(target, slideRels)
+}
+
+func (w *pptxWriter) embedImageBytes(data []byte, ext string, slideRels *[]string) string {
+	return w.embedImageBytesCached(data, ext, "", slideRels)
 }
 
 func (w *pptxWriter) picture(el Element, next func() int, slideRels *[]string) string {
@@ -734,8 +800,19 @@ func (w *pptxWriter) picture(el Element, next func() int, slideRels *[]string) s
 func (w *pptxWriter) iconPicture(el Element, next func() int, slideRels *[]string) string {
 	st := styleOf(el)
 	hexCol := firstNonEmpty(st.Color, w.deck.Settings.Theme.Accent, "#0f766e")
-	pngBytes := rasterizeIconPNG(el.Icon, hexCol, 96)
-	relID := w.embedImageBytes(pngBytes, ".png", slideRels)
+	isStar := strings.Contains(el.Icon, "star") || strings.Contains(el.Icon, "sparkle")
+	r, g, b, ok := parseRGB(hexCol)
+	if !ok {
+		r, g, b = 15, 118, 110
+	}
+	iconKey := fmt.Sprintf("icon:%t:%02x%02x%02x:96", isStar, r, g, b)
+	var relID string
+	if target, found := w.mediaCache[iconKey]; found {
+		relID = w.linkMedia(target, slideRels)
+	} else {
+		pngBytes := rasterizeIconPNG(el.Icon, hexCol, 96)
+		relID = w.embedImageBytesCached(pngBytes, ".png", iconKey, slideRels)
+	}
 	if relID == "" {
 		return ""
 	}
@@ -743,6 +820,14 @@ func (w *pptxWriter) iconPicture(el Element, next func() int, slideRels *[]strin
 	return fmt.Sprintf(`<p:pic><p:nvPicPr><p:cNvPr id="%d" name="Icon %s"/><p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="%s"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr>%s<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>`,
 		shapeID, esc(el.Icon), relID, xfrm(el))
 }
+
+type iconCacheKey struct {
+	star    bool
+	r, g, b uint8
+	size    int
+}
+
+var iconPNGCache sync.Map // iconCacheKey -> []byte
 
 // rasterizeIconPNG draws a crisp pure-Go PNG glyph for an icon element so
 // PPTX exports never break offline.
@@ -754,39 +839,57 @@ func rasterizeIconPNG(name, hexCol string, size int) []byte {
 	if !ok {
 		r, g, b = 15, 118, 110
 	}
-	fg := imgcolor.NRGBA{R: r, G: g, B: b, A: 255}
+	isStar := strings.Contains(name, "star") || strings.Contains(name, "sparkle")
+	key := iconCacheKey{star: isStar, r: r, g: g, b: b, size: size}
+	if cached, found := iconPNGCache.Load(key); found {
+		return cached.([]byte)
+	}
+
 	img := image.NewNRGBA(image.Rect(0, 0, size, size))
+	pix := img.Pix
+	stride := img.Stride
 	cx, cy := float64(size)/2, float64(size)/2
 	rad := float64(size) * 0.42
 	thick := math.Max(3, float64(size)*0.08)
-
-	// Draw a clean vector ring + inner geometric accent based on icon name.
-	for y := 0; y < size; y++ {
-		for x := 0; x < size; x++ {
-			dx, dy := float64(x)-cx, float64(y)-cy
-			dist := math.Hypot(dx, dy)
-			if math.Abs(dist-rad) <= thick/2 {
-				img.SetNRGBA(x, y, fg)
-			}
-		}
-	}
-	// Draw a centered inner dot or diamond so the icon is visually distinct.
+	rMin := rad - thick/2
+	rMax := rad + thick/2
+	rMinSq := rMin * rMin
+	rMaxSq := rMax * rMax
 	inner := float64(size) * 0.16
+	innerSq := inner * inner
+	starBound := inner * 1.4
+
+	// Single-pass ring + centered inner dot/diamond using squared distance.
 	for y := 0; y < size; y++ {
+		dy := float64(y) - cy
+		absDy := math.Abs(dy)
+		dySq := dy * dy
+		rowOff := y * stride
 		for x := 0; x < size; x++ {
-			dx, dy := math.Abs(float64(x)-cx), math.Abs(float64(y)-cy)
-			if strings.Contains(name, "star") || strings.Contains(name, "sparkle") {
-				if dx+dy <= inner*1.4 {
-					img.SetNRGBA(x, y, fg)
+			dx := float64(x) - cx
+			distSq := dx*dx + dySq
+			paint := distSq >= rMinSq && distSq <= rMaxSq
+			if !paint {
+				if isStar {
+					paint = math.Abs(dx)+absDy <= starBound
+				} else {
+					paint = distSq <= innerSq
 				}
-			} else if math.Hypot(dx, dy) <= inner {
-				img.SetNRGBA(x, y, fg)
+			}
+			if paint {
+				off := rowOff + x*4
+				pix[off] = r
+				pix[off+1] = g
+				pix[off+2] = b
+				pix[off+3] = 255
 			}
 		}
 	}
 	var buf bytes.Buffer
 	_ = png.Encode(&buf, img)
-	return buf.Bytes()
+	out := buf.Bytes()
+	iconPNGCache.Store(key, out)
+	return out
 }
 
 func (w *pptxWriter) table(el Element, shapeID int) string {

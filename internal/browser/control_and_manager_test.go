@@ -1151,14 +1151,14 @@ func TestClearWebViewProfileDoesNotDeleteLiveDirectory(t *testing.T) {
 	if err := os.WriteFile(marker, []byte("open"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	mgr.backendReady = true
+	mgr.backendReady[EngineWebView2] = true
 	if err := mgr.ClearBrowsingData(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(marker); err != nil || be.clearedCount != 1 {
 		t.Fatalf("live clear: marker=%v, native clears=%d", err, be.clearedCount)
 	}
-	mgr.backendReady = false
+	mgr.backendReady[EngineWebView2] = false
 	if err := mgr.ClearBrowsingData(t.Context()); err != nil {
 		t.Fatal(err)
 	}

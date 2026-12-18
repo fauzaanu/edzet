@@ -6,6 +6,9 @@
 import * as ai$0 from "../ai/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as canvas$0 from "../canvas/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as docmodel$0 from "../docmodel/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
@@ -79,6 +82,106 @@ export interface ApplyInlineRequest {
      * ReplaceBody includes manual canvas edits outside the original selection.
      */
     "replaceBody"?: boolean;
+}
+
+/**
+ * CanvasDocument is an open canvas board: document metadata plus parsed scene
+ * and read-only/corrupt diagnostics. RawBody is populated when read-only or
+ * corrupt so the UI can offer inspection or recovery without losing bytes.
+ */
+export interface CanvasDocument {
+    "id": string;
+    "projectId": string;
+    "folderId": string | null;
+    "title": string;
+    "version": number;
+    "updatedAt": string;
+    "scene": canvas$0.Scene;
+    "rawBody"?: string;
+    "readOnly": boolean;
+    "readOnlyReason"?: string;
+    "corrupt": boolean;
+    "errorMessage"?: string;
+}
+
+/**
+ * CanvasOpResult is the result of applying atomic typed ops to a canvas board.
+ */
+export interface CanvasOpResult {
+    "id": string;
+    "version": number;
+    "updatedAt": string;
+    "opId"?: string;
+    "inverse"?: canvas$0.Op[] | null;
+    "scene": canvas$0.Scene;
+}
+
+/**
+ * CanvasSaved is the compact result of saving a canvas board.
+ */
+export interface CanvasSaved {
+    "id": string;
+    "version": number;
+    "updatedAt": string;
+}
+
+/**
+ * CardHeadingOption identifies one heading in a document.
+ */
+export interface CardHeadingOption {
+    "slug": string;
+    "text": string;
+    "level": number;
+    "line": number;
+}
+
+/**
+ * CardPreview is a bounded, read-only live preview for one linked canvas card.
+ */
+export interface CardPreview {
+    "status": string;
+    "message"?: string;
+    "cardKind": string;
+    "docId"?: string;
+    "title"?: string;
+    "presentation"?: PresentationCardPreview | null;
+    "document"?: DocumentCardPreview | null;
+    "spreadsheet"?: SpreadsheetCardPreview | null;
+    "media"?: MediaCardPreview | null;
+    "url"?: URLCardPreview | null;
+}
+
+/**
+ * CardSheetOption identifies one sheet in a spreadsheet for target selection.
+ */
+export interface CardSheetOption {
+    "name": string;
+    "usedRange": string;
+    "rowCount": number;
+    "colCount": number;
+    "rtl"?: boolean;
+}
+
+/**
+ * CardSlideOption identifies one slide in a presentation for target selection.
+ */
+export interface CardSlideOption {
+    "id": string;
+    "index": number;
+    "title": string;
+    "layout": string;
+}
+
+/**
+ * CardTargetOptions lists selectable sub-targets for linking a vault document.
+ */
+export interface CardTargetOptions {
+    "docId": string;
+    "title": string;
+    "kind": model$0.DocumentKind;
+    "slides"?: CardSlideOption[] | null;
+    "headings"?: CardHeadingOption[] | null;
+    "sheets"?: CardSheetOption[] | null;
 }
 
 export interface ChartApplied {
@@ -575,6 +678,18 @@ export interface DocumentBlocks {
 }
 
 /**
+ * DocumentCardPreview renders a bounded excerpt from a document start or heading.
+ */
+export interface DocumentCardPreview {
+    "title": string;
+    "headingText"?: string;
+    "headingSlug"?: string;
+    "excerpt": string;
+    "direction": string;
+    "ambiguousHeadings"?: CardHeadingOption[] | null;
+}
+
+/**
  * DocumentEdit is the result of a layout or block edit.
  */
 export interface DocumentEdit {
@@ -666,6 +781,16 @@ export interface InspectMailMergeRequest {
 }
 
 /**
+ * JSONCanvasImportResult returns the newly created board and any import diagnostics.
+ */
+export interface JSONCanvasImportResult {
+    "document": CanvasDocument;
+    "warnings": string[] | null;
+    "unresolvedPaths": string[] | null;
+    "danglingEdges": string[] | null;
+}
+
+/**
  * MailMergeExportRequest executes a batch mail merge export.
  */
 export interface MailMergeExportRequest {
@@ -749,6 +874,19 @@ export interface MailMergeSource {
 }
 
 /**
+ * MediaCardPreview describes a validated vault media file inside assets/.
+ */
+export interface MediaCardPreview {
+    "mediaKind": string;
+    "mime": string;
+    "filename": string;
+    "asset": string;
+    "mediaUrl": string;
+    "sizeBytes": number;
+    "posterUrl"?: string;
+}
+
+/**
  * MergeFieldConversion replaces an exact text phrase in a document with a
  * canonical {{field | ...}} merge token.
  */
@@ -762,6 +900,21 @@ export interface MergeFieldConversion {
     "default"?: string;
     "sample"?: string;
     "preserveSample"?: boolean;
+}
+
+/**
+ * PresentationCardPreview renders a single cover or pinned slide from a deck.
+ */
+export interface PresentationCardPreview {
+    "slideCount": number;
+    "slideIndex": number;
+    "resolvedSlideId": string;
+    "slideTitle": string;
+    "slideLayout": string;
+    "slideText"?: string;
+    "size"?: string;
+    "deckBody": string;
+    "deck"?: presentations$0.Deck | null;
 }
 
 /**
@@ -816,6 +969,30 @@ export interface SeriesPatch {
 }
 
 /**
+ * SpreadsheetCardPreview renders a bounded slice of a worksheet with actual A1 labels.
+ */
+export interface SpreadsheetCardPreview {
+    "sheetName": string;
+    "rangeRef": string;
+    "colLabels": string[] | null;
+    "rowLabels": string[] | null;
+    "cells": (SpreadsheetPreviewCell[] | null)[] | null;
+    "rtl"?: boolean;
+    "truncated"?: boolean;
+}
+
+/**
+ * SpreadsheetPreviewCell holds display text and formula/error metadata for one cell.
+ */
+export interface SpreadsheetPreviewCell {
+    "display": string;
+    "formula"?: string;
+    "isFormula"?: boolean;
+    "isError"?: boolean;
+    "isEmpty"?: boolean;
+}
+
+/**
  * SpreadsheetSummary lists a spreadsheet without its cells.
  */
 export interface SpreadsheetSummary {
@@ -850,6 +1027,15 @@ export interface StoryExportRequest {
     "background"?: boolean;
     "storyId": string;
     "format"?: string;
+}
+
+/**
+ * URLCardPreview describes an inert external link card (never fetched).
+ */
+export interface URLCardPreview {
+    "url": string;
+    "host"?: string;
+    "scheme"?: string;
 }
 
 /**

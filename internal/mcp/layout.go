@@ -27,7 +27,7 @@ type documentWithWarnings struct {
 
 func withWarnings(document model.Document) documentWithWarnings {
 	result := documentWithWarnings{Document: document}
-	if document.Kind == model.DocumentPresentation || document.Kind == model.DocumentSpreadsheet || document.Kind == model.DocumentBrowser {
+	if document.Kind == model.DocumentPresentation || document.Kind == model.DocumentSpreadsheet || document.Kind == model.DocumentBrowser || document.Kind == model.DocumentCanvas {
 		return result
 	}
 	layout, warnings := docmodel.ParseLayoutJSON(model.LayoutJSON(document.Layout))
@@ -206,8 +206,8 @@ func layoutCommands(ctx context.Context, w *app.Workspace, item batchCommand) ([
 	if document.Version != in.Version {
 		return nil, &model.Error{Code: model.ErrConflict, Message: "document changed; read it again"}
 	}
-	if document.Kind == model.DocumentPresentation || document.Kind == model.DocumentSpreadsheet || document.Kind == model.DocumentBrowser {
-		return nil, invalid("presentations, spreadsheets, and browser workspaces have no document layout")
+	if document.Kind == model.DocumentPresentation || document.Kind == model.DocumentSpreadsheet || document.Kind == model.DocumentBrowser || document.Kind == model.DocumentCanvas {
+		return nil, invalid("presentations, spreadsheets, browser workspaces, and canvases have no document layout")
 	}
 	patchJSON, err := json.Marshal(in.Patch)
 	if err != nil {

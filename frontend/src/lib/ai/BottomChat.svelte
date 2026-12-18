@@ -13,7 +13,7 @@
   import { appearance } from '../appearance/index.svelte'
   import { maxSidebarWidth } from '../appearance/layout'
   import { CHAT_MIN_WIDTH, clampChatWidth, maxChatWidth } from './chatLayout'
-  import ChatOptionsModal from '../components/ChatOptionsModal.svelte'
+  import { lazy } from '../lazy.svelte'
   import ModelPicker from '../components/ModelPicker.svelte'
   import ProviderIcon from '../components/ProviderIcon.svelte'
   import SkillsManager from '../components/SkillsManager.svelte'
@@ -29,7 +29,6 @@
   import { studio } from '../stores/workspace.svelte'
   import { resolveChatScope } from './chatScope'
   import { providerById, providers, type HarnessId } from './providers'
-  import ChatHistory from './ChatHistory.svelte'
   import ScheduledFollowup from './ScheduledFollowup.svelte'
   import RunActivity from './RunActivity.svelte'
   import SubagentInspector from './SubagentInspector.svelte'
@@ -83,10 +82,13 @@
   let dragging = $state(false)
   let now = $state(Date.now())
 
-  let conversations = $state<Record<string, Composer>>({})
+  const conversations = new Map<string, Composer>()
+  const chatHistoryModal = lazy(() => import('./ChatHistory.svelte'))
+  const chatOptionsModal = lazy(() => import('../components/ChatOptionsModal.svelte'))
   let historyOpen = $state(false)
   let optionsOpen = $state(false)
   let composerWidth = $state(0)
+  let modelWidth = $state(0)
   const compactComposer = $derived(composerWidth < 490)
   /** Provider sessions of chats that have no folder to be stored in. */
   const localSessions = new Map<string, string>()
@@ -100,7 +102,14 @@
   const scope: Scope = $derived(resolvedScope.scope)
   const scopeKind = $derived(resolvedScope.kind)
   const key = $derived(scopeKey(scope))
-  const conversation = $derived(conversations[key])
+  // Make the draft available on the first render, even before project history loads.
+  const conversation = $derived.by(() => {
+    const existing = conversations.get(key)
+    if (existing) return existing
+    const draft = $state<Composer>({ text: '', files: [] })
+    conversations.set(key, draft)
+    return draft
+  })
   const scopeState = $derived(chatThreads.scopes[key])
   const thread = $derived(chatThreads.activeThread(scope))
   const threadId = $derived(thread?.id ?? '')
@@ -268,8 +277,7 @@
   }
 
   $effect(() => {
-    const currentKey = key
-    if (!conversations[currentKey]) conversations[currentKey] = { text: '', files: [] }
+    void key
     // Only a project change resets the inspector and scroll position.
     untrack(() => {
       chatThreads.closeInspector()
@@ -305,11 +313,18 @@
   })
   const stream = streamText(text => { liveText = text }, frame.request)
   $effect(() => {
+    if (historyOpen) void chatHistoryModal.load()
+  })
+  $effect(() => {
+    if (optionsOpen) void chatOptionsModal.load()
+  })
+
+  $effect(() => {
     // The text stays up after the run ends, until its stored reply takes over.
     stream.push(shownRun?.id ?? '', shownRun?.text ?? '')
   })
   $effect(() => {
-    void [key, threadId, thread?.schedule?.id, entries.length, liveRun?.sequence, open, inspected]
+    void [key, threadId, thread?.schedule?.id, entries.length, liveText, shownRun?.activity.length, shownRun?.settled, open, inspected]
     if (open && follow) frame.request()
   })
   onDestroy(frame.cancel)
@@ -754,7 +769,8 @@
     </div>
     <div class="header-actions">
       <button type="button" class="ghost sm icon" title="Chat history" aria-label="Chat history" aria-haspopup="dialog"
-        disabled={!scope.projectId} onclick={() => { historyOpen = true }}>
+        disabled={!scope.projectId} onpointerenter={() => void chatHistoryModal.load()} onfocus={() => void chatHistoryModal.load()}
+        onclick={() => { historyOpen = true }}>
         <History size={16} strokeWidth={1.9} aria-hidden="true" />
       </button>
       <button type="button" class="ghost sm icon" title="New chat" aria-label="New chat"
@@ -779,7 +795,11 @@
           <div class="empty">
             <Sparkles size={18} strokeWidth={1.7} aria-hidden="true" />
             <p>{scope.projectId ? 'Ask about this project' : 'Ask a question'}</p>
-            {#if scope.projectId}<span>The open file is included as context for each message.</span>{/if}
+            {#if scope.documentId}
+              <span>The open file is included as context for each message.</span>
+            {:else if scope.projectId}
+              <span>You can start chatting without opening a file.</span>
+            {/if}
           </div>
         {/if}
       {/if}
@@ -824,7 +844,7 @@
           {@render identity(thread?.harness, modelLabel(thread?.harness, thread?.model), undefined, undefined)}
           <RunActivity items={shownRun.activity} live={!shownRun.text && !shownRun.settled} subagents={tasksByRun.get(shownRun.id) ?? []}
             durations={chatThreads.durations[shownRun.id] ?? []} onmeasure={measureThought} />
-          {#if liveText}<div class="reply"><MarkdownContent text={liveText} /></div>{/if}
+          {#if liveText}<div class="reply"><MarkdownContent text={liveText} streaming={!shownRun.settled} /></div>{/if}
           {#if shownRun.connectionError || shownRun.error}<p role="alert" class="error" dir="auto">{shownRun.connectionError || shownRun.error}</p>{/if}
         </article>
       {/if}
@@ -837,7 +857,7 @@
     </div>
   </div>
 
-  {#if conversation}
+  {#key key}
     <form class="composer" class:dragging bind:clientWidth={composerWidth} onsubmit={event => { event.preventDefault(); void send() }}
       onpaste={paste} ondragover={dragOver} ondrop={drop} ondragleave={event => {
         if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) dragging = false
@@ -902,10 +922,13 @@
               <AtSign size={16} strokeWidth={1.9} aria-hidden="true" />
             </button>
           {/if}
-          <ModelPicker bind:this={modelPickerRef} running={run?.remote ? thread : undefined} disabled={conversation.pending || !!runId} {onsetup} />
+          <div class="model-slot" bind:clientWidth={modelWidth} class:tight={modelWidth < 245} class:small={modelWidth < 175}>
+            <ModelPicker bind:this={modelPickerRef} running={run?.remote ? thread : undefined} disabled={conversation.pending || !!runId} {onsetup} />
+          </div>
           {#if compactComposer}
             <button class="ghost sm icon options-trigger" type="button" aria-label="Chat options" aria-haspopup="dialog"
               title={optionsTitle} disabled={conversation.pending || !!runId}
+              onpointerenter={() => void chatOptionsModal.load()} onfocus={() => void chatOptionsModal.load()}
               onclick={() => { optionsOpen = true }}>
               <SlidersHorizontal size={15} strokeWidth={1.8} aria-hidden="true" />
             </button>
@@ -951,17 +974,19 @@
         </div>
       </div>
     </form>
-  {/if}
+  {/key}
   {/if}
   </div>
 </section>
 
-{#if historyOpen}
+{#if historyOpen && chatHistoryModal.component}
+  {@const ChatHistory = chatHistoryModal.component}
   <ChatHistory projectId={scope.projectId} activeThreadId={threadId} onclose={() => { historyOpen = false }}
     onopen={openThread} onnew={newChat} />
 {/if}
 
-{#if optionsOpen}
+{#if optionsOpen && chatOptionsModal.component}
+  {@const ChatOptionsModal = chatOptionsModal.component}
   <ChatOptionsModal
     mode={settings.skillMode}
     selection={settings.skills}
@@ -1294,6 +1319,13 @@
     justify-content: flex-start;
     gap: 6px;
   }
+  /* The model's available space also changes when voice, context or skills appear.
+     Keep the provider and model visible before optional detail chips. */
+  .model-slot { display: flex; min-inline-size: 0; flex: 1; }
+  .model-slot.tight :global(.picker-trigger:has(.quota) .trigger-effort),
+  .model-slot.tight :global(.picker-trigger .trigger-fit),
+  .model-slot.small :global(.picker-trigger .trigger-effort),
+  .model-slot.small :global(.picker-trigger .quota) { display: none; }
   @container (max-inline-size: 290px) {
     .composer-tools, .composer-actions { gap: 3px; }
   }

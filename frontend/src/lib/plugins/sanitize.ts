@@ -122,11 +122,109 @@ function safeStyle(value: string) {
   return kept.join(';').replace(/&/g, '&amp;')
 }
 
-const escapeText = (text: string) => text.replace(/</g, '&lt;').replace(/>/g, '&gt;')
-const escapeAttribute = (text: string) => text.replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+const escapeText = (text: string) => {
+  if (!text.includes('<') && !text.includes('>')) return text
+  return text.replace(/</g, '&lt;').replace(/>/g, '&gt;')
+}
+const escapeAttribute = (text: string) => {
+  if (!text.includes('"') && !text.includes('<') && !text.includes('>')) return text
+  return text.replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+}
 
-const tagPattern = /^<(\/?)([a-zA-Z][^\s/>]*)((?:[\s/]+(?:[^\s/>"'=][^\s/>=]*)?(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+))?)*)[\s/]*>/
 const attributePattern = /([^\s/>"'=][^\s/>=]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g
+
+function isSpace(code: number): boolean {
+  if (code === 32) return true
+  if (code > 32 && code < 160) return false
+  return (code >= 9 && code <= 13) || code === 160 || code === 0xfeff
+    || (code >= 0x2000 && code <= 0x200a) || code === 0x2028 || code === 0x2029
+    || code === 0x1680 || code === 0x202f || code === 0x205f || code === 0x3000
+}
+
+interface ScannedTag {
+  closing: boolean
+  name: string
+  attrStart: number
+  attrEnd: number
+  end: number
+  selfClosing: boolean
+}
+
+/**
+ * Linear O(N) HTML tag scanner starting at `input[open] === '<'`.
+ * Zero backtracking and zero tail slicing; respects quoted attribute values.
+ */
+function scanTag(input: string, open: number): ScannedTag | null {
+  const len = input.length
+  let i = open + 1
+  if (i >= len) return null
+  const closing = input.charCodeAt(i) === 47
+  if (closing) i++
+  if (i >= len) return null
+  const first = input.charCodeAt(i)
+  if (!((first >= 65 && first <= 90) || (first >= 97 && first <= 122))) return null
+  const nameStart = i
+  i++
+  while (i < len) {
+    const ch = input.charCodeAt(i)
+    if (ch === 62 || ch === 47 || isSpace(ch)) break
+    i++
+  }
+  const name = input.slice(nameStart, i)
+  const attrStart = i
+  let attrEnd = i
+
+  while (i < len) {
+    const ch = input.charCodeAt(i)
+    if (ch === 62) {
+      return { closing, name, attrStart, attrEnd, end: i + 1, selfClosing: i > open + 1 && input.charCodeAt(i - 1) === 47 }
+    }
+    if (!isSpace(ch) && ch !== 47) return null
+    while (i < len) {
+      const sep = input.charCodeAt(i)
+      if (!isSpace(sep) && sep !== 47) break
+      i++
+    }
+    if (i >= len) return null
+    const next = input.charCodeAt(i)
+    if (next === 62) {
+      return { closing, name, attrStart, attrEnd, end: i + 1, selfClosing: i > open + 1 && input.charCodeAt(i - 1) === 47 }
+    }
+    if (next === 34 || next === 39) return null
+    if (next !== 61) {
+      while (i < len) {
+        const c = input.charCodeAt(i)
+        if (c === 62 || c === 47 || c === 61 || isSpace(c)) break
+        i++
+      }
+      attrEnd = i
+    }
+    let eqPos = i
+    while (eqPos < len && isSpace(input.charCodeAt(eqPos))) eqPos++
+    if (eqPos < len && input.charCodeAt(eqPos) === 61) {
+      i = eqPos + 1
+      while (i < len && isSpace(input.charCodeAt(i))) i++
+      if (i >= len) return null
+      const q = input.charCodeAt(i)
+      if (q === 34 || q === 39) {
+        const closeQuote = input.indexOf(q === 34 ? '"' : "'", i + 1)
+        if (closeQuote < 0) return null
+        i = closeQuote + 1
+        attrEnd = i
+      } else {
+        const valStart = i
+        while (i < len) {
+          const c = input.charCodeAt(i)
+          if (c === 62 || isSpace(c)) break
+          i++
+        }
+        if (i === valStart) return null
+        attrEnd = i
+      }
+    }
+  }
+  return null
+}
 
 function cleanAttributes(tag: string, source: string) {
   let output = ''
@@ -155,8 +253,8 @@ function cleanAttributes(tag: string, source: string) {
 
 export function sanitizePluginHTML(raw: string): string {
   if (typeof raw !== 'string' || !raw) return ''
-  const input = raw.replace(/\u0000/g, '')
-  const lower = input.toLowerCase()
+  const input = raw.includes('\u0000') ? raw.replace(/\u0000/g, '') : raw
+  let lower: string | null = null
   let output = ''
   let index = 0
   /** Open elements that are being dropped with their content. */
@@ -166,7 +264,7 @@ export function sanitizePluginHTML(raw: string): string {
   while (index < input.length) {
     const open = input.indexOf('<', index)
     if (open < 0) { emit(escapeText(input.slice(index))); break }
-    emit(escapeText(input.slice(index, open)))
+    if (open > index) emit(escapeText(input.slice(index, open)))
     if (input.startsWith('<!--', open)) {
       const end = input.indexOf('-->', open + 4)
       index = end < 0 ? input.length : end + 3
@@ -177,12 +275,11 @@ export function sanitizePluginHTML(raw: string): string {
       index = end < 0 ? input.length : end + 1
       continue
     }
-    const match = tagPattern.exec(input.slice(open))
+    const match = scanTag(input, open)
     if (!match) { emit('&lt;'); index = open + 1; continue }
-    const closing = match[1] === '/'
-    const name = match[2]
+    const { closing, name, selfClosing } = match
     const tag = name.toLowerCase()
-    index = open + match[0].length
+    index = match.end
 
     if (skipping) {
       if (tag === skipping.tag) {
@@ -192,6 +289,7 @@ export function sanitizePluginHTML(raw: string): string {
       continue
     }
     if (rawText.has(tag) && !closing) {
+      lower ??= input.toLowerCase()
       let end = lower.indexOf('</' + tag, index)
       if (end < 0) end = input.length
       const content = input.slice(index, end)
@@ -202,12 +300,13 @@ export function sanitizePluginHTML(raw: string): string {
       continue
     }
     if (dropped.has(tag)) {
-      if (!closing && !match[0].endsWith('/>')) skipping = { tag, depth: 1 }
+      if (!closing && !selfClosing) skipping = { tag, depth: 1 }
       continue
     }
     if (!allowed.has(tag)) continue
     if (closing) { if (!voids.has(tag)) output += '</' + name + '>'; continue }
-    const { output: attrs, type } = cleanAttributes(tag, match[3])
+    const attrSource = match.attrEnd > match.attrStart ? input.slice(match.attrStart, match.attrEnd) : ''
+    const { output: attrs, type } = attrSource ? cleanAttributes(tag, attrSource) : { output: '', type: '' }
     // Only inert task-list checkboxes survive among form controls.
     if (tag === 'input') {
       if (type !== 'checkbox') continue
@@ -215,7 +314,7 @@ export function sanitizePluginHTML(raw: string): string {
       continue
     }
     output += '<' + name + attrs + (tag === 'button' && !type ? ' type="button"' : '') +
-      (match[0].endsWith('/>') && !voids.has(tag) ? '></' + name + '>' : '>')
+      (selfClosing && !voids.has(tag) ? '></' + name + '>' : '>')
   }
   return output
 }
@@ -246,8 +345,8 @@ function headURL(raw: string) {
  */
 export function sanitizeHeadHTML(raw: unknown): string {
   if (typeof raw !== 'string' || !raw.trim() || raw.length > maxHeadLength) return ''
-  const input = raw.replace(/\u0000/g, '')
-  const lower = input.toLowerCase()
+  const input = raw.includes('\u0000') ? raw.replace(/\u0000/g, '') : raw
+  let lower: string | null = null
   const kept: string[] = []
   let index = 0
   /** How many unclosed elements the scan is inside; only top-level tags are kept. */
@@ -260,26 +359,28 @@ export function sanitizeHeadHTML(raw: unknown): string {
       index = end < 0 ? input.length : end + 3
       continue
     }
-    const match = tagPattern.exec(input.slice(open))
+    const match = scanTag(input, open)
     if (!match) { index = open + 1; continue }
-    const tag = match[2].toLowerCase()
-    index = open + match[0].length
-    if (match[1] === '/') { if (depth > 0 && !voids.has(tag) && tag !== 'meta' && tag !== 'link') depth--; continue }
+    const tag = match.name.toLowerCase()
+    index = match.end
+    if (match.closing) { if (depth > 0 && !voids.has(tag) && tag !== 'meta' && tag !== 'link') depth--; continue }
     if (rawText.has(tag)) {
+      lower ??= input.toLowerCase()
       const end = lower.indexOf('</' + tag, index)
       const close = end < 0 ? -1 : input.indexOf('>', end)
       index = close < 0 ? input.length : close + 1
       continue
     }
     if (tag !== 'meta' && tag !== 'link') {
-      if (!voids.has(tag) && !match[0].endsWith('/>')) depth++
+      if (!voids.has(tag) && !match.selfClosing) depth++
       continue
     }
     if (depth > 0) continue
     const allowedNames = tag === 'meta' ? headMetaAttributes : headLinkAttributes
     const values = new Map<string, string>()
     let oversized = false
-    for (const attribute of match[3].matchAll(attributePattern)) {
+    const attrSource = match.attrEnd > match.attrStart ? input.slice(match.attrStart, match.attrEnd) : ''
+    for (const attribute of attrSource.matchAll(attributePattern)) {
       const name = attribute[1].toLowerCase()
       if (values.has(name) || !allowedNames.has(name)) continue
       const value = attribute[2] ?? attribute[3] ?? attribute[4] ?? ''

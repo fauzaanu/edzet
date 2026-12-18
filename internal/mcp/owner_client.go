@@ -147,8 +147,12 @@ func ownerProxy(ctx context.Context, dir string, d app.OwnerDescriptor, mode Cat
 			proxy.AddTool(t, func(ctx context.Context, r *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
 				params := &sdk.CallToolParams{Name: r.Params.Name, Arguments: r.Params.Arguments}
 				if s := conn.currentSession(); s != nil {
-					if result, err := s.CallTool(ctx, params); err == nil {
+					result, err := s.CallTool(ctx, params)
+					if err == nil {
 						return result, nil
+					}
+					if ctx.Err() != nil {
+						return nil, err
 					}
 				}
 				reconnected, ok := conn.reconnect(ctx)

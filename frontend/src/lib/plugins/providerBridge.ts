@@ -21,6 +21,8 @@ const maxQueryJSON = 1024 * 1024
 const maxImageJSON = 48 * 1024 * 1024
 const maxModels = 2000
 const maxDelta = 64 * 1024
+/** Keep coalesced stream chunks well below Go's 1 MiB maxProviderDelta cap. */
+const maxCoalescedDelta = 256 * 1024
 const maxToolArgs = 4 * 1024 * 1024
 const maxFailure = 2000
 const maxIconSvg = 32 * 1024
@@ -192,21 +194,50 @@ function imageValue(value: unknown): AIProviderImageResult {
   return result
 }
 
+/**
+ * Structurally clones plain JSON-compatible objects/arrays and freezes them
+ * without JSON.stringify/parse — immutable primitives (such as 16 MiB base64
+ * image attachments) are shared by reference with zero copying.
+ */
+function cloneAndFreeze(value: unknown, seen = new WeakSet<object>()): unknown {
+  if (value === null || value === undefined) return value
+  const kind = typeof value
+  if (kind === 'string' || kind === 'boolean') return value
+  if (kind === 'number') return Number.isFinite(value as number) ? value : null
+  if (kind !== 'object') return undefined
+  const obj = value as object
+  if (seen.has(obj)) return null
+  seen.add(obj)
+  if (Array.isArray(obj)) {
+    const copy = new Array<unknown>(obj.length)
+    for (let i = 0; i < obj.length; i++) {
+      const item = cloneAndFreeze(obj[i], seen)
+      copy[i] = item === undefined ? null : item
+    }
+    return Object.freeze(copy)
+  }
+  const out: Record<string, unknown> = {}
+  for (const key of Object.keys(obj)) {
+    const item = cloneAndFreeze((obj as Record<string, unknown>)[key], seen)
+    if (item !== undefined) out[key] = item
+  }
+  return Object.freeze(out)
+}
+
 /** A plain, frozen copy of Go's request, so a plugin cannot change what later code reads. */
 function requestValue(raw: unknown): AIProviderRunRequest {
-  const copy = JSON.parse(JSON.stringify(raw ?? {})) as AIProviderRunRequest
-  copy.history ??= []
-  copy.attachments ??= []
-  copy.tools ??= []
-  copy.readOnly = copy.readOnly === true
-  const freeze = (value: unknown) => {
-    if (value && typeof value === 'object') {
-      for (const inner of Object.values(value)) freeze(inner)
-      Object.freeze(value)
-    }
+  const source = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw as Record<string, unknown> : {}
+  const copy: Record<string, unknown> = {}
+  const seen = new WeakSet<object>([source])
+  for (const key of Object.keys(source)) {
+    const item = cloneAndFreeze(source[key], seen)
+    if (item !== undefined) copy[key] = item
   }
-  freeze(copy)
-  return copy
+  if (copy.history === undefined || copy.history === null) copy.history = Object.freeze([])
+  if (copy.attachments === undefined || copy.attachments === null) copy.attachments = Object.freeze([])
+  if (copy.tools === undefined || copy.tools === null) copy.tools = Object.freeze([])
+  copy.readOnly = copy.readOnly === true
+  return Object.freeze(copy) as unknown as AIProviderRunRequest
 }
 
 type Chunk = { kind: 'text' | 'thinking' | 'heartbeat'; text: string }
@@ -224,10 +255,35 @@ interface ActiveCall {
   cancelled: boolean
 }
 
-const defaultSchedule = (flush: () => void) => {
-  const frame = (globalThis as { requestAnimationFrame?: (fn: () => void) => unknown }).requestAnimationFrame
-  if (typeof frame === 'function') frame(flush)
-  else setTimeout(flush, 16)
+/**
+ * Batches deltas on the next animation frame while visible, paired with a
+ * 50 ms setTimeout watchdog (and a direct 16 ms timeout while hidden) so
+ * macOS WKWebView background/occluded rAF throttling never stalls Go's
+ * silence watchdog.
+ */
+export const defaultSchedule = (flush: () => void) => {
+  const doc = (globalThis as { document?: { visibilityState?: string; hidden?: boolean } }).document
+  const hidden = doc?.hidden === true || doc?.visibilityState === 'hidden'
+  const frame = (globalThis as { requestAnimationFrame?: (fn: () => void) => number }).requestAnimationFrame
+  const cancelFrame = (globalThis as { cancelAnimationFrame?: (id: number) => void }).cancelAnimationFrame
+  if (hidden || typeof frame !== 'function') {
+    setTimeout(flush, 16)
+    return
+  }
+  let done = false
+  let rafId: number | undefined
+  const timer = setTimeout(() => {
+    if (done) return
+    done = true
+    if (rafId !== undefined && typeof cancelFrame === 'function') cancelFrame(rafId)
+    flush()
+  }, 50)
+  rafId = frame(() => {
+    if (done) return
+    done = true
+    clearTimeout(timer)
+    flush()
+  })
 }
 
 /** Answers Go's provider calls for the plugins loaded in this webview. */
@@ -350,7 +406,7 @@ export class ProviderCalls {
       const piece = kind === 'heartbeat' ? '' : typeof delta === 'string' ? delta.slice(0, maxDelta) : ''
       if (kind !== 'heartbeat' && !piece) return
       const last = call.pending.at(-1)
-      if (last && last.kind === kind) {
+      if (last && last.kind === kind && (kind === 'heartbeat' || last.text.length + piece.length <= maxCoalescedDelta)) {
         if (kind !== 'heartbeat') last.text += piece
       } else call.pending.push({ kind, text: piece })
       if (call.flushScheduled) return

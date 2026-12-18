@@ -87,8 +87,24 @@ export function ImportPluginDocument(folderID: string, title: string, content: s
     return $Call.ByID(1374045216, folderID, title, content, kind, meta);
 }
 
+/**
+ * ListDocumentMeta lists visible documents in a folder without loading body,
+ * html_css, or layout payloads.
+ */
+export function ListDocumentMeta(projectID: string, folderID: string | null): $CancellablePromise<model$0.Document[] | null> {
+    return $Call.ByID(1114957583, projectID, folderID);
+}
+
 export function ListDocuments(projectID: string, folderID: string | null): $CancellablePromise<model$0.Document[] | null> {
     return $Call.ByID(1212809411, projectID, folderID);
+}
+
+/**
+ * ListProjectDocumentMeta lists every visible sidebar document of a project
+ * without loading body, html_css, or layout payloads.
+ */
+export function ListProjectDocumentMeta(projectID: string): $CancellablePromise<model$0.Document[] | null> {
+    return $Call.ByID(3956986376, projectID);
 }
 
 /**

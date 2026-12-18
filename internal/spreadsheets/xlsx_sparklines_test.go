@@ -61,9 +61,9 @@ func TestXLSXSparklineUntrustedReferences(t *testing.T) {
 	}
 	const worksheet = `<worksheet xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main" xmlns:xm="http://schemas.microsoft.com/office/excel/2006/main"><sheetData><row r="1"><c r="E1"><v>100</v></c></row></sheetData><extLst><ext><x14:sparklineGroup><x14:sparklines><x14:sparkline><xm:f>A1:D1</xm:f><xm:sqref>E1</xm:sqref></x14:sparkline></x14:sparklines></x14:sparklineGroup></ext></extLst></worksheet>`
 	var report XLSXReport
-	var count int
 	var drawing string
-	if err := readSheet(strings.NewReader(worksheet), wb, wb.Sheets[0], nil, nil, &count, &drawing, &report); err != nil {
+	imp := xlsxImporter{budget: &xlsxBudget{}, wb: wb, report: &report}
+	if err := imp.readSheet(strings.NewReader(worksheet), wb.Sheets[0], &drawing); err != nil {
 		t.Fatal(err)
 	}
 	if len(report.Losses) != 1 || report.Losses[0].Code != "sparkline_target" || wb.Sheets[0].Cells["E1"] != "100" {

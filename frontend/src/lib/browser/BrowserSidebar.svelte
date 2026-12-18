@@ -1,12 +1,13 @@
 <script lang="ts">
   import { onDestroy, tick } from 'svelte'
   import {
-    Check, ChevronDown, ChevronRight, FilePlus2, Globe, LocateFixed,
+    Check, ChevronDown, ChevronRight, Compass, FilePlus2, Globe, LocateFixed,
     MessageSquare, MessageSquarePlus, PanelRight, Search, Shield,
     ShieldOff, SlidersHorizontal, X,
   } from '@lucide/svelte'
   import { browserStore, type BrowserStore } from '../stores/browser.svelte'
-  import { trailPageRows } from './trail'
+  import { contextMenu, type MenuEntry } from '../stores/contextMenu.svelte'
+  import { trailPageRows, type TrailNode } from './trail'
 
   let {
     store = browserStore,
@@ -124,6 +125,56 @@
       savedTimer = setTimeout(() => { savedNodeId = '' }, 1800)
     }
   }
+
+  function tabForNode(nodeId: string) {
+    return store.liveTabForNode(nodeId) ?? (nodeId === activeId ? store.activeTab : null)
+  }
+
+  function nonDefaultEngineLabel(nodeId: string): string {
+    if (store.engines.length <= 1) return ''
+    const live = tabForNode(nodeId)
+    const eng = (live?.engine ?? '').trim().toLowerCase()
+    const def = (store.defaultEngine || store.settings.defaultEngine || '').trim().toLowerCase()
+    if (!eng || !def || eng === def) return ''
+    return store.engineDisplayName(eng)
+  }
+
+  function openNodeMenu(event: MouseEvent, node: TrailNode) {
+    const live = tabForNode(node.id)
+    const entries: MenuEntry[] = []
+    if (store.engines.length > 1 && live) {
+      const currentEng = (live.engine || store.defaultEngine || '').toLowerCase()
+      for (const eng of store.engines) {
+        const isCurrent = eng.id.toLowerCase() === currentEng
+        const ready = eng.installed || eng.ready
+        entries.push({
+          label: isCurrent
+            ? `${eng.displayName} (Active)`
+            : ready
+              ? `Switch to ${eng.displayName}`
+              : `${eng.displayName} (Not installed)`,
+          icon: eng.id === 'webkit' ? Compass : Globe,
+          disabled: isCurrent || !ready || store.switchingTabId === live.id,
+          run: () => void store.switchTabEngine(live.id, eng.id),
+        })
+      }
+      entries.push('divider')
+    }
+    if (store.activeFile) {
+      entries.push({
+        label: 'Save page',
+        icon: FilePlus2,
+        run: () => void savePage(node.id),
+      })
+    }
+    entries.push({
+      label: 'Close page',
+      icon: X,
+      danger: true,
+      run: () => void store.closeTrailNode(node.id),
+    })
+    contextMenu.open(event, entries)
+  }
 </script>
 
 <div class="browser-sidebar" data-browser-trail-panel>
@@ -151,9 +202,12 @@
             {#each group.pages as row, index (row.node.id)}
               {@const id = row.node.id}
               {@const collapsed = store.isTrailNodeCollapsed(id)}
-              <div class="page" class:active={id === activeId} data-trail-node={id}>
+              {@const engineBadge = nonDefaultEngineLabel(id)}
+              <!-- svelte-ignore a11y_no_static_element_interactions -->
+              <div class="page" class:active={id === activeId} data-trail-node={id}
+                oncontextmenu={event => openNodeMenu(event, row.node)}>
                 <button class="ghost trail-select" aria-current={id === activeId ? 'page' : undefined}
-                  title={[row.node.title || row.title, row.node.url, row.parentTitle && 'From ' + row.parentTitle].filter(Boolean).join('\n')}
+                  title={[row.node.title || row.title, row.node.url, engineBadge && `Engine: ${engineBadge}`, row.parentTitle && 'From ' + row.parentTitle].filter(Boolean).join('\n')}
                   onkeydown={event => void move(event, group.start + index)} onclick={() => select(id)}>
                   <span class="trail-title" dir="auto">{row.title}</span>
                   <span class="metadata">
@@ -163,6 +217,9 @@
                       <Globe size={13} strokeWidth={1.65} />
                     {/if}
                     {#if row.site}<span class="trail-site" dir="auto">{row.site}</span>{/if}
+                    {#if engineBadge}
+                      <span class="engine-badge" data-engine-badge>{engineBadge}</span>
+                    {/if}
                     {#if row.annotationCount}
                       <span class="note-count" class:warning={row.unanchoredCount}
                         title={row.annotationCount + ' notes, ' + row.unanchoredCount + ' unanchored'}>
@@ -226,6 +283,13 @@
       onclick={() => store.toggleToolbarBar('adblock')}>
       {#if adBlockActive}<Shield size={14} />{:else}<ShieldOff size={14} />{/if}Ad blocker
     </button>
+    {#if store.engines.length > 1}
+      <button class="ghost sm" disabled={!store.activeTab} aria-expanded={store.activeToolbarBar === 'engine'}
+        title="Switch browser engine"
+        onclick={() => store.toggleToolbarBar('engine')}>
+        {#if store.activeTabEngine === 'webkit'}<Compass size={14} />{:else}<Globe size={14} />{/if}Engine
+      </button>
+    {/if}
     {#if !compact}
       <button class="ghost sm" title="Dock to side pane" onclick={() => {
         if (onswitchsurface) onswitchsurface()
@@ -373,6 +437,17 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+  .engine-badge {
+    flex: none;
+    padding: 0 5px;
+    border-radius: var(--r-chip);
+    background: var(--surface);
+    color: var(--muted);
+    font-size: 10px;
+    font-weight: 500;
+    line-height: 15px;
+    white-space: nowrap;
   }
   .note-count { gap: 3px; }
   .warning { color: var(--warning); }

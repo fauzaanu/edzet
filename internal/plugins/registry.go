@@ -168,6 +168,19 @@ type Manager struct {
 	manifestMu sync.Mutex
 	manifests  map[string]cachedManifest
 
+	// Cached derived views invalidated by toolsRev / deckRev.
+	allToolsMu        sync.Mutex
+	allToolsRev       int64
+	allToolsValid     bool
+	allTools          []Tool
+	templatesMu       sync.Mutex
+	templatesRev      int64
+	templatesValid    bool
+	templates         []model.Template
+	deckCacheMu       sync.Mutex
+	deckRev           atomic.Int64
+	deckCache         map[string]cachedDeckCatalog
+
 	// The catalog of tools that enabled plugins expose to AI chat, and the
 	// calls waiting for the webview to answer. See tools.go.
 	toolMu       sync.Mutex
@@ -245,15 +258,41 @@ func (m *Manager) SetSecretBackend(backend SecretBackend) {
 	m.secrets = NewSecretStore(m.dir, backend)
 }
 
+// manifestOnly loads just the validated manifest for id without scanning skills.
+func (m *Manager) manifestOnly(id string) (Manifest, error) {
+	m.mu.Lock()
+	if err := m.load(); err != nil {
+		m.mu.Unlock()
+		return Manifest{}, err
+	}
+	var plugin Plugin
+	var found bool
+	if index := m.find(id); index >= 0 {
+		plugin = m.effectivePlugin(m.records[index])
+		found = true
+	} else if vidx := m.findVault(id); vidx >= 0 {
+		plugin = m.effectiveVaultPlugin(m.vaultPlugins[vidx])
+		found = true
+	}
+	m.mu.Unlock()
+	if !found {
+		return Manifest{}, failure(model.ErrNotFound, "plugin is not installed")
+	}
+	if plugin.Error != "" {
+		return Manifest{}, errors.New(plugin.Error)
+	}
+	return m.manifest(plugin)
+}
+
 // secretFields returns the settings keys a plugin declares as type "secret".
 // It reads the manifest, so the caller must not hold m.mu.
 func (m *Manager) secretFields(id string) map[string]bool {
-	plugin, err := m.Get(id)
+	manifest, err := m.manifestOnly(id)
 	if err != nil {
 		return nil
 	}
 	var fields map[string]bool
-	for _, field := range plugin.SettingsSchema {
+	for _, field := range manifest.SettingsSchema {
 		if field.Type == "secret" {
 			if fields == nil {
 				fields = map[string]bool{}
@@ -479,7 +518,15 @@ func (m *Manager) notify(operation, id string) {
 	// the monotonic tools revision so MCP servers refresh cleanly.
 	m.toolsRev.Add(1)
 	m.manifestMu.Lock()
-	m.manifests = nil
+	if id == "" || operation == "safe_mode" || operation == "vault" {
+		m.manifests = nil
+	} else {
+		for key, entry := range m.manifests {
+			if entry.manifest.ID == id {
+				delete(m.manifests, key)
+			}
+		}
+	}
 	m.manifestMu.Unlock()
 	// Code that changed or stopped must lose its session at once.
 	switch operation {
@@ -525,6 +572,9 @@ type cachedManifest struct {
 	// files are the manifest and the files it names, for linked local
 	// folders, which their author edits outside Edzet.
 	files []fileStat
+	// skills caches shippedSkills for managed plugins until invalidated.
+	skills      []string
+	skillsKnown bool
 }
 
 func (c cachedManifest) copy() Manifest {
@@ -993,17 +1043,19 @@ func (m *Manager) Update(ctx context.Context, id string) (Plugin, error) {
 // leaves a dangling record pointing at a deleted directory.
 func (m *Manager) Remove(id string) error {
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	index, err := m.lookup(id)
 	if err != nil {
+		m.mu.Unlock()
 		return err
 	}
 	plugin := m.records[index].Plugin
 	if plugin.Source == SourceBundled {
+		m.mu.Unlock()
 		return failure(model.ErrValidation, "built-in plugins cannot be removed; disable the plugin instead")
 	}
 	if plugin.Source.managed() {
 		if !ValidID(plugin.ID) || plugin.Path != filepath.Join(m.pluginsDir(), plugin.ID) {
+			m.mu.Unlock()
 			return failure(model.ErrValidation, "plugin directory is not managed by Edzet")
 		}
 	}
@@ -1011,12 +1063,18 @@ func (m *Manager) Remove(id string) error {
 	m.records = slices.Delete(m.records, index, index+1)
 	if err := m.save(); err != nil {
 		m.records = previous
+		m.mu.Unlock()
 		return err
 	}
+	m.mu.Unlock()
+
+	// Release m.mu before Keychain subprocesses and recursive disk deletes so
+	// readers (IsEnabled, Middleware, SessionManager.Resolve) never stall.
 	// The plugin is gone from the registry, so its secrets go too.
 	secretsErr := m.Secrets().DeleteAll(id)
 	// Its global data goes as well, so a later plugin with this id starts empty.
 	dataErr := m.data.RemovePlugin(id)
+	m.net.DropPlugin(id)
 	if plugin.Source.managed() {
 		if err := m.removeManaged(plugin); err != nil {
 			m.notify("remove", id)
@@ -1073,13 +1131,15 @@ func (m *Manager) openManaged() (*os.Root, error) {
 func (m *Manager) GetSettings(id string) (map[string]any, error) {
 	fields := m.secretFields(id)
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	index, err := m.lookup(id)
 	if err != nil {
+		m.mu.Unlock()
 		return nil, err
 	}
+	raw := slices.Clone(m.records[index].Settings)
+	m.mu.Unlock()
 	settings := map[string]any{}
-	if raw := m.records[index].Settings; len(raw) > 0 {
+	if len(raw) > 0 {
 		if err := json.Unmarshal(raw, &settings); err != nil {
 			return nil, failure(model.ErrUnavailable, "plugin settings are damaged")
 		}
@@ -1107,17 +1167,19 @@ func (m *Manager) SetSettings(id string, settings map[string]any) (map[string]an
 		return nil, invalid("plugin settings exceed 256 KiB")
 	}
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	index, err := m.lookup(id)
 	if err != nil {
+		m.mu.Unlock()
 		return nil, err
 	}
 	previous := m.records[index].Settings
 	m.records[index].Settings = raw
 	if err := m.save(); err != nil {
 		m.records[index].Settings = previous
+		m.mu.Unlock()
 		return nil, err
 	}
+	m.mu.Unlock()
 	m.markSecrets(id, fields, settings)
 	return settings, nil
 }

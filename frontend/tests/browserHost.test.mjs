@@ -569,6 +569,8 @@ test('App shell, Modal, Popover, and Browser UI contain zero chevrons and zero s
     '../src/lib/browser/BrowserAnnotationsPopover.svelte',
     '../src/lib/browser/BrowserAdBlockBar.svelte',
     '../src/lib/browser/BrowserViewBar.svelte',
+    '../src/lib/browser/BrowserEngineBar.svelte',
+    '../src/lib/browser/BrowserCompatBanner.svelte',
     '../src/lib/browser/BrowserFindBar.svelte',
     '../src/lib/browser/BrowserViewport.svelte',
   ]

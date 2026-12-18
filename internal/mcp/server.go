@@ -40,6 +40,7 @@ var categoryOrder = []categoryInfo{
 	{Name: "folders", Description: "one-level vault folders"},
 	{Name: "documents", Description: "notes, search, import, editing, page layout, block formatting, merge fields and fonts"},
 	{Name: "spreadsheets", Description: "workbooks, sheets, A1 range reads and writes, CSV/TSV/XLSX"},
+	{Name: "canvas", Description: "infinite canvas boards: notes, text, shapes, frames, connectors, linked cards and strokes"},
 	{Name: "templates", Description: "reusable document templates"},
 	{Name: "revisions", Description: "snapshots and version restore"},
 	{Name: "media", Description: "vault assets/ media files"},
@@ -60,8 +61,11 @@ var categoryOrder = []categoryInfo{
 
 type toolEntry struct {
 	name          string
+	nameLower     string
 	category      string
+	catLower      string
 	description   string
+	descLower     string
 	summary       string
 	readOnly      bool
 	inputSchema   map[string]any
@@ -175,7 +179,7 @@ func newServer(workspace *app.Workspace, exports *app.Exports, manager *plugins.
 }
 
 func withToolActor(ctx context.Context, run *ai.GrantOptions, name string, rawArgs json.RawMessage) context.Context {
-	toolName, _ := resolveActivityCall(name, rawArgs)
+	toolName, _, ctx := getOrResolveActivityCall(ctx, name, rawArgs)
 	if run != nil {
 		ctx = browser.WithAgentProject(ctx, run.ProjectID)
 		kind := "chat"
@@ -258,13 +262,14 @@ func serverFromCatalog(cat *toolCatalog, mode CatalogMode) *sdk.Server {
 
 func readTool(name string) bool {
 	// check_updates only reads the official release list. The two sub-agent
-	// reads change no document. Dhivehi lookup/check, browser status/snapshot,
-	// and inspect_* are pure reads.
+	// reads change no document. Dhivehi lookup/check, browser status/snapshot/
+	// engines/diagnostics, and inspect_* are pure reads.
 	return name == "screenshot_ui" || name == "check_updates" || name == "orchestrator_capabilities" || name == "task_status" ||
 		name == "lookup_dhivehi" || name == "check_dhivehi" ||
 		name == "run_analysis" || name == "profile_range" || name == "preview_chart" ||
 		name == "evaluate_dashboard" || name == "preview_dashboard" ||
 		name == "browser_status" || name == "browser_snapshot" || name == "browser_list_annotations" ||
+		name == "browser_engines" || name == "browser_diagnostics" ||
 		strings.HasPrefix(name, "get_") || strings.HasPrefix(name, "list_") || strings.HasPrefix(name, "read_") || strings.HasPrefix(name, "search_") || strings.HasPrefix(name, "inspect_")
 }
 
@@ -305,8 +310,11 @@ func toolRaw[In, Out any](cat *toolCatalog, category, name, description string, 
 	var entry *toolEntry
 	entry = &toolEntry{
 		name:          fullName,
+		nameLower:     strings.ToLower(fullName),
 		category:      category,
+		catLower:      strings.ToLower(category),
 		description:   description,
+		descLower:     strings.ToLower(description),
 		summary:       oneLineSummary(description),
 		readOnly:      isRead,
 		inputSchema:   schemaMap,

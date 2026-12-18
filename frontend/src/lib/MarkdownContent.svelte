@@ -41,11 +41,12 @@
   import { Browser } from '@wailsio/runtime'
   import { onMount, tick, untrack } from 'svelte'
   import { renderMarkdownWithPlugins, renderRichDocument, richContext, safeMarkdownLink, withRichPlugins, type MarkdownDirection } from './markdown'
+  import { renderStreamingBlock, splitStreamingMarkdown } from './ai/streamingMarkdown'
   import RichStyle from './editor/RichStyle.svelte'
   import { hookState } from './plugins/core.svelte'
   import type { BlockMountParams, InlineWidgetEntry } from './plugins/runtime.svelte'
 
-  let { text, direction = 'auto', vaultMedia = false, token, place, layout, rendered, title = '' }: {
+  let { text, direction = 'auto', vaultMedia = false, token, place, layout, rendered, title = '', streaming = false }: {
     text: string; direction?: MarkdownDirection; vaultMedia?: boolean; token?: Token
     /** A stored edzet_layout: the whole text renders through docmodel. */
     layout?: unknown
@@ -54,12 +55,49 @@
     title?: string
     /** Set for a block of the open document. */
     place?: BlockPlace
+    /** True while a live AI reply is streaming: splits settled blocks and bypasses the global LRU cache. */
+    streaming?: boolean
   } = $props()
   const context = $derived(rendered === undefined ? richContext(layout, direction, title) : null)
-  // Reading the hook revision and the block renderers rerenders this content
-  // when a plugin adds or removes a filter or renderer.
+  const useStreaming = $derived(streaming && !context && rendered === undefined)
+
+  // Memoizes rendered HTML of completed blocks within this streaming component
+  // so settled paragraphs/fences parse once and keep stable DOM nodes.
+  let settledCacheKey = ''
+  const settledCache = new Map<string, string>()
+
+  const streamed = $derived.by(() => {
+    if (!useStreaming) return null
+    const rev = hookState.markdownRevision
+    const renderers = plugins.blockRenderers
+    const cacheKey = `${direction}:${vaultMedia ? 1 : 0}:${rev}:${renderers.length}`
+    if (cacheKey !== settledCacheKey) {
+      settledCacheKey = cacheKey
+      settledCache.clear()
+    }
+    const { settled, active } = splitStreamingMarkdown(text)
+    live = true
+    try {
+      const settledHtml = settled.map(block => {
+        let out = settledCache.get(block)
+        if (out === undefined) {
+          out = renderStreamingBlock(block, direction, vaultMedia)
+          settledCache.set(block, out)
+        }
+        return out
+      })
+      const activeHtml = active ? renderStreamingBlock(active, direction, vaultMedia) : ''
+      return { settledHtml, activeHtml }
+    } finally {
+      live = false
+    }
+  })
+
+  // Reading the markdown hook revision and the block renderers rerenders this
+  // content when a plugin adds or removes a markdown:* filter or renderer.
   let html = $derived.by(() => {
-    void hookState.revision
+    if (useStreaming) return ''
+    void hookState.markdownRevision
     void plugins.blockRenderers
     live = true
     try {
@@ -75,11 +113,14 @@
   // Live plugin blocks. Each placeholder in the rendered HTML gets the
   // plugin's DOM, and every mount is undone when the HTML changes, the place
   // moves, the plugin stops or this content leaves the page.
-  // A block moves as the text before it is edited, so its place is read when
-  // a plugin asks for it and never remounts the block.
+  // While streaming, only re-scan when a new settled block completes (not on
+  // every active token frame) so live blocks never thrash at 60 fps.
   const placeDocument = $derived(place?.documentId)
+  const mountTrigger = $derived(useStreaming
+    ? `s:${streamed?.settledHtml.length ?? 0}:${hookState.markdownRevision}:${plugins.blockRenderers.length}`
+    : html)
   $effect(() => {
-    void html
+    void mountTrigger
     const documentId = placeDocument
     const mounts: { destroy(): void }[] = []
     let cancelled = false
@@ -182,5 +223,9 @@
 
 {#if context}<RichStyle {context} />{/if}
 <div class="markdown-content" class:ez-rich={rendered !== undefined || !!context} dir={direction} lang={direction === 'auto' ? undefined : direction === 'rtl' ? 'dv' : 'en'} bind:this={container}>
-  {@html html}
+  {#if streamed}
+    {#each streamed.settledHtml as blockHtml, index (index)}{@html blockHtml}{/each}{#if streamed.activeHtml}{@html streamed.activeHtml}{/if}
+  {:else}
+    {@html html}
+  {/if}
 </div>

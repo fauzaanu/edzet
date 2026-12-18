@@ -4,9 +4,12 @@
 export type {
     CheckMetrics,
     CheckReport,
+    Deck,
     Finding,
     LayoutDef,
     LayoutRegion,
+    Settings,
+    Slide,
     SlotSpec,
     Theme
 } from "./models.js";

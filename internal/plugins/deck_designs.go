@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -238,6 +239,226 @@ func coreDefaultTheme() DeckThemePack {
 	}
 }
 
+type deckDirStamp struct {
+	exists bool
+	files  []fileStat
+}
+
+func (a deckDirStamp) equal(b deckDirStamp) bool {
+	if a.exists != b.exists || len(a.files) != len(b.files) {
+		return false
+	}
+	for i := range a.files {
+		if a.files[i] != b.files[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func statDeckBase(baseDir string) deckDirStamp {
+	if baseDir == "" {
+		return deckDirStamp{}
+	}
+	if _, err := os.Stat(baseDir); err != nil {
+		return deckDirStamp{}
+	}
+	stamp := deckDirStamp{exists: true}
+	for _, kind := range []string{deckThemesKind, deckLayoutsKind, deckStartersKind} {
+		subDir := filepath.Join(baseDir, kind)
+		entries, err := os.ReadDir(subDir)
+		if err != nil {
+			continue
+		}
+		for _, entry := range entries {
+			if entry.IsDir() || !hasExtension(entry.Name(), ".json") {
+				continue
+			}
+			if info, err := entry.Info(); err == nil {
+				stamp.files = append(stamp.files, fileStat{
+					name:    kind + "/" + entry.Name(),
+					size:    info.Size(),
+					modTime: info.ModTime(),
+				})
+			}
+		}
+	}
+	return stamp
+}
+
+type cachedDeckCatalog struct {
+	toolsRev   int64
+	deckRev    int64
+	hasLocal   bool
+	userStamp  deckDirStamp
+	vaultStamp deckDirStamp
+	catalog    DeckDesignCatalog
+}
+
+func cloneDeckCatalog(in DeckDesignCatalog) DeckDesignCatalog {
+	out := DeckDesignCatalog{
+		Themes:   make([]DeckThemePack, len(in.Themes)),
+		Layouts:  make([]DeckLayoutPack, len(in.Layouts)),
+		Starters: make([]DeckStarterPack, len(in.Starters)),
+		Warnings: slices.Clone(in.Warnings),
+	}
+	for i, t := range in.Themes {
+		t.Colors = maps.Clone(t.Colors)
+		if t.Roles != nil {
+			roles := *t.Roles
+			roles.Chart = slices.Clone(roles.Chart)
+			t.Roles = &roles
+		}
+		t.Variants = maps.Clone(t.Variants)
+		if t.Type != nil {
+			tp := *t.Type
+			t.Type = &tp
+		}
+		if t.Motif != nil {
+			m := *t.Motif
+			t.Motif = &m
+		}
+		out.Themes[i] = t
+	}
+	for i, l := range in.Layouts {
+		l.Slots = slices.Clone(l.Slots)
+		l.Regions = slices.Clone(l.Regions)
+		out.Layouts[i] = l
+	}
+	for i, s := range in.Starters {
+		if len(s.Slides) > 0 {
+			slides := make([]DeckStarterSlide, len(s.Slides))
+			for j, sl := range s.Slides {
+				sl.Items = slices.Clone(sl.Items)
+				slides[j] = sl
+			}
+			s.Slides = slides
+		}
+		out.Starters[i] = s
+	}
+	return out
+}
+
+func (s *bundledSet) deckPacks(id string) bundledDeckPacks {
+	if s == nil {
+		return bundledDeckPacks{}
+	}
+	s.deckOnce.Do(func() {
+		s.decks = make(map[string]bundledDeckPacks, len(s.ids))
+		for _, pid := range s.ids {
+			manifest := s.manifests[pid].manifest
+			label := manifest.Name
+			if label == "" {
+				label = pid
+			}
+			prefix := "plugin:" + pid + ":"
+			p := Plugin{ID: pid, Name: manifest.Name, Source: SourceBundled, Decks: manifest.Decks}
+			var bp bundledDeckPacks
+			for _, f := range readBundledDeckFiles(s, p, deckThemesKind) {
+				stem := fileStem(f.name)
+				pack, err := parseDeckThemePack(f.data, prefix+stem, "plugin", label)
+				if err != nil {
+					bp.warnings = append(bp.warnings, fmt.Sprintf("%s themes/%s: %v", pid, f.name, err))
+					continue
+				}
+				bp.themes = append(bp.themes, pack)
+			}
+			for _, f := range readBundledDeckFiles(s, p, deckLayoutsKind) {
+				stem := fileStem(f.name)
+				pack, err := parseDeckLayoutPack(f.data, prefix+stem, "plugin", label)
+				if err != nil {
+					bp.warnings = append(bp.warnings, fmt.Sprintf("%s layouts/%s: %v", pid, f.name, err))
+					continue
+				}
+				bp.layouts = append(bp.layouts, pack)
+			}
+			for _, f := range readBundledDeckFiles(s, p, deckStartersKind) {
+				stem := fileStem(f.name)
+				pack, err := parseDeckStarterPack(f.data, prefix+stem, "plugin", label)
+				if err != nil {
+					bp.warnings = append(bp.warnings, fmt.Sprintf("%s starters/%s: %v", pid, f.name, err))
+					continue
+				}
+				bp.starters = append(bp.starters, pack)
+			}
+			if len(bp.themes) > 0 || len(bp.layouts) > 0 || len(bp.starters) > 0 || len(bp.warnings) > 0 {
+				s.decks[pid] = bp
+			}
+		}
+	})
+	return s.decks[id]
+}
+
+func readBundledDeckFiles(s *bundledSet, p Plugin, kind string) []packFile {
+	defaultDir := path.Join("decks", kind)
+	var dirs []string
+	var files []string
+	seenDir := map[string]bool{}
+	seenFile := map[string]bool{}
+	addEntry := func(entry string) {
+		if entry == "" || !validAssetPath(entry) {
+			return
+		}
+		if hasExtension(entry, ".json") {
+			if !seenFile[entry] {
+				seenFile[entry] = true
+				files = append(files, entry)
+			}
+		} else {
+			if !seenDir[entry] {
+				seenDir[entry] = true
+				dirs = append(dirs, entry)
+			}
+		}
+	}
+	addEntry(defaultDir)
+	if p.Decks != nil {
+		var declared []string
+		switch kind {
+		case deckThemesKind:
+			declared = p.Decks.Themes
+		case deckLayoutsKind:
+			declared = p.Decks.Layouts
+		case deckStartersKind:
+			declared = p.Decks.Starters
+		}
+		for _, entry := range declared {
+			addEntry(entry)
+		}
+	}
+	var out []packFile
+	seenName := map[string]bool{}
+	for _, dir := range dirs {
+		entries, err := fs.ReadDir(s.roots[p.ID], dir)
+		if err != nil {
+			continue
+		}
+		for _, entry := range entries {
+			if entry.IsDir() || !hasExtension(entry.Name(), ".json") || seenName[entry.Name()] {
+				continue
+			}
+			data, err := s.read(p.ID, path.Join(dir, entry.Name()))
+			if err != nil || len(data) > maxPackFileBytes {
+				continue
+			}
+			seenName[entry.Name()] = true
+			out = append(out, packFile{name: entry.Name(), data: data})
+		}
+	}
+	for _, filePath := range files {
+		name := path.Base(filePath)
+		if seenName[name] {
+			continue
+		}
+		if data, err := s.read(p.ID, filePath); err == nil && len(data) <= maxDeckPackBytes {
+			seenName[name] = true
+			out = append(out, packFile{name: name, data: data})
+		}
+	}
+	slices.SortFunc(out, func(a, b packFile) int { return strings.Compare(a.name, b.name) })
+	return out
+}
+
 // DeckDesigns returns the merged read-only catalog of deck themes, layouts and
 // starters from core, enabled plugins, user appData, and the given vaultRoot
 // (falling back to the active vault if vaultRoot is empty).
@@ -251,11 +472,53 @@ func (m *Manager) DeckDesigns(vaultRoot string) DeckDesignCatalog {
 		return catalog
 	}
 
+	vaultRoot = strings.TrimSpace(vaultRoot)
+	if vaultRoot == "" {
+		vaultRoot = m.activeVault()
+	}
+
+	toolsRev := m.ToolsRevision()
+	deckRev := m.deckRev.Load()
+	var userBase, vaultBase string
+	if m.dir != "" {
+		userBase = filepath.Join(m.dir, deckDesignsDirName)
+	}
+	if vaultRoot != "" {
+		vaultBase = filepath.Join(vaultRoot, ".edzet", deckDesignsDirName)
+	}
+	userStamp := statDeckBase(userBase)
+	vaultStamp := statDeckBase(vaultBase)
+
+	m.deckCacheMu.Lock()
+	if cached, ok := m.deckCache[vaultRoot]; ok &&
+		!cached.hasLocal &&
+		cached.toolsRev == toolsRev &&
+		cached.deckRev == deckRev &&
+		cached.userStamp.equal(userStamp) &&
+		cached.vaultStamp.equal(vaultStamp) {
+		out := cloneDeckCatalog(cached.catalog)
+		m.deckCacheMu.Unlock()
+		return out
+	}
+	m.deckCacheMu.Unlock()
+
+	hasLocal := false
 	// 1. Enabled bundled & installed plugins.
 	if list, err := m.List(); err == nil {
 		for _, p := range list {
 			if !p.Enabled || p.Error != "" {
 				continue
+			}
+			if p.Source == SourceBundled {
+				bp := m.bundled.deckPacks(p.ID)
+				catalog.Themes = append(catalog.Themes, bp.themes...)
+				catalog.Layouts = append(catalog.Layouts, bp.layouts...)
+				catalog.Starters = append(catalog.Starters, bp.starters...)
+				catalog.Warnings = append(catalog.Warnings, bp.warnings...)
+				continue
+			}
+			if p.Source == SourceLocal {
+				hasLocal = true
 			}
 			label := p.Name
 			if label == "" {
@@ -293,21 +556,32 @@ func (m *Manager) DeckDesigns(vaultRoot string) DeckDesignCatalog {
 	}
 
 	// 2. Writer packs (<appData>/deck-designs/{themes,layouts,starters}/*.json).
-	if m.dir != "" {
-		userBase := filepath.Join(m.dir, deckDesignsDirName)
+	if userBase != "" && userStamp.exists {
 		loadDiskDeckPacks(userBase, "user:", "user", "User", &catalog)
 	}
 
 	// 3. Vault packs (<vaultRoot>/.edzet/deck-designs/{themes,layouts,starters}/*.json).
-	if strings.TrimSpace(vaultRoot) == "" {
-		vaultRoot = m.activeVault()
-	}
-	if strings.TrimSpace(vaultRoot) != "" {
-		vaultBase := filepath.Join(vaultRoot, ".edzet", deckDesignsDirName)
+	if vaultBase != "" && vaultStamp.exists {
 		loadDiskDeckPacks(vaultBase, "vault:", "vault", "Vault", &catalog)
 	}
 
-	return catalog
+	if !hasLocal && m.ToolsRevision() == toolsRev && m.deckRev.Load() == deckRev {
+		m.deckCacheMu.Lock()
+		if m.deckCache == nil || len(m.deckCache) >= 8 {
+			m.deckCache = map[string]cachedDeckCatalog{}
+		}
+		m.deckCache[vaultRoot] = cachedDeckCatalog{
+			toolsRev:   toolsRev,
+			deckRev:    deckRev,
+			hasLocal:   hasLocal,
+			userStamp:  userStamp,
+			vaultStamp: vaultStamp,
+			catalog:    cloneDeckCatalog(catalog),
+		}
+		m.deckCacheMu.Unlock()
+	}
+
+	return cloneDeckCatalog(catalog)
 }
 
 // SaveUserDeckDesign validates and writes a user deck design pack under
@@ -361,6 +635,7 @@ func (m *Manager) SaveUserDeckDesign(kind, stem string, data []byte) (string, er
 	if writeErr != nil || closeErr != nil {
 		return "", failure(model.ErrUnavailable, "could not write deck design pack")
 	}
+	m.deckRev.Add(1)
 	return id, nil
 }
 
@@ -394,6 +669,7 @@ func (m *Manager) DeleteUserDeckDesign(kind, stem string) error {
 		}
 		return failure(model.ErrUnavailable, "could not delete deck design pack")
 	}
+	m.deckRev.Add(1)
 	return nil
 }
 
@@ -586,12 +862,16 @@ func validateDeckPackRaw(data []byte) error {
 			return invalid("deck design pack contains disallowed pattern %q", bad)
 		}
 	}
-	// Also check unescaped JSON string values in case of \u00xx escapes.
-	var decoded any
-	if err := json.Unmarshal(data, &decoded); err != nil {
-		return invalid("deck design pack is not valid JSON")
+	// Only decode into an untyped tree when JSON escape sequences are present
+	// (e.g. \u00xx escapes that could conceal a disallowed pattern in raw bytes).
+	if bytes.IndexByte(data, '\\') >= 0 {
+		var decoded any
+		if err := json.Unmarshal(data, &decoded); err != nil {
+			return invalid("deck design pack is not valid JSON")
+		}
+		return checkUnsafeStrings(decoded)
 	}
-	return checkUnsafeStrings(decoded)
+	return nil
 }
 
 func checkUnsafeStrings(v any) error {

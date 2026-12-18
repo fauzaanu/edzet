@@ -341,14 +341,44 @@ interface Pending {
   line: SrcLine
 }
 
-const encoder = new TextEncoder()
-
 /** FNV-1a 32-bit over the UTF-8 bytes of the block source: "b<ordinal>:<hash>". */
 export function blockRef(ordinal: number, raw: string): string {
   let h = 0x811c9dc5
-  for (const byte of encoder.encode(raw)) {
-    h ^= byte
-    h = Math.imul(h, 0x01000193) >>> 0
+  const len = raw.length
+  for (let i = 0; i < len; i++) {
+    let cp = raw.charCodeAt(i)
+    if (cp < 0x80) {
+      h = Math.imul(h ^ cp, 0x01000193) >>> 0
+    } else if (cp < 0x800) {
+      h = Math.imul(h ^ (0xc0 | (cp >> 6)), 0x01000193) >>> 0
+      h = Math.imul(h ^ (0x80 | (cp & 0x3f)), 0x01000193) >>> 0
+    } else if (cp >= 0xd800 && cp <= 0xdbff) {
+      if (i + 1 < len) {
+        const lo = raw.charCodeAt(i + 1)
+        if (lo >= 0xdc00 && lo <= 0xdfff) {
+          i++
+          cp = 0x10000 + ((cp - 0xd800) << 10) + (lo - 0xdc00)
+          h = Math.imul(h ^ (0xf0 | (cp >> 18)), 0x01000193) >>> 0
+          h = Math.imul(h ^ (0x80 | ((cp >> 12) & 0x3f)), 0x01000193) >>> 0
+          h = Math.imul(h ^ (0x80 | ((cp >> 6) & 0x3f)), 0x01000193) >>> 0
+          h = Math.imul(h ^ (0x80 | (cp & 0x3f)), 0x01000193) >>> 0
+          continue
+        }
+      }
+      // Unpaired high surrogate -> UTF-8 U+FFFD
+      h = Math.imul(h ^ 0xef, 0x01000193) >>> 0
+      h = Math.imul(h ^ 0xbf, 0x01000193) >>> 0
+      h = Math.imul(h ^ 0xbd, 0x01000193) >>> 0
+    } else if (cp >= 0xdc00 && cp <= 0xdfff) {
+      // Unpaired low surrogate -> UTF-8 U+FFFD
+      h = Math.imul(h ^ 0xef, 0x01000193) >>> 0
+      h = Math.imul(h ^ 0xbf, 0x01000193) >>> 0
+      h = Math.imul(h ^ 0xbd, 0x01000193) >>> 0
+    } else {
+      h = Math.imul(h ^ (0xe0 | (cp >> 12)), 0x01000193) >>> 0
+      h = Math.imul(h ^ (0x80 | ((cp >> 6) & 0x3f)), 0x01000193) >>> 0
+      h = Math.imul(h ^ (0x80 | (cp & 0x3f)), 0x01000193) >>> 0
+    }
   }
   return `b${ordinal}:${h.toString(16).padStart(8, '0')}`
 }
@@ -1290,10 +1320,34 @@ function mergeText(nodes: Inline[]): Inline[] {
   return out
 }
 
+interface InlineScanCache {
+  noCodeSpanFrom: Map<number, number> | null
+  noCloserFrom: Map<string, number> | null
+  noPairFrom: Map<string, number> | null
+  noDisplayMathFrom: number
+  noInlineMathUntil: number
+  bracketMatchFrom: number
+  bracketMatches: Map<number, number> | null
+}
+
+function createScanCache(len: number): InlineScanCache {
+  return {
+    noCodeSpanFrom: null,
+    noCloserFrom: null,
+    noPairFrom: null,
+    noDisplayMathFrom: len + 1,
+    noInlineMathUntil: -1,
+    bracketMatchFrom: len + 1,
+    bracketMatches: null,
+  }
+}
+
 /** [contentStart, contentEnd, end] of the code span at s[i] == '`'; starts are -1 when unclosed. */
-export function codeSpanEnd(s: string, i: number): [number, number, number] {
+export function codeSpanEnd(s: string, i: number, cache?: InlineScanCache): [number, number, number] {
   let n = 0
   while (i + n < s.length && s[i + n] === '`') n++
+  const fail = cache?.noCodeSpanFrom?.get(n)
+  if (fail !== undefined && i + n >= fail) return [-1, -1, i + n]
   let j = i + n
   while (j < s.length) {
     if (s[j] !== '`') {
@@ -1305,6 +1359,7 @@ export function codeSpanEnd(s: string, i: number): [number, number, number] {
     if (m === n) return [i + n, j, j + m]
     j += m
   }
+  if (cache) (cache.noCodeSpanFrom ??= new Map()).set(n, i + n)
   return [-1, -1, i + n]
 }
 
@@ -1331,17 +1386,39 @@ function trimURL(url: string): string {
   return url
 }
 
-function bracketEnd(s: string, i: number): number {
+function bracketEnd(s: string, i: number, cache?: InlineScanCache): number {
+  if (cache && i >= cache.bracketMatchFrom) return cache.bracketMatches?.get(i) ?? -1
   let depth = 0
+  let skippedCodeSpan = false
   for (let j = i; j < s.length; j++) {
     const c = s[j]
     if (c === '\\') j++
-    else if (c === '`') j = codeSpanEnd(s, j)[2] - 1
-    else if (c === '[') depth++
+    else if (c === '`') {
+      const span = codeSpanEnd(s, j, cache)
+      if (span[0] >= 0) skippedCodeSpan = true
+      j = span[2] - 1
+    } else if (c === '[') depth++
     else if (c === ']') {
       depth--
       if (depth === 0) return j
     }
+  }
+  if (cache && !skippedCodeSpan) {
+    // One linear stack pass indexes every remaining matched [...] pair in O(L).
+    const stack: number[] = []
+    let matches: Map<number, number> | null = null
+    for (let j = i; j < s.length; j++) {
+      const c = s[j]
+      if (c === '\\') j++
+      else if (c === '`') j = codeSpanEnd(s, j, cache)[2] - 1
+      else if (c === '[') stack.push(j)
+      else if (c === ']' && stack.length > 0) {
+        const openPos = stack.pop()!
+        ;(matches ??= new Map()).set(openPos, j)
+      }
+    }
+    cache.bracketMatchFrom = i
+    cache.bracketMatches = matches
   }
   return -1
 }
@@ -1428,6 +1505,7 @@ class InlineParser {
     }
     const d2 = this.p.dialect >= 2
     const nested = depth < schema().limits.inlineDepth
+    const cache = createScanCache(s.length)
     let i = 0
     while (i < s.length) {
       const c = s[i]!
@@ -1451,7 +1529,7 @@ class InlineParser {
         emit({ kind: 'tab' })
         i++
       } else if (c === '`') {
-        const [start, stop, end] = codeSpanEnd(s, i)
+        const [start, stop, end] = codeSpanEnd(s, i, cache)
         if (start < 0) {
           text += s.slice(i, end)
           i = end
@@ -1462,7 +1540,7 @@ class InlineParser {
         emit({ kind: 'code', text: content })
         i = end
       } else if (c === '$' && d2) {
-        const r = this.math(s, i)
+        const r = this.math(s, i, cache)
         if (r) {
           emit(r[0])
           i = r[1]
@@ -1471,7 +1549,7 @@ class InlineParser {
         text += c
         i++
       } else if (c === '!' && s[i + 1] === '[' && nested) {
-        const r = this.bracket(s, i, true, depth)
+        const r = this.bracket(s, i, true, depth, cache)
         if (r) {
           emit(r[0])
           i = r[1]
@@ -1480,7 +1558,7 @@ class InlineParser {
         text += c
         i++
       } else if (c === '[' && nested) {
-        const r = this.bracket(s, i, false, depth)
+        const r = this.bracket(s, i, false, depth, cache)
         if (r) {
           emit(r[0])
           i = r[1]
@@ -1514,7 +1592,7 @@ class InlineParser {
         text += c
         i++
       } else if ((c === '*' || c === '_') && nested) {
-        const r = this.emphasis(s, i, depth)
+        const r = this.emphasis(s, i, depth, cache)
         if (r) {
           emit(r[0])
           i = r[1]
@@ -1524,7 +1602,7 @@ class InlineParser {
         text += s.slice(i, i + n)
         i += n
       } else if ((c === '~' || c === '=') && nested) {
-        const r = this.pair(s, i, c, depth)
+        const r = this.pair(s, i, c, depth, cache)
         if (r) {
           emit(r[0])
           i = r[1]
@@ -1554,35 +1632,45 @@ class InlineParser {
     return mergeText(out)
   }
 
-  math(s: string, i: number): [Inline, number] | null {
+  math(s: string, i: number, cache?: InlineScanCache): [Inline, number] | null {
     if (s[i + 1] === '$') {
-      const end = s.indexOf('$$', i + 2) - (i + 2)
+      if (cache && i + 2 >= cache.noDisplayMathFrom) return null
+      const found = s.indexOf('$$', i + 2)
+      if (found < 0) {
+        if (cache) cache.noDisplayMathFrom = i + 2
+        return null
+      }
+      const end = found - (i + 2)
       if (end <= 0) return null
-      const content = trimSpace(s.slice(i + 2, i + 2 + end))
+      const content = trimSpace(s.slice(i + 2, found))
       if (content === '') return null
-      return [{ kind: 'math', text: content, field: 'display' }, i + 2 + end + 2]
+      return [{ kind: 'math', text: content, field: 'display' }, found + 2]
     }
     if (i + 1 >= s.length || isSpaceChar(s[i + 1])) return null
+    if (cache && i < cache.noInlineMathUntil) return null
     for (let j = i + 1; j < s.length; j++) {
       const ch = s[j]
       if (ch === '\\') j++
-      else if (ch === '\n') return null
-      else if (ch === '$') {
+      else if (ch === '\n') {
+        if (cache) cache.noInlineMathUntil = j
+        return null
+      } else if (ch === '$') {
         const next = s[j + 1]
         if (!isSpaceChar(s[j - 1]) && !(next !== undefined && next >= '0' && next <= '9')) return [{ kind: 'math', text: s.slice(i + 1, j) }, j + 1]
       }
     }
+    if (cache) cache.noInlineMathUntil = s.length
     return null
   }
 
-  bracket(s: string, i: number, image: boolean, depth: number): [Inline, number] | null {
+  bracket(s: string, i: number, image: boolean, depth: number, cache?: InlineScanCache): [Inline, number] | null {
     const open = image ? i + 1 : i
     const d2 = this.p.dialect >= 2
     if (!image && d2) {
       const m = footnoteRefPat.exec(s.slice(open))
       if (m) return [{ kind: 'footnoteRef', arg: m[1] }, open + m[0].length]
     }
-    const closeAt = bracketEnd(s, open)
+    const closeAt = bracketEnd(s, open, cache)
     if (closeAt < 0) return null
     const label = s.slice(open + 1, closeAt)
     const after = closeAt + 1
@@ -1697,14 +1785,14 @@ class InlineParser {
     return null
   }
 
-  emphasis(s: string, i: number, depth: number): [Inline, number] | null {
+  emphasis(s: string, i: number, depth: number, cache?: InlineScanCache): [Inline, number] | null {
     const c = s[i]!
     const r = runLength(s, i, c)
     if (c === '_' && alnumBefore(s, i)) return null
     for (const k of [3, 2, 1]) {
       if (r < k || i + k >= s.length || isSpaceChar(s[i + k])) continue
       if (r !== k && r !== 3) continue
-      const closeAt = findCloser(s, i + k, c, k)
+      const closeAt = findCloser(s, i + k, c, k, cache)
       if (closeAt < 0) continue
       const children = this.parse(s.slice(i + k, closeAt), depth + 1)
       let node: Inline
@@ -1716,9 +1804,12 @@ class InlineParser {
     return null
   }
 
-  pair(s: string, i: number, c: string, depth: number): [Inline, number] | null {
+  pair(s: string, i: number, c: string, depth: number, cache?: InlineScanCache): [Inline, number] | null {
     if (runLength(s, i, c) !== 2 || i + 2 >= s.length || isSpaceChar(s[i + 2])) return null
+    const fail = cache?.noPairFrom?.get(c)
+    if (fail !== undefined && i + 2 >= fail) return null
     let j = i + 2
+    let skippedCodeSpan = false
     while (j < s.length) {
       const ch = s[j]
       if (ch === '\\') {
@@ -1726,7 +1817,9 @@ class InlineParser {
         continue
       }
       if (ch === '`') {
-        j = codeSpanEnd(s, j)[2]
+        const span = codeSpanEnd(s, j, cache)
+        if (span[0] >= 0) skippedCodeSpan = true
+        j = span[2]
         continue
       }
       if (ch === c) {
@@ -1739,12 +1832,17 @@ class InlineParser {
       }
       j++
     }
+    if (cache && !skippedCodeSpan) (cache.noPairFrom ??= new Map()).set(c, i + 2)
     return null
   }
 }
 
-function findCloser(s: string, from: number, c: string, k: number): number {
+function findCloser(s: string, from: number, c: string, k: number, cache?: InlineScanCache): number {
+  const key = c + k
+  const fail = cache?.noCloserFrom?.get(key)
+  if (fail !== undefined && from >= fail) return -1
   let j = from
+  let skippedCodeSpan = false
   while (j < s.length) {
     const ch = s[j]
     if (ch === '\\') {
@@ -1752,7 +1850,9 @@ function findCloser(s: string, from: number, c: string, k: number): number {
       continue
     }
     if (ch === '`') {
-      j = codeSpanEnd(s, j)[2]
+      const span = codeSpanEnd(s, j, cache)
+      if (span[0] >= 0) skippedCodeSpan = true
+      j = span[2]
       continue
     }
     if (ch !== c) {
@@ -1768,6 +1868,7 @@ function findCloser(s: string, from: number, c: string, k: number): number {
     }
     j += r
   }
+  if (cache && !skippedCodeSpan) (cache.noCloserFrom ??= new Map()).set(key, from)
   return -1
 }
 

@@ -12,8 +12,10 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"edzet/internal/legacy"
@@ -43,11 +45,69 @@ func RenderSlidePNG(ctx context.Context, deck presentations.Deck, slideIndex int
 	if height <= 0 {
 		height = int(dh)
 	}
-	markup, err := BuildSlideHTML(deck, slideIndex, assetsDir, width, height)
+	markup, err := buildSlideHTMLCached(deck, slideIndex, assetsDir, width, height, map[string]string{})
 	if err != nil {
 		return nil, err
 	}
 	return renderHTMLToPNG(ctx, []byte(markup), width, height)
+}
+
+// RenderSlidesPNG renders multiple slides from deck to PNG bytes, sharing
+// in-memory media asset data URIs and reusing a single headless Chromium CDP
+// session across the batch instead of spawning a cold browser per slide.
+func RenderSlidesPNG(ctx context.Context, deck presentations.Deck, slideIndices []int, assetsDir string, width, height int) ([][]byte, error) {
+	if len(slideIndices) == 0 {
+		return nil, nil
+	}
+	deck.Normalize()
+	dw, dh := presentations.Dimensions(deck.Settings.Size)
+	if width <= 0 {
+		width = int(dw)
+	}
+	if height <= 0 {
+		height = int(dh)
+	}
+	for _, idx := range slideIndices {
+		if idx < 0 || idx >= len(deck.Slides) {
+			return nil, &model.Error{Code: model.ErrNotFound, Message: fmt.Sprintf("slide index %d out of range (deck has %d slides)", idx, len(deck.Slides))}
+		}
+	}
+	assetCache := make(map[string]string)
+	markups := make([]string, len(slideIndices))
+	for i, idx := range slideIndices {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		m, err := buildSlideHTMLCached(deck, idx, assetsDir, width, height, assetCache)
+		if err != nil {
+			return nil, err
+		}
+		markups[i] = m
+	}
+	if len(markups) == 1 {
+		png, err := renderHTMLToPNG(ctx, []byte(markups[0]), width, height)
+		if err != nil {
+			return nil, err
+		}
+		return [][]byte{png}, nil
+	}
+	if results, err := renderHTMLBatchCDP(ctx, markups, width, height); err == nil {
+		return results, nil
+	} else if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	results := make([][]byte, len(markups))
+	for i, m := range markups {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		png, err := renderHTMLToPNG(ctx, []byte(m), width, height)
+		if err != nil {
+			return nil, err
+		}
+		results[i] = png
+	}
+	return results, nil
 }
 
 // RasterizeSVGToPNG rasterizes raw SVG bytes into PNG at the requested width
@@ -82,6 +142,10 @@ func RasterizeSVGToPNG(ctx context.Context, svg []byte, width, height int) ([]by
 // Theme v2 roles, variants, backgrounds, typography, and layout elements.
 func BuildSlideHTML(deck presentations.Deck, slideIndex int, assetsDir string, width, height int) (string, error) {
 	deck.Normalize()
+	return buildSlideHTMLCached(deck, slideIndex, assetsDir, width, height, map[string]string{})
+}
+
+func buildSlideHTMLCached(deck presentations.Deck, slideIndex int, assetsDir string, width, height int, assetCache map[string]string) (string, error) {
 	if slideIndex < 0 || slideIndex >= len(deck.Slides) {
 		return "", &model.Error{Code: model.ErrNotFound, Message: fmt.Sprintf("slide index %d out of range", slideIndex)}
 	}
@@ -105,7 +169,7 @@ func BuildSlideHTML(deck presentations.Deck, slideIndex int, assetsDir string, w
 		els = deck.Resolved(slide)
 	}
 
-	bgCSS, scrimHTML := slideBackgroundCSS(theme, roles, slide, assetsDir)
+	bgCSS, scrimHTML := slideBackgroundCSS(theme, roles, slide, assetsDir, assetCache)
 	headingFont := fontStack(rt.Type.Heading, "system-ui, -apple-system, sans-serif")
 	bodyFont := fontStack(rt.Type.Body, "system-ui, -apple-system, sans-serif")
 
@@ -133,23 +197,27 @@ func BuildSlideHTML(deck presentations.Deck, slideIndex int, assetsDir string, w
 	}
 
 	for _, el := range els {
-		renderElementHTML(&b, el, theme, roles, headingFont, bodyFont, assetsDir)
+		renderElementHTML(&b, el, theme, roles, headingFont, bodyFont, assetsDir, assetCache)
 	}
 
 	b.WriteString("</div>\n</body>\n</html>\n")
 	return b.String(), nil
 }
 
+var builtInV2LayoutIDs = sync.OnceValue(func() map[string]bool {
+	layouts := presentations.BuiltInLayouts()
+	m := make(map[string]bool, len(layouts))
+	for _, l := range layouts {
+		m[l.ID] = true
+	}
+	return m
+})
+
 func isKnownV2Layout(name string, extra map[string]presentations.LayoutDef) bool {
 	if _, ok := extra[name]; ok {
 		return true
 	}
-	for _, l := range presentations.BuiltInLayouts() {
-		if l.ID == name {
-			return true
-		}
-	}
-	return false
+	return builtInV2LayoutIDs()[name]
 }
 
 func fontStack(sf *presentations.ScriptFont, fallback string) string {
@@ -166,7 +234,7 @@ func fontStack(sf *presentations.ScriptFont, fallback string) string {
 	return strings.Join(parts, ", ")
 }
 
-func slideBackgroundCSS(theme presentations.Theme, roles presentations.ResolvedRoles, slide presentations.Slide, assetsDir string) (string, string) {
+func slideBackgroundCSS(theme presentations.Theme, roles presentations.ResolvedRoles, slide presentations.Slide, assetsDir string, assetCache map[string]string) (string, string) {
 	bg := slide.EffectiveBackground()
 	if bg == nil {
 		return fmt.Sprintf("background: %s;", roles.Surface), ""
@@ -186,7 +254,7 @@ func slideBackgroundCSS(theme presentations.Theme, roles presentations.ResolvedR
 		return fmt.Sprintf("background: %s;", roles.Surface), ""
 	case "image":
 		css := fmt.Sprintf("background-color: %s;", roles.Surface)
-		if dataURI, ok := readAssetDataURI(assetsDir, bg.Src); ok {
+		if dataURI, ok := readAssetDataURICached(assetsDir, bg.Src, assetCache); ok {
 			fit := "cover"
 			if bg.Fit == "contain" {
 				fit = "contain"
@@ -209,7 +277,9 @@ func slideBackgroundCSS(theme presentations.Theme, roles presentations.ResolvedR
 	}
 }
 
-func renderElementHTML(b *strings.Builder, el presentations.Element, theme presentations.Theme, roles presentations.ResolvedRoles, headingFont, bodyFont, assetsDir string) {
+var slideFocus = regexp.MustCompile(`^(?:center|top|bottom|left|right|[0-9]{1,3}%)(?: (?:center|top|bottom|left|right|[0-9]{1,3}%))?$`)
+
+func renderElementHTML(b *strings.Builder, el presentations.Element, theme presentations.Theme, roles presentations.ResolvedRoles, headingFont, bodyFont, assetsDir string, assetCache map[string]string) {
 	style := fmt.Sprintf("left:%.1fpx;top:%.1fpx;width:%.1fpx;height:%.1fpx;", el.X, el.Y, el.W, el.H)
 	if el.Opacity > 0 && el.Opacity < 1 {
 		style += fmt.Sprintf("opacity:%.3f;", el.Opacity)
@@ -228,25 +298,6 @@ func renderElementHTML(b *strings.Builder, el presentations.Element, theme prese
 	}
 
 	switch el.Type {
-	case presentations.ElementShape:
-		fill := roles.SurfaceAlt
-		if el.Style != nil && el.Style.Fill != "" {
-			fill = presentations.ResolveColor(theme, roles, el.Style.Fill, roles.SurfaceAlt)
-		}
-		style += fmt.Sprintf("background:%s;", fill)
-		if el.Style != nil && el.Style.Stroke != "" {
-			stroke := presentations.ResolveColor(theme, roles, el.Style.Stroke, roles.Muted)
-			sw := el.Style.StrokeWidth
-			if sw <= 0 {
-				sw = 1
-			}
-			style += fmt.Sprintf("border:%.1fpx solid %s;", sw, stroke)
-		}
-		if el.Shape == "ellipse" {
-			style += "border-radius:9999px;"
-		}
-		fmt.Fprintf(b, `<div class="el el-shape" style="%s"></div>`+"\n", style)
-
 	case presentations.ElementLine:
 		stroke := roles.Muted
 		sw := 2.0
@@ -266,13 +317,17 @@ func renderElementHTML(b *strings.Builder, el presentations.Element, theme prese
 		} else if el.Frame == "rounded" && el.Radius == 0 {
 			style += "border-radius:12px;"
 		}
-		if dataURI, ok := readAssetDataURI(assetsDir, el.Src); ok {
+		if dataURI, ok := readAssetDataURICached(assetsDir, el.Src, assetCache); ok {
 			fit := "cover"
-			if el.Fit == "contain" {
-				fit = "contain"
+			if el.Fit == "contain" || el.Fit == "fill" {
+				fit = el.Fit
 			}
-			fmt.Fprintf(b, `<div class="el el-image" style="%s"><img src="%s" alt="%s" style="width:100%%;height:100%%;object-fit:%s;display:block;"></div>`+"\n",
-				style, dataURI, html.EscapeString(el.Alt), fit)
+			focus := "center"
+			if slideFocus.MatchString(el.Focus) {
+				focus = el.Focus
+			}
+			fmt.Fprintf(b, `<div class="el el-image" style="%s"><img src="%s" alt="%s" style="width:100%%;height:100%%;object-fit:%s;object-position:%s;display:block;"></div>`+"\n",
+				style, dataURI, html.EscapeString(el.Alt), fit, focus)
 		} else {
 			fmt.Fprintf(b, `<div class="el el-image" style="%sbackground:%s;display:flex;align-items:center;justify-content:center;color:%s;font-size:14px;">%s</div>`+"\n",
 				style, roles.SurfaceAlt, roles.Muted, html.EscapeString(el.Alt))
@@ -313,6 +368,29 @@ func renderElementHTML(b *strings.Builder, el presentations.Element, theme prese
 		b.WriteString(html.EscapeString(label))
 		b.WriteString("</div>\n")
 
+	case presentations.ElementShape:
+		fill := roles.SurfaceAlt
+		if el.Style != nil && el.Style.Fill != "" {
+			fill = presentations.ResolveColor(theme, roles, el.Style.Fill, roles.SurfaceAlt)
+		}
+		style += fmt.Sprintf("background:%s;", fill)
+		if el.Style != nil && el.Style.Stroke != "" {
+			stroke := presentations.ResolveColor(theme, roles, el.Style.Stroke, roles.Muted)
+			sw := el.Style.StrokeWidth
+			if sw <= 0 {
+				sw = 1
+			}
+			style += fmt.Sprintf("border:%.1fpx solid %s;", sw, stroke)
+		}
+		if el.Shape == "ellipse" {
+			style += "border-radius:9999px;"
+		}
+		if el.Text == "" {
+			fmt.Fprintf(b, `<div class="el el-shape" style="%s"></div>`+"\n", style)
+			return
+		}
+		style += "display:flex;align-items:center;justify-content:center;"
+		fallthrough
 	case presentations.ElementText:
 		color := roles.OnSurface
 		fontSize := 22.0
@@ -334,10 +412,13 @@ func renderElementHTML(b *strings.Builder, el presentations.Element, theme prese
 				weight = "700"
 				fontFam = headingFont
 			}
+			if pptFont.MatchString(el.Style.FontFamily) {
+				fontFam = "'" + el.Style.FontFamily + "', " + fontFam
+			}
 			if el.Style.Italic {
 				italic = "italic"
 			}
-			if el.Style.Fill != "" {
+			if el.Type == presentations.ElementText && el.Style.Fill != "" {
 				fill := presentations.ResolveColor(theme, roles, el.Style.Fill, "transparent")
 				style += fmt.Sprintf("background:%s;padding:12px;", fill)
 			}
@@ -347,7 +428,7 @@ func renderElementHTML(b *strings.Builder, el presentations.Element, theme prese
 			lineH = 1.65
 		}
 		style += fmt.Sprintf("color:%s;font-size:%.1fpx;text-align:%s;font-family:%s;font-weight:%s;font-style:%s;line-height:%.2f;",
-			color, fontSize, align, fontFam, weight, italic, lineH)
+			color, fontSize, align, html.EscapeString(fontFam), weight, italic, lineH)
 		fmt.Fprintf(b, `<div class="el el-text" dir="auto" style="%s">%s</div>`+"\n", style, renderSlideTextHTML(el.Text))
 	}
 }
@@ -391,16 +472,37 @@ func renderSlideTextHTML(text string) string {
 }
 
 func readAssetDataURI(assetsDir, src string) (string, bool) {
+	return readAssetDataURICached(assetsDir, src, nil)
+}
+
+func readAssetDataURICached(assetsDir, src string, cache map[string]string) (string, bool) {
 	if strings.TrimSpace(assetsDir) == "" || strings.TrimSpace(src) == "" {
 		return "", false
 	}
+	if cache != nil {
+		if cached, ok := cache[src]; ok {
+			return cached, cached != ""
+		}
+	}
 	if err := presentations.ValidateAssetPath(src); err != nil {
+		if cache != nil {
+			cache[src] = ""
+		}
 		return "", false
 	}
 	relPath := strings.TrimPrefix(path.Clean(src), "assets/")
 	fullPath := filepath.Join(assetsDir, filepath.FromSlash(relPath))
+	if info, err := os.Stat(fullPath); err != nil || info.Size() <= 0 || info.Size() > maxSlideAssetBytes {
+		if cache != nil {
+			cache[src] = ""
+		}
+		return "", false
+	}
 	data, err := os.ReadFile(fullPath)
 	if err != nil || len(data) == 0 || len(data) > maxSlideAssetBytes {
+		if cache != nil {
+			cache[src] = ""
+		}
 		return "", false
 	}
 	mime := "application/octet-stream"
@@ -416,7 +518,18 @@ func readAssetDataURI(assetsDir, src string) (string, bool) {
 	case ".svg":
 		mime = "image/svg+xml"
 	}
-	return "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(data), true
+	prefix := "data:" + mime + ";base64,"
+	var out strings.Builder
+	out.Grow(len(prefix) + base64.StdEncoding.EncodedLen(len(data)))
+	out.WriteString(prefix)
+	enc := base64.NewEncoder(base64.StdEncoding, &out)
+	_, _ = enc.Write(data)
+	_ = enc.Close()
+	uri := out.String()
+	if cache != nil {
+		cache[src] = uri
+	}
+	return uri, true
 }
 
 func renderHTMLToPNG(ctx context.Context, markup []byte, width, height int) ([]byte, error) {
@@ -510,6 +623,14 @@ func headlessBrowserEnv(dir string) []string {
 	return env
 }
 
+var headlessBrowserCache struct {
+	mu      sync.Mutex
+	key     string
+	path    string
+	err     error
+	expires time.Time
+}
+
 func findHeadlessBrowser() (string, error) {
 	if override := strings.TrimSpace(legacy.Getenv("PDF_BROWSER")); override != "" {
 		if !filepath.IsAbs(override) {
@@ -520,20 +641,45 @@ func findHeadlessBrowser() (string, error) {
 		}
 		return "", &model.Error{Code: model.ErrUnavailable, Message: "EDZET_PDF_BROWSER does not name an executable browser"}
 	}
+	cacheKey := os.Getenv("PATH")
+	now := time.Now()
+	headlessBrowserCache.mu.Lock()
+	if headlessBrowserCache.key == cacheKey && now.Before(headlessBrowserCache.expires) {
+		p, err := headlessBrowserCache.path, headlessBrowserCache.err
+		headlessBrowserCache.mu.Unlock()
+		return p, err
+	}
+	headlessBrowserCache.mu.Unlock()
+
+	var found string
 	for _, name := range headlessBrowserCommands() {
 		if p, err := exec.LookPath(name); err == nil && filepath.IsAbs(p) {
-			return p, nil
+			found = p
+			break
 		}
 	}
-	for _, p := range headlessBrowserPaths() {
-		if isExecutableFile(p) {
-			return p, nil
+	if found == "" {
+		for _, p := range headlessBrowserPaths() {
+			if isExecutableFile(p) {
+				found = p
+				break
+			}
 		}
 	}
-	return "", &model.Error{
-		Code:    model.ErrUnavailable,
-		Message: "Slide PNG rendering requires Google Chrome, Microsoft Edge, or Chromium installed locally (or set EDZET_PDF_BROWSER).",
+	var findErr error
+	if found == "" {
+		findErr = &model.Error{
+			Code:    model.ErrUnavailable,
+			Message: "Slide PNG rendering requires Google Chrome, Microsoft Edge, or Chromium installed locally (or set EDZET_PDF_BROWSER).",
+		}
 	}
+	headlessBrowserCache.mu.Lock()
+	headlessBrowserCache.key = cacheKey
+	headlessBrowserCache.path = found
+	headlessBrowserCache.err = findErr
+	headlessBrowserCache.expires = now.Add(30 * time.Second)
+	headlessBrowserCache.mu.Unlock()
+	return found, findErr
 }
 
 func headlessBrowserCommands() []string {

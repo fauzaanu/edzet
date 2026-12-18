@@ -278,7 +278,8 @@ test('sanitizeHeadHTML keeps inert meta and link tags and nothing else', () => {
 
 test('Go sanitizes head tags again and the hook is one Edzet fires', () => {
   const html = read('../../internal/export/html.go')
-  assert.match(html, /HeadTags:\s+template\.HTML\(SanitizeHeadHTML\(headHTML\)\)/)
+  assert.match(html, /sanitizedHead\s*=\s*SanitizeHeadHTML\(headHTML\)/)
+  assert.match(html, /HeadTags:\s+template\.HTML\(sanitizedHead\)/)
   const policy = html.indexOf('Content-Security-Policy'), slot = html.indexOf('{{if .HeadTags}}')
   assert.ok(policy > 0 && slot > policy && slot < html.indexOf('</head>'), 'plugin head tags come after the page policy, inside the head')
   assert.match(read('../../internal/desktop/exports.go'), /HeadHTML: headHTML/)

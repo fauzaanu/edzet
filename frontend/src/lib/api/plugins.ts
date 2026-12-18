@@ -172,21 +172,28 @@ export function netCancel(session: string, requestId: string) {
  */
 export async function* readNetFrames(body: ReadableStream<Uint8Array>, signal?: AbortSignal): AsyncGenerator<Uint8Array, void, void> {
   const reader = body.getReader()
-  let buffer = new Uint8Array(0)
+  let buf: Uint8Array = new Uint8Array(0)
+  let offset = 0
+  let len = 0
+  let owned = false
   try {
     for (;;) {
-      while (buffer.length >= 5) {
-        const size = new DataView(buffer.buffer, buffer.byteOffset + 1, 4).getUint32(0)
-        if (buffer.length < 5 + size) break
-        const kind = buffer[0]
-        const payload = buffer.slice(5, 5 + size)
-        buffer = buffer.subarray(5 + size)
+      while (len - offset >= 5) {
+        const size = ((buf[offset + 1] << 24) | (buf[offset + 2] << 16) | (buf[offset + 3] << 8) | buf[offset + 4]) >>> 0
+        if (len - offset < 5 + size) break
+        const kind = buf[offset]
+        const start = offset + 5
+        const end = start + size
+        // Owned growable buffers may be compacted/overwritten on subsequent reads, so slice them;
+        // unowned stream chunks are never mutated in place, so subarray is zero-copy.
+        const payload = owned ? buf.slice(start, end) : buf.subarray(start, end)
+        offset = end
         if (kind === 0x64) {
           if (payload.length) yield payload
           continue
         }
-        const end = JSON.parse(new TextDecoder().decode(payload)) as { ok?: boolean; error?: string }
-        if (end.error) throw new PluginNetError(end.error, 'stream', 0)
+        const meta = JSON.parse(new TextDecoder().decode(payload)) as { ok?: boolean; error?: string }
+        if (meta.error) throw new PluginNetError(meta.error, 'stream', 0)
         return
       }
       let chunk: ReadableStreamReadResult<Uint8Array>
@@ -200,10 +207,31 @@ export async function* readNetFrames(body: ReadableStream<Uint8Array>, signal?: 
         if (signal?.aborted) throw aborted()
         throw new PluginNetError('The stream was interrupted.', 'stream', 0)
       }
-      const joined = new Uint8Array(buffer.length + chunk.value.length)
-      joined.set(buffer)
-      joined.set(chunk.value, buffer.length)
-      buffer = joined
+      const incoming = chunk.value
+      const avail = len - offset
+      if (avail === 0) {
+        buf = incoming
+        offset = 0
+        len = incoming.length
+        owned = false
+      } else if (owned && len + incoming.length <= buf.length) {
+        buf.set(incoming, len)
+        len += incoming.length
+      } else if (owned && avail + incoming.length <= buf.length) {
+        buf.copyWithin(0, offset, len)
+        buf.set(incoming, avail)
+        offset = 0
+        len = avail + incoming.length
+      } else {
+        const needed = avail + incoming.length
+        const next = new Uint8Array(Math.max(buf.length * 2, needed, 4096))
+        next.set(buf.subarray(offset, len), 0)
+        next.set(incoming, avail)
+        buf = next
+        offset = 0
+        len = needed
+        owned = true
+      }
     }
   } finally {
     void reader.cancel().catch(() => undefined)
@@ -230,11 +258,13 @@ async function* readSocketEvents(body: ReadableStream<Uint8Array>): AsyncGenerat
       const chunk = await reader.read()
       if (chunk.done) return
       pending += decoder.decode(chunk.value, { stream: true })
-      for (let end = pending.indexOf('\n'); end >= 0; end = pending.indexOf('\n')) {
-        const line = pending.slice(0, end).trim()
-        pending = pending.slice(end + 1)
+      let pos = 0
+      for (let end = pending.indexOf('\n', pos); end >= 0; end = pending.indexOf('\n', pos)) {
+        const line = pending.slice(pos, end).trim()
+        pos = end + 1
         if (line) yield JSON.parse(line) as NetWireSocketEvent
       }
+      if (pos > 0) pending = pending.slice(pos)
     }
   } finally {
     void reader.cancel().catch(() => undefined)

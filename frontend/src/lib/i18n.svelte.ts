@@ -8,7 +8,7 @@ const messages = {
   importDocument: "Import",
   importReadFailed: "Could not read the file",
   importFileType: "This file type cannot be imported",
-  importFileTooLarge: "File exceeds 16 MiB",
+  importFileTooLarge: "File exceeds 64 MiB",
   files: "Files",
   benchmark: "Benchmark",
   benchmarkTitle: "Benchmark",

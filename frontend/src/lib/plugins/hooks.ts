@@ -21,8 +21,8 @@ export interface HookFailure {
 
 export interface HooksOptions {
   onError?: (failure: HookFailure) => void
-  /** Called after a callback is added or removed. */
-  onChange?: () => void
+  /** Called after a callback is added or removed, with the affected hook names. */
+  onChange?: (changed?: readonly string[]) => void
 }
 
 /** The hooks Edzet itself fires. Other names stay usable between plugins. */
@@ -220,10 +220,17 @@ export class Hooks {
   /** Removes every action and filter one plugin registered. Returns the count. */
   removeAllForPlugin(owner: string): number {
     let removed = 0
+    const changed = new Set<string>()
     for (const table of [this.actions, this.filters]) {
-      for (const name of [...table.keys()]) removed += this.remove(table, name, entry => entry.owner === owner, false)
+      for (const name of [...table.keys()]) {
+        const count = this.remove(table, name, entry => entry.owner === owner, false)
+        if (count > 0) {
+          removed += count
+          changed.add(name)
+        }
+      }
     }
-    if (removed) this.options.onChange?.()
+    if (removed) this.options.onChange?.([...changed])
     return removed
   }
 
@@ -259,7 +266,7 @@ export class Hooks {
     let index = entries.length
     while (index > 0 && entries[index - 1].priority > priority) index--
     table.set(name, [...entries.slice(0, index), entry, ...entries.slice(index)])
-    this.options.onChange?.()
+    this.options.onChange?.([name])
     if (owner !== coreOwner && !KNOWN_HOOKS.has(name)) {
       unknownSink({ owner, hook: name, kind: table === this.actions ? 'action' : 'filter' })
     }
@@ -279,7 +286,7 @@ export class Hooks {
     if (!removed) return 0
     if (kept.length) table.set(name, kept)
     else table.delete(name)
-    if (notify) this.options.onChange?.()
+    if (notify) this.options.onChange?.([name])
     return removed
   }
 

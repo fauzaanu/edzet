@@ -184,6 +184,7 @@ func BenchmarkManagerEnabledSkills(b *testing.B) {
 		writeDiskSkill(b, filepath.Join(dir, userSkillsDir), fmt.Sprintf("user-skill-%02d", i), "User skill")
 		writeDiskSkill(b, filepath.Join(vault, ".edzet", "skills"), fmt.Sprintf("vault-skill-%02d", i), "Vault skill")
 	}
+	want := 40 + len(builtins().names)
 	run := func(b *testing.B, cached bool) {
 		m := NewManager(dir, func() string { return vault }, nil)
 		b.ReportAllocs()
@@ -194,8 +195,8 @@ func BenchmarkManagerEnabledSkills(b *testing.B) {
 				m.mu.Unlock()
 			}
 			list, err := m.EnabledSkills()
-			if err != nil || len(list) != 45 {
-				b.Fatalf("EnabledSkills = %d, %v", len(list), err)
+			if err != nil || len(list) != want {
+				b.Fatalf("EnabledSkills = %d, want %d, %v", len(list), want, err)
 			}
 		}
 	}

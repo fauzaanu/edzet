@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"edzet/internal/canvas"
 	"edzet/internal/model"
 	"edzet/internal/store"
 	"edzet/internal/vault"
@@ -243,5 +244,78 @@ func TestListProjectDocumentsMatchesPerFolderListings(t *testing.T) {
 	}
 	if empty, err := w.ListProjectDocuments(ctx, other.ID); err != nil || len(empty) != 0 {
 		t.Fatalf("another project lists %d documents: %v", len(empty), err)
+	}
+}
+
+func TestCanvasMediaOrphanProtectionAndForceDelete(t *testing.T) {
+	w, project := mediaWorkspace(t)
+	ctx := t.Context()
+
+	cardImg, err := w.ImportMediaBytes("board-photo.png", "aW1hZ2U=")
+	if err != nil {
+		t.Fatal(err)
+	}
+	posterImg, err := w.ImportMediaBytes("video-poster.jpg", "cG9zdGVy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	frameBg, err := w.ImportMediaBytes("frame-bg.png", "YmFja2dyb3VuZA==")
+	if err != nil {
+		t.Fatal(err)
+	}
+	orphanImg, err := w.ImportMediaBytes("unused.png", "dW51c2Vk")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	board, err := w.CreateCanvas(ctx, project, nil, "Media Board")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = w.ApplyCanvasOps(ctx, board.ID, board.Version, "media-refs", []canvas.Op{
+		{Op: canvas.OpAddObject, Object: &canvas.Object{
+			ID: "f_bg", Type: canvas.TypeFrame, X: 0, Y: 0, Width: 500, Height: 400, Title: "Gallery", Background: frameBg,
+		}},
+		{Op: canvas.OpAddObject, Object: &canvas.Object{
+			ID: "c_img", Type: canvas.TypeCard, X: 20, Y: 20, Width: 200, Height: 160,
+			CardKind: canvas.CardMedia, Asset: cardImg, Title: "Board Photo",
+			Target: &canvas.CardTarget{MediaKind: "image", Poster: posterImg},
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// All three canvas-referenced media files must be non-orphan and list board.ID.
+	items, err := w.ListMedia(ctx)
+	if err != nil || len(items) != 4 {
+		t.Fatalf("ListMedia = %+v, err=%v", items, err)
+	}
+	byPath := map[string]model.MediaItem{}
+	for _, item := range items {
+		byPath[item.Path] = item
+	}
+	for _, referenced := range []string{cardImg, posterImg, frameBg} {
+		item := byPath[referenced]
+		if item.Orphan || !slices.Contains(item.DocumentIDs, board.ID) {
+			t.Fatalf("referenced canvas media %s marked orphan or missing board: %+v", referenced, item)
+		}
+		if err := w.DeleteMedia(ctx, referenced, false); !errors.Is(err, model.ErrConflict) {
+			t.Fatalf("DeleteMedia(%s, force=false) = %v, want ErrConflict", referenced, err)
+		}
+	}
+	if !byPath[orphanImg].Orphan {
+		t.Fatalf("unused media %s should be orphan: %+v", orphanImg, byPath[orphanImg])
+	}
+
+	// Forced deletion removes file and leaves card repairable as missing_source.
+	if err := w.DeleteMedia(ctx, cardImg, true); err != nil {
+		t.Fatalf("DeleteMedia(force=true) failed: %v", err)
+	}
+	prev, err := w.ResolveCardPreview(ctx, board.ID, canvas.Object{
+		ID: "c_img", Type: canvas.TypeCard, CardKind: canvas.CardMedia, Asset: cardImg,
+	})
+	if err != nil || prev.Status != CardStatusMissingSource {
+		t.Fatalf("preview after forced media delete = %+v, err=%v", prev, err)
 	}
 }

@@ -23,6 +23,9 @@ type fileState struct {
 	css       bool
 	layout    bool
 	direction model.DocumentDirection
+	// selfWritten marks an exact stat recorded from Edzet's own atomic write,
+	// so WatchVault does not re-read Edzet's own save inside racyWindow.
+	selfWritten bool
 }
 
 // vaultSnapshot is the open folder as one sync found it.
@@ -89,13 +92,16 @@ func (w *Workspace) scanVault(disk *vault.Disk, reuse bool) (entries []scannedEn
 	same := previous != nil && len(previous.files) == len(metas)
 	racyAfter := taken - int64(racyWindow)
 	for _, meta := range metas {
+		var old *fileState
 		if previous != nil {
-			if old := previous.files[meta.Path]; old == nil || old.meta != meta {
+			old = previous.files[meta.Path]
+			if old == nil || old.meta != meta {
 				same = false
 			}
 		}
-		// A modification time ahead of the clock is never trusted.
-		if meta.ModTime >= racyAfter {
+		// A modification time ahead of the clock is never trusted, unless
+		// this exact stat was produced by Edzet's own write.
+		if meta.ModTime >= racyAfter && (old == nil || !old.selfWritten || old.meta != meta) {
 			next.racy = true
 		}
 	}

@@ -11,6 +11,7 @@ import (
 
 	"edzet/internal/model"
 	"edzet/internal/plugins"
+	"edzet/internal/presentations"
 	"edzet/internal/skills"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -264,6 +265,34 @@ func TestPresentationDesignSystemV2AndReadOnlyGrant(t *testing.T) {
 	if report.SlideCount != 2 {
 		t.Fatalf("check_presentation: %+v", report)
 	}
+
+	// A custom cover can clip on a later slide, outside the create summary.
+	box := presentations.Element{ID: "headline", Type: "text", W: 620, H: 168, Text: "Edhuru\nPortal", Style: &presentations.Style{FontSize: 78, Bold: true}}
+	var cover presentationResult
+	decode(search, &cover, "create_presentation", map[string]any{
+		"title": "Cover fit", "slides": []map[string]any{{"layout": "title", "title": "Overview"}, {"layout": "blank", "elements": []presentations.Element{box}}},
+	})
+	checkCover := func(wantClip bool) {
+		t.Helper()
+		var result presentations.CheckReport
+		decode(search, &result, "check_presentation", map[string]any{"id": cover.ID})
+		for _, f := range result.Findings {
+			if f.Code == "text_overflow" && f.SlideIndex == 1 && f.ElementID == box.ID {
+				if !wantClip || f.SlideID == "" || !strings.Contains(f.Message, "2 lines") || !strings.Contains(f.Suggestion, "px") {
+					t.Fatalf("unexpected fit result: %+v", f)
+				}
+				return
+			}
+		}
+		if wantClip {
+			t.Fatalf("missed clipping: %+v", result)
+		}
+	}
+	checkCover(true)
+	box.H = 320
+	var repaired slideResult
+	decode(search, &repaired, "set_slide", map[string]any{"id": cover.ID, "version": cover.Version, "number": 2, "elements": []presentations.Element{box}})
+	checkCover(false)
 
 	// 7. Read-only grant allows list_deck_designs, check_presentation, render_slide and blocks writes.
 	access, revoke := loop.Grant(t.Context(), true, nil, nil)

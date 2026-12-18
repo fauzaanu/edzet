@@ -76,7 +76,7 @@
   const availableHarnesses = $derived(
     new Set<HarnessId>(providers.filter(item => assistant.available(item.id)).map(item => item.id)),
   )
-  const sections = $derived(pickerSections(entriesByHarness, {
+  const sections = $derived(open ? pickerSections(entriesByHarness, {
     query,
     filter,
     favorites: modelPicker.favorites,
@@ -84,7 +84,7 @@
     picks: modelPicker.picks(),
     expanded,
     activeKey: active.harness && active.entry ? favoriteKey(active.harness, active.entry.baseId) : undefined,
-  }))
+  }) : [])
   const rows = $derived(sections.flatMap(section => section.rows))
   const rowIndex = $derived(new Map(rows.map((row, index) => [row.key, index])))
 
@@ -290,7 +290,10 @@
     const trigger = anchor
     panel.showPopover()
 
+    let raf = 0
+
     function position() {
+      // Batch all DOM reads before any style writes to avoid forced synchronous reflow.
       const rect = trigger.getBoundingClientRect()
       const edge = 8
       const gap = 6
@@ -303,20 +306,40 @@
         return
       }
 
+      // In chat the sheet takes the sidebar's own width and stays inside it; it never spills over the workspace.
+      const host = variant === 'chat' ? trigger.closest<HTMLElement>('.chat-sidebar, .bottom-chat')?.getBoundingClientRect() : undefined
+      const panelRect = panel.getBoundingClientRect()
+      const scrollHeight = panel.scrollHeight
+
       const below = bottom - rect.bottom - gap
       const above = rect.top - gap - edge
       const placeAbove = above >= 300 || above >= below
-      panel.style.maxHeight = Math.max(180, Math.min(480, placeAbove ? above : below)) + 'px'
-
-      // In chat the sheet takes the sidebar's own width and stays inside it; it never spills over the workspace.
-      const host = variant === 'chat' ? trigger.closest<HTMLElement>('.chat-sidebar, .bottom-chat')?.getBoundingClientRect() : undefined
-      if (host && host.width > 0) panel.style.width = Math.max(240, Math.min(host.width - 16, vw - 2 * edge)) + 'px'
-      const { width, height } = panel.getBoundingClientRect()
+      const maxH = Math.max(180, Math.min(480, placeAbove ? above : below))
+      const width = host && host.width > 0 ? Math.max(240, Math.min(host.width - 16, vw - 2 * edge)) : panelRect.width
+      const height = Math.min(scrollHeight || panelRect.height, maxH)
       const minLeft = host ? Math.max(edge, host.left + 8) : edge
       const maxLeft = Math.max(minLeft, (host ? Math.min(right, host.right - 8) : right) - width)
-      panel.style.left = Math.max(minLeft, Math.min(rect.right - width, maxLeft)) + 'px'
+      const left = Math.max(minLeft, Math.min(rect.right - width, maxLeft))
       const top = placeAbove ? rect.top - gap - height : rect.bottom + gap
-      panel.style.top = Math.max(edge, Math.min(top, bottom - height)) + 'px'
+      const clampedTop = Math.max(edge, Math.min(top, bottom - height))
+
+      panel.style.maxHeight = maxH + 'px'
+      if (host && host.width > 0) panel.style.width = Math.max(240, Math.min(host.width - 16, vw - 2 * edge)) + 'px'
+      panel.style.left = left + 'px'
+      panel.style.top = clampedTop + 'px'
+    }
+
+    function schedulePosition() {
+      if (raf) return
+      raf = requestAnimationFrame(() => {
+        raf = 0
+        position()
+      })
+    }
+
+    function onScroll(event: Event) {
+      if (event.target instanceof Node && panel.contains(event.target)) return
+      schedulePosition()
     }
 
     function outside(event: Event) {
@@ -331,19 +354,20 @@
       searchInput?.focus({ preventScroll: true })
     })
 
-    const observer = new ResizeObserver(position)
+    const observer = new ResizeObserver(schedulePosition)
     observer.observe(trigger)
     observer.observe(panel)
-    window.addEventListener('resize', position)
-    window.addEventListener('scroll', position, true)
+    window.addEventListener('resize', schedulePosition)
+    window.addEventListener('scroll', onScroll, true)
     document.addEventListener('pointerdown', outside, true)
     document.addEventListener('focusin', outside, true)
     document.addEventListener('keydown', handlePopoverKeydown, true)
 
     return () => {
+      if (raf) cancelAnimationFrame(raf)
       observer.disconnect()
-      window.removeEventListener('resize', position)
-      window.removeEventListener('scroll', position, true)
+      window.removeEventListener('resize', schedulePosition)
+      window.removeEventListener('scroll', onScroll, true)
       document.removeEventListener('pointerdown', outside, true)
       document.removeEventListener('focusin', outside, true)
       document.removeEventListener('keydown', handlePopoverKeydown, true)
@@ -486,7 +510,7 @@
 
     <!-- svelte-ignore a11y_no_static_element_interactions (Pointer movement only hides keyboard shortcut hints.) -->
     <div class="model-list" class:keyboard={keyboardNav} bind:this={listContainer} id={listId} role="listbox"
-      tabindex="-1" aria-label="Picks and models" onpointermove={() => { keyboardNav = false }}>
+      tabindex="-1" aria-label="Picks and models" onpointermove={() => { if (keyboardNav) keyboardNav = false }}>
       {#each sections as section (section.id)}
         <div class="section" role="group" aria-labelledby={`${listId}-head-${section.id}`}>
           <div class="section-head" id={`${listId}-head-${section.id}`}>{@render sectionHead(section)}</div>

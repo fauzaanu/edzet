@@ -1,7 +1,7 @@
 <script lang="ts">
-  import { onMount, tick } from 'svelte'
+  import { onDestroy, onMount, tick } from 'svelte'
   import { RotateCcw, Search, X } from '@lucide/svelte'
-  import { appearance } from '../appearance/index.svelte'
+  import { appearance, loadAppearanceCatalog } from '../appearance/index.svelte'
   import { settings } from '../stores/settings.svelte'
   import { studioViewToggleId } from '../studioView'
   import AppearanceBasics from './AppearanceBasics.svelte'
@@ -25,7 +25,7 @@
   let content: HTMLDivElement
   let heading: HTMLHeadingElement
   const search = $derived(query.trim().toLowerCase().split(/\s+/).filter(Boolean))
-  const modified = $derived(controls.filter(c => appearance.modified(c.id)))
+  const modified = $derived(appearance.modifiedControls)
   const available = $derived(controls.filter(c => category(c) === section))
   const groups = $derived([...new Set(available.map(c => c.group))].sort())
   const matches = $derived(search.length
@@ -33,13 +33,53 @@
     : section === changed ? modified : group ? available.filter(c => c.group === group) : available)
   const visible = $derived(matches.slice(0, limit))
   const basics = $derived(!search.length ? section === general
-    : search.every(word => 'theme color accent interface font light dark system projects active inactive cards'.includes(word)))
+    : search.every(word => 'theme color accent interface font light dark system file browser files projects active inactive cards sidebar position left right dock'.includes(word)))
   const writing = $derived(!search.length ? section === general
     : search.every(word => 'writing editor font size english dhivehi line height'.includes(word)))
 
+  let sliderRaf = 0
+  let pendingSlider: { id: string; value: number } | undefined
+
+  function flushSlider(saveNow = false) {
+    if (sliderRaf) {
+      cancelAnimationFrame(sliderRaf)
+      sliderRaf = 0
+    }
+    const next = pendingSlider
+    pendingSlider = undefined
+    if (next) appearance.set(next.id, next.value, saveNow ? undefined : { deferSave: true })
+    else if (saveNow) appearance.flush()
+  }
+
+  function onSliderInput(id: string, value: number) {
+    pendingSlider = { id, value }
+    if (!sliderRaf) {
+      sliderRaf = requestAnimationFrame(() => {
+        sliderRaf = 0
+        const next = pendingSlider
+        pendingSlider = undefined
+        if (next) appearance.set(next.id, next.value, { deferSave: true })
+      })
+    }
+  }
+
+  function onSliderCommit(id: string, value: number) {
+    if (sliderRaf) {
+      cancelAnimationFrame(sliderRaf)
+      sliderRaf = 0
+    }
+    pendingSlider = undefined
+    appearance.set(id, value)
+  }
+
   onMount(() => {
+    void loadAppearanceCatalog()
     void settings.loadSystemFonts()
     if (!document.activeElement?.matches('input, textarea, [contenteditable]')) heading.focus({ preventScroll: true })
+  })
+
+  onDestroy(() => {
+    flushSlider(true)
   })
 
   function select(next: string, text = '', area = '') {
@@ -54,6 +94,7 @@
 
   // Follow an agent's change without moving keyboard focus out of chat.
   export async function reveal(id: string) {
+    await loadAppearanceCatalog()
     const control = controls.find(c => c.id === id)
     select(control ? category(control) : general, '', control?.group)
     if (control) limit = Math.max(batch, matches.indexOf(control) + 1)
@@ -150,7 +191,8 @@
           <div class="control" data-preference={control.id} class:focused={target === control.id}>
             <label for={prefix + control.id} title={control.id}>{control.label}</label>
             <input type="range" aria-label={label} min={control.min} max={control.max} step={control.step}
-              {value} oninput={event => appearance.set(control.id, event.currentTarget.valueAsNumber)} />
+              {value} oninput={event => onSliderInput(control.id, event.currentTarget.valueAsNumber)}
+              onchange={event => onSliderCommit(control.id, event.currentTarget.valueAsNumber)} />
             <div class="number">
               <input id={prefix + control.id} type="number" min={control.min} max={control.max} step={control.step}
                 {value} onchange={event => commit(event.currentTarget, control)}

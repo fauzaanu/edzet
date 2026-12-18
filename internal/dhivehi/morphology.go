@@ -1,6 +1,9 @@
 package dhivehi
 
-import "strings"
+import (
+	"strings"
+	"unicode/utf8"
+)
 
 // IsThaanaConsonant reports whether r is a Thaana consonant (U+0780..U+07A5 or U+07B1 ޱ).
 func IsThaanaConsonant(r rune) bool {
@@ -108,8 +111,8 @@ var mergedSuffixes = []mergedSuffix{
 }
 
 func endsWithThaanaConsonant(s string) bool {
-	runes := []rune(s)
-	return len(runes) > 0 && IsThaanaConsonant(runes[len(runes)-1])
+	r, _ := utf8.DecodeLastRuneInString(s)
+	return r != utf8.RuneError && IsThaanaConsonant(r)
 }
 
 // stripOnce generates one-step candidate stems by stripping a single clitic or suffix.
@@ -120,19 +123,17 @@ func stripOnce(word string) []string {
 			stem := strings.TrimSuffix(word, suf)
 			if CountThaanaConsonants(stem) >= 2 {
 				out = append(out, stem)
-				// If stem ends with consonant + ު (e.g. ފޮތު from ފޮތުގައި), try ް.
-				runes := []rune(stem)
-				if len(runes) >= 2 && runes[len(runes)-1] == 'ު' && IsThaanaConsonant(runes[len(runes)-2]) {
-					restored := string(runes[:len(runes)-1]) + "ް"
-					if CountThaanaConsonants(restored) >= 2 {
-						out = append(out, restored)
-					}
-				}
-				// If stem ends with ޭ (e.g. މާލޭ from މާލޭގައި), try ެ.
-				if len(runes) >= 2 && runes[len(runes)-1] == 'ޭ' && IsThaanaConsonant(runes[len(runes)-2]) {
-					restored := string(runes[:len(runes)-1]) + "ެ"
-					if CountThaanaConsonants(restored) >= 2 {
-						out = append(out, restored)
+				last, lastSize := utf8.DecodeLastRuneInString(stem)
+				if last == 'ު' || last == 'ޭ' {
+					prefix := stem[:len(stem)-lastSize]
+					if prev, _ := utf8.DecodeLastRuneInString(prefix); prev != utf8.RuneError && IsThaanaConsonant(prev) {
+						if last == 'ު' {
+							// If stem ends with consonant + ު (e.g. ފޮތު from ފޮތުގައި), try ް.
+							out = append(out, prefix+"ް")
+						} else {
+							// If stem ends with ޭ (e.g. މާލޭ from މާލޭގައި), try ެ.
+							out = append(out, prefix+"ެ")
+						}
 					}
 				}
 			}

@@ -557,15 +557,15 @@ func (m *Manager) ProviderCallTool(ctx context.Context, callID, name string, arg
 // ProviderSecrets returns the secret values a plugin stores, so the AI runner
 // can keep them out of replies, tool arguments and errors. They never leave Go.
 func (m *Manager) ProviderSecrets(pluginID string) []string {
-	store := m.Secrets()
-	store.Redactor(pluginID) // loads the recorded values
-	store.mu.Lock()
-	defer store.mu.Unlock()
-	var values []string
-	for _, key := range store.keys[pluginID] {
-		if value := store.values[pluginID][key]; len(value) >= minRedactLength {
-			values = append(values, value)
-		}
-	}
+	values, _ := m.Secrets().Values(pluginID)
 	return values
+}
+
+// ProviderSecretsVersion returns a monotonic counter bumped whenever any plugin
+// secret changes, allowing callers to cache derived redactors safely.
+func (m *Manager) ProviderSecretsVersion() uint64 {
+	if m == nil {
+		return 0
+	}
+	return m.Secrets().Version()
 }

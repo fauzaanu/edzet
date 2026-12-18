@@ -4,6 +4,7 @@
   import { ChevronsLeft, ChevronsRight, Ellipsis, FileDown, FileCog, Globe, History, Gauge, Palette, Settings, Smartphone, SmartphoneNfc, WifiOff, PanelLeftOpen, Puzzle, Redo2, RotateCcw, Undo2 } from '@lucide/svelte'
   import { browserFeature } from '../browser/feature.svelte'
   import { browserStore } from '../stores/browser.svelte'
+  import { canvasStatus } from '../canvas/canvasStatus.svelte'
   import { editor } from '../stores/editor.svelte'
   import { historyPreview } from '../stores/historyPreview.svelte'
   import { phone } from '../stores/phone.svelte'
@@ -24,12 +25,10 @@
   import UpdateButton from '../updater/UpdateButton.svelte'
   import { updates } from '../updater/updates.svelte'
   import { lazy } from '../lazy.svelte'
-  import ExportOptions from '../popovers/ExportOptions.svelte'
-  import HistoryOptions from '../popovers/HistoryOptions.svelte'
-  import MoreOptions, { type ToolPanel } from '../popovers/MoreOptions.svelte'
+  import type { ToolPanel } from '../popovers/MoreOptions.svelte'
 
   export type Panel = ToolPanel | 'mcp'
-  let { toolsExpanded = $bindable(false), toolWidth, toolsOpen = false, onopen, onphone, onreview, onmailmerge, active: textOpen, deck = false, sheet = false, page = '', studioView, studioViewTitle, ontoggleplugins, ontoggleappearance, ontogglebenchmark, ontogglebrowser, onexported }: {
+  let { toolsExpanded = $bindable(false), toolWidth, toolsOpen = false, onopen, onphone, onreview, onmailmerge, active: textOpen, deck = false, sheet = false, canvas = false, page = '', studioView, studioViewTitle, ontoggleplugins, ontoggleappearance, ontogglebenchmark, ontogglebrowser, onexported, oncanvasexport, oncanvasundo, oncanvasredo }: {
     toolsExpanded?: boolean
     toolWidth: number
     toolsOpen?: boolean
@@ -43,6 +42,8 @@
     deck?: boolean
     /** A spreadsheet is open: the grid saves itself and reports its state here. */
     sheet?: boolean
+    /** A canvas board is open: it manages its own save state, undo/redo, and export. */
+    canvas?: boolean
     /** A plugin's workspace tab or page fills the canvas: its title stands in for the file name. */
     page?: string
     /** The studio view (Plugins, Benchmark) filling the canvas, and the title it shows here in place of the file name. */
@@ -53,14 +54,18 @@
     ontogglebenchmark: () => void
     ontogglebrowser?: () => void
     onexported: (file: { path: string; filename: string }) => void
+    oncanvasexport?: () => void
+    oncanvasundo?: () => void
+    oncanvasredo?: () => void
   } = $props()
   // Document tools step aside while a studio view fills the canvas.
   const studioOpen = $derived(!!studioView)
   const active = $derived(textOpen && !studioOpen)
-  // A deck has history and an outline too; a spreadsheet keeps its own tools.
+  const canvasOpen = $derived(canvas && !studioOpen)
+  // A deck has history and an outline too; a spreadsheet and canvas keep their own tools.
   const documentShown = $derived((textOpen || deck) && !studioOpen)
   // History is available for the file in the editor.
-  const titleShown = $derived((textOpen || deck || sheet) && !studioOpen && !!studio.document)
+  const titleShown = $derived((textOpen || deck || sheet || canvas) && !studioOpen && !!studio.document)
   const browserActive = $derived(browserFeature.enabled && browserFeature.workspaceTabOpen && !!browserStore.activeFile && !studioOpen)
   const docked = $derived(layout.visible('files'))
   const onRight = $derived(layout.isRight('files'))
@@ -69,7 +74,7 @@
   const working = $derived(!docked && aiDocument ? presence.workingFiles(studio.projectId).get(aiDocument) : undefined)
   const writingLocked = $derived(active && presence.locking(editor.draft?.document.id).length > 0)
   const editDisabled = $derived(editor.pagesView || studio.switching || editor.locked || writingLocked)
-  const fileTitle = $derived(studio.document?.title || (sheet ? 'Untitled spreadsheet' : t('untitled')))
+  const fileTitle = $derived(studio.document?.title || (sheet ? 'Untitled spreadsheet' : canvas ? 'Untitled canvas' : t('untitled')))
 
   /** Reopens the collapsed Files sidebar and hands focus to its own collapse button. */
   async function showFiles() {
@@ -82,7 +87,10 @@
   let notice = $state('')
   let exportFailed = $state(false)
   let noticeTimer: ReturnType<typeof setTimeout>
-  // The version preview and its diff load on first use.
+  // The popovers and version preview load on first use.
+  const exportOptions = lazy(() => import('../popovers/ExportOptions.svelte'))
+  const historyOptions = lazy(() => import('../popovers/HistoryOptions.svelte'))
+  const moreOptions = lazy(() => import('../popovers/MoreOptions.svelte'))
   const snapshotPreview = lazy(() => import('./SnapshotPreview.svelte'))
   let previewBusy = $state(false)
   let previewError = $state('')
@@ -188,8 +196,8 @@
 
   const visibleButtons = $derived(plugins.mastheadButtons.filter(button => plugins.isVisible(button)))
   // A view is offered for the open item, in the modes it names (Docs unless it says otherwise).
-  const itemOpen = $derived((textOpen || deck || sheet) && !studioOpen)
-  const itemMode = $derived(deck ? 'presentations' as const : sheet ? 'spreadsheets' as const : 'documents' as const)
+  const itemOpen = $derived((textOpen || deck || sheet || canvas) && !studioOpen)
+  const itemMode = $derived(deck ? 'presentations' as const : sheet ? 'spreadsheets' as const : canvas ? 'canvases' as const : 'documents' as const)
   const visibleViews = $derived(itemOpen
     ? plugins.documentViews.filter(view => plugins.offeredIn(view, itemMode) && plugins.isVisible(view)) : [])
 
@@ -209,24 +217,35 @@
 
 {#snippet exportMenu(compact = false)}
   {#if active}
-    <Popover label={t('export')} title={t('exportFormats')} triggerClass={compact ? 'icon ghost quick-export' : 'export-trigger'} disabled={studio.switching} width="16rem">
+    <Popover label={t('export')} title={t('exportFormats')} triggerClass={compact ? 'icon ghost quick-export' : 'export-trigger'} disabled={studio.switching} width="16rem"
+      onopen={() => void exportOptions.load()}>
       {#snippet trigger()}<FileDown size={compact ? 16 : 14} strokeWidth={1.75} />{#if !compact}{t('export')}{:else if docked}<span class="action-label">{t('export')}</span>{/if}{/snippet}
       {#snippet children(close)}
-        <ExportOptions onexport={format => void runExport(close, format)}
-          onpluginexport={format => void runExport(close, format)}
-          showMailMerge={active && !deck && !sheet && !!onmailmerge}
-          onmailmerge={onmailmerge ? () => void openMailMerge(close) : undefined} />
+        {#if exportOptions.component}
+          <exportOptions.component onexport={format => void runExport(close, format)}
+            onpluginexport={format => void runExport(close, format)}
+            showMailMerge={active && !deck && !sheet && !!onmailmerge}
+            onmailmerge={onmailmerge ? () => void openMailMerge(close) : undefined} />
+        {/if}
       {/snippet}
     </Popover>
+  {:else if canvasOpen && oncanvasexport}
+    <button type="button" class={compact ? 'icon ghost quick-export' : 'export-trigger'} aria-label={t('export')} title="Export JSON Canvas (.canvas)"
+      disabled={studio.switching} onclick={() => oncanvasexport()}>
+      <FileDown size={compact ? 16 : 14} strokeWidth={1.75} />{#if !compact}{t('export')}{:else if docked}<span class="action-label">{t('export')}</span>{/if}
+    </button>
   {/if}
 {/snippet}
 
 {#snippet historyMenu(inRail = false)}
   {#if titleShown}
     {#key studio.document?.id}
-      <Popover label={t('history')} triggerClass="icon ghost quick-history" disabled={studio.switching || writingLocked} width="23.5rem">
+      <Popover label={t('history')} triggerClass="icon ghost quick-history" disabled={studio.switching || writingLocked} width="23.5rem"
+        onopen={() => void historyOptions.load()}>
         {#snippet trigger()}<History size={16} strokeWidth={1.75} />{#if inRail}<span class="action-label">History</span>{/if}{/snippet}
-        {#snippet children(close)}<HistoryOptions onclose={close} />{/snippet}
+        {#snippet children(close)}
+          {#if historyOptions.component}<historyOptions.component onclose={close} />{/if}
+        {/snippet}
       </Popover>
     {/key}
   {/if}
@@ -267,10 +286,10 @@
         <bdi class="file-title" dir="auto" title={fileTitle}>{fileTitle}</bdi>
       {/if}
       {#if browserActive || titleShown}
-        <FileSaveStatus browser={browserActive} {sheet} {onreview} />
+        <FileSaveStatus browser={browserActive} {sheet} {canvas} {onreview} />
       {/if}
       {#if working && aiDocument}
-        <AIIndicator documentId={aiDocument} run={working} noun={browserActive ? 'browser workspace' : sheet ? 'spreadsheet' : deck ? 'presentation' : 'document'} />
+        <AIIndicator documentId={aiDocument} run={working} noun={browserActive ? 'browser workspace' : sheet ? 'spreadsheet' : deck ? 'presentation' : canvas ? 'canvas' : 'document'} />
       {/if}
     </div>
   {/if}
@@ -349,17 +368,28 @@
         title={t('benchmarkOpenTitle')} onclick={ontogglebenchmark}>
         <Gauge size={16} strokeWidth={1.75} />{#if docked}<span class="action-label">{t('benchmark')}</span>{/if}
       </button>
-      <Popover label={t('moreTools')} triggerClass="icon ghost workspace-more" width="19rem">
+      <Popover label={t('moreTools')} triggerClass="icon ghost workspace-more" width="19rem"
+        onopen={() => void moreOptions.load()}>
         {#snippet trigger()}<Ellipsis size={16} strokeWidth={1.75} />{#if docked}<span class="action-label">More</span>{/if}{/snippet}
         {#snippet children(close)}
           {#if active && !toolsOpen}
             <div class="edit-tools">{@render editingCommands(close, false)}</div>
             <hr class="popover-divider" />
+          {:else if canvasOpen && (oncanvasundo || oncanvasredo)}
+            <div class="edit-tools">
+              <button type="button" class="ghost popover-row" aria-label="Undo" title="Undo" disabled={studio.switching || !canvasStatus.canUndo}
+                onclick={() => { close(); oncanvasundo?.() }}><Undo2 size={15} />Undo</button>
+              <button type="button" class="ghost popover-row" aria-label="Redo" title="Redo" disabled={studio.switching || !canvasStatus.canRedo}
+                onclick={() => { close(); oncanvasredo?.() }}><Redo2 size={15} />Redo</button>
+            </div>
+            <hr class="popover-divider" />
           {/if}
-          <MoreOptions outline={documentShown} onclose={close} onselect={panel => {
-            close()
-            onopen(panel)
-          }} />
+          {#if moreOptions.component}
+            <moreOptions.component outline={documentShown} onclose={close} onselect={panel => {
+              close()
+              onopen(panel)
+            }} />
+          {/if}
         {/snippet}
       </Popover>
     </div>

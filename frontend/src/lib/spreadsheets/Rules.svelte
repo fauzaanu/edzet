@@ -4,7 +4,7 @@
   import type { SheetController } from './controller.svelte'
   import { CONDITION_OPS } from './format'
   import { parseRange, rangeRef } from './refs'
-  import { clampRange, sheetsOf } from './workbook'
+  import { clampRange } from './workbook'
 
   let { ctl, kind, ondone }: { ctl: SheetController; kind: 'validation' | 'conditional'; ondone: () => void } = $props()
 
@@ -42,31 +42,30 @@
         problem = 'List at least one value'
         return
       }
-      ctl.change(wb => {
-        const s = sheetsOf(wb)[sheet]
-        s.validation = [...(s.validation ?? []).filter(rule => rule.range !== ref),
-          type === 'list' ? { range: ref, type, values: list } : { range: ref, type, min: min.trim() || undefined, max: max.trim() || undefined }]
-      })
+      ctl.changeMeta('validation', current => [
+        ...(current ?? []).filter(rule => rule.range !== ref),
+        type === 'list' ? { range: ref, type, values: list } : { range: ref, type, min: min.trim() || undefined, max: max.trim() || undefined },
+      ], sheet)
     } else {
       if (!value.trim() || (op === 'between' && !value2.trim())) {
         problem = 'Enter the value to compare with'
         return
       }
-      ctl.change(wb => {
-        const s = sheetsOf(wb)[sheet]
-        s.conditional = [...(s.conditional ?? []), { range: ref, op, value: value.trim(), value2: op === 'between' ? value2.trim() : undefined, style: { fill, color, bold: bold || undefined } }]
-      })
+      ctl.changeMeta('conditional', current => [
+        ...(current ?? []),
+        { range: ref, op, value: value.trim(), value2: op === 'between' ? value2.trim() : undefined, style: { fill, color, bold: bold || undefined } },
+      ], sheet)
     }
     problem = ''
   }
 
   function remove(index: number) {
     const sheet = ctl.sheetIndex
-    ctl.change(wb => {
-      const s = sheetsOf(wb)[sheet]
-      if (kind === 'validation') s.validation = (s.validation ?? []).filter((_, i) => i !== index)
-      else s.conditional = (s.conditional ?? []).filter((_, i) => i !== index)
-    })
+    if (kind === 'validation') {
+      ctl.changeMeta('validation', current => (current ?? []).filter((_, i) => i !== index), sheet)
+    } else {
+      ctl.changeMeta('conditional', current => (current ?? []).filter((_, i) => i !== index), sheet)
+    }
   }
 
   const opLabel = (value: string) => CONDITION_OPS.find(item => item.value === value)?.label ?? value

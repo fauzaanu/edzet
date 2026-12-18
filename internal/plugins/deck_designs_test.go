@@ -99,6 +99,7 @@ func TestPresentationDesignerSkillFrontmatterAndSize(t *testing.T) {
 		"edzet_orchestrator_capabilities",
 		"edzet_delegate_task",
 		"edzet_check_presentation",
+		"edzet_browser_download", "edzet_render_slide", "word_split", "text_overflow", "edzet_set_slide",
 	} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("SKILL.md missing expected content %q", want)
@@ -143,10 +144,10 @@ func TestDeckDesignsMergeNamespacesAndNoShadowing(t *testing.T) {
 		ids[th.ID] = th.Source
 	}
 	for id, wantSource := range map[string]string{
-		"core:edzet":                     "core",
+		"core:edzet":                      "core",
 		"plugin:slide-design:lagoon-dusk": "plugin",
-		"user:lagoon-dusk":               "user",
-		"vault:lagoon-dusk":              "vault",
+		"user:lagoon-dusk":                "user",
+		"vault:lagoon-dusk":               "vault",
 	} {
 		if got, ok := ids[id]; !ok || got != wantSource {
 			t.Fatalf("expected %s with source %q, got ok=%v source=%q", id, wantSource, ok, got)

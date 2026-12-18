@@ -62,6 +62,27 @@ export function pickInheritable(p: Props | undefined): Props {
   return out
 }
 
+function splitFontProps(p: Props | undefined, fonts: Record<string, FontCoverage> | undefined): Props {
+  const props = p ?? {}
+  const f = props.font
+  if (typeof f !== 'string') return { ...props }
+  const out: Props = { ...props }
+  delete out.font
+  let dv = true
+  let en = true
+  const lower = f.toLowerCase()
+  for (const [family, cov] of Object.entries(fonts ?? {})) {
+    if (family.toLowerCase() === lower) {
+      if (cov.thaana && !cov.latin) en = false
+      else if (cov.latin && !cov.thaana) dv = false
+      break
+    }
+  }
+  if (!('dvFont' in props) && dv) out.dvFont = f
+  if (!('enFont' in props) && en) out.enFont = f
+  return out
+}
+
 class Resolver {
   layout: Layout
   base: ResolveBase
@@ -82,23 +103,7 @@ class Resolver {
   }
 
   splitFont(p: Props | undefined): Props {
-    const props = p ?? {}
-    const f = props.font
-    if (typeof f !== 'string') return { ...props }
-    const out: Props = { ...props }
-    delete out.font
-    let dv = true
-    let en = true
-    for (const [family, cov] of Object.entries(this.base.fonts ?? {})) {
-      if (family.toLowerCase() === f.toLowerCase()) {
-        if (cov.thaana && !cov.latin) en = false
-        else if (cov.latin && !cov.thaana) dv = false
-        break
-      }
-    }
-    if (!('dvFont' in props) && dv) out.dvFont = f
-    if (!('enFont' in props) && en) out.enFont = f
-    return out
+    return splitFontProps(p, this.base.fonts)
   }
 
   buildStyles() {
@@ -261,7 +266,7 @@ export function blockProps(r: Resolved, b: Block): Props {
 export function runProps(r: Resolved, b: Block, path: Inline[]): Props {
   const out: Props = {}
   for (const [k, v] of Object.entries(blockProps(r, b))) if (findSpec('span', k)) out[k] = v
-  const res = new Resolver(r.doc.layout, r.base)
+  const fonts = r.base.fonts
   for (const node of path) {
     if (node.kind === 'emph') out.italic = true
     else if (node.kind === 'strong') out.bold = true
@@ -271,7 +276,7 @@ export function runProps(r: Resolved, b: Block, path: Inline[]): Props {
         const s = r.styles[node.style]
         for (const [k, v] of Object.entries(s?.chain ?? {})) if (findSpec('span', k)) out[k] = v
       }
-      Object.assign(out, res.splitFont(node.attrs))
+      Object.assign(out, splitFontProps(node.attrs, fonts))
     }
   }
   return out

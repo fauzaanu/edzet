@@ -66,10 +66,11 @@ export interface SheetsBridge {
 }
 
 interface Bridges { documents: EditorBridge; presentations: SlidesBridge; spreadsheets: SheetsBridge }
+type BridgeMode = keyof Bridges
 
-const attached: { [Mode in StudioMode]: Bridges[Mode] | null } = { documents: null, presentations: null, spreadsheets: null }
+const attached: { [Mode in BridgeMode]: Bridges[Mode] | null } = { documents: null, presentations: null, spreadsheets: null }
 
-function attach<Mode extends StudioMode>(mode: Mode, bridge: Bridges[Mode]) {
+function attach<Mode extends BridgeMode>(mode: Mode, bridge: Bridges[Mode]) {
   attached[mode] = bridge
   return () => { if (attached[mode] === bridge) attached[mode] = null }
 }
@@ -83,7 +84,7 @@ export const editorBridge = {
   get sheets() { return attached.spreadsheets },
   /** The modes that have an item open with a bridge attached. */
   get modes(): StudioMode[] {
-    return (Object.keys(attached) as StudioMode[]).filter(mode => attached[mode] !== null)
+    return (Object.keys(attached) as BridgeMode[]).filter(mode => attached[mode] !== null)
   },
   /** Attaches the writing canvas. The returned function detaches it. */
   attach(bridge: EditorBridge) { return attach('documents', bridge) },

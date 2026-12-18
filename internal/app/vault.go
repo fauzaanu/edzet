@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"edzet/internal/legacy"
@@ -78,6 +79,7 @@ func (w *Workspace) openFolder(ctx context.Context, path string, migrate bool) (
 	}
 	event := change("open_folder")
 	publish := false
+	usePublishDirect := false
 	var notifyVault string
 	var notifyFn func(string)
 	w.vaultMu.Lock()
@@ -87,7 +89,11 @@ func (w *Workspace) openFolder(ctx context.Context, path string, migrate bool) (
 			if notifyFn != nil {
 				notifyFn(notifyVault)
 			}
-			w.emit(event)
+			if usePublishDirect {
+				w.publish(event)
+			} else {
+				w.emit(event)
+			}
 		}
 	}()
 
@@ -96,10 +102,17 @@ func (w *Workspace) openFolder(ctx context.Context, path string, migrate bool) (
 		return model.OpenFolder{}, vaultFailure(err)
 	}
 	defer disk.Close()
+	// Pre-scan outside the SQLite write transaction so we read each file once,
+	// build the initial watcher snapshot, and pass parsed files into syncIndex.
+	scanned, nextSnap, _, err := w.scanVault(disk, false)
+	if err != nil {
+		return model.OpenFolder{}, vaultFailure(err)
+	}
 	files := newFileChanges()
 	defer files.close()
 	var opened model.OpenFolder
 	var migrated []string
+	materialized := false
 	err = w.store.Atomic(ctx, func(tx *store.Store) error {
 		roots, err := tx.VaultRoots(ctx)
 		if err != nil {
@@ -121,6 +134,7 @@ func (w *Workspace) openFolder(ctx context.Context, path string, migrate bool) (
 				return err
 			}
 			if len(legacy) > 0 {
+				materialized = true
 				project = legacy[0]
 				for _, old := range legacy[1:] {
 					child, err := files.createCompatibilityRoot(disk, old.Name)
@@ -154,7 +168,11 @@ func (w *Workspace) openFolder(ctx context.Context, path string, migrate bool) (
 		if err := tx.SetVaultRoot(ctx, project.ID, disk.Path, false); err != nil {
 			return err
 		}
-		if err := w.resyncVault(ctx, tx, disk, project.ID, &event, nil, nil); err != nil {
+		scanInput := scanned
+		if materialized {
+			scanInput = nil
+		}
+		if err := w.resyncVault(ctx, tx, disk, project.ID, &event, nil, scanInput); err != nil {
 			return err
 		}
 		recent, err := readVaultSetting[[]string](ctx, tx, recentVaultsKey)
@@ -192,9 +210,20 @@ func (w *Workspace) openFolder(ctx context.Context, path string, migrate bool) (
 		return model.OpenFolder{}, vaultFailure(files.rollback(err))
 	}
 	w.pendingFolders = nil
-	w.snapshot = nil
 	w.opened = opened.Path
 	w.activeProject = opened.Workspace.ID
+	w.activeSnap.Store(&activeFolderState{Path: opened.Path, Project: opened.Workspace})
+	w.setMediaVaultPath(opened.Path)
+	w.invalidateFolderCardCache(opened.Path)
+	if !materialized && nextSnap != nil {
+		w.changes.Add(1)
+		nextSnap.project = opened.Workspace.ID
+		nextSnap.changes = w.changes.Load()
+		w.snapshot = nextSnap
+		usePublishDirect = true
+	} else {
+		w.snapshot = nil
+	}
 	notifyVault = opened.Path
 	notifyFn = w.onVaultChange
 	event.project(w.activeProject)
@@ -250,6 +279,21 @@ func (w *Workspace) ListDocumentKinds() []plugins.DocumentKindSpec {
 	return builtins
 }
 
+type activeFolderState struct {
+	Path    string
+	Project model.Project
+}
+
+// ActiveProjectSnapshot returns the currently open folder path and project
+// from an in-memory atomic snapshot without acquiring vaultMu or hitting SQLite.
+func (w *Workspace) ActiveProjectSnapshot() (string, model.Project, bool) {
+	snap := w.activeSnap.Load()
+	if snap == nil || snap.Path == "" || snap.Project.ID == "" {
+		return "", model.Project{}, false
+	}
+	return snap.Path, snap.Project, true
+}
+
 func (w *Workspace) GetOpenFolder(ctx context.Context) (model.OpenFolder, error) {
 	w.vaultMu.Lock()
 	defer w.vaultMu.Unlock()
@@ -280,6 +324,16 @@ func (w *Workspace) ProjectCounts(ctx context.Context, ids []string) (map[string
 	return w.store.ProjectCounts(ctx, ids)
 }
 
+const folderCardCacheTTL = 10 * time.Second
+
+func (w *Workspace) invalidateFolderCardCache(path string) {
+	w.cardCacheMu.Lock()
+	if w.cardCache != nil {
+		delete(w.cardCache, filepath.Clean(path))
+	}
+	w.cardCacheMu.Unlock()
+}
+
 // ListFolderCards returns the sidebar's opened folders in the order they were
 // added. Only the active card is the open vault; the others report their
 // document count from a directory listing and stay closed.
@@ -290,6 +344,16 @@ func (w *Workspace) ListFolderCards(ctx context.Context) ([]model.FolderCard, er
 	}
 	w.vaultMu.Lock()
 	active := w.opened
+	var activeCount int
+	activeHasSnapshot := false
+	if active != "" && w.snapshot != nil && w.snapshot.path == active {
+		activeHasSnapshot = true
+		for _, st := range w.snapshot.files {
+			if !st.meta.Directory {
+				activeCount++
+			}
+		}
+	}
 	w.vaultMu.Unlock()
 	if active != "" && !slices.Contains(paths, active) {
 		paths = append(paths, active)
@@ -302,18 +366,94 @@ func (w *Workspace) ListFolderCards(ctx context.Context) ([]model.FolderCard, er
 	for id, path := range roots {
 		ids[filepath.Clean(path)] = id
 	}
-	cards := make([]model.FolderCard, 0, len(paths))
-	for _, path := range paths {
-		card := model.FolderCard{ProjectID: ids[filepath.Clean(path)], Path: path, Name: filepath.Base(path), Active: path == active}
-		disk, err := vault.Open(path)
-		if err != nil {
+	cards := make([]model.FolderCard, len(paths))
+	now := time.Now()
+	type probeJob struct {
+		index int
+		path  string
+		clean string
+		mtime int64
+	}
+	var toProbe []probeJob
+	w.cardCacheMu.Lock()
+	for i, path := range paths {
+		clean := filepath.Clean(path)
+		card := model.FolderCard{ProjectID: ids[clean], Path: path, Name: filepath.Base(path), Active: path == active}
+		info, statErr := os.Stat(path)
+		if statErr != nil || !info.IsDir() {
 			card.Missing = true
-		} else {
-			card.Documents, err = disk.CountDocuments()
-			card.Missing = err != nil
-			_ = disk.Close()
+			cards[i] = card
+			if w.cardCache != nil {
+				delete(w.cardCache, clean)
+			}
+			continue
 		}
-		cards = append(cards, card)
+		if card.Active && activeHasSnapshot {
+			card.Documents = activeCount
+			cards[i] = card
+			continue
+		}
+		mtime := info.ModTime().UnixNano()
+		if w.cardCache != nil {
+			if entry, ok := w.cardCache[clean]; ok && !entry.missing && entry.rootModTime == mtime && now.Sub(entry.checkedAt) < folderCardCacheTTL {
+				card.Documents = entry.count
+				cards[i] = card
+				continue
+			}
+		}
+		cards[i] = card
+		toProbe = append(toProbe, probeJob{index: i, path: path, clean: clean, mtime: mtime})
+	}
+	w.cardCacheMu.Unlock()
+
+	if len(toProbe) > 0 {
+		type probeResult struct {
+			job     probeJob
+			count   int
+			missing bool
+		}
+		results := make([]probeResult, len(toProbe))
+		workers := min(len(toProbe), 4)
+		jobs := make(chan int, len(toProbe))
+		for idx := range toProbe {
+			jobs <- idx
+		}
+		close(jobs)
+		var wg sync.WaitGroup
+		for range workers {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for idx := range jobs {
+					job := toProbe[idx]
+					disk, err := vault.Open(job.path)
+					if err != nil {
+						results[idx] = probeResult{job: job, missing: true}
+						continue
+					}
+					count, countErr := disk.CountDocuments()
+					_ = disk.Close()
+					results[idx] = probeResult{job: job, count: count, missing: countErr != nil}
+				}
+			}()
+		}
+		wg.Wait()
+		checkedAt := time.Now()
+		w.cardCacheMu.Lock()
+		if w.cardCache == nil {
+			w.cardCache = make(map[string]folderCardCacheEntry, len(paths))
+		}
+		for _, res := range results {
+			cards[res.job.index].Documents = res.count
+			cards[res.job.index].Missing = res.missing
+			w.cardCache[res.job.clean] = folderCardCacheEntry{
+				count:       res.count,
+				missing:     res.missing,
+				rootModTime: res.job.mtime,
+				checkedAt:   checkedAt,
+			}
+		}
+		w.cardCacheMu.Unlock()
 	}
 	return cards, nil
 }
@@ -349,9 +489,12 @@ func (w *Workspace) RemoveFolderCard(ctx context.Context, path string) error {
 		event.project(w.activeProject)
 		if closing {
 			w.opened, w.activeProject = "", ""
+			w.activeSnap.Store(nil)
 			w.pendingFolders, w.snapshot = nil, nil
+			w.setMediaVaultPath("")
 			notify = w.onVaultChange
 		}
+		w.invalidateFolderCardCache(path)
 	}
 	w.vaultMu.Unlock()
 	if err != nil {
@@ -527,6 +670,8 @@ func (w *Workspace) resyncVault(ctx context.Context, tx *store.Store, disk *vaul
 			used[old.ID] = true
 			if item.Directory {
 				parents[item.Path] = old.ID
+			} else if item.cached == nil {
+				event.parsedFile(old.ID, item.File)
 			}
 			if item.Key != old.Key {
 				old.Key = item.Key
@@ -601,6 +746,7 @@ func (w *Workspace) resyncVault(ctx context.Context, tx *store.Store, disk *vaul
 			}
 			entry.ID = document.ID
 			event.document(document)
+			event.parsedFile(document.ID, item.File)
 		}
 		used[entry.ID] = true
 		if err := tx.SetVaultEntry(ctx, entry); err != nil {

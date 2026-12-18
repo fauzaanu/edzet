@@ -485,8 +485,9 @@ func executeAntigravity(ctx context.Context, path, dir string, access Access, re
 		return failure
 	}
 	if imagine {
-		if !hasJSONValue(turn.Usage) && acpQuotaNotice.MatchString(stream.reply) {
-			return "Antigravity image generation quota reached: " + client.clean(stream.reply, 300)
+		reply := stream.replyText()
+		if !hasJSONValue(turn.Usage) && acpQuotaNotice.MatchString(reply) {
+			return "Antigravity image generation quota reached: " + client.clean(reply, 300)
 		}
 		if client.image == nil {
 			return "Antigravity did not return a generated image. Try another image provider or use role \"illustration\" for a vector SVG fallback."
@@ -496,16 +497,16 @@ func executeAntigravity(ctx context.Context, path, dir string, access Access, re
 		}
 		return ""
 	}
-	if strings.TrimSpace(stream.reply) == "" {
+	if stream.replyEmpty() {
 		return client.emptyTurn(turn.StopReason)
 	}
 	if failure := client.stoppedEarly(turn.StopReason); failure != "" {
 		return failure
 	}
-	if !hasJSONValue(turn.Usage) && acpQuotaNotice.MatchString(stream.reply) {
+	if reply := stream.replyText(); !hasJSONValue(turn.Usage) && acpQuotaNotice.MatchString(reply) {
 		// agy reports an exhausted model quota as reply text in a turn that
 		// used no tokens. It must never reach the chat or the document.
-		return "Antigravity: " + client.clean(stream.reply, 300)
+		return "Antigravity: " + client.clean(reply, 300)
 	}
 	stream.flush()
 	return ""

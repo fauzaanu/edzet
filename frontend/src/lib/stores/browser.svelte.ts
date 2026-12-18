@@ -11,17 +11,26 @@ import {
   DEFAULT_ADBLOCK_STATUS,
   DEFAULT_BROWSER_SETTINGS,
   DEFAULT_BROWSER_STATUS,
+  engineDisplayName,
   type BrowserAdBlockStatus,
+  type BrowserAgentSwitchPolicy,
   type BrowserAnnotation,
   type BrowserAnnotationEvent,
   type BrowserAppearance,
   type BrowserBridge,
   type BrowserCreateFileRequest,
+  type BrowserDiagnosticEvent,
+  type BrowserEngineID,
+  type BrowserEngineInfo,
   type BrowserEngineProgress,
+  type BrowserEnginesStatus,
   type BrowserEngineStatus,
+  type BrowserEngineSwitchRequest,
   type BrowserFileDTO,
   type BrowserFindResult,
   type BrowserSettings,
+  type BrowserSwitchEngineOptions,
+  type BrowserSwitchEngineResult,
   type BrowserTab,
   type BrowserViewportPreset,
   type BrowserViewportRect,
@@ -57,7 +66,15 @@ import {
 } from '../browser/trail'
 
 export type BrowserSurfaceMode = 'workspace' | 'side-pane' | 'hidden'
-export type BrowserToolbarBar = 'adblock' | 'view' | null
+export type BrowserToolbarBar = 'adblock' | 'view' | 'engine' | null
+
+export interface PendingDirtyConfirm {
+  tabId: string
+  targetEngine: BrowserEngineID
+  remember: boolean
+  reason?: string
+  dirtyFieldCount: number
+}
 
 const OVERLAY_PREVIEW_TIMEOUT_MS = 120
 const MAX_PREVIEW_CACHE_ENTRIES = 8
@@ -223,6 +240,7 @@ export class BrowserStore {
   private tabNavState = new Map<string, TabNavMeta>()
   private ignoredPreexistingTabs = new Set<string>()
   private programmaticNav: { fileId: string; tabId: string; fromUrl: string; url: string; nodeId: string } | null = null
+  private pendingEngineSwitchTabId: string | null = null
   private pendingFocusAnnotationId: string | null = null
   private activeFileLoadSeq = 0
 
@@ -231,6 +249,17 @@ export class BrowserStore {
   engineBusy = $state(false)
   verifyMessage = $state('')
   error = $state('')
+
+  engines = $state.raw<readonly BrowserEngineInfo[]>([])
+  platform = $state('')
+  defaultEngine = $state<BrowserEngineID>('')
+  agentEngineSwitchPolicy = $state<BrowserAgentSwitchPolicy>('automatic')
+  siteEnginePreferences = $state.raw<Record<string, BrowserEngineID>>({})
+  pendingDirtyConfirm = $state.raw<PendingDirtyConfirm | null>(null)
+  pendingSwitchRequest = $state.raw<BrowserEngineSwitchRequest | null>(null)
+  switchingTabId = $state<string | null>(null)
+  engineSwitchError = $state<string | null>(null)
+  diagnosticsByTab = $state.raw<Record<string, readonly BrowserDiagnosticEvent[]>>({})
 
   tabs = $state.raw<readonly BrowserTab[]>([])
   activeTabId = $state<string | null>(null)
@@ -300,8 +329,54 @@ export class BrowserStore {
     this.hostHooks = { ...this.hostHooks, ...hooks }
   }
 
-  get installed(): boolean {
+  get chromiumInstalled(): boolean {
     return this.status.installed || this.status.state === 'installed'
+  }
+
+  get webkitAvailable(): boolean {
+    return this.engines.some(e => e.id === 'webkit' && (e.installed || e.ready))
+  }
+
+  get hasAnyReadyEngine(): boolean {
+    if (this.chromiumInstalled) return true
+    return this.engines.some(e => e.installed || e.ready)
+  }
+
+  get multiEngine(): boolean {
+    return this.engines.length > 1
+  }
+
+  get defaultEngineReady(): boolean {
+    if (this.engines.length === 0) return this.chromiumInstalled
+    const pref = this.defaultEngine || this.settings.defaultEngine
+    const match = this.engines.find(e => e.id === pref) ?? this.engines.find(e => e.isDefault)
+    if (match) return Boolean(match.installed || match.ready)
+    return this.hasAnyReadyEngine
+  }
+
+  get installed(): boolean {
+    if (this.engines.length > 1) {
+      return this.defaultEngineReady || this.tabs.length > 0
+    }
+    return this.chromiumInstalled
+  }
+
+  get activeTabEngine(): BrowserEngineID {
+    return (this.activeTab?.engine || this.defaultEngine || this.settings.defaultEngine || this.engines[0]?.id || '') as BrowserEngineID
+  }
+
+  engineInfo(id?: string | null): BrowserEngineInfo | undefined {
+    const clean = (id ?? '').trim().toLowerCase()
+    if (!clean) return undefined
+    return this.engines.find(item => item.id.toLowerCase() === clean)
+  }
+
+  engineDisplayName(id?: string | null): string {
+    return engineDisplayName(id, this.engines)
+  }
+
+  liveTabForNode(nodeId: string): BrowserTab | null {
+    return this.findLiveTabForNode(nodeId)
   }
 
   get installing(): boolean {
@@ -591,7 +666,7 @@ export class BrowserStore {
   }
 
   get viewportVisible(): boolean {
-    if (!this.activeFile || !this.activeTab || !this.installed || !this.viewportMounted || this.overlaySuppressed) return false
+    if (!this.activeFile || !this.activeTab || !this.hasAnyReadyEngine || !this.viewportMounted || this.overlaySuppressed) return false
     if (this.surfaceMode === 'hidden') return false
     if (this.activeTab?.crashed) return false
     return true
@@ -653,12 +728,19 @@ export class BrowserStore {
       })),
       this.api.onTabUpdate(tab => this.receiveEvent(() => this.upsertTab(tab))),
       this.api.onFindResult(result => this.applyFindResult(result)),
-      this.api.onSettingsChange(settings => {
-        this.settings = { ...DEFAULT_BROWSER_SETTINGS, ...settings }
-      }),
+      this.api.onSettingsChange(settings => this.applySettings(settings)),
       this.api.onAnnotationEvent(payload => {
         void this.handleAnnotationEvent(payload)
       }),
+      ...(typeof this.api.onEnginesChange === 'function'
+        ? [this.api.onEnginesChange(status => this.applyEnginesStatus(status))]
+        : []),
+      ...(typeof this.api.onDiagnostics === 'function'
+        ? [this.api.onDiagnostics(event => this.handleDiagnosticEvent(event))]
+        : []),
+      ...(typeof this.api.onSwitchRequest === 'function'
+        ? [this.api.onSwitchRequest(request => this.handleSwitchRequestEvent(request))]
+        : []),
     ]
     void this.hydrate()
     return () => this.stop()
@@ -682,10 +764,84 @@ export class BrowserStore {
   async hydrate(): Promise<void> {
     await Promise.allSettled([
       this.refreshStatus(),
+      this.refreshEngines(),
       this.refreshSettings(),
       this.refreshTabs(),
       this.refreshAdBlockStatus(),
     ])
+  }
+
+  private applySettings(next: BrowserSettings): void {
+    const merged: BrowserSettings = {
+      ...DEFAULT_BROWSER_SETTINGS,
+      ...next,
+      siteEnginePreferences: { ...(next.siteEnginePreferences ?? {}) },
+    }
+    this.settings = merged
+    if (merged.defaultEngine) {
+      this.defaultEngine = merged.defaultEngine
+      if (this.engines.length > 0) {
+        this.engines = this.engines.map(e => ({ ...e, isDefault: e.id === merged.defaultEngine }))
+      }
+    }
+    if (merged.agentEngineSwitchPolicy) {
+      this.agentEngineSwitchPolicy = merged.agentEngineSwitchPolicy
+    }
+    this.siteEnginePreferences = { ...(merged.siteEnginePreferences ?? {}) }
+    void this.syncViewportVisibility()
+  }
+
+  private applyEnginesStatus(status: BrowserEnginesStatus): void {
+    this.platform = status.platform ?? this.platform
+    this.engines = Array.isArray(status.engines) ? [...status.engines] : []
+    if (status.defaultEngine) {
+      this.defaultEngine = status.defaultEngine
+    } else {
+      const def = this.engines.find(e => e.isDefault)
+      if (def) this.defaultEngine = def.id
+    }
+    if (status.agentSwitchPolicy) {
+      this.agentEngineSwitchPolicy = status.agentSwitchPolicy
+    }
+    const prefs = { ...(status.sitePreferences ?? {}) }
+    this.siteEnginePreferences = prefs
+    this.settings = {
+      ...this.settings,
+      ...(this.defaultEngine ? { defaultEngine: this.defaultEngine } : {}),
+      agentEngineSwitchPolicy: this.agentEngineSwitchPolicy,
+      siteEnginePreferences: prefs,
+    }
+    void this.syncViewportVisibility()
+  }
+
+  private handleDiagnosticEvent(event: BrowserDiagnosticEvent): void {
+    const tabId = (event.tabId ?? '').trim()
+    if (!tabId) return
+    const existing = this.diagnosticsByTab[tabId] ?? []
+    const next = [...existing.filter(item => item.id !== event.id), event].slice(-20)
+    this.diagnosticsByTab = { ...this.diagnosticsByTab, [tabId]: next }
+  }
+
+  private handleSwitchRequestEvent(request: BrowserEngineSwitchRequest): void {
+    if (!request?.requestId) return
+    this.pendingSwitchRequest = request
+    this.requestBoundsSync()
+  }
+
+  private syncChromiumEngineEntry(): void {
+    if (this.engines.length === 0 || this.status.systemManaged) return
+    const ready = this.chromiumInstalled
+    this.engines = this.engines.map(item =>
+      item.id === 'chromium'
+        ? {
+            ...item,
+            installed: ready,
+            ready,
+            state: this.status.state,
+            ...(this.status.version ? { version: this.status.version } : {}),
+          }
+        : item,
+    )
   }
 
   private applyStatus(status: BrowserEngineStatus): void {
@@ -704,6 +860,7 @@ export class BrowserStore {
     } else if (status.state !== 'error') {
       this.error = ''
     }
+    this.syncChromiumEngineEntry()
     void this.syncViewportVisibility()
   }
 
@@ -727,6 +884,7 @@ export class BrowserStore {
       this.status = { ...this.status, state: 'error', error: progress.message || this.status.error }
       if (progress.message) this.error = progress.message
     }
+    this.syncChromiumEngineEntry()
   }
 
   private isTabActive(tab: BrowserTab): boolean {
@@ -756,7 +914,17 @@ export class BrowserStore {
 
   private applyTabs(tabs: readonly BrowserTab[], activeTabId: string | null): void {
     const previousId = this.activeTabId
+    const prevEngines = new Map(this.tabs.map(t => [t.id, t.engine ?? '']))
     const sanitizedTabs = tabs.map(tab => this.sanitizeIncomingTab(tab))
+    const engineSwitchedIds = new Set<string>()
+    for (const tab of sanitizedTabs) {
+      const prevEng = prevEngines.get(tab.id)
+      if (prevEng && tab.engine && prevEng !== tab.engine) {
+        engineSwitchedIds.add(tab.id)
+        this.tabPreviewCache.delete(tab.id)
+        this.pendingEngineSwitchTabId = tab.id
+      }
+    }
     this.tabs = sanitizedTabs
     const liveIds = new Set(sanitizedTabs.map(t => t.id))
     for (const tabId of [...this.tabToNode.keys()]) {
@@ -767,6 +935,25 @@ export class BrowserStore {
     }
     for (const tabId of [...this.ignoredPreexistingTabs]) {
       if (!liveIds.has(tabId)) this.ignoredPreexistingTabs.delete(tabId)
+    }
+    if (this.pendingDirtyConfirm && !liveIds.has(this.pendingDirtyConfirm.tabId)) {
+      this.pendingDirtyConfirm = null
+    }
+    if (this.pendingSwitchRequest && !liveIds.has(this.pendingSwitchRequest.tabId)) {
+      this.pendingSwitchRequest = null
+    }
+    if (this.pendingEngineSwitchTabId && !liveIds.has(this.pendingEngineSwitchTabId)) {
+      this.pendingEngineSwitchTabId = null
+    }
+    if (this.switchingTabId && !liveIds.has(this.switchingTabId)) {
+      this.switchingTabId = null
+    }
+    if (Object.keys(this.diagnosticsByTab).some(id => !liveIds.has(id))) {
+      const kept: Record<string, readonly BrowserDiagnosticEvent[]> = {}
+      for (const [id, list] of Object.entries(this.diagnosticsByTab)) {
+        if (liveIds.has(id)) kept[id] = list
+      }
+      this.diagnosticsByTab = kept
     }
     for (const tab of sanitizedTabs) {
       if (tab.faviconUrl) {
@@ -801,6 +988,9 @@ export class BrowserStore {
             this.applyTrailDocument(activateTrailNode(doc, nodeId), { scheduleSave: true })
             void this.syncActiveAnnotations(active.id)
           }
+        } else if (engineSwitchedIds.has(active.id)) {
+          void this.syncActiveAnnotations(active.id)
+          void this.refreshAdBlockStatus(active.id)
         }
       }
       for (const tab of this.tabs) {
@@ -818,6 +1008,7 @@ export class BrowserStore {
     const tab = this.sanitizeIncomingTab(rawTab)
     const index = this.tabs.findIndex(item => item.id === tab.id)
     let urlChanged = false
+    let engineChanged = false
     if (index === -1) {
       this.tabs = [...this.tabs, tab]
       if (!this.activeTabId && tab.active !== false) this.activeTabId = tab.id
@@ -826,6 +1017,11 @@ export class BrowserStore {
       if (prev && prev.url !== tab.url) {
         urlChanged = true
         this.tabPreviewCache.delete(tab.id)
+      }
+      if (prev && prev.engine && tab.engine && prev.engine !== tab.engine) {
+        engineChanged = true
+        this.tabPreviewCache.delete(tab.id)
+        this.pendingEngineSwitchTabId = tab.id
       }
       const next = [...this.tabs]
       next[index] = tab
@@ -855,6 +1051,10 @@ export class BrowserStore {
       }
       this.ignoredPreexistingTabs.delete(tab.id)
       this.reconcileTrailWithTab(tab)
+      if (engineChanged) {
+        void this.syncActiveAnnotations(tab.id)
+        void this.refreshAdBlockStatus(tab.id)
+      }
     } else {
       if (urlChanged) {
         this.ignoredPreexistingTabs.delete(tab.id)
@@ -987,6 +1187,28 @@ export class BrowserStore {
     const mappedNodeId = this.tabToNode.get(tab.id)
     const mappedNode = mappedNodeId ? findTrailNode(doc, mappedNodeId) : null
     if (mappedNode) {
+      if (this.pendingEngineSwitchTabId === tab.id) {
+        const patch: { url?: string; title?: string; faviconUrl?: string } = {}
+        if (cleanUrl && normalizeUrlForCompare(mappedNode.url) !== normalizeUrlForCompare(cleanUrl)) {
+          patch.url = cleanUrl
+        }
+        if (cleanTitle && cleanTitle !== mappedNode.title) {
+          patch.title = cleanTitle
+        }
+        if (cleanFavicon && cleanFavicon !== mappedNode.faviconUrl) {
+          this.rememberFavicon(cleanUrl, cleanFavicon, mappedNode.id)
+          patch.faviconUrl = cleanFavicon
+        }
+        if (patch.url || patch.title || patch.faviconUrl) {
+          const updated = updateTrailNodeMeta(doc, mappedNode.id, patch)
+          this.applyTrailDocument(updated, { scheduleSave: Boolean(patch.url || patch.title) })
+        }
+        if (!tab.loading) {
+          this.pendingEngineSwitchTabId = null
+        }
+        return
+      }
+
       if (isBlankUrl(mappedNode.url)) {
         if (cleanFavicon) {
           this.rememberFavicon(cleanUrl, cleanFavicon, mappedNode.id)
@@ -1310,7 +1532,7 @@ export class BrowserStore {
         prevSameFile &&
         this.activeFile?.id === cleanId &&
         loaded.version === prevSameFile.version &&
-        (!this.installed || Boolean(this.activeTab) || !this.activeTrailNode?.url?.trim())
+        (!this.hasAnyReadyEngine || Boolean(this.activeTab) || !this.activeTrailNode?.url?.trim())
       ) {
         await this.syncViewportVisibility()
         this.requestBoundsSync()
@@ -1343,7 +1565,7 @@ export class BrowserStore {
 
       const activeNode = getActiveTrailNode(normalized)
       // Restoring the saved URL would navigate the agent away mid-operation.
-      if (this.installed && !followAgent) {
+      if (this.hasAnyReadyEngine && !followAgent) {
         const targetUrl = activeNode?.url?.trim() || ''
         let tab = this.activeTab
         const restored = activeNode && this.findLiveTabForNode(activeNode.id)
@@ -1439,7 +1661,7 @@ export class BrowserStore {
 
       const activeNode = getActiveTrailNode(normalized)
       const initialUrl = activeNode?.url?.trim() || req.initialUrl?.trim() || ''
-      if (this.installed) {
+      if (this.hasAnyReadyEngine) {
         if (initialUrl) {
           const tab = await this.navigateTabProgrammatically(initialUrl, activeNode?.id ?? '')
           if (tab && activeNode) {
@@ -1488,7 +1710,7 @@ export class BrowserStore {
   }
 
   private async navigateTabProgrammatically(url: string, nodeId: string): Promise<BrowserTab | null> {
-    if (!this.installed) return null
+    if (!this.hasAnyReadyEngine) return null
     const fileId = this.activeFile?.id ?? ''
     let tab = this.activeTab
     if (!tab) {
@@ -1524,7 +1746,7 @@ export class BrowserStore {
     this.expandAncestorsOf(nodeId, doc.nodes)
     const nextDoc = activateTrailNode(doc, nodeId)
     this.applyTrailDocument(nextDoc, { saveNow: true })
-    if (this.installed) {
+    if (this.hasAnyReadyEngine) {
       const mappedTab = this.findLiveTabForNode(target.id)
       if (
         mappedTab &&
@@ -1558,7 +1780,7 @@ export class BrowserStore {
       cleanUrl ? displayDomain(cleanUrl) : 'New Tab',
     )
     this.applyTrailDocument(nextDoc, { saveNow: true })
-    if (this.installed) {
+    if (this.hasAnyReadyEngine) {
       const tab = await this.navigateTabProgrammatically(cleanUrl || 'about:blank', node.id)
       if (tab) {
         this.tabToNode.set(tab.id, node.id)
@@ -1589,7 +1811,7 @@ export class BrowserStore {
     this.applyTrailDocument(nextDoc, { saveNow: true })
     const nextActive = getActiveTrailNode(nextDoc)
     if (nextActive) {
-      if (nextActive.id !== prevActiveId && this.installed) {
+      if (nextActive.id !== prevActiveId && this.hasAnyReadyEngine) {
         const mappedTab = this.findLiveTabForNode(nextActive.id)
         if (
           mappedTab &&
@@ -1632,7 +1854,7 @@ export class BrowserStore {
   // ---- Annotations & Pin Mode ----
 
   async syncActiveAnnotations(tabId = this.activeTab?.id): Promise<void> {
-    if (!tabId || !this.installed) return
+    if (!tabId || !this.hasAnyReadyEngine) return
     const node = this.activeTrailNode
     const anns = node ? this.activeNodeAnnotations : []
     try {
@@ -1644,7 +1866,7 @@ export class BrowserStore {
 
   async startPinMode(repinAnnotationId = ''): Promise<void> {
     const tabId = this.activeTab?.id
-    if (!tabId || !this.installed) return
+    if (!tabId || !this.hasAnyReadyEngine) return
     if (repinAnnotationId && this.activeFile) {
       const targetAnn = this.activeFile.annotations.find(a => a.id === repinAnnotationId)
       if (targetAnn && targetAnn.node && targetAnn.node !== this.activeTrailNode?.id) {
@@ -1667,7 +1889,7 @@ export class BrowserStore {
     const tabId = this.activeTab?.id
     this.pinModeActive = false
     this.repinAnnotationId = null
-    if (!tabId || !this.installed) return
+    if (!tabId || !this.hasAnyReadyEngine) return
     try {
       await this.api.cancelPinMode(tabId)
     } catch {
@@ -1687,7 +1909,7 @@ export class BrowserStore {
       return
     }
     const tabId = this.activeTab?.id
-    if (!tabId || !this.installed) return
+    if (!tabId || !this.hasAnyReadyEngine) return
     try {
       await this.api.focusAnnotation(tabId, annotationId)
     } catch (cause) {
@@ -1715,7 +1937,7 @@ export class BrowserStore {
     const nextHidden = !this.settings.hideAnnotationPins
     await this.updateSettings({ hideAnnotationPins: nextHidden })
     const tabId = this.activeTab?.id
-    if (tabId && this.installed) {
+    if (tabId && this.hasAnyReadyEngine) {
       try {
         await this.api.setPinsVisible(tabId, !nextHidden)
       } catch (cause) {
@@ -1900,6 +2122,170 @@ export class BrowserStore {
     }
   }
 
+  // ---- Multi-engine adaptive browser ----
+
+  async refreshEngines(): Promise<readonly BrowserEngineInfo[]> {
+    if (typeof this.api.listEngines !== 'function') return this.engines
+    try {
+      const next = await this.api.listEngines()
+      this.applyEnginesStatus(next)
+      return this.engines
+    } catch {
+      return this.engines
+    }
+  }
+
+  async switchTabEngine(
+    tabId: string,
+    targetEngine: BrowserEngineID,
+    options: BrowserSwitchEngineOptions = {},
+  ): Promise<BrowserSwitchEngineResult | null> {
+    if (!tabId || !targetEngine || typeof this.api.switchTabEngine !== 'function') return null
+    this.switchingTabId = tabId
+    this.engineSwitchError = null
+    this.pendingDirtyConfirm = null
+    this.pendingEngineSwitchTabId = tabId
+    try {
+      const result = await this.api.switchTabEngine(tabId, targetEngine, options)
+      if (result.needsConfirmation) {
+        this.pendingEngineSwitchTabId = null
+        this.pendingDirtyConfirm = {
+          tabId,
+          targetEngine,
+          remember: Boolean(options.remember),
+          reason: options.reason,
+          dirtyFieldCount: result.dirtyFieldCount ?? 0,
+        }
+        this.requestBoundsSync()
+        return result
+      }
+      if (result.tab?.id) {
+        this.upsertTab(result.tab)
+      }
+      if (result.switched) {
+        this.pendingDirtyConfirm = null
+        if (this.pendingSwitchRequest?.tabId === tabId) {
+          this.pendingSwitchRequest = null
+        }
+        await this.syncActiveAnnotations(tabId)
+        void this.refreshAdBlockStatus(tabId)
+        void this.refreshEngines()
+        this.requestBoundsSync()
+      } else {
+        this.pendingEngineSwitchTabId = null
+      }
+      return result
+    } catch (cause) {
+      this.pendingEngineSwitchTabId = null
+      this.engineSwitchError = errorMessage(cause)
+      this.requestBoundsSync()
+      return null
+    } finally {
+      if (this.switchingTabId === tabId) {
+        this.switchingTabId = null
+      }
+    }
+  }
+
+  async confirmDirtySwitch(): Promise<BrowserSwitchEngineResult | null> {
+    const pending = this.pendingDirtyConfirm
+    if (!pending) return null
+    this.pendingDirtyConfirm = null
+    return this.switchTabEngine(pending.tabId, pending.targetEngine, {
+      force: true,
+      remember: pending.remember,
+      reason: pending.reason,
+    })
+  }
+
+  cancelDirtySwitch(): void {
+    if (!this.pendingDirtyConfirm && !this.engineSwitchError) return
+    this.pendingDirtyConfirm = null
+    this.engineSwitchError = null
+    this.requestBoundsSync()
+  }
+
+  async dismissSuggestion(tabId = this.activeTab?.id, remember = false): Promise<void> {
+    if (!tabId || typeof this.api.dismissCompatibilitySuggestion !== 'function') return
+    try {
+      await this.api.dismissCompatibilitySuggestion(tabId, remember)
+      const index = this.tabs.findIndex(t => t.id === tabId)
+      if (index !== -1 && this.tabs[index]?.compatibilitySuggestion) {
+        const next = [...this.tabs]
+        next[index] = { ...next[index], compatibilitySuggestion: null }
+        this.tabs = next
+      }
+      if (remember) {
+        void this.refreshEngines()
+        void this.refreshSettings()
+      }
+      this.requestBoundsSync()
+    } catch (cause) {
+      this.error = errorMessage(cause)
+    }
+  }
+
+  async setSiteEnginePreference(host: string, engine: BrowserEngineID | ''): Promise<void> {
+    const cleanHost = host.trim().toLowerCase()
+    if (!cleanHost || typeof this.api.setSiteEnginePreference !== 'function') return
+    try {
+      await this.api.setSiteEnginePreference(cleanHost, engine)
+      const nextPrefs = { ...this.siteEnginePreferences }
+      if (!engine) delete nextPrefs[cleanHost]
+      else nextPrefs[cleanHost] = engine
+      this.siteEnginePreferences = nextPrefs
+      this.settings = { ...this.settings, siteEnginePreferences: nextPrefs }
+      void this.refreshEngines()
+    } catch (cause) {
+      this.error = errorMessage(cause)
+    }
+  }
+
+  async clearSiteEnginePreferences(): Promise<void> {
+    if (typeof this.api.clearSiteEnginePreferences !== 'function') return
+    try {
+      await this.api.clearSiteEnginePreferences()
+      this.siteEnginePreferences = {}
+      this.settings = { ...this.settings, siteEnginePreferences: {} }
+      void this.refreshEngines()
+    } catch (cause) {
+      this.error = errorMessage(cause)
+    }
+  }
+
+  async respondEngineSwitchRequest(requestId: string, allow: boolean, remember = false): Promise<void> {
+    if (!requestId || typeof this.api.respondEngineSwitchRequest !== 'function') return
+    try {
+      await this.api.respondEngineSwitchRequest(requestId, allow, remember)
+      if (this.pendingSwitchRequest?.requestId === requestId) {
+        this.pendingSwitchRequest = null
+      }
+      if (remember) {
+        void this.refreshEngines()
+        void this.refreshSettings()
+      }
+      this.requestBoundsSync()
+    } catch (cause) {
+      this.engineSwitchError = errorMessage(cause)
+    }
+  }
+
+  async useWebKitNow(): Promise<void> {
+    if (!this.webkitAvailable) return
+    this.error = ''
+    await this.updateSettings({ defaultEngine: 'webkit' })
+    this.defaultEngine = 'webkit'
+    this.engines = this.engines.map(e => ({ ...e, isDefault: e.id === 'webkit' }))
+    await this.refreshEngines()
+    const file = this.activeFile ?? await this.ensureFile()
+    if (file && !this.activeTab) {
+      const targetUrl = this.activeTrailNode?.url?.trim() || 'about:blank'
+      await this.openTab({ url: targetUrl, engine: 'webkit', activate: true })
+    }
+    await this.syncViewportVisibility()
+    this.requestBoundsSync()
+  }
+
   // ---- Engine lifecycle ----
 
   async refreshStatus(): Promise<BrowserEngineStatus> {
@@ -1922,6 +2308,7 @@ export class BrowserStore {
       const next = await this.api.installEngine()
       this.applyStatus(next)
       if (next.installed) {
+        await this.refreshEngines()
         await this.refreshTabs()
       }
       return this.status
@@ -1939,7 +2326,7 @@ export class BrowserStore {
     try {
       await this.api.cancelInstall()
       this.progress = null
-      if (!this.installed) {
+      if (!this.chromiumInstalled) {
         this.status = { ...this.status, state: 'not_installed', progress: null, error: '' }
       }
       this.error = ''
@@ -1991,21 +2378,28 @@ export class BrowserStore {
     this.verifyMessage = ''
     try {
       const deleteSessionData = Boolean(options.deleteSessionData)
-      await this.syncViewportVisibility(false)
+      if (!this.webkitAvailable || this.defaultEngine === 'chromium') {
+        await this.syncViewportVisibility(false)
+      }
       const next = await this.api.uninstallEngine({ deleteSessionData })
-      this.tabs = []
-      this.activeTabId = null
-      this.tabToNode.clear()
-      this.tabNavState.clear()
-      this.ignoredPreexistingTabs.clear()
-      this.tabPreviewCache.clear()
-      this.backdrop = null
-      this.findOpen = false
-      this.findQuery = ''
-      this.findMatches = 0
-      this.findActiveOrdinal = 0
-      this.pinModeActive = false
-      this.repinAnnotationId = null
+      if (this.webkitAvailable) {
+        const remaining = this.tabs.filter(t => t.engine && t.engine !== 'chromium')
+        this.applyTabs(remaining, remaining.some(t => t.id === this.activeTabId) ? this.activeTabId : (remaining[0]?.id ?? null))
+      } else {
+        this.tabs = []
+        this.activeTabId = null
+        this.tabToNode.clear()
+        this.tabNavState.clear()
+        this.ignoredPreexistingTabs.clear()
+        this.tabPreviewCache.clear()
+        this.backdrop = null
+        this.findOpen = false
+        this.findQuery = ''
+        this.findMatches = 0
+        this.findActiveOrdinal = 0
+        this.pinModeActive = false
+        this.repinAnnotationId = null
+      }
       this.applyStatus({
         ...next,
         installed: false,
@@ -2018,6 +2412,7 @@ export class BrowserStore {
           totalBytes: deleteSessionData ? 0 : next.diskUsage?.profilesBytes ?? this.status.diskUsage.profilesBytes,
         },
       })
+      void this.refreshEngines()
       return this.status
     } catch (cause) {
       this.error = errorMessage(cause)
@@ -2071,7 +2466,7 @@ export class BrowserStore {
       }
       this.upsertTab({ ...tab, active: tab.active ?? activate })
       await this.syncViewportVisibility()
-      if (activate && this.lastBounds && this.installed && this.viewportMounted) {
+      if (activate && this.lastBounds && this.hasAnyReadyEngine && this.viewportMounted) {
         await this.syncBounds(this.lastBounds)
       }
       return tab
@@ -2112,7 +2507,7 @@ export class BrowserStore {
         await this.runFind(this.findQuery, { forward: true, findNext: false })
       }
       await this.syncViewportVisibility()
-      if (this.lastBounds && this.installed && this.viewportMounted) {
+      if (this.lastBounds && this.hasAnyReadyEngine && this.viewportMounted) {
         await this.syncBounds(this.lastBounds)
       }
       this.requestBoundsSync()
@@ -2320,7 +2715,7 @@ export class BrowserStore {
   async refreshSettings(): Promise<void> {
     try {
       const next = await this.api.getSettings()
-      this.settings = { ...DEFAULT_BROWSER_SETTINGS, ...next }
+      this.applySettings(next)
     } catch (cause) {
       this.error = errorMessage(cause)
     }
@@ -2328,10 +2723,10 @@ export class BrowserStore {
 
   async updateSettings(patch: Partial<BrowserSettings>): Promise<void> {
     const optimistic = { ...this.settings, ...patch }
-    this.settings = optimistic
+    this.applySettings(optimistic)
     try {
       const saved = await this.api.updateSettings(patch)
-      this.settings = { ...DEFAULT_BROWSER_SETTINGS, ...saved }
+      this.applySettings(saved)
     } catch (cause) {
       this.error = errorMessage(cause)
     }
@@ -2447,6 +2842,12 @@ export class BrowserStore {
     this.activeToolbarBar = next
     if (next === 'adblock') {
       void this.refreshAdBlockStatus()
+    } else if (next === 'engine') {
+      this.engineSwitchError = null
+      void this.refreshEngines()
+    } else if (next === null) {
+      this.pendingDirtyConfirm = null
+      this.engineSwitchError = null
     }
     this.requestBoundsSync()
   }
@@ -2454,6 +2855,8 @@ export class BrowserStore {
   closeToolbarBar(): void {
     if (this.activeToolbarBar === null) return
     this.activeToolbarBar = null
+    this.pendingDirtyConfirm = null
+    this.engineSwitchError = null
     this.requestBoundsSync()
   }
 
@@ -2472,7 +2875,7 @@ export class BrowserStore {
         const cached = tab && this.tabPreviewCache.get(tab.id)
         this.backdrop = tab && cached?.url === tab.url ? { tabId: tab.id, ...cached } : null
         const canCapture =
-          this.installed &&
+          this.hasAnyReadyEngine &&
           this.viewportMounted &&
           this.surfaceMode !== 'hidden' &&
           Boolean(tab && !tab.crashed) &&
@@ -2561,7 +2964,7 @@ export class BrowserStore {
       if (rect) {
         const normalized = normalizeViewportRect(rect)
         this.lastBounds = normalized
-        if (this.installed) {
+        if (this.hasAnyReadyEngine) {
           void this.syncBounds(normalized, { force: true })
         }
       }
@@ -2589,7 +2992,7 @@ export class BrowserStore {
       return
     }
     this.lastBounds = normalized
-    if (!this.installed || !this.viewportMounted) return
+    if (!this.hasAnyReadyEngine || !this.viewportMounted) return
     if (force) this.lastSyncedBounds = null
     this.pendingBounds = normalized
     if (!this.boundsSyncPromise) {
@@ -2601,7 +3004,7 @@ export class BrowserStore {
   private async drainBoundsSync(): Promise<void> {
     try {
       while (this.pendingBounds) {
-        if (!this.installed || !this.viewportMounted) {
+        if (!this.hasAnyReadyEngine || !this.viewportMounted) {
           this.pendingBounds = null
           return
         }
@@ -2621,7 +3024,7 @@ export class BrowserStore {
       }
     } finally {
       this.boundsSyncPromise = null
-      if (this.pendingBounds && this.installed && this.viewportMounted) {
+      if (this.pendingBounds && this.hasAnyReadyEngine && this.viewportMounted) {
         this.boundsSyncPromise = this.drainBoundsSync()
       }
     }
@@ -2695,6 +3098,11 @@ export class BrowserStore {
       if (this.findOpen) {
         event.preventDefault()
         void this.closeFind()
+        return true
+      }
+      if (this.pendingDirtyConfirm) {
+        event.preventDefault()
+        this.cancelDirtySwitch()
         return true
       }
       if (this.activeToolbarBar !== null) {
@@ -2816,7 +3224,13 @@ export class BrowserStore {
     this.overlayCaptureSeq += 1
     this.activeFile = null
     this.programmaticNav = null
+    this.pendingEngineSwitchTabId = null
     this.pendingFocusAnnotationId = null
+    this.pendingDirtyConfirm = null
+    this.pendingSwitchRequest = null
+    this.switchingTabId = null
+    this.engineSwitchError = null
+    this.diagnosticsByTab = {}
     this.error = ''
     this.verifyMessage = ''
     this.lastBounds = null

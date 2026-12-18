@@ -48,7 +48,7 @@
   --fog-1: rgba(38, 222, 129, 0.34);
   --fog-2: rgba(163, 240, 92, 0.24);
   --fog-3: rgba(20, 196, 150, 0.26);
-  --glass: rgba(255, 255, 255, 0.56);
+  --glass: rgba(255, 255, 255, 0.82);
   --glass-hi: rgba(255, 255, 255, 0.9);
   --glass-shadow: 0 1px 2px rgba(16, 32, 26, 0.05), 0 14px 40px -14px rgba(14, 160, 100, 0.32);
   --btn-bg: #087450;
@@ -111,7 +111,12 @@ main {
 .fog i {
   position: absolute;
   border-radius: 50%;
-  will-change: transform;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .fog i {
+    will-change: transform;
+  }
 }
 
 .fog i:nth-child(1) {
@@ -168,8 +173,6 @@ pre,
   background: var(--glass);
   border: 1px solid var(--line);
   box-shadow: inset 0 1px 0 var(--glass-hi), var(--glass-shadow);
-  -webkit-backdrop-filter: saturate(1.5) blur(16px);
-  backdrop-filter: saturate(1.5) blur(16px);
 }
 
 img {
@@ -268,9 +271,7 @@ pre code {
   position: sticky;
   top: 0;
   z-index: 20;
-  background: color-mix(in srgb, var(--bg) 62%, transparent);
-  -webkit-backdrop-filter: saturate(1.6) blur(18px);
-  backdrop-filter: saturate(1.6) blur(18px);
+  background: color-mix(in srgb, var(--bg) 92%, transparent);
   border-bottom: 1px solid var(--line);
   box-shadow: inset 0 1px 0 var(--glass-hi), 0 8px 30px -18px var(--glow);
 }
@@ -542,11 +543,13 @@ h1 em,
   background: radial-gradient(ellipse 86% 44% at 92% 54%, #27e2a8, #56f3ce99 45%, transparent 100%);
 }
 @media (prefers-reduced-motion: no-preference) {
-  .tide::before { animation: mint-drift 9s ease-in-out -4s infinite alternate; }
-  .tide::after { animation: mint-drift 12s ease-in-out -3s infinite alternate-reverse; }
+  .tide::before { animation: mint-drift 9s ease-in-out -4s infinite alternate; will-change: transform; }
+  .tide::after { animation: mint-drift 12s ease-in-out -3s infinite alternate-reverse; will-change: transform; }
+  .tide.is-paused::before,
+  .tide.is-paused::after { animation-play-state: paused; will-change: auto; }
   @keyframes mint-drift {
-    from { transform: translate(-6%, -12%); }
-    to { transform: translate(6%, 14%); }
+    from { transform: translate3d(-6%, -12%, 0); }
+    to { transform: translate3d(6%, 14%, 0); }
   }
 }
 .review { position: relative; margin: 0; text-align: center; }

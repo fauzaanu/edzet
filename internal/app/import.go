@@ -27,14 +27,14 @@ func (w *Workspace) ImportDocument(ctx context.Context, folderID, sourcePath, ex
 		return model.Document{}, importConflict()
 	}
 	filename := filepath.Base(sourcePath)
-	if !filepath.IsAbs(sourcePath) || filepath.Clean(sourcePath) != sourcePath || !convert.Supported(filename) {
+	if !filepath.IsAbs(sourcePath) || filepath.Clean(sourcePath) != sourcePath || sourceLimit(filename) == 0 {
 		return model.Document{}, invalid("select a supported document file")
 	}
 	data, err := readImportSource(sourcePath)
 	if err != nil {
 		return model.Document{}, err
 	}
-	return w.importDocument(ctx, opened, folderID, filename, data)
+	return w.importFile(ctx, opened, folderID, filename, data)
 }
 
 func readImportSource(path string) ([]byte, error) {
@@ -49,10 +49,11 @@ func readImportSource(path string) ([]byte, error) {
 	if err != nil || !info.Mode().IsRegular() {
 		return nil, invalid("select a regular document file")
 	}
-	if info.Size() > convert.MaxSourceBytes {
-		return nil, invalid("document exceeds 16 MiB")
+	limit := sourceLimit(path)
+	if info.Size() > limit {
+		return nil, invalid("file exceeds %d MiB", limit>>20)
 	}
-	data, err := io.ReadAll(io.LimitReader(file, convert.MaxSourceBytes+1))
+	data, err := io.ReadAll(io.LimitReader(file, limit+1))
 	if err != nil {
 		return nil, invalid("could not read the selected document")
 	}
@@ -73,8 +74,18 @@ func (w *Workspace) ImportDocumentBytesInProject(ctx context.Context, projectID,
 	if projectID != "" && (opened.Path == "" || opened.Workspace.ID != projectID) {
 		return model.Document{}, invalid("edzet_import_document only supports the active open folder; switch folders in Edzet or omit projectId after confirming activeFolder via edzet_get_mcp_context")
 	}
-	if len(dataBase64) > base64.StdEncoding.EncodedLen(convert.MaxSourceBytes) {
-		return model.Document{}, invalid("document exceeds 16 MiB")
+	if projectID != "" && !convert.Supported(filename) {
+		return model.Document{}, invalid("select a supported document file")
+	}
+	limit := sourceLimit(filename)
+	if limit == 0 {
+		if needsOffice(filename) {
+			return model.Document{}, invalid("install LibreOffice to import this file, or save it as PPTX or XLSX first")
+		}
+		return model.Document{}, invalid("unsupported or unavailable import format")
+	}
+	if len(dataBase64) > base64.StdEncoding.EncodedLen(int(limit)) {
+		return model.Document{}, invalid("file exceeds %d MiB", limit>>20)
 	}
 	if strings.ContainsAny(dataBase64, "\r\n") {
 		return model.Document{}, invalid("document data must be standard base64")
@@ -83,7 +94,7 @@ func (w *Workspace) ImportDocumentBytesInProject(ctx context.Context, projectID,
 	if err != nil {
 		return model.Document{}, invalid("document data must be standard base64")
 	}
-	return w.importDocument(ctx, opened, folderID, filename, data)
+	return w.importFile(ctx, opened, folderID, filename, data)
 }
 
 func importConflict() error {
@@ -99,11 +110,20 @@ func (w *Workspace) importDocument(ctx context.Context, opened model.OpenFolder,
 		data []byte
 	}
 	var assets []asset
-	file, err := convert.Document(ctx, filename, data, func(name string, data []byte) (string, error) {
+	save := func(name string, data []byte) (string, error) {
 		relative := "assets/" + uuid.NewString() + filepath.Ext(name)
 		assets = append(assets, asset{relative, data})
 		return relative, nil
-	})
+	}
+	kind := model.DocumentNote
+	var file vault.File
+	var err error
+	if strings.EqualFold(filepath.Ext(filename), ".pptx") {
+		kind = model.DocumentPresentation
+		file.Body, err = convert.Presentation(ctx, data, save)
+	} else {
+		file, err = convert.Document(ctx, filename, data, save)
+	}
 	if err != nil {
 		return model.Document{}, invalid("could not import document: %s", err)
 	}
@@ -152,7 +172,7 @@ func (w *Workspace) importDocument(ctx context.Context, opened model.OpenFolder,
 			position = siblings[len(siblings)-1].Position + 1
 		}
 		result, err = tx.CreateDocument(ctx, model.Document{
-			ProjectID: w.activeProject, FolderID: optionalString(folderID), Kind: model.DocumentNote,
+			ProjectID: w.activeProject, FolderID: optionalString(folderID), Kind: kind,
 			Title: file.Title(filename), Body: file.Body, HTMLCSS: file.HTMLCSS(), Direction: file.Direction(), Layout: layoutMap(file.Layout()), Position: position,
 		})
 		if err != nil {
@@ -168,7 +188,7 @@ func (w *Workspace) importDocument(ctx context.Context, opened model.OpenFolder,
 				}
 			}
 		}
-		if err := files.syncDocument(ctx, tx, disk, result, store.VaultEntry{}, nil, index, file); err != nil {
+		if _, err := files.syncDocument(ctx, tx, disk, result, store.VaultEntry{}, nil, index, file); err != nil {
 			return vaultFailure(err)
 		}
 		if folderID != "" {
@@ -260,7 +280,7 @@ func (w *Workspace) ImportPluginDocument(ctx context.Context, folderID, title, c
 		if err != nil {
 			return err
 		}
-		if err := files.syncDocument(ctx, tx, disk, result, store.VaultEntry{}, nil, index, file); err != nil {
+		if _, err := files.syncDocument(ctx, tx, disk, result, store.VaultEntry{}, nil, index, file); err != nil {
 			return vaultFailure(err)
 		}
 		if folderID != "" {

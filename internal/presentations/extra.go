@@ -53,26 +53,157 @@ func marshalJSONWithExtra(known any, extra map[string]any) ([]byte, error) {
 }
 
 // unmarshalJSONWithExtra decodes a JSON object into dst (an alias struct) and
-// stores any key not in knownKeys into *extra.
+// stores any key not in knownKeys into *extra without recursively double-unmarshaling
+// nested child structs.
 func unmarshalJSONWithExtra(data []byte, dst any, knownKeys map[string]struct{}, extra *map[string]any) error {
 	if err := json.Unmarshal(data, dst); err != nil {
 		return err
 	}
-	var raw map[string]any
-	if err := json.Unmarshal(data, &raw); err != nil {
+	*extra = scanUnknownJSONKeys(data, knownKeys)
+	return nil
+}
+
+// scanUnknownJSONKeys scans only top-level keys of a valid JSON object byte slice
+// with zero allocations when all keys are known, and unmarshals only unknown keys.
+func scanUnknownJSONKeys(data []byte, knownKeys map[string]struct{}) map[string]any {
+	i := skipJSONSpace(data, 0)
+	if i >= len(data) || data[i] != '{' {
 		return nil
 	}
+	i++
 	var unk map[string]any
-	for k, v := range raw {
-		if _, ok := knownKeys[k]; !ok {
-			if unk == nil {
-				unk = make(map[string]any)
+	for {
+		i = skipJSONSpace(data, i)
+		if i >= len(data) || data[i] == '}' {
+			return unk
+		}
+		if data[i] == ',' {
+			i = skipJSONSpace(data, i+1)
+			if i >= len(data) || data[i] == '}' {
+				return unk
 			}
-			unk[k] = v
+		}
+		if data[i] != '"' {
+			return unk
+		}
+		keyStart := i
+		keyEnd, hasEscape := scanJSONString(data, i)
+		if keyEnd < 0 {
+			return unk
+		}
+		i = skipJSONSpace(data, keyEnd)
+		if i >= len(data) || data[i] != ':' {
+			return unk
+		}
+		valStart := skipJSONSpace(data, i+1)
+		valEnd := skipJSONValue(data, valStart)
+		if valEnd < 0 {
+			return unk
+		}
+		i = valEnd
+
+		var known bool
+		var key string
+		if !hasEscape {
+			keyBytes := data[keyStart+1 : keyEnd-1]
+			_, known = knownKeys[string(keyBytes)]
+			if !known {
+				key = string(keyBytes)
+			}
+		} else {
+			if err := json.Unmarshal(data[keyStart:keyEnd], &key); err != nil {
+				continue
+			}
+			_, known = knownKeys[key]
+		}
+		if !known {
+			var v any
+			if err := json.Unmarshal(data[valStart:valEnd], &v); err == nil {
+				if unk == nil {
+					unk = make(map[string]any)
+				}
+				unk[key] = v
+			}
 		}
 	}
-	*extra = unk
-	return nil
+}
+
+func skipJSONSpace(data []byte, i int) int {
+	for i < len(data) {
+		switch data[i] {
+		case ' ', '\t', '\n', '\r':
+			i++
+		default:
+			return i
+		}
+	}
+	return i
+}
+
+// scanJSONString returns the index immediately after the closing quote of a JSON
+// string starting at i, and reports whether any backslash escape was seen.
+func scanJSONString(data []byte, i int) (int, bool) {
+	i++ // skip opening '"'
+	hasEscape := false
+	for i < len(data) {
+		c := data[i]
+		if c == '"' {
+			return i + 1, hasEscape
+		}
+		if c == '\\' {
+			hasEscape = true
+			i += 2
+			continue
+		}
+		i++
+	}
+	return -1, hasEscape
+}
+
+// skipJSONValue returns the index immediately after one JSON value starting at i.
+func skipJSONValue(data []byte, i int) int {
+	if i >= len(data) {
+		return -1
+	}
+	switch data[i] {
+	case '"':
+		end, _ := scanJSONString(data, i)
+		return end
+	case '{', '[':
+		depth := 1
+		i++
+		for i < len(data) && depth > 0 {
+			switch data[i] {
+			case '"':
+				end, _ := scanJSONString(data, i)
+				if end < 0 {
+					return -1
+				}
+				i = end
+			case '{', '[':
+				depth++
+				i++
+			case '}', ']':
+				depth--
+				i++
+			default:
+				i++
+			}
+		}
+		if depth != 0 {
+			return -1
+		}
+		return i
+	default:
+		for i < len(data) {
+			switch data[i] {
+			case ',', '}', ']', ' ', '\t', '\n', '\r':
+				return i
+			}
+			i++
+		}
+		return i
+	}
 }
 
 // marshalYAMLWithExtra encodes known as a YAML mapping node and appends sorted

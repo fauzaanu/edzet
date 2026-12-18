@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"edzet/internal/canvas"
 	"edzet/internal/model"
 )
 
@@ -307,5 +308,55 @@ func BenchmarkSearchDocuments(b *testing.B) {
 				}
 			}
 		})
+	}
+}
+
+func TestSearchCanvasExcludesGeometryAndIndexesVisibleText(t *testing.T) {
+	s := openTestStore(t, t.TempDir())
+	ctx := t.Context()
+	p := createProject(t, s, "CanvasSearch")
+
+	scene := canvas.NewScene()
+	scene.Objects = []canvas.Object{
+		{ID: "secret_obj_token_987", Type: canvas.TypeNote, X: 44444, Y: 55555, Width: 200, Height: 100, Text: "Atoll Coral Reef Plan"},
+		{ID: "frame_1", Type: canvas.TypeFrame, X: 0, Y: 0, Width: 600, Height: 400, Title: "ދިވެހި ބޯޑު"},
+		{ID: "card_url", Type: canvas.TypeCard, CardKind: canvas.CardURL, URL: "https://opaque-url-token.example/path", Title: "Marine Report"},
+	}
+	body, err := canvas.Serialize(scene)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, err := s.CreateDocument(ctx, model.Document{
+		ProjectID: p.ID,
+		Kind:      model.DocumentCanvas,
+		Title:     "Field Board",
+		Body:      body,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Visible English & Dhivehi text match and produce clean text snippets (not raw JSON).
+	hits, err := s.SearchDocuments(ctx, p.ID, nil, "Coral Reef", 10)
+	if err != nil || len(hits) != 1 || hits[0].ID != doc.ID {
+		t.Fatalf("coral reef hits = %+v, err = %v", hits, err)
+	}
+	if strings.Contains(hits[0].Snippet, "edzet-canvas") || strings.Contains(hits[0].Snippet, "44444") {
+		t.Fatalf("canvas snippet leaked raw JSON: %q", hits[0].Snippet)
+	}
+	if !strings.Contains(hits[0].Snippet, "Atoll Coral Reef Plan") {
+		t.Fatalf("canvas snippet missing visible text: %q", hits[0].Snippet)
+	}
+	dvHits, err := s.SearchDocuments(ctx, p.ID, nil, "ދިވެހި ބޯޑު", 10)
+	if err != nil || len(dvHits) != 1 || dvHits[0].ID != doc.ID {
+		t.Fatalf("dhivehi canvas hits = %+v, err = %v", dvHits, err)
+	}
+
+	// Geometry, IDs, URLs, and JSON syntax must NOT match.
+	for _, hidden := range []string{"secret_obj_token_987", "44444", "55555", "opaque-url-token", "edzet-canvas"} {
+		noHits, err := s.SearchDocuments(ctx, p.ID, nil, hidden, 10)
+		if err != nil || len(noHits) != 0 {
+			t.Fatalf("query %q unexpectedly matched canvas: %+v, err = %v", hidden, noHits, err)
+		}
 	}
 }

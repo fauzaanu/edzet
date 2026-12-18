@@ -16,6 +16,9 @@ const (
 	ChangedEventName        = "browser:changed"
 	EngineProgressEventName = "browser:engine-progress"
 	AnnotationEventName     = "browser:annotation"
+	EnginesEventName        = "browser:engines"
+	DiagnosticEventName     = "browser:diagnostics"
+	SwitchRequestEventName  = "browser:switch_request"
 )
 
 // Browser-specific structured error codes built on model.ErrorCode so Wails and
@@ -25,6 +28,13 @@ const (
 	ErrEngineNotInstalled model.ErrorCode = "engine_not_installed"
 	ErrPluginDisabled     model.ErrorCode = "plugin_disabled"
 	ErrURLBlocked         model.ErrorCode = "url_blocked"
+	ErrPolicyDenied       model.ErrorCode = "policy_denied"
+	ErrDirtyForm          model.ErrorCode = "dirty_form"
+	ErrSwitchLoop         model.ErrorCode = "switch_loop"
+	ErrApprovalRequired   model.ErrorCode = "approval_required"
+	ErrApprovalDenied     model.ErrorCode = "approval_denied"
+	ErrEngineUnsupported  model.ErrorCode = "engine_unsupported"
+	ErrEngineUnavailable  model.ErrorCode = "engine_unavailable"
 )
 
 // NewError creates a structured Edzet error carrying a stable code.
@@ -204,9 +214,12 @@ type TabState struct {
 	Bounds        *ViewportRect   `json:"bounds,omitempty"`
 	Active        bool            `json:"active"`
 	Visible       bool            `json:"visible"`
-	ParentTabID   string          `json:"parentTabId,omitempty"`
-	Epoch         uint64          `json:"epoch"`
-	Dialog        *DialogState    `json:"dialog,omitempty"`
+	ParentTabID             string                   `json:"parentTabId,omitempty"`
+	Epoch                   uint64                   `json:"epoch"`
+	Engine                  EngineID                 `json:"engine"`
+	EngineGeneration        uint64                   `json:"engineGeneration"`
+	CompatibilitySuggestion *CompatibilitySuggestion `json:"compatibilitySuggestion,omitempty"`
+	Dialog                  *DialogState             `json:"dialog,omitempty"`
 	BlockedCount  int             `json:"blockedCount"`
 	AdBlockPaused bool            `json:"adBlockPaused"`
 	AdBlockHost   string          `json:"adBlockHost,omitempty"`
@@ -322,15 +335,18 @@ type FindResult struct {
 
 // BrowserSettings stores user-configurable defaults for the Browser plugin.
 type BrowserSettings struct {
-	AllowAIAccess      bool            `json:"allowAIAccess"`
-	SearchEngine       SearchEngine    `json:"searchEngine"`
-	CustomSearchURL    string          `json:"customSearchUrl,omitempty"`
-	DefaultZoom        float64         `json:"defaultZoom"`
-	DefaultAppearance  Appearance      `json:"defaultAppearance"`
-	DefaultViewport    ViewportSetting `json:"defaultViewport"`
-	AdBlockEnabled     bool            `json:"adBlockEnabled"`
-	AdBlockAllowlist   []string        `json:"adBlockAllowlist"`
-	HideAnnotationPins bool            `json:"hideAnnotationPins"`
+	AllowAIAccess           bool                `json:"allowAIAccess"`
+	SearchEngine            SearchEngine        `json:"searchEngine"`
+	CustomSearchURL         string              `json:"customSearchUrl,omitempty"`
+	DefaultZoom             float64             `json:"defaultZoom"`
+	DefaultAppearance       Appearance          `json:"defaultAppearance"`
+	DefaultViewport         ViewportSetting     `json:"defaultViewport"`
+	AdBlockEnabled          bool                `json:"adBlockEnabled"`
+	AdBlockAllowlist        []string            `json:"adBlockAllowlist"`
+	HideAnnotationPins      bool                `json:"hideAnnotationPins"`
+	DefaultEngine           EngineID            `json:"defaultEngine"`
+	AgentEngineSwitchPolicy AgentSwitchPolicy   `json:"agentEngineSwitchPolicy"`
+	SiteEnginePreferences   map[string]EngineID `json:"siteEnginePreferences"`
 }
 
 // Cookie represents a browser cookie fetched via CDP for authenticated
@@ -374,6 +390,8 @@ type ChangedEvent struct {
 	Operation       string      `json:"operation"`
 	TabID           string      `json:"tabId,omitempty"`
 	Epoch           uint64      `json:"epoch,omitempty"`
+	Engine          EngineID    `json:"engine,omitempty"`
+	RequestID       string      `json:"requestId,omitempty"`
 	EngineState     EngineState `json:"engineState,omitempty"`
 	PluginEnabled   *bool       `json:"pluginEnabled,omitempty"`
 	Filename        string      `json:"filename,omitempty"`

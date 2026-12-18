@@ -104,6 +104,7 @@ func (m *Manager) SyncTools(tools []Tool) error {
 	var rejected []string
 	reject := func(name, why string) { rejected = append(rejected, name+": "+why) }
 	catalog := make([]Tool, 0, min(len(tools), maxTools))
+	seen := make(map[string]struct{}, min(len(tools), maxTools))
 	for _, tool := range tools {
 		label := tool.PluginID + "/" + tool.Name
 		tool.Description = strings.TrimSpace(tool.Description)
@@ -122,7 +123,8 @@ func (m *Manager) SyncTools(tools []Tool) error {
 			reject(label, "input schema exceeds 16 KiB")
 			continue
 		}
-		if slices.ContainsFunc(catalog, func(other Tool) bool { return other.PluginID == tool.PluginID && other.Name == tool.Name }) {
+		key := tool.PluginID + "\x00" + tool.Name
+		if _, dup := seen[key]; dup {
 			reject(label, "registered twice")
 			continue
 		}
@@ -130,6 +132,7 @@ func (m *Manager) SyncTools(tools []Tool) error {
 			reject(label, fmt.Sprintf("over the limit of %d tools", maxTools))
 			continue
 		}
+		seen[key] = struct{}{}
 		catalog = append(catalog, tool)
 	}
 	slices.SortStableFunc(catalog, func(a, b Tool) int {

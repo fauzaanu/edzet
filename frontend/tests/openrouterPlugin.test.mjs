@@ -159,7 +159,7 @@ after(async () => {
 
 test('the manifest, mark and registration match the contract', () => {
   assert.equal(h.plugins.status[ID].state, 'active', h.plugins.status[ID].error)
-  assert.deepEqual(declared.permissions, ['ai:provider', 'network', 'storage', 'ui:chrome'])
+  assert.deepEqual(declared.permissions, ['ai:provider', 'network', 'storage', 'ui:chrome', 'ui:css'])
   assert.deepEqual(declared.settingsSchema.map(field => [field.key, field.type]),
     [['apiKey', 'secret'], ['baseUrl', 'string'], ['siteUrl', 'string'], ['appTitle', 'string']])
   assert.equal(declared.settingsSchema[1].default, client.DEFAULT_BASE_URL)
@@ -296,7 +296,7 @@ test('quota distinguishes the account balance from the API key spending cap', as
       : { total_credits: 100.5, total_usage: 25.75 } })
   }
   assert.deepEqual((await call('quota')).result, {
-    plan: 'API', balance: { amount: 74.75, currency: 'USD' }, windows: [{ label: 'Key limit', percentLeft: 25 }],
+    plan: 'API', balance: { amount: 74.75, currency: 'USD' }, windows: [{ label: 'Key limit · $5.00 remaining', percentLeft: 25 }],
   })
   assert.deepEqual(paths.sort(), ['/api/v1/credits', '/api/v1/key'])
 })
@@ -316,7 +316,7 @@ test('quota signals missing permissions without exposing response bodies or losi
       ? json(res, 200, { data: { limit: 20, usage: 5 } })
       : json(res, code, { error: { message: KEY } })
     assert.deepEqual((await call('quota')).result, {
-      plan: 'API', permissionsUnavailable: true, windows: [{ label: 'Key limit', percentLeft: 75 }],
+      plan: 'API', permissionsUnavailable: true, windows: [{ label: 'Key limit · $15.00 remaining', percentLeft: 75 }],
     })
   }
 })
@@ -345,9 +345,18 @@ test('the settings page saves, tests and clears the key without ever showing it'
   assert.equal(input.value, '')
   assert.ok(!all(root).some(node => String(node.value ?? '').includes(KEY) || String(node.textContent).includes(KEY)))
 
-  respond = (_, res) => json(res, 200, { data: {} })
+  for (const [code, expected] of [[200, /can read the account balance/], [403, /organization admin/], [500, /could not be checked/]]) {
+    respond = (entry, res) => entry.url === '/api/v1/key'
+      ? json(res, 200, { data: { workspace_id: 'demo', limit: null } })
+      : json(res, code, code === 200 ? { data: { total_credits: 25, total_usage: 0 } } : { error: { message: KEY } })
+    button('Test').fire('click')
+    await until(() => expected.test(status()), 'balance access test ' + code)
+    assert.ok(!status().includes(KEY))
+  }
+  respond = (_, res) => json(res, 401, { error: { message: KEY } })
   button('Test').fire('click')
-  await until(() => status() === 'The key works.', 'the test')
+  await until(() => status().includes('rejected the API key'), 'invalid key')
+  assert.ok(!status().includes(KEY))
   button('Refresh models').fire('click')
   await until(() => status() === '5 models listed.', 'the refresh')
 

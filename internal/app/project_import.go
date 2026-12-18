@@ -8,10 +8,12 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"runtime"
+	"slices"
 	"strings"
+	"sync"
 
 	"edzet/internal/convert"
+	"edzet/internal/model"
 	"edzet/internal/vault"
 )
 
@@ -25,21 +27,53 @@ type ImportSource struct {
 }
 
 func sheetSource(name string) bool {
+	return slices.Contains(sheetExtensions, strings.ToLower(filepath.Ext(name)))
+}
+
+var sheetExtensions = []string{".xlsx", ".csv", ".tsv", ".xls", ".ods"}
+
+func ImportFilter() string {
+	exts := append(convert.DefaultRegistry.Supported(), sheetExtensions...)
+	exts = append(exts, ".pptx", ".odp", ".ppt")
+	officeAvailable := sync.OnceValue(convert.OfficeAvailable)
+	var patterns []string
+	for _, ext := range exts {
+		if sourceLimitWithOffice(ext, officeAvailable) > 0 {
+			patterns = append(patterns, "*"+ext)
+		}
+	}
+	return strings.Join(patterns, ";")
+}
+
+func needsOffice(name string) bool {
 	switch strings.ToLower(filepath.Ext(name)) {
-	case ".xlsx", ".csv", ".tsv":
+	case ".odp", ".ppt", ".ods", ".xls":
 		return true
 	}
 	return false
 }
 
 func sourceLimit(name string) int64 {
+	return sourceLimitWithOffice(name, convert.OfficeAvailable)
+}
+
+func sourceLimitWithOffice(name string, officeAvailable func() bool) int64 {
+	if needsOffice(name) {
+		if !officeAvailable() {
+			return 0
+		}
+		if sheetSource(name) {
+			return MaxSpreadsheetImport
+		}
+		return convert.MaxBinaryBytes
+	}
 	if sheetSource(name) {
 		return MaxSpreadsheetImport
 	}
-	if vault.IsDocument(name) || !convert.Supported(name) || (runtime.GOOS != "darwin" && strings.EqualFold(filepath.Ext(name), ".webarchive")) {
+	if !strings.EqualFold(filepath.Ext(name), ".pptx") && !convert.Available(name) {
 		return 0
 	}
-	return convert.MaxSourceBytes
+	return int64(convert.SourceLimit(name))
 }
 
 func sourceKey(project, folder string, info fs.FileInfo) string {
@@ -71,6 +105,7 @@ func (w *Workspace) ListImportSources(ctx context.Context, project string) ([]Im
 			dirs = append(dirs, ImportSource{Folder: entry.Path, FolderID: entry.ID})
 		}
 	}
+	officeAvailable := sync.OnceValue(convert.OfficeAvailable)
 	var sources []ImportSource
 	for _, dir := range dirs {
 		if err := ctx.Err(); err != nil {
@@ -87,10 +122,10 @@ func (w *Workspace) ListImportSources(ctx context.Context, project string) ([]Im
 		}
 		for _, file := range files {
 			name := file.Name()
-			if !file.Type().IsRegular() || strings.HasPrefix(name, ".") || strings.HasPrefix(name, "~$") {
+			if !file.Type().IsRegular() || vault.IsDocument(name) || strings.HasPrefix(name, ".") || strings.HasPrefix(name, "~$") {
 				continue
 			}
-			limit := sourceLimit(name)
+			limit := sourceLimitWithOffice(name, officeAvailable)
 			if limit == 0 {
 				continue
 			}
@@ -148,12 +183,50 @@ func (w *Workspace) ImportProjectFile(ctx context.Context, project, key string) 
 		if err != nil || int64(len(data)) != info.Size() || sourceKey(project, src.FolderID, after) != key {
 			break
 		}
-		if sheetSource(src.Name) {
-			book, err := w.importSpreadsheet(ctx, project, src.FolderID, src.Name, data)
-			return book.ID, err
-		}
-		doc, err := w.importDocument(ctx, opened, src.FolderID, src.Name, data)
+		doc, err := w.importFile(ctx, opened, src.FolderID, src.Name, data)
 		return doc.ID, err
 	}
 	return "", invalid("the source file changed or is unavailable. Refresh the project and try again")
+}
+
+func (w *Workspace) importFile(ctx context.Context, opened model.OpenFolder, folderID, filename string, data []byte) (model.Document, error) {
+	if int64(len(data)) > sourceLimit(filename) {
+		return model.Document{}, invalid("import source is too large or unavailable")
+	}
+	if !filepath.IsLocal(filename) || strings.ContainsAny(filename, "/\\:") || len(filename) > 255 {
+		return model.Document{}, invalid("invalid import filename")
+	}
+	// Convert before opening a vault transaction. Retain the source stem so
+	// collisions and editor routing match a direct OOXML import.
+	ext := filepath.Ext(filename)
+	legacyText := slices.Contains([]string{".doc", ".odt", ".rtf"}, strings.ToLower(ext))
+	officeConverted := false
+	if needsOffice(filename) || (legacyText && convert.OfficeAvailable()) {
+		target, limit := ".pptx", convert.MaxBinaryBytes
+		if legacyText {
+			target = ".docx"
+		} else if sheetSource(filename) {
+			target, limit = ".xlsx", MaxSpreadsheetImport
+		}
+		converted, err := convert.OfficeXML(ctx, strings.ToLower(ext), data, limit)
+		if err != nil {
+			// Keep the existing system reader for older DOC variants, textutil
+			// documents and other inputs LibreOffice cannot open.
+			if legacyText && ctx.Err() == nil {
+				return w.importDocument(ctx, opened, folderID, filename, data)
+			}
+			return model.Document{}, invalid("could not import %s: %s", filename, err)
+		}
+		filename = strings.TrimSuffix(filename, ext) + target
+		data = converted
+		officeConverted = true
+	}
+	if sheetSource(filename) {
+		book, err := w.importSpreadsheet(ctx, opened.Workspace.ID, folderID, filename, data, officeConverted)
+		if err != nil {
+			return model.Document{}, err
+		}
+		return w.GetDocument(ctx, book.ID)
+	}
+	return w.importDocument(ctx, opened, folderID, filename, data)
 }

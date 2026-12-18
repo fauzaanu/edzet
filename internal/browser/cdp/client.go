@@ -55,6 +55,11 @@ type eventHandler struct {
 	fn func(sessionID string, params json.RawMessage)
 }
 
+type eventHandlerIndex struct {
+	hasWildcard bool
+	methods     map[string]struct{}
+}
+
 type queuedEvent struct {
 	method    string
 	sessionID string
@@ -76,10 +81,13 @@ type Client struct {
 	eventsMu      sync.RWMutex
 	nextHandlerID uint64
 	handlers      map[string][]eventHandler
+	handlerIndex  atomic.Pointer[eventHandlerIndex]
 
 	eventQueueMu   sync.Mutex
 	eventQueueCond *sync.Cond
 	eventQueue     []queuedEvent
+	eventHead      int
+	eventCount     int
 	eventClosed    bool
 
 	closeOnce sync.Once
@@ -193,6 +201,7 @@ func (c *Client) OnEvent(method string, fn func(sessionID string, params json.Ra
 	c.nextHandlerID++
 	id := c.nextHandlerID
 	c.handlers[method] = append(c.handlers[method], eventHandler{id: id, fn: fn})
+	c.rebuildHandlerIndexLocked()
 	c.eventsMu.Unlock()
 
 	var unsubOnce sync.Once
@@ -212,8 +221,42 @@ func (c *Client) OnEvent(method string, fn func(sessionID string, params json.Ra
 			} else {
 				c.handlers[method] = list
 			}
+			c.rebuildHandlerIndexLocked()
 		})
 	}
+}
+
+func (c *Client) rebuildHandlerIndexLocked() {
+	if len(c.handlers) == 0 {
+		c.handlerIndex.Store(nil)
+		return
+	}
+	idx := &eventHandlerIndex{
+		methods: make(map[string]struct{}, len(c.handlers)),
+	}
+	for m, list := range c.handlers {
+		if len(list) == 0 {
+			continue
+		}
+		if m == "*" {
+			idx.hasWildcard = true
+		} else {
+			idx.methods[m] = struct{}{}
+		}
+	}
+	c.handlerIndex.Store(idx)
+}
+
+func (c *Client) hasEventHandler(method string) bool {
+	idx := c.handlerIndex.Load()
+	if idx == nil {
+		return false
+	}
+	if idx.hasWildcard {
+		return true
+	}
+	_, ok := idx.methods[method]
+	return ok
 }
 
 // Done is closed when the Client has shut down.
@@ -315,6 +358,9 @@ func (c *Client) readLoop() {
 		}
 
 		if env.Method != "" {
+			if !c.hasEventHandler(env.Method) {
+				continue
+			}
 			c.enqueueEvent(queuedEvent{
 				method:    env.Method,
 				sessionID: env.SessionID,
@@ -351,13 +397,30 @@ const maxQueuedEvents = 4096
 func (c *Client) enqueueEvent(evt queuedEvent) {
 	c.eventQueueMu.Lock()
 	if !c.eventClosed {
-		if len(c.eventQueue) >= maxQueuedEvents {
-			// Drop oldest event to cap memory growth on noisy pages.
-			c.eventQueue[0] = queuedEvent{}
-			copy(c.eventQueue, c.eventQueue[1:])
-			c.eventQueue[len(c.eventQueue)-1] = evt
+		if c.eventCount >= maxQueuedEvents {
+			// O(1) ring-buffer overwrite of the oldest event to cap memory growth on noisy pages.
+			c.eventQueue[c.eventHead] = evt
+			c.eventHead = (c.eventHead + 1) % len(c.eventQueue)
 		} else {
-			c.eventQueue = append(c.eventQueue, evt)
+			if c.eventCount == len(c.eventQueue) {
+				newCap := len(c.eventQueue) * 2
+				if newCap == 0 {
+					newCap = 16
+				}
+				if newCap > maxQueuedEvents {
+					newCap = maxQueuedEvents
+				}
+				grown := make([]queuedEvent, newCap)
+				if c.eventCount > 0 {
+					n := copy(grown, c.eventQueue[c.eventHead:])
+					copy(grown[n:], c.eventQueue[:c.eventHead])
+				}
+				c.eventQueue = grown
+				c.eventHead = 0
+			}
+			tail := (c.eventHead + c.eventCount) % len(c.eventQueue)
+			c.eventQueue[tail] = evt
+			c.eventCount++
 		}
 		c.eventQueueCond.Signal()
 	}
@@ -368,22 +431,24 @@ func (c *Client) eventLoop() {
 	defer c.wg.Done()
 	for {
 		c.eventQueueMu.Lock()
-		for len(c.eventQueue) == 0 && !c.eventClosed {
+		for c.eventCount == 0 && !c.eventClosed {
 			c.eventQueueCond.Wait()
 		}
 		if c.eventClosed {
 			c.eventQueue = nil
+			c.eventHead = 0
+			c.eventCount = 0
 			c.eventQueueMu.Unlock()
 			return
 		}
-		evt := c.eventQueue[0]
-		c.eventQueue[0] = queuedEvent{}
-		c.eventQueue = c.eventQueue[1:]
-		if len(c.eventQueue) == 0 {
+		evt := c.eventQueue[c.eventHead]
+		c.eventQueue[c.eventHead] = queuedEvent{}
+		c.eventHead = (c.eventHead + 1) % len(c.eventQueue)
+		c.eventCount--
+		if c.eventCount == 0 {
+			c.eventHead = 0
 			if cap(c.eventQueue) > 256 {
 				c.eventQueue = nil
-			} else {
-				c.eventQueue = c.eventQueue[:0]
 			}
 		}
 		c.eventQueueMu.Unlock()

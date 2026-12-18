@@ -309,7 +309,7 @@ func TestClientEventQueueBoundedAndResetsBackingArray(t *testing.T) {
 	}
 
 	client.eventQueueMu.Lock()
-	queuedLen := len(client.eventQueue)
+	queuedLen := client.eventCount
 	client.eventQueueMu.Unlock()
 	if queuedLen != maxQueuedEvents {
 		t.Fatalf("expected eventQueue capped at %d, got %d", maxQueuedEvents, queuedLen)
@@ -348,10 +348,69 @@ func TestClientEventQueueBoundedAndResetsBackingArray(t *testing.T) {
 
 	// Verify empty queue released large backing array.
 	client.eventQueueMu.Lock()
-	afterLen := len(client.eventQueue)
+	afterLen := client.eventCount
 	afterCap := cap(client.eventQueue)
 	client.eventQueueMu.Unlock()
 	if afterLen != 0 || afterCap > 256 {
 		t.Fatalf("expected empty eventQueue with released backing array, got len=%d cap=%d", afterLen, afterCap)
+	}
+}
+
+func TestClientReadLoopDropsUnregisteredEvents(t *testing.T) {
+	tr := NewChannelTransport()
+	client := NewClient(tr)
+	defer client.Close()
+
+	// Park eventLoop inside a registered event handler so anything queued would remain visible.
+	blocker := make(chan struct{})
+	firstEntered := make(chan struct{})
+	var firstOnce sync.Once
+	client.OnEvent("Registered.event", func(_ string, _ json.RawMessage) {
+		firstOnce.Do(func() {
+			close(firstEntered)
+			<-blocker
+		})
+	})
+
+	evtRaw, _ := json.Marshal(map[string]any{"method": "Registered.event", "params": map[string]any{}})
+	if err := tr.Peer().Send(context.Background(), evtRaw); err != nil {
+		t.Fatalf("send registered event: %v", err)
+	}
+	select {
+	case <-firstEntered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for registered event")
+	}
+
+	// Send 50 unregistered noisy events followed by an RPC response to synchronize readLoop.
+	noiseRaw, _ := json.Marshal(map[string]any{"method": "Network.dataReceived", "params": map[string]any{"dataLength": 4096}})
+	for i := 0; i < 50; i++ {
+		if err := tr.Peer().Send(context.Background(), noiseRaw); err != nil {
+			t.Fatalf("send noise event: %v", err)
+		}
+	}
+	// Send a sentinel registered event to confirm readLoop processed all noise frames.
+	if err := tr.Peer().Send(context.Background(), evtRaw); err != nil {
+		t.Fatalf("send sentinel event: %v", err)
+	}
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		client.eventQueueMu.Lock()
+		n := client.eventCount
+		client.eventQueueMu.Unlock()
+		if n >= 1 {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	client.eventQueueMu.Lock()
+	queued := client.eventCount
+	client.eventQueueMu.Unlock()
+	close(blocker)
+
+	if queued != 1 {
+		t.Fatalf("expected only 1 sentinel registered event queued (unregistered dropped), got %d", queued)
 	}
 }

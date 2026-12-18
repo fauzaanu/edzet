@@ -40,6 +40,7 @@ type LiveInitConfig struct {
 // LiveTabConfig configures opening a live embedded CEF browser tab.
 type LiveTabConfig struct {
 	TabID              string
+	InstanceToken      string
 	ProfileID          string
 	CachePath          string
 	Ephemeral          bool

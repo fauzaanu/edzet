@@ -4,6 +4,7 @@
 import * as AIService from "./aiservice.js";
 import * as BenchmarkService from "./benchmarkservice.js";
 import * as BrowserService from "./browserservice.js";
+import * as CanvasService from "./canvasservice.js";
 import * as ChatService from "./chatservice.js";
 import * as DhivehiService from "./dhivehiservice.js";
 import * as ExportService from "./exportservice.js";
@@ -21,6 +22,7 @@ export {
     AIService,
     BenchmarkService,
     BrowserService,
+    CanvasService,
     ChatService,
     DhivehiService,
     ExportService,
@@ -38,10 +40,15 @@ export {
 
 export type {
     BrowserAdBlockStatus,
+    BrowserCompatSuggestion,
     BrowserCreateFileRequest,
+    BrowserDiagnosticEvent,
     BrowserDiskUsage,
+    BrowserEngineCapabilities,
+    BrowserEngineInfo,
     BrowserEngineProgress,
     BrowserEngineStatus,
+    BrowserEnginesStatus,
     BrowserFileDTO,
     BrowserFileSavePayload,
     BrowserFindOptions,
@@ -49,7 +56,10 @@ export type {
     BrowserOpenTabOptions,
     BrowserSettings,
     BrowserSettingsPatch,
+    BrowserSwitchEngineOptions,
+    BrowserSwitchEngineResult,
     BrowserTab,
+    BrowserTabDiagnostics,
     BrowserTabList,
     BrowserVerifyResult,
     BrowserViewportRect,

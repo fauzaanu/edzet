@@ -66,8 +66,8 @@
     const currentVersion = version
     let active = true
     previewError = ''
-    // Rerun when plugins add or remove an html:css filter.
-    void hookState.revision
+    // Rerun when plugins add or remove an html:css, html:head or markdown:* filter.
+    void hookState.htmlRevision
     const base = css ?? savedCss
     const timer = setTimeout(async () => {
       try {

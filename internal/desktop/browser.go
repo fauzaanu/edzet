@@ -2,6 +2,7 @@ package desktop
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"sync"
 	"time"
@@ -15,13 +16,16 @@ import (
 
 // Fine-grained Wails event names consumed by frontend/src/lib/api/browser.ts.
 const (
-	BrowserStatusEvent     = "browser:status"
-	BrowserProgressEvent   = "browser:progress"
-	BrowserTabsEvent       = "browser:tabs"
-	BrowserTabUpdatedEvent = "browser:tab_updated"
-	BrowserFindResultEvent = "browser:find_result"
-	BrowserSettingsEvent   = "browser:settings"
-	BrowserAnnotationEvent = browser.AnnotationEventName
+	BrowserStatusEvent        = "browser:status"
+	BrowserProgressEvent      = "browser:progress"
+	BrowserTabsEvent          = "browser:tabs"
+	BrowserTabUpdatedEvent    = "browser:tab_updated"
+	BrowserFindResultEvent    = "browser:find_result"
+	BrowserSettingsEvent      = "browser:settings"
+	BrowserAnnotationEvent    = browser.AnnotationEventName
+	BrowserEnginesEvent       = browser.EnginesEventName
+	BrowserDiagnosticsEvent   = browser.DiagnosticEventName
+	BrowserSwitchRequestEvent = browser.SwitchRequestEventName
 )
 
 // BrowserEngineProgress matches BrowserEngineProgress in frontend/src/lib/api/browser.ts.
@@ -76,29 +80,150 @@ type BrowserAdBlockStatus struct {
 	RuleCount    int      `json:"ruleCount"`
 }
 
+// BrowserEngineCapabilities reports structured feature support for a browser engine.
+type BrowserEngineCapabilities struct {
+	Snapshots         string `json:"snapshots"`
+	Actions           string `json:"actions"`
+	FrameAccess       string `json:"frameAccess"`
+	Annotations       string `json:"annotations"`
+	Filtering         string `json:"filtering"`
+	BlockedCount      bool   `json:"blockedCount"`
+	Downloads         string `json:"downloads"`
+	Screenshots       string `json:"screenshots"`
+	FindInPage        string `json:"findInPage"`
+	DevTools          string `json:"devtools"`
+	MediaCodecs       string `json:"mediaCodecs"`
+	ViewportEmulation string `json:"viewportEmulation"`
+}
+
+// BrowserEngineInfo describes a platform-supported browser engine, its readiness,
+// capabilities, and limitations.
+type BrowserEngineInfo struct {
+	ID                  string                    `json:"id"`
+	DisplayName         string                    `json:"displayName"`
+	Installed           bool                      `json:"installed"`
+	Ready               bool                      `json:"ready"`
+	SystemManaged       bool                      `json:"systemManaged"`
+	IsDefault           bool                      `json:"isDefault"`
+	Version             string                    `json:"version,omitempty"`
+	State               string                    `json:"state"`
+	Capabilities        BrowserEngineCapabilities `json:"capabilities"`
+	Limitations         []string                  `json:"limitations,omitempty"`
+	UnavailableFeatures []string                  `json:"unavailableFeatures,omitempty"`
+}
+
+// BrowserEnginesStatus is the aggregate engine registry and policy snapshot.
+type BrowserEnginesStatus struct {
+	Platform          string              `json:"platform"`
+	DefaultEngine     string              `json:"defaultEngine"`
+	AgentSwitchPolicy string              `json:"agentSwitchPolicy"`
+	Engines           []BrowserEngineInfo `json:"engines"`
+	SitePreferences   map[string]string   `json:"sitePreferences"`
+}
+
+// BrowserCompatSuggestion describes an actionable inline banner suggestion to
+// switch a tab to a more compatible browser engine.
+type BrowserCompatSuggestion struct {
+	Host            string `json:"host"`
+	IssueKind       string `json:"issueKind"`
+	Reason          string `json:"reason"`
+	CurrentEngine   string `json:"currentEngine"`
+	SuggestedEngine string `json:"suggestedEngine"`
+	OccurredAt      string `json:"occurredAt"`
+}
+
+// BrowserDiagnosticEvent records a single sanitized compatibility diagnostic.
+type BrowserDiagnosticEvent struct {
+	TabID             string   `json:"tabId,omitempty"`
+	ID                string   `json:"id"`
+	Kind              string   `json:"kind"`
+	Severity          string   `json:"severity"`
+	Summary           string   `json:"summary"`
+	Codec             string   `json:"codec,omitempty"`
+	MimeType          string   `json:"mimeType,omitempty"`
+	MediaOrigin       string   `json:"mediaOrigin,omitempty"`
+	MediaErrorCode    int      `json:"mediaErrorCode,omitempty"`
+	PipelineErrorType string   `json:"pipelineErrorType,omitempty"`
+	UnsupportedCodecs []string `json:"unsupportedCodecs,omitempty"`
+	FailedMediaCount  int      `json:"failedMediaCount,omitempty"`
+	PlayingMediaCount int      `json:"playingMediaCount,omitempty"`
+	SuggestedEngine   string   `json:"suggestedEngine,omitempty"`
+	OccurredAt        string   `json:"occurredAt"`
+}
+
+// BrowserTabDiagnostics is the sanitized diagnostic snapshot for a browser tab.
+type BrowserTabDiagnostics struct {
+	TabID               string                   `json:"tabId"`
+	Engine              string                   `json:"engine"`
+	URL                 string                   `json:"url"`
+	Issues              []BrowserDiagnosticEvent `json:"issues"`
+	SuggestedEngine     string                   `json:"suggestedEngine,omitempty"`
+	SuggestionDismissed bool                     `json:"suggestionDismissed,omitempty"`
+	RememberedEngine    string                   `json:"rememberedEngine,omitempty"`
+	HasDirtyForm        bool                     `json:"hasDirtyForm"`
+}
+
+// BrowserSwitchEngineOptions configures a per-tab browser engine switch from desktop UI.
+type BrowserSwitchEngineOptions struct {
+	Force    bool   `json:"force,omitempty"`
+	Remember bool   `json:"remember,omitempty"`
+	Reason   string `json:"reason,omitempty"`
+}
+
+// BrowserSwitchEngineResult summarizes the outcome and resulting engine capabilities
+// of a per-tab browser engine switch.
+type BrowserSwitchEngineResult struct {
+	Tab                 BrowserTab                `json:"tab"`
+	PreviousEngine      string                    `json:"previousEngine"`
+	Engine              string                    `json:"engine"`
+	Switched            bool                      `json:"switched"`
+	NeedsConfirmation   bool                      `json:"needsConfirmation,omitempty"`
+	DirtyFieldCount     int                       `json:"dirtyFieldCount,omitempty"`
+	Capabilities        BrowserEngineCapabilities `json:"capabilities"`
+	UnavailableFeatures []string                  `json:"unavailableFeatures,omitempty"`
+	Limitations         []string                  `json:"limitations,omitempty"`
+	Note                string                    `json:"note,omitempty"`
+}
+
+// BrowserEngineSwitchRequest is emitted when an AI agent requests an engine
+// switch under the Ask-first policy.
+type BrowserEngineSwitchRequest struct {
+	RequestID     string `json:"requestId"`
+	TabID         string `json:"tabId"`
+	URL           string `json:"url,omitempty"`
+	Host          string `json:"host,omitempty"`
+	CurrentEngine string `json:"currentEngine"`
+	TargetEngine  string `json:"targetEngine"`
+	Reason        string `json:"reason,omitempty"`
+	CreatedAt     string `json:"createdAt"`
+}
+
 // BrowserTab matches BrowserTab in frontend/src/lib/api/browser.ts.
 type BrowserTab struct {
-	ProjectID      string  `json:"projectId"`
-	DocumentID     string  `json:"documentId"`
-	ID             string  `json:"id"`
-	Title          string  `json:"title"`
-	URL            string  `json:"url"`
-	FaviconURL     string  `json:"faviconUrl,omitempty"`
-	Active         bool    `json:"active"`
-	ParentTabID    string  `json:"parentTabId,omitempty"`
-	Loading        bool    `json:"loading"`
-	CanGoBack      bool    `json:"canGoBack"`
-	CanGoForward   bool    `json:"canGoForward"`
-	ZoomFactor     float64 `json:"zoomFactor"`
-	Muted          bool    `json:"muted"`
-	Audible        bool    `json:"audible"`
-	Appearance     string  `json:"appearance"`
-	ViewportPreset string  `json:"viewportPreset"`
-	BlockedCount   int     `json:"blockedCount"`
-	AdBlockPaused  bool    `json:"adBlockPaused"`
-	AdBlockHost    string  `json:"adBlockHost,omitempty"`
-	Crashed        bool    `json:"crashed"`
-	CrashReason    string  `json:"crashReason,omitempty"`
+	ProjectID               string                   `json:"projectId"`
+	DocumentID              string                   `json:"documentId"`
+	ID                      string                   `json:"id"`
+	Title                   string                   `json:"title"`
+	URL                     string                   `json:"url"`
+	FaviconURL              string                   `json:"faviconUrl,omitempty"`
+	Active                  bool                     `json:"active"`
+	ParentTabID             string                   `json:"parentTabId,omitempty"`
+	Loading                 bool                     `json:"loading"`
+	CanGoBack               bool                     `json:"canGoBack"`
+	CanGoForward            bool                     `json:"canGoForward"`
+	ZoomFactor              float64                  `json:"zoomFactor"`
+	Muted                   bool                     `json:"muted"`
+	Audible                 bool                     `json:"audible"`
+	Appearance              string                   `json:"appearance"`
+	ViewportPreset          string                   `json:"viewportPreset"`
+	Engine                  string                   `json:"engine"`
+	EngineGeneration        uint64                   `json:"engineGeneration"`
+	CompatibilitySuggestion *BrowserCompatSuggestion `json:"compatibilitySuggestion,omitempty"`
+	BlockedCount            int                      `json:"blockedCount"`
+	AdBlockPaused           bool                     `json:"adBlockPaused"`
+	AdBlockHost             string                   `json:"adBlockHost,omitempty"`
+	Crashed                 bool                     `json:"crashed"`
+	CrashReason             string                   `json:"crashReason,omitempty"`
 }
 
 // BrowserTabList matches BrowserTabList in frontend/src/lib/api/browser.ts.
@@ -113,28 +238,34 @@ type BrowserTabList struct {
 
 // BrowserSettings matches BrowserSettings in frontend/src/lib/api/browser.ts.
 type BrowserSettings struct {
-	SearchEngine          string   `json:"searchEngine"`
-	CustomSearchURL       string   `json:"customSearchUrl,omitempty"`
-	DefaultZoom           float64  `json:"defaultZoom"`
-	DefaultAppearance     string   `json:"defaultAppearance"`
-	DefaultViewportPreset string   `json:"defaultViewportPreset"`
-	AIAccessEnabled       bool     `json:"aiAccessEnabled"`
-	AdBlockEnabled        bool     `json:"adBlockEnabled"`
-	AdBlockAllowlist      []string `json:"adBlockAllowlist"`
-	HideAnnotationPins    bool     `json:"hideAnnotationPins"`
+	SearchEngine            string            `json:"searchEngine"`
+	CustomSearchURL         string            `json:"customSearchUrl,omitempty"`
+	DefaultZoom             float64           `json:"defaultZoom"`
+	DefaultAppearance       string            `json:"defaultAppearance"`
+	DefaultViewportPreset   string            `json:"defaultViewportPreset"`
+	AIAccessEnabled         bool              `json:"aiAccessEnabled"`
+	AdBlockEnabled          bool              `json:"adBlockEnabled"`
+	AdBlockAllowlist        []string          `json:"adBlockAllowlist"`
+	HideAnnotationPins      bool              `json:"hideAnnotationPins"`
+	DefaultEngine           string            `json:"defaultEngine"`
+	AgentEngineSwitchPolicy string            `json:"agentEngineSwitchPolicy"`
+	SiteEnginePreferences   map[string]string `json:"siteEnginePreferences"`
 }
 
 // BrowserSettingsPatch matches Partial<BrowserSettings> in frontend/src/lib/api/browser.ts.
 type BrowserSettingsPatch struct {
-	SearchEngine          *string   `json:"searchEngine,omitempty"`
-	CustomSearchURL       *string   `json:"customSearchUrl,omitempty"`
-	DefaultZoom           *float64  `json:"defaultZoom,omitempty"`
-	DefaultAppearance     *string   `json:"defaultAppearance,omitempty"`
-	DefaultViewportPreset *string   `json:"defaultViewportPreset,omitempty"`
-	AIAccessEnabled       *bool     `json:"aiAccessEnabled,omitempty"`
-	AdBlockEnabled        *bool     `json:"adBlockEnabled,omitempty"`
-	AdBlockAllowlist      *[]string `json:"adBlockAllowlist,omitempty"`
-	HideAnnotationPins    *bool     `json:"hideAnnotationPins,omitempty"`
+	SearchEngine            *string            `json:"searchEngine,omitempty"`
+	CustomSearchURL         *string            `json:"customSearchUrl,omitempty"`
+	DefaultZoom             *float64           `json:"defaultZoom,omitempty"`
+	DefaultAppearance       *string            `json:"defaultAppearance,omitempty"`
+	DefaultViewportPreset   *string            `json:"defaultViewportPreset,omitempty"`
+	AIAccessEnabled         *bool              `json:"aiAccessEnabled,omitempty"`
+	AdBlockEnabled          *bool              `json:"adBlockEnabled,omitempty"`
+	AdBlockAllowlist        *[]string          `json:"adBlockAllowlist,omitempty"`
+	HideAnnotationPins      *bool              `json:"hideAnnotationPins,omitempty"`
+	DefaultEngine           *string            `json:"defaultEngine,omitempty"`
+	AgentEngineSwitchPolicy *string            `json:"agentEngineSwitchPolicy,omitempty"`
+	SiteEnginePreferences   *map[string]string `json:"siteEnginePreferences,omitempty"`
 }
 
 // BrowserViewportRect matches BrowserViewportRect in frontend/src/lib/api/browser.ts.
@@ -169,6 +300,7 @@ type BrowserOpenTabOptions struct {
 	DocumentID string `json:"documentId,omitempty"`
 	URL        string `json:"url,omitempty"`
 	Activate   *bool  `json:"activate,omitempty"`
+	Engine     string `json:"engine,omitempty"`
 }
 
 // BrowserCreateFileRequest creates a new kind: browser .edzet workspace file.
@@ -231,6 +363,20 @@ func AttachBrowserWorkspace(s *BrowserService, workspace *app.Workspace) {
 		return
 	}
 	s.workspace = workspace
+}
+
+// AttachBrowserEventEmitter wires Manager diagnostic and Ask-first switch
+// request callbacks to emit Wails events through emit.
+func AttachBrowserEventEmitter(s *BrowserService, emit func(name string, payload any)) {
+	if s == nil || s.manager == nil || emit == nil {
+		return
+	}
+	s.manager.SetOnDiagnostic(func(tabID string, ev browser.DiagnosticEvent) {
+		EmitBrowserDiagnosticEvent(s, tabID, ev, emit)
+	})
+	s.manager.SetOnSwitchRequest(func(req browser.EngineSwitchApprovalRequest) {
+		EmitBrowserSwitchRequestEvent(s, req, emit)
+	})
 }
 
 func (s *BrowserService) requireManager() (*browser.Manager, error) {
@@ -397,6 +543,7 @@ func (s *BrowserService) OpenTab(ctx context.Context, options BrowserOpenTabOpti
 		URL:        targetURL,
 		Background: background,
 		Bounds:     bounds,
+		Engine:     browser.EngineID(options.Engine),
 	})
 	if err != nil {
 		return BrowserTab{}, err
@@ -885,6 +1032,122 @@ func (s *BrowserService) ExtractBrowserNode(ctx context.Context, docID, nodeID, 
 	return mapBrowserFileDTO(extracted), nil
 }
 
+// ListEngines returns platform-supported browser engines, their installation
+// and runtime readiness, capabilities, limitations, default engine, switch
+// policy, and remembered site preferences.
+func (s *BrowserService) ListEngines(ctx context.Context) (BrowserEnginesStatus, error) {
+	if err := s.check(ctx); err != nil {
+		return BrowserEnginesStatus{}, err
+	}
+	mgr, err := s.requireManager()
+	if err != nil {
+		return BrowserEnginesStatus{}, err
+	}
+	return s.buildEnginesStatus(mgr), nil
+}
+
+// SwitchTabEngine switches tabID to target engine while preserving tab identity
+// and settings. When unsaved form input is detected and opts.Force is false,
+// returns a result with NeedsConfirmation=true and nil error so the UI can
+// prompt the user.
+func (s *BrowserService) SwitchTabEngine(ctx context.Context, tabID, engine string, opts BrowserSwitchEngineOptions) (BrowserSwitchEngineResult, error) {
+	if err := s.check(ctx); err != nil {
+		return BrowserSwitchEngineResult{}, err
+	}
+	mgr, err := s.requireManager()
+	if err != nil {
+		return BrowserSwitchEngineResult{}, err
+	}
+	res, err := mgr.SwitchTabEngine(ctx, tabID, browser.EngineID(engine), browser.SwitchOptions{
+		Force:    opts.Force,
+		Remember: opts.Remember,
+		Reason:   opts.Reason,
+	})
+	if err != nil {
+		if res.NeedsConfirmation && errors.Is(err, browser.ErrDirtyForm) {
+			return s.mapSwitchResult(res), nil
+		}
+		return BrowserSwitchEngineResult{}, err
+	}
+	if res.Switched {
+		_ = s.applyActiveBounds(ctx, mgr)
+	}
+	return s.mapSwitchResult(res), nil
+}
+
+// GetTabDiagnostics returns sanitized compatibility diagnostics, suggestion
+// state, remembered site preference, and dirty-form status for tabID (or the
+// active tab when tabID is empty).
+func (s *BrowserService) GetTabDiagnostics(ctx context.Context, tabID string) (BrowserTabDiagnostics, error) {
+	if err := s.check(ctx); err != nil {
+		return BrowserTabDiagnostics{}, err
+	}
+	mgr, err := s.requireManager()
+	if err != nil {
+		return BrowserTabDiagnostics{}, err
+	}
+	diag, err := mgr.GetTabDiagnostics(ctx, tabID)
+	if err != nil {
+		return BrowserTabDiagnostics{}, err
+	}
+	return mapTabDiagnostics(diag), nil
+}
+
+// DismissCompatibilitySuggestion dismisses the active compatibility suggestion
+// banner on tabID for this session and optionally remembers the current engine
+// for the tab's host.
+func (s *BrowserService) DismissCompatibilitySuggestion(ctx context.Context, tabID string, remember bool) error {
+	if err := s.check(ctx); err != nil {
+		return err
+	}
+	mgr, err := s.requireManager()
+	if err != nil {
+		return err
+	}
+	return mgr.DismissCompatibilitySuggestion(ctx, tabID, remember)
+}
+
+// SetSiteEnginePreference saves or removes (when engine is empty) a remembered
+// per-host browser engine preference.
+func (s *BrowserService) SetSiteEnginePreference(ctx context.Context, host, engine string) error {
+	if err := s.check(ctx); err != nil {
+		return err
+	}
+	mgr, err := s.requireManager()
+	if err != nil {
+		return err
+	}
+	return mgr.SetSiteEnginePreference(ctx, host, browser.EngineID(engine))
+}
+
+// ClearSiteEnginePreferences clears all remembered per-site engine choices.
+func (s *BrowserService) ClearSiteEnginePreferences(ctx context.Context) error {
+	if err := s.check(ctx); err != nil {
+		return err
+	}
+	mgr, err := s.requireManager()
+	if err != nil {
+		return err
+	}
+	return mgr.ClearSiteEnginePreferences(ctx)
+}
+
+// RespondEngineSwitchRequest delivers the user's approval decision for a
+// pending Ask-first AI engine switch request.
+func (s *BrowserService) RespondEngineSwitchRequest(ctx context.Context, requestID string, allow bool, remember bool) error {
+	if err := s.check(ctx); err != nil {
+		return err
+	}
+	mgr, err := s.requireManager()
+	if err != nil {
+		return err
+	}
+	return mgr.RespondEngineSwitchRequest(requestID, browser.EngineSwitchApprovalDecision{
+		Approved: allow,
+		Remember: remember,
+	})
+}
+
 // GetSettings returns the current browser defaults, ad-blocker, annotation, and
 // AI access preferences.
 func (s *BrowserService) GetSettings(ctx context.Context) (BrowserSettings, error) {
@@ -937,12 +1200,86 @@ func (s *BrowserService) UpdateSettings(ctx context.Context, patch BrowserSettin
 	if patch.HideAnnotationPins != nil {
 		next.HideAnnotationPins = *patch.HideAnnotationPins
 	}
+	if patch.DefaultEngine != nil {
+		next.DefaultEngine = browser.EngineID(strings.ToLower(strings.TrimSpace(*patch.DefaultEngine)))
+	}
+	if patch.AgentEngineSwitchPolicy != nil {
+		next.AgentEngineSwitchPolicy = browser.AgentSwitchPolicy(strings.ToLower(strings.TrimSpace(*patch.AgentEngineSwitchPolicy)))
+	}
+	if patch.SiteEnginePreferences != nil {
+		prefs := make(map[string]browser.EngineID, len(*patch.SiteEnginePreferences))
+		for host, eng := range *patch.SiteEnginePreferences {
+			prefs[host] = browser.EngineID(eng)
+		}
+		next.SiteEnginePreferences = prefs
+	}
 
 	if _, err := mgr.UpdateSettings(next); err != nil {
 		return BrowserSettings{}, err
 	}
 
 	return s.buildSettings(mgr), nil
+}
+
+// MapBrowserDiagnosticEvent converts a domain DiagnosticEvent into the desktop DTO.
+func MapBrowserDiagnosticEvent(tabID string, ev browser.DiagnosticEvent) BrowserDiagnosticEvent {
+	var codecs []string
+	if len(ev.UnsupportedCodecs) > 0 {
+		codecs = append([]string(nil), ev.UnsupportedCodecs...)
+	}
+	return BrowserDiagnosticEvent{
+		TabID:             tabID,
+		ID:                ev.ID,
+		Kind:              string(ev.Kind),
+		Severity:          ev.Severity,
+		Summary:           ev.Summary,
+		Codec:             ev.Codec,
+		MimeType:          ev.MimeType,
+		MediaOrigin:       ev.MediaOrigin,
+		MediaErrorCode:    ev.MediaErrorCode,
+		PipelineErrorType: ev.PipelineErrorType,
+		UnsupportedCodecs: codecs,
+		FailedMediaCount:  ev.FailedMediaCount,
+		PlayingMediaCount: ev.PlayingMediaCount,
+		SuggestedEngine:   string(ev.SuggestedEngine),
+		OccurredAt:        ev.OccurredAt,
+	}
+}
+
+// MapBrowserEngineSwitchRequest converts a domain EngineSwitchApprovalRequest
+// into the desktop DTO, attaching the tab's redacted URL when available.
+func MapBrowserEngineSwitchRequest(s *BrowserService, req browser.EngineSwitchApprovalRequest) BrowserEngineSwitchRequest {
+	out := BrowserEngineSwitchRequest{
+		RequestID:     req.RequestID,
+		TabID:         req.TabID,
+		Host:          req.Host,
+		CurrentEngine: string(req.CurrentEngine),
+		TargetEngine:  string(req.TargetEngine),
+		Reason:        req.Reason,
+		CreatedAt:     req.CreatedAt,
+	}
+	if s != nil && s.manager != nil && req.TabID != "" {
+		if tab, err := s.manager.GetTab(req.TabID); err == nil && tab.URL != "" {
+			out.URL = browser.RedactURL(tab.URL)
+		}
+	}
+	return out
+}
+
+// EmitBrowserDiagnosticEvent emits a sanitized browser:diagnostics Wails event.
+func EmitBrowserDiagnosticEvent(_ *BrowserService, tabID string, ev browser.DiagnosticEvent, emit func(name string, payload any)) {
+	if emit == nil {
+		return
+	}
+	emit(BrowserDiagnosticsEvent, MapBrowserDiagnosticEvent(tabID, ev))
+}
+
+// EmitBrowserSwitchRequestEvent emits a browser:switch_request Wails event.
+func EmitBrowserSwitchRequestEvent(s *BrowserService, req browser.EngineSwitchApprovalRequest, emit func(name string, payload any)) {
+	if emit == nil {
+		return
+	}
+	emit(BrowserSwitchRequestEvent, MapBrowserEngineSwitchRequest(s, req))
 }
 
 // MapBrowserEngineProgress converts a domain EngineProgress to the frontend's
@@ -975,8 +1312,9 @@ func EmitBrowserChangedEvents(s *BrowserService, ev browser.ChangedEvent, emit f
 			s.mu.Unlock()
 		}
 		emit(BrowserStatusEvent, s.buildStatus(s.manager))
+		emit(BrowserEnginesEvent, s.buildEnginesStatus(s.manager))
 		emit(BrowserTabsEvent, s.buildTabList(s.manager))
-	case "tab_opened", "tab_closed", "tab_activated", "agent_page":
+	case "tab_opened", "tab_closed", "tab_activated", "agent_page", "tab_engine_switched":
 		list := s.buildTabList(s.manager)
 		if ev.AgentBackground || (list.ActiveTabID != nil && *list.ActiveTabID == ev.TabID) {
 			list.AgentProjectID = ev.AgentProjectID
@@ -987,6 +1325,9 @@ func EmitBrowserChangedEvents(s *BrowserService, ev browser.ChangedEvent, emit f
 			}
 		}
 		emit(BrowserTabsEvent, list)
+		if ev.Operation == "tab_engine_switched" {
+			emit(BrowserEnginesEvent, s.buildEnginesStatus(s.manager))
+		}
 	case "tab_updated":
 		if ev.TabID != "" {
 			if tab, err := s.manager.GetTab(ev.TabID); err == nil {
@@ -999,6 +1340,7 @@ func EmitBrowserChangedEvents(s *BrowserService, ev browser.ChangedEvent, emit f
 		emit(BrowserStatusEvent, s.buildStatus(s.manager))
 	case "settings_updated":
 		emit(BrowserSettingsEvent, s.buildSettings(s.manager))
+		emit(BrowserEnginesEvent, s.buildEnginesStatus(s.manager))
 	}
 }
 
@@ -1071,27 +1413,30 @@ func (s *BrowserService) mapTab(t browser.TabState) BrowserTab {
 		preset = "responsive"
 	}
 	return BrowserTab{
-		ID:             t.ID,
-		ProjectID:      t.ProjectID,
-		DocumentID:     t.DocumentID,
-		Title:          t.Title,
-		URL:            t.URL,
-		FaviconURL:     t.FaviconURL,
-		Active:         t.Active,
-		ParentTabID:    t.ParentTabID,
-		Loading:        t.Status == browser.NavStatusLoading,
-		CanGoBack:      t.CanGoBack,
-		CanGoForward:   t.CanGoForward,
-		ZoomFactor:     zoom,
-		Muted:          t.Muted,
-		Audible:        false,
-		Appearance:     appearance,
-		ViewportPreset: preset,
-		BlockedCount:   t.BlockedCount,
-		AdBlockPaused:  t.AdBlockPaused,
-		AdBlockHost:    t.AdBlockHost,
-		Crashed:        t.Status == browser.NavStatusError,
-		CrashReason:    t.LastError,
+		ID:                      t.ID,
+		ProjectID:               t.ProjectID,
+		DocumentID:              t.DocumentID,
+		Title:                   t.Title,
+		URL:                     t.URL,
+		FaviconURL:              t.FaviconURL,
+		Active:                  t.Active,
+		ParentTabID:             t.ParentTabID,
+		Loading:                 t.Status == browser.NavStatusLoading,
+		CanGoBack:               t.CanGoBack,
+		CanGoForward:            t.CanGoForward,
+		ZoomFactor:              zoom,
+		Muted:                   t.Muted,
+		Audible:                 false,
+		Appearance:              appearance,
+		ViewportPreset:          preset,
+		Engine:                  string(t.Engine),
+		EngineGeneration:        t.EngineGeneration,
+		CompatibilitySuggestion: mapCompatSuggestion(t.CompatibilitySuggestion),
+		BlockedCount:            t.BlockedCount,
+		AdBlockPaused:           t.AdBlockPaused,
+		AdBlockHost:             t.AdBlockHost,
+		Crashed:                 t.Status == browser.NavStatusError,
+		CrashReason:             t.LastError,
 	}
 }
 
@@ -1106,16 +1451,121 @@ func (s *BrowserService) buildSettings(mgr *browser.Manager) BrowserSettings {
 		allowlist = []string{}
 	}
 	return BrowserSettings{
-		SearchEngine:          string(st.SearchEngine),
-		CustomSearchURL:       st.CustomSearchURL,
-		DefaultZoom:           st.DefaultZoom,
-		DefaultAppearance:     string(st.DefaultAppearance),
-		DefaultViewportPreset: preset,
-		AIAccessEnabled:       st.AllowAIAccess,
-		AdBlockEnabled:        st.AdBlockEnabled,
-		AdBlockAllowlist:      allowlist,
-		HideAnnotationPins:    st.HideAnnotationPins,
+		SearchEngine:            string(st.SearchEngine),
+		CustomSearchURL:         st.CustomSearchURL,
+		DefaultZoom:             st.DefaultZoom,
+		DefaultAppearance:       string(st.DefaultAppearance),
+		DefaultViewportPreset:   preset,
+		AIAccessEnabled:         st.AllowAIAccess,
+		AdBlockEnabled:          st.AdBlockEnabled,
+		AdBlockAllowlist:        allowlist,
+		HideAnnotationPins:      st.HideAnnotationPins,
+		DefaultEngine:           string(st.DefaultEngine),
+		AgentEngineSwitchPolicy: string(st.AgentEngineSwitchPolicy),
+		SiteEnginePreferences:   mapSiteEnginePreferences(st.SiteEnginePreferences),
 	}
+}
+
+func (s *BrowserService) buildEnginesStatus(mgr *browser.Manager) BrowserEnginesStatus {
+	st := mgr.ListEngines(context.Background())
+	engines := make([]BrowserEngineInfo, 0, len(st.Engines))
+	for _, e := range st.Engines {
+		engines = append(engines, BrowserEngineInfo{
+			ID:                  string(e.ID),
+			DisplayName:         e.DisplayName,
+			Installed:           e.Installed,
+			Ready:               e.Ready,
+			SystemManaged:       e.SystemManaged,
+			IsDefault:           e.IsDefault,
+			Version:             e.Version,
+			State:               string(e.State),
+			Capabilities:        mapEngineCapabilities(e.Capabilities),
+			Limitations:         append([]string(nil), e.Limitations...),
+			UnavailableFeatures: append([]string(nil), e.UnavailableFeatures...),
+		})
+	}
+	return BrowserEnginesStatus{
+		Platform:          st.Platform,
+		DefaultEngine:     string(st.DefaultEngine),
+		AgentSwitchPolicy: string(st.AgentSwitchPolicy),
+		Engines:           engines,
+		SitePreferences:   mapSiteEnginePreferences(st.SitePreferences),
+	}
+}
+
+func (s *BrowserService) mapSwitchResult(res browser.SwitchResult) BrowserSwitchEngineResult {
+	var dirtyFields int
+	if res.DirtyForm != nil {
+		dirtyFields = res.DirtyForm.FieldCount
+	}
+	return BrowserSwitchEngineResult{
+		Tab:                 s.mapTab(res.Tab),
+		PreviousEngine:      string(res.PreviousEngine),
+		Engine:              string(res.Engine),
+		Switched:            res.Switched,
+		NeedsConfirmation:   res.NeedsConfirmation,
+		DirtyFieldCount:     dirtyFields,
+		Capabilities:        mapEngineCapabilities(res.Capabilities),
+		UnavailableFeatures: append([]string(nil), res.UnavailableFeatures...),
+		Limitations:         append([]string(nil), res.Limitations...),
+		Note:                res.Note,
+	}
+}
+
+func mapEngineCapabilities(c browser.EngineCapabilities) BrowserEngineCapabilities {
+	return BrowserEngineCapabilities{
+		Snapshots:         c.Snapshots,
+		Actions:           c.Actions,
+		FrameAccess:       c.FrameAccess,
+		Annotations:       c.Annotations,
+		Filtering:         c.Filtering,
+		BlockedCount:      c.BlockedCount,
+		Downloads:         c.Downloads,
+		Screenshots:       c.Screenshots,
+		FindInPage:        c.FindInPage,
+		DevTools:          c.DevTools,
+		MediaCodecs:       c.MediaCodecs,
+		ViewportEmulation: c.ViewportEmulation,
+	}
+}
+
+func mapCompatSuggestion(c *browser.CompatibilitySuggestion) *BrowserCompatSuggestion {
+	if c == nil {
+		return nil
+	}
+	return &BrowserCompatSuggestion{
+		Host:            c.Host,
+		IssueKind:       string(c.IssueKind),
+		Reason:          c.Reason,
+		CurrentEngine:   string(c.CurrentEngine),
+		SuggestedEngine: string(c.SuggestedEngine),
+		OccurredAt:      c.OccurredAt,
+	}
+}
+
+func mapTabDiagnostics(d browser.TabDiagnostics) BrowserTabDiagnostics {
+	issues := make([]BrowserDiagnosticEvent, 0, len(d.Issues))
+	for _, ev := range d.Issues {
+		issues = append(issues, MapBrowserDiagnosticEvent("", ev))
+	}
+	return BrowserTabDiagnostics{
+		TabID:               d.TabID,
+		Engine:              string(d.Engine),
+		URL:                 d.URL,
+		Issues:              issues,
+		SuggestedEngine:     string(d.SuggestedEngine),
+		SuggestionDismissed: d.SuggestionDismissed,
+		RememberedEngine:    string(d.RememberedEngine),
+		HasDirtyForm:        d.HasDirtyForm,
+	}
+}
+
+func mapSiteEnginePreferences(prefs map[string]browser.EngineID) map[string]string {
+	out := make(map[string]string, len(prefs))
+	for host, eng := range prefs {
+		out[host] = string(eng)
+	}
+	return out
 }
 
 func mapAdBlockStatus(st browser.AdBlockStatus) BrowserAdBlockStatus {

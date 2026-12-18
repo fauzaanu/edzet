@@ -47,6 +47,8 @@ func followCoordinates(tool string, raw json.RawMessage, redact func(string) str
 	var args struct {
 		ID         string `json:"id,omitempty"`
 		DocumentID string `json:"documentId,omitempty"`
+		ObjectID   string `json:"objectId,omitempty"`
+		FrameID    string `json:"frameId,omitempty"`
 		SlideID    string `json:"slideId,omitempty"`
 		Number     int    `json:"number,omitempty"`
 		Position   *int   `json:"position,omitempty"`
@@ -70,6 +72,42 @@ func followCoordinates(tool string, raw json.RawMessage, redact func(string) str
 		if json.Unmarshal(raw, &rename) == nil && rename.Name != "" {
 			args.Sheet = rename.Name
 		}
+	}
+	if tool == "edzet_edit_canvas" && args.ObjectID == "" && args.FrameID == "" {
+		var canvasArgs struct {
+			Operations []struct {
+				ID      string   `json:"id"`
+				IDs     []string `json:"ids"`
+				FrameID string   `json:"frameId"`
+				Object  *struct {
+					ID      string `json:"id"`
+					FrameID string `json:"frameId"`
+				} `json:"object"`
+			} `json:"operations"`
+		}
+		if json.Unmarshal(raw, &canvasArgs) == nil {
+			for _, op := range canvasArgs.Operations {
+				if args.ObjectID == "" {
+					switch {
+					case op.ID != "":
+						args.ObjectID = op.ID
+					case op.Object != nil && op.Object.ID != "":
+						args.ObjectID = op.Object.ID
+					case len(op.IDs) > 0 && op.IDs[0] != "":
+						args.ObjectID = op.IDs[0]
+					}
+				}
+				if args.FrameID == "" {
+					if op.FrameID != "" {
+						args.FrameID = op.FrameID
+					} else if op.Object != nil && op.Object.FrameID != "" {
+						args.FrameID = op.Object.FrameID
+					}
+				}
+			}
+		}
+		// Never forward canvas operation payloads (which may include text/URLs).
+		args.Operations = nil
 	}
 	if tool == "edzet_batch" {
 		var batch struct {
@@ -95,7 +133,7 @@ func followCoordinates(tool string, raw json.RawMessage, redact func(string) str
 // file when two agents create files concurrently or the sidebar is delayed.
 func followResult(name string, result *sdk.CallToolResult) string {
 	switch name {
-	case "edzet_create_document", "edzet_import_document", "edzet_duplicate_document", "edzet_apply_template", "edzet_create_presentation", "edzet_create_spreadsheet", "edzet_import_spreadsheet", "edzet_get_revision", "edzet_batch", "edzet_browser_list_annotations", "edzet_browser_add_annotation":
+	case "edzet_create_document", "edzet_import_document", "edzet_duplicate_document", "edzet_apply_template", "edzet_create_presentation", "edzet_create_spreadsheet", "edzet_import_spreadsheet", "edzet_create_canvas", "edzet_get_revision", "edzet_batch", "edzet_browser_list_annotations", "edzet_browser_add_annotation":
 	default:
 		return ""
 	}

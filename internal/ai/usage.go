@@ -235,7 +235,8 @@ func (r *Runner) probeUsage(ctx context.Context, harness string, entry *HarnessU
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, path, args...)
-	configureProcess(cmd)
+	stopKill := configureProcess(cmd)
+	defer stopKill()
 	cmd.Dir, cmd.Env, cmd.Stderr = r.dir, childEnv(), io.Discard
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -253,8 +254,10 @@ func (r *Runner) probeUsage(ctx context.Context, harness string, entry *HarnessU
 	stopReading := context.AfterFunc(ctx, func() { _ = stdout.Close() })
 	defer stopReading()
 	defer func() {
+		_ = stdin.Close()
 		_ = cmd.Cancel()
 		_ = cmd.Wait()
+		stopKill()
 	}()
 
 	switch harness {

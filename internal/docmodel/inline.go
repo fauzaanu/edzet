@@ -73,14 +73,89 @@ func mergeText(in []*Inline) []*Inline {
 	return out
 }
 
+// inlineScanCache tracks per-parse failure watermarks so unmatched delimiters
+// scan each suffix of s at most once (O(L) total instead of O(L^2)).
+type inlineScanCache struct {
+	lenS             int
+	noCodeSmall      [8]int
+	noCodeLarge      map[int]int
+	noEmph           [6]int
+	noPair           [2]int
+	noDisplayMath    int
+	noInlineMathFrom int
+	noInlineMathStop int
+	noBracket        map[int]bool
+	noCloseParen     int
+}
+
+func newInlineScanCache(s string) inlineScanCache {
+	unset := len(s) + 1
+	return inlineScanCache{
+		lenS:             len(s),
+		noEmph:           [6]int{unset, unset, unset, unset, unset, unset},
+		noPair:           [2]int{unset, unset},
+		noDisplayMath:    unset,
+		noInlineMathFrom: unset,
+		noCloseParen:     unset,
+	}
+}
+
+func (sc *inlineScanCache) codeLimit(n int) int {
+	if n < len(sc.noCodeSmall) {
+		if v := sc.noCodeSmall[n]; v > 0 {
+			return v
+		}
+		return sc.lenS + 1
+	}
+	if sc.noCodeLarge != nil {
+		if v, ok := sc.noCodeLarge[n]; ok {
+			return v
+		}
+	}
+	return sc.lenS + 1
+}
+
+func (sc *inlineScanCache) setCodeLimit(n, from int) {
+	if from <= 0 {
+		from = 1
+	}
+	if n < len(sc.noCodeSmall) {
+		if sc.noCodeSmall[n] == 0 || from < sc.noCodeSmall[n] {
+			sc.noCodeSmall[n] = from
+		}
+		return
+	}
+	if sc.noCodeLarge == nil {
+		sc.noCodeLarge = make(map[int]int, 4)
+	}
+	if cur, ok := sc.noCodeLarge[n]; !ok || from < cur {
+		sc.noCodeLarge[n] = from
+	}
+}
+
 // codeSpanEnd returns the end of the code span starting at s[i] == '`', or -1.
 func codeSpanEnd(s string, i int) (contentStart, contentEnd, end int) {
+	return codeSpanEndCached(s, i, nil)
+}
+
+func codeSpanEndCached(s string, i int, sc *inlineScanCache) (contentStart, contentEnd, end int) {
 	n := 0
 	for i+n < len(s) && s[i+n] == '`' {
 		n++
 	}
-	j := i + n
-	for j < len(s) {
+	from := i + n
+	limit := len(s)
+	if sc != nil {
+		cl := sc.codeLimit(n)
+		if from >= cl {
+			return -1, -1, from
+		}
+		if cl < limit {
+			limit = cl
+		}
+	}
+	j := from
+	for j < limit {
 		if s[j] != '`' {
 			j++
 			continue
@@ -90,11 +165,14 @@ func codeSpanEnd(s string, i int) (contentStart, contentEnd, end int) {
 			m++
 		}
 		if m == n {
-			return i + n, j, j + m
+			return from, j, j + m
 		}
 		j += m
 	}
-	return -1, -1, i + n
+	if sc != nil {
+		sc.setCodeLimit(n, from)
+	}
+	return -1, -1, from
 }
 
 func (ip *inlineParser) parse(s string, depth int) []*Inline {
@@ -112,6 +190,7 @@ func (ip *inlineParser) parse(s string, depth int) []*Inline {
 	}
 	d2 := ip.p.dialect >= 2
 	nested := depth < schema.Limits.InlineDepth
+	sc := newInlineScanCache(s)
 	i := 0
 	for i < len(s) {
 		c := s[i]
@@ -136,7 +215,7 @@ func (ip *inlineParser) parse(s string, depth int) []*Inline {
 			emit(&Inline{Kind: InlineTab})
 			i++
 		case c == '`':
-			start, stop, end := codeSpanEnd(s, i)
+			start, stop, end := codeSpanEndCached(s, i, &sc)
 			if start < 0 {
 				text.WriteString(s[i:end])
 				i = end
@@ -149,7 +228,7 @@ func (ip *inlineParser) parse(s string, depth int) []*Inline {
 			emit(&Inline{Kind: InlineCode, Text: content})
 			i = end
 		case c == '$' && d2:
-			if node, end := ip.math(s, i); node != nil {
+			if node, end := ip.math(s, i, &sc); node != nil {
 				emit(node)
 				i = end
 				continue
@@ -157,7 +236,7 @@ func (ip *inlineParser) parse(s string, depth int) []*Inline {
 			text.WriteByte(c)
 			i++
 		case c == '!' && i+1 < len(s) && s[i+1] == '[' && nested:
-			if node, end := ip.bracket(s, i, true, depth); node != nil {
+			if node, end := ip.bracket(s, i, true, depth, &sc); node != nil {
 				emit(node)
 				i = end
 				continue
@@ -165,7 +244,7 @@ func (ip *inlineParser) parse(s string, depth int) []*Inline {
 			text.WriteByte(c)
 			i++
 		case c == '[' && nested:
-			if node, end := ip.bracket(s, i, false, depth); node != nil {
+			if node, end := ip.bracket(s, i, false, depth, &sc); node != nil {
 				emit(node)
 				i = end
 				continue
@@ -194,7 +273,7 @@ func (ip *inlineParser) parse(s string, depth int) []*Inline {
 			text.WriteByte(c)
 			i++
 		case (c == '*' || c == '_') && nested:
-			if node, end := ip.emphasis(s, i, depth); node != nil {
+			if node, end := ip.emphasis(s, i, depth, &sc); node != nil {
 				emit(node)
 				i = end
 				continue
@@ -203,7 +282,7 @@ func (ip *inlineParser) parse(s string, depth int) []*Inline {
 			text.WriteString(s[i : i+r])
 			i += r
 		case (c == '~' || c == '=') && nested:
-			if node, end := ip.pair(s, i, c, depth); node != nil {
+			if node, end := ip.pair(s, i, c, depth, &sc); node != nil {
 				emit(node)
 				i = end
 				continue
@@ -255,10 +334,19 @@ func trimURL(url string) string {
 	return url
 }
 
-func (ip *inlineParser) math(s string, i int) (*Inline, int) {
+func (ip *inlineParser) math(s string, i int, sc *inlineScanCache) (*Inline, int) {
 	if i+1 < len(s) && s[i+1] == '$' {
+		if sc != nil && i+2 >= sc.noDisplayMath {
+			return nil, 0
+		}
 		end := strings.Index(s[i+2:], "$$")
-		if end <= 0 {
+		if end < 0 {
+			if sc != nil && i+2 < sc.noDisplayMath {
+				sc.noDisplayMath = i + 2
+			}
+			return nil, 0
+		}
+		if end == 0 {
 			return nil, 0
 		}
 		content := strings.TrimSpace(s[i+2 : i+2+end])
@@ -270,11 +358,24 @@ func (ip *inlineParser) math(s string, i int) (*Inline, int) {
 	if i+1 >= len(s) || isSpaceByte(s[i+1]) {
 		return nil, 0
 	}
+	if sc != nil && i+1 >= sc.noInlineMathFrom && i+1 <= sc.noInlineMathStop {
+		return nil, 0
+	}
+	safeFrom := i + 1
+	stop := len(s)
 	for j := i + 1; j < len(s); j++ {
 		switch s[j] {
 		case '\\':
+			if j+1 < len(s) && (s[j+1] == '$' || s[j+1] == '\n' || s[j+1] == '\\') {
+				safeFrom = j + 2
+			}
 			j++
 		case '\n':
+			stop = j
+			if sc != nil {
+				sc.noInlineMathFrom = safeFrom
+				sc.noInlineMathStop = stop
+			}
 			return nil, 0
 		case '$':
 			if !isSpaceByte(s[j-1]) && !(j+1 < len(s) && s[j+1] >= '0' && s[j+1] <= '9') {
@@ -282,28 +383,57 @@ func (ip *inlineParser) math(s string, i int) (*Inline, int) {
 			}
 		}
 	}
+	if sc != nil {
+		sc.noInlineMathFrom = safeFrom
+		sc.noInlineMathStop = stop
+	}
 	return nil, 0
 }
 
 // bracketEnd finds the "]" matching s[i] == '['.
-func bracketEnd(s string, i int) int {
+func bracketEnd(s string, i int, sc *inlineScanCache) int {
+	if sc != nil && sc.noBracket[i] {
+		return -1
+	}
 	depth := 0
+	var stack []int
+	lastSkippedEnd := i
 	for j := i; j < len(s); j++ {
 		switch s[j] {
 		case '\\':
+			if j+1 < len(s) && (s[j+1] == '[' || s[j+1] == ']' || s[j+1] == '`' || s[j+1] == '\\') {
+				lastSkippedEnd = j + 2
+			}
 			j++
 		case '`':
-			if start, _, end := codeSpanEnd(s, j); start >= 0 {
+			if start, _, end := codeSpanEndCached(s, j, sc); start >= 0 {
+				lastSkippedEnd = end
 				j = end - 1
 			} else {
 				j = end - 1
 			}
 		case '[':
 			depth++
+			if sc != nil {
+				stack = append(stack, j)
+			}
 		case ']':
 			depth--
+			if sc != nil && len(stack) > 0 {
+				stack = stack[:len(stack)-1]
+			}
 			if depth == 0 {
 				return j
+			}
+		}
+	}
+	if sc != nil && len(stack) > 0 {
+		if sc.noBracket == nil {
+			sc.noBracket = make(map[int]bool, len(stack))
+		}
+		for _, pos := range stack {
+			if pos >= lastSkippedEnd {
+				sc.noBracket[pos] = true
 			}
 		}
 	}
@@ -385,18 +515,18 @@ func destination(s string, i int) (href, title string, end int, ok bool) {
 	return unescapeText(href), unescapeText(title), j + 1, true
 }
 
-func (ip *inlineParser) bracket(s string, i int, image bool, depth int) (*Inline, int) {
+func (ip *inlineParser) bracket(s string, i int, image bool, depth int, sc *inlineScanCache) (*Inline, int) {
 	open := i
 	if image {
 		open = i + 1
 	}
 	d2 := ip.p.dialect >= 2
-	if !image && d2 {
+	if !image && d2 && open+1 < len(s) && s[open+1] == '^' {
 		if m := footnoteRefPat.FindStringSubmatch(s[open:]); m != nil {
 			return &Inline{Kind: InlineFootnoteRef, Arg: m[1]}, open + len(m[0])
 		}
 	}
-	closeAt := bracketEnd(s, open)
+	closeAt := bracketEnd(s, open, sc)
 	if closeAt < 0 {
 		return nil, 0
 	}
@@ -406,9 +536,13 @@ func (ip *inlineParser) bracket(s string, i int, image bool, depth int) (*Inline
 	end := -1
 	switch {
 	case after < len(s) && s[after] == '(':
-		h, t, e, ok := destination(s, after)
-		if ok {
-			href, title, end = h, t, e
+		if sc == nil || after+1 < sc.noCloseParen {
+			h, t, e, ok := destination(s, after)
+			if ok {
+				href, title, end = h, t, e
+			} else if sc != nil && strings.IndexByte(s[after+1:], ')') < 0 {
+				sc.noCloseParen = after + 1
+			}
 		}
 	case after < len(s) && s[after] == '[':
 		k := strings.IndexByte(s[after+1:], ']')
@@ -508,16 +642,36 @@ func (ip *inlineParser) token(s string, i int) (*Inline, int) {
 // findCloser finds a closing delimiter run of k characters c, starting the
 // search at from. A run of three may close one or two (its last k
 // characters). Code spans and escapes are skipped.
-func findCloser(s string, from int, c byte, k int) int {
+func findCloser(s string, from int, c byte, k int, sc *inlineScanCache) int {
+	slot := k - 1
+	if c == '_' {
+		slot += 3
+	}
+	limit := len(s)
+	if sc != nil {
+		if from >= sc.noEmph[slot] {
+			return -1
+		}
+		if sc.noEmph[slot] < limit {
+			limit = sc.noEmph[slot]
+		}
+	}
+	safeFrom := from
 	j := from
-	for j < len(s) {
+	for j < limit {
 		ch := s[j]
 		if ch == '\\' {
+			if j+1 < len(s) && (s[j+1] == c || s[j+1] == '`' || s[j+1] == '\\') {
+				safeFrom = j + 2
+			}
 			j += 2
 			continue
 		}
 		if ch == '`' {
-			_, _, end := codeSpanEnd(s, j)
+			start, _, end := codeSpanEndCached(s, j, sc)
+			if start >= 0 {
+				safeFrom = end
+			}
 			j = end
 			continue
 		}
@@ -536,10 +690,13 @@ func findCloser(s string, from int, c byte, k int) int {
 		}
 		j += r
 	}
+	if sc != nil && safeFrom < sc.noEmph[slot] {
+		sc.noEmph[slot] = safeFrom
+	}
 	return -1
 }
 
-func (ip *inlineParser) emphasis(s string, i int, depth int) (*Inline, int) {
+func (ip *inlineParser) emphasis(s string, i int, depth int, sc *inlineScanCache) (*Inline, int) {
 	c := s[i]
 	r := runLength(s, i, c)
 	if c == '_' && alnumBefore(s, i) {
@@ -552,7 +709,7 @@ func (ip *inlineParser) emphasis(s string, i int, depth int) (*Inline, int) {
 		if r != k && r != 3 {
 			continue
 		}
-		closeAt := findCloser(s, i+k, c, k)
+		closeAt := findCloser(s, i+k, c, k, sc)
 		if closeAt < 0 {
 			continue
 		}
@@ -572,35 +729,59 @@ func (ip *inlineParser) emphasis(s string, i int, depth int) (*Inline, int) {
 }
 
 // pair parses ~~strike~~ and ==highlight==.
-func (ip *inlineParser) pair(s string, i int, c byte, depth int) (*Inline, int) {
+func (ip *inlineParser) pair(s string, i int, c byte, depth int, sc *inlineScanCache) (*Inline, int) {
 	if runLength(s, i, c) != 2 || i+2 >= len(s) || isSpaceByte(s[i+2]) {
 		return nil, 0
 	}
-	j := i + 2
-	for j < len(s) {
+	slot := 0
+	if c == '=' {
+		slot = 1
+	}
+	from := i + 2
+	limit := len(s)
+	if sc != nil {
+		if from >= sc.noPair[slot] {
+			return nil, 0
+		}
+		if sc.noPair[slot] < limit {
+			limit = sc.noPair[slot]
+		}
+	}
+	safeFrom := from
+	j := from
+	for j < limit {
 		ch := s[j]
 		if ch == '\\' {
+			if j+1 < len(s) && (s[j+1] == c || s[j+1] == '`' || s[j+1] == '\\') {
+				safeFrom = j + 2
+			}
 			j += 2
 			continue
 		}
 		if ch == '`' {
-			_, _, end := codeSpanEnd(s, j)
+			start, _, end := codeSpanEndCached(s, j, sc)
+			if start >= 0 {
+				safeFrom = end
+			}
 			j = end
 			continue
 		}
 		if ch == c {
 			r := runLength(s, j, c)
-			if r == 2 && j > i+2 && !isSpaceByte(s[j-1]) {
+			if r == 2 && j > from && !isSpaceByte(s[j-1]) {
 				kind := InlineStrike
 				if c == '=' {
 					kind = InlineHighlight
 				}
-				return &Inline{Kind: kind, Children: ip.parse(s[i+2:j], depth+1)}, j + 2
+				return &Inline{Kind: kind, Children: ip.parse(s[from:j], depth+1)}, j + 2
 			}
 			j += r
 			continue
 		}
 		j++
+	}
+	if sc != nil && safeFrom < sc.noPair[slot] {
+		sc.noPair[slot] = safeFrom
 	}
 	return nil, 0
 }

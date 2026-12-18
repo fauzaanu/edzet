@@ -39,15 +39,33 @@ func (w *Workbook) CheckChartVersions() error {
 		if s == nil {
 			continue
 		}
-		for _, a := range s.Analyses {
-			if a.Schema != AnalysisSchema || (a.Engine != "" && a.Engine != AnalysisEngine) {
-				return fmt.Errorf("unsupported analysis schema %d or engine %q", a.Schema, a.Engine)
-			}
+		if err := checkSheetVersions(s.Analyses, s.Charts); err != nil {
+			return err
 		}
-		for _, c := range s.Charts {
-			if err := chartVersion(c); err != nil {
-				return err
-			}
+	}
+	return nil
+}
+
+// CheckChartVersions checks chart and analysis versions from frontmatter
+// metadata without decoding cell bodies.
+func (m Meta) CheckChartVersions() error {
+	for _, s := range m.Sheets {
+		if err := checkSheetVersions(s.Analyses, s.Charts); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func checkSheetVersions(analyses []AnalysisSpec, charts []Chart) error {
+	for _, a := range analyses {
+		if a.Schema != AnalysisSchema || (a.Engine != "" && a.Engine != AnalysisEngine) {
+			return fmt.Errorf("unsupported analysis schema %d or engine %q", a.Schema, a.Engine)
+		}
+	}
+	for _, c := range charts {
+		if err := chartVersion(c); err != nil {
+			return err
 		}
 	}
 	return nil

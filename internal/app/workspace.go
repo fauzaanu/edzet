@@ -41,6 +41,11 @@ func (w *Workspace) UpdateProject(ctx context.Context, item model.Project, versi
 		event.entity(result.ID, result.Version)
 		return nil
 	})
+	if err == nil {
+		if snap := w.activeSnap.Load(); snap != nil && snap.Project.ID == result.ID {
+			w.activeSnap.Store(&activeFolderState{Path: snap.Path, Project: result})
+		}
+	}
 	return result, err
 }
 

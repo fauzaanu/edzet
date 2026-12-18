@@ -183,21 +183,44 @@ func writeSheetPart(z *zip.Writer, e *Evaluator, wb *Workbook, index int, styles
 		}
 	}
 	out.WriteString(`<sheetData>`)
-	positions := e.index(index).cells
-	styled := map[Cell]Style{}
-	for ref, style := range sheet.Styles {
-		if cell, err := ParseCell(ref); err == nil {
-			styled[cell] = style
-			if sheet.Cells[ref] == "" {
-				positions = append(positions, cell)
+	idx := e.index(index)
+	positions := idx.cells
+	var styled map[Cell]Style
+	if len(sheet.Styles) > 0 {
+		styled = make(map[Cell]Style, len(sheet.Styles))
+		copied := false
+		for ref, style := range sheet.Styles {
+			if cell, err := ParseCell(ref); err == nil {
+				styled[cell] = style
+				if idx.raw[packCellPos(cell)] == "" {
+					if !copied {
+						positions = append([]Cell(nil), positions...)
+						copied = true
+					}
+					positions = append(positions, cell)
+				}
+			}
+		}
+		if copied {
+			sort.Slice(positions, func(i, j int) bool {
+				a, b := positions[i], positions[j]
+				return a.Row < b.Row || a.Row == b.Row && a.Col < b.Col
+			})
+		}
+	}
+	var rowHeights map[int]int
+	if len(sheet.Rows) > 0 {
+		rowHeights = make(map[int]int, len(sheet.Rows))
+		for k, px := range sheet.Rows {
+			if px > 0 {
+				if r, err := strconv.Atoi(k); err == nil {
+					rowHeights[r] = px
+				}
 			}
 		}
 	}
-	sort.Slice(positions, func(i, j int) bool {
-		a, b := positions[i], positions[j]
-		return a.Row < b.Row || a.Row == b.Row && a.Col < b.Col
-	})
 	var sparks []xlsxSpark
+	var scratch [64]byte
 	row := -1
 	for _, cell := range positions {
 		if cell.Row != row {
@@ -205,20 +228,29 @@ func writeSheetPart(z *zip.Writer, e *Evaluator, wb *Workbook, index int, styles
 				out.WriteString(`</row>`)
 			}
 			row = cell.Row
-			fmt.Fprintf(out, `<row r="%d"`, row+1)
-			if px := sheet.Rows[strconv.Itoa(row+1)]; px > 0 {
-				fmt.Fprintf(out, ` ht="%s" customHeight="1"`, strconv.FormatFloat(float64(px)*0.75, 'f', -1, 64))
+			out.WriteString(`<row r="`)
+			out.Write(strconv.AppendInt(scratch[:0], int64(row+1), 10))
+			out.WriteByte('"')
+			if px := rowHeights[row+1]; px > 0 {
+				out.WriteString(` ht="`)
+				out.Write(strconv.AppendFloat(scratch[:0], float64(px)*0.75, 'f', -1, 64))
+				out.WriteString(`" customHeight="1"`)
 			}
-			out.WriteString(`>`)
+			out.WriteByte('>')
 		}
-		spark, ok, err := exportSpark(e, index, cell, sheet.Cells[cell.String()], report)
+		raw := idx.raw[packCellPos(cell)]
+		spark, ok, err := exportSpark(e, index, cell, raw, report)
 		if err != nil {
 			return err
 		}
 		if ok {
 			sparks = append(sparks, spark)
 		}
-		writeCell(out, e, sheet, index, cell, styles.index(styled[cell]), ok)
+		styleIdx := 0
+		if styled != nil {
+			styleIdx = styles.index(styled[cell])
+		}
+		writeCell(out, e, idx, index, cell, styleIdx, ok, &scratch)
 	}
 	if row >= 0 {
 		out.WriteString(`</row>`)
@@ -235,11 +267,15 @@ func writeSheetPart(z *zip.Writer, e *Evaluator, wb *Workbook, index int, styles
 	return out.Flush()
 }
 
-func writeCell(out *bufio.Writer, e *Evaluator, sheet *Sheet, index int, cell Cell, style int, spark bool) {
-	raw := sheet.Cells[cell.String()]
-	fmt.Fprintf(out, `<c r="%s"`, cell.String())
+func writeCell(out *bufio.Writer, e *Evaluator, idx *sheetIndex, index int, cell Cell, style int, spark bool, scratch *[64]byte) {
+	raw := idx.raw[packCellPos(cell)]
+	out.WriteString(`<c r="`)
+	out.Write(appendCellRef(scratch[:0], cell))
+	out.WriteByte('"')
 	if style > 0 {
-		fmt.Fprintf(out, ` s="%d"`, style)
+		out.WriteString(` s="`)
+		out.Write(strconv.AppendInt(scratch[:0], int64(style), 10))
+		out.WriteByte('"')
 	}
 	if raw == "" || spark {
 		out.WriteString(`/>`)
@@ -247,33 +283,99 @@ func writeCell(out *bufio.Writer, e *Evaluator, sheet *Sheet, index int, cell Ce
 	}
 	value := e.Value(index, cell)
 	if IsFormula(raw) {
-		formula := `<f>` + escapeXML(raw[1:]) + `</f>`
 		switch value.Kind {
 		case KindNumber:
-			fmt.Fprintf(out, `>%s<v>%s</v></c>`, formula, strconv.FormatFloat(value.Num, 'g', -1, 64))
+			out.WriteString(`><f>`)
+			writeEscapedXML(out, raw[1:])
+			out.WriteString(`</f><v>`)
+			out.Write(strconv.AppendFloat(scratch[:0], value.Num, 'g', -1, 64))
+			out.WriteString(`</v></c>`)
 		case KindBool:
-			fmt.Fprintf(out, ` t="b">%s<v>%d</v></c>`, formula, boolInt(value.Bool))
+			out.WriteString(` t="b"><f>`)
+			writeEscapedXML(out, raw[1:])
+			if value.Bool {
+				out.WriteString(`</f><v>1</v></c>`)
+			} else {
+				out.WriteString(`</f><v>0</v></c>`)
+			}
 		case KindError:
-			fmt.Fprintf(out, ` t="e">%s<v>%s</v></c>`, formula, escapeXML(value.Text))
+			out.WriteString(` t="e"><f>`)
+			writeEscapedXML(out, raw[1:])
+			out.WriteString(`</f><v>`)
+			writeEscapedXML(out, value.Text)
+			out.WriteString(`</v></c>`)
 		default:
-			fmt.Fprintf(out, ` t="str">%s<v>%s</v></c>`, formula, escapeXML(value.Text))
+			out.WriteString(` t="str"><f>`)
+			writeEscapedXML(out, raw[1:])
+			out.WriteString(`</f><v>`)
+			writeEscapedXML(out, value.Text)
+			out.WriteString(`</v></c>`)
 		}
 		return
 	}
 	switch value.Kind {
 	case KindNumber:
-		fmt.Fprintf(out, `><v>%s</v></c>`, strconv.FormatFloat(value.Num, 'g', -1, 64))
+		out.WriteString(`><v>`)
+		out.Write(strconv.AppendFloat(scratch[:0], value.Num, 'g', -1, 64))
+		out.WriteString(`</v></c>`)
 	case KindBool:
-		fmt.Fprintf(out, ` t="b"><v>%d</v></c>`, boolInt(value.Bool))
+		if value.Bool {
+			out.WriteString(` t="b"><v>1</v></c>`)
+		} else {
+			out.WriteString(` t="b"><v>0</v></c>`)
+		}
 	case KindError:
-		fmt.Fprintf(out, ` t="e"><v>%s</v></c>`, escapeXML(value.Text))
+		out.WriteString(` t="e"><v>`)
+		writeEscapedXML(out, value.Text)
+		out.WriteString(`</v></c>`)
 	default:
-		fmt.Fprintf(out, ` t="inlineStr"><is><t xml:space="preserve">%s</t></is></c>`, escapeXML(value.Text))
+		out.WriteString(` t="inlineStr"><is><t xml:space="preserve">`)
+		writeEscapedXML(out, value.Text)
+		out.WriteString(`</t></is></c>`)
+	}
+}
+
+func needsXMLEscape(text string) bool {
+	for i := 0; i < len(text); i++ {
+		c := text[i]
+		if c < 0x20 || c >= 0x80 || c == '&' || c == '<' || c == '>' || c == '"' {
+			return true
+		}
+	}
+	return false
+}
+
+func writeEscapedXML(out *bufio.Writer, text string) {
+	if !needsXMLEscape(text) {
+		out.WriteString(text)
+		return
+	}
+	for _, r := range text {
+		// XML 1.0 forbids most control characters even when escaped.
+		if r < 0x20 && r != '\t' && r != '\n' && r != '\r' || r == 0xFFFE || r == 0xFFFF {
+			continue
+		}
+		switch r {
+		case '&':
+			out.WriteString("&amp;")
+		case '<':
+			out.WriteString("&lt;")
+		case '>':
+			out.WriteString("&gt;")
+		case '"':
+			out.WriteString("&quot;")
+		default:
+			out.WriteRune(r)
+		}
 	}
 }
 
 func escapeXML(text string) string {
+	if !needsXMLEscape(text) {
+		return text
+	}
 	var out strings.Builder
+	out.Grow(len(text))
 	for _, r := range text {
 		// XML 1.0 forbids most control characters even when escaped.
 		if r < 0x20 && r != '\t' && r != '\n' && r != '\r' || r == 0xFFFE || r == 0xFFFF {
@@ -295,37 +397,56 @@ func escapeXML(text string) string {
 	return out.String()
 }
 
+type styleKey struct {
+	bold, italic, underline, wrap bool
+	hasDecimals                   bool
+	decimals                      int
+	color, fill, align            string
+	format, currency              string
+	border                        Border
+}
+
 // styleTable collects the distinct cell styles of a workbook as XLSX
 // fonts, fills, borders, number formats and cell formats.
 type styleTable struct {
-	keys    map[string]int
-	xfs     []string
-	fonts   []string
-	fills   []string
-	borders []string
-	formats map[string]int
-	order   []string
+	keys      map[styleKey]int
+	xfs       []string
+	fonts     []string
+	fontIdx   map[string]int
+	fills     []string
+	fillIdx   map[string]int
+	borders   []string
+	borderIdx map[string]int
+	formats   map[string]int
+	order     []string
 }
 
 func newStyleTable() *styleTable {
+	defaultFont := `<font><sz val="11"/><name val="Calibri"/></font>`
+	fillNone := `<fill><patternFill patternType="none"/></fill>`
+	fillGray := `<fill><patternFill patternType="gray125"/></fill>`
+	defaultBorder := `<border><left/><right/><top/><bottom/><diagonal/></border>`
 	return &styleTable{
-		keys:    map[string]int{"": 0},
-		xfs:     []string{`<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>`},
-		fonts:   []string{`<font><sz val="11"/><name val="Calibri"/></font>`},
-		fills:   []string{`<fill><patternFill patternType="none"/></fill>`, `<fill><patternFill patternType="gray125"/></fill>`},
-		borders: []string{`<border><left/><right/><top/><bottom/><diagonal/></border>`},
-		formats: map[string]int{},
+		keys:      map[styleKey]int{{}: 0},
+		xfs:       []string{`<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>`},
+		fonts:     []string{defaultFont},
+		fontIdx:   map[string]int{defaultFont: 0},
+		fills:     []string{fillNone, fillGray},
+		fillIdx:   map[string]int{fillNone: 0, fillGray: 1},
+		borders:   []string{defaultBorder},
+		borderIdx: map[string]int{defaultBorder: 0},
+		formats:   map[string]int{},
 	}
 }
 
-func lookupOrAdd(list *[]string, item string) int {
-	for i, existing := range *list {
-		if existing == item {
-			return i
-		}
+func lookupOrAdd(list *[]string, idx map[string]int, item string) int {
+	if i, ok := idx[item]; ok {
+		return i
 	}
+	i := len(*list)
 	*list = append(*list, item)
-	return len(*list) - 1
+	idx[item] = i
+	return i
 }
 
 func argb(color string) string {
@@ -378,8 +499,16 @@ func (t *styleTable) index(style Style) int {
 	if style == (Style{}) {
 		return 0
 	}
-	key := fmt.Sprintf("%v|%v|%v|%s|%s|%s|%v|%s|%v|%s|%+v", style.Bold, style.Italic, style.Underline, style.Color, style.Fill,
-		style.Align, style.Wrap, style.Format, derefInt(style.Decimals), style.Currency, derefBorder(style.Border))
+	key := styleKey{
+		bold: style.Bold, italic: style.Italic, underline: style.Underline, wrap: style.Wrap,
+		color: style.Color, fill: style.Fill, align: style.Align,
+		format: style.Format, currency: style.Currency,
+		border: derefBorder(style.Border),
+	}
+	if style.Decimals != nil {
+		key.hasDecimals = true
+		key.decimals = *style.Decimals
+	}
 	if index, ok := t.keys[key]; ok {
 		return index
 	}
@@ -399,10 +528,10 @@ func (t *styleTable) index(style Style) int {
 		font.WriteString(`<color rgb="` + color + `"/>`)
 	}
 	font.WriteString(`<name val="Calibri"/></font>`)
-	fontID := lookupOrAdd(&t.fonts, font.String())
+	fontID := lookupOrAdd(&t.fonts, t.fontIdx, font.String())
 	fillID := 0
 	if color := argb(style.Fill); color != "" {
-		fillID = lookupOrAdd(&t.fills, `<fill><patternFill patternType="solid"><fgColor rgb="`+color+`"/><bgColor indexed="64"/></patternFill></fill>`)
+		fillID = lookupOrAdd(&t.fills, t.fillIdx, `<fill><patternFill patternType="solid"><fgColor rgb="`+color+`"/><bgColor indexed="64"/></patternFill></fill>`)
 	}
 	borderID := 0
 	if b := style.Border; b != nil {
@@ -413,7 +542,7 @@ func (t *styleTable) index(style Style) int {
 			}
 			return `<` + name + `/>`
 		}
-		borderID = lookupOrAdd(&t.borders, "<border>"+side("left", b.Left)+side("right", b.Right)+side("top", b.Top)+side("bottom", b.Bottom)+"<diagonal/></border>")
+		borderID = lookupOrAdd(&t.borders, t.borderIdx, "<border>"+side("left", b.Left)+side("right", b.Right)+side("top", b.Top)+side("bottom", b.Bottom)+"<diagonal/></border>")
 	}
 	formatID := 0
 	if code := NumberFormatCode(style); code != "" {
@@ -425,42 +554,44 @@ func (t *styleTable) index(style Style) int {
 		}
 		formatID = id
 	}
-	xf := fmt.Sprintf(`<xf numFmtId="%d" fontId="%d" fillId="%d" borderId="%d" xfId="0"`, formatID, fontID, fillID, borderID)
+	var xf strings.Builder
+	xf.WriteString(`<xf numFmtId="`)
+	xf.WriteString(strconv.Itoa(formatID))
+	xf.WriteString(`" fontId="`)
+	xf.WriteString(strconv.Itoa(fontID))
+	xf.WriteString(`" fillId="`)
+	xf.WriteString(strconv.Itoa(fillID))
+	xf.WriteString(`" borderId="`)
+	xf.WriteString(strconv.Itoa(borderID))
+	xf.WriteString(`" xfId="0"`)
 	if formatID > 0 {
-		xf += ` applyNumberFormat="1"`
+		xf.WriteString(` applyNumberFormat="1"`)
 	}
 	if fontID > 0 {
-		xf += ` applyFont="1"`
+		xf.WriteString(` applyFont="1"`)
 	}
 	if fillID > 0 {
-		xf += ` applyFill="1"`
+		xf.WriteString(` applyFill="1"`)
 	}
 	if borderID > 0 {
-		xf += ` applyBorder="1"`
+		xf.WriteString(` applyBorder="1"`)
 	}
 	if style.Align != "" || style.Wrap {
-		xf += ` applyAlignment="1"><alignment`
+		xf.WriteString(` applyAlignment="1"><alignment`)
 		switch style.Align {
 		case "left", "center", "right":
-			xf += ` horizontal="` + style.Align + `"`
+			xf.WriteString(` horizontal="` + style.Align + `"`)
 		}
 		if style.Wrap {
-			xf += ` wrapText="1"`
+			xf.WriteString(` wrapText="1"`)
 		}
-		xf += `/></xf>`
+		xf.WriteString(`/></xf>`)
 	} else {
-		xf += `/>`
+		xf.WriteString(`/>`)
 	}
-	t.xfs = append(t.xfs, xf)
+	t.xfs = append(t.xfs, xf.String())
 	t.keys[key] = len(t.xfs) - 1
 	return len(t.xfs) - 1
-}
-
-func derefInt(value *int) any {
-	if value == nil {
-		return nil
-	}
-	return *value
 }
 
 func derefBorder(value *Border) Border {

@@ -53,6 +53,79 @@
     if (from < text.length) parts.push({ text: text.slice(from), hit: false })
     return parts
   }
+
+  const BROWSER_NODE_LINE = /^[-*]\s+\[[^\]]+\]\s+(.*)$/
+  const BROWSER_ACTIVE_MARKER = '*(active)*'
+
+  function isMarkdownLink(input: string): boolean {
+    if (!input.startsWith('[')) return false
+    let i = 1
+    let closed = false
+    while (i < input.length) {
+      if (input[i] === '\\' && i + 1 < input.length) { i += 2; continue }
+      if (input[i] === ']') { closed = true; i++; break }
+      i++
+    }
+    if (!closed || i >= input.length || input[i] !== '(') return false
+    i++
+    if (i < input.length && input[i] === '<') {
+      i++
+      let angleClosed = false
+      while (i < input.length) {
+        if (input[i] === '\\' && i + 1 < input.length) { i += 2; continue }
+        if (input[i] === '>') { angleClosed = true; i++; break }
+        i++
+      }
+      return angleClosed && i < input.length && input[i] === ')' && input.slice(i + 1).trim() === ''
+    }
+    let depth = 1
+    while (i < input.length) {
+      if (input[i] === '\\' && i + 1 < input.length) { i += 2; continue }
+      if (input[i] === '(') depth++
+      else if (input[i] === ')') {
+        depth--
+        if (depth === 0) { i++; break }
+      }
+      i++
+    }
+    return depth === 0 && input.slice(i).trim() === ''
+  }
+
+  /** Lightweight browser trail node counter matching parseBrowserDocument(body).nodes.length without importing trail.ts. */
+  export function countBrowserTrailNodes(body: string): number {
+    if (!body) return 0
+    let inTrail = false
+    let count = 0
+    let start = 0
+    while (start <= body.length) {
+      let end = body.indexOf('\n', start)
+      if (end < 0) end = body.length
+      const line = body.slice(start, end).trim()
+      start = end + 1
+      if (!line) continue
+      if (line.startsWith('## ')) {
+        inTrail = line.slice(3).trim().toLowerCase() === 'trail'
+        continue
+      }
+      if (!inTrail) continue
+      const match = BROWSER_NODE_LINE.exec(line)
+      if (!match) continue
+      let rest = match[1].trim()
+      if (rest.endsWith(BROWSER_ACTIVE_MARKER)) rest = rest.slice(0, -BROWSER_ACTIVE_MARKER.length).trim()
+      if (isMarkdownLink(rest)) count++
+    }
+    return count
+  }
+
+  const browserPageCache = new Map<string, { version: number; length: number; count: number }>()
+  function cachedBrowserPages(id: string, version: number, body: string): number {
+    const hit = browserPageCache.get(id)
+    if (hit && hit.version === version && hit.length === body.length) return hit.count
+    const count = countBrowserTrailNodes(body)
+    if (browserPageCache.size > 500) browserPageCache.clear()
+    browserPageCache.set(id, { version, length: body.length, count })
+    return count
+  }
 </script>
 
 <script lang="ts">
@@ -60,7 +133,7 @@
   import { settings } from '../stores/settings.svelte'
   import { accentPalette } from '../accent'
   import { ArrowLeftRight, Archive, ArchiveRestore, ChevronDown, ChevronRight, Pin, PinOff, ArrowDown, ArrowUp, Check, CircleAlert, Copy, Ellipsis, Folder as FolderIcon, SlidersHorizontal, FileCode, FileDown, FilePlus, FileText, FileOutput, FileUp,
-    FolderInput, FolderMinus, FolderOpen, FolderPlus, Globe, Hash, LayoutTemplate, MessageSquare, Files, Pencil, Plus, Presentation, RefreshCw, Search, Sheet, Trash2, X } from '@lucide/svelte'
+    FolderInput, FolderMinus, FolderOpen, FolderPlus, Globe, Hash, LayoutTemplate, MessageSquare, Files, Pencil, Plus, Presentation, RefreshCw, Search, Sheet, Trash2, VectorSquare, X } from '@lucide/svelte'
   import { errorMessage } from '../api/errors'
   import { browserFeature } from '../browser/feature.svelte'
   import { documentFormats } from '../export/formats'
@@ -72,8 +145,8 @@
   import { kindInMode, modeForKind, workspaceMode } from '../stores/mode.svelte'
   import { isBrowserKind, kindBadge, kindName, newItemLabels, liveFileCounts, projectSummary } from '../modeOpen'
   import { createItem, type ItemType, type PresentationCreateOptions } from '../api/createItem'
-  import { createFromStarter } from '../api/presentations'
-  import StarterDeckPopover, { type DeckStarterChoice } from './StarterDeckPopover.svelte'
+  import { lazy } from '../lazy.svelte'
+  import type { DeckStarterChoice } from './StarterDeckPopover.svelte'
   import { DocumentKind, ExportFormat, library, record, workspace, type Document, type Folder, type FolderCard, type ProjectCounts } from '../api/workspace'
   import { hooks, pluginDocument } from '../plugins/core.svelte'
   import { plugins, type ContextMenuEntry, type ExportFormatEntry, type DocumentKindInfo, type ImporterEntry } from '../plugins/runtime.svelte'
@@ -91,10 +164,9 @@
   import Popover from './Popover.svelte'
   import AIIndicator from '../ai/AIIndicator.svelte'
   import FileReview from './FileReview.svelte'
-  import { parseBrowserDocument } from '../browser/trail'
   import { exportCustom } from '../api/exports'
-  import { exportSpreadsheet } from '../spreadsheets/api'
-  import { exportPPTX } from '../api/presentations'
+  import { exportJSONCanvasFile } from '../canvas/api'
+  import { canvasStatus } from '../canvas/canvasStatus.svelte'
   import FileSaveStatus from './FileSaveStatus.svelte'
   import FileListPane from './FileListPane.svelte'
   import SidebarUsage from './SidebarUsage.svelte'
@@ -102,7 +174,7 @@
   import { fileViewOptions, loadFileView, saveFileView } from './fileView'
   import { itemCurrent } from '../studioView'
 
-  let { onreview, onmode, onimport, onexported, onselectitem, onselectbrowser, oncreatebrowser, viewActive = false }: {
+  let { onreview, onmode, onimport, onexported, onexportcanvas, onselectitem, onselectbrowser, oncreatebrowser, viewActive = false }: {
     onreview: () => void
     onmode: (mode: WorkspaceMode) => void
     onimport: () => void
@@ -115,6 +187,8 @@
     /** A studio view fills the canvas: no row is the current one. */
     viewActive?: boolean
     onexported?: (file: { path: string; filename: string }) => void
+    /** Triggered when exporting the currently open canvas board so its export modal can open. */
+    onexportcanvas?: (id: string) => void
   } = $props()
 
   type Target = { type: 'folder'; row: Folder } | { type: 'document'; row: Document }
@@ -146,7 +220,6 @@
   const focus = $state(loadFocus())
   let now = $state(Date.now())
   let settled = $state(false)
-  let collapsed = $state(false)
   let managingFolders = $state(false)
   const path = $derived(studio.folder?.path ?? '')
   const groups = $derived(projects(studio.cards, focus, now))
@@ -160,11 +233,11 @@
   // Reuse checks the user already ran, only for the same saved revision.
   let checked = $state<Record<string, { version: number; count: number }>>({})
 
-  const icons = { doc: FileText, ppt: Presentation, sheet: Sheet, web: Globe }
+  const icons = { doc: FileText, ppt: Presentation, sheet: Sheet, web: Globe, canvas: VectorSquare }
 
   const summaryTypes = [
     ['files', Files, 'file'], ['documents', FileText, 'document'], ['presentations', Presentation, 'presentation'],
-    ['spreadsheets', Sheet, 'spreadsheet'], ['browsers', Globe, 'browser'], ['chats', MessageSquare, 'chat'],
+    ['spreadsheets', Sheet, 'spreadsheet'], ['canvases', VectorSquare, 'canvas'], ['browsers', Globe, 'browser'], ['chats', MessageSquare, 'chat'],
   ] as const
   const liveCounts = $derived(liveFileCounts(studio.documents))
   let counts = $state.raw<Record<string, ProjectCounts | undefined>>({})
@@ -188,7 +261,7 @@
     const stop = onChatChanged(event => {
       if (event.relation === 'chat' && ['created', 'deleted', 'updated'].includes(event.operation)) chatRevision++
     })
-    const timer = setInterval(() => { now = Date.now() }, 30000)
+    const timer = setInterval(() => { now = Date.now() }, 300000)
     return () => { stop(); clearInterval(timer) }
   })
 
@@ -201,7 +274,7 @@
     const current = path
     untrack(() => {
       if (current) update(current, { last: Date.now() })
-      managingFolders = collapsed = settled = false
+      managingFolders = settled = false
       query = ''
       void tick().then(() => treeRoot?.scrollTo(0, 0))
     })
@@ -280,13 +353,37 @@
   // A plugin tab holds no files, so under one the sidebar still offers the core mode beneath it.
   const newLabel = $derived(newItemLabels[workspaceMode.core])
   const modeItem = $derived<ItemType>(workspaceMode.core === 'presentations' ? 'presentation'
-    : workspaceMode.core === 'spreadsheets' ? 'spreadsheet' : 'document')
+    : workspaceMode.core === 'spreadsheets' ? 'spreadsheet'
+    : workspaceMode.core === 'canvases' ? 'canvas' : 'document')
   // Document subtypes that plugins add. Each is still a Markdown document: it lists as `doc` and opens in Docs.
   const subtypes = $derived(plugins.documentKindList)
+  const subtypeById = $derived(new Map(subtypes.map(info => [info.spec.id, info])))
   const kindTitle = (document: Document) => {
-    const subtype = kindBadge(document.kind) === 'doc' ? subtypes.find(info => info.spec.id === document.kind) : undefined
+    const subtype = kindBadge(document.kind) === 'doc' ? subtypeById.get(document.kind) : undefined
     return subtype ? kindName(document.kind) + ' (' + subtype.spec.label + ')' : kindName(document.kind)
   }
+  const badgeCache = new Map<string, ReturnType<typeof projectBadge>>()
+  const cachedProjectBadge = (cardPath: string, name: string) => {
+    const key = cardPath + '\0' + name
+    let badge = badgeCache.get(key)
+    if (!badge) {
+      if (badgeCache.size > 200) badgeCache.clear()
+      badge = projectBadge(cardPath, name)
+      badgeCache.set(key, badge)
+    }
+    return badge
+  }
+  const inkCache = new Map<string, string>()
+  const cachedAccentInk = (color: string) => {
+    let ink = inkCache.get(color)
+    if (!ink) {
+      if (inkCache.size > 64) inkCache.clear()
+      ink = accentPalette(color).ink
+      inkCache.set(color, ink)
+    }
+    return ink
+  }
+  const starterDeckPopover = lazy(() => import('./StarterDeckPopover.svelte'))
   const atEnd = (items: { position: number }[]) => Math.max(-1, ...items.map(item => item.position)) + 1
 
   async function run(operation: () => Promise<boolean | void>) {
@@ -317,12 +414,14 @@
   }
 
   let starterCardId = $state<string | null>(null)
+  $effect(() => {
+    if (starterCardId) void starterDeckPopover.load().catch(cause => { error = errorMessage(cause) })
+  })
 
   /** Creates exactly the item named, whatever the current mode is. */
   async function createInTree(type: 'folder' | ItemType, parent: string | null = null, presentation?: PresentationCreateOptions) {
     const projectId = studio.projectId
     if (!projectId) return
-    collapsed = false
     query = ''
     const result: { item?: NonNullable<typeof renaming> } = {}
     await run(async () => {
@@ -361,6 +460,7 @@
       try {
         const siblings = studio.documents.filter(item => item.folderId === null)
         const title = uniqueName(starter.title, siblings.map(item => item.title))
+        const { createFromStarter } = await import('../api/presentations')
         const row = await createFromStarter(projectId, title, starter.registryStarterId, '')
         if (row?.id) {
           created = row
@@ -387,7 +487,6 @@
   async function createOfKind(info: DocumentKindInfo, parent: string | null = null) {
     const projectId = studio.projectId
     if (!projectId) return
-    collapsed = false
     query = ''
     const result: { row?: Document } = {}
     await run(async () => {
@@ -464,7 +563,6 @@
     if (studio.switching) return
     onselectitem?.()
     managingFolders = false
-    collapsed = false
     const listed = studio.documents.find(item => item.id === id)
     if (listed && isBrowserKind(listed.kind) && browserFeature.enabled && onselectbrowser) {
       await onselectbrowser(id)
@@ -724,8 +822,29 @@
         error = editor.error || t('resolveBeforeExport')
         return
       }
-      const result = file.kind === 'presentation' ? await exportPPTX(file.id)
-        : await exportSpreadsheet(file.id, 'xlsx', '').then(book => exportCustom(book.filename, book.dataBase64))
+      const result = file.kind === 'presentation'
+        ? await (await import('../api/presentations')).exportPPTX(file.id)
+        : await (await import('../spreadsheets/api')).exportSpreadsheet(file.id, 'xlsx', '').then(book => exportCustom(book.filename, book.dataBase64))
+      if (!result.cancelled && result.path) onexported?.({ path: result.path, filename: result.filename })
+    } catch (cause) {
+      error = errorMessage(cause)
+    }
+  }
+
+  async function exportCanvas(file: Document) {
+    error = ''
+    try {
+      if (editor.draft?.document.id === file.id) {
+        if (!await editor.flush()) {
+          error = editor.error || t('resolveBeforeExport')
+          return
+        }
+        if (onexportcanvas) {
+          onexportcanvas(file.id)
+          return
+        }
+      }
+      const result = await exportJSONCanvasFile(file.id, true)
       if (!result.cancelled && result.path) onexported?.({ path: result.path, filename: result.filename })
     } catch (cause) {
       error = errorMessage(cause)
@@ -735,6 +854,7 @@
   function exportOptions(document: Document): MenuItem[] {
     const badge = kindBadge(document.kind)
     if (badge === 'sheet') return [{ label: 'Excel', icon: Sheet, run: () => exportOffice(document) }]
+    if (badge === 'canvas') return [{ label: 'Export JSON Canvas (.canvas)', icon: VectorSquare, run: () => exportCanvas(document) }]
     if (badge === 'doc') return [
       ...documentFormats().map(format => ({
         label: t(format.name), icon: format.icon, run: () => exportFrom(document, format.id),
@@ -754,7 +874,8 @@
   function documentMenu(event: MouseEvent, document: Document) {
     const item: Target = { type: 'document', row: document }
     const browser = isBrowserKind(document.kind)
-    const actions: MenuItem[] = browser ? [] : [
+    const canvas = document.kind === 'canvas'
+    const actions: MenuItem[] = browser || canvas ? [] : [
       { label: 'Save as template', icon: LayoutTemplate, disabled: busy, run: () => askTemplate(document) },
     ]
     if (['doc', 'ppt'].includes(kindBadge(document.kind))) {
@@ -821,14 +942,12 @@
     if (studio.switching || card.missing || busy) return
     if (card.path !== path) await studio.openFolder(card.path)
     if (studio.switching || card.path !== path || !studio.project) return
-    collapsed = false
     await tick()
     if (studio.switching || card.path !== path) return
     await action()
   }
 
   async function showFolders() {
-    collapsed = false
     managingFolders = true
     await tick()
     treeRoot?.querySelector<HTMLElement>('[data-folder]')?.focus()
@@ -899,21 +1018,29 @@
   {@const active = itemCurrent(viewActive, activeDocumentId, document.id)}
   {@const working = running.get(document.id)}
   {@const badge = kindBadge(document.kind)}
+  {@const kindLabel = kindTitle(document)}
   {@const Icon = icons[badge]}
   {@const pages = badge !== 'web' ? null : browserStore.activeFile?.id === document.id
-    ? browserStore.activeFile.nodes.length : parseBrowserDocument(document.body ?? '').nodes.length}
+    ? browserStore.activeFile.nodes.length : cachedBrowserPages(document.id, document.version, document.body ?? '')}
   <li class="ft-row file-card" class:result={search} class:live={!!working} class:current={active}
     class:menu-open={menuTarget === document.id} data-import-folder={document.folderId}
     oncontextmenu={event => documentMenu(event, document)}>
     {#if renaming?.row.id === document.id}
       {@render inlineRename(document.title)}
     {:else}
-      <button class="ft-item" type="button" data-document={document.id} title={(folder ? folder + ' / ' + title : title) + ' · ' + kindTitle(document)}
+      <button class="ft-item" type="button" data-document={document.id} draggable="true"
+        ondragstart={event => {
+          if (!event.dataTransfer) return
+          event.dataTransfer.setData('application/x-edzet-document', JSON.stringify({ id: document.id, kind: document.kind, title }))
+          event.dataTransfer.effectAllowed = 'link'
+          event.stopPropagation()
+        }}
+        title={(folder ? folder + ' / ' + title : title) + ' · ' + kindLabel}
         aria-current={active ? 'page' : undefined} onclick={() => void select(document.id)}
         ondblclick={() => void beginRename({ type: 'document', row: document })}>
-        <span class="type-icon" data-kind={kindBadge(document.kind)} title={kindTitle(document)}>
+        <span class="type-icon" data-kind={badge} title={kindLabel}>
           <Icon size={15} strokeWidth={1.75} aria-hidden="true" />
-          <span class="sr-only">{kindTitle(document)}</span>
+          <span class="sr-only">{kindLabel}</span>
         </span>
         <bdi class="ft-label" dir="auto" lang={/\p{Script=Thaana}/u.test(title) ? 'dv' : undefined}>{#if search && !snippet}{@render marked(title)}{:else}{title}{/if}</bdi>
         {@render badges(documentBadges(document))}
@@ -932,8 +1059,8 @@
 {#snippet importRows()}
   {#each sources as source (source.key)}
     {@const ext = source.name.slice(source.name.lastIndexOf('.'))}
-    {@const spreadsheet = /^(xlsx|csv|tsv)$/i.test(ext.slice(1))}
-    {@const SourceIcon = spreadsheet ? Sheet : FileText}
+    {@const spreadsheet = /^(xlsx?|ods|csv|tsv)$/i.test(ext.slice(1))}
+    {@const SourceIcon = spreadsheet ? Sheet : /^\.(pptx?|odp)$/i.test(ext) ? Presentation : FileText}
     <li class="ft-row file-card source" title={(source.folder ? source.folder + ' / ' : '') + source.name}>
       {#if /^\.docx?$/i.test(ext)}
         <svg width="16" height="18" viewBox="0 0 16 18" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" aria-hidden="true">
@@ -1009,7 +1136,6 @@
 {#snippet cards(items: FolderCard[])}
   <ul class="cards" aria-label={t('files')}>
     {#each items as card (card.path)}
-      {@const expanded = card.active && !collapsed}
       {@const name = nameOf(card)}
       {@const color = card.active ? settings.appearance.activeProjectColor : settings.appearance.inactiveProjectColor}
       {@const switchLabel = card.active || card.missing ? '' : 'Switch to '}
@@ -1022,7 +1148,7 @@
       {@const description = card.missing ? t('folderMissing') : card.active && view.summary && details.length
         ? details.map(item => item.title).join(', ') : countLabel(count)}
       <li class="card" class:active={card.active} class:custom={!!color}
-        style:--project-bg={color || null} style:--project-ink={color ? accentPalette(color).ink : null}
+        style:--project-bg={color || null} style:--project-ink={color ? cachedAccentInk(color) : null}
         class:missing={card.missing} class:menu-open={menuTarget === 'card:' + card.path}
         oncontextmenu={event => {
           if (event.target instanceof Element && event.target.closest('.ft-row')) return
@@ -1030,20 +1156,7 @@
           cardMenu(event, card)
         }}>
         <div class="card-head">
-          <button class="ft-item card-title" type="button" title={switchLabel + card.path + ' · ' + description}
-            aria-current={card.active ? 'location' : undefined} aria-expanded={expanded}
-            aria-label={switchLabel + name + ' · ' + description}
-            disabled={card.missing} aria-disabled={studio.switching || card.missing}
-            onclick={() => {
-              if (studio.switching) return
-              if (card.active) collapsed = !collapsed
-              else switchTo(card)
-            }}>
-            {#if card.active}
-              <span class="monogram" aria-hidden="true" dir="auto">{projectBadge(card.path, name).initials}</span>
-            {:else}
-              <ArrowLeftRight size={16} strokeWidth={1.75} aria-hidden="true" />
-            {/if}
+          {#snippet projectName()}
             <span>
               <bdi class="card-name" dir="auto">{name}</bdi>
               {#if card.missing}
@@ -1056,27 +1169,31 @@
                 </span>
               {/if}
             </span>
-            {#if !card.active && view.summary && !card.missing}
-              <span class="tab-count" title={countLabel(count)}>{count}</span>
-            {/if}
-          </button>
+          {/snippet}
           {#if card.active}
+            <div class="card-title" role="heading" aria-level="2" aria-current="location"
+              title={card.path + ' · ' + description} aria-label={name + ' · ' + description}>
+              <span class="monogram" aria-hidden="true" dir="auto">{cachedProjectBadge(card.path, name).initials}</span>
+              {@render projectName()}
+            </div>
             <div class="card-side">
               <div class="card-actions">
-                <Popover label={'Add to ' + name} title="New document, presentation, spreadsheet, folder or import" triggerClass="ghost card-new" width={starterCardId === card.path ? '16.5rem' : '14rem'}
+                <Popover label={'Add to ' + name} title="New document, presentation, spreadsheet, canvas, folder or import" triggerClass="ghost card-new" width={starterCardId === card.path ? '16.5rem' : '14rem'}
                   disabled={studio.switching || card.missing || busy}
                   onclose={() => { if (starterCardId === card.path) starterCardId = null }}>
                   {#snippet trigger()}Add{/snippet}
                   {#snippet children(close)}
                     {#if starterCardId === card.path}
-                      <StarterDeckPopover
-                        onback={() => { starterCardId = null }}
-                        onselect={(starter: DeckStarterChoice) => {
-                          starterCardId = null
-                          close()
-                          void inCard(card, () => createStarterDeck(starter))
-                        }}
-                      />
+                      {#if starterDeckPopover.component}
+                        <starterDeckPopover.component
+                          onback={() => { starterCardId = null }}
+                          onselect={(starter: DeckStarterChoice) => {
+                            starterCardId = null
+                            close()
+                            void inCard(card, () => createStarterDeck(starter))
+                          }}
+                        />
+                      {/if}
                     {:else}
                       <div class="ft-menu">
                         <button class="ft-menu-row" type="button" onclick={() => { close(); void inCard(card, () => createInTree('document')) }}>
@@ -1099,6 +1216,9 @@
                         </button>
                         <button class="ft-menu-row" type="button" onclick={() => { close(); void inCard(card, () => createInTree('spreadsheet')) }}>
                           <Sheet size={15} strokeWidth={1.75} /><span>Spreadsheet</span>
+                        </button>
+                        <button class="ft-menu-row" type="button" onclick={() => { close(); void inCard(card, () => createInTree('canvas')) }}>
+                          <VectorSquare size={15} strokeWidth={1.75} /><span>Canvas</span>
                         </button>
                         {#if browserFeature.enabled}
                           <button class="ft-menu-row" type="button" onclick={() => { close(); void inCard(card, () => createBrowserInTree(null)) }}>
@@ -1124,9 +1244,20 @@
                 </Popover>
               </div>
             </div>
+          {:else}
+            <button class="ft-item card-title" type="button" title={switchLabel + card.path + ' · ' + description}
+              aria-label={switchLabel + name + ' · ' + description}
+              disabled={card.missing} aria-disabled={studio.switching || card.missing}
+              onclick={() => switchTo(card)}>
+              <ArrowLeftRight size={16} strokeWidth={1.75} aria-hidden="true" />
+              {@render projectName()}
+              {#if view.summary && !card.missing}
+                <span class="tab-count" title={countLabel(count)}>{count}</span>
+              {/if}
+            </button>
           {/if}
         </div>
-        {#if expanded && studio.project}
+        {#if card.active && studio.project}
           <FileListPane label={name + ' files'}>
             {@render tree()}
             {#if !studio.documents.length && !sources.length}<p class="ft-empty">No files yet</p>{/if}
@@ -1204,7 +1335,7 @@
   </div>
 
   {#if !viewActive && activeFile}
-    <FileSaveStatus browser={isBrowserKind(activeFile.kind)} sheet={activeFile.kind === 'spreadsheet'} {onreview} errorsOnly />
+    <FileSaveStatus browser={isBrowserKind(activeFile.kind)} sheet={activeFile.kind === 'spreadsheet'} canvas={activeFile.kind === 'canvas' ? canvasStatus : undefined} {onreview} errorsOnly />
   {/if}
 
   <!-- svelte-ignore a11y_no_static_element_interactions (Arrow-key navigation is delegated from the row buttons.) -->
@@ -1421,12 +1552,26 @@
     --paper: var(--project-bg);
   }
   /* The active card sizes to its files. Leave room for the switcher below it. */
-  .tree-scroll.split { display: flex; flex-direction: column; padding-block-end: 0; }
+  .tree-scroll.split {
+    display: flex;
+    flex-direction: column;
+    padding-block-end: 0;
+    container: project-stack / size;
+  }
   .split > .cards:first-child {
     display: flex;
     flex-direction: column;
     flex: none;
-    max-block-size: max(144px, 100% - min(var(--switchers) * 59px, 35%));
+    max-block-size: max(180px, 100% - var(--switchers) * 59px);
+  }
+  /* Reserve one complete switcher on short panels instead of cutting through the next label. */
+  @container project-stack (max-height: 330px) {
+    .split > .cards:first-child { max-block-size: max(180px, 100% - min(var(--switchers), 1) * 59px); }
+  }
+  @container project-stack (max-height: 227px) {
+    .split > .cards:first-child { max-block-size: max(144px, 100% - min(var(--switchers), 1) * 48px); }
+    .split .card.active { margin-block-end: 6px; }
+    .split .card.active .card-head { padding-block: 5px; min-block-size: 60px; }
   }
   .split > .cards + .cards { overflow: auto; flex: 1 1 auto; min-block-size: 48px; }
   .card.active {
@@ -1439,7 +1584,7 @@
   .card.active .card-head { flex: none; }
   .card.active .ft-branch { --project-bg: var(--file-panel); }
   .card.active .file-card.current { --row-bg: color-mix(in srgb, var(--accent-solid) 10%, var(--file-panel)); }
-  .card:has(.card-title:hover), .card.menu-open { border-color: color-mix(in srgb, var(--ink) 19%, transparent); }
+  .card:has(button.card-title:hover), .card.menu-open { border-color: color-mix(in srgb, var(--ink) 19%, transparent); }
   .card-head {
     background: var(--project-bg);
     border-radius: 16px;
@@ -1452,6 +1597,9 @@
   }
   .card-head .card-title {
     display: grid;
+    align-items: center;
+    flex: 1;
+    min-inline-size: 0;
     grid-template-columns: 38px minmax(0, 1fr);
     gap: 13px;
     padding: 0;

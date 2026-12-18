@@ -19,6 +19,8 @@ before(async () => {
   table = await server.ssrLoadModule('/src/lib/editor/tableModel.ts')
   md = await server.ssrLoadModule('/src/lib/markdown.ts')
   preview = await server.ssrLoadModule('/src/lib/editor/previewPage.ts')
+  const math = await server.ssrLoadModule('/src/lib/docmodel/math.ts')
+  await math.ensureMathEngine()
 })
 after(async () => { await server?.close() })
 

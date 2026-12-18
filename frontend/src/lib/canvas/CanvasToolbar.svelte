@@ -1,0 +1,781 @@
+<script lang="ts">
+  import {
+    ArrowDown,
+    ArrowUp,
+    ArrowUpRight,
+    Circle,
+    Copy,
+    Diamond,
+    Eraser,
+    ExternalLink,
+    Eye,
+    Frame,
+    Hand,
+    Lock,
+    LockOpen,
+    MousePointer2,
+    Pencil,
+    Plus,
+    RectangleHorizontal,
+    Shapes,
+    Square,
+    StickyNote,
+    Trash,
+    Triangle,
+    Type,
+  } from '@lucide/svelte'
+  import {
+    NOTE_PALETTE,
+    SHAPE_PALETTE,
+    type ArrowHead,
+    type CanvasObject,
+    type ConnectorRouting,
+    type FrameObject,
+    type NoteColor,
+    type ShapeKind,
+    type ShapePaletteKey,
+    type ToolKind,
+  } from './types'
+
+  interface Props {
+    activeTool: ToolKind
+    readOnly?: boolean
+    dark?: boolean
+    penColor: string
+    penWidth: number
+    noteColor: NoteColor
+    shapeKind: ShapeKind
+    shapePalette: ShapePaletteKey
+    connectorRouting: ConnectorRouting
+    connectorEndArrow: ArrowHead
+    selectedObjects: readonly CanvasObject[]
+    frames: readonly FrameObject[]
+    onselecttool: (tool: ToolKind) => void
+    onopeninsert: () => void
+    onpencolor: (color: string) => void
+    onpenwidth: (width: number) => void
+    onnotecolor: (color: NoteColor) => void
+    onshapekind: (kind: ShapeKind) => void
+    onshapepalette: (palette: ShapePaletteKey) => void
+    onconnectorrouting: (routing: ConnectorRouting) => void
+    onconnectorarrow: (arrow: ArrowHead) => void
+    ontextstyle: (patch: { fontSize?: number; fontFamily?: string }) => void
+    ontogglelock: () => void
+    onduplicate: () => void
+    onreorder: (action: 'front' | 'back' | 'forward' | 'backward') => void
+    onattachframe: (frameId: string | null) => void
+    ondelete: () => void
+    oninspectcard?: () => void
+    onopencard?: () => void
+  }
+
+  let {
+    activeTool,
+    readOnly = false,
+    dark = false,
+    penColor,
+    penWidth,
+    noteColor,
+    shapeKind,
+    shapePalette,
+    connectorRouting,
+    connectorEndArrow,
+    selectedObjects,
+    frames,
+    onselecttool,
+    onopeninsert,
+    onpencolor,
+    onpenwidth,
+    onnotecolor,
+    onshapekind,
+    onshapepalette,
+    onconnectorrouting,
+    onconnectorarrow,
+    ontextstyle,
+    ontogglelock,
+    onduplicate,
+    onreorder,
+    onattachframe,
+    ondelete,
+    oninspectcard,
+    onopencard,
+  }: Props = $props()
+
+  const INK_COLORS = [
+    { key: 'ink', label: 'Ink', light: '#1b1d21', dark: '#eff1f5' },
+    { key: 'blue', label: 'Blue', light: '#1d4ed8', dark: '#60a5fa' },
+    { key: 'coral', label: 'Coral', light: '#c2410c', dark: '#fb923c' },
+    { key: 'green', label: 'Green', light: '#15803d', dark: '#4ade80' },
+    { key: 'amber', label: 'Amber', light: '#b45309', dark: '#fbbf24' },
+    { key: 'purple', label: 'Purple', light: '#7e22ce', dark: '#c084fc' },
+  ] as const
+
+  const STROKE_WIDTHS = [
+    { label: 'Thin', value: 2 },
+    { label: 'Medium', value: 3.5 },
+    { label: 'Thick', value: 6 },
+  ] as const
+
+  const NOTE_KEYS: readonly NoteColor[] = ['yellow', 'blue', 'green', 'pink', 'purple', 'neutral']
+  const SHAPE_PALETTE_KEYS: readonly ShapePaletteKey[] = ['blue', 'amber', 'mint', 'lavender', 'coral', 'neutral']
+  const SHAPE_KINDS: readonly { kind: ShapeKind; label: string }[] = [
+    { kind: 'rounded', label: 'Rounded box' },
+    { kind: 'rectangle', label: 'Rectangle' },
+    { kind: 'pill', label: 'Pill' },
+    { kind: 'diamond', label: 'Diamond' },
+    { kind: 'ellipse', label: 'Ellipse' },
+    { kind: 'triangle', label: 'Triangle' },
+  ]
+
+  const primarySelected = $derived(selectedObjects.length === 1 ? selectedObjects[0] : null)
+  const hasSelection = $derived(selectedObjects.length > 0)
+  const allLocked = $derived(hasSelection && selectedObjects.every(o => Boolean(o.locked)))
+  const anyUnlocked = $derived(selectedObjects.some(o => !o.locked))
+  const canAssignFrame = $derived(
+    hasSelection &&
+    selectedObjects.some(o => o.type !== 'frame') &&
+    (frames.length > 0 || selectedObjects.some(o => Boolean(o.frameId))),
+  )
+  const currentFrameId = $derived.by(() => {
+    const nonFrames = selectedObjects.filter(o => o.type !== 'frame')
+    if (nonFrames.length === 0) return ''
+    const first = nonFrames[0].frameId ?? ''
+    return nonFrames.every(o => (o.frameId ?? '') === first) ? first : ''
+  })
+
+  const showPenProps = $derived(
+    !readOnly && (activeTool === 'pen' || (activeTool === 'select' && primarySelected?.type === 'stroke')),
+  )
+  const showNoteProps = $derived(
+    !readOnly && (activeTool === 'note' || (activeTool === 'select' && primarySelected?.type === 'note')),
+  )
+  const showShapeProps = $derived(
+    !readOnly && (activeTool === 'shape' || (activeTool === 'select' && primarySelected?.type === 'shape')),
+  )
+  const showConnectorProps = $derived(
+    !readOnly && (activeTool === 'connector' || (activeTool === 'select' && primarySelected?.type === 'connector')),
+  )
+  const showTextProps = $derived(
+    !readOnly && activeTool === 'select' && primarySelected?.type === 'text',
+  )
+  const showCardActions = $derived(
+    activeTool === 'select' && primarySelected?.type === 'card',
+  )
+  const showContextBar = $derived(
+    showPenProps ||
+    showNoteProps ||
+    showShapeProps ||
+    showConnectorProps ||
+    showTextProps ||
+    showCardActions ||
+    (!readOnly && hasSelection),
+  )
+
+  const activePenColor = $derived(
+    primarySelected?.type === 'stroke' ? (primarySelected.style?.strokeColor || penColor) : penColor,
+  )
+  const activePenWidth = $derived(
+    primarySelected?.type === 'stroke' ? (primarySelected.style?.strokeWidth ?? penWidth) : penWidth,
+  )
+  const activeNoteColor = $derived(
+    primarySelected?.type === 'note' ? ((primarySelected.style?.noteColor as NoteColor) || 'yellow') : noteColor,
+  )
+  const activeShapeKind = $derived(
+    primarySelected?.type === 'shape' ? primarySelected.shape : shapeKind,
+  )
+  const activeRouting = $derived(
+    primarySelected?.type === 'connector' ? (primarySelected.routing ?? 'curved') : connectorRouting,
+  )
+  const activeEndArrow = $derived(
+    primarySelected?.type === 'connector' ? (primarySelected.endArrow ?? 'arrow') : connectorEndArrow,
+  )
+  const activeFontSize = $derived(
+    primarySelected?.type === 'text' ? (primarySelected.style?.fontSize ?? 18) : 18,
+  )
+  const activeFontFamily = $derived(
+    primarySelected?.type === 'text' ? (primarySelected.style?.fontFamily ?? 'sans') : 'sans',
+  )
+</script>
+
+<div class="toolbar-stack" dir="ltr">
+  <div class="tool-pill" role="toolbar" aria-label="Canvas tools">
+    <button
+      type="button"
+      class="tool-btn"
+      aria-pressed={activeTool === 'select'}
+      aria-label="Select tool"
+      title="Select (V)"
+      onclick={() => onselecttool('select')}
+    >
+      <MousePointer2 size={17} strokeWidth={1.75} />
+    </button>
+    <button
+      type="button"
+      class="tool-btn"
+      aria-pressed={activeTool === 'hand'}
+      aria-label="Hand pan tool"
+      title="Hand pan (H or Space)"
+      onclick={() => onselecttool('hand')}
+    >
+      <Hand size={17} strokeWidth={1.75} />
+    </button>
+
+    <span class="pill-sep" aria-hidden="true"></span>
+
+    <button
+      type="button"
+      class="tool-btn"
+      disabled={readOnly}
+      aria-pressed={activeTool === 'pen'}
+      aria-label="Pen tool"
+      title="Pen (P)"
+      onclick={() => onselecttool('pen')}
+    >
+      <Pencil size={17} strokeWidth={1.75} />
+    </button>
+    <button
+      type="button"
+      class="tool-btn"
+      disabled={readOnly}
+      aria-pressed={activeTool === 'eraser'}
+      aria-label="Eraser tool"
+      title="Eraser (E)"
+      onclick={() => onselecttool('eraser')}
+    >
+      <Eraser size={17} strokeWidth={1.75} />
+    </button>
+
+    <span class="pill-sep" aria-hidden="true"></span>
+
+    <button
+      type="button"
+      class="tool-btn"
+      disabled={readOnly}
+      aria-pressed={activeTool === 'text'}
+      aria-label="Text tool"
+      title="Text (T)"
+      onclick={() => onselecttool('text')}
+    >
+      <Type size={17} strokeWidth={1.75} />
+    </button>
+    <button
+      type="button"
+      class="tool-btn"
+      disabled={readOnly}
+      aria-pressed={activeTool === 'note'}
+      aria-label="Sticky note tool"
+      title="Sticky note (N)"
+      onclick={() => onselecttool('note')}
+    >
+      <StickyNote size={17} strokeWidth={1.75} />
+    </button>
+    <button
+      type="button"
+      class="tool-btn"
+      disabled={readOnly}
+      aria-pressed={activeTool === 'shape'}
+      aria-label="Shape tool"
+      title="Shape (S)"
+      onclick={() => onselecttool('shape')}
+    >
+      <Shapes size={17} strokeWidth={1.75} />
+    </button>
+    <button
+      type="button"
+      class="tool-btn"
+      disabled={readOnly}
+      aria-pressed={activeTool === 'connector'}
+      aria-label="Connector tool"
+      title="Connector (A)"
+      onclick={() => onselecttool('connector')}
+    >
+      <ArrowUpRight size={17} strokeWidth={1.75} />
+    </button>
+    <button
+      type="button"
+      class="tool-btn"
+      disabled={readOnly}
+      aria-pressed={activeTool === 'frame'}
+      aria-label="Frame tool"
+      title="Frame (F)"
+      onclick={() => onselecttool('frame')}
+    >
+      <Frame size={17} strokeWidth={1.75} />
+    </button>
+
+    <span class="pill-sep" aria-hidden="true"></span>
+
+    <button
+      type="button"
+      class="tool-btn"
+      disabled={readOnly}
+      aria-label="Insert card or import canvas"
+      title="Insert vault card or import .canvas"
+      onclick={onopeninsert}
+    >
+      <Plus size={18} strokeWidth={1.85} />
+    </button>
+  </div>
+
+  {#if showContextBar}
+    <div class="context-bar" role="toolbar" aria-label="Tool and selection properties">
+      {#if showPenProps}
+        <div class="ctx-group">
+          {#each INK_COLORS as c (c.key)}
+            {@const hex = dark ? c.dark : c.light}
+            <button
+              type="button"
+              class="swatch-btn"
+              class:active={activePenColor.toLowerCase() === hex.toLowerCase()}
+              aria-label={`Ink ${c.label}`}
+              title={c.label}
+              onclick={() => onpencolor(hex)}
+            >
+              <span class="swatch-chip" style:background={hex}></span>
+            </button>
+          {/each}
+        </div>
+        <span class="ctx-sep" aria-hidden="true"></span>
+        <div class="ctx-group">
+          {#each STROKE_WIDTHS as sw (sw.value)}
+            <button
+              type="button"
+              class="ctx-text-btn"
+              aria-pressed={Math.abs(activePenWidth - sw.value) < 0.6}
+              title={`${sw.label} stroke`}
+              onclick={() => onpenwidth(sw.value)}
+            >
+              {sw.label}
+            </button>
+          {/each}
+        </div>
+      {/if}
+
+      {#if showNoteProps}
+        <div class="ctx-group">
+          {#each NOTE_KEYS as key (key)}
+            {@const swatch = dark ? NOTE_PALETTE[key].dark : NOTE_PALETTE[key].light}
+            <button
+              type="button"
+              class="swatch-btn"
+              class:active={activeNoteColor === key}
+              aria-label={`Note color ${key}`}
+              title={key.charAt(0).toUpperCase() + key.slice(1)}
+              onclick={() => onnotecolor(key)}
+            >
+              <span
+                class="swatch-chip"
+                style:background={swatch.fill}
+                style:border-color={swatch.border}
+              ></span>
+            </button>
+          {/each}
+        </div>
+      {/if}
+
+      {#if showShapeProps}
+        <div class="ctx-group">
+          {#each SHAPE_KINDS as sk (sk.kind)}
+            <button
+              type="button"
+              class="ctx-icon-btn"
+              aria-pressed={activeShapeKind === sk.kind}
+              aria-label={sk.label}
+              title={sk.label}
+              onclick={() => onshapekind(sk.kind)}
+            >
+              {#if sk.kind === 'rectangle'}
+                <Square size={14} strokeWidth={1.75} />
+              {:else if sk.kind === 'rounded'}
+                <RectangleHorizontal size={14} strokeWidth={1.75} />
+              {:else if sk.kind === 'pill'}
+                <span class="pill-glyph" aria-hidden="true"></span>
+              {:else if sk.kind === 'diamond'}
+                <Diamond size={14} strokeWidth={1.75} />
+              {:else if sk.kind === 'ellipse'}
+                <Circle size={14} strokeWidth={1.75} />
+              {:else}
+                <Triangle size={14} strokeWidth={1.75} />
+              {/if}
+            </button>
+          {/each}
+        </div>
+        <span class="ctx-sep" aria-hidden="true"></span>
+        <div class="ctx-group">
+          {#each SHAPE_PALETTE_KEYS as pk (pk)}
+            {@const swatch = dark ? SHAPE_PALETTE[pk].dark : SHAPE_PALETTE[pk].light}
+            <button
+              type="button"
+              class="swatch-btn"
+              class:active={shapePalette === pk && !primarySelected}
+              aria-label={`Shape style ${pk}`}
+              title={pk.charAt(0).toUpperCase() + pk.slice(1)}
+              onclick={() => onshapepalette(pk)}
+            >
+              <span
+                class="swatch-chip"
+                style:background={swatch.fill}
+                style:border-color={swatch.border}
+              ></span>
+            </button>
+          {/each}
+        </div>
+      {/if}
+
+      {#if showConnectorProps}
+        <div class="ctx-group">
+          {#each (['curved', 'straight', 'elbow'] as const) as r (r)}
+            <button
+              type="button"
+              class="ctx-text-btn"
+              aria-pressed={activeRouting === r}
+              onclick={() => onconnectorrouting(r)}
+            >
+              {r.charAt(0).toUpperCase() + r.slice(1)}
+            </button>
+          {/each}
+        </div>
+        <span class="ctx-sep" aria-hidden="true"></span>
+        <div class="ctx-group">
+          {#each (['arrow', 'dot', 'none'] as const) as a (a)}
+            <button
+              type="button"
+              class="ctx-text-btn"
+              aria-pressed={activeEndArrow === a}
+              onclick={() => onconnectorarrow(a)}
+            >
+              {a === 'none' ? 'Plain' : a.charAt(0).toUpperCase() + a.slice(1)}
+            </button>
+          {/each}
+        </div>
+      {/if}
+
+      {#if showTextProps}
+        <div class="ctx-group">
+          {#each [{ label: 'S', size: 14 }, { label: 'M', size: 18 }, { label: 'L', size: 28 }] as fs (fs.size)}
+            <button
+              type="button"
+              class="ctx-text-btn"
+              aria-pressed={Math.abs(activeFontSize - fs.size) <= 3}
+              title={`Font size ${fs.size}px`}
+              onclick={() => ontextstyle({ fontSize: fs.size })}
+            >
+              {fs.label}
+            </button>
+          {/each}
+        </div>
+        <span class="ctx-sep" aria-hidden="true"></span>
+        <div class="ctx-group">
+          {#each (['sans', 'serif', 'mono'] as const) as ff (ff)}
+            <button
+              type="button"
+              class="ctx-text-btn"
+              aria-pressed={activeFontFamily === ff}
+              onclick={() => ontextstyle({ fontFamily: ff })}
+            >
+              {ff.charAt(0).toUpperCase() + ff.slice(1)}
+            </button>
+          {/each}
+        </div>
+      {/if}
+
+      {#if showCardActions}
+        <div class="ctx-group">
+          <button
+            type="button"
+            class="ctx-text-btn"
+            title="Inspect card (I)"
+            onclick={() => oninspectcard?.()}
+          >
+            <Eye size={13} strokeWidth={1.75} />
+            <span>Inspect</span>
+          </button>
+          {#if primarySelected?.type === 'card' && primarySelected.cardKind !== 'url'}
+            <button
+              type="button"
+              class="ctx-text-btn"
+              title="Open linked source (Enter)"
+              onclick={() => onopencard?.()}
+            >
+              <ExternalLink size={13} strokeWidth={1.75} />
+              <span>Open</span>
+            </button>
+          {/if}
+        </div>
+      {/if}
+
+      {#if !readOnly && hasSelection}
+        {#if showPenProps || showNoteProps || showShapeProps || showConnectorProps || showTextProps || showCardActions}
+          <span class="ctx-sep" aria-hidden="true"></span>
+        {/if}
+        <div class="ctx-group">
+          <button
+            type="button"
+            class="ctx-icon-btn"
+            aria-pressed={allLocked}
+            aria-label={allLocked ? 'Unlock selection' : 'Lock selection'}
+            title={allLocked ? 'Unlock (Cmd/Ctrl+L)' : 'Lock (Cmd/Ctrl+L)'}
+            onclick={ontogglelock}
+          >
+            {#if allLocked}
+              <Lock size={14} strokeWidth={1.75} />
+            {:else}
+              <LockOpen size={14} strokeWidth={1.75} />
+            {/if}
+          </button>
+          <button
+            type="button"
+            class="ctx-icon-btn"
+            disabled={!anyUnlocked}
+            aria-label="Duplicate selection"
+            title="Duplicate (Cmd/Ctrl+D)"
+            onclick={onduplicate}
+          >
+            <Copy size={14} strokeWidth={1.75} />
+          </button>
+          <button
+            type="button"
+            class="ctx-icon-btn"
+            disabled={!anyUnlocked}
+            aria-label="Bring forward"
+            title="Bring forward (])"
+            onclick={() => onreorder('forward')}
+          >
+            <ArrowUp size={14} strokeWidth={1.75} />
+          </button>
+          <button
+            type="button"
+            class="ctx-icon-btn"
+            disabled={!anyUnlocked}
+            aria-label="Send backward"
+            title="Send backward ([)"
+            onclick={() => onreorder('backward')}
+          >
+            <ArrowDown size={14} strokeWidth={1.75} />
+          </button>
+
+          {#if canAssignFrame}
+            <select
+              class="frame-select"
+              aria-label="Frame membership"
+              title="Attach to or detach from a frame"
+              value={currentFrameId}
+              disabled={!anyUnlocked}
+              onchange={(e) => onattachframe(e.currentTarget.value || null)}
+            >
+              <option value="">No frame</option>
+              {#each frames as fr (fr.id)}
+                <option value={fr.id}>{fr.title || 'Untitled frame'}</option>
+              {/each}
+            </select>
+          {/if}
+
+          <button
+            type="button"
+            class="ctx-icon-btn danger-btn"
+            disabled={!anyUnlocked}
+            aria-label="Delete selection"
+            title="Delete (Backspace)"
+            onclick={ondelete}
+          >
+            <Trash size={14} strokeWidth={1.75} />
+          </button>
+        </div>
+      {/if}
+    </div>
+  {/if}
+</div>
+
+<style>
+  .toolbar-stack {
+    position: absolute;
+    inset-block-start: 14px;
+    inset-inline-start: 50%;
+    transform: translateX(-50%);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+    z-index: 20;
+    pointer-events: none;
+    max-inline-size: calc(100% - 28px);
+  }
+
+  .tool-pill,
+  .context-bar {
+    pointer-events: auto;
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    padding: 4px 6px;
+    border-radius: var(--r-card);
+    background: var(--elevated);
+    box-shadow: var(--raise-popover);
+    max-inline-size: 100%;
+    overflow-x: auto;
+  }
+
+  .context-bar {
+    padding: 4px 8px;
+    border-radius: var(--r-control);
+    gap: 6px;
+  }
+
+  .tool-btn {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    inline-size: 34px;
+    block-size: 32px;
+    min-block-size: 32px;
+    padding: 0;
+    border: 0;
+    border-radius: var(--r-control);
+    background: transparent;
+    color: var(--ink);
+    white-space: nowrap;
+  }
+
+  .tool-btn:hover:not(:disabled) {
+    background: var(--hover);
+  }
+
+  .tool-btn[aria-pressed="true"] {
+    background: var(--selection);
+    color: var(--accent);
+  }
+
+  .pill-sep {
+    flex: none;
+    inline-size: 1px;
+    block-size: 20px;
+    margin-inline: 4px;
+    background: var(--line);
+  }
+
+  .ctx-sep {
+    flex: none;
+    inline-size: 1px;
+    block-size: 18px;
+    background: var(--line);
+  }
+
+  .ctx-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    flex: none;
+  }
+
+  .swatch-btn {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    inline-size: 24px;
+    block-size: 24px;
+    min-block-size: 24px;
+    padding: 0;
+    border: 1.5px solid transparent;
+    border-radius: 999px;
+    background: transparent;
+    white-space: nowrap;
+  }
+
+  .swatch-btn:hover {
+    background: var(--hover);
+  }
+
+  .swatch-btn.active {
+    border-color: var(--accent-solid);
+    background: var(--accent-tint);
+  }
+
+  .swatch-chip {
+    display: block;
+    inline-size: 14px;
+    block-size: 14px;
+    border-radius: 999px;
+    border: 1px solid var(--bezel);
+  }
+
+  .ctx-icon-btn {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    inline-size: 26px;
+    block-size: 26px;
+    min-block-size: 26px;
+    padding: 0;
+    border: 0;
+    border-radius: var(--r-chip);
+    background: transparent;
+    color: var(--ink);
+    white-space: nowrap;
+  }
+
+  .ctx-icon-btn:hover:not(:disabled) {
+    background: var(--hover);
+  }
+
+  .ctx-icon-btn[aria-pressed="true"] {
+    background: var(--selection);
+    color: var(--accent);
+  }
+
+  .ctx-icon-btn.danger-btn:hover:not(:disabled) {
+    background: var(--danger-tint);
+    color: var(--danger);
+  }
+
+  .ctx-text-btn {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    min-block-size: 26px;
+    block-size: 26px;
+    padding: 0 8px;
+    border: 0;
+    border-radius: var(--r-chip);
+    background: transparent;
+    color: var(--ink);
+    font-size: var(--fs-12);
+    font-weight: 500;
+    white-space: nowrap;
+  }
+
+  .ctx-text-btn:hover:not(:disabled) {
+    background: var(--hover);
+  }
+
+  .ctx-text-btn[aria-pressed="true"] {
+    background: var(--selection);
+    color: var(--accent);
+  }
+
+  .pill-glyph {
+    display: inline-block;
+    inline-size: 14px;
+    block-size: 9px;
+    border: 1.5px solid currentColor;
+    border-radius: 999px;
+  }
+
+  .frame-select {
+    flex: none;
+    max-inline-size: 140px;
+    min-block-size: 26px;
+    block-size: 26px;
+    padding: 0 28px 0 8px;
+    border: 1px solid var(--line);
+    border-radius: var(--r-chip);
+    background-color: var(--surface);
+    color: var(--ink);
+    font-size: var(--fs-12);
+    text-overflow: ellipsis;
+  }
+</style>

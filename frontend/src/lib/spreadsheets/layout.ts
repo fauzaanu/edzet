@@ -14,48 +14,68 @@ export const MAX_ROW_HEIGHT = 600
 /** One axis (rows or columns): sizes and offsets in pixels. */
 export class Axis {
   private custom: [number, number][]
+  private sizeMap: Map<number, number>
+  private prefixDelta: number[]
+  private customStart: number[]
+  private customEnd: number[]
 
   constructor(sizes: Record<string, number | undefined> | null | undefined, readonly fallback: number, readonly count: number, rows: boolean) {
     this.custom = []
+    this.sizeMap = new Map()
     for (const [key, size] of Object.entries(sizes ?? {})) {
       if (size === undefined || size === null || size < 0) continue
       const index = rows ? Number(key) - 1 : parseCell(key + '1')?.col ?? -1
-      if (index >= 0 && index < count) this.custom.push([index, size])
+      if (index >= 0 && index < count) {
+        this.sizeMap.set(index, size)
+      }
     }
+    for (const [index, size] of this.sizeMap) this.custom.push([index, size])
     this.custom.sort((a, b) => a[0] - b[0])
+    const len = this.custom.length
+    this.prefixDelta = new Array(len + 1)
+    this.customStart = new Array(len)
+    this.customEnd = new Array(len)
+    this.prefixDelta[0] = 0
+    for (let k = 0; k < len; k++) {
+      const [index, size] = this.custom[k]
+      const start = index * fallback + this.prefixDelta[k]
+      this.customStart[k] = start
+      this.customEnd[k] = start + size
+      this.prefixDelta[k + 1] = this.prefixDelta[k] + (size - fallback)
+    }
   }
 
   size(index: number): number {
-    for (const [i, size] of this.custom) {
-      if (i === index) return size
-      if (i > index) break
-    }
-    return this.fallback
+    return this.sizeMap.get(index) ?? this.fallback
   }
 
   /** The start of an index from the axis origin. */
   offset(index: number): number {
-    let offset = index * this.fallback
-    for (const [i, size] of this.custom) {
-      if (i >= index) break
-      offset += size - this.fallback
+    let lo = 0
+    let hi = this.custom.length
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1
+      if (this.custom[mid][0] < index) lo = mid + 1
+      else hi = mid
     }
-    return offset
+    return index * this.fallback + this.prefixDelta[lo]
   }
 
   /** The index at a pixel offset. */
   indexAt(offset: number): number {
     if (offset <= 0) return 0
-    let start = 0
-    let index = 0
-    for (const [i, size] of this.custom) {
-      const before = start + (i - index) * this.fallback
-      if (offset < before) return Math.min(this.count - 1, index + Math.floor((offset - start) / this.fallback))
-      if (offset < before + size) return i
-      start = before + size
-      index = i + 1
+    const len = this.custom.length
+    let lo = 0
+    let hi = len
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1
+      if (this.customEnd[mid] <= offset) lo = mid + 1
+      else hi = mid
     }
-    return Math.min(this.count - 1, index + Math.floor((offset - start) / this.fallback))
+    if (lo < len && offset >= this.customStart[lo]) return this.custom[lo][0]
+    const prevStart = lo > 0 ? this.customEnd[lo - 1] : 0
+    const prevIndex = lo > 0 ? this.custom[lo - 1][0] + 1 : 0
+    return Math.min(this.count - 1, prevIndex + Math.floor((offset - prevStart) / this.fallback))
   }
 
   /** The indexes overlapping [from, from + length), plus overscan. */
@@ -91,4 +111,31 @@ export function cellBox(cols: Axis, rows: Axis, cell: { row: number; col: number
   const x = cols.offset(cell.col) - (cell.col >= frozen.cols ? scroll.x : 0)
   const y = rows.offset(cell.row) - (cell.row >= frozen.rows ? scroll.y : 0)
   return { inline: HEADER_WIDTH + x, block: HEADER_HEIGHT + y, width: cols.size(cell.col), height: rows.size(cell.row) }
+}
+
+/**
+ * Resolves a viewport-relative (inline, block) pointer position to a cell or header
+ * coordinate (-1 for headers) mathematically using Axis.indexAt, without forcing layout.
+ */
+export function cellAtPoint(
+  cols: Axis,
+  rows: Axis,
+  inline: number,
+  block: number,
+  scroll: { x: number; y: number },
+  frozen: { rows: number; cols: number },
+  frozenWidth = cols.offset(frozen.cols),
+  frozenHeight = rows.offset(frozen.rows),
+): { row: number; col: number } {
+  let col: number
+  if (inline < HEADER_WIDTH) col = -1
+  else if (frozen.cols > 0 && inline < HEADER_WIDTH + frozenWidth) col = Math.min(frozen.cols - 1, cols.indexAt(inline - HEADER_WIDTH))
+  else col = Math.max(frozen.cols, cols.indexAt(inline - HEADER_WIDTH + scroll.x))
+
+  let row: number
+  if (block < HEADER_HEIGHT) row = -1
+  else if (frozen.rows > 0 && block < HEADER_HEIGHT + frozenHeight) row = Math.min(frozen.rows - 1, rows.indexAt(block - HEADER_HEIGHT))
+  else row = Math.max(frozen.rows, rows.indexAt(block - HEADER_HEIGHT + scroll.y))
+
+  return { row, col }
 }

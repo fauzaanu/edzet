@@ -18,16 +18,41 @@ import (
 
 const (
 	MaxSourceBytes    = 16 << 20
-	maxArchiveBytes   = 32 << 20
+	MaxBinaryBytes    = 64 << 20
+	maxArchiveBytes   = 128 << 20
 	maxArchiveEntries = 1024
 	maxMarkupNodes    = 250_000
 	maxMarkupDepth    = 64
 )
 
+// SourceLimit keeps large binary inputs separate from text and output budgets.
+func SourceLimit(filename string) int {
+	switch strings.ToLower(filepath.Ext(filename)) {
+	case ".docx", ".pdf", ".pptx", ".odt", ".doc":
+		return MaxBinaryBytes
+	}
+	return MaxSourceBytes
+}
+
 func FileFilter() string { return DefaultRegistry.FileFilter() }
 
 // AssetSaver takes a validated raster image and returns its vault-relative URL.
 type AssetSaver func(filename string, data []byte) (string, error)
+
+// Available additionally checks dependencies installed on this machine.
+func Available(filename string) bool {
+	if !Supported(filename) {
+		return false
+	}
+	ext := strings.ToLower(filepath.Ext(filename))
+	switch ext {
+	case ".pdf":
+		return pdfAvailable()
+	case ".doc", ".odt", ".rtf", ".webarchive":
+		return legacyAvailable(ext)
+	}
+	return true
+}
 
 func Supported(filename string) bool { return DefaultRegistry.Supports(filename) }
 
@@ -54,7 +79,7 @@ func archiveParts(data []byte) (map[string]*zip.File, error) {
 			return nil, fmt.Errorf("duplicate or special document archive entry")
 		}
 		if entry.UncompressedSize64 > remaining {
-			return nil, fmt.Errorf("expanded document archive exceeds 32 MiB")
+			return nil, fmt.Errorf("expanded document archive exceeds 128 MiB")
 		}
 		remaining -= entry.UncompressedSize64
 		parts[name] = entry

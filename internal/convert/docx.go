@@ -9,13 +9,15 @@ import (
 	_ "image/gif"
 	_ "image/jpeg"
 	_ "image/png"
-
-	_ "golang.org/x/image/webp"
 	"io"
 	"net/url"
 	"path"
 	"strconv"
 	"strings"
+
+	"edzet/internal/model"
+	"edzet/internal/vault"
+	_ "golang.org/x/image/webp"
 )
 
 type wordNode struct {
@@ -59,7 +61,7 @@ func wordPart(entry *zip.File) (*wordNode, error) {
 		case xml.EndElement:
 			stack = stack[:len(stack)-1]
 		case xml.CharData:
-			if current.Name.Local == "t" {
+			if current.Name.Local == "t" || current.Name.Local == "v" || current.Name.Local == "align" || current.Name.Local == "posOffset" {
 				current.text.Write(t)
 			} else if len(stack) == 1 && len(bytes.TrimSpace(t)) > 0 {
 				return nil, fmt.Errorf("unexpected data outside OOXML root")
@@ -197,28 +199,31 @@ type docxRenderer struct {
 	numbers map[numberingKey]int
 	saved   map[string]string
 	save    AssetSaver
+	counts  vault.ScriptCounts
+	title   string
+	section *wordNode
 }
 
-func docx(data []byte, save AssetSaver) (string, error) {
+func docx(data []byte, save AssetSaver) (Result, error) {
 	parts, err := archiveParts(data)
 	if err != nil {
-		return "", err
+		return Result{}, err
 	}
 	root, err := wordPart(parts["word/document.xml"])
 	if err != nil {
-		return "", err
+		return Result{}, err
 	}
 	body := root.child("body")
 	if root.Name.Local != "document" || body == nil ||
 		(root.Name.Space != "http://schemas.openxmlformats.org/wordprocessingml/2006/main" &&
 			root.Name.Space != "http://purl.oclc.org/ooxml/wordprocessingml/main") {
-		return "", fmt.Errorf("DOCX is missing its document body")
+		return Result{}, fmt.Errorf("DOCX is missing its document body")
 	}
 	r := docxRenderer{parts: parts, rels: make(map[string]*wordNode), numbers: make(map[numberingKey]int), saved: make(map[string]string), save: save}
 	if part := parts["word/_rels/document.xml.rels"]; part != nil {
 		rels, err := wordPart(part)
 		if err != nil {
-			return "", err
+			return Result{}, err
 		}
 		for _, node := range rels.children {
 			if node.Name.Local == "Relationship" {
@@ -229,11 +234,37 @@ func docx(data []byte, save AssetSaver) (string, error) {
 	if part := parts["word/numbering.xml"]; part != nil {
 		nums, err := wordPart(part)
 		if err != nil {
-			return "", err
+			return Result{}, err
 		}
 		r.levels = readNumbering(nums)
 	}
-	return r.blocks(body)
+	r.section = body.child("sectPr")
+	content, err := r.blocks(body)
+	if err != nil {
+		return Result{}, err
+	}
+	file := vault.File{Body: content}
+	section := r.section
+	_, dir := r.counts.Language()
+	if section.child("bidi").enabled() {
+		dir = "rtl"
+	}
+	if err := file.SetDirection(model.DocumentDirection(dir)); err != nil {
+		return Result{}, err
+	}
+	if r.title != "" {
+		if err := file.Set("title", r.title); err != nil {
+			return Result{}, err
+		}
+	}
+	layout := map[string]any{"dialect": 2}
+	if page := wordPage(section, dir == "rtl"); len(page) != 0 {
+		layout["page"] = page
+	}
+	if err := file.Set(vault.LayoutKey, layout); err != nil {
+		return Result{}, err
+	}
+	return Result{File: file, Scripts: &r.counts}, nil
 }
 
 func (r *docxRenderer) blocks(parent *wordNode) (string, error) {
@@ -247,7 +278,12 @@ func (r *docxRenderer) blocks(parent *wordNode) (string, error) {
 		case "tbl":
 			value, err = r.table(n)
 		case "p":
-			value, err = r.inline(n)
+			var figures strings.Builder
+			value, err = r.inline(n, &figures)
+			if n.child("pPr").child("pageBreakBefore").enabled() {
+				out.WriteString(block(":::pagebreak"))
+			}
+			out.WriteString(figures.String())
 		case "sdt", "sdtContent", "customXml", "ins":
 			value, err = r.blocks(n)
 		default:
@@ -297,7 +333,15 @@ func (r *docxRenderer) blocks(parent *wordNode) (string, error) {
 				widths = [9]int{}
 			}
 			if depth := heading(properties); depth > 0 && value != "" {
-				value = strings.Repeat("#", depth) + " " + strings.Join(strings.Fields(value), " ")
+				if depth == 1 && r.title == "" {
+					r.title = wordTitle(n)
+				}
+				value = strings.Repeat("#", depth) + " " + value
+			}
+			if n.Name.Local == "p" && value != "" && parent.Name.Local != "tc" {
+				if attrs := wordParagraph(properties); attrs != "" {
+					value = attrs + "\n" + value
+				}
 			}
 			out.WriteString(block(value))
 		}
@@ -324,6 +368,7 @@ func heading(properties *wordNode) int {
 
 func (r *docxRenderer) table(n *wordNode) (string, error) {
 	var rows [][]string
+	columns, count := 0, 0
 	for _, tr := range n.children {
 		if tr.Name.Local != "tr" {
 			continue
@@ -337,47 +382,96 @@ func (r *docxRenderer) table(n *wordNode) (string, error) {
 			if err != nil {
 				return "", err
 			}
-			row = append(row, value)
+			props := cell.child("tcPr")
+			span := max(1, nonnegative(props.val("gridSpan"), 1, 128))
+			count += span
+			if count > maxMarkupNodes {
+				return "", fmt.Errorf("DOCX table is too complex")
+			}
+			value = strings.Join(strings.FieldsFunc(value, func(c rune) bool { return c == '\n' }), "{br}")
+			merge := props.child("vMerge")
+			if merge != nil && merge.attr("val") != "restart" && value == "" && len(rows) > 0 {
+				for range span {
+					row = append(row, "^")
+				}
+			} else {
+				if color := props.child("shd").attr("fill"); len(color) == 6 && strings.Trim(color, "0123456789abcdefABCDEF") == "" {
+					value = "{bg=#" + color + "} " + value
+				}
+				row = append(row, value)
+				for i := 1; i < span; i++ {
+					row = append(row, "<")
+				}
+			}
 		}
+		columns = max(columns, len(row))
 		rows = append(rows, row)
 	}
-	return markdownTable(rows), nil
+	if columns == 0 {
+		return "", nil
+	}
+	// The pipe table parser pads short rows, so bound the rectangle too.
+	if columns > maxMarkupNodes/len(rows) {
+		return "", fmt.Errorf("DOCX table is too complex")
+	}
+	return ":::table" + wordTableAttrs(n, columns) + "\n" + strings.TrimSpace(markdownTable(rows)) + "\n:::", nil
 }
 
-func (r *docxRenderer) inline(parent *wordNode) (string, error) {
+func (r *docxRenderer) inline(parent *wordNode, figures *strings.Builder) (string, error) {
 	var out strings.Builder
 	for _, node := range parent.children {
 		var value string
 		var err error
 		switch node.Name.Local {
 		case "t":
-			value = escapeMarkdown(node.text.String())
+			r.counts.Add(node.text.String())
+			value = richText(node.text.String())
 		case "tab":
-			value = " "
+			value = "{tab}"
 		case "br", "cr":
-			value = "  \n"
+			switch node.attr("type") {
+			case "page":
+				value = block(":::pagebreak")
+			case "column":
+				value = block(":::colbreak")
+			default:
+				value = "{br}"
+			}
 		case "drawing", "pict":
 			value, err = r.image(node)
+			if value != "" {
+				value += wordImageAttrs(node, r.section)
+				if node.child("anchor") != nil {
+					figures.WriteString(block(value))
+					if figures.Len() > MaxSourceBytes {
+						return "", fmt.Errorf("converted DOCX exceeds 16 MiB")
+					}
+					value = ""
+				}
+			}
 		case "r", "hyperlink", "smartTag", "sdt", "sdtContent", "ins", "AlternateContent", "Choice":
-			value, err = r.inline(node)
+			value, err = r.inline(node, figures)
 			if node.Name.Local == "hyperlink" {
 				rel := r.rels[node.attr("id")]
 				if strings.HasSuffix(rel.attr("Type"), "/hyperlink") {
 					value = markdownLink(value, rel.attr("Target"))
 				}
 			}
-			if properties := node.child("rPr"); properties != nil {
-				if properties.child("b").enabled() || properties.child("bCs").enabled() {
-					value = wrap(value, "**")
+			if value != "" && !strings.Contains(value, "\n") {
+				var properties *wordNode
+				hasDrawing := false
+				for _, ch := range node.children {
+					switch ch.Name.Local {
+					case "rPr":
+						if properties == nil {
+							properties = ch
+						}
+					case "drawing":
+						hasDrawing = true
+					}
 				}
-				if properties.child("i").enabled() || properties.child("iCs").enabled() {
-					value = wrap(value, "*")
-				}
-				if properties.child("strike").enabled() || properties.child("dstrike").enabled() {
-					value = wrap(value, "~~")
-				}
-				if highlight := properties.val("highlight"); highlight != "" && highlight != "none" {
-					value = wrap(value, "==")
+				if properties != nil && !hasDrawing {
+					value = applyWordRunProps(value, properties)
 				}
 			}
 		}
@@ -436,9 +530,28 @@ func (r *docxRenderer) image(n *wordNode) (string, error) {
 	if alt == "" {
 		alt = strings.TrimSuffix(path.Base(target), path.Ext(target))
 	}
-	destination, cached := r.saved[target]
+	destination, err := saveRaster(r.parts, r.saved, r.save, target)
+	if err != nil {
+		return "", err
+	}
+	if destination == "" {
+		return "", nil
+	}
+	return richImage(alt, destination), nil
+}
+
+var richImageReplacer = strings.NewReplacer("(", "%28", ")", "%29", "|", "%7C")
+
+func richImage(alt, destination string) string {
+	escaped := (&url.URL{Path: destination}).EscapedPath()
+	escaped = richImageReplacer.Replace(escaped)
+	return "![" + richText(strings.Join(strings.Fields(alt), " ")) + "](" + escaped + ")"
+}
+
+func saveRaster(parts map[string]*zip.File, saved map[string]string, save AssetSaver, target string) (string, error) {
+	destination, cached := saved[target]
 	if !cached {
-		entry := r.parts[target]
+		entry := parts[target]
 		if entry == nil {
 			return "", nil
 		}
@@ -451,24 +564,31 @@ func (r *docxRenderer) image(n *wordNode) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		config, format, err := image.DecodeConfig(bytes.NewReader(data))
-		if err != nil || config.Width < 1 || config.Height < 1 || int64(config.Width)*int64(config.Height) > 40_000_000 {
-			return "", fmt.Errorf("invalid or oversized DOCX raster image")
+		format := rasterFormat(data)
+		if format == "" {
+			return "", fmt.Errorf("invalid or oversized Office raster image")
 		}
 		ext := "." + format
 		if format == "jpeg" {
 			ext = ".jpg"
 		}
-		destination, err = r.save(strings.TrimSuffix(path.Base(target), path.Ext(target))+ext, data)
+		destination, err = save(strings.TrimSuffix(path.Base(target), path.Ext(target))+ext, data)
 		if err != nil {
 			return "", err
 		}
-		r.saved[target] = destination
+		saved[target] = destination
 	}
-	if destination == "" {
-		return "", nil
+	return destination, nil
+}
+
+func rasterFormat(data []byte) string {
+	config, format, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil || config.Width < 1 || config.Height < 1 || config.Width > 40_000_000/config.Height {
+		return ""
 	}
-	escaped := (&url.URL{Path: destination}).EscapedPath()
-	escaped = strings.NewReplacer("(", "%28", ")", "%29", "|", "%7C").Replace(escaped)
-	return "![" + escapeMarkdown(strings.Join(strings.Fields(alt), " ")) + "](" + escaped + ")", nil
+	switch format {
+	case "jpeg", "gif", "png", "webp":
+		return format
+	}
+	return ""
 }

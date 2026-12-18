@@ -3,7 +3,7 @@
 // Items that a patch does not name keep their exact source text.
 import { attrListEnd, parseAttrList } from '../docmodel/attrs'
 import { defaultLayout } from '../docmodel/layout'
-import { parse } from '../docmodel/parse'
+import { parse, type Document } from '../docmodel/parse'
 import type { Block } from '../docmodel/types'
 import { upgrade } from '../docmodel/upgrade'
 
@@ -49,8 +49,8 @@ export function attrObject(source: string): Record<string, string | boolean> {
 
 const parseRich = (body: string) => parse(body, defaultLayout(), { dialect: 2 })
 
-/** The innermost editable block at an offset; wrappers give way to their children. */
-export function blockAt(body: string, offset: number): Block | null {
+/** The innermost editable block at an offset within an already-parsed document. */
+export function blockAtInDoc(doc: Document, offset: number): Block | null {
   let found: Block | null = null
   const walk = (blocks: Block[] | undefined) => {
     for (const block of blocks ?? []) {
@@ -60,8 +60,13 @@ export function blockAt(body: string, offset: number): Block | null {
       return
     }
   }
-  walk(parseRich(body).blocks)
+  walk(doc.blocks)
   return found
+}
+
+/** The innermost editable block at an offset; wrappers give way to their children. */
+export function blockAt(body: string, offset: number, doc?: Document): Block | null {
+  return blockAtInDoc(doc ?? parseRich(body), offset)
 }
 
 function attrRange(body: string, block: Block): string {
@@ -69,8 +74,8 @@ function attrRange(body: string, block: Block): string {
 }
 
 /** The attributes written on the block at an offset. */
-export function blockAttrs(body: string, offset: number): Record<string, string | boolean> {
-  const block = blockAt(body, offset)
+export function blockAttrs(body: string, offset: number, doc?: Document): Record<string, string | boolean> {
+  const block = blockAt(body, offset, doc)
   return block ? attrObject(attrRange(body, block)) : {}
 }
 
@@ -85,8 +90,8 @@ const splice = (body: string, start: number, end: number, text: string): Edit =>
   ({ body: body.slice(0, start) + text + body.slice(end), at: start, delta: text.length - (end - start) })
 
 /** Sets or removes (null) attributes of the block at an offset. */
-export function setBlockAttrs(body: string, offset: number, patch: AttrPatch): Edit {
-  const block = blockAt(body, offset)
+export function setBlockAttrs(body: string, offset: number, patch: AttrPatch, doc?: Document): Edit {
+  const block = blockAt(body, offset, doc)
   if (!block) return { body, at: offset, delta: 0 }
   const source = attrRange(body, block)
   const next = patchAttrList(source, patch)
@@ -140,9 +145,24 @@ export interface RangeEdit {
 
 /** The span whose words are exactly, or contain, the selection. */
 export function spanAt(body: string, start: number, end: number): Span | null {
-  return findSpans(body).filter(span => (start >= span.textStart && end <= span.textEnd) ||
-    (start === span.start && end === span.end))
-    .sort((a, b) => (a.end - a.start) - (b.end - b.start))[0] ?? null
+  // Spans never cross blank lines (`\n\n`), so only scan the enclosing paragraph.
+  const paraBreakBefore = body.lastIndexOf('\n\n', Math.max(0, start - 1))
+  const paraStart = paraBreakBefore < 0 ? 0 : paraBreakBefore + 2
+  const paraBreakAfter = body.indexOf('\n\n', Math.max(end, paraStart))
+  const paraEnd = paraBreakAfter < 0 ? body.length : paraBreakAfter
+  const localStart = start - paraStart
+  const localEnd = end - paraStart
+  const local = findSpans(body.slice(paraStart, paraEnd))
+    .filter(span => (localStart >= span.textStart && localEnd <= span.textEnd) ||
+      (localStart === span.start && localEnd === span.end))
+    .sort((a, b) => (a.end - a.start) - (b.end - b.start))[0]
+  if (!local) return null
+  return {
+    start: local.start + paraStart,
+    end: local.end + paraStart,
+    textStart: local.textStart + paraStart,
+    textEnd: local.textEnd + paraStart,
+  }
 }
 
 /** Formats a selection. Paragraph keys go to the containing block, the rest to a span. */
@@ -197,9 +217,10 @@ export function trimScope(text: string, start: number, end: number) {
     start = newline + 1
     trim()
   }
+  const spans = findSpans(text)
   for (let changed = true; changed;) {
     changed = false
-    for (const span of findSpans(text)) {
+    for (const span of spans) {
       if (end <= span.start || start >= span.end) continue
       // Inside the words, or around the whole span, is fine.
       if ((start >= span.textStart && end <= span.textEnd) || (start <= span.start && end >= span.end)) continue

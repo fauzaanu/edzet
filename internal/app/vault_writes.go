@@ -13,6 +13,19 @@ import (
 	"edzet/internal/vault"
 )
 
+// writtenFile records a document write so Workspace.applyWrittenToSnapshot can
+// update w.snapshot accurately without a follow-up WatchVault scan.
+type writtenFile struct {
+	root      string
+	path      string
+	oldPath   string
+	hash      string
+	key       string
+	hasCSS    bool
+	hasLayout bool
+	direction model.DocumentDirection
+}
+
 // The file journal reverses side effects if a domain command, a later batch
 // command, or the SQLite commit fails. A staged removal stays on the same disk.
 type fileChanges struct {
@@ -21,10 +34,12 @@ type fileChanges struct {
 	purge            []func() error
 	pendingFolders   []string
 	populatedFolders []string
+	written          []writtenFile
+	onlyDocWrites    bool
 }
 
 func newFileChanges() *fileChanges {
-	return &fileChanges{disks: map[string]*vault.Disk{}}
+	return &fileChanges{disks: map[string]*vault.Disk{}, onlyDocWrites: true}
 }
 
 func (f *fileChanges) open(path string) (*vault.Disk, error) {
@@ -118,6 +133,7 @@ func (f *fileChanges) createCompatibilityRoot(disk *vault.Disk, name string) (st
 }
 
 func (f *fileChanges) materialize(ctx context.Context, tx *store.Store, disk *vault.Disk, project string, parent *string) error {
+	f.onlyDocWrites = false
 	folders, err := tx.ListFolders(ctx, project, parent)
 	if err != nil {
 		return err
@@ -143,7 +159,7 @@ func (f *fileChanges) materialize(ctx context.Context, tx *store.Store, disk *va
 		return err
 	}
 	for _, document := range documents {
-		if err := f.syncDocument(ctx, tx, disk, document, store.VaultEntry{}, nil, index, vault.File{}); err != nil {
+		if _, err := f.syncDocument(ctx, tx, disk, document, store.VaultEntry{}, nil, index, vault.File{}); err != nil {
 			return err
 		}
 	}
@@ -161,6 +177,7 @@ func parentPath(index map[string]store.VaultEntry, parent *string) (string, erro
 }
 
 func (f *fileChanges) syncFolder(ctx context.Context, tx *store.Store, disk *vault.Disk, folder model.Folder, index map[string]store.VaultEntry) error {
+	f.onlyDocWrites = false
 	parent, err := parentPath(index, folder.ParentID)
 	if err != nil {
 		return err
@@ -218,24 +235,27 @@ func checkedBytes(disk *vault.Disk, entry store.VaultEntry) ([]byte, error) {
 	return nil, &model.Error{Code: model.ErrConflict, Message: "file or folder changed on disk: " + entry.Path}
 }
 
-func (f *fileChanges) syncDocument(ctx context.Context, tx *store.Store, disk *vault.Disk, document model.Document, old store.VaultEntry, oldDisk *vault.Disk, index map[string]store.VaultEntry, file vault.File) error {
+func (f *fileChanges) syncDocument(ctx context.Context, tx *store.Store, disk *vault.Disk, document model.Document, old store.VaultEntry, oldDisk *vault.Disk, index map[string]store.VaultEntry, file vault.File) (vault.File, error) {
 	parent, err := parentPath(index, document.FolderID)
 	if err != nil {
-		return err
+		return vault.File{}, err
 	}
 	var prior []byte
 	path := old.Path
 	if old.ID != "" {
 		prior, err = checkedBytes(oldDisk, old)
 		if err != nil {
-			return err
+			return vault.File{}, err
 		}
 		file, err = vault.Parse(old.Path, prior)
 		if err != nil {
-			return err
+			return vault.File{}, err
 		}
 	}
 	sameRoot := oldDisk == disk
+	if !sameRoot && old.ID != "" {
+		f.onlyDocWrites = false
+	}
 	titleChanged := old.ID == "" || file.Title(old.Path) != document.Title
 	// An existing document keeps its extension and format keys. New files use
 	// the current format, even when copied from an earlier one.
@@ -256,36 +276,36 @@ func (f *fileChanges) syncDocument(ctx context.Context, tx *store.Store, disk *v
 		}
 		path, err = disk.Available(parent, base, extension, current)
 		if err != nil {
-			return err
+			return vault.File{}, err
 		}
 	}
 	if sameRoot && old.Path != path {
 		if err := f.rename(disk, old.Path, path); err != nil {
-			return err
+			return vault.File{}, err
 		}
 	}
-	snapshot, err := tx.SavedSnapshot(ctx, document.ID)
+	snapshot, err := tx.SavedSnapshotForDocument(ctx, document)
 	if err != nil {
-		return err
+		return vault.File{}, err
 	}
 	file.Body = document.Body
 	if document.Kind == model.DocumentPresentation {
 		if err := setPresentation(&file, document.Body); err != nil {
-			return err
+			return vault.File{}, err
 		}
 	}
 	if document.Kind == model.DocumentSpreadsheet {
 		if err := workbookToFile(&file, document.Body); err != nil {
-			return err
+			return vault.File{}, err
 		}
 	}
 	if document.Kind == model.DocumentBrowser {
 		if err := browserToFile(&file, document.Body); err != nil {
-			return err
+			return vault.File{}, err
 		}
 	}
 	if err := file.SetVersion(path); err != nil {
-		return err
+		return vault.File{}, err
 	}
 	fields := []struct {
 		key   string
@@ -296,34 +316,34 @@ func (f *fileChanges) syncDocument(ctx context.Context, tx *store.Store, disk *v
 	}
 	for _, field := range fields {
 		if err := file.Set(field.key, field.value); err != nil {
-			return err
+			return vault.File{}, err
 		}
 	}
 	if err := file.SetHTMLCSS(document.HTMLCSS); err != nil {
-		return err
+		return vault.File{}, err
 	}
 	if err := file.SetDirection(document.Direction); err != nil {
-		return err
+		return vault.File{}, err
 	}
 	if err := file.SetLayout(model.LayoutJSON(document.Layout)); err != nil {
-		return err
+		return vault.File{}, err
 	}
 	details := vaultDetails{Letter: snapshot.Letter, Outline: snapshot.Outline, Sections: snapshot.Sections}
 	if document.Kind != model.DocumentNote || file.String("kind") != "" {
 		if err := file.Set("kind", document.Kind); err != nil {
-			return err
+			return vault.File{}, err
 		}
 	}
 	// Legacy custom types are never assigned now. Keep an existing value as
 	// written so files from older versions round-trip unchanged.
 	if document.CustomTypeID != nil {
 		if err := file.Set("custom_type_id", document.CustomTypeID); err != nil {
-			return err
+			return vault.File{}, err
 		}
 	}
 	if details.Letter != nil || details.Outline != nil {
 		if err := file.SetDetails(path, details); err != nil {
-			return err
+			return vault.File{}, err
 		}
 	}
 	// New files take their direction from the content: English, left to
@@ -332,30 +352,44 @@ func (f *fileChanges) syncDocument(ctx context.Context, tx *store.Store, disk *v
 	for _, field := range []struct{ key, value string }{{"lang", lang}, {"dir", dir}} {
 		if file.String(field.key) == "" {
 			if err := file.Set(field.key, field.value); err != nil {
-				return err
+				return vault.File{}, err
 			}
 		}
 	}
 	data, err := file.Bytes()
 	if err != nil {
-		return err
+		return vault.File{}, err
 	}
 	if !sameRoot {
 		prior = nil
 	}
 	if err := f.write(disk, path, data, prior); err != nil {
-		return err
+		return vault.File{}, err
 	}
 	if old.ID != "" && !sameRoot {
 		if err := f.remove(oldDisk, old.Path); err != nil {
-			return err
+			return vault.File{}, err
 		}
 	}
 	key, err := disk.Key(path)
 	if err != nil {
-		return err
+		return vault.File{}, err
 	}
-	return tx.SetVaultEntry(ctx, store.VaultEntry{ID: document.ID, ProjectID: document.ProjectID, Path: path, Key: key, Hash: vault.Hash(data)})
+	hash := vault.Hash(data)
+	if err := tx.SetVaultEntry(ctx, store.VaultEntry{ID: document.ID, ProjectID: document.ProjectID, Path: path, Key: key, Hash: hash}); err != nil {
+		return vault.File{}, err
+	}
+	f.written = append(f.written, writtenFile{
+		root:      disk.Path,
+		path:      path,
+		oldPath:   old.Path,
+		hash:      hash,
+		key:       key,
+		hasCSS:    document.HTMLCSS != nil,
+		hasLayout: len(document.Layout) > 0,
+		direction: document.Direction,
+	})
+	return file, nil
 }
 
 func (f *fileChanges) sync(ctx context.Context, tx *store.Store, active string, event *changeSet) error {
@@ -364,6 +398,65 @@ func (f *fileChanges) sync(ctx context.Context, tx *store.Store, active string, 
 		"create_document", "update_document", "move_document", "delete_document", "duplicate_document",
 		"apply_template", "restore_revision", "apply_inline_action":
 	default:
+		f.onlyDocWrites = false
+		return nil
+	}
+	// Fast path for single-document updates: point PK lookups instead of
+	// scanning every vault_roots and vault_entries row in the project.
+	if (event.Operation == "update_document" || event.Operation == "create_document" || event.Operation == "apply_inline_action") && len(event.DocumentIDs) == 1 {
+		id := event.DocumentIDs[0]
+		row, ok := event.docs[id]
+		if !ok {
+			var err error
+			row, err = tx.GetDocument(ctx, id)
+			if err != nil {
+				return err
+			}
+			event.document(row)
+		}
+		root, err := tx.VaultRoot(ctx, row.ProjectID)
+		if err != nil {
+			if errors.Is(err, model.ErrNotFound) {
+				f.onlyDocWrites = false
+				return nil
+			}
+			return err
+		}
+		disk, err := f.open(root)
+		if err != nil {
+			return err
+		}
+		var old store.VaultEntry
+		var oldDisk *vault.Disk
+		if entry, err := tx.VaultEntryByID(ctx, row.ID); err == nil {
+			old = entry
+			if old.ProjectID == row.ProjectID {
+				oldDisk = disk
+			} else if oldRoot, err := tx.VaultRoot(ctx, old.ProjectID); err == nil {
+				oldDisk, err = f.open(oldRoot)
+				if err != nil {
+					return err
+				}
+			}
+		} else if !errors.Is(err, model.ErrNotFound) {
+			return err
+		}
+		index := map[string]store.VaultEntry{}
+		if row.FolderID != nil {
+			if folderEntry, err := tx.VaultEntryByID(ctx, *row.FolderID); err == nil {
+				index[folderEntry.ID] = folderEntry
+			} else if !errors.Is(err, model.ErrNotFound) {
+				return err
+			}
+		}
+		written, err := f.syncDocument(ctx, tx, disk, row, old, oldDisk, index, vault.File{})
+		if err != nil {
+			return err
+		}
+		event.parsedFile(row.ID, written)
+		if row.FolderID != nil && row.ProjectID == active {
+			f.populatedFolders = append(f.populatedFolders, *row.FolderID)
+		}
 		return nil
 	}
 	roots, err := tx.VaultRoots(ctx)
@@ -384,9 +477,11 @@ func (f *fileChanges) sync(ctx context.Context, tx *store.Store, active string, 
 		indexes[project] = index
 	}
 	if event.Operation == "delete_document" || event.Operation == "delete_folder" {
+		f.onlyDocWrites = false
 		return f.deleteEntries(ctx, tx, roots, existing, event)
 	}
 	if event.Operation == "create_folder" || event.Operation == "update_folder" || event.Operation == "move_folder" {
+		f.onlyDocWrites = false
 		row, err := tx.GetFolder(ctx, event.EntityIDs[0])
 		if err != nil {
 			return err
@@ -409,9 +504,14 @@ func (f *fileChanges) sync(ctx context.Context, tx *store.Store, active string, 
 		return nil
 	}
 	for _, id := range event.DocumentIDs {
-		row, err := tx.GetDocument(ctx, id)
-		if err != nil {
-			return err
+		row, ok := event.docs[id]
+		if !ok {
+			var err error
+			row, err = tx.GetDocument(ctx, id)
+			if err != nil {
+				return err
+			}
+			event.document(row)
 		}
 		disk, err := f.open(roots[row.ProjectID])
 		if err != nil {
@@ -429,9 +529,11 @@ func (f *fileChanges) sync(ctx context.Context, tx *store.Store, active string, 
 		if err != nil {
 			return err
 		}
-		if err := f.syncDocument(ctx, tx, disk, row, old, oldDisk, indexes[row.ProjectID], base); err != nil {
+		written, err := f.syncDocument(ctx, tx, disk, row, old, oldDisk, indexes[row.ProjectID], base)
+		if err != nil {
 			return err
 		}
+		event.parsedFile(row.ID, written)
 		if row.FolderID != nil && row.ProjectID == active {
 			f.populatedFolders = append(f.populatedFolders, *row.FolderID)
 		}

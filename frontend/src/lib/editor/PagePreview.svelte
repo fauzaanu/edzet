@@ -1,6 +1,27 @@
+<script module lang="ts">
+  import type { RichContext } from '../markdown'
+
+  // Module-level caches survive Reading view unmount/remount so toggling
+  // Editing -> Reading -> Editing without edits skips re-parsing and srcdoc rebuild.
+  const PREVIEW_CACHE_MAX = 4
+  const previewSrcdocCache = new Map<string, string>()
+  const previewContextCache = new Map<string, RichContext>()
+
+  function cacheSet<V>(map: Map<string, V>, key: string, value: V) {
+    map.delete(key)
+    map.set(key, value)
+    if (map.size > PREVIEW_CACHE_MAX) {
+      const oldest = map.keys().next().value
+      if (oldest !== undefined) map.delete(oldest)
+    }
+  }
+</script>
+
 <script lang="ts">
   // The exact page layout, read only: a sandboxed frame running the paginator.
-  import { richContext, richDocumentBlocks, type MarkdownDirection } from '../markdown'
+  import { onMount } from 'svelte'
+  import { richContext, richParse, type MarkdownDirection } from '../markdown'
+  import { ensureMathEngine, isMathEngineLoaded, mathEngineVersion, onMathEngineReady } from '../docmodel/math'
   import { documentFontCSS } from '../documentFonts'
   import { localMarkdownMedia } from '../media'
   import { htmlDesign } from '../htmlDesign/feature.svelte'
@@ -16,8 +37,12 @@
     baseFonts?: { dhivehiFont?: string; englishFont?: string; lineHeight?: number }
   } = $props()
 
-  const parsed = $derived(richDocumentBlocks(body, richContext(layout, direction, title, baseFonts)
-    ?? richContext({ dialect: 1 }, direction, title, baseFonts)!))
+  let mathVersion = $state(mathEngineVersion())
+  onMount(() => onMathEngineReady(() => { mathVersion = mathEngineVersion() }))
+  $effect(() => {
+    if (!isMathEngineLoaded() && body.includes('$')) void ensureMathEngine()
+  })
+
   // The sandbox cannot inherit app tokens. Leave its desk transparent and
   // fit only decorated pages so the paginator measures at full print size.
   const screen = `
@@ -59,14 +84,47 @@
     new MutationObserver(fit).observe(document, { subtree: true, attributeFilter: ['data-ez-page'] });
     addEventListener('resize', fit);
   <\/script>`
-  const source = $derived(previewDocument(parsed, {
-    title, date: new Date().toISOString().slice(0, 10),
-    css: documentFontCSS + (htmlDesign.enabled && htmlCss ? cleanStylesheet(htmlCss) : '') + screen,
-    image: path => {
-      const media = localMarkdownMedia(path)
-      return media ? new URL(media.url, window.location.href).href : path
-    },
-  }).replace('</head>', decorate + '</head>'))
+
+  const layoutKey = $derived(JSON.stringify(layout ?? null))
+  const baseFontsKey = $derived(JSON.stringify(baseFonts ?? null))
+  const effectiveHtmlCss = $derived(htmlDesign.enabled && htmlCss ? htmlCss : '')
+
+  const source = $derived.by(() => {
+    const date = new Date().toISOString().slice(0, 10)
+    const mver = mathVersion
+    const cacheKey = `${date}\u0000${direction}\u0000${title}\u0000${mver}\u0000${layoutKey}\u0000${baseFontsKey}\u0000${effectiveHtmlCss}\u0000${body}`
+    const hit = previewSrcdocCache.get(cacheKey)
+    if (hit !== undefined) {
+      cacheSet(previewSrcdocCache, cacheKey, hit)
+      return hit
+    }
+
+    const ctxKey = `${direction}\u0000${title}\u0000${layoutKey}\u0000${baseFontsKey}`
+    let ctx = previewContextCache.get(ctxKey)
+    if (!ctx) {
+      const parsedLayout = JSON.parse(layoutKey)
+      const parsedBase = JSON.parse(baseFontsKey) ?? undefined
+      ctx = richContext(parsedLayout, direction, title, parsedBase)
+        ?? richContext({ dialect: 1 }, direction, title, parsedBase)!
+      cacheSet(previewContextCache, ctxKey, ctx)
+    }
+
+    const parsed = richParse(body, ctx)
+    const html = previewDocument(parsed, {
+      title,
+      date,
+      css: documentFontCSS + (effectiveHtmlCss ? cleanStylesheet(effectiveHtmlCss) : '') + screen,
+      image: path => {
+        const media = localMarkdownMedia(path)
+        return media ? new URL(media.url, window.location.href).href : path
+      },
+    }).replace('</head>', decorate + '</head>')
+
+    if (isMathEngineLoaded() || !html.includes('ez-math-pending')) {
+      cacheSet(previewSrcdocCache, cacheKey, html)
+    }
+    return html
+  })
 
 </script>
 

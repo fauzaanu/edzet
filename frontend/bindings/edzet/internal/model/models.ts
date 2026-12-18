@@ -15,6 +15,47 @@ export interface Backlink {
 }
 
 /**
+ * CanvasDiff holds a structured, bounded comparison between two canvas revisions.
+ */
+export interface CanvasDiff {
+    "fromObjectCount": number;
+    "toObjectCount": number;
+    "addedCount": number;
+    "removedCount": number;
+    "modifiedCount": number;
+    "unchangedCount": number;
+    "truncated"?: boolean;
+    "items": CanvasDiffItem[] | null;
+}
+
+/**
+ * CanvasDiffItem describes one changed object in a canvas comparison.
+ */
+export interface CanvasDiffItem {
+    "id": string;
+    "type": string;
+
+    /**
+     * added, removed, modified
+     */
+    "status": string;
+    "summary"?: string;
+}
+
+/**
+ * CanvasPreview is a bounded summary of a canvas revision.
+ */
+export interface CanvasPreview {
+    "schemaVersion": number;
+    "objectCount": number;
+    "countsByType": { [_ in string]?: number } | null;
+    "readOnly"?: boolean;
+    "readOnlyReason"?: string;
+    "corrupt"?: boolean;
+    "samples"?: string[] | null;
+}
+
+/**
  * CellDiffItem describes one changed cell in a spreadsheet comparison.
  */
 export interface CellDiffItem {
@@ -172,6 +213,12 @@ export enum DocumentKind {
      * Trail and Annotations Markdown (see internal/browser/trail).
      */
     DocumentBrowser = "browser",
+
+    /**
+     * DocumentCanvas is an infinite canvas board stored as a fenced edzet-canvas
+     * JSON block inside Markdown (see internal/canvas).
+     */
+    DocumentCanvas = "canvas",
 };
 
 /**
@@ -471,6 +518,7 @@ export interface ProjectCounts {
     "presentations": number;
     "spreadsheets": number;
     "browsers": number;
+    "canvases": number;
     "chats": number;
 }
 
@@ -518,6 +566,7 @@ export interface RevisionDiff {
     "doc"?: DocumentDiff | null;
     "slides"?: DeckDiff | null;
     "spreadsheet"?: SpreadsheetDiff | null;
+    "canvas"?: CanvasDiff | null;
 }
 
 export enum RevisionKind {
@@ -551,6 +600,7 @@ export interface RevisionPreview {
     "htmlCss"?: string | null;
     "deck"?: DeckPreview | null;
     "workbook"?: WorkbookPreview | null;
+    "canvas"?: CanvasPreview | null;
 }
 
 export enum RevisionSource {

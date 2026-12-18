@@ -16,19 +16,19 @@ import { settings } from './settings.svelte'
 type Change = Pick<WorkspaceChangedEvent, 'documentIds' | 'versions'>
 
 class Workspace {
-  folder = $state<OpenFolder>()
-  recentFolders = $state<string[]>([])
+  folder = $state.raw<OpenFolder>()
+  recentFolders = $state.raw<string[]>([])
   /** Opened folders in the order they were added; only the active card is the open vault. */
-  cards = $state<FolderCard[]>([])
-  folders = $state<Folder[]>([])
-  documents = $state<Document[]>([])
+  cards = $state.raw<FolderCard[]>([])
+  folders = $state.raw<Folder[]>([])
+  documents = $state.raw<Document[]>([])
   private sources = $state.raw<ImportSource[]>([])
   private imported = $state<Record<string, string>>({})
   importSources = $derived.by(() => {
     const ids = new Set(this.documents.map(doc => doc.id))
     return this.sources.filter(source => !ids.has(this.imported[source.key]))
   })
-  templates = $state<Template[]>([])
+  templates = $state.raw<Template[]>([])
   project = $derived(this.folder?.workspace)
   projectId = $derived(this.project?.id ?? null)
   document = $derived(editor.draft?.document)
@@ -36,9 +36,13 @@ class Workspace {
   switching = $state(false)
   error = $state('')
   importError = $state('')
+  importNoticeId = $state('')
   /** Counts vault media changes, so open views can reload images. */
   mediaRevision = $state(0)
   private refreshId = 0
+  private templatesProjectId: string | null = null
+  private templatesRequest = 0
+  private sourcesRequest = 0
   /** The vault plugins were last told about, so switching away can say it closed. */
   private openVault: { path: string; name: string; projectId: string } | null = null
   /** What the refresh in flight reloads. A refresh that replaces it reloads that too. */
@@ -55,7 +59,9 @@ class Workspace {
       dispatchVaultDeltas(hooks, change)
       batcher.push(change)
     })
-    void this.refresh()
+    // Boot loads only the shell and file tree on the critical path; templates load
+    // on demand when Templates opens, and import sources scan asynchronously after.
+    void this.refresh(undefined, { shell: true, tree: 'full', library: false }, true)
     void settings.load()
     return () => {
       batcher.cancel()
@@ -88,25 +94,58 @@ class Workspace {
     await this.refresh(batch, batchScope(batch))
   }
 
+  /** Loads templates on demand for the active project when the Templates UI opens. */
+  async ensureTemplates(projectId = this.projectId) {
+    if (!projectId || this.templatesProjectId === projectId) return
+    const request = ++this.templatesRequest
+    try {
+      const list = await library.ListTemplates(projectId)
+      if (request === this.templatesRequest && this.projectId === projectId) {
+        this.templates = list ?? []
+        this.templatesProjectId = projectId
+      }
+    } catch {
+      // Keep current list on transient error; the next open retries.
+    }
+  }
+
+  private applyImportSources(sources: ImportSource[]) {
+    this.sources = sources
+    const imported: Record<string, string> = {}
+    for (const { key } of this.sources) {
+      let id = this.imported[key]
+      try { id ||= localStorage.getItem('edzet.import.' + key) ?? '' } catch { /* Session only. */ }
+      if (id) imported[key] = id
+    }
+    this.imported = imported
+  }
+
+  private async refreshImportSources(projectId: string, refreshId: number) {
+    const req = ++this.sourcesRequest
+    const sources = await workspace.ListImportSources(projectId).catch(() => [])
+    if (req !== this.sourcesRequest || refreshId !== this.refreshId || this.projectId !== projectId) return
+    this.applyImportSources(sources ?? [])
+  }
+
   /**
    * Reloads the workspace. Called with no arguments it reloads everything;
    * a change event reloads only what its operations can have touched.
    */
-  refresh(change?: Change, scope: RefreshScope = fullScope): Promise<boolean> {
+  refresh(change?: Change, scope: RefreshScope = fullScope, deferExtras = false): Promise<boolean> {
     // The newest refresh replaces one in flight, so it also loads what that one would have.
     const documentIds = [...new Set([...(change?.documentIds ?? []), ...(this.inFlight?.documentIds ?? [])])]
     const versions = mergeVersions(this.inFlight?.versions, change?.versions)
     if (this.inFlight) scope = unionScope(scope, this.inFlight.scope)
-    if (!this.folder) scope = fullScope
+    if (!this.folder && !deferExtras) scope = fullScope
     this.inFlight = { scope, documentIds, versions }
     // Taken before load starts reading: only earlier events are surely covered.
     const started = performance.now()
-    const applied = this.load(++this.refreshId, scope, { documentIds, versions })
+    const applied = this.load(++this.refreshId, scope, { documentIds, versions }, deferExtras)
     if (isFullScope(scope)) this.fullRefresh = { started, applied }
     return applied
   }
 
-  private async load(request: number, scope: RefreshScope, change: Change): Promise<boolean> {
+  private async load(request: number, scope: RefreshScope, change: Change, deferExtras = false): Promise<boolean> {
     const documentIds = change.documentIds ?? []
     try {
       let folder = this.folder
@@ -123,7 +162,10 @@ class Workspace {
         this.documents = []
         this.folders = []
         this.templates = []
+        this.templatesProjectId = null
+        this.templatesRequest++
         this.sources = []
+        this.sourcesRequest++
         this.imported = {}
         this.error = ''
         const closed = this.openVault
@@ -137,7 +179,7 @@ class Workspace {
           : scope.tree === 'documents' ? this.changedLists(projectId, documentIds)
           : null,
         scope.library ? library.ListTemplates(projectId) : null,
-        scope.tree === 'full' ? workspace.ListImportSources(projectId).catch(() => []) : null,
+        scope.tree === 'full' && !deferExtras ? workspace.ListImportSources(projectId).catch(() => []) : null,
       ])
       if (request !== this.refreshId) return false
       this.inFlight = null
@@ -150,20 +192,19 @@ class Workspace {
         this.cards = cards ?? []
       }
       this.error = ''
-      if (scope.tree === 'full') {
-        this.sources = sources ?? []
-        const imported: Record<string, string> = {}
-        for (const { key } of this.sources) {
-          let id = this.imported[key]
-          try { id ||= localStorage.getItem('edzet.import.' + key) ?? '' } catch { /* Session only. */ }
-          if (id) imported[key] = id
-        }
-        this.imported = imported
+      if (scope.tree === 'full' && !deferExtras) {
+        this.sourcesRequest++
+        this.applyImportSources(sources ?? [])
       }
       if (tree) {
         this.folders = tree.folders
         this.documents = tree.documents
         if (switched) {
+          if (!scope.library) {
+            this.templates = []
+            this.templatesProjectId = null
+            this.templatesRequest++
+          }
           const browser = workspaceMode.tabs.some(tab => tab.id === BROWSER_WORKSPACE_MODE)
           const file = projectFile(folder.path, tree.documents, browser)
           const mode = modeForDocumentKind(file?.kind)
@@ -172,7 +213,15 @@ class Workspace {
         }
         this.announce(previous, tree.documents)
       }
-      if (scope.library) this.templates = templates ?? []
+      if (scope.library) {
+        this.templatesRequest++
+        this.templates = templates ?? []
+        this.templatesProjectId = projectId
+      }
+      if (deferExtras && scope.tree === 'full') {
+        this.loading = false
+        void this.refreshImportSources(projectId, request)
+      }
       const active = this.document
       if (!tree || !active || active.projectId !== projectId) return true
       const visible = this.documents.find(item => item.id === active.id)
@@ -304,6 +353,7 @@ class Workspace {
     try {
       if (!await editor.flush()) return
       const id = await workspace.ImportProjectFile(project, source.key)
+      this.importNoticeId = id
       this.imported[source.key] = id
       try { localStorage.setItem('edzet.import.' + source.key, id) } catch { /* Session only. */ }
       await this.refresh()
@@ -325,10 +375,8 @@ class Workspace {
       } else {
         for (const file of files) {
           try {
-            if (!/\.(pdf|docx?|rtf|odt|webarchive|html?|md|markdown|txt|edzet|fuse|dives)$/i.test(file.name)) {
-              throw new Error(t('importFileType'))
-            }
-            if (file.size > 16 * 1024 * 1024) throw new Error(t('importFileTooLarge'))
+            // Bound FileReader memory. The backend checks format availability and per-format limits.
+            if (file.size > 64 * 1024 * 1024) throw new Error(t('importFileTooLarge'))
             const encoded = await new Promise<string>((resolve, reject) => {
               const reader = new FileReader()
               reader.onload = () => resolve(String(reader.result).split(',', 2)[1])
@@ -343,6 +391,8 @@ class Workspace {
         }
       }
       if (!imported || !await editor.open(imported.id)) return false
+      this.importNoticeId = imported.id
+      workspaceMode.set(modeForKind(imported.kind))
       await this.refresh()
       return true
     } catch (cause) {

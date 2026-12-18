@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync"
 
 	"edzet/internal/docmodel"
 )
@@ -69,24 +70,24 @@ func (w *docxWriter) baseSection() sectState {
 	return s
 }
 
-var pageSizes map[string][2]int
-
-func pageSize(name string) ([2]int, bool) {
-	if pageSizes == nil {
-		var data struct {
-			PageSizes map[string]struct{ Width, Height string } `json:"pageSizes"`
-		}
-		_ = json.Unmarshal(docmodel.BuiltinJSON(), &data)
-		pageSizes = map[string][2]int{}
-		for name, size := range data.PageSizes {
-			wl, ok1 := docmodel.ParseLength(size.Width)
-			hl, ok2 := docmodel.ParseLength(size.Height)
-			if ok1 && ok2 {
-				pageSizes[name] = [2]int{wl.V, hl.V}
-			}
+var loadPageSizes = sync.OnceValue(func() map[string][2]int {
+	var data struct {
+		PageSizes map[string]struct{ Width, Height string } `json:"pageSizes"`
+	}
+	_ = json.Unmarshal(docmodel.BuiltinJSON(), &data)
+	sizes := make(map[string][2]int, len(data.PageSizes))
+	for name, size := range data.PageSizes {
+		wl, ok1 := docmodel.ParseLength(size.Width)
+		hl, ok2 := docmodel.ParseLength(size.Height)
+		if ok1 && ok2 {
+			sizes[name] = [2]int{wl.V, hl.V}
 		}
 	}
-	size, ok := pageSizes[name]
+	return sizes
+})
+
+func pageSize(name string) ([2]int, bool) {
+	size, ok := loadPageSizes()[name]
 	return size, ok
 }
 

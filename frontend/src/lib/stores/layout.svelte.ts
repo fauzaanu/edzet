@@ -228,7 +228,12 @@ class WorkspaceLayout {
 
   resize(id: PanelId, width: number, persist = true) {
     if (!Number.isFinite(width) || !this.panels.some(panel => panel.id === id && panel.side === 'left')) return
-    this.drag = { id, width: clampWidth(width) }
+    const clamped = clampWidth(width)
+    if (!persist) {
+      const current = this.drag?.id === id ? this.drag.width : appearance.value(widthId(id))
+      if (clamped === current) return
+    }
+    this.drag = { id, width: clamped }
     if (persist) this.persist()
   }
 

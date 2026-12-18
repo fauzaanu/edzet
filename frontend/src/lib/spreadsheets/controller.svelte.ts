@@ -2,7 +2,7 @@
 // editing, filters and history. Components read it; every change goes
 // through commit(), which records undo and schedules a save.
 import { Evaluator, EMPTY, isFormula, parseFormula, type Value } from './formula'
-import { formatValue, effectiveStyle, validateInput, validationFor } from './format'
+import { compileConditionals, formatValue, effectiveStyle, validateInput, validationFor } from './format'
 import { History } from './history'
 import { DEFAULT_COL_WIDTH, DEFAULT_ROW_HEIGHT, MAX_COL_WIDTH, MAX_ROW_HEIGHT, MIN_SIZE, columnKey, rowKey } from './layout'
 import { MAX_COLUMNS, MAX_ROWS, cellRef, normalizeRange, parseCell, parseRange, rangeRef, type Cell, type Range } from './refs'
@@ -10,8 +10,8 @@ import type { PluginSheet, SheetsBridge } from '../plugins/editorBridge'
 import { at, selectionRange, type Selection } from './selection'
 import {
   addSheet, applyPatch, bounds, clampRange, copyRange, deleteSheet, fill, fillSelection, filteredRows, merge, moveSheet,
-  normalizeWorkbook, paste, renameSheet, setCells, sheetNameError, sheetsOf, shiftCells, sortRange, structural, updateStyles,
-  type Clip, type ColumnFilter, type Patch, type Sheet, type Style, type Workbook,
+  normalizeWorkbook, paste, renameSheet, setCells, sheetNameError, sheetsOf, shiftCells, sortRange, structural, updateMeta, updateStyles,
+  type Clip, type ColumnFilter, type Patch, type Sheet, type SheetMetaKey, type Style, type Workbook,
 } from './workbook'
 
 export interface Editing { value: string; mode: 'enter' | 'edit'; cell: Cell; sheet: number }
@@ -21,12 +21,23 @@ export class SheetController {
   wb = $state.raw<Workbook>({ active: 0, sheets: [] })
   /** Bumps on every change, so derived values recompute. */
   revision = $state(0)
+  /** Bumps only when cell values/formulas or workbook structure change. */
+  dataRevision = $state(0)
+  /** Bumps when cell styles or workbook structure change. */
+  styleRevision = $state(0)
+  /** Bumps when row/col sizes, freeze, rtl, or workbook structure change. */
+  layoutRevision = $state(0)
+  /** Bumps when conditional formatting rules or workbook structure change. */
+  conditionalRevision = $state(0)
+  /** Tracks the active sheet index independently of cell edits. */
+  activeSheet = $state(0)
   selection = $state<Selection>(at({ row: 0, col: 0 }))
   editing = $state<Editing | null>(null)
   notice = $state('')
   locked = $state(false)
   filters = $state<Record<number, SheetFilter | undefined>>({})
   private history = new History()
+  private _evaluator = new Evaluator([])
   clip: Clip | null = null
   clipText = ''
 
@@ -34,12 +45,18 @@ export class SheetController {
 
   load(wb: Workbook) {
     this.wb = normalizeWorkbook(structuredClone(wb))
+    this.activeSheet = this.wb.active
+    this._evaluator.setSheets(sheetsOf(this.wb))
     this.history.clear()
     this.editing = null
     this.filters = {}
-    const sheet = this.sheet
+    const sheet = sheetsOf(this.wb)[this.activeSheet]
     if (!sheet) return
     this.selection = at({ row: Math.min(this.selection.active.row, MAX_ROWS - 1), col: Math.min(this.selection.active.col, MAX_COLUMNS - 1) })
+    this.dataRevision++
+    this.styleRevision++
+    this.layoutRevision++
+    this.conditionalRevision++
     this.revision++
   }
 
@@ -48,62 +65,124 @@ export class SheetController {
     const active = this.wb.active
     this.wb = normalizeWorkbook(structuredClone(wb))
     if (active < sheetsOf(this.wb).length) this.wb.active = active
+    this.activeSheet = this.wb.active
+    this._evaluator.setSheets(sheetsOf(this.wb))
     this.history.clear()
     this.editing = null
+    this.dataRevision++
+    this.styleRevision++
+    this.layoutRevision++
+    this.conditionalRevision++
     this.revision++
   }
 
   get sheets(): Sheet[] { this.revision; return sheetsOf(this.wb) }
-  get sheetIndex(): number { this.revision; return this.wb.active }
-  get sheet(): Sheet { return this.sheets[this.sheetIndex] }
-  get rtl(): boolean { return !!this.sheet?.rtl }
+  get sheetIndex(): number { return this.activeSheet }
+  get sheet(): Sheet { return this.sheets[this.activeSheet] }
+  get rtl(): boolean { this.layoutRevision; return !!sheetsOf(this.wb)[this.activeSheet]?.rtl }
   get range(): Range { return selectionRange(this.selection) }
   get canUndo() { this.revision; return this.history.canUndo }
   get canRedo() { this.revision; return this.history.canRedo }
 
-  evaluator = $derived.by(() => {
-    this.revision
-    return new Evaluator(sheetsOf(this.wb))
-  })
+  get evaluator(): Evaluator {
+    this.dataRevision
+    return this._evaluator
+  }
 
   used = $derived.by(() => {
-    this.revision
-    return this.sheet ? bounds(this.sheet) : { rows: 0, cols: 0 }
+    this.dataRevision
+    const sheetIdx = this.activeSheet
+    const sheet = sheetsOf(this.wb)[sheetIdx]
+    if (!sheet) return { rows: 0, cols: 0 }
+    const idx = this._evaluator.index(sheetIdx)
+    return { rows: idx.rows, cols: idx.cols }
+  })
+
+  compiledConditionals = $derived.by(() => {
+    this.conditionalRevision
+    const sheet = sheetsOf(this.wb)[this.activeSheet]
+    return compileConditionals(sheet?.conditional)
   })
 
   hiddenRows = $derived.by(() => {
-    this.revision
-    const filter = this.filters[this.sheetIndex]
+    this.dataRevision
+    this.styleRevision
+    const filter = this.filters[this.activeSheet]
     if (!filter) return new Set<number>()
     return filteredRows(filter.range, filter.columns, cell => this.display(cell))
   })
 
-  raw(cell: Cell, sheet = this.sheetIndex): string {
-    return this.sheets[sheet]?.cells?.[cellRef(cell)] ?? ''
+  raw(cell: Cell, sheet = this.activeSheet): string {
+    this.dataRevision
+    return sheetsOf(this.wb)[sheet]?.cells?.[cellRef(cell)] ?? ''
   }
 
-  value(cell: Cell, sheet = this.sheetIndex): Value {
-    if (!this.raw(cell, sheet)) return EMPTY
-    return this.evaluator.value(sheet, cell)
+  value(cell: Cell, sheet = this.activeSheet): Value {
+    this.dataRevision
+    if (!sheetsOf(this.wb)[sheet]?.cells?.[cellRef(cell)]) return EMPTY
+    return this._evaluator.value(sheet, cell)
   }
 
-  style(cell: Cell): Style | undefined {
-    const sheet = this.sheet
+  style(cell: Cell, precomputed?: Value): Style | undefined {
+    this.styleRevision
+    const sheet = sheetsOf(this.wb)[this.activeSheet]
+    if (!sheet) return undefined
     const ref = cellRef(cell)
-    if (!sheet.conditional?.length) return sheet.styles?.[ref]
-    return effectiveStyle(sheet, cell, ref, this.value(cell))
+    const rules = this.compiledConditionals
+    if (!rules.length) return sheet.styles?.[ref]
+    return effectiveStyle(sheet, cell, ref, precomputed ?? this.value(cell), rules)
   }
 
-  display(cell: Cell, sheet = this.sheetIndex): string {
-    if (!this.raw(cell, sheet)) return ''
-    return formatValue(this.value(cell, sheet), this.sheets[sheet]?.styles?.[cellRef(cell)])
+  display(cell: Cell, sheet = this.activeSheet): string {
+    this.dataRevision
+    this.styleRevision
+    const s = sheetsOf(this.wb)[sheet]
+    const ref = cellRef(cell)
+    if (!s?.cells?.[ref]) return ''
+    return formatValue(this._evaluator.value(sheet, cell), s.styles?.[ref])
   }
 
   // ------------------------------------------------------------ changes
 
+  private syncAfterPatch(patch: Patch, forward: boolean) {
+    this.activeSheet = this.wb.active
+    if (patch.kind === 'workbook') {
+      this._evaluator.setSheets(sheetsOf(this.wb))
+      this.dataRevision++
+      this.styleRevision++
+      this.layoutRevision++
+      this.conditionalRevision++
+      return
+    }
+    if (patch.kind === 'cells') {
+      if (patch.cells.length > 0) {
+        const changes: { cell: Cell; before: string; after: string }[] = []
+        for (const c of patch.cells) {
+          const cell = parseCell(c.ref)
+          if (cell) changes.push({ cell, before: forward ? c.before : c.after, after: forward ? c.after : c.before })
+        }
+        this._evaluator.invalidateCells(patch.sheet, changes)
+        this.dataRevision++
+      }
+      if (patch.styles.length > 0) this.styleRevision++
+      return
+    }
+    if (patch.kind === 'meta') {
+      let layoutChanged = false
+      let condChanged = false
+      for (const c of patch.changes) {
+        if (c.key === 'cols' || c.key === 'rows' || c.key === 'freeze' || c.key === 'rtl') layoutChanged = true
+        if (c.key === 'conditional') condChanged = true
+      }
+      if (layoutChanged) this.layoutRevision++
+      if (condChanged) this.conditionalRevision++
+    }
+  }
+
   commit(patch: Patch | null, wb?: Workbook) {
     if (!patch) return false
     if (wb) this.wb = wb
+    this.syncAfterPatch(patch, true)
     this.history.push(patch)
     this.revision++
     this.onchange()
@@ -117,12 +196,18 @@ export class SheetController {
     return result ? this.commit(result.patch, result.wb) : false
   }
 
+  /** Updates a single sheet metadata field without cloning the entire workbook. */
+  changeMeta<K extends SheetMetaKey>(key: K, update: (current: Sheet[K]) => Sheet[K], sheet = this.sheetIndex) {
+    if (this.locked) return false
+    return this.commit(updateMeta(this.wb, sheet, key, update))
+  }
+
   undo() {
     if (this.locked) return
     const patch = this.history.undo()
     if (!patch) return
     this.wb = applyPatch(this.wb, patch, false)
-    this.afterHistory(patch)
+    this.afterHistory(patch, false)
   }
 
   redo() {
@@ -130,12 +215,15 @@ export class SheetController {
     const patch = this.history.redo()
     if (!patch) return
     this.wb = applyPatch(this.wb, patch, true)
-    this.afterHistory(patch)
+    this.afterHistory(patch, true)
   }
 
-  private afterHistory(patch: Patch) {
-    if (patch.kind === 'cells' && patch.sheet !== this.wb.active && patch.sheet < sheetsOf(this.wb).length) this.wb.active = patch.sheet
+  private afterHistory(patch: Patch, forward: boolean) {
+    if ((patch.kind === 'cells' || patch.kind === 'meta') && patch.sheet !== this.wb.active && patch.sheet < sheetsOf(this.wb).length) {
+      this.wb.active = patch.sheet
+    }
     this.wb.active = Math.min(this.wb.active, sheetsOf(this.wb).length - 1)
+    this.syncAfterPatch(patch, forward)
     this.revision++
     this.onchange()
   }
@@ -187,7 +275,7 @@ export class SheetController {
 
   clear() {
     if (this.locked) return
-    const r = clampRange(this.sheet, this.range)
+    const r = clampRange(this.sheet, this.range, 0, this.used)
     const entries: [string, string][] = []
     for (const ref of Object.keys(this.sheet.cells ?? {})) {
       const cell = parseCell(ref)
@@ -258,7 +346,7 @@ export class SheetController {
   }
 
   remove(axis: 'row' | 'col') {
-    const r = clampRange(this.sheet, this.range)
+    const r = clampRange(this.sheet, this.range, 0, this.used)
     const at = axis === 'row' ? r.start.row : r.start.col
     const count = axis === 'row' ? r.end.row - r.start.row + 1 : r.end.col - r.start.col + 1
     const sheet = this.sheetIndex
@@ -267,27 +355,25 @@ export class SheetController {
   }
 
   resize(axis: 'row' | 'col', index: number, size: number) {
-    const sheet = this.sheetIndex
     const limit = axis === 'row' ? MAX_ROW_HEIGHT : MAX_COL_WIDTH
     const value = Math.round(Math.min(limit, Math.max(MIN_SIZE, size)))
     const fallback = axis === 'row' ? DEFAULT_ROW_HEIGHT : DEFAULT_COL_WIDTH
-    this.change(wb => {
-      const target = sheetsOf(wb)[sheet]
-      const sizes = axis === 'row' ? (target.rows ??= {}) : (target.cols ??= {})
-      const key = axis === 'row' ? rowKey(index) : columnKey(index)
+    const key = axis === 'row' ? rowKey(index) : columnKey(index)
+    this.changeMeta(axis === 'row' ? 'rows' : 'cols', current => {
+      const sizes = { ...(current ?? {}) }
       if (value === fallback) delete sizes[key]
       else sizes[key] = value
+      return sizes
     })
   }
 
   freeze(rows: number, cols: number) {
-    const sheet = this.sheetIndex
-    this.change(wb => { sheetsOf(wb)[sheet].freeze = { rows: Math.max(0, Math.min(rows, 100)), cols: Math.max(0, Math.min(cols, 50)) } })
+    this.changeMeta('freeze', () => ({ rows: Math.max(0, Math.min(rows, 100)), cols: Math.max(0, Math.min(cols, 50)) }))
   }
 
   sort(ascending: boolean) {
     const filter = this.filters[this.sheetIndex]
-    let range = clampRange(this.sheet, this.range)
+    let range = clampRange(this.sheet, this.range, 0, this.used)
     let header = false
     // A single cell sorts the data block it sits in: the used rows, keeping the first row as a header when a filter is on.
     if (range.start.row === range.end.row && range.start.col === range.end.col) {
@@ -318,7 +404,7 @@ export class SheetController {
       this.filters = { ...this.filters, [index]: undefined }
       return
     }
-    let range = clampRange(this.sheet, this.range)
+    let range = clampRange(this.sheet, this.range, 0, this.used)
     if (range.start.row === range.end.row) {
       range = { start: { row: range.start.row, col: 0 }, end: { row: Math.max(range.start.row + 1, this.used.rows - 1), col: Math.max(0, this.used.cols - 1) } }
     }
@@ -342,6 +428,7 @@ export class SheetController {
     if (index === this.wb.active || index < 0 || index >= this.sheets.length) return
     if (this.editing && !this.commitEdit()) return
     this.wb.active = index
+    this.activeSheet = index
     this.selection = at({ row: 0, col: 0 })
     this.revision++
     // The active sheet is saved with the workbook, but switching is not an undo step.
@@ -357,6 +444,7 @@ export class SheetController {
     if (index !== this.wb.active) {
       this.editing = null
       this.wb.active = index
+      this.activeSheet = index
       this.selection = at({ row: 0, col: 0 })
       this.revision++
     }
@@ -392,8 +480,7 @@ export class SheetController {
   }
 
   setRTL(rtl: boolean) {
-    const sheet = this.sheetIndex
-    this.change(wb => { sheetsOf(wb)[sheet].rtl = rtl })
+    this.changeMeta('rtl', () => rtl)
   }
 
   merge(...patches: (Patch | null)[]) {

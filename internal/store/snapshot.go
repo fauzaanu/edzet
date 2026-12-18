@@ -8,6 +8,13 @@ import (
 	"edzet/internal/model"
 )
 
+// SavedSnapshotForDocument builds a snapshot from an already-loaded document
+// without re-fetching the document row. Non-letter/story/custom kinds require
+// zero SQLite queries.
+func (s *Store) SavedSnapshotForDocument(ctx context.Context, d model.Document) (model.DocumentSnapshot, error) {
+	return captureSnapshot(ctx, s.reader(), d)
+}
+
 // SavedSnapshot reads the complete aggregate inside one SQLite transaction.
 func (s *Store) SavedSnapshot(ctx context.Context, id string) (model.DocumentSnapshot, error) {
 	var snapshot model.DocumentSnapshot
@@ -73,10 +80,10 @@ func (s *Store) RestoreRevision(ctx context.Context, request model.RestoreReques
 			return err
 		}
 		revisionIDs[0] = before.ID
-		err = scoped.editDocument(ctx, request.ID, request.Version, func(tx *sql.Tx, current model.Document) error {
+		err = scoped.editDocument(ctx, request.ID, request.Version, func(tx *sql.Tx, current model.Document, now string) (model.Document, error) {
 			snapshot := revision.Snapshot
 			if err := validateContentType(ctx, tx, current.ProjectID, snapshot.Kind, snapshot.CustomTypeID); err != nil {
-				return err
+				return model.Document{}, err
 			}
 			direction, ok := model.NormalizeDirection(snapshot.Direction)
 			if !ok {
@@ -84,14 +91,19 @@ func (s *Store) RestoreRevision(ctx context.Context, request model.RestoreReques
 			}
 			// Revisions from before layouts restore without one.
 			layout := snapshot.Layout
-			if _, err := tx.ExecContext(ctx, "UPDATE documents SET title = ?, body = ?, kind = ?, custom_type_id = ?, html_css = NULLIF(?, ''), direction = ?, layout = ? WHERE id = ?",
-				snapshot.Title, snapshot.Body, snapshot.Kind, snapshot.CustomTypeID, snapshot.HTMLCSS, direction, layoutString(layout), current.ID); err != nil {
-				return err
+			row, err := scanDocument(tx.QueryRowContext(ctx,
+				"UPDATE documents SET title = ?, body = ?, kind = ?, custom_type_id = ?, html_css = NULLIF(?, ''), direction = ?, layout = ?, version = version + 1, updated_at = ? WHERE id = ? RETURNING "+documentColumns,
+				snapshot.Title, snapshot.Body, snapshot.Kind, snapshot.CustomTypeID, snapshot.HTMLCSS, direction, layoutString(layout), now, current.ID))
+			if err != nil {
+				return model.Document{}, err
 			}
 			if err := initializeDocumentKind(ctx, tx, current.ID, snapshot.Kind); err != nil {
-				return err
+				return model.Document{}, err
 			}
-			return applySnapshotDetails(ctx, tx, current.ID, snapshot, true)
+			if err := applySnapshotDetails(ctx, tx, current.ID, snapshot, true); err != nil {
+				return model.Document{}, err
+			}
+			return row, nil
 		}, &result)
 		if err != nil {
 			return err

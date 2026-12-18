@@ -121,6 +121,14 @@ func (r *Runner) SetProviderHost(host ProviderHost, secrets func(pluginID string
 	r.providerHost, r.providerSecrets = host, secrets
 }
 
+// SetProviderSecretsVersion registers a monotonic version counter for plugin
+// secrets so cached redactors refresh automatically if a secret rotates.
+func (r *Runner) SetProviderSecretsVersion(version func() uint64) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.providerSecretsVer = version
+}
+
 func (r *Runner) host() ProviderHost {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -137,9 +145,49 @@ func (r *Runner) secretValues(pluginID string) []string {
 	return secrets(pluginID)
 }
 
+type versionedRedactor struct {
+	ver uint64
+	fn  func(string) string
+}
+
 func (r *Runner) redactorFor(pluginID, token string) func(string) string {
+	r.mu.Lock()
+	verFn := r.providerSecretsVer
+	r.mu.Unlock()
+
+	build := func() *versionedRedactor {
+		var ver uint64
+		if verFn != nil {
+			ver = verFn()
+		}
+		values := r.secretValues(pluginID)
+		all := make([]string, 0, len(values)+1)
+		all = append(all, values...)
+		if token != "" {
+			all = append(all, token)
+		}
+		return &versionedRedactor{ver: ver, fn: TextRedactor(all...)}
+	}
+
+	initial := build()
+	if verFn == nil {
+		return initial.fn
+	}
+	var cached atomic.Pointer[versionedRedactor]
+	cached.Store(initial)
+	var mu sync.Mutex
 	return func(text string) string {
-		return TextRedactor(append(r.secretValues(pluginID), token)...)(text)
+		cur := cached.Load()
+		if verFn() != cur.ver {
+			mu.Lock()
+			cur = cached.Load()
+			if verFn() != cur.ver {
+				cur = build()
+				cached.Store(cur)
+			}
+			mu.Unlock()
+		}
+		return cur.fn(text)
 	}
 }
 
@@ -173,10 +221,16 @@ func (r *Runner) SyncPluginProviders(list []ProviderInfo) {
 			delete(next, d.ID())
 		}
 	}
+	addedCount := 0
 	for _, info := range list {
 		if added, ok := next[info.HarnessID]; ok {
 			r.registry.Register(&pluginDriver{info: added, r: r})
+			r.InvalidateModelCache(added.HarnessID)
+			addedCount++
 		}
+	}
+	for id := range gone {
+		r.InvalidateModelCache(id)
 	}
 	r.mu.Lock()
 	for _, state := range r.runs {
@@ -185,11 +239,13 @@ func (r *Runner) SyncPluginProviders(list []ProviderInfo) {
 		}
 	}
 	r.mu.Unlock()
-	r.usageMu.Lock()
-	r.usageCached = nil
-	// The next caller needs the new provider list even during a startup probe.
-	r.usageFlight = nil
-	r.usageMu.Unlock()
+	if len(gone) > 0 || addedCount > 0 {
+		r.usageMu.Lock()
+		r.usageCached = nil
+		// The next caller needs the new provider list even during a startup probe.
+		r.usageFlight = nil
+		r.usageMu.Unlock()
+	}
 }
 
 // ask runs a short provider operation and decodes its answer.
@@ -209,7 +265,11 @@ func (d *pluginDriver) ask(ctx context.Context, op string, out any) error {
 
 // clean makes provider text safe and short enough to show.
 func (d *pluginDriver) clean(text string, limit int) string {
-	return bounded(strings.Join(strings.Fields(d.r.redactorFor(d.info.PluginID, "")(text)), " "), limit)
+	return cleanWith(d.r.redactorFor(d.info.PluginID, ""), text, limit)
+}
+
+func cleanWith(redact func(string) string, text string, limit int) string {
+	return bounded(strings.Join(strings.Fields(redact(text)), " "), limit)
 }
 
 func (d *pluginDriver) status(ctx context.Context) (bool, string) {
@@ -256,7 +316,7 @@ func (d *pluginDriver) ListModels(ctx context.Context) ([]Model, error) {
 			continue
 		}
 		seen[item.ID] = true
-		models = append(models, Model{ID: item.ID, Label: cmp.Or(d.clean(item.Label, 100), item.ID),
+		models = append(models, Model{ID: item.ID, Label: cmp.Or(cleanWith(redact, item.Label, 100), item.ID),
 			Efforts: knownEfforts(item.Efforts), Image: d.info.Image && item.Image, ImageOnly: d.info.Image && item.ImageOnly})
 		if item.Tools != nil && !*item.Tools {
 			noTools[item.ID] = true
@@ -392,7 +452,14 @@ func (d *pluginDriver) Run(ctx context.Context, req Request, emit func(Event)) e
 		return &driverError{msg: "Plugin AI providers are not available."}
 	}
 	var access Access
-	redact := func(text string) string { return d.r.redactorFor(d.info.PluginID, access.Token)(text) }
+	var redactMu sync.RWMutex
+	redactFn := d.r.redactorFor(d.info.PluginID, "")
+	redact := func(text string) string {
+		redactMu.RLock()
+		fn := redactFn
+		redactMu.RUnlock()
+		return fn(text)
+	}
 	var settled atomic.Bool
 	safe := func(event Event) {
 		if settled.Load() {
@@ -406,6 +473,11 @@ func (d *pluginDriver) Run(ctx context.Context, req Request, emit func(Event)) e
 		var revoke func()
 		access, revoke = d.r.grant(req.grantContext(ctx), req.ReadOnly, req.attachmentFiles, safe)
 		defer revoke()
+		if access.Token != "" {
+			redactMu.Lock()
+			redactFn = d.r.redactorFor(d.info.PluginID, access.Token)
+			redactMu.Unlock()
+		}
 	}
 	attachments, err := providerAttachments(ctx, req.attachmentFiles)
 	if err != nil {
@@ -442,14 +514,17 @@ func (d *pluginDriver) Run(ctx context.Context, req Request, emit func(Event)) e
 	// mu guards the stream, which deltas and tool calls share.
 	var mu sync.Mutex
 	var inFlight sync.WaitGroup
-	final := false
-	stream := newStream(d.info.HarnessID, "", func(event Event) {
-		if !final {
-			event.Text = holdBack(redact(event.Text), d.r.secretValues(d.info.PluginID))
+	// Snapshot the plugin's secrets once for partial-suffix holdback and pass
+	// the cached redactor directly into stream so every delta is redacted once.
+	secrets := d.r.secretValues(d.info.PluginID)
+	stream := newStream(d.info.HarnessID, access.Token, func(event Event) {
+		if settled.Load() {
+			return
 		}
-		safe(event)
+		emit(event)
 	})
 	stream.redact = redact
+	stream.holdSecrets = secrets
 	update := func(apply func()) {
 		mu.Lock()
 		defer mu.Unlock()
@@ -498,10 +573,9 @@ func (d *pluginDriver) Run(ctx context.Context, req Request, emit func(Event)) e
 	if err != nil {
 		return d.failureText(err, redact)
 	}
-	if strings.TrimSpace(stream.reply) == "" {
+	if stream.replyEmpty() {
 		return &driverError{msg: d.info.Name + " returned no complete text response."}
 	}
-	final = true
 	stream.flush()
 	return nil
 }

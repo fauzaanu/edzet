@@ -53,13 +53,30 @@ func List(ctx context.Context, refresh bool) ([]model.SystemFont, error) {
 	return slices.Clone(cached), nil
 }
 
-// ScanDirs scans the provided directories for .ttf, .otf, and .ttc fonts.
+// ScanDirs scans the provided directories for .ttf, .otf, and .ttc fonts using
+// streaming ReaderAt parsing (reading only SFNT table headers, name, and cmap
+// tables instead of loading multi-MB glyph outlines into memory) across a
+// bounded worker pool. Overlapping or duplicate directories are walked once.
 func ScanDirs(ctx context.Context, dirs []string) ([]model.SystemFont, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	byFamily := make(map[string]model.SystemFont)
-	var buf sfnt.Buffer
+
+	type fontJob struct {
+		path string
+		ext  string
+	}
+	var jobs []fontJob
+	visitedDirs := make([]os.FileInfo, 0, len(dirs)*4)
+	seenDir := func(info os.FileInfo) bool {
+		for _, prev := range visitedDirs {
+			if os.SameFile(prev, info) {
+				return true
+			}
+		}
+		visitedDirs = append(visitedDirs, info)
+		return false
+	}
 
 	for _, root := range dirs {
 		if err := ctx.Err(); err != nil {
@@ -70,6 +87,9 @@ func ScanDirs(ctx context.Context, dirs []string) ([]model.SystemFont, error) {
 		}
 		info, err := os.Lstat(root)
 		if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+			continue
+		}
+		if seenDir(info) {
 			continue
 		}
 		err = filepath.WalkDir(root, func(path string, d fs.DirEntry, walkErr error) error {
@@ -97,6 +117,11 @@ func ScanDirs(ctx context.Context, dirs []string) ([]model.SystemFont, error) {
 				if depth > maxWalkDepth {
 					return filepath.SkipDir
 				}
+				if rel != "." {
+					if subInfo, err := d.Info(); err == nil && seenDir(subInfo) {
+						return filepath.SkipDir
+					}
+				}
 				return nil
 			}
 			if depth > maxWalkDepth {
@@ -110,15 +135,65 @@ func ScanDirs(ctx context.Context, dirs []string) ([]model.SystemFont, error) {
 			if infoErr != nil || fileInfo.Size() <= 0 || fileInfo.Size() > maxFontBytes {
 				return nil
 			}
-			data, readErr := os.ReadFile(path)
-			if readErr != nil {
-				return nil
-			}
-			inspectFontBytes(data, ext, &buf, byFamily)
+			jobs = append(jobs, fontJob{path: path, ext: ext})
 			return nil
 		})
 		if err != nil {
 			return nil, err
+		}
+	}
+
+	byFamily := make(map[string]model.SystemFont, len(jobs))
+	if len(jobs) > 0 {
+		workers := min(len(jobs), min(runtime.NumCPU(), 4))
+		if workers < 1 {
+			workers = 1
+		}
+		if workers == 1 {
+			var buf sfnt.Buffer
+			for _, job := range jobs {
+				if err := ctx.Err(); err != nil {
+					return nil, err
+				}
+				inspectFontFile(job.path, job.ext, &buf, byFamily)
+			}
+		} else {
+			partials := make([]map[string]model.SystemFont, workers)
+			ch := make(chan fontJob, len(jobs))
+			for _, job := range jobs {
+				ch <- job
+			}
+			close(ch)
+			var wg sync.WaitGroup
+			for w := range workers {
+				partials[w] = make(map[string]model.SystemFont, len(jobs)/workers+4)
+				wg.Add(1)
+				go func(local map[string]model.SystemFont) {
+					defer wg.Done()
+					var buf sfnt.Buffer
+					for job := range ch {
+						if ctx.Err() != nil {
+							return
+						}
+						inspectFontFile(job.path, job.ext, &buf, local)
+					}
+				}(partials[w])
+			}
+			wg.Wait()
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			for _, local := range partials {
+				for family, item := range local {
+					if existing, ok := byFamily[family]; ok {
+						existing.Thaana = existing.Thaana || item.Thaana
+						existing.Latin = existing.Latin || item.Latin
+						byFamily[family] = existing
+					} else {
+						byFamily[family] = item
+					}
+				}
+			}
 		}
 	}
 
@@ -135,9 +210,14 @@ func ScanDirs(ctx context.Context, dirs []string) ([]model.SystemFont, error) {
 	return result, nil
 }
 
-func inspectFontBytes(data []byte, ext string, buf *sfnt.Buffer, byFamily map[string]model.SystemFont) {
+func inspectFontFile(path, ext string, buf *sfnt.Buffer, byFamily map[string]model.SystemFont) {
+	file, err := os.Open(path)
+	if err != nil {
+		return
+	}
+	defer file.Close()
 	if ext == ".ttc" {
-		col, err := sfnt.ParseCollection(data)
+		col, err := sfnt.ParseCollectionReaderAt(file)
 		if err != nil {
 			return
 		}
@@ -150,7 +230,7 @@ func inspectFontBytes(data []byte, ext string, buf *sfnt.Buffer, byFamily map[st
 		}
 		return
 	}
-	f, err := sfnt.Parse(data)
+	f, err := sfnt.ParseReaderAt(file)
 	if err != nil {
 		return
 	}
@@ -197,7 +277,6 @@ func platformFontDirs() []string {
 	case "darwin":
 		dirs := []string{
 			"/System/Library/Fonts",
-			"/System/Library/Fonts/Supplemental",
 			"/Library/Fonts",
 		}
 		if home != "" {

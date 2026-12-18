@@ -62,7 +62,7 @@ type DocumentReport struct {
 func newDocumentLayout(item model.Document, preset string) (map[string]any, model.DocumentDirection, error) {
 	if !hasLayout(item.Kind) {
 		if preset != "" || len(item.Layout) > 0 {
-			return nil, "", invalid("presentations, spreadsheets, and browser workspaces have no document layout")
+			return nil, "", invalid("presentations, spreadsheets, browser workspaces, and canvases have no document layout")
 		}
 		return nil, item.Direction, nil
 	}
@@ -94,7 +94,7 @@ func newDocumentLayout(item model.Document, preset string) (map[string]any, mode
 
 // hasLayout reports whether documents of kind keep a docmodel layout.
 func hasLayout(kind model.DocumentKind) bool {
-	return kind != model.DocumentPresentation && kind != model.DocumentSpreadsheet && kind != model.DocumentBrowser
+	return kind != model.DocumentPresentation && kind != model.DocumentSpreadsheet && kind != model.DocumentBrowser && kind != model.DocumentCanvas
 }
 
 func layoutFailure(err error) error {
@@ -149,7 +149,7 @@ func editable(ctx context.Context, tx *store.Store, id string, version int) (mod
 		return model.Document{}, &model.Error{Code: model.ErrConflict, Message: "document changed; read it again"}
 	}
 	if !hasLayout(current.Kind) {
-		return model.Document{}, invalid("presentations, spreadsheets, and browser workspaces have no document layout")
+		return model.Document{}, invalid("presentations, spreadsheets, browser workspaces, and canvases have no document layout")
 	}
 	return current, nil
 }
@@ -292,7 +292,7 @@ func (w *Workspace) GetDocumentBlocks(ctx context.Context, id string, from, limi
 		return DocumentBlocks{}, err
 	}
 	if !hasLayout(document.Kind) {
-		return DocumentBlocks{}, invalid("presentations, spreadsheets, and browser workspaces have no document blocks")
+		return DocumentBlocks{}, invalid("presentations, spreadsheets, browser workspaces, and canvases have no document blocks")
 	}
 	body, layout, changes, upgrade, err := upgraded(document)
 	if err != nil {
@@ -324,7 +324,7 @@ func (w *Workspace) GetDocumentReport(ctx context.Context, id string) (DocumentR
 		return DocumentReport{}, err
 	}
 	if !hasLayout(document.Kind) {
-		return DocumentReport{}, invalid("presentations, spreadsheets, and browser workspaces have no document report")
+		return DocumentReport{}, invalid("presentations, spreadsheets, browser workspaces, and canvases have no document report")
 	}
 	layout, layoutWarnings := docmodel.ParseLayoutJSON(model.LayoutJSON(document.Layout))
 	doc := docmodel.Parse(document.Body, layout, docmodel.Options{Direction: string(document.Direction)})

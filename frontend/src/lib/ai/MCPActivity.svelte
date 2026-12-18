@@ -38,7 +38,16 @@
     return value
   }
 
+  const hasArgs = $derived.by(() => {
+    const source = call.arguments?.trim()
+    if (!source) return false
+    if (source[0] === '{' && source[source.length - 1] === '}' && source.slice(1, -1).trim() === '') return false
+    return true
+  })
+
+  // Parse and redact tool arguments lazily only when this pill is expanded.
   const rows = $derived.by((): Row[] => {
+    if (!open || !hasArgs) return []
     const source = call.arguments?.trim()
     if (!source) return []
     try {
@@ -56,10 +65,10 @@
 </script>
 
 <div class="call" class:open>
-  <button type="button" class="pill-row" aria-expanded={rows.length ? open : undefined}
-    aria-controls={rows.length ? id : undefined} disabled={!rows.length}
-    title={rows.length ? tooltip + (open ? ' · Hide arguments' : ' · Show arguments') : tooltip}
-    onclick={() => { if (rows.length) open = !open }}>
+  <button type="button" class="pill-row" aria-expanded={hasArgs ? open : undefined}
+    aria-controls={hasArgs ? id : undefined} disabled={!hasArgs}
+    title={hasArgs ? tooltip + (open ? ' · Hide arguments' : ' · Show arguments') : tooltip}
+    onclick={() => { if (hasArgs) open = !open }}>
     <Icon size={14} strokeWidth={1.8} aria-hidden="true" />
     {#if codeLabel}<code dir="ltr">{label}</code>{:else}<span class="label">{label}</span>{/if}
     {#if native?.detail}<span class="detail" dir="auto">{native.detail}</span>{/if}
@@ -70,7 +79,7 @@
     {:else}
       <span class="status done"><Check size={11} strokeWidth={2.8} aria-hidden="true" />Done</span>
     {/if}
-    {#if rows.length}<span class="chevron" aria-hidden="true"><ChevronRight size={12} strokeWidth={2} /></span>{/if}
+    {#if hasArgs}<span class="chevron" aria-hidden="true"><ChevronRight size={12} strokeWidth={2} /></span>{/if}
   </button>
   {#if open && rows.length}
     <dl {id} dir="ltr">

@@ -10,10 +10,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"strings"
+	"sync"
 	"time"
-
-	"golang.org/x/text/unicode/norm"
 )
 
 // pdf extracts text with Poppler's pdftotext when it is installed. macOS
@@ -52,25 +50,37 @@ func pdf(ctx context.Context, data []byte) (string, error) {
 		}
 		return "", fmt.Errorf("pdftotext could not extract text. Check that the PDF is unlocked and contains selectable text")
 	}
-	return pdfText(out.buffer.String()), nil
+	return out.buffer.String(), nil
 }
 
-// pdfText keeps blank lines and page breaks and restores standard Arabic
-// letters from presentation glyphs that PDF font maps may emit.
-func pdfText(value string) string {
-	value = strings.NewReplacer("\r\n", "\n", "\r", "\n", " ", "\n", " ", "\n\n", "\f", "\n\n").Replace(value)
-	var clean strings.Builder
-	for _, r := range value {
-		if r >= 0xfb50 && r <= 0xfdff || r >= 0xfe70 && r <= 0xfefc {
-			clean.WriteString(norm.NFKC.String(string(r)))
-		} else {
-			clean.WriteRune(r)
-		}
-	}
-	return strings.TrimSpace(clean.String()) + "\n"
+var pdfToTextCache struct {
+	mu      sync.Mutex
+	key     string
+	path    string
+	expires time.Time
 }
 
 func findPDFToText() string {
+	cacheKey := os.Getenv("PATH")
+	now := time.Now()
+	pdfToTextCache.mu.Lock()
+	if pdfToTextCache.key == cacheKey && now.Before(pdfToTextCache.expires) {
+		p := pdfToTextCache.path
+		pdfToTextCache.mu.Unlock()
+		return p
+	}
+	pdfToTextCache.mu.Unlock()
+
+	found := lookupPDFToText()
+	pdfToTextCache.mu.Lock()
+	pdfToTextCache.key = cacheKey
+	pdfToTextCache.path = found
+	pdfToTextCache.expires = now.Add(30 * time.Second)
+	pdfToTextCache.mu.Unlock()
+	return found
+}
+
+func lookupPDFToText() string {
 	if path, err := exec.LookPath("pdftotext"); err == nil && filepath.IsAbs(path) {
 		return path
 	}
@@ -89,3 +99,5 @@ func findPDFToText() string {
 	}
 	return ""
 }
+
+func pdfAvailable() bool { return findPDFToText() != "" }

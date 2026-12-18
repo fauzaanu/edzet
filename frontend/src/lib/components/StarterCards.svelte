@@ -29,6 +29,11 @@
   let body = $state('')
   let editError = $state('')
 
+  $effect(() => {
+    const projectId = studio.projectId
+    if (projectId) void studio.ensureTemplates(projectId)
+  })
+
   function edit(template: Template) {
     editing = template
     name = template.name

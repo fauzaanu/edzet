@@ -4,7 +4,8 @@ import { detectBlockDirection } from './editor/direction'
 import { dialectOf, parseLayout, type Layout } from './docmodel/layout'
 import { parse, type Document } from './docmodel/parse'
 import { resolve, type Resolved, type ResolveBase } from './docmodel/resolve'
-import { renderHTML } from './docmodel/html'
+import { renderContentsBlock, renderHTML } from './docmodel/html'
+import { isMathEngineLoaded, mathEngineVersion } from './docmodel/math'
 import type { Block } from './docmodel/types'
 
 export type MarkdownDirection = 'rtl' | 'ltr' | 'auto'
@@ -325,8 +326,15 @@ export function richDocumentBlocks(text: string, context: RichContext): RichDocu
 const richParses: { text: string; context: RichContext; parsed: RichDocument }[] = []
 
 export function richParse(text: string, context: RichContext): RichDocument {
-  const hit = richParses.find(item => item.context === context && item.text === text)
-  if (hit) return hit.parsed
+  const index = richParses.findIndex(item => item.context === context && item.text === text)
+  if (index >= 0) {
+    const hit = richParses[index]!
+    if (index > 0) {
+      richParses.splice(index, 1)
+      richParses.unshift(hit)
+    }
+    return hit.parsed
+  }
   const parsed = richDocumentBlocks(text, context)
   richParses.unshift({ text, context, parsed })
   richParses.length = Math.min(richParses.length, 6)
@@ -344,19 +352,31 @@ function vaultImages(html: string) {
 
 const today = () => new Date().toISOString().slice(0, 10)
 const CONTENTS = new Set(['toc', 'listOf', 'index'])
+const richBlockCache = new WeakMap<RichDocument, WeakMap<Block, { key: string; html: string }>>()
 
 /** The HTML of one block of a parsed rich document, with vault images resolved. */
 export function renderRichBlock(parsed: RichDocument, block: Block, title = ''): string {
-  const options = { title, date: today() }
+  const date = today()
+  const key = `${title}\u0000${date}\u0000${mathEngineVersion()}`
+  let byBlock = richBlockCache.get(parsed)
+  const cached = byBlock?.get(block)
+  if (cached && cached.key === key) return cached.html
+
+  const options = { title, date }
+  let html: string
   if (CONTENTS.has(block.kind)) {
-    // Contents lists are built from the whole document.
-    const all = renderHTML(parsed.resolved, options).html
-    const nth = parsed.units.filter(item => item.block && CONTENTS.has(item.block.kind)).findIndex(item => item.block === block)
-    const navs = all.match(/<nav class="ez-(?:toc|listof|index)"[\s\S]*?<\/nav>/g) ?? []
-    if (navs[nth]) return '<div class="ez-doc">' + navs[nth] + '</div>'
+    // Contents lists inspect document headings/figures/index terms without rendering every block.
+    html = vaultImages(renderContentsBlock(parsed.resolved, block, options).html)
+  } else {
+    const doc = { ...parsed.doc, blocks: [block] }
+    html = vaultImages(renderHTML({ ...parsed.resolved, doc }, options).html)
   }
-  const doc = { ...parsed.doc, blocks: [block] }
-  return vaultImages(renderHTML({ ...parsed.resolved, doc }, options).html)
+  // Never pin a pending math fallback into cache before lazy Temml finishes loading.
+  if (isMathEngineLoaded() || !html.includes('ez-math-pending')) {
+    if (!byBlock) richBlockCache.set(parsed, byBlock = new WeakMap())
+    byBlock.set(block, { key, html })
+  }
+  return html
 }
 
 /** A whole rich document as the canvas shows it. */

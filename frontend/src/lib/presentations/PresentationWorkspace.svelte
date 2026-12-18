@@ -23,7 +23,7 @@
   import { slideIndex } from '../ai/itemFocus'
   import { settings } from '../stores/settings.svelte'
   import {
-    LAYOUT_LABELS, dimensions, elementRange, indentLine, mapLines, newId, parse, setSize, slideTitle, toggleList,
+    LAYOUT_LABELS, dimensions, elementRange, indentLine, mapLines, newId, parse, resolveSlideVariant, resolveTheme, setSize, slideTitle, toggleList,
     type Chart, type Slide, type SlideElement, type Style, type Theme, type Transition,
   } from './deck'
   import { DeckEditor, type DeckView } from './editor.svelte'
@@ -59,11 +59,14 @@
   const locked = $derived(disabled || documentEditor.inlinePaused || aiRuns.length > 0)
 
   // Every slide edit goes through the document editor's autosave; a flush
-  // (before a chat turn, an export or a switch) also ends typing on the canvas.
+  // (before a chat turn, an export or a switch) also ends typing on the canvas
+  // and flushes any debounced deck serialization synchronously.
   onMount(() => documentEditor.attach(async () => {
     canvas?.finish()
+    deckEditor.flush()
     return true
   }))
+  onDestroy(() => { deckEditor.dispose() })
 
   // Plugins read and change the open deck through this bridge (api.slides).
   // It honours the same lock as the toolbar, so an AI run keeps the deck.
@@ -201,6 +204,23 @@
     untrack(() => { if (index !== null && (index !== deckEditor.current || deckEditor.master)) deckEditor.go(index) })
   })
   const size = $derived(dimensions(deck.settings.size))
+  const resolvedTheme = $derived(resolveTheme(deck.settings.theme))
+  const slideBg = (slide: Slide) => resolveSlideVariant(deck, slide, resolvedTheme).surface
+
+  // Pre-group slides by section in O(N + S) instead of filtering per section in the template.
+  const sectionedSlides = $derived.by(() => {
+    const sections = deck.settings.sections ?? []
+    if (!sections.length) return null
+    const bySection = new Map<string, { slide: Slide; index: number }[]>()
+    for (const sec of sections) bySection.set(sec.id, [])
+    const ungrouped: { slide: Slide; index: number }[] = []
+    deck.slides.forEach((slide, index) => {
+      const bucket = slide.section ? bySection.get(slide.section) : undefined
+      if (bucket) bucket.push({ slide, index })
+      else ungrouped.push({ slide, index })
+    })
+    return { sections, bySection, ungrouped }
+  })
 
   // Content boxes exclude padding and scrollbars, even when a sidebar resizes.
   let stageBox = $state<DOMRectReadOnly>()
@@ -208,7 +228,90 @@
   let stripBox = $state<DOMRectReadOnly>()
   const numberGutter = 28
   const thumbnailWidth = $derived(Math.max(0, (stripBox?.width ?? 0) - numberGutter))
-  let sorterWidth = $state(0)
+  const thumbnailHeight = $derived(thumbnailWidth > 0 ? thumbnailWidth * size[1] / size[0] : 0)
+  let sorterEl = $state<HTMLOListElement>()
+  let sorterBox = $state<DOMRectReadOnly>()
+  const sorterWidth = $derived.by(() => {
+    const inner = sorterBox?.width ?? 0
+    if (inner <= 0) return 0
+    const gap = 8
+    const minTrack = Math.min(220, inner)
+    const cols = Math.max(1, Math.floor((inner + gap) / (minTrack + gap)))
+    const cardWidth = (inner - gap * (cols - 1)) / cols
+    return Math.max(0, Math.floor(cardWidth - 16))
+  })
+  const sorterHeight = $derived(sorterWidth > 0 ? sorterWidth * size[1] / size[0] : 0)
+
+  // Windowed thumbnail rendering: ONE IntersectionObserver per container mounts
+  // full <SlideView> trees only for visible + overscan slides and lightweight
+  // aspect-ratio placeholders for off-screen slides.
+  function createVisibilityTracker() {
+    let visible = $state.raw<Set<number>>(new Set())
+    let root: HTMLElement | null = null
+    let observer: IntersectionObserver | null = null
+    const nodes = new Map<Element, number>()
+
+    function connect(el: HTMLElement | null) {
+      if (root === el) return
+      observer?.disconnect()
+      observer = null
+      root = el
+      visible = new Set()
+      if (!el || typeof IntersectionObserver === 'undefined') return
+      observer = new IntersectionObserver(entries => {
+        let changed = false
+        const next = new Set(visible)
+        for (const entry of entries) {
+          const idx = nodes.get(entry.target)
+          if (idx === undefined) continue
+          if (entry.isIntersecting) {
+            if (!next.has(idx)) { next.add(idx); changed = true }
+          } else if (next.delete(idx)) {
+            changed = true
+          }
+        }
+        if (changed) visible = next
+      }, { root: el, rootMargin: '400px 0px' })
+      for (const node of nodes.keys()) observer.observe(node)
+    }
+
+    function observe(node: HTMLElement, index: number) {
+      nodes.set(node, index)
+      observer?.observe(node)
+      return {
+        update(nextIndex: number) {
+          nodes.set(node, nextIndex)
+        },
+        destroy() {
+          observer?.unobserve(node)
+          nodes.delete(node)
+        },
+      }
+    }
+
+    function isVisible(index: number, activeIndex: number): boolean {
+      if (index === activeIndex) return true
+      if (visible.size === 0) return index < 12
+      return visible.has(index)
+    }
+
+    function destroy() {
+      observer?.disconnect()
+      observer = null
+      root = null
+      nodes.clear()
+    }
+
+    return { connect, observe, isVisible, destroy }
+  }
+
+  const filmstripVis = createVisibilityTracker()
+  const sorterVis = createVisibilityTracker()
+  onDestroy(() => {
+    filmstripVis.destroy()
+    sorterVis.destroy()
+  })
+
   let canvas = $state<ReturnType<typeof SlideCanvas>>()
   let textField: HTMLTextAreaElement | null = null
   let notice = $state('')
@@ -683,6 +786,14 @@
 
   let filmstrip = $state<HTMLOListElement>()
   $effect(() => {
+    const el = deckEditor.view === 'edit' ? (filmstrip ?? null) : null
+    untrack(() => filmstripVis.connect(el))
+  })
+  $effect(() => {
+    const el = deckEditor.view === 'sorter' ? (sorterEl ?? null) : null
+    untrack(() => sorterVis.connect(el))
+  })
+  $effect(() => {
     const index = deckEditor.current
     void tick().then(() => filmstrip?.querySelector<HTMLElement>(`[data-index="${index}"]`)?.scrollIntoView({ block: 'nearest' }))
   })
@@ -763,7 +874,14 @@
             onclick={() => { deckEditor.view = item.id; if (item.id !== 'edit') deckEditor.master = null }}>{item.label}</button>
         {/each}
       </div>
-      <DesignCheckPopover {deck} disabled={locked} onselect={idx => { deckEditor.view = 'edit'; deckEditor.go(idx) }} />
+      <DesignCheckPopover
+        {deck}
+        revision={deckEditor.revision}
+        globalRevision={deckEditor.globalRevision}
+        slideVersion={deckEditor.slideVersion}
+        disabled={locked}
+        onselect={idx => { deckEditor.view = 'edit'; deckEditor.go(idx) }}
+      />
       <Popover label="Present" title="Present (⌘Enter)" triggerClass="primary labelled" disabled={!deck.slides.length} width="15rem">
         {#snippet trigger()}<Play size={15} strokeWidth={1.75} /><span class="tt-label">Present</span>{/snippet}
         {#snippet children(close)}
@@ -945,12 +1063,10 @@
         </div>
         <ol class="filmstrip" bind:this={filmstrip} bind:contentRect={stripBox} style:--number-gutter={numberGutter + 'px'} role="listbox" aria-label="Slides" tabindex="0"
           aria-activedescendant={deck.slides[deckEditor.current] ? `slide-${deck.slides[deckEditor.current].id}` : undefined}>
-          {#if deck.settings.sections?.length}
-            {@const sections = deck.settings.sections}
-            {@const sectionIds = new Set(sections.map(s => s.id))}
-            {#each sections as sec (sec.id)}
+          {#if sectionedSlides}
+            {#each sectionedSlides.sections as sec (sec.id)}
               {@const collapsed = !!collapsedSections[sec.id]}
-              {@const secSlides = deck.slides.map((s, i) => ({ slide: s, index: i })).filter(item => item.slide.section === sec.id)}
+              {@const secSlides = sectionedSlides.bySection.get(sec.id) ?? []}
               <li class="section-group" role="presentation">
                 <div class="section-header">
                   <button type="button" class="ghost icon xs" aria-label={collapsed ? `Expand ${sec.title}` : `Collapse ${sec.title}`}
@@ -979,12 +1095,11 @@
                 {/if}
               </li>
             {/each}
-            {@const ungrouped = deck.slides.map((s, i) => ({ slide: s, index: i })).filter(item => !item.slide.section || !sectionIds.has(item.slide.section))}
-            {#if ungrouped.length}
+            {#if sectionedSlides.ungrouped.length}
               <li class="section-group" role="presentation">
                 <div class="ungrouped-label">Ungrouped</div>
                 <ol class="section-slides">
-                  {#each ungrouped as { slide, index } (slide.id)}
+                  {#each sectionedSlides.ungrouped as { slide, index } (slide.id)}
                     {@render thumbnail(slide, index)}
                   {/each}
                 </ol>
@@ -1023,18 +1138,24 @@
         {/if}
       </section>
     {:else if deckEditor.view === 'sorter'}
-      <ol class="sorter" role="listbox" aria-label="Slide sorter">
+      <ol class="sorter" bind:this={sorterEl} bind:contentRect={sorterBox} role="listbox" aria-label="Slide sorter">
         {#each deck.slides as slide, index (slide.id)}
           <li role="option" aria-selected={index === deckEditor.current} class:hidden-slide={slide.hidden}
             class:ai-frame={slideGlow.has(index)} data-ai={slideGlow.get(index)}
             class:drop-target={dropAt === index && dragFrom !== index}
+            use:sorterVis.observe={index}
             draggable={!locked} ondragstart={event => slideDragStart(event, index)} ondragover={event => slideDragOver(event, index)}
             ondrop={event => slideDrop(event, index)} ondragend={() => { dragFrom = dropAt = null }}
             onclick={() => deckEditor.go(index)} onkeydown={event => { if (event.key === 'Enter') { deckEditor.go(index); deckEditor.view = 'edit' } }} ondblclick={() => { deckEditor.go(index); deckEditor.view = 'edit' }}
             oncontextmenu={event => slideMenu(event, index)}>
-            <div class="sorter-preview" bind:clientWidth={sorterWidth}>
+            <div class="sorter-preview">
               {#if sorterWidth > 0}
-                <SlideView {deck} {slide} width={sorterWidth} {mediaVersion} label={slideTitle(slide) || `Slide ${index + 1}`} />
+                {#if sorterVis.isVisible(index, deckEditor.current)}
+                  <SlideView {deck} {slide} width={sorterWidth} {mediaVersion} {resolvedTheme} label={slideTitle(slide) || `Slide ${index + 1}`} />
+                {:else}
+                  <div class="slide-placeholder" role="img" aria-label={slideTitle(slide) || `Slide ${index + 1}`}
+                    style:inline-size={sorterWidth + 'px'} style:block-size={sorterHeight + 'px'} style:background={slideBg(slide)}></div>
+                {/if}
               {/if}
             </div>
             <span class="caption"><span class="number">{index + 1}</span><bdi dir="auto">{slideTitle(slide)}</bdi>{#if slide.hidden}<EyeOff size={12} aria-label="Hidden" />{/if}</span>
@@ -1059,12 +1180,18 @@
   <li id={`slide-${slide.id}`} role="option" aria-selected={index === deckEditor.current && !deckEditor.master} data-index={index}
     class:hidden-slide={slide.hidden} class:drop-target={dropAt === index && dragFrom !== index}
     class:ai-frame={slideGlow.has(index)} data-ai={slideGlow.get(index)}
+    use:filmstripVis.observe={index}
     draggable={!locked} ondragstart={event => slideDragStart(event, index)} ondragover={event => slideDragOver(event, index)}
     ondrop={event => slideDrop(event, index)} ondragend={() => { dragFrom = dropAt = null }}
     onclick={() => deckEditor.go(index)} onkeydown={event => { if (event.key === 'Enter') deckEditor.go(index) }} oncontextmenu={event => slideMenu(event, index)}>
     <span class="number">{index + 1}</span>
     {#if thumbnailWidth > 0}
-      <SlideView {deck} {slide} width={thumbnailWidth} {mediaVersion} label={slideTitle(slide) || `Slide ${index + 1}`} />
+      {#if filmstripVis.isVisible(index, deckEditor.current)}
+        <SlideView {deck} {slide} width={thumbnailWidth} {mediaVersion} {resolvedTheme} label={slideTitle(slide) || `Slide ${index + 1}`} />
+      {:else}
+        <div class="slide-placeholder" role="img" aria-label={slideTitle(slide) || `Slide ${index + 1}`}
+          style:inline-size={thumbnailWidth + 'px'} style:block-size={thumbnailHeight + 'px'} style:background={slideBg(slide)}></div>
+      {/if}
     {/if}
   </li>
 {/snippet}
@@ -1351,19 +1478,20 @@
   .section-variant:hover { color: var(--ink); border-color: var(--field-line); }
   .ungrouped-label { font-size: var(--fs-12); font-weight: 600; color: var(--muted); padding: 2px 5px; }
   button.xs { flex: none; min-block-size: 22px; block-size: 22px; inline-size: 22px; padding: 0; }
-  li[role="option"] { align-items: flex-start; cursor: pointer; border-radius: var(--r-chip); }
+  li[role="option"] { align-items: flex-start; cursor: pointer; border-radius: var(--r-chip); content-visibility: auto; contain: layout style paint; }
   .filmstrip li[role="option"] { margin-inline-end: -6px; padding-inline-end: 6px; padding-block: 5px; }
   li[role="option"]:hover { background: var(--hover); }
   li[aria-selected="true"] { background: var(--accent-tint); }
-  li[role="option"] :global(.slide-view) { border-radius: 3px; box-shadow: var(--raise-1); }
-  li[role="option"]:hover :global(.slide-view) { box-shadow: var(--raise-2); }
+  li[role="option"] :global(.slide-view), li[role="option"] .slide-placeholder { border-radius: 3px; box-shadow: var(--raise-1); flex: none; }
+  li[role="option"]:hover :global(.slide-view), li[role="option"]:hover .slide-placeholder { box-shadow: var(--raise-2); }
   li[aria-selected="true"] :global(.slide-view),
-  li[aria-selected="true"]:hover :global(.slide-view) { box-shadow: var(--raise-1); }
+  li[aria-selected="true"]:hover :global(.slide-view),
+  li[aria-selected="true"] .slide-placeholder { box-shadow: var(--raise-1); }
   .filmstrip:focus-visible li[aria-selected="true"] { background: var(--selection); }
   .number { flex: none; color: var(--muted); font-size: var(--fs-12); text-align: end; font-variant-numeric: tabular-nums; }
   .filmstrip .number { inline-size: var(--number-gutter); padding-inline-end: 7px; }
   li[aria-selected="true"] .number { color: var(--accent); font-weight: 600; }
-  .hidden-slide :global(.slide-view) { opacity: .45; }
+  .hidden-slide :global(.slide-view), .hidden-slide .slide-placeholder { opacity: .45; }
   .drop-target::before { content: ''; position: absolute; inset-inline: 0; inset-block-start: -3px; block-size: 2px; background: var(--accent); }
   .stage-column { flex: 1; min-inline-size: 0; display: flex; flex-direction: column; }
 

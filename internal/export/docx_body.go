@@ -59,6 +59,8 @@ type docxWriter struct {
 	mergeValues         map[string]string
 	warnUnresolvedMerge bool
 	sectionWatermarks   map[string]string
+
+	baseCache map[string]docmodel.Props
 }
 
 func newDocxWriter(d Document, m *richModel) *docxWriter {
@@ -71,6 +73,7 @@ func newDocxWriter(d Document, m *richModel) *docxWriter {
 		bandRIDs: map[string]string{}, seq: map[string]int{},
 		footRels: &relSet{}, endRels: &relSet{},
 		mergeValues: d.MergeValues, warnUnresolvedMerge: d.WarnUnresolvedMerge,
+		baseCache: map[string]docmodel.Props{},
 	}
 	w.out = &w.body
 	w.cur = w.rels
@@ -422,25 +425,65 @@ func (w *docxWriter) styleID(name string) string {
 	return ""
 }
 
-// baseProps is what a paragraph inherits from its style: Normal merged with
-// the style's chain. Only properties that differ are written directly.
+// baseProps returns the cached read-only props a paragraph inherits from its
+// style: Normal merged with the style's chain. Callers must not mutate the
+// returned map.
 func (w *docxWriter) baseProps(style string) docmodel.Props {
-	out := docmodel.Props{}
+	if cached, ok := w.baseCache[style]; ok {
+		return cached
+	}
+	s := w.res.Styles[style]
+	if s == nil || len(s.Chain) == 0 {
+		w.baseCache[style] = w.res.Normal
+		return w.res.Normal
+	}
+	out := make(docmodel.Props, len(w.res.Normal)+len(s.Chain))
 	for k, v := range w.res.Normal {
 		out[k] = v
 	}
-	if s := w.res.Styles[style]; s != nil {
-		for k, v := range s.Chain {
-			out[k] = v
-		}
+	for k, v := range s.Chain {
+		out[k] = v
 	}
+	w.baseCache[style] = out
 	return out
 }
 
+func propsEqual(a, b any) bool {
+	switch av := a.(type) {
+	case string:
+		bv, ok := b.(string)
+		return ok && av == bv
+	case bool:
+		bv, ok := b.(bool)
+		return ok && av == bv
+	case int:
+		switch bv := b.(type) {
+		case int:
+			return av == bv
+		case float64:
+			return float64(av) == bv
+		}
+		return false
+	case float64:
+		switch bv := b.(type) {
+		case float64:
+			return av == bv
+		case int:
+			return av == float64(bv)
+		}
+		return false
+	default:
+		return fmt.Sprint(a) == fmt.Sprint(b)
+	}
+}
+
 func diffProps(full, base docmodel.Props) docmodel.Props {
-	out := docmodel.Props{}
+	var out docmodel.Props
 	for k, v := range full {
-		if bv, ok := base[k]; !ok || fmt.Sprint(bv) != fmt.Sprint(v) {
+		if bv, ok := base[k]; !ok || !propsEqual(bv, v) {
+			if out == nil {
+				out = make(docmodel.Props, 4)
+			}
 			out[k] = v
 		}
 	}
@@ -460,9 +503,17 @@ func (w *docxWriter) paragraph(b *docmodel.Block, ctx blockCtx, o paraOpts, inli
 	}
 	full := w.res.Block(b)
 	if b.Ref == "" {
-		full = w.baseProps(name)
-		for k, v := range b.Attrs {
-			full[k] = v
+		nb := w.baseProps(name)
+		if len(b.Attrs) == 0 {
+			full = nb
+		} else {
+			full = make(docmodel.Props, len(nb)+len(b.Attrs))
+			for k, v := range nb {
+				full[k] = v
+			}
+			for k, v := range b.Attrs {
+				full[k] = v
+			}
 		}
 	}
 	// Direct formatting is what the block sets beyond the style the model
@@ -477,13 +528,24 @@ func (w *docxWriter) paragraph(b *docmodel.Block, ctx blockCtx, o paraOpts, inli
 	}
 	direct := diffProps(full, w.baseProps(resolvedStyle))
 	base := w.baseProps(name)
-	for k, v := range direct {
-		base[k] = v
+	if len(direct) > 0 {
+		merged := make(docmodel.Props, len(base)+len(direct))
+		for k, v := range base {
+			merged[k] = v
+		}
+		for k, v := range direct {
+			merged[k] = v
+		}
+		base = merged
 	}
 	rtl := b.Dir == "rtl" && !o.ltr
 	if ctx.keep {
 		o.keepNext = true
-		direct["keepTogether"] = true
+		if direct == nil {
+			direct = docmodel.Props{"keepTogether": true}
+		} else {
+			direct["keepTogether"] = true
+		}
 	}
 	if ctx.indent > 0 {
 		o.indent += ctx.indent
@@ -505,7 +567,7 @@ func (w *docxWriter) paragraph(b *docmodel.Block, ctx blockCtx, o paraOpts, inli
 		}
 	}
 	ids := w.openMarks(marks)
-	c := inlineCtx{b: b, base: base, rtl: rtl}
+	c := inlineCtx{b: b, base: base, rtl: rtl, sameBase: name == resolvedStyle || b.Ref == ""}
 	if o.ltr {
 		c.code = true
 	}
@@ -577,6 +639,9 @@ func (w *docxWriter) dropCap(b *docmodel.Block, full, base docmodel.Props, rtl b
 	e.set("w:spacing", fmt.Sprintf(`<w:spacing w:before="0" w:after="0" w:line="%d" w:lineRule="exact"/>`, big))
 	w.out.WriteString(e.wrap("w:pPr", false))
 	direct := diffProps(full, base)
+	if direct == nil {
+		direct = docmodel.Props{}
+	}
 	direct["size"] = strconv.Itoa(big/1) + "tw"
 	c := inlineCtx{b: b, base: base, rtl: rtl}
 	w.textRuns(letter, direct, full, c)
@@ -996,6 +1061,7 @@ type inlineCtx struct {
 	b         *docmodel.Block
 	base      docmodel.Props
 	rtl       bool
+	sameBase  bool
 	forceDir  string
 	path      []*docmodel.Inline
 	del       bool
@@ -1010,9 +1076,12 @@ func (c inlineCtx) with(n *docmodel.Inline) inlineCtx {
 }
 
 func (w *docxWriter) runProps(c inlineCtx) (docmodel.Props, docmodel.Props) {
+	if len(c.path) == 0 && len(c.extra) == 0 && (c.sameBase || c.b.Ref == "") {
+		return nil, c.base
+	}
 	var full docmodel.Props
 	if c.b.Ref == "" {
-		full = docmodel.Props{}
+		full = make(docmodel.Props, len(c.base)+len(c.path)+len(c.extra))
 		for k, v := range c.base {
 			full[k] = v
 		}
@@ -1755,13 +1824,14 @@ func (w *docxWriter) caption(kind string, number string, caption []*docmodel.Inl
 		cb.Attrs = docmodel.Props{"align": align}
 	}
 	w.out.WriteString(`<w:p>`)
-	full := w.baseProps("Caption")
-	for k, v := range cb.Attrs {
-		full[k] = v
+	capBase := w.baseProps("Caption")
+	var capDirect docmodel.Props
+	if len(cb.Attrs) > 0 {
+		capDirect = diffProps(cb.Attrs, capBase)
 	}
-	w.out.WriteString(w.pPr(diffProps(full, w.baseProps("Caption")), b.Dir == "rtl", o, w.styleID("Caption")))
+	w.out.WriteString(w.pPr(capDirect, b.Dir == "rtl", o, w.styleID("Caption")))
 	ids := w.openMarks(marks)
-	c := inlineCtx{b: cb, base: w.baseProps("Caption"), rtl: b.Dir == "rtl"}
+	c := inlineCtx{b: cb, base: capBase, rtl: b.Dir == "rtl", sameBase: true}
 	n := strconv.Itoa(w.seq[label])
 	if number != "" && strings.HasPrefix(text, number) && strings.HasSuffix(number, n) {
 		prefix := strings.TrimSuffix(number, n)

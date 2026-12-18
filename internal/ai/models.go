@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"edzet/internal/version"
@@ -101,6 +102,89 @@ func executable(id string) (string, error) {
 	return "", exec.ErrNotFound
 }
 
+type binStamp struct {
+	path    string
+	size    int64
+	modTime time.Time
+}
+
+func statBinary(path string) (binStamp, bool) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return binStamp{}, false
+	}
+	return binStamp{path: path, size: info.Size(), modTime: info.ModTime()}, true
+}
+
+const codexLoginTTL = 60 * time.Second
+
+type codexLoginFlight struct {
+	done chan struct{}
+	ok   bool
+}
+
+var (
+	codexLoginMu     sync.Mutex
+	codexLoginStamp  binStamp
+	codexLoginAt     time.Time
+	codexLoginOK     bool
+	codexLoginActive *codexLoginFlight
+
+	claudeEffortsMu    sync.Mutex
+	claudeEffortsStamp binStamp
+	claudeEffortsCache []string
+)
+
+// InvalidateHarnessCache clears the cached codex login status probe so the
+// next ListHarnesses call checks fresh CLI state.
+func InvalidateHarnessCache() {
+	codexLoginMu.Lock()
+	codexLoginAt = time.Time{}
+	codexLoginActive = nil
+	codexLoginMu.Unlock()
+}
+
+func codexLoggedIn(path string) bool {
+	stamp, hasStamp := statBinary(path)
+	codexLoginMu.Lock()
+	if hasStamp && stamp == codexLoginStamp && time.Since(codexLoginAt) < codexLoginTTL {
+		ok := codexLoginOK
+		codexLoginMu.Unlock()
+		return ok
+	}
+	flight := codexLoginActive
+	if flight != nil && hasStamp && stamp == codexLoginStamp {
+		codexLoginMu.Unlock()
+		<-flight.done
+		return flight.ok
+	}
+	flight = &codexLoginFlight{done: make(chan struct{})}
+	if hasStamp {
+		codexLoginStamp = stamp
+		codexLoginActive = flight
+	}
+	codexLoginMu.Unlock()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	cmd := exec.CommandContext(ctx, path, "login", "status")
+	cmd.Env = childEnv()
+	cmd.Dir = os.TempDir()
+	ok := cmd.Run() == nil
+	cancel()
+
+	flight.ok = ok
+	codexLoginMu.Lock()
+	if hasStamp && codexLoginActive == flight {
+		codexLoginStamp = stamp
+		codexLoginOK = ok
+		codexLoginAt = time.Now()
+		codexLoginActive = nil
+	}
+	codexLoginMu.Unlock()
+	close(flight.done)
+	return ok
+}
+
 func ListHarnesses() []Harness {
 	list := []Harness{{ID: "codex", Label: "Codex"}, {ID: "claude", Label: "Claude Code"}, {ID: "antigravity", Label: "Antigravity"}}
 	for i := range list {
@@ -108,12 +192,7 @@ func ListHarnesses() []Harness {
 		list[i].Available = err == nil
 		list[i].Image = err == nil && list[i].ID == "antigravity"
 		if err == nil && list[i].ID == "codex" {
-			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-			cmd := exec.CommandContext(ctx, path, "login", "status")
-			cmd.Env = childEnv()
-			cmd.Dir = os.TempDir()
-			list[i].Image = cmd.Run() == nil
-			cancel()
+			list[i].Image = codexLoggedIn(path)
 		}
 	}
 	return list
@@ -163,18 +242,37 @@ func listModels(ctx context.Context, id, dir string) []Model {
 var claudeHelpEffort = regexp.MustCompile(`--effort <level>[^(]*\(([a-z, ]+)\)`)
 
 // claudeHelpEfforts reads the effort levels this Claude Code documents,
-// falling back to the Claude Code 2.1 levels.
+// falling back to the Claude Code 2.1 levels. Results are cached per binary
+// (path, size, modTime) so repeated model listings skip spawning `claude --help`.
 func claudeHelpEfforts(ctx context.Context, path string) []string {
+	stamp, hasStamp := statBinary(path)
+	if hasStamp {
+		claudeEffortsMu.Lock()
+		if claudeEffortsCache != nil && claudeEffortsStamp == stamp {
+			efforts := slices.Clone(claudeEffortsCache)
+			claudeEffortsMu.Unlock()
+			return efforts
+		}
+		claudeEffortsMu.Unlock()
+	}
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, path, "--help")
-	configureProcess(cmd)
+	stopKill := configureProcess(cmd)
+	defer stopKill()
 	cmd.Dir, cmd.Env = os.TempDir(), childEnv()
 	out, err := cmd.Output()
 	if err != nil {
 		return claudeEfforts
 	}
-	return parseClaudeEfforts(out)
+	efforts := parseClaudeEfforts(out)
+	if hasStamp {
+		claudeEffortsMu.Lock()
+		claudeEffortsStamp = stamp
+		claudeEffortsCache = slices.Clone(efforts)
+		claudeEffortsMu.Unlock()
+	}
+	return efforts
 }
 
 func parseClaudeEfforts(help []byte) []string {
@@ -198,7 +296,8 @@ func codexListModels(ctx context.Context, path, dir string) ([]Model, bool) {
 	ctx, cancel := context.WithTimeout(ctx, 6*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, path, "app-server")
-	configureProcess(cmd)
+	stopKill := configureProcess(cmd)
+	defer stopKill()
 	cmd.Dir, cmd.Env, cmd.Stderr = dir, childEnv(), io.Discard
 	if cmd.Dir == "" {
 		cmd.Dir = os.TempDir()
@@ -221,6 +320,7 @@ func codexListModels(ctx context.Context, path, dir string) ([]Model, bool) {
 		_ = stdin.Close()
 		_ = cmd.Cancel()
 		_ = cmd.Wait()
+		stopKill()
 	}()
 	return readCodexModels(stdin, stdout)
 }

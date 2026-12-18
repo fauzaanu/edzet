@@ -13,7 +13,7 @@
   import { settings } from '../stores/settings.svelte'
   import { editor as documentEditor, type DocEditMeta, type RestoreCaret } from '../stores/editor.svelte'
   import { readSelection, type TextSelection } from './selection'
-  import { detectBlockDirection, normalizeDocumentDirection, resolveDocumentDirection, type DocumentDirection } from './direction'
+  import { detectBlockDirection, countScripts, normalizeDocumentDirection, type DocumentDirection } from './direction'
   import { formatSelection, type Format } from './formatting'
   import InlineSlip, { type SlipBlock, type SlipReview, type SlipTarget } from './InlineSlip.svelte'
   import { blockCommands } from './commands'
@@ -29,8 +29,9 @@
   import RichStyle from './RichStyle.svelte'
   import { parseAttrList } from '../docmodel/attrs'
   import { dialectOf, mergePatch, withAutomaticProfile } from '../docmodel/layout'
+  import { ensureMathEngine, isMathEngineLoaded, mathEngineVersion, onMathEngineReady } from '../docmodel/math'
+  import { detectDirection } from '../docmodel/numbering'
   import { RenderedCanvas, visibleOffsets } from './renderedCanvas'
-  import { profileFor } from '../docmodel/parse'
   import { classicType, typePlaceholder, typingStyle } from './documentType'
   import { showInTopLayer, type CaretAnchor } from './slash'
   import { alignSourceToText, diffEdit, locateInNodes, remapRanges, renderedOffsets, replaceFenceSource, sourceOffset } from './decorations'
@@ -136,7 +137,7 @@
   const shortcuts: Record<string, Format> = {
     b: 'bold', i: 'italic', 'shift+h': 'highlight', 'shift+x': 'strike', '`': 'code', 'shift+k': 'link',
   }
-  let body = $derived(documentText.replace(/\r\n?/g, '\n'))
+  let body = $derived(documentText.includes('\r') ? documentText.replace(/\r\n?/g, '\n') : documentText)
   let prefix = $derived(editing ? body.slice(0, editing.start) : body)
   let suffix = $derived(editing ? body.slice(editing.end) : '')
   // The text of the block being edited, as saved (an IME composition is not in it yet).
@@ -154,18 +155,42 @@
   // being edited stands in as a placeholder, so typing never parses the page
   // again: the text around it does not change.
   const HOLE = '\uE000'
+  let mathVersion = $state(mathEngineVersion())
+  onMount(() => onMathEngineReady(() => { mathVersion = mathEngineVersion() }))
   let layoutKey = $derived(JSON.stringify(layout ?? null))
   let baseFonts = $derived({ dhivehiFont: settings.appearance.dhivehiFontFamily, englishFont: settings.appearance.englishFontFamily,
     lineHeight: settings.appearance.lineHeight })
   // Detect the script from the real text, never from the placeholder that
   // replaces the active block. Keep classic Markdown on its original parser.
   const stored = $derived(richContext(JSON.parse(layoutKey), normalizeDocumentDirection(direction), untrack(() => title), baseFonts))
-  const automatic = $derived(profileFor(direction, body))
+  const prefixProfileDir = $derived(detectDirection(prefix))
+  const suffixProfileDir = $derived(detectDirection(suffix))
+  const automatic = $derived.by<'english' | 'dhivehi'>(() => {
+    const dir = direction.toLowerCase()
+    if (dir === 'rtl') return 'dhivehi'
+    if (dir === 'ltr') return 'english'
+    const first = prefixProfileDir || (editing ? detectDirection(activeText) : '') || suffixProfileDir
+    return first === 'rtl' ? 'dhivehi' : 'english'
+  })
   const typeContext = $derived.by(() => {
     const context = stored ?? richContext({ dialect: 1 }, normalizeDocumentDirection(direction), untrack(() => title), baseFonts)!
     return context.layout.profile ? context : { ...context, layout: withAutomaticProfile(context.layout, automatic) }
   })
   const rich = $derived(stored ? typeContext : null)
+  $effect(() => {
+    if (rich && !isMathEngineLoaded() && body.includes('$')) void ensureMathEngine()
+  })
+  $effect(() => {
+    const version = mathVersion
+    void version
+    untrack(() => {
+      if (rich && editing && canvas?.isConnected && activeText.includes('$')) {
+        const sel = canvas.selectionSnapshot()
+        canvas.paint(activeText)
+        canvas.setSelectionRange(sel.start, sel.end, sel.direction)
+      }
+    })
+  })
   const typography = $derived(richParse('', typeContext).resolved)
   const placeholder = $derived(typePlaceholder(activeText, HOLE))
   let skeleton = $derived.by(() => {
@@ -187,12 +212,38 @@
     return richPage.units.filter(unit => unit.start >= tail && !unit.raw.includes(HOLE))
       .map(unit => ({ ...unit, start: unit.start - tail, end: unit.end - tail }))
   })
-  let blocks = $derived([
+  // Stable block list: trailing blocks keep their exact object identity while typing,
+  // avoiding Svelte re-renders of every block after the active one when editing.end shifts.
+  const isEditing = $derived(editing !== null)
+  const tailOffset = $derived(editing ? editing.end : 0)
+  let stableBlocks = $derived<(MarkdownBlock | null)[]>([
     ...previousBlocks,
-    ...(editing ? [null] : []),
-    ...nextBlocks.map(block => ({ ...block, start: block.start + editing!.end, end: block.end + editing!.end })),
+    ...(isEditing ? [null] : []),
+    ...nextBlocks,
   ])
-  // Where each unit of the rich tree sits in `blocks`.
+  const blockShift = (index: number) => (isEditing && index > previousBlocks.length ? tailOffset : 0)
+  const blockRangeAt = (index: number, block: MarkdownBlock): BlockRange => {
+    const shift = blockShift(index)
+    return shift ? { start: block.start + shift, end: block.end + shift } : { start: block.start, end: block.end }
+  }
+  function findBlockByStart(start: number): (MarkdownBlock & BlockRange) | null {
+    for (const b of previousBlocks) if (b.start === start) return b
+    if (isEditing) {
+      const target = start - tailOffset
+      for (const b of nextBlocks) if (b.start === target) return { ...b, start: b.start + tailOffset, end: b.end + tailOffset }
+    }
+    return null
+  }
+  const blockDirectionCache = new WeakMap<MarkdownBlock, 'rtl' | 'ltr' | null>()
+  function cachedBlockDirection(block: MarkdownBlock): 'rtl' | 'ltr' | null {
+    let dir = blockDirectionCache.get(block)
+    if (dir === undefined) {
+      dir = detectBlockDirection(block.raw)
+      blockDirectionCache.set(block, dir)
+    }
+    return dir
+  }
+  // Where each unit of the rich tree sits in `stableBlocks`.
   let unitSlots = $derived.by(() => {
     if (!richPage) return []
     let next = previousBlocks.length + 1
@@ -210,15 +261,32 @@
   let slipIndex = $derived.by(() => {
     if (!slip) return -1
     const target = slip.block
-    if (target !== null && blocks.some(item => item?.start === target)) return -1
+    if (target !== null && findBlockByStart(target)) return -1
     const at = slip.caret
-    const next = blocks.findIndex(item => !!item && item.start >= at)
-    return next < 0 ? blocks.length : next
+    for (let i = 0; i < stableBlocks.length; i++) {
+      const item = stableBlocks[i]
+      if (item && item.start + blockShift(i) >= at) return i
+    }
+    return stableBlocks.length
   })
   // The block type drives vertical rhythm on the paper (see .writing-body in app.css).
   let activeKind = $derived(editing ? blockKind(markdownBlocks(activeText)[0]?.token) : 'p')
   let explicitDirection = $derived(normalizeDocumentDirection(direction))
-  let resolvedDocumentDirection = $derived(resolveDocumentDirection(explicitDirection, body, title))
+  // Prefix and suffix script counts stay constant while typing in the active block.
+  const prefixScripts = $derived(explicitDirection === 'auto' ? countScripts(prefix) : null)
+  const suffixScripts = $derived(explicitDirection === 'auto' ? countScripts(suffix) : null)
+  const titleScripts = $derived(explicitDirection === 'auto' ? countScripts(title) : null)
+  const activeScripts = $derived(explicitDirection === 'auto' && editing ? countScripts(activeText) : { rtl: 0, ltr: 0 })
+  let resolvedDocumentDirection = $derived.by<'rtl' | 'ltr'>(() => {
+    if (explicitDirection !== 'auto') return explicitDirection
+    const rtl = (prefixScripts?.rtl ?? 0) + activeScripts.rtl + (suffixScripts?.rtl ?? 0)
+    const ltr = (prefixScripts?.ltr ?? 0) + activeScripts.ltr + (suffixScripts?.ltr ?? 0)
+    if (rtl > 0 || ltr > 0) return rtl >= ltr ? 'rtl' : 'ltr'
+    if (titleScripts && (titleScripts.rtl > 0 || titleScripts.ltr > 0)) {
+      return titleScripts.rtl >= titleScripts.ltr ? 'rtl' : 'ltr'
+    }
+    return 'ltr'
+  })
   let activeBlockDirection = $derived(holeBlock?.attrs?.dir === 'rtl' || holeBlock?.attrs?.dir === 'ltr' ? holeBlock.attrs.dir
     : explicitDirection === 'auto'
       ? (detectBlockDirection(activeText) ?? resolvedDocumentDirection)
@@ -284,7 +352,8 @@
 
   function rememberCanvasCaret() {
     if (editing && canvas?.isConnected) {
-      lastCanvasCaret = { start: canvas.selectionStart, end: canvas.selectionEnd }
+      const sel = canvas.selectionSnapshot()
+      lastCanvasCaret = { start: sel.start, end: sel.end }
     }
   }
 
@@ -351,15 +420,23 @@
   let previousOutline = $derived(blockOutline(previousBlocks))
   let nextOutline = $derived(blockOutline(nextBlocks))
   let activeOutline = $derived(mayHoldHeading(activeText) ? blockOutline(markdownBlocks(activeText, references)) : [])
+  let lastOutlineEmitted: OutlineHeading[] | null = null
   $effect(() => {
     if (!onoutline) return
-    if (!editing) return onoutline(previousOutline)
-    const { start, end } = editing
-    onoutline([
-      ...previousOutline,
-      ...activeOutline.map(item => ({ ...item, start: item.start + start })),
-      ...nextOutline.map(item => ({ ...item, start: item.start + end })),
-    ])
+    const next = !editing
+      ? previousOutline
+      : [
+          ...previousOutline,
+          ...activeOutline.map(item => ({ ...item, start: item.start + editing!.start })),
+          ...nextOutline.map(item => ({ ...item, start: item.start + editing!.end })),
+        ]
+    const prev = lastOutlineEmitted
+    if (prev && prev.length === next.length && prev.every((h, i) =>
+      h.start === next[i]!.start && h.depth === next[i]!.depth && h.label === next[i]!.label)) {
+      return
+    }
+    lastOutlineEmitted = next
+    onoutline(next)
   })
 
   export async function focusBlock(start: number, smooth = false) {
@@ -397,7 +474,10 @@
   // Plugin and Dhivehi decorations keep to their words across every edit, until
   // recomputed.
   function moveDecorations(before: string, after: string) {
-    const edit = diffEdit(before.replace(/\r\n?/g, '\n'), after.replace(/\r\n?/g, '\n'))
+    if (!plugins.decorations.length && !dhivehiDecorations.length) return
+    const normBefore = before.includes('\r') ? before.replace(/\r\n?/g, '\n') : before
+    const normAfter = after.includes('\r') ? after.replace(/\r\n?/g, '\n') : after
+    const edit = diffEdit(normBefore, normAfter)
     if (plugins.decorations.length) plugins.remapDecorations(documentId, edit)
     if (dhivehiDecorations.length) dhivehiDecorations = remapRanges(dhivehiDecorations, edit)
   }
@@ -410,11 +490,17 @@
 
   function acceptInput(text: string, meta?: DocEditMeta) {
     if (!editing) return
+    const oldStart = editing.start
+    const oldEnd = editing.end
     const padding = text ? editing.padding : undefined
-    const start = editing.start + (padding?.before.length ?? 0)
+    const start = oldStart + (padding?.before.length ?? 0)
+    const padAfterLen = padding?.after.length ?? 0
     const next = prefix + (padding?.before ?? '') + text + (padding?.after ?? '') + suffix
     if (text || !editing.padding) editing = { start, end: start + text.length }
-    updateDocument(next, meta)
+    const bodyEdit = !documentText.includes('\r')
+      ? { start: oldStart, oldEnd, newEnd: start + text.length + padAfterLen }
+      : undefined
+    updateDocument(next, bodyEdit ? { ...meta, bodyEdit } : meta)
   }
 
   function startEmptyBlock(offset = body.length) {
@@ -489,7 +575,10 @@
   }
 
   async function tab(shift: boolean) {
-    const read = () => tabKey({ text: canvas.value, start: canvas.selectionStart, end: canvas.selectionEnd, shift, composing })
+    const read = () => {
+      const sel = canvas.selectionSnapshot()
+      return tabKey({ text: canvas.value, start: sel.start, end: sel.end, shift, composing })
+    }
     let action = read()
     if ((action.kind === 'edit' || action.kind === 'indent') && editing && dialectOf(layout) !== 2) {
       const local = readSelection(canvas)
@@ -505,8 +594,9 @@
     else if (action.kind === 'indent' && editing) {
       const local = readSelection(canvas)
       const from = editing.start + local.start
-      const current = parseFloat(String(blockAttrs(body, editing.start).indent ?? '0'))
-      const unit = String(blockAttrs(body, editing.start).indent ?? '').endsWith('pt') ? current / 72 * 25.4 : current
+      const indentVal = String(blockAttrs(body, editing.start).indent ?? '')
+      const current = parseFloat(indentVal || '0')
+      const unit = indentVal.endsWith('pt') ? current / 72 * 25.4 : current
       const mm = Math.max(0, Math.round((unit + action.step * 12.7) * 10) / 10)
       const edit = setBlockAttrs(body, editing.start, { indent: mm ? mm + 'mm' : null })
       if (edit.body === body) return
@@ -578,7 +668,8 @@
 
   let formatAttrs = $derived.by(() => {
     if (!format) return {}
-    const own = blockAttrs(body, format.start)
+    const parsedDoc = !editing && richPage?.doc.dialect === 2 ? richPage.doc : undefined
+    const own = blockAttrs(body, format.start, parsedDoc)
     if (format.mode === 'block') return own
     const span = spanAt(body, format.start, format.end)
     return { ...Object.fromEntries(Object.entries(own).filter(([key]) => paragraphKeys.has(key))),
@@ -593,13 +684,14 @@
     if (!target || disabled) return
     const next = asRich([target.start, target.end])
     const [start, end] = next.offsets as [number, number]
-    const nextLayout = layoutPatch ? mergePatch(next.layout ?? {}, layoutPatch(blockAttrs(next.body, start))) : next.layout
+    const parsedDoc = !editing && richPage?.doc.dialect === 2 && next.body === body ? richPage.doc : undefined
+    const nextLayout = layoutPatch ? mergePatch(next.layout ?? {}, layoutPatch(blockAttrs(next.body, start, parsedDoc))) : next.layout
     if (target.mode === 'selection') {
       const edit = setSpanAttrs(next.body, start, end, patch)
       commit(edit.body, nextLayout)
       format = { ...target, start: edit.start, end: edit.end }
     } else {
-      const edit = setBlockAttrs(next.body, start, patch)
+      const edit = setBlockAttrs(next.body, start, patch, parsedDoc)
       commit(edit.body, nextLayout)
       const moved = edit.at <= start ? Math.max(edit.at, start + edit.delta) : start
       format = { ...target, start: moved, end: moved }
@@ -815,7 +907,8 @@
 
   function blockKey(event: KeyboardEvent) {
     if (!editing || event.shiftKey || event.altKey) return false
-    const { selectionStart: start, selectionEnd: end, value: text } = canvas
+    const { start, end } = canvas.selectionSnapshot()
+    const text = canvas.value
     if (start !== end) return false
     if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
       const up = event.key === 'ArrowUp'
@@ -880,8 +973,9 @@
     literalSlash = null
     const blockStart = editing?.start ?? 0
     const beforeCaret = lastCanvasCaret
-    const afterStart = canvas.selectionStart
-    const afterEnd = canvas.selectionEnd
+    const afterSel = canvas.selectionSnapshot()
+    const afterStart = afterSel.start
+    const afterEnd = afterSel.end
     const isDiscrete = inputType === 'insertFromPaste' || inputType === 'insertFromDrop'
     const isLineBreak = inputType === 'insertLineBreak' || inputType === 'insertParagraph'
     const key = isDiscrete ? ''
@@ -925,7 +1019,7 @@
   function refreshSuggester() {
     if (!plugins.suggesters.length) return closeSuggester()
     if (composing || disabled || slip || !editing || !canvas?.isConnected) return closeSuggester()
-    const { selectionStart: caret, selectionEnd: end } = canvas
+    const { start: caret, end } = canvas.selectionSnapshot()
     if (caret !== end) return closeSuggester()
     const context: SuggesterContext = { documentId, offset: editing.start + caret, before: canvas.value.slice(0, caret),
       blockStart: editing.start }
@@ -1022,8 +1116,11 @@
     })
   })
 
+  let cachedMergeFields: { key: string; fields: ReturnType<typeof extractDraftMergeFields> } | null = null
+
   function closeMergeSuggest() {
     mergeSuggestRequest++
+    cachedMergeFields = null
     if (mergeSuggest) mergeSuggest = null
   }
 
@@ -1055,7 +1152,7 @@
       })
   }
 
-  function buildMergeSuggestions(query: string): MergeSuggestItem[] {
+  function buildMergeSuggestions(query: string, triggerFrom?: number): MergeSuggestItem[] {
     const q = query.trim().toLowerCase()
     const seen = new Map<string, MergeSuggestItem>()
     for (const header of boundSheetHeaders ?? []) {
@@ -1064,7 +1161,14 @@
       const key = name.toLowerCase()
       if (!seen.has(key)) seen.set(key, { name, detail: 'Sheet column', icon: 'Sheet' })
     }
-    const draftFields = extractDraftMergeFields(body, layout ? JSON.stringify(layout) : null, resolvedDocumentDirection)
+    const cacheKey = `${documentId}:${editSession}:${triggerFrom ?? -1}:${layoutKey}:${resolvedDocumentDirection}`
+    let draftFields: ReturnType<typeof extractDraftMergeFields>
+    if (cachedMergeFields && cachedMergeFields.key === cacheKey) {
+      draftFields = cachedMergeFields.fields
+    } else {
+      draftFields = extractDraftMergeFields(body, layoutKey === 'null' ? null : layoutKey, resolvedDocumentDirection)
+      cachedMergeFields = { key: cacheKey, fields: draftFields }
+    }
     for (const field of draftFields) {
       const name = field.name.trim()
       if (!name) continue
@@ -1084,7 +1188,7 @@
     if (composing || disabled || slip || !editing || !canvas?.isConnected) {
       return closeMergeSuggest()
     }
-    const { selectionStart: caret, selectionEnd: end } = canvas
+    const { start: caret, end } = canvas.selectionSnapshot()
     if (caret !== end) return closeMergeSuggest()
     const trigger = detectMergeTrigger(canvas.value, caret)
     if (!trigger) {
@@ -1096,7 +1200,7 @@
     }
     mergeSuggestDismissed = null
     ensureBoundSheetHeaders()
-    const items = buildMergeSuggestions(trigger.query)
+    const items = buildMergeSuggestions(trigger.query, trigger.from)
     if (!items.length) return closeMergeSuggest()
     const request = ++mergeSuggestRequest
     const session = editSession
@@ -1121,7 +1225,7 @@
       closeMergeSuggest()
       return
     }
-    const { selectionStart: caret, selectionEnd: end } = canvas
+    const { start: caret, end } = canvas.selectionSnapshot()
     if (caret !== end || !detectMergeTrigger(canvas.value, caret)) {
       closeMergeSuggest()
       return
@@ -1265,7 +1369,7 @@
   // A rendered selection can enter the same block editor used by keyboard shortcuts.
   // Never apply block markers across layout attributes or separate table cells.
   const selectedBlock = $derived(!editing && pageRange?.body === body
-    ? blocks.find(block => block && block.start <= pageRange!.start && block.end >= pageRange!.end)
+    ? previousBlocks.find(block => block.start <= pageRange!.start && block.end >= pageRange!.end)
     : null)
   const canFormat = $derived(!disabled && !composing && !slip && !importingMedia &&
     (editing ? !!canvas && !tableEditing : !!selectedBlock || !body))
@@ -1626,13 +1730,12 @@
     event.preventDefault()
     if (event.repeat || slip) return
     if (target === canvas?.node) return openFromCanvas()
-    const all = blocks.filter(item => item !== null)
     const start = Number(target.closest<HTMLElement>('.writing-preview[data-block-start]')?.dataset.blockStart
       ?? pageSelection?.block ?? NaN)
     const remembered = lastSelection
-    const block = all.find(item => item.start === start)
-      ?? (editing && canvas?.isConnected ? undefined : all.find(item => remembered?.body === body
-        && item.start <= remembered.start && item.end >= remembered.start) ?? all[0])
+    const block = (Number.isFinite(start) ? findBlockByStart(start) : null)
+      ?? (editing && canvas?.isConnected ? undefined : previousBlocks.find(item => remembered?.body === body
+        && item.start <= remembered.start && item.end >= remembered.start) ?? previousBlocks[0] ?? (nextBlocks[0] ? { ...nextBlocks[0], start: nextBlocks[0].start + tailOffset, end: nextBlocks[0].end + tailOffset } : undefined))
     if (block) openFromBlock(block)
     else if (editing && canvas?.isConnected) openFromCanvas()
     else openSlip({ kind: 'line', start: body.length, end: body.length, caret: body.length })
@@ -1768,11 +1871,12 @@
   }
 
   function positionBubble() {
-    const start = canvas?.selectionStart
-    const end = canvas?.selectionEnd
+    const sel = canvas?.selectionSnapshot()
+    const start = sel?.start
+    const end = sel?.end
     const focus = document.activeElement
     if (!canvas?.isConnected || disabled || composing || importingMedia || slip
-        || (focus !== canvas?.node && !bubble?.contains(focus)) || start === end) {
+        || (focus !== canvas?.node && !bubble?.contains(focus)) || start === end || start === undefined || end === undefined) {
       anchor = null
       selectionTop = null
       return
@@ -1801,8 +1905,8 @@
   // rendered text differs from its Markdown, so an end that cannot be found
   // widens to the edge of its block.
   function readPageRange(range: Range, first: HTMLElement, last: HTMLElement) {
-    const from = blocks.find(item => item?.start === Number(first.dataset.blockStart))
-    const to = blocks.find(item => item?.start === Number(last.dataset.blockStart))
+    const from = findBlockByStart(Number(first.dataset.blockStart))
+    const to = findBlockByStart(Number(last.dataset.blockStart))
     if (!from || !to) return null
     const head = document.createRange()
     head.setStart(range.startContainer, range.startOffset)
@@ -1830,7 +1934,7 @@
         ? readPageRange(range, element, last) : null
       if (element && element === last && writingBody.contains(element)) {
         const start = Number(element.dataset.blockStart)
-        const block = blocks.find(item => item?.start === start)
+        const block = findBlockByStart(start)
         const found = block ? locateSelection(block.raw, selection.toString()) : null
         const rect = range.getClientRects()[0]
         if (found && rect) {
@@ -2506,7 +2610,7 @@
   }
 
   async function showHover(element: HTMLElement, x: number, y: number, linkTarget?: string, dictionaryLookup = false) {
-    const block = blocks.find(item => item?.start === Number(element.dataset.blockStart))
+    const block = findBlockByStart(Number(element.dataset.blockStart))
     if (!block || !element.isConnected) return
     let offset = block.start
     let word = ''
@@ -2587,13 +2691,21 @@
   // A fold is remembered by the text of the block it folds under, so it
   // holds while the writer edits elsewhere. Folding hides text on screen only.
   let folded = $state.raw<ReadonlySet<string>>(new Set())
-  const foldId = (fold: PlacedFold) => fold.pluginId + '\n' + (blocks.find(item => item?.start === fold.headStart)?.raw ?? '')
+  const foldId = (fold: PlacedFold) => fold.pluginId + '\n' + (findBlockByStart(fold.headStart)?.raw ?? '')
   let closedFolds = $derived(folded.size ? margin.folds.filter(fold => folded.has(foldId(fold))) : [])
   /** Block starts hidden by a closed fold. */
   let foldedBlocks = $derived.by(() => {
     const hidden = new Set<number>()
+    if (!closedFolds.length) return hidden
     for (const fold of closedFolds) {
-      for (const block of blocks) if (block && block.start > fold.headStart && block.end <= fold.end) hidden.add(block.start)
+      for (let i = 0; i < stableBlocks.length; i++) {
+        const block = stableBlocks[i]
+        if (!block) continue
+        const shift = blockShift(i)
+        const bStart = block.start + shift
+        const bEnd = block.end + shift
+        if (bStart > fold.headStart && bEnd <= fold.end) hidden.add(bStart)
+      }
     }
     return hidden
   })
@@ -2615,7 +2727,16 @@
     folded = next
   }
 
-  const foldCount = (fold: PlacedFold) => blocks.filter(item => item && item.start > fold.headStart && item.end <= fold.end).length
+  const foldCount = (fold: PlacedFold) => {
+    let count = 0
+    for (let i = 0; i < stableBlocks.length; i++) {
+      const item = stableBlocks[i]
+      if (!item) continue
+      const shift = blockShift(i)
+      if (item.start + shift > fold.headStart && item.end + shift <= fold.end) count++
+    }
+    return count
+  }
 
   // Plugin decorations on the open document: a subtle underline on the
   // decorated words (CSS highlights, so the rendered HTML is never changed)
@@ -2689,11 +2810,51 @@
       : []),
   ])
   let diagnostic = $state<number | null>(null)
+  const emptyDecorations: PlacedDecoration[] = []
 
-  function blockDecorations(block: BlockRange): PlacedDecoration[] {
-    return decorations.filter(item => item.start === item.end
-      ? item.start >= block.start && item.start <= block.end
-      : item.start < block.end && item.end > block.start)
+  // O(B + D log D) sweep-line index mapping each block slot to its overlapping decorations.
+  const decorationsBySlot = $derived.by(() => {
+    const bySlot = new Map<number, PlacedDecoration[]>()
+    if (!decorations.length) return bySlot
+    const sorted = decorations.length > 1
+      ? [...decorations].sort((a, b) => a.start - b.start || a.end - b.end)
+      : decorations
+    let cursor = 0
+    const active: PlacedDecoration[] = []
+    for (let i = 0; i < stableBlocks.length; i++) {
+      const b = stableBlocks[i]
+      if (!b) continue
+      const shift = blockShift(i)
+      const bStart = b.start + shift
+      const bEnd = b.end + shift
+      let write = 0
+      for (let k = 0; k < active.length; k++) {
+        const item = active[k]!
+        if (item.start === item.end ? item.start >= bStart : item.end > bStart) active[write++] = item
+      }
+      active.length = write
+      while (cursor < sorted.length) {
+        const item = sorted[cursor]!
+        if (item.start > bEnd) break
+        cursor++
+        if (item.start === item.end ? item.start >= bStart : item.end > bStart) active.push(item)
+      }
+      if (!active.length) continue
+      let list: PlacedDecoration[] | undefined
+      for (let k = 0; k < active.length; k++) {
+        const item = active[k]!
+        const hit = item.start === item.end
+          ? item.start >= bStart && item.start <= bEnd
+          : item.start < bEnd && item.end > bStart
+        if (hit) (list ??= []).push(item)
+      }
+      if (list) bySlot.set(i, list)
+    }
+    return bySlot
+  })
+
+  function blockDecorations(slot: number): PlacedDecoration[] {
+    return decorationsBySlot.get(slot) ?? emptyDecorations
   }
 
   function topSeverity(items: PlacedDecoration[]): Severity {
@@ -2734,12 +2895,16 @@
     for (const name of highlightNames) CSS.highlights.delete(name)
   }
 
-  // Finds a decorated stretch in the rendered text of its block: by aligning
-  // the Markdown source with the text it rendered to, or, where that does not
-  // hold, by looking for the same words.
-  function renderedRange(element: HTMLElement, raw: string, from: number, to: number) {
-    const { nodes, text } = renderedText(element)
-    const exact = renderedOffsets(alignSourceToText(raw, text), raw, text, from, to)
+  function renderedRangeFrom(
+    nodes: Text[],
+    lengths: number[],
+    text: string,
+    alignment: ReturnType<typeof alignSourceToText>,
+    raw: string,
+    from: number,
+    to: number,
+  ) {
+    const exact = renderedOffsets(alignment, raw, text, from, to)
     let index = exact?.start ?? -1
     let length = exact ? exact.end - exact.start : 0
     if (!exact) {
@@ -2757,7 +2922,6 @@
       length = needle.length
     }
     if (index < 0 || !length) return null
-    const lengths = nodes.map(node => node.data.length)
     const start = locateInNodes(lengths, index)
     const end = locateInNodes(lengths, index + length, true)
     if (!start || !end) return null
@@ -2770,13 +2934,23 @@
   function paintHighlights() {
     if (typeof CSS === 'undefined' || !('highlights' in CSS) || typeof Highlight === 'undefined') return
     const groups: Record<Severity, Range[]> = { info: [], warning: [], error: [] }
-    for (const item of decorations) {
-      if (item.start === item.end) continue
-      const block = blocks.find(entry => entry && entry.start <= item.start && entry.end >= item.start)
+    for (const [slot, items] of decorationsBySlot) {
+      const block = stableBlocks[slot]
       if (!block) continue
-      const element = writingBody?.querySelector<HTMLElement>('.writing-preview[data-block-start="' + block.start + '"]')
-      const range = element && renderedRange(element, block.raw, item.start - block.start, Math.min(item.end, block.end) - block.start)
-      if (range) groups[item.severity].push(range)
+      const shift = blockShift(slot)
+      const bStart = block.start + shift
+      const bEnd = block.end + shift
+      const ranged = items.filter(item => item.start !== item.end && item.start >= bStart && item.start <= bEnd)
+      if (!ranged.length) continue
+      const element = writingBody?.querySelector<HTMLElement>('.writing-preview[data-block-start="' + bStart + '"]')
+      if (!element) continue
+      const { nodes, text } = renderedText(element)
+      const lengths = nodes.map(node => node.data.length)
+      const alignment = alignSourceToText(block.raw, text)
+      for (const item of ranged) {
+        const range = renderedRangeFrom(nodes, lengths, text, alignment, block.raw, item.start - bStart, Math.min(item.end, bEnd) - bStart)
+        if (range) groups[item.severity].push(range)
+      }
     }
     for (const severity of ['info', 'warning', 'error'] as const) {
       if (groups[severity].length) CSS.highlights.set('edzet-' + severity, new Highlight(...groups[severity]))
@@ -2784,10 +2958,21 @@
     }
   }
 
+  let highlightFrame = 0
   $effect(() => {
-    void [decorations, blocks]
-    if (!decorations.length) return clearHighlights()
-    void tick().then(paintHighlights)
+    void decorationsBySlot
+    if (!decorations.length) {
+      if (highlightFrame) { cancelAnimationFrame(highlightFrame); highlightFrame = 0 }
+      return clearHighlights()
+    }
+    if (highlightFrame) cancelAnimationFrame(highlightFrame)
+    highlightFrame = requestAnimationFrame(() => {
+      highlightFrame = 0
+      paintHighlights()
+    })
+    return () => {
+      if (highlightFrame) { cancelAnimationFrame(highlightFrame); highlightFrame = 0 }
+    }
   })
 
   $effect(() => {
@@ -3021,64 +3206,74 @@
   {/if}
 {/snippet}
 
-{#snippet content(block: MarkdownBlock, blockDirection: 'rtl' | 'ltr', live: boolean)}
+{#snippet content(block: MarkdownBlock, blockDirection: 'rtl' | 'ltr', live: boolean, slot: number)}
   {#if richPage && !block.block}
     <MarkdownContent text={block.raw} layout={layout} direction={blockDirection} vaultMedia />
   {:else}
+    {@const renderedHtml = richPage && block.block ? (void mathVersion, renderRichBlock(richPage, block.block, title)) : undefined}
     <MarkdownContent text={block.raw} token={richPage ? undefined : block.token} direction={blockDirection} vaultMedia
-      rendered={richPage && block.block ? renderRichBlock(richPage, block.block, title) : undefined}
-      place={{ documentId, start: block.start, end: block.end, updateSource: live ? next => updateFence(block, next) : undefined }} />
+      rendered={renderedHtml}
+      place={{
+        documentId,
+        get start() { return block.start + blockShift(slot) },
+        get end() { return block.end + blockShift(slot) },
+        updateSource: live ? next => updateFence(blockRangeAt(slot, block), next) : undefined,
+      }} />
   {/if}
 {/snippet}
 
 {#snippet pageBlock(index: number)}
-  {@const block = blocks[index]}
+  {@const block = stableBlocks[index]}
   {#if index === slipIndex}{@render slipSurface()}{/if}
   {#if block}
+    {@const shift = blockShift(index)}
+    {@const blockStart = block.start + shift}
+    {@const blockEnd = block.end + shift}
     {@const blockDirection = explicitDirection === 'auto'
-      ? (detectBlockDirection(block.raw) ?? resolvedDocumentDirection)
+      ? (cachedBlockDirection(block) ?? resolvedDocumentDirection)
       : explicitDirection}
-    {#if slip && slip.block === block.start && slip.source === body}
+    {#if slip && slip.block === blockStart && slip.source === body}
       <!-- The text the open slip works on. Its diff shows here, in the page. -->
       {@const targetMode = glow.blocks.get(aiBlockKey(block.raw)) ?? (slipBusy ? 'read' : undefined)}
       <div class="writing-preview writing-target" class:ai-glow={!!targetMode} data-ai={targetMode}
-        data-block-start={block.start} data-block={blockKind(block.token)}>
+        data-block-start={blockStart} data-block={blockKind(block.token)}>
         {#if slip.inBlock && (reviewParts || slip.kind === 'selection')}
-          <div class="target-text" dir={blockDirection}>{body.slice(block.start, slip.scope.start)}{#if reviewParts}{#each reviewParts as part}{#if 'del' in part}{@const kept = !!slipReview?.kept[part.index]}<span class="change" class:added={!part.del} role="button" tabindex="0" aria-pressed={kept}
+          <div class="target-text" dir={blockDirection}>{body.slice(blockStart, slip.scope.start)}{#if reviewParts}{#each reviewParts as part}{#if 'del' in part}{@const kept = !!slipReview?.kept[part.index]}<span class="change" class:added={!part.del} role="button" tabindex="0" aria-pressed={kept}
             aria-label={(part.del ? 'Replace “' + part.del + '” with “' + part.ins + '”. ' : 'Add “' + part.ins + '”. ') + (kept ? 'Kept' : 'Reverted') + '. Press to toggle.'}
             onclick={() => slipView?.toggle(part.index)} onkeydown={event => {
               if ((event.key === 'Enter' || event.key === ' ') && !event.isComposing && !event.metaKey && !event.ctrlKey) {
                 event.preventDefault()
                 slipView?.toggle(part.index)
               }
-            }}><del>{part.del}</del><ins>{part.ins}</ins></span>{:else}{part.text}{/if}{/each}{:else}<mark>{slip.scope.text}</mark>{/if}{body.slice(slip.scope.end, block.end)}</div>
+            }}><del>{part.del}</del><ins>{part.ins}</ins></span>{:else}{part.text}{/if}{/each}{:else}<mark>{slip.scope.text}</mark>{/if}{body.slice(slip.scope.end, blockEnd)}</div>
         {:else}
-          {@render content(block, blockDirection, false)}
+          {@render content(block, blockDirection, false, index)}
         {/if}
       </div>
     {:else}
-      {@const selected = pageSelection?.block === block.start ? pageSelection : null}
+      {@const selected = pageSelection?.block === blockStart ? pageSelection : null}
       {@const aiMode = glow.blocks.get(aiBlockKey(block.raw))}
+      {@const range = { start: blockStart, end: blockEnd }}
       <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions (The group supports Enter and Space to edit while preserving interactive Markdown descendants.) -->
-      <div class="writing-preview" class:ai-glow={!!aiMode} class:folded={foldedBlocks.has(block.start)}
+      <div class="writing-preview" class:ai-glow={!!aiMode} class:folded={foldedBlocks.has(blockStart)}
         data-ai={aiMode} aria-busy={aiMode ? 'true' : undefined}
-        data-block-start={block.start} data-block={blockKind(block.token)} role="group" tabindex={disabled || slipBusy ? -1 : 0}
+        data-block-start={blockStart} data-block={blockKind(block.token)} role="group" tabindex={disabled || slipBusy ? -1 : 0}
         aria-label={t('editBlock')} onpointerdown={event => {
           if (editing && !interactive(event.target)) event.preventDefault()
         }}
-        onclick={event => clickBlock(event, block)} onkeydown={event => {
+        onclick={event => clickBlock(event, range)} onkeydown={event => {
           if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) {
             event.preventDefault()
-            void editBlock(block, block.raw.length)
+            void editBlock(range, block.raw.length)
           }
-        }} ondragover={dragOver} ondrop={event => void dropFiles(event, block)}>
-        {@render content(block, blockDirection, true)}
-        {@render mark(!!selected, selected?.top ?? null, false, () => openFromBlock(block))}
-        {#if decorations.length}{@render notes(block, blockDecorations(block))}{/if}
-        {#if margin.markers.length || margin.folds.length}{@render gutter(block)}{/if}
+        }} ondragover={dragOver} ondrop={event => void dropFiles(event, range)}>
+        {@render content(block, blockDirection, true, index)}
+        {@render mark(!!selected, selected?.top ?? null, false, () => openFromBlock({ ...range, raw: block.raw }))}
+        {#if decorations.length}{@render notes(range, blockDecorations(index))}{/if}
+        {#if margin.markers.length || margin.folds.length}{@render gutter(range)}{/if}
       </div>
     {/if}
-    {#if slip?.block === block.start}{@render slipSurface()}{/if}
+    {#if slip?.block === blockStart}{@render slipSurface()}{/if}
   {:else}
     {@render activeBlock()}
   {/if}
@@ -3105,11 +3300,11 @@
     {/each}
     {#if editing && !holeBlock}{@render activeBlock()}{/if}
   {:else}
-    {#each blocks as block, index (block ? index : 'active-' + editSession)}
+    {#each stableBlocks as block, index (block ? index : 'active-' + editSession)}
       {@render pageBlock(index)}
     {/each}
   {/if}
-  {#if slipIndex === blocks.length}{@render slipSurface()}{/if}
+  {#if slipIndex === stableBlocks.length}{@render slipSurface()}{/if}
   <button class="writing-append ghost" type="button" aria-label={t('appendBlock')}
     disabled={disabled || slipBusy} onclick={() => void startEmptyBlock()}
     ondragover={dragOver} ondrop={event => void dropFiles(event, undefined, true)}></button>

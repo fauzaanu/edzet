@@ -170,6 +170,11 @@ export function thaanaRuns(s: string): [number, number][] {
         end = j
         continue
       }
+      if (r2 < 0x80) {
+        if ((r2 >= 0x30 && r2 <= 0x39) || (r2 >= 0x41 && r2 <= 0x5a) || (r2 >= 0x61 && r2 <= 0x7a)) break
+        j += 1
+        continue
+      }
       if (letterOrDigit.test(String.fromCodePoint(r2))) break
       j += size2
     }
@@ -884,6 +889,23 @@ export function renderHTML(r: Resolved, opts: HTMLOptions = {}): { html: string;
   w.blocks(doc.blocks, '')
   w.footnotes()
   if (opts.bands) w.band(doc.layout.footers, 'footer')
+  w.out += '</div>\n'
+  return { html: w.out, warnings: w.warnings }
+}
+
+/** Renders a single contents block (`toc`, `listOf`, or `index`) without rendering the full document HTML. */
+export function renderContentsBlock(r: Resolved, block: Block, opts: HTMLOptions = {}): { html: string; warnings: Warning[] } {
+  const w = new HTMLWriter(r, opts)
+  const doc = r.doc
+  if (block.kind === 'toc') {
+    let n = 0
+    eachBlock(doc.blocks, (b) => {
+      if (b.kind === 'heading' && !b.id) w.headingID.set(b, 'ez-h-' + ++n)
+    })
+  }
+  const dir = doc.direction === 'rtl' || doc.direction === 'ltr' ? doc.direction : ''
+  w.out += openTag('div', [['class', 'ez-doc'], ['dir', dir]]) + '\n'
+  w.block(block, '')
   w.out += '</div>\n'
   return { html: w.out, warnings: w.warnings }
 }

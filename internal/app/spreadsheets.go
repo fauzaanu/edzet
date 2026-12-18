@@ -107,13 +107,9 @@ func workbookDocument(doc model.Document, wb *spreadsheets.Workbook) WorkbookDoc
 }
 
 func storedWorkbook(wb *spreadsheets.Workbook) (string, error) {
-	wb.Normalize()
-	if err := wb.Validate(); err != nil {
-		return "", invalid("%s", err)
-	}
-	stored, err := spreadsheets.Stored(wb)
+	stored, err := spreadsheets.StoredValidated(wb)
 	if err != nil {
-		return "", err
+		return "", invalid("%s", err)
 	}
 	if len(stored) > MaxSpreadsheetBytes {
 		return "", invalid("the workbook exceeds 32 MiB")
@@ -211,25 +207,35 @@ func (w *Workspace) SaveWorkbook(ctx context.Context, id string, version int, wb
 	if wb == nil {
 		return WorkbookSaved{}, invalid("workbook is required")
 	}
-	doc, current, err := w.spreadsheet(ctx, id)
+	if strings.TrimSpace(id) == "" {
+		return WorkbookSaved{}, invalid("spreadsheet id is required")
+	}
+	doc, err := w.GetDocument(ctx, id)
 	if err != nil {
 		return WorkbookSaved{}, err
+	}
+	if doc.Kind != model.DocumentSpreadsheet {
+		return WorkbookSaved{}, notSpreadsheet()
 	}
 	if doc.Version != version {
 		return WorkbookSaved{}, &model.Error{Code: model.ErrConflict, Message: "the spreadsheet changed since it was opened"}
 	}
+	meta, _ := spreadsheets.SplitStored(doc.Body)
 	// Validate the saved revision too. A replacement from an older client
 	// can omit every chart field that would otherwise trigger the guard.
-	if err := current.CheckChartVersions(); err != nil {
+	if err := meta.CheckChartVersions(); err != nil {
 		return WorkbookSaved{}, invalid("%s", err)
 	}
 	if wb.Extra == nil {
-		wb.Extra = current.Extra
+		wb.Extra = meta.Extra
 	}
 	for _, sheet := range wb.Sheets {
 		if sheet != nil && sheet.Extra == nil {
-			if saved, _ := current.Sheet(sheet.Name); saved != nil {
-				sheet.Extra = saved.Extra
+			for _, saved := range meta.Sheets {
+				if strings.EqualFold(saved.Name, sheet.Name) {
+					sheet.Extra = saved.Extra
+					break
+				}
 			}
 		}
 	}
@@ -469,10 +475,10 @@ const MaxSpreadsheetImport = 32 << 20
 // ImportSpreadsheet creates a spreadsheet from CSV, TSV or XLSX bytes in the
 // open vault's root or one of its folders.
 func (w *Workspace) ImportSpreadsheet(ctx context.Context, folderID, filename string, data []byte) (WorkbookDocument, error) {
-	return w.importSpreadsheet(ctx, "", folderID, filename, data)
+	return w.importSpreadsheet(ctx, "", folderID, filename, data, false)
 }
 
-func (w *Workspace) importSpreadsheet(ctx context.Context, project, folderID, filename string, data []byte) (WorkbookDocument, error) {
+func (w *Workspace) importSpreadsheet(ctx context.Context, project, folderID, filename string, data []byte, allowChartLoss bool) (WorkbookDocument, error) {
 	if len(data) > MaxSpreadsheetImport {
 		return WorkbookDocument{}, invalid("the file exceeds 32 MiB")
 	}
@@ -506,7 +512,12 @@ func (w *Workspace) importSpreadsheet(ctx context.Context, project, folderID, fi
 		wb = &spreadsheets.Workbook{Sheets: []*spreadsheets.Sheet{sheet}}
 	case ".xlsx":
 		var err error
-		if wb, err = spreadsheets.ReadXLSX(data); err != nil {
+		if allowChartLoss {
+			wb, _, err = spreadsheets.ReadXLSXWithReport(data)
+		} else {
+			wb, err = spreadsheets.ReadXLSX(data)
+		}
+		if err != nil {
 			return WorkbookDocument{}, invalid("could not import %s: %s", filepath.Base(filename), err)
 		}
 	default:

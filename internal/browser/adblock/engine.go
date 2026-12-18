@@ -443,6 +443,200 @@ func (e *Engine) Stats() EngineStats {
 	return stats
 }
 
+// ContentBlockerParty specifies first-party vs third-party load matching for
+// exported content-blocker rules.
+type ContentBlockerParty string
+
+const (
+	ContentBlockerPartyAny   ContentBlockerParty = ""
+	ContentBlockerPartyFirst ContentBlockerParty = "first-party"
+	ContentBlockerPartyThird ContentBlockerParty = "third-party"
+)
+
+// ContentBlockerRule represents a structured network block or exception rule
+// exported from Engine for native content-blocker compilation (e.g., WebKit
+// WKContentRuleList).
+type ContentBlockerRule struct {
+	Domain        string              `json:"domain,omitempty"`
+	Segments      []string            `json:"segments,omitempty"`
+	AnchorStart   bool                `json:"anchorStart,omitempty"`
+	AnchorEnd     bool                `json:"anchorEnd,omitempty"`
+	DomainAnchor  bool                `json:"domainAnchor,omitempty"`
+	MatchCase     bool                `json:"matchCase,omitempty"`
+	Party         ContentBlockerParty `json:"party,omitempty"`
+	ResourceTypes []string            `json:"resourceTypes,omitempty"`
+	IfDomains     []string            `json:"ifDomains,omitempty"`
+	UnlessDomains []string            `json:"unlessDomains,omitempty"`
+	IsException   bool                `json:"isException,omitempty"`
+}
+
+// ContentBlockerSnapshot is a deterministic, sorted, read-only export of
+// Engine's network block/exception rules and user allowlist domains.
+type ContentBlockerSnapshot struct {
+	Enabled           bool                 `json:"enabled"`
+	Allowlist         []string             `json:"allowlist"`
+	PlainBlockDomains []string             `json:"plainBlockDomains"`
+	PlainAllowDomains []string             `json:"plainAllowDomains"`
+	BlockRules        []ContentBlockerRule `json:"blockRules"`
+	AllowRules        []ContentBlockerRule `json:"allowRules"`
+	DocAllowDomains   []string             `json:"docAllowDomains,omitempty"`
+}
+
+// SnapshotForContentBlocker returns a deterministic, read-only snapshot of
+// active network block rules, exception rules, and user allowlist domains so
+// native content blockers (such as macOS WebKit WKContentRuleList) can compile
+// them without duplicating filter-list parsing.
+func (e *Engine) SnapshotForContentBlocker() ContentBlockerSnapshot {
+	snap := ContentBlockerSnapshot{
+		Allowlist:         []string{},
+		PlainBlockDomains: []string{},
+		PlainAllowDomains: []string{},
+		BlockRules:        []ContentBlockerRule{},
+		AllowRules:        []ContentBlockerRule{},
+	}
+	if e == nil {
+		return snap
+	}
+	snap.Enabled = e.enabled.Load()
+	snap.Allowlist = e.Allowlist()
+
+	rs := e.rules.Load()
+	if rs == nil {
+		return snap
+	}
+
+	snap.PlainBlockDomains = sortedMapKeys(rs.plainBlockDomains)
+	snap.PlainAllowDomains = sortedMapKeys(rs.plainAllowDomains)
+
+	if len(rs.docAllowDomains) > 0 {
+		docDomains := make([]string, 0, len(rs.docAllowDomains))
+		for d := range rs.docAllowDomains {
+			docDomains = append(docDomains, d)
+		}
+		sort.Strings(docDomains)
+		snap.DocAllowDomains = docDomains
+	}
+
+	snap.BlockRules = exportNetworkRules(rs.optBlockDomains, rs.patternBlock.rules, false)
+	snap.AllowRules = exportNetworkRules(rs.optAllowDomains, rs.patternAllow.rules, true)
+	return snap
+}
+
+func sortedMapKeys(m map[string]struct{}) []string {
+	if len(m) == 0 {
+		return []string{}
+	}
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func exportNetworkRules(optByDomain map[string][]networkRule, patterns []networkRule, isException bool) []ContentBlockerRule {
+	total := len(patterns)
+	for _, list := range optByDomain {
+		total += len(list)
+	}
+	if total == 0 {
+		return []ContentBlockerRule{}
+	}
+	out := make([]ContentBlockerRule, 0, total)
+
+	if len(optByDomain) > 0 {
+		domains := make([]string, 0, len(optByDomain))
+		for d := range optByDomain {
+			domains = append(domains, d)
+		}
+		sort.Strings(domains)
+		for _, d := range domains {
+			for _, r := range optByDomain[d] {
+				out = append(out, toContentBlockerRule(d, r, isException))
+			}
+		}
+	}
+	for _, r := range patterns {
+		out = append(out, toContentBlockerRule("", r, isException))
+	}
+	return out
+}
+
+func toContentBlockerRule(domain string, r networkRule, isException bool) ContentBlockerRule {
+	var party ContentBlockerParty
+	switch r.party {
+	case partyFirst:
+		party = ContentBlockerPartyFirst
+	case partyThird:
+		party = ContentBlockerPartyThird
+	}
+
+	var segs []string
+	if len(r.segments) > 0 {
+		segs = append([]string(nil), r.segments...)
+	}
+	var ifDomains, unlessDomains []string
+	if len(r.domains.include) > 0 {
+		ifDomains = append([]string(nil), r.domains.include...)
+		sort.Strings(ifDomains)
+	}
+	if len(r.domains.exclude) > 0 {
+		unlessDomains = append([]string(nil), r.domains.exclude...)
+		sort.Strings(unlessDomains)
+	}
+
+	return ContentBlockerRule{
+		Domain:        domain,
+		Segments:      segs,
+		AnchorStart:   r.anchorStart,
+		AnchorEnd:     r.anchorEnd,
+		DomainAnchor:  r.domainAnchor,
+		MatchCase:     r.matchCase,
+		Party:         party,
+		ResourceTypes: exportResourceTypes(r.includeTypes, r.excludeTypes),
+		IfDomains:     ifDomains,
+		UnlessDomains: unlessDomains,
+		IsException:   isException,
+	}
+}
+
+func exportResourceTypes(include, exclude resourceTypeMask) []string {
+	if include == 0 && exclude == 0 {
+		return nil
+	}
+	effective := include
+	if effective == 0 {
+		effective = resAllSubresources
+	}
+	effective &^= exclude
+	effective &^= resDocument
+	if effective == 0 || effective == resAllSubresources {
+		return nil
+	}
+
+	type mapping struct {
+		mask resourceTypeMask
+		name string
+	}
+	mappings := []mapping{
+		{resScript, "script"},
+		{resImage, "image"},
+		{resStylesheet, "style-sheet"},
+		{resSubdocument, "document"},
+		{resMedia, "media"},
+		{resFont, "font"},
+		{resPing, "ping"},
+		{resXHR | resWebSocket | resObject | resOther, "raw"},
+	}
+	var out []string
+	for _, m := range mappings {
+		if (effective & m.mask) != 0 {
+			out = append(out, m.name)
+		}
+	}
+	return out
+}
+
 // LoadFromDir loads all regular top-level *.txt filter files safely from dir
 // using os.Root confinement (rejecting symlinks, traversal, and oversized files),
 // merges them with Edzet's built-in defaults, and atomically swaps the compiled

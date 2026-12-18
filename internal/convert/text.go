@@ -6,6 +6,7 @@ import (
 	stdhtml "html"
 	"strings"
 
+	"edzet/internal/model"
 	"edzet/internal/vault"
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/ast"
@@ -30,7 +31,7 @@ func textFile(filename string, data []byte) (vault.File, error) {
 	return vault.Parse(filename, data)
 }
 
-func setMetadata(file *vault.File, filename string) error {
+func setMetadata(file *vault.File, filename string, scripts *vault.ScriptCounts) error {
 	title := strings.TrimSpace(file.String("title"))
 	var counts vault.ScriptCounts
 	var fence byte
@@ -61,12 +62,26 @@ func setMetadata(file *vault.File, filename string) error {
 			(strings.HasPrefix(trimmed, "# ") || strings.HasPrefix(trimmed, "#\t")) {
 			title = headingTitle(trimmed)
 		}
-		counts.Add(line)
+		if scripts == nil {
+			counts.Add(line)
+		}
 	}
 	if title == "" {
 		title = file.Title(filename)
 	}
+	if scripts != nil {
+		counts = *scripts
+	}
 	lang, dir := counts.Language()
+	if scripts != nil {
+		// The editor reads direction, while Markdown metadata also exposes dir.
+		// An explicit section direction takes precedence over script counts.
+		if direction := file.Direction(); direction != model.DirectionAuto {
+			dir = string(direction)
+		} else if err := file.SetDirection(model.DocumentDirection(dir)); err != nil {
+			return err
+		}
+	}
 	for _, field := range []struct{ key, value string }{{"title", title}, {"lang", lang}, {"dir", dir}} {
 		if err := file.Set(field.key, field.value); err != nil {
 			return err

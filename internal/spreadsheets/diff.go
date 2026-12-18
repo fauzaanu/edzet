@@ -32,21 +32,22 @@ func BuildPreview(wb *Workbook, maxRows, maxCols int) *model.WorkbookPreview {
 		if sheet == nil {
 			continue
 		}
-		rows, cols := sheet.Bounds()
+		sheetIdx := eval.index(idx)
+		rows, cols := sheetIdx.rows, sheetIdx.cols
 		cappedRows := min(rows, maxRows)
 		cappedCols := min(cols, maxCols)
 		truncated := rows > maxRows || cols > maxCols
 
 		previewRows := make([][]string, cappedRows)
 		for r := 0; r < cappedRows; r++ {
-			line := make([]string, cappedCols)
-			for c := 0; c < cappedCols; c++ {
-				cell := Cell{Row: r, Col: c}
-				if raw := sheet.Cells[cell.String()]; raw != "" {
-					line[c] = eval.Value(idx, cell).String()
+			previewRows[r] = make([]string, cappedCols)
+		}
+		if cappedRows > 0 && cappedCols > 0 {
+			for _, cell := range sheetIdx.rowSlice(0, cappedRows-1) {
+				if cell.Col < cappedCols {
+					previewRows[cell.Row][cell.Col] = eval.Value(idx, cell).String()
 				}
 			}
-			previewRows[r] = line
 		}
 		sheets = append(sheets, model.SheetPreviewItem{
 			Name:        sheet.Name,

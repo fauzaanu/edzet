@@ -12,6 +12,7 @@ type RevisionPreview struct {
 	HTMLCSS   *string           `json:"htmlCss,omitempty"`
 	Deck      *DeckPreview      `json:"deck,omitempty"`
 	Workbook  *WorkbookPreview  `json:"workbook,omitempty"`
+	Canvas    *CanvasPreview    `json:"canvas,omitempty"`
 }
 
 // DeckPreview summarizes a presentation revision's theme and slides.
@@ -67,6 +68,7 @@ type RevisionDiff struct {
 	Doc              *DocumentDiff    `json:"doc,omitempty"`
 	Slides           *DeckDiff        `json:"slides,omitempty"`
 	Spreadsheet      *SpreadsheetDiff `json:"spreadsheet,omitempty"`
+	Canvas           *CanvasDiff      `json:"canvas,omitempty"`
 }
 
 // DocumentDiff holds Markdown document bodies and line-level diff stats.
@@ -151,4 +153,35 @@ type CellDiffItem struct {
 	Before  string `json:"before"`
 	After   string `json:"after"`
 	Kind    string `json:"kind"` // value, formula, cleared
+}
+
+// CanvasPreview is a bounded summary of a canvas revision.
+type CanvasPreview struct {
+	SchemaVersion  int            `json:"schemaVersion"`
+	ObjectCount    int            `json:"objectCount"`
+	CountsByType   map[string]int `json:"countsByType"`
+	ReadOnly       bool           `json:"readOnly,omitempty"`
+	ReadOnlyReason string         `json:"readOnlyReason,omitempty"`
+	Corrupt        bool           `json:"corrupt,omitempty"`
+	Samples        []string       `json:"samples,omitempty"`
+}
+
+// CanvasDiff holds a structured, bounded comparison between two canvas revisions.
+type CanvasDiff struct {
+	FromObjectCount int              `json:"fromObjectCount"`
+	ToObjectCount   int              `json:"toObjectCount"`
+	AddedCount      int              `json:"addedCount"`
+	RemovedCount    int              `json:"removedCount"`
+	ModifiedCount   int              `json:"modifiedCount"`
+	UnchangedCount  int              `json:"unchangedCount"`
+	Truncated       bool             `json:"truncated,omitempty"`
+	Items           []CanvasDiffItem `json:"items"`
+}
+
+// CanvasDiffItem describes one changed object in a canvas comparison.
+type CanvasDiffItem struct {
+	ID      string `json:"id"`
+	Type    string `json:"type"`
+	Status  string `json:"status"` // added, removed, modified
+	Summary string `json:"summary,omitempty"`
 }

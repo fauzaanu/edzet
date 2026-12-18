@@ -97,7 +97,7 @@ class Presence {
         documentId: id, focus: target.item && { key, runId: event.runId ?? '', item: target.item } })
       if (isBrowser) {
         // The browser activation event owns the actual tab and native view.
-        if (event.toolName !== 'edzet_browser_status') {
+        if (event.toolName !== 'edzet_browser_status' && event.toolName !== 'edzet_browser_engines') {
           this.latestTarget = key
           this.request = null
         }
@@ -136,6 +136,20 @@ class Presence {
   focus(documentId: string | undefined): Focus | undefined {
     if (!documentId) return
     return this.actions.filter(action => action.documentId === documentId).at(-1)?.focus
+  }
+
+  /** Directs an open presentation, spreadsheet, or canvas view to reveal a specific target without AI glow. */
+  revealItem(projectId: string, documentId: string, item: ItemRef) {
+    if (!projectId || !documentId) return
+    const key = 'reveal:' + documentId + ':' + Date.now() + ':' + Math.random().toString(36).slice(2, 6)
+    this.actions.push({
+      key,
+      projectId,
+      documentId,
+      until: Date.now() + MIN_VISIBLE_MS,
+      focus: { key, runId: '', item },
+    })
+    this.schedule()
   }
 
   /** Slides or sheets glowing in an open item right now. */

@@ -102,8 +102,8 @@ func mergeProps(dst Props, src Props) {
 	}
 }
 
-// splitFont turns "font" into the dvFont and enFont slots by coverage.
-func (r *resolver) splitFont(p Props) Props {
+// splitFontWithCoverage turns "font" into the dvFont and enFont slots by coverage.
+func splitFontWithCoverage(p Props, fonts map[string]FontCoverage) Props {
 	f, ok := p["font"].(string)
 	if !ok {
 		return p
@@ -111,7 +111,7 @@ func (r *resolver) splitFont(p Props) Props {
 	out := copyProps(p)
 	delete(out, "font")
 	dv, en := true, true
-	for family, cov := range r.base.Fonts {
+	for family, cov := range fonts {
 		if strings.EqualFold(family, f) {
 			if cov.Thaana && !cov.Latin {
 				en = false
@@ -128,6 +128,11 @@ func (r *resolver) splitFont(p Props) Props {
 		out["enFont"] = f
 	}
 	return out
+}
+
+// splitFont turns "font" into the dvFont and enFont slots by coverage.
+func (r *resolver) splitFont(p Props) Props {
+	return splitFontWithCoverage(p, r.base.Fonts)
 }
 
 func (r *resolver) buildStyles() {
@@ -335,11 +340,13 @@ func pickInheritable(p Props) Props {
 	return out
 }
 
+var headingStyleNames = [...]string{"", "Heading1", "Heading2", "Heading3", "Heading4", "Heading5", "Heading6"}
+
 func defaultStyle(b *Block) string {
 	switch b.Kind {
 	case KindHeading:
 		if b.Level >= 1 && b.Level <= 6 {
-			return fmt.Sprintf("Heading%d", b.Level)
+			return headingStyleNames[b.Level]
 		}
 	case KindCode:
 		return "Code"
@@ -367,13 +374,15 @@ func (r *Resolved) Block(b *Block) Props {
 // Run returns the effective run properties of an inline, given the path of
 // inline ancestors from the block down to (and including) the inline.
 func (r *Resolved) Run(b *Block, path []*Inline) Props {
-	out := Props{}
-	for k, v := range r.Block(b) {
-		if spec := findSpec("span", k); spec != nil {
+	load()
+	spanSpecs := specIndex["span"]
+	blockProps := r.Block(b)
+	out := make(Props, len(blockProps))
+	for k, v := range blockProps {
+		if spanSpecs[k] != nil {
 			out[k] = v
 		}
 	}
-	res := &resolver{base: r.base}
 	for _, node := range path {
 		switch node.Kind {
 		case InlineEmph:
@@ -386,13 +395,15 @@ func (r *Resolved) Run(b *Block, path []*Inline) Props {
 			if node.Style != "" {
 				if s := r.Styles[node.Style]; s != nil {
 					for k, v := range s.Chain {
-						if findSpec("span", k) != nil {
+						if spanSpecs[k] != nil {
 							out[k] = v
 						}
 					}
 				}
 			}
-			mergeProps(out, res.splitFont(node.Attrs))
+			if len(node.Attrs) > 0 {
+				mergeProps(out, splitFontWithCoverage(node.Attrs, r.base.Fonts))
+			}
 		}
 	}
 	return out

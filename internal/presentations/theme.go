@@ -170,6 +170,10 @@ func ResolveVariant(t Theme, variant string) ResolvedRoles {
 // ResolveSlideVariant resolves the effective variant for a slide, falling back
 // to its section's variant and then the theme's base roles.
 func ResolveSlideVariant(deck Deck, slide Slide) ResolvedRoles {
+	return resolveSlideVariantWith(deck, slide, ResolveTheme(deck.Settings.Theme))
+}
+
+func resolveSlideVariantWith(deck Deck, slide Slide, rt ResolvedTheme) ResolvedRoles {
 	variant := slide.Variant
 	if variant == "" && slide.Section != "" {
 		for _, sec := range deck.Settings.Sections {
@@ -179,7 +183,13 @@ func ResolveSlideVariant(deck Deck, slide Slide) ResolvedRoles {
 			}
 		}
 	}
-	return ResolveVariant(deck.Settings.Theme, variant)
+	if variant == "" || variant == "default" {
+		return rt.Roles
+	}
+	if r, ok := rt.Variants[variant]; ok {
+		return r
+	}
+	return rt.Roles
 }
 
 // ResolveColor resolves a hex color, a theme palette alias, or a semantic role

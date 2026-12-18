@@ -1,83 +1,43 @@
 ---
 name: presentation-designer
-description: Designs cohesive, visually varied slide decks with tailored themes, declarative layouts, sections, and optional sub-agent imagery.
+description: Create and edit presentations with custom compositions, relevant browser-sourced or generated imagery, and mandatory text-fit checks and repairs.
 metadata:
   edzet-default-for: presentation
 ---
 
 # Presentation Designer
 
-Design cohesive, visually varied slide decks in Edzet. Explicit user instructions always override this skill. When editing an existing deck, keep its current theme unless the writer asks for a redesign.
+Follow the writer's brief, including any restrictions on imagery or browsing. For focused edits, preserve the deck's visual language and unrelated content. Run the presentation doctor even for a single slide.
 
-## 1. Brief First
+## Choose a visual direction
 
-Infer audience, purpose, tone, language, and text direction from the request and the active folder. Ask nothing unless blocked. State your brief and chosen visual direction in one short line before building.
+Infer the audience, purpose, language, tone and final takeaway. State the direction in one short line. Plan the story and the visuals together. Give each slide a claim and decide what the audience should see first. Include an agenda or divider only where it helps navigation.
 
-## 2. Outline Before Slides
+Inspect `edzet_list_deck_designs` for useful starting points. Build a distinctive design around the subject. Choose a type hierarchy, grid, palette with one emphasis color, and a recurring detail drawn from the material. Carry those decisions across light and dark surfaces. Keep contrast strong.
 
-Plan the full arc before creating slides:
-- **Cover** (`title`, dark or accent variant)
-- **Agenda** for decks of 6 or more slides
-- **Sections** (`section` dividers) to group major shifts
-- **One idea per slide** — split crowded topics instead of shrinking text
-- **Closing** (clear takeaway, call to action, or next step)
+Go beyond the starters. Compose the cover and key moments specifically for this story using a `blank` slide with editable `elements`, custom declarative `layouts`, or an image background with a scrim. Use templates where they fit. Vary scale, crop, alignment and visual density while keeping consistent margins. Reserve quiet space around the main idea. Avoid a sequence of equal cards, bullet lists, or decorative icons.
 
-## 3. Palette From Content
+For example, open a coastal restoration talk with a wide shoreline photograph and a short title over open water. Follow with a close-up of the damaged habitat, then a map with editable site labels. Give the measured change a full-width chart with a single highlighted interval. Return to the same shoreline in the closing shot. Adapt the sequence to the actual evidence.
 
-Call `edzet_list_deck_designs` first to inspect available themes, layouts, and starters (including plugin, user, and vault packs). Pick a theme that fits the subject—or compose one tailored to the topic—and **never keep default white**.
-- Follow a **60–70% dominant surface** balance with **1 emphasis color** used sparingly for key stats, highlights, and calls to action.
-- Preserve strong text contrast across light, dark, and accent variants.
+## Source and place visuals
 
-## 4. Rhythm and Variants
+Default to real, subject-specific visuals on the cover and throughout the story where they help explain it. Plan a subject, crop and purpose for each. A product walkthrough needs actual screenshots, a place deserves recognizable photographs, and a process may call for a custom diagram. Show comparisons with charts based on supplied or verified data. Let a strong visual occupy substantial space.
 
-Alternate visual weight so the deck breathes:
-- Use `dark` or `accent` variants for **cover**, **section dividers**, and **closing** slides.
-- Use `light` for content slides (or a cohesive dark theme throughout when the subject calls for it).
-- **Never repeat the same layout twice in a row.**
-- Treat `title-content` bullet lists as the **last resort**, not the default.
+1. Check the writer's attachments and vault media first. For real people, products, events and locations, prefer authentic material. Never fabricate evidence.
+2. When browsing is available, use `edzet_browser_open` and the browser tools to find relevant original sources, inspect the image and check reuse terms. Choose high-resolution assets with compatible rights. Use `edzet_browser_download` on the direct image URL, verify the returned MIME type and place the returned vault path in `src`. Keep the source page, creator and required credit in notes or visibly where required. Avoid remote hotlinks, search thumbnails and watermarks. Browser sourcing works independently of sub-agents.
+3. For original illustrations or concepts, generation is optional. If enabled, check `edzet_orchestrator_capabilities` once and batch compatible requests with `edzet_delegate_task` using role `image`. Specify shared style, palette, lighting, aspect ratios, focal points, negative space and no text, letters or logos. Place the returned assets on completion without polling. If a source fails, try another permitted source or draw a meaningful diagram with editable shapes and labels.
+4. Use `cover` for intentional crops and `contain` for screenshots or diagrams whose edges matter. Keep faces and important details clear of overlays. Write descriptive alt text in the deck's language. Replace empty slots before delivery.
 
-## 5. A Visual on Every Slide
+## Compose readable text
 
-Give every content slide a concrete visual anchor:
-- **Big number**: `stat` layout for headline KPIs or milestones
-- **Data**: `chart-focus` or embedded chart/table for numeric comparisons (turn numeric data into a `stat` or chart, not prose)
-- **Structured points**: `cards`, `feature-grid`, `process-steps`, `timeline`, or `comparison`
-- **Voice or focal media**: `quote`, `spotlight-quote`, `image-start`, or full-bleed imagery
+Keep titles and labels editable. Use natural line breaks between phrases and reserve enough height for every line, including padding and paragraph gaps. Leave clearance above the subtitle. Shorten copy or split a crowded slide before reducing type size. Move supporting detail and citations to speaker notes.
 
-## 6. One Theme Motif
+Use logical `start` alignment for English and Dhivehi, generous Thaana line spacing (about 1.65), and check mixed-direction labels and vowel marks. Follow `dhivehi-thaana` and `writing-styles` when loaded.
 
-Let the chosen theme's single motif carry the polish.
-- Do **not** add accent lines under titles.
-- Do **not** add decorative stripes or random divider bars.
-- Do **not** center body text.
+## Required presentation doctor
 
-## 7. Words and Speaker Notes
-
-Keep slides scannable:
-- **Cut words before shrinking font sizes.**
-- Move supporting detail, citations, and talking points into **speaker notes**.
-
-## 8. Dhivehi (Thaana) and Mixed Decks
-
-- Write titles, labels, and body copy in the writer's language.
-- Use logical `start` alignment (so RTL Thaana and LTR English flow naturally) and generous Thaana line-height (`~1.65`).
-- **Never put text, letters, or logos inside generated images.**
-- Defer Dhivehi grammar, spelling, and register rules to `dhivehi-thaana` and `writing-styles` when loaded.
-
-## 9. Sub-Agent Imagery Workflow
-
-1. **Build the entire deck first** with empty image slots (they render finished theme motifs while empty).
-2. **Default image budget**: cover, section dividers, and up to **4 content images** (more only if the writer asks).
-3. Call `edzet_orchestrator_capabilities` once and choose an image-capable provider with quota left.
-4. Batch requests into **1–2 `edzet_delegate_task` calls** with `role: "image"`. Include:
-   - One shared `style` line (medium, lighting, mood, exact theme hex colors, and `"no text, letters, or logos"`).
-   - Target aspect ratio per slot (`16:9` full-bleed, `4:5` or `1:1` split).
-   - Clean negative space where titles or overlays sit.
-   - Alt text written in the deck's language.
-5. **Do not poll.** Place returned asset paths into their slots on completion wake-up, and state in your final reply how many images were generated and with which provider.
-6. **Fallback**: if no image provider is available or generation fails, delegate `role: "illustration"` (clean SVG using theme hex colors) or keep the finished theme motif and note it in one line—never dump raw provider errors. If sub-agents are disabled, skip image generation and mention that in one line.
-7. For large decks (10+ slides), you may run a single `review` sub-agent pass using `edzet_check_presentation`.
-
-## 10. Check, Fix Once, Stop
-
-Call `edzet_check_presentation` after building. Fix any reported contrast, overflow, layout-variety, or structure issues **once**, then stop—do not loop.
+1. Read `design.warnings` on writes. Always call `edzet_check_presentation` with the saved deck ID after creation or edits, including after the final images and theme are in place. Check the whole deck before export or handoff.
+2. Inspect every finding by slide and element ID. For `word_split`, widen the box or rephrase to keep words intact. For `text_overflow`, use the estimated line count and required height to resize or reflow the text. Move neighboring elements to preserve spacing. Resolve overlaps, off-canvas content, contrast and missing alt text too.
+3. Read the current slide and version before using `edzet_set_slide`. Edit the source slots for layout-driven slides. When replacing `elements`, preserve the complete list including untouched elements.
+4. Use `edzet_render_slide` when available to inspect the cover, new compositions and flagged or repaired slides. Check last lines, word breaks, image crops and contrast at presentation size. Text estimates can differ from the rendered fonts.
+5. **Run `edzet_check_presentation` again after every repair pass.** Continue until fit issues are resolved or a specific constraint prevents further progress. If a warning persists despite a verified fit, explain the discrepancy. Report any unresolved slide and element, or an unavailable check, honestly.

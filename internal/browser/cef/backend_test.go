@@ -709,3 +709,67 @@ func TestBackendDownloadHandlerPolicyAndConfinement(t *testing.T) {
 		t.Fatalf("unexpected OnDownloadUpdated calls: %v", updatedCalls)
 	}
 }
+
+func TestBackendPropagatesInstanceTokenAndEngine(t *testing.T) {
+	dir := t.TempDir()
+	fakeFramework := filepath.Join(dir, "libcef.fake")
+	if err := os.WriteFile(fakeFramework, []byte("cef"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	loader := newFakeLiveLoader()
+	be := NewBackend(BackendOptions{
+		Loader:              loader,
+		GOOS:                "darwin",
+		GOARCH:              "arm64",
+		SkipAppProtocolHook: true,
+	})
+
+	var events []browser.TabEvent
+	var diags []browser.DiagnosticEvent
+	if err := be.Init(context.Background(), browser.BackendConfig{
+		EngineID:      browser.EngineChromium,
+		RuntimeDir:    dir,
+		FrameworkPath: fakeFramework,
+		HelperPath:    filepath.Join(dir, "helper"),
+		ProfilesRoot:  filepath.Join(dir, "profiles"),
+		OnTabEvent: func(ev browser.TabEvent) {
+			events = append(events, ev)
+		},
+		OnDiagnostic: func(_, token string, ev browser.DiagnosticEvent) {
+			if token == "tok-gen-1" {
+				diags = append(diags, ev)
+			}
+		},
+	}); err != nil {
+		t.Fatalf("Init: %v", err)
+	}
+	defer be.Shutdown(context.Background())
+
+	if _, err := be.OpenTab(context.Background(), browser.OpenTabRequest{
+		TabID:         "t-tok",
+		InstanceToken: "tok-gen-1",
+		ProfileDir:    filepath.Join(dir, "profiles", "default"),
+		URL:           "https://example.com",
+	}); err != nil {
+		t.Fatalf("OpenTab: %v", err)
+	}
+
+	loader.cb.OnAddressChange("t-tok", "https://example.com/2")
+	loader.cb.OnTitleChange("t-tok", "Page 2")
+	loader.cb.OnFindResult("t-tok", 3, 1, true)
+	loader.cb.OnRenderProcessTerminated("t-tok", 1, 9, "crash")
+	loader.cb.OnBeforeClose("t-tok")
+
+	if len(events) != 5 {
+		t.Fatalf("expected 5 TabEvents, got %d", len(events))
+	}
+	for i, ev := range events {
+		if ev.Engine != browser.EngineChromium || ev.InstanceToken != "tok-gen-1" {
+			t.Fatalf("event[%d] (%s) missing Engine/InstanceToken: %+v", i, ev.Kind, ev)
+		}
+	}
+	if len(diags) != 1 || diags[0].Kind != browser.DiagRendererTerminated {
+		t.Fatalf("expected 1 renderer_terminated diagnostic with matching token, got %+v", diags)
+	}
+}

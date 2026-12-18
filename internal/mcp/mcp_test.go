@@ -187,6 +187,7 @@ func TestCatalogAuthAndOwnerProxy(t *testing.T) {
  list_spreadsheets create_spreadsheet list_sheets read_range write_range add_sheet rename_sheet delete_sheet set_sheet_rtl export_spreadsheet import_spreadsheet
  list_charts get_chart run_analysis get_analysis profile_range preview_chart apply_chart_changes export_chart
  list_dashboards evaluate_dashboard preview_dashboard apply_dashboard_changes export_story
+ create_canvas get_canvas edit_canvas
  list_media import_media delete_media get_settings update_settings batch
  list_plugins enable_plugin disable_plugin get_plugin read_plugin_file create_plugin update_plugin_file reload_plugins
  list_plugin_tools call_plugin_tool

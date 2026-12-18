@@ -7,6 +7,9 @@ import (
 	"path/filepath"
 	"strings"
 
+	"edzet/internal/browser"
+	"edzet/internal/browser/cef"
+	"edzet/internal/browser/webkit"
 	"edzet/internal/legacy"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -33,3 +36,18 @@ func configurePlatform(options *application.Options, _ string) {
 func configureWindow(*application.WebviewWindowOptions) {}
 
 func reportStartupError(error) {}
+
+func browserBackends() []browser.EngineRegistration {
+	cefBackend := cef.NewBackend(cef.BackendOptions{})
+	return []browser.EngineRegistration{
+		{
+			ID:      browser.EngineChromium,
+			Backend: cefBackend,
+			CDP:     cefBackend.CDPProvider(),
+		},
+		{
+			ID:      browser.EngineWebKit,
+			Backend: webkit.NewBackend(),
+		},
+	}
+}

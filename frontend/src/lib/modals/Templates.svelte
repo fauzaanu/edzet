@@ -20,6 +20,11 @@
 
   const source = $derived(studio.project && editor.draft?.document.projectId === studio.projectId ? editor.draft.document : null)
 
+  $effect(() => {
+    const projectId = studio.projectId
+    if (projectId) void studio.ensureTemplates(projectId)
+  })
+
   // The shared App modal shows `Save current` in its header while a document is open.
   $effect(() => {
     if (!modal) return

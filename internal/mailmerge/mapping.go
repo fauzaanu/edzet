@@ -22,6 +22,107 @@ type FieldMappingStatus struct {
 	Sample string `json:"sample,omitempty"`
 }
 
+// WarningSet collects unique warning strings in O(1) amortized time per item,
+// preserving deterministic first-seen ordering.
+type WarningSet struct {
+	seen map[string]struct{}
+	list []string
+}
+
+// Add appends msg if non-empty and not already present.
+func (w *WarningSet) Add(msg string) {
+	if msg == "" {
+		return
+	}
+	if w.seen == nil {
+		w.seen = make(map[string]struct{})
+	}
+	if _, ok := w.seen[msg]; ok {
+		return
+	}
+	w.seen[msg] = struct{}{}
+	w.list = append(w.list, msg)
+}
+
+// AddAll appends all non-empty unseen messages in order.
+func (w *WarningSet) AddAll(msgs ...string) {
+	for _, m := range msgs {
+		w.Add(m)
+	}
+}
+
+// List returns the collected unique warnings in insertion order.
+func (w *WarningSet) List() []string {
+	return w.list
+}
+
+// headerIndex pre-indexes a header list for O(1) exact, case-folded, and
+// lazily-built normalized identifier lookups, preserving first-match tie
+// breaking in the given header order.
+type headerIndex struct {
+	headers []string
+	exact   map[string]string
+	folded  map[string]string
+	norm    map[string]string
+}
+
+func newHeaderIndex(headers []string) *headerIndex {
+	idx := &headerIndex{
+		headers: headers,
+		exact:   make(map[string]string, len(headers)),
+		folded:  make(map[string]string, len(headers)),
+	}
+	for _, h := range headers {
+		if _, exists := idx.exact[h]; !exists {
+			idx.exact[h] = h
+		}
+		folded := strings.ToLower(strings.TrimSpace(h))
+		if folded != "" {
+			if _, exists := idx.folded[folded]; !exists {
+				idx.folded[folded] = h
+			}
+		}
+	}
+	return idx
+}
+
+func (idx *headerIndex) matchExactOrFold(target string) (string, bool) {
+	if target == "" {
+		return "", false
+	}
+	if col, ok := idx.exact[target]; ok {
+		return col, true
+	}
+	trimmed := strings.ToLower(strings.TrimSpace(target))
+	if trimmed == "" {
+		return "", false
+	}
+	col, ok := idx.folded[trimmed]
+	return col, ok
+}
+
+func (idx *headerIndex) match(target string) (string, bool) {
+	if col, ok := idx.matchExactOrFold(target); ok {
+		return col, true
+	}
+	normTarget := normalizeIdentifier(target)
+	if normTarget == "" {
+		return "", false
+	}
+	if idx.norm == nil {
+		idx.norm = make(map[string]string, len(idx.headers))
+		for _, h := range idx.headers {
+			if n := normalizeIdentifier(h); n != "" {
+				if _, exists := idx.norm[n]; !exists {
+					idx.norm[n] = h
+				}
+			}
+		}
+	}
+	col, ok := idx.norm[normTarget]
+	return col, ok
+}
+
 // AutoMap matches template fields to dataset headers using explicit overrides
 // first, followed by automatic matching (exact -> case-insensitive trimmed ->
 // normalized identifier match). It returns per-field mapping statuses in the
@@ -29,6 +130,7 @@ type FieldMappingStatus struct {
 func AutoMap(fields []string, headers []string, explicit map[string]string) ([]FieldMappingStatus, []string) {
 	statuses := make([]FieldMappingStatus, len(fields))
 	used := make(map[string]bool, len(fields))
+	idx := newHeaderIndex(headers)
 
 	for i, field := range fields {
 		status := FieldMappingStatus{
@@ -38,7 +140,7 @@ func AutoMap(fields []string, headers []string, explicit map[string]string) ([]F
 
 		if col, hasExplicit := lookupExplicitMapping(explicit, field); hasExplicit {
 			if col != "" {
-				if resolved, ok := matchHeaderExactOrFold(col, headers); ok {
+				if resolved, ok := idx.matchExactOrFold(col); ok {
 					status.Column = resolved
 					status.Status = MappingMapped
 					used[resolved] = true
@@ -48,7 +150,7 @@ func AutoMap(fields []string, headers []string, explicit map[string]string) ([]F
 			continue
 		}
 
-		if resolved, ok := matchHeader(field, headers); ok {
+		if resolved, ok := idx.match(field); ok {
 			status.Column = resolved
 			status.Status = MappingMatched
 			used[resolved] = true
@@ -63,6 +165,67 @@ func AutoMap(fields []string, headers []string, explicit map[string]string) ([]F
 		}
 	}
 	return statuses, unused
+}
+
+// RecordResolver pre-resolves string field names to dataset column keys once
+// so per-record value lookup runs in O(fields) without header sorting.
+type RecordResolver struct {
+	fields  []string
+	columns []string
+	mapped  []bool
+}
+
+// CompileRecordResolver resolves fields against sorted headers once for batch use.
+func CompileRecordResolver(headers []string, fields []string, mapping map[string]string) *RecordResolver {
+	sorted := append([]string(nil), headers...)
+	sort.Strings(sorted)
+	idx := newHeaderIndex(sorted)
+	r := &RecordResolver{
+		fields:  append([]string(nil), fields...),
+		columns: make([]string, len(fields)),
+		mapped:  make([]bool, len(fields)),
+	}
+	for i, field := range fields {
+		if col, hasExplicit := lookupExplicitMapping(mapping, field); hasExplicit {
+			if col != "" {
+				r.columns[i], r.mapped[i] = idx.matchExactOrFold(col)
+			}
+		} else {
+			r.columns[i], r.mapped[i] = idx.match(field)
+		}
+	}
+	return r
+}
+
+// Resolve resolves all compiled fields against a single record in O(fields).
+func (r *RecordResolver) Resolve(record Record) (values map[string]string, missing []string) {
+	values = make(map[string]string, len(r.fields))
+	if len(r.fields) == 0 {
+		return values, nil
+	}
+	var seenMissing map[string]bool
+	markMissing := func(field string) {
+		if seenMissing == nil {
+			seenMissing = make(map[string]bool)
+		}
+		if !seenMissing[field] {
+			seenMissing[field] = true
+			missing = append(missing, field)
+		}
+	}
+	for i, field := range r.fields {
+		if !r.mapped[i] {
+			values[field] = ""
+			markMissing(field)
+			continue
+		}
+		val := record.Values[r.columns[i]]
+		values[field] = val
+		if strings.TrimSpace(val) == "" {
+			markMissing(field)
+		}
+	}
+	return values, missing
 }
 
 // ResolveRecordValues resolves each template field against a record using
@@ -82,9 +245,13 @@ func ResolveRecordValues(record Record, fields []string, mapping map[string]stri
 		headers = append(headers, k)
 	}
 	sort.Strings(headers)
+	idx := newHeaderIndex(headers)
 
-	seenMissing := make(map[string]bool)
+	var seenMissing map[string]bool
 	markMissing := func(field string) {
+		if seenMissing == nil {
+			seenMissing = make(map[string]bool)
+		}
 		if !seenMissing[field] {
 			seenMissing[field] = true
 			missing = append(missing, field)
@@ -97,10 +264,10 @@ func ResolveRecordValues(record Record, fields []string, mapping map[string]stri
 
 		if col, hasExplicit := lookupExplicitMapping(mapping, field); hasExplicit {
 			if col != "" {
-				resolvedCol, ok = matchHeaderExactOrFold(col, headers)
+				resolvedCol, ok = idx.matchExactOrFold(col)
 			}
 		} else {
-			resolvedCol, ok = matchHeader(field, headers)
+			resolvedCol, ok = idx.match(field)
 		}
 
 		if !ok {

@@ -28,10 +28,13 @@ export const MAX_CELL_TEXT = 32767
 
 export interface CellChange { ref: string; before: string; after: string }
 export interface StyleChange { ref: string; before?: Style; after?: Style }
+export type SheetMetaKey = 'cols' | 'rows' | 'freeze' | 'rtl' | 'print' | 'charts' | 'validation' | 'conditional'
+export interface MetaChange { key: SheetMetaKey; before: unknown; after: unknown }
 
-/** One undoable change: cell and style edits on a sheet, or a whole-workbook swap. */
+/** One undoable change: cell and style edits, sheet metadata edits, or a whole-workbook swap. */
 export type Patch =
   | { kind: 'cells'; sheet: number; cells: CellChange[]; styles: StyleChange[] }
+  | { kind: 'meta'; sheet: number; changes: MetaChange[] }
   | { kind: 'workbook'; before: Workbook; after: Workbook }
 
 export function newSheet(name: string, rtl = false): Sheet {
@@ -119,9 +122,31 @@ export function applyPatch(wb: Workbook, patch: Patch, forward: boolean): Workbo
   if (patch.kind === 'workbook') return structuredClone(forward ? patch.after : patch.before)
   const sheet = sheetsOf(wb)[patch.sheet]
   if (!sheet) return wb
+  if (patch.kind === 'meta') {
+    for (const change of patch.changes) {
+      ;(sheet as unknown as Record<string, unknown>)[change.key] = structuredClone(forward ? change.after : change.before)
+    }
+    return wb
+  }
   for (const change of patch.cells) setRaw(sheet, change.ref, forward ? change.after : change.before)
   for (const change of patch.styles) setStyle(sheet, change.ref, structuredClone(forward ? change.after : change.before))
   return wb
+}
+
+/** Updates a single sheet metadata field without cloning the whole workbook. */
+export function updateMeta<K extends SheetMetaKey>(
+  wb: Workbook,
+  sheetIndex: number,
+  key: K,
+  update: (current: Sheet[K]) => Sheet[K],
+): Patch | null {
+  const sheet = sheetsOf(wb)[sheetIndex]
+  if (!sheet) return null
+  const before = structuredClone(sheet[key])
+  const after = update(structuredClone(sheet[key]))
+  if (JSON.stringify(before) === JSON.stringify(after)) return null
+  ;(sheet as unknown as Record<string, unknown>)[key] = structuredClone(after)
+  return { kind: 'meta', sheet: sheetIndex, changes: [{ key, before, after }] }
 }
 
 /** Writes raw input to cells. Returns null when nothing changed. */
@@ -165,13 +190,16 @@ export function updateStyles(wb: Workbook, sheetIndex: number, ranges: Range[], 
  * Limits a whole-row or whole-column selection to the used extent plus a
  * margin, so formatting an entire column does not write a million styles.
  */
-export function clampRange(sheet: Sheet, range: Range, margin = 0): Range {
-  const used = bounds(sheet)
+export function clampRange(sheet: Sheet, range: Range, margin = 0, precomputed?: { rows: number; cols: number }): Range {
+  const wholeRow = range.start.row === 0 && range.end.row === MAX_ROWS - 1
+  const wholeCol = range.start.col === 0 && range.end.col === MAX_COLUMNS - 1
+  if (!wholeRow && !wholeCol) return range
+  const used = precomputed ?? bounds(sheet)
   const rows = Math.max(used.rows + margin, 1)
   const cols = Math.max(used.cols + margin, 1)
   const end = { ...range.end }
-  if (range.start.row === 0 && range.end.row === MAX_ROWS - 1) end.row = Math.max(range.start.row, rows - 1)
-  if (range.start.col === 0 && range.end.col === MAX_COLUMNS - 1) end.col = Math.max(range.start.col, cols - 1)
+  if (wholeRow) end.row = Math.max(range.start.row, rows - 1)
+  if (wholeCol) end.col = Math.max(range.start.col, cols - 1)
   return { start: range.start, end }
 }
 
@@ -864,11 +892,17 @@ export interface ColumnFilter { col: number; values?: string[]; contains?: strin
 export function filteredRows(range: Range, filters: ColumnFilter[], display: (cell: Cell) => string): Set<number> {
   const hidden = new Set<number>()
   if (!filters.length) return hidden
+  const prepared = filters.map(f => ({
+    col: f.col,
+    values: f.values ? new Set(f.values) : null,
+    contains: f.contains ? f.contains.toLowerCase() : null,
+  }))
   for (let row = range.start.row + 1; row <= range.end.row; row++) {
-    for (const f of filters) {
+    for (let i = 0; i < prepared.length; i++) {
+      const f = prepared[i]
       const text = display({ row, col: f.col })
-      if (f.values && !f.values.includes(text)) { hidden.add(row); break }
-      if (f.contains && !text.toLowerCase().includes(f.contains.toLowerCase())) { hidden.add(row); break }
+      if (f.values && !f.values.has(text)) { hidden.add(row); break }
+      if (f.contains && !text.toLowerCase().includes(f.contains)) { hidden.add(row); break }
     }
   }
   return hidden
@@ -922,7 +956,14 @@ export function replaceAll(wb: Workbook, query: string, replacement: string, opt
     const raw = sheet.cells?.[ref] ?? ''
     if (isFormula(raw) && !options.formulas) continue
     const next = raw.replace(pattern, () => replacement)
-    if (next !== raw) bySheet.set(m.sheet, [...(bySheet.get(m.sheet) ?? []), [ref, next]])
+    if (next !== raw) {
+      let list = bySheet.get(m.sheet)
+      if (!list) {
+        list = []
+        bySheet.set(m.sheet, list)
+      }
+      list.push([ref, next])
+    }
   }
   if (bySheet.size === 1) {
     const [[sheet, entries]] = [...bySheet]

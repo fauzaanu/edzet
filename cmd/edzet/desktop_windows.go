@@ -5,6 +5,9 @@ package main
 import (
 	"path/filepath"
 
+	"edzet/internal/browser"
+	"edzet/internal/browser/cef"
+
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"golang.org/x/sys/windows"
 )
@@ -33,4 +36,15 @@ func reportStartupError(err error) {
 		return
 	}
 	_, _ = windows.MessageBox(0, text, title, windows.MB_OK|windows.MB_ICONERROR)
+}
+
+func browserBackends() []browser.EngineRegistration {
+	cefBackend := cef.NewBackend(cef.BackendOptions{})
+	return []browser.EngineRegistration{
+		{
+			ID:      browser.EngineWebView2,
+			Backend: cefBackend,
+			CDP:     cefBackend.CDPProvider(),
+		},
+	}
 }

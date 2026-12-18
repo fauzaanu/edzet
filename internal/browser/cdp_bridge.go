@@ -14,8 +14,15 @@ import (
 	"edzet/internal/model"
 )
 
-// Compile-time check that *CDPBridge implements CDPProvider.
-var _ CDPProvider = (*CDPBridge)(nil)
+// Compile-time checks that *CDPBridge implements CDPProvider and optional
+// diagnostics / dirty-form interfaces.
+var (
+	_ CDPProvider            = (*CDPBridge)(nil)
+	_ CDPDiagnosticsProvider = (*CDPBridge)(nil)
+	_ CDPDirtyFormProvider   = (*CDPBridge)(nil)
+)
+
+const defaultCDPMediaErrorDebounce = 1500 * time.Millisecond
 
 // TransportFactory dials or constructs a CDP Transport for a tab's DevTools
 // endpoint. Production uses cdp.DialWebSocket; tests can inject an in-memory
@@ -26,6 +33,11 @@ type tabCDPSession struct {
 	endpoint string
 	client   *cdp.Client
 	session  *cdp.PageSession
+
+	mediaMu    sync.Mutex
+	mediaTimer *time.Timer
+	pendingEv  *DiagnosticEvent
+	closed     bool
 }
 
 func (t *tabCDPSession) alive() bool {
@@ -44,6 +56,15 @@ func (t *tabCDPSession) close() error {
 	if t == nil {
 		return nil
 	}
+	t.mediaMu.Lock()
+	t.closed = true
+	if t.mediaTimer != nil {
+		t.mediaTimer.Stop()
+		t.mediaTimer = nil
+	}
+	t.pendingEv = nil
+	t.mediaMu.Unlock()
+
 	var firstErr error
 	if t.session != nil {
 		if err := t.session.Close(); err != nil {
@@ -65,10 +86,12 @@ type CDPBridge struct {
 	endpointFn       func(tabID string) (string, error)
 	transportFactory TransportFactory
 
-	mu           sync.Mutex
-	closed       bool
-	sessions     map[string]*tabCDPSession
-	onAnnotation func(tabID string, ev annotations.OverlayEvent)
+	mu                 sync.Mutex
+	closed             bool
+	sessions           map[string]*tabCDPSession
+	onAnnotation       func(tabID string, ev annotations.OverlayEvent)
+	onDiagnostic       func(tabID string, ev DiagnosticEvent)
+	mediaErrorDebounce time.Duration
 }
 
 // NewCDPBridge constructs a CDPProvider that lazily connects to each tab's
@@ -84,9 +107,10 @@ func NewCDPBridgeWithTransport(endpointFn func(tabID string) (string, error), fa
 		factory = cdp.DialWebSocket
 	}
 	return &CDPBridge{
-		endpointFn:       endpointFn,
-		transportFactory: factory,
-		sessions:         make(map[string]*tabCDPSession),
+		endpointFn:         endpointFn,
+		transportFactory:   factory,
+		sessions:           make(map[string]*tabCDPSession),
+		mediaErrorDebounce: defaultCDPMediaErrorDebounce,
 	}
 }
 
@@ -98,6 +122,14 @@ func (b *CDPBridge) SetAnnotationHandler(fn func(tabID string, ev annotations.Ov
 	b.mu.Unlock()
 }
 
+// SetDiagnosticHandler registers a callback invoked whenever any connected
+// tab emits a sanitized page or CDP Media pipeline diagnostic event.
+func (b *CDPBridge) SetDiagnosticHandler(fn func(tabID string, ev DiagnosticEvent)) {
+	b.mu.Lock()
+	b.onDiagnostic = fn
+	b.mu.Unlock()
+}
+
 func (b *CDPBridge) dispatchAnnotationEvent(tabID string, ev annotations.OverlayEvent) {
 	b.mu.Lock()
 	cb := b.onAnnotation
@@ -105,6 +137,25 @@ func (b *CDPBridge) dispatchAnnotationEvent(tabID string, ev annotations.Overlay
 	if cb != nil {
 		cb(tabID, ev)
 	}
+}
+
+func (b *CDPBridge) dispatchDiagnosticEvent(tabID string, ev DiagnosticEvent) {
+	b.mu.Lock()
+	cb := b.onDiagnostic
+	b.mu.Unlock()
+	if cb != nil {
+		cb(tabID, SanitizeDiagnosticEvent(ev))
+	}
+}
+
+func (b *CDPBridge) currentMediaErrorDebounce() time.Duration {
+	b.mu.Lock()
+	d := b.mediaErrorDebounce
+	b.mu.Unlock()
+	if d <= 0 {
+		return defaultCDPMediaErrorDebounce
+	}
+	return d
 }
 
 func (b *CDPBridge) resolveEndpoint(endpoint, tabID string) (string, error) {
@@ -168,19 +219,30 @@ func (b *CDPBridge) getOrConnect(ctx context.Context, endpoint, tabID string) (*
 		cdp.WithRefNamespace(refNamespaceForTab(tabID)),
 		cdp.WithChromiumVersion(DefaultChromiumVersion),
 	)
-	sess.OnAnnotationEvent(func(ev annotations.OverlayEvent) {
-		b.dispatchAnnotationEvent(tabID, ev)
-	})
-	if err := sess.Init(ctx); err != nil {
-		_ = sess.Close()
-		_ = client.Close()
-		return nil, mapCDPError(err)
-	}
-
 	entry := &tabCDPSession{
 		endpoint: resolved,
 		client:   client,
 		session:  sess,
+	}
+
+	sess.OnAnnotationEvent(func(ev annotations.OverlayEvent) {
+		b.dispatchAnnotationEvent(tabID, ev)
+	})
+	sess.OnBindingCalled(DiagnosticBindingName, func(payload string) {
+		if ev, ok := ParseDiagnosticPayload(payload); ok {
+			b.dispatchDiagnosticEvent(tabID, ev)
+		}
+	})
+	sess.OnMediaPlayerError(func(me cdp.MediaPlayerError) {
+		ev, ok := DiagnosticFromCDPMediaErrors(me.ErrorType, me.Code, me.StackFiles, me.Summary)
+		if !ok {
+			return
+		}
+		b.scheduleCDPMediaDiagnostic(tabID, entry, ev)
+	})
+	if err := sess.Init(ctx); err != nil {
+		_ = entry.close()
+		return nil, mapCDPError(err)
 	}
 
 	b.mu.Lock()
@@ -533,6 +595,76 @@ func (b *CDPBridge) SyncCosmeticCSS(ctx context.Context, endpoint, tabID, css st
 		return mapCDPError(err)
 	}
 	return nil
+}
+
+// EnsureDiagnostics installs the persistent __edzetDiagnosticEvent CDP binding,
+// enables Media domain diagnostics, and injects diagnostics.js on tabID.
+func (b *CDPBridge) EnsureDiagnostics(ctx context.Context, endpoint, tabID string) error {
+	sess, err := b.getOrConnect(ctx, endpoint, tabID)
+	if err != nil {
+		return err
+	}
+	if err := sess.EnsurePageDiagnostics(ctx, DiagnosticBindingName, DiagnosticsScript()); err != nil {
+		return mapCDPError(err)
+	}
+	return nil
+}
+
+// CheckDirtyForm evaluates a read-only form dirty-state check on tabID via CDP
+// without reading or returning any field values.
+func (b *CDPBridge) CheckDirtyForm(ctx context.Context, endpoint, tabID string) (DirtyFormState, error) {
+	sess, err := b.getOrConnect(ctx, endpoint, tabID)
+	if err != nil {
+		return DirtyFormState{}, err
+	}
+	dirty, count, hasBeforeUnload, err := sess.CheckDirtyForm(ctx, DirtyFormCheckScript())
+	if err != nil {
+		return DirtyFormState{}, mapCDPError(err)
+	}
+	return DirtyFormState{
+		Dirty:           dirty,
+		FieldCount:      count,
+		HasBeforeUnload: hasBeforeUnload,
+	}, nil
+}
+
+func (b *CDPBridge) scheduleCDPMediaDiagnostic(tabID string, entry *tabCDPSession, ev DiagnosticEvent) {
+	if entry == nil {
+		return
+	}
+	delay := b.currentMediaErrorDebounce()
+	entry.mediaMu.Lock()
+	if entry.closed {
+		entry.mediaMu.Unlock()
+		return
+	}
+	evCopy := ev
+	entry.pendingEv = &evCopy
+	if entry.mediaTimer != nil {
+		entry.mediaMu.Unlock()
+		return
+	}
+	entry.mediaTimer = time.AfterFunc(delay, func() {
+		entry.mediaMu.Lock()
+		entry.mediaTimer = nil
+		pending := entry.pendingEv
+		entry.pendingEv = nil
+		closed := entry.closed
+		entry.mediaMu.Unlock()
+		if closed || pending == nil || !entry.alive() {
+			return
+		}
+		// False-positive guard: verify no visible <video> recovered via a
+		// royalty-free fallback (e.g. VP9/AV1) before reporting.
+		checkCtx, cancel := context.WithTimeout(context.Background(), 400*time.Millisecond)
+		defer cancel()
+		playing, ready, err := entry.session.CheckMediaHealth(checkCtx, MediaHealthCheckScript())
+		if err == nil && (playing > 0 || ready > 0) {
+			return
+		}
+		b.dispatchDiagnosticEvent(tabID, *pending)
+	})
+	entry.mediaMu.Unlock()
 }
 
 // CaptureViewportPreview captures a fast JPEG data URL preview of tabID's

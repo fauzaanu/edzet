@@ -1,5 +1,7 @@
 WAILS_VERSION := v3.1.0
 WAILS := build/bin/wails3-$(WAILS_VERSION)
+BINDINGS_STAMP := build/bin/.bindings.stamp
+BINDINGS_SOURCES := $(shell find cmd/edzet internal -name '*.go' ! -name '*_test.go') go.mod go.sum
 FRONTEND_DEPS := frontend/node_modules/.package-lock.json
 MACOS_MIN_VERSION := 15.0
 EDZET_VERSION ?= $(shell cat internal/version/VERSION)
@@ -27,15 +29,22 @@ $(WAILS):
 $(FRONTEND_DEPS): frontend/package.json frontend/package-lock.json
 	npm ci --prefix frontend
 
+$(BINDINGS_STAMP): $(WAILS) $(BINDINGS_SOURCES)
+	CGO_ENABLED=1 $(WAILS) generate bindings -ts -i -noevents -d frontend/bindings ./cmd/edzet
+	@mkdir -p $(dir $@)
+	@touch $@
+
 bindings: $(WAILS)
 	CGO_ENABLED=1 $(WAILS) generate bindings -ts -i -noevents -d frontend/bindings ./cmd/edzet
+	@mkdir -p $(dir $(BINDINGS_STAMP))
+	@touch $(BINDINGS_STAMP)
 
 test:
 	go test ./...
 
 # frontend-assets builds the embedded UI from the committed bindings. It runs
-# on any host; frontend also regenerates bindings first.
-frontend: bindings
+# on any host; frontend refreshes bindings incrementally when Go sources change.
+frontend: $(BINDINGS_STAMP)
 frontend frontend-assets: $(FRONTEND_DEPS)
 	npm run build --prefix frontend
 

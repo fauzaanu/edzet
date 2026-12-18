@@ -2,6 +2,7 @@ package cdp
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -34,10 +35,11 @@ func (s *PageSession) OnAnnotationEvent(fn func(annotations.OverlayEvent)) func(
 	})
 }
 
-// EnsureOverlay enables Page & Runtime domains, registers the persistent
-// __edzetAnnotationEvent CDP binding, installs overlay.js on future document
-// loads via Page.addScriptToEvaluateOnNewDocument, and evaluates overlay.js
-// once in the live document (idempotent).
+// EnsureOverlay enables Page & Runtime domains (if not already enabled),
+// registers the persistent __edzetAnnotationEvent CDP binding once, installs
+// overlay.js on future document loads via Page.addScriptToEvaluateOnNewDocument
+// once, and ensures overlay.js is present in the live document without
+// re-sending the 74 KB script on every call.
 func (s *PageSession) EnsureOverlay(ctx context.Context) error {
 	if ctx == nil {
 		ctx = context.Background()
@@ -46,11 +48,31 @@ func (s *PageSession) EnsureOverlay(ctx context.Context) error {
 	s.overlayMu.Lock()
 	defer s.overlayMu.Unlock()
 
-	if err := s.client.Call(ctx, s.sessionID, "Page.enable", nil, nil); err != nil {
-		return fmt.Errorf("cdp: enable Page.enable for overlay: %w", err)
+	navGen := s.docNavGen.Load()
+	if s.overlayBindingOn && s.overlayDocScript && s.overlayLiveInjected && s.overlayLoadedGen == navGen {
+		return nil
 	}
-	if err := s.client.Call(ctx, s.sessionID, "Runtime.enable", nil, nil); err != nil {
-		return fmt.Errorf("cdp: enable Runtime.enable for overlay: %w", err)
+
+	s.domainMu.Lock()
+	needPage := !s.pageEnabled
+	needRuntime := !s.runtimeEnabled
+	s.domainMu.Unlock()
+
+	if needPage {
+		if err := s.client.Call(ctx, s.sessionID, "Page.enable", nil, nil); err != nil {
+			return fmt.Errorf("cdp: enable Page.enable for overlay: %w", err)
+		}
+		s.domainMu.Lock()
+		s.pageEnabled = true
+		s.domainMu.Unlock()
+	}
+	if needRuntime {
+		if err := s.client.Call(ctx, s.sessionID, "Runtime.enable", nil, nil); err != nil {
+			return fmt.Errorf("cdp: enable Runtime.enable for overlay: %w", err)
+		}
+		s.domainMu.Lock()
+		s.runtimeEnabled = true
+		s.domainMu.Unlock()
 	}
 
 	if !s.overlayBindingOn {
@@ -62,8 +84,9 @@ func (s *PageSession) EnsureOverlay(ctx context.Context) error {
 		s.overlayBindingOn = true
 	}
 
-	script := annotations.OverlayScript()
+	var script string
 	if !s.overlayDocScript {
+		script = annotations.OverlayScript()
 		if err := s.client.Call(ctx, s.sessionID, "Page.addScriptToEvaluateOnNewDocument", map[string]any{
 			"source": script,
 		}, nil); err != nil {
@@ -72,10 +95,49 @@ func (s *PageSession) EnsureOverlay(ctx context.Context) error {
 		s.overlayDocScript = true
 	}
 
+	// On subsequent navigations after addScriptToEvaluateOnNewDocument is
+	// installed, Chromium already executes overlay.js on document creation.
+	// Probe with a tiny boolean expression before paying to re-send 74 KB.
+	if s.overlayLiveInjected {
+		if present, err := s.probeOverlayPresent(ctx); err == nil && present {
+			s.overlayLoadedGen = navGen
+			return nil
+		}
+	}
+
+	if script == "" {
+		script = annotations.OverlayScript()
+	}
 	if err := s.evalOverlayCommand(ctx, script); err != nil {
 		return fmt.Errorf("cdp: inject live overlay script: %w", err)
 	}
+	s.overlayLiveInjected = true
+	s.overlayLoadedGen = navGen
 	return nil
+}
+
+const overlayProbeExpr = `Boolean(window.__edzetOverlay && window.__edzetOverlay.__initialized)`
+
+func (s *PageSession) probeOverlayPresent(ctx context.Context) (bool, error) {
+	var resp struct {
+		Result struct {
+			Value bool `json:"value"`
+		} `json:"result"`
+		ExceptionDetails *struct {
+			Text string `json:"text"`
+		} `json:"exceptionDetails"`
+	}
+	if err := s.client.Call(ctx, s.sessionID, "Runtime.evaluate", map[string]any{
+		"expression":    overlayProbeExpr,
+		"returnByValue": true,
+		"silent":        true,
+	}, &resp); err != nil {
+		return false, err
+	}
+	if resp.ExceptionDetails != nil {
+		return false, nil
+	}
+	return resp.Result.Value, nil
 }
 
 // SyncAnnotations reconciles the live page overlay's annotations, visibility,
@@ -155,6 +217,29 @@ func (s *PageSession) SyncCosmeticCSS(ctx context.Context, css string) error {
 	return s.evalOverlayCommand(ctx, expr)
 }
 
+// SyncOverlayNavigationState ensures the overlay is present and applies
+// cosmetic CSS and optional pin visibility in a single Runtime.evaluate RPC.
+func (s *PageSession) SyncOverlayNavigationState(ctx context.Context, applyCosmetic bool, css string, hidePins bool) error {
+	if err := s.EnsureOverlay(ctx); err != nil {
+		return err
+	}
+	var parts []string
+	if applyCosmetic {
+		expr, err := annotations.BuildSetCosmeticCSSJS(css)
+		if err != nil {
+			return err
+		}
+		parts = append(parts, expr)
+	}
+	if hidePins {
+		parts = append(parts, annotations.BuildSetPinsVisibleJS(false))
+	}
+	if len(parts) == 0 {
+		return nil
+	}
+	return s.evalOverlayCommand(ctx, strings.Join(parts, ";"))
+}
+
 // CaptureViewportPreview grabs a fast viewport-only JPEG preview data URL via
 // CDP Page.captureScreenshot so Edzet can show the live page frame behind
 // global desktop modals without pausing or blanking the viewport.
@@ -195,6 +280,137 @@ func (s *PageSession) GetCookies(ctx context.Context, targetURL string) ([]Cooki
 		return nil, fmt.Errorf("cdp: Network.getCookies: %w", err)
 	}
 	return resp.Cookies, nil
+}
+
+// EnsurePageDiagnostics enables Page, Runtime, and best-effort Media domains,
+// registers the diagnostic CDP binding once, installs script on new documents
+// once, and evaluates script in the current document if not yet installed.
+func (s *PageSession) EnsurePageDiagnostics(ctx context.Context, bindingName, script string) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
+	s.overlayMu.Lock()
+	defer s.overlayMu.Unlock()
+
+	navGen := s.docNavGen.Load()
+	if s.diagBindingOn && s.diagDocScript && s.diagLiveInjected && s.diagLoadedGen == navGen {
+		return nil
+	}
+
+	s.domainMu.Lock()
+	needPage := !s.pageEnabled
+	needRuntime := !s.runtimeEnabled
+	needMedia := !s.mediaEnabled
+	s.domainMu.Unlock()
+
+	if needPage {
+		if err := s.client.Call(ctx, s.sessionID, "Page.enable", nil, nil); err != nil {
+			return fmt.Errorf("cdp: enable Page.enable for diagnostics: %w", err)
+		}
+		s.domainMu.Lock()
+		s.pageEnabled = true
+		s.domainMu.Unlock()
+	}
+	if needRuntime {
+		if err := s.client.Call(ctx, s.sessionID, "Runtime.enable", nil, nil); err != nil {
+			return fmt.Errorf("cdp: enable Runtime.enable for diagnostics: %w", err)
+		}
+		s.domainMu.Lock()
+		s.runtimeEnabled = true
+		s.domainMu.Unlock()
+	}
+	if needMedia {
+		_ = s.client.Call(ctx, s.sessionID, "Media.enable", nil, nil)
+		s.domainMu.Lock()
+		s.mediaEnabled = true
+		s.domainMu.Unlock()
+	}
+
+	if !s.diagBindingOn && strings.TrimSpace(bindingName) != "" {
+		if err := s.client.Call(ctx, s.sessionID, "Runtime.addBinding", map[string]any{
+			"name": bindingName,
+		}, nil); err != nil {
+			return fmt.Errorf("cdp: Runtime.addBinding(%s): %w", bindingName, err)
+		}
+		s.diagBindingOn = true
+	}
+
+	if !s.diagDocScript && strings.TrimSpace(script) != "" {
+		if err := s.client.Call(ctx, s.sessionID, "Page.addScriptToEvaluateOnNewDocument", map[string]any{
+			"source": script,
+		}, nil); err != nil {
+			return fmt.Errorf("cdp: Page.addScriptToEvaluateOnNewDocument(diagnostics): %w", err)
+		}
+		s.diagDocScript = true
+	}
+
+	if strings.TrimSpace(script) != "" {
+		if err := s.evalOverlayCommand(ctx, script); err != nil {
+			return fmt.Errorf("cdp: inject live diagnostics script: %w", err)
+		}
+		s.diagLiveInjected = true
+		s.diagLoadedGen = navGen
+	}
+	return nil
+}
+
+// CheckDirtyForm evaluates a read-only dirty-form probe script in the main
+// document and returns the resulting booleans and modified field count.
+func (s *PageSession) CheckDirtyForm(ctx context.Context, script string) (dirty bool, fieldCount int, hasBeforeUnload bool, err error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	var out struct {
+		Dirty           bool `json:"dirty"`
+		FieldCount      int  `json:"fieldCount"`
+		HasBeforeUnload bool `json:"hasBeforeUnload"`
+	}
+	if evalErr := s.evalJSONResult(ctx, script, &out); evalErr != nil {
+		return false, 0, false, evalErr
+	}
+	return out.Dirty, out.FieldCount, out.HasBeforeUnload, nil
+}
+
+// CheckMediaHealth evaluates a read-only media-health script in the main
+// document to verify whether any visible video/audio element is playing or ready.
+func (s *PageSession) CheckMediaHealth(ctx context.Context, script string) (playingCount, readyCount int, err error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	var out struct {
+		PlayingCount int `json:"playingCount"`
+		ReadyCount   int `json:"readyCount"`
+	}
+	if evalErr := s.evalJSONResult(ctx, script, &out); evalErr != nil {
+		return 0, 0, evalErr
+	}
+	return out.PlayingCount, out.ReadyCount, nil
+}
+
+func (s *PageSession) evalJSONResult(ctx context.Context, expr string, dst any) error {
+	var resp struct {
+		Result struct {
+			Value json.RawMessage `json:"value"`
+		} `json:"result"`
+		ExceptionDetails *struct {
+			Text string `json:"text"`
+		} `json:"exceptionDetails"`
+	}
+	if err := s.client.Call(ctx, s.sessionID, "Runtime.evaluate", map[string]any{
+		"expression":    expr,
+		"returnByValue": true,
+		"silent":        true,
+	}, &resp); err != nil {
+		return err
+	}
+	if resp.ExceptionDetails != nil {
+		return fmt.Errorf("cdp: evaluation exception: %s", RedactSensitive(resp.ExceptionDetails.Text))
+	}
+	if len(resp.Result.Value) == 0 || string(resp.Result.Value) == "null" {
+		return nil
+	}
+	return json.Unmarshal(resp.Result.Value, dst)
 }
 
 func (s *PageSession) evalOverlayCommand(ctx context.Context, expr string) error {

@@ -1,0 +1,3332 @@
+<script lang="ts">
+  import {
+    ArrowDown,
+    ArrowDownToLine,
+    ArrowUp,
+    ArrowUpToLine,
+    CheckCheck,
+    Clock,
+    Copy,
+    Download,
+    ExternalLink,
+    Eye,
+    Focus,
+    House,
+    Layers,
+    Link2,
+    Loader,
+    Lock,
+    LockOpen,
+    Maximize2,
+    Minus,
+    Pencil,
+    Plus,
+    RefreshCw,
+    StickyNote,
+    Trash,
+    TriangleExclamationPoint,
+    Type,
+  } from '@lucide/svelte'
+  import { onDestroy, onMount, tick, untrack } from 'svelte'
+  import { errorCode, errorMessage } from '../api/errors'
+  import { encodeMediaPath } from '../media'
+  import { contextMenu, type MenuEntry } from '../stores/contextMenu.svelte'
+  import { editor } from '../stores/editor.svelte'
+  import {
+    getCanvas,
+    saveCanvas,
+    type DesktopCardPreview,
+  } from './api'
+  import CanvasCardOverlay from './CanvasCardOverlay.svelte'
+  import CanvasExportModal from './CanvasExportModal.svelte'
+  import CanvasInsertModal from './CanvasInsertModal.svelte'
+  import CanvasInspector from './CanvasInspector.svelte'
+  import CanvasMediaViewer from './CanvasMediaViewer.svelte'
+  import CanvasObjectList from './CanvasObjectList.svelte'
+  import {
+    canvasStatus,
+    loadCanvasCamera,
+    saveCanvasCamera,
+  } from './canvasStatus.svelte'
+  import CanvasToolbar from './CanvasToolbar.svelte'
+  import { createEmptyScene, generateObjectId } from './codec'
+  import {
+    attachConnectorEnd,
+    buildObjectMap,
+    clamp,
+    computeConnectorBounds,
+    computeSceneBounds,
+    connectorControlPoints,
+    connectorIntersectsRect,
+    detachConnectorsForDeleted,
+    expandWithFrameMembers,
+    fitBounds,
+    getObjectBounds,
+    getResizeHandles,
+    getViewportWorldRect,
+    hitTestObject,
+    homeCamera,
+    isThaanaText,
+    normalizeStrokePoints,
+    recomputeAttachedConnectors,
+    rectsIntersect,
+    resizeObject,
+    screenToWorld,
+    strokeIntersectsSegment,
+    worldToScreen,
+    zoomCameraAt,
+  } from './geometry'
+  import { CanvasHistory } from './history'
+  import {
+    renderCanvas,
+    type ActiveConnectorPreview,
+    type ActiveStrokePreview,
+    type SnappedAnchorOverlay,
+  } from './renderer'
+  import { SpatialIndex } from './spatial'
+  import {
+    DARK_CANVAS_THEME,
+    LIGHT_CANVAS_THEME,
+    NOTE_PALETTE,
+    SHAPE_PALETTE,
+    resolveCanvasThemeFromElement,
+    resolveNoteSwatch,
+    resolveShapeSwatch,
+    type ArrowHead,
+    type CameraState,
+    type CanvasObject,
+    type CanvasScene,
+    type CanvasTheme,
+    type CardObject,
+    type CardTarget,
+    type ConnectorEnd,
+    type ConnectorObject,
+    type ConnectorRouting,
+    type FrameObject,
+    type HandleKind,
+    type NoteColor,
+    type NoteObject,
+    type Point,
+    type ReadOnlyReason,
+    type Rect,
+    type ShapeKind,
+    type ShapeObject,
+    type ShapePaletteKey,
+    type StrokeObject,
+    type TextObject,
+    type ToolKind,
+  } from './types'
+
+  interface OpenLinkAction {
+    cardKind: 'presentation' | 'document' | 'spreadsheet'
+    docId: string
+    slideId?: string
+    headingSlug?: string
+    headingText?: string
+    sheetName?: string
+    rangeRef?: string
+  }
+
+  interface Props {
+    documentId: string
+    title?: string
+    listedVersion?: number
+    vaultPath?: string
+    mediaVersion?: number
+    readOnly?: boolean
+    onhistory?: () => void
+    onopenlink?: (action: OpenLinkAction) => void
+    onimported?: (docId: string) => void
+  }
+
+  let {
+    documentId,
+    title = '',
+    listedVersion,
+    vaultPath = '',
+    mediaVersion = 0,
+    readOnly = false,
+    onhistory,
+    onopenlink,
+    onimported,
+  }: Props = $props()
+
+  const LOD_ZOOM_THRESHOLD = 0.35
+
+  // Scene & persistence state
+  let scene = $state.raw<CanvasScene>(createEmptyScene())
+  let sceneRevision = $state(0)
+  let version = $state(0)
+  let projectId = $state('')
+  let folderId = $state<string | null>(null)
+  let boardTitle = $state('')
+  let loaded = $state(false)
+  let loadError = $state('')
+  let boardReadOnly = $state(false)
+  let readOnlyReason = $state<ReadOnlyReason>('')
+  let corrupt = $state(false)
+  let boardErrorMessage = $state('')
+
+  let dirty = $state(false)
+  let saving = $state(false)
+  let saveError = $state('')
+  let conflict = $state(false)
+  let editSeq = 0
+
+  const history = new CanvasHistory(100)
+  let canUndo = $state(false)
+  let canRedo = $state(false)
+
+  // Local camera & viewport state (never dirties the board)
+  let camera = $state<CameraState>(homeCamera())
+  let viewportWidth = $state(960)
+  let viewportHeight = $state(640)
+  let dpr = $state(1)
+
+  // Theme state synced from .app computed CSS custom properties
+  let isDark = $state(false)
+  let canvasTheme = $state.raw<CanvasTheme>(LIGHT_CANVAS_THEME)
+
+  // Interaction & tool state
+  let activeTool = $state<ToolKind>('select')
+  let spacePanning = $state(false)
+  let penColor = $state('#1b1d21')
+  let penWidth = $state(3.5)
+  let noteColor = $state<NoteColor>('yellow')
+  let shapeKind = $state<ShapeKind>('rounded')
+  let shapePalette = $state<ShapePaletteKey>('blue')
+  let connectorRouting = $state<ConnectorRouting>('curved')
+  let connectorEndArrow = $state<ArrowHead>('arrow')
+
+  let selectedIds = $state.raw<Set<string>>(new Set())
+  let focusedId = $state<string | null>(null)
+  let hoveredId = $state<string | null>(null)
+
+  // Inline text editing state
+  let editingId = $state<string | null>(null)
+  let editText = $state('')
+  let editIsNew = $state(false)
+  let editInputEl = $state<HTMLTextAreaElement | HTMLInputElement | null>(null)
+
+  // Panels & modals
+  let showObjectList = $state(false)
+  let showInspector = $state(false)
+  let showInsertModal = $state(false)
+  let insertModalMode = $state<'insert' | 'relink'>('insert')
+  let relinkCardId = $state<string | null>(null)
+  let showExportModal = $state(false)
+  let mediaViewerState = $state<{
+    open: boolean
+    mediaKind: 'image' | 'audio' | 'video'
+    title: string
+    filename: string
+    mediaUrl: string
+    posterUrl?: string
+    sizeBytes?: number
+  }>({
+    open: false,
+    mediaKind: 'image',
+    title: '',
+    filename: '',
+    mediaUrl: '',
+  })
+
+  // Live card previews reported by CanvasCardOverlay
+  let cardPreviews = $state.raw<Map<string, DesktopCardPreview>>(new Map())
+  let cardOverlayRef = $state<ReturnType<typeof CanvasCardOverlay> | null>(null)
+
+  // Live accessibility status message
+  let liveAnnouncement = $state('')
+  let announceTimer: ReturnType<typeof setTimeout> | undefined
+
+  // DOM refs
+  let rootEl = $state<HTMLDivElement | null>(null)
+  let stageEl = $state<HTMLDivElement | null>(null)
+  let canvasEl = $state<HTMLCanvasElement | null>(null)
+  let fgCanvasEl = $state<HTMLCanvasElement | null>(null)
+
+  // Transient pointer gesture state (kept non-reactive for 60/120fps drawing)
+  let marqueeRect = $state.raw<Rect | null>(null)
+  let activeStroke: ActiveStrokePreview | null = null
+  let activeConnector: ActiveConnectorPreview | null = null
+  let snappedAnchor: SnappedAnchorOverlay | null = null
+  let eraserTrail: Point[] | null = null
+
+  type GestureState =
+    | { kind: 'pan'; startScreen: Point; startCamera: CameraState; pointerId: number }
+    | { kind: 'marquee'; startWorld: Point; additive: boolean; baseSelection: Set<string>; pointerId: number }
+    | { kind: 'move'; startWorld: Point; beforeScene: CanvasScene; movingIds: Set<string>; moved: boolean; pointerId: number }
+    | { kind: 'resize'; handle: HandleKind; startWorld: Point; beforeScene: CanvasScene; targetIds: string[]; originals: Map<string, CanvasObject>; pointerId: number }
+    | { kind: 'pen'; points: [number, number, number][]; pointerId: number }
+    | { kind: 'eraser'; beforeScene: CanvasScene; lastWorld: Point; erasedAny: boolean; pointerId: number }
+    | { kind: 'shape'; startWorld: Point; beforeScene: CanvasScene; objectId: string; pointerId: number }
+    | { kind: 'frame'; startWorld: Point; beforeScene: CanvasScene; objectId: string; pointerId: number }
+    | { kind: 'connector'; fromEnd: ConnectorEnd; startWorld: Point; pointerId: number }
+
+  let gesture: GestureState | null = null
+  let rafId = 0
+  let saveTimer: ReturnType<typeof setTimeout> | undefined
+  let cameraTimer: ReturnType<typeof setTimeout> | undefined
+  let pendingSave: Promise<boolean> | null = null
+  let loadSeq = 0
+
+  // Ready promise for exported ready() method
+  let readyResolve: (() => void) | null = null
+  let readyPromise = new Promise<void>(resolve => { readyResolve = resolve })
+
+  // Spatial index rebuilt whenever sceneRevision increments
+  const spatialIndex = new SpatialIndex(256)
+
+  const effectiveReadOnly = $derived(Boolean(readOnly || boardReadOnly || corrupt || conflict))
+  const effectiveTool = $derived<ToolKind>(spacePanning ? 'hand' : activeTool)
+
+  const objectMap = $derived.by(() => {
+    void sceneRevision
+    return buildObjectMap(scene.objects)
+  })
+
+  const frames = $derived.by(() => {
+    void sceneRevision
+    return scene.objects.filter((o): o is FrameObject => o.type === 'frame')
+  })
+
+  const selectedObjects = $derived.by(() => {
+    void sceneRevision
+    if (selectedIds.size === 0) return []
+    const out: CanvasObject[] = []
+    for (const id of selectedIds) {
+      const obj = objectMap.get(id)
+      if (obj) out.push(obj)
+    }
+    return out
+  })
+
+  const selectedCard = $derived.by((): CardObject | null => {
+    if (selectedObjects.length !== 1) return null
+    const obj = selectedObjects[0]
+    return obj.type === 'card' ? obj : null
+  })
+
+  // Visible cards for crisp DOM overlay when zoom >= LOD threshold
+  const visibleCards = $derived.by((): CardObject[] => {
+    void sceneRevision
+    if (camera.zoom < LOD_ZOOM_THRESHOLD || viewportWidth <= 0 || viewportHeight <= 0) return []
+    const pad = 48 / camera.zoom
+    const rect: Rect = {
+      x: camera.x - pad,
+      y: camera.y - pad,
+      width: viewportWidth / camera.zoom + pad * 2,
+      height: viewportHeight / camera.zoom + pad * 2,
+    }
+    return spatialIndex.queryRect(rect).filter((o): o is CardObject => o.type === 'card')
+  })
+
+  const domOverlayCardIds = $derived.by(() => {
+    const set = new Set<string>()
+    for (const c of visibleCards) set.add(c.id)
+    return set
+  })
+
+  // Resize handle bounds for DOM grips (always visible above DOM cards)
+  const resizableSelectionBounds = $derived.by((): Rect | null => {
+    void sceneRevision
+    if (effectiveReadOnly || effectiveTool !== 'select' || editingId) return null
+    const resizable = selectedObjects.filter(o => o.type !== 'connector' && !o.locked)
+    if (resizable.length === 0) return null
+    let minX = Infinity
+    let minY = Infinity
+    let maxX = -Infinity
+    let maxY = -Infinity
+    for (const o of resizable) {
+      if (o.x < minX) minX = o.x
+      if (o.y < minY) minY = o.y
+      if (o.x + o.width > maxX) maxX = o.x + o.width
+      if (o.y + o.height > maxY) maxY = o.y + o.height
+    }
+    return { x: minX, y: minY, width: maxX - minX, height: maxY - minY }
+  })
+
+  const editingObject = $derived(editingId ? objectMap.get(editingId) ?? null : null)
+
+  function announce(msg: string) {
+    liveAnnouncement = ''
+    clearTimeout(announceTimer)
+    announceTimer = setTimeout(() => {
+      liveAnnouncement = msg
+    }, 10)
+  }
+
+  function syncUndoState() {
+    canUndo = history.canUndo
+    canRedo = history.canRedo
+  }
+
+  function reportStatus() {
+    canvasStatus.report(
+      documentId,
+      {
+        dirty,
+        saving,
+        error: saveError,
+        conflict,
+        canUndo,
+        canRedo,
+        readOnly: effectiveReadOnly,
+      },
+      () => { void flush() },
+    )
+  }
+
+  function rebuildIndex() {
+    spatialIndex.rebuild(scene.objects)
+    sceneRevision++
+    scheduleRender()
+  }
+
+  function scheduleRender() {
+    if (rafId) return
+    rafId = requestAnimationFrame(() => {
+      rafId = 0
+      drawNow()
+    })
+  }
+
+  function drawNow() {
+    const el = canvasEl
+    if (!el || viewportWidth <= 0 || viewportHeight <= 0) return
+    const ctx = el.getContext('2d')
+    if (!ctx) return
+    const targetW = Math.max(1, Math.round(viewportWidth * dpr))
+    const targetH = Math.max(1, Math.round(viewportHeight * dpr))
+    if (el.width !== targetW || el.height !== targetH) {
+      el.width = targetW
+      el.height = targetH
+    }
+
+    const splitLayers = domOverlayCardIds.size > 0 && Boolean(fgCanvasEl)
+    const baseState = {
+      camera,
+      theme: canvasTheme,
+      spatialIndex,
+      selectedIds,
+      hoveredId,
+      focusedId,
+      editingId,
+      activeTool: effectiveTool,
+      marqueeRect,
+      activeStroke,
+      activeConnector,
+      eraserTrail,
+      eraserRadius: 12 / Math.max(0.25, camera.zoom),
+      cardPreviews,
+      domOverlayCardIds,
+      snappedAnchor,
+      lodZoomThreshold: LOD_ZOOM_THRESHOLD,
+    }
+
+    renderCanvas(
+      ctx,
+      { width: viewportWidth, height: viewportHeight, dpr },
+      scene,
+      splitLayers ? { ...baseState, layer: 'background' } : baseState,
+    )
+
+    if (fgCanvasEl) {
+      if (fgCanvasEl.width !== targetW || fgCanvasEl.height !== targetH) {
+        fgCanvasEl.width = targetW
+        fgCanvasEl.height = targetH
+      }
+      const fgCtx = fgCanvasEl.getContext('2d')
+      if (fgCtx) {
+        if (splitLayers) {
+          renderCanvas(
+            fgCtx,
+            { width: viewportWidth, height: viewportHeight, dpr },
+            scene,
+            { ...baseState, layer: 'foreground' },
+          )
+        } else {
+          fgCtx.setTransform(1, 0, 0, 1, 0, 0)
+          fgCtx.clearRect(0, 0, targetW, targetH)
+        }
+      }
+    }
+  }
+
+  function scheduleCameraPersist() {
+    clearTimeout(cameraTimer)
+    const docId = documentId
+    const vp = vaultPath
+    const cam = { ...camera }
+    cameraTimer = setTimeout(() => {
+      saveCanvasCamera(vp, docId, cam)
+    }, 240)
+  }
+
+  function setCamera(next: CameraState, persist = true) {
+    camera = {
+      x: Number.isFinite(next.x) ? next.x : 0,
+      y: Number.isFinite(next.y) ? next.y : 0,
+      zoom: clamp(Number.isFinite(next.zoom) ? next.zoom : 1, 0.1, 5),
+    }
+    scheduleRender()
+    if (persist) scheduleCameraPersist()
+  }
+
+  function readAppTheme() {
+    const appEl = rootEl?.closest('.app') ?? document.querySelector('.app')
+    let dark = false
+    if (appEl) {
+      const attrTheme = appEl.getAttribute('data-theme')
+      const scheme = getComputedStyle(appEl).colorScheme
+      if (attrTheme === 'dark' || (scheme.includes('dark') && !scheme.includes('light'))) {
+        dark = true
+      } else if (attrTheme === 'light') {
+        dark = false
+      } else if (scheme === 'light dark' || scheme === 'dark light') {
+        dark = window.matchMedia?.('(prefers-color-scheme: dark)').matches ?? false
+      }
+    }
+    const prevDark = isDark
+    isDark = dark
+    canvasTheme = resolveCanvasThemeFromElement(appEl, dark)
+    // Adapt default pen ink when toggling light/dark if user kept the default ink color
+    if (prevDark !== dark) {
+      if (penColor.toLowerCase() === LIGHT_CANVAS_THEME.ink.toLowerCase() && dark) {
+        penColor = DARK_CANVAS_THEME.ink
+      } else if (penColor.toLowerCase() === DARK_CANVAS_THEME.ink.toLowerCase() && !dark) {
+        penColor = LIGHT_CANVAS_THEME.ink
+      }
+    }
+    scheduleRender()
+  }
+
+  function scheduleSave() {
+    if (effectiveReadOnly) return
+    clearTimeout(saveTimer)
+    saveTimer = setTimeout(() => {
+      void flush()
+    }, 550)
+  }
+
+  function commitScene(nextScene: CanvasScene, label: string, pushHistory = true) {
+    if (effectiveReadOnly) return
+    const before = scene
+    if (pushHistory) {
+      const recorded = history.push(before, nextScene, label)
+      if (!recorded) return
+      syncUndoState()
+    }
+    scene = nextScene
+    editSeq++
+    dirty = true
+    saveError = ''
+    rebuildIndex()
+    reportStatus()
+    scheduleSave()
+  }
+
+  async function flush(): Promise<boolean> {
+    clearTimeout(saveTimer)
+    if (editingId) commitInlineEdit()
+    if (pendingSave) return pendingSave.then(() => (dirty ? flush() : !conflict))
+    if (conflict) return false
+    if (boardReadOnly || corrupt || readOnly) return !dirty
+    if (!dirty || !loaded) return true
+
+    const targetDocId = documentId
+    pendingSave = (async () => {
+      saving = true
+      saveError = ''
+      reportStatus()
+      try {
+        while (dirty && !conflict && targetDocId === documentId) {
+          const seqAtStart = editSeq
+          const snapshot = scene
+          const saved = await saveCanvas(targetDocId, version, snapshot)
+          if (targetDocId !== documentId) return true
+          version = saved.version
+          editor.syncExternalVersion(targetDocId, saved.version)
+          if (editSeq === seqAtStart) {
+            dirty = false
+          }
+        }
+        return true
+      } catch (cause) {
+        if (errorCode(cause) === 'conflict') {
+          conflict = true
+          saveError = 'Board changed elsewhere. Choose whether to load the newer version or keep your edits.'
+        } else {
+          saveError = errorMessage(cause)
+        }
+        return false
+      } finally {
+        saving = false
+        pendingSave = null
+        reportStatus()
+      }
+    })()
+    return pendingSave
+  }
+
+  async function loadBoard(id: string, preserveCamera = false) {
+    const seq = ++loadSeq
+    loaded = false
+    loadError = ''
+    saveError = ''
+    conflict = false
+    editingId = null
+    showInspector = false
+    history.clear()
+    syncUndoState()
+
+    try {
+      const doc = await getCanvas(id)
+      if (seq !== loadSeq || id !== documentId) return
+      scene = doc.scene
+      version = doc.version
+      projectId = doc.projectId
+      folderId = doc.folderId
+      boardTitle = doc.title
+      boardReadOnly = doc.readOnly
+      readOnlyReason = doc.readOnlyReason
+      corrupt = doc.corrupt
+      boardErrorMessage = doc.errorMessage
+      dirty = false
+      editor.syncExternalVersion(id, doc.version)
+      rebuildIndex()
+
+      if (!preserveCamera) {
+        const pendingRestore = canvasStatus.consumePendingRestore(id)
+        if (pendingRestore) {
+          setCamera(pendingRestore.camera, false)
+          selectedIds = new Set(pendingRestore.selection.filter(sid => objectMap.has(sid)))
+          focusedId = pendingRestore.focusedId && objectMap.has(pendingRestore.focusedId)
+            ? pendingRestore.focusedId
+            : null
+          await tick()
+          rootEl?.focus({ preventScroll: true })
+        } else {
+          selectedIds = new Set()
+          focusedId = null
+          const cachedCam = loadCanvasCamera(vaultPath, id)
+          if (cachedCam) {
+            setCamera(cachedCam, false)
+          } else {
+            const bounds = computeSceneBounds(scene.objects)
+            if (bounds && viewportWidth > 0 && viewportHeight > 0) {
+              const homeRect = getViewportWorldRect(homeCamera(), viewportWidth, viewportHeight)
+              if (rectsIntersect(bounds, homeRect)) {
+                setCamera(homeCamera(), false)
+              } else {
+                setCamera(fitBounds(bounds, viewportWidth, viewportHeight, 72), false)
+              }
+            } else {
+              setCamera(homeCamera(), false)
+            }
+          }
+        }
+      }
+
+      loaded = true
+      reportStatus()
+      scheduleRender()
+      readyResolve?.()
+      readyResolve = null
+    } catch (cause) {
+      if (seq !== loadSeq) return
+      loadError = errorMessage(cause)
+      loaded = true
+      reportStatus()
+      readyResolve?.()
+      readyResolve = null
+    }
+  }
+
+  // Reload whenever documentId changes
+  let loadedDocId = ''
+  $effect(() => {
+    const id = documentId
+    if (!id || id === loadedDocId) return
+    loadedDocId = id
+    readyPromise = new Promise<void>(resolve => { readyResolve = resolve })
+    untrack(() => {
+      void loadBoard(id, false)
+    })
+  })
+
+  // Watch external listedVersion updates (AI/MCP/Remote/file watcher edits)
+  $effect(() => {
+    const lv = listedVersion
+    if (!loaded || lv === undefined || lv <= version || saving) return
+    untrack(() => {
+      if (!dirty) {
+        void loadBoard(documentId, true)
+      } else {
+        conflict = true
+        reportStatus()
+      }
+    })
+  })
+
+  // Re-render when reactive visual selection / theme / viewport changes
+  $effect(() => {
+    void selectedIds
+    void focusedId
+    void hoveredId
+    void editingId
+    void effectiveTool
+    void marqueeRect
+    void cardPreviews
+    void viewportWidth
+    void viewportHeight
+    void dpr
+    void canvasTheme
+    scheduleRender()
+  })
+
+  // Close inspector if selected card changes away from a card
+  $effect(() => {
+    if (showInspector && !selectedCard) {
+      showInspector = false
+    }
+  })
+
+  // Attach flush callback to editor store & watch resize / theme
+  onMount(() => {
+    const detachEditor = editor.attach(flush)
+    readAppTheme()
+
+    const ro = new ResizeObserver(entries => {
+      for (const entry of entries) {
+        const cr = entry.contentRect
+        viewportWidth = Math.max(1, Math.round(cr.width))
+        viewportHeight = Math.max(1, Math.round(cr.height))
+        dpr = window.devicePixelRatio || 1
+      }
+      scheduleRender()
+    })
+    if (stageEl) ro.observe(stageEl)
+
+    const appEl = rootEl?.closest('.app') ?? document.querySelector('.app')
+    const mo = new MutationObserver(() => readAppTheme())
+    if (appEl) mo.observe(appEl, { attributes: true, attributeFilter: ['style', 'class', 'data-theme'] })
+    mo.observe(document.documentElement, { attributes: true, attributeFilter: ['style', 'class', 'data-theme'] })
+
+    const mq = window.matchMedia?.('(prefers-color-scheme: dark)')
+    const onSchemeChange = () => readAppTheme()
+    mq?.addEventListener?.('change', onSchemeChange)
+
+    const onWheelNative = (e: WheelEvent) => handleWheel(e)
+    stageEl?.addEventListener('wheel', onWheelNative, { passive: false })
+
+    return () => {
+      detachEditor()
+      ro.disconnect()
+      mo.disconnect()
+      mq?.removeEventListener?.('change', onSchemeChange)
+      stageEl?.removeEventListener('wheel', onWheelNative)
+    }
+  })
+
+  onDestroy(() => {
+    clearTimeout(saveTimer)
+    clearTimeout(cameraTimer)
+    clearTimeout(announceTimer)
+    if (rafId) cancelAnimationFrame(rafId)
+    canvasStatus.clear(documentId)
+  })
+
+  // ---------------------------------------------------------------------------
+  // Exported Workspace Methods (Contract with Wave 2A-2 App.svelte)
+  // ---------------------------------------------------------------------------
+
+  export function ready(): Promise<void> {
+    return readyPromise
+  }
+
+  export function focusObject(objectId: string): void {
+    const obj = objectMap.get(objectId)
+    if (!obj) return
+    selectedIds = new Set([objectId])
+    focusedId = objectId
+    const b = getObjectBounds(obj, objectMap)
+    if (viewportWidth > 0 && viewportHeight > 0) {
+      const targetZoom =
+        b.width > viewportWidth * 0.75 || b.height > viewportHeight * 0.75
+          ? fitBounds(b, viewportWidth, viewportHeight, 84, 0.25, 1.5).zoom
+          : clamp(camera.zoom, 0.6, 1.5)
+      const cx = b.x + b.width / 2
+      const cy = b.y + b.height / 2
+      setCamera({
+        x: cx - viewportWidth / (2 * targetZoom),
+        y: cy - viewportHeight / (2 * targetZoom),
+        zoom: targetZoom,
+      })
+    }
+    announce(`Focused ${obj.type}`)
+    scheduleRender()
+  }
+
+  export function openExport(): void {
+    void flush().finally(() => {
+      showExportModal = true
+    })
+  }
+
+  export function undo(): void {
+    if (effectiveReadOnly) return
+    if (editingId) commitInlineEdit()
+    const restored = history.undo(scene)
+    if (!restored) return
+    scene = restored
+    editSeq++
+    dirty = true
+    saveError = ''
+    syncUndoState()
+    // Keep only still-existing IDs selected
+    const valid = new Set(restored.objects.map(o => o.id))
+    selectedIds = new Set([...selectedIds].filter(id => valid.has(id)))
+    if (focusedId && !valid.has(focusedId)) focusedId = null
+    rebuildIndex()
+    reportStatus()
+    scheduleSave()
+    announce('Undid last change')
+  }
+
+  export function redo(): void {
+    if (effectiveReadOnly) return
+    if (editingId) commitInlineEdit()
+    const restored = history.redo(scene)
+    if (!restored) return
+    scene = restored
+    editSeq++
+    dirty = true
+    saveError = ''
+    syncUndoState()
+    const valid = new Set(restored.objects.map(o => o.id))
+    selectedIds = new Set([...selectedIds].filter(id => valid.has(id)))
+    if (focusedId && !valid.has(focusedId)) focusedId = null
+    rebuildIndex()
+    reportStatus()
+    scheduleSave()
+    announce('Redid change')
+  }
+
+  // ---------------------------------------------------------------------------
+  // Conflict Resolution Actions
+  // ---------------------------------------------------------------------------
+
+  async function resolveLoadNewer() {
+    conflict = false
+    dirty = false
+    await loadBoard(documentId, true)
+    announce('Loaded newer version of board')
+  }
+
+  async function resolveKeepMine() {
+    try {
+      const latest = await getCanvas(documentId)
+      version = latest.version
+      conflict = false
+      dirty = true
+      await flush()
+      announce('Saved your edits over newer version')
+    } catch (cause) {
+      saveError = errorMessage(cause)
+      reportStatus()
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Camera & Zoom Helpers
+  // ---------------------------------------------------------------------------
+
+  function zoomBy(factor: number, center?: Point) {
+    const pt = center ?? { x: viewportWidth / 2, y: viewportHeight / 2 }
+    setCamera(zoomCameraAt(camera, factor, pt, 0.1, 5))
+  }
+
+  function resetZoom100() {
+    const center = { x: viewportWidth / 2, y: viewportHeight / 2 }
+    setCamera(zoomCameraAt(camera, 1 / camera.zoom, center, 0.1, 5))
+  }
+
+  function fitAllObjects() {
+    const bounds = computeSceneBounds(scene.objects, objectMap)
+    setCamera(fitBounds(bounds, viewportWidth, viewportHeight, 72))
+    announce('Fit all objects in view')
+  }
+
+  function fitSelectedObjects() {
+    if (selectedObjects.length === 0) return
+    const bounds = computeSceneBounds(selectedObjects, objectMap)
+    setCamera(fitBounds(bounds, viewportWidth, viewportHeight, 84))
+    announce('Fit selection in view')
+  }
+
+  function goHome() {
+    setCamera(homeCamera())
+    announce('Camera reset to home')
+  }
+
+  function isFloatingChromeTarget(target: EventTarget | null): boolean {
+    if (!(target instanceof Element)) return false
+    return Boolean(
+      target.closest('.toolbar-stack, .object-list-panel, .inspector-panel, .resize-handle, .inline-editor'),
+    )
+  }
+
+  function handleWheel(event: WheelEvent) {
+    if (isFloatingChromeTarget(event.target)) return
+    event.preventDefault()
+    const rect = stageEl?.getBoundingClientRect()
+    if (!rect) return
+    const pt: Point = { x: event.clientX - rect.left, y: event.clientY - rect.top }
+    if (event.ctrlKey || event.metaKey) {
+      const factor = Math.exp(-event.deltaY * 0.008)
+      setCamera(zoomCameraAt(camera, factor, pt, 0.1, 5))
+    } else {
+      setCamera({
+        x: camera.x + event.deltaX / camera.zoom,
+        y: camera.y + event.deltaY / camera.zoom,
+        zoom: camera.zoom,
+      })
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Object Mutations
+  // ---------------------------------------------------------------------------
+
+  function replaceObjects(nextObjects: CanvasObject[], label: string) {
+    commitScene({ ...scene, objects: nextObjects }, label)
+  }
+
+  function updateSelectedObjects(
+    updater: (obj: CanvasObject) => CanvasObject,
+    label: string,
+    includeLocked = false,
+  ) {
+    if (effectiveReadOnly || selectedIds.size === 0) return
+    let changed = false
+    const touchedIds = new Set<string>()
+    const mapped = scene.objects.map(obj => {
+      if (!selectedIds.has(obj.id)) return obj
+      if (!includeLocked && obj.locked) return obj
+      const next = updater(obj)
+      if (next !== obj) {
+        changed = true
+        touchedIds.add(obj.id)
+      }
+      return next
+    })
+    if (!changed) return
+    const finalObjects = recomputeAttachedConnectors(mapped, touchedIds)
+    replaceObjects(finalObjects, label)
+  }
+
+  function deleteSelection() {
+    if (effectiveReadOnly || selectedIds.size === 0) return
+    const deletable = new Set<string>()
+    for (const id of selectedIds) {
+      const obj = objectMap.get(id)
+      if (obj && !obj.locked) deletable.add(id)
+    }
+    if (deletable.size === 0) return
+
+    let nextObjects = detachConnectorsForDeleted(scene.objects, deletable)
+    // Clear frameId on any remaining children of deleted frames
+    nextObjects = nextObjects.map(obj =>
+      obj.frameId && deletable.has(obj.frameId)
+        ? { ...obj, frameId: undefined }
+        : obj,
+    )
+    selectedIds = new Set([...selectedIds].filter(id => !deletable.has(id)))
+    if (focusedId && deletable.has(focusedId)) focusedId = null
+    if (editingId && deletable.has(editingId)) editingId = null
+    replaceObjects(nextObjects, 'Delete objects')
+    announce(`Deleted ${deletable.size} object${deletable.size === 1 ? '' : 's'}`)
+  }
+
+  function removeSpecificCard(card: CardObject) {
+    if (effectiveReadOnly || card.locked) return
+    const del = new Set([card.id])
+    const nextObjects = detachConnectorsForDeleted(scene.objects, del)
+    const nextSel = new Set(selectedIds)
+    nextSel.delete(card.id)
+    selectedIds = nextSel
+    if (focusedId === card.id) focusedId = null
+    replaceObjects(nextObjects, 'Remove card')
+    announce('Removed linked card')
+  }
+
+  function duplicateSelection() {
+    if (effectiveReadOnly || selectedIds.size === 0) return
+    const sourceObjs = selectedObjects.filter(o => !o.locked)
+    if (sourceObjs.length === 0) return
+    const idMap = new Map<string, string>()
+    for (const o of sourceObjs) {
+      idMap.set(o.id, generateObjectId(o.type))
+    }
+    const clones: CanvasObject[] = sourceObjs.map(o => {
+      const copy = structuredClone(o)
+      copy.id = idMap.get(o.id)!
+      copy.x += 24
+      copy.y += 24
+      if (copy.frameId && idMap.has(copy.frameId)) {
+        copy.frameId = idMap.get(copy.frameId)
+      }
+      if (copy.type === 'connector') {
+        copy.from = {
+          ...copy.from,
+          x: copy.from.x + 24,
+          y: copy.from.y + 24,
+          objectId: copy.from.objectId && idMap.has(copy.from.objectId)
+            ? idMap.get(copy.from.objectId)
+            : undefined,
+        }
+        copy.to = {
+          ...copy.to,
+          x: copy.to.x + 24,
+          y: copy.to.y + 24,
+          objectId: copy.to.objectId && idMap.has(copy.to.objectId)
+            ? idMap.get(copy.to.objectId)
+            : undefined,
+        }
+      }
+      return copy
+    })
+    selectedIds = new Set(clones.map(c => c.id))
+    focusedId = clones[clones.length - 1]?.id ?? null
+    replaceObjects([...scene.objects, ...clones], 'Duplicate objects')
+    announce(`Duplicated ${clones.length} object${clones.length === 1 ? '' : 's'}`)
+  }
+
+  function toggleLockSelection() {
+    if (effectiveReadOnly || selectedIds.size === 0) return
+    const lockNext = !selectedObjects.every(o => Boolean(o.locked))
+    updateSelectedObjects(o => ({ ...o, locked: lockNext }), lockNext ? 'Lock objects' : 'Unlock objects', true)
+    announce(lockNext ? 'Locked selection' : 'Unlocked selection')
+  }
+
+  function toggleLockObject(objectId: string) {
+    if (effectiveReadOnly) return
+    const target = objectMap.get(objectId)
+    if (!target) return
+    const nextLocked = !target.locked
+    const next = scene.objects.map(o => (o.id === objectId ? { ...o, locked: nextLocked } : o))
+    replaceObjects(next, nextLocked ? 'Lock object' : 'Unlock object')
+  }
+
+  function reorderSelection(action: 'front' | 'back' | 'forward' | 'backward') {
+    if (effectiveReadOnly || selectedIds.size === 0) return
+    const arr = [...scene.objects]
+    if (action === 'front') {
+      const rest = arr.filter(o => !selectedIds.has(o.id))
+      const picked = arr.filter(o => selectedIds.has(o.id))
+      replaceObjects([...rest, ...picked], 'Bring to front')
+      return
+    }
+    if (action === 'back') {
+      const picked = arr.filter(o => selectedIds.has(o.id))
+      const rest = arr.filter(o => !selectedIds.has(o.id))
+      replaceObjects([...picked, ...rest], 'Send to back')
+      return
+    }
+    if (action === 'forward') {
+      for (let i = arr.length - 2; i >= 0; i--) {
+        if (selectedIds.has(arr[i].id) && !selectedIds.has(arr[i + 1].id)) {
+          ;[arr[i], arr[i + 1]] = [arr[i + 1], arr[i]]
+        }
+      }
+      replaceObjects(arr, 'Bring forward')
+      return
+    }
+    for (let i = 1; i < arr.length; i++) {
+      if (selectedIds.has(arr[i].id) && !selectedIds.has(arr[i - 1].id)) {
+        ;[arr[i], arr[i - 1]] = [arr[i - 1], arr[i]]
+      }
+    }
+    replaceObjects(arr, 'Send backward')
+  }
+
+  function attachSelectionToFrame(targetFrameId: string | null) {
+    if (effectiveReadOnly || selectedIds.size === 0) return
+    updateSelectedObjects(
+      obj => (obj.type === 'frame' ? obj : { ...obj, frameId: targetFrameId || undefined }),
+      targetFrameId ? 'Attach to frame' : 'Detach from frame',
+    )
+  }
+
+  function nudgeSelection(dx: number, dy: number) {
+    if (effectiveReadOnly || selectedIds.size === 0) return
+    const expanded = expandWithFrameMembers(selectedIds, scene.objects)
+    const movable = new Set<string>()
+    for (const id of expanded) {
+      const obj = objectMap.get(id)
+      if (obj && !obj.locked) movable.add(id)
+    }
+    if (movable.size === 0) return
+    const shifted = scene.objects.map(obj => {
+      if (!movable.has(obj.id)) return obj
+      if (obj.type === 'connector') {
+        const nextConn: ConnectorObject = {
+          ...obj,
+          x: obj.x + dx,
+          y: obj.y + dy,
+          from: obj.from.objectId ? obj.from : { ...obj.from, x: obj.from.x + dx, y: obj.from.y + dy },
+          to: obj.to.objectId ? obj.to : { ...obj.to, x: obj.to.x + dx, y: obj.to.y + dy },
+        }
+        return nextConn
+      }
+      return { ...obj, x: obj.x + dx, y: obj.y + dy }
+    })
+    replaceObjects(recomputeAttachedConnectors(shifted, movable), 'Move objects')
+  }
+
+  // ---------------------------------------------------------------------------
+  // Inline Text Editing
+  // ---------------------------------------------------------------------------
+
+  function beginInlineEdit(obj: CanvasObject, isNew = false) {
+    if (effectiveReadOnly || obj.locked) return
+    if (
+      obj.type !== 'note' &&
+      obj.type !== 'text' &&
+      obj.type !== 'shape' &&
+      obj.type !== 'frame' &&
+      obj.type !== 'connector'
+    ) {
+      return
+    }
+    editingId = obj.id
+    editIsNew = isNew
+    if (obj.type === 'note' || obj.type === 'text') editText = obj.text
+    else if (obj.type === 'shape' || obj.type === 'connector') editText = obj.label ?? ''
+    else if (obj.type === 'frame') editText = obj.title
+    void tick().then(() => {
+      editInputEl?.focus({ preventScroll: true })
+      if (!isNew && editInputEl && 'select' in editInputEl) {
+        editInputEl.select()
+      }
+    })
+  }
+
+  function commitInlineEdit() {
+    if (!editingId) return
+    const id = editingId
+    const wasNew = editIsNew
+    const value = editText
+    editingId = null
+    editIsNew = false
+
+    const obj = objectMap.get(id)
+    if (!obj) return
+
+    // Remove brand-new empty text box rather than leaving an invisible object
+    if (wasNew && obj.type === 'text' && value.trim() === '') {
+      const filtered = scene.objects.filter(o => o.id !== id)
+      selectedIds = new Set()
+      focusedId = null
+      commitScene({ ...scene, objects: filtered }, 'Cancel empty text')
+      return
+    }
+
+    let changed = false
+    const nextObjects = scene.objects.map(o => {
+      if (o.id !== id) return o
+      if (o.type === 'note' || o.type === 'text') {
+        if (o.text === value) return o
+        changed = true
+        return { ...o, text: value, dir: 'auto' as const }
+      }
+      if (o.type === 'shape' || o.type === 'connector') {
+        if ((o.label ?? '') === value) return o
+        changed = true
+        return { ...o, label: value, dir: 'auto' as const }
+      }
+      if (o.type === 'frame') {
+        if (o.title === value) return o
+        changed = true
+        return { ...o, title: value, dir: 'auto' as const }
+      }
+      return o
+    })
+    if (changed) {
+      replaceObjects(nextObjects, 'Edit text')
+    }
+    scheduleRender()
+  }
+
+  function cancelInlineEdit() {
+    const id = editingId
+    const wasNew = editIsNew
+    editingId = null
+    editIsNew = false
+    if (wasNew && id) {
+      const obj = objectMap.get(id)
+      if (obj && obj.type === 'text' && !obj.text.trim()) {
+        replaceObjects(scene.objects.filter(o => o.id !== id), 'Cancel text')
+        selectedIds = new Set()
+      }
+    }
+    rootEl?.focus({ preventScroll: true })
+    scheduleRender()
+  }
+
+  const inlineEditStyle = $derived.by(() => {
+    const obj = editingObject
+    if (!obj) return null
+    const z = camera.zoom
+    if (obj.type === 'note') {
+      const pad = 16
+      const sw = resolveNoteSwatch(obj.style?.noteColor, isDark, obj.style?.fillColor, obj.style?.textColor)
+      const pt = worldToScreen({ x: obj.x + pad, y: obj.y + pad }, camera)
+      const fontSize = (obj.style?.fontSize ?? 15) * z
+      return {
+        multiline: true,
+        left: pt.x,
+        top: pt.y,
+        width: Math.max(40, (obj.width - pad * 2) * z),
+        height: Math.max(40, (obj.height - pad * 2) * z),
+        fontSize,
+        fontWeight: '400',
+        fontFamily: canvasTheme.uiFont,
+        color: sw.text,
+        textAlign: (obj.style?.textAlign ?? 'start') as string,
+        bg: 'transparent',
+      }
+    }
+    if (obj.type === 'text') {
+      const pt = worldToScreen({ x: obj.x + 2, y: obj.y + 2 }, camera)
+      const baseSize = obj.style?.fontSize ?? 18
+      const fam = obj.style?.fontFamily ?? (baseSize >= 24 ? 'serif' : 'sans')
+      const fontFamily =
+        fam === 'serif' ? canvasTheme.writingFont : fam === 'mono' ? canvasTheme.monoFont : canvasTheme.uiFont
+      return {
+        multiline: true,
+        left: pt.x,
+        top: pt.y,
+        width: Math.max(120, (obj.width - 4) * z),
+        height: Math.max(36, (obj.height - 4) * z),
+        fontSize: baseSize * z,
+        fontWeight: baseSize >= 24 ? '700' : '400',
+        fontFamily,
+        color: obj.style?.textColor || canvasTheme.ink,
+        textAlign: (obj.style?.textAlign ?? 'start') as string,
+        bg: 'transparent',
+      }
+    }
+    if (obj.type === 'shape') {
+      const padX = obj.shape === 'diamond' || obj.shape === 'triangle' ? Math.max(12, obj.width * 0.22) : 14
+      const padTop = obj.shape === 'triangle' ? Math.max(12, obj.height * 0.34) : 10
+      const pt = worldToScreen({ x: obj.x + padX, y: obj.y + padTop }, camera)
+      return {
+        multiline: true,
+        left: pt.x,
+        top: pt.y,
+        width: Math.max(48, (obj.width - padX * 2) * z),
+        height: Math.max(32, (obj.height - padTop - 10) * z),
+        fontSize: (obj.style?.fontSize ?? 15) * z,
+        fontWeight: '500',
+        fontFamily: canvasTheme.uiFont,
+        color: obj.style?.textColor || canvasTheme.ink,
+        textAlign: 'center',
+        bg: 'transparent',
+      }
+    }
+    if (obj.type === 'frame') {
+      const pillH = Math.max(24, (obj.style?.fontSize ?? 13) + 10)
+      const pt = worldToScreen({ x: obj.x, y: obj.y - pillH - 4 }, camera)
+      return {
+        multiline: false,
+        left: pt.x,
+        top: pt.y,
+        width: Math.max(120, Math.min(260, obj.width * z)),
+        height: Math.max(24, pillH * z),
+        fontSize: Math.max(11, (obj.style?.fontSize ?? 13) * z),
+        fontWeight: '600',
+        fontFamily: canvasTheme.uiFont,
+        color: obj.style?.textColor || canvasTheme.ink,
+        textAlign: 'start',
+        bg: 'var(--elevated)',
+      }
+    }
+    if (obj.type === 'connector') {
+      const path = connectorControlPoints(obj, objectMap)
+      const pt = worldToScreen(path.midpoint, camera)
+      const w = 132
+      const h = 28
+      return {
+        multiline: false,
+        left: pt.x - w / 2,
+        top: pt.y - h / 2,
+        width: w,
+        height: h,
+        fontSize: Math.max(12, (obj.style?.fontSize ?? 13) * z),
+        fontWeight: '500',
+        fontFamily: canvasTheme.uiFont,
+        color: obj.style?.textColor || canvasTheme.ink,
+        textAlign: 'center',
+        bg: 'var(--elevated)',
+      }
+    }
+    return null
+  })
+
+  // ---------------------------------------------------------------------------
+  // Card Activation, Placement, Relinking & Drop
+  // ---------------------------------------------------------------------------
+
+  async function activateCard(card: CardObject, preview?: DesktopCardPreview) {
+    const resolved = preview ?? cardPreviews.get(card.id)
+    if (card.cardKind === 'media') {
+      const mk =
+        resolved?.media?.mediaKind ??
+        (card.target?.mediaKind === 'audio' || card.target?.mediaKind === 'video'
+          ? card.target.mediaKind
+          : 'image')
+      const baseUrl =
+        resolved?.media?.mediaUrl ||
+        (card.asset ? `/edzet-media/${encodeMediaPath(card.asset)}` : '')
+      const url = baseUrl && mediaVersion > 0
+        ? `${baseUrl}${baseUrl.includes('?') ? '&' : '?'}v=${mediaVersion}`
+        : baseUrl
+      if (!url) return
+      mediaViewerState = {
+        open: true,
+        mediaKind: mk,
+        title: resolved?.title || card.title || resolved?.media?.filename || 'Media',
+        filename: resolved?.media?.filename || card.title || card.asset || '',
+        mediaUrl: url,
+        posterUrl: resolved?.media?.posterUrl,
+        sizeBytes: resolved?.media?.sizeBytes,
+      }
+      return
+    }
+    if (card.cardKind === 'url') {
+      selectedIds = new Set([card.id])
+      showInspector = true
+      return
+    }
+    if (!card.docId) return
+    if (resolved?.status === 'missing_source') {
+      openRelinkForCard(card)
+      return
+    }
+    await openLinkedSource(card, true)
+  }
+
+  async function openLinkedSource(card: CardObject, includeTarget: boolean) {
+    if (!card.docId) return
+    if (
+      card.cardKind !== 'presentation' &&
+      card.cardKind !== 'document' &&
+      card.cardKind !== 'spreadsheet'
+    ) {
+      return
+    }
+    await flush()
+    canvasStatus.setReturnToCanvas({
+      canvasId: documentId,
+      canvasTitle: boardTitle || title || 'Canvas',
+      camera: { ...camera },
+      selection: [...selectedIds],
+      focusedId: card.id,
+      sourceDocId: card.docId,
+    })
+    onopenlink?.({
+      cardKind: card.cardKind,
+      docId: card.docId,
+      ...(includeTarget && card.target?.slideId ? { slideId: card.target.slideId } : {}),
+      ...(includeTarget && card.target?.headingSlug ? { headingSlug: card.target.headingSlug } : {}),
+      ...(includeTarget && card.target?.headingText ? { headingText: card.target.headingText } : {}),
+      ...(includeTarget && card.target?.sheetName ? { sheetName: card.target.sheetName } : {}),
+      ...(includeTarget && card.target?.rangeRef ? { rangeRef: card.target.rangeRef } : {}),
+    })
+  }
+
+  function defaultCardDimensions(cardKind: CardObject['cardKind'], mediaKind?: string): { width: number; height: number } {
+    if (cardKind === 'presentation') return { width: 320, height: 224 }
+    if (cardKind === 'spreadsheet') return { width: 320, height: 204 }
+    if (cardKind === 'media') {
+      if (mediaKind === 'audio') return { width: 284, height: 96 }
+      return { width: 280, height: 210 }
+    }
+    if (cardKind === 'url') return { width: 280, height: 112 }
+    return { width: 300, height: 196 }
+  }
+
+  function placeCard(
+    item: {
+      cardKind: 'document' | 'presentation' | 'spreadsheet' | 'media'
+      docId?: string
+      asset?: string
+      title: string
+      target?: CardTarget
+    },
+    worldCenter?: Point,
+  ) {
+    if (effectiveReadOnly) return
+    if (insertModalMode === 'relink' && relinkCardId) {
+      const targetId = relinkCardId
+      relinkCardId = null
+      const nextObjects = scene.objects.map(obj => {
+        if (obj.id !== targetId || obj.type !== 'card') return obj
+        return {
+          ...obj,
+          cardKind: item.cardKind,
+          docId: item.docId,
+          asset: item.asset,
+          title: item.title,
+          target: item.target,
+        }
+      })
+      replaceObjects(nextObjects, 'Relink card')
+      announce(`Relinked card to ${item.title}`)
+      return
+    }
+
+    const center = worldCenter ?? screenToWorld({ x: viewportWidth / 2, y: viewportHeight / 2 }, camera)
+    const dims = defaultCardDimensions(item.cardKind, item.target?.mediaKind)
+    const card: CardObject = {
+      id: generateObjectId('card'),
+      type: 'card',
+      cardKind: item.cardKind,
+      docId: item.docId,
+      asset: item.asset,
+      title: item.title,
+      target: item.target,
+      x: Math.round(center.x - dims.width / 2),
+      y: Math.round(center.y - dims.height / 2),
+      width: dims.width,
+      height: dims.height,
+    }
+    selectedIds = new Set([card.id])
+    focusedId = card.id
+    activeTool = 'select'
+    replaceObjects([...scene.objects, card], 'Insert card')
+    announce(`Placed ${item.title} on canvas`)
+  }
+
+  function openInsertModal() {
+    if (effectiveReadOnly) return
+    insertModalMode = 'insert'
+    relinkCardId = null
+    showInsertModal = true
+  }
+
+  function openRelinkForCard(card: CardObject) {
+    if (effectiveReadOnly) return
+    insertModalMode = 'relink'
+    relinkCardId = card.id
+    showInsertModal = true
+  }
+
+  function updateCardTarget(cardId: string, nextTarget: CardTarget) {
+    if (effectiveReadOnly) return
+    const nextObjects = scene.objects.map(o =>
+      o.id === cardId && o.type === 'card' ? { ...o, target: nextTarget } : o,
+    )
+    replaceObjects(nextObjects, 'Update card target')
+  }
+
+  // Drag-and-drop from DocumentTree (`application/x-edzet-document`)
+  function handleDragOver(event: DragEvent) {
+    if (effectiveReadOnly) return
+    if (event.dataTransfer?.types.includes('application/x-edzet-document')) {
+      event.preventDefault()
+      event.dataTransfer.dropEffect = 'copy'
+    }
+  }
+
+  function handleDrop(event: DragEvent) {
+    if (effectiveReadOnly) return
+    const raw = event.dataTransfer?.getData('application/x-edzet-document')
+    if (!raw) return
+    event.preventDefault()
+    try {
+      const payload = JSON.parse(raw) as { id?: string; kind?: string; title?: string }
+      if (!payload.id || payload.id === documentId) return
+      if (payload.kind === 'canvas' || payload.kind === 'browser') return
+      const cardKind =
+        payload.kind === 'presentation'
+          ? 'presentation'
+          : payload.kind === 'spreadsheet'
+            ? 'spreadsheet'
+            : 'document'
+      const rect = stageEl?.getBoundingClientRect()
+      const screenPt: Point = rect
+        ? { x: event.clientX - rect.left, y: event.clientY - rect.top }
+        : { x: viewportWidth / 2, y: viewportHeight / 2 }
+      placeCard(
+        {
+          cardKind,
+          docId: payload.id,
+          title: payload.title || 'Untitled',
+          target: cardKind === 'presentation' ? { mode: 'cover' } : cardKind === 'document' ? { mode: 'start' } : undefined,
+        },
+        screenToWorld(screenPt, camera),
+      )
+    } catch {
+      // Ignore invalid drop payload.
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Pointer Interaction Engine
+  // ---------------------------------------------------------------------------
+
+  function localScreenPoint(event: PointerEvent | MouseEvent): Point {
+    const rect = stageEl?.getBoundingClientRect()
+    if (!rect) return { x: 0, y: 0 }
+    return { x: event.clientX - rect.left, y: event.clientY - rect.top }
+  }
+
+  function hitTestTopObject(worldPt: Point): CanvasObject | null {
+    const tol = 8 / Math.max(0.25, camera.zoom)
+    const candidates = spatialIndex.queryPoint(worldPt.x, worldPt.y, tol)
+    for (let i = candidates.length - 1; i >= 0; i--) {
+      if (hitTestObject(worldPt, candidates[i], objectMap, tol)) {
+        return candidates[i]
+      }
+    }
+    return null
+  }
+
+  function hitTestSelectionHandle(worldPt: Point): HandleKind | null {
+    const bounds = resizableSelectionBounds
+    if (!bounds) return null
+    const handles = getResizeHandles(bounds)
+    const hitR = 9 / Math.max(0.25, camera.zoom)
+    const hitRSq = hitR * hitR
+    for (const h of handles) {
+      const dx = worldPt.x - h.x
+      const dy = worldPt.y - h.y
+      if (dx * dx + dy * dy <= hitRSq) return h.kind
+    }
+    return null
+  }
+
+  function startResizeGesture(handle: HandleKind, event: PointerEvent) {
+    if (effectiveReadOnly) return
+    event.preventDefault()
+    event.stopPropagation()
+    const worldPt = screenToWorld(localScreenPoint(event), camera)
+    const targets = selectedObjects.filter(o => o.type !== 'connector' && !o.locked)
+    if (targets.length === 0) return
+    const originals = new Map<string, CanvasObject>()
+    for (const o of targets) originals.set(o.id, structuredClone(o))
+    stageEl?.setPointerCapture?.(event.pointerId)
+    gesture = {
+      kind: 'resize',
+      handle,
+      startWorld: worldPt,
+      beforeScene: scene,
+      targetIds: targets.map(o => o.id),
+      originals,
+      pointerId: event.pointerId,
+    }
+  }
+
+  function handleCardPointerDown(event: PointerEvent, card: CardObject) {
+    if (event.button === 1 || effectiveTool === 'hand') {
+      handleStagePointerDown(event)
+      return
+    }
+    if (event.button !== 0) return
+    if (effectiveTool !== 'select') return
+    event.stopPropagation()
+    rootEl?.focus({ preventScroll: true })
+    if (editingId) commitInlineEdit()
+
+    const screenPt = localScreenPoint(event)
+    const worldPt = screenToWorld(screenPt, camera)
+
+    if (event.shiftKey) {
+      const next = new Set(selectedIds)
+      if (next.has(card.id)) next.delete(card.id)
+      else next.add(card.id)
+      selectedIds = next
+      focusedId = card.id
+    } else if (!selectedIds.has(card.id)) {
+      selectedIds = new Set([card.id])
+      focusedId = card.id
+    } else {
+      focusedId = card.id
+    }
+
+    if (effectiveReadOnly || card.locked) return
+
+    const expanded = expandWithFrameMembers(selectedIds, scene.objects)
+    const movable = new Set<string>()
+    for (const id of expanded) {
+      const o = objectMap.get(id)
+      if (o && !o.locked) movable.add(id)
+    }
+    if (movable.size === 0) return
+    stageEl?.setPointerCapture?.(event.pointerId)
+    gesture = {
+      kind: 'move',
+      startWorld: worldPt,
+      beforeScene: scene,
+      movingIds: movable,
+      moved: false,
+      pointerId: event.pointerId,
+    }
+  }
+
+  function handleStagePointerDown(event: PointerEvent) {
+    if (editingId && event.target === editInputEl) return
+    if (isFloatingChromeTarget(event.target)) return
+    if (editingId) commitInlineEdit()
+    rootEl?.focus({ preventScroll: true })
+
+    const screenPt = localScreenPoint(event)
+    const worldPt = screenToWorld(screenPt, camera)
+
+    // Middle mouse or Hand tool / Space-pan always pans
+    if (event.button === 1 || (event.button === 0 && effectiveTool === 'hand')) {
+      event.preventDefault()
+      stageEl?.setPointerCapture?.(event.pointerId)
+      gesture = {
+        kind: 'pan',
+        startScreen: screenPt,
+        startCamera: { ...camera },
+        pointerId: event.pointerId,
+      }
+      return
+    }
+
+    if (event.button !== 0) return
+
+    if (effectiveTool === 'select') {
+      const handle = hitTestSelectionHandle(worldPt)
+      if (handle) {
+        startResizeGesture(handle, event)
+        return
+      }
+      const hit = hitTestTopObject(worldPt)
+      if (hit) {
+        if (event.shiftKey) {
+          const next = new Set(selectedIds)
+          if (next.has(hit.id)) next.delete(hit.id)
+          else next.add(hit.id)
+          selectedIds = next
+        } else if (!selectedIds.has(hit.id)) {
+          selectedIds = new Set([hit.id])
+        }
+        focusedId = hit.id
+
+        if (!effectiveReadOnly && !hit.locked && hit.type !== 'connector') {
+          const expanded = expandWithFrameMembers(selectedIds, scene.objects)
+          const movable = new Set<string>()
+          for (const id of expanded) {
+            const o = objectMap.get(id)
+            if (o && !o.locked) movable.add(id)
+          }
+          if (movable.size > 0) {
+            stageEl?.setPointerCapture?.(event.pointerId)
+            gesture = {
+              kind: 'move',
+              startWorld: worldPt,
+              beforeScene: scene,
+              movingIds: movable,
+              moved: false,
+              pointerId: event.pointerId,
+            }
+          }
+        }
+      } else {
+        const base = event.shiftKey ? new Set(selectedIds) : new Set<string>()
+        if (!event.shiftKey) {
+          selectedIds = new Set()
+          focusedId = null
+          showInspector = false
+        }
+        stageEl?.setPointerCapture?.(event.pointerId)
+        marqueeRect = { x: worldPt.x, y: worldPt.y, width: 0, height: 0 }
+        gesture = {
+          kind: 'marquee',
+          startWorld: worldPt,
+          additive: event.shiftKey,
+          baseSelection: base,
+          pointerId: event.pointerId,
+        }
+      }
+      return
+    }
+
+    if (effectiveReadOnly) return
+
+    if (effectiveTool === 'pen') {
+      const pressure = event.pressure > 0 ? event.pressure : 0.5
+      const pts: [number, number, number][] = [[worldPt.x, worldPt.y, pressure]]
+      activeStroke = { points: pts, color: penColor, width: penWidth }
+      stageEl?.setPointerCapture?.(event.pointerId)
+      gesture = { kind: 'pen', points: pts, pointerId: event.pointerId }
+      scheduleRender()
+      return
+    }
+
+    if (effectiveTool === 'eraser') {
+      const beforeScene = scene
+      eraserTrail = [worldPt]
+      const erased = eraseStrokesAlongSegment(worldPt, worldPt)
+      stageEl?.setPointerCapture?.(event.pointerId)
+      gesture = {
+        kind: 'eraser',
+        beforeScene,
+        lastWorld: worldPt,
+        erasedAny: erased,
+        pointerId: event.pointerId,
+      }
+      scheduleRender()
+      return
+    }
+
+    if (effectiveTool === 'text') {
+      const obj: TextObject = {
+        id: generateObjectId('text'),
+        type: 'text',
+        x: Math.round(worldPt.x),
+        y: Math.round(worldPt.y - 12),
+        width: 240,
+        height: 44,
+        text: '',
+        dir: 'auto',
+        style: { fontSize: 18, fontFamily: 'sans' },
+      }
+      selectedIds = new Set([obj.id])
+      focusedId = obj.id
+      activeTool = 'select'
+      replaceObjects([...scene.objects, obj], 'Add text')
+      beginInlineEdit(obj, true)
+      return
+    }
+
+    if (effectiveTool === 'note') {
+      const w = 220
+      const h = 168
+      const obj: NoteObject = {
+        id: generateObjectId('note'),
+        type: 'note',
+        x: Math.round(worldPt.x - w / 2),
+        y: Math.round(worldPt.y - h / 2),
+        width: w,
+        height: h,
+        text: '',
+        dir: 'auto',
+        style: { noteColor, fontSize: 15 },
+      }
+      selectedIds = new Set([obj.id])
+      focusedId = obj.id
+      activeTool = 'select'
+      replaceObjects([...scene.objects, obj], 'Add sticky note')
+      beginInlineEdit(obj, true)
+      return
+    }
+
+    if (effectiveTool === 'shape') {
+      const sw = resolveShapeSwatch(shapePalette, isDark)
+      const obj: ShapeObject = {
+        id: generateObjectId('shape'),
+        type: 'shape',
+        shape: shapeKind,
+        x: Math.round(worldPt.x),
+        y: Math.round(worldPt.y),
+        width: 1,
+        height: 1,
+        label: '',
+        dir: 'auto',
+        style: {
+          fillColor: sw.fill,
+          strokeColor: sw.border,
+          textColor: sw.text,
+          strokeWidth: 1.75,
+        },
+      }
+      const beforeScene = scene
+      scene = { ...scene, objects: [...scene.objects, obj] }
+      selectedIds = new Set([obj.id])
+      focusedId = obj.id
+      rebuildIndex()
+      stageEl?.setPointerCapture?.(event.pointerId)
+      gesture = {
+        kind: 'shape',
+        startWorld: worldPt,
+        beforeScene,
+        objectId: obj.id,
+        pointerId: event.pointerId,
+      }
+      return
+    }
+
+    if (effectiveTool === 'frame') {
+      const obj: FrameObject = {
+        id: generateObjectId('frame'),
+        type: 'frame',
+        title: 'Frame',
+        dir: 'auto',
+        x: Math.round(worldPt.x),
+        y: Math.round(worldPt.y),
+        width: 1,
+        height: 1,
+      }
+      const beforeScene = scene
+      // Insert frames at the back so objects stay above them
+      scene = { ...scene, objects: [obj, ...scene.objects] }
+      selectedIds = new Set([obj.id])
+      focusedId = obj.id
+      rebuildIndex()
+      stageEl?.setPointerCapture?.(event.pointerId)
+      gesture = {
+        kind: 'frame',
+        startWorld: worldPt,
+        beforeScene,
+        objectId: obj.id,
+        pointerId: event.pointerId,
+      }
+      return
+    }
+
+    if (effectiveTool === 'connector') {
+      const snapR = 24 / Math.max(0.25, camera.zoom)
+      const fromEnd = attachConnectorEnd(worldPt, scene.objects, snapR)
+      activeConnector = {
+        from: { x: fromEnd.x, y: fromEnd.y },
+        to: { x: worldPt.x, y: worldPt.y },
+        routing: connectorRouting,
+      }
+      snappedAnchor = fromEnd.objectId && fromEnd.side && fromEnd.side !== 'auto'
+        ? { objectId: fromEnd.objectId, side: fromEnd.side, x: fromEnd.x, y: fromEnd.y }
+        : null
+      stageEl?.setPointerCapture?.(event.pointerId)
+      gesture = {
+        kind: 'connector',
+        fromEnd,
+        startWorld: worldPt,
+        pointerId: event.pointerId,
+      }
+      scheduleRender()
+    }
+  }
+
+  function eraseStrokesAlongSegment(a: Point, b: Point): boolean {
+    const radius = 12 / Math.max(0.25, camera.zoom)
+    const minX = Math.min(a.x, b.x) - radius
+    const minY = Math.min(a.y, b.y) - radius
+    const candidates = spatialIndex.queryRect({
+      x: minX,
+      y: minY,
+      width: Math.abs(b.x - a.x) + radius * 2,
+      height: Math.abs(b.y - a.y) + radius * 2,
+    })
+    const toRemove = new Set<string>()
+    for (const obj of candidates) {
+      if (obj.type === 'stroke' && !obj.locked && strokeIntersectsSegment(obj, a, b, radius)) {
+        toRemove.add(obj.id)
+      }
+    }
+    if (toRemove.size === 0) return false
+    scene = {
+      ...scene,
+      objects: scene.objects.filter(o => !toRemove.has(o.id)),
+    }
+    rebuildIndex()
+    return true
+  }
+
+  function handleStagePointerMove(event: PointerEvent) {
+    const screenPt = localScreenPoint(event)
+    const worldPt = screenToWorld(screenPt, camera)
+
+    if (!gesture) {
+      // Hover detection for connector anchor indicators
+      if (effectiveTool === 'connector') {
+        const hit = hitTestTopObject(worldPt)
+        const nextHover = hit && hit.type !== 'connector' && hit.type !== 'stroke' ? hit.id : null
+        if (nextHover !== hoveredId) hoveredId = nextHover
+        const snapR = 24 / Math.max(0.25, camera.zoom)
+        const snap = attachConnectorEnd(worldPt, scene.objects, snapR)
+        snappedAnchor = snap.objectId && snap.side && snap.side !== 'auto'
+          ? { objectId: snap.objectId, side: snap.side, x: snap.x, y: snap.y }
+          : null
+        scheduleRender()
+      } else if (hoveredId !== null) {
+        hoveredId = null
+        snappedAnchor = null
+      }
+      return
+    }
+
+    if (gesture.pointerId !== event.pointerId) return
+
+    if (gesture.kind === 'pan') {
+      const dx = (screenPt.x - gesture.startScreen.x) / gesture.startCamera.zoom
+      const dy = (screenPt.y - gesture.startScreen.y) / gesture.startCamera.zoom
+      setCamera({
+        x: gesture.startCamera.x - dx,
+        y: gesture.startCamera.y - dy,
+        zoom: gesture.startCamera.zoom,
+      }, false)
+      return
+    }
+
+    if (gesture.kind === 'marquee') {
+      const x = Math.min(gesture.startWorld.x, worldPt.x)
+      const y = Math.min(gesture.startWorld.y, worldPt.y)
+      const w = Math.abs(worldPt.x - gesture.startWorld.x)
+      const h = Math.abs(worldPt.y - gesture.startWorld.y)
+      const box: Rect = { x, y, width: w, height: h }
+      marqueeRect = box
+      const hits = spatialIndex.queryRect(box)
+      const next = new Set(gesture.baseSelection)
+      for (const obj of hits) {
+        if (obj.type === 'connector') {
+          if (connectorIntersectsRect(obj, box, objectMap)) next.add(obj.id)
+        } else {
+          next.add(obj.id)
+        }
+      }
+      selectedIds = next
+      scheduleRender()
+      return
+    }
+
+    if (gesture.kind === 'move') {
+      const dx = worldPt.x - gesture.startWorld.x
+      const dy = worldPt.y - gesture.startWorld.y
+      if (!gesture.moved && Math.hypot(dx, dy) < 2 / camera.zoom) return
+      gesture.moved = true
+      const movingIds = gesture.movingIds
+      const shifted = gesture.beforeScene.objects.map(obj => {
+        if (!movingIds.has(obj.id)) return obj
+        if (obj.type === 'connector') {
+          return {
+            ...obj,
+            x: obj.x + dx,
+            y: obj.y + dy,
+            from: obj.from.objectId ? obj.from : { ...obj.from, x: obj.from.x + dx, y: obj.from.y + dy },
+            to: obj.to.objectId ? obj.to : { ...obj.to, x: obj.to.x + dx, y: obj.to.y + dy },
+          }
+        }
+        return { ...obj, x: obj.x + dx, y: obj.y + dy }
+      })
+      scene = {
+        ...gesture.beforeScene,
+        objects: recomputeAttachedConnectors(shifted, movingIds),
+      }
+      rebuildIndex()
+      return
+    }
+
+    if (gesture.kind === 'resize') {
+      const activeResize = gesture
+      const dx = worldPt.x - activeResize.startWorld.x
+      const dy = worldPt.y - activeResize.startWorld.y
+      const keepAspect = event.shiftKey
+      const touched = new Set(activeResize.targetIds)
+      const resized = activeResize.beforeScene.objects.map(obj => {
+        const orig = activeResize.originals.get(obj.id)
+        if (!orig) return obj
+        const minW = obj.type === 'card' ? 160 : 32
+        const minH = obj.type === 'card' ? 88 : 28
+        return resizeObject(orig, activeResize.handle, dx, dy, keepAspect, minW, minH)
+      })
+      scene = {
+        ...activeResize.beforeScene,
+        objects: recomputeAttachedConnectors(resized, touched),
+      }
+      rebuildIndex()
+      return
+    }
+
+    if (gesture.kind === 'pen') {
+      const pressure = event.pressure > 0 ? event.pressure : 0.5
+      gesture.points.push([worldPt.x, worldPt.y, pressure])
+      activeStroke = { points: gesture.points, color: penColor, width: penWidth }
+      scheduleRender()
+      return
+    }
+
+    if (gesture.kind === 'eraser') {
+      eraserTrail = eraserTrail ? [...eraserTrail.slice(-24), worldPt] : [worldPt]
+      if (eraseStrokesAlongSegment(gesture.lastWorld, worldPt)) {
+        gesture.erasedAny = true
+      }
+      gesture.lastWorld = worldPt
+      scheduleRender()
+      return
+    }
+
+    if (gesture.kind === 'shape' || gesture.kind === 'frame') {
+      const x = Math.min(gesture.startWorld.x, worldPt.x)
+      const y = Math.min(gesture.startWorld.y, worldPt.y)
+      const width = Math.max(1, Math.abs(worldPt.x - gesture.startWorld.x))
+      const height = Math.max(1, Math.abs(worldPt.y - gesture.startWorld.y))
+      const targetId = gesture.objectId
+      scene = {
+        ...scene,
+        objects: scene.objects.map(o =>
+          o.id === targetId ? { ...o, x, y, width, height } : o,
+        ),
+      }
+      rebuildIndex()
+      return
+    }
+
+    if (gesture.kind === 'connector') {
+      const snapR = 24 / Math.max(0.25, camera.zoom)
+      const exclude = gesture.fromEnd.objectId ? new Set([gesture.fromEnd.objectId]) : undefined
+      const toEnd = attachConnectorEnd(worldPt, scene.objects, snapR, exclude)
+      activeConnector = {
+        from: { x: gesture.fromEnd.x, y: gesture.fromEnd.y },
+        to: { x: toEnd.x, y: toEnd.y },
+        routing: connectorRouting,
+      }
+      snappedAnchor = toEnd.objectId && toEnd.side && toEnd.side !== 'auto'
+        ? { objectId: toEnd.objectId, side: toEnd.side, x: toEnd.x, y: toEnd.y }
+        : null
+      scheduleRender()
+    }
+  }
+
+  function handleStagePointerUp(event: PointerEvent) {
+    if (!gesture || gesture.pointerId !== event.pointerId) return
+    const current = gesture
+    gesture = null
+    if (stageEl?.hasPointerCapture?.(event.pointerId)) {
+      stageEl.releasePointerCapture(event.pointerId)
+    }
+
+    if (current.kind === 'pan') {
+      scheduleCameraPersist()
+      return
+    }
+
+    if (current.kind === 'marquee') {
+      marqueeRect = null
+      scheduleRender()
+      return
+    }
+
+    if (current.kind === 'move') {
+      if (current.moved) {
+        const finalScene = scene
+        scene = current.beforeScene
+        commitScene(finalScene, 'Move objects')
+      }
+      return
+    }
+
+    if (current.kind === 'resize') {
+      const finalScene = scene
+      scene = current.beforeScene
+      commitScene(finalScene, 'Resize objects')
+      return
+    }
+
+    if (current.kind === 'pen') {
+      activeStroke = null
+      const normalized = normalizeStrokePoints(current.points, 0.55)
+      if (normalized.points.length > 0) {
+        const stroke: StrokeObject = {
+          id: generateObjectId('stroke'),
+          type: 'stroke',
+          x: normalized.x,
+          y: normalized.y,
+          width: normalized.width,
+          height: normalized.height,
+          points: normalized.points,
+          style: {
+            strokeColor: penColor,
+            strokeWidth: penWidth,
+          },
+        }
+        replaceObjects([...scene.objects, stroke], 'Draw stroke')
+      } else {
+        scheduleRender()
+      }
+      return
+    }
+
+    if (current.kind === 'eraser') {
+      eraserTrail = null
+      if (current.erasedAny) {
+        const finalScene = scene
+        scene = current.beforeScene
+        commitScene(finalScene, 'Erase strokes')
+        announce('Erased ink strokes')
+      } else {
+        scheduleRender()
+      }
+      return
+    }
+
+    if (current.kind === 'shape' || current.kind === 'frame') {
+      const targetId = current.objectId
+      const created = scene.objects.find(o => o.id === targetId)
+      if (created) {
+        const wasClick = created.width < 12 && created.height < 12
+        let finalObj = created
+        if (wasClick) {
+          if (current.kind === 'frame') {
+            finalObj = { ...created, width: 440, height: 300 }
+          } else {
+            const isSym = shapeKind === 'diamond' || shapeKind === 'ellipse' || shapeKind === 'triangle'
+            finalObj = { ...created, width: isSym ? 148 : 184, height: isSym ? 132 : 76 }
+          }
+        }
+        const finalScene: CanvasScene = {
+          ...scene,
+          objects: scene.objects.map(o => (o.id === targetId ? finalObj : o)),
+        }
+        scene = current.beforeScene
+        commitScene(finalScene, current.kind === 'frame' ? 'Add frame' : 'Add shape')
+        activeTool = 'select'
+      }
+      return
+    }
+
+    if (current.kind === 'connector') {
+      const worldPt = screenToWorld(localScreenPoint(event), camera)
+      const snapR = 24 / Math.max(0.25, camera.zoom)
+      const exclude = current.fromEnd.objectId ? new Set([current.fromEnd.objectId]) : undefined
+      const toEnd = attachConnectorEnd(worldPt, scene.objects, snapR, exclude)
+      activeConnector = null
+      snappedAnchor = null
+
+      const dist = Math.hypot(toEnd.x - current.fromEnd.x, toEnd.y - current.fromEnd.y)
+      if (dist >= 10) {
+        const draftConn: ConnectorObject = {
+          id: generateObjectId('conn'),
+          type: 'connector',
+          x: 0,
+          y: 0,
+          width: 0,
+          height: 0,
+          from: current.fromEnd,
+          to: toEnd,
+          routing: connectorRouting,
+          startArrow: 'none',
+          endArrow: connectorEndArrow,
+          style: { strokeWidth: 1.85 },
+        }
+        const bbox = computeConnectorBounds(draftConn, objectMap)
+        const conn: ConnectorObject = {
+          ...draftConn,
+          x: bbox.x,
+          y: bbox.y,
+          width: bbox.width,
+          height: bbox.height,
+        }
+        selectedIds = new Set([conn.id])
+        focusedId = conn.id
+        replaceObjects([...scene.objects, conn], 'Add connector')
+        activeTool = 'select'
+      } else {
+        scheduleRender()
+      }
+    }
+  }
+
+  function handleStageDoubleClick(event: MouseEvent) {
+    if (isFloatingChromeTarget(event.target)) return
+    if (effectiveTool !== 'select') return
+    const worldPt = screenToWorld(localScreenPoint(event), camera)
+    const hit = hitTestTopObject(worldPt)
+    if (!hit) return
+    if (hit.type === 'card') {
+      void activateCard(hit)
+      return
+    }
+    beginInlineEdit(hit, false)
+  }
+
+  // ---------------------------------------------------------------------------
+  // Context Menu
+  // ---------------------------------------------------------------------------
+
+  function buildObjectMenuEntries(obj: CanvasObject): MenuEntry[] {
+    const entries: MenuEntry[] = []
+    if (obj.type === 'card') {
+      entries.push({
+        label: 'Inspect card',
+        icon: Eye,
+        shortcut: 'I',
+        run: () => {
+          selectedIds = new Set([obj.id])
+          showInspector = true
+        },
+      })
+      if (obj.cardKind !== 'url') {
+        entries.push({
+          label: obj.cardKind === 'media' ? 'Open media viewer' : 'Open linked source',
+          icon: ExternalLink,
+          shortcut: 'Enter',
+          run: () => { void activateCard(obj) },
+        })
+      }
+      if (!effectiveReadOnly && obj.cardKind !== 'url') {
+        entries.push({
+          label: 'Relink card…',
+          icon: Link2,
+          run: () => openRelinkForCard(obj),
+        })
+      }
+      entries.push('divider')
+    } else if (
+      !effectiveReadOnly &&
+      !obj.locked &&
+      (obj.type === 'note' || obj.type === 'text' || obj.type === 'shape' || obj.type === 'frame' || obj.type === 'connector')
+    ) {
+      entries.push({
+        label: 'Edit text',
+        icon: Type,
+        shortcut: 'Enter',
+        run: () => beginInlineEdit(obj, false),
+      })
+      entries.push('divider')
+    }
+
+    if (!effectiveReadOnly) {
+      entries.push(
+        {
+          label: 'Duplicate',
+          icon: Copy,
+          shortcut: '⌘D',
+          disabled: Boolean(obj.locked),
+          run: duplicateSelection,
+        },
+        {
+          label: obj.locked ? 'Unlock' : 'Lock',
+          icon: obj.locked ? LockOpen : Lock,
+          shortcut: '⌘L',
+          run: toggleLockSelection,
+        },
+        'divider',
+        {
+          label: 'Bring to front',
+          icon: ArrowUpToLine,
+          run: () => reorderSelection('front'),
+        },
+        {
+          label: 'Bring forward',
+          icon: ArrowUp,
+          shortcut: ']',
+          run: () => reorderSelection('forward'),
+        },
+        {
+          label: 'Send backward',
+          icon: ArrowDown,
+          shortcut: '[',
+          run: () => reorderSelection('backward'),
+        },
+        {
+          label: 'Send to back',
+          icon: ArrowDownToLine,
+          run: () => reorderSelection('back'),
+        },
+      )
+      if (obj.frameId) {
+        entries.push('divider', {
+          label: 'Detach from frame',
+          run: () => attachSelectionToFrame(null),
+        })
+      }
+      entries.push('divider', {
+        label: 'Delete',
+        icon: Trash,
+        danger: true,
+        disabled: Boolean(obj.locked),
+        run: deleteSelection,
+      })
+    }
+    return entries
+  }
+
+  function handleStageContextMenu(event: MouseEvent) {
+    if (isFloatingChromeTarget(event.target)) return
+    const worldPt = screenToWorld(localScreenPoint(event), camera)
+    const hit = hitTestTopObject(worldPt)
+    if (hit) {
+      if (!selectedIds.has(hit.id)) {
+        selectedIds = new Set([hit.id])
+        focusedId = hit.id
+      }
+      contextMenu.open(event, buildObjectMenuEntries(hit))
+      return
+    }
+    const emptyEntries: MenuEntry[] = [
+      ...(!effectiveReadOnly
+        ? ([
+            {
+              label: 'Insert vault card…',
+              icon: Plus,
+              run: openInsertModal,
+            },
+            {
+              label: 'Add sticky note',
+              icon: StickyNote,
+              run: () => {
+                const note: NoteObject = {
+                  id: generateObjectId('note'),
+                  type: 'note',
+                  x: Math.round(worldPt.x - 110),
+                  y: Math.round(worldPt.y - 84),
+                  width: 220,
+                  height: 168,
+                  text: '',
+                  dir: 'auto',
+                  style: { noteColor, fontSize: 15 },
+                }
+                selectedIds = new Set([note.id])
+                focusedId = note.id
+                replaceObjects([...scene.objects, note], 'Add sticky note')
+                beginInlineEdit(note, true)
+              },
+            },
+            {
+              label: 'Add text',
+              icon: Type,
+              run: () => {
+                const txt: TextObject = {
+                  id: generateObjectId('text'),
+                  type: 'text',
+                  x: Math.round(worldPt.x),
+                  y: Math.round(worldPt.y - 12),
+                  width: 240,
+                  height: 44,
+                  text: '',
+                  dir: 'auto',
+                  style: { fontSize: 18, fontFamily: 'sans' },
+                }
+                selectedIds = new Set([txt.id])
+                focusedId = txt.id
+                replaceObjects([...scene.objects, txt], 'Add text')
+                beginInlineEdit(txt, true)
+              },
+            },
+            'divider',
+          ] as MenuEntry[])
+        : []),
+      {
+        label: 'Fit all objects',
+        icon: Maximize2,
+        run: fitAllObjects,
+      },
+      {
+        label: 'Reset camera (Home)',
+        icon: House,
+        shortcut: '0',
+        run: goHome,
+      },
+    ]
+    contextMenu.open(event, emptyEntries)
+  }
+
+  function handleCardContextMenu(event: MouseEvent, card: CardObject) {
+    if (!selectedIds.has(card.id)) {
+      selectedIds = new Set([card.id])
+      focusedId = card.id
+    }
+    contextMenu.open(event, buildObjectMenuEntries(card))
+  }
+
+  // ---------------------------------------------------------------------------
+  // Keyboard Shortcuts & Accessible Navigation
+  // ---------------------------------------------------------------------------
+
+  function isEditableTarget(target: EventTarget | null): boolean {
+    if (!(target instanceof HTMLElement)) return false
+    if (target.isContentEditable) return true
+    const tag = target.tagName
+    return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT'
+  }
+
+  function handleKeyDown(event: KeyboardEvent) {
+    if (isEditableTarget(event.target)) return
+    if (showInsertModal || showExportModal || mediaViewerState.open) return
+
+    const mod = event.metaKey || event.ctrlKey
+    const key = event.key.toLowerCase()
+
+    if (event.code === 'Space' && !event.repeat) {
+      event.preventDefault()
+      spacePanning = true
+      return
+    }
+
+    if (mod && key === 'z') {
+      event.preventDefault()
+      if (event.shiftKey) redo()
+      else undo()
+      return
+    }
+    if (mod && key === 'y') {
+      event.preventDefault()
+      redo()
+      return
+    }
+    if (mod && key === 'd') {
+      event.preventDefault()
+      duplicateSelection()
+      return
+    }
+    if (mod && key === 'l') {
+      event.preventDefault()
+      toggleLockSelection()
+      return
+    }
+    if (mod && key === 'a') {
+      event.preventDefault()
+      selectedIds = new Set(scene.objects.map(o => o.id))
+      announce(`Selected all ${scene.objects.length} objects`)
+      return
+    }
+
+    if (event.key === 'Delete' || event.key === 'Backspace') {
+      if (selectedIds.size > 0 && !effectiveReadOnly) {
+        event.preventDefault()
+        deleteSelection()
+      }
+      return
+    }
+
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      if (editingId) {
+        cancelInlineEdit()
+      } else if (showInspector) {
+        showInspector = false
+      } else if (showObjectList) {
+        showObjectList = false
+      } else if (activeTool !== 'select') {
+        activeTool = 'select'
+        announce('Select tool')
+      } else if (selectedIds.size > 0) {
+        selectedIds = new Set()
+        focusedId = null
+        announce('Selection cleared')
+      }
+      return
+    }
+
+    if (event.key === 'Tab') {
+      if (scene.objects.length === 0) return
+      event.preventDefault()
+      const idx = focusedId ? scene.objects.findIndex(o => o.id === focusedId) : -1
+      const nextIdx = event.shiftKey
+        ? (idx <= 0 ? scene.objects.length - 1 : idx - 1)
+        : (idx + 1) % scene.objects.length
+      const nextObj = scene.objects[nextIdx]
+      if (nextObj) {
+        focusObject(nextObj.id)
+      }
+      return
+    }
+
+    if (event.key === 'Enter') {
+      const target =
+        (focusedId ? objectMap.get(focusedId) : null) ??
+        (selectedObjects.length === 1 ? selectedObjects[0] : null)
+      if (!target) return
+      event.preventDefault()
+      if (target.type === 'card') {
+        void activateCard(target)
+      } else {
+        beginInlineEdit(target, false)
+      }
+      return
+    }
+
+    if (event.key === 'ArrowUp' || event.key === 'ArrowDown' || event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+      if (selectedIds.size > 0 && !effectiveReadOnly) {
+        event.preventDefault()
+        const step = event.shiftKey ? 20 : 4
+        const dx = event.key === 'ArrowLeft' ? -step : event.key === 'ArrowRight' ? step : 0
+        const dy = event.key === 'ArrowUp' ? -step : event.key === 'ArrowDown' ? step : 0
+        nudgeSelection(dx, dy)
+      }
+      return
+    }
+
+    if (event.key === '[' || event.key === ']') {
+      if (selectedIds.size > 0 && !effectiveReadOnly) {
+        event.preventDefault()
+        if (event.key === '[') reorderSelection(mod ? 'back' : 'backward')
+        else reorderSelection(mod ? 'front' : 'forward')
+      }
+      return
+    }
+
+    if (mod || event.altKey) return
+
+    // Single-key tool & panel shortcuts
+    if (key === 'v') { activeTool = 'select'; announce('Select tool') }
+    else if (key === 'h') { activeTool = 'hand'; announce('Hand pan tool') }
+    else if (key === 'p' && !effectiveReadOnly) { activeTool = 'pen'; announce('Pen tool') }
+    else if (key === 'e' && !effectiveReadOnly) { activeTool = 'eraser'; announce('Eraser tool') }
+    else if (key === 't' && !effectiveReadOnly) { activeTool = 'text'; announce('Text tool') }
+    else if (key === 'n' && !effectiveReadOnly) { activeTool = 'note'; announce('Sticky note tool') }
+    else if (key === 's' && !effectiveReadOnly) { activeTool = 'shape'; announce('Shape tool') }
+    else if (key === 'a' && !effectiveReadOnly) { activeTool = 'connector'; announce('Connector tool') }
+    else if (key === 'f' && !effectiveReadOnly) { activeTool = 'frame'; announce('Frame tool') }
+    else if (key === 'i') {
+      if (selectedCard) {
+        showInspector = !showInspector
+        if (showInspector && viewportWidth < 820) showObjectList = false
+      }
+    } else if (key === 'o') {
+      showObjectList = !showObjectList
+      if (showObjectList && viewportWidth < 820) showInspector = false
+    } else if (key === '0') {
+      goHome()
+    } else if (key === '1') {
+      fitAllObjects()
+    } else if (key === '2' && selectedIds.size > 0) {
+      fitSelectedObjects()
+    } else if (event.key === '+' || event.key === '=') {
+      zoomBy(1.2)
+    } else if (event.key === '-') {
+      zoomBy(1 / 1.2)
+    }
+  }
+
+  function handleKeyUp(event: KeyboardEvent) {
+    if (event.code === 'Space' && spacePanning) {
+      spacePanning = false
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Toolbar Property Handlers
+  // ---------------------------------------------------------------------------
+
+  function handlePenColor(hex: string) {
+    penColor = hex
+    if (selectedObjects.some(o => o.type === 'stroke')) {
+      updateSelectedObjects(
+        o => (o.type === 'stroke' ? { ...o, style: { ...o.style, strokeColor: hex } } : o),
+        'Change stroke color',
+      )
+    }
+  }
+
+  function handlePenWidth(w: number) {
+    penWidth = w
+    if (selectedObjects.some(o => o.type === 'stroke')) {
+      updateSelectedObjects(
+        o => (o.type === 'stroke' ? { ...o, style: { ...o.style, strokeWidth: w } } : o),
+        'Change stroke width',
+      )
+    }
+  }
+
+  function handleNoteColor(color: NoteColor) {
+    noteColor = color
+    if (selectedObjects.some(o => o.type === 'note')) {
+      const swatch = isDark ? NOTE_PALETTE[color].dark : NOTE_PALETTE[color].light
+      updateSelectedObjects(
+        o =>
+          o.type === 'note'
+            ? {
+                ...o,
+                style: {
+                  ...o.style,
+                  noteColor: color,
+                  fillColor: undefined,
+                  textColor: swatch.text,
+                },
+              }
+            : o,
+        'Change note color',
+      )
+    }
+  }
+
+  function handleShapeKind(kind: ShapeKind) {
+    shapeKind = kind
+    if (selectedObjects.some(o => o.type === 'shape')) {
+      updateSelectedObjects(
+        o => (o.type === 'shape' ? { ...o, shape: kind } : o),
+        'Change shape kind',
+      )
+    }
+  }
+
+  function handleShapePalette(palette: ShapePaletteKey) {
+    shapePalette = palette
+    if (selectedObjects.some(o => o.type === 'shape')) {
+      const sw = isDark ? SHAPE_PALETTE[palette].dark : SHAPE_PALETTE[palette].light
+      updateSelectedObjects(
+        o =>
+          o.type === 'shape'
+            ? {
+                ...o,
+                style: {
+                  ...o.style,
+                  fillColor: sw.fill,
+                  strokeColor: sw.border,
+                  textColor: sw.text,
+                },
+              }
+            : o,
+        'Change shape color',
+      )
+    }
+  }
+
+  function handleConnectorRouting(routing: ConnectorRouting) {
+    connectorRouting = routing
+    if (selectedObjects.some(o => o.type === 'connector')) {
+      updateSelectedObjects(
+        o => (o.type === 'connector' ? { ...o, routing } : o),
+        'Change connector routing',
+      )
+    }
+  }
+
+  function handleConnectorArrow(arrow: ArrowHead) {
+    connectorEndArrow = arrow
+    if (selectedObjects.some(o => o.type === 'connector')) {
+      updateSelectedObjects(
+        o => (o.type === 'connector' ? { ...o, endArrow: arrow } : o),
+        'Change connector arrow',
+      )
+    }
+  }
+
+  function handleTextStyle(patch: { fontSize?: number; fontFamily?: string }) {
+    updateSelectedObjects(
+      o => (o.type === 'text' ? { ...o, style: { ...o.style, ...patch } } : o),
+      'Change text style',
+    )
+  }
+
+  const cursorClass = $derived.by(() => {
+    if (gesture?.kind === 'pan') return 'cursor-grabbing'
+    if (effectiveTool === 'hand') return 'cursor-grab'
+    if (effectiveTool === 'pen' || effectiveTool === 'eraser' || effectiveTool === 'shape' || effectiveTool === 'frame' || effectiveTool === 'connector') {
+      return 'cursor-crosshair'
+    }
+    if (effectiveTool === 'text') return 'cursor-text'
+    return ''
+  })
+
+  const zoomPercent = $derived(Math.round(camera.zoom * 100))
+
+  const HANDLE_CURSORS: Record<HandleKind, string> = {
+    nw: 'nwse-resize',
+    n: 'ns-resize',
+    ne: 'nesw-resize',
+    e: 'ew-resize',
+    se: 'nwse-resize',
+    s: 'ns-resize',
+    sw: 'nesw-resize',
+    w: 'ew-resize',
+  }
+</script>
+
+<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+<div
+  bind:this={rootEl}
+  class="canvas-workspace"
+  dir="ltr"
+  tabindex="0"
+  role="application"
+  aria-label={`Canvas board: ${boardTitle || title || 'Untitled canvas'}`}
+  onkeydown={handleKeyDown}
+  onkeyup={handleKeyUp}
+>
+  <div class="sr-only" aria-live="polite" aria-atomic="true">{liveAnnouncement}</div>
+
+  {#if loadError}
+    <div class="workspace-banner danger" role="alert">
+      <TriangleExclamationPoint size={16} strokeWidth={1.75} />
+      <span>{loadError}</span>
+      <button type="button" class="banner-btn" onclick={() => void loadBoard(documentId, false)}>
+        <RefreshCw size={13} strokeWidth={1.75} />
+        <span>Retry</span>
+      </button>
+    </div>
+  {:else if corrupt || readOnlyReason === 'corrupt'}
+    <div class="workspace-banner warning" role="alert">
+      <TriangleExclamationPoint size={16} strokeWidth={1.75} />
+      <span>
+        This canvas board could not be parsed cleanly and is open read-only to protect its contents.
+        {#if boardErrorMessage} ({boardErrorMessage}){/if}
+      </span>
+    </div>
+  {:else if readOnlyReason === 'newer_version'}
+    <div class="workspace-banner warning" role="status">
+      <Lock size={15} strokeWidth={1.75} />
+      <span>
+        This canvas uses a newer Edzet Canvas format and is open read-only. Pan, zoom, inspect, and export remain available.
+      </span>
+    </div>
+  {:else if conflict}
+    <div class="workspace-banner warning" role="alert">
+      <TriangleExclamationPoint size={16} strokeWidth={1.75} />
+      <span>This board was updated elsewhere while you had unsaved changes.</span>
+      <div class="banner-actions">
+        <button type="button" class="banner-btn" onclick={() => void resolveLoadNewer()}>
+          Load newer version
+        </button>
+        <button type="button" class="banner-btn primary-tint" onclick={() => void resolveKeepMine()}>
+          Keep my edits
+        </button>
+      </div>
+    </div>
+  {/if}
+
+  <div
+    bind:this={stageEl}
+    class={`canvas-stage ${cursorClass}`}
+    role="region"
+    aria-label="Infinite canvas viewport"
+    onpointerdown={handleStagePointerDown}
+    onpointermove={handleStagePointerMove}
+    onpointerup={handleStagePointerUp}
+    onpointercancel={handleStagePointerUp}
+    ondblclick={handleStageDoubleClick}
+    oncontextmenu={handleStageContextMenu}
+    ondragover={handleDragOver}
+    ondrop={handleDrop}
+  >
+    <canvas bind:this={canvasEl} class="canvas-surface"></canvas>
+
+    <CanvasCardOverlay
+      bind:this={cardOverlayRef}
+      canvasId={documentId}
+      {vaultPath}
+      {mediaVersion}
+      cards={visibleCards}
+      {camera}
+      {selectedIds}
+      {focusedId}
+      activeTool={effectiveTool}
+      readOnly={effectiveReadOnly}
+      oncardpointerdown={handleCardPointerDown}
+      oncardcontextmenu={handleCardContextMenu}
+      onactivate={(card, preview) => void activateCard(card, preview)}
+      oninspect={(card) => {
+        selectedIds = new Set([card.id])
+        showInspector = true
+        if (viewportWidth < 820) showObjectList = false
+      }}
+      onrelink={openRelinkForCard}
+      onremove={removeSpecificCard}
+      onopenparent={(card) => void openLinkedSource(card, false)}
+      onpreviewschange={(map) => { cardPreviews = map }}
+    />
+
+    <!-- Transparent foreground canvas for ink & annotations layered above DOM cards -->
+    <canvas bind:this={fgCanvasEl} class="canvas-foreground" aria-hidden="true"></canvas>
+
+    <!-- Top overlay for crisp resize handles above DOM cards -->
+    {#if resizableSelectionBounds}
+      {@const handles = getResizeHandles(resizableSelectionBounds)}
+      <div class="handle-overlay" aria-hidden="true">
+        {#each handles as h (h.kind)}
+          {@const pt = worldToScreen({ x: h.x, y: h.y }, camera)}
+          <div
+            class="resize-handle"
+            role="presentation"
+            style:left={`${pt.x}px`}
+            style:top={`${pt.y}px`}
+            style:cursor={HANDLE_CURSORS[h.kind]}
+            onpointerdown={(e) => startResizeGesture(h.kind, e)}
+          ></div>
+        {/each}
+      </div>
+    {/if}
+
+    <!-- Inline text editor matched to world-to-screen transform -->
+    {#if editingObject && inlineEditStyle}
+      {#if inlineEditStyle.multiline}
+        <textarea
+          bind:this={editInputEl}
+          class="inline-editor multiline"
+          dir="auto"
+          lang={isThaanaText(editText) ? 'dv' : undefined}
+          style:left={`${inlineEditStyle.left}px`}
+          style:top={`${inlineEditStyle.top}px`}
+          style:width={`${inlineEditStyle.width}px`}
+          style:min-height={`${inlineEditStyle.height}px`}
+          style:font-size={`${inlineEditStyle.fontSize}px`}
+          style:font-weight={inlineEditStyle.fontWeight}
+          style:font-family={inlineEditStyle.fontFamily}
+          style:color={inlineEditStyle.color}
+          style:text-align={inlineEditStyle.textAlign}
+          style:background={inlineEditStyle.bg}
+          bind:value={editText}
+          onpointerdown={(e) => e.stopPropagation()}
+          onblur={commitInlineEdit}
+          onkeydown={(e) => {
+            if (e.key === 'Escape') {
+              e.preventDefault()
+              e.stopPropagation()
+              cancelInlineEdit()
+            } else if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+              e.preventDefault()
+              e.stopPropagation()
+              commitInlineEdit()
+            }
+          }}
+        ></textarea>
+      {:else}
+        <input
+          bind:this={editInputEl}
+          type="text"
+          class="inline-editor singleline"
+          dir="auto"
+          lang={isThaanaText(editText) ? 'dv' : undefined}
+          style:left={`${inlineEditStyle.left}px`}
+          style:top={`${inlineEditStyle.top}px`}
+          style:width={`${inlineEditStyle.width}px`}
+          style:height={`${inlineEditStyle.height}px`}
+          style:font-size={`${inlineEditStyle.fontSize}px`}
+          style:font-weight={inlineEditStyle.fontWeight}
+          style:font-family={inlineEditStyle.fontFamily}
+          style:color={inlineEditStyle.color}
+          style:text-align={inlineEditStyle.textAlign}
+          style:background={inlineEditStyle.bg}
+          bind:value={editText}
+          onpointerdown={(e) => e.stopPropagation()}
+          onblur={commitInlineEdit}
+          onkeydown={(e) => {
+            if (e.key === 'Escape') {
+              e.preventDefault()
+              e.stopPropagation()
+              cancelInlineEdit()
+            } else if (e.key === 'Enter') {
+              e.preventDefault()
+              e.stopPropagation()
+              commitInlineEdit()
+            }
+          }}
+        />
+      {/if}
+    {/if}
+
+    <CanvasToolbar
+      activeTool={effectiveTool}
+      readOnly={effectiveReadOnly}
+      dark={isDark}
+      {penColor}
+      {penWidth}
+      {noteColor}
+      {shapeKind}
+      {shapePalette}
+      {connectorRouting}
+      {connectorEndArrow}
+      {selectedObjects}
+      {frames}
+      onselecttool={(tool) => { activeTool = tool }}
+      onopeninsert={openInsertModal}
+      onpencolor={handlePenColor}
+      onpenwidth={handlePenWidth}
+      onnotecolor={handleNoteColor}
+      onshapekind={handleShapeKind}
+      onshapepalette={handleShapePalette}
+      onconnectorrouting={handleConnectorRouting}
+      onconnectorarrow={handleConnectorArrow}
+      ontextstyle={handleTextStyle}
+      ontogglelock={toggleLockSelection}
+      onduplicate={duplicateSelection}
+      onreorder={reorderSelection}
+      onattachframe={attachSelectionToFrame}
+      ondelete={deleteSelection}
+      oninspectcard={() => {
+        if (selectedCard) {
+          showInspector = !showInspector
+          if (showInspector && viewportWidth < 820) showObjectList = false
+        }
+      }}
+      onopencard={() => {
+        if (selectedCard) void activateCard(selectedCard)
+      }}
+    />
+
+    {#if showObjectList}
+      <CanvasObjectList
+        objects={scene.objects}
+        {selectedIds}
+        {focusedId}
+        readOnly={effectiveReadOnly}
+        onselect={(id, pan) => {
+          if (pan) focusObject(id)
+          else {
+            selectedIds = new Set([id])
+            focusedId = id
+          }
+        }}
+        ontogglelock={toggleLockObject}
+        onclose={() => { showObjectList = false }}
+      />
+    {/if}
+
+    {#if showInspector && selectedCard}
+      <CanvasInspector
+        card={selectedCard}
+        preview={cardPreviews.get(selectedCard.id)}
+        readOnly={effectiveReadOnly}
+        {mediaVersion}
+        onupdatetarget={(target) => updateCardTarget(selectedCard.id, target)}
+        onopenlink={() => void openLinkedSource(selectedCard, true)}
+        onopenmedia={() => void activateCard(selectedCard, cardPreviews.get(selectedCard.id))}
+        onrelink={() => openRelinkForCard(selectedCard)}
+        onretry={() => cardOverlayRef?.retryCard(selectedCard)}
+        onremove={() => {
+          const card = selectedCard
+          showInspector = false
+          removeSpecificCard(card)
+        }}
+        onclose={() => { showInspector = false }}
+      />
+    {/if}
+  </div>
+
+  <!-- Bottom status strip matching mockup-whiteboard.png & mockup-desktop.png -->
+  <footer class="status-strip" dir="ltr">
+    <div class="status-left">
+      <span class="save-indicator">
+        {#if conflict}
+          <TriangleExclamationPoint size={14} strokeWidth={1.75} class="status-warn" />
+          <span>Conflict</span>
+        {:else if saveError}
+          <TriangleExclamationPoint size={14} strokeWidth={1.75} class="status-danger" />
+          <span>Save failed</span>
+          <button type="button" class="strip-inline-btn" onclick={() => void flush()}>Retry</button>
+        {:else if effectiveReadOnly}
+          <Lock size={13} strokeWidth={1.75} />
+          <span>Read-only</span>
+        {:else if saving}
+          <Loader size={13} strokeWidth={1.75} class="spin" />
+          <span>Saving…</span>
+        {:else if dirty}
+          <Pencil size={13} strokeWidth={1.75} />
+          <span>Unsaved</span>
+        {:else}
+          <CheckCheck size={14} strokeWidth={1.75} />
+          <span>Saved</span>
+        {/if}
+      </span>
+
+      <span class="strip-sep" aria-hidden="true"></span>
+
+      <span class="count-label">
+        {#if selectedIds.size > 0}
+          {selectedIds.size} selected ·
+        {/if}
+        {scene.objects.length} {scene.objects.length === 1 ? 'object' : 'objects'}
+      </span>
+    </div>
+
+    <div class="status-right">
+      <div class="zoom-controls">
+        <button
+          type="button"
+          class="strip-icon-btn"
+          aria-label="Zoom out"
+          title="Zoom out (-)"
+          onclick={() => zoomBy(1 / 1.2)}
+        >
+          <Minus size={14} strokeWidth={1.75} />
+        </button>
+        <button
+          type="button"
+          class="strip-zoom-btn"
+          aria-label={`Zoom level ${zoomPercent} percent, click to reset`}
+          title="Reset zoom to 100%"
+          onclick={resetZoom100}
+        >
+          {zoomPercent}%
+        </button>
+        <button
+          type="button"
+          class="strip-icon-btn"
+          aria-label="Zoom in"
+          title="Zoom in (+)"
+          onclick={() => zoomBy(1.2)}
+        >
+          <Plus size={14} strokeWidth={1.75} />
+        </button>
+      </div>
+
+      <button
+        type="button"
+        class="strip-icon-btn"
+        disabled={selectedIds.size === 0}
+        aria-label="Fit selection"
+        title="Fit selection (2)"
+        onclick={fitSelectedObjects}
+      >
+        <Focus size={14} strokeWidth={1.75} />
+      </button>
+      <button
+        type="button"
+        class="strip-icon-btn"
+        aria-label="Fit all objects"
+        title="Fit all (1)"
+        onclick={fitAllObjects}
+      >
+        <Maximize2 size={14} strokeWidth={1.75} />
+      </button>
+      <button
+        type="button"
+        class="strip-icon-btn"
+        aria-label="Home camera"
+        title="Home (0)"
+        onclick={goHome}
+      >
+        <House size={14} strokeWidth={1.75} />
+      </button>
+
+      <span class="strip-sep" aria-hidden="true"></span>
+
+      <button
+        type="button"
+        class="strip-icon-btn"
+        aria-pressed={showObjectList}
+        aria-label="Toggle object list"
+        title="Objects (O)"
+        onclick={() => {
+          showObjectList = !showObjectList
+          if (showObjectList && viewportWidth < 820) showInspector = false
+        }}
+      >
+        <Layers size={14} strokeWidth={1.75} />
+      </button>
+
+      {#if onhistory}
+        <button
+          type="button"
+          class="strip-icon-btn"
+          aria-label="Board history"
+          title="Version history"
+          onclick={onhistory}
+        >
+          <Clock size={14} strokeWidth={1.75} />
+        </button>
+      {/if}
+
+      <button
+        type="button"
+        class="strip-text-btn"
+        title="Export as JSON Canvas (.canvas)"
+        onclick={openExport}
+      >
+        <Download size={13} strokeWidth={1.75} />
+        <span>Export</span>
+      </button>
+    </div>
+  </footer>
+
+  {#if showInsertModal}
+    <CanvasInsertModal
+      {projectId}
+      {folderId}
+      currentDocumentId={documentId}
+      mode={insertModalMode}
+      onclose={() => { showInsertModal = false; relinkCardId = null }}
+      oninsert={(item) => placeCard(item)}
+      onimported={(docId) => onimported?.(docId)}
+    />
+  {/if}
+
+  {#if showExportModal}
+    <CanvasExportModal
+      {documentId}
+      title={boardTitle || title || 'Canvas'}
+      onclose={() => { showExportModal = false }}
+    />
+  {/if}
+
+  <CanvasMediaViewer
+    open={mediaViewerState.open}
+    mediaKind={mediaViewerState.mediaKind}
+    title={mediaViewerState.title}
+    filename={mediaViewerState.filename}
+    mediaUrl={mediaViewerState.mediaUrl}
+    posterUrl={mediaViewerState.posterUrl}
+    sizeBytes={mediaViewerState.sizeBytes}
+    onclose={() => { mediaViewerState = { ...mediaViewerState, open: false } }}
+  />
+</div>
+
+<style>
+  .canvas-workspace {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    inline-size: 100%;
+    block-size: 100%;
+    min-block-size: 0;
+    background: var(--paper);
+    overflow: hidden;
+  }
+
+  .sr-only {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+  }
+
+  .workspace-banner {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 16px;
+    font-size: var(--fs-12);
+    border-block-end: 1px solid var(--line);
+    z-index: 30;
+  }
+
+  .workspace-banner.warning {
+    background: var(--warning-tint);
+    color: var(--ink);
+  }
+
+  .workspace-banner.warning :global(svg) {
+    flex: none;
+    color: var(--warning);
+  }
+
+  .workspace-banner.danger {
+    background: var(--danger-tint);
+    color: var(--danger);
+  }
+
+  .banner-actions {
+    margin-inline-start: auto;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .banner-btn {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    min-block-size: 26px;
+    block-size: 26px;
+    padding: 0 10px;
+    border: 1px solid var(--bezel);
+    border-radius: var(--r-chip);
+    background: var(--elevated);
+    color: var(--ink);
+    font-size: var(--fs-12);
+    font-weight: 500;
+    white-space: nowrap;
+  }
+
+  .banner-btn:hover {
+    background: var(--hover);
+  }
+
+  .banner-btn.primary-tint {
+    background: var(--accent-solid);
+    border-color: transparent;
+    color: var(--on-accent);
+  }
+
+  .canvas-stage {
+    position: relative;
+    flex: 1 1 auto;
+    min-block-size: 0;
+    overflow: hidden;
+    touch-action: none;
+  }
+
+  .canvas-stage.cursor-grab { cursor: grab; }
+  .canvas-stage.cursor-grabbing { cursor: grabbing; }
+  .canvas-stage.cursor-crosshair { cursor: crosshair; }
+  .canvas-stage.cursor-text { cursor: text; }
+
+  .canvas-surface {
+    position: absolute;
+    inset: 0;
+    inline-size: 100%;
+    block-size: 100%;
+    display: block;
+    z-index: 1;
+  }
+
+  .canvas-foreground {
+    position: absolute;
+    inset: 0;
+    inline-size: 100%;
+    block-size: 100%;
+    display: block;
+    pointer-events: none;
+    z-index: 3;
+  }
+
+  .handle-overlay {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    z-index: 4;
+  }
+
+  .resize-handle {
+    position: absolute;
+    inline-size: 9px;
+    block-size: 9px;
+    transform: translate(-50%, -50%);
+    border-radius: 2px;
+    background: var(--elevated);
+    border: 1.5px solid var(--accent-solid);
+    pointer-events: auto;
+    box-shadow: 0 1px 2px rgb(0 0 0 / 16%);
+  }
+
+  .inline-editor {
+    position: absolute;
+    z-index: 6;
+    margin: 0;
+    padding: 2px 4px;
+    border: 1.5px solid var(--accent-solid);
+    border-radius: var(--r-chip);
+    resize: none;
+    overflow: hidden;
+    line-height: 1.48;
+  }
+
+  .inline-editor.singleline {
+    padding: 2px 8px;
+    box-shadow: var(--raise-1);
+  }
+
+  .status-strip {
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    block-size: 36px;
+    padding: 0 14px;
+    background: var(--chrome);
+    border-block-start: 1px solid var(--line);
+    font-size: var(--fs-12);
+    color: var(--muted);
+    z-index: 15;
+  }
+
+  .status-left,
+  .status-right,
+  .zoom-controls {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .status-left {
+    min-inline-size: 0;
+  }
+
+  .save-indicator {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--muted);
+    white-space: nowrap;
+  }
+
+  .save-indicator :global(.status-warn) { color: var(--warning); }
+  .save-indicator :global(.status-danger) { color: var(--danger); }
+
+  .count-label {
+    color: var(--quiet);
+    white-space: nowrap;
+  }
+
+  .strip-sep {
+    flex: none;
+    inline-size: 1px;
+    block-size: 14px;
+    background: var(--line);
+    margin-inline: 2px;
+  }
+
+  .strip-icon-btn,
+  .strip-zoom-btn,
+  .strip-text-btn,
+  .strip-inline-btn {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    min-block-size: 26px;
+    block-size: 26px;
+    border: 0;
+    border-radius: var(--r-chip);
+    background: transparent;
+    color: var(--muted);
+    font-size: var(--fs-12);
+    white-space: nowrap;
+  }
+
+  .strip-icon-btn {
+    inline-size: 26px;
+    padding: 0;
+  }
+
+  .strip-zoom-btn {
+    min-inline-size: 46px;
+    padding: 0 6px;
+    font-variant-numeric: tabular-nums;
+    color: var(--ink);
+  }
+
+  .strip-text-btn {
+    padding: 0 8px;
+    color: var(--ink);
+    font-weight: 500;
+  }
+
+  .strip-inline-btn {
+    min-block-size: 22px;
+    block-size: 22px;
+    padding: 0 7px;
+    background: var(--surface);
+    color: var(--ink);
+    font-size: var(--fs-11);
+  }
+
+  .strip-icon-btn:hover:not(:disabled),
+  .strip-zoom-btn:hover:not(:disabled),
+  .strip-text-btn:hover:not(:disabled),
+  .strip-inline-btn:hover:not(:disabled) {
+    background: var(--hover);
+    color: var(--ink);
+  }
+
+  .strip-icon-btn[aria-pressed="true"] {
+    background: var(--selection);
+    color: var(--accent);
+  }
+
+  :global(.spin) {
+    animation: canvas-spin 1s linear infinite;
+  }
+
+  @keyframes canvas-spin {
+    to { transform: rotate(360deg); }
+  }
+</style>

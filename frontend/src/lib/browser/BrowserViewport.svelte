@@ -119,7 +119,9 @@
   $effect(() => {
     void [store.sidePaneWidth, store.trailPanelWidth, store.commentsPanelWidth, store.surfaceMode,
       store.findOpen, store.workspaceTrailOpen, store.sidePaneTrailOpen, store.commentsPanelOpen,
-      store.activeToolbarBar, store.viewportVisible, store.activeTabId, activePreset, store.boundsSyncTick, nativeAnchor]
+      store.activeToolbarBar, store.pendingDirtyConfirm, store.pendingSwitchRequest, store.engineSwitchError,
+      store.activeTab?.compatibilitySuggestion, store.viewportVisible, store.activeTabId, activePreset,
+      store.boundsSyncTick, nativeAnchor]
     schedulePushBounds()
   })
 </script>

@@ -1,6 +1,7 @@
 package vault
 
 import (
+	"crypto/sha256"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -147,64 +149,110 @@ func (d *Disk) importMedia(filename string, source io.Reader, limit int64) (stri
 }
 
 func (d *Disk) OpenMedia(name string) (*os.File, MediaType, error) {
+	file, _, media, err := d.OpenMediaWithInfo(name)
+	return file, media, err
+}
+
+// OpenMediaWithInfo opens a confined regular media file and returns its already-statted
+// fs.FileInfo so HTTP handlers do not need a redundant file.Stat syscall.
+func (d *Disk) OpenMediaWithInfo(name string) (*os.File, fs.FileInfo, MediaType, error) {
 	media, ok := MediaPath(name)
 	if !ok {
-		return nil, MediaType{}, os.ErrNotExist
+		return nil, nil, MediaType{}, os.ErrNotExist
 	}
 	info, err := d.checked(name)
 	if err != nil || !info.Mode().IsRegular() {
-		return nil, MediaType{}, os.ErrNotExist
+		return nil, nil, MediaType{}, os.ErrNotExist
 	}
 	file, err := d.root.Open(filepath.FromSlash(name))
 	if err != nil {
-		return nil, MediaType{}, err
+		return nil, nil, MediaType{}, err
 	}
-	if actual, err := file.Stat(); err != nil || !os.SameFile(info, actual) {
+	actual, err := file.Stat()
+	if err != nil || !os.SameFile(info, actual) {
 		file.Close()
-		return nil, MediaType{}, os.ErrNotExist
+		return nil, nil, MediaType{}, os.ErrNotExist
 	}
-	return file, media, nil
+	return file, actual, media, nil
+}
+
+func mediaETag(vaultPath, name string, info fs.FileInfo) string {
+	h := sha256.New()
+	h.Write([]byte(vaultPath))
+	h.Write([]byte{0})
+	h.Write([]byte(name))
+	h.Write([]byte{0})
+	var numBuf [32]byte
+	h.Write(strconv.AppendInt(numBuf[:0], info.Size(), 10))
+	h.Write([]byte{0})
+	h.Write(strconv.AppendInt(numBuf[:0], info.ModTime().UnixNano(), 10))
+	var sum [sha256.Size]byte
+	h.Sum(sum[:0])
+	return fmt.Sprintf("\"%x\"", sum[:16])
+}
+
+func serveMediaRequest(w http.ResponseWriter, r *http.Request, name string, openFile func(name string) (*os.File, fs.FileInfo, MediaType, string, error)) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.Header().Set("Allow", "GET, HEAD")
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	file, info, media, vaultPath, err := openFile(name)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	defer file.Close()
+	w.Header().Set("Content-Type", media.MIME)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Cache-Control", "private, no-cache")
+	w.Header().Set("ETag", mediaETag(vaultPath, name, info))
+	if media.MIME == "image/svg+xml" {
+		w.Header().Set("Content-Security-Policy", "sandbox; default-src 'none'")
+	}
+	http.ServeContent(w, r, path.Base(name), info.ModTime(), file)
+}
+
+func cutMediaRequest(urlPath string) (string, bool) {
+	if name, ok := strings.CutPrefix(urlPath, MediaPrefix); ok {
+		return name, true
+	}
+	return strings.CutPrefix(urlPath, legacy.MediaPrefix)
 }
 
 func MediaMiddleware(open func() (*Disk, error), next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		name, mediaRequest := strings.CutPrefix(r.URL.Path, MediaPrefix)
-		if !mediaRequest {
-			name, mediaRequest = strings.CutPrefix(r.URL.Path, legacy.MediaPrefix)
-		}
+		name, mediaRequest := cutMediaRequest(r.URL.Path)
 		if !mediaRequest {
 			next.ServeHTTP(w, r)
 			return
 		}
-		if r.Method != http.MethodGet && r.Method != http.MethodHead {
-			w.Header().Set("Allow", "GET, HEAD")
-			w.WriteHeader(http.StatusMethodNotAllowed)
+		serveMediaRequest(w, r, name, func(name string) (*os.File, fs.FileInfo, MediaType, string, error) {
+			disk, err := open()
+			if err != nil {
+				return nil, nil, MediaType{}, "", err
+			}
+			defer disk.Close()
+			file, info, media, err := disk.OpenMediaWithInfo(name)
+			if err != nil {
+				return nil, nil, MediaType{}, "", err
+			}
+			return file, info, media, disk.Path, nil
+		})
+	})
+}
+
+// MediaMiddlewareWithOpener serves vault media using a caller-supplied opener
+// that can reuse a persistent, RWMutex-guarded *Disk handle without taking
+// workspace write locks or calling os.OpenRoot on every request.
+func MediaMiddlewareWithOpener(openFile func(name string) (*os.File, fs.FileInfo, MediaType, string, error), next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		name, mediaRequest := cutMediaRequest(r.URL.Path)
+		if !mediaRequest {
+			next.ServeHTTP(w, r)
 			return
 		}
-		disk, err := open()
-		if err != nil {
-			http.NotFound(w, r)
-			return
-		}
-		defer disk.Close()
-		file, media, err := disk.OpenMedia(name)
-		if err != nil {
-			http.NotFound(w, r)
-			return
-		}
-		defer file.Close()
-		info, err := file.Stat()
-		if err != nil {
-			http.NotFound(w, r)
-			return
-		}
-		w.Header().Set("Content-Type", media.MIME)
-		w.Header().Set("X-Content-Type-Options", "nosniff")
-		w.Header().Set("Cache-Control", "no-store")
-		if media.MIME == "image/svg+xml" {
-			w.Header().Set("Content-Security-Policy", "sandbox; default-src 'none'")
-		}
-		http.ServeContent(w, r, path.Base(name), info.ModTime(), file)
+		serveMediaRequest(w, r, name, openFile)
 	})
 }
 

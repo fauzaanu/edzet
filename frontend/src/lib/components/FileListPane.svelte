@@ -1,11 +1,13 @@
 <script lang="ts">
-  import type { Snippet } from 'svelte'
+  import { onDestroy, type Snippet } from 'svelte'
 
   let { label, children }: { label: string; children: Snippet } = $props()
   let viewport: HTMLDivElement
+  let thumbEl = $state<HTMLDivElement>()
   let height = $state(0)
   let content = $state(0)
-  let offset = $state(0)
+  let thumbY = 0
+  let scrollRaf = 0
   let grab = 0
 
   // macOS can hide native scrollbars while idle. Keep the native scrolling
@@ -14,19 +16,51 @@
   const track = $derived(Math.max(0, height - 16))
   const thumb = $derived(overflow ? Math.min(track, Math.max(24, track * height / content)) : 0)
   const travel = $derived(track - thumb)
-  const position = $derived(overflow ? travel * Math.max(0, Math.min(1, offset / (content - height))) : 0)
+
+  function syncThumb() {
+    if (!overflow || !viewport) {
+      thumbY = 0
+      return
+    }
+    const range = content - height
+    thumbY = range > 0 ? travel * Math.max(0, Math.min(1, viewport.scrollTop / range)) : 0
+    if (thumbEl) thumbEl.style.transform = `translateY(${thumbY}px)`
+  }
+
+  function onScroll() {
+    if (!overflow || scrollRaf) return
+    scrollRaf = requestAnimationFrame(() => {
+      scrollRaf = 0
+      syncThumb()
+    })
+  }
+
+  $effect(() => {
+    void overflow
+    void travel
+    void content
+    void height
+    void thumbEl
+    syncThumb()
+  })
+
+  onDestroy(() => {
+    if (scrollRaf) cancelAnimationFrame(scrollRaf)
+  })
 
   function drag(event: PointerEvent & { currentTarget: HTMLDivElement }) {
     const rail = event.currentTarget
     if (!rail.hasPointerCapture(event.pointerId) || !travel) return
     viewport.scrollTop = (event.clientY - rail.getBoundingClientRect().top - grab) * (content - height) / travel
+    syncThumb()
   }
 
   function start(event: PointerEvent & { currentTarget: HTMLDivElement }) {
     if (event.button !== 0 || !event.isPrimary) return
     event.preventDefault()
+    syncThumb()
     const rail = event.currentTarget
-    const y = event.clientY - rail.getBoundingClientRect().top - position
+    const y = event.clientY - rail.getBoundingClientRect().top - thumbY
     grab = y >= 0 && y <= thumb ? y : thumb / 2
     rail.setPointerCapture(event.pointerId)
     drag(event)
@@ -35,12 +69,12 @@
 
 <div class="pane">
   <div class="viewport" role="region" aria-label={label} bind:this={viewport}
-    bind:clientHeight={height} onscroll={() => offset = viewport.scrollTop}>
+    bind:clientHeight={height} onscroll={onScroll}>
     {#if overflow}
       <!-- Keep the rail inside the viewport so wheel gestures over it still scroll files. -->
       <div class="anchor">
         <div class="rail" aria-hidden="true" style:height={track + 'px'} onpointerdown={start} onpointermove={drag}>
-          <div class="thumb" style:height={thumb + 'px'} style:transform={'translateY(' + position + 'px)'}></div>
+          <div class="thumb" bind:this={thumbEl} style:height={thumb + 'px'}></div>
         </div>
       </div>
     {/if}
