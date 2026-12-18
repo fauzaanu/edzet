@@ -31,6 +31,7 @@ import android.view.ScaleGestureDetector
 import android.view.View
 import android.view.animation.DecelerateInterpolator
 import android.widget.OverScroller
+import com.caverock.androidsvg.SVG
 import java.util.concurrent.Executors
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -112,6 +113,12 @@ internal class CanvasView(context: Context) : View(context) {
     }
     private val pendingThumbs = HashSet<String>()
     private val failedThumbs = HashSet<String>()
+    // Rasterized SVG chart bitmaps (24 MiB bounded cache, decoded off UI thread)
+    private val chartCache = object : LruCache<String, Bitmap>(24 shl 20) {
+        override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount
+    }
+    private val pendingCharts = HashSet<String>()
+    private val failedCharts = HashSet<String>()
     private val thumbExecutor = Executors.newSingleThreadExecutor()
 
     init {
@@ -880,7 +887,11 @@ internal class CanvasView(context: Context) : View(context) {
                 var cursorY = obj.y + 13f
 
                 // Kind chip + optional target pill
-                val kindLabel = cardKindLabel(obj.cardKind, info?.fileKind.orEmpty(), info?.host.orEmpty())
+                val kindLabel = if (info?.isChart == true) {
+                    "CHART"
+                } else {
+                    cardKindLabel(obj.cardKind, info?.fileKind.orEmpty(), info?.host.orEmpty())
+                }
                 boldTextPaint.textSize = 10.5f
                 val chipTw = boldTextPaint.measureText(kindLabel)
                 val chipH = 18f
@@ -924,62 +935,78 @@ internal class CanvasView(context: Context) : View(context) {
                 }
                 cursorY += chipH + 8f
 
-                // Bold card title
-                val titleStr = obj.primaryTitle()
-                val availW = (w - pad * 2f).toInt().coerceAtLeast(32)
-                val titleLayout = cachedLayout(
-                    key = "ct:${obj.id}:$availW:${titleStr.hashCode()}",
-                    text = titleStr,
-                    widthPx = availW,
-                    fontSize = 14f,
-                    color = theme.ink,
-                    fontFamily = "sans",
-                    align = Layout.Alignment.ALIGN_NORMAL,
-                    rtl = obj.isRtl(),
-                    maxLines = 2,
-                    bold = true,
-                )
-                canvas.save()
-                canvas.translate(obj.x + pad, cursorY)
-                titleLayout.draw(canvas)
-                canvas.restore()
-                cursorY += titleLayout.height + 6f
-
-                // Optional thumbnail
-                val thumbData = info?.thumbData.orEmpty()
-                val remainingH = (obj.y + h - pad) - cursorY
-                if (thumbData.isNotEmpty() && remainingH >= 36f) {
-                    val bmp = resolveThumbnail(obj.id, thumbData)
-                    if (bmp != null) {
-                        val thumbH = min(remainingH, if (info?.excerpt.isNullOrBlank()) remainingH else remainingH * 0.58f)
-                        rectF3.set(obj.x + pad, cursorY, obj.x + w - pad, cursorY + thumbH)
-                        fillPaint.color = theme.frameFill
-                        canvas.drawRoundRect(rectF3, 6f, 6f, fillPaint)
-                        drawBitmapCenterCrop(canvas, bmp, rectF3)
-                        cursorY += thumbH + 6f
-                    }
-                }
-
-                // 3-line excerpt / description
-                val excerpt = info?.excerpt?.ifBlank { obj.description }.orEmpty().ifBlank { obj.description }
-                val leftH = (obj.y + h - pad) - cursorY
-                if (excerpt.isNotBlank() && leftH >= 16f) {
-                    val excerptLayout = cachedLayout(
-                        key = "ce:${obj.id}:$availW:${excerpt.hashCode()}",
-                        text = excerpt,
+                // Rendered live spreadsheet chart inside crisp white plot container
+                val chartSvg = info?.chartSvg.orEmpty()
+                val chartBmp = if (chartSvg.isNotEmpty()) resolveChartBitmap(obj.id, chartSvg) else null
+                val chartPlotH = (obj.y + h - pad) - cursorY
+                if (chartBmp != null && chartPlotH >= 24f) {
+                    rectF3.set(obj.x + pad, cursorY, obj.x + w - pad, obj.y + h - pad)
+                    fillPaint.color = 0xffffffff.toInt()
+                    canvas.drawRoundRect(rectF3, 6f, 6f, fillPaint)
+                    strokePaint.color = theme.cardBorder
+                    strokePaint.strokeWidth = 1f
+                    canvas.drawRoundRect(rectF3, 6f, 6f, strokePaint)
+                    val inset = min(4f, min(rectF3.width(), rectF3.height()) * 0.08f)
+                    rectF3.inset(inset, inset)
+                    drawBitmapFitCenter(canvas, chartBmp, rectF3)
+                } else {
+                    // Bold card title
+                    val titleStr = obj.primaryTitle()
+                    val availW = (w - pad * 2f).toInt().coerceAtLeast(32)
+                    val titleLayout = cachedLayout(
+                        key = "ct:${obj.id}:$availW:${titleStr.hashCode()}",
+                        text = titleStr,
                         widthPx = availW,
-                        fontSize = 12f,
-                        color = theme.muted,
+                        fontSize = 14f,
+                        color = theme.ink,
                         fontFamily = "sans",
                         align = Layout.Alignment.ALIGN_NORMAL,
-                        rtl = detectCanvasRtl(excerpt),
-                        maxLines = 3,
+                        rtl = obj.isRtl(),
+                        maxLines = 2,
+                        bold = true,
                     )
                     canvas.save()
-                    canvas.clipRect(obj.x + pad, cursorY, obj.x + w - pad, obj.y + h - pad)
                     canvas.translate(obj.x + pad, cursorY)
-                    excerptLayout.draw(canvas)
+                    titleLayout.draw(canvas)
                     canvas.restore()
+                    cursorY += titleLayout.height + 6f
+
+                    // Optional thumbnail
+                    val thumbData = info?.thumbData.orEmpty()
+                    val remainingH = (obj.y + h - pad) - cursorY
+                    if (thumbData.isNotEmpty() && remainingH >= 36f) {
+                        val bmp = resolveThumbnail(obj.id, thumbData)
+                        if (bmp != null) {
+                            val thumbH = min(remainingH, if (info?.excerpt.isNullOrBlank()) remainingH else remainingH * 0.58f)
+                            rectF3.set(obj.x + pad, cursorY, obj.x + w - pad, cursorY + thumbH)
+                            fillPaint.color = theme.frameFill
+                            canvas.drawRoundRect(rectF3, 6f, 6f, fillPaint)
+                            drawBitmapCenterCrop(canvas, bmp, rectF3)
+                            cursorY += thumbH + 6f
+                        }
+                    }
+
+                    // 3-line excerpt / description
+                    val excerpt = info?.excerpt?.ifBlank { obj.description }.orEmpty().ifBlank { obj.description }
+                    val leftH = (obj.y + h - pad) - cursorY
+                    if (excerpt.isNotBlank() && leftH >= 16f) {
+                        val excerptLayout = cachedLayout(
+                            key = "ce:${obj.id}:$availW:${excerpt.hashCode()}",
+                            text = excerpt,
+                            widthPx = availW,
+                            fontSize = 12f,
+                            color = theme.muted,
+                            fontFamily = "sans",
+                            align = Layout.Alignment.ALIGN_NORMAL,
+                            rtl = detectCanvasRtl(excerpt),
+                            maxLines = 3,
+                        )
+                        canvas.save()
+                        canvas.clipRect(obj.x + pad, cursorY, obj.x + w - pad, obj.y + h - pad)
+                        canvas.translate(obj.x + pad, cursorY)
+                        excerptLayout.draw(canvas)
+                        canvas.restore()
+                    }
                 }
             }
         }
@@ -1005,6 +1032,74 @@ internal class CanvasView(context: Context) : View(context) {
         canvas.clipRect(dst)
         canvas.drawBitmap(bmp, null, rectF2, bitmapPaint)
         canvas.restore()
+    }
+
+    private fun drawBitmapFitCenter(canvas: Canvas, bmp: Bitmap, dst: RectF) {
+        val bw = bmp.width.toFloat()
+        val bh = bmp.height.toFloat()
+        if (bw <= 0f || bh <= 0f || dst.width() <= 0f || dst.height() <= 0f) return
+        val scale = min(dst.width() / bw, dst.height() / bh)
+        val drawW = bw * scale
+        val drawH = bh * scale
+        val left = dst.centerX() - drawW / 2f
+        val top = dst.centerY() - drawH / 2f
+        rectF2.set(left, top, left + drawW, top + drawH)
+        canvas.save()
+        canvas.clipRect(dst)
+        canvas.drawBitmap(bmp, null, rectF2, bitmapPaint)
+        canvas.restore()
+    }
+
+    private fun resolveChartBitmap(objectId: String, rawSvg: String): Bitmap? {
+        val key = "chart:$objectId:${rawSvg.length}:${rawSvg.hashCode()}"
+        chartCache.get(key)?.let { return it }
+        if (key in pendingCharts || key in failedCharts) return null
+        pendingCharts.add(key)
+        thumbExecutor.execute {
+            val decoded = try {
+                val normalized = normalizeChartSvgForAndroid(rawSvg)
+                if (normalized.isEmpty()) {
+                    null
+                } else {
+                    val svg = SVG.getFromString(normalized)
+                    val vb = svg.documentViewBox
+                    val srcW = when {
+                        vb != null && vb.width() > 0f -> vb.width()
+                        svg.documentWidth > 0f -> svg.documentWidth
+                        else -> 840f
+                    }
+                    val srcH = when {
+                        vb != null && vb.height() > 0f -> vb.height()
+                        svg.documentHeight > 0f -> svg.documentHeight
+                        else -> 560f
+                    }
+                    if (vb == null) {
+                        svg.setDocumentViewBox(0f, 0f, srcW, srcH)
+                    }
+                    val targetW = 1260
+                    val targetH = ((targetW.toFloat() * srcH / srcW) + 0.5f).toInt().coerceIn(320, 1800)
+                    svg.setDocumentWidth(targetW.toFloat())
+                    svg.setDocumentHeight(targetH.toFloat())
+                    val bmp = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
+                    val bmpCanvas = Canvas(bmp)
+                    bmpCanvas.drawColor(Color.WHITE)
+                    svg.renderToCanvas(bmpCanvas)
+                    bmp
+                }
+            } catch (_: Throwable) {
+                null
+            }
+            post {
+                pendingCharts.remove(key)
+                if (decoded != null) {
+                    chartCache.put(key, decoded)
+                    invalidate()
+                } else {
+                    failedCharts.add(key)
+                }
+            }
+        }
+        return null
     }
 
     private fun resolveThumbnail(objectId: String, raw: String): Bitmap? {
@@ -1186,6 +1281,7 @@ internal class CanvasView(context: Context) : View(context) {
         cameraAnimator?.cancel()
         scroller.forceFinished(true)
         thumbCache.evictAll()
+        chartCache.evictAll()
         layoutCache.evictAll()
         thumbExecutor.shutdownNow()
         super.onDetachedFromWindow()

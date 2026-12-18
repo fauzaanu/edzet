@@ -1130,6 +1130,345 @@ func TestCanvasSupportingRemoteEndpoints(t *testing.T) {
 	}
 }
 
+func TestCanvasSpreadsheetChartCardsAndCacheInvalidation(t *testing.T) {
+	ctx := t.Context()
+	w := workspace(t)
+	f := openFolder(t, w)
+	projectID := f.Workspace.ID
+
+	// Build a workbook with a Sankey flow chart on "Flows" and a Column chart on "Revenue".
+	wb := spreadsheets.NewWorkbook("Flows", false)
+	flows := wb.Sheets[0]
+	flows.Cells["A1"] = "Source"
+	flows.Cells["B1"] = "Target"
+	flows.Cells["C1"] = "Amount"
+	flows.Cells["A2"] = "Grants"
+	flows.Cells["B2"] = "Research"
+	flows.Cells["C2"] = "420"
+	flows.Cells["A3"] = "Grants"
+	flows.Cells["B3"] = "Operations"
+	flows.Cells["C3"] = "180"
+	flows.Cells["A4"] = "Research"
+	flows.Cells["B4"] = "Publishing"
+	flows.Cells["C4"] = "260"
+	flows.Charts = []spreadsheets.Chart{
+		{
+			Schema: spreadsheets.ChartSchema,
+			ID:     "ch-sankey",
+			Type:   "sankey",
+			Title:  "Funding Flow",
+			Range:  "A1:C4",
+			Graph:  &spreadsheets.GraphOptions{Source: "A", Target: "B", Weight: "C"},
+		},
+	}
+
+	rev, err := wb.AddSheet("Revenue", false, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rev.Cells["A1"] = "Quarter"
+	rev.Cells["B1"] = "Sales"
+	rev.Cells["A2"] = "Q1"
+	rev.Cells["B2"] = "120"
+	rev.Cells["A3"] = "Q2"
+	rev.Cells["B3"] = "210"
+	rev.Cells["A4"] = "Q3"
+	rev.Cells["B4"] = "340"
+	rev.Charts = []spreadsheets.Chart{
+		{
+			Schema: spreadsheets.ChartSchema,
+			ID:     "ch-column",
+			Type:   "column",
+			Title:  "Quarterly Sales",
+			Range:  "A1:B4",
+		},
+	}
+
+	wbBody, err := spreadsheets.Stored(wb)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sheetDoc, err := w.CreateDocument(ctx, model.Document{
+		ProjectID: projectID,
+		Kind:      model.DocumentSpreadsheet,
+		Title:     "Finance Workbook",
+		Body:      wbBody,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	board, err := w.CreateCanvas(ctx, projectID, nil, "Executive Charts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	scene := canvas.NewScene()
+	scene.Objects = []canvas.Object{
+		{
+			ID:       "card-sankey",
+			Type:     canvas.TypeCard,
+			X:        20,
+			Y:        20,
+			Width:    420,
+			Height:   300,
+			CardKind: canvas.CardSpreadsheet,
+			DocID:    sheetDoc.ID,
+			Target:   &canvas.CardTarget{Mode: "chart", SheetName: "Flows", ChartID: "ch-sankey"},
+		},
+		{
+			ID:       "card-column",
+			Type:     canvas.TypeCard,
+			X:        460,
+			Y:        20,
+			Width:    420,
+			Height:   300,
+			CardKind: canvas.CardSpreadsheet,
+			DocID:    sheetDoc.ID,
+			Target:   &canvas.CardTarget{Mode: "chart", SheetName: "Revenue", ChartID: "ch-column"},
+		},
+		{
+			ID:       "card-renamed-sheet",
+			Type:     canvas.TypeCard,
+			X:        20,
+			Y:        340,
+			Width:    420,
+			Height:   300,
+			CardKind: canvas.CardSpreadsheet,
+			DocID:    sheetDoc.ID,
+			Target:   &canvas.CardTarget{Mode: "chart", SheetName: "OldFlowsName", ChartID: "ch-sankey"},
+		},
+		{
+			ID:       "card-missing-chart",
+			Type:     canvas.TypeCard,
+			X:        460,
+			Y:        340,
+			Width:    320,
+			Height:   200,
+			CardKind: canvas.CardSpreadsheet,
+			DocID:    sheetDoc.ID,
+			Target:   &canvas.CardTarget{Mode: "chart", SheetName: "Flows", ChartID: "ch-deleted"},
+		},
+	}
+	if _, err := w.SaveCanvas(ctx, board.ID, board.Version, scene); err != nil {
+		t.Fatal(err)
+	}
+
+	s, err := NewSession(w, func(context.Context, string, string) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	reqBytes := encode(command{request: request{Op: "canvas", ProjectID: projectID, DocumentID: board.ID}})
+
+	// 1. Gzip peer receives live SVG charts, metadata, renamed-sheet fallback, and missing_target.
+	gzipPeer, cancelGzip := context.WithCancel(ctx)
+	defer cancelGzip()
+	s.setCaps(gzipPeer, []string{"gzip", "canvas_v1", "projects"})
+
+	rawGzip := s.Handle(gzipPeer, reqBytes)
+	if len(rawGzip) == 0 || rawGzip[0] != transport.FrameGzipJSON {
+		t.Fatalf("expected gzipped canvas reply, got %#x", rawGzip[0])
+	}
+	jsonGzip := unpackReply(t, rawGzip)
+	if bytes.Contains(jsonGzip, []byte(f.Path)) {
+		t.Fatalf("canvas chart reply leaked host path %q", f.Path)
+	}
+
+	var got remoteCanvasReply
+	if err := json.Unmarshal(jsonGzip, &got); err != nil || !got.OK {
+		t.Fatalf("unmarshal gzip canvas reply: %v (%s)", err, jsonGzip)
+	}
+	byID := make(map[string]remoteCanvasObject, len(got.Objects))
+	for _, o := range got.Objects {
+		byID[o.ID] = o
+	}
+
+	sankey := byID["card-sankey"].Card
+	if sankey == nil || sankey.Status != "ok" || sankey.ChartID != "ch-sankey" || sankey.ChartType != "sankey" ||
+		sankey.ChartTitle != "Funding Flow" || sankey.SheetName != "Flows" || sankey.RangeRef != "A1:C4" ||
+		sankey.TargetLabel != "Sankey · Flows" || sankey.Excerpt == "" {
+		t.Fatalf("unexpected sankey card metadata: %+v", sankey)
+	}
+	if !strings.HasPrefix(sankey.ChartSVG, "<svg") || !strings.Contains(sankey.ChartSVG, "Funding Flow") || !strings.Contains(sankey.ChartSVG, "Grants") {
+		t.Fatalf("expected rendered Sankey SVG, got len=%d prefix=%q", len(sankey.ChartSVG), clipRunes(sankey.ChartSVG, 80))
+	}
+
+	col := byID["card-column"].Card
+	if col == nil || col.Status != "ok" || col.ChartID != "ch-column" || col.ChartType != "column" ||
+		col.ChartTitle != "Quarterly Sales" || col.SheetName != "Revenue" || col.RangeRef != "A1:B4" ||
+		col.TargetLabel != "Column · Revenue" || col.Excerpt == "" {
+		t.Fatalf("unexpected column card metadata: %+v", col)
+	}
+	if !strings.HasPrefix(col.ChartSVG, "<svg") || !strings.Contains(col.ChartSVG, "Quarterly Sales") {
+		t.Fatalf("expected rendered Column SVG, got len=%d", len(col.ChartSVG))
+	}
+
+	renamed := byID["card-renamed-sheet"].Card
+	if renamed == nil || renamed.Status != "ok" || renamed.ChartID != "ch-sankey" || renamed.SheetName != "Flows" ||
+		renamed.TargetLabel != "Sankey · Flows" || !strings.HasPrefix(renamed.ChartSVG, "<svg") {
+		t.Fatalf("renamed-sheet chart fallback failed: %+v", renamed)
+	}
+
+	missing := byID["card-missing-chart"].Card
+	if missing == nil || missing.Status != "missing_target" || missing.ChartSVG != "" {
+		t.Fatalf("expected missing_target for deleted chart, got %+v", missing)
+	}
+
+	// 2. Non-gzip peer gets chart metadata & excerpt fallback, but NO ChartSVG.
+	plainPeer, cancelPlain := context.WithCancel(ctx)
+	defer cancelPlain()
+	plainRaw := s.Handle(plainPeer, reqBytes)
+	if len(plainRaw) == 0 || plainRaw[0] != transport.FrameJSON {
+		t.Fatalf("expected uncompressed JSON for non-gzip peer, got %#x", plainRaw[0])
+	}
+	var plainGot remoteCanvasReply
+	if err := json.Unmarshal(plainRaw, &plainGot); err != nil || !plainGot.OK {
+		t.Fatalf("plain canvas failed: %s", plainRaw)
+	}
+	for _, o := range plainGot.Objects {
+		if o.ID == "card-sankey" {
+			if o.Card == nil || o.Card.ChartSVG != "" || o.Card.ChartType != "sankey" || o.Card.Excerpt == "" {
+				t.Fatalf("expected non-gzip sankey fallback without SVG: %+v", o.Card)
+			}
+		}
+	}
+
+	// 3. Editing the linked spreadsheet invalidates the cached canvas projection even though canvas version is unchanged.
+	flows.Cells["A2"] = "Endowment"
+	flows.Charts[0].Title = "Revised Funding Flow"
+	updatedBody, err := spreadsheets.Stored(wb)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sheetDoc.Body = updatedBody
+	if _, err := w.UpdateDocument(ctx, sheetDoc, sheetDoc.Version); err != nil {
+		t.Fatal(err)
+	}
+
+	freshJSON := unpackReply(t, s.Handle(gzipPeer, reqBytes))
+	var freshGot remoteCanvasReply
+	if err := json.Unmarshal(freshJSON, &freshGot); err != nil || !freshGot.OK {
+		t.Fatalf("fresh canvas after sheet edit failed: %v", err)
+	}
+	var freshSankey *remoteCanvasCard
+	for _, o := range freshGot.Objects {
+		if o.ID == "card-sankey" {
+			freshSankey = o.Card
+			break
+		}
+	}
+	if freshSankey == nil || freshSankey.ChartTitle != "Revised Funding Flow" ||
+		!strings.Contains(freshSankey.ChartSVG, "Revised Funding Flow") ||
+		!strings.Contains(freshSankey.ChartSVG, "Endowment") {
+		t.Fatalf("stale canvas cache served after linked sheet update: title=%q hasEndowment=%v",
+			freshSankey.ChartTitle, strings.Contains(freshSankey.ChartSVG, "Endowment"))
+	}
+}
+
+func TestCanvasChartSVGBudgetEnforcement(t *testing.T) {
+	ctx := t.Context()
+	w := workspace(t)
+	f := openFolder(t, w)
+	projectID := f.Workspace.ID
+
+	// Unit-check byte limits directly on canvasThumbBudget.
+	b := &canvasThumbBudget{allowGzip: true}
+	if got := b.takeChartSVG(make([]byte, maxCanvasChartSVGBytes+1)); got != "" {
+		t.Fatalf("expected oversized single chart SVG to be rejected")
+	}
+	chunk := bytes.Repeat([]byte("a"), maxCanvasChartSVGBytes)
+	accepted := 0
+	for i := 0; i < 6; i++ {
+		if b.takeChartSVG(chunk) != "" {
+			accepted++
+		}
+	}
+	if accepted != maxCanvasChartSVGTotal/maxCanvasChartSVGBytes {
+		t.Fatalf("expected %d max-sized chunks before total cap, got %d", maxCanvasChartSVGTotal/maxCanvasChartSVGBytes, accepted)
+	}
+
+	// End-to-end count cap: 15 valid chart cards on one canvas -> at most maxCanvasChartSVGCount (12) emit ChartSVG.
+	wb := spreadsheets.NewWorkbook("Metrics", false)
+	sh := wb.Sheets[0]
+	sh.Cells["A1"] = "Label"
+	sh.Cells["B1"] = "Value"
+	sh.Cells["A2"] = "Alpha"
+	sh.Cells["B2"] = "10"
+	sh.Cells["A3"] = "Beta"
+	sh.Cells["B3"] = "25"
+	sh.Charts = []spreadsheets.Chart{
+		{Schema: spreadsheets.ChartSchema, ID: "ch-1", Type: "column", Title: "Mini Chart", Range: "A1:B3"},
+	}
+	wbBody, err := spreadsheets.Stored(wb)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sheetDoc, err := w.CreateDocument(ctx, model.Document{
+		ProjectID: projectID,
+		Kind:      model.DocumentSpreadsheet,
+		Title:     "Metrics Sheet",
+		Body:      wbBody,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	board, err := w.CreateCanvas(ctx, projectID, nil, "Many Charts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	scene := canvas.NewScene()
+	for i := 0; i < maxCanvasChartSVGCount+3; i++ {
+		scene.Objects = append(scene.Objects, canvas.Object{
+			ID:       "chart-card-" + jsonInt(i),
+			Type:     canvas.TypeCard,
+			X:        float64((i % 5) * 300),
+			Y:        float64((i / 5) * 240),
+			Width:    260,
+			Height:   200,
+			CardKind: canvas.CardSpreadsheet,
+			DocID:    sheetDoc.ID,
+			Target:   &canvas.CardTarget{Mode: "chart", SheetName: "Metrics", ChartID: "ch-1"},
+		})
+	}
+	if _, err := w.SaveCanvas(ctx, board.ID, board.Version, scene); err != nil {
+		t.Fatal(err)
+	}
+
+	s, err := NewSession(w, func(context.Context, string, string) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	peer, cancel := context.WithCancel(ctx)
+	defer cancel()
+	s.setCaps(peer, []string{"gzip", "canvas_v1", "projects"})
+
+	raw := unpackReply(t, s.Handle(peer, encode(command{request: request{Op: "canvas", ProjectID: projectID, DocumentID: board.ID}})))
+	var got remoteCanvasReply
+	if err := json.Unmarshal(raw, &got); err != nil || !got.OK {
+		t.Fatalf("many charts canvas failed: %v", err)
+	}
+	svgCount := 0
+	svgTotal := 0
+	for _, o := range got.Objects {
+		if o.Card == nil || o.Card.Status != "ok" || o.Card.ChartID != "ch-1" || o.Card.Excerpt == "" {
+			t.Fatalf("card %s missing chart metadata/excerpt: %+v", o.ID, o.Card)
+		}
+		if o.Card.ChartSVG != "" {
+			if len(o.Card.ChartSVG) > maxCanvasChartSVGBytes {
+				t.Fatalf("card %s SVG exceeded per-chart cap: %d", o.ID, len(o.Card.ChartSVG))
+			}
+			svgCount++
+			svgTotal += len(o.Card.ChartSVG)
+		}
+	}
+	if svgCount != maxCanvasChartSVGCount {
+		t.Fatalf("expected exactly %d chart SVGs, got %d", maxCanvasChartSVGCount, svgCount)
+	}
+	if svgTotal > maxCanvasChartSVGTotal {
+		t.Fatalf("total chart SVG bytes %d exceeded %d", svgTotal, maxCanvasChartSVGTotal)
+	}
+}
+
 func jsonInt(n int) string {
 	b, _ := json.Marshal(n)
 	return string(b)

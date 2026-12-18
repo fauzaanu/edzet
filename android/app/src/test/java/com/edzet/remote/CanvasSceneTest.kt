@@ -235,4 +235,91 @@ class CanvasSceneTest {
         assertEquals("""{"ok":true,"objects":[]}""", cache.getCanvas("p1", "c1", 4))
         assertNull(cache.getCanvas("p1", "c1", 5))
     }
+
+    @Test fun parseChartCardFieldsAndPrimaryTitle() {
+        val raw = """
+        {
+          "ok": true,
+          "format": "canvas",
+          "documentId": "canvas-charts",
+          "title": "Charts Board",
+          "version": 3,
+          "objects": [
+            {
+              "id": "card-sankey",
+              "type": "card",
+              "x": 20, "y": 20, "width": 420, "height": 300,
+              "cardKind": "spreadsheet",
+              "docId": "sheet-1",
+              "card": {
+                "status": "ok",
+                "fileKind": "spreadsheet",
+                "fileTitle": "Finance Workbook",
+                "sheetName": "Flows",
+                "rangeRef": "A1:C4",
+                "targetLabel": "Sankey · Flows",
+                "excerpt": "3 nodes, 3 flows",
+                "chartId": "ch-sankey",
+                "chartType": "sankey",
+                "chartTitle": "Funding Flow",
+                "chartSvg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 840 560\"></svg>"
+              }
+            },
+            {
+              "id": "card-sheet-only",
+              "type": "card",
+              "x": 460, "y": 20, "width": 260, "height": 180,
+              "cardKind": "spreadsheet",
+              "docId": "sheet-1",
+              "card": {
+                "status": "ok",
+                "fileKind": "spreadsheet",
+                "fileTitle": "Finance Workbook",
+                "sheetName": "Flows",
+                "rangeRef": "A1:C4"
+              }
+            }
+          ]
+        }
+        """.trimIndent()
+
+        val board = parseCanvasBoardJson(raw)
+        val sankeyCard = board.byId["card-sankey"]!!
+        val info = sankeyCard.card!!
+        assertEquals("ch-sankey", info.chartId)
+        assertEquals("sankey", info.chartType)
+        assertEquals("Funding Flow", info.chartTitle)
+        assertTrue(info.chartSvg.startsWith("<svg"))
+        assertTrue(info.isChart)
+        // Prefers chartTitle over fileTitle when card.title is empty
+        assertEquals("Funding Flow", sankeyCard.primaryTitle())
+        // Explicit card.title still wins when set
+        assertEquals("Custom Card Title", sankeyCard.copy(title = "Custom Card Title").primaryTitle())
+
+        val sheetOnly = board.byId["card-sheet-only"]!!
+        assertFalse(sheetOnly.card!!.isChart)
+        assertEquals("Finance Workbook", sheetOnly.primaryTitle())
+    }
+
+    @Test fun normalizeChartSvgForAndroidSanitizesAndValidates() {
+        val withReverse = """
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 560">
+              <defs><marker id="graph-arrow" orient="auto-start-reverse"><path d="M0 1 L10 5 L0 9 Z"/></marker></defs>
+              <defs><marker id="arc-arrow" orient='auto-start-reverse'><path d="M0 1 L10 5 L0 9 Z"/></marker></defs>
+            </svg>
+        """.trimIndent()
+        val normalized = normalizeChartSvgForAndroid("  $withReverse  ")
+        assertTrue(normalized.startsWith("<svg"))
+        assertFalse(normalized.contains("auto-start-reverse"))
+        assertTrue(normalized.contains("""orient="auto""""))
+        assertTrue(normalized.contains("orient='auto'"))
+
+        // Rejects empty, blank, non-<svg, and oversized (>256 KiB) inputs
+        assertEquals("", normalizeChartSvgForAndroid(""))
+        assertEquals("", normalizeChartSvgForAndroid("   \n\t  "))
+        assertEquals("", normalizeChartSvgForAndroid("<html><body>not svg</body></html>"))
+        assertEquals("", normalizeChartSvgForAndroid("plain text"))
+        val oversized = "<svg>" + "a".repeat(MAX_CHART_SVG_CHARS) + "</svg>"
+        assertEquals("", normalizeChartSvgForAndroid(oversized))
+    }
 }

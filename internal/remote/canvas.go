@@ -16,6 +16,7 @@ import (
 	"math"
 	"net/url"
 	"os"
+	"path"
 	"strings"
 	"unicode/utf8"
 
@@ -26,6 +27,7 @@ import (
 	"edzet/internal/presentations"
 	"edzet/internal/remote/transport"
 	"edzet/internal/spreadsheets"
+	"edzet/internal/spreadsheets/geomaps"
 	"edzet/internal/vault"
 
 	"golang.org/x/image/draw"
@@ -46,6 +48,9 @@ const (
 	maxCanvasThumbSource    = 4 << 20
 	maxCanvasThumbPixels    = 16 << 20
 	maxCanvasThumbDim       = 320
+	maxCanvasChartSVGBytes  = 64 << 10
+	maxCanvasChartSVGTotal  = 256 << 10
+	maxCanvasChartSVGCount  = 12
 	maxCanvasLinkedDocBytes = 4 << 20
 )
 
@@ -147,6 +152,10 @@ type remoteCanvasCard struct {
 	SlideCount  int    `json:"slideCount,omitempty"`
 	SheetName   string `json:"sheetName,omitempty"`
 	RangeRef    string `json:"rangeRef,omitempty"`
+	ChartID     string `json:"chartId,omitempty"`
+	ChartType   string `json:"chartType,omitempty"`
+	ChartTitle  string `json:"chartTitle,omitempty"`
+	ChartSVG    string `json:"chartSvg,omitempty"`
 	Host        string `json:"host,omitempty"`
 	MediaKind   string `json:"mediaKind,omitempty"`
 	MIME        string `json:"mime,omitempty"`
@@ -154,12 +163,14 @@ type remoteCanvasCard struct {
 }
 
 type canvasThumbBudget struct {
-	allowGzip bool
-	count     int
-	usedBytes int
-	vaultPath string
-	diskTried bool
-	disk      *vault.Disk
+	allowGzip  bool
+	count      int
+	usedBytes  int
+	chartCount int
+	chartBytes int
+	vaultPath  string
+	diskTried  bool
+	disk       *vault.Disk
 }
 
 func (b *canvasThumbBudget) close() {
@@ -221,7 +232,7 @@ func (s *Session) handleCanvas(ctx context.Context, req command) []byte {
 		allowGzip: caps.gzip,
 	}
 	if cached, hit := cache.Get(key); hit {
-		if raw, ok := cached.([]byte); ok {
+		if entry, ok := cached.(cachedCanvas); ok {
 			if !s.stillActive(ctx, ap) {
 				return s.projectMismatchReply(ctx)
 			}
@@ -229,7 +240,22 @@ func (s *Session) handleCanvas(ctx context.Context, req command) []byte {
 			if !visible || current.Version != d.Version || current.Kind != d.Kind {
 				return failure("denied")
 			}
-			return raw
+			fresh := true
+			for linkedID, wantVer := range entry.linkedVersions {
+				cur, ok := s.visibleDocumentVersion(ctx, ap.project.ID, linkedID)
+				if wantVer < 0 {
+					if ok {
+						fresh = false
+						break
+					}
+				} else if !ok || cur.Version != wantVer {
+					fresh = false
+					break
+				}
+			}
+			if fresh {
+				return entry.raw
+			}
 		}
 	}
 
@@ -387,7 +413,15 @@ func (s *Session) handleCanvas(ctx context.Context, req command) []byte {
 	if !visible || current.Version != d.Version || current.Kind != d.Kind {
 		return failure("denied")
 	}
-	cache.Put(key, raw, len(raw))
+	linkedVersions := make(map[string]int, len(linkedCache))
+	for linkedID, res := range linkedCache {
+		if res.ok {
+			linkedVersions[linkedID] = res.doc.Version
+		} else {
+			linkedVersions[linkedID] = -1
+		}
+	}
+	cache.Put(key, cachedCanvas{raw: raw, linkedVersions: linkedVersions}, len(raw))
 	return raw
 }
 
@@ -607,14 +641,25 @@ func (s *Session) projectLinkedDocCard(
 
 	case model.DocumentSpreadsheet:
 		wb := spreadsheets.FromStored(linked.Body)
-		if len(wb.Sheets) == 0 {
-			return
-		}
 		sheetName := ""
 		rangeRef := ""
+		chartID := ""
+		wantChart := false
 		if obj.Target != nil {
 			sheetName = strings.TrimSpace(obj.Target.SheetName)
 			rangeRef = strings.TrimSpace(obj.Target.RangeRef)
+			chartID = strings.TrimSpace(obj.Target.ChartID)
+			wantChart = obj.Target.Mode == "chart" || chartID != ""
+		}
+		if len(wb.Sheets) == 0 {
+			if wantChart {
+				card.Status = "missing_target"
+			}
+			return
+		}
+		if wantChart {
+			s.projectSpreadsheetChartCard(ctx, ap, wb, sheetName, chartID, card, thumbs)
+			return
 		}
 		sheetIdx, r, err := spreadsheets.ResolveRange(wb, sheetName, rangeRef)
 		if err != nil {
@@ -720,6 +765,147 @@ func (s *Session) projectLinkedDocCard(
 			card.Excerpt = clipRunes(rendered, maxCanvasExcerptRunes)
 		}
 	}
+}
+
+func (s *Session) projectSpreadsheetChartCard(
+	ctx context.Context,
+	ap activeProject,
+	wb *spreadsheets.Workbook,
+	sheetName string,
+	chartID string,
+	card *remoteCanvasCard,
+	thumbs *canvasThumbBudget,
+) {
+	foundIdx := -1
+	var foundChart *spreadsheets.Chart
+
+	// 1. Try matching inside the specified sheet first.
+	if sheetName != "" {
+		if sh, idx := wb.Sheet(sheetName); sh != nil {
+			for i := range sh.Charts {
+				if chartID == "" || sh.Charts[i].ID == chartID {
+					foundIdx = idx
+					foundChart = &sh.Charts[i]
+					break
+				}
+			}
+		}
+	}
+	// 2. Fallback across all sheets (survives sheet renames).
+	if foundChart == nil {
+		for idx, sh := range wb.Sheets {
+			if sh == nil {
+				continue
+			}
+			for i := range sh.Charts {
+				if chartID == "" || sh.Charts[i].ID == chartID {
+					foundIdx = idx
+					foundChart = &sh.Charts[i]
+					break
+				}
+			}
+			if foundChart != nil {
+				break
+			}
+		}
+	}
+	if foundChart == nil {
+		card.Status = "missing_target"
+		return
+	}
+
+	sheet := wb.Sheets[foundIdx]
+	chartType := strings.TrimSpace(foundChart.Type)
+	card.ChartID = clipBytesUTF8(strings.TrimSpace(foundChart.ID), 128)
+	card.ChartType = clipBytesUTF8(chartType, 64)
+	card.ChartTitle = clipBytesUTF8(strings.TrimSpace(foundChart.Title), 256)
+	card.SheetName = clipBytesUTF8(sheet.Name, 128)
+	card.RangeRef = clipBytesUTF8(strings.TrimSpace(foundChart.Range), 64)
+
+	label := spreadsheetChartLabel(chartType)
+	if card.SheetName != "" {
+		card.TargetLabel = clipRunes(label+" · "+card.SheetName, 120)
+	} else {
+		card.TargetLabel = clipRunes(label, 120)
+	}
+
+	previewCtx := ctx
+	if spreadsheets.MapChart(chartType) && ap.path != "" {
+		previewCtx = spreadsheets.WithMapAssetLoader(ctx, s.canvasMapAssetLoader(ap))
+	}
+	preview, err := spreadsheets.PreviewChartContext(previewCtx, wb, sheet, *foundChart)
+	if err != nil || preview == nil {
+		return
+	}
+	if summary := strings.TrimSpace(preview.Summary); summary != "" {
+		card.Excerpt = clipRunes(catalogText(summary), maxCanvasExcerptRunes)
+	}
+	svgBytes, err := spreadsheets.ChartSVG(*foundChart, preview)
+	if err != nil || len(svgBytes) == 0 {
+		return
+	}
+	if svg := thumbs.takeChartSVG(svgBytes); svg != "" {
+		card.ChartSVG = svg
+	}
+}
+
+func spreadsheetChartLabel(kind string) string {
+	k := strings.ToLower(strings.TrimSpace(kind))
+	for _, item := range spreadsheets.ChartCapabilities() {
+		if item.Value == k {
+			return item.Label
+		}
+	}
+	if k != "" {
+		return strings.ToUpper(k[:1]) + k[1:]
+	}
+	return "Chart"
+}
+
+func (s *Session) canvasMapAssetLoader(ap activeProject) spreadsheets.MapAssetLoader {
+	return func(callCtx context.Context, assetPath string) ([]byte, error) {
+		if err := callCtx.Err(); err != nil {
+			return nil, err
+		}
+		if ap.path == "" || !s.stillActive(callCtx, ap) {
+			return nil, errors.New("map asset unavailable")
+		}
+		if err := spreadsheets.ValidateMapAssetPath(assetPath); err != nil {
+			return nil, err
+		}
+		root, err := os.OpenRoot(ap.path)
+		if err != nil {
+			return nil, errors.New("map asset unavailable")
+		}
+		defer root.Close()
+		cleanPath := path.Clean(assetPath)
+		f, err := root.Open(cleanPath)
+		if err != nil {
+			return nil, err
+		}
+		defer f.Close()
+		info, err := f.Stat()
+		if err != nil || !info.Mode().IsRegular() || info.Size() > geomaps.MaxBytes {
+			return nil, errors.New("map asset invalid")
+		}
+		data, err := io.ReadAll(io.LimitReader(f, geomaps.MaxBytes+1))
+		if err != nil || len(data) > geomaps.MaxBytes {
+			return nil, errors.New("map asset invalid")
+		}
+		return data, nil
+	}
+}
+
+func (b *canvasThumbBudget) takeChartSVG(svg []byte) string {
+	if !b.allowGzip || len(svg) == 0 {
+		return ""
+	}
+	if b.chartCount >= maxCanvasChartSVGCount || len(svg) > maxCanvasChartSVGBytes || b.chartBytes+len(svg) > maxCanvasChartSVGTotal {
+		return ""
+	}
+	b.chartCount++
+	b.chartBytes += len(svg)
+	return string(svg)
 }
 
 func isCanvasRasterMIME(mime string) bool {

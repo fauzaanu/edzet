@@ -3,6 +3,7 @@ package com.edzet.remote
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Rect
 import android.graphics.Typeface
@@ -24,6 +25,7 @@ import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.core.graphics.ColorUtils
 import androidx.core.widget.doAfterTextChanged
+import com.caverock.androidsvg.SVG
 import kotlin.math.roundToInt
 
 internal class CanvasReader(
@@ -329,11 +331,21 @@ internal class CanvasReader(
         val info = obj.card
         val kind = obj.cardKind.ifBlank { info?.fileKind.orEmpty() }
         val accent = resolveCanvasCardAccent(obj.cardKind, info?.fileKind.orEmpty(), p.dark)
+        val isChart = info?.isChart == true
+        val badgeText = when {
+            isChart && !info?.chartType.isNullOrBlank() -> "${info!!.chartType.uppercase()} CHART"
+            isChart -> "CHART"
+            else -> kind.ifBlank { "FILE" }.uppercase()
+        }
+        val chartSvg = info?.chartSvg.orEmpty().takeIf { it.isNotBlank() }?.let { raw ->
+            val normalized = normalizeChartSvgForAndroid(raw)
+            if (normalized.isNotEmpty()) runCatching { SVG.getFromString(normalized) }.getOrNull() else null
+        }
         val panel = column().apply {
             inset(18, 16, 16)
             background = surface(p.elevated, 16, p.line)
             addView(row().apply {
-                addView(text(kind.ifBlank { "FILE" }.uppercase(), TypeScale.LabelLarge, accent, 1))
+                addView(text(badgeText, TypeScale.LabelLarge, accent, 1))
                 val target = info?.targetLabel.orEmpty()
                 if (target.isNotBlank()) {
                     addView(View(ctx), dp(8), 1)
@@ -342,10 +354,24 @@ internal class CanvasReader(
             }, FULL, WRAP)
             space(4)
             addView(text(obj.primaryTitle(), TypeScale.TitleLarge, p.ink, 3), FULL, WRAP)
+            if (chartSvg != null) {
+                space(10)
+                val chartSurface = FrameLayout(ctx).apply {
+                    background = GradientDrawable().apply {
+                        setColor(Color.WHITE)
+                        cornerRadius = dp(10).toFloat()
+                        setStroke(dp(1), p.line)
+                    }
+                    setPadding(dp(6), dp(6), dp(6), dp(6))
+                    clipToOutline = true
+                    addView(ChartSvgView(ctx, chartSvg), FrameLayout.LayoutParams(FULL, WRAP))
+                }
+                addView(chartSurface, FULL, WRAP)
+            }
             val excerpt = info?.excerpt.orEmpty().ifBlank { obj.description }
             if (excerpt.isNotBlank()) {
                 space(8)
-                addView(text(excerpt, TypeScale.BodyMedium, p.muted, 6).apply {
+                addView(text(excerpt, TypeScale.BodyMedium, p.muted, if (chartSvg != null) 3 else 6).apply {
                     textDirection = if (detectCanvasRtl(excerpt)) TEXT_DIRECTION_RTL else TEXT_DIRECTION_FIRST_STRONG_LTR
                 }, FULL, WRAP)
             }
@@ -528,7 +554,9 @@ internal class CanvasReader(
             val filtered = if (q.isEmpty()) listed else listed.filter {
                 it.primaryTitle().contains(q, ignoreCase = true) ||
                     it.type.contains(q, ignoreCase = true) ||
-                    it.text.contains(q, ignoreCase = true)
+                    it.text.contains(q, ignoreCase = true) ||
+                    it.card?.chartType.orEmpty().contains(q, ignoreCase = true) ||
+                    it.card?.targetLabel.orEmpty().contains(q, ignoreCase = true)
             }
             if (filtered.isEmpty()) {
                 listBody.addView(text(
@@ -565,7 +593,19 @@ internal class CanvasReader(
                         addView(text(obj.primaryTitle(), TypeScale.BodyMedium, p.ink, 1).apply {
                             ellipsize = TextUtils.TruncateAt.END
                         }, FULL, WRAP)
-                        addView(text(obj.type.replaceFirstChar { it.uppercase() }, TypeScale.BodySmall, p.muted, 1), FULL, WRAP)
+                        val subtitle = if (obj.type == "card" && obj.card?.isChart == true) {
+                            val tl = obj.card.targetLabel
+                            when {
+                                tl.isNotBlank() -> "Chart · $tl"
+                                obj.card.chartType.isNotBlank() -> "${obj.card.chartType.replaceFirstChar { it.uppercase() }} chart"
+                                else -> "Chart"
+                            }
+                        } else {
+                            obj.type.replaceFirstChar { it.uppercase() }
+                        }
+                        addView(text(subtitle, TypeScale.BodySmall, p.muted, 1).apply {
+                            ellipsize = TextUtils.TruncateAt.END
+                        }, FULL, WRAP)
                     })
                     setOnClickListener {
                         performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
@@ -628,5 +668,54 @@ internal class CanvasReader(
         activeDialog?.dismiss()
         activeDialog = null
         super.onDetachedFromWindow()
+    }
+
+    private class ChartSvgView(
+        context: Context,
+        private val svg: SVG,
+    ) : View(context) {
+        private val srcW: Float
+        private val srcH: Float
+
+        init {
+            val vb = svg.documentViewBox
+            srcW = when {
+                vb != null && vb.width() > 0f -> vb.width()
+                svg.documentWidth > 0f -> svg.documentWidth
+                else -> 840f
+            }
+            srcH = when {
+                vb != null && vb.height() > 0f -> vb.height()
+                svg.documentHeight > 0f -> svg.documentHeight
+                else -> 560f
+            }
+            if (vb == null) {
+                svg.setDocumentViewBox(0f, 0f, srcW, srcH)
+            }
+        }
+
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            val w = MeasureSpec.getSize(widthMeasureSpec).coerceAtLeast(1)
+            val maxH = (resources.displayMetrics.heightPixels * 0.45f).roundToInt().coerceAtLeast(180)
+            val desiredH = (w.toFloat() * srcH / srcW).roundToInt().coerceIn(120, maxH)
+            setMeasuredDimension(w, desiredH)
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            val w = width.toFloat()
+            val h = height.toFloat()
+            if (w <= 0f || h <= 0f) return
+            val scale = minOf(w / srcW, h / srcH)
+            val drawW = srcW * scale
+            val drawH = srcH * scale
+            val dx = (w - drawW) * 0.5f
+            val dy = (h - drawH) * 0.5f
+            svg.setDocumentWidth(drawW)
+            svg.setDocumentHeight(drawH)
+            canvas.save()
+            canvas.translate(dx, dy)
+            svg.renderToCanvas(canvas)
+            canvas.restore()
+        }
     }
 }

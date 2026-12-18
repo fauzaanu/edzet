@@ -58,11 +58,18 @@ internal data class CanvasCardInfo(
     val slideCount: Int = 0,
     val sheetName: String = "",
     val rangeRef: String = "",
+    val chartId: String = "",
+    val chartType: String = "",
+    val chartTitle: String = "",
+    val chartSvg: String = "",
     val host: String = "",
     val mediaKind: String = "",
     val mime: String = "",
     val thumbData: String = "",
-)
+) {
+    val isChart: Boolean
+        get() = chartId.isNotBlank() || chartSvg.isNotBlank() || chartType.isNotBlank()
+}
 
 internal data class CanvasStrokePoint(
     val x: Float,
@@ -100,7 +107,7 @@ internal data class CanvasObject(
 ) {
     fun primaryTitle(): String = when (type) {
         "frame" -> title.ifBlank { "Untitled frame" }
-        "card" -> title.ifBlank { card?.fileTitle.orEmpty() }.ifBlank { card?.host.orEmpty() }.ifBlank { url }.ifBlank { "Card" }
+        "card" -> title.ifBlank { card?.chartTitle.orEmpty() }.ifBlank { card?.fileTitle.orEmpty() }.ifBlank { card?.host.orEmpty() }.ifBlank { url }.ifBlank { "Card" }
         "note", "text" -> text.lineSequence().map { it.trim().trimStart('#', '-', '*', '>', ' ') }
             .firstOrNull { it.isNotEmpty() } ?: if (type == "note") "Empty note" else "Text"
         "shape" -> label.ifBlank { text }.ifBlank { shape.ifBlank { "Shape" } }
@@ -113,7 +120,7 @@ internal data class CanvasObject(
         if (dir.equals("ltr", ignoreCase = true)) return false
         val sample = when (type) {
             "frame" -> title
-            "card" -> title.ifBlank { card?.fileTitle.orEmpty() }.ifBlank { card?.excerpt.orEmpty() }
+            "card" -> title.ifBlank { card?.chartTitle.orEmpty() }.ifBlank { card?.fileTitle.orEmpty() }.ifBlank { card?.excerpt.orEmpty() }
             "shape", "connector" -> label.ifBlank { text }
             else -> text
         }
@@ -474,6 +481,17 @@ internal fun detectCanvasRtl(text: String): Boolean {
     return false
 }
 
+internal const val MAX_CHART_SVG_CHARS = 256 * 1024
+
+internal fun normalizeChartSvgForAndroid(raw: String): String {
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty() || trimmed.length > MAX_CHART_SVG_CHARS) return ""
+    if (!trimmed.startsWith("<svg", ignoreCase = true)) return ""
+    return trimmed
+        .replace("orient=\"auto-start-reverse\"", "orient=\"auto\"")
+        .replace("orient='auto-start-reverse'", "orient='auto'")
+}
+
 internal fun isSafeCanvasUrl(url: String): Boolean {
     val trimmed = url.trim()
     if (trimmed.length < 10) return false
@@ -775,6 +793,10 @@ private fun parseCanvasObject(m: Map<*, *>): CanvasObject {
             slideCount = cardMap["slideCount"].asInt(0),
             sheetName = cardMap["sheetName"].asStr(""),
             rangeRef = cardMap["rangeRef"].asStr(""),
+            chartId = cardMap["chartId"].asStr(""),
+            chartType = cardMap["chartType"].asStr(""),
+            chartTitle = cardMap["chartTitle"].asStr(""),
+            chartSvg = cardMap["chartSvg"].asStr(""),
             host = cardMap["host"].asStr(""),
             mediaKind = cardMap["mediaKind"].asStr(""),
             mime = cardMap["mime"].asStr(""),

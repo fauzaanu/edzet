@@ -69,6 +69,11 @@ type cachedPagesMeta struct {
 	pages     []export.PageDim
 }
 
+type cachedCanvas struct {
+	raw            []byte
+	linkedVersions map[string]int
+}
+
 type cacheEntry struct {
 	key  any
 	val  any
