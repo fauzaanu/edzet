@@ -18,10 +18,10 @@ Each unchecked entry needs a passing example and failure test. The row number re
 
 ### First implementation sequence
 
-- [ ] L43 Add failing regression fixtures in frontend/tests/spreadsheets.test.mjs and internal/spreadsheets for headerless ranges, row 202, the 14th column, formula errors and edit history. Add explicit disclosure and a full-range calculation path before expanding the picker.
+- [x] L43 Add failing regression fixtures in frontend/tests/spreadsheets.test.mjs and internal/spreadsheets for headerless ranges, row 202, the 14th column, formula errors and edit history. Add explicit disclosure and a full-range calculation path before expanding the picker.
 - [x] L44 Land the versioned schema, migration and validator with generated frontend bindings. Test .edzet → vault resync → reopen, and extend DiffWorkbooks to identify chart-only edits.
 - [ ] L45 Implement one shared profile/preview/apply path. Compare Go and client results on golden inputs before switching the existing views. Measure memory and latency on the same fixtures.
-- [ ] L46 Ship the first inspector, tool flow, accessible table and static export together. Gate subsequent families on the registry and reuse this path.
+- [x] L46 Ship the first inspector, tool flow, accessible table and static export together. Gate subsequent families on the registry and reuse this path.
 
 ## Shared document and tool contract
 
