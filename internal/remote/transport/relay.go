@@ -3,6 +3,7 @@ package transport
 import (
 	"context"
 	"encoding/hex"
+	"net"
 	"net/http"
 	"sync"
 	"time"
@@ -10,11 +11,23 @@ import (
 	"github.com/coder/websocket"
 )
 
+var (
+	relayMaxRooms          = 128
+	relayMaxUnmatchedPerIP = 8
+	relayUnmatchedTimeout  = 5 * time.Minute
+)
+
 // Relay pairs one desktop with one phone per opaque routing identifier. A
 // room is a single session: either peer leaving tears down both connections.
 // Knowing the identifier grants no authority at either endpoint.
 func Relay() http.Handler {
-	r := &relay{rooms: make(map[string]*room)}
+	r := &relay{
+		rooms:             make(map[string]*room),
+		unmatchedByIP:     make(map[string]int),
+		maxRooms:          relayMaxRooms,
+		maxUnmatchedPerIP: relayMaxUnmatchedPerIP,
+		unmatchedTimeout:  relayUnmatchedTimeout,
+	}
 	mux := http.NewServeMux()
 	mux.Handle("GET /v1/desktop", r)
 	mux.Handle("GET /v1/phone", r)
@@ -22,8 +35,12 @@ func Relay() http.Handler {
 }
 
 type relay struct {
-	mu    sync.Mutex
-	rooms map[string]*room
+	mu                sync.Mutex
+	rooms             map[string]*room
+	unmatchedByIP     map[string]int
+	maxRooms          int
+	maxUnmatchedPerIP int
+	unmatchedTimeout  time.Duration
 }
 
 type room struct {
@@ -31,19 +48,56 @@ type room struct {
 	cancel         context.CancelFunc
 	desktop, phone *websocket.Conn
 	ready          chan struct{}
+	creatorIP      string
+	unmatched      bool
 }
 
-func (r *relay) join(id string, phone bool, c *websocket.Conn) *room {
+func clientIP(remoteAddr string) string {
+	host, _, err := net.SplitHostPort(remoteAddr)
+	if err == nil && host != "" {
+		return host
+	}
+	return remoteAddr
+}
+
+func (r *relay) releaseUnmatchedLocked(s *room) {
+	if !s.unmatched {
+		return
+	}
+	s.unmatched = false
+	if s.creatorIP == "" {
+		return
+	}
+	if n := r.unmatchedByIP[s.creatorIP]; n <= 1 {
+		delete(r.unmatchedByIP, s.creatorIP)
+	} else {
+		r.unmatchedByIP[s.creatorIP] = n - 1
+	}
+}
+
+func (r *relay) join(id, ip string, phone bool, c *websocket.Conn) *room {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	s := r.rooms[id]
 	if s == nil {
-		if len(r.rooms) >= 128 {
+		if len(r.rooms) >= r.maxRooms {
+			return nil
+		}
+		if ip != "" && r.unmatchedByIP[ip] >= r.maxUnmatchedPerIP {
 			return nil
 		}
 		ctx, cancel := context.WithCancel(context.Background())
-		s = &room{ctx: ctx, cancel: cancel, ready: make(chan struct{})}
+		s = &room{
+			ctx:       ctx,
+			cancel:    cancel,
+			ready:     make(chan struct{}),
+			creatorIP: ip,
+			unmatched: true,
+		}
 		r.rooms[id] = s
+		if ip != "" {
+			r.unmatchedByIP[ip]++
+		}
 	}
 	slot := &s.desktop
 	if phone {
@@ -54,6 +108,7 @@ func (r *relay) join(id string, phone bool, c *websocket.Conn) *room {
 	}
 	*slot = c
 	if s.desktop != nil && s.phone != nil {
+		r.releaseUnmatchedLocked(s)
 		close(s.ready)
 	}
 	return s
@@ -71,19 +126,40 @@ func (r *relay) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	}
 	defer c.CloseNow()
 	phone := req.URL.Path == "/v1/phone"
-	s := r.join(id, phone, c)
+	s := r.join(id, clientIP(req.RemoteAddr), phone, c)
 	if s == nil {
 		return
 	}
+	var wg sync.WaitGroup
 	defer func() {
 		r.mu.Lock()
+		r.releaseUnmatchedLocked(s)
 		if r.rooms[id] == s {
 			delete(r.rooms, id)
 		}
 		r.mu.Unlock()
 		s.cancel()
+		wg.Wait()
 	}()
-	go keepAlive(s.ctx, c, s.cancel)
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		keepAlive(s.ctx, c, s.cancel)
+	}()
+	if !phone && r.unmatchedTimeout > 0 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			timer := time.NewTimer(r.unmatchedTimeout)
+			defer timer.Stop()
+			select {
+			case <-s.ready:
+			case <-s.ctx.Done():
+			case <-timer.C:
+				s.cancel()
+			}
+		}()
+	}
 
 	// The phone sends its public challenge first. If it arrives before the
 	// desktop, wait briefly for a match. Never queue offline commands.

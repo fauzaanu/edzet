@@ -283,6 +283,116 @@ func TestMultiplexingAndCancellation(t *testing.T) {
 	}
 }
 
+func TestDuplicateRIDNoCollidingCancelledAndInvalidRID(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+
+	var key [32]byte
+	rand.Read(key[:])
+	l, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	endpoint := "ws://" + l.Addr().String()
+
+	firstStarted := make(chan struct{}, 1)
+	firstCancelled := make(chan struct{}, 1)
+	handle := func(reqCtx context.Context, plain []byte) []byte {
+		var msg struct {
+			Op  string `json:"op"`
+			RID int64  `json:"rid"`
+			Tag string `json:"tag"`
+		}
+		_ = json.Unmarshal(plain, &msg)
+		switch msg.Op {
+		case "slow":
+			firstStarted <- struct{}{}
+			<-reqCtx.Done()
+			firstCancelled <- struct{}{}
+			return []byte(`{"ok":false,"error":"cancelled"}`)
+		case "fast":
+			return []byte(`{"ok":true,"tag":"` + msg.Tag + `"}`)
+		case "cancel":
+			return []byte(`{"ok":false,"error":"denied"}`)
+		default:
+			return []byte(`{"ok":true,"op":"` + msg.Op + `"}`)
+		}
+	}
+
+	srvCtx, stopSrv := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = ServeDirect(srvCtx, l, func() [32]byte { return key }, handle)
+	}()
+	defer func() { stopSrv(); <-done }()
+
+	client := dialMuxClient(t, ctx, endpoint, key)
+	defer client.c.CloseNow()
+
+	// 1. Unauthenticated fast-lane cancel as first frame must route through handle (not synthetic ok:true).
+	if err := client.sendFrame(ctx, []byte(`{"op":"cancel","rid":1}`)); err != nil {
+		t.Fatal(err)
+	}
+	denyMsg, err := client.recvFrame(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var deny struct {
+		OK    bool   `json:"ok"`
+		Error string `json:"error"`
+		RID   int64  `json:"rid"`
+	}
+	if json.Unmarshal(denyMsg, &deny) != nil || deny.OK || deny.Error != "denied" || deny.RID != 1 {
+		t.Fatalf("unauthenticated cancel bypassed handle: %s", denyMsg)
+	}
+
+	// 2. rid <= 0 must be treated as non-multiplexed (rejected by peekRequestMeta).
+	if _, _, _, has := peekRequestMeta([]byte(`{"op":"fast","rid":0}`)); has {
+		t.Fatal("rid=0 should not be treated as multiplexed")
+	}
+	if _, _, _, has := peekRequestMeta([]byte(`{"op":"fast","rid":-3}`)); has {
+		t.Fatal("negative rid should not be treated as multiplexed")
+	}
+
+	// 3. Duplicate rid collision: superseding rid=42 must cancel prior worker WITHOUT emitting cancelled for rid=42.
+	if err := client.sendFrame(ctx, []byte(`{"op":"slow","rid":42}`)); err != nil {
+		t.Fatal(err)
+	}
+	<-firstStarted
+	if err := client.sendFrame(ctx, []byte(`{"op":"fast","rid":42,"tag":"second"}`)); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-firstCancelled:
+	case <-time.After(2 * time.Second):
+		t.Fatal("superseded duplicate rid worker was not cancelled")
+	}
+	reply1, err := client.recvFrame(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var res struct {
+		OK  bool   `json:"ok"`
+		Tag string `json:"tag"`
+		RID int64  `json:"rid"`
+	}
+	if json.Unmarshal(reply1, &res) != nil || !res.OK || res.Tag != "second" || res.RID != 42 {
+		t.Fatalf("expected only second rid=42 reply, got: %s", reply1)
+	}
+	// Follow with another request to confirm no stray cancelled reply for rid=42 was queued.
+	if err := client.sendFrame(ctx, []byte(`{"op":"fast","rid":43,"tag":"after"}`)); err != nil {
+		t.Fatal(err)
+	}
+	reply2, err := client.recvFrame(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if json.Unmarshal(reply2, &res) != nil || !res.OK || res.Tag != "after" || res.RID != 43 {
+		t.Fatalf("unexpected stray frame before rid=43: %s", reply2)
+	}
+}
+
 func TestRelaySmoothBackpressureDoesNotDisconnectBurst(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()

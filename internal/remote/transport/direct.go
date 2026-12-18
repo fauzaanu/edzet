@@ -2,6 +2,7 @@ package transport
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/hex"
 	"net"
 	"net/http"
@@ -27,7 +28,12 @@ func ServeDirect(ctx context.Context, listener net.Listener, currentKey func() [
 			return
 		}
 		key := currentKey()
-		if key == [32]byte{} || r.Header.Get(roomHeader) != hex.EncodeToString(derive(key, "edzet-v1-room", nil, nil)) {
+		if key == [32]byte{} {
+			http.NotFound(w, r)
+			return
+		}
+		expected := hex.EncodeToString(derive(key, "edzet-v1-room", nil, nil))
+		if subtle.ConstantTimeCompare([]byte(r.Header.Get(roomHeader)), []byte(expected)) != 1 {
 			http.NotFound(w, r)
 			return
 		}
@@ -38,7 +44,7 @@ func ServeDirect(ctx context.Context, listener net.Listener, currentKey func() [
 		defer c.CloseNow()
 		exchange(ctx, c, key, handle, handshakeTimeout)
 	})
-	srv := http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second, WriteTimeout: 5 * time.Second, MaxHeaderBytes: 8192, IdleTimeout: 5 * time.Second}
+	srv := http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second, WriteTimeout: 5 * time.Second, MaxHeaderBytes: 16 << 10, IdleTimeout: 5 * time.Second}
 	stop := context.AfterFunc(ctx, func() { _ = srv.Close() })
 	err := srv.Serve(listener)
 	stop()

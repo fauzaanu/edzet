@@ -180,3 +180,83 @@ func TestUnreadablePairingRequiresUnpair(t *testing.T) {
 		t.Fatal("could not clear stale pairing")
 	}
 }
+
+func TestPairingStoreOverwritesStaleMarkerAndCleansOrphan(t *testing.T) {
+	store := NewPairingStore(t.TempDir())
+	p1 := pairing{
+		Mode:        ModeCloudflareNamed,
+		Project:     "proj-1",
+		Path:        "/tmp/p1",
+		Endpoint:    "wss://first.example.com",
+		Key:         [32]byte{1},
+		LocalPort:   18787,
+		TunnelToken: "secret-token-one",
+	}
+	if err := store.save(p1); err != nil {
+		t.Fatalf("first save failed: %v", err)
+	}
+	oldRef, err := os.ReadFile(store.file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Verify marker file NEVER contains the tunnel token.
+	if string(oldRef) == "" || string(oldRef) == p1.TunnelToken {
+		t.Fatal("marker file unexpected")
+	}
+
+	// Second save without prior revoke MUST succeed (regression test for O_EXCL lockout bug).
+	p2 := pairing{
+		Mode:        ModeCloudflareNamed,
+		Project:     "proj-2",
+		Path:        "/tmp/p2",
+		Endpoint:    "wss://second.example.com",
+		Key:         [32]byte{2},
+		LocalPort:   18888,
+		TunnelToken: "secret-token-two",
+	}
+	if err := store.save(p2); err != nil {
+		t.Fatalf("second save over existing marker failed: %v", err)
+	}
+	markerContent, err := os.ReadFile(store.file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(markerContent) == string(oldRef) {
+		t.Fatal("marker was not rotated")
+	}
+	if info, err := os.Stat(store.file); err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("marker permissions = %v (err=%v), want 0600", info.Mode().Perm(), err)
+	}
+	// Old keychain secret must have been cleaned up.
+	if _, err := store.backend.Get(remoteService, string(oldRef)); err == nil {
+		t.Fatal("orphaned keychain entry was not deleted")
+	}
+	loaded, err := store.load()
+	if err != nil || loaded == nil || loaded.Endpoint != p2.Endpoint || loaded.TunnelToken != p2.TunnelToken || loaded.LocalPort != p2.LocalPort {
+		t.Fatalf("loaded mismatch: %+v, err=%v", loaded, err)
+	}
+}
+
+func TestRestoreRevokesUnexpectedQuickTunnelPairing(t *testing.T) {
+	w := workspace(t)
+	f := openFolder(t, w)
+	credentials := NewPairingStore(t.TempDir())
+	if err := credentials.save(pairing{
+		Mode:     ModeCloudflareQuick,
+		Project:  f.Workspace.ID,
+		Path:     f.Path,
+		Endpoint: "wss://ephemeral.trycloudflare.com",
+		Key:      [32]byte{9},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	m := NewManager(w, func(context.Context, string, string) error { return nil }, false, nil, credentials)
+	defer m.Close()
+	m.Restore(t.Context())
+	if m.Status().State != "off" {
+		t.Fatalf("unexpectedly restored quick tunnel: %+v", m.Status())
+	}
+	if saved, err := credentials.load(); err != nil || saved != nil {
+		t.Fatalf("quick tunnel pairing was not revoked: saved=%+v err=%v", saved, err)
+	}
+}

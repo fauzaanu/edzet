@@ -65,6 +65,13 @@ func (keychainBackend) Get(service, account string) (string, error) {
 	return string(value), nil
 }
 
+func keychainLabel(service string) string {
+	if service == "com.edzet.app.remote" {
+		return "Edzet-remote-pairing"
+	}
+	return "Edzet-plugin-secret"
+}
+
 // Set hands the value to the tool on standard input, so it never appears in
 // the process list, and then reads it back to be sure it was stored.
 func (b keychainBackend) Set(service, account, value string) error {
@@ -74,7 +81,7 @@ func (b keychainBackend) Set(service, account, value string) error {
 	encoded := keychainPrefix + base64.StdEncoding.EncodeToString([]byte(value))
 	command := exec.Command(securityTool, "-i")
 	command.Stdin = bytes.NewBufferString("add-generic-password -U -s " + service + " -a " + account +
-		" -l Edzet-plugin-secret -w " + encoded + "\n")
+		" -l " + keychainLabel(service) + " -w " + encoded + "\n")
 	_ = command.Run()
 	stored, err := b.Get(service, account)
 	if err != nil || stored != value {

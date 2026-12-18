@@ -5,8 +5,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/coder/websocket"
 )
 
 func TestRelayURL(t *testing.T) {
@@ -40,7 +44,7 @@ func TestNoRedirects(t *testing.T) {
 	defer source.Close()
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
-	runSession(ctx, "ws"+strings.TrimPrefix(source.URL, "http"), [32]byte{1}, nil)
+	_, _ = runSession(ctx, "ws"+strings.TrimPrefix(source.URL, "http"), [32]byte{1}, nil, nil)
 }
 
 func TestRelayRejectsMalformedRoomAndBrowserOrigins(t *testing.T) {
@@ -78,5 +82,135 @@ func TestMissingGrantBeforeRelayDial(t *testing.T) {
 	}, func(context.Context, []byte) []byte { return nil })
 	if err == nil || ctx.Err() != nil {
 		t.Fatal("did not stop immediately on missing grant")
+	}
+}
+
+func TestRunPairedWithHooksBackoffAndCallbacks(t *testing.T) {
+	origBase, origMax, origHealthy := relayBackoffBase, relayBackoffMax, relayHealthyThreshold
+	relayBackoffBase = 25 * time.Millisecond
+	relayBackoffMax = 100 * time.Millisecond
+	relayHealthyThreshold = 80 * time.Millisecond
+	t.Cleanup(func() {
+		relayBackoffBase = origBase
+		relayBackoffMax = origMax
+		relayHealthyThreshold = origHealthy
+	})
+
+	// Server rejects first 3 dials, then accepts a WS connection and holds it healthy briefly.
+	var attempts atomic.Int32
+	var dialErrors atomic.Int32
+	var connectedCalls atomic.Int32
+	var dialTimesMu sync.Mutex
+	var dialTimes []time.Time
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		dialTimesMu.Lock()
+		dialTimes = append(dialTimes, time.Now())
+		dialTimesMu.Unlock()
+		n := attempts.Add(1)
+		if n <= 3 {
+			http.Error(w, "unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		c, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer c.CloseNow()
+		time.Sleep(120 * time.Millisecond)
+	}))
+	defer srv.Close()
+
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+
+	done := make(chan error, 1)
+	go func() {
+		done <- RunPairedWithHooks(ctx, "ws"+strings.TrimPrefix(srv.URL, "http"), func() [32]byte { return [32]byte{7} }, func(_ context.Context, b []byte) []byte { return b }, PairedHooks{
+			OnDialError: func(error) { dialErrors.Add(1) },
+			OnConnected: func() {
+				if connectedCalls.Add(1) >= 2 {
+					cancel()
+				}
+			},
+		})
+	}()
+
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("RunPairedWithHooks did not finish")
+	}
+
+	if dialErrors.Load() < 3 {
+		t.Fatalf("expected >= 3 OnDialError callbacks, got %d", dialErrors.Load())
+	}
+	if connectedCalls.Load() < 2 {
+		t.Fatalf("expected >= 2 OnConnected callbacks (rejoin after healthy session), got %d", connectedCalls.Load())
+	}
+	dialTimesMu.Lock()
+	defer dialTimesMu.Unlock()
+	if len(dialTimes) < 4 {
+		t.Fatalf("expected >= 4 dial attempts, got %d", len(dialTimes))
+	}
+	// Second backoff gap (between attempt 2 and 3) should exceed first gap (or at least show non-zero delay).
+	gap1 := dialTimes[1].Sub(dialTimes[0])
+	gap2 := dialTimes[2].Sub(dialTimes[1])
+	if gap1 < 15*time.Millisecond || gap2 < 30*time.Millisecond {
+		t.Fatalf("expected exponential backoff delays, got gap1=%v gap2=%v", gap1, gap2)
+	}
+}
+
+func TestRelayUnmatchedPerIPLimitAndIdleTimeout(t *testing.T) {
+	origPerIP, origTimeout := relayMaxUnmatchedPerIP, relayUnmatchedTimeout
+	relayMaxUnmatchedPerIP = 2
+	relayUnmatchedTimeout = 200 * time.Millisecond
+	t.Cleanup(func() {
+		relayMaxUnmatchedPerIP = origPerIP
+		relayUnmatchedTimeout = origTimeout
+	})
+
+	srv := httptest.NewServer(Relay())
+	defer srv.Close()
+	endpoint := "ws" + strings.TrimPrefix(srv.URL, "http") + "/v1/desktop"
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+
+	dialDesk := func(seed byte) *websocket.Conn {
+		t.Helper()
+		room := strings.Repeat(string([]byte{'0' + (seed % 9), 'a'}), 32)
+		c, _, err := websocket.Dial(ctx, endpoint, &websocket.DialOptions{
+			HTTPHeader: http.Header{roomHeader: {room}},
+		})
+		if err != nil {
+			t.Fatalf("dial %d: %v", seed, err)
+		}
+		return c
+	}
+
+	c1 := dialDesk(1)
+	defer c1.CloseNow()
+	c2 := dialDesk(2)
+	defer c2.CloseNow()
+	// Third unmatched room from the same IP should be closed immediately by the relay.
+	c3 := dialDesk(3)
+	defer c3.CloseNow()
+
+	readCtx, stopRead := context.WithTimeout(ctx, 200*time.Millisecond)
+	_, _, err := c3.Read(readCtx)
+	timedOut := readCtx.Err() != nil
+	stopRead()
+	if err == nil || timedOut {
+		t.Fatalf("expected 3rd unmatched room from same IP to close immediately, err=%v timedOut=%v", err, timedOut)
+	}
+
+	// Unmatched desktop room c1 must also time out cleanly after relayUnmatchedTimeout (200ms).
+	timeoutCtx, stopTimeout := context.WithTimeout(ctx, 1*time.Second)
+	_, _, err = c1.Read(timeoutCtx)
+	timedOut = timeoutCtx.Err() != nil
+	stopTimeout()
+	if err == nil || timedOut {
+		t.Fatalf("expected unmatched room to expire after idle timeout, err=%v timedOut=%v", err, timedOut)
 	}
 }

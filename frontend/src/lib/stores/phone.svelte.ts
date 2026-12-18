@@ -1,32 +1,58 @@
 import { RemoteService } from '../../../bindings/edzet/internal/desktop'
+import type { StartOptions } from '../../../bindings/edzet/internal/remote/models'
+
+export interface CloudflaredState {
+  available: boolean
+  version: string
+  installHint: string
+  checking: boolean
+  checked: boolean
+}
 
 /** One paired phone. Poll only while sharing and keep the QR image in
- * the mounted Phone pane, never in saved preferences or event payloads. */
+ * the mounted Phone pane, never in saved preferences or event payloads.
+ * Tunnel tokens are passed directly to Go and never retained on this store. */
 class Phone {
   state = $state('checking')
+  mode = $state('')
   project = $state('')
+  endpoint = $state('')
+  localPort = $state(0)
+  ephemeral = $state(false)
   error = $state('')
+  ipcError = $state('')
   busy = $state(false)
   usingRelay = $state(false)
   remaining = $state(0)
   pairing = $state(false)
+  cloudflared = $state<CloudflaredState>({
+    available: false,
+    version: '',
+    installHint: '',
+    checking: false,
+    checked: false,
+  })
   paired = $derived(this.state === 'connected' || this.state === 'paired' || this.state === 'disconnected')
-  active = $derived(this.state === 'waiting' || this.paired)
+  active = $derived(this.state === 'starting' || this.state === 'waiting' || this.paired)
   restoreError = $derived(this.state === 'disconnected' && !!this.error)
   label = $derived(this.restoreError ? 'Phone unavailable'
     : this.state === 'connected' ? 'Phone connected'
     : this.state === 'paired' ? 'Phone offline'
     : this.state === 'disconnected' ? 'Phone reconnecting'
+    : this.state === 'starting' ? 'Starting tunnel'
     : this.state === 'waiting' ? 'Show pairing code' : 'Connect phone')
 
   private renderCode?: (image: string) => void
   private timer?: ReturnType<typeof setTimeout>
+  private countdownTimer?: ReturnType<typeof setInterval>
+  private expiresAt = 0
   private revision = 0
 
   watch() {
     void this.refresh()
     return () => {
       clearTimeout(this.timer)
+      this.stopCountdown()
       this.revision++
       this.busy = false
     }
@@ -51,40 +77,101 @@ class Phone {
     void this.update('start', relay)
   }
 
+  connectWithOptions(opts: StartOptions) {
+    if (this.active || this.busy || this.state === 'checking' || this.state === 'disabled') return
+    this.pairing = true
+    void this.update('startOptions', '', opts)
+  }
+
+  async checkCloudflared() {
+    if (this.cloudflared.checking) return
+    if (typeof RemoteService.CloudflaredStatus !== 'function') {
+      this.cloudflared = { available: false, version: '', installHint: '', checking: false, checked: true }
+      return
+    }
+    this.cloudflared = { ...this.cloudflared, checking: true }
+    try {
+      const info = await RemoteService.CloudflaredStatus()
+      this.cloudflared = {
+        available: !!info.available,
+        version: info.version ?? '',
+        installHint: info.installHint ?? '',
+        checking: false,
+        checked: true,
+      }
+    } catch {
+      this.cloudflared = { ...this.cloudflared, checking: false, checked: true }
+    }
+  }
+
   stop() {
     if (!this.busy) void this.update('stop')
   }
 
-  private async update(action: 'start' | 'stop' | 'status', relay = '') {
+  private syncCountdown() {
+    if (this.state === 'waiting' && this.expiresAt > 0) {
+      this.remaining = Math.max(0, Math.ceil((this.expiresAt - Date.now()) / 1000))
+      if (!this.countdownTimer) {
+        this.countdownTimer = setInterval(() => {
+          if (this.state !== 'waiting' || this.expiresAt <= 0) {
+            this.stopCountdown()
+            return
+          }
+          this.remaining = Math.max(0, Math.ceil((this.expiresAt - Date.now()) / 1000))
+        }, 1000)
+      }
+    } else {
+      this.remaining = 0
+      this.stopCountdown()
+    }
+  }
+
+  private stopCountdown() {
+    if (this.countdownTimer) {
+      clearInterval(this.countdownTimer)
+      this.countdownTimer = undefined
+    }
+  }
+
+  private async update(action: 'start' | 'startOptions' | 'stop' | 'status', relay = '', opts?: StartOptions) {
     clearTimeout(this.timer)
     const revision = ++this.revision
     this.busy = action !== 'status'
     if (this.busy) {
       this.error = ''
+      this.ipcError = ''
       this.renderCode?.('')
     }
     try {
       const status = await (action === 'start' ? RemoteService.Start(relay)
+        : action === 'startOptions' ? RemoteService.StartWithOptions(opts!)
         : action === 'stop' ? RemoteService.Stop() : RemoteService.Status())
       if (revision !== this.revision) return
+      this.ipcError = ''
       this.state = status.state
-      this.usingRelay = status.relay
-      if (status.state === 'waiting' && this.renderCode) this.pairing = true
-      if (status.state !== 'waiting' && status.state !== 'connected') this.pairing = false
-      this.project = status.project
-      this.error = status.error
-      this.remaining = Math.max(0, Math.ceil((status.expiresAt - Date.now()) / 1000))
-      this.renderCode?.(status.state === 'waiting' && this.remaining && status.qr?.startsWith('data:image/png;base64,') ? status.qr : '')
+      this.mode = status.mode ?? ''
+      this.usingRelay = !!status.relay
+      this.endpoint = status.endpoint ?? ''
+      this.localPort = status.localPort ?? 0
+      this.ephemeral = !!status.ephemeral
+      if ((status.state === 'starting' || status.state === 'waiting') && this.renderCode) this.pairing = true
+      if (status.state !== 'starting' && status.state !== 'waiting' && status.state !== 'connected') this.pairing = false
+      this.project = status.project ?? ''
+      this.error = status.error ?? ''
+      this.expiresAt = status.expiresAt ?? 0
+      this.syncCountdown()
+      this.renderCode?.(status.state === 'waiting' && status.qr?.startsWith('data:image/png;base64,') ? status.qr : '')
     } catch {
       if (revision !== this.revision) return
       this.renderCode?.('')
       if (!this.active) this.state = 'error'
-      this.error = 'Could not confirm phone sharing. Check the connection and try again.'
+      this.ipcError = 'Could not confirm phone sharing. Check the connection and try again.'
     } finally {
       if (revision === this.revision) {
         this.busy = false
         if (this.active) {
-          const delay = this.renderCode || this.state === 'waiting' ? 1000 : 3000
+          const delay = this.state === 'starting' ? 500
+            : (this.renderCode || this.state === 'waiting') ? 1000 : 3000
           this.timer = setTimeout(() => void this.update('status'), delay)
         }
       }

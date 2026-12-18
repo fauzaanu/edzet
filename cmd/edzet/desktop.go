@@ -598,7 +598,7 @@ func runDesktop() error {
 		// Wails shows hidden windows again on Dock reopen. Cmd-Q still quits.
 		window.RegisterHook(events.Common.WindowClosing, func(event *application.WindowEvent) {
 			switch phone.Status().State {
-			case "paired", "connected", "disconnected":
+			case "starting", "waiting", "paired", "connected", "disconnected":
 				event.Cancel()
 				window.Hide()
 			}

@@ -281,12 +281,12 @@ func peekRequestMeta(plain []byte) (op string, rid, targetRid int64, hasRID bool
 		return "", 0, 0, false
 	}
 	var meta requestMeta
-	if json.Unmarshal(hdr, &meta) != nil || meta.RID == nil {
+	if json.Unmarshal(hdr, &meta) != nil || meta.RID == nil || *meta.RID <= 0 {
 		return "", 0, 0, false
 	}
 	rid = *meta.RID
 	targetRid = rid
-	if meta.TargetRID != nil && *meta.TargetRID != 0 {
+	if meta.TargetRID != nil && *meta.TargetRID > 0 {
 		targetRid = *meta.TargetRID
 	}
 	return meta.Op, rid, targetRid, true

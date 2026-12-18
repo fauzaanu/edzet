@@ -14,8 +14,16 @@ import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wails
 // @ts-ignore: Unused imports
 import * as remote$0 from "../remote/models.js";
 
+export function CloudflaredStatus(): $CancellablePromise<remote$0.CloudflaredStatus> {
+    return $Call.ByID(2944247172);
+}
+
 export function Start(relay: string): $CancellablePromise<remote$0.Status> {
     return $Call.ByID(4164289915, relay);
+}
+
+export function StartWithOptions(opts: remote$0.StartOptions): $CancellablePromise<remote$0.Status> {
+    return $Call.ByID(1278920983, opts);
 }
 
 export function Status(): $CancellablePromise<remote$0.Status> {

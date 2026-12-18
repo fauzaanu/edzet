@@ -3,6 +3,7 @@
 package transport
 
 import (
+	"bytes"
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
@@ -11,26 +12,42 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
 )
 
 const (
-	maxPayload       = 1 << 20
-	maxFrame         = maxPayload + 16 // GCM tag
-	roomHeader       = "X-Edzet-Room"
-	handshakeTimeout = 10 * time.Second
-	writeTimeout     = 30 * time.Second
-	muxWorkers       = 4
-	muxMaxPending    = 64
+	maxPayload        = 1 << 20
+	maxFrame          = maxPayload + 16 // GCM tag
+	roomHeader        = "X-Edzet-Room"
+	handshakeTimeout  = 10 * time.Second
+	writeTimeout      = 30 * time.Second
+	keepAliveInterval = 15 * time.Second
+	keepAliveTimeout  = 10 * time.Second
+	muxWorkers        = 4
+	muxMaxPending     = 64
 )
+
+var (
+	relayBackoffBase       = 1 * time.Second
+	relayBackoffMax        = 15 * time.Second
+	relayHealthyThreshold  = 10 * time.Second
+)
+
+// PairedHooks receives lifecycle callbacks from RunPairedWithHooks.
+type PairedHooks struct {
+	OnDialError func(err error)
+	OnConnected func()
+}
 
 // ValidRelayURL accepts an origin only. Cleartext WebSocket is for local tests.
 func ValidRelayURL(raw string) bool {
@@ -61,34 +78,79 @@ func Run(ctx context.Context, relayURL string, key [32]byte, handle func(context
 // RunPaired fetches the current credential before each relay connection, so
 // the bootstrap secret is never reused after successful pairing.
 func RunPaired(ctx context.Context, relayURL string, currentKey func() [32]byte, handle func(context.Context, []byte) []byte) error {
+	return RunPairedWithHooks(ctx, relayURL, currentKey, handle, PairedHooks{})
+}
+
+// RunPairedWithHooks is like RunPaired but reports dial errors and successful
+// relay connections to optional hooks, using jittered exponential backoff
+// capped at 15s and resetting backoff only after a healthy session (>= 10s).
+func RunPairedWithHooks(ctx context.Context, relayURL string, currentKey func() [32]byte, handle func(context.Context, []byte) []byte, hooks PairedHooks) error {
 	if !ValidRelayURL(relayURL) || currentKey == nil || currentKey() == [32]byte{} || handle == nil {
 		return errors.New("invalid Edzet remote configuration")
 	}
 	endpoint := strings.TrimSuffix(relayURL, "/") + "/v1/desktop"
+	var (
+		backoff        time.Duration
+		shortAuthCount int
+	)
 	for ctx.Err() == nil {
 		key := currentKey()
 		if key == [32]byte{} {
 			return errors.New("Edzet remote grant unavailable")
 		}
-		// Immediately rejoin after an authenticated peer leaves. Retain
-		// backoff for failed dials and unauthenticated disconnects.
 		authenticated := false
-		runSession(ctx, endpoint, key, func(peer context.Context, data []byte) []byte {
+		startedAt := time.Now()
+		connected, err := runSession(ctx, endpoint, key, func(peer context.Context, data []byte) []byte {
 			authenticated = true
 			return handle(peer, data)
-		})
-		if authenticated {
+		}, hooks.OnConnected)
+		if ctx.Err() != nil {
+			break
+		}
+		elapsed := time.Since(startedAt)
+		if err != nil && hooks.OnDialError != nil {
+			hooks.OnDialError(err)
+		}
+		if connected && elapsed >= relayHealthyThreshold {
+			backoff = 0
+			shortAuthCount = 0
+			// Healthy connection ended (e.g. peer left or relay idle timeout); rejoin immediately.
 			continue
 		}
+		if authenticated && shortAuthCount == 0 {
+			// Allow a single immediate rejoin when an authenticated peer disconnects quickly
+			// (e.g. phone switching networks right after pairing), while bounding rapid loops.
+			shortAuthCount++
+			continue
+		}
+		if backoff <= 0 {
+			backoff = relayBackoffBase
+		} else {
+			backoff = min(backoff*2, relayBackoffMax)
+		}
+		wait := jitteredDelay(backoff)
+		timer := time.NewTimer(wait)
 		select {
 		case <-ctx.Done():
-		case <-time.After(time.Second):
+			timer.Stop()
+		case <-timer.C:
 		}
 	}
 	return ctx.Err()
 }
 
-func runSession(ctx context.Context, endpoint string, key [32]byte, handle func(context.Context, []byte) []byte) {
+func jitteredDelay(base time.Duration) time.Duration {
+	if base <= 0 {
+		return 0
+	}
+	var b [1]byte
+	_, _ = rand.Read(b[:])
+	// ±20% jitter (0.8x .. 1.2x)
+	factor := 0.8 + 0.4*(float64(b[0])/255.0)
+	return time.Duration(float64(base) * factor)
+}
+
+func runSession(ctx context.Context, endpoint string, key [32]byte, handle func(context.Context, []byte) []byte, onConnected func()) (bool, error) {
 	dial, stop := context.WithTimeout(ctx, handshakeTimeout)
 	c, _, err := websocket.Dial(dial, endpoint, &websocket.DialOptions{
 		HTTPClient: &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error {
@@ -98,16 +160,28 @@ func runSession(ctx context.Context, endpoint string, key [32]byte, handle func(
 	})
 	stop()
 	if err != nil {
-		return
+		return false, err
 	}
 	defer c.CloseNow()
+	if onConnected != nil {
+		onConnected()
+	}
 	exchange(ctx, c, key, handle, 0)
+	return true, nil
 }
 
 func exchange(ctx context.Context, c *websocket.Conn, key [32]byte, handle func(context.Context, []byte) []byte, challengeTimeout time.Duration) {
 	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	go keepAlive(ctx, c, cancel)
+	var wg sync.WaitGroup
+	defer func() {
+		cancel()
+		wg.Wait()
+	}()
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		keepAlive(ctx, c, cancel)
+	}()
 
 	c.SetReadLimit(32)
 	// An outbound relay can wait for the phone indefinitely. A direct
@@ -138,7 +212,11 @@ func exchange(ctx context.Context, c *websocket.Conn, key [32]byte, handle func(
 	}
 	c.SetReadLimit(maxFrame)
 	frames := make(chan []byte)
-	go readRequests(ctx, c, frames, cancel)
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		readRequests(ctx, c, frames, cancel)
+	}()
 
 	// Reading/decrypting inbound frames stays strictly sequential in readSeq
 	// order. Writing/sealing outbound frames is serialized in writeSeq order.
@@ -177,16 +255,17 @@ func exchange(ctx context.Context, c *websocket.Conn, key [32]byte, handle func(
 	}
 
 	type flightEntry struct {
-		token  uint64
-		cancel context.CancelFunc
+		token      uint64
+		cancel     context.CancelFunc
+		superseded atomic.Bool
 	}
 	var (
-		inFlightMu sync.Mutex
-		inFlight   = make(map[int64]flightEntry)
-		workerSem  = make(chan struct{}, muxWorkers)
-		pendingSem = make(chan struct{}, muxMaxPending)
-		cancelAcks = make(chan []byte, 32)
-		wg         sync.WaitGroup
+		inFlightMu   sync.Mutex
+		inFlight     = make(map[int64]*flightEntry)
+		workerSem    = make(chan struct{}, muxWorkers)
+		pendingSem   = make(chan struct{}, muxMaxPending)
+		cancelAcks   = make(chan []byte, muxMaxPending)
+		sessionReady atomic.Bool
 	)
 	wg.Add(1)
 	go func() {
@@ -201,10 +280,6 @@ func exchange(ctx context.Context, c *websocket.Conn, key [32]byte, handle func(
 				}
 			}
 		}
-	}()
-	defer func() {
-		cancel()
-		wg.Wait()
 	}()
 
 	for seq := uint64(1); seq <= 1<<20; seq++ {
@@ -223,6 +298,9 @@ func exchange(ctx context.Context, c *websocket.Conn, key [32]byte, handle func(
 		op, rid, targetRid, hasRID := peekRequestMeta(plain)
 		if !hasRID {
 			reply := handle(ctx, plain)
+			if !isDeniedReply(reply) {
+				sessionReady.Store(true)
+			}
 			if len(reply) > maxPayload || ctx.Err() != nil {
 				return
 			}
@@ -233,14 +311,28 @@ func exchange(ctx context.Context, c *websocket.Conn, key [32]byte, handle func(
 		}
 		if op == "cancel" {
 			inFlightMu.Lock()
-			if entry, ok := inFlight[targetRid]; ok {
+			entry, targetActive := inFlight[targetRid]
+			if targetActive {
 				entry.cancel()
 			}
 			inFlightMu.Unlock()
+			if !sessionReady.Load() && !targetActive {
+				// Never bypass connection-level session auth/initialization with a synthetic cancel ack.
+				reply := handle(ctx, plain)
+				if len(reply) > maxPayload || ctx.Err() != nil {
+					return
+				}
+				reply = EnsureRID(reply, rid)
+				if len(reply) > maxPayload || !writeReply(reply) {
+					return
+				}
+				continue
+			}
 			ack := cancelAckReply(rid)
 			select {
 			case cancelAcks <- ack:
-			default:
+			case <-ctx.Done():
+				return
 			}
 			continue
 		}
@@ -251,19 +343,21 @@ func exchange(ctx context.Context, c *websocket.Conn, key [32]byte, handle func(
 		}
 		reqCtx, reqCancel := context.WithCancel(ctx)
 		token := seq
+		entry := &flightEntry{token: token, cancel: reqCancel}
 		inFlightMu.Lock()
 		if prev, exists := inFlight[rid]; exists {
+			prev.superseded.Store(true)
 			prev.cancel()
 		}
-		inFlight[rid] = flightEntry{token: token, cancel: reqCancel}
+		inFlight[rid] = entry
 		inFlightMu.Unlock()
 
 		wg.Add(1)
-		go func(reqPlain []byte, reqRID int64, tok uint64, rCtx context.Context, rCancel context.CancelFunc) {
+		go func(reqPlain []byte, reqRID int64, ent *flightEntry, rCtx context.Context, rCancel context.CancelFunc) {
 			defer wg.Done()
 			defer func() {
 				inFlightMu.Lock()
-				if cur, ok := inFlight[reqRID]; ok && cur.token == tok {
+				if cur, ok := inFlight[reqRID]; ok && cur.token == ent.token {
 					delete(inFlight, reqRID)
 				}
 				inFlightMu.Unlock()
@@ -274,17 +368,22 @@ func exchange(ctx context.Context, c *websocket.Conn, key [32]byte, handle func(
 			case workerSem <- struct{}{}:
 				defer func() { <-workerSem }()
 			case <-rCtx.Done():
-				if ctx.Err() == nil {
+				if ctx.Err() == nil && !ent.superseded.Load() {
 					writeReply(cancelledReply(reqRID))
 				}
 				return
 			}
 			reply := handle(withPeerContext(rCtx, ctx), reqPlain)
+			if !isDeniedReply(reply) {
+				sessionReady.Store(true)
+			}
 			if ctx.Err() != nil {
 				return
 			}
 			if rCtx.Err() != nil {
-				writeReply(cancelledReply(reqRID))
+				if !ent.superseded.Load() {
+					writeReply(cancelledReply(reqRID))
+				}
 				return
 			}
 			if len(reply) > maxPayload {
@@ -297,8 +396,22 @@ func exchange(ctx context.Context, c *websocket.Conn, key [32]byte, handle func(
 				return
 			}
 			writeReply(reply)
-		}(plain, rid, token, reqCtx, reqCancel)
+		}(plain, rid, entry, reqCtx, reqCancel)
 	}
+}
+
+func isDeniedReply(reply []byte) bool {
+	if len(reply) == 0 || reply[0] != FrameJSON {
+		return false
+	}
+	if !bytes.Contains(reply, []byte(`"denied"`)) {
+		return false
+	}
+	var msg struct {
+		OK    bool   `json:"ok"`
+		Error string `json:"error"`
+	}
+	return json.Unmarshal(reply, &msg) == nil && !msg.OK && msg.Error == "denied"
 }
 
 func cancelAckReply(rid int64) []byte {
@@ -372,14 +485,14 @@ func writeBinaryWithTimeout(ctx context.Context, c *websocket.Conn, data []byte,
 }
 
 func keepAlive(ctx context.Context, c *websocket.Conn, cancel context.CancelFunc) {
-	ticker := time.NewTicker(25 * time.Second)
+	ticker := time.NewTicker(keepAliveInterval)
 	defer ticker.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			ping, stop := context.WithTimeout(ctx, 20*time.Second)
+			ping, stop := context.WithTimeout(ctx, keepAliveTimeout)
 			err := c.Ping(ping)
 			stop()
 			if err != nil {

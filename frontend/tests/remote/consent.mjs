@@ -10,28 +10,48 @@ const output = resolve('../agentdocs/_remote-consent/pairing')
 const fixture = `
   export const isMac = true
   export const studio = { projectId: 'sample', project: { name: 'Island notes' } }
-  const status = window.fixture = { state: 'off', project: studio.project.name, relay: false, error: '', expiresAt: 0 }
+  const status = window.fixture = { state: 'off', mode: '', project: studio.project.name, relay: false, endpoint: '', localPort: 0, ephemeral: false, error: '', expiresAt: 0 }
+  window.cfStatus = { available: false, version: '', installHint: 'brew install cloudflared' }
   window.calls = []
+  function makeQR() {
+    // Deliberately unscannable placeholder for the invitation.
+    const canvas = document.createElement('canvas')
+    canvas.width = canvas.height = 41
+    const ctx = canvas.getContext('2d')
+    for (let x = 2; x < 39; x++) for (let y = 2; y < 39; y++) {
+      if ((x * y + x + y) % 7 < 3) ctx.fillRect(x, y, 1, 1)
+    }
+    return canvas.toDataURL()
+  }
   export const RemoteService = {
     async Status() {
       const snapshot = {...status}
       if (window.delayPoll) await new Promise(resolve => { window.releasePoll = resolve })
       return snapshot
     },
+    async CloudflaredStatus() {
+      return {...window.cfStatus}
+    },
     Start(relay) {
       window.calls.push(['start', relay])
-      // Deliberately unscannable placeholder for the invitation.
-      const canvas = document.createElement('canvas')
-      canvas.width = canvas.height = 41
-      const ctx = canvas.getContext('2d')
-      for (let x = 2; x < 39; x++) for (let y = 2; y < 39; y++) {
-        if ((x * y + x + y) % 7 < 3) ctx.fillRect(x, y, 1, 1)
-      }
-      return Object.assign(status, {state: 'waiting', relay: !!relay, expiresAt: Date.now() + 120000, qr: canvas.toDataURL()})
+      return Object.assign(status, {state: 'waiting', mode: relay ? 'relay' : 'local', relay: !!relay, endpoint: relay || '', ephemeral: false, expiresAt: Date.now() + 120000, qr: makeQR()})
+    },
+    StartWithOptions(opts) {
+      window.calls.push(['startOptions', opts.mode])
+      return Object.assign(status, {
+        state: 'starting',
+        mode: opts.mode,
+        relay: true,
+        endpoint: opts.hostname ? 'wss://' + opts.hostname : '',
+        localPort: opts.localPort || 18787,
+        ephemeral: opts.mode === 'cloudflare_quick',
+        expiresAt: 0,
+        qr: '',
+      })
     },
     Stop() {
       window.calls.push(['stop'])
-      return Object.assign(status, {state: 'off', qr: '', error: ''})
+      return Object.assign(status, {state: 'off', mode: '', endpoint: '', localPort: 0, ephemeral: false, qr: '', error: ''})
     }
   }
 `
@@ -46,7 +66,7 @@ const result = await build({
   }],
   build: { write: false, rollupOptions: { input: resolve('tests/remote/consent.js'), output: { format: 'iife' } } },
 })
-const browser = await chromium.launch({ headless: true })
+const browser = await chromium.launch({ headless: true, executablePath: process.env.CHROMIUM_PATH || undefined })
 try {
   const page = await browser.newPage({ reducedMotion: 'reduce' })
   page.setDefaultTimeout(4000)
@@ -86,7 +106,25 @@ try {
     }
     await scope.waitFor()
     await shot(prefix + 'default')
-    await button('Internet relay').click()
+    await button('Cloudflare Tunnel').click()
+    await page.getByText('brew install cloudflared').waitFor()
+    await shot(prefix + 'cf-missing')
+    await page.evaluate(() => {
+      window.cfStatus = { available: true, version: 'cloudflared version 2025.4.0', installHint: 'brew install cloudflared' }
+    })
+    await button('Check again').click()
+    await button('Quick Tunnel').click()
+    await button('Start Quick Tunnel').waitFor()
+    await shot(prefix + 'cf-quick')
+    await button('Named Tunnel').click()
+    await page.getByPlaceholder('edzet.example.com').fill('edzet.example.com')
+    await page.getByPlaceholder('Paste Cloudflare Zero Trust token').fill('secret-sample-token')
+    await shot(prefix + 'cf-named')
+    await button('Start Tunnel').click()
+    await page.getByText('Starting Cloudflare Tunnel…').waitFor()
+    await shot(prefix + 'cf-starting')
+    await button('Cancel').click()
+    await button('Custom Relay').click()
     await page.getByRole('textbox').fill('wss://relay.example.com')
     await shot(prefix + 'relay')
     if (!narrow) await button('Same Wi-Fi').click()
@@ -120,9 +158,14 @@ try {
     await page.evaluate(() => window.releasePoll())
     await button('Connect phone').waitFor()
     assert.equal(await page.evaluate(() => window.phone.paired), false)
+    await page.evaluate(() => {
+      window.cfStatus = { available: false, version: '', installHint: 'brew install cloudflared' }
+    })
   }
   assert.deepEqual(await page.evaluate(() => window.calls), [
+    ['startOptions', 'cloudflare_named'], ['stop'],
     ['start', ''], ['start', ''], ['stop'],
+    ['startOptions', 'cloudflare_named'], ['stop'],
     ['start', 'wss://relay.example.com'], ['start', ''], ['stop'],
   ])
   await refresh({ state: 'disconnected', project: '', error: 'Could not restore the saved phone.' })

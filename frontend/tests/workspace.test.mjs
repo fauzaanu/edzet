@@ -98,7 +98,7 @@ for (const [file, names] of Object.entries({
   workspaceservice: ['ImportDocument', 'ImportDocumentBytes', 'ListImportSources', 'ImportProjectFile', 'RemoveFolderCard', 'OpenFolder', 'GetOpenFolder', 'ListRecentFolders', 'ListFolderCards', 'ListFolders', 'GetSettings'],
   writingservice: ['ListDocuments', 'ListProjectDocuments', 'GetDocument', 'UpdateDocument', 'ListRevisionSummaries'],
   libraryservice: ['ListTemplates'],
-  remoteservice: ['Start', 'Stop', 'Status'],
+  remoteservice: ['Start', 'StartWithOptions', 'CloudflaredStatus', 'Stop', 'Status'],
 })) {
   const source = read(`../bindings/edzet/internal/desktop/${file}.ts`)
   for (const name of names) {
@@ -634,6 +634,39 @@ test('phone pairing starts only on request, never rotates an active grant and cl
   await poll
   assert.equal(phone.state, 'off', 'late status cannot show a stopped invitation')
   assert.equal(image, '')
+
+  // Cloudflare options, starting state, and IPC error isolation from restoreError.
+  const startedOpts = []
+  reply.StartWithOptions = opts => {
+    startedOpts.push(opts)
+    status = { ...off, state: 'starting', mode: opts.mode, relay: true, project: 'vault', localPort: 18787, ephemeral: opts.mode === 'cloudflare_quick' }
+    return status
+  }
+  reply.CloudflaredStatus = () => ({ available: true, version: 'cloudflared 2025.4.0', installHint: 'brew install cloudflared' })
+  await phone.checkCloudflared()
+  assert.equal(phone.cloudflared.available, true)
+  assert.equal(phone.cloudflared.version, 'cloudflared 2025.4.0')
+
+  phone.connectWithOptions({ mode: 'cloudflare_quick' })
+  await settle(0)
+  assert.equal(phone.state, 'starting')
+  assert.equal(phone.active, true)
+  assert.equal(phone.ephemeral, true)
+  assert.equal(phone.label, 'Starting tunnel')
+  assert.deepEqual(startedOpts, [{ mode: 'cloudflare_quick' }])
+
+  // A transient IPC failure while disconnected must NOT impersonate a keychain restore error.
+  status = { ...off, state: 'disconnected', mode: 'cloudflare_named', relay: true, project: 'vault', endpoint: 'wss://edzet.example.com', error: '' }
+  await phone.refresh()
+  assert.equal(phone.restoreError, false)
+  const origStatus = reply.Status
+  reply.Status = () => { throw new Error('transient ipc drop') }
+  await phone.refresh()
+  assert.equal(phone.restoreError, false, 'transient IPC error must not flip restoreError')
+  assert.ok(phone.ipcError.length > 0)
+  reply.Status = origStatus
+  phone.stop()
+  await settle(0)
 })
 
 test('removing the active project clears the editor and never opens an inactive card', async t => {

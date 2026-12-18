@@ -274,7 +274,6 @@
   function openPhone() {
     settingsInitialSection = 'phone'
     panel = 'settings'
-    if (studio.projectId && !phone.active) phone.connect()
   }
 
   function openBrowserSettings() {
