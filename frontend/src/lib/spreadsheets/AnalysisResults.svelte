@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { analysisLimit, groupLabel, metricLabel, numericFields, type AnalysisPage, type AnalysisResult } from './analysis'
+  import { analysisLimit, groupLabel, metricLabel, numericFields, statusLabel, type AnalysisPage, type AnalysisResult } from './analysis'
   import { columnIndex } from './refs'
   import type { SheetController } from './controller.svelte'
 
@@ -8,6 +8,9 @@
     onpage: (page: AnalysisPage) => void; onjump: (row: number) => void
   } = $props()
   const spec = $derived(result.spec)
+  const regression = $derived(spec.method === 'regression')
+  const diagnosticFields = ['fitted', 'residual', 'leverage', 'standardized', 'cookDistance'] as const
+  let full = $state(false)
   const profile = $derived(result.profile)
   const groups = $derived(spec.groups ?? [])
   const columns = $derived(spec.columns ?? [])
@@ -35,20 +38,39 @@
 
 {#if selected}
   <button class="ghost sm" type="button" onclick={() => onpage({ offset: page.offset })}>Back to results</button>
-  <p data-selectable>{metricLabel(selected.metric)} · {selected.field}{selected.other ? ' × ' + selected.other : ''}
+  <p data-selectable>{metricLabel(selected.metric)} · {selected.field}{selected.other ? (regression ? ' → ' : ' × ') + selected.other : ''}
     {#if groups.length} · <bdi>{groupLabel(selected.group, groups)}</bdi>{/if}
     {#if columns.length} · <bdi>{groupLabel(selected.column, columns)}</bdi>{/if}
   </p>
   <p>Choose a row to close the preview and select its source. Unsaved recipe edits will be discarded.</p>
+  {#if regression}
+    <p>Standardized residuals are internally studentized. Cook’s distance measures influence. A dash means the diagnostic is unavailable.</p>
+    <label><input type="checkbox" bind:checked={full} /> Full precision</label>
+  {/if}
   {@render pager(page.sourceOffset ?? 0, source.length, result.sourceCount ?? 0, true)}
   <div class="scroll">
-    <table data-selectable aria-label="Contributing source rows">
-      <thead><tr><th scope="col">Row</th>{#each sourceFields as field}<th scope="col">{field}{#if profile.header} · <bdi>{display(profile.firstRow - 1, field)}</bdi>{/if}</th>{/each}</tr></thead>
+    <table class:regression data-selectable aria-label="Contributing source rows">
+      <thead><tr>
+        <th scope="col">Row</th>
+        {#each sourceFields as field}<th scope="col">{field}{#if profile.header} · <bdi>{display(profile.firstRow - 1, field)}</bdi>{/if}</th>{/each}
+        {#if regression}
+          <th scope="col">Fitted</th><th scope="col">Residual</th><th scope="col">Leverage</th>
+          <th scope="col">Standardized residual</th><th scope="col">Cook’s distance</th><th scope="col">Status</th>
+        {/if}
+      </tr></thead>
       <tbody>
-        {#each source as row}
+        {#each source as row, i}
+          {@const diagnostic = result.diagnostics?.[i]}
           <tr>
             <th scope="row"><button type="button" class="ghost sm" onclick={() => onjump(row)}>{ctl.hiddenRows.has(row - 1) ? 'Clear filter · ' : ''}{row}</button></th>
             {#each sourceFields as field}<td title={field + row}><bdi>{display(row, field)}</bdi></td>{/each}
+            {#if regression && diagnostic}
+              {#each diagnosticFields as field}
+                {@const value = diagnostic[field]}
+                <td title={value == null ? undefined : String(value)}>{value == null ? '—' : full ? value : Number(value.toPrecision(6))}</td>
+              {/each}
+              <td class:warning={diagnostic.status !== 'ok'}>{statusLabel(diagnostic.status)}</td>
+            {/if}
           </tr>
         {/each}
       </tbody>
@@ -73,14 +95,18 @@
     <p data-selectable>{spec.engine} · Version {result.version} · Source fingerprint {profile.fingerprint}</p>
   </details>
   {#if spec.showAs === 'running'}<p>Running totals follow displayed rows in each column. Subtotals and grand totals use the original aggregates.</p>{/if}
-  <p>Select an included count to inspect its contributing rows.</p>
+  {#if regression}
+    <p>Model · Y ({spec.values?.[1]}) = intercept + slope × X ({spec.values?.[0]}). Select an included count for fitted values, residuals and influence diagnostics.</p>
+  {:else}
+    <p>Select an included count to inspect its contributing rows.</p>
+  {/if}
   {@render pager(page.offset, rows.length, result.total, false)}
   <div class="scroll">
     <table data-selectable aria-label="Analysis results">
       <thead><tr>
         {#if groups.length}<th scope="col">Rows · {groups.join(', ')}</th>{/if}
         {#if columns.length}<th scope="col">Columns · {columns.join(', ')}</th>{/if}
-        <th scope="col">Field</th><th scope="col">Measure</th><th scope="col">{spec.showAs === 'percent' ? '% of total' : 'Estimate'}</th>
+        <th scope="col">{regression ? 'X → Y' : 'Field'}</th><th scope="col">Measure</th><th scope="col">{spec.showAs === 'percent' ? '% of total' : 'Estimate'}</th>
         <th scope="col">Included</th><th scope="col">Missing</th><th scope="col">Status</th>
       </tr></thead>
       <tbody>
@@ -88,14 +114,14 @@
           <tr>
             {#if groups.length}<td><bdi>{groupLabel(row.group, groups)}</bdi></td>{/if}
             {#if columns.length}<td><bdi>{groupLabel(row.column, columns)}</bdi></td>{/if}
-            <th scope="row"><bdi>{row.field}</bdi>{row.other ? ' × ' + row.other : ''}</th>
+            <th scope="row" class:pair={regression}><bdi>{row.field}</bdi>{row.other ? (regression ? ' → ' : ' × ') + row.other : ''}</th>
             <td>{metricLabel(row.metric)}{row.metric === 'percentile' ? ' · ' + spec.quantile : ''}</td>
             <td>{row.estimate ?? '—'}</td>
             <td>{#if row.count}
               <button type="button" class="ghost sm" aria-label={'Result ' + (page.offset + i + 1) + ' · Inspect ' + row.count + ' included rows'}
                 onclick={() => onpage({ offset: page.offset, resultIndex: page.offset + i })}>{row.count}</button>
             {:else}0{/if}</td>
-            <td>{row.missing}</td><td class:warning={row.status !== 'ok'}>{row.status.replaceAll('_', ' ')}</td>
+            <td>{row.missing}</td><td class:warning={row.status !== 'ok'}>{statusLabel(row.status)}</td>
           </tr>
         {/each}
       </tbody>
@@ -104,6 +130,7 @@
 {/if}
 
 <style>
+  label { display: flex; align-items: center; gap: 6px; font-size: var(--fs-12); margin-block-end: 8px; }
   p, .page, summary { margin: 0 0 8px; font-size: var(--fs-12); line-height: 1.5; }
   p { color: var(--muted); }
   summary, button { cursor: pointer; color: var(--accent); }
@@ -119,5 +146,10 @@
   thead th { position: sticky; inset-block-start: 0; z-index: 1; background: var(--chrome); font-weight: 600; }
   tbody tr + tr > * { border-block-start: 1px solid var(--line); }
   tbody tr:hover, tbody tr:focus-within { background: var(--hover); }
+  th.pair, .regression td { white-space: nowrap; }
+  th.pair bdi { min-inline-size: 0; }
+  .regression thead bdi { min-inline-size: 6ch; }
+  .regression th:first-child { position: sticky; inset-inline-start: 0; background: var(--paper); }
+  .regression thead th:first-child { z-index: 2; background: var(--chrome); }
   .warning { color: var(--warning); }
 </style>

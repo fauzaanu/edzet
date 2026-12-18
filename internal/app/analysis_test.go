@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -78,5 +79,35 @@ func TestAnalysisAtomicRecipeLifecycle(t *testing.T) {
 	must[model.Document](t)(w.RestoreRevision(ctx, model.RestoreRequest{VersionedID: model.VersionedID{ID: req.ID, Version: deleted.Version}, RevisionID: deleted.RevisionID}))
 	if got := must[AnalysisResult](t)(w.GetAnalysis(ctx, get)); got.SourceChanged {
 		t.Fatal("restored stale recipe")
+	}
+}
+
+func TestAnalysisRegressionDiagnosticsPage(t *testing.T) {
+	w, req, _, _ := chartSetup(t)
+	rows := make([][]string, 202)
+	for i := range rows {
+		rows[i] = []string{strconv.Itoa(i), strconv.Itoa(2*i + i%3)}
+	}
+	req.Version = must[WriteRangeResult](t)(w.WriteRange(t.Context(), WriteRangeRequest{ID: req.ID, Version: req.Version, Range: "B2", Values: rows})).Version
+	index := 0
+	in := RunAnalysisRequest{ChartTarget: req.ChartTarget, Version: req.Version, Spec: spreadsheets.AnalysisSpec{Schema: 1, ID: "fit", Method: "regression", Range: "A1:O203", Headers: "first", Values: []string{"B", "C"}}}
+	preview := must[AnalysisResult](t)(w.RunAnalysis(t.Context(), in))
+	if preview.Total != 20 || len(preview.Diagnostics) > 0 {
+		t.Fatal("summary leaked observations")
+	}
+	in.ResultIndex = &index
+	got := must[AnalysisResult](t)(w.RunAnalysis(t.Context(), in))
+	if got.SourceCount != 202 || len(got.Diagnostics) != 200 || len(got.Diagnostics) != len(got.SourceRows) || got.PreviewHash != preview.PreviewHash {
+		t.Fatal(got.SourceCount, len(got.Diagnostics))
+	}
+	for i, d := range got.Diagnostics {
+		if d.Row != got.SourceRows[i] {
+			t.Fatal(d.Row)
+		}
+	}
+	in.SourceOffset = got.SourceCount - 1
+	last := must[AnalysisResult](t)(w.RunAnalysis(t.Context(), in))
+	if len(last.Diagnostics) != 1 || last.Diagnostics[0].Row != last.SourceRows[0] {
+		t.Fatal(last.Diagnostics)
 	}
 }

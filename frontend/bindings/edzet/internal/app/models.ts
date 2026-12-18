@@ -39,6 +39,7 @@ export interface AnalysisDelta {
 }
 
 export interface AnalysisResult {
+    "diagnostics"?: spreadsheets$0.RegressionDiagnostic[] | null;
     "id": string;
     "sheet": string;
     "version": number;

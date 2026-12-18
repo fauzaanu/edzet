@@ -32,18 +32,19 @@ type GetAnalysisRequest struct {
 }
 
 type AnalysisResult struct {
-	ID            string                       `json:"id"`
-	Sheet         string                       `json:"sheet"`
-	Version       int                          `json:"version"`
-	Spec          spreadsheets.AnalysisSpec    `json:"spec"`
-	Profile       spreadsheets.AnalysisProfile `json:"profile"`
-	Results       []spreadsheets.AnalysisRow   `json:"results"`
-	Total         int                          `json:"total"`
-	Offset        int                          `json:"offset"`
-	PreviewHash   string                       `json:"previewHash"`
-	SourceRows    []int                        `json:"sourceRows,omitempty"`
-	SourceCount   int                          `json:"sourceCount,omitempty"`
-	SourceChanged bool                         `json:"sourceChanged,omitempty"`
+	Diagnostics   []spreadsheets.RegressionDiagnostic `json:"diagnostics,omitempty"`
+	ID            string                              `json:"id"`
+	Sheet         string                              `json:"sheet"`
+	Version       int                                 `json:"version"`
+	Spec          spreadsheets.AnalysisSpec           `json:"spec"`
+	Profile       spreadsheets.AnalysisProfile        `json:"profile"`
+	Results       []spreadsheets.AnalysisRow          `json:"results"`
+	Total         int                                 `json:"total"`
+	Offset        int                                 `json:"offset"`
+	PreviewHash   string                              `json:"previewHash"`
+	SourceRows    []int                               `json:"sourceRows,omitempty"`
+	SourceCount   int                                 `json:"sourceCount,omitempty"`
+	SourceChanged bool                                `json:"sourceChanged,omitempty"`
 }
 
 func (w *Workspace) RunAnalysis(ctx context.Context, in RunAnalysisRequest) (AnalysisResult, error) {
@@ -111,6 +112,10 @@ func analysisPage(ctx context.Context, wb *spreadsheets.Workbook, sheet *spreads
 		index := *in.ResultIndex
 		if index < 0 || index >= n {
 			return empty, invalid("resultIndex is outside this analysis")
+		}
+		out.Diagnostics, err = computed.Results[index].RegressionPage(in.SourceOffset)
+		if err != nil {
+			return empty, invalid("%s", err)
 		}
 		out.SourceRows, out.SourceCount, err = computed.Results[index].Drill(in.SourceOffset)
 		if err != nil {

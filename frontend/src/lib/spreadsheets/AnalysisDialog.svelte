@@ -2,7 +2,7 @@
   import { onDestroy, tick, untrack } from 'svelte'
   import { errorMessage } from '../api/errors'
   import { RunAnalysis, GetAnalysis } from '../../../bindings/edzet/internal/desktop/spreadsheetservice'
-  import { analysisLimit, analysisProblem, analysisSpec, changeAnalysis, methods, newRecipe, recipeKey, supported,
+  import { analysisLimit, analysisProblem, analysisSpec, changeAnalysis, maxRecipes, methods, newRecipe, recipeKey, supported,
     validatePage, type AnalysisPage, type AnalysisResult, type AnalysisSpec } from './analysis'
   import { clampRange, sheetsOf } from './workbook'
   import { parseRange } from './refs'
@@ -27,6 +27,7 @@
       measures: value.measures?.length ? value.measures : ['sum'], showAs: value.showAs || 'value', sort: value.sort || 'source' }
   }
   let draft = $state(fields())
+  const atLimit = $derived(!initial && recipes.length >= maxRecipes)
   const readonly = $derived(initial && !supported(initial))
   const spec = $derived(analysisSpec(draft))
   const key = $derived(recipeKey(spec))
@@ -76,6 +77,7 @@
       if (ticket !== request || requested !== key || stale) return
       validatePage(data, { ...target, version, key: requested, hash })
       response = { data, key: requested, page }
+      busy = false
       await tick()
       if (ticket === request) {
         results?.focus({ preventScroll: true })
@@ -96,7 +98,7 @@
   }
 
   function apply(remove = false) {
-    if (readonly || busy || stale || (remove ? !initial : !current)) return
+    if (readonly || busy || stale || (remove ? !initial : !current || atLimit || problem)) return
     const next = remove ? undefined : current?.data.spec
     if (ctl.change(wb => changeAnalysis(sheetsOf(wb)[index], initial, next))) ondone()
     else {
@@ -154,12 +156,12 @@
 <div class="toolbar">
   {#if initial && !readonly}<button class="ghost danger" type="button" disabled={stale || busy} onclick={() => apply(true)}>Delete recipe</button>{/if}
   {#if !readonly}
-    {#if !stale && !busy && (problem || (errorKey === key && error))}
-      <span role="alert">{problem || error}</span>
+    {#if !stale && !busy && (problem || (errorKey === key && error) || atLimit)}
+      <span role="alert">{problem || (errorKey === key && error) || 'This sheet has 64 recipes. Edit or delete one to save another.'}</span>
     {/if}
     <button class="ghost" type="button" onclick={() => reset(initial)}>Reset</button>
     <button type="button" class:primary={!current} disabled={!!problem || stale || busy} onclick={() => preview()}>{pristine ? 'Rerun' : 'Preview'}</button>
-    <button type="button" class:primary={!!current} disabled={!current || busy} onclick={() => apply()}>{initial ? 'Save changes' : 'Save recipe'}</button>
+    <button type="button" class:primary={!!current} disabled={!current || busy || atLimit || !!problem} onclick={() => apply()}>{initial ? 'Save changes' : 'Save recipe'}</button>
   {/if}
 </div>
 

@@ -184,6 +184,8 @@ func RunAnalysis(ctx context.Context, wb *Workbook, sheet *Sheet, spec AnalysisS
 			return out, err
 		}
 		results, err = analyzePivot(ctx, s, &data)
+	} else if s.Method == "regression" {
+		results, err = analyzeRegression(ctx, s, &data)
 	} else {
 		results, err = analyzeStats(ctx, s, &data)
 	}

@@ -6,6 +6,7 @@
 
   let { ctl, draft = $bindable() }: { ctl: SheetController; draft: AnalysisSpec } = $props()
   const range = $derived(parseRange(draft.range))
+  const regression = $derived(draft.method === 'regression')
   const pivot = $derived(draft.method === 'pivot')
   const summary = $derived(draft.method === 'summary')
   let from = $state('')
@@ -82,7 +83,22 @@
     </select>
   </label>
   {#if wide}<label>Show up to 128 fields starting at<input maxlength="3" placeholder={columnName(range!.start.col)} bind:value={from} /></label>{/if}
-  {@render roles('values', 'Values')}
+  {#if regression && (draft.values?.length ?? 0) <= 2}
+    {#each ['Predictor X', 'Outcome Y'] as role, i}
+      {@const field = draft.values?.[i] ?? ''}
+      <label>{role}
+        <select aria-label={role} value={field} disabled={i === 1 && !draft.values?.[0]}
+          onchange={e => draft.values = i === 0 ? [e.currentTarget.value, ...(draft.values ?? []).slice(1)] : [draft.values![0], e.currentTarget.value]}>
+          <option value="" disabled>Choose a field…</option>{@render options(field)}
+        </select>
+      </label>
+    {/each}
+    {#if draft.values?.length === 2}
+      <button class="ghost sm" type="button" onclick={() => draft.values = draft.values!.slice().reverse()}>Swap X/Y</button>
+    {/if}
+  {:else}
+    {@render roles('values', 'Values')}
+  {/if}
   {@render roles('groups', pivot ? 'Rows' : 'Group by')}
   {#if summary}
     <div class="pair">
@@ -133,6 +149,9 @@
       <button type="button" class="ghost sm" disabled={!fields.length || (draft.calculations?.length ?? 0) >= 8}
         onclick={() => draft.calculations = [...(draft.calculations ?? []), { name: '', left: fields[0], op: '+', right: fields[1] ?? fields[0] }]}>Add calculation</button>
     </details>
+  {:else if regression}
+    <p>Ordinary least squares fits Y = intercept + slope × X within each group. Only rows with numeric X and Y are included. No weights or automatic outlier removal.</p>
+    <p>Tests and 95% confidence intervals assume a linear mean, fixed X and independent normal errors with equal variance. Coefficient p-values are two-sided and unadjusted. ln(p) uses the natural logarithm.</p>
   {:else}
     <p>Each pair uses rows with numbers in both fields. Missing values are excluded separately for each pair.</p>
   {/if}

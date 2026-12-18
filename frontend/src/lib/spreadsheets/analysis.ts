@@ -3,9 +3,15 @@ import type { AnalysisResult } from '../../../bindings/edzet/internal/app/models
 import { columnIndex, columnName, parseRange, rangeCols, rangeRef, rangeRows, type Range } from './refs'
 
 export type { AnalysisResult, AnalysisSpec }
-export const methods = { summary: 'Summary', correlation: 'Correlation', pivot: 'Pivot table' }
+export const maxRecipes = 64
+export const methods = { summary: 'Summary', correlation: 'Correlation', regression: 'Linear regression', pivot: 'Pivot table' }
 export const measures = { sum: 'Sum', count: 'Count', mean: 'Mean', min: 'Minimum', max: 'Maximum' }
 const metrics: Record<string, string> = {
+  intercept: 'Intercept', interceptSE: 'Intercept standard error', interceptT: 'Intercept t', interceptP: 'Intercept p',
+  interceptLogP: 'Intercept ln(p)', interceptLower95: 'Intercept lower 95%', interceptUpper95: 'Intercept upper 95%',
+  slope: 'Slope', slopeSE: 'Slope standard error', slopeT: 'Slope t', slopeP: 'Slope p', slopeLogP: 'Slope ln(p)',
+  slopeLower95: 'Slope lower 95%', slopeUpper95: 'Slope upper 95%', residualDF: 'Residual degrees of freedom',
+  residualSE: 'Residual standard error', rSquared: 'R²', adjustedRSquared: 'Adjusted R²', fStatistic: 'F statistic', fP: 'F test p',
   ...measures, varianceSample: 'Sample variance', variancePopulation: 'Population variance',
   median: 'Median', mad: 'Scaled MAD', iqr: 'IQR', percentile: 'Percentile', missing: 'Missing',
   frequency: 'Total frequency', zeroWeight: 'Zero weight', covariance: 'Sample covariance',
@@ -14,6 +20,15 @@ const metrics: Record<string, string> = {
 
 export function metricLabel(metric: string) {
   return Object.hasOwn(metrics, metric) ? metrics[metric] : metric
+}
+
+const statuses: Record<string, string> = {
+  rankDeficient: 'Constant X', insufficientDF: 'No residual degrees of freedom', constantOutcome: 'Constant Y',
+  perfectFit: 'Perfect fit', leverageOne: 'Unit leverage',
+}
+
+export function statusLabel(status: string) {
+  return Object.hasOwn(statuses, status) ? statuses[status] : status.replaceAll('_', ' ')
 }
 
 export function supported(spec: AnalysisSpec) {
@@ -53,6 +68,7 @@ export function analysisProblem(spec: AnalysisSpec) {
   if (!range) return 'Enter one range on this sheet, such as A1:D20.'
   if (rangeRows(range) * rangeCols(range) > 100_000) return 'Choose a range with at most 100,000 cells.'
   if (spec.headers === 'first' && rangeRows(range) === 1) return 'Include data below the header.'
+  if (spec.method === 'regression' && (spec.values?.length !== 2 || !spec.values.every(Boolean))) return 'Choose exactly one predictor X and one outcome Y.'
   if (!spec.values?.length) return 'Choose a value field.'
   if (spec.method === 'correlation' && spec.values.length < 2) return 'Choose at least two value fields.'
   const fields = [...spec.values, ...(spec.groups ?? []), ...(spec.columns ?? []), ...(spec.weight ? [spec.weight] : [])]
@@ -77,6 +93,7 @@ export function analysisProblem(spec: AnalysisSpec) {
 export function changeAnalysis(sheet: Sheet, initial?: AnalysisSpec, next?: AnalysisSpec) {
   if ((!initial && !next) || (initial && !supported(initial)) || (next && !supported(next))) return false
   const recipes = sheet.analyses ?? []
+  if (!initial && recipes.length >= maxRecipes) return false
   const index = recipes.findIndex(r => r.id === (initial ?? next)!.id)
   if (initial ? index < 0 || JSON.stringify(recipes[index]) !== JSON.stringify(initial) : index >= 0) return false
   if (next && initial && next.id !== initial.id) return false
@@ -117,6 +134,12 @@ export function validatePage(result: AnalysisResult, expected: AnalysisPage & {
     if (!row || row.count !== sourceCount || sources.length !== Math.min(200, sourceCount - (expected.sourceOffset ?? 0)) ||
       sources.some(r => !Number.isSafeInteger(r) || r < profile.firstRow || r >= profile.firstRow + profile.rows)) {
       throw new Error('The source rows do not match this result. Preview again.')
+    }
+    if (spec.method === 'regression') {
+      const diagnostics = result.diagnostics ?? []
+      if (diagnostics.length !== sources.length || diagnostics.some((d, i) => d.row !== sources[i])) {
+        throw new Error('The diagnostics do not match the source rows. Preview again.')
+      }
     }
   }
 }

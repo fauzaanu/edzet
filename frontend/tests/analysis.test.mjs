@@ -89,3 +89,45 @@ test('reject stale, misdirected, shortened and inconsistent result or drill page
     assert.throws(() => A.validatePage({ ...result, ...other }, expected))
   }
 })
+
+test('regression preserves ordered X/Y and grouping while excluding weights and pivot controls', () => {
+  const fit = A.analysisSpec({ ...pivot, method: 'regression', values: ['D', 'F'], weight: 'B', quantile: 0.5 })
+  assert.deepEqual(fit.values, ['D', 'F'])
+  assert.deepEqual(fit.groups, ['A'])
+  assert.equal(fit.weight, undefined)
+  assert.equal(fit.columns, undefined)
+  assert.equal(fit.quantile, undefined)
+  assert.equal(A.analysisProblem(fit), '')
+  assert.notEqual(A.recipeKey(fit), A.recipeKey({ ...fit, values: ['F', 'D'] }))
+  for (const values of [[], ['D'], ['D', ''], ['D', 'F', 'E']]) {
+    assert.match(A.analysisProblem({ ...fit, values }), /predictor X/)
+  }
+  assert.match(A.analysisProblem({ ...fit, values: ['D', 'D'] }), /one role/)
+  assert.equal(A.statusLabel('rankDeficient'), 'Constant X')
+  assert.equal(A.statusLabel('constantOutcome'), 'Constant Y')
+  assert.equal(A.metricLabel('slopeLogP'), 'Slope ln(p)')
+  assert.equal(A.metricLabel('adjustedRSquared'), 'Adjusted R²')
+})
+
+test('regression diagnostics follow the exact physical rows even on the second source page and for unavailable fits', () => {
+  const fit = { ...spec, method: 'regression', weight: undefined, quantile: undefined, values: ['C', 'D'] }
+  const result = { id: 'book', sheet: 'Sales', version: 2, previewHash: 'hash', spec: fit, offset: 0, total: 1,
+    profile: { fingerprint: 'source', firstRow: 3, rows: 398 }, results: [{ count: 202 }], sourceCount: 202, sourceRows: [305, 400] }
+  const expected = { id: 'book', sheet: 'Sales', version: 2, offset: 0, resultIndex: 0, sourceOffset: 200, key: A.recipeKey(fit), hash: 'hash' }
+  const diagnostics = result.sourceRows.map(row => ({ row, status: 'rankDeficient' }))
+  A.validatePage({ ...result, diagnostics }, expected)
+  for (const other of [undefined, [], diagnostics.slice(1), diagnostics.slice().reverse(), [...diagnostics, diagnostics[0]]]) {
+    assert.throws(() => A.validatePage({ ...result, diagnostics: other }, expected), /diagnostics/)
+  }
+})
+
+test('the 64 recipe limit blocks insertion while preserving update and delete', () => {
+  const sheet = W.newSheet('Analysis')
+  for (let i = 0; i < 64; i++) assert.ok(A.changeAnalysis(sheet, undefined, { ...spec, id: String(i) }))
+  assert.equal(A.changeAnalysis(sheet, undefined, spec), false)
+  assert.equal(sheet.analyses.length, 64)
+  assert.ok(A.changeAnalysis(sheet, sheet.analyses[3], { ...pivot, id: '3' }))
+  assert.ok(A.changeAnalysis(sheet, sheet.analyses[3]))
+  assert.ok(A.changeAnalysis(sheet, undefined, spec))
+  assert.equal(sheet.analyses.length, 64)
+})

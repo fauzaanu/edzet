@@ -293,6 +293,20 @@ export interface RangeCell {
     "formula"?: string;
 }
 
+/**
+ * RegressionDiagnostic retains one included observation. It is held off the
+ * summary response and paged alongside the physical worksheet row IDs.
+ */
+export interface RegressionDiagnostic {
+    "row": number;
+    "fitted"?: number | null;
+    "residual"?: number | null;
+    "leverage"?: number | null;
+    "standardized"?: number | null;
+    "cookDistance"?: number | null;
+    "status": string;
+}
+
 export interface ResolvedChartScale {
     "min": number;
     "max": number;

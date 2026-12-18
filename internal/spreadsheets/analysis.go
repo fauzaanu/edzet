@@ -47,16 +47,17 @@ type AnalysisSpec struct {
 }
 
 type AnalysisRow struct {
-	Group      []string `json:"group,omitempty"`
-	Column     []string `json:"column,omitempty"`
-	Field      string   `json:"field"`
-	Other      string   `json:"other,omitempty"`
-	Metric     string   `json:"metric"`
-	Estimate   *float64 `json:"estimate,omitempty"`
-	Count      int      `json:"count"`
-	Missing    int      `json:"missing"`
-	Status     string   `json:"status"`
-	sourceRows []int
+	Group       []string `json:"group,omitempty"`
+	Column      []string `json:"column,omitempty"`
+	Field       string   `json:"field"`
+	Other       string   `json:"other,omitempty"`
+	Metric      string   `json:"metric"`
+	Estimate    *float64 `json:"estimate,omitempty"`
+	Count       int      `json:"count"`
+	Missing     int      `json:"missing"`
+	Status      string   `json:"status"`
+	sourceRows  []int
+	diagnostics []RegressionDiagnostic
 }
 
 type analysisData struct {
@@ -124,6 +125,10 @@ func (s AnalysisSpec) normalized() (AnalysisSpec, error) {
 		if !(s.Quantile > 0 && s.Quantile <= 1) {
 			return s, fmt.Errorf("use a quantile above zero and at most one")
 		}
+	case "regression":
+		if len(s.Values) != 2 {
+			return s, fmt.Errorf("regression needs exactly two value columns, predictor then outcome")
+		}
 	case "correlation":
 		if len(s.Values) < 2 {
 			return s, fmt.Errorf("correlation needs at least two value columns")
@@ -139,7 +144,7 @@ func (s AnalysisSpec) normalized() (AnalysisSpec, error) {
 			s.Sort = "source"
 		}
 	default:
-		return s, fmt.Errorf("method must be summary, correlation or pivot")
+		return s, fmt.Errorf("method must be summary, correlation, regression or pivot")
 	}
 	return s, nil
 }

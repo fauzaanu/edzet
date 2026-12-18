@@ -25,6 +25,7 @@ export type {
     LinearOverlay,
     Print,
     RangeCell,
+    RegressionDiagnostic,
     ResolvedChartScale,
     Sheet,
     Style,
