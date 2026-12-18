@@ -136,3 +136,57 @@ func TestChartAgentTurn(t *testing.T) {
 		t.Fatal(revs)
 	}
 }
+
+func TestChartConcurrentRetry(t *testing.T) {
+	w, req, events, _ := chartSetup(t)
+	ctx := t.Context()
+	plan := must[ChartPlan](t)(w.PreviewChart(ctx, req))
+	in := ChartApplyRequest{ChartPreviewRequest: req, PreviewHash: plan.PreviewHash, IdempotencyKey: "parallel"}
+	count := len(*events)
+	type outcome struct {
+		result ChartApplied
+		err    error
+	}
+	results := make(chan outcome, 4)
+	for range cap(results) {
+		go func() { out, err := w.ApplyChartChanges(ctx, in); results <- outcome{out, err} }()
+	}
+	var revision string
+	for range cap(results) {
+		got := <-results
+		if got.err != nil || got.result.Version != req.Version+1 || got.result.RevisionID == "" || revision != "" && got.result.RevisionID != revision {
+			t.Fatalf("duplicate chart retry: %+v, %v", got.result, got.err)
+		}
+		revision = got.result.RevisionID
+	}
+	if len(*events) != count+1 {
+		t.Fatal("concurrent retry emitted more than one change")
+	}
+}
+
+func TestChartWriteRollsBackWithVault(t *testing.T) {
+	w, req, events, path := chartSetup(t)
+	ctx := t.Context()
+	plan := must[ChartPlan](t)(w.PreviewChart(ctx, req))
+	in := ChartApplyRequest{ChartPreviewRequest: req, PreviewHash: plan.PreviewHash, IdempotencyKey: "rollback"}
+	before := must[[]byte](t)(os.ReadFile(path))
+	edited := append(append([]byte{}, before...), []byte("D204\t90001\n")...)
+	if err := os.WriteFile(path, edited, 0600); err != nil {
+		t.Fatal(err)
+	}
+	count := len(*events)
+	revisions := must[[]model.RevisionSummary](t)(w.ListRevisionSummaries(ctx, req.ID))
+	if _, err := w.ApplyChartChanges(ctx, in); err == nil {
+		t.Fatal("overwrote external edit")
+	}
+	if string(must[[]byte](t)(os.ReadFile(path))) != string(edited) || len(*events) != count || len(must[[]model.RevisionSummary](t)(w.ListRevisionSummaries(ctx, req.ID))) != len(revisions) {
+		t.Fatal("failed write leaked into history or file")
+	}
+	if err := os.WriteFile(path, before, 0600); err != nil {
+		t.Fatal(err)
+	}
+	must[ChartApplied](t)(w.ApplyChartChanges(ctx, in))
+	if len(*events) != count+1 || !strings.Contains(string(must[[]byte](t)(os.ReadFile(path))), "charts:") {
+		t.Fatal("rollback left a stale receipt")
+	}
+}
