@@ -139,9 +139,23 @@ func ChartSVG(chart Chart, p *ChartPreview) ([]byte, error) {
 			}
 		}
 	}
+	// Resolve from the requested style so a reused data preview cannot
+	// override the current scale or supply unvalidated SVG labels.
+	resolved := *p
+	resolved.Scale = nil
+	if chart.Scale != nil {
+		resolved.Scale, err = chart.Scale.Resolve(chart.Type, chart.Stacking, p)
+		if err != nil {
+			return nil, err
+		}
+	}
+	p = &resolved
 	s := chartSVG{hideMarkers: chart.HideMarkers, chart: chart, points: chart.PointColors(p)}
 	height := 460 + ((entries+1)/2)*24
 	exclusions := chartExclusions(p)
+	if p.Scale != nil && p.Scale.LogBase != 0 {
+		exclusions += " · Logarithmic scale (base " + strconv.FormatFloat(p.Scale.LogBase, 'g', -1, 64) + ")"
+	}
 	s.add(`<svg xmlns="http://www.w3.org/2000/svg" width="840" height="%d" viewBox="0 0 840 %d" role="img" aria-labelledby="title desc" font-family="system-ui, Faruma, Noto Sans Thaana, sans-serif" font-size="13" fill="#263644"><title id="title">%s</title><desc id="desc">%s %s. %s.</desc><rect width="100%%" height="100%%" fill="white"/>`, height, height, svgText(title), svgText(chart.Description), svgText(p.Summary), svgText(exclusions))
 	s.add(`<g text-anchor="middle"><text x="420" y="35" font-size="21" font-weight="600" unicode-bidi="plaintext">%s</text><text x="420" y="60">%s</text><text x="420" y="81" fill="#485969">%s<title>%s</title></text></g>`, svgLabel(title, "Chart", 36), svgText(p.Summary), svgText(exclusions), svgText(exclusionLocations(p)))
 	if chart.Type == "pie" || chart.Type == "doughnut" {
@@ -242,10 +256,15 @@ func (s *chartSVG) cartesian(p *ChartPreview) {
 	lo, hi := ticks[0], ticks[len(ticks)-1]
 	scale := math.Max(-lo, hi)
 	y := func(v float64) float64 { return 390 - 280*(v/scale-lo/scale)/(hi/scale-lo/scale) }
-	for _, tick := range ticks {
-		s.add(`<path d="M100 %.4f H812" stroke="#dce3e7"/><text x="91" y="%.4f" text-anchor="end" font-size="12">%s</text>`, y(tick), y(tick)+4, strconv.FormatFloat(tick, 'g', 6, 64))
+	if p.Scale != nil {
+		y = func(v float64) float64 { return 390 - 280*p.Scale.Position(v) }
+		s.valueAxis(p.Scale, y, false, 812)
+	} else {
+		for _, tick := range ticks {
+			s.add(`<path d="M100 %.4f H812" stroke="#dce3e7"/><text x="91" y="%.4f" text-anchor="end" font-size="12">%s</text>`, y(tick), y(tick)+4, strconv.FormatFloat(tick, 'g', 6, 64))
+		}
+		s.add(`<path d="M100 %.4f H812" stroke="#63788b"/>`, y(0))
 	}
-	s.add(`<path d="M100 %.4f H812" stroke="#63788b"/>`, y(0))
 	band := 712 / float64(p.Rows)
 	x := func(i int) float64 { return p.categoryX(i, 100, band) }
 	if p.elapsed != nil {

@@ -18,6 +18,7 @@ const maxChartResponse = 224 << 10
 // ChartChange never accepts arbitrary object merges. Pointer fields distinguish
 // leaving a property alone from explicitly clearing its value.
 type ChartChange struct {
+	Scale          *spreadsheets.ChartScale   `json:"scale,omitempty" jsonschema:"Replace value axis settings. Send an empty object to restore automatic limits and formatting."`
 	Theme          *string                    `json:"theme,omitempty" jsonschema:"classic, ocean or ember palette. Empty restores the default."`
 	Points         *[]spreadsheets.ChartPoint `json:"points,omitempty" jsonschema:"Replace point colors keyed by value column and unique category. An empty list resets all."`
 	Spacing        *string                    `json:"spacing,omitempty" jsonschema:"category or elapsed, using ascending dates in the first column for lines and areas"`
@@ -181,7 +182,7 @@ func (change ChartChange) apply(sheet *spreadsheets.Sheet) (ChartDelta, error) {
 			return delta, fmt.Errorf("position is outside the chart list")
 		}
 	}
-	if (change.Op == "delete" || change.Op == "reorder" || change.Op == "bind") && (change.Theme != nil || change.Points != nil || change.Spacing != nil || change.HideMarkers != nil || change.Stacking != nil || change.PrimaryTitle != nil || change.SecondaryTitle != nil || len(change.Series) > 0) {
+	if (change.Op == "delete" || change.Op == "reorder" || change.Op == "bind") && (change.Scale != nil || change.Theme != nil || change.Points != nil || change.Spacing != nil || change.HideMarkers != nil || change.Stacking != nil || change.PrimaryTitle != nil || change.SecondaryTitle != nil || len(change.Series) > 0) {
 		return delta, fmt.Errorf("%s cannot change series properties", change.Op)
 	}
 	switch change.Op {
@@ -202,6 +203,9 @@ func (change ChartChange) apply(sheet *spreadsheets.Sheet) (ChartDelta, error) {
 		}
 		if change.Type != nil && chart.Type != *change.Type {
 			chart.Type = *change.Type
+			if chart.Scale.Validate(chart.Type, chart.Stacking) != nil {
+				chart.Scale = nil
+			}
 			switch chart.Type {
 			case "column", "horizontal", "pie", "doughnut":
 			default:
@@ -220,6 +224,12 @@ func (change ChartChange) apply(sheet *spreadsheets.Sheet) (ChartDelta, error) {
 			if chart.Type != "combo" && chart.Type != "scatter" && chart.Type != "bubble" {
 				chart.PrimaryTitle = ""
 				chart.SecondaryTitle = ""
+			}
+		}
+		if change.Scale != nil {
+			chart.Scale = change.Scale.Clone()
+			if *change.Scale == (spreadsheets.ChartScale{}) {
+				chart.Scale = nil
 			}
 		}
 		if change.Theme != nil {

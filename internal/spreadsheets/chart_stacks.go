@@ -91,20 +91,30 @@ func (s *chartSVG) stacks(p *ChartPreview) {
 		origin = 110
 	}
 	category := func(i int) float64 { return p.categoryX(i, origin, band) }
-	for _, tick := range ticks {
-		label := strconv.FormatFloat(tick, 'g', 6, 64)
-		if plot.mode == "percent" {
-			label += "%"
+	if p.Scale != nil {
+		scale = func(v float64) float64 {
+			if horizontal {
+				return 120 + 665*p.Scale.Position(v)
+			}
+			return 376 - 266*p.Scale.Position(v)
 		}
-		v := scale(tick)
-		color := "#dce3e7"
-		if tick == 0 {
-			color = "#63788b"
-		}
-		if horizontal {
-			s.add(`<path d="M%.4f 110V376" stroke="%s"/><text x="%.4f" y="397" text-anchor="middle">%s</text>`, v, color, v, label)
-		} else {
-			s.add(`<path d="M100 %.4fH800" stroke="%s"/><text x="90" y="%.4f" text-anchor="end">%s</text>`, v, color, v+4, label)
+		s.valueAxis(p.Scale, scale, horizontal, 800)
+	} else {
+		for _, tick := range ticks {
+			label := strconv.FormatFloat(tick, 'g', 6, 64)
+			if plot.mode == "percent" {
+				label += "%"
+			}
+			v := scale(tick)
+			color := "#dce3e7"
+			if tick == 0 {
+				color = "#63788b"
+			}
+			if horizontal {
+				s.add(`<path d="M%.4f 110V376" stroke="%s"/><text x="%.4f" y="397" text-anchor="middle">%s</text>`, v, color, v, label)
+			} else {
+				s.add(`<path d="M100 %.4fH800" stroke="%s"/><text x="90" y="%.4f" text-anchor="end">%s</text>`, v, color, v+4, label)
+			}
 		}
 	}
 	if p.elapsed != nil {

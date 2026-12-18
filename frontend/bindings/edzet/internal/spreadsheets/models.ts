@@ -16,6 +16,7 @@ export interface Border {
  * labels and the rest hold series.
  */
 export interface Chart {
+    "scale"?: ChartScale | null;
     "theme"?: string;
     "points"?: ChartPoint[] | null;
     "spacing"?: string;
@@ -112,6 +113,7 @@ export interface ChartPoint {
  * stay local to this revision and are never serialized with the workbook.
  */
 export interface ChartPreview {
+    "scale"?: ResolvedChartScale | null;
     "axes"?: ChartAxes | null;
     "range": string;
     "fingerprint": string;
@@ -128,6 +130,19 @@ export interface ChartPreview {
     "fields": ChartField[] | null;
     "diagnostics"?: ChartDiagnostic[] | null;
     "warnings"?: string[] | null;
+}
+
+/**
+ * Nil limits and crossing are automatic. A zero LogBase selects a linear axis.
+ */
+export interface ChartScale {
+    "min"?: number | null;
+    "max"?: number | null;
+    "logBase"?: number;
+    "crossing"?: number | null;
+    "format"?: string;
+    "decimals"?: number | null;
+    "grid"?: string;
 }
 
 /**
@@ -194,6 +209,16 @@ export interface RangeCell {
     "value": any;
     "display": string;
     "formula"?: string;
+}
+
+export interface ResolvedChartScale {
+    "min": number;
+    "max": number;
+    "logBase"?: number;
+    "crossing": number;
+    "ticks": number[] | null;
+    "labels": string[] | null;
+    "grid": boolean;
 }
 
 /**

@@ -73,7 +73,7 @@ func ValidateChart(c Chart) error {
 	}
 	for k := range c.Extra {
 		switch k {
-		case "id", "type", "range", "title", "schema", "headers", "description", "legacy", "primaryTitle", "secondaryTitle", "series", "stacking", "spacing", "hideMarkers", "theme", "points":
+		case "id", "type", "range", "title", "schema", "headers", "description", "legacy", "primaryTitle", "secondaryTitle", "series", "stacking", "spacing", "hideMarkers", "theme", "points", "scale":
 			return fmt.Errorf("chart extension conflicts with %q", k)
 		}
 	}
@@ -120,6 +120,9 @@ func ValidateChart(c Chart) error {
 		default:
 			return fmt.Errorf("chart.stacking must be grouped, stacked or percent")
 		}
+	}
+	if err := c.Scale.Validate(c.Type, c.Stacking); err != nil {
+		return err
 	}
 	if err := c.validateStyle(r, columns); err != nil {
 		return err

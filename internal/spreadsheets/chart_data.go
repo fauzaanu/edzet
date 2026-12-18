@@ -23,22 +23,23 @@ const (
 // ChartPreview is a bounded profile for tools. Its unexported drawing inputs
 // stay local to this revision and are never serialized with the workbook.
 type ChartPreview struct {
-	Axes        *ChartAxes        `json:"axes,omitempty"`
-	Range       string            `json:"range"`
-	Fingerprint string            `json:"fingerprint"`
-	Summary     string            `json:"summary"`
-	Rows        int               `json:"rows"`
-	Series      int               `json:"series"`
-	Header      bool              `json:"header"`
-	Cells       int               `json:"cells"`
-	Included    int               `json:"included"`
-	Excluded    map[string]int    `json:"excluded"`
-	Min         *float64          `json:"min,omitempty"`
-	Max         *float64          `json:"max,omitempty"`
-	Denominator *float64          `json:"denominator,omitempty"`
-	Fields      []ChartField      `json:"fields"`
-	Diagnostics []ChartDiagnostic `json:"diagnostics,omitempty"`
-	Warnings    []string          `json:"warnings,omitempty"`
+	Scale       *ResolvedChartScale `json:"scale,omitempty"`
+	Axes        *ChartAxes          `json:"axes,omitempty"`
+	Range       string              `json:"range"`
+	Fingerprint string              `json:"fingerprint"`
+	Summary     string              `json:"summary"`
+	Rows        int                 `json:"rows"`
+	Series      int                 `json:"series"`
+	Header      bool                `json:"header"`
+	Cells       int                 `json:"cells"`
+	Included    int                 `json:"included"`
+	Excluded    map[string]int      `json:"excluded"`
+	Min         *float64            `json:"min,omitempty"`
+	Max         *float64            `json:"max,omitempty"`
+	Denominator *float64            `json:"denominator,omitempty"`
+	Fields      []ChartField        `json:"fields"`
+	Diagnostics []ChartDiagnostic   `json:"diagnostics,omitempty"`
+	Warnings    []string            `json:"warnings,omitempty"`
 
 	xy       *xyPlot
 	plot     *stackPlot
@@ -330,6 +331,15 @@ func PreviewChartContext(ctx context.Context, wb *Workbook, sheet *Sheet, chart 
 	}
 	if n := len(chart.Points) - len(chart.PointColors(p)); n > 0 {
 		p.Warnings = append(p.Warnings, fmt.Sprintf("%d point colors suspended because category labels are missing or duplicated.", n))
+	}
+	if chart.Scale != nil && p.Included > 0 {
+		p.Scale, err = chart.Scale.Resolve(chart.Type, chart.Stacking, p)
+		if err != nil {
+			return nil, err
+		}
+		if p.Scale.Min > 0 || p.Scale.Max < 0 {
+			p.Warnings = append(p.Warnings, "The value axis excludes zero. Compare changes using the axis labels.")
+		}
 	}
 	if chart.Stacking == "stacked" || chart.Stacking == "percent" || chart.Type == "horizontal" || chart.Type == "area" || chart.Type == "step" {
 		if err := p.prepareStacks(chart.Stacking); err != nil {

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -50,6 +51,9 @@ func chartResult(plan ChartPlan) ChartApplied {
 			a, b := d.After, d.Before
 			if b == nil || a.Type != b.Type {
 				item.Fields = append(item.Fields, "type")
+			}
+			if b == nil && a.Scale != nil || b != nil && !reflect.DeepEqual(a.Scale, b.Scale) {
+				item.Fields = append(item.Fields, "scale")
 			}
 			if b == nil && a.Theme != "" || b != nil && a.Theme != b.Theme {
 				item.Fields = append(item.Fields, "theme")

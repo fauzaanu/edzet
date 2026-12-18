@@ -30,3 +30,27 @@ func TestChartPatchTheme(t *testing.T) {
 		}
 	}
 }
+
+func TestChartPatchScale(t *testing.T) {
+	w, req, _, _ := chartSetup(t)
+	ctx := t.Context()
+	upper := 100000.
+	req.Changes[0].Scale = &spreadsheets.ChartScale{Max: &upper, Format: "scientific", Grid: "off"}
+	plan := must[ChartPlan](t)(w.PreviewChart(ctx, req))
+	scale := plan.Changes[0].Profile.Scale
+	if scale == nil || scale.Max != upper || scale.Grid {
+		t.Fatal(scale)
+	}
+	result := must[ChartApplied](t)(w.ApplyChartChanges(ctx, ChartApplyRequest{ChartPreviewRequest: req, PreviewHash: plan.PreviewHash, IdempotencyKey: "bounds"}))
+	req.Version = result.Version
+	upper = 1000
+	req.Changes = []ChartChange{{Op: "patch", ChartID: "a", Scale: &spreadsheets.ChartScale{Max: &upper}}}
+	if _, err := w.PreviewChart(ctx, req); err == nil {
+		t.Fatal("accepted clipping")
+	}
+	req.Changes[0].Scale = &spreadsheets.ChartScale{}
+	plan = must[ChartPlan](t)(w.PreviewChart(ctx, req))
+	if plan.Changes[0].After.Scale != nil || plan.Changes[0].Profile.Scale != nil {
+		t.Fatal("reset failed")
+	}
+}
