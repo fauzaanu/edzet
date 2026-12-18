@@ -190,3 +190,23 @@ func TestChartWriteRollsBackWithVault(t *testing.T) {
 		t.Fatal("rollback left a stale receipt")
 	}
 }
+
+func TestChartRefusesEmptyCrossSheetBinding(t *testing.T) {
+	w, req, events, _ := chartSetup(t)
+	ctx := t.Context()
+	plan := must[ChartPlan](t)(w.PreviewChart(ctx, req))
+	saved := must[ChartApplied](t)(w.ApplyChartChanges(ctx, ChartApplyRequest{ChartPreviewRequest: req, PreviewHash: plan.PreviewHash, IdempotencyKey: "create"}))
+	empty := "Empty"
+	added := must[SheetsResult](t)(w.AddSheet(ctx, SheetChange{ID: req.ID, Version: saved.Version, Name: empty}))
+	req.Version = added.Version
+	req.Changes = []ChartChange{{Op: "bind", ChartID: "a", Range: req.Changes[0].Range, SourceSheet: &empty}}
+	n := len(*events)
+	plan = must[ChartPlan](t)(w.PreviewChart(ctx, req))
+	if plan.Changes[0].Profile.Included != 0 {
+		t.Fatal("unexpected data")
+	}
+	_, err := w.ApplyChartChanges(ctx, ChartApplyRequest{ChartPreviewRequest: req, PreviewHash: plan.PreviewHash, IdempotencyKey: "empty"})
+	if !errors.Is(err, model.ErrValidation) || len(*events) != n {
+		t.Fatalf("changed binding to empty data: %v", err)
+	}
+}

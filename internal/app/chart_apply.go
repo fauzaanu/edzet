@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"edzet/internal/model"
+	"edzet/internal/spreadsheets"
 	"edzet/internal/store"
 )
 
@@ -112,6 +113,21 @@ func chartResult(plan ChartPlan) ChartApplied {
 	return result
 }
 
+// A style-only edit may repair a chart after its source is cleared. A
+// changed data binding must resolve to actual observations on commit.
+func chartBindingChanged(d ChartDelta) bool {
+	a, b := d.Before, d.After
+	if a == nil || b == nil || a.Type != b.Type || a.Range != b.Range || a.Headers != b.Headers || a.SourceSheet != b.SourceSheet || a.Orientation != b.Orientation || a.Extend != b.Extend {
+		return true
+	}
+	if b.Type == "scatter" || b.Type == "bubble" {
+		return !slices.EqualFunc(a.Series, b.Series, func(x, y spreadsheets.ChartSeries) bool {
+			return x.Column == y.Column && x.XColumn == y.XColumn && x.SizeColumn == y.SizeColumn
+		})
+	}
+	return false
+}
+
 var errReplayedChart = errors.New("chart change already applied")
 
 // ApplyChartChanges re-evaluates the preview on a private snapshot, then checks
@@ -143,7 +159,7 @@ func (w *Workspace) ApplyChartChanges(ctx context.Context, in ChartApplyRequest)
 		}
 		for i, d := range plan.Changes {
 			if d.Profile != nil && (d.Profile.Included == 0 || d.Profile.Denominator != nil && *d.Profile.Denominator == 0) &&
-				(d.Before == nil || d.Before.Type != d.After.Type || d.Before.Range != d.After.Range || d.Before.Headers != d.After.Headers) {
+				chartBindingChanged(d) {
 				return ChartApplied{}, invalid("changes[%d]: select numeric data with a positive total for pie charts", i)
 			}
 		}
