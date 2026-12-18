@@ -173,12 +173,20 @@ func readDrawings(open xlsxOpen, owner, id string, sheet *Sheet, sources []xlsxS
 		if err != nil {
 			return err
 		}
-		id, theme, combo := chartDrawingIdentity(anchor.Frame.NonVisual.Name, fmt.Sprintf("xlsx-%d", i+1))
+		name := anchor.Frame.NonVisual.Name
+		rowName, hint := strings.CutPrefix(name, "Edzet rows ")
+		if hint {
+			name = "Edzet " + rowName
+		}
+		id, theme, combo := chartDrawingIdentity(name, fmt.Sprintf("xlsx-%d", i+1))
 		if ids[id] {
 			return fmt.Errorf("duplicate chart identity")
 		}
 		ids[id] = true
 		chart := Chart{Schema: ChartSchema, ID: id, Theme: theme, Title: source.Title.text(), Description: anchor.Frame.NonVisual.Description}
+		if hint {
+			chart.Orientation = "rows"
+		}
 		if !anchor.valid() {
 			report.loss(sheet.Name, id, "anchor", "Unsupported anchor, using a default position")
 		} else {
@@ -238,15 +246,7 @@ func sortedFeatures(features map[string]bool) []string {
 }
 
 func chartFormula(formula, sheet string) (Range, error) {
-	name, ref, err := SplitSheetRef(formula)
-	if err != nil || !strings.EqualFold(name, sheet) {
-		return Range{}, fmt.Errorf("chart roles must reference the same worksheet in this workbook")
-	}
-	r, err := ParseRange(ref)
-	if err != nil || r.Cols() != 1 {
-		return Range{}, fmt.Errorf("chart requires one column per binding")
-	}
-	return r, nil
+	return chartRole(formula, sheet, false)
 }
 
 func (src xlsxChart) bind(c *Chart, sheet string, features map[string]bool, comboHint bool) error {
@@ -359,7 +359,11 @@ func (src xlsxChart) bind(c *Chart, sheet string, features map[string]bool, comb
 					unsupportedSymbol = true
 				}
 			}
-			values, err := chartFormula(s.Values, sheet)
+			if len(series) == 0 && s.rowBinding() {
+				c.Orientation = "rows"
+			}
+			rows := c.Orientation == "rows"
+			values, err := chartRole(s.Values, sheet, rows)
 			if err != nil {
 				return err
 			}
@@ -372,7 +376,7 @@ func (src xlsxChart) bind(c *Chart, sheet string, features map[string]bool, comb
 				hasCategory = cat != ""
 				hasHeader = s.Header != ""
 				if hasCategory {
-					cats, err := chartFormula(cat, sheet)
+					cats, err := chartRole(cat, sheet, rows)
 					if err != nil {
 						return err
 					}
@@ -392,13 +396,13 @@ func (src xlsxChart) bind(c *Chart, sheet string, features map[string]bool, comb
 				return fmt.Errorf("series use different row bounds")
 			}
 			if hasCategory {
-				cats, err := chartFormula(cat, sheet)
+				cats, err := chartRole(cat, sheet, rows)
 				if err != nil || cats.Start.Col != r.Start.Col || cats.Start.Row != first || cats.End.Row != r.End.Row {
 					return fmt.Errorf("category references do not align")
 				}
 			}
 			if hasHeader {
-				header, err := chartFormula(s.Header, sheet)
+				header, err := chartRole(s.Header, sheet, rows)
 				if err != nil || header.Start.Col != values.Start.Col || header.Start.Row != r.Start.Row || header.Rows() != 1 {
 					return fmt.Errorf("series header must reference the preceding row")
 				}
@@ -408,6 +412,12 @@ func (src xlsxChart) bind(c *Chart, sheet string, features map[string]bool, comb
 			}
 			r.End.Col = max(r.End.Col, values.Start.Col)
 			cfg := ChartSeries{Column: ColumnName(values.Start.Col), Axis: axis, Mark: mark}
+			if rows {
+				if values.Start.Col != r.Start.Col+boolInt(hasCategory)+len(series) {
+					return fmt.Errorf("row series must use consecutive rows in source order")
+				}
+				cfg.Column = strconv.Itoa(values.Start.Col + 1)
+			}
 			paletteIndex := len(series)
 			if index, err := strconv.Atoi(s.Order.Value); err == nil && index >= 0 && index < MaxChartSeries {
 				paletteIndex = index
@@ -463,8 +473,11 @@ func (src xlsxChart) bind(c *Chart, sheet string, features map[string]bool, comb
 	if hasCategory {
 		columns = append(columns, r.Start.Col)
 	}
-	for _, s := range series {
+	for i, s := range series {
 		col := ColumnIndex(s.Column)
+		if c.Orientation == "rows" {
+			col = r.Start.Col + boolInt(hasCategory) + i
+		}
 		if len(columns) > 0 && col <= columns[len(columns)-1] {
 			return fmt.Errorf("series require distinct source columns in increasing order")
 		}
@@ -478,7 +491,10 @@ func (src xlsxChart) bind(c *Chart, sheet string, features map[string]bool, comb
 	if comboHint && c.Stacking == "" && (c.Type == "column" || c.Type == "line" || c.Type == "area") {
 		combo = true
 	}
-	if combo && (c.Spacing == "elapsed" || c.Stacking != "" && !stackedCombo || c.Type == "horizontal" || c.Type == "doughnut") {
+	if mixedMarks && c.Orientation == "rows" {
+		return fmt.Errorf("combination charts require vertical source columns")
+	}
+	if combo && (c.Orientation == "rows" || c.Spacing == "elapsed" || c.Stacking != "" && !stackedCombo || c.Type == "horizontal" || c.Type == "doughnut") {
 		features["seriesOverrides"] = true
 		c.PrimaryTitle, c.SecondaryTitle = "", ""
 		combo = false
@@ -499,7 +515,11 @@ func (src xlsxChart) bind(c *Chart, sheet string, features map[string]bool, comb
 	if c.Spacing == "elapsed" && (!hasCategory || (c.Type != "line" && c.Type != "area")) {
 		return fmt.Errorf("date axes require a line or area chart with a date source")
 	}
-	c.Range = chartSourceName(r, columns)
+	if c.Orientation == "rows" {
+		c.Range = transposeXLSXRange(r).String()
+	} else {
+		c.Range = chartSourceName(r, columns)
+	}
 	c.Headers = "none"
 	if hasHeader {
 		c.Headers = "first"
@@ -518,7 +538,8 @@ func checkXLSXStackSources(wb *Workbook, report *XLSXReport) {
 				continue
 			}
 			data := xlsxChartSource(wb, sheet, c)
-			r, cols, err := parseChartSource(c.Range)
+			r, cols, _, err := c.chartLayout()
+			layout := ChartPreview{Orientation: c.Orientation}
 			if data == nil || err != nil || len(cols) < 3 {
 				continue
 			}
@@ -539,7 +560,7 @@ func checkXLSXStackSources(wb *Workbook, report *XLSXReport) {
 				budget -= len(axes)
 				var signs stackSigns
 				for col, axis := range axes {
-					raw := data.Cells[Cell{row, col}.String()]
+					raw := data.Cells[layout.sourceCell(row, col).String()]
 					if IsFormula(raw) {
 						uncertain = true
 						continue

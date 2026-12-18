@@ -11,6 +11,7 @@ Neither Python package ships with Edzet.
 | `xlsx_charts.xlsx` | Three two-cell anchors with offsets, mixed-script sheet and categories, quoted apostrophe, grouped columns, lines and pie. The openpyxl ChartSpace reader verifies native style IDs 1, 17 and 48. After changing B2 to 20, the exported B5 formula cache equals 12. The missing point at B4 stays absent. The checker also verifies a new one-cell combo chart, axis titles, independent scales, RGB overrides, linear trends and fixed error amounts. |
 | `xlsx_office.xlsx` | Ten editable charts through both readers. Includes one combo, stacked and percentage variants of columns, horizontal bars, lines and areas, and a single-ring doughnut. |
 | `xlsx_xy.xlsx` | openpyxl generated the scatter and bubble charts. Separate X columns preserve irregular order. The checker verifies straight and smooth connections, marker visibility, numeric axis titles, bubble area encoding and cache values. |
+| `xlsx_rows.xlsx` | Six chart types use category labels and numeric series arranged horizontally on another tab. openpyxl checks horizontal references, individual series titles, stacking and gaps. Go also covers single-cell rows, the last XLSX column at row 50,000, elapsed spacing, bounds, mixed signs and rejecting misaligned source rows. |
 | `xlsx_cross_sheet.xlsx` | The first worksheet holds two drawings with conflicting local data. All column and scatter roles reference a later RTL worksheet whose name contains an apostrophe. openpyxl checks the source formulas, cached formula result and point label. Go tests subsequent edits, missing worksheets, mixed references, external workbook references and domain checks. |
 | `xlsx_combo_stack.xlsx` | A primary stacked area shares a scale with an unstacked trend line. A second chart combines clustered columns and secondary stacked areas. openpyxl checks formulas and grouping. ElementTree checks the native axis links omitted by the high-level area reader. Go also checks nonadjacent interleaved areas on both axes, mixed signs, and unsupported unstacked combo bounds. |
 | `xlsx_scale.xlsx` | Native value bounds, category crossings, logarithmic base, major grid visibility and numeric labels on line, column, horizontal bar and area charts. The checker reads area axes using openpyxl’s NumericAxis and TextAxis XML readers because its high-level interface substitutes default axes. Go tests editing a value, refusing clipped exports and reporting imports that hide observations. |
@@ -32,7 +33,7 @@ scripts=agentdocs/issue-144/xlsx
 go test ./internal/spreadsheets -run 'XLSX|Sparkline' -count=1
 go run "$scripts/roundtrip.go" "$work/check.xlsx"
 "$work/env/bin/python" "$scripts/fixture.py" "$work/check.xlsx"
-for kind in office sparks xy disjoint elapsed colors scale combo_stack cross_sheet
+for kind in office sparks xy disjoint elapsed colors scale combo_stack cross_sheet rows
 do
   go run "$scripts/roundtrip.go" "$work/$kind.xlsx" "internal/spreadsheets/testdata/xlsx_$kind.xlsx"
   "$work/env/bin/python" "$scripts/$kind.py" "$work/$kind.xlsx"
@@ -50,7 +51,9 @@ The strict Go entry points reject reported losses. The corresponding
 with sheet, chart ID or sparkline cell, and detail. Callers must review
 losses before publishing converted files. Source formulas take precedence
 over third-party point caches. Category charts require ordered, distinct
-columns in one sheet with aligned data rows. XY series may select separate
+columns in one sheet with aligned data rows, or a contiguous rectangle of
+series rows with the first row holding the shared categories. Single-cell
+row bindings carry an orientation hint in the drawing name. XY series may select separate
 columns within the same row window. The common source sheet may differ
 from the drawing’s owner. All worksheets load before chart bindings resolve. The import keeps one-cell and
 two-cell anchor geometry in chart extension metadata. Built-in style IDs

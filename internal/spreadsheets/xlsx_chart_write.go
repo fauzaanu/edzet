@@ -181,7 +181,7 @@ func writeChartXML(out *bufio.Writer, sheet string, c Chart, p *ChartPreview, st
 	out.WriteString(`</c:plotArea><c:legend><c:legendPos val="r"/></c:legend><c:plotVisOnly val="0"/><c:dispBlanksAs val="gap"/></c:chart></c:chartSpace>`)
 }
 func writeChartGroups(out *bufio.Writer, sheet string, c Chart, p *ChartPreview) {
-	rng, _, _ := parseChartSource(c.Range)
+	rng, _, _, _ := c.chartLayout()
 	configured := map[string]ChartSeries{}
 	for _, series := range c.Series {
 		configured[series.Column] = series
@@ -311,9 +311,9 @@ func writeChartSeries(out *bufio.Writer, sheet string, r Range, p *ChartPreview,
 		fmt.Fprintf(out, `<c:errBars><c:errDir val="y"/><c:errBarType val="both"/><c:errValType val="fixedVal"/><c:val val="%s"/></c:errBars>`, strconv.FormatFloat(s.Error, 'g', -1, 64))
 	}
 	if len(p.elapsed) > 0 {
-		writeNumberCache(out, "cat", sheet, p.firstRow, r.Start.Col, p.elapsed, nil)
+		writeNumberCache(out, "cat", sheet, p, r.Start.Col, p.elapsed, nil)
 	} else if r.Cols() > 1 {
-		fmt.Fprintf(out, `<c:cat><c:strRef><c:f>%s</c:f><c:strCache><c:ptCount val="%d"/>`, absoluteChartRef(sheet, r.Start.Col, p.firstRow, r.End.Row), p.Rows)
+		fmt.Fprintf(out, `<c:cat><c:strRef><c:f>%s</c:f><c:strCache><c:ptCount val="%d"/>`, absoluteChartRef(sheet, p, r.Start.Col, p.firstRow, r.End.Row), p.Rows)
 		for row, label := range p.labels {
 			if label != "" {
 				if _, err := fmt.Fprintf(out, `<c:pt idx="%d"><c:v>%s</c:v></c:pt>`, row, escapeXML(label)); err != nil {
@@ -323,15 +323,15 @@ func writeChartSeries(out *bufio.Writer, sheet string, r Range, p *ChartPreview,
 		}
 		out.WriteString(`</c:strCache></c:strRef></c:cat>`)
 	}
-	writeNumberCache(out, "val", sheet, p.firstRow, col.col, col.values, col.gaps)
+	writeNumberCache(out, "val", sheet, p, col.col, col.values, col.gaps)
 	out.WriteString("</c:ser>")
 }
 
-func absoluteChartRef(sheet string, column, first, last int) string {
-	letter := ColumnName(column)
-	f := fmt.Sprintf("%s!$%s$%d", QuoteSheet(sheet), letter, first+1)
-	if last != first {
-		f += fmt.Sprintf(":$%s$%d", letter, last+1)
+func absoluteChartRef(sheet string, p *ChartPreview, column, first, last int) string {
+	start, end := p.sourceCell(first, column), p.sourceCell(last, column)
+	f := fmt.Sprintf("%s!$%s$%d", QuoteSheet(sheet), ColumnName(start.Col), start.Row+1)
+	if start != end {
+		f += fmt.Sprintf(":$%s$%d", ColumnName(end.Col), end.Row+1)
 	}
 	return escapeXML(f)
 }
@@ -340,12 +340,13 @@ func writeSeriesHeader(out *bufio.Writer, sheet string, p *ChartPreview, i int) 
 	col := p.columns[i]
 	fmt.Fprintf(out, `<c:ser><c:idx val="%d"/><c:order val="%d"/>`, i, i)
 	if p.Header {
-		fmt.Fprintf(out, `<c:tx><c:strRef><c:f>%s</c:f><c:strCache><c:ptCount val="1"/><c:pt idx="0"><c:v>%s</c:v></c:pt></c:strCache></c:strRef></c:tx>`, absoluteChartRef(sheet, col.col, p.firstRow-1, p.firstRow-1), escapeXML(col.name))
+		fmt.Fprintf(out, `<c:tx><c:strRef><c:f>%s</c:f><c:strCache><c:ptCount val="1"/><c:pt idx="0"><c:v>%s</c:v></c:pt></c:strCache></c:strRef></c:tx>`, absoluteChartRef(sheet, p, col.col, p.firstRow-1, p.firstRow-1), escapeXML(col.name))
 	}
 }
 
-func writeNumberCache(out *bufio.Writer, role, sheet string, first, column int, values []float64, gaps []string) {
-	fmt.Fprintf(out, `<c:%s><c:numRef><c:f>%s</c:f><c:numCache><c:formatCode>General</c:formatCode><c:ptCount val="%d"/>`, role, absoluteChartRef(sheet, column, first, first+len(values)-1), len(values))
+func writeNumberCache(out *bufio.Writer, role, sheet string, p *ChartPreview, column int, values []float64, gaps []string) {
+	first := p.firstRow
+	fmt.Fprintf(out, `<c:%s><c:numRef><c:f>%s</c:f><c:numCache><c:formatCode>General</c:formatCode><c:ptCount val="%d"/>`, role, absoluteChartRef(sheet, p, column, first, first+len(values)-1), len(values))
 	for row, value := range values {
 		if gaps == nil || gaps[row] == "" {
 			fmt.Fprintf(out, `<c:pt idx="%d"><c:v>%s</c:v></c:pt>`, row, strconv.FormatFloat(value, 'g', -1, 64))

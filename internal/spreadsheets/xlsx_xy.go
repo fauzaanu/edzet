@@ -52,10 +52,10 @@ func writeChartXY(out *bufio.Writer, sheet string, c Chart, p *ChartPreview) {
 		}
 		// A missing role removes the entire observation from all three caches.
 		// Keeping the source index intact preserves irregular spacing and gaps.
-		writeNumberCache(out, "xVal", sheet, p.firstRow, ColumnIndex(s.XColumn), layer.x, col.gaps)
-		writeNumberCache(out, "yVal", sheet, p.firstRow, col.col, col.values, col.gaps)
+		writeNumberCache(out, "xVal", sheet, p, ColumnIndex(s.XColumn), layer.x, col.gaps)
+		writeNumberCache(out, "yVal", sheet, p, col.col, col.values, col.gaps)
 		if c.Type == "bubble" {
-			writeNumberCache(out, "bubbleSize", sheet, p.firstRow, ColumnIndex(s.SizeColumn), layer.size, col.gaps)
+			writeNumberCache(out, "bubbleSize", sheet, p, ColumnIndex(s.SizeColumn), layer.size, col.gaps)
 		} else {
 			fmt.Fprintf(out, `<c:smooth val="%d"/>`, boolInt(s.Mark == "smooth"))
 		}

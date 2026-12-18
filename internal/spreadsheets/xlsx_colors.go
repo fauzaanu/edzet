@@ -17,6 +17,13 @@ func chartDrawingName(c Chart) string {
 	if c.Theme != "" {
 		prefix = strings.Replace(prefix, "Edzet ", "Edzet "+c.Theme+" ", 1)
 	}
+	if c.Orientation == "rows" {
+		// One cell has no geometric direction, header or category reference.
+		// Larger bindings convey their orientation via the worksheet formulas.
+		if r, err := ParseRange(c.Range); err == nil && r.Start == r.End {
+			prefix = strings.Replace(prefix, "Edzet ", "Edzet rows ", 1)
+		}
+	}
 	return prefix + c.ID
 }
 
@@ -75,7 +82,12 @@ func (src xlsxChart) bindPoints(c *Chart, sheet *Sheet, originalName string, fea
 	if !circle && c.Type != "column" && c.Type != "horizontal" {
 		return
 	}
-	bounds, cols, err := parseChartSource(c.Range)
+	rows := c.Orientation == "rows"
+	if rows && (!circle || c.Theme == "") {
+		return
+	}
+	layout := ChartPreview{Orientation: c.Orientation}
+	bounds, cols, _, err := c.chartLayout()
 	if err != nil || len(cols) < 2 && (!circle || c.Theme == "") {
 		return
 	}
@@ -87,7 +99,7 @@ func (src xlsxChart) bindPoints(c *Chart, sheet *Sheet, originalName string, fea
 		if len(cols) == 1 {
 			break
 		}
-		raw := sheet.Cells[Cell{first + i, cols[0]}.String()]
+		raw := sheet.Cells[layout.sourceCell(first+i, cols[0]).String()]
 		if IsFormula(raw) {
 			formulaLabels = true
 			break
@@ -102,7 +114,7 @@ func (src xlsxChart) bindPoints(c *Chart, sheet *Sheet, originalName string, fea
 			if len(series.Points) == 0 {
 				continue
 			}
-			rng, err := chartFormula(series.Values, originalName)
+			rng, err := chartRole(series.Values, originalName, rows)
 			if err != nil {
 				return
 			}
@@ -114,7 +126,7 @@ func (src xlsxChart) bindPoints(c *Chart, sheet *Sheet, originalName string, fea
 			if circle && c.Theme != "" {
 				palette = map[int]string{}
 				for i := range labels {
-					raw := sheet.Cells[Cell{first + i, col}.String()]
+					raw := sheet.Cells[layout.sourceCell(first+i, col).String()]
 					if IsFormula(raw) {
 						unknownOrdinal = i
 						break
@@ -149,7 +161,7 @@ func (src xlsxChart) bindPoints(c *Chart, sheet *Sheet, originalName string, fea
 					features["ambiguousPointCategory"] = true
 					continue
 				}
-				if len(label) > 512 || len(c.Points) >= 256 {
+				if rows || len(label) > 512 || len(c.Points) >= 256 {
 					loss = true
 					continue
 				}
