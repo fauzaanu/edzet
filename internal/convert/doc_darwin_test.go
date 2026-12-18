@@ -90,7 +90,7 @@ func TestVerifiedODTIsStoredInAnOwnerOnlyFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := writeVerifiedODT(io.Discard, forged); err == nil {
+	if err := writeVerifiedODF(io.Discard, forged); err == nil {
 		t.Fatal("a forged entry was staged")
 	}
 	// Other formats are written as they are, also owner-only.

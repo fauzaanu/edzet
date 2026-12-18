@@ -226,7 +226,7 @@ func TestProjectImportSources(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"Drafts/data.CSV", "notes.md", "~$tmp.docx", ".private.txt", "ignored.bin", "deck.ppt"} {
+	for _, name := range []string{"Drafts/data.CSV", "notes.md", "~$tmp.docx", ".private.txt", "ignored.bin", "deck.pps"} {
 		if err := os.WriteFile(filepath.Join(root, name), []byte("name,value\na,1"), 0600); err != nil {
 			t.Fatal(err)
 		}

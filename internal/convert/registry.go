@@ -17,6 +17,8 @@ import (
 type Result struct {
 	File vault.File
 	Body string
+	// Scripts counts visible source text before adding rich formatting syntax.
+	Scripts *vault.ScriptCounts
 }
 
 // Converter translates one or more file extensions into a vault document.
@@ -179,7 +181,7 @@ func (r *Registry) Convert(ctx context.Context, filename string, data []byte, sa
 	if err := ctx.Err(); err != nil {
 		return vault.File{}, err
 	}
-	if err := setMetadata(&file, filename); err != nil {
+	if err := setMetadata(&file, filename, res.Scripts); err != nil {
 		return vault.File{}, err
 	}
 	return file, nil
@@ -195,18 +197,17 @@ func newDefaultRegistry() *Registry {
 		exts: []string{".pdf"},
 		fn: func(ctx context.Context, _ string, data []byte, _ AssetSaver) (Result, error) {
 			body, err := pdf(ctx, data)
-			if err == nil && strings.TrimSpace(body) == "" {
-				return Result{}, fmt.Errorf("PDF contains no selectable text. Run OCR first, then import again")
+			if err != nil {
+				return Result{}, err
 			}
-			return Result{Body: body}, err
+			return pdfPages(body)
 		},
 	})
 	reg.Register(funcConverter{
 		name: "docx",
 		exts: []string{".docx"},
 		fn: func(_ context.Context, _ string, data []byte, saveAsset AssetSaver) (Result, error) {
-			body, err := docx(data, saveAsset)
-			return Result{Body: body}, err
+			return docx(data, saveAsset)
 		},
 	})
 	reg.Register(funcConverter{
@@ -220,9 +221,8 @@ func newDefaultRegistry() *Registry {
 	reg.Register(funcConverter{
 		name: "html",
 		exts: []string{".html", ".htm"},
-		fn: func(_ context.Context, _ string, data []byte, _ AssetSaver) (Result, error) {
-			body, err := htmlMarkdown(data)
-			return Result{Body: body}, err
+		fn: func(_ context.Context, _ string, data []byte, save AssetSaver) (Result, error) {
+			return htmlDocument(data, save)
 		},
 	})
 	reg.Register(funcConverter{

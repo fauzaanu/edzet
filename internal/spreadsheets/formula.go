@@ -64,7 +64,7 @@ const (
 type token struct {
 	kind tokenKind
 	text string
-	// start and end locate sheet prefixes (including "!") in the source.
+	// start and end locate identifiers and sheet prefixes (including "!") in the source.
 	start, end int
 }
 
@@ -162,7 +162,7 @@ func tokenize(src string) ([]token, error) {
 				i = j + 1
 				continue
 			}
-			tokens = append(tokens, token{kind: tokIdent, text: src[i:j]})
+			tokens = append(tokens, token{kind: tokIdent, text: src[i:j], start: i, end: j})
 			i = j
 		case c == '(':
 			tokens = append(tokens, token{kind: tokLParen, text: "("})

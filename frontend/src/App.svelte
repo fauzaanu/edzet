@@ -1,5 +1,6 @@
 <script lang="ts">
   import { t } from './lib/i18n.svelte'
+  import ImportNotice from './lib/components/ImportNotice.svelte'
   import { onMount, tick, untrack, type Component } from 'svelte'
   import { ArrowLeftToLine, FolderOpen, BookOpen, ListTree, MessageSquare, ShieldAlert, X } from '@lucide/svelte'
   import { resolvePluginIcon } from './lib/plugins/icons'
@@ -1199,6 +1200,9 @@
                 <!-- The open item stays mounted under a plugin page or studio view, so it keeps its state and unsaved edits. -->
                 <div class="canvas-workspace" hidden={!!pluginTab || !!studioView} inert={!!pluginTab || !!studioView}>
                   <div class="canvas-primary">
+                    {#if editor.draft && studio.importNoticeId === editor.draft.document.id}
+                      <ImportNotice kind={editor.draft.document.kind} onclose={() => { studio.importNoticeId = '' }} />
+                    {/if}
                     <main class="writing-pane" class:deck-pane={isPresentation} class:grid-pane={isSpreadsheet} bind:this={writingSurface} dir="ltr"
                       hidden={!!pluginTab || !!studioView} inert={!!pluginTab || !!studioView}>
                   {#if studio.error}

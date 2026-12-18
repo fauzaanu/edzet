@@ -10,6 +10,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"edzet/internal/vault"
 	"golang.org/x/net/html"
 	"golang.org/x/net/html/charset"
 )
@@ -21,6 +22,28 @@ var markdownEscapes = strings.NewReplacer(
 )
 
 func htmlMarkdown(data []byte) (string, error) {
+	return new(htmlRenderer).render(data, false)
+}
+
+func htmlDocument(data []byte, save AssetSaver) (Result, error) {
+	r := htmlRenderer{save: save}
+	body, err := r.render(data, true)
+	if err != nil || !r.rich {
+		return Result{Body: body}, err
+	}
+	f := vault.File{Body: body}
+	if err := f.Set(vault.LayoutKey, map[string]int{"dialect": 2}); err != nil {
+		return Result{}, err
+	}
+	if r.title != "" {
+		if err := f.Set("title", r.title); err != nil {
+			return Result{}, err
+		}
+	}
+	return Result{File: f, Scripts: &r.counts}, nil
+}
+
+func (r *htmlRenderer) render(data []byte, allowRich bool) (string, error) {
 	if !utf8.Valid(data) || bytes.IndexByte(data, 0) >= 0 {
 		reader, err := charset.NewReader(bytes.NewReader(data), "")
 		if err != nil {
@@ -42,6 +65,15 @@ func htmlMarkdown(data []byte) (string, error) {
 	var check func(*html.Node, int) bool
 	check = func(n *html.Node, depth int) bool {
 		nodes++
+		if allowRich && n.Type == html.ElementNode {
+			switch n.Data {
+			case "img":
+				src := attribute(n, "src")
+				r.rich = r.rich || r.save != nil && len(src) >= 11 && strings.EqualFold(src[:11], "data:image/")
+			case "p", "b", "strong", "span", "i", "em":
+				r.rich = r.rich || attribute(n, "dir") != "" || attribute(n, "style") != ""
+			}
+		}
 		if nodes > maxMarkupNodes || depth > maxMarkupDepth {
 			return false
 		}
@@ -55,9 +87,12 @@ func htmlMarkdown(data []byte) (string, error) {
 	if !check(root, 0) {
 		return "", fmt.Errorf("HTML document is too complex")
 	}
-	renderer := htmlRenderer{work: MaxSourceBytes * 4}
-	result := renderer.children(root)
-	if renderer.work < 0 {
+	r.work = MaxSourceBytes * 4
+	result := r.children(root)
+	if r.err != nil {
+		return "", r.err
+	}
+	if r.work < 0 {
 		return "", fmt.Errorf("converted HTML document is too complex")
 	}
 	return strings.TrimSpace(result) + "\n", nil
@@ -100,18 +135,36 @@ func plainHTML(n *html.Node) string {
 	return out.String()
 }
 
-type htmlRenderer struct{ work int }
+type htmlRenderer struct {
+	work   int
+	save   AssetSaver
+	saved  map[string]string
+	rich   bool
+	counts vault.ScriptCounts
+	title  string
+	err    error
+}
 
 func (r *htmlRenderer) children(n *html.Node) string {
-	var out strings.Builder
+	var out, figures strings.Builder
 	for child := n.FirstChild; child != nil; child = child.NextSibling {
+		if r.err != nil {
+			return ""
+		}
 		value := r.node(child)
 		r.work -= len(value)
-		if r.work < 0 || out.Len()+len(value) > MaxSourceBytes {
+		if r.work < 0 || out.Len()+figures.Len()+len(value) > MaxSourceBytes {
 			r.work = -1
 			return ""
 		}
-		out.WriteString(value)
+		if r.rich && n.Data == "p" && child.Data == "img" && strings.HasPrefix(value, "\n\n") {
+			figures.WriteString(value)
+		} else {
+			out.WriteString(value)
+		}
+	}
+	if r.rich && n.Data == "p" {
+		return htmlParagraph(n, figures.String(), out.String())
 	}
 	return out.String()
 }
@@ -131,6 +184,10 @@ func (r *htmlRenderer) node(n *html.Node) string {
 			previousSpace = false
 			return r
 		}, n.Data)
+		if r.rich {
+			r.counts.Add(value)
+			return richText(value)
+		}
 		return escapeMarkdown(value)
 	case html.DocumentNode:
 		return r.children(n)
@@ -163,14 +220,32 @@ func (r *htmlRenderer) node(n *html.Node) string {
 	case "br":
 		return "  \n"
 	case "img":
+		if r.rich {
+			if r.save == nil {
+				return richText(attribute(n, "alt"))
+			}
+			return r.image(n)
+		}
 		return escapeMarkdown(attribute(n, "alt"))
 	}
 
 	value := r.children(n)
+	if r.rich {
+		switch n.Data {
+		case "span", "b", "strong", "i", "em":
+			value = htmlRun(n, value)
+		}
+	}
 	switch n.Data {
 	case "h1", "h2", "h3", "h4", "h5", "h6":
+		if r.rich && n.Data == "h1" && r.title == "" && len(value) <= 4096 {
+			r.title = strings.Join(strings.Fields(plainHTML(n)), " ")
+		}
 		return block(strings.Repeat("#", int(n.Data[1]-'0')) + " " + strings.Join(strings.Fields(value), " "))
 	case "p", "div", "section", "article", "header", "footer", "main", "aside", "figure", "figcaption", "address":
+		if r.rich && n.Data == "p" {
+			return value
+		}
 		return block(strings.TrimSpace(value))
 	case "b", "strong":
 		return wrap(value, "**")

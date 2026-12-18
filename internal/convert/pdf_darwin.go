@@ -4,7 +4,7 @@ package convert
 
 /*
 #cgo CFLAGS: -x objective-c -fobjc-arc
-#cgo LDFLAGS: -framework Foundation -framework PDFKit
+#cgo LDFLAGS: -framework Foundation -framework PDFKit -framework CoreGraphics
 #import <Foundation/Foundation.h>
 #import <PDFKit/PDFKit.h>
 #include <stdio.h>
@@ -102,7 +102,7 @@ static int extractPDF(const void *input, size_t size, size_t maxOutput) {
 				if (text.length + 2 > maxOutput - total) {
 					return 2;
 				}
-				if (total > 0 && fwrite("\n\n", 1, 2, stdout) != 2) {
+				if (total > 0 && fwrite("\f", 1, 1, stdout) != 1) {
 					return 2;
 				}
 				if (fwrite(text.bytes, 1, text.length, stdout) != text.length) {
@@ -111,7 +111,7 @@ static int extractPDF(const void *input, size_t size, size_t maxOutput) {
 				total += text.length + 2;
 			}
 		}
-		return total > 0 && fflush(stdout) == 0 ? 0 : 1;
+		return fflush(stdout) == 0 ? 0 : 1;
 	}
 }
 */
@@ -124,11 +124,8 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"strings"
 	"time"
 	"unsafe"
-
-	"golang.org/x/text/unicode/norm"
 )
 
 const pdfHelper = "--edzet-pdfkit-import"
@@ -165,20 +162,7 @@ func pdf(ctx context.Context, data []byte) (string, error) {
 		}
 		return "", fmt.Errorf("PDFKit could not extract text. Check that the PDF is unlocked and contains selectable text.")
 	}
-	// PDFKit returns logical Unicode text with visual line breaks. Keep blank
-	// lines and page breaks, and normalize separators for the Markdown canvas.
-	value := strings.NewReplacer("\r\n", "\n", "\r", "\n", "\u2028", "\n", "\u2029", "\n\n", "\f", "\n\n").Replace(out.buffer.String())
-	var clean strings.Builder
-	for _, r := range value {
-		if r >= 0xfb50 && r <= 0xfdff || r >= 0xfe70 && r <= 0xfefc {
-			// PDF font maps may emit Arabic presentation glyphs. Restore
-			// standard Arabic letters without folding unrelated scripts.
-			clean.WriteString(norm.NFKC.String(string(r)))
-		} else {
-			clean.WriteRune(r)
-		}
-	}
-	return strings.TrimSpace(clean.String()) + "\n", nil
+	return out.buffer.String(), nil
 }
 
 func pdfAvailable() bool { return true }

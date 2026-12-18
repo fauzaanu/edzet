@@ -188,7 +188,7 @@ function elementHTML(deck: Deck, el: ResolvedElement, roles: ResolvedRoles, opti
     case 'image': {
       const validSrc = el.src && !validateAssetPath(el.src) ? el.src : ''
       const url = validSrc ? mediaURL(validSrc) : undefined
-      const fit = el.fit === 'cover' ? 'cover' : 'contain'
+      const fit = el.fit === 'cover' || el.fit === 'fill' ? el.fit : 'contain'
       const focus = safeFocus(el.focus, 'center')
       const frame = el.frame === 'circle' ? ' ez-frame-circle' : el.frame === 'rounded' ? ' ez-frame-rounded' : ''
       const imgStyle = `object-fit:${fit};object-position:${focus}`

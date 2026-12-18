@@ -4,12 +4,8 @@ package convert
 
 import (
 	"archive/zip"
-	"bufio"
-	"bytes"
 	"context"
-	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -54,71 +50,6 @@ func legacyDocument(ctx context.Context, extension string, data []byte) (string,
 		return "", fmt.Errorf("textutil returned no HTML for the %s document", extension)
 	}
 	return htmlMarkdown(out.buffer.Bytes())
-}
-
-// writeSource writes the document textutil will read to an owner-only file.
-func writeSource(source string, data []byte, parts map[string]*zip.File) error {
-	file, err := os.OpenFile(source, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-	if err != nil {
-		return err
-	}
-	if parts == nil {
-		_, err = file.Write(data)
-	} else {
-		// Rebuild from verified entries so textutil reads the same names and
-		// bytes we validated, including when local ZIP headers disagree.
-		buffered := bufio.NewWriterSize(file, 64<<10)
-		if err = writeVerifiedODT(buffered, parts); err == nil {
-			err = buffered.Flush()
-		}
-	}
-	return errors.Join(err, file.Close())
-}
-
-// writeVerifiedODT streams the verified entries to dst as a new archive.
-// Entries are stored, not deflated: textutil reads the file once and it is
-// then deleted, so compressing it again would only cost time.
-func writeVerifiedODT(dst io.Writer, parts map[string]*zip.File) error {
-	writer := zip.NewWriter(dst)
-	copyPart := func(entry *zip.File) error {
-		reader, err := entry.Open()
-		if err != nil {
-			return err
-		}
-		defer reader.Close()
-		target, err := writer.CreateHeader(&zip.FileHeader{Name: entry.Name, Method: zip.Store})
-		if err != nil {
-			return err
-		}
-		size, err := io.Copy(target, io.LimitReader(reader, int64(entry.UncompressedSize64)+1))
-		if err != nil || uint64(size) != entry.UncompressedSize64 {
-			return fmt.Errorf("invalid expanded ODT archive entry")
-		}
-		return nil
-	}
-	if mimetype := parts["mimetype"]; mimetype != nil && mimetype.Mode().IsRegular() {
-		if err := copyPart(mimetype); err != nil {
-			return err
-		}
-	}
-	for name, entry := range parts {
-		if name == "mimetype" || entry.Mode().IsDir() {
-			continue
-		}
-		if err := copyPart(entry); err != nil {
-			return err
-		}
-	}
-	return writer.Close()
-}
-
-type limitedOutput struct{ buffer bytes.Buffer }
-
-func (out *limitedOutput) Write(data []byte) (int, error) {
-	if out.buffer.Len()+len(data) > MaxSourceBytes {
-		return 0, fmt.Errorf("native conversion output exceeds 16 MiB")
-	}
-	return out.buffer.Write(data)
 }
 
 func legacyAvailable(ext string) bool { return true }

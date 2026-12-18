@@ -79,6 +79,9 @@ func (w *Workspace) ImportDocumentBytesInProject(ctx context.Context, projectID,
 	}
 	limit := sourceLimit(filename)
 	if limit == 0 {
+		if needsOffice(filename) {
+			return model.Document{}, invalid("install LibreOffice to import this file, or save it as PPTX or XLSX first")
+		}
 		return model.Document{}, invalid("unsupported or unavailable import format")
 	}
 	if len(dataBase64) > base64.StdEncoding.EncodedLen(int(limit)) {

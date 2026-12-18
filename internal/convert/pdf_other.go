@@ -10,10 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"time"
-
-	"golang.org/x/text/unicode/norm"
 )
 
 // pdf extracts text with Poppler's pdftotext when it is installed. macOS
@@ -52,22 +49,7 @@ func pdf(ctx context.Context, data []byte) (string, error) {
 		}
 		return "", fmt.Errorf("pdftotext could not extract text. Check that the PDF is unlocked and contains selectable text")
 	}
-	return pdfText(out.buffer.String()), nil
-}
-
-// pdfText keeps blank lines and page breaks and restores standard Arabic
-// letters from presentation glyphs that PDF font maps may emit.
-func pdfText(value string) string {
-	value = strings.NewReplacer("\r\n", "\n", "\r", "\n", " ", "\n", " ", "\n\n", "\f", "\n\n").Replace(value)
-	var clean strings.Builder
-	for _, r := range value {
-		if r >= 0xfb50 && r <= 0xfdff || r >= 0xfe70 && r <= 0xfefc {
-			clean.WriteString(norm.NFKC.String(string(r)))
-		} else {
-			clean.WriteRune(r)
-		}
-	}
-	return strings.TrimSpace(clean.String()) + "\n"
+	return out.buffer.String(), nil
 }
 
 func findPDFToText() string {

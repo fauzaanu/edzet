@@ -24,8 +24,12 @@ const (
 
 // xlsxBudget counts uncompressed bytes and keeps the first limit broken.
 type xlsxBudget struct {
-	totalBytes int64
-	err        error
+	totalBytes   int64
+	cellBytes    int64
+	formulaBytes int64
+	columnWidths int
+	cells        int
+	err          error
 }
 
 type xlsxPart struct {
@@ -56,7 +60,7 @@ func (p *xlsxPart) Read(b []byte) (int, error) {
 // ReadXLSX reads the sheets, cell values, formulas and basic formatting of an
 // XLSX workbook: column widths, row heights, frozen panes, right-to-left
 // sheets, bold, italic, underline, colors, fills, alignment, wrap and number
-// formats. Shared formulas keep their cached values.
+// formats. It also maps supported print settings, rules and charts.
 func ReadXLSX(data []byte) (*Workbook, error) {
 	archive, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
@@ -91,6 +95,14 @@ func ReadXLSX(data []byte) (*Workbook, error) {
 	}
 
 	var book struct {
+		Properties struct {
+			Date1904 string `xml:"date1904,attr"`
+		} `xml:"workbookPr"`
+		Names []struct {
+			Name  string `xml:"name,attr"`
+			Local string `xml:"localSheetId,attr"`
+			Text  string `xml:",chardata"`
+		} `xml:"definedNames>definedName"`
 		Views struct {
 			View []struct {
 				ActiveTab int `xml:"activeTab,attr"`
@@ -129,7 +141,7 @@ func ReadXLSX(data []byte) (*Workbook, error) {
 	if err != nil {
 		return nil, err
 	}
-	styles := readStyles(files["xl/styles.xml"] != nil, func() (io.ReadCloser, error) { return open("xl/styles.xml") })
+	styles, differential := readStyles(files["xl/styles.xml"] != nil, func() (io.ReadCloser, error) { return open("xl/styles.xml") })
 	// Unreadable styles are only dropped, but a broken limit still fails.
 	if budget.err != nil {
 		return nil, budget.err
@@ -137,7 +149,7 @@ func ReadXLSX(data []byte) (*Workbook, error) {
 
 	wb := &Workbook{}
 	names := map[string]bool{}
-	cells := 0
+	importer := xlsxImporter{shared: shared, styles: styles, differential: differential, date1904: xlsxTrue(book.Properties.Date1904), budget: budget}
 	if len(book.Sheets.Sheet) > MaxSheets {
 		return nil, fmt.Errorf("the XLSX file has more than %d sheets", MaxSheets)
 	}
@@ -151,17 +163,30 @@ func ReadXLSX(data []byte) (*Workbook, error) {
 		if err != nil {
 			return nil, err
 		}
-		err = readSheet(reader, sheet, shared, styles, &cells)
+		var drawing string
+		err = importer.readSheet(reader, sheet, &drawing)
 		reader.Close()
 		if err != nil {
 			return nil, fmt.Errorf("sheet %q: %w", entry.Name, err)
+		}
+		if drawing != "" {
+			readCharts(sheet, target, drawing, decode)
+			if budget.err != nil {
+				return nil, budget.err
+			}
 		}
 		wb.Sheets = append(wb.Sheets, sheet)
 	}
 	if len(wb.Sheets) == 0 {
 		return nil, fmt.Errorf("the XLSX file has no sheets")
 	}
-	if len(book.Views.View) > 0 && book.Views.View[0].ActiveTab < len(wb.Sheets) {
+	for _, n := range book.Names {
+		i, err := strconv.Atoi(n.Local)
+		if n.Name == "_xlnm.Print_Titles" && err == nil && i >= 0 && i < len(wb.Sheets) {
+			readPrintTitles(wb.Sheets[i], n.Text)
+		}
+	}
+	if len(book.Views.View) > 0 && book.Views.View[0].ActiveTab >= 0 && book.Views.View[0].ActiveTab < len(wb.Sheets) {
 		wb.Active = book.Views.View[0].ActiveTab
 	}
 	return wb, nil
@@ -221,19 +246,30 @@ func readSharedStrings(present bool, open func() (io.ReadCloser, error)) ([]stri
 }
 
 // readStyles maps each cell format index to an Edzet style.
-func readStyles(present bool, open func() (io.ReadCloser, error)) []Style {
+func readStyles(present bool, open func() (io.ReadCloser, error)) ([]Style, []Style) {
 	if !present {
-		return nil
+		return nil, nil
 	}
 	reader, err := open()
 	if err != nil {
-		return nil
+		return nil, nil
 	}
 	defer reader.Close()
 	type color struct {
 		RGB string `xml:"rgb,attr"`
 	}
+	type toggle struct {
+		Val string `xml:"val,attr"`
+	}
+	enabled := func(t *toggle) bool { return t != nil && t.Val != "0" && t.Val != "false" && t.Val != "none" }
 	var sheet struct {
+		Differential []struct {
+			Bg     *color  `xml:"fill>patternFill>bgColor"`
+			Fg     *color  `xml:"fill>patternFill>fgColor"`
+			Color  *color  `xml:"font>color"`
+			Bold   *toggle `xml:"font>b"`
+			Italic *toggle `xml:"font>i"`
+		} `xml:"dxfs>dxf"`
 		NumFmts struct {
 			Items []struct {
 				ID   int    `xml:"numFmtId,attr"`
@@ -242,10 +278,10 @@ func readStyles(present bool, open func() (io.ReadCloser, error)) []Style {
 		} `xml:"numFmts"`
 		Fonts struct {
 			Items []struct {
-				B     *struct{} `xml:"b"`
-				I     *struct{} `xml:"i"`
-				U     *struct{} `xml:"u"`
-				Color *color    `xml:"color"`
+				B     *toggle `xml:"b"`
+				I     *toggle `xml:"i"`
+				U     *toggle `xml:"u"`
+				Color *color  `xml:"color"`
 			} `xml:"font"`
 		} `xml:"fonts"`
 		Fills struct {
@@ -286,7 +322,7 @@ func readStyles(present bool, open func() (io.ReadCloser, error)) []Style {
 		} `xml:"cellXfs"`
 	}
 	if xml.NewDecoder(reader).Decode(&sheet) != nil {
-		return nil
+		return nil, nil
 	}
 	codes := map[int]string{}
 	for _, item := range sheet.NumFmts.Items {
@@ -314,7 +350,7 @@ func readStyles(present bool, open func() (io.ReadCloser, error)) []Style {
 		var style Style
 		if xf.FontID > 0 && xf.FontID < len(sheet.Fonts.Items) {
 			font := sheet.Fonts.Items[xf.FontID]
-			style.Bold, style.Italic, style.Underline = font.B != nil, font.I != nil, font.U != nil
+			style.Bold, style.Italic, style.Underline = enabled(font.B), enabled(font.I), enabled(font.U)
 			if c := rgb(font.Color); c != "#000000" {
 				style.Color = c
 			}
@@ -341,7 +377,14 @@ func readStyles(present bool, open func() (io.ReadCloser, error)) []Style {
 		applyNumberFormat(&style, xf.NumFmtID, codes[xf.NumFmtID])
 		result[i] = style
 	}
-	return result
+	diff := make([]Style, len(sheet.Differential))
+	for i, d := range sheet.Differential {
+		diff[i] = Style{Color: rgb(d.Color), Bold: enabled(d.Bold), Italic: enabled(d.Italic), Fill: rgb(d.Bg)}
+		if diff[i].Fill == "" {
+			diff[i].Fill = rgb(d.Fg)
+		}
+	}
+	return result, diff
 }
 
 // applyNumberFormat maps an XLSX number format to the closest Edzet format.
@@ -359,8 +402,11 @@ func applyNumberFormat(style *Style, id int, code string) {
 		return &n
 	}
 	switch {
-	case id >= 14 && id <= 22 || id >= 45 && id <= 47:
+	case id >= 14 && id <= 17 || id == 22:
 		style.Format = "date"
+	case id >= 18 && id <= 21 || id >= 45 && id <= 47:
+		// Times and durations have no date epoch. Preserve the serial.
+		style.Format = "number"
 	case id == 9 || id == 10:
 		style.Format = "percent"
 		style.Decimals = decimals(map[int]string{9: "0%", 10: "0.00%"}[id])
@@ -388,8 +434,20 @@ func applyNumberFormat(style *Style, id int, code string) {
 	}
 }
 
-func readSheet(reader io.Reader, sheet *Sheet, shared []string, styles []Style, total *int) error {
+type xlsxImporter struct {
+	shared               []string
+	styles, differential []Style
+	date1904             bool
+	budget               *xlsxBudget
+}
+
+func (imp xlsxImporter) readSheet(reader io.Reader, sheet *Sheet, drawing *string) error {
+	budget, styles := imp.budget, imp.styles
 	decoder := xml.NewDecoder(reader)
+	sharedFormulas := map[int]xlsxSharedFormula{}
+	formulaID := -1
+	var formulaRange string
+	var conditionalRange string
 	var (
 		ref, kind, formula, value string
 		style                     int
@@ -419,25 +477,51 @@ func readSheet(reader io.Reader, sheet *Sheet, shared []string, styles []Style, 
 		switch t := token.(type) {
 		case xml.StartElement:
 			switch t.Name.Local {
+			case "pageSetUpPr":
+				sheet.Print.FitWidth = xlsxTrue(attr(t, "fitToPage"))
+			case "pageSetup":
+				if w := attr(t, "fitToWidth"); w != "" && w != "1" {
+					sheet.Print.FitWidth = false
+				}
+			case "drawing":
+				*drawing = attr(t, "id")
+			case "conditionalFormatting":
+				conditionalRange = attr(t, "sqref")
+			case "cfRule":
+				if err := readConditional(decoder, t, sheet, conditionalRange, imp.differential); err != nil {
+					return err
+				}
+			case "dataValidation":
+				if err := readValidation(decoder, t, sheet); err != nil {
+					return err
+				}
 			case "sheetView":
-				if v := attr(t, "rightToLeft"); v == "1" || v == "true" {
+				if xlsxTrue(attr(t, "rightToLeft")) {
 					sheet.RTL = true
 				}
 			case "pane":
 				if attr(t, "state") == "frozen" || attr(t, "state") == "frozenSplit" {
 					x, _ := strconv.ParseFloat(attr(t, "xSplit"), 64)
 					y, _ := strconv.ParseFloat(attr(t, "ySplit"), 64)
-					sheet.Freeze = Freeze{Rows: int(y), Cols: int(x)}
+					// Frozen rows and columns are rendered eagerly by the grid.
+					if x >= 0 && x <= 128 && y >= 0 && y <= 128 && math.Trunc(x) == x && math.Trunc(y) == y {
+						sheet.Freeze = Freeze{Rows: int(y), Cols: int(x)}
+					}
 				}
 			case "col":
 				lo, _ := strconv.Atoi(attr(t, "min"))
 				hi, _ := strconv.Atoi(attr(t, "max"))
 				width, err := strconv.ParseFloat(attr(t, "width"), 64)
-				if err == nil && lo >= 1 && hi >= lo && attr(t, "customWidth") != "0" && hi-lo < 256 {
+				custom := attr(t, "customWidth")
+				if err == nil && lo >= 1 && hi >= lo && hi <= MaxColumns && width > 0 && width <= 255 && (custom == "" || xlsxTrue(custom)) {
+					budget.columnWidths += hi - lo + 1
+					if budget.columnWidths > MaxSheets*MaxColumns {
+						return fmt.Errorf("too many column widths")
+					}
 					if sheet.Cols == nil {
 						sheet.Cols = map[string]int{}
 					}
-					for c := lo; c <= hi && c <= MaxColumns; c++ {
+					for c := lo; c <= hi; c++ {
 						sheet.Cols[ColumnName(c-1)] = int(math.Round(width * 7))
 					}
 				}
@@ -446,7 +530,7 @@ func readSheet(reader io.Reader, sheet *Sheet, shared []string, styles []Style, 
 					nextRow = r - 1
 				}
 				nextCol = 0
-				if ht, err := strconv.ParseFloat(attr(t, "ht"), 64); err == nil && attr(t, "customHeight") == "1" {
+				if ht, err := strconv.ParseFloat(attr(t, "ht"), 64); err == nil && ht > 0 && ht <= 409 && nextRow < MaxRows && xlsxTrue(attr(t, "customHeight")) {
 					if sheet.Rows == nil {
 						sheet.Rows = map[string]int{}
 					}
@@ -454,6 +538,11 @@ func readSheet(reader io.Reader, sheet *Sheet, shared []string, styles []Style, 
 				}
 			case "c":
 				inCell, hasFormula = true, false
+				formulaID, formulaRange = -1, ""
+				budget.cells++
+				if budget.cells > MaxImportCells {
+					return fmt.Errorf("more than %d cells", MaxImportCells)
+				}
 				ref, kind, formula, value = attr(t, "r"), attr(t, "t"), "", ""
 				if ref == "" {
 					ref = Cell{nextRow, nextCol}.String()
@@ -464,12 +553,19 @@ func readSheet(reader io.Reader, sheet *Sheet, shared []string, styles []Style, 
 				inValue = inCell
 			case "f":
 				inF = inCell
-				hasFormula = inCell && attr(t, "t") != "shared" || attr(t, "ref") != ""
+				hasFormula = inCell
+				if attr(t, "t") == "shared" {
+					if id, err := strconv.Atoi(attr(t, "si")); err == nil {
+						formulaID, formulaRange = id, attr(t, "ref")
+					}
+				}
 			case "is":
 				inInline = inCell
 			}
 		case xml.EndElement:
 			switch t.Name.Local {
+			case "conditionalFormatting":
+				conditionalRange = ""
 			case "v":
 				inValue = false
 			case "f":
@@ -483,23 +579,45 @@ func readSheet(reader io.Reader, sheet *Sheet, shared []string, styles []Style, 
 					continue
 				}
 				nextRow, nextCol = cell.Row, cell.Col+1
-				raw := cellInput(kind, value, inline.String(), formula, hasFormula, shared)
+				if formulaID >= 0 {
+					if formula != "" {
+						if r, err := ParseRange(formulaRange); err == nil && r.Contains(cell) {
+							sharedFormulas[formulaID] = xlsxSharedFormula{cell, r, formula}
+						}
+					} else if f, ok := sharedFormulas[formulaID]; ok && f.area.Contains(cell) {
+						// Charge failed translations too. An unsupported leader may
+						// otherwise be reparsed millions of times without emitting text.
+						budget.formulaBytes += int64(len(f.source))
+						if budget.formulaBytes > maxXLSXTotal {
+							return fmt.Errorf("shared formulas exceed %d MiB", maxXLSXTotal>>20)
+						}
+						formula = f.shift(cell)
+					}
+				}
+				raw := cellInput(kind, value, inline.String(), formula, hasFormula, imp.shared)
 				if style > 0 && style < len(styles) && styles[style] != (Style{}) {
 					if sheet.Styles == nil {
 						sheet.Styles = map[string]Style{}
 					}
 					sheet.Styles[cell.String()] = styles[style]
 					if styles[style].Format == "date" && raw != "" && !IsFormula(raw) {
-						if n, err := strconv.ParseFloat(raw, 64); err == nil && n > 0 && n < 2958466 {
-							raw = SerialDate(n)
+						if n, err := strconv.ParseFloat(raw, 64); err == nil {
+							if imp.date1904 {
+								n += 1462
+								raw = NumberText(n)
+							}
+							if n >= minDateSerial && n < maxDateSerial && math.Trunc(n) == n {
+								raw = SerialDate(n)
+							}
 						}
 					}
 				}
 				if raw == "" {
 					continue
 				}
-				if *total++; *total > MaxImportCells {
-					return fmt.Errorf("more than %d cells", MaxImportCells)
+				budget.cellBytes += int64(len(raw))
+				if budget.cellBytes > maxXLSXTotal {
+					return fmt.Errorf("expanded cell text exceeds %d MiB", maxXLSXTotal>>20)
 				}
 				sheet.Cells[cell.String()] = raw
 			}
@@ -519,7 +637,13 @@ func readSheet(reader io.Reader, sheet *Sheet, shared []string, styles []Style, 
 // cellInput turns an XLSX cell into raw Edzet input.
 func cellInput(kind, value, inline, formula string, hasFormula bool, shared []string) string {
 	if hasFormula && strings.TrimSpace(formula) != "" {
-		return "=" + strings.TrimPrefix(formula, "=")
+		// Calc emits these constant functions for Boolean cells. Both
+		// Edzet engines accept the equivalent bare Boolean in a formula.
+		expression := strings.TrimPrefix(formula, "=")
+		if strings.EqualFold(expression, "TRUE()") || strings.EqualFold(expression, "FALSE()") {
+			expression = strings.TrimSuffix(expression, "()")
+		}
+		return "=" + expression
 	}
 	var text string
 	switch kind {
@@ -534,7 +658,7 @@ func cellInput(kind, value, inline, formula string, hasFormula bool, shared []st
 	case "str":
 		text = value
 	case "b":
-		if strings.TrimSpace(value) == "1" {
+		if xlsxTrue(strings.TrimSpace(value)) {
 			return "TRUE"
 		}
 		return "FALSE"

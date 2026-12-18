@@ -36,6 +36,7 @@ class Workspace {
   switching = $state(false)
   error = $state('')
   importError = $state('')
+  importNoticeId = $state('')
   /** Counts vault media changes, so open views can reload images. */
   mediaRevision = $state(0)
   private refreshId = 0
@@ -304,6 +305,7 @@ class Workspace {
     try {
       if (!await editor.flush()) return
       const id = await workspace.ImportProjectFile(project, source.key)
+      this.importNoticeId = id
       this.imported[source.key] = id
       try { localStorage.setItem('edzet.import.' + source.key, id) } catch { /* Session only. */ }
       await this.refresh()
@@ -341,6 +343,7 @@ class Workspace {
         }
       }
       if (!imported || !await editor.open(imported.id)) return false
+      this.importNoticeId = imported.id
       workspaceMode.set(modeForKind(imported.kind))
       await this.refresh()
       return true

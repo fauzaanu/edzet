@@ -188,6 +188,9 @@ func TestXLSXRoundTrip(t *testing.T) {
 			t.Errorf("%s = %q, want %q", ref, first.Cells[ref], want)
 		}
 	}
+	if first.Print != wb.Sheets[0].Print {
+		t.Fatalf("print settings lost: %+v", first.Print)
+	}
 	if first.Freeze != (Freeze{Rows: 1}) || first.Cols["A"] != 140 || first.Rows["1"] != 28 {
 		t.Fatalf("layout = %+v %v %v", first.Freeze, first.Cols, first.Rows)
 	}
@@ -221,7 +224,7 @@ func TestReadXLSXSharedStringsAndFormulas(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]string{"A1": "plain", "B1": "rich text", "A2": "3", "B2": "=A2*2", "A3": "4", "B3": "8", "C3": "0.1"}
+	want := map[string]string{"A1": "plain", "B1": "rich text", "A2": "3", "B2": "=A2*2", "A3": "4", "B3": "=A3*2", "C3": "0.1"}
 	if !reflect.DeepEqual(wb.Sheets[0].Cells, want) || !wb.Sheets[0].RTL {
 		t.Fatalf("cells = %#v rtl=%v", wb.Sheets[0].Cells, wb.Sheets[0].RTL)
 	}

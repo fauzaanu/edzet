@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"time"
@@ -209,6 +210,8 @@ func slideBackgroundCSS(theme presentations.Theme, roles presentations.ResolvedR
 	}
 }
 
+var slideFocus = regexp.MustCompile(`^(?:center|top|bottom|left|right|[0-9]{1,3}%)(?: (?:center|top|bottom|left|right|[0-9]{1,3}%))?$`)
+
 func renderElementHTML(b *strings.Builder, el presentations.Element, theme presentations.Theme, roles presentations.ResolvedRoles, headingFont, bodyFont, assetsDir string) {
 	style := fmt.Sprintf("left:%.1fpx;top:%.1fpx;width:%.1fpx;height:%.1fpx;", el.X, el.Y, el.W, el.H)
 	if el.Opacity > 0 && el.Opacity < 1 {
@@ -228,25 +231,6 @@ func renderElementHTML(b *strings.Builder, el presentations.Element, theme prese
 	}
 
 	switch el.Type {
-	case presentations.ElementShape:
-		fill := roles.SurfaceAlt
-		if el.Style != nil && el.Style.Fill != "" {
-			fill = presentations.ResolveColor(theme, roles, el.Style.Fill, roles.SurfaceAlt)
-		}
-		style += fmt.Sprintf("background:%s;", fill)
-		if el.Style != nil && el.Style.Stroke != "" {
-			stroke := presentations.ResolveColor(theme, roles, el.Style.Stroke, roles.Muted)
-			sw := el.Style.StrokeWidth
-			if sw <= 0 {
-				sw = 1
-			}
-			style += fmt.Sprintf("border:%.1fpx solid %s;", sw, stroke)
-		}
-		if el.Shape == "ellipse" {
-			style += "border-radius:9999px;"
-		}
-		fmt.Fprintf(b, `<div class="el el-shape" style="%s"></div>`+"\n", style)
-
 	case presentations.ElementLine:
 		stroke := roles.Muted
 		sw := 2.0
@@ -268,11 +252,15 @@ func renderElementHTML(b *strings.Builder, el presentations.Element, theme prese
 		}
 		if dataURI, ok := readAssetDataURI(assetsDir, el.Src); ok {
 			fit := "cover"
-			if el.Fit == "contain" {
-				fit = "contain"
+			if el.Fit == "contain" || el.Fit == "fill" {
+				fit = el.Fit
 			}
-			fmt.Fprintf(b, `<div class="el el-image" style="%s"><img src="%s" alt="%s" style="width:100%%;height:100%%;object-fit:%s;display:block;"></div>`+"\n",
-				style, dataURI, html.EscapeString(el.Alt), fit)
+			focus := "center"
+			if slideFocus.MatchString(el.Focus) {
+				focus = el.Focus
+			}
+			fmt.Fprintf(b, `<div class="el el-image" style="%s"><img src="%s" alt="%s" style="width:100%%;height:100%%;object-fit:%s;object-position:%s;display:block;"></div>`+"\n",
+				style, dataURI, html.EscapeString(el.Alt), fit, focus)
 		} else {
 			fmt.Fprintf(b, `<div class="el el-image" style="%sbackground:%s;display:flex;align-items:center;justify-content:center;color:%s;font-size:14px;">%s</div>`+"\n",
 				style, roles.SurfaceAlt, roles.Muted, html.EscapeString(el.Alt))
@@ -313,6 +301,29 @@ func renderElementHTML(b *strings.Builder, el presentations.Element, theme prese
 		b.WriteString(html.EscapeString(label))
 		b.WriteString("</div>\n")
 
+	case presentations.ElementShape:
+		fill := roles.SurfaceAlt
+		if el.Style != nil && el.Style.Fill != "" {
+			fill = presentations.ResolveColor(theme, roles, el.Style.Fill, roles.SurfaceAlt)
+		}
+		style += fmt.Sprintf("background:%s;", fill)
+		if el.Style != nil && el.Style.Stroke != "" {
+			stroke := presentations.ResolveColor(theme, roles, el.Style.Stroke, roles.Muted)
+			sw := el.Style.StrokeWidth
+			if sw <= 0 {
+				sw = 1
+			}
+			style += fmt.Sprintf("border:%.1fpx solid %s;", sw, stroke)
+		}
+		if el.Shape == "ellipse" {
+			style += "border-radius:9999px;"
+		}
+		if el.Text == "" {
+			fmt.Fprintf(b, `<div class="el el-shape" style="%s"></div>`+"\n", style)
+			return
+		}
+		style += "display:flex;align-items:center;justify-content:center;"
+		fallthrough
 	case presentations.ElementText:
 		color := roles.OnSurface
 		fontSize := 22.0
@@ -334,10 +345,13 @@ func renderElementHTML(b *strings.Builder, el presentations.Element, theme prese
 				weight = "700"
 				fontFam = headingFont
 			}
+			if pptFont.MatchString(el.Style.FontFamily) {
+				fontFam = "'" + el.Style.FontFamily + "', " + fontFam
+			}
 			if el.Style.Italic {
 				italic = "italic"
 			}
-			if el.Style.Fill != "" {
+			if el.Type == presentations.ElementText && el.Style.Fill != "" {
 				fill := presentations.ResolveColor(theme, roles, el.Style.Fill, "transparent")
 				style += fmt.Sprintf("background:%s;padding:12px;", fill)
 			}
@@ -347,7 +361,7 @@ func renderElementHTML(b *strings.Builder, el presentations.Element, theme prese
 			lineH = 1.65
 		}
 		style += fmt.Sprintf("color:%s;font-size:%.1fpx;text-align:%s;font-family:%s;font-weight:%s;font-style:%s;line-height:%.2f;",
-			color, fontSize, align, fontFam, weight, italic, lineH)
+			color, fontSize, align, html.EscapeString(fontFam), weight, italic, lineH)
 		fmt.Fprintf(b, `<div class="el el-text" dir="auto" style="%s">%s</div>`+"\n", style, renderSlideTextHTML(el.Text))
 	}
 }

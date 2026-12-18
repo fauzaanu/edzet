@@ -168,6 +168,10 @@ test('renderSlide renders v2 gradients, scrims, icons, chart palette, and reject
   assert.ok(htmlImg.includes('ez-bg-scrim'))
   assert.ok(htmlImg.includes('opacity:0.45'))
 
+  imgSlide.elements = [{ id: 'stretched', type: 'image', src: 'assets/photo.png', fit: 'fill', x: 10, y: 10, w: 300, h: 100 }]
+  const stretched = renderMod.renderSlide(deck, imgSlide, { mediaURL: src => `/media/${src}` })
+  assert.ok(stretched.includes('object-fit:fill;'))
+
   // Malicious URL rejected in background image
   const evilSlide: Slide = {
     id: 'evil', layout: 'blank', notes: '', elements: [],
