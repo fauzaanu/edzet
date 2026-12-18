@@ -130,7 +130,7 @@ func decodeDrawingPart(open xlsxOpen, name string, value any) (map[string]bool, 
 	return tokens.features, nil
 }
 
-func readDrawings(open xlsxOpen, owner, id string, sheet *Sheet, report *XLSXReport) error {
+func readDrawings(open xlsxOpen, owner, id string, sheet *Sheet, sources []xlsxSourceSheet, report *XLSXReport) error {
 	targets, err := drawingRelationships(open, owner, "drawing")
 	if err != nil {
 		return err
@@ -201,11 +201,19 @@ func readDrawings(open xlsxOpen, owner, id string, sheet *Sheet, report *XLSXRep
 		if source.Title.Formula != "" {
 			features["linkedTitle"] = true
 		}
-		if err := source.bind(&chart, sheet.Name, features, combo); err != nil {
+		data, err := source.sourceSheet(sources)
+		if err != nil {
 			report.loss(sheet.Name, id, "binding", err.Error())
 			continue
 		}
-		source.bindPoints(&chart, sheet, features)
+		if data.sheet != sheet {
+			chart.SourceSheet = data.sheet.Name
+		}
+		if err := source.bind(&chart, data.name, features, combo); err != nil {
+			report.loss(sheet.Name, id, "binding", err.Error())
+			continue
+		}
+		source.bindPoints(&chart, data.sheet, data.name, features)
 		source.bindScale(&chart, features)
 		if err := ValidateChart(chart); err != nil {
 			report.loss(sheet.Name, id, "invalid_chart", err.Error())
@@ -232,7 +240,7 @@ func sortedFeatures(features map[string]bool) []string {
 func chartFormula(formula, sheet string) (Range, error) {
 	name, ref, err := SplitSheetRef(formula)
 	if err != nil || !strings.EqualFold(name, sheet) {
-		return Range{}, fmt.Errorf("chart requires a local sheet cell reference")
+		return Range{}, fmt.Errorf("chart roles must reference the same worksheet in this workbook")
 	}
 	r, err := ParseRange(ref)
 	if err != nil || r.Cols() != 1 {
@@ -509,8 +517,9 @@ func checkXLSXStackSources(wb *Workbook, report *XLSXReport) {
 			if !area && c.Stacking != "percent" {
 				continue
 			}
+			data := xlsxChartSource(wb, sheet, c)
 			r, cols, err := parseChartSource(c.Range)
-			if err != nil || len(cols) < 3 {
+			if data == nil || err != nil || len(cols) < 3 {
 				continue
 			}
 			axes := map[int]int{}
@@ -530,7 +539,7 @@ func checkXLSXStackSources(wb *Workbook, report *XLSXReport) {
 				budget -= len(axes)
 				var signs stackSigns
 				for col, axis := range axes {
-					raw := sheet.Cells[Cell{row, col}.String()]
+					raw := data.Cells[Cell{row, col}.String()]
 					if IsFormula(raw) {
 						uncertain = true
 						continue

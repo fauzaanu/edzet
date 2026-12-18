@@ -106,7 +106,11 @@ func writeDrawings(z *zip.Writer, wb *Workbook, index int, types *strings.Builde
 			return err
 		}
 		out := bufio.NewWriter(&chartPartWriter{dst: file, remaining: maxChartXML, budget: budget})
-		writeChartXML(out, sheet.Name, c, p, style)
+		source := sheet.Name
+		if c.SourceSheet != "" {
+			source = p.SourceSheet
+		}
+		writeChartXML(out, source, c, p, style)
 		if err := out.Flush(); err != nil {
 			return err
 		}

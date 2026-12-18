@@ -67,7 +67,7 @@ func writePointColors(out *bufio.Writer, c Chart, p *ChartPreview, i int, colors
 
 // Bind colors by category so edits and sorting keep a label's appearance.
 // Never trust point cache text or evaluate a formula during workbook import.
-func (src xlsxChart) bindPoints(c *Chart, sheet *Sheet, features map[string]bool) {
+func (src xlsxChart) bindPoints(c *Chart, sheet *Sheet, originalName string, features map[string]bool) {
 	if !features["dPt"] {
 		return
 	}
@@ -102,7 +102,7 @@ func (src xlsxChart) bindPoints(c *Chart, sheet *Sheet, features map[string]bool
 			if len(series.Points) == 0 {
 				continue
 			}
-			rng, err := chartFormula(series.Values, sheet.Name)
+			rng, err := chartFormula(series.Values, originalName)
 			if err != nil {
 				return
 			}

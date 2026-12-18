@@ -11,6 +11,7 @@ Neither Python package ships with Edzet.
 | `xlsx_charts.xlsx` | Three two-cell anchors with offsets, mixed-script sheet and categories, quoted apostrophe, grouped columns, lines and pie. The openpyxl ChartSpace reader verifies native style IDs 1, 17 and 48. After changing B2 to 20, the exported B5 formula cache equals 12. The missing point at B4 stays absent. The checker also verifies a new one-cell combo chart, axis titles, independent scales, RGB overrides, linear trends and fixed error amounts. |
 | `xlsx_office.xlsx` | Ten editable charts through both readers. Includes one combo, stacked and percentage variants of columns, horizontal bars, lines and areas, and a single-ring doughnut. |
 | `xlsx_xy.xlsx` | openpyxl generated the scatter and bubble charts. Separate X columns preserve irregular order. The checker verifies straight and smooth connections, marker visibility, numeric axis titles, bubble area encoding and cache values. |
+| `xlsx_cross_sheet.xlsx` | The first worksheet holds two drawings with conflicting local data. All column and scatter roles reference a later RTL worksheet whose name contains an apostrophe. openpyxl checks the source formulas, cached formula result and point label. Go tests subsequent edits, missing worksheets, mixed references, external workbook references and domain checks. |
 | `xlsx_combo_stack.xlsx` | A primary stacked area shares a scale with an unstacked trend line. A second chart combines clustered columns and secondary stacked areas. openpyxl checks formulas and grouping. ElementTree checks the native axis links omitted by the high-level area reader. Go also checks nonadjacent interleaved areas on both axes, mixed signs, and unsupported unstacked combo bounds. |
 | `xlsx_scale.xlsx` | Native value bounds, category crossings, logarithmic base, major grid visibility and numeric labels on line, column, horizontal bar and area charts. The checker reads area axes using openpyxl’s NumericAxis and TextAxis XML readers because its high-level interface substitutes default axes. Go tests editing a value, refusing clipped exports and reporting imports that hide observations. |
 | `xlsx_colors.xlsx` | XlsxWriter point fills bind to January and March across four chart families. openpyxl checks the numeric source indexes across a blank in February. Go tests category reordering, duplicate labels, formulas, palette fills and nine themed chart types. |
@@ -31,7 +32,7 @@ scripts=agentdocs/issue-144/xlsx
 go test ./internal/spreadsheets -run 'XLSX|Sparkline' -count=1
 go run "$scripts/roundtrip.go" "$work/check.xlsx"
 "$work/env/bin/python" "$scripts/fixture.py" "$work/check.xlsx"
-for kind in office sparks xy disjoint elapsed colors scale combo_stack
+for kind in office sparks xy disjoint elapsed colors scale combo_stack cross_sheet
 do
   go run "$scripts/roundtrip.go" "$work/$kind.xlsx" "internal/spreadsheets/testdata/xlsx_$kind.xlsx"
   "$work/env/bin/python" "$scripts/$kind.py" "$work/$kind.xlsx"
@@ -50,7 +51,8 @@ with sheet, chart ID or sparkline cell, and detail. Callers must review
 losses before publishing converted files. Source formulas take precedence
 over third-party point caches. Category charts require ordered, distinct
 columns in one sheet with aligned data rows. XY series may select separate
-columns within the same row window. The import keeps one-cell and
+columns within the same row window. The common source sheet may differ
+from the drawing’s owner. All worksheets load before chart bindings resolve. The import keeps one-cell and
 two-cell anchor geometry in chart extension metadata. Built-in style IDs
 1 through 48 survive Edzet storage for re-export. Their rendered appearance
 depends on the destination workbook theme. Explicit Edzet palettes use
@@ -59,7 +61,7 @@ identifier so matching generated colors can be recognized on reimport.
 The importer treats colors equal to the palette as inherited. Formula-derived
 labels or weights may require a manual check of point overrides.
 
-Separate chart sheets, cross-sheet chart bindings, unsupported styling and
+Dedicated chart sheets, multiple source worksheets within a chart, unsupported styling and
 unknown extensions remain incomplete. The report flags recognized losses,
 including ambiguous point overrides, unsupported grouping, unbound axis titles, mixed-sign percentage
 conversions, extra pie series, linked sparkline limits and stepped-area conversion.

@@ -155,8 +155,9 @@ func checkXLSXScaleSources(wb *Workbook, report *XLSXReport) {
 			if s == nil || s.Min == nil && s.Max == nil && s.Crossing == nil && s.LogBase == 0 {
 				continue
 			}
+			data := xlsxChartSource(wb, sheet, *c)
 			r, cols, err := parseChartSource(c.Range)
-			if err != nil {
+			if data == nil || err != nil {
 				continue
 			}
 			if len(cols) > 1 {
@@ -171,7 +172,7 @@ func checkXLSXScaleSources(wb *Workbook, report *XLSXReport) {
 				}
 				budget -= len(cols)
 				for _, col := range cols {
-					raw := sheet.Cells[Cell{row, col}.String()]
+					raw := data.Cells[Cell{row, col}.String()]
 					if IsFormula(raw) {
 						unchecked = true
 						continue

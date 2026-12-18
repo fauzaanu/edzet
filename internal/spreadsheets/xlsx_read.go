@@ -189,6 +189,8 @@ func readXLSX(data []byte, report *XLSXReport) (*Workbook, error) {
 		wb.Sheets = append(wb.Sheets, NewSheet(uniqueSheetName(entry.Name, names, i), false))
 	}
 	cells := 0
+	drawings := make([]string, len(wb.Sheets))
+	var sources []xlsxSourceSheet
 	for i, entry := range book.Sheets.Sheet {
 		sheet := wb.Sheets[i]
 		target := targets[entry.ID]
@@ -203,16 +205,22 @@ func readXLSX(data []byte, report *XLSXReport) (*Workbook, error) {
 		if err != nil {
 			return nil, err
 		}
-		var drawing string
-		err = readSheet(reader, wb, sheet, shared, styles, &cells, &drawing, report)
+		err = readSheet(reader, wb, sheet, shared, styles, &cells, &drawings[i], report)
 		reader.Close()
 		if err != nil {
 			return nil, fmt.Errorf("sheet %q: %w", entry.Name, err)
 		}
-		if drawing != "" {
-			if err := readDrawings(open, target, drawing, sheet, report); err != nil {
-				return nil, fmt.Errorf("drawings on %q: %w", entry.Name, err)
-			}
+		sources = append(sources, xlsxSourceSheet{entry.Name, sheet})
+	}
+	// A chart on an earlier worksheet may need later cells for point keys
+	// and axis validation. Only follow drawings once every sheet is loaded.
+	for i, drawing := range drawings {
+		if drawing == "" {
+			continue
+		}
+		entry := book.Sheets.Sheet[i]
+		if err := readDrawings(open, targets[entry.ID], drawing, wb.Sheets[i], sources, report); err != nil {
+			return nil, fmt.Errorf("drawings on %q: %w", entry.Name, err)
 		}
 	}
 	if len(wb.Sheets) == 0 {
