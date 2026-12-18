@@ -16,6 +16,9 @@ export interface Border {
  * labels and the rest hold series.
  */
 export interface Chart {
+    "primaryTitle"?: string;
+    "secondaryTitle"?: string;
+    "series"?: ChartSeries[] | null;
     "schema"?: number;
     "headers"?: string;
     "description"?: string;
@@ -31,6 +34,12 @@ export interface Chart {
     "title"?: string;
 }
 
+export interface ChartAxes {
+    "primary"?: number[] | null;
+    "secondary"?: number[] | null;
+    "layers": ChartLayer[] | null;
+}
+
 export interface ChartDiagnostic {
     "ref": string;
     "reason": string;
@@ -44,11 +53,22 @@ export interface ChartField {
     "types": { [_ in string]?: number } | null;
 }
 
+export interface ChartLayer {
+    "column": string;
+    "mark"?: string;
+    "axis"?: string;
+    "color"?: string;
+    "trend"?: boolean;
+    "error"?: number;
+    "fit"?: LinearOverlay | null;
+}
+
 /**
  * ChartPreview is a bounded profile for tools. Its unexported drawing inputs
  * stay local to this revision and are never serialized with the workbook.
  */
 export interface ChartPreview {
+    "axes"?: ChartAxes | null;
     "range": string;
     "fingerprint": string;
     "summary": string;
@@ -64,6 +84,19 @@ export interface ChartPreview {
     "fields": ChartField[] | null;
     "diagnostics"?: ChartDiagnostic[] | null;
     "warnings"?: string[] | null;
+}
+
+/**
+ * ChartSeries is keyed by the source column so changing one mark leaves
+ * other units, labels and colors untouched.
+ */
+export interface ChartSeries {
+    "column": string;
+    "mark"?: string;
+    "axis"?: string;
+    "color"?: string;
+    "trend"?: boolean;
+    "error"?: number;
 }
 
 /**
@@ -84,6 +117,18 @@ export interface Conditional {
 export interface Freeze {
     "rows": number;
     "cols": number;
+}
+
+/**
+ * LinearOverlay records the observation count and fitted endpoints. Start
+ * and End are zero-based indexes in the original categories, including gaps.
+ */
+export interface LinearOverlay {
+    "count": number;
+    "start": number;
+    "end": number;
+    "first": number;
+    "last": number;
 }
 
 /**

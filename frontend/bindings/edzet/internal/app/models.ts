@@ -58,6 +58,9 @@ export interface ChartApplyRequest {
  * leaving a property alone from explicitly clearing its value.
  */
 export interface ChartChange {
+    "primaryTitle"?: string | null;
+    "secondaryTitle"?: string | null;
+    "series"?: SeriesPatch[] | null;
     "op": string;
     "chartId": string;
     "sourceId"?: string;
@@ -519,6 +522,16 @@ export interface RangeResult {
     "usedRange": string;
     "id": string;
     "version": number;
+}
+
+export interface SeriesPatch {
+    "column": string;
+    "mark"?: string | null;
+    "axis"?: string | null;
+    "color"?: string | null;
+    "trend"?: boolean | null;
+    "error"?: number | null;
+    "reset"?: boolean;
 }
 
 /**

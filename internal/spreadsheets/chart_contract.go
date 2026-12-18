@@ -62,21 +62,22 @@ func ValidateChart(c Chart) error {
 	default:
 		return fmt.Errorf("chart.headers must be auto, first or none")
 	}
-	for _, v := range []string{c.Title, c.Description} {
+	for _, v := range []string{c.Title, c.Description, c.PrimaryTitle, c.SecondaryTitle} {
 		if !utf8.ValidString(v) || utf8.RuneCountInString(v) > MaxCellText {
 			return fmt.Errorf("chart title and description must be valid UTF-8 up to %d characters", MaxCellText)
 		}
 	}
 	for k := range c.Extra {
 		switch k {
-		case "id", "type", "range", "title", "schema", "headers", "description", "legacy":
+		case "id", "type", "range", "title", "schema", "headers", "description", "legacy", "primaryTitle", "secondaryTitle", "series":
 			return fmt.Errorf("chart extension conflicts with %q", k)
 		}
 	}
-	if _, err := ParseRange(c.Range); err != nil {
+	r, err := ParseRange(c.Range)
+	if err != nil {
 		return fmt.Errorf("chart.range: %w", err)
 	}
-	return nil
+	return validateSeries(c, r)
 }
 
 func validateSheetCharts(sheet *Sheet) error {
@@ -89,6 +90,7 @@ func validateSheetCharts(sheet *Sheet) error {
 		// Deleting all source cells leaves a repairable card, never a new binding.
 		if c.Range == "#REF!" {
 			c.Range = "A1"
+			c.Series = nil
 		}
 		if err := ValidateChart(c); err != nil {
 			return fmt.Errorf("charts[%d]: %w", i, err)

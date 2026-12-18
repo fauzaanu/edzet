@@ -104,15 +104,18 @@ type Conditional struct {
 // Chart is an SVG chart drawn from a range: the first column (or row) holds
 // labels and the rest hold series.
 type Chart struct {
-	Schema      int            `json:"schema,omitempty" yaml:"schema,omitempty"`
-	Headers     string         `json:"headers,omitempty" yaml:"headers,omitempty"`
-	Description string         `json:"description,omitempty" yaml:"description,omitempty"`
-	Legacy      bool           `json:"legacy,omitempty" yaml:"legacy,omitempty"`
-	Extra       map[string]any `json:"extra,omitempty" yaml:",inline"`
-	ID          string         `json:"id" yaml:"id"`
-	Type        string         `json:"type" yaml:"type"` // column, line, pie
-	Range       string         `json:"range" yaml:"range"`
-	Title       string         `json:"title,omitempty" yaml:"title,omitempty"`
+	PrimaryTitle   string         `json:"primaryTitle,omitempty" yaml:"primaryTitle,omitempty"`
+	SecondaryTitle string         `json:"secondaryTitle,omitempty" yaml:"secondaryTitle,omitempty"`
+	Series         []ChartSeries  `json:"series,omitempty" yaml:"series,omitempty"`
+	Schema         int            `json:"schema,omitempty" yaml:"schema,omitempty"`
+	Headers        string         `json:"headers,omitempty" yaml:"headers,omitempty"`
+	Description    string         `json:"description,omitempty" yaml:"description,omitempty"`
+	Legacy         bool           `json:"legacy,omitempty" yaml:"legacy,omitempty"`
+	Extra          map[string]any `json:"extra,omitempty" yaml:",inline"`
+	ID             string         `json:"id" yaml:"id"`
+	Type           string         `json:"type" yaml:"type"` // column, line, pie
+	Range          string         `json:"range" yaml:"range"`
+	Title          string         `json:"title,omitempty" yaml:"title,omitempty"`
 }
 
 // NewWorkbook returns a workbook with one empty sheet.
@@ -254,6 +257,9 @@ func (w *Workbook) Clone() *Workbook {
 	for _, sheet := range w.Sheets {
 		copied := *sheet
 		copied.Charts = slices.Clone(sheet.Charts)
+		for i, c := range copied.Charts {
+			copied.Charts[i].Series = slices.Clone(c.Series)
+		}
 		copied.Cells = make(map[string]string, len(sheet.Cells))
 		for ref, value := range sheet.Cells {
 			copied.Cells[ref] = value

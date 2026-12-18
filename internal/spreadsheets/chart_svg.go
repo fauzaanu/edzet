@@ -120,7 +120,7 @@ func ChartSVG(chart Chart, p *ChartPreview) ([]byte, error) {
 	}
 	title := chart.Title
 	if title == "" {
-		title = map[string]string{"column": "Column", "bar": "Column", "line": "Line", "pie": "Pie"}[chart.Type] + " chart"
+		title = map[string]string{"column": "Column", "bar": "Column", "line": "Line", "pie": "Pie", "combo": "Combo"}[chart.Type] + " chart"
 	}
 	var s chartSVG
 	height := 460 + ((entries+1)/2)*24
@@ -129,6 +129,14 @@ func ChartSVG(chart Chart, p *ChartPreview) ([]byte, error) {
 	s.add(`<g text-anchor="middle"><text x="420" y="35" font-size="21" font-weight="600" unicode-bidi="plaintext">%s</text><text x="420" y="60">%s</text><text x="420" y="81" fill="#485969">%s<title>%s</title></text></g>`, svgLabel(title, "Chart", 36), svgText(p.Summary), svgText(exclusions), svgText(exclusionLocations(p)))
 	if chart.Type == "pie" {
 		s.pie(p)
+	} else if chart.Type == "combo" {
+		// Only validated overrides from the requested spec can reach SVG attributes.
+		resolved := *p
+		resolved.Warnings = nil
+		if err := resolved.prepareCombo(chart); err != nil {
+			return nil, err
+		}
+		s.combo(chart, &resolved)
 	} else {
 		s.cartesian(p)
 	}

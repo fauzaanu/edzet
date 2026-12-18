@@ -17,6 +17,7 @@ func ChartCapabilities() []ChartCapability {
 		{"column", "Column", "comparison", "grouped", []string{"category?", "value+"}},
 		{"line", "Line", "series", "categorical", []string{"category?", "value+"}},
 		{"pie", "Pie", "composition", "single", []string{"category?", "weight"}},
+		{"combo", "Combo", "mixed", "dual-axis", []string{"category?", "value+"}},
 	}
 }
 

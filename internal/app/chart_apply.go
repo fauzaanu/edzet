@@ -63,6 +63,15 @@ func chartResult(plan ChartPlan) ChartApplied {
 			if b == nil || a.Description != b.Description {
 				item.Fields = append(item.Fields, "description")
 			}
+			if b == nil && len(a.Series) > 0 || b != nil && !slices.Equal(a.Series, b.Series) {
+				item.Fields = append(item.Fields, "series")
+			}
+			if b == nil && a.PrimaryTitle != "" || b != nil && a.PrimaryTitle != b.PrimaryTitle {
+				item.Fields = append(item.Fields, "primaryTitle")
+			}
+			if b == nil && a.SecondaryTitle != "" || b != nil && a.SecondaryTitle != b.SecondaryTitle {
+				item.Fields = append(item.Fields, "secondaryTitle")
+			}
 			if b != nil && a.Legacy != b.Legacy {
 				item.Fields = append(item.Fields, "legacy")
 			}

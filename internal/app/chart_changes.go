@@ -18,15 +18,18 @@ const maxChartResponse = 224 << 10
 // ChartChange never accepts arbitrary object merges. Pointer fields distinguish
 // leaving a property alone from explicitly clearing its value.
 type ChartChange struct {
-	Op          string  `json:"op" jsonschema:"create, patch, bind, clone, reorder or delete"`
-	ChartID     string  `json:"chartId" jsonschema:"Target ID. For create or clone supply a new unique ID"`
-	SourceID    string  `json:"sourceId,omitempty" jsonschema:"Existing chart ID for clone"`
-	Position    *int    `json:"position,omitempty" jsonschema:"Zero-based destination for reorder, create or clone"`
-	Type        *string `json:"type,omitempty" jsonschema:"column, line or pie"`
-	Range       *string `json:"range,omitempty" jsonschema:"Local A1 range"`
-	Headers     *string `json:"headers,omitempty" jsonschema:"auto, first or none"`
-	Title       *string `json:"title,omitempty"`
-	Description *string `json:"description,omitempty" jsonschema:"Accessible short description"`
+	PrimaryTitle   *string       `json:"primaryTitle,omitempty"`
+	SecondaryTitle *string       `json:"secondaryTitle,omitempty"`
+	Series         []SeriesPatch `json:"series,omitempty" jsonschema:"Patch only named combo columns. Omitted fields keep their values."`
+	Op             string        `json:"op" jsonschema:"create, patch, bind, clone, reorder or delete"`
+	ChartID        string        `json:"chartId" jsonschema:"Target ID. For create or clone supply a new unique ID"`
+	SourceID       string        `json:"sourceId,omitempty" jsonschema:"Existing chart ID for clone"`
+	Position       *int          `json:"position,omitempty" jsonschema:"Zero-based destination for reorder, create or clone"`
+	Type           *string       `json:"type,omitempty" jsonschema:"column, line, pie or combo"`
+	Range          *string       `json:"range,omitempty" jsonschema:"Local A1 range"`
+	Headers        *string       `json:"headers,omitempty" jsonschema:"auto, first or none"`
+	Title          *string       `json:"title,omitempty"`
+	Description    *string       `json:"description,omitempty" jsonschema:"Accessible short description"`
 }
 
 type ChartPreviewRequest struct {
@@ -87,6 +90,9 @@ func planChartChanges(ctx context.Context, doc model.Document, wb *spreadsheets.
 			delta.Profile, err = spreadsheets.PreviewChart(wb, sheet, *delta.After)
 			if err != nil {
 				return ChartPlan{}, invalid("changes[%d]: %s", i, err)
+			}
+			if delta.After.Type == "pie" && delta.Profile.Included > 1024 {
+				return ChartPlan{}, invalid("changes[%d]: select at most 1024 pie weights", i)
 			}
 			delta.Profile = delta.Profile.ProfileOnly()
 			out.EstimatedCells += delta.Profile.Cells
@@ -170,6 +176,9 @@ func (change ChartChange) apply(sheet *spreadsheets.Sheet) (ChartDelta, error) {
 			return delta, fmt.Errorf("position is outside the chart list")
 		}
 	}
+	if (change.Op == "delete" || change.Op == "reorder" || change.Op == "bind") && (change.PrimaryTitle != nil || change.SecondaryTitle != nil || len(change.Series) > 0) {
+		return delta, fmt.Errorf("%s cannot change series properties", change.Op)
+	}
 	switch change.Op {
 	case "reorder", "delete":
 		if change.Type != nil || change.Title != nil || change.Description != nil || change.Range != nil || change.Headers != nil {
@@ -188,6 +197,11 @@ func (change ChartChange) apply(sheet *spreadsheets.Sheet) (ChartDelta, error) {
 		}
 		if change.Type != nil {
 			chart.Type = *change.Type
+			if chart.Type != "combo" {
+				chart.Series = nil
+				chart.PrimaryTitle = ""
+				chart.SecondaryTitle = ""
+			}
 		}
 		if change.Range != nil {
 			chart.Range = *change.Range
@@ -200,6 +214,15 @@ func (change ChartChange) apply(sheet *spreadsheets.Sheet) (ChartDelta, error) {
 		}
 		if change.Headers != nil {
 			chart.Headers = *change.Headers
+		}
+		if change.PrimaryTitle != nil {
+			chart.PrimaryTitle = *change.PrimaryTitle
+		}
+		if change.SecondaryTitle != nil {
+			chart.SecondaryTitle = *change.SecondaryTitle
+		}
+		if err := patchSeries(&chart, change.Series); err != nil {
+			return delta, err
 		}
 		chart.Legacy = false
 		if err := spreadsheets.ValidateChart(chart); err != nil {
@@ -217,4 +240,60 @@ func (change ChartChange) apply(sheet *spreadsheets.Sheet) (ChartDelta, error) {
 	delta.After = &chart
 	delta.To = &pos
 	return delta, nil
+}
+
+type SeriesPatch struct {
+	Column string   `json:"column" jsonschema:"Absolute source column letters such as C"`
+	Mark   *string  `json:"mark,omitempty" jsonschema:"column, line or area"`
+	Axis   *string  `json:"axis,omitempty" jsonschema:"primary or secondary"`
+	Color  *string  `json:"color,omitempty" jsonschema:"Hex color or empty for inherited"`
+	Trend  *bool    `json:"trend,omitempty" jsonschema:"Linear fit on category positions"`
+	Error  *float64 `json:"error,omitempty" jsonschema:"Constant absolute error on each side, zero to disable"`
+	Reset  bool     `json:"reset,omitempty"`
+}
+
+func patchSeries(c *spreadsheets.Chart, patches []SeriesPatch) error {
+	if len(patches) == 0 {
+		return nil
+	}
+	if len(patches) > spreadsheets.MaxChartSeries || c.Type != "combo" {
+		return fmt.Errorf("series requires a combo chart with up to %d series", spreadsheets.MaxChartSeries)
+	}
+	c.Series = slices.Clone(c.Series)
+	seen := map[string]bool{}
+	for _, p := range patches {
+		if seen[p.Column] {
+			return fmt.Errorf("duplicate series patch for %s", p.Column)
+		}
+		seen[p.Column] = true
+		i := slices.IndexFunc(c.Series, func(s spreadsheets.ChartSeries) bool { return s.Column == p.Column })
+		if p.Reset {
+			if i < 0 || p.Mark != nil || p.Axis != nil || p.Color != nil || p.Trend != nil || p.Error != nil {
+				return fmt.Errorf("reset requires an existing override and no other series properties")
+			}
+			c.Series = slices.Delete(c.Series, i, i+1)
+			continue
+		}
+		if i < 0 {
+			i = len(c.Series)
+			c.Series = append(c.Series, spreadsheets.ChartSeries{Column: p.Column})
+		}
+		s := &c.Series[i]
+		if p.Mark != nil {
+			s.Mark = *p.Mark
+		}
+		if p.Axis != nil {
+			s.Axis = *p.Axis
+		}
+		if p.Color != nil {
+			s.Color = *p.Color
+		}
+		if p.Trend != nil {
+			s.Trend = *p.Trend
+		}
+		if p.Error != nil {
+			s.Error = *p.Error
+		}
+	}
+	return nil
 }

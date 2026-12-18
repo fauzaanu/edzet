@@ -30,6 +30,16 @@ export const CHART_TYPES = [
       "category?",
       "weight"
     ]
+  },
+  {
+    "value": "combo",
+    "label": "Combo",
+    "family": "mixed",
+    "variant": "dual-axis",
+    "roles": [
+      "category?",
+      "value+"
+    ]
   }
 ] as const
 export type ChartType = typeof CHART_TYPES[number]['value']

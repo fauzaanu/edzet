@@ -41,6 +41,7 @@ export type {
     MergeFieldConversion,
     PreviewMailMergeRequest,
     RangeResult,
+    SeriesPatch,
     SpreadsheetSummary,
     WorkbookDocument,
     WorkbookSaved

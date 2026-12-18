@@ -22,6 +22,7 @@ const (
 // ChartPreview is a bounded profile for tools. Its unexported drawing inputs
 // stay local to this revision and are never serialized with the workbook.
 type ChartPreview struct {
+	Axes        *ChartAxes        `json:"axes,omitempty"`
 	Range       string            `json:"range"`
 	Fingerprint string            `json:"fingerprint"`
 	Summary     string            `json:"summary"`
@@ -275,6 +276,11 @@ func PreviewChart(wb *Workbook, sheet *Sheet, chart Chart) (*ChartPreview, error
 		}
 		if *p.Denominator == 0 {
 			p.Warnings = append(p.Warnings, "Pie total is zero. No slices to display.")
+		}
+	}
+	if chart.Type == "combo" {
+		if err := p.prepareCombo(chart); err != nil {
+			return nil, err
 		}
 	}
 	return p, nil
