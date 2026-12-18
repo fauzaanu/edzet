@@ -280,6 +280,9 @@ func ImportJSONCanvas(raw []byte, resolver func(filePath string) (docID string, 
 			if rawURL == "" {
 				return Scene{}, report, fmt.Errorf("nodes[%d] (%s): link node requires url", i, node.ID)
 			}
+			if !IsSafeCardURL(rawURL) {
+				return Scene{}, report, fmt.Errorf("nodes[%d] (%s): link url must use http:// or https://", i, node.ID)
+			}
 			obj.URL = rawURL
 			if u, err := url.Parse(rawURL); err == nil && u.Host != "" {
 				obj.Title = u.Host
@@ -628,8 +631,8 @@ func buildJSONCanvasExport(scene Scene, resolvePath func(docID string) string) (
 				}
 			}
 			if filePath == "" {
-				if obj.Title != "" {
-					filePath = obj.Title + ".edzet"
+				if safeTitle := sanitizeJCFilename(obj.Title); safeTitle != "" {
+					filePath = safeTitle + ".edzet"
 				} else if obj.DocID != "" {
 					filePath = obj.DocID + ".edzet"
 				} else {
@@ -753,6 +756,18 @@ func styleFromJCColor(color, nodeType string) *Style {
 		return &Style{FillColor: color}
 	}
 	return &Style{StrokeColor: color}
+}
+
+func sanitizeJCFilename(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	s = strings.ReplaceAll(s, "/", "-")
+	s = strings.ReplaceAll(s, "\\", "-")
+	s = strings.ReplaceAll(s, "..", "_")
+	s = strings.Trim(s, ". ")
+	return s
 }
 
 func jcColorFromObject(obj Object) string {

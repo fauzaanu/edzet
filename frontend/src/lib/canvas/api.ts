@@ -24,7 +24,7 @@ import type {
 } from '../../../bindings/edzet/internal/canvas/models'
 import type { ExportResult } from '../../../bindings/edzet/internal/model/models'
 import { parse as parseDeck, type Deck } from '../presentations/deck'
-import { createEmptyScene, parseCanvasBody, serializeCanvasBody } from './codec'
+import { createEmptyScene, parseCanvasBody, parseCanvasObject, serializeCanvasObject } from './codec'
 import type {
   BrowserCardPreview,
   CanvasObject,
@@ -100,8 +100,7 @@ export interface DesktopCardPreview extends CardPreview {
 
 function normalizeSceneFromGo(rawScene: unknown, rawBody?: string): CanvasScene {
   if (rawScene && typeof rawScene === 'object' && !Array.isArray(rawScene)) {
-    const fenced = '```edzet-canvas\n' + JSON.stringify(rawScene) + '\n```\n'
-    const parsed = parseCanvasBody(fenced)
+    const parsed = parseCanvasObject(rawScene, rawBody ?? '')
     if (!parsed.corrupt) return parsed.scene
   }
   if (rawBody) {
@@ -112,17 +111,7 @@ function normalizeSceneFromGo(rawScene: unknown, rawBody?: string): CanvasScene 
 }
 
 function serializeSceneForGo(scene: CanvasScene): Record<string, unknown> {
-  const fenced = serializeCanvasBody(scene)
-  const start = fenced.indexOf('{')
-  const end = fenced.lastIndexOf('}')
-  if (start >= 0 && end > start) {
-    return JSON.parse(fenced.slice(start, end + 1)) as Record<string, unknown>
-  }
-  return {
-    version: scene.version || 1,
-    objects: [],
-    meta: { background: 'dots', gridSize: 24 },
-  }
+  return serializeCanvasObject(scene)
 }
 
 function serializeCardForGo(card: CardObject): Record<string, unknown> {

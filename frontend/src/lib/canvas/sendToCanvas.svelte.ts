@@ -91,19 +91,37 @@ class SendToCanvasStore {
     const startY = bounds ? Math.round(bounds.y) : 120
 
     const cols = Math.min(3, Math.max(1, items.length))
+    const rows = Math.ceil(items.length / cols)
     const gap = 24
-    const baseDims = dimensionsFor(items[0])
+    const itemDims = items.map(item => dimensionsFor(item))
+    const colWidths = Array.from({ length: cols }, () => 0)
+    const rowHeights = Array.from({ length: rows }, () => 0)
+    itemDims.forEach((d, idx) => {
+      const col = idx % cols
+      const row = Math.floor(idx / cols)
+      if (d.width > colWidths[col]) colWidths[col] = d.width
+      if (d.height > rowHeights[row]) rowHeights[row] = d.height
+    })
+    const colOffsets = Array.from({ length: cols }, () => 0)
+    for (let c = 1; c < cols; c++) {
+      colOffsets[c] = colOffsets[c - 1] + colWidths[c - 1] + gap
+    }
+    const rowOffsets = Array.from({ length: rows }, () => 0)
+    for (let r = 1; r < rows; r++) {
+      rowOffsets[r] = rowOffsets[r - 1] + rowHeights[r - 1] + gap
+    }
+    const totalW = colWidths.reduce((sum, w) => sum + w, 0) + Math.max(0, cols - 1) * gap
+    const totalH = rowHeights.reduce((sum, h) => sum + h, 0) + Math.max(0, rows - 1) * gap
     const ops: GoCanvasOp[] = []
 
     let frameId = ''
     if (frameTitle && items.length > 0) {
       frameId = generateObjectId('frame')
-      const rows = Math.ceil(items.length / cols)
       const padX = 32
       const padTop = 48
       const padBottom = 32
-      const frameW = cols * baseDims.width + (cols - 1) * gap + padX * 2
-      const frameH = rows * baseDims.height + (rows - 1) * gap + padTop + padBottom
+      const frameW = totalW + padX * 2
+      const frameH = totalH + padTop + padBottom
       ops.push({
         op: 'add_object',
         object: {
@@ -123,7 +141,7 @@ class SendToCanvasStore {
     items.forEach((item, idx) => {
       const col = idx % cols
       const row = Math.floor(idx / cols)
-      const dims = dimensionsFor(item)
+      const dims = itemDims[idx]
       const id = generateObjectId('card')
       if (!firstObjectId) firstObjectId = id
       ops.push({
@@ -131,8 +149,8 @@ class SendToCanvasStore {
         object: {
           id,
           type: 'card',
-          x: startX + col * (baseDims.width + gap),
-          y: startY + row * (baseDims.height + gap),
+          x: startX + colOffsets[col],
+          y: startY + rowOffsets[row],
           width: dims.width,
           height: dims.height,
           ...(frameId ? { frameId } : {}),

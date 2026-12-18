@@ -54,11 +54,13 @@
     saveCanvasCamera,
   } from './canvasStatus.svelte'
   import CanvasToolbar from './CanvasToolbar.svelte'
-  import { createEmptyScene, generateObjectId } from './codec'
+  import { createEmptyScene, generateObjectId, isSafeCardUrl } from './codec'
   import {
     attachConnectorEnd,
     buildObjectMap,
     clamp,
+    clampCoord,
+    clampDim,
     computeConnectorBounds,
     computeSceneBounds,
     connectorControlPoints,
@@ -419,8 +421,11 @@
     )
   }
 
+  let spatialIndexDirty = false
+
   function rebuildIndex() {
     spatialIndex.rebuild(scene.objects)
+    spatialIndexDirty = false
     sceneRevision++
     scheduleRender()
   }
@@ -444,6 +449,9 @@
       el.width = targetW
       el.height = targetH
     }
+    if (spatialIndexDirty) {
+      sceneRevision++
+    }
 
     const splitLayers = domOverlayCardIds.size > 0 && Boolean(fgCanvasEl)
     // Only draw Canvas2D anchor dots during active connector tool/drag; in select mode
@@ -455,7 +463,7 @@
     const baseState = {
       camera,
       theme: canvasTheme,
-      spatialIndex,
+      spatialIndex: spatialIndexDirty ? undefined : spatialIndex,
       selectedIds,
       hoveredId,
       focusedId,
@@ -578,7 +586,12 @@
   async function flush(): Promise<boolean> {
     clearTimeout(saveTimer)
     if (editingId) commitInlineEdit()
-    if (pendingSave) return pendingSave.then(() => (dirty ? flush() : !conflict))
+    if (pendingSave) {
+      return pendingSave.then(ok => {
+        if (!ok) return false
+        return dirty ? flush() : !conflict
+      })
+    }
     if (conflict) return false
     if (boardReadOnly || corrupt || readOnly) return !dirty
     if (!dirty || !loaded) return true
@@ -619,6 +632,8 @@
   }
 
   async function loadBoard(id: string, preserveCamera = false) {
+    clearTimeout(saveTimer)
+    if (gesture) cancelGesture()
     const seq = ++loadSeq
     loaded = false
     loadError = ''
@@ -688,6 +703,7 @@
       readyResolve = null
     } catch (cause) {
       if (seq !== loadSeq) return
+      dirty = false
       loadError = errorMessage(cause)
       loaded = true
       reportStatus()
@@ -701,9 +717,19 @@
   $effect(() => {
     const id = documentId
     if (!id || id === loadedDocId) return
+    const outgoingId = loadedDocId
     loadedDocId = id
     readyPromise = new Promise<void>(resolve => { readyResolve = resolve })
     untrack(() => {
+      if (outgoingId && dirty && loaded && !boardReadOnly && !corrupt && !readOnly) {
+        if (editingId) commitInlineEdit()
+        const prevVersion = version
+        const prevScene = scene
+        clearTimeout(saveTimer)
+        void saveCanvas(outgoingId, prevVersion, prevScene).catch(() => {
+          // Best-effort flush on fast document switch without blocking incoming load.
+        })
+      }
       void loadBoard(id, false)
     })
   })
@@ -1124,24 +1150,24 @@
     const clones: CanvasObject[] = sourceObjs.map(o => {
       const copy = structuredClone(o)
       copy.id = idMap.get(o.id)!
-      copy.x += 24
-      copy.y += 24
+      copy.x = clampCoord(copy.x + 24)
+      copy.y = clampCoord(copy.y + 24)
       if (copy.frameId && idMap.has(copy.frameId)) {
         copy.frameId = idMap.get(copy.frameId)
       }
       if (copy.type === 'connector') {
         copy.from = {
           ...copy.from,
-          x: copy.from.x + 24,
-          y: copy.from.y + 24,
+          x: clampCoord(copy.from.x + 24),
+          y: clampCoord(copy.from.y + 24),
           objectId: copy.from.objectId && idMap.has(copy.from.objectId)
             ? idMap.get(copy.from.objectId)
             : undefined,
         }
         copy.to = {
           ...copy.to,
-          x: copy.to.x + 24,
-          y: copy.to.y + 24,
+          x: clampCoord(copy.to.x + 24),
+          y: clampCoord(copy.to.y + 24),
           objectId: copy.to.objectId && idMap.has(copy.to.objectId)
             ? idMap.get(copy.to.objectId)
             : undefined,
@@ -1225,14 +1251,14 @@
       if (obj.type === 'connector') {
         const nextConn: ConnectorObject = {
           ...obj,
-          x: obj.x + dx,
-          y: obj.y + dy,
-          from: obj.from.objectId ? obj.from : { ...obj.from, x: obj.from.x + dx, y: obj.from.y + dy },
-          to: obj.to.objectId ? obj.to : { ...obj.to, x: obj.to.x + dx, y: obj.to.y + dy },
+          x: clampCoord(obj.x + dx),
+          y: clampCoord(obj.y + dy),
+          from: obj.from.objectId ? obj.from : { ...obj.from, x: clampCoord(obj.from.x + dx), y: clampCoord(obj.from.y + dy) },
+          to: obj.to.objectId ? obj.to : { ...obj.to, x: clampCoord(obj.to.x + dx), y: clampCoord(obj.to.y + dy) },
         }
         return nextConn
       }
-      return { ...obj, x: obj.x + dx, y: obj.y + dy }
+      return { ...obj, x: clampCoord(obj.x + dx), y: clampCoord(obj.y + dy) }
     })
     replaceObjects(recomputeAttachedConnectors(shifted, movable), 'Move objects')
   }
@@ -1331,6 +1357,7 @@
     const obj = editingObject
     if (!obj) return null
     const z = camera.zoom
+    const rot = obj.rotation ?? 0
     if (obj.type === 'note') {
       const pad = 16
       const sw = resolveNoteSwatch(obj.style?.noteColor, isDark, obj.style?.fillColor, obj.style?.textColor)
@@ -1348,6 +1375,7 @@
         color: sw.text,
         textAlign: (obj.style?.textAlign ?? 'start') as string,
         bg: 'transparent',
+        rotation: rot,
       }
     }
     if (obj.type === 'text') {
@@ -1368,6 +1396,7 @@
         color: obj.style?.textColor || canvasTheme.ink,
         textAlign: (obj.style?.textAlign ?? 'start') as string,
         bg: 'transparent',
+        rotation: rot,
       }
     }
     if (obj.type === 'shape') {
@@ -1386,6 +1415,7 @@
         color: obj.style?.textColor || canvasTheme.ink,
         textAlign: 'center',
         bg: 'transparent',
+        rotation: rot,
       }
     }
     if (obj.type === 'frame') {
@@ -1403,6 +1433,7 @@
         color: obj.style?.textColor || canvasTheme.ink,
         textAlign: 'start',
         bg: 'var(--elevated)',
+        rotation: 0,
       }
     }
     if (obj.type === 'connector') {
@@ -1422,6 +1453,7 @@
         color: obj.style?.textColor || canvasTheme.ink,
         textAlign: 'center',
         bg: 'var(--elevated)',
+        rotation: 0,
       }
     }
     return null
@@ -1439,13 +1471,18 @@
         (card.target?.mediaKind === 'audio' || card.target?.mediaKind === 'video'
           ? card.target.mediaKind
           : 'image')
+      const blocked = resolved?.status === 'unavailable' || resolved?.status === 'missing_source'
       const baseUrl =
         resolved?.media?.mediaUrl ||
-        (card.asset ? `/edzet-media/${encodeMediaPath(card.asset)}` : '')
+        (!blocked && card.asset ? `/edzet-media/${encodeMediaPath(card.asset)}` : '')
       const url = baseUrl && mediaVersion > 0
         ? `${baseUrl}${baseUrl.includes('?') ? '&' : '?'}v=${mediaVersion}`
         : baseUrl
       if (!url) return
+      const rawPoster = resolved?.media?.posterUrl
+      const posterUrl = rawPoster && mediaVersion > 0
+        ? `${rawPoster}${rawPoster.includes('?') ? '&' : '?'}v=${mediaVersion}`
+        : rawPoster
       spacePanning = false
       mediaViewerState = {
         open: true,
@@ -1453,7 +1490,7 @@
         title: resolved?.title || card.title || resolved?.media?.filename || 'Media',
         filename: resolved?.media?.filename || card.title || card.asset || '',
         mediaUrl: url,
-        posterUrl: resolved?.media?.posterUrl,
+        posterUrl,
         sizeBytes: resolved?.media?.sizeBytes,
       }
       return
@@ -1472,7 +1509,8 @@
 
   function openBrowserCard(card: CardObject, preview?: DesktopCardPreview) {
     const resolved = preview ?? cardPreviews.get(card.id)
-    const url = (resolved?.browser?.url || resolved?.url?.url || card.url || '').trim()
+    const rawUrl = (resolved?.browser?.url || resolved?.url?.url || card.url || '').trim()
+    const url = isSafeCardUrl(rawUrl) ? rawUrl : ''
     const browserDocId = (
       (card.cardKind === 'browser' ? card.docId : '') ||
       card.target?.browserDocId ||
@@ -1633,18 +1671,34 @@
     }
     const center = screenToWorld({ x: viewportWidth / 2, y: viewportHeight / 2 }, camera)
     const cols = Math.min(3, items.length)
-    const gap = 24
-    const dims = defaultCardDimensions(items[0].cardKind, items[0].target)
-    const totalW = cols * dims.width + (cols - 1) * gap
     const rows = Math.ceil(items.length / cols)
-    const totalH = rows * dims.height + (rows - 1) * gap
+    const gap = 24
+    const itemDims = items.map(item => defaultCardDimensions(item.cardKind, item.target))
+    const colWidths = Array.from({ length: cols }, () => 0)
+    const rowHeights = Array.from({ length: rows }, () => 0)
+    itemDims.forEach((d, idx) => {
+      const col = idx % cols
+      const row = Math.floor(idx / cols)
+      if (d.width > colWidths[col]) colWidths[col] = d.width
+      if (d.height > rowHeights[row]) rowHeights[row] = d.height
+    })
+    const colOffsets = Array.from({ length: cols }, () => 0)
+    for (let c = 1; c < cols; c++) {
+      colOffsets[c] = colOffsets[c - 1] + colWidths[c - 1] + gap
+    }
+    const rowOffsets = Array.from({ length: rows }, () => 0)
+    for (let r = 1; r < rows; r++) {
+      rowOffsets[r] = rowOffsets[r - 1] + rowHeights[r - 1] + gap
+    }
+    const totalW = colWidths.reduce((sum, w) => sum + w, 0) + Math.max(0, cols - 1) * gap
+    const totalH = rowHeights.reduce((sum, h) => sum + h, 0) + Math.max(0, rows - 1) * gap
     const startX = Math.round(center.x - totalW / 2)
     const startY = Math.round(center.y - totalH / 2)
 
     const placed: CardObject[] = items.map((item, idx) => {
       const col = idx % cols
       const row = Math.floor(idx / cols)
-      const d = defaultCardDimensions(item.cardKind, item.target)
+      const d = itemDims[idx]
       return {
         id: generateObjectId('card'),
         type: 'card',
@@ -1655,8 +1709,8 @@
         description: item.description,
         title: item.title,
         target: item.target,
-        x: startX + col * (dims.width + gap),
-        y: startY + row * (dims.height + gap),
+        x: clampCoord(startX + colOffsets[col]),
+        y: clampCoord(startY + rowOffsets[row]),
         width: d.width,
         height: d.height,
       }
@@ -1829,16 +1883,16 @@
       event.preventDefault()
       try {
         const payload = JSON.parse(rawBrowserNode) as { docId?: string; nodeId?: string; title?: string; url?: string; faviconUrl?: string }
-        if (payload.url || payload.docId) {
+        const safeUrl = isSafeCardUrl(payload.url) ? payload.url!.trim() : ''
+        if (safeUrl || payload.docId) {
           placeCard({
             cardKind: payload.docId ? 'browser' : 'url',
             docId: payload.docId || undefined,
-            url: payload.url || undefined,
-            title: payload.title || payload.url || 'Browser page',
+            url: safeUrl || undefined,
+            title: payload.title || safeUrl || 'Browser page',
             target: {
               ...(payload.docId ? { browserDocId: payload.docId } : {}),
               ...(payload.nodeId ? { trailNodeId: payload.nodeId } : {}),
-              ...(payload.faviconUrl ? { faviconUrl: payload.faviconUrl } : {}),
             },
           }, worldPt)
           return
@@ -2433,19 +2487,20 @@
         if (obj.type === 'connector') {
           return {
             ...obj,
-            x: obj.x + dx,
-            y: obj.y + dy,
-            from: obj.from.objectId ? obj.from : { ...obj.from, x: obj.from.x + dx, y: obj.from.y + dy },
-            to: obj.to.objectId ? obj.to : { ...obj.to, x: obj.to.x + dx, y: obj.to.y + dy },
+            x: clampCoord(obj.x + dx),
+            y: clampCoord(obj.y + dy),
+            from: obj.from.objectId ? obj.from : { ...obj.from, x: clampCoord(obj.from.x + dx), y: clampCoord(obj.from.y + dy) },
+            to: obj.to.objectId ? obj.to : { ...obj.to, x: clampCoord(obj.to.x + dx), y: clampCoord(obj.to.y + dy) },
           }
         }
-        return { ...obj, x: obj.x + dx, y: obj.y + dy }
+        return { ...obj, x: clampCoord(obj.x + dx), y: clampCoord(obj.y + dy) }
       })
       scene = {
         ...gesture.beforeScene,
         objects: recomputeAttachedConnectors(shifted, movingIds),
       }
-      rebuildIndex()
+      spatialIndexDirty = true
+      scheduleRender()
       return
     }
 
@@ -2466,7 +2521,8 @@
         ...activeResize.beforeScene,
         objects: recomputeAttachedConnectors(resized, touched),
       }
-      rebuildIndex()
+      spatialIndexDirty = true
+      scheduleRender()
       return
     }
 
@@ -2489,10 +2545,10 @@
     }
 
     if (gesture.kind === 'shape' || gesture.kind === 'frame') {
-      const x = Math.min(gesture.startWorld.x, worldPt.x)
-      const y = Math.min(gesture.startWorld.y, worldPt.y)
-      const width = Math.max(1, Math.abs(worldPt.x - gesture.startWorld.x))
-      const height = Math.max(1, Math.abs(worldPt.y - gesture.startWorld.y))
+      const x = clampCoord(Math.min(gesture.startWorld.x, worldPt.x))
+      const y = clampCoord(Math.min(gesture.startWorld.y, worldPt.y))
+      const width = clampDim(Math.max(1, Math.abs(worldPt.x - gesture.startWorld.x)))
+      const height = clampDim(Math.max(1, Math.abs(worldPt.y - gesture.startWorld.y)))
       const targetId = gesture.objectId
       scene = {
         ...scene,
@@ -2500,7 +2556,8 @@
           o.id === targetId ? { ...o, x, y, width, height } : o,
         ),
       }
-      rebuildIndex()
+      spatialIndexDirty = true
+      scheduleRender()
       return
     }
 
@@ -2635,7 +2692,8 @@
           if (current.kind === 'frame') {
             finalObj = { ...created, width: 440, height: 300 }
           } else {
-            const isSym = shapeKind === 'diamond' || shapeKind === 'ellipse' || shapeKind === 'triangle'
+            const actualShape = created.type === 'shape' ? created.shape : shapeKind
+            const isSym = actualShape === 'diamond' || actualShape === 'ellipse' || actualShape === 'triangle'
             finalObj = { ...created, width: isSym ? 148 : 184, height: isSym ? 132 : 76 }
           }
         }
@@ -3372,6 +3430,8 @@
           style:color={inlineEditStyle.color}
           style:text-align={inlineEditStyle.textAlign}
           style:background={inlineEditStyle.bg}
+          style:transform={inlineEditStyle.rotation ? `rotate(${inlineEditStyle.rotation}deg)` : undefined}
+          style:transform-origin="center center"
           bind:value={editText}
           onpointerdown={(e) => e.stopPropagation()}
           onblur={commitInlineEdit}
@@ -3405,6 +3465,8 @@
           style:color={inlineEditStyle.color}
           style:text-align={inlineEditStyle.textAlign}
           style:background={inlineEditStyle.bg}
+          style:transform={inlineEditStyle.rotation ? `rotate(${inlineEditStyle.rotation}deg)` : undefined}
+          style:transform-origin="center center"
           bind:value={editText}
           onpointerdown={(e) => e.stopPropagation()}
           onblur={commitInlineEdit}

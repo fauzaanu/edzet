@@ -579,6 +579,14 @@ func (w *Workspace) resolveURLCardPreview(canvasDoc model.Document, card canvas.
 			Title:    card.Title,
 		}
 	}
+	if !canvas.IsSafeCardURL(rawURL) {
+		return CardPreview{
+			Status:   CardStatusUnavailable,
+			Message:  "unsupported URL scheme (only http:// and https:// links are allowed)",
+			CardKind: canvas.CardURL,
+			Title:    card.Title,
+		}
+	}
 	var host, scheme string
 	if u, err := url.Parse(rawURL); err == nil {
 		host = u.Host
@@ -619,6 +627,14 @@ func (w *Workspace) resolveURLCardPreview(canvasDoc model.Document, card canvas.
 
 func (w *Workspace) resolveBrowserOnlyCardPreview(canvasDoc model.Document, card canvas.Object) CardPreview {
 	rawURL := strings.TrimSpace(card.URL)
+	if rawURL != "" && !canvas.IsSafeCardURL(rawURL) {
+		return CardPreview{
+			Status:   CardStatusUnavailable,
+			Message:  "unsupported URL scheme (only http:// and https:// links are allowed)",
+			CardKind: canvas.CardBrowser,
+			Title:    card.Title,
+		}
+	}
 	var host, scheme string
 	if rawURL != "" {
 		if u, err := url.Parse(rawURL); err == nil {
@@ -877,6 +893,15 @@ func (w *Workspace) resolveBrowserDocCardPreview(canvasDoc, doc model.Document, 
 	}
 	var host, scheme string
 	if rawURL != "" {
+		if !canvas.IsSafeCardURL(rawURL) {
+			return CardPreview{
+				Status:   CardStatusUnavailable,
+				Message:  "unsupported URL scheme (only http:// and https:// links are allowed)",
+				CardKind: canvas.CardBrowser,
+				DocID:    doc.ID,
+				Title:    card.Title,
+			}
+		}
 		if u, err := url.Parse(rawURL); err == nil {
 			host = u.Host
 			scheme = u.Scheme
@@ -1088,7 +1113,6 @@ func resolvePresentationCardPreview(doc model.Document, target *canvas.CardTarge
 			SlideText:       text,
 			Size:            deck.Settings.Size,
 			DeckBody:        presentations.Serialize(subset),
-			Deck:            &subset,
 			Slides:          slides,
 		},
 	}
@@ -1529,6 +1553,15 @@ func (w *Workspace) ListCardTargets(ctx context.Context, docID string) (CardTarg
 	if err != nil {
 		return CardTargetOptions{}, err
 	}
+	if doc.DeletedAt != nil {
+		return CardTargetOptions{}, &model.Error{Code: model.ErrNotFound, Message: "document not found"}
+	}
+	w.vaultMu.Lock()
+	activeProject := w.activeProject
+	w.vaultMu.Unlock()
+	if activeProject != "" && doc.ProjectID != activeProject {
+		return CardTargetOptions{}, &model.Error{Code: model.ErrNotFound, Message: "document not found in active workspace"}
+	}
 	if doc.Kind == model.DocumentCanvas {
 		return CardTargetOptions{}, invalid("canvas boards cannot be linked recursively inside another canvas")
 	}
@@ -1653,15 +1686,24 @@ func (w *Workspace) buildJSONCanvasImportResolver(ctx context.Context, projectID
 	docs, _ := w.ListProjectDocuments(ctx, projectID)
 	docByID := make(map[string]model.Document, len(docs))
 	docByTitle := make(map[string]model.Document, len(docs))
+	ambiguousTitles := make(map[string]bool)
 	for _, d := range docs {
 		if d.Kind == model.DocumentCanvas {
 			continue
 		}
 		docByID[d.ID] = d
 		key := strings.ToLower(strings.TrimSpace(d.Title))
-		if _, exists := docByTitle[key]; !exists && key != "" {
+		if key == "" {
+			continue
+		}
+		if _, exists := docByTitle[key]; exists {
+			ambiguousTitles[key] = true
+		} else {
 			docByTitle[key] = d
 		}
+	}
+	for key := range ambiguousTitles {
+		delete(docByTitle, key)
 	}
 
 	docByPath := make(map[string]model.Document)
@@ -1683,6 +1725,7 @@ func (w *Workspace) buildJSONCanvasImportResolver(ctx context.Context, projectID
 
 	mediaByPath := make(map[string]string)
 	mediaByName := make(map[string]string)
+	ambiguousMedia := make(map[string]bool)
 	w.vaultMu.Lock()
 	activeProject := w.activeProject
 	var disk *vault.Disk
@@ -1694,10 +1737,18 @@ func (w *Workspace) buildJSONCanvasImportResolver(ctx context.Context, projectID
 		if files, err := disk.ListMedia(); err == nil {
 			for _, f := range files {
 				mediaByPath[strings.ToLower(f.Path)] = f.Path
-				mediaByName[strings.ToLower(f.Name)] = f.Path
+				nameKey := strings.ToLower(f.Name)
+				if _, exists := mediaByName[nameKey]; exists {
+					ambiguousMedia[nameKey] = true
+				} else {
+					mediaByName[nameKey] = f.Path
+				}
 			}
 		}
 		_ = disk.Close()
+	}
+	for key := range ambiguousMedia {
+		delete(mediaByName, key)
 	}
 
 	cardKindFor := func(kind model.DocumentKind) string {
@@ -1713,14 +1764,35 @@ func (w *Workspace) buildJSONCanvasImportResolver(ctx context.Context, projectID
 		}
 	}
 
+	isForeignOrTraversingPath := func(p string) bool {
+		if strings.HasPrefix(p, "/") {
+			return true
+		}
+		// Reject Windows drive-letter paths like C:/...
+		if len(p) >= 2 && ((p[0] >= 'a' && p[0] <= 'z') || (p[0] >= 'A' && p[0] <= 'Z')) && p[1] == ':' {
+			return true
+		}
+		for _, seg := range strings.Split(p, "/") {
+			if seg == ".." {
+				return true
+			}
+		}
+		return false
+	}
+
 	return func(filePath string) (string, string, string, bool) {
 		norm := strings.TrimPrefix(strings.ReplaceAll(strings.TrimSpace(filePath), "\\", "/"), "./")
+		if norm == "" || isForeignOrTraversingPath(norm) {
+			return "", "", "", false
+		}
 		lower := strings.ToLower(norm)
 		if asset, ok := mediaByPath[lower]; ok {
 			return "", canvas.CardMedia, asset, true
 		}
-		if asset, ok := mediaByName[strings.ToLower(path.Base(norm))]; ok {
-			return "", canvas.CardMedia, asset, true
+		if !strings.Contains(norm, "/") {
+			if asset, ok := mediaByName[lower]; ok {
+				return "", canvas.CardMedia, asset, true
+			}
 		}
 		if d, ok := docByPath[lower]; ok {
 			return d.ID, cardKindFor(d.Kind), "", true
@@ -1729,9 +1801,12 @@ func (w *Workspace) buildJSONCanvasImportResolver(ctx context.Context, projectID
 		if d, ok := docByPath[noExt]; ok {
 			return d.ID, cardKindFor(d.Kind), "", true
 		}
-		baseNoExt := strings.TrimSuffix(strings.ToLower(path.Base(norm)), path.Ext(norm))
-		if d, ok := docByTitle[baseNoExt]; ok {
-			return d.ID, cardKindFor(d.Kind), "", true
+		// Only allow unambiguous basename-to-title fallback when no directory prefix was given.
+		if !strings.Contains(norm, "/") {
+			baseNoExt := strings.TrimSuffix(lower, path.Ext(lower))
+			if d, ok := docByTitle[baseNoExt]; ok {
+				return d.ID, cardKindFor(d.Kind), "", true
+			}
 		}
 		return "", "", "", false
 	}
@@ -1764,11 +1839,13 @@ func (w *Workspace) ExportJSONCanvas(ctx context.Context, id string, acceptLossy
 		return "", invalid("cannot export a corrupt canvas: %s", parsed.ErrorMessage)
 	}
 	paths := make(map[string]string)
-	if entries, err := w.store.VaultEntries(ctx, doc.ProjectID); err == nil {
-		for _, e := range entries {
-			if !e.Directory {
-				paths[e.ID] = filepath.ToSlash(e.Path)
-			}
+	entries, err := w.store.VaultEntries(ctx, doc.ProjectID)
+	if err != nil {
+		return "", fmt.Errorf("resolve vault entries for JSON Canvas export: %w", err)
+	}
+	for _, e := range entries {
+		if !e.Directory {
+			paths[e.ID] = filepath.ToSlash(e.Path)
 		}
 	}
 	data, report, err := canvas.ExportJSONCanvasWithResolver(parsed.Scene, func(docID string) string {

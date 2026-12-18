@@ -27,6 +27,7 @@
     type CardTargetOptions,
     type DesktopCardPreview,
   } from './api'
+  import { normalizeSafeCardUrl } from './codec'
   import { isThaanaText } from './geometry'
   import type { CardObject, CardTarget } from './types'
 
@@ -92,15 +93,51 @@
     }
   }
 
+  let lastSyncedCardId = ''
+  let lastCardUrl = ''
+  let lastCardTitle = ''
+  let lastCardDesc = ''
+  let lastTargetSheet = ''
+  let lastTargetRange = ''
+  let lastTargetChartId = ''
+
   $effect(() => {
-    sheetNameDraft = card.target?.sheetName ?? preview?.spreadsheet?.sheetName ?? ''
-    rangeDraft = card.target?.rangeRef ?? preview?.spreadsheet?.rangeRef ?? ''
-    const isChart = card.target?.mode === 'chart' || Boolean(card.target?.chartId) || Boolean(preview?.spreadsheet?.chart)
-    sheetViewMode = isChart ? 'chart' : 'range'
-    chartIdDraft = card.target?.chartId ?? preview?.spreadsheet?.chart?.chartId ?? ''
-    urlDraft = card.url ?? preview?.browser?.url ?? preview?.url?.url ?? ''
-    titleDraft = card.title ?? ''
-    descDraft = card.description ?? ''
+    const cardChanged = card.id !== lastSyncedCardId
+    const nextUrl = card.url ?? ''
+    const nextTitle = card.title ?? ''
+    const nextDesc = card.description ?? ''
+    const nextSheet = card.target?.sheetName ?? ''
+    const nextRange = card.target?.rangeRef ?? ''
+    const nextChartId = card.target?.chartId ?? ''
+
+    if (cardChanged) {
+      lastSyncedCardId = card.id
+      sheetNameDraft = nextSheet || (preview?.spreadsheet?.sheetName ?? '')
+      rangeDraft = nextRange || (preview?.spreadsheet?.rangeRef ?? '')
+      chartIdDraft = nextChartId || (preview?.spreadsheet?.chart?.chartId ?? '')
+      urlDraft = nextUrl || (preview?.browser?.url ?? preview?.url?.url ?? '')
+      titleDraft = nextTitle
+      descDraft = nextDesc
+      const isChart = card.target?.mode === 'chart' || Boolean(card.target?.chartId) || Boolean(preview?.spreadsheet?.chart)
+      sheetViewMode = isChart ? 'chart' : 'range'
+    } else {
+      if (nextSheet !== lastTargetSheet) sheetNameDraft = nextSheet || (preview?.spreadsheet?.sheetName ?? '')
+      else if (!sheetNameDraft && preview?.spreadsheet?.sheetName) sheetNameDraft = preview.spreadsheet.sheetName
+      if (nextRange !== lastTargetRange) rangeDraft = nextRange || (preview?.spreadsheet?.rangeRef ?? '')
+      else if (!rangeDraft && preview?.spreadsheet?.rangeRef) rangeDraft = preview.spreadsheet.rangeRef
+      if (nextChartId !== lastTargetChartId) chartIdDraft = nextChartId || (preview?.spreadsheet?.chart?.chartId ?? '')
+      else if (!chartIdDraft && preview?.spreadsheet?.chart?.chartId) chartIdDraft = preview.spreadsheet.chart.chartId
+      if (nextUrl !== lastCardUrl) urlDraft = nextUrl
+      if (nextTitle !== lastCardTitle) titleDraft = nextTitle
+      if (nextDesc !== lastCardDesc) descDraft = nextDesc
+    }
+
+    lastCardUrl = nextUrl
+    lastCardTitle = nextTitle
+    lastCardDesc = nextDesc
+    lastTargetSheet = nextSheet
+    lastTargetRange = nextRange
+    lastTargetChartId = nextChartId
   })
 
   $effect(() => {
@@ -140,29 +177,35 @@
   })
 
   function mediaSrc(): string {
+    const blocked = preview?.status === 'unavailable' || preview?.status === 'missing_source'
     const base =
       preview?.media?.mediaUrl ||
-      (card.asset ? `/edzet-media/${encodeMediaPath(card.asset)}` : '')
+      (!blocked && card.asset ? `/edzet-media/${encodeMediaPath(card.asset)}` : '')
     if (!base) return ''
     return mediaVersion > 0 ? `${base}${base.includes('?') ? '&' : '?'}v=${mediaVersion}` : base
   }
 
   function snapshotSrc(): string {
+    const blocked = preview?.status === 'unavailable' || preview?.status === 'missing_source'
     const base =
       preview?.browser?.snapshotUrl ||
       preview?.url?.snapshotUrl ||
-      (card.target?.snapshotAsset ? `/edzet-media/${encodeMediaPath(card.target.snapshotAsset)}` : '')
+      (!blocked && card.target?.snapshotAsset ? `/edzet-media/${encodeMediaPath(card.target.snapshotAsset)}` : '')
     if (!base) return ''
     return mediaVersion > 0 ? `${base}${base.includes('?') ? '&' : '?'}v=${mediaVersion}` : base
   }
 
   function applySlideChoice(value: string) {
     if (!value) {
-      onupdatetarget({ mode: 'cover' })
+      const next: CardTarget = { ...(card.target ?? {}), mode: 'cover' }
+      delete next.slideId
+      delete next.slideTitle
+      onupdatetarget(next)
       return
     }
     const slide = availableSlides.find(s => s.id === value)
     onupdatetarget({
+      ...(card.target ?? {}),
       mode: 'slide',
       slideId: value,
       slideTitle: slide?.title || undefined,
@@ -171,11 +214,15 @@
 
   function applyHeadingChoice(slug: string) {
     if (!slug) {
-      onupdatetarget({ mode: 'start' })
+      const next: CardTarget = { ...(card.target ?? {}), mode: 'start' }
+      delete next.headingSlug
+      delete next.headingText
+      onupdatetarget(next)
       return
     }
     const heading = targets?.headings?.find(h => h.slug === slug)
     onupdatetarget({
+      ...(card.target ?? {}),
       mode: 'heading',
       headingSlug: slug,
       headingText: heading?.text || undefined,
@@ -221,8 +268,22 @@
 
   function applyWebEdits() {
     if (readOnly || !onupdatecard) return
+    const rawUrl = urlDraft.trim()
+    let nextUrl: string | undefined = card.url
+    if (!rawUrl) {
+      nextUrl = undefined
+    } else {
+      const safe = normalizeSafeCardUrl(rawUrl)
+      if (safe) {
+        nextUrl = safe
+        urlDraft = safe
+      } else {
+        urlDraft = card.url ?? ''
+        return
+      }
+    }
     onupdatecard({
-      url: urlDraft.trim() || undefined,
+      url: nextUrl,
       title: titleDraft.trim() || card.title,
       description: descDraft.trim() || undefined,
     })
