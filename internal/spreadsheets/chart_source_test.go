@@ -43,3 +43,52 @@ func TestChartDisjointSource(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestChartCrossSheetLifecycle(t *testing.T) {
+	wb := NewWorkbook("Report", false)
+	owner := wb.Sheets[0]
+	owner.Cells = map[string]string{"A1": "Owner only", "B2": "9999"}
+	data, err := wb.AddSheet("O'Brien & މާލެ", true, -1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data.Cells = map[string]string{"A1": "Month", "B1": "Sales", "A2": "Jan", "A3": "Feb", "B2": "=D2*2", "B3": "4", "D2": "8"}
+	c := Chart{ID: "c", Schema: 2, SourceSheet: "o'brien & މާލެ", Type: "column", Range: "A1:B3"}
+	owner.Charts = []Chart{c}
+	p, err := PreviewChart(wb, owner, c)
+	if err != nil || *p.Max != 16 || p.SourceSheet != data.Name {
+		t.Fatal(p, err)
+	}
+	svg, err := ChartSVG(c, p)
+	if err != nil || !strings.Contains(string(svg), "&amp; މާލެ") || strings.Contains(string(svg), "Owner only") {
+		t.Fatal(err)
+	}
+	if err = wb.RenameSheet(data.Name, "Updated"); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := Stored(wb)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wb = FromStored(saved)
+	owner = wb.Sheets[0]
+	if owner.Charts[0].SourceSheet != "Updated" {
+		t.Fatal(owner.Charts)
+	}
+	if err = wb.DeleteSheet("UPDATED"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = wb.AddSheet("Updated", false, -1); err != nil {
+		t.Fatal(err)
+	}
+	c = owner.Charts[0]
+	if c.Range != "#REF!" || c.SourceSheet != "" {
+		t.Fatal(c)
+	}
+	if _, err = PreviewChart(wb, owner, c); err == nil {
+		t.Fatal("silently rebound")
+	}
+	if _, err = Stored(wb); err != nil {
+		t.Fatal(err)
+	}
+}

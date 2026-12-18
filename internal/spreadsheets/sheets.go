@@ -3,6 +3,7 @@ package spreadsheets
 import (
 	"fmt"
 	"strconv"
+	"strings"
 )
 
 // SheetInfo summarizes a sheet for listings.
@@ -78,6 +79,11 @@ func (w *Workbook) RenameSheet(from, to string) error {
 	}
 	old := sheet.Name
 	for _, other := range w.Sheets {
+		for i, c := range other.Charts {
+			if strings.EqualFold(c.SourceSheet, old) {
+				other.Charts[i].SourceSheet = to
+			}
+		}
 		for ref, raw := range other.Cells {
 			if IsFormula(raw) {
 				other.Cells[ref] = RenameSheetInFormula(raw, old, to)
@@ -99,6 +105,14 @@ func (w *Workbook) DeleteSheet(name string) error {
 		return fmt.Errorf("a workbook needs at least one sheet")
 	}
 	w.Sheets = append(w.Sheets[:index], w.Sheets[index+1:]...)
+	for _, owner := range w.Sheets {
+		for i, c := range owner.Charts {
+			if strings.EqualFold(c.SourceSheet, sheet.Name) {
+				owner.Charts[i].Range = "#REF!"
+				owner.Charts[i].SourceSheet = ""
+			}
+		}
+	}
 	if w.Active > index || w.Active >= len(w.Sheets) {
 		w.Active = max(0, w.Active-1)
 	}

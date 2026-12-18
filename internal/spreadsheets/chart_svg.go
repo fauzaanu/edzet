@@ -113,7 +113,7 @@ func ChartSVG(chart Chart, p *ChartPreview) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if p == nil || p.kind != chart.Type || p.headers != chart.Headers || p.stacking != chart.Stacking || (p.elapsed != nil) != (chart.Spacing == "elapsed") || p.Range != chartSourceName(r, columns) || len(p.columns) == 0 {
+	if p == nil || !strings.EqualFold(p.SourceSheet, chart.SourceSheet) || p.kind != chart.Type || p.headers != chart.Headers || p.stacking != chart.Stacking || (p.elapsed != nil) != (chart.Spacing == "elapsed") || p.Range != chartSourceName(r, columns) || len(p.columns) == 0 {
 		return nil, fmt.Errorf("preview this chart before exporting")
 	}
 	if p.Included == 0 {
@@ -153,6 +153,7 @@ func ChartSVG(chart Chart, p *ChartPreview) ([]byte, error) {
 	s := chartSVG{hideMarkers: chart.HideMarkers, chart: chart, points: chart.PointColors(p)}
 	height := 460 + ((entries+1)/2)*24
 	exclusions := chartExclusions(p)
+
 	if p.Scale != nil && p.Scale.LogBase != 0 {
 		exclusions += " · Logarithmic scale (base " + strconv.FormatFloat(p.Scale.LogBase, 'g', -1, 64) + ")"
 	}
@@ -179,6 +180,14 @@ func ChartSVG(chart Chart, p *ChartPreview) ([]byte, error) {
 		} else {
 			s.cartesian(p)
 		}
+	}
+	if p.SourceSheet != "" {
+		sheet := svgText(p.SourceSheet)
+		width := ""
+		if utf8.RuneCountInString(p.SourceSheet) > 64 {
+			width = ` textLength="640" lengthAdjust="spacingAndGlyphs"`
+		}
+		s.add(`<text x="26" y="%d" font-size="12" fill="#485969">Source sheet</text><text x="124" y="%d" font-size="12" unicode-bidi="plaintext"%s>%s</text>`, height-8, height-8, width, sheet)
 	}
 	s.add("</svg>")
 	if s.err != nil {

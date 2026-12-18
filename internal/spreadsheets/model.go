@@ -104,6 +104,7 @@ type Conditional struct {
 // Chart is an SVG chart drawn from a range: the first column (or row) holds
 // labels and the rest hold series.
 type Chart struct {
+	SourceSheet    string         `json:"sourceSheet,omitempty" yaml:"sourceSheet,omitempty"`
 	Scale          *ChartScale    `json:"scale,omitempty" yaml:"scale,omitempty"`
 	Theme          string         `json:"theme,omitempty" yaml:"theme,omitempty"`
 	Points         []ChartPoint   `json:"points,omitempty" yaml:"points,omitempty"`

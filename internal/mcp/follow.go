@@ -134,12 +134,15 @@ func chartActivity(ctx context.Context, cat *toolCatalog, name string, raw json.
 		return "{}", true
 	}
 	var in struct {
-		ID         string                            `json:"id"`
-		Sheet      string                            `json:"sheet,omitempty"`
-		Range      string                            `json:"range,omitempty"`
-		ChartID    string                            `json:"chartId,omitempty"`
-		Background bool                              `json:"background,omitempty"`
-		Changes    []struct{ ChartID, Range string } `json:"changes,omitempty"`
+		ID         string `json:"id"`
+		Sheet      string `json:"sheet,omitempty"`
+		Range      string `json:"range,omitempty"`
+		ChartID    string `json:"chartId,omitempty"`
+		Background bool   `json:"background,omitempty"`
+		Changes    []struct {
+			ChartID, Range string
+			SourceSheet    *string
+		} `json:"changes,omitempty"`
 	}
 	if json.Unmarshal(raw, &in) != nil || in.Background || in.ID == "" {
 		return "{}", true
@@ -158,7 +161,27 @@ func chartActivity(ctx context.Context, cat *toolCatalog, name string, raw json.
 		}
 	}
 	if len(in.Changes) > 0 {
-		in.ChartID, in.Range = in.Changes[0].ChartID, in.Changes[0].Range
+		first := in.Changes[0]
+		in.ChartID, in.Range = first.ChartID, first.Range
+		// The chart stays on the owner tab. A source on another tab cannot
+		// be highlighted in the owner grid without pointing at unrelated cells.
+		if first.SourceSheet != nil {
+			if *first.SourceSheet != "" && !strings.EqualFold(*first.SourceSheet, in.Sheet) {
+				in.Range = ""
+			}
+		} else if in.Range != "" && first.ChartID != "" {
+			meta, _ := spreadsheets.SplitStored(doc.Body)
+			for _, owner := range meta.Sheets {
+				if !strings.EqualFold(owner.Name, in.Sheet) {
+					continue
+				}
+				for _, c := range owner.Charts {
+					if c.ID == first.ChartID && c.SourceSheet != "" && !strings.EqualFold(c.SourceSheet, in.Sheet) {
+						in.Range = ""
+					}
+				}
+			}
+		}
 		in.Changes = nil
 	}
 	data, _ := json.Marshal(in)

@@ -23,6 +23,7 @@ const (
 // ChartPreview is a bounded profile for tools. Its unexported drawing inputs
 // stay local to this revision and are never serialized with the workbook.
 type ChartPreview struct {
+	SourceSheet string              `json:"sourceSheet,omitempty"`
 	Scale       *ResolvedChartScale `json:"scale,omitempty"`
 	Axes        *ChartAxes          `json:"axes,omitempty"`
 	Range       string              `json:"range"`
@@ -134,6 +135,12 @@ func PreviewChartContext(ctx context.Context, wb *Workbook, sheet *Sheet, chart 
 	if actual != sheet {
 		return nil, fmt.Errorf("chart sheet does not belong to this workbook")
 	}
+	if chart.SourceSheet != "" {
+		sheet, index = wb.Sheet(chart.SourceSheet)
+		if sheet == nil {
+			return nil, fmt.Errorf("chart.sourceSheet: no sheet named %q, reconnect this chart", chart.SourceSheet)
+		}
+	}
 	r, columns, err := parseChartSource(chart.Range)
 	if err != nil {
 		return nil, err
@@ -171,6 +178,9 @@ func PreviewChartContext(ctx context.Context, wb *Workbook, sheet *Sheet, chart 
 	}
 	p := &ChartPreview{Range: chartSourceName(r, columns), Series: n, Header: header, Cells: r.Rows() * len(columns), Rows: r.End.Row - first + 1,
 		firstRow: first, kind: chart.Type, stacking: chart.Stacking, headers: chart.Headers, Excluded: map[string]int{}}
+	if chart.SourceSheet != "" {
+		p.SourceSheet = sheet.Name
+	}
 	p.labels = make([]string, p.Rows)
 	if chart.Spacing == "elapsed" {
 		p.elapsed = make([]float64, p.Rows)
@@ -367,6 +377,7 @@ func (p *ChartPreview) ProfileOnly() *ChartPreview {
 	out.xy = nil
 	out.plot = nil
 	out.labels = nil
+	out.elapsed = nil
 	out.columns = nil
 	return &out
 }

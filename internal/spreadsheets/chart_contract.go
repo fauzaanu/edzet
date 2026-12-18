@@ -73,7 +73,7 @@ func ValidateChart(c Chart) error {
 	}
 	for k := range c.Extra {
 		switch k {
-		case "id", "type", "range", "title", "schema", "headers", "description", "legacy", "primaryTitle", "secondaryTitle", "series", "stacking", "spacing", "hideMarkers", "theme", "points", "scale":
+		case "id", "type", "range", "title", "schema", "headers", "description", "legacy", "primaryTitle", "secondaryTitle", "series", "stacking", "spacing", "hideMarkers", "theme", "points", "scale", "sourceSheet":
 			return fmt.Errorf("chart extension conflicts with %q", k)
 		}
 	}
@@ -93,6 +93,11 @@ func ValidateChart(c Chart) error {
 	for _, s := range c.Series {
 		if !selectedColumn(columns, ColumnIndex(s.Column)) {
 			return fmt.Errorf("series column %q is outside the chart binding", s.Column)
+		}
+	}
+	if c.SourceSheet != "" {
+		if err := (&Workbook{}).ValidateSheetName(c.SourceSheet, -1); err != nil {
+			return fmt.Errorf("chart.sourceSheet: %w", err)
 		}
 	}
 	if c.HideMarkers && c.Type != "line" {

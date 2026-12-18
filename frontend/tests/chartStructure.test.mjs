@@ -98,3 +98,94 @@ test('disjoint spans shift across Z, keep matching series styles and survive a J
   assert.deepEqual(chart(copy).points, [point('B'), point('C')])
   assert.equal(copy.sheets[0].charts[1].series[0].column, 'C')
 })
+
+function linkedBook() {
+  const wb = book('column')
+  const dashboard = W.newSheet('Dashboard')
+  dashboard.charts = [
+    { id: 'remote', type: 'column', sourceSheet: 'DATA', range: 'A1:A4,C1:D4', points: [point('D')] },
+    { id: 'local', type: 'line', range: 'B1:C4' },
+  ]
+  const report = W.newSheet('Report')
+  report.charts = [
+    { id: 'xy', type: 'bubble', sourceSheet: 'Data', range: 'A1:C4' },
+    { id: 'summary', type: 'combo', sourceSheet: 'Dashboard', range: 'A1:C4', series: [{ column: 'C', mark: 'line' }] },
+  ]
+  wb.sheets.push(dashboard, report)
+  return wb
+}
+
+test('structural edits follow the source across owners, including disjoint spans, styles and XY roles', () => {
+  const wb = linkedBook()
+  const [data, dashboard, report] = wb.sheets
+  W.shiftCells(wb, 1, 'col', 0, 1)
+  assert.equal(dashboard.charts[0].range, 'A1:A4,C1:D4')
+  assert.deepEqual(dashboard.charts[0].points, [point('D')])
+  assert.equal(dashboard.charts[1].range, 'C1:D4')
+  assert.equal(report.charts[1].range, 'B1:D4')
+  assert.equal(report.charts[1].series[0].column, 'D')
+  W.shiftCells(wb, 0, 'row', 2, 1)
+  W.shiftCells(wb, 0, 'col', 1, 1)
+  assert.equal(data.charts[0].range, 'A1:D5')
+  assert.equal(dashboard.charts[0].range, 'A1:A5,D1:E5')
+  assert.deepEqual(dashboard.charts[0].points, [point('E')])
+  assert.equal(dashboard.charts[1].range, 'C1:D4')
+  assert.equal(report.charts[0].range, 'A1:D5')
+  assert.deepEqual(report.charts[0].series, [{ xColumn: 'A', column: 'C', sizeColumn: 'D' }])
+  W.shiftCells(wb, 0, 'col', 3, -1)
+  assert.equal(report.charts[0].range, '#REF!')
+  assert.equal(dashboard.charts[0].range, 'A1:A5,D1:D5')
+  assert.deepEqual(dashboard.charts[0].points, [point('D')])
+})
+
+test('renames, tab moves and cloning preserve explicit links and keep implicit sources local', () => {
+  const original = linkedBook()
+  const wb = W.cloneWorkbook(original)
+  const [data, dashboard, report] = wb.sheets
+  // An explicit self-reference is still bound to Data when copied.
+  const named = { ...data.charts[0], id: 'explicit', sourceSheet: 'Data' }
+  W.saveChart(data, named, false)
+  W.saveChart(report, structuredClone(named), false)
+  W.saveChart(report, structuredClone(data.charts[0]), false)
+  W.renameSheet(wb, 0, "މާލެ 2026's data")
+  assert.equal(data.charts[0].sourceSheet, undefined)
+  assert.equal(data.charts[1].sourceSheet, data.name)
+  assert.equal(dashboard.charts[0].sourceSheet, data.name)
+  assert.equal(report.charts[0].sourceSheet, data.name)
+  assert.equal(report.charts[2].sourceSheet, data.name)
+  assert.equal(report.charts[3].sourceSheet, undefined)
+  assert.equal(original.sheets[1].charts[0].sourceSheet, 'DATA')
+  W.moveSheet(wb, 0, 2)
+  W.shiftCells(wb, 2, 'col', 0, 1)
+  assert.equal(report.charts[2].range, 'B1:D4')
+  assert.equal(report.charts[3].range, 'A1:C4')
+  assert.equal(report.charts[1].sourceSheet, 'Dashboard')
+  W.shiftCells(wb, 1, 'row', 0, 1)
+  assert.equal(report.charts[2].range, 'B1:D4')
+  assert.equal(report.charts[3].range, 'A2:C5')
+})
+
+test('deletion severs links through undo, redo, reopening and same-name recreation', () => {
+  const wb = linkedBook()
+  assert.equal(W.deleteSheet(wb, wb.sheets.length), false)
+  const { wb: removed, patch } = W.structural(wb, draft => W.deleteSheet(draft, 0))
+  const restored = W.applyPatch(removed, patch, false)
+  assert.deepEqual(restored, wb)
+  const copy = JSON.parse(JSON.stringify(W.applyPatch(restored, patch, true)))
+  const [dashboard, report] = copy.sheets
+  for (const linked of [dashboard.charts[0], report.charts[0]]) {
+    assert.equal(linked.range, '#REF!')
+    assert.equal(linked.sourceSheet, undefined)
+  }
+  assert.deepEqual(dashboard.charts[0].points, [point('D')])
+  assert.deepEqual(dashboard.charts[1], wb.sheets[1].charts[1])
+  assert.deepEqual(report.charts[1], wb.sheets[2].charts[1])
+  const replacement = W.addSheet(copy, 'Data')
+  W.shiftCells(copy, replacement, 'col', 0, 1)
+  W.renameSheet(copy, replacement, 'Unrelated')
+  W.shiftCells(copy, 0, 'row', 0, 1)
+  assert.equal(dashboard.charts[0].range, '#REF!')
+  assert.equal(report.charts[0].range, '#REF!')
+  assert.equal(dashboard.charts[0].sourceSheet, undefined)
+  assert.equal(dashboard.charts[1].range, 'B2:C5')
+})

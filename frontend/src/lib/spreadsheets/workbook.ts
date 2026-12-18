@@ -344,6 +344,19 @@ export function toTSV(rows: string[][]): string {
 
 // --------------------------------------------- insert and delete rows/cols
 
+// A blank source follows its owner. An explicit source follows that named
+// tab even when a chart is copied to another tab or tabs are reordered.
+function updateSourceCharts(sheets: Sheet[], source: Sheet, update: (chart: Chart) => Chart) {
+  const name = source.name.toLowerCase()
+  for (const owner of sheets) {
+    if (!owner.charts?.length) continue
+    owner.charts = owner.charts.map(chart => {
+      const matches = chart.sourceSheet ? chart.sourceSheet.toLowerCase() === name : owner === source
+      return matches ? update(chart) : chart
+    })
+  }
+}
+
 /**
  * Inserts (count > 0) or deletes (count < 0) rows or columns at `at` of a
  * sheet, moving cells, styles, sizes, rules and charts, and updating every
@@ -391,7 +404,7 @@ export function shiftCells(wb: Workbook, sheetIndex: number, axis: 'row' | 'col'
   const adjust = (text: string) => adjustRange(text, axis, at, count)
   sheet.validation = (sheet.validation ?? []).flatMap(v => { const range = adjust(v.range); return range ? [{ ...v, range }] : [] })
   sheet.conditional = (sheet.conditional ?? []).flatMap(c => { const range = adjust(c.range); return range ? [{ ...c, range }] : [] })
-  sheet.charts = (sheet.charts ?? []).map(chart => {
+  updateSourceCharts(sheets, sheet, chart => {
     // Losing a span could silently promote another series to labels.
     const spans = chart.range.split(',')
     if (axis === 'col' && chart.points?.length) {
@@ -506,6 +519,7 @@ export function addSheet(wb: Workbook, name = nextSheetName(wb), rtl = false): n
 export function renameSheet(wb: Workbook, index: number, name: string) {
   const sheets = sheetsOf(wb)
   const from = sheets[index].name
+  updateSourceCharts(sheets, sheets[index], chart => chart.sourceSheet ? { ...chart, sourceSheet: name } : chart)
   sheets[index].name = name
   for (const s of sheets) {
     for (const [ref, raw] of Object.entries(s.cells ?? {})) {
@@ -516,8 +530,15 @@ export function renameSheet(wb: Workbook, index: number, name: string) {
 
 export function deleteSheet(wb: Workbook, index: number) {
   const sheets = sheetsOf(wb)
-  if (sheets.length <= 1) return false
-  sheets.splice(index, 1)
+  if (sheets.length <= 1 || !sheets[index]) return false
+  const [removed] = sheets.splice(index, 1)
+  // Preserve styles for repair but sever the binding permanently. Reusing
+  // the deleted name must not reconnect the chart to unrelated data.
+  updateSourceCharts(sheets, removed, chart => {
+    const broken = { ...chart, range: '#REF!' }
+    delete broken.sourceSheet
+    return broken
+  })
   if (wb.active >= sheets.length || wb.active > index) wb.active = Math.max(0, wb.active - 1)
 }
 

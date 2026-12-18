@@ -64,6 +64,7 @@ export interface ChartCellDelta {
  * leaving a property alone from explicitly clearing its value.
  */
 export interface ChartChange {
+    "sourceSheet"?: string | null;
     "scale"?: spreadsheets$0.ChartScale | null;
     "theme"?: string | null;
     "points"?: spreadsheets$0.ChartPoint[] | null;

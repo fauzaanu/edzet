@@ -161,6 +161,24 @@ func TestChartToolsHybridAccessAndFollow(t *testing.T) {
 	if !dispatch(t, reader, "export_chart", `{"id":"`+doc.ID+`","chartId":"one"}`).IsError {
 		t.Fatal("read-only grant exported data")
 	}
+	added, err := w.AddSheet(ctx, app.SheetChange{ID: doc.ID, Version: result.Version, Name: "Report"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cross := versioned(doc.ID, added.Version) + `,"sheet":"Report","changes":[{"op":"create","chartId":"external","type":"column","sourceSheet":"Data","range":"A1:B2"}]`
+	preview := dispatched[app.ChartPlan](t, reader, "preview_chart", `{`+cross+`}`)
+	if p := preview.Changes[0].Profile; p.SourceSheet != "Data" || p.Included != 1 {
+		t.Fatal(p)
+	}
+	select {
+	case event := <-events:
+		args := decode[map[string]string](t, []byte(event.Arguments))
+		if args["range"] != "" || args["sheet"] != "Report" || args["chartId"] != "external" {
+			t.Fatal("follow highlighted source range in owner sheet")
+		}
+	default:
+		t.Fatal("missing chart follow")
+	}
 	raw, _ := json.Marshal(result)
 	if strings.Contains(string(raw), "private") {
 		t.Fatal("result disclosed chart text or retry key")
