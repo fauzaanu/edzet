@@ -116,12 +116,21 @@ var customExtension = regexp.MustCompile(`^\.[a-z0-9]{1,10}$`)
 // SaveCustom writes content produced in the desktop webview, such as a plugin
 // export format, to the path the user picks in the native save dialog.
 func (s *Exports) SaveCustom(filename string, data []byte, choose SaveDialog) (model.ExportResult, error) {
+	return s.SaveCustomMax(filename, data, MaxCustomExport, choose)
+}
+
+// SaveCustomMax writes content up to maxBytes to the path the user picks in
+// the native save dialog.
+func (s *Exports) SaveCustomMax(filename string, data []byte, maxBytes int, choose SaveDialog) (model.ExportResult, error) {
 	extension := strings.ToLower(filepath.Ext(filename))
 	if !customExtension.MatchString(extension) {
 		return model.ExportResult{}, invalid("export filename needs a short alphanumeric extension")
 	}
-	if len(data) > MaxCustomExport {
-		return model.ExportResult{}, invalid("export exceeds 16 MiB")
+	if maxBytes <= 0 {
+		maxBytes = MaxCustomExport
+	}
+	if len(data) > maxBytes {
+		return model.ExportResult{}, invalid("export exceeds %d MiB", maxBytes>>20)
 	}
 	if choose == nil {
 		return model.ExportResult{}, &model.Error{Code: model.ErrUnavailable, Message: "save dialog is unavailable"}

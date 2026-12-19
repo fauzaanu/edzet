@@ -1,7 +1,9 @@
 package desktop
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
 	"strings"
 
 	"edzet/internal/app"
@@ -109,4 +111,81 @@ func (s *CanvasService) ExportJSONCanvasFile(ctx context.Context, id string, acc
 		title = "canvas"
 	}
 	return s.exports.SaveCustom(title+".canvas", []byte(raw), s.choose)
+}
+
+var pngMagicHeader = []byte{0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A}
+
+func decodeCanvasImageBase64(dataBase64 string) ([]byte, error) {
+	trimmed := strings.TrimSpace(dataBase64)
+	if trimmed == "" {
+		return nil, &model.Error{Code: model.ErrValidation, Message: "export image data is empty"}
+	}
+	if len(trimmed) > base64.StdEncoding.EncodedLen(canvas.MaxExportImageBytes)+4 {
+		return nil, &model.Error{Code: model.ErrValidation, Message: "export image exceeds 50 MiB limit"}
+	}
+	raw, err := base64.StdEncoding.DecodeString(trimmed)
+	if err != nil {
+		return nil, &model.Error{Code: model.ErrValidation, Message: "export image data must be valid base64"}
+	}
+	if len(raw) == 0 {
+		return nil, &model.Error{Code: model.ErrValidation, Message: "export image data is empty"}
+	}
+	if len(raw) > canvas.MaxExportImageBytes {
+		return nil, &model.Error{Code: model.ErrValidation, Message: "export image exceeds 50 MiB limit"}
+	}
+	return raw, nil
+}
+
+// ExportCanvasImageFile validates a rendered JPEG or PNG canvas snapshot and
+// saves it through the native file dialog.
+func (s *CanvasService) ExportCanvasImageFile(ctx context.Context, title string, format string, dataBase64 string) (model.ExportResult, error) {
+	if err := s.check(ctx); err != nil {
+		return model.ExportResult{}, err
+	}
+	fmtNorm := strings.ToLower(strings.TrimSpace(format))
+	var ext string
+	switch fmtNorm {
+	case "jpeg", "jpg":
+		ext = ".jpg"
+	case "png":
+		ext = ".png"
+	default:
+		return model.ExportResult{}, &model.Error{Code: model.ErrValidation, Message: "unsupported image export format (expected jpeg or png)"}
+	}
+
+	raw, err := decodeCanvasImageBase64(dataBase64)
+	if err != nil {
+		return model.ExportResult{}, err
+	}
+	if ext == ".jpg" {
+		if len(raw) < 4 || raw[0] != 0xFF || raw[1] != 0xD8 {
+			return model.ExportResult{}, &model.Error{Code: model.ErrValidation, Message: "invalid JPEG image header"}
+		}
+	} else {
+		if len(raw) < len(pngMagicHeader) || !bytes.Equal(raw[:len(pngMagicHeader)], pngMagicHeader) {
+			return model.ExportResult{}, &model.Error{Code: model.ErrValidation, Message: "invalid PNG image header"}
+		}
+	}
+
+	filename := canvas.SanitizeExportFilename(title, ext)
+	return s.exports.SaveCustomMax(filename, raw, canvas.MaxExportImageBytes, s.choose)
+}
+
+// ExportCanvasPDFFile wraps a rendered JPEG canvas snapshot in a single-page
+// PDF 1.4 document and saves it through the native file dialog.
+func (s *CanvasService) ExportCanvasPDFFile(ctx context.Context, title string, jpegBase64 string, widthPx int, heightPx int, pageMode string) (model.ExportResult, error) {
+	if err := s.check(ctx); err != nil {
+		return model.ExportResult{}, err
+	}
+	jpegBytes, err := decodeCanvasImageBase64(jpegBase64)
+	if err != nil {
+		return model.ExportResult{}, err
+	}
+	pdfBytes, err := canvas.BuildImagePDF(jpegBytes, widthPx, heightPx, pageMode)
+	if err != nil {
+		return model.ExportResult{}, &model.Error{Code: model.ErrValidation, Message: err.Error()}
+	}
+	filename := canvas.SanitizeExportFilename(title, ".pdf")
+	// PDF overhead is ~1 KiB over the JPEG stream; allow a tiny margin above MaxExportImageBytes.
+	return s.exports.SaveCustomMax(filename, pdfBytes, canvas.MaxExportImageBytes+(64<<10), s.choose)
 }

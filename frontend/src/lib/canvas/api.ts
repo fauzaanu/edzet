@@ -438,6 +438,187 @@ export async function exportJSONCanvasFile(
   return CanvasService.ExportJSONCanvasFile(id, acceptLossy)
 }
 
+export type CanvasPDFPageMode = 'canvas' | 'a4' | 'letter'
+
+function isWailsDesktopRuntime(): boolean {
+  if (typeof window === 'undefined') return false
+  const w = window as unknown as { _wails?: unknown; wails?: unknown }
+  return Boolean(w._wails || w.wails)
+}
+
+function sanitizeBrowserFilename(title: string, ext: string): string {
+  const normExt = ext.startsWith('.') ? ext.toLowerCase() : `.${ext.toLowerCase()}`
+  let base = (title || '').trim()
+  if (base.toLowerCase().endsWith(normExt)) {
+    base = base.slice(0, -normExt.length).trim()
+  }
+  base = base
+    .replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .replace(/^[. ]+|[. ]+$/g, '')
+    .slice(0, 100)
+  return `${base || 'canvas'}${normExt}`
+}
+
+function base64ToUint8Array(base64: string): Uint8Array<ArrayBuffer> {
+  const binary = atob(base64)
+  const buffer = new ArrayBuffer(binary.length)
+  const bytes = new Uint8Array(buffer)
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i)
+  }
+  return bytes
+}
+
+function triggerBrowserDownload(filename: string, bytes: Uint8Array<ArrayBuffer>, mimeType: string): void {
+  if (typeof document === 'undefined' || typeof URL === 'undefined') return
+  const blob = new Blob([bytes], { type: mimeType })
+  const url = URL.createObjectURL(blob)
+  const anchor = document.createElement('a')
+  anchor.href = url
+  anchor.download = filename
+  anchor.style.display = 'none'
+  document.body.appendChild(anchor)
+  anchor.click()
+  anchor.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
+function buildBrowserFallbackPDF(
+  jpegBytes: Uint8Array,
+  widthPx: number,
+  heightPx: number,
+  pageMode: CanvasPDFPageMode,
+): Uint8Array<ArrayBuffer> {
+  let pageW: number
+  let pageH: number
+  let imgX = 0
+  let imgY = 0
+  let imgW: number
+  let imgH: number
+  if (pageMode === 'a4' || pageMode === 'letter') {
+    const shortPt = pageMode === 'a4' ? 595.28 : 612
+    const longPt = pageMode === 'a4' ? 841.89 : 792
+    pageW = widthPx >= heightPx ? longPt : shortPt
+    pageH = widthPx >= heightPx ? shortPt : longPt
+    const availW = pageW - 48
+    const availH = pageH - 48
+    const scale = Math.min(availW / widthPx, availH / heightPx)
+    imgW = widthPx * scale
+    imgH = heightPx * scale
+    imgX = (pageW - imgW) / 2
+    imgY = (pageH - imgH) / 2
+  } else {
+    pageW = (widthPx * 72) / 144
+    pageH = (heightPx * 72) / 144
+    const maxDim = Math.max(pageW, pageH)
+    if (maxDim > 14400) {
+      const s = 14400 / maxDim
+      pageW *= s
+      pageH *= s
+    } else if (maxDim < 144) {
+      const s = 144 / maxDim
+      pageW *= s
+      pageH *= s
+    }
+    imgW = pageW
+    imgH = pageH
+  }
+  const fmt = (n: number) => Number(n.toFixed(4)).toString()
+  const contentStr = `q\n${fmt(imgW)} 0 0 ${fmt(imgH)} ${fmt(imgX)} ${fmt(imgY)} cm\n/Im0 Do\nQ\n`
+  const enc = new TextEncoder()
+  const parts: Uint8Array[] = []
+  let len = 0
+  const pushStr = (s: string) => {
+    const b = enc.encode(s)
+    parts.push(b)
+    len += b.length
+  }
+  const pushBytes = (b: Uint8Array) => {
+    parts.push(b)
+    len += b.length
+  }
+  const offsets: number[] = [0]
+  pushStr('%PDF-1.4\n')
+  offsets[1] = len
+  pushStr('1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n')
+  offsets[2] = len
+  pushStr('2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n')
+  offsets[3] = len
+  pushStr(
+    `3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${fmt(pageW)} ${fmt(pageH)}] /Resources << /XObject << /Im0 4 0 R >> /ProcSet [/PDF /ImageC] >> /Contents 5 0 R >>\nendobj\n`,
+  )
+  offsets[4] = len
+  pushStr(
+    `4 0 obj\n<< /Type /XObject /Subtype /Image /Width ${widthPx} /Height ${heightPx} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${jpegBytes.length} >>\nstream\n`,
+  )
+  pushBytes(jpegBytes)
+  pushStr('\nendstream\nendobj\n')
+  offsets[5] = len
+  const contentBytes = enc.encode(contentStr)
+  pushStr(`5 0 obj\n<< /Length ${contentBytes.length} >>\nstream\n`)
+  pushBytes(contentBytes)
+  pushStr('endstream\nendobj\n')
+  const xrefOff = len
+  pushStr('xref\n0 6\n0000000000 65535 f \n')
+  for (let i = 1; i <= 5; i++) {
+    pushStr(`${String(offsets[i]).padStart(10, '0')} 00000 n \n`)
+  }
+  pushStr(`trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${xrefOff}\n%%EOF\n`)
+
+  const out = new Uint8Array(new ArrayBuffer(len))
+  let pos = 0
+  for (const p of parts) {
+    out.set(p, pos)
+    pos += p.length
+  }
+  return out
+}
+
+export async function exportCanvasImageFile(
+  title: string,
+  format: 'jpeg' | 'png',
+  dataBase64: string,
+): Promise<ExportResult> {
+  if (isWailsDesktopRuntime()) {
+    return CanvasService.ExportCanvasImageFile(title, format, dataBase64)
+  }
+  const ext = format === 'png' ? '.png' : '.jpg'
+  const mime = format === 'png' ? 'image/png' : 'image/jpeg'
+  const filename = sanitizeBrowserFilename(title, ext)
+  triggerBrowserDownload(filename, base64ToUint8Array(dataBase64), mime)
+  return {
+    format: '' as ExportResult['format'],
+    filename,
+    mediaType: mime,
+    path: '',
+    cancelled: false,
+  }
+}
+
+export async function exportCanvasPDFFile(
+  title: string,
+  jpegBase64: string,
+  widthPx: number,
+  heightPx: number,
+  pageMode: CanvasPDFPageMode = 'canvas',
+): Promise<ExportResult> {
+  if (isWailsDesktopRuntime()) {
+    return CanvasService.ExportCanvasPDFFile(title, jpegBase64, widthPx, heightPx, pageMode)
+  }
+  const filename = sanitizeBrowserFilename(title, '.pdf')
+  const jpegBytes = base64ToUint8Array(jpegBase64)
+  const pdfBytes = buildBrowserFallbackPDF(jpegBytes, widthPx, heightPx, pageMode)
+  triggerBrowserDownload(filename, pdfBytes, 'application/pdf')
+  return {
+    format: 'pdf' as ExportResult['format'],
+    filename,
+    mediaType: 'application/pdf',
+    path: '',
+    cancelled: false,
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Bounded In-Memory Card Preview Cache
 // ---------------------------------------------------------------------------

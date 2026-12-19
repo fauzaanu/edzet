@@ -72,6 +72,10 @@
     onrefreshsnapshot?: (card: CardObject, tabId: string) => void | Promise<void>
     onpreviewschange?: (map: Map<string, DesktopCardPreview>) => void
     onimagemetrics?: (cardId: string, metrics: CardImageMetrics) => void
+    /** Optional pre-resolved previews (used by offscreen whole-canvas export so cards render immediately). */
+    previewsOverride?: ReadonlyMap<string, DesktopCardPreview>
+    /** When true, suppresses live IPC resolution and interactive chrome for static snapshot export. */
+    staticExport?: boolean
   }
 
   let {
@@ -97,6 +101,8 @@
     onrefreshsnapshot,
     onpreviewschange,
     onimagemetrics,
+    previewsOverride,
+    staticExport = false,
   }: Props = $props()
 
   // Static waveform bars for audio card preview (never autoplays).
@@ -249,10 +255,12 @@
   })
 
   $effect(() => {
+    if (staticExport) return
     // Only re-resolve cards whose specific computed cache key changed (avoiding docVersions churn).
     const activeIds = new Set<string>()
     for (const card of cards) {
       activeIds.add(card.id)
+      if (previewsOverride?.has(card.id)) continue
       const key = cardPreviewCacheKey(vaultPath, card, sourceVersionFor(card))
       if (lastKeyByCardId.get(card.id) === key && previews.has(card.id)) continue
       lastKeyByCardId.set(card.id, key)
@@ -590,7 +598,7 @@
 
 <div class="card-overlay-layer" class:shared-stack={Boolean(zIndexMap)} class:pass-through={passThrough} dir="ltr">
   {#each cards as card (card.id)}
-    {@const preview = previews.get(card.id)}
+    {@const preview = previewsOverride?.get(card.id) ?? previews.get(card.id)}
     {@const status = preview?.status ?? 'loading'}
     {@const selected = selectedIds.has(card.id)}
     {@const focused = focusedId === card.id && !selected}

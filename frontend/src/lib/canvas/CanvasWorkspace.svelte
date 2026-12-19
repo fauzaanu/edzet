@@ -4630,7 +4630,7 @@
       <button
         type="button"
         class="strip-text-btn"
-        title="Export as JSON Canvas (.canvas)"
+        title="Export canvas (PDF, JPEG, PNG)"
         onclick={openExport}
       >
         <Download size={13} strokeWidth={1.75} />
@@ -4656,7 +4656,15 @@
   {#if showExportModal}
     <CanvasExportModal
       {documentId}
+      canvasId={documentId}
       title={boardTitle || title || 'Canvas'}
+      {scene}
+      {vaultPath}
+      {cardPreviews}
+      cardImages={resolveLodCardImages()}
+      {mediaVersion}
+      {selectedIds}
+      theme={isDark ? 'dark' : 'light'}
       onclose={() => { showExportModal = false }}
     />
   {/if}

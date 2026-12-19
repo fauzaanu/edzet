@@ -163,6 +163,8 @@ export interface CanvasRenderState {
    * - `'foreground'`: transparent pass for objects above DOM cards + transient overlays
    */
   layer?: 'all' | 'background' | 'foreground'
+  /** When true, clears to transparent instead of filling theme.background or drawing grid/dots (used by PNG transparent export). */
+  transparentBackground?: boolean
 }
 
 export interface RenderMetrics {
@@ -2457,8 +2459,8 @@ export function renderCanvas(
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
   }
 
-  // 1. Background + adaptive dot/grid pattern in screen coordinates (or transparent clear for foreground pass)
-  if (layer === 'foreground') {
+  // 1. Background + adaptive dot/grid pattern in screen coordinates (or transparent clear for foreground/transparent pass)
+  if (layer === 'foreground' || state.transparentBackground) {
     ctx.clearRect(0, 0, viewport.width, viewport.height)
   } else {
     drawBackground(ctx, viewport, scene, camera, theme)

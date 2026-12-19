@@ -29,6 +29,22 @@ export function CreateCanvas(projectID: string, folderID: string | null, title: 
     return $Call.ByID(1695286431, projectID, folderID, title);
 }
 
+/**
+ * ExportCanvasImageFile validates a rendered JPEG or PNG canvas snapshot and
+ * saves it through the native file dialog.
+ */
+export function ExportCanvasImageFile(title: string, format: string, dataBase64: string): $CancellablePromise<model$0.ExportResult> {
+    return $Call.ByID(1138562092, title, format, dataBase64);
+}
+
+/**
+ * ExportCanvasPDFFile wraps a rendered JPEG canvas snapshot in a single-page
+ * PDF 1.4 document and saves it through the native file dialog.
+ */
+export function ExportCanvasPDFFile(title: string, jpegBase64: string, widthPx: number, heightPx: number, pageMode: string): $CancellablePromise<model$0.ExportResult> {
+    return $Call.ByID(2843618851, title, jpegBase64, widthPx, heightPx, pageMode);
+}
+
 export function ExportJSONCanvas(id: string, acceptLossy: boolean): $CancellablePromise<string> {
     return $Call.ByID(3360100483, id, acceptLossy);
 }
