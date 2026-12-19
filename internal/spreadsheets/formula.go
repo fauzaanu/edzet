@@ -30,13 +30,14 @@ const (
 	ErrValue = "#VALUE!"
 	ErrNum   = "#NUM!"
 	ErrNull  = "#NULL!"
-	ErrSpill = "#SPILL!"
-	ErrCalc  = "#CALC!"
-	ErrCycle = "#CYCLE!"
-	ErrParse = "#ERROR!"
+	ErrSpill   = "#SPILL!"
+	ErrCalc    = "#CALC!"
+	ErrBlocked = "#BLOCKED!"
+	ErrCycle   = "#CYCLE!"
+	ErrParse   = "#ERROR!"
 )
 
-var errorValues = []string{ErrDiv0, ErrNA, ErrName, ErrRef, ErrValue, ErrNum, ErrNull, ErrSpill, ErrCalc, ErrCycle, ErrParse}
+var errorValues = []string{ErrDiv0, ErrNA, ErrName, ErrRef, ErrValue, ErrNum, ErrNull, ErrSpill, ErrCalc, ErrBlocked, ErrCycle, ErrParse}
 
 // normalizeFunctionName canonicalizes a formula function name to uppercase and
 // strips Excel's _xlfn. / _xlfn._xlws. / _xlfn.xlws. compatibility prefixes.

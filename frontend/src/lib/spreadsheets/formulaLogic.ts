@@ -120,6 +120,7 @@ export function buildLogicFunctions(rt: FormulaRuntime): Record<string, Fn> {
         case ERR.num: return scalar(num(6))
         case ERR.na: return scalar(num(7))
         case ERR.spill: return scalar(num(9))
+        case ERR.blocked: return scalar(num(13))
         case ERR.calc: return scalar(num(14))
       }
       return fail(ERR.na)

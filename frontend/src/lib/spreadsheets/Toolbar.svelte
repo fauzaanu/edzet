@@ -1,7 +1,7 @@
 <script lang="ts">
   import {
     ArrowDownWideNarrow, ArrowLeftRight, ArrowUpNarrowWide, Baseline, Bold, ChartColumn, Columns3, FileDown, Funnel, Grid3x3,
-    Italic, Keyboard, LayoutDashboard, ListChecks, PaintBucket, Printer, Redo2, Rows3, Search, Sigma, TableProperties, Snowflake, TextAlignCenter, TextAlignEnd,
+    Italic, Keyboard, LayoutDashboard, ListChecks, PaintBucket, Printer, Redo2, Rows3, Search, Sigma, TableProperties, Snowflake, Terminal, TextAlignCenter, TextAlignEnd,
     TextAlignStart, Underline, Undo2, VectorSquare, WrapText, Highlighter,
   } from '@lucide/svelte'
   import Popover from '../components/Popover.svelte'
@@ -12,7 +12,7 @@
   import { displayStyle } from './Grid.svelte'
   import { cellRef } from './refs'
 
-  let { ctl, onfind, onshortcuts, onprint, onexport, onrules, onchart, onsummary, onanalysis, ondashboard, onsendtocanvas }: {
+  let { ctl, onfind, onshortcuts, onprint, onexport, onrules, onchart, onsummary, onanalysis, ondashboard, onruntimes, onsendtocanvas }: {
     ctl: SheetController
     onfind: () => void
     onshortcuts: () => void
@@ -23,6 +23,7 @@
     onsummary: () => void
     onanalysis: () => void
     ondashboard: () => void
+    onruntimes?: () => void
     onsendtocanvas?: () => void
   } = $props()
 
@@ -80,6 +81,11 @@
     <span class="tt-sep" aria-hidden="true"></span>
   {/snippet}
   {#snippet trail()}
+    {#if onruntimes}
+      <button type="button" class="ghost labelled" title="Sheets script runtimes (=GO, =PYTHON, =R)" aria-label="Script runtimes" onclick={onruntimes}>
+        <Terminal size={15} strokeWidth={1.75} /><span class="tt-label">Runtimes</span>
+      </button>
+    {/if}
     <button type="button" class="icon ghost" title="Find and replace (⌘F)" aria-label="Find and replace" onclick={onfind}><Search size={15} strokeWidth={1.75} /></button>
   {/snippet}
   {#snippet children(tab)}

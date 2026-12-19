@@ -919,6 +919,19 @@ export interface KaplanMeierStratum {
 }
 
 /**
+ * LibraryStatus reports the allowlist metadata and install state of one library.
+ */
+export interface LibraryStatus {
+    "id": string;
+    "runtimeId": string;
+    "name": string;
+    "version": string;
+    "description": string;
+    "builtin": boolean;
+    "installed": boolean;
+}
+
+/**
  * LinearOverlay records the observation count and fitted endpoints. Start
  * and End are zero-based indexes in the original categories, including gaps.
  */
@@ -1387,6 +1400,22 @@ export interface ResolvedChartScale {
     "grid": boolean;
 }
 
+/**
+ * RuntimeStatus reports the state of one script runtime and its whitelisted libraries.
+ */
+export interface RuntimeStatus {
+    "id": string;
+    "name": string;
+    "version": string;
+    "description": string;
+    "builtin": boolean;
+    "installed": boolean;
+    "ready": boolean;
+    "installDir"?: string;
+    "error"?: string;
+    "libraries": LibraryStatus[] | null;
+}
+
 export interface SchoenfeldDiagnostic {
     "transform": string;
     "terms": SchoenfeldTerm[] | null;
@@ -1423,6 +1452,40 @@ export interface ScorecardResult {
      * ok, missing
      */
     "status": string;
+}
+
+/**
+ * ScriptResult holds the cached output of a script formula (=GO, =PYTHON, =PY,
+ * or =R). Either Value (scalar), Matrix (2D rows x cols), or Error is populated.
+ */
+export interface ScriptResult {
+    "fingerprint"?: string;
+    "lang"?: string;
+    "value"?: ScriptValue | null;
+    "matrix"?: (ScriptValue[] | null)[] | null;
+    "error"?: string;
+    "stdout"?: string;
+    "runtimeMs"?: number;
+}
+
+/**
+ * ScriptRuntimeStatus is the full runtime inventory returned to the desktop UI.
+ */
+export interface ScriptRuntimeStatus {
+    "rootDir": string;
+    "platform": string;
+    "runtimes": RuntimeStatus[] | null;
+}
+
+/**
+ * ScriptValue is a JSON/YAML-serializable scalar cell value stored inside a
+ * workbook's ScriptCache.
+ */
+export interface ScriptValue {
+    "kind": string;
+    "num"?: number;
+    "text"?: string;
+    "bool"?: boolean;
 }
 
 /**
@@ -1658,5 +1721,6 @@ export interface Validation {
 export interface Workbook {
     "active": number;
     "date1904"?: boolean;
+    "scriptCache"?: { [_ in string]?: ScriptResult } | null;
     "sheets": (Sheet | null)[] | null;
 }

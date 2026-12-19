@@ -1,7 +1,20 @@
 // The state of one open workbook in the grid: the workbook, selection,
 // editing, filters and history. Components read it; every change goes
 // through commit(), which records undo and schedules a save.
-import { Evaluator, EMPTY, isFormula, parseFormula, type Value } from './formula'
+import {
+  Evaluator,
+  EMPTY,
+  detectWorkbookScripts,
+  isFormula,
+  parseFormula,
+  type ScriptLanguage,
+  type ScriptResult,
+  type Value,
+  type WorkbookScriptDetection,
+} from './formula'
+
+export { detectWorkbookScripts }
+export type { ScriptLanguage, WorkbookScriptDetection }
 import { compileConditionals, formatValue, effectiveStyle, validateInput, validationFor } from './format'
 import { History } from './history'
 import { DEFAULT_COL_WIDTH, DEFAULT_ROW_HEIGHT, MAX_COL_WIDTH, MAX_ROW_HEIGHT, MIN_SIZE, columnKey, rowKey } from './layout'
@@ -23,6 +36,8 @@ export class SheetController {
   revision = $state(0)
   /** Bumps only when cell values/formulas or workbook structure change. */
   dataRevision = $state(0)
+  /** Bumps when cell inputs or workbook structure change (not when scriptCache is merged). */
+  scriptInputRevision = $state(0)
   /** Bumps when cell styles or workbook structure change. */
   styleRevision = $state(0)
   /** Bumps when row/col sizes, freeze, rtl, or workbook structure change. */
@@ -46,7 +61,7 @@ export class SheetController {
   load(wb: Workbook) {
     this.wb = normalizeWorkbook(structuredClone(wb))
     this.activeSheet = this.wb.active
-    this._evaluator.setOptions({ date1904: !!this.wb.date1904 })
+    this._evaluator.setOptions({ date1904: !!this.wb.date1904, scriptCache: this.wb.scriptCache ?? undefined })
     this._evaluator.setSheets(sheetsOf(this.wb))
     this.history.clear()
     this.editing = null
@@ -55,6 +70,7 @@ export class SheetController {
     if (!sheet) return
     this.selection = at({ row: Math.min(this.selection.active.row, MAX_ROWS - 1), col: Math.min(this.selection.active.col, MAX_COLUMNS - 1) })
     this.dataRevision++
+    this.scriptInputRevision++
     this.styleRevision++
     this.layoutRevision++
     this.conditionalRevision++
@@ -67,15 +83,55 @@ export class SheetController {
     this.wb = normalizeWorkbook(structuredClone(wb))
     if (active < sheetsOf(this.wb).length) this.wb.active = active
     this.activeSheet = this.wb.active
-    this._evaluator.setOptions({ date1904: !!this.wb.date1904 })
+    this._evaluator.setOptions({ date1904: !!this.wb.date1904, scriptCache: this.wb.scriptCache ?? undefined })
     this._evaluator.setSheets(sheetsOf(this.wb))
     this.history.clear()
     this.editing = null
     this.dataRevision++
+    this.scriptInputRevision++
     this.styleRevision++
     this.layoutRevision++
     this.conditionalRevision++
     this.revision++
+  }
+
+  /**
+   * Merges evaluated scriptCache results into the workbook and resets the
+   * evaluator so script cells, 2D dynamic-array spills, and dependent formulas
+   * update immediately without creating an undo step or re-triggering script
+   * input invalidation.
+   */
+  applyScriptCache(
+    cache: Record<string, ScriptResult | undefined> | null | undefined,
+    options?: { replace?: boolean; markDirty?: boolean },
+  ): boolean {
+    const prev = this.wb.scriptCache ?? {}
+    const next: Record<string, ScriptResult> = options?.replace ? {} : {}
+    if (!options?.replace) {
+      for (const [k, v] of Object.entries(prev)) {
+        if (v) next[k] = structuredClone(v)
+      }
+    }
+    if (cache) {
+      for (const [k, v] of Object.entries(cache)) {
+        if (v) next[k] = structuredClone(v)
+      }
+    }
+    const prevKeys = Object.keys(prev).filter(k => !!prev[k]).sort()
+    const nextKeys = Object.keys(next).sort()
+    const changed =
+      prevKeys.length !== nextKeys.length ||
+      nextKeys.some((k, i) => k !== prevKeys[i] || JSON.stringify(prev[k]) !== JSON.stringify(next[k]))
+
+    this.wb.scriptCache = nextKeys.length ? next : undefined
+    this._evaluator.setOptions({ date1904: !!this.wb.date1904, scriptCache: this.wb.scriptCache ?? undefined })
+    this._evaluator.reset()
+    this.dataRevision++
+    this.revision++
+    if (changed && (options?.markDirty ?? true)) {
+      this.onchange()
+    }
+    return changed
   }
 
   get sheets(): Sheet[] { this.revision; return sheetsOf(this.wb) }
@@ -153,8 +209,10 @@ export class SheetController {
   private syncAfterPatch(patch: Patch, forward: boolean) {
     this.activeSheet = this.wb.active
     if (patch.kind === 'workbook') {
+      this._evaluator.setOptions({ date1904: !!this.wb.date1904, scriptCache: this.wb.scriptCache ?? undefined })
       this._evaluator.setSheets(sheetsOf(this.wb))
       this.dataRevision++
+      this.scriptInputRevision++
       this.styleRevision++
       this.layoutRevision++
       this.conditionalRevision++
@@ -169,6 +227,7 @@ export class SheetController {
         }
         this._evaluator.invalidateCells(patch.sheet, changes)
         this.dataRevision++
+        this.scriptInputRevision++
       }
       if (patch.styles.length > 0) this.styleRevision++
       return

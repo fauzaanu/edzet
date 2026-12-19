@@ -1259,5 +1259,65 @@
       "Q3": 11, "R3": 12, "S3": 13, "Q4": 21, "R4": 22, "S4": 23,
       "Q6": "#VALUE!"
     }
+  },
+  {
+    "name": "script formulas wave 6 untrusted blocked and cached spill parity",
+    "sheets": [{ "name": "Sheet1", "cells": {
+      "A1": "9",
+      "B1": "=GO(\"math.Sqrt(arg1) + 1\", A1)",
+      "B2": "=PYTHON(\"arg1 * 2\", A1)",
+      "B3": "=PY(\"arg1 * 3\", A1)",
+      "B4": "=R(\"arg1 + 1\", A1)",
+      "B5": "=_xlfn.PY(\"arg1 + 2\", A1)",
+      "B6": "=GO(123)",
+      "B7": "=GO(\"\")",
+      "C1": "=ERROR.TYPE(B1)",
+      "C2": "=ISERROR(B2)",
+      "C3": "=IFERROR(B3, \"blocked\")",
+      "D1": "=GO(\"[][ ]any{{10,20},{30,40}}\")",
+      "F1": "=SUM(D1#)",
+      "G1": "=PYTHON(\"[[1,2],[3,4]]\")",
+      "H1": "blocker",
+      "I1": "=R(\"42\")"
+    } }],
+    "scriptCache": {
+      "Sheet1!D1": {
+        "lang": "go",
+        "matrix": [
+          [{ "kind": "number", "num": 10 }, { "kind": "number", "num": 20 }],
+          [{ "kind": "number", "num": 30 }, { "kind": "number", "num": 40 }]
+        ]
+      },
+      "Sheet1!G1": {
+        "lang": "python",
+        "matrix": [
+          [{ "kind": "number", "num": 1 }, { "kind": "number", "num": 2 }],
+          [{ "kind": "number", "num": 3 }, { "kind": "number", "num": 4 }]
+        ]
+      },
+      "Sheet1!I1": {
+        "lang": "r",
+        "value": { "kind": "number", "num": 42 }
+      }
+    },
+    "expect": {
+      "B1": "#BLOCKED!",
+      "B2": "#BLOCKED!",
+      "B3": "#BLOCKED!",
+      "B4": "#BLOCKED!",
+      "B5": "#BLOCKED!",
+      "B6": "#VALUE!",
+      "B7": "#VALUE!",
+      "C1": 13,
+      "C2": true,
+      "C3": "blocked",
+      "D1": 10,
+      "E1": 20,
+      "D2": 30,
+      "E2": 40,
+      "F1": 100,
+      "G1": "#SPILL!",
+      "I1": 42
+    }
   }
 ]

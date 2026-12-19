@@ -14,6 +14,7 @@ export type FormulaCategory =
   | 'Dynamic Array'
   | 'Lambda'
   | 'Sparkline'
+  | 'Script'
 
 export interface FormulaParam {
   name: string
@@ -286,6 +287,12 @@ export const FORMULA_CATALOG: readonly FormulaEntry[] = [
 
   // ---------------------------------------------------------------- Sparkline
   { name: 'SPARKLINE', category: 'Sparkline', params: [p('data'), opt('kind'), opt('min'), opt('max')], summary: 'Draws an inline chart ("line", "column", "bar", or "winloss") for up to 256 cells.' },
+
+  // ------------------------------------------------------------------- Script
+  { name: 'GO', category: 'Script', params: [p('code'), opt('arg1, ...')], summary: 'Runs a sandboxed Go expression or block and returns a scalar or dynamic array.' },
+  { name: 'PYTHON', category: 'Script', params: [p('code'), opt('arg1, ...')], summary: 'Runs a Python expression or script in Edzet’s managed runtime and returns a scalar or dynamic array.' },
+  { name: 'PY', category: 'Script', params: [p('code'), opt('arg1, ...')], summary: 'Alias for PYTHON; runs Python code in Edzet’s managed runtime.' },
+  { name: 'R', category: 'Script', params: [p('code'), opt('arg1, ...')], summary: 'Runs an R expression or script in Edzet’s managed runtime and returns a scalar or dynamic array.' },
 ]
 
 export const FORMULA_CATALOG_BY_NAME: ReadonlyMap<string, FormulaEntry> = new Map(

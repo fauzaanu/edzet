@@ -29,9 +29,11 @@ const (
 // EvalOptions configures optional runtime hooks for deterministic evaluation,
 // testing, diffs, and exports.
 type EvalOptions struct {
-	Now      func() time.Time
-	Rand     func() float64
-	Date1904 *bool
+	Now          func() time.Time
+	Rand         func() float64
+	Date1904     *bool
+	ScriptCache  map[string]ScriptResult
+	ScriptRunner ScriptRunnerFunc
 }
 
 // Evaluator computes cell values of a workbook on demand and caches them.
@@ -60,6 +62,8 @@ type Evaluator struct {
 	hasNow         bool
 	randFn         func() float64
 	date1904       bool
+	scriptCache    map[string]ScriptResult
+	scriptRunner   ScriptRunnerFunc
 }
 
 type arrayVal struct {
@@ -158,17 +162,23 @@ func NewEvaluatorWithOptions(wb *Workbook, opts EvalOptions) *Evaluator {
 	if opts.Date1904 != nil {
 		date1904 = *opts.Date1904
 	}
+	scriptCache := opts.ScriptCache
+	if scriptCache == nil && wb != nil && len(wb.ScriptCache) > 0 {
+		scriptCache = wb.ScriptCache
+	}
 	e := &Evaluator{
-		wb:       wb,
-		values:   map[cellKey]Value{},
-		parsed:   map[string]parsedFormula{},
-		active:   map[cellKey]int{},
-		cycle:    map[cellKey]bool{},
-		indexes:  make([]sheetIndex, len(wb.Sheets)),
-		spills:   make([]sheetSpills, len(wb.Sheets)),
-		nowFn:    opts.Now,
-		randFn:   opts.Rand,
-		date1904: date1904,
+		wb:           wb,
+		values:       map[cellKey]Value{},
+		parsed:       map[string]parsedFormula{},
+		active:       map[cellKey]int{},
+		cycle:        map[cellKey]bool{},
+		indexes:      make([]sheetIndex, len(wb.Sheets)),
+		spills:       make([]sheetSpills, len(wb.Sheets)),
+		nowFn:        opts.Now,
+		randFn:       opts.Rand,
+		date1904:     date1904,
+		scriptCache:  scriptCache,
+		scriptRunner: opts.ScriptRunner,
 	}
 	if len(wb.Sheets) > 4 {
 		e.sheetByName = make(map[string]int, len(wb.Sheets))
@@ -274,7 +284,8 @@ func maySpillFunc(name string) bool {
 	case "FILTER", "SORT", "SORTBY", "UNIQUE", "SEQUENCE", "TOCOL", "TOROW",
 		"VSTACK", "HSTACK", "TAKE", "DROP", "CHOOSECOLS", "CHOOSEROWS",
 		"TRANSPOSE", "FREQUENCY", "SPLIT", "TEXTSPLIT", "XLOOKUP",
-		"LET", "LAMBDA", "MAP", "REDUCE", "SCAN", "BYROW", "BYCOL", "MAKEARRAY":
+		"LET", "LAMBDA", "MAP", "REDUCE", "SCAN", "BYROW", "BYCOL", "MAKEARRAY",
+		"GO", "PYTHON", "PY", "R":
 		return true
 	}
 	return false

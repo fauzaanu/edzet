@@ -69,6 +69,10 @@ var xlsxFnPrefix = map[string]string{
 	"MAKEARRAY":       "_xlfn.",
 	"ISOMITTED":       "_xlfn.",
 	"ANCHORARRAY":     "_xlfn.",
+	"GO":              "_xlfn.",
+	"PYTHON":          "_xlfn.",
+	"PY":              "_xlfn.",
+	"R":               "_xlfn.",
 }
 
 // stripXlfnPrefixes removes _xlfn. / _xlfn._xlws. / _xlfn.xlws. prefixes from

@@ -72,8 +72,17 @@ const (
 )
 
 type Store struct {
-	db *sql.DB
-	tx *sql.Tx
+	db  *sql.DB
+	tx  *sql.Tx
+	dir string
+}
+
+// Dir returns the absolute app-data directory that backs this store.
+func (s *Store) Dir() string {
+	if s == nil {
+		return ""
+	}
+	return s.dir
 }
 
 func (s *Store) reader() reader {
@@ -89,7 +98,7 @@ func (s *Store) Atomic(ctx context.Context, fn func(*Store) error) error {
 	if s.tx != nil {
 		return failure(model.ErrValidation, "nested workspace transactions are unavailable")
 	}
-	return s.write(ctx, func(tx *sql.Tx) error { return fn(&Store{db: s.db, tx: tx}) })
+	return s.write(ctx, func(tx *sql.Tx) error { return fn(&Store{db: s.db, tx: tx, dir: s.dir}) })
 }
 
 func DefaultDirectory() (string, error) {
@@ -147,7 +156,7 @@ func Open(ctx context.Context, dir string) (*Store, error) {
 	}
 	db.SetMaxOpenConns(1)
 	db.SetMaxIdleConns(1)
-	s := &Store{db: db}
+	s := &Store{db: db, dir: dir}
 	if err := s.migrate(ctx); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("open workspace: %w", err)

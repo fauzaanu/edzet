@@ -146,3 +146,97 @@ func TestChartBindingsShareWorkspace(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestScriptTrustAndEvaluateWorkbookScriptsFlow(t *testing.T) {
+	ctx := t.Context()
+	db, err := store.Open(ctx, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	workspace := app.NewWorkspace(db, nil)
+	if _, err := workspace.OpenFolder(ctx, t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	service := NewSpreadsheetService(NewTestCoreGate(), workspace)
+
+	// Runtime status reports built-in Go ready and Python/R uninstalled initially.
+	status, err := service.GetScriptRuntimeStatus(ctx)
+	if err != nil {
+		t.Fatalf("GetScriptRuntimeStatus: %v", err)
+	}
+	if len(status.Runtimes) != 3 {
+		t.Fatalf("expected 3 runtimes (go, python, r), got %d", len(status.Runtimes))
+	}
+	if status.Runtimes[0].ID != spreadsheets.RuntimeGo || !status.Runtimes[0].Builtin || !status.Runtimes[0].Ready {
+		t.Fatalf("expected go built-in ready: %+v", status.Runtimes[0])
+	}
+
+	// Non-allowlisted library must be rejected with validation error.
+	if _, err := service.InstallScriptLibrary(ctx, spreadsheets.RuntimePython, "requests"); err == nil {
+		t.Fatalf("expected InstallScriptLibrary(python, requests) to be rejected")
+	}
+
+	// Create a spreadsheet containing =GO formulas (including a 2D spill).
+	doc, err := service.CreateSpreadsheet(ctx, app.CreateSpreadsheetRequest{Title: "Scripts"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc.Workbook.Sheets[0].Cells = map[string]string{
+		"A1": "16",
+		"B1": `=GO("math.Sqrt(arg1) + 1", A1)`,
+		"C1": `=GO("[][]any{{1, 2}, {3, 4}}")`,
+		"E1": `=SUM(C1#)`,
+	}
+	saved, err := service.SaveWorkbook(ctx, doc.ID, doc.Version, doc.Workbook)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Default trust must be false, and EvaluateWorkbookScripts must NOT run anything.
+	trust, err := service.GetWorkbookScriptTrust(ctx, doc.ID)
+	if err != nil || trust.Trusted {
+		t.Fatalf("expected untrusted by default, got %+v err=%v", trust, err)
+	}
+	untrustedRes, err := service.EvaluateWorkbookScripts(ctx, doc.ID, doc.Workbook)
+	if err != nil {
+		t.Fatalf("EvaluateWorkbookScripts(untrusted): %v", err)
+	}
+	if untrustedRes.Trusted || untrustedRes.Evaluated != 0 || len(untrustedRes.ScriptCache) != 0 {
+		t.Fatalf("untrusted workbook should not evaluate scripts: %+v", untrustedRes)
+	}
+
+	// Explicitly trust docID locally and evaluate scripts.
+	trust, err = service.SetWorkbookScriptTrust(ctx, doc.ID, true)
+	if err != nil || !trust.Trusted {
+		t.Fatalf("SetWorkbookScriptTrust(true): %+v err=%v", trust, err)
+	}
+	trustedRes, err := service.EvaluateWorkbookScripts(ctx, doc.ID, doc.Workbook)
+	if err != nil {
+		t.Fatalf("EvaluateWorkbookScripts(trusted): %v", err)
+	}
+	if !trustedRes.Trusted || trustedRes.Evaluated != 2 || len(trustedRes.ScriptCache) != 2 {
+		t.Fatalf("expected 2 evaluated script entries, got %+v", trustedRes)
+	}
+
+	// Persist ScriptCache in workbook, revoke trust, reload, and verify cached
+	// values render read-only without running scripts.
+	doc.Workbook.ScriptCache = trustedRes.ScriptCache
+	if _, err := service.SaveWorkbook(ctx, doc.ID, saved.Version, doc.Workbook); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.SetWorkbookScriptTrust(ctx, doc.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	reloaded, err := service.GetWorkbook(ctx, doc.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ev := spreadsheets.NewEvaluator(reloaded.Workbook)
+	if got := ev.Value(0, spreadsheets.Cell{Row: 0, Col: 1}); got != spreadsheets.Number(5) {
+		t.Fatalf("cached B1 = %+v, want 5", got)
+	}
+	if got := ev.Value(0, spreadsheets.Cell{Row: 0, Col: 4}); got != spreadsheets.Number(10) {
+		t.Fatalf("cached E1 (SUM(C1#)) = %+v, want 10", got)
+	}
+}

@@ -15,9 +15,10 @@ type fixtureSheet struct {
 }
 
 type fixture struct {
-	Name   string         `json:"name"`
-	Sheets []fixtureSheet `json:"sheets"`
-	Expect map[string]any `json:"expect"`
+	Name        string                  `json:"name"`
+	Sheets      []fixtureSheet          `json:"sheets"`
+	ScriptCache map[string]ScriptResult `json:"scriptCache,omitempty"`
+	Expect      map[string]any          `json:"expect"`
 }
 
 // TestFormulaFixtures runs the cases shared with the TypeScript engine.
@@ -35,7 +36,7 @@ func TestFormulaFixtures(t *testing.T) {
 	}
 	for _, item := range fixtures {
 		t.Run(item.Name, func(t *testing.T) {
-			wb := &Workbook{}
+			wb := &Workbook{ScriptCache: item.ScriptCache}
 			for _, sheet := range item.Sheets {
 				wb.Sheets = append(wb.Sheets, &Sheet{Name: sheet.Name, Cells: sheet.Cells})
 			}
@@ -333,9 +334,9 @@ func TestWave2VolatileAndDate1904(t *testing.T) {
 		t.Fatalf("1904 TEXT date = %+v", v)
 	}
 
-	// Verify Wave 4 function count (193 + 24 = 217).
-	if got := len(Functions()); got != 217 {
-		t.Fatalf("len(Functions()) = %d, want 217", got)
+	// Verify Wave 6 function count (217 + 4 = 221).
+	if got := len(Functions()); got != 221 {
+		t.Fatalf("len(Functions()) = %d, want 221", got)
 	}
 }
 

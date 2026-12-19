@@ -237,6 +237,11 @@ func init() {
 		"BYCOL":            fnByCol,
 		"MAKEARRAY":        fnMakeArray,
 		"ISOMITTED":        fnIsOmitted,
+		// Wave 6: Embedded & Managed Script Formulas (4)
+		"GO":               fnScript("go"),
+		"PYTHON":           fnScript("python"),
+		"PY":               fnScript("python"),
+		"R":                fnScript("r"),
 	}
 }
 

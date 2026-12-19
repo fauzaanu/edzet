@@ -11,6 +11,7 @@ import (
 
 	"edzet/internal/model"
 	"edzet/internal/plugins"
+	"edzet/internal/spreadsheets"
 	"edzet/internal/store"
 	"edzet/internal/updater"
 	"edzet/internal/vault"
@@ -92,6 +93,9 @@ type Workspace struct {
 	// cardCacheMu guards short-TTL folder card document counts.
 	cardCacheMu sync.Mutex
 	cardCache   map[string]folderCardCacheEntry
+	// scriptRuntimes manages isolated spreadsheet script runtimes under <appDataDir>/runtimes.
+	scriptRuntimesMu sync.Mutex
+	scriptRuntimes   *spreadsheets.RuntimeManager
 }
 
 func NewWorkspace(s *store.Store, events EventBus) *Workspace {

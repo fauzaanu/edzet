@@ -48,7 +48,7 @@ See [Importing files](IMPORTS.md) for format support, platform dependencies, fid
 ## Spreadsheets & formulas
 
 - `internal/spreadsheets` (Go) and `frontend/src/lib/spreadsheets` (TS) share one formula engine, kept in lockstep against `internal/spreadsheets/testdata/formulas.json`.
-- **217 supported functions (Tier 1/2/3):**
+- **221 supported functions (217 Excel-compatible + 4 script formulas):**
   - *Aggregation & Criteria (17):* `SUM`, `AVERAGE`, `MIN`, `MAX`, `COUNT`, `COUNTA`, `COUNTBLANK`, `COUNTIF`, `COUNTIFS`, `SUMIF`, `SUMIFS`, `AVERAGEIF`, `AVERAGEIFS`, `MINIFS`, `MAXIFS`, `SUMPRODUCT`, `SUBTOTAL`.
   - *Lookup & Reference (15):* `VLOOKUP`, `HLOOKUP`, `XLOOKUP`, `LOOKUP`, `INDEX`, `MATCH`, `XMATCH`, `CHOOSE`, `ROW`, `COLUMN`, `ROWS`, `COLUMNS`, `OFFSET`, `INDIRECT`, `ADDRESS`.
   - *Logical & Information (18):* `IF`, `IFS`, `SWITCH`, `AND`, `OR`, `XOR`, `NOT`, `IFERROR`, `IFNA`, `ISBLANK`, `ISNUMBER`, `ISTEXT`, `ISLOGICAL`, `ISERROR`, `ISNA`, `ISERR`, `ERROR.TYPE`, `NA`.
@@ -60,7 +60,12 @@ See [Importing files](IMPORTS.md) for format support, platform dependencies, fid
   - *Dynamic Arrays (15):* `FILTER`, `SORT`, `SORTBY`, `UNIQUE`, `SEQUENCE`, `TOCOL`, `TOROW`, `VSTACK`, `HSTACK`, `TAKE`, `DROP`, `CHOOSECOLS`, `CHOOSEROWS`, `TRANSPOSE`, `FREQUENCY`.
   - *Lambda & Functional (9):* `LET`, `LAMBDA`, `ISOMITTED`, `MAP`, `REDUCE`, `SCAN`, `BYROW`, `BYCOL`, `MAKEARRAY`.
   - *Sparkline (1):* `SPARKLINE`.
+  - *Script Formulas (4):* `GO`, `PYTHON`, `PY`, `R`.
+- **Script formulas, managed runtimes & trust gating:**
+  - `=GO(code, [arg1...])`, `=PYTHON(code, [arg1...])` / `=PY(...)`, and `=R(code, [arg1...])` accept spreadsheet arguments and `xl("A1:B10")` range references, return scalars or 2D dynamic-array spills, and store SHA-256 content-addressed outputs in `workbook.scriptCache`.
+  - **Edzet-managed isolated runtimes:** `=GO` runs offline in a zero-dependency sandboxed Go-subset interpreter built into Edzet with built-in safe packages (`math`, `strings`, `sort`, `strconv`, `regexp`, `json`, `stats`). `=PYTHON`/`=PY` (CPython 3.12.7) and `=R` (R 4.4.2) run strictly inside Edzet-managed isolated runtimes under `<appDataDir>/runtimes` (never invoking host system Python/R or `PATH`) and only allow installing curated, hardcoded data libraries (Python: `numpy`, `pandas`, `scipy`, `statsmodels`, `scikit-learn`, `polars`; R: `dplyr`, `tidyr`, `data.table`, `lubridate`, `stringr`, `jsonlite`, `MASS`).
+  - **Local per-workbook trust gating:** Script formulas never auto-run on untrusted workbooks (displaying `#BLOCKED!` or read-only cached values from `scriptCache`). Local trust is stored per workbook in Edzet's local SQLite settings (never synced inside `.edzet` files) and controlled via the Sheets trust banner and **Sheets script runtimes** modal (`ScriptTrustBanner.svelte`, `ScriptRuntimesModal.svelte`).
 - **Dynamic arrays & spills:** Array-returning formulas automatically spill into adjacent empty cells, support `#` spill-range references (e.g., `=SUM(A2#)`), emit `#SPILL!` when obstructed or out of sheet bounds, and enforce bounded array sizes and lambda recursion depth (`#NUM!`).
 - **Deterministic volatile evaluation:** Evaluators accept injectable clock (`now`) and PRNG (`rand`) hooks so `TODAY`, `NOW`, `RAND`, and `RANDBETWEEN` are deterministic in tests and reproducible recalculations.
 - **XLSX compatibility:** Importer strips Excel `_xlfn.` / `_xlfn._xlws.` prefixes and normalizes them on evaluation; exporter re-emits `_xlfn.` / `_xlfn._xlws.` prefixes for modern functions and preserves both 1900 (including Lotus 1-2-3 leap-day serial 60) and 1904 (`date1904`) workbook date systems.
-- **Formula bar assist:** `formulaCatalog.ts` and `FormulaAssist.svelte` provide 1:1 autocomplete and live parameter signature hints for all 217 functions in both light/dark themes and LTR/RTL sheets.
+- **Formula bar assist:** `formulaCatalog.ts` and `FormulaAssist.svelte` provide 1:1 autocomplete and live parameter signature hints for all 221 functions in both light/dark themes and LTR/RTL sheets.

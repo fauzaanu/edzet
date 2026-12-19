@@ -84,7 +84,7 @@ function expected(value) {
 }
 
 function check(c, order) {
-  const evaluator = new F.Evaluator(c.sheets)
+  const evaluator = new F.Evaluator(c.sheets, c.scriptCache ? { scriptCache: c.scriptCache } : undefined)
   const keys = Object.keys(c.expect)
   for (const key of order === 'reverse' ? [...keys].reverse() : keys) {
     const [sheetName, ref] = key.includes('!') ? key.split('!') : [c.sheets[0].name, key]
@@ -1244,8 +1244,8 @@ test('Wave 2 volatile functions (TODAY, NOW, RAND, RANDBETWEEN), date1904 and fu
   assert.deepEqual(ev1904.formula(0, 'YEAR(0)'), F.num(1904))
   assert.deepEqual(ev1904.formula(0, 'TEXT(DATE(2024, 3, 15), "yyyy-mm-dd")'), F.text('2024-03-15'))
 
-  // Function count parity (193 + 24 = 217)
-  assert.equal(F.functionNames.length, 217)
+  // Function count parity (217 + 4 = 221)
+  assert.equal(F.functionNames.length, 221)
 })
 
 test('Wave 4 dynamic arrays, bounds, spills and controller display reactivity', () => {
@@ -1303,7 +1303,7 @@ test('Wave 4 dynamic arrays, bounds, spills and controller display reactivity', 
 test('formulaCatalog covers 100% of registered functions with valid metadata', () => {
   const allowedCategories = new Set([
     'Aggregation', 'Lookup', 'Logical', 'Date & Time', 'Text',
-    'Math', 'Statistics', 'Financial', 'Dynamic Array', 'Lambda', 'Sparkline',
+    'Math', 'Statistics', 'Financial', 'Dynamic Array', 'Lambda', 'Sparkline', 'Script',
   ])
   const catalogNames = FC.FORMULA_CATALOG.map(e => e.name)
   const uniqueNames = new Set(catalogNames)
@@ -1314,7 +1314,7 @@ test('formulaCatalog covers 100% of registered functions with valid metadata', (
   const unknown = catalogNames.filter(name => !registered.has(name))
   assert.deepEqual(missing, [], `missing from formulaCatalog: ${missing.join(', ')}`)
   assert.deepEqual(unknown, [], `unknown in formulaCatalog: ${unknown.join(', ')}`)
-  assert.equal(FC.FORMULA_CATALOG.length, 217)
+  assert.equal(FC.FORMULA_CATALOG.length, 221)
 
   for (const entry of FC.FORMULA_CATALOG) {
     assert.equal(entry.name, entry.name.toUpperCase(), `${entry.name} must be uppercase`)
@@ -1411,4 +1411,158 @@ test('getFormulaContext and applyAutocomplete handle formula editing edge cases'
     value: '=AVERAGE(A1:A5)',
     cursor: 9,
   })
+})
+
+test('Wave 6 script formulas: Go/TS fingerprint parity, cached spill and live invalidation', () => {
+  const wantFP = 'v1:2436891d070f8059b00e8867a17710131ac4532b657fba58720363948d381fd5'
+  let seenFP = ''
+  const cache = {}
+  const ev = new F.Evaluator([{ name: 'Sheet1', cells: { A1: '9', B1: '=GO("math.Sqrt(arg1) + 1", A1)' } }], {
+    scriptCache: cache,
+    scriptRunner: req => {
+      seenFP = req.fingerprint
+      return { lang: req.lang, value: { kind: 'number', num: 4 } }
+    },
+  })
+  assert.deepEqual(ev.value(0, cell('B1')), F.num(4))
+  assert.equal(seenFP, wantFP)
+  assert.ok(cache[wantFP], 'runner must populate scriptCache under deterministic fingerprint')
+
+  // Controller replays cached scalar & 2D spill from wb.scriptCache without running code.
+  const ctl = new C.SheetController(() => {})
+  const wb = book({
+    A1: '9',
+    B1: '=GO("math.Sqrt(arg1) + 1", A1)',
+    D1: '=PY("matrix")',
+    F1: '=SUM(D1#)',
+  })
+  wb.scriptCache = {
+    [wantFP]: { fingerprint: wantFP, lang: 'go', value: { kind: 'number', num: 4 } },
+    'Sheet1!D1': {
+      lang: 'python',
+      matrix: [
+        [{ kind: 'number', num: 2 }, { kind: 'number', num: 3 }],
+        [{ kind: 'number', num: 4 }, { kind: 'number', num: 5 }],
+      ],
+    },
+  }
+  ctl.load(wb)
+  assert.deepEqual(ctl.value(cell('B1')), F.num(4))
+  assert.deepEqual(ctl.value(cell('D1')), F.num(2))
+  assert.deepEqual(ctl.value(cell('E2')), F.num(5))
+  assert.deepEqual(ctl.value(cell('F1')), F.num(14))
+
+  // Editing an upstream dependency invalidates the fingerprint -> #BLOCKED! (never stale).
+  ctl.setInput(cell('A1'), '16')
+  assert.deepEqual(ctl.value(cell('B1')), F.error(F.ERR.blocked))
+})
+
+test('Wave 7 detectWorkbookScripts ignores literals and detects GO, PYTHON/PY, R across sheets', () => {
+  const plain = book({
+    A1: 'GO("1+1")',
+    A2: '="PYTHON(1)"',
+    A3: '=SUM(1, 2)',
+    A4: '=CONCAT("R(", 1, ")")',
+  })
+  assert.deepEqual(C.detectWorkbookScripts(plain), { hasScripts: false, languages: [] })
+  assert.deepEqual(F.detectFormulaScripts('="GO(1)"'), [])
+  assert.deepEqual(F.detectFormulaScripts(''), [])
+
+  // Multi-sheet detection with lowercase, alias (=PY), _xlfn. prefix, and nested calls.
+  const multi = W.normalizeWorkbook({
+    active: 0,
+    sheets: [
+      {
+        name: 'Summary',
+        rtl: false,
+        cells: {
+          A1: '=SUM(py("sum(args[0])", Data!A1:A3))',
+          B1: '=_xlfn.R("mean(args[[1]])", Data!A1:A3)',
+        },
+        freeze: { rows: 0, cols: 0 },
+        print: { fitWidth: true, repeatRows: 0 },
+      },
+      {
+        name: 'Data',
+        rtl: false,
+        cells: {
+          A1: '10',
+          C1: '=go("return arg1 * 2", A1)',
+        },
+        freeze: { rows: 0, cols: 0 },
+        print: { fitWidth: true, repeatRows: 0 },
+      },
+    ],
+  })
+  assert.deepEqual(C.detectWorkbookScripts(multi), {
+    hasScripts: true,
+    languages: ['go', 'python', 'r'],
+  })
+
+  // Unterminated string literal while typing still detects the script function safely.
+  assert.deepEqual(F.detectFormulaScripts('=GO("stats.Sum(args[0])'), ['go'])
+  assert.deepEqual(F.detectFormulaScripts('=PYTHON("len(args[0])'), ['python'])
+})
+
+test('Wave 7 SheetController.applyScriptCache updates spills reactively without looping scriptInputRevision', () => {
+  let saves = 0
+  const ctl = new C.SheetController(() => { saves++ })
+  const wb = book({
+    A1: '9',
+    B1: '=GO("math.Sqrt(arg1) + 1", A1)',
+    D1: '=GO("table", A1)',
+    F1: '=SUM(D1#)',
+  })
+  ctl.load(wb)
+  const initialInputRev = ctl.scriptInputRevision
+  const initialDataRev = ctl.dataRevision
+
+  // Untrusted / uncached cells show #BLOCKED!.
+  assert.deepEqual(ctl.value(cell('B1')), F.error(F.ERR.blocked))
+  assert.deepEqual(ctl.value(cell('D1')), F.error(F.ERR.blocked))
+
+  // Compute fingerprints matching the two script cells.
+  const fpB1 = 'v1:2436891d070f8059b00e8867a17710131ac4532b657fba58720363948d381fd5'
+  const probeCache = {}
+  const probe = new F.Evaluator(wb.sheets, {
+    scriptCache: probeCache,
+    scriptRunner: req => ({
+      fingerprint: req.fingerprint,
+      lang: req.lang,
+      matrix: [
+        [{ kind: 'number', num: 3 }, { kind: 'number', num: 7 }],
+        [{ kind: 'number', num: 10 }, { kind: 'number', num: 20 }],
+      ],
+    }),
+  })
+  probe.value(0, cell('D1'))
+  const fpD1 = Object.keys(probeCache)[0]
+  assert.ok(fpD1 && fpD1.startsWith('v1:'))
+
+  // Merge evaluated scriptCache into controller: updates scalar, 2D spill, and downstream SUM(D1#).
+  const changed = ctl.applyScriptCache({
+    [fpB1]: { fingerprint: fpB1, lang: 'go', value: { kind: 'number', num: 4 } },
+    [fpD1]: probeCache[fpD1],
+  })
+  assert.equal(changed, true)
+  assert.equal(saves, 1, 'applying changed scriptCache schedules persistence')
+  assert.equal(ctl.scriptInputRevision, initialInputRev, 'applyScriptCache must NOT bump scriptInputRevision')
+  assert.ok(ctl.dataRevision > initialDataRev, 'applyScriptCache must bump dataRevision')
+  assert.deepEqual(ctl.value(cell('B1')), F.num(4))
+  assert.deepEqual(ctl.value(cell('D1')), F.num(3))
+  assert.deepEqual(ctl.value(cell('E2')), F.num(20))
+  assert.deepEqual(ctl.value(cell('F1')), F.num(40))
+
+  // Re-applying identical scriptCache is a clean no-op for dirty tracking.
+  const changedAgain = ctl.applyScriptCache({
+    [fpB1]: { fingerprint: fpB1, lang: 'go', value: { kind: 'number', num: 4 } },
+    [fpD1]: probeCache[fpD1],
+  })
+  assert.equal(changedAgain, false)
+  assert.equal(saves, 1, 'identical scriptCache must not trigger spurious saves')
+
+  // Editing an upstream cell DOES bump scriptInputRevision so reactive re-evaluation fires.
+  ctl.setInput(cell('A1'), '25')
+  assert.equal(ctl.scriptInputRevision, initialInputRev + 1)
+  assert.deepEqual(ctl.value(cell('B1')), F.error(F.ERR.blocked))
 })

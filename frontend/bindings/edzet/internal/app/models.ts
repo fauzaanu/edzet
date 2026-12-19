@@ -783,6 +783,18 @@ export interface DocumentReport {
     "blocks": number;
 }
 
+/**
+ * EvaluateWorkbookScriptsResult returns the updated script cache and per-cell
+ * diagnostics from evaluating a workbook's script formulas.
+ */
+export interface EvaluateWorkbookScriptsResult {
+    "documentId": string;
+    "trusted": boolean;
+    "evaluated": number;
+    "scriptCache": { [_ in string]?: spreadsheets$0.ScriptResult } | null;
+    "diagnostics"?: ScriptCellDiagnostic[] | null;
+}
+
 export interface GetAnalysisRequest {
     "id": string;
     "sheet"?: string;
@@ -1059,6 +1071,19 @@ export interface RunAnalysisRequest {
     "spec": spreadsheets$0.AnalysisSpec;
 }
 
+/**
+ * ScriptCellDiagnostic captures per-cell execution output or errors from one
+ * trusted workbook script evaluation pass.
+ */
+export interface ScriptCellDiagnostic {
+    "sheet": string;
+    "cell": string;
+    "lang": string;
+    "error"?: string;
+    "stdout"?: string;
+    "runtimeMs"?: number;
+}
+
 export interface SeriesPatch {
     "xColumn"?: string | null;
     "sizeColumn"?: string | null;
@@ -1210,4 +1235,13 @@ export interface WorkbookSaved {
     "id": string;
     "version": number;
     "updatedAt": string;
+}
+
+/**
+ * WorkbookScriptTrust reports whether a spreadsheet document is locally trusted
+ * to execute script formulas (=GO, =PYTHON, =PY, =R).
+ */
+export interface WorkbookScriptTrust {
+    "documentId": string;
+    "trusted": boolean;
 }

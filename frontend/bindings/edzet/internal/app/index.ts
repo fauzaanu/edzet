@@ -65,6 +65,7 @@ export type {
     DocumentCardPreview,
     DocumentEdit,
     DocumentReport,
+    EvaluateWorkbookScriptsResult,
     GetAnalysisRequest,
     ImportSource,
     InlineRequest,
@@ -84,6 +85,7 @@ export type {
     PreviewMailMergeRequest,
     RangeResult,
     RunAnalysisRequest,
+    ScriptCellDiagnostic,
     SeriesPatch,
     SpreadsheetCardPreview,
     SpreadsheetChartInfo,
@@ -96,5 +98,6 @@ export type {
     StoryExportRequest,
     URLCardPreview,
     WorkbookDocument,
-    WorkbookSaved
+    WorkbookSaved,
+    WorkbookScriptTrust
 } from "./models.js";

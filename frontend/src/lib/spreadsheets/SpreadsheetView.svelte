@@ -11,7 +11,18 @@
   import { presence, type PresenceMode } from '../stores/presence.svelte'
   import { sheetIndex } from '../ai/itemFocus'
   import { sheetStatus } from '../stores/sheetStatus.svelte'
-  import { exportChart, exportSpreadsheet, getWorkbook, saveWorkbook } from './api'
+  import {
+    evaluateWorkbookScripts,
+    exportChart,
+    exportSpreadsheet,
+    getScriptRuntimeStatus,
+    getWorkbook,
+    getWorkbookScriptTrust,
+    saveWorkbook,
+    setWorkbookScriptTrust,
+  } from './api'
+  import type { ScriptCellDiagnostic } from '../../../bindings/edzet/internal/app/models'
+  import type { ScriptRuntimeStatus } from '../../../bindings/edzet/internal/spreadsheets/models'
   import { lazy } from '../lazy.svelte'
   import ChartView from './ChartView.svelte'
   import ChartExport from './ChartExport.svelte'
@@ -24,12 +35,14 @@
   import FindBar from './FindBar.svelte'
   import FormulaAssist from './FormulaAssist.svelte'
   import { formatValue } from './format'
-  import { isFormula, numberText } from './formula'
+  import { detectWorkbookScripts, isFormula, numberText, type ScriptLanguage } from './formula'
   import { applyAutocomplete, getFormulaContext } from './formulaCatalog'
   import Grid from './Grid.svelte'
   import Sparkline from './Sparkline.svelte'
   import { cellRef, parseRange, rangeRef, splitSheetRef } from './refs'
   import Rules from './Rules.svelte'
+  import ScriptRuntimesModal from './ScriptRuntimesModal.svelte'
+  import ScriptTrustBanner from './ScriptTrustBanner.svelte'
   import SheetTabs from './SheetTabs.svelte'
   import Shortcuts from './Shortcuts.svelte'
   import Summary from './Summary.svelte'
@@ -77,6 +90,163 @@
   let nameBox = $state('')
   let notice = $state('')
   let noticeTimer: ReturnType<typeof setTimeout> | undefined
+
+  // Script formulas (=GO, =PYTHON, =PY, =R): local trust, managed runtime status, and reactive evaluation.
+  const scriptInfo = $derived.by(() => {
+    void ctl.dataRevision
+    return detectWorkbookScripts(ctl.wb)
+  })
+  let scriptTrusted = $state<boolean | null>(null)
+  let scriptTrustBusy = $state(false)
+  let scriptEvaluating = $state(false)
+  let scriptStatus = $state<ScriptRuntimeStatus | null>(null)
+  let scriptError = $state('')
+  let scriptDiagnostics = $state<ScriptCellDiagnostic[]>([])
+  let showRuntimesModal = $state(false)
+  let runtimesInitialFocus = $state<ScriptLanguage | undefined>(undefined)
+  let scriptEvalTimer: ReturnType<typeof setTimeout> | undefined
+  let scriptEvalSeq = 0
+  let trustLoadSeq = 0
+  let loadedScriptTrustFor = ''
+  let lastScheduledScriptInputRev = -1
+
+  const missingScriptRuntimes = $derived.by<('python' | 'r')[]>(() => {
+    if (!scriptStatus || !scriptInfo.hasScripts) return []
+    const byId = new Map((scriptStatus.runtimes ?? []).map(r => [r.id, r]))
+    const missing: ('python' | 'r')[] = []
+    for (const lang of scriptInfo.languages) {
+      if (lang === 'python' || lang === 'r') {
+        const rt = byId.get(lang)
+        if (rt && (!rt.installed || !rt.ready)) missing.push(lang)
+      }
+    }
+    return missing
+  })
+
+  function openRuntimes(focus?: ScriptLanguage) {
+    runtimesInitialFocus = focus
+    showRuntimesModal = true
+  }
+
+  async function loadScriptContext(docId: string) {
+    const seq = ++trustLoadSeq
+    loadedScriptTrustFor = docId
+    try {
+      const [trust, status] = await Promise.all([
+        getWorkbookScriptTrust(docId),
+        getScriptRuntimeStatus(),
+      ])
+      if (seq !== trustLoadSeq || docId !== documentId) return
+      scriptTrusted = !!trust.trusted
+      scriptStatus = status
+      if (trust.trusted) {
+        lastScheduledScriptInputRev = ctl.scriptInputRevision
+        void runWorkbookScripts()
+      }
+    } catch (cause) {
+      if (seq !== trustLoadSeq || docId !== documentId) return
+      scriptTrusted = false
+      scriptError = errorMessage(cause)
+    }
+  }
+
+  async function runWorkbookScripts() {
+    if (!loaded || !scriptInfo.hasScripts || scriptTrusted !== true || conflict) return
+    const docId = documentId
+    const seq = ++scriptEvalSeq
+    scriptEvaluating = true
+    scriptError = ''
+    try {
+      const snapshot = structuredClone(ctl.wb)
+      const res = await evaluateWorkbookScripts(docId, snapshot)
+      if (seq !== scriptEvalSeq || docId !== documentId) return
+      scriptTrusted = !!res.trusted
+      scriptDiagnostics = (res.diagnostics ?? []).filter(d => !!d.error)
+      if (res.trusted && res.scriptCache) {
+        ctl.applyScriptCache(res.scriptCache)
+      }
+    } catch (cause) {
+      if (seq !== scriptEvalSeq || docId !== documentId) return
+      scriptError = errorMessage(cause)
+    } finally {
+      if (seq === scriptEvalSeq) scriptEvaluating = false
+    }
+  }
+
+  async function enableWorkbookScripts() {
+    if (scriptTrustBusy) return
+    const docId = documentId
+    scriptTrustBusy = true
+    scriptError = ''
+    try {
+      const res = await setWorkbookScriptTrust(docId, true)
+      if (docId !== documentId) return
+      scriptTrusted = !!res.trusted
+      if (res.trusted) {
+        lastScheduledScriptInputRev = ctl.scriptInputRevision
+        await runWorkbookScripts()
+      }
+    } catch (cause) {
+      if (docId === documentId) scriptError = errorMessage(cause)
+    } finally {
+      scriptTrustBusy = false
+    }
+  }
+
+  async function disableWorkbookScripts() {
+    if (scriptTrustBusy) return
+    const docId = documentId
+    clearTimeout(scriptEvalTimer)
+    scriptEvalSeq++
+    scriptEvaluating = false
+    scriptTrustBusy = true
+    scriptError = ''
+    try {
+      const res = await setWorkbookScriptTrust(docId, false)
+      if (docId !== documentId) return
+      scriptTrusted = !!res.trusted
+      scriptDiagnostics = []
+    } catch (cause) {
+      if (docId === documentId) scriptError = errorMessage(cause)
+    } finally {
+      scriptTrustBusy = false
+    }
+  }
+
+  function handleRuntimeStatusChange(next: ScriptRuntimeStatus) {
+    const prevMissing = new Set(missingScriptRuntimes)
+    scriptStatus = next
+    if (scriptTrusted === true && scriptInfo.hasScripts && prevMissing.size > 0) {
+      const nowReady = (next.runtimes ?? []).some(rt => prevMissing.has(rt.id as 'python' | 'r') && rt.installed && rt.ready)
+      if (nowReady) void runWorkbookScripts()
+    }
+  }
+
+  $effect(() => {
+    const docId = documentId
+    const isLoaded = loaded
+    const hasScripts = scriptInfo.hasScripts
+    if (!isLoaded || !hasScripts) return
+    if (loadedScriptTrustFor === docId && scriptTrusted !== null) return
+    untrack(() => { void loadScriptContext(docId) })
+  })
+
+  $effect(() => {
+    const inputRev = ctl.scriptInputRevision
+    const trusted = scriptTrusted
+    const hasScripts = scriptInfo.hasScripts
+    const isLoaded = loaded
+    const isConflict = conflict
+    const busyAI = aiRuns.length > 0
+    if (!isLoaded || !hasScripts || trusted !== true || isConflict || busyAI) return
+    if (inputRev === lastScheduledScriptInputRev) return
+    lastScheduledScriptInputRev = inputRev
+    clearTimeout(scriptEvalTimer)
+    scriptEvalTimer = setTimeout(() => {
+      void runWorkbookScripts()
+    }, 250)
+    return () => clearTimeout(scriptEvalTimer)
+  })
 
   $effect(() => { ctl.locked = locked || unsupportedCharts || !loaded || conflict || aiRuns.length > 0 })
 
@@ -293,6 +463,7 @@
   onDestroy(() => {
     clearTimeout(noticeTimer)
     clearTimeout(focusedChartTimer)
+    clearTimeout(scriptEvalTimer)
   })
 
   // Plugins read and change the open workbook through this bridge
@@ -613,7 +784,25 @@
     <Toolbar {ctl} onfind={() => { finding = true }} onshortcuts={() => { dialog = 'shortcuts' }} onprint={() => void print()}
       onexport={format => void runExport(format)} onrules={kind => { dialog = kind }} onchart={() => { dialog = 'chart' }} onsummary={() => { dialog = 'summary' }}
       onanalysis={() => { if (ctl.commitEdit()) dialog = 'analysis' }} ondashboard={() => { if (ctl.commitEdit()) dialog = 'dashboard' }}
+      onruntimes={() => openRuntimes()}
       onsendtocanvas={sendSelectionToCanvas} />
+
+    {#if scriptInfo.hasScripts && scriptTrusted !== null}
+      <ScriptTrustBanner
+        languages={scriptInfo.languages}
+        trusted={scriptTrusted}
+        evaluating={scriptEvaluating}
+        busy={scriptTrustBusy}
+        missingRuntimes={missingScriptRuntimes}
+        error={scriptError}
+        diagnosticsCount={scriptDiagnostics.length}
+        onenable={() => void enableWorkbookScripts()}
+        ondisable={() => void disableWorkbookScripts()}
+        onrun={() => void runWorkbookScripts()}
+        onruntimes={focus => openRuntimes(focus)}
+        ondismisserror={() => { scriptError = '' }}
+      />
+    {/if}
 
     <div class="formula-row">
       <form class="name-box" onsubmit={jump}>
@@ -784,6 +973,19 @@
       <Summary {ctl} />
     {/if}
   </Modal>
+{/if}
+
+{#if showRuntimesModal}
+  <ScriptRuntimesModal
+    initialRuntime={runtimesInitialFocus}
+    initialStatus={scriptStatus}
+    onstatuschange={handleRuntimeStatusChange}
+    onclose={() => {
+      showRuntimesModal = false
+      runtimesInitialFocus = undefined
+      void tick().then(() => grid?.focus())
+    }}
+  />
 {/if}
 
 <style>

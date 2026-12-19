@@ -2,7 +2,7 @@
   import { tick, type Snippet } from 'svelte'
   import {
     ChevronLeft, CircleArrowUp, Film, Globe, ImageOff, Image as ImageIcon, Music, Palette, PenLine, Plus, Puzzle, RefreshCw,
-    Smartphone, SlidersHorizontal, Sparkles, Trash2, Upload,
+    Smartphone, SlidersHorizontal, Sparkles, Terminal, Trash2, Upload,
   } from '@lucide/svelte'
   import { errorMessage } from '../api/errors'
   import { onSkillsChanged, SkillSource, skillsService, type SkillDetail, type SkillInfo } from '../api/skills'
@@ -18,6 +18,7 @@
   import { settings } from '../stores/settings.svelte'
   import { studio } from '../stores/workspace.svelte'
   import PhoneSettings from './PhoneSettings.svelte'
+  import ScriptRuntimesModal from '../spreadsheets/ScriptRuntimesModal.svelte'
   import UpdateSettings from '../updater/UpdateSettings.svelte'
   import { updates } from '../updater/updates.svelte'
   import { t } from '../i18n.svelte'
@@ -63,6 +64,7 @@
   const compact = $derived(shellWidth < 610)
   let pane = $state<HTMLDivElement>()
   let tabButtons: Record<string, HTMLButtonElement> = {}
+  let showScriptRuntimes = $state(false)
 
   async function choose(next: Section, focus = false) {
     if (section !== next) {
@@ -481,6 +483,16 @@
           <span dir="auto">The quick brown fox</span>
           <span dir="auto" lang="dv">ދިވެހި ބަސް ލިޔުމަށް</span>
         </p>
+        <h4 class="group-title">Sheets script runtimes</h4>
+        <div class="runtime-setting-card">
+          <div class="runtime-setting-copy">
+            <strong>Isolated runtimes &amp; data libraries</strong>
+            <span>Manage Go, Python, and R runtimes used by <code>=GO</code>, <code>=PYTHON</code>, and <code>=R</code> formulas.</span>
+          </div>
+          <button type="button" class="sm" onclick={() => { showScriptRuntimes = true }}>
+            <Terminal size={13} strokeWidth={1.75} />Manage runtimes…
+          </button>
+        </div>
       </section>
     {:else if section === 'media'}
       <section class="pane-section" aria-labelledby={tabsId + '-title'}>
@@ -726,6 +738,10 @@
   </div>
 </div>
 
+{#if showScriptRuntimes}
+  <ScriptRuntimesModal onclose={() => { showScriptRuntimes = false }} />
+{/if}
+
 <style>
   .settings-shell {
     display: flex;
@@ -962,6 +978,33 @@
   .form-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; }
   .form-actions .footer-start { margin-inline-end: auto; }
   .confirm-text { color: var(--danger); font-size: var(--fs-13); }
+  .runtime-setting-card {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 10px 14px;
+    padding: 11px 14px;
+    border-radius: var(--r-card);
+    background: var(--paper);
+    box-shadow: var(--raise-1);
+  }
+  .runtime-setting-copy {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    flex: 1 1 200px;
+    min-inline-size: 0;
+  }
+  .runtime-setting-copy strong { font-size: var(--fs-13); font-weight: 600; color: var(--ink); }
+  .runtime-setting-copy span { font-size: var(--fs-12); color: var(--muted); line-height: 1.4; }
+  .runtime-setting-copy code {
+    padding: 0 4px;
+    border-radius: 4px;
+    background: var(--surface);
+    font-family: var(--mono-font);
+    font-size: var(--fs-11);
+  }
 
   .compact { flex-direction: column; }
   .compact .settings-nav { inline-size: auto; padding: 6px; border-inline-end: 0; border-block-end: 1px solid var(--line); }

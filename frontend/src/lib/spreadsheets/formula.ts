@@ -17,6 +17,26 @@ import { buildStatsFunctions } from './formulaStats'
 import { buildFinancialFunctions } from './formulaFinancial'
 import { buildArrayFunctions } from './formulaArray'
 import { buildLambdaFunctions } from './formulaLambda'
+import {
+  buildScriptFunctions,
+  detectFormulaScripts,
+  detectWorkbookScripts,
+  type ScriptLanguage,
+  type ScriptResult,
+  type ScriptRunner,
+  type WorkbookScriptDetection,
+} from './formulaScript'
+
+export { detectFormulaScripts, detectWorkbookScripts }
+export type {
+  ScriptArg,
+  ScriptLanguage,
+  ScriptRequest,
+  ScriptResult,
+  ScriptRunner,
+  ScriptValue,
+  WorkbookScriptDetection,
+} from './formulaScript'
 
 export const ERR = {
   div0: '#DIV/0!',
@@ -28,6 +48,7 @@ export const ERR = {
   null: '#NULL!',
   spill: '#SPILL!',
   calc: '#CALC!',
+  blocked: '#BLOCKED!',
   cycle: '#CYCLE!',
   parse: '#ERROR!',
 } as const
@@ -579,6 +600,8 @@ export interface EvalOptions {
   now?: () => Date
   rand?: () => number
   date1904?: boolean
+  scriptCache?: Record<string, ScriptResult> | null
+  scriptRunner?: ScriptRunner
 }
 
 export interface ArrayVal {
@@ -668,6 +691,7 @@ const SPILL_FUNCS = new Set([
   'VSTACK', 'HSTACK', 'TAKE', 'DROP', 'CHOOSECOLS', 'CHOOSEROWS',
   'TRANSPOSE', 'FREQUENCY', 'SPLIT', 'TEXTSPLIT', 'XLOOKUP',
   'LET', 'LAMBDA', 'MAP', 'REDUCE', 'SCAN', 'BYROW', 'BYCOL', 'MAKEARRAY',
+  'GO', 'PYTHON', 'PY', 'R',
 ])
 
 const PASSTHROUGH_FUNCS = new Set(['IF', 'IFERROR', 'IFNA', 'IFS', 'SWITCH', 'CHOOSE'])
@@ -821,6 +845,8 @@ export class Evaluator {
   private nowCached: Date | null = null
   private randFn?: () => number
   private _date1904 = false
+  private _scriptCache?: Record<string, ScriptResult>
+  private _scriptRunner?: ScriptRunner
 
   constructor(private sheets: SheetSource[], opts?: EvalOptions) {
     this.rebuildSheetMap()
@@ -835,7 +861,25 @@ export class Evaluator {
     this.nowFn = opts?.now
     this.randFn = opts?.rand
     this._date1904 = !!opts?.date1904
+    this._scriptCache = opts?.scriptCache ?? undefined
+    this._scriptRunner = opts?.scriptRunner
     this.nowCached = null
+  }
+
+  getScriptCache(): Record<string, ScriptResult> | undefined {
+    return this._scriptCache
+  }
+
+  getScriptRunner(): ScriptRunner | undefined {
+    return this._scriptRunner
+  }
+
+  hasEvalCell(): boolean {
+    return this.currentCell !== null
+  }
+
+  sheetName(sheet: number): string {
+    return this.sheets[sheet]?.name ?? ''
   }
 
   evalCell(): Cell {
@@ -2551,6 +2595,7 @@ Object.assign(
   buildFinancialFunctions(formulaRuntime),
   buildArrayFunctions(formulaRuntime),
   buildLambdaFunctions(formulaRuntime),
+  buildScriptFunctions(formulaRuntime),
 )
 
 /** The supported function names, for the formula bar's hints. */

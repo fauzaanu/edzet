@@ -146,3 +146,59 @@ func (s *SpreadsheetService) ExportChart(ctx context.Context, request app.ChartE
 	}
 	return spreadsheetExport(file)
 }
+
+func (s *SpreadsheetService) GetScriptRuntimeStatus(ctx context.Context) (spreadsheets.ScriptRuntimeStatus, error) {
+	if err := s.check(ctx); err != nil {
+		return spreadsheets.ScriptRuntimeStatus{}, err
+	}
+	return s.workspace.GetScriptRuntimeStatus(ctx)
+}
+
+func (s *SpreadsheetService) InstallScriptRuntime(ctx context.Context, runtimeID string) (spreadsheets.ScriptRuntimeStatus, error) {
+	if err := s.check(ctx); err != nil {
+		return spreadsheets.ScriptRuntimeStatus{}, err
+	}
+	return s.workspace.InstallScriptRuntime(ctx, runtimeID)
+}
+
+func (s *SpreadsheetService) RemoveScriptRuntime(ctx context.Context, runtimeID string) (spreadsheets.ScriptRuntimeStatus, error) {
+	if err := s.check(ctx); err != nil {
+		return spreadsheets.ScriptRuntimeStatus{}, err
+	}
+	return s.workspace.RemoveScriptRuntime(ctx, runtimeID)
+}
+
+func (s *SpreadsheetService) InstallScriptLibrary(ctx context.Context, runtimeID, libraryID string) (spreadsheets.ScriptRuntimeStatus, error) {
+	if err := s.check(ctx); err != nil {
+		return spreadsheets.ScriptRuntimeStatus{}, err
+	}
+	return s.workspace.InstallScriptLibrary(ctx, runtimeID, libraryID)
+}
+
+func (s *SpreadsheetService) RemoveScriptLibrary(ctx context.Context, runtimeID, libraryID string) (spreadsheets.ScriptRuntimeStatus, error) {
+	if err := s.check(ctx); err != nil {
+		return spreadsheets.ScriptRuntimeStatus{}, err
+	}
+	return s.workspace.RemoveScriptLibrary(ctx, runtimeID, libraryID)
+}
+
+func (s *SpreadsheetService) GetWorkbookScriptTrust(ctx context.Context, docID string) (app.WorkbookScriptTrust, error) {
+	if err := s.check(ctx); err != nil {
+		return app.WorkbookScriptTrust{}, err
+	}
+	return s.workspace.GetWorkbookScriptTrust(ctx, docID)
+}
+
+func (s *SpreadsheetService) SetWorkbookScriptTrust(ctx context.Context, docID string, trusted bool) (app.WorkbookScriptTrust, error) {
+	if err := s.check(ctx); err != nil {
+		return app.WorkbookScriptTrust{}, err
+	}
+	return s.workspace.SetWorkbookScriptTrust(ctx, docID, trusted)
+}
+
+func (s *SpreadsheetService) EvaluateWorkbookScripts(ctx context.Context, docID string, workbook *spreadsheets.Workbook) (app.EvaluateWorkbookScriptsResult, error) {
+	if err := s.check(ctx); err != nil {
+		return app.EvaluateWorkbookScriptsResult{}, err
+	}
+	return s.workspace.EvaluateWorkbookScripts(ctx, docID, workbook)
+}

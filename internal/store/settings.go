@@ -197,3 +197,57 @@ func (s *Store) SaveDashboardReceipts(ctx context.Context, data json.RawMessage)
  version=version+1,updated_at=excluded.updated_at`, string(data), timestamp())
 	return classify(err)
 }
+
+const scriptWorkbookTrustKey model.SettingKey = "scriptWorkbookTrust"
+
+// GetScriptWorkbookTrust reports whether docID is locally trusted to execute
+// spreadsheet script formulas (=GO, =PYTHON, =PY, =R). Trust is stored strictly
+// in Edzet's local SQLite store and is never read from .edzet or .xlsx files.
+func (s *Store) GetScriptWorkbookTrust(ctx context.Context, docID string) (bool, error) {
+	if strings.TrimSpace(docID) == "" {
+		return false, nil
+	}
+	setting, err := getSetting(ctx, s.reader(), scriptWorkbookTrustKey)
+	if err != nil {
+		if errors.Is(err, model.ErrNotFound) {
+			return false, nil
+		}
+		return false, err
+	}
+	var trusted map[string]bool
+	if err := json.Unmarshal(setting.Value, &trusted); err != nil {
+		return false, nil
+	}
+	return trusted[docID], nil
+}
+
+// SetScriptWorkbookTrust updates local script execution trust for docID.
+// Its settings key is deliberately absent from settingKeys and validateSetting
+// so generic UpdateSettings calls cannot forge workbook trust.
+func (s *Store) SetScriptWorkbookTrust(ctx context.Context, docID string, trusted bool) error {
+	docID = strings.TrimSpace(docID)
+	if docID == "" {
+		return failure(model.ErrValidation, "document id is required")
+	}
+	return s.write(ctx, func(tx *sql.Tx) error {
+		state := map[string]bool{}
+		if cur, err := getSetting(ctx, tx, scriptWorkbookTrustKey); err == nil {
+			_ = json.Unmarshal(cur.Value, &state)
+		} else if !errors.Is(err, model.ErrNotFound) {
+			return err
+		}
+		if trusted {
+			state[docID] = true
+		} else {
+			delete(state, docID)
+		}
+		raw, err := json.Marshal(state)
+		if err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `INSERT INTO settings (key,value_json,version,updated_at)
+ VALUES (?, ?, 1, ?) ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json,
+ version=version+1, updated_at=excluded.updated_at`, string(scriptWorkbookTrustKey), string(raw), timestamp())
+		return err
+	})
+}

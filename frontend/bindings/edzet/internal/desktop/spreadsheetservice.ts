@@ -38,6 +38,10 @@ export function EvaluateDashboard(request: app$0.DashboardEvalRequest): $Cancell
     return $Call.ByID(1912424506, request);
 }
 
+export function EvaluateWorkbookScripts(docID: string, workbook: spreadsheets$0.Workbook | null): $CancellablePromise<app$0.EvaluateWorkbookScriptsResult> {
+    return $Call.ByID(3604138278, docID, workbook);
+}
+
 export function ExportChart(request: app$0.ChartExportRequest): $CancellablePromise<$models.SpreadsheetExport> {
     return $Call.ByID(4161733293, request);
 }
@@ -58,8 +62,16 @@ export function GetChart(request: app$0.ChartRef): $CancellablePromise<app$0.Cha
     return $Call.ByID(4071299601, request);
 }
 
+export function GetScriptRuntimeStatus(): $CancellablePromise<spreadsheets$0.ScriptRuntimeStatus> {
+    return $Call.ByID(1678935358);
+}
+
 export function GetWorkbook(id: string): $CancellablePromise<app$0.WorkbookDocument> {
     return $Call.ByID(3897084791, id);
+}
+
+export function GetWorkbookScriptTrust(docID: string): $CancellablePromise<app$0.WorkbookScriptTrust> {
+    return $Call.ByID(2693924538, docID);
 }
 
 /**
@@ -68,6 +80,14 @@ export function GetWorkbook(id: string): $CancellablePromise<app$0.WorkbookDocum
  */
 export function ImportSpreadsheet(folderID: string, filename: string, dataBase64: string): $CancellablePromise<app$0.WorkbookDocument> {
     return $Call.ByID(3471189830, folderID, filename, dataBase64);
+}
+
+export function InstallScriptLibrary(runtimeID: string, libraryID: string): $CancellablePromise<spreadsheets$0.ScriptRuntimeStatus> {
+    return $Call.ByID(102260838, runtimeID, libraryID);
+}
+
+export function InstallScriptRuntime(runtimeID: string): $CancellablePromise<spreadsheets$0.ScriptRuntimeStatus> {
+    return $Call.ByID(3983666101, runtimeID);
 }
 
 export function ListCharts(request: app$0.ChartListRequest): $CancellablePromise<app$0.ChartList> {
@@ -129,6 +149,14 @@ export function ReleaseChartJob(ref: app$0.ChartJobRef): $CancellablePromise<voi
     return $Call.ByID(606339957, ref);
 }
 
+export function RemoveScriptLibrary(runtimeID: string, libraryID: string): $CancellablePromise<spreadsheets$0.ScriptRuntimeStatus> {
+    return $Call.ByID(3767646757, runtimeID, libraryID);
+}
+
+export function RemoveScriptRuntime(runtimeID: string): $CancellablePromise<spreadsheets$0.ScriptRuntimeStatus> {
+    return $Call.ByID(3589140538, runtimeID);
+}
+
 export function RunAnalysis(request: app$0.RunAnalysisRequest): $CancellablePromise<app$0.AnalysisResult> {
     return $Call.ByID(951224952, request);
 }
@@ -139,4 +167,8 @@ export function RunAnalysis(request: app$0.RunAnalysisRequest): $CancellableProm
  */
 export function SaveWorkbook(id: string, version: number, workbook: spreadsheets$0.Workbook | null): $CancellablePromise<app$0.WorkbookSaved> {
     return $Call.ByID(693792280, id, version, workbook);
+}
+
+export function SetWorkbookScriptTrust(docID: string, trusted: boolean): $CancellablePromise<app$0.WorkbookScriptTrust> {
+    return $Call.ByID(932550958, docID, trusted);
 }

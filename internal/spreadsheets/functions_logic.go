@@ -215,6 +215,8 @@ func fnErrorType(e *Evaluator, sheet int, args []node) operand {
 		return scalar(Number(7))
 	case ErrSpill:
 		return scalar(Number(9))
+	case ErrBlocked:
+		return scalar(Number(13))
 	case ErrCalc:
 		return scalar(Number(14))
 	}
