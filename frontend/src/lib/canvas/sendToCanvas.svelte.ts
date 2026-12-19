@@ -8,6 +8,7 @@ import type { Op as GoCanvasOp } from '../../../bindings/edzet/internal/canvas/m
 import { DocumentKind } from '../api/workspace'
 import { studio } from '../stores/workspace.svelte'
 import { applyCanvasOps, createCanvas, getCanvas } from './api'
+import { computeBatchPlacement } from './autoflow'
 import { canvasStatus } from './canvasStatus.svelte'
 import { generateObjectId } from './codec'
 import { computeSceneBounds } from './geometry'
@@ -134,35 +135,24 @@ class SendToCanvasStore {
     const startX = bounds ? Math.round(bounds.x + bounds.width + 64) : 120
     const startY = bounds ? Math.round(bounds.y) : 120
 
-    const cols = Math.min(3, Math.max(1, items.length))
-    const rows = Math.ceil(items.length / cols)
     const gap = 24
     const itemDims = items.map(item => dimensionsFor(item))
-    const colWidths = Array.from({ length: cols }, () => 0)
-    const rowHeights = Array.from({ length: rows }, () => 0)
-    itemDims.forEach((d, idx) => {
-      const col = idx % cols
-      const row = Math.floor(idx / cols)
-      if (d.width > colWidths[col]) colWidths[col] = d.width
-      if (d.height > rowHeights[row]) rowHeights[row] = d.height
+    const batch = computeBatchPlacement(itemDims, {
+      viewportWidth: 1280,
+      viewportHeight: 800,
+      gap,
+      originX: startX,
+      originY: startY,
     })
-    const colOffsets = Array.from({ length: cols }, () => 0)
-    for (let c = 1; c < cols; c++) {
-      colOffsets[c] = colOffsets[c - 1] + colWidths[c - 1] + gap
-    }
-    const rowOffsets = Array.from({ length: rows }, () => 0)
-    for (let r = 1; r < rows; r++) {
-      rowOffsets[r] = rowOffsets[r - 1] + rowHeights[r - 1] + gap
-    }
-    const totalW = colWidths.reduce((sum, w) => sum + w, 0) + Math.max(0, cols - 1) * gap
-    const totalH = rowHeights.reduce((sum, h) => sum + h, 0) + Math.max(0, rows - 1) * gap
+    const totalW = batch.width
+    const totalH = batch.height
     const ops: GoCanvasOp[] = []
 
     let frameId = ''
     if (frameTitle && items.length > 0) {
       frameId = generateObjectId('frame')
       const padX = 32
-      const padTop = 48
+      const padTop = 52
       const padBottom = 32
       const frameW = totalW + padX * 2
       const frameH = totalH + padTop + padBottom
@@ -183,8 +173,7 @@ class SendToCanvasStore {
 
     let firstObjectId = frameId
     items.forEach((item, idx) => {
-      const col = idx % cols
-      const row = Math.floor(idx / cols)
+      const pos = batch.positions[idx]
       const dims = itemDims[idx]
       const id = generateObjectId('card')
       if (!firstObjectId) firstObjectId = id
@@ -193,8 +182,8 @@ class SendToCanvasStore {
         object: {
           id,
           type: 'card',
-          x: startX + colOffsets[col],
-          y: startY + rowOffsets[row],
+          x: pos.x,
+          y: pos.y,
           width: dims.width,
           height: dims.height,
           ...(frameId ? { frameId } : {}),

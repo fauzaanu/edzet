@@ -19,6 +19,7 @@
     ImagePlus,
     Italic,
     Layers,
+    LayoutGrid,
     Link2,
     List,
     ListChecks,
@@ -63,6 +64,11 @@
     saveCanvasCamera,
   } from './canvasStatus.svelte'
   import CanvasToolbar from './CanvasToolbar.svelte'
+  import {
+    computeAutoFlowLayout,
+    computeBatchPlacement,
+    type AutoFlowMode,
+  } from './autoflow'
   import { createEmptyScene, generateObjectId, isSafeCardUrl } from './codec'
   import {
     attachConnectorEnd,
@@ -313,6 +319,7 @@
 
   let gesture: GestureState | null = null
   let rafId = 0
+  let cameraAnimRaf = 0
   let saveTimer: ReturnType<typeof setTimeout> | undefined
   let cameraTimer: ReturnType<typeof setTimeout> | undefined
   let pendingSave: Promise<boolean> | null = null
@@ -413,6 +420,29 @@
   )
 
   const animateConnectors = $derived(scene.meta?.extra?.animateConnectors !== false)
+
+  const unlockedMovableCount = $derived.by(() => {
+    void sceneRevision
+    let count = 0
+    for (let i = 0; i < scene.objects.length; i++) {
+      const o = scene.objects[i]
+      if (o.type !== 'connector' && !o.locked) count++
+    }
+    return count
+  })
+
+  const canAutoFlow = $derived(!effectiveReadOnly && unlockedMovableCount >= 2)
+
+  const autoFlowSelection = $derived.by(() => {
+    if (selectedObjects.length < 2) return false
+    let count = 0
+    for (let i = 0; i < selectedObjects.length; i++) {
+      const o = selectedObjects[i]
+      if (o.type !== 'connector' && !o.locked) count++
+      if (count >= 2) return true
+    }
+    return false
+  })
 
   // Strict back-to-front z-index map shared between CanvasCardOverlay and CanvasRichTextOverlay
   const objectZIndexMap = $derived.by(() => {
@@ -663,7 +693,14 @@
     }, 240)
   }
 
-  function setCamera(next: CameraState, persist = true) {
+  function cancelCameraAnimation() {
+    if (cameraAnimRaf) {
+      cancelAnimationFrame(cameraAnimRaf)
+      cameraAnimRaf = 0
+    }
+  }
+
+  function applyCameraState(next: CameraState, persist = true) {
     camera = {
       x: Number.isFinite(next.x) ? next.x : 0,
       y: Number.isFinite(next.y) ? next.y : 0,
@@ -671,6 +708,48 @@
     }
     scheduleRender()
     if (persist) scheduleCameraPersist()
+  }
+
+  function setCamera(next: CameraState, persist = true) {
+    cancelCameraAnimation()
+    applyCameraState(next, persist)
+  }
+
+  function animateCameraTo(target: CameraState, durationMs = 280) {
+    cancelCameraAnimation()
+    const goal: CameraState = {
+      x: Number.isFinite(target.x) ? target.x : 0,
+      y: Number.isFinite(target.y) ? target.y : 0,
+      zoom: clamp(Number.isFinite(target.zoom) ? target.zoom : 1, 0.1, 5),
+    }
+    const start: CameraState = { ...camera }
+    const smallDelta =
+      Math.abs(goal.x - start.x) < 1 &&
+      Math.abs(goal.y - start.y) < 1 &&
+      Math.abs(goal.zoom - start.zoom) < 0.005
+    if (prefersReducedMotion || durationMs <= 0 || smallDelta || typeof requestAnimationFrame !== 'function') {
+      applyCameraState(goal, true)
+      return
+    }
+    const t0 = performance.now()
+    const step = (now: number) => {
+      const raw = clamp((now - t0) / durationMs, 0, 1)
+      const ease = 1 - (1 - raw) * (1 - raw) * (1 - raw)
+      applyCameraState(
+        {
+          x: start.x + (goal.x - start.x) * ease,
+          y: start.y + (goal.y - start.y) * ease,
+          zoom: start.zoom + (goal.zoom - start.zoom) * ease,
+        },
+        raw >= 1,
+      )
+      if (raw < 1) {
+        cameraAnimRaf = requestAnimationFrame(step)
+      } else {
+        cameraAnimRaf = 0
+      }
+    }
+    cameraAnimRaf = requestAnimationFrame(step)
   }
 
   function readAppTheme() {
@@ -1025,6 +1104,7 @@
     clearTimeout(announceTimer)
     if (rafId) cancelAnimationFrame(rafId)
     if (animRafId) cancelAnimationFrame(animRafId)
+    cancelCameraAnimation()
     canvasStatus.clear(documentId)
   })
 
@@ -2128,41 +2208,23 @@
     announce(`Placed ${item.title} on canvas`)
   }
 
-  function placeCards(items: InsertCardPayload[]) {
+  function placeCards(items: InsertCardPayload[], worldCenter?: Point) {
     if (effectiveReadOnly || items.length === 0) return
     if (items.length === 1) {
-      placeCard(items[0])
+      placeCard(items[0], worldCenter)
       return
     }
-    const center = screenToWorld({ x: viewportWidth / 2, y: viewportHeight / 2 }, camera)
-    const cols = Math.min(3, items.length)
-    const rows = Math.ceil(items.length / cols)
-    const gap = 24
+    const center = worldCenter ?? screenToWorld({ x: viewportWidth / 2, y: viewportHeight / 2 }, camera)
     const itemDims = items.map(item => defaultCardDimensions(item.cardKind, item.target))
-    const colWidths = Array.from({ length: cols }, () => 0)
-    const rowHeights = Array.from({ length: rows }, () => 0)
-    itemDims.forEach((d, idx) => {
-      const col = idx % cols
-      const row = Math.floor(idx / cols)
-      if (d.width > colWidths[col]) colWidths[col] = d.width
-      if (d.height > rowHeights[row]) rowHeights[row] = d.height
+    const batch = computeBatchPlacement(itemDims, {
+      viewportWidth: Math.max(320, viewportWidth),
+      viewportHeight: Math.max(240, viewportHeight),
+      gap: 28,
+      centerAt: center,
     })
-    const colOffsets = Array.from({ length: cols }, () => 0)
-    for (let c = 1; c < cols; c++) {
-      colOffsets[c] = colOffsets[c - 1] + colWidths[c - 1] + gap
-    }
-    const rowOffsets = Array.from({ length: rows }, () => 0)
-    for (let r = 1; r < rows; r++) {
-      rowOffsets[r] = rowOffsets[r - 1] + rowHeights[r - 1] + gap
-    }
-    const totalW = colWidths.reduce((sum, w) => sum + w, 0) + Math.max(0, cols - 1) * gap
-    const totalH = rowHeights.reduce((sum, h) => sum + h, 0) + Math.max(0, rows - 1) * gap
-    const startX = Math.round(center.x - totalW / 2)
-    const startY = Math.round(center.y - totalH / 2)
 
     const placed: CardObject[] = items.map((item, idx) => {
-      const col = idx % cols
-      const row = Math.floor(idx / cols)
+      const pos = batch.positions[idx]
       const d = itemDims[idx]
       return {
         id: generateObjectId('card'),
@@ -2174,8 +2236,8 @@
         description: item.description,
         title: item.title,
         target: item.target,
-        x: clampCoord(startX + colOffsets[col]),
-        y: clampCoord(startY + rowOffsets[row]),
+        x: clampCoord(pos.x),
+        y: clampCoord(pos.y),
         width: d.width,
         height: d.height,
       }
@@ -2257,7 +2319,7 @@
       }
     }
     if (items.length === 1) placeCard(items[0], worldPt)
-    else if (items.length > 1) placeCards(items)
+    else if (items.length > 1) placeCards(items, worldPt)
   }
 
   async function handlePaste(event: ClipboardEvent) {
@@ -2625,6 +2687,42 @@
       next ? 'Enable arrow animation' : 'Disable arrow animation',
     )
     announce(next ? 'Arrow animations enabled' : 'Arrow animations disabled')
+  }
+
+  function runAutoFlow(mode: AutoFlowMode = 'smart') {
+    if (!canAutoFlow) return
+    if (editingId) commitInlineEdit()
+    const isSel = autoFlowSelection
+    const result = computeAutoFlowLayout(scene.objects, {
+      mode,
+      viewportWidth: Math.max(320, viewportWidth),
+      viewportHeight: Math.max(240, viewportHeight),
+      selectedIds: isSel ? selectedIds : undefined,
+    })
+    if (result.changed) {
+      replaceObjects(
+        result.objects,
+        isSel ? 'Auto-flow selection' : 'Auto-flow layout',
+      )
+    }
+    if (result.bounds) {
+      const targetCam = fitBounds(
+        result.bounds,
+        viewportWidth,
+        viewportHeight,
+        isSel ? 84 : 72,
+      )
+      animateCameraTo(targetCam, 280)
+    }
+    if (result.changed) {
+      announce(
+        isSel
+          ? `Auto-flowed ${result.movedIds.length} selected objects`
+          : `Auto-flowed ${result.movedIds.length} objects to fit view`,
+      )
+    } else {
+      announce('Objects are already arranged')
+    }
   }
 
   function handleRichObjectPointerDown(event: PointerEvent, obj: NoteObject | TextObject) {
@@ -3520,6 +3618,14 @@
           run: groupSelectionIntoFrame,
         })
       }
+      if (canAutoFlow) {
+        entries.push({
+          label: autoFlowSelection ? 'Auto-flow selection' : 'Auto-flow layout',
+          icon: LayoutGrid,
+          shortcut: '⌘⇧L',
+          run: () => runAutoFlow('smart'),
+        })
+      }
       if (obj.frameId) {
         entries.push({
           label: 'Detach from frame',
@@ -3606,6 +3712,13 @@
               },
             },
             'divider',
+            {
+              label: autoFlowSelection ? 'Auto-flow selection' : 'Auto-flow layout',
+              icon: LayoutGrid,
+              shortcut: '⌘⇧L',
+              disabled: !canAutoFlow,
+              run: () => runAutoFlow('smart'),
+            },
           ] as MenuEntry[])
         : []),
       {
@@ -3675,7 +3788,11 @@
     }
     if (mod && key === 'l') {
       event.preventDefault()
-      toggleLockSelection()
+      if (event.shiftKey) {
+        runAutoFlow('smart')
+      } else {
+        toggleLockSelection()
+      }
       return
     }
     if (mod && key === 'a') {
@@ -4323,6 +4440,9 @@
       }}
       {animateConnectors}
       ontoggleanimateconnectors={toggleAnimateConnectors}
+      {canAutoFlow}
+      {autoFlowSelection}
+      onautoflow={runAutoFlow}
       {mediaVersion}
       oninsertimage={(assetPath, alt) => {
         const target = selectedObjects.length === 1 ? selectedObjects[0] : null

@@ -1,6 +1,7 @@
 <script lang="ts">
   import {
     ArrowDown,
+    ArrowRight,
     ArrowUp,
     ArrowUpRight,
     Circle,
@@ -14,6 +15,7 @@
     Grip,
     Hand,
     ImagePlus,
+    LayoutGrid,
     Lock,
     LockOpen,
     MousePointer2,
@@ -31,9 +33,11 @@
     Type,
     Undo2,
     Upload,
+    Wand2,
   } from '@lucide/svelte'
   import { listMedia } from '../api/presentations'
   import { encodeMediaPath } from '../media'
+  import type { AutoFlowMode } from './autoflow'
   import {
     NOTE_PALETTE,
     SHAPE_PALETTE,
@@ -90,6 +94,9 @@
     ontoggleimageratio?: () => void
     animateConnectors?: boolean
     ontoggleanimateconnectors?: () => void
+    canAutoFlow?: boolean
+    autoFlowSelection?: boolean
+    onautoflow?: (mode: AutoFlowMode) => void
     mediaVersion?: number
     oninsertimage?: (assetPath: string, alt: string) => void
     onuploadimage?: (file: File) => void | Promise<void>
@@ -138,6 +145,9 @@
     ontoggleimageratio,
     animateConnectors = true,
     ontoggleanimateconnectors,
+    canAutoFlow = false,
+    autoFlowSelection = false,
+    onautoflow,
     mediaVersion = 0,
     oninsertimage,
     onuploadimage,
@@ -146,9 +156,49 @@
 
   let toolbarEl = $state<HTMLDivElement | null>(null)
   let showImagePopover = $state(false)
+  let showAutoFlowPopover = $state(false)
   let loadingImages = $state(false)
   let vaultImages = $state<{ path: string; name: string }[]>([])
   let uploadInputEl = $state<HTMLInputElement | null>(null)
+
+  $effect(() => {
+    if (!showAutoFlowPopover) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        showAutoFlowPopover = false
+        e.preventDefault()
+        e.stopPropagation()
+      }
+    }
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as HTMLElement | null
+      if (target?.closest('.autoflow-popover, .autoflow-trigger')) return
+      showAutoFlowPopover = false
+    }
+    window.addEventListener('keydown', onKeyDown, true)
+    window.addEventListener('pointerdown', onPointerDown, true)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true)
+      window.removeEventListener('pointerdown', onPointerDown, true)
+    }
+  })
+
+  $effect(() => {
+    if ((readOnly || !canAutoFlow) && showAutoFlowPopover) {
+      showAutoFlowPopover = false
+    }
+  })
+
+  function toggleAutoFlowPopover() {
+    if (readOnly || !canAutoFlow) return
+    showImagePopover = false
+    showAutoFlowPopover = !showAutoFlowPopover
+  }
+
+  function triggerAutoFlow(mode: AutoFlowMode) {
+    showAutoFlowPopover = false
+    onautoflow?.(mode)
+  }
 
   $effect(() => {
     if (!showImagePopover) return
@@ -177,6 +227,7 @@
       showImagePopover = false
       return
     }
+    showAutoFlowPopover = false
     showImagePopover = true
     loadingImages = true
     try {
@@ -468,7 +519,7 @@
       <Plus size={18} strokeWidth={1.85} />
     </button>
 
-    {#if onundo || onredo || onbackground || ontoggleanimateconnectors}
+    {#if onundo || onredo || onbackground || ontoggleanimateconnectors || onautoflow}
       <span class="pill-sep" aria-hidden="true"></span>
     {/if}
 
@@ -525,6 +576,21 @@
         onclick={ontoggleanimateconnectors}
       >
         <Sparkles size={15} strokeWidth={1.75} />
+      </button>
+    {/if}
+    {#if onautoflow}
+      <button
+        type="button"
+        class="tool-btn autoflow-trigger"
+        disabled={readOnly || !canAutoFlow}
+        aria-expanded={showAutoFlowPopover}
+        aria-pressed={showAutoFlowPopover}
+        aria-haspopup="menu"
+        aria-label={autoFlowSelection ? 'Auto-flow selection' : 'Auto-flow layout'}
+        title={autoFlowSelection ? 'Auto-flow selection (⌘⇧L)' : 'Auto-flow layout (⌘⇧L)'}
+        onclick={toggleAutoFlowPopover}
+      >
+        <LayoutGrid size={16} strokeWidth={1.75} />
       </button>
     {/if}
   </div>
@@ -854,6 +920,76 @@
           </button>
         </div>
       {/if}
+    </div>
+  {/if}
+
+  {#if showAutoFlowPopover && !readOnly && canAutoFlow && onautoflow}
+    <div
+      class="autoflow-popover"
+      role="menu"
+      tabindex="-1"
+      aria-label={autoFlowSelection ? 'Auto-flow selection options' : 'Auto-flow layout options'}
+      onpointerdown={(e) => e.stopPropagation()}
+    >
+      <div class="af-header">
+        <span class="af-title">{autoFlowSelection ? 'Auto-flow selection' : 'Auto-flow layout'}</span>
+        {#if autoFlowSelection}
+          <span class="af-scope">Selection</span>
+        {/if}
+      </div>
+      <div class="af-list">
+        <button
+          type="button"
+          class="af-option af-primary"
+          role="menuitem"
+          onclick={() => triggerAutoFlow('smart')}
+        >
+          <span class="af-icon"><Wand2 size={15} strokeWidth={1.8} /></span>
+          <span class="af-copy">
+            <span class="af-label-row">
+              <span class="af-label">{autoFlowSelection ? 'Auto-flow selection' : 'Smart Auto-flow'}</span>
+              <span class="af-kbd">⌘⇧L</span>
+            </span>
+            <span class="af-desc">Groups frames &amp; arrows, fits in one view</span>
+          </span>
+        </button>
+        <button
+          type="button"
+          class="af-option"
+          role="menuitem"
+          onclick={() => triggerAutoFlow('flow-lr')}
+        >
+          <span class="af-icon"><ArrowRight size={15} strokeWidth={1.8} /></span>
+          <span class="af-copy">
+            <span class="af-label">Flow Left → Right</span>
+            <span class="af-desc">Connected graph left to right</span>
+          </span>
+        </button>
+        <button
+          type="button"
+          class="af-option"
+          role="menuitem"
+          onclick={() => triggerAutoFlow('flow-tb')}
+        >
+          <span class="af-icon"><ArrowDown size={15} strokeWidth={1.8} /></span>
+          <span class="af-copy">
+            <span class="af-label">Flow Top → Bottom</span>
+            <span class="af-desc">Connected graph top to bottom</span>
+          </span>
+        </button>
+        <button
+          type="button"
+          class="af-option"
+          role="menuitem"
+          onclick={() => triggerAutoFlow('grid')}
+        >
+          <span class="af-icon"><LayoutGrid size={15} strokeWidth={1.8} /></span>
+          <span class="af-copy">
+            <span class="af-label">Compact Grid</span>
+            <span class="af-desc">Pack all items into one view</span>
+          </span>
+        </button>
+      </div>
     </div>
   {/if}
 
@@ -1223,5 +1359,135 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+
+  .autoflow-popover {
+    pointer-events: auto;
+    inline-size: min(296px, calc(100vw - 32px));
+    padding: 8px;
+    border-radius: var(--r-card);
+    background: var(--elevated);
+    box-shadow: var(--raise-popover);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .af-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 2px 6px;
+  }
+
+  .af-title {
+    font-size: var(--fs-12);
+    font-weight: 600;
+    color: var(--muted);
+  }
+
+  .af-scope {
+    font-size: var(--fs-11);
+    font-weight: 500;
+    color: var(--accent);
+    background: var(--accent-tint);
+    padding: 1px 6px;
+    border-radius: var(--r-chip);
+  }
+
+  .af-list {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .af-option {
+    flex: none;
+    display: flex;
+    align-items: flex-start;
+    justify-content: flex-start;
+    gap: 10px;
+    inline-size: 100%;
+    min-block-size: 44px;
+    padding: 7px 8px;
+    border: 0;
+    border-radius: var(--r-control);
+    background: transparent;
+    color: var(--ink);
+    text-align: start;
+    white-space: normal;
+  }
+
+  .af-option:hover {
+    background: var(--hover);
+  }
+
+  .af-option:focus-visible {
+    outline: none;
+    box-shadow: none;
+    background: var(--hover);
+  }
+
+  .af-option.af-primary {
+    background: var(--surface);
+  }
+
+  .af-option.af-primary:hover,
+  .af-option.af-primary:focus-visible {
+    background: var(--selection);
+  }
+
+  .af-icon {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    inline-size: 26px;
+    block-size: 26px;
+    border-radius: var(--r-chip);
+    background: var(--surface);
+    color: var(--muted);
+    margin-block-start: 1px;
+  }
+
+  .af-option.af-primary .af-icon {
+    background: var(--accent-tint);
+    color: var(--accent);
+  }
+
+  .af-copy {
+    flex: 1 1 auto;
+    min-inline-size: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .af-label-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .af-label {
+    font-size: var(--fs-13);
+    font-weight: 500;
+    color: var(--ink);
+    line-height: 1.25;
+  }
+
+  .af-kbd {
+    flex: none;
+    font-size: var(--fs-11);
+    color: var(--quiet);
+    font-family: var(--ui-font);
+  }
+
+  .af-desc {
+    font-size: var(--fs-11);
+    color: var(--muted);
+    line-height: 1.3;
   }
 </style>
