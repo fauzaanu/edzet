@@ -242,6 +242,10 @@ func directory(all []discoveredTool) searchToolsResult {
 // meta-tools. A name the catalog lacks (read-only runs, no attachments, a run
 // in Manual skills mode, a run that may not start sub-agents) is not listed.
 var coreTools = slices.Concat([]string{
+	"edzet_list_designs", "edzet_get_design", "edzet_lint_design", "edzet_preview_design", "edzet_design_catalog", "edzet_detect_mask_targets",
+	"edzet_list_media", "edzet_inspect_media", "edzet_list_fonts", "edzet_get_canvas",
+	"edzet_create_design", "edzet_edit_design", "edzet_resize_design", "edzet_export_design", "edzet_mask_layer", "edzet_refine_mask_edge",
+	"edzet_create_canvas", "edzet_edit_canvas",
 	"edzet_get_mcp_context",
 	"edzet_get_document", "edzet_list_documents", "edzet_search_documents", "edzet_create_document", "edzet_update_document",
 	"edzet_update_document_layout", "edzet_edit_document_blocks",

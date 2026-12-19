@@ -15,6 +15,7 @@ import (
 
 	"edzet/internal/ai"
 	"edzet/internal/app"
+	"edzet/internal/design"
 	"edzet/internal/mcp"
 	"edzet/internal/plugins"
 	"edzet/internal/skills"
@@ -32,10 +33,11 @@ func (h plugHost) Call(ctx context.Context, pluginID, providerID, op string, pay
 // plugRig is the real manager, loopback MCP server and runner, with a fake
 // webview answering the provider calls.
 type plugRig struct {
-	t       *testing.T
-	manager *plugins.Manager
-	runner  *ai.Runner
-	loop    *mcp.Loopback
+	workspace *app.Workspace
+	t         *testing.T
+	manager   *plugins.Manager
+	runner    *ai.Runner
+	loop      *mcp.Loopback
 
 	mu       sync.Mutex
 	events   []ai.Event
@@ -95,7 +97,7 @@ func newPlugRig(t *testing.T) *plugRig {
 	t.Cleanup(func() { _ = loop.Close() })
 	manager.Net().BlockLoopbackURL(loop.URL)
 
-	rig := &plugRig{t: t, manager: manager, loop: loop, finished: make(chan ai.Event, 16),
+	rig := &plugRig{workspace: workspace, t: t, manager: manager, loop: loop, finished: make(chan ai.Event, 16),
 		status: `{"configured":true}`,
 		models: `[{"id":"acme/large","label":"Large","efforts":["low","nope"]},{"id":"acme/plain","label":"Plain","tools":false},{"id":"acme/paint","label":"Paint","image":true}]`,
 		quota:  `{"plan":"Pro","windows":[{"label":"Credit","percentLeft":41.6}]}`}
@@ -579,6 +581,42 @@ func TestPluginProviderScreenshotIsImageOnly(t *testing.T) {
 	r.start(ai.Request{})
 	if end := r.wait(); end.Status != "done" {
 		t.Fatalf("terminal: %v", end.Status)
+	}
+	events, _, _ := r.snapshot()
+	data, _ := json.Marshal(events)
+	if strings.Contains(string(data), pixel) {
+		t.Fatal("image sent to chat activity")
+	}
+}
+
+func TestPluginProviderDesignPreviewSeparatesImageAndSummary(t *testing.T) {
+	r := newPlugRig(t)
+	const pixel = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jLNsAAAAASUVORK5CYII="
+	d, err := r.workspace.CreateDesign(t.Context(), "", nil, "Preview", design.NewScene("ig-square", 0, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var bridge *app.DesignRenderBridge
+	bridge = app.NewDesignRenderBridge(func(n app.DesignRenderNotice) {
+		if _, err := bridge.Take(n.CallID); err != nil {
+			t.Error(err)
+		}
+		if err := bridge.Resolve(n.CallID, pixel, "image/png", ""); err != nil {
+			t.Error(err)
+		}
+	})
+	r.workspace.SetDesignRenderer(bridge)
+	r.run = func(callID string) {
+		result, err := r.manager.ProviderCallTool(t.Context(), callID, "edzet_preview_design", json.RawMessage(`{"documentId":"`+d.ID+`"}`))
+		if err != nil || !result.OK || !slices.Equal(result.Images, []string{"data:image/png;base64," + pixel}) || !strings.Contains(result.Text, d.ID) || strings.Contains(result.Text, pixel) {
+			t.Errorf("missing preview image or summary: %v", err)
+		}
+		_ = r.manager.ProviderStream(callID, "text", "Checked the preview.")
+		_ = r.manager.ResolveProviderCall(callID, "", "")
+	}
+	r.start(ai.Request{})
+	if end := r.wait(); end.Status != "done" {
+		t.Fatal(end.Status)
 	}
 	events, _, _ := r.snapshot()
 	data, _ := json.Marshal(events)

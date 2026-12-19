@@ -21,6 +21,7 @@ export class CanvasRenderer {
       editing?: string
       revision?: number
       strict?: boolean
+      renderId?: string
     },
   ) {
     const generation = ++this.generation
@@ -29,6 +30,7 @@ export class CanvasRenderer {
       this.images.clear()
     }
     const used = new Set(scene.layers.filter((l) => l.kind === 'image' && l.src).map((l) => l.src!))
+    for (const layer of scene.layers) if (layer.mask?.maskSrc) used.add(layer.mask.maskSrc)
     for (const k of this.images.keys()) if (!used.has(k)) this.images.delete(k)
     const images = new Map<string, HTMLImageElement>()
     const missing: string[] = []
@@ -43,7 +45,11 @@ export class CanvasRenderer {
         let pending = this.images.get(src)
         if (!pending) {
           const img = new Image()
-          img.src = media.url + '?v=' + this.revision
+          img.src =
+            media.url +
+            (options.renderId
+              ? '?designRender=' + encodeURIComponent(options.renderId)
+              : '?v=' + this.revision)
           pending = img.decode().then(() => img)
           this.images.set(src, pending)
         }

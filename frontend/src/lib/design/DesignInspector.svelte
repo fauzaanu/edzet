@@ -8,7 +8,7 @@
   import type { Gradient, Layer } from './types'
   import { zones } from './presets'
   import { controls, shadow } from './effects'
-  import { directions, shapes } from './masking'
+  import DesignMaskPanel from './DesignMaskPanel.svelte'
   import icons from './icons'
   let { d }: { d: DesignEditor } = $props()
   const a = $derived(d.scene?.artboard)
@@ -47,9 +47,6 @@
   }
   function effect(key: string, value: unknown) {
     patch('effects', { ...l?.effects, [key]: value })
-  }
-  function mask(key: string, value: unknown) {
-    patch('mask', { ...l?.mask, [key]: value })
   }
   onMount(() => {
     void settings.loadSystemFonts()
@@ -301,6 +298,12 @@
             {/if}
           </fieldset>
         </details>
+        {#if l.kind !== 'text'}
+          <details open>
+            <summary>Mask</summary>
+            <DesignMaskPanel {d} layer={l} />
+          </details>
+        {/if}
         {#if ['rect', 'ellipse', 'line', 'image'].includes(l.kind)}
           {@const sh = l.kind === 'image' ? l.effects?.shadow : l.shadow}
           {@const setShadow = (value: unknown) =>
@@ -311,36 +314,6 @@
               {#if l.kind === 'image'}
                 <div class="fields">
                   {@render choice('Fit', l.fit || 'cover', ['cover', 'contain', 'fill'], (v) => patch('fit', v))}
-                  {@render choice('Mask', l.mask?.kind || 'none', ['none', 'clip-shape', 'gradient'], (v) =>
-                    patch(
-                      'mask',
-                      v === 'none'
-                        ? null
-                        : { kind: v, shape: v === 'clip-shape' ? 'rounded' : undefined, direction: 'down' },
-                    ),
-                  )}
-                  {#if l.mask?.kind === 'clip-shape'}{@render choice(
-                      'Shape',
-                      l.mask.shape || 'rounded',
-                      shapes,
-                      (v) => mask('shape', v),
-                    )}{/if}
-                  {#if l.mask?.kind === 'gradient'}{@render choice(
-                      'Fade',
-                      l.mask.direction || 'down',
-                      directions,
-                      (v) => mask('direction', v),
-                    )}{/if}
-                  {#if l.mask && l.mask.kind !== 'none'}
-                    {@render number('Feather', l.mask.feather || 0, (v) => mask('feather', v), 1, 0)}
-                    <label class="toggle">
-                      <input
-                        type="checkbox"
-                        checked={l.mask.invert}
-                        onchange={(e) => mask('invert', e.currentTarget.checked)}
-                      />Invert
-                    </label>
-                  {/if}
                   {#each crop as [key, label, initial]}
                     {@const hi =
                       key === 'zoom'

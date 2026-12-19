@@ -118,3 +118,58 @@ func TestDesignChromiumExports(t *testing.T) {
 		}
 	}
 }
+
+// Exercise the same draw.js used by the editor, including nested group-local
+// coordinates and a matte whose source crop differs from the layer bounds.
+func TestDesignMaskPixels(t *testing.T) {
+	if os.Getenv("EDZET_PDF_BROWSER") == "" {
+		t.Skip("requires configured headless Chromium")
+	}
+	w, _, project, _ := canvasTestWorkspace(t)
+	save := func(name string, img image.Image) string {
+		var buf bytes.Buffer
+		if err := png.Encode(&buf, img); err != nil {
+			t.Fatal(err)
+		}
+		path, err := w.ImportMediaBytes(name, base64.StdEncoding.EncodeToString(buf.Bytes()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	matte := image.NewGray(image.Rect(0, 0, 80, 40))
+	for y := 0; y < 40; y++ {
+		for x := 40; x < 60; x++ {
+			matte.Pix[y*80+x] = 255
+		}
+	}
+	mask := save("mask.png", matte)
+	for i := range matte.Pix {
+		matte.Pix[i] = 255
+	}
+	src := save("photo.png", matte)
+	s := design.NewScene("custom", 120, 60)
+	s.Artboard.BackgroundColor = "#000000"
+	s.Layers = []design.Layer{
+		{ID: "g", Kind: "group", Visible: true, Opacity: 1, X: 10, Y: 10, Width: 40, Height: 40, Mask: &design.Mask{Kind: "clip-shape", Shape: "circle", Feather: 2}},
+		{ID: "r", ParentID: "g", Kind: "rect", Visible: true, Opacity: 1, X: 10, Y: 10, Width: 40, Height: 40, Fill: "#ffffff"},
+		{ID: "photo", Kind: "image", Visible: true, Opacity: 1, X: 65, Y: 10, Width: 40, Height: 40, Src: src, CropX: .5, CropW: .5, Mask: &design.Mask{Kind: "subject", MaskSrc: mask}},
+	}
+	data, err := w.PreviewDesign(t.Context(), DesignDocument{ProjectID: project, Scene: s}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	img, err := png.Decode(bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		x, y  int
+		white bool
+	}{{11, 11, false}, {30, 30, true}, {75, 30, true}, {95, 30, false}} {
+		r, _, _, _ := img.At(tc.x, tc.y).RGBA()
+		if (r > 32767) != tc.white {
+			t.Errorf("mask mismatch at %+v: %d", tc, r)
+		}
+	}
+}

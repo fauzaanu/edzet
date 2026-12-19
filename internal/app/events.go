@@ -52,6 +52,7 @@ type EventPublisher func(WorkspaceChangedEvent)
 func (p EventPublisher) Publish(event WorkspaceChangedEvent) { p(event) }
 
 type Workspace struct {
+	designRenderer    *DesignRenderBridge
 	store             *store.Store
 	events            EventBus
 	pending           *changeSet

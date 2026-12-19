@@ -72,7 +72,8 @@ func TestAITurnCheckpointsDocsSlidesSheetsAndRestore(t *testing.T) {
 		t.Fatalf("expected ai_checkpoint workspace:changed event, got %+v", (*events)[beforeEvents:])
 	}
 
-	// Restore to ai_before returns exact pre-AI state and records restore_before/restore_after.
+	// Restore to ai_before returns exact pre-AI state without duplicating
+	// snapshots already in history (current state matches ai_after, and restored matches ai_before).
 	restored := must[model.Document](t)(w.RestoreRevision(ctx, model.RestoreRequest{
 		VersionedID: model.VersionedID{ID: doc.ID, Version: doc.Version},
 		RevisionID:  revs[1].ID,
@@ -81,8 +82,24 @@ func TestAITurnCheckpointsDocsSlidesSheetsAndRestore(t *testing.T) {
 		t.Fatalf("restored body = %q, want Initial paragraph.", restored.Body)
 	}
 	afterRestore := must[[]model.RevisionSummary](t)(w.ListRevisionSummaries(ctx, doc.ID))
-	if len(afterRestore) != 4 || afterRestore[0].Kind != model.RevisionKindRestoreAfter || afterRestore[1].Kind != model.RevisionKindRestoreBefore {
-		t.Fatalf("expected restore_after and restore_before, got %+v", afterRestore)
+	if len(afterRestore) != 2 {
+		t.Fatalf("expected no duplicate restore snapshots when states already exist, got %d: %+v", len(afterRestore), afterRestore)
+	}
+	// Editing without snapshotting and then restoring saves one "Before restore"
+	// safety snapshot, without adding a duplicate "Restored revision" entry.
+	restored.Body = "Unsaved tweak before restore."
+	edited := must[model.Document](t)(w.UpdateDocument(ctx, restored, restored.Version))
+	beforeSecond := len(must[[]model.RevisionSummary](t)(w.ListRevisionSummaries(ctx, doc.ID)))
+	restoredAgain := must[model.Document](t)(w.RestoreRevision(ctx, model.RestoreRequest{
+		VersionedID: model.VersionedID{ID: edited.ID, Version: edited.Version},
+		RevisionID:  revs[0].ID,
+	}))
+	if restoredAgain.Body != "Intermediate paragraph." {
+		t.Fatalf("restoredAgain body = %q, want Intermediate paragraph.", restoredAgain.Body)
+	}
+	afterUnsavedRestore := must[[]model.RevisionSummary](t)(w.ListRevisionSummaries(ctx, doc.ID))
+	if len(afterUnsavedRestore) != beforeSecond+1 || afterUnsavedRestore[0].Kind != model.RevisionKindRestoreBefore {
+		t.Fatalf("expected single restore_before snapshot for unsaved state, got %+v", afterUnsavedRestore)
 	}
 
 	// 2. Presentation AI turn with cancelled status -> "AI edit (stopped)".

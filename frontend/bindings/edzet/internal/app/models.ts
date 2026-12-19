@@ -12,6 +12,9 @@ import * as canvas$0 from "../canvas/models.js";
 import * as design$0 from "../design/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as masking$0 from "../design/masking/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as docmodel$0 from "../docmodel/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
@@ -1015,6 +1018,31 @@ export interface MapPatch {
     "tolerance"?: number | null;
     "scaleMode"?: string;
     "clusterRadius"?: number;
+}
+
+export interface MaskRequest {
+    "target": masking$0.Target;
+    "mode"?: string;
+    "tolerance"?: number | null;
+    "instances"?: number[] | null;
+    "point"?: masking$0.NPoint | null;
+    "box"?: masking$0.NBox | null;
+    "invert"?: boolean | null;
+    "feather"?: number | null;
+}
+
+export interface MaskResult {
+    "design": DesignDocument;
+    "maskSrc": string;
+    "coverage": number;
+    "warning"?: string;
+    "instances"?: masking$0.Instance[] | null;
+}
+
+export interface MaskTargets {
+    "instances": masking$0.Instance[] | null;
+    "width": number;
+    "height": number;
 }
 
 /**

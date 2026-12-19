@@ -341,10 +341,6 @@ func registerTools(cat *toolCatalog, w *app.Workspace, e *app.Exports, p *plugin
 	})
 
 	// media
-	tool(cat, "media", "list_media", "List the media files in the open vault's assets folder with their size, type and the IDs of documents that reference them. orphan is true when no document uses a file.", func(ctx context.Context, _ *sdk.CallToolRequest, in pagination) (page[model.MediaItem], error) {
-		items, err := w.ListMedia(ctx)
-		return paginate(items, in, err)
-	})
 	tool(cat, "media", "import_media", "Save an image, video or audio file of up to 8 MiB into the open vault's assets folder. Returns its vault path and Markdown to embed it in a document.", func(_ context.Context, _ *sdk.CallToolRequest, in struct {
 		Filename   string `json:"filename" jsonschema:"File name with a supported media extension, such as cover.png"`
 		DataBase64 string `json:"dataBase64" jsonschema:"Standard base64 file bytes, up to 8 MiB decoded"`

@@ -142,3 +142,34 @@ func TestReviewRegressions(t *testing.T) {
 		t.Fatalf("expected </script> to be escaped in RenderHTML output")
 	}
 }
+
+func TestMaskAssetsAndValidation(t *testing.T) {
+	s := NewScene("ig-square", 0, 0)
+	for _, kind := range []string{"image", "rect", "line", "ellipse", "icon", "group"} {
+		s.Layers = []Layer{{ID: "a", Kind: kind, Width: 80, Height: 40, Src: "assets/photo.png", IconName: "sun"}}
+		for _, m := range []Mask{{Kind: "clip-shape", Shape: "arch"}, {Kind: "gradient", Direction: "radial"}, {Kind: "text-clip", Text: "ދިވެހި", Direction: "rtl", Align: "start", FontSize: 28}, {Kind: "alpha", MaskSrc: "assets/custom.png"}, {Kind: "subject", MaskSrc: "assets/mask.png"}} {
+			m.Feather = 3
+			s.Layers[0].Mask = &m
+			body, err := Serialize(s)
+			if err != nil {
+				t.Fatal(kind, m, err)
+			}
+			parsed, err := ParseBody(body)
+			if err != nil || !reflect.DeepEqual(*parsed.Layers[0].Mask, m) {
+				t.Fatal(body, err)
+			}
+			if m.MaskSrc != "" {
+				paths := ExtractAssetPaths(body)
+				if len(paths) == 0 || paths[len(paths)-1] != m.MaskSrc {
+					t.Fatal(paths)
+				}
+			}
+		}
+		for _, src := range []string{"", "assets/../outside.png", "assets/nested/x.png", "assets/movie.mp4", "https://example.com/file.jpg"} {
+			s.Layers[0].Mask = &Mask{Kind: "alpha", MaskSrc: src}
+			if s.Validate() == nil {
+				t.Fatal("accepted unsafe matte", src)
+			}
+		}
+	}
+}

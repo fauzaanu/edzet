@@ -171,6 +171,25 @@ func (w *Workspace) ListMedia(ctx context.Context) ([]model.MediaItem, error) {
 		return nil, err
 	}
 	defer disk.Close()
+	return w.listDiskMedia(ctx, disk, project)
+}
+
+// ListProjectMedia keeps a chat's media list pinned to its own project even
+// if the user switches the active folder during the run.
+func (w *Workspace) ListProjectMedia(ctx context.Context, project string) ([]model.MediaItem, error) {
+	folder, err := w.SidebarFolder(ctx, project)
+	if err != nil {
+		return nil, err
+	}
+	disk, err := vault.Open(folder.Path)
+	if err != nil {
+		return nil, err
+	}
+	defer disk.Close()
+	return w.listDiskMedia(ctx, disk, project)
+}
+
+func (w *Workspace) listDiskMedia(ctx context.Context, disk *vault.Disk, project string) ([]model.MediaItem, error) {
 	files, err := disk.ListMedia()
 	if err != nil {
 		return nil, vaultFailure(err)

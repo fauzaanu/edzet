@@ -393,7 +393,7 @@ func chartActivity(ctx context.Context, cat *toolCatalog, name string, raw json.
 
 func designCall(name string) bool {
 	switch name {
-	case "edzet_create_design", "edzet_edit_design", "edzet_resize_design", "edzet_get_design", "edzet_lint_design", "edzet_preview_design", "edzet_export_design":
+	case "edzet_create_design", "edzet_edit_design", "edzet_resize_design", "edzet_get_design", "edzet_lint_design", "edzet_preview_design", "edzet_export_design", "edzet_mask_layer", "edzet_refine_mask_edge", "edzet_detect_mask_targets":
 		return true
 	}
 	return false

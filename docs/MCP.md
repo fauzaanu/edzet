@@ -96,7 +96,9 @@ Sub-agents may switch only tabs they opened. Switches keep `tabId`, Trail mappin
 
 Use `edzet_list_designs`, `edzet_create_design` and `edzet_get_design` for [single-artboard graphics](DOCUMENTS.md#single-artboard-designs). Pass `documentId` and the latest `version` to `edzet_edit_design` or `edzet_resize_design`. An edit accepts an atomic `operations` array and an optional `contextDocs` list of guide IDs. A `layerId` focuses that layer in the desktop app. Set `background: true` for work that should leave the current view alone.
 
-Run `edzet_lint_design` and inspect the PNG returned by `edzet_preview_design` with `showSafeZones: true`. Use `edzet_export_design` with `format` set to `png`, `jpeg`, `webp` or `pdf` and `scale` of 1, 2 or 3. MCP rendering needs headless Chromium. It embeds bundled fonts and vault images and works with the desktop closed. Exported PDFs contain a single rasterized artboard.
+Design, masking, Canvas creation and editing, media listing and inspection, and font listing are available directly in Search Mode, subject to the run’s permissions. Use `edzet_design_catalog` for field examples, icons and presets. Inspect vault images with `edzet_inspect_media`. For image layers, `edzet_mask_layer` supports subject isolation on all platforms and person or object selection with Apple Vision. Use `edzet_detect_mask_targets` to identify objects and `edzet_refine_mask_edge` to adjust the saved matte.
+
+Run `edzet_lint_design` and inspect the PNG returned by `edzet_preview_design` with `showSafeZones: true`. Use `edzet_export_design` with `format` set to `png`, `jpeg`, `webp` or `pdf` and `scale` of 1, 2 or 3. The desktop renders these through its own WebView. Standalone MCP and WebViews without a WebP encoder for WebP exports use local headless Chromium. Previews have a 1200 px longest-side limit and include the original artboard dimensions and version. Exported PDFs contain a single rasterized artboard.
 
 ## Presentation tools
 

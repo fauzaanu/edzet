@@ -18,11 +18,26 @@ var renderer string
 // RenderHTML embeds only trusted code and data URLs. encoding/json escapes
 // closing tags in user-authored text. A CSP denies network and local file loads.
 func RenderHTML(s Scene, disk *vault.Disk, format string, scale int, transparent, zones bool) ([]byte, error) {
+	return RenderHTMLSized(s, disk, format, scale, transparent, zones, 0)
+}
+
+func ValidateRender(s Scene, format string, scale int) error {
 	if err := s.Validate(); err != nil {
-		return nil, err
+		return err
 	}
 	if !one(format, "png", "jpeg", "webp") || scale < 1 || scale > 3 || s.Artboard.Width*s.Artboard.Height*float64(scale*scale) > 48000000 {
-		return nil, fmt.Errorf("invalid format or export size (maximum 48 megapixels)")
+		return fmt.Errorf("invalid format or export size (maximum 48 megapixels)")
+	}
+	return nil
+}
+
+func RenderHTMLSized(s Scene, disk *vault.Disk, format string, scale int, transparent, zones bool, maxSide int) ([]byte, error) {
+	if err := ValidateRender(s, format, scale); err != nil {
+		return nil, err
+	}
+	renderScale := float64(scale)
+	if maxSide > 0 {
+		renderScale = min(renderScale, float64(maxSide)/max(s.Artboard.Width, s.Artboard.Height))
 	}
 	assets := map[string]string{}
 	budget := int64(64 << 20)
@@ -46,7 +61,7 @@ func RenderHTML(s Scene, disk *vault.Disk, format string, scale int, transparent
 		}
 		assets[src] = "data:" + m.MIME + ";base64," + base64.StdEncoding.EncodeToString(data)
 	}
-	config, err := json.Marshal(map[string]any{"scene": s, "assets": assets, "scale": scale, "transparent": transparent && format != "jpeg", "zones": zones, "format": format})
+	config, err := json.Marshal(map[string]any{"scene": s, "assets": assets, "scale": renderScale, "transparent": transparent && format != "jpeg", "zones": zones, "format": format})
 	if err != nil {
 		return nil, err
 	}

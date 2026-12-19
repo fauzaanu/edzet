@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -187,20 +188,40 @@ func (w *Workspace) LintDesign(ctx context.Context, id string) ([]design.Finding
 	return design.Lint(d.Scene), nil
 }
 
-func (w *Workspace) renderDesign(ctx context.Context, d DesignDocument, format string, scale int, transparent, zones bool) ([]byte, error) {
-	var disk *vault.Disk
-	if len(d.Scene.AssetPaths()) > 0 {
-		folder, err := w.SidebarFolder(ctx, d.ProjectID)
-		if err != nil {
-			return nil, err
-		}
-		disk, err = vault.Open(folder.Path)
-		if err != nil {
-			return nil, err
-		}
+func (w *Workspace) renderDesign(ctx context.Context, d DesignDocument, format string, scale int, transparent, zones bool, maxSide int) ([]byte, error) {
+	if err := design.ValidateRender(d.Scene, format, scale); err != nil {
+		return nil, invalid("%s", err)
+	}
+	disk, err := w.designDisk(ctx, d)
+	if err != nil {
+		return nil, err
+	}
+	if disk != nil {
 		defer disk.Close()
 	}
-	markup, err := design.RenderHTML(d.Scene, disk, format, scale, transparent, zones)
+	if b := w.designRenderer; b != nil {
+		data, err := b.render(ctx, designRenderRequest{Scene: d.Scene, Format: format, Scale: scale, Transparent: transparent && format != "jpeg", Zones: zones, MaxSide: maxSide}, disk)
+		if !errors.Is(err, errWebPUnavailable) {
+			return data, err
+		}
+	}
+	return renderHeadlessDesign(ctx, d, disk, format, scale, transparent, zones, maxSide)
+}
+
+func (w *Workspace) designDisk(ctx context.Context, d DesignDocument) (*vault.Disk, error) {
+	if len(d.Scene.AssetPaths()) == 0 {
+		return nil, nil
+	}
+
+	folder, err := w.SidebarFolder(ctx, d.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	return vault.Open(folder.Path)
+}
+
+func renderHeadlessDesign(ctx context.Context, d DesignDocument, disk *vault.Disk, format string, scale int, transparent, zones bool, maxSide int) ([]byte, error) {
+	markup, err := design.RenderHTMLSized(d.Scene, disk, format, scale, transparent, zones, maxSide)
 	if err != nil {
 		return nil, invalid("%s", err)
 	}
@@ -209,7 +230,14 @@ func (w *Workspace) renderDesign(ctx context.Context, d DesignDocument, format s
 
 // RenderDesignWebP is the fallback for desktop WebViews without a WebP encoder.
 func (w *Workspace) RenderDesignWebP(ctx context.Context, d DesignDocument, scale int, transparent bool) ([]byte, error) {
-	return w.renderDesign(ctx, d, "webp", scale, transparent, false)
+	disk, err := w.designDisk(ctx, d)
+	if err != nil {
+		return nil, err
+	}
+	if disk != nil {
+		defer disk.Close()
+	}
+	return renderHeadlessDesign(ctx, d, disk, "webp", scale, transparent, false, 0)
 }
 
 func (w *Workspace) RenderDesignPNG(ctx context.Context, id string, zones bool) ([]byte, error) {
@@ -217,7 +245,11 @@ func (w *Workspace) RenderDesignPNG(ctx context.Context, id string, zones bool) 
 	if err != nil {
 		return nil, err
 	}
-	return w.renderDesign(ctx, d, "png", 1, false, zones)
+	return w.PreviewDesign(ctx, d, zones)
+}
+
+func (w *Workspace) PreviewDesign(ctx context.Context, d DesignDocument, zones bool) ([]byte, error) {
+	return w.renderDesign(ctx, d, "png", 1, false, zones, 1200)
 }
 
 func (e *Exports) ExportDesignFile(ctx context.Context, id, format, destination string, scale int, transparent bool) (model.ExportResult, error) {
@@ -244,7 +276,7 @@ func (e *Exports) ExportDesignFile(ctx context.Context, id, format, destination 
 	if destination != "" && (!safeRelative(destination) || !strings.EqualFold(filepath.Ext(destination), ext)) {
 		return model.ExportResult{}, invalid("use a relative export path ending in %s", ext)
 	}
-	data, err := e.workspace.renderDesign(ctx, d, imageFormat, scale, transparent, false)
+	data, err := e.workspace.renderDesign(ctx, d, imageFormat, scale, transparent, false, 0)
 	if err != nil {
 		return model.ExportResult{}, err
 	}

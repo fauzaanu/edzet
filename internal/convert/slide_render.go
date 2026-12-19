@@ -713,12 +713,25 @@ func headlessBrowserPaths() []string {
 		}
 		return paths
 	case "darwin":
-		return []string{
+		paths := []string{
 			"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
 			"/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
 			"/Applications/Chromium.app/Contents/MacOS/Chromium",
 			"/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
+			"/Applications/Arc.app/Contents/MacOS/Arc",
+			"/Applications/Vivaldi.app/Contents/MacOS/Vivaldi",
+			"/Applications/Opera.app/Contents/MacOS/Opera",
 		}
+		if home, err := os.UserHomeDir(); err == nil {
+			cache := filepath.Join(home, "Library", "Caches", "ms-playwright", "chromium*")
+			for _, pattern := range []string{"*/chrome-headless-shell", "*/headless_shell", "*/Chromium.app/Contents/MacOS/Chromium", "Chromium.app/Contents/MacOS/Chromium", "*/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing"} {
+				matches, _ := filepath.Glob(filepath.Join(cache, pattern))
+				for i := len(matches) - 1; i >= 0; i-- {
+					paths = append(paths, matches[i])
+				}
+			}
+		}
+		return paths
 	default:
 		return []string{"/snap/bin/chromium", "/usr/lib/chromium/chromium", "/opt/google/chrome/chrome", "/opt/microsoft/msedge/msedge"}
 	}

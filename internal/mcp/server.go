@@ -264,7 +264,7 @@ func readTool(name string) bool {
 	// check_updates only reads the official release list. The two sub-agent
 	// reads change no document. Dhivehi lookup/check, browser status/snapshot/
 	// engines/diagnostics, and inspect_* are pure reads.
-	return name == "preview_design" || name == "lint_design" || name == "screenshot_ui" || name == "check_updates" || name == "orchestrator_capabilities" || name == "task_status" ||
+	return name == "detect_mask_targets" || name == "design_catalog" || name == "preview_design" || name == "lint_design" || name == "screenshot_ui" || name == "check_updates" || name == "orchestrator_capabilities" || name == "task_status" ||
 		name == "lookup_dhivehi" || name == "check_dhivehi" ||
 		name == "run_analysis" || name == "profile_range" || name == "preview_chart" ||
 		name == "evaluate_dashboard" || name == "preview_dashboard" ||
@@ -324,6 +324,9 @@ func toolRaw[In, Out any](cat *toolCatalog, category, name, description string, 
 			var schema any
 			switch reflect.TypeFor[In]() {
 			case reflect.TypeFor[app.ChartPreviewRequest](), reflect.TypeFor[app.ChartApplyRequest]():
+				schema = schemaMap
+			}
+			if name == "create_design" || name == "edit_design" {
 				schema = schemaMap
 			}
 			sdk.AddTool(s, &sdk.Tool{
@@ -429,6 +432,9 @@ func inputSchemaFor[In any](fullName string) (map[string]any, *jsonschema.Resolv
 		for _, capability := range spreadsheets.ChartCapabilities() {
 			kind.Enum = append(kind.Enum, capability.Value)
 		}
+	}
+	if fullName == "edzet_create_design" || fullName == "edzet_edit_design" {
+		describeDesignInput(schema, fullName == "edzet_edit_design")
 	}
 	resolved, err := schema.Resolve(nil)
 	if err != nil {

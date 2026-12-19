@@ -7,6 +7,7 @@ import (
 	"github.com/google/uuid"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"edzet/internal/ai"
 	"edzet/internal/app"
 	"edzet/internal/design"
 	"edzet/internal/model"
@@ -55,12 +56,18 @@ func designLayer(fields map[string]any) (*design.Layer, error) {
 
 func registerDesignStudioTools(cat *toolCatalog, w *app.Workspace, e *app.Exports) {
 	check := func(ctx context.Context, project string) (string, error) {
+		// Catalog entries are shared across grants. Only the request context
+		// carries the current chat's project.
+		run, _ := ai.GrantOptionsFromContext(ctx)
+		if project == "" {
+			project = run.ProjectID
+		}
 		id, err := targetProject(ctx, w, project)
 		if err != nil {
 			return "", err
 		}
-		if cat.run != nil && cat.run.ProjectID != "" && id != cat.run.ProjectID {
-			return "", &model.Error{Code: model.ErrValidation, Message: "design outside this project"}
+		if run.ProjectID != "" && id != run.ProjectID {
+			return "", &model.Error{Code: model.ErrValidation, Message: "Target outside this project"}
 		}
 		return id, nil
 	}
@@ -72,6 +79,68 @@ func registerDesignStudioTools(cat *toolCatalog, w *app.Workspace, e *app.Export
 		_, err = check(ctx, d.ProjectID)
 		return err
 	}
+	tool(cat, "design", "design_catalog", "List artboard presets, safe zones, Lucide icon names and exact layer, gradient, mask, effects and edit operation examples.", catalogDesign)
+	tool(cat, "media", "list_media", "List assets in this project with size, type and document references. Inspect an image by path with edzet_inspect_media.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
+		pagination
+		ProjectID string `json:"projectId,omitempty"`
+	}) (page[model.MediaItem], error) {
+		project, err := check(ctx, in.ProjectID)
+		if err != nil {
+			return page[model.MediaItem]{}, err
+		}
+		items, err := w.ListProjectMedia(ctx, project)
+		return paginate(items, in.pagination, err)
+	})
+	toolRaw(cat, "media", "inspect_media", "Read a vault asset's size, MIME type and dimensions. Returns a bounded inline image for visual inspection.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
+		Path      string `json:"path" jsonschema:"Vault path e.g. assets/photo.jpg"`
+		ProjectID string `json:"projectId,omitempty"`
+	}) (*sdk.CallToolResult, mediaInspection, error) {
+		project, err := check(ctx, in.ProjectID)
+		if err != nil {
+			return nil, mediaInspection{}, err
+		}
+		return inspectMedia(ctx, w, project, in.Path)
+	})
+	type maskTarget struct {
+		DocumentID string `json:"documentId"`
+		LayerID    string `json:"layerId"`
+		Background bool   `json:"background,omitempty"`
+	}
+	tool(cat, "design", "detect_mask_targets", "Detect foreground objects on-device (macOS). Returns instance IDs and normalized x,y,w,h bounds in the full image.", func(ctx context.Context, _ *sdk.CallToolRequest, in maskTarget) (app.MaskTargets, error) {
+		if err := allow(ctx, in.DocumentID); err != nil {
+			return app.MaskTargets{}, err
+		}
+		return w.DetectMaskTargets(ctx, in.DocumentID, in.LayerID)
+	})
+	tool(cat, "design", "mask_layer", "Isolate subject, person or selected object on an image at the latest version, or clear its mask. For object pass instances, point or box. Use mode tolerance for border-color isolation on any platform.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
+		maskTarget
+		Version int `json:"version"`
+		app.MaskRequest
+	}) (app.MaskResult, error) {
+		if err := allow(ctx, in.DocumentID); err != nil {
+			return app.MaskResult{}, err
+		}
+		out, err := w.MaskLayer(ctx, in.DocumentID, in.Version, in.LayerID, in.MaskRequest)
+		out.Design.Inverse = nil
+		return out, err
+	})
+	tool(cat, "design", "refine_mask_edge", "Refine an existing subject mask into a new PNG. Radii are whole source pixels. Negative expand chokes the edge.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
+		maskTarget
+		Version  int      `json:"version"`
+		Expand   int      `json:"expand,omitempty" jsonschema:"Grow or choke by -20 to 20 pixels"`
+		Feather  int      `json:"feather,omitempty" jsonschema:"Blur radius 0 to 50 pixels"`
+		Contrast *float64 `json:"contrast,omitempty" jsonschema:"0.5 to 4, default 1"`
+	}) (designResult, error) {
+		if err := allow(ctx, in.DocumentID); err != nil {
+			return designResult{}, err
+		}
+		contrast := 1.
+		if in.Contrast != nil {
+			contrast = *in.Contrast
+		}
+		d, err := w.RefineMaskEdge(ctx, in.DocumentID, in.Version, in.LayerID, in.Expand, in.Feather, contrast)
+		return designOutput(d, in.LayerID, err)
+	})
 	tool(cat, "design", "list_designs", "List single-artboard design files in this project.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
 		pagination
 		ProjectID string `json:"projectId,omitempty"`
@@ -83,7 +152,7 @@ func registerDesignStudioTools(cat *toolCatalog, w *app.Workspace, e *app.Export
 		items, err := w.ListDesigns(ctx, project)
 		return paginate(items, in.pagination, err)
 	})
-	tool(cat, "design", "create_design", "Create one editable graphic. Presets ig-square, ig-portrait, ig-story, landscape-16-9, fb-post or custom width and height. Layers in paint order use flat fields. Coordinates are pixels, colors hex, opacity 0–1. Text uses content, fontFamily, fontSize, color, align, direction. Images use src assets/file and fit. Shapes use fill and stroke. Icons use name such as sun, sparkles, leaf or globe.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
+	tool(cat, "design", "create_design", "Create one editable graphic. Presets ig-square, ig-portrait, ig-story, landscape-16-9, fb-post or custom width and height. Layers in paint order use flat pixel coordinates and hex colors."+layerGuide, func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
 		ProjectID   string           `json:"projectId,omitempty"`
 		FolderID    *string          `json:"folderId,omitempty"`
 		Title       string           `json:"title"`
@@ -136,7 +205,7 @@ func registerDesignStudioTools(cat *toolCatalog, w *app.Workspace, e *app.Export
 		d, err := w.GetDesign(ctx, in.DocumentID)
 		return designOutput(d, in.LayerID, err)
 	})
-	tool(cat, "design", "edit_design", "Apply one atomic batch at the latest version. Use layer for add_layer, id + patch for update_layer, patch for update_artboard, ids for multi-selection. Group and ungroup use id. Use apply_smart_scrim with a text id. Optionally set contextDocs.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
+	tool(cat, "design", "edit_design", "Apply one atomic batch at the latest version. Use layer for add_layer, id + patch for update_layer, patch for update_artboard, ids for multi-selection. Group and ungroup use id. Use apply_smart_scrim with a text id. Optionally set contextDocs. Nested styles are replaced in full."+layerGuide, func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
 		designTarget
 		Version     int               `json:"version"`
 		Operations  []designOperation `json:"operations,omitempty"`
@@ -196,7 +265,12 @@ func registerDesignStudioTools(cat *toolCatalog, w *app.Workspace, e *app.Export
 		return lintResult{findings}, err
 	})
 	type previewResult struct {
-		DocumentID string `json:"documentId"`
+		Width         float64 `json:"width"`
+		Height        float64 `json:"height"`
+		Version       int     `json:"version"`
+		LayerCount    int     `json:"layerCount"`
+		ShowSafeZones bool    `json:"showSafeZones"`
+		DocumentID    string  `json:"documentId"`
 	}
 	toolRaw(cat, "design", "preview_design", "Render the saved design as a PNG image for visual inspection.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
 		designTarget
@@ -205,12 +279,16 @@ func registerDesignStudioTools(cat *toolCatalog, w *app.Workspace, e *app.Export
 		if err := allow(ctx, in.DocumentID); err != nil {
 			return nil, previewResult{}, err
 		}
-		data, err := w.RenderDesignPNG(ctx, in.DocumentID, in.ShowSafeZones)
+		d, err := w.GetDesign(ctx, in.DocumentID)
 		if err != nil {
 			return nil, previewResult{}, err
 		}
-		out := previewResult{in.DocumentID}
-		return &sdk.CallToolResult{Content: []sdk.Content{&sdk.ImageContent{Data: data, MIMEType: "image/png"}}, StructuredContent: out}, out, nil
+		data, err := w.PreviewDesign(ctx, d, in.ShowSafeZones)
+		if err != nil {
+			return nil, previewResult{}, err
+		}
+		out := previewResult{d.Scene.Artboard.Width, d.Scene.Artboard.Height, d.Version, len(d.Scene.Layers), in.ShowSafeZones, d.ID}
+		return imageResult(out, data, "image/png"), out, nil
 	})
 	tool(cat, "design", "export_design", "Export png, jpeg, webp or pdf at scale 1, 2 or 3. Specify a relative destination under exports for large files.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
 		designTarget

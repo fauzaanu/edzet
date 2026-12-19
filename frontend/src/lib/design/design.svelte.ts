@@ -134,6 +134,12 @@ export class DesignEditor {
       })
     return this.tail
   }
+  async maskEdit(version: number, call: () => PromiseLike<DesignDocument>) {
+    if (this.locked || this.busy || this.version !== version)
+      throw new Error('The design changed. Reopen the mask controls and try again.')
+    await this.enqueue(call)
+    if (this.error) throw new Error(this.error)
+  }
   run(ops: Op[], selection?: string[]) {
     if (ops.length) return this.enqueue(() => api.ApplyDesignOps(this.id, this.version, ops), 'edit', selection)
   }

@@ -7,6 +7,7 @@ import (
 	"edzet/internal/app"
 	"edzet/internal/canvas"
 	"edzet/internal/design"
+	"edzet/internal/design/masking"
 	"edzet/internal/model"
 )
 
@@ -96,4 +97,46 @@ func (s *DesignService) ExportDesignFile(ctx context.Context, id, format, data s
 		return model.ExportResult{}, &model.Error{Code: model.ErrValidation, Message: "invalid design snapshot"}
 	}
 	return s.exports.SaveCustomMax(canvas.SanitizeExportFilename(d.Title, "."+format), raw, canvas.MaxExportImageBytes+65536, s.choose)
+}
+
+func (s *DesignService) TakeRenderRequest(ctx context.Context, callID string) (string, error) {
+	if err := s.check(ctx); err != nil {
+		return "", err
+	}
+	return s.workspace.DesignRenderer().Take(callID)
+}
+
+func (s *DesignService) ResolveRenderRequest(ctx context.Context, callID, resultBase64, mimeType, failure string) error {
+	if err := s.check(ctx); err != nil {
+		return err
+	}
+	return s.workspace.DesignRenderer().Resolve(callID, resultBase64, mimeType, failure)
+}
+
+func (s *DesignService) DetectMaskTargets(ctx context.Context, id string, layerID string) (app.MaskTargets, error) {
+	if err := s.check(ctx); err != nil {
+		return app.MaskTargets{}, err
+	}
+	return s.workspace.DetectMaskTargets(ctx, id, layerID)
+}
+
+func (s *DesignService) MaskLayer(ctx context.Context, id string, version int, layerID string, req app.MaskRequest) (app.MaskResult, error) {
+	if err := s.check(ctx); err != nil {
+		return app.MaskResult{}, err
+	}
+	return s.workspace.MaskLayer(ctx, id, version, layerID, req)
+}
+
+func (s *DesignService) RefineMaskEdge(ctx context.Context, id string, version int, layerID string, expand int, feather int, contrast float64) (app.DesignDocument, error) {
+	if err := s.check(ctx); err != nil {
+		return app.DesignDocument{}, err
+	}
+	return s.workspace.RefineMaskEdge(ctx, id, version, layerID, expand, feather, contrast)
+}
+
+func (s *DesignService) RefineMaskBrush(ctx context.Context, id string, version int, layerID string, strokes []masking.BrushStroke) (app.DesignDocument, error) {
+	if err := s.check(ctx); err != nil {
+		return app.DesignDocument{}, err
+	}
+	return s.workspace.RefineMaskBrush(ctx, id, version, layerID, strokes)
 }

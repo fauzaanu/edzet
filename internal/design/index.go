@@ -37,6 +37,9 @@ func (s Scene) AssetPaths() []string {
 		if l.Kind == "image" && !slices.Contains(paths, l.Src) {
 			paths = append(paths, l.Src)
 		}
+		if m := l.Mask; m != nil && m.MaskSrc != "" && !slices.Contains(paths, m.MaskSrc) {
+			paths = append(paths, m.MaskSrc)
+		}
 	}
 	return paths
 }

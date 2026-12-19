@@ -13,13 +13,13 @@
     Redo2,
     Download,
     Scaling,
-    Upload,
     History,
     SlidersHorizontal,
   } from '@lucide/svelte'
   import Popover from '../components/Popover.svelte'
   import { workspace, type MediaItem } from '../api/workspace'
   import { errorMessage } from '../api/errors'
+  import DesignImagePicker from './DesignImagePicker.svelte'
   import type { DesignEditor } from './design.svelte'
   import type { Artboard } from './types'
   import { sizes, names } from './presets'
@@ -64,27 +64,20 @@
   <button class="ghost" title="Text" aria-label="Text" disabled={d.locked} onclick={() => void d.add('text')}>
     <Type size={16} />
   </button>
-  <Popover label="Image" onopen={() => void list()} disabled={d.locked} triggerClass="ghost design-icon">
+  <Popover label="Image" width="22rem" onopen={() => void list()} disabled={d.locked} triggerClass="ghost design-icon">
     {#snippet trigger()}<Picture size={16} />{/snippet}
     {#snippet children(close)}
-      <button
-        class="ghost popover-row"
-        onclick={() => {
+      <DesignImagePicker
+        items={media}
+        onupload={() => {
           close()
           file.click()
         }}
-      >
-        <Upload size={15} />Upload image
-      </button>
-      {#each media as m}<button
-          class="ghost popover-row"
-          onclick={() => {
-            close()
-            void d.add('image', { src: m.path, name: m.name })
-          }}
-        >
-          <Picture size={14} /><bdi dir="auto">{m.name}</bdi>
-        </button>{/each}
+        onselect={(m) => {
+          close()
+          void d.add('image', { src: m.path, name: m.name })
+        }}
+      />
     {/snippet}
   </Popover>
   <input
@@ -268,10 +261,6 @@
   small {
     margin-inline-start: auto;
     color: var(--muted);
-  }
-  bdi {
-    overflow: hidden;
-    text-overflow: ellipsis;
   }
   @container (max-width:620px) {
     .tools :global(.design-icon span) {

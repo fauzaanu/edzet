@@ -37,6 +37,7 @@
   import { contextMenu } from './lib/stores/contextMenu.svelte'
   import PluginPanel from './lib/components/PluginPanel.svelte'
   import PluginWorkspacePage from './lib/components/PluginWorkspacePage.svelte'
+  import DesignRenderRequests from './lib/design/DesignRenderRequests.svelte'
   import AppearanceRequests from './lib/appearance/AppearanceRequests.svelte'
   import PluginToasts from './lib/components/PluginToasts.svelte'
   import PluginModalHost from './lib/components/PluginModalHost.svelte'
@@ -1364,6 +1365,7 @@
   style:--writing-leading={String(settings.appearance.lineHeight)}>
   <div class="workspace-region">
     <AppearanceRequests />
+    <DesignRenderRequests />
     <!-- Docks, the centre column and chat. Studio views show inside the centre column, never over the sidebars. -->
     <div class="workspace-scroll" dir="ltr">
       <div class="workspace" role="presentation" style:min-inline-size={workspaceMinWidth + 'px'} bind:this={workspaceSurface} ondragover={dragOver} ondrop={dropPanel}

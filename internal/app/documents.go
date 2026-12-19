@@ -240,7 +240,9 @@ func (w *Workspace) RestoreRevision(ctx context.Context, request model.RestoreRe
 		}
 		event.document(result)
 		for _, id := range revisionIDs {
-			event.entity(id, 0)
+			if id != "" {
+				event.entity(id, 0)
+			}
 		}
 		return nil
 	})

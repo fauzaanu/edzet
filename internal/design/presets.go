@@ -61,6 +61,13 @@ func scaleLayer(l *Layer, sx, sy float64) {
 	l.Width *= sx
 	l.Height *= sy
 	s := math.Min(sx, sy)
+	if l.Mask != nil {
+		m := *l.Mask
+		m.Feather *= s
+		m.FontSize *= s
+		m.LetterSpacing *= s
+		l.Mask = &m
+	}
 	l.FontSize *= s
 	l.LetterSpacing *= s
 	l.CornerRadius *= s

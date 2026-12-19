@@ -203,9 +203,13 @@ func TestRevisionRestoreKeepsLegacyDetails(t *testing.T) {
 		t.Fatal(story)
 	}
 	history := must[[]model.Revision](t)(w.ListRevisions(ctx, story.ID))
-	if len(history) != 3 || history[1].Snapshot.Body != "Rewritten" || history[2].Snapshot.Body != "Original" ||
-		len(history[2].Snapshot.Sections) != 1 || history[2].Snapshot.Sections[0].Body != "One" {
+	if len(history) != 2 || history[1].Snapshot.Body != "Rewritten" || history[0].Snapshot.Body != "Original" ||
+		len(history[0].Snapshot.Sections) != 1 || history[0].Snapshot.Sections[0].Body != "One" {
 		t.Fatal(history)
+	}
+	restoredSnap := must[model.DocumentSnapshot](t)(w.store.SavedSnapshot(ctx, story.ID))
+	if len(restoredSnap.Sections) != 1 || restoredSnap.Sections[0].Body != "One" || restoredSnap.Outline == nil || restoredSnap.Outline.Plot != "Plot" {
+		t.Fatal(restoredSnap)
 	}
 	if event := (*events)[len(*events)-1]; event.Operation != "restore_revision" || !slices.Contains(event.EntityIDs, history[1].ID) {
 		t.Fatal(event)

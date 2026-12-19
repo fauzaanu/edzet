@@ -262,3 +262,12 @@ test('design operations follow the file and layer from another view and ignore b
   assert.equal(helpers.callTarget('edzet_preview_design',args({background:true,documentId:'hidden'})).documents.length,0)
   for (const name of ['get_canvas','get_design','edit_design']) call(name,{},'Done')
 })
+
+test('mask tools follow the image layer and respect background calls', () => {
+  for (const [tool, mode] of [['detect_mask_targets', 'read'], ['mask_layer', 'write'], ['refine_mask_edge', 'write']]) {
+    const target = { documentId: 'art', layerId: 'photo' }
+    assert.deepEqual(helpers.callTarget('edzet_' + tool, args(target)),
+      { mode, documents: [{ id: 'art' }], kind: 'design', item: { layerId: 'photo' } })
+    assert.deepEqual(helpers.callTarget('edzet_' + tool, args({ ...target, background: true })), { mode, documents: [] })
+  }
+})

@@ -63,6 +63,7 @@ func (a phoneAssistant) StartChat(ctx context.Context, request app.ChatRequest) 
 var appIcon []byte
 
 func init() {
+	application.RegisterEvent[app.DesignRenderNotice](app.DesignRenderEvent)
 	application.RegisterEvent[mcp.AppearanceNotice](mcp.AppearanceEvent)
 	application.RegisterEvent[model.WorkspaceChangedEvent](app.WorkspaceChanged)
 	application.RegisterEvent[ai.Event](ai.RunEvent)
@@ -252,6 +253,12 @@ func runDesktop() error {
 	// HTML Design exists only while its plugin is on, and a plugin's skills only
 	// while that plugin is on. Standalone stdio MCP wires the same way.
 	mcp.WirePlugins(domain, pluginManager, skillsManager)
+	designBridge := app.NewDesignRenderBridge(func(notice app.DesignRenderNotice) {
+		if desktopApp != nil {
+			desktopApp.Event.Emit(app.DesignRenderEvent, notice)
+		}
+	})
+	domain.SetDesignRenderer(designBridge)
 	loopback, err := mcp.StartLoopback(domain, exports, pluginManager, skillsManager)
 	if err != nil {
 		_ = workspace.Close()
@@ -564,7 +571,7 @@ func runDesktop() error {
 				// The gate comes first, ahead of the Wails runtime transport. Plugin
 				// data and network I/O are served under /edzet-plugin-io/, by session token.
 				pluginIO := pluginManager.Data().Middleware(pluginManager.Net().Middleware(pluginManager.Middleware(next)))
-				return coreGate.Middleware(vault.MediaMiddlewareWithOpener(domain.OpenMediaFile, pluginIO))
+				return coreGate.Middleware(designBridge.MediaMiddleware(vault.MediaMiddlewareWithOpener(domain.OpenMediaFile, pluginIO)))
 			},
 		},
 	}

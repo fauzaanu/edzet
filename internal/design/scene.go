@@ -201,6 +201,9 @@ func (s Scene) Validate() error {
 		if !gradient(l.FillGradient) || !color(l.Fill) || !color(l.Color) || !color(l.Stroke) || !color(l.HighlightBg) || !color(l.OutlineColor) || !validShadow(l.Shadow) || !validEffects(l.Effects) || !valid(l.CornerRadius, 0, 32768) || !valid(l.Blur, 0, 256) || !valid(l.BackdropBlur, 0, 256) || !valid(l.StrokeWidth, 0, 8192) {
 			return fmt.Errorf("invalid style: %s", l.ID)
 		}
+		if m := l.Mask; m != nil && (!validMask(m) || l.Kind == "text" && m.Kind != "none") {
+			return fmt.Errorf("invalid mask on layer %s", l.ID)
+		}
 		switch l.Kind {
 		case "text":
 			if !one(l.Align, "", "left", "right", "center", "start", "end") || !one(l.Direction, "", "auto", "ltr", "rtl") || !valid(l.FontSize, 0, 8192) || !valid(l.LineHeight, 0, 20) || !valid(l.LetterSpacing, -8192, 8192) || !valid(l.HighlightPadding, 0, 8192) || !valid(l.OutlineWidth, 0, 8192) || l.FontWeight < 0 || l.FontWeight > 1000 || len(l.FontFamily) > 256 || len(l.Content) > 65536 {
@@ -214,9 +217,6 @@ func (s Scene) Validate() error {
 			}
 			if !one(l.Fit, "", "cover", "contain", "fill") || !valid(l.Zoom, 0, 100) || !valid(l.FocalX, 0, 1) || !valid(l.FocalY, 0, 1) || !valid(l.CropX, 0, .999999) || !valid(l.CropY, 0, .999999) || l.CropW < 0 || l.CropH < 0 || l.CropX+l.CropW > 1 || l.CropY+l.CropH > 1 {
 				return fmt.Errorf("invalid image crop or fit")
-			}
-			if m := l.Mask; m != nil && (!one(m.Kind, "none", "clip-shape", "gradient") || !one(m.Shape, "", "rounded", "circle", "pill", "arch", "hexagon", "star") || !one(m.Direction, "", "left", "right", "down", "up") || !valid(m.Feather, 0, 8192)) {
-				return fmt.Errorf("invalid image mask")
 			}
 		case "icon":
 			if icons.Lookup(l.Icon()) == "" {
@@ -331,13 +331,45 @@ func (v *Shadow) UnmarshalJSON(b []byte) error {
 
 func (v Shadow) MarshalJSON() ([]byte, error) { type plain Shadow; return encode(plain(v), v.Extra) }
 
+func validMask(m *Mask) bool {
+	if !valid(m.Feather, 0, 8192) || !one(m.Shape, "", "rounded", "circle", "pill", "arch", "hexagon", "star") {
+		return false
+	}
+	if m.MaskSrc != "" {
+		name, err := vault.MediaName(m.MaskSrc)
+		media, _ := vault.MediaPath(name)
+		if err != nil || media.Kind != "image" || strings.Contains(m.MaskSrc, "..") {
+			return false
+		}
+	}
+	switch m.Kind {
+	case "none", "clip-shape":
+		return true
+	case "gradient":
+		return one(m.Direction, "", "down", "up", "left", "right", "radial")
+	case "subject", "alpha":
+		return m.MaskSrc != ""
+	case "text-clip":
+		return len(m.Text) <= 65536 && len(m.FontFamily) <= 256 && valid(m.FontSize, 0, 8192) && m.FontWeight >= 0 && m.FontWeight <= 1000 && one(m.Align, "", "left", "right", "start", "end", "center") && one(m.Direction, "", "auto", "ltr", "rtl") && valid(m.LineHeight, 0, 20) && valid(m.LetterSpacing, -8192, 8192)
+	}
+	return false
+}
+
 type Mask struct {
-	Kind      string  `json:"kind"`
-	Shape     string  `json:"shape,omitempty"`
-	Direction string  `json:"direction,omitempty"`
-	Invert    bool    `json:"invert,omitempty"`
-	Feather   float64 `json:"feather,omitempty"`
-	Extra     Extra   `json:"-"`
+	MaskSrc       string  `json:"maskSrc,omitempty"`
+	Text          string  `json:"text,omitempty"`
+	FontFamily    string  `json:"fontFamily,omitempty"`
+	FontSize      float64 `json:"fontSize,omitempty"`
+	FontWeight    int     `json:"fontWeight,omitempty"`
+	Align         string  `json:"align,omitempty"`
+	LineHeight    float64 `json:"lineHeight,omitempty"`
+	LetterSpacing float64 `json:"letterSpacing,omitempty"`
+	Kind          string  `json:"kind"`
+	Shape         string  `json:"shape,omitempty"`
+	Direction     string  `json:"direction,omitempty"`
+	Invert        bool    `json:"invert,omitempty"`
+	Feather       float64 `json:"feather,omitempty"`
+	Extra         Extra   `json:"-"`
 }
 
 func (v *Mask) UnmarshalJSON(b []byte) error {

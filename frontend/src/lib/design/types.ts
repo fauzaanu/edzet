@@ -11,7 +11,21 @@ export type Effects = {
   duotone?: { dark: string; light: string }
   shadow?: Shadow
 }
-export type Mask = { kind: string; shape?: string; direction?: string; invert?: boolean; feather?: number }
+export type Mask = {
+  kind: 'none' | 'clip-shape' | 'text-clip' | 'gradient' | 'subject' | 'alpha'
+  shape?: string
+  direction?: string
+  invert?: boolean
+  feather?: number
+  maskSrc?: string
+  text?: string
+  fontFamily?: string
+  fontSize?: number
+  fontWeight?: number
+  align?: string
+  lineHeight?: number
+  letterSpacing?: number
+}
 export interface Layer {
   id: string
   kind: Kind

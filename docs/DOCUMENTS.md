@@ -36,12 +36,14 @@ Layers paint back to front. Their pixel coordinates use the artboard origin, inc
 
 See [the version 1 fields and validation](../internal/design/scene.go), [presets](../internal/design/presets.json) and [safe zones](../internal/design/zones.json). Preserve unknown fields while editing. The editor, Canvas previews and headless exports share [one drawing routine](../internal/design/draw.js).
 
+Non-text layers accept a `mask` with kind `clip-shape`, `text-clip`, `gradient`, `subject` or `alpha`, plus `invert` and `feather`. Subject masks store a grayscale PNG under `assets/` and reference it by `maskSrc`. White keeps the source pixel. Each brush or edge refinement creates a new asset so undo can restore the prior matte. Alpha masks use a vault image’s transparency or opaque grayscale values.
+
 ## Rich Documents (`docmodel`)
 
 - Core feature: page setup, named styles, headers/footers, watermark, and numbering live in `edzet_layout` frontmatter (`documents.layout`, `012_document_layout.sql`, schema 13); body uses dialect 2 extensions (attribute lines, spans, `:::` containers, merged tables, fields, form controls, footnotes, math) when `edzet_layout.dialect` is `2`.
 - New docs default to dialect 2; classic docs stay dialect 1 until a deliberate rich action upgrades them (after a snapshot).
 - `internal/docmodel` (Go) and `frontend/src/lib/docmodel` (TS) are one model: update together, keep shared golden fixtures passing, and preserve unknown keys in `edzet_layout`.
-- MCP tools: direct `edzet_update_document_layout` (JSON merge patch) and `edzet_edit_document_blocks` (atomic block-ref edits); searchable `edzet_get_document_blocks`, `edzet_get_document_report`, `edzet_get_document_syntax`, `edzet_list_fonts`. `edzet_create_document` accepts `layout` or `preset`.
+- MCP tools: direct `edzet_update_document_layout` (JSON merge patch) and `edzet_edit_document_blocks` (atomic block-ref edits); searchable `edzet_get_document_blocks`, `edzet_get_document_report`, `edzet_get_document_syntax`. `edzet_create_document` accepts `layout` or `preset`.
 
 ## Exports and pagination
 

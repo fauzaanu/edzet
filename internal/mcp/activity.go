@@ -103,6 +103,9 @@ func observeTools(server *sdk.Server, emit func(ai.Event), redact func(string) s
 						}
 						target.ProjectID = d.ProjectID
 					}
+					if target.ProjectID == "" && cat.run != nil && target.DocumentID == "" {
+						target.ProjectID = cat.run.ProjectID
+					}
 					project, err := targetProject(ctx, cat.workspace, target.ProjectID)
 					if err != nil || cat.run != nil && cat.run.ProjectID != "" && project != cat.run.ProjectID {
 						coordinates = "{}"

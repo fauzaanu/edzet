@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 
 	"edzet/internal/model"
 )
@@ -71,15 +72,37 @@ func (s *Store) RestoreRevision(ctx context.Context, request model.RestoreReques
 		if revision.DocumentID != request.ID {
 			return failure(model.ErrValidation, "revision belongs to a different document")
 		}
-		before, err := scoped.CreateSnapshotWithMeta(ctx, request.ID, request.Version, model.RevisionMeta{
-			Label:  "Before restore",
-			Source: model.RevisionRestore,
-			Kind:   model.RevisionKindRestoreBefore,
-		})
+		currentDoc, err := getDocument(ctx, tx, request.ID)
 		if err != nil {
 			return err
 		}
-		revisionIDs[0] = before.ID
+		if err := checkVersion(currentDoc.Version, request.Version); err != nil {
+			return err
+		}
+		currentSnap, err := captureSnapshot(ctx, tx, currentDoc)
+		if err != nil {
+			return err
+		}
+		currentHash, _, _, err := SnapshotDigest(currentSnap)
+		if err != nil {
+			return err
+		}
+		var exists int
+		err = tx.QueryRowContext(ctx, "SELECT 1 FROM revisions WHERE document_id = ? AND content_hash = ? LIMIT 1", request.ID, currentHash).Scan(&exists)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if errors.Is(err, sql.ErrNoRows) {
+			before, err := scoped.CreateSnapshotWithMeta(ctx, request.ID, request.Version, model.RevisionMeta{
+				Label:  "Before restore",
+				Source: model.RevisionRestore,
+				Kind:   model.RevisionKindRestoreBefore,
+			})
+			if err != nil {
+				return err
+			}
+			revisionIDs[0] = before.ID
+		}
 		err = scoped.editDocument(ctx, request.ID, request.Version, func(tx *sql.Tx, current model.Document, now string) (model.Document, error) {
 			snapshot := revision.Snapshot
 			if err := validateContentType(ctx, tx, current.ProjectID, snapshot.Kind, snapshot.CustomTypeID); err != nil {
@@ -105,15 +128,6 @@ func (s *Store) RestoreRevision(ctx context.Context, request model.RestoreReques
 			}
 			return row, nil
 		}, &result)
-		if err != nil {
-			return err
-		}
-		after, err := scoped.CreateSnapshotWithMeta(ctx, result.ID, result.Version, model.RevisionMeta{
-			Label:  "Restored revision",
-			Source: model.RevisionRestore,
-			Kind:   model.RevisionKindRestoreAfter,
-		})
-		revisionIDs[1] = after.ID
 		return err
 	})
 	return result, revisionIDs, err

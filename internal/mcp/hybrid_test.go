@@ -25,6 +25,8 @@ import (
 // attachments or skill restrictions, with HTML Design on.
 var (
 	hybridRead = []string{
+		"edzet_list_designs", "edzet_get_design", "edzet_lint_design", "edzet_preview_design", "edzet_design_catalog", "edzet_detect_mask_targets",
+		"edzet_list_media", "edzet_inspect_media", "edzet_list_fonts", "edzet_get_canvas",
 		"edzet_search_tools", "edzet_call_tool", "edzet_get_mcp_context",
 		"edzet_get_document", "edzet_list_documents", "edzet_search_documents", "edzet_list_folders", "edzet_list_open_folders",
 		"edzet_get_document_design", "edzet_get_presentation", "edzet_list_deck_designs", "edzet_check_presentation",
@@ -32,6 +34,8 @@ var (
 		"edzet_read_skill", "edzet_read_skill_file",
 	}
 	hybridWrite = append(slices.Clone(hybridRead),
+		"edzet_create_design", "edzet_edit_design", "edzet_resize_design", "edzet_export_design", "edzet_mask_layer", "edzet_refine_mask_edge",
+		"edzet_create_canvas", "edzet_edit_canvas",
 		"edzet_create_document", "edzet_update_document", "edzet_update_document_design",
 		"edzet_update_document_layout", "edzet_edit_document_blocks",
 		"edzet_create_presentation", "edzet_set_slide", "edzet_add_slide", "edzet_update_presentation_theme",

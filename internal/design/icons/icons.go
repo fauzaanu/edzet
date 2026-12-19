@@ -4,6 +4,8 @@ package icons
 import (
 	_ "embed"
 	"encoding/json"
+	"maps"
+	"slices"
 )
 
 //go:embed icons.json
@@ -17,3 +19,5 @@ func init() {
 }
 func Lookup(name string) string { return paths[name] }
 func JSON() string              { return string(catalog) }
+
+func Names() []string { return slices.Sorted(maps.Keys(paths)) }
