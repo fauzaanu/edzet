@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.44
+
+- **Edzet Sheets — Expanded Formula Engine (`#151`):** expanded from 28 to 217 Excel/Google Sheets functions with Go↔TypeScript parity across conditional aggregation, lookups (`XLOOKUP`, `XMATCH`, `OFFSET`, `INDIRECT`), logic/errors, date/time, text/regex, math/rounding, descriptive statistics, probability distributions, financial functions, dynamic arrays (`FILTER`, `SORT`, `SORTBY`, `UNIQUE`, `SEQUENCE`, `TOCOL`/`TOROW`, `VSTACK`/`HSTACK`, `TAKE`/`DROP`, `CHOOSECOLS`/`CHOOSEROWS`, `TRANSPOSE`, `FREQUENCY` with `#SPILL!` and `#` spill-range references), and `LET`/`LAMBDA`/higher-order helpers; added OOXML `_xlfn.` and 1900/1904 date epoch compatibility plus formula bar autocomplete and live parameter signatures.
+- **Edzet Sheets — Sandboxed Script Formulas & Managed Runtimes:** added `=GO(...)` (built-in sandboxed Go interpreter), `=PYTHON(...)`/`=PY(...)`, and `=R(...)` with Edzet-managed isolated runtimes, a hardcoded curated data-library allowlist, dynamic array spill support, and a private local per-workbook trust gate with runtime manager UI.
+- **Canvas:** added rich note/text overlays, connector flow polish, chromeless image cards, smart auto-flow layout engine with viewport-balanced placement, and whole-board snapshot export to PDF, JPEG, and PNG.
+
 ## 0.4.43
 
 - **Edzet Remote for Android:** live rendering of Edzet Sheets charts (including Sankey, alluvial, chord, treemap, geomaps, and all 26 native chart types) directly on Canvas cards and tap-to-inspect dialogs, with automatic cache invalidation when linked spreadsheets change.
