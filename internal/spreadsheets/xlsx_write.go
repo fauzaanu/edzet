@@ -99,6 +99,9 @@ func contentTypes(sheets int, drawings string) string {
 func workbookPart(wb *Workbook) string {
 	var out strings.Builder
 	out.WriteString(xml.Header + `<workbook xmlns="` + nsMain + `" xmlns:r="` + nsRelationships + `">`)
+	if wb.Date1904 {
+		out.WriteString(`<workbookPr date1904="1"/>`)
+	}
 	fmt.Fprintf(&out, `<bookViews><workbookView activeTab="%d"/></bookViews><sheets>`, wb.Active)
 	for i, sheet := range wb.Sheets {
 		fmt.Fprintf(&out, `<sheet name="%s" sheetId="%d" r:id="rId%d"/>`, escapeXML(sheet.Name), i+1, i+1)
@@ -247,10 +250,13 @@ func writeSheetPart(z *zip.Writer, e *Evaluator, wb *Workbook, index int, styles
 			sparks = append(sparks, spark)
 		}
 		styleIdx := 0
+		isDate := false
 		if styled != nil {
-			styleIdx = styles.index(styled[cell])
+			cellStyle := styled[cell]
+			styleIdx = styles.index(cellStyle)
+			isDate = cellStyle.Format == "date"
 		}
-		writeCell(out, e, idx, index, cell, styleIdx, ok, &scratch)
+		writeCell(out, e, idx, index, cell, styleIdx, ok, isDate, wb.Date1904, &scratch)
 	}
 	if row >= 0 {
 		out.WriteString(`</row>`)
@@ -267,7 +273,7 @@ func writeSheetPart(z *zip.Writer, e *Evaluator, wb *Workbook, index int, styles
 	return out.Flush()
 }
 
-func writeCell(out *bufio.Writer, e *Evaluator, idx *sheetIndex, index int, cell Cell, style int, spark bool, scratch *[64]byte) {
+func writeCell(out *bufio.Writer, e *Evaluator, idx *sheetIndex, index int, cell Cell, style int, spark, isDate, date1904 bool, scratch *[64]byte) {
 	raw := idx.raw[packCellPos(cell)]
 	out.WriteString(`<c r="`)
 	out.Write(appendCellRef(scratch[:0], cell))
@@ -282,17 +288,22 @@ func writeCell(out *bufio.Writer, e *Evaluator, idx *sheetIndex, index int, cell
 		return
 	}
 	value := e.Value(index, cell)
+	numVal := value.Num
+	if date1904 && isDate && value.Kind == KindNumber {
+		numVal -= 1462
+	}
 	if IsFormula(raw) {
+		expr := addXlfnPrefixes(raw[1:])
 		switch value.Kind {
 		case KindNumber:
 			out.WriteString(`><f>`)
-			writeEscapedXML(out, raw[1:])
+			writeEscapedXML(out, expr)
 			out.WriteString(`</f><v>`)
-			out.Write(strconv.AppendFloat(scratch[:0], value.Num, 'g', -1, 64))
+			out.Write(strconv.AppendFloat(scratch[:0], numVal, 'g', -1, 64))
 			out.WriteString(`</v></c>`)
 		case KindBool:
 			out.WriteString(` t="b"><f>`)
-			writeEscapedXML(out, raw[1:])
+			writeEscapedXML(out, expr)
 			if value.Bool {
 				out.WriteString(`</f><v>1</v></c>`)
 			} else {
@@ -300,13 +311,13 @@ func writeCell(out *bufio.Writer, e *Evaluator, idx *sheetIndex, index int, cell
 			}
 		case KindError:
 			out.WriteString(` t="e"><f>`)
-			writeEscapedXML(out, raw[1:])
+			writeEscapedXML(out, expr)
 			out.WriteString(`</f><v>`)
 			writeEscapedXML(out, value.Text)
 			out.WriteString(`</v></c>`)
 		default:
 			out.WriteString(` t="str"><f>`)
-			writeEscapedXML(out, raw[1:])
+			writeEscapedXML(out, expr)
 			out.WriteString(`</f><v>`)
 			writeEscapedXML(out, value.Text)
 			out.WriteString(`</v></c>`)
@@ -316,7 +327,7 @@ func writeCell(out *bufio.Writer, e *Evaluator, idx *sheetIndex, index int, cell
 	switch value.Kind {
 	case KindNumber:
 		out.WriteString(`><v>`)
-		out.Write(strconv.AppendFloat(scratch[:0], value.Num, 'g', -1, 64))
+		out.Write(strconv.AppendFloat(scratch[:0], numVal, 'g', -1, 64))
 		out.WriteString(`</v></c>`)
 	case KindBool:
 		if value.Bool {

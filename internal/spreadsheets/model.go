@@ -23,8 +23,9 @@ const (
 
 // Workbook is a spreadsheet document: ordered sheets plus workbook settings.
 type Workbook struct {
-	Active int      `json:"active"`
-	Sheets []*Sheet `json:"sheets"`
+	Active   int      `json:"active"`
+	Date1904 bool     `json:"date1904,omitempty"`
+	Sheets   []*Sheet `json:"sheets"`
 	// Extra holds workbook metadata keys Edzet does not know, kept as written.
 	Extra map[string]any `json:"-"`
 }
@@ -281,7 +282,7 @@ func (s *Sheet) Bounds() (rows, cols int) {
 
 // Clone copies a workbook deeply enough that cell edits do not leak.
 func (w *Workbook) Clone() *Workbook {
-	result := &Workbook{Active: w.Active, Extra: w.Extra}
+	result := &Workbook{Active: w.Active, Date1904: w.Date1904, Extra: w.Extra}
 	for _, sheet := range w.Sheets {
 		copied := *sheet
 		copied.Analyses = slices.Clone(sheet.Analyses)

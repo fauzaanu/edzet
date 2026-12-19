@@ -271,3 +271,231 @@ func TestReadAndWriteRange(t *testing.T) {
 		t.Fatal("invalid formula written")
 	}
 }
+
+func TestXLSXXlfnRoundTrip(t *testing.T) {
+	wb := NewWorkbook("Sheet1", false)
+	s := wb.Sheets[0]
+	s.Cells = map[string]string{
+		"A1": "10", "B1": "alpha",
+		"A2": "20", "B2": "beta",
+		"C1": `=XLOOKUP(20, A1:A2, B1:B2, "none")`,
+		"C2": `=IFS(A1>5, "big", TRUE, "small")`,
+		"C3": `=SWITCH(A1, 10, "ten", "other")`,
+		"C4": `=MAXIFS(A1:A2, B1:B2, "beta")`,
+		"C5": `=MINIFS(A1:A2, B1:B2, "alpha")`,
+		"C6": `=IFNA(XMATCH(99, A1:A2), 0)`,
+		"C7": `=XOR(TRUE, FALSE)`,
+		"C8": `=CONCAT(B1, "-", B2)`,
+		"C9": `=FILTER(A1:A2, A1:A2>10)`,
+		"C10": `=SORT(A1:A2)`,
+		"C11": `="XLOOKUP(literal)"`,
+		"C12": `=NETWORKDAYS.INTL(DATE(2024, 3, 1), DATE(2024, 3, 10), 7)`,
+		"C13": `=WORKDAY.INTL(DATE(2024, 3, 3), 5, 7)`,
+		"C14": `=TEXTJOIN(",", TRUE, B1:B2)`,
+		"C15": `=CEILING(2.5, 2)`,
+	}
+	var out bytes.Buffer
+	if err := WriteXLSX(&out, wb); err != nil {
+		t.Fatal(err)
+	}
+	archive, err := zip.NewReader(bytes.NewReader(out.Bytes()), int64(out.Len()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sheetXML string
+	for _, f := range archive.File {
+		if f.Name == "xl/worksheets/sheet1.xml" {
+			r, _ := f.Open()
+			b, _ := io.ReadAll(r)
+			_ = r.Close()
+			sheetXML = string(b)
+		}
+	}
+	for _, want := range []string{
+		`<f>_xlfn.XLOOKUP(20, A1:A2, B1:B2, &quot;none&quot;)</f>`,
+		`<f>_xlfn.IFS(A1&gt;5, &quot;big&quot;, TRUE, &quot;small&quot;)</f>`,
+		`<f>_xlfn.SWITCH(A1, 10, &quot;ten&quot;, &quot;other&quot;)</f>`,
+		`<f>_xlfn.MAXIFS(A1:A2, B1:B2, &quot;beta&quot;)</f>`,
+		`<f>_xlfn.MINIFS(A1:A2, B1:B2, &quot;alpha&quot;)</f>`,
+		`<f>_xlfn.IFNA(_xlfn.XMATCH(99, A1:A2), 0)</f>`,
+		`<f>_xlfn.XOR(TRUE, FALSE)</f>`,
+		`<f>_xlfn.CONCAT(B1, &quot;-&quot;, B2)</f>`,
+		`<f>_xlfn._xlws.FILTER(A1:A2, A1:A2&gt;10)</f>`,
+		`<f>_xlfn._xlws.SORT(A1:A2)</f>`,
+		`<f>&quot;XLOOKUP(literal)&quot;</f>`,
+		`<f>_xlfn.NETWORKDAYS.INTL(DATE(2024, 3, 1), DATE(2024, 3, 10), 7)</f>`,
+		`<f>_xlfn.WORKDAY.INTL(DATE(2024, 3, 3), 5, 7)</f>`,
+		`<f>_xlfn.TEXTJOIN(&quot;,&quot;, TRUE, B1:B2)</f>`,
+		`<f>CEILING(2.5, 2)</f>`,
+	} {
+		if !strings.Contains(sheetXML, want) {
+			t.Errorf("sheet1.xml missing %s:\n%s", want, sheetXML)
+		}
+	}
+
+	back, err := ReadXLSX(out.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for ref, want := range s.Cells {
+		if got := back.Sheets[0].Cells[ref]; got != want {
+			t.Errorf("round-trip %s = %q, want %q", ref, got, want)
+		}
+	}
+
+	// Verify case-insensitive _xlfn.xlws. and _xlfn._xlws. stripping on import.
+	if got := stripXlfnPrefixes(`_XLFN.XLWS.FILTER(A1:A5, _xlfn.XLOOKUP(1, A1:A5, B1:B5))`); got != `FILTER(A1:A5, XLOOKUP(1, A1:A5, B1:B5))` {
+		t.Fatalf("stripXlfnPrefixes = %q", got)
+	}
+
+	// Verify Tier 2 dot-named stats functions get _xlfn. prefixes on export while legacy aliases stay unprefixed.
+	for _, fn := range []string{
+		"MODE.SNGL", "STDEV.S", "STDEV.P", "VAR.S", "VAR.P",
+		"PERCENTILE.INC", "PERCENTILE.EXC", "QUARTILE.INC", "QUARTILE.EXC",
+		"PERCENTRANK.INC", "RANK.EQ", "RANK.AVG", "FORECAST.LINEAR",
+		"NORM.DIST", "NORM.INV", "NORM.S.DIST", "NORM.S.INV",
+		"T.DIST", "T.INV", "CHISQ.DIST", "CONFIDENCE.NORM",
+	} {
+		expr := fn + "(A1:A5)"
+		want := "_xlfn." + expr
+		if got := addXlfnPrefixes(expr); got != want {
+			t.Errorf("addXlfnPrefixes(%q) = %q, want %q", expr, got, want)
+		}
+		if back := stripXlfnPrefixes(want); back != expr {
+			t.Errorf("stripXlfnPrefixes(%q) = %q, want %q", want, back, expr)
+		}
+	}
+	for _, legacy := range []string{
+		"MODE", "STDEV", "STDEVP", "VAR", "VARP",
+		"PERCENTILE", "QUARTILE", "PERCENTRANK", "RANK", "FORECAST",
+		"TRANSPOSE", "FREQUENCY",
+	} {
+		expr := legacy + "(A1:A5)"
+		if got := addXlfnPrefixes(expr); got != expr {
+			t.Errorf("addXlfnPrefixes(%q) = %q, want unprefixed %q", expr, got, expr)
+		}
+	}
+
+	// Verify Tier 3 dynamic array and lambda functions get _xlfn. / _xlfn._xlws. prefixes on export and round-trip via XLSX.
+	for _, fn := range []string{
+		"SORTBY", "UNIQUE", "SEQUENCE", "TOCOL", "TOROW",
+		"VSTACK", "HSTACK", "TAKE", "DROP", "CHOOSECOLS", "CHOOSEROWS",
+		"LET", "LAMBDA", "MAP", "REDUCE", "SCAN", "BYROW", "BYCOL",
+		"MAKEARRAY", "ISOMITTED",
+	} {
+		expr := fn + "(A1:A5)"
+		want := "_xlfn." + expr
+		if got := addXlfnPrefixes(expr); got != want {
+			t.Errorf("addXlfnPrefixes(%q) = %q, want %q", expr, got, want)
+		}
+		if back := stripXlfnPrefixes(want); back != expr {
+			t.Errorf("stripXlfnPrefixes(%q) = %q, want %q", want, back, expr)
+		}
+	}
+
+	wbDA := NewWorkbook("Sheet1", false)
+	wbDA.Sheets[0].Cells = map[string]string{
+		"A1": "10", "A2": "20", "A3": "30",
+		"B1": `=LET(x, SEQUENCE(3), MAP(x, LAMBDA(v, v*2)))`,
+		"C1": `=FILTER(A1:A3, A1:A3>15)`,
+		"D1": `=SORT(UNIQUE(A1:A3))`,
+		"E1": `=TRANSPOSE(A1:A3)`,
+		"F1": `=FREQUENCY(A1:A3, {15,25})`,
+		"G1": `=SUM(B1#)`,
+	}
+	var outDA bytes.Buffer
+	if err := WriteXLSX(&outDA, wbDA); err != nil {
+		t.Fatal(err)
+	}
+	archDA, err := zip.NewReader(bytes.NewReader(outDA.Bytes()), int64(outDA.Len()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var xmlDA string
+	for _, f := range archDA.File {
+		if f.Name == "xl/worksheets/sheet1.xml" {
+			r, _ := f.Open()
+			b, _ := io.ReadAll(r)
+			_ = r.Close()
+			xmlDA = string(b)
+		}
+	}
+	for _, want := range []string{
+		`<f>_xlfn.LET(x, _xlfn.SEQUENCE(3), _xlfn.MAP(x, _xlfn.LAMBDA(v, v*2)))</f>`,
+		`<f>_xlfn._xlws.FILTER(A1:A3, A1:A3&gt;15)</f>`,
+		`<f>_xlfn._xlws.SORT(_xlfn.UNIQUE(A1:A3))</f>`,
+		`<f>TRANSPOSE(A1:A3)</f>`,
+		`<f>FREQUENCY(A1:A3, {15,25})</f>`,
+		`<f>SUM(B1#)</f>`,
+	} {
+		if !strings.Contains(xmlDA, want) {
+			t.Errorf("dynamic array sheet1.xml missing %s:\n%s", want, xmlDA)
+		}
+	}
+	backDA, err := ReadXLSX(outDA.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for ref, want := range wbDA.Sheets[0].Cells {
+		if got := backDA.Sheets[0].Cells[ref]; got != want {
+			t.Errorf("dynamic array round-trip %s = %q, want %q", ref, got, want)
+		}
+	}
+}
+
+func TestXLSXDate1904RoundTrip(t *testing.T) {
+	wb := NewWorkbook("Sheet1", false)
+	wb.Date1904 = true
+	wb.Sheets[0].Cells = map[string]string{
+		"A1": "2024-03-15",
+		"A2": "1904-01-01",
+		"B1": "42",
+	}
+	wb.Sheets[0].Styles = map[string]Style{
+		"A1": {Format: "date"},
+		"A2": {Format: "date"},
+	}
+
+	// Stored format round-trip preserves Date1904.
+	stored, err := Stored(wb)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fromStored := FromStored(stored)
+	if !fromStored.Date1904 {
+		t.Fatal("Stored/FromStored lost Date1904")
+	}
+
+	var out bytes.Buffer
+	if err := WriteXLSX(&out, wb); err != nil {
+		t.Fatal(err)
+	}
+	archive, err := zip.NewReader(bytes.NewReader(out.Bytes()), int64(out.Len()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	parts := map[string]string{}
+	for _, f := range archive.File {
+		r, _ := f.Open()
+		b, _ := io.ReadAll(r)
+		_ = r.Close()
+		parts[f.Name] = string(b)
+	}
+	if !strings.Contains(parts["xl/workbook.xml"], `<workbookPr date1904="1"/>`) {
+		t.Fatalf("workbook.xml missing date1904: %s", parts["xl/workbook.xml"])
+	}
+	if !strings.Contains(parts["xl/worksheets/sheet1.xml"], `<v>43904</v>`) || !strings.Contains(parts["xl/worksheets/sheet1.xml"], `<v>0</v>`) {
+		t.Fatalf("sheet1.xml missing 1904-rebased date serials: %s", parts["xl/worksheets/sheet1.xml"])
+	}
+
+	back, err := ReadXLSX(out.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !back.Date1904 {
+		t.Fatal("ReadXLSX lost Date1904")
+	}
+	if back.Sheets[0].Cells["A1"] != "2024-03-15" || back.Sheets[0].Cells["A2"] != "1904-01-01" || back.Sheets[0].Cells["B1"] != "42" {
+		t.Fatalf("date1904 cells = %#v", back.Sheets[0].Cells)
+	}
+}

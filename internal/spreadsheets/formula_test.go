@@ -6,6 +6,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 )
 
 type fixtureSheet struct {
@@ -175,3 +176,208 @@ func TestEvaluateLargeSparseRange(t *testing.T) {
 }
 
 func itoa(n int) string { return strings.TrimSpace(NumberText(float64(n))) }
+
+func TestDateSerial1900And1904(t *testing.T) {
+	cases := []struct {
+		iso    string
+		serial float64
+	}{
+		{"1900-01-01", 1},
+		{"1900-01-31", 31},
+		{"1900-02-01", 32},
+		{"1900-02-28", 59},
+		{"1900-02-29", 60},
+		{"1900-03-01", 61},
+		{"1904-01-01", 1462},
+		{"2024-02-29", 45351},
+		{"9999-12-31", 2958465},
+	}
+	for _, tc := range cases {
+		got, ok := ParseNumber(tc.iso)
+		if !ok || got != tc.serial {
+			t.Errorf("ParseNumber(%q) = (%v, %v), want (%v, true)", tc.iso, got, ok, tc.serial)
+		}
+		if back := SerialDate(tc.serial); back != tc.iso {
+			t.Errorf("SerialDate(%v) = %q, want %q", tc.serial, back, tc.iso)
+		}
+	}
+	if _, ok := ParseNumber("1899-12-31"); ok {
+		t.Error("1899-12-31 should not parse as a 1900-system serial")
+	}
+	if s, ok := DateSerialForSystem(1904, 1, 1, true); !ok || s != 0 || SerialDateForSystem(0, true) != "1904-01-01" {
+		t.Fatalf("1904 epoch: %v %v %q", s, ok, SerialDateForSystem(0, true))
+	}
+	if s, ok := DateSerialForSystem(2024, 3, 15, true); !ok || s != 43904 || SerialDateForSystem(43904, true) != "2024-03-15" {
+		t.Fatalf("1904 date: %v %v %q", s, ok, SerialDateForSystem(43904, true))
+	}
+	if _, ok := DateSerialForSystem(1903, 12, 31, true); ok {
+		t.Error("1903-12-31 should be rejected in 1904 system")
+	}
+}
+
+func TestEvaluatorOptionsAndStandalone(t *testing.T) {
+	wb := NewWorkbook("Sheet1", false)
+	fixed := time.Date(2026, 5, 10, 14, 30, 0, 0, time.UTC)
+	d1904 := true
+	e := NewEvaluatorWithOptions(wb, EvalOptions{
+		Now:      func() time.Time { return fixed },
+		Rand:     func() float64 { return 0.42 },
+		Date1904: &d1904,
+	})
+	if !e.now().Equal(fixed) || e.rand() != 0.42 || !e.date1904 {
+		t.Fatalf("options not applied: now=%v rand=%v date1904=%v", e.now(), e.rand(), e.date1904)
+	}
+	// Standalone ROW()/COLUMN() without an active cell return 1.
+	if v := e.Evaluate(0, "ROW()"); v != Number(1) {
+		t.Fatalf("standalone ROW() = %+v", v)
+	}
+	if v := e.Evaluate(0, "COLUMN()"); v != Number(1) {
+		t.Fatalf("standalone COLUMN() = %+v", v)
+	}
+	// Default evaluator caches now within a single evaluator instance.
+	def := NewEvaluator(wb)
+	t1 := def.now()
+	t2 := def.now()
+	if !t1.Equal(t2) {
+		t.Fatalf("default now not cached: %v vs %v", t1, t2)
+	}
+}
+
+func TestSubtotalHiddenRows(t *testing.T) {
+	wb := NewWorkbook("Sheet1", false)
+	s := wb.Sheets[0]
+	s.Cells = map[string]string{
+		"A1": "10",
+		"A2": "20",
+		"A3": "30",
+		"A4": "=1/0",
+		"B1": "=SUBTOTAL(9, A1:A3)",
+		"B2": "=SUBTOTAL(109, A1:A3)",
+		"B3": "=SUBTOTAL(109, A1:A4)",
+		"B4": "=SUBTOTAL(101, A1:A3)",
+	}
+	s.Rows = map[string]int{"2": 0, "4": 0}
+	e := NewEvaluator(wb)
+	if v := e.Value(0, Cell{0, 1}); v != Number(60) {
+		t.Fatalf("SUBTOTAL(9) = %+v, want 60", v)
+	}
+	if v := e.Value(0, Cell{1, 1}); v != Number(40) {
+		t.Fatalf("SUBTOTAL(109) = %+v, want 40", v)
+	}
+	if v := e.Value(0, Cell{2, 1}); v != Number(40) {
+		t.Fatalf("SUBTOTAL(109) skipping hidden error = %+v, want 40", v)
+	}
+	if v := e.Value(0, Cell{3, 1}); v != Number(20) {
+		t.Fatalf("SUBTOTAL(101) = %+v, want 20", v)
+	}
+}
+
+func TestWave2VolatileAndDate1904(t *testing.T) {
+	wb := NewWorkbook("Sheet1", false)
+	fixed := time.Date(2026, 5, 10, 14, 30, 0, 0, time.UTC)
+	seq := []float64{0.0, 0.5, 0.9999}
+	idx := 0
+	e := NewEvaluatorWithOptions(wb, EvalOptions{
+		Now: func() time.Time { return fixed },
+		Rand: func() float64 {
+			v := seq[idx%len(seq)]
+			idx++
+			return v
+		},
+	})
+	// 2026-05-10 in 1900 date system is 46152.
+	wantToday, ok := DateSerialForSystem(2026, 5, 10, false)
+	if !ok {
+		t.Fatal("DateSerialForSystem failed")
+	}
+	if v := e.Evaluate(0, "TODAY()"); v != Number(wantToday) {
+		t.Fatalf("TODAY() = %+v, want %v", v, wantToday)
+	}
+	wantNow := wantToday + (14.5 / 24.0)
+	if v := e.Evaluate(0, "NOW()"); v.Kind != KindNumber || math.Abs(v.Num-wantNow) > 1e-12 {
+		t.Fatalf("NOW() = %+v, want %v", v, wantNow)
+	}
+	if v := e.Evaluate(0, "RAND()"); v != Number(0.0) {
+		t.Fatalf("RAND() #1 = %+v, want 0", v)
+	}
+	if v := e.Evaluate(0, "RANDBETWEEN(1, 6)"); v != Number(4) {
+		t.Fatalf("RANDBETWEEN(1, 6) @ 0.5 = %+v, want 4", v)
+	}
+	if v := e.Evaluate(0, "RANDBETWEEN(1, 6)"); v != Number(6) {
+		t.Fatalf("RANDBETWEEN(1, 6) @ 0.9999 = %+v, want 6", v)
+	}
+	if v := e.Evaluate(0, "RANDBETWEEN(10, 5)"); v != Error(ErrNum) {
+		t.Fatalf("RANDBETWEEN(10, 5) = %+v, want #NUM!", v)
+	}
+	if v := e.Evaluate(0, "RANDBETWEEN(1.2, 5.8)"); v != Number(2) {
+		t.Fatalf("RANDBETWEEN(1.2, 5.8) @ 0.0 = %+v, want 2", v)
+	}
+
+	// Verify 1904 date system for TODAY, NOW, DATE, YEAR/MONTH/DAY.
+	d1904 := true
+	e1904 := NewEvaluatorWithOptions(wb, EvalOptions{
+		Now:      func() time.Time { return fixed },
+		Date1904: &d1904,
+	})
+	want1904, _ := DateSerialForSystem(2026, 5, 10, true)
+	if v := e1904.Evaluate(0, "TODAY()"); v != Number(want1904) {
+		t.Fatalf("1904 TODAY() = %+v, want %v", v, want1904)
+	}
+	if v := e1904.Evaluate(0, "DATE(1904, 1, 1)"); v != Number(0) {
+		t.Fatalf("1904 DATE(1904,1,1) = %+v, want 0", v)
+	}
+	if v := e1904.Evaluate(0, "YEAR(0)"); v != Number(1904) {
+		t.Fatalf("1904 YEAR(0) = %+v, want 1904", v)
+	}
+	if v := e1904.Evaluate(0, `TEXT(DATE(2024, 3, 15), "yyyy-mm-dd")`); v != Text("2024-03-15") {
+		t.Fatalf("1904 TEXT date = %+v", v)
+	}
+
+	// Verify Wave 4 function count (193 + 24 = 217).
+	if got := len(Functions()); got != 217 {
+		t.Fatalf("len(Functions()) = %d, want 217", got)
+	}
+}
+
+func TestWave4DynamicArraysBoundsAndSpills(t *testing.T) {
+	wb := NewWorkbook("Sheet1", false)
+	s := wb.Sheets[0]
+	s.Cells = map[string]string{
+		"A1":        "=SEQUENCE(2, 3)",
+		"A1048575":  "=SEQUENCE(5)",
+		"XFC1":      "=SEQUENCE(1, 5)",
+		"E1":        "=SEQUENCE(100000, 100000)",
+		"E2":        "=SEQUENCE(500, 500)",
+		"E3":        "=MAKEARRAY(1000, 1000, LAMBDA(r, c, r+c))",
+		"E4":        "=LET(f, LAMBDA(x, f(x+1)), f(1))",
+	}
+	e := NewEvaluator(wb)
+	if v := e.Value(0, mustCell(t, "E1")); v != Error(ErrNum) {
+		t.Fatalf("SEQUENCE(100000, 100000) = %+v, want #NUM!", v)
+	}
+	if v := e.Value(0, mustCell(t, "E2")); v != Error(ErrNum) {
+		t.Fatalf("SEQUENCE(500, 500) = %+v, want #NUM!", v)
+	}
+	if v := e.Value(0, mustCell(t, "E3")); v != Error(ErrNum) {
+		t.Fatalf("MAKEARRAY(1000, 1000, ...) = %+v, want #NUM!", v)
+	}
+	if v := e.Value(0, mustCell(t, "E4")); v != Error(ErrNum) {
+		t.Fatalf("infinite recursive LAMBDA = %+v, want #NUM!", v)
+	}
+	if v := e.Value(0, mustCell(t, "A1048575")); v != Error(ErrSpill) {
+		t.Fatalf("out-of-bounds row spill = %+v, want #SPILL!", v)
+	}
+	if v := e.Value(0, mustCell(t, "XFC1")); v != Error(ErrSpill) {
+		t.Fatalf("out-of-bounds col spill = %+v, want #SPILL!", v)
+	}
+
+	sheetVals := e.EvaluateSheet(0)
+	for ref, want := range map[string]float64{
+		"A1": 1, "B1": 2, "C1": 3,
+		"A2": 4, "B2": 5, "C2": 6,
+	} {
+		if got, ok := sheetVals[ref]; !ok || got != Number(want) {
+			t.Fatalf("EvaluateSheet[%s] = %+v (ok=%v), want %v", ref, got, ok, want)
+		}
+	}
+}

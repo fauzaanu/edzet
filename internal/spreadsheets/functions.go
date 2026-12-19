@@ -13,34 +13,230 @@ var functions map[string]function
 
 func init() {
 	functions = map[string]function{
-		"SUM":       fnSum,
-		"SPARKLINE": fnSparkline,
-		"AVERAGE":   fnAverage,
-		"MIN":       fnMinMax(false),
-		"MAX":       fnMinMax(true),
-		"COUNT":     fnCount,
-		"COUNTA":    fnCountA,
-		"IF":        fnIf,
-		"AND":       fnLogical(true),
-		"OR":        fnLogical(false),
-		"NOT":       fnNot,
-		"COUNTIF":   fnCountIf,
-		"SUMIF":     fnSumIf,
-		"SUMIFS":    fnSumIfs,
-		"ROUND":     fnRound(roundHalf),
-		"ROUNDUP":   fnRound(math.Ceil),
-		"ROUNDDOWN": fnRound(math.Floor),
-		"ABS":       fnAbs,
-		"IFERROR":   fnIfError,
-		"CONCAT":    fnConcat,
-		"LEN":       fnLen,
-		"TRIM":      fnTrim,
-		"LEFT":      fnLeftRight(true),
-		"RIGHT":     fnLeftRight(false),
-		"MID":       fnMid,
-		"VLOOKUP":   fnVLookup,
-		"INDEX":     fnIndex,
-		"MATCH":     fnMatch,
+		"SUM":        fnSum,
+		"SPARKLINE":  fnSparkline,
+		"AVERAGE":    fnAverage,
+		"MIN":        fnMinMax(false),
+		"MAX":        fnMinMax(true),
+		"COUNT":      fnCount,
+		"COUNTA":     fnCountA,
+		"IF":         fnIf,
+		"AND":        fnLogical(true),
+		"OR":         fnLogical(false),
+		"NOT":        fnNot,
+		"COUNTIF":    fnCountIf,
+		"COUNTIFS":   fnCountIfs,
+		"SUMIF":      fnSumIf,
+		"SUMIFS":     fnSumIfs,
+		"AVERAGEIF":  fnAverageIf,
+		"AVERAGEIFS": fnConditionalAggIfs(condAggAvg),
+		"MINIFS":     fnConditionalAggIfs(condAggMin),
+		"MAXIFS":     fnConditionalAggIfs(condAggMax),
+		"COUNTBLANK": fnCountBlank,
+		"SUMPRODUCT": fnSumProduct,
+		"SUBTOTAL":   fnSubtotal,
+		"ROUND":      fnRound(roundHalf),
+		"ROUNDUP":    fnRound(math.Ceil),
+		"ROUNDDOWN":  fnRound(math.Floor),
+		"ABS":        fnAbs,
+		"IFERROR":    fnIfError,
+		"IFNA":       fnIfNA,
+		"IFS":        fnIfs,
+		"SWITCH":     fnSwitch,
+		"XOR":        fnXor,
+		"ISBLANK":    fnIsBlank,
+		"ISNUMBER":   fnIsNumber,
+		"ISTEXT":     fnIsText,
+		"ISLOGICAL":  fnIsLogical,
+		"ISERROR":    fnIsError,
+		"ISNA":       fnIsNA,
+		"ISERR":      fnIsErr,
+		"ERROR.TYPE": fnErrorType,
+		"NA":         fnNA,
+		"CONCAT":     fnConcat,
+		"LEN":        fnLen,
+		"TRIM":       fnTrim,
+		"LEFT":       fnLeftRight(true),
+		"RIGHT":      fnLeftRight(false),
+		"MID":        fnMid,
+		"VLOOKUP":    fnVLookup,
+		"HLOOKUP":    fnHLookup,
+		"XLOOKUP":    fnXLookup,
+		"XMATCH":     fnXMatch,
+		"LOOKUP":     fnLookup,
+		"INDEX":      fnIndex,
+		"MATCH":      fnMatch,
+		"CHOOSE":     fnChoose,
+		"ROW":        fnRow,
+		"COLUMN":     fnColumn,
+		"ROWS":       fnRows,
+		"COLUMNS":    fnColumns,
+		"OFFSET":           fnOffset,
+		"INDIRECT":         fnIndirect,
+		"ADDRESS":          fnAddress,
+		// Tier 1b: Date & Time (24)
+		"DATE":             fnDate,
+		"DATEVALUE":        fnDateValue,
+		"TIME":             fnTime,
+		"TIMEVALUE":        fnTimeValue,
+		"TODAY":            fnToday,
+		"NOW":              fnNow,
+		"YEAR":             fnYear,
+		"MONTH":            fnMonth,
+		"DAY":              fnDay,
+		"HOUR":             fnHour,
+		"MINUTE":           fnMinute,
+		"SECOND":           fnSecond,
+		"WEEKDAY":          fnWeekday,
+		"WEEKNUM":          fnWeekNum,
+		"ISOWEEKNUM":       fnISOWeekNum,
+		"EDATE":            fnEDate,
+		"EOMONTH":          fnEOMonth,
+		"DATEDIF":          fnDateDif,
+		"DAYS":             fnDays,
+		"NETWORKDAYS":      fnNetworkdays,
+		"NETWORKDAYS.INTL": fnNetworkdaysIntl,
+		"WORKDAY":          fnWorkday,
+		"WORKDAY.INTL":     fnWorkdayIntl,
+		"YEARFRAC":         fnYearFrac,
+		// Tier 1b: Text (25)
+		"TEXT":             fnText,
+		"VALUE":            fnValue,
+		"TEXTJOIN":         fnTextJoin,
+		"LOWER":            fnLower,
+		"UPPER":            fnUpper,
+		"PROPER":           fnProper,
+		"FIND":             fnFind,
+		"SEARCH":           fnSearch,
+		"SUBSTITUTE":       fnSubstitute,
+		"REPLACE":          fnReplace,
+		"REPT":             fnRept,
+		"SPLIT":            fnSplit,
+		"TEXTSPLIT":        fnTextSplit,
+		"TEXTBEFORE":       fnTextBefore,
+		"TEXTAFTER":        fnTextAfter,
+		"EXACT":            fnExact,
+		"CLEAN":            fnClean,
+		"CHAR":             fnChar,
+		"CODE":             fnCode,
+		"UNICODE":          fnUnicode,
+		"UNICHAR":          fnUnichar,
+		"NUMBERVALUE":      fnNumberValue,
+		"REGEXMATCH":       fnRegexMatch,
+		"REGEXEXTRACT":     fnRegexExtract,
+		"REGEXREPLACE":     fnRegexReplace,
+		// Tier 1c: Math & Rounding (28)
+		"INT":              fnInt,
+		"TRUNC":            fnTrunc,
+		"MOD":              fnMod,
+		"POWER":            fnPower,
+		"SQRT":             fnSqrt,
+		"SIGN":             fnSign,
+		"CEILING":          fnCeiling,
+		"FLOOR":            fnFloor,
+		"MROUND":           fnMRound,
+		"PI":               fnPi,
+		"EXP":              fnExp,
+		"LN":               fnLn,
+		"LOG":              fnLog,
+		"LOG10":            fnLog10,
+		"RAND":             fnRand,
+		"RANDBETWEEN":      fnRandBetween,
+		"PRODUCT":          fnProduct,
+		"QUOTIENT":         fnQuotient,
+		"GCD":              fnGCD,
+		"LCM":              fnLCM,
+		"FACT":             fnFact,
+		"COMBIN":           fnCombin,
+		"PERMUT":           fnPermut,
+		"SIN":              fnSin,
+		"COS":              fnCos,
+		"TAN":              fnTan,
+		"RADIANS":          fnRadians,
+		"DEGREES":          fnDegrees,
+		// Tier 2: Statistics, Ranking, Regression & Distributions (38)
+		"MEDIAN":           fnMedian,
+		"MODE.SNGL":        fnModeSngl,
+		"MODE":             fnModeSngl,
+		"STDEV.S":          fnVariance(true, true),
+		"STDEV":            fnVariance(true, true),
+		"STDEV.P":          fnVariance(false, true),
+		"STDEVP":           fnVariance(false, true),
+		"VAR.S":            fnVariance(true, false),
+		"VAR":              fnVariance(true, false),
+		"VAR.P":            fnVariance(false, false),
+		"VARP":             fnVariance(false, false),
+		"PERCENTILE.INC":   fnPercentile(false),
+		"PERCENTILE":       fnPercentile(false),
+		"PERCENTILE.EXC":   fnPercentile(true),
+		"QUARTILE.INC":     fnQuartile(false),
+		"QUARTILE":         fnQuartile(false),
+		"QUARTILE.EXC":     fnQuartile(true),
+		"PERCENTRANK.INC":  fnPercentRankInc,
+		"PERCENTRANK":      fnPercentRankInc,
+		"RANK.EQ":          fnRank(false),
+		"RANK":             fnRank(false),
+		"RANK.AVG":         fnRank(true),
+		"LARGE":            fnLargeSmall(true),
+		"SMALL":            fnLargeSmall(false),
+		"CORREL":           fnCorrel,
+		"SLOPE":            fnSlope,
+		"INTERCEPT":        fnIntercept,
+		"RSQ":              fnRSQ,
+		"FORECAST.LINEAR":  fnForecastLinear,
+		"FORECAST":         fnForecastLinear,
+		"NORM.DIST":        fnNormDist,
+		"NORM.INV":         fnNormInv,
+		"NORM.S.DIST":      fnNormSDist,
+		"NORM.S.INV":       fnNormSInv,
+		"T.DIST":           fnTDist,
+		"T.INV":            fnTInv,
+		"CHISQ.DIST":       fnChisqDist,
+		"CONFIDENCE.NORM":  fnConfidenceNorm,
+		// Tier 2: Financial (17)
+		"PMT":              fnPMT,
+		"IPMT":             fnIPMT,
+		"PPMT":             fnPPMT,
+		"PV":               fnPV,
+		"FV":               fnFV,
+		"NPER":             fnNPER,
+		"RATE":             fnRATE,
+		"NPV":              fnNPV,
+		"XNPV":             fnXNPV,
+		"IRR":              fnIRR,
+		"XIRR":             fnXIRR,
+		"MIRR":             fnMIRR,
+		"SLN":              fnSLN,
+		"DB":               fnDB,
+		"DDB":              fnDDB,
+		"EFFECT":           fnEffect,
+		"NOMINAL":          fnNominal,
+		// Tier 3: Dynamic Arrays (15)
+		"FILTER":           fnFilter,
+		"SORT":             fnSort,
+		"SORTBY":           fnSortBy,
+		"UNIQUE":           fnUnique,
+		"SEQUENCE":         fnSequence,
+		"TOCOL":            fnToCol,
+		"TOROW":            fnToRow,
+		"VSTACK":           fnVStack,
+		"HSTACK":           fnHStack,
+		"TAKE":             fnTake,
+		"DROP":             fnDrop,
+		"CHOOSECOLS":       fnChooseCols,
+		"CHOOSEROWS":       fnChooseRows,
+		"TRANSPOSE":        fnTranspose,
+		"FREQUENCY":        fnFrequency,
+		// Tier 3: Functional & Local Bindings (9)
+		"LET":              fnLet,
+		"LAMBDA":           fnLambda,
+		"MAP":              fnMap,
+		"REDUCE":           fnReduce,
+		"SCAN":             fnScan,
+		"BYROW":            fnByRow,
+		"BYCOL":            fnByCol,
+		"MAKEARRAY":        fnMakeArray,
+		"ISOMITTED":        fnIsOmitted,
 	}
 }
 
@@ -66,6 +262,22 @@ func arity(args []node, least, most int) bool {
 func forEachNumber(e *Evaluator, sheet int, args []node, visit func(float64)) *Value {
 	for _, arg := range args {
 		value := e.eval(sheet, arg)
+		if value.lambda != nil {
+			err := Error(ErrValue)
+			return &err
+		}
+		if value.arr != nil {
+			for _, v := range value.arr.cells {
+				switch v.Kind {
+				case KindNumber:
+					visit(v.Num)
+				case KindError:
+					cp := v
+					return &cp
+				}
+			}
+			continue
+		}
 		if value.isRange {
 			var failure *Value
 			value.rng.each(e, func(v Value) bool {
@@ -73,7 +285,8 @@ func forEachNumber(e *Evaluator, sheet int, args []node, visit func(float64)) *V
 				case KindNumber:
 					visit(v.Num)
 				case KindError:
-					failure = &v
+					cp := v
+					failure = &cp
 					return false
 				}
 				return true
@@ -149,6 +362,14 @@ func fnCount(e *Evaluator, sheet int, args []node) operand {
 	count := 0
 	for _, arg := range args {
 		value := e.eval(sheet, arg)
+		if value.arr != nil {
+			for _, v := range value.arr.cells {
+				if v.Kind == KindNumber {
+					count++
+				}
+			}
+			continue
+		}
 		if value.isRange {
 			value.rng.each(e, func(v Value) bool {
 				if v.Kind == KindNumber {
@@ -156,6 +377,9 @@ func fnCount(e *Evaluator, sheet int, args []node) operand {
 				}
 				return true
 			})
+			continue
+		}
+		if value.lambda != nil {
 			continue
 		}
 		switch v := value.value; v.Kind {
@@ -174,6 +398,14 @@ func fnCountA(e *Evaluator, sheet int, args []node) operand {
 	count := 0
 	for _, arg := range args {
 		value := e.eval(sheet, arg)
+		if value.arr != nil {
+			for _, v := range value.arr.cells {
+				if v.Kind != KindEmpty {
+					count++
+				}
+			}
+			continue
+		}
 		if value.isRange {
 			value.rng.each(e, func(v Value) bool {
 				if v.Kind != KindEmpty {
@@ -183,7 +415,7 @@ func fnCountA(e *Evaluator, sheet int, args []node) operand {
 			})
 			continue
 		}
-		if value.value.Kind != KindEmpty {
+		if value.lambda != nil || value.value.Kind != KindEmpty {
 			count++
 		}
 	}
@@ -203,12 +435,12 @@ func fnIf(e *Evaluator, sheet int, args []node) operand {
 		return scalar(*failure)
 	}
 	if truth {
-		return scalar(e.scalarOf(sheet, args[1]))
+		return e.eval(sheet, args[1])
 	}
 	if len(args) < 3 {
 		return scalar(Bool(false))
 	}
-	return scalar(e.scalarOf(sheet, args[2]))
+	return e.eval(sheet, args[2])
 }
 
 func fnLogical(all bool) function {
@@ -246,7 +478,16 @@ func fnLogical(all bool) function {
 		}
 		for _, arg := range args {
 			value := e.eval(sheet, arg)
-			if value.isRange {
+			if value.lambda != nil {
+				return fail(ErrValue)
+			}
+			if value.arr != nil {
+				for _, v := range value.arr.cells {
+					if !take(v, true) {
+						break
+					}
+				}
+			} else if value.isRange {
 				value.rng.each(e, func(v Value) bool { return take(v, true) })
 			} else {
 				take(value.value, false)
@@ -466,18 +707,7 @@ func conditionalSum(e *Evaluator, sum rangeRef, tests []rangeRef, conditions []c
 		}
 	}
 	estimate := func(r rangeRef) int {
-		idx := e.index(r.sheet)
-		endRow := min(r.r.End.Row, idx.rows-1)
-		endCol := min(r.r.End.Col, idx.cols-1)
-		if endRow < r.r.Start.Row || endCol < r.r.Start.Col {
-			return 0
-		}
-		span := len(idx.rowSlice(r.r.Start.Row, endRow))
-		area := int64(endRow-r.r.Start.Row+1) * int64(endCol-r.r.Start.Col+1)
-		if area < int64(span) {
-			return int(area)
-		}
-		return span
+		return rangeEstimate(e, r)
 	}
 
 	// Empty cells in sum never contribute to total or produce errors, so we only
@@ -544,9 +774,13 @@ func sparseRows(e *Evaluator, r rangeRef) rangeRef {
 	if r.empty {
 		return r
 	}
+	if len(e.spillCandidates(r.sheet)) > 0 {
+		e.ensureSpillsUpTo(r.sheet, r.r.End.Row, r.r.End.Col)
+	}
 	index := e.index(r.sheet)
-	if r.r.End.Row >= index.rows {
-		r.r.End.Row = max(r.r.Start.Row, index.rows-1)
+	maxR := max(index.rows, e.spills[r.sheet].maxRow)
+	if r.r.End.Row >= maxR {
+		r.r.End.Row = max(r.r.Start.Row, maxR-1)
 	}
 	return r
 }
@@ -675,22 +909,58 @@ func fnIfError(e *Evaluator, sheet int, args []node) operand {
 	if !arity(args, 2, 2) {
 		return fail(ErrValue)
 	}
-	v := e.scalarOf(sheet, args[0])
-	if v.Kind == KindError {
-		return scalar(e.scalarOf(sheet, args[1]))
+	op := e.eval(sheet, args[0])
+	if op.arr != nil {
+		hasErr := false
+		for _, v := range op.arr.cells {
+			if v.Kind == KindError {
+				hasErr = true
+				break
+			}
+		}
+		if !hasErr {
+			return op
+		}
+		fb := e.scalarOf(sheet, args[1])
+		cells := make([]Value, len(op.arr.cells))
+		for i, v := range op.arr.cells {
+			if v.Kind == KindError {
+				cells[i] = fb
+			} else {
+				cells[i] = v
+			}
+		}
+		return arrayOperand(op.arr.rows, op.arr.cols, cells)
 	}
-	return scalar(v)
+	v := e.extractScalar(op)
+	if v.Kind == KindError {
+		return e.eval(sheet, args[1])
+	}
+	return op
 }
 
 func fnConcat(e *Evaluator, sheet int, args []node) operand {
 	var out strings.Builder
 	for _, arg := range args {
 		value := e.eval(sheet, arg)
+		if value.lambda != nil {
+			return fail(ErrValue)
+		}
+		if value.arr != nil {
+			for _, v := range value.arr.cells {
+				if v.Kind == KindError {
+					return scalar(v)
+				}
+				out.WriteString(v.String())
+			}
+			continue
+		}
 		if value.isRange {
 			var failure *Value
 			value.rng.each(e, func(v Value) bool {
 				if v.Kind == KindError {
-					failure = &v
+					cp := v
+					failure = &cp
 					return false
 				}
 				out.WriteString(v.String())
@@ -807,10 +1077,26 @@ func makeLookupScalarKey(v Value) (lookupScalarKey, bool) {
 }
 
 // vectorPositions collects the populated offsets of a 1D lookup range in ascending
-// order without evaluating any formulas.
+// order without evaluating any formulas (also including spilled cells if present).
 func vectorPositions(e *Evaluator, vec rangeRef, vertical bool) []int {
 	if vec.empty {
 		return nil
+	}
+	if len(e.spillCandidates(vec.sheet)) > 0 {
+		e.ensureSpillsUpTo(vec.sheet, vec.r.End.Row, vec.r.End.Col)
+	}
+	sp := &e.spills[vec.sheet]
+	if len(sp.claims) > 0 {
+		var positions []int
+		vec.eachCell(e, func(cell Cell, _ Value) bool {
+			if vertical {
+				positions = append(positions, cell.Row-vec.r.Start.Row)
+			} else {
+				positions = append(positions, cell.Col-vec.r.Start.Col)
+			}
+			return true
+		})
+		return positions
 	}
 	idx := e.index(vec.sheet)
 	if vertical {
@@ -1053,35 +1339,91 @@ func fnIndex(e *Evaluator, sheet int, args []node) operand {
 	if !arity(args, 2, 3) {
 		return fail(ErrValue)
 	}
-	table, failure := rangeArg(e, sheet, args[0])
-	if failure != nil {
-		return scalar(*failure)
+	src := e.eval(sheet, args[0])
+	if src.lambda != nil {
+		return fail(ErrValue)
+	}
+	if !src.isRange && src.arr == nil && src.value.Kind == KindError {
+		return src
 	}
 	row, failure := numberArg(e, sheet, args[1])
 	if failure != nil {
 		return scalar(*failure)
 	}
 	col := 0.0
-	if len(args) == 3 {
+	if len(args) == 3 && !isEmptyNode(args[2]) {
 		if col, failure = numberArg(e, sheet, args[2]); failure != nil {
 			return scalar(*failure)
 		}
 	}
+	var rows, cols int
+	if src.isRange {
+		rows, cols = src.rng.rows(), src.rng.cols()
+	} else if src.arr != nil {
+		rows, cols = src.arr.rows, src.arr.cols
+	} else {
+		rows, cols = 1, 1
+	}
 	r, c := int(math.Floor(row)), int(math.Floor(col))
 	// One index into a single row or column picks along it.
-	if len(args) == 2 && table.rows() == 1 && table.cols() > 1 {
+	if len(args) == 2 && rows == 1 && cols > 1 {
 		r, c = 1, r
 	}
-	if c == 0 && table.cols() == 1 {
+	if c == 0 && cols == 1 {
 		c = 1
 	}
-	if r == 0 && table.rows() == 1 {
+	if r == 0 && rows == 1 {
 		r = 1
 	}
-	if r < 1 || c < 1 || r > table.rows() || c > table.cols() {
+	// Support INDEX(arr, 0, c) returning column or INDEX(arr, r, 0) returning row.
+	if r == 0 && c >= 1 && c <= cols {
+		if src.isRange {
+			colRange := Range{
+				Start: Cell{src.rng.r.Start.Row, src.rng.r.Start.Col + c - 1},
+				End:   Cell{src.rng.r.End.Row, src.rng.r.Start.Col + c - 1},
+			}
+			arr, errVal := rangeToArray(e, rangeRef{sheet: src.rng.sheet, r: colRange})
+			if errVal != nil {
+				return scalar(*errVal)
+			}
+			return operand{arr: arr}
+		}
+		if src.arr != nil {
+			cells := make([]Value, rows)
+			for i := 0; i < rows; i++ {
+				cells[i] = src.arr.cells[i*cols+(c-1)]
+			}
+			return arrayOperand(rows, 1, cells)
+		}
+	}
+	if c == 0 && r >= 1 && r <= rows {
+		if src.isRange {
+			rowRange := Range{
+				Start: Cell{src.rng.r.Start.Row + r - 1, src.rng.r.Start.Col},
+				End:   Cell{src.rng.r.Start.Row + r - 1, src.rng.r.End.Col},
+			}
+			arr, errVal := rangeToArray(e, rangeRef{sheet: src.rng.sheet, r: rowRange})
+			if errVal != nil {
+				return scalar(*errVal)
+			}
+			return operand{arr: arr}
+		}
+		if src.arr != nil {
+			cells := make([]Value, cols)
+			copy(cells, src.arr.cells[(r-1)*cols:r*cols])
+			return arrayOperand(1, cols, cells)
+		}
+	}
+	if r < 1 || c < 1 || r > rows || c > cols {
 		return fail(ErrRef)
 	}
-	return scalar(table.at(e, r-1, c-1))
+	if src.isRange {
+		return scalar(src.rng.at(e, r-1, c-1))
+	}
+	if src.arr != nil {
+		return scalar(src.arr.cells[(r-1)*cols+(c-1)])
+	}
+	return scalar(src.value)
 }
 
 func fnMatch(e *Evaluator, sheet int, args []node) operand {
@@ -1092,16 +1434,59 @@ func fnMatch(e *Evaluator, sheet int, args []node) operand {
 	if target.Kind == KindError {
 		return scalar(target)
 	}
-	list, failure := rangeArg(e, sheet, args[1])
-	if failure != nil {
-		return scalar(*failure)
+	listOp := e.eval(sheet, args[1])
+	if listOp.lambda != nil {
+		return fail(ErrValue)
+	}
+	if !listOp.isRange && listOp.arr == nil {
+		if listOp.value.Kind == KindError {
+			return listOp
+		}
+		return fail(ErrValue)
 	}
 	mode := 1.0
 	if len(args) == 3 {
+		var failure *Value
 		if mode, failure = numberArg(e, sheet, args[2]); failure != nil {
 			return scalar(*failure)
 		}
 	}
+	if listOp.arr != nil {
+		arr := listOp.arr
+		if arr.rows > 1 && arr.cols > 1 {
+			return fail(ErrNA)
+		}
+		count := len(arr.cells)
+		found := -1
+		switch {
+		case mode == 0:
+			if target.Kind == KindText && strings.ContainsAny(target.Text, "*?~") {
+				re := e.wildcardRegex(target.Text)
+				for i, v := range arr.cells {
+					if v.Kind == KindText && re.MatchString(v.Text) {
+						found = i
+						break
+					}
+				}
+			} else {
+				for i, v := range arr.cells {
+					if literalLookupEqual(target, v) {
+						found = i
+						break
+					}
+				}
+			}
+		case mode > 0:
+			found = approximate(count, func(i int) Value { return arr.cells[i] }, target, false)
+		default:
+			found = approximate(count, func(i int) Value { return arr.cells[i] }, target, true)
+		}
+		if found < 0 {
+			return fail(ErrNA)
+		}
+		return scalar(Number(float64(found + 1)))
+	}
+	list := listOp.rng
 	if list.rows() > 1 && list.cols() > 1 {
 		return fail(ErrNA)
 	}

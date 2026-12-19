@@ -194,10 +194,12 @@ func NumberText(n float64) string {
 }
 
 var (
-	numberInput    = regexp.MustCompile(`^[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?%?$`)
-	groupedInput   = regexp.MustCompile(`^[+-]?\d{1,3}(,\d{3})+(\.\d*)?%?$`)
-	isoDateInput   = regexp.MustCompile(`^(\d{4})-(\d{2})-(\d{2})$`)
-	excelEpochDays = time.Date(1899, 12, 30, 0, 0, 0, 0, time.UTC)
+	numberInput      = regexp.MustCompile(`^[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?%?$`)
+	groupedInput     = regexp.MustCompile(`^[+-]?\d{1,3}(,\d{3})+(\.\d*)?%?$`)
+	isoDateInput     = regexp.MustCompile(`^(\d{4})-(\d{2})-(\d{2})$`)
+	excelEpochDays   = time.Date(1899, 12, 30, 0, 0, 0, 0, time.UTC)
+	excel1900Jan1Ref = time.Date(1899, 12, 31, 0, 0, 0, 0, time.UTC)
+	excel1904Epoch   = time.Date(1904, 1, 1, 0, 0, 0, 0, time.UTC)
 )
 
 // ParseNumber reads typed numeric text: plain or grouped digits, an optional
@@ -316,23 +318,60 @@ func parsePlainNumber(text string) (float64, bool, bool) {
 	return n, true, true
 }
 
-// DateSerial converts a calendar date to a spreadsheet date serial: days
-// since 1899-12-30.
+// DateSerial converts a calendar date to a spreadsheet date serial in the
+// 1900 date system (with Excel's 1900 leap-year bug: serial 1 = 1900-01-01,
+// serial 59 = 1900-02-28, serial 60 = 1900-02-29, serial 61 = 1900-03-01).
 func DateSerial(year, month, day string) (float64, bool) {
 	y, _ := strconv.Atoi(year)
 	m, _ := strconv.Atoi(month)
 	d, _ := strconv.Atoi(day)
+	return DateSerialForSystem(y, m, d, false)
+}
+
+// DateSerialForSystem converts a calendar date to a spreadsheet date serial
+// for either the 1900 date system (date1904=false) or the 1904 date system.
+func DateSerialForSystem(y, m, d int, date1904 bool) (float64, bool) {
+	if date1904 {
+		date := time.Date(y, time.Month(m), d, 0, 0, 0, 0, time.UTC)
+		if y < 1904 || date.Year() != y || int(date.Month()) != m || date.Day() != d {
+			return 0, false
+		}
+		return float64(date.Unix()-excel1904Epoch.Unix()) / 86400, true
+	}
+	if y == 1900 && m == 2 && d == 29 {
+		return 60, true
+	}
 	date := time.Date(y, time.Month(m), d, 0, 0, 0, 0, time.UTC)
 	if y < 1900 || date.Year() != y || int(date.Month()) != m || date.Day() != d {
 		return 0, false
 	}
 	// A time.Duration saturates for dates more than 292 years from the epoch.
-	return float64(date.Unix()-excelEpochDays.Unix()) / 86400, true
+	serial := float64(date.Unix()-excelEpochDays.Unix()) / 86400
+	if serial < 61 {
+		serial--
+	}
+	return serial, true
 }
 
-// SerialDate converts a date serial back to an ISO date.
+// SerialDate converts a 1900-system date serial back to an ISO date.
 func SerialDate(serial float64) string {
-	return excelEpochDays.AddDate(0, 0, int(math.Floor(serial))).Format("2006-01-02")
+	return SerialDateForSystem(serial, false)
+}
+
+// SerialDateForSystem converts a date serial back to an ISO date under the
+// 1900 (date1904=false) or 1904 date system.
+func SerialDateForSystem(serial float64, date1904 bool) string {
+	n := int(math.Floor(serial))
+	if date1904 {
+		return excel1904Epoch.AddDate(0, 0, n).Format("2006-01-02")
+	}
+	if n == 60 {
+		return "1900-02-29"
+	}
+	if n >= 1 && n < 60 {
+		return excel1900Jan1Ref.AddDate(0, 0, n).Format("2006-01-02")
+	}
+	return excelEpochDays.AddDate(0, 0, n).Format("2006-01-02")
 }
 
 // ParseInput reads raw cell input that is not a formula.

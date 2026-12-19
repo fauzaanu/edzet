@@ -24,9 +24,10 @@ const storedPrefix = "<!-- edzet:workbook "
 // Meta is the workbook metadata kept in frontmatter. Unknown keys at the
 // workbook and sheet level survive in Extra.
 type Meta struct {
-	Active int            `yaml:"active,omitempty"`
-	Sheets []SheetMeta    `yaml:"sheets,omitempty"`
-	Extra  map[string]any `yaml:",inline"`
+	Active   int            `yaml:"active,omitempty"`
+	Date1904 bool           `yaml:"date1904,omitempty"`
+	Sheets   []SheetMeta    `yaml:"sheets,omitempty"`
+	Extra    map[string]any `yaml:",inline"`
 }
 
 type SheetMeta struct {
@@ -51,7 +52,7 @@ type SheetMeta struct {
 // non-empty cell in row order. Backslash, tab and line breaks in a value are
 // escaped as \\, \t, \n and \r.
 func Encode(w *Workbook) (Meta, string) {
-	meta := Meta{Active: w.Active, Sheets: make([]SheetMeta, 0, len(w.Sheets)), Extra: w.Extra}
+	meta := Meta{Active: w.Active, Date1904: w.Date1904, Sheets: make([]SheetMeta, 0, len(w.Sheets)), Extra: w.Extra}
 	var body strings.Builder
 	for i, sheet := range w.Sheets {
 		meta.Sheets = append(meta.Sheets, sheetMetaOf(sheet))
@@ -144,7 +145,7 @@ func StoredValidated(w *Workbook) (string, error) {
 		value string
 	}
 
-	meta := Meta{Active: w.Active, Sheets: make([]SheetMeta, 0, len(w.Sheets)), Extra: w.Extra}
+	meta := Meta{Active: w.Active, Date1904: w.Date1904, Sheets: make([]SheetMeta, 0, len(w.Sheets)), Extra: w.Extra}
 	var body strings.Builder
 	for i, sheet := range w.Sheets {
 		items := make([]cellEntry, 0, len(sheet.Cells))
@@ -255,7 +256,7 @@ func Decode(meta Meta, body string) *Workbook {
 	if len(blocks) == 0 {
 		blocks = append(blocks, &block{name: "Sheet1", cells: map[string]string{}})
 	}
-	w := &Workbook{Active: meta.Active, Extra: meta.Extra}
+	w := &Workbook{Active: meta.Active, Date1904: meta.Date1904, Extra: meta.Extra}
 	used := map[int]bool{}
 	names := map[string]bool{}
 	for i, item := range blocks {
@@ -570,8 +571,9 @@ func (s *storedSheetMeta) UnmarshalJSON(data []byte) error {
 }
 
 type storedMetaWire struct {
-	Active int               `json:"active,omitempty"`
-	Sheets []storedSheetMeta `json:"sheets,omitempty"`
+	Active   int               `json:"active,omitempty"`
+	Date1904 bool              `json:"date1904,omitempty"`
+	Sheets   []storedSheetMeta `json:"sheets,omitempty"`
 }
 
 type storedMeta struct {
@@ -580,7 +582,7 @@ type storedMeta struct {
 }
 
 var storedMetaKnownKeys = map[string]struct{}{
-	"active": {}, "sheets": {},
+	"active": {}, "date1904": {}, "sheets": {},
 }
 
 func (m storedMeta) MarshalJSON() ([]byte, error) {
@@ -662,7 +664,8 @@ func unmarshalJSONWithExtra(data []byte, dst any, known map[string]struct{}, ext
 func JoinStored(meta Meta, body string) (string, error) {
 	wire := storedMeta{
 		wire: storedMetaWire{
-			Active: meta.Active,
+			Active:   meta.Active,
+			Date1904: meta.Date1904,
 		},
 		extra: meta.Extra,
 	}
@@ -739,6 +742,7 @@ func SplitStored(stored string) (Meta, string) {
 		return Meta{}, stored
 	}
 	meta.Active = wire.wire.Active
+	meta.Date1904 = wire.wire.Date1904
 	meta.Extra = wire.extra
 	if len(wire.wire.Sheets) > 0 {
 		meta.Sheets = make([]SheetMeta, len(wire.wire.Sheets))

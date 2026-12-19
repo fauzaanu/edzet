@@ -22,8 +22,10 @@
   import { chartSheetIndex, chartType, liveChart, revealChart } from './chart'
   import { SheetController } from './controller.svelte'
   import FindBar from './FindBar.svelte'
+  import FormulaAssist from './FormulaAssist.svelte'
   import { formatValue } from './format'
   import { isFormula, numberText } from './formula'
+  import { applyAutocomplete, getFormulaContext } from './formulaCatalog'
   import Grid from './Grid.svelte'
   import Sparkline from './Sparkline.svelte'
   import { cellRef, parseRange, rangeRef, splitSheetRef } from './refs'
@@ -371,16 +373,100 @@
   const selectionLabel = $derived(ctl.sheet ? rangeRef(clampRange(ctl.sheet, ctl.range, 0, ctl.used)) : '')
   $effect(() => { nameBox = selectionLabel })
   const barValue = $derived(ctl.editing ? ctl.editing.value : ctl.raw(active))
+  let formulaInput = $state<HTMLInputElement>()
+  let formulaFocused = $state(false)
+  let formulaCursor = $state(0)
+  let assistDismissed = $state(false)
+  let activeMatchIndex = $state(0)
+
+  const formulaContext = $derived.by(() => {
+    if (!formulaFocused || ctl.locked || assistDismissed || !barValue.startsWith('=')) {
+      return { autocomplete: null, signature: null }
+    }
+    return getFormulaContext(barValue, formulaCursor)
+  })
+
+  let lastAssistPrefix = ''
+  $effect(() => {
+    const matches = formulaContext.autocomplete?.matches ?? []
+    const prefix = formulaContext.autocomplete?.prefix ?? ''
+    if (prefix !== lastAssistPrefix) {
+      lastAssistPrefix = prefix
+      activeMatchIndex = 0
+    } else if (matches.length > 0 && activeMatchIndex >= matches.length) {
+      activeMatchIndex = 0
+    }
+  })
+
+  function syncFormulaCursor(el: HTMLInputElement | null | undefined) {
+    if (!el) return
+    formulaCursor = el.selectionStart ?? el.value.length
+  }
+
+  function barFocus(event: FocusEvent & { currentTarget: HTMLInputElement }) {
+    formulaFocused = true
+    assistDismissed = false
+    syncFormulaCursor(event.currentTarget)
+  }
+
+  function barBlur() {
+    formulaFocused = false
+  }
 
   function barInput(event: Event & { currentTarget: HTMLInputElement }) {
-    if (!ctl.editing) ctl.startEdit(event.currentTarget.value, 'edit')
-    else ctl.editing.value = event.currentTarget.value
+    const el = event.currentTarget
+    if (!ctl.editing) ctl.startEdit(el.value, 'edit')
+    else ctl.editing.value = el.value
+    assistDismissed = false
+    syncFormulaCursor(el)
+  }
+
+  function acceptAutocomplete(fnName: string) {
+    if (ctl.locked) return
+    const result = applyAutocomplete(barValue, formulaCursor, fnName)
+    if (!ctl.editing) ctl.startEdit(result.value, 'edit')
+    else ctl.editing.value = result.value
+    formulaCursor = result.cursor
+    assistDismissed = false
+    activeMatchIndex = 0
+    void tick().then(() => {
+      if (!formulaInput) return
+      formulaInput.focus()
+      formulaInput.setSelectionRange(result.cursor, result.cursor)
+    })
   }
 
   function barKey(event: KeyboardEvent) {
     if (event.isComposing) return
+    const auto = formulaContext.autocomplete
+    const hasAuto = !!auto && auto.matches.length > 0
+    const hasAssist = hasAuto || !!formulaContext.signature
+
+    if (hasAuto) {
+      if (event.key === 'ArrowDown') {
+        event.preventDefault()
+        activeMatchIndex = (activeMatchIndex + 1) % auto.matches.length
+        return
+      }
+      if (event.key === 'ArrowUp') {
+        event.preventDefault()
+        activeMatchIndex = (activeMatchIndex - 1 + auto.matches.length) % auto.matches.length
+        return
+      }
+      if (event.key === 'Tab' || (event.key === 'Enter' && !event.metaKey && !event.ctrlKey)) {
+        event.preventDefault()
+        const picked = auto.matches[activeMatchIndex] ?? auto.matches[0]
+        if (picked) acceptAutocomplete(picked.name)
+        return
+      }
+    }
+
     if (event.key === 'Escape') {
       event.preventDefault()
+      if (hasAssist) {
+        assistDismissed = true
+        return
+      }
       ctl.cancelEdit()
       grid?.focus()
     } else if (event.key === 'Enter' || event.key === 'Tab') {
@@ -534,9 +620,35 @@
         <input dir="ltr" aria-label="Cell reference; type one and press Enter to go there" title="Go to a cell or range" bind:value={nameBox} />
       </form>
       <span class="fx" aria-hidden="true">fx</span>
-      <input class="formula" dir={isFormula(barValue) ? 'ltr' : 'auto'} spellcheck="false" autocomplete="off" aria-label={'Contents of ' + cellRef(active)}
-        readonly={ctl.locked} value={barValue} oninput={barInput} onkeydown={barKey}
-        title={isFormula(barValue) ? 'Formula' : 'Cell input'} />
+      <div class="formula-field">
+        <input
+          bind:this={formulaInput}
+          class="formula"
+          dir={barValue.startsWith('=') ? 'ltr' : 'auto'}
+          spellcheck="false"
+          autocomplete="off"
+          aria-label={'Contents of ' + cellRef(active)}
+          aria-autocomplete="list"
+          aria-expanded={!!formulaContext.autocomplete?.matches.length}
+          readonly={ctl.locked}
+          value={barValue}
+          onfocus={barFocus}
+          onblur={barBlur}
+          oninput={barInput}
+          onkeydown={barKey}
+          onkeyup={event => syncFormulaCursor(event.currentTarget)}
+          onclick={event => syncFormulaCursor(event.currentTarget)}
+          onselect={event => syncFormulaCursor(event.currentTarget)}
+          title={isFormula(barValue) ? 'Formula' : 'Cell input'}
+        />
+        <FormulaAssist
+          autocomplete={formulaContext.autocomplete}
+          signature={formulaContext.signature}
+          activeIndex={activeMatchIndex}
+          onselect={acceptAutocomplete}
+          onhover={idx => { activeMatchIndex = idx }}
+        />
+      </div>
     </div>
 
     <div class="body" class:ai-frame={aiRuns.length > 0 || !!gridGlow} data-ai={gridGlow ?? 'work'} aria-busy={aiRuns.length > 0}>
@@ -682,6 +794,8 @@
   .conflict { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 12px 6px; padding: 8px 12px; border-radius: var(--r-card); background: var(--warning-tint); font-size: var(--fs-13); }
   .conflict p { margin: 0; flex: 1; }
   .formula-row {
+    position: relative;
+    z-index: 20;
     flex: none;
     display: flex;
     align-items: center;
@@ -709,7 +823,14 @@
     color: var(--muted);
     font: italic 600 14px/18px Georgia, serif;
   }
-  .formula { flex: 1; min-inline-size: 0; }
+  .formula-field {
+    position: relative;
+    flex: 1;
+    min-inline-size: 0;
+    block-size: 100%;
+    display: flex;
+  }
+  .formula { flex: 1; min-inline-size: 0; inline-size: 100%; }
   .body { position: relative; flex: 1; min-block-size: 0; min-inline-size: 0; display: flex; }
 
   .body.ai-frame::after { z-index: 3; }

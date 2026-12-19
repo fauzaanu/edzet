@@ -46,6 +46,7 @@ export class SheetController {
   load(wb: Workbook) {
     this.wb = normalizeWorkbook(structuredClone(wb))
     this.activeSheet = this.wb.active
+    this._evaluator.setOptions({ date1904: !!this.wb.date1904 })
     this._evaluator.setSheets(sheetsOf(this.wb))
     this.history.clear()
     this.editing = null
@@ -66,6 +67,7 @@ export class SheetController {
     this.wb = normalizeWorkbook(structuredClone(wb))
     if (active < sheetsOf(this.wb).length) this.wb.active = active
     this.activeSheet = this.wb.active
+    this._evaluator.setOptions({ date1904: !!this.wb.date1904 })
     this._evaluator.setSheets(sheetsOf(this.wb))
     this.history.clear()
     this.editing = null
@@ -94,8 +96,7 @@ export class SheetController {
     const sheetIdx = this.activeSheet
     const sheet = sheetsOf(this.wb)[sheetIdx]
     if (!sheet) return { rows: 0, cols: 0 }
-    const idx = this._evaluator.index(sheetIdx)
-    return { rows: idx.rows, cols: idx.cols }
+    return this._evaluator.usedExtent(sheetIdx)
   })
 
   compiledConditionals = $derived.by(() => {
@@ -119,7 +120,9 @@ export class SheetController {
 
   value(cell: Cell, sheet = this.activeSheet): Value {
     this.dataRevision
-    if (!sheetsOf(this.wb)[sheet]?.cells?.[cellRef(cell)]) return EMPTY
+    const s = sheetsOf(this.wb)[sheet]
+    if (!s) return EMPTY
+    if (!s.cells?.[cellRef(cell)] && !this._evaluator.hasSpillCandidates(sheet)) return EMPTY
     return this._evaluator.value(sheet, cell)
   }
 
@@ -137,9 +140,12 @@ export class SheetController {
     this.dataRevision
     this.styleRevision
     const s = sheetsOf(this.wb)[sheet]
+    if (!s) return ''
     const ref = cellRef(cell)
-    if (!s?.cells?.[ref]) return ''
-    return formatValue(this._evaluator.value(sheet, cell), s.styles?.[ref])
+    if (!s.cells?.[ref] && !this._evaluator.hasSpillCandidates(sheet)) return ''
+    const v = this._evaluator.value(sheet, cell)
+    if (v.kind === 'empty') return ''
+    return formatValue(v, s.styles?.[ref])
   }
 
   // ------------------------------------------------------------ changes

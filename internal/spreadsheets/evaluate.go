@@ -2,12 +2,15 @@ package spreadsheets
 
 import (
 	"math"
+	"math/rand/v2"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
+	"time"
 )
 
-// Recursion bounds for untrusted workbooks.
+// Recursion and dynamic array bounds for untrusted workbooks.
 const (
 	// maxEvalDepth is how many formula cells may be waiting on one another.
 	// A reference past it is #REF!.
@@ -15,23 +18,86 @@ const (
 	// maxNodeDepth bounds the syntax tree nodes being evaluated at once,
 	// across those cells, such as one very long chain of operators.
 	maxNodeDepth = 8192
+	// maxArrayCells and maxArrayDim bound dynamic array materialization and
+	// broadcasting so untrusted workbooks cannot OOM.
+	maxArrayCells = 100000
+	maxArrayDim   = 10000
+	// maxLambdaDepth bounds recursive LAMBDA invocations.
+	maxLambdaDepth = 128
 )
+
+// EvalOptions configures optional runtime hooks for deterministic evaluation,
+// testing, diffs, and exports.
+type EvalOptions struct {
+	Now      func() time.Time
+	Rand     func() float64
+	Date1904 *bool
+}
 
 // Evaluator computes cell values of a workbook on demand and caches them.
 // Cells that depend on each other in a cycle evaluate to #CYCLE!, whichever
 // cell is computed first; cells that only read a cycle see that error.
 type Evaluator struct {
-	wb           *Workbook
-	values       map[cellKey]Value
-	parsed       map[string]parsedFormula
-	active       map[cellKey]int // cells being computed, by stack position
-	stack        []cellKey
-	cycle        map[cellKey]bool
-	indexes      []sheetIndex
-	sheetByName  map[string]int
-	exactLookups map[lookupVecKey]*exactLookupIndex
-	wildcards    map[string]*regexp.Regexp
-	depth        int // syntax tree nodes being evaluated
+	wb             *Workbook
+	values         map[cellKey]Value
+	parsed         map[string]parsedFormula
+	active         map[cellKey]int // cells being computed, by stack position
+	stack          []cellKey
+	cycle          map[cellKey]bool
+	indexes        []sheetIndex
+	spills         []sheetSpills
+	sheetByName    map[string]int
+	exactLookups   map[lookupVecKey]*exactLookupIndex
+	wildcards      map[string]*regexp.Regexp
+	depth          int // syntax tree nodes being evaluated
+	lambdaDepth    int // active LAMBDA call nesting depth
+	env            *lexicalEnv
+	currentCell    Cell
+	currentSheet   int
+	hasCurrentCell bool
+	nowFn          func() time.Time
+	nowCached      time.Time
+	hasNow         bool
+	randFn         func() float64
+	date1904       bool
+}
+
+type arrayVal struct {
+	rows  int
+	cols  int
+	cells []Value // row-major, len == rows * cols
+}
+
+type lambdaVal struct {
+	params []string
+	body   node
+	sheet  int
+	env    *lexicalEnv
+}
+
+type lexicalBinding struct {
+	op      operand
+	omitted bool
+}
+
+type lexicalEnv struct {
+	parent   *lexicalEnv
+	bindings map[string]lexicalBinding
+}
+
+type spillRegion struct {
+	anchor Cell
+	rng    Range
+	arr    *arrayVal
+}
+
+type sheetSpills struct {
+	claims    map[uint64]Value        // non-anchor spilled target pos -> Value
+	owners    map[uint64]Cell         // non-anchor spilled target pos -> anchor Cell
+	regions   map[uint64]*spillRegion // anchor pos -> active multi-cell spill region
+	spillErrs map[uint64]bool         // anchor pos -> true when anchor failed with #SPILL!
+	maxRow    int
+	maxCol    int
 }
 
 type parsedFormula struct {
@@ -73,21 +139,36 @@ type exactLookupIndex struct {
 // sheetIndex lists a sheet's non-empty cells, sorted in row order, its raw
 // text keyed by packed position, and its used extent.
 type sheetIndex struct {
-	ready      bool
-	cells      []Cell
-	raw        map[uint64]string
-	rows, cols int
-	lookups    int
+	ready                bool
+	cells                []Cell
+	formulas             []Cell
+	spillCandidatesReady bool
+	spillCandidates      []Cell
+	raw                  map[uint64]string
+	rows, cols           int
+	lookups              int
 }
 
 func NewEvaluator(wb *Workbook) *Evaluator {
+	return NewEvaluatorWithOptions(wb, EvalOptions{})
+}
+
+func NewEvaluatorWithOptions(wb *Workbook, opts EvalOptions) *Evaluator {
+	date1904 := wb != nil && wb.Date1904
+	if opts.Date1904 != nil {
+		date1904 = *opts.Date1904
+	}
 	e := &Evaluator{
-		wb:      wb,
-		values:  map[cellKey]Value{},
-		parsed:  map[string]parsedFormula{},
-		active:  map[cellKey]int{},
-		cycle:   map[cellKey]bool{},
-		indexes: make([]sheetIndex, len(wb.Sheets)),
+		wb:       wb,
+		values:   map[cellKey]Value{},
+		parsed:   map[string]parsedFormula{},
+		active:   map[cellKey]int{},
+		cycle:    map[cellKey]bool{},
+		indexes:  make([]sheetIndex, len(wb.Sheets)),
+		spills:   make([]sheetSpills, len(wb.Sheets)),
+		nowFn:    opts.Now,
+		randFn:   opts.Rand,
+		date1904: date1904,
 	}
 	if len(wb.Sheets) > 4 {
 		e.sheetByName = make(map[string]int, len(wb.Sheets))
@@ -101,6 +182,43 @@ func NewEvaluator(wb *Workbook) *Evaluator {
 		}
 	}
 	return e
+}
+
+func (e *Evaluator) evalCell() Cell {
+	if e.hasCurrentCell {
+		return e.currentCell
+	}
+	return Cell{Row: 0, Col: 0}
+}
+
+func (e *Evaluator) now() time.Time {
+	if e.nowFn != nil {
+		return e.nowFn()
+	}
+	if !e.hasNow {
+		e.nowCached = time.Now()
+		e.hasNow = true
+	}
+	return e.nowCached
+}
+
+func (e *Evaluator) rand() float64 {
+	if e.randFn != nil {
+		return e.randFn()
+	}
+	return rand.Float64()
+}
+
+func (e *Evaluator) isRowHidden(sheet, row int) bool {
+	if sheet < 0 || sheet >= len(e.wb.Sheets) || e.wb.Sheets[sheet] == nil {
+		return false
+	}
+	rows := e.wb.Sheets[sheet].Rows
+	if len(rows) == 0 {
+		return false
+	}
+	h, ok := rows[strconv.Itoa(row+1)]
+	return ok && h == 0
 }
 
 func (e *Evaluator) rawCell(sheet int, cell Cell) string {
@@ -128,6 +246,219 @@ func (e *Evaluator) wildcardRegex(pattern string) *regexp.Regexp {
 	return re
 }
 
+func (e *Evaluator) parseFormulaCached(src string) parsedFormula {
+	parsed, ok := e.parsed[src]
+	if !ok {
+		root, err := ParseFormula(src)
+		parsed = parsedFormula{root, err}
+		e.parsed[src] = parsed
+	}
+	return parsed
+}
+
+func (e *Evaluator) lookupEnv(name string) (lexicalBinding, bool) {
+	if e.env == nil {
+		return lexicalBinding{}, false
+	}
+	key := strings.ToUpper(name)
+	for cur := e.env; cur != nil; cur = cur.parent {
+		if b, ok := cur.bindings[key]; ok {
+			return b, true
+		}
+	}
+	return lexicalBinding{}, false
+}
+
+func maySpillFunc(name string) bool {
+	switch name {
+	case "FILTER", "SORT", "SORTBY", "UNIQUE", "SEQUENCE", "TOCOL", "TOROW",
+		"VSTACK", "HSTACK", "TAKE", "DROP", "CHOOSECOLS", "CHOOSEROWS",
+		"TRANSPOSE", "FREQUENCY", "SPLIT", "TEXTSPLIT", "XLOOKUP",
+		"LET", "LAMBDA", "MAP", "REDUCE", "SCAN", "BYROW", "BYCOL", "MAKEARRAY":
+		return true
+	}
+	return false
+}
+
+func isArrayExprNode(n node) bool {
+	if _, ok := n.(rangeNode); ok {
+		return true
+	}
+	return maySpillNode(n)
+}
+
+func maySpillNode(n node) bool {
+	switch n := n.(type) {
+	case arrayLiteralNode, spillRefNode, invokeNode, identNode:
+		return true
+	case unaryNode:
+		return isArrayExprNode(n.x)
+	case percentNode:
+		return isArrayExprNode(n.x)
+	case binaryNode:
+		return isArrayExprNode(n.l) || isArrayExprNode(n.r)
+	case callNode:
+		if maySpillFunc(n.name) {
+			return true
+		}
+		switch n.name {
+		case "IF", "IFERROR", "IFNA", "IFS", "SWITCH", "CHOOSE":
+			for _, arg := range n.args {
+				if maySpillNode(arg) {
+					return true
+				}
+			}
+			return false
+		}
+		if _, known := functions[n.name]; !known {
+			return true
+		}
+		return false
+	}
+	return false
+}
+
+func (e *Evaluator) spillCandidates(sheet int) []Cell {
+	idx := e.index(sheet)
+	if idx.spillCandidatesReady {
+		return idx.spillCandidates
+	}
+	idx.spillCandidatesReady = true
+	if len(idx.formulas) == 0 {
+		return nil
+	}
+	for _, cell := range idx.formulas {
+		raw := idx.raw[packCellPos(cell)]
+		if !IsFormula(raw) {
+			continue
+		}
+		parsed := e.parseFormulaCached(raw[1:])
+		if parsed.err == nil && maySpillNode(parsed.root) {
+			idx.spillCandidates = append(idx.spillCandidates, cell)
+		}
+	}
+	return idx.spillCandidates
+}
+
+func (e *Evaluator) ensureSpillsUpTo(sheet, maxRow, maxCol int) {
+	cands := e.spillCandidates(sheet)
+	for _, cand := range cands {
+		if cand.Row > maxRow {
+			break
+		}
+		if cand.Col > maxCol {
+			continue
+		}
+		key := packCellKey(sheet, cand)
+		if _, done := e.values[key]; done {
+			continue
+		}
+		if _, act := e.active[key]; act {
+			continue
+		}
+		e.Value(sheet, cand)
+	}
+}
+
+func finalizeCellValue(v Value) Value {
+	if v.Kind == KindEmpty {
+		return Number(0)
+	}
+	return v
+}
+
+func (e *Evaluator) commitSpill(sheet int, anchor Cell, arr *arrayVal) Value {
+	sp := &e.spills[sheet]
+	anchorPos := packCellPos(anchor)
+	if arr.rows <= 0 || arr.cols <= 0 {
+		return Error(ErrCalc)
+	}
+	if anchor.Row+arr.rows > MaxRows || anchor.Col+arr.cols > MaxColumns {
+		if sp.spillErrs == nil {
+			sp.spillErrs = make(map[uint64]bool)
+		}
+		sp.spillErrs[anchorPos] = true
+		return Error(ErrSpill)
+	}
+	endRow := anchor.Row + arr.rows - 1
+	endCol := anchor.Col + arr.cols - 1
+
+	// Evaluate any earlier spill candidates in deterministic row-major order that
+	// could claim a cell inside this footprint, so collision resolution never
+	// depends on cell query order.
+	for _, cand := range e.spillCandidates(sheet) {
+		if cand.Row > anchor.Row || (cand.Row == anchor.Row && cand.Col >= anchor.Col) {
+			break
+		}
+		if cand.Row > endRow || cand.Col > endCol {
+			continue
+		}
+		ckey := packCellKey(sheet, cand)
+		if _, done := e.values[ckey]; done {
+			continue
+		}
+		if _, act := e.active[ckey]; act {
+			continue
+		}
+		e.Value(sheet, cand)
+	}
+
+	// Verify no target cell (excluding anchor) is obstructed by raw input or an
+	// existing active spill.
+	for dr := 0; dr < arr.rows; dr++ {
+		for dc := 0; dc < arr.cols; dc++ {
+			if dr == 0 && dc == 0 {
+				continue
+			}
+			target := Cell{Row: anchor.Row + dr, Col: anchor.Col + dc}
+			if e.rawCell(sheet, target) != "" {
+				if sp.spillErrs == nil {
+					sp.spillErrs = make(map[uint64]bool)
+				}
+				sp.spillErrs[anchorPos] = true
+				return Error(ErrSpill)
+			}
+			if sp.owners != nil {
+				if _, taken := sp.owners[packCellPos(target)]; taken {
+					if sp.spillErrs == nil {
+						sp.spillErrs = make(map[uint64]bool)
+					}
+					sp.spillErrs[anchorPos] = true
+					return Error(ErrSpill)
+				}
+			}
+		}
+	}
+
+	if sp.claims == nil {
+		sp.claims = make(map[uint64]Value)
+		sp.owners = make(map[uint64]Cell)
+		sp.regions = make(map[uint64]*spillRegion)
+	}
+	rng := Range{Start: anchor, End: Cell{Row: endRow, Col: endCol}}
+	sp.regions[anchorPos] = &spillRegion{anchor: anchor, rng: rng, arr: arr}
+	if endRow+1 > sp.maxRow {
+		sp.maxRow = endRow + 1
+	}
+	if endCol+1 > sp.maxCol {
+		sp.maxCol = endCol + 1
+	}
+	for dr := 0; dr < arr.rows; dr++ {
+		for dc := 0; dc < arr.cols; dc++ {
+			if dr == 0 && dc == 0 {
+				continue
+			}
+			target := Cell{Row: anchor.Row + dr, Col: anchor.Col + dc}
+			pos := packCellPos(target)
+			v := finalizeCellValue(arr.cells[dr*arr.cols+dc])
+			sp.claims[pos] = v
+			sp.owners[pos] = anchor
+			e.values[packCellKey(sheet, target)] = v
+		}
+	}
+	return finalizeCellValue(arr.cells[0])
+}
+
 // Value returns the evaluated value of a cell.
 func (e *Evaluator) Value(sheet int, cell Cell) Value {
 	key := packCellKey(sheet, cell)
@@ -144,6 +475,21 @@ func (e *Evaluator) Value(sheet int, cell Cell) Value {
 	}
 	raw := e.rawCell(sheet, cell)
 	if raw == "" {
+		sp := &e.spills[sheet]
+		pos := packCellPos(cell)
+		if sp.claims != nil {
+			if v, ok := sp.claims[pos]; ok {
+				return v
+			}
+		}
+		if len(e.spillCandidates(sheet)) > 0 {
+			e.ensureSpillsUpTo(sheet, cell.Row, cell.Col)
+			if sp.claims != nil {
+				if v, ok := sp.claims[pos]; ok {
+					return v
+				}
+			}
+		}
 		return Value{}
 	}
 	if !IsFormula(raw) {
@@ -157,7 +503,15 @@ func (e *Evaluator) Value(sheet int, cell Cell) Value {
 	}
 	e.active[key] = len(e.stack)
 	e.stack = append(e.stack, key)
-	value := e.formula(sheet, raw[1:])
+	prevCell, prevSheet, prevHas := e.currentCell, e.currentSheet, e.hasCurrentCell
+	prevEnv := e.env
+	e.currentCell = cell
+	e.currentSheet = sheet
+	e.hasCurrentCell = true
+	e.env = nil
+	value := e.formulaForCell(sheet, cell, raw[1:])
+	e.env = prevEnv
+	e.currentCell, e.currentSheet, e.hasCurrentCell = prevCell, prevSheet, prevHas
 	e.stack = e.stack[:len(e.stack)-1]
 	delete(e.active, key)
 	if len(e.cycle) > 0 && e.cycle[key] {
@@ -167,23 +521,61 @@ func (e *Evaluator) Value(sheet int, cell Cell) Value {
 	return value
 }
 
-// Formula evaluates formula text (without "=") in the context of a sheet.
-func (e *Evaluator) formula(sheet int, src string) Value {
-	parsed, ok := e.parsed[src]
-	if !ok {
-		root, err := ParseFormula(src)
-		parsed = parsedFormula{root, err}
-		e.parsed[src] = parsed
-	}
+func (e *Evaluator) formulaForCell(sheet int, cell Cell, src string) Value {
+	parsed := e.parseFormulaCached(src)
 	if parsed.err != nil {
 		return Error(ErrParse)
 	}
-	value := e.scalarOf(sheet, parsed.root)
-	if value.Kind == KindEmpty {
-		// A formula that reads an empty cell shows zero.
-		return Number(0)
+	op := e.eval(sheet, parsed.root)
+	key := packCellKey(sheet, cell)
+	if len(e.cycle) > 0 && e.cycle[key] {
+		return Error(ErrCycle)
 	}
-	return value
+	if op.lambda != nil {
+		return Error(ErrCalc)
+	}
+	if op.arr != nil {
+		if op.arr.rows == 0 || op.arr.cols == 0 {
+			return Error(ErrCalc)
+		}
+		if op.arr.rows == 1 && op.arr.cols == 1 {
+			return finalizeCellValue(op.arr.cells[0])
+		}
+		return e.commitSpill(sheet, cell, op.arr)
+	}
+	if op.isRange {
+		if op.rng.spill && (op.rng.rows() > 1 || op.rng.cols() > 1) {
+			arr, errVal := rangeToArray(e, op.rng)
+			if errVal != nil {
+				return *errVal
+			}
+			return e.commitSpill(sheet, cell, arr)
+		}
+		return finalizeCellValue(op.rng.scalar(e))
+	}
+	return finalizeCellValue(op.value)
+}
+
+// Formula evaluates formula text (without "=") in the context of a sheet.
+func (e *Evaluator) formula(sheet int, src string) Value {
+	parsed := e.parseFormulaCached(src)
+	if parsed.err != nil {
+		return Error(ErrParse)
+	}
+	op := e.eval(sheet, parsed.root)
+	if op.lambda != nil {
+		return Error(ErrCalc)
+	}
+	if op.arr != nil {
+		if len(op.arr.cells) == 0 {
+			return Error(ErrCalc)
+		}
+		return finalizeCellValue(op.arr.cells[0])
+	}
+	if op.isRange {
+		return finalizeCellValue(op.rng.scalar(e))
+	}
+	return finalizeCellValue(op.value)
 }
 
 // Evaluate computes a formula (without "=") against the workbook from a sheet.
@@ -211,6 +603,11 @@ func (e *Evaluator) index(sheet int) *sheetIndex {
 			a, b := index.cells[i], index.cells[j]
 			return a.Row < b.Row || a.Row == b.Row && a.Col < b.Col
 		})
+		for _, cell := range index.cells {
+			if IsFormula(index.raw[packCellPos(cell)]) {
+				index.formulas = append(index.formulas, cell)
+			}
+		}
 	}
 	return index
 }
@@ -232,17 +629,88 @@ func (idx *sheetIndex) rowSlice(startRow, endRow int) []Cell {
 	return cells[lo:hi]
 }
 
-// operand is an evaluated argument: a scalar value or a range.
+// operand is an evaluated argument: a scalar value, range, 2D array, or LAMBDA.
 type operand struct {
 	value   Value
 	isRange bool
 	rng     rangeRef
+	arr     *arrayVal
+	lambda  *lambdaVal
+	omitted bool
 }
 
 type rangeRef struct {
 	sheet int
 	r     Range
 	empty bool // a whole row or column range over an empty sheet
+	spill bool // originated from a # spill-range reference
+}
+
+func checkArrayBounds(rows, cols int) *Value {
+	if rows < 0 || cols < 0 {
+		err := Error(ErrCalc)
+		return &err
+	}
+	if rows > maxArrayDim || cols > maxArrayDim || int64(rows)*int64(cols) > maxArrayCells {
+		err := Error(ErrNum)
+		return &err
+	}
+	return nil
+}
+
+func arrayOperand(rows, cols int, cells []Value) operand {
+	return operand{arr: &arrayVal{rows: rows, cols: cols, cells: cells}}
+}
+
+func rangeToArray(e *Evaluator, r rangeRef) (*arrayVal, *Value) {
+	if r.empty {
+		return &arrayVal{rows: 0, cols: 0}, nil
+	}
+	rows, cols := r.rows(), r.cols()
+	if err := checkArrayBounds(rows, cols); err != nil {
+		return nil, err
+	}
+	cells := make([]Value, rows*cols)
+	r.eachCell(e, func(cell Cell, v Value) bool {
+		dr := cell.Row - r.r.Start.Row
+		dc := cell.Col - r.r.Start.Col
+		cells[dr*cols+dc] = v
+		return true
+	})
+	return &arrayVal{rows: rows, cols: cols, cells: cells}, nil
+}
+
+func operandToArray(e *Evaluator, op operand) (*arrayVal, *Value) {
+	if op.lambda != nil {
+		err := Error(ErrValue)
+		return nil, &err
+	}
+	if op.arr != nil {
+		return op.arr, nil
+	}
+	if op.isRange {
+		return rangeToArray(e, op.rng)
+	}
+	return &arrayVal{rows: 1, cols: 1, cells: []Value{op.value}}, nil
+}
+
+func operandToScalarCell(e *Evaluator, op operand) Value {
+	if op.lambda != nil {
+		return Error(ErrCalc)
+	}
+	if op.arr != nil {
+		if op.arr.rows == 1 && op.arr.cols == 1 {
+			return op.arr.cells[0]
+		}
+		return Error(ErrCalc)
+	}
+	if op.isRange {
+		if op.rng.rows() == 1 && op.rng.cols() == 1 {
+			return op.rng.at(e, 0, 0)
+		}
+		return Error(ErrCalc)
+	}
+	return op.value
 }
 
 func (r rangeRef) rows() int {
@@ -281,13 +749,52 @@ func (r rangeRef) eachCell(e *Evaluator, fn func(Cell, Value) bool) {
 	if r.r.Start == r.r.End {
 		if e.rawCell(r.sheet, r.r.Start) != "" {
 			fn(r.r.Start, e.Value(r.sheet, r.r.Start))
+			return
+		}
+		if len(e.spillCandidates(r.sheet)) > 0 {
+			if v := e.Value(r.sheet, r.r.Start); v.Kind != KindEmpty {
+				fn(r.r.Start, v)
+			}
 		}
 		return
 	}
+	if len(e.spillCandidates(r.sheet)) > 0 {
+		e.ensureSpillsUpTo(r.sheet, r.r.End.Row, r.r.End.Col)
+	}
 	index := e.index(r.sheet)
-	endRow := min(r.r.End.Row, index.rows-1)
-	endCol := min(r.r.End.Col, index.cols-1)
+	sp := &e.spills[r.sheet]
+	maxRows := max(index.rows, sp.maxRow)
+	maxCols := max(index.cols, sp.maxCol)
+	endRow := min(r.r.End.Row, maxRows-1)
+	endCol := min(r.r.End.Col, maxCols-1)
 	if endRow < r.r.Start.Row || endCol < r.r.Start.Col {
+		return
+	}
+	if len(sp.claims) > 0 {
+		var combined []Cell
+		span := index.rowSlice(r.r.Start.Row, endRow)
+		startCol := r.r.Start.Col
+		for _, cell := range span {
+			if cell.Col >= startCol && cell.Col <= endCol {
+				combined = append(combined, cell)
+			}
+		}
+		for pos := range sp.claims {
+			row := int(pos >> 16)
+			col := int(pos & 0xffff)
+			if row >= r.r.Start.Row && row <= endRow && col >= startCol && col <= endCol {
+				combined = append(combined, Cell{Row: row, Col: col})
+			}
+		}
+		sort.Slice(combined, func(i, j int) bool {
+			a, b := combined[i], combined[j]
+			return a.Row < b.Row || a.Row == b.Row && a.Col < b.Col
+		})
+		for _, cell := range combined {
+			if !fn(cell, e.Value(r.sheet, cell)) {
+				return
+			}
+		}
 		return
 	}
 	span := index.rowSlice(r.r.Start.Row, endRow)
@@ -359,12 +866,38 @@ func (e *Evaluator) eval(sheet int, n node) operand {
 		return scalar(Error(n.value))
 	case emptyNode:
 		return scalar(Value{})
+	case identNode:
+		if b, ok := e.lookupEnv(n.name); ok {
+			res := b.op
+			res.omitted = b.omitted
+			return res
+		}
+		return scalar(Error(ErrName))
 	case refNode:
 		target := e.resolveSheet(sheet, n.sheet, n.hasSheet)
 		if target < 0 {
 			return scalar(Error(ErrRef))
 		}
 		return operand{isRange: true, rng: rangeRef{sheet: target, r: Range{n.cell, n.cell}}}
+	case spillRefNode:
+		target := e.resolveSheet(sheet, n.sheet, n.hasSheet)
+		if target < 0 {
+			return scalar(Error(ErrRef))
+		}
+		if e.rawCell(target, n.cell) == "" {
+			return scalar(Error(ErrRef))
+		}
+		anchorVal := e.Value(target, n.cell)
+		if anchorVal.Kind == KindError && (anchorVal.Text == ErrSpill || anchorVal.Text == ErrCycle) {
+			return scalar(anchorVal)
+		}
+		sp := &e.spills[target]
+		if sp.regions != nil {
+			if reg, ok := sp.regions[packCellPos(n.cell)]; ok {
+				return operand{isRange: true, rng: rangeRef{sheet: target, r: reg.rng, spill: true}}
+			}
+		}
+		return operand{isRange: true, rng: rangeRef{sheet: target, r: Range{n.cell, n.cell}, spill: true}}
 	case rangeNode:
 		target := e.resolveSheet(sheet, n.sheet, n.hasSheet)
 		if target < 0 {
@@ -372,73 +905,233 @@ func (e *Evaluator) eval(sheet int, n node) operand {
 		}
 		r := n.rng
 		if n.whole {
+			if len(e.spillCandidates(target)) > 0 {
+				e.ensureSpillsUpTo(target, r.End.Row, r.End.Col)
+			}
 			index := e.index(target)
-			r.End.Row = min(r.End.Row, index.rows-1)
-			r.End.Col = min(r.End.Col, index.cols-1)
+			sp := &e.spills[target]
+			maxR := max(index.rows, sp.maxRow)
+			maxC := max(index.cols, sp.maxCol)
+			r.End.Row = min(r.End.Row, maxR-1)
+			r.End.Col = min(r.End.Col, maxC-1)
 			if r.End.Row < r.Start.Row || r.End.Col < r.Start.Col {
 				return operand{isRange: true, rng: rangeRef{sheet: target, r: n.rng, empty: true}}
 			}
 		}
 		return operand{isRange: true, rng: rangeRef{sheet: target, r: r}}
+	case arrayLiteralNode:
+		if err := checkArrayBounds(n.rows, n.cols); err != nil {
+			return scalar(*err)
+		}
+		cells := make([]Value, len(n.items))
+		for i, item := range n.items {
+			op := e.eval(sheet, item)
+			if op.lambda != nil {
+				return scalar(Error(ErrCalc))
+			}
+			if op.arr != nil {
+				if op.arr.rows == 1 && op.arr.cols == 1 {
+					cells[i] = op.arr.cells[0]
+				} else {
+					return scalar(Error(ErrValue))
+				}
+			} else if op.isRange {
+				cells[i] = op.rng.scalar(e)
+			} else {
+				cells[i] = op.value
+			}
+		}
+		return arrayOperand(n.rows, n.cols, cells)
 	case unaryNode:
-		v := e.scalarOf(sheet, n.x)
-		if v.Kind == KindError {
-			return scalar(v)
+		op := e.eval(sheet, n.x)
+		if op.lambda != nil {
+			return scalar(Error(ErrValue))
 		}
-		num, failure := toNumber(v)
-		if failure != nil {
-			return scalar(*failure)
+		if isMultiElement(op) {
+			arr, errVal := operandToArray(e, op)
+			if errVal != nil {
+				return scalar(*errVal)
+			}
+			if arr.rows == 0 || arr.cols == 0 {
+				return scalar(Error(ErrValue))
+			}
+			cells := make([]Value, len(arr.cells))
+			for i, v := range arr.cells {
+				cells[i] = evalUnaryScalar(n.op, v)
+			}
+			return arrayOperand(arr.rows, arr.cols, cells)
 		}
-		if n.op == "-" {
-			num = -num
-		}
-		return scalar(Number(num))
+		return scalar(evalUnaryScalar(n.op, e.extractScalar(op)))
 	case percentNode:
-		v := e.scalarOf(sheet, n.x)
-		num, failure := toNumber(v)
-		if v.Kind == KindError {
-			return scalar(v)
+		op := e.eval(sheet, n.x)
+		if op.lambda != nil {
+			return scalar(Error(ErrValue))
 		}
-		if failure != nil {
-			return scalar(*failure)
+		if isMultiElement(op) {
+			arr, errVal := operandToArray(e, op)
+			if errVal != nil {
+				return scalar(*errVal)
+			}
+			if arr.rows == 0 || arr.cols == 0 {
+				return scalar(Error(ErrValue))
+			}
+			cells := make([]Value, len(arr.cells))
+			for i, v := range arr.cells {
+				cells[i] = evalPercentScalar(v)
+			}
+			return arrayOperand(arr.rows, arr.cols, cells)
 		}
-		return scalar(Number(round15(num / 100)))
+		return scalar(evalPercentScalar(e.extractScalar(op)))
 	case binaryNode:
-		return scalar(e.binary(sheet, n))
+		return e.evalBinary(sheet, n)
 	case callNode:
-		fn, ok := functions[n.name]
-		if !ok {
-			return scalar(Error(ErrName))
+		if b, ok := e.lookupEnv(n.name); ok && b.op.lambda != nil {
+			return e.invokeLambda(sheet, b.op.lambda, n.args)
 		}
-		return fn(e, sheet, n.args)
+		if fn, ok := functions[normalizeFunctionName(n.name)]; ok {
+			return fn(e, sheet, n.args)
+		}
+		if b, ok := e.lookupEnv(n.name); ok {
+			if !b.op.isRange && b.op.arr == nil && b.op.value.Kind == KindError {
+				return b.op
+			}
+			return scalar(Error(ErrValue))
+		}
+		return scalar(Error(ErrName))
+	case invokeNode:
+		callee := e.eval(sheet, n.callee)
+		if callee.lambda != nil {
+			return e.invokeLambda(sheet, callee.lambda, n.args)
+		}
+		if !callee.isRange && callee.arr == nil && callee.value.Kind == KindError {
+			return callee
+		}
+		return scalar(Error(ErrValue))
 	}
 	return scalar(Error(ErrValue))
 }
 
-// scalarOf evaluates a node to one value.
-func (e *Evaluator) scalarOf(sheet int, n node) Value {
-	result := e.eval(sheet, n)
-	if result.isRange {
-		return result.rng.scalar(e)
+func isMultiElement(op operand) bool {
+	if op.arr != nil {
+		return true
 	}
-	return result.value
+	if op.isRange {
+		return op.rng.empty || op.rng.rows() > 1 || op.rng.cols() > 1
+	}
+	return false
 }
 
-func (e *Evaluator) binary(sheet int, n binaryNode) Value {
-	a := e.scalarOf(sheet, n.l)
-	b := e.scalarOf(sheet, n.r)
+func (e *Evaluator) extractScalar(op operand) Value {
+	if op.lambda != nil {
+		return Error(ErrCalc)
+	}
+	if op.arr != nil {
+		if op.arr.rows == 1 && op.arr.cols == 1 {
+			return op.arr.cells[0]
+		}
+		return Error(ErrValue)
+	}
+	if op.isRange {
+		return op.rng.scalar(e)
+	}
+	return op.value
+}
+
+// scalarOf evaluates a node to one value.
+func (e *Evaluator) scalarOf(sheet int, n node) Value {
+	return e.extractScalar(e.eval(sheet, n))
+}
+
+func evalUnaryScalar(op string, v Value) Value {
+	if v.Kind == KindError {
+		return v
+	}
+	num, failure := toNumber(v)
+	if failure != nil {
+		return *failure
+	}
+	if op == "-" {
+		num = -num
+	}
+	return Number(num)
+}
+
+func evalPercentScalar(v Value) Value {
+	if v.Kind == KindError {
+		return v
+	}
+	num, failure := toNumber(v)
+	if failure != nil {
+		return *failure
+	}
+	return Number(round15(num / 100))
+}
+
+func (e *Evaluator) evalBinary(sheet int, n binaryNode) operand {
+	left := e.eval(sheet, n.l)
+	right := e.eval(sheet, n.r)
+	if left.lambda != nil || right.lambda != nil {
+		return scalar(Error(ErrValue))
+	}
+	if !isMultiElement(left) && !isMultiElement(right) {
+		return scalar(evalBinaryScalar(n.op, e.extractScalar(left), e.extractScalar(right)))
+	}
+	la, errVal := operandToArray(e, left)
+	if errVal != nil {
+		return scalar(*errVal)
+	}
+	ra, errVal := operandToArray(e, right)
+	if errVal != nil {
+		return scalar(*errVal)
+	}
+	if la.rows == 0 || la.cols == 0 || ra.rows == 0 || ra.cols == 0 {
+		return scalar(Error(ErrValue))
+	}
+	outRows := max(la.rows, ra.rows)
+	outCols := max(la.cols, ra.cols)
+	if err := checkArrayBounds(outRows, outCols); err != nil {
+		return scalar(*err)
+	}
+	cells := make([]Value, outRows*outCols)
+	for r := 0; r < outRows; r++ {
+		lr, lRowOk := broadcastIdx(r, la.rows)
+		rr, rRowOk := broadcastIdx(r, ra.rows)
+		for c := 0; c < outCols; c++ {
+			lc, lColOk := broadcastIdx(c, la.cols)
+			rc, rColOk := broadcastIdx(c, ra.cols)
+			if !lRowOk || !lColOk || !rRowOk || !rColOk {
+				cells[r*outCols+c] = Error(ErrNA)
+				continue
+			}
+			cells[r*outCols+c] = evalBinaryScalar(n.op, la.cells[lr*la.cols+lc], ra.cells[rr*ra.cols+rc])
+		}
+	}
+	return arrayOperand(outRows, outCols, cells)
+}
+
+func broadcastIdx(idx, dim int) (int, bool) {
+	if dim == 1 {
+		return 0, true
+	}
+	if idx < dim {
+		return idx, true
+	}
+	return 0, false
+}
+
+func evalBinaryScalar(op string, a, b Value) Value {
 	if a.Kind == KindError {
 		return a
 	}
 	if b.Kind == KindError {
 		return b
 	}
-	switch n.op {
+	switch op {
 	case "&":
 		return Text(a.String() + b.String())
 	case "=", "<>", "<", ">", "<=", ">=":
 		c := compareValues(a, b)
-		switch n.op {
+		switch op {
 		case "=":
 			return Bool(c == 0)
 		case "<>":
@@ -461,7 +1154,7 @@ func (e *Evaluator) binary(sheet int, n binaryNode) Value {
 	if failure != nil {
 		return *failure
 	}
-	switch n.op {
+	switch op {
 	case "+":
 		return numberResult(x + y)
 	case "-":
@@ -482,12 +1175,17 @@ func (e *Evaluator) binary(sheet int, n binaryNode) Value {
 	return Error(ErrValue)
 }
 
-// EvaluateSheet returns the evaluated values of every non-empty cell of a
-// sheet, keyed by A1 reference.
+// EvaluateSheet returns the evaluated values of every non-empty and spilled
+// cell of a sheet, keyed by A1 reference.
 func (e *Evaluator) EvaluateSheet(sheet int) map[string]Value {
 	result := map[string]Value{}
 	for _, cell := range e.index(sheet).cells {
 		result[cell.String()] = e.Value(sheet, cell)
+	}
+	sp := &e.spills[sheet]
+	for pos, v := range sp.claims {
+		cell := Cell{Row: int(pos >> 16), Col: int(pos & 0xffff)}
+		result[cell.String()] = v
 	}
 	return result
 }

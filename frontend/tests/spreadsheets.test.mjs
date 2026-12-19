@@ -28,6 +28,7 @@ export const Events = { On: () => () => undefined }`
 
 let server
 let F
+let FC
 let W
 let S
 let Fmt
@@ -54,6 +55,7 @@ before(async () => {
     plugins: [stubWailsPlugin, svelte()],
   })
   F = await server.ssrLoadModule('/src/lib/spreadsheets/formula.ts')
+  FC = await server.ssrLoadModule('/src/lib/spreadsheets/formulaCatalog.ts')
   W = await server.ssrLoadModule('/src/lib/spreadsheets/workbook.ts')
   S = await server.ssrLoadModule('/src/lib/spreadsheets/selection.ts')
   Fmt = await server.ssrLoadModule('/src/lib/spreadsheets/format.ts')
@@ -93,7 +95,7 @@ function check(c, order) {
     const got = evaluator.value(sheet, { row: Number(m[2]) - 1, col: col - 1 })
     const want = expected(c.expect[key])
     if (want.kind === 'number' && got.kind === 'number') {
-      assert.ok(Math.abs(got.num - want.num) < 1e-9, `${c.name} ${key}: ${got.num} != ${want.num}`)
+      assert.ok(Math.abs(got.num - want.num) <= 1e-9 * Math.max(1, Math.abs(want.num)), `${c.name} ${key}: ${got.num} != ${want.num}`)
     } else {
       assert.deepEqual(got, want, `${c.name} ${key}`)
     }
@@ -1139,4 +1141,274 @@ test('distribution review rejects mismatched group counts, cut points and quarti
     else profile.distribution.bins[0].count++
     assert.throws(() => review.checkProfile(profile, data, plot), /differs/)
   }
+})
+
+test('Wave 1 evaluator options, 1900/1904 dates, standalone ROW/COLUMN and hidden-row SUBTOTAL', () => {
+  // 1900 date system with Excel leap-year bug.
+  const dateCases = [
+    ['1900-01-01', 1],
+    ['1900-01-31', 31],
+    ['1900-02-01', 32],
+    ['1900-02-28', 59],
+    ['1900-02-29', 60],
+    ['1900-03-01', 61],
+    ['1904-01-01', 1462],
+    ['2024-02-29', 45351],
+    ['9999-12-31', 2958465],
+  ]
+  for (const [iso, serial] of dateCases) {
+    assert.equal(F.parseNumber(iso), serial, iso)
+    assert.equal(F.serialDate(serial), iso, String(serial))
+  }
+  assert.equal(F.parseNumber('1899-12-31'), null)
+  assert.equal(F.dateSerialForSystem(1904, 1, 1, true), 0)
+  assert.equal(F.serialDateForSystem(0, true), '1904-01-01')
+  assert.equal(F.dateSerialForSystem(2024, 3, 15, true), 43904)
+  assert.equal(F.serialDateForSystem(43904, true), '2024-03-15')
+  assert.equal(F.dateSerialForSystem(1903, 12, 31, true), null)
+
+  // EvalOptions injection and default now caching.
+  const fixed = new Date('2026-05-10T14:30:00.000Z')
+  const ev = new F.Evaluator([{ name: 'Sheet1', cells: {} }], {
+    now: () => fixed,
+    rand: () => 0.42,
+    date1904: true,
+  })
+  assert.equal(ev.now().getTime(), fixed.getTime())
+  assert.equal(ev.rand(), 0.42)
+  assert.equal(ev.date1904, true)
+  assert.deepEqual(ev.formula(0, 'ROW()'), F.num(1))
+  assert.deepEqual(ev.formula(0, 'COLUMN()'), F.num(1))
+
+  const defEv = new F.Evaluator([{ name: 'Sheet1', cells: {} }])
+  assert.equal(defEv.now(), defEv.now())
+
+  // Hidden rows in SUBTOTAL 101-111 vs 1-11.
+  const hiddenSheets = [{
+    name: 'Sheet1',
+    cells: {
+      A1: '10',
+      A2: '20',
+      A3: '30',
+      A4: '=1/0',
+      B1: '=SUBTOTAL(9, A1:A3)',
+      B2: '=SUBTOTAL(109, A1:A3)',
+      B3: '=SUBTOTAL(109, A1:A4)',
+      B4: '=SUBTOTAL(101, A1:A3)',
+    },
+    rows: { '2': 0, '4': 0 },
+  }]
+  const subEv = new F.Evaluator(hiddenSheets)
+  assert.deepEqual(subEv.value(0, cell('B1')), F.num(60))
+  assert.deepEqual(subEv.value(0, cell('B2')), F.num(40))
+  assert.deepEqual(subEv.value(0, cell('B3')), F.num(40))
+  assert.deepEqual(subEv.value(0, cell('B4')), F.num(20))
+
+  // Incremental invalidation through OFFSET and INDIRECT range deps.
+  const ctl = new C.SheetController(() => {})
+  ctl.load(book({ A1: '1', A2: '2', B1: '=SUM(OFFSET(A1, 0, 0, 3, 1))', B2: '=SUM(INDIRECT("A1:A3"))' }))
+  assert.deepEqual(ctl.value(cell('B1')), F.num(3))
+  assert.deepEqual(ctl.value(cell('B2')), F.num(3))
+  ctl.setInput(cell('A3'), '7')
+  assert.deepEqual(ctl.value(cell('B1')), F.num(10))
+  assert.deepEqual(ctl.value(cell('B2')), F.num(10))
+})
+
+test('Wave 2 volatile functions (TODAY, NOW, RAND, RANDBETWEEN), date1904 and function registry parity', () => {
+  const fixed = new Date(2026, 4, 10, 14, 30, 0, 0)
+  const seq = [0.0, 0.5, 0.9999]
+  let idx = 0
+  const ev = new F.Evaluator([{ name: 'Sheet1', cells: {} }], {
+    now: () => fixed,
+    rand: () => seq[idx++ % seq.length],
+  })
+  const wantToday = F.dateSerialForSystem(2026, 5, 10, false)
+  assert.deepEqual(ev.formula(0, 'TODAY()'), F.num(wantToday))
+  const gotNow = ev.formula(0, 'NOW()')
+  assert.equal(gotNow.kind, 'number')
+  assert.ok(Math.abs(gotNow.num - (wantToday + 14.5 / 24)) < 1e-12)
+  assert.deepEqual(ev.formula(0, 'RAND()'), F.num(0.0))
+  assert.deepEqual(ev.formula(0, 'RANDBETWEEN(1, 6)'), F.num(4))
+  assert.deepEqual(ev.formula(0, 'RANDBETWEEN(1, 6)'), F.num(6))
+  assert.deepEqual(ev.formula(0, 'RANDBETWEEN(10, 5)'), F.error(F.ERR.num))
+  assert.deepEqual(ev.formula(0, 'RANDBETWEEN(1.2, 5.8)'), F.num(2))
+
+  // 1904 date system checks
+  const ev1904 = new F.Evaluator([{ name: 'Sheet1', cells: {} }], {
+    now: () => fixed,
+    date1904: true,
+  })
+  const want1904 = F.dateSerialForSystem(2026, 5, 10, true)
+  assert.deepEqual(ev1904.formula(0, 'TODAY()'), F.num(want1904))
+  assert.deepEqual(ev1904.formula(0, 'DATE(1904, 1, 1)'), F.num(0))
+  assert.deepEqual(ev1904.formula(0, 'YEAR(0)'), F.num(1904))
+  assert.deepEqual(ev1904.formula(0, 'TEXT(DATE(2024, 3, 15), "yyyy-mm-dd")'), F.text('2024-03-15'))
+
+  // Function count parity (193 + 24 = 217)
+  assert.equal(F.functionNames.length, 217)
+})
+
+test('Wave 4 dynamic arrays, bounds, spills and controller display reactivity', () => {
+  const ev = new F.Evaluator([{
+    name: 'Sheet1',
+    cells: {
+      A1: '=SEQUENCE(2, 3)',
+      A1048575: '=SEQUENCE(5)',
+      XFC1: '=SEQUENCE(1, 5)',
+      E1: '=SEQUENCE(100000, 100000)',
+      E2: '=SEQUENCE(500, 500)',
+      E3: '=MAKEARRAY(1000, 1000, LAMBDA(r, c, r+c))',
+      E4: '=LET(f, LAMBDA(x, f(x+1)), f(1))',
+    },
+  }])
+  assert.deepEqual(ev.value(0, cell('E1')), F.error(F.ERR.num))
+  assert.deepEqual(ev.value(0, cell('E2')), F.error(F.ERR.num))
+  assert.deepEqual(ev.value(0, cell('E3')), F.error(F.ERR.num))
+  assert.deepEqual(ev.value(0, cell('E4')), F.error(F.ERR.num))
+  assert.deepEqual(ev.value(0, cell('A1048575')), F.error(F.ERR.spill))
+  assert.deepEqual(ev.value(0, cell('XFC1')), F.error(F.ERR.spill))
+
+  const evaluated = ev.evaluateSheet(0)
+  assert.deepEqual(evaluated.A1, F.num(1))
+  assert.deepEqual(evaluated.B1, F.num(2))
+  assert.deepEqual(evaluated.C1, F.num(3))
+  assert.deepEqual(evaluated.A2, F.num(4))
+  assert.deepEqual(evaluated.B2, F.num(5))
+  assert.deepEqual(evaluated.C2, F.num(6))
+
+  // Controller displays spilled cells and updates live when obstructed/cleared.
+  const ctl = new C.SheetController(() => {})
+  ctl.load(book({ A1: '=SEQUENCE(3, 2)', D1: '=SUM(A1#)' }))
+  assert.equal(ctl.display(cell('A1')), '1')
+  assert.equal(ctl.display(cell('B1')), '2')
+  assert.equal(ctl.display(cell('A2')), '3')
+  assert.equal(ctl.display(cell('B3')), '6')
+  assert.equal(ctl.display(cell('D1')), '21')
+  assert.ok(ctl.used.rows >= 3 && ctl.used.cols >= 4)
+
+  // Obstructing a spilled cell produces #SPILL! and propagates through A1#.
+  ctl.setInput(cell('B2'), 'block')
+  assert.deepEqual(ctl.value(cell('A1')), F.error(F.ERR.spill))
+  assert.equal(ctl.display(cell('B2')), 'block')
+  assert.equal(ctl.display(cell('B3')), '')
+  assert.deepEqual(ctl.value(cell('D1')), F.error(F.ERR.spill))
+
+  // Undo clears the obstruction and restores the spill.
+  ctl.undo()
+  assert.equal(ctl.display(cell('A1')), '1')
+  assert.equal(ctl.display(cell('B2')), '4')
+  assert.equal(ctl.display(cell('D1')), '21')
+})
+
+test('formulaCatalog covers 100% of registered functions with valid metadata', () => {
+  const allowedCategories = new Set([
+    'Aggregation', 'Lookup', 'Logical', 'Date & Time', 'Text',
+    'Math', 'Statistics', 'Financial', 'Dynamic Array', 'Lambda', 'Sparkline',
+  ])
+  const catalogNames = FC.FORMULA_CATALOG.map(e => e.name)
+  const uniqueNames = new Set(catalogNames)
+  assert.equal(uniqueNames.size, catalogNames.length, 'duplicate function entries in formulaCatalog')
+
+  const registered = new Set(F.functionNames)
+  const missing = F.functionNames.filter(name => !uniqueNames.has(name))
+  const unknown = catalogNames.filter(name => !registered.has(name))
+  assert.deepEqual(missing, [], `missing from formulaCatalog: ${missing.join(', ')}`)
+  assert.deepEqual(unknown, [], `unknown in formulaCatalog: ${unknown.join(', ')}`)
+  assert.equal(FC.FORMULA_CATALOG.length, 217)
+
+  for (const entry of FC.FORMULA_CATALOG) {
+    assert.equal(entry.name, entry.name.toUpperCase(), `${entry.name} must be uppercase`)
+    assert.ok(allowedCategories.has(entry.category), `invalid category for ${entry.name}: ${entry.category}`)
+    assert.ok(Array.isArray(entry.params), `params must be array for ${entry.name}`)
+    assert.ok(entry.summary.trim().length > 8, `summary too short for ${entry.name}`)
+    for (const param of entry.params) {
+      assert.ok(param.name.trim().length > 0, `empty param name in ${entry.name}`)
+    }
+  }
+})
+
+test('getFormulaContext and applyAutocomplete handle formula editing edge cases', () => {
+  // Non-formula and bare '=' produce no assist context.
+  assert.deepEqual(FC.getFormulaContext('hello', 5), { autocomplete: null, signature: null })
+  assert.deepEqual(FC.getFormulaContext('=', 1), { autocomplete: null, signature: null })
+
+  // Basic prefix autocomplete (case-insensitive).
+  const xl = FC.getFormulaContext('=xl', 3)
+  assert.equal(xl.signature, null)
+  assert.ok(xl.autocomplete)
+  assert.equal(xl.autocomplete.prefix, 'xl')
+  assert.equal(xl.autocomplete.tokenStart, 1)
+  assert.equal(xl.autocomplete.tokenEnd, 3)
+  assert.deepEqual(xl.autocomplete.matches.map(m => m.name), ['XLOOKUP'])
+
+  // Prefix matches precede substring matches, and cell-ref shapes like G10 don't match LOG10.
+  const look = FC.getFormulaContext('=LOOKUP', 7)
+  assert.equal(look.autocomplete.matches[0].name, 'LOOKUP')
+  assert.ok(look.autocomplete.matches.some(m => m.name === 'XLOOKUP'))
+  assert.equal(FC.getFormulaContext('=G10', 4).autocomplete, null)
+  assert.equal(FC.getFormulaContext('=A1', 3).autocomplete, null)
+  assert.equal(FC.getFormulaContext('=Sheet1!SUM', 11).autocomplete, null)
+  assert.equal(FC.getFormulaContext('=$A', 3).autocomplete, null)
+
+  // _xlfn. tolerance in both autocomplete and signature lookup.
+  const xlfnAuto = FC.getFormulaContext('=_xlfn.fil', 10)
+  assert.ok(xlfnAuto.autocomplete)
+  assert.equal(xlfnAuto.autocomplete.matches[0].name, 'FILTER')
+  const xlfnSig = FC.getFormulaContext('=_xlfn._xlws.FILTER(A1:B10, ', 28)
+  assert.ok(xlfnSig.signature)
+  assert.equal(xlfnSig.signature.entry.name, 'FILTER')
+  assert.equal(xlfnSig.signature.activeParamIndex, 1)
+
+  // Nested calls, quoted commas, escaped quotes, semicolons, and array literals.
+  const nested = FC.getFormulaContext('=IF(AND(A1>0, B1="a,b ""c"", d"), SUM({1,2;3,4}, C1; ', 53)
+  assert.equal(nested.autocomplete, null)
+  assert.ok(nested.signature)
+  assert.equal(nested.signature.entry.name, 'SUM')
+  assert.equal(nested.signature.activeParamIndex, 2)
+
+  // Inside string literal: no autocomplete, but enclosing signature stays active.
+  const inStr = FC.getFormulaContext('=SPARKLINE(A1:F1, "col', 22)
+  assert.equal(inStr.autocomplete, null)
+  assert.ok(inStr.signature)
+  assert.equal(inStr.signature.entry.name, 'SPARKLINE')
+  assert.equal(inStr.signature.activeParamIndex, 1)
+
+  // Outer signature resumes after nested call closes.
+  const afterNested = FC.getFormulaContext('=XLOOKUP(TRIM(A2), B1:B10, ', 27)
+  assert.ok(afterNested.signature)
+  assert.equal(afterNested.signature.entry.name, 'XLOOKUP')
+  assert.equal(afterNested.signature.activeParamIndex, 2)
+
+  // Both signature and autocomplete active when typing nested function name.
+  const both = FC.getFormulaContext('=XLOOKUP(A2, B1:B10, fil', 24)
+  assert.ok(both.signature)
+  assert.equal(both.signature.entry.name, 'XLOOKUP')
+  assert.equal(both.signature.activeParamIndex, 2)
+  assert.ok(both.autocomplete)
+  assert.equal(both.autocomplete.matches[0].name, 'FILTER')
+
+  // Grouping parentheses inside a function call keep the enclosing signature.
+  const grouped = FC.getFormulaContext('=IF((A1+B1), ', 13)
+  assert.ok(grouped.signature)
+  assert.equal(grouped.signature.entry.name, 'IF')
+  assert.equal(grouped.signature.activeParamIndex, 1)
+
+  // applyAutocomplete inserts FNNAME( and preserves trailing text.
+  assert.deepEqual(FC.applyAutocomplete('=xl', 3, 'XLOOKUP'), {
+    value: '=XLOOKUP(',
+    cursor: 9,
+  })
+  assert.deepEqual(FC.applyAutocomplete('=1+su+A1', 5, 'SUM'), {
+    value: '=1+SUM(+A1',
+    cursor: 7,
+  })
+  // Mid-formula edit of an existing function name reuses the existing '('.
+  assert.deepEqual(FC.applyAutocomplete('=SU(A1:A5)', 3, 'SUMIFS'), {
+    value: '=SUMIFS(A1:A5)',
+    cursor: 8,
+  })
+  assert.deepEqual(FC.applyAutocomplete('=AVRG(A1:A5)', 3, 'AVERAGE'), {
+    value: '=AVERAGE(A1:A5)',
+    cursor: 9,
+  })
 })

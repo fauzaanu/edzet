@@ -44,3 +44,23 @@ See [Importing files](IMPORTS.md) for format support, platform dependencies, fid
 
 - **Page & Styles** picks English (Source Serif 4), Dhivehi (Faruma body, MV Waheed headings), Automatic (from doc direction/text; leaves profile-less files untouched), or a saved custom profile (copied per doc so library edits never alter existing docs; defaults/named styles layer over profile; direct formatting wins).
 - Agents inspect via `edzet_get_document_blocks`, patch via `edzet_update_document_layout` (`{"profile":"dhivehi"}`, `{"profile":"english"}`, custom `{id, name, defaults, styles}`, or `{"profile":null}` for Automatic), and override blocks via `edzet_edit_document_blocks`. Profiles live in `edzet_layout`, never retired style tables.
+
+## Spreadsheets & formulas
+
+- `internal/spreadsheets` (Go) and `frontend/src/lib/spreadsheets` (TS) share one formula engine, kept in lockstep against `internal/spreadsheets/testdata/formulas.json`.
+- **217 supported functions (Tier 1/2/3):**
+  - *Aggregation & Criteria (17):* `SUM`, `AVERAGE`, `MIN`, `MAX`, `COUNT`, `COUNTA`, `COUNTBLANK`, `COUNTIF`, `COUNTIFS`, `SUMIF`, `SUMIFS`, `AVERAGEIF`, `AVERAGEIFS`, `MINIFS`, `MAXIFS`, `SUMPRODUCT`, `SUBTOTAL`.
+  - *Lookup & Reference (15):* `VLOOKUP`, `HLOOKUP`, `XLOOKUP`, `LOOKUP`, `INDEX`, `MATCH`, `XMATCH`, `CHOOSE`, `ROW`, `COLUMN`, `ROWS`, `COLUMNS`, `OFFSET`, `INDIRECT`, `ADDRESS`.
+  - *Logical & Information (18):* `IF`, `IFS`, `SWITCH`, `AND`, `OR`, `XOR`, `NOT`, `IFERROR`, `IFNA`, `ISBLANK`, `ISNUMBER`, `ISTEXT`, `ISLOGICAL`, `ISERROR`, `ISNA`, `ISERR`, `ERROR.TYPE`, `NA`.
+  - *Date & Time (24):* `DATE`, `DATEVALUE`, `TIME`, `TIMEVALUE`, `TODAY`, `NOW`, `YEAR`, `MONTH`, `DAY`, `HOUR`, `MINUTE`, `SECOND`, `WEEKDAY`, `ISOWEEKNUM`, `WEEKNUM`, `EDATE`, `EOMONTH`, `DATEDIF`, `DAYS`, `NETWORKDAYS`, `NETWORKDAYS.INTL`, `WORKDAY`, `WORKDAY.INTL`, `YEARFRAC`.
+  - *Text & Regex (31):* `CONCAT`, `TEXTJOIN`, `TEXT`, `VALUE`, `NUMBERVALUE`, `LEN`, `TRIM`, `CLEAN`, `LEFT`, `RIGHT`, `MID`, `LOWER`, `UPPER`, `PROPER`, `FIND`, `SEARCH`, `SUBSTITUTE`, `REPLACE`, `REPT`, `SPLIT`, `TEXTSPLIT`, `TEXTBEFORE`, `TEXTAFTER`, `EXACT`, `CHAR`, `CODE`, `UNICODE`, `UNICHAR`, `REGEXMATCH`, `REGEXEXTRACT`, `REGEXREPLACE`.
+  - *Math & Trig (32):* `ABS`, `ROUND`, `ROUNDUP`, `ROUNDDOWN`, `INT`, `TRUNC`, `MOD`, `POWER`, `SQRT`, `SIGN`, `CEILING`, `FLOOR`, `MROUND`, `PI`, `EXP`, `LN`, `LOG`, `LOG10`, `RAND`, `RANDBETWEEN`, `PRODUCT`, `QUOTIENT`, `GCD`, `LCM`, `FACT`, `COMBIN`, `PERMUT`, `SIN`, `COS`, `TAN`, `RADIANS`, `DEGREES`.
+  - *Statistics & Distributions (38):* `MEDIAN`, `MODE`, `MODE.SNGL`, `STDEV`, `STDEV.S`, `STDEVP`, `STDEV.P`, `VAR`, `VAR.S`, `VARP`, `VAR.P`, `PERCENTILE`, `PERCENTILE.INC`, `PERCENTILE.EXC`, `QUARTILE`, `QUARTILE.INC`, `QUARTILE.EXC`, `PERCENTRANK`, `PERCENTRANK.INC`, `RANK`, `RANK.EQ`, `RANK.AVG`, `LARGE`, `SMALL`, `CORREL`, `RSQ`, `SLOPE`, `INTERCEPT`, `FORECAST`, `FORECAST.LINEAR`, `NORM.DIST`, `NORM.INV`, `NORM.S.DIST`, `NORM.S.INV`, `T.DIST`, `T.INV`, `CHISQ.DIST`, `CONFIDENCE.NORM`.
+  - *Financial (17):* `PMT`, `IPMT`, `PPMT`, `PV`, `FV`, `NPER`, `RATE`, `NPV`, `XNPV`, `IRR`, `XIRR`, `MIRR`, `SLN`, `DB`, `DDB`, `EFFECT`, `NOMINAL`.
+  - *Dynamic Arrays (15):* `FILTER`, `SORT`, `SORTBY`, `UNIQUE`, `SEQUENCE`, `TOCOL`, `TOROW`, `VSTACK`, `HSTACK`, `TAKE`, `DROP`, `CHOOSECOLS`, `CHOOSEROWS`, `TRANSPOSE`, `FREQUENCY`.
+  - *Lambda & Functional (9):* `LET`, `LAMBDA`, `ISOMITTED`, `MAP`, `REDUCE`, `SCAN`, `BYROW`, `BYCOL`, `MAKEARRAY`.
+  - *Sparkline (1):* `SPARKLINE`.
+- **Dynamic arrays & spills:** Array-returning formulas automatically spill into adjacent empty cells, support `#` spill-range references (e.g., `=SUM(A2#)`), emit `#SPILL!` when obstructed or out of sheet bounds, and enforce bounded array sizes and lambda recursion depth (`#NUM!`).
+- **Deterministic volatile evaluation:** Evaluators accept injectable clock (`now`) and PRNG (`rand`) hooks so `TODAY`, `NOW`, `RAND`, and `RANDBETWEEN` are deterministic in tests and reproducible recalculations.
+- **XLSX compatibility:** Importer strips Excel `_xlfn.` / `_xlfn._xlws.` prefixes and normalizes them on evaluation; exporter re-emits `_xlfn.` / `_xlfn._xlws.` prefixes for modern functions and preserves both 1900 (including Lotus 1-2-3 leap-day serial 60) and 1904 (`date1904`) workbook date systems.
+- **Formula bar assist:** `formulaCatalog.ts` and `FormulaAssist.svelte` provide 1:1 autocomplete and live parameter signature hints for all 217 functions in both light/dark themes and LTR/RTL sheets.

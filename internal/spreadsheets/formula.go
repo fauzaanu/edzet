@@ -29,11 +29,26 @@ const (
 	ErrRef   = "#REF!"
 	ErrValue = "#VALUE!"
 	ErrNum   = "#NUM!"
+	ErrNull  = "#NULL!"
+	ErrSpill = "#SPILL!"
+	ErrCalc  = "#CALC!"
 	ErrCycle = "#CYCLE!"
 	ErrParse = "#ERROR!"
 )
 
-var errorValues = []string{ErrDiv0, ErrNA, ErrName, ErrRef, ErrValue, ErrNum, ErrCycle, ErrParse}
+var errorValues = []string{ErrDiv0, ErrNA, ErrName, ErrRef, ErrValue, ErrNum, ErrNull, ErrSpill, ErrCalc, ErrCycle, ErrParse}
+
+// normalizeFunctionName canonicalizes a formula function name to uppercase and
+// strips Excel's _xlfn. / _xlfn._xlws. / _xlfn.xlws. compatibility prefixes.
+func normalizeFunctionName(name string) string {
+	upper := strings.ToUpper(name)
+	for _, prefix := range []string{"_XLFN._XLWS.", "_XLFN.XLWS.", "_XLFN."} {
+		if rest, ok := strings.CutPrefix(upper, prefix); ok {
+			return rest
+		}
+	}
+	return upper
+}
 
 // IsErrorValue reports whether text is one of the error values.
 func IsErrorValue(text string) bool {
@@ -56,8 +71,12 @@ const (
 	tokOp
 	tokLParen
 	tokRParen
+	tokLBrace
+	tokRBrace
 	tokComma
+	tokSemicolon
 	tokColon
+	tokHash
 	tokEnd
 )
 
@@ -147,11 +166,13 @@ func tokenize(src string) ([]token, error) {
 					break
 				}
 			}
-			if matched == "" {
-				return nil, fmt.Errorf("unknown error value")
+			if matched != "" {
+				tokens = append(tokens, token{kind: tokError, text: matched})
+				i += len(matched)
+			} else {
+				tokens = append(tokens, token{kind: tokHash, text: "#", start: i, end: i + 1})
+				i++
 			}
-			tokens = append(tokens, token{kind: tokError, text: matched})
-			i += len(matched)
 		case isIdentStart(c):
 			j := i
 			for j < len(src) && isIdentPart(src[j]) {
@@ -170,8 +191,17 @@ func tokenize(src string) ([]token, error) {
 		case c == ')':
 			tokens = append(tokens, token{kind: tokRParen, text: ")"})
 			i++
-		case c == ',' || c == ';':
+		case c == '{':
+			tokens = append(tokens, token{kind: tokLBrace, text: "{"})
+			i++
+		case c == '}':
+			tokens = append(tokens, token{kind: tokRBrace, text: "}"})
+			i++
+		case c == ',':
 			tokens = append(tokens, token{kind: tokComma, text: ","})
+			i++
+		case c == ';':
+			tokens = append(tokens, token{kind: tokSemicolon, text: ";"})
 			i++
 		case c == ':':
 			tokens = append(tokens, token{kind: tokColon, text: ":"})
@@ -223,11 +253,17 @@ type (
 	boolNode  struct{ value bool }
 	errNode   struct{ value string }
 	emptyNode struct{}
+	identNode struct{ name string }
 	refNode   struct {
 		sheet          string
 		hasSheet       bool
 		cell           Cell
 		absCol, absRow bool
+	}
+	spillRefNode struct {
+		sheet    string
+		hasSheet bool
+		cell     Cell
 	}
 	rangeNode struct {
 		sheet    string
@@ -236,6 +272,10 @@ type (
 		// whole marks whole-column or whole-row ranges, which are clipped to
 		// the used extent of the sheet.
 		whole bool
+	}
+	arrayLiteralNode struct {
+		rows, cols int
+		items      []node
 	}
 	unaryNode struct {
 		op string
@@ -249,6 +289,10 @@ type (
 	callNode    struct {
 		name string
 		args []node
+	}
+	invokeNode struct {
+		callee node
+		args   []node
 	}
 )
 
@@ -352,11 +396,21 @@ func (p *parser) unary() (node, error) {
 		return nil, err
 	}
 	for {
-		if _, ok := p.isOp("%"); !ok {
-			return x, nil
+		if p.peek().kind == tokLParen {
+			p.next()
+			args, err := p.parseArgList("callable")
+			if err != nil {
+				return nil, err
+			}
+			x = invokeNode{callee: x, args: args}
+			continue
 		}
-		p.next()
-		x = percentNode{x}
+		if _, ok := p.isOp("%"); ok {
+			p.next()
+			x = percentNode{x}
+			continue
+		}
+		return x, nil
 	}
 }
 
@@ -385,6 +439,8 @@ func (p *parser) primary() (node, error) {
 			return nil, fmt.Errorf("expected )")
 		}
 		return inner, nil
+	case tokLBrace:
+		return p.arrayLiteral()
 	case tokSheet:
 		return p.reference(t.text, true)
 	case tokIdent:
@@ -400,6 +456,48 @@ func (p *parser) primary() (node, error) {
 		return p.reference("", false)
 	}
 	return nil, fmt.Errorf("unexpected %q", t.text)
+}
+
+func (p *parser) arrayLiteral() (node, error) {
+	if p.peek().kind == tokRBrace {
+		return nil, fmt.Errorf("empty array literal")
+	}
+	var items []node
+	rows := 0
+	cols := -1
+	for {
+		rowLen := 0
+		for {
+			elem, err := p.nest(p.comparison)
+			if err != nil {
+				return nil, err
+			}
+			items = append(items, elem)
+			rowLen++
+			if len(items) > maxArrayCells {
+				return nil, fmt.Errorf("array literal exceeds maximum cell count")
+			}
+			if p.peek().kind == tokComma {
+				p.next()
+				continue
+			}
+			break
+		}
+		if cols < 0 {
+			cols = rowLen
+		} else if rowLen != cols {
+			return nil, fmt.Errorf("inconsistent row length in array literal")
+		}
+		rows++
+		switch p.next().kind {
+		case tokSemicolon:
+			continue
+		case tokRBrace:
+			return arrayLiteralNode{rows: rows, cols: cols, items: items}, nil
+		default:
+			return nil, fmt.Errorf("expected , ; or } in array literal")
+		}
+	}
 }
 
 func (t token) value() string { return t.text }
@@ -447,9 +545,13 @@ func (p *parser) reference(sheet string, hasSheet bool) (node, error) {
 		if hasSheet {
 			return nil, fmt.Errorf("invalid reference %q", t.text)
 		}
-		return errNode{ErrName}, nil
+		return identNode{name: t.text}, nil
 	}
 	if p.peek().kind != tokColon {
+		if p.peek().kind == tokHash {
+			p.next()
+			return spillRefNode{sheet: sheet, hasSheet: hasSheet, cell: start}, nil
+		}
 		return refNode{sheet: sheet, hasSheet: hasSheet, cell: start, absCol: absCol, absRow: absRow}, nil
 	}
 	p.next()
@@ -462,28 +564,36 @@ func (p *parser) reference(sheet string, hasSheet bool) (node, error) {
 }
 
 func (p *parser) call(name string) (node, error) {
-	call := callNode{name: strings.ToUpper(name)}
+	args, err := p.parseArgList(name)
+	if err != nil {
+		return nil, err
+	}
+	return callNode{name: normalizeFunctionName(name), args: args}, nil
+}
+
+func (p *parser) parseArgList(name string) ([]node, error) {
+	var args []node
 	if p.peek().kind == tokRParen {
 		p.next()
-		return call, nil
+		return args, nil
 	}
 	for {
-		if k := p.peek().kind; k == tokComma || k == tokRParen {
-			call.args = append(call.args, emptyNode{})
+		if k := p.peek().kind; k == tokComma || k == tokSemicolon || k == tokRParen {
+			args = append(args, emptyNode{})
 		} else {
 			arg, err := p.nest(p.comparison)
 			if err != nil {
 				return nil, err
 			}
-			call.args = append(call.args, arg)
+			args = append(args, arg)
 		}
 		switch p.next().kind {
-		case tokComma:
+		case tokComma, tokSemicolon:
 			continue
 		case tokRParen:
-			return call, nil
+			return args, nil
 		default:
-			return nil, fmt.Errorf("expected , or ) in %s", call.name)
+			return nil, fmt.Errorf("expected , or ) in %s", name)
 		}
 	}
 }

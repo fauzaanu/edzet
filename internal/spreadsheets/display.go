@@ -8,7 +8,7 @@ import (
 )
 
 // Date serial bounds matching Excel and frontend/src/lib/spreadsheets/format.ts:
-// 1 is 1899-12-31 and 2958465 is 9999-12-31.
+// 1 is 1900-01-01 and 2958465 is 9999-12-31.
 const (
 	minDateSerial = 1
 	maxDateSerial = 2958466 // exclusive

@@ -192,6 +192,7 @@ func readXLSX(data []byte, report *XLSXReport) (*Workbook, error) {
 	wb := &Workbook{}
 	names := map[string]bool{}
 	date1904 := xlsxTrue(book.Properties.Date1904)
+	wb.Date1904 = date1904
 	importer := xlsxImporter{shared: shared, styles: styles, differential: differential, date1904: date1904, budget: budget, wb: wb, report: report}
 	if len(book.Sheets.Sheet) > MaxSheets {
 		return nil, fmt.Errorf("the XLSX file contains more than %d sheets", MaxSheets)
@@ -740,7 +741,7 @@ func cellInput(kind, value, inline, formula string, hasFormula bool, shared []st
 		if strings.EqualFold(expression, "TRUE()") || strings.EqualFold(expression, "FALSE()") {
 			expression = strings.TrimSuffix(expression, "()")
 		}
-		return "=" + expression
+		return "=" + stripXlfnPrefixes(expression)
 	}
 	var text string
 	switch kind {

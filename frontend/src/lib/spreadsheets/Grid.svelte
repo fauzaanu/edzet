@@ -538,9 +538,10 @@
   {@const ref = cellRef({ row, col })}
   <!-- Reading through the controller tracks revisions to the same sheet object. -->
   {@const raw = ctl.sheet.cells?.[ref]}
-  {@const value = raw ? ctl.value({ row, col }) : null}
+  {@const evalVal = raw || ctl.evaluator.hasSpillCandidates(ctl.sheetIndex) ? ctl.value({ row, col }) : null}
+  {@const value = evalVal && evalVal.kind !== 'empty' ? evalVal : null}
   {@const baseStyle = ctl.sheet.styles?.[ref]}
-  {@const style = raw || baseStyle ? displayStyle(ctl.style({ row, col }, value ?? undefined)) : undefined}
+  {@const style = value || baseStyle ? displayStyle(ctl.style({ row, col }, value ?? undefined)) : undefined}
   {@const isActive = row === active.row && col === active.col}
   {@const inRange = selected({ row, col })}
   <div class="cell" class:selected={inRange} class:active={isActive} class:wrap={style?.wrap}

@@ -1657,5 +1657,6 @@ export interface Validation {
  */
 export interface Workbook {
     "active": number;
+    "date1904"?: boolean;
     "sheets": (Sheet | null)[] | null;
 }

@@ -128,7 +128,10 @@ func TestFormatValueNumbers(t *testing.T) {
 		// Date format (Excel serial bounds: 1 <= n < 2958466).
 		{"date 2025-01-01", 45658, Style{Format: "date"}, "2025-01-01"},
 		{"date fractional time truncated", 45658.75, Style{Format: "date"}, "2025-01-01"},
-		{"date lower bound 1", 1, Style{Format: "date"}, "1899-12-31"},
+		{"date lower bound 1", 1, Style{Format: "date"}, "1900-01-01"},
+		{"date 1900-02-28", 59, Style{Format: "date"}, "1900-02-28"},
+		{"date 1900-02-29 leap bug", 60, Style{Format: "date"}, "1900-02-29"},
+		{"date 1900-03-01", 61, Style{Format: "date"}, "1900-03-01"},
 		{"date upper bound 2958465", 2958465, Style{Format: "date"}, "9999-12-31"},
 		{"date below lower bound 0", 0, Style{Format: "date"}, "0"},
 		{"date negative", -5, Style{Format: "date"}, "-5"},
