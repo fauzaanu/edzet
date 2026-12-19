@@ -13,6 +13,7 @@
     Grid2x2,
     Grip,
     Hand,
+    ImagePlus,
     Lock,
     LockOpen,
     MousePointer2,
@@ -22,13 +23,17 @@
     RectangleHorizontal,
     Redo2,
     Shapes,
+    Sparkles,
     Square,
     StickyNote,
     Trash,
     Triangle,
     Type,
     Undo2,
+    Upload,
   } from '@lucide/svelte'
+  import { listMedia } from '../api/presentations'
+  import { encodeMediaPath } from '../media'
   import {
     NOTE_PALETTE,
     SHAPE_PALETTE,
@@ -83,6 +88,11 @@
     canFixImageRatio?: boolean
     imageRatioLocked?: boolean
     ontoggleimageratio?: () => void
+    animateConnectors?: boolean
+    ontoggleanimateconnectors?: () => void
+    mediaVersion?: number
+    oninsertimage?: (assetPath: string, alt: string) => void
+    onuploadimage?: (file: File) => void | Promise<void>
     onheightchange?: (height: number) => void
   }
 
@@ -126,10 +136,76 @@
     canFixImageRatio = false,
     imageRatioLocked = false,
     ontoggleimageratio,
+    animateConnectors = true,
+    ontoggleanimateconnectors,
+    mediaVersion = 0,
+    oninsertimage,
+    onuploadimage,
     onheightchange,
   }: Props = $props()
 
   let toolbarEl = $state<HTMLDivElement | null>(null)
+  let showImagePopover = $state(false)
+  let loadingImages = $state(false)
+  let vaultImages = $state<{ path: string; name: string }[]>([])
+  let uploadInputEl = $state<HTMLInputElement | null>(null)
+
+  $effect(() => {
+    if (!showImagePopover) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        showImagePopover = false
+        e.preventDefault()
+        e.stopPropagation()
+      }
+    }
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as HTMLElement | null
+      if (target?.closest('.image-picker-popover, .add-image-trigger')) return
+      showImagePopover = false
+    }
+    window.addEventListener('keydown', onKeyDown, true)
+    window.addEventListener('pointerdown', onPointerDown, true)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true)
+      window.removeEventListener('pointerdown', onPointerDown, true)
+    }
+  })
+
+  async function toggleImagePopover() {
+    if (showImagePopover) {
+      showImagePopover = false
+      return
+    }
+    showImagePopover = true
+    loadingImages = true
+    try {
+      const items = await listMedia('image')
+      vaultImages = items.map(m => ({ path: m.path, name: m.name }))
+    } catch {
+      vaultImages = []
+    } finally {
+      loadingImages = false
+    }
+  }
+
+  function thumbUrl(path: string): string {
+    const base = `/edzet-media/${encodeMediaPath(path)}`
+    return mediaVersion > 0 ? `${base}?v=${mediaVersion}` : base
+  }
+
+  function altFromFilename(name: string): string {
+    return name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim() || 'image'
+  }
+
+  async function handleUploadFileChange(e: Event) {
+    const input = e.currentTarget as HTMLInputElement
+    const file = input.files?.[0]
+    input.value = ''
+    if (!file || !onuploadimage) return
+    showImagePopover = false
+    await onuploadimage(file)
+  }
 
   $effect(() => {
     if (!toolbarEl || !onheightchange || typeof ResizeObserver === 'undefined') return
@@ -177,6 +253,17 @@
   ]
 
   const primarySelected = $derived(selectedObjects.length === 1 ? selectedObjects[0] : null)
+  const canAddRichImage = $derived(
+    !readOnly &&
+    activeTool === 'select' &&
+    Boolean(oninsertimage || onuploadimage) &&
+    (primarySelected?.type === 'note' || primarySelected?.type === 'text'),
+  )
+  $effect(() => {
+    if (!canAddRichImage && showImagePopover) {
+      showImagePopover = false
+    }
+  })
   const hasSelection = $derived(selectedObjects.length > 0)
   const allLocked = $derived(hasSelection && selectedObjects.every(o => Boolean(o.locked)))
   const anyUnlocked = $derived(selectedObjects.some(o => !o.locked))
@@ -381,7 +468,7 @@
       <Plus size={18} strokeWidth={1.85} />
     </button>
 
-    {#if onundo || onredo || onbackground}
+    {#if onundo || onredo || onbackground || ontoggleanimateconnectors}
       <span class="pill-sep" aria-hidden="true"></span>
     {/if}
 
@@ -425,6 +512,19 @@
         {:else}
           <Grip size={16} strokeWidth={1.75} />
         {/if}
+      </button>
+    {/if}
+    {#if ontoggleanimateconnectors}
+      <button
+        type="button"
+        class="tool-btn"
+        disabled={readOnly}
+        aria-pressed={animateConnectors}
+        aria-label={animateConnectors ? 'Animate arrows: on' : 'Animate arrows: off'}
+        title={animateConnectors ? 'Animate arrows: On (click to turn off)' : 'Animate arrows: Off (click to turn on)'}
+        onclick={ontoggleanimateconnectors}
+      >
+        <Sparkles size={15} strokeWidth={1.75} />
       </button>
     {/if}
   </div>
@@ -483,6 +583,23 @@
             </button>
           {/each}
         </div>
+        {#if canAddRichImage}
+          <span class="ctx-sep" aria-hidden="true"></span>
+          <div class="ctx-group">
+            <button
+              type="button"
+              class="ctx-text-btn add-image-trigger"
+              aria-expanded={showImagePopover}
+              aria-pressed={showImagePopover}
+              disabled={!anyUnlocked}
+              title="Add image inside sticky note"
+              onclick={() => void toggleImagePopover()}
+            >
+              <ImagePlus size={13} strokeWidth={1.75} />
+              <span>Image</span>
+            </button>
+          </div>
+        {/if}
       {/if}
 
       {#if showShapeProps}
@@ -589,6 +706,23 @@
             </button>
           {/each}
         </div>
+        {#if canAddRichImage}
+          <span class="ctx-sep" aria-hidden="true"></span>
+          <div class="ctx-group">
+            <button
+              type="button"
+              class="ctx-text-btn add-image-trigger"
+              aria-expanded={showImagePopover}
+              aria-pressed={showImagePopover}
+              disabled={!anyUnlocked}
+              title="Add image inside text block"
+              onclick={() => void toggleImagePopover()}
+            >
+              <ImagePlus size={13} strokeWidth={1.75} />
+              <span>Image</span>
+            </button>
+          </div>
+        {/if}
       {/if}
 
       {#if showCardActions}
@@ -718,6 +852,70 @@
           >
             <Trash size={14} strokeWidth={1.75} />
           </button>
+        </div>
+      {/if}
+    </div>
+  {/if}
+
+  {#if showImagePopover && canAddRichImage}
+    <div
+      class="image-picker-popover"
+      role="dialog"
+      tabindex="-1"
+      aria-label="Insert image into selection"
+      onpointerdown={(e) => e.stopPropagation()}
+    >
+      <div class="img-pop-header">
+        <span class="img-pop-title">Vault images</span>
+        {#if onuploadimage}
+          <button
+            type="button"
+            class="img-upload-btn"
+            onclick={() => uploadInputEl?.click()}
+          >
+            <Upload size={12} strokeWidth={1.85} />
+            <span>Upload image…</span>
+          </button>
+          <input
+            bind:this={uploadInputEl}
+            type="file"
+            accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml"
+            hidden
+            onchange={(e) => void handleUploadFileChange(e)}
+          />
+        {/if}
+      </div>
+
+      {#if loadingImages}
+        <div class="img-pop-empty">Loading vault images…</div>
+      {:else if vaultImages.length === 0}
+        <div class="img-pop-empty">No vault images yet. Upload or drop an image onto the note.</div>
+      {:else}
+        <div class="img-pop-scroll">
+          <div class="img-pop-grid">
+            {#each vaultImages as item (item.path)}
+              <button
+                type="button"
+                class="img-thumb-btn"
+                title={item.name}
+                onclick={() => {
+                  showImagePopover = false
+                  oninsertimage?.(item.path, altFromFilename(item.name))
+                }}
+              >
+                <span class="img-thumb-inner">
+                  <img
+                    class="img-thumb-pic"
+                    src={thumbUrl(item.path)}
+                    alt={item.name}
+                    loading="lazy"
+                    draggable="false"
+                  />
+                  <span class="img-thumb-label">{item.name}</span>
+                </span>
+              </button>
+            {/each}
+          </div>
         </div>
       {/if}
     </div>
@@ -915,5 +1113,115 @@
     color: var(--ink);
     font-size: var(--fs-12);
     text-overflow: ellipsis;
+  }
+
+  .image-picker-popover {
+    pointer-events: auto;
+    inline-size: min(320px, calc(100vw - 32px));
+    padding: 10px;
+    border-radius: var(--r-card);
+    background: var(--elevated);
+    box-shadow: var(--raise-popover);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .img-pop-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .img-pop-title {
+    font-size: var(--fs-12);
+    font-weight: 600;
+    color: var(--muted);
+  }
+
+  .img-upload-btn {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    min-block-size: 26px;
+    block-size: 26px;
+    padding: 0 9px;
+    border: 1px solid var(--bezel);
+    border-radius: var(--r-chip);
+    background: var(--surface);
+    color: var(--ink);
+    font-size: var(--fs-12);
+    font-weight: 500;
+    white-space: nowrap;
+  }
+
+  .img-upload-btn:hover {
+    background: var(--hover);
+  }
+
+  .img-pop-empty {
+    padding: 14px 8px;
+    text-align: center;
+    font-size: var(--fs-12);
+    color: var(--quiet);
+  }
+
+  /* WebKit-safe scroll wrapper around grid */
+  .img-pop-scroll {
+    max-block-size: 210px;
+    overflow-y: auto;
+  }
+
+  .img-pop-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    align-content: start;
+    grid-auto-rows: max-content;
+    gap: 6px;
+  }
+
+  .img-thumb-btn {
+    display: block;
+    inline-size: 100%;
+    min-block-size: 0;
+    padding: 4px;
+    border: 1px solid var(--line);
+    border-radius: var(--r-chip);
+    background: var(--surface);
+    color: var(--ink);
+    text-align: start;
+  }
+
+  .img-thumb-btn:hover {
+    border-color: var(--accent-solid);
+    background: var(--hover);
+  }
+
+  .img-thumb-inner {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    inline-size: 100%;
+  }
+
+  .img-thumb-pic {
+    display: block;
+    inline-size: 100%;
+    block-size: 54px;
+    object-fit: cover;
+    border-radius: 4px;
+    background: var(--paper);
+  }
+
+  .img-thumb-label {
+    display: block;
+    font-size: var(--fs-11);
+    color: var(--muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 </style>

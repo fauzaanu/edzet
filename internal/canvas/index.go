@@ -2,6 +2,8 @@ package canvas
 
 import (
 	"encoding/json"
+	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -142,9 +144,83 @@ func ExtractNoteTexts(body string) []string {
 	return texts
 }
 
+var (
+	fenceOpenRe     = regexp.MustCompile(`^ {0,3}(` + "`" + `{3,}|~{3,})`)
+	markdownImageRe = regexp.MustCompile(`!\[[^\]]*\]\(\s*(?:<([^>\n]+)>|([^\s)\n]+))(?:\s+(?:"[^"\n]*"|'[^'\n]*'))?\s*\)`)
+)
+
+func matchFenceClose(line string, ch byte, minLen int) bool {
+	i := 0
+	for i < len(line) && i < 3 && line[i] == ' ' {
+		i++
+	}
+	run := 0
+	for i+run < len(line) && line[i+run] == ch {
+		run++
+	}
+	if run < minLen {
+		return false
+	}
+	for j := i + run; j < len(line); j++ {
+		if line[j] != ' ' && line[j] != '\t' {
+			return false
+		}
+	}
+	return true
+}
+
+func extractMarkdownImagePaths(text string, add func(string)) {
+	if !strings.Contains(text, "![") {
+		return
+	}
+	normalized := strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\r", "\n")
+	lines := strings.Split(normalized, "\n")
+	var fenceChar byte
+	fenceLen := 0
+	for _, line := range lines {
+		if fenceChar != 0 {
+			if matchFenceClose(line, fenceChar, fenceLen) {
+				fenceChar = 0
+				fenceLen = 0
+			}
+			continue
+		}
+		if open := fenceOpenRe.FindStringSubmatch(line); len(open) > 1 {
+			fenceChar = open[1][0]
+			fenceLen = len(open[1])
+			continue
+		}
+		if !strings.Contains(line, "![") {
+			continue
+		}
+		for _, m := range markdownImageRe.FindAllStringSubmatch(line, -1) {
+			raw := strings.TrimSpace(m[1])
+			if raw == "" {
+				raw = strings.TrimSpace(m[2])
+			}
+			if raw == "" {
+				continue
+			}
+			decoded, err := url.PathUnescape(raw)
+			if err != nil {
+				continue
+			}
+			for strings.HasPrefix(decoded, "./") {
+				decoded = strings.TrimPrefix(decoded, "./")
+			}
+			if !strings.HasPrefix(decoded, "assets/") {
+				continue
+			}
+			add(decoded)
+		}
+	}
+}
+
 // ExtractAssetPaths returns unique valid vault-relative media paths referenced
-// by media cards (asset), card posters (target.poster), and frame backgrounds
-// (frame.background). Invalid or unsafe paths are excluded.
+// by media cards (asset), card posters (target.poster), snapshots
+// (target.snapshotAsset), frame backgrounds (frame.background), and embedded
+// Markdown images (`![...](assets/...)`) inside note and text objects.
+// Invalid or unsafe paths are excluded.
 func ExtractAssetPaths(body string) []string {
 	parsed := ParseBody(body)
 	if parsed.Corrupt || len(parsed.Scene.Objects) == 0 {
@@ -175,6 +251,9 @@ func ExtractAssetPaths(body string) []string {
 		}
 		if obj.Background != "" {
 			add(obj.Background)
+		}
+		if obj.Type == TypeNote || obj.Type == TypeText {
+			extractMarkdownImagePaths(canonicalObjectText(obj), add)
 		}
 	}
 	return paths

@@ -26,12 +26,16 @@ import { SpatialIndex } from '../src/lib/canvas/spatial.ts'
 import {
   CARD_CHROME_WIDTH,
   CARD_DEFAULT_CHROME_HEIGHT,
+  CARD_IMAGE_CHROME_HEIGHT,
+  ELBOW_CORNER_RADIUS,
   attachConnectorEnd,
   buildObjectMap,
   computeSceneBounds,
   connectorControlPoints,
+  defaultChromeHeightForCard,
   detachConnectorsForDeleted,
   expandWithFrameMembers,
+  extractSubPath,
   fitBounds,
   fitCardToImageRatio,
   getResizeHandles,
@@ -39,6 +43,7 @@ import {
   hitTestObject,
   hitTestStroke,
   homeCamera,
+  isPureImageMediaCard,
   isThaanaText,
   normalizeStrokePoints,
   recomputeAttachedConnectors,
@@ -46,6 +51,7 @@ import {
   resizeObject,
   resolveConnectorEndpoints,
   resolveTextDir,
+  sampleConnectorPath,
   screenToWorld,
   strokeIntersectsSegment,
   worldToScreen,
@@ -1156,55 +1162,136 @@ describe('canvas parity: unknown cardKind preservation, extended CardTarget & ch
 })
 
 describe('canvas image fill mode & optional fixed aspect ratio', () => {
-  test('fitCardToImageRatio snaps inner image box to exact natural aspect ratio', () => {
-    const portraitCard = {
+  test('isPureImageMediaCard and defaultChromeHeightForCard distinguish chromeless images from headered cards', () => {
+    const imgCard = { cardKind: 'media', asset: 'assets/photo.png', target: { mediaKind: 'image' } }
+    const imgByExt = { cardKind: 'media', asset: 'assets/diagram.svg' }
+    const audioCard = { cardKind: 'media', asset: 'assets/clip.mp3', target: { mediaKind: 'audio' } }
+    const audioByExt = { cardKind: 'media', asset: 'assets/voice.m4a' }
+    const videoCard = { cardKind: 'media', asset: 'assets/demo.mp4', target: { mediaKind: 'video' } }
+    const videoByExt = { cardKind: 'media', asset: 'assets/reel.webm' }
+    const docCard = { cardKind: 'document', docId: 'doc-1' }
+    const urlSnapCard = { cardKind: 'url', url: 'https://example.com', target: { snapshotAsset: 'assets/snap.png' } }
+    const browserCard = { cardKind: 'browser', docId: 'br-1' }
+
+    assert.equal(CARD_IMAGE_CHROME_HEIGHT, 0)
+    assert.equal(isPureImageMediaCard(imgCard), true)
+    assert.equal(isPureImageMediaCard(imgByExt), true)
+    assert.equal(defaultChromeHeightForCard(imgCard), 0)
+    assert.equal(defaultChromeHeightForCard(imgByExt), 0)
+
+    assert.equal(isPureImageMediaCard(audioCard), false)
+    assert.equal(isPureImageMediaCard(audioByExt), false)
+    assert.equal(isPureImageMediaCard(videoCard), false)
+    assert.equal(isPureImageMediaCard(videoByExt), false)
+    assert.equal(isPureImageMediaCard(imgCard, 'video'), false)
+    assert.equal(isPureImageMediaCard(docCard), false)
+    assert.equal(isPureImageMediaCard(urlSnapCard), false)
+    assert.equal(isPureImageMediaCard(browserCard), false)
+
+    assert.equal(defaultChromeHeightForCard(audioCard), CARD_DEFAULT_CHROME_HEIGHT)
+    assert.equal(defaultChromeHeightForCard(videoCard), CARD_DEFAULT_CHROME_HEIGHT)
+    assert.equal(defaultChromeHeightForCard(urlSnapCard), CARD_DEFAULT_CHROME_HEIGHT)
+  })
+
+  test('fitCardToImageRatio uses chromeHeight=0 for chromeless image cards and respects chromeHeight for web snapshots', () => {
+    const portraitImageCard = {
       id: 'card_img_1',
       type: 'card',
       cardKind: 'media',
-      asset: 'assets/carpet.png',
-      title: 'Carpet Tile',
+      asset: 'assets/tile.png',
+      title: 'Tile',
+      x: 40,
+      y: 60,
+      width: 300,
+      height: 210,
+      target: { mediaKind: 'image', lockAspectRatio: true },
+    }
+    // Chromeless image card defaults to chromeHeight=0, chromeWidth=0 -> exact 2:3 ratio (300 x 450)
+    const fittedPure = fitCardToImageRatio(portraitImageCard, 600, 900)
+    assert.equal(fittedPure.x, 40)
+    assert.equal(fittedPure.y, 60)
+    assert.equal(fittedPure.width, 300)
+    assert.equal(fittedPure.height, 450)
+
+    // Wide panorama (2000x200 = 10:1) on chromeless image card respects minHeight=88 -> width = 880, height = 88
+    const widePure = fitCardToImageRatio(portraitImageCard, 2000, 200, 0, 160, 88)
+    assert.equal(widePure.height, 88)
+    assert.equal(widePure.width, 880)
+
+    // Headered web snapshot card retains 36px vertical chrome + 2px border width
+    const snapshotCard = {
+      id: 'card_snap_1',
+      type: 'card',
+      cardKind: 'url',
+      url: 'https://example.com',
+      title: 'Snapshot',
       x: 40,
       y: 60,
       width: 302, // 300px inner width + 2px border
       height: 210,
-      target: { mediaKind: 'image', lockAspectRatio: true },
+      target: { snapshotAsset: 'assets/snap.png', lockAspectRatio: true },
     }
-    // 600x900 (2:3 portrait) -> innerH should be 300 / (2/3) = 450, height = 450 + 36 = 486
-    const fitted = fitCardToImageRatio(portraitCard, 600, 900, CARD_DEFAULT_CHROME_HEIGHT)
-    assert.equal(fitted.x, 40)
-    assert.equal(fitted.y, 60)
-    assert.equal(fitted.width, 302)
-    assert.equal(fitted.height, 486)
+    const fittedSnap = fitCardToImageRatio(snapshotCard, 600, 900)
+    assert.equal(fittedSnap.width, 302)
+    assert.equal(fittedSnap.height, 486)
 
-    // Wide panorama (2000x200 = 10:1) respects minHeight=88 (minInnerH=52) and widens to keep ratio
-    const wide = fitCardToImageRatio(portraitCard, 2000, 200, CARD_DEFAULT_CHROME_HEIGHT, 160, 88)
-    assert.equal(wide.height, 88)
-    assert.equal(wide.width, 52 * 10 + CARD_CHROME_WIDTH)
+    // Wide panorama (2000x200 = 10:1) on headered card respects minHeight=88 (minInnerH=52)
+    const wideSnap = fitCardToImageRatio(snapshotCard, 2000, 200, CARD_DEFAULT_CHROME_HEIGHT, 160, 88)
+    assert.equal(wideSnap.height, 88)
+    assert.equal(wideSnap.width, 52 * 10 + CARD_CHROME_WIDTH)
 
     // Web snapshot with compact excerpt chrome (chromeHeight=78)
-    const withCaption = fitCardToImageRatio(portraitCard, 1200, 600, 78)
+    const withCaption = fitCardToImageRatio(snapshotCard, 1200, 600, 78)
     assert.equal(withCaption.width, 302)
     assert.equal(withCaption.height, 150 + 78)
 
     // Invalid natural dimensions return the original card unchanged
-    assert.equal(fitCardToImageRatio(portraitCard, 0, 0), portraitCard)
+    assert.equal(fitCardToImageRatio(portraitImageCard, 0, 0), portraitImageCard)
   })
 
-  test('resizeCardWithImageRatio keeps inner image ratio locked across handles without chrome drift', () => {
-    // 4:3 image inside 362x306 card (inner 360x270 + 2px border + 36px vertical chrome)
-    const card = {
-      id: 'card_img_2',
+  test('resizeCardWithImageRatio keeps exact ratio for chromeless image cards (chromeHeight=0) and headered cards', () => {
+    // 4:3 chromeless pure image card (360 x 270, chromeHeight = 0)
+    const pureCard = {
+      id: 'card_img_pure',
       type: 'card',
       cardKind: 'media',
       asset: 'assets/photo.jpg',
       title: 'Photo',
       x: 100,
       y: 100,
-      width: 362,
-      height: 306,
+      width: 360,
+      height: 270,
       target: { mediaKind: 'image', lockAspectRatio: true },
     }
     const ratio = 4 / 3
+
+    // Drag SE corner wider by +120 -> 480 x 360 with zero header chrome
+    const pureSe = resizeCardWithImageRatio(pureCard, 'se', 120, 40, ratio, 0)
+    assert.equal(pureSe.x, 100)
+    assert.equal(pureSe.y, 100)
+    assert.ok(Math.abs(pureSe.width / pureSe.height - ratio) < 1e-6)
+    assert.equal(Math.round(pureSe.width), 480)
+    assert.equal(Math.round(pureSe.height), 360)
+
+    // Default chromeHeight for pure image media card is also 0
+    const pureDefault = resizeCardWithImageRatio(pureCard, 'e', 120, 0, ratio)
+    assert.ok(Math.abs(pureDefault.width / pureDefault.height - ratio) < 1e-6)
+    assert.equal(Math.round(pureDefault.width), 480)
+    assert.equal(Math.round(pureDefault.height), 360)
+
+    // 4:3 image inside headered web snapshot card (inner 360x270 + 2px border + 36px vertical chrome)
+    const card = {
+      id: 'card_snap_2',
+      type: 'card',
+      cardKind: 'url',
+      url: 'https://example.com',
+      title: 'Snapshot',
+      x: 100,
+      y: 100,
+      width: 362,
+      height: 306,
+      target: { snapshotAsset: 'assets/snap.jpg', lockAspectRatio: true },
+    }
 
     // Drag SE corner wider by +120 -> innerW = 480, innerH = 360 -> card = 482 x 396
     const se = resizeCardWithImageRatio(card, 'se', 120, 40, ratio, CARD_DEFAULT_CHROME_HEIGHT)
@@ -1224,6 +1311,110 @@ describe('canvas image fill mode & optional fixed aspect ratio', () => {
     const east = resizeCardWithImageRatio(card, 'e', 200, 0, ratio, CARD_DEFAULT_CHROME_HEIGHT)
     assert.ok(Math.abs(east.y + east.height / 2 - 253) < 1e-6)
     assert.ok(Math.abs((east.width - CARD_CHROME_WIDTH) / (east.height - CARD_DEFAULT_CHROME_HEIGHT) - ratio) < 1e-6)
+  })
+
+  test('Canvas2D renderer draws chromeless image cards without header bar or title in both LOD and fallback modes', () => {
+    const ops = []
+    const ctx = {
+      save() {},
+      restore() {},
+      scale() {},
+      translate() {},
+      rotate() {},
+      setTransform() {},
+      clearRect() {},
+      fillRect(x, y, w, h) { ops.push({ op: 'fillRect', x, y, w, h }) },
+      strokeRect() {},
+      beginPath() {},
+      closePath() {},
+      moveTo() {},
+      lineTo() {},
+      arc() {},
+      arcTo() {},
+      ellipse() {},
+      quadraticCurveTo() {},
+      bezierCurveTo() {},
+      rect() {},
+      clip() {},
+      fill() { ops.push({ op: 'fill' }) },
+      stroke() { ops.push({ op: 'stroke' }) },
+      setLineDash() {},
+      measureText(t) { return { width: String(t).length * 7 } },
+      fillText(text, x, y) { ops.push({ op: 'fillText', text: String(text), x, y }) },
+      drawImage(...args) { ops.push({ op: 'drawImage', args }) },
+      createLinearGradient() { return { addColorStop() {} } },
+    }
+
+    const scene = createEmptyScene()
+    scene.objects = [
+      {
+        id: 'card_pure_img',
+        type: 'card',
+        cardKind: 'media',
+        asset: 'assets/photo.png',
+        title: 'SecretImageHeaderTitle',
+        x: 40,
+        y: 40,
+        width: 300,
+        height: 200,
+        target: { mediaKind: 'image' },
+      },
+      {
+        id: 'card_doc',
+        type: 'card',
+        cardKind: 'document',
+        docId: 'doc-1',
+        title: 'DocumentHeaderTitle',
+        x: 400,
+        y: 40,
+        width: 260,
+        height: 160,
+      },
+      {
+        id: 'card_audio',
+        type: 'card',
+        cardKind: 'media',
+        asset: 'assets/sample.mp3',
+        title: 'AudioHeaderTitle',
+        x: 400,
+        y: 240,
+        width: 260,
+        height: 96,
+        target: { mediaKind: 'audio' },
+      },
+    ]
+
+    // 1. Canvas2D fallback (non-LOD, no DOM overlay)
+    ops.length = 0
+    const mockImg = { naturalWidth: 600, naturalHeight: 400 }
+    renderCanvas(ctx, { width: 1000, height: 600, dpr: 1 }, scene, {
+      camera: homeCamera(),
+      theme: LIGHT_CANVAS_THEME,
+      cardImages: new Map([['card_pure_img', mockImg]]),
+      animateConnectors: false,
+    })
+    const drawnTexts = ops.filter(o => o.op === 'fillText').map(o => o.text)
+    assert.ok(!drawnTexts.some(t => t.includes('SecretImageHeaderTitle')), 'image card must never draw title header text')
+    assert.ok(!drawnTexts.some(t => t.toLowerCase() === 'image'), 'image card must never draw Image subtext badge')
+    assert.ok(drawnTexts.some(t => t.includes('DocumentHeaderTitle')), 'document card must keep header title')
+    assert.ok(drawnTexts.some(t => t.includes('AudioHeaderTitle')), 'audio card must keep header title')
+    assert.equal(ops.filter(o => o.op === 'drawImage').length, 1, 'image card draws full-bleed image when available')
+
+    // 2. Distant LOD (< 35% zoom)
+    ops.length = 0
+    const lodMetrics = renderCanvas(ctx, { width: 1000, height: 600, dpr: 1 }, scene, {
+      camera: { x: 0, y: 0, zoom: 0.25 },
+      theme: LIGHT_CANVAS_THEME,
+      cardImages: new Map([['card_pure_img', mockImg]]),
+      animateConnectors: false,
+    })
+    assert.equal(lodMetrics.lodActive, true)
+    assert.equal(ops.filter(o => o.op === 'drawImage').length, 1, 'LOD renders full-bleed image without header strip')
+    // Ensure no header fillRect was drawn inside the image card rect (x=40..340, y=40..76)
+    const imgHeaderRects = ops.filter(
+      o => o.op === 'fillRect' && o.x === 40 && o.y === 40 && o.w === 300 && o.h < 100,
+    )
+    assert.equal(imgHeaderRects.length, 0, 'LOD must not draw a header bar fillRect on pure image cards')
   })
 
   test('codec round-trips lockAspectRatio and CanvasCardOverlay enforces fill mode (object-fit: cover)', () => {
@@ -1269,5 +1460,227 @@ describe('canvas image fill mode & optional fixed aspect ratio', () => {
     const clipImgBlock = overlayCss.match(/\.web-snapshot-frame\.element-clip\s+img\s*\{[^}]*\}/)?.[0] ?? ''
     assert.ok(clipImgBlock.includes('object-fit: cover'), 'clipped snapshot cards must render in fill mode (object-fit: cover)')
     assert.ok(!clipImgBlock.includes('object-fit: contain'), 'clipped snapshot cards must never letterbox with object-fit: contain')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Canvas Finesse: Curve Sampling, Flowing Arrow Glow, DOM Overlay Skipping & Auto-Expand
+// ---------------------------------------------------------------------------
+
+describe('canvas finesse: connector sampling, glow rendering & auto-expand pinning', () => {
+  test('sampleConnectorPath & extractSubPath accurately sample straight, curved, and rounded elbow connectors', () => {
+    assert.equal(ELBOW_CORNER_RADIUS, 14)
+
+    const straight = {
+      id: 'c_str',
+      type: 'connector',
+      x: 0,
+      y: 0,
+      width: 200,
+      height: 20,
+      routing: 'straight',
+      from: { x: 0, y: 0 },
+      to: { x: 200, y: 0 },
+      endArrow: 'arrow',
+    }
+    const sStraight = sampleConnectorPath(straight, [])
+    assert.equal(sStraight.isDirectional, true)
+    assert.equal(sStraight.reverseFlow, false)
+    assert.ok(Math.abs(sStraight.totalLength - 200) < 1e-6)
+    const sub = extractSubPath(sStraight, 50, 125)
+    assert.equal(sub.length, 2)
+    assert.ok(Math.abs(sub[0].x - 50) < 1e-6)
+    assert.ok(Math.abs(sub[sub.length - 1].x - 125) < 1e-6)
+
+    // Reverse flow when only startArrow is set
+    const revConn = { ...straight, id: 'c_rev', startArrow: 'arrow', endArrow: 'none' }
+    const sRev = sampleConnectorPath(revConn, [])
+    assert.equal(sRev.isDirectional, true)
+    assert.equal(sRev.reverseFlow, true)
+    assert.equal(sRev.points[0].x, 200)
+    assert.equal(sRev.points[sRev.points.length - 1].x, 0)
+
+    // Non-directional plain connector
+    const plainConn = { ...straight, id: 'c_plain', startArrow: 'none', endArrow: 'none' }
+    assert.equal(sampleConnectorPath(plainConn, []).isDirectional, false)
+
+    // Curved Bézier connector samples smoothly with monotonic cumulative lengths
+    const srcNode = { id: 'src', type: 'note', x: 0, y: 0, width: 120, height: 80, text: 'Src' }
+    const dstNode = { id: 'dst', type: 'note', x: 300, y: 120, width: 120, height: 80, text: 'Dst' }
+    const curved = {
+      id: 'c_curv',
+      type: 'connector',
+      x: 0,
+      y: 0,
+      width: 300,
+      height: 140,
+      routing: 'curved',
+      from: { x: 120, y: 40, objectId: 'src', side: 'right' },
+      to: { x: 300, y: 160, objectId: 'dst', side: 'left' },
+      endArrow: 'arrow',
+    }
+    const sCurved = sampleConnectorPath(curved, [srcNode, dstNode])
+    assert.equal(sCurved.points.length, 41)
+    assert.ok(sCurved.totalLength > Math.hypot(180, 120))
+    for (let i = 1; i < sCurved.cumLengths.length; i++) {
+      assert.ok(sCurved.cumLengths[i] >= sCurved.cumLengths[i - 1])
+    }
+    const subCurved = extractSubPath(sCurved, sCurved.totalLength * 0.25, sCurved.totalLength * 0.65)
+    assert.ok(subCurved.length >= 3)
+
+    // Elbow connector samples rounded 14px circular arcs at orthogonal corners
+    const boxA = { id: 'a', type: 'note', x: 0, y: 0, width: 140, height: 100, text: 'A' }
+    const boxB = { id: 'b', type: 'note', x: 340, y: 180, width: 140, height: 100, text: 'B' }
+    const elbow = {
+      id: 'c_elb',
+      type: 'connector',
+      x: 0,
+      y: 0,
+      width: 400,
+      height: 280,
+      routing: 'elbow',
+      from: { x: 140, y: 50, objectId: 'a', side: 'right' },
+      to: { x: 340, y: 230, objectId: 'b', side: 'left' },
+      endArrow: 'arrow',
+    }
+    const sElbow = sampleConnectorPath(elbow, [boxA, boxB])
+    // 2 corners × 7 samples + start + end = 16 points
+    assert.ok(sElbow.points.length >= 14)
+    assert.ok(sElbow.totalLength > Math.hypot(200, 180))
+    const subElbow = extractSubPath(sElbow, 40, sElbow.totalLength - 40)
+    assert.ok(subElbow.length >= 4)
+  })
+
+  test('renderer skips Canvas2D drawNote & drawTextObject when listed in domOverlayIds and draws deterministic glow', () => {
+    const makeSpyCtx = () => {
+      const ops = []
+      const gradStops = []
+      const ctx = {
+        fillStyle: '',
+        strokeStyle: '',
+        lineWidth: 1,
+        lineCap: 'butt',
+        lineJoin: 'miter',
+        globalAlpha: 1,
+        font: '',
+        textAlign: 'left',
+        textBaseline: 'alphabetic',
+        shadowColor: '',
+        shadowBlur: 0,
+        shadowOffsetX: 0,
+        shadowOffsetY: 0,
+        save() {},
+        restore() {},
+        setTransform() {},
+        scale() {},
+        translate() {},
+        rotate() {},
+        clearRect() {},
+        fillRect() {},
+        strokeRect() {},
+        beginPath() {},
+        closePath() {},
+        rect() {},
+        clip() {},
+        moveTo() {},
+        lineTo() {},
+        quadraticCurveTo() {},
+        bezierCurveTo() {},
+        arc() {},
+        arcTo() {},
+        ellipse() {},
+        setLineDash() {},
+        fill() { ops.push({ op: 'fill', fillStyle: ctx.fillStyle }) },
+        stroke() { ops.push({ op: 'stroke', strokeStyle: ctx.strokeStyle, lineWidth: ctx.lineWidth }) },
+        fillText(t) { ops.push({ op: 'fillText', text: t }) },
+        measureText(t) { return { width: t.length * 8 } },
+        createLinearGradient() {
+          const g = { addColorStop(off, c) { gradStops.push({ off, c }) } }
+          return g
+        },
+        createRadialGradient() {
+          const g = { addColorStop(off, c) { gradStops.push({ off, c }) } }
+          return g
+        },
+      }
+      return { ctx, ops, gradStops }
+    }
+
+    const scene = createEmptyScene()
+    scene.objects = [
+      { id: 'n1', type: 'note', x: 20, y: 20, width: 200, height: 140, text: 'Overlay Note' },
+      { id: 't1', type: 'text', x: 20, y: 200, width: 200, height: 40, text: 'Overlay Text' },
+      {
+        id: 'c1',
+        type: 'connector',
+        x: 220,
+        y: 80,
+        width: 240,
+        height: 40,
+        routing: 'curved',
+        from: { x: 220, y: 90, objectId: 'n1', side: 'right' },
+        to: { x: 460, y: 90 },
+        endArrow: 'arrow',
+      },
+    ]
+
+    // When domOverlayIds includes n1 & t1, neither text should be drawn by Canvas2D
+    const spyOverlay = makeSpyCtx()
+    renderCanvas(spyOverlay.ctx, { width: 800, height: 600, dpr: 1 }, scene, {
+      camera: homeCamera(),
+      theme: LIGHT_CANVAS_THEME,
+      domOverlayIds: new Set(['n1', 't1']),
+      animateConnectors: false,
+    })
+    assert.equal(spyOverlay.ops.filter(o => o.op === 'fillText').length, 0)
+    const strokesWithoutGlow = spyOverlay.ops.filter(o => o.op === 'stroke').length
+
+    // With animateConnectors: true and animationTimeMs set, flowing glow adds gradient strokes
+    const spyGlow = makeSpyCtx()
+    renderCanvas(spyGlow.ctx, { width: 800, height: 600, dpr: 1 }, scene, {
+      camera: homeCamera(),
+      theme: LIGHT_CANVAS_THEME,
+      domOverlayIds: new Set(['n1', 't1']),
+      animateConnectors: true,
+      animationTimeMs: 1450,
+    })
+    const strokesWithGlow = spyGlow.ops.filter(o => o.op === 'stroke').length
+    assert.ok(strokesWithGlow > strokesWithoutGlow, 'flowing glow should add subtle halo + sheen stroke passes')
+    assert.ok(spyGlow.gradStops.length >= 4, 'flowing glow should use smooth linear gradient stops')
+
+    // In distant LOD (zoom < 0.35), glow is skipped and LOD renders stripped note/text
+    const spyLod = makeSpyCtx()
+    const metrics = renderCanvas(spyLod.ctx, { width: 800, height: 600, dpr: 1 }, scene, {
+      camera: { x: 0, y: 0, zoom: 0.25 },
+      theme: LIGHT_CANVAS_THEME,
+      animateConnectors: true,
+      animationTimeMs: 1450,
+    })
+    assert.equal(metrics.lodActive, true)
+    assert.equal(spyLod.gradStops.length, 0, 'flowing glow must be disabled during distant LOD')
+  })
+
+  test('recomputeAttachedConnectors keeps bottom-anchored arrows pinned after note height auto-expansion', () => {
+    const noteTop = { id: 'n_top', type: 'note', x: 100, y: 80, width: 220, height: 120, text: 'Long note' }
+    const noteBot = { id: 'n_bot', type: 'note', x: 100, y: 420, width: 220, height: 120, text: 'Target' }
+    const conn = {
+      id: 'c_pin',
+      type: 'connector',
+      x: 190,
+      y: 200,
+      width: 40,
+      height: 220,
+      routing: 'straight',
+      from: { x: 210, y: 200, objectId: 'n_top', side: 'bottom' },
+      to: { x: 210, y: 420, objectId: 'n_bot', side: 'top' },
+      endArrow: 'arrow',
+    }
+
+    // Simulate auto-expansion growing n_top height from 120 -> 260
+    const expanded = [{ ...noteTop, height: 260 }, noteBot, conn]
+    const updated = recomputeAttachedConnectors(expanded, new Set(['n_top']))
+    const nextConn = updated.find(o => o.id === 'c_pin')
+    assert.equal(nextConn.from.y, 80 + 260, 'bottom anchor must move cleanly to y=340')
+    assert.equal(nextConn.to.y, 420, 'target top anchor must remain pinned at y=420')
   })
 })

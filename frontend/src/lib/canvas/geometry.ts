@@ -603,6 +603,188 @@ export function connectorControlPoints(
   }
 }
 
+export const ELBOW_CORNER_RADIUS = 14
+
+export interface SampledConnectorPath {
+  points: Point[]
+  cumLengths: number[]
+  totalLength: number
+  isDirectional: boolean
+  reverseFlow: boolean
+}
+
+/**
+ * Samples an orthogonal/polyline path with exact circular arc corners matching
+ * Canvas2D `arcTo(..., radius)` so stroke and moving glow align to sub-pixel precision.
+ */
+export function sampleElbowPolyline(
+  waypoints: readonly Point[],
+  radius = ELBOW_CORNER_RADIUS,
+): Point[] {
+  if (waypoints.length <= 2) return waypoints.map(p => ({ x: p.x, y: p.y }))
+  const out: Point[] = [{ x: waypoints[0].x, y: waypoints[0].y }]
+  const cornerSteps = 6
+
+  for (let i = 1; i < waypoints.length - 1; i++) {
+    const prev = waypoints[i - 1]
+    const curr = waypoints[i]
+    const next = waypoints[i + 1]
+    const dx1 = curr.x - prev.x
+    const dy1 = curr.y - prev.y
+    const dx2 = next.x - curr.x
+    const dy2 = next.y - curr.y
+    const len1 = Math.hypot(dx1, dy1)
+    const len2 = Math.hypot(dx2, dy2)
+    const r = Math.min(radius, len1 * 0.45, len2 * 0.45)
+
+    if (r <= 0.5 || len1 <= 1e-4 || len2 <= 1e-4) {
+      out.push({ x: curr.x, y: curr.y })
+      continue
+    }
+
+    const uInX = dx1 / len1
+    const uInY = dy1 / len1
+    const uOutX = dx2 / len2
+    const uOutY = dy2 / len2
+    const pIn: Point = { x: curr.x - uInX * r, y: curr.y - uInY * r }
+    const pOut: Point = { x: curr.x + uOutX * r, y: curr.y + uOutY * r }
+
+    const dot = uInX * uOutX + uInY * uOutY
+    if (Math.abs(dot) < 0.05) {
+      // Exact circular 90-degree arc matching ctx.arcTo
+      const cx = pIn.x + uOutX * r
+      const cy = pIn.y + uOutY * r
+      const a0 = Math.atan2(pIn.y - cy, pIn.x - cx)
+      const a1 = Math.atan2(pOut.y - cy, pOut.x - cx)
+      let da = a1 - a0
+      if (da > Math.PI) da -= Math.PI * 2
+      else if (da <= -Math.PI) da += Math.PI * 2
+      for (let k = 0; k <= cornerSteps; k++) {
+        const a = a0 + da * (k / cornerSteps)
+        out.push({ x: cx + Math.cos(a) * r, y: cy + Math.sin(a) * r })
+      }
+    } else {
+      // Non-orthogonal fallback: smooth quadratic corner
+      for (let k = 0; k <= cornerSteps; k++) {
+        const t = k / cornerSteps
+        const u = 1 - t
+        out.push({
+          x: u * u * pIn.x + 2 * u * t * curr.x + t * t * pOut.x,
+          y: u * u * pIn.y + 2 * u * t * curr.y + t * t * pOut.y,
+        })
+      }
+    }
+  }
+
+  const last = waypoints[waypoints.length - 1]
+  out.push({ x: last.x, y: last.y })
+  return out
+}
+
+/**
+ * Samples a connector's exact rendered path (straight, curved Bézier, or
+ * rounded-corner elbow) into an arc-length-parameterized polyline oriented in
+ * the arrow's direction of flow.
+ */
+export function sampleConnectorPath(
+  connector: ConnectorObject,
+  objects: readonly CanvasObject[] | ReadonlyMap<string, CanvasObject>,
+): SampledConnectorPath {
+  const objectMap = objects instanceof Map ? objects : buildObjectMap(objects as readonly CanvasObject[])
+  const path = connectorControlPoints(connector, objectMap)
+  const endArrow = connector.endArrow ?? 'arrow'
+  const startArrow = connector.startArrow ?? 'none'
+  const isDirectional = endArrow !== 'none' || startArrow !== 'none'
+  const reverseFlow = endArrow === 'none' && startArrow !== 'none'
+
+  let points: Point[]
+  if (path.routing === 'straight') {
+    points = [path.from, path.to]
+  } else if (path.routing === 'elbow' && path.waypoints) {
+    points = sampleElbowPolyline(path.waypoints, ELBOW_CORNER_RADIUS)
+  } else if (path.cp1 && path.cp2) {
+    const steps = 40
+    points = new Array<Point>(steps + 1)
+    for (let i = 0; i <= steps; i++) {
+      points[i] = evalCubicBezier(path.from, path.cp1, path.cp2, path.to, i / steps)
+    }
+  } else {
+    points = [path.from, path.to]
+  }
+
+  if (reverseFlow && points.length > 1) {
+    points = [...points].reverse()
+  }
+
+  const cumLengths = new Array<number>(points.length)
+  cumLengths[0] = 0
+  let total = 0
+  for (let i = 1; i < points.length; i++) {
+    total += Math.hypot(points[i].x - points[i - 1].x, points[i].y - points[i - 1].y)
+    cumLengths[i] = total
+  }
+
+  return {
+    points,
+    cumLengths,
+    totalLength: total,
+    isDirectional,
+    reverseFlow,
+  }
+}
+
+function pointAtDistance(sampled: SampledConnectorPath, dist: number): { point: Point; segIdx: number } {
+  const { points, cumLengths, totalLength } = sampled
+  if (dist <= 0 || points.length <= 1) return { point: points[0], segIdx: 0 }
+  if (dist >= totalLength) return { point: points[points.length - 1], segIdx: points.length - 2 }
+
+  // Binary search for segment containing dist
+  let lo = 0
+  let hi = cumLengths.length - 2
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1
+    if (cumLengths[mid] <= dist) lo = mid
+    else hi = mid - 1
+  }
+  const segStart = cumLengths[lo]
+  const segLen = cumLengths[lo + 1] - segStart
+  const t = segLen > 1e-6 ? (dist - segStart) / segLen : 0
+  return {
+    point: {
+      x: points[lo].x + (points[lo + 1].x - points[lo].x) * t,
+      y: points[lo].y + (points[lo + 1].y - points[lo].y) * t,
+    },
+    segIdx: lo,
+  }
+}
+
+/**
+ * Extracts an interpolated sub-polyline between arc-length distances
+ * `[startDist, endDist]` along a `SampledConnectorPath`.
+ */
+export function extractSubPath(
+  sampled: SampledConnectorPath,
+  startDist: number,
+  endDist: number,
+): Point[] {
+  if (sampled.points.length < 2 || sampled.totalLength <= 1e-4) return []
+  const s = clamp(startDist, 0, sampled.totalLength)
+  const e = clamp(endDist, 0, sampled.totalLength)
+  if (e <= s + 1e-4) return []
+
+  const startHit = pointAtDistance(sampled, s)
+  const endHit = pointAtDistance(sampled, e)
+  const out: Point[] = [startHit.point]
+
+  for (let i = startHit.segIdx + 1; i <= endHit.segIdx; i++) {
+    if (sampled.cumLengths[i] > s + 1e-4 && sampled.cumLengths[i] < e - 1e-4) {
+      out.push(sampled.points[i])
+    }
+  }
+  out.push(endHit.point)
+  return out
+}
+
 export function computeConnectorBounds(
   connector: ConnectorObject,
   objectMap?: ReadonlyMap<string, CanvasObject>,
@@ -1418,7 +1600,35 @@ export function resizeObject<T extends CanvasObject>(
 
 export const CARD_CHROME_WIDTH = 2
 export const CARD_DEFAULT_CHROME_HEIGHT = 36
+export const CARD_IMAGE_CHROME_HEIGHT = 0
 const MAX_AUTO_FIT_INNER = 4000
+const NON_IMAGE_MEDIA_EXT_RE = /\.(?:mp3|wav|m4a|ogg|flac|aac|mp4|webm|mov|m4v)$/i
+
+/**
+ * Returns true when `card` is a pure image media card that renders chromeless
+ * (without a top header bar). Audio, video, document, presentation,
+ * spreadsheet, URL, and browser cards keep their headers.
+ */
+export function isPureImageMediaCard(
+  card: Pick<CardObject, 'cardKind' | 'asset' | 'target'>,
+  resolvedMediaKind?: string,
+): boolean {
+  if (card.cardKind !== 'media') return false
+  const kind = resolvedMediaKind || card.target?.mediaKind
+  if (kind === 'audio' || kind === 'video') return false
+  if (kind === 'image') return true
+  if (card.asset && NON_IMAGE_MEDIA_EXT_RE.test(card.asset.trim())) return false
+  return true
+}
+
+export function defaultChromeHeightForCard(
+  card: Pick<CardObject, 'cardKind' | 'asset' | 'target'>,
+  resolvedMediaKind?: string,
+): number {
+  return isPureImageMediaCard(card, resolvedMediaKind)
+    ? CARD_IMAGE_CHROME_HEIGHT
+    : CARD_DEFAULT_CHROME_HEIGHT
+}
 
 /**
  * Snap an image card's outer dimensions so its inner image frame matches
@@ -1428,7 +1638,7 @@ export function fitCardToImageRatio(
   card: CardObject,
   naturalWidth: number,
   naturalHeight: number,
-  chromeHeight = CARD_DEFAULT_CHROME_HEIGHT,
+  chromeHeight = defaultChromeHeightForCard(card),
   minWidth = 160,
   minHeight = 88,
 ): CardObject {
@@ -1440,13 +1650,15 @@ export function fitCardToImageRatio(
   ) {
     return card
   }
-  const safeChromeH = Math.max(0, Number.isFinite(chromeHeight) ? chromeHeight : CARD_DEFAULT_CHROME_HEIGHT)
+  const fallbackChromeH = defaultChromeHeightForCard(card)
+  const safeChromeH = Math.max(0, Number.isFinite(chromeHeight) ? chromeHeight : fallbackChromeH)
+  const chromeW = safeChromeH === 0 ? 0 : CARD_CHROME_WIDTH
   const ratio = naturalWidth / naturalHeight
-  const minInnerW = Math.max(16, minWidth - CARD_CHROME_WIDTH)
+  const minInnerW = Math.max(16, minWidth - chromeW)
   const minInnerH = Math.max(16, minHeight - safeChromeH)
-  const maxInner = Math.max(MAX_AUTO_FIT_INNER, card.width - CARD_CHROME_WIDTH)
+  const maxInner = Math.max(MAX_AUTO_FIT_INNER, card.width - chromeW)
 
-  let innerW = Math.max(minInnerW, card.width - CARD_CHROME_WIDTH)
+  let innerW = Math.max(minInnerW, card.width - chromeW)
   let innerH = innerW / ratio
 
   if (innerH < minInnerH) {
@@ -1462,7 +1674,7 @@ export function fitCardToImageRatio(
     innerH = Math.max(minInnerH, innerW / ratio)
   }
 
-  const width = clampDim(Math.max(minWidth, Math.round(innerW + CARD_CHROME_WIDTH)))
+  const width = clampDim(Math.max(minWidth, Math.round(innerW + chromeW)))
   const height = clampDim(Math.max(minHeight, Math.round(innerH + safeChromeH)))
   if (width === card.width && height === card.height) return card
   return {
@@ -1482,7 +1694,7 @@ export function resizeCardWithImageRatio(
   dx: number,
   dy: number,
   naturalRatio: number,
-  chromeHeight = CARD_DEFAULT_CHROME_HEIGHT,
+  chromeHeight = defaultChromeHeightForCard(card),
   minWidth = 160,
   minHeight = 88,
 ): CardObject {
@@ -1490,7 +1702,9 @@ export function resizeCardWithImageRatio(
     return resizeObject(card, handle, dx, dy, true, minWidth, minHeight)
   }
 
-  const safeChromeH = Math.max(0, Number.isFinite(chromeHeight) ? chromeHeight : CARD_DEFAULT_CHROME_HEIGHT)
+  const fallbackChromeH = defaultChromeHeightForCard(card)
+  const safeChromeH = Math.max(0, Number.isFinite(chromeHeight) ? chromeHeight : fallbackChromeH)
+  const chromeW = safeChromeH === 0 ? 0 : CARD_CHROME_WIDTH
   const rotDeg = card.rotation ?? 0
   let localDx = dx
   let localDy = dy
@@ -1527,35 +1741,35 @@ export function resizeCardWithImageRatio(
     height = clampDim(Math.max(minHeight, card.height + localDy))
   }
 
-  const minInnerW = Math.max(16, minWidth - CARD_CHROME_WIDTH)
+  const minInnerW = Math.max(16, minWidth - chromeW)
   const minInnerH = Math.max(16, minHeight - safeChromeH)
   const effMinInnerW = Math.max(minInnerW, minInnerH * naturalRatio)
   const effMinInnerH = effMinInnerW / naturalRatio
-  const origInnerW = Math.max(1, card.width - CARD_CHROME_WIDTH)
+  const origInnerW = Math.max(1, card.width - chromeW)
   const origInnerH = Math.max(1, card.height - safeChromeH)
 
   const isCorner = (movesW || movesE) && (movesN || movesS)
   if (isCorner) {
-    const scaleW = Math.max(1, width - CARD_CHROME_WIDTH) / origInnerW
+    const scaleW = Math.max(1, width - chromeW) / origInnerW
     const scaleH = Math.max(1, height - safeChromeH) / origInnerH
     let innerW: number
     let innerH: number
     if (Math.abs(scaleW - 1) >= Math.abs(scaleH - 1)) {
-      innerW = Math.max(effMinInnerW, width - CARD_CHROME_WIDTH)
+      innerW = Math.max(effMinInnerW, width - chromeW)
       innerH = innerW / naturalRatio
     } else {
       innerH = Math.max(effMinInnerH, height - safeChromeH)
       innerW = innerH * naturalRatio
     }
-    width = clampDim(innerW + CARD_CHROME_WIDTH)
+    width = clampDim(innerW + chromeW)
     height = clampDim(innerH + safeChromeH)
     if (movesW) x = right0 - width
     if (movesN) y = bottom0 - height
   } else if (movesW || movesE) {
     const cy = card.y + card.height / 2
-    const innerW = Math.max(effMinInnerW, width - CARD_CHROME_WIDTH)
+    const innerW = Math.max(effMinInnerW, width - chromeW)
     const innerH = innerW / naturalRatio
-    width = clampDim(innerW + CARD_CHROME_WIDTH)
+    width = clampDim(innerW + chromeW)
     height = clampDim(innerH + safeChromeH)
     if (movesW) x = right0 - width
     y = cy - height / 2
@@ -1563,7 +1777,7 @@ export function resizeCardWithImageRatio(
     const cx = card.x + card.width / 2
     const innerH = Math.max(effMinInnerH, height - safeChromeH)
     const innerW = innerH * naturalRatio
-    width = clampDim(innerW + CARD_CHROME_WIDTH)
+    width = clampDim(innerW + chromeW)
     height = clampDim(innerH + safeChromeH)
     x = cx - width / 2
     if (movesN) y = bottom0 - height

@@ -786,3 +786,66 @@ func TestTextAliasNormalizationOnAddAndUpdate(t *testing.T) {
 		t.Fatalf("MatchObjectID missed legacy shape.text: %q", got)
 	}
 }
+
+func TestExtractAssetPathsFromRichMarkdownNotesAndText(t *testing.T) {
+	scene := NewScene()
+	scene.Objects = []Object{
+		{
+			ID:     "note_img",
+			Type:   TypeNote,
+			X:      0,
+			Y:      0,
+			Width:  260,
+			Height: 200,
+			Text: strings.Join([]string{
+				"Architecture Diagram",
+				"",
+				"![System Flow](assets/system-flow.png)",
+				"![Encoded Photo](assets/design%20review.jpg \"Design Review\")",
+				"![Dot Slash](./assets/diagram.webp)",
+				"![Remote Rejected](https://example.com/remote.png)",
+				"![Traversal Rejected](../secrets/key.png)",
+				"![NonAsset Rejected](docs/other.png)",
+				"```markdown",
+				"![Inside Fence](assets/ignored-in-code.png)",
+				"```",
+			}, "\n"),
+		},
+		{
+			ID:     "text_img",
+			Type:   TypeText,
+			X:      300,
+			Y:      0,
+			Width:  320,
+			Height: 160,
+			Text:   "## Roadmap\n\n![Duplicate](assets/system-flow.png)\n![Angle](<assets/roadmap card.png>)",
+		},
+		{
+			ID:       "card_dup",
+			Type:     TypeCard,
+			CardKind: CardMedia,
+			X:        640,
+			Y:        0,
+			Width:    240,
+			Height:   180,
+			Asset:    "assets/system-flow.png",
+			Title:    "Flow",
+		},
+	}
+
+	body, err := Serialize(scene)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got := ExtractAssetPaths(body)
+	want := []string{
+		"assets/system-flow.png",
+		"assets/design review.jpg",
+		"assets/diagram.webp",
+		"assets/roadmap card.png",
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("ExtractAssetPaths = %v, want %v", got, want)
+	}
+}

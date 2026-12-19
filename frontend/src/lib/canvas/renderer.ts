@@ -132,7 +132,26 @@ export interface CanvasRenderState {
   eraserTrail?: readonly Point[] | null
   eraserRadius?: number
   cardPreviews?: ReadonlyMap<string, CardPreview>
+  /** Optional loaded image elements keyed by card ID for full-bleed Canvas2D/LOD rendering. */
+  cardImages?: ReadonlyMap<
+    string,
+    CanvasImageSource & {
+      naturalWidth?: number
+      naturalHeight?: number
+      width?: number
+      height?: number
+    }
+  >
+  /** Set of object IDs rendered via DOM overlays (cards, rich notes, rich text blocks). */
+  domOverlayIds?: ReadonlySet<string>
+  /** Back-compat alias for `domOverlayIds`. */
   domOverlayCardIds?: ReadonlySet<string>
+  /** Monotonic timestamp in milliseconds driving subtle directional connector glow. */
+  animationTimeMs?: number
+  /** Enable/disable directional connector flow animation (defaults to true when animationTimeMs is provided). */
+  animateConnectors?: boolean
+  /** Hovered connector ID in select mode for subtle illumination + endpoint rings. */
+  hoveredConnectorId?: string | null
   showConnectorAnchorsForId?: string | null
   snappedAnchor?: SnappedAnchorOverlay | null
   lodZoomThreshold?: number
@@ -650,11 +669,55 @@ function drawShape(
   })
 }
 
+const LOD_IMG_RE = /!\[[^\]]*\]\(\s*(?:<([^>\n]+)>|([^\s)\n]+))(?:\s+(?:"[^"\n]*"|'[^'\n]*'))?\s*\)/g
+const LOD_ASSET_IMG_RE = /!\[[^\]]*\]\(\s*<?(?:\.\/)?assets\/[^)\s>]+>?(?:\s+(?:"[^"\n]*"|'[^'\n]*'))?\s*\)/i
+
+function stripLodMarkdown(rawText: string): { title: string; body: string; hasImage: boolean } {
+  if (!rawText) return { title: '', body: '', hasImage: false }
+  const hasImage = LOD_ASSET_IMG_RE.test(rawText)
+  const lines = rawText.replace(/\r\n?/g, '\n').split('\n')
+  const cleaned: string[] = []
+  let inFence = false
+  for (let i = 0; i < lines.length; i++) {
+    const raw = lines[i]
+    if (/^ {0,3}(?:`{3,}|~{3,})/.test(raw)) {
+      inFence = !inFence
+      continue
+    }
+    if (inFence) {
+      const t = raw.trim()
+      if (t) cleaned.push(t)
+      continue
+    }
+    const line = raw
+      .replace(LOD_IMG_RE, '')
+      .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+      .replace(/^\s*(?:#{1,6}\s+|>\s*|[-*+]\s+\[[ xX]\]\s+|[-*+•◦▪→]\s+|\d+\.\s+)/, '')
+      .replace(/`([^`]+)`/g, '$1')
+      .replace(/(\*\*|__|~~|==|\*|_)/g, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+    if (line && !/^[-*_]{3,}$/.test(line)) cleaned.push(line)
+  }
+  if (cleaned.length === 0) return { title: '', body: '', hasImage }
+  if (cleaned.length === 1) {
+    return cleaned[0].length <= 64
+      ? { title: cleaned[0], body: '', hasImage }
+      : { title: '', body: cleaned[0].slice(0, 200), hasImage }
+  }
+  return {
+    title: cleaned[0].slice(0, 80),
+    body: cleaned.slice(1).join(' · ').slice(0, 220),
+    hasImage,
+  }
+}
+
 function drawNote(
   ctx: CanvasRenderingContext2D,
   note: NoteObject,
   theme: CanvasTheme,
   hideText: boolean,
+  isLod = false,
 ): void {
   withObjectTransform(ctx, note, () => {
     const palette = theme.dark ? NOTE_COLORS_DARK : NOTE_COLORS_LIGHT
@@ -662,13 +725,15 @@ function drawNote(
     const swatch = palette[key]
     const fill = note.style?.fillColor || swatch.fill
     const textColor = note.style?.textColor || swatch.text
-    const radius = note.style?.cornerRadius ?? 4
+    const radius = note.style?.cornerRadius ?? 8
 
     ctx.save()
-    ctx.shadowColor = theme.noteShadow
-    ctx.shadowBlur = 12
-    ctx.shadowOffsetX = 0
-    ctx.shadowOffsetY = 4
+    if (!isLod) {
+      ctx.shadowColor = theme.noteShadow
+      ctx.shadowBlur = 12
+      ctx.shadowOffsetX = 0
+      ctx.shadowOffsetY = 4
+    }
     roundedRectPath(ctx, note.x, note.y, note.width, note.height, radius)
     ctx.fillStyle = fill
     ctx.fill()
@@ -677,7 +742,7 @@ function drawNote(
     // Subtle crisp edge
     roundedRectPath(ctx, note.x, note.y, note.width, note.height, radius)
     ctx.strokeStyle = note.style?.strokeColor || swatch.border
-    ctx.lineWidth = 0.75
+    ctx.lineWidth = isLod ? 1.25 : 0.75
     ctx.stroke()
 
     if (!hideText && note.text) {
@@ -685,6 +750,76 @@ function drawNote(
       const fontSize = note.style?.fontSize ?? 15
       const fontFamily = resolveFontFamily(note.style?.fontFamily ?? 'sans', theme)
       const pad = 16
+
+      if (isLod) {
+        const lod = stripLodMarkdown(note.text)
+        const availW = Math.max(16, note.width - pad * 2 - (lod.hasImage ? 22 : 0))
+        let cursorY = note.y + pad
+        if (lod.title) {
+          drawWrappedText(
+            ctx,
+            lod.title,
+            {
+              x: note.x + pad,
+              y: cursorY,
+              width: availW,
+              height: Math.min(fontSize * 2.8, Math.max(18, note.height - pad * 2)),
+            },
+            {
+              fontSize: Math.max(14, fontSize * 1.05),
+              fontWeight: '700',
+              fontFamily,
+              color: textColor,
+              dir,
+              align: note.style?.textAlign ?? 'start',
+              verticalAlign: 'top',
+            },
+          )
+          cursorY += Math.max(24, fontSize * 1.8)
+        }
+        if (lod.body && cursorY < note.y + note.height - pad - 12) {
+          drawWrappedText(
+            ctx,
+            lod.body,
+            {
+              x: note.x + pad,
+              y: cursorY,
+              width: Math.max(16, note.width - pad * 2),
+              height: Math.max(14, note.y + note.height - pad - cursorY),
+            },
+            {
+              fontSize,
+              fontWeight: '400',
+              fontFamily,
+              color: textColor,
+              dir,
+              align: note.style?.textAlign ?? 'start',
+              verticalAlign: 'top',
+            },
+          )
+        }
+        if (lod.hasImage) {
+          // Tiny crisp image indicator badge in top-right corner
+          const bx = note.x + note.width - pad - 16
+          const by = note.y + pad
+          ctx.save()
+          ctx.strokeStyle = textColor
+          ctx.globalAlpha *= 0.55
+          ctx.lineWidth = 1.6
+          roundedRectPath(ctx, bx, by, 16, 13, 3)
+          ctx.stroke()
+          ctx.beginPath()
+          ctx.moveTo(bx + 2.5, by + 10.5)
+          ctx.lineTo(bx + 6.5, by + 6.5)
+          ctx.lineTo(bx + 9.5, by + 9)
+          ctx.lineTo(bx + 12.5, by + 5.5)
+          ctx.lineTo(bx + 14, by + 10.5)
+          ctx.stroke()
+          ctx.restore()
+        }
+        return
+      }
+
       drawWrappedText(
         ctx,
         note.text,
@@ -713,6 +848,7 @@ function drawTextObject(
   textObj: TextObject,
   theme: CanvasTheme,
   hideText: boolean,
+  isLod = false,
 ): void {
   if (hideText || !textObj.text) return
   withObjectTransform(ctx, textObj, () => {
@@ -723,9 +859,15 @@ function drawTextObject(
       theme,
     )
     const fontWeight = fontSize >= 24 ? '700' : '400'
+    let renderText = textObj.text
+    if (isLod) {
+      const lod = stripLodMarkdown(textObj.text)
+      renderText = lod.title && lod.body ? `${lod.title}\n${lod.body}` : lod.title || lod.body
+    }
+    if (!renderText) return
     drawWrappedText(
       ctx,
-      textObj.text,
+      renderText,
       {
         x: textObj.x + 2,
         y: textObj.y + 2,
@@ -734,7 +876,7 @@ function drawTextObject(
       },
       {
         fontSize,
-        fontWeight,
+        fontWeight: isLod && fontSize >= 20 ? '700' : fontWeight,
         fontFamily,
         color: textObj.style?.textColor || theme.ink,
         dir,
@@ -1032,7 +1174,9 @@ function drawArrowMarker(
   ctx.stroke()
 }
 
-function drawRoundedPolyline(ctx: CanvasRenderingContext2D, pts: readonly Point[], radius = 14): void {
+const ELBOW_CORNER_RADIUS = 14
+
+function drawRoundedPolyline(ctx: CanvasRenderingContext2D, pts: readonly Point[], radius = ELBOW_CORNER_RADIUS): void {
   if (pts.length < 2) return
   ctx.beginPath()
   ctx.moveTo(pts[0].x, pts[0].y)
@@ -1053,12 +1197,296 @@ function drawRoundedPolyline(ctx: CanvasRenderingContext2D, pts: readonly Point[
   ctx.lineTo(last.x, last.y)
 }
 
+function evalBezierPoint(p0: Point, cp1: Point, cp2: Point, p3: Point, t: number): Point {
+  const u = 1 - t
+  const uu = u * u
+  const tt = t * t
+  return {
+    x: uu * u * p0.x + 3 * uu * t * cp1.x + 3 * u * tt * cp2.x + tt * t * p3.x,
+    y: uu * u * p0.y + 3 * uu * t * cp1.y + 3 * u * tt * cp2.y + tt * t * p3.y,
+  }
+}
+
+function sampleElbowPoints(waypoints: readonly Point[], radius = ELBOW_CORNER_RADIUS): Point[] {
+  if (waypoints.length <= 2) return waypoints.map(p => ({ x: p.x, y: p.y }))
+  const out: Point[] = [{ x: waypoints[0].x, y: waypoints[0].y }]
+  const cornerSteps = 6
+  for (let i = 1; i < waypoints.length - 1; i++) {
+    const prev = waypoints[i - 1]
+    const curr = waypoints[i]
+    const next = waypoints[i + 1]
+    const dx1 = curr.x - prev.x
+    const dy1 = curr.y - prev.y
+    const dx2 = next.x - curr.x
+    const dy2 = next.y - curr.y
+    const len1 = Math.hypot(dx1, dy1)
+    const len2 = Math.hypot(dx2, dy2)
+    const r = Math.min(radius, len1 * 0.45, len2 * 0.45)
+    if (r <= 0.5 || len1 <= 1e-4 || len2 <= 1e-4) {
+      out.push({ x: curr.x, y: curr.y })
+      continue
+    }
+    const uInX = dx1 / len1
+    const uInY = dy1 / len1
+    const uOutX = dx2 / len2
+    const uOutY = dy2 / len2
+    const pIn: Point = { x: curr.x - uInX * r, y: curr.y - uInY * r }
+    const pOut: Point = { x: curr.x + uOutX * r, y: curr.y + uOutY * r }
+    const dot = uInX * uOutX + uInY * uOutY
+    if (Math.abs(dot) < 0.05) {
+      const cx = pIn.x + uOutX * r
+      const cy = pIn.y + uOutY * r
+      const a0 = Math.atan2(pIn.y - cy, pIn.x - cx)
+      const a1 = Math.atan2(pOut.y - cy, pOut.x - cx)
+      let da = a1 - a0
+      if (da > Math.PI) da -= Math.PI * 2
+      else if (da <= -Math.PI) da += Math.PI * 2
+      for (let k = 0; k <= cornerSteps; k++) {
+        const a = a0 + da * (k / cornerSteps)
+        out.push({ x: cx + Math.cos(a) * r, y: cy + Math.sin(a) * r })
+      }
+    } else {
+      for (let k = 0; k <= cornerSteps; k++) {
+        const t = k / cornerSteps
+        const u = 1 - t
+        out.push({
+          x: u * u * pIn.x + 2 * u * t * curr.x + t * t * pOut.x,
+          y: u * u * pIn.y + 2 * u * t * curr.y + t * t * pOut.y,
+        })
+      }
+    }
+  }
+  const last = waypoints[waypoints.length - 1]
+  out.push({ x: last.x, y: last.y })
+  return out
+}
+
+interface SampledFlow {
+  points: Point[]
+  cumLengths: number[]
+  totalLength: number
+}
+
+function buildSampledFlow(pts: Point[]): SampledFlow {
+  const cumLengths = new Array<number>(pts.length)
+  cumLengths[0] = 0
+  let total = 0
+  for (let i = 1; i < pts.length; i++) {
+    total += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y)
+    cumLengths[i] = total
+  }
+  return { points: pts, cumLengths, totalLength: total }
+}
+
+function extractFlowSubPath(sampled: SampledFlow, startDist: number, endDist: number): Point[] {
+  const { points, cumLengths, totalLength } = sampled
+  if (points.length < 2 || totalLength <= 1e-4) return []
+  const s = Math.max(0, Math.min(totalLength, startDist))
+  const e = Math.max(0, Math.min(totalLength, endDist))
+  if (e <= s + 1e-4) return []
+
+  const interpAt = (d: number): { pt: Point; segIdx: number } => {
+    if (d <= 0) return { pt: points[0], segIdx: 0 }
+    if (d >= totalLength) return { pt: points[points.length - 1], segIdx: points.length - 2 }
+    let lo = 0
+    let hi = cumLengths.length - 2
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1
+      if (cumLengths[mid] <= d) lo = mid
+      else hi = mid - 1
+    }
+    const segLen = cumLengths[lo + 1] - cumLengths[lo]
+    const t = segLen > 1e-6 ? (d - cumLengths[lo]) / segLen : 0
+    return {
+      pt: {
+        x: points[lo].x + (points[lo + 1].x - points[lo].x) * t,
+        y: points[lo].y + (points[lo + 1].y - points[lo].y) * t,
+      },
+      segIdx: lo,
+    }
+  }
+
+  const startHit = interpAt(s)
+  const endHit = interpAt(e)
+  const out: Point[] = [startHit.pt]
+  for (let i = startHit.segIdx + 1; i <= endHit.segIdx; i++) {
+    if (cumLengths[i] > s + 1e-4 && cumLengths[i] < e - 1e-4) {
+      out.push(points[i])
+    }
+  }
+  out.push(endHit.pt)
+  return out
+}
+
+function hashConnectorPhase(id: string): number {
+  let h = 2166136261
+  for (let i = 0; i < id.length; i++) {
+    h ^= id.charCodeAt(i)
+    h = Math.imul(h, 16777619)
+  }
+  return ((h >>> 0) % 10000) / 10000
+}
+
+function parseRgb(color: string): [number, number, number] | null {
+  const c = color.trim()
+  if (c.startsWith('#')) {
+    const hex = c.slice(1)
+    if (hex.length === 3) {
+      return [
+        parseInt(hex[0] + hex[0], 16),
+        parseInt(hex[1] + hex[1], 16),
+        parseInt(hex[2] + hex[2], 16),
+      ]
+    }
+    if (hex.length >= 6) {
+      return [
+        parseInt(hex.slice(0, 2), 16),
+        parseInt(hex.slice(2, 4), 16),
+        parseInt(hex.slice(4, 6), 16),
+      ]
+    }
+  }
+  const m = /rgba?\(\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)/i.exec(c)
+  if (m) {
+    return [Number(m[1]), Number(m[2]), Number(m[3])]
+  }
+  return null
+}
+
+function rgbaColor(color: string, alpha: number, dark: boolean): string {
+  const a = Math.max(0, Math.min(1, alpha))
+  const rgb = parseRgb(color)
+  if (rgb) {
+    return `rgba(${Math.round(rgb[0])}, ${Math.round(rgb[1])}, ${Math.round(rgb[2])}, ${a.toFixed(3)})`
+  }
+  return dark ? `rgba(147, 197, 253, ${a.toFixed(3)})` : `rgba(26, 114, 230, ${a.toFixed(3)})`
+}
+
+function tracePolyline(ctx: CanvasRenderingContext2D, pts: readonly Point[]): void {
+  if (pts.length < 2) return
+  ctx.beginPath()
+  ctx.moveTo(pts[0].x, pts[0].y)
+  for (let i = 1; i < pts.length; i++) {
+    ctx.lineTo(pts[i].x, pts[i].y)
+  }
+}
+
+function drawFlowingConnectorGlow(
+  ctx: CanvasRenderingContext2D,
+  conn: ConnectorObject,
+  sampled: SampledFlow,
+  destTip: Point,
+  destDirIntoTip: Point,
+  destArrowKind: 'none' | 'arrow' | 'dot',
+  strokeWidth: number,
+  theme: CanvasTheme,
+  animationTimeMs: number,
+  isHovered: boolean,
+): void {
+  const totalLen = sampled.totalLength
+  if (totalLen < 28) return
+
+  const phase = hashConnectorPhase(conn.id)
+  const cycleMs = Math.max(3200, Math.min(6000, 2400 + totalLen * 4.5))
+  const rawT = (animationTimeMs / cycleMs + phase) % 1
+  const t = rawT < 0 ? rawT + 1 : rawT
+  const env = Math.sin(Math.PI * t)
+  if (env <= 0.01) return
+
+  const tailLen = Math.max(24, Math.min(92, totalLen * 0.24))
+  const headDist = t * totalLen
+  const tailDist = Math.max(0, headDist - tailLen)
+  const sub = extractFlowSubPath(sampled, tailDist, headDist)
+  if (sub.length < 2) return
+
+  const boost = isHovered ? 1.45 : 1
+  const glowBaseColor = conn.style?.strokeColor || (theme.dark ? '#93c5fd' : theme.accentSolid)
+  const pStart = sub[0]
+  const pEnd = sub[sub.length - 1]
+  const canGrad = typeof ctx.createLinearGradient === 'function' && Math.hypot(pEnd.x - pStart.x, pEnd.y - pStart.y) > 0.5
+
+  ctx.save()
+  ctx.lineCap = 'round'
+  ctx.lineJoin = 'round'
+  applyDash(ctx, 'solid', strokeWidth)
+
+  // Pass 1: Soft outer ambient halo
+  const haloPeak = Math.min(0.42, (theme.dark ? 0.19 : 0.14) * env * boost)
+  if (canGrad) {
+    const g1 = ctx.createLinearGradient(pStart.x, pStart.y, pEnd.x, pEnd.y)
+    g1.addColorStop(0, rgbaColor(glowBaseColor, 0, theme.dark))
+    g1.addColorStop(0.78, rgbaColor(glowBaseColor, haloPeak, theme.dark))
+    g1.addColorStop(1, rgbaColor(glowBaseColor, haloPeak * 0.3, theme.dark))
+    ctx.strokeStyle = g1
+  } else {
+    ctx.strokeStyle = rgbaColor(glowBaseColor, haloPeak, theme.dark)
+  }
+  ctx.lineWidth = strokeWidth + 4.5
+  tracePolyline(ctx, sub)
+  ctx.stroke()
+
+  // Pass 2: Crisp delicate inner sheen
+  const sheenPeak = Math.min(0.72, (theme.dark ? 0.48 : 0.36) * env * boost)
+  const sheenColor = theme.dark ? '#dbeafe' : glowBaseColor
+  if (canGrad) {
+    const g2 = ctx.createLinearGradient(pStart.x, pStart.y, pEnd.x, pEnd.y)
+    g2.addColorStop(0, rgbaColor(sheenColor, 0, theme.dark))
+    g2.addColorStop(0.84, rgbaColor(sheenColor, sheenPeak, theme.dark))
+    g2.addColorStop(1, rgbaColor(sheenColor, sheenPeak * 0.35, theme.dark))
+    ctx.strokeStyle = g2
+  } else {
+    ctx.strokeStyle = rgbaColor(sheenColor, sheenPeak, theme.dark)
+  }
+  ctx.lineWidth = strokeWidth + 0.6
+  tracePolyline(ctx, sub)
+  ctx.stroke()
+
+  // Pass 3: Gentle micro-bloom on the destination arrowhead as the pulse arrives
+  if (t > 0.8 && destArrowKind !== 'none') {
+    const arrivalPhase = Math.sin(((t - 0.8) / 0.2) * Math.PI)
+    const bloomAlpha = Math.min(0.38, (theme.dark ? 0.24 : 0.18) * arrivalPhase * boost)
+    if (bloomAlpha > 0.01) {
+      const bloomR = Math.max(7, strokeWidth * 5)
+      if (typeof ctx.createRadialGradient === 'function') {
+        const rg = ctx.createRadialGradient(destTip.x, destTip.y, 0, destTip.x, destTip.y, bloomR)
+        rg.addColorStop(0, rgbaColor(glowBaseColor, bloomAlpha, theme.dark))
+        rg.addColorStop(1, rgbaColor(glowBaseColor, 0, theme.dark))
+        ctx.fillStyle = rg
+      } else {
+        ctx.fillStyle = rgbaColor(glowBaseColor, bloomAlpha, theme.dark)
+      }
+      ctx.beginPath()
+      ctx.arc(destTip.x, destTip.y, bloomR, 0, Math.PI * 2)
+      ctx.fill()
+
+      drawArrowMarker(
+        ctx,
+        destTip,
+        destDirIntoTip,
+        destArrowKind,
+        rgbaColor(sheenColor, Math.min(0.65, arrivalPhase * 0.45 * boost), theme.dark),
+        strokeWidth + 0.45,
+      )
+    }
+  }
+
+  ctx.restore()
+}
+
+interface ConnectorRenderOpts {
+  hideLabel: boolean
+  isLod: boolean
+  isHovered: boolean
+  animate: boolean
+  animationTimeMs?: number
+}
+
 function drawConnector(
   ctx: CanvasRenderingContext2D,
   conn: ConnectorObject,
   objectMap: ReadonlyMap<string, CanvasObject>,
   theme: CanvasTheme,
-  hideLabel: boolean,
+  opts: ConnectorRenderOpts,
 ): void {
   ctx.save()
   if (conn.style?.opacity !== undefined && conn.style.opacity < 1) {
@@ -1081,52 +1509,120 @@ function drawConnector(
   const fromDir = rf.dir ?? unitVec(to.x - from.x, to.y - from.y, 1, 0)
   const toDir = rt.dir ?? unitVec(from.x - to.x, from.y - to.y, -1, 0)
 
-  const color = conn.style?.strokeColor || theme.connectorDefault
-  const strokeWidth = conn.style?.strokeWidth ?? 1.85
+  const baseColor = conn.style?.strokeColor || theme.connectorDefault
+  const color = opts.isHovered && !conn.style?.strokeColor ? theme.accentSolid : baseColor
+  const baseStrokeWidth = conn.style?.strokeWidth ?? 1.85
+  const strokeWidth = opts.isHovered ? baseStrokeWidth + 0.75 : baseStrokeWidth
   const routing: ConnectorRouting = conn.routing ?? 'curved'
 
   let mid: Point = { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 }
   let startTan = unitVec(to.x - from.x, to.y - from.y, 1, 0)
   let endTan = startTan
+  let cp1: Point | undefined
+  let cp2: Point | undefined
+  let elbowPts: Point[] | undefined
+
+  if (routing === 'elbow') {
+    elbowPts = computeElbow(from, to, fromDir, toDir)
+    startTan = unitVec(elbowPts[1].x - elbowPts[0].x, elbowPts[1].y - elbowPts[0].y, fromDir.x, fromDir.y)
+    endTan = unitVec(
+      elbowPts[elbowPts.length - 1].x - elbowPts[elbowPts.length - 2].x,
+      elbowPts[elbowPts.length - 1].y - elbowPts[elbowPts.length - 2].y,
+      -toDir.x,
+      -toDir.y,
+    )
+    mid = polylineArcMidpoint(elbowPts)
+  } else if (routing === 'curved') {
+    const dist = Math.hypot(to.x - from.x, to.y - from.y)
+    const h = Math.max(32, Math.min(180, dist * 0.42))
+    cp1 = { x: from.x + fromDir.x * h, y: from.y + fromDir.y * h }
+    cp2 = { x: to.x + toDir.x * h, y: to.y + toDir.y * h }
+    mid = evalBezierPoint(from, cp1, cp2, to, 0.5)
+    startTan = unitVec(cp1.x - from.x, cp1.y - from.y, fromDir.x, fromDir.y)
+    endTan = unitVec(to.x - cp2.x, to.y - cp2.y, -toDir.x, -toDir.y)
+  }
+
+  const traceMainPath = () => {
+    if (routing === 'straight') {
+      ctx.beginPath()
+      ctx.moveTo(from.x, from.y)
+      ctx.lineTo(to.x, to.y)
+    } else if (routing === 'elbow' && elbowPts) {
+      drawRoundedPolyline(ctx, elbowPts, ELBOW_CORNER_RADIUS)
+    } else if (cp1 && cp2) {
+      ctx.beginPath()
+      ctx.moveTo(from.x, from.y)
+      ctx.bezierCurveTo(cp1.x, cp1.y, cp2.x, cp2.y, to.x, to.y)
+    }
+  }
+
+  // Subtle hover halo beneath connector stroke
+  if (opts.isHovered) {
+    ctx.save()
+    ctx.strokeStyle = theme.accentTint
+    ctx.lineWidth = strokeWidth + 5.5
+    ctx.lineCap = 'round'
+    ctx.lineJoin = 'round'
+    applyDash(ctx, 'solid', strokeWidth)
+    traceMainPath()
+    ctx.stroke()
+    ctx.restore()
+  }
 
   ctx.strokeStyle = color
   ctx.lineWidth = strokeWidth
   ctx.lineCap = 'round'
   ctx.lineJoin = 'round'
   applyDash(ctx, conn.style?.dash, strokeWidth)
+  traceMainPath()
+  ctx.stroke()
 
-  if (routing === 'straight') {
-    ctx.beginPath()
-    ctx.moveTo(from.x, from.y)
-    ctx.lineTo(to.x, to.y)
-    ctx.stroke()
-  } else if (routing === 'elbow') {
-    const pts = computeElbow(from, to, fromDir, toDir)
-    drawRoundedPolyline(ctx, pts, 14)
-    ctx.stroke()
-    startTan = unitVec(pts[1].x - pts[0].x, pts[1].y - pts[0].y, fromDir.x, fromDir.y)
-    endTan = unitVec(
-      pts[pts.length - 1].x - pts[pts.length - 2].x,
-      pts[pts.length - 1].y - pts[pts.length - 2].y,
-      -toDir.x,
-      -toDir.y,
-    )
-    mid = polylineArcMidpoint(pts)
-  } else {
-    const dist = Math.hypot(to.x - from.x, to.y - from.y)
-    const h = Math.max(32, Math.min(180, dist * 0.42))
-    const cp1: Point = { x: from.x + fromDir.x * h, y: from.y + fromDir.y * h }
-    const cp2: Point = { x: to.x + toDir.x * h, y: to.y + toDir.y * h }
-    ctx.beginPath()
-    ctx.moveTo(from.x, from.y)
-    ctx.bezierCurveTo(cp1.x, cp1.y, cp2.x, cp2.y, to.x, to.y)
-    ctx.stroke()
-    mid = {
-      x: 0.125 * from.x + 0.375 * cp1.x + 0.375 * cp2.x + 0.125 * to.x,
-      y: 0.125 * from.y + 0.375 * cp1.y + 0.375 * cp2.y + 0.125 * to.y,
+  const startArrow = conn.startArrow ?? 'none'
+  const endArrow = conn.endArrow ?? 'arrow'
+  const isDirectional = endArrow !== 'none' || startArrow !== 'none'
+  const reverseFlow = endArrow === 'none' && startArrow !== 'none'
+
+  // Subtle flowing directional glow along directional connectors
+  if (
+    opts.animate &&
+    !opts.isLod &&
+    isDirectional &&
+    opts.animationTimeMs !== undefined &&
+    Number.isFinite(opts.animationTimeMs)
+  ) {
+    let rawPts: Point[]
+    if (routing === 'straight') {
+      rawPts = [from, to]
+    } else if (routing === 'elbow' && elbowPts) {
+      rawPts = sampleElbowPoints(elbowPts, ELBOW_CORNER_RADIUS)
+    } else if (cp1 && cp2) {
+      const steps = 40
+      rawPts = new Array<Point>(steps + 1)
+      for (let i = 0; i <= steps; i++) {
+        rawPts[i] = evalBezierPoint(from, cp1, cp2, to, i / steps)
+      }
+    } else {
+      rawPts = [from, to]
     }
-    startTan = unitVec(cp1.x - from.x, cp1.y - from.y, fromDir.x, fromDir.y)
-    endTan = unitVec(to.x - cp2.x, to.y - cp2.y, -toDir.x, -toDir.y)
+    if (reverseFlow && rawPts.length > 1) {
+      rawPts = [...rawPts].reverse()
+    }
+    const sampled = buildSampledFlow(rawPts)
+    const destTip = reverseFlow ? from : to
+    const destDirIntoTip = reverseFlow ? { x: -startTan.x, y: -startTan.y } : endTan
+    const destArrowKind = reverseFlow ? startArrow : endArrow
+    drawFlowingConnectorGlow(
+      ctx,
+      conn,
+      sampled,
+      destTip,
+      destDirIntoTip,
+      destArrowKind,
+      strokeWidth,
+      theme,
+      opts.animationTimeMs,
+      opts.isHovered,
+    )
   }
 
   applyDash(ctx, 'solid', strokeWidth)
@@ -1134,13 +1630,28 @@ function drawConnector(
     ctx,
     from,
     { x: -startTan.x, y: -startTan.y },
-    conn.startArrow ?? 'none',
+    startArrow,
     color,
     strokeWidth,
   )
-  drawArrowMarker(ctx, to, endTan, conn.endArrow ?? 'arrow', color, strokeWidth)
+  drawArrowMarker(ctx, to, endTan, endArrow, color, strokeWidth)
 
-  if (!hideLabel && conn.label) {
+  // Delicate endpoint rings when hovering a connector in select mode
+  if (opts.isHovered) {
+    ctx.save()
+    for (const ep of [from, to]) {
+      ctx.beginPath()
+      ctx.arc(ep.x, ep.y, 4.2, 0, Math.PI * 2)
+      ctx.fillStyle = theme.background
+      ctx.fill()
+      ctx.strokeStyle = theme.accentSolid
+      ctx.lineWidth = 1.6
+      ctx.stroke()
+    }
+    ctx.restore()
+  }
+
+  if (!opts.hideLabel && conn.label) {
     const fontSize = conn.style?.fontSize ?? 13
     const fontFamily = resolveFontFamily(conn.style?.fontFamily, theme)
     ctx.font = `500 ${fontSize}px ${fontFamily}`
@@ -1290,6 +1801,83 @@ function drawCardKindIcon(
   ctx.restore()
 }
 
+const NON_IMAGE_MEDIA_EXT_RE = /\.(?:mp3|wav|m4a|ogg|flac|aac|mp4|webm|mov|m4v)$/i
+
+function isPureImageMediaCard(card: CardObject, resolvedMediaKind?: string): boolean {
+  if (card.cardKind !== 'media') return false
+  const kind = resolvedMediaKind || card.target?.mediaKind
+  if (kind === 'audio' || kind === 'video') return false
+  if (kind === 'image') return true
+  if (card.asset && NON_IMAGE_MEDIA_EXT_RE.test(card.asset.trim())) return false
+  return true
+}
+
+function drawImageCover(
+  ctx: CanvasRenderingContext2D,
+  img: CanvasImageSource & {
+    naturalWidth?: number
+    naturalHeight?: number
+    width?: number
+    height?: number
+  },
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+): boolean {
+  if (typeof ctx.drawImage !== 'function') return false
+  const iw = img.naturalWidth || img.width || 0
+  const ih = img.naturalHeight || img.height || 0
+  if (iw <= 0 || ih <= 0 || width <= 0 || height <= 0) return false
+  const imgRatio = iw / ih
+  const boxRatio = width / height
+  let sx = 0
+  let sy = 0
+  let sw = iw
+  let sh = ih
+  if (imgRatio > boxRatio) {
+    sw = ih * boxRatio
+    sx = (iw - sw) / 2
+  } else if (imgRatio < boxRatio) {
+    sh = iw / boxRatio
+    sy = (ih - sh) / 2
+  }
+  ctx.drawImage(img, sx, sy, sw, sh, x, y, width, height)
+  return true
+}
+
+function drawPureImagePlaceholder(
+  ctx: CanvasRenderingContext2D,
+  card: CardObject,
+  theme: CanvasTheme,
+): void {
+  // Subtle rounded image frame surface with centered minimalist photo glyph (no header bar)
+  ctx.fillStyle = theme.cardHeaderFill
+  ctx.fillRect(card.x, card.y, card.width, card.height)
+  const iconSize = Math.max(14, Math.min(36, Math.min(card.width, card.height) * 0.24))
+  const ix = card.x + (card.width - iconSize) / 2
+  const iy = card.y + (card.height - iconSize) / 2
+  ctx.save()
+  ctx.strokeStyle = theme.quiet
+  ctx.fillStyle = theme.quiet
+  ctx.lineWidth = Math.max(1.25, iconSize * 0.065)
+  ctx.lineCap = 'round'
+  ctx.lineJoin = 'round'
+  roundedRectPath(ctx, ix, iy, iconSize, iconSize * 0.82, Math.max(2, iconSize * 0.14))
+  ctx.stroke()
+  ctx.beginPath()
+  ctx.arc(ix + iconSize * 0.3, iy + iconSize * 0.28, Math.max(1.5, iconSize * 0.09), 0, Math.PI * 2)
+  ctx.fill()
+  ctx.beginPath()
+  ctx.moveTo(ix + iconSize * 0.12, iy + iconSize * 0.72)
+  ctx.lineTo(ix + iconSize * 0.42, iy + iconSize * 0.44)
+  ctx.lineTo(ix + iconSize * 0.62, iy + iconSize * 0.62)
+  ctx.lineTo(ix + iconSize * 0.76, iy + iconSize * 0.5)
+  ctx.lineTo(ix + iconSize * 0.9, iy + iconSize * 0.72)
+  ctx.stroke()
+  ctx.restore()
+}
+
 function drawCard(
   ctx: CanvasRenderingContext2D,
   card: CardObject,
@@ -1297,9 +1885,50 @@ function drawCard(
   isLod: boolean,
   preview: CardPreview | undefined,
   isDomOverlay: boolean,
+  cardImage?: CanvasImageSource & {
+    naturalWidth?: number
+    naturalHeight?: number
+    width?: number
+    height?: number
+  },
 ): void {
+  const isPureImage = isPureImageMediaCard(card, preview?.media?.mediaKind)
   withObjectTransform(ctx, card, () => {
     const r = card.style?.cornerRadius ?? 12
+
+    // Pure image media cards render completely chromeless (zero top header bar)
+    if (isPureImage) {
+      if (isDomOverlay) return
+
+      ctx.save()
+      if (!isLod) {
+        ctx.shadowColor = theme.cardShadow
+        ctx.shadowBlur = 14
+        ctx.shadowOffsetX = 0
+        ctx.shadowOffsetY = 4
+      }
+      roundedRectPath(ctx, card.x, card.y, card.width, card.height, r)
+      ctx.fillStyle = card.style?.fillColor || theme.cardHeaderFill
+      ctx.fill()
+      ctx.restore()
+
+      ctx.save()
+      roundedRectPath(ctx, card.x, card.y, card.width, card.height, r)
+      ctx.clip()
+      const drewImage = cardImage
+        ? drawImageCover(ctx, cardImage, card.x, card.y, card.width, card.height)
+        : false
+      if (!drewImage) {
+        drawPureImagePlaceholder(ctx, card, theme)
+      }
+      ctx.restore()
+
+      roundedRectPath(ctx, card.x, card.y, card.width, card.height, r)
+      ctx.strokeStyle = card.style?.strokeColor || theme.cardBorder
+      ctx.lineWidth = 1
+      ctx.stroke()
+      return
+    }
 
     // Card surface + soft shadow matching mockup-desktop.png
     ctx.save()
@@ -1559,7 +2188,12 @@ function drawSelectionOverlays(
     const obj = selected[i]
     if (obj.type === 'connector') continue
     const pad = 2 * invZ
-    const r = obj.type === 'card' ? (obj.style?.cornerRadius ?? 12) + pad : 4 * invZ
+    const r =
+      obj.type === 'card'
+        ? (obj.style?.cornerRadius ?? 12) + pad
+        : obj.type === 'note'
+          ? (obj.style?.cornerRadius ?? 8) + pad
+          : 4 * invZ
 
     withObjectTransform(ctx, obj, () => {
       roundedRectPath(
@@ -1580,7 +2214,8 @@ function drawSelectionOverlays(
     })
   }
 
-  // Group or single resize handles (skip if only connectors or locked)
+  // Group or single resize handles (skip if editing text, only connectors, or locked)
+  if (state.editingId) return
   const resizable = selected.filter(o => o.type !== 'connector' && !o.locked)
   if (resizable.length === 0) return
 
@@ -1764,7 +2399,12 @@ function drawTransientPreviews(
         dash: 'dashed',
       },
     }
-    drawConnector(ctx, previewConn, new Map(), theme, true)
+    drawConnector(ctx, previewConn, new Map(), theme, {
+      hideLabel: true,
+      isLod: false,
+      isHovered: false,
+      animate: false,
+    })
   }
 
   // Eraser swipe trail & cursor
@@ -1845,19 +2485,23 @@ export function renderCanvas(
       return m
     })()
 
-  // Collect visible DOM cards with their z-indices so non-card objects interleaved
-  // between cards stay behind any later overlapping DOM card instead of jumping in front.
-  const domCards: Array<{ idx: number; bounds: Rect }> = []
-  if (layer !== 'all' && state.domOverlayCardIds && state.domOverlayCardIds.size > 0) {
+  const overlayIds = state.domOverlayIds ?? state.domOverlayCardIds
+  const animateConnectors = state.animateConnectors !== false
+  const hoveredConnectorId = state.hoveredConnectorId ?? (state.activeTool === 'select' ? state.hoveredId : null)
+
+  // Collect visible DOM overlay objects (cards, notes, text) with their z-indices so
+  // Canvas2D objects interleaved between them stay behind any later overlapping DOM overlay.
+  const domOverlays: Array<{ idx: number; bounds: Rect }> = []
+  if (layer !== 'all' && overlayIds && overlayIds.size > 0) {
     for (let i = 0; i < visibleObjects.length; i++) {
-      if (state.domOverlayCardIds.has(visibleObjects[i].id)) {
+      if (overlayIds.has(visibleObjects[i].id)) {
         const c = visibleObjects[i]
-        domCards.push({ idx: i, bounds: { x: c.x, y: c.y, width: c.width, height: c.height } })
+        domOverlays.push({ idx: i, bounds: { x: c.x, y: c.y, width: c.width, height: c.height } })
       }
     }
   }
-  const firstDomCardIdx = domCards.length > 0 ? domCards[0].idx : -1
-  const lastDomCardIdx = domCards.length > 0 ? domCards[domCards.length - 1].idx : -1
+  const firstDomIdx = domOverlays.length > 0 ? domOverlays[0].idx : -1
+  const lastDomIdx = domOverlays.length > 0 ? domOverlays[domOverlays.length - 1].idx : -1
 
   // 3. Apply camera world-to-screen transform
   ctx.save()
@@ -1867,19 +2511,20 @@ export function renderCanvas(
   // 4. Draw visible objects in strict back-to-front z-order
   for (let i = 0; i < visibleObjects.length; i++) {
     const obj = visibleObjects[i]
-    if (layer !== 'all' && firstDomCardIdx >= 0) {
+    const isDomOverlay = Boolean(overlayIds?.has(obj.id))
+    if (layer !== 'all' && firstDomIdx >= 0) {
       let isForegroundObj = false
-      if (obj.type !== 'card' && i > firstDomCardIdx) {
-        if (i > lastDomCardIdx) {
+      if (!isDomOverlay && i > firstDomIdx) {
+        if (i > lastDomIdx) {
           isForegroundObj = true
         } else {
-          // Interleaved between cards: only promote to foreground if it overlaps an earlier card
-          // and does NOT overlap any card above it in z-order.
+          // Interleaved between DOM overlays: only promote to foreground if it overlaps an
+          // earlier DOM overlay and does NOT overlap any DOM overlay above it in z-order.
           const objBounds = simpleObjRect(obj, objectMap)
           let overlapsBelow = false
           let overlapsAbove = false
-          for (let c = 0; c < domCards.length; c++) {
-            const dc = domCards[c]
+          for (let c = 0; c < domOverlays.length; c++) {
+            const dc = domOverlays[c]
             if (dc.idx < i && !overlapsBelow && rectsOverlap2d(objBounds, dc.bounds)) {
               overlapsBelow = true
             } else if (dc.idx > i && rectsOverlap2d(objBounds, dc.bounds)) {
@@ -1904,16 +2549,22 @@ export function renderCanvas(
         drawShape(ctx, obj, theme, isEditing)
         break
       case 'note':
-        drawNote(ctx, obj, theme, isEditing)
+        if (!isDomOverlay) drawNote(ctx, obj, theme, isEditing, lodActive)
         break
       case 'text':
-        drawTextObject(ctx, obj, theme, isEditing)
+        if (!isDomOverlay) drawTextObject(ctx, obj, theme, isEditing, lodActive)
         break
       case 'stroke':
         drawStroke(ctx, obj, theme, zoom)
         break
       case 'connector':
-        drawConnector(ctx, obj, objectMap, theme, isEditing)
+        drawConnector(ctx, obj, objectMap, theme, {
+          hideLabel: isEditing,
+          isLod: lodActive,
+          isHovered: hoveredConnectorId === obj.id,
+          animate: animateConnectors,
+          animationTimeMs: state.animationTimeMs,
+        })
         break
       case 'card':
         drawCard(
@@ -1922,7 +2573,8 @@ export function renderCanvas(
           theme,
           lodActive,
           state.cardPreviews?.get(obj.id),
-          Boolean(state.domOverlayCardIds?.has(obj.id)),
+          isDomOverlay,
+          state.cardImages?.get(obj.id),
         )
         break
       case 'unknown':

@@ -35,7 +35,12 @@
     resolveCardPreview,
     type DesktopCardPreview,
   } from './api'
-  import { CARD_DEFAULT_CHROME_HEIGHT, isThaanaText } from './geometry'
+  import {
+    CARD_DEFAULT_CHROME_HEIGHT,
+    CARD_IMAGE_CHROME_HEIGHT,
+    isPureImageMediaCard,
+    isThaanaText,
+  } from './geometry'
   import type { CameraState, CardObject, CardTarget, ToolKind } from './types'
 
   export interface CardImageMetrics {
@@ -49,6 +54,7 @@
     vaultPath: string
     mediaVersion: number
     cards: readonly CardObject[]
+    zIndexMap?: ReadonlyMap<string, number>
     camera: CameraState
     selectedIds: ReadonlySet<string>
     focusedId: string | null
@@ -73,6 +79,7 @@
     vaultPath,
     mediaVersion,
     cards,
+    zIndexMap,
     camera,
     selectedIds,
     focusedId,
@@ -108,7 +115,9 @@
   // Per-card open popover state ('slide' | 'sheet' | 'heading')
   let openPopover = $state<{ cardId: string; kind: 'slide' | 'sheet' | 'heading' } | null>(null)
   let brokenFavicons = $state.raw<Set<string>>(new Set())
+  let brokenImages = $state.raw<Set<string>>(new Set())
   let refreshingCardId = $state<string | null>(null)
+  let lastMediaVersion = 0
 
   onDestroy(() => {
     disposed = true
@@ -225,10 +234,18 @@
       cardPreviewCache.invalidateVault(lastVaultPath)
       lastKeyByCardId.clear()
       brokenFavicons = new Set()
+      brokenImages = new Set()
       previews = new Map()
       onpreviewschange?.(previews)
     }
     lastVaultPath = vaultPath
+  })
+
+  $effect(() => {
+    if (mediaVersion !== lastMediaVersion) {
+      lastMediaVersion = mediaVersion
+      if (brokenImages.size > 0) brokenImages = new Set()
+    }
   })
 
   $effect(() => {
@@ -522,11 +539,19 @@
     }
   }
 
-  function reportImageElement(cardId: string, img: HTMLImageElement) {
+  function reportImageElement(cardId: string, img: HTMLImageElement, chromeless = false) {
     if (!onimagemetrics) return
     const naturalWidth = img.naturalWidth
     const naturalHeight = img.naturalHeight
     if (!naturalWidth || !naturalHeight) return
+    if (chromeless) {
+      onimagemetrics(cardId, {
+        naturalWidth,
+        naturalHeight,
+        chromeHeight: CARD_IMAGE_CHROME_HEIGHT,
+      })
+      return
+    }
     const cardEl = img.closest('.canvas-card') as HTMLElement | null
     const frameEl = img.parentElement as HTMLElement | null
     let chromeHeight = CARD_DEFAULT_CHROME_HEIGHT
@@ -539,18 +564,21 @@
     onimagemetrics(cardId, { naturalWidth, naturalHeight, chromeHeight })
   }
 
-  function observeImage(node: HTMLImageElement, cardId: string) {
-    let currentId = cardId
-    const handleLoad = () => reportImageElement(currentId, node)
+  function observeImage(
+    node: HTMLImageElement,
+    params: { cardId: string; chromeless?: boolean },
+  ) {
+    let current = params
+    const handleLoad = () => reportImageElement(current.cardId, node, Boolean(current.chromeless))
     node.addEventListener('load', handleLoad)
     if (node.complete && node.naturalWidth > 0) {
-      reportImageElement(currentId, node)
+      reportImageElement(current.cardId, node, Boolean(current.chromeless))
     }
     return {
-      update(nextId: string) {
-        currentId = nextId
+      update(next: { cardId: string; chromeless?: boolean }) {
+        current = next
         if (node.complete && node.naturalWidth > 0) {
-          reportImageElement(currentId, node)
+          reportImageElement(current.cardId, node, Boolean(current.chromeless))
         }
       },
       destroy() {
@@ -560,7 +588,7 @@
   }
 </script>
 
-<div class="card-overlay-layer" class:pass-through={passThrough} dir="ltr">
+<div class="card-overlay-layer" class:shared-stack={Boolean(zIndexMap)} class:pass-through={passThrough} dir="ltr">
   {#each cards as card (card.id)}
     {@const preview = previews.get(card.id)}
     {@const status = preview?.status ?? 'loading'}
@@ -570,6 +598,7 @@
     {@const screenY = (card.y - camera.y) * camera.zoom}
     {@const badge = badgeFor(card, preview)}
     {@const title = preview?.title || card.title || 'Untitled'}
+    {@const isPureImage = isPureImageMediaCard(card, preview?.media?.mediaKind)}
     {@const isPopoverOpen = openPopover?.cardId === card.id}
     {@const liveTab = (card.cardKind === 'url' || card.cardKind === 'browser') ? matchingLiveTab(card, preview) : null}
     {@const favicon = (card.cardKind === 'url' || card.cardKind === 'browser')
@@ -580,12 +609,15 @@
       : ''}
     <div
       class="canvas-card"
+      class:card-image-only={isPureImage}
       class:selected
       class:focused
       class:popover-open={isPopoverOpen}
       class:locked={Boolean(card.locked)}
+      data-object-id={card.id}
       style:width={`${card.width}px`}
       style:height={`${card.height}px`}
+      style:z-index={isPopoverOpen ? 100000 : zIndexMap?.get(card.id)}
       style:border-radius={`${card.style?.cornerRadius ?? 12}px`}
       style:transform={`translate(${screenX}px, ${screenY}px) scale(${camera.zoom})${card.rotation ? ` rotate(${card.rotation}deg)` : ''}`}
       role="group"
@@ -602,6 +634,7 @@
       }}
       oncontextmenu={(e) => oncardcontextmenu(e, card)}
     >
+      {#if !isPureImage}
       <div class="card-header">
         <span class="card-kind-icon" aria-hidden="true">
           {#if card.cardKind === 'presentation'}
@@ -735,6 +768,7 @@
           <span class="card-badge" dir="auto">{badge}</span>
         {/if}
       </div>
+      {/if}
 
       {#if openPopover?.cardId === card.id && openPopover.kind === 'slide' && preview?.presentation?.slides}
         <div
@@ -1020,12 +1054,22 @@
             </div>
           {/if}
         {:else if card.cardKind === 'media'}
-          {@const mk = preview?.media?.mediaKind ?? (card.target?.mediaKind as 'image' | 'audio' | 'video' | undefined) ?? 'image'}
+          {@const mk = isPureImage ? 'image' : (preview?.media?.mediaKind ?? (card.target?.mediaKind as 'image' | 'audio' | 'video' | undefined) ?? 'image')}
           {#if mk === 'image'}
             {@const imgSrc = mediaSrcFor(card, preview)}
             <div class="media-img-body">
-              {#if imgSrc}
-                <img src={imgSrc} alt={title} draggable="false" use:observeImage={card.id} />
+              {#if imgSrc && !brokenImages.has(imgSrc)}
+                <img
+                  src={imgSrc}
+                  alt={title}
+                  draggable="false"
+                  use:observeImage={{ cardId: card.id, chromeless: true }}
+                  onerror={() => { brokenImages = new Set(brokenImages).add(imgSrc) }}
+                />
+              {:else}
+                <div class="media-img-placeholder" class:broken={Boolean(imgSrc && brokenImages.has(imgSrc))}>
+                  <ImageIcon size={24} strokeWidth={1.5} aria-hidden="true" />
+                </div>
               {/if}
             </div>
           {:else if mk === 'audio'}
@@ -1082,7 +1126,7 @@
           <div class="web-card-body" class:has-snapshot={Boolean(snapSrc)}>
             {#if snapSrc}
               <div class="web-snapshot-frame" class:element-clip={Boolean(card.target?.selector)}>
-                <img src={snapSrc} alt={title} draggable="false" use:observeImage={card.id} />
+                <img src={snapSrc} alt={title} draggable="false" use:observeImage={{ cardId: card.id, chromeless: false }} />
               </div>
               {#if excerpt}
                 <div
@@ -1180,6 +1224,11 @@
     z-index: 2;
   }
 
+  .card-overlay-layer.shared-stack {
+    z-index: auto;
+    overflow: visible;
+  }
+
   .canvas-card {
     position: absolute;
     inset-block-start: 0;
@@ -1216,6 +1265,32 @@
   .canvas-card.focused {
     border-color: var(--accent);
     box-shadow: 0 0 0 2px var(--accent-tint);
+  }
+
+  .canvas-card.card-image-only {
+    border: 0;
+    background: var(--surface);
+    box-shadow:
+      0 0 0 1px light-dark(rgb(16 24 40 / 10%), rgb(255 255 255 / 12%)),
+      0 6px 18px light-dark(rgb(16 24 40 / 10%), rgb(0 0 0 / 36%));
+  }
+
+  .canvas-card.card-image-only.selected {
+    box-shadow:
+      0 0 0 2px var(--accent-solid),
+      0 0 0 5px var(--accent-tint),
+      0 6px 18px light-dark(rgb(16 24 40 / 12%), rgb(0 0 0 / 40%));
+  }
+
+  .canvas-card.card-image-only.focused {
+    box-shadow:
+      0 0 0 2px var(--accent),
+      0 0 0 4px var(--accent-tint),
+      0 6px 18px light-dark(rgb(16 24 40 / 10%), rgb(0 0 0 / 36%));
+  }
+
+  .canvas-card.card-image-only .card-body {
+    border-radius: inherit;
   }
 
   .card-header {
@@ -1664,6 +1739,20 @@
     block-size: 100%;
     object-fit: cover;
     object-position: center;
+  }
+
+  .media-img-placeholder {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    inline-size: 100%;
+    block-size: 100%;
+    color: var(--quiet);
+    background: var(--surface);
+  }
+
+  .media-img-placeholder.broken {
+    color: var(--muted);
   }
 
   .audio-card-body {

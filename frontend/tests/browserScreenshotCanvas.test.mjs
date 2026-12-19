@@ -137,19 +137,25 @@ test('canvas codec round-trips CardTarget selector and elementLabel cleanly', ()
 })
 
 test('dimensionsForImageCard preserves varied aspect ratios gracefully', () => {
+  // Pure image media cards are chromeless (chromeHeight = 0)
   const banner = sendToCanvasMod.dimensionsForImageCard(1200, 300)
   assert.equal(banner.width, 400)
-  assert.equal(banner.height, 134) // 100 + 34 header
+  assert.equal(banner.height, 100) // exact 4:1 aspect ratio, zero header chrome
 
   const square = sendToCanvasMod.dimensionsForImageCard(500, 500)
   assert.equal(square.width, 300)
-  assert.equal(square.height, 334)
+  assert.equal(square.height, 300) // exact 1:1 aspect ratio, zero header chrome
 
   const tall = sendToCanvasMod.dimensionsForImageCard(300, 1200)
   assert.equal(tall.width, 260)
-  assert.equal(tall.height, 514) // clamped 480 + 34 header
+  assert.equal(tall.height, 480) // clamped 480, zero header chrome
 
-  const withCaption = sendToCanvasMod.dimensionsForImageCard(800, 400, { hasCaption: true })
+  // Web/browser snapshot cards retain their header bar (+ optional caption)
+  const withHeader = sendToCanvasMod.dimensionsForImageCard(800, 400, { hasHeader: true })
+  assert.equal(withHeader.width, 400)
+  assert.equal(withHeader.height, 234) // 200 + 34 header
+
+  const withCaption = sendToCanvasMod.dimensionsForImageCard(800, 400, { hasHeader: true, hasCaption: true })
   assert.equal(withCaption.width, 400)
   assert.equal(withCaption.height, 270) // 200 + 34 + 36
 })

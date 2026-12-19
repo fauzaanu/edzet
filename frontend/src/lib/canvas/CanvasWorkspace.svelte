@@ -4,6 +4,7 @@
     ArrowDownToLine,
     ArrowUp,
     ArrowUpToLine,
+    Bold,
     CheckCheck,
     Clock,
     Copy,
@@ -13,9 +14,14 @@
     Focus,
     Frame,
     Globe,
+    Heading3,
     House,
+    ImagePlus,
+    Italic,
     Layers,
     Link2,
+    List,
+    ListChecks,
     Loader,
     Lock,
     LockOpen,
@@ -49,6 +55,8 @@
   import CanvasInspector from './CanvasInspector.svelte'
   import CanvasMediaViewer from './CanvasMediaViewer.svelte'
   import CanvasObjectList from './CanvasObjectList.svelte'
+  import CanvasRichTextOverlay from './CanvasRichTextOverlay.svelte'
+  import { toggleMarkdownTask } from './richText'
   import {
     canvasStatus,
     loadCanvasCamera,
@@ -75,6 +83,7 @@
     getViewportWorldRect,
     hitTestObject,
     homeCamera,
+    isPureImageMediaCard,
     isThaanaText,
     normalizeStrokePoints,
     recomputeAttachedConnectors,
@@ -214,12 +223,28 @@
   let selectedIds = $state.raw<Set<string>>(new Set())
   let focusedId = $state<string | null>(null)
   let hoveredId = $state<string | null>(null)
+  let hoveredConnectorId = $state<string | null>(null)
+  let dropTargetId = $state<string | null>(null)
+  let draggingIds = $state.raw<Set<string>>(new Set())
+  let prefersReducedMotion = $state(false)
+  let pageHidden = $state(false)
 
   // Inline text editing state
   let editingId = $state<string | null>(null)
   let editText = $state('')
   let editIsNew = $state(false)
   let editInputEl = $state<HTMLTextAreaElement | HTMLInputElement | null>(null)
+  let inlineUploadInputEl = $state<HTMLInputElement | null>(null)
+  let inlineUploadTargetId: string | null = null
+  let editBeforeScene: CanvasScene | null = null
+
+  // Measured natural heights for rich notes/text blocks (world CSS px, zoom-independent)
+  const measuredHeights = new Map<string, number>()
+
+  // Ambient connector animation loop state (kept non-reactive to avoid Svelte churn)
+  let animationTimeMs: number | undefined = undefined
+  let animRafId = 0
+  let lastAnimDrawMs = 0
 
   // Panels & modals
   let showObjectList = $state(false)
@@ -249,6 +274,9 @@
   let cardPreviews = $state.raw<Map<string, DesktopCardPreview>>(new Map())
   let cardImageMetrics = $state.raw<Map<string, CardImageMetrics>>(new Map())
   const pendingRatioSnapIds = new Set<string>()
+  const pendingInitialImageFitIds = new Set<string>()
+  const lodImageBySrc = new Map<string, HTMLImageElement | 'loading' | 'error'>()
+  let lastLodCacheKey = ''
   let cardOverlayRef = $state<ReturnType<typeof CanvasCardOverlay> | null>(null)
   let toolbarHeight = $state(40)
   const panelTopOffset = $derived(
@@ -329,8 +357,7 @@
 
   function isImageCard(card: CardObject, preview?: DesktopCardPreview): boolean {
     if (card.cardKind === 'media') {
-      const mk = preview?.media?.mediaKind ?? card.target?.mediaKind ?? 'image'
-      return mk === 'image'
+      return isPureImageMediaCard(card, preview?.media?.mediaKind)
     }
     if (card.cardKind === 'url' || card.cardKind === 'browser') {
       return Boolean(
@@ -342,12 +369,63 @@
     return false
   }
 
+  function resolveLodCardImages(): Map<string, HTMLImageElement> | undefined {
+    if (camera.zoom >= LOD_ZOOM_THRESHOLD || typeof Image === 'undefined') return undefined
+    const cacheKey = `${vaultPath}:${mediaVersion}`
+    if (lastLodCacheKey !== cacheKey) {
+      lodImageBySrc.clear()
+      lastLodCacheKey = cacheKey
+    }
+    const map = new Map<string, HTMLImageElement>()
+    for (const obj of scene.objects) {
+      if (obj.type !== 'card') continue
+      const preview = cardPreviews.get(obj.id)
+      if (!isPureImageMediaCard(obj, preview?.media?.mediaKind)) continue
+      const base =
+        preview?.media?.mediaUrl ||
+        (obj.asset ? `/edzet-media/${encodeMediaPath(obj.asset)}` : '')
+      if (!base) continue
+      const src = mediaVersion > 0 ? `${base}${base.includes('?') ? '&' : '?'}v=${mediaVersion}` : base
+      const cached = lodImageBySrc.get(src)
+      if (cached instanceof HTMLImageElement) {
+        if (cached.complete && cached.naturalWidth > 0) map.set(obj.id, cached)
+        continue
+      }
+      if (cached === 'loading' || cached === 'error') continue
+      lodImageBySrc.set(src, 'loading')
+      const img = new Image()
+      img.onload = () => {
+        if (lastLodCacheKey !== cacheKey) return
+        lodImageBySrc.set(src, img)
+        scheduleRender()
+      }
+      img.onerror = () => {
+        if (lastLodCacheKey !== cacheKey) return
+        lodImageBySrc.set(src, 'error')
+      }
+      img.src = src
+    }
+    return map.size > 0 ? map : undefined
+  }
+
   const selectedCardIsImage = $derived(
     selectedCard ? isImageCard(selectedCard, cardPreviews.get(selectedCard.id)) : false,
   )
 
-  // Visible cards for crisp DOM overlay when zoom >= LOD threshold
-  const visibleCards = $derived.by((): CardObject[] => {
+  const animateConnectors = $derived(scene.meta?.extra?.animateConnectors !== false)
+
+  // Strict back-to-front z-index map shared between CanvasCardOverlay and CanvasRichTextOverlay
+  const objectZIndexMap = $derived.by(() => {
+    void sceneRevision
+    const map = new Map<string, number>()
+    for (let i = 0; i < scene.objects.length; i++) {
+      map.set(scene.objects[i].id, i + 1)
+    }
+    return map
+  })
+
+  // Viewport-culled visible objects when zoom >= LOD threshold
+  const visibleViewportObjects = $derived.by((): CanvasObject[] => {
     void sceneRevision
     if (camera.zoom < LOD_ZOOM_THRESHOLD || viewportWidth <= 0 || viewportHeight <= 0) return []
     const pad = 48 / camera.zoom
@@ -357,13 +435,49 @@
       width: viewportWidth / camera.zoom + pad * 2,
       height: viewportHeight / camera.zoom + pad * 2,
     }
-    return spatialIndex.queryRect(rect).filter((o): o is CardObject => o.type === 'card')
+    return spatialIndexDirty ? scene.objects : spatialIndex.queryRect(rect)
   })
 
-  const domOverlayCardIds = $derived.by(() => {
+  // Visible cards for crisp DOM overlay when zoom >= LOD threshold
+  const visibleCards = $derived.by((): CardObject[] => {
+    return visibleViewportObjects.filter((o): o is CardObject => o.type === 'card')
+  })
+
+  // Visible rich sticky notes & text blocks rendered via CanvasRichTextOverlay
+  const visibleRichObjects = $derived.by((): (NoteObject | TextObject)[] => {
+    return visibleViewportObjects.filter(
+      (o): o is NoteObject | TextObject => o.type === 'note' || o.type === 'text',
+    )
+  })
+
+  const domOverlayIds = $derived.by(() => {
     const set = new Set<string>()
     for (const c of visibleCards) set.add(c.id)
+    for (const r of visibleRichObjects) set.add(r.id)
     return set
+  })
+
+  const hasVisibleAnimatedConnector = $derived.by(() => {
+    void sceneRevision
+    if (
+      !animateConnectors ||
+      prefersReducedMotion ||
+      pageHidden ||
+      camera.zoom < LOD_ZOOM_THRESHOLD ||
+      viewportWidth <= 0 ||
+      viewportHeight <= 0
+    ) {
+      return false
+    }
+    for (let i = 0; i < visibleViewportObjects.length; i++) {
+      const obj = visibleViewportObjects[i]
+      if (obj.type === 'connector') {
+        const endArrow = obj.endArrow ?? 'arrow'
+        const startArrow = obj.startArrow ?? 'none'
+        if (endArrow !== 'none' || startArrow !== 'none') return true
+      }
+    }
+    return false
   })
 
   // Resize handle bounds for DOM grips (always visible above DOM cards)
@@ -476,19 +590,21 @@
       sceneRevision++
     }
 
-    const splitLayers = domOverlayCardIds.size > 0 && Boolean(fgCanvasEl)
+    const splitLayers = domOverlayIds.size > 0 && Boolean(fgCanvasEl)
     // Only draw Canvas2D anchor dots during active connector tool/drag; in select mode
     // the DOM .connector-anchor-handle overlay renders outer grips without overlapping resize handles.
     const canvas2dAnchorId =
       effectiveTool === 'connector' || gesture?.kind === 'connector'
         ? (snappedAnchor?.objectId ?? hoveredId)
         : null
+    const allowConnectorAnim = animateConnectors && !prefersReducedMotion
     const baseState = {
       camera,
       theme: canvasTheme,
       spatialIndex: spatialIndexDirty ? undefined : spatialIndex,
       selectedIds,
       hoveredId,
+      hoveredConnectorId,
       focusedId,
       editingId,
       activeTool: effectiveTool,
@@ -498,7 +614,11 @@
       eraserTrail,
       eraserRadius: 12 / Math.max(0.25, camera.zoom),
       cardPreviews,
-      domOverlayCardIds,
+      cardImages: resolveLodCardImages(),
+      domOverlayIds,
+      domOverlayCardIds: domOverlayIds,
+      animateConnectors: allowConnectorAnim,
+      animationTimeMs: allowConnectorAnim ? (animationTimeMs ?? performance.now()) : undefined,
       showConnectorAnchorsForId: canvas2dAnchorId,
       snappedAnchor,
       lodZoomThreshold: LOD_ZOOM_THRESHOLD,
@@ -755,6 +875,8 @@
       }
       cardImageMetrics = new Map()
       pendingRatioSnapIds.clear()
+      pendingInitialImageFitIds.clear()
+      measuredHeights.clear()
       void loadBoard(id, false)
     })
   })
@@ -778,6 +900,7 @@
     void selectedIds
     void focusedId
     void hoveredId
+    void hoveredConnectorId
     void editingId
     void effectiveTool
     void marqueeRect
@@ -786,7 +909,39 @@
     void viewportHeight
     void dpr
     void canvasTheme
+    void animateConnectors
     scheduleRender()
+  })
+
+  // Battery-friendly throttled RAF loop for subtle directional connector flow glow
+  $effect(() => {
+    if (!hasVisibleAnimatedConnector) {
+      if (animRafId) {
+        cancelAnimationFrame(animRafId)
+        animRafId = 0
+      }
+      animationTimeMs = undefined
+      scheduleRender()
+      return
+    }
+    let active = true
+    const tickAnim = (now: number) => {
+      if (!active) return
+      animRafId = requestAnimationFrame(tickAnim)
+      const minStep = gesture ? 0 : 33
+      if (now - lastAnimDrawMs < minStep) return
+      lastAnimDrawMs = now
+      animationTimeMs = now
+      drawNow()
+    }
+    animRafId = requestAnimationFrame(tickAnim)
+    return () => {
+      active = false
+      if (animRafId) {
+        cancelAnimationFrame(animRafId)
+        animRafId = 0
+      }
+    }
   })
 
   // Close inspector if selected card changes away from a card
@@ -824,6 +979,13 @@
     const onSchemeChange = () => readAppTheme()
     mq?.addEventListener?.('change', onSchemeChange)
 
+    const rmq = window.matchMedia?.('(prefers-reduced-motion: reduce)')
+    prefersReducedMotion = Boolean(rmq?.matches)
+    const onReducedMotionChange = (e: MediaQueryListEvent) => {
+      prefersReducedMotion = e.matches
+    }
+    rmq?.addEventListener?.('change', onReducedMotionChange)
+
     const onWheelNative = (e: WheelEvent) => handleWheel(e)
     stageEl?.addEventListener('wheel', onWheelNative, { passive: false })
 
@@ -836,7 +998,9 @@
     }
     window.addEventListener('blur', onWindowBlur)
 
+    pageHidden = document.hidden
     const onVisibilityChange = () => {
+      pageHidden = document.hidden
       spacePanning = false
       if (document.hidden) cancelGesture()
     }
@@ -847,6 +1011,7 @@
       ro.disconnect()
       mo.disconnect()
       mq?.removeEventListener?.('change', onSchemeChange)
+      rmq?.removeEventListener?.('change', onReducedMotionChange)
       stageEl?.removeEventListener('wheel', onWheelNative)
       window.removeEventListener('paste', onWindowPaste)
       window.removeEventListener('blur', onWindowBlur)
@@ -859,6 +1024,7 @@
     clearTimeout(cameraTimer)
     clearTimeout(announceTimer)
     if (rafId) cancelAnimationFrame(rafId)
+    if (animRafId) cancelAnimationFrame(animRafId)
     canvasStatus.clear(documentId)
   })
 
@@ -1017,7 +1183,7 @@
   function isFloatingChromeTarget(target: EventTarget | null): boolean {
     if (!(target instanceof Element)) return false
     return Boolean(
-      target.closest('.toolbar-stack, .object-list-panel, .inspector-panel, .resize-handle, .connector-anchor-handle, .inline-editor, .card-popover'),
+      target.closest('.toolbar-stack, .object-list-panel, .inspector-panel, .resize-handle, .connector-anchor-handle, .inline-editor, .inline-format-bar, .card-popover'),
     )
   }
 
@@ -1242,6 +1408,192 @@
   }
 
   // ---------------------------------------------------------------------------
+  // Rich Note / Text Auto-Expansion & Read-Mode Affordances
+  // ---------------------------------------------------------------------------
+
+  function reconcileMeasuredHeights(ids?: Iterable<string>) {
+    if (gesture?.kind === 'move' || gesture?.kind === 'resize') return
+    const targetIds = ids ? new Set(ids) : null
+    const expandedIds = new Set<string>()
+    let anyExpanded = false
+
+    const nextObjects = scene.objects.map(obj => {
+      if (obj.type !== 'note' && obj.type !== 'text') return obj
+      if (obj.id === editingId) return obj
+      if (targetIds && !targetIds.has(obj.id)) return obj
+      const measured = measuredHeights.get(obj.id)
+      if (!measured || measured <= obj.height + 1) return obj
+      const nextH = clampDim(Math.ceil(measured))
+      if (nextH <= obj.height) return obj
+      anyExpanded = true
+      expandedIds.add(obj.id)
+      return { ...obj, height: nextH }
+    })
+
+    if (!anyExpanded) return
+    const withConnectors = recomputeAttachedConnectors(nextObjects, expandedIds)
+    // Silent geometry sync: never pollutes undo history or falsely dirties an untouched board
+    scene = { ...scene, objects: withConnectors }
+    rebuildIndex()
+  }
+
+  function handleRichHeights(batch: Map<string, number>) {
+    for (const [id, h] of batch) {
+      measuredHeights.set(id, h)
+    }
+    reconcileMeasuredHeights(batch.keys())
+  }
+
+  function handleToggleRichTask(obj: NoteObject | TextObject, taskIndex: number) {
+    if (effectiveReadOnly || obj.locked) return
+    const nextText = toggleMarkdownTask(obj.text, taskIndex)
+    if (nextText === obj.text) return
+    const nextObjects = scene.objects.map(o =>
+      o.id === obj.id && (o.type === 'note' || o.type === 'text') ? { ...o, text: nextText } : o,
+    )
+    replaceObjects(nextObjects, 'Toggle checklist item')
+  }
+
+  function handleOpenRichImage(src: string, alt: string, _obj: NoteObject | TextObject) {
+    if (!src) return
+    spacePanning = false
+    mediaViewerState = {
+      open: true,
+      mediaKind: 'image',
+      title: alt || 'Image',
+      filename: alt || 'Image',
+      mediaUrl: src,
+    }
+  }
+
+  function insertImageIntoRichObject(targetId: string, assetPath: string, alt: string) {
+    if (effectiveReadOnly) return
+    const cleanAlt = (alt || 'image').replace(/[\[\]\r\n]/g, ' ').trim() || 'image'
+    const snippet = `![${cleanAlt}](${encodeMediaPath(assetPath)})`
+
+    if (editingId === targetId && editInputEl instanceof HTMLTextAreaElement) {
+      const el = editInputEl
+      const start = el.selectionStart ?? editText.length
+      const end = el.selectionEnd ?? editText.length
+      const before = editText.slice(0, start)
+      const after = editText.slice(end)
+      const lead = before.length > 0 && !before.endsWith('\n') ? '\n' : ''
+      const trail = after.length > 0 && !after.startsWith('\n') ? '\n' : ''
+      editText = `${before}${lead}${snippet}${trail}${after}`
+      const nextPos = (before + lead + snippet + trail).length
+      void tick().then(() => {
+        if (editInputEl instanceof HTMLTextAreaElement) {
+          editInputEl.focus({ preventScroll: true })
+          editInputEl.setSelectionRange(nextPos, nextPos)
+          syncInlineTextareaHeight()
+        }
+      })
+      return
+    }
+
+    const target = objectMap.get(targetId)
+    if (!target || (target.type !== 'note' && target.type !== 'text') || target.locked) return
+    const sep = target.text.trim().length > 0 ? '\n\n' : ''
+    const nextText = `${target.text}${sep}${snippet}`
+    const nextObjects = scene.objects.map(o =>
+      o.id === targetId && (o.type === 'note' || o.type === 'text')
+        ? { ...o, text: nextText }
+        : o,
+    )
+    replaceObjects(nextObjects, 'Insert image')
+    announce('Inserted image')
+  }
+
+  async function importImageFileForRichObject(targetId: string, file: File) {
+    if (effectiveReadOnly) return
+    try {
+      const ext = file.name.includes('.')
+        ? ''
+        : file.type === 'image/jpeg'
+          ? '.jpg'
+          : file.type === 'image/webp'
+            ? '.webp'
+            : '.png'
+      const name = (file.name || `image-${Date.now()}`) + ext
+      const b64 = await readFileAsBase64(file)
+      const assetPath = await WorkspaceService.ImportMediaBytes(name, b64)
+      const alt = name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim() || 'image'
+      insertImageIntoRichObject(targetId, assetPath, alt)
+    } catch {
+      // Ignore unsupported or oversized image upload
+    }
+  }
+
+  function applyInlineMarkdownFormat(kind: 'bold' | 'italic' | 'heading' | 'list' | 'checklist') {
+    if (!(editInputEl instanceof HTMLTextAreaElement)) return
+    const el = editInputEl
+    const start = el.selectionStart ?? 0
+    const end = el.selectionEnd ?? start
+    const selected = editText.slice(start, end)
+
+    if (kind === 'bold' || kind === 'italic') {
+      const wrap = kind === 'bold' ? '**' : '*'
+      const placeholder = kind === 'bold' ? 'bold text' : 'italic text'
+      const inner = selected || placeholder
+      editText = editText.slice(0, start) + wrap + inner + wrap + editText.slice(end)
+      const selStart = start + wrap.length
+      const selEnd = selStart + inner.length
+      void tick().then(() => {
+        if (editInputEl instanceof HTMLTextAreaElement) {
+          editInputEl.focus({ preventScroll: true })
+          editInputEl.setSelectionRange(selStart, selEnd)
+          syncInlineTextareaHeight()
+        }
+      })
+      return
+    }
+
+    const prefix = kind === 'heading' ? '### ' : kind === 'list' ? '- ' : '- [ ] '
+    const lineStart = editText.lastIndexOf('\n', Math.max(0, start - 1)) + 1
+    const lineEndIdx = editText.indexOf('\n', end)
+    const lineEnd = lineEndIdx === -1 ? editText.length : lineEndIdx
+    const block = editText.slice(lineStart, lineEnd)
+    const updatedBlock = block
+      .split('\n')
+      .map(line => (line.startsWith(prefix) ? line.slice(prefix.length) : `${prefix}${line}`))
+      .join('\n')
+    editText = editText.slice(0, lineStart) + updatedBlock + editText.slice(lineEnd)
+    const nextCursor = lineStart + updatedBlock.length
+    void tick().then(() => {
+      if (editInputEl instanceof HTMLTextAreaElement) {
+        editInputEl.focus({ preventScroll: true })
+        editInputEl.setSelectionRange(nextCursor, nextCursor)
+        syncInlineTextareaHeight()
+      }
+    })
+  }
+
+  function syncInlineTextareaHeight() {
+    if (!editingId || !(editInputEl instanceof HTMLTextAreaElement)) return
+    const obj = objectMap.get(editingId)
+    if (!obj || (obj.type !== 'note' && obj.type !== 'text')) return
+    const el = editInputEl
+    const prevHeight = el.style.height
+    el.style.height = 'auto'
+    const scrollH = el.scrollHeight
+    el.style.height = prevHeight
+    const z = camera.zoom > 0 ? camera.zoom : 1
+    const extraPad = obj.type === 'note' ? 34 : 8
+    const neededWorldH = clampDim(Math.ceil(scrollH / z) + extraPad)
+    if (neededWorldH > obj.height + 1) {
+      const grown = scene.objects.map(o =>
+        o.id === obj.id ? { ...o, height: neededWorldH } : o,
+      )
+      scene = {
+        ...scene,
+        objects: recomputeAttachedConnectors(grown, new Set([obj.id])),
+      }
+      spatialIndexDirty = true
+      scheduleRender()
+    }
+  }
+
+  // ---------------------------------------------------------------------------
   // Inline Text Editing
   // ---------------------------------------------------------------------------
 
@@ -1256,6 +1608,7 @@
     ) {
       return
     }
+    editBeforeScene = scene
     editingId = obj.id
     editIsNew = isNew
     if (obj.type === 'note' || obj.type === 'text') editText = obj.text
@@ -1266,6 +1619,7 @@
       if (!isNew && editInputEl && 'select' in editInputEl) {
         editInputEl.select()
       }
+      syncInlineTextareaHeight()
     })
   }
 
@@ -1274,43 +1628,48 @@
     const id = editingId
     const wasNew = editIsNew
     const value = editText
+    const beforeScene = editBeforeScene ?? scene
     editingId = null
     editIsNew = false
+    editBeforeScene = null
 
     const obj = objectMap.get(id)
     if (!obj) return
 
     // Remove brand-new empty text box rather than leaving an invisible object
     if (wasNew && obj.type === 'text' && value.trim() === '') {
-      const filtered = scene.objects.filter(o => o.id !== id)
+      const filtered = beforeScene.objects.filter(o => o.id !== id)
       selectedIds = new Set()
       focusedId = null
-      commitScene({ ...scene, objects: filtered }, 'Cancel empty text')
+      scene = beforeScene
+      commitScene({ ...beforeScene, objects: filtered }, 'Cancel empty text')
       return
     }
 
-    let changed = false
+    const origObj = beforeScene.objects.find(o => o.id === id)
+    let changed = origObj ? origObj.height !== obj.height : false
     const nextObjects = scene.objects.map(o => {
       if (o.id !== id) return o
       if (o.type === 'note' || o.type === 'text') {
-        if (o.text === value) return o
-        changed = true
+        if (o.text !== value) changed = true
         return { ...o, text: value, dir: 'auto' as const }
       }
       if (o.type === 'shape' || o.type === 'connector') {
-        if ((o.label ?? '') === value) return o
-        changed = true
+        if ((o.label ?? '') !== value) changed = true
         return { ...o, label: value, dir: 'auto' as const }
       }
       if (o.type === 'frame') {
-        if (o.title === value) return o
-        changed = true
+        if (o.title !== value) changed = true
         return { ...o, title: value, dir: 'auto' as const }
       }
       return o
     })
     if (changed) {
-      replaceObjects(nextObjects, 'Edit text')
+      const finalObjects = recomputeAttachedConnectors(nextObjects, new Set([id]))
+      scene = beforeScene
+      commitScene({ ...beforeScene, objects: finalObjects }, 'Edit text')
+    } else {
+      rebuildIndex()
     }
     scheduleRender()
   }
@@ -1318,10 +1677,16 @@
   function cancelInlineEdit() {
     const id = editingId
     const wasNew = editIsNew
+    const beforeScene = editBeforeScene
     editingId = null
     editIsNew = false
+    editBeforeScene = null
+    if (beforeScene) {
+      scene = beforeScene
+      rebuildIndex()
+    }
     if (wasNew && id) {
-      const obj = objectMap.get(id)
+      const obj = scene.objects.find(o => o.id === id)
       if (obj && obj.type === 'text' && !obj.text.trim()) {
         replaceObjects(scene.objects.filter(o => o.id !== id), 'Cancel text')
         selectedIds = new Set()
@@ -1337,16 +1702,17 @@
     const z = camera.zoom
     const rot = obj.rotation ?? 0
     if (obj.type === 'note') {
-      const pad = 16
+      const padX = 16
+      const padY = 14
       const sw = resolveNoteSwatch(obj.style?.noteColor, isDark, obj.style?.fillColor, obj.style?.textColor)
-      const pt = worldToScreen({ x: obj.x + pad, y: obj.y + pad }, camera)
+      const pt = worldToScreen({ x: obj.x + padX, y: obj.y + padY }, camera)
       const fontSize = (obj.style?.fontSize ?? 15) * z
       return {
         multiline: true,
         left: pt.x,
         top: pt.y,
-        width: Math.max(40, (obj.width - pad * 2) * z),
-        height: Math.max(40, (obj.height - pad * 2) * z),
+        width: Math.max(40, (obj.width - padX * 2) * z),
+        height: Math.max(40, (obj.height - padY * 2) * z),
         fontSize,
         fontWeight: '400',
         fontFamily: canvasTheme.uiFont,
@@ -1558,6 +1924,33 @@
     next.set(cardId, metrics)
     cardImageMetrics = next
 
+    if (pendingInitialImageFitIds.has(cardId) && !effectiveReadOnly) {
+      pendingInitialImageFitIds.delete(cardId)
+      const current = scene.objects.find(o => o.id === cardId && o.type === 'card') as CardObject | undefined
+      if (current && !current.locked) {
+        const fitted = fitCardToImageRatio(
+          current,
+          metrics.naturalWidth,
+          metrics.naturalHeight,
+          metrics.chromeHeight,
+          160,
+          88,
+        )
+        if (fitted.width !== current.width || fitted.height !== current.height) {
+          const nextObjects = scene.objects.map(o => (o.id === cardId ? fitted : o))
+          scene = {
+            ...scene,
+            objects: recomputeAttachedConnectors(nextObjects, new Set([cardId])),
+          }
+          sceneRevision++
+          spatialIndexDirty = true
+          dirty = true
+          scheduleSave()
+          scheduleRender()
+        }
+      }
+    }
+
     if (pendingRatioSnapIds.has(cardId) && !effectiveReadOnly) {
       pendingRatioSnapIds.delete(cardId)
       const current = scene.objects.find(o => o.id === cardId && o.type === 'card') as CardObject | undefined
@@ -1728,6 +2121,9 @@
     selectedIds = new Set([card.id])
     focusedId = card.id
     activeTool = 'select'
+    if (isPureImageMediaCard(card)) {
+      pendingInitialImageFitIds.add(card.id)
+    }
     replaceObjects([...scene.objects, card], 'Insert card')
     announce(`Placed ${item.title} on canvas`)
   }
@@ -1787,6 +2183,9 @@
     selectedIds = new Set(placed.map(c => c.id))
     focusedId = placed[0]?.id ?? null
     activeTool = 'select'
+    for (const c of placed) {
+      if (isPureImageMediaCard(c)) pendingInitialImageFitIds.add(c.id)
+    }
     replaceObjects([...scene.objects, ...placed], `Insert ${placed.length} cards`)
     announce(`Placed ${placed.length} cards on canvas`)
   }
@@ -1863,12 +2262,35 @@
 
   async function handlePaste(event: ClipboardEvent) {
     if (effectiveReadOnly || showInsertModal || showExportModal || mediaViewerState.open) return
+    const items = event.clipboardData?.items
+    if (!items) return
+
+    // Allow pasting images directly into an actively edited sticky note or text block
+    const editingTarget = editingId ? objectMap.get(editingId) : null
+    if (
+      editingTarget &&
+      (editingTarget.type === 'note' || editingTarget.type === 'text') &&
+      event.target === editInputEl
+    ) {
+      const imageFiles: File[] = []
+      for (const item of items) {
+        if (item.kind === 'file' && item.type.startsWith('image/')) {
+          const file = item.getAsFile()
+          if (file) imageFiles.push(file)
+        }
+      }
+      if (imageFiles.length === 0) return
+      event.preventDefault()
+      for (const file of imageFiles) {
+        await importImageFileForRichObject(editingTarget.id, file)
+      }
+      return
+    }
+
     if (isEditableTarget(event.target)) return
     // Only handle clipboard paste when this canvas workspace is focused or active
     const activeEl = document.activeElement
     if (activeEl && rootEl && activeEl !== document.body && !rootEl.contains(activeEl)) return
-    const items = event.clipboardData?.items
-    if (!items) return
     const imageFiles: File[] = []
     for (const item of items) {
       if (item.kind === 'file' && item.type.startsWith('image/')) {
@@ -1897,10 +2319,33 @@
     ) {
       event.preventDefault()
       event.dataTransfer!.dropEffect = 'copy'
+      if (types.includes('Files')) {
+        const rect = stageEl?.getBoundingClientRect()
+        if (rect) {
+          const worldPt = screenToWorld(
+            { x: event.clientX - rect.left, y: event.clientY - rect.top },
+            camera,
+          )
+          const hit = hitTestTopObject(worldPt)
+          dropTargetId =
+            hit && (hit.type === 'note' || hit.type === 'text') && !hit.locked ? hit.id : null
+        }
+      } else if (dropTargetId !== null) {
+        dropTargetId = null
+      }
+    }
+  }
+
+  function handleDragLeave(event: DragEvent) {
+    if (!dropTargetId) return
+    const related = event.relatedTarget as Node | null
+    if (!related || !stageEl?.contains(related)) {
+      dropTargetId = null
     }
   }
 
   function handleDrop(event: DragEvent) {
+    dropTargetId = null
     if (effectiveReadOnly) return
     const dt = event.dataTransfer
     if (!dt) return
@@ -2005,10 +2450,23 @@
       } catch { /* fall through */ }
     }
 
-    // 5. OS media files dropped from disk
+    // 5. OS media files dropped from disk (if dropped directly onto a note/text, embed inside it!)
     if (dt.files && dt.files.length > 0) {
       event.preventDefault()
-      void importAndPlaceMediaFiles(Array.from(dt.files), worldPt)
+      const droppedFiles = Array.from(dt.files)
+      const hit = hitTestTopObject(worldPt)
+      const imageFiles = droppedFiles.filter(
+        f => f.type.startsWith('image/') || detectMediaKind(f.name) === 'image',
+      )
+      if (hit && (hit.type === 'note' || hit.type === 'text') && !hit.locked && imageFiles.length > 0) {
+        void (async () => {
+          for (const f of imageFiles) {
+            await importImageFileForRichObject(hit.id, f)
+          }
+        })()
+        return
+      }
+      void importAndPlaceMediaFiles(droppedFiles, worldPt)
       return
     }
 
@@ -2148,6 +2606,81 @@
       `Set background to ${bg}`,
     )
     announce(`Board background: ${bg}`)
+  }
+
+  function toggleAnimateConnectors() {
+    if (effectiveReadOnly) return
+    const next = !animateConnectors
+    commitScene(
+      {
+        ...scene,
+        meta: {
+          ...scene.meta,
+          extra: {
+            ...(scene.meta.extra ?? {}),
+            animateConnectors: next,
+          },
+        },
+      },
+      next ? 'Enable arrow animation' : 'Disable arrow animation',
+    )
+    announce(next ? 'Arrow animations enabled' : 'Arrow animations disabled')
+  }
+
+  function handleRichObjectPointerDown(event: PointerEvent, obj: NoteObject | TextObject) {
+    if (event.button === 1 || effectiveTool === 'hand') {
+      handleStagePointerDown(event)
+      return
+    }
+    if (event.button !== 0) return
+    if (effectiveTool !== 'select') return
+    event.stopPropagation()
+    rootEl?.focus({ preventScroll: true })
+    if (editingId && editingId !== obj.id) commitInlineEdit()
+
+    const screenPt = localScreenPoint(event)
+    const worldPt = screenToWorld(screenPt, camera)
+
+    if (event.shiftKey) {
+      const next = new Set(selectedIds)
+      if (next.has(obj.id)) next.delete(obj.id)
+      else next.add(obj.id)
+      selectedIds = next
+      focusedId = obj.id
+    } else if (!selectedIds.has(obj.id)) {
+      selectedIds = new Set([obj.id])
+      focusedId = obj.id
+    } else {
+      focusedId = obj.id
+    }
+
+    if (effectiveReadOnly || obj.locked) return
+
+    const expanded = expandWithFrameMembers(selectedIds, scene.objects)
+    const movable = new Set<string>()
+    for (const id of expanded) {
+      const o = objectMap.get(id)
+      if (o && !o.locked) movable.add(id)
+    }
+    if (movable.size === 0) return
+    stageEl?.setPointerCapture?.(event.pointerId)
+    gesture = {
+      kind: 'move',
+      startWorld: worldPt,
+      beforeScene: scene,
+      movingIds: movable,
+      moved: false,
+      pointerId: event.pointerId,
+    }
+  }
+
+  function handleRichObjectContextMenu(event: MouseEvent, obj: NoteObject | TextObject) {
+    spacePanning = false
+    if (!selectedIds.has(obj.id)) {
+      selectedIds = new Set([obj.id])
+      focusedId = obj.id
+    }
+    contextMenu.open(event, buildObjectMenuEntries(obj))
   }
 
   function startResizeGesture(handle: HandleKind, event: PointerEvent) {
@@ -2493,20 +3026,38 @@
     const worldPt = screenToWorld(screenPt, camera)
 
     if (!gesture) {
-      // Hover detection for connector anchor indicators
+      // Hover detection for connector anchor indicators & select-mode arrow illumination
       if (effectiveTool === 'connector') {
         const hit = hitTestTopObject(worldPt)
         const nextHover = hit && hit.type !== 'connector' && hit.type !== 'stroke' ? hit.id : null
         if (nextHover !== hoveredId) hoveredId = nextHover
+        if (hoveredConnectorId !== null) hoveredConnectorId = null
         const snapR = 24 / Math.max(0.25, camera.zoom)
         const snap = attachConnectorEnd(worldPt, scene.objects, snapR)
         snappedAnchor = snap.objectId && snap.side && snap.side !== 'auto'
           ? { objectId: snap.objectId, side: snap.side, x: snap.x, y: snap.y }
           : null
         scheduleRender()
-      } else if (hoveredId !== null) {
-        hoveredId = null
-        snappedAnchor = null
+      } else if (effectiveTool === 'select') {
+        if (hoveredId !== null) {
+          hoveredId = null
+          snappedAnchor = null
+        }
+        const hit = hitTestTopObject(worldPt)
+        const nextConn = hit?.type === 'connector' ? hit.id : null
+        if (nextConn !== hoveredConnectorId) {
+          hoveredConnectorId = nextConn
+          scheduleRender()
+        }
+      } else {
+        if (hoveredId !== null) {
+          hoveredId = null
+          snappedAnchor = null
+        }
+        if (hoveredConnectorId !== null) {
+          hoveredConnectorId = null
+          scheduleRender()
+        }
       }
       return
     }
@@ -2549,6 +3100,9 @@
       const dx = worldPt.x - gesture.startWorld.x
       const dy = worldPt.y - gesture.startWorld.y
       if (!gesture.moved && Math.hypot(dx, dy) < 2 / camera.zoom) return
+      if (!gesture.moved) {
+        draggingIds = new Set(gesture.movingIds)
+      }
       gesture.moved = true
       const movingIds = gesture.movingIds
       const shifted = gesture.beforeScene.objects.map(obj => {
@@ -2579,11 +3133,23 @@
       const dy = worldPt.y - activeResize.startWorld.y
       const keepAspect = event.shiftKey
       const touched = new Set(activeResize.targetIds)
+      const isVerticalHandle =
+        activeResize.handle === 'n' ||
+        activeResize.handle === 's' ||
+        activeResize.handle === 'nw' ||
+        activeResize.handle === 'ne' ||
+        activeResize.handle === 'sw' ||
+        activeResize.handle === 'se'
       const resized = activeResize.beforeScene.objects.map(obj => {
         const orig = activeResize.originals.get(obj.id)
         if (!orig) return obj
-        const minW = obj.type === 'card' ? 160 : 32
-        const minH = obj.type === 'card' ? 88 : 28
+        const minW = obj.type === 'card' ? 160 : obj.type === 'note' ? 120 : 48
+        const baseMinH = obj.type === 'card' ? 88 : obj.type === 'note' ? 64 : 28
+        const contentMinH =
+          isVerticalHandle && (obj.type === 'note' || obj.type === 'text')
+            ? (measuredHeights.get(orig.id) ?? 0)
+            : 0
+        const minH = Math.max(baseMinH, contentMinH)
         if (orig.type === 'card' && orig.target?.lockAspectRatio) {
           const metrics = cardImageMetrics.get(orig.id)
           if (metrics && metrics.naturalWidth > 0 && metrics.naturalHeight > 0) {
@@ -2692,6 +3258,7 @@
     snappedAnchor = null
     marqueeRect = null
     eraserTrail = null
+    if (draggingIds.size > 0) draggingIds = new Set()
     scheduleRender()
   }
 
@@ -2699,6 +3266,7 @@
     if (!gesture || gesture.pointerId !== event.pointerId) return
     const current = gesture
     gesture = null
+    if (draggingIds.size > 0) draggingIds = new Set()
     if (stageEl?.hasPointerCapture?.(event.pointerId)) {
       stageEl.releasePointerCapture(event.pointerId)
     }
@@ -2727,6 +3295,8 @@
       const finalScene = scene
       scene = current.beforeScene
       commitScene(finalScene, 'Resize objects')
+      // Re-expand any note/text whose wrapped content became taller after horizontal resize
+      queueMicrotask(() => reconcileMeasuredHeights(current.targetIds))
       return
     }
 
@@ -3431,43 +4001,76 @@
     onpointerdown={handleStagePointerDown}
     onpointermove={handleStagePointerMove}
     onpointerup={handleStagePointerUp}
+    onpointerleave={() => {
+      if (hoveredConnectorId !== null) {
+        hoveredConnectorId = null
+        scheduleRender()
+      }
+    }}
     onpointercancel={(e) => cancelGesture(e.pointerId)}
     onlostpointercapture={(e) => cancelGesture(e.pointerId)}
     ondblclick={handleStageDoubleClick}
     oncontextmenu={handleStageContextMenu}
     ondragover={handleDragOver}
+    ondragleave={handleDragLeave}
     ondrop={handleDrop}
   >
     <canvas bind:this={canvasEl} class="canvas-surface"></canvas>
 
-    <CanvasCardOverlay
-      bind:this={cardOverlayRef}
-      canvasId={documentId}
-      {vaultPath}
-      {mediaVersion}
-      cards={visibleCards}
-      {camera}
-      {selectedIds}
-      {focusedId}
-      activeTool={effectiveTool}
-      readOnly={effectiveReadOnly}
-      oncardpointerdown={handleCardPointerDown}
-      oncardcontextmenu={handleCardContextMenu}
-      onactivate={(card, preview) => void activateCard(card, preview)}
-      oninspect={(card) => {
-        selectedIds = new Set([card.id])
-        showInspector = true
-        if (viewportWidth < 820) showObjectList = false
-      }}
-      onrelink={openRelinkForCard}
-      onremove={removeSpecificCard}
-      onopenparent={(card) => void openLinkedSource(card, false)}
-      onupdatetarget={updateCardTarget}
-      onopenbrowser={openBrowserCard}
-      onrefreshsnapshot={refreshCardSnapshot}
-      onpreviewschange={(map) => { cardPreviews = map }}
-      onimagemetrics={handleCardImageMetrics}
-    />
+    <!-- Shared DOM overlay stacking context so cards, sticky notes, and text blocks interleave in exact scene z-order -->
+    <div class="dom-overlay-stack">
+      <CanvasCardOverlay
+        bind:this={cardOverlayRef}
+        canvasId={documentId}
+        {vaultPath}
+        {mediaVersion}
+        cards={visibleCards}
+        zIndexMap={objectZIndexMap}
+        {camera}
+        {selectedIds}
+        {focusedId}
+        activeTool={effectiveTool}
+        readOnly={effectiveReadOnly}
+        oncardpointerdown={handleCardPointerDown}
+        oncardcontextmenu={handleCardContextMenu}
+        onactivate={(card, preview) => void activateCard(card, preview)}
+        oninspect={(card) => {
+          selectedIds = new Set([card.id])
+          showInspector = true
+          if (viewportWidth < 820) showObjectList = false
+        }}
+        onrelink={openRelinkForCard}
+        onremove={removeSpecificCard}
+        onopenparent={(card) => void openLinkedSource(card, false)}
+        onupdatetarget={updateCardTarget}
+        onopenbrowser={openBrowserCard}
+        onrefreshsnapshot={refreshCardSnapshot}
+        onpreviewschange={(map) => { cardPreviews = map }}
+        onimagemetrics={handleCardImageMetrics}
+      />
+
+      <CanvasRichTextOverlay
+        objects={visibleRichObjects}
+        zIndexMap={objectZIndexMap}
+        {camera}
+        dark={isDark}
+        theme={canvasTheme}
+        {selectedIds}
+        {focusedId}
+        {editingId}
+        {draggingIds}
+        {dropTargetId}
+        activeTool={effectiveTool}
+        readOnly={effectiveReadOnly}
+        {mediaVersion}
+        onobjectpointerdown={handleRichObjectPointerDown}
+        onobjectdblclick={(_e, obj) => beginInlineEdit(obj, false)}
+        onobjectcontextmenu={handleRichObjectContextMenu}
+        ontoggletask={handleToggleRichTask}
+        onopenimage={handleOpenRichImage}
+        onmeasureheights={handleRichHeights}
+      />
+    </div>
 
     <!-- Transparent foreground canvas for ink & annotations layered above DOM cards -->
     <canvas bind:this={fgCanvasEl} class="canvas-foreground" aria-hidden="true"></canvas>
@@ -3509,6 +4112,94 @@
     <!-- Inline text editor matched to world-to-screen transform -->
     {#if editingObject && inlineEditStyle}
       {#if inlineEditStyle.multiline}
+        {#if editingObject.type === 'note' || editingObject.type === 'text'}
+          {@const barTop = Math.max(10, inlineEditStyle.top - (editingObject.type === 'note' ? 52 : 40))}
+          {@const barLeft = clamp(inlineEditStyle.left, 10, Math.max(10, viewportWidth - 220))}
+          <div
+            class="inline-format-bar"
+            role="toolbar"
+            tabindex="-1"
+            aria-label="Formatting"
+            style:left={`${barLeft}px`}
+            style:top={`${barTop}px`}
+            onpointerdown={(e) => { e.preventDefault(); e.stopPropagation() }}
+          >
+            <button
+              type="button"
+              class="inline-fmt-btn"
+              aria-label="Bold"
+              title="Bold"
+              onclick={() => applyInlineMarkdownFormat('bold')}
+            >
+              <Bold size={13} strokeWidth={2} />
+            </button>
+            <button
+              type="button"
+              class="inline-fmt-btn"
+              aria-label="Italic"
+              title="Italic"
+              onclick={() => applyInlineMarkdownFormat('italic')}
+            >
+              <Italic size={13} strokeWidth={2} />
+            </button>
+            <button
+              type="button"
+              class="inline-fmt-btn"
+              aria-label="Heading"
+              title="Heading"
+              onclick={() => applyInlineMarkdownFormat('heading')}
+            >
+              <Heading3 size={13} strokeWidth={2} />
+            </button>
+            <button
+              type="button"
+              class="inline-fmt-btn"
+              aria-label="Bullet list"
+              title="Bullet list"
+              onclick={() => applyInlineMarkdownFormat('list')}
+            >
+              <List size={13} strokeWidth={2} />
+            </button>
+            <button
+              type="button"
+              class="inline-fmt-btn"
+              aria-label="Checklist"
+              title="Checklist"
+              onclick={() => applyInlineMarkdownFormat('checklist')}
+            >
+              <ListChecks size={13} strokeWidth={2} />
+            </button>
+            <span class="inline-fmt-sep" aria-hidden="true"></span>
+            <button
+              type="button"
+              class="inline-fmt-btn"
+              aria-label="Insert image"
+              title="Insert image"
+              onclick={() => {
+                inlineUploadTargetId = editingId
+                inlineUploadInputEl?.click()
+              }}
+            >
+              <ImagePlus size={13} strokeWidth={1.85} />
+            </button>
+            <input
+              bind:this={inlineUploadInputEl}
+              type="file"
+              accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml"
+              hidden
+              onchange={(e) => {
+                const input = e.currentTarget
+                const file = input.files?.[0]
+                input.value = ''
+                const targetId = editingId ?? inlineUploadTargetId
+                inlineUploadTargetId = null
+                if (file && targetId) {
+                  void importImageFileForRichObject(targetId, file)
+                }
+              }}
+            />
+          </div>
+        {/if}
         <textarea
           bind:this={editInputEl}
           class="inline-editor multiline"
@@ -3527,6 +4218,7 @@
           style:transform={inlineEditStyle.rotation ? `rotate(${inlineEditStyle.rotation}deg)` : undefined}
           style:transform-origin="center center"
           bind:value={editText}
+          oninput={syncInlineTextareaHeight}
           onpointerdown={(e) => e.stopPropagation()}
           onblur={commitInlineEdit}
           onkeydown={(e) => {
@@ -3628,6 +4320,21 @@
       imageRatioLocked={Boolean(selectedCard?.target?.lockAspectRatio)}
       ontoggleimageratio={() => {
         if (selectedCard) toggleImageCardRatio(selectedCard)
+      }}
+      {animateConnectors}
+      ontoggleanimateconnectors={toggleAnimateConnectors}
+      {mediaVersion}
+      oninsertimage={(assetPath, alt) => {
+        const target = selectedObjects.length === 1 ? selectedObjects[0] : null
+        if (target && (target.type === 'note' || target.type === 'text')) {
+          insertImageIntoRichObject(target.id, assetPath, alt)
+        }
+      }}
+      onuploadimage={async (file) => {
+        const target = selectedObjects.length === 1 ? selectedObjects[0] : null
+        if (target && (target.type === 'note' || target.type === 'text')) {
+          await importImageFileForRichObject(target.id, file)
+        }
       }}
       onheightchange={(h) => { toolbarHeight = h }}
     />
@@ -3955,6 +4662,15 @@
     z-index: 1;
   }
 
+  .dom-overlay-stack {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    pointer-events: none;
+    z-index: 2;
+    isolation: isolate;
+  }
+
   .canvas-foreground {
     position: absolute;
     inset: 0;
@@ -4003,12 +4719,52 @@
     background: var(--accent-solid);
   }
 
+  .inline-format-bar {
+    position: absolute;
+    z-index: 8;
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 3px 5px;
+    border-radius: var(--r-control);
+    background: var(--elevated);
+    box-shadow: var(--raise-popover);
+    pointer-events: auto;
+  }
+
+  .inline-fmt-btn {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    inline-size: 26px;
+    block-size: 26px;
+    min-block-size: 26px;
+    padding: 0;
+    border: 0;
+    border-radius: var(--r-chip);
+    background: transparent;
+    color: var(--ink);
+  }
+
+  .inline-fmt-btn:hover {
+    background: var(--hover);
+  }
+
+  .inline-fmt-sep {
+    flex: none;
+    inline-size: 1px;
+    block-size: 16px;
+    margin-inline: 2px;
+    background: var(--line);
+  }
+
   .inline-editor {
     position: absolute;
     z-index: 6;
     margin: 0;
-    padding: 2px 4px;
-    border: 1.5px solid var(--accent-solid);
+    padding: 0;
+    border: 0;
     border-radius: var(--r-chip);
     resize: none;
     overflow: hidden;
@@ -4017,6 +4773,7 @@
 
   .inline-editor.singleline {
     padding: 2px 8px;
+    border: 1.5px solid var(--accent-solid);
     box-shadow: var(--raise-1);
   }
 

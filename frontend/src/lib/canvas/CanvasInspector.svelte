@@ -29,7 +29,7 @@
     type DesktopCardPreview,
   } from './api'
   import { normalizeSafeCardUrl } from './codec'
-  import { isThaanaText } from './geometry'
+  import { isPureImageMediaCard, isThaanaText } from './geometry'
   import type { CardObject, CardTarget } from './types'
 
   interface Props {
@@ -87,7 +87,7 @@
   const status = $derived(preview?.status ?? 'loading')
   const isImageCard = $derived.by(() => {
     if (card.cardKind === 'media') {
-      return (preview?.media?.mediaKind ?? card.target?.mediaKind ?? 'image') === 'image'
+      return isPureImageMediaCard(card, preview?.media?.mediaKind)
     }
     if (card.cardKind === 'url' || card.cardKind === 'browser') {
       return Boolean(
