@@ -58,7 +58,7 @@ function load(): { active: readonly Dock[]; parked: Map<PluginPanelId, Dock> } {
 }
 
 /** What the one right sidebar shows: Chat or a right-docked panel. */
-export type RightView = 'chat' | PanelId
+export type RightView = 'chat' | 'design' | PanelId
 
 class WorkspaceLayout {
   private readonly parked: Map<PluginPanelId, Dock>
@@ -156,7 +156,7 @@ class WorkspaceLayout {
 
   /** Rail behaviour: an inactive view opens and switches; the active one collapses the sidebar. */
   selectRight(view: RightView) {
-    if (view !== 'chat' && !this.isRight(view)) return
+    if (view !== 'chat' && view !== 'design' && !this.isRight(view)) return
     if (this.rightOpen && this.rightActive === view) { this.rightOpen = false; return }
     if (view === 'outline' || view === 'dictionary') {
       this.panels = this.panels.map(panel => panel.id === view ? { ...panel, visible: true } : panel)

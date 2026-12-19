@@ -1,5 +1,5 @@
 import type { Component } from 'svelte'
-import { FileText, Presentation, Sheet, VectorSquare } from '@lucide/svelte'
+import { FileText, Presentation, Sheet, VectorSquare, PenTool } from '@lucide/svelte'
 
 import {
   CORE_MODES, isCoreMode, isPluginMode, kindInMode, modeForKind,
@@ -28,6 +28,7 @@ export const workspaceModes: readonly ModeEntry[] = Object.freeze([
   Object.freeze({ id: 'presentations', label: 'Slides', name: 'Presentations', kind: 'presentation', icon: Presentation } as ModeEntry),
   Object.freeze({ id: 'spreadsheets', label: 'Sheets', name: 'Spreadsheets', kind: 'spreadsheet', icon: Sheet } as ModeEntry),
   Object.freeze({ id: 'canvases', label: 'Canvas', name: 'Canvas', kind: 'canvas', icon: VectorSquare } as ModeEntry),
+  Object.freeze({ id: 'designs', label: 'Design', name: 'Design', kind: 'design', icon: PenTool } as ModeEntry),
 ])
 
 /** A workspace tab or page a plugin registered. The plugin runtime keeps its render function. */

@@ -28,7 +28,7 @@
   import type { ToolPanel } from '../popovers/MoreOptions.svelte'
 
   export type Panel = ToolPanel | 'mcp'
-  let { toolsExpanded = $bindable(false), toolWidth, toolsOpen = false, onopen, onphone, onreview, onmailmerge, active: textOpen, deck = false, sheet = false, canvas = false, page = '', studioView, studioViewTitle, ontoggleplugins, ontoggleappearance, ontogglebenchmark, ontogglebrowser, onexported, oncanvasexport, oncanvasundo, oncanvasredo }: {
+  let { toolsExpanded = $bindable(false), toolWidth, toolsOpen = false, onopen, onphone, onreview, onmailmerge, active: textOpen, deck = false, sheet = false, canvas = false, design = false, page = '', studioView, studioViewTitle, ontoggleplugins, ontoggleappearance, ontogglebenchmark, ontogglebrowser, onexported, oncanvasexport, oncanvasundo, oncanvasredo }: {
     toolsExpanded?: boolean
     toolWidth: number
     toolsOpen?: boolean
@@ -44,6 +44,7 @@
     sheet?: boolean
     /** A canvas board is open: it manages its own save state, undo/redo, and export. */
     canvas?: boolean
+    design?: boolean
     /** A plugin's workspace tab or page fills the canvas: its title stands in for the file name. */
     page?: string
     /** The studio view (Plugins, Benchmark) filling the canvas, and the title it shows here in place of the file name. */
@@ -65,7 +66,7 @@
   // A deck has history and an outline too; a spreadsheet and canvas keep their own tools.
   const documentShown = $derived((textOpen || deck) && !studioOpen)
   // History is available for the file in the editor.
-  const titleShown = $derived((textOpen || deck || sheet || canvas) && !studioOpen && !!studio.document)
+  const titleShown = $derived((textOpen || deck || sheet || canvas || design) && !studioOpen && !!studio.document)
   const browserActive = $derived(browserFeature.enabled && browserFeature.workspaceTabOpen && !!browserStore.activeFile && !studioOpen)
   const docked = $derived(layout.visible('files'))
   const onRight = $derived(layout.isRight('files'))
@@ -74,7 +75,7 @@
   const working = $derived(!docked && aiDocument ? presence.workingFiles(studio.projectId).get(aiDocument) : undefined)
   const writingLocked = $derived(active && presence.locking(editor.draft?.document.id).length > 0)
   const editDisabled = $derived(editor.pagesView || studio.switching || editor.locked || writingLocked)
-  const fileTitle = $derived(studio.document?.title || (sheet ? 'Untitled spreadsheet' : canvas ? 'Untitled canvas' : t('untitled')))
+  const fileTitle = $derived(studio.document?.title || (sheet ? 'Untitled spreadsheet' : design ? 'Untitled design' : canvas ? 'Untitled canvas' : t('untitled')))
 
   /** Reopens the collapsed Files sidebar and hands focus to its own collapse button. */
   async function showFiles() {
@@ -251,8 +252,8 @@
 
   const visibleButtons = $derived(plugins.mastheadButtons.filter(button => plugins.isVisible(button)))
   // A view is offered for the open item, in the modes it names (Docs unless it says otherwise).
-  const itemOpen = $derived((textOpen || deck || sheet || canvas) && !studioOpen)
-  const itemMode = $derived(deck ? 'presentations' as const : sheet ? 'spreadsheets' as const : canvas ? 'canvases' as const : 'documents' as const)
+  const itemOpen = $derived((textOpen || deck || sheet || canvas || design) && !studioOpen)
+  const itemMode = $derived(deck ? 'presentations' as const : sheet ? 'spreadsheets' as const : design ? 'designs' as const : canvas ? 'canvases' as const : 'documents' as const)
   const visibleViews = $derived(itemOpen
     ? plugins.documentViews.filter(view => plugins.offeredIn(view, itemMode) && plugins.isVisible(view)) : [])
 
@@ -348,7 +349,7 @@
         <FileSaveStatus browser={browserActive} {sheet} {canvas} {onreview} />
       {/if}
       {#if working && aiDocument}
-        <AIIndicator documentId={aiDocument} run={working} noun={browserActive ? 'browser workspace' : sheet ? 'spreadsheet' : deck ? 'presentation' : canvas ? 'canvas' : 'document'} />
+        <AIIndicator documentId={aiDocument} run={working} noun={browserActive ? 'browser workspace' : sheet ? 'spreadsheet' : deck ? 'presentation' : design ? 'design' : canvas ? 'canvas' : 'document'} />
       {/if}
     </div>
   {/if}

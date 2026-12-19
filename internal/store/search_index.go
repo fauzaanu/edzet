@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"edzet/internal/canvas"
+	"edzet/internal/design"
 	"edzet/internal/model"
 	"modernc.org/sqlite"
 )
@@ -24,6 +25,9 @@ var canvasSearchMigration string
 func foldCase(text string) string { return strings.ToLower(text) }
 
 func searchBodyText(kind, body string) string {
+	if model.DocumentKind(kind) == model.DocumentDesign {
+		return foldCase(design.ExtractSearchText(body))
+	}
 	if model.DocumentKind(kind) == model.DocumentCanvas {
 		return foldCase(canvas.ExtractSearchText(body))
 	}

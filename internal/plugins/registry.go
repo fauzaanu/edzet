@@ -49,7 +49,7 @@ const SlideDesign = "slide-design"
 // new registry and in an existing one that has not seen them yet.
 var enabledByDefault = map[string]bool{
 	Browser: true, HTMLDesign: true, SlideDesign: true, "dhivehi-thaana": true, "plugin-builder": true,
-	"moodboard-designer": true, "workspace-organizer": true, "writing-assistant": true, "writing-styles": true,
+	"design-studio": true, "moodboard-designer": true, "workspace-organizer": true, "writing-assistant": true, "writing-styles": true,
 	"openrouter": true, "openrouter-voice": true, "whisper-voice": true,
 }
 

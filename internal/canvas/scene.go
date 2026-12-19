@@ -44,6 +44,7 @@ const (
 
 // Built-in card kinds.
 const (
+	CardDesign       = "design"
 	CardDocument     = "document"
 	CardPresentation = "presentation"
 	CardSpreadsheet  = "spreadsheet"

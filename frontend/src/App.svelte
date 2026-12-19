@@ -2,7 +2,7 @@
   import { t } from './lib/i18n.svelte'
   import ImportNotice from './lib/components/ImportNotice.svelte'
   import { onMount, tick, untrack, type Component } from 'svelte'
-  import { ArrowLeft, FolderOpen, BookOpen, ListTree, MessageSquare, ShieldAlert, X } from '@lucide/svelte'
+  import { ArrowLeft, FolderOpen, BookOpen, ListTree, MessageSquare, SlidersHorizontal, ShieldAlert, X } from '@lucide/svelte'
   import { resolvePluginIcon } from './lib/plugins/icons'
   import { editorBridge } from './lib/plugins/editorBridge'
   import { canvasStatus } from './lib/canvas/canvasStatus.svelte'
@@ -118,7 +118,7 @@
   // A plugin's workspace tab or page fills the canvas in place of the open item, which stays open beneath it.
   const pluginTab = $derived(workspaceMode.pluginTab ? plugins.workspaceTabs.find(tab => tab.key === workspaceMode.current) : undefined)
   // Only left docks sit beside the canvas; right-side panels show inside the right sidebar in place of Chat.
-  const leftPanels = $derived(layout.active.filter(item => item.side === 'left' && (item.id !== 'outline' || (editor.draft && !isSpreadsheet && !isCanvas && !pluginTab))))
+  const leftPanels = $derived(layout.active.filter(item => item.side === 'left' && (item.id !== 'outline' || (editor.draft && !isSpreadsheet && !isDesign && !isCanvas && !pluginTab))))
   let windowWidth = $state(window.innerWidth)
   const browserWorkspace = $derived(browserFeature.enabled && browserFeature.workspaceTabOpen && !studioView)
   const otherLeftWidth = $derived(leftPanels.reduce((sum, panel) =>
@@ -163,6 +163,7 @@
   // and a canvas in the infinite board workspace instead of the writing canvas.
   const isPresentation = $derived(editor.draft?.document.kind === 'presentation')
   const isSpreadsheet = $derived(editor.draft?.document.kind === 'spreadsheet')
+  const isDesign = $derived(editor.draft?.document.kind === 'design')
   const isCanvas = $derived(editor.draft?.document.kind === 'canvas')
 
   // A plugin document view shows in place of the editor or beside it.
@@ -170,8 +171,8 @@
   const pluginDoc = $derived(editor.draft ? pluginDocument(editor.draft.document) : null)
   const replacing = $derived(!!activePluginView && activePluginView.mode === 'replace')
   // In Slides, Sheets and Canvas a view shows only when it names that mode; one that names none belongs to Docs.
-  const itemView = $derived(activePluginView && (isPresentation || isSpreadsheet || isCanvas) &&
-    plugins.offeredIn(activePluginView, isPresentation ? 'presentations' : isSpreadsheet ? 'spreadsheets' : 'canvases') ? activePluginView : undefined)
+  const itemView = $derived(activePluginView && (isPresentation || isSpreadsheet || isDesign || isCanvas) &&
+    plugins.offeredIn(activePluginView, isPresentation ? 'presentations' : isSpreadsheet ? 'spreadsheets' : isDesign ? 'designs' : 'canvases') ? activePluginView : undefined)
   /**
    * Host-mounted document views, by view key: Edzet components that take the
    * page while a plugin's view of that key is open. Each receives
@@ -185,7 +186,7 @@
   const hostEntries = $derived(plugins.documentViews.filter(view => view.key in hostViews))
   const hostView = $derived(activePluginView && activePluginView.key in hostViews ? activePluginView : undefined)
   const statusMounted = $derived(!!editor.draft && !pluginTab && !studioView)
-  const canShowTools = $derived(statusMounted && !isPresentation && !isSpreadsheet && !isCanvas && !hostView && !replacing)
+  const canShowTools = $derived(statusMounted && !isPresentation && !isSpreadsheet && !isDesign && !isCanvas && !hostView && !replacing)
   const toolsOpen = $derived(canShowTools && documentTools)
 
   /**
@@ -498,6 +499,7 @@
       if (isPresentation) await deckView.load()
       if (isSpreadsheet) await spreadsheetView.load()
       if (isCanvas) await canvasView.load()
+      if (isDesign) await designView.load()
       await tick()
       if (isSpreadsheet) return !!await sheetWorkspace?.ready()
       if (isCanvas) {
@@ -571,7 +573,7 @@
     if (followOffer) void followToast.load().catch(loadFailed)
   })
   type CanvasLinkAction = {
-    cardKind: 'presentation' | 'document' | 'spreadsheet'
+    cardKind: 'design' | 'presentation' | 'document' | 'spreadsheet'
     docId: string
     slideId?: string
     headingSlug?: string
@@ -593,6 +595,26 @@
   }
   const deckView = lazy(() => import('./lib/presentations/PresentationWorkspace.svelte'))
   const spreadsheetView = lazy(() => import('./lib/spreadsheets/SpreadsheetView.svelte'))
+  const designView = lazy(() => import('./lib/design/DesignWorkspace.svelte'))
+  const inspectorView = lazy(() => import('./lib/design/DesignInspector.svelte'))
+  let designWorkspace = $state<{controller(): import('./lib/design/design.svelte').DesignEditor; focusLayer(id:string): boolean}>()
+  const designActive = $derived(isDesign && !pluginTab && !studioView && !browserWorkspace)
+  const inspectorOpen = $derived(designActive && layout.rightOpen && layout.rightActive === 'design')
+  function inspectDesign() { if (!inspectorOpen) layout.selectRight('design') }
+  $effect(() => {
+    if (isDesign) void designView.load().catch(loadFailed)
+    if (inspectorOpen) void inspectorView.load().catch(loadFailed)
+    if (!designActive && layout.rightActive === 'design') layout.rightActive = 'chat'
+  })
+  let designFocusKey = ''
+  $effect(() => {
+    const focus = presence.focus(openDocument)
+    const layer = focus?.item.layerId
+    if (isDesign && designWorkspace && layer && focus.key !== designFocusKey) {
+      designFocusKey = focus.key
+      untrack(() => designWorkspace?.focusLayer(layer))
+    }
+  })
   const canvasView = lazy(() => import('./lib/canvas/CanvasWorkspace.svelte'))
   let sheetWorkspace = $state<{ ready(): Promise<boolean> }>()
   let canvasWorkspace = $state<CanvasWorkspaceHandle>()
@@ -650,7 +672,7 @@
   function addCurrentFileToCanvas() {
     const doc = editor.draft?.document
     if (!doc || doc.kind === 'canvas') return
-    const cardKind =
+    const cardKind = doc.kind === 'design' ? 'design' :
       doc.kind === 'presentation'
         ? 'presentation'
         : doc.kind === 'spreadsheet'
@@ -1043,7 +1065,7 @@
     if (plugins.settingsRequest) untrack(() => { panel = 'settings' })
   })
   $effect(() => {
-    if (panel === 'mailmerge' && (!editor.draft || isPresentation || isSpreadsheet || isCanvas)) panel = null
+    if (panel === 'mailmerge' && (!editor.draft || isPresentation || isSpreadsheet || isDesign || isCanvas)) panel = null
   })
   function openSetup(harnessId?: string) {
     setupFocusHarness = harnessId
@@ -1393,7 +1415,7 @@
                     {#if editor.draft && studio.importNoticeId === editor.draft.document.id}
                       <ImportNotice kind={editor.draft.document.kind} onclose={() => { studio.importNoticeId = '' }} />
                     {/if}
-                    <main class="writing-pane" class:deck-pane={isPresentation} class:grid-pane={isSpreadsheet} class:canvas-pane={isCanvas} bind:this={writingSurface} dir="ltr"
+                    <main class="writing-pane" class:deck-pane={isPresentation} class:grid-pane={isSpreadsheet} class:canvas-pane={isCanvas || isDesign} bind:this={writingSurface} dir="ltr"
                       hidden={!!pluginTab || !!studioView} inert={!!pluginTab || !!studioView}>
                   {#if studio.error}
                     <div class="workspace-error">
@@ -1433,6 +1455,21 @@
                           {/if}
                         </div>
                         {#if itemView}{@render pluginViewSection('Sheets')}{/if}
+                      </div>
+                    {/key}
+                  {:else if editor.draft && isDesign}
+                    {@const document = editor.draft.document}
+                    {#key document.id}
+                      <div class="item-stage" class:split={itemView?.mode === 'split'}>
+                        <div class="item-host" hidden={itemView?.mode === 'replace'}>
+                          {#if designView.component}
+                            <designView.component bind:this={designWorkspace} documentId={document.id} inset={overlayChatInset}
+                              listedVersion={studio.documents.find(doc => doc.id === document.id)?.version ?? document.version}
+                              mediaVersion={studio.mediaRevision} readOnly={aiLocked || editor.locked || studio.switching}
+                              onhistory={openCanvasHistory} oninspect={inspectDesign} onexported={file => { exported = file }} />
+                          {/if}
+                        </div>
+                        {#if itemView}{@render pluginViewSection('Design')}{/if}
                       </div>
                     {/key}
                   {:else if editor.draft && isCanvas}
@@ -1495,7 +1532,7 @@
                     </main>
                     <!-- Docs always has its status strip. Slides, Sheets and Canvas get one only for plugin items that ask for them. -->
                     {#if editor.draft && !pluginTab && !studioView}
-                      <Status mode={isPresentation ? 'presentations' : isSpreadsheet ? 'spreadsheets' : isCanvas ? 'canvases' : 'documents'}
+                      <Status mode={isPresentation ? 'presentations' : isSpreadsheet ? 'spreadsheets' : isDesign ? 'designs' : isCanvas ? 'canvases' : 'documents'}
                         {toolsOpen} ontoggletools={canShowTools ? toggleDocumentTools : undefined}
                         exportMenu={masthead?.documentExport()} formatting={livePreview?.formattingControls()} actions={masthead?.documentControls()} />
                     {/if}
@@ -1584,16 +1621,20 @@
       <BottomChat bind:this={chat} open={chatOpen} sidebarOpen={layout.rightOpen}
         canvasWidth={browserWorkspace ? BROWSER_COMFORT_MIN : undefined} reservedWidth={chatOverlay ? railWidth + rightToolWidth : dockWidth} overlay={chatOverlay}
         onremote={() => { if (!chatOpen) layout.selectRight('chat') }} onclose={toggleChat} onsetup={openSetup}
-        panel={rightPanel ? rightView : undefined} panelTitle={rightPanel ? railLabel(rightPanel.id) : ''}
+        panel={inspectorOpen || rightPanel ? rightView : undefined} panelTitle={inspectorOpen ? 'Design Inspector' : rightPanel ? railLabel(rightPanel.id) : ''}
         panelHeading={rightPanel?.id === 'files' ? vaultHeading : undefined}
-        panelIcon={rightPanel ? railIcon(rightPanel.id) : undefined}
-        onpanelclose={() => { if (rightPanel) layout.selectRight(rightPanel.id) }} />
+        panelIcon={inspectorOpen ? SlidersHorizontal : rightPanel ? railIcon(rightPanel.id) : undefined}
+        onpanelclose={() => { if (inspectorOpen) layout.selectRight('design'); else if (rightPanel) layout.selectRight(rightPanel.id) }} />
     </div>
     <nav class="right-rail" aria-label="Right sidebar">
       <button id="chat-toggle" type="button" class="rail-button" aria-controls="bottom-chat" aria-expanded={chatOpen} title="Chat" aria-label="Chat" aria-pressed={chatOpen}
         onclick={toggleChat}>
         <MessageSquare size={17} strokeWidth={1.75} />
       </button>
+      {#if designActive}
+        <button type="button" class="rail-button" title="Design Inspector" aria-label="Design Inspector"
+          aria-pressed={inspectorOpen} onclick={() => layout.selectRight('design')}><SlidersHorizontal size={17} strokeWidth={1.75}/></button>
+      {/if}
       {#each railPanels as item (item.id)}
         {@const Icon = railIcon(item.id)}
         <button type="button" class="rail-button" title={railTooltip(item.id)} aria-label={railLabel(item.id)}
@@ -1608,13 +1649,13 @@
     <Masthead bind:toolsExpanded {toolWidth} onphone={openPhone} bind:this={masthead} {toolsOpen} {studioView} studioViewTitle={studioViewTitle(studioView)} ontoggleplugins={() => toggleStudio('plugins')}
       ontoggleappearance={() => studioView === 'appearance' ? hideAppearance() : showAppearance()}
       ontogglebenchmark={() => toggleStudio('benchmark')} ontogglebrowser={toggleBrowserSidePane}
-      active={!!editor.draft && !isPresentation && !isSpreadsheet && !isCanvas && !pluginTab}
-      deck={isPresentation && !pluginTab} sheet={isSpreadsheet && !pluginTab} canvas={isCanvas && !pluginTab} page={mastheadPage}
+      active={!!editor.draft && !isPresentation && !isSpreadsheet && !isDesign && !isCanvas && !pluginTab}
+      deck={isPresentation && !pluginTab} sheet={isSpreadsheet && !pluginTab} canvas={isCanvas && !pluginTab} design={isDesign && !pluginTab} page={mastheadPage}
       oncanvasexport={() => canvasWorkspace?.openExport()}
       oncanvasundo={() => canvasWorkspace?.undo()}
       oncanvasredo={() => canvasWorkspace?.redo()}
       onreview={() => { panel = 'conflict' }}
-      onmailmerge={() => { if (editor.draft && !isPresentation && !isSpreadsheet && !isCanvas) panel = 'mailmerge' }}
+      onmailmerge={() => { if (editor.draft && !isPresentation && !isSpreadsheet && !isDesign && !isCanvas) panel = 'mailmerge' }}
       onopen={value => { panel = value }} onexported={file => { exported = file }} />
   {/snippet}
   {#snippet projectFiles()}
@@ -1626,7 +1667,9 @@
   {/snippet}
 
   {#snippet rightView()}
-    {#if rightPanel?.id === 'files'}
+    {#if inspectorOpen}
+      {#if inspectorView.component && designWorkspace}<inspectorView.component d={designWorkspace.controller()} />{/if}
+    {:else if rightPanel?.id === 'files'}
       {@render projectFiles()}
     {:else if rightPanel?.id === 'outline'}
       <OutlinePanel headings={editor.draft ? headings : []} onjump={start => void jumpToHeading(start)} />
@@ -1672,7 +1715,7 @@
       {:else if panel === 'setup'}{#if dialogs.setup.component}<dialogs.setup.component focusHarness={setupFocusHarness}
           onopenplugins={() => { close(); studioView = 'plugins' }} />{:else}<p class="modal-loading" role="status">Loading…</p>{/if}
       {:else if panel === 'mcp'}{#if dialogs.mcp.component}<dialogs.mcp.component />{:else}<p class="modal-loading" role="status">Loading…</p>{/if}
-      {:else if panel === 'mailmerge' && editor.draft && !isPresentation && !isSpreadsheet && !isCanvas}
+      {:else if panel === 'mailmerge' && editor.draft && !isPresentation && !isSpreadsheet && !isDesign && !isCanvas}
         {#if dialogs.mailmerge.component}
           <dialogs.mailmerge.component
             documentId={editor.draft.document.id}

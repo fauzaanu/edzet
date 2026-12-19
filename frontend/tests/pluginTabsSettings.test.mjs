@@ -57,15 +57,15 @@ const kanban = (overrides = {}) => manifest('kanban', { name: 'Kanban', document
   { id: 'note', label: 'Shadow of a core kind' }, { id: 'presentation', label: 'Not a deck' },
 ], ...overrides })
 
-test('Docs, Slides, Sheets and Canvas cannot be removed, replaced or reordered', () => {
+test('Docs, Slides, Sheets, Canvas and Design cannot be removed, replaced or reordered', () => {
   const { workspaceMode, workspaceModes, CORE_MODES } = modes
-  assert.deepEqual(workspaceModes.map(mode => [mode.id, mode.label]), [['documents', 'Docs'], ['presentations', 'Slides'], ['spreadsheets', 'Sheets'], ['canvases', 'Canvas']])
-  assert.deepEqual([...CORE_MODES], ['documents', 'presentations', 'spreadsheets', 'canvases'])
+  assert.deepEqual(workspaceModes.map(mode => [mode.id, mode.label]), [['documents', 'Docs'], ['presentations', 'Slides'], ['spreadsheets', 'Sheets'], ['canvases', 'Canvas'], ['designs', 'Design']])
+  assert.deepEqual([...CORE_MODES], ['documents', 'presentations', 'spreadsheets', 'canvases', 'designs'])
   assert.ok(Object.isFrozen(workspaceModes) && workspaceModes.every(Object.isFrozen))
   assert.throws(() => workspaceModes.splice(0, 1), TypeError)
   assert.throws(() => { workspaceModes[0].label = 'Mine' }, TypeError)
   // A plugin tab can never take a core mode's id.
-  for (const id of ['documents', 'presentations', 'spreadsheets', 'canvases', 'plugins', '']) {
+  for (const id of ['documents', 'presentations', 'spreadsheets', 'canvases', 'designs', 'plugins', '']) {
     assert.throws(() => workspaceMode.registerTab({ id, pluginId: 'x', label: 'X', title: 'X', icon: '', slot: true, openOnLoad: false }), /plugin:/)
   }
   assert.equal(workspaceMode.pluginTabs.length, 0)

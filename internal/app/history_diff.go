@@ -6,6 +6,7 @@ import (
 
 	"edzet/internal/browser/trail"
 	"edzet/internal/canvas"
+	"edzet/internal/design"
 	"edzet/internal/model"
 	"edzet/internal/presentations"
 	"edzet/internal/spreadsheets"
@@ -40,6 +41,8 @@ func (w *Workspace) PreviewRevision(ctx context.Context, revisionID string) (mod
 	case model.DocumentBrowser:
 		_, cleanBody, _ := trail.SplitStored(snap.Body)
 		preview.Body = cleanBody
+	case model.DocumentDesign:
+		preview.Design = design.BuildPreview(snap.Body)
 	case model.DocumentCanvas:
 		preview.Canvas = canvas.BuildPreview(snap.Body)
 	default:
@@ -128,6 +131,8 @@ func (w *Workspace) CompareRevisions(ctx context.Context, documentID, fromRevID,
 	case model.DocumentBrowser:
 		_, fromSnap.Body, _ = trail.SplitStored(fromSnap.Body)
 		_, toSnap.Body, _ = trail.SplitStored(toSnap.Body)
+	case model.DocumentDesign:
+		result.Design = design.Diff(fromSnap.Body, toSnap.Body)
 	case model.DocumentCanvas:
 		result.Canvas = canvas.Diff(fromSnap.Body, toSnap.Body)
 		return result, nil

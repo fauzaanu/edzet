@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"edzet/internal/canvas"
+	"edzet/internal/design"
 	"edzet/internal/docmodel"
 	"edzet/internal/model"
 	"edzet/internal/presentations"
@@ -131,6 +132,8 @@ func catalogBody(ctx context.Context, d model.Document, needle string) string {
 	switch d.Kind {
 	case model.DocumentBrowser:
 		return ""
+	case model.DocumentDesign:
+		return catalogSnippet(design.ExtractSearchText(d.Body), needle)
 	case model.DocumentCanvas:
 		if len(d.Body) > 4<<20 {
 			return ""

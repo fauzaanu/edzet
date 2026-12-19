@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"edzet/internal/design"
 	"edzet/internal/model"
 	"edzet/internal/store"
 	"edzet/internal/vault"
@@ -289,6 +290,21 @@ func (f *fileChanges) syncDocument(ctx context.Context, tx *store.Store, disk *v
 		return vault.File{}, err
 	}
 	file.Body = document.Body
+	if document.Kind == model.DocumentDesign {
+		if scene, e := design.ParseBody(document.Body); e == nil {
+			if len(scene.ContextDocs) > 0 {
+				if err := file.Set("context_docs", scene.ContextDocs); err != nil {
+					return vault.File{}, err
+				}
+			} else {
+				file.Delete("context_docs")
+			}
+			scene.ContextDocs = nil
+			if file.Body, err = design.Serialize(scene); err != nil {
+				return vault.File{}, err
+			}
+		}
+	}
 	if document.Kind == model.DocumentPresentation {
 		if err := setPresentation(&file, document.Body); err != nil {
 			return vault.File{}, err

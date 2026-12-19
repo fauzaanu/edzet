@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"edzet/internal/canvas"
+	"edzet/internal/design"
 	"edzet/internal/docmodel"
 	"edzet/internal/model"
 	"edzet/internal/presentations"
@@ -35,6 +36,9 @@ func preview(ctx context.Context, d model.Document) []byte {
 		}
 		p.Format = "slides"
 		p.deck(ctx, deck)
+	case model.DocumentDesign:
+		p.Format = "document"
+		p.Blocks = append(p.Blocks, previewBlock{Kind: "paragraph", Runs: []previewRun{{Text: design.BuildPreview(d.Body).Text}}})
 	case model.DocumentCanvas:
 		if len(d.Body) > 8<<20 {
 			return failure("too_large")

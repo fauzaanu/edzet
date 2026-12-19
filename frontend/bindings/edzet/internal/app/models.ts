@@ -9,6 +9,9 @@ import * as ai$0 from "../ai/models.js";
 import * as canvas$0 from "../canvas/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as design$0 from "../design/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as docmodel$0 from "../docmodel/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
@@ -183,6 +186,7 @@ export interface CardHeadingOption {
  * CardPreview is a bounded, read-only live preview for one linked canvas card.
  */
 export interface CardPreview {
+    "design"?: design$0.Scene | null;
     "status": string;
     "message"?: string;
     "cardKind": string;
@@ -712,6 +716,31 @@ export interface DeckThemeEntry {
     "name": string;
     "description"?: string;
     "theme": presentations$0.Theme;
+}
+
+export interface DesignDocument {
+    "id": string;
+    "projectId": string;
+    "folderId": string | null;
+    "title": string;
+    "version": number;
+    "scene": design$0.Scene;
+    "contextDocs": DesignReference[] | null;
+    "inverse"?: design$0.Op[] | null;
+}
+
+export interface DesignReference {
+    "id": string;
+    "title": string;
+    "path": string;
+}
+
+export interface DesignSummary {
+    "id": string;
+    "title": string;
+    "version": number;
+    "folderId": string | null;
+    "preview": model$0.DesignPreview | null;
 }
 
 /**

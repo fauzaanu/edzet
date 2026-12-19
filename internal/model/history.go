@@ -12,6 +12,7 @@ type RevisionPreview struct {
 	HTMLCSS   *string           `json:"htmlCss,omitempty"`
 	Deck      *DeckPreview      `json:"deck,omitempty"`
 	Workbook  *WorkbookPreview  `json:"workbook,omitempty"`
+	Design    *DesignPreview    `json:"design,omitempty"`
 	Canvas    *CanvasPreview    `json:"canvas,omitempty"`
 }
 
@@ -68,6 +69,7 @@ type RevisionDiff struct {
 	Doc              *DocumentDiff    `json:"doc,omitempty"`
 	Slides           *DeckDiff        `json:"slides,omitempty"`
 	Spreadsheet      *SpreadsheetDiff `json:"spreadsheet,omitempty"`
+	Design           *DesignDiff      `json:"design,omitempty"`
 	Canvas           *CanvasDiff      `json:"canvas,omitempty"`
 }
 
@@ -184,4 +186,17 @@ type CanvasDiffItem struct {
 	Type    string `json:"type"`
 	Status  string `json:"status"` // added, removed, modified
 	Summary string `json:"summary,omitempty"`
+}
+
+type DesignPreview struct {
+	Width      float64 `json:"width"`
+	Height     float64 `json:"height"`
+	LayerCount int     `json:"layerCount"`
+	Text       string  `json:"text"`
+	Corrupt    bool    `json:"corrupt,omitempty"`
+}
+type DesignDiff struct {
+	ArtboardChanged bool             `json:"artboardChanged"`
+	ContextChanged  bool             `json:"contextChanged"`
+	Items           []CanvasDiffItem `json:"items"`
 }

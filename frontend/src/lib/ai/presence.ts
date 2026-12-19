@@ -9,7 +9,7 @@ import type { Block } from '../docmodel/types'
 
 export type PresenceMode = 'read' | 'write'
 
-export type ItemKind = 'presentation' | 'spreadsheet' | 'canvas' | 'document'
+export type ItemKind = 'presentation' | 'spreadsheet' | 'canvas' | 'design' | 'document'
 
 /** The slide, sheet, or canvas object a presentation, spreadsheet, or canvas tool works on. */
 export interface ItemRef {
@@ -27,6 +27,7 @@ export interface ItemRef {
   chartId?: string
   /** A canvas object by its ID. */
   objectId?: string
+  layerId?: string
   /** A canvas frame by its ID. */
   frameId?: string
   /** The call adds a slide or sheet: without a position it lands last. */
@@ -53,7 +54,7 @@ export interface CallTarget {
   created?: { kind: ItemKind; title?: string }
 }
 
-const writeTool = /^edzet_(update|edit|create|delete|restore|import|apply|duplicate|move|reorder|batch|toggle|enable|disable|reload|call_plugin|set_slide|add_slide|set_presentation_sections|write_range|add_sheet|rename_sheet|set_sheet_rtl|set_document_meta|convert_to_merge_fields|configure_merge|browser_clip_to_canvas)/
+const writeTool = /^edzet_(update|edit|resize_design|create|delete|restore|import|apply|duplicate|move|reorder|batch|toggle|enable|disable|reload|call_plugin|set_slide|add_slide|set_presentation_sections|write_range|add_sheet|rename_sheet|set_sheet_rtl|set_document_meta|convert_to_merge_fields|configure_merge|browser_clip_to_canvas)/
 const presentationTool = /^edzet_(get_presentation|check_presentation|render_slide|get_slide|set_slide|set_slide_notes|add_slide|delete_slide|reorder_slides|update_presentation_theme|set_presentation_sections|export_presentation)$/
 const spreadsheetTool = /^edzet_(list_sheets|read_range|write_range|add_sheet|rename_sheet|delete_sheet|set_sheet_rtl|export_spreadsheet|list_charts|get_chart|run_analysis|get_analysis|profile_range|preview_chart|apply_chart_changes|export_chart)$/
 const canvasTool = /^edzet_(get_canvas|edit_canvas|browser_clip_to_canvas)$/
@@ -99,6 +100,17 @@ export function callTarget(toolName: string, args: string): CallTarget {
     const known = documents.find(entry => entry.id === item.id)
     if (!known) documents.push(item)
     else if (item.body !== undefined) known.body = item.body
+  }
+  if (/^edzet_(create|get|edit|resize|lint|preview|export)_design$/.test(toolName)) {
+    if (parsed?.background) return { mode, documents }
+    const op = Array.isArray(parsed?.operations) ? record(parsed.operations[0]) : undefined
+    const layerId = text(parsed?.layerId) ?? text(op?.id) ?? text(record(op?.layer)?.id)
+      ?? (Array.isArray(op?.ids) ? text(op.ids[0]) : undefined)
+      ?? (Array.isArray(parsed?.layers) ? text(record(parsed.layers.at(-1))?.id) : undefined)
+    const id = text(parsed?.documentId) ?? text(parsed?.id)
+    if (id) documents.push({ id })
+    return { mode, documents, kind: 'design', ...(layerId && { item: { layerId } }),
+      ...(toolName === 'edzet_create_design' && { created: { kind: 'design' as const } }) }
   }
   const created = createTools[toolName]
   if (created) {
@@ -256,7 +268,7 @@ function canvasRef(args: Json | undefined): ItemRef | undefined {
 
 /** The kind of a listed document as the follow logic sees it. */
 export function itemKind(kind: string | undefined): ItemKind {
-  return kind === 'presentation' || kind === 'spreadsheet' || kind === 'canvas' ? kind : 'document'
+  return kind === 'presentation' || kind === 'spreadsheet' || kind === 'canvas' || kind === 'design' ? kind : 'document'
 }
 
 /** Compares blocks by their visible text, ignoring surrounding whitespace. */

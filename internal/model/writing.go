@@ -49,6 +49,7 @@ const (
 	// DocumentCanvas is an infinite canvas board stored as a fenced edzet-canvas
 	// JSON block inside Markdown (see internal/canvas).
 	DocumentCanvas DocumentKind = "canvas"
+	DocumentDesign DocumentKind = "design"
 )
 
 // BuiltinDocumentKinds lists the core document kinds shipped with Edzet.
@@ -63,6 +64,7 @@ var BuiltinDocumentKinds = []DocumentKind{
 	DocumentSpreadsheet,
 	DocumentBrowser,
 	DocumentCanvas,
+	DocumentDesign,
 }
 
 var documentKindPattern = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,47}$`)
@@ -298,6 +300,7 @@ type DocumentMatch struct {
 	BodyMatch  bool         `json:"bodyMatch"`
 	Matches    int          `json:"matches"`
 	Snippet    string       `json:"snippet"`
+	LayerID    string       `json:"layerId,omitempty"`
 	ObjectID   string       `json:"objectId,omitempty"`
 }
 

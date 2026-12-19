@@ -22,6 +22,7 @@ import (
 
 	"edzet/internal/browser/trail"
 	"edzet/internal/canvas"
+	"edzet/internal/design"
 	"edzet/internal/docmodel"
 	"edzet/internal/model"
 	"edzet/internal/presentations"
@@ -459,7 +460,7 @@ func (s *Session) projectCanvasCard(
 		} else {
 			s.projectURLCard(ctx, ap, obj, proj, card, thumbs)
 		}
-	case canvas.CardDocument, canvas.CardPresentation, canvas.CardSpreadsheet:
+	case canvas.CardDesign, canvas.CardDocument, canvas.CardPresentation, canvas.CardSpreadsheet:
 		s.projectLinkedDocCard(ctx, ap, boardID, obj, proj, card, linkedCache, thumbs)
 	default:
 		card.Status = "unavailable"
@@ -602,6 +603,8 @@ func (s *Session) projectLinkedDocCard(
 	}
 
 	switch linked.Kind {
+	case model.DocumentDesign:
+		card.Excerpt = clipRunes(catalogText(design.ExtractSearchText(linked.Body)), maxCanvasExcerptRunes)
 	case model.DocumentPresentation:
 		deck, err := presentations.Parse(linked.Body)
 		if err != nil {

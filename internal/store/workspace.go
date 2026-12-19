@@ -70,17 +70,17 @@ func (s *Store) ProjectCounts(ctx context.Context, ids []string) (map[string]mod
         ),
         files AS (
             SELECT d.project_id,
-                COUNT(*) FILTER (WHERE d.kind NOT IN ('presentation', 'spreadsheet', 'browser', 'canvas')) AS docs,
+                COUNT(*) FILTER (WHERE d.kind NOT IN ('presentation', 'spreadsheet', 'browser', 'canvas','design')) AS docs,
                 COUNT(*) FILTER (WHERE d.kind = 'presentation') AS slides,
                 COUNT(*) FILTER (WHERE d.kind = 'spreadsheet') AS sheets,
                 COUNT(*) FILTER (WHERE d.kind = 'browser') AS browsers,
-                COUNT(*) FILTER (WHERE d.kind = 'canvas') AS canvases
+                COUNT(*) FILTER (WHERE d.kind = 'canvas') AS canvases, COUNT(*) FILTER (WHERE d.kind = 'design') AS designs
             FROM documents d JOIN projects p ON p.id = d.project_id
             WHERE d.project_id IN (SELECT id FROM requested) AND d.deleted_at IS NULL AND p.deleted_at IS NULL
               AND (d.folder_id IS NULL OR d.folder_id IN (SELECT id FROM scoped_folders))
             GROUP BY d.project_id
         )
-        SELECT p.id, COALESCE(f.docs, 0), COALESCE(f.slides, 0), COALESCE(f.sheets, 0), COALESCE(f.browsers, 0), COALESCE(f.canvases, 0),
+        SELECT p.id, COALESCE(f.docs, 0), COALESCE(f.slides, 0), COALESCE(f.sheets, 0), COALESCE(f.browsers, 0), COALESCE(f.canvases, 0), COALESCE(f.designs,0),
             (SELECT COUNT(*) FROM chat_threads t WHERE t.project_id = p.id
                 AND t.relation = 'chat' AND t.archived_at IS NULL)
         FROM projects p LEFT JOIN files f ON f.project_id = p.id
@@ -92,7 +92,7 @@ func (s *Store) ProjectCounts(ctx context.Context, ids []string) (map[string]mod
 	for rows.Next() {
 		var id string
 		var count model.ProjectCounts
-		if err := rows.Scan(&id, &count.Documents, &count.Presentations, &count.Spreadsheets, &count.Browsers, &count.Canvases, &count.Chats); err != nil {
+		if err := rows.Scan(&id, &count.Documents, &count.Presentations, &count.Spreadsheets, &count.Browsers, &count.Canvases, &count.Designs, &count.Chats); err != nil {
 			return nil, err
 		}
 		result[id] = count

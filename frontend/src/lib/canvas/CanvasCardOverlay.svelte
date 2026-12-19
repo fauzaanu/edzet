@@ -1,4 +1,6 @@
 <script lang="ts">
+  import DesignCard from '../design/DesignCard.svelte'
+  import { PenTool } from '@lucide/svelte'
   import {
     AudioLines,
     Camera,
@@ -302,6 +304,7 @@
   }
 
   function badgeFor(card: CardObject, preview: DesktopCardPreview | undefined): string {
+    if (card.cardKind === 'design') return 'Design'
     if (card.cardKind === 'presentation') {
       if (preview?.presentation && preview.presentation.slideCount > 0) {
         const idx = (preview.presentation.slideIndex ?? 0) + 1
@@ -645,7 +648,8 @@
       {#if !isPureImage}
       <div class="card-header">
         <span class="card-kind-icon" aria-hidden="true">
-          {#if card.cardKind === 'presentation'}
+          {#if card.cardKind === 'design'}<PenTool size={14}/>
+          {:else if card.cardKind === 'presentation'}
             <Presentation size={14} strokeWidth={1.75} />
           {:else if card.cardKind === 'spreadsheet'}
             {#if preview?.spreadsheet?.chart || card.target?.mode === 'chart' || card.target?.chartId}
@@ -967,6 +971,8 @@
               <span>{preview?.errorMessage || 'Preview unavailable'}</span>
             </div>
           </div>
+        {:else if card.cardKind === 'design' && preview?.design}
+          <DesignCard scene={preview.design} {mediaVersion} />
         {:else if card.cardKind === 'presentation'}
           {@const slide = resolvedSlideFor(card, preview)}
           {#if preview?.presentationDeck && slide}

@@ -133,7 +133,7 @@
   import { settings } from '../stores/settings.svelte'
   import { accentPalette } from '../accent'
   import { ArrowLeftRight, Archive, ArchiveRestore, ChevronDown, ChevronRight, Pin, PinOff, ArrowDown, ArrowUp, Check, CircleAlert, Copy, Ellipsis, Folder as FolderIcon, SlidersHorizontal, FileCode, FileDown, FilePlus, FileText, FileOutput, FileUp,
-    FolderInput, FolderMinus, FolderOpen, FolderPlus, Globe, Hash, LayoutTemplate, MessageSquare, Files, Pencil, Plus, Presentation, RefreshCw, Search, Sheet, Trash2, VectorSquare, X } from '@lucide/svelte'
+    FolderInput, FolderMinus, FolderOpen, FolderPlus, Globe, Hash, LayoutTemplate, MessageSquare, Files, Pencil, Plus, Presentation, RefreshCw, Search, Sheet, Trash2, VectorSquare, PenTool, X } from '@lucide/svelte'
   import { errorMessage } from '../api/errors'
   import { browserFeature } from '../browser/feature.svelte'
   import { documentFormats } from '../export/formats'
@@ -241,11 +241,11 @@
   // Reuse checks the user already ran, only for the same saved revision.
   let checked = $state<Record<string, { version: number; count: number }>>({})
 
-  const icons = { doc: FileText, ppt: Presentation, sheet: Sheet, web: Globe, canvas: VectorSquare }
+  const icons = { doc: FileText, ppt: Presentation, sheet: Sheet, web: Globe, canvas: VectorSquare, design: PenTool }
 
   const summaryTypes = [
     ['files', Files, 'file'], ['documents', FileText, 'document'], ['presentations', Presentation, 'presentation'],
-    ['spreadsheets', Sheet, 'spreadsheet'], ['canvases', VectorSquare, 'canvas'], ['browsers', Globe, 'browser'], ['chats', MessageSquare, 'chat'],
+    ['spreadsheets', Sheet, 'spreadsheet'], ['canvases', VectorSquare, 'canvas'], ['designs', PenTool, 'design'], ['browsers', Globe, 'browser'], ['chats', MessageSquare, 'chat'],
   ] as const
   const liveCounts = $derived(liveFileCounts(studio.documents))
   let counts = $state.raw<Record<string, ProjectCounts | undefined>>({})
@@ -332,7 +332,7 @@
           contentHits = new Map(
             (found ?? [])
               .filter(hit => hit.bodyMatch)
-              .map(hit => [hit.id, { snippet: hit.snippet, objectId: (hit as { objectId?: string }).objectId }]),
+              .map(hit => [hit.id, { snippet: hit.snippet, objectId: hit.layerId ?? hit.objectId }]),
           )
         }
       } catch {
@@ -371,7 +371,7 @@
   const newLabel = $derived(newItemLabels[workspaceMode.core])
   const modeItem = $derived<ItemType>(workspaceMode.core === 'presentations' ? 'presentation'
     : workspaceMode.core === 'spreadsheets' ? 'spreadsheet'
-    : workspaceMode.core === 'canvases' ? 'canvas' : 'document')
+    : workspaceMode.core === 'designs' ? 'design' : workspaceMode.core === 'canvases' ? 'canvas' : 'document')
   // Document subtypes that plugins add. Each is still a Markdown document: it lists as `doc` and opens in Docs.
   const subtypes = $derived(plugins.documentKindList)
   const subtypeById = $derived(new Map(subtypes.map(info => [info.spec.id, info])))
@@ -896,16 +896,16 @@
     const item: Target = { type: 'document', row: document }
     const browser = isBrowserKind(document.kind)
     const canvas = document.kind === 'canvas'
-    const actions: MenuItem[] = browser || canvas ? [] : [
+    const actions: MenuItem[] = browser || canvas || document.kind === 'design' ? [] : [
       { label: 'Save as template', icon: LayoutTemplate, disabled: busy, run: () => askTemplate(document) },
     ]
     if (['doc', 'ppt'].includes(kindBadge(document.kind))) {
       actions.push({ label: kindBadge(document.kind) === 'ppt' ? 'Design checks' : 'Document checks', icon: CircleAlert,
         run: () => { review = { file: document, checks: true } } })
     }
-    if (!browser) actions.push({ label: t('export'), icon: FileDown, run: () => {}, submenu: exportOptions(document) })
+    if (!browser && document.kind !== 'design') actions.push({ label: t('export'), icon: FileDown, run: () => {}, submenu: exportOptions(document) })
     if (!canvas) {
-      const cardKind =
+      const cardKind = document.kind === 'design' ? 'design' :
         document.kind === 'presentation'
           ? 'presentation'
           : document.kind === 'spreadsheet'
@@ -957,7 +957,7 @@
         disabled: busy,
         run: () => {
           const items: SendToCanvasItem[] = folderDocs.map(d => {
-            const cardKind =
+            const cardKind = d.kind === 'design' ? 'design' :
               d.kind === 'presentation'
                 ? 'presentation'
                 : d.kind === 'spreadsheet'
@@ -1117,6 +1117,7 @@
         }}
         title={(folder ? folder + ' / ' + title : title) + ' · ' + kindLabel}
         aria-current={active ? 'page' : undefined} onclick={() => {
+          if (focusObjectId && document.kind === 'design') presence.revealItem(document.projectId, document.id, { layerId: focusObjectId })
           if (focusObjectId && document.kind === 'canvas') {
             canvasStatus.requestFocusObject(document.id, focusObjectId)
           }
@@ -1265,7 +1266,7 @@
             </div>
             <div class="card-side">
               <div class="card-actions">
-                <Popover label={'Add to ' + name} title="New document, presentation, spreadsheet, canvas, folder or import" triggerClass="ghost card-new" width={starterCardId === card.path ? '16.5rem' : '14rem'}
+                <Popover label={'Add to ' + name} title="New document, presentation, spreadsheet, canvas, design, folder or import" triggerClass="ghost card-new" width={starterCardId === card.path ? '16.5rem' : '14rem'}
                   disabled={studio.switching || card.missing || busy}
                   onclose={() => { if (starterCardId === card.path) starterCardId = null }}>
                   {#snippet trigger()}Add{/snippet}
@@ -1306,6 +1307,9 @@
                         </button>
                         <button class="ft-menu-row" type="button" onclick={() => { close(); void inCard(card, () => createInTree('canvas')) }}>
                           <VectorSquare size={15} strokeWidth={1.75} /><span>Canvas</span>
+                        </button>
+                        <button class="ft-menu-row" type="button" onclick={() => { close(); void inCard(card, () => createInTree('design')) }}>
+                          <PenTool size={15} strokeWidth={1.75} /><span>Design</span>
                         </button>
                         {#if browserFeature.enabled}
                           <button class="ft-menu-row" type="button" onclick={() => { close(); void inCard(card, () => createBrowserInTree(null)) }}>

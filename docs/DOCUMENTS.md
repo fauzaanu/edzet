@@ -11,6 +11,31 @@ See [Importing files](IMPORTS.md) for format support, platform dependencies, fid
 - Confine vault media to `assets/` (list with doc refs & orphan detection, import, confirm delete if referenced) and MCP exports to Edzet-owned dirs via `os.Root` + symlink/traversal checks. Native save pickers stay under desktop user control.
 - Use one SQLite WAL+FK connection per workspace owner; Wails and MCP share domain services; emit `workspace:changed` so views refresh without clobbering unsaved edits.
 
+## Single-artboard designs
+
+A `kind: design` file contains standard Edzet frontmatter and one fenced `edzet-design` JSON block. Optional `context_docs` in the frontmatter lists document IDs from the same project. Edzet indexes those references as backlinks. The file has no `edzet_layout`. Each design owns one artboard. Use Canvas cards with `cardKind: "design"` and `docId` to arrange several designs together.
+
+```edzet-design
+{
+  "version": 1,
+  "artboard": {
+    "presetId": "ig-portrait", "width": 1080, "height": 1350,
+    "backgroundColor": "#fbf6ec", "safeZonePreset": "ig-feed",
+    "caption": "Island light", "altText": "Dark green lettering on cream"
+  },
+  "layers": [
+    {
+      "id": "title", "kind": "text", "x": 90, "y": 220, "width": 900, "height": 300,
+      "content": "Island light", "color": "#153d33", "fontSize": 112, "autoFit": true
+    }
+  ]
+}
+```
+
+Layers paint back to front. Their pixel coordinates use the artboard origin, including within a `group` linked by `parentId`. Rotation is in degrees about the layer center. Visibility defaults to true and opacity defaults to 1. Colors accept hex and `transparent`. Gradient stops use `offset` from 0 to 1 and `color`. Image `src` points directly to `assets/<filename>` in the vault. Focal and crop coordinates are fractions of the source image. Keep Thaana in logical Unicode order with `direction: "auto"` or `"rtl"`.
+
+See [the version 1 fields and validation](../internal/design/scene.go), [presets](../internal/design/presets.json) and [safe zones](../internal/design/zones.json). Preserve unknown fields while editing. The editor, Canvas previews and headless exports share [one drawing routine](../internal/design/draw.js).
+
 ## Rich Documents (`docmodel`)
 
 - Core feature: page setup, named styles, headers/footers, watermark, and numbering live in `edzet_layout` frontmatter (`documents.layout`, `012_document_layout.sql`, schema 13); body uses dialect 2 extensions (attribute lines, spans, `:::` containers, merged tables, fields, form controls, footnotes, math) when `edzet_layout.dialect` is `2`.

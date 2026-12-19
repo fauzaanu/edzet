@@ -9,15 +9,16 @@ An Edzet plugin is a folder containing `edzet-plugin.json` and a JS ES module (p
 No plugin can opt out of these 11 Go-enforced invariants (enforcement paths and limitations in [PLUGIN_SECURITY.md](PLUGIN_SECURITY.md)):
 1. **Files sidebar is strictly Docs, Slides, Sheets** (artifacts stay in `api.data`). 2. **Wails Core Capability Gate** (bound Go services answer Edzet's frontend only). 3. **Safe Mode** (pauses third-party plugins after 2 unhealthy starts or on demand; instant off toggle). 4. **Outbound-only, rate-limited `api.net`** (Go-relayed HTTP/SSE/WS; no listening ports). 5. **OS Keychain `api.secrets`** (per-plugin, redacted from logs/toasts/AI results, never in `plugins.json`/vaults). 6. **`os.Root`-confined `api.data`** (global & vault folders; symlinks/`..`/host/cross-plugin blocked). 7. **PKCE `api.oauth`** (S256 in system browser; Go owns loopback/`edzet://` callback). 8. **Read-only `api.index`** (no SQL/SQLite access). 9. **Tracked `api.jobs`** (capped; stopped on unload). 10. **Additive UI only** (tabs after Docs/Slides/Sheets; `documentKinds` remain `.edzet` Markdown; yields to typing/IME/AI lock; clean teardown). 11. **No sandbox mode, process exec, or auto-AI control** (`isolation: "sandbox"` retired/ignored with warning; cannot spawn processes or auto-start Chat/inline AI/CLIs).
 
-## Bundled plugins (17)
+## Bundled plugins (18)
 
-Edzet ships **17 bundled plugins**: **12 enabled by default** (8 owning the 8 default Agent Skills, plus `openrouter`, `openrouter-voice`, `whisper-voice`, `browser`) and **5 opt-in starters**. Bundled plugins are read-only reference examples of the public API (inspect via Plugins Studio or `edzet_read_plugin_file`).
+Edzet ships **18 bundled plugins**. The **13 enabled by default** include the nine default Agent Skills, `openrouter`, `openrouter-voice`, `whisper-voice` and `browser`. Five more are opt-in starters. Bundled plugins are read-only reference examples of the public API (inspect via Plugins Studio or `edzet_read_plugin_file`).
 
 | Plugin | ID | Default | Adds |
 | --- | --- | --- | --- |
 | Browser | `browser` | Enabled | Embedded browser tab/pane (`default`, named persistent, ephemeral `incognito` profiles), zoom, find, Take Control/Hand Back, `Settings → Browser`, `edzet_browser_*` MCP tools. Disabling keeps runtime & profiles. |
 | HTML Design | `html-design` | Enabled | HTML view & CSS editor, masthead toggle, Design inline action, designed HTML/PDF export base, `edzet_get_document_design`/`edzet_update_document_design` MCP tools, `document-designer` skill. Disabling keeps `html_css`. |
 | Slide Design | `slide-design` | Enabled | Declarative `decks/{themes,layouts,starters}/*.json` packs & `presentation-designer` skill (`edzet-default-for: "presentation"`). Disabling preserves core decks & `core:edzet`. |
+| Design Studio | `design-studio` | Enabled | `design-studio` skill for editable single-artboard graphics (0 permissions). |
 | Moodboard Designer | `moodboard-designer` | Enabled | `moodboard-designer` skill for editable Canvas mood boards (0 permissions). |
 | Writing Styles | `writing-styles` | Enabled | `writing-styles` skill (registers & tones). |
 | Dhivehi & Thaana | `dhivehi-thaana` | Enabled | `dhivehi-thaana` skill. |

@@ -313,7 +313,7 @@ func TestSearchModeReadOnlyDynamicPluginsAttachmentsAndSkills(t *testing.T) {
 
 	// 4. Skills MCP tools via Search Mode (list, create, read, read_skill_file, update, toggle, delete).
 	var listedSkills page[skills.Skill]
-	if err := json.Unmarshal(successful(t, rwSession, "call_tool", `{"name":"edzet_list_skills","arguments":{}}`), &listedSkills); err != nil || len(listedSkills.Items) != 8 {
+	if err := json.Unmarshal(successful(t, rwSession, "call_tool", `{"name":"edzet_list_skills","arguments":{}}`), &listedSkills); err != nil || len(listedSkills.Items) != 9 {
 		t.Fatalf("list_skills = %+v, %v", listedSkills, err)
 	}
 	var createdSkill skills.SkillDetail

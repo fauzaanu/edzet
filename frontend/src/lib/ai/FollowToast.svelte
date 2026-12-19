@@ -1,6 +1,6 @@
 <script lang="ts">
   // Preserve the current inline review until the user chooses to leave it.
-  import { Presentation, Sheet, FileText, VectorSquare, X } from '@lucide/svelte'
+  import { Presentation, Sheet, FileText, VectorSquare, PenTool, X } from '@lucide/svelte'
   import type { ItemKind } from './presence'
 
   let { title, kind, created, onopen, onclose }: {
@@ -11,8 +11,8 @@
     onclose: () => void
   } = $props()
 
-  const Icon = $derived(kind === 'presentation' ? Presentation : kind === 'spreadsheet' ? Sheet : kind === 'canvas' ? VectorSquare : FileText)
-  const noun = $derived(kind === 'presentation' ? 'presentation' : kind === 'spreadsheet' ? 'spreadsheet' : kind === 'canvas' ? 'canvas' : 'document')
+  const Icon = $derived(kind === 'presentation' ? Presentation : kind === 'spreadsheet' ? Sheet : kind === 'design' ? PenTool : kind === 'canvas' ? VectorSquare : FileText)
+  const noun = $derived(kind === 'presentation' ? 'presentation' : kind === 'spreadsheet' ? 'spreadsheet' : kind === 'design' ? 'design' : kind === 'canvas' ? 'canvas' : 'document')
 
   function keydown(event: KeyboardEvent) {
     if (event.key === 'Escape' && !event.defaultPrevented && !event.isComposing &&

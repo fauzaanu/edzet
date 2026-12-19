@@ -18,6 +18,7 @@ import (
 	"edzet/internal/browser/trail"
 	"edzet/internal/canvas"
 	"edzet/internal/chat"
+	"edzet/internal/design"
 	"edzet/internal/export"
 	"edzet/internal/model"
 	"edzet/internal/presentations"
@@ -896,6 +897,9 @@ func openItem(doc model.Document) *ai.OpenItem {
 			item.Browser = ob
 		}
 		return item
+	case model.DocumentDesign:
+		p := design.BuildPreview(doc.Body)
+		return &ai.OpenItem{ID: doc.ID, Title: doc.Title, Blank: p.LayerCount == 0, DesignLayers: p.LayerCount}
 	case model.DocumentCanvas:
 		item := &ai.OpenItem{ID: doc.ID, Title: doc.Title}
 		parsed := canvas.ParseBody(doc.Body)

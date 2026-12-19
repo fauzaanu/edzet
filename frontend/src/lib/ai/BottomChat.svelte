@@ -198,18 +198,39 @@
   const commandSuggestions = $derived(commandQuery === null || suggestionsClosed === conversation?.text ? []
     : plugins.chatCommands.filter(entry => entry.token.toLowerCase().startsWith(commandQuery)
       || entry.name.toLowerCase().includes(commandQuery)).slice(0, 8))
-  // `@query` at the end of the message lists the plugin context providers.
+  // `@query` at the end of the message lists vault references and plugin context providers.
   const mentionQuery = $derived.by(() => {
-    const match = /(?:^|\s)@([^\s@]*)$/.exec(conversation?.text ?? '')
+    const match = /(?:^|\s)@([^@\n]{0,100})$/.exec(conversation?.text ?? '')
     return match ? match[1].toLowerCase() : null
   })
   const providerSuggestions = $derived(
     (mentionQuery === null || suggestionsClosed === conversation?.text) && !contextMenu ? []
       : plugins.contextProviders.filter(entry => !mentionQuery || entry.label.toLowerCase().includes(mentionQuery)
         || entry.description.toLowerCase().includes(mentionQuery)).slice(0, 8))
-  const suggestions = $derived<({ kind: 'command'; entry: ChatCommandEntry } | { kind: 'context'; entry: ContextProviderEntry })[]>(
+  const vaultSuggestions = $derived.by(() => {
+    if ((mentionQuery === null || suggestionsClosed === conversation?.text) && !contextMenu) return []
+    const q = (mentionQuery ?? '').trim()
+    const readHint = (doc: { id: string; kind: string }) => {
+      if (doc.kind === 'design') return 'Read this design with edzet_get_design using ' + JSON.stringify({ id: doc.id })
+      if (doc.kind === 'canvas') return 'Read this canvas with edzet_get_canvas using ' + JSON.stringify({ id: doc.id })
+      if (doc.kind === 'presentation') return 'Read this presentation with edzet_get_presentation using ' + JSON.stringify({ id: doc.id })
+      if (doc.kind === 'spreadsheet') return 'Read this spreadsheet with edzet_list_sheets using ' + JSON.stringify({ documentId: doc.id })
+      return 'Read this reference with edzet_get_document using ' + JSON.stringify({ id: doc.id })
+    }
+    const folders = studio.folders.filter(f => f.name.toLowerCase().includes(q)).slice(0, 8).map(f => ({
+      key: 'folder-' + f.id, label: f.name, description: 'Folder',
+      text: 'List reference files with edzet_list_documents using ' + JSON.stringify({ folderId: f.id, projectId: studio.projectId }),
+    }))
+    const docs = studio.documents.filter(doc => doc.title.toLowerCase().includes(q)).slice(0, 8).map(doc => ({
+      key: 'doc-' + doc.id, label: doc.title, description: doc.kind + ' · .edzet',
+      text: readHint(doc),
+    }))
+    const limit = q === '' && providerSuggestions.length > 0 ? 5 : 8
+    return [...docs.slice(0, Math.max(limit - folders.length, Math.min(limit, 4))), ...folders].slice(0, limit)
+  })
+  const suggestions = $derived<({ kind: 'vault'; entry: typeof vaultSuggestions[number] } | { kind: 'command'; entry: ChatCommandEntry } | { kind: 'context'; entry: ContextProviderEntry })[]>(
     commandSuggestions.length ? commandSuggestions.map(entry => ({ kind: 'command' as const, entry }))
-      : providerSuggestions.map(entry => ({ kind: 'context' as const, entry })))
+      : [...vaultSuggestions.map(entry => ({kind:'vault' as const,entry})), ...providerSuggestions.map(entry => ({ kind: 'context' as const, entry }))])
   const currentSuggestion = $derived(Math.min(suggestion, suggestions.length - 1))
 
   $effect(() => {
@@ -622,7 +643,7 @@
     if (!thread || contextBusy) return
     const query = mentionQuery ?? ''
     // The typed mention becomes the chip.
-    if (mentionQuery !== null) thread.text = thread.text.replace(/@[^\s@]*$/, '')
+    if (mentionQuery !== null) thread.text = thread.text.replace(/@[^@\n]*$/, '')
     contextMenu = false
     contextBusy = true
     thread.error = ''
@@ -643,6 +664,13 @@
     const thread = conversation
     if (!item || !thread) return
     suggestion = 0
+    if (item.kind === 'vault') {
+      if (mentionQuery !== null) thread.text = thread.text.replace(/@[^@\n]*$/, '')
+      contextMenu = false
+      thread.contexts = [...(thread.contexts ?? []), { id: ++chipId, label: item.entry.label, text: item.entry.text }]
+      void focusComposer()
+      return
+    }
     if (item.kind === 'context') return void pickProvider(item.entry)
     thread.text = '/' + item.entry.token + ' '
     void focusComposer()
@@ -980,8 +1008,8 @@
             disabled={busy} onclick={pickFiles}>
             <Paperclip size={16} strokeWidth={1.9} aria-hidden="true" />
           </button>
-          {#if plugins.contextProviders.length}
-            <button class="ghost sm icon attach" type="button" bind:this={contextTrigger} aria-label="Add context" title="Add plugin context (@)"
+          {#if plugins.contextProviders.length || studio.documents.length || studio.folders.length}
+            <button class="ghost sm icon attach" type="button" bind:this={contextTrigger} aria-label="Add context" title="Add document, folder or plugin context (@)"
               aria-pressed={contextMenu} disabled={contextBusy || conversation.pending || !!runId}
               onclick={() => { contextMenu = !contextMenu; suggestion = 0; void focusComposer() }}>
               <AtSign size={16} strokeWidth={1.9} aria-hidden="true" />

@@ -2,7 +2,7 @@
   // The blank workspace canvas of a mode with nothing in it yet: one line and
   // one primary action, inside the same shell as an open item. Nothing is
   // created until the writer asks.
-  import { FileText, Folder, FolderOpen, Plus, Presentation, Sheet, VectorSquare } from '@lucide/svelte'
+  import { FileText, Folder, FolderOpen, Plus, Presentation, Sheet, VectorSquare, PenTool } from '@lucide/svelte'
   import { createItem, type ItemType } from '../api/createItem'
   import { errorMessage } from '../api/errors'
   import { t } from '../i18n.svelte'
@@ -12,13 +12,14 @@
 
   let { mode, oncreated }: { mode: CoreWorkspaceMode; oncreated?: () => void } = $props()
 
-  const types: Record<CoreWorkspaceMode, ItemType> = { documents: 'document', presentations: 'presentation', spreadsheets: 'spreadsheet', canvases: 'canvas' }
-  const icons = { documents: FileText, presentations: Presentation, spreadsheets: Sheet, canvases: VectorSquare }
+  const types: Record<CoreWorkspaceMode, ItemType> = { documents: 'document', presentations: 'presentation', spreadsheets: 'spreadsheet', canvases: 'canvas', designs: 'design' }
+  const icons = { documents: FileText, presentations: Presentation, spreadsheets: Sheet, canvases: VectorSquare, designs: PenTool }
   const Icon = $derived(studio.project ? icons[mode] : Folder)
   const notes: Record<CoreWorkspaceMode, string> = {
     documents: 'No documents in this folder yet.',
     presentations: 'No presentations in this folder yet.',
     spreadsheets: 'No spreadsheets in this folder yet.',
+    designs: 'No designs in this folder yet.',
     canvases: 'No canvases in this folder yet.',
   }
   let busy = $state(false)

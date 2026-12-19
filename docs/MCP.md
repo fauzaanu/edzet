@@ -92,6 +92,12 @@ Agent switches (`edzet_browser_switch_engine` / non-default `open.engine`) respe
 
 Sub-agents may switch only tabs they opened. Switches keep `tabId`, Trail mapping, and annotations, reload via `GET` (never `POST`), and invalidate prior refs/epochs.
 
+## Design tools
+
+Use `edzet_list_designs`, `edzet_create_design` and `edzet_get_design` for [single-artboard graphics](DOCUMENTS.md#single-artboard-designs). Pass `documentId` and the latest `version` to `edzet_edit_design` or `edzet_resize_design`. An edit accepts an atomic `operations` array and an optional `contextDocs` list of guide IDs. A `layerId` focuses that layer in the desktop app. Set `background: true` for work that should leave the current view alone.
+
+Run `edzet_lint_design` and inspect the PNG returned by `edzet_preview_design` with `showSafeZones: true`. Use `edzet_export_design` with `format` set to `png`, `jpeg`, `webp` or `pdf` and `scale` of 1, 2 or 3. MCP rendering needs headless Chromium. It embeds bundled fonts and vault images and works with the desktop closed. Exported PDFs contain a single rasterized artboard.
+
 ## Presentation tools
 
 - **Core (Search Mode direct):** `edzet_create_presentation`, `edzet_get_presentation`, `edzet_set_slide`, `edzet_add_slide`, `edzet_update_presentation_theme`, `edzet_list_deck_designs`, `edzet_check_presentation`.

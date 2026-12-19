@@ -97,6 +97,7 @@ export function resolveScopeKind(scope: ChatScope, options?: Pick<DefaultSkillsO
   const core = options?.workspaceCoreMode ?? workspaceMode.core
   if (core === 'presentations' || core === 'slides') return 'presentation'
   if (core === 'spreadsheets' || core === 'sheets') return 'spreadsheet'
+  if (core === 'designs' || core === 'design') return 'design'
   if (core === 'canvases' || core === 'canvas') return 'canvas'
   return ''
 }

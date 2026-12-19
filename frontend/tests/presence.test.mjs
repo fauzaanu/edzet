@@ -242,3 +242,23 @@ test('chart follow targets the owner without highlighting a different sheet’s 
   assert.deepEqual(helpers.callTarget('edzet_preview_chart', args({ id: 'book', sheet: 'Dashboard', chartId: 'local',
     sourceSheet: 'dashboard', range: 'C2:C9,F2:G9' })).item, { sheet: 'Dashboard', chartId: 'local', range: 'C2:C9' })
 })
+
+test('design operations follow the file and layer from another view and ignore background work', () => {
+  const scope = { projectId: 'project', documentId: '' }
+  const call = (name, payload, status='Running', documentId='') =>
+    presence.follow({ callId:'test-'+name, toolName:'edzet_'+name, scope:{...scope,documentId}, status, arguments:args(payload) },scope.projectId)
+  call('get_canvas', {id:'board'})
+  assert.equal(presence.request.documentId, 'board')
+  call('get_design', {documentId:'art',layerId:'headline'})
+  assert.equal(presence.request.documentId, 'art')
+  assert.equal(presence.focus('art').item.layerId, 'headline')
+  call('edit_design', {documentId:'art',operations:[{op:'add_layer',layer:{id:'photo'}}]})
+  assert.equal(presence.focus('art').item.layerId,'photo')
+  call('create_design', {layers:[{id:'first'}]})
+  call('create_design', {layerId:'first'},'Done','new-art')
+  assert.equal(presence.request.documentId,'new-art')
+  assert.equal(presence.focus('new-art').item.layerId,'first')
+  assert.equal(helpers.callMode('edzet_resize_design'),'write')
+  assert.equal(helpers.callTarget('edzet_preview_design',args({background:true,documentId:'hidden'})).documents.length,0)
+  for (const name of ['get_canvas','get_design','edit_design']) call(name,{},'Done')
+})

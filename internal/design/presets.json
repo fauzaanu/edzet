@@ -1,0 +1,7 @@
+{
+ "ig-square":{"width":1080,"height":1080,"safe":"none"},
+ "ig-portrait":{"width":1080,"height":1350,"safe":"ig-feed"},
+ "ig-story":{"width":1080,"height":1920,"safe":"ig-story"},
+ "landscape-16-9":{"width":1600,"height":900,"safe":"x-post"},
+ "fb-post":{"width":1200,"height":630,"safe":"fb-post"}
+}

@@ -101,7 +101,7 @@ test('modeOpen routes canvas documents cleanly and reconciles ProjectCounts.canv
   assert.equal(pickForMode(docs, 'documents', 'board-new'), 'doc-1', 'Docs never picks a canvas board')
 
   const live = liveFileCounts(docs)
-  assert.deepEqual(live, { documents: 1, presentations: 0, spreadsheets: 0, browsers: 0, canvases: 2 })
+  assert.deepEqual(live, { documents: 1, presentations: 0, spreadsheets: 0, browsers: 0, canvases: 2, designs: 0 })
   const indexed = { documents: 1, presentations: 0, spreadsheets: 0, browsers: 0, canvases: 2, chats: 4 }
   assert.deepEqual(projectSummary(3, indexed), indexed)
   assert.deepEqual(projectSummary(3, { documents: 1, presentations: 0, spreadsheets: 0, browsers: 0, canvases: 1, chats: 4 }), { files: 3, chats: 4 })
@@ -259,7 +259,7 @@ test('plugins protect builtin canvas kind and allow canvases in StudioMode', () 
   const typesSrc = read('../src/lib/plugins/types.ts')
   assert.match(runtimeSrc, /const builtinKinds = new Set<string>\(\[\.\.\.Object\.values\(DocumentKind\), 'presentation', 'spreadsheet', 'canvas'\]\)/)
   assert.match(typesSrc, /export type StudioMode = 'documents' \| 'presentations' \| 'spreadsheets' \| 'canvases'/)
-  assert.match(runtimeSrc, /const all: StudioMode\[\] = \['documents', 'presentations', 'spreadsheets', 'canvases'\]/)
+  assert.match(runtimeSrc, /const all: StudioMode\[\] = \['documents', 'presentations', 'spreadsheets', 'canvases', 'designs'\]/)
 })
 
 test('DocumentTree, FileSaveStatus, Masthead, editor, remoteSidebar, remoteNavigation and App wire Canvas cleanly', () => {
@@ -268,7 +268,7 @@ test('DocumentTree, FileSaveStatus, Masthead, editor, remoteSidebar, remoteNavig
   assert.match(tree, /\['canvases', VectorSquare, 'canvas'\]/)
   assert.match(tree, /createInTree\('canvas'\)/)
   assert.match(tree, /Export JSON Canvas \(\.canvas\)/)
-  assert.match(tree, /const canvas = document\.kind === 'canvas'\s*const actions: MenuItem\[\] = browser \|\| canvas \? \[\] : \[/)
+  assert.match(tree, /const canvas = document\.kind === 'canvas'\s*const actions: MenuItem\[\] = browser \|\| canvas \|\| document\.kind === 'design' \? \[\] : \[/)
   assert.match(tree, /draggable="true"[^]*application\/x-edzet-document/)
   assert.match(tree, /<FileSaveStatus[^>]*canvas=\{activeFile\.kind === 'canvas' \? canvasStatus : undefined\}/)
 
@@ -295,7 +295,7 @@ test('DocumentTree, FileSaveStatus, Masthead, editor, remoteSidebar, remoteNavig
   const app = read('../src/App.svelte')
   assert.match(app, /const isCanvas = \$derived\(editor\.draft\?\.document\.kind === 'canvas'\)/)
   assert.match(app, /const canvasView = lazy\(\(\) => import\('\.\/lib\/canvas\/CanvasWorkspace\.svelte'\)\)/)
-  assert.match(app, /class:canvas-pane=\{isCanvas\}/)
+  assert.match(app, /class:canvas-pane=\{isCanvas \|\| isDesign\}/)
   assert.match(app, /\.writing-pane\.canvas-pane \{[^}]*overflow: hidden;/)
   assert.match(app, /onopenlink=\{\(action: CanvasLinkAction\) => void openCanvasLink\(action\)\}/)
   assert.match(app, /onimported=\{\(docId: string\) => void handleCanvasImported\(docId\)\}/)

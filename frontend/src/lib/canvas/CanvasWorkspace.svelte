@@ -145,7 +145,7 @@
   } from './types'
 
   interface OpenLinkAction {
-    cardKind: 'presentation' | 'document' | 'spreadsheet'
+    cardKind: 'design' | 'presentation' | 'document' | 'spreadsheet'
     docId: string
     slideId?: string
     headingSlug?: string
@@ -2108,7 +2108,7 @@
       return
     }
     const cardKind: OpenLinkAction['cardKind'] | null =
-      card.cardKind === 'presentation'
+      card.cardKind === 'design' ? 'design' : card.cardKind === 'presentation'
         ? 'presentation'
         : card.cardKind === 'document'
           ? 'document'
@@ -2138,6 +2138,7 @@
   }
 
   function defaultCardDimensions(cardKind: CardObject['cardKind'], target?: CardTarget): { width: number; height: number } {
+    if (cardKind === 'design') return { width: 320, height: 354 }
     if (cardKind === 'presentation') return { width: 320, height: 224 }
     if (cardKind === 'spreadsheet') {
       if (target?.mode === 'chart' || target?.chartId) return { width: 360, height: 260 }
@@ -2266,7 +2267,7 @@
     spacePanning = false
     insertModalMode = 'relink'
     insertModalInitialTab =
-      card.cardKind === 'presentation'
+      card.cardKind === 'design' ? 'design' : card.cardKind === 'presentation'
         ? 'presentation'
         : card.cardKind === 'spreadsheet'
           ? 'spreadsheet'
@@ -2485,7 +2486,7 @@
         if (!payload.id || payload.id === documentId) return
         if (payload.kind === 'canvas') return
         const cardKind: InsertCardPayload['cardKind'] =
-          payload.kind === 'presentation'
+          payload.kind === 'design' ? 'design' : payload.kind === 'presentation'
             ? 'presentation'
             : payload.kind === 'spreadsheet'
               ? 'spreadsheet'

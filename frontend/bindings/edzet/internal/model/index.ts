@@ -22,6 +22,8 @@ export type {
     Command,
     DeckDiff,
     DeckPreview,
+    DesignDiff,
+    DesignPreview,
     Document,
     DocumentDiff,
     DocumentHeading,

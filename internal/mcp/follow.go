@@ -41,6 +41,37 @@ func (l *Loopback) observer(cat *toolCatalog, emit func(ai.Event), redact func(s
 // chat argument limit. Never send content, browser data, queries or plugin
 // arguments through the desktop channel.
 func followCoordinates(tool string, raw json.RawMessage, redact func(string) string) string {
+	if designCall(tool) {
+		var a struct {
+			DocumentID, LayerID string
+			Background          bool
+			Layers              []struct{ ID string }
+			Operations          []struct {
+				ID    string
+				IDs   []string
+				Layer struct{ ID string }
+			}
+		}
+		if json.Unmarshal(raw, &a) != nil || a.Background {
+			return "{}"
+		}
+		for _, op := range a.Operations {
+			if a.LayerID != "" {
+				break
+			}
+			a.LayerID = op.ID
+			if a.LayerID == "" {
+				a.LayerID = op.Layer.ID
+			}
+			if a.LayerID == "" && len(op.IDs) > 0 {
+				a.LayerID = op.IDs[0]
+			}
+		}
+		if a.LayerID == "" && len(a.Layers) > 0 {
+			a.LayerID = a.Layers[len(a.Layers)-1].ID
+		}
+		return designCoordinates(a.DocumentID, a.LayerID, redact)
+	}
 	if tool == "edzet_browser_clip_to_canvas" {
 		var clipArgs struct {
 			CanvasID string `json:"canvasId,omitempty"`
@@ -170,7 +201,7 @@ func followCoordinates(tool string, raw json.RawMessage, redact func(string) str
 // file when two agents create files concurrently or the sidebar is delayed.
 func followResult(name string, result *sdk.CallToolResult) string {
 	switch name {
-	case "edzet_create_document", "edzet_import_document", "edzet_duplicate_document", "edzet_apply_template", "edzet_create_presentation", "edzet_create_spreadsheet", "edzet_import_spreadsheet", "edzet_create_canvas", "edzet_get_revision", "edzet_batch", "edzet_browser_list_annotations", "edzet_browser_add_annotation", "edzet_browser_clip_to_canvas":
+	case "edzet_create_design", "edzet_edit_design", "edzet_resize_design", "edzet_get_design", "edzet_create_document", "edzet_import_document", "edzet_duplicate_document", "edzet_apply_template", "edzet_create_presentation", "edzet_create_spreadsheet", "edzet_import_spreadsheet", "edzet_create_canvas", "edzet_get_revision", "edzet_batch", "edzet_browser_list_annotations", "edzet_browser_add_annotation", "edzet_browser_clip_to_canvas":
 	default:
 		return ""
 	}
@@ -203,6 +234,17 @@ func followResult(name string, result *sdk.CallToolResult) string {
 // newly created canvas objectId / frameId) on completion without exposing any
 // user content, URLs, titles, or selectors.
 func followResultCoordinates(name string, result *sdk.CallToolResult, redact func(string) string) string {
+	if designCall(name) && result != nil {
+		raw, _ := json.Marshal(result.StructuredContent)
+		var d struct{ ID, DocumentID, LayerID string }
+		if json.Unmarshal(raw, &d) == nil && d.LayerID != "" {
+			if d.DocumentID == "" {
+				d.DocumentID = d.ID
+			}
+			return designCoordinates(d.DocumentID, d.LayerID, redact)
+		}
+		return ""
+	}
 	if name != "edzet_browser_clip_to_canvas" || result == nil || result.StructuredContent == nil {
 		return ""
 	}
@@ -347,4 +389,19 @@ func chartActivity(ctx context.Context, cat *toolCatalog, name string, raw json.
 	}
 	data, _ := json.Marshal(in)
 	return ai.RedactArguments(data, redact), true
+}
+
+func designCall(name string) bool {
+	switch name {
+	case "edzet_create_design", "edzet_edit_design", "edzet_resize_design", "edzet_get_design", "edzet_lint_design", "edzet_preview_design", "edzet_export_design":
+		return true
+	}
+	return false
+}
+func designCoordinates(doc, layer string, redact func(string) string) string {
+	data, _ := json.Marshal(struct {
+		DocumentID string `json:"documentId,omitempty"`
+		LayerID    string `json:"layerId,omitempty"`
+	}{doc, layer})
+	return ai.RedactArguments(data, redact)
 }

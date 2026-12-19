@@ -205,8 +205,8 @@ func registerTools(cat *toolCatalog, w *app.Workspace, e *app.Exports, p *plugin
 				return documentWithWarnings{}, err
 			}
 		}
-		if (in.Kind == model.DocumentBrowser || in.Kind == model.DocumentCanvas) && (len(in.Layout) > 0 || strings.TrimSpace(in.Preset) != "") {
-			return documentWithWarnings{}, &model.Error{Code: model.ErrValidation, Message: "browser workspaces and canvases have no document layout or preset"}
+		if (in.Kind == model.DocumentBrowser || in.Kind == model.DocumentCanvas || in.Kind == model.DocumentDesign) && (len(in.Layout) > 0 || strings.TrimSpace(in.Preset) != "") {
+			return documentWithWarnings{}, &model.Error{Code: model.ErrValidation, Message: "browser workspaces, canvases and designs have no document layout or preset"}
 		}
 		created, err := w.CreateDocument(ctx, model.Document{ProjectID: projectID, FolderID: in.FolderID, Kind: in.Kind, Title: in.Title, Body: in.Body, Direction: in.Direction, Position: in.Position, Layout: in.Layout, Preset: in.Preset})
 		if err != nil {
@@ -281,6 +281,7 @@ func registerTools(cat *toolCatalog, w *app.Workspace, e *app.Exports, p *plugin
 	registerPresentationTools(cat, w, e)
 	registerSpreadsheetTools(cat, w, e)
 	registerCanvasTools(cat, w)
+	registerDesignStudioTools(cat, w, e)
 	registerMailMergeTools(cat, w, e)
 
 	// templates

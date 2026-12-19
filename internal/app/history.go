@@ -16,6 +16,7 @@ import (
 	"edzet/internal/ai"
 	"edzet/internal/browser/trail"
 	"edzet/internal/canvas"
+	"edzet/internal/design"
 	"edzet/internal/model"
 	"edzet/internal/presentations"
 	"edzet/internal/spreadsheets"
@@ -634,6 +635,8 @@ func isSignificantDelta(current, next model.Document) bool {
 				return true
 			}
 		}
+	case model.DocumentDesign:
+		return design.BuildPreview(current.Body).LayerCount != design.BuildPreview(next.Body).LayerCount
 	case model.DocumentCanvas:
 		curCanvas := canvas.ParseBody(current.Body)
 		nextCanvas := canvas.ParseBody(next.Body)

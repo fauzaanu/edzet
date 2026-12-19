@@ -119,6 +119,20 @@ export interface DeckPreview {
     "slides": SlidePreviewItem[] | null;
 }
 
+export interface DesignDiff {
+    "artboardChanged": boolean;
+    "contextChanged": boolean;
+    "items": CanvasDiffItem[] | null;
+}
+
+export interface DesignPreview {
+    "width": number;
+    "height": number;
+    "layerCount": number;
+    "text": string;
+    "corrupt"?: boolean;
+}
+
 export interface Document {
     "id": string;
     "version": number;
@@ -219,6 +233,7 @@ export enum DocumentKind {
      * JSON block inside Markdown (see internal/canvas).
      */
     DocumentCanvas = "canvas",
+    DocumentDesign = "design",
 };
 
 /**
@@ -247,6 +262,7 @@ export interface DocumentMatch {
     "bodyMatch": boolean;
     "matches": number;
     "snippet": string;
+    "layerId"?: string;
     "objectId"?: string;
 }
 
@@ -519,6 +535,7 @@ export interface ProjectCounts {
     "presentations": number;
     "spreadsheets": number;
     "browsers": number;
+    "designs": number;
     "canvases": number;
     "chats": number;
 }
@@ -567,6 +584,7 @@ export interface RevisionDiff {
     "doc"?: DocumentDiff | null;
     "slides"?: DeckDiff | null;
     "spreadsheet"?: SpreadsheetDiff | null;
+    "design"?: DesignDiff | null;
     "canvas"?: CanvasDiff | null;
 }
 
@@ -601,6 +619,7 @@ export interface RevisionPreview {
     "htmlCss"?: string | null;
     "deck"?: DeckPreview | null;
     "workbook"?: WorkbookPreview | null;
+    "design"?: DesignPreview | null;
     "canvas"?: CanvasPreview | null;
 }
 

@@ -2,6 +2,7 @@
   import { onDestroy, untrack } from 'svelte'
   import {
     AudioLines,
+    PenTool,
     ChartColumn,
     Check,
     FileText,
@@ -35,10 +36,10 @@
   import { isThaanaText } from './geometry'
   import type { CardTarget } from './types'
 
-  export type InsertTab = 'document' | 'presentation' | 'spreadsheet' | 'browser' | 'media' | 'import'
+  export type InsertTab = 'design' | 'document' | 'presentation' | 'spreadsheet' | 'browser' | 'media' | 'import'
 
   export interface InsertCardPayload {
-    cardKind: 'document' | 'presentation' | 'spreadsheet' | 'media' | 'url' | 'browser'
+    cardKind: 'design' | 'document' | 'presentation' | 'spreadsheet' | 'media' | 'url' | 'browser'
     docId?: string
     asset?: string
     url?: string
@@ -143,6 +144,7 @@
       doc.kind !== DocumentKind.DocumentPresentation &&
       doc.kind !== DocumentKind.DocumentSpreadsheet &&
       doc.kind !== DocumentKind.DocumentCanvas &&
+      doc.kind !== DocumentKind.DocumentDesign &&
       doc.kind !== DocumentKind.DocumentBrowser
     )
   }
@@ -152,6 +154,7 @@
     return studio.documents.filter(doc => {
       if (doc.id === currentDocumentId) return false
       if (doc.kind === DocumentKind.DocumentCanvas) return false
+      if (activeTab === 'design' && doc.kind !== DocumentKind.DocumentDesign) return false
       if (activeTab === 'document' && !isPlainDocument(doc)) return false
       if (activeTab === 'presentation' && doc.kind !== DocumentKind.DocumentPresentation) return false
       if (activeTab === 'spreadsheet' && doc.kind !== DocumentKind.DocumentSpreadsheet) return false
@@ -232,6 +235,10 @@
     selectedChartId = ''
     selectedTrailNodeId = ''
     selectedAnnotationId = ''
+    if (doc.kind === DocumentKind.DocumentDesign) {
+      loadingTargets = false
+      return true
+    }
     loadingTargets = true
     try {
       const opts = await listCardTargets(doc.id)
@@ -309,6 +316,7 @@
   }
 
   function buildTargetForDoc(doc: Document): CardTarget | undefined {
+    if (doc.kind === DocumentKind.DocumentDesign) return undefined
     if (doc.kind === DocumentKind.DocumentPresentation) {
       if (targetMode === 'slide' && selectedSlideIds.length > 0) {
         const sid = selectedSlideIds[0]
@@ -445,7 +453,7 @@
       }
 
       const cardKind: InsertCardPayload['cardKind'] =
-        selectedDoc.kind === DocumentKind.DocumentPresentation
+        selectedDoc.kind === DocumentKind.DocumentDesign ? 'design' : selectedDoc.kind === DocumentKind.DocumentPresentation
           ? 'presentation'
           : selectedDoc.kind === DocumentKind.DocumentSpreadsheet
             ? 'spreadsheet'
@@ -616,6 +624,9 @@
       >
         <FileText size={14} strokeWidth={1.75} />
         <span>Documents</span>
+      </button>
+      <button type="button" role="tab" class="tab-btn" aria-selected={activeTab === 'design'} onclick={() => switchTab('design')}>
+        <PenTool size={14} strokeWidth={1.75}/><span>Designs</span>
       </button>
       <button
         type="button"
@@ -1069,7 +1080,8 @@
                       ondblclick={() => { void confirmDocumentInsert(doc) }}
                     >
                       <span class="doc-icon" aria-hidden="true">
-                        {#if doc.kind === DocumentKind.DocumentPresentation}
+                        {#if doc.kind === DocumentKind.DocumentDesign}<PenTool size={15}/>
+                        {:else if doc.kind === DocumentKind.DocumentPresentation}
                           <Presentation size={15} strokeWidth={1.75} />
                         {:else if doc.kind === DocumentKind.DocumentSpreadsheet}
                           <Table2 size={15} strokeWidth={1.75} />
@@ -1098,7 +1110,7 @@
               <strong dir="auto" lang={isThaanaText(selectedDoc.title || '') ? 'dv' : undefined}>
                 {selectedDoc.title || 'Untitled'}
               </strong>
-              <span class="target-hint">Optional initial target</span>
+              <span class="target-hint">{selectedDoc.kind === DocumentKind.DocumentDesign ? 'Design' : 'Optional initial target'}</span>
             </div>
 
             {#if loadingTargets}
@@ -1106,6 +1118,8 @@
                 <Loader size={15} strokeWidth={1.75} class="spin" />
                 <span>Loading targets…</span>
               </div>
+            {:else if selectedDoc.kind === DocumentKind.DocumentDesign}
+              <p class="empty-msg">The card updates when you edit the design.</p>
             {:else if selectedDoc.kind === DocumentKind.DocumentPresentation}
               <div class="target-options">
                 <div class="slide-pick-header">
@@ -1322,6 +1336,7 @@
 
   .tab-bar {
     flex: none;
+    flex-wrap: wrap;
     display: flex;
     align-items: center;
     gap: 4px;
@@ -1336,9 +1351,9 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    gap: 6px;
+    gap: 4px;
     min-block-size: 30px;
-    padding: 4px 10px;
+    padding: 4px 5px;
     border: 0;
     border-radius: var(--r-control);
     background: transparent;

@@ -1,0 +1,99 @@
+package desktop
+
+import (
+	"context"
+	"net/http"
+
+	"edzet/internal/app"
+	"edzet/internal/canvas"
+	"edzet/internal/design"
+	"edzet/internal/model"
+)
+
+type DesignService struct {
+	core
+	workspace *app.Workspace
+	exports   *app.Exports
+	choose    app.SaveDialog
+}
+
+func NewDesignService(gate *CoreGate, w *app.Workspace, e *app.Exports, choose app.SaveDialog) *DesignService {
+	return &DesignService{core{gate}, w, e, choose}
+}
+
+func (s *DesignService) CreateDesign(ctx context.Context, project string, folder *string, title, preset string, width, height float64) (app.DesignDocument, error) {
+	if err := s.check(ctx); err != nil {
+		return app.DesignDocument{}, err
+	}
+	return s.workspace.CreateDesign(ctx, project, folder, title, design.NewScene(preset, width, height))
+}
+
+func (s *DesignService) GetDesign(ctx context.Context, id string) (app.DesignDocument, error) {
+	if err := s.check(ctx); err != nil {
+		return app.DesignDocument{}, err
+	}
+	return s.workspace.GetDesign(ctx, id)
+}
+
+func (s *DesignService) ListDesigns(ctx context.Context, project string) ([]app.DesignSummary, error) {
+	if err := s.check(ctx); err != nil {
+		return nil, err
+	}
+	return s.workspace.ListDesigns(ctx, project)
+}
+
+func (s *DesignService) ApplyDesignOps(ctx context.Context, id string, version int, ops []design.Op) (app.DesignDocument, error) {
+	if err := s.check(ctx); err != nil {
+		return app.DesignDocument{}, err
+	}
+	return s.workspace.ApplyDesignOps(ctx, id, version, ops)
+}
+
+func (s *DesignService) ResizeDesign(ctx context.Context, id string, version int, preset string, width, height float64) (app.DesignDocument, error) {
+	if err := s.check(ctx); err != nil {
+		return app.DesignDocument{}, err
+	}
+	return s.workspace.ResizeDesign(ctx, id, version, preset, width, height)
+}
+
+func (s *DesignService) SetDesignContextDocs(ctx context.Context, id string, version int, ids []string) (app.DesignDocument, error) {
+	if err := s.check(ctx); err != nil {
+		return app.DesignDocument{}, err
+	}
+	return s.workspace.SetDesignContextDocs(ctx, id, version, ids)
+}
+
+func (s *DesignService) LintDesign(ctx context.Context, id string) ([]design.Finding, error) {
+	if err := s.check(ctx); err != nil {
+		return nil, err
+	}
+	return s.workspace.LintDesign(ctx, id)
+}
+
+func (s *DesignService) ExportDesignFile(ctx context.Context, id, format, data string, width, height int, transparent bool) (model.ExportResult, error) {
+	if err := s.check(ctx); err != nil {
+		return model.ExportResult{}, err
+	}
+	d, err := s.workspace.GetDesign(ctx, id)
+	if err != nil {
+		return model.ExportResult{}, err
+	}
+	var raw []byte
+	if format == "webp" && data == "" {
+		raw, err = s.workspace.RenderDesignWebP(ctx, d, width/int(d.Scene.Artboard.Width), transparent)
+	} else {
+		raw, err = decodeCanvasImageBase64(data)
+	}
+	if err != nil {
+		return model.ExportResult{}, err
+	}
+	if format == "pdf" {
+		raw, err = canvas.BuildImagePDF(raw, width, height, "canvas")
+		if err != nil {
+			return model.ExportResult{}, err
+		}
+	} else if (format != "png" && format != "jpeg" && format != "webp") || http.DetectContentType(raw) != "image/"+format {
+		return model.ExportResult{}, &model.Error{Code: model.ErrValidation, Message: "invalid design snapshot"}
+	}
+	return s.exports.SaveCustomMax(canvas.SanitizeExportFilename(d.Title, "."+format), raw, canvas.MaxExportImageBytes+65536, s.choose)
+}

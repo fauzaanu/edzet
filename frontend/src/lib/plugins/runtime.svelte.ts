@@ -646,9 +646,9 @@ function sheetsBridge() {
 /** The modes a `modes` option names, or undefined for the default. */
 function modeList(value: unknown): StudioMode[] | undefined {
   if (value === undefined) return undefined
-  const all: StudioMode[] = ['documents', 'presentations', 'spreadsheets', 'canvases']
+  const all: StudioMode[] = ['documents', 'presentations', 'spreadsheets', 'canvases', 'designs']
   if (!Array.isArray(value) || !value.length || value.some(mode => !all.includes(mode))) {
-    throw new TypeError('modes must list documents, presentations, spreadsheets or canvases.')
+    throw new TypeError('modes must list documents, presentations, spreadsheets, canvases or designs.')
   }
   return all.filter(mode => value.includes(mode))
 }

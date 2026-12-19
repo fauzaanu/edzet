@@ -431,7 +431,12 @@
     >
       {#if view === 'preview' || !compare}
         <!-- ======================== PREVIEW TAB ======================== -->
-        {#if isSlides}
+        {#if previewData?.design}
+          {@const art = previewData.design}
+          <h3 class="sheet-title" dir="auto">{docTitle}</h3>
+          <p>{art.corrupt ? 'Unreadable design' : art.width+' × '+art.height+' · '+art.layerCount+' layers'}</p>
+          <p dir="auto" style="white-space:pre-wrap">{art.text}</p>
+        {:else if isSlides}
           {#if parsedDeck && activeSlide}
             <div class="deck-preview-head">
               <span class="deck-meta-chip">
@@ -563,7 +568,13 @@
           </div>
         {/if}
 
-        {#if isSlides && slideDiff}
+        {#if diffData?.design}
+          {#if diffData.design.artboardChanged}<p>Artboard changed</p>{/if}
+          {#if diffData.design.contextChanged}<p>Context documents changed</p>{/if}
+          {#each diffData.design.items ?? [] as layer}
+            <p><bdi dir="auto">{layer.summary || layer.id}</bdi> · {layer.type} {layer.status}</p>
+          {/each}
+        {:else if isSlides && slideDiff}
           <div class="diff-legend wrap">
             {#if slideDiff.themeChanged}
               <span class="legend neutral">

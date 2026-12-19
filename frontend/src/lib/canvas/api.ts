@@ -92,6 +92,7 @@ export interface JSONCanvasImportData {
 
 /** Extended resolved card preview carrying parsed deck and heading options for desktop overlay & inspector. */
 export interface DesktopCardPreview extends CardPreview {
+  design?: import('../design/types').Scene
   docId?: string
   ambiguousHeadings?: CardHeadingOption[]
   presentationDeck?: Deck | null
@@ -327,6 +328,7 @@ function mapCardPreview(objectId: string, raw: GoCardPreview): DesktopCardPrevie
     errorMessage: raw.message || undefined,
     presentation,
     presentationDeck,
+    design: raw.design ?? undefined,
     document: documentPreview,
     ambiguousHeadings,
     spreadsheet,

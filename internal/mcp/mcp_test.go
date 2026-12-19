@@ -187,6 +187,7 @@ func TestCatalogAuthAndOwnerProxy(t *testing.T) {
  list_spreadsheets create_spreadsheet list_sheets read_range write_range add_sheet rename_sheet delete_sheet set_sheet_rtl export_spreadsheet import_spreadsheet
  list_charts get_chart run_analysis get_analysis profile_range preview_chart apply_chart_changes export_chart
  list_dashboards evaluate_dashboard preview_dashboard apply_dashboard_changes export_story
+ list_designs create_design get_design edit_design resize_design lint_design preview_design export_design
  list_canvases create_canvas get_canvas edit_canvas
  list_media import_media delete_media get_settings update_settings batch
  list_plugins enable_plugin disable_plugin get_plugin read_plugin_file create_plugin update_plugin_file reload_plugins
@@ -514,7 +515,7 @@ func TestPluginTools(t *testing.T) {
 	var listed page[plugins.Plugin]
 	// A new registry holds only the built-in plugins: Browser, HTML Design,
 	// OpenRouter, OpenRouter Voice, Whisper Voice and the skill plugins start enabled, the other starters disabled.
-	if err := json.Unmarshal(successful(t, session, "list_plugins", "{}"), &listed); err != nil || len(listed.Items) != 17 {
+	if err := json.Unmarshal(successful(t, session, "list_plugins", "{}"), &listed); err != nil || len(listed.Items) != 18 {
 		t.Fatalf("new registry: %+v, %v", listed, err)
 	}
 	for _, item := range listed.Items {
@@ -533,8 +534,8 @@ func TestPluginTools(t *testing.T) {
 	if _, err := manager.AddLocal(source); err != nil {
 		t.Fatal(err)
 	}
-	if err := json.Unmarshal(successful(t, session, "list_plugins", "{}"), &listed); err != nil || len(listed.Items) != 18 ||
-		listed.Items[17].ID != "word-count" || listed.Items[17].Source != plugins.SourceLocal || !listed.Items[17].Enabled {
+	if err := json.Unmarshal(successful(t, session, "list_plugins", "{}"), &listed); err != nil || len(listed.Items) != 19 ||
+		listed.Items[18].ID != "word-count" || listed.Items[18].Source != plugins.SourceLocal || !listed.Items[18].Enabled {
 		t.Fatalf("listed plugin: %+v, %v", listed, err)
 	}
 	var plugin plugins.Plugin

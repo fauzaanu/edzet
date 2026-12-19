@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"edzet/internal/design"
 	"edzet/internal/legacy"
 	"edzet/internal/model"
 	"edzet/internal/plugins"
@@ -706,6 +707,16 @@ func (w *Workspace) resyncVault(ctx context.Context, tx *store.Store, disk *vaul
 				Kind: model.NormalizeDocumentKind(item.File.String("kind")), StyleID: optionalString(item.File.String("style_id")),
 				CustomTypeID: optionalString(item.File.String("custom_type_id")), HTMLCSS: css, Direction: direction, Layout: layoutMap(item.File.Layout())}
 			switch row.Kind {
+			case model.DocumentDesign:
+				if scene, e := design.ParseBody(row.Body); e == nil {
+					scene.ContextDocs = nil
+					if _, err := item.File.Decode("context_docs", &scene.ContextDocs); err != nil {
+						return fmt.Errorf("%s: invalid context_docs: %w", item.Path, err)
+					}
+					if row.Body, err = design.Serialize(scene); err != nil {
+						return err
+					}
+				}
 			case model.DocumentPresentation:
 				body, err := presentationBody(item.File)
 				if err != nil {

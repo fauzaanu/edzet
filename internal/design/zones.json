@@ -1,0 +1,151 @@
+{
+  "none": [],
+  "ig-feed": [
+    {
+      "label": "Grid crop (top)",
+      "x": 0.0,
+      "y": 0.0,
+      "width": 1.0,
+      "height": 0.1,
+      "kind": "crop"
+    },
+    {
+      "label": "Grid crop (bottom)",
+      "x": 0.0,
+      "y": 0.9,
+      "width": 1.0,
+      "height": 0.1,
+      "kind": "crop"
+    },
+    {
+      "label": "Profile badge",
+      "x": 0.02,
+      "y": 0.85,
+      "width": 0.14,
+      "height": 0.13,
+      "kind": "danger"
+    },
+    {
+      "label": "Audio control",
+      "x": 0.86,
+      "y": 0.85,
+      "width": 0.12,
+      "height": 0.13,
+      "kind": "danger"
+    }
+  ],
+  "ig-story": [
+    {
+      "label": "Status and profile",
+      "x": 0.0,
+      "y": 0.0,
+      "width": 1.0,
+      "height": 0.14,
+      "kind": "danger"
+    },
+    {
+      "label": "Reply controls",
+      "x": 0.0,
+      "y": 0.8,
+      "width": 1.0,
+      "height": 0.2,
+      "kind": "danger"
+    },
+    {
+      "label": "Profile badge",
+      "x": 0.03,
+      "y": 0.035,
+      "width": 0.22,
+      "height": 0.08,
+      "kind": "danger"
+    },
+    {
+      "label": "Audio control",
+      "x": 0.84,
+      "y": 0.035,
+      "width": 0.13,
+      "height": 0.08,
+      "kind": "danger"
+    }
+  ],
+  "ig-reels": [
+    {
+      "label": "Top header",
+      "x": 0.0,
+      "y": 0.0,
+      "width": 1.0,
+      "height": 0.14,
+      "kind": "danger"
+    },
+    {
+      "label": "Caption and audio bar",
+      "x": 0.0,
+      "y": 0.78,
+      "width": 1.0,
+      "height": 0.22,
+      "kind": "danger"
+    },
+    {
+      "label": "Right action rail",
+      "x": 0.84,
+      "y": 0.45,
+      "width": 0.16,
+      "height": 0.35,
+      "kind": "danger"
+    }
+  ],
+  "fb-post": [
+    {
+      "label": "Preview crop (left)",
+      "x": 0.0,
+      "y": 0.0,
+      "width": 0.2375,
+      "height": 1.0,
+      "kind": "crop"
+    },
+    {
+      "label": "Preview crop (right)",
+      "x": 0.7625,
+      "y": 0.0,
+      "width": 0.2375,
+      "height": 1.0,
+      "kind": "crop"
+    }
+  ],
+  "x-post": [
+    {
+      "label": "Preview crop (left)",
+      "x": 0.0,
+      "y": 0.0,
+      "width": 0.21875,
+      "height": 1.0,
+      "kind": "crop"
+    },
+    {
+      "label": "Preview crop (right)",
+      "x": 0.78125,
+      "y": 0.0,
+      "width": 0.21875,
+      "height": 1.0,
+      "kind": "crop"
+    }
+  ],
+  "linkedin": [
+    {
+      "label": "Preview crop (top)",
+      "x": 0.0,
+      "y": 0.0,
+      "width": 1.0,
+      "height": 0.1,
+      "kind": "crop"
+    },
+    {
+      "label": "Preview crop (bottom)",
+      "x": 0.0,
+      "y": 0.9,
+      "width": 1.0,
+      "height": 0.1,
+      "kind": "crop"
+    }
+  ]
+}

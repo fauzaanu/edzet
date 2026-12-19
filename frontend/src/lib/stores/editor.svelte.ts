@@ -84,6 +84,7 @@ class Editor {
     if (!doc) return false
     return doc.kind !== DocumentKind.DocumentPresentation
       && doc.kind !== DocumentKind.DocumentSpreadsheet
+      && doc.kind !== DocumentKind.DocumentDesign
       && doc.kind !== DocumentKind.DocumentCanvas
   }
 
@@ -147,13 +148,14 @@ class Editor {
    * Synchronizes a version saved directly by an external view (such as
    * SpreadsheetView) so subsequent snapshot/restore calls use the latest version.
    */
-  syncExternalVersion(id: string, version: number) {
+  syncExternalVersion(id: string, version: number, body?: string) {
     if (!Number.isFinite(version) || version <= 0) return
     if (this.saved?.document.id === id && version > this.saved.document.version) {
-      this.saved = { ...this.saved, document: { ...this.saved.document, version } }
+      this.saved = { ...this.saved, document: { ...this.saved.document, version, body: body ?? this.saved.document.body } }
     }
     if (this.draft?.document.id === id && version > this.draft.document.version) {
       this.draft.document.version = version
+      if (body !== undefined) this.draft.document.body = body
     }
   }
 

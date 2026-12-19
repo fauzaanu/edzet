@@ -140,6 +140,7 @@ test('the New file menu offers every kind and creates exactly what it names', ()
     ['Presentation', "() => createInTree('presentation')"],
     ['Spreadsheet', "() => createInTree('spreadsheet')"],
     ['Canvas', "() => createInTree('canvas')"],
+    ['Design', "() => createInTree('design')"],
     ['Browser', '() => createBrowserInTree(null)'],
     ['Folder', "() => createInTree('folder')"],
     ['Import', 'onimport'],
@@ -171,7 +172,7 @@ test('Home is gone and each mode opens onto the workspace canvas', () => {
   assert.match(empty, /class="primary lg"[^>]*onclick=\{\(\) => void create\(\)\}>\s*<Plus[^>]*\/>\{newItemLabels\[mode\]\}/)
   assert.match(empty, /onclick=\{\(\) => void studio\.openFolder\(\)\}>\s*<FolderOpen[^>]*\/>Open folder/)
   assert.doesNotMatch(empty, /\$effect|onMount/, 'nothing is created on a mode switch')
-  assert.deepEqual(newItemLabels, { documents: 'New document', presentations: 'New presentation', spreadsheets: 'New spreadsheet', canvases: 'New canvas' })
+  assert.deepEqual(newItemLabels, { documents: 'New document', presentations: 'New presentation', spreadsheets: 'New spreadsheet', canvases: 'New canvas', designs: 'New design' })
 })
 
 test('files determine the editor without a global mode switch', () => {
@@ -180,7 +181,7 @@ test('files determine the editor without a global mode switch', () => {
   assert.doesNotMatch(masthead + read('../src/App.svelte'), /ModeSwitch|modeLead/)
   assert.equal(masthead.match(/id="files-toggle"/g).length, 1)
   assert.match(css, /\.masthead\.docked \{[^}]*flex-direction: column;/)
-  assert.match(masthead, /const titleShown = \$derived\(\(textOpen \|\| deck \|\| sheet \|\| canvas\) && !studioOpen/)
+  assert.match(masthead, /const titleShown = \$derived\(\(textOpen \|\| deck \|\| sheet \|\| canvas \|\| design\) && !studioOpen/)
   assert.match(masthead, /<bdi class="file-title" dir="auto" title=\{fileTitle\}>\{fileTitle\}<\/bdi>/)
   assert.doesNotMatch(masthead, /studio\.folder|breadcrumb|crumb/)
   // The name truncates and is never hidden on a narrow bar.
@@ -272,7 +273,7 @@ test('project summaries prefer live file kinds and fall back to totals after ext
   const { liveFileCounts, projectSummary } = await import('../src/lib/modeOpen.ts')
   const live = liveFileCounts(['note', 'custom', 'browser', 'presentation', 'spreadsheet', 'canvas'].map(kind => ({ kind })))
   const cached = { documents: 6, presentations: 0, spreadsheets: 0, browsers: 0, canvases: 0, chats: 2 }
-  assert.deepEqual(projectSummary(6, cached, live), { documents: 2, presentations: 1, spreadsheets: 1, browsers: 1, canvases: 1, chats: 2 })
+  assert.deepEqual(projectSummary(6, cached, live), { documents: 2, presentations: 1, spreadsheets: 1, browsers: 1, canvases: 1, designs: 0, chats: 2 })
   assert.deepEqual(projectSummary(6, cached), cached)
   assert.deepEqual(projectSummary(3, cached), { files: 3, chats: 2 })
   assert.deepEqual(projectSummary(0), { files: 0, chats: undefined })
@@ -283,7 +284,7 @@ test('inactive file shortcuts use their own file and leave editor and live chat 
   const actions = tree.slice(tree.indexOf('function documentMenu('), tree.indexOf('function folderMenu('))
   assert.match(actions, /file: document, checks: false/)
   assert.match(actions, /file: document, checks: true/)
-  assert.match(actions, /if \(!browser\) actions.push\([^\n]*submenu: exportOptions\(document\)/)
+  assert.match(actions, /if \(!browser && document.kind !== 'design'\) actions.push\([^\n]*submenu: exportOptions\(document\)/)
   assert.match(actions, /running.has\(document.id\), run: anchor => askDelete\(item, anchor\)/)
   assert.doesNotMatch(actions, /select\(|DeleteDocument\(/)
   const review = read('../src/lib/components/FileReview.svelte')

@@ -14,6 +14,7 @@ import (
 
 	"edzet/internal/browser/trail"
 	"edzet/internal/canvas"
+	"edzet/internal/design"
 	"edzet/internal/model"
 	"edzet/internal/presentations"
 	"edzet/internal/spreadsheets"
@@ -77,6 +78,7 @@ const (
 
 // CardPreview is a bounded, read-only live preview for one linked canvas card.
 type CardPreview struct {
+	Design       *design.Scene            `json:"design,omitempty"`
 	Status       string                   `json:"status"`
 	Message      string                   `json:"message,omitempty"`
 	CardKind     string                   `json:"cardKind"`
@@ -530,7 +532,7 @@ func (w *Workspace) ResolveCardPreview(ctx context.Context, canvasID string, car
 		return w.resolveBrowserOnlyCardPreview(canvasDoc, card), nil
 	case canvas.CardMedia:
 		return w.resolveMediaCardPreview(canvasDoc, card), nil
-	case canvas.CardPresentation, canvas.CardDocument, canvas.CardSpreadsheet:
+	case canvas.CardDesign, canvas.CardPresentation, canvas.CardDocument, canvas.CardSpreadsheet:
 		return w.resolveLinkedDocCardPreview(ctx, canvasDoc, card, kind)
 	default:
 		return CardPreview{
@@ -839,6 +841,15 @@ func (w *Workspace) resolveLinkedDocCardPreview(ctx context.Context, canvasDoc m
 	}
 
 	switch targetDoc.Kind {
+	case model.DocumentDesign:
+		scene, err := design.ParseBody(targetDoc.Body)
+		result := CardPreview{Status: CardStatusOK, CardKind: canvas.CardDesign, DocID: targetDoc.ID, Title: targetDoc.Title, Design: &scene}
+		if err != nil {
+			result.Status = CardStatusUnavailable
+			result.Message = "Cannot read design"
+			result.Design = nil
+		}
+		return result, nil
 	case model.DocumentPresentation:
 		return resolvePresentationCardPreview(targetDoc, card.Target), nil
 	case model.DocumentSpreadsheet:
@@ -1753,6 +1764,8 @@ func (w *Workspace) buildJSONCanvasImportResolver(ctx context.Context, projectID
 
 	cardKindFor := func(kind model.DocumentKind) string {
 		switch kind {
+		case model.DocumentDesign:
+			return canvas.CardDesign
 		case model.DocumentPresentation:
 			return canvas.CardPresentation
 		case model.DocumentSpreadsheet:

@@ -42,6 +42,7 @@ type DocumentVersionInfo struct {
 	Direction  model.DocumentDirection
 	HasHTMLCSS bool
 }
+
 const documentColumnsQualified = "d.id, d.version, d.created_at, d.updated_at, d.deleted_at, d.project_id, d.folder_id, d.kind, d.title, d.body, d.style_id, d.position, d.custom_type_id, d.html_css, d.direction, d.layout"
 const documentMetaColumnsQualified = "d.id, d.version, d.created_at, d.updated_at, d.deleted_at, d.project_id, d.folder_id, d.kind, d.title, d.style_id, d.position, d.custom_type_id, d.direction"
 
@@ -625,7 +626,7 @@ func pruneRevisions(ctx context.Context, tx *sql.Tx, documentID string, docKind 
 	switch docKind {
 	case model.DocumentSpreadsheet:
 		byteCap = MaxRevisionBytesSheet
-	case model.DocumentCanvas:
+	case model.DocumentCanvas, model.DocumentDesign:
 		byteCap = MaxRevisionBytesCanvas
 	}
 	var totalBytes int64

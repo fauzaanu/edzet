@@ -113,6 +113,7 @@ const VALID_ROUTING = new Set<ConnectorRouting>(['straight', 'curved', 'elbow'])
 const VALID_ARROW = new Set<ArrowHead>(['none', 'arrow', 'dot'])
 const VALID_SIDE = new Set<ConnectorSide>(['top', 'right', 'bottom', 'left', 'auto'])
 const VALID_CARD_KINDS = new Set<CardKind>([
+  'design',
   'document',
   'presentation',
   'spreadsheet',

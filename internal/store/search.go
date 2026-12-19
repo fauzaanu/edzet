@@ -7,6 +7,7 @@ import (
 	"unicode/utf8"
 
 	"edzet/internal/canvas"
+	"edzet/internal/design"
 	"edzet/internal/model"
 )
 
@@ -100,6 +101,12 @@ func matchDocument(match *model.DocumentMatch, body, foldedTitle, foldedBody, ne
 	}
 	match.Matches = strings.Count(foldedTitle, needle) + strings.Count(foldedBody, needle)
 	snippetSource := body
+	if match.Kind == model.DocumentDesign {
+		snippetSource = design.ExtractSearchText(body)
+		if match.BodyMatch {
+			match.LayerID = design.MatchLayerID(body, needle)
+		}
+	}
 	if match.Kind == model.DocumentCanvas {
 		snippetSource = canvas.ExtractSearchText(body)
 		if match.BodyMatch {

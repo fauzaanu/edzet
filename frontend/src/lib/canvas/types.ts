@@ -61,7 +61,7 @@ export type TextAlign = 'start' | 'center' | 'end'
 export type FontFamily = 'sans' | 'serif' | 'mono' | 'hand'
 export type BackgroundKind = 'dots' | 'grid' | 'plain'
 export type BackgroundStyle = 'cover' | 'ratio' | 'repeat'
-export type CardKind = 'document' | 'presentation' | 'spreadsheet' | 'media' | 'url' | 'browser' | (string & {})
+export type CardKind = 'design' | 'document' | 'presentation' | 'spreadsheet' | 'media' | 'url' | 'browser' | (string & {})
 export type KnownObjectType = 'stroke' | 'text' | 'note' | 'shape' | 'frame' | 'connector' | 'card'
 
 export interface CanvasStyle {

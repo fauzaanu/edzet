@@ -94,7 +94,7 @@ func newDocumentLayout(item model.Document, preset string) (map[string]any, mode
 
 // hasLayout reports whether documents of kind keep a docmodel layout.
 func hasLayout(kind model.DocumentKind) bool {
-	return kind != model.DocumentPresentation && kind != model.DocumentSpreadsheet && kind != model.DocumentBrowser && kind != model.DocumentCanvas
+	return kind != model.DocumentPresentation && kind != model.DocumentSpreadsheet && kind != model.DocumentBrowser && kind != model.DocumentCanvas && kind != model.DocumentDesign
 }
 
 func layoutFailure(err error) error {

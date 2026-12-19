@@ -6,6 +6,7 @@ import * as BenchmarkService from "./benchmarkservice.js";
 import * as BrowserService from "./browserservice.js";
 import * as CanvasService from "./canvasservice.js";
 import * as ChatService from "./chatservice.js";
+import * as DesignService from "./designservice.js";
 import * as DhivehiService from "./dhivehiservice.js";
 import * as ExportService from "./exportservice.js";
 import * as LibraryService from "./libraryservice.js";
@@ -24,6 +25,7 @@ export {
     BrowserService,
     CanvasService,
     ChatService,
+    DesignService,
     DhivehiService,
     ExportService,
     LibraryService,

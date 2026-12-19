@@ -75,8 +75,8 @@ type canvasObjectInput struct {
 	Routing         string               `json:"routing,omitempty" jsonschema:"For connector: straight, curved, or elbow"`
 	StartArrow      string               `json:"startArrow,omitempty" jsonschema:"For connector: start arrowhead — none, arrow, or dot"`
 	EndArrow        string               `json:"endArrow,omitempty" jsonschema:"For connector: end arrowhead — none, arrow, or dot"`
-	CardKind        string               `json:"cardKind,omitempty" jsonschema:"For card: document, presentation, spreadsheet, media, browser, or url"`
-	DocID           string               `json:"docId,omitempty" jsonschema:"For card: linked vault document ID (document, presentation, spreadsheet, or browser)"`
+	CardKind        string               `json:"cardKind,omitempty" jsonschema:"For card: document, design, presentation, spreadsheet, media, browser, or url"`
+	DocID           string               `json:"docId,omitempty" jsonschema:"For card: linked vault document ID (document, design, presentation, spreadsheet, or browser)"`
 	Asset           string               `json:"asset,omitempty" jsonschema:"For card: vault-relative assets/<file> path (media card)"`
 	URL             string               `json:"url,omitempty" jsonschema:"For card: inert http/https URL (url or browser card; never fetched)"`
 	Description     string               `json:"description,omitempty" jsonschema:"For card: optional caption or description text"`
@@ -125,7 +125,7 @@ type canvasEditOp struct {
 	Width       float64            `json:"width,omitempty" jsonschema:"Width for add_card (defaults to 280)"`
 	Height      float64            `json:"height,omitempty" jsonschema:"Height for add_card (defaults to 180)"`
 	FrameID     string             `json:"frameId,omitempty" jsonschema:"Optional parent frame ID for add_card"`
-	CardKind    string             `json:"cardKind,omitempty" jsonschema:"Card kind for add_card: document, presentation, spreadsheet, media, browser, or url"`
+	CardKind    string             `json:"cardKind,omitempty" jsonschema:"Card kind for add_card: document, design, presentation, spreadsheet, media, browser, or url"`
 	DocID       string             `json:"docId,omitempty" jsonschema:"Vault document ID for linked document/presentation/spreadsheet/browser card"`
 	Asset       string             `json:"asset,omitempty" jsonschema:"Vault-relative assets/<file> path for media card"`
 	URL         string             `json:"url,omitempty" jsonschema:"Inert URL for url/browser card (never fetched)"`

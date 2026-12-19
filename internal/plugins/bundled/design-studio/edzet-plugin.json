@@ -1,0 +1,11 @@
+{
+  "apiVersion": 1,
+  "id": "design-studio",
+  "name": "Design Studio",
+  "version": "1.0.0",
+  "description": "Compose editable social graphics and check them before export.",
+  "author": "Edzet",
+  "icon": "PenTool",
+  "entry": "index.js",
+  "permissions": []
+}

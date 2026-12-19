@@ -8,6 +8,7 @@ import (
 
 	"edzet/internal/ai"
 	"edzet/internal/browser"
+	"edzet/internal/model"
 	"github.com/google/uuid"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -84,9 +85,34 @@ func observeTools(server *sdk.Server, emit func(ai.Event), redact func(string) s
 				ctx = context.WithValue(ctx, delegationIDKey{}, event.CallID)
 				event.CallID = "delegate-" + event.CallID
 			}
-			coordinates, chart := chartActivity(ctx, cat, toolName, rawArgs, redact)
+			coordinates, coordinatesOnly := chartActivity(ctx, cat, toolName, rawArgs, redact)
+			if designCall(toolName) {
+				coordinatesOnly = true
+				coordinates = followCoordinates(toolName, rawArgs, redact)
+				var target struct {
+					DocumentID, ProjectID string
+					Background            bool
+				}
+				if err := json.Unmarshal(rawArgs, &target); err != nil || target.Background || cat.workspace == nil || cat.byName[toolName] == nil || !cat.available(cat.byName[toolName]) {
+					coordinates = "{}"
+				} else {
+					if target.DocumentID != "" {
+						d, err := cat.workspace.GetDocument(ctx, target.DocumentID)
+						if err != nil || d.Kind != model.DocumentDesign {
+							coordinates = "{}"
+						}
+						target.ProjectID = d.ProjectID
+					}
+					project, err := targetProject(ctx, cat.workspace, target.ProjectID)
+					if err != nil || cat.run != nil && cat.run.ProjectID != "" && project != cat.run.ProjectID {
+						coordinates = "{}"
+					} else if toolName == "edzet_create_design" && coordinates == "{}" {
+						coordinates = `{"creating":true}`
+					}
+				}
+			}
 			if emit != nil {
-				if chart {
+				if coordinatesOnly {
 					event.Arguments = coordinates
 				} else {
 					event.Arguments = ai.RedactArguments(rawArgs, argRedact)
@@ -94,7 +120,7 @@ func observeTools(server *sdk.Server, emit func(ai.Event), redact func(string) s
 				emit(event)
 			}
 			live := ai.Event{Kind: "mcp", ToolName: event.ToolName, CallID: event.CallID, Status: event.Status}
-			if follow != nil && (!chart || coordinates != "{}") {
+			if follow != nil && (!coordinatesOnly || coordinates != "{}") {
 				if cat.run != nil {
 					live.RunID = cat.run.RunID
 					live.Scope.ProjectID = cat.run.ProjectID
@@ -106,7 +132,7 @@ func observeTools(server *sdk.Server, emit func(ai.Event), redact func(string) s
 						ctx = browser.WithAgentProject(ctx, live.Scope.ProjectID)
 					}
 				}
-				if chart {
+				if coordinatesOnly {
 					live.Arguments = coordinates
 				} else if entry := cat.byName[toolName]; entry != nil && cat.available(entry) {
 					live.Arguments = followCoordinates(toolName, rawArgs, redact)
@@ -124,7 +150,7 @@ func observeTools(server *sdk.Server, emit func(ai.Event), redact func(string) s
 			if emit != nil {
 				emit(event)
 			}
-			if follow != nil && (!chart || coordinates != "{}") {
+			if follow != nil && (!coordinatesOnly || coordinates != "{}") {
 				live.Status = event.Status
 				live.Arguments = ""
 				if event.Status == "Done" {

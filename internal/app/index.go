@@ -15,6 +15,7 @@ import (
 
 	"edzet/internal/browser/trail"
 	"edzet/internal/canvas"
+	"edzet/internal/design"
 	"edzet/internal/model"
 	"edzet/internal/store"
 	"edzet/internal/vault"
@@ -345,7 +346,11 @@ func newIndexEntry(document model.Document, file *vault.File) *indexEntry {
 		}
 	}
 	// A deck or a workbook stores structured data, not prose to scan.
-	if document.Kind == model.DocumentCanvas {
+	if document.Kind == model.DocumentDesign {
+		for _, id := range design.ExtractBacklinkDocIDs(document.Body) {
+			entry.doc.Links = append(entry.doc.Links, model.WikiLink{Target: id})
+		}
+	} else if document.Kind == model.DocumentCanvas {
 		for _, targetID := range canvas.ExtractBacklinkDocIDs(document.Body) {
 			entry.doc.Links = append(entry.doc.Links, model.WikiLink{Target: targetID})
 		}

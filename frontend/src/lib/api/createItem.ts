@@ -1,7 +1,7 @@
 import { DocumentKind, record, type Document } from './workspace'
 import { writing } from './writing'
 
-export type ItemType = 'document' | 'presentation' | 'spreadsheet' | 'canvas'
+export type ItemType = 'document' | 'presentation' | 'spreadsheet' | 'canvas' | 'design'
 
 function uniqueName(base: string, names: string[]) {
   const taken = new Set(names)
@@ -32,6 +32,11 @@ export async function createItem(type: ItemType, projectId: string, folderId: st
     const row = await (await import('./presentationCreate')).createPresentation(
       projectId, folderId, siblings, presentation?.base, presentation?.body)
     return { id: row.id, row }
+  }
+  if (type === 'design') {
+    const { CreateDesign } = await import('../../../bindings/edzet/internal/desktop/designservice')
+    const created = await CreateDesign(projectId, folderId, uniqueName('Untitled design', siblings.map(item => item.title)), 'ig-square', 0, 0)
+    return { id: created.id }
   }
   if (type === 'canvas') {
     const { createCanvas } = await import('../canvas/api')

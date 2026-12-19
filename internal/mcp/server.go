@@ -40,12 +40,12 @@ var categoryOrder = []categoryInfo{
 	{Name: "folders", Description: "one-level vault folders"},
 	{Name: "documents", Description: "notes, search, import, editing, page layout, block formatting, merge fields and fonts"},
 	{Name: "spreadsheets", Description: "workbooks, sheets, A1 range reads and writes, CSV/TSV/XLSX"},
+	{Name: "design", Description: "editable single-artboard social posts, layers, safe zones, previews, image exports and HTML Design publication CSS"},
 	{Name: "canvas", Description: "infinite canvas boards: notes, text, shapes, frames, connectors, linked cards and strokes"},
 	{Name: "templates", Description: "reusable document templates"},
 	{Name: "revisions", Description: "snapshots and version restore"},
 	{Name: "media", Description: "vault assets/ media files"},
 	{Name: "exports", Description: "Markdown, HTML, DOCX, PDF export, and sheet-to-document mail merge"},
-	{Name: "design", Description: "HTML Design publication CSS (HTML Design plugin)"},
 	{Name: "presentations", Description: "slide decks: slides, layouts, notes, themes and PPTX export"},
 	{Name: "settings", Description: "non-secret workspace settings"},
 	{Name: "batch", Description: "atomic multi-command transactions"},
@@ -264,7 +264,7 @@ func readTool(name string) bool {
 	// check_updates only reads the official release list. The two sub-agent
 	// reads change no document. Dhivehi lookup/check, browser status/snapshot/
 	// engines/diagnostics, and inspect_* are pure reads.
-	return name == "screenshot_ui" || name == "check_updates" || name == "orchestrator_capabilities" || name == "task_status" ||
+	return name == "preview_design" || name == "lint_design" || name == "screenshot_ui" || name == "check_updates" || name == "orchestrator_capabilities" || name == "task_status" ||
 		name == "lookup_dhivehi" || name == "check_dhivehi" ||
 		name == "run_analysis" || name == "profile_range" || name == "preview_chart" ||
 		name == "evaluate_dashboard" || name == "preview_dashboard" ||
