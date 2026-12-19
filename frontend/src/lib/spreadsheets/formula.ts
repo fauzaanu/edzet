@@ -600,7 +600,7 @@ export interface EvalOptions {
   now?: () => Date
   rand?: () => number
   date1904?: boolean
-  scriptCache?: Record<string, ScriptResult> | null
+  scriptCache?: Record<string, ScriptResult | undefined> | null
   scriptRunner?: ScriptRunner
 }
 
@@ -845,7 +845,7 @@ export class Evaluator {
   private nowCached: Date | null = null
   private randFn?: () => number
   private _date1904 = false
-  private _scriptCache?: Record<string, ScriptResult>
+  private _scriptCache?: Record<string, ScriptResult | undefined>
   private _scriptRunner?: ScriptRunner
 
   constructor(private sheets: SheetSource[], opts?: EvalOptions) {
@@ -866,7 +866,7 @@ export class Evaluator {
     this.nowCached = null
   }
 
-  getScriptCache(): Record<string, ScriptResult> | undefined {
+  getScriptCache(): Record<string, ScriptResult | undefined> | undefined {
     return this._scriptCache
   }
 
