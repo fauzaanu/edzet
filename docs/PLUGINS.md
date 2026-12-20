@@ -1,13 +1,24 @@
 # Edzet Plugins 3.0
 
-An Edzet plugin is a folder containing `edzet-plugin.json` and a JS ES module (plus optional CSS, WASM, templates, deck packs, and Agent Skills). Edzet calls `activate(api)` with `EdzetPluginAPI`: hooks, editor/Slides/Sheets APIs, workspace tabs/panels/views/settings, AI & voice providers/tools, outbound networking, confined disk storage, OS Keychain secrets, PKCE OAuth, read-only vault index, isolated SQLite databases, Go/Python/R scripts, and tracked jobs.
+Start with a folder containing `edzet-plugin.json` and a JavaScript ES module, usually `index.js`. Edzet calls `activate(api)` when it loads your enabled plugin. Plugins 3.0 keeps `apiVersion: 1`. The [illustrated developer guide](https://edzet.com/plugins.html) walks through a first command and a field journal editor.
 
-> **Trust on enable:** All plugins share the Edzet webview runtime. Third-party, local, vault-local, and AI-built plugins start disabled and show a trust modal before enabling. Hard boundaries are enforced in Go; see [PLUGIN_SECURITY.md](PLUGIN_SECURITY.md).
+| Goal | API | Permissions |
+| --- | --- | --- |
+| [Edit a custom vault file](#standalone-vault-files) | Declare `fileFormats` and call `api.editor.registerFileFormatEditor` for a full-canvas editor. | `ui:chrome` and `workspace:read`, plus `workspace:write` to create or save |
+| [Index records privately](#plugin-databases) | Use `api.db` for SQLite migrations, queries and transactions. | `database` |
+| [Run a calculation](#script-runtimes) | Call `api.runtime.runGo`, `runPython` or `runR`. | Request only the corresponding `runtime:go`, `runtime:python` or `runtime:r` |
+| [Run a tool without the desktop](#headless-go-tools) | Package a Go script in `headlessTools` with `handler: "go"`. | `runtime:go` |
 
-## Values Edzet does not breach
+## Trust on enable
 
-No plugin can opt out of these 11 Go-enforced invariants (enforcement paths and limitations in [PLUGIN_SECURITY.md](PLUGIN_SECURITY.md)):
-1. **Files lists core formats and explicitly declared plugin files.** Private artifacts stay in `api.data`. 2. **Wails Core Capability Gate** (bound Go services answer Edzet's frontend only). 3. **Safe Mode** (pauses third-party plugins after 2 unhealthy starts or on demand; instant off toggle). 4. **Outbound-only, rate-limited `api.net`** (Go-relayed HTTP/SSE/WS; no listening ports). 5. **OS Keychain `api.secrets`** (per-plugin, redacted from logs/toasts/AI results, never in `plugins.json`/vaults). 6. **`os.Root`-confined `api.data`** (global & vault folders; symlinks/`..`/host/cross-plugin blocked). 7. **PKCE `api.oauth`** (S256 in system browser; Go owns loopback/`edzet://` callback). 8. **Read-only `api.index`** (no core SQL access, separate per-plugin `api.db`). 9. **Tracked `api.jobs`** (capped; stopped on unload). 10. **Additive UI only** (tabs after Docs/Slides/Sheets; `documentKinds` remain `.edzet` Markdown; yields to typing/IME/AI lock; clean teardown). 11. **No shell or automatic AI API**. Managed script permissions require trust in native code. See the runtime boundaries below.
+GitHub, local-folder, vault-local and AI-built plugins start disabled. Review their files and [requested permissions](#permissions-18) before enabling them. Plugins share Edzet’s webview and can read visible content and make direct HTTPS and secure WebSocket requests. The `network` permission governs Edzet’s network API. Native Python and R scripts run with your operating system permissions.
+
+- **Go services.** The Wails Core Capability Gate protects Edzet’s internal services, including starting AI runs and enabling plugins. Go checks plugin sessions, grants and the active vault. Disabling a plugin revokes its session. Safe Mode pauses third-party plugins on demand or after two unhealthy starts.
+- **Files and secrets.** The Files sidebar lists core formats and declared plugin formats. Keep private artifacts in `api.data`, confined by `os.Root` to the plugin’s global or vault storage. Use `api.secrets` for credentials in the OS Keychain or equivalent system store. Use the read-only `api.index` for vault queries.
+- **Connections.** `api.net` provides outbound, rate-limited HTTP, SSE and WebSocket connections. `api.oauth` uses PKCE S256 in the system browser. Go handles the callback.
+- **Workspace.** Plugins add UI alongside core views. Editor integrations respect composition and AI edit locks. Edzet removes registrations and stops tracked `api.jobs` on unload. The public API provides no shell or automatic chat invocation.
+
+See [Plugin security](PLUGIN_SECURITY.md) for enforcement paths and limitations.
 
 ## Bundled plugins (19)
 
@@ -53,11 +64,17 @@ None bundle binaries/weights in the installer; all verify pinned **SHA-256** che
 
 ## Plugins Studio
 
-Top-bar **Plugins** opens Plugins Studio: installed/built-in/plugin-tool lists, theme pack selector, enable trust modal, per-plugin inspector (hooks, UI contributions, AI tools, jobs, data usage, activation time, diagnostics log), file viewer & live editor/reloader (`custom`/`local`), `settingsSchema` & custom settings pages, tool/command test runner, GitHub update preview & ref pinning, and Safe Mode status/exit.
+Open **Plugins** to inspect installed plugins, bundled examples and tools. [Plugins Studio](../site/public/img/ui/plugins.png) shows each plugin’s files, permissions, hooks, UI, jobs, disk usage, activation time and diagnostics. Test a command or tool, edit and reload local code, preview a GitHub update or pin a ref. Use [Review & Enable](../site/public/img/ui/trust.png) to inspect access before granting trust.
+
+### Standalone skills and plugin skills
+
+For reusable instructions, open full-screen **Settings → Skills** and use [Skill Writer](../site/public/img/ui/writer.png) or choose **Export → Save as Skill** in a Markdown document. [Discover Skills](../site/public/img/ui/skills.png) offers ten offline Work Essentials and live skills.sh search. Review instructions and companion files before installing. Standalone skills are editable across projects and need no plugin manifest.
+
+A plugin can also ship `skills/<name>/SKILL.md`. Disabling the plugin hides its skills. For example, `design-studio` guides single-artboard social graphics and `moodboard-designer` guides Canvas moodboards. Both request zero permissions. The Design and Canvas editors remain available when those skills are disabled. See [AI runtime](AI_RUNTIME.md) for skill precedence and discovery.
 
 ## Folder and manifest (`edzet-plugin.json`)
 
-Layout: `edzet-plugin.json`, `index.js`, optional `styles.css`, `*.wasm`, `*.go`, `*.py`, `*.R`, `skills/<name>/SKILL.md`, `decks/{themes,layouts,starters}/*.json`, `templates/*.{json,md}`. Served from `/edzet-plugins/<id>/` (legacy `fusedocs-plugin.json` and `/fusedocs-plugins/` still resolve). Unknown top-level keys warn in Plugins Studio.
+A package contains `edzet-plugin.json` and `index.js`. Optional files include `styles.css`, `*.wasm`, `*.go`, `*.py`, `*.R`, `skills/<name>/SKILL.md`, `decks/{themes,layouts,starters}/*.json`, `templates/*.{json,md}`. Edzet serves plugin assets from `/edzet-plugins/<id>/`. Unknown top-level keys warn in Plugins Studio.
 
 | Field | Req | Rules |
 | --- | --- | --- |
@@ -119,7 +136,9 @@ Exact TypeScript definitions: `frontend/src/lib/plugins/types.ts` (published as 
 
 ## Plugin databases
 
-Declare `database` for `api.db`. It works independently of `storage`. The default database is `main` in global scope. Use vault scope for data that should travel with an open vault, such as a lookup table for a custom file editor.
+Declare `database` for `api.db`. Go chooses each SQLite path and blocks attachments. The API cannot access Edzet’s core database or another plugin’s files. The `storage` permission is independent.
+
+The default database is `main` in global scope. Use vault scope for data that should travel with an open vault, such as a lookup table for a custom file editor.
 
 ```js
 const opts = { scope: 'vault', name: 'catalog' }
@@ -146,7 +165,7 @@ const { rows, truncated } = await api.db.query(
 
 ## Script runtimes
 
-Declare only the languages you use. Any one of `runtime:go`, `runtime:python`, or `runtime:r` enables `api.runtime.status()`. It returns `go`, `python`, and `r` entries with `ready`, `installed`, `builtin`, and `libraries` (installed IDs). This inventory includes built-in packages, curated libraries and user-approved PyPI and CRAN packages. Python IDs are lowercase with runs of dots, underscores or hyphens replaced by one hyphen. R IDs preserve case. For missing runtimes or packages, direct the user to **Settings → Runtimes**. Plugins have no installation API.
+Declare only the languages you use. Any one of `runtime:go`, `runtime:python`, or `runtime:r` enables `api.runtime.status()`. It returns `go`, `python`, and `r` entries with `ready`, `installed`, `builtin`, and `libraries` (installed IDs). This inventory includes built-in packages, curated libraries, and user-approved PyPI and CRAN packages (Python IDs are lowercase with runs of dots, underscores, or hyphens normalized to one hyphen; R IDs preserve case). Only the user can install missing runtimes or approve packages in [Settings → Runtimes](../site/public/img/ui/runtimes.png); plugins have no installation API. Go runs a built-in sandboxed subset without host imports. Managed Python and R have separate installations and environments, but their scripts can access files, the network, and processes as the current user.
 
 ```js
 const result = await api.runtime.runGo({
@@ -157,11 +176,46 @@ if (!result.ok) throw new Error(result.error)
 // result.value is 24. result.stdout contains the printed line.
 ```
 
+For a managed runtime, choose the matching implementation and pass data separately from code. Both versions below return the sum of the input values.
+
+```js
+const input = { values: [2, 4, 6] }
+const result = await api.runtime.runPython({ code: 'sum(input["values"])', input })
+if (!result.ok) throw new Error(result.error)
+```
+
+```js
+const input = { values: [2, 4, 6] }
+const result = await api.runtime.runR({ code: 'sum(unlist(input$values))', input })
+if (!result.ok) throw new Error(result.error)
+```
+
 - `runGo`, `runPython`, and `runR` take `{ code?, file?, input?, args?, timeoutMs? }`. Provide either inline code or a relative package file (`.go`, `.py`, `.R`). Use JSON data in `input` and an array in `args`. Keep source fixed and pass untrusted data as input. Go accepts expressions and statement bodies in the built-in subset. Python and R use the last expression. For example, use `input["values"][0] + args[0]` in Python or `input$values[[1]] + args[[1]]` in R.
 - Results contain `ok`, `lang`, `runtimeMs` and, where applicable, `value`, `matrix`, `stdout`, or `error`. Check `ok` even after the promise resolves. Missing permissions, invalid requests and concurrency violations reject the call.
 - Each plugin can run three scripts at a time. Source is limited to 512 KiB, input and arguments together to 4 MiB, and output to 4 MiB. The timeout defaults to 5 seconds with a maximum of 30. Unloading cancels running scripts.
-- Go runs in the built-in sandbox without host imports. Edzet isolates Python and R installations and environments. Their scripts retain operating system permissions, including file and network access. Grant those permissions only to trusted code.
-- A standalone MCP tool may declare `{"name":"total","description":"Sum values","handler":"go","file":"tools/total.go"}` in `headlessTools` with `runtime:go`. Put `sum(input["values"])` in the file. Tool arguments become `input`, and the returned value is the JSON tool result (512 KiB limit).
+
+### Headless Go tools
+
+To run a calculation from standalone `edzet mcp` without opening a window, merge these fields into the manifest. Preserve other permissions the plugin uses.
+
+```json
+{
+  "permissions": ["runtime:go"],
+  "headlessTools": [{
+    "name": "total",
+    "description": "Sum values",
+    "handler": "go",
+    "file": "tools/total.go",
+    "inputSchema": {
+      "type": "object",
+      "properties": { "values": { "type": "array", "items": { "type": "number" } } },
+      "required": ["values"]
+    }
+  }]
+}
+```
+
+Save `sum(input["values"])` in `tools/total.go`. Edzet passes tool arguments as `input` to the Go sandbox and returns the value as JSON (512 KiB limit).
 
 ## Standalone vault files
 
@@ -249,7 +303,7 @@ Lower priority runs first (default `10`; ties in registration order). Unknown na
 
 ## Compatibility & `@edzet/plugin-types`
 
-- `.edzet`, `.fuse`, `.dives` files, `html_css`, `style_id`, and `meta.<pluginId>` are never rewritten; `fusedocs-plugin.json`, `/fusedocs-plugins/`, `<vault>/.fusedocs/skills/`, and `apiVersion: 1` stay supported.
+- Edzet preserves existing documents and their `html_css`, `style_id` and `meta.<pluginId>` fields. Older manifest names, asset paths, vault skill folders and `apiVersion: 1` remain supported.
 - `packages/plugin-types/` provides `index.d.ts` + zero-build `starter/`. After editing `frontend/src/lib/plugins/types.ts`, run:
 
 ```bash

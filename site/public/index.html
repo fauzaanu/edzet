@@ -4,28 +4,27 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="color-scheme" content="light">
-  <title>Edzet — The open, generative studio for Dhivehi</title>
-  <meta name="description" content="Research in Edzet Browser and turn your sources into documents, slides and spreadsheets in Dhivehi or English. Free and open source for macOS, Windows and Linux.">
+  <title>Edzet — The open-source studio for Dhivehi and English</title>
+  <meta name="description" content="Write in Dhivehi and English, design graphics, map research on Canvas, build spreadsheets and slides, and browse with your own AI in Edzet’s open-source desktop studio.">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://edzet.com/">
-  <meta property="og:title" content="Edzet — The open, generative studio for Dhivehi">
-  <meta property="og:description" content="Research in Edzet Browser and turn your sources into documents, slides and spreadsheets in Dhivehi or English. Free and open source for macOS, Windows and Linux.">
+  <meta property="og:title" content="Edzet — The open-source studio for Dhivehi and English">
+  <meta property="og:description" content="Write in Dhivehi and English, design graphics, map research on Canvas, build spreadsheets and slides, and browse with your own AI in Edzet’s open-source desktop studio.">
   <meta property="og:image" content="https://edzet.com/og.png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
-  <meta property="og:image:alt" content="Edzet: The open, generative studio for Dhivehi.">
+  <meta property="og:image:alt" content="Edzet: The open-source studio for Dhivehi and English.">
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="Edzet — The open, generative studio for Dhivehi">
-  <meta name="twitter:description" content="Research in Edzet Browser and turn your sources into documents, slides and spreadsheets in Dhivehi or English. Free and open source for macOS, Windows and Linux.">
+  <meta name="twitter:title" content="Edzet — The open-source studio for Dhivehi and English">
+  <meta name="twitter:description" content="Write in Dhivehi and English, design graphics, map research on Canvas, build spreadsheets and slides, and browse with your own AI in Edzet’s open-source desktop studio.">
   <meta name="twitter:image" content="https://edzet.com/og.png">
   <link rel="icon" type="image/png" href="/img/edzet-icon.png">
   <link rel="apple-touch-icon" href="/img/edzet-icon.png">
-  <link rel="preconnect" href="https://cdn.edzet.com" crossorigin>
   <link rel="preload" href="/fonts/geist-latin-wght.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/fonts/instrument-serif-latin-400.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="preload" as="image" href="https://cdn.edzet.com/video/childrens-stories.jpg">
   <link rel="stylesheet" href="/style.css">
   <script src="/landing.js" defer></script>
+  <script src="/screenshots.js" defer></script>
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
@@ -44,7 +43,7 @@
       </a>
       <nav aria-label="Primary">
         <a class="opt" href="#workspace">Workspace</a>
-        <a class="opt" href="#plugins">Plugins</a>
+        <a href="/plugins.html">Plugins</a>
         <a class="opt opt-wide" href="/#providers">Providers</a>
         <a class="opt opt-wide" href="#benchmarks">Benchmarks</a>
         <a class="opt" href="/#faq">FAQ</a>
@@ -56,99 +55,119 @@
   <main id="main">
     <div class="wrap hero">
       <div class="hero-head">
-        <h1>The open, <em>generative</em> <span>studio for Dhivehi.</span></h1>
+        <h1>One studio for <em>Dhivehi</em> <span>and English.</span></h1>
         <div class="hero-intro">
-          <p class="lead">Write documents, build slides and explore spreadsheets in one open-source desktop app. Bring your own AI subscription.</p>
+          <p class="lead">Write documents, design graphics and map research on Canvas. Build spreadsheets and slides, browse sources and bring your own AI. Free, open source and local to your desktop.</p>
           <a class="btn primary dl-btn" id="dl-hero" data-dl href="https://github.com/fauzaanu/edzet/releases/latest/download/Edzet-macos-arm64.dmg" title="Download Edzet-macos-arm64.dmg">Download for macOS</a>
         </div>
       </div>
 
       <figure class="review">
-        <div class="demo-frame">
-          <video width="1920" height="1080" controls playsinline preload="none"
-                 poster="https://cdn.edzet.com/video/childrens-stories.jpg"
-                 src="https://cdn.edzet.com/video/childrens-stories.mp4"
-                 aria-label="Edzet writes and illustrates a Dhivehi children’s story about a hermit crab">
-            <a href="https://cdn.edzet.com/video/childrens-stories.mp4">Watch the Dhivehi children’s story demo</a>
-          </video>
-        </div>
-        <figcaption>Edzet writes and illustrates a children’s story in Dhivehi · 1 min 18 sec</figcaption>
+        <a class="shot" href="/img/ui/hero-studio.png">
+          <img src="/img/ui/hero-studio.png" width="2808" height="1496" loading="eager" fetchpriority="high"
+               alt="A Dhivehi and English journal entry in Edzet, with project files on the left and AI chat on the right">
+        </a>
+        <figcaption>Island Journal · A bilingual draft in Edzet</figcaption>
       </figure>
     </div>
 
     <section id="workspace" class="wrap" aria-labelledby="workspace-title">
-      <h2 id="workspace-title">From sources to slides in <em>one chat.</em></h2>
-      <p class="section-intro">Edzet uses AI to edit your files directly.</p>
-      <div class="files">
-        <article>
-          <svg viewBox="0 0 240 144" aria-hidden="true">
-            <g transform="rotate(-8 120 72)">
-              <rect class="shade" x="85" y="28" width="84" height="102" rx="6"/>
-              <rect x="76" y="18" width="84" height="102" rx="6"/>
-              <path class="solid" d="M90 35h38v7H90z"/>
-              <path d="M90 54h56M90 62h56M90 70h40M90 84h56M90 92h56M90 100h29"/>
-            </g>
-          </svg>
-          <h3>Documents</h3>
-          <p>Ask Edzet to draft a document in Markdown. With HTML Design, it can generate CSS to style the rendered page without changing the text. Export as PDF, DOCX or HTML.</p>
-        </article>
-        <article>
-          <svg viewBox="0 0 240 144" aria-hidden="true">
-            <g transform="rotate(-8 120 72)">
-              <rect class="shade" x="70" y="42" width="116" height="76" rx="6"/>
-              <rect x="60" y="32" width="116" height="76" rx="6"/>
-              <circle class="shade" cx="144" cy="56" r="12"/>
-              <path class="solid" d="m71 96 34-38 19 21 10-10 30 27z"/>
-              <path d="M72 45h34M72 51h21"/>
-            </g>
-          </svg>
-          <h3>Presentations</h3>
-          <p>Edzet turns Browser research and project documents into an editable Dhivehi slide deck. Give feedback in the same project chat and Edzet revises the text and design in place.</p>
-        </article>
-        <article>
-          <svg viewBox="0 0 240 144" aria-hidden="true">
-            <g transform="rotate(-8 120 72)">
-              <rect class="shade" x="74" y="40" width="108" height="82" rx="6"/>
-              <rect x="64" y="30" width="108" height="82" rx="6"/>
-              <path class="shade" d="M64 47h108v16H64z"/>
-              <path d="M100 47v65M136 47v65M64 79h108M64 95h108"/>
-              <rect class="solid" x="100" y="79" width="36" height="16"/>
-              <path d="M76 39h18"/>
-            </g>
-          </svg>
-          <h3>Sheets</h3>
-          <p>Ask Edzet to help prepare a GST statement or organize everyday data. It can pull figures from a document or a page in Edzet Browser and arrange them in an editable spreadsheet with formulas.</p>
-        </article>
-        <article>
-          <svg viewBox="0 0 240 144" aria-hidden="true">
-            <g transform="rotate(-8 120 72)">
-              <rect class="shade" x="69" y="40" width="118" height="82" rx="6"/>
-              <rect x="59" y="30" width="118" height="82" rx="6"/>
-              <path d="M59 47h118M70 39h1m6 0h1m6 0h1"/>
-              <circle class="shade" cx="118" cy="79" r="23"/>
-              <ellipse cx="118" cy="79" rx="10" ry="23" fill="none"/>
-              <path d="M95 79h46M98 68h40M98 90h40"/>
-            </g>
-          </svg>
-          <h3>Browser</h3>
-          <p>In Edzet’s built-in browser, agents can research a topic, interact with websites and compare sources across tabs. Dock it beside your work, revisit saved Trails or even play a browser game.</p>
-        </article>
+      <h2 id="workspace-title">One project, <em>six ways to work.</em></h2>
+      <p class="section-intro">Follow a field journal from the first notes to a finished deck. Select any screenshot to take a closer look.</p>
+      <div class="workspace-links">
+        <a href="#documents">Documents</a>
+        <a href="#design">Design</a>
+        <a href="#canvas">Canvas</a>
+        <a href="#sheets">Spreadsheets</a>
+        <a href="#slides">Presentations</a>
+        <a href="#browser">Browser &amp; AI</a>
       </div>
-      <div class="project-chat">
-        <svg class="chat-links" viewBox="0 0 800 90" preserveAspectRatio="none" aria-hidden="true">
-          <path stroke="#087450" d="M100 0C100 64 400 24 400 90"/>
-          <path stroke="#975023" d="M300 0C300 46 400 34 400 90"/>
-          <path stroke="#315b94" d="M500 0C500 46 400 34 400 90"/>
-          <path stroke="#694490" d="M700 0C700 64 400 24 400 90"/>
-        </svg>
-        <svg class="chat-icon" viewBox="0 0 40 40" aria-hidden="true">
-          <path d="M11 5h18a7 7 0 0 1 7 7v11a7 7 0 0 1-7 7H18l-9 6v-6.3A7 7 0 0 1 4 23V12a7 7 0 0 1 7-7Z"/>
-          <path d="M12 15h16M12 21h10"/>
-        </svg>
-        <h3>Project chat</h3>
-        <p>Chat is the main way to work in Edzet, from small edits to whole projects. You can change a font by hand or just ask in chat.</p>
-        <p>With one request, Edzet can research solar panel prices in Edzet Browser, compare costs in a spreadsheet, summarize the findings in a document and turn them into a short presentation.</p>
-        <p>Subagents can check different suppliers in parallel, while skills guide how Edzet writes the report and designs the slides. If something takes time, Edzet can schedule its own follow-up in the same chat.</p>
+
+      <article id="documents" class="showcase">
+        <div>
+          <h3><span>Documents</span>Write in <em>both directions.</em></h3>
+          <p>Write in Markdown with separate fonts for Dhivehi Thaana and English. Each paragraph follows the language you type.</p>
+          <p>Style the page with HTML Design, keep the source text intact and export to PDF, DOCX or HTML.</p>
+        </div>
+        <a class="shot" href="/img/ui/docs.png">
+          <img src="/img/ui/docs.png" width="3100" height="1676" loading="lazy"
+               alt="The journal draft with its illustration and the Export menu for Markdown, Word, HTML, PDF and Save as Skill">
+        </a>
+      </article>
+
+      <article id="design" class="showcase">
+        <div>
+          <h3><span>Design &amp; Social Graphics</span>Make a poster <em>from a page.</em></h3>
+          <p>Compose a social post or poster on a single artboard. Resize the Layers panel, mask an image and shape the palette with duotone and three-way color grading.</p>
+          <p>Split Layers uses Google’s Gemini Nano Banana 3 via OpenRouter to turn an image into editable cutout layers.</p>
+          <a class="detail" href="/img/ui/split.png">View AI layer splitting</a>
+        </div>
+        <a class="shot" href="/img/ui/design.png">
+          <img src="/img/ui/design.png" width="2960" height="1900" loading="lazy"
+               alt="An editable 1080 × 1080 sailing poster with a Layers panel, duotone swatches, color grading and mask controls">
+        </a>
+      </article>
+
+      <article id="canvas" class="showcase">
+        <div>
+          <h3><span>Canvas</span>See the research <em>side by side.</em></h3>
+          <p>Arrange a moodboard on an infinite canvas. Connect rich notes to linked document, spreadsheet and media cards, then bring in a clipping from the browser.</p>
+          <p>Export the whole board as a PDF, PNG or JPEG.</p>
+        </div>
+        <a class="shot" href="/img/ui/canvas.png">
+          <img src="/img/ui/canvas.png" width="2720" height="1660" loading="lazy"
+               alt="An Island Journal moodboard connecting two illustrations to a draft, bird counts and notes on art direction">
+        </a>
+      </article>
+
+      <article id="sheets" class="showcase">
+        <div>
+          <h3><span>Spreadsheets</span>Find patterns <em>in the field notes.</em></h3>
+          <p>Compare sightings across the year with 217 Excel and Google Sheets functions. Build interactive dashboards with 26 chart types across 13 families.</p>
+          <p>Keep analysis reproducible with sandboxed <code>=GO</code> or managed <code>=PYTHON</code> and <code>=R</code> formulas.</p>
+          <a class="detail" href="/img/ui/runtimes.png">View runtimes and libraries</a>
+        </div>
+        <a class="shot" href="/img/ui/sheets.png">
+          <img src="/img/ui/sheets.png" width="2520" height="2004" loading="lazy"
+               alt="A spreadsheet totaling bird sightings with SUM in the formula bar, a monthly line chart and an annual column chart">
+        </a>
+      </article>
+
+      <article id="slides" class="showcase">
+        <div>
+          <h3><span>Presentations</span>Tell the story <em>in slides.</em></h3>
+          <p>Turn the journal into a bilingual slide deck. Design System v2 keeps typography, color and layouts consistent across Dhivehi and English slides.</p>
+          <p>Start from a deck pack, edit each slide and export to PPTX or PDF.</p>
+        </div>
+        <a class="shot" href="/img/ui/slides.png">
+          <img src="/img/ui/slides.png" width="2740" height="1684" loading="lazy"
+               alt="Island life, a five-slide presentation with a Thaana and English cover, a sunset illustration and speaker notes">
+        </a>
+      </article>
+
+      <article id="browser" class="showcase">
+        <div>
+          <h3><span>Browser &amp; AI Studio</span>Keep your sources <em>in sight.</em></h3>
+          <p>Dock the research browser beside your work. Compare pages, save a trail of sources and ask the same project chat to carry a finding into your draft.</p>
+          <p>Bring your existing Claude Code, Codex or Antigravity login, or connect OpenRouter with your own API key.</p>
+        </div>
+        <a class="shot" href="/img/ui/browser.png">
+          <img src="/img/ui/browser.png" width="2640" height="1640" loading="lazy"
+               alt="Edzet Browser displaying a sample field report beside a project chat about the morning survey">
+        </a>
+      </article>
+
+      <div id="skills" class="showcase">
+        <div>
+          <h3><span>Full-screen Settings</span>Save your method <em>as a skill.</em></h3>
+          <p>Write a standalone skill in Skill Writer or choose <strong>Export → Save as Skill</strong> to reuse a document as instructions for future chats.</p>
+          <p>Explore work-focused skills in Discover. Browse Work Essentials offline or search skills.sh live, then review the instructions and files before installing.</p>
+          <a class="detail" href="/img/ui/writer.png">View Skill Writer</a>
+        </div>
+        <a class="shot" href="/img/ui/skills.png">
+          <img src="/img/ui/skills.png" width="2480" height="1624" loading="lazy"
+               alt="Discover Skills in full-screen Settings with Work Essentials for research, reports and data, plus skills.sh search">
+        </a>
       </div>
     </section>
 
@@ -170,127 +189,22 @@
       </ol>
     </section>
 
-    <section id="childrens-stories" class="wrap showcase showcase-reverse" aria-labelledby="childrens-stories-title">
-      <div>
-        <h2 id="childrens-stories-title"><span>Parents and families</span> Write your child a story <em>in Dhivehi.</em></h2>
-        <p class="section-intro">A little hermit crab peeks out of a golden shell. Watch Edzet write and illustrate the story, then use your word for “shell” throughout the book.</p>
-      </div>
-      <div class="demo-frame">
-        <video width="1920" height="1080" controls playsinline preload="none"
-               data-poster="https://cdn.edzet.com/video/childrens-stories.jpg"
-               src="https://cdn.edzet.com/video/childrens-stories.mp4"
-               aria-label="Edzet writes and illustrates a Dhivehi children’s story about a hermit crab">
-          <a href="https://cdn.edzet.com/video/childrens-stories.mp4">Watch the Dhivehi children’s story demo</a>
-        </video>
-      </div>
-    </section>
-
-    <section class="wrap showcase" aria-labelledby="daily-news-brief">
-      <div>
-        <h2 id="daily-news-brief">For the truth seekers and fact-checkers. <em>Let AI be the judge.</em></h2>
-        <p class="section-intro">Watch Edzet compare news reports from across the Maldives and draft a daily brief. Follow the links to check each story yourself.</p>
-      </div>
-      <div class="demo-frame">
-        <video width="1920" height="1080" controls playsinline preload="none"
-               data-poster="https://cdn.edzet.com/video/daily-news-brief.jpg"
-               src="https://cdn.edzet.com/video/daily-news-brief.mp4"
-               aria-label="Edzet browses Maldivian news sites and writes a daily brief with sources">
-          <a href="https://cdn.edzet.com/video/daily-news-brief.mp4">Watch the daily news brief demo</a>
-        </video>
-      </div>
-    </section>
-
-    <section class="wrap showcase showcase-reverse" aria-labelledby="quick-data-analysis">
-      <div>
-        <h2 id="quick-data-analysis">Go from data to initial deliverables <em>within minutes.</em></h2>
-        <p class="section-intro">See Edzet organize restaurant reviews from Malé in a spreadsheet, spot common complaints and present the findings in Dhivehi and English.</p>
-      </div>
-      <div class="demo-frame">
-        <video width="1920" height="1080" controls playsinline preload="none"
-               data-poster="https://cdn.edzet.com/video/quick-data-analysis.jpg"
-               src="https://cdn.edzet.com/video/quick-data-analysis.mp4"
-               aria-label="Edzet turns restaurant reviews into a spreadsheet and bilingual slides">
-          <a href="https://cdn.edzet.com/video/quick-data-analysis.mp4">Watch the data analysis demo</a>
-        </video>
-      </div>
-    </section>
-
-    <section id="researchers" class="wrap showcase" aria-labelledby="research-title">
-      <div>
-        <h2 id="research-title"><span>Researchers</span> What could ease congestion <em>in Malé?</em></h2>
-        <p class="section-intro">Watch Edzet gather ideas from research papers and local news reports, then compile a list of possible solutions in Dhivehi.</p>
-      </div>
-      <div class="demo-frame">
-        <video width="1920" height="1080" controls playsinline preload="none"
-               data-poster="https://cdn.edzet.com/video/idea-collection.jpg"
-               src="https://cdn.edzet.com/video/idea-collection.mp4"
-               aria-label="Edzet compiles proposals to ease traffic congestion in Malé">
-          <a href="https://cdn.edzet.com/video/idea-collection.mp4">Watch the research demo</a>
-        </video>
-      </div>
-    </section>
-
-    <section id="entrepreneurs" class="wrap showcase showcase-reverse" aria-labelledby="entrepreneurs-title">
-      <div>
-        <h2 id="entrepreneurs-title"><span>Entrepreneurs</span> Could you open a café <em>for MVR 500,000?</em></h2>
-        <p class="section-intro">See Edzet research rents and menu prices in Hulhumalé, model costs in a spreadsheet and draft a business plan and investor pitch deck.</p>
-      </div>
-      <div class="demo-frame">
-        <video width="1920" height="1080" controls playsinline preload="none"
-               data-poster="https://cdn.edzet.com/video/entrepreneurs.jpg"
-               src="https://cdn.edzet.com/video/entrepreneurs.mp4"
-               aria-label="Edzet plans a café in Hulhumalé and prepares a pitch for investors">
-          <a href="https://cdn.edzet.com/video/entrepreneurs.mp4">Watch the café business plan demo</a>
-        </video>
-      </div>
-    </section>
-
-    <section id="teachers" class="wrap showcase" aria-labelledby="teachers-title">
-      <div>
-        <h2 id="teachers-title"><span>Teachers</span> Turn a lesson into a printable <em>Dhivehi worksheet.</em></h2>
-        <p class="section-intro">Watch Edzet use <strong><a href="https://lessonfuse.com">LessonFuse MCP</a></strong> to create a printable Dhivehi worksheet on Makkan and Madinan surahs.</p>
-        <p>LessonFuse MCP is a custom plugin and isn’t bundled with Edzet.</p>
-      </div>
-      <div class="demo-frame">
-        <video width="1920" height="1080" controls playsinline preload="none"
-               data-poster="https://cdn.edzet.com/video/islam-worksheet-042.jpg"
-               src="https://cdn.edzet.com/video/islam-worksheet-042.mp4"
-               aria-label="Edzet researches a topic and creates a Dhivehi Islam worksheet">
-          <a href="https://cdn.edzet.com/video/islam-worksheet-042.mp4">Watch the worksheet demo</a>
-        </video>
-      </div>
-    </section>
-
-    <section id="take-a-break" class="wrap showcase showcase-reverse" aria-labelledby="take-a-break-title">
-      <div>
-        <h2 id="take-a-break-title"><span>Take a break</span> Bored <em>at work?</em></h2>
-        <p class="section-intro">Watch GPT-6.3-Astra take on Coach Levy in Edzet. Its chess is questionable. Its entertainment value isn’t.</p>
-      </div>
-      <div class="demo-frame">
-        <video width="1920" height="1080" controls playsinline preload="none"
-               data-poster="https://cdn.edzet.com/video/take-a-break.jpg"
-               src="https://cdn.edzet.com/video/take-a-break.mp4"
-               aria-label="GPT-6.3-Astra plays chess against Coach Levy in Edzet">
-          <a href="https://cdn.edzet.com/video/take-a-break.mp4">Watch the chess demo</a>
-        </video>
-      </div>
-    </section>
-
     <section id="plugins" aria-labelledby="plugins-title">
-      <div class="wrap" id="features">
+      <div class="wrap showcase" id="features">
         <div>
-          <h2 id="plugins-title">Edzet is more fun <em>with plugins.</em></h2>
-          <p class="section-intro">Turn meeting notes into a weekly update with one command. Make a plugin to automate the work you repeat, then publish it on GitHub so others can use it too.</p>
-        </div>
-        <div class="plugin-copy">
-          <p>Add an AI model provider, choose a new voice provider for dictation or build a custom sidebar for your research.</p>
-          <p id="mcp">Package skills and integrations in a plugin and share its tools through <a href="https://github.com/fauzaanu/edzet/blob/main/docs/MCP.md">Edzet’s MCP server</a>. For example, <a href="https://lessonfuse.com">LessonFuse MCP</a> connects teachers to their own LessonFuse accounts, lesson plans and schemes of work. It’s a separate custom plugin and isn’t bundled with Edzet.</p>
-          <p>Before you enable a plugin, review the permissions it requests, from reading your document to accessing the network.</p>
+          <h2 id="plugins-title">Build with <em>Plugins 3.0</em></h2>
+          <p>Give a custom vault file format its own full-canvas editor with <code>fileFormats</code>. Store its index in an isolated per-plugin SQLite database with <code>api.db</code>.</p>
+          <p id="mcp">Run sandboxed Go or managed Python and R with <code>api.runtime</code>. Package a headless MCP tool with <code>handler: "go"</code>.</p>
+          <p>Before you enable a third-party plugin, Edzet asks you to review its code and permissions. Go checks access to protected APIs. Native Python and R scripts run with your operating system permissions.</p>
           <div class="plugin-links">
-            <a href="/plugins">Plugin guide</a>
-            <a href="/plugins#permissions">Permissions</a>
+            <a href="/plugins.html">Explore the plugin guide →</a>
+            <a href="/plugins.html#permissions">Review security and trust</a>
           </div>
         </div>
+        <a class="shot" href="/img/ui/plugins.png">
+          <img src="/img/ui/plugins.png" width="2280" height="1230" loading="lazy"
+               alt="Plugins Studio showing a sample .field editor and the database, Go, Python and R permissions it requests">
+        </a>
       </div>
     </section>
 
@@ -496,15 +410,15 @@
       </details>
       <details>
         <summary>Does Edzet see my logins or API keys?</summary>
-        <p>No. Each CLI signs in through its own flow. Your OpenRouter key stays on your computer and out of logs.</p>
+        <p>Each CLI handles its own sign-in. The OpenRouter plugin stores your key in the operating system’s credential store and uses it to authenticate requests to the configured API endpoint.</p>
       </details>
       <details>
         <summary>Does Edzet collect telemetry?</summary>
-        <p>No. Nothing reaches us; Edzet only contacts GitHub for updates and plugins, and OpenRouter if you add a key. Connected CLIs keep their own settings, including any telemetry they send to their providers.</p>
+        <p>Edzet collects no telemetry. Browsing, updates, skill discovery, plugins and AI providers can use the network. Connected CLIs keep their own telemetry settings.</p>
       </details>
       <details>
         <summary>Can my organisation use Edzet for confidential documents?</summary>
-        <p>Yes. Edzet stores everything locally. Only your chosen AI provider receives content, so check their data terms (e.g. business plans with no training on your data).</p>
+        <p>Files stay in your local project folder. Before using confidential material, check your organisation’s policies and review what connected AI providers, tools and plugins can access or send.</p>
       </details>
       <details>
         <summary>Is Edzet free?</summary>

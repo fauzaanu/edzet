@@ -1,0 +1,487 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Edzet Plugins 3.0 — Developer guide</title>
+  <meta name="description" content="Build an Edzet plugin with custom vault file formats, full-canvas editors, isolated SQLite databases and Go, Python or R scripts. Review all 18 permissions.">
+  <link rel="canonical" href="https://edzet.com/plugins">
+  <link rel="icon" type="image/png" href="/img/edzet-icon.png">
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/plugins.css">
+  <script src="/screenshots.js" defer></script>
+</head>
+<body id="top">
+  <a class="skip" href="#guide">Skip to guide</a>
+  <header class="top">
+    <div class="wrap">
+      <a class="brand" href="/"><img src="/img/edzet-icon.png" width="30" height="30" alt="">Edzet</a>
+      <nav aria-label="Primary">
+        <a class="opt" href="/#workspace">Workspace</a>
+        <a href="/plugins.html" aria-current="page">Plugins</a>
+        <a class="opt" href="https://github.com/fauzaanu/edzet">GitHub</a>
+        <a class="nav-cta" href="/#download">Download</a>
+      </nav>
+    </div>
+  </header>
+<main>
+  <div class="guide-intro">
+    <div class="wrap">
+      <div>
+        <p class="eyebrow">Developer guide</p>
+        <h1>Edzet <em>Plugins 3.0</em></h1>
+        <p class="lead">Start with one command, then build a field journal with its own file format, SQLite index and analysis tools.</p>
+        <div class="plugin-links">
+          <a href="#start">Build your first plugin ↓</a>
+          <a href="#permissions">Security and trust</a>
+        </div>
+      </div>
+      <a class="shot" href="/img/ui/plugins.png">
+        <img src="/img/ui/plugins.png" width="2280" height="1230" loading="eager" fetchpriority="high" alt="Plugins Studio listing the Field Journal editor and its requested permissions before review">
+      </a>
+    </div>
+  </div>
+  <div class="guide wrap" id="guide">
+  <nav class="contents" aria-label="Plugin guide">
+    <strong>In this guide</strong>
+    <a href="#start">First plugin</a>
+    <a href="#manifest">Manifest and lifecycle</a>
+    <a href="#formats">Custom file formats</a>
+    <a href="#database">SQLite databases</a>
+    <a href="#runtimes">Go, Python and R</a>
+    <a href="#permissions">Security and trust</a>
+    <a href="#interface">UI registration</a>
+    <a href="#dialogs">Dialog example</a>
+    <a href="#api">API and hooks</a>
+    <a href="#chat">Chat skills and tools</a>
+    <a href="#data">Storage and network</a>
+    <a href="#providers">AI and voice providers</a>
+    <a href="#bundled">Bundled plugins</a>
+    <a href="#publish">Publish and update</a>
+    <a href="#help">Troubleshooting</a>
+  </nav>
+  <article>
+<section id="start">
+  <h2>First plugin</h2>
+  <p>Create a folder named <code>hello-edzet</code>. Save both files below directly inside it. This plugin asks for one permission to add a command and show a notification.</p>
+  <h3>edzet-plugin.json</h3>
+  <pre><code>{
+  "apiVersion": 1,
+  "id": "hello-edzet",
+  "name": "Hello Edzet",
+  "version": "1.0.0",
+  "entry": "index.js",
+  "permissions": ["ui:chrome"]
+}</code></pre>
+  <h3>index.js</h3>
+  <pre><code>export function activate(api) {
+  api.commands.registerCommand({
+    id: "hello",
+    name: "Say hello",
+    run() {
+      api.ui.notify("Hello from Edzet!")
+    }
+  })
+}</code></pre>
+  <h3>Run it locally</h3>
+  <ol>
+    <li>In Edzet, open <strong>Plugins</strong>, choose <strong>Add Folder</strong> and select <code>hello-edzet</code>. Edzet links the folder in place.</li>
+    <li>Review the files and access, then enable Hello Edzet. Only enable code you trust. Plugins share the app’s webview and can read visible text.</li>
+    <li>Run <strong>Say hello</strong> in the command palette. Look for “Hello from Edzet!” Change the greeting, save and choose <strong>Reload</strong> on the plugin. Run it again, then disable it and check that the command disappears.</li>
+  </ol>
+  <a class="example" href="/img/plugins/approval.png"><img src="/img/plugins/approval.png" width="620" height="632" loading="lazy" alt="Edzet asks whether to enable Hello Edzet and shows its ui:chrome permission, file review link, Cancel and Trust &amp; Enable."></a>
+  <p>For TypeScript or JSDoc, use the <a href="https://github.com/fauzaanu/edzet/tree/main/packages/plugin-types/starter">starter folder</a> and <a href="https://github.com/fauzaanu/edzet/blob/main/packages/plugin-types/index.d.ts">SDK declarations</a>. Bundle TypeScript and package imports into a browser ES module before installation. Edzet runs the JavaScript you ship.</p>
+</section>
+
+<section id="manifest">
+  <h2>Manifest and lifecycle</h2>
+  <p>Keep <code>edzet-plugin.json</code> under 64 KiB. Plugins 3.0 uses <code>apiVersion: 1</code>. The required fields are a unique <code>id</code> matching <code>^[a-z0-9][a-z0-9_-]{0,63}$</code> and a one-line <code>name</code> of 1–80 characters.</p>
+  <ul>
+    <li>Set <code>version</code> (default <code>0.0.0</code>), <code>description</code>, <code>author</code> and, if needed, <code>minEdzetVersion</code>. List other plugin IDs in <code>dependencies</code>. Enable them first.</li>
+    <li>Use a relative <code>entry</code> ending in <code>.js</code> or <code>.mjs</code> (default <code>index.js</code>). List CSS files in <code>styles</code> and access in <code>permissions</code>. Unknown fields produce warnings.</li>
+    <li>Use <code>settingsSchema</code> for fields with a key, label and type. Choose <code>string</code>, <code>multiline</code>, <code>boolean</code>, <code>number</code>, <code>select</code>, <code>color</code> or <code>secret</code>.</li>
+    <li>Use <code>kind: "theme"</code> with <code>theme</code> tokens for a theme pack. Only one theme is active. The default kind is <code>extension</code>.</li>
+  </ul>
+  <pre aria-label="Plugin lifecycle">Install disabled
+  → Review and enable
+  → activate(api)
+  → Handle commands and events
+  → Disable, reload or remove
+  → deactivate() and cleanup</pre>
+  <p>Export a named <code>activate</code> function or a default object with that method. Finish activation within 10 seconds. Put long work in <code>api.jobs.run</code>. On shutdown, use optional <code>deactivate()</code> to release your resources within 3 seconds. Only storage and settings remain available during that call. Edzet removes registrations, stops jobs and revokes the session. Reload activates the enabled plugin again.</p>
+</section>
+
+<section id="formats">
+  <h2>Custom vault file formats</h2>
+  <p>Use <code>documentKinds</code> for a Markdown subtype. Use <code>fileFormats</code> when the plugin owns the file’s bytes and needs a full-canvas editor. Files and Chat stay beside the editor.</p>
+  <p>This small plugin opens plain text field notes. Save this as <code>edzet-plugin.json</code> in a new folder.</p>
+  <pre><code>{
+  "id": "field-journal",
+  "name": "Field Journal",
+  "permissions": [
+    "ui:chrome",
+    "workspace:read",
+    "workspace:write"
+  ],
+  "fileFormats": [{
+    "id": "field",
+    "label": "Field note",
+    "extensions": [".field"]
+  }]
+}</code></pre>
+  <p>Register the same format ID in <code>index.js</code>. The handle reads one file. Mark each edit dirty so Edzet can save the current text when the user changes files.</p>
+  <pre><code>export function activate(api) {
+  api.editor.registerFileFormatEditor(
+    "field", { mount }
+  )
+}
+
+async function mount(container, ctx) {
+  const { signal, file } = ctx
+  const note =
+    document.createElement("textarea")
+  note.dir = "auto"
+  note.ariaLabel = "Field note"
+  note.style.width = "100%"
+  note.style.height = "100%"
+  note.value = await file.readText()
+  signal.throwIfAborted()
+  container.append(note)
+  note.addEventListener("input", () =&gt; {
+    ctx.setDirty(true)
+  }, { signal })
+  return {
+    serialize: () =&gt; note.value,
+    dispose: () =&gt; note.remove()
+  }
+}</code></pre>
+  <p>Enable the plugin and create a Field note from Add. Opening requires <code>ui:chrome</code> and <code>workspace:read</code>. Creation and saving also require <code>workspace:write</code>. Go checks the extension, path and expected revision before replacing a file. Uninstalling leaves the notes in the vault.</p>
+</section>
+
+<section id="database">
+  <h2>Isolated SQLite databases</h2>
+  <p>Add <code>database</code> to the manifest to use <code>api.db</code>. Each plugin gets its own SQLite files. Go chooses the paths and blocks database attachments. The API never exposes Edzet’s core database or another plugin’s data.</p>
+  <p>Call this helper from a command with an open vault. Migrations apply once per version. The batch rolls back if either write fails.</p>
+  <pre><code>async function recordCounts(api) {
+  const db = {
+    scope: "vault", name: "journal"
+  }
+  await api.db.migrate([{
+    version: 1,
+    sql: `CREATE TABLE counts(
+      site TEXT PRIMARY KEY,
+      n INTEGER
+    )`
+  }], db)
+
+  const sql = `INSERT OR REPLACE
+    INTO counts VALUES (?, ?)`
+  await api.db.transaction([
+    { sql, params: ["North", 64] },
+    { sql, params: ["East", 37] }
+  ], db)
+  const { rows } = await api.db.query(
+    `SELECT site, n FROM counts
+     ORDER BY n DESC`, [], db
+  )
+  return rows
+}</code></pre>
+  <p>Use <code>global</code> scope for app-wide data or <code>vault</code> for a project index. Each scope allows four named databases per plugin. Use <code>api.index</code> to read Edzet’s vault index.</p>
+</section>
+
+<section id="runtimes">
+  <h2>Go, Python and R</h2>
+  <p>Choose a language and declare its permission. <code>runtime:go</code> runs a built-in Go subset in a sandbox without host imports, files or network access. <code>runtime:python</code> and <code>runtime:r</code> use installations managed in Settings → Runtimes.</p>
+  <p class="caution"><strong>Review native scripts first.</strong> Managed Python and R run with your operating system permissions. They can read files, use the network and start processes independently of the plugin APIs.</p>
+  <a class="shot" href="/img/ui/runtimes.png"><img src="/img/ui/runtimes.png" width="2900" height="2076" loading="lazy" alt="Settings showing the built-in Go sandbox and the Python and R runtimes with their available libraries"></a>
+  <p>These alternatives calculate the same total. Pass data separately from source and check the result even when the promise resolves.</p>
+  <pre><code>async function total(api, language) {
+  const input = { values: [64, 37] }
+  const run = {
+    go: () =&gt; api.runtime.runGo({
+      code: 'sum(input["values"])', input
+    }),
+    python: () =&gt; api.runtime.runPython({
+      code: 'sum(input["values"])', input
+    }),
+    r: () =&gt; api.runtime.runR({
+      code: 'sum(unlist(input$values))',
+      input
+    })
+  }
+  const result = await run[language]()
+  if (!result.ok) {
+    throw new Error(result.error)
+  }
+  return result.value
+}</code></pre>
+  <h3>Headless MCP tools</h3>
+  <p>To make the same calculation available to standalone <code>edzet mcp</code>, merge these fields into the manifest. Keep any other permissions your plugin needs.</p>
+  <pre><code>{
+  "permissions": ["runtime:go"],
+  "headlessTools": [{
+    "name": "total",
+    "description": "Sum survey values",
+    "handler": "go",
+    "file": "tools/total.go",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "values": {
+          "type": "array",
+          "items": { "type": "number" }
+        }
+      },
+      "required": ["values"]
+    }
+  }]
+}</code></pre>
+  <p>Save <code>sum(input["values"])</code> in <code>tools/total.go</code>. Edzet passes the tool arguments as <code>input</code> and runs the packaged file in the same Go sandbox without opening a window.</p>
+</section>
+
+<section id="permissions">
+  <h2>Security and trust</h2>
+  <p id="approval">GitHub, local, vault and AI-built plugins start disabled. Edzet asks you to review the code and permissions before you enable a plugin for the first time. Select <strong>Review its files</strong> to inspect the source. Only choose <strong>Trust &amp; Enable</strong> for code you trust.</p>
+  <a class="shot" href="/img/ui/trust.png"><img src="/img/ui/trust.png" width="2480" height="1824" loading="lazy" alt="The Field Journal trust dialog explains isolated SQLite, sandboxed Go and the operating system access of Python and R scripts"></a>
+  <h3>What Go enforces</h3>
+  <ul>
+    <li>The <strong>Core Capability Gate</strong> protects Edzet’s internal services. Go checks plugin sessions and grants for protected APIs, including vault access, databases and each language runtime.</li>
+    <li><code>os.Root</code> confines <code>api.data</code> to plugin storage. <code>api.secrets</code> keeps credentials in the OS Keychain or equivalent system credential store.</li>
+    <li>Disable a plugin to revoke its session. <strong>Safe Mode</strong> pauses third-party plugins on demand or after two unhealthy starts.</li>
+  </ul>
+  <p>Enabling runs the code in Edzet’s own webview. It can read visible document text through the DOM and make direct HTTPS or secure WebSocket requests even without <code>network</code>. The limits on <code>api.net</code> apply only to that API.</p>
+  <h3>All 18 permissions</h3>
+  <p>List only the capabilities you use in the manifest’s <code>permissions</code> array. Read and write are separate. Edzet rejects unknown names and reports missing permissions when you call a protected method.</p>
+  <ul>
+    <li><code>editor:read</code> reads the active document, selection, metadata, slides and sheet ranges.</li>
+    <li><code>editor:write</code> edits open content and metadata, opens documents, scrolls, adds decorations, input rules, suggesters and keymaps.</li>
+    <li><code>workspace:read</code> lists and searches the open vault, including documents, folders, revisions, templates, links, tags and tasks.</li>
+    <li><code>workspace:write</code> creates, moves, updates or deletes documents, manages folders, creates revisions, applies templates and registers document subtypes.</li>
+    <li><code>media:read</code> lists media and resolves URLs. <code>media:write</code> imports or deletes media.</li>
+    <li><code>ui:chrome</code> adds controls, commands, dialogs, views, live editor widgets, search providers, importers, publishers and export formats.</li>
+    <li><code>ui:css</code> enables manifest styles, theme tokens and <code>api.ui.injectCSS</code>.</li>
+    <li><code>database</code> grants isolated SQLite access through <code>api.db</code>.</li>
+    <li><code>runtime:go</code> allows sandboxed Go scripts and packaged Go tools for headless MCP.</li>
+    <li><code>runtime:python</code> and <code>runtime:r</code> grant native script execution separately for each managed runtime.</li>
+    <li><code>storage</code> accesses the plugin’s settings, JSON storage, files and secrets.</li>
+    <li><code>network</code> enables outbound HTTP, streams, WebSockets and OAuth. <code>downloadToData</code> also needs <code>storage</code>.</li>
+    <li><code>ai:tools</code> registers tools, inline actions, chat commands, context providers and message actions. <code>ai:hooks</code> registers <code>ai:*</code> actions and filters.</li>
+    <li><code>ai:provider</code> receives prompts, history, attachments and tool results for runs using that provider. <code>voice:provider</code> receives audio during dictation with that provider selected.</li>
+  </ul>
+  <p>Jobs, non-AI hooks and <code>api.voice.getState()</code> need no permission. This includes hooks that receive document text or transcripts. User-triggered slash commands can call <code>context.insert</code> and selection actions can call <code>context.replace</code> without <code>editor:write</code>.</p>
+</section>
+
+<section id="interface">
+  <h2>UI registration</h2>
+  <p id="sidebar">Use <code>ui:chrome</code> to add controls. Choose a panel for a companion tool, a document view for another way to read the current file, or a workspace tab for a separate activity.</p>
+  <p>For example, enable Reading Time &amp; Stats and click the reading time in the status bar. Its <code>registerStatusItem</code> handler toggles the panel. Edzet supplies the sidebar header and close button. The plugin renders the estimate and counts below them.</p>
+  <a class="example" href="/img/plugins/sidebar.png"><img src="/img/plugins/sidebar.png" width="399" height="260" loading="lazy" alt="Reading Stats sidebar showing 2 min read above a grid of words, characters, paragraphs and sentences."></a>
+  <ul>
+    <li><code>api.ui.registerPanel</code> returns a handle with <code>show()</code>, <code>hide()</code>, <code>toggle()</code> and <code>dispose()</code>. Right panels share the sidebar with Chat. Set <code>defaultSide: "left"</code> to dock beside Files.</li>
+    <li><code>registerDocumentView</code> uses <code>mode: "split"</code> or <code>"replace"</code>. Use <code>modes</code> to offer a view in Slides or Sheets. <code>registerWorkspaceTab</code> adds a tab, <code>registerPage</code> opens a page without a tab and <code>registerSettingsTab</code> adds a custom Settings page.</li>
+    <li>For smaller controls, use <code>registerMastheadButton</code>, <code>registerSelectionAction</code>, <code>registerContextMenuItem</code>, <code>registerSidebarBadge</code> or <code>registerStatusItem</code>. A status item can take the word count’s place with <code>replacesCoreSlot: "document-stats"</code>.</li>
+  </ul>
+  <p>Keep private files in <code>api.data</code>. Declare <a href="#formats">custom formats</a> for user files that belong in the vault. Render into the supplied container and return a cleanup function for listeners. With <code>ui:css</code>, use <code>api.ui.injectCSS(css, { scope: true })</code> for plugin content. Edzet drops stylesheets that target its own controls.</p>
+
+  <h3 id="dialogs">Ask for a choice</h3>
+  <p id="picker">The command calls <code>showQuickPick</code> with two headings. Edzet supplies search and keyboard navigation. Canceling returns <code>null</code> and ends the command.</p>
+  <a class="example" href="/img/plugins/picker.png"><img src="/img/plugins/picker.png" width="620" height="182" loading="lazy" alt="Choose a heading dialog with Introduction highlighted above Conclusion."></a>
+  <p>Choose <strong>Introduction</strong> to open the preview. Edzet supplies the frame and title. The plugin renders the heading and wires <strong>Done</strong> to the supplied <code>close</code> function.</p>
+  <a class="example" href="/img/plugins/preview.png"><img src="/img/plugins/preview.png" width="620" height="140" loading="lazy" alt="Heading preview with the selected Introduction heading and a Done button."></a>
+  <p>Use this as <code>index.js</code> with just <code>ui:chrome</code>. Run <strong>Preview a heading</strong> from the command palette. The preview leaves the document unchanged.</p>
+  <pre><code>export function activate(api) {
+  api.commands.registerCommand({
+    id: "preview-heading",
+    name: "Preview a heading",
+    run: () =&gt; preview(api.ui)
+  })
+}
+
+async function preview(ui) {
+  const choices = [
+    { id: "intro", label: "Introduction" },
+    { id: "end", label: "Conclusion" }
+  ]
+  const item = await ui.showQuickPick(
+    choices, { title: "Choose a heading" }
+  )
+  if (!item) return
+
+  ui.openModal({
+    title: "Heading preview",
+    render(container, close) {
+      const heading =
+        document.createElement("h2")
+      heading.textContent = item.label
+      const done =
+        document.createElement("button")
+      done.textContent = "Done"
+      done.onclick = close
+      container.append(heading, done)
+    }
+  })
+}</code></pre>
+  <p><code>showQuickPick</code> searches the first 500 items and returns the selection or <code>null</code>. <code>openModal</code> returns a handle with <code>close()</code>. Opening another dialog of the same type dismisses the previous one.</p>
+  <h3 id="confirm">Confirm an action</h3>
+  <p>Before a destructive action, await <code>api.ui.confirm({ title: "Remove draft?", confirmLabel: "Remove", danger: true })</code>. Proceed only on <code>true</code>. Use <code>api.ui.notify("Draft removed")</code> for a brief message after success.</p>
+  <a class="example" href="/img/plugins/confirm.png"><img src="/img/plugins/confirm.png" width="620" height="136" loading="lazy" alt="Remove draft? Edzet shows Cancel and Remove. Only Remove returns true."></a>
+</section>
+
+<section id="api">
+  <h2>API and hooks</h2>
+  <p><code>api.plugin</code> identifies the running plugin. Use <code>api.hooks.addAction</code> to observe events and <code>addFilter</code> to return a value for the next handler. Lower priorities run first, starting with the earliest registration for ties. The default priority is 10.</p>
+  <p>To test a filter, replace <code>index.js</code> with this module and reload. The rendered Markdown expands <code>[[product]]</code> while the source stays unchanged. Keep rendering filters synchronous.</p>
+  <pre><code>export function activate(api) {
+  const key = "[[product]]"
+  api.hooks.addFilter(
+    "markdown:beforeRender",
+    text =&gt; text.replaceAll(key, "Edzet")
+  )
+}</code></pre>
+  <pre aria-label="HTML and PDF export flow">Markdown → markdown:beforeRender
+  → Static block rendering
+  → markdown:afterRender → Sanitize
+  → html:css and html:head
+  → Export sanitization → HTML or PDF</pre>
+  <ul>
+    <li><strong>Writing.</strong> Read <code>api.editor.getSelection()</code> or call <code>replaceSelection</code>. Check for <code>false</code> during an AI edit lock. Add slash commands with <code>api.commands.registerSlashCommand</code>. Use <code>registerBlockProcessor</code> on the editor for live fenced blocks and supply <code>renderStatic</code> for exports.</li>
+    <li><strong>Slides and Sheets.</strong> Use <code>api.slides.getSlides</code>, <code>updateSlide</code> and <code>setDesign</code> for presentations. Use <code>api.sheets.readRange</code> and <code>setCellValues</code> for cells.</li>
+    <li><strong>Vault.</strong> Find and edit documents through <code>api.workspace</code>. Query <code>api.index</code>, <code>api.links</code>, <code>api.tags</code> and <code>api.tasks</code> for read-only results. Add palette matches with <code>api.search.registerProvider</code>. Store document metadata under <code>meta.&lt;plugin-id&gt;</code> with <code>api.document.setMeta</code>.</li>
+    <li><strong>Publishing.</strong> Register importers and publishers with <code>api.io</code> or add a format with <code>api.ui.registerExportFormat</code>. A filter on <code>export:before</code> can return <code>false</code> to cancel. Markdown and DOCX skip the HTML stages.</li>
+    <li><strong>Content.</strong> Ship templates in <code>templates/</code>, skills in <code>skills/&lt;name&gt;/SKILL.md</code> and JSON slide packs under <code>decks/themes</code>, <code>decks/layouts</code> or <code>decks/starters</code>. Manifest <code>documentKinds</code> define subtypes of Markdown documents.</li>
+    <li><strong>AI tools.</strong> Use <code>api.ai.registerTool</code> for model calls, <code>registerContextProvider</code> for context or <code>registerInlineAction</code> for a writer’s selection. For standalone <code>edzet mcp</code>, declare <code>headlessTools</code> with a supported handler such as <code>word_count</code>, <a href="#runtimes">sandboxed Go</a> or a bounded <code>wasm</code> module. Desktop JavaScript does not run there.</li>
+  </ul>
+  <p>See the <a href="https://github.com/fauzaanu/edzet/blob/main/docs/PLUGINS.md#hooks-44">hook reference</a> for document, vault, export, AI and dictation events and their payloads.</p>
+</section>
+
+<section id="chat">
+  <h2>Chat skills and tools</h2>
+  <p>For standalone skills, open Settings → Skills. Write in Skill Writer, save a draft with Export → Save as Skill, or use Discover to browse Work Essentials and search skills.sh.</p>
+  <p>Ship instructions in <code>skills/&lt;name&gt;/SKILL.md</code>. In Chat Skills, <strong>Manual</strong> sends the checked skills with the prompt. <strong>Auto</strong> lets the model read enabled skills on demand.</p>
+  <a class="example" href="/img/plugins/skills.png"><img src="/img/plugins/skills.png" width="361" height="224" loading="lazy" alt="Chat Skills in Manual mode with writing-assistant selected and two design skills unchecked."></a>
+  <p>For example, select <code>writing-assistant</code> to guide how Chat edits a draft. To measure the draft, enable Reading Time &amp; Stats and ask Chat how long it takes to read. When the model calls <code>reading_stats</code>, Chat shows the tool call in the conversation.</p>
+  <a class="example" href="/img/plugins/tool.png"><img src="/img/plugins/tool.png" width="399" height="28" loading="lazy" alt="Completed MCP call to edzet_plugin_reading-stats__reading_stats in Chat."></a>
+  <p>Register executable tools with <code>api.ai.registerTool</code> and declare <code>ai:tools</code>. Edzet exposes the tool over MCP as <code>edzet_plugin_&lt;id&gt;__&lt;name&gt;</code>. Selecting a skill does not run a tool or grant permissions.</p>
+</section>
+
+<section id="data">
+  <h2>Storage and network</h2>
+  <ul>
+    <li>Read schema values with <code>api.settings.get</code>. Save JSON state with <code>api.storage.patch</code>. Use <code>api.data</code> for text, bytes or streams. Choose global scope for shared models (4 GiB) or vault scope for project files (512 MiB).</li>
+    <li>Keep keys in <code>api.secrets</code> using OS secure storage. Never log them or put them in a manifest. Use <code>api.oauth.authorize</code> for browser sign-in with PKCE. Keep service endpoints global so a vault cannot redirect credentials.</li>
+    <li>Use <code>api.net.request</code> for responses up to 32 MiB, <code>stream</code> for larger bodies or events and <code>connectWebSocket</code> for sockets. Pin downloads with <code>downloadToData</code> and <code>expectedSha256</code>. Defaults allow 120 requests per minute, six concurrent requests and four sockets.</li>
+    <li>Schedule with <code>api.jobs.once</code> or <code>every</code> (minimum five seconds, eight schedules). Up to three jobs can run concurrently for 30 minutes each.</li>
+  </ul>
+  <p>The storage grant excludes databases. Use the separate <a href="#database">database API</a> for SQL. Go checks access to each plugin’s storage and reserves its <code>db/</code> directory. The retired <code>isolation</code> field offers no sandbox. Read the <a href="https://github.com/fauzaanu/edzet/blob/main/docs/PLUGIN_SECURITY.md">security model</a> before distributing a plugin.</p>
+</section>
+
+<section id="providers">
+  <h2>AI and voice providers</h2>
+  <p>Register providers in <code>activate(api)</code>. A plugin can register up to four AI and four voice providers. Give each a <code>name</code> and an <code>id</code> matching <code>^[a-z][a-z0-9-]{0,31}$</code>. The AI provider ID <code>openrouter</code> is reserved. Add <code>network</code> for remote requests and <code>storage</code> for keys or downloaded models.</p>
+  <h3 id="ai-provider">Chat, inline actions and images</h3>
+  <p>Declare <code>ai:provider</code> and call <code>api.ai.registerProvider</code> with <code>id</code>, <code>name</code>, <code>defaultModel</code> and these async methods.</p>
+  <ul>
+    <li><code>status()</code> returns <code>{ configured, message? }</code>. <code>listModels()</code> returns up to 2,000 entries with <code>id</code> and <code>label</code>. Set <code>tools: false</code> for models that cannot call tools. Chat requires tool support.</li>
+    <li><code>run(request, ctx)</code> receives the system prompt, user prompt, history, attachments, model and allowed tools. Stream reply text with <code>ctx.emitText(delta)</code>. Use <code>await ctx.callTool(name, args)</code> only for tools in <code>request.tools</code>. Inline runs are read-only. Honor <code>ctx.signal</code> and throw a safe error on failure.</li>
+    <li>Optionally implement <code>quota()</code> and <code>generateImage(request, ctx)</code>. Mark image models with <code>image: true</code> and return <code>{ mime, data }</code> with base64 PNG, JPEG or WebP data.</li>
+  </ul>
+  <p>Edzet starts the run. Registration gives the provider access to content sent to it, including tool results. It cannot start a chat or invoke a local AI CLI.</p>
+  <h3 id="voice-provider">Dictation</h3>
+  <p>Declare <code>voice:provider</code> and call <code>api.voice.registerProvider</code>. Edzet controls the microphone and sends audio to the selected provider only during user-initiated dictation. Use <code>status()</code> to report readiness and optional <code>prepare(ctx)</code> for setup. Return <code>true</code> from setup to continue.</p>
+  <p>To test the path locally, use this as <code>index.js</code> with only <code>voice:provider</code>. Select Duration test, dictate briefly and stop. The active input receives the recording length. This example does no speech recognition or upload.</p>
+  <pre><code>export function activate(api) {
+  api.voice.registerProvider({
+    id: 'duration',
+    name: 'Duration test',
+    local: true,
+    status: () =&gt; ({ ready: true }),
+    async transcribe(audio) {
+      const ms = audio.durationMs
+      const s = (ms / 1000).toFixed(1)
+      return { text: s + ' seconds' }
+    }
+  })
+}</code></pre>
+  <p>For batch recognition, decode <code>audio.pcm</code> (mono 16 kHz Float32 samples) or send <code>audio.toWav()</code> to your service in <code>transcribe(audio, options, ctx)</code>. Return <code>{ text }</code>. For streaming, Edzet prefers <code>startSession(options, ctx)</code> when present. Return a session with <code>pushAudio(chunk)</code> and <code>finish()</code>. Return only text still pending after <code>ctx.emitFinal(text)</code> in the final result. Close resources on <code>abort()</code> and cancellation. Dictation never submits a chat message.</p>
+</section>
+
+<section id="bundled">
+  <h2>Bundled plugins</h2>
+  <p>Inspect their files in Plugins Studio. You can disable bundled plugins, but you cannot remove them or edit them in place.</p>
+  <h3 id="default-plugins">Enabled by default</h3>
+  <ul>
+    <li><code>browser</code> adds Chromium tabs, page annotations and AI browsing tools. Install the engine on demand. The embedded browser is a built-in integration.</li>
+    <li><code>html-design</code> adds HTML preview, CSS editing, designed exports and the <code>document-designer</code> skill.</li>
+    <li><code>slide-design</code> adds deck themes, layouts, starters and the <code>presentation-designer</code> skill.</li>
+    <li><code>design-studio</code> guides the creation of editable social graphics and posters on a single artboard.</li>
+    <li><code>moodboard-designer</code> guides visual research and moodboards on Canvas.</li>
+    <li><code>dhivehi-thaana</code> teaches the AI to write Dhivehi in Thaana.</li>
+    <li><code>plugin-builder</code> supplies a skill for building plugins and AI tools.</li>
+    <li><code>workspace-organizer</code> supplies a skill for organizing folders, documents and media.</li>
+    <li><code>writing-assistant</code> supplies a skill for editing while preserving language and voice.</li>
+    <li><code>writing-styles</code> guides tone and Dhivehi register.</li>
+    <li><code>openrouter</code> provides chat, inline actions, images, model discovery and quota reporting.</li>
+    <li><code>openrouter-voice</code> sends dictation to cloud speech or audio models, including models that support Dhivehi. Configure its API key separately from OpenRouter chat.</li>
+    <li><code>whisper-voice</code> transcribes offline after a model download. Its Whisper models do not support Dhivehi.</li>
+  </ul>
+  <h3 id="optional-plugins">Off by default</h3>
+  <ul>
+    <li><code>callouts</code> renders marked blockquotes as cards and adds <code>/callout</code>, <code>/tip</code> and <code>/warning</code>.</li>
+    <li><code>editorial-theme</code> adds serif typography and matching publication CSS.</li>
+    <li><code>read-aloud</code> reads English text aloud offline after a Kokoro download. It skips Thaana text.</li>
+    <li><code>reading-stats</code> adds live counts, a Stats panel, <code>/stats</code> and the <code>reading_stats</code> AI tool.</li>
+    <li><code>toc-generator</code> builds a Markdown contents list with <code>/toc</code> or the <code>generate_toc</code> AI tool.</li>
+  </ul>
+</section>
+
+<section id="publish">
+  <h2>Publish and update</h2>
+  <p>Test in a disposable vault first. Check an empty document, a locked editor, cancellation and offline use. Inspect registrations and diagnostics in Plugins Studio. Try a clean install from the exact files you plan to share.</p>
+  <ol>
+    <li>Create an empty public GitHub repository for the plugin. Put the manifest at the repository root. Include built JavaScript, assets, a license and a README describing access, data sent off-device, setup and a test command. Exclude credentials, local data and dependencies you bundled.</li>
+    <li>For the two-file example, run these commands inside its folder after adding <code>README.md</code> and <code>LICENSE</code>. Replace <code>YOUR-ACCOUNT</code> with your GitHub account. Review the staged files before committing.</li>
+  </ol>
+  <pre><code>git init -b main
+git add edzet-plugin.json index.js
+git add README.md LICENSE
+git diff --cached
+git commit -m "Add Hello Edzet plugin"
+owner=YOUR-ACCOUNT
+repo=https://github.com/$owner
+git remote add origin \
+  "$repo/hello-edzet.git"
+git push -u origin main</code></pre>
+  <p>Share <code>YOUR-ACCOUNT/hello-edzet</code>. With Git installed, open <strong>Plugins</strong>, choose <strong>Install GitHub</strong>, enter the repository or its HTTPS URL and optionally a branch or tag. Install, review and enable. Remove the linked local copy first if its ID conflicts.</p>
+  <p>For updates, keep the ID, increment <code>version</code>, rebuild and publish the changed files. Users choose <strong>Update</strong> to preview commits and changed files before applying. Use <strong>Pin ref</strong> to follow a chosen branch or stay on a tag. A tag stays on that version until you change the ref. Local folders use <strong>Reload</strong>.</p>
+</section>
+
+<section id="help">
+  <h2>Troubleshooting</h2>
+  <dl>
+    <dt>Installation fails</dt>
+    <dd>Check JSON syntax, the root folder, filename case and duplicate IDs. For GitHub, use the repository URL without a tree path and put the branch or tag in the ref field.</dd>
+    <dt>The command is missing</dt>
+    <dd>Check the vault override, dependencies and minimum Edzet version. Look for import or activation errors in the inspector. Reload after saving the compiled entry.</dd>
+    <dt>A call is denied</dt>
+    <dd>Match the method to its permission, reload and review access again. After a reload, use the new API instance. A write may also fail while AI holds the edit lock.</dd>
+    <dt>Edzet repeatedly fails to start</dt>
+    <dd>Safe Mode pauses third-party plugins after two unhealthy starts. Disable the suspect plugin before leaving Safe Mode. Removing a plugin can delete its managed files, global data and secrets. Vault data and document metadata may remain.</dd>
+  </dl>
+  <p>For working implementations, browse <a href="https://github.com/fauzaanu/edzet/tree/main/internal/plugins/bundled">the bundled source</a>.</p>
+  <a href="#top">Back to top</a>
+</section>
+  </article>
+  </div>
+</main>
+<footer>
+  <div class="wrap">
+    <a class="mark" href="/"><img src="/img/edzet-icon.png" width="22" height="22" loading="lazy" alt="">Edzet</a>
+    <div class="links">
+      <a href="https://github.com/fauzaanu/edzet/blob/main/docs/PLUGINS.md">API reference</a>
+      <a href="https://github.com/fauzaanu/edzet/blob/main/docs/PLUGIN_SECURITY.md">Plugin security</a>
+      <a href="https://github.com/fauzaanu/edzet">GitHub</a>
+    </div>
+  </div>
+</footer>
+</body>
+</html>

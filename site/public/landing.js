@@ -54,30 +54,6 @@ for (const tab of tabs) {
 tabList.hidden = false
 selectBenchmark(tabs[0])
 
-// Lazy-load below-the-fold video posters so they never compete with the hero LCP image.
-const deferredVideos = [...document.querySelectorAll('video[data-poster]')]
-if (deferredVideos.length) {
-  const applyPoster = video => {
-    const src = video.getAttribute('data-poster')
-    if (src) {
-      video.poster = src
-      video.removeAttribute('data-poster')
-    }
-  }
-  if ('IntersectionObserver' in window) {
-    const posterObserver = new IntersectionObserver(entries => {
-      for (const entry of entries) {
-        if (!entry.isIntersecting) continue
-        applyPoster(entry.target)
-        posterObserver.unobserve(entry.target)
-      }
-    }, { rootMargin: '300px 0px' })
-    for (const video of deferredVideos) posterObserver.observe(video)
-  } else {
-    for (const video of deferredVideos) applyPoster(video)
-  }
-}
-
 // Pause hero wave gradients when scrolled offscreen or when the tab is hidden.
 const tide = document.querySelector('.tide')
 if (tide) {
