@@ -65,7 +65,7 @@
   import { updates } from './lib/updater/updates.svelte'
   import { isPluginMode, kindInMode, modeForKind, workspaceMode, type WorkspaceMode } from './lib/stores/mode.svelte'
   import { BROWSER_WORKSPACE_MODE, isBrowserKind, lastOpened, pickForMode, rememberOpened } from './lib/modeOpen'
-  import { connectAppearance, leavesStudioView, modeChange, studioViewTitle, toggleStudioView, type SettingsSection, type StudioViewId } from './lib/studioView'
+  import { connectAppearance, connectSkills, leavesStudioView, modeChange, studioViewTitle, toggleStudioView, type SettingsSection, type StudioViewId } from './lib/studioView'
 
   layout.enableDictionaryRail()
   /** The rail and sidebar header label for a right-side panel. */
@@ -552,7 +552,7 @@
   const dictionaryPanel = lazy(() => import('./lib/components/DictionaryPanel.svelte'))
   const commandPalette = lazy(() => import('./lib/components/CommandPalette.svelte'))
   const pageStyles = lazy(() => import('./lib/modals/PageStyles.svelte'))
-  let settingsPanel = $state<{ revealAppearance(control: string): Promise<void> }>()
+  let settingsPanel = $state<{ revealAppearance(control: string): Promise<void>; revealSkills(name?: string): Promise<void> }>()
   // An agent can inspect several controls before requesting the underlying workspace.
   let beforeAppearance: { view: StudioViewId | null; section: SettingsSection } | undefined
   function showAppearance() {
@@ -561,6 +561,14 @@
     }
     openSettings('appearance')
   }
+
+  onMount(() => connectSkills(async name => {
+    await settingsView.load()
+    if (chatOverlay && chatOpen) layout.rightOpen = false
+    openSettings('skills')
+    await tick()
+    await settingsPanel?.revealSkills(name)
+  }))
 
   onMount(() => connectAppearance({
     async open(control) {

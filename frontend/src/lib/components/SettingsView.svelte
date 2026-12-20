@@ -95,6 +95,12 @@
     await appearancePanel?.reveal(control)
   }
 
+  export async function revealSkills(name?: string) {
+    section = 'skills'
+    await tick()
+    await skillsPanel.reveal(name)
+  }
+
   function navKey(event: KeyboardEvent) {
     if (event.isComposing || event.defaultPrevented) return
     const next = settingsNavTarget(sections, section, event.key, compact)
@@ -154,7 +160,7 @@
     <div class="settings-pane" bind:this={pane} role={useSelect ? 'region' : 'tabpanel'} id={uid + '-panel'}
       aria-label={useSelect ? sections.find(item => item.id === section)?.label : undefined}
       aria-labelledby={useSelect ? undefined : uid + '-tab-' + section} tabindex="-1">
-      <div class="inner">
+      <div class="inner" class:skills={section === 'skills'}>
         {#if section === 'appearance'}
           <SettingsHeading title="Appearance" />
           <AppearanceSection bind:this={appearancePanel} onscrolltop={scrollTop} />
@@ -277,6 +283,7 @@
     background: var(--frame);
   }
   .inner { padding-block: 18px 40px; max-inline-size: 880px; margin-inline: auto; container: preferences / inline-size; }
+  .inner.skills { max-inline-size: 1200px; }
   h3 { margin-block: 20px 8px; font-size: 14px; font-weight: 600; }
   .helper { margin-block: 0 14px; color: var(--muted); font-size: var(--fs-13); line-height: 1.5; }
   .type-sample {

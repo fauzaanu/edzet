@@ -90,4 +90,19 @@ test('Settings keeps the requested plugin and tab, follows Appearance, and dismi
   await search.press('Escape')
   await page.locator('.settings-view').waitFor({ state: 'detached' })
   assert.equal(await page.evaluate(() => document.activeElement.id), 'settings-toggle')
+
+  // The compact composer can cover Settings. Navigation must reveal the
+  // marketplace and leave the Chat session mounted behind the closed rail.
+  await page.setViewportSize({ width: 640, height: 800 })
+  await page.locator('.chat-sidebar.overlay').waitFor({ state: 'attached' })
+  const chat = page.locator('#chat-toggle')
+  if (await chat.getAttribute('aria-pressed') !== 'true') await chat.click()
+  await page.locator('.chat-sidebar.open.overlay').waitFor()
+  await page.locator('.options-trigger, .skills-trigger').first().click()
+  await page.getByRole('button', { name: 'Manage & Discover Skills' }).click()
+  await page.getByRole('heading', { name: 'Discover Skills' }).waitFor()
+  assert.equal(await page.locator('.chat-sidebar.open.overlay').count(), 0)
+  if (process.env.EDZET_SKILL_SCREENSHOTS) {
+    await page.screenshot({ path: resolve('../agentdocs/issue-153/compact-navigation.png'), animations: 'disabled' })
+  }
 })

@@ -110,7 +110,7 @@ func listBundledCompanionFiles(dirFS fs.FS) []SkillFile {
 	return files
 }
 
-func (s *bundledSet) readCompanion(name, relPath string) (string, error) {
+func (s *bundledSet) readCompanion(name, relPath string, limit int64) (string, error) {
 	item, ok := s.byName[name]
 	if !ok {
 		return "", failure(modelErrNotFound(), "skill not found")
@@ -127,16 +127,15 @@ func (s *bundledSet) readCompanion(name, relPath string) (string, error) {
 	if err != nil || !info.Mode().IsRegular() {
 		return "", invalid("skill file is not a regular file")
 	}
-	if info.Size() > MaxFileBytes {
-		return "", invalid("skill file exceeds 256 KiB")
+	if info.Size() > limit {
+		return "", invalid("skill file exceeds size limit")
 	}
-	data, err := io.ReadAll(io.LimitReader(f, MaxFileBytes+1))
+	data, err := io.ReadAll(io.LimitReader(f, limit+1))
 	if err != nil {
 		return "", err
 	}
-	text := string(data)
-	if err := validateTextContent(text, "skill file"); err != nil {
-		return "", err
+	if int64(len(data)) > limit {
+		return "", invalid("skill file exceeds size limit")
 	}
-	return text, nil
+	return string(data), nil
 }

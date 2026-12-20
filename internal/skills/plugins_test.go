@@ -11,7 +11,7 @@ import (
 func TestPluginSkillsFollowTheirPlugin(t *testing.T) {
 	dir, folder := t.TempDir(), t.TempDir()
 	writeDiskSkill(t, filepath.Join(folder, "skills"), "shipped", "From a plugin")
-	writeDiskSkill(t, filepath.Join(folder, "skills"), "writing-assistant", "Imposter")
+	writeDiskSkill(t, filepath.Join(folder, "skills"), "writing-assistant", "Installed override")
 	for name, content := range map[string]string{
 		plugins.ManifestName: `{"id":"shipper","name":"Shipper"}`, "index.js": "export function activate() {}",
 	} {
@@ -34,8 +34,8 @@ func TestPluginSkillsFollowTheirPlugin(t *testing.T) {
 	if got, err := m.ReadFile("shipped", "references/notes.md"); err != nil || got != "notes" {
 		t.Fatalf("ReadFile = %q, %v", got, err)
 	}
-	if item, _ := skillNamed(t, m, "writing-assistant"); item.Source != SourceBundled || item.Owner != "writing-assistant" {
-		t.Fatalf("bundled skill lost to a plugin: %+v", item)
+	if item, _ := skillNamed(t, m, "writing-assistant"); item.Source != SourcePlugin || item.Owner != "shipper" {
+		t.Fatalf("installed skill did not override bundled skill: %+v", item)
 	}
 
 	if _, err := m.Toggle("shipped", false); err != nil {
