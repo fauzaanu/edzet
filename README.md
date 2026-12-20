@@ -15,34 +15,28 @@
 
 ## Workspace
 
-In this example, a summit has 320 bookings and 80 seats left. The team checks access at the venue, forecasts revenue and presents a bilingual launch plan. One project chat follows the work across files. Review individual edits or restore an earlier version.
+One project folder and one AI chat across every file type. Review every edit inline or restore an earlier version.
 
-| Open a screenshot | What you can do |
+| Tool | Highlights |
 | --- | --- |
-| [Documents](site/public/img/ui/docs.png) | Write Markdown with automatic paragraph direction and separate fonts for Dhivehi Thaana and English. Style the page with HTML Design and export PDF, DOCX or HTML. |
-| [Design & social graphics](site/public/img/ui/design.png) | Build a poster or social post on one artboard. Resize the Layers panel, mask images and apply duotone or three-way color grading. [Split Layers](site/public/img/ui/split.png) turns an image into editable cutouts through OpenRouter. |
-| [Canvas](site/public/img/ui/canvas.png) | Plan the launch on an infinite board. Connect rich notes, browser clippings, documents, live sheet charts and media. Export the whole board as PDF, PNG or JPEG. |
-| [Spreadsheets](site/public/img/ui/sheets.png) | Use 217 spreadsheet functions and 26 chart types across 13 families. Trace revenue through a [Sankey diagram](site/public/img/ui/sankey.png) and repeat analyses with sandboxed `=GO` or managed `=PYTHON` and `=R` formulas. |
-| [Presentations](site/public/img/ui/slides.png) | Choose a deck pack, edit bilingual slides with Design System v2 and export PPTX or PDF. |
-| [Browser & AI Studio](site/public/img/ui/browser.png) | Compare sources beside a draft and ask chat to bring findings into the project. Connect Claude Code, Codex, Antigravity or OpenRouter. |
+| [Documents](site/public/img/ui/docs.png) | Markdown with automatic RTL/LTR direction and separate Dhivehi Thaana and English fonts. Style pages with HTML Design and export PDF, DOCX or HTML. |
+| [Design & social graphics](site/public/img/ui/design.png) | Artboards, resizable layers, masks, duotone and three-way color grading. [Split Layers](site/public/img/ui/split.png) turns images into editable cutout layers via OpenRouter. |
+| [Canvas](site/public/img/ui/canvas.png) | Infinite board connecting rich notes, browser clippings, documents, live sheet charts and media. Export to PDF, PNG or JPEG. |
+| [Spreadsheets](site/public/img/ui/sheets.png) | 217 functions, 26 chart types (including [Sankey diagrams](site/public/img/ui/sankey.png)) and sandboxed `=GO` or managed `=PYTHON` and `=R` formulas. |
+| [Presentations](site/public/img/ui/slides.png) | Bilingual slides with curated deck packs, Design System v2 and PPTX or PDF export. |
+| [Browser & AI Studio](site/public/img/ui/browser.png) | Research beside your draft and bring findings straight into the project with Claude Code, Codex, Antigravity or OpenRouter. |
 
-[Voice Input and Usage](site/public/img/ui/voice-usage.png) let you dictate a draft in Chat and check provider limits, reset times and credits in Projects. On a paired phone, [Edzet Remote for Android](site/public/img/ui/remote-android.png) (experimental) shows the same project’s launch board and live chart.
+[Voice Input & Usage](site/public/img/ui/voice-usage.png) add offline or Dhivehi voice dictation in Chat alongside live provider limits and credit balances. [Edzet Remote for Android](site/public/img/ui/remote-android.png) (experimental) pairs with your desktop workspace over your network.
 
-### Skills and full-screen Settings
+### Skills
 
-Open **Settings → Skills** to write reusable instructions in [Skill Writer](site/public/img/ui/writer.png). You can also turn a Markdown draft into a standalone skill with **Export → Save as Skill**. These skills work across projects without a plugin.
-
-In [Discover Skills](site/public/img/ui/skills.png), browse ten Work Essentials offline or search skills.sh online. Review third-party instructions and supporting files before installing them.
+Create reusable instructions in [Skill Writer](site/public/img/ui/writer.png), save any document as a standalone skill, or browse offline Work Essentials and `skills.sh` in [Discover Skills](site/public/img/ui/skills.png).
 
 ## Plugins 3.0
 
-- Declare `fileFormats` and register a full-canvas editor for a custom vault file.
-- Store a searchable index in an isolated per-plugin SQLite database with `api.db`. Edzet’s core database stays private.
-- Run sandboxed Go or managed Python and R through `api.runtime`. Package a Go script as a headless MCP tool with `handler: "go"`.
+Extend Edzet with custom vault file formats, full-canvas editors, isolated per-plugin SQLite databases and sandboxed Go or managed Python and R runtimes. [Plugins Studio](site/public/img/ui/plugins.png) lets you review code and permissions before enabling any third-party plugin.
 
-[Plugins Studio](site/public/img/ui/plugins.png) shows the code and requested permissions before you enable a third-party plugin. Go enforces access to protected APIs. Enabled plugins share Edzet’s webview, and native Python and R scripts run with your operating system permissions. Enable only code you trust.
-
-[Build your first plugin](https://edzet.com/plugins.html) · [API and 18 permissions](docs/PLUGINS.md) · [Security and trust](docs/PLUGIN_SECURITY.md)
+[Plugin guide](https://edzet.com/plugins.html) · [API & permissions](docs/PLUGINS.md) · [Security & trust](docs/PLUGIN_SECURITY.md)
 
 ## Get started
 
