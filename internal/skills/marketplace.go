@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha1" // Git blob object IDs in the Trees API.
 	"crypto/sha256"
+	"embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -23,6 +24,8 @@ import (
 )
 
 const (
+	essentialsID   = "edzet-work-essentials"
+	directoryID    = "skills-sh"
 	registryFile   = "skills-registries.json"
 	cacheFile      = "skills-registry-cache.json"
 	maxCacheBytes  = 64 << 20
@@ -33,6 +36,7 @@ const (
 
 type Registry struct {
 	ID      string `json:"id"`
+	Kind    string `json:"kind"`
 	Label   string `json:"label"`
 	Repo    string `json:"repo"`
 	Ref     string `json:"ref"`
@@ -41,6 +45,10 @@ type Registry struct {
 }
 
 type RemoteSkill struct {
+	Kind            string `json:"kind"`
+	Title           string `json:"title,omitempty"`
+	Category        string `json:"category,omitempty"`
+	Installs        int    `json:"installs,omitempty"`
 	Name            string `json:"name"`
 	Description     string `json:"description"`
 	Repo            string `json:"repo"`
@@ -64,21 +72,54 @@ type RemotePreview struct {
 }
 
 // Production endpoints are constants, never registry input. Tests inject
-// an HTTPS server and its client. Only local JSON access takes the mutex.
+// an HTTPS server and its client. No network calls hold the mutex.
 type Marketplace struct {
-	manager  *Manager
-	client   *http.Client
-	api, raw string
-	mu       sync.Mutex
+	manager             *Manager
+	client              *http.Client
+	api, raw, directory string
+	searches            []directorySearch
+	directoryRefresh    time.Time
+	mu                  sync.Mutex
 }
 
 func NewMarketplace(m *Manager) *Marketplace {
-	return &Marketplace{manager: m, client: &http.Client{Timeout: 15 * time.Second}, api: "https://api.github.com", raw: "https://raw.githubusercontent.com"}
+	return &Marketplace{manager: m, client: &http.Client{Timeout: 15 * time.Second}, api: "https://api.github.com", raw: "https://raw.githubusercontent.com", directory: "https://skills.sh"}
 }
 
 var curated = []Registry{
-	{ID: "anthropics/skills", Repo: "anthropics/skills", Label: "Anthropic Agent Skills", Ref: "HEAD", Curated: true},
-	{ID: "vercel-labs/agent-skills", Repo: "vercel-labs/agent-skills", Label: "Vercel Agent Skills", Ref: "HEAD", Curated: true},
+	{ID: essentialsID, Repo: essentialsID, Kind: "curated", Label: "Work Essentials · Curated for Edzet", Curated: true},
+	{ID: directoryID, Kind: "directory", Label: "Public Directory · skills.sh Search", Curated: true},
+	githubRegistry("anthropics/knowledge-work-plugins", "Knowledge Work Skills"),
+	githubRegistry("claude-office-skills/skills", "Office & Business Skills"),
+	githubRegistry("Imbad0202/academic-research-skills", "Academic Research Skills"),
+	githubRegistry("Master-cai/Research-Paper-Writing-Skills", "Research Writing Skills"),
+	githubRegistry("K-Dense-AI/scientific-agent-skills", "Scientific & Quantitative Skills"),
+}
+
+func githubRegistry(repo, label string) Registry {
+	return Registry{ID: repo, Repo: repo, Label: label, Ref: "HEAD", Curated: true, Kind: "github"}
+}
+
+// Embedded independently of the enabled skills. Only an explicit install
+// publishes one of these documents to the user's global skills directory.
+//
+//go:embed essentials/*.md
+var essentials embed.FS
+
+func workEssentials() (cachedCatalog, error) {
+	cat := cachedCatalog{Registry: curated[0]}
+	for _, name := range []string{
+		"language-fundamentals", "web-research-methodology", "executive-briefs",
+		"meeting-notes-actions", "spreadsheet-modeling", "data-storytelling",
+		"presentation-storytelling", "editorial-copyediting", "academic-literature-review", "project-proposals",
+	} {
+		data, err := essentials.ReadFile("essentials/" + name + ".md")
+		if err != nil {
+			return cachedCatalog{}, err
+		}
+		cat.Entries = append(cat.Entries, newCatalogEntry(name+"/"+DefaultFilename, string(data), nil))
+	}
+	return cat, nil
 }
 
 var repoPattern = regexp.MustCompile(`^[a-zA-Z0-9]([a-zA-Z0-9-]{0,37}[a-zA-Z0-9])?/[a-zA-Z0-9_.-]{1,100}$`)
@@ -130,7 +171,7 @@ func parseRegistry(spec, label string) (Registry, error) {
 	if len(label) > 160 || strings.ContainsAny(label, "\r\n") {
 		return Registry{}, bad
 	}
-	return Registry{ID: id, Repo: repo, Ref: ref, Subpath: sub, Label: label}, nil
+	return Registry{ID: id, Kind: "github", Repo: repo, Ref: ref, Subpath: sub, Label: label}, nil
 }
 
 func (m *Marketplace) readJSON(name string, out any) error {
@@ -174,7 +215,16 @@ func (m *Marketplace) registries() ([]Registry, error) {
 	if err := m.readJSON(registryFile, &custom); err != nil {
 		return nil, err
 	}
-	return append(slices.Clone(curated), custom...), nil
+	// Registries saved by earlier versions have no kind. A previously
+	// custom repository may also now be among the built-in sources.
+	all := slices.Clone(curated)
+	for _, reg := range custom {
+		if !slices.ContainsFunc(all, func(item Registry) bool { return item.ID == reg.ID }) {
+			reg.Kind = "github"
+			all = append(all, reg)
+		}
+	}
+	return all, nil
 }
 
 func (m *Marketplace) ListSkillRegistries() ([]Registry, error) {
@@ -239,6 +289,14 @@ type catalogEntry struct {
 	Files   []gitFile
 	Version string
 }
+
+func newCatalogEntry(doc, raw string, files []gitFile) catalogEntry {
+	hash := sha256.New()
+	io.WriteString(hash, raw)
+	_ = json.NewEncoder(hash).Encode(files)
+	return catalogEntry{Path: doc, Raw: raw, Files: files, Version: fmt.Sprintf("%x", hash.Sum(nil))}
+}
+
 type cachedCatalog struct {
 	Registry Registry
 	Fetched  time.Time
@@ -286,12 +344,18 @@ func (m *Marketplace) remember(cat cachedCatalog) error {
 	return invalid("catalog too large to cache")
 }
 
-var errOversize = errors.New("GitHub file exceeds download limit")
+var errOversize = errors.New("download exceeds size limit")
 
 func (m *Marketplace) fetch(ctx context.Context, endpoint string, cap int64) ([]byte, error) {
+	service := "GitHub"
+	if strings.HasPrefix(endpoint, m.directory+"/api/search?") {
+		service = "skills.sh"
+	} else if !strings.HasPrefix(endpoint, m.api+"/") && !strings.HasPrefix(endpoint, m.raw+"/") {
+		return nil, invalid("unexpected skill source")
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
-	if err != nil || req.URL.Scheme != "https" || req.URL.User != nil || (!strings.HasPrefix(endpoint, m.api+"/") && !strings.HasPrefix(endpoint, m.raw+"/")) {
-		return nil, invalid("expected a public HTTPS GitHub endpoint")
+	if err != nil || req.URL.Scheme != "https" || req.URL.User != nil {
+		return nil, invalid("expected a public HTTPS endpoint")
 	}
 	// Anonymous requests only. In particular, never follow a repository redirect
 	// or send cookies, local CLI credentials or an application access token.
@@ -301,21 +365,21 @@ func (m *Marketplace) fetch(ctx context.Context, endpoint string, cap int64) ([]
 	req.Header.Set("User-Agent", "Edzet-Skills")
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, failure(model.ErrUnavailable, "GitHub is unreachable or timed out")
+		return nil, failure(model.ErrUnavailable, service+" is unreachable or timed out")
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		if resp.StatusCode == 403 || resp.StatusCode == 429 {
-			return nil, failure(model.ErrUnavailable, "GitHub access is rate limited")
+			return nil, failure(model.ErrUnavailable, service+" access is rate limited")
 		}
-		return nil, invalid("GitHub returned HTTP %d. Check the public repository and ref", resp.StatusCode)
+		return nil, invalid("%s returned HTTP %d", service, resp.StatusCode)
 	}
 	if resp.ContentLength > cap {
 		return nil, errOversize
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, cap+1))
 	if err != nil {
-		return nil, failure(model.ErrUnavailable, "GitHub download interrupted")
+		return nil, failure(model.ErrUnavailable, service+" download interrupted")
 	}
 	if int64(len(data)) > cap {
 		return nil, errOversize
@@ -434,10 +498,7 @@ func (m *Marketplace) discover(ctx context.Context, reg Registry) (cachedCatalog
 				if _, err = parseSkillDocument(raw); err != nil {
 					continue
 				}
-				hash := sha256.New()
-				io.WriteString(hash, raw)
-				_ = json.NewEncoder(hash).Encode(files)
-				entries[i] = catalogEntry{Path: f.Path, Raw: raw, Files: files, Version: fmt.Sprintf("%x", hash.Sum(nil))}
+				entries[i] = newCatalogEntry(f.Path, raw, files)
 			}
 		})
 	}
@@ -475,23 +536,19 @@ func (m *Marketplace) catalog(ctx context.Context, reg Registry, refresh bool) (
 func remoteCard(reg Registry, e catalogEntry, p parsedSkill, local Skill) RemoteSkill {
 	meta := local.Metadata
 	installed := local.Source == SourceUser && meta["edzet-source-repo"] == reg.Repo && meta["edzet-source-ref"] == reg.Ref && meta["edzet-source-path"] == e.Path
-	return RemoteSkill{
-		Name: p.Name, Description: p.Description, License: p.License,
+	card := RemoteSkill{
+		Kind: reg.Kind, Name: p.Name, Description: p.Description, License: p.License,
 		Repo: reg.Repo, Ref: reg.Ref, Path: e.Path, CompanionFiles: len(e.Files),
 		Installed: installed, InstalledSource: local.Source,
 		UpdateAvailable: installed && meta["edzet-source-version"] != e.Version,
 	}
+	if reg.Kind == "curated" {
+		card.Category, card.Title = p.Metadata["category"], p.Metadata["title"]
+	}
+	return card
 }
 
 func (m *Marketplace) BrowseSkillRegistry(ctx context.Context, spec, query string, refresh bool) (Catalog, error) {
-	reg, err := parseRegistry(spec, "")
-	if err != nil {
-		return Catalog{}, err
-	}
-	cat, cached, notice, err := m.catalog(ctx, reg, refresh)
-	if err != nil {
-		return Catalog{}, err
-	}
 	list, err := m.manager.List()
 	if err != nil {
 		return Catalog{}, err
@@ -500,20 +557,60 @@ func (m *Marketplace) BrowseSkillRegistry(ctx context.Context, spec, query strin
 	for _, v := range list {
 		local[v.Name] = v
 	}
+	var cat cachedCatalog
+	var cached bool
+	var notice string
+	switch spec {
+	case essentialsID:
+		cat, err = workEssentials()
+	case directoryID:
+		return m.searchDirectory(ctx, query, refresh, local)
+	default:
+		reg, parseErr := parseRegistry(spec, "")
+		if parseErr != nil {
+			return Catalog{}, parseErr
+		}
+		cat, cached, notice, err = m.catalog(ctx, reg, refresh)
+		cat.Registry.Kind = "github"
+	}
+	if err != nil {
+		return Catalog{}, err
+	}
 	result := Catalog{FromCache: cached, CacheNotice: notice, Skills: []RemoteSkill{}}
 	needle := strings.ToLower(strings.TrimSpace(query))
 	for _, entry := range cat.Entries {
 		p, err := parseSkillDocument(entry.Raw)
-		if err != nil || !strings.Contains(strings.ToLower(p.Name+" "+p.Description+" "+entry.Path), needle) {
+		if err != nil {
 			continue
 		}
-		result.Skills = append(result.Skills, remoteCard(reg, entry, p, local[p.Name]))
+		card := remoteCard(cat.Registry, entry, p, local[p.Name])
+		if !strings.Contains(strings.ToLower(p.Name+" "+p.Description+" "+entry.Path+" "+card.Title+" "+card.Category), needle) {
+			continue
+		}
+		result.Skills = append(result.Skills, card)
 	}
 	return result, nil
 }
 
 func (m *Marketplace) lookup(ctx context.Context, repo, ref, doc string) (Registry, catalogEntry, error) {
+	if repo == essentialsID && ref == "" {
+		cat, err := workEssentials()
+		if err != nil {
+			return Registry{}, catalogEntry{}, err
+		}
+		for _, e := range cat.Entries {
+			if e.Path == doc {
+				return cat.Registry, e, nil
+			}
+		}
+		return Registry{}, catalogEntry{}, invalid("unknown Work Essentials skill")
+	}
 	reg, err := parseRegistry(repo+"@"+ref, "")
+	if err == nil && reg.Repo == repo && ref == "HEAD" && strings.HasPrefix(doc, directoryPrefix) {
+		reg.Kind = "directory"
+		entry, err := m.resolveDirectory(ctx, reg, doc)
+		return reg, entry, err
+	}
 	if err != nil || reg.Repo != repo || reg.Ref != ref || !safeRegistryPath(doc) || !isSkillDocName(path.Base(doc)) {
 		return Registry{}, catalogEntry{}, invalid("invalid GitHub skill location")
 	}
@@ -568,7 +665,35 @@ func (m *Marketplace) PreviewRemoteSkill(ctx context.Context, repo, ref, doc str
 	for _, f := range entry.Files {
 		detail.Files = append(detail.Files, SkillFile{Path: f.Path, Size: f.Size})
 	}
-	return RemotePreview{Card: remoteCard(reg, entry, p, local.Skill), Detail: detail, RepoURL: "https://github.com/" + reg.Repo}, nil
+	preview := RemotePreview{Card: remoteCard(reg, entry, p, local.Skill), Detail: detail}
+	if reg.Kind != "curated" {
+		preview.RepoURL = "https://github.com/" + reg.Repo
+	}
+	return preview, nil
+}
+
+// ReadRemoteSkillFile exposes only small text companions listed by the
+// reviewed tree. Binary assets remain installable without rendering them.
+func (m *Marketplace) ReadRemoteSkillFile(ctx context.Context, repo, ref, doc, rel string) (string, error) {
+	reg, entry, err := m.lookup(ctx, repo, ref, doc)
+	if err != nil {
+		return "", err
+	}
+	for _, file := range entry.Files {
+		if file.Path != rel || !validCompanionPath(rel) {
+			continue
+		}
+		file.Path = path.Join(path.Dir(entry.Path), rel)
+		data, err := m.blob(ctx, reg, file, MaxFileBytes)
+		if err != nil {
+			return "", err
+		}
+		if err := validateTextContent(data, "companion preview"); err != nil {
+			return "", err
+		}
+		return data, nil
+	}
+	return "", invalid("unknown companion file")
 }
 
 func (m *Marketplace) InstallRemoteSkill(ctx context.Context, repo, ref, doc string, overwrite bool) (SkillDetail, error) {
@@ -581,12 +706,16 @@ func (m *Marketplace) InstallRemoteSkill(ctx context.Context, repo, ref, doc str
 	if len(entry.Files) > maxRemoteFiles {
 		return SkillDetail{}, errOversize
 	}
-	raw, err := m.blob(ctx, reg, gitFile{Path: doc, Mode: "100644", Type: "blob"}, MaxFileBytes)
-	if err != nil {
-		return SkillDetail{}, err
-	}
-	if raw != entry.Raw {
-		return SkillDetail{}, invalid("skill changed since discovery. Refresh and review it again")
+	doc = entry.Path
+	raw := entry.Raw
+	if reg.Kind != "curated" {
+		current, err := m.blob(ctx, reg, gitFile{Path: doc, Mode: "100644", Type: "blob"}, MaxFileBytes)
+		if err != nil {
+			return SkillDetail{}, err
+		}
+		if current != raw {
+			return SkillDetail{}, invalid("skill changed since discovery. Refresh and review it again")
+		}
 	}
 	p, err := parseSkillDocument(raw)
 	if err != nil {

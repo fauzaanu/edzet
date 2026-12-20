@@ -66,6 +66,10 @@ export function PreviewRemoteSkill(repo: string, ref: string, path: string): $Ca
     return $Call.ByID(175621966, repo, ref, path);
 }
 
+export function ReadRemoteSkillFile(repo: string, ref: string, path: string, relPath: string): $CancellablePromise<string> {
+    return $Call.ByID(3666246030, repo, ref, path, relPath);
+}
+
 export function ReadSkillFile(name: string, relPath: string): $CancellablePromise<string> {
     return $Call.ByID(945536456, name, relPath);
 }

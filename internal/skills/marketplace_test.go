@@ -29,15 +29,29 @@ func testMarket(t *testing.T, serve http.HandlerFunc) *Marketplace {
 	t.Cleanup(server.Close)
 	market := NewMarketplace(NewManager(t.TempDir(), nil, nil))
 	market.client = server.Client()
-	market.api, market.raw = server.URL, server.URL
+	market.api, market.raw, market.directory = server.URL, server.URL, server.URL
 	return market
 }
 
 func TestRegistryManagement(t *testing.T) {
 	m := NewMarketplace(NewManager(t.TempDir(), nil, nil))
 	list, err := m.ListSkillRegistries()
-	if err != nil || len(list) < 2 || list[0].Repo != "anthropics/skills" || list[1].Repo != "vercel-labs/agent-skills" {
+	if err != nil || len(list) < 7 || list[0].ID != "edzet-work-essentials" || list[0].Kind != "curated" || list[1].ID != "skills-sh" || list[1].Kind != "directory" {
 		t.Fatal(list, err)
+	}
+	repos := map[string]bool{}
+	for _, reg := range list {
+		if !reg.Curated || reg.Repo == "anthropics/skills" || reg.Repo == "vercel-labs/agent-skills" {
+			t.Fatal(reg)
+		}
+		if reg.Kind == "github" {
+			repos[reg.Repo] = true
+		}
+	}
+	for _, repo := range []string{"anthropics/knowledge-work-plugins", "claude-office-skills/skills", "Imbad0202/academic-research-skills", "Master-cai/Research-Paper-Writing-Skills", "K-Dense-AI/scientific-agent-skills"} {
+		if !repos[repo] {
+			t.Errorf("missing %s", repo)
+		}
 	}
 	if err = m.RemoveSkillRegistry(list[0].ID); err == nil {
 		t.Fatal("removed curated registry")
@@ -238,5 +252,218 @@ func TestRemoteCompanionLimits(t *testing.T) {
 		if _, err := companions(files, "SKILL.md"); !errors.Is(err, errOversize) {
 			t.Fatalf("accepted %d files of size %d", tc.count, tc.size)
 		}
+	}
+}
+
+func TestWorkEssentialsOffline(t *testing.T) {
+	ctx := t.Context()
+	m := testMarket(t, func(w http.ResponseWriter, _ *http.Request) {
+		t.Error("offline skills requested the network")
+		w.WriteHeader(503)
+	})
+	var events []ChangedEvent
+	m.manager = NewManager(t.TempDir(), nil, func(event ChangedEvent) { events = append(events, event) })
+	cat, err := m.BrowseSkillRegistry(ctx, essentialsID, "", true)
+	want := []string{"language-fundamentals", "web-research-methodology", "executive-briefs", "meeting-notes-actions", "spreadsheet-modeling", "data-storytelling", "presentation-storytelling", "editorial-copyediting", "academic-literature-review", "project-proposals"}
+	if err != nil || cat.FromCache || len(cat.Skills) != len(want) {
+		t.Fatal(cat, err)
+	}
+	for i, card := range cat.Skills {
+		if card.Name != want[i] || card.Kind != "curated" || card.Category == "" || card.Title == "" || card.Installed {
+			t.Fatal(card)
+		}
+		preview, err := m.PreviewRemoteSkill(ctx, card.Repo, card.Ref, card.Path)
+		if err != nil || preview.Card != card || preview.RepoURL != "" || len(preview.Detail.Body) < 1000 {
+			t.Fatal(card, err)
+		}
+		detail, err := m.InstallRemoteSkill(ctx, card.Repo, card.Ref, card.Path, false)
+		if err != nil || !detail.Skill.Enabled || detail.Skill.Metadata["edzet-source-repo"] != essentialsID || detail.Body != preview.Detail.Body {
+			t.Fatal(card, err)
+		}
+		data, err := os.ReadFile(filepath.Join(m.manager.dataDir, "skills", card.Name, DefaultFilename))
+		if err != nil || string(data) != detail.Raw {
+			t.Fatal(card, err)
+		}
+		if skill, ok := skillNamed(t, m.manager, card.Name); !ok || skill.Source != SourceUser {
+			t.Fatal(card)
+		}
+		if len(events) != i+1 || events[i] != (ChangedEvent{Operation: "install", Name: card.Name}) {
+			t.Fatal(events)
+		}
+		if _, err = m.InstallRemoteSkill(ctx, card.Repo, card.Ref, card.Path, false); !errors.Is(err, model.ErrConflict) {
+			t.Fatal(err)
+		}
+	}
+	filtered, err := m.BrowseSkillRegistry(ctx, essentialsID, "Writing & Language", false)
+	if err != nil || len(filtered.Skills) != 2 || !filtered.Skills[0].Installed || filtered.Skills[0].UpdateAvailable {
+		t.Fatal(filtered, err)
+	}
+	if _, err := m.InstallRemoteSkill(ctx, essentialsID, "", "../SKILL.md", true); err == nil {
+		t.Fatal("accepted unknown skill")
+	}
+}
+
+func TestDirectorySearchPreviewInstall(t *testing.T) {
+	const doc = "plugins/research/skills/field-guide/SKILL.md"
+	const file = "plugins/research/skills/field-guide/references/info.md"
+	const query = "writing & research"
+	var offline atomic.Bool
+	var trees atomic.Int32
+	ctx := t.Context()
+	m := testMarket(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "" || r.Header.Get("Cookie") != "" {
+			t.Error("expected anonymous read")
+		}
+		if offline.Load() {
+			w.WriteHeader(429)
+			return
+		}
+		switch r.URL.Path {
+		case "/api/search":
+			q := r.URL.Query()
+			if q.Get("limit") != "40" || (q.Get("q") != query && q.Get("q") != "web research") {
+				t.Error(q)
+			}
+			fmt.Fprint(w, `{"skills":[
+				{"id":"owner/repo/field-guide","source":"owner/repo","skillId":"field-guide","name":"Field Guide","installs":12432},
+				{"source":"owner/repo","skillId":"field-guide","name":"duplicate"},
+				{"source":"other/repo","name":"field-guide"},
+				{"source":"bad/repo@ref","skillId":"skip"},
+				{"source":"owner/repo","skillId":"../bad"}
+			]}`)
+		case "/repos/owner/repo/git/trees/HEAD":
+			trees.Add(1)
+			tree := []gitFile{gitBlob(doc, testRaw), gitBlob(file, "Evidence"), gitBlob("other/SKILL.md", "unrelated")}
+			_ = json.NewEncoder(w).Encode(map[string]any{"tree": tree})
+		case "/owner/repo/HEAD/" + doc:
+			fmt.Fprint(w, testRaw)
+		case "/owner/repo/HEAD/" + file:
+			fmt.Fprint(w, "Evidence")
+		default:
+			t.Error(r.URL.Path)
+			w.WriteHeader(404)
+		}
+	})
+	if _, err := m.BrowseSkillRegistry(ctx, directoryID, "", false); err != nil {
+		t.Fatal(err)
+	}
+	cat, err := m.BrowseSkillRegistry(ctx, directoryID, query, false)
+	if err != nil || len(cat.Skills) != 2 || trees.Load() != 0 {
+		t.Fatal(cat, err)
+	}
+	card := cat.Skills[0]
+	if card.Name != "Field Guide" || card.Repo != "owner/repo" || card.Installs != 12432 || card.Kind != "directory" {
+		t.Fatal(card)
+	}
+	p, err := m.PreviewRemoteSkill(ctx, card.Repo, card.Ref, card.Path)
+	if err != nil || p.Card.Path != doc || p.Detail.Raw != testRaw || len(p.Detail.Files) != 1 {
+		t.Fatal(p, err)
+	}
+	if data, err := m.ReadRemoteSkillFile(ctx, card.Repo, card.Ref, p.Card.Path, "references/info.md"); err != nil || data != "Evidence" {
+		t.Fatal(data, err)
+	}
+	if _, err := m.ReadRemoteSkillFile(ctx, card.Repo, card.Ref, p.Card.Path, "../escape"); err == nil {
+		t.Fatal("accepted traversal")
+	}
+	for i, location := range []string{card.Path, p.Card.Path} {
+		detail, err := m.InstallRemoteSkill(ctx, card.Repo, card.Ref, location, i > 0)
+		if err != nil || detail.Skill.Metadata["edzet-source-path"] != doc || detail.Skill.Metadata["edzet-source-repo"] != card.Repo || trees.Load() != 1 {
+			t.Fatal(detail, err)
+		}
+	}
+	if data, err := m.manager.ReadFile("field-guide", "references/info.md"); err != nil || data != "Evidence" {
+		t.Fatal(data, err)
+	}
+	offline.Store(true)
+	cat, err = m.BrowseSkillRegistry(ctx, directoryID, query, true)
+	if err != nil || !cat.FromCache || !strings.Contains(cat.CacheNotice, "skills.sh") || len(cat.Skills) != 2 || !cat.Skills[0].Installed || cat.Skills[1].Installed {
+		t.Fatal(cat, err)
+	}
+	if _, err = m.BrowseSkillRegistry(ctx, directoryID, "uncached", false); !errors.Is(err, model.ErrUnavailable) {
+		t.Fatal(err)
+	}
+	if _, err = m.PreviewRemoteSkill(ctx, card.Repo, card.Ref, card.Path); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDirectoryInvalidResponsesAndAmbiguity(t *testing.T) {
+	m := testMarket(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/search":
+			fmt.Fprint(w, `{"error":"invalid response"}`)
+		case "/repos/owner/repo/git/trees/HEAD":
+			_ = json.NewEncoder(w).Encode(map[string]any{"tree": []gitFile{gitBlob("a/guide/SKILL.md", testRaw), gitBlob("b/guide/SKILL.md", testRaw)}})
+		default:
+			t.Error(r.URL.Path)
+		}
+	})
+	if _, err := m.BrowseSkillRegistry(t.Context(), directoryID, "writing", false); err == nil {
+		t.Fatal("accepted malformed response")
+	}
+	for _, id := range []string{"guide", "missing", "../escape", "bad:name:tail"} {
+		if _, err := m.InstallRemoteSkill(t.Context(), "owner/repo", "HEAD", directoryPrefix+id, false); err == nil {
+			t.Fatal(id)
+		}
+	}
+}
+
+func TestMarketplacePreservesStructuredMetadata(t *testing.T) {
+	raw := strings.Replace(testRaw, "  author: Local", "  author: Local\n  related_skills: [reading, writing]\n  review:\n    status: active", 1)
+	m := testMarket(t, func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/repos/") {
+			_ = json.NewEncoder(w).Encode(map[string]any{"tree": []gitFile{gitBlob(testDoc, raw)}})
+			return
+		}
+		fmt.Fprint(w, raw)
+	})
+	detail, err := m.InstallRemoteSkill(t.Context(), "owner/repo", "HEAD", testDoc, false)
+	if err != nil || detail.Skill.Metadata["author"] != "Local" || !strings.Contains(detail.Raw, "[reading, writing]") || !strings.Contains(detail.Raw, "status: active") {
+		t.Fatal(detail, err)
+	}
+	if _, ok := detail.Skill.Metadata["related_skills"]; ok {
+		t.Fatal("structured value in scalar index")
+	}
+}
+
+func TestMultilingualSkillDescriptionLimit(t *testing.T) {
+	description := strings.Repeat("ދި", 512)
+	raw, err := renderSkillDocument("research", description, "", "", nil, nil, "Read the sources.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = parseSkillDocument(raw); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = parseSkillDocument(strings.Replace(raw, description, description+"!", 1)); err == nil {
+		t.Fatal("accepted a description over 1024 characters")
+	}
+}
+
+func TestDirectoryFolderAndRootFallbacks(t *testing.T) {
+	for _, tc := range []struct {
+		locator, doc string
+		mismatch     bool
+	}{
+		{"alias:field-guide", "collection/field-guide/SKILL.md", false},
+		{"field-guide", "SKILL.md", false},
+		{"unrelated", "SKILL.md", true},
+	} {
+		t.Run(tc.locator, func(t *testing.T) {
+			m := testMarket(t, func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/repos/owner/repo/git/trees/HEAD":
+					_ = json.NewEncoder(w).Encode(map[string]any{"tree": []gitFile{gitBlob(tc.doc, testRaw)}})
+				case "/owner/repo/HEAD/" + tc.doc:
+					fmt.Fprint(w, testRaw)
+				default:
+					t.Error(r.URL.Path)
+				}
+			})
+			detail, err := m.InstallRemoteSkill(t.Context(), "owner/repo", "HEAD", directoryPrefix+tc.locator, false)
+			if (err != nil) != tc.mismatch || err == nil && detail.Skill.Metadata["edzet-source-path"] != tc.doc {
+				t.Fatal(detail, err)
+			}
+		})
 	}
 }

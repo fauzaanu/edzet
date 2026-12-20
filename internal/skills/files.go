@@ -250,7 +250,7 @@ func editHeader(raw, newName string, origin map[string]string) (string, error) {
 		}
 	}
 	if origin != nil || metadata != nil {
-		data := map[string]string{}
+		data := map[string]yaml.Node{}
 		if metadata != nil {
 			if err := metadata.Decode(&data); err != nil {
 				return "", err
@@ -260,13 +260,15 @@ func editHeader(raw, newName string, origin map[string]string) (string, error) {
 			fields.Content = append(fields.Content, &yaml.Node{Kind: yaml.ScalarNode, Value: "metadata"}, metadata)
 		}
 		if data == nil {
-			data = map[string]string{}
+			data = map[string]yaml.Node{}
 		}
 		for _, key := range []string{"edzet-source-repo", "edzet-source-ref", "edzet-source-path", "edzet-source-version"} {
 			delete(data, key)
 		}
 		for k, v := range origin {
-			data[k] = v
+			var node yaml.Node
+			node.SetString(v)
+			data[k] = node
 		}
 		if err := metadata.Encode(data); err != nil {
 			return "", err

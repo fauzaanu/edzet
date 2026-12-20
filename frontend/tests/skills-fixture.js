@@ -1,6 +1,7 @@
 // The real Svelte components and generated Wails calls, with an in-memory
 // desktop transport. No GitHub access, vault or native window is needed.
 import { mount, unmount } from 'svelte'
+import { parse } from 'yaml'
 import { setTransport } from '@wailsio/runtime'
 import { connectSkills } from '../src/lib/studioView'
 import Settings from '../src/lib/components/SettingsView.svelte'
@@ -29,9 +30,37 @@ function detail(skill) {
   const raw = '---\nname: ' + skill.name + '\ndescription: ' + skill.description + '\nlicense: MIT\ncompatibility: Edzet\nallowed-tools: Read Search\n' + defaults + 'custom: keep\n---\n\n' + body
   return { skill, raw, body, files: listFiles() }
 }
-const repo = 'anthropics/skills'
-const registries = [{ id: repo, repo, ref: 'HEAD', label: 'Anthropic Agent Skills', curated: true },
-  { id: 'vercel-labs/agent-skills', repo: 'vercel-labs/agent-skills', ref: 'HEAD', label: 'Vercel Agent Skills', curated: true }]
+const essentials = 'edzet-work-essentials'
+const repo = 'anthropics/knowledge-work-plugins'
+const registries = [
+  { id: essentials, kind: 'curated', label: 'Work Essentials · Curated for Edzet', curated: true },
+  { id: 'skills-sh', kind: 'directory', label: 'Public Directory · skills.sh Search', curated: true },
+  ...[
+    [repo, 'Knowledge Work Skills'],
+    ['claude-office-skills/skills', 'Office & Business Skills'],
+    ['Imbad0202/academic-research-skills', 'Academic Research Skills'],
+    ['Master-cai/Research-Paper-Writing-Skills', 'Research Writing Skills'],
+    ['K-Dense-AI/scientific-agent-skills', 'Scientific & Quantitative Skills'],
+  ].map(([repo, label]) => ({ id: repo, repo, label, ref: 'HEAD', kind: 'github', curated: true })),
+]
+const documents = import.meta.glob('../../internal/skills/essentials/*.md', { query: '?raw', import: 'default', eager: true })
+const work = ['language-fundamentals', 'web-research-methodology', 'executive-briefs', 'meeting-notes-actions',
+  'spreadsheet-modeling', 'data-storytelling', 'presentation-storytelling', 'editorial-copyediting',
+  'academic-literature-review', 'project-proposals'].map(name => {
+    const raw = documents['../../internal/skills/essentials/' + name + '.md']
+    const [, header, body] = raw.split('---\n')
+    const { description, metadata, license } = parse(header)
+    const card = { name, description, ...metadata, license, kind: 'curated', repo: essentials, ref: '', path: name + '/SKILL.md', companionFiles: 0 }
+    return { card, detail: { skill: card, raw, body, files: [] }, repoUrl: '' }
+  })
+const publicSkills = [
+  ['web-research', 'langchain-ai/deepagents', 12432],
+  ['deep-research', 'research-tools/field-notes', 9678],
+  ['web-research', 'workflows/research', 6073],
+  ['source-verification', 'research-tools/field-notes', 5812],
+  ['literature-search', 'academia/review', 725],
+  ['evidence-matrix', 'policy/analysis', 1],
+].map(([name, repo, installs]) => ({ name, repo, installs, path: 'skills-sh:' + name, kind: 'directory', ref: 'HEAD' }))
 const remote = skills.map((skill, i) => ({
   ...skill, name: i === 0 ? 'copy-editor' : skill.name, repo, ref: 'HEAD', path: 'skills/' + skill.name + '/SKILL.md', license: 'MIT',
   installed: [2, 3].includes(i), updateAvailable: i === 3, installedSource: i === 5 ? 'user' : '',
@@ -61,14 +90,33 @@ const methods = {
   DeleteSkillFile: (_, path) => { delete files[path] },
   ListSkillFiles: listFiles,
   ListSkillRegistries: () => registries,
-  BrowseSkillRegistry: () => ({ skills: remote, fromCache: true, cacheNotice: 'GitHub is unavailable. Showing the offline catalog.' }),
-  PreviewRemoteSkill: (_, ref, path) => {
-    const card = remote.find(c => c.path === path)
+  AddSkillRegistry: spec => {
+    const item = { id: spec, label: spec, repo: spec, ref: 'HEAD', kind: 'github', curated: false }
+    registries.push(item)
+    return item
+  },
+  RemoveSkillRegistry: id => registries.splice(registries.findIndex(item => item.id === id), 1),
+  BrowseSkillRegistry: async (id, query) => {
+    if (id === essentials) return { skills: work.map(item => item.card) }
+    if (id === 'skills-sh') {
+      window.directoryQuery = query
+      if (query === 'slow') await new Promise(resolve => { window.finishSlowSearch = resolve })
+      const skills = !query || query === 'Web research' ? publicSkills : [{ ...publicSkills[0], name: query + ' guide' }]
+      return { skills }
+    }
+    return { skills: remote, fromCache: true, cacheNotice: 'GitHub is unavailable. Showing the offline catalog.' }
+  },
+  PreviewRemoteSkill: (repo, ref, path) => {
+    if (repo === essentials) return work.find(item => item.card.path === path)
+    const hit = publicSkills.find(c => c.repo === repo && c.path === path)
+    const card = hit ? { ...hit, description: 'Review source material and check claims.', path: 'skills/' + hit.name + '/SKILL.md', companionFiles: 2 } : remote.find(c => c.path === path)
     return { card, detail: detail(card), repoUrl: 'https://github.com/' + repo }
   },
-  InstallRemoteSkill: (_, ref, path, overwrite) => {
-    const skill = remote.find(s => s.path === path)
+  ReadRemoteSkillFile: (_, ref, doc, path) => files[path],
+  InstallRemoteSkill: (repo, ref, path, overwrite) => {
+    const skill = remote.find(s => s.path === path) ?? { name: path.split('/').at(-2) }
     window.installed = { name: skill.name, overwrite }
+    window.installLocation = { repo, ref, path }
     return detail(skill)
   },
   DocumentSkillDraft: input => ({ name: 'review-guide', description: 'Review a draft', body: input.content }),
@@ -83,7 +131,7 @@ setTransport({
   async call(object, method, name, args) {
     if (object !== 0) return false
     const parameters = JSON.parse(JSON.stringify(args.args))
-    return JSON.parse(JSON.stringify(methods[__METHODS__[args.methodID]]?.(...parameters) ?? []))
+    return JSON.parse(JSON.stringify(await methods[__METHODS__[args.methodID]]?.(...parameters) ?? []))
   },
 })
 const target = document.querySelector('#app')

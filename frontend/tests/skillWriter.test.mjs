@@ -3,12 +3,13 @@ import { after, before, test } from 'node:test'
 import { resolve } from 'node:path'
 import { createServer } from 'vite'
 
-let server, writer, studio, manager
+let server, writer, studio, manager, marketplace
 before(async () => {
   server = await createServer({
     cacheDir: resolve('node_modules/.vite-skill-writer'), configFile: false, logLevel: 'silent',
     server: { middlewareMode: true, hmr: false, ws: false, watch: null },
   })
+  marketplace = await server.ssrLoadModule('/src/lib/ai/skillMarketplace.ts')
   writer = await server.ssrLoadModule('/src/lib/ai/skillWriter.ts')
   manager = await server.ssrLoadModule('/src/lib/ai/skillsManager.ts')
   studio = await server.ssrLoadModule('/src/lib/studioView.ts')
@@ -56,4 +57,18 @@ test('Chat opens Discover and document saves target the named writer', async () 
   assert.deepEqual(targets, [undefined, 'new-skill'])
   disconnect()
   await assert.rejects(studio.openSkills())
+})
+
+test('Discover combines category and text filters and keeps semantic directory matches', () => {
+  const writing = { name: 'language-fundamentals', title: 'Grammar', category: 'Writing & Language', kind: 'curated' }
+  const research = { name: 'academic-literature-review', category: 'Docs & Reports', kind: 'curated' }
+  const work = [writing, research]
+  assert.deepEqual(marketplace.filterCatalog(work, '  grammar ', 'Writing & Language'), [writing])
+  assert.deepEqual(marketplace.filterCatalog(work, 'academic', 'Writing & Language'), [])
+  assert.deepEqual(marketplace.filterCatalog(work, '', 'All'), work)
+  const hits = [{ name: 'prose', kind: 'directory' }]
+  assert.deepEqual(marketplace.filterCatalog(hits, 'writing', 'All'), hits)
+  assert.equal(marketplace.formatInstalls(12432), '12.4k installs')
+  assert.equal(marketplace.formatInstalls(1), '1 install')
+  assert.equal(marketplace.formatInstalls(), '0 installs')
 })

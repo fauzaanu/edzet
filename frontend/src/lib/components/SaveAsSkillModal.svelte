@@ -19,7 +19,7 @@
   let loading = $state(true)
   let saving = $state(false)
   let error = $state('')
-  const tooLong = $derived(new TextEncoder().encode(description).length > 1024)
+  const tooLong = $derived(Array.from(description.trim()).length > 1024)
   const collision = $derived(existing.includes(name))
   const valid = $derived(validSkillName.test(name))
 
@@ -62,7 +62,7 @@
         </div>
       {/if}
       <label>Description<textarea rows="2" dir="auto" bind:value={description}></textarea></label>
-      {#if tooLong}<p class="error">Keep the description within 1,024 UTF-8 bytes.</p>{/if}
+      {#if tooLong}<p class="error">Keep the description within 1,024 characters.</p>{/if}
       <SkillKinds bind:kinds />
       <label>License<input dir="auto" placeholder="Optional" bind:value={license} /></label>
       <div>Instructions preview<pre dir="auto" data-selectable>{body.slice(0, 600)}{body.length > 600 ? '…' : ''}</pre></div>

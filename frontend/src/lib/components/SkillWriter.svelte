@@ -35,7 +35,7 @@
   const invalid = $derived(initial ? name !== initial.skill.name : !validSkillName.test(name))
   const duplicate = $derived(!initial && items.some(item => item.editable && item.name === name))
   const summary = $derived(parsed.value?.description.trim() ?? '')
-  const tooLong = $derived(new TextEncoder().encode(summary).length > 1024)
+  const tooLong = $derived(Array.from(summary).length > 1024)
   const instructions = $derived(isRaw ? raw : draft.body)
   const words = $derived(instructions.match(/\S+/gu)?.length ?? 0)
   const dirty = $derived(editable && (isRaw ? raw !== (initial?.raw ?? '') :
@@ -150,7 +150,7 @@
   {#if editable && !parsed.error}
     {#if invalid && (name || initial)}<p class="error">{initial ? 'Keep the existing skill name in the header.' : nameHint}</p>{/if}
     {#if duplicate}<p class="error">A user skill with this name already exists.</p>{/if}
-    {#if tooLong}<p class="error">Keep the description within 1,024 UTF-8 bytes.</p>{/if}
+    {#if tooLong}<p class="error">Keep the description within 1,024 characters.</p>{/if}
   {/if}
 
   <div class="row">

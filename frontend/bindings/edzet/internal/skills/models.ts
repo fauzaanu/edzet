@@ -35,6 +35,7 @@ export interface DocumentInput {
 
 export interface Registry {
     "id": string;
+    "kind": string;
     "label": string;
     "repo": string;
     "ref": string;
@@ -49,6 +50,10 @@ export interface RemotePreview {
 }
 
 export interface RemoteSkill {
+    "kind": string;
+    "title"?: string;
+    "category"?: string;
+    "installs"?: number;
     "name": string;
     "description": string;
     "repo": string;

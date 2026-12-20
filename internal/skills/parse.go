@@ -98,12 +98,12 @@ type parsedSkill struct {
 }
 
 type frontmatter struct {
-	Name          string            `yaml:"name"`
-	Description   string            `yaml:"description"`
-	License       string            `yaml:"license,omitempty"`
-	Compatibility string            `yaml:"compatibility,omitempty"`
-	Metadata      map[string]string `yaml:"metadata,omitempty"`
-	AllowedTools  yaml.Node         `yaml:"allowed-tools,omitempty"`
+	Name          string               `yaml:"name"`
+	Description   string               `yaml:"description"`
+	License       string               `yaml:"license,omitempty"`
+	Compatibility string               `yaml:"compatibility,omitempty"`
+	Metadata      map[string]yaml.Node `yaml:"metadata,omitempty"`
+	AllowedTools  yaml.Node            `yaml:"allowed-tools,omitempty"`
 }
 
 // parseSkillDocument parses a SKILL.md / skills.md document with YAML
@@ -138,20 +138,31 @@ func parseSkillDocument(raw string) (parsedSkill, error) {
 	if !ValidName(fm.Name) {
 		return parsedSkill{}, invalid("skill name must be lowercase letters, digits, hyphens or underscores (1-64 chars)")
 	}
-	if fm.Description == "" || len(fm.Description) > maxDescriptionSize {
-		return parsedSkill{}, invalid("skill description is required and must be at most %d bytes", maxDescriptionSize)
+	if fm.Description == "" || utf8.RuneCountInString(fm.Description) > maxDescriptionSize {
+		return parsedSkill{}, invalid("skill description is required and must be at most %d characters", maxDescriptionSize)
 	}
 	allowedTools, err := parseAllowedTools(fm.AllowedTools)
 	if err != nil {
 		return parsedSkill{}, err
+	}
+	// Public registries also use lists and mappings (e.g. related skills).
+	// Keep those in Raw, exposing only scalar metadata to the skill index.
+	var metadata map[string]string
+	if fm.Metadata != nil {
+		metadata = make(map[string]string, len(fm.Metadata))
+		for key, value := range fm.Metadata {
+			if value.Kind == yaml.ScalarNode {
+				metadata[key] = value.Value
+			}
+		}
 	}
 	return parsedSkill{
 		Name:          fm.Name,
 		Description:   fm.Description,
 		License:       strings.TrimSpace(fm.License),
 		Compatibility: strings.TrimSpace(fm.Compatibility),
-		Metadata:      fm.Metadata,
-		DefaultFor:    parseDefaultFor(fm.Metadata),
+		Metadata:      metadata,
+		DefaultFor:    parseDefaultFor(metadata),
 		AllowedTools:  allowedTools,
 		Body:          body,
 		Raw:           normalized,
@@ -222,8 +233,8 @@ func renderSkillDocument(name, description, license, compatibility string, metad
 	if !ValidName(name) {
 		return "", invalid("skill name must be lowercase letters, digits, hyphens or underscores (1-64 chars)")
 	}
-	if description == "" || len(description) > maxDescriptionSize {
-		return "", invalid("skill description is required and must be at most %d bytes", maxDescriptionSize)
+	if description == "" || utf8.RuneCountInString(description) > maxDescriptionSize {
+		return "", invalid("skill description is required and must be at most %d characters", maxDescriptionSize)
 	}
 	rfm := renderFrontmatter{
 		Name:          name,

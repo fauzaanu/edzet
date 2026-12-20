@@ -150,6 +150,13 @@ func (s *SkillsService) PreviewRemoteSkill(ctx context.Context, repo, ref, path 
 	return s.market.PreviewRemoteSkill(ctx, repo, ref, path)
 }
 
+func (s *SkillsService) ReadRemoteSkillFile(ctx context.Context, repo, ref, path, relPath string) (string, error) {
+	if err := s.check(ctx); err != nil {
+		return "", err
+	}
+	return s.market.ReadRemoteSkillFile(ctx, repo, ref, path, relPath)
+}
+
 func (s *SkillsService) InstallRemoteSkill(ctx context.Context, repo, ref, path string, overwrite bool) (skills.SkillDetail, error) {
 	if err := s.check(ctx); err != nil {
 		return skills.SkillDetail{}, err
