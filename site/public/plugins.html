@@ -30,14 +30,14 @@
       <div>
         <p class="eyebrow">Developer guide</p>
         <h1>Edzet <em>Plugins 3.0</em></h1>
-        <p class="lead">Start with one command, then build a field journal with its own file format, SQLite index and analysis tools.</p>
+        <p class="lead">Start with one command, then build a summit registration tool with its own file format, SQLite index and analysis tools.</p>
         <div class="plugin-links">
           <a href="#start">Build your first plugin ↓</a>
           <a href="#permissions">Security and trust</a>
         </div>
       </div>
       <a class="shot" href="/img/ui/plugins.png">
-        <img src="/img/ui/plugins.png" width="2280" height="1230" loading="eager" fetchpriority="high" alt="Plugins Studio listing the Field Journal editor and its requested permissions before review">
+        <img src="/img/ui/plugins.png" width="2280" height="1260" loading="eager" fetchpriority="high" alt="Plugins Studio listing the Summit Register editor and its requested permissions before review">
       </a>
     </div>
   </div>
@@ -114,25 +114,25 @@
 <section id="formats">
   <h2>Custom vault file formats</h2>
   <p>Use <code>documentKinds</code> for a Markdown subtype. Use <code>fileFormats</code> when the plugin owns the file’s bytes and needs a full-canvas editor. Files and Chat stay beside the editor.</p>
-  <p>This small plugin opens plain text field notes. Save this as <code>edzet-plugin.json</code> in a new folder.</p>
+  <p>This small plugin opens attendance lists in plain text. Save this as <code>edzet-plugin.json</code> in a new folder.</p>
   <pre><code>{
-  "id": "field-journal",
-  "name": "Field Journal",
+  "id": "summit-register",
+  "name": "Summit Register",
   "permissions": [
     "ui:chrome",
     "workspace:read",
     "workspace:write"
   ],
   "fileFormats": [{
-    "id": "field",
-    "label": "Field note",
-    "extensions": [".field"]
+    "id": "attend",
+    "label": "Attendance list",
+    "extensions": [".attend"]
   }]
 }</code></pre>
   <p>Register the same format ID in <code>index.js</code>. The handle reads one file. Mark each edit dirty so Edzet can save the current text when the user changes files.</p>
   <pre><code>export function activate(api) {
   api.editor.registerFileFormatEditor(
-    "field", { mount }
+    "attend", { mount }
   )
 }
 
@@ -141,7 +141,7 @@ async function mount(container, ctx) {
   const note =
     document.createElement("textarea")
   note.dir = "auto"
-  note.ariaLabel = "Field note"
+  note.ariaLabel = "Attendance list"
   note.style.width = "100%"
   note.style.height = "100%"
   note.value = await file.readText()
@@ -155,7 +155,7 @@ async function mount(container, ctx) {
     dispose: () =&gt; note.remove()
   }
 }</code></pre>
-  <p>Enable the plugin and create a Field note from Add. Opening requires <code>ui:chrome</code> and <code>workspace:read</code>. Creation and saving also require <code>workspace:write</code>. Go checks the extension, path and expected revision before replacing a file. Uninstalling leaves the notes in the vault.</p>
+  <p>Enable the plugin and create an Attendance list from Add. Opening requires <code>ui:chrome</code> and <code>workspace:read</code>. Creation and saving also require <code>workspace:write</code>. Go checks the extension, path and expected revision before replacing a file. Uninstalling leaves the lists in the vault.</p>
 </section>
 
 <section id="database">
@@ -164,12 +164,12 @@ async function mount(container, ctx) {
   <p>Call this helper from a command with an open vault. Migrations apply once per version. The batch rolls back if either write fails.</p>
   <pre><code>async function recordCounts(api) {
   const db = {
-    scope: "vault", name: "journal"
+    scope: "vault", name: "registration"
   }
   await api.db.migrate([{
     version: 1,
     sql: `CREATE TABLE counts(
-      site TEXT PRIMARY KEY,
+      session TEXT PRIMARY KEY,
       n INTEGER
     )`
   }], db)
@@ -177,11 +177,11 @@ async function mount(container, ctx) {
   const sql = `INSERT OR REPLACE
     INTO counts VALUES (?, ?)`
   await api.db.transaction([
-    { sql, params: ["North", 64] },
-    { sql, params: ["East", 37] }
+    { sql, params: ["Opening", 64] },
+    { sql, params: ["Panel", 37] }
   ], db)
   const { rows } = await api.db.query(
-    `SELECT site, n FROM counts
+    `SELECT session, n FROM counts
      ORDER BY n DESC`, [], db
   )
   return rows
@@ -221,7 +221,7 @@ async function mount(container, ctx) {
   "permissions": ["runtime:go"],
   "headlessTools": [{
     "name": "total",
-    "description": "Sum survey values",
+    "description": "Sum registration counts",
     "handler": "go",
     "file": "tools/total.go",
     "inputSchema": {
@@ -242,7 +242,7 @@ async function mount(container, ctx) {
 <section id="permissions">
   <h2>Security and trust</h2>
   <p id="approval">GitHub, local, vault and AI-built plugins start disabled. Edzet asks you to review the code and permissions before you enable a plugin for the first time. Select <strong>Review its files</strong> to inspect the source. Only choose <strong>Trust &amp; Enable</strong> for code you trust.</p>
-  <a class="shot" href="/img/ui/trust.png"><img src="/img/ui/trust.png" width="2480" height="1824" loading="lazy" alt="The Field Journal trust dialog explains isolated SQLite, sandboxed Go and the operating system access of Python and R scripts"></a>
+  <a class="shot" href="/img/ui/trust.png"><img src="/img/ui/trust.png" width="2480" height="1824" loading="lazy" alt="The Summit Register trust dialog explains isolated SQLite, sandboxed Go and the operating system access of Python and R scripts"></a>
   <h3>What Go enforces</h3>
   <ul>
     <li>The <strong>Core Capability Gate</strong> protects Edzet’s internal services. Go checks plugin sessions and grants for protected APIs, including vault access, databases and each language runtime.</li>
@@ -279,7 +279,7 @@ async function mount(container, ctx) {
   <ul>
     <li><code>api.ui.registerPanel</code> returns a handle with <code>show()</code>, <code>hide()</code>, <code>toggle()</code> and <code>dispose()</code>. Right panels share the sidebar with Chat. Set <code>defaultSide: "left"</code> to dock beside Files.</li>
     <li><code>registerDocumentView</code> uses <code>mode: "split"</code> or <code>"replace"</code>. Use <code>modes</code> to offer a view in Slides or Sheets. <code>registerWorkspaceTab</code> adds a tab, <code>registerPage</code> opens a page without a tab and <code>registerSettingsTab</code> adds a custom Settings page.</li>
-    <li>For smaller controls, use <code>registerMastheadButton</code>, <code>registerSelectionAction</code>, <code>registerContextMenuItem</code>, <code>registerSidebarBadge</code> or <code>registerStatusItem</code>. A status item can take the word count’s place with <code>replacesCoreSlot: "document-stats"</code>.</li>
+    <li>For smaller controls, use <code>registerMastheadButton</code>, <code>registerSelectionAction</code>, <code>registerContextMenuItem</code>, <code>registerSidebarBadge</code> or <code>registerStatusItem</code>. A status item can take the document statistics slot with <code>replacesCoreSlot: "document-stats"</code>.</li>
   </ul>
   <p>Keep private files in <code>api.data</code>. Declare <a href="#formats">custom formats</a> for user files that belong in the vault. Render into the supplied container and return a cleanup function for listeners. With <code>ui:css</code>, use <code>api.ui.injectCSS(css, { scope: true })</code> for plugin content. Edzet drops stylesheets that target its own controls.</p>
 

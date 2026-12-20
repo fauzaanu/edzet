@@ -11,20 +11,22 @@
   <a href="https://github.com/fauzaanu/edzet/releases">Releases</a>
 </p>
 
-[![A Dhivehi and English field journal in Edzet with project files, an illustration and AI chat](site/public/img/ui/hero-studio.png)](https://edzet.com/#workspace)
+[![The Q4 Operations Brief in Dhivehi and English with project files, provider usage and AI chat](site/public/img/ui/hero-studio.png)](https://edzet.com/#workspace)
 
 ## Workspace
 
-A field journal can start as a handful of notes. Pin them to a board, chart the observations in a sheet and turn the results into a bilingual presentation. One project chat follows the work across files. Review individual edits or restore an earlier version.
+In this example, a summit has 320 bookings and 80 seats left. The team checks access at the venue, forecasts revenue and presents a bilingual launch plan. One project chat follows the work across files. Review individual edits or restore an earlier version.
 
 | Open a screenshot | What you can do |
 | --- | --- |
 | [Documents](site/public/img/ui/docs.png) | Write Markdown with automatic paragraph direction and separate fonts for Dhivehi Thaana and English. Style the page with HTML Design and export PDF, DOCX or HTML. |
-| [Design & social graphics](site/public/img/ui/design.png) | Build a poster or social post on one artboard. Resize the Layers panel, mask images and apply duotone or three-way color grading. [Split Layers](site/public/img/ui/split.png) uses Google’s Gemini Nano Banana 3 through OpenRouter to create editable cutouts. |
-| [Canvas](site/public/img/ui/canvas.png) | Arrange a moodboard on an infinite board. Connect rich notes, browser clippings, documents, live sheet charts and media. Export the whole board as PDF, PNG or JPEG. |
-| [Spreadsheets](site/public/img/ui/sheets.png) | Use 217 spreadsheet functions and 26 chart types across 13 families. Build interactive dashboards and repeat analyses with sandboxed `=GO` or managed `=PYTHON` and `=R` formulas. |
+| [Design & social graphics](site/public/img/ui/design.png) | Build a poster or social post on one artboard. Resize the Layers panel, mask images and apply duotone or three-way color grading. [Split Layers](site/public/img/ui/split.png) turns an image into editable cutouts through OpenRouter. |
+| [Canvas](site/public/img/ui/canvas.png) | Plan the launch on an infinite board. Connect rich notes, browser clippings, documents, live sheet charts and media. Export the whole board as PDF, PNG or JPEG. |
+| [Spreadsheets](site/public/img/ui/sheets.png) | Use 217 spreadsheet functions and 26 chart types across 13 families. Trace revenue through a [Sankey diagram](site/public/img/ui/sankey.png) and repeat analyses with sandboxed `=GO` or managed `=PYTHON` and `=R` formulas. |
 | [Presentations](site/public/img/ui/slides.png) | Choose a deck pack, edit bilingual slides with Design System v2 and export PPTX or PDF. |
 | [Browser & AI Studio](site/public/img/ui/browser.png) | Compare sources beside a draft and ask chat to bring findings into the project. Connect Claude Code, Codex, Antigravity or OpenRouter. |
+
+[Voice Input and Usage](site/public/img/ui/voice-usage.png) let you dictate a draft in Chat and check provider limits, reset times and credits in Projects. On a paired phone, [Edzet Remote for Android](site/public/img/ui/remote-android.png) (experimental) shows the same project’s launch board and live chart.
 
 ### Skills and full-screen Settings
 
