@@ -1009,7 +1009,7 @@ export interface AIProviderAttachment {
 
 export interface AIImageOptions {
   aspectRatio?: string
-  imageSize?: '1K' | '2K' | '4K'
+  imageSize?: '1K' | '2K' | '4K' | '8K'
   quality?: 'low' | 'medium' | 'high' | 'auto'
   background?: 'transparent' | 'opaque' | 'auto'
   /** 1 to 4, subject to model support. */

@@ -104,6 +104,13 @@ const methods = {
       imageEdit: true,
       supportsImageConfig: true,
     },
+    ...(window.missingNano ? [] : [{
+      id: 'google/gemini-nano-banana-3',
+      label: 'Google: Nano Banana 3',
+      image: true,
+      imageEdit: true,
+      supportsImageConfig: true,
+    }]),
   ],
   ApplyDesignOps: (_id, version, ops) => {
     for (const op of ops) {
@@ -119,8 +126,8 @@ const methods = {
   },
   GenerateDesignImages: async (_id, layer, version, req) => {
     window.lastRequest = req
-    if (window.stall) await new Promise((r) => setTimeout(r, 1200))
     if (window.fail) throw Error('Image model unavailable')
+    if (window.stall) await new Promise((r) => setTimeout(r, 1200))
     return { images: [art.background, art.subject], planes: req.planes }
   },
   ApplyDesignImages: (_id, layer, version, output) => {
@@ -170,13 +177,24 @@ root.style.cssText = 'display:flex;color-scheme:light'
 const noop = () => {}
 const w = mount(Workspace, {
   target: root,
-  props: { documentId: doc.id, listedVersion: 1, oninspect: noop, onhistory: noop, onexported: noop },
+  props: { documentId: doc.id, listedVersion: 1, oninspect: showInspector, onhistory: noop, onexported: noop },
 })
 const side = document.createElement('div')
 side.style.cssText = 'display:flex;flex:0 0 clamp(265px,26vw,352px);min-width:0;background:var(--surface)'
-root.append(side)
 const d = w.controller()
-mount(Inspector, { target: side, props: { d } })
+let inspector
+function showInspector() {
+  if (!inspector) {
+    root.append(side)
+    inspector = mount(Inspector, { target: side, props: { d } })
+  }
+}
+window.closeInspector = async () => {
+  await unmount(inspector)
+  inspector = undefined
+  side.remove()
+}
+showInspector()
 window.d = d
 
 window.renderParity = async () => {

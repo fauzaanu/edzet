@@ -18,6 +18,7 @@ export class DesignEditor {
   error = $state('')
   safe = $state(false)
   layers = $state(true)
+  splitLayer = $state('')
   exporting = $state(false)
   effectPreview = $state.raw<{ id: string; effects: Effects }>()
   editing = $state('')

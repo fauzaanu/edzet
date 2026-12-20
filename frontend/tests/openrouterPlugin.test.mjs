@@ -45,11 +45,23 @@ function catalog(req, res) {
   }
   if (req.url === '/api/v1/images/models') {
     json(res, 200, { data: [{
+      id: 'google/gemini-nano-banana-3',
+      architecture: { input_modalities: ['image','text'], output_modalities: ['image','text'] },
+      supported_parameters: {
+        resolution: { type: 'enum', values: ['1K','2K','4K','8K'] },
+        aspect_ratio: { type: 'enum', values: ['1:1','4:5','16:9'] },
+        background: { type: 'enum', values: ['auto','opaque','transparent'] },
+        n: { type: 'range', min: 1, max: 1 },
+        input_references: { type: 'range', min: 0, max: 14 },
+      },
+    }, {
       id: 'test/flux',
       name: 'Flux',
       architecture: { input_modalities: ['image','text'], output_modalities: ['image'] },
       supported_parameters: {
-        resolution: { type: 'enum', values: ['1K', '2K', '4K'] },
+        size: { type: 'enum', values: ['1K', '2K', '4K'] },
+        n: { type: 'range', min: 1, max: 4 },
+        quality: {}, background: {}, seed: {}, input_references: {},
         aspect_ratio: { type: 'enum', values: ['1:1', '16:9'] },
       },
     }] })
@@ -185,7 +197,8 @@ test('status and the catalog: efforts, tools, images and the preferred image mod
   assert.deepEqual((await call('status')).result, { configured: true })
   const models = (await call('models')).result
   assert.deepEqual(models.map(model => model.id),
-    ['openrouter/auto', 'test/tools', 'google/gemini-2.5-flash-image', 'test/picture', 'google/gemini-nano-banana-3', 'test/flux'])
+    ['openrouter/auto', 'test/tools', 'google/gemini-nano-banana-3', 'test/picture', 'google/gemini-2.5-flash-image', 'test/flux'])
+  assert.equal(models[2].tools, undefined, 'merging the image catalog preserves chat tools')
   assert.deepEqual(models[1].efforts, ['minimal', 'low', 'medium', 'high', 'xhigh'])
   assert.equal(models.find(model => model.image).id, client.IMAGE_MODEL)
   assert.equal(models[0].image, undefined)
@@ -205,6 +218,38 @@ test('status and the catalog: efforts, tools, images and the preferred image mod
   assert.ok(asked.every(item => !item.headers.authorization))
   await call('models')
   assert.equal(requests.filter(item => item.url.endsWith('models')).length, asked.length)
+})
+
+test('Gemini image defaults fall back in order and honor native endpoint capabilities', async () => {
+  const ids = ['google/gemini-2.5-flash-image', 'google/gemini-3-pro-image',
+    'google/gemini-nano-banana-2.1', 'google/gemini-3.1-flash-image']
+  const calls = []
+  const c = client.createClient({
+    storage: { get: () => ({}) }, secrets: { get: () => KEY },
+    net: { request: ({ url, json }) => {
+      if (url.endsWith('/models')) {
+        const data = ids.map(id => ({id, architecture: {input_modalities:['image'], output_modalities:['image','text']},
+          supported_parameters: {n:{max:1}, input_references:{}, ...(id === ids[0] ? {} : {resolution:{}})} }))
+        return {status:200, text:JSON.stringify({data})}
+      }
+      assert.ok(url.endsWith('/images'))
+      calls.push(json)
+      return {status:200, text:JSON.stringify({data:[{b64_json:PNG}]})}
+    } },
+  })
+  assert.equal((await c.listModels())[0].id, ids[3])
+  for (const model of ids) {
+    await c.generateImage({ model, prompt:'Isolate', attachments:[],
+      imageOptions:{background:'transparent', imageSize:'2K'} }, {signal:new AbortController().signal})
+    const sent = calls.at(-1)
+    assert.equal(sent.background, undefined)
+    assert.equal(sent.resolution, model === ids[0] ? undefined : '2K')
+    assert.equal(sent.size, undefined)
+  }
+  ids.pop()
+  ids.reverse()
+  c.forget()
+  assert.equal((await c.listModels())[0].id, 'google/gemini-2.5-flash-image')
 })
 
 test('a run streams text and reasoning through two rounds of tool calls', async () => {
@@ -247,6 +292,59 @@ test('a run streams text and reasoning through two rounds of tool calls', async 
   assert.deepEqual(assistant.reasoning_details, [{ type: 'reasoning.text', text: 'Find it. ', index: 0, signature: 'sig' }])
   assert.deepEqual(tool, { role: 'tool', tool_call_id: 'call_a', content: '{"title":"Notes"}' })
   assert.match(third.messages.at(-1).content, /one JSON object/)
+})
+
+test('Nano Banana streams large reasoning signatures, irregular framing and empty keepalives', async () => {
+  const signature = 'x'.repeat(3 * 1024 * 1024)
+  let rounds = 0
+  respond = (entry, res) => {
+    if (++rounds === 2) {
+      assert.equal(entry.body.messages.at(-2).reasoning_details[0].signature.length, signature.length)
+      assert.equal(entry.body.messages.at(-2).tool_calls[0].extra_content.google.thought_signature, 'signed-call')
+      return sse(res, delta({ content: 'Done' }, 'stop'))
+    }
+    res.writeHead(200, { 'content-type': 'text/event-stream' })
+    res.write('\uFEFF  : processing\r\nevent: message\nid: 2\nretry: 10\rdata:  \r\n\n')
+    res.write('  \uFEFFdata: ' + JSON.stringify(delta({ reasoning_details: [{ type:'reasoning.text', text:'Thinking', signature }] })) + '\r\n')
+    res.end('data: ' + JSON.stringify(delta({tool_calls:[{index:0,function:{name:'edzet_get_document',arguments:'{}'},
+      extra_content:{google:{thought_signature:'signed-call'}}}]}, 'tool_calls')))
+  }
+  const run = await call('run', runRequest({ model: client.IMAGE_MODEL, tools: [documentTool] }))
+  assert.equal(run.failure, '')
+  assert.equal(run.thinking, 'Thinking')
+  assert.equal(run.text, 'Done')
+  assert.ok(streams.some(item => item[0] === run.callId && item[1] === 'heartbeat'))
+})
+
+test('image-only and tool-only replies give Chat a final status without printing image data', async () => {
+  respond = (_, res) => sse(res, delta({ images: [{ image_url: { url: 'data:image/png;base64,' + PNG } }] }, 'stop'))
+  const image = await call('run', runRequest({ model: client.IMAGE_MODEL }))
+  assert.equal(image.failure, '')
+  assert.match(image.text, /inline image/)
+  assert.ok(!image.text.includes(PNG))
+  let rounds = 0
+  respond = (_, res) => ++rounds === 1
+    ? sse(res, delta({ tool_calls: [{ index: 0, function: { name: documentTool.name, arguments: '{}' } }] }, 'tool_calls'))
+    : sse(res)
+  const tools = await call('run', runRequest({ tools: [documentTool] }))
+  assert.equal(tools.failure, '')
+  assert.match(tools.text, /tools finished/)
+})
+
+test('stream diagnostics distinguish oversized lines from malformed JSON without echoing payloads', async () => {
+  respond = (_, res) => res.end('data: ' + KEY + ' private material\n')
+  const bad = await call('run', runRequest())
+  assert.match(bad.failure, /invalid JSON.*characters/)
+  assert.ok(bad.failure.length < 150 && !bad.failure.includes(KEY) && !bad.failure.includes('private'))
+  const c = client.createClient({
+    storage: { get: () => ({}) }, secrets: { get: () => KEY },
+    net: { stream: () => ({ status: 200, async *[Symbol.asyncIterator]() {
+      const bytes = new Uint8Array(32 * 1024 * 1024 + 2)
+      bytes[bytes.length - 1] = 10
+      yield bytes
+    } }) },
+  })
+  await assert.rejects(c.run(runRequest(), { signal: new AbortController().signal }), /line exceeded 32 MiB/)
 })
 
 test('failures are explained without the key', async () => {
@@ -293,14 +391,41 @@ test('images come from chat completions or the Images API', async () => {
     else json(res, 200, { choices: [{ message: { images: [{ image_url: { url: 'data:image/png;base64,' + PNG } }] } }] })
   }
   const image = model => call('image', runRequest({ mode: 'image', model, system: '', prompt: 'A lagoon' }))
-  assert.deepEqual((await image(client.IMAGE_MODEL)).result, { mime: 'image/png', data: PNG, images: [{ mime: 'image/png', data: PNG }] })
+  const chatModel = 'google/gemini-2.5-flash-image'
+  assert.deepEqual((await image(chatModel)).result, { mime: 'image/png', data: PNG, images: [{ mime: 'image/png', data: PNG }] })
   assert.deepEqual((await image('test/flux')).result, { mime: 'image/png', data: PNG, images: [{ mime: 'image/png', data: PNG }] })
   assert.deepEqual(bodies, [
-    ['/api/v1/chat/completions', { model: client.IMAGE_MODEL, messages: [{ role: 'user', content: 'A lagoon' }], stream: false, modalities: ['image', 'text'] }],
+    ['/api/v1/chat/completions', { model: chatModel, messages: [{ role: 'user', content: 'A lagoon' }], stream: false, modalities: ['image', 'text'] }],
     ['/api/v1/images', { model: 'test/flux', prompt: 'A lagoon', n: 1, response_format: 'b64_json' }],
   ])
   respond = (_, res) => json(res, 200, { choices: [{ message: { images: [{ image_url: { url: 'https://example.invalid/a.png' } }] } }] })
-  assert.equal((await image(client.IMAGE_MODEL)).failure, 'OpenRouter returned no supported image within 16 MiB.')
+  assert.equal((await image(chatModel)).failure, 'OpenRouter returned no supported image within 16 MiB.')
+})
+
+test('dual-listed Nano Banana sends native transparency, exact parameters and one request per variant', async () => {
+  const calls = []
+  const data = 'A'.repeat(3 * 1024 * 1024)
+  respond = (entry, res) => {
+    calls.push(entry)
+    json(res, 200, { data: [{ b64_json: data, media_type: 'image/png' }] })
+  }
+  const attachments = ['Target layer', 'Layer mask', 'Artboard style reference']
+    .map(name => ({ name, mime:'image/png', kind:'image', data:PNG }))
+  for (const background of ['transparent', 'opaque']) {
+    const count = background === 'transparent' ? 2 : 1
+    const image = await call('image', runRequest({ mode:'image', model: client.IMAGE_MODEL, attachments,
+      imageOptions: { editMode:'decompose', imageSize:'8K', aspectRatio:'4:5', background, count, quality:'high', seed:42 } }))
+    assert.equal(image.failure, '')
+    assert.equal(image.result.images.length, count)
+    assert.ok(image.result.images.every(img => img.data === data))
+    assert.equal(calls.length, count)
+    for (const entry of calls.splice(0)) {
+      assert.equal(entry.url, '/api/v1/images')
+      assert.deepEqual(entry.body, { model:'google/gemini-nano-banana-3', prompt:'Read it.', n:1,
+        response_format:'b64_json', background, resolution:'8K', aspect_ratio:'4:5',
+        input_references: attachments.map(() => ({type:'image_url', image_url:{url:'data:image/png;base64,' + PNG}})) })
+    }
+  }
 })
 
 test('layer edits preserve image roles, model options and all variants through the plugin bridge', async () => {
@@ -317,7 +442,7 @@ test('layer edits preserve image roles, model options and all variants through t
       {message:{content:[image,{type:'text',text:'Second'}]}}]})
   }
   const invoke = model => call('image', runRequest({mode:'image', model, attachments, imageOptions:options}))
-  const chat = await invoke(client.IMAGE_MODEL)
+  const chat = await invoke('google/gemini-2.5-flash-image')
   assert.equal(chat.failure,'')
   assert.equal(chat.result.images.length,2)
   assert.equal(chat.result.data, PNG)

@@ -102,7 +102,7 @@ type ImageOptions struct {
 
 func (o ImageOptions) Valid() bool {
 	return slices.Contains([]string{"", "1:1", "4:5", "3:4", "2:3", "16:9", "9:16", "4:3", "3:2", "21:9", "5:4"}, o.AspectRatio) &&
-		slices.Contains([]string{"", "1K", "2K", "4K"}, o.ImageSize) &&
+		slices.Contains([]string{"", "1K", "2K", "4K", "8K"}, o.ImageSize) &&
 		slices.Contains([]string{"", "low", "medium", "high", "auto"}, o.Quality) &&
 		slices.Contains([]string{"", "transparent", "opaque", "auto"}, o.Background) &&
 		slices.Contains([]string{"", "edit", "inpaint", "relight", "remove_bg", "extract_layer", "style_transfer", "upscale", "decompose"}, o.EditMode) &&

@@ -48,6 +48,16 @@ export const actions = [
 
 export type EditModel = { harness: string; model: string; label: string; native: boolean }
 
+export const isSplitModel = (m: EditModel) =>
+  m.harness === 'openrouter' && m.model === 'google/gemini-nano-banana-3'
+
+function rank(m: EditModel) {
+  if (m.harness !== 'openrouter') return m.native ? 3 : 4
+  if (m.model.startsWith('google/gemini-nano-banana-')) return 0
+  if (/^google\/gemini-(3\.1-flash|3-pro|2\.5-flash)-image/.test(m.model)) return 1
+  return 2
+}
+
 export async function editModels(providers: Harness[], list: (id: string) => PromiseLike<Model[] | null>) {
   const choices = await Promise.all(
     providers
@@ -60,7 +70,5 @@ export async function editModels(providers: Harness[], list: (id: string) => Pro
         return available.map((m) => ({ harness: h.id, model: m.id, label: h.label + ' · ' + m.label, native }))
       }),
   )
-  const rank = (m: EditModel) =>
-    m.harness === 'openrouter' && /^google\/gemini-.*image/.test(m.model) ? 0 : m.native ? 1 : 2
-  return choices.flat().sort((a, b) => rank(a) - rank(b))
+  return choices.flat().sort((a, b) => rank(a) - rank(b) || Number(isSplitModel(b)) - Number(isSplitModel(a)))
 }

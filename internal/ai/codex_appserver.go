@@ -31,7 +31,7 @@ var errCodexTransport = errors.New("Codex app-server transport closed")
 func codexServerArgs(access Access) []string {
 	return []string{"app-server", "--listen", "stdio://",
 		"-c", `sandbox_mode="danger-full-access"`, "-c", `approval_policy="never"`,
-		"-c", fmt.Sprintf(`mcp_servers.edzet={url=%q,bearer_token_env_var="EDZET_MCP_TOKEN",default_tools_approval_mode="approve"}`, access.URL)}
+		"-c", fmt.Sprintf(`mcp_servers.edzet={url=%q,bearer_token_env_var="EDZET_MCP_TOKEN",default_tools_approval_mode="approve",tool_timeout_sec=%d}`, access.URL, MCPToolTimeout/time.Second)}
 }
 
 type codexRPCError struct {

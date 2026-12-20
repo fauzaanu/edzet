@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { adjustPixels, paint } from '../../internal/design/draw.js'
 import { panelLimit, loadWidth, saveWidth, keyWidth, clampWidth, widthKey } from '../src/lib/design/layersWidth.ts'
-import { actions, editModels, matchRatio } from '../src/lib/design/imageEdit.ts'
+import { actions, editModels, isSplitModel, matchRatio } from '../src/lib/design/imageEdit.ts'
 
 test('layers width is validated, clamped responsively and reset with the keyboard', () => {
   const old = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
@@ -153,20 +153,32 @@ test('AI Edit matches aspect, prioritizes Gemini, and excludes output-only or un
   const choices = await editModels(
     [
       { id: 'codex', image: true, available: true },
+      { id: 'paint', source: 'plugin', image: true, available: true },
       { id: 'openrouter', source: 'plugin', image: true, available: true },
       { id: 'other', image: true, available: false },
     ],
     async (id) =>
-      id === 'codex'
-        ? []
+      id !== 'openrouter'
+        ? id === 'codex' ? [] : [{ id: 'google/gemini-nano-banana-3', imageEdit: true }]
         : [
             { id: 'generate', image: true },
+            { id: 'other-editor', imageEdit: true },
             { id: 'google/gemini-3-pro-image-preview', imageEdit: true },
+            { id: 'google/gemini-nano-banana-2.1', imageEdit: true },
+            { id: 'google/gemini-nano-banana-3', imageEdit: true },
           ],
   )
   assert.deepEqual(
-    choices.map((c) => c.harness),
-    ['openrouter', 'codex'],
+    choices.map((c) => [c.harness, c.model]),
+    [
+      ['openrouter', 'google/gemini-nano-banana-3'],
+      ['openrouter', 'google/gemini-nano-banana-2.1'],
+      ['openrouter', 'google/gemini-3-pro-image-preview'],
+      ['openrouter', 'other-editor'],
+      ['paint', 'google/gemini-nano-banana-3'],
+      ['codex', ''],
+    ],
   )
+  assert.deepEqual(choices.filter(isSplitModel), [choices[0]])
   assert.ok(actions.some(([id]) => id === 'decompose'))
 })

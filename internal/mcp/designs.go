@@ -112,12 +112,12 @@ func registerDesignStudioTools(cat *toolCatalog, w *app.Workspace, e *app.Export
 		}
 		return w.DetectMaskTargets(ctx, in.DocumentID, in.LayerID)
 	})
-	tool(cat, "design", "design_edit_image_layer", "Edit an image layer with a configured desktop image model. Sends its source, optional raster mask (default on) and optional artboard to the provider. Returns a new layer above it by default. Use editMode decompose to create a native group of named cutouts. Requires the latest design version.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
+	tool(cat, "design", "design_edit_image_layer", `To split or separate an image into grouped layers, use editMode "decompose" and planes ["Clean Background","Subject"]. Omit harness and model for auto-selection. Splitting uses only Google: Nano Banana 3 via OpenRouter. Sends source, mask if present and optional artboard. Use latest version.`, func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
 		maskTarget
 		Version int `json:"version"`
 		app.DesignImageRequest
 		AspectRatio    string `json:"aspectRatio,omitempty" jsonschema:"e.g. 1:1, 4:5, 16:9"`
-		ImageSize      string `json:"imageSize,omitempty" jsonschema:"1K, 2K or 4K"`
+		ImageSize      string `json:"imageSize,omitempty" jsonschema:"1K, 2K, 4K or 8K"`
 		EditMode       string `json:"editMode,omitempty" jsonschema:"edit, relight, inpaint, remove_bg, extract_layer, style_transfer, upscale or decompose"`
 		GroupName      string `json:"groupName,omitempty"`
 		HideSource     *bool  `json:"hideSource,omitempty"`
@@ -146,6 +146,9 @@ func registerDesignStudioTools(cat *toolCatalog, w *app.Workspace, e *app.Export
 		}
 		if req.ImageOptions.Count > 1 && in.OutputMode != "cutouts" {
 			return designResult{}, &model.Error{Code: model.ErrValidation, Message: "Use AI Edit in the inspector to choose between multiple variants"}
+		}
+		if extend, ok := ctx.Value(imageDeadlineKey{}).(func()); ok {
+			extend()
 		}
 		preview, err := w.GenerateDesignImages(ctx, in.DocumentID, in.LayerID, in.Version, req)
 		if err != nil {

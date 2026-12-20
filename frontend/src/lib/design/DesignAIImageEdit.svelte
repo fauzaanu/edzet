@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy } from 'svelte'
+  import { onDestroy, tick } from 'svelte'
   import { ai } from '../api/ai'
   import { errorMessage } from '../api/errors'
   import { plugins } from '../plugins/runtime.svelte'
@@ -7,9 +7,11 @@
   import type { GeneratedImage } from '../../../bindings/edzet/internal/ai/models'
   import type { DesignEditor } from './design.svelte'
   import type { Layer } from './types'
-  import { actions, editModels, matchRatio, ratios, type EditModel } from './imageEdit'
+  import { actions, editModels, isSplitModel, matchRatio, ratios, type EditModel } from './imageEdit'
 
   let { d, layer }: { d: DesignEditor; layer: Layer } = $props()
+  let section: HTMLDetailsElement
+  let previewStrip = $state<HTMLDivElement>()
   let models = $state.raw<EditModel[]>([])
   let loading = $state(false),
     loaded = $state(false)
@@ -28,7 +30,14 @@
     mode = $state('new_layer')
   const hasMask = $derived(!!layer.mask?.maskSrc && ['alpha', 'subject'].includes(layer.mask.kind))
   let useMask = $derived(hasMask)
-  const model = $derived(models[modelIndex])
+  const splitting = $derived(action === 'decompose')
+  const model = $derived(splitting ? models.find(isSplitModel) : models[modelIndex])
+  const planeNames = $derived(planes.split('\n').map((v) => v.trim()).filter(Boolean))
+  const invalidPlanes = $derived(splitting && (planeNames.length < 2 || planeNames.length > 4))
+  const supports8K = $derived(!!model && isSplitModel(model))
+  $effect(() => {
+    if (size === '8K' && !supports8K) size = '4K'
+  })
   const ratio = $derived(
     aspect === 'layer'
       ? matchRatio(layer)
@@ -46,6 +55,26 @@
   const disabled = $derived(d.locked || layer.locked || applying)
   const stale = $derived(results.length > 0 && version !== d.version)
   onDestroy(() => active?.abort())
+
+  export async function openSplit() {
+    section.open = true
+    if (!active && !applying && !splitting) {
+      const split = actions.find(([id]) => id === 'decompose')!
+      choose(split[0], split[2])
+    }
+    const discovery = !loaded && discover()
+    await tick()
+    if (!section?.open) return
+    section.querySelector('summary')?.focus({ preventScroll: true })
+    section.scrollIntoView({ block: 'start' })
+    if (discovery) {
+      await discovery
+      await tick()
+      if (section?.open && section.querySelector('summary') === document.activeElement) {
+        section.scrollIntoView({ block: 'start' })
+      }
+    }
+  }
 
   async function discover() {
     if (loading) return
@@ -80,7 +109,7 @@
     message = ''
   }
   async function generate() {
-    if (!model || !prompt.trim() || disabled || active) return
+    if (!model || !prompt.trim() || disabled || active || invalidPlanes) return
     const controller = new AbortController()
     active = controller
     clear()
@@ -91,13 +120,7 @@
         harness: model.harness,
         model: model.model,
         prompt,
-        planes:
-          action === 'decompose'
-            ? planes
-                .split('\n')
-                .map((v) => v.trim())
-                .filter(Boolean)
-            : undefined,
+        planes: splitting ? planeNames : undefined,
         includeArtboardContext: context,
         useMask: hasMask && useMask,
         imageOptions: {
@@ -116,6 +139,7 @@
       names = preview.planes ?? results.map((_, i) => 'Cutout ' + (i + 1))
       keepBackground = action === 'decompose'
       notes = preview.text ?? ''
+      if (splitting) void tick().then(() => previewStrip?.scrollIntoView({ block: 'start' }))
     } catch (error) {
       if (!controller.signal.aborted) message = errorMessage(error)
     } finally {
@@ -142,29 +166,52 @@
   }
 </script>
 
+{#snippet setup()}
+  <p role="status">
+    {splitting
+      ? 'Splitting into layers requires Google: Nano Banana 3 via OpenRouter.'
+      : 'Set up an image editing model in Settings → Plugins → OpenRouter.'}
+  </p>
+  <div class="row">
+    <button onclick={() => plugins.openPluginSettings('openrouter', 'openrouter-settings')}>
+      Set up OpenRouter
+    </button>
+    <button class="ghost" onclick={discover}>Refresh</button>
+  </div>
+{/snippet}
+
 <details
+  bind:this={section}
   ontoggle={(e) => {
     if (e.currentTarget.open && !loaded) void discover()
   }}
 >
-  <summary>AI Edit<small>{active ? 'Generating…' : results.length ? 'Preview' : 'Image layer'}</small></summary>
+  <summary>
+    AI Edit<small>{active ? 'Generating…' : results.length ? 'Preview' : splitting ? 'OpenRouter' : 'Image layer'}</small>
+  </summary>
   {#if loading}
     <p role="status">Finding image models…</p>
   {:else if !models.length}
-    <p>Set up an image editing model in Settings → Plugins → OpenRouter.</p>
-    <div class="row">
-      <button onclick={() => plugins.openPluginSettings('openrouter', 'openrouter-settings')}>
-        Set up OpenRouter
-      </button>
-      <button class="ghost" onclick={discover}>Refresh</button>
-    </div>
+    {@render setup()}
   {:else}
     <fieldset disabled={disabled || !!active}>
-      <label>
-        Model<select bind:value={modelIndex} title={model?.label}>
-          {#each models as item, i}<option value={i}>{item.label}</option>{/each}
-        </select>
-      </label>
+      {#if splitting}
+        {#if model}
+          <label>
+            Model<select class="locked-model" disabled title={model.label}>
+              <option value={model.model}>Google: Nano Banana 3</option>
+            </select>
+          </label>
+        {/if}
+      {:else}
+        <label>
+          Model<select bind:value={modelIndex} title={model?.label}>
+            {#each models as item, i}
+              <option value={i}>{isSplitModel(item) ? 'OpenRouter · Nano Banana 3' : item.label}</option>
+            {/each}
+          </select>
+        </label>
+      {/if}
       <div class="actions">
         {#each actions as [id, name, text]}
           <button
@@ -178,93 +225,114 @@
           </button>
         {/each}
       </div>
-      {#if action === 'decompose'}
-        <label>Layers, back to front<textarea rows="3" dir="auto" bind:value={planes}></textarea></label>
-        <small>
-          Use 2–4 names, one per line. The first is the clean background. Each layer may need a model request.
-        </small>
-      {/if}
-      <label>
-        Prompt<textarea rows="3" dir="auto" bind:value={prompt} placeholder="Describe the change to this layer"
-        ></textarea>
-      </label>
-      <div class="row">
-        <label>
-          Aspect ratio<select bind:value={aspect}>
-            <option value="layer">Match Layer</option><option value="artboard">Match Artboard</option>
-            {#each ratios as value}<option>{value}</option>{/each}
-          </select>
-        </label>
-        <label>
-          Resolution<select bind:value={size}><option>1K</option><option>2K</option><option>4K</option></select>
-        </label>
-      </div>
-      {#if action === 'variations'}
-        {#if model.native}
-          <label>
-            Variants<select bind:value={count}><option value={2}>2</option><option value={4}>4</option></select>
-          </label>
-          <small>May use one model request per variant.</small>
-        {:else}<small>This provider returns one variation per request.</small>{/if}
-      {/if}
-      <label class="toggle"><input type="checkbox" bind:checked={context} />Include artboard context</label>
-      <label class="toggle">
-        <input type="checkbox" disabled={!hasMask || action === 'inpaint'} bind:checked={useMask} />Use layer mask
-      </label>
-      <label>
-        Output<select bind:value={mode}>
-          {#if action === 'decompose' || results.length > 1}<option value="cutouts">
-              Add All as Cutout Layers
-            </option>{/if}
-          <option value="new_layer">New Layer Above</option>
-          <option value="replace">Replace Layer</option>
-        </select>
-      </label>
     </fieldset>
-    {#if active}
-      <button class="primary" onclick={() => active?.abort()}>Cancel generation</button>
+    {#if splitting && !model}
+      {@render setup()}
     {:else}
-      <button
-        class="primary"
-        disabled={disabled || !prompt.trim() || !model || (action === 'inpaint' && !hasMask)}
-        onclick={generate}
-      >
-        {results.length ? 'Generate again' : 'Generate preview'}
-      </button>
-    {/if}
-    {#if results.length}
-      <div class="strip">
-        {#each results as image, index}
-          <button
-            aria-label={'Variant ' + (index + 1)}
-            aria-pressed={selected === index}
-            onclick={() => (selected = index)}
-          >
-            <img src={'data:' + image.mime + ';base64,' + image.data} alt="" />
-          </button>
-        {/each}
-      </div>
-      {#if notes}<p dir="auto">{notes}</p>{/if}
-      {#if stale}<p role="alert">Design changed. Generate a new preview.</p>{/if}
-      {#if results.length > 1 && mode === 'cutouts'}
-        <fieldset disabled={disabled || stale}>
-          <label>Group name<input dir="auto" bind:value={groupName} /></label>
-          {#each names as _, i}
-            <label>Layer {i + 1}<input dir="auto" bind:value={names[i]} /></label>
-          {/each}
-          <label class="toggle">
-            <input type="checkbox" bind:checked={keepBackground} />Keep first as background
+      <fieldset class="options" disabled={disabled || !!active}>
+        {#if splitting}
+          <label>
+            Layers, back to front<textarea
+              rows="2"
+              dir="auto"
+              aria-invalid={invalidPlanes}
+              bind:value={planes}
+            ></textarea>
           </label>
-          <label class="toggle"><input type="checkbox" bind:checked={hideSource} />Hide original layer</label>
-          <button onclick={() => apply('cutouts')}>Add All as Cutout Layers</button>
-        </fieldset>
+          {#if invalidPlanes}
+            <p role="alert">Enter 2–4 layer names, one per line.</p>
+          {:else}
+            <small>Enter 2–4 names, one per line. Start with the clean background. One request per layer.</small>
+          {/if}
+        {/if}
+        <label>
+          Prompt<textarea rows={splitting ? 2 : 3} dir="auto" bind:value={prompt} placeholder="Describe the change to this layer"
+          ></textarea>
+        </label>
+        <div class="row">
+          <label>
+            Aspect ratio<select bind:value={aspect}>
+              <option value="layer">Match Layer</option><option value="artboard">Match Artboard</option>
+              {#each ratios as value}<option>{value}</option>{/each}
+            </select>
+          </label>
+          <label>
+            Resolution<select bind:value={size}><option>1K</option><option>2K</option><option>4K</option>
+              {#if supports8K}<option>8K</option>{/if}
+            </select>
+          </label>
+        </div>
+        {#if action === 'variations'}
+          {#if model?.native}
+            <label>
+              Variants<select bind:value={count}><option value={2}>2</option><option value={4}>4</option></select>
+            </label>
+            <small>May use one model request per variant.</small>
+          {:else}<small>This provider returns one variation per request.</small>{/if}
+        {/if}
+        <label class="toggle"><input type="checkbox" bind:checked={context} />Include artboard context</label>
+        <label class="toggle">
+          <input type="checkbox" disabled={!hasMask || action === 'inpaint'} bind:checked={useMask} />Use layer mask
+        </label>
+        {#if !splitting}<label>
+          Output<select bind:value={mode}>
+            {#if results.length > 1}<option value="cutouts">
+                Add All as Cutout Layers
+              </option>{/if}
+            <option value="new_layer">New Layer Above</option>
+            <option value="replace">Replace Layer</option>
+          </select>
+        </label>{/if}
+      </fieldset>
+      {#if active}
+        <div class="row progress">
+          <span role="status">{splitting ? 'Splitting into layers…' : 'Generating…'}</span>
+          <button onclick={() => active?.abort()}>Cancel generation</button>
+        </div>
+      {:else}
+        <button
+          class="generate"
+          class:primary={!results.length}
+          disabled={disabled || !prompt.trim() || !model || invalidPlanes || (action === 'inpaint' && !hasMask)}
+          onclick={generate}
+        >
+          {results.length ? 'Generate again' : 'Generate preview'}
+        </button>
       {/if}
-      <div class="row">
-        {#if mode !== 'cutouts'}<button disabled={disabled || stale} onclick={() => apply()}>
-            {mode === 'replace' ? 'Replace Layer' : 'Add Layer'}
-          </button>{/if}
-        <button class="ghost" disabled={applying} onclick={clear}>Discard</button>
-      </div>
+      {#if results.length}
+        <div class="strip" bind:this={previewStrip}>
+          {#each results as image, index}
+            <button
+              aria-label={splitting ? 'Preview ' + names[index] : 'Variant ' + (index + 1)}
+              aria-pressed={selected === index}
+              onclick={() => (selected = index)}
+            >
+              <img src={'data:' + image.mime + ';base64,' + image.data} alt="" />
+            </button>
+          {/each}
+        </div>
+        {#if notes}<p dir="auto">{notes}</p>{/if}
+        {#if stale}<p role="alert">Design changed. Generate a new preview.</p>{/if}
+        {#if results.length > 1 && mode === 'cutouts'}
+          <fieldset disabled={disabled || stale}>
+            <label>Group name<input dir="auto" bind:value={groupName} /></label>
+            {#each names as _, i}
+              <label>Layer {i + 1}<input dir="auto" bind:value={names[i]} /></label>
+            {/each}
+            <label class="toggle">
+              <input type="checkbox" bind:checked={keepBackground} />Keep first as background
+            </label>
+            <label class="toggle"><input type="checkbox" bind:checked={hideSource} />Hide original layer</label>
+            <button class="primary" onclick={() => apply('cutouts')}>Apply as Cutout Layers</button>
+          </fieldset>
+        {/if}
+        <div class="row">
+          {#if mode !== 'cutouts'}<button disabled={disabled || stale} onclick={() => apply()}>
+              {mode === 'replace' ? 'Replace Layer' : 'Add Layer'}
+            </button>{/if}
+          <button class="ghost" disabled={applying} onclick={clear}>Discard</button>
+        </div>
+      {/if}
     {/if}
   {/if}
   {#if message}<p role="alert" dir="auto">{message}</p>{/if}
@@ -301,6 +369,16 @@
     resize: vertical;
     min-height: 58px;
   }
+  select {
+    text-overflow: ellipsis;
+  }
+  .locked-model {
+    appearance: none;
+    opacity: 1;
+    color: var(--ink);
+    background: var(--pill);
+    -webkit-text-fill-color: currentColor;
+  }
   .toggle,
   .row,
   .strip {
@@ -329,22 +407,36 @@
     background: var(--pill);
     font-size: 11.5px;
     line-height: 1.25;
-    padding: 6px;
+    padding: 3px 5px;
   }
   button[aria-pressed='true'],
   .actions button:hover {
     background: var(--selection);
     color: var(--accent);
   }
-  .primary {
+  .options,
+  .progress {
+    margin-top: 9px;
+  }
+  .progress {
+    justify-content: space-between;
+    font-size: 12px;
+  }
+  p[role='alert'] {
+    color: var(--danger);
+    margin-block: 6px;
+  }
+  .primary,
+  .generate {
     width: 100%;
     margin-top: 10px;
   }
   .strip {
     margin-block: 10px;
+    scroll-margin-block-start: 12px;
   }
   .strip img {
-    background: repeating-conic-gradient(#d1d4d9 0% 25%, #f3f5f6 0% 50%) 0 / 12px 12px;
+    background: repeating-conic-gradient(light-dark(#d6dbe1, #555d69) 0% 25%, light-dark(#f5f6f8, #707986) 0% 50%) 0 / 14px 14px;
     border-radius: 4px;
   }
   .strip button {
@@ -358,7 +450,7 @@
   img {
     width: 100%;
     display: block;
-    block-size: 88px;
+    block-size: 112px;
     object-fit: contain;
   }
   .strip button:only-child img {

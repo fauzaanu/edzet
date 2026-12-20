@@ -8,7 +8,7 @@ import { createServer } from 'vite'
 import { svelte } from '@sveltejs/vite-plugin-svelte'
 
 const { chromium } = createRequire(import.meta.url)('playwright-core')
-const output = resolve('../agentdocs/issue-155')
+const output = resolve('../agentdocs/fix-split-layers')
 test('Design layers, effects, AI previews and native cutouts', async (t) => {
   const methods = {}
   for (const service of ['aiservice', 'designservice']) {
@@ -148,20 +148,56 @@ test('Design layers, effects, AI previews and native cutouts', async (t) => {
     await page.waitForFunction(() => window.output?.mode === 'replace' && !d.busy)
     assert.ok(await page.evaluate(() => window.output.images.length === 1 && window.pickedSubject))
     await page.evaluate(() => d.undo())
-    await button('Decompose into Layers').click()
-    await page.getByRole('combobox', { name: 'Resolution' }).selectOption({ label: '4K' })
-    await shot('decompose', 'AI Edit')
+    await page.evaluate(() => window.closeInspector())
+    await shot('toolbar')
+    await button('Split Layers').click()
+    await button('Decompose into Layers').waitFor()
+    assert.equal(await button('Decompose into Layers').getAttribute('aria-pressed'), 'true')
+    const model = page.getByRole('combobox', { name: 'Model', exact: true })
+    assert.ok(await model.isDisabled())
+    assert.deepEqual(await model.locator('option').allTextContents(), ['Google: Nano Banana 3'])
+    assert.equal(await model.inputValue(), 'google/gemini-nano-banana-3')
+    const planes = field('Layers, back to front')
+    const defaults = 'Clean Background\nForeground Subject'
+    assert.equal(await planes.inputValue(), defaults)
+    await page.getByRole('combobox', { name: 'Resolution' }).selectOption({ label: '8K' })
+    await shot('decompose')
+    await planes.fill('Background\n1\n2\n3\n4')
+    assert.ok(await button('Generate preview').isDisabled())
+    await shot('invalid-planes')
+    await planes.fill(defaults)
+    await page.evaluate(() => { window.stall = true })
     await button('Generate preview').click()
-    await button('Add All as Cutout Layers').scrollIntoViewIfNeeded()
+    await page.getByText('Splitting into layers…', { exact: true }).waitFor()
+    await shot('splitting')
+    await button('Cancel generation').click()
+    await button('Generate preview').waitFor()
+    assert.equal(await button('Apply as Cutout Layers').count(), 0)
+    await page.evaluate(() => { window.stall = false })
+    await button('Generate preview').click()
+    await button('Apply as Cutout Layers').waitFor()
+    assert.deepEqual(
+      await page.evaluate(() => [lastRequest.harness, lastRequest.model, lastRequest.imageOptions.editMode,
+        lastRequest.imageOptions.imageSize, lastRequest.planes]),
+      ['openrouter', 'google/gemini-nano-banana-3', 'decompose', '8K', defaults.split('\n')],
+    )
+    assert.match(await button('Preview Foreground Subject').locator('img').evaluate(
+      (el) => getComputedStyle(el).backgroundImage), /repeating-conic-gradient/)
     await shot('cutouts')
-    await button('Add All as Cutout Layers').click()
+    await button('Apply as Cutout Layers').click()
     await button('Foreground Subject').waitFor()
     await shot('stack')
     await page.evaluate(() => d.undo())
     assert.equal(await button('Foreground Subject').count(), 0)
     await page.setViewportSize({ width: 860, height: 740 })
     await button('Mountain sunset').click()
-    await section('AI Edit').click()
+    await button('Split Layers').click()
+    await planes.fill('ފަހަތް މަންޒަރު\nގަސް')
+    await shot('split-narrow')
+    await button('Generate preview').click()
+    await button('Apply as Cutout Layers').waitFor()
+    await shot('preview-narrow')
+    await button('Discard').click()
     await button('Inpaint Masked Region').click()
     await shot('narrow', 'AI Edit')
     await page.evaluate(() => {
@@ -181,13 +217,19 @@ test('Design layers, effects, AI previews and native cutouts', async (t) => {
     await page.getByRole('alert').waitFor()
     await shot('error', 'AI Edit')
     await page.evaluate(() => {
-      window.empty = true
+      window.missingNano = true
     })
     await button('Registration / card').click()
+    assert.equal(await button('Split Layers').count(), 0)
     await section('Color Grading').click()
     await shot('styled', 'Color Grading')
     await button('Mountain sunset').click()
-    await section('AI Edit').click()
+    await button('Split Layers').click()
+    await page.getByText('Splitting into layers requires Google: Nano Banana 3 via OpenRouter.').waitFor()
+    assert.equal(await button('Generate preview').count(), 0)
+    await shot('missing-model')
+    await page.evaluate(() => { window.empty = true })
+    await button('Refresh').click()
     await button('Set up OpenRouter').waitFor()
     await shot('setup', 'AI Edit')
     await page.setViewportSize({ width: 740, height: 740 })

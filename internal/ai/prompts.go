@@ -374,10 +374,11 @@ func openLine(c WritingContext) string {
 		}
 		return b.String()
 	case model.DocumentDesign:
+		const split = "To split or separate an image into layers, call edzet_design_edit_image_layer with documentId, layerId, latest version, prompt, editMode \"decompose\" and 2–4 planes such as [\"Clean Background\",\"Foreground Subject\"]. Omit harness and model. An inline image cannot create editable layers.\n"
 		if c.Open == nil {
-			return "Use edzet_get_design and edzet_edit_design for this graphic.\n"
+			return "Use edzet_get_design and edzet_edit_design for this graphic.\n" + split
 		}
-		return fmt.Sprintf("Open design id=%s title=%q (%d layers). Read it with edzet_get_design, consult its contextDocs as reference, then edit in place with edzet_edit_design. Lint and preview before delivery.\n", c.Open.ID, c.Open.Title, c.Open.DesignLayers)
+		return fmt.Sprintf("Open design id=%s title=%q (%d layers). Read it with edzet_get_design, consult its contextDocs as reference, then edit in place with edzet_edit_design. Lint and preview before delivery.\n", c.Open.ID, c.Open.Title, c.Open.DesignLayers) + split
 	case model.DocumentCanvas:
 		if c.Open == nil {
 			return "The document is a canvas board: use edzet_get_canvas and edzet_edit_canvas (discoverable via edzet_search_tools category canvas).\n"

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte'
+  import { onMount, untrack } from 'svelte'
   import { ScanLine, Plus, X } from '@lucide/svelte'
   import FontPicker from '../components/FontPicker.svelte'
   import { studio } from '../stores/workspace.svelte'
@@ -15,6 +15,17 @@
   let { d }: { d: DesignEditor } = $props()
   const a = $derived(d.scene?.artboard)
   const l = $derived(d.current)
+  let imageEdit = $state<{ openSplit: () => void }>()
+  // The Inspector can be lazy-loaded after the toolbar click.
+  $effect(() => {
+    if (!d.splitLayer) return
+    if (d.splitLayer === l?.id && l.kind === 'image') {
+      const panel = imageEdit
+      if (!panel) return
+      untrack(() => panel.openSplit())
+    }
+    d.splitLayer = ''
+  })
   const ids = $derived(d.scene?.contextDocs ?? [])
   const docs = $derived(studio.documents.filter((v) => v.id !== d.id))
   const box = [
@@ -46,7 +57,7 @@
   function patch(key: keyof Layer, value: unknown) {
     void d.patch({ [key]: value })
   }
-  function effect(key: string, value: unknown) {
+  function patchEffect(key: string, value: unknown) {
     if (l) void d.patchEffects(l.id, { [key]: value })
   }
   onMount(() => {
@@ -300,7 +311,7 @@
           </fieldset>
         </details>
         {#if l.kind === 'image'}
-          <DesignAIImageEdit {d} layer={l} />
+          <DesignAIImageEdit bind:this={imageEdit} {d} layer={l} />
         {/if}
         <DesignEffects {d} layer={l} />
         {#if l.kind !== 'text'}
@@ -312,7 +323,7 @@
         {#if ['rect', 'ellipse', 'line', 'image'].includes(l.kind)}
           {@const sh = l.kind === 'image' ? l.effects?.shadow : l.shadow}
           {@const setShadow = (value: unknown) =>
-            l?.kind === 'image' ? effect('shadow', value) : patch('shadow', value)}
+            l?.kind === 'image' ? patchEffect('shadow', value) : patch('shadow', value)}
           <details>
             <summary>{l.kind === 'image' ? 'Crop & shadow' : 'Shadow'}</summary>
             <fieldset disabled={d.locked || l.locked}>

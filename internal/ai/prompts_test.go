@@ -106,3 +106,15 @@ func TestInlineBrowserInstructionsStayReadOnly(t *testing.T) {
 		}
 	}
 }
+
+func TestDesignChatPromptRoutesSplitsToNativeTool(t *testing.T) {
+	for _, item := range []*OpenItem{nil, {ID: "d", Title: "Image", DesignLayers: 1}} {
+		prompt := ChatPrompt(WritingContext{Kind: model.DocumentDesign, Open: item}, Scope{DocumentID: "d"}, "Split the photo")
+		system, user := splitProviderPrompt(prompt, true)
+		if user != "Split the photo" || !strings.Contains(system, "edzet_design_edit_image_layer") ||
+			!strings.Contains(system, `editMode "decompose"`) || !strings.Contains(system, "Clean Background") ||
+			!strings.Contains(system, "Omit harness and model") {
+			t.Fatal("Design chat must request native layer splitting even without a loaded skill")
+		}
+	}
+}

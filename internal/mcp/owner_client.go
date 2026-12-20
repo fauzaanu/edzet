@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"edzet/internal/ai"
 	"edzet/internal/app"
 	"edzet/internal/model"
 	"edzet/internal/version"
@@ -40,10 +41,10 @@ func connectOwner(ctx context.Context, d app.OwnerDescriptor, mode CatalogMode) 
 	if mode == ModeFull {
 		endpoint.RawQuery = "mode=full"
 	}
-	transport := &http.Transport{ResponseHeaderTimeout: 30 * time.Second}
+	transport := &http.Transport{ResponseHeaderTimeout: ai.MCPToolTimeout + 10*time.Second}
 	client := &http.Client{
 		Transport:     bearerTransport{d.Token, transport},
-		Timeout:       35 * time.Second,
+		Timeout:       ai.MCPToolTimeout + 15*time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
 	session, err := sdk.NewClient(&sdk.Implementation{Name: "edzet-stdio-proxy", Title: "Edzet stdio proxy", Version: version.Version}, nil).Connect(ctx,

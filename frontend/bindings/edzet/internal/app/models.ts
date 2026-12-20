@@ -749,7 +749,7 @@ export interface DesignImagePreview {
 
 export interface DesignImageRequest {
     "planes"?: string[] | null;
-    "harness": string;
+    "harness"?: string;
     "model"?: string;
     "prompt": string;
     "imageOptions"?: ai$0.ImageOptions;

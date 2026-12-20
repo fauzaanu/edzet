@@ -1,6 +1,7 @@
 <script lang="ts">
   import {
     Layers,
+    Sparkles,
     MousePointer2,
     Type,
     Image as Picture,
@@ -207,6 +208,19 @@
   <button class="ghost" title="Inspector" aria-label="Inspector" onclick={oninspect}>
     <SlidersHorizontal size={16} />
   </button>
+  {#if d.selected.length === 1 && d.current?.kind === 'image'}
+    <button
+      class="split"
+      title="Split this image into editable layers with Google: Nano Banana 3"
+      disabled={d.locked || d.busy || !d.movable().length}
+      onclick={() => {
+        d.splitLayer = d.selected[0]
+        oninspect()
+      }}
+    >
+      <Sparkles size={14} />Split Layers
+    </button>
+  {/if}
   <button class="export" title="Export" disabled={d.busy} onclick={() => (d.exporting = true)}>
     <Download size={14} />Export
   </button>
@@ -237,6 +251,11 @@
   .export {
     margin-inline-start: auto;
   }
+  .split {
+    background: var(--selection);
+    color: var(--accent);
+    font-weight: 600;
+  }
   .icon-choices {
     display: grid;
     grid-template-columns: repeat(6, minmax(0, 1fr));
@@ -263,6 +282,10 @@
     color: var(--muted);
   }
   @container (max-width:620px) {
+    .tools > .ghost,
+    .tools :global(.design-icon) {
+      padding-inline: 4px;
+    }
     .tools :global(.design-icon span) {
       display: none;
     }

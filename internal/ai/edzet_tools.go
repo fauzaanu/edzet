@@ -19,6 +19,9 @@ import (
 )
 
 const (
+	// MCPToolTimeout allows a Design image edit to finish several sequential
+	// generations. The loopback server applies shorter limits to other tools.
+	MCPToolTimeout = 10 * time.Minute
 	// edzetToolResultLimit bounds the text of one tool result sent back to the model.
 	edzetToolResultLimit = 256 << 10
 	// edzetToolArgsLimit matches the loopback MCP request body limit.
@@ -63,7 +66,7 @@ func connectEdzetTools(ctx context.Context, access Access) (*edzetTools, error) 
 	if port, err := strconv.ParseUint(endpoint.Port(), 10, 16); err != nil || port == 0 {
 		return nil, errors.New("invalid Edzet MCP endpoint")
 	}
-	transport := &http.Transport{ResponseHeaderTimeout: 30 * time.Second}
+	transport := &http.Transport{ResponseHeaderTimeout: MCPToolTimeout + 10*time.Second}
 	client := &http.Client{Transport: edzetBearer{access.Token, transport},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	session, err := sdk.NewClient(&sdk.Implementation{Name: "edzet-provider", Title: "Edzet AI provider", Version: version.Version}, nil).Connect(ctx,

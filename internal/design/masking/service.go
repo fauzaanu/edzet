@@ -32,6 +32,10 @@ type BrushStroke struct {
 const maxPixels = 24_000_000
 
 func decodeImage(data []byte) (image.Image, string, error) {
+	return decodeImageLimit(data, maxPixels)
+}
+
+func decodeImageLimit(data []byte, pixelLimit int) (image.Image, string, error) {
 	config, format, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil {
 		return nil, "", fmt.Errorf("read image dimensions: %w", err)
@@ -39,7 +43,7 @@ func decodeImage(data []byte) (image.Image, string, error) {
 	if format != "png" && format != "jpeg" && format != "gif" && format != "webp" {
 		return nil, "", errors.New("expected a raster image")
 	}
-	if config.Width <= 0 || config.Height <= 0 || config.Width > maxPixels/config.Height {
+	if config.Width <= 0 || config.Height <= 0 || config.Width > pixelLimit/config.Height {
 		return nil, "", errors.New("image exceeds masking limits")
 	}
 	decoded, _, err := image.Decode(bytes.NewReader(data))
@@ -147,7 +151,7 @@ func IsolateSubject(ctx context.Context, data []byte, tolerance float64, feather
 	}
 
 	palette := borderPalette(cutout.Pix, width, height)
-	mask, err := subjectMatte(ctx, cutout, palette, tolerance, featherPx)
+	mask, err := subjectMatte(ctx, cutout, palette, tolerance, featherPx, false)
 	if err != nil {
 		return SegmentResult{}, err
 	}
@@ -166,7 +170,7 @@ func IsolateSubject(ctx context.Context, data []byte, tolerance float64, feather
 	return result, err
 }
 
-func subjectMatte(ctx context.Context, source *image.NRGBA, palette []rgb, tolerance float64, feather int) (*image.Gray, error) {
+func subjectMatte(ctx context.Context, source *image.NRGBA, palette []rgb, tolerance float64, feather int, crossPaletteEdges bool) (*image.Gray, error) {
 	width, height := source.Rect.Dx(), source.Rect.Dy()
 	mask := image.NewGray(source.Rect)
 	const maxDistanceSquared = 3 * 255 * 255
@@ -200,7 +204,9 @@ func subjectMatte(ctx context.Context, source *image.NRGBA, palette []rgb, toler
 			if len(palette) == 0 || distance > thresholdSquared {
 				return
 			}
-			if previous >= 0 && source.Pix[previous*4+3] != 0 &&
+			// A step between background tones (e.g. two checkerboard tiles)
+			// can exceed the edge threshold. Cross only close palette matches.
+			if (!crossPaletteEdges || distance > 32*32) && previous >= 0 && source.Pix[previous*4+3] != 0 &&
 				colorDistanceSquared(rgbAt(source.Pix, previous), rgbAt(source.Pix, index)) > edgeThresholdSquared {
 				return
 			}

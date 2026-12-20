@@ -19,7 +19,7 @@ func TestHarnessFullAccess(t *testing.T) {
 	access := Access{URL: "http://127.0.0.1:12345/mcp", Token: NewToken()}
 	args := strings.Join(codexServerArgs(access), " ")
 	for _, want := range []string{"app-server --listen stdio://",
-		`mcp_servers.edzet={url="http://127.0.0.1:12345/mcp",bearer_token_env_var="EDZET_MCP_TOKEN",default_tools_approval_mode="approve"}`,
+		`mcp_servers.edzet={url="http://127.0.0.1:12345/mcp",bearer_token_env_var="EDZET_MCP_TOKEN",default_tools_approval_mode="approve",tool_timeout_sec=600}`,
 		`sandbox_mode="danger-full-access"`, `approval_policy="never"`} {
 		if !strings.Contains(args, want) {
 			t.Errorf("Codex argument missing %q", want)

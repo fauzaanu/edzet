@@ -20,7 +20,7 @@ import (
 
 type DesignImageRequest struct {
 	Planes                 []string        `json:"planes,omitempty" jsonschema:"For decompose: 2-4 names back to front. First is the clean background."`
-	Harness                string          `json:"harness"`
+	Harness                string          `json:"harness,omitempty"`
 	Model                  string          `json:"model,omitempty"`
 	Prompt                 string          `json:"prompt"`
 	ImageOptions           ai.ImageOptions `json:"imageOptions,omitempty"`
@@ -41,6 +41,77 @@ type DesignImagePreview struct {
 	Planes []string            `json:"planes,omitempty"`
 	Images []ai.GeneratedImage `json:"images"`
 	Text   string              `json:"text,omitempty"`
+}
+
+const splitModel = "google/gemini-nano-banana-3"
+const splitSetup = "Splitting into layers requires Google: Nano Banana 3 via OpenRouter. Check Settings → Plugins → OpenRouter."
+
+// Resolve the editor independently of the model running Chat. A provider may
+// support generation but have no models that accept the selected source.
+func resolveDesignEditor(ctx context.Context, runner *ai.Runner, req *DesignImageRequest) error {
+	if req.Model == "Default" {
+		req.Model = ""
+	}
+	split := req.ImageOptions.EditMode == "decompose"
+	if split {
+		req.Harness, req.Model = "openrouter", splitModel
+	} else if req.Harness != "" && req.Model != "" {
+		return nil // The runner validates explicit selections.
+	}
+	harnesses := runner.ListHarnesses()
+	rank := func(h ai.Harness) int {
+		if h.ID == "openrouter" {
+			return 0
+		}
+		if h.Source == "plugin" {
+			return 1
+		}
+		return 2
+	}
+	slices.SortStableFunc(harnesses, func(a, b ai.Harness) int { return rank(a) - rank(b) })
+	for _, h := range harnesses {
+		if !h.Available || !h.Image || (req.Harness != "" && h.ID != req.Harness) {
+			continue
+		}
+		if h.Source != "plugin" && req.Model == "" {
+			req.Harness = h.ID // CLI editors support their own default.
+			return ctx.Err()
+		}
+		models := runner.ListModels(ctx, h.ID)
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if id := designEditModel(h, models, req.Model); id != "" {
+			req.Harness, req.Model = h.ID, id
+			return nil
+		}
+	}
+	if split {
+		return invalid(splitSetup)
+	}
+	return invalid("Choose an available image editing model or set one up in Settings → Plugins → OpenRouter.")
+}
+
+func designEditModel(h ai.Harness, models []ai.Model, requested string) string {
+	var preferred []string
+	if h.ID == "openrouter" {
+		preferred = []string{splitModel, "google/gemini-nano-banana-2.1", "google/gemini-3.1-flash-image",
+			"google/gemini-3-pro-image", "google/gemini-2.5-flash-image"}
+	}
+	best, score := "", len(preferred)+1
+	for _, m := range models {
+		if m.ID == "" || (h.Source == "plugin" && !m.ImageEdit) || (requested != "" && requested != m.ID) {
+			continue
+		}
+		i := slices.Index(preferred, m.ID)
+		if i < 0 {
+			i = len(preferred)
+		}
+		if i < score {
+			best, score = m.ID, i
+		}
+	}
+	return best
 }
 
 func (w *Workspace) editableImage(ctx context.Context, id, layerID string, version int) (DesignDocument, design.Layer, error) {
@@ -73,6 +144,9 @@ func (w *Workspace) GenerateDesignImages(ctx context.Context, id, layerID string
 	var out DesignImagePreview
 	runner := w.designImages
 	if runner == nil {
+		if req.ImageOptions.EditMode == "decompose" {
+			return out, invalid(splitSetup)
+		}
 		return out, invalid("Use the Edzet desktop app for AI image editing")
 	}
 	d, l, err := w.editableImage(ctx, id, layerID, version)
@@ -101,7 +175,7 @@ func (w *Workspace) GenerateDesignImages(ctx context.Context, id, layerID string
 				return out, invalid("Provide a short name for each plane")
 			}
 		}
-		opts.Count = 1
+		opts.Count, opts.Background = 1, ""
 	}
 	hasMask := l.Mask != nil && (l.Mask.Kind == "subject" || l.Mask.Kind == "alpha") && l.Mask.MaskSrc != ""
 	useMask := hasMask
@@ -110,6 +184,9 @@ func (w *Workspace) GenerateDesignImages(ctx context.Context, id, layerID string
 	}
 	if useMask && !hasMask || opts.EditMode == "inpaint" && !useMask {
 		return out, invalid("Inpainting needs a raster layer mask")
+	}
+	if err = resolveDesignEditor(ctx, runner, &req); err != nil {
+		return out, err
 	}
 	folder, err := w.SidebarFolder(ctx, d.ProjectID)
 	if err != nil {
@@ -190,7 +267,13 @@ func (w *Workspace) GenerateDesignImages(ctx context.Context, id, layerID string
 		}
 	}
 	run.Prompt += "\n\n" + strings.TrimSpace(req.Prompt)
+	var before int
 	run.SaveImage = func(ctx context.Context, name, data string) (string, error) {
+		// Extra variants of one plane cannot substitute for another plane
+		// with a different prompt and background setting.
+		if len(out.Planes) > 0 && len(out.Images) > before {
+			return "preview" + filepath.Ext(name), nil
+		}
 		mime := map[string]string{".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp"}[filepath.Ext(name)]
 		if mime == "" || len(out.Images) >= 4 {
 			return "", invalid("Invalid image variant")
@@ -205,15 +288,15 @@ func (w *Workspace) GenerateDesignImages(ctx context.Context, id, layerID string
 	}
 	base := run.Prompt
 	for {
-		before := len(out.Images)
+		before = len(out.Images)
 		if len(out.Planes) > 0 {
 			run.Prompt = base + "\nSeparate into these registered full-frame planes, back to front: " + strings.Join(out.Planes, ", ") + ". No labels or contact sheets. "
 			if before == 0 {
 				opts.Background = "opaque"
-				run.Prompt += "Return the clean background first with all foreground elements removed and occluded areas filled. If you can return additional separate images, return each foreground plane in order with transparency or a solid contrasting magenta backdrop."
+				run.Prompt += "Return ONLY the opaque clean background with all foreground elements removed and occluded areas filled."
 			} else {
 				opts.Background = "transparent"
-				run.Prompt += "Return ONLY this isolated plane: " + out.Planes[before] + ". Preserve its original size and position. All other pixels must be transparent or solid contrasting magenta #ff00ff."
+				run.Prompt += "Return ONLY this isolated plane: " + out.Planes[before] + ". Preserve its original size and position. Use transparent pixels everywhere else. Never draw a checkerboard. Only if transparency is unavailable, use flat magenta #ff00ff."
 			}
 		}
 		result, err := runner.RunSync(ctx, run)

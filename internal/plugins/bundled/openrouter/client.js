@@ -4,12 +4,13 @@
 
 export const DEFAULT_BASE_URL = 'https://openrouter.ai/api/v1'
 export const DEFAULT_MODEL = 'openrouter/auto'
-export const IMAGE_MODEL = 'google/gemini-2.5-flash-image'
+export const IMAGE_MODEL = 'google/gemini-nano-banana-3'
+const IMAGE_PREFERENCES = [IMAGE_MODEL, 'google/gemini-3.1-flash-image', 'google/gemini-2.5-flash-image']
 
 const EFFORTS = ['minimal', 'low', 'medium', 'high', 'xhigh']
 const MAX_ROUNDS = 128
 const MAX_TOOL_ARGS = 4 * 1024 * 1024
-const MAX_LINE = 2 * 1024 * 1024
+const MAX_LINE = 32 * 1024 * 1024
 const MAX_ERROR = 300
 const MAX_KEY = 4096
 const DELTA = 32 * 1024
@@ -31,9 +32,9 @@ export const FALLBACK_MODELS = [
   { id: DEFAULT_MODEL, label: 'OpenRouter Auto' },
   { id: 'google/gemini-3.8-flash', label: 'Gemini 3.8 Flash' },
   { id: 'anthropic/claude-sonnet-5.5', label: 'Claude Sonnet 5.5' },
-  { id: 'google/gemini-nano-banana-3', label: 'Google: Nano Banana 3', image: true, supportsImageOutput: true, imageEdit: true, supportsImageConfig: true },
-  { id: IMAGE_MODEL, label: 'Google: Nano Banana (Gemini 2.5 Flash Image)', image: true, supportsImageOutput: true, imageEdit: true, supportsImageConfig: true },
+  { id: IMAGE_MODEL, label: 'Google: Nano Banana 3', image: true, supportsImageOutput: true, imageEdit: true, supportsImageConfig: true },
   { id: 'google/gemini-3.1-flash-image', label: 'Google: Nano Banana 2 (Gemini 3.1 Flash Image)', image: true, supportsImageOutput: true, imageEdit: true, supportsImageConfig: true },
+  { id: 'google/gemini-2.5-flash-image', label: 'Google: Nano Banana (Gemini 2.5 Flash Image)', image: true, supportsImageOutput: true, imageEdit: true, supportsImageConfig: true },
   { id: 'openai/gpt-5-image', label: 'GPT-5 Image', image: true, supportsImageOutput: true, imageEdit: true },
 ]
 
@@ -86,25 +87,28 @@ function statusError(status, body, key, tools) {
   return new Error(explain(failure, detail, key))
 }
 
-/** The lines of a streamed body, across chunk borders. */
+/** Bound complete and fragmented lines in bytes. Scan each chunk only once,
+ * even for multi-megabyte Gemini signatures and inline images. */
 async function* lines(chunks) {
   const decoder = new TextDecoder()
-  let pending = ''
+  let pending = '', bytes = 0
   for await (const chunk of chunks) {
-    pending += decoder.decode(chunk, { stream: true })
-    let pos = 0
-    for (let end = pending.indexOf('\n', pos); end >= 0; end = pending.indexOf('\n', pos)) {
-      const line = end > pos && pending.charCodeAt(end - 1) === 13
-        ? pending.slice(pos, end - 1)
-        : pending.slice(pos, end)
-      yield line
-      pos = end + 1
+    let start = 0
+    for (let i = 0; i <= chunk.length; i++) {
+      const partial = i === chunk.length
+      if (!partial && chunk[i] !== 10 && chunk[i] !== 13) continue
+      bytes += i - start
+      if (bytes > MAX_LINE) throw new Error('OpenRouter stream line exceeded 32 MiB.')
+      pending += decoder.decode(chunk.subarray(start, i), { stream: partial })
+      if (partial) break
+      if (pending) yield pending
+      pending = ''
+      bytes = 0
+      start = i + 1
     }
-    if (pos > 0) pending = pending.slice(pos)
-    if (pending.length > MAX_LINE) throw new Error('OpenRouter returned an invalid stream.')
   }
   pending += decoder.decode()
-  if (pending) yield pending.endsWith('\r') ? pending.slice(0, -1) : pending
+  if (pending) yield pending
 }
 
 async function body(handle) {
@@ -146,29 +150,39 @@ function addDetail(details, detail) {
 
 /** Reads one streamed completion: emits its text and thinking, and returns the rest. */
 async function readTurn(handle, ctx, key) {
-  const turn = { text: '', refusal: '', stop: '', calls: [], reasoning: [] }
+  const turn = { text: '', refusal: '', stop: '', calls: [], reasoning: [], hasImages: false }
   const byIndex = new Map()
   let size = 0
   let finished = false
   try {
-    for await (const line of lines(handle)) {
-      if (!line) continue
+    for await (const raw of lines(handle)) {
+      const line = raw.trimStart() // Includes a UTF-8 BOM.
       if (!line.startsWith('data:')) {
-        // Includes the ": OPENROUTER PROCESSING" keep-alive comments.
+        // SSE comments, event, id, retry and other metadata.
         ctx.heartbeat()
         continue
       }
       const data = line.slice(5).trim()
+      if (!data) { ctx.heartbeat(); continue }
       if (data === '[DONE]') { finished = true; break }
       let chunk
-      try { chunk = JSON.parse(data) } catch { throw new Error('OpenRouter returned an invalid stream.') }
+      try { chunk = JSON.parse(data) } catch (cause) {
+        // Engine messages can quote arbitrary private input. Only report a
+        // numeric position when available, never the raw message or line.
+        const offset = /at position (\d{1,8})\b/.exec(cause.message)?.[1]
+        throw new Error('OpenRouter stream contained invalid JSON' + (offset ? ' at position ' + offset : '') +
+          ' (' + data.length + ' characters).')
+      }
+      if (!chunk || typeof chunk !== 'object' || (chunk.choices != null && !Array.isArray(chunk.choices))) {
+        throw new Error('OpenRouter returned an unexpected stream event.')
+      }
       if (chunk.error) throw new Error(explain('OpenRouter stopped with an error.', errorText(chunk.error), key))
       let shown = false
       for (const choice of chunk.choices ?? []) {
         if (choice.error || choice.finish_reason === 'error') {
           throw new Error(explain('OpenRouter stopped with an error.', errorText(choice.error), key))
         }
-        const delta = choice.delta ?? {}
+        const delta = choice.delta ?? choice.message ?? {}
         let thinking = delta.reasoning || delta.reasoning_content || ''
         const fromDetails = !thinking
         for (const detail of delta.reasoning_details ?? []) {
@@ -178,10 +192,16 @@ async function readTurn(handle, ctx, key) {
           else if (detail?.type === 'reasoning.summary') thinking += detail.summary ?? ''
         }
         if (thinking) { emit(ctx.emitThinking, thinking); shown = true }
-        if (delta.content) {
-          turn.text += delta.content
-          emit(ctx.emitText, delta.content)
-          shown = true
+        if (delta.images?.length || choice.message?.images?.length) turn.hasImages = true
+        for (const part of Array.isArray(delta.content) ? delta.content : [delta.content]) {
+          const text = typeof part === 'string' ? part : typeof part?.text === 'string' ? part.text : ''
+          if (part?.image_url || part?.inline_data || part?.inlineData || text.startsWith('data:image/')) {
+            turn.hasImages = true
+          } else if (text) {
+            turn.text += text
+            emit(ctx.emitText, text)
+            shown = true
+          }
         }
         for (const part of delta.tool_calls ?? []) {
           let call = byIndex.get(part.index ?? 0)
@@ -192,6 +212,10 @@ async function readTurn(handle, ctx, key) {
           }
           if (part.id) call.id = part.id
           if (part.type) call.type = part.type
+          // Gemini can bind a signature to a tool call rather than a
+          // reasoning detail. Echo it only to the model on the next round.
+          const signature = part.extra_content?.google?.thought_signature
+          if (typeof signature === 'string') call.extra_content = { google: { thought_signature: signature } }
           call.function.name += part.function?.name ?? ''
           call.function.arguments += part.function?.arguments ?? ''
           size += (part.function?.name?.length ?? 0) + (part.function?.arguments?.length ?? 0)
@@ -207,16 +231,23 @@ async function readTurn(handle, ctx, key) {
     // A cut connection is a failure unless the reply had already finished.
   }
   const cut = turn.stop === 'content_filter' || turn.stop === 'length'
-  if (!turn.refusal && !cut && !finished) throw new Error(NO_TEXT)
+  // Never execute a possibly truncated tool call after a disconnect.
+  if (!finished && turn.calls.length) throw new Error('OpenRouter disconnected during a tool call. Please retry.')
+  if (!turn.refusal && !finished && !turn.hasImages) throw new Error('OpenRouter disconnected before completing the reply.')
   turn.calls = cut ? [] : turn.calls.map((call, index) => ({ ...call, id: call.id || 'call_' + index + '_' + Date.now().toString(36) }))
   return turn
 }
 
-function finish(turn, key) {
+function finish(turn, key, ctx, toolStatus) {
   if (turn.refusal && !turn.text.trim()) throw new Error(explain('The model declined this request.', turn.refusal, key))
   if (turn.stop === 'content_filter') throw new Error("OpenRouter's provider stopped the reply with its content filter.")
   if (turn.stop === 'length') throw new Error('The model reached its output limit, so the reply is incomplete.')
-  if (!turn.text.trim()) throw new Error(NO_TEXT)
+  if (turn.text.trim()) return
+  // Chat has no image output channel and requires a final reply after tools.
+  // Do not print base64 or claim an inline image was applied to the document.
+  if (turn.hasImages) ctx.emitText('The model returned an inline image. Chat cannot apply it as a layer. Use Split Layers on the selected image in Design.')
+  else if (toolStatus) ctx.emitText(toolStatus)
+  else throw new Error(NO_TEXT)
 }
 
 const dataUrl = file => 'data:' + file.mime + ';base64,' + file.data
@@ -323,17 +354,17 @@ export function createClient(api) {
   const modalities = (primary, fallback) => Array.isArray(primary) ? primary : Array.isArray(fallback) ? fallback : []
 
   async function fetchCatalog() {
-    const [listed, images] = await Promise.all([entries('/models'), entries('/images/models').catch(() => [])])
+    const [listed, images] = await Promise.all([entries('/models').catch(() => []), entries('/images/models').catch(() => [])])
     const models = []
-    const imagesAPI = new Set()
-    const seen = new Set()
+    const imagesAPI = new Map()
+    const seen = new Map()
     const add = (item, output, reasoning, tools) => {
       const id = item?.id
-      if (typeof id !== 'string' || !/^[A-Za-z0-9._:/@+-]{1,200}$/.test(id) || seen.has(id)) return false
+      if (typeof id !== 'string' || !/^[A-Za-z0-9._:/@+-]{1,200}$/.test(id) || seen.has(id)) return
       const image = output.includes('image')
-      if (!image && output.length && !output.includes('text')) return false
-      seen.add(id)
+      if (!image && output.length && !output.includes('text')) return
       const model = { id, label: String(item.name || id).slice(0, 100) }
+      seen.set(id, model)
       // The Auto router picks a text model, so it is never offered for images.
       if (image && id !== DEFAULT_MODEL) {
         model.image = model.supportsImageOutput = true
@@ -348,22 +379,38 @@ export function createClient(api) {
       if (reasoning) model.efforts = [...EFFORTS]
       if (!tools && id !== DEFAULT_MODEL) model.tools = false
       models.push(model)
-      return true
     }
     for (const item of listed) {
       const parameters = item?.supported_parameters
       add(item, modalities(item?.architecture?.output_modalities, item?.output_modalities), hasParam(parameters, 'reasoning'), hasParam(parameters, 'tools'))
     }
-    // Models served only by the Images API are missing from /models.
+    // The same ID can support both chat tools and native image generation.
+    // Keep the chat entry and merge the Images API's independent capabilities.
     for (const item of images) {
       const output = modalities(item?.architecture?.output_modalities, item?.output_modalities)
-      if (output.includes('image') && add(item, output, false, true)) imagesAPI.add(item.id)
+      if (!item || item.id === DEFAULT_MODEL) continue
+      add(item, output.length ? output : ['image'], false, true)
+      const model = seen.get(item.id)
+      if (!model) continue
+      const params = item.supported_parameters
+      const supports = name => !params || hasParam(params, name)
+      const maxN = params?.n?.max ?? params?.n?.maximum
+      imagesAPI.set(item.id, {
+        maxN: Number.isInteger(maxN) && maxN > 0 ? maxN : supports('n') ? 4 : 1,
+        hasResolution: hasParam(params, 'resolution'), hasSize: supports('size'),
+        hasAspect: supports('aspect_ratio'), hasBackground: supports('background'),
+        hasQuality: supports('quality'), hasSeed: supports('seed'),
+      })
+      model.image = model.supportsImageOutput = true
+      model.imageEdit ||= hasParam(params, 'input_references') ||
+        modalities(item.architecture?.input_modalities, item.input_modalities).includes('image')
+      model.supportsImageConfig ||= ['aspect_ratio', 'resolution', 'size'].some(name => hasParam(params, name))
     }
     if (!models.length) throw new Error(NO_CONNECTION)
     // A Default image run takes the first image model, so the preferred one leads.
-    const preferred = models.findIndex(model => model.id === IMAGE_MODEL)
+    const preferred = IMAGE_PREFERENCES.map(id => seen.get(id)).find(model => model?.image)
     const first = models.findIndex(model => model.image)
-    if (preferred > first) models.splice(first, 0, ...models.splice(preferred, 1))
+    if (preferred && models[first] !== preferred) models.splice(first, 0, ...models.splice(models.indexOf(preferred), 1))
     return { models, imagesAPI }
   }
 
@@ -378,7 +425,7 @@ export function createClient(api) {
       } catch {
         next = catalog
           ? { ...catalog, until: Date.now() + RETRY_TTL }
-          : { models: FALLBACK_MODELS, imagesAPI: new Set(), until: Date.now() + RETRY_TTL }
+          : { models: FALLBACK_MODELS, imagesAPI: new Map(), until: Date.now() + RETRY_TTL }
       }
       if (started === generation) catalog = next
       return next
@@ -404,18 +451,21 @@ export function createClient(api) {
       payload.tools = request.tools.map(tool => ({ type: 'function',
         function: { name: tool.name, description: tool.description, parameters: tool.inputSchema } }))
     }
+    let toolStatus = ''
     for (let round = 0; round < MAX_ROUNDS; round++) {
       const turn = await readTurn(await stream(payload, key, ctx.signal), ctx, key)
       ctx.signal.throwIfAborted()
-      if (!turn.calls.length) return finish(turn, key)
+      if (!turn.calls.length) return finish(turn, key, ctx, toolStatus)
       if (!payload.tools) throw new Error("OpenRouter: the model asked for a tool, but Edzet's tools are not available for this run.")
       const assistant = { role: 'assistant', content: turn.text, tool_calls: turn.calls }
       if (turn.reasoning.length) assistant.reasoning_details = turn.reasoning
       messages.push(assistant)
       const parts = []
+      toolStatus = 'The tools finished. The model returned no summary.'
       for (const call of turn.calls) {
         ctx.signal.throwIfAborted()
         const result = await callTool(ctx, call.function)
+        if (!result.ok) toolStatus = 'A tool reported an error. Check the tool activity for details.'
         messages.push({ role: 'tool', tool_call_id: call.id, content: result.text })
         if (!result.ok || !Array.isArray(result.images)) continue
         for (const url of result.images) {
@@ -444,18 +494,19 @@ export function createClient(api) {
     const key = await secret()
     const { models, imagesAPI } = await loadCatalog()
     const signal = ctx.signal
-    const viaImages = imagesAPI.has(request.model)
+    const native = imagesAPI.get(request.model)
     const options = request.imageOptions ?? {}
     const count = Math.min(4, Math.max(1, Math.trunc(options.count) || 1))
     let payload
-    if (viaImages) {
+    if (native) {
       const references = request.attachments.filter(file => file.kind === 'image')
         .map(file => ({ type: 'image_url', image_url: { url: dataUrl(file) } }))
-      payload = { model: request.model, prompt: request.prompt, n: count, response_format: 'b64_json' }
-      if (options.quality) payload.quality = options.quality
-      if (options.background) payload.background = options.background
-      if (options.aspectRatio) payload.aspect_ratio = options.aspectRatio
-      if (options.imageSize) payload.size = options.imageSize
+      payload = { model: request.model, prompt: request.prompt, response_format: 'b64_json' }
+      if (options.quality && native.hasQuality) payload.quality = options.quality
+      if (options.background && native.hasBackground) payload.background = options.background
+      if (options.aspectRatio && native.hasAspect) payload.aspect_ratio = options.aspectRatio
+      if (options.imageSize && native.hasResolution) payload.resolution = options.imageSize
+      else if (options.imageSize && native.hasSize) payload.size = options.imageSize
       if (references.length) payload.input_references = references
     } else {
       const imageOnly = models.find(model => model.id === request.model)?.imageOnly
@@ -472,9 +523,10 @@ export function createClient(api) {
     // additional choices when the user explicitly asked for variations.
     do {
       signal?.throwIfAborted()
-      if (options.seed != null) payload.seed = options.seed + images.length
-      const response = await send(viaImages ? '/images' : '/chat/completions',
-        { key, json: payload, signal, timeoutMs: REQUEST_TIMEOUT })
+      if (native) payload.n = Math.min(count - images.length, native.maxN)
+      if (options.seed != null && (!native || native.hasSeed)) payload.seed = options.seed + images.length
+      const response = await send(native ? '/images' : '/chat/completions',
+        { key, json: { ...payload }, signal, timeoutMs: REQUEST_TIMEOUT })
       if (response.status !== 200) throw statusError(response.status, response.text, key, false)
       let result
       try { result = JSON.parse(response.text) } catch { throw new Error('OpenRouter did not return a usable image response.') }
@@ -482,13 +534,15 @@ export function createClient(api) {
       if (failed) throw new Error(explain('OpenRouter could not generate the image.', errorText(failed), key))
       const before = images.length
       function add(part) {
-        const url = typeof part === 'string' ? part : part?.image_url?.url ?? part?.image_url ?? part?.url
-        const encoded = part?.b64_json ?? part?.inline_data?.data
-        const mime = part?.media_type ?? part?.mime_type ?? part?.inline_data?.mime_type ?? 'image/png'
+        const link = part?.image_url ?? part?.imageUrl
+        const url = typeof part === 'string' ? part : link?.url ?? link ?? part?.url
+        const inline = part?.inline_data ?? part?.inlineData
+        const encoded = part?.b64_json ?? inline?.data
+        const mime = part?.media_type ?? part?.mime_type ?? inline?.mime_type ?? inline?.mimeType ?? 'image/png'
         const image = imageResult(encoded ? 'data:' + mime + ';base64,' + encoded : url)
         if (image) images.push(image)
       }
-      if (viaImages) {
+      if (native) {
         for (const item of result.data ?? []) add(item)
       } else for (const { message } of result.choices ?? []) {
         for (const item of message?.images ?? []) add(item)
@@ -501,7 +555,7 @@ export function createClient(api) {
         }
       }
       if (images.length === before) throw new Error(NO_IMAGE)
-    } while (!viaImages && images.length < count)
+    } while (images.length < count)
     return { ...images[0], images, ...(notes.length && { text: notes.join('\n') }) }
   }
 

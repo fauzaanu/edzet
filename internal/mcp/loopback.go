@@ -22,9 +22,10 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// requestTimeout covers the longest call: a sub-agent started in wait mode
-// blocks for up to 45 seconds.
+// The ordinary budget includes up to 45 seconds waiting for a sub-agent.
 const requestTimeout = 50 * time.Second
+
+type imageDeadlineKey struct{}
 
 // modeHandlers serves one catalog in both modes. AI runs use Search Mode, so
 // the flat Full Mode server is only built when a request asks for it.
@@ -278,7 +279,7 @@ func (l *Loopback) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), requestTimeout)
+	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 	var handlers *modeHandlers
 	if subtle.ConstantTimeCompare([]byte(token), []byte(l.Token)) == 1 {
@@ -300,6 +301,15 @@ func (l *Loopback) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		defer stop()
 		handlers = selected.handlers
 	}
+	// The SDK buffers JSON responses until the tool returns. Only a validated
+	// image edit can extend both deadlines. Disconnects and grant revocation
+	// still cancel it through the original request context.
+	timer := time.AfterFunc(requestTimeout, cancel)
+	defer timer.Stop()
+	ctx = context.WithValue(ctx, imageDeadlineKey{}, func() {
+		timer.Reset(ai.MCPToolTimeout)
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(ai.MCPToolTimeout + 10*time.Second))
+	})
 	r = r.WithContext(ctx)
 	r.Header.Del("Authorization")
 	r.Body = http.MaxBytesReader(w, r.Body, 4<<20)

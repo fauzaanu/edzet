@@ -11,10 +11,17 @@ import (
 	"image/png"
 	"strings"
 	"testing"
+	"time"
 
 	"edzet/internal/ai"
 	"edzet/internal/app"
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
+
+const nanoBanana3 = "google/gemini-nano-banana-3"
+
+var paintProvider = ai.ProviderInfo{PluginID: "example", ID: "paint", HarnessID: "p.example.paint", Name: "Paint", DefaultModel: "edit", Image: true}
+var routerProvider = ai.ProviderInfo{PluginID: "openrouter", ID: "openrouter", HarnessID: "openrouter", Name: "OpenRouter", DefaultModel: "auto", Image: true}
 
 type editProvider struct {
 	pixel string
@@ -26,12 +33,15 @@ func (p editProvider) Call(ctx context.Context, plugin, provider, op string, pay
 	case "status":
 		return json.RawMessage(`{"configured":true}`), nil
 	case "models":
+		if plugin == "openrouter" {
+			return json.RawMessage(`[{"id":"google/gemini-3.1-flash-image","image":true,"imageEdit":true},{"id":"google/gemini-nano-banana-3","image":true,"imageEdit":true}]`), nil
+		}
 		return json.RawMessage(`[{"id":"edit","supportsImageOutput":true,"imageEdit":true,"supportsImageConfig":true}]`), nil
 	case "image":
 		raw, _ := json.Marshal(payload)
 		p.calls <- raw
 		img := ai.GeneratedImage{MIME: "image/png", Data: p.pixel}
-		if bytes.Contains(raw, []byte("one image per request")) {
+		if plugin == "openrouter" || bytes.Contains(raw, []byte("one image per request")) {
 			return json.Marshal(img)
 		}
 		return json.Marshal(map[string]any{"mime": img.MIME, "data": img.Data, "images": []ai.GeneratedImage{img, img}, "text": "Model notes"})
@@ -57,7 +67,7 @@ func TestDesignEditImageLayer(t *testing.T) {
 	}
 	host := editProvider{pixel, make(chan json.RawMessage, 8)}
 	runner.SetProviderHost(host, nil)
-	runner.SyncPluginProviders([]ai.ProviderInfo{{PluginID: "example", ID: "paint", HarnessID: "p.example.paint", Name: "Paint", DefaultModel: "edit", Image: true}})
+	runner.SyncPluginProviders([]ai.ProviderInfo{paintProvider, routerProvider})
 	var bridge *app.DesignRenderBridge
 	bridge = app.NewDesignRenderBridge(func(n app.DesignRenderNotice) {
 		req, err := bridge.Take(n.CallID)
@@ -90,6 +100,7 @@ func TestDesignEditImageLayer(t *testing.T) {
 			t.Fatal(err, doc.Version)
 		}
 		var req struct {
+			Model        string
 			Attachments  []struct{ Name, Data string }
 			ImageOptions ai.ImageOptions
 		}
@@ -98,6 +109,14 @@ func TestDesignEditImageLayer(t *testing.T) {
 		}
 		if req.ImageOptions.ImageSize != "2K" || req.ImageOptions.AspectRatio != "4:5" || len(req.Attachments) != []int{3, 1, 2}[i] {
 			t.Fatal(req.ImageOptions, len(req.Attachments))
+		}
+		if i == 2 {
+			if req.Model != nanoBanana3 || req.ImageOptions.Background != "opaque" {
+				t.Fatal("decompose did not override explicit provider and model")
+			}
+			if err = json.Unmarshal(<-host.calls, &req); err != nil || req.Model != nanoBanana3 || req.ImageOptions.Background != "transparent" {
+				t.Fatal("wrong foreground request", err)
+			}
 		}
 		for j, file := range req.Attachments {
 			if file.Name != []string{"Target layer.png", "Layer mask.png", "Artboard style reference.png"}[j] || file.Data != pixel {
@@ -162,6 +181,107 @@ func TestDesignEditImageLayer(t *testing.T) {
 			if (a != 0) != (mode == "decompose" && i == 0) {
 				t.Fatal(mode, i, "wrong backdrop alpha", a)
 			}
+		}
+	}
+}
+
+type splitChatProvider struct {
+	editProvider
+	args string
+}
+
+func (p splitChatProvider) Call(ctx context.Context, plugin, provider, op string, payload any, sink ai.ProviderSink) (json.RawMessage, error) {
+	if op != "run" {
+		return p.editProvider.Call(ctx, plugin, provider, op, payload, sink)
+	}
+	ok, result, _ := sink.CallTool(ctx, "edzet_design_edit_image_layer", json.RawMessage(p.args))
+	if !ok {
+		return nil, fmt.Errorf("split failed: %s", result)
+	}
+	sink.Text("Split into layers.")
+	return nil, nil
+}
+
+func TestSplitLayersAutoSelectsOnlyNanoBanana3(t *testing.T) {
+	loop, w, _, _, dir := hybridLoopback(t)
+	runner := ai.NewRunner(dir, loop.Grant, nil, nil)
+	defer runner.Close()
+	app.NewAI(w, runner)
+	var buf bytes.Buffer
+	photo := image.NewGray(image.Rect(0, 0, 12, 12))
+	photo.SetGray(4, 4, color.Gray{255})
+	if err := png.Encode(&buf, photo); err != nil {
+		t.Fatal(err)
+	}
+	host := editProvider{base64.StdEncoding.EncodeToString(buf.Bytes()), make(chan json.RawMessage, 8)}
+	runner.SetProviderHost(host, nil)
+	runner.SyncPluginProviders([]ai.ProviderInfo{paintProvider})
+	path, err := w.ImportMediaBytes("scene.png", host.pixel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := overHTTP(t, loop.URL, loop.Token)
+	var doc designResult
+	raw := successful(t, client, "create_design", `{"title":"Layers","layers":[{"kind":"image","id":"scene","src":"`+path+`","width":120,"height":120}]}`)
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	args := `{"documentId":"` + doc.ID + `","layerId":"scene","version":1,"prompt":"Split this image","editMode":"decompose","imageSize":"8K","planes":["Clean Background","Rocks","Airplane"]}`
+	failed := call(t, client, "design_edit_image_layer", args)
+	if !failed.IsError || !strings.Contains(failed.Content[0].(*sdk.TextContent).Text, "Google: Nano Banana 3 via OpenRouter") || len(host.calls) != 0 {
+		t.Fatal("split without OpenRouter must explain setup and never call a different provider")
+	}
+	// Exercise Chat's own MCP client, write grant and nested image calls on
+	// the same provider. No harness or model is sent in the tool arguments.
+	runner.SetProviderHost(splitChatProvider{host, args}, nil)
+	runner.SyncPluginProviders([]ai.ProviderInfo{paintProvider, routerProvider})
+	done := make(chan ai.Terminal, 8)
+	runner.OnTerminal(func(end ai.Terminal) { done <- end })
+	id, err := runner.Start(ai.Request{Harness: "openrouter", Model: nanoBanana3, Prompt: "Split this image",
+		Scope: ai.Scope{ProjectID: doc.ProjectID, DocumentID: doc.ID}, ThreadID: "split-chat"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	timeout := time.After(15 * time.Second)
+	for {
+		select {
+		case end := <-done:
+			if end.Run.RunID != id {
+				continue
+			}
+			if end.Run.Status != "done" {
+				t.Fatal(end.Error)
+			}
+		case <-timeout:
+			t.Fatal("Chat did not finish the image tool call")
+		}
+		break
+	}
+	doc.DesignDocument, err = w.GetDesign(t.Context(), doc.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	layers := doc.Scene.Layers
+	if len(layers) != 5 || layers[0].Visible || layers[4].Kind != "group" || doc.Version != 2 || len(host.calls) != 3 {
+		t.Fatal("expected one edit, hidden original and a native three-layer group")
+	}
+	for i, name := range []string{"Clean Background", "Rocks", "Airplane"} {
+		l := layers[i+1]
+		if l.Name != name || l.Kind != "image" || l.ParentID != layers[4].ID || l.Width != 120 || !l.Visible {
+			t.Fatalf("wrong plane %d: %s", i, l.Name)
+		}
+		var req struct {
+			Model        string
+			ImageOptions ai.ImageOptions
+		}
+		if err := json.Unmarshal(<-host.calls, &req); err != nil || req.Model != nanoBanana3 || req.ImageOptions.Count != 1 || req.ImageOptions.ImageSize != "8K" || req.ImageOptions.Background != []string{"opaque", "transparent", "transparent"}[i] {
+			t.Fatal("wrong image provider request", req, err)
+		}
+	}
+	for _, harness := range []string{"", "openrouter"} {
+		_, err = w.GenerateDesignImages(t.Context(), doc.ID, "scene", doc.Version, app.DesignImageRequest{Harness: harness, Prompt: "Relight the image"})
+		if err != nil || !bytes.Contains(<-host.calls, []byte(nanoBanana3)) {
+			t.Fatal("automatic selection failed", err)
 		}
 	}
 }
