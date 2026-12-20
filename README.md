@@ -1,7 +1,7 @@
 <h1 align="center"><img src="build/icons/edzet-1024.png" width="36" alt=""> Edzet</h1>
 
 <p align="center">
-  <strong>An open-source desktop studio for Dhivehi and English.</strong><br>
+  <strong>The open, generative studio for work.</strong><br>
   Keep your notes, designs, research, spreadsheets and slides in one local project.
 </p>
 
@@ -22,7 +22,7 @@ A field journal can start as a handful of notes. Pin them to a board, chart the 
 | [Documents](site/public/img/ui/docs.png) | Write Markdown with automatic paragraph direction and separate fonts for Dhivehi Thaana and English. Style the page with HTML Design and export PDF, DOCX or HTML. |
 | [Design & social graphics](site/public/img/ui/design.png) | Build a poster or social post on one artboard. Resize the Layers panel, mask images and apply duotone or three-way color grading. [Split Layers](site/public/img/ui/split.png) uses Google’s Gemini Nano Banana 3 through OpenRouter to create editable cutouts. |
 | [Canvas](site/public/img/ui/canvas.png) | Arrange a moodboard on an infinite board. Connect rich notes, browser clippings, documents, live sheet charts and media. Export the whole board as PDF, PNG or JPEG. |
-| [Spreadsheets](site/public/img/ui/sheets.png) | Use 217 Excel and Google Sheets functions and 26 chart types across 13 families. Build interactive dashboards and repeat analyses with sandboxed `=GO` or managed `=PYTHON` and `=R` formulas. |
+| [Spreadsheets](site/public/img/ui/sheets.png) | Use 217 spreadsheet functions and 26 chart types across 13 families. Build interactive dashboards and repeat analyses with sandboxed `=GO` or managed `=PYTHON` and `=R` formulas. |
 | [Presentations](site/public/img/ui/slides.png) | Choose a deck pack, edit bilingual slides with Design System v2 and export PPTX or PDF. |
 | [Browser & AI Studio](site/public/img/ui/browser.png) | Compare sources beside a draft and ask chat to bring findings into the project. Connect Claude Code, Codex, Antigravity or OpenRouter. |
 
