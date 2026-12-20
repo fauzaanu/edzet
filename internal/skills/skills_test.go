@@ -19,7 +19,7 @@ func TestBundledDefaultsAndTogglePersistence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantDefaults := []string{"design-studio", "dhivehi-thaana", "document-designer", "moodboard-designer", "plugin-builder", "presentation-designer", "workspace-organizer", "writing-assistant", "writing-styles"}
+	wantDefaults := []string{"data-notebook", "design-studio", "dhivehi-thaana", "document-designer", "moodboard-designer", "plugin-builder", "presentation-designer", "workspace-organizer", "writing-assistant", "writing-styles"}
 	if len(list) != len(wantDefaults) {
 		t.Fatalf("got %d bundled skills, want %d: %+v", len(list), len(wantDefaults), list)
 	}
@@ -233,7 +233,7 @@ func TestHiddenBundledSkillLeavesEverySurface(t *testing.T) {
 	if detail, err := m.Get("document-designer"); err != nil || !detail.Skill.Enabled {
 		t.Fatalf("restored skill: %+v, %v", detail, err)
 	}
-	if list, _ := m.EnabledSkills(); len(list) != 9 {
+	if list, _ := m.EnabledSkills(); len(list) != 10 {
 		t.Fatalf("restored list: %+v", list)
 	}
 }
