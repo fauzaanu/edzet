@@ -3,6 +3,8 @@
   import ImportNotice from './lib/components/ImportNotice.svelte'
   import { onMount, tick, untrack, type Component } from 'svelte'
   import { ArrowLeft, FolderOpen, BookOpen, ListTree, MessageSquare, SlidersHorizontal, ShieldAlert, X } from '@lucide/svelte'
+  import { fileEditors } from './lib/plugins/fileEditors.svelte'
+  import PluginFileEditorHost from './lib/components/PluginFileEditorHost.svelte'
   import { resolvePluginIcon } from './lib/plugins/icons'
   import { editorBridge } from './lib/plugins/editorBridge'
   import { canvasStatus } from './lib/canvas/canvasStatus.svelte'
@@ -57,6 +59,7 @@
   import { layout, minPanelWidth, type DockSide, type PanelId } from './lib/stores/layout.svelte'
   import { settings } from './lib/stores/settings.svelte'
   import { phone } from './lib/stores/phone.svelte'
+  import { workspace } from './lib/api/workspace'
   import { studio } from './lib/stores/workspace.svelte'
   import { updates } from './lib/updater/updates.svelte'
   import { isPluginMode, kindInMode, modeForKind, workspaceMode, type WorkspaceMode } from './lib/stores/mode.svelte'
@@ -228,6 +231,7 @@
       return
     }
     studioView = null
+    if (fileEditors.active && !await editor.open(null)) return
     const targetMode = browserFeature.workspaceTab?.mode ?? BROWSER_TAB_MODE
     if (workspaceMode.current !== targetMode) workspaceMode.set(targetMode)
     const opened = await browserStore.openBrowserFile(docId)
@@ -245,6 +249,7 @@
     const taken = new Set(siblings.map(item => item.title))
     let title = 'Untitled browser'
     for (let index = 2; taken.has(title); index++) title = `Untitled browser ${index}`
+    if (fileEditors.active && !await editor.open(null)) return
     const targetMode = browserFeature.workspaceTab?.mode ?? BROWSER_TAB_MODE
     if (workspaceMode.current !== targetMode) workspaceMode.set(targetMode)
     const created = await browserStore.createBrowserFile({
@@ -886,9 +891,16 @@
   const modeTarget = (mode: WorkspaceMode) => pickForMode(modeDocuments, mode, vaultPath ? lastOpened(vaultPath, mode) : null)
   /** The last pick that was tried, so one that cannot open is not tried in a loop. */
   let triedOpen = $state('')
+  $effect(() => {
+    const project = studio.projectId
+    const declared = plugins.list.some(plugin => plugin.fileFormats?.length)
+    // Registration changes can transfer ownership of a displayed suffix.
+    void fileEditors.entries
+    return untrack(() => fileEditors.watch(declared && project ? project : '', message => { studio.error = message }))
+  })
   /** The item about to open in an empty workspace, which holds back the blank canvas. */
   const pendingOpen = $derived.by(() => {
-    if (editor.draft || studio.loading || !studio.projectId) return null
+    if (fileEditors.active || editor.draft || studio.loading || !studio.projectId) return null
     const id = modeTarget(workspaceMode.current)
     return id && vaultPath + '|' + workspaceMode.current + '|' + id !== triedOpen ? id : null
   })
@@ -917,6 +929,12 @@
     // Any mode tab leaves a studio view, the mode already underneath it included.
     const change = modeChange(workspaceMode.current, mode)
     studioView = change.view
+    if (fileEditors.active && !isPluginMode(mode)) {
+      void studio.selectDocument(modeTarget(mode)).then(() => {
+        if (!fileEditors.active && !editor.draft) workspaceMode.set(mode)
+      })
+      return
+    }
     if (!change.switchMode) return
     workspaceMode.set(mode)
     // A plugin tab shows its own page and leaves the open item as it is.
@@ -1018,6 +1036,16 @@
     }
     window.addEventListener(BROWSER_COMMAND_EVENT, onBrowserCommand)
     void exportPlatform().then(value => { platform = value }).catch(() => undefined)
+    const disconnectFileClose = Events.On('plugin-file:close', async () => {
+      const current = fileEditors.active
+      const saved = await editor.flush().catch(() => false) && fileEditors.active === current && !current?.dirty
+      if (saved) fileEditors.close()
+      else {
+        studioView = null
+        workspaceMode.set('documents')
+      }
+      await workspace.FinishPluginFileClose(saved)
+    })
     const disconnectWorkspace = studio.connect()
     const disconnectAI = assistant.connect()
     void assistant.detect()
@@ -1040,6 +1068,7 @@
       removeReady()
       disconnectPlugins()
       disconnectAI()
+      disconnectFileClose()
       disconnectWorkspace()
     }
   })
@@ -1291,7 +1320,7 @@
       if (!event.repeat) void toggleFiles()
       return
     }
-    if (event.key.toLowerCase() === 's' && (event.metaKey || event.ctrlKey) && editor.draft) {
+    if (event.key.toLowerCase() === 's' && (event.metaKey || event.ctrlKey) && (fileEditors.active || editor.draft)) {
       event.preventDefault()
       void editor.flush()
       return
@@ -1400,6 +1429,11 @@
                 <!-- The open item stays mounted under a plugin page or studio view, so it keeps its state and unsaved edits. -->
                 <div class="canvas-workspace" hidden={!!pluginTab || !!studioView} inert={!!pluginTab || !!studioView}>
                   <div class="canvas-primary">
+                    {#if fileEditors.active}
+                      {#key fileEditors.active}
+                        <PluginFileEditorHost session={fileEditors.active} onplugins={() => { studioView = 'plugins' }} />
+                      {/key}
+                    {:else}
                     {#if showReturnToCanvas && canvasStatus.returnToCanvas}
                       {@const back = canvasStatus.returnToCanvas}
                       <div class="canvas-return-bar" role="region" aria-label="Return to canvas">
@@ -1537,6 +1571,7 @@
                       <Status mode={isPresentation ? 'presentations' : isSpreadsheet ? 'spreadsheets' : isDesign ? 'designs' : isCanvas ? 'canvases' : 'documents'}
                         {toolsOpen} ontoggletools={canShowTools ? toggleDocumentTools : undefined}
                         exportMenu={masthead?.documentExport()} formatting={livePreview?.formattingControls()} actions={masthead?.documentControls()} />
+                    {/if}
                     {/if}
                   </div>
                   {#if showBrowserSidePane && browserSidePaneView.component}

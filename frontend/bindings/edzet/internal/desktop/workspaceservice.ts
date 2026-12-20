@@ -39,6 +39,10 @@ export function FileChatCounts(projectID: string): $CancellablePromise<{ [_ in s
     return $Call.ByID(1018040498, projectID);
 }
 
+export function FinishPluginFileClose(saved: boolean): $CancellablePromise<void> {
+    return $Call.ByID(782739076, saved);
+}
+
 export function GetFolder(id: string): $CancellablePromise<model$0.Folder> {
     return $Call.ByID(1269022810, id);
 }
@@ -97,6 +101,13 @@ export function ListMedia(): $CancellablePromise<model$0.MediaItem[] | null> {
     return $Call.ByID(2908539298);
 }
 
+/**
+ * Only the host Files tree may list metadata (including disabled formats).
+ */
+export function ListPluginFiles(project: string): $CancellablePromise<app$0.PluginVaultFile[] | null> {
+    return $Call.ByID(4085745112, project);
+}
+
 export function ListRecentFolders(): $CancellablePromise<string[] | null> {
     return $Call.ByID(1640783982);
 }
@@ -141,6 +152,10 @@ export function ReorderFolders(order: model$0.SiblingOrder): $CancellablePromise
 
 export function ResolveAppearance(callID: string, resultJSON: string, failure: string): $CancellablePromise<void> {
     return $Call.ByID(3476167940, callID, resultJSON, failure);
+}
+
+export function SetPluginFileOpen(open: boolean): $CancellablePromise<void> {
+    return $Call.ByID(1334001475, open);
 }
 
 /**

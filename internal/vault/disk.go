@@ -85,6 +85,10 @@ func (d *Disk) Read(path string) ([]byte, error) {
 }
 
 func (d *Disk) Write(path string, data []byte, create bool) error {
+	return d.write(path, data, create, nil)
+}
+
+func (d *Disk) write(path string, data []byte, create bool, beforePublish func() error) error {
 	native := filepath.FromSlash(path)
 	mode := fs.FileMode(0600)
 	info, err := d.checked(path)
@@ -109,6 +113,11 @@ func (d *Disk) Write(path string, data []byte, create bool) error {
 	_, writeErr := file.Write(data)
 	if err := errors.Join(writeErr, file.Sync(), file.Close()); err != nil {
 		return err
+	}
+	if beforePublish != nil {
+		if err := beforePublish(); err != nil {
+			return err
+		}
 	}
 	if create {
 		// A hard link publishes a new name atomically without replacing a file

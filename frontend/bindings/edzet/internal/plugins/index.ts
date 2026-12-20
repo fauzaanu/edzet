@@ -13,6 +13,7 @@ export type {
     DeckStarterItem,
     DeckStarterSlide,
     DocumentKindSpec,
+    FileFormatSpec,
     HeadlessToolSpec,
     OAuthRequest,
     OAuthResult,

@@ -211,6 +211,7 @@ func (w *Workspace) openFolder(ctx context.Context, path string, migrate bool) (
 		return model.OpenFolder{}, vaultFailure(files.rollback(err))
 	}
 	w.pendingFolders = nil
+	w.pluginRevisions = nil
 	w.opened = opened.Path
 	w.activeProject = opened.Workspace.ID
 	w.activeSnap.Store(&activeFolderState{Path: opened.Path, Project: opened.Workspace})
@@ -489,6 +490,7 @@ func (w *Workspace) RemoveFolderCard(ctx context.Context, path string) error {
 	if err == nil {
 		event.project(w.activeProject)
 		if closing {
+			w.pluginRevisions = nil
 			w.opened, w.activeProject = "", ""
 			w.activeSnap.Store(nil)
 			w.pendingFolders, w.snapshot = nil, nil

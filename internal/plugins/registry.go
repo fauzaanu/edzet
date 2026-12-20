@@ -82,6 +82,7 @@ type Plugin struct {
 	Permissions     []string           `json:"permissions"`
 	Dependencies    []string           `json:"dependencies,omitempty"`
 	SettingsSchema  []SettingField     `json:"settingsSchema,omitempty"`
+	FileFormats     []FileFormatSpec   `json:"fileFormats,omitempty"`
 	DocumentKinds   []DocumentKindSpec `json:"documentKinds,omitempty"`
 	Theme           *ThemeSpec         `json:"theme,omitempty"`
 	Decks           *DeckPacksSpec     `json:"decks,omitempty"`
@@ -170,17 +171,17 @@ type Manager struct {
 	manifests  map[string]cachedManifest
 
 	// Cached derived views invalidated by toolsRev / deckRev.
-	allToolsMu        sync.Mutex
-	allToolsRev       int64
-	allToolsValid     bool
-	allTools          []Tool
-	templatesMu       sync.Mutex
-	templatesRev      int64
-	templatesValid    bool
-	templates         []model.Template
-	deckCacheMu       sync.Mutex
-	deckRev           atomic.Int64
-	deckCache         map[string]cachedDeckCatalog
+	allToolsMu     sync.Mutex
+	allToolsRev    int64
+	allToolsValid  bool
+	allTools       []Tool
+	templatesMu    sync.Mutex
+	templatesRev   int64
+	templatesValid bool
+	templates      []model.Template
+	deckCacheMu    sync.Mutex
+	deckRev        atomic.Int64
+	deckCache      map[string]cachedDeckCatalog
 
 	// The catalog of tools that enabled plugins expose to AI chat, and the
 	// calls waiting for the webview to answer. See tools.go.
@@ -584,6 +585,7 @@ func (c cachedManifest) copy() Manifest {
 	manifest.Permissions = slices.Clone(manifest.Permissions)
 	manifest.Dependencies = slices.Clone(manifest.Dependencies)
 	manifest.SettingsSchema = slices.Clone(manifest.SettingsSchema)
+	manifest.FileFormats = cloneFileFormats(manifest.FileFormats)
 	manifest.DocumentKinds = slices.Clone(manifest.DocumentKinds)
 	if manifest.Decks != nil {
 		decks := *manifest.Decks
@@ -721,6 +723,7 @@ func (p *Plugin) apply(manifest Manifest) {
 	p.Styles, p.Permissions = manifest.Styles, manifest.Permissions
 	p.Dependencies = manifest.Dependencies
 	p.SettingsSchema = manifest.SettingsSchema
+	p.FileFormats = manifest.FileFormats
 	p.DocumentKinds = manifest.DocumentKinds
 	p.Theme = manifest.Theme
 	p.Decks = manifest.Decks

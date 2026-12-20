@@ -7,7 +7,7 @@ An Edzet plugin is a folder containing `edzet-plugin.json` and a JS ES module (p
 ## Values Edzet does not breach
 
 No plugin can opt out of these 11 Go-enforced invariants (enforcement paths and limitations in [PLUGIN_SECURITY.md](PLUGIN_SECURITY.md)):
-1. **Files sidebar is strictly Docs, Slides, Sheets** (artifacts stay in `api.data`). 2. **Wails Core Capability Gate** (bound Go services answer Edzet's frontend only). 3. **Safe Mode** (pauses third-party plugins after 2 unhealthy starts or on demand; instant off toggle). 4. **Outbound-only, rate-limited `api.net`** (Go-relayed HTTP/SSE/WS; no listening ports). 5. **OS Keychain `api.secrets`** (per-plugin, redacted from logs/toasts/AI results, never in `plugins.json`/vaults). 6. **`os.Root`-confined `api.data`** (global & vault folders; symlinks/`..`/host/cross-plugin blocked). 7. **PKCE `api.oauth`** (S256 in system browser; Go owns loopback/`edzet://` callback). 8. **Read-only `api.index`** (no SQL/SQLite access). 9. **Tracked `api.jobs`** (capped; stopped on unload). 10. **Additive UI only** (tabs after Docs/Slides/Sheets; `documentKinds` remain `.edzet` Markdown; yields to typing/IME/AI lock; clean teardown). 11. **No sandbox mode, process exec, or auto-AI control** (`isolation: "sandbox"` retired/ignored with warning; cannot spawn processes or auto-start Chat/inline AI/CLIs).
+1. **Files lists core formats and explicitly declared plugin files.** Private artifacts stay in `api.data`. 2. **Wails Core Capability Gate** (bound Go services answer Edzet's frontend only). 3. **Safe Mode** (pauses third-party plugins after 2 unhealthy starts or on demand; instant off toggle). 4. **Outbound-only, rate-limited `api.net`** (Go-relayed HTTP/SSE/WS; no listening ports). 5. **OS Keychain `api.secrets`** (per-plugin, redacted from logs/toasts/AI results, never in `plugins.json`/vaults). 6. **`os.Root`-confined `api.data`** (global & vault folders; symlinks/`..`/host/cross-plugin blocked). 7. **PKCE `api.oauth`** (S256 in system browser; Go owns loopback/`edzet://` callback). 8. **Read-only `api.index`** (no SQL/SQLite access). 9. **Tracked `api.jobs`** (capped; stopped on unload). 10. **Additive UI only** (tabs after Docs/Slides/Sheets; `documentKinds` remain `.edzet` Markdown; yields to typing/IME/AI lock; clean teardown). 11. **No sandbox mode, process exec, or auto-AI control** (`isolation: "sandbox"` retired/ignored with warning; cannot spawn processes or auto-start Chat/inline AI/CLIs).
 
 ## Bundled plugins (18)
 
@@ -59,6 +59,7 @@ Layout: `edzet-plugin.json`, `index.js`, optional `styles.css`, `*.wasm`, `skill
 | `permissions`, `dependencies` | No | Capabilities below (unknowns fail load); plugin IDs that must enable first. |
 | `settingsSchema` | No | Typed fields: `string`, `boolean`, `number`, `select`, `color`, `multiline`, `secret` (uses `api.secrets`). |
 | `documentKinds` | No | Document subtypes: `{ id, label, icon?, defaultTemplate?, frontmatterDefaults?, preferredView? }`. |
+| `fileFormats` | No | Standalone vault files with `id`, `label`, `extensions`, optional `defaultExtension`, `icon`, `binary` and `description`. See below. |
 | `theme` | No | `{ label?, tokens?, lightTokens?, darkTokens?, fonts? }`. |
 | `decks` | No | `{ themes?, layouts?, starters? }` JSON-only slide packs (`plugin:<id>:<stem>`, 0 extra permissions, no CSS/code/remote URLs). |
 | `headlessTools` | No | Tools runnable in standalone `edzet mcp` without a window (incl. `wasm`). |
@@ -66,19 +67,19 @@ Layout: `edzet-plugin.json`, `index.js`, optional `styles.css`, `*.wasm`, `skill
 
 ## Permissions (14)
 
-Every call verifies plugin liveness and manifest permissions; Go re-checks `storage`, `network`, and `workspace:read` per session.
+Every call verifies plugin liveness and manifest permissions; Go re-checks `storage`, `network`, `workspace:read` and custom file writes per session.
 
 | Permission | Grants |
 | --- | --- |
 | `editor:read` | `editor.{getActiveDocument,getContent,getSelection(s),getBlocks,getActiveBlock,getStats}`, `document.get*`, `slides.get*`, `sheets.{get*,readRange}` |
 | `editor:write` | `editor.{setContent,replaceSelection,insertAtCursor,replaceRange,openDocument,scrollTo*,set/clearDecorations,registerInputRule/Suggester/Keymap}`, `document.{set,delete}Meta`, `slides.{insertSlide,updateSlide,setDesign}`, `sheets.setCellValues` |
-| `workspace:read` | `workspace.{listDocuments,getDocument,listFolders,searchDocuments,listRevisions,listTemplates,listDocumentKinds}`, `index.{query,getDocument,listFolders}`, `links.*`, `tags.*`, `tasks.list` |
-| `workspace:write` | `workspace.{create/update/delete/duplicate/moveDocument,create/renameFolder,createRevision,applyTemplate,registerDocumentKind}` |
+| `workspace:read` | `workspace.{listDocuments,getDocument,listFolders,searchDocuments,listRevisions,listTemplates,listDocumentKinds}`, `index.{query,getDocument,listFolders}`, `links.*`, `tags.*`, `tasks.list`, scoped file reads |
+| `workspace:write` | `workspace.{create/update/delete/duplicate/moveDocument,create/renameFolder,createRevision,applyTemplate,registerDocumentKind}`, file creation and writes |
 | `media:read` / `media:write` | `workspace.{listMedia,mediaUrl}`, `index.listMedia` / `workspace.{importMedia,deleteMedia}` |
 | `ai:tools` / `ai:hooks` | `ai.register{Tool,InlineAction,ChatCommand,ContextProvider,MessageAction}` / any `ai:*` hook |
 | `ai:provider` / `voice:provider` | `ai.registerProvider` / `voice.registerProvider` |
 | `ui:css` | `ui.injectCSS`, manifest `styles`, theme tokens |
-| `ui:chrome` | All `ui.register*`, `activateTab`, `openModal`, `confirm`, `showQuickPick`, `notify`; `commands.*`; `editor.register{BlockRenderer,BlockProcessor,HoverProvider,GutterProvider,FoldProvider,InlineWidget}`; `io.*`; `search.registerProvider` |
+| `ui:chrome` | All `ui.register*`, `activateTab`, `openModal`, `confirm`, `showQuickPick`, `notify`; `commands.*`; `editor.registerFileFormatEditor` (also needs `workspace:read`), `editor.register{BlockRenderer,BlockProcessor,HoverProvider,GutterProvider,FoldProvider,InlineWidget}`; `io.*`; `search.registerProvider` |
 | `storage` / `network` | `{storage,settings,secrets,data}.*` / `net.{request,stream,connectWebSocket}`, `net.downloadToData` (+ `storage`), `oauth.authorize` |
 
 No permission needed: `api.jobs`, `api.voice.getState()`, non-AI hooks, slash `context.insert`, selection `context.replace`.
@@ -100,6 +101,51 @@ Exact TypeScript definitions: `frontend/src/lib/plugins/types.ts` (published as 
 - **`api.io` / `storage` / `settings` / `secrets` / `data`:** `io.{registerImporter,registerPublisher}`; `storage.{get,set,patch,delete,reset}` (`scope: 'global'|'vault'`); `settings.{get,getAll,set,onChange}`; `secrets.{get,set,delete,has,keys}`; `data.{readText,readBytes(offset,length),writeText,writeBytes,readStream,writeStream(expectedSha256),stat,list,mkdir,delete,rename,usage}` (`global` 4 GiB, `vault` 512 MiB, 10,000 entries, 16 levels/scope).
 - **`api.net` & `api.oauth`:** `net.{request(≤32 MiB),stream,connectWebSocket,downloadToData(expectedSha256,progress)}` (defaults/plugin: 120 req/min, burst 30, 6 concurrent, 4 WebSockets); `oauth.authorize({ authUrl, clientId, scopes?, redirect?, tokenUrl?, extraParams? })` (PKCE S256, 5 min).
 - **`api.workspace` / `index` / `links` / `tags` / `tasks` / `search` / `jobs`:** Vault CRUD + read-only index (`index.{query,getDocument,listFolders,listMedia}`, `links.{getOutgoing,getBacklinks,getUnresolved,getGraph}`, `tags.{list,documentsByTag}`, `tasks.list`) + `search.registerProvider` + `jobs.{every(≥5s,≤8),once,run(≤3,30m)}` (prefer over `setInterval`/`setTimeout`).
+
+## Standalone vault files
+
+Choose `documentKinds` with `preferredView` for Markdown subtypes. For a format that owns every byte, declare up to 32 `fileFormats` in `edzet-plugin.json`. This example opens plain UTF-8 task lists.
+
+```json
+{
+  "id": "checklists",
+  "name": "Checklists",
+  "permissions": ["ui:chrome", "workspace:read", "workspace:write"],
+  "fileFormats": [
+    { "id": "tasks", "label": "Checklist", "extensions": [".todo"], "icon": "ListChecks" }
+  ]
+}
+```
+
+Register the editor in `index.js`. The plugin controls input and scrolling in the central canvas. Files and Chat remain available.
+
+```js
+export function activate(api) {
+  api.editor.registerFileFormatEditor('tasks', {
+    createInitialContent: () => '',
+    async mount(container, ctx) {
+      const field = document.createElement('textarea')
+      field.style.cssText = 'width:100%;height:100%;resize:none'
+      field.dir = 'auto'
+      field.value = await ctx.file.readText()
+      ctx.signal.throwIfAborted()
+      container.append(field)
+      field.addEventListener('input', () => ctx.setDirty(true), { signal: ctx.signal })
+      return {
+        serialize: () => field.value,
+        reload(bytes) { field.value = new TextDecoder().decode(bytes) },
+        dispose() { field.remove() }
+      }
+    }
+  })
+}
+```
+
+- Give each format a unique `^[a-z][a-z0-9_-]{0,47}$` ID and a single-line label of 1–60 characters. A Lucide icon and a plain description of up to 240 characters are optional. Use 1–8 extensions of up to 48 characters each. Edzet adds the leading dot and lowercases them. Compound suffixes such as `.canvas.json` work. Core, import, export, media and database suffixes are reserved. The first registration owns the suffix. Overlapping claims are rejected together and diagnosed in Plugins Studio. Disable the owner and reload the other plugin to transfer ownership.
+- `ui:chrome` and `workspace:read` allow registration and opening. Add `workspace:write` for the Add menu, saving, rename, move and delete. `defaultExtension` must be listed and defaults to the first extension. Creation passes `{ path, name, extension, formatId, binary }` to `createInitialContent` and writes exactly the returned string or `Uint8Array`, or zero bytes when omitted. Existing names retain their extension and case. Set `binary: true` for arbitrary bytes. The file limit is 16 MiB.
+- `ctx.file` exposes the same metadata plus a live `revision`. `readBytes()` and `readText()` read the mounted snapshot. `writeBytes(bytes, expectedRevision?)` and `writeText(text, expectedRevision?)` default to its revision and return `{ revision, size, modTime }`. No method accepts another path. `onExternalChange(callback)` reports observed disk revisions (empty if removed) and returns a disposer.
+- Call `ctx.setDirty(true)` on each edit. Cmd/Ctrl+S, `ctx.requestSave()`, navigation and close use `serialize()` or, alternatively, a `save()` that awaits a handle write. A newer edit keeps the draft dirty. Failed saves block navigation. Retry, explicitly overwrite a conflict, reload from disk or save a recovery copy through the native dialog. Reload calls `reload(bytes, revision)` or remounts the editor.
+- Release timers and listeners on abort and in `dispose()`. The registration returns a disposer. Unloading removes bindings. Edzet keeps recoverable unsaved bytes in memory and retains the editor if serialization fails. A disabled or failed editor shows metadata and a link to Plugins Studio. Uninstalling leaves vault files on disk. They are discoverable again when a matching manifest is installed. Keep private plugin state in `api.data`.
 
 ## Hooks (44)
 

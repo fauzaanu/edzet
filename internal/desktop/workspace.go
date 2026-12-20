@@ -15,6 +15,7 @@ import (
 
 type WorkspaceService struct {
 	core
+	fileClose  pluginFileClose
 	workspace  *app.Workspace
 	appearance *mcp.AppearanceBridge
 	pickFolder func() (string, error)

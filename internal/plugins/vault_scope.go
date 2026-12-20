@@ -35,6 +35,7 @@ func (m *Manager) SetActiveVault(vaultRoot string) {
 	}
 
 	m.mu.Lock()
+	m.sessions.revokeFileSessions()
 	m.vaultRoot = vaultRoot
 	m.vaultState = state
 	// Avoid shadowing global plugin IDs with vault plugins of the same ID.

@@ -19,6 +19,9 @@ import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wails
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as app$0 from "../app/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as model$0 from "../model/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
@@ -38,6 +41,10 @@ export function CreateFolder(token: string, item: model$0.Folder): $CancellableP
 
 export function CreateSnapshot(token: string, request: model$0.SnapshotRequest): $CancellablePromise<model$0.Revision> {
     return $Call.ByID(1410567518, token, request);
+}
+
+export function CreateVaultFile(token: string, id: string, name: string, base64: string): $CancellablePromise<app$0.PluginVaultFile> {
+    return $Call.ByID(3005623480, token, id, name, base64);
 }
 
 export function DataList(token: string, scope: string, dir: string, recursive: boolean): $CancellablePromise<plugins$0.DataEntry[] | null> {
@@ -88,6 +95,10 @@ export function DeleteMedia(token: string, path: string): $CancellablePromise<vo
 
 export function DeleteSecret(token: string, key: string): $CancellablePromise<void> {
     return $Call.ByID(2390753333, token, key);
+}
+
+export function DeleteVaultFile(token: string, id: string, name: string, expectedRevision: string): $CancellablePromise<void> {
+    return $Call.ByID(1708270157, token, id, name, expectedRevision);
 }
 
 export function DuplicateDocument(token: string, id: string): $CancellablePromise<model$0.Document> {
@@ -192,6 +203,10 @@ export function MoveDocument(token: string, move: model$0.DocumentMove): $Cancel
     return $Call.ByID(516682742, token, move);
 }
 
+export function MoveVaultFile(token: string, id: string, name: string, to: string, expectedRevision: string): $CancellablePromise<app$0.PluginVaultFile> {
+    return $Call.ByID(2230354307, token, id, name, to, expectedRevision);
+}
+
 /**
  * OAuthAuthorize runs one OAuth 2.0 PKCE sign-in for the calling plugin and
  * waits for the provider's answer. It ends when the plugin is unloaded.
@@ -222,8 +237,20 @@ export function QueryIndex(token: string, query: model$0.IndexQuery): $Cancellab
     return $Call.ByID(634896014, token, query);
 }
 
+export function ReadVaultFile(token: string, id: string, name: string): $CancellablePromise<app$0.PluginFileContent> {
+    return $Call.ByID(1758746596, token, id, name);
+}
+
+export function RegisterFileFormat(token: string, id: string): $CancellablePromise<void> {
+    return $Call.ByID(3498201102, token, id);
+}
+
 export function ResetSettings(token: string, scope: string): $CancellablePromise<void> {
     return $Call.ByID(2616377252, token, scope);
+}
+
+export function SaveVaultFile(token: string, id: string, name: string, base64: string, expectedRevision: string): $CancellablePromise<app$0.PluginVaultFile> {
+    return $Call.ByID(1468148179, token, id, name, base64, expectedRevision);
 }
 
 /**
@@ -250,6 +277,10 @@ export function SetSecret(token: string, key: string, value: string): $Cancellab
  */
 export function SetSettings(token: string, settings: { [_ in string]?: any } | null): $CancellablePromise<{ [_ in string]?: any } | null> {
     return $Call.ByID(3061283195, token, settings);
+}
+
+export function UnregisterFileFormat(token: string, id: string): $CancellablePromise<void> {
+    return $Call.ByID(301740309, token, id);
 }
 
 export function UpdateDocument(token: string, item: model$0.Document, version: number): $CancellablePromise<model$0.Document> {

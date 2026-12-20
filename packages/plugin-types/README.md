@@ -84,7 +84,7 @@ Every plugin runs as an ES module in the Edzet webview and is trusted from the m
 - `api.secrets`: the operating system's secure storage, per plugin.
 - `api.net`: outbound only, rate limited. `api.oauth`: PKCE in the system browser.
 - No process execution, no listening ports, no starting Edzet Chat or inline AI runs.
-- The Files sidebar lists Docs, Slides and Sheets only. Keep a plugin's own files in `api.data`.
+- Declare standalone vault files in `fileFormats` and bind their editors with `api.editor.registerFileFormatEditor`. Keep private artifacts in `api.data`.
 
 ## Regenerating
 

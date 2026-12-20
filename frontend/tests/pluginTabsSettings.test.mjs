@@ -75,7 +75,7 @@ test('Docs, Slides, Sheets, Canvas and Design cannot be removed, replaced or reo
   assert.match(menu, /workspaceMode.tabs.filter\(tab => tab.id !== BROWSER_WORKSPACE_MODE\)/)
   assert.match(menu, /onmode\(tab.id\)/)
 
-  // The Files sidebar lists documents, presentations and spreadsheets only.
+  // Unknown Markdown subtypes keep document routing. Standalone files bypass it.
   for (const kind of ['kanban-board', 'kanban-card', 'whisper-model', 'dataset']) {
     assert.equal(modeForKind(kind), 'documents')
     assert.equal(kindBadge(kind), 'doc')

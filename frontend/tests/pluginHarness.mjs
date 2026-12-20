@@ -36,6 +36,8 @@ export function hostBridge(handlers) {
   handlers['pluginservice.GetSafeMode'] ??= () => ({ active: false, reason: '' })
   handlers['pluginservice.MarkBootHealthy'] ??= () => undefined
   const routes = {
+    ...Object.fromEntries(['RegisterFileFormat', 'UnregisterFileFormat', 'CreateVaultFile', 'ReadVaultFile', 'SaveVaultFile',
+      'MoveVaultFile', 'DeleteVaultFile'].map(name => [name, (id, ...rest) => ['pluginhostservice.' + name, id, ...rest]])),
     GetSettings: (id, scope) => !scope || scope === 'global' ? ['pluginservice.GetPluginSettings', id]
       : ['pluginservice.GetScopedPluginSettings', id, scope],
     SetSettings: (id, data) => ['pluginservice.SetPluginSettings', id, data],

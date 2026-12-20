@@ -31,6 +31,8 @@ type PluginSession struct {
 	CreatedAt time.Time
 
 	revokedAt time.Time
+	formats   []FileFormatSpec
+	bindings  map[string]FileFormatSpec
 }
 
 // HasPermission reports whether the plugin's manifest declared a permission.
@@ -74,7 +76,7 @@ func (sm *SessionManager) Issue(plugin Plugin, vaultPath string) (*PluginSession
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	session := &PluginSession{Token: hex.EncodeToString(raw), PluginID: plugin.ID, Revision: plugin.Revision,
-		Permissions: permissions, VaultPath: vaultPath, Ctx: ctx, Cancel: cancel, CreatedAt: sm.now()}
+		formats: cloneFileFormats(plugin.FileFormats), Permissions: permissions, VaultPath: vaultPath, Ctx: ctx, Cancel: cancel, CreatedAt: sm.now()}
 	sm.mu.Lock()
 	sm.sweep()
 	sm.byToken[session.Token] = session
@@ -157,6 +159,7 @@ func (sm *SessionManager) RequirePermission(token, permission string) (*PluginSe
 // revoke marks a session revoked. The caller holds sm.mu.
 func (sm *SessionManager) revoke(session *PluginSession) {
 	if session.revokedAt.IsZero() {
+		session.bindings = nil
 		session.revokedAt = sm.now()
 		session.Cancel()
 	}
