@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy, tick } from 'svelte'
   import { t } from '../i18n.svelte'
-  import { ChevronsLeft, ChevronsRight, Ellipsis, FileDown, FileCog, Globe, History, Gauge, Palette, Settings, Smartphone, SmartphoneNfc, WifiOff, PanelLeftOpen, PanelRightOpen, Puzzle, Redo2, RotateCcw, Undo2 } from '@lucide/svelte'
+  import { ChevronsLeft, ChevronsRight, Ellipsis, FileDown, FileCog, Globe, History, Gauge, Settings, Smartphone, SmartphoneNfc, WifiOff, PanelLeftOpen, PanelRightOpen, Puzzle, Redo2, RotateCcw, Undo2 } from '@lucide/svelte'
   import { browserFeature } from '../browser/feature.svelte'
   import { browserStore } from '../stores/browser.svelte'
   import { canvasStatus } from '../canvas/canvasStatus.svelte'
@@ -28,7 +28,7 @@
   import type { ToolPanel } from '../popovers/MoreOptions.svelte'
 
   export type Panel = ToolPanel | 'mcp'
-  let { toolsExpanded = $bindable(false), toolWidth, toolsOpen = false, onopen, onphone, onreview, onmailmerge, active: textOpen, deck = false, sheet = false, canvas = false, design = false, page = '', studioView, studioViewTitle, ontoggleplugins, ontoggleappearance, ontogglebenchmark, ontogglebrowser, onexported, oncanvasexport, oncanvasundo, oncanvasredo }: {
+  let { toolsExpanded = $bindable(false), toolWidth, toolsOpen = false, onopen, onphone, onreview, onmailmerge, active: textOpen, deck = false, sheet = false, canvas = false, design = false, page = '', studioView, studioViewTitle, ontoggleplugins, ontogglesettings, ontogglebenchmark, ontogglebrowser, onexported, oncanvasexport, oncanvasundo, oncanvasredo }: {
     toolsExpanded?: boolean
     toolWidth: number
     toolsOpen?: boolean
@@ -51,7 +51,7 @@
     studioView: StudioViewId | null
     studioViewTitle: string
     ontoggleplugins: () => void
-    ontoggleappearance: () => void
+    ontogglesettings: () => void
     ontogglebenchmark: () => void
     ontogglebrowser?: () => void
     onexported: (file: { path: string; filename: string }) => void
@@ -339,7 +339,7 @@
     </div>
     <div class="masthead-title" class:live={!!working} role="group" aria-label="Open file">
       {#if studioOpen}
-        <bdi class="file-title">{studioViewTitle}</bdi>
+        {#if studioView !== 'settings'}<bdi class="file-title">{studioViewTitle}</bdi>{/if}
       {:else if page}
         <bdi class="file-title" dir="auto" title={page}>{page}</bdi>
       {:else if titleShown}
@@ -406,19 +406,16 @@
       <UpdateButton {updates} />
     </div>
     <div class="masthead-group workspace-shortcuts">
-      <button type="button" class="icon ghost" title={t('settings')} aria-label={t('settings')} onclick={() => onopen('settings')}>
+      <button id="settings-toggle" type="button" class="icon ghost" aria-pressed={studioView === 'settings'}
+        title={t('settings')} aria-label={t('settings')} onclick={ontogglesettings}>
         <Settings size={16} strokeWidth={1.75} />{#if docked}<span class="action-label">{t('settings')}</span>{/if}
       </button>
       <button type="button" class="icon ghost" title={phone.label} aria-label={phone.label} aria-pressed={phone.active}
-        aria-haspopup="dialog" disabled={phone.state === 'checking' || (studio.switching && !phone.active)} onclick={onphone}>
+        disabled={phone.state === 'checking' || (studio.switching && !phone.active)} onclick={onphone}>
         {#if phone.state === 'connected'}<SmartphoneNfc size={16} strokeWidth={1.75} />
         {:else if phone.state === 'disconnected'}<WifiOff size={16} strokeWidth={1.75} />
         {:else}<Smartphone size={16} strokeWidth={1.75} />{/if}
         {#if docked}<span class="action-label">Phone</span>{/if}
-      </button>
-      <button id="appearance-toggle" type="button" class="icon ghost" aria-label="Appearance" aria-pressed={studioView === 'appearance'}
-        title="Adjust appearance" onclick={ontoggleappearance}>
-        <Palette size={16} strokeWidth={1.75} />{#if docked}<span class="action-label">Appearance</span>{/if}
       </button>
       <button id="plugins-toggle" type="button" class="icon ghost" aria-label={t('plugins')} aria-pressed={studioView === 'plugins'}
         title={t('pluginsOpenTitle')} onclick={ontoggleplugins}>

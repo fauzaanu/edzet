@@ -30,7 +30,8 @@ macOS Wails v3 uses WKWebView (WebKit), not Chromium. In every popover, modal, a
 - Appearance stores `accentColor` (`#RRGGBB`): `--accent` for foregrounds, `--accent-solid` + `--on-accent` for filled controls, theme tokens for selections/focus.
 - Active Files mode gets an underline; active right sidebar panel gets a straight inner-edge rule.
 - **Zero coloured dots as status indicators** (no green/red dots). Show state with text, dimming, `ProviderIcon.svelte`, or `@lucide/svelte`; drop indicators that duplicate a toggle/control.
-- Put settings (typography, vault media, Agent Skills), templates, revision previews, conflict review, and AI setup in accessible `Modal.svelte` dialogs or compact popovers. Avoid config walls and `▸`/`▼` disclosure chevrons; preserve focus, dismissal, and focus return.
+- Settings fills the main canvas alongside Projects and Chat. The section rail becomes a horizontal tab bar below 680px and a selector below 440px. Appearance commands and agent requests reveal the requested control inside Settings. Editor, Runtimes, Skills, Media, Phone, Updates and enabled plugin and Browser settings share the same view. Escape dismisses an active search or confirmation first, then closes Settings and returns focus to the Settings toggle.
+- Put templates, revision previews, conflict review, and AI setup in accessible `Modal.svelte` dialogs or compact popovers. Avoid config walls and `▸`/`▼` disclosure chevrons; preserve focus, dismissal, and focus return.
 - Chrome is unselectable; editable/copyable content is selectable (`data-selectable` for new copyable regions, controls outside).
 - **No browser focus outlines or ring shadows** — use surface tint, text change, or underline (keep carets, sheet selections, object handles). **Never draw a focus box around document text** (margin rule for focusable blocks; container cue inside inline slip).
 

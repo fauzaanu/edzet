@@ -109,6 +109,12 @@
     }
   }
 
+  export function dismiss() {
+    if (!confirming) return false
+    void confirmUnpair(false)
+    return true
+  }
+
   async function confirmUnpair(value: boolean) {
     confirming = value
     await tick()
@@ -126,7 +132,7 @@
   })
 
   // Leave the workspace ready for its first remote open. An already paired
-  // phone reconnecting while its settings are open must not close the dialog.
+  // phone reconnecting while its settings are open must not close Settings.
   $effect(() => {
     if (phone.pairing && phone.state === 'connected') ondone()
     if (!phone.paired) confirming = false

@@ -36,7 +36,7 @@ test('desktop text selection is opt-in for content and disabled on nested contro
   assert.ok(rules.some(([selector, value]) => selector === 'body' && value === 'none'))
   for (const selector of ['input', 'textarea', '[contenteditable]', '.writing-preview', '.markdown-content', '.user-text', '.reply',
     '.workspace-error', '.ft-error', '.plugin-view-error', '.composer .error', '.thread > .error', '.inspector .error',
-    '.empty-canvas .error', '.appearance-view .error', '.sidebar-usage .status[role="alert"]', '.publish-url', '[data-selectable]']) {
+    '.empty-canvas .error', '.settings-view .error', '.sidebar-usage .status[role="alert"]', '.publish-url', '[data-selectable]']) {
     assert.ok(rules.some(([targets, value]) => value === 'text' && targets.includes(selector)), selector)
   }
   assert.ok(rules.some(([targets, value]) => value === 'none' && targets.includes('button') && targets.includes('code')))

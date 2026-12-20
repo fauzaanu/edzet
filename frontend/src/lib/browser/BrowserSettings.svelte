@@ -91,6 +91,12 @@
     await store.uninstallEngine({ deleteSessionData })
   }
 
+  export function dismiss() {
+    if (!confirmingClear) return false
+    confirmingClear = false
+    return true
+  }
+
   async function confirmClearBrowsingData() {
     if (clearingData) return
     clearingData = true

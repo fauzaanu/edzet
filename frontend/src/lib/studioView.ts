@@ -1,14 +1,34 @@
-// Studio views are full-canvas utility views (Plugins, Benchmark, Appearance). One shows at a time, inside the
+// Studio views are full-canvas utility views (Plugins, Benchmark, Settings). One shows at a time, inside the
 // main content area under the top bar, and nothing else is highlighted while it shows.
 // A new view is one entry here plus its component in App.svelte.
 
 export const studioViews = {
-  appearance: { title: 'Appearance', toggleId: 'appearance-toggle' },
+  settings: { title: 'Settings', toggleId: 'settings-toggle' },
   plugins: { title: 'Plugins', toggleId: 'plugins-toggle' },
   benchmark: { title: 'Benchmark', toggleId: 'benchmark-toggle' },
 } as const satisfies Record<string, { title: string; toggleId: string }>
 
 export type StudioViewId = keyof typeof studioViews
+export type SettingsSection = 'appearance' | 'editor' | 'runtimes' | 'skills' | 'media' | 'phone' | 'updates' | 'plugins' | 'browser'
+
+/** Roving focus follows the orientation and only visits available sections. */
+export function settingsNavTarget(
+  sections: readonly { id: SettingsSection }[], current: SettingsSection, key: string, horizontal: boolean,
+): SettingsSection | undefined {
+  if (key === 'Home') return sections[0]?.id
+  if (key === 'End') return sections.at(-1)?.id
+  const step = key === (horizontal ? 'ArrowRight' : 'ArrowDown') ? 1 : key === (horizontal ? 'ArrowLeft' : 'ArrowUp') ? -1 : 0
+  if (!step) return
+  const index = sections.findIndex(item => item.id === current)
+  return sections[(index + step + sections.length) % sections.length]?.id
+}
+
+/** Dismiss a search or inline confirmation before closing Settings. */
+export function handleSettingsEscape(event: KeyboardEvent, panel: { dismiss(): boolean } | undefined, close: () => void) {
+  if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || event.keyCode === 229) return
+  event.preventDefault()
+  if (!panel?.dismiss()) close()
+}
 
 /** Opens a view in place of any other, or closes it when it is the one showing. */
 export function toggleStudioView(current: StudioViewId | null, id: StudioViewId): StudioViewId | null {

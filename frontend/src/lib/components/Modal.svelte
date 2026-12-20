@@ -17,9 +17,9 @@
   const hostKey = Symbol('modal-host')
 
   /**
-   * Lets dialog content (for example Settings inside App's shared `<Modal>`)
-   * request the wide or flush layout, header actions or a sticky footer. Returns
-   * undefined outside a modal. Clear claims in the effect's cleanup.
+   * Content inside the shared modal can request a wide or flush layout,
+   * header actions or a sticky footer. Clear claims in the effect's cleanup.
+   * Returns undefined outside a modal.
    */
   export function useModal(): ModalHost | undefined {
     return getContext<ModalHost | undefined>(hostKey)
@@ -155,9 +155,7 @@
     if (isOutsideDialog(event)) onclose()
   }
 
-  // Scroll does not bubble, but it is visible in the capture phase, so any
-  // scrolling pane inside the dialog (including Settings' right pane) reveals
-  // the header hairline.
+  // Capture scroll events from any pane in the dialog to reveal the header hairline.
   function track(event: Event) {
     const target = event.target
     if (target instanceof HTMLElement && dialog?.contains(target)) scrolled = target.scrollTop > 0

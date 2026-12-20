@@ -60,7 +60,7 @@ test('warming loads later and can be cancelled', async () => {
 
 test('the shell imports no dialog or full view statically', () => {
   const read = path => readFileSync(new URL(path, import.meta.url), 'utf8')
-  const lazyViews = ['modals/Settings', 'modals/Templates', 'modals/Setup', 'modals/Conflict', 'components/PluginsView', 'htmlDesign/HTMLDesign']
+  const lazyViews = ['components/SettingsView', 'modals/Templates', 'modals/Setup', 'modals/Conflict', 'components/PluginsView', 'htmlDesign/HTMLDesign']
   const app = read('../src/App.svelte')
   for (const view of lazyViews) {
     assert.ok(!new RegExp(`^\\s*import [^(\\n]*${view}\\.svelte'`, 'm').test(app), view + ' is not a static import')

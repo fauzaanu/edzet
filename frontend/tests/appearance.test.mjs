@@ -35,7 +35,7 @@ test('desktop catalog, agent navigation, validation and reset use the same contr
     assert.match(c.id, /^[a-z0-9-]{1,160}$/)
     assert.ok(c.defaultValue >= c.min && c.defaultValue <= c.max, c.id)
   }
-  const page = await handleAppearance({ action: 'get', query: 'masthead appearance icon' })
+  const page = await handleAppearance({ action: 'get', query: 'masthead settings icon' })
   const id = page.controls[0].id
   assert.deepEqual(visits, [id])
   assert.equal(iconSize(id, 16), 16)

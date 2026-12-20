@@ -152,7 +152,7 @@ body { margin: 0; -webkit-user-select: none; user-select: none; }
 .app :is(input, textarea, [contenteditable]:not([contenteditable="false"]), [data-cell],
   .writing-preview, .markdown-content, .user-text, .reply, .message .error,
   .workspace-error, .ft-error, .plugin-view-error, .composer .error,
-  .thread > .error, .inspector .error, .empty-canvas .error, .appearance-view .error,
+  .thread > .error, .inspector .error, .empty-canvas .error, .settings-view .error,
   .sidebar-usage .status[role="alert"], .publish-url,
   .thinking > p, .call dd, .notes-text, .slide-text, .ann-body, .ann-quote,
   pre, code, [data-selectable]) {

@@ -417,11 +417,11 @@ test('a settings schema is laid out in sections and groups, with conditional fie
   assert.match(host, /const sections = \$derived\(settingsLayout\(schema, values\)\)/)
   assert.match(host, /return \{ destroy: plugins\.mountSettingsTab\(entry, node, fail\) \}/)
   assert.doesNotMatch(host, /border-radius: 50%|[▸▼]/, 'no status dots and no chevrons')
-  // Plugins Studio and the Settings dialog both use the host.
+  // Plugins Studio and the Settings view both use the host.
   const studio = read('../src/lib/components/PluginsView.svelte')
   assert.match(studio, /<PluginSettingsHost \{plugin\} control=\{settingControl\}/)
   assert.match(studio, /plugins\.settingsTabs\.some\(tab => tab\.pluginId === inspecting\?\.id\)/, 'a custom page earns the Settings tab')
-  const dialog = read('../src/lib/modals/Settings.svelte')
-  assert.match(dialog, /<PluginSettingsHost plugin=\{settingsPlugin\} \/>/)
-  assert.match(dialog, /\.\.\.coreSections,\s*\.\.\.\(pluginsWithSettings\.length \? \[\{ id: 'plugins' as const, label: 'Plugins', icon: Puzzle \}\] : \[\]\)/)
+  const view = read('../src/lib/components/SettingsView.svelte')
+  assert.match(view, /<PluginSettingsHost [^>]*plugin=\{settingsPlugin\} \/>/)
+  assert.match(view, /\.\.\.coreSections,\s*\.\.\.\(pluginsWithSettings\.length \? \[\{ id: 'plugins' as const, label: 'Plugins', icon: Puzzle \}\] : \[\]\)/)
 })

@@ -30,8 +30,10 @@
   import BrowserSettings from '../browser/BrowserSettings.svelte'
   import { studio } from '../stores/workspace.svelte'
 
-  let { plugin, control, onerror }: {
+  let { plugin, control, onerror, followRequests = false }: {
     plugin: PluginInfo
+    /** Only Settings consumes setup links. The Plugins inspector may still be mounted. */
+    followRequests?: boolean
     /** Draws a field in place of the built-in control. It may render `builtin` for the fields it leaves alone. */
     control?: Snippet<[SettingControl, Snippet<[SettingControl]>]>
     /** Receives save and load errors. Without it the host shows them itself. */
@@ -60,6 +62,7 @@
   let page = $state('')
   // Setup's deep link names one of this plugin's tabs.
   $effect(() => {
+    if (!followRequests) return
     const request = plugins.settingsRequest
     if (!request || request.pluginId !== plugin.id) return
     const tab = request.tab ? customTabs.find(item => item.id === request.tab) : undefined
@@ -121,6 +124,12 @@
   async function saveSecret(item: SettingControl) {
     const typed = secretDraft[item.field.key] ?? ''
     if (typed && await item.save(typed)) delete secretDraft[item.field.key]
+  }
+
+  export function dismiss() {
+    if (!resetArmed) return false
+    resetArmed = false
+    return true
   }
 
   async function reset() {

@@ -44,7 +44,7 @@ before(async () => {
   ;({ plugins: pluginsStore } = await load('/src/lib/plugins/runtime.svelte.ts'))
   ;({ workspaceMode: workspaceModeStore } = await load('/src/lib/stores/mode.svelte.ts'))
   Masthead = (await load('/src/lib/components/Masthead.svelte')).default
-  Settings = (await load('/src/lib/modals/Settings.svelte')).default
+  Settings = (await load('/src/lib/components/SettingsView.svelte')).default
   PluginSettingsHost = (await load('/src/lib/components/PluginSettingsHost.svelte')).default
 })
 
@@ -245,7 +245,7 @@ test('handleBrowserCommand routes all bundled browser plugin commands and teardo
   assert.equal(openTabCall?.[1].documentId, 'b1')
   assert.notEqual(openTabCall[1]?.profileId, 'deprecated-profile', 'deprecated profileId from command detail is ignored')
 
-  // Browser Settings command opens Settings modal directly to Browser.
+  // Browser Settings command opens Settings view directly to Browser.
   assert.equal(handleBrowserCommand(store, { action: 'open-settings' }, actions), true)
   assert.deepEqual(log.slice(-1), ['open-settings'])
 
@@ -271,7 +271,6 @@ test('overlay z-order suppression hides native Chromium on modal/popover open an
   }
   assert.equal(hasActiveAppOverlay(empty), false)
   for (const [key, value] of [
-    ['panel', 'settings'],
     ['panel', 'templates'],
     ['panel', 'setup'],
     ['panel', 'conflict'],
@@ -494,9 +493,10 @@ test('Masthead, Settings, and PluginSettingsHost SSR-render Browser host control
     const mastheadOnBrowserTab = render(Masthead, { props: { ...mastheadProps, active: false, page: 'Browser' } }).body
     assert.ok(!mastheadOnBrowserTab.includes('id="browser-pane-toggle"'))
 
-    // Settings modal exposes a single top-level Browser section tab and does NOT duplicate browser in Plugins.
+    // Settings view exposes a single top-level Browser section tab and does NOT duplicate browser in Plugins.
     workspaceModeStore.set('documents')
-    const settingsEnabled = render(Settings, { props: {} }).body
+    const settingsEnabled = render(Settings, { props: { section: 'browser' } }).body
+    assert.match(settingsEnabled, /data-browser-settings/)
     assert.ok(settingsEnabled.includes('-tab-browser'))
     assert.ok(!settingsEnabled.includes('-tab-plugins'), 'Browser alone must not trigger a duplicate Plugins section')
 
@@ -505,9 +505,11 @@ test('Masthead, Settings, and PluginSettingsHost SSR-render Browser host control
       { id: 'browser', name: 'Browser', enabled: true, error: '' },
       { id: 'other', name: 'Other Plugin', enabled: true, error: '', settingsSchema: [{ key: 'k', label: 'K', type: 'string' }] },
     ]
-    const settingsWithOtherPlugin = render(Settings, { props: { initialSection: 'plugins' } }).body
+    const settingsWithOtherPlugin = render(Settings, { props: { section: 'plugins' } }).body
     assert.ok(settingsWithOtherPlugin.includes('-tab-browser'))
     assert.ok(settingsWithOtherPlugin.includes('-tab-plugins'))
+    assert.match(settingsWithOtherPlugin, /Other Plugin/)
+    assert.doesNotMatch(settingsWithOtherPlugin, /data-browser-settings/)
     assert.ok(!settingsWithOtherPlugin.includes('<option value="browser"'))
     pluginsStore.list = [{ id: 'browser', name: 'Browser', enabled: true, error: '' }]
 
@@ -548,7 +550,7 @@ test('App shell, Modal, Popover, and Browser UI contain zero chevrons and zero s
   assert.match(modal, /browserStore\.pushOverlay\(\)/)
   assert.match(popover, /browserStore\.pushOverlay\(\)/)
   assert.match(picker, /browserStore\.pushOverlay\(\)/)
-  assert.doesNotMatch(browserSettingsSrc, /pushOverlay\(/, 'BrowserSettings relies on Modal.svelte for overlay ref-counting')
+  assert.doesNotMatch(browserSettingsSrc, /pushOverlay\(/, 'the studio view already hides the native browser')
 
   const browserToolbarSrc = read('../src/lib/browser/BrowserToolbar.svelte')
   assert.doesNotMatch(browserToolbarSrc, /<Popover\b/, 'BrowserToolbar must not use floating Popovers that pause CEF')
@@ -647,5 +649,22 @@ test('DOC -> WEB -> same DOC -> same WEB round-trip exits and re-enters Browser 
     stop()
     unregister()
     workspaceModeStore.set(prevMode)
+  }
+})
+
+test('Settings deep links select the requested core section and render its controls inline', () => {
+  for (const [section, expected] of [
+    ['appearance', /Search all controls[^]*Writing canvas/],
+    ['editor', /Dhivehi font[^]*English font[^]*lang="dv"/],
+    ['runtimes', /Refresh runtime status/],
+    ['skills', /New Skill/],
+    ['media', /Import media files/],
+    ['phone', /Checking phone connection/],
+    ['updates', /Auto-check/],
+  ]) {
+    const { body } = render(Settings, { props: { section, onclose() {} } })
+    assert.match(body, new RegExp('-tab-' + section + '"[^>]+aria-selected="true"'))
+    assert.match(body, expected, section)
+    assert.doesNotMatch(body, /<dialog\b|aria-modal="true"/)
   }
 })

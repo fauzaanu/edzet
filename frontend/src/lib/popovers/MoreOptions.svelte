@@ -5,7 +5,7 @@
   import { resolvePluginIcon } from '../plugins/icons'
   import { layout } from '../stores/layout.svelte'
 
-  export type ToolPanel = 'settings' | 'templates' | 'setup'
+  export type ToolPanel = 'templates' | 'setup'
   let { onselect, onclose, outline = false }: {
     onselect: (panel: ToolPanel | 'mcp') => void; onclose?: () => void; outline?: boolean
   } = $props()

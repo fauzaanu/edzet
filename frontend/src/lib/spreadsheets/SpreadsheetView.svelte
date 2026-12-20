@@ -213,7 +213,7 @@
     }
   }
 
-  function handleRuntimeStatusChange(next: ScriptRuntimeStatus) {
+  export function handleRuntimeStatusChange(next: ScriptRuntimeStatus) {
     const prevMissing = new Set(missingScriptRuntimes)
     scriptStatus = next
     if (scriptTrusted === true && scriptInfo.hasScripts && prevMissing.size > 0) {

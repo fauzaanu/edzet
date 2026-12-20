@@ -1,5 +1,6 @@
 <script lang="ts">
   import { t } from './lib/i18n.svelte'
+  import type { ScriptRuntimeStatus } from '../bindings/edzet/internal/spreadsheets/models'
   import ImportNotice from './lib/components/ImportNotice.svelte'
   import { onMount, tick, untrack, type Component } from 'svelte'
   import { ArrowLeft, FolderOpen, BookOpen, ListTree, MessageSquare, SlidersHorizontal, ShieldAlert, X } from '@lucide/svelte'
@@ -31,7 +32,7 @@
   import Status from './lib/components/Status.svelte'
   import { loadTab, saveTab } from './lib/components/toolbarTabs'
   import { HTML_DESIGN_VIEW, type HostViewProps } from './lib/htmlDesign/feature.svelte'
-  import { BROWSER_COMMAND_EVENT, BROWSER_TAB_KEY, BROWSER_TAB_MODE, browserFeature } from './lib/browser/feature.svelte'
+  import { BROWSER_COMMAND_EVENT, BROWSER_PLUGIN, BROWSER_TAB_KEY, BROWSER_TAB_MODE, browserFeature } from './lib/browser/feature.svelte'
   import { handleBrowserCommand, hasActiveAppOverlay, routeBrowserShortcut, type BrowserCommandDetail } from './lib/browser/host'
   import { browserStore } from './lib/stores/browser.svelte'
   import { contextMenu } from './lib/stores/contextMenu.svelte'
@@ -61,7 +62,7 @@
   import { updates } from './lib/updater/updates.svelte'
   import { isPluginMode, kindInMode, modeForKind, workspaceMode, type WorkspaceMode } from './lib/stores/mode.svelte'
   import { BROWSER_WORKSPACE_MODE, isBrowserKind, lastOpened, pickForMode, rememberOpened } from './lib/modeOpen'
-  import { connectAppearance, leavesStudioView, modeChange, studioViewTitle, toggleStudioView, type StudioViewId } from './lib/studioView'
+  import { connectAppearance, leavesStudioView, modeChange, studioViewTitle, toggleStudioView, type SettingsSection, type StudioViewId } from './lib/studioView'
 
   layout.enableDictionaryRail()
   /** The rail and sidebar header label for a right-side panel. */
@@ -89,7 +90,7 @@
     layout.active.filter(item => item.visible && item.side === 'left' && item.id !== 'outline').reduce((width, dock) => width + dock.width, untrack(() => visibleToolWidth)))
   // Chat and right-side panels share one full-height right sidebar; chat is open while it is that sidebar's view.
   const chatOpen = $derived(layout.rightOpen && layout.rightActive === 'chat')
-  // One full-canvas utility view (Plugins, Benchmark, Appearance) at a time, shown in the main content area.
+  // One full-canvas utility view (Plugins, Benchmark, Settings) at a time, shown in the main content area.
   let studioView = $state<StudioViewId | null>(null)
   const toggleStudio = (id: StudioViewId) => { studioView = toggleStudioView(studioView, id) }
   let paletteOpen = $state(false)
@@ -97,7 +98,7 @@
   let chat = $state<ReturnType<typeof BottomChat>>()
   let chatReturnFocus: HTMLElement | null = null
   let panel = $state<Panel | 'conflict' | 'mailmerge' | null>(null)
-  let settingsInitialSection = $state<'browser' | 'phone' | undefined>(undefined)
+  let settingsSection = $state<SettingsSection>('appearance')
   let setupFocusHarness = $state<string>()
   let exported = $state.raw<{ path: string; filename: string } | null>(null)
   let platform = $state('')
@@ -266,15 +267,23 @@
     browserStore.openSidePane()
   }
 
+  function openSettings(section: SettingsSection = 'appearance') {
+    settingsSection = section
+    studioView = 'settings'
+  }
+
+  function toggleSettings() {
+    beforeAppearance = undefined
+    if (studioView === 'settings') studioView = null
+    else openSettings()
+  }
+
   function openPhone() {
-    settingsInitialSection = 'phone'
-    panel = 'settings'
+    openSettings('phone')
   }
 
   function openBrowserSettings() {
-    if (!browserFeature.enabled) return
-    settingsInitialSection = 'browser'
-    panel = 'settings'
+    if (browserFeature.enabled) openSettings('browser')
   }
 
   function toggleBrowserSidePane() {
@@ -309,7 +318,6 @@
         browserStore.start()
       } else if (browserWasEnabled) {
         browserWasEnabled = false
-        if (settingsInitialSection === 'browser') settingsInitialSection = undefined
         void browserStore.teardownForPluginDisable()
       }
     })
@@ -486,7 +494,7 @@
     // A tap can arrive before the next pairing status poll. Only a confirmed
     // connection dismisses the QR pane. Other dialogs still block navigation.
     finishPairing: async () => {
-      if (panel !== 'settings' || phone.state !== 'waiting') return
+      if (studioView !== 'settings' || settingsSection !== 'phone' || phone.state !== 'waiting') return
       await phone.refresh()
       await tick()
     },
@@ -527,7 +535,6 @@
 
   // Dialogs and full views load on first use, so the writing shell starts without them.
   const dialogs = {
-    settings: lazy(() => import('./lib/modals/Settings.svelte')),
     templates: lazy(() => import('./lib/modals/Templates.svelte')),
     setup: lazy(() => import('./lib/modals/Setup.svelte')),
     mcp: lazy(() => import('./lib/modals/MCPSetupModal.svelte')),
@@ -536,34 +543,38 @@
   }
   const pluginsView = lazy(() => import('./lib/components/PluginsView.svelte'))
   const benchmarkView = lazy(() => import('./lib/components/BenchmarkView.svelte'))
-  const appearanceView = lazy(() => import('./lib/components/AppearanceView.svelte'))
+  const settingsView = lazy(() => import('./lib/components/SettingsView.svelte'))
   const dictionaryPanel = lazy(() => import('./lib/components/DictionaryPanel.svelte'))
   const commandPalette = lazy(() => import('./lib/components/CommandPalette.svelte'))
   const pageStyles = lazy(() => import('./lib/modals/PageStyles.svelte'))
-  let appearancePanel = $state<{ reveal(control: string): Promise<void> }>()
-  let previousView: StudioViewId | null = null
+  let settingsPanel = $state<{ revealAppearance(control: string): Promise<void> }>()
+  // An agent can inspect several controls before requesting the underlying workspace.
+  let beforeAppearance: { view: StudioViewId | null; section: SettingsSection } | undefined
   function showAppearance() {
-    if (studioView !== 'appearance') previousView = studioView
-    studioView = 'appearance'
-  }
-  function hideAppearance() {
-    if (studioView === 'appearance') studioView = previousView
+    if (studioView !== 'settings' || settingsSection !== 'appearance') {
+      beforeAppearance = { view: studioView, section: settingsSection }
+    }
+    openSettings('appearance')
   }
 
   onMount(() => connectAppearance({
     async open(control) {
-      await appearanceView.load()
+      await settingsView.load()
       showAppearance()
       await tick()
-      if (control) await appearancePanel?.reveal(control)
+      if (control) await settingsPanel?.revealAppearance(control)
     },
     async close() {
-      hideAppearance()
+      if (studioView === 'settings' && settingsSection === 'appearance') {
+        studioView = beforeAppearance?.view ?? null
+        settingsSection = beforeAppearance?.section ?? 'appearance'
+      }
+      beforeAppearance = undefined
       await tick()
     },
   }))
 
-  const studioComponents = { appearance: appearanceView, plugins: pluginsView, benchmark: benchmarkView } satisfies Record<StudioViewId, unknown>
+  const studioComponents = { settings: settingsView, plugins: pluginsView, benchmark: benchmarkView } satisfies Record<StudioViewId, unknown>
   const followToast = lazy(() => import('./lib/ai/FollowToast.svelte'))
   // Toasts load on first use, so the writing shell starts without them.
   const exportToast = lazy(() => import('./lib/components/ExportToast.svelte'))
@@ -617,7 +628,10 @@
     }
   })
   const canvasView = lazy(() => import('./lib/canvas/CanvasWorkspace.svelte'))
-  let sheetWorkspace = $state<{ ready(): Promise<boolean> }>()
+  let sheetWorkspace = $state<{
+    ready(): Promise<boolean>
+    handleRuntimeStatusChange(status: ScriptRuntimeStatus): void
+  }>()
   let canvasWorkspace = $state<CanvasWorkspaceHandle>()
   $effect(() => {
     if (isSpreadsheet) void spreadsheetView.load().catch(loadFailed)
@@ -968,7 +982,6 @@
   })
 
   const titles = $derived({
-    settings: t('settings'),
     templates: t('templates'), setup: t('aiSetup'), mcp: t('connectViaMCP'), conflict: t('reviewChanges'),
     mailmerge: 'Mail Merge',
   })
@@ -1058,12 +1071,22 @@
 
   const close = () => {
     panel = null
-    settingsInitialSection = undefined
     setupFocusHarness = undefined
   }
   // Setup's "Set up" on a plugin provider opens that plugin's settings.
   $effect(() => {
-    if (plugins.settingsRequest) untrack(() => { panel = 'settings' })
+    const request = plugins.settingsRequest
+    if (!request) return
+    untrack(() => {
+      if (panel === 'setup') close()
+      if (request.pluginId === BROWSER_PLUGIN) {
+        plugins.settingsRequest = null
+        openBrowserSettings()
+      } else {
+        // PluginSettingsHost consumes the request after opening the requested custom tab.
+        openSettings('plugins')
+      }
+    })
   })
   $effect(() => {
     if (panel === 'mailmerge' && (!editor.draft || isPresentation || isSpreadsheet || isDesign || isCanvas)) panel = null
@@ -1385,8 +1408,12 @@
                       {#if pluginsView.component}
                         <pluginsView.component onclose={() => { studioView = null }} onbuild={() => void buildPlugin()} />
                       {/if}
-                    {:else if studioView === 'appearance'}
-                      {#if appearanceView.component}<appearanceView.component bind:this={appearancePanel} onclose={hideAppearance} />{/if}
+                    {:else if studioView === 'settings'}
+                      {#if settingsView.component}
+                        <settingsView.component bind:this={settingsPanel} bind:section={settingsSection}
+                          onruntimeschange={status => sheetWorkspace?.handleRuntimeStatusChange(status)}
+                          onclose={() => { studioView = null }} />
+                      {/if}
                     {:else if studioView === 'benchmark'}
                       {#if benchmarkView.component}<benchmarkView.component onclose={() => { studioView = null }} />{/if}
                     {/if}
@@ -1649,7 +1676,7 @@
 
   {#snippet workspaceTools()}
     <Masthead bind:toolsExpanded {toolWidth} onphone={openPhone} bind:this={masthead} {toolsOpen} {studioView} studioViewTitle={studioViewTitle(studioView)} ontoggleplugins={() => toggleStudio('plugins')}
-      ontoggleappearance={() => studioView === 'appearance' ? hideAppearance() : showAppearance()}
+      ontogglesettings={toggleSettings}
       ontogglebenchmark={() => toggleStudio('benchmark')} ontogglebrowser={toggleBrowserSidePane}
       active={!!editor.draft && !isPresentation && !isSpreadsheet && !isDesign && !isCanvas && !pluginTab}
       deck={isPresentation && !pluginTab} sheet={isSpreadsheet && !pluginTab} canvas={isCanvas && !pluginTab} design={isDesign && !pluginTab} page={mastheadPage}
@@ -1712,8 +1739,7 @@
 
   {#if panel}
     <Modal title={titles[panel]} onclose={close}>
-      {#if panel === 'settings'}{#if dialogs.settings.component}<dialogs.settings.component initialSection={settingsInitialSection} ondone={close} onopenappearance={() => { close(); showAppearance() }} />{:else}<p class="modal-loading" role="status">Loading…</p>{/if}
-      {:else if panel === 'templates'}{#if dialogs.templates.component}<dialogs.templates.component oncreated={() => void created()} />{:else}<p class="modal-loading" role="status">Loading…</p>{/if}
+      {#if panel === 'templates'}{#if dialogs.templates.component}<dialogs.templates.component oncreated={() => void created()} />{:else}<p class="modal-loading" role="status">Loading…</p>{/if}
       {:else if panel === 'setup'}{#if dialogs.setup.component}<dialogs.setup.component focusHarness={setupFocusHarness}
           onopenplugins={() => { close(); studioView = 'plugins' }} />{:else}<p class="modal-loading" role="status">Loading…</p>{/if}
       {:else if panel === 'mcp'}{#if dialogs.mcp.component}<dialogs.mcp.component />{:else}<p class="modal-loading" role="status">Loading…</p>{/if}

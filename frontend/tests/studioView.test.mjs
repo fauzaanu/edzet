@@ -1,15 +1,17 @@
-// Headless checks for studio views (Plugins, Benchmark): one at a time, inside the
+// Headless checks for studio views (Settings, Plugins, Benchmark): one at a time, inside the
 // main content area, with nothing else highlighted while one shows. Run with: npm test
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import {
-  closeAppearance, connectAppearance, openAppearance, itemCurrent, leavesStudioView, modeChange, modeSelected, studioViews, studioViewTitle, studioViewToggleId, toggleStudioView,
+  closeAppearance, connectAppearance, handleSettingsEscape, openAppearance, itemCurrent, leavesStudioView, modeChange, modeSelected, settingsNavTarget, studioViews, studioViewTitle, studioViewToggleId, toggleStudioView,
 } from '../src/lib/studioView.ts'
 
 const read = path => readFileSync(new URL(path, import.meta.url), 'utf8')
 
 test('studio views are mutually exclusive and toggle closed', () => {
+  assert.equal(toggleStudioView('settings', 'settings'), null)
+  assert.equal(toggleStudioView('plugins', 'settings'), 'settings')
   assert.equal(toggleStudioView(null, 'plugins'), 'plugins')
   assert.equal(toggleStudioView('plugins', 'plugins'), null)
   assert.equal(toggleStudioView('benchmark', 'plugins'), 'plugins')
@@ -19,14 +21,14 @@ test('studio views are mutually exclusive and toggle closed', () => {
 
 test('every studio view has a title and a toggle to return focus to', () => {
   assert.equal(studioViewTitle('plugins'), 'Plugins')
-  assert.equal(studioViewTitle('appearance'), 'Appearance')
-  assert.equal(studioViewToggleId('appearance'), 'appearance-toggle')
+  assert.equal(studioViewTitle('settings'), 'Settings')
+  assert.equal(studioViewToggleId('settings'), 'settings-toggle')
   assert.equal(studioViewTitle('benchmark'), 'Benchmark')
   assert.equal(studioViewTitle(null), '')
   assert.equal(studioViewToggleId('plugins'), 'plugins-toggle')
   assert.equal(studioViewToggleId('benchmark'), 'benchmark-toggle')
   for (const view of Object.values(studioViews)) assert.ok(view.title && view.toggleId)
-  assert.match(read('../src/lib/components/Masthead.svelte'), /id="appearance-toggle"[^>]*aria-pressed=\{studioView === 'appearance'\}/)
+  assert.match(read('../src/lib/components/Masthead.svelte'), /id="settings-toggle"[^>]*aria-pressed=\{studioView === 'settings'\}/)
   assert.match(read('../src/lib/components/Masthead.svelte'), /id="plugins-toggle"[^>]*aria-pressed=\{studioView === 'plugins'\}/)
   assert.match(read('../src/lib/components/Masthead.svelte'), /id="benchmark-toggle"[^>]*aria-pressed=\{studioView === 'benchmark'\}/)
 })
@@ -88,4 +90,61 @@ test('Appearance tool navigation awaits the mounted panel and detaches on teardo
     detach()
   }
   await assert.rejects(openAppearance(), /not ready/)
+})
+
+test('Settings tabs wrap on the active axis and skip unavailable sections', () => {
+  const sections = ['appearance', 'editor', 'phone', 'updates', 'browser'].map(id => ({ id }))
+  const move = (id, key, compact = false) => settingsNavTarget(sections, id, key, compact)
+  assert.equal(move('appearance', 'ArrowUp'), 'browser')
+  assert.equal(move('browser', 'ArrowDown'), 'appearance')
+  assert.equal(move('phone', 'ArrowRight'), undefined)
+  assert.equal(move('editor', 'ArrowRight', true), 'phone')
+  assert.equal(move('appearance', 'ArrowLeft', true), 'browser')
+  assert.equal(move('appearance', 'ArrowUp', true), undefined)
+  assert.equal(move('phone', 'Home'), 'appearance')
+  assert.equal(move('phone', 'End', true), 'browser')
+  sections.pop()
+  assert.equal(move('phone', 'End'), 'updates')
+})
+
+test('Settings is one canvas view, with no second Appearance toggle or settings dialog', () => {
+  const app = read('../src/App.svelte')
+  assert.equal('appearance' in studioViews, false)
+  assert.match(app, /studioView === 'settings'[^]*?<settingsView\.component[^>]+bind:section=\{settingsSection\}/)
+  assert.doesNotMatch(app, /panel (?:=|===) 'settings'|dialogs\.settings|appearanceView/)
+  for (const component of ['Masthead', 'DocumentTree']) {
+    assert.doesNotMatch(read('../src/lib/components/' + component + '.svelte'), /appearance-toggle|ontoggleappearance|onopen\('settings'\)/)
+  }
+  assert.match(app, /openSettings\('phone'\)/)
+  assert.match(app, /studioView !== 'settings' \|\| settingsSection !== 'phone' \|\| phone\.state !== 'waiting'/)
+  assert.match(app, /openSettings\('browser'\)/)
+  assert.match(app, /request\.pluginId === BROWSER_PLUGIN[^]*?openBrowserSettings\(\)[^]*?openSettings\('plugins'\)/)
+  assert.match(app, /await settingsView\.load\(\)\s+showAppearance\(\)\s+await tick\(\)[^]*?revealAppearance\(control\)/)
+})
+
+test('Escape dismisses the active Settings search or confirmation before closing, and respects IME and popovers', () => {
+  const steps = []
+  let pending = 'search'
+  const section = {
+    dismiss() {
+      if (!pending) return false
+      steps.push(pending)
+      pending = ''
+      return true
+    },
+  }
+  const press = (overrides = {}) => {
+    const event = { key: 'Escape', preventDefault() { steps.push('handled') }, ...overrides }
+    handleSettingsEscape(event, section, () => steps.push('closed'))
+  }
+  press({ key: 'Enter' })
+  press({ isComposing: true })
+  press({ keyCode: 229 })
+  press({ defaultPrevented: true })
+  assert.deepEqual(steps, [])
+  press()
+  pending = 'confirmation'
+  press()
+  press()
+  assert.deepEqual(steps, ['handled', 'search', 'handled', 'confirmation', 'handled', 'closed'])
 })
