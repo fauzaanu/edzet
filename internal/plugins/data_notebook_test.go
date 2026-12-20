@@ -13,9 +13,12 @@ const notebookID = "data-notebook"
 func TestDataNotebookBundle(t *testing.T) {
 	m := NewManager(t.TempDir(), nil)
 	p, err := m.Get(notebookID)
-	if err != nil || p.Error != "" || len(p.Warnings) != 0 || !p.Enabled || p.Source != SourceBundled ||
+	if err != nil || p.Error != "" || len(p.Warnings) != 0 || p.Enabled || p.Source != SourceBundled ||
 		p.Version != "1.0.0" || p.Name != "Data Notebook" || !slices.Equal(p.Skills, []string{notebookID}) {
 		t.Fatalf("plugin: %+v, %v", p, err)
+	}
+	if _, err := m.SetEnabled(notebookID, true); err != nil {
+		t.Fatal(err)
 	}
 	if len(p.FileFormats) != 1 || p.FileFormats[0].ID != notebookID || p.FileFormats[0].Binary ||
 		p.FileFormats[0].DefaultExtension != ".edzet-nb" || !slices.Equal(p.FileFormats[0].Extensions, []string{".edzet-nb"}) {
@@ -47,6 +50,9 @@ func TestDataNotebookBundle(t *testing.T) {
 func TestDataNotebookGo(t *testing.T) {
 	m := NewManager(t.TempDir(), nil)
 	m.SetActiveVault(t.TempDir())
+	if _, err := m.SetEnabled(notebookID, true); err != nil {
+		t.Fatal(err)
+	}
 	s, err := m.IssueSession(notebookID)
 	if err != nil {
 		t.Fatal(err)

@@ -22,12 +22,12 @@ See [Plugin security](PLUGIN_SECURITY.md) for enforcement paths and limitations.
 
 ## Bundled plugins (19)
 
-Edzet ships **19 bundled plugins**. The **14 enabled by default** include the ten plugins that provide default Agent Skills, `openrouter`, `openrouter-voice`, `whisper-voice` and `browser`. Five more are opt-in starters. Bundled plugins are read-only reference examples of the public API (inspect via Plugins Studio or `edzet_read_plugin_file`).
+Edzet ships **19 bundled plugins**. The **13 enabled by default** include the nine plugins that provide default Agent Skills, `openrouter`, `openrouter-voice`, `whisper-voice` and `browser`. Six more are opt-in starters. Bundled plugins are read-only reference examples of the public API (inspect via Plugins Studio or `edzet_read_plugin_file`).
 
 | Plugin | ID | Default | Adds |
 | --- | --- | --- | --- |
 | Browser | `browser` | Enabled | Embedded browser tab/pane (`default`, named persistent, ephemeral `incognito` profiles), zoom, find, Take Control/Hand Back, `Settings → Browser`, `edzet_browser_*` MCP tools. Disabling keeps runtime & profiles. |
-| Data Notebook | `data-notebook` | Enabled | Full-canvas `.edzet-nb` editor, vault SQLite workbench and CSV/JSON imports, offline Go charts, optional managed Python, `notebook_analyze_go` and `notebook_sql_query` tools, `data-notebook` skill. |
+| Data Notebook | `data-notebook` | Opt-in | Full-canvas `.edzet-nb` editor, vault SQLite workbench and CSV/JSON imports, offline Go charts, optional managed Python, `notebook_analyze_go` and `notebook_sql_query` tools, `data-notebook` skill. |
 | HTML Design | `html-design` | Enabled | HTML view & CSS editor, masthead toggle, Design inline action, designed HTML/PDF export base, `edzet_get_document_design`/`edzet_update_document_design` MCP tools, `document-designer` skill. Disabling keeps `html_css`. |
 | Slide Design | `slide-design` | Enabled | Declarative `decks/{themes,layouts,starters}/*.json` packs & `presentation-designer` skill (`edzet-default-for: "presentation"`). Disabling preserves core decks & `core:edzet`. |
 | Design Studio | `design-studio` | Enabled | `design-studio` skill for editable single-artboard graphics (0 permissions). |

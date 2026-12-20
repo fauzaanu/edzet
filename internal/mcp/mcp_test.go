@@ -191,7 +191,7 @@ func TestCatalogAuthAndOwnerProxy(t *testing.T) {
  list_canvases create_canvas get_canvas edit_canvas
  list_media import_media delete_media get_settings update_settings batch
  list_plugins enable_plugin disable_plugin get_plugin read_plugin_file create_plugin update_plugin_file reload_plugins
- list_plugin_tools call_plugin_tool plugin_data-notebook__notebook_analyze_go
+ list_plugin_tools call_plugin_tool
  list_skills read_skill read_skill_file create_skill update_skill delete_skill toggle_skill
  get_update_status check_updates
  lookup_dhivehi search_dhivehi_dictionary check_dhivehi`
@@ -217,13 +217,15 @@ func TestCatalogAuthAndOwnerProxy(t *testing.T) {
 			t.Fatal("workspace result differs")
 		}
 	}
+	successful(t, standaloneSession, "enable_plugin", `{"id":"data-notebook"}`)
 	var summary struct {
 		Result struct{ Count int }
 	}
-	args := `{"mode":"summarize_notebook","notebook":{"cells":[{"kind":"sql","source":"SELECT 1"}]}}`
-	if err := json.Unmarshal(successful(t, standaloneSession, "plugin_data-notebook__notebook_analyze_go", args), &summary); err != nil || summary.Result.Count != 1 {
+	args := `{"pluginId":"data-notebook","name":"notebook_analyze_go","arguments":{"mode":"summarize_notebook","notebook":{"cells":[{"kind":"sql","source":"SELECT 1"}]}}}`
+	if err := json.Unmarshal(successful(t, standaloneSession, "call_plugin_tool", args), &summary); err != nil || summary.Result.Count != 1 {
 		t.Fatalf("standalone notebook analysis: %+v, %v", summary, err)
 	}
+	successful(t, standaloneSession, "disable_plugin", `{"id":"data-notebook"}`)
 	var standaloneWorkspaces page[model.Project]
 	if err := json.Unmarshal(successful(t, standaloneSession, "list_projects", "{}"), &standaloneWorkspaces); err != nil {
 		t.Fatal(err)
@@ -526,7 +528,8 @@ func TestPluginTools(t *testing.T) {
 		t.Fatalf("new registry: %+v, %v", listed, err)
 	}
 	for _, item := range listed.Items {
-		if item.Source != plugins.SourceBundled || item.Enabled != (item.ID == plugins.Browser || item.ID == plugins.HTMLDesign || item.ID == "openrouter" || item.ID == "openrouter-voice" || item.ID == "slide-design" || item.ID == "whisper-voice" || plugins.SkillOwner(item.ID) == item.ID) {
+		wantEnabled := item.ID == plugins.Browser || item.ID == plugins.HTMLDesign || item.ID == "openrouter" || item.ID == "openrouter-voice" || item.ID == "slide-design" || item.ID == "whisper-voice" || (plugins.SkillOwner(item.ID) == item.ID && item.ID != "data-notebook")
+		if item.Source != plugins.SourceBundled || item.Enabled != wantEnabled {
 			t.Fatalf("built-in plugin: %+v", item)
 		}
 	}
@@ -665,7 +668,7 @@ func TestPluginAuthoringTools(t *testing.T) {
 	}
 	var tools page[plugins.Tool]
 	if err := json.Unmarshal(successful(t, session, "list_plugin_tools", "{}"), &tools); err != nil ||
-		len(tools.Items) != 2 || tools.Items[0].Name != "notebook_analyze_go" || tools.Items[1].Name != "goal" {
+		len(tools.Items) != 1 || tools.Items[0].Name != "goal" {
 		t.Fatalf("list tools: %+v, %v", tools, err)
 	}
 	failed("call_plugin_tool", `{"pluginId":"word-goal","name":"goal"}`, "unavailable")
@@ -682,7 +685,7 @@ func TestPluginAuthoringTools(t *testing.T) {
 	}
 	failed("call_plugin_tool", `{"pluginId":"word-goal","name":"missing"}`, "not_found")
 	successful(t, session, "disable_plugin", `{"id":"word-goal"}`)
-	if err := json.Unmarshal(successful(t, session, "list_plugin_tools", "{}"), &tools); err != nil || len(tools.Items) != 1 || tools.Items[0].PluginID != "data-notebook" {
+	if err := json.Unmarshal(successful(t, session, "list_plugin_tools", "{}"), &tools); err != nil || len(tools.Items) != 0 {
 		t.Fatalf("tools of a disabled plugin: %+v, %v", tools, err)
 	}
 	failed("call_plugin_tool", `{"pluginId":"word-goal","name":"goal"}`, "not_found")

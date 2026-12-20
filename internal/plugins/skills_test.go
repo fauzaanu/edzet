@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-var skillPluginIDs = []string{HTMLDesign, SlideDesign, "data-notebook", "design-studio", "dhivehi-thaana", "moodboard-designer", "plugin-builder", "workspace-organizer", "writing-assistant", "writing-styles"}
+var skillPluginIDs = []string{HTMLDesign, SlideDesign, "design-studio", "dhivehi-thaana", "moodboard-designer", "plugin-builder", "workspace-organizer", "writing-assistant", "writing-styles"}
 
 func TestBundledSkillsBelongToPlugins(t *testing.T) {
 	var names []string
