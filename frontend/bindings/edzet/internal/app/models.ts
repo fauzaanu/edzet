@@ -732,6 +732,31 @@ export interface DesignDocument {
     "inverse"?: design$0.Op[] | null;
 }
 
+export interface DesignImageOutput {
+    "mode": string;
+    "images": ai$0.GeneratedImage[] | null;
+    "names"?: string[] | null;
+    "groupName"?: string;
+    "hideSource"?: boolean;
+    "keepBackground"?: boolean;
+}
+
+export interface DesignImagePreview {
+    "planes"?: string[] | null;
+    "images": ai$0.GeneratedImage[] | null;
+    "text"?: string;
+}
+
+export interface DesignImageRequest {
+    "planes"?: string[] | null;
+    "harness": string;
+    "model"?: string;
+    "prompt": string;
+    "imageOptions"?: ai$0.ImageOptions;
+    "includeArtboardContext"?: boolean;
+    "useMask"?: boolean | null;
+}
+
 export interface DesignReference {
     "id": string;
     "title": string;
@@ -851,6 +876,7 @@ export interface ImportSource {
 }
 
 export interface InlineRequest {
+    "imageOptions"?: ai$0.ImageOptions | null;
     "scope": ai$0.Scope;
     "harness": string;
     "model": string;

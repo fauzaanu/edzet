@@ -1,0 +1,367 @@
+<script lang="ts">
+  import { onDestroy } from 'svelte'
+  import { ai } from '../api/ai'
+  import { errorMessage } from '../api/errors'
+  import { plugins } from '../plugins/runtime.svelte'
+  import { GenerateDesignImages } from '../../../bindings/edzet/internal/desktop/designservice'
+  import type { GeneratedImage } from '../../../bindings/edzet/internal/ai/models'
+  import type { DesignEditor } from './design.svelte'
+  import type { Layer } from './types'
+  import { actions, editModels, matchRatio, ratios, type EditModel } from './imageEdit'
+
+  let { d, layer }: { d: DesignEditor; layer: Layer } = $props()
+  let models = $state.raw<EditModel[]>([])
+  let loading = $state(false),
+    loaded = $state(false)
+  let modelIndex = $state(0),
+    action = $state('edit'),
+    prompt = $state('')
+  let aspect = $state('layer'),
+    size = $state('1K'),
+    count = $state(2)
+  let planes = $state('Clean Background\nForeground Subject')
+  let names = $state<string[]>([])
+  let groupName = $state('Cutouts'),
+    hideSource = $state(true),
+    keepBackground = $state(false)
+  let context = $state(false),
+    mode = $state('new_layer')
+  const hasMask = $derived(!!layer.mask?.maskSrc && ['alpha', 'subject'].includes(layer.mask.kind))
+  let useMask = $derived(hasMask)
+  const model = $derived(models[modelIndex])
+  const ratio = $derived(
+    aspect === 'layer'
+      ? matchRatio(layer)
+      : aspect === 'artboard' && d.scene
+        ? matchRatio(d.scene.artboard)
+        : aspect,
+  )
+  let active = $state.raw<AbortController>()
+  let applying = $state(false),
+    message = $state(''),
+    notes = $state('')
+  let results = $state.raw<GeneratedImage[]>([])
+  let version = $state(0),
+    selected = $state(0)
+  const disabled = $derived(d.locked || layer.locked || applying)
+  const stale = $derived(results.length > 0 && version !== d.version)
+  onDestroy(() => active?.abort())
+
+  async function discover() {
+    if (loading) return
+    message = ''
+    loading = true
+    try {
+      models = await editModels((await ai.ListHarnesses()) ?? [], ai.ListModels)
+      modelIndex = 0
+    } catch (error) {
+      message = errorMessage(error)
+    } finally {
+      loaded = true
+      loading = false
+    }
+  }
+  function choose(id: string, text: string) {
+    clear()
+    action = id
+    prompt = text
+    if (id === 'inpaint') useMask = true
+    if (id === 'relight' || id === 'style_transfer') context = true
+    if (id === 'decompose') mode = 'cutouts'
+    else if (mode === 'cutouts') mode = 'new_layer'
+    if (id === 'extract_layer') mode = 'new_layer'
+    if (id === 'upscale') size = '4K'
+  }
+  function clear() {
+    if (action !== 'decompose' && mode === 'cutouts') mode = 'new_layer'
+    results = []
+    notes = ''
+    selected = 0
+    message = ''
+  }
+  async function generate() {
+    if (!model || !prompt.trim() || disabled || active) return
+    const controller = new AbortController()
+    active = controller
+    clear()
+    try {
+      if (!(await d.flush()) || controller.signal.aborted || disabled) return
+      version = d.version
+      const request = GenerateDesignImages(d.id, layer.id, version, {
+        harness: model.harness,
+        model: model.model,
+        prompt,
+        planes:
+          action === 'decompose'
+            ? planes
+                .split('\n')
+                .map((v) => v.trim())
+                .filter(Boolean)
+            : undefined,
+        includeArtboardContext: context,
+        useMask: hasMask && useMask,
+        imageOptions: {
+          aspectRatio: ratio,
+          imageSize: size,
+          editMode: action === 'variations' ? 'edit' : action,
+          count: action === 'variations' && model.native ? count : 1,
+          background: ['remove_bg', 'extract_layer'].includes(action) ? 'transparent' : undefined,
+        },
+      })
+      controller.signal.addEventListener('abort', () => void request.cancel(), { once: true })
+      const preview = await request
+      if (controller.signal.aborted) return
+      if (!preview.images?.length) throw new Error('The model returned no images.')
+      results = preview.images
+      names = preview.planes ?? results.map((_, i) => 'Cutout ' + (i + 1))
+      keepBackground = action === 'decompose'
+      notes = preview.text ?? ''
+    } catch (error) {
+      if (!controller.signal.aborted) message = errorMessage(error)
+    } finally {
+      active = undefined
+    }
+  }
+  async function apply(output = mode) {
+    if (disabled || !results[selected] || stale) return
+    applying = true
+    try {
+      await d.applyImage(
+        version,
+        layer.id,
+        output === 'cutouts'
+          ? { mode: output, images: results, names, groupName, hideSource, keepBackground }
+          : { mode: output, images: [results[selected]] },
+      )
+      clear()
+    } catch (error) {
+      message = errorMessage(error)
+    } finally {
+      applying = false
+    }
+  }
+</script>
+
+<details
+  ontoggle={(e) => {
+    if (e.currentTarget.open && !loaded) void discover()
+  }}
+>
+  <summary>AI Edit<small>{active ? 'Generating…' : results.length ? 'Preview' : 'Image layer'}</small></summary>
+  {#if loading}
+    <p role="status">Finding image models…</p>
+  {:else if !models.length}
+    <p>Set up an image editing model in Settings → Plugins → OpenRouter.</p>
+    <div class="row">
+      <button onclick={() => plugins.openPluginSettings('openrouter', 'openrouter-settings')}>
+        Set up OpenRouter
+      </button>
+      <button class="ghost" onclick={discover}>Refresh</button>
+    </div>
+  {:else}
+    <fieldset disabled={disabled || !!active}>
+      <label>
+        Model<select bind:value={modelIndex} title={model?.label}>
+          {#each models as item, i}<option value={i}>{item.label}</option>{/each}
+        </select>
+      </label>
+      <div class="actions">
+        {#each actions as [id, name, text]}
+          <button
+            class="ghost"
+            aria-pressed={action === id}
+            disabled={id === 'inpaint' && !hasMask}
+            title={id === 'inpaint' && !hasMask ? 'Add a raster mask first' : text || name}
+            onclick={() => choose(id, text)}
+          >
+            {name}
+          </button>
+        {/each}
+      </div>
+      {#if action === 'decompose'}
+        <label>Layers, back to front<textarea rows="3" dir="auto" bind:value={planes}></textarea></label>
+        <small>
+          Use 2–4 names, one per line. The first is the clean background. Each layer may need a model request.
+        </small>
+      {/if}
+      <label>
+        Prompt<textarea rows="3" dir="auto" bind:value={prompt} placeholder="Describe the change to this layer"
+        ></textarea>
+      </label>
+      <div class="row">
+        <label>
+          Aspect ratio<select bind:value={aspect}>
+            <option value="layer">Match Layer</option><option value="artboard">Match Artboard</option>
+            {#each ratios as value}<option>{value}</option>{/each}
+          </select>
+        </label>
+        <label>
+          Resolution<select bind:value={size}><option>1K</option><option>2K</option><option>4K</option></select>
+        </label>
+      </div>
+      {#if action === 'variations'}
+        {#if model.native}
+          <label>
+            Variants<select bind:value={count}><option value={2}>2</option><option value={4}>4</option></select>
+          </label>
+          <small>May use one model request per variant.</small>
+        {:else}<small>This provider returns one variation per request.</small>{/if}
+      {/if}
+      <label class="toggle"><input type="checkbox" bind:checked={context} />Include artboard context</label>
+      <label class="toggle">
+        <input type="checkbox" disabled={!hasMask || action === 'inpaint'} bind:checked={useMask} />Use layer mask
+      </label>
+      <label>
+        Output<select bind:value={mode}>
+          {#if action === 'decompose' || results.length > 1}<option value="cutouts">
+              Add All as Cutout Layers
+            </option>{/if}
+          <option value="new_layer">New Layer Above</option>
+          <option value="replace">Replace Layer</option>
+        </select>
+      </label>
+    </fieldset>
+    {#if active}
+      <button class="primary" onclick={() => active?.abort()}>Cancel generation</button>
+    {:else}
+      <button
+        class="primary"
+        disabled={disabled || !prompt.trim() || !model || (action === 'inpaint' && !hasMask)}
+        onclick={generate}
+      >
+        {results.length ? 'Generate again' : 'Generate preview'}
+      </button>
+    {/if}
+    {#if results.length}
+      <div class="strip">
+        {#each results as image, index}
+          <button
+            aria-label={'Variant ' + (index + 1)}
+            aria-pressed={selected === index}
+            onclick={() => (selected = index)}
+          >
+            <img src={'data:' + image.mime + ';base64,' + image.data} alt="" />
+          </button>
+        {/each}
+      </div>
+      {#if notes}<p dir="auto">{notes}</p>{/if}
+      {#if stale}<p role="alert">Design changed. Generate a new preview.</p>{/if}
+      {#if results.length > 1 && mode === 'cutouts'}
+        <fieldset disabled={disabled || stale}>
+          <label>Group name<input dir="auto" bind:value={groupName} /></label>
+          {#each names as _, i}
+            <label>Layer {i + 1}<input dir="auto" bind:value={names[i]} /></label>
+          {/each}
+          <label class="toggle">
+            <input type="checkbox" bind:checked={keepBackground} />Keep first as background
+          </label>
+          <label class="toggle"><input type="checkbox" bind:checked={hideSource} />Hide original layer</label>
+          <button onclick={() => apply('cutouts')}>Add All as Cutout Layers</button>
+        </fieldset>
+      {/if}
+      <div class="row">
+        {#if mode !== 'cutouts'}<button disabled={disabled || stale} onclick={() => apply()}>
+            {mode === 'replace' ? 'Replace Layer' : 'Add Layer'}
+          </button>{/if}
+        <button class="ghost" disabled={applying} onclick={clear}>Discard</button>
+      </div>
+    {/if}
+  {/if}
+  {#if message}<p role="alert" dir="auto">{message}</p>{/if}
+</details>
+
+<style>
+  fieldset,
+  label {
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+    min-inline-size: 0;
+    padding: 0;
+    margin: 0;
+    border: 0;
+  }
+  label,
+  p {
+    font-size: 12px;
+    gap: 4px;
+    color: var(--muted);
+    overflow-wrap: anywhere;
+  }
+  select,
+  textarea,
+  input:not([type='checkbox']) {
+    width: 100%;
+    min-width: 0;
+    padding: 6px;
+    font-size: 13px;
+    box-sizing: border-box;
+  }
+  textarea {
+    resize: vertical;
+    min-height: 58px;
+  }
+  .toggle,
+  .row,
+  .strip {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 7px;
+  }
+  .row > label {
+    flex: 1;
+  }
+  .row > label:first-child {
+    flex: 1.45;
+  }
+  button {
+    font-size: 12px;
+    white-space: normal;
+    min-width: 0;
+  }
+  .actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 4px;
+  }
+  .actions button {
+    background: var(--pill);
+    font-size: 11.5px;
+    line-height: 1.25;
+    padding: 6px;
+  }
+  button[aria-pressed='true'],
+  .actions button:hover {
+    background: var(--selection);
+    color: var(--accent);
+  }
+  .primary {
+    width: 100%;
+    margin-top: 10px;
+  }
+  .strip {
+    margin-block: 10px;
+  }
+  .strip img {
+    background: repeating-conic-gradient(#d1d4d9 0% 25%, #f3f5f6 0% 50%) 0 / 12px 12px;
+    border-radius: 4px;
+  }
+  .strip button {
+    flex: 1;
+    padding: 3px;
+    display: block;
+  }
+  .strip button[aria-pressed='true'] {
+    border-color: var(--accent);
+  }
+  img {
+    width: 100%;
+    display: block;
+    block-size: 88px;
+    object-fit: contain;
+  }
+  .strip button:only-child img {
+    block-size: 160px;
+  }
+</style>

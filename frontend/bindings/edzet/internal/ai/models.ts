@@ -36,6 +36,11 @@ export interface Event {
     "sessionId"?: string;
 }
 
+export interface GeneratedImage {
+    "mime": string;
+    "data": string;
+}
+
 export interface Harness {
     "id": string;
     "label": string;
@@ -88,11 +93,28 @@ export interface HarnessUsage {
     "checkedAt": string;
 }
 
+/**
+ * ImageOptions are optional for existing inline and provider requests.
+ * A nil seed leaves sampling to the model. A zero seed is explicit.
+ */
+export interface ImageOptions {
+    "aspectRatio"?: string;
+    "imageSize"?: string;
+    "quality"?: string;
+    "background"?: string;
+    "count"?: number;
+    "seed"?: number | null;
+    "editMode"?: string;
+}
+
 export interface Model {
     "id": string;
     "label": string;
     "image"?: boolean;
     "imageOnly"?: boolean;
+    "supportsImageOutput"?: boolean;
+    "imageEdit"?: boolean;
+    "supportsImageConfig"?: boolean;
 
     /**
      * Efforts lists the reasoning efforts the provider accepts for this

@@ -34,7 +34,7 @@ var (
 		"edzet_read_skill", "edzet_read_skill_file",
 	}
 	hybridWrite = append(slices.Clone(hybridRead),
-		"edzet_create_design", "edzet_edit_design", "edzet_resize_design", "edzet_export_design", "edzet_mask_layer", "edzet_refine_mask_edge",
+		"edzet_create_design", "edzet_edit_design", "edzet_resize_design", "edzet_export_design", "edzet_mask_layer", "edzet_refine_mask_edge", "edzet_design_edit_image_layer",
 		"edzet_create_canvas", "edzet_edit_canvas",
 		"edzet_create_document", "edzet_update_document", "edzet_update_document_design",
 		"edzet_update_document_layout", "edzet_edit_document_blocks",

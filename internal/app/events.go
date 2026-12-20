@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"edzet/internal/ai"
 	"edzet/internal/model"
 	"edzet/internal/plugins"
 	"edzet/internal/spreadsheets"
@@ -53,6 +54,7 @@ func (p EventPublisher) Publish(event WorkspaceChangedEvent) { p(event) }
 
 type Workspace struct {
 	designRenderer    *DesignRenderBridge
+	designImages      *ai.Runner
 	store             *store.Store
 	events            EventBus
 	pending           *changeSet

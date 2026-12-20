@@ -38,7 +38,7 @@ const (
 	maxProviders          = 32
 	maxProviderIconBytes  = 16 << 10
 	maxProviderMeta       = 1 << 20
-	maxProviderImage      = 24 << 20
+	maxProviderImage      = 48 << 20 // bounded variants plus the first image for legacy clients
 	maxProviderDelta      = 1 << 20
 	maxProviderArgs       = 4 << 20
 	maxProviderFailure    = 2000

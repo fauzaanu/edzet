@@ -143,7 +143,10 @@ function modelsValue(value: unknown): AIProviderModel[] {
     const description = text(item.description, 200)
     if (description) model.description = description
     if (Array.isArray(item.efforts)) model.efforts = item.efforts.filter(effort => efforts.has(effort))
-    if (item.image === true) model.image = true
+    if (item.image === true || item.supportsImageOutput === true) model.image = true
+    if (item.supportsImageOutput === true) model.supportsImageOutput = true
+    if (model.image && item.imageEdit === true) model.imageEdit = true
+    if (model.image && item.supportsImageConfig === true) model.supportsImageConfig = true
     if (item.imageOnly === true) model.imageOnly = true
     if (item.tools === false) model.tools = false
     models.push(model)
@@ -184,11 +187,17 @@ export function quotaValue(value: unknown): AIProviderQuota {
   return result
 }
 
-function imageValue(value: unknown): AIProviderImageResult {
+function imagePart(value: unknown): Pick<AIProviderImageResult, 'mime' | 'data'> {
   const image = (value ?? {}) as Partial<AIProviderImageResult>
   if (typeof image.mime !== 'string' || !imageMimes.has(image.mime)) throw new Error('generateImage() must return a PNG, JPEG or WebP image.')
   if (typeof image.data !== 'string' || !image.data) throw new Error('generateImage() returned no image data.')
-  const result: AIProviderImageResult = { mime: image.mime, data: image.data.replace(/^data:[^,]*,/, '') }
+  return { mime: image.mime, data: image.data.replace(/^data:[^,]*,/, '') }
+}
+
+function imageValue(value: unknown): AIProviderImageResult {
+  const image = (value ?? {}) as Partial<AIProviderImageResult>
+  const result: AIProviderImageResult = imagePart(image)
+  if (Array.isArray(image.images) && image.images.length) result.images = image.images.slice(0, 4).map(imagePart)
   const note = text(image.text, 4000)
   if (note) result.text = note
   return result

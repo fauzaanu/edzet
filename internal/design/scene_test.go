@@ -126,7 +126,7 @@ func TestReviewRegressions(t *testing.T) {
 
 	// 5. Duotone rejects transparent.
 	s3 := NewScene("ig-square", 0, 0)
-	s3.Layers = []Layer{{ID: "i", Kind: "image", Width: 10, Height: 10, Src: "assets/a.png", Effects: &Effects{Duotone: &Duotone{Dark: "transparent", Light: "#ffffff"}}}}
+	s3.Layers = []Layer{{ID: "i", Kind: "image", Width: 10, Height: 10, Src: "assets/a.png", Effects: &Effects{Duotone: &DuotoneEffect{Dark: "transparent", Light: "#ffffff"}}}}
 	if _, err := Serialize(s3); err == nil {
 		t.Fatal("expected duotone transparent color to be rejected")
 	}
@@ -171,5 +171,88 @@ func TestMaskAssetsAndValidation(t *testing.T) {
 				t.Fatal("accepted unsafe matte", src)
 			}
 		}
+	}
+}
+
+func TestEffectsV1RoundTripAndBounds(t *testing.T) {
+	scene := NewScene("custom", 100, 100)
+	scene.Layers = []Layer{{Kind: "image", ID: "pic", Src: "assets/test.png", Width: 100, Height: 100, Visible: true, Opacity: 1}}
+	valid := map[string]any{"brightness": 0, "contrast": 3, "saturation": 2, "exposure": -4, "hue": 180, "vibrance": -100, "temperature": 100, "tint": -35, "shadows": 45, "highlights": -50, "grayscale": .1, "sepia": .2, "invert": .3, "vignette": .5, "blur": 100,
+		"duotone":    map[string]any{"enabled": true, "shadow": "#123", "highlight": "#ffffff", "intensity": 0, "future": true},
+		"colorGrade": map[string]any{"preset": "test", "shadows": "#123", "midtones": "#456", "highlights": "#abcdef", "intensity": .7, "future": 2}}
+	edit := func(fields map[string]any) (Scene, error) {
+		next, _, err := ApplyOps(scene, []Op{{Op: "update_layer", ID: "pic", Patch: map[string]any{"effects": fields}}})
+		return next, err
+	}
+	next, err := edit(valid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := Serialize(next)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed, err := ParseBody(body)
+	if err != nil || !reflect.DeepEqual(next, parsed) {
+		t.Fatal(err, body)
+	}
+	raw, _ := json.Marshal(parsed.Layers[0].Effects)
+	want, _ := json.Marshal(valid)
+	var got, expected map[string]any
+	json.Unmarshal(raw, &got)
+	json.Unmarshal(want, &expected)
+	if !reflect.DeepEqual(got, expected) {
+		t.Fatalf("effects changed: %s", raw)
+	}
+	for key, bounds := range map[string][2]float64{
+		"brightness": {0, 3}, "contrast": {0, 3}, "saturation": {0, 3}, "exposure": {-4, 4}, "blur": {0, 100}, "hue": {-180, 180},
+		"vibrance": {-100, 100}, "temperature": {-100, 100}, "tint": {-100, 100}, "shadows": {-100, 100}, "highlights": {-100, 100},
+		"grayscale": {0, 1}, "sepia": {0, 1}, "invert": {0, 1}, "vignette": {0, 1},
+	} {
+		for _, n := range []float64{bounds[0] - .01, bounds[1] + .01} {
+			if _, err := edit(map[string]any{key: n}); err == nil {
+				t.Errorf("accepted %s=%v", key, n)
+			}
+		}
+	}
+	for effect, keys := range map[string][]string{"duotone": {"shadow", "highlight", "dark", "light"}, "colorGrade": {"shadows", "midtones", "highlights"}} {
+		for _, key := range keys {
+			for _, bad := range []string{"transparent", "#xxffaa", "rgb(0,0,0)"} {
+				if _, err := edit(map[string]any{effect: map[string]any{key: bad}}); err == nil {
+					t.Errorf("accepted %s.%s=%s", effect, key, bad)
+				}
+			}
+		}
+		for _, n := range []float64{-.1, 1.1} {
+			if _, err := edit(map[string]any{effect: map[string]any{"intensity": n}}); err == nil {
+				t.Errorf("accepted %s intensity %v", effect, n)
+			}
+		}
+	}
+	legacy, err := edit(map[string]any{"duotone": map[string]any{"dark": "#000", "light": "#fff"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	duo := legacy.Layers[0].Effects.Duotone
+	if duo.Intensity != nil || duo.Enabled != nil || duo.Dark != "#000" || duo.Light != "#fff" {
+		t.Fatal("legacy duotone changed")
+	}
+}
+
+func TestLegacyEffectsSurviveUnrelatedChanges(t *testing.T) {
+	body := fence + `{"version":1,"artboard":{"width":40,"height":40},"layers":[{"id":"a","kind":"image","src":"assets/photo.png","width":40,"height":40,"effects":{"exposure":7,"saturation":9,"blur":200}}]}` + "\n```"
+	old, err := ParseBody(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	moved, _, err := ApplyOps(old, []Op{{Op: "update_layer", ID: "a", Patch: map[string]any{"x": 12}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = Serialize(moved); err != nil || moved.Layers[0].Effects.Exposure != 7 {
+		t.Fatal("legacy settings changed", err)
+	}
+	if _, _, err = ApplyOps(moved, []Op{{Op: "update_layer", ID: "a", Patch: map[string]any{"effects": map[string]any{"exposure": 8}}}}); err == nil {
+		t.Fatal("accepted a new out of range effect")
 	}
 }

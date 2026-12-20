@@ -31,9 +31,9 @@ export const FALLBACK_MODELS = [
   { id: DEFAULT_MODEL, label: 'OpenRouter Auto' },
   { id: 'google/gemini-3.8-flash', label: 'Gemini 3.8 Flash' },
   { id: 'anthropic/claude-sonnet-5.5', label: 'Claude Sonnet 5.5' },
-  { id: IMAGE_MODEL, label: 'Gemini 2.5 Flash Image', image: true },
-  { id: 'google/gemini-3.1-flash-image', label: 'Gemini 3.1 Flash Image', image: true },
-  { id: 'openai/gpt-5-image', label: 'GPT-5 Image', image: true },
+  { id: IMAGE_MODEL, label: 'Gemini 2.5 Flash Image', image: true, supportsImageOutput: true, imageEdit: true, supportsImageConfig: true },
+  { id: 'google/gemini-3.1-flash-image', label: 'Gemini 3.1 Flash Image', image: true, supportsImageOutput: true, imageEdit: true, supportsImageConfig: true },
+  { id: 'openai/gpt-5-image', label: 'GPT-5 Image', image: true, supportsImageOutput: true, imageEdit: true },
 ]
 
 export const validKey = key => typeof key === 'string' && key.length > 0 && key.length <= MAX_KEY && /^[!-~]+$/.test(key)
@@ -225,7 +225,7 @@ function userContent(request) {
   const parts = [{ type: 'text', text: request.prompt }]
   for (const file of request.attachments) {
     if (file.kind === 'image') {
-      parts.push({ type: 'text', text: 'Attached image: ' + file.name }, { type: 'image_url', image_url: { url: dataUrl(file) } })
+      parts.push({ type: 'text', text: (request.imageOptions?.editMode ? 'Image role: ' : 'Attached image: ') + file.name }, { type: 'image_url', image_url: { url: dataUrl(file) } })
     } else {
       parts.push({ type: 'text', text: 'Attached document (source material): ' + file.name + '\n\n' + file.text })
     }
@@ -327,7 +327,10 @@ export function createClient(api) {
       const model = { id, label: String(item.name || id).slice(0, 100) }
       // The Auto router picks a text model, so it is never offered for images.
       if (image && id !== DEFAULT_MODEL) {
-        model.image = true
+        model.image = model.supportsImageOutput = true
+        const input = item.architecture?.input_modalities ?? item.input_modalities ?? []
+        model.imageEdit = input.includes('image')
+        model.supportsImageConfig = /^google\/gemini-.*image/.test(id) || !!item.supported_parameters?.includes('image_config')
         if (!output.includes('text')) model.imageOnly = true
       }
       if (reasoning) model.efforts = [...EFFORTS]
@@ -337,11 +340,11 @@ export function createClient(api) {
     }
     for (const item of listed) {
       const parameters = item?.supported_parameters ?? []
-      add(item, item?.architecture?.output_modalities ?? [], parameters.includes('reasoning'), parameters.includes('tools'))
+      add(item, item?.architecture?.output_modalities ?? item?.output_modalities ?? [], parameters.includes('reasoning'), parameters.includes('tools'))
     }
     // Models served only by the Images API are missing from /models.
     for (const item of images) {
-      const output = item?.architecture?.output_modalities ?? []
+      const output = item?.architecture?.output_modalities ?? item?.output_modalities ?? []
       if (output.includes('image') && add(item, output, false, true)) imagesAPI.add(item.id)
     }
     if (!models.length) throw new Error(NO_CONNECTION)
@@ -430,32 +433,64 @@ export function createClient(api) {
     const { models, imagesAPI } = await loadCatalog()
     const signal = ctx.signal
     const viaImages = imagesAPI.has(request.model)
+    const options = request.imageOptions ?? {}
+    const count = Math.min(4, Math.max(1, Math.trunc(options.count) || 1))
     let payload
     if (viaImages) {
       const references = request.attachments.filter(file => file.kind === 'image')
         .map(file => ({ type: 'image_url', image_url: { url: dataUrl(file) } }))
-      payload = { model: request.model, prompt: request.prompt, n: 1, response_format: 'b64_json' }
+      payload = { model: request.model, prompt: request.prompt, n: count, response_format: 'b64_json' }
+      if (options.quality) payload.quality = options.quality
+      if (options.background) payload.background = options.background
+      if (options.aspectRatio) payload.aspect_ratio = options.aspectRatio
+      if (options.imageSize) payload.size = options.imageSize
       if (references.length) payload.input_references = references
     } else {
       const imageOnly = models.find(model => model.id === request.model)?.imageOnly
       payload = { model: request.model, messages: [{ role: 'user', content: userContent(request) }], stream: false,
         modalities: imageOnly ? ['image'] : ['image', 'text'] }
+      if (options.aspectRatio || options.imageSize) {
+        payload.image_config = {}
+        if (options.aspectRatio) payload.image_config.aspect_ratio = options.aspectRatio
+        if (options.imageSize) payload.image_config.image_size = options.imageSize
+      }
     }
-    const response = await send(viaImages ? '/images' : '/chat/completions',
-      { key, json: payload, signal, timeoutMs: REQUEST_TIMEOUT })
-    if (response.status !== 200) throw statusError(response.status, response.text, key, false)
-    let result
-    try { result = JSON.parse(response.text) } catch { throw new Error('OpenRouter did not return a usable image response.') }
-    const failed = result.error ?? result.choices?.find(choice => choice.error)?.error
-    if (failed) throw new Error(explain('OpenRouter could not generate the image.', errorText(failed), key))
-    const urls = viaImages
-      ? (result.data ?? []).map(item => 'data:' + item.media_type + ';base64,' + item.b64_json)
-      : (result.choices ?? []).flatMap(choice => (choice.message?.images ?? []).map(item => item.image_url?.url))
-    for (const url of urls) {
-      const image = imageResult(url)
-      if (image) return image
-    }
-    throw new Error(NO_IMAGE)
+    const images = [], notes = []
+    // Chat image models commonly return one choice per call. Only request
+    // additional choices when the user explicitly asked for variations.
+    do {
+      signal?.throwIfAborted()
+      if (options.seed != null) payload.seed = options.seed + images.length
+      const response = await send(viaImages ? '/images' : '/chat/completions',
+        { key, json: payload, signal, timeoutMs: REQUEST_TIMEOUT })
+      if (response.status !== 200) throw statusError(response.status, response.text, key, false)
+      let result
+      try { result = JSON.parse(response.text) } catch { throw new Error('OpenRouter did not return a usable image response.') }
+      const failed = result.error ?? result.choices?.find(choice => choice.error)?.error
+      if (failed) throw new Error(explain('OpenRouter could not generate the image.', errorText(failed), key))
+      const before = images.length
+      function add(part) {
+        const url = typeof part === 'string' ? part : part?.image_url?.url ?? part?.image_url ?? part?.url
+        const encoded = part?.b64_json ?? part?.inline_data?.data
+        const mime = part?.media_type ?? part?.mime_type ?? part?.inline_data?.mime_type ?? 'image/png'
+        const image = imageResult(encoded ? 'data:' + mime + ';base64,' + encoded : url)
+        if (image) images.push(image)
+      }
+      if (viaImages) {
+        for (const item of result.data ?? []) add(item)
+      } else for (const { message } of result.choices ?? []) {
+        for (const item of message?.images ?? []) add(item)
+        const content = message?.content
+        for (const part of Array.isArray(content) ? content : [content]) {
+          const note = typeof part === 'string' ? part : part?.text
+          if (note?.startsWith('data:image/')) add(note)
+          else if (note) notes.push(note)
+          else add(part)
+        }
+      }
+      if (images.length === before) throw new Error(NO_IMAGE)
+    } while (!viaImages && images.length < count)
+    return { ...images[0], images, ...(notes.length && { text: notes.join('\n') }) }
   }
 
   /** The key's own limits from GET /key. */

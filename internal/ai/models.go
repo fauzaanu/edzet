@@ -40,10 +40,13 @@ type Harness struct {
 }
 
 type Model struct {
-	ID        string `json:"id"`
-	Label     string `json:"label"`
-	Image     bool   `json:"image,omitempty"`
-	ImageOnly bool   `json:"imageOnly,omitempty"`
+	ID                  string `json:"id"`
+	Label               string `json:"label"`
+	Image               bool   `json:"image,omitempty"`
+	ImageOnly           bool   `json:"imageOnly,omitempty"`
+	SupportsImageOutput bool   `json:"supportsImageOutput,omitempty"`
+	ImageEdit           bool   `json:"imageEdit,omitempty"`
+	SupportsImageConfig bool   `json:"supportsImageConfig,omitempty"`
 	// Efforts lists the reasoning efforts the provider accepts for this
 	// model, such as low, medium, high, xhigh and max. Empty means the
 	// model has no selectable effort.

@@ -1,11 +1,11 @@
 import * as api from '../../../bindings/edzet/internal/desktop/designservice'
-import type { DesignDocument } from '../../../bindings/edzet/internal/app/models'
+import type { DesignDocument, DesignImageOutput } from '../../../bindings/edzet/internal/app/models'
 import { workspace } from '../api/workspace'
 import { readMediaBase64 } from '../media'
 import { errorMessage } from '../api/errors'
 import { editor } from '../stores/editor.svelte'
 import { ancestors, newLayer, uid } from './shapes'
-import type { Layer, Scene, Op, Kind, Finding } from './types'
+import type { Layer, Scene, Op, Kind, Finding, Effects } from './types'
 
 export class DesignEditor {
   constructor(readonly id: string) {}
@@ -19,6 +19,7 @@ export class DesignEditor {
   safe = $state(false)
   layers = $state(true)
   exporting = $state(false)
+  effectPreview = $state.raw<{ id: string; effects: Effects }>()
   editing = $state('')
   zoom = $state(1)
   pan = $state({ x: 0, y: 0 })
@@ -133,6 +134,23 @@ export class DesignEditor {
         this.busy = --this.queued > 0
       })
     return this.tail
+  }
+  async applyImage(version: number, id: string, output: DesignImageOutput) {
+    if (this.locked || this.busy || this.version !== version || this.current?.id !== id)
+      throw new Error('The design changed. Generate a fresh preview.')
+    await this.enqueue(() => api.ApplyDesignImages(this.id, id, version, output))
+    if (this.error) throw new Error(this.error)
+    if (output.mode !== 'replace' && this.scene) {
+      const index = this.scene.layers.findIndex((l) => l.id === id)
+      if (index >= 0 && this.scene.layers[index + 1]) this.selected = [this.scene.layers[index + 1].id]
+    }
+  }
+  // Merge at execution time so rapid changes don't overwrite pending sliders.
+  patchEffects(id: string, patch: Partial<Effects>) {
+    return this.enqueue(() => {
+      const effects = { ...this.scene?.layers.find((l) => l.id === id)?.effects, ...patch }
+      return api.ApplyDesignOps(this.id, this.version, [{ op: 'update_layer', id, patch: { effects } }])
+    })
   }
   async maskEdit(version: number, call: () => PromiseLike<DesignDocument>) {
     if (this.locked || this.busy || this.version !== version)

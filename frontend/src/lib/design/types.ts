@@ -2,13 +2,40 @@ export type { Op, Finding } from '../../../bindings/edzet/internal/design/models
 export type Kind = 'rect' | 'ellipse' | 'line' | 'icon' | 'text' | 'image' | 'group'
 export type Gradient = { type: 'linear' | 'radial'; angle?: number; stops: { offset: number; color: string }[] }
 export type Shadow = { color: string; x: number; y: number; blur: number }
+export type DuotoneEffect = {
+  enabled?: boolean
+  shadow?: string
+  highlight?: string
+  intensity?: number
+  // Original v1 color names
+  dark?: string
+  light?: string
+}
+export type ColorGradeEffect = {
+  preset?: string
+  shadows?: string
+  midtones?: string
+  highlights?: string
+  intensity?: number
+}
 export type Effects = {
   brightness?: number
   contrast?: number
   saturation?: number
   exposure?: number
   blur?: number
-  duotone?: { dark: string; light: string }
+  hue?: number
+  vibrance?: number
+  temperature?: number
+  tint?: number
+  highlights?: number
+  shadows?: number
+  grayscale?: number
+  sepia?: number
+  invert?: number
+  vignette?: number
+  duotone?: DuotoneEffect
+  colorGrade?: ColorGradeEffect
   shadow?: Shadow
 }
 export type Mask = {
