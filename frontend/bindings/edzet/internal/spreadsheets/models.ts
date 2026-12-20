@@ -919,7 +919,7 @@ export interface KaplanMeierStratum {
 }
 
 /**
- * LibraryStatus reports the allowlist metadata and install state of one library.
+ * LibraryStatus reports the package metadata and install state of one library.
  */
 export interface LibraryStatus {
     "id": string;
@@ -929,6 +929,10 @@ export interface LibraryStatus {
     "description": string;
     "builtin": boolean;
     "installed": boolean;
+    "packageSpec"?: string;
+    "custom"?: boolean;
+    "source"?: string;
+    "approvedAt"?: string;
 }
 
 /**
@@ -1401,7 +1405,7 @@ export interface ResolvedChartScale {
 }
 
 /**
- * RuntimeStatus reports the state of one script runtime and its whitelisted libraries.
+ * RuntimeStatus reports the state of one script runtime and its libraries.
  */
 export interface RuntimeStatus {
     "id": string;

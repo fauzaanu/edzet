@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"os/exec"
@@ -31,7 +32,7 @@ const (
 	libraryOperationTimeout = 10 * time.Minute
 )
 
-// LibraryStatus reports the allowlist metadata and install state of one library.
+// LibraryStatus reports the package metadata and install state of one library.
 type LibraryStatus struct {
 	ID          string `json:"id"`
 	RuntimeID   string `json:"runtimeId"`
@@ -40,9 +41,13 @@ type LibraryStatus struct {
 	Description string `json:"description"`
 	Builtin     bool   `json:"builtin"`
 	Installed   bool   `json:"installed"`
+	PackageSpec string `json:"packageSpec,omitempty"`
+	Custom      bool   `json:"custom,omitempty"`
+	Source      string `json:"source,omitempty"`
+	ApprovedAt  string `json:"approvedAt,omitempty"`
 }
 
-// RuntimeStatus reports the state of one script runtime and its whitelisted libraries.
+// RuntimeStatus reports the state of one script runtime and its libraries.
 type RuntimeStatus struct {
 	ID          string          `json:"id"`
 	Name        string          `json:"name"`
@@ -64,12 +69,13 @@ type ScriptRuntimeStatus struct {
 }
 
 type runtimeManifest struct {
-	RuntimeID   string   `json:"runtimeId"`
-	Version     string   `json:"version"`
-	Platform    string   `json:"platform"`
-	SHA256      string   `json:"sha256,omitempty"`
-	InstalledAt string   `json:"installedAt"`
-	Libraries   []string `json:"libraries,omitempty"`
+	RuntimeID       string                `json:"runtimeId"`
+	Version         string                `json:"version"`
+	Platform        string                `json:"platform"`
+	SHA256          string                `json:"sha256,omitempty"`
+	InstalledAt     string                `json:"installedAt"`
+	Libraries       []string              `json:"libraries,omitempty"`
+	CustomLibraries []CustomLibraryRecord `json:"customLibraries,omitempty"`
 }
 
 // RuntimeManagerOptions configures an Edzet-managed script runtime directory
@@ -137,8 +143,7 @@ func (m *RuntimeManager) RuntimeDir(runtimeID string) string {
 	return filepath.Join(m.rootDir, runtimeID)
 }
 
-// Status returns the live status of Go, Python, and R runtimes plus every
-// hardcoded allowlisted library.
+// Status returns the live runtime inventory, including user-approved packages.
 func (m *RuntimeManager) Status(_ context.Context) ScriptRuntimeStatus {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -198,7 +203,16 @@ func (m *RuntimeManager) runtimeStatusLocked(spec RuntimeSpec) RuntimeStatus {
 	for _, id := range manifest.Libraries {
 		installedLibs[id] = true
 	}
+	// A custom constraint can replace a curated pin. Show just the active
+	// entry until it is removed, then offer the curated version again.
+	custom := manifest.CustomLibraries
+	if !installed {
+		custom = nil
+	}
 	for _, lib := range spec.Libraries {
+		if slices.ContainsFunc(custom, func(r CustomLibraryRecord) bool { return r.ID == lib.ID }) {
+			continue
+		}
 		st.Libraries = append(st.Libraries, LibraryStatus{
 			ID:          lib.ID,
 			RuntimeID:   lib.RuntimeID,
@@ -207,6 +221,13 @@ func (m *RuntimeManager) runtimeStatusLocked(spec RuntimeSpec) RuntimeStatus {
 			Description: lib.Description,
 			Builtin:     lib.Builtin,
 			Installed:   installed && installedLibs[lib.ID],
+		})
+	}
+	for _, lib := range custom {
+		st.Libraries = append(st.Libraries, LibraryStatus{
+			ID: lib.ID, RuntimeID: spec.ID, Name: lib.Name, Version: lib.Version,
+			PackageSpec: lib.PackageSpec, Source: lib.Source, ApprovedAt: lib.ApprovedAt,
+			Installed: true, Custom: true,
 		})
 	}
 	return st
@@ -329,66 +350,98 @@ func (m *RuntimeManager) InstallLibrary(ctx context.Context, runtimeID, libraryI
 		return m.Status(ctx), nil
 	}
 
+	return m.installLibrary(ctx, libSpec, nil)
+}
+
+// InstallCustomLibrary is only available through the user's approval flow.
+// InstallLibrary remains strictly limited to IDs from the static catalog.
+func (m *RuntimeManager) InstallCustomLibrary(ctx context.Context, runtimeID, packageSpec string, approved bool) (ScriptRuntimeStatus, error) {
+	if !approved {
+		return ScriptRuntimeStatus{}, fmt.Errorf("%w: Explicit user approval is required before installing a third-party library", ErrRuntimeValidation)
+	}
+	record, err := ValidateCustomLibrarySpec(runtimeID, packageSpec)
+	if err != nil {
+		return ScriptRuntimeStatus{}, err
+	}
+	if curated, err := LookupLibrarySpec(runtimeID, record.ID); err == nil {
+		if record.PackageSpec == record.Name || record.PackageSpec == record.Name+"=="+curated.Version {
+			return m.installLibrary(ctx, curated, nil)
+		}
+	}
+	return m.installLibrary(ctx, record.librarySpec(runtimeID), &record)
+}
+
+func (m *RuntimeManager) installLibrary(ctx context.Context, spec LibrarySpec, custom *CustomLibraryRecord) (ScriptRuntimeStatus, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	dir := m.RuntimeDir(runtimeID)
-	manifest, hasManifest := readRuntimeManifest(dir)
-	binPath := m.runtimeBinaryPath(runtimeID, dir)
-	if !hasManifest || binPath == "" {
-		return ScriptRuntimeStatus{}, fmt.Errorf("%w: runtime %q must be installed before installing %s", ErrRuntimeValidation, runtimeID, libSpec.ID)
+	dir := m.RuntimeDir(spec.RuntimeID)
+	manifest, ok := readRuntimeManifest(dir)
+	if !ok || m.runtimeBinaryPath(spec.RuntimeID, dir) == "" {
+		return ScriptRuntimeStatus{}, fmt.Errorf("%w: runtime %q must be installed before installing %s", ErrRuntimeValidation, spec.RuntimeID, spec.ID)
 	}
-
 	if m.libraryInstaller != nil {
-		if err := m.libraryInstaller(ctx, dir, libSpec); err != nil {
+		if err := m.libraryInstaller(ctx, dir, spec); err != nil {
 			return ScriptRuntimeStatus{}, err
 		}
-	} else {
-		if err := m.installLibraryDefault(ctx, runtimeID, dir, libSpec); err != nil {
-			return ScriptRuntimeStatus{}, err
-		}
+	} else if err := m.runLibraryCommand(ctx, dir, spec, manifest, false); err != nil {
+		return ScriptRuntimeStatus{}, err
 	}
 
-	if !slices.Contains(manifest.Libraries, libSpec.ID) {
-		manifest.Libraries = append(manifest.Libraries, libSpec.ID)
+	if !slices.Contains(manifest.Libraries, spec.ID) {
+		manifest.Libraries = append(manifest.Libraries, spec.ID)
 		slices.Sort(manifest.Libraries)
-		if err := writeRuntimeManifest(dir, manifest); err != nil {
-			return ScriptRuntimeStatus{}, err
-		}
+	}
+	manifest.CustomLibraries = slices.DeleteFunc(manifest.CustomLibraries, func(r CustomLibraryRecord) bool { return r.ID == spec.ID })
+	if custom != nil {
+		custom.ApprovedAt = time.Now().UTC().Format(time.RFC3339)
+		manifest.CustomLibraries = append(manifest.CustomLibraries, *custom)
+	}
+	if err := writeRuntimeManifest(dir, manifest); err != nil {
+		return ScriptRuntimeStatus{}, err
 	}
 	return m.statusLocked(), nil
 }
 
-// RemoveLibrary removes one allowlisted library from a managed runtime.
+// RemoveLibrary resolves a curated ID or a validated approval from this
+// runtime's manifest. Never forward an arbitrary caller-supplied ID to a tool.
 func (m *RuntimeManager) RemoveLibrary(ctx context.Context, runtimeID, libraryID string) (ScriptRuntimeStatus, error) {
-	libSpec, err := LookupLibrarySpec(runtimeID, libraryID)
-	if err != nil {
-		return ScriptRuntimeStatus{}, err
+	spec, lookupErr := LookupLibrarySpec(runtimeID, libraryID)
+	if lookupErr != nil && runtimeID != RuntimePython && runtimeID != RuntimeR {
+		return ScriptRuntimeStatus{}, lookupErr
 	}
-	if libSpec.Builtin {
-		return ScriptRuntimeStatus{}, fmt.Errorf("%w: built-in library %q cannot be removed", ErrRuntimeValidation, libSpec.ID)
+	if spec.Builtin {
+		return ScriptRuntimeStatus{}, fmt.Errorf("%w: built-in library %q cannot be removed", ErrRuntimeValidation, spec.ID)
 	}
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
 	dir := m.RuntimeDir(runtimeID)
-	manifest, hasManifest := readRuntimeManifest(dir)
-	if !hasManifest {
+	manifest, ok := readRuntimeManifest(dir)
+	if lookupErr != nil {
+		i := slices.IndexFunc(manifest.CustomLibraries, func(r CustomLibraryRecord) bool { return r.ID == libraryID })
+		if i < 0 {
+			return ScriptRuntimeStatus{}, lookupErr
+		}
+		spec = manifest.CustomLibraries[i].librarySpec(runtimeID)
+	}
+	if !ok || (lookupErr == nil && !slices.Contains(manifest.Libraries, libraryID)) {
 		return m.statusLocked(), nil
 	}
-
+	if m.runtimeBinaryPath(runtimeID, dir) == "" {
+		return ScriptRuntimeStatus{}, fmt.Errorf("%w: managed %s runtime is unavailable", ErrRuntimeValidation, runtimeID)
+	}
 	if m.libraryRemover != nil {
-		if err := m.libraryRemover(ctx, dir, libSpec); err != nil {
+		if err := m.libraryRemover(ctx, dir, spec); err != nil {
 			return ScriptRuntimeStatus{}, err
 		}
-	} else if binPath := m.runtimeBinaryPath(runtimeID, dir); binPath != "" {
-		if err := m.removeLibraryDefault(ctx, runtimeID, dir, libSpec); err != nil {
-			return ScriptRuntimeStatus{}, err
-		}
+	} else if err := m.runLibraryCommand(ctx, dir, spec, manifest, true); err != nil {
+		return ScriptRuntimeStatus{}, err
 	}
 
-	manifest.Libraries = slices.DeleteFunc(manifest.Libraries, func(id string) bool { return id == libSpec.ID })
+	manifest.Libraries = slices.DeleteFunc(manifest.Libraries, func(id string) bool { return id == libraryID })
+	manifest.CustomLibraries = slices.DeleteFunc(manifest.CustomLibraries, func(r CustomLibraryRecord) bool { return r.ID == libraryID })
 	if err := writeRuntimeManifest(dir, manifest); err != nil {
 		return ScriptRuntimeStatus{}, err
 	}
@@ -452,104 +505,138 @@ func (m *RuntimeManager) fetchAndVerifyArchive(ctx context.Context, archive Runt
 	return nil
 }
 
-func (m *RuntimeManager) installLibraryDefault(ctx context.Context, runtimeID, runtimeDir string, spec LibrarySpec) error {
-	opCtx, cancel := context.WithTimeout(ctx, libraryOperationTimeout)
-	defer cancel()
-
-	tempWork, err := os.MkdirTemp("", "edzet-lib-install-*")
-	if err != nil {
-		return err
+// pip --target treats the target as a fresh environment. Respect existing
+// pins when resolving dependencies, except for the package being replaced.
+// Only catalog specs and revalidated custom requests enter this file.
+func (m runtimeManifest) pythonConstraints(replacing string) []string {
+	byID := make(map[string]string)
+	for _, id := range m.Libraries {
+		if lib, err := LookupLibrarySpec(RuntimePython, id); err == nil {
+			byID[id] = lib.PackageSpec
+		}
 	}
-	defer os.RemoveAll(tempWork)
-
-	switch runtimeID {
-	case RuntimePython:
-		binPath := findPythonBinary(runtimeDir)
-		if binPath == "" {
-			return fmt.Errorf("managed python binary not found")
-		}
-		targetSite := filepath.Join(runtimeDir, "venv", "site-packages")
-		if err := os.MkdirAll(targetSite, 0700); err != nil {
-			return err
-		}
-		_, _, env := BuildPythonExecSpec(runtimeDir, tempWork)
-		cmd := exec.CommandContext(opCtx, binPath,
-			"-I", "-m", "pip", "install",
-			"--no-user",
-			"--disable-pip-version-check",
-			"--isolated",
-			"--target", targetSite,
-			"--", spec.PackageSpec,
-		)
-		cmd.Dir = tempWork
-		cmd.Env = env
-		if out, err := cmd.CombinedOutput(); err != nil {
-			return fmt.Errorf("install python library %s: %w (%s)", spec.ID, err, trimExecOutput(out))
-		}
-		return nil
-
-	case RuntimeR:
-		binPath := findRscriptBinary(runtimeDir)
-		if binPath == "" {
-			return fmt.Errorf("managed Rscript binary not found")
-		}
-		libDir := filepath.Join(runtimeDir, "library")
-		if err := os.MkdirAll(libDir, 0700); err != nil {
-			return err
-		}
-		_, _, env := BuildRExecSpec(runtimeDir, tempWork)
-		expr := fmt.Sprintf(`install.packages(%q, lib=%q, repos="https://cloud.r-project.org", quiet=TRUE)`, spec.ID, filepath.ToSlash(libDir))
-		cmd := exec.CommandContext(opCtx, binPath, "--vanilla", "-e", expr)
-		cmd.Dir = tempWork
-		cmd.Env = env
-		if out, err := cmd.CombinedOutput(); err != nil {
-			return fmt.Errorf("install R library %s: %w (%s)", spec.ID, err, trimExecOutput(out))
-		}
-		return nil
-
-	default:
-		return fmt.Errorf("%w: unsupported runtime %q", ErrRuntimeValidation, runtimeID)
+	for _, lib := range m.CustomLibraries {
+		byID[lib.ID] = lib.PackageSpec
 	}
+	delete(byID, replacing)
+	return slices.Sorted(maps.Values(byID))
 }
 
-func (m *RuntimeManager) removeLibraryDefault(ctx context.Context, runtimeID, runtimeDir string, spec LibrarySpec) error {
+// pip uninstall operates on the base interpreter and has no --target.
+// Use only wheel RECORDs from our target, including older versions left by
+// --upgrade. Never import the package or follow RECORD paths out of the site.
+const pythonUninstall = `
+import csv, importlib.metadata, io, os, sys
+from pathlib import Path
+
+site = Path(os.environ["EDZET_VENV_SITE"]).resolve(strict=True)
+files, dirs = set(), set()
+for dist in importlib.metadata.distributions(name=sys.argv[-1], path=[str(site)]):
+    record = dist.read_text("RECORD")
+    if not record:
+        raise RuntimeError("Cannot remove a distribution without its file list")
+    for row in csv.reader(io.StringIO(record)):
+        name = row[0]
+        # pip relocates prefix data (including bin/ and share/) into the target.
+        path = Path(name.removeprefix("../../"))
+        if path.anchor or ".." in path.parts or not path.parts:
+            raise ValueError("Invalid package file path")
+        if not (site / path.parent).resolve().is_relative_to(site):
+            raise ValueError("Package file outside the managed library")
+        files.add(path)
+        dirs.update(parent for parent in path.parents if parent.parts)
+
+# Leave RECORDs available for retry if removal fails partway through.
+for path in sorted(files, key=lambda p: p.name == "RECORD"):
+    (site / path).unlink(missing_ok=True)
+for path in sorted(dirs, key=lambda p: len(p.parts), reverse=True):
+    directory = site / path
+    if directory.is_dir() and not directory.is_symlink() and not any(directory.iterdir()):
+        directory.rmdir()
+`
+
+// install.packages can warn and exit successfully for a missing package.
+const rInstall = `
+pkg <- Sys.getenv("EDZET_PACKAGE")
+lib <- Sys.getenv("R_LIBS_USER")
+install.packages(pkg, lib=lib, repos="https://cloud.r-project.org", quiet=TRUE)
+if (!length(find.package(pkg, lib.loc=lib, quiet=TRUE))) stop("Package was not installed in the Edzet library")
+`
+const rRemove = `
+pkg <- Sys.getenv("EDZET_PACKAGE")
+lib <- Sys.getenv("R_LIBS_USER")
+if (length(find.package(pkg, lib.loc=lib, quiet=TRUE))) remove.packages(pkg, lib=lib)
+if (length(find.package(pkg, lib.loc=lib, quiet=TRUE))) stop("Package was not removed from the Edzet library")
+`
+
+func (m *RuntimeManager) runLibraryCommand(ctx context.Context, dir string, spec LibrarySpec, manifest runtimeManifest, remove bool) error {
 	opCtx, cancel := context.WithTimeout(ctx, libraryOperationTimeout)
 	defer cancel()
 
-	tempWork, err := os.MkdirTemp("", "edzet-lib-remove-*")
+	tempWork, err := os.MkdirTemp("", "edzet-lib-*")
 	if err != nil {
 		return err
 	}
 	defer os.RemoveAll(tempWork)
 
-	switch runtimeID {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	bin := m.runtimeBinaryPath(spec.RuntimeID, dir)
+	if !filepath.IsAbs(bin) {
+		return fmt.Errorf("%w: managed %s binary not found", ErrRuntimeValidation, spec.RuntimeID)
+	}
+	var args, env []string
+	switch spec.RuntimeID {
 	case RuntimePython:
-		targetSite := filepath.Join(runtimeDir, "venv", "site-packages")
-		binPath := findPythonBinary(runtimeDir)
-		if binPath == "" {
-			return nil
+		site := filepath.Join("venv", "site-packages")
+		if err := root.MkdirAll(site, 0700); err != nil {
+			return err
 		}
-		_, _, env := BuildPythonExecSpec(runtimeDir, tempWork)
-		env = append(env, "PYTHONPATH="+targetSite)
-		cmd := exec.CommandContext(opCtx, binPath, "-m", "pip", "uninstall", "-y", "--", spec.ID)
-		cmd.Dir = tempWork
-		cmd.Env = env
-		_, _ = cmd.CombinedOutput()
-		return nil
-
+		_, _, env = BuildPythonExecSpec(dir, tempWork)
+		env = append(env, "PIP_CONFIG_FILE="+os.DevNull)
+		if remove {
+			args = []string{"-I", "-c", pythonUninstall, "--", spec.ID}
+		} else {
+			args = []string{"-I", "-m", "pip", "install", "--no-user", "--no-input", "--disable-pip-version-check",
+				"--isolated", "--index-url", "https://pypi.org/simple", "--upgrade"}
+			if constraints := manifest.pythonConstraints(spec.ID); len(constraints) > 0 {
+				path := filepath.Join(tempWork, "constraints.txt")
+				if err := os.WriteFile(path, []byte(strings.Join(constraints, "\n")), 0600); err != nil {
+					return err
+				}
+				args = append(args, "--constraint", path)
+			}
+			args = append(args, "--target", filepath.Join(dir, site), "--", spec.PackageSpec)
+		}
 	case RuntimeR:
-		binPath := findRscriptBinary(runtimeDir)
-		if binPath == "" {
-			return nil
+		if err := root.MkdirAll("library", 0700); err != nil {
+			return err
 		}
-		libDir := filepath.Join(runtimeDir, "library")
-		_, _, env := BuildRExecSpec(runtimeDir, tempWork)
-		expr := fmt.Sprintf(`suppressWarnings(remove.packages(%q, lib=%q))`, spec.ID, filepath.ToSlash(libDir))
-		cmd := exec.CommandContext(opCtx, binPath, "--vanilla", "-e", expr)
-		cmd.Dir = tempWork
-		cmd.Env = env
-		_, _ = cmd.CombinedOutput()
-		return nil
+		_, _, env = BuildRExecSpec(dir, tempWork)
+		env = append(env, "EDZET_PACKAGE="+spec.ID)
+		expr := rInstall
+		if remove {
+			expr = rRemove
+		}
+		args = []string{"--vanilla", "-e", expr}
+	default:
+		return fmt.Errorf("%w: unsupported runtime %q", ErrRuntimeValidation, spec.RuntimeID)
+	}
+	cmd := exec.CommandContext(opCtx, bin, args...)
+	cmd.Dir = tempWork
+	cmd.Env = env
+	cmd.WaitDelay = 200 * time.Millisecond
+	output := &cappedBuffer{limit: maxScriptOutputBytes}
+	cmd.Stdout, cmd.Stderr = output, output
+	if err := cmd.Run(); err != nil {
+		action := "install"
+		if remove {
+			action = "remove"
+		}
+		return fmt.Errorf("%s %s library %s: %w (%s)", action, spec.RuntimeID, spec.ID, err, trimExecOutput(output.buf.Bytes()))
 	}
 	return nil
 }
@@ -619,9 +706,18 @@ func readRuntimeManifest(dir string) (runtimeManifest, bool) {
 		return runtimeManifest{}, false
 	}
 	var m runtimeManifest
-	if err := json.Unmarshal(raw, &m); err != nil {
+	if err := json.Unmarshal(raw, &m); err != nil || m.RuntimeID != filepath.Base(dir) {
 		return runtimeManifest{}, false
 	}
+	// Treat data on disk as untrusted, especially for uninstall commands.
+	m.CustomLibraries = slices.DeleteFunc(m.CustomLibraries, func(r CustomLibraryRecord) bool {
+		validated, err := ValidateCustomLibrarySpec(m.RuntimeID, r.PackageSpec)
+		_, timeErr := time.Parse(time.RFC3339, r.ApprovedAt)
+		validated.ApprovedAt = r.ApprovedAt
+		return err != nil || timeErr != nil || r != validated
+	})
+	slices.SortFunc(m.CustomLibraries, func(a, b CustomLibraryRecord) int { return strings.Compare(a.ID, b.ID) })
+	m.CustomLibraries = slices.CompactFunc(m.CustomLibraries, func(a, b CustomLibraryRecord) bool { return a.ID == b.ID })
 	return m, true
 }
 
@@ -630,7 +726,19 @@ func writeRuntimeManifest(dir string, m runtimeManifest) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(dir, "manifest.json"), raw, 0600)
+	tmp, err := os.CreateTemp(dir, ".manifest-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	if _, err := tmp.Write(raw); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), filepath.Join(dir, "manifest.json"))
 }
 
 func trimExecOutput(out []byte) string {

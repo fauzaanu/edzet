@@ -14,6 +14,8 @@ export const getScriptRuntimeStatus = () => Service.GetScriptRuntimeStatus()
 export const installScriptRuntime = (runtimeID: string) => Service.InstallScriptRuntime(runtimeID)
 export const removeScriptRuntime = (runtimeID: string) => Service.RemoveScriptRuntime(runtimeID)
 export const installScriptLibrary = (runtimeID: string, libraryID: string) => Service.InstallScriptLibrary(runtimeID, libraryID)
+export const installCustomScriptLibrary = (runtimeID: string, packageSpec: string, approved: boolean) =>
+  Service.InstallCustomScriptLibrary(runtimeID, packageSpec, approved)
 export const removeScriptLibrary = (runtimeID: string, libraryID: string) => Service.RemoveScriptLibrary(runtimeID, libraryID)
 export const getWorkbookScriptTrust = (docID: string) => Service.GetWorkbookScriptTrust(docID)
 export const setWorkbookScriptTrust = (docID: string, trusted: boolean) => Service.SetWorkbookScriptTrust(docID, trusted)

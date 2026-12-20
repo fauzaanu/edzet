@@ -7,7 +7,7 @@ import (
 )
 
 // ErrRuntimeValidation is returned when a caller requests an unknown runtime,
-// an unsupported platform, or a library outside Edzet's hardcoded allowlist.
+// an unsupported platform, or an invalid library request.
 var ErrRuntimeValidation = errors.New("script runtime validation error")
 
 // RuntimeID identifies one of Edzet's supported spreadsheet script runtimes.
@@ -27,7 +27,7 @@ type RuntimePlatformArchive struct {
 	Format string `json:"format"` // "tar.gz" or "zip"
 }
 
-// LibrarySpec is one entry in Edzet's strictly hardcoded data library allowlist.
+// LibrarySpec is a curated or validated package passed to a managed installer.
 type LibrarySpec struct {
 	ID          string `json:"id"`
 	RuntimeID   string `json:"runtimeId"`
@@ -53,8 +53,7 @@ type RuntimeSpec struct {
 var runtimeCatalogOrder = []string{RuntimeGo, RuntimePython, RuntimeR}
 
 // hardcodedRuntimeCatalog is the single source of truth for managed runtimes
-// and whitelisted data libraries. User-supplied package names, custom indexes,
-// URLs, and arbitrary flags are never accepted.
+// and curated libraries. Custom libraries never modify this catalog.
 var hardcodedRuntimeCatalog = map[string]RuntimeSpec{
 	RuntimeGo: {
 		ID:          RuntimeGo,

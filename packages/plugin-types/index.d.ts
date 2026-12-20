@@ -1395,7 +1395,7 @@ export interface PluginRuntimeInfo {
   ready: boolean
   installed: boolean
   builtin: boolean
-  /** Installed allowlisted library IDs. */
+  /** Installed library IDs, including user-approved PyPI and CRAN packages. */
   libraries: string[]
 }
 export type PluginRuntimeStatus = Record<PluginScriptLanguage, PluginRuntimeInfo>

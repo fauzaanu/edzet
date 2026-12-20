@@ -82,6 +82,10 @@ export function ImportSpreadsheet(folderID: string, filename: string, dataBase64
     return $Call.ByID(3471189830, folderID, filename, dataBase64);
 }
 
+export function InstallCustomScriptLibrary(runtimeID: string, packageSpec: string, approved: boolean): $CancellablePromise<spreadsheets$0.ScriptRuntimeStatus> {
+    return $Call.ByID(2872620455, runtimeID, packageSpec, approved);
+}
+
 export function InstallScriptLibrary(runtimeID: string, libraryID: string): $CancellablePromise<spreadsheets$0.ScriptRuntimeStatus> {
     return $Call.ByID(102260838, runtimeID, libraryID);
 }

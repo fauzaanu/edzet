@@ -136,7 +136,7 @@ const { rows, truncated } = await api.db.query(
 
 ## Script runtimes
 
-Declare only the languages you use. Any one of `runtime:go`, `runtime:python`, or `runtime:r` enables `api.runtime.status()`. It returns `go`, `python`, and `r` entries with `ready`, `installed`, `builtin`, and `libraries` (installed allowlisted IDs). Only the user can install missing runtimes in **Settings → Runtimes**.
+Declare only the languages you use. Any one of `runtime:go`, `runtime:python`, or `runtime:r` enables `api.runtime.status()`. It returns `go`, `python`, and `r` entries with `ready`, `installed`, `builtin`, and `libraries` (installed IDs). This inventory includes built-in packages, curated libraries and user-approved PyPI and CRAN packages. Python IDs are lowercase with runs of dots, underscores or hyphens replaced by one hyphen. R IDs preserve case. For missing runtimes or packages, direct the user to **Settings → Runtimes**. Plugins have no installation API.
 
 ```js
 const result = await api.runtime.runGo({
