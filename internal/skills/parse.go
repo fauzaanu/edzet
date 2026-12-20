@@ -53,7 +53,7 @@ func skillDocPriority(filename string) int {
 // validCompanionPath reports whether rel is a clean relative file path inside
 // references/ or assets/ with no traversal or hidden path segments.
 func validCompanionPath(rel string) bool {
-	if rel == "" || strings.HasPrefix(rel, "/") || strings.Contains(rel, "\\") {
+	if rel == "" || strings.HasPrefix(rel, "/") || strings.ContainsAny(rel, "\\:\x00\r\n") {
 		return false
 	}
 	cleaned := path.Clean(rel)
@@ -213,7 +213,7 @@ type renderFrontmatter struct {
 	License       string            `yaml:"license,omitempty"`
 	Compatibility string            `yaml:"compatibility,omitempty"`
 	Metadata      map[string]string `yaml:"metadata,omitempty"`
-	AllowedTools  string            `yaml:"allowed-tools,omitempty"`
+	AllowedTools  []string          `yaml:"allowed-tools,omitempty"`
 }
 
 func renderSkillDocument(name, description, license, compatibility string, metadata map[string]string, allowedTools []string, body string) (string, error) {
@@ -231,7 +231,7 @@ func renderSkillDocument(name, description, license, compatibility string, metad
 		License:       strings.TrimSpace(license),
 		Compatibility: strings.TrimSpace(compatibility),
 		Metadata:      metadata,
-		AllowedTools:  strings.Join(allowedTools, " "),
+		AllowedTools:  allowedTools,
 	}
 	var buf bytes.Buffer
 	buf.WriteString("---\n")

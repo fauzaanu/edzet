@@ -1,14 +1,15 @@
 <script lang="ts">
-  import { FileOutput, FileSpreadsheet, Printer } from '@lucide/svelte'
+  import { BookOpen, FileOutput, FileSpreadsheet, Printer } from '@lucide/svelte'
   import { ExportFormat } from '../api/workspace'
   import { t } from '../i18n.svelte'
   import { plugins, type ExportFormatEntry } from '../plugins/runtime.svelte'
   import { resolvePluginIcon } from '../plugins/icons'
   import { documentFormats } from '../export/formats'
 
-  let { onexport, onpluginexport, onmailmerge, showMailMerge }: {
+  let { onexport, onpluginexport, onmailmerge, onsaveasskill, showMailMerge }: {
     onexport: (format?: ExportFormat) => void
     onpluginexport: (format: ExportFormatEntry) => void
+    onsaveasskill?: () => void
     onmailmerge?: () => void
     showMailMerge?: boolean
   } = $props()
@@ -42,6 +43,12 @@
     <span class="extension" dir="ltr">{format.ext.replace(/^\./, '').toUpperCase()}</span>
   </button>
 {/each}
+{#if onsaveasskill}
+  <button type="button" class="ghost popover-row export-row" onclick={onsaveasskill}>
+    <span class="format-badge plugin" aria-hidden="true"><BookOpen size={15} strokeWidth={1.75} /></span>
+    <span class="format-label"><span class="format-name">Save as Skill</span><small>Use in Chat across projects</small></span>
+  </button>
+{/if}
 {#if mailMergeShown}
   <hr class="popover-divider" />
   <p class="group-title" aria-hidden="true">Batch</p>

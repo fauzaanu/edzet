@@ -27,6 +27,7 @@ function skill(overrides: Partial<SkillInfo> & { name: string }): SkillInfo {
     source: overrides.source ?? SkillSource.SourceBundled,
     enabled: overrides.enabled ?? true,
     editable: false,
+    companionFiles: 0,
     hasReferences: false,
     defaultFor: overrides.defaultFor ?? null,
   }

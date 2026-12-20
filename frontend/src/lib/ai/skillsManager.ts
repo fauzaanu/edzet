@@ -81,3 +81,6 @@ export function skillsRequest(
   if (mode === 'auto') return { skillMode: 'auto', skillNames: null }
   return { skillMode: 'manual', skillNames: loadedSkills(available, selection === undefined ? [] : selection) }
 }
+
+export const validSkillName = /^[a-z0-9][a-z0-9-]{0,63}$/
+export const nameHint = 'Use 1–64 lowercase letters, digits or hyphens. Start with a letter or digit.'

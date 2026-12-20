@@ -19,6 +19,8 @@
   import { resolvePluginIcon } from '../plugins/icons'
   import { ExportFormat } from '../api/workspace'
   import { plugins, type ExportFormatEntry } from '../plugins/runtime.svelte'
+  import SaveAsSkillModal from './SaveAsSkillModal.svelte'
+  import type { DocumentInput } from '../api/skills'
   import Modal from './Modal.svelte'
   import type { StudioViewId } from '../studioView'
   import Popover from './Popover.svelte'
@@ -82,6 +84,14 @@
     layout.show('files', true)
     await tick()
     document.getElementById('files-collapse')?.focus({ preventScroll: true })
+  }
+
+  let skillDocument = $state<DocumentInput>()
+  function saveAsSkill(close: () => void) {
+    const doc = editor.draft?.document
+    if (!doc) return
+    close()
+    skillDocument = { documentId: doc.id, title: doc.title, content: doc.body }
   }
 
   let exporting = false
@@ -271,6 +281,10 @@
   export function documentControls() { return documentStrip }
 </script>
 
+{#if skillDocument}
+  <SaveAsSkillModal input={skillDocument} onclose={() => { skillDocument = undefined }} />
+{/if}
+
 {#snippet exportMenu(compact = false)}
   {#if active}
     <Popover label={t('export')} title={t('exportFormats')} triggerClass={compact ? 'icon ghost quick-export' : 'export-trigger'} disabled={studio.switching} width="16rem"
@@ -280,6 +294,7 @@
         {#if exportOptions.component}
           <exportOptions.component onexport={format => void runExport(close, format)}
             onpluginexport={format => void runExport(close, format)}
+            onsaveasskill={() => saveAsSkill(close)}
             showMailMerge={active && !deck && !sheet && !!onmailmerge}
             onmailmerge={onmailmerge ? () => void openMailMerge(close) : undefined} />
         {/if}

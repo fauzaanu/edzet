@@ -3,6 +3,7 @@
   import { onMount, tick, untrack } from 'svelte'
   import { browserFeature } from '../browser/feature.svelte'
   import { browserStore } from '../stores/browser.svelte'
+  import { openSkills } from '../studioView'
   import { skillSourceLabel } from '../api/skills'
   import { allSkills, loadedSkills, noSkills, toggleSkill, type SkillMode, type SkillSelection } from '../ai/skillsManager'
   import { skillsManager } from '../stores/skillsManager.svelte'
@@ -334,10 +335,12 @@
         {/each}
       </ul>
     {/if}
+    <button type="button" class="ghost manage" onclick={() => { close(false); void openSkills() }}>Manage &amp; Discover Skills</button>
   </div>
 {/if}
 
 <style>
+  button.manage { flex: none; color: var(--accent); margin: 3px 6px 6px; }
   .skills-trigger {
     display: inline-flex;
     align-items: center;

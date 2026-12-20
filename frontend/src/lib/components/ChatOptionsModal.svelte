@@ -1,6 +1,7 @@
 <script lang="ts">
   import { Check, Search } from '@lucide/svelte'
   import { onMount, tick } from 'svelte'
+  import { openSkills } from '../studioView'
   import { skillSourceLabel } from '../api/skills'
   import { allSkills, loadedSkills, noSkills, toggleSkill, type SkillMode, type SkillSelection } from '../ai/skillsManager'
   import { skillsManager } from '../stores/skillsManager.svelte'
@@ -190,11 +191,13 @@
   </div>
 
   {#snippet footer()}
+    <button type="button" class="ghost manage" onclick={() => { onclose(); void openSkills() }}>Manage &amp; Discover Skills</button>
     <button type="button" class="primary" onclick={onclose}>Done</button>
   {/snippet}
 </Modal>
 
 <style>
+  button.manage { flex: none; color: var(--accent); margin: 3px 6px 6px; }
   .options-body {
     display: flex;
     flex-direction: column;

@@ -6,7 +6,14 @@ export {
 } from "./models.js";
 
 export type {
+    Catalog,
+    CreateInput,
+    DocumentInput,
+    Registry,
+    RemotePreview,
+    RemoteSkill,
     Skill,
     SkillDetail,
-    SkillFile
+    SkillFile,
+    UpdateInput
 } from "./models.js";

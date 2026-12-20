@@ -35,6 +35,14 @@ macOS Wails v3 uses WKWebView (WebKit), not Chromium. In every popover, modal, a
 - Chrome is unselectable; editable/copyable content is selectable (`data-selectable` for new copyable regions, controls outside).
 - **No browser focus outlines or ring shadows** — use surface tint, text change, or underline (keep carets, sheet selections, object handles). **Never draw a focus box around document text** (margin rule for focusable blocks; container cue inside inline slip).
 
+## Skills in Settings
+
+- **Installed Skills** lists the enabled count, source and status filters, search, document defaults and file counts. Use New Skill for a standalone global skill. Open a user row in Skill Writer or inspect a read-only vault, installed plugin or bundled skill and choose Fork to User Skill.
+- **Skill Writer** keeps structured fields and raw `SKILL.md` synchronized. Write, Split and Preview share the Markdown body. Invalid YAML stays editable in Raw. Use the companion panel for UTF-8 files under `references/` and `assets/`. Skill and file deletion use inline confirmation.
+- **Export → Save as Skill** opens a review of the current Markdown draft, including unsaved text. Edit the suggested name, description, default document kinds and license. A name collision requires explicit overwrite. Open in Skill Writer takes the saved copy directly to Settings.
+- **Discover** fills the Settings canvas. The Chat skills popover and compact Chat options dialog both link here through Manage & Discover Skills. Choose a curated repository or add a public GitHub `owner/repo`, `owner/repo@ref` or HTTPS tree URL. Inspect rendered instructions, raw YAML, files, license and source before installing. Cache, offline, update and conflict notices use text.
+- Run `node --test tests/skillsStudio.mjs` from `frontend` with `playwright-core` on `NODE_PATH` and Chromium installed. Set `EDZET_SKILL_SCREENSHOTS=1` for the light and dark, desktop and narrow screenshot matrix in `agentdocs/issue-153/`.
+
 ## Document views
 
 - Keep Document tools in the status strip, collapsed by default (saved locally). Keep Export visible even when collapsed or Projects is hidden. Expanded strip shows formatting, undo/redo, page setup, history; selection bubble covers plugin actions and collapsed formatting.

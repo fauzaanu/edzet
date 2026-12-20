@@ -87,3 +87,17 @@ export async function openAppearance(control?: string) {
 export async function closeAppearance() {
   await navigation?.close()
 }
+
+// A named destination opens the writer. Chat opens Discover without a name.
+type SkillsNavigation = (name?: string) => Promise<void>
+let skillsNavigation: SkillsNavigation | undefined
+
+export function connectSkills(open: SkillsNavigation) {
+  skillsNavigation = open
+  return () => { if (skillsNavigation === open) skillsNavigation = undefined }
+}
+
+export async function openSkills(name?: string) {
+  if (!skillsNavigation) throw new Error('The workspace is not ready.')
+  await skillsNavigation(name)
+}
