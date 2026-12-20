@@ -244,7 +244,7 @@ func directory(all []discoveredTool) searchToolsResult {
 var coreTools = slices.Concat([]string{
 	"edzet_list_designs", "edzet_get_design", "edzet_lint_design", "edzet_preview_design", "edzet_design_catalog", "edzet_detect_mask_targets",
 	"edzet_list_media", "edzet_inspect_media", "edzet_list_fonts", "edzet_get_canvas",
-	"edzet_create_design", "edzet_edit_design", "edzet_resize_design", "edzet_export_design", "edzet_mask_layer", "edzet_refine_mask_edge",
+	"edzet_create_design", "edzet_edit_design", "edzet_resize_design", "edzet_export_design", "edzet_mask_layer", "edzet_refine_mask_edge", "edzet_design_edit_image_layer",
 	"edzet_create_canvas", "edzet_edit_canvas",
 	"edzet_get_mcp_context",
 	"edzet_get_document", "edzet_list_documents", "edzet_search_documents", "edzet_create_document", "edzet_update_document",

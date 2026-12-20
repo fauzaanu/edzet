@@ -7,6 +7,32 @@ export function transformed(layers: Layer[]): Layer[] {
   const byId = new Map(layers.map((l) => [l.id, l]))
   return layers.map((l) => resolved(l, byId))
 }
+// Desktop previews and file exports use the same encoder settings as the
+// embedded headless renderer. Release the temporary backing store promptly.
+export async function renderDesignImage(
+  scene: Scene,
+  format: string,
+  options: {
+    scale: number
+    transparent?: boolean
+    zones?: boolean
+    renderId?: string
+  },
+) {
+  const canvas = document.createElement('canvas')
+  const mime = 'image/' + (format === 'pdf' ? 'jpeg' : format)
+  try {
+    await new CanvasRenderer().render(canvas, scene, { ...options, strict: true })
+    const url = canvas.toDataURL(mime, 0.95)
+    const prefix = 'data:' + mime + ';base64,'
+    const data = url.startsWith(prefix) ? url.slice(prefix.length) : ''
+    if (!data && format !== 'webp') throw Error('This browser cannot encode the requested image format.')
+    return { data, mime, width: canvas.width, height: canvas.height }
+  } finally {
+    canvas.width = 0
+  }
+}
+
 export class CanvasRenderer {
   private images = new Map<string, Promise<HTMLImageElement>>()
   private generation = 0
@@ -47,9 +73,7 @@ export class CanvasRenderer {
           const img = new Image()
           img.src =
             media.url +
-            (options.renderId
-              ? '?designRender=' + encodeURIComponent(options.renderId)
-              : '?v=' + this.revision)
+            (options.renderId ? '?designRender=' + encodeURIComponent(options.renderId) : '?v=' + this.revision)
           pending = img.decode().then(() => img)
           this.images.set(src, pending)
         }

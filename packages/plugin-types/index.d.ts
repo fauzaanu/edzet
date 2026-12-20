@@ -973,6 +973,10 @@ export interface AIProviderModel {
   /** Usable by the inline Image action. */
   image?: boolean
   imageOnly?: boolean
+  supportsImageOutput?: boolean
+  /** Both image input and image output are supported. */
+  imageEdit?: boolean
+  supportsImageConfig?: boolean
   /** false: the model cannot call Edzet's tools, so chat refuses it and inline runs send no tools. */
   tools?: boolean
 }
@@ -1003,6 +1007,17 @@ export interface AIProviderAttachment {
   text?: string
 }
 
+export interface AIImageOptions {
+  aspectRatio?: string
+  imageSize?: '1K' | '2K' | '4K'
+  quality?: 'low' | 'medium' | 'high' | 'auto'
+  background?: 'transparent' | 'opaque' | 'auto'
+  /** 1 to 4, subject to model support. */
+  count?: number
+  seed?: number
+  editMode?: 'edit' | 'inpaint' | 'relight' | 'remove_bg' | 'extract_layer' | 'style_transfer' | 'upscale' | 'decompose'
+}
+
 /** One chat, inline or image run the writer started with this provider. */
 export interface AIProviderRunRequest {
   /** Opaque, for logging only. */
@@ -1019,6 +1034,7 @@ export interface AIProviderRunRequest {
   /** Earlier messages of the chat, oldest first. */
   history: { role: 'user' | 'assistant'; text: string }[]
   attachments: AIProviderAttachment[]
+  imageOptions?: AIImageOptions
   /** Exactly the tools the run may call. Read-only for inline runs. */
   tools: AIProviderTool[]
   /** True for inline runs: write tools are refused. */
@@ -1041,6 +1057,8 @@ export interface AIProviderImageResult {
   mime: 'image/png' | 'image/jpeg' | 'image/webp'
   /** Base64. */
   data: string
+  /** All variants including the first image returned in mime/data. */
+  images?: Array<{ mime: 'image/png' | 'image/jpeg' | 'image/webp'; data: string }>
   text?: string
 }
 

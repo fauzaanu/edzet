@@ -38,7 +38,11 @@
     | undefined
   const handles = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w']
   $effect(() => {
-    const next = { ...scene, layers: temp ?? scene.layers }
+    const layers = temp ?? scene.layers
+    const preview = d.effectPreview
+    const next = { ...scene, layers: preview
+      ? layers.map((l) => l.id === preview.id ? { ...l, effects: preview.effects } : l)
+      : layers }
     const resolution = Math.min(
       2,
       Math.max(0.25, scale * devicePixelRatio),

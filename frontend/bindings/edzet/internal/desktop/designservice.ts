@@ -18,6 +18,10 @@ import * as masking$0 from "../design/masking/models.js";
 // @ts-ignore: Unused imports
 import * as model$0 from "../model/models.js";
 
+export function ApplyDesignImages(id: string, layerID: string, version: number, output: app$0.DesignImageOutput): $CancellablePromise<app$0.DesignDocument> {
+    return $Call.ByID(209790243, id, layerID, version, output);
+}
+
 export function ApplyDesignOps(id: string, version: number, ops: design$0.Op[] | null): $CancellablePromise<app$0.DesignDocument> {
     return $Call.ByID(1102878931, id, version, ops);
 }
@@ -32,6 +36,10 @@ export function DetectMaskTargets(id: string, layerID: string): $CancellableProm
 
 export function ExportDesignFile(id: string, format: string, data: string, width: number, height: number, transparent: boolean): $CancellablePromise<model$0.ExportResult> {
     return $Call.ByID(1615035579, id, format, data, width, height, transparent);
+}
+
+export function GenerateDesignImages(id: string, layerID: string, version: number, req: app$0.DesignImageRequest): $CancellablePromise<app$0.DesignImagePreview> {
+    return $Call.ByID(2479291890, id, layerID, version, req);
 }
 
 export function GetDesign(id: string): $CancellablePromise<app$0.DesignDocument> {

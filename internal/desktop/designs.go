@@ -140,3 +140,17 @@ func (s *DesignService) RefineMaskBrush(ctx context.Context, id string, version 
 	}
 	return s.workspace.RefineMaskBrush(ctx, id, version, layerID, strokes)
 }
+
+func (s *DesignService) GenerateDesignImages(ctx context.Context, id, layerID string, version int, req app.DesignImageRequest) (app.DesignImagePreview, error) {
+	if err := s.check(ctx); err != nil {
+		return app.DesignImagePreview{}, err
+	}
+	return s.workspace.GenerateDesignImages(ctx, id, layerID, version, req)
+}
+
+func (s *DesignService) ApplyDesignImages(ctx context.Context, id, layerID string, version int, output app.DesignImageOutput) (app.DesignDocument, error) {
+	if err := s.check(ctx); err != nil {
+		return app.DesignDocument{}, err
+	}
+	return s.workspace.ApplyDesignImages(ctx, id, layerID, version, output)
+}

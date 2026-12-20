@@ -124,6 +124,7 @@ func (s *Scene) apply(o Op) error {
 		}
 		*s = *o.Scene
 		s.Layers = slices.Clone(s.Layers)
+		s.retainLegacyEffects()
 	case "add_layer":
 		if o.Layer == nil {
 			return fmt.Errorf("missing layer")
@@ -139,6 +140,9 @@ func (s *Scene) apply(o Op) error {
 		if o.Op == "update_layer" {
 			if err := patch(&s.Layers[index], o.Patch); err != nil {
 				return err
+			}
+			if next := s.Layers[index].Effects; next != nil && l.Effects != nil {
+				next.legacyTone = l.Effects.legacyTone
 			}
 			transform(l, s.Layers[index])
 			return nil
@@ -293,4 +297,54 @@ func (s *Scene) apply(o Op) error {
 		return fmt.Errorf("unsupported operation %q", o.Op)
 	}
 	return nil
+}
+
+// ImageEditOps keeps the source's group, crop, transform, mask and styling.
+// Reordering in the same batch gives a new variant a single undo step.
+func ImageEditOps(s Scene, id, src, newID string) ([]Op, error) {
+	index := slices.IndexFunc(s.Layers, func(l Layer) bool { return l.ID == id })
+	if index < 0 || s.Layers[index].Kind != "image" {
+		return nil, fmt.Errorf("select an image layer")
+	}
+	if newID == "" {
+		return []Op{{Op: "update_layer", ID: id, Patch: map[string]any{"src": src}}}, nil
+	}
+	layer := s.Layers[index]
+	layer.ID, layer.Name, layer.Src = newID, cmp.Or(layer.Name, "Image")+" · Edit", src
+	ids := make([]string, 0, len(s.Layers)+1)
+	for i, l := range s.Layers {
+		ids = append(ids, l.ID)
+		if i == index {
+			ids = append(ids, newID)
+		}
+	}
+	return []Op{{Op: "add_layer", Layer: &layer}, {Op: "reorder_layers", IDs: ids}}, nil
+}
+
+// CutoutOps inserts full-frame planes immediately above the source, in
+// back-to-front order. Children keep artboard coordinates, so rotation belongs
+// on the children only. The group inherits the original parent transform.
+func CutoutOps(s Scene, source Layer, groupID, name string, hide bool, planes []Layer) []Op {
+	group := Layer{ID: groupID, Kind: "group", Name: name, ParentID: source.ParentID, X: source.X, Y: source.Y, Width: source.Width, Height: source.Height, Opacity: 1, Visible: true}
+	ops := []Op{{Op: "add_layer", Layer: &group}}
+	if hide {
+		ops = append(ops, Op{Op: "update_layer", ID: source.ID, Patch: map[string]any{"visible": false}})
+	}
+	for _, plane := range planes {
+		layer := source
+		layer.ID, layer.Name, layer.Src, layer.ParentID = plane.ID, plane.Name, plane.Src, groupID
+		layer.Mask, layer.Visible = nil, true
+		ops = append(ops, Op{Op: "add_layer", Layer: &layer})
+	}
+	ids := make([]string, 0, len(s.Layers)+len(planes)+1)
+	for _, l := range s.Layers {
+		ids = append(ids, l.ID)
+		if l.ID == source.ID {
+			for _, plane := range planes {
+				ids = append(ids, plane.ID)
+			}
+			ids = append(ids, groupID)
+		}
+	}
+	return append(ops, Op{Op: "reorder_layers", IDs: ids})
 }

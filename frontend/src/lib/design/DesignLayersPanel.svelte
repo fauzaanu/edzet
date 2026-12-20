@@ -21,7 +21,37 @@
   import type { DesignEditor } from './design.svelte'
   import type { Layer } from './types'
   import { ancestors } from './shapes'
-  let { d, layers }: { d: DesignEditor; layers: Layer[] } = $props()
+  import { clampWidth, defaultWidth, floatBelow, keyWidth, loadWidth, minWidth, panelLimit, saveWidth } from './layersWidth'
+  let { d, layers, workspaceWidth }: { d: DesignEditor; layers: Layer[]; workspaceWidth: number } = $props()
+  let preferred = $state(loadWidth())
+  const limit = $derived(panelLimit(workspaceWidth))
+  const width = $derived(clampWidth(preferred, limit))
+  let resize = $state<{ id: number; x: number; width: number }>()
+  function startResize(e: PointerEvent) {
+    if (e.button !== 0 || resize || dragging) return
+    const handle = e.currentTarget as HTMLElement
+    handle.setPointerCapture(e.pointerId)
+    resize = { id: e.pointerId, x: e.clientX, width }
+  }
+  function moveResize(e: PointerEvent) {
+    if (resize?.id === e.pointerId) preferred = clampWidth(resize.width + e.clientX - resize.x, limit)
+  }
+  function finishResize(e: PointerEvent) {
+    if (resize?.id !== e.pointerId) return
+    resize = undefined
+    saveWidth(preferred)
+  }
+  function setWidth(value: number) {
+    preferred = value
+    saveWidth(value)
+  }
+  function resizeKey(e: KeyboardEvent) {
+    const next = keyWidth(e.key, width, limit)
+    if (next === undefined) return
+    e.preventDefault()
+    e.stopPropagation()
+    setWidth(next)
+  }
   let renaming = $state(''),
     dragging = $state('')
   const align = [
@@ -73,143 +103,153 @@
   }
 </script>
 
-<aside aria-label="Design layers">
-  <header><strong>Layers</strong><span>{layers.length}</span></header>
-  <div class="bar">
-    {#each align as [name, Icon]}<button
-        class="ghost"
-        title={'Align ' + name}
-        aria-label={'Align ' + name}
-        disabled={d.locked || d.movable().length < 2}
-        onclick={() => void d.run([{ op: 'align_layers', ids: d.movable().map((l) => l.id), align: name }])}
-      >
-        <Icon size={14} />
-      </button>{/each}
-  </div>
-  <div class="bar lower">
-    <button
-      class="ghost"
-      title="Distribute horizontally"
-      aria-label="Distribute horizontally"
-      disabled={d.locked || d.movable().length < 3}
-      onclick={() => void d.run([{ op: 'distribute_layers', axis: 'x', ids: d.movable().map((l) => l.id) }])}
-    >
-      <AlignHorizontalDistributeCenter size={14} />
-    </button>
-    <button
-      class="ghost"
-      title="Distribute vertically"
-      aria-label="Distribute vertically"
-      disabled={d.locked || d.movable().length < 3}
-      onclick={() => void d.run([{ op: 'distribute_layers', axis: 'y', ids: d.movable().map((l) => l.id) }])}
-    >
-      <AlignVerticalDistributeCenter size={14} />
-    </button>
-    <button
-      class="ghost"
-      title="Group or ungroup"
-      aria-label="Group or ungroup"
-      disabled={d.locked || (d.movable().length < 2 && d.current?.kind !== 'group')}
-      onclick={() => void d.group()}
-    >
-      {#if d.current?.kind === 'group'}<Ungroup size={14} />{:else}<Group size={14} />{/if}
-    </button>
-    <button
-      class="ghost"
-      title="Duplicate"
-      aria-label="Duplicate"
-      disabled={d.locked || !d.current}
-      onclick={() => {
-        d.copy()
-        void d.paste()
-      }}
-    >
-      <Copy size={14} />
-    </button>
-    <button
-      class="ghost"
-      title="Delete"
-      aria-label="Delete"
-      disabled={d.locked || !d.movable().length}
-      onclick={() => void d.delete()}
-    >
-      <Trash2 size={14} />
-    </button>
-  </div>
-  {#each ordered as l (l.id)}
-    <div
-      class="row"
-      class:selected={d.selected.includes(l.id)}
-      style:padding-inline-start={Math.min(3, ancestors(l, layers).length) * 10 + 3 + 'px'}
-      role="group"
-      draggable={!d.locked && !l.locked}
-      ondragstart={(e) => {
-        dragging = l.id
-        e.dataTransfer?.setData('text/plain', l.id)
-      }}
-      ondragend={() => (dragging = '')}
-      ondragover={(e) => e.preventDefault()}
-      ondrop={(e) => drop(e, l)}
-    >
-      <GripVertical size={12} />
-      {#if renaming === l.id}
-        <input
-          aria-label="Layer name"
-          dir="auto"
-          value={l.name || l.kind}
-          use:selectName
-          onblur={(e) => {
-            const next = e.currentTarget.value.trim()
-            if (renaming && next && next !== (l.name || l.kind)) void d.patch({
-              name: next,
-              ...(l.kind === 'icon' && { iconName: l.iconName || l.name }),
-            }, l.id)
-            renaming = ''
-          }}
-          onkeydown={(e) => {
-            if (e.isComposing) return
-            if (e.key === 'Escape') renaming = ''
-            if (e.key === 'Enter') e.currentTarget.blur()
-          }}
-        />
-      {:else}
-        <button
-          class="name ghost"
-          title={(l.name || l.kind) + ' · Double-click to rename'}
-          onclick={(e) => d.select(l.id, e.shiftKey || e.metaKey || e.ctrlKey)}
-          ondblclick={() => {
-            if (!d.locked && !l.locked) renaming = l.id
-          }}
+<aside aria-label="Design layers" class:floating={workspaceWidth < floatBelow} style:width={width + 'px'}>
+  <div class="scroll">
+    <header><strong>Layers</strong><span>{layers.length}</span></header>
+    <div class="bar">
+      {#each align as [name, Icon]}<button
+          class="ghost"
+          title={'Align ' + name}
+          aria-label={'Align ' + name}
+          disabled={d.locked || d.movable().length < 2}
+          onclick={() => void d.run([{ op: 'align_layers', ids: d.movable().map((l) => l.id), align: name }])}
         >
-          {#if l.kind === 'group'}<Group size={13} />{/if}<bdi dir="auto">{l.name || l.content || l.kind}</bdi>
-        </button>
-      {/if}
+          <Icon size={14} />
+        </button>{/each}
+    </div>
+    <div class="bar lower">
       <button
         class="ghost"
-        aria-label={l.visible ? 'Hide layer' : 'Show layer'}
-        disabled={d.locked}
-        onclick={() => void d.patch({ visible: !l.visible }, l.id)}
+        title="Distribute horizontally"
+        aria-label="Distribute horizontally"
+        disabled={d.locked || d.movable().length < 3}
+        onclick={() => void d.run([{ op: 'distribute_layers', axis: 'x', ids: d.movable().map((l) => l.id) }])}
       >
-        {#if l.visible}<Eye size={13} />{:else}<EyeOff size={13} />{/if}
+        <AlignHorizontalDistributeCenter size={14} />
       </button>
       <button
         class="ghost"
-        aria-label={l.locked ? 'Unlock layer' : 'Lock layer'}
-        disabled={d.locked}
-        onclick={() => void d.patch({ locked: !l.locked }, l.id)}
+        title="Distribute vertically"
+        aria-label="Distribute vertically"
+        disabled={d.locked || d.movable().length < 3}
+        onclick={() => void d.run([{ op: 'distribute_layers', axis: 'y', ids: d.movable().map((l) => l.id) }])}
       >
-        {#if l.locked}<Lock size={13} />{:else}<LockOpen size={13} />{/if}
+        <AlignVerticalDistributeCenter size={14} />
+      </button>
+      <button
+        class="ghost"
+        title="Group or ungroup"
+        aria-label="Group or ungroup"
+        disabled={d.locked || (d.movable().length < 2 && d.current?.kind !== 'group')}
+        onclick={() => void d.group()}
+      >
+        {#if d.current?.kind === 'group'}<Ungroup size={14} />{:else}<Group size={14} />{/if}
+      </button>
+      <button
+        class="ghost"
+        title="Duplicate"
+        aria-label="Duplicate"
+        disabled={d.locked || !d.current}
+        onclick={() => {
+          d.copy()
+          void d.paste()
+        }}
+      >
+        <Copy size={14} />
+      </button>
+      <button
+        class="ghost"
+        title="Delete"
+        aria-label="Delete"
+        disabled={d.locked || !d.movable().length}
+        onclick={() => void d.delete()}
+      >
+        <Trash2 size={14} />
       </button>
     </div>
-  {:else}<p>Add text, images or shapes to start.</p>{/each}
+    {#each ordered as l (l.id)}
+      <div
+        class="row"
+        class:selected={d.selected.includes(l.id)}
+        style:padding-inline-start={Math.min(3, ancestors(l, layers).length) * 10 + 3 + 'px'}
+        role="group"
+        draggable={!d.locked && !l.locked}
+        ondragstart={(e) => {
+          dragging = l.id
+          e.dataTransfer?.setData('text/plain', l.id)
+        }}
+        ondragend={() => (dragging = '')}
+        ondragover={(e) => e.preventDefault()}
+        ondrop={(e) => drop(e, l)}
+      >
+        <GripVertical size={12} />
+        {#if renaming === l.id}
+          <input
+            aria-label="Layer name"
+            dir="auto"
+            value={l.name || l.kind}
+            use:selectName
+            onblur={(e) => {
+              const next = e.currentTarget.value.trim()
+              if (renaming && next && next !== (l.name || l.kind)) void d.patch({
+                name: next,
+                ...(l.kind === 'icon' && { iconName: l.iconName || l.name }),
+              }, l.id)
+              renaming = ''
+            }}
+            onkeydown={(e) => {
+              if (e.isComposing) return
+              if (e.key === 'Escape') renaming = ''
+              if (e.key === 'Enter') e.currentTarget.blur()
+            }}
+          />
+        {:else}
+          <button
+            class="name ghost"
+            title={(l.name || l.kind) + ' · Double-click to rename'}
+            onclick={(e) => d.select(l.id, e.shiftKey || e.metaKey || e.ctrlKey)}
+            ondblclick={() => {
+              if (!d.locked && !l.locked) renaming = l.id
+            }}
+          >
+            {#if l.kind === 'group'}<Group size={13} />{/if}<bdi dir="auto">{l.name || l.content || l.kind}</bdi>
+          </button>
+        {/if}
+        <button
+          class="ghost"
+          aria-label={l.visible ? 'Hide layer' : 'Show layer'}
+          disabled={d.locked}
+          onclick={() => void d.patch({ visible: !l.visible }, l.id)}
+        >
+          {#if l.visible}<Eye size={13} />{:else}<EyeOff size={13} />{/if}
+        </button>
+        <button
+          class="ghost"
+          aria-label={l.locked ? 'Unlock layer' : 'Lock layer'}
+          disabled={d.locked}
+          onclick={() => void d.patch({ locked: !l.locked }, l.id)}
+        >
+          {#if l.locked}<Lock size={13} />{:else}<LockOpen size={13} />{/if}
+        </button>
+      </div>
+    {:else}<p>Add text, images or shapes to start.</p>{/each}
+  </div>
+  <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions (Keyboard-operable separator.) -->
+  <div class="resize" class:active={!!resize} role="separator" tabindex="0"
+    aria-label="Resize layers panel" aria-orientation="vertical"
+    aria-valuemin={minWidth} aria-valuemax={limit} aria-valuenow={width}
+    title="Drag to resize · Double-click to reset"
+    onkeydown={resizeKey} ondblclick={() => setWidth(defaultWidth)}
+    onpointerdown={startResize} onpointermove={moveResize} onpointerup={finishResize}
+    onpointercancel={finishResize} onlostpointercapture={finishResize}></div>
 </aside>
 
 <style>
   aside {
-    flex: 0 0 182px;
+    position: relative;
+    flex: none;
+    box-sizing: border-box;
     min-height: 0;
-    overflow: auto;
-    padding: 8px 6px;
     background: var(--surface);
     border-inline-end: 1px solid var(--line);
     font-size: 12px;
@@ -276,13 +316,35 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  @container canvas (max-width:500px) {
-    aside {
-      position: absolute;
-      z-index: 5;
-      inset: 0 auto 0 0;
-      width: 178px;
-      box-shadow: 4px 0 12px #0001;
-    }
+  .scroll {
+    block-size: 100%;
+    overflow: auto;
+    padding: 8px 6px;
+    box-sizing: border-box;
+  }
+  .resize {
+    position: absolute;
+    z-index: 2;
+    inset-block: 0;
+    inset-inline-end: -4px;
+    width: 8px;
+    touch-action: none;
+    cursor: col-resize;
+    outline: none;
+  }
+  .resize::after {
+    content: '';
+    position: absolute;
+    inset: 0 3px;
+    transition: background 120ms;
+  }
+  .resize:is(:hover, :focus-visible, .active)::after {
+    background: var(--accent);
+  }
+  aside.floating {
+    position: absolute;
+    z-index: 5;
+    inset: 0 auto 0 0;
+    box-shadow: 4px 0 12px #0001;
   }
 </style>

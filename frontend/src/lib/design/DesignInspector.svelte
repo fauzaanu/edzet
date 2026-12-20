@@ -7,7 +7,9 @@
   import type { DesignEditor } from './design.svelte'
   import type { Gradient, Layer } from './types'
   import { zones } from './presets'
-  import { controls, shadow } from './effects'
+  import { shadow } from './effects'
+  import DesignEffects from './DesignEffects.svelte'
+  import DesignAIImageEdit from './DesignAIImageEdit.svelte'
   import DesignMaskPanel from './DesignMaskPanel.svelte'
   import icons from './icons'
   let { d }: { d: DesignEditor } = $props()
@@ -31,7 +33,6 @@
     ['highlightPadding', 'Padding', 0, 0, 256],
     ['outlineWidth', 'Outline', 0, 0, 256],
   ] as const
-  let scrubbing = $state<Record<string, number>>({})
   const crop = [
     ['focalX', 'Focal X', 0.5],
     ['focalY', 'Focal Y', 0.5],
@@ -46,7 +47,7 @@
     void d.patch({ [key]: value })
   }
   function effect(key: string, value: unknown) {
-    patch('effects', { ...l?.effects, [key]: value })
+    if (l) void d.patchEffects(l.id, { [key]: value })
   }
   onMount(() => {
     void settings.loadSystemFonts()
@@ -246,7 +247,7 @@
                 )}
               {/if}
               {#if ['rect', 'ellipse', 'line'].includes(l.kind)}
-                {@render number('Blur', l.blur || 0, (v) => patch('blur', v), 1, 0, 256)}
+                {#if l.blur}{@render number('Legacy blur', l.blur, (v) => patch('blur', v), 1, 0, 256)}{/if}
                 {@render number('Backdrop blur', l.backdropBlur || 0, (v) => patch('backdropBlur', v), 1, 0, 256)}
               {/if}
             </div>
@@ -298,8 +299,12 @@
             {/if}
           </fieldset>
         </details>
+        {#if l.kind === 'image'}
+          <DesignAIImageEdit {d} layer={l} />
+        {/if}
+        <DesignEffects {d} layer={l} />
         {#if l.kind !== 'text'}
-          <details open>
+          <details>
             <summary>Mask</summary>
             <DesignMaskPanel {d} layer={l} />
           </details>
@@ -308,8 +313,8 @@
           {@const sh = l.kind === 'image' ? l.effects?.shadow : l.shadow}
           {@const setShadow = (value: unknown) =>
             l?.kind === 'image' ? effect('shadow', value) : patch('shadow', value)}
-          <details open>
-            <summary>{l.kind === 'image' ? 'Image & effects' : 'Effects'}</summary>
+          <details>
+            <summary>{l.kind === 'image' ? 'Crop & shadow' : 'Shadow'}</summary>
             <fieldset disabled={d.locked || l.locked}>
               {#if l.kind === 'image'}
                 <div class="fields">
@@ -339,43 +344,6 @@
                     )}
                   {/each}
                 </div>
-                {#each controls as [key, label, min, max, step, initial]}
-                  {@const current = scrubbing[key] ?? l.effects?.[key] ?? initial}
-                  <label class="slider">
-                    {label}<input
-                      type="range"
-                      {min}
-                      {max}
-                      {step}
-                      value={current}
-                      oninput={(e) => {
-                        const v = e.currentTarget.valueAsNumber
-                        if (Number.isFinite(v)) scrubbing = { ...scrubbing, [key]: v }
-                      }}
-                      onchange={(e) => {
-                        const v = e.currentTarget.valueAsNumber
-                        const { [key]: _drop, ...rest } = scrubbing
-                        scrubbing = rest
-                        if (Number.isFinite(v)) effect(key, v)
-                      }}
-                    /><span>{Number(current.toFixed(2))}</span>
-                  </label>
-                {/each}
-                <label class="toggle">
-                  <input
-                    type="checkbox"
-                    checked={!!l.effects?.duotone}
-                    onchange={(e) =>
-                      effect('duotone', e.currentTarget.checked ? { dark: '#113344', light: '#f8e7bc' } : null)}
-                  />Duotone
-                </label>
-                {#if l.effects?.duotone}<div class="fields">
-                    {#each ['dark', 'light'] as key}{@render color(
-                        key,
-                        key === 'dark' ? l.effects.duotone.dark : l.effects.duotone.light,
-                        (v) => effect('duotone', { ...l?.effects?.duotone, [key]: v }),
-                      )}{/each}
-                  </div>{/if}
               {/if}
 
               <label class="toggle">
@@ -409,7 +377,7 @@
     padding: 2px 14px 24px;
     font-size: 13px;
   }
-  summary,
+  .inspector :global(summary),
   h4 {
     font-size: 13px;
     font-weight: 600;
@@ -417,14 +385,15 @@
     margin: 0;
     padding: 13px 0;
   }
-  summary {
+  .inspector :global(summary) {
+    outline: none;
     list-style: none;
     display: flex;
     gap: 8px;
     align-items: center;
     justify-content: space-between;
   }
-  summary::-webkit-details-marker {
+  .inspector :global(summary::-webkit-details-marker) {
     display: none;
   }
   small,
@@ -433,16 +402,20 @@
     text-overflow: ellipsis;
     overflow: hidden;
   }
-  small,
+  .inspector :global(small),
   p {
     font-size: 12px;
     font-weight: 400;
     color: var(--muted);
   }
-  details {
+  .inspector :global(summary:focus-visible),
+  .inspector :global(summary:hover) {
+    color: var(--accent);
+  }
+  .inspector :global(details) {
     border-bottom: 1px solid var(--line);
   }
-  details[open] {
+  .inspector :global(details[open]) {
     padding-bottom: 14px;
   }
   fieldset {
@@ -489,7 +462,6 @@
     padding-bottom: 0;
   }
   .toggle,
-  .slider,
   .chip {
     display: flex;
     flex-direction: row;
@@ -506,13 +478,6 @@
     flex-direction: column;
     gap: 4px;
     min-width: 0;
-  }
-  .slider span {
-    min-width: 28px;
-    text-align: end;
-  }
-  .slider input {
-    flex: 1;
   }
   .lint {
     margin-top: 14px;

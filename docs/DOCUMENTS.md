@@ -36,6 +36,14 @@ Layers paint back to front. Their pixel coordinates use the artboard origin, inc
 
 See [the version 1 fields and validation](../internal/design/scene.go), [presets](../internal/design/presets.json) and [safe zones](../internal/design/zones.json). Preserve unknown fields while editing. The editor, Canvas previews and headless exports share [one drawing routine](../internal/design/draw.js).
 
+Drag the Layers divider, double-click it to reset to 256 px, or focus it and use the arrows (12 px), Home, End or Enter. Its saved width stays between 180 and 440 px. The canvas temporarily limits that width in a small window.
+
+The inspector previews adjustments while dragging and commits one edit on release. Layer `effects` use `brightness`, `contrast`, `saturation` (0–3, neutral 1), `exposure` (−4 to 4), `blur` (0–100 px), `hue` (−180 to 180 degrees), `temperature`, `tint`, `vibrance`, `highlights`, `shadows` (−100 to 100) and `grayscale`, `sepia`, `invert`, `vignette` (0–1). Other neutral values are zero. Older v1 values outside the inspector ranges survive unrelated edits.
+
+Duotone maps Rec. 709 luminance from `shadow` to `highlight`. Legacy `dark` and `light` remain readable. A `colorGrade` can tint `shadows`, `midtones` and `highlights` independently. Supply hex colors with any optional preset ID. Both effects default to full intensity when omitted and do nothing at explicit zero. Color operations preserve alpha. The shared renderer caches up to 24 processed image surfaces within a 64 MiB pixel budget.
+
+**AI Edit** sends the original image and any enabled raster mask or artboard reference to the chosen provider. Check the preview before adding a layer or replacing its source. Decompose into Layers takes two to four names in paint order, starting with a clean background. Add All as Cutout Layers saves full-frame PNGs in a named group. A subject with genuine alpha keeps it. For opaque subjects Edzet removes a solid, border-connected backdrop. Regenerate with a contrasting background if extraction fails. Hide original layer leaves the source available. A single undo restores the previous scene. Like mask assets, generated files remain available for redo.
+
 Non-text layers accept a `mask` with kind `clip-shape`, `text-clip`, `gradient`, `subject` or `alpha`, plus `invert` and `feather`. Subject masks store a grayscale PNG under `assets/` and reference it by `maskSrc`. White keeps the source pixel. Each brush or edge refinement creates a new asset so undo can restore the prior matte. Alpha masks use a vault image’s transparency or opaque grayscale values.
 
 ## Rich Documents (`docmodel`)

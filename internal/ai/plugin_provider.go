@@ -78,16 +78,17 @@ type providerRemoved struct{ name string }
 func (p *providerRemoved) Error() string { return p.name + " was turned off" }
 
 type providerRunRequest struct {
-	RunID       string               `json:"runId"`
-	Mode        string               `json:"mode"`
-	Model       string               `json:"model"`
-	Effort      string               `json:"effort,omitempty"`
-	System      string               `json:"system"`
-	Prompt      string               `json:"prompt"`
-	History     []ChatMessage        `json:"history"`
-	Attachments []providerAttachment `json:"attachments"`
-	Tools       []edzetTool          `json:"tools"`
-	ReadOnly    bool                 `json:"readOnly"`
+	ImageOptions *ImageOptions        `json:"imageOptions,omitempty"`
+	RunID        string               `json:"runId"`
+	Mode         string               `json:"mode"`
+	Model        string               `json:"model"`
+	Effort       string               `json:"effort,omitempty"`
+	System       string               `json:"system"`
+	Prompt       string               `json:"prompt"`
+	History      []ChatMessage        `json:"history"`
+	Attachments  []providerAttachment `json:"attachments"`
+	Tools        []edzetTool          `json:"tools"`
+	ReadOnly     bool                 `json:"readOnly"`
 }
 
 type providerAttachment struct {
@@ -297,12 +298,15 @@ func (d *pluginDriver) Available(ctx context.Context) bool {
 
 func (d *pluginDriver) ListModels(ctx context.Context) ([]Model, error) {
 	var listed []struct {
-		ID        string   `json:"id"`
-		Label     string   `json:"label"`
-		Efforts   []string `json:"efforts"`
-		Image     bool     `json:"image"`
-		ImageOnly bool     `json:"imageOnly"`
-		Tools     *bool    `json:"tools"`
+		ID                  string   `json:"id"`
+		Label               string   `json:"label"`
+		Efforts             []string `json:"efforts"`
+		Image               bool     `json:"image"`
+		ImageOnly           bool     `json:"imageOnly"`
+		SupportsImageOutput bool     `json:"supportsImageOutput"`
+		ImageEdit           bool     `json:"imageEdit"`
+		SupportsImageConfig bool     `json:"supportsImageConfig"`
+		Tools               *bool    `json:"tools"`
 	}
 	if err := d.ask(ctx, "models", &listed); err != nil {
 		return nil, err
@@ -316,8 +320,11 @@ func (d *pluginDriver) ListModels(ctx context.Context) ([]Model, error) {
 			continue
 		}
 		seen[item.ID] = true
+		image := d.info.Image && (item.Image || item.SupportsImageOutput)
 		models = append(models, Model{ID: item.ID, Label: cmp.Or(cleanWith(redact, item.Label, 100), item.ID),
-			Efforts: knownEfforts(item.Efforts), Image: d.info.Image && item.Image, ImageOnly: d.info.Image && item.ImageOnly})
+			Efforts: knownEfforts(item.Efforts), Image: image,
+			SupportsImageOutput: image && item.SupportsImageOutput, ImageEdit: image && item.ImageEdit,
+			SupportsImageConfig: image && item.SupportsImageConfig, ImageOnly: d.info.Image && item.ImageOnly})
 		if item.Tools != nil && !*item.Tools {
 			noTools[item.ID] = true
 		}
@@ -350,12 +357,21 @@ func (d *pluginDriver) prepare(ctx context.Context, req *Request) error {
 		req.Model = d.info.DefaultModel
 		if req.SaveImage != nil {
 			models, _ := d.catalog(ctx)
-			isDefault := func(m Model) bool { return m.ID == d.info.DefaultModel && m.Image }
+			eligible := func(m Model) bool {
+				return m.Image && (req.ImageOptions == nil || req.ImageOptions.EditMode == "" || m.ImageEdit)
+			}
+			isDefault := func(m Model) bool { return m.ID == d.info.DefaultModel && eligible(m) }
 			if !slices.ContainsFunc(models, isDefault) {
-				if i := slices.IndexFunc(models, func(m Model) bool { return m.Image }); i >= 0 {
+				if i := slices.IndexFunc(models, eligible); i >= 0 {
 					req.Model = models[i].ID
 				}
 			}
+		}
+	}
+	if req.ImageOptions != nil && req.ImageOptions.EditMode != "" {
+		models, _ := d.catalog(ctx)
+		if !slices.ContainsFunc(models, func(m Model) bool { return m.ID == req.Model && m.ImageEdit }) {
+			return &model.Error{Code: model.ErrValidation, Message: "Choose a model that supports image editing."}
 		}
 	}
 	if !pluginModel.MatchString(req.Model) || d.r.redactorFor(d.info.PluginID, "")(req.Model) != req.Model {
@@ -580,7 +596,7 @@ func (d *pluginDriver) Run(ctx context.Context, req Request, emit func(Event)) e
 	return nil
 }
 
-// RunImage generates one image and saves it into the vault. It gets no MCP
+// RunImage delivers image variants to the request writer. It gets no MCP
 // grant.
 func (d *pluginDriver) RunImage(ctx context.Context, req Request, emit func(Event)) error {
 	host := d.r.host()
@@ -597,7 +613,7 @@ func (d *pluginDriver) RunImage(ctx context.Context, req Request, emit func(Even
 	if err != nil {
 		return d.failureText(err, redact)
 	}
-	request := providerRunRequest{RunID: NewToken()[:32], Mode: "image", Model: req.Model, Prompt: req.Prompt,
+	request := providerRunRequest{RunID: NewToken()[:32], Mode: "image", Model: req.Model, Prompt: req.Prompt, ImageOptions: req.ImageOptions,
 		History: []ChatMessage{}, Attachments: attachments, Tools: []edzetTool{}, ReadOnly: req.ReadOnly}
 	data, err := host.Call(ctx, d.info.PluginID, d.info.ID, "image", request, ProviderSink{Heartbeat: req.alive,
 		Thinking: func(delta string) {
@@ -610,20 +626,37 @@ func (d *pluginDriver) RunImage(ctx context.Context, req Request, emit func(Even
 	if err != nil {
 		return d.failureText(err, redact)
 	}
-	var image struct {
-		MIME string `json:"mime"`
-		Data string `json:"data"`
+	var result struct {
+		GeneratedImage
+		Images []GeneratedImage `json:"images"`
+		Text   string           `json:"text"`
 	}
-	var encoded, ext string
-	if json.Unmarshal(data, &image) == nil {
-		encoded, ext = imageDataURL("data:" + image.MIME + ";base64," + image.Data)
+	badImage := &driverError{msg: d.info.Name + " returned no supported image within 16 MiB."}
+	if json.Unmarshal(data, &result) != nil {
+		return badImage
 	}
-	if ext == "" {
-		return &driverError{msg: d.info.Name + " returned no supported image within 16 MiB."}
+	if len(result.Images) == 0 {
+		result.Images = []GeneratedImage{result.GeneratedImage}
+	}
+	if len(result.Images) > 4 {
+		return badImage
 	}
 	req.Prompt = redact(req.Prompt)
-	if failure := saveGeneratedImage(ctx, req, encoded, ext, "", safe); failure != "" {
-		return &driverError{msg: failure}
+	for _, image := range result.Images {
+		ext := image.Extension()
+		if ext == "" {
+			return badImage
+		}
+		if failure := saveGeneratedImage(ctx, req, image.Data, ext, "", safe); failure != "" {
+			return &driverError{msg: failure}
+		}
+		// Legacy image writers expect exactly one response.
+		if req.ImageOptions == nil {
+			break
+		}
+	}
+	if req.ImageNotes != nil {
+		req.ImageNotes(cleanWith(redact, result.Text, 4000))
 	}
 	return nil
 }

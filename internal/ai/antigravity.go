@@ -467,7 +467,10 @@ func executeAntigravity(ctx context.Context, path, dir string, access Access, re
 			return client.withReason("Antigravity could not set the thinking level", err)
 		}
 	}
-	prompt, err := acpPrompt(input, req.attachmentFiles, init.Capabilities.Prompt.Image && !imagine)
+	if imagine && len(req.attachmentFiles) > 0 && !init.Capabilities.Prompt.Image {
+		return "This Antigravity session cannot accept reference images."
+	}
+	prompt, err := acpPrompt(input, req.attachmentFiles, init.Capabilities.Prompt.Image)
 	if err != nil {
 		return err.Error()
 	}

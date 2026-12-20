@@ -102,6 +102,7 @@ func ParseBody(body string) (Scene, error) {
 	if s.Layers == nil {
 		s.Layers = []Layer{}
 	}
+	s.retainLegacyEffects()
 	if err := s.Validate(); err != nil {
 		return Scene{}, err
 	}
@@ -154,16 +155,64 @@ func validShadow(sh *Shadow) bool {
 	return sh == nil || color(sh.Color) && valid(sh.X, -32768, 32768) && valid(sh.Y, -32768, 32768) && valid(sh.Blur, 0, 256)
 }
 
+// Early v1 files allowed wider numeric ranges than the inspector. Only a
+// loaded file or undo snapshot may retain such values. New patches must stay
+// within the public limits, even when editing another field on that layer.
+func (s Scene) retainLegacyEffects() {
+	for i := range s.Layers {
+		if e := s.Layers[i].Effects; e != nil {
+			for j, v := range e.toneValues() {
+				if v != nil && !valid(*v, toneLimits[j][0], toneLimits[j][1]) {
+					e.legacyTone[j] = *v
+				}
+			}
+		}
+	}
+}
+
+var toneLimits = [5][4]float64{
+	{0, 3, 0, 10}, {0, 3, 0, 10}, {0, 3, 0, 10}, {-4, 4, -10, 10}, {0, 100, 0, 256},
+}
+
+func (e *Effects) toneValues() [5]*float64 {
+	return [5]*float64{e.Brightness, e.Contrast, e.Saturation, &e.Exposure, &e.Blur}
+}
+
 func validEffects(e *Effects) bool {
 	if e == nil {
 		return true
 	}
-	for _, n := range []*float64{e.Brightness, e.Contrast, e.Saturation} {
-		if n != nil && !valid(*n, 0, 10) {
+	for j, n := range e.toneValues() {
+		limits := toneLimits[j]
+		if n != nil && !valid(*n, limits[0], limits[1]) && (*n != e.legacyTone[j] || !valid(*n, limits[2], limits[3])) {
 			return false
 		}
 	}
-	return validShadow(e.Shadow) && valid(e.Exposure, -10, 10) && valid(e.Blur, 0, 256) && (e.Duotone == nil || (e.Duotone.Dark == "" || hexColor.MatchString(e.Duotone.Dark)) && (e.Duotone.Light == "" || hexColor.MatchString(e.Duotone.Light)))
+	for _, n := range []float64{e.Vibrance, e.Temperature, e.Tint, e.Highlights, e.Shadows} {
+		if !valid(n, -100, 100) {
+			return false
+		}
+	}
+	for _, n := range []float64{e.Grayscale, e.Sepia, e.Invert, e.Vignette} {
+		if !valid(n, 0, 1) {
+			return false
+		}
+	}
+	validTints := func(intensity *float64, colors ...string) bool {
+		for _, c := range colors {
+			if c != "" && !hexColor.MatchString(c) {
+				return false
+			}
+		}
+		return intensity == nil || valid(*intensity, 0, 1)
+	}
+	if d := e.Duotone; d != nil && !validTints(d.Intensity, d.Shadow, d.Highlight, d.Dark, d.Light) {
+		return false
+	}
+	if g := e.ColorGrade; g != nil && (!validTints(g.Intensity, g.Shadows, g.Midtones, g.Highlights) || len(g.Preset) > 128) {
+		return false
+	}
+	return validShadow(e.Shadow) && valid(e.Hue, -180, 180)
 }
 
 func (s Scene) Validate() error {
@@ -380,29 +429,70 @@ func (v *Mask) UnmarshalJSON(b []byte) error {
 
 func (v Mask) MarshalJSON() ([]byte, error) { type plain Mask; return encode(plain(v), v.Extra) }
 
-type Duotone struct {
-	Dark  string `json:"dark,omitempty"`
-	Light string `json:"light,omitempty"`
-	Extra Extra  `json:"-"`
+// Missing intensity means full strength. An explicit zero bypasses the effect.
+// Older v1 files use dark/light with no enabled flag.
+type DuotoneEffect struct {
+	Enabled   *bool    `json:"enabled,omitempty"`
+	Shadow    string   `json:"shadow,omitempty"`
+	Highlight string   `json:"highlight,omitempty"`
+	Intensity *float64 `json:"intensity,omitempty"`
+	Dark      string   `json:"dark,omitempty"`
+	Light     string   `json:"light,omitempty"`
+	Extra     Extra    `json:"-"`
 }
 
-func (v *Duotone) UnmarshalJSON(b []byte) error {
-	type plain Duotone
-	*v = Duotone{}
+type ColorGradeEffect struct {
+	Preset     string   `json:"preset,omitempty"`
+	Shadows    string   `json:"shadows,omitempty"`
+	Midtones   string   `json:"midtones,omitempty"`
+	Highlights string   `json:"highlights,omitempty"`
+	Intensity  *float64 `json:"intensity,omitempty"`
+	Extra      Extra    `json:"-"`
+}
+
+func (v *DuotoneEffect) UnmarshalJSON(b []byte) error {
+	type plain DuotoneEffect
+	*v = DuotoneEffect{}
 	return decode(b, (*plain)(v), &v.Extra)
 }
 
-func (v Duotone) MarshalJSON() ([]byte, error) { type plain Duotone; return encode(plain(v), v.Extra) }
+func (v DuotoneEffect) MarshalJSON() ([]byte, error) {
+	type plain DuotoneEffect
+	return encode(plain(v), v.Extra)
+}
+
+func (v *ColorGradeEffect) UnmarshalJSON(b []byte) error {
+	type plain ColorGradeEffect
+	*v = ColorGradeEffect{}
+	return decode(b, (*plain)(v), &v.Extra)
+}
+
+func (v ColorGradeEffect) MarshalJSON() ([]byte, error) {
+	type plain ColorGradeEffect
+	return encode(plain(v), v.Extra)
+}
 
 type Effects struct {
-	Brightness *float64 `json:"brightness,omitempty"`
-	Contrast   *float64 `json:"contrast,omitempty"`
-	Saturation *float64 `json:"saturation,omitempty"`
-	Exposure   float64  `json:"exposure,omitempty"`
-	Blur       float64  `json:"blur,omitempty"`
-	Duotone    *Duotone `json:"duotone,omitempty"`
-	Shadow     *Shadow  `json:"shadow,omitempty"`
-	Extra      Extra    `json:"-"`
+	legacyTone  [5]float64        `json:"-"`
+	Brightness  *float64          `json:"brightness,omitempty"`
+	Contrast    *float64          `json:"contrast,omitempty"`
+	Saturation  *float64          `json:"saturation,omitempty"`
+	Exposure    float64           `json:"exposure,omitempty"`
+	Blur        float64           `json:"blur,omitempty"`
+	Hue         float64           `json:"hue,omitempty"`
+	Vibrance    float64           `json:"vibrance,omitempty"`
+	Temperature float64           `json:"temperature,omitempty"`
+	Tint        float64           `json:"tint,omitempty"`
+	Highlights  float64           `json:"highlights,omitempty"`
+	Shadows     float64           `json:"shadows,omitempty"`
+	Grayscale   float64           `json:"grayscale,omitempty"`
+	Sepia       float64           `json:"sepia,omitempty"`
+	Invert      float64           `json:"invert,omitempty"`
+	Vignette    float64           `json:"vignette,omitempty"`
+	ColorGrade  *ColorGradeEffect `json:"colorGrade,omitempty"`
+	Duotone     *DuotoneEffect    `json:"duotone,omitempty"`
+	Shadow      *Shadow           `json:"shadow,omitempty"`
+	Extra       Extra             `json:"-"`
 }
 
 func (v *Effects) UnmarshalJSON(b []byte) error {

@@ -72,7 +72,7 @@
   {#if d.scene}
     <DesignToolbar {d} a={d.scene.artboard} {onhistory} {oninspect} />
     <div class="desk">
-      {#if d.layers}<DesignLayersPanel {d} layers={d.scene.layers} />{/if}
+      {#if d.layers}<DesignLayersPanel {d} workspaceWidth={width} layers={d.scene.layers} />{/if}
       <DesignStage {d} scene={d.scene} {mediaVersion} />
     </div>
     {#if d.exporting}<DesignExportModal {d} {onexported} />{/if}

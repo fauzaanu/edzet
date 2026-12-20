@@ -112,6 +112,67 @@ func registerDesignStudioTools(cat *toolCatalog, w *app.Workspace, e *app.Export
 		}
 		return w.DetectMaskTargets(ctx, in.DocumentID, in.LayerID)
 	})
+	tool(cat, "design", "design_edit_image_layer", "Edit an image layer with a configured desktop image model. Sends its source, optional raster mask (default on) and optional artboard to the provider. Returns a new layer above it by default. Use editMode decompose to create a native group of named cutouts. Requires the latest design version.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
+		maskTarget
+		Version int `json:"version"`
+		app.DesignImageRequest
+		AspectRatio    string `json:"aspectRatio,omitempty" jsonschema:"e.g. 1:1, 4:5, 16:9"`
+		ImageSize      string `json:"imageSize,omitempty" jsonschema:"1K, 2K or 4K"`
+		EditMode       string `json:"editMode,omitempty" jsonschema:"edit, relight, inpaint, remove_bg, extract_layer, style_transfer, upscale or decompose"`
+		GroupName      string `json:"groupName,omitempty"`
+		HideSource     *bool  `json:"hideSource,omitempty"`
+		KeepBackground bool   `json:"keepBackground,omitempty"`
+		OutputMode     string `json:"outputMode,omitempty" jsonschema:"new_layer (default), replace or cutouts"`
+	}) (designResult, error) {
+		if err := allow(ctx, in.DocumentID); err != nil {
+			return designResult{}, err
+		}
+		if in.OutputMode != "" && in.OutputMode != "new_layer" && in.OutputMode != "replace" && in.OutputMode != "cutouts" {
+			return designResult{}, &model.Error{Code: model.ErrValidation, Message: "Choose new_layer, replace or cutouts"}
+		}
+		req := in.DesignImageRequest
+		if in.AspectRatio != "" {
+			req.ImageOptions.AspectRatio = in.AspectRatio
+		}
+		if in.ImageSize != "" {
+			req.ImageOptions.ImageSize = in.ImageSize
+		}
+		if in.EditMode != "" {
+			req.ImageOptions.EditMode = in.EditMode
+		}
+		decompose := req.ImageOptions.EditMode == "decompose"
+		if decompose {
+			in.OutputMode = "cutouts"
+		}
+		if req.ImageOptions.Count > 1 && in.OutputMode != "cutouts" {
+			return designResult{}, &model.Error{Code: model.ErrValidation, Message: "Use AI Edit in the inspector to choose between multiple variants"}
+		}
+		preview, err := w.GenerateDesignImages(ctx, in.DocumentID, in.LayerID, in.Version, req)
+		if err != nil {
+			return designResult{}, err
+		}
+		output := app.DesignImageOutput{Mode: in.OutputMode, Images: preview.Images[:1]}
+		if in.OutputMode == "cutouts" {
+			output.Images = preview.Images
+			output.Names = req.Planes
+			if decompose {
+				output.Names = preview.Planes
+			}
+			output.GroupName = in.GroupName
+			output.KeepBackground = decompose || in.KeepBackground
+			output.HideSource = in.HideSource == nil || *in.HideSource
+		}
+		d, err := w.ApplyDesignImages(ctx, in.DocumentID, in.LayerID, in.Version, output)
+		if err == nil && in.OutputMode != "replace" {
+			for i, l := range d.Scene.Layers {
+				if l.ID == in.LayerID {
+					in.LayerID = d.Scene.Layers[i+1].ID
+					break
+				}
+			}
+		}
+		return designOutput(d, in.LayerID, err)
+	})
 	tool(cat, "design", "mask_layer", "Isolate subject, person or selected object on an image at the latest version, or clear its mask. For object pass instances, point or box. Use mode tolerance for border-color isolation on any platform.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
 		maskTarget
 		Version int `json:"version"`

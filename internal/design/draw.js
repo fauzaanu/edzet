@@ -56,8 +56,7 @@ function drawText(c, l) {
     const dir = direction(text, l.direction)
     c.direction = dir
     const align = l.align || 'start'
-    const right =
-      align === 'right' || (align === 'start' && dir === 'rtl') || (align === 'end' && dir === 'ltr')
+    const right = align === 'right' || (align === 'start' && dir === 'rtl') || (align === 'end' && dir === 'ltr')
     c.textAlign = align === 'center' ? 'center' : right ? 'right' : 'left'
     const x = align === 'center' ? w / 2 : right ? w : 0,
       y = advance * (i + 0.5)
@@ -138,22 +137,210 @@ function channelColor(color) {
   const hex = digits.length === 3 ? [...digits].map((d) => d + d).join('') : digits
   return [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16))
 }
-function adjust(c, e) {
-  const pixels = c.getImageData(0, 0, c.canvas.width, c.canvas.height),
-    data = pixels.data
-  const dark = channelColor(e.duotone?.dark || '#102838'),
-    light = channelColor(e.duotone?.light || '#f9ebae')
+const clamp = (v) => Math.max(0, Math.min(255, v))
+const luminance = (r, g, b) => g + 0.2126 * (r - g) + 0.0722 * (b - g)
+
+// Evaluate the CSS color filter matrices here as well as the custom effects.
+// CanvasRenderingContext2D.filter is unavailable in some desktop WebViews.
+// Work in unpremultiplied sRGB. Only blur is allowed to change alpha.
+export function adjustPixels({ data, width, height }, e) {
   const gain = (e.brightness ?? 1) * 2 ** (e.exposure || 0)
+  const contrast = e.contrast ?? 1,
+    saturation = e.saturation ?? 1
+  const angle = ((e.hue || 0) * Math.PI) / 180,
+    cos = Math.cos(angle),
+    sin = Math.sin(angle)
+  const warm = (e.temperature || 0) / 100,
+    tint = (e.tint || 0) / 100
+  const low = (e.shadows || 0) / 100,
+    high = (e.highlights || 0) / 100
+  const vibrance = (e.vibrance || 0) / 100
+  const d = e.duotone,
+    g = e.colorGrade
+  const duo = d && d.enabled !== false ? (d.intensity ?? 1) : 0
+  const dark = channelColor(d?.shadow || d?.dark || '#102838')
+  const light = channelColor(d?.highlight || d?.light || '#f9ebae')
+  const grade = g ? (g.intensity ?? 1) : 0
+  const shadows = g?.shadows && channelColor(g.shadows)
+  const mids = g?.midtones && channelColor(g.midtones)
+  const highlights = g?.highlights && channelColor(g.highlights)
+  const channels = [0, 0, 0]
   for (let i = 0; i < data.length; i += 4) {
-    const y = 0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2]
-    for (let k = 0; k < 3; k++) {
-      const x = y + (data[i + k] - y) * (e.saturation ?? 1)
-      const v = Math.max(0, Math.min(255, (x * gain - 127.5) * (e.contrast ?? 1) + 127.5))
-      data[i + k] = e.duotone ? dark[k] + ((light[k] - dark[k]) * v) / 255 : v
+    if (!data[i + 3]) continue
+    let r = data[i],
+      green = data[i + 1],
+      b = data[i + 2]
+    const y = luminance(r, green, b)
+    r = clamp(((y + (r - y) * saturation) * gain - 127.5) * contrast + 127.5)
+    green = clamp(((y + (green - y) * saturation) * gain - 127.5) * contrast + 127.5)
+    b = clamp(((y + (b - y) * saturation) * gain - 127.5) * contrast + 127.5)
+    if (angle) {
+      const l = 0.213 * r + 0.715 * green + 0.072 * b
+      const rr = l + cos * (r - l) + sin * (b - l)
+      const gg = l + cos * (green - l) + sin * (0.143 * r + 0.14 * green - 0.283 * b)
+      b = clamp(l + cos * (b - l) + sin * (l - r))
+      r = clamp(rr)
+      green = clamp(gg)
     }
+    const tone = luminance(r, green, b) / 255
+    const lift = 90 * (low * (1 - tone) ** 2 + high * tone ** 2)
+    const balance = 4 * tone * (1 - tone)
+    r = clamp(r + lift + balance * (48 * warm + 24 * tint))
+    green = clamp(green + lift + balance * (8 * warm - 36 * tint))
+    b = clamp(b + lift + balance * (24 * tint - 48 * warm))
+    const lum = luminance(r, green, b)
+    const chroma = (Math.max(r, green, b) - Math.min(r, green, b)) / 255
+    const sat = (1 + vibrance * (1 - chroma)) * (1 - (e.grayscale || 0))
+    r = clamp(lum + (r - lum) * sat)
+    green = clamp(lum + (green - lum) * sat)
+    b = clamp(lum + (b - lum) * sat)
+    channels[0] = r
+    channels[1] = green
+    channels[2] = b
+    if (e.sepia) {
+      channels[0] += e.sepia * (clamp(0.393 * r + 0.769 * green + 0.189 * b) - r)
+      channels[1] += e.sepia * (clamp(0.349 * r + 0.686 * green + 0.168 * b) - green)
+      channels[2] += e.sepia * (clamp(0.272 * r + 0.534 * green + 0.131 * b) - b)
+    }
+    if (e.invert) for (let k = 0; k < 3; k++) channels[k] += e.invert * (255 - 2 * channels[k])
+    if (duo) {
+      const l = luminance(channels[0], channels[1], channels[2]) / 255
+      for (let k = 0; k < 3; k++) {
+        const t = d.dark && !d.shadow && d.enabled == null ? channels[k] / 255 : l
+        channels[k] += duo * (dark[k] + (light[k] - dark[k]) * t - channels[k])
+      }
+    }
+    if (grade) {
+      const l = luminance(channels[0], channels[1], channels[2]) / 255
+      const sw = (1 - l) ** 2,
+        mw = 4 * l * (1 - l),
+        hw = l ** 2
+      for (let k = 0; k < 3; k++) {
+        if (g.preset === 'noir') channels[k] += grade * (255 * l - channels[k])
+        const v = channels[k]
+        channels[k] +=
+          0.5 *
+          grade *
+          ((shadows ? sw * (shadows[k] - v) : 0) +
+            (mids ? mw * (mids[k] - v) : 0) +
+            (highlights ? hw * (highlights[k] - v) : 0))
+      }
+    }
+    let shade = 1
+    if (e.vignette) {
+      const x = (2 * ((i / 4) % width) + 1) / width - 1
+      const y = (2 * Math.floor(i / 4 / width) + 1) / height - 1
+      const t = (x * x + y * y) / 2
+      shade -= e.vignette * t * t * (3 - 2 * t)
+    }
+    for (let k = 0; k < 3; k++) data[i + k] = channels[k] * shade
   }
-  c.putImageData(pixels, 0, 0)
 }
+
+function hasColor(e) {
+  return (
+    e &&
+    ((e.brightness ?? 1) !== 1 ||
+      (e.contrast ?? 1) !== 1 ||
+      (e.saturation ?? 1) !== 1 ||
+      e.exposure ||
+      e.hue ||
+      e.temperature ||
+      e.tint ||
+      e.highlights ||
+      e.shadows ||
+      e.vibrance ||
+      e.grayscale ||
+      e.sepia ||
+      e.invert ||
+      e.vignette ||
+      e.blur ||
+      (e.duotone && e.duotone.enabled !== false && e.duotone.intensity !== 0) ||
+      (e.colorGrade && e.colorGrade.intensity !== 0))
+  )
+}
+
+// Bound both entry count and pixel storage (64 MiB). Decoding a replacement
+// asset creates a new identity even if its vault path stays the same.
+const surfaces = new Map()
+const imageIDs = new WeakMap()
+let nextID = 0,
+  pixelsHeld = 0
+function imageKey(img, l, resolution) {
+  if (!imageIDs.has(img)) imageIDs.set(img, ++nextID)
+  return JSON.stringify([
+    imageIDs.get(img),
+    resolution,
+    l.width,
+    l.height,
+    imageRect(img, l),
+    l.cornerRadius,
+    l.mask?.kind === 'clip-shape',
+    l.effects,
+  ])
+}
+function remember(key, canvas) {
+  surfaces.set(key, canvas)
+  pixelsHeld += canvas.width * canvas.height
+  while (surfaces.size > 24 || pixelsHeld > 16_777_216) {
+    const oldest = surfaces.keys().next().value
+    const stale = surfaces.get(oldest)
+    surfaces.delete(oldest)
+    pixelsHeld -= stale.width * stale.height
+    stale.width = 0
+  }
+}
+
+function applyEffects(c, l, img, scale, draw) {
+  const e = l.effects
+  const adjust = hasColor(e)
+  const radius = img && l.cornerRadius && l.mask?.kind !== 'clip-shape'
+  if (!adjust && !radius && !(img && (l.shadow || e?.shadow))) return draw(c)
+  // Keep the same source pixels at every fit-to-window scale and reuse them
+  // across pans, transforms and zoom changes. High-res exports retain detail.
+  const resolution = img ? Math.max(1, Math.ceil(scale)) : scale
+  const key = img && imageKey(img, l, resolution)
+  let cached = key && surfaces.get(key)
+  if (cached) {
+    surfaces.delete(key)
+    surfaces.set(key, cached)
+  } else {
+    const ctx = surfaceFor(l, resolution)
+    if (radius) ctx.clip(shapePath(l.width, l.height, 'rect', radius))
+    draw(ctx)
+    cached = ctx.canvas
+    if (adjust) {
+      try {
+        const pixels = ctx.getImageData(0, 0, cached.width, cached.height)
+        adjustPixels(pixels, e)
+        if (e.blur) blurImageData(pixels, (e.blur * 2 * cached.width) / l.width, true)
+        ctx.putImageData(pixels, 0, 0)
+      } catch (err) {
+        // A cross-origin resource cannot be read back. Keep its raw preview.
+        if (err.name !== 'SecurityError') throw err
+      }
+    }
+    if (key) remember(key, cached)
+  }
+  c.drawImage(cached, 0, 0, l.width, l.height)
+  if (!key) cached.width = 0
+}
+
+function drawImage(c, l, img) {
+  if (!img || !img.naturalWidth || !img.naturalHeight) return
+  c.save()
+  try {
+    c.beginPath()
+    c.rect(0, 0, l.width, l.height)
+    c.clip()
+    c.drawImage(img, ...imageRect(img, l))
+  } catch (err) {
+    if (err.name !== 'InvalidStateError') throw err
+  } finally {
+    c.restore()
+  }
+}
+
 function surfaceFor(l, scale) {
   const { width: w, height: h } = l
   const s = Math.min(scale, 8192 / w, 8192 / h, Math.sqrt(16000000 / (w * h)))
@@ -165,39 +352,16 @@ function surfaceFor(l, scale) {
   return ctx
 }
 
-function drawImage(c, l, img, scale) {
-  if (!img) return
-  const e = l.effects
-  const hasEffects = !!(
-    e &&
-    (e.duotone || e.exposure || e.brightness != null || e.contrast != null || e.saturation != null)
-  )
-  const hasShadow = !!(l.shadow || e?.shadow)
-  const hasRadius = !!(l.cornerRadius && l.mask?.kind !== 'clip-shape')
-  if (!hasEffects && !hasShadow && !hasRadius) {
-    c.save()
-    c.beginPath()
-    c.rect(0, 0, l.width, l.height)
-    c.clip()
-    c.drawImage(img, ...imageRect(img, l))
-    c.restore()
-    return
-  }
-  const ctx = surfaceFor(l, scale)
-  if (hasRadius) ctx.clip(shapePath(l.width, l.height, 'rect', l.cornerRadius))
-  ctx.drawImage(img, ...imageRect(img, l))
-  if (hasEffects) adjust(ctx, e)
-  c.drawImage(ctx.canvas, 0, 0, l.width, l.height)
-  ctx.canvas.width = 0
-}
-
-// Blur only the matte alpha. Sliding windows avoid Canvas filter support
+// Blur matte alpha or premultiplied RGBA. Sliding windows avoid Canvas filter support
 // differences between WebKit and Chromium and keep large radii linear.
-function blurImageData(pixels, feather) {
+function blurImageData(pixels, feather, rgba = false) {
   const { data, width, height } = pixels
   const tmp = new Uint8ClampedArray(width * height)
   const radius = Math.max(1, Math.round(feather / 2))
-  function pass(lines, length, step, stride, horizontal) {
+  if (rgba) {
+    for (let i = 0; i < data.length; i += 4) for (let k = 0; k < 3; k++) data[i + k] *= data[i + 3] / 255
+  }
+  function pass(channel, lines, length, step, stride, horizontal) {
     const r = Math.min(length - 1, radius)
     for (let line = 0; line < lines; line++) {
       const start = line * step
@@ -207,21 +371,27 @@ function blurImageData(pixels, feather) {
       for (let x = 0; x < length; x++) {
         while (right < length && right <= x + r) {
           const i = start + right++ * stride
-          sum += horizontal ? data[4 * i + 3] : tmp[i]
+          sum += horizontal ? data[4 * i + channel] : tmp[i]
         }
         while (left < x - r) {
           const i = start + left++ * stride
-          sum -= horizontal ? data[4 * i + 3] : tmp[i]
+          sum -= horizontal ? data[4 * i + channel] : tmp[i]
         }
         const i = start + x * stride
         if (horizontal) tmp[i] = sum / (right - left)
-        else data[4 * i + 3] = sum / (right - left)
+        else data[4 * i + channel] = sum / (right - left)
       }
     }
   }
-  for (let i = 0; i < 3; i++) {
-    pass(height, width, width, 1, true)
-    pass(width, height, 1, width, false)
+  for (let k = rgba ? 0 : 3; k < 4; k++) {
+    for (let i = 0; i < 3; i++) {
+      pass(k, height, width, width, 1, true)
+      pass(k, width, height, 1, width, false)
+    }
+  }
+  if (rgba) {
+    for (let i = 0; i < data.length; i += 4)
+      if (data[i + 3]) for (let k = 0; k < 3; k++) data[i + k] *= 255 / data[i + 3]
   }
 }
 
@@ -254,8 +424,7 @@ function drawMatte(c, l, img) {
       const dir = direction(text, m.direction)
       c.direction = dir
       const align = m.align || 'center'
-      const right =
-        align === 'right' || (align === 'start' && dir === 'rtl') || (align === 'end' && dir === 'ltr')
+      const right = align === 'right' || (align === 'start' && dir === 'rtl') || (align === 'end' && dir === 'ltr')
       c.textAlign = align === 'center' ? 'center' : right ? 'right' : 'left'
       const y = h / 2 + (i - (lines.length - 1) / 2) * size * (m.lineHeight || 1.2)
       c.fillText(text, align === 'center' ? w / 2 : right ? w : 0, y, w)
@@ -301,7 +470,12 @@ function applyLayerMask(c, l, images, scale, draw) {
     draw(content)
     content.restore()
     matte = surfaceFor(l, scale)
-    drawMatte(matte, l, ['subject', 'alpha'].includes(m.kind) ? images.get(m.maskSrc) : undefined)
+    try {
+      drawMatte(matte, l, ['subject', 'alpha'].includes(m.kind) ? images.get(m.maskSrc) : undefined)
+    } catch (err) {
+      if (!['SecurityError', 'InvalidStateError'].includes(err.name)) throw err
+      return
+    }
     content.resetTransform()
     content.globalCompositeOperation = m.invert ? 'destination-out' : 'destination-in'
     content.drawImage(matte.canvas, 0, 0)
@@ -340,10 +514,13 @@ export function resolved(l, byId, stopId) {
   return { ...l, x: x - l.width / 2, y: y - l.height / 2, opacity, rotation, visible, locked, blendMode }
 }
 export function paint(canvas, scene, images, icons, zoneMap, options) {
-  const a = scene.artboard,
-    scale = options.scale || 1
-  canvas.width = Math.max(1, Math.round(a.width * scale))
-  canvas.height = Math.max(1, Math.round(a.height * scale))
+  const a = scene.artboard
+  const requested = options.scale || 1
+  canvas.width = Math.max(1, Math.round(a.width * requested))
+  canvas.height = Math.max(1, Math.round(a.height * requested))
+  // Fractional layout and zoom can round to the same physical canvas as a
+  // 1x/2x export. Use its exact scale to avoid resampling or a spurious LRU miss.
+  const scale = canvas.width / a.width === canvas.height / a.height ? canvas.width / a.width : requested
   const c = canvas.getContext('2d')
   c.scale(scale, scale)
   if (!options.transparent) {
@@ -355,12 +532,12 @@ export function paint(canvas, scene, images, icons, zoneMap, options) {
   const byId = new Map(scene.layers.map((l) => [l.id, l]))
   // Unmasked groups keep their existing flat paint order. A masked group
   // composites its descendants once, in group-local coordinates.
+  const composite = (l) => (l.mask && l.mask.kind !== 'none') || hasColor(l.effects)
   const stacks = new Map()
   for (const raw of scene.layers) {
-    if (raw.kind === 'group' && (!raw.mask || raw.mask.kind === 'none')) continue
+    if (raw.kind === 'group' && !composite(raw)) continue
     let parent = byId.get(raw.parentId)
-    for (let n = 0; parent && n < 32 && (!parent.mask || parent.mask.kind === 'none'); n++)
-      parent = byId.get(parent.parentId)
+    for (let n = 0; parent && n < 32 && !composite(parent); n++) parent = byId.get(parent.parentId)
     if (!stacks.has(parent?.id)) stacks.set(parent?.id, [])
     stacks.get(parent?.id).push(raw)
   }
@@ -383,42 +560,45 @@ export function paint(canvas, scene, images, icons, zoneMap, options) {
         c.shadowOffsetY = (shadow.y || 0) * scale
         c.shadowBlur = (shadow.blur || 0) * scale
       }
-      const blur = l.effects?.blur || l.blur
+      const blur = !l.effects?.blur && l.blur
       if (blur) c.filter = 'blur(' + blur * scale + 'px)'
-      applyLayerMask(c, l, images, scale, (c) => {
-        if (l.kind === 'group') {
-          c.translate(-raw.x, -raw.y)
-          drawStack(c, raw.id)
-        } else if (l.kind === 'text') drawText(c, l)
-        else if (l.kind === 'image') drawImage(c, l, images.get(l.src), scale)
-        else if (l.kind === 'icon') {
-          c.scale(w / 24, h / 24)
-          c.lineWidth = l.strokeWidth || 2
-          c.lineJoin = 'round'
-          c.lineCap = 'round'
-          c.strokeStyle = l.color || '#000'
-          c.stroke(new Path2D(icons[l.iconName || l.name]))
-        } else {
-          const p = shapePath(w, h, l.kind, l.cornerRadius || 0)
-          if (l.backdropBlur) {
-            c.save()
-            c.clip(p)
-            c.resetTransform()
-            c.filter = 'blur(' + l.backdropBlur * scale + 'px)'
-            c.drawImage(c.canvas, 0, 0)
-            c.restore()
-          }
-          if (l.kind !== 'line') {
-            c.fillStyle = fill(c, w, h, l.fillGradient, l.fill || 'transparent')
-            c.fill(p)
-          }
-          if (l.strokeWidth || l.kind === 'line') {
-            c.strokeStyle = l.stroke || l.fill || '#000'
+      const img = l.kind === 'image' ? images.get(l.src) : undefined
+      applyLayerMask(c, l, images, scale, (target) =>
+        applyEffects(target, l, img, scale, (c) => {
+          if (l.kind === 'group') {
+            c.translate(-raw.x, -raw.y)
+            drawStack(c, raw.id)
+          } else if (l.kind === 'text') drawText(c, l)
+          else if (l.kind === 'image') drawImage(c, l, img)
+          else if (l.kind === 'icon') {
+            c.scale(w / 24, h / 24)
             c.lineWidth = l.strokeWidth || 2
-            c.stroke(p)
+            c.lineJoin = 'round'
+            c.lineCap = 'round'
+            c.strokeStyle = l.color || '#000'
+            c.stroke(new Path2D(icons[l.iconName || l.name]))
+          } else {
+            const p = shapePath(w, h, l.kind, l.cornerRadius || 0)
+            if (l.backdropBlur) {
+              c.save()
+              c.clip(p)
+              c.resetTransform()
+              c.filter = 'blur(' + l.backdropBlur * scale + 'px)'
+              c.drawImage(c.canvas, 0, 0)
+              c.restore()
+            }
+            if (l.kind !== 'line') {
+              c.fillStyle = fill(c, w, h, l.fillGradient, l.fill || 'transparent')
+              c.fill(p)
+            }
+            if (l.strokeWidth || l.kind === 'line') {
+              c.strokeStyle = l.stroke || l.fill || '#000'
+              c.lineWidth = l.strokeWidth || 2
+              c.stroke(p)
+            }
           }
-        }
-      })
+        }),
+      )
       c.restore()
     }
   }

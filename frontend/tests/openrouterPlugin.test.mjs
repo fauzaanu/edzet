@@ -36,14 +36,14 @@ function catalog(req, res) {
       { id: 'openrouter/auto', name: 'OpenRouter Auto', architecture: { output_modalities: ['text', 'image'] } },
       { id: 'test/tools', name: 'Tools', supported_parameters: ['tools', 'reasoning'], architecture: { output_modalities: ['text'] } },
       { id: 'test/picture', name: 'Picture', architecture: { output_modalities: ['image', 'text'] } },
-      { id: 'google/gemini-2.5-flash-image', name: 'Flash Image', architecture: { output_modalities: ['image', 'text'] } },
+      { id: 'google/gemini-2.5-flash-image', name: 'Flash Image', architecture: { input_modalities: ['image','text'], output_modalities: ['image', 'text'] } },
       { id: 'test/tools', name: 'Duplicate' },
       { id: 'test/audio', architecture: { output_modalities: ['audio'] } },
     ] })
     return true
   }
   if (req.url === '/api/v1/images/models') {
-    json(res, 200, { data: [{ id: 'test/flux', name: 'Flux', architecture: { output_modalities: ['image'] } }] })
+    json(res, 200, { data: [{ id: 'test/flux', name: 'Flux', architecture: { input_modalities: ['image','text'], output_modalities: ['image'] } }] })
     return true
   }
   return false
@@ -183,6 +183,10 @@ test('status and the catalog: efforts, tools, images and the preferred image mod
   assert.equal(models[0].tools, undefined, 'the Auto router is always tried with tools')
   assert.equal(models[3].tools, false)
   assert.equal(models[4].imageOnly, true)
+  assert.equal(models[4].imageEdit, true)
+  assert.equal(models[2].supportsImageConfig, true)
+  assert.equal(models[2].imageEdit, true)
+  assert.equal(models[3].imageEdit, undefined)
   // The public catalogs are asked without the key, and the answer is cached.
   const asked = requests.filter(item => item.url.endsWith('models'))
   assert.ok(asked.every(item => !item.headers.authorization))
@@ -276,14 +280,44 @@ test('images come from chat completions or the Images API', async () => {
     else json(res, 200, { choices: [{ message: { images: [{ image_url: { url: 'data:image/png;base64,' + PNG } }] } }] })
   }
   const image = model => call('image', runRequest({ mode: 'image', model, system: '', prompt: 'A lagoon' }))
-  assert.deepEqual((await image(client.IMAGE_MODEL)).result, { mime: 'image/png', data: PNG })
-  assert.deepEqual((await image('test/flux')).result, { mime: 'image/png', data: PNG })
+  assert.deepEqual((await image(client.IMAGE_MODEL)).result, { mime: 'image/png', data: PNG, images: [{ mime: 'image/png', data: PNG }] })
+  assert.deepEqual((await image('test/flux')).result, { mime: 'image/png', data: PNG, images: [{ mime: 'image/png', data: PNG }] })
   assert.deepEqual(bodies, [
     ['/api/v1/chat/completions', { model: client.IMAGE_MODEL, messages: [{ role: 'user', content: 'A lagoon' }], stream: false, modalities: ['image', 'text'] }],
     ['/api/v1/images', { model: 'test/flux', prompt: 'A lagoon', n: 1, response_format: 'b64_json' }],
   ])
   respond = (_, res) => json(res, 200, { choices: [{ message: { images: [{ image_url: { url: 'https://example.invalid/a.png' } }] } }] })
   assert.equal((await image(client.IMAGE_MODEL)).failure, 'OpenRouter returned no supported image within 16 MiB.')
+})
+
+test('layer edits preserve image roles, model options and all variants through the plugin bridge', async () => {
+  const attachments = ['Target layer.png', 'Layer mask.png', 'Artboard style reference.png']
+    .map(name => ({ name, mime:'image/png', kind:'image', data:PNG }))
+  const url = 'data:image/png;base64,' + PNG
+  const image = { type:'image_url', image_url:{ url } }
+  const options = { aspectRatio:'4:5', imageSize:'2K', count:2, seed:0, quality:'high', background:'transparent', editMode:'inpaint' }
+  const bodies = []
+  respond = (entry, res) => {
+    bodies.push(entry.body)
+    if (entry.url.endsWith('/images')) json(res, 200, { data:[{b64_json:PNG}, {b64_json:PNG}] })
+    else json(res, 200, {choices:[{message:{images:[image], content:'First'}},
+      {message:{content:[image,{type:'text',text:'Second'}]}}]})
+  }
+  const invoke = model => call('image', runRequest({mode:'image', model, attachments, imageOptions:options}))
+  const chat = await invoke(client.IMAGE_MODEL)
+  assert.equal(chat.failure,'')
+  assert.equal(chat.result.images.length,2)
+  assert.equal(chat.result.data, PNG)
+  assert.equal(chat.result.text, 'First\nSecond')
+  assert.equal(bodies[0].seed,0)
+  assert.deepEqual(bodies[0].image_config,{aspect_ratio:'4:5',image_size:'2K'})
+  const parts = bodies[0].messages[0].content
+  assert.deepEqual(parts.filter(p=>p.type==='image_url'),[image,image,image])
+  for (const [i,a] of attachments.entries()) assert.ok(parts[2*i+1].text.includes(a.name))
+  const native = await invoke('test/flux')
+  assert.equal(native.result.images.length,2)
+  assert.deepEqual(bodies[1],{model:'test/flux',prompt:'Read it.',n:2,quality:'high',background:'transparent',
+    seed:0,size:'2K',aspect_ratio:'4:5',response_format:'b64_json',input_references:[image,image,image]})
 })
 
 test('quota distinguishes the account balance from the API key spending cap', async () => {

@@ -77,17 +77,18 @@ type InlineSelection struct {
 }
 
 type InlineRequest struct {
-	Scope            ai.Scope     `json:"scope"`
-	Harness          string       `json:"harness"`
-	Model            string       `json:"model"`
-	Effort           string       `json:"effort,omitempty"`
-	Action           string       `json:"action"`
-	Language         string       `json:"language"`
-	Instruction      string       `json:"instruction"`
-	CustomPrompt     string       `json:"customPrompt,omitempty"`
-	CustomSystemHint string       `json:"customSystemHint,omitempty"`
-	ActionLabel      string       `json:"actionLabel,omitempty"`
-	Target           InlineTarget `json:"target"`
+	ImageOptions     *ai.ImageOptions `json:"imageOptions,omitempty"`
+	Scope            ai.Scope         `json:"scope"`
+	Harness          string           `json:"harness"`
+	Model            string           `json:"model"`
+	Effort           string           `json:"effort,omitempty"`
+	Action           string           `json:"action"`
+	Language         string           `json:"language"`
+	Instruction      string           `json:"instruction"`
+	CustomPrompt     string           `json:"customPrompt,omitempty"`
+	CustomSystemHint string           `json:"customSystemHint,omitempty"`
+	ActionLabel      string           `json:"actionLabel,omitempty"`
+	Target           InlineTarget     `json:"target"`
 }
 
 type ApplyInlineRequest struct {
@@ -158,6 +159,7 @@ func (a *AI) SetSkillReader(read func(name string) (string, error)) { a.readSkil
 func NewAI(workspace *Workspace, runner *ai.Runner) *AI {
 	if workspace != nil && runner != nil {
 		runner.OnTerminal(workspace.FinishAIRun)
+		workspace.designImages = runner
 	}
 	return &AI{workspace: workspace, runner: runner}
 }
@@ -661,6 +663,7 @@ func (a *AI) StartInlineAction(ctx context.Context, request InlineRequest) (stri
 		if err != nil || folder.Path == "" || folder.Workspace.ID != scope.ProjectID {
 			return "", invalid("open the document's vault to generate an image")
 		}
+		run.ImageOptions = request.ImageOptions
 		run.Prompt = strings.TrimSpace(request.Instruction)
 		run.Dir = folder.Path
 		run.SaveImage = a.vaultImageWriter(folder.Path)

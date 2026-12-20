@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 
 	"edzet/internal/vault"
@@ -85,4 +86,35 @@ func imageDataURL(dataURL string) (string, string) {
 		}
 	}
 	return encoded, ext
+}
+
+// ImageOptions are optional for existing inline and provider requests.
+// A nil seed leaves sampling to the model. A zero seed is explicit.
+type ImageOptions struct {
+	AspectRatio string `json:"aspectRatio,omitempty"`
+	ImageSize   string `json:"imageSize,omitempty"`
+	Quality     string `json:"quality,omitempty"`
+	Background  string `json:"background,omitempty"`
+	Count       int    `json:"count,omitempty"`
+	Seed        *int64 `json:"seed,omitempty"`
+	EditMode    string `json:"editMode,omitempty"`
+}
+
+func (o ImageOptions) Valid() bool {
+	return slices.Contains([]string{"", "1:1", "4:5", "3:4", "2:3", "16:9", "9:16", "4:3", "3:2", "21:9", "5:4"}, o.AspectRatio) &&
+		slices.Contains([]string{"", "1K", "2K", "4K"}, o.ImageSize) &&
+		slices.Contains([]string{"", "low", "medium", "high", "auto"}, o.Quality) &&
+		slices.Contains([]string{"", "transparent", "opaque", "auto"}, o.Background) &&
+		slices.Contains([]string{"", "edit", "inpaint", "relight", "remove_bg", "extract_layer", "style_transfer", "upscale", "decompose"}, o.EditMode) &&
+		o.Count >= 0 && o.Count <= 4 && (o.Seed == nil || *o.Seed >= 0 && *o.Seed <= 1<<32-1)
+}
+
+type GeneratedImage struct {
+	MIME string `json:"mime"`
+	Data string `json:"data"`
+}
+
+func (i GeneratedImage) Extension() string {
+	_, ext := imageDataURL("data:" + i.MIME + ";base64," + i.Data)
+	return ext
 }

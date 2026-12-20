@@ -258,13 +258,16 @@ test('design operations follow the file and layer from another view and ignore b
   call('create_design', {layerId:'first'},'Done','new-art')
   assert.equal(presence.request.documentId,'new-art')
   assert.equal(presence.focus('new-art').item.layerId,'first')
+  call('design_edit_image_layer', {documentId:'art',layerId:'photo'})
+  assert.equal(presence.request.documentId,'art')
+  assert.equal(presence.focus('art').item.layerId,'photo')
   assert.equal(helpers.callMode('edzet_resize_design'),'write')
   assert.equal(helpers.callTarget('edzet_preview_design',args({background:true,documentId:'hidden'})).documents.length,0)
-  for (const name of ['get_canvas','get_design','edit_design']) call(name,{},'Done')
+  for (const name of ['get_canvas','get_design','edit_design','design_edit_image_layer']) call(name,{},'Done')
 })
 
 test('mask tools follow the image layer and respect background calls', () => {
-  for (const [tool, mode] of [['detect_mask_targets', 'read'], ['mask_layer', 'write'], ['refine_mask_edge', 'write']]) {
+  for (const [tool, mode] of [['detect_mask_targets', 'read'], ['mask_layer', 'write'], ['refine_mask_edge', 'write'], ['design_edit_image_layer', 'write']]) {
     const target = { documentId: 'art', layerId: 'photo' }
     assert.deepEqual(helpers.callTarget('edzet_' + tool, args(target)),
       { mode, documents: [{ id: 'art' }], kind: 'design', item: { layerId: 'photo' } })

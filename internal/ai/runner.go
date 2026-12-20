@@ -73,6 +73,8 @@ type Request struct {
 	Depth          int
 	ReviewTarget   any
 	SaveImage      generatedImageWriter
+	ImageOptions   *ImageOptions
+	ImageNotes     func(string)
 	// ImageStore saves each image a Codex app-server turn generates.
 	ImageStore generatedImageWriter
 	// Dir is the open vault, used as the CLI's working directory. Without one
@@ -125,8 +127,8 @@ type runState struct {
 	cancel context.CancelFunc
 	owner  sessionOwner
 	// remove stops the run because its plugin provider went away.
-	remove   func(name string)
-	idle     *idleWatchdog
+	remove      func(name string)
+	idle        *idleWatchdog
 	sequence    int
 	target      any
 	done        chan struct{}
@@ -135,13 +137,13 @@ type runState struct {
 }
 
 type Runner struct {
-	dir           string
-	registry      *HarnessRegistry
-	grant         Grant
-	publish       func(Event)
-	usage         *store.Store
-	mu            sync.Mutex
-	emitMu        sync.Mutex
+	dir              string
+	registry         *HarnessRegistry
+	grant            Grant
+	publish          func(Event)
+	usage            *store.Store
+	mu               sync.Mutex
+	emitMu           sync.Mutex
 	runs             map[string]*runState
 	completed        []string
 	completedReviews []string
@@ -346,6 +348,9 @@ func (r *Runner) Start(req Request) (string, error) {
 		(req.Model != "" && req.Model != "Default" && !ValidModelID(req.Model, isPlugin)) ||
 		!ValidEffort(req.Effort) {
 		return "", &model.Error{Code: model.ErrValidation, Message: "invalid AI harness, model or effort"}
+	}
+	if req.ImageOptions != nil && (req.SaveImage == nil || !req.ImageOptions.Valid()) {
+		return "", attachmentError("invalid image options")
 	}
 	if len(req.History) > 50 {
 		return "", attachmentError("chat history exceeds 50 messages")
@@ -727,6 +732,11 @@ func (r *Runner) execute(ctx context.Context, path, id string, req Request) stri
 	switch req.Harness {
 	case "codex":
 		provider = "Codex"
+		for _, file := range req.attachmentFiles {
+			if file.Kind == "image" {
+				models = append(models, "--image", file.Path)
+			}
+		}
 		args = codexImageCommand(models)
 		input = "Call the built-in image_generation tool to generate exactly one image from the following image prompt. Reply briefly when it completes.\n\n" + req.Prompt
 	case "claude":
