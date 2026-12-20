@@ -24,36 +24,6 @@ if (!platform) {
   }
 }
 
-const tabList = document.querySelector('.bm-tabs')
-const tabs = [...tabList.querySelectorAll('[role="tab"]')]
-function selectBenchmark(selected) {
-  for (const tab of tabs) {
-    const active = tab === selected
-    tab.setAttribute('aria-selected', String(active))
-    tab.tabIndex = active ? 0 : -1
-    document.getElementById(tab.getAttribute('aria-controls')).hidden = !active
-  }
-}
-for (const tab of tabs) {
-  tab.addEventListener('click', () => selectBenchmark(tab))
-  tab.addEventListener('keydown', event => {
-    if (event.altKey || event.ctrlKey || event.metaKey) return
-    const index = tabs.indexOf(tab)
-    const next = {
-      ArrowRight: tabs[(index + 1) % tabs.length],
-      ArrowLeft: tabs[(index - 1 + tabs.length) % tabs.length],
-      Home: tabs[0],
-      End: tabs.at(-1),
-    }[event.key]
-    if (!next) return
-    event.preventDefault()
-    selectBenchmark(next)
-    next.focus()
-  })
-}
-tabList.hidden = false
-selectBenchmark(tabs[0])
-
 // Pause hero wave gradients when scrolled offscreen or when the tab is hidden.
 const tide = document.querySelector('.tide')
 if (tide) {
