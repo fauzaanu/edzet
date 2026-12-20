@@ -11,6 +11,56 @@ export interface CommitSummary {
     "date"?: string;
 }
 
+export interface DBExecResult {
+    "rowsAffected": number;
+    "lastInsertRowId": number;
+}
+
+export interface DBInfo {
+    "name": string;
+    "scope": string;
+    "sizeBytes": number;
+    "tables": string[] | null;
+    "schemaVersion": number;
+}
+
+export interface DBMigrateResult {
+    "applied": number[] | null;
+    "schemaVersion": number;
+}
+
+export interface DBMigration {
+    "version": number;
+    "name"?: string;
+
+    /**
+     * a single statement or an array of statements
+     */
+    "sql": any;
+}
+
+export interface DBOptions {
+    "scope"?: string;
+    "name"?: string;
+    "timeoutMs"?: number;
+    "maxRows"?: number;
+}
+
+export interface DBQueryResult {
+    "columns": string[] | null;
+    "rows": ({ [_ in string]?: any } | null)[] | null;
+    "truncated": boolean;
+}
+
+export interface DBStatement {
+    "sql": string;
+    "params"?: any[] | null;
+}
+
+export interface DBTransactionResult {
+    "results": DBExecResult[] | null;
+}
+
 /**
  * DataEntry is one file or folder of a plugin's data.
  */
@@ -102,6 +152,11 @@ export interface HeadlessToolSpec {
      * WasmModule is the .wasm file of a "wasm" handler, inside the plugin folder.
      */
     "wasmModule"?: string;
+
+    /**
+     * File names the packaged script for a Go tool.
+     */
+    "file"?: string;
 }
 
 /**
@@ -296,6 +351,37 @@ export interface ProviderToolResult {
     "ok": boolean;
     "text": string;
     "images"?: string[] | null;
+}
+
+export interface RuntimeInfo {
+    "ready": boolean;
+    "installed": boolean;
+    "builtin": boolean;
+    "libraries": string[] | null;
+}
+
+export interface RuntimeStatus {
+    "go": RuntimeInfo;
+    "python": RuntimeInfo;
+    "r": RuntimeInfo;
+}
+
+export interface ScriptRequest {
+    "code"?: string;
+    "file"?: string;
+    "input"?: any;
+    "args"?: any[] | null;
+    "timeoutMs"?: number;
+}
+
+export interface ScriptResult {
+    "ok": boolean;
+    "lang": string;
+    "value": any;
+    "matrix"?: (any[] | null)[] | null;
+    "stdout"?: string;
+    "error"?: string;
+    "runtimeMs": number;
 }
 
 /**

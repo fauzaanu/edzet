@@ -12,6 +12,7 @@
   } from '../api/plugins'
   import { t } from '../i18n.svelte'
   import { hooks, hookState } from '../plugins/core.svelte'
+  import { DATABASE_RUNTIME_TRUST } from '../plugins/permissions'
   import { resolvePluginIcon } from '../plugins/icons'
   import { plugins, type ToolTestResult } from '../plugins/runtime.svelte'
   import { BROWSER_PLUGIN, browserFeature } from '../browser/feature.svelte'
@@ -83,6 +84,7 @@
 
   /** Permissions that reach beyond reading: shown first and marked. */
   const sensitive: Record<string, string> = {
+    ...DATABASE_RUNTIME_TRUST,
     network: 'Can reach the internet',
     'workspace:write': 'Can create, change and delete documents',
     'editor:write': 'Can change the open document',
@@ -1443,8 +1445,8 @@
   .facts { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 6px 14px; margin: 0; font-size: var(--fs-13); }
   .facts dt { color: var(--quiet); }
   .facts dd { margin: 0; color: var(--ink); overflow-wrap: anywhere; }
-  .perm-list { display: grid; gap: 3px; margin: 0; padding: 0; list-style: none; }
-  .perm-list li { display: flex; flex-wrap: wrap; gap: 8px; color: var(--muted); }
+  .perm-list { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+  .perm-list li { display: grid; grid-template-columns: 122px minmax(0, 1fr); gap: 8px; color: var(--muted); }
   .perm-list li.sensitive code { font-weight: 600; }
   .perm-list code { color: var(--ink); font-family: var(--mono-font); font-size: 12px; }
   .warnings { padding: 8px 11px; border-radius: var(--r-control); background: var(--surface); font-size: var(--fs-13); }
@@ -1475,6 +1477,7 @@
   .commits li, .changed li, .file-list li { flex: none; }
   .commits li { display: flex; gap: 8px; }
   @media (max-width: 640px) {
+    .perm-list li { grid-template-columns: 1fr; gap: 1px; }
     .files { grid-template-columns: 1fr; }
     .facts { grid-template-columns: 1fr; }
   }

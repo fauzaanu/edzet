@@ -1288,6 +1288,79 @@ export interface NetMultipartPart {
   contentType?: string
 }
 
+export interface PluginDBOptions {
+  /** Defaults to global. Vault scope needs an open vault. */
+  scope?: 'global' | 'vault'
+  /** Defaults to main. Use up to 32 lowercase letters, digits, underscores or hyphens. */
+  name?: string
+  /** Defaults to 5000, capped at 30000. */
+  timeoutMs?: number
+  /** Defaults to 10000, also the maximum. */
+  maxRows?: number
+}
+
+export interface PluginDBStatement { sql: string; params?: unknown[] }
+export interface PluginDBMigration { version: number; name?: string; sql: string | string[] }
+export interface PluginDBQueryResult<T = Record<string, unknown>> { columns: string[]; rows: T[]; truncated: boolean }
+export interface PluginDBExecResult { rowsAffected: number; lastInsertRowId: number }
+export interface PluginDBTransactionResult { results: PluginDBExecResult[] }
+export interface PluginDBMigrateResult { applied: number[]; schemaVersion: number }
+export interface PluginDBInfo {
+  name: string
+  scope: 'global' | 'vault'
+  sizeBytes: number
+  tables: string[]
+  schemaVersion: number
+}
+
+/** Isolated SQLite storage. Use a single statement and bind values with ? placeholders. */
+export interface PluginDBAPI {
+  query<T = Record<string, unknown>>(sql: string, params?: unknown[], opts?: PluginDBOptions): Promise<PluginDBQueryResult<T>>
+  exec(sql: string, params?: unknown[], opts?: PluginDBOptions): Promise<PluginDBExecResult>
+  transaction(statements: PluginDBStatement[], opts?: PluginDBOptions): Promise<PluginDBTransactionResult>
+  /** Supply positive, increasing versions. Already applied versions are skipped. */
+  migrate(migrations: PluginDBMigration[], opts?: PluginDBOptions): Promise<PluginDBMigrateResult>
+  info(opts?: PluginDBOptions): Promise<PluginDBInfo>
+  close(opts?: PluginDBOptions): Promise<void>
+}
+
+export type PluginScriptLanguage = 'go' | 'python' | 'r'
+export interface PluginRuntimeInfo {
+  ready: boolean
+  installed: boolean
+  builtin: boolean
+  /** Installed allowlisted library IDs. */
+  libraries: string[]
+}
+export type PluginRuntimeStatus = Record<PluginScriptLanguage, PluginRuntimeInfo>
+
+/** Supply exactly one of code or a package-relative file. Input and args must be JSON values. */
+export interface PluginScriptRequest {
+  code?: string
+  file?: string
+  input?: unknown
+  args?: unknown[]
+  timeoutMs?: number
+}
+
+export interface PluginScriptResult {
+  ok: boolean
+  lang: PluginScriptLanguage
+  value?: unknown
+  matrix?: unknown[][]
+  stdout?: string
+  error?: string
+  runtimeMs: number
+}
+
+export interface PluginRuntimeAPI {
+  /** Available with any one of the three runtime permissions. */
+  status(): Promise<PluginRuntimeStatus>
+  runGo(req: PluginScriptRequest): Promise<PluginScriptResult>
+  runPython(req: PluginScriptRequest): Promise<PluginScriptResult>
+  runR(req: PluginScriptRequest): Promise<PluginScriptResult>
+}
+
 /**
  * Where a plugin's own files live. "global" is this computer
  * (<app data>/plugins-data/<plugin id>/), for models, caches and indexes.
@@ -1741,6 +1814,10 @@ export interface EdzetPluginAPI {
   net: PluginNetAPI
   /** The plugin's own files. Needs the "storage" permission. */
   data: PluginDataAPI
+  /** The plugin's own databases. Needs "database". */
+  db: PluginDBAPI
+  /** Each language requires runtime:go, runtime:python or runtime:r respectively. */
+  runtime: PluginRuntimeAPI
   /** Needs the "storage" permission. */
   secrets: PluginSecretsAPI
   /** Needs the "network" permission. */

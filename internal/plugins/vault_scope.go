@@ -36,10 +36,19 @@ func (m *Manager) SetActiveVault(vaultRoot string) {
 
 	m.mu.Lock()
 	m.sessions.revokeFileSessions()
+	for _, plugin := range m.vaultPlugins {
+		m.sessions.RevokePlugin(plugin.ID)
+	}
+	m.db.setVault(vaultRoot)
 	m.vaultRoot = vaultRoot
 	m.vaultState = state
 	// Avoid shadowing global plugin IDs with vault plugins of the same ID.
 	_ = m.load()
+	for _, item := range m.records {
+		if !m.effectivePlugin(item).Enabled {
+			m.sessions.RevokePlugin(item.Plugin.ID)
+		}
+	}
 	filtered := make([]Plugin, 0, len(discovered))
 	for _, vp := range discovered {
 		if m.find(vp.ID) >= 0 {
@@ -136,9 +145,28 @@ func scanVaultPlugins(vaultRoot, now string) []Plugin {
 	return found
 }
 
+// A vault's own plugins-state.json cannot authorize script execution. Keep
+// the reviewed permissions for each package path in the local registry.
+func (m *Manager) approveVaultLocked(p Plugin, permissions []string) error {
+	if !needsGrantReview(m.vaultGrants[p.Path], permissions) {
+		return nil
+	}
+	if m.vaultGrants == nil {
+		m.vaultGrants = map[string][]string{}
+	}
+	previous := m.vaultGrants[p.Path]
+	m.vaultGrants[p.Path] = slices.Clone(permissions)
+	if err := m.save(); err != nil {
+		m.vaultGrants[p.Path] = previous
+		return err
+	}
+	return nil
+}
+
 // SetVaultEnabled sets or clears a per-vault enabled override for a plugin.
 // Passing nil clears the override so the plugin falls back to its global state.
 func (m *Manager) SetVaultEnabled(id string, enabled *bool) (Plugin, error) {
+	var reviewed []string
 	if enabled != nil && *enabled {
 		current, err := m.Get(id)
 		if err != nil {
@@ -150,6 +178,7 @@ func (m *Manager) SetVaultEnabled(id string, enabled *bool) (Plugin, error) {
 		if err := m.checkDependencies(current); err != nil {
 			return Plugin{}, err
 		}
+		reviewed = current.Permissions
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -163,6 +192,20 @@ func (m *Manager) SetVaultEnabled(id string, enabled *bool) (Plugin, error) {
 	vidx := m.findVault(id)
 	if idx < 0 && vidx < 0 {
 		return Plugin{}, failure(model.ErrNotFound, "plugin is not installed")
+	}
+	if enabled != nil && *enabled {
+		if vidx >= 0 {
+			if err := m.approveVaultLocked(m.vaultPlugins[vidx], reviewed); err != nil {
+				return Plugin{}, err
+			}
+		} else if p := m.records[idx].Plugin; (p.PendingReview && needsGrantReview(nil, reviewed)) || needsGrantReview(p.Permissions, reviewed) {
+			m.records[idx].Plugin.PendingReview = false
+			m.records[idx].Plugin.Permissions = slices.Clone(reviewed)
+			if err := m.save(); err != nil {
+				m.records[idx].Plugin = p
+				return Plugin{}, err
+			}
+		}
 	}
 	if m.vaultState.Overrides == nil {
 		m.vaultState.Overrides = map[string]bool{}
@@ -180,6 +223,9 @@ func (m *Manager) SetVaultEnabled(id string, enabled *bool) (Plugin, error) {
 			delete(m.vaultState.Overrides, id)
 		}
 		return Plugin{}, err
+	}
+	if (idx >= 0 && !m.effectivePlugin(m.records[idx]).Enabled) || (vidx >= 0 && !m.effectiveVaultPlugin(m.vaultPlugins[vidx]).Enabled) {
+		m.sessions.RevokePlugin(id)
 	}
 	m.notify("vault_override", id)
 	if idx >= 0 {

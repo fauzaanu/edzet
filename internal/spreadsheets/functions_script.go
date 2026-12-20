@@ -24,6 +24,8 @@ type ScriptValue struct {
 // ScriptResult holds the cached output of a script formula (=GO, =PYTHON, =PY,
 // or =R). Either Value (scalar), Matrix (2D rows x cols), or Error is populated.
 type ScriptResult struct {
+	// JSONValue preserves non-cell results for JSON callers. It is never cached.
+	JSONValue   any             `json:"-" yaml:"-"`
 	Fingerprint string          `json:"fingerprint,omitempty" yaml:"fingerprint,omitempty"`
 	Lang        string          `json:"lang,omitempty" yaml:"lang,omitempty"`
 	Value       *ScriptValue    `json:"value,omitempty" yaml:"value,omitempty"`
@@ -41,8 +43,16 @@ type ScriptArg struct {
 	Is1D   bool            // true when a 1xN or Nx1 range/array should bind as a 1D slice/list
 }
 
-// ScriptRequest describes one trusted script formula invocation.
+// ScriptBindings selects JSON inputs and outputs instead of spreadsheet cells.
+// A non-nil binding can carry an explicit null input.
+type ScriptBindings struct {
+	Input any   `json:"input"`
+	Args  []any `json:"args"`
+}
+
+// ScriptRequest describes one trusted script invocation.
 type ScriptRequest struct {
+	JSON        *ScriptBindings
 	Lang        string
 	Code        string
 	Sheet       string

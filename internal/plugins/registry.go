@@ -136,8 +136,10 @@ type record struct {
 }
 
 type registryFile struct {
-	Version int      `json:"version"`
-	Plugins []record `json:"plugins"`
+	// Trust decisions must not travel with a vault supplied by another user.
+	VaultGrants map[string][]string `json:"vaultGrants,omitempty"`
+	Version     int                 `json:"version"`
+	Plugins     []record            `json:"plugins"`
 }
 
 type vaultPluginState struct {
@@ -165,6 +167,7 @@ type Manager struct {
 	vaultRoot    string
 	vaultPlugins []Plugin
 	vaultState   vaultPluginState
+	vaultGrants  map[string][]string
 
 	// manifests caches validated manifests by plugin folder. See manifest().
 	manifestMu sync.Mutex
@@ -200,7 +203,9 @@ type Manager struct {
 	// net relays the outbound web requests of plugins. See net.go.
 	net *NetProxy
 	// data is the confined file storage of plugins. See data.go.
-	data *DataStore
+	data    *DataStore
+	db      *DatabaseStore
+	scripts scriptRuns
 	// oauth runs sign-ins and opens external links. See oauth.go.
 	oauth *OAuthManager
 	// secrets is the per-plugin secure storage, opened on first use.
@@ -221,6 +226,8 @@ func NewManager(dir string, onChange func(ChangedEvent)) *Manager {
 	m := &Manager{dir: dir, onChange: onChange, remoteURL: githubURL, now: time.Now,
 		bundled: builtins(), pendingCalls: map[string]chan toolOutcome{}, toolTimeout: toolCallTimeout}
 	m.sessions = NewSessionManager(m.enabled)
+	m.db = newDatabaseStore(m.sessions, dir)
+	m.sessions.onRevoke = m.db.closePlugin
 	m.net = NewNetProxy(m.sessions, DefaultNetLimits())
 	m.oauth = NewOAuthManager(m.net.HTTPClient)
 	m.data = NewDataStore(m.sessions, dir, m.activeVault, DefaultDataQuota())
@@ -415,6 +422,7 @@ func (m *Manager) load() error {
 			return failure(model.ErrUnavailable, "plugin registry is damaged")
 		}
 	}
+	m.vaultGrants = file.VaultGrants
 	m.records = m.records[:0]
 	duplicates := map[string][]string{}
 	for _, item := range file.Plugins {
@@ -471,7 +479,7 @@ func (m *Manager) save() error {
 	if err := os.MkdirAll(m.dir, 0700); err != nil {
 		return failure(model.ErrUnavailable, "plugin registry could not be saved")
 	}
-	file := registryFile{Version: 1, Plugins: make([]record, len(m.records))}
+	file := registryFile{Version: 1, VaultGrants: m.vaultGrants, Plugins: make([]record, len(m.records))}
 	for i, item := range m.records {
 		item.Plugin.Error, item.Plugin.Skills, item.Plugin.Warnings = "", nil, nil
 		item.Plugin.VaultScope, item.Plugin.VaultOverride = "", nil
@@ -678,6 +686,17 @@ func unchanged(root *os.Root, files []fileStat) bool {
 	return true
 }
 
+// New database and script capabilities require explicit consent, including
+// when a linked manifest changes between launches or during a reload.
+func needsGrantReview(previous, requested []string) bool {
+	for _, permission := range requested {
+		if (permission == "database" || strings.HasPrefix(permission, "runtime:")) && !slices.Contains(previous, permission) {
+			return true
+		}
+	}
+	return false
+}
+
 // view refreshes the manifest fields from disk without touching the registry.
 func (m *Manager) view(plugin Plugin) Plugin {
 	if plugin.Error != "" {
@@ -696,6 +715,9 @@ func (m *Manager) view(plugin Plugin) Plugin {
 	case manifest.ID != plugin.ID:
 		plugin.Error = "the plugin folder now declares a different id: " + manifest.ID
 	default:
+		if plugin.Source != SourceBundled && needsGrantReview(plugin.Permissions, manifest.Permissions) {
+			plugin.Enabled, plugin.PendingReview = false, true
+		}
 		plugin.apply(manifest)
 		plugin.Skills = m.shippedSkills(plugin)
 	}
@@ -741,7 +763,7 @@ func (m *Manager) effectivePlugin(item record) Plugin {
 		return p
 	}
 	if m.vaultRoot != "" {
-		if ov, ok := m.vaultState.Overrides[p.ID]; ok {
+		if ov, ok := m.vaultState.Overrides[p.ID]; ok && !(p.PendingReview && needsGrantReview(nil, p.Permissions)) {
 			val := ov
 			p.VaultOverride = &val
 			p.Enabled = ov
@@ -765,7 +787,9 @@ func (m *Manager) effectiveVaultPlugin(p Plugin) Plugin {
 		val := ov
 		p.VaultOverride = &val
 		p.Enabled = ov
-		if ov {
+		if ov && needsGrantReview(m.vaultGrants[p.Path], p.Permissions) {
+			p.Enabled = false
+		} else if ov {
 			p.PendingReview = false
 		}
 	}
@@ -853,6 +877,9 @@ func (m *Manager) AddLocal(folder string) (Plugin, error) {
 	now := m.timestamp()
 	plugin := Plugin{Source: SourceLocal, Path: resolved, Enabled: true, InstalledAt: now, UpdatedAt: now, Revision: 1}
 	plugin.apply(manifest)
+	if needsGrantReview(nil, plugin.Permissions) {
+		plugin.Enabled, plugin.PendingReview = false, true
+	}
 	if err := m.insert(plugin); err != nil {
 		return Plugin{}, err
 	}
@@ -906,6 +933,7 @@ func (m *Manager) insert(plugin Plugin) error {
 // SetEnabled turns a plugin on or off without touching its files.
 // Enabling a plugin checks its declared dependencies and clears PendingReview.
 func (m *Manager) SetEnabled(id string, enabled bool) (Plugin, error) {
+	var reviewed []string
 	if enabled {
 		current, err := m.Get(id)
 		if err != nil {
@@ -917,8 +945,9 @@ func (m *Manager) SetEnabled(id string, enabled bool) (Plugin, error) {
 		if err := m.checkDependencies(current); err != nil {
 			return Plugin{}, err
 		}
+		reviewed = current.Permissions
 	}
-	plugin, err := m.setEnabled(id, enabled)
+	plugin, err := m.setEnabled(id, enabled, reviewed)
 	if err != nil {
 		return Plugin{}, err
 	}
@@ -955,7 +984,7 @@ func (m *Manager) checkDependencies(plugin Plugin) error {
 	return nil
 }
 
-func (m *Manager) setEnabled(id string, enabled bool) (Plugin, error) {
+func (m *Manager) setEnabled(id string, enabled bool, reviewed []string) (Plugin, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if err := m.load(); err != nil {
@@ -963,6 +992,11 @@ func (m *Manager) setEnabled(id string, enabled bool) (Plugin, error) {
 	}
 	// Vault-scoped plugins are toggled via the active vault's override map.
 	if vidx := m.findVault(id); vidx >= 0 {
+		if enabled {
+			if err := m.approveVaultLocked(m.vaultPlugins[vidx], reviewed); err != nil {
+				return Plugin{}, err
+			}
+		}
 		if m.vaultState.Overrides == nil {
 			m.vaultState.Overrides = map[string]bool{}
 		}
@@ -985,11 +1019,12 @@ func (m *Manager) setEnabled(id string, enabled bool) (Plugin, error) {
 		return Plugin{}, invalid("plugin %s cannot be toggled: %s", id, m.records[index].loadError)
 	}
 	previous := m.records[index].Plugin
-	changed := previous.Enabled != enabled || (enabled && previous.PendingReview)
+	changed := previous.Enabled != enabled || (enabled && (previous.PendingReview || needsGrantReview(previous.Permissions, reviewed)))
 	if changed {
 		m.records[index].Plugin.Enabled = enabled
 		if enabled {
 			m.records[index].Plugin.PendingReview = false
+			m.records[index].Plugin.Permissions = slices.Clone(reviewed)
 		}
 		m.records[index].Plugin.UpdatedAt = m.timestamp()
 		m.records[index].Plugin.Revision++
@@ -1050,6 +1085,9 @@ func (m *Manager) Update(ctx context.Context, id string) (Plugin, error) {
 		plugin.Commit = clone.commit
 	}
 	plugin.apply(manifest)
+	if needsGrantReview(previous.Permissions, plugin.Permissions) {
+		plugin.Enabled, plugin.PendingReview = false, true
+	}
 	plugin.UpdatedAt = m.timestamp()
 	plugin.Revision++
 	m.records[index].Plugin = plugin
@@ -1098,6 +1136,8 @@ func (m *Manager) Remove(id string) error {
 	}
 	done := make(chan struct{})
 	m.removing[id] = done
+	// Cancel scripts and release SQLite (including WAL/SHM) before deleting files.
+	m.sessions.RevokePlugin(id)
 	m.mu.Unlock()
 	defer func() {
 		m.mu.Lock()

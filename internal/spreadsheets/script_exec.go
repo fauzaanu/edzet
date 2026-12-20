@@ -99,9 +99,11 @@ func (m *RuntimeManager) ScriptRunner(ctx context.Context) ScriptRunnerFunc {
 }
 
 type scriptWirePayload struct {
-	Code string         `json:"code"`
-	Args []any          `json:"args"`
-	XL   map[string]any `json:"xl"`
+	Input      any            `json:"input"`
+	Structured bool           `json:"structured,omitempty"`
+	Code       string         `json:"code"`
+	Args       []any          `json:"args"`
+	XL         map[string]any `json:"xl"`
 }
 
 type scriptWireResponse struct {
@@ -112,20 +114,28 @@ type scriptWireResponse struct {
 	Stdout string  `json:"stdout,omitempty"`
 }
 
-func buildScriptWirePayload(req ScriptRequest) ([]byte, error) {
+func (req ScriptRequest) nativeArgs() []any {
+	if req.JSON != nil {
+		return req.JSON.Args
+	}
 	args := make([]any, len(req.Args))
 	for i, arg := range req.Args {
 		args[i] = arg.ToNative()
+	}
+	return args
+}
+
+func buildScriptWirePayload(req ScriptRequest) ([]byte, error) {
+	payload := scriptWirePayload{Code: req.Code, Args: req.nativeArgs()}
+	if req.JSON != nil {
+		payload.Structured, payload.Input = true, req.JSON.Input
 	}
 	xlMap := make(map[string]any, len(req.XLSnapshots))
 	for k, snap := range req.XLSnapshots {
 		xlMap[k] = snap.ToNative()
 	}
-	return json.Marshal(scriptWirePayload{
-		Code: req.Code,
-		Args: args,
-		XL:   xlMap,
-	})
+	payload.XL = xlMap
+	return json.Marshal(payload)
 }
 
 func (m *RuntimeManager) runSubprocess(ctx context.Context, runtimeID string, req ScriptRequest) ScriptResult {
@@ -144,11 +154,11 @@ func (m *RuntimeManager) runSubprocess(ctx context.Context, runtimeID string, re
 		return res
 	}
 
-	var binPath string
-	if runtimeID == RuntimePython {
-		binPath = findPythonBinary(runtimeDir)
-	} else {
-		binPath = findRscriptBinary(runtimeDir)
+	binPath := m.runtimeBinaryPath(runtimeID, runtimeDir)
+	if req.JSON != nil {
+		if _, installed := readRuntimeManifest(runtimeDir); !installed || !filepath.IsAbs(binPath) {
+			binPath = ""
+		}
 	}
 	if binPath == "" {
 		name := "Python"
@@ -157,7 +167,7 @@ func (m *RuntimeManager) runSubprocess(ctx context.Context, runtimeID string, re
 		}
 		return ScriptResult{
 			Lang:      runtimeID,
-			Error:     fmt.Sprintf("%s runtime is not installed in Edzet", name),
+			Error:     fmt.Sprintf("%s runtime is not installed. Install it in Settings -> Runtimes.", name),
 			RuntimeMs: time.Since(start).Milliseconds(),
 		}
 	}
@@ -173,26 +183,28 @@ func (m *RuntimeManager) runSubprocess(ctx context.Context, runtimeID string, re
 	}
 	defer os.RemoveAll(tempWork)
 
-	var cmdBin string
 	var cmdArgs []string
 	var cmdEnv []string
 	if runtimeID == RuntimePython {
-		cmdBin, cmdArgs, cmdEnv = BuildPythonExecSpec(runtimeDir, tempWork)
+		_, cmdArgs, cmdEnv = BuildPythonExecSpec(runtimeDir, tempWork)
 	} else {
-		cmdBin, cmdArgs, cmdEnv = BuildRExecSpec(runtimeDir, tempWork)
+		_, cmdArgs, cmdEnv = BuildRExecSpec(runtimeDir, tempWork)
 		if err := os.WriteFile(filepath.Join(tempWork, "runner.R"), []byte(rBridgeScript), 0600); err != nil {
 			return ScriptResult{Lang: runtimeID, Error: err.Error(), RuntimeMs: time.Since(start).Milliseconds()}
 		}
 	}
 
 	timeout := m.scriptTimeout
+	if deadline, ok := ctx.Deadline(); ok && req.JSON != nil {
+		timeout = max(time.Nanosecond, time.Until(deadline))
+	}
 	if timeout <= 0 {
 		timeout = defaultScriptTimeout
 	}
 	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	cmd := exec.CommandContext(runCtx, cmdBin, cmdArgs...)
+	cmd := exec.CommandContext(runCtx, binPath, cmdArgs...)
 	cmd.Dir = tempWork
 	cmd.Env = cmdEnv
 	cmd.Stdin = bytes.NewReader(payload)
@@ -222,7 +234,7 @@ func (m *RuntimeManager) runSubprocess(ctx context.Context, runtimeID string, re
 	}
 	if runErr != nil {
 		if len(bytes.TrimSpace(stdoutBuf.buf.Bytes())) > 0 {
-			if parsed, ok := parseScriptWireResponse(runtimeID, stdoutBuf.buf.Bytes()); ok {
+			if parsed, ok := parseScriptWireResponse(runtimeID, stdoutBuf.buf.Bytes(), req.JSON != nil); ok {
 				parsed.RuntimeMs = elapsed
 				return parsed
 			}
@@ -238,7 +250,7 @@ func (m *RuntimeManager) runSubprocess(ctx context.Context, runtimeID string, re
 		}
 	}
 
-	res, ok := parseScriptWireResponse(runtimeID, stdoutBuf.buf.Bytes())
+	res, ok := parseScriptWireResponse(runtimeID, stdoutBuf.buf.Bytes(), req.JSON != nil)
 	if !ok {
 		return ScriptResult{
 			Lang:      runtimeID,
@@ -250,7 +262,7 @@ func (m *RuntimeManager) runSubprocess(ctx context.Context, runtimeID string, re
 	return res
 }
 
-func parseScriptWireResponse(lang string, raw []byte) (ScriptResult, bool) {
+func parseScriptWireResponse(lang string, raw []byte, structured bool) (ScriptResult, bool) {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 {
 		return ScriptResult{}, false
@@ -269,6 +281,9 @@ func parseScriptWireResponse(lang string, raw []byte) (ScriptResult, bool) {
 			Error:  errMsg,
 			Stdout: wire.Stdout,
 		}, true
+	}
+	if structured && wire.Matrix == nil {
+		return ScriptResult{Lang: lang, JSONValue: wire.Value, Stdout: wire.Stdout}, true
 	}
 	if wire.Matrix != nil {
 		res := NativeToScriptResult(lang, wire.Matrix)
@@ -382,6 +397,8 @@ def main():
         raise KeyError(f"xl reference not found: {ref}")
 
     ns = {"args": args, "xl": xl}
+    if payload.get("structured"):
+        ns["input"] = payload.get("input")
     for idx, val in enumerate(args):
         ns[f"arg{idx + 1}"] = val
 
@@ -402,7 +419,10 @@ def main():
                 else:
                     exec(compile(tree, "<edzet>", "exec"), ns, ns)
                     res = ns.get("result", None)
-        resp = normalize_output(res)
+        if payload.get("structured") and isinstance(res, (dict, list, tuple)):
+            resp = {"ok": True, "value": res}
+        else:
+            resp = normalize_output(res)
         resp["stdout"] = out_buf.getvalue()
     except Exception as exc:
         resp = {"ok": False, "error": f"{type(exc).__name__}: {exc}", "stdout": out_buf.getvalue()}
@@ -462,7 +482,7 @@ edzet_from_json <- function(txt) {
     if (ch == '"') return(parse_str())
     if (ch == "{") {
       pos <<- pos + 1L
-      obj <- list()
+      obj <- structure(list(), names = character())
       skip_ws()
       if (pos <= n && chars[pos] == "}") { pos <<- pos + 1L; return(obj) }
       repeat {
@@ -471,7 +491,7 @@ edzet_from_json <- function(txt) {
         skip_ws()
         if (chars[pos] != ":") stop("expected :")
         pos <<- pos + 1L
-        obj[[k]] <- parse_val()
+        obj[k] <- list(parse_val())
         skip_ws()
         if (pos <= n && chars[pos] == ",") { pos <<- pos + 1L; next }
         if (pos <= n && chars[pos] == "}") { pos <<- pos + 1L; break }
@@ -485,7 +505,7 @@ edzet_from_json <- function(txt) {
       skip_ws()
       if (pos <= n && chars[pos] == "]") { pos <<- pos + 1L; return(arr) }
       repeat {
-        arr[[length(arr) + 1L]] <- parse_val()
+        arr[length(arr) + 1L] <- list(parse_val())
         skip_ws()
         if (pos <= n && chars[pos] == ",") { pos <<- pos + 1L; next }
         if (pos <= n && chars[pos] == "]") { pos <<- pos + 1L; break }
@@ -624,7 +644,9 @@ raw_args <- if (!is.null(payload$args)) payload$args else list()
 xl_raw <- if (!is.null(payload$xl)) payload$xl else list()
 
 env <- new.env(parent = globalenv())
-sargs <- lapply(raw_args, edzet_simplify_arg)
+structured <- isTRUE(payload$structured)
+if (structured) env$input <- payload$input
+sargs <- if (structured) raw_args else lapply(raw_args, edzet_simplify_arg)
 env$args <- sargs
 for (i in seq_along(sargs)) {
   assign(paste0("arg", i), sargs[[i]], envir = env)
@@ -650,7 +672,9 @@ resp <- tryCatch({
   if (is.null(val) && exists("result", envir = env, inherits = FALSE)) {
     val <- get("result", envir = env, inherits = FALSE)
   }
-  out <- edzet_normalize_out(val)
+  out <- if (structured && is.list(val) && !is.data.frame(val)) {
+    list(ok = TRUE, value = val)
+  } else edzet_normalize_out(val)
   out$stdout <- paste(captured, collapse = "\n")
   out
 }, error = function(e) {

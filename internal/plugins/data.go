@@ -185,6 +185,10 @@ func cleanDataPath(raw string, quota DataQuota, allowRoot bool) (string, error) 
 		}
 	}
 	segments := strings.Split(raw, "/")
+	// Only api.db may operate on SQLite files and their journals.
+	if strings.EqualFold(segments[0], "db") {
+		return "", invalid("the db folder is reserved for plugin databases")
+	}
 	if quota.MaxPathDepth > 0 && len(segments) > quota.MaxPathDepth {
 		return "", invalid("the data path is nested too deeply")
 	}
@@ -334,6 +338,9 @@ func (j *jail) measure() {
 		if err != nil || name == "." {
 			return nil
 		}
+		if strings.EqualFold(name, "db") && entry.IsDir() {
+			return fs.SkipDir
+		}
 		if isDataTemp(entry.Name()) && !entry.IsDir() {
 			stale = append(stale, name)
 			return nil
@@ -472,6 +479,9 @@ func (d *DataStore) List(session *PluginSession, scope, raw string, recursive bo
 	err = fs.WalkDir(j.root.FS(), rel, func(name string, entry fs.DirEntry, err error) error {
 		if err != nil || name == rel {
 			return nil
+		}
+		if strings.EqualFold(name, "db") && entry.IsDir() {
+			return fs.SkipDir
 		}
 		if entry.Type()&fs.ModeSymlink != 0 || isDataTemp(entry.Name()) {
 			return nil

@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
@@ -21,20 +22,20 @@ func TestGoScriptInterpreterFeaturesAndSpill(t *testing.T) {
 	wb := NewWorkbook("Sheet1", false)
 	s := wb.Sheets[0]
 	s.Cells = map[string]string{
-		"A1": "9",
-		"A2": "10",
-		"A3": "20",
-		"A4": "30",
-		"A5": "40",
-		"B1": `=GO("math.Sqrt(arg1) + 1", A1)`,
-		"B2": `=GO("sum(xl(""A2:A5""))")`,
-		"B3": `=GO("total := 0.0; for _, v := range args[0] { total += v }; return total", A2:A5)`,
-		"B4": `=GO("strings.ToUpper(strings.TrimSpace(arg1))", "  edzet  ")`,
-		"B5": `=GO("xs := []any{30, 10, 20}; sort.Float64s(xs); return stats.Median(xs)")`,
-		"B6": `=GO("n, err := strconv.Atoi(""42""); if err != nil { return -1 }; return n * 2")`,
-		"B7": `=GO("regexp.ReplaceAllString(""\\d+"", ""item-123-end"", ""X"")")`,
-		"B8": `=GO("m := map[string]any{""k"": 7}; raw, _ := json.Marshal(m); out, _ := json.Unmarshal(raw); return out[""k""]")`,
-		"B9": `=GO("fn := func(x float64) float64 { return x * x }; return fn(6)")`,
+		"A1":  "9",
+		"A2":  "10",
+		"A3":  "20",
+		"A4":  "30",
+		"A5":  "40",
+		"B1":  `=GO("math.Sqrt(arg1) + 1", A1)`,
+		"B2":  `=GO("sum(xl(""A2:A5""))")`,
+		"B3":  `=GO("total := 0.0; for _, v := range args[0] { total += v }; return total", A2:A5)`,
+		"B4":  `=GO("strings.ToUpper(strings.TrimSpace(arg1))", "  edzet  ")`,
+		"B5":  `=GO("xs := []any{30, 10, 20}; sort.Float64s(xs); return stats.Median(xs)")`,
+		"B6":  `=GO("n, err := strconv.Atoi(""42""); if err != nil { return -1 }; return n * 2")`,
+		"B7":  `=GO("regexp.ReplaceAllString(""\\d+"", ""item-123-end"", ""X"")")`,
+		"B8":  `=GO("m := map[string]any{""k"": 7}; raw, _ := json.Marshal(m); out, _ := json.Unmarshal(raw); return out[""k""]")`,
+		"B9":  `=GO("fn := func(x float64) float64 { return x * x }; return fn(6)")`,
 		"B10": `=GO("switch arg1 { case 9: return ""nine""; default: return ""other"" }", A1)`,
 		// 2D matrix dynamic array spill
 		"D1": `=GO("[][]any{{1, 2}, {3, 4}}")`,
@@ -477,9 +478,9 @@ func envToMap(env []string) map[string]string {
 
 func TestScriptXlfnRoundTripAndFingerprintParity(t *testing.T) {
 	for expr, want := range map[string]string{
-		`GO("1+1")`:        `_xlfn.GO("1+1")`,
-		`PYTHON("1+1",A1)`: `_xlfn.PYTHON("1+1",A1)`,
-		`PY("1+1",A1:A3)`:  `_xlfn.PY("1+1",A1:A3)`,
+		`GO("1+1")`:         `_xlfn.GO("1+1")`,
+		`PYTHON("1+1",A1)`:  `_xlfn.PYTHON("1+1",A1)`,
+		`PY("1+1",A1:A3)`:   `_xlfn.PY("1+1",A1:A3)`,
 		`R("sum(arg1)",A1)`: `_xlfn.R("sum(arg1)",A1)`,
 	} {
 		if got := addXlfnPrefixes(expr); got != want {
@@ -496,5 +497,55 @@ func TestScriptXlfnRoundTripAndFingerprintParity(t *testing.T) {
 	fp := ScriptFingerprint("go", `math.Sqrt(arg1) + 1`, []ScriptArg{{Scalar: &v9}}, nil)
 	if fp != wantFP {
 		t.Fatalf("fingerprint = %q, want %q", fp, wantFP)
+	}
+}
+
+// Echo the wire payload through real managed processes. Neither executable is
+// looked up in PATH, and the result must survive without scalar conversion.
+func TestStructuredScriptProtocol(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("synthetic managed runtimes use shell scripts")
+	}
+	for lang, name := range map[string]string{RuntimePython: "python3", RuntimeR: "Rscript"} {
+		t.Run(lang, func(t *testing.T) {
+			manager := NewRuntimeManager(RuntimeManagerOptions{RootDir: t.TempDir()})
+			dir := manager.RuntimeDir(lang)
+			bin := filepath.Join(dir, "bin", name)
+			if err := os.MkdirAll(filepath.Dir(bin), 0700); err != nil {
+				t.Fatal(err)
+			}
+			const echo = `#!/bin/sh
+printf '{"ok":true,"value":'
+/bin/cat
+printf '}'`
+			if err := os.WriteFile(bin, []byte(echo), 0700); err != nil {
+				t.Fatal(err)
+			}
+			input := map[string]any{"nested": []any{3.5, true, nil, "އ"}}
+			args := []any{nil, input, false}
+			req := ScriptRequest{Lang: lang, Code: "input", JSON: &ScriptBindings{Input: input, Args: args}}
+			run := manager.ScriptRunner(t.Context())
+			if res := run(req); !strings.Contains(res.Error, "not installed") {
+				t.Fatal("ran unmanaged binary without a manifest", res)
+			}
+			if err := writeRuntimeManifest(dir, runtimeManifest{RuntimeID: lang}); err != nil {
+				t.Fatal(err)
+			}
+			res := run(req)
+			wire, ok := res.JSONValue.(map[string]any)
+			if res.Error != "" || !ok || wire["structured"] != true || wire["code"] != req.Code || !reflect.DeepEqual(wire["input"], input) || !reflect.DeepEqual(wire["args"], args) {
+				t.Fatalf("structured request did not round-trip: %+v", res)
+			}
+			outside := filepath.Join(t.TempDir(), name)
+			if err := os.Rename(bin, outside); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(outside, bin); err != nil {
+				t.Fatal(err)
+			}
+			if res := run(req); !strings.Contains(res.Error, "not installed") {
+				t.Fatal("ran interpreter outside the managed installation", res)
+			}
+		})
 	}
 }

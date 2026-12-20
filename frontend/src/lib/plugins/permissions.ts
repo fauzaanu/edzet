@@ -4,6 +4,7 @@
 export const CANONICAL_PERMISSIONS = [
   'editor:read', 'editor:write', 'workspace:read', 'workspace:write', 'media:read', 'media:write',
   'ai:tools', 'ai:hooks', 'ui:css', 'ui:chrome', 'storage', 'network', 'ai:provider', 'voice:provider',
+  'database', 'runtime:go', 'runtime:python', 'runtime:r',
 ] as const
 
 export type PluginPermission = (typeof CANONICAL_PERMISSIONS)[number]
@@ -47,6 +48,10 @@ const grants: Record<string, string[]> = {
     'search.registerProvider',
     // Tabs and pages sit beside Docs, Slides and Sheets, never in place of them.
     'ui.registerWorkspaceTab', 'ui.registerPage', 'ui.activateTab', 'ui.registerSettingsTab'],
+  database: ['db.query', 'db.exec', 'db.transaction', 'db.migrate', 'db.info', 'db.close'],
+  'runtime:go': ['runtime.runGo'],
+  'runtime:python': ['runtime.runPython'],
+  'runtime:r': ['runtime.runR'],
   storage: ['storage.get', 'storage.set', 'storage.patch', 'storage.delete', 'storage.reset',
     'settings.get', 'settings.getAll', 'settings.set', 'settings.onChange',
     'secrets.get', 'secrets.set', 'secrets.delete', 'secrets.has', 'secrets.keys',
@@ -87,3 +92,13 @@ export const AI_PROVIDER_TRUST = 'Acts as an AI provider. Receives your chat and
 /** The trust dialog's line for a plugin that declares "voice:provider". */
 export const VOICE_PROVIDER_TRUST =
   'Acts as a voice input provider. Receives microphone audio only while you are actively dictating with it selected.'
+
+/** Shared by the trust dialog and Plugins Studio's permission badges. */
+export const DATABASE_RUNTIME_TRUST = {
+  database: 'Use this plugin’s isolated SQLite databases. Edzet’s core database stays private.',
+  'runtime:go': 'Run Go scripts and tools in Edzet’s built-in sandboxed interpreter.',
+  'runtime:python': 'Run Python scripts in an isolated runtime managed by Edzet.',
+  'runtime:r': 'Run R scripts in an isolated runtime managed by Edzet.',
+} as const
+
+export const RUNTIME_PERMISSIONS = ['runtime:go', 'runtime:python', 'runtime:r'] as const

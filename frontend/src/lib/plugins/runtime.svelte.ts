@@ -29,7 +29,7 @@ import {
 import { applyExportBefore, setUnknownHookSink } from './hooks'
 import { keybindings } from './keybindings'
 import { JobScheduler, type RunningJob } from './jobs'
-import { hookPermission, METHOD_PERMISSIONS, permissionError, type PluginPermission } from './permissions'
+import { hookPermission, METHOD_PERMISSIONS, permissionError, RUNTIME_PERMISSIONS, type PluginPermission } from './permissions'
 import {
   maxProvidersPerPlugin, PROVIDER_CALL_EVENT, PROVIDER_CANCEL_EVENT, ProviderCalls, registeredProvider,
   type ProviderCallEvent, type RegisteredProvider,
@@ -49,6 +49,7 @@ import type {
   DocumentViewHandle, ExportContent, ExportFormatDefinition, ExportOutput, EdzetPluginAPI, ImporterDefinition,
   InlineActionContext, InlineActionDefinition, InputRule, MastheadButton, MessageActionDefinition, ModalDefinition,
   NetRequestOptions, NetResponse, NetServerSentEvent, NetStreamHandle, NetStreamOptions, OAuthOptions, OAuthResult,
+  PluginDBOptions, PluginDBStatement, PluginDBMigration, PluginScriptRequest,
   PluginWebSocket, PanelDefinition, PanelHandle, PluginCommand, PluginEditorAPI, PluginFileEditorRegistration, PluginModule, PublisherDefinition, QuickPickItem,
   CreditBalanceDefinition, QuickPickOptions, SelectionAction, SettingsScope, SidebarBadge, SlashCommand, StatusItemDefinition, StatusItemHandle,
   IndexedDocument, IndexFilter, JobContext, JobRunContext, SearchDocumentsOptions, SearchProvider, SearchProviderMatch, VaultTask, VisibilityContext, When,
@@ -868,7 +869,7 @@ class PluginRuntime {
       if (!wanted) return
       for (const instance of [...this.instances.values()]) {
         const plugin = wanted.get(instance.id)
-        if (plugin?.revision !== instance.revision || (vaultChanged && plugin.fileFormats?.length)) {
+        if (plugin?.revision !== instance.revision || (vaultChanged && (plugin.fileFormats?.length || plugin.vaultScope === 'vault'))) {
           await this.unload(instance.id, false)
         }
       }
@@ -2373,6 +2374,9 @@ class PluginRuntime {
           if (!instance.active || (instance.deactivating && !savesState)) throw new Error('Plugin ' + id + ' is not active.')
           const needed = method === 'hooks.addAction' || method === 'hooks.addFilter'
             ? hookPermission(args[0] as string) : METHOD_PERMISSIONS[method]
+          if (method === 'runtime.status' && !RUNTIME_PERMISSIONS.some(p => granted.has(p))) {
+            throw new Error('Plugin ' + id + ' needs a runtime permission to use api.runtime.status.')
+          }
           if (needed) this.requirePermission(id, granted, needed, method)
         }
         methods[name] = call.constructor.name === 'AsyncFunction'
@@ -3129,6 +3133,20 @@ class PluginRuntime {
           instance.settingsListeners.add(requireFunction(listener, 'onChange'))
           return this.track(instance, () => { instance.settingsListeners.delete(listener) })
         },
+      },
+      db: {
+        query: async (sql: string, params: unknown[] = [], opts: PluginDBOptions = {}) => pluginHost.DBQuery(token, { sql, params }, opts),
+        exec: async (sql: string, params: unknown[] = [], opts: PluginDBOptions = {}) => pluginHost.DBExec(token, { sql, params }, opts),
+        transaction: async (statements: PluginDBStatement[], opts: PluginDBOptions = {}) => pluginHost.DBTransaction(token, statements, opts),
+        migrate: async (migrations: PluginDBMigration[], opts: PluginDBOptions = {}) => pluginHost.DBMigrate(token, migrations, opts),
+        info: async (opts: PluginDBOptions = {}) => pluginHost.DBInfo(token, opts),
+        close: async (opts: PluginDBOptions = {}) => pluginHost.DBClose(token, opts),
+      },
+      runtime: {
+        status: async () => pluginHost.RuntimeStatus(token),
+        runGo: async (req: PluginScriptRequest) => pluginHost.RunScript(token, 'go', req),
+        runPython: async (req: PluginScriptRequest) => pluginHost.RunScript(token, 'python', req),
+        runR: async (req: PluginScriptRequest) => pluginHost.RunScript(token, 'r', req),
       },
       data: {
         readText: async (path: string, options?: { scope?: DataScope }) =>

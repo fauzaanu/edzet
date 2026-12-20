@@ -41,7 +41,7 @@ var (
 	cssTokenNamePattern = regexp.MustCompile(`^--[a-zA-Z0-9_-]{1,64}$`)
 )
 
-// canonicalPermissionsList defines the 14 canonical plugin capability strings.
+// canonicalPermissionsList defines the canonical plugin capability strings.
 var canonicalPermissionsList = []string{
 	"editor:read",
 	"editor:write",
@@ -57,6 +57,10 @@ var canonicalPermissionsList = []string{
 	"ui:chrome",
 	"storage",
 	"network",
+	"database",
+	"runtime:go",
+	"runtime:python",
+	"runtime:r",
 }
 
 var canonicalPermissionsSet = func() map[string]bool {
@@ -114,9 +118,10 @@ var validHeadlessHandlers = map[string]bool{
 	"data_read":   true,
 	// A sandboxed WebAssembly module of the plugin. See wasm_runner.go.
 	"wasm": true,
+	"go":   true,
 }
 
-// CanonicalPermissions returns a copy of the 14 canonical plugin permissions.
+// CanonicalPermissions returns a copy of the canonical plugin permissions.
 func CanonicalPermissions() []string {
 	return slices.Clone(canonicalPermissionsList)
 }
@@ -217,6 +222,8 @@ type HeadlessToolSpec struct {
 	Template    string         `json:"template,omitempty"`
 	// WasmModule is the .wasm file of a "wasm" handler, inside the plugin folder.
 	WasmModule string `json:"wasmModule,omitempty"`
+	// File names the packaged script for a Go tool.
+	File string `json:"file,omitempty"`
 }
 
 // Manifest is the validated content of edzet-plugin.json.
@@ -693,6 +700,12 @@ func (m *Manifest) validateHeadlessTools() error {
 		}
 		t.WasmModule = strings.TrimSpace(t.WasmModule)
 		switch {
+		case t.Handler == "go" && !HasPermission(m.Permissions, "runtime:go"):
+			return invalid("headlessTools %q needs the runtime:go permission", t.Name)
+		case t.Handler == "go" && (!validAssetPath(t.File) || !hasExtension(t.File, ".go")):
+			return invalid("headlessTools %q needs file, a .go file inside the plugin", t.Name)
+		case t.Handler != "go" && t.File != "":
+			return invalid("headlessTools %q sets file without the go handler", t.Name)
 		case t.Handler != "wasm" && t.WasmModule != "":
 			return invalid("headlessTools %q sets wasmModule without the wasm handler", t.Name)
 		case t.Handler == "wasm" && (!validAssetPath(t.WasmModule) || !hasExtension(t.WasmModule, ".wasm")):

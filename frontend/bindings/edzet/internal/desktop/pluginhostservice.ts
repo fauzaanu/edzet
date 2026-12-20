@@ -47,6 +47,34 @@ export function CreateVaultFile(token: string, id: string, name: string, base64:
     return $Call.ByID(3005623480, token, id, name, base64);
 }
 
+export function DBClose(token: string, opts: plugins$0.DBOptions): $CancellablePromise<void> {
+    return $Call.ByID(848247136, token, opts);
+}
+
+export function DBExec(token: string, stmt: plugins$0.DBStatement, opts: plugins$0.DBOptions): $CancellablePromise<plugins$0.DBExecResult> {
+    return $Call.ByID(367892245, token, stmt, opts);
+}
+
+export function DBInfo(token: string, opts: plugins$0.DBOptions): $CancellablePromise<plugins$0.DBInfo> {
+    return $Call.ByID(3304565632, token, opts);
+}
+
+export function DBMigrate(token: string, migrations: plugins$0.DBMigration[] | null, opts: plugins$0.DBOptions): $CancellablePromise<plugins$0.DBMigrateResult> {
+    return $Call.ByID(2736665313, token, migrations, opts);
+}
+
+/**
+ * The capability gate protects the transport. DatabaseStore and RunScript
+ * resolve the session and check the manifest grant for every operation.
+ */
+export function DBQuery(token: string, stmt: plugins$0.DBStatement, opts: plugins$0.DBOptions): $CancellablePromise<plugins$0.DBQueryResult> {
+    return $Call.ByID(987687576, token, stmt, opts);
+}
+
+export function DBTransaction(token: string, statements: plugins$0.DBStatement[] | null, opts: plugins$0.DBOptions): $CancellablePromise<plugins$0.DBTransactionResult> {
+    return $Call.ByID(2213718708, token, statements, opts);
+}
+
 export function DataList(token: string, scope: string, dir: string, recursive: boolean): $CancellablePromise<plugins$0.DataEntry[] | null> {
     return $Call.ByID(1868195842, token, scope, dir, recursive);
 }
@@ -247,6 +275,14 @@ export function RegisterFileFormat(token: string, id: string): $CancellablePromi
 
 export function ResetSettings(token: string, scope: string): $CancellablePromise<void> {
     return $Call.ByID(2616377252, token, scope);
+}
+
+export function RunScript(token: string, lang: string, req: plugins$0.ScriptRequest): $CancellablePromise<plugins$0.ScriptResult> {
+    return $Call.ByID(1774860632, token, lang, req);
+}
+
+export function RuntimeStatus(token: string): $CancellablePromise<plugins$0.RuntimeStatus> {
+    return $Call.ByID(2187567488, token);
 }
 
 export function SaveVaultFile(token: string, id: string, name: string, base64: string, expectedRevision: string): $CancellablePromise<app$0.PluginVaultFile> {

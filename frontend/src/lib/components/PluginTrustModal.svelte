@@ -2,7 +2,7 @@
   // The consent step before a third-party plugin is installed, added or
   // enabled: what it can do once it runs, and what Edzet never lets it do.
   import { Ban, Check, ShieldAlert } from '@lucide/svelte'
-  import { AI_PROVIDER_TRUST, VOICE_PROVIDER_TRUST } from '../plugins/permissions'
+  import { AI_PROVIDER_TRUST, DATABASE_RUNTIME_TRUST, VOICE_PROVIDER_TRUST } from '../plugins/permissions'
   import Modal from './Modal.svelte'
 
   export type TrustAction = 'install' | 'add' | 'enable'
@@ -28,21 +28,26 @@
   const confirms: Record<TrustAction, string> = { install: 'Trust & Install', add: 'Trust & Add', enable: 'Trust & Enable' }
 
   const network = $derived(!permissions.length || permissions.includes('network'))
+  const managedScripts = $derived(permissions.includes('runtime:python') || permissions.includes('runtime:r'))
   const allowed = $derived([
     'Read and change documents, folders and media in the vault you have open, as far as its permissions go.',
     'Keep files in its own private plugin folder.',
     network ? 'Make outbound web requests to any service on the internet.'
       : 'Make outbound web requests, if it later declares the network permission.',
     'Add its own tabs, panels, views and settings to Edzet.',
+    ...Object.entries(DATABASE_RUNTIME_TRUST).filter(([key]) => permissions.includes(key)).map(([, text]) => text),
     ...(permissions.includes('ai:provider') ? [AI_PROVIDER_TRUST] : []),
     ...(permissions.includes('voice:provider') ? [VOICE_PROVIDER_TRUST] : []),
   ])
-  const blocked = [
+  const blocked = $derived(managedScripts ? [
+    'Starting Edzet AI Chat or inline AI through the plugin API on its own.',
+    'Using the plugin database API to open other databases.',
+  ] : [
     'Files on your computer outside the open vault and its own plugin folder.',
     'Terminal commands and other programs on your computer.',
     'Starting Edzet AI Chat or your AI CLIs (Codex, Claude Code, Antigravity) on its own.',
     'Local web servers that accept incoming connections, and other plugins’ private data and secrets.',
-  ]
+  ])
   const lead = $derived(action === 'install'
     ? 'Edzet did not write or check this plugin. Install it only if you trust where it comes from.'
     : action === 'add'
@@ -68,6 +73,10 @@
         {/each}
       </ul>
     </section>
+
+    {#if managedScripts}
+      <p class="lead"><ShieldAlert size={16} strokeWidth={1.75} aria-hidden="true" /><span>Scripts in managed runtimes run with your operating system permissions. They can access files, use the network and start programs.</span></p>
+    {/if}
 
     <section class="blocked" aria-labelledby="trust-blocked">
       <h3 id="trust-blocked">What Edzet strictly blocks</h3>
