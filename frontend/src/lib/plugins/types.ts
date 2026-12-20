@@ -241,7 +241,78 @@ export interface Keymap {
   handleKeydown(event: KeyboardEvent, context: KeymapContext): boolean
 }
 
+/** A standalone vault file format declared in edzet-plugin.json. */
+export interface FileFormatSpec {
+  id: string
+  label: string
+  /** One to eight suffixes, normalized by Edzet, including the leading dot. */
+  extensions: string[]
+  /** Defaults to the first extension. */
+  defaultExtension?: string
+  /** Defaults to UTF-8 text. */
+  binary?: boolean
+  icon?: string
+  description?: string
+}
+
+export interface PluginFileSaveResult {
+  revision: string
+  size: number
+  modTime: string
+}
+
+/** Scoped to this mount. Reads return copies of the loaded revision. Writes
+ * are atomic and reject stale revisions, even when expectedRevision is omitted.
+ * A rejected write leaves the previous revision and the draft intact. */
+export interface PluginFileHandle {
+  /** Slash-separated, relative to the open vault. */
+  readonly path: string
+  readonly name: string
+  readonly extension: string
+  readonly formatId: string
+  readonly binary: boolean
+  readonly revision: string
+  readBytes(): Promise<Uint8Array>
+  readText(): Promise<string>
+  writeBytes(bytes: Uint8Array, expectedRevision?: string): Promise<PluginFileSaveResult>
+  writeText(text: string, expectedRevision?: string): Promise<PluginFileSaveResult>
+}
+
+export interface PluginFileEditorContext {
+  readonly file: PluginFileHandle
+  readonly signal: AbortSignal
+  /** Call on every edit, including edits made during a pending save. */
+  setDirty(dirty: boolean): void
+  /** Runs the same save as Cmd/Ctrl+S. False keeps the editor open for recovery. */
+  requestSave(): Promise<boolean>
+  /** A different revision was observed on disk. The draft stays put until reload. */
+  onExternalChange(cb: (revision: string) => void): Dispose
+}
+
+export interface PluginFileEditorInstance {
+  /** Preferred. Edzet writes these exact bytes and can recover a copy on unload. */
+  serialize?(): Promise<string | Uint8Array> | string | Uint8Array
+  /** Alternative to serialize. Await a file.write* call before returning. */
+  save?(): Promise<void> | void
+  /** Called on explicit reload. Without it the host remounts the editor. */
+  reload?(bytes: Uint8Array, revision: string): Promise<void> | void
+  dispose?(): void
+}
+
+export interface PluginFileEditorRegistration {
+  /** Called before creation. The default is an empty file. */
+  createInitialContent?(ctx: { path: string; name: string; extension: string; formatId: string; binary: boolean }):
+    Promise<string | Uint8Array> | string | Uint8Array
+  /** Own the central canvas, including input and scrolling, until signal aborts. */
+  mount(container: HTMLElement, ctx: PluginFileEditorContext):
+    Promise<PluginFileEditorInstance | void> | PluginFileEditorInstance | void
+}
+
 export interface PluginEditorAPI {
+  /** Bind one declared fileFormats id. Requires ui:chrome and workspace:read.
+   * Creation and saving also require workspace:write. The first editor to claim
+   * a suffix keeps it. Conflicts appear in Plugins Studio. Dispose to unregister. */
+  registerFileFormatEditor(formatId: string, handler: PluginFileEditorRegistration): Dispose
   /** The body of the open document, or an empty string. */
   getContent(): string
   /** Replaces the body of the open document. Returns false if nothing is open or editing is paused. */

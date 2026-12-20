@@ -9,6 +9,7 @@ import {
   netStream, onPluginsChanged, onPluginToolCall, pluginHost, PluginNetError, pluginService, setSafeMode,
   type NetWireRequest, type PluginInfo, type PluginToolCall, type SafeModeStatus, type SettingField,
 } from '../api/plugins'
+import { fileEditors } from './fileEditors.svelte'
 import { DocumentKind, library, record, RevisionSource, workspace, type Document } from '../api/workspace'
 import { writing } from '../api/writing'
 import { commands as builtinSlashCommands } from '../editor/commands'
@@ -48,7 +49,7 @@ import type {
   DocumentViewHandle, ExportContent, ExportFormatDefinition, ExportOutput, EdzetPluginAPI, ImporterDefinition,
   InlineActionContext, InlineActionDefinition, InputRule, MastheadButton, MessageActionDefinition, ModalDefinition,
   NetRequestOptions, NetResponse, NetServerSentEvent, NetStreamHandle, NetStreamOptions, OAuthOptions, OAuthResult,
-  PluginWebSocket, PanelDefinition, PanelHandle, PluginCommand, PluginEditorAPI, PluginModule, PublisherDefinition, QuickPickItem,
+  PluginWebSocket, PanelDefinition, PanelHandle, PluginCommand, PluginEditorAPI, PluginFileEditorRegistration, PluginModule, PublisherDefinition, QuickPickItem,
   CreditBalanceDefinition, QuickPickOptions, SelectionAction, SettingsScope, SidebarBadge, SlashCommand, StatusItemDefinition, StatusItemHandle,
   IndexedDocument, IndexFilter, JobContext, JobRunContext, SearchDocumentsOptions, SearchProvider, SearchProviderMatch, VaultTask, VisibilityContext, When,
   SettingsTabContext, SettingsTabDefinition, VoiceProviderDefinition, VoiceState, WorkspacePageDefinition, WorkspacePageHandle, WorkspaceTabDefinition, WorkspaceTabHandle,
@@ -816,7 +817,7 @@ class PluginRuntime {
       // A reload without a plugin id asks for every enabled plugin to load afresh.
       if (change.operation === 'reload' && !change.pluginId) return this.reloadingAll ? undefined : void this.reloadAll()
       if (change.operation === 'safe_mode') void this.refreshSafeMode()
-      void this.sync().then(() => {
+      void this.sync(change.operation === 'vault').then(() => {
         if (!change.pluginId || !this.list.some(plugin => plugin.id === change.pluginId)) return
         // A plugin written or changed over MCP waits for the user, so say that it did.
         if (change.operation === 'create') this.toast(change.pluginId, 'New plugin added. Review it in Plugins.')
@@ -861,12 +862,15 @@ class PluginRuntime {
   }
 
   /** Brings the loaded plugins in line with the registry. */
-  sync() {
+  sync(vaultChanged = false) {
     return this.enqueue(async () => {
       const wanted = await this.refresh()
       if (!wanted) return
       for (const instance of [...this.instances.values()]) {
-        if (wanted.get(instance.id)?.revision !== instance.revision) await this.unload(instance.id, false)
+        const plugin = wanted.get(instance.id)
+        if (plugin?.revision !== instance.revision || (vaultChanged && plugin.fileFormats?.length)) {
+          await this.unload(instance.id, false)
+        }
       }
       const toLoad: PluginInfo[] = []
       for (const plugin of wanted.values()) {
@@ -1199,6 +1203,7 @@ class PluginRuntime {
   private async unload(id: string, refreshTheme = true) {
     const instance = this.instances.get(id)
     if (!instance) return
+    if (fileEditors.active?.owner?.pluginId === id) await fileEditors.active.suspend()
     this.instances.delete(id)
     // Storage and settings stay usable inside deactivate() so a plugin can save its state.
     instance.deactivating = true
@@ -2610,6 +2615,10 @@ class PluginRuntime {
         deleteMeta: async (name: string, options?: { documentId?: string }) => writeMeta({ [requireKey(name)]: null }, options),
       },
       editor: {
+        registerFileFormatEditor: (formatId: string, handler: PluginFileEditorRegistration) => {
+          this.requirePermission(id, new Set(plugin.permissions ?? []), 'workspace:read', 'editor.registerFileFormatEditor')
+          return this.track(instance, fileEditors.register(plugin, token, formatId, handler, error => this.note(id, error)))
+        },
         getContent: () => content(),
         setContent: (text: string) => setContent(text),
         getSelection: () => selection(),

@@ -3,6 +3,7 @@ import { t } from '../i18n.svelte'
 import { errorMessage } from '../api/errors'
 import { library, listTree, onWorkspaceChanged, workspace, type Document, type Folder, type FolderCard, type OpenFolder, type Template, type WorkspaceChangedEvent } from '../api/workspace'
 import { writing } from '../api/writing'
+import { fileEditors, type PluginVaultFile } from '../plugins/fileEditors.svelte'
 import { hooks, pluginDocument } from '../plugins/core.svelte'
 import { dispatchVaultDeltas } from '../plugins/hooks'
 import { batchScope, createChangeBatcher, fullScope, isFullScope, mergeVersions, replaceFolderDocuments, unionScope, type ChangeBatch, type RefreshScope } from './changeBatch'
@@ -415,6 +416,28 @@ class Workspace {
     } finally {
       this.switching = false
     }
+  }
+
+  async selectPluginFile(file: PluginVaultFile) {
+    if (this.switching) return
+    this.switching = true
+    try {
+      const current = fileEditors.active
+      if (current?.file.path !== file.path || current.project !== this.projectId ||
+          current.file.pluginId !== file.pluginId || current.file.formatId !== file.formatId) {
+        if (current) {
+          // Keep the native close guard armed across a change of file editors.
+          if (!await current.save() || fileEditors.active !== current || current.dirty) return
+        } else {
+          if (!await editor.open(null)) return
+          await workspace.SetPluginFileOpen(true)
+        }
+        fileEditors.select(file)
+      }
+      workspaceMode.set('documents')
+    } catch (cause) {
+      this.error = errorMessage(cause)
+    } finally { this.switching = false }
   }
 
   async selectDocument(id: string | null, accept?: (document: Document) => boolean) {

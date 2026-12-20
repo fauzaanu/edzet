@@ -76,6 +76,19 @@ export interface DocumentKindSpec {
 }
 
 /**
+ * FileFormatSpec describes a plugin-owned file, independent of Markdown documents.
+ */
+export interface FileFormatSpec {
+    "id": string;
+    "label": string;
+    "extensions": string[] | null;
+    "defaultExtension": string;
+    "binary"?: boolean;
+    "icon"?: string;
+    "description"?: string;
+}
+
+/**
  * HeadlessToolSpec declares a plugin tool that can execute in Go without a desktop webview.
  */
 export interface HeadlessToolSpec {
@@ -147,6 +160,7 @@ export interface Plugin {
     "permissions": string[] | null;
     "dependencies"?: string[] | null;
     "settingsSchema"?: SettingField[] | null;
+    "fileFormats"?: FileFormatSpec[] | null;
     "documentKinds"?: DocumentKindSpec[] | null;
     "theme"?: ThemeSpec | null;
     "decks"?: DeckPacksSpec | null;

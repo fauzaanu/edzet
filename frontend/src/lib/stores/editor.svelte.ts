@@ -1,3 +1,4 @@
+import { fileEditors } from '../plugins/fileEditors.svelte'
 import { errorCode, errorMessage } from '../api/errors'
 import { type Draft, readDraft, writing } from '../api/writing'
 import { DocumentDirection, DocumentKind, RevisionSource, type Document, type RevisionSummary } from '../api/workspace'
@@ -112,13 +113,14 @@ class Editor {
   }
 
   async open(id: string | null, accept?: (document: Document) => boolean) {
-    if ((this.draft?.document.id ?? null) === id) return true
+    if (!fileEditors.active && (this.draft?.document.id ?? null) === id) return true
     if (!await this.flush()) return false
     if (id && hooks.hasAction('document:beforeOpen')) await this.beforeOpen(id)
     const draft = id ? await readDraft(id) : null
     if (!await this.flush()) return false
     // A remote request can expire or lose its project during either save or the read.
     if (accept && (!draft || !accept(draft.document))) return false
+    fileEditors.close()
     const previous = this.draft?.document
     this.load(draft)
     this.revisions = []
@@ -321,6 +323,7 @@ class Editor {
   private external: (() => Promise<boolean>) | null = null
 
   flush(): Promise<boolean> {
+    if (fileEditors.active) return fileEditors.active.save()
     const external = this.external
     if (external) return external().then(saved => saved && this.flushDraft())
     return this.flushDraft()

@@ -24,7 +24,7 @@ Read them with `edzet_read_plugin_file` (`path: "index.js"`). They use only the 
 - Skill-only: `moodboard-designer`, `writing-styles`, `dhivehi-thaana`, `plugin-builder`, `workspace-organizer`, `writing-assistant` (empty `activate`, `skills/<name>/SKILL.md`).
 
 ## Never possible
-- Other file types in the Files sidebar: it lists Docs, Slides and Sheets only. Keep a plugin's own files in `api.data` and show them in its own tab, panel or view.
+- Claiming core extensions or accessing arbitrary paths. Keep private artifacts in `api.data`.
 - Host file paths, symlinks, `..`, another plugin's data or secrets, raw SQL.
 - Listening on a port or accepting inbound requests. Network is outbound only and rate limited.
 - Spawning processes or shell commands.
@@ -36,6 +36,7 @@ Read them with `edzet_read_plugin_file` (`path: "index.js"`). They use only the 
 - `kind`: `extension` | `theme`
 - `settingsSchema[]`: `{key,label,type,description,default,min,max,placeholder,options:[{label,value}]}`; types `string|boolean|number|select|color|multiline|secret` (`secret` is stored with `api.secrets`)
 - `documentKinds[]` (Document subtypes, still `.edzet` Markdown): `{id,label,icon,defaultTemplate,frontmatterDefaults,preferredView}`
+- `fileFormats[]` (standalone vault files, 16 MiB max) accepts `{id,label,extensions,defaultExtension?,binary?,icon?,description?}`. Bind with `api.editor.registerFileFormatEditor(id, {createInitialContent?, mount(container,ctx)})` using `ui:chrome`, `workspace:read` and `workspace:write` for creation and saving. Use `ctx.file.readText()` or `readBytes()`, mark edits with `ctx.setDirty(true)` and return `{serialize, reload?, dispose?}`. Honor `ctx.signal`. Edzet checks disk revisions and writes raw bytes.
 - `theme`: `{label,tokens,lightTokens,darkTokens,fonts}`
 - `decks`: `{themes?,layouts?,starters?}` — declarative JSON-only slide design packs (`decks/themes/*.json`, `decks/layouts/*.json`, `decks/starters/*.json`). Auto-discovered from `decks/{themes,layouts,starters}/`, namespaced as `plugin:<id>:<stem>`, zero extra permissions, no CSS, code or remote URLs.
 - `skills/<name>/SKILL.md`: Agent Skills shipped by the plugin. Optional frontmatter `metadata: { edzet-default-for: "presentation" }` (works for any document kind or plugin `documentKind`) turns the skill on by default for chats on that kind.

@@ -78,6 +78,7 @@ func WirePlugins(workspace *app.Workspace, pluginManager *plugins.Manager, skill
 	workspace.SetOnVaultChange(pluginManager.SetActiveVault)
 	workspace.SetPluginPacks(pluginManager.PluginTemplates)
 	workspace.SetPluginDocumentKinds(pluginManager.ListDocumentKinds)
+	workspace.SetPluginFileFormats(pluginManager.VaultFormats)
 	if openVault := workspace.OpenVaultPath(); openVault != "" {
 		pluginManager.SetActiveVault(openVault)
 	}

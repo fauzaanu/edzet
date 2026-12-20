@@ -40,7 +40,7 @@ const grants: Record<string, string[]> = {
   'ui:chrome': ['ui.registerMastheadButton', 'ui.registerPanel', 'ui.registerDocumentView', 'ui.registerSelectionAction',
     'ui.registerExportFormat', 'ui.registerStatusItem', 'ui.registerCreditBalance', 'ui.registerContextMenuItem', 'ui.registerSidebarBadge',
     'ui.openModal', 'ui.confirm', 'ui.showQuickPick', 'ui.notify', 'commands.registerSlashCommand',
-    'commands.registerCommand', 'editor.registerBlockRenderer',
+    'commands.registerCommand', 'editor.registerFileFormatEditor', 'editor.registerBlockRenderer',
     // What a plugin draws in the page: live blocks, hover cards, margin marks, folds and inline widgets.
     'editor.registerBlockProcessor', 'editor.registerHoverProvider', 'editor.registerGutterProvider',
     'editor.registerFoldProvider', 'editor.registerInlineWidget', 'io.registerImporter', 'io.registerPublisher',

@@ -150,6 +150,7 @@
   import { DocumentKind, ExportFormat, library, record, workspace, type Document, type Folder, type FolderCard, type ProjectCounts } from '../api/workspace'
   import { hooks, pluginDocument } from '../plugins/core.svelte'
   import { plugins, type ContextMenuEntry, type ExportFormatEntry, type DocumentKindInfo, type ImporterEntry } from '../plugins/runtime.svelte'
+  import { fileEditors, type FileEditorEntry, type PluginVaultFile } from '../plugins/fileEditors.svelte'
   import { resolvePluginIcon } from '../plugins/icons'
   import { contextMenu, type MenuAction, type MenuEntry } from '../stores/contextMenu.svelte'
   import { onChatChanged } from '../api/chat'
@@ -314,7 +315,9 @@
     })
   })
   const sources = $derived(studio.importSources.filter(item => !needle || matches(item.name)))
-  const resultCount = $derived(titleResults.length + textResults.length + sources.length)
+  const customFiles = $derived(fileEditors.files.filter(file => matches(file.name)))
+  const writableFormats = $derived(fileEditors.entries.filter(entry => entry.writable))
+  const resultCount = $derived(titleResults.length + textResults.length + sources.length + customFiles.length)
 
   $effect(() => {
     const text = query.trim()
@@ -521,6 +524,77 @@
     : subtypes.map(info => ({ label: 'New ' + info.spec.label, icon: resolvePluginIcon(info.spec.icon, 'FileText') as MenuAction['icon'],
       disabled: !ready, run: () => createOfKind(info, parent) }))
 
+  let fileRename = $state.raw<PluginVaultFile>()
+  let fileDialog = $state.raw<{ file: PluginVaultFile; action: 'Move' | 'Delete' }>()
+  const parentPath = (file: PluginVaultFile) => file.path.slice(0, -file.name.length)
+  // A folder containing only plugin files has no Markdown index entry.
+  const fileFolders = $derived([...new Set([
+    ...studio.folders.map(folder => folder.name),
+    ...fileEditors.files.map(file => parentPath(file).slice(0, -1)).filter(Boolean),
+  ])].filter(name => !name.startsWith('.') && name.toLowerCase() !== 'assets'))
+  const stem = (file: PluginVaultFile) => file.name.slice(0, -file.extension.length)
+
+  async function pickFile(file: PluginVaultFile) {
+    onselectitem?.()
+    managingFolders = false
+    await studio.selectPluginFile(file)
+  }
+
+  async function renameFile(file: PluginVaultFile) {
+    fileRename = file
+    await tick()
+    renameInput?.focus()
+    renameInput?.select()
+  }
+
+  async function createFile(entry: FileEditorEntry, folder = '') {
+    const extension = entry.spec.defaultExtension ?? entry.spec.extensions[0]
+    const parent = folder ? folder + '/' : ''
+    query = ''
+    let created: PluginVaultFile | undefined
+    await run(async () => {
+      const names = fileEditors.files.filter(file => parentPath(file) === parent && file.extension.toLowerCase() === extension).map(stem)
+      const file = await entry.create(parent + uniqueName(t('untitled'), names) + extension)
+      await fileEditors.refresh()
+      await pickFile(file)
+      created = file
+    })
+    if (created) await renameFile(created)
+  }
+
+  async function changeFile(file: PluginVaultFile, to?: string) {
+    await run(async () => {
+      const entry = fileEditors.find(file)
+      if (!entry?.writable) throw new Error('Enable the file editor to change this file.')
+      const current = fileEditors.active?.file.path === file.path && fileEditors.active.project === studio.projectId ? fileEditors.active : null
+      const source = current?.file ?? file
+      if (to) {
+        const moved = await entry.move(source, to)
+        if (current && fileEditors.active === current && !current.dirty) fileEditors.select(moved)
+      } else {
+        await entry.remove(source)
+        if (current && fileEditors.active === current && !current.dirty) fileEditors.close()
+      }
+      fileDialog = undefined
+      await fileEditors.refresh()
+    })
+  }
+
+  function fileMenu(event: MouseEvent, file: PluginVaultFile) {
+    error = ''
+    const disabled = busy || studio.switching || !fileEditors.find(file)?.writable
+    openMenu(event, file.path, [
+      { label: 'Open', icon: FolderOpen, run: () => pickFile(file) },
+      { label: t('rename'), icon: Pencil, disabled, run: () => renameFile(file) },
+      { label: 'Move to…', icon: FolderInput, disabled, run: () => {
+        destination = parentPath(file)
+        fileDialog = { file, action: 'Move' }
+      } },
+      'divider',
+      { label: t('delete'), icon: Trash2, danger: true, disabled, run: () => { fileDialog = { file, action: 'Delete' } } },
+    ])
+  }
+
   async function beginRename(item: NonNullable<typeof renaming>) {
     if (busy) return
     managingFolders = item.type === 'folder'
@@ -533,6 +607,16 @@
   }
 
   function finishRename(value: string, cancel = false) {
+    if (fileRename) {
+      const file = fileRename
+      fileRename = undefined
+      const name = value.trim()
+      if (!cancel && name && name !== stem(file)) {
+        if (/[\\/:]/.test(name)) error = 'Use a file name without path separators.'
+        else void changeFile(file, parentPath(file) + name + file.extension)
+      }
+      return
+    }
     const item = renaming
     if (!item) return
     renaming = null
@@ -951,6 +1035,8 @@
     openMenu(event, folder.id, [
       { label: newLabel, icon: FilePlus, disabled: busy, run: () => createInTree(modeItem, folder.id) },
       ...subtypeRows(folder.id),
+      ...writableFormats.map(entry => ({ label: 'New ' + entry.spec.label, disabled: busy,
+        icon: resolvePluginIcon(entry.spec.icon, 'File') as MenuAction['icon'], run: () => createFile(entry, folder.name) })),
       ...(folderDocs.length > 0 ? [{
         label: 'Add folder to Canvas…',
         icon: VectorSquare,
@@ -1008,7 +1094,7 @@
 
   const nameOf = (card: FolderCard) => card.name || card.path
   /** The active card counts the live tree; the others report their last directory listing. */
-  const countOf = (card: FolderCard) => card.active ? studio.documents.length : card.documents
+  const countOf = (card: FolderCard) => card.active ? studio.documents.length + fileEditors.files.length : card.documents
   const countLabel = (count: number) => count === 1 ? '1 file' : count + ' files'
 
   function switchTo(card: FolderCard) {
@@ -1142,6 +1228,31 @@
   </li>
 {/snippet}
 
+{#snippet customRows(onlyCurrent = false)}
+  {#each customFiles as file (file.path)}
+    {@const active = !viewActive && !workspaceMode.pluginTab && fileEditors.active?.file.path === file.path && fileEditors.active.project === studio.projectId}
+    {@const entry = fileEditors.find(file)}
+    {@const spec = entry?.spec ?? plugins.list.find(p => p.id === file.pluginId)?.fileFormats?.find(f => f.id === file.formatId)}
+    {@const Icon = resolvePluginIcon(spec?.icon, 'File')}
+    {#if !onlyCurrent || active || fileRename?.path === file.path}
+      <li class="ft-row file-card" class:current={active} class:menu-open={menuTarget === file.path}
+        oncontextmenu={event => fileMenu(event, file)}>
+        {#if fileRename?.path === file.path}
+          {@render inlineRename(stem(file))}
+        {:else}
+          <button class="ft-item" type="button" title={file.path + ' · ' + (spec?.label ?? file.formatId) + ' · ' + file.pluginId}
+            aria-current={active ? 'page' : undefined} onclick={() => void pickFile(file)}
+            ondblclick={() => { if (entry?.writable) void renameFile(file) }}>
+            <span class="type-icon"><Icon size={15} strokeWidth={1.75} aria-hidden="true" /></span>
+            <bdi class="ft-label" dir="auto">{@render marked(stem(file))}</bdi>
+            <span class="file-ext">{file.extension}</span>
+          </button>
+        {/if}
+      </li>
+    {/if}
+  {/each}
+{/snippet}
+
 {#snippet importRows()}
   {#each sources as source (source.key)}
     {@const dot = source.name.lastIndexOf('.')}
@@ -1210,11 +1321,13 @@
     {@render documents(files.working)}
     {#if focused}
       {@render documents(currentFiles)}
+      {@render customRows(true)}
       <li><button class="show-all" type="button" onclick={() => { view.focus = false; saveFileView(view) }}>
         <ChevronDown size={14} />Show all files
       </button></li>
     {:else}
       {@render documents(files.remaining)}
+      {@render customRows()}
       {@render importRows()}
     {/if}
 
@@ -1230,8 +1343,9 @@
       {@const count = countOf(card)}
       {@const summary = projectSummary(count, counts[card.projectId ?? ''], card.active ? liveCounts : undefined)}
       {@const details = summaryTypes.flatMap(([key, Icon, label]) => {
-        const value = summary[key]
-        return value ? [{ key, Icon, value, title: value + ' ' + label + (value === 1 ? '' : 's') }] : []
+        const value = key === 'files' && card.active ? fileEditors.files.length : summary[key]
+        const name = key === 'files' && card.active ? 'plugin file' : label
+        return value ? [{ key, Icon, value, title: value + ' ' + name + (value === 1 ? '' : 's') }] : []
       })}
       {@const description = card.missing ? t('folderMissing') : card.active && view.summary && details.length
         ? details.map(item => item.title).join(', ') : countLabel(count)}
@@ -1311,6 +1425,13 @@
                         <button class="ft-menu-row" type="button" onclick={() => { close(); void inCard(card, () => createInTree('design')) }}>
                           <PenTool size={15} strokeWidth={1.75} /><span>Design</span>
                         </button>
+                        {#each writableFormats as entry (entry.key)}
+                          {@const FormatIcon = resolvePluginIcon(entry.spec.icon, 'File')}
+                          <button class="ft-menu-row" type="button" title={entry.spec.label + ' · ' + entry.spec.extensions.join(', ')}
+                            onclick={() => { close(); void inCard(card, () => createFile(entry)) }}>
+                            <FormatIcon size={15} strokeWidth={1.75} /><span class="ft-label" dir="auto">{entry.spec.label}</span>
+                          </button>
+                        {/each}
                         {#if browserFeature.enabled}
                           <button class="ft-menu-row" type="button" onclick={() => { close(); void inCard(card, () => createBrowserInTree(null)) }}>
                             <Globe size={15} strokeWidth={1.75} /><span>Browser</span>
@@ -1351,7 +1472,7 @@
         {#if card.active && studio.project}
           <FileListPane label={name + ' files'}>
             {@render tree()}
-            {#if !studio.documents.length && !sources.length}<p class="ft-empty">No files yet</p>{/if}
+            {#if !studio.documents.length && !sources.length && !customFiles.length}<p class="ft-empty">No files yet</p>{/if}
           </FileListPane>
         {/if}
       </li>
@@ -1361,10 +1482,11 @@
 
 {#snippet results()}
   <p class="result-count" role="status">{resultCount === 1 ? '1 result' : resultCount + ' results'}</p>
-  {#if titleResults.length}
+  {#if titleResults.length || customFiles.length}
     <p class="result-group" id="ft-group-titles">Titles</p>
     <ul class="ft-branch" aria-labelledby="ft-group-titles">
       {#each titleResults as document (document.id)}{@render fileCard(document, true)}{/each}
+      {@render customRows()}
     </ul>
   {/if}
   {#if textResults.length}
@@ -1428,7 +1550,7 @@
   {#if activeFile}
     <FileSaveStatus browser={isBrowserKind(activeFile.kind)} sheet={activeFile.kind === 'spreadsheet'} canvas={activeFile.kind === 'canvas' ? canvasStatus : undefined} {onreview} errorsOnly />
   {/if}
-  {#if error && !action}<p role="alert" class="error ft-error">{error}</p>{/if}
+  {#if error && !action && !fileDialog}<p role="alert" class="error ft-error">{error}</p>{/if}
 
   <!-- svelte-ignore a11y_no_static_element_interactions (Arrow-key navigation is delegated from the row buttons.) -->
   <div class="tree-scroll" class:searching={!!needle} class:split bind:this={treeRoot}
@@ -1462,6 +1584,35 @@
 {#if review && review.file.projectId === studio.projectId}
   <FileReview file={review.file} checks={review.checks}
     oncount={(file, count) => checked[file.id] = { version: file.version, count }} onclose={() => review = undefined} />
+{/if}
+
+{#if fileDialog}
+  {@const file = fileDialog.file}
+  <Modal title={fileDialog.action + ' file'} onclose={() => { if (!busy) fileDialog = undefined }}>
+    <p class="manage-target"><bdi>{file.path.slice(0, -file.extension.length)}</bdi>{file.extension}</p>
+    {#if fileDialog.action === 'Move'}
+      <label>{t('destinationFolder')}
+        <select dir="auto" bind:value={destination}>
+          <option value="">{t('workspaceRoot')}</option>
+          {#each fileFolders as folder (folder)}
+            <option value={folder + '/'}>{folder}</option>
+          {/each}
+        </select>
+      </label>
+    {:else}
+      <p>{t('confirmDelete')}</p>
+    {/if}
+    <div class="toolbar">
+      <button disabled={busy} onclick={() => { fileDialog = undefined }}>{t('cancel')}</button>
+      {#if fileDialog.action === 'Move'}
+        <button class="primary" disabled={busy || destination === parentPath(file)}
+          onclick={() => void changeFile(file, destination + file.name)}>{t('move')}</button>
+      {:else}
+        <button class="danger" disabled={busy} onclick={() => void changeFile(file)}>{t('delete')}</button>
+      {/if}
+    </div>
+    {#if error}<p role="alert" class="error">{error}</p>{/if}
+  </Modal>
 {/if}
 
 {#if action}
@@ -1879,6 +2030,15 @@
     line-height: 18px;
     font-variant-numeric: tabular-nums;
     text-align: center;
+  }
+  .file-ext {
+    flex: none;
+    margin-inline-start: auto;
+    max-inline-size: 45%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-size: var(--fs-11);
+    color: var(--muted);
   }
   .ft-row.source {
     --source-color: light-dark(#235db1, #92bfff);

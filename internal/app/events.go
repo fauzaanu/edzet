@@ -70,6 +70,8 @@ type Workspace struct {
 	onVaultChange func(vaultRoot string)
 	// pluginKinds and pluginTemplates supply read-only plugin-bundled contributions.
 	pluginKinds     func() []plugins.DocumentKindSpec
+	pluginFormats   func() ([]plugins.VaultFormat, error)
+	pluginRevisions map[vault.Meta]string
 	pluginTemplates func() []model.Template
 	// updater installs new releases. See updates.go.
 	updater     *updater.Updater

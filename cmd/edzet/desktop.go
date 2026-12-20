@@ -517,7 +517,24 @@ func runDesktop() error {
 	})
 	presentationService := desktop.NewPresentationService(coreGate, exports, saveExport, exportService)
 	desktop.AttachPresentationDeps(presentationService, domain, pluginManager)
+	workspaceService := desktop.NewWorkspaceService(coreGate, domain, appearance, func() (string, error) {
+		return desktopApp.Dialog.OpenFile().CanChooseFiles(false).CanChooseDirectories(true).
+			CanCreateDirectories(true).AttachToWindow(window).PromptForSingleSelection()
+	}, func(kind, pattern string) (string, error) {
+		return desktopApp.Dialog.OpenFile().CanChooseFiles(true).CanChooseDirectories(false).
+			AddFilter(kind, pattern).AttachToWindow(window).PromptForSingleSelection()
+	})
+	canClose := desktop.GuardPluginFileClose(workspaceService, func() {
+		desktopApp.Event.Emit("plugin-file:close")
+	}, func(quit bool) {
+		if quit {
+			desktopApp.Quit()
+		} else {
+			window.Close()
+		}
+	})
 	options := application.Options{
+		ShouldQuit:  func() bool { return canClose(true) },
 		Name:        "Edzet",
 		Description: "Dhivehi Writing Studio",
 		Icon:        appIcon,
@@ -528,13 +545,7 @@ func runDesktop() error {
 		OnShutdown:   closeWorkspace,
 		Services: []application.Service{
 			application.NewService(desktop.NewRemoteService(coreGate, phone)),
-			application.NewService(desktop.NewWorkspaceService(coreGate, domain, appearance, func() (string, error) {
-				return desktopApp.Dialog.OpenFile().CanChooseFiles(false).CanChooseDirectories(true).
-					CanCreateDirectories(true).AttachToWindow(window).PromptForSingleSelection()
-			}, func(kind, pattern string) (string, error) {
-				return desktopApp.Dialog.OpenFile().CanChooseFiles(true).CanChooseDirectories(false).
-					AddFilter(kind, pattern).AttachToWindow(window).PromptForSingleSelection()
-			})),
+			application.NewService(workspaceService),
 			application.NewService(desktop.NewAIService(coreGate, assistant, func() ([]string, error) {
 				return desktopApp.Dialog.OpenFile().CanChooseFiles(true).CanChooseDirectories(false).
 					AddFilter("Chat attachments", ai.ChatAttachmentFilter()).AttachToWindow(window).PromptForMultipleSelection()
@@ -621,6 +632,11 @@ func runDesktop() error {
 			}
 		})
 	}
+	window.RegisterHook(events.Common.WindowClosing, func(event *application.WindowEvent) {
+		if !canClose(false) {
+			event.Cancel()
+		}
+	})
 	phone.Restore(watchCtx)
 	go func() {
 		defer close(watchDone)

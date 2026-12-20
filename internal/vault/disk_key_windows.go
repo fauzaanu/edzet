@@ -5,6 +5,7 @@ package vault
 import (
 	"fmt"
 	"io/fs"
+	"os"
 	"syscall"
 )
 
@@ -21,4 +22,9 @@ func (d *Disk) fileKey(path string, _ fs.FileInfo) string {
 		return ""
 	}
 	return fmt.Sprintf("%d:%d", data.VolumeSerialNumber, uint64(data.FileIndexHigh)<<32|uint64(data.FileIndexLow))
+}
+
+func singleLink(file *os.File, _ fs.FileInfo) bool {
+	var data syscall.ByHandleFileInformation
+	return syscall.GetFileInformationByHandle(syscall.Handle(file.Fd()), &data) == nil && data.NumberOfLinks == 1
 }

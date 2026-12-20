@@ -84,6 +84,7 @@ var knownManifestKeys = map[string]bool{
 	"dependencies":    true,
 	"settingsSchema":  true,
 	"documentKinds":   true,
+	"fileFormats":     true,
 	"theme":           true,
 	"decks":           true,
 	"headlessTools":   true,
@@ -169,6 +170,17 @@ func settingScalar(value any) bool {
 	return false
 }
 
+// FileFormatSpec describes a plugin-owned file, independent of Markdown documents.
+type FileFormatSpec struct {
+	ID               string   `json:"id"`
+	Label            string   `json:"label"`
+	Extensions       []string `json:"extensions"`
+	DefaultExtension string   `json:"defaultExtension"`
+	Binary           bool     `json:"binary,omitempty"`
+	Icon             string   `json:"icon,omitempty"`
+	Description      string   `json:"description,omitempty"`
+}
+
 // DocumentKindSpec declares a custom document kind contributed by a plugin.
 type DocumentKindSpec struct {
 	ID                  string         `json:"id"`
@@ -224,6 +236,7 @@ type Manifest struct {
 	Permissions     []string           `json:"permissions,omitempty"`
 	Dependencies    []string           `json:"dependencies,omitempty"`
 	SettingsSchema  []SettingField     `json:"settingsSchema,omitempty"`
+	FileFormats     []FileFormatSpec   `json:"fileFormats,omitempty"`
 	DocumentKinds   []DocumentKindSpec `json:"documentKinds,omitempty"`
 	Theme           *ThemeSpec         `json:"theme,omitempty"`
 	Decks           *DeckPacksSpec     `json:"decks,omitempty"`
@@ -479,6 +492,9 @@ func (m *Manifest) normalize() error {
 		}
 	}
 	if err := m.validateSettingsSchema(); err != nil {
+		return err
+	}
+	if err := m.validateFileFormats(); err != nil {
 		return err
 	}
 	if err := m.validateDocumentKinds(); err != nil {

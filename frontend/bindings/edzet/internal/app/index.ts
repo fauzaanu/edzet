@@ -87,6 +87,8 @@ export type {
     MaskTargets,
     MediaCardPreview,
     MergeFieldConversion,
+    PluginFileContent,
+    PluginVaultFile,
     PresentationCardPreview,
     PreviewMailMergeRequest,
     RangeResult,

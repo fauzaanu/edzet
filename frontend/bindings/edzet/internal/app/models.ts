@@ -1074,6 +1074,26 @@ export interface MergeFieldConversion {
     "preserveSample"?: boolean;
 }
 
+export interface PluginFileContent {
+    "file": PluginVaultFile;
+    "base64": string;
+}
+
+/**
+ * Both paths are relative to the active vault. Host paths never cross this API.
+ */
+export interface PluginVaultFile {
+    "path": string;
+    "relativePath": string;
+    "name": string;
+    "extension": string;
+    "formatId": string;
+    "pluginId": string;
+    "size": number;
+    "modTime": string;
+    "revision": string;
+}
+
 /**
  * PresentationCardPreview renders a single cover or pinned slide from a deck.
  */

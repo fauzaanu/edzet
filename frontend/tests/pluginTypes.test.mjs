@@ -26,6 +26,8 @@ test('packages/plugin-types/index.d.ts is standalone and exports key interfaces'
     'PluginModule',
     'PluginPermission',
     'DocumentViewDefinition',
+    'FileFormatSpec', 'PluginFileHandle', 'PluginFileEditorContext', 'PluginFileEditorInstance',
+    'PluginFileEditorRegistration', 'PluginFileSaveResult',
     'InlineActionDefinition',
     'StatusItemDefinition',
     'ImporterDefinition',

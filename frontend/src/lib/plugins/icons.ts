@@ -3,7 +3,7 @@
 import {
   Puzzle, Sparkles, Palette, Type, Gauge, ListTree, Languages, Blocks, FolderKanban, PenLine,
   MessageSquareQuote, Presentation, Table, Table2, Sheet, ChartColumn, ChartLine, ChartPie, Image, Video,
-  Music, Film, Camera, FileText, File, Files, Folder, FolderOpen, Book, BookOpen, Bookmark, Calendar, Clock,
+  Music, Film, Camera, FileText, FileCode, File, Files, Folder, FolderOpen, Book, BookOpen, Bookmark, Calendar, Clock,
   Timer, Check, CheckCheck, ListChecks, List, ListOrdered, Hash, Heading, Quote, Code, Braces, Terminal,
   Database, Globe, Link, Share2, Send, Upload, Download, Printer, Save, Copy, Clipboard, Scissors, Pencil,
   Highlighter, Eraser, Brush, Wand, WandSparkles, Bot, Brain, Lightbulb, Zap, Star, Heart, Flag, Tag, Tags,
@@ -17,7 +17,7 @@ import {
 const icons = {
   Puzzle, Sparkles, Palette, Type, Gauge, ListTree, Languages, Blocks, FolderKanban, PenLine,
   MessageSquareQuote, Presentation, Table, Table2, Sheet, ChartColumn, ChartLine, ChartPie, Image, Video,
-  Music, Film, Camera, FileText, File, Files, Folder, FolderOpen, Book, BookOpen, Bookmark, Calendar, Clock,
+  Music, Film, Camera, FileText, FileCode, File, Files, Folder, FolderOpen, Book, BookOpen, Bookmark, Calendar, Clock,
   Timer, Check, CheckCheck, ListChecks, List, ListOrdered, Hash, Heading, Quote, Code, Braces, Terminal,
   Database, Globe, Link, Share2, Send, Upload, Download, Printer, Save, Copy, Clipboard, Scissors, Pencil,
   Highlighter, Eraser, Brush, Wand, WandSparkles, Bot, Brain, Lightbulb, Zap, Star, Heart, Flag, Tag, Tags,
