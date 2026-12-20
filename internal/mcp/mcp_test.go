@@ -191,7 +191,7 @@ func TestCatalogAuthAndOwnerProxy(t *testing.T) {
  list_canvases create_canvas get_canvas edit_canvas
  list_media import_media delete_media get_settings update_settings batch
  list_plugins enable_plugin disable_plugin get_plugin read_plugin_file create_plugin update_plugin_file reload_plugins
- list_plugin_tools call_plugin_tool
+ list_plugin_tools call_plugin_tool plugin_data-notebook__notebook_analyze_go
  list_skills read_skill read_skill_file create_skill update_skill delete_skill toggle_skill
  get_update_status check_updates
  lookup_dhivehi search_dhivehi_dictionary check_dhivehi`
@@ -216,6 +216,13 @@ func TestCatalogAuthAndOwnerProxy(t *testing.T) {
 		if got := successful(t, session, "get_workspace", "{}"); !reflect.DeepEqual(got, successful(t, httpSession, "get_workspace", "{}")) {
 			t.Fatal("workspace result differs")
 		}
+	}
+	var summary struct {
+		Result struct{ Count int }
+	}
+	args := `{"mode":"summarize_notebook","notebook":{"cells":[{"kind":"sql","source":"SELECT 1"}]}}`
+	if err := json.Unmarshal(successful(t, standaloneSession, "plugin_data-notebook__notebook_analyze_go", args), &summary); err != nil || summary.Result.Count != 1 {
+		t.Fatalf("standalone notebook analysis: %+v, %v", summary, err)
 	}
 	var standaloneWorkspaces page[model.Project]
 	if err := json.Unmarshal(successful(t, standaloneSession, "list_projects", "{}"), &standaloneWorkspaces); err != nil {
@@ -515,7 +522,7 @@ func TestPluginTools(t *testing.T) {
 	var listed page[plugins.Plugin]
 	// A new registry holds only the built-in plugins: Browser, HTML Design,
 	// OpenRouter, OpenRouter Voice, Whisper Voice and the skill plugins start enabled, the other starters disabled.
-	if err := json.Unmarshal(successful(t, session, "list_plugins", "{}"), &listed); err != nil || len(listed.Items) != 18 {
+	if err := json.Unmarshal(successful(t, session, "list_plugins", "{}"), &listed); err != nil || len(listed.Items) != 19 {
 		t.Fatalf("new registry: %+v, %v", listed, err)
 	}
 	for _, item := range listed.Items {
@@ -534,8 +541,8 @@ func TestPluginTools(t *testing.T) {
 	if _, err := manager.AddLocal(source); err != nil {
 		t.Fatal(err)
 	}
-	if err := json.Unmarshal(successful(t, session, "list_plugins", "{}"), &listed); err != nil || len(listed.Items) != 19 ||
-		listed.Items[18].ID != "word-count" || listed.Items[18].Source != plugins.SourceLocal || !listed.Items[18].Enabled {
+	if err := json.Unmarshal(successful(t, session, "list_plugins", "{}"), &listed); err != nil || len(listed.Items) != 20 ||
+		listed.Items[19].ID != "word-count" || listed.Items[19].Source != plugins.SourceLocal || !listed.Items[19].Enabled {
 		t.Fatalf("listed plugin: %+v, %v", listed, err)
 	}
 	var plugin plugins.Plugin
@@ -652,13 +659,13 @@ func TestPluginAuthoringTools(t *testing.T) {
 		t.Fatalf("enable after file review: %+v, %v", plugin, err)
 	}
 
-	// Plugin tools run in the webview: without it they are unavailable.
+	// The bundled analyzer runs without a webview. The added goal tool needs one.
 	if err := manager.SyncTools([]plugins.Tool{{PluginID: "word-goal", Name: "goal", Description: "Daily goal"}}); err != nil {
 		t.Fatal(err)
 	}
 	var tools page[plugins.Tool]
 	if err := json.Unmarshal(successful(t, session, "list_plugin_tools", "{}"), &tools); err != nil ||
-		len(tools.Items) != 1 || tools.Items[0].Name != "goal" {
+		len(tools.Items) != 2 || tools.Items[0].Name != "notebook_analyze_go" || tools.Items[1].Name != "goal" {
 		t.Fatalf("list tools: %+v, %v", tools, err)
 	}
 	failed("call_plugin_tool", `{"pluginId":"word-goal","name":"goal"}`, "unavailable")
@@ -675,7 +682,7 @@ func TestPluginAuthoringTools(t *testing.T) {
 	}
 	failed("call_plugin_tool", `{"pluginId":"word-goal","name":"missing"}`, "not_found")
 	successful(t, session, "disable_plugin", `{"id":"word-goal"}`)
-	if err := json.Unmarshal(successful(t, session, "list_plugin_tools", "{}"), &tools); err != nil || len(tools.Items) != 0 {
+	if err := json.Unmarshal(successful(t, session, "list_plugin_tools", "{}"), &tools); err != nil || len(tools.Items) != 1 || tools.Items[0].PluginID != "data-notebook" {
 		t.Fatalf("tools of a disabled plugin: %+v, %v", tools, err)
 	}
 	failed("call_plugin_tool", `{"pluginId":"word-goal","name":"goal"}`, "not_found")

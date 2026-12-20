@@ -9,13 +9,14 @@ An Edzet plugin is a folder containing `edzet-plugin.json` and a JS ES module (p
 No plugin can opt out of these 11 Go-enforced invariants (enforcement paths and limitations in [PLUGIN_SECURITY.md](PLUGIN_SECURITY.md)):
 1. **Files lists core formats and explicitly declared plugin files.** Private artifacts stay in `api.data`. 2. **Wails Core Capability Gate** (bound Go services answer Edzet's frontend only). 3. **Safe Mode** (pauses third-party plugins after 2 unhealthy starts or on demand; instant off toggle). 4. **Outbound-only, rate-limited `api.net`** (Go-relayed HTTP/SSE/WS; no listening ports). 5. **OS Keychain `api.secrets`** (per-plugin, redacted from logs/toasts/AI results, never in `plugins.json`/vaults). 6. **`os.Root`-confined `api.data`** (global & vault folders; symlinks/`..`/host/cross-plugin blocked). 7. **PKCE `api.oauth`** (S256 in system browser; Go owns loopback/`edzet://` callback). 8. **Read-only `api.index`** (no core SQL access, separate per-plugin `api.db`). 9. **Tracked `api.jobs`** (capped; stopped on unload). 10. **Additive UI only** (tabs after Docs/Slides/Sheets; `documentKinds` remain `.edzet` Markdown; yields to typing/IME/AI lock; clean teardown). 11. **No shell or automatic AI API**. Managed script permissions require trust in native code. See the runtime boundaries below.
 
-## Bundled plugins (18)
+## Bundled plugins (19)
 
-Edzet ships **18 bundled plugins**. The **13 enabled by default** include the nine default Agent Skills, `openrouter`, `openrouter-voice`, `whisper-voice` and `browser`. Five more are opt-in starters. Bundled plugins are read-only reference examples of the public API (inspect via Plugins Studio or `edzet_read_plugin_file`).
+Edzet ships **19 bundled plugins**. The **14 enabled by default** include the ten plugins that provide default Agent Skills, `openrouter`, `openrouter-voice`, `whisper-voice` and `browser`. Five more are opt-in starters. Bundled plugins are read-only reference examples of the public API (inspect via Plugins Studio or `edzet_read_plugin_file`).
 
 | Plugin | ID | Default | Adds |
 | --- | --- | --- | --- |
 | Browser | `browser` | Enabled | Embedded browser tab/pane (`default`, named persistent, ephemeral `incognito` profiles), zoom, find, Take Control/Hand Back, `Settings → Browser`, `edzet_browser_*` MCP tools. Disabling keeps runtime & profiles. |
+| Data Notebook | `data-notebook` | Enabled | Full-canvas `.edzet-nb` editor, vault SQLite workbench and CSV/JSON imports, offline Go charts, optional managed Python, `notebook_analyze_go` and `notebook_sql_query` tools, `data-notebook` skill. |
 | HTML Design | `html-design` | Enabled | HTML view & CSS editor, masthead toggle, Design inline action, designed HTML/PDF export base, `edzet_get_document_design`/`edzet_update_document_design` MCP tools, `document-designer` skill. Disabling keeps `html_css`. |
 | Slide Design | `slide-design` | Enabled | Declarative `decks/{themes,layouts,starters}/*.json` packs & `presentation-designer` skill (`edzet-default-for: "presentation"`). Disabling preserves core decks & `core:edzet`. |
 | Design Studio | `design-studio` | Enabled | `design-studio` skill for editable single-artboard graphics (0 permissions). |
@@ -33,6 +34,15 @@ Edzet ships **18 bundled plugins**. The **13 enabled by default** include the ni
 | Table of Contents | `toc-generator` | Opt-in | `/toc` and `generate_toc` tool. |
 | Editorial Theme | `editorial-theme` | Opt-in | Serif canvas style + publication CSS (`html:css` priority `5`). |
 | Read Aloud | `read-aloud` | Opt-in | Offline WASM Kokoro-82M v1.0 TTS: status item, player panel, commands (`Read Document`, `Read Selection`, `Pause / Resume`, `Stop Read Aloud`), sentence mark, settings page. English only (skips Thaana). |
+
+### Data Notebook
+
+Choose **Files → Add → Data Notebook** and **Run All** to try the four-cell quarterly review. Opening a notebook displays saved results without executing code. **Shift+Enter** runs one cell. **Cmd/Ctrl+S** saves source and outputs together as version 1 JSON. Use **Clear Outputs** before sharing a notebook containing private data. This leaves the database intact.
+
+- **SQLite Schema** lists tables, column types and row counts for Data Notebook's vault-scoped database. **Import CSV/JSON** creates a table named after the file, preserving existing tables. Use a CSV with unique headers or a JSON array of flat objects, up to 4 MiB, 100 columns and 10,000 rows. **Add query** inserts an editable SELECT. SQL cells support a batch of statements with a final query. The editor fetches up to 2,000 rows and displays 50 at a time. Sorting changes the view only.
+- Go and Python cells receive earlier outputs in `input.cells`, the previous output in `input.prev` and the most recent successful table in `input.table`. Return JSON, text, or an object with `table`, `kpis`, static `svg` or `json`. The starter passes ordered rows to the packaged helpers. Go reports sample statistics and charts the first 12 numeric rows. Python projects the next period from mean growth, using only the standard library.
+- Go and SQLite work offline immediately. Install Python in **Settings → Runtimes** when needed. Review code before running a notebook. Custom Python requires confirmation because native scripts can access files, processes and the network with your OS permissions. The plugin requests no network capability.
+- AI Chat can query the same isolated database using `notebook_sql_query` with one SQL statement and a `params` array for positional placeholders. The `notebook_analyze_go` tool accepts ordered `rows`, a numeric `column` and a `label` column, or a parsed `notebook` for a cell inventory. It also works in standalone `edzet mcp` without opening an editor.
 
 ### On-demand runtimes (Browser, Read Aloud, Whisper Voice)
 

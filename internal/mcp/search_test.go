@@ -313,7 +313,7 @@ func TestSearchModeReadOnlyDynamicPluginsAttachmentsAndSkills(t *testing.T) {
 
 	// 4. Skills MCP tools via Search Mode (list, create, read, read_skill_file, update, toggle, delete).
 	var listedSkills page[skills.Skill]
-	if err := json.Unmarshal(successful(t, rwSession, "call_tool", `{"name":"edzet_list_skills","arguments":{}}`), &listedSkills); err != nil || len(listedSkills.Items) != 9 {
+	if err := json.Unmarshal(successful(t, rwSession, "call_tool", `{"name":"edzet_list_skills","arguments":{}}`), &listedSkills); err != nil || len(listedSkills.Items) != 10 {
 		t.Fatalf("list_skills = %+v, %v", listedSkills, err)
 	}
 	var createdSkill skills.SkillDetail
@@ -424,6 +424,7 @@ func TestManyPluginToolsAreDiscoverableAndListed(t *testing.T) {
 		t.Fatal(err)
 	}
 	const count = 150
+	bundled := len(pm.AllTools())
 	list := make([]plugins.Tool, 0, count)
 	for i := range count {
 		desc := "Generic bridge tool"
@@ -440,7 +441,7 @@ func TestManyPluginToolsAreDiscoverableAndListed(t *testing.T) {
 	var listed struct {
 		Items []plugins.Tool `json:"items"`
 	}
-	if err := json.Unmarshal(successful(t, session, "call_tool", `{"name":"edzet_list_plugin_tools"}`), &listed); err != nil || len(listed.Items) != count {
+	if err := json.Unmarshal(successful(t, session, "call_tool", `{"name":"edzet_list_plugin_tools"}`), &listed); err != nil || len(listed.Items) != bundled+count {
 		t.Fatalf("list_plugin_tools: %v, %d items", err, len(listed.Items))
 	}
 	// A search by plugin id finds the plugin's tools and names the ones past the size budget.

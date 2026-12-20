@@ -1,0 +1,37 @@
+{
+  "apiVersion": 1,
+  "id": "data-notebook",
+  "name": "Data Notebook",
+  "version": "1.0.0",
+  "description": "Interactive reproducible notebooks powered by Go, SQLite, and Python.",
+  "author": "Edzet",
+  "icon": "NotebookPen",
+  "entry": "index.js",
+  "styles": ["styles.css"],
+  "permissions": ["ui:chrome", "ui:css", "workspace:read", "workspace:write", "database", "runtime:go", "runtime:python", "ai:tools"],
+  "fileFormats": [{
+    "id": "data-notebook",
+    "label": "Data Notebook",
+    "extensions": [".edzet-nb"],
+    "defaultExtension": ".edzet-nb",
+    "icon": "NotebookPen",
+    "binary": false,
+    "description": "Executable notebook with Markdown, SQL, Go, and Python cells"
+  }],
+  "headlessTools": [{
+    "name": "notebook_analyze_go",
+    "description": "Analyze a numeric column of ordered rows with offline Go, or count cells by kind and execution status in a supplied notebook. Never executes notebook code.",
+    "handler": "go",
+    "file": "runner.go",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "mode": { "type": "string", "enum": ["analyze_rows", "summarize_notebook"] },
+        "notebook": { "type": "object", "description": "Parsed .edzet-nb JSON with a cells array." },
+        "rows": { "type": "array", "items": { "type": "object" } },
+        "column": { "type": "string", "description": "Numeric column, defaults to Revenue." },
+        "label": { "type": "string", "description": "Label column, defaults to Quarter." }
+      }
+    }
+  }]
+}
