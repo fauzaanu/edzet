@@ -181,7 +181,7 @@
           </p>
         {:else if section === 'runtimes'}
           <SettingsHeading title="Runtimes" />
-          <ScriptRuntimesPanel onstatuschange={onruntimeschange} />
+          <ScriptRuntimesPanel bind:this={confirmationPanel} onstatuschange={onruntimeschange} />
         {:else if section === 'phone'}
           <SettingsHeading title="Phone" />
           <PhoneSettings bind:this={confirmationPanel} ondone={close} />

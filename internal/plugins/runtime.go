@@ -50,7 +50,7 @@ type RuntimeStatus struct {
 	R      RuntimeInfo `json:"r"`
 }
 
-// Return only the installed allowlisted library ids. Installation paths, host
+// Return only installed library IDs. Installation paths, host
 // platform and diagnostic details belong to the core settings screen.
 func (m *Manager) RuntimeStatus(token string, runtimes *spreadsheets.RuntimeManager) (RuntimeStatus, error) {
 	s, err := m.sessions.RequireRuntime(token)

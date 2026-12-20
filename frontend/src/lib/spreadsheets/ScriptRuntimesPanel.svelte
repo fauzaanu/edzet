@@ -1,15 +1,17 @@
 <script lang="ts">
   import { Download, LoaderCircle, RefreshCw, ShieldCheck, Trash2, X } from '@lucide/svelte'
   import { onMount, tick } from 'svelte'
-  import type { RuntimeStatus, ScriptRuntimeStatus } from '../../../bindings/edzet/internal/spreadsheets/models'
+  import type { LibraryStatus, RuntimeStatus, ScriptRuntimeStatus } from '../../../bindings/edzet/internal/spreadsheets/models'
   import { errorMessage } from '../api/errors'
   import {
     getScriptRuntimeStatus,
+    installCustomScriptLibrary,
     installScriptLibrary,
     installScriptRuntime,
     removeScriptLibrary,
     removeScriptRuntime,
   } from './api'
+  import { validateCustomLibrarySpec } from './customLibrary'
   import type { ScriptLanguage } from './formula'
 
   let {
@@ -30,6 +32,11 @@
   let highlighted = $state<string>('')
   let runtimesContainer = $state<HTMLDivElement>()
 
+  let drafts = $state<Record<string, string>>({})
+  let invalid = $state<Record<string, string>>({})
+  let review = $state<{ runtimeID: string; spec: string; failure: string }>()
+  let reviewBox = $state<HTMLDivElement>()
+  const busy = $derived(loading || !!busyKey)
   const runtimes = $derived<RuntimeStatus[]>(status?.runtimes ?? [])
 
   function formulaBadges(id: string): string[] {
@@ -60,15 +67,80 @@
     return { text: 'Not installed', tone: 'muted' }
   }
 
+  function updateStatus(next: ScriptRuntimeStatus) {
+    status = next
+    if (review && !next.runtimes?.some(rt => rt.id === review?.runtimeID && rt.ready)) review = undefined
+    onstatuschange?.(next)
+  }
+
+  function focusInput(runtimeID: string) {
+    void tick().then(() => {
+      const card = runtimesContainer?.querySelector<HTMLElement>(`[data-runtime-id="${CSS.escape(runtimeID)}"]`)
+      card?.querySelector('input')?.focus()
+      card?.querySelector('.custom-error')?.scrollIntoView({ block: 'nearest' })
+    })
+  }
+
+  // Single-line inputs silently join pasted lines before the input event.
+  function checkPaste(event: ClipboardEvent, runtimeID: string) {
+    if (/[\r\n]/.test(event.clipboardData?.getData('text/plain') ?? '')) {
+      event.preventDefault()
+      invalid[runtimeID] = 'Paste one package on a single line.'
+      focusInput(runtimeID)
+    }
+  }
+
+  async function reviewLibrary(event: SubmitEvent, runtimeID: string) {
+    event.preventDefault()
+    if (busy) return
+    const result = validateCustomLibrarySpec(runtimeID, drafts[runtimeID] ?? '')
+    if (result.spec === undefined) {
+      invalid[runtimeID] = result.error
+      focusInput(runtimeID)
+      return
+    }
+    invalid[runtimeID] = ''
+    review = { runtimeID, spec: result.spec, failure: '' }
+    await tick()
+    reviewBox?.focus({ preventScroll: true })
+    reviewBox?.scrollIntoView({ block: 'nearest' })
+  }
+
+  export function dismiss() {
+    if (!review || busy) return false
+    focusInput(review.runtimeID)
+    review = undefined
+    return true
+  }
+
+  async function approveLibrary() {
+    if (!review || busy) return
+    const request = review
+    const { runtimeID, spec } = request
+    busyKey = `custom:${runtimeID}`
+    error = ''
+    request.failure = ''
+    try {
+      updateStatus(await installCustomScriptLibrary(runtimeID, spec, true))
+      drafts[runtimeID] = ''
+      review = undefined
+      focusInput(runtimeID)
+    } catch (cause) {
+      request.failure = errorMessage(cause)
+      await tick()
+      reviewBox?.scrollIntoView({ block: 'nearest' })
+    } finally {
+      busyKey = ''
+    }
+  }
+
   async function refresh() {
     if (loading || busyKey) return
     loading = true
     error = ''
     lastAction = refresh
     try {
-      const next = await getScriptRuntimeStatus()
-      status = next
-      onstatuschange?.(next)
+      updateStatus(await getScriptRuntimeStatus())
     } catch (cause) {
       error = errorMessage(cause)
     } finally {
@@ -77,14 +149,12 @@
   }
 
   async function runAction(key: string, action: () => Promise<ScriptRuntimeStatus>) {
-    if (busyKey) return
+    if (busy) return
     busyKey = key
     error = ''
     lastAction = () => runAction(key, action)
     try {
-      const next = await action()
-      status = next
-      onstatuschange?.(next)
+      updateStatus(await action())
     } catch (cause) {
       error = errorMessage(cause)
     } finally {
@@ -127,14 +197,85 @@
   })
 </script>
 
+<svelte:window onkeydown={event => {
+  if (event.key === 'Escape' && !event.isComposing && !event.defaultPrevented &&
+    event.target instanceof Node && reviewBox?.contains(event.target) && dismiss()) event.preventDefault()
+}} />
+
+{#snippet libraryRows(rt: RuntimeStatus, items: LibraryStatus[], label: string)}
+  <ul class="library-list" aria-label={displayName(rt) + ' ' + label}>
+    {#each items as lib (lib.id)}
+      {@const installingLib = busyKey === `lib-install:${rt.id}:${lib.id}`}
+      {@const removingLib = busyKey === `lib-remove:${rt.id}:${lib.id}`}
+      <li class="library-row" data-library-id={lib.id}>
+        <div class="library-info">
+          <div class="library-title">
+            <strong>{lib.name}</strong>
+            {#if lib.custom}
+              <span class="approved-badge">User-approved</span>
+            {:else}
+              <span class="lib-version" dir="ltr">{lib.version}</span>
+              {#if lib.installed}<span class="lib-installed">Installed</span>{/if}
+            {/if}
+          </div>
+          <p class="library-desc">
+            {#if lib.custom}
+              {lib.source === 'pypi' ? 'PyPI' : 'CRAN'}
+              {#if lib.packageSpec && lib.packageSpec !== lib.name}
+                · <code dir="ltr" data-selectable>{lib.packageSpec}</code>
+              {/if}
+            {:else}
+              {lib.description}
+            {/if}
+          </p>
+        </div>
+        <div class="library-action">
+          {#if lib.installed}
+            <button
+              type="button"
+              class="ghost sm"
+              disabled={busy}
+              onclick={() => removeLibrary(rt.id, lib.id)}
+            >
+              {#if removingLib}
+                <LoaderCircle size={12} strokeWidth={1.75} class="spin" />
+                <span>Removing…</span>
+              {:else}
+                <span>Remove</span>
+              {/if}
+            </button>
+          {:else}
+            <button
+              type="button"
+              class="sm"
+              disabled={!rt.installed || !rt.ready || busy}
+              title={!rt.installed || !rt.ready
+                ? `Install the managed ${displayName(rt)} runtime first`
+                : `Install ${lib.name} ${lib.version}`}
+              onclick={() => installLibrary(rt.id, lib.id)}
+            >
+              {#if installingLib}
+                <LoaderCircle size={12} strokeWidth={1.75} class="spin" />
+                <span>Installing…</span>
+              {:else}
+                <span>Install</span>
+              {/if}
+            </button>
+          {/if}
+        </div>
+      </li>
+    {/each}
+  </ul>
+{/snippet}
+
 <div class="runtimes-body">
   <div class="security-note" role="note">
     <span class="note-icon" aria-hidden="true">
       <ShieldCheck size={15} strokeWidth={1.75} />
     </span>
-    <p>Edzet manages isolated runtimes in app storage and only allows installing these curated data libraries.</p>
+    <p>Edzet manages isolated runtimes in app storage. Install curated data libraries in one click, or explicitly approve additional PyPI and CRAN packages.</p>
     <button type="button" class="ghost icon sm" title="Refresh runtime status" aria-label="Refresh runtime status"
-      disabled={loading || !!busyKey} onclick={() => void refresh()}>
+      disabled={busy} onclick={() => void refresh()}>
       <RefreshCw size={14} strokeWidth={1.75} class={loading ? 'spin' : ''} />
     </button>
   </div>
@@ -144,7 +285,7 @@
       <p>{error}</p>
       <div class="error-actions">
         {#if lastAction}
-          <button type="button" class="sm" disabled={loading || !!busyKey} onclick={() => void lastAction?.()}>Retry</button>
+          <button type="button" class="sm" disabled={busy} onclick={() => void lastAction?.()}>Retry</button>
         {/if}
         <button type="button" class="ghost icon sm" aria-label="Dismiss error" title="Dismiss" onclick={() => { error = '' }}>
           <X size={13} strokeWidth={1.75} />
@@ -163,7 +304,10 @@
       {#each runtimes as rt (rt.id)}
         {@const badge = statusLabel(rt)}
         {@const libs = rt.libraries ?? []}
-        {@const installedCount = libs.filter(lib => lib.installed || lib.builtin).length}
+        {@const curated = libs.filter(lib => !lib.custom)}
+        {@const custom = libs.filter(lib => lib.custom)}
+        {@const python = rt.id === 'python'}
+        {@const installing = busyKey === `custom:${rt.id}`}
         <section
           class="runtime-card"
           class:highlighted={highlighted === rt.id}
@@ -190,7 +334,7 @@
                   <button
                     type="button"
                     class="danger sm"
-                    disabled={!!busyKey}
+                    disabled={busy}
                     onclick={() => removeRuntime(rt.id)}
                   >
                     {#if busyKey === `rt-remove:${rt.id}`}
@@ -205,7 +349,7 @@
                   <button
                     type="button"
                     class="primary sm"
-                    disabled={!!busyKey}
+                    disabled={busy}
                     onclick={() => installRuntime(rt.id)}
                   >
                     {#if busyKey === `rt-install:${rt.id}`}
@@ -242,61 +386,60 @@
           {:else}
             <div class="library-section">
               <div class="section-meta">
-                <span class="section-label">Allowlisted data libraries</span>
-                <span class="section-count">{installedCount} of {libs.length} installed</span>
+                <span class="section-label">Curated data libraries</span>
+                <span class="section-count">{curated.filter(lib => lib.installed).length} of {curated.length} installed</span>
               </div>
-              <ul class="library-list" aria-label={displayName(rt) + ' allowlisted data libraries'}>
-                {#each libs as lib (lib.id)}
-                  {@const installingLib = busyKey === `lib-install:${rt.id}:${lib.id}`}
-                  {@const removingLib = busyKey === `lib-remove:${rt.id}:${lib.id}`}
-                  <li class="library-row" data-library-id={lib.id}>
-                    <div class="library-info">
-                      <div class="library-title">
-                        <strong>{lib.name}</strong>
-                        <span class="lib-version" dir="ltr">{lib.version}</span>
-                        {#if lib.installed}
-                          <span class="lib-installed">Installed</span>
-                        {/if}
-                      </div>
-                      <p class="library-desc">{lib.description}</p>
-                    </div>
-                    <div class="library-action">
-                      {#if lib.installed}
-                        <button
-                          type="button"
-                          class="ghost sm"
-                          disabled={!!busyKey}
-                          onclick={() => removeLibrary(rt.id, lib.id)}
-                        >
-                          {#if removingLib}
-                            <LoaderCircle size={12} strokeWidth={1.75} class="spin" />
-                            <span>Removing…</span>
-                          {:else}
-                            <span>Remove</span>
-                          {/if}
-                        </button>
+              {@render libraryRows(rt, curated, 'curated data libraries')}
+            </div>
+            <div class="library-section">
+              <div class="section-meta">
+                <span class="section-label">Custom libraries</span>
+                <span class="section-count">{custom.length} installed</span>
+              </div>
+              {#if custom.length}
+                {@render libraryRows(rt, custom, 'custom libraries')}
+              {/if}
+              {#if !rt.installed || !rt.ready}
+                <p class="custom-hint">Install {displayName(rt)} first to add custom libraries</p>
+              {:else if review?.runtimeID === rt.id}
+                <div class="approval" role="group" tabindex="-1" aria-label="Review custom library" bind:this={reviewBox}
+                  aria-busy={installing}>
+                  <dl data-selectable>
+                    <dt>Package</dt><dd><code dir="ltr">{review.spec}</code></dd>
+                    <dt>Registry</dt><dd>{python ? 'PyPI (Python)' : 'CRAN (R)'}</dd>
+                    <dt>Target</dt><dd>{python ? 'Isolated Edzet Python virtual environment' : 'Isolated Edzet R library'}</dd>
+                  </dl>
+                  <p>Third-party packages are downloaded from {python ? 'PyPI' : 'CRAN'} and execute code inside Edzet's managed runtime. Only approve packages you trust.</p>
+                  {#if review.failure}
+                    <p class="custom-error" role="alert" data-selectable>{review.failure}</p>
+                  {/if}
+                  <div class="approval-actions">
+                    <button type="button" class="ghost sm" disabled={busy} onclick={dismiss}>Cancel</button>
+                    <button type="button" class="primary sm" disabled={busy} onclick={approveLibrary}>
+                      {#if installing}
+                        <LoaderCircle size={13} strokeWidth={1.75} class="spin" />
+                        <span role="status">Installing…</span>
+                      {:else if review.failure}
+                        Retry
                       {:else}
-                        <button
-                          type="button"
-                          class="sm"
-                          disabled={!rt.installed || !rt.ready || !!busyKey}
-                          title={!rt.installed || !rt.ready
-                            ? `Install the managed ${displayName(rt)} runtime first`
-                            : `Install ${lib.name} ${lib.version}`}
-                          onclick={() => installLibrary(rt.id, lib.id)}
-                        >
-                          {#if installingLib}
-                            <LoaderCircle size={12} strokeWidth={1.75} class="spin" />
-                            <span>Installing…</span>
-                          {:else}
-                            <span>Install</span>
-                          {/if}
-                        </button>
+                        Approve &amp; Install
                       {/if}
-                    </div>
-                  </li>
-                {/each}
-              </ul>
+                    </button>
+                  </div>
+                </div>
+              {:else}
+                <form class="custom-form" onsubmit={event => reviewLibrary(event, rt.id)}>
+                  <label>
+                    Add custom library
+                    <input type="text" dir="ltr" spellcheck="false" autocomplete="off" autocapitalize="off"
+                      placeholder={python ? 'e.g. matplotlib or requests==2.32.3' : 'e.g. ggplot2 or forecast'}
+                      bind:value={drafts[rt.id]} disabled={busy} aria-invalid={!!invalid[rt.id]}
+                      onpaste={event => checkPaste(event, rt.id)} oninput={() => { invalid[rt.id] = '' }} />
+                  </label>
+                  <button class="sm" type="submit" disabled={busy}>Review &amp; Approve</button>
+                </form>
+                {#if invalid[rt.id]}<p class="custom-error" role="alert">{invalid[rt.id]}</p>{/if}
+              {/if}
             </div>
           {/if}
         </section>
@@ -485,7 +628,7 @@
   }
   .section-count {
     font-size: var(--fs-11);
-    color: var(--quiet);
+    color: var(--muted);
     font-variant-numeric: tabular-nums;
   }
   .builtin-section, .library-section {
@@ -558,7 +701,7 @@
     font-family: var(--mono-font);
     font-size: var(--fs-11);
   }
-  .lib-installed {
+  .approved-badge, .lib-installed {
     padding: 0 6px;
     border-radius: var(--r-chip);
     background: var(--success-tint);
@@ -566,6 +709,62 @@
     font-size: var(--fs-11);
     font-weight: 600;
     line-height: 1.5;
+  }
+  .approved-badge {
+    background: var(--pill);
+    color: var(--muted);
+  }
+  .custom-hint, .custom-error, .approval p {
+    margin: 0;
+    font-size: var(--fs-12);
+    color: var(--muted);
+    overflow-wrap: anywhere;
+  }
+  .custom-form, .approval-actions {
+    display: flex;
+    align-items: flex-end;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .custom-form label {
+    display: flex;
+    flex: 1 1 270px;
+    flex-direction: column;
+    gap: 5px;
+    min-inline-size: 0;
+    font-size: var(--fs-12);
+    color: var(--ink);
+  }
+  .custom-form input {
+    padding-block: 3px;
+    min-block-size: var(--h-compact);
+    font-size: var(--fs-13);
+  }
+  .custom-form input::placeholder { color: var(--muted); }
+  .library-list + :is(.custom-form, .approval) { margin-block-start: 12px; }
+  .approval {
+    padding: 12px;
+    background: var(--surface);
+    border-radius: var(--r-control);
+    scroll-margin-block: 16px;
+    font-size: var(--fs-13);
+  }
+  .approval dl {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 4px 16px;
+    margin: 0 0 8px;
+    align-content: start;
+    grid-auto-rows: max-content;
+  }
+  .approval dt { color: var(--muted); }
+  .approval dd { margin: 0; overflow-wrap: anywhere; color: var(--ink); }
+  .approval code { font-family: var(--mono-font); font-weight: 600; }
+  .approval-actions { justify-content: flex-end; margin-block-start: 10px; }
+  .custom-error, .approval .custom-error {
+    margin-block-start: 6px;
+    scroll-margin-block: 16px;
+    color: color-mix(in srgb, var(--danger) 85%, var(--ink));
   }
   .library-desc {
     margin: 0;
@@ -579,7 +778,9 @@
   @container runtimes (max-width: 640px) {
     .library-list {
       grid-template-columns: minmax(0, 1fr);
+      gap: 6px;
     }
+    .library-row { padding-block: 6px; }
   }
   .runtimes-body :global(.spin) {
     animation: runtime-spin 900ms linear infinite;

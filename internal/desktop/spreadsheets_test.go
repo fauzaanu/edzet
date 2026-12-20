@@ -2,10 +2,17 @@ package desktop
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
 	"testing"
 
 	"edzet/internal/app"
+	"edzet/internal/model"
+	"edzet/internal/plugins"
 	"edzet/internal/spreadsheets"
 	"edzet/internal/store"
 )
@@ -238,5 +245,73 @@ func TestScriptTrustAndEvaluateWorkbookScriptsFlow(t *testing.T) {
 	}
 	if got := ev.Value(0, spreadsheets.Cell{Row: 0, Col: 4}); got != spreadsheets.Number(10) {
 		t.Fatalf("cached E1 (SUM(C1#)) = %+v, want 10", got)
+	}
+}
+
+func TestInstallCustomScriptLibrary(t *testing.T) {
+	f := newHost(t)
+	gate, err := NewCoreGate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	service := NewSpreadsheetService(gate, f.workspace)
+	ctx := gate.WithCore(t.Context())
+	root := t.TempDir()
+	dir := filepath.Join(root, "python")
+	if err := os.MkdirAll(filepath.Join(dir, "bin"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "bin", "python3"), nil, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "manifest.json"), []byte(`{"runtimeId":"python"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var installs, removes int
+	f.workspace.SetScriptRuntimeManager(spreadsheets.NewRuntimeManager(spreadsheets.RuntimeManagerOptions{
+		RootDir: root,
+		LibraryInstaller: func(_ context.Context, _ string, spec spreadsheets.LibrarySpec) error {
+			installs++
+			return nil
+		},
+		LibraryRemover: func(_ context.Context, _ string, spec spreadsheets.LibrarySpec) error {
+			removes++
+			return nil
+		},
+	}))
+	const spec = "Requests==2.32.3"
+	if _, err := service.InstallCustomScriptLibrary(t.Context(), "python", spec, true); !errors.Is(err, model.ErrUnauthorized) {
+		t.Fatal("missing core gate", err)
+	}
+	if _, err := service.InstallCustomScriptLibrary(ctx, "python", spec, false); !errors.Is(err, model.ErrValidation) {
+		t.Fatal("missing approval", err)
+	}
+	if _, err := service.InstallScriptLibrary(ctx, "python", "requests"); !errors.Is(err, model.ErrValidation) || installs != 0 {
+		t.Fatal("bypassed approval", err, installs)
+	}
+	st, err := service.InstallCustomScriptLibrary(ctx, "python", spec, true)
+	if err != nil || installs != 1 {
+		t.Fatal(err, installs)
+	}
+	libs := st.Runtimes[1].Libraries
+	if lib := libs[len(libs)-1]; lib.ID != "requests" || !lib.Custom || lib.PackageSpec != spec || !lib.Installed {
+		t.Fatal(lib)
+	}
+	// Plugins share the inventory, but see only installed IDs.
+	if _, err := f.manager.Create(plugins.CreateInput{ID: "scripts", Name: "Scripts", EntryCode: "export function activate() {}", Permissions: []string{"runtime:python"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.manager.SetEnabled("scripts", true); err != nil {
+		t.Fatal(err)
+	}
+	token := f.token(t, "scripts")
+	if st, err := f.host.RuntimeStatus(ctx, token); err != nil || !slices.Equal(st.Python.Libraries, []string{"requests"}) {
+		t.Fatal(st, err)
+	}
+	if _, err := service.RemoveScriptLibrary(ctx, "python", "requests"); err != nil || removes != 1 {
+		t.Fatal(err, removes)
+	}
+	if st, err := f.host.RuntimeStatus(ctx, token); err != nil || len(st.Python.Libraries) != 0 {
+		t.Fatal(st, err)
 	}
 }

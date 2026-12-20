@@ -175,6 +175,13 @@ func (s *SpreadsheetService) InstallScriptLibrary(ctx context.Context, runtimeID
 	return s.workspace.InstallScriptLibrary(ctx, runtimeID, libraryID)
 }
 
+func (s *SpreadsheetService) InstallCustomScriptLibrary(ctx context.Context, runtimeID, packageSpec string, approved bool) (spreadsheets.ScriptRuntimeStatus, error) {
+	if err := s.check(ctx); err != nil {
+		return spreadsheets.ScriptRuntimeStatus{}, err
+	}
+	return s.workspace.InstallCustomScriptLibrary(ctx, runtimeID, packageSpec, approved)
+}
+
 func (s *SpreadsheetService) RemoveScriptLibrary(ctx context.Context, runtimeID, libraryID string) (spreadsheets.ScriptRuntimeStatus, error) {
 	if err := s.check(ctx); err != nil {
 		return spreadsheets.ScriptRuntimeStatus{}, err

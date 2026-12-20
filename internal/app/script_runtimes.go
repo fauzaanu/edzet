@@ -72,8 +72,7 @@ func mapRuntimeErr(err error) error {
 	return err
 }
 
-// GetScriptRuntimeStatus returns status for Go, Python, and R runtimes and all
-// hardcoded whitelisted data libraries.
+// GetScriptRuntimeStatus returns the runtime and library inventory.
 func (w *Workspace) GetScriptRuntimeStatus(ctx context.Context) (spreadsheets.ScriptRuntimeStatus, error) {
 	return w.ScriptRuntimes().Status(ctx), nil
 }
@@ -96,7 +95,13 @@ func (w *Workspace) InstallScriptLibrary(ctx context.Context, runtimeID, library
 	return st, mapRuntimeErr(err)
 }
 
-// RemoveScriptLibrary removes one allowlisted data library from a managed runtime.
+// InstallCustomScriptLibrary installs one user-approved registry package.
+func (w *Workspace) InstallCustomScriptLibrary(ctx context.Context, runtimeID, packageSpec string, approved bool) (spreadsheets.ScriptRuntimeStatus, error) {
+	st, err := w.ScriptRuntimes().InstallCustomLibrary(ctx, runtimeID, packageSpec, approved)
+	return st, mapRuntimeErr(err)
+}
+
+// RemoveScriptLibrary removes a curated or custom library from a managed runtime.
 func (w *Workspace) RemoveScriptLibrary(ctx context.Context, runtimeID, libraryID string) (spreadsheets.ScriptRuntimeStatus, error) {
 	st, err := w.ScriptRuntimes().RemoveLibrary(ctx, runtimeID, libraryID)
 	return st, mapRuntimeErr(err)

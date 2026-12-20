@@ -1566,3 +1566,20 @@ test('Wave 7 SheetController.applyScriptCache updates spills reactively without 
   assert.equal(ctl.scriptInputRevision, initialInputRev + 1)
   assert.deepEqual(ctl.value(cell('B1')), F.error(F.ERR.blocked))
 })
+
+test('custom library specs match the managed runtime validator', async () => {
+  const { validateCustomLibrarySpec } = await server.ssrLoadModule('/src/lib/spreadsheets/customLibrary.ts')
+  const cases = JSON.parse(readFileSync(new URL('../../internal/spreadsheets/testdata/custom_libraries.json', import.meta.url), 'utf8'))
+  for (const [lang, { valid, invalid }] of Object.entries(cases)) {
+    for (const raw of [...valid, 'a'.repeat(64)]) {
+      assert.deepEqual(validateCustomLibrarySpec(lang, raw), { spec: raw.trim() })
+    }
+    for (const raw of [...invalid, 'a'.repeat(65)]) {
+      assert.ok(validateCustomLibrarySpec(lang, raw).error, lang + ' accepted ' + raw)
+    }
+  }
+  const spec = 'a==' + '1'.repeat(125)
+  assert.equal(validateCustomLibrarySpec('python', spec).spec, spec)
+  assert.ok(validateCustomLibrarySpec('python', spec + '1').error)
+  for (const lang of ['go', 'unknown']) assert.ok(validateCustomLibrarySpec(lang, 'pkg').error)
+})

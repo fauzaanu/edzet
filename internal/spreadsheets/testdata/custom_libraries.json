@@ -1,0 +1,26 @@
+{
+  "python": {
+    "valid": [
+      "matplotlib", " requests==2.32.3 ", "pydantic>=2.0,<3", "scikit_learn",
+      "A.b_-C", "a", "py3>=1.0,!=1.1.*,<=2.0", "py3>1.2", "pkg~=1.2.3",
+      "pkg==1.0rc1+cpu", "pkg==2.0-1", "pkg==2.*"
+    ],
+    "invalid": [
+      "", "   ", "--extra-index-url", "-e .", "-opt", "_leading", "trailing-",
+      "git+https://example.org/repo", "https://evil.com/x.whl", "file:///tmp/pkg",
+      "../local", "a..b", "a/b", "a\\b", "pkg@url", "pkg; rm -rf /", "pkg && echo hi",
+      "pkg\nfoo", "pkg\r", "\tpkg", "pkg\u0000", "pkg\u00a0other", "pkg other",
+      "pkg|ls", "pkg`ls`", "$(cmd)", "pkg'", "pkg\"", "pkg[extra]", "pkg(a)",
+      "pkg==1;os", "pkg==1,other", "pkg,other", "pkg>=2, <3", "pkg>=2,", "pkg=<2",
+      "pkg==", "pkg===1", "pkg><1", "pkg=1", "pkg>=1..2", "éxample"
+    ]
+  },
+  "r": {
+    "valid": ["ggplot2", "data.table", " Matrix ", "R6", "forecast"],
+    "invalid": [
+      "", " ", "a", "2foo", "foo.", ".foo", "foo-bar", "foo_bar", "foo==1", "foo bar",
+      "foo(bar)", "foo;quit()", "foo'); system('id')", "foo\"", "foo'", "foo/xyz",
+      "a\\b", "foo\nbar", "foo\n", "a$bc", "foo,bar", "foo@bar", "éxample"
+    ]
+  }
+}
