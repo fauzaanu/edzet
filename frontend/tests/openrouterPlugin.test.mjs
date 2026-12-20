@@ -36,6 +36,7 @@ function catalog(req, res) {
       { id: 'openrouter/auto', name: 'OpenRouter Auto', architecture: { output_modalities: ['text', 'image'] } },
       { id: 'test/tools', name: 'Tools', supported_parameters: ['tools', 'reasoning'], architecture: { output_modalities: ['text'] } },
       { id: 'test/picture', name: 'Picture', architecture: { output_modalities: ['image', 'text'] } },
+      { id: 'google/gemini-nano-banana-3', name: 'Google: Nano Banana 3', supported_parameters: ['tools'], architecture: { input_modalities: ['image', 'text'], output_modalities: ['image', 'text'] } },
       { id: 'google/gemini-2.5-flash-image', name: 'Flash Image', architecture: { input_modalities: ['image','text'], output_modalities: ['image', 'text'] } },
       { id: 'test/tools', name: 'Duplicate' },
       { id: 'test/audio', architecture: { output_modalities: ['audio'] } },
@@ -43,7 +44,15 @@ function catalog(req, res) {
     return true
   }
   if (req.url === '/api/v1/images/models') {
-    json(res, 200, { data: [{ id: 'test/flux', name: 'Flux', architecture: { input_modalities: ['image','text'], output_modalities: ['image'] } }] })
+    json(res, 200, { data: [{
+      id: 'test/flux',
+      name: 'Flux',
+      architecture: { input_modalities: ['image','text'], output_modalities: ['image'] },
+      supported_parameters: {
+        resolution: { type: 'enum', values: ['1K', '2K', '4K'] },
+        aspect_ratio: { type: 'enum', values: ['1:1', '16:9'] },
+      },
+    }] })
     return true
   }
   return false
@@ -176,14 +185,18 @@ test('status and the catalog: efforts, tools, images and the preferred image mod
   assert.deepEqual((await call('status')).result, { configured: true })
   const models = (await call('models')).result
   assert.deepEqual(models.map(model => model.id),
-    ['openrouter/auto', 'test/tools', 'google/gemini-2.5-flash-image', 'test/picture', 'test/flux'])
+    ['openrouter/auto', 'test/tools', 'google/gemini-2.5-flash-image', 'test/picture', 'google/gemini-nano-banana-3', 'test/flux'])
   assert.deepEqual(models[1].efforts, ['minimal', 'low', 'medium', 'high', 'xhigh'])
   assert.equal(models.find(model => model.image).id, client.IMAGE_MODEL)
   assert.equal(models[0].image, undefined)
   assert.equal(models[0].tools, undefined, 'the Auto router is always tried with tools')
   assert.equal(models[3].tools, false)
-  assert.equal(models[4].imageOnly, true)
+  assert.equal(models[4].image, true)
   assert.equal(models[4].imageEdit, true)
+  assert.equal(models[4].supportsImageConfig, true)
+  assert.equal(models[5].imageOnly, true)
+  assert.equal(models[5].imageEdit, true)
+  assert.equal(models[5].supportsImageConfig, true)
   assert.equal(models[2].supportsImageConfig, true)
   assert.equal(models[2].imageEdit, true)
   assert.equal(models[3].imageEdit, undefined)
@@ -392,7 +405,7 @@ test('the settings page saves, tests and clears the key without ever showing it'
   await until(() => status().includes('rejected the API key'), 'invalid key')
   assert.ok(!status().includes(KEY))
   button('Refresh models').fire('click')
-  await until(() => status() === '5 models listed.', 'the refresh')
+  await until(() => status() === '6 models listed.', 'the refresh')
 
   const base = find(node => node.name === 'baseUrl')
   base.value = 'http://example.com'

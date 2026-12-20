@@ -31,8 +31,9 @@ export const FALLBACK_MODELS = [
   { id: DEFAULT_MODEL, label: 'OpenRouter Auto' },
   { id: 'google/gemini-3.8-flash', label: 'Gemini 3.8 Flash' },
   { id: 'anthropic/claude-sonnet-5.5', label: 'Claude Sonnet 5.5' },
-  { id: IMAGE_MODEL, label: 'Gemini 2.5 Flash Image', image: true, supportsImageOutput: true, imageEdit: true, supportsImageConfig: true },
-  { id: 'google/gemini-3.1-flash-image', label: 'Gemini 3.1 Flash Image', image: true, supportsImageOutput: true, imageEdit: true, supportsImageConfig: true },
+  { id: 'google/gemini-nano-banana-3', label: 'Google: Nano Banana 3', image: true, supportsImageOutput: true, imageEdit: true, supportsImageConfig: true },
+  { id: IMAGE_MODEL, label: 'Google: Nano Banana (Gemini 2.5 Flash Image)', image: true, supportsImageOutput: true, imageEdit: true, supportsImageConfig: true },
+  { id: 'google/gemini-3.1-flash-image', label: 'Google: Nano Banana 2 (Gemini 3.1 Flash Image)', image: true, supportsImageOutput: true, imageEdit: true, supportsImageConfig: true },
   { id: 'openai/gpt-5-image', label: 'GPT-5 Image', image: true, supportsImageOutput: true, imageEdit: true },
 ]
 
@@ -308,10 +309,18 @@ export function createClient(api) {
 
   // The public catalogs need no key.
   async function entries(path) {
-    const response = await send(path, { timeoutMs: 4000 })
+    const response = await send(path, { timeoutMs: 12_000 })
     if (response.status !== 200) throw new Error(NO_CONNECTION)
-    return JSON.parse(response.text).data ?? []
+    const data = JSON.parse(response.text).data
+    return Array.isArray(data) ? data : []
   }
+
+  // OpenRouter's /models returns supported_parameters as a string[], whereas
+  // /images/models returns it as a parameter-schema object.
+  const hasParam = (params, name) =>
+    Array.isArray(params) ? params.includes(name) : Boolean(params && typeof params === 'object' && Object.prototype.hasOwnProperty.call(params, name))
+
+  const modalities = (primary, fallback) => Array.isArray(primary) ? primary : Array.isArray(fallback) ? fallback : []
 
   async function fetchCatalog() {
     const [listed, images] = await Promise.all([entries('/models'), entries('/images/models').catch(() => [])])
@@ -328,9 +337,12 @@ export function createClient(api) {
       // The Auto router picks a text model, so it is never offered for images.
       if (image && id !== DEFAULT_MODEL) {
         model.image = model.supportsImageOutput = true
-        const input = item.architecture?.input_modalities ?? item.input_modalities ?? []
+        const input = modalities(item.architecture?.input_modalities, item.input_modalities)
         model.imageEdit = input.includes('image')
-        model.supportsImageConfig = /^google\/gemini-.*image/.test(id) || !!item.supported_parameters?.includes('image_config')
+        model.supportsImageConfig = /^google\/gemini-.*(?:image|nano-banana)/.test(id)
+          || hasParam(item.supported_parameters, 'image_config')
+          || hasParam(item.supported_parameters, 'aspect_ratio')
+          || hasParam(item.supported_parameters, 'resolution')
         if (!output.includes('text')) model.imageOnly = true
       }
       if (reasoning) model.efforts = [...EFFORTS]
@@ -339,12 +351,12 @@ export function createClient(api) {
       return true
     }
     for (const item of listed) {
-      const parameters = item?.supported_parameters ?? []
-      add(item, item?.architecture?.output_modalities ?? item?.output_modalities ?? [], parameters.includes('reasoning'), parameters.includes('tools'))
+      const parameters = item?.supported_parameters
+      add(item, modalities(item?.architecture?.output_modalities, item?.output_modalities), hasParam(parameters, 'reasoning'), hasParam(parameters, 'tools'))
     }
     // Models served only by the Images API are missing from /models.
     for (const item of images) {
-      const output = item?.architecture?.output_modalities ?? item?.output_modalities ?? []
+      const output = modalities(item?.architecture?.output_modalities, item?.output_modalities)
       if (output.includes('image') && add(item, output, false, true)) imagesAPI.add(item.id)
     }
     if (!models.length) throw new Error(NO_CONNECTION)
