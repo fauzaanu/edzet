@@ -2,7 +2,7 @@
 
 <p align="center">
   <strong>An open-source desktop studio for Dhivehi and English.</strong><br>
-  Write documents, build slides and analyze spreadsheets in one workspace.
+  Keep your notes, designs, research, spreadsheets and slides in one local project.
 </p>
 
 <p align="center">
@@ -11,32 +11,36 @@
   <a href="https://github.com/fauzaanu/edzet/releases">Releases</a>
 </p>
 
-<p align="center">
-  <a href="https://edzet.com/#childrens-stories"><img src="https://cdn.edzet.com/video/childrens-stories.jpg" width="720" alt="Watch Edzet write and illustrate a Dhivehi story about a hermit crab"></a><br>
-  <a href="https://edzet.com/#childrens-stories"><strong>▶ Watch the Dhivehi storybook demo</strong></a><br>
-  Ask Edzet to use your family’s word for “shell” on every page.
-</p>
+[![A Dhivehi and English field journal in Edzet with project files, an illustration and AI chat](site/public/img/ui/hero-studio.png)](https://edzet.com/#workspace)
 
-Edzet detects text direction as you type. You can override it and choose separate fonts for Thaana and English.
+## Workspace
 
-From one project chat, ask Edzet to compare sources in the browser, put the figures in a sheet and turn the findings into bilingual slides. Review the edits or restore an earlier version.
+A field journal can start as a handful of notes. Pin them to a board, chart the observations in a sheet and turn the results into a bilingual presentation. One project chat follows the work across files. Review individual edits or restore an earlier version.
 
-## More video demos
+| Open a screenshot | What you can do |
+| --- | --- |
+| [Documents](site/public/img/ui/docs.png) | Write Markdown with automatic paragraph direction and separate fonts for Dhivehi Thaana and English. Style the page with HTML Design and export PDF, DOCX or HTML. |
+| [Design & social graphics](site/public/img/ui/design.png) | Build a poster or social post on one artboard. Resize the Layers panel, mask images and apply duotone or three-way color grading. [Split Layers](site/public/img/ui/split.png) uses Google’s Gemini Nano Banana 3 through OpenRouter to create editable cutouts. |
+| [Canvas](site/public/img/ui/canvas.png) | Arrange a moodboard on an infinite board. Connect rich notes, browser clippings, documents, live sheet charts and media. Export the whole board as PDF, PNG or JPEG. |
+| [Spreadsheets](site/public/img/ui/sheets.png) | Use 217 Excel and Google Sheets functions and 26 chart types across 13 families. Build interactive dashboards and repeat analyses with sandboxed `=GO` or managed `=PYTHON` and `=R` formulas. |
+| [Presentations](site/public/img/ui/slides.png) | Choose a deck pack, edit bilingual slides with Design System v2 and export PPTX or PDF. |
+| [Browser & AI Studio](site/public/img/ui/browser.png) | Compare sources beside a draft and ask chat to bring findings into the project. Connect Claude Code, Codex, Antigravity or OpenRouter. |
 
-<table>
-  <tr>
-    <td valign="top" width="50%"><a href="https://edzet.com/#quick-data-analysis"><img src="https://cdn.edzet.com/video/quick-data-analysis.jpg" alt="Restaurant reviews from Malé"><br><strong>▶ Bilingual slides</strong></a><br>Turn restaurant reviews from Malé into a slide deck.</td>
-    <td valign="top" width="50%"><a href="https://edzet.com/#entrepreneurs"><img src="https://cdn.edzet.com/video/entrepreneurs.jpg" alt="Café business plan"><br><strong>▶ Café budget</strong></a><br>Could you open a café in Hulhumalé for MVR 500,000?</td>
-  </tr>
-  <tr>
-    <td valign="top"><a href="https://edzet.com/#daily-news-brief"><img src="https://cdn.edzet.com/video/daily-news-brief.jpg" alt="Daily news brief"><br><strong>▶ Daily brief</strong></a><br>Compare Maldivian news reports and check the sources.</td>
-    <td valign="top"><a href="https://edzet.com/#researchers"><img src="https://cdn.edzet.com/video/idea-collection.jpg" alt="Dhivehi research notes"><br><strong>▶ Traffic in Malé</strong></a><br>Summarize research on congestion in Dhivehi.</td>
-  </tr>
-  <tr>
-    <td valign="top"><a href="https://edzet.com/#teachers"><img src="https://cdn.edzet.com/video/islam-worksheet-042.jpg" alt="Printable Dhivehi worksheet"><br><strong>▶ Worksheet</strong></a><br>Print a Dhivehi worksheet. Uses the separate LessonFuse MCP plugin.</td>
-    <td valign="top"><a href="https://edzet.com/#take-a-break"><img src="https://cdn.edzet.com/video/take-a-break.jpg" alt="Chess in Edzet Browser"><br><strong>▶ Chess break</strong></a><br>Watch an AI agent play chess in Edzet’s browser.</td>
-  </tr>
-</table>
+### Skills and full-screen Settings
+
+Open **Settings → Skills** to write reusable instructions in [Skill Writer](site/public/img/ui/writer.png). You can also turn a Markdown draft into a standalone skill with **Export → Save as Skill**. These skills work across projects without a plugin.
+
+In [Discover Skills](site/public/img/ui/skills.png), browse ten Work Essentials offline or search skills.sh online. Review third-party instructions and supporting files before installing them.
+
+## Plugins 3.0
+
+- Declare `fileFormats` and register a full-canvas editor for a custom vault file.
+- Store a searchable index in an isolated per-plugin SQLite database with `api.db`. Edzet’s core database stays private.
+- Run sandboxed Go or managed Python and R through `api.runtime`. Package a Go script as a headless MCP tool with `handler: "go"`.
+
+[Plugins Studio](site/public/img/ui/plugins.png) shows the code and requested permissions before you enable a third-party plugin. Go enforces access to protected APIs. Enabled plugins share Edzet’s webview, and native Python and R scripts run with your operating system permissions. Enable only code you trust.
+
+[Build your first plugin](https://edzet.com/plugins.html) · [API and 18 permissions](docs/PLUGINS.md) · [Security and trust](docs/PLUGIN_SECURITY.md)
 
 ## Get started
 
