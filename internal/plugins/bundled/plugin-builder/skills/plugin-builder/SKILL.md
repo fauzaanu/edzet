@@ -23,9 +23,9 @@ Read them with `edzet_read_plugin_file` (`path: "index.js"`). They use only the 
 - `read-aloud`: `api.net.downloadToData` inside `api.jobs.run`, web worker, panel, commands, settings page.
 - Skill-only: `moodboard-designer`, `writing-styles`, `dhivehi-thaana`, `plugin-builder`, `workspace-organizer`, `writing-assistant` (empty `activate`, `skills/<name>/SKILL.md`).
 
-## Never possible
+## Avoid these operations
 - Claiming core extensions or accessing arbitrary paths. Keep private artifacts in `api.data`.
-- Host file paths, symlinks, `..`, another plugin's data or secrets, raw SQL.
+- Host file paths, symlinks, `..`, another plugin's data or secrets, SQL against Edzet's core database.
 - Listening on a port or accepting inbound requests. Network is outbound only and rate limited.
 - Spawning processes or shell commands.
 - Starting Edzet Chat or inline AI runs, or steering the AI CLIs. Register tools and user-triggered actions instead.
@@ -40,7 +40,7 @@ Read them with `edzet_read_plugin_file` (`path: "index.js"`). They use only the 
 - `theme`: `{label,tokens,lightTokens,darkTokens,fonts}`
 - `decks`: `{themes?,layouts?,starters?}` — declarative JSON-only slide design packs (`decks/themes/*.json`, `decks/layouts/*.json`, `decks/starters/*.json`). Auto-discovered from `decks/{themes,layouts,starters}/`, namespaced as `plugin:<id>:<stem>`, zero extra permissions, no CSS, code or remote URLs.
 - `skills/<name>/SKILL.md`: Agent Skills shipped by the plugin. Optional frontmatter `metadata: { edzet-default-for: "presentation" }` (works for any document kind or plugin `documentKind`) turns the skill on by default for chats on that kind.
-- `headlessTools[]` (work in `edzet mcp` without the app): `{name,description,handler,inputSchema}`; handlers `template`, `word_count`, `reading_stats`, `json_transform`, `frontmatter_read`, `index_query`, `link_graph`, `task_list`, `data_read`, `wasm` (with `wasmModule`)
+- `headlessTools[]` (work in `edzet mcp` without the app): `{name,description,handler,inputSchema}`; handlers `template`, `word_count`, `reading_stats`, `json_transform`, `frontmatter_read`, `index_query`, `link_graph`, `task_list`, `data_read`, `wasm` (with `wasmModule`), `go` (with `file: "tools/total.go"` and `runtime:go`, tool arguments bound to `input`, return a JSON value)
 
 ## Permissions (calls without them throw)
 - `editor:read`: `editor.get*`, `document.getMeta/getAllMeta`, `slides.get*` (including `getDesign`), `sheets.get*/readRange`
@@ -55,9 +55,19 @@ Read them with `edzet_read_plugin_file` (`path: "index.js"`). They use only the 
 - `ui:css`: `ui.injectCSS`, `styles`, theme tokens
 - `ui:chrome`: `ui.register*`, `activateTab`, modals, `notify`, `commands.*`, `registerBlockProcessor`, hover, gutter, fold and inline-widget providers, `io.*`, `search.registerProvider`
 - `storage`: `storage.*`, `settings.*`, `secrets.*`, `data.*`
+- `database` grants `api.db` for this plugin's SQLite databases. Keep `db/` reserved.
+- `runtime:go` grants `api.runtime.runGo` and headless Go tools.
+- `runtime:python` and `runtime:r` grant `api.runtime.runPython` and `api.runtime.runR` respectively. Request only the language you use.
 - `network`: `net.*`, `oauth.authorize` (`net.downloadToData` also needs `storage`)
 
 `jobs.*`, `voice.getState()`, non-AI hooks, `ctx.insert` and `ctx.replace` need none. `deactivate()` may use only `storage`/`settings`.
+
+## Databases and scripts
+
+- Use `await api.db.migrate([{version:1, sql:'CREATE TABLE notes(id TEXT PRIMARY KEY, body TEXT)'}], opts)` with increasing versions. Each migration accepts an optional name and one SQL string or an array. Use one statement per string. Bind values via `await api.db.exec('INSERT INTO notes VALUES (?, ?)', [id, body], opts)`. Never build SQL from input.
+- `api.db.query(sql, params, opts)` returns `{columns, rows, truncated}`. Paginate at 10,000 rows or 8 MiB. `api.db.transaction([{sql, params}], opts)` commits atomically. Inspect with `api.db.info(opts)`, release with `api.db.close(opts)`. Options default to `{scope:'global', name:'main'}`. Use `scope:'vault'` for data that travels with the active vault. Four databases per scope, 512 MiB each globally or 128 MiB in a vault. No attachments or configuration changes.
+- Any runtime grant enables `await api.runtime.status()`. Check `go`, `python` or `r` for `ready` and installed `libraries`. Direct users to Settings → Runtimes for missing interpreters. Go runs expressions or statements in the built-in sandbox. Edzet manages Python and R installations, but scripts retain OS permissions. Only run trusted code.
+- Try `await api.runtime.runGo({code:'sum(input["values"]) + args[0]', input:{values:[1,2]}, args:[3]})`. Supply inline `code` or a packaged relative `file` ending in `.go`, `.py` or `.R`. Pass data via JSON `input` and `args`. Check `ok` and handle `error` before using `value`, `matrix` or `stdout`. Limit source to 512 KiB and input and output to 4 MiB each. Three concurrent scripts per plugin. Both APIs accept `timeoutMs` (5,000 default, 30,000 maximum).
 
 ## Module
 One ES module, no build or npm imports: `export function activate(api)`, optional `export function deactivate()`. WASM and workers load from the plugin's own folder (`/edzet-plugins/<id>/`).

@@ -555,14 +555,29 @@ func (m *RuntimeManager) removeLibraryDefault(ctx context.Context, runtimeID, ru
 }
 
 func (m *RuntimeManager) runtimeBinaryPath(runtimeID, runtimeDir string) string {
+	var path string
 	switch runtimeID {
 	case RuntimePython:
-		return findPythonBinary(runtimeDir)
+		path = findPythonBinary(runtimeDir)
 	case RuntimeR:
-		return findRscriptBinary(runtimeDir)
-	default:
+		path = findRscriptBinary(runtimeDir)
+	}
+	if path == "" {
 		return ""
 	}
+	// A managed installation may use internal symlinks, but must never
+	// resolve to a host interpreter outside its runtime directory.
+	root, rootErr := filepath.EvalSymlinks(m.rootDir)
+	binary, binErr := filepath.EvalSymlinks(path)
+	relative, relErr := filepath.Rel(filepath.Join(root, runtimeID), binary)
+	if rootErr != nil || binErr != nil || relErr != nil || !filepath.IsLocal(relative) {
+		return ""
+	}
+	info, err := os.Stat(binary)
+	if err != nil || !info.Mode().IsRegular() {
+		return ""
+	}
+	return path
 }
 
 func findPythonBinary(runtimeDir string) string {

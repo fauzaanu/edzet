@@ -35,9 +35,9 @@ const APIReference = `A plugin is an ES module (no build step, no npm imports) w
 export function activate(api) { /* register everything here */ }
 export function deactivate() { /* optional: only storage/settings work here */ }
 Manifest (edzet-plugin.json): apiVersion (1), minEdzetVersion, id, name, version, description, author, icon (Lucide name), kind ('extension'|'theme'), entry, styles, permissions, dependencies, settingsSchema (types string|boolean|number|select|color|multiline|secret), documentKinds (Document subtypes), fileFormats ([{id,label,extensions,defaultExtension?,binary?,icon?,description?}]), theme, decks ({ themes, layouts, starters } for declarative JSON-only decks/{themes,layouts,starters}/*.json packs, zero extra permissions, namespaced as plugin:<id>:<stem>), headlessTools. "isolation" is retired and ignored. Skills in skills/<name>/SKILL.md may declare metadata.edzet-default-for (e.g. "presentation" or any document kind / plugin documentKind) to auto-enable for that kind.
-Canonical permissions (14): editor:read, editor:write, workspace:read, workspace:write, media:read, media:write, ai:tools, ai:hooks, ai:provider, voice:provider, ui:css, ui:chrome, storage, network. Go enforces storage, network and workspace:read again per plugin session.
+Canonical permissions (18): editor:read, editor:write, workspace:read, workspace:write, media:read, media:write, ai:tools, ai:hooks, ai:provider, voice:provider, ui:css, ui:chrome, storage, network, database, runtime:go, runtime:python, runtime:r. Go rechecks database, runtime, storage, network and workspace access per session.
 Trust on enable: every plugin runs in the one host runtime. GitHub, local, vault-local (.edzet/plugins/) and AI-built plugins start disabled until the user reviews the trust dialog and enables them. Safe Mode pauses third-party plugins.
-Never possible: claiming core file extensions, raw SQL, host file paths, reading another plugin's data or secrets, listening on a port, spawning processes or shell commands, starting Edzet Chat or inline AI runs, steering the AI CLIs, hiding Edzet's own chrome.
+Do not attempt: claiming core file extensions, accessing core SQL, host file paths, reading another plugin's data or secrets, listening on a port, spawning processes or shell commands, starting Edzet Chat or inline AI runs, steering the AI CLIs, hiding Edzet's own chrome.
 api.plugin: { id, name, version, permissions }
 api.document: getMeta(key, opts?), getAllMeta(opts?), setMeta(key, value, opts?), deleteMeta(key, opts?) (frontmatter under meta.<plugin-id>)
 api.editor.registerFileFormatEditor(formatId, {createInitialContent?, mount(container,ctx)}) binds a declared fileFormats id to the full canvas (ui:chrome + workspace:read, add workspace:write for Add and saves). Use ctx.file.readText()/readBytes(), ctx.setDirty(true), ctx.requestSave(), ctx.signal and ctx.onExternalChange. Return {serialize, reload?, dispose?}. Standalone vault files are raw UTF-8 or binary (Uint8Array), 16 MiB max. Keep private artifacts in api.data.
@@ -50,6 +50,8 @@ AI provider quota() may return {balance: {amount: 12.34, currency: "USD"}} for U
 api.voice: registerProvider({ id, name, description, icon, iconSvg, monochrome, settingsTab, local, defaultModel, languages, status(), listModels?(), prepare?(ctx), transcribe?(audio, options, ctx), startSession?(options, ctx) }) (voice:provider, plus network/storage as needed; up to 4 per plugin) adds a speech-to-text provider to Edzet dictation; host owns microphone capture, 16 kHz mono PCM resampling, audio.toWav(), UI and text insertion; getState() (no permission) returns { active, phase, providerKey }.
 api.io: registerImporter({ id, label, extensions, import(file) }), registerPublisher({ id, label, icon, publish(doc, ctx) })
 api.net (network; outbound only, rate limited in Go): request({ url, method, headers, body, ... }), stream(opts) for SSE and large bodies, connectWebSocket({ url, protocols, headers }), downloadToData({ url, path, scope, expectedSha256, onProgress }) straight to disk (also needs storage).
+api.db (database): query(sql,params?,opts?), exec(sql,params?,opts?), transaction([{sql,params?}],opts?), migrate([{version,name?,sql}],opts?), info(opts?), close(opts?). Bind values with ?. One statement per string. Isolated per-plugin databases only, opts={scope:'global'|'vault',name:'main',timeoutMs,maxRows}. Reserve db/ for SQLite.
+api.runtime: status() needs any runtime grant. runGo (runtime:go), runPython (runtime:python), runR (runtime:r) take {code OR file,input?,args?,timeoutMs?} and return {ok,lang,value?,matrix?,stdout?,error?,runtimeMs}. Use JSON input and args. Built-in sandboxed Go accepts expressions or statements. Edzet-managed Python and R run with OS permissions and require trusted code. Files must be packaged .go/.py/.R scripts. Headless Go tools use handler:"go",file:"tools/name.go" and receive tool arguments as input.
 api.data (storage; the plugin's own folder, scope 'global' (default) or 'vault'): readText, readBytes(path, { offset, length }), writeText, writeBytes, readStream, writeStream, stat, list, mkdir, delete, rename, usage. Relative paths only.
 api.secrets (storage; OS secure storage): get, set, delete, has, keys. api.oauth (network): authorize({ authUrl, clientId, scopes, redirect: 'loopback'|'edzet', tokenUrl }) with PKCE in the system browser.
 api.index / api.links / api.tags / api.tasks (workspace:read; read-only): index.query(filter), getDocument, listFolders, listMedia; links.getOutgoing, getBacklinks, getUnresolved, getGraph; tags.list, documentsByTag; tasks.list.
@@ -59,7 +61,7 @@ api.storage: get/set/patch/delete/reset with optional { scope: 'global'|'vault' 
 api.workspace: listDocuments, getDocument, createDocument, updateDocument, deleteDocument, duplicateDocument, moveDocument, listFolders, createFolder, renameFolder, searchDocuments, listRevisions, createRevision, listMedia, importMedia, mediaUrl, deleteMedia, listTemplates, applyTemplate, listDocumentKinds, registerDocumentKind.
 Rules: ids use lowercase letters, digits and hyphens. Labels have at most three words. Build DOM with document.createElement and textContent. Style with CSS variables: var(--ink), var(--muted), var(--accent), var(--bezel), var(--surface), var(--pill). Keep a plugin's own files in api.data and its keys in api.secrets. Edzet removes everything a plugin registered when it is disabled or reloaded.`
 
-var authoredExtensions = []string{".js", ".mjs", ".css", ".json", ".md"}
+var authoredExtensions = []string{".js", ".mjs", ".css", ".json", ".md", ".go", ".py", ".r"}
 
 // PluginFile is one file inside a plugin folder.
 type PluginFile struct {
@@ -205,7 +207,7 @@ func (m *Manager) ReadFile(id, name string) (string, error) {
 		return "", err
 	}
 	if !authorablePath(name) {
-		return "", invalid("path must be a relative .js, .mjs, .css, .json or .md file inside the plugin")
+		return "", invalid("path must be a relative .js, .mjs, .css, .json, .md, .go, .py or .R file inside the plugin")
 	}
 	missing := failure(model.ErrNotFound, "plugin file was not found")
 	var file io.ReadCloser
@@ -391,7 +393,7 @@ func (m *Manager) WriteFileForReview(id, name, content string) (Plugin, error) {
 
 func (m *Manager) writeFile(id, name, content string, reviewed bool) (Plugin, error) {
 	if !authorablePath(name) {
-		return Plugin{}, invalid("path must be a relative .js, .mjs, .css, .json or .md file inside the plugin")
+		return Plugin{}, invalid("path must be a relative .js, .mjs, .css, .json, .md, .go, .py or .R file inside the plugin")
 	}
 	if err := authoredContent(content, "content"); err != nil {
 		return Plugin{}, err
@@ -446,7 +448,7 @@ func (m *Manager) writeFile(id, name, content string, reviewed bool) (Plugin, er
 	plugin.UpdatedAt = m.timestamp()
 	plugin.Revision++
 	operation := "update"
-	if !reviewed {
+	if !reviewed || needsGrantReview(previous.Permissions, plugin.Permissions) {
 		plugin.Enabled, plugin.PendingReview = false, true
 		operation = "pending_review"
 	}

@@ -1,13 +1,13 @@
 # Edzet Plugins 3.0
 
-An Edzet plugin is a folder containing `edzet-plugin.json` and a JS ES module (plus optional CSS, WASM, templates, deck packs, and Agent Skills). Edzet calls `activate(api)` with `EdzetPluginAPI`: hooks, editor/Slides/Sheets APIs, workspace tabs/panels/views/settings, AI & voice providers/tools, outbound networking, confined disk storage, OS Keychain secrets, PKCE OAuth, read-only vault index, and tracked jobs.
+An Edzet plugin is a folder containing `edzet-plugin.json` and a JS ES module (plus optional CSS, WASM, templates, deck packs, and Agent Skills). Edzet calls `activate(api)` with `EdzetPluginAPI`: hooks, editor/Slides/Sheets APIs, workspace tabs/panels/views/settings, AI & voice providers/tools, outbound networking, confined disk storage, OS Keychain secrets, PKCE OAuth, read-only vault index, isolated SQLite databases, Go/Python/R scripts, and tracked jobs.
 
 > **Trust on enable:** All plugins share the Edzet webview runtime. Third-party, local, vault-local, and AI-built plugins start disabled and show a trust modal before enabling. Hard boundaries are enforced in Go; see [PLUGIN_SECURITY.md](PLUGIN_SECURITY.md).
 
 ## Values Edzet does not breach
 
 No plugin can opt out of these 11 Go-enforced invariants (enforcement paths and limitations in [PLUGIN_SECURITY.md](PLUGIN_SECURITY.md)):
-1. **Files lists core formats and explicitly declared plugin files.** Private artifacts stay in `api.data`. 2. **Wails Core Capability Gate** (bound Go services answer Edzet's frontend only). 3. **Safe Mode** (pauses third-party plugins after 2 unhealthy starts or on demand; instant off toggle). 4. **Outbound-only, rate-limited `api.net`** (Go-relayed HTTP/SSE/WS; no listening ports). 5. **OS Keychain `api.secrets`** (per-plugin, redacted from logs/toasts/AI results, never in `plugins.json`/vaults). 6. **`os.Root`-confined `api.data`** (global & vault folders; symlinks/`..`/host/cross-plugin blocked). 7. **PKCE `api.oauth`** (S256 in system browser; Go owns loopback/`edzet://` callback). 8. **Read-only `api.index`** (no SQL/SQLite access). 9. **Tracked `api.jobs`** (capped; stopped on unload). 10. **Additive UI only** (tabs after Docs/Slides/Sheets; `documentKinds` remain `.edzet` Markdown; yields to typing/IME/AI lock; clean teardown). 11. **No sandbox mode, process exec, or auto-AI control** (`isolation: "sandbox"` retired/ignored with warning; cannot spawn processes or auto-start Chat/inline AI/CLIs).
+1. **Files lists core formats and explicitly declared plugin files.** Private artifacts stay in `api.data`. 2. **Wails Core Capability Gate** (bound Go services answer Edzet's frontend only). 3. **Safe Mode** (pauses third-party plugins after 2 unhealthy starts or on demand; instant off toggle). 4. **Outbound-only, rate-limited `api.net`** (Go-relayed HTTP/SSE/WS; no listening ports). 5. **OS Keychain `api.secrets`** (per-plugin, redacted from logs/toasts/AI results, never in `plugins.json`/vaults). 6. **`os.Root`-confined `api.data`** (global & vault folders; symlinks/`..`/host/cross-plugin blocked). 7. **PKCE `api.oauth`** (S256 in system browser; Go owns loopback/`edzet://` callback). 8. **Read-only `api.index`** (no core SQL access, separate per-plugin `api.db`). 9. **Tracked `api.jobs`** (capped; stopped on unload). 10. **Additive UI only** (tabs after Docs/Slides/Sheets; `documentKinds` remain `.edzet` Markdown; yields to typing/IME/AI lock; clean teardown). 11. **No shell or automatic AI API**. Managed script permissions require trust in native code. See the runtime boundaries below.
 
 ## Bundled plugins (18)
 
@@ -47,7 +47,7 @@ Top-bar **Plugins** opens Plugins Studio: installed/built-in/plugin-tool lists, 
 
 ## Folder and manifest (`edzet-plugin.json`)
 
-Layout: `edzet-plugin.json`, `index.js`, optional `styles.css`, `*.wasm`, `skills/<name>/SKILL.md`, `decks/{themes,layouts,starters}/*.json`, `templates/*.{json,md}`. Served from `/edzet-plugins/<id>/` (legacy `fusedocs-plugin.json` and `/fusedocs-plugins/` still resolve). Unknown top-level keys warn in Plugins Studio.
+Layout: `edzet-plugin.json`, `index.js`, optional `styles.css`, `*.wasm`, `*.go`, `*.py`, `*.R`, `skills/<name>/SKILL.md`, `decks/{themes,layouts,starters}/*.json`, `templates/*.{json,md}`. Served from `/edzet-plugins/<id>/` (legacy `fusedocs-plugin.json` and `/fusedocs-plugins/` still resolve). Unknown top-level keys warn in Plugins Studio.
 
 | Field | Req | Rules |
 | --- | --- | --- |
@@ -65,9 +65,9 @@ Layout: `edzet-plugin.json`, `index.js`, optional `styles.css`, `*.wasm`, `skill
 | `headlessTools` | No | Tools runnable in standalone `edzet mcp` without a window (incl. `wasm`). |
 | `isolation` | No | **Retired** (ignored with deprecation warning). |
 
-## Permissions (14)
+## Permissions (18)
 
-Every call verifies plugin liveness and manifest permissions; Go re-checks `storage`, `network`, `workspace:read` and custom file writes per session.
+Every call verifies plugin liveness and manifest permissions; Go re-checks database, runtime, storage, network and vault access per session.
 
 | Permission | Grants |
 | --- | --- |
@@ -80,6 +80,10 @@ Every call verifies plugin liveness and manifest permissions; Go re-checks `stor
 | `ai:provider` / `voice:provider` | `ai.registerProvider` / `voice.registerProvider` |
 | `ui:css` | `ui.injectCSS`, manifest `styles`, theme tokens |
 | `ui:chrome` | All `ui.register*`, `activateTab`, `openModal`, `confirm`, `showQuickPick`, `notify`; `commands.*`; `editor.registerFileFormatEditor` (also needs `workspace:read`), `editor.register{BlockRenderer,BlockProcessor,HoverProvider,GutterProvider,FoldProvider,InlineWidget}`; `io.*`; `search.registerProvider` |
+| `database` | `db.{query,exec,transaction,migrate,info,close}` in the plugin’s own isolated SQLite databases |
+| `runtime:go` | `runtime.runGo` and packaged headless `go` tools |
+| `runtime:python` | `runtime.runPython` using Edzet-managed Python |
+| `runtime:r` | `runtime.runR` using Edzet-managed R |
 | `storage` / `network` | `{storage,settings,secrets,data}.*` / `net.{request,stream,connectWebSocket}`, `net.downloadToData` (+ `storage`), `oauth.authorize` |
 
 No permission needed: `api.jobs`, `api.voice.getState()`, non-AI hooks, slash `context.insert`, selection `context.replace`.
@@ -101,6 +105,52 @@ Exact TypeScript definitions: `frontend/src/lib/plugins/types.ts` (published as 
 - **`api.io` / `storage` / `settings` / `secrets` / `data`:** `io.{registerImporter,registerPublisher}`; `storage.{get,set,patch,delete,reset}` (`scope: 'global'|'vault'`); `settings.{get,getAll,set,onChange}`; `secrets.{get,set,delete,has,keys}`; `data.{readText,readBytes(offset,length),writeText,writeBytes,readStream,writeStream(expectedSha256),stat,list,mkdir,delete,rename,usage}` (`global` 4 GiB, `vault` 512 MiB, 10,000 entries, 16 levels/scope).
 - **`api.net` & `api.oauth`:** `net.{request(≤32 MiB),stream,connectWebSocket,downloadToData(expectedSha256,progress)}` (defaults/plugin: 120 req/min, burst 30, 6 concurrent, 4 WebSockets); `oauth.authorize({ authUrl, clientId, scopes?, redirect?, tokenUrl?, extraParams? })` (PKCE S256, 5 min).
 - **`api.workspace` / `index` / `links` / `tags` / `tasks` / `search` / `jobs`:** Vault CRUD + read-only index (`index.{query,getDocument,listFolders,listMedia}`, `links.{getOutgoing,getBacklinks,getUnresolved,getGraph}`, `tags.{list,documentsByTag}`, `tasks.list`) + `search.registerProvider` + `jobs.{every(≥5s,≤8),once,run(≤3,30m)}` (prefer over `setInterval`/`setTimeout`).
+
+## Plugin databases
+
+Declare `database` for `api.db`. It works independently of `storage`. The default database is `main` in global scope. Use vault scope for data that should travel with an open vault, such as a lookup table for a custom file editor.
+
+```js
+const opts = { scope: 'vault', name: 'catalog' }
+await api.db.migrate([{
+  version: 1, name: 'Create catalog',
+  sql: [
+    'CREATE TABLE items(id TEXT PRIMARY KEY, title TEXT NOT NULL)',
+    'CREATE INDEX items_title ON items(title)'
+  ]
+}], opts)
+await api.db.transaction([
+  { sql: 'INSERT OR REPLACE INTO items VALUES (?, ?)', params: ['a', 'First'] },
+  { sql: 'INSERT OR REPLACE INTO items VALUES (?, ?)', params: ['b', 'Second'] }
+], opts)
+const { rows, truncated } = await api.db.query(
+  'SELECT id, title FROM items WHERE title LIKE ? ORDER BY title', ['F%'], opts)
+```
+
+- `query(sql, params?, opts?)` returns `{ columns, rows, truncated }`. Rows are objects keyed by column name. Give duplicate columns distinct aliases. Page through large results with an explicit order and limit.
+- `exec(sql, params?, opts?)` returns `{ rowsAffected, lastInsertRowId }`. Use one SQL statement per string and bind values with positional `?` parameters. Never interpolate input. Database attachment, extensions, transaction control, vacuum and configuration changes are blocked.
+- `transaction(statements, opts?)` returns `{ results }` in statement order and rolls back the entire batch on failure. `migrate(migrations, opts?)` accepts positive increasing `version` numbers, optional `name`, and `sql` as one string or an array. It atomically applies versions above the current one and returns `{ applied, schemaVersion }`. Leave the internal `_edzet_migrations` table alone.
+- `info(opts?)` returns `{ name, scope, sizeBytes, tables, schemaVersion }` with logical size including committed WAL pages and the latest migration version, initially zero. `close(opts?)` releases the handle. The next call reopens it. Uninstall removes global databases and retains vault databases.
+- Options are `{ scope?: 'global' | 'vault', name?, timeoutMs?, maxRows? }`. Names match `^[a-z0-9][a-z0-9_-]{0,31}$` excluding reserved device names. Each scope allows four databases per plugin, each up to 512 MiB globally or 128 MiB in a vault. SQL strings have a 512 KiB limit. Batches allow up to 1,000 statements. Queries return at most 10,000 rows and 8 MiB of JSON. Operations default to 5 seconds, capped at 30 seconds.
+
+## Script runtimes
+
+Declare only the languages you use. Any one of `runtime:go`, `runtime:python`, or `runtime:r` enables `api.runtime.status()`. It returns `go`, `python`, and `r` entries with `ready`, `installed`, `builtin`, and `libraries` (installed allowlisted IDs). Only the user can install missing runtimes in **Settings → Runtimes**.
+
+```js
+const result = await api.runtime.runGo({
+  code: 'println("Calculating"); return sum(input["values"]) * args[0]',
+  input: { values: [2, 4, 6] }, args: [2]
+})
+if (!result.ok) throw new Error(result.error)
+// result.value is 24. result.stdout contains the printed line.
+```
+
+- `runGo`, `runPython`, and `runR` take `{ code?, file?, input?, args?, timeoutMs? }`. Provide either inline code or a relative package file (`.go`, `.py`, `.R`). Use JSON data in `input` and an array in `args`. Keep source fixed and pass untrusted data as input. Go accepts expressions and statement bodies in the built-in subset. Python and R use the last expression. For example, use `input["values"][0] + args[0]` in Python or `input$values[[1]] + args[[1]]` in R.
+- Results contain `ok`, `lang`, `runtimeMs` and, where applicable, `value`, `matrix`, `stdout`, or `error`. Check `ok` even after the promise resolves. Missing permissions, invalid requests and concurrency violations reject the call.
+- Each plugin can run three scripts at a time. Source is limited to 512 KiB, input and arguments together to 4 MiB, and output to 4 MiB. The timeout defaults to 5 seconds with a maximum of 30. Unloading cancels running scripts.
+- Go runs in the built-in sandbox without host imports. Edzet isolates Python and R installations and environments. Their scripts retain operating system permissions, including file and network access. Grant those permissions only to trusted code.
+- A standalone MCP tool may declare `{"name":"total","description":"Sum values","handler":"go","file":"tools/total.go"}` in `headlessTools` with `runtime:go`. Put `sum(input["values"])` in the file. Tool arguments become `input`, and the returned value is the JSON tool result (512 KiB limit).
 
 ## Standalone vault files
 
@@ -184,7 +234,7 @@ Lower priority runs first (default `10`; ties in registration order). Unknown na
 - **Theme packs** (`kind: "theme"`): declare `theme` tokens + `styles`; only one active at a time (others' styles & `html:css` off).
 - **Content packs:** Any enabled plugin may ship `templates/`, `decks/{themes,layouts,starters}/*.json` (JSON-only slide packs, `plugin:<id>:<stem>`, 0 permissions, no CSS/code/remote URLs), and `skills/<name>/SKILL.md` (optional `metadata: { edzet-default-for: "<kind>" }` to auto-enable for chats on that kind).
 - **Vault plugins:** `<vaultRoot>/.edzet/plugins/`, start disabled; per-vault enable overrides & vault storage supported for any plugin.
-- **Headless tools:** Standalone `edzet mcp` without a window: `template`, `word_count`, `reading_stats`, `json_transform`, `frontmatter_read`, `index_query`, `link_graph`, `task_list`, `data_read`, and `wasm` (Go-hosted WASM with memory/time caps, Edzet-only host imports).
+- **Headless tools:** Standalone `edzet mcp` without a window: `template`, `word_count`, `reading_stats`, `json_transform`, `frontmatter_read`, `index_query`, `link_graph`, `task_list`, `data_read`, `go` (packaged Go scripts with `runtime:go`), and `wasm` (Go-hosted WASM with memory/time caps, Edzet-only host imports).
 
 ## Compatibility & `@edzet/plugin-types`
 

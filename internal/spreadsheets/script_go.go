@@ -48,12 +48,52 @@ func RunGoScript(ctx context.Context, req ScriptRequest) ScriptResult {
 		return ScriptResult{
 			Lang:      "go",
 			Error:     err.Error(),
+			Stdout:    interp.stdout.String(),
 			RuntimeMs: elapsed,
 		}
 	}
+	if req.JSON != nil {
+		if !boundedGoValue(unwrapSingle(val)) {
+			return ScriptResult{Lang: RuntimeGo, Error: "script output is cyclic, too deeply nested or exceeds output limit", RuntimeMs: elapsed}
+		}
+		return ScriptResult{Lang: RuntimeGo, JSONValue: unwrapSingle(val), Stdout: interp.stdout.String(), RuntimeMs: elapsed}
+	}
 	res := NativeToScriptResult("go", unwrapSingle(val))
+	res.Stdout = interp.stdout.String()
 	res.RuntimeMs = elapsed
 	return res
+}
+
+// A short script can create cycles or exponentially shared lists. Check the
+// expanded size before recursive formatting, aggregation or JSON encoding.
+func boundedGoValue(value any) bool {
+	left := maxScriptOutputBytes
+	var visit func(any, int) bool
+	visit = func(v any, depth int) bool {
+		left--
+		if left < 0 || depth > goScriptMaxRecursion {
+			return false
+		}
+		switch x := v.(type) {
+		case string:
+			left -= len(x)
+		case []any:
+			for _, item := range x {
+				if !visit(item, depth+1) {
+					return false
+				}
+			}
+		case map[string]any:
+			for key, item := range x {
+				left -= len(key)
+				if !visit(item, depth+1) {
+					return false
+				}
+			}
+		}
+		return left >= 0
+	}
+	return visit(value, 0)
 }
 
 type goPkg map[string]any
@@ -131,6 +171,7 @@ type stmtOutcome struct {
 }
 
 type goInterp struct {
+	stdout   strings.Builder
 	ctx      context.Context
 	root     *goScope
 	steps    int
@@ -146,9 +187,13 @@ func newGoInterp(ctx context.Context, req ScriptRequest) *goInterp {
 	root.vars["nil"] = nil
 
 	// Pre-bind args and arg1..argN.
-	boundArgs := make([]any, len(req.Args))
-	for i, arg := range req.Args {
-		v := normalizeGoInput(arg.ToNative())
+	if req.JSON != nil {
+		root.vars["input"] = normalizeGoInput(req.JSON.Input)
+	}
+	args := req.nativeArgs()
+	boundArgs := make([]any, len(args))
+	for i, arg := range args {
+		v := normalizeGoInput(arg)
 		boundArgs[i] = v
 		root.vars[fmt.Sprintf("arg%d", i+1)] = v
 	}
@@ -191,6 +236,12 @@ func newGoInterp(ctx context.Context, req ScriptRequest) *goInterp {
 
 func normalizeGoInput(v any) any {
 	switch x := v.(type) {
+	case map[string]any:
+		cp := make(map[string]any, len(x))
+		for k, item := range x {
+			cp[k] = normalizeGoInput(item)
+		}
+		return cp
 	case [][]any:
 		out := make([]any, len(x))
 		for i, row := range x {
@@ -766,6 +817,9 @@ func (g *goInterp) assignTarget(scope *goScope, lhs ast.Expr, val any) error {
 		if err != nil {
 			return err
 		}
+		if !boundedGoValue(idx) {
+			return fmt.Errorf("invalid script index")
+		}
 		switch c := coll.(type) {
 		case []any:
 			i, ok := asInt(idx)
@@ -901,6 +955,8 @@ func (g *goInterp) evalExpr(scope *goScope, expr ast.Expr) (any, error) {
 			return nil, err
 		}
 		switch obj := x.(type) {
+		case map[string]any:
+			return obj[e.Sel.Name], nil
 		case goPkg:
 			member, ok := obj[e.Sel.Name]
 			if !ok {
@@ -981,6 +1037,9 @@ func (g *goInterp) evalCall(scope *goScope, e *ast.CallExpr) (any, error) {
 	}
 	switch fn := callee.(type) {
 	case goBuiltin:
+		if !boundedGoValue(args) {
+			return nil, fmt.Errorf("script arguments exceed size or nesting limit")
+		}
 		return fn(g, args)
 	case *goFunc:
 		if g.depth >= g.maxDepth {
@@ -1059,6 +1118,9 @@ func (g *goInterp) evalIndex(scope *goScope, e *ast.IndexExpr) (any, error) {
 	idx, err := unwrapSingleOrErr(idxRaw)
 	if err != nil {
 		return nil, err
+	}
+	if !boundedGoValue(idx) {
+		return nil, fmt.Errorf("invalid script index")
 	}
 	switch c := coll.(type) {
 	case []any:
@@ -1180,6 +1242,9 @@ func (g *goInterp) evalCompositeLit(scope *goScope, e *ast.CompositeLit) (any, e
 			vu, err := unwrapSingleOrErr(vr)
 			if err != nil {
 				return nil, err
+			}
+			if !boundedGoValue(ku) {
+				return nil, fmt.Errorf("invalid map key")
 			}
 			ks, ok := ku.(string)
 			if !ok {
@@ -1383,6 +1448,9 @@ func evalBinaryValues(op gotoken.Token, l, r any) (any, error) {
 	case gotoken.ADD:
 		if ls, ok := l.(string); ok {
 			if rs, ok := r.(string); ok {
+				if len(ls)+len(rs) > maxScriptOutputBytes {
+					return nil, fmt.Errorf("script string exceeds output limit")
+				}
 				return ls + rs, nil
 			}
 			return nil, fmt.Errorf("cannot add string and %T", r)
@@ -1586,6 +1654,20 @@ func goStatsVariance(args []any) (float64, error) {
 }
 
 func installGoBuiltins(root *goScope) {
+	// Capture output inside this invocation. Never print to the host process.
+	printer := func(format func(...any) string) goBuiltin {
+		return func(g *goInterp, args []any) (any, error) {
+			line := format(args...)
+			if g.stdout.Len()+len(line) > maxScriptOutputBytes {
+				return nil, fmt.Errorf("script stdout exceeds output limit")
+			}
+			g.stdout.WriteString(line)
+			return nil, nil
+		}
+	}
+	root.vars["print"] = printer(fmt.Sprint)
+	root.vars["println"] = printer(fmt.Sprintln)
+	root.vars["fmt"] = goPkg{"Print": root.vars["print"], "Println": root.vars["println"]}
 	root.vars["len"] = goBuiltin(func(_ *goInterp, args []any) (any, error) {
 		if len(args) != 1 {
 			return nil, fmt.Errorf("len expects 1 argument")
@@ -1901,13 +1983,21 @@ func installGoPackages(root *goScope) {
 			for i, item := range sl {
 				parts[i] = fmt.Sprint(item)
 			}
-			return strings.Join(parts, fmt.Sprint(args[1])), nil
+			sep := fmt.Sprint(args[1])
+			if len(parts) > 1 && len(sep) > maxScriptOutputBytes/(len(parts)-1) {
+				return nil, fmt.Errorf("strings.Join exceeds output limit")
+			}
+			return strings.Join(parts, sep), nil
 		}),
 		"ReplaceAll": goBuiltin(func(_ *goInterp, args []any) (any, error) {
 			if len(args) != 3 {
 				return nil, fmt.Errorf("strings.ReplaceAll expects 3 arguments")
 			}
-			return strings.ReplaceAll(fmt.Sprint(args[0]), fmt.Sprint(args[1]), fmt.Sprint(args[2])), nil
+			source, old, replacement := fmt.Sprint(args[0]), fmt.Sprint(args[1]), fmt.Sprint(args[2])
+			if growth := len(replacement) - len(old); growth > 0 && strings.Count(source, old) > (maxScriptOutputBytes-len(source))/growth {
+				return nil, fmt.Errorf("strings.ReplaceAll exceeds output limit")
+			}
+			return strings.ReplaceAll(source, old, replacement), nil
 		}),
 		"Index": goBuiltin(func(_ *goInterp, args []any) (any, error) {
 			if len(args) != 2 {
@@ -1926,7 +2016,7 @@ func installGoPackages(root *goScope) {
 				return nil, fmt.Errorf("strings.Repeat expects 2 arguments")
 			}
 			n, ok := asInt(args[1])
-			if !ok || n < 0 || n*len(fmt.Sprint(args[0])) > MaxCellText {
+			if !ok || n < 0 || n > MaxCellText/max(1, len(fmt.Sprint(args[0]))) {
 				return nil, fmt.Errorf("invalid strings.Repeat count")
 			}
 			return strings.Repeat(fmt.Sprint(args[0]), n), nil
@@ -2112,7 +2202,21 @@ func installGoPackages(root *goScope) {
 			if err != nil {
 				return nil, err
 			}
-			return re.ReplaceAllString(fmt.Sprint(args[1]), fmt.Sprint(args[2])), nil
+			source, template := fmt.Sprint(args[1]), fmt.Sprint(args[2])
+			// A capture can insert at most its match length. Matches do not
+			// overlap, so bound both literal copies and capture expansions
+			// before asking regexp to allocate the result.
+			budget := int64(maxScriptOutputBytes) - int64(len(source))*(1+int64(strings.Count(template, "$")))
+			if budget < 0 {
+				return nil, fmt.Errorf("regexp replacement exceeds output limit")
+			}
+			if n := int(budget) / max(1, len(template)); n < len(source)+1 {
+				n = min(n, maxArrayCells)
+				if len(re.FindAllStringIndex(source, n+1)) > n {
+					return nil, fmt.Errorf("regexp replacement exceeds output limit")
+				}
+			}
+			return re.ReplaceAllString(source, template), nil
 		}),
 	}
 

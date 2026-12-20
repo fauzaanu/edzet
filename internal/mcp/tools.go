@@ -426,7 +426,7 @@ func registerTools(cat *toolCatalog, w *app.Workspace, e *app.Exports, p *plugin
 	tool(cat, "plugins", "get_plugin", "Get a plugin with the files in its folder. editable tells whether edzet_update_plugin_file may change it.", func(_ context.Context, _ *sdk.CallToolRequest, in idInput) (plugins.PluginDetail, error) {
 		return p.Inspect(in.ID)
 	})
-	tool(cat, "plugins", "read_plugin_file", "Read a .js, .mjs, .css, .json or .md file of a built-in or Edzet-managed plugin. The built-in plugins are working examples, for instance id reading-stats with path index.js.", func(ctx context.Context, _ *sdk.CallToolRequest, in pluginFileInput) (pluginFileContent, error) {
+	tool(cat, "plugins", "read_plugin_file", "Read a .js, .mjs, .css, .json, .md, .go, .py or .R file of a built-in or Edzet-managed plugin. The built-in plugins are working examples, for instance id reading-stats with path index.js.", func(ctx context.Context, _ *sdk.CallToolRequest, in pluginFileInput) (pluginFileContent, error) {
 		if err := runMayReadPluginFile(ctx, sk, in.Path); err != nil {
 			return pluginFileContent{}, err
 		}

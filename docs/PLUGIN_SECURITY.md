@@ -7,7 +7,7 @@ Trust model, Go-enforced controls, and explicit limitations of Edzet Plugins 3.0
 Edzet follows Obsidian's model: plugins run as ES modules in the Edzet webview from `/edzet-plugins/<id>/` and are trusted once enabled.
 
 - Third-party (GitHub), local-folder, vault-local (`<vaultRoot>/.edzet/plugins/`), and AI-built plugins start **disabled**.
-- Enabling shows `PluginTrustModal.svelte` (capabilities: outbound network, open-vault access, plugin storage; what Edzet blocks; permissions; files).
+- Enabling shows `PluginTrustModal.svelte` (capabilities: outbound network, open-vault access, plugin storage, isolated SQLite and language-specific script execution, what Edzet blocks; permissions; files).
 - `isolation: "sandbox"` is **retired** (ignored with a deprecation warning).
 
 JS API permission checks are disclosure and defence in depth; boundaries against hostile JS are enforced in **Go**.
@@ -23,15 +23,15 @@ JS API permission checks are disclosure and defence in depth; boundaries against
 | 5 | **OS Keychain `api.secrets`.** | `internal/plugins/secrets*.go`: macOS Keychain, Windows Credential Manager, Linux keyring. Per-plugin; redacted from logs, toasts, errors, and AI tool results; deleted on uninstall. |
 | 6 | **`os.Root`-confined `api.data`.** | `internal/plugins/data.go`: `<appData>/plugins-data/<pluginId>/` (4 GiB) & `<vaultRoot>/.edzet/plugins/<pluginId>/` (512 MiB), 10,000 entries, 16 levels. `os.Root` blocks symlinks, `..`, host paths; session token isolates plugins. |
 | 7 | **PKCE `api.oauth`.** | `internal/plugins/oauth.go`: OAuth 2.0 PKCE S256 in system browser; Go owns single-request loopback listener & `edzet://oauth/<pluginId>` callback; `https:` auth endpoints only; browser launch rate-limited. |
-| 8 | **Read-only `api.index`; no SQL.** | Go serves the index; no SQL or direct SQLite writes; document edits go through domain services (preserving WAL, revisions, conflict checks). |
+| 8 | **Read-only `api.index`, isolated `api.db`.** | Go serves the index without access to core SQL. Plugin databases are separate and document edits go through domain services (preserving WAL, revisions, conflict checks). |
 | 9 | **Tracked `api.jobs`.** | `frontend/src/lib/plugins/jobs.ts`: ≥ 5 s interval, 8 schedules, 3 concurrent, 30 min max; stopped on unload. |
 | 10 | **Additive UI with clean teardown.** | Tabs sit after Docs/Slides/Sheets; `data-edzet-core-chrome` blocks restyling; writes fail under AI lock; suggesters/keymaps avoid IME & core chords; unload removes all UI, styles, hooks, listeners, jobs. |
-| 11 | **No sandbox, process exec, or auto-AI control.** | No process/shell API. `StartChat`, `StartInline`, plugin install/enable/uninstall, and core settings sit behind the Core Capability Gate. |
+| 11 | **No shell or auto-AI API.** | Native Python and R require separate trust (section 6). `StartChat`, `StartInline`, plugin install/enable/uninstall, and core settings sit behind the Core Capability Gate. |
 
 ## 3. Controls
 
 1. **Sessions (`internal/plugins/session.go`):** Enable issues a random token bound to plugin ID, permissions, and active vault. Every plugin-facing Go endpoint validates the token and re-checks permissions; disable/reload/uninstall revokes it and cancels in-flight requests, downloads, and sockets.
-2. **Permissions (`internal/plugins/manifest.go`, `frontend/src/lib/plugins/permissions.ts`):** 14 declared capabilities (`editor:read|write`, `workspace:read|write`, `media:read|write`, `ai:tools|hooks|provider`, `voice:provider`, `ui:css|chrome`, `storage`, `network`); unknown names fail load. `storage`, `network`, `workspace:read` and file editor writes are re-enforced in Go.
+2. **Permissions (`internal/plugins/manifest.go`, `frontend/src/lib/plugins/permissions.ts`):** 18 declared capabilities (`editor:read|write`, `workspace:read|write`, `media:read|write`, `ai:tools|hooks|provider`, `voice:provider`, `ui:css|chrome`, `storage`, `network`, `database`, `runtime:go|python|r`). Unknown names fail load. Database, runtime, storage, network and vault access are re-checked in Go.
 3. **Liveness:** Unloaded APIs throw on every call; during `deactivate()`, only `storage` and `settings` work.
 4. **Downloads:** `downloadToData` streams to a temp file inside the plugin's `os.Root`, verifies optional SHA-256, and renames atomically on match (failures leave nothing).
 5. **Assets (`internal/plugins/assets.go`, `author.go`):** Served via `os.Root` (no symlinks, traversal, or hidden files; extension allow-list) with `X-Content-Type-Options: nosniff` and `Cache-Control: no-store`.
@@ -65,4 +65,20 @@ These files bypass Markdown, frontmatter, document indexing and SQLite revisions
 
 ## 5. Storage and SQLite
 
-Plugins never alter SQLite schema or run SQL: registry/settings live in `<appData>/plugins.json` (vault overrides in `<vaultRoot>/.edzet/plugins-state.json`), files in `plugins-data/<id>/` and `.edzet/plugins/<id>/`, secrets in OS storage, doc metadata in frontmatter `meta.<id>` (templates merged read-only in memory). Uninstall saves `plugins.json` first, then deletes secrets/global data, then managed files. `html_css` persists in SQLite/frontmatter regardless of HTML Design state. Non-corrupting edge case: reinstalling a different plugin under an uninstalled `id` inherits leftover `meta.<id>`, unreset `plugins-state.json`, and vault `plugins/<id>/` data.
+Edzet keeps registry and settings in `<appData>/plugins.json`, vault overrides in `<vaultRoot>/.edzet/plugins-state.json`, secrets in OS storage, and document metadata in `meta.<id>` frontmatter. The read-only vault index has no SQL interface. Edzet never hands the core `edzet.db` handle or its path to the plugin database API.
+
+The separate `database` grant gives `api.db` access to four named SQLite files per plugin in each scope. Global files live at `<appData>/plugins-data/<id>/db/<name>.sqlite` (512 MiB each). Vault files require an open vault and live at `<vaultRoot>/.edzet/plugins/<id>/db/<name>.sqlite` (128 MiB each). The top-level `db/` directory is reserved and excluded from `api.data`. The host validates slugs, descends real directories through `os.Root`, rejects links and non-regular database and journal files, and constructs the SQLite URI itself.
+
+Each connection uses WAL, a 5-second busy timeout, foreign keys, untrusted schemas, a file-size check and a page-count ceiling. A single-statement lexer handles comments, quoted strings, and positional parameters. SQLite's authorizer also refuses attachments, detachment, extension loading, unsafe pragmas and virtual table creation. Explicit transaction control and vacuum are unavailable. The read-only pragma list covers `table_info`, `table_xinfo`, `table_list`, `index_list`, `index_info`, `index_xinfo`, `foreign_key_list`, `user_version`, `page_count` and `page_size`. Queries have a 5-second default deadline, 30-second maximum, 512 KiB SQL limit, and a result limit of 10,000 rows or 8 MiB.
+
+Revocation synchronously closes the plugin's handles. Changing or closing the vault closes its handles. Uninstall saves the registry, revokes sessions, then deletes secrets, global data and managed files. Vault data, vault settings, and document metadata survive uninstall and may be inherited on reinstall under the same ID.
+
+## 6. Script execution
+
+The desktop checks its core capability before handing the session to Go. Inventory requires any runtime permission and omits installation paths. A run requires the permission for that exact language. Linked plugins and updates requesting new database or runtime grants require review. For vault-local packages, a vault-supplied enable flag alone cannot grant these capabilities. Edzet keeps reviewed permissions in the local registry.
+
+The host accepts one inline source string or one package-relative language-specific file. File reads reject hidden paths, traversal, links and non-regular files. Limits are 512 KiB of source, 4 MiB of JSON input and arguments, 4 MiB of output, three simultaneous runs per plugin and 5 seconds by default (30 seconds maximum). The caller and session can both cancel a run.
+
+- `runtime:go` runs the built-in spreadsheet interpreter with step and recursion limits. No Go binary, imports, OS execution, network or filesystem access is available. The headless `go` handler uses a short-lived session and the same checks for its packaged script.
+- `runtime:python` and `runtime:r` delegate to the workspace runtime manager. Edzet uses only managed installations under `<appData>/runtimes`, with Python `-I`, R `--vanilla`, temporary working directories and stripped environments. Plugin requests cannot install runtimes or select executables.
+- **Trust boundary**. Environment isolation does not provide an OS sandbox. Native Python and R code can independently exercise the user's file, network and process permissions. The checks on `api.db`, `api.data` and `api.net` govern those APIs. They cannot restrict direct OS calls from native scripts. Review scripts and grant these permissions only to trusted plugins.

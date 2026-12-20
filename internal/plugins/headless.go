@@ -466,6 +466,23 @@ func (m *Manager) ExecuteHeadlessTool(ctx context.Context, pluginID, toolName st
 	case "data_read":
 		return encodeHeadless(m.newHeadlessRun(ctx, plugin, env).dataRead(args))
 
+	case "go":
+		// A short-lived real session lets disable/reload cancel the call and
+		// shares the desktop's permission, file and concurrency checks.
+		session, err := m.sessions.Issue(plugin, m.activeVault())
+		if err != nil {
+			return "", true, err
+		}
+		defer m.sessions.finishTool(session)
+		res, err := m.RunScript(ctx, session.Token, "go", ScriptRequest{File: spec.File, Input: args}, nil)
+		if err != nil {
+			return encodeHeadless(nil, err)
+		}
+		if !res.OK {
+			return "", true, invalid("Go tool failed: %s", res.Error)
+		}
+		return encodeHeadless(res.Value, nil)
+
 	case "wasm":
 		return encodeHeadless(m.newHeadlessRun(ctx, plugin, env).runWasm(ctx, spec.WasmModule, args))
 

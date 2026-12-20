@@ -65,7 +65,8 @@ export function hostBridge(handlers) {
     ListSecretKeys: id => ['pluginhostservice.ListSecretKeys', id],
     OpenExternal: (id, url) => ['pluginhostservice.OpenExternal', id, url],
     // Plugin data keeps the plugin id too: it picks the folder.
-    ...Object.fromEntries(['DataStat', 'DataList', 'DataMkdir', 'DataRemove', 'DataRename', 'DataUsage'].map(name =>
+    ...Object.fromEntries(['DataStat', 'DataList', 'DataMkdir', 'DataRemove', 'DataRename', 'DataUsage',
+      'DBQuery', 'DBExec', 'DBTransaction', 'DBMigrate', 'DBInfo', 'DBClose', 'RuntimeStatus', 'RunScript'].map(name =>
       [name, (id, ...rest) => ['pluginhostservice.' + name, id, ...rest]])),
     // The vault index and filtered search exist only on the plugin host.
     ...Object.fromEntries(['QueryIndex', 'GetLinks', 'GetTags', 'GetTasks', 'SearchDocuments'].map(name =>

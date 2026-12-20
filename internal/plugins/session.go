@@ -48,6 +48,8 @@ type SessionManager struct {
 	// current returns the enabled registration of a plugin.
 	current func(id string) (Plugin, bool)
 	now     func() time.Time
+	// Called synchronously under mu. Must not re-enter the registry or sessions.
+	onRevoke func(pluginID string)
 }
 
 // NewSessionManager builds a manager that checks sessions against current,
@@ -156,34 +158,62 @@ func (sm *SessionManager) RequirePermission(token, permission string) (*PluginSe
 	return session, nil
 }
 
+// RequireRuntime permits inventory access without granting execution in other languages.
+func (sm *SessionManager) RequireRuntime(token string) (*PluginSession, error) {
+	session, err := sm.Resolve(token)
+	if err != nil {
+		return nil, err
+	}
+	if !session.HasPermission("runtime:go") && !session.HasPermission("runtime:python") && !session.HasPermission("runtime:r") {
+		return nil, sessionRefused("plugin needs a runtime permission")
+	}
+	return session, nil
+}
+
 // revoke marks a session revoked. The caller holds sm.mu.
 func (sm *SessionManager) revoke(session *PluginSession) {
 	if session.revokedAt.IsZero() {
 		session.bindings = nil
 		session.revokedAt = sm.now()
 		session.Cancel()
+		if sm.onRevoke != nil {
+			sm.onRevoke(session.PluginID)
+		}
+	}
+}
+
+// A completed headless invocation has no settings drain or database handles.
+// Forget it without closing another (desktop) instance's databases.
+func (sm *SessionManager) finishTool(s *PluginSession) {
+	sm.mu.Lock()
+	defer sm.mu.Unlock()
+	s.Cancel()
+	sm.forget(s)
+}
+
+func (sm *SessionManager) forget(session *PluginSession) {
+	delete(sm.byToken, session.Token)
+	rest := sm.byPlugin[session.PluginID][:0]
+	for _, other := range sm.byPlugin[session.PluginID] {
+		if other != session {
+			rest = append(rest, other)
+		}
+	}
+	if len(rest) == 0 {
+		delete(sm.byPlugin, session.PluginID)
+	} else {
+		sm.byPlugin[session.PluginID] = rest
 	}
 }
 
 // sweep forgets sessions whose drain time has passed. The caller holds sm.mu.
 func (sm *SessionManager) sweep() {
 	now := sm.now()
-	for token, session := range sm.byToken {
+	for _, session := range sm.byToken {
 		if session.revokedAt.IsZero() || now.Sub(session.revokedAt) <= sessionDrain {
 			continue
 		}
-		delete(sm.byToken, token)
-		rest := sm.byPlugin[session.PluginID][:0]
-		for _, other := range sm.byPlugin[session.PluginID] {
-			if other != session {
-				rest = append(rest, other)
-			}
-		}
-		if len(rest) == 0 {
-			delete(sm.byPlugin, session.PluginID)
-		} else {
-			sm.byPlugin[session.PluginID] = rest
-		}
+		sm.forget(session)
 	}
 }
 
