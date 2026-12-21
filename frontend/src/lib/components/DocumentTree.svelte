@@ -629,6 +629,16 @@
           error = editor.error
           return false
         }
+      } else if (item.row.id === browserStore.activeFile?.id) {
+        await browserStore.flushActiveFileSave()
+        const browserError = browserStore.fileErrors[item.row.id]
+        if (browserError) {
+          error = browserError
+          return false
+        }
+        const latest = await writing.GetDocument(item.row.id)
+        const updated = await writing.UpdateDocument({ ...latest, title: label }, latest.version)
+        browserStore.syncActiveFileMeta(updated)
       } else await writing.UpdateDocument({ ...item.row, title: label }, item.row.version)
     })
   }
@@ -716,6 +726,16 @@
           error = editor.error || t('resolveFirst')
           return false
         }
+      } else if (item.row.id === browserStore.activeFile?.id) {
+        await browserStore.flushActiveFileSave()
+        const browserError = browserStore.fileErrors[item.row.id]
+        if (browserError) {
+          error = browserError
+          return false
+        }
+        const latest = await writing.GetDocument(item.row.id)
+        const moved = await moveDocument(latest)
+        browserStore.syncActiveFileMeta(moved)
       } else await moveDocument(item.row)
     })
   }

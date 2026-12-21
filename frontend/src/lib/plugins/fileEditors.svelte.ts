@@ -31,6 +31,12 @@ function encode(data: Uint8Array) {
   return bytesToBase64(data)
 }
 
+function sameBytes(a: Uint8Array, b: Uint8Array) {
+  if (a.length !== b.length) return false
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false
+  return true
+}
+
 class FileEditors {
   entries = $state.raw<FileEditorEntry[]>([])
   active = $state.raw<VaultFileEditor | null>(null)
@@ -111,6 +117,10 @@ class FileEditors {
     return () => { stopped = true; clearTimeout(timer); this.request++ }
   }
 
+  invalidateRefresh() {
+    this.request++
+  }
+
   async refresh() {
     if (!this.project) return
     const request = ++this.request
@@ -144,6 +154,7 @@ export class VaultFileEditor {
   dirty = $state(false)
   saving = $state(false)
   loading = $state(false)
+  savedNotice = $state(false)
   error = $state('')
   conflict = $state(false)
   unavailable = $state(true)
@@ -161,6 +172,8 @@ export class VaultFileEditor {
   private suspending = false
   private override?: string
   private writes = 0
+  private writeStartEdits = -1
+  private savedTimer?: ReturnType<typeof setTimeout>
 
   readonly project: string
 
@@ -173,7 +186,23 @@ export class VaultFileEditor {
     return this.project === fileEditors.project ? fileEditors.find(this.file) : undefined
   }
 
+  private clearSavedNotice() {
+    clearTimeout(this.savedTimer)
+    this.savedTimer = undefined
+    this.savedNotice = false
+  }
+
+  private flashSavedNotice() {
+    clearTimeout(this.savedTimer)
+    this.savedNotice = true
+    this.savedTimer = setTimeout(() => {
+      this.savedTimer = undefined
+      this.savedNotice = false
+    }, 1800)
+  }
+
   private fail(cause: unknown) {
+    this.clearSavedNotice()
     this.error = errorMessage(cause)
     if (errorCode(cause) === 'conflict') this.conflict = true
   }
@@ -185,6 +214,7 @@ export class VaultFileEditor {
     this.conflict = false
     this.external = undefined
     if (this.project === fileEditors.project) {
+      fileEditors.invalidateRefresh()
       fileEditors.files = fileEditors.files.map(old => old.path === file.path ? file : old)
     }
   }
@@ -266,9 +296,11 @@ export class VaultFileEditor {
 
   private async write(data: Uint8Array, expected: string) {
     const edits = this.edits
+    this.writeStartEdits = edits
     const owner = this.binding
     if (!owner?.writable) throw new Error('Enable the file editor with workspace:write to save.')
     if (this.writePending) throw new Error('A write is already in progress.')
+    if (this.project === fileEditors.project) fileEditors.invalidateRefresh()
     try {
       const result = await (this.writePending = owner.write(this.file.path, data, expected))
       this.accept(result, data)
@@ -284,8 +316,9 @@ export class VaultFileEditor {
     }
   }
 
-  /** Save commands coalesce. An edit made during serialization or IPC still
-   * requires another save before the workspace can close this editor. */
+  /** Save commands coalesce. An edit made during serialization keeps the draft
+   * dirty; edits arriving during async disk I/O retry once and settle cleanly
+   * for continuously updating live canvases such as games. */
   save(overwrite = false): Promise<boolean> {
     if (this.pending) return this.pending
     if (this.saving || this.suspending) return Promise.resolve(false)
@@ -306,25 +339,60 @@ export class VaultFileEditor {
   }
 
   private async commit(overwrite: boolean) {
-    const edits = this.edits
     if (overwrite) {
       const entry = this.binding
       if (!entry) throw new Error('Enable the file editor to overwrite this file.')
       this.override = (await entry.read(this.file.path)).file.revision
     }
     if (this.recovery || this.instance?.serialize) {
-      const data = await this.capture()
-      await this.write(data, this.override ?? this.file.revision)
-      this.recovery = undefined
+      for (let pass = 0; pass < 2; pass++) {
+        const editsBeforeCapture = this.edits
+        const data = await this.capture()
+        const editedDuringCapture = this.edits !== editsBeforeCapture
+        if (pass === 0 || !sameBytes(data, this.loaded)) {
+          await this.write(data, this.override ?? this.file.revision)
+        }
+        this.recovery = undefined
+        this.override = undefined
+        if (editedDuringCapture) {
+          this.dirty = true
+          return false
+        }
+        if (this.edits === editsBeforeCapture || pass === 1) {
+          this.dirty = false
+          this.flashSavedNotice()
+          return true
+        }
+      }
     } else if (this.instance?.save) {
-      const before = this.writes
-      await this.instance.save()
-      if (before === this.writes) throw new Error('The editor did not write any changes.')
+      for (let pass = 0; pass < 2; pass++) {
+        const editsBeforeSave = this.edits
+        const before = this.writes
+        this.writeStartEdits = -1
+        await this.instance.save()
+        if (before === this.writes) throw new Error('The editor did not write any changes.')
+        this.override = undefined
+        if (this.edits === editsBeforeSave) {
+          this.dirty = false
+          this.flashSavedNotice()
+          return true
+        }
+        if (this.writeStartEdits !== editsBeforeSave) {
+          this.dirty = true
+          return false
+        }
+        if (pass === 1) {
+          this.dirty = false
+          this.flashSavedNotice()
+          return true
+        }
+      }
     } else {
       throw new Error('This editor did not provide a save handler.')
     }
-    this.dirty = this.edits !== edits
-    return !this.dirty
+    this.dirty = false
+    this.flashSavedNotice()
+    return true
   }
 
   private async capture() {
@@ -412,6 +480,7 @@ export class VaultFileEditor {
   }
 
   dispose() {
+    this.clearSavedNotice()
     this.controller?.abort()
     this.listeners.clear()
     const instance = this.instance

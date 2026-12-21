@@ -40,7 +40,12 @@ import {
   type UninstallEngineOptions,
   type Unsubscribe,
 } from '../api/browser'
-import { errorMessage } from '../api/errors'
+import { errorCode, errorMessage } from '../api/errors'
+
+function isBrowserVersionConflict(cause: unknown): boolean {
+  if (errorCode(cause) === 'conflict') return true
+  return /expected version \d+, found \d+|browser workspace changed/i.test(errorMessage(cause))
+}
 import {
   activateTrailNode,
   activeTrailNode as getActiveTrailNode,
@@ -254,6 +259,8 @@ export class BrowserStore {
   pendingVisits = $state<Record<string, number>>({})
   private savePromise: Promise<void> | null = null
   private trailMutationSeq = 0
+  private baseNodeIds = new Set<string>()
+  private baseAnnotationIds = new Set<string>()
   private inactiveSave: Promise<void> | null = null
   private tabToNode = new Map<string, string>()
   private tabNavState = new Map<string, TabNavMeta>()
@@ -1097,30 +1104,38 @@ export class BrowserStore {
     const { documentId, projectId, url } = tab
     if (!documentId || !projectId || projectId !== this.activeFile?.projectId || !isRecordableTrailUrl(url)) return
     const save = async () => {
-      const file = await this.api.getBrowserFile(documentId)
-      if (file.id !== documentId || file.projectId !== projectId || this.activeFile?.projectId !== projectId ||
-          (this.hostHooks.currentProject && this.hostHooks.currentProject() !== projectId)) return
-      if (this.belongsToFile(tab)) {
-        this.reconcileTrailWithTab(tab)
-        return
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const file = await this.api.getBrowserFile(documentId)
+        if (file.id !== documentId || file.projectId !== projectId || this.activeFile?.projectId !== projectId ||
+            (this.hostHooks.currentProject && this.hostHooks.currentProject() !== projectId)) return
+        if (this.belongsToFile(tab)) {
+          this.reconcileTrailWithTab(tab)
+          return
+        }
+        const mapped = findTrailNode(file, this.tabToNode.get(tab.id) ?? '')
+        const title = tab.title?.trim()
+        let next: BrowserTrailDocument
+        let nodeId: string
+        if (mapped && normalizeUrlForCompare(mapped.url) === normalizeUrlForCompare(url)) {
+          if (!title || mapped.title === title) return
+          next = updateTrailNodeMeta(file, mapped.id, { title })
+          nodeId = mapped.id
+        } else {
+          const branch = appendBranchNode(file, mapped?.id || file.meta.activeNode, url, title || displayDomain(url),
+            { activate: !file.meta.activeNode || mapped?.id === file.meta.activeNode })
+          next = branch.doc
+          nodeId = branch.node.id
+        }
+        try {
+          await this.api.saveBrowserFile(documentId, { version: file.version, ...next })
+          delete this.fileErrors[documentId]
+          if (this.tabs.some(t => t.id === tab.id)) this.tabToNode.set(tab.id, nodeId)
+          return
+        } catch (cause) {
+          if (attempt === 0 && isBrowserVersionConflict(cause)) continue
+          throw cause
+        }
       }
-      const mapped = findTrailNode(file, this.tabToNode.get(tab.id) ?? '')
-      const title = tab.title?.trim()
-      let next: BrowserTrailDocument
-      let nodeId: string
-      if (mapped && normalizeUrlForCompare(mapped.url) === normalizeUrlForCompare(url)) {
-        if (!title || mapped.title === title) return
-        next = updateTrailNodeMeta(file, mapped.id, { title })
-        nodeId = mapped.id
-      } else {
-        const branch = appendBranchNode(file, mapped?.id || file.meta.activeNode, url, title || displayDomain(url),
-          { activate: !file.meta.activeNode || mapped?.id === file.meta.activeNode })
-        next = branch.doc
-        nodeId = branch.node.id
-      }
-      await this.api.saveBrowserFile(documentId, { version: file.version, ...next })
-      delete this.fileErrors[documentId]
-      if (this.tabs.some(t => t.id === tab.id)) this.tabToNode.set(tab.id, nodeId)
     }
     this.pendingVisits[documentId] = (this.pendingVisits[documentId] ?? 0) + 1
     const pending = (this.inactiveSave ?? Promise.resolve()).then(save).catch(cause => {
@@ -1436,6 +1451,33 @@ export class BrowserStore {
     }
   }
 
+  private recordSyncedBase(file: Pick<BrowserFileDTO, 'nodes' | 'annotations'>): void {
+    this.baseNodeIds = new Set(file.nodes.map(node => node.id))
+    this.baseAnnotationIds = new Set(file.annotations.map(ann => ann.id))
+  }
+
+  private mergeBrowserConflict(latest: BrowserFileDTO, local: BrowserFileDTO): BrowserTrailDocument {
+    const localNodeIds = new Set(local.nodes.map(node => node.id))
+    const mergedNodes = [...local.nodes]
+    for (const remoteNode of latest.nodes) {
+      if (!localNodeIds.has(remoteNode.id) && !this.baseNodeIds.has(remoteNode.id)) {
+        mergedNodes.push(remoteNode)
+      }
+    }
+    const localAnnIds = new Set(local.annotations.map(ann => ann.id))
+    const mergedAnnotations = [...local.annotations]
+    for (const remoteAnn of latest.annotations) {
+      if (!localAnnIds.has(remoteAnn.id) && !this.baseAnnotationIds.has(remoteAnn.id)) {
+        mergedAnnotations.push(remoteAnn)
+      }
+    }
+    return normalizeBrowserDocument({
+      meta: local.meta,
+      nodes: mergedNodes,
+      annotations: mergedAnnotations,
+    })
+  }
+
   private async drainFileSave(): Promise<void> {
     this.fileSaving = true
     try {
@@ -1445,30 +1487,60 @@ export class BrowserStore {
           this.saveTimer = null
         }
         const current = this.activeFile
-        const mutationSeq = this.trailMutationSeq
+        let mutationSeq = this.trailMutationSeq
         this.saveDirty = false
         try {
-          const saved = await this.api.saveBrowserFile(current.id, {
-            version: current.version,
-            meta: current.meta,
-            nodes: current.nodes,
-            annotations: current.annotations,
-          })
+          let saved: BrowserFileDTO
+          let mergedConflict = false
+          try {
+            saved = await this.api.saveBrowserFile(current.id, {
+              version: current.version,
+              meta: current.meta,
+              nodes: current.nodes,
+              annotations: current.annotations,
+            })
+          } catch (cause) {
+            if (!isBrowserVersionConflict(cause)) throw cause
+            const latest = await this.api.getBrowserFile(current.id)
+            if (this.activeFile?.id !== current.id) return
+            mutationSeq = this.trailMutationSeq
+            this.saveDirty = false
+            const merged = this.mergeBrowserConflict(latest, this.activeFile)
+            saved = await this.api.saveBrowserFile(current.id, {
+              version: latest.version,
+              meta: merged.meta,
+              nodes: merged.nodes,
+              annotations: merged.annotations,
+            })
+            mergedConflict = true
+          }
           delete this.fileErrors[current.id]
           if (this.activeFile?.id === current.id) {
             if (!this.saveDirty && this.trailMutationSeq === mutationSeq) {
               this.activeFile = {
                 ...saved,
-                title: this.activeFile.title || saved.title,
+                title: mergedConflict ? (saved.title || this.activeFile.title) : (this.activeFile.title || saved.title),
                 nodes: this.hydrateNodeFavicons(saved.id, saved.nodes),
               }
+              this.recordSyncedBase(this.activeFile)
             } else {
-              // Never overwrite newer in-memory nodes/annotations with an older save response.
+              // Never overwrite newer in-memory nodes/annotations with an older save response,
+              // but do fold in any externally added items merged during conflict recovery.
+              const mergedLive = mergedConflict
+                ? this.mergeBrowserConflict(saved, this.activeFile)
+                : null
               this.activeFile = {
                 ...this.activeFile,
+                title: mergedConflict ? (saved.title || this.activeFile.title) : this.activeFile.title,
+                folderId: saved.folderId,
                 version: saved.version,
                 updatedAt: saved.updatedAt,
+                ...(mergedLive ? {
+                  nodes: this.hydrateNodeFavicons(saved.id, mergedLive.nodes),
+                  annotations: mergedLive.annotations,
+                } : {}),
               }
+              this.recordSyncedBase(saved)
             }
           }
         } catch (cause) {
@@ -1500,6 +1572,73 @@ export class BrowserStore {
     this.activeFile = { ...file, title }
   }
 
+  syncActiveFileMeta(patch: { id?: string; title?: string; version?: number; folderId?: string | null; updatedAt?: string }): void {
+    const file = this.activeFile
+    if (!file || (patch.id && patch.id !== file.id)) return
+    const nextVersion = typeof patch.version === 'number' && patch.version > file.version ? patch.version : file.version
+    const nextTitle = patch.title ? patch.title : file.title
+    const nextFolderId = patch.folderId !== undefined ? patch.folderId : file.folderId
+    const nextUpdatedAt = patch.updatedAt ? patch.updatedAt : file.updatedAt
+    if (
+      nextVersion === file.version &&
+      nextTitle === file.title &&
+      nextFolderId === file.folderId &&
+      nextUpdatedAt === file.updatedAt
+    ) {
+      return
+    }
+    this.activeFile = {
+      ...file,
+      title: nextTitle,
+      version: nextVersion,
+      folderId: nextFolderId,
+      updatedAt: nextUpdatedAt,
+    }
+  }
+
+  async reconcileActiveFile(listedVersion?: number, projectId?: string): Promise<void> {
+    while (this.activeFile && (!projectId || this.activeFile.projectId === projectId)) {
+      if (this.savePromise) await this.savePromise
+      const current = this.activeFile
+      if (!current || (projectId && current.projectId !== projectId)) return
+      if (listedVersion !== undefined && listedVersion <= current.version) return
+      if (this.saveDirty) {
+        await this.flushActiveFileSave()
+        return
+      }
+      let remote: BrowserFileDTO
+      try {
+        remote = await this.api.getBrowserFile(current.id)
+      } catch {
+        return
+      }
+      if (this.activeFile?.id !== current.id || this.savePromise) continue
+      if (remote.version <= this.activeFile.version) return
+      if (this.saveDirty) {
+        await this.flushActiveFileSave()
+        return
+      }
+      const normalized = normalizeBrowserDocument({
+        meta: remote.meta,
+        nodes: remote.nodes,
+        annotations: remote.annotations,
+      })
+      const dto: BrowserFileDTO = {
+        ...remote,
+        meta: normalized.meta,
+        nodes: this.hydrateNodeFavicons(remote.id, normalized.nodes),
+        annotations: normalized.annotations,
+      }
+      this.activeFile = dto
+      this.recordSyncedBase(dto)
+      delete this.fileErrors[dto.id]
+      if (this.activeTab) {
+        void this.syncActiveAnnotations(this.activeTab.id)
+      }
+      return
+    }
+  }
+
   clearActiveFile(): void {
     this.agentProjectId = ''
     this.activeFileLoadSeq++
@@ -1509,6 +1648,8 @@ export class BrowserStore {
       this.saveTimer = null
     }
     this.saveDirty = false
+    this.baseNodeIds = new Set()
+    this.baseAnnotationIds = new Set()
     this.activeFile = null
     this.tabToNode.clear()
     this.ignoredPreexistingTabs.clear()
@@ -1575,6 +1716,8 @@ export class BrowserStore {
         annotations: normalized.annotations,
       }
       this.activeFile = dto
+      this.recordSyncedBase(dto)
+      delete this.fileErrors[dto.id]
       // Native tab IDs stay bound to a file for their entire lifetime.
       for (const tab of this.tabs) {
         if (!tab.documentId) this.tabToNode.delete(tab.id)
@@ -1671,6 +1814,8 @@ export class BrowserStore {
         annotations: normalized.annotations,
       }
       this.activeFile = dto
+      this.recordSyncedBase(dto)
+      delete this.fileErrors[dto.id]
       // Native tab IDs stay bound to a file for their entire lifetime.
       for (const tab of this.tabs) {
         if (!tab.documentId) this.tabToNode.delete(tab.id)

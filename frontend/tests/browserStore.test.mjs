@@ -2894,3 +2894,113 @@ test('wave 3A: BrowserAnnotationsPopover places selectable quote and body outsid
     assert.ok(!btn.includes('Selectable body text'), 'body must not be inside <button>')
   }
 })
+
+test('browser file save recovers from stale version conflict (e.g., rename/AI edit) and merges external additions', async () => {
+  const initial = makeBrowserFile('study-conflict', {
+    title: 'Original research',
+    version: 2,
+    nodes: [{ id: 'n1', parentId: '', title: 'Start', url: 'https://start.example.com', active: true }],
+    annotations: [
+      { id: 'a1', node: 'n1', color: 'amber', quote: 'Old note', body: 'To delete locally', pageLevel: false },
+    ],
+  })
+  const bridge = createFakeBridge({
+    status: { state: 'installed', installed: true },
+    tabs: [makeTab('t1', { projectId: 'proj-1', documentId: 'study-conflict', url: 'https://start.example.com', title: 'Start', active: true })],
+    activeTabId: 't1',
+    files: [initial],
+  })
+  const store = new BrowserStore(bridge)
+  const stop = store.start()
+  await store.hydrate()
+  await store.openBrowserFile('study-conflict')
+  await store.flushActiveFileSave()
+
+  // Simulate an external rename + AI annotation bumping server version from 2 -> 3
+  // while the open browser file still holds version 2.
+  const onDisk = bridge.files.get('study-conflict')
+  bridge.files.set('study-conflict', {
+    ...onDisk,
+    title: 'Renamed research',
+    version: onDisk.version + 1,
+    annotations: [
+      ...onDisk.annotations,
+      { id: 'a-ai', node: 'n1', color: 'sage', quote: 'AI finding', body: 'Added by assistant', pageLevel: false },
+    ],
+  })
+
+  // Make local edits: delete a1 and add a local note via annotation event, then save.
+  const baseSave = bridge.saveBrowserFile.bind(bridge)
+  let conflictCount = 0
+  bridge.saveBrowserFile = async (docId, payload) => {
+    const current = bridge.files.get(docId)
+    if (current && payload.version !== current.version) {
+      conflictCount++
+      throw new Error(
+        `browser workspace changed: expected version ${payload.version}, found ${current.version}; read it again before saving`,
+        { cause: { code: 'conflict', message: `browser workspace changed: expected version ${payload.version}, found ${current.version}` } },
+      )
+    }
+    return baseSave(docId, payload)
+  }
+
+  await store.deleteAnnotation('a1')
+  bridge.emitAnnotation('t1', {
+    type: 'create',
+    annotation: {
+      id: 'a-local',
+      selector: 'p',
+      exact: 'Local',
+      color: 'sky',
+      pageLevel: false,
+      unanchored: false,
+      body: 'User note',
+    },
+  })
+  await store.flushActiveFileSave()
+
+  assert.equal(conflictCount, 1, 'initial save hit version conflict and automatically recovered')
+  assert.equal(store.fileErrors['study-conflict'], undefined, 'save error cleared after conflict recovery')
+  assert.equal(store.activeFile?.title, 'Renamed research', 'external rename preserved')
+  const savedIds = store.activeFile?.annotations.map(a => a.id) ?? []
+  assert.ok(!savedIds.includes('a1'), 'local deletion of a1 must stay deleted')
+  assert.ok(savedIds.includes('a-ai'), 'externally added AI annotation must be preserved')
+  assert.ok(store.activeFile?.annotations.some(a => a.body === 'User note'), 'local annotation must be persisted')
+  stop()
+})
+
+test('reconcileActiveFile and syncActiveFileMeta keep browser file version synced after external updates', async () => {
+  const initial = makeBrowserFile('sync-doc', {
+    title: 'Before rename',
+    version: 1,
+    nodes: [{ id: 'n1', parentId: '', title: 'Home', url: 'https://home.example.com', active: true }],
+  })
+  const bridge = createFakeBridge({
+    status: { state: 'installed', installed: true },
+    tabs: [makeTab('t1', { projectId: 'proj-1', documentId: 'sync-doc', url: 'https://home.example.com', title: 'Home', active: true })],
+    activeTabId: 't1',
+    files: [initial],
+  })
+  const store = new BrowserStore(bridge)
+  await store.hydrate()
+  await store.openBrowserFile('sync-doc')
+  await store.flushActiveFileSave()
+
+  // Sidebar rename updates version directly via syncActiveFileMeta.
+  store.syncActiveFileMeta({ id: 'sync-doc', title: 'After rename', version: 2 })
+  assert.equal(store.activeFile?.title, 'After rename')
+  assert.equal(store.activeFile?.version, 2)
+
+  // External edit advances version on disk to 3; reconcileActiveFile adopts it cleanly.
+  const onDisk = bridge.files.get('sync-doc')
+  bridge.files.set('sync-doc', {
+    ...onDisk,
+    title: 'After rename',
+    version: 3,
+    annotations: [{ id: 'ext-1', node: 'n1', color: 'amber', quote: 'Q', body: 'External', pageLevel: true }],
+  })
+  await store.reconcileActiveFile(3, 'proj-1')
+  assert.equal(store.activeFile?.version, 3)
+  assert.equal(store.activeFile?.annotations.length, 1)
+  assert.equal(store.activeFile?.annotations[0].id, 'ext-1')
+})

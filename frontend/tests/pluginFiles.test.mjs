@@ -259,3 +259,103 @@ test('a failed serializer on unload retains the original editor until recovery s
   assert.equal(disposed, 1)
   assert.equal(disk.base64, encode('still in memory'))
 })
+
+test('live-updating editors (games) save cleanly during continuous frame ticks and allow switching away', async () => {
+  const { active } = await open()
+  const key = 'pluginhostservice.SaveVaultFile'
+  const baseSave = h.backend.handlers[key]
+  let frame = 0
+  let writes = 0
+  draft = 'frame-0'
+  api.setDirty(true)
+  h.backend.handlers[key] = async (id, format, name, base64, expected) => {
+    writes++
+    // Simulate a 60fps animation frame mutating state while SaveVaultFile IPC is in flight.
+    await Promise.resolve()
+    frame++
+    draft = `frame-${frame}`
+    api.setDirty(true)
+    return baseSave(id, format, name, base64, expected)
+  }
+  try {
+    assert.equal(await api.requestSave(), true)
+    assert.equal(writes, 2)
+    assert.equal(disk.base64, encode('frame-1'))
+    assert.equal(active.dirty, false)
+    assert.equal(active.savedNotice, true)
+
+    // Next frame marks dirty again while savedNotice is active.
+    api.setDirty(true)
+    assert.equal(active.dirty, true)
+    assert.equal(active.savedNotice, true)
+
+    // Switching away to another document or browser flushes cleanly instead of trapping the user.
+    assert.equal(await h.editor.open('doc'), true)
+    assert.equal(disposed, 1)
+    assert.equal(editors.active, null)
+
+    // Host renders clear save confirmation when a live editor re-dirties right after saving.
+    const { active: live } = await open()
+    draft = 'frame-next'
+    api.setDirty(true)
+    assert.equal(await api.requestSave(), true)
+    api.setDirty(true)
+    const { render } = await h.load('svelte/server')
+    const Host = (await h.load('/src/lib/components/PluginFileEditorHost.svelte')).default
+    const { body } = render(Host, { props: { session: live, onplugins() {} } })
+    assert.match(body, /Saved · Unsaved changes/)
+  } finally {
+    h.backend.handlers[key] = baseSave
+  }
+})
+
+test('a single edit arriving during disk write is retried once and persisted cleanly', async () => {
+  const { active } = await open()
+  const key = 'pluginhostservice.SaveVaultFile'
+  const baseSave = h.backend.handlers[key]
+  let injected = false
+  draft = 'first'
+  api.setDirty(true)
+  h.backend.handlers[key] = async (id, format, name, base64, expected) => {
+    await Promise.resolve()
+    if (!injected) {
+      injected = true
+      draft = 'second'
+      api.setDirty(true)
+    }
+    return baseSave(id, format, name, base64, expected)
+  }
+  try {
+    assert.equal(await active.save(), true)
+    assert.equal(disk.base64, encode('second'))
+    assert.equal(active.dirty, false)
+  } finally {
+    h.backend.handlers[key] = baseSave
+  }
+})
+
+test('a stale ListPluginFiles poll started before save cannot trigger a false disk conflict', async () => {
+  const prevProject = editors.project
+  editors.project = 'proj-poll'
+  const { active } = await open()
+  const listKey = 'workspaceservice.ListPluginFiles'
+  const previousList = h.backend.handlers[listKey]
+  let resolveList
+  h.backend.handlers[listKey] = () => new Promise(resolve => { resolveList = resolve })
+  try {
+    const staleRefresh = editors.refresh()
+    draft = 'saved-locally'
+    api.setDirty(true)
+    assert.equal(await active.save(), true)
+    assert.equal(active.file.revision, '2')
+    // Resolve the pre-save poll with the old revision '1'.
+    resolveList([{ ...file, revision: '1' }])
+    await staleRefresh
+    assert.equal(active.conflict, false)
+    assert.equal(active.error, '')
+    assert.equal(active.file.revision, '2')
+  } finally {
+    editors.project = prevProject
+    h.backend.handlers[listKey] = previousList
+  }
+})

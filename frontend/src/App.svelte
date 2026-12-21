@@ -844,8 +844,13 @@
         if (!listed) {
           browserStore.clearActiveFile()
           triedBrowserOpen = ''
-        } else if (listed.title && listed.title !== active.title) {
-          browserStore.syncActiveFileTitle(listed.title)
+        } else {
+          if (listed.title && listed.title !== active.title) {
+            browserStore.syncActiveFileTitle(listed.title)
+          }
+          if (listed.version > active.version) {
+            void browserStore.reconcileActiveFile(listed.version, projectId)
+          }
         }
       }
       if ((inBrowserMode || docked) && !loading && projectId && !browserStore.activeFile && !browserStore.fileLoading) {
@@ -1351,10 +1356,17 @@
       if (!event.repeat) void toggleFiles()
       return
     }
-    if (event.key.toLowerCase() === 's' && (event.metaKey || event.ctrlKey) && (fileEditors.active || editor.draft)) {
-      event.preventDefault()
-      void editor.flush()
-      return
+    if (event.key.toLowerCase() === 's' && (event.metaKey || event.ctrlKey)) {
+      if (hostWorkspaceTab && !studioView && browserStore.activeFile) {
+        event.preventDefault()
+        void browserStore.saveActiveFileNow()
+        return
+      }
+      if (fileEditors.active || editor.draft) {
+        event.preventDefault()
+        void editor.flush()
+        return
+      }
     }
     // Text fields and dialogs keep plain keys; plugin shortcuts need a modifier there.
     const target = event.target instanceof Element ? event.target : null

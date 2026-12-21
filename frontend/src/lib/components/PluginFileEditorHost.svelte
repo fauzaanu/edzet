@@ -35,7 +35,7 @@
 <main class="file-editor" aria-label={file.name}>
   {#if session.dirty || session.error}
     <div class="recovery" role="status">
-      <span class:problem={!!session.error} dir="auto">{session.error || (session.saving ? 'Saving…' : 'Unsaved changes')}</span>
+      <span class:problem={!!session.error} dir="auto">{session.error || (session.saving ? 'Saving…' : session.savedNotice ? 'Saved · Unsaved changes' : 'Unsaved changes')}</span>
       {#if binding && session.dirty}
         <button class="ghost sm" disabled={busy} onclick={() => void retry()}>
           <Save size={14} />{session.error ? 'Retry' : 'Save'}

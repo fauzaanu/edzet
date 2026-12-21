@@ -237,6 +237,13 @@ class Workspace {
         this.loading = false
         void this.refreshImportSources(projectId, request)
       }
+      const activeBrowser = browserStore.activeFile
+      if (tree && activeBrowser && activeBrowser.projectId === projectId) {
+        const visibleBrowser = this.documents.find(item => item.id === activeBrowser.id)
+        if (visibleBrowser) {
+          await browserStore.reconcileActiveFile(Math.max(visibleBrowser.version, change.versions?.[activeBrowser.id] ?? 0), projectId)
+        }
+      }
       const active = this.document
       if (!tree || !active || active.projectId !== projectId) return true
       const visible = this.documents.find(item => item.id === active.id)
@@ -309,6 +316,15 @@ class Workspace {
     const previous = this.folder?.path
     try {
       if (!await editor.flush()) return
+      const browser = browserStore.activeFile
+      if (browser) {
+        await browserStore.flushActiveFileSave()
+        const browserError = browserStore.fileErrors[browser.id]
+        if (browserError) {
+          this.error = browserError
+          return
+        }
+      }
       const opened = await workspace.OpenFolder(path)
       if (!opened || opened.path === previous) return
       await editor.open(null)
