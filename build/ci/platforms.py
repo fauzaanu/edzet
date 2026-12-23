@@ -10,26 +10,16 @@ RUNNERS = {
     "Windows amd64": "windows-latest",
 }
 
-NIGHTLY_RUNNERS = {
-    "Linux amd64": "ubuntu-24.04",
-    "Linux arm64": "ubuntu-24.04-arm",
-    "macOS arm64": "macos-15",
-    "Windows amd64": "windows-latest",
-}
-
 
 def is_main_push(event_name, ref):
     return event_name == "push" and ref == "refs/heads/main"
 
 
 def matrix(paths=None, *, event_name=None, ref=None):
-    # Nightly scheduled runs include macOS arm64 so it never blocks PRs, main
-    # pushes, or v* tag releases when hosted macOS runner capacity is tight.
-    # macOS Go tests run locally before pushing (see AGENTS.md / docs/DELIVERY.md).
-    if event_name == "schedule":
-        return {"include": [{"name": name, "runner": runner}
-                            for name, runner in NIGHTLY_RUNNERS.items()]}
-    if is_main_push(event_name, ref):
+    # GitHub Actions runs Linux and Windows only (no hosted macOS runners).
+    # macOS Go tests, local builds, and release uploads run locally on macOS
+    # (see AGENTS.md / docs/DELIVERY.md).
+    if event_name == "schedule" or is_main_push(event_name, ref):
         paths = None
     selected = {"Linux amd64"} if paths is not None else set(RUNNERS)
     for path in paths or ():

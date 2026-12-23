@@ -10,6 +10,7 @@
 #                   with the race detector and shuffled order on nightly Linux runs
 #   stress          nightly: the timing-sensitive packages, raced, ten times
 #   macos           Apple Silicon app bundle, .zip and .dmg
+#   publish-macos   local Apple Silicon package and upload to the GitHub release
 #   linux           the cgo GTK3 .tar.gz + .deb for EDZET_LINUX_ARCHES
 #   windows         Windows amd64/arm64 .zip + NSIS -setup.exe
 #   release         on a v* tag: SHA256SUMS.txt and the GitHub release, from
@@ -29,6 +30,14 @@ actionlint_version=v1.7.7
 # every failed test again at the end, with its output.
 gotest() {
     go run "gotest.tools/gotestsum@$gotestsum_version" --format pkgname-and-test-fails -- "$@"
+}
+
+sha256_file() {
+    if command -v sha256sum >/dev/null 2>&1; then
+        sha256sum "$@"
+    else
+        shasum -a 256 "$@"
+    fi
 }
 
 case "$job" in
@@ -149,8 +158,6 @@ release)
     # checks SHA256SUMS.txt; end-user installers (.dmg, .deb, -setup.exe) are
     # hashed and published alongside them.
     set -- \
-        Edzet-macos-arm64.zip \
-        Edzet-macos-arm64.dmg \
         Edzet-linux-amd64.tar.gz \
         Edzet-linux-amd64.deb \
         Edzet-linux-arm64.tar.gz \
@@ -165,7 +172,12 @@ release)
             exit 1
         fi
     done
-    (cd release && sha256sum "$@" >SHA256SUMS.txt)
+    for optional_asset in Edzet-macos-arm64.zip Edzet-macos-arm64.dmg; do
+        if [ -s "release/$optional_asset" ]; then
+            set -- "$@" "$optional_asset"
+        fi
+    done
+    (cd release && sha256_file "$@" >SHA256SUMS.txt)
     # A hyphenated tag is a prerelease, which stable builds must not be offered.
     prerelease=
     case "$tag" in *-*) prerelease=--prerelease ;; esac
@@ -181,6 +193,41 @@ release)
     )
     gh release edit "$tag" ${repo_flag:+"$repo_flag"} --draft=false
     ;;
+publish-macos)
+    tag=${EDZET_TAG:-"v$(tr -d '\r\n' < internal/version/VERSION)"}
+    case "$tag" in
+        v*) ;;
+        *)
+            echo "publish-macos requires a v* tag (got $tag)." >&2
+            exit 1
+            ;;
+    esac
+    sh build/macos/package.sh
+    codesign --verify --strict release/Edzet.app
+    rm -f release/Edzet-macos-arm64.zip
+    ditto -c -k --keepParent release/Edzet.app release/Edzet-macos-arm64.zip
+    test -s release/Edzet-macos-arm64.zip
+    test -s release/Edzet-macos-arm64.dmg
+    repo_flag=
+    if [ -n "${GITHUB_REPOSITORY:-}" ]; then
+        repo_flag="--repo=$GITHUB_REPOSITORY"
+    fi
+    tmp_dir=$(mktemp -d)
+    trap 'rm -rf "$tmp_dir"' EXIT
+    sums_file="$tmp_dir/SHA256SUMS.txt"
+    if gh release download "$tag" ${repo_flag:+"$repo_flag"} -p SHA256SUMS.txt -D "$tmp_dir" 2>/dev/null; then
+        grep -Ev '  Edzet-macos-arm64\.(zip|dmg)$' "$sums_file" >"$tmp_dir/SHA256SUMS.filtered" || true
+        mv "$tmp_dir/SHA256SUMS.filtered" "$sums_file"
+    else
+        : >"$sums_file"
+    fi
+    (cd release && sha256_file Edzet-macos-arm64.zip Edzet-macos-arm64.dmg) >>"$sums_file"
+    cp "$sums_file" release/SHA256SUMS.txt
+    gh release upload "$tag" ${repo_flag:+"$repo_flag"} --clobber \
+        release/Edzet-macos-arm64.zip \
+        release/Edzet-macos-arm64.dmg \
+        release/SHA256SUMS.txt
+    ;;
 optimization-gate)
     python3 -B build/ci/optimization_cadence.py gate
     ;;
@@ -188,7 +235,7 @@ optimization-cadence)
     python3 -B build/ci/optimization_cadence.py check-and-open
     ;;
 *)
-    echo "usage: $0 matrix|lint|test|stress|frontend|macos|linux|windows|release|optimization-gate|optimization-cadence" >&2
+    echo "usage: $0 matrix|lint|test|stress|frontend|macos|publish-macos|linux|windows|release|optimization-gate|optimization-cadence" >&2
     exit 2
     ;;
 esac

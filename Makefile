@@ -10,7 +10,7 @@ CROSS_OUT := build/bin/cross
 
 export EDZET_VERSION
 
-.PHONY: bindings test frontend frontend-assets build macos-binary package package-macos package-windows \
+.PHONY: bindings test frontend frontend-assets build macos-binary package package-macos release-macos package-windows \
 	package-linux package-all check-cross check-cross-desktop check-linux hooks icons clean
 
 # The default local build updates the bundle used on the next launch.
@@ -58,6 +58,9 @@ package: package-macos
 
 package-macos: macos-binary
 	sh build/macos/package.sh
+
+release-macos: macos-binary
+	sh build/ci/jobs.sh publish-macos
 
 # Native Windows GUI builds cross-compiled from any host (WebView2, no cgo):
 # release/Edzet-windows-{amd64,arm64}.zip (+ -setup.exe when makensis is available)

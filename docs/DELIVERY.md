@@ -25,6 +25,7 @@ Run after each delegate wave (keep Phase 0 to setup/planning):
 
 - Local builds: `make build` (default `make`) from repo root regenerates bindings, builds frontend/Go, runs `build/macos/package.sh --app-only`, and publishes signed, verified `release/Edzet.app` (leave running instances alone).
 - Disk image: `make package-macos` (`make build` leaves existing DMGs untouched).
+- Release upload: `make release-macos` builds, signs, packages `.zip` and `.dmg`, merges `SHA256SUMS.txt`, and uploads macOS assets to the GitHub release.
 - Packaging smoke test (first build, replacement, DMG, failure preservation): `sh build/macos/test-build.sh`.
 - Stage arm64, lint `Info.plist`, ad-hoc sign, pass `codesign --verify --strict` before publishing, and preserve the last valid app on failure.
 
@@ -46,7 +47,8 @@ Run after each delegate wave (keep Phase 0 to setup/planning):
 - Commit locally; push only when asked; never use `--no-verify`.
 - **Never credit an AI in commits** (no `Co-Authored-By` or "Generated with"). Run `make hooks` once per clone (`core.hooksPath = .githooks`); pre-push rejects AI attribution and private files (`FACTORY.md`, `agentdocs/_*` at any depth).
 - Use GitHub Actions for CI rather than running full CI locally before push.
-- Pushes/PRs/tags run lint, frontend check/test/build, and Linux amd64/arm64 + Windows amd64 Go tests selected by `build/ci/platforms.py` (macOS Go tests run locally before pushing — alongside `make build` — rather than blocking PRs, pushes, or `v*` tag releases on hosted macOS capacity).
-- Nightly (`schedule`) runs lint + all 4 Go targets including `macOS arm64` (raced/shuffled on Linux) in its own concurrency group. `.github/workflows/stress.yml` races timing-sensitive packages 10× nightly.
-- Manual builds and `v*` tags test & package macOS arm64, Linux amd64/arm64, Windows amd64/arm64; only `v*` tags publish assets + `SHA256SUMS.txt`.
+- GitHub Actions runs Linux and Windows only (no hosted macOS runners); macOS Go tests, local builds (`make build`), and macOS release uploads (`make release-macos`) run locally on macOS.
+- Pushes/PRs/tags run lint, frontend check/test/build, and Linux amd64/arm64 + Windows amd64 Go tests selected by `build/ci/platforms.py`.
+- Nightly (`schedule`) runs lint + all 3 CI Go targets (Linux amd64/arm64, Windows amd64; raced/shuffled on Linux) in its own concurrency group. `.github/workflows/stress.yml` races timing-sensitive packages 10× nightly.
+- Manual builds and `v*` tags test & package Linux amd64/arm64 and Windows amd64/arm64; `v*` tags publish those assets + `SHA256SUMS.txt`, and `make release-macos` uploads the Apple Silicon `.zip`, `.dmg`, and merged `SHA256SUMS.txt` locally.
 - Put job commands in `build/ci/jobs.sh` (`.github/workflows/build.yml` = runner setup/triggers). Pushes/PRs filter on `paths:` (`cmd/`, `internal/`, `frontend/`, `packages/`, `build/`, `go.mod`, `go.sum`, `Makefile`, `CHANGELOG.md`, `AGENTS.md`, `GEMINI.md`, `.githooks/`, workflows) — add new build/test inputs outside those paths to both lists.

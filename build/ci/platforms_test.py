@@ -1,6 +1,6 @@
 import unittest
 
-from platforms import NIGHTLY_RUNNERS, RUNNERS, matrix, select_matrix
+from platforms import RUNNERS, matrix, select_matrix
 
 
 class PlatformSelection(unittest.TestCase):
@@ -25,13 +25,28 @@ class PlatformSelection(unittest.TestCase):
                 self.assertEqual({job["name"] for job in matrix(paths)["include"]}, expected)
 
     def test_main_push_runs_non_macos_runners(self):
-        # Pushes to main run Linux amd64/arm64 + Windows amd64 (macOS tests run locally pre-push and nightly).
+        # Pushes to main run Linux amd64/arm64 + Windows amd64 (macOS tests run locally).
         result = matrix(
             ["frontend/src/App.svelte"],
             event_name="push",
             ref="refs/heads/main",
         )
         self.assertEqual({job["name"] for job in result["include"]}, set(RUNNERS))
+
+    def test_macos_never_selected(self):
+        self.assertNotIn("macOS arm64", RUNNERS)
+        events = (
+            ({"GITHUB_EVENT_NAME": "pull_request", "GITHUB_REF": "refs/pull/42/merge"}, ["build/macos/package.sh"]),
+            ({"GITHUB_EVENT_NAME": "push", "GITHUB_REF": "refs/heads/main"}, None),
+            ({"GITHUB_EVENT_NAME": "push", "GITHUB_REF": "refs/tags/v0.6.1"}, None),
+            ({"GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REF": "refs/heads/main"}, None),
+            ({"GITHUB_EVENT_NAME": "schedule", "GITHUB_REF": "refs/heads/main"}, None),
+        )
+        for env, paths in events:
+            with self.subTest(env=env):
+                res = select_matrix(env=env, get_changed_paths=lambda p=paths: p)
+                names = {job["name"] for job in res["include"]}
+                self.assertNotIn("macOS arm64", names)
 
     def test_select_matrix_env_rules(self):
         linux = "Linux amd64"
@@ -47,12 +62,12 @@ class PlatformSelection(unittest.TestCase):
         )
         self.assertEqual({job["name"] for job in main_res["include"]}, set(RUNNERS))
 
-        # Nightly schedule selects all 4 runners including macOS arm64.
+        # Nightly schedule selects Linux amd64/arm64 + Windows amd64 (no hosted macOS runners).
         nightly_res = select_matrix(
             env={"GITHUB_EVENT_NAME": "schedule", "GITHUB_REF": "refs/heads/main"},
             get_changed_paths=fail_if_called,
         )
-        self.assertEqual({job["name"] for job in nightly_res["include"]}, set(NIGHTLY_RUNNERS))
+        self.assertEqual({job["name"] for job in nightly_res["include"]}, set(RUNNERS))
 
         # Pull requests keep fast path-based selection (never blocking on hosted macOS runners).
         pr_generic = select_matrix(
