@@ -5,19 +5,20 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="color-scheme" content="light">
   <title>Edzet — The open, generative studio for work</title>
-  <meta name="description" content="Write in Dhivehi and English, design graphics, map research on Canvas, build spreadsheets and slides, and browse with your own AI in Edzet’s open-source desktop studio.">
+  <meta name="description" content="Keep documents, slides, spreadsheets, designs, boards and research as plain-text Markdown in one local folder. Bring your own AI across every file with Edzet.">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://edzet.com/">
   <meta property="og:title" content="Edzet — The open, generative studio for work">
-  <meta property="og:description" content="Write in Dhivehi and English, design graphics, map research on Canvas, build spreadsheets and slides, and browse with your own AI in Edzet’s open-source desktop studio.">
-  <meta property="og:image" content="https://edzet.com/og.png">
-  <meta property="og:image:width" content="1200">
-  <meta property="og:image:height" content="630">
+  <meta property="og:description" content="Keep documents, slides, spreadsheets, designs, boards and research as plain-text Markdown in one local folder. Bring your own AI across every file with Edzet.">
+  <meta property="og:image" content="https://edzet.com/img/ui/hero-studio.png">
+  <meta property="og:image:width" content="2840">
+  <meta property="og:image:height" content="1680">
   <meta property="og:image:alt" content="Edzet: The open, generative studio for work.">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="Edzet — The open, generative studio for work">
-  <meta name="twitter:description" content="Write in Dhivehi and English, design graphics, map research on Canvas, build spreadsheets and slides, and browse with your own AI in Edzet’s open-source desktop studio.">
-  <meta name="twitter:image" content="https://edzet.com/og.png">
+  <meta name="twitter:description" content="Keep documents, slides, spreadsheets, designs, boards and research as plain-text Markdown in one local folder. Bring your own AI across every file with Edzet.">
+  <meta name="twitter:image" content="https://edzet.com/img/ui/hero-studio.png">
+  <link rel="canonical" href="https://edzet.com/">
   <link rel="icon" type="image/png" href="/img/edzet-icon.png">
   <link rel="apple-touch-icon" href="/img/edzet-icon.png">
   <link rel="preload" href="/fonts/geist-latin-wght.woff2" as="font" type="font/woff2" crossorigin>
@@ -25,11 +26,18 @@
   <link rel="stylesheet" href="/style.css">
   <script src="/landing.js" defer></script>
   <script src="/screenshots.js" defer></script>
+  <script src="/sunlight.js" defer></script>
 </head>
-<body>
+<body class="landing">
   <a class="skip" href="#main">Skip to content</a>
-  <div class="tide" aria-hidden="true"></div>
   <svg class="sprite" width="0" height="0" aria-hidden="true" focusable="false">
+      <symbol id="i-folder" viewBox="0 0 24 24"><path d="M2 6a2 2 0 0 1 2-2h6l3 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2z"/></symbol>
+      <symbol id="i-doc" viewBox="0 0 24 24"><path d="M5 2h9l5 5v15H5zM14 2v6h5M9 12h6M9 16h4"/></symbol>
+      <symbol id="i-sheet" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M3 15h18M10 9v12"/></symbol>
+      <symbol id="i-slides" viewBox="0 0 24 24"><path d="M2 4h20M4 4v12h16V4M12 16v3M8 22l4-3 4 3M8 12l3-3 2 2 3-3"/></symbol>
+      <symbol id="i-design" viewBox="0 0 24 24"><path d="M3 3l13 3 3 8-5 5-8-3zM3 3l7 7M13 20l7-7 2 2-7 7z"/><circle cx="11.5" cy="11.5" r="2"/></symbol>
+      <symbol id="i-board" viewBox="0 0 24 24"><path d="M9 5h6M19 9v6M5 9v10h10"/><rect x="2" y="2" width="7" height="7" rx="1"/><rect x="15" y="2" width="7" height="7" rx="1"/><rect x="15" y="15" width="7" height="7" rx="1"/></symbol>
+      <symbol id="i-web" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><ellipse cx="12" cy="12" rx="4" ry="10"/><path d="M2 12h20"/></symbol>
       <symbol id="i-claude" viewBox="0 0 24 24"><path d="M4.709 15.955l4.72-2.647.08-.23-.08-.128H9.2l-.79-.048-2.698-.073-2.339-.097-2.266-.122-.571-.121L0 11.784l.055-.352.48-.321.686.06 1.52.103 2.278.158 1.652.097 2.449.255h.389l.055-.157-.134-.098-.103-.097-2.358-1.596-2.552-1.688-1.336-.972-.724-.491-.364-.462-.158-1.008.656-.722.881.06.225.061.893.686 1.908 1.476 2.491 1.833.365.304.145-.103.019-.073-.164-.274-1.355-2.446-1.446-2.49-.644-1.032-.17-.619a2.97 2.97 0 01-.104-.729L6.283.134 6.696 0l.996.134.42.364.62 1.414 1.002 2.229 1.555 3.03.456.898.243.832.091.255h.158V9.01l.128-1.706.237-2.095.23-2.695.08-.76.376-.91.747-.492.584.28.48.685-.067.444-.286 1.851-.559 2.903-.364 1.942h.212l.243-.242.985-1.306 1.652-2.064.73-.82.85-.904.547-.431h1.033l.76 1.129-.34 1.166-1.064 1.347-.881 1.142-1.264 1.7-.79 1.36.073.11.188-.02 2.856-.606 1.543-.28 1.841-.315.833.388.091.395-.328.807-1.969.486-2.309.462-3.439.813-.042.03.049.061 1.549.146.662.036h1.622l3.02.225.79.522.474.638-.079.485-1.215.62-1.64-.389-3.829-.91-1.312-.329h-.182v.11l1.093 1.068 2.006 1.81 2.509 2.33.127.578-.322.455-.34-.049-2.205-1.657-.851-.747-1.926-1.62h-.128v.17l.444.649 2.345 3.521.122 1.08-.17.353-.608.213-.668-.122-1.374-1.925-1.415-2.167-1.143-1.943-.14.08-.674 7.254-.316.37-.729.28-.607-.461-.322-.747.322-1.476.389-1.924.315-1.53.286-1.9.17-.632-.012-.042-.14.018-1.434 1.967-2.18 2.945-1.726 1.845-.414.164-.717-.37.067-.662.401-.589 2.388-3.036 1.44-1.882.93-1.086-.006-.158h-.055L4.132 18.56l-1.13.146-.487-.456.061-.746.231-.243 1.908-1.312-.006.006z" fill="#D97757" fill-rule="nonzero"></path></symbol>
       <symbol id="i-codex" viewBox="0 0 24 24" fill="currentColor" fill-rule="evenodd"><path d="M9.205 8.658v-2.26c0-.19.072-.333.238-.428l4.543-2.616c.619-.357 1.356-.523 2.117-.523 2.854 0 4.662 2.212 4.662 4.566 0 .167 0 .357-.024.547l-4.71-2.759a.797.797 0 00-.856 0l-5.97 3.473zm10.609 8.8V12.06c0-.333-.143-.57-.429-.737l-5.97-3.473 1.95-1.118a.433.433 0 01.476 0l4.543 2.617c1.309.76 2.189 2.378 2.189 3.948 0 1.808-1.07 3.473-2.76 4.163zM7.802 12.703l-1.95-1.142c-.167-.095-.239-.238-.239-.428V5.899c0-2.545 1.95-4.472 4.591-4.472 1 0 1.927.333 2.712.928L8.23 5.067c-.285.166-.428.404-.428.737v6.898zM12 15.128l-2.795-1.57v-3.33L12 8.658l2.795 1.57v3.33L12 15.128zm1.796 7.23c-1 0-1.927-.332-2.712-.927l4.686-2.712c.285-.166.428-.404.428-.737v-6.898l1.974 1.142c.167.095.238.238.238.428v5.233c0 2.545-1.974 4.472-4.614 4.472zm-5.637-5.303l-4.544-2.617c-1.308-.761-2.188-2.378-2.188-3.948A4.482 4.482 0 014.21 6.327v5.423c0 .333.143.571.428.738l5.947 3.449-1.95 1.118a.432.432 0 01-.476 0zm-.262 3.9c-2.688 0-4.662-2.021-4.662-4.519 0-.19.024-.38.047-.57l4.686 2.71c.286.167.571.167.856 0l5.97-3.448v2.26c0 .19-.07.333-.237.428l-4.543 2.616c-.619.357-1.356.523-2.117.523zm5.899 2.83a5.947 5.947 0 005.827-4.756C22.287 18.339 24 15.84 24 13.296c0-1.665-.713-3.282-1.998-4.448.119-.5.19-.999.19-1.498 0-3.401-2.759-5.947-5.946-5.947-.642 0-1.26.095-1.88.31A5.962 5.962 0 0010.205 0a5.947 5.947 0 00-5.827 4.757C1.713 5.447 0 7.945 0 10.49c0 1.666.713 3.283 1.998 4.448-.119.5-.19 1-.19 1.499 0 3.401 2.759 5.946 5.946 5.946.642 0 1.26-.095 1.88-.309a5.96 5.96 0 004.162 1.713z"></path></symbol>
       <symbol id="i-antigravity" viewBox="0 0 24 24"><defs><linearGradient id="ag-base" x1="1" y1="22" x2="23" y2="2" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#3186FF"/><stop offset="42%" stop-color="#00B95C"/><stop offset="72%" stop-color="#FBBC04"/><stop offset="100%" stop-color="#FC413D"/></linearGradient><radialGradient id="ag-glow-blue" cx="17" cy="20" r="14" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#3186FF"/><stop offset="65%" stop-color="#3186FF" stop-opacity="0"/></radialGradient><radialGradient id="ag-glow-red" cx="21" cy="5" r="11" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#FC413D"/><stop offset="70%" stop-color="#FC413D" stop-opacity="0"/></radialGradient><radialGradient id="ag-glow-green" cx="4" cy="11" r="11" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#00B95C"/><stop offset="70%" stop-color="#00B95C" stop-opacity="0"/></radialGradient><radialGradient id="ag-glow-yellow" cx="11" cy="2" r="9" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#FFE432"/><stop offset="75%" stop-color="#FFE432" stop-opacity="0"/></radialGradient><clipPath id="ag-clip"><path d="M21.751 22.607c1.34 1.005 3.35.335 1.508-1.508C17.73 15.74 18.904 1 12.037 1 5.17 1 6.342 15.74.815 21.1c-2.01 2.009.167 2.511 1.507 1.506 5.192-3.517 4.857-9.714 9.715-9.714 4.857 0 4.522 6.197 9.714 9.715z"/></clipPath></defs><g clip-path="url(#ag-clip)"><rect width="24" height="24" fill="url(#ag-base)"/><rect width="24" height="24" fill="url(#ag-glow-green)"/><rect width="24" height="24" fill="url(#ag-glow-yellow)"/><rect width="24" height="24" fill="url(#ag-glow-red)"/><rect width="24" height="24" fill="url(#ag-glow-blue)"/></g></symbol>
@@ -43,214 +51,210 @@
       </a>
       <nav aria-label="Primary">
         <a class="opt" href="#workspace">Workspace</a>
+        <a class="opt opt-wide" href="#providers">AI providers</a>
         <a href="/plugins.html">Plugins</a>
-        <a class="opt opt-wide" href="/#providers">Providers</a>
         <a class="opt" href="/#faq">FAQ</a>
-        <a class="opt" href="https://github.com/fauzaanu/edzet">GitHub</a>
         <a class="nav-cta" href="/#download">Download</a>
       </nav>
     </div>
   </header>
   <main id="main">
-    <div class="wrap hero">
-      <div class="hero-head">
-        <h1>The open, <em>generative</em> <span>studio for work.</span></h1>
-        <div class="hero-intro">
-          <p class="lead">Write documents, build slides and explore spreadsheets in one open-source desktop app. Bring your own AI subscription.</p>
-          <a class="btn primary dl-btn" id="dl-hero" data-dl href="https://github.com/fauzaanu/edzet/releases/latest/download/Edzet-macos-arm64.dmg" title="Download Edzet-macos-arm64.dmg">Download for macOS</a>
+    <section class="opening" aria-labelledby="thesis">
+      <div class="wrap opening-copy">
+        <h1 id="thesis">The open, <em>generative</em> <span>studio for work.</span></h1>
+        <p>Bring documents, presentations, spreadsheets, design, browsers, data notebooks, and your own plugins into one generative workspace AI can fully automate — and run it from your phone with Edzet Remote (experimental).</p>
+        <div class="actions">
+          <a class="btn primary" id="dl-hero" data-dl href="#download">Download Edzet</a>
+          <a class="source-link" href="https://github.com/fauzaanu/edzet">View on GitHub <span aria-hidden="true">↗</span></a>
         </div>
       </div>
+      <div class="horizon" aria-hidden="true">
+        <div class="horizon-scene">
+          <!-- Original generated office scene for Edzet. Light enters from the upper right. -->
+          <img class="horizon-photo" src="/img/hero-horizon.jpg" width="1942" height="809" alt="" aria-hidden="true">
+          <canvas class="sunlight" aria-hidden="true"></canvas>
+        </div>
+      </div>
+      <div class="wrap demo-wrap">
+        <div class="project">
+          <div class="files">
+            <div class="folder"><svg aria-hidden="true"><use href="#i-folder"/></svg>Q4 Launch Review</div>
+            <div class="file-list" role="group" aria-label="Preview a project file">
+              <a href="#documents" data-preview="hero-studio" aria-label="Brief.edzet, Documents" aria-current="true"><svg aria-hidden="true"><use href="#i-doc"/></svg>Brief<span>.edzet</span></a>
+              <a href="#sheets" data-preview="sheets" aria-label="Revenue.edzet, Spreadsheets"><svg aria-hidden="true"><use href="#i-sheet"/></svg>Revenue<span>.edzet</span></a>
+              <a href="#slides" data-preview="slides" aria-label="Review.edzet, Presentations"><svg aria-hidden="true"><use href="#i-slides"/></svg>Review<span>.edzet</span></a>
+              <a href="#design" data-preview="design" aria-label="Poster.edzet, Design &amp; Social Graphics"><svg aria-hidden="true"><use href="#i-design"/></svg>Poster<span>.edzet</span></a>
+              <a href="#canvas" data-preview="canvas" aria-label="Launch.edzet, Canvas"><svg aria-hidden="true"><use href="#i-board"/></svg>Launch<span>.edzet</span></a>
+              <a href="#browser" data-preview="browser" aria-label="Research.edzet, Browser &amp; AI Studio"><svg aria-hidden="true"><use href="#i-web"/></svg>Research<span>.edzet</span></a>
+            </div>
+            <div class="excerpt">
+              <span>Markdown excerpt</span>
+              <pre aria-live="polite"># Q4 Operations Brief
 
-      <figure class="review">
-        <a class="shot" href="/img/ui/hero-studio.png">
-          <img src="/img/ui/hero-studio.png" width="2840" height="1680" loading="eager" fetchpriority="high"
-               alt="The bilingual Q4 Operations Brief between the Projects sidebar with live Usage and Chat with a model picker and microphone">
-        </a>
-        <figcaption>Q4 Operations Brief · Dhivehi and English</figcaption>
-      </figure>
-    </div>
+**Annual Summit**
+19 November, Malé</pre>
+            </div>
+          </div>
+          <a class="shot" href="/img/ui/hero-studio.png">
+            <img src="/img/ui/hero-studio.png" width="2840" height="1680" loading="eager" fetchpriority="high"
+                 alt="The bilingual Q4 Operations Brief between the Projects sidebar with live Usage and Chat with a model picker and microphone">
+          </a>
+        </div>
+      </div>
+    </section>
+
+    <section class="wrap comparison" aria-labelledby="why">
+      <div class="section-head">
+        <h2 id="why">One AI across <em>all your work.</em></h2>
+        <p>Stop paying for AI across multiple apps and providers. In Edzet, all your AI usage becomes one — and all your work becomes one.</p>
+      </div>
+      <div class="compare">
+        <div class="compare-old">
+          <h3>Separate apps</h3>
+          <p>Separate AI subscriptions across different providers, with briefs, budgets, decks, and graphics split across closed formats that are harder to keep connected.</p>
+        </div>
+
+        <div class="compare-edzet">
+          <h3>Edzet</h3>
+          <p>Bring any model to one folder of open <code>.edzet</code> Markdown files. Review inline diffs across every format, and export DOCX, XLSX, PPTX, PDF, HTML, or PNG when sharing.</p>
+        </div>
+      </div>
+    </section>
 
     <section id="workspace" class="wrap" aria-labelledby="workspace-title">
-      <h2 id="workspace-title">One project, <em>six ways to work.</em></h2>
-      <p class="section-intro">Documents, designs, boards, spreadsheets, slides and research — together in one local folder.</p>
-      <div class="workspace-links">
-        <a href="#documents">Documents</a>
-        <a href="#design">Design</a>
-        <a href="#canvas">Canvas</a>
-        <a href="#sheets">Spreadsheets</a>
-        <a href="#slides">Presentations</a>
-        <a href="#browser">Browser &amp; AI</a>
+      <div class="section-head">
+        <h2 id="workspace-title">One summit, <em>six files.</em></h2>
+        <p>Follow a project from the first access check to the final presentation. Select any screenshot to zoom in.</p>
       </div>
-
-      <article id="documents" class="showcase">
-        <div>
-          <h3><span>Documents</span>Write in <em>both directions.</em></h3>
-          <p>Draft bilingual Markdown in Dhivehi and English with native Thaana typography, HTML Design styling and PDF, DOCX or HTML export.</p>
-        </div>
-        <a class="shot" href="/img/ui/docs.png">
-          <img src="/img/ui/docs.png" width="3300" height="2020" loading="lazy"
-               alt="A bilingual report on summit access and costs with the Export menu open to Markdown, DOCX, HTML, PDF and Save as Skill">
-        </a>
-      </article>
-
-      <article id="design" class="showcase">
-        <div>
-          <h3><span>Design &amp; Social Graphics</span>Design the <em>announcement.</em></h3>
-          <p>Build posters and social graphics on one artboard with masking, duotone, color grading and AI cutout layers.</p>
-          <a class="detail" href="/img/ui/split.png">See cutout layers</a>
-        </div>
-        <a class="shot" href="/img/ui/design.png">
-          <img src="/img/ui/design.png" width="2980" height="1944" loading="lazy"
-               alt="A 1080 × 1080 Annual Summit poster with the Layers panel, duotone swatches and color grading controls">
-        </a>
-      </article>
-
-      <article id="canvas" class="showcase">
-        <div>
-          <h3><span>Canvas</span>Map out <em>the big picture.</em></h3>
-          <p>Pin notes, documents, live charts and images onto an infinite board. Export the whole canvas to PDF, PNG or JPEG.</p>
-        </div>
-        <a class="shot" href="/img/ui/canvas.png">
-          <img src="/img/ui/canvas.png" width="2560" height="1780" loading="lazy"
-               alt="Q4 Launch &amp; Operations board connecting the brief, revenue chart and poster to access checks, registration and the summit schedule">
-        </a>
-      </article>
-
-      <article id="sheets" class="showcase">
-        <div>
-          <h3><span>Spreadsheets</span>Model with <em>real formulas.</em></h3>
-          <p>217 spreadsheet functions, 26 chart types and interactive dashboards — plus built-in Go, Python and R script formulas.</p>
-          <a class="detail" href="/img/ui/runtimes.png">View runtimes</a>
-        </div>
-        <a class="shot" href="/img/ui/sheets.png">
-          <img src="/img/ui/sheets.png" width="2408" height="2000" loading="lazy"
-               alt="Quarterly revenue, operating costs and margins with a Python forecast formula and charts for the summit team">
-        </a>
-      </article>
-
-      <article id="sankey" class="showcase">
-        <div>
-          <h3><span>Visual analytics</span>See where the <em>numbers flow.</em></h3>
-          <p>Interactive Sankey, network, hierarchy and map charts built straight from your sheet data — ready for slides, canvas and export.</p>
-        </div>
-        <a class="shot" href="/img/ui/sankey.png">
-          <img src="/img/ui/sankey.png" width="1680" height="1132" loading="lazy"
-               alt="Sankey diagram of the Q4 forecast in thousands of MVR. Revenue of 1,200 splits into 336 profit and 864 costs for venue, team, production and marketing.">
-        </a>
-      </article>
-
-      <article id="slides" class="showcase">
-        <div>
-          <h3><span>Presentations</span>Bring the story <em>to the meeting.</em></h3>
-          <p>Turn briefs and charts into bilingual decks with consistent typography, speaker notes and PPTX or PDF export.</p>
-        </div>
-        <a class="shot" href="/img/ui/slides.png">
-          <img src="/img/ui/slides.png" width="2680" height="1690" loading="lazy"
-               alt="Q4 Stakeholder Review with a bilingual cover, five slide thumbnails and speaker notes about the final 80 seats">
-        </a>
-      </article>
-
-      <article id="browser" class="showcase">
-        <div>
-          <h3><span>Browser &amp; AI Studio</span>Keep your sources <em>beside the work.</em></h3>
-          <p>Browse side by side with your files and let your project chat pull verified findings straight into your draft.</p>
-        </div>
-        <a class="shot" href="/img/ui/browser.png">
-          <img src="/img/ui/browser.png" width="2780" height="1740" loading="lazy"
-               alt="Edzet Browser showing the W3C event accessibility checklist beside a project chat about venue access and registration">
-        </a>
-      </article>
-
-      <article id="voice-usage" class="showcase">
-        <div>
-          <h3><span>Voice Input</span>Speak in <em>Dhivehi or English.</em></h3>
-          <p>Dictate straight into chat — offline in 99 languages with Whisper, or in Thaana and beyond via OpenRouter.</p>
-          <h3><span>Usage &amp; Credits</span>See your <em>quota at a glance.</em></h3>
-          <p>Live provider limits, reset timers and credit balances right in the sidebar.</p>
-        </div>
-        <a class="shot" href="/img/ui/voice-usage.png">
-          <img src="/img/ui/voice-usage.png" width="2400" height="1850" loading="lazy"
-               alt="Chat transcribing Dhivehi beside the expanded Usage panel with Claude, Codex and Antigravity limits, reset times and a sample OpenRouter balance of $5,479.30">
-        </a>
-      </article>
-
-      <div id="skills" class="showcase">
-        <div>
-          <h3><span>Skills &amp; Settings</span>Reuse your <em>best workflows.</em></h3>
-          <p>Turn any document into a reusable skill, write your own, or install work-ready skills from curated collections and skills.sh.</p>
-          <a class="detail" href="/img/ui/writer.png">View Skill Writer</a>
-        </div>
-        <a class="shot" href="/img/ui/skills.png">
-          <img src="/img/ui/skills.png" width="2480" height="1624" loading="lazy"
-               alt="Discover Skills in full-screen Settings with Work Essentials for research, reports and data, plus skills.sh search">
-        </a>
+      <div class="gallery">
+        <article id="documents">
+          <div class="mat">
+            <a class="shot" href="/img/ui/docs.png">
+              <img src="/img/ui/docs.png" width="3300" height="2020" loading="lazy"
+                   alt="A bilingual report on summit access and costs with the Export menu open to Markdown, DOCX, HTML, PDF and Save as Skill">
+            </a>
+          </div>
+          <h3><svg aria-hidden="true"><use href="#i-doc"/></svg>Documents</h3>
+          <p>Write a bilingual brief in English and Dhivehi with automatic left-to-right and right-to-left text, native Thaana typography and HTML Design. Merge spreadsheet data into personalized letters.</p>
+        </article>
+        <article id="sheets">
+          <div class="mat">
+            <a class="shot" href="/img/ui/sheets.png">
+              <img src="/img/ui/sheets.png" width="2408" height="2000" loading="lazy"
+                   alt="Quarterly revenue, operating costs and margins with a Python forecast formula and charts for the summit team">
+            </a>
+          </div>
+          <h3><svg aria-hidden="true"><use href="#i-sheet"/></svg>Spreadsheets</h3>
+          <p>Model costs with 217 functions and Go, Python or R script formulas. Explore 26 chart types, including Sankey diagrams, and build interactive dashboards.</p>
+          <a id="sankey" class="detail" href="/img/ui/sankey.png">Sankey chart</a> <a class="detail" href="/img/ui/runtimes.png">Script runtimes</a>
+        </article>
+        <article id="slides">
+          <div class="mat">
+            <a class="shot" href="/img/ui/slides.png">
+              <img src="/img/ui/slides.png" width="2680" height="1690" loading="lazy"
+                   alt="Q4 Stakeholder Review with a bilingual cover, five slide thumbnails and speaker notes about the final 80 seats">
+            </a>
+          </div>
+          <h3><svg aria-hidden="true"><use href="#i-slides"/></svg>Presentations</h3>
+          <p>Ask your AI to turn the brief and revenue figures into a bilingual deck. Edit slide text and speaker notes, then share a PPTX or PDF.</p>
+        </article>
+        <article id="design">
+          <div class="mat">
+            <a class="shot" href="/img/ui/design.png">
+              <img src="/img/ui/design.png" width="2980" height="1944" loading="lazy"
+                   alt="A 1080 × 1080 Annual Summit poster with the Layers panel, duotone swatches and color grading controls">
+            </a>
+          </div>
+          <h3><svg aria-hidden="true"><use href="#i-design"/></svg>Design &amp; Social Graphics</h3>
+          <p>Build a poster on an artboard with masks, duotone and color grading. Use Split Layers with a supported OpenRouter model to separate a subject from its background.</p>
+          <a class="detail" href="/img/ui/split.png">See Split Layers</a>
+        </article>
+        <article id="canvas">
+          <div class="mat">
+            <a class="shot" href="/img/ui/canvas.png">
+              <img src="/img/ui/canvas.png" width="2560" height="1780" loading="lazy"
+                   alt="Q4 Launch &amp; Operations board connecting the brief, revenue chart and poster to access checks, registration and the summit schedule">
+            </a>
+          </div>
+          <h3><svg aria-hidden="true"><use href="#i-board"/></svg>Canvas</h3>
+          <p>Connect the brief, live charts and poster on an infinite board. Add notes and arrows to show what depends on each decision, then export to PDF, PNG or JPEG.</p>
+        </article>
+        <article id="browser">
+          <div class="mat">
+            <a class="shot" href="/img/ui/browser.png">
+              <img src="/img/ui/browser.png" width="2780" height="1740" loading="lazy"
+                   alt="Edzet Browser showing an event accessibility checklist beside a project chat about venue access and registration">
+            </a>
+          </div>
+          <h3><svg aria-hidden="true"><use href="#i-web"/></svg>Browser &amp; AI Studio</h3>
+          <p>Save a trail of pages and annotations in Markdown. Check sources alongside your draft and ask your AI to add the findings directly to the brief.</p>
+        </article>
       </div>
     </section>
 
-    <section class="wrap workflow" aria-labelledby="workflow-title">
-      <h2 id="workflow-title">Work with AI <em>in your files.</em></h2>
-      <ol>
-        <li>
-          <h3>One project chat</h3>
-          <p>Move across drafts, sheets and slides in the same conversation while the workspace follows along.</p>
-        </li>
-        <li>
-          <h3>Review every edit</h3>
-          <p>Inspect changes from any turn and restore earlier versions anytime.</p>
-        </li>
-        <li>
-          <h3>Publish from data</h3>
-          <p>Bind document fields to spreadsheet columns for batch PDF, DOCX or HTML mail merge.</p>
-        </li>
-      </ol>
-    </section>
-
-    <section id="plugins" aria-labelledby="plugins-title">
-      <div class="wrap showcase" id="features">
-        <div>
-          <h2 id="plugins-title">Extend everything with <em>Plugins 3.0</em></h2>
-          <p id="mcp">Add custom file formats with full-canvas editors, isolated SQLite databases, and built-in Go, Python or R runtimes — all behind explicit permission review.</p>
-          <div class="plugin-links">
-            <a href="/plugins.html">Explore the plugin guide →</a>
+    <section class="custom-format" aria-labelledby="custom-format-title">
+      <div class="wrap">
+        <h2 id="custom-format-title">Don’t see the format <em>you’re looking for?</em></h2>
+        <div class="format-copy">
+          <p><strong>Build it yourself.</strong> Vibe-code a plugin right inside Edzet.</p>
+          <p>Run Python, Go and R scripts or add WebAssembly tools. Each plugin can have its own isolated SQLite database and working folder.</p>
+          <p>If someone else could use it, publish your plugin.</p>
+          <div class="format-links">
+            <a href="/plugins.html">Plugin guide <span aria-hidden="true">→</span></a>
             <a href="/plugins.html#permissions">Security &amp; trust</a>
           </div>
         </div>
-        <a class="shot" href="/img/ui/plugins.png">
-          <img src="/img/ui/plugins.png" width="2280" height="1260" loading="lazy"
-               alt="Plugins Studio showing the Summit Register editor for .attend files and the database, Go, Python and R permissions it requests">
-        </a>
       </div>
     </section>
 
-    <section id="remote" class="wrap remote" aria-labelledby="remote-title">
-      <div class="remote-head">
-        <span class="eyebrow">Experimental</span>
-        <h2 id="remote-title">Edzet Remote <em>for Android.</em></h2>
-        <p class="section-intro">Pair your phone with your desktop workspace over Wi-Fi or a tunnel. Experimental and under active development.</p>
-      </div>
-      <a class="shot remote-phone" href="/img/ui/remote-android.png">
-        <img src="/img/ui/remote-android.png" width="780" height="1688" loading="lazy"
-             alt="Edzet Remote on Android showing the Q4 launch board with the operations brief, revenue and costs chart and registration tasks">
-      </a>
-      <div class="remote-grid">
-        <article>
-          <h3>Pair in one scan</h3>
-          <p>Scan a QR code to connect a trusted phone — revoke access anytime.</p>
-        </article>
-        <article>
-          <h3>Read &amp; inspect</h3>
-          <p>View documents, slides, Canvas boards and live charts while files stay on your computer.</p>
-        </article>
-        <article>
-          <h3>Continue the chat</h3>
-          <p>Message your desktop AI session from anywhere and pick up at your desk.</p>
+    <section class="extras" id="features" aria-labelledby="extra-title">
+      <div class="wrap">
+        <h2 id="extra-title">Make the workspace <em>yours.</em></h2>
+        <div class="gallery">
+          <article id="voice-usage">
+            <a class="shot" href="/img/ui/voice-usage.png">
+              <img src="/img/ui/voice-usage.png" width="2400" height="1850" loading="lazy"
+                   alt="Chat transcribing Dhivehi beside the expanded Usage panel with Claude, Codex and Antigravity limits, reset times and a sample OpenRouter balance of $5,479.30">
+            </a>
+            <h3>Voice Input &amp; Usage</h3>
+            <p>Dictate into project chat offline with Whisper in 99 languages, or use OpenRouter for Dhivehi. See usage limits, reset times and credits in the sidebar.</p>
+          </article>
+          <article id="skills">
+            <a class="shot" href="/img/ui/skills.png">
+              <img src="/img/ui/skills.png" width="2480" height="1624" loading="lazy"
+                   alt="Discover Skills in full-screen Settings with Work Essentials for research, reports and data, plus an online skill search">
+            </a>
+            <h3>Skills</h3>
+            <p>Save a document as a reusable skill. Give your AI the same instructions for every report, write your own workflow or install one from a collection.</p>
+            <a class="detail" href="/img/ui/writer.png">See Skill Writer</a>
+          </article>
+          <article id="plugins">
+            <a class="shot" href="/img/ui/plugins.png">
+              <img src="/img/ui/plugins.png" width="2280" height="1260" loading="lazy"
+                   alt="Plugins Studio showing the Summit Register editor for .attend files and the database, Go, Python and R permissions it requests">
+            </a>
+            <h3>Plugins 3.0</h3>
+            <p id="mcp">Add custom file formats, full-canvas editors, isolated SQLite databases and Go, Python or R scripts. Review permissions before enabling each plugin.</p>
+            <a href="/plugins.html">Plugin guide</a> <a href="/plugins.html#permissions">Security &amp; trust</a>
+          </article>
+        </div>
+        <article id="remote">
+          <div>
+            <span>Experimental</span>
+            <h2>Edzet Remote <em>for Android.</em></h2>
+            <p>Scan a QR code to pair your phone over Wi-Fi or a tunnel. Read the brief, inspect slides, boards and live charts, or continue your AI chat while the files stay on your computer. Revoke access anytime.</p>
+          </div>
+          <a class="shot remote-phone" href="/img/ui/remote-android.png">
+            <img src="/img/ui/remote-android.png" width="780" height="1688" loading="lazy"
+                 alt="Edzet Remote on Android showing the Q4 launch board with the operations brief, revenue and costs chart and registration tasks">
+          </a>
         </article>
       </div>
     </section>
 
     <section id="providers" class="wrap" aria-labelledby="providers-title">
-      <h2 id="providers-title">Choose your AI provider</h2>
-      <p class="section-intro">Use your existing command-line login or an OpenRouter API key. Your provider’s terms and usage charges apply. Select a provider for pricing.</p>
+      <h2 id="providers-title">Bring <em>your own AI.</em></h2>
+      <p class="section-intro">Use your existing command-line login or an OpenRouter API key across the whole folder. Edzet is free. Provider terms and usage charges apply. Select a provider for pricing.</p>
         <div class="strip strip-4">
           <a class="strip-cell" href="https://claude.com/pricing" rel="noopener" title="Claude pricing">
             <svg class="strip-logo" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-claude"/></svg>
@@ -262,7 +266,7 @@
           </a>
           <a class="strip-cell" href="https://antigravity.google/pricing" rel="noopener" title="Antigravity pricing">
             <svg class="strip-logo" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-antigravity"/></svg>
-            <span class="strip-text"><strong>Antigravity</strong><span>Google sign-in</span></span>
+            <span class="strip-text"><strong>Antigravity</strong><span>CLI sign-in</span></span>
           </a>
           <a class="strip-cell" href="https://openrouter.ai/pricing" rel="noopener" title="OpenRouter pricing">
             <svg class="strip-logo" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-openrouter"/></svg>
@@ -315,58 +319,60 @@
     </section>
 
     <section id="faq" class="wrap" aria-labelledby="faq-title">
-      <h2 id="faq-title">Answers on subscriptions, privacy and terms.</h2>
-      <details>
-        <summary>Is it allowed to use my Antigravity subscription through Edzet?</summary>
-        <p>Yes. Google's terms explicitly allow running the unmodified Antigravity tool through another app with your own login. Google may review your sessions unless you turn that off in Antigravity's settings.</p>
-        <p class="faq-src"><a href="https://antigravity.google/terms" rel="noopener">Antigravity Additional Terms</a></p>
-      </details>
-      <details>
-        <summary>Is it allowed to use my ChatGPT subscription for Codex through Edzet?</summary>
-        <p>Yes. OpenAI supports integrating Codex into other apps, and Edzet runs your own installed Codex tool with your own ChatGPT login. Edzet never touches your credentials or resells access.</p>
-        <p class="faq-src"><a href="https://developers.openai.com/codex/app-server" rel="noopener">Codex app-server</a> <a href="https://developers.openai.com/codex/auth" rel="noopener">Codex authentication</a></p>
-      </details>
-      <details>
-        <summary>Is it allowed to use my Claude subscription for Claude Code through Edzet?</summary>
-        <p>Yes. Anthropic allows you to sign in to the unmodified Claude Code tool with your own Claude subscription, and Edzet runs the copy you installed. Edzet never sees your login, routes other people's usage or pays for usage on your behalf.</p>
-        <p class="faq-src"><a href="https://code.claude.com/docs/en/legal-and-compliance" rel="noopener">Claude Code legal and compliance</a></p>
-      </details>
-      <details>
-        <summary>Is OpenRouter allowed?</summary>
-        <p>Yes. You connect directly with your own API key, and OpenRouter supports third-party apps connecting to your account. Each model you choose remains subject to its provider's terms.</p>
-        <p class="faq-src"><a href="https://openrouter.ai/terms" rel="noopener">OpenRouter terms</a></p>
-      </details>
-      <details>
-        <summary>Does Edzet see my logins or API keys?</summary>
-        <p>Each CLI handles its own sign-in. The OpenRouter plugin stores your key in the operating system’s credential store and uses it to authenticate requests to the configured API endpoint.</p>
-      </details>
-      <details>
-        <summary>Does Edzet collect telemetry?</summary>
-        <p>Edzet collects no telemetry. Browsing, updates, skill discovery, plugins and AI providers can use the network. Connected CLIs keep their own telemetry settings.</p>
-      </details>
-      <details>
-        <summary>Can my organisation use Edzet for confidential documents?</summary>
-        <p>Files stay in your local project folder. Before using confidential material, check your organisation’s policies and review what connected AI providers, tools and plugins can access or send.</p>
-      </details>
-      <details>
-        <summary>Is Edzet free?</summary>
-        <p>Yes. Edzet is free and open source under the GNU AGPL-3.0.</p>
-        <p class="faq-src"><a href="https://github.com/fauzaanu/edzet/blob/main/LICENSE" rel="noopener">LICENSE</a></p>
-      </details>
-      <details>
-        <summary>Can I write in both Dhivehi and English?</summary>
-        <p>Yes. Edzet detects text direction as you write. You can also set it manually and choose your own installed fonts for Thaana and English.</p>
-      </details>
-      <details>
-        <summary>Do I need an AI subscription?</summary>
-        <p>You can edit local files without AI. For AI assistance, connect a supported account or API key. Check your provider’s terms for details.</p>
-        <p><a href="https://developers.openai.com/codex/auth">Codex sign-in</a> · <a href="https://developers.openai.com/codex/app-server">Codex app server</a> · <a href="https://code.claude.com/docs/en/legal-and-compliance">Claude Code</a> · <a href="https://antigravity.google/terms">Antigravity</a> · <a href="https://openrouter.ai/terms">OpenRouter</a></p>
-      </details>
-      <details>
-        <summary>What leaves my computer?</summary>
-        <p>Edzet stores your files locally. AI requests can send prompts and relevant project content to the provider you choose. Browsing, updates and connected plugins also use the network.</p>
-      </details>
-      <p class="faq-note">Provider terms change. Check the linked pages for the current wording.</p>
+      <h2 id="faq-title">Subscriptions, privacy <em>and terms.</em></h2>
+      <div class="questions">
+        <details>
+          <summary>Can I use my Antigravity subscription in Edzet?</summary>
+          <p>Yes, when you use the unmodified Antigravity tool through its supported interfaces with your own login. Sessions may be reviewed. Check your telemetry settings and plan terms. Some models require logging even when other models allow you to opt out.</p>
+          <p class="faq-src"><a href="https://antigravity.google/terms" rel="noopener">Antigravity Additional Terms</a></p>
+        </details>
+        <details>
+          <summary>Can I use my existing subscription for Codex?</summary>
+          <p>Yes. Codex supports integration with other apps through its app server. Edzet runs your installed copy with your own eligible account. Edzet never touches your credentials or resells access.</p>
+          <p class="faq-src"><a href="https://developers.openai.com/codex/app-server" rel="noopener">Codex app-server</a> <a href="https://developers.openai.com/codex/auth" rel="noopener">Codex authentication</a></p>
+        </details>
+        <details>
+          <summary>Can I use my existing subscription for Claude Code?</summary>
+          <p>Sign in directly through the unmodified Claude Code tool you installed. Your plan and its terms determine access. Edzet never sees your login, routes other people's usage or pays for usage on your behalf.</p>
+          <p class="faq-src"><a href="https://code.claude.com/docs/en/legal-and-compliance" rel="noopener">Claude Code legal and compliance</a></p>
+        </details>
+        <details>
+          <summary>Can I use my OpenRouter API key?</summary>
+          <p>Yes. You connect directly with your own API key, and OpenRouter supports third-party apps connecting to your account. Each model you choose remains subject to its provider's terms.</p>
+          <p class="faq-src"><a href="https://openrouter.ai/terms" rel="noopener">OpenRouter terms</a></p>
+        </details>
+        <details>
+          <summary>Does Edzet see my logins or API keys?</summary>
+          <p>Each CLI handles its own sign-in. The OpenRouter plugin stores your key in the operating system’s credential store and uses it to authenticate requests to the configured API endpoint.</p>
+        </details>
+        <details>
+          <summary>Does Edzet collect telemetry?</summary>
+          <p>Edzet collects no telemetry. Browsing, updates, skill discovery, plugins and AI providers can use the network. Connected CLIs keep their own telemetry settings.</p>
+        </details>
+        <details>
+          <summary>Can my organisation use Edzet for confidential documents?</summary>
+          <p>Files stay in your local project folder. Before using confidential material, check your organisation’s policies and review what connected AI providers, tools and plugins can access or send.</p>
+        </details>
+        <details>
+          <summary>Is Edzet free?</summary>
+          <p>Yes. Edzet is free and open source under the GNU AGPL-3.0.</p>
+          <p class="faq-src"><a href="https://github.com/fauzaanu/edzet/blob/main/LICENSE" rel="noopener">LICENSE</a></p>
+        </details>
+        <details>
+          <summary>Can I write in both Dhivehi and English?</summary>
+          <p>Yes. Edzet detects text direction as you write. You can also set it manually and choose your own installed fonts for Thaana and English.</p>
+        </details>
+        <details>
+          <summary>Do I need an AI subscription?</summary>
+          <p>You can edit local files without AI. For AI assistance, connect a supported account or API key. Check your provider’s terms for details.</p>
+          <p><a href="https://developers.openai.com/codex/auth">Codex sign-in</a> · <a href="https://developers.openai.com/codex/app-server">Codex app server</a> · <a href="https://code.claude.com/docs/en/legal-and-compliance">Claude Code</a> · <a href="https://antigravity.google/terms">Antigravity</a> · <a href="https://openrouter.ai/terms">OpenRouter</a></p>
+        </details>
+        <details>
+          <summary>What leaves my computer?</summary>
+          <p>Edzet stores your files locally. AI requests can send prompts and relevant project content to the provider you choose. Browsing, updates and connected plugins also use the network.</p>
+        </details>
+        <p class="faq-note">Provider terms change. Check the linked pages for the current wording. <a href="/privacy.html">Edzet privacy policy</a></p>
+      </div>
     </section>
   </main>
 
@@ -375,6 +381,7 @@
       <span class="mark"><img src="/img/edzet-icon.png" width="22" height="22" alt="" loading="lazy">Edzet · Alpha</span>
       <span class="credit">An open-source project of <a href="https://fauzaanu.com" rel="noopener">Fauzaan's Software Factory</a></span>
       <div class="links">
+        <a href="/privacy.html">Privacy</a>
         <a href="https://github.com/fauzaanu/edzet/releases">Releases</a>
         <a href="https://github.com/fauzaanu/edzet">GitHub</a>
         <a href="https://github.com/fauzaanu/edzet/blob/main/LICENSE">AGPL-3.0</a>
