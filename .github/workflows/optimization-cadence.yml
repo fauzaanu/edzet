@@ -1,0 +1,22 @@
+name: Optimization Cadence
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  optimization-cadence:
+    name: Check optimization pass cadence
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check release cadence and open optimization pass issue if due
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: sh build/ci/jobs.sh optimization-cadence

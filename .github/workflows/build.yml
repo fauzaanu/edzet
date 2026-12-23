@@ -194,10 +194,25 @@ jobs:
             release/Edzet-windows-arm64-setup.exe
           if-no-files-found: error
 
+  optimization-gate:
+    name: Optimization gate
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      issues: read
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check open optimization pass issues
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: sh build/ci/jobs.sh optimization-gate
+
   release:
     name: Release
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: [lint, test, frontend, macos, linux, windows]
+    needs: [optimization-gate, lint, test, frontend, macos, linux, windows]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
