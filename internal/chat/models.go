@@ -84,10 +84,67 @@ func Refuse(code model.ErrorCode, reason, message string) *Error {
 	return &Error{Code: code, Message: message, Reason: reason}
 }
 
+const (
+	ScheduleTargetExisting  = "existing_thread"
+	ScheduleTargetNewThread = "new_thread"
+)
+
 type Schedule struct {
-	ID    string `json:"id"`
-	DueAt string `json:"dueAt"`
-	Task  string `json:"task"`
+	ID               string    `json:"id"`
+	ProjectID        string    `json:"projectId,omitempty"`
+	ThreadID         string    `json:"threadId,omitempty"`
+	TargetMode       string    `json:"targetMode,omitempty"`
+	DocumentID       string    `json:"documentId,omitempty"`
+	Title            string    `json:"title,omitempty"`
+	Task             string    `json:"task"`
+	DueAt            string    `json:"dueAt"`
+	Paused           bool      `json:"paused,omitempty"`
+	Harness          string    `json:"harness,omitempty"`
+	Model            string    `json:"model,omitempty"`
+	Effort           string    `json:"effort,omitempty"`
+	SkillMode        string    `json:"skillMode,omitempty"`
+	SkillNames       *[]string `json:"skillNames,omitempty"`
+	SubagentsEnabled bool      `json:"subagentsEnabled,omitempty"`
+	ThreadTitle      string    `json:"threadTitle,omitempty"`
+	ProjectName      string    `json:"projectName,omitempty"`
+	ChainDepth       int       `json:"-"`
+	SourceThreadID   string    `json:"-"`
+	CreatedAt        string    `json:"createdAt,omitempty"`
+	UpdatedAt        string    `json:"updatedAt,omitempty"`
+}
+
+type ListSchedulesRequest struct {
+	ProjectID     string `json:"projectId,omitempty"`
+	IncludePaused bool   `json:"includePaused,omitempty"`
+}
+
+type CreateScheduleRequest struct {
+	ProjectID        string    `json:"projectId"`
+	ThreadID         string    `json:"threadId,omitempty"`
+	TargetMode       string    `json:"targetMode,omitempty"`
+	DocumentID       string    `json:"documentId,omitempty"`
+	Title            string    `json:"title,omitempty"`
+	Task             string    `json:"task"`
+	DelaySeconds     int       `json:"delaySeconds,omitempty"`
+	RunAt            string    `json:"runAt,omitempty"`
+	Harness          string    `json:"harness,omitempty"`
+	Model            string    `json:"model,omitempty"`
+	Effort           string    `json:"effort,omitempty"`
+	SkillMode        string    `json:"skillMode,omitempty"`
+	SkillNames       *[]string `json:"skillNames,omitempty"`
+	SubagentsEnabled *bool     `json:"subagentsEnabled,omitempty"`
+}
+
+type UpdateScheduleRequest struct {
+	Title        *string `json:"title,omitempty"`
+	Task         *string `json:"task,omitempty"`
+	DueAt        *string `json:"dueAt,omitempty"`
+	DelaySeconds *int    `json:"delaySeconds,omitempty"`
+	Paused       *bool   `json:"paused,omitempty"`
+	TargetMode   *string `json:"targetMode,omitempty"`
+	Harness      *string `json:"harness,omitempty"`
+	Model        *string `json:"model,omitempty"`
+	Effort       *string `json:"effort,omitempty"`
 }
 
 type Thread struct {
@@ -112,6 +169,7 @@ type Thread struct {
 	UpdatedAt     string    `json:"updatedAt"`
 	LastMessageAt string    `json:"lastMessageAt,omitempty"`
 	ArchivedAt    string    `json:"archivedAt,omitempty"`
+	ChainDepth    int       `json:"-"`
 	// Sessions maps a harness to its provider session for this thread.
 	Sessions map[string]string `json:"sessions,omitempty"`
 }

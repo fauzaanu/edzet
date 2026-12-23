@@ -118,14 +118,20 @@ type AI struct {
 	threadRuns map[string]threadRun
 	// active is the live run of each thread, and stopped the threads whose
 	// run the user stopped since their last message.
-	active  map[string]string
-	stopped map[string]bool
+	active           map[string]string
+	stopped          map[string]bool
+	steering         map[string]bool
+	steeredRuns      map[string]bool
+	threadChainDepth map[string]int
 }
 
 // threadRun is a live chat run of a stored thread.
 type threadRun struct {
 	threadID, model, effort, origin string
+	chainDepth                      int
+	scheduledOnce                   bool
 	started                         <-chan struct{}
+	done                            chan struct{}
 }
 
 // maxDeliveredResults is how many sub-agent results one turn carries.
@@ -139,7 +145,20 @@ const wakeMessage = "Sub-agents you started have finished. Their results are abo
 func (a *AI) SetChats(chats *Chats, subagents *Subagents) {
 	a.chats, a.subagents = chats, subagents
 	a.scheduleChanged = make(chan struct{}, 1)
-	a.threadRuns, a.active, a.stopped = map[string]threadRun{}, map[string]string{}, map[string]bool{}
+	a.threadRuns, a.active, a.stopped, a.steering, a.steeredRuns, a.threadChainDepth =
+		map[string]threadRun{}, map[string]string{}, map[string]bool{}, map[string]bool{}, map[string]bool{}, map[string]int{}
+	if chats != nil {
+		chats.onScheduleCancelled = func(threadID string) {
+			a.mu.Lock()
+			if runID := a.active[threadID]; runID != "" {
+				if info, ok := a.threadRuns[runID]; ok {
+					info.scheduledOnce = false
+					a.threadRuns[runID] = info
+				}
+			}
+			a.mu.Unlock()
+		}
+	}
 	a.runner.OnTerminal(a.threadRunEnded)
 	if subagents != nil {
 		subagents.prepare = a.childRun
@@ -204,7 +223,7 @@ func (a *AI) StartChat(ctx context.Context, request ChatRequest) (string, error)
 	if request.ThreadID != "" {
 		a.turnMu.Lock()
 		defer a.turnMu.Unlock()
-		return a.startThreadTurn(ctx, request, "")
+		return a.startThreadTurn(ctx, request, "", false, 0)
 	}
 	run, err := a.chatRun(ctx, request)
 	if err != nil {
@@ -213,10 +232,76 @@ func (a *AI) StartChat(ctx context.Context, request ChatRequest) (string, error)
 	return a.runner.Start(run)
 }
 
+// SteerChat interrupts any active run on request.ThreadID without marking the
+// thread as user-stopped or cancelling its pending schedule, waits for the
+// interrupted run to finish cleanly, and then starts the new turn.
+func (a *AI) SteerChat(ctx context.Context, request ChatRequest) (string, error) {
+	if strings.TrimSpace(request.Message) == "" && len(request.Attachments) != 0 {
+		request.Message = "Review the attached files."
+	}
+	if strings.TrimSpace(request.Message) == "" || len(request.Message) > 1<<20 {
+		return "", invalid("enter a chat message up to 1 MiB")
+	}
+	if request.ThreadID == "" {
+		return a.StartChat(ctx, request)
+	}
+	a.turnMu.Lock()
+	a.mu.Lock()
+	if a.steering[request.ThreadID] {
+		a.mu.Unlock()
+		a.turnMu.Unlock()
+		return "", invalid("this chat is already steering")
+	}
+	if a.steering != nil {
+		a.steering[request.ThreadID] = true
+	}
+	activeRunID := a.active[request.ThreadID]
+	var done <-chan struct{}
+	if activeRunID != "" {
+		if info, ok := a.threadRuns[activeRunID]; ok {
+			done = info.done
+		}
+		if a.steeredRuns != nil {
+			a.steeredRuns[activeRunID] = true
+		}
+	}
+	a.mu.Unlock()
+	a.turnMu.Unlock()
+	reserved := true
+	defer func() {
+		if reserved {
+			a.mu.Lock()
+			delete(a.steering, request.ThreadID)
+			a.mu.Unlock()
+		}
+	}()
+	if activeRunID != "" {
+		_ = a.runner.Cancel(activeRunID)
+		if done != nil {
+			timer := time.NewTimer(10 * time.Second)
+			defer timer.Stop()
+			select {
+			case <-done:
+			case <-ctx.Done():
+				return "", ctx.Err()
+			case <-timer.C:
+				return "", &model.Error{Code: model.ErrUnavailable, Message: "timed out waiting for the active run to stop"}
+			}
+		}
+	}
+	a.turnMu.Lock()
+	defer a.turnMu.Unlock()
+	id, err := a.startThreadTurn(ctx, request, "", true, 0)
+	if err == nil {
+		reserved = false
+	}
+	return id, err
+}
+
 // startThreadTurn runs one turn of a stored thread: a user message, or with
 // origin wake the continuation after sub-agents finished. The caller holds
 // turnMu.
-func (a *AI) startThreadTurn(ctx context.Context, request ChatRequest, origin string) (string, error) {
+func (a *AI) startThreadTurn(ctx context.Context, request ChatRequest, origin string, forSteer bool, chainDepth int) (string, error) {
 	if a.chats == nil {
 		return "", &model.Error{Code: model.ErrUnavailable, Message: "chat threads are unavailable"}
 	}
@@ -233,7 +318,7 @@ func (a *AI) startThreadTurn(ctx context.Context, request ChatRequest, origin st
 	// A second send racing a wake or a file switch must not retarget a
 	// running turn, its children or its pending schedule.
 	a.mu.Lock()
-	busy := a.active[thread.ID] != ""
+	busy := a.active[thread.ID] != "" || (a.steering[thread.ID] && !forSteer)
 	a.mu.Unlock()
 	if busy {
 		return "", invalid("this chat is already running")
@@ -259,7 +344,7 @@ func (a *AI) startThreadTurn(ctx context.Context, request ChatRequest, origin st
 	if request.SessionID == "" {
 		request.SessionID = thread.Sessions[request.Harness]
 	}
-	turn := threadTurn{threadID: thread.ID, delegation: a.subagents != nil && thread.SubagentsOn}
+	turn := threadTurn{threadID: thread.ID, delegation: a.subagents != nil && thread.SubagentsOn, origin: origin}
 	var pending []chat.Subagent
 	if a.subagents != nil {
 		if pending, err = a.subagents.pending(ctx, thread.ID); err != nil {
@@ -293,11 +378,17 @@ func (a *AI) startThreadTurn(ctx context.Context, request ChatRequest, origin st
 	if err == nil {
 		started := make(chan struct{})
 		defer close(started)
-		a.threadRuns[id] = threadRun{threadID: thread.ID, model: request.Model, effort: request.Effort, origin: origin, started: started}
-		a.active[thread.ID] = id
+		if forSteer {
+			delete(a.steering, thread.ID)
+		}
 		if origin == "" {
 			delete(a.stopped, thread.ID)
+			delete(a.threadChainDepth, thread.ID)
+		} else if chainDepth > a.threadChainDepth[thread.ID] {
+			a.threadChainDepth[thread.ID] = chainDepth
 		}
+		a.threadRuns[id] = threadRun{threadID: thread.ID, model: request.Model, effort: request.Effort, origin: origin, chainDepth: chainDepth, started: started, done: make(chan struct{})}
+		a.active[thread.ID] = id
 	}
 	a.mu.Unlock()
 	if err != nil {
@@ -344,7 +435,6 @@ func subagentResults(tasks []chat.Subagent) []ai.SubagentResult {
 func (a *AI) threadRunEnded(ended ai.Terminal) {
 	a.mu.Lock()
 	info, ok := a.threadRuns[ended.Run.RunID]
-	delete(a.threadRuns, ended.Run.RunID)
 	a.mu.Unlock()
 	if !ok {
 		return
@@ -361,11 +451,19 @@ func (a *AI) threadRunEnded(ended ai.Terminal) {
 		log.Printf("Edzet could not store a chat reply: %v", err)
 	}
 	a.mu.Lock()
+	delete(a.threadRuns, ended.Run.RunID)
 	if a.active[info.threadID] == ended.Run.RunID {
 		delete(a.active, info.threadID)
 	}
+	steered := a.steeredRuns[ended.Run.RunID]
+	delete(a.steeredRuns, ended.Run.RunID)
 	a.mu.Unlock()
-	a.wake(info.threadID)
+	if info.done != nil {
+		close(info.done)
+	}
+	if !steered {
+		a.wake(info.threadID)
+	}
 }
 
 // wake continues a chat whose sub-agents settled with results it has not
@@ -381,7 +479,7 @@ func (a *AI) wake(threadID string) {
 	a.turnMu.Lock()
 	defer a.turnMu.Unlock()
 	a.mu.Lock()
-	idle := a.active[threadID] == "" && !a.stopped[threadID]
+	idle := a.active[threadID] == "" && !a.stopped[threadID] && !a.steering[threadID]
 	a.mu.Unlock()
 	if !idle {
 		return
@@ -397,7 +495,7 @@ func (a *AI) wake(threadID string) {
 		return
 	}
 	if _, err := a.startThreadTurn(ctx, ChatRequest{ThreadID: thread.ID, Harness: thread.Harness, Model: thread.Model, Effort: thread.Effort,
-		SkillNames: thread.SkillNames, SkillMode: thread.SkillMode, Message: wakeMessage}, chat.OriginWake); err != nil {
+		SkillNames: thread.SkillNames, SkillMode: thread.SkillMode, Message: wakeMessage}, chat.OriginWake, false, 0); err != nil {
 		log.Printf("Edzet could not continue a chat after its sub-agents finished: %v", err)
 	}
 }
@@ -448,6 +546,7 @@ func (a *AI) childRun(ctx context.Context, parent chat.Thread, role, task string
 type threadTurn struct {
 	threadID   string
 	delegation bool
+	origin     string
 	// results is the block of sub-agent results the turn delivers.
 	results string
 }
@@ -479,18 +578,24 @@ func (a *AI) chatRunFor(ctx context.Context, request ChatRequest, turn threadTur
 			scope.ProjectID = open.Workspace.ID
 		}
 	}
+	scheduled := turn.origin == chat.OriginScheduled
+	scheduledContinuation := scheduled && strings.TrimSpace(request.SessionID) != ""
 	writing, err := a.writingContext(ctx, scope, selected)
 	if err != nil {
 		return ai.Request{}, err
 	}
 	writing.SkillMode = mode
+	writing.Scheduled = scheduled
+	writing.ScheduledContinuation = scheduledContinuation
 	var allowed []string
 	if mode == ai.SkillModeAuto {
 		for _, skill := range writing.Skills {
 			allowed = append(allowed, skill.Name)
 		}
-	} else if err := a.loadSkillBodies(writing.Skills); err != nil {
-		return ai.Request{}, err
+	} else if !scheduledContinuation {
+		if err := a.loadSkillBodies(writing.Skills); err != nil {
+			return ai.Request{}, err
+		}
 	}
 	folder, folderErr := a.workspace.SidebarFolder(ctx, scope.ProjectID)
 	if folderErr == nil {
@@ -709,15 +814,12 @@ func (a *AI) CancelRun(id string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	t, lookupErr := a.chats.GetThread(ctx, info.threadID)
-	if lookupErr != nil {
-		return errors.Join(err, lookupErr)
+	removed, cancelErr := a.chats.store().RemoveSchedulesForSource(ctx, info.threadID)
+	if removed && cancelErr == nil {
+		a.wakeScheduler()
+		a.notifyThreadSchedule(ctx, info.threadID)
 	}
-	if t.Schedule != nil {
-		_, cancelErr := a.chats.CancelSchedule(ctx, t.ID, t.Schedule.ID)
-		return errors.Join(err, cancelErr)
-	}
-	return err
+	return errors.Join(err, cancelErr)
 }
 
 func (a *AI) GetRun(id string) (ai.Run, error) { return a.runner.Get(id) }

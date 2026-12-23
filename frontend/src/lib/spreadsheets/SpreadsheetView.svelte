@@ -270,6 +270,7 @@
   let followedChartKey = ''
   $effect(() => {
     const focus = aiFocus
+    if (!presence.followEnabled && !focus?.manual) return
     if (!focus || !loaded) return
     const names = ctl.sheets.map(sheet => sheet.name)
     let index = sheetIndex(focus.item, names)

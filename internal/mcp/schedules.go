@@ -33,15 +33,16 @@ func (l *Loopback) registerSchedules(cat *toolCatalog, redact func(string) strin
 	cat.entries = slices.Clip(cat.entries)
 	cat.byName = maps.Clone(cat.byName)
 	cat.writeNames = maps.Clone(cat.writeNames)
-	tool(cat, "scheduling", "schedule_task", "Schedule one follow-up in this chat after a delay or at a given time. Use for work still processing, such as browser image generation. Report the time and end the turn. Runs once when Edzet is open and this chat is idle. One pending task per chat.",
+	tool(cat, "scheduling", "schedule_task", "Schedule a one-time follow-up in this chat (or set newThread=true with optional title to run in a fresh chat in this folder) after a delay or at a given time. Runs once when Edzet is open.",
 		func(ctx context.Context, _ *sdk.CallToolRequest, in app.ScheduleRequest) (chat.Schedule, error) {
 			in.Task = redact(in.Task)
+			in.Title = redact(in.Title)
 			return l.scheduler.Schedule(ctx, run.ThreadID, run.RunID, in)
 		})
 	tool(cat, "scheduling", "get_scheduled_task", "Read this chat's pending follow-up, if any.",
 		func(ctx context.Context, _ *sdk.CallToolRequest, _ struct{}) (scheduleResult, error) {
-			t, err := l.chats.GetThread(ctx, run.ThreadID)
-			return scheduleResult{Schedule: t.Schedule}, err
+			sched, err := l.chats.PendingScheduleForThread(ctx, run.ThreadID)
+			return scheduleResult{Schedule: sched}, err
 		})
 	tool(cat, "scheduling", "cancel_scheduled_task", "Cancel this chat's pending follow-up by its schedule id.",
 		func(ctx context.Context, _ *sdk.CallToolRequest, in struct {

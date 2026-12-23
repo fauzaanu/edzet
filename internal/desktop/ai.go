@@ -5,6 +5,7 @@ import (
 
 	"edzet/internal/ai"
 	"edzet/internal/app"
+	"edzet/internal/chat"
 	"edzet/internal/model"
 )
 
@@ -62,6 +63,55 @@ func (s *AIService) StartChat(ctx context.Context, request app.ChatRequest) (str
 		return "", err
 	}
 	return s.service.StartChat(ctx, request)
+}
+
+func (s *AIService) SteerChat(ctx context.Context, request app.ChatRequest) (string, error) {
+	if err := s.check(ctx); err != nil {
+		return "", err
+	}
+	return s.service.SteerChat(ctx, request)
+}
+
+func (s *AIService) ListSchedules(ctx context.Context, request chat.ListSchedulesRequest) ([]chat.Schedule, error) {
+	if err := s.check(ctx); err != nil {
+		return nil, err
+	}
+	return s.service.ListSchedules(ctx, request)
+}
+
+func (s *AIService) CreateSchedule(ctx context.Context, request chat.CreateScheduleRequest) (chat.Schedule, error) {
+	if err := s.check(ctx); err != nil {
+		return chat.Schedule{}, err
+	}
+	return s.service.CreateSchedule(ctx, request)
+}
+
+func (s *AIService) UpdateSchedule(ctx context.Context, id string, request chat.UpdateScheduleRequest) (chat.Schedule, error) {
+	if err := s.check(ctx); err != nil {
+		return chat.Schedule{}, err
+	}
+	return s.service.UpdateSchedule(ctx, id, request)
+}
+
+func (s *AIService) SetSchedulePaused(ctx context.Context, id string, paused bool) (chat.Schedule, error) {
+	if err := s.check(ctx); err != nil {
+		return chat.Schedule{}, err
+	}
+	return s.service.SetSchedulePaused(ctx, id, paused)
+}
+
+func (s *AIService) DeleteSchedule(ctx context.Context, id string) (bool, error) {
+	if err := s.check(ctx); err != nil {
+		return false, err
+	}
+	return s.service.DeleteSchedule(ctx, id)
+}
+
+func (s *AIService) RunScheduleNow(ctx context.Context, id string) (string, error) {
+	if err := s.check(ctx); err != nil {
+		return "", err
+	}
+	return s.service.RunScheduleNow(ctx, id)
 }
 
 func (s *AIService) StartInlineAction(ctx context.Context, request app.InlineRequest) (string, error) {

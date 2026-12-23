@@ -13,13 +13,19 @@ import (
 // non-empty folderID limits the search to that folder. Without an open vault
 // it searches every workspace.
 func (w *Workspace) SearchDocuments(ctx context.Context, query string, folderID *string, limit int) ([]model.DocumentMatch, error) {
-	if folderID != nil && *folderID == "" {
-		folderID = nil
-	}
 	w.vaultMu.Lock()
 	project := w.activeProject
 	w.vaultMu.Unlock()
-	matches, err := w.store.SearchDocuments(ctx, project, folderID, query, limit)
+	return w.SearchProjectDocuments(ctx, project, query, folderID, limit)
+}
+
+// SearchProjectDocuments searches document titles and bodies in a specific
+// project. A non-empty folderID limits the search to that folder.
+func (w *Workspace) SearchProjectDocuments(ctx context.Context, projectID, query string, folderID *string, limit int) ([]model.DocumentMatch, error) {
+	if folderID != nil && *folderID == "" {
+		folderID = nil
+	}
+	matches, err := w.store.SearchDocuments(ctx, projectID, folderID, query, limit)
 	if matches == nil && err == nil {
 		matches = []model.DocumentMatch{}
 	}

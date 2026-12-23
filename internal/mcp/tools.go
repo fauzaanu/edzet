@@ -53,9 +53,16 @@ func paginate[T any](items []T, p pagination, err error) (page[T], error) {
 	return result, nil
 }
 
-// targetProject picks the workspace new content goes into. It defaults to the
-// open folder and refuses folders the user cannot see in the Edzet sidebar.
+// targetProject picks the workspace new content goes into. When id is empty,
+// it defaults to the active chat run's project (when present) before falling
+// back to the open folder, and refuses folders the user cannot see in the Edzet
+// sidebar.
 func targetProject(ctx context.Context, w *app.Workspace, id string) (string, error) {
+	if id == "" {
+		if run, ok := ai.GrantOptionsFromContext(ctx); ok && run.ProjectID != "" {
+			id = run.ProjectID
+		}
+	}
 	if id == "" {
 		open, err := w.GetOpenFolder(ctx)
 		if err == nil && open.Path != "" {
@@ -177,12 +184,17 @@ func registerTools(cat *toolCatalog, w *app.Workspace, e *app.Exports, p *plugin
 		items, err := w.ListDocuments(ctx, projectID, in.FolderID)
 		return paginate(items, in.pagination, err)
 	})
-	tool(cat, "documents", "search_documents", "Search document titles and Markdown bodies in the open vault, ignoring case. Returns compact matches with snippets, title matches first.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
-		Query    string  `json:"query" jsonschema:"Text to find, 1 to 200 characters"`
-		FolderID *string `json:"folderId,omitempty" jsonschema:"Limit the search to one folder"`
-		Limit    int     `json:"limit,omitempty" jsonschema:"Maximum results, defaults to 20 and cannot exceed 100"`
+	tool(cat, "documents", "search_documents", "Search document titles and Markdown bodies in the current project (or another visible Edzet sidebar folder via projectId), ignoring case. Returns compact matches with snippets, title matches first.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
+		ProjectID string  `json:"projectId,omitempty" jsonschema:"Workspace ID; omit for the current project or open folder"`
+		Query     string  `json:"query" jsonschema:"Text to find, 1 to 200 characters"`
+		FolderID  *string `json:"folderId,omitempty" jsonschema:"Limit the search to one folder"`
+		Limit     int     `json:"limit,omitempty" jsonschema:"Maximum results, defaults to 20 and cannot exceed 100"`
 	}) (page[model.DocumentMatch], error) {
-		items, err := w.SearchDocuments(ctx, in.Query, in.FolderID, in.Limit)
+		projectID, err := targetProject(ctx, w, in.ProjectID)
+		if err != nil {
+			return page[model.DocumentMatch]{}, err
+		}
+		items, err := w.SearchProjectDocuments(ctx, projectID, in.Query, in.FolderID, in.Limit)
 		return page[model.DocumentMatch]{Items: items}, err
 	})
 	tool(cat, "documents", "create_document", "Create a Markdown document as an .edzet file in the vault root or a folder. Use kind note unless the user asks for another kind. For page layout pass preset or layout; syntax: edzet_get_document_syntax.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
@@ -341,24 +353,34 @@ func registerTools(cat *toolCatalog, w *app.Workspace, e *app.Exports, p *plugin
 	})
 
 	// media
-	tool(cat, "media", "import_media", "Save an image, video or audio file of up to 8 MiB into the open vault's assets folder. Returns its vault path and Markdown to embed it in a document.", func(_ context.Context, _ *sdk.CallToolRequest, in struct {
+	tool(cat, "media", "import_media", "Save an image, video or audio file of up to 8 MiB into the project vault's assets folder. Returns its vault path and Markdown to embed it in a document.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
+		ProjectID  string `json:"projectId,omitempty" jsonschema:"Workspace ID; omit for the current project or open folder"`
 		Filename   string `json:"filename" jsonschema:"File name with a supported media extension, such as cover.png"`
 		DataBase64 string `json:"dataBase64" jsonschema:"Standard base64 file bytes, up to 8 MiB decoded"`
 	}) (mediaImport, error) {
 		if len(in.DataBase64) > base64.StdEncoding.EncodedLen(maxMCPMedia) {
 			return mediaImport{}, &model.Error{Code: model.ErrValidation, Message: "MCP media import exceeds 8 MiB"}
 		}
-		path, err := w.ImportMediaBytes(in.Filename, in.DataBase64)
+		projectID, err := targetProject(ctx, w, in.ProjectID)
+		if err != nil {
+			return mediaImport{}, err
+		}
+		path, err := w.ImportMediaBytesForProject(ctx, projectID, in.Filename, in.DataBase64)
 		if err != nil {
 			return mediaImport{}, err
 		}
 		return mediaImport{Path: path, Markdown: mediaMarkdown(path)}, nil
 	})
-	tool(cat, "media", "delete_media", "Delete one file from the open vault's assets folder, such as assets/cover.png. A file that documents still reference is kept unless force is true.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
-		Path  string `json:"path" jsonschema:"Vault path from edzet_list_media, such as assets/cover.png"`
-		Force bool   `json:"force,omitempty" jsonschema:"Delete even when documents reference the file"`
+	tool(cat, "media", "delete_media", "Delete one file from the project vault's assets folder, such as assets/cover.png. A file that documents still reference is kept unless force is true.", func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
+		ProjectID string `json:"projectId,omitempty" jsonschema:"Workspace ID; omit for the current project or open folder"`
+		Path      string `json:"path" jsonschema:"Vault path from edzet_list_media, such as assets/cover.png"`
+		Force     bool   `json:"force,omitempty" jsonschema:"Delete even when documents reference the file"`
 	}) (operationResult, error) {
-		err := w.DeleteMedia(ctx, in.Path, in.Force)
+		projectID, err := targetProject(ctx, w, in.ProjectID)
+		if err != nil {
+			return operationResult{}, err
+		}
+		err = w.DeleteMediaForProject(ctx, projectID, in.Path, in.Force)
 		return operationResult{OK: err == nil}, err
 	})
 

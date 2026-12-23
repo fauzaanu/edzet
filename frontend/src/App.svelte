@@ -21,6 +21,8 @@
   import BottomChat from './lib/ai/BottomChat.svelte'
   import { appearance } from './lib/appearance/index.svelte'
   import { BROWSER_COMFORT_MIN, CHAT_MIN_WIDTH, shouldOverlayChat } from './lib/ai/chatLayout'
+  import WorkingAgentIndicator from './lib/ai/WorkingAgentIndicator.svelte'
+  import { chatThreads } from './lib/stores/chatThreads.svelte'
   import { assistant } from './lib/stores/assistant.svelte'
   import ContextMenu from './lib/components/ContextMenu.svelte'
   import DockPanel from './lib/components/DockPanel.svelte'
@@ -65,7 +67,7 @@
   import { updates } from './lib/updater/updates.svelte'
   import { isPluginMode, kindInMode, modeForKind, workspaceMode, type WorkspaceMode } from './lib/stores/mode.svelte'
   import { BROWSER_WORKSPACE_MODE, isBrowserKind, lastOpened, pickForMode, rememberOpened } from './lib/modeOpen'
-  import { connectAppearance, connectSkills, leavesStudioView, modeChange, studioViewTitle, toggleStudioView, type SettingsSection, type StudioViewId } from './lib/studioView'
+  import { connectAppearance, connectSchedules, connectSkills, leavesStudioView, modeChange, studioViewTitle, toggleStudioView, type SettingsSection, type StudioViewId } from './lib/studioView'
 
   layout.enableDictionaryRail()
   /** The rail and sidebar header label for a right-side panel. */
@@ -312,7 +314,7 @@
           onOpenWorkspaceTab: openBrowserWorkspaceTab,
           currentProject: () => studio.switching ? '' : studio.projectId ?? '',
           onAgentPage: projectId => {
-            if (!browserFeature.enabled || studio.switching || projectId !== studio.projectId) return false
+            if (!presence.followEnabled || !browserFeature.enabled || studio.switching || projectId !== studio.projectId) return false
             // A plugin mode leaves the original editor draft and chat target intact.
             openBrowserWorkspaceTab()
             return true
@@ -419,6 +421,10 @@
   let followOffer = $state<{ documentId: string; title: string; kind: ItemKind; created: boolean; projectId: string } | null>(null)
   let lastOpenId: string | undefined
   $effect(() => {
+    if (!presence.followEnabled) {
+      followOffer = null
+      return
+    }
     const request = presence.request
     if (!request || studio.switching || studio.loading) return
     if (request.projectId !== studio.projectId) {
@@ -442,8 +448,8 @@
       followOffer = { documentId, title, kind: itemKind(kind), created, projectId }
       return
     }
-    await openFollowed(documentId, projectId)
-    if (projectId !== studio.projectId || documentId !== openDocument || isBrowserKind(kind)) return
+    await openFollowed(documentId, projectId, true)
+    if (!presence.followEnabled || projectId !== studio.projectId || documentId !== openDocument || isBrowserKind(kind)) return
     if (request.design && hostEntries.some(entry => entry.key === HTML_DESIGN_VIEW)) {
       plugins.openDocumentView(HTML_DESIGN_VIEW)
     } else if (presence.blockRequest?.key === request.key || hostView || replacing) {
@@ -452,7 +458,93 @@
     }
   }
 
-  async function openFollowed(documentId: string, projectId: string) {
+  $effect(() => {
+    const threads = new Map(Object.entries(chatThreads.runs).map(([thread, run]) => [run, thread]))
+    for (const tasks of Object.values(chatThreads.subagents)) {
+      for (const task of tasks) if (task.childRunId) threads.set(task.childRunId, task.childThreadId)
+    }
+    for (const [id, thread] of threads) {
+      const run = presence.runs[id]
+      if (!run || !thread) continue
+      run.threadId = thread
+      if (run.latestTarget) run.latestTarget.threadId = thread
+    }
+  })
+
+  // Keep the normal folder restore from racing an explicit navigation.
+  let navigatingAgent = $state(false)
+  async function switchProject(projectId: string) {
+    if (projectId && projectId !== studio.projectId) {
+      const card = studio.cards.find(card => card.projectId === projectId && !card.missing)
+      if (!card) {
+        studio.error = 'Project unavailable'
+        return false
+      }
+      await studio.openFolder(card.path)
+    }
+    return !studio.switching && projectId === studio.projectId
+  }
+
+  async function onOpenChatThread(projectId: string, threadId: string) {
+    try {
+      if (!await switchProject(projectId)) return
+      const thread = await chatService.GetThread(threadId)
+      if (thread.projectId !== projectId || studio.projectId !== projectId) return
+      chatThreads.setActive(thread)
+      studioView = null
+      if (!chatOpen) layout.selectRight('chat')
+    } catch (cause) { studio.error = errorMessage(cause) }
+  }
+
+  async function focusAgent(runId?: string, automatic = false) {
+    if (navigatingAgent) return
+    navigatingAgent = true
+    try {
+      await revealAgent(runId, automatic)
+    } catch (cause) { studio.error = errorMessage(cause) }
+    finally { navigatingAgent = false }
+  }
+
+  async function revealAgent(runId: string | undefined, automatic: boolean) {
+    const runs = presence.activeRuns()
+    const run = runId ? runs.find(item => item.id === runId)
+      : runs.find(item => item.projectId === studio.projectId) ?? runs[0]
+    if (!run || (run.projectId !== studio.projectId && !await switchProject(run.projectId))) return
+    const target = presence.latestTargetForRun(run.id)
+    const id = target?.browserDocumentId || target?.documentId || (!run.threadId ? run.documentId : undefined)
+    studioView = null
+    if (!id) {
+      if (run.threadId) await onOpenChatThread(run.projectId, run.threadId)
+      return
+    }
+    if (!studio.documents.some(doc => doc.id === id)) await studio.refresh()
+    if (automatic && !presence.followEnabled) return
+    await openFollowed(id, run.projectId, automatic)
+    if (studio.projectId !== run.projectId || !target || (automatic && !presence.followEnabled)) return
+    if (target.browserDocumentId) {
+      if (target.tabId && browserStore.activeFile?.id === id) {
+        if (!browserStore.tabs.some(tab => tab.id === target.tabId)) await browserStore.refreshTabs()
+        if ((!automatic || presence.followEnabled) && browserStore.activeFile?.id === id
+            && browserStore.tabs.some(tab => tab.id === target.tabId && tab.projectId === run.projectId && tab.documentId === id)) {
+          await browserStore.activateTab(target.tabId)
+        }
+      }
+      return
+    }
+    if (openDocument !== id) return
+    if (target.toolName.endsWith('_document_design') && hostEntries.some(entry => entry.key === HTML_DESIGN_VIEW)) {
+      plugins.openDocumentView(HTML_DESIGN_VIEW)
+      return
+    }
+    if (hostView || replacing) plugins.openDocumentView(null)
+    if (target.item) presence.revealItem(run.projectId, id, target.item)
+    if (target.refs || target.index !== undefined) {
+      if (editor.pagesView) editor.view = 'editing'
+      presence.revealBlocks(target)
+    }
+  }
+
+  async function openFollowed(documentId: string, projectId: string, automatic = false) {
     followOffer = null
     if (projectId !== studio.projectId) return
     const listed = studio.documents.find(item => item.id === documentId && item.projectId === projectId)
@@ -463,7 +555,7 @@
     // read or edit of the turn's original document. Switching files uses
     // editor.open's save/conflict guards, including slide and grid saves.
     if (openDocument === documentId) workspaceMode.set(modeForKind(listed.kind))
-    else await studio.selectDocument(documentId)
+    else await studio.selectDocument(documentId, automatic ? () => presence.followEnabled && studio.projectId === projectId : undefined)
   }
 
   // Restore the phone indicator even when Settings hasn't been opened.
@@ -552,7 +644,7 @@
   const dictionaryPanel = lazy(() => import('./lib/components/DictionaryPanel.svelte'))
   const commandPalette = lazy(() => import('./lib/components/CommandPalette.svelte'))
   const pageStyles = lazy(() => import('./lib/modals/PageStyles.svelte'))
-  let settingsPanel = $state<{ revealAppearance(control: string): Promise<void>; revealSkills(name?: string): Promise<void> }>()
+  let settingsPanel = $state<{ revealAppearance(control: string): Promise<void>; revealSkills(name?: string): Promise<void>; revealSchedules(id?: string): Promise<void> }>()
   // An agent can inspect several controls before requesting the underlying workspace.
   let beforeAppearance: { view: StudioViewId | null; section: SettingsSection } | undefined
   function showAppearance() {
@@ -561,6 +653,14 @@
     }
     openSettings('appearance')
   }
+
+  onMount(() => connectSchedules(async id => {
+    await settingsView.load()
+    if (chatOverlay && chatOpen) layout.rightOpen = false
+    openSettings('schedules')
+    await tick()
+    await settingsPanel?.revealSchedules(id)
+  }))
 
   onMount(() => connectSkills(async name => {
     await settingsView.load()
@@ -634,6 +734,7 @@
   let designFocusKey = ''
   $effect(() => {
     const focus = presence.focus(openDocument)
+    if (!presence.followEnabled && !focus?.manual) return
     const layer = focus?.item.layerId
     if (isDesign && designWorkspace && layer && focus.key !== designFocusKey) {
       designFocusKey = focus.key
@@ -667,6 +768,7 @@
     if (!isCanvas || !openDocument || !canvasWorkspace) return
     void openCanvasListedVersion
     const focus = presence.focus(openDocument)
+    if (!presence.followEnabled && !focus?.manual) return
     const targetId = focus?.item.objectId || focus?.item.frameId
     if (!focus || !targetId || focus.key === followedCanvasFocusKey) return
     const focusKey = focus.key
@@ -674,14 +776,14 @@
     untrack(() => {
       const workspaceRef = canvasWorkspace
       void workspaceRef?.ready().then(async () => {
-        if (editor.draft?.document.id !== docId) return
+        if (editor.draft?.document.id !== docId || (!presence.followEnabled && !focus.manual)) return
         if (workspaceRef.focusObject(targetId) === true) {
           followedCanvasFocusKey = focusKey
           return
         }
         // Retry briefly if the board is reloading after listedVersion changed.
         await new Promise<void>(resolve => setTimeout(resolve, 120))
-        if (editor.draft?.document.id === docId && workspaceRef.focusObject(targetId) === true) {
+        if ((presence.followEnabled || focus.manual) && editor.draft?.document.id === docId && workspaceRef.focusObject(targetId) === true) {
           followedCanvasFocusKey = focusKey
         }
       })
@@ -931,10 +1033,24 @@
     const id = modeTarget(workspaceMode.current)
     return id && vaultPath + '|' + workspaceMode.current + '|' + id !== triedOpen ? id : null
   })
+  // When a project becomes visible, pick up its ongoing work even if the
+  // last dispatch arrived while it was in the background.
+  let visibleProject: string | null = null
+  $effect(() => {
+    if (studio.switching || studio.loading) return
+    const project = studio.projectId
+    if (visibleProject === project) return
+    visibleProject = project
+    untrack(() => {
+      if (!project || !presence.followEnabled || navigatingAgent || studioView) return
+      const target = presence.latestTargetForProject(project)
+      if (target?.documentId) void focusAgent(target.runId, true)
+    })
+  })
   // Launch, a folder switch and a closed or deleted item all land here.
   $effect(() => {
     const id = pendingOpen
-    if (!id || studio.switching) return
+    if (!id || studio.switching || navigatingAgent) return
     untrack(() => {
       const attempt = vaultPath + '|' + workspaceMode.current + '|' + id
       void studio.selectDocument(id).then(() => { if (editor.draft?.document.id !== id) triedOpen = attempt })
@@ -1449,7 +1565,11 @@
             <!-- Keep access to file tools when Projects is hidden. -->
             <div class="canvas-column">
               {#if !layout.visible('files')}{@render workspaceTools()}{/if}
-              <div class="canvas-stage">
+              <div class="canvas-stage" style:--overlay-chat-inset={overlayChatInset + 'px'}>
+                <WorkingAgentIndicator projectId={studio.projectId}
+                  projectName={id => studio.cards.find(card => card.projectId === id)?.name || 'Other project'}
+                  documentName={id => studio.documents.find(doc => doc.id === id)?.title}
+                  onfocusagent={focusAgent} />
                 <!-- A studio view fills the main content area; both sidebars stay in reach beside it. -->
                 {#if studioView}
                   <div class="studio-stage">
@@ -1459,7 +1579,7 @@
                       {/if}
                     {:else if studioView === 'settings'}
                       {#if settingsView.component}
-                        <settingsView.component bind:this={settingsPanel} bind:section={settingsSection}
+                        <settingsView.component bind:this={settingsPanel} bind:section={settingsSection} {onOpenChatThread}
                           onruntimeschange={status => sheetWorkspace?.handleRuntimeStatusChange(status)}
                           onclose={() => { studioView = null }} />
                       {/if}
@@ -1998,6 +2118,7 @@
   .safe-mode { position: absolute; z-index: 5; inset-block-start: 12px; inset-inline: 12px calc(12px + var(--overlay-chat-inset, 0px)); margin-inline: auto; inline-size: fit-content;
     display: flex; align-items: center; gap: 8px; max-inline-size: min(640px, calc(100% - 24px - var(--overlay-chat-inset, 0px))); padding: 5px 6px 5px 10px;
     border-radius: 10px; background: var(--surface); box-shadow: var(--raise-1), 0 0 0 1px var(--line); font-size: var(--fs-13); }
+  .canvas-stage:has(> :global(.agent-space)) .safe-mode { inset-block-start: 62px; }
   .safe-mode :global(svg) { flex: none; }
   .safe-mode-label { flex: none; font-weight: 600; }
   .safe-mode-text { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }

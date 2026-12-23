@@ -201,14 +201,27 @@ func (w *Workspace) EnsureBrowserDocument(ctx context.Context, projectID, docume
 func (w *Workspace) ensureBrowserDocument(ctx context.Context, projectID, documentID, newTitle string, selectFile bool) (BrowserFileDocument, error) {
 	w.browserMu.Lock()
 	defer w.browserMu.Unlock()
+	var targetPath string
+	var isBackground bool
 	opened, err := w.GetOpenFolder(ctx)
-	if err != nil {
-		return BrowserFileDocument{}, err
-	}
-	if opened.Path == "" || (projectID != "" && projectID != opened.Workspace.ID) {
+	if err == nil && opened.Path != "" && (projectID == "" || projectID == opened.Workspace.ID) {
+		projectID = opened.Workspace.ID
+		targetPath = opened.Path
+	} else if projectID != "" {
+		sidebar, sErr := w.SidebarFolder(ctx, projectID)
+		if sErr != nil || sidebar.Path == "" {
+			return BrowserFileDocument{}, invalid("open the matching project before browsing")
+		}
+		projectID = sidebar.Workspace.ID
+		targetPath = sidebar.Path
+		isBackground = true
+		selectFile = false
+	} else {
+		if err != nil {
+			return BrowserFileDocument{}, err
+		}
 		return BrowserFileDocument{}, invalid("open the matching project before browsing")
 	}
-	projectID = opened.Workspace.ID
 	if documentID == "" && newTitle == "" {
 		files, err := w.ListBrowserFiles(ctx, projectID)
 		if err != nil {
@@ -252,14 +265,14 @@ func (w *Workspace) ensureBrowserDocument(ctx context.Context, projectID, docume
 	}
 	w.vaultMu.Lock()
 	defer w.vaultMu.Unlock()
-	if w.activeProject != projectID || w.opened != opened.Path {
+	if !isBackground && (w.activeProject != projectID || w.opened != targetPath) {
 		return BrowserFileDocument{}, invalid("open project changed while preparing browser")
 	}
 	entry, err := w.store.VaultDocumentEntry(ctx, projectID, doc.ID)
 	if err != nil {
 		return BrowserFileDocument{}, err
 	}
-	disk, err := vault.Open(opened.Path)
+	disk, err := vault.Open(targetPath)
 	if err != nil {
 		return BrowserFileDocument{}, err
 	}

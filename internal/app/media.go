@@ -135,11 +135,63 @@ func (w *Workspace) ImportMediaBytes(filename, dataBase64 string) (string, error
 	})
 }
 
+func (w *Workspace) sidebarFolderByPath(ctx context.Context, path string) (model.FolderCard, bool) {
+	clean := filepath.Clean(path)
+	cards, err := w.ListFolderCards(ctx)
+	if err != nil {
+		return model.FolderCard{}, false
+	}
+	for _, card := range cards {
+		if !card.Missing && filepath.Clean(card.Path) == clean {
+			return card, true
+		}
+	}
+	return model.FolderCard{}, false
+}
+
+func (w *Workspace) ImportMediaBytesForProject(ctx context.Context, projectID, filename, dataBase64 string) (string, error) {
+	folder, err := w.SidebarFolder(ctx, projectID)
+	if err != nil {
+		return "", err
+	}
+	disk, err := vault.Open(folder.Path)
+	if err != nil {
+		return "", err
+	}
+	defer disk.Close()
+	path, err := disk.ImportMediaBytes(filename, dataBase64)
+	if err != nil {
+		return "", invalid("could not import media. Check the file type, size and vault permissions.")
+	}
+	event := change("import_media")
+	event.media = path
+	event.project(projectID)
+	w.emit(event)
+	return path, nil
+}
+
 func (w *Workspace) importMedia(expectedVault string, copyFile func(*vault.Disk) (string, error)) (string, error) {
 	w.vaultMu.Lock()
 	if expectedVault != "" && w.opened != expectedVault {
 		w.vaultMu.Unlock()
-		return "", &model.Error{Code: model.ErrConflict, Message: "the active vault changed during media selection"}
+		card, ok := w.sidebarFolderByPath(context.Background(), expectedVault)
+		if !ok {
+			return "", &model.Error{Code: model.ErrConflict, Message: "the active vault changed during media selection"}
+		}
+		disk, err := vault.Open(card.Path)
+		if err != nil {
+			return "", err
+		}
+		defer disk.Close()
+		path, err := copyFile(disk)
+		if err != nil {
+			return "", invalid("could not import media. Check the file type, size and vault permissions.")
+		}
+		event := change("import_media")
+		event.media = path
+		event.project(card.ProjectID)
+		w.emit(event)
+		return path, nil
 	}
 	disk, err := w.openMediaVault()
 	project := w.activeProject
@@ -226,6 +278,28 @@ func (w *Workspace) DeleteMedia(ctx context.Context, path string, force bool) er
 		return err
 	}
 	defer disk.Close()
+	return w.deleteDiskMedia(ctx, disk, project, path, force)
+}
+
+// DeleteMediaForProject removes one file from a sidebar project's assets
+// folder. A file that documents still reference is kept unless force is true.
+func (w *Workspace) DeleteMediaForProject(ctx context.Context, projectID, path string, force bool) error {
+	if _, err := vault.MediaName(path); err != nil {
+		return invalid("%s", err.Error())
+	}
+	folder, err := w.SidebarFolder(ctx, projectID)
+	if err != nil {
+		return err
+	}
+	disk, err := vault.Open(folder.Path)
+	if err != nil {
+		return err
+	}
+	defer disk.Close()
+	return w.deleteDiskMedia(ctx, disk, projectID, path, force)
+}
+
+func (w *Workspace) deleteDiskMedia(ctx context.Context, disk *vault.Disk, project, path string, force bool) error {
 	if !force {
 		// SQLite checks the bodies; none is loaded to delete one file.
 		users, err := w.store.CountDocumentsContaining(ctx, project, vault.MediaReferences(path))

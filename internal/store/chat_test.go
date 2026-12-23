@@ -264,3 +264,28 @@ func TestChatConstraintsAndCascade(t *testing.T) {
 		t.Fatalf("second delete: %v", err)
 	}
 }
+
+func TestListChatThreadsMatchesMessageBody(t *testing.T) {
+	s, project := chatFixture(t)
+	ctx := t.Context()
+	t1 := newThread(t, s, chat.Thread{ProjectID: project.ID, Title: "General chat"})
+	t2 := newThread(t, s, chat.Thread{ProjectID: project.ID, Title: "Other chat"})
+	if _, err := s.AppendChatMessages(ctx, t1.ID, []chat.Message{{Role: "user", Text: "Discuss quarterly budget forecast"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.AppendChatMessages(ctx, t2.ID, []chat.Message{{Role: "user", Text: "Unrelated topic"}}); err != nil {
+		t.Fatal(err)
+	}
+	page, err := s.ListChatThreads(ctx, chat.ListThreadsRequest{
+		ProjectID:    project.ID,
+		AllDocuments: true,
+		Query:        "budget forecast",
+		Limit:        10,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Items) != 1 || page.Items[0].ID != t1.ID {
+		t.Fatalf("expected message body match for %s, got %+v", t1.ID, page.Items)
+	}
+}

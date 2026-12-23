@@ -105,10 +105,22 @@ test('glows the written paragraph, keeps instant calls visible, and always unloc
   assert.equal(faded.page, null)
   assert.equal(faded.blocks.size, 0)
 
-  // A document-scoped chat locks from its start; an inline run never does.
+  // Scope and reads leave the document editable until a write begins.
   presence.start('scoped', 'chat', 'codex', { projectId: 'p', documentId: 'doc' })
   presence.start('inline', 'inline', 'codex', { projectId: 'p', documentId: 'doc' })
+  assert.deepEqual(presence.locking('doc'), [])
+  const read = { callId: 'read', toolName: 'edzet_get_document', arguments: args({ id: 'doc' }) }
+  presence.observe('scoped', { ...read, status: 'Running' })
+  assert.deepEqual(presence.locking('doc'), [])
+  presence.observe('scoped', { ...read, status: 'Done' })
+  const write = { toolName: 'edzet_edit_document_blocks', arguments: args({ id: 'doc', operations: [] }) }
+  presence.observe('scoped', { ...write, callId: 'first', status: 'Running' })
   assert.deepEqual(presence.locking('doc').map(run => run.id), ['scoped'])
+  presence.observe('scoped', { ...write, callId: 'first', status: 'Failed' })
+  assert.deepEqual(presence.locking('doc'), [], 'a failed write releases the lock')
+  presence.observe('scoped', { ...write, callId: 'retry', status: 'Running' })
+  presence.observe('scoped', { ...write, callId: 'retry', status: 'Done' })
+  assert.deepEqual(presence.locking('doc').map(run => run.id), ['scoped'], 'written documents stay locked')
   // A reload while it works glows the changed paragraph from the before and after text.
   presence.reloaded('doc', body, body + '\n\nAdded by AI.')
   assert.equal(presence.glow('doc').blocks.get('Added by AI.'), 'write')
@@ -128,6 +140,7 @@ test('created and scoped file cards stay lit until the run ends', () => {
   presence.settle(presence.request.key)
   assert.ok(presence.runs.live.written.includes('debt'), 'the created item is recorded as written')
   // Auto-followed, and still thinking between tool calls: locked and lit.
+  assert.deepEqual(presence.locking('sales'), [], 'writing another file leaves the scoped file editable')
   assert.deepEqual(presence.locking('debt').map(run => run.id), ['live'])
   assert.deepEqual([...presence.workingFiles('p').keys()], ['sales', 'debt'])
   assert.equal(presence.workingFiles('p').get('debt').id, 'live')

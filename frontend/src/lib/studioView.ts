@@ -9,7 +9,7 @@ export const studioViews = {
 } as const satisfies Record<string, { title: string; toggleId: string }>
 
 export type StudioViewId = keyof typeof studioViews
-export type SettingsSection = 'appearance' | 'editor' | 'runtimes' | 'skills' | 'media' | 'phone' | 'updates' | 'plugins' | 'browser'
+export type SettingsSection = 'appearance' | 'editor' | 'runtimes' | 'skills' | 'schedules' | 'media' | 'phone' | 'updates' | 'plugins' | 'browser'
 
 /** Roving focus follows the orientation and only visits available sections. */
 export function settingsNavTarget(
@@ -100,4 +100,17 @@ export function connectSkills(open: SkillsNavigation) {
 export async function openSkills(name?: string) {
   if (!skillsNavigation) throw new Error('The workspace is not ready.')
   await skillsNavigation(name)
+}
+
+type SchedulesNavigation = (id?: string) => void | Promise<void>
+let schedulesNavigation: SchedulesNavigation | undefined
+
+export function connectSchedules(open: SchedulesNavigation): () => void {
+  schedulesNavigation = open
+  return () => { if (schedulesNavigation === open) schedulesNavigation = undefined }
+}
+
+export async function openSchedules(id?: string): Promise<void> {
+  if (!schedulesNavigation) throw new Error('The workspace is not ready.')
+  await schedulesNavigation(id)
 }

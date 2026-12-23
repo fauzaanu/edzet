@@ -287,21 +287,43 @@ func TestChatThreadToolsStayInTheirProject(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// A chat run reads the threads of its own project only.
+	// A chat run defaults to its own project and can also read threads from
+	// any other visible sidebar folder.
 	run, _ := f.granted(t, ai.GrantOptions{ThreadID: threadB.ID}, false, nil)
 	var list threadList
-	if err := json.Unmarshal(successful(t, run, "call_tool", viaCallTool(threadTools[0], `{}`)), &list); err != nil || len(list.Items) != 1 ||
+	if err := json.Unmarshal(successful(t, run, "list_chat_threads", `{}`), &list); err != nil || len(list.Items) != 1 ||
 		list.Items[0].ID != threadB.ID || !list.Items[0].Current {
 		t.Fatalf("own project list = %+v, %v", list, err)
 	}
-	for _, args := range []string{viaCallTool(threadTools[0], `{"projectId":"`+first.Workspace.ID+`"}`), viaCallTool(threadTools[1], `{"threadId":"`+threadA+`"}`)} {
-		if text := errorText(t, call(t, run, "call_tool", args)); !strings.Contains(text, "own project") {
-			t.Fatalf("cross-project read %s: %s", args, text)
-		}
+	// Cross-project visible sidebar folder list and read succeed.
+	list = threadList{}
+	if err := json.Unmarshal(successful(t, run, "list_chat_threads", `{"projectId":"`+first.Workspace.ID+`"}`), &list); err != nil ||
+		len(list.Items) != 1 || list.Items[0].ID != threadA || list.Items[0].Current {
+		t.Fatalf("cross-project sidebar list = %+v, %v", list, err)
 	}
 	var read threadRead
-	if err := json.Unmarshal(successful(t, run, "call_tool", viaCallTool(threadTools[1], `{"threadId":"`+threadB.ID+`"}`)), &read); err != nil || read.Thread.ID != threadB.ID || len(read.Messages) != 0 {
+	if err := json.Unmarshal(successful(t, run, "read_chat_thread", `{"threadId":"`+threadA+`"}`), &read); err != nil || read.Thread.ID != threadA || len(read.Messages) != 2 {
+		t.Fatalf("cross-project sidebar read = %+v, %v", read, err)
+	}
+	read = threadRead{}
+	if err := json.Unmarshal(successful(t, run, "read_chat_thread", `{"threadId":"`+threadB.ID+`"}`), &read); err != nil || read.Thread.ID != threadB.ID || len(read.Messages) != 0 {
 		t.Fatalf("own thread = %+v, %v", read, err)
+	}
+	// Archived threads are excluded by default and included with includeArchived.
+	archivedThread, err := f.chats.CreateThread(ctx, chat.CreateThreadRequest{ProjectID: second.Workspace.ID, Title: "Archived chat"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.chats.ArchiveThread(ctx, archivedThread.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	list = threadList{}
+	if err := json.Unmarshal(successful(t, run, "list_chat_threads", `{}`), &list); err != nil || len(list.Items) != 1 {
+		t.Fatalf("without includeArchived = %+v, %v", list, err)
+	}
+	list = threadList{}
+	if err := json.Unmarshal(successful(t, run, "list_chat_threads", `{"includeArchived":true}`), &list); err != nil || len(list.Items) != 2 {
+		t.Fatalf("with includeArchived = %+v, %v", list, err)
 	}
 
 	// A read-only run, such as an inline action, reads the folders on screen.
@@ -343,13 +365,16 @@ func TestChatThreadToolsStayInTheirProject(t *testing.T) {
 		}
 	}
 
-	// A folder taken off the sidebar is out of reach, with its chats.
+	// A folder taken off the sidebar is out of reach, with its chats, for both
+	// chat runs and read-only sessions.
 	if err := f.w.RemoveFolderCard(ctx, first.Path); err != nil {
 		t.Fatal(err)
 	}
-	for _, args := range []string{viaCallTool(threadTools[0], `{"projectId":"`+first.Workspace.ID+`"}`), viaCallTool(threadTools[1], `{"threadId":"`+threadA+`"}`)} {
-		if result := call(t, session, "call_tool", args); !result.IsError {
-			t.Fatalf("a removed folder's chats were read: %s", args)
+	for _, s := range []*sdk.ClientSession{run, session} {
+		for _, args := range []string{viaCallTool(threadTools[0], `{"projectId":"`+first.Workspace.ID+`"}`), viaCallTool(threadTools[1], `{"threadId":"`+threadA+`"}`)} {
+			if result := call(t, s, "call_tool", args); !result.IsError {
+				t.Fatalf("a removed folder's chats were read: %s", args)
+			}
 		}
 	}
 }

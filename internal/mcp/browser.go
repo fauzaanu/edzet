@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -12,6 +13,7 @@ import (
 	"edzet/internal/browser/trail"
 	"edzet/internal/model"
 	"edzet/internal/plugins"
+	"edzet/internal/vault"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -331,6 +333,38 @@ func redactTabState(tab browser.TabState) browser.TabState {
 	return tab
 }
 
+// browserProjectFolder resolves the project ID and folder path a browser tool
+// targets and reports whether it is a background sidebar project (different
+// from the foreground open folder).
+func browserProjectFolder(ctx context.Context, w *app.Workspace) (projectID string, folderPath string, isBackground bool, err error) {
+	if w == nil {
+		return "", "", false, &model.Error{Code: model.ErrUnavailable, Message: "workspace is unavailable"}
+	}
+	opened, openErr := w.GetOpenFolder(ctx)
+	if run, ok := ai.GrantOptionsFromContext(ctx); ok && run.ProjectID != "" {
+		if openErr == nil && opened.Workspace.ID == run.ProjectID {
+			return opened.Workspace.ID, opened.Path, false, nil
+		}
+		sidebarFolder, err := w.SidebarFolder(ctx, run.ProjectID)
+		if err != nil {
+			return "", "", false, browser.NewError(model.ErrValidation, "open the matching project before browsing")
+		}
+		return sidebarFolder.Workspace.ID, sidebarFolder.Path, true, nil
+	}
+	if openErr != nil {
+		return "", "", false, openErr
+	}
+	return opened.Workspace.ID, opened.Path, false, nil
+}
+
+// browserProject resolves the project a browser tool targets and reports
+// whether it is a background sidebar project (different from the foreground
+// open folder).
+func browserProject(ctx context.Context, w *app.Workspace) (projectID string, isBackground bool, err error) {
+	projectID, _, isBackground, err = browserProjectFolder(ctx, w)
+	return projectID, isBackground, err
+}
+
 func resolveBrowserFile(ctx context.Context, w *app.Workspace, mgr *browser.Manager, docID string) (app.BrowserFileDocument, error) {
 	if w == nil {
 		return app.BrowserFileDocument{}, &model.Error{Code: model.ErrUnavailable, Message: "workspace is unavailable"}
@@ -338,13 +372,9 @@ func resolveBrowserFile(ctx context.Context, w *app.Workspace, mgr *browser.Mana
 	if err := mgr.EnsureAIAccess(); err != nil {
 		return app.BrowserFileDocument{}, err
 	}
-	opened, err := w.GetOpenFolder(ctx)
+	project, _, err := browserProject(ctx, w)
 	if err != nil {
 		return app.BrowserFileDocument{}, err
-	}
-	project := opened.Workspace.ID
-	if run, ok := ai.GrantOptionsFromContext(ctx); ok && run.ProjectID != "" && run.ProjectID != project {
-		return app.BrowserFileDocument{}, browser.NewError(model.ErrValidation, "open the matching project before browsing")
 	}
 	if t := childTarget(ctx); t != nil && docID == "" {
 		t.mu.Lock()
@@ -407,14 +437,11 @@ func registerBrowserTools(cat *toolCatalog) {
 		project := run.ProjectID
 		var files []browserFileInfo
 		if w != nil {
-			opened, err := w.GetOpenFolder(ctx)
+			resolved, _, err := browserProject(ctx, w)
 			if err != nil {
 				return browserStatusResult{}, err
 			}
-			if project != "" && project != opened.Workspace.ID {
-				return browserStatusResult{}, browser.NewError(model.ErrValidation, "open the matching project before browsing")
-			}
-			project = opened.Workspace.ID
+			project = resolved
 			saved, err := w.ListBrowserFiles(ctx, project)
 			if err != nil {
 				return browserStatusResult{}, err
@@ -617,6 +644,11 @@ func registerBrowserTools(cat *toolCatalog) {
 			Engine:     browser.EngineID(in.Engine),
 			RunID:      browserRunID(ctx),
 		}
+		if w != nil {
+			if _, bg, err := browserProject(ctx, w); err == nil && bg {
+				opts.Background = true
+			}
+		}
 		if title != "" {
 			if err := app.ValidateResearchTitle(title); err != nil {
 				return browser.TabState{}, err
@@ -771,19 +803,16 @@ func registerBrowserTools(cat *toolCatalog) {
 		if w == nil {
 			return browser.DownloadResult{}, &model.Error{Code: model.ErrUnavailable, Message: "workspace is unavailable"}
 		}
-		assetsDir, err := w.AssetsDir()
+		_, folderPath, _, err := browserProjectFolder(ctx, w)
 		if err != nil {
 			return browser.DownloadResult{}, err
 		}
+		assetsDir := filepath.Join(folderPath, vault.MediaDir)
 		tabID := strings.TrimSpace(in.TabID)
 		if tabID == "" {
 			tabID = strings.TrimSpace(in.TabIDCamel)
 		}
 		if run, ok := ai.GrantOptionsFromContext(ctx); ok && run.ProjectID != "" {
-			opened, err := w.GetOpenFolder(ctx)
-			if err != nil || opened.Workspace.ID != run.ProjectID {
-				return browser.DownloadResult{}, browser.NewError(model.ErrValidation, "open the matching project before downloading")
-			}
 			if tabID != "" || mgr.ActiveTabID() != "" {
 				tabID, err = resolveBrowserTabID(ctx, mgr, tabID)
 				if err != nil {

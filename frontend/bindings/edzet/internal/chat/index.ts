@@ -7,12 +7,14 @@ export {
 
 export type {
     AttachmentRef,
+    CreateScheduleRequest,
     CreateThreadRequest,
     DeleteResult,
     ImportResult,
     ImportedChat,
     LegacyConversation,
     LegacyMessage,
+    ListSchedulesRequest,
     ListThreadsRequest,
     Message,
     MessagePage,
@@ -20,5 +22,6 @@ export type {
     Subagent,
     Thread,
     ThreadPage,
-    ThreadSettings
+    ThreadSettings,
+    UpdateScheduleRequest
 } from "./models.js";

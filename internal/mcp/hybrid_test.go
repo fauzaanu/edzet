@@ -32,6 +32,7 @@ var (
 		"edzet_get_document_design", "edzet_get_presentation", "edzet_list_deck_designs", "edzet_check_presentation",
 		"edzet_list_sheets", "edzet_read_range",
 		"edzet_read_skill", "edzet_read_skill_file",
+		"edzet_list_chat_threads", "edzet_read_chat_thread",
 	}
 	hybridWrite = append(slices.Clone(hybridRead),
 		"edzet_create_design", "edzet_edit_design", "edzet_resize_design", "edzet_export_design", "edzet_mask_layer", "edzet_refine_mask_edge", "edzet_design_edit_image_layer",

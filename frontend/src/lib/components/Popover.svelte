@@ -3,12 +3,13 @@
   import { browserFeature } from '../browser/feature.svelte'
   import { browserStore } from '../stores/browser.svelte'
 
-  let { label, title = label, triggerClass = 'ghost', disabled = false, width = '16rem', fitTo, onopen, onclose, trigger, children }: {
+  let { label, title = label, triggerClass = 'ghost', disabled = false, width = '16rem', align = 'start', fitTo, onopen, onclose, trigger, children }: {
     label: string
     title?: string
     triggerClass?: string
     disabled?: boolean
     width?: string
+    align?: 'start' | 'end'
     /** Match the width and horizontal position of this ancestor of the trigger. */
     fitTo?: string
     onopen?: () => void
@@ -156,7 +157,8 @@
       setStyle('maxHeight', maxH + 'px')
 
       const finalWidth = panel.getBoundingClientRect().width
-      const left = bounds?.left ?? (rtl ? rect.right - finalWidth : rect.left)
+      const alignRight = align === 'end' ? !rtl : rtl
+      const left = bounds?.left ?? (alignRight ? rect.right - finalWidth : rect.left)
       const clampedLeft = Math.max(edge, Math.min(left, right - finalWidth))
       setStyle('left', clampedLeft + 'px')
 

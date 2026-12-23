@@ -199,6 +199,7 @@
   const aiFocus = $derived(presence.focus(doc.id))
   $effect(() => {
     const focus = aiFocus
+    if (!presence.followEnabled && !focus?.manual) return
     const slides = deck.slides
     if (!focus) return
     const index = slideIndex(focus.item, slides)

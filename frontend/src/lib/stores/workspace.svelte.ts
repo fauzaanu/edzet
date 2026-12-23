@@ -74,7 +74,20 @@ class Workspace {
     this.mediaRevision++
   }
 
+  private cardsRequest = 0
+
   private async applyChanges(batch: ChangeBatch) {
+    if (batch.projectIds.length && !batch.projectIds.includes(this.projectId ?? '')) {
+      const request = ++this.cardsRequest
+      const refresh = this.refreshId
+      try {
+        const cards = await workspace.ListFolderCards()
+        if (request === this.cardsRequest && refresh === this.refreshId) this.cards = cards ?? []
+      } catch (cause) {
+        if (request === this.cardsRequest && refresh === this.refreshId) this.error = errorMessage(cause)
+      }
+      return
+    }
     if (batch.operations.includes('import_media') || batch.operations.includes('delete_media')) this.bumpMediaRevision()
     // The open document reloads at once, without waiting for the sidebar lists.
     const active = this.document

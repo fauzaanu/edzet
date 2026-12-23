@@ -262,6 +262,9 @@ func (w *Workspace) atomicSync(ctx context.Context, syncedSnapshot *bool, fn fun
 	if w.opened != "" {
 		files = newFileChanges()
 		defer files.close()
+	} else if paths, err := readVaultSetting[[]string](ctx, w.store, openVaultsKey); err == nil && len(paths) > 0 {
+		files = newFileChanges()
+		defer files.close()
 	}
 	err := w.store.Atomic(ctx, func(tx *store.Store) error { return fn(tx, files) })
 	if files == nil {
@@ -271,6 +274,9 @@ func (w *Workspace) atomicSync(ctx context.Context, syncedSnapshot *bool, fn fun
 		return files.rollback(err)
 	}
 	files.commit()
+	for root := range files.disks {
+		w.invalidateFolderCardCache(root)
+	}
 	if len(files.pendingFolders) > 0 && w.pendingFolders == nil {
 		w.pendingFolders = make(map[string]bool)
 	}

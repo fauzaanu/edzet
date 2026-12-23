@@ -5,7 +5,9 @@
 // its stored copy is on the way.
 import { chat, Relation, onChatChanged, onChatSubagent, type ChatChanged, type Message, type MessagePage, type Subagent, type SubagentChanged, type Thread, type ThreadSettings } from '../api/chat'
 import { errorMessage } from '../api/errors'
-import { providerLabel } from '../ai/providers'
+import { ai, type ChatRequest, type ChatAttachment, type ChatMessage } from '../api/ai'
+import { hooks } from '../plugins/core.svelte'
+import { providerById, providerLabel } from '../ai/providers'
 import { DEFAULT_SKILL_MODE, defaultManualSkills, normalizeSkillMode, type SkillMode, type SkillSelection } from '../ai/skillsManager'
 import { collectLegacyChats, legacyBatches, legacyHandled, pendingLegacyChats } from '../chat/legacyImport'
 import { isLive, upsertSubagent } from '../chat/subagentState'
@@ -166,6 +168,30 @@ export function modelLabel(harness: string | undefined, model: string | undefine
   return known || model || providerLabel(harness) || harness
 }
 
+export interface QueuedMessage extends Pick<ChatRequest, 'scope' | 'skillNames' | 'skillMode' | 'subagentsEnabled'> {
+  id: string
+  text: string
+  attachments: ChatAttachment[]
+  contexts: { id: number; label: string; text: string }[]
+  harness: string
+  model: string
+  effort: string
+  createdAt: number
+}
+
+function history(messages: readonly ChatEntry[]): ChatMessage[] {
+  const encoder = new TextEncoder()
+  const recent: ChatMessage[] = []
+  let bytes = 0
+  for (const { role, text } of [...messages].reverse()) {
+    if (!text.trim()) continue
+    bytes += encoder.encode(text).length
+    if (bytes > 1 << 20) break
+    recent.push({ role, text })
+  }
+  return recent.reverse()
+}
+
 class ChatThreads {
   /** Every thread this session has seen, by id. */
   threads = $state<Record<string, Thread>>({})
@@ -320,6 +346,7 @@ class ChatThreads {
     const previous = state.activeThreadId
     state.activeThreadId = ''
     if (previous && isLocalThread(previous)) {
+      this.clearQueue(previous)
       delete this.threads[previous]
       delete this.messages[previous]
     }
@@ -425,6 +452,7 @@ class ChatThreads {
   }
 
   private forget(threadId: string) {
+    this.clearQueue(threadId)
     this.leave(threadId)
     const inspected = this.inspected
     if (inspected && (inspected.parentThreadId === threadId || inspected.childThreadId === threadId)) this.closeInspector()
@@ -571,6 +599,154 @@ class ChatThreads {
     }
   }
 
+  // Queued drafts retain their original document and settings across navigation.
+  queues = $state<Record<string, QueuedMessage[]>>({})
+  editingQueued = new Map<string, string>()
+  queuePaused = $state<Record<string, boolean>>({})
+  queueError = $state<Record<string, string>>({})
+  starting = $state<Record<string, boolean>>({})
+  private localSessions = new Map<string, string>()
+
+  enqueue(id: string, item: QueuedMessage) {
+    this.queues[id] ??= []
+    this.queues[id].push(item)
+  }
+
+  updateQueued(id: string, itemId: string, text: string) {
+    const item = this.queues[id]?.find(entry => entry.id === itemId)
+    if (item && (text.trim() || item.attachments.length || item.contexts.length)) item.text = text.trim()
+  }
+
+  moveQueued(id: string, from: number, to: number) {
+    const items = this.queues[id]
+    if (items?.[from] && items[to]) items.splice(to, 0, items.splice(from, 1)[0])
+  }
+
+  removeQueued(id: string, itemId: string) {
+    const items = this.queues[id]
+    const index = items?.findIndex(entry => entry.id === itemId)
+    if (index >= 0) items.splice(index, 1)
+    if (!items?.length) this.clearQueue(id)
+  }
+
+  clearQueue(id: string) {
+    this.editingQueued.delete(id)
+    delete this.queues[id]
+    delete this.queuePaused[id]
+    delete this.queueError[id]
+  }
+
+  popNextQueued(id: string) {
+    if (this.runs[id] || this.starting[id] || this.queuePaused[id]) return
+    // Never send the old draft out from under an open inline editor.
+    if (this.editingQueued.has(id) && this.editingQueued.get(id) === this.queues[id]?.[0]?.id) {
+      this.queuePaused[id] = true
+      return
+    }
+    const item = this.queues[id]?.shift()
+    if (!this.queues[id]?.length) this.clearQueue(id)
+    return item
+  }
+
+  resumeQueue(id: string) {
+    if (this.runs[id] || this.starting[id]) return
+    delete this.queuePaused[id]
+    return this.drain(id)
+  }
+
+  private async drain(id: string) {
+    const item = this.popNextQueued(id)
+    if (!item) return
+    try {
+      await this.sendMessage(id, item)
+    } catch (cause) {
+      if (!this.threads[id]) return
+      this.queues[id] ??= []
+      this.queues[id].unshift(item)
+      this.queuePaused[id] = true
+      this.queueError[id] = errorMessage(cause)
+    }
+  }
+
+  async steerQueued(id: string, itemId: string) {
+    const item = this.queues[id]?.find(entry => entry.id === itemId)
+    if (!item || !this.runs[id] || this.starting[id]) return
+    try {
+      await this.sendMessage(id, item, true)
+      this.removeQueued(id, itemId)
+    } catch (cause) {
+      this.queueError[id] = errorMessage(cause)
+    }
+  }
+
+  private async steerChat(request: ChatRequest) {
+    const { harness, model, scope, threadId } = request
+    if (request.message && hooks.hasFilter('ai:prompt')) {
+      const filtered = await hooks.applyFilters('ai:prompt', request.message,
+        { kind: 'chat', action: 'chat', harness, model, documentId: scope.documentId })
+      if (typeof filtered === 'string' && filtered.trim()) request.message = filtered
+    }
+    const id = await ai.SteerChat(request)
+    assistant.attach(id, { origin: 'wake', harness, model, scope, threadId: threadId ?? '' })
+    return id
+  }
+
+  async sendMessage(threadId: string, item: QueuedMessage, steer = false) {
+    const thread = this.threads[threadId]
+    const previous = this.runs[threadId]
+    if (!thread || this.starting[threadId] || (previous && !steer)) throw new Error('Chat is unavailable or busy.')
+    this.starting[threadId] = true
+    delete this.queueError[threadId]
+    try {
+      const { text, contexts, attachments, scope, harness, model, effort, skillNames, skillMode, subagentsEnabled } = item
+      const message = contexts.length
+        ? contexts.map(chip => 'Context from ' + chip.label + ':\n' + chip.text).join('\n\n') + (text ? '\n\n' + text : '')
+        : text
+      const local = isLocalThread(threadId)
+      // Local chats have no backend thread key for SteerChat to interrupt.
+      if (local && previous) {
+        await assistant.stop(previous)
+        if (assistant.runs[previous] && !assistant.runs[previous].settled) throw new Error('Wait for Chat to stop and try again.')
+      }
+      const request: ChatRequest = {
+        scope, harness, model, effort, message, attachments, skillMode, skillNames,
+        ...(local
+          ? { sessionId: this.localSessions.get(threadId + ':' + harness) ?? '',
+              history: providerById(harness)?.history ? history(this.messages[threadId]?.items ?? []) : [] }
+          : { sessionId: '', history: [], threadId, subagentsEnabled }),
+      }
+      const id = previous && !local ? await this.steerChat(request) : await assistant.startChat(request)
+      this.beginRun(thread, id, {
+        text, sentText: message, files: attachments.map(({ name, kind }) => ({ name, kind })),
+        contexts: contexts.map(chip => chip.label), harness, model,
+      })
+      if (previous) void this.finishRun(threadId, previous)
+    } catch (cause) {
+      if (this.queues[threadId]?.length) this.queuePaused[threadId] = true
+      throw cause
+    } finally {
+      delete this.starting[threadId]
+    }
+  }
+
+  async runScheduleNow(threadId: string, scheduleId: string) {
+    const thread = this.threads[threadId]
+    if (!thread || this.runs[threadId] || this.starting[threadId]) throw new Error('Wait for this chat to finish or stop it first.')
+    this.starting[threadId] = true
+    try {
+      const schedule = thread.schedule
+      const id = await ai.RunScheduleNow(scheduleId)
+      assistant.attach(id, {
+        origin: 'wake', harness: schedule?.harness || thread.harness, model: schedule?.model || thread.model, threadId,
+        scope: { projectId: thread.projectId, documentId: schedule?.documentId ?? thread.documentId },
+      })
+      this.runs[threadId] = id
+      void this.refreshLatest(threadId, true)
+    } finally {
+      delete this.starting[threadId]
+    }
+  }
+
   // Runs
 
   /** A turn started: the user's message shows at once and the run streams in its thread. */
@@ -607,6 +783,7 @@ class ChatThreads {
   async finishRun(threadId: string, runId: string) {
     if (this.finishing.has(runId)) return
     this.finishing.add(runId)
+    let drain = false
     try {
       const inFlight = this.refreshing.get(threadId)
       if (inFlight) await inFlight
@@ -630,10 +807,22 @@ class ChatThreads {
         }
       }
     } finally {
-      if (this.runs[threadId] === runId) delete this.runs[threadId]
+      if (this.runs[threadId] === runId) {
+        const result = assistant.runs[runId]
+        delete this.runs[threadId]
+        if (result?.sessionId && isLocalThread(threadId)) {
+          this.localSessions.set(threadId + ':' + (this.threads[threadId]?.harness ?? ''), result.sessionId)
+        }
+        // Steering owns the transition until its replacement is registered.
+        if (!this.starting[threadId] && this.queues[threadId]?.length) {
+          if (result?.settled && result.status === 'done' && !result.stopRequested) drain = true
+          else this.queuePaused[threadId] = true
+        }
+      }
       assistant.release(runId)
       this.finishing.delete(runId)
     }
+    if (drain) await this.drain(threadId)
   }
 
   // Sub-agents

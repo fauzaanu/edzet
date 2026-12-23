@@ -166,8 +166,9 @@ test('targetless calls, other projects and chat history leave the current file i
 test('follows the sheet an AI run writes in the open spreadsheet', () => {
   editor.draft = { document: { id: 'wb', projectId: 'p', kind: 'spreadsheet', title: 'W', body: '', version: 1, direction: 'auto' } }
   presence.start('sheet-run', 'chat', 'codex', { projectId: 'p', documentId: 'wb' })
-  assert.deepEqual(presence.locking('wb').map(run => run.id), ['sheet-run'], 'a scoped chat locks from its start')
+  assert.deepEqual(presence.locking('wb'), [], 'scope alone does not lock the spreadsheet')
   presence.observe('sheet-run', { callId: 'w1', toolName: 'edzet_write_range', arguments: args({ id: 'wb', version: 1, range: 'Data!B2:C3', values: [] }), status: 'Running' })
+  assert.deepEqual(presence.locking('wb').map(run => run.id), ['sheet-run'], 'an in-flight write locks the sheet')
   presence.follow({ callId: 'w1', toolName: 'edzet_write_range', runId: 'sheet-run', status: 'Running',
     arguments: args({ id: 'wb', range: 'Data!B2:C3' }), scope: { projectId: 'p' } }, 'p')
   assert.deepEqual(presence.focus('wb')?.item, { sheet: 'Data', range: 'B2:C3' })

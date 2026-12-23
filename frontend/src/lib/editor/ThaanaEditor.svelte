@@ -331,7 +331,7 @@
   // Follow the block without stealing the caret from chat or an active IME.
   $effect(() => {
     const request = presence.blockRequest
-    if (!request || request.documentId !== documentId || composing || editing) return
+    if (!request || (!presence.followEnabled && !request.manual) || request.documentId !== documentId || composing || editing) return
     const offset = blockOffset(body, request)
     if (offset === undefined) return
     const block = previousBlocks.find(block => block.start <= offset && offset < block.end)

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Archive, ArchiveRestore, Check, FileText, Folder, Globe, MessageSquarePlus, Pencil, Presentation, Search, Sheet, Trash2, X } from '@lucide/svelte'
+  import { Archive, ArchiveRestore, Clock3, Check, FileText, Folder, Globe, MessageSquarePlus, Pencil, Presentation, Search, Sheet, Trash2, X } from '@lucide/svelte'
   import { tick } from 'svelte'
   import { chat, type Thread } from '../api/chat'
   import { errorMessage } from '../api/errors'
@@ -263,6 +263,7 @@
                   {/if}
                   <span>{count(thread)}</span>
                   <span>{when(thread)}</span>
+                  {#if thread.schedule}<span class="where"><Clock3 size={12} aria-hidden="true" />Scheduled</span>{/if}
                   {#if current}<span class="flag">Open now</span>{/if}
                   {#if running}<span class="flag">Working</span>{/if}
                   {#if thread.archivedAt}<span class="flag">Archived</span>{/if}

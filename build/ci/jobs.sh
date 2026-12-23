@@ -14,6 +14,8 @@
 #   windows         Windows amd64/arm64 .zip + NSIS -setup.exe
 #   release         on a v* tag: SHA256SUMS.txt and the GitHub release, from
 #                   the packages in release/
+#   optimization-gate     on a v* tag: block release if an optimization pass issue is open
+#   optimization-cadence  after a release: open an optimization pass issue every 5 releases
 set -eu
 
 cd "$(dirname "$0")/../.."
@@ -35,6 +37,7 @@ matrix)
     ;;
 lint)
     python3 -B build/ci/platforms_test.py
+    python3 -B -m unittest build/ci/test_optimization_cadence.py
     sh build/ci/check-cross.sh --static-only
     go run "github.com/rhysd/actionlint/cmd/actionlint@$actionlint_version"
     shellcheck build/ci/*.sh build/icons/*.sh build/linux/*.sh build/macos/*.sh build/windows/*.sh .githooks/pre-push
@@ -178,8 +181,14 @@ release)
     )
     gh release edit "$tag" ${repo_flag:+"$repo_flag"} --draft=false
     ;;
+optimization-gate)
+    python3 -B build/ci/optimization_cadence.py gate
+    ;;
+optimization-cadence)
+    python3 -B build/ci/optimization_cadence.py check-and-open
+    ;;
 *)
-    echo "usage: $0 matrix|lint|test|stress|frontend|macos|linux|windows|release" >&2
+    echo "usage: $0 matrix|lint|test|stress|frontend|macos|linux|windows|release|optimization-gate|optimization-cadence" >&2
     exit 2
     ;;
 esac

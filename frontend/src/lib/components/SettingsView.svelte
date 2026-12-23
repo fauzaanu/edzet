@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, tick, untrack } from 'svelte'
   import {
-    CircleArrowUp, Globe, Image as ImageIcon, Palette, PenLine, Puzzle, RefreshCw, Smartphone, Sparkles, Terminal, X,
+    CalendarClock, CircleArrowUp, Globe, Image as ImageIcon, Palette, PenLine, Puzzle, RefreshCw, Smartphone, Sparkles, Terminal, X,
   } from '@lucide/svelte'
   import type { ScriptRuntimeStatus } from '../../../bindings/edzet/internal/spreadsheets/models'
   import { BROWSER_PLUGIN, browserFeature } from '../browser/feature.svelte'
@@ -18,11 +18,13 @@
   import AppearanceSection from './AppearanceSection.svelte'
   import MediaSettingsPanel from './MediaSettingsPanel.svelte'
   import PluginSettingsHost from './PluginSettingsHost.svelte'
+  import SchedulesSettingsPanel from './SchedulesSettingsPanel.svelte'
   import SettingsHeading from './SettingsHeading.svelte'
   import SkillsSettingsPanel from './SkillsSettingsPanel.svelte'
 
-  let { section = $bindable<SettingsSection>('appearance'), onclose, onruntimeschange }: {
+  let { section = $bindable<SettingsSection>('appearance'), onclose, onOpenChatThread, onruntimeschange }: {
     section?: SettingsSection
+    onOpenChatThread?: (projectId: string, threadId: string) => void | Promise<void>
     onclose: () => void
     onruntimeschange?: (status: ScriptRuntimeStatus) => void
   } = $props()
@@ -32,6 +34,7 @@
     { id: 'editor', label: 'Editor', icon: PenLine },
     { id: 'runtimes', label: 'Runtimes', icon: Terminal },
     { id: 'skills', label: 'Skills', icon: Sparkles },
+    { id: 'schedules', label: 'Schedules', icon: CalendarClock },
     { id: 'media', label: 'Media', icon: ImageIcon },
     { id: 'phone', label: 'Phone', icon: Smartphone },
     { id: 'updates', label: 'Updates', icon: CircleArrowUp },
@@ -58,6 +61,8 @@
   const tabs: Partial<Record<SettingsSection, HTMLButtonElement>> = {}
   let appearancePanel = $state<ReturnType<typeof AppearanceSection>>()
   let skillsPanel: ReturnType<typeof SkillsSettingsPanel>
+  let schedulesPanel = $state<ReturnType<typeof SchedulesSettingsPanel>>()
+  const activeCount = $derived(schedulesPanel?.activeCount() ?? 0)
   let mediaPanel = $state<ReturnType<typeof MediaSettingsPanel>>()
   let confirmationPanel = $state<{ dismiss(): boolean }>()
   const unused = $derived(mediaPanel?.unusedCount() ?? 0)
@@ -95,6 +100,12 @@
     await appearancePanel?.reveal(control)
   }
 
+  export async function revealSchedules(id?: string): Promise<void> {
+    section = 'schedules'
+    await tick()
+    await schedulesPanel?.reveal(id)
+  }
+
   export async function revealSkills(name?: string) {
     section = 'skills'
     await tick()
@@ -120,6 +131,7 @@
     if (event.target instanceof Element && (event.target.closest('dialog') ||
       (event.target !== document.body && !view.contains(event.target)))) return
     const panel = section === 'appearance' ? appearancePanel
+      : section === 'schedules' ? schedulesPanel
       : section === 'skills' ? skillsPanel : section === 'media' ? mediaPanel : confirmationPanel
     handleSettingsEscape(event, panel, close)
   }
@@ -147,6 +159,9 @@
               bind:this={tabs[item.id]} onclick={() => { section = item.id }}>
               <item.icon size={16} strokeWidth={1.75} aria-hidden="true" />
               <span class="nav-label">{item.label}</span>
+              {#if item.id === 'schedules' && activeCount}
+                <span class="pill" title={activeCount + (activeCount === 1 ? ' active schedule' : ' active schedules')}>{activeCount}</span>
+              {/if}
               {#if item.id === 'media' && unused}
                 <span class="pill warning" title={unused + (unused === 1 ? ' unused file' : ' unused files')}>{unused}</span>
               {/if}
@@ -210,6 +225,7 @@
           <BrowserSettings bind:this={confirmationPanel} />
         {/if}
         <SkillsSettingsPanel bind:this={skillsPanel} active={section === 'skills'} onscrolltop={scrollTop} />
+        <SchedulesSettingsPanel bind:this={schedulesPanel} active={section === 'schedules'} {onOpenChatThread} />
         <MediaSettingsPanel bind:this={mediaPanel} active={section === 'media'} />
         {#if settings.error}<p class="error" role="alert">{settings.error}</p>{/if}
       </div>

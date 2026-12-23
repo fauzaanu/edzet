@@ -10,7 +10,34 @@ import { editor } from './editor.svelte'
 
 export type { PresenceMode } from '../ai/presence'
 
+export interface AgentTarget {
+  key: string
+  runId: string
+  projectId: string
+  threadId: string
+  documentId: string
+  browserDocumentId?: string
+  tabId?: string
+  title?: string
+  kind?: string
+  toolName: string
+  mode: PresenceMode
+  harness: string
+  item?: ItemRef
+  refs?: [string, string][]
+  index?: number
+  updatedAt: number
+}
+
+const followKey = 'edzet.chat.followAgent'
+function readFollow() {
+  try { return localStorage.getItem(followKey) !== 'false' } catch { return true }
+}
+
 export interface PresenceRun {
+  threadId?: string
+  latestTarget?: AgentTarget
+  pending?: Record<string, string[]>
   startedAt: number
   id: string
   kind: 'chat' | 'inline'
@@ -36,6 +63,7 @@ interface Pulse {
 
 /** The slide or sheet the AI last used in an open item, for the view to follow. */
 export interface Focus {
+  manual?: boolean
   key: string
   runId: string
   item: ItemRef
@@ -50,6 +78,8 @@ export interface FollowRequest {
 }
 
 interface Action {
+  runId?: string
+  mode?: PresenceMode
   key: string
   projectId: string
   until: number
@@ -80,61 +110,131 @@ class Presence {
   private actions = $state<Action[]>([])
   private latestTarget = ''
 
-  // Only the desktop dispatch stream drives navigation. Chat history, run
-  // recovery and a late completion must never take the view back in time.
-  follow(event: LiveAction, projectId: string | null) {
-    if (!projectId || (event.scope.projectId && event.scope.projectId !== projectId)) {
-      if (event.status !== 'Running') this.actions = this.actions.filter(action => action.key !== event.callId)
-      return
+  followEnabled = $state(readFollow())
+
+  setFollowEnabled(enabled: boolean) {
+    this.followEnabled = enabled
+    if (!enabled) {
+      this.request = null
+      this.blockRequest = null
+      this.latestTarget = ''
+      for (const action of this.actions) if (!action.focus?.manual) action.focus = undefined
     }
-    const key = event.callId
-    const run = event.runId ? this.runs[event.runId] : undefined
-    const isBrowser = event.toolName.startsWith('edzet_browser_') && !event.toolName.includes('annotation')
+    try { localStorage.setItem(followKey, String(enabled)) } catch { /* Session only. */ }
+  }
+
+  toggleFollow() { this.setFollowEnabled(!this.followEnabled) }
+
+  activeRuns() {
+    return Object.values(this.runs).filter(run => run.live && run.kind === 'chat').map(run => ({
+      ...run, projectId: run.scope.projectId, threadId: run.threadId ?? '',
+      documentId: run.latestTarget?.documentId || run.scope.documentId,
+      updatedAt: run.latestTarget?.updatedAt ?? run.startedAt,
+    })).sort((a, b) => b.updatedAt - a.updatedAt)
+  }
+
+  workingProjects() {
+    const projects = new Map<string, number>()
+    for (const { projectId } of this.activeRuns()) projects.set(projectId, (projects.get(projectId) ?? 0) + 1)
+    return projects
+  }
+
+  latestTargetForProject(projectId: string) {
+    return this.activeRuns().find(run => run.projectId === projectId && run.latestTarget)?.latestTarget
+  }
+
+  latestTargetForRun(runId: string) { return this.runs[runId]?.latestTarget }
+
+  recordBrowserTarget(projectId: string, documentId: string, title?: string, tabId?: string) {
+    // Native tab events carry project and file IDs but no run ID.
+    const candidates = this.activeRuns().filter(run => run.projectId === projectId)
+    const run = candidates.find(run => run.latestTarget?.toolName.startsWith('edzet_browser_') && !run.latestTarget.browserDocumentId)
+      ?? candidates.find(run => run.latestTarget?.browserDocumentId === documentId)
+      ?? (candidates.length === 1 ? candidates[0] : undefined)
+    if (!run) return
+    const call = run.latestTarget?.toolName.startsWith('edzet_browser_') ? run.latestTarget : undefined
+    this.runs[run.id].latestTarget = {
+      key: call?.key ?? '', runId: run.id, projectId, threadId: run.threadId,
+      documentId, browserDocumentId: documentId, tabId, title, kind: 'browser',
+      toolName: call?.toolName ?? 'edzet_browser_open', mode: call?.mode ?? 'read',
+      harness: run.harness, updatedAt: Date.now(),
+    }
+  }
+
+  // Track dispatch independently of navigation. A late result may finish a
+  // write but must never take the view back to an earlier call.
+  follow(event: LiveAction, activeProjectId: string | null) {
+    if (isOrchestrationTool(event.toolName)) return
+    const { callId: key, toolName, runId = '' } = event
+    const run = this.runs[runId]
+    const projectId = event.scope.projectId ?? run?.scope.projectId ?? ''
+    const navigate = this.followEnabled && !!activeProjectId && event.scope.projectId === activeProjectId
+    const target = callTarget(toolName, event.arguments ?? '')
+    const isBrowser = toolName.startsWith('edzet_browser_') && !toolName.includes('annotation')
     if (event.status === 'Running') {
-      const target = callTarget(event.toolName, event.arguments ?? '')
       const id = target.documents.at(-1)?.id
-      this.actions.push({ key, projectId, until: Infinity,
-        documentId: id, focus: target.item && { key, runId: event.runId ?? '', item: target.item } })
+      if (run) run.latestTarget = {
+        key, runId, projectId, threadId: run.threadId ?? '', documentId: id ?? '',
+        title: target.created?.title, kind: target.created?.kind ?? target.kind,
+        toolName, mode: target.mode, harness: run.harness, item: target.item,
+        refs: target.refs, index: target.blockIndex, updatedAt: Date.now(),
+      }
+      this.actions.push({ key, projectId, runId, mode: target.mode, until: Infinity, documentId: id,
+        focus: navigate && target.item ? { key, runId, item: target.item } : undefined })
+      if (!navigate) return
       if (isBrowser) {
-        // The browser activation event owns the actual tab and native view.
         if (event.toolName !== 'edzet_browser_status' && event.toolName !== 'edzet_browser_engines') {
           this.latestTarget = key
           this.request = null
         }
         return
       }
-      if (isOrchestrationTool(event.toolName)) return
-      if (target.created || event.toolName === 'edzet_get_revision' || event.toolName === 'edzet_batch' || event.toolName.includes('annotation')) this.latestTarget = key
-      if (!id || event.toolName === 'edzet_get_revision') return
+      if (target.created || toolName === 'edzet_get_revision' || toolName === 'edzet_batch' || toolName.includes('annotation')) this.latestTarget = key
+      if (!id || toolName === 'edzet_get_revision') return
       this.latestTarget = key
-      this.request = { key, projectId, documentId: id, created: false, design: event.toolName.endsWith('_document_design') }
-      if (target.mode === 'write' && run && !run.written.includes(id)) run.written.push(id)
+      this.request = { key, projectId, documentId: id, created: false, design: toolName.endsWith('_document_design') }
       if (target.refs || target.blockIndex !== undefined) {
         this.blockRequest = { key, documentId: id, refs: target.refs, index: target.blockIndex }
       }
-    } else {
-      const action = this.actions.find(action => action.key === key)
-      if (!action) return
-      action.until = Date.now() + MIN_VISIBLE_MS
-      const id = event.scope.documentId
-      if (id && event.status === 'Done' && action.projectId === projectId) {
-        action.documentId = id
-        if (event.arguments) {
-          const doneTarget = callTarget(event.toolName, event.arguments)
-          if (doneTarget.item) {
-            action.focus = { key, runId: event.runId ?? '', item: doneTarget.item }
-          }
-        }
-        const created = /^edzet_(create_|import_|duplicate_|apply_template)/.test(event.toolName)
-        if ((created || event.toolName === 'edzet_browser_clip_to_canvas') && run && !run.written.includes(id)) run.written.push(id)
-        if (this.latestTarget === key) this.request = { key, projectId, documentId: id, created }
-      }
-      if (event.status === 'Failed' && this.request?.key === key) this.request = null
-      this.schedule()
+      return
     }
+
+    const action = this.actions.find(action => action.key === key && action.runId === runId)
+    if (!action) return
+    action.until = Date.now() + MIN_VISIBLE_MS
+    const id = event.scope.documentId || action.documentId || target.documents.at(-1)?.id
+    if (event.status === 'Done') {
+      const created = /^edzet_(create_|import_|duplicate_|apply_template)/.test(toolName)
+      if (id && run && (action.mode === 'write' || created || toolName === 'edzet_browser_clip_to_canvas')
+          && !run.written.includes(id)) run.written.push(id)
+      if (run?.latestTarget?.key === key) {
+        const latest = run.latestTarget
+        latest.updatedAt = Date.now()
+        if (id && (!latest.browserDocumentId || toolName === 'edzet_browser_clip_to_canvas')) {
+          latest.documentId = id
+          latest.browserDocumentId = undefined
+        }
+        if (target.item) latest.item = target.item
+      }
+      if (id && navigate && action.projectId === projectId) {
+        action.documentId = id
+        if (target.item && this.latestTarget === key) action.focus = { key, runId, item: target.item }
+        if (event.scope.documentId && this.latestTarget === key) this.request = { key, projectId, documentId: id, created }
+      }
+    }
+    if (event.status === 'Failed' && this.request?.key === key) this.request = null
+    this.schedule()
   }
 
-  blockRequest = $state<{ key: string; documentId: string; refs?: [string, string][]; index?: number } | null>(null)
+  blockRequest = $state<{ key: string; documentId: string; refs?: [string, string][]; index?: number; manual?: boolean } | null>(null)
+
+  revealBlocks(target: AgentTarget) {
+    const key = 'blocks:' + Date.now()
+    const { projectId, documentId, refs, index } = target
+    this.actions.push({ key, projectId, until: Date.now() + MIN_VISIBLE_MS })
+    this.blockRequest = { key, documentId, refs, index, manual: true }
+    this.schedule()
+  }
 
   start(id: string, kind: PresenceRun['kind'], harness: string, scope: PresenceRun['scope']) {
     this.runs[id] = { startedAt: Date.now(), id, kind, harness, scope: { projectId: scope.projectId ?? '', documentId: scope.documentId ?? '' }, written: [], live: true }
@@ -154,7 +254,7 @@ class Presence {
       projectId,
       documentId,
       until: Date.now() + MIN_VISIBLE_MS,
-      focus: { key, runId: '', item },
+      focus: { key, runId: '', item, manual: true },
     })
     this.schedule()
   }
@@ -175,6 +275,7 @@ class Presence {
   /** The run finished, failed, was cancelled or lost its connection: unlock and fade its glow. */
   end(id: string) {
     delete this.runs[id]
+    this.actions = this.actions.filter(action => action.runId !== id || action.until !== Infinity)
     const now = Date.now()
     for (const pulse of this.pulses) {
       if (pulse.runId === id && pulse.until === Infinity) pulse.until = Math.max(pulse.started + MIN_VISIBLE_MS, now + AFTERGLOW_MS)
@@ -190,15 +291,20 @@ class Presence {
     if (isOrchestrationTool(event.toolName)) return
     const key = id + ':' + event.callId
     const now = Date.now()
+    const target = callTarget(event.toolName, event.arguments)
+    if (event.status === 'Running' && target.mode === 'write') {
+      run.pending ??= {}
+      run.pending[key] = target.documents.map(doc => doc.id)
+    } else if (event.status !== 'Running') {
+      const ids = run.pending?.[key] ?? (target.mode === 'write' ? target.documents.map(doc => doc.id) : [])
+      if (event.status === 'Done') for (const doc of ids) if (!run.written.includes(doc)) run.written.push(doc)
+      if (run.pending) delete run.pending[key]
+    }
     const existing = this.pulses.find(pulse => pulse.key === key)
     if (existing) {
       if (event.status !== 'Running') existing.until = Math.max(existing.started + MIN_VISIBLE_MS, now + AFTERGLOW_MS)
       this.schedule()
       return
-    }
-    const target = callTarget(event.toolName, event.arguments)
-    if (target.mode === 'write') {
-      for (const document of target.documents) if (!run.written.includes(document.id)) run.written.push(document.id)
     }
     const open = editor.draft?.document
     if (!open || !run.live) return
@@ -213,7 +319,7 @@ class Presence {
     } else if (target.query) {
       blocks = matchingBlocks(splitBlocks(open.body), target.query)
       if (!blocks.length && run.scope.documentId !== open.id) return
-    } else if (run.scope.documentId === open.id) {
+    } else if (!target.documents.length && !target.created && run.scope.documentId === open.id) {
       blocks = []
     } else {
       return
@@ -230,8 +336,7 @@ class Presence {
    * glow the blocks the AI changed, from the before and after text.
    */
   reloaded(documentId: string, before: string, after: string) {
-    const run = Object.values(this.runs).find(item => item.live && item.kind === 'chat'
-      && (item.scope.documentId === documentId || item.written.includes(documentId)))
+    const run = this.locking(documentId)[0]
     if (!run || before === after) return
     const now = Date.now()
     this.pulses.push({
@@ -241,11 +346,14 @@ class Presence {
     this.schedule()
   }
 
-  /** Chat runs holding a document read-only: scoped to it, or writing it. */
+  /** Chat runs holding a document read-only: in-flight or successful writes only. */
   locking(documentId: string | undefined): PresenceRun[] {
     if (!documentId) return []
     return Object.values(this.runs).filter(run => run.live && run.kind === 'chat'
-      && (run.scope.documentId === documentId || run.written.includes(documentId)))
+      && (run.written.includes(documentId)
+        || Object.values(run.pending ?? {}).some(ids => ids.includes(documentId))
+        || this.actions.some(action => action.runId === run.id && action.until === Infinity
+          && action.mode === 'write' && action.documentId === documentId)))
   }
 
   /** File cards follow the scope captured at send time and each file the run
