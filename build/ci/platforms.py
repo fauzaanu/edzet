@@ -7,6 +7,12 @@ import subprocess
 RUNNERS = {
     "Linux amd64": "ubuntu-24.04",
     "Linux arm64": "ubuntu-24.04-arm",
+    "Windows amd64": "windows-latest",
+}
+
+NIGHTLY_RUNNERS = {
+    "Linux amd64": "ubuntu-24.04",
+    "Linux arm64": "ubuntu-24.04-arm",
     "macOS arm64": "macos-15",
     "Windows amd64": "windows-latest",
 }
@@ -17,9 +23,12 @@ def is_main_push(event_name, ref):
 
 
 def matrix(paths=None, *, event_name=None, ref=None):
-    # Pushes to main, missing history, scheduled runs, manual builds and tags
-    # always run every OS test runner so cross-platform issues surface
-    # immediately rather than waiting for release day.
+    # Nightly scheduled runs include macOS arm64 so it never blocks PRs, main
+    # pushes, or v* tag releases when hosted macOS runner capacity is tight.
+    # macOS Go tests run locally before pushing (see AGENTS.md / docs/DELIVERY.md).
+    if event_name == "schedule":
+        return {"include": [{"name": name, "runner": runner}
+                            for name, runner in NIGHTLY_RUNNERS.items()]}
     if is_main_push(event_name, ref):
         paths = None
     selected = {"Linux amd64"} if paths is not None else set(RUNNERS)
@@ -29,8 +38,6 @@ def matrix(paths=None, *, event_name=None, ref=None):
             continue
         if path.startswith((".github/workflows/", "build/ci/")):
             selected.update(RUNNERS)
-        if re.search(r"(^|[/_.-])(darwin|macos|unix)([/_.-]|$)", path):
-            selected.add("macOS arm64")
         if re.search(r"(^|[/_.-])(windows|webview2)([/_.-]|$)", path):
             selected.add("Windows amd64")
         if re.search(r"(^|[/_.-])(linux|arm64|unix)([/_.-]|$)", path):
@@ -61,7 +68,7 @@ def select_matrix(env=None, get_changed_paths=changed_paths):
     env = os.environ if env is None else env
     event_name = env.get("GITHUB_EVENT_NAME")
     ref = env.get("GITHUB_REF")
-    if is_main_push(event_name, ref):
+    if event_name == "schedule" or is_main_push(event_name, ref):
         return matrix(None, event_name=event_name, ref=ref)
     return matrix(get_changed_paths(), event_name=event_name, ref=ref)
 

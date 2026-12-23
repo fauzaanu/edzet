@@ -1,21 +1,20 @@
 import unittest
 
-from platforms import RUNNERS, matrix, select_matrix
+from platforms import NIGHTLY_RUNNERS, RUNNERS, matrix, select_matrix
 
 
 class PlatformSelection(unittest.TestCase):
     def test_paths(self):
         linux = "Linux amd64"
         arm = "Linux arm64"
-        mac = "macOS arm64"
         win = "Windows amd64"
         cases = [
             (["frontend/src/App.svelte", "internal/app/app.go"], {linux}),
-            (["internal/browser/cef/bridge_darwin.m"], {linux, mac}),
-            (["build/macos/package.sh"], {linux, mac}),
+            (["internal/browser/cef/bridge_darwin.m"], {linux}),
+            (["build/macos/package.sh"], {linux}),
             (["internal/browser/cef/cdp_windows_test.go"], {linux, win}),
             (["build/ci/linux-packages.txt"], {linux, arm}),
-            (["internal/app/owner_unix.go"], {linux, arm, mac}),
+            (["internal/app/owner_unix.go"], {linux, arm}),
             (["build/windows/installer.nsi", "cmd/edzet/desktop_linux.go"], {linux, arm, win}),
             ([".github/workflows/build.yml"], set(RUNNERS)),
             (["build/ci/jobs.sh"], set(RUNNERS)),
@@ -25,8 +24,8 @@ class PlatformSelection(unittest.TestCase):
             with self.subTest(paths=paths):
                 self.assertEqual({job["name"] for job in matrix(paths)["include"]}, expected)
 
-    def test_main_push_always_runs_all_runners(self):
-        # Even for generic or frontend-only changes, pushes to main run every OS.
+    def test_main_push_runs_non_macos_runners(self):
+        # Pushes to main run Linux amd64/arm64 + Windows amd64 (macOS tests run locally pre-push and nightly).
         result = matrix(
             ["frontend/src/App.svelte"],
             event_name="push",
@@ -37,19 +36,25 @@ class PlatformSelection(unittest.TestCase):
     def test_select_matrix_env_rules(self):
         linux = "Linux amd64"
         win = "Windows amd64"
-        mac = "macOS arm64"
 
         def fail_if_called():
-            raise AssertionError("changed_paths should not be called on main pushes")
+            raise AssertionError("changed_paths should not be called on main pushes or schedules")
 
-        # Main push selects all 4 runners without needing a git diff.
+        # Main push selects Linux amd64/arm64 + Windows amd64 without needing a git diff.
         main_res = select_matrix(
             env={"GITHUB_EVENT_NAME": "push", "GITHUB_REF": "refs/heads/main"},
             get_changed_paths=fail_if_called,
         )
         self.assertEqual({job["name"] for job in main_res["include"]}, set(RUNNERS))
 
-        # Pull requests keep fast path-based selection.
+        # Nightly schedule selects all 4 runners including macOS arm64.
+        nightly_res = select_matrix(
+            env={"GITHUB_EVENT_NAME": "schedule", "GITHUB_REF": "refs/heads/main"},
+            get_changed_paths=fail_if_called,
+        )
+        self.assertEqual({job["name"] for job in nightly_res["include"]}, set(NIGHTLY_RUNNERS))
+
+        # Pull requests keep fast path-based selection (never blocking on hosted macOS runners).
         pr_generic = select_matrix(
             env={"GITHUB_EVENT_NAME": "pull_request", "GITHUB_REF": "refs/pull/42/merge"},
             get_changed_paths=lambda: ["internal/app/app.go"],
@@ -60,7 +65,7 @@ class PlatformSelection(unittest.TestCase):
             env={"GITHUB_EVENT_NAME": "pull_request", "GITHUB_REF": "refs/pull/42/merge"},
             get_changed_paths=lambda: ["internal/export/pdf_darwin.go", "build/windows/package.sh"],
         )
-        self.assertEqual({job["name"] for job in pr_win_mac["include"]}, {linux, mac, win})
+        self.assertEqual({job["name"] for job in pr_win_mac["include"]}, {linux, win})
 
         # Pushes to non-main branches still use path selection when paths are known.
         feature_push = select_matrix(
@@ -69,10 +74,9 @@ class PlatformSelection(unittest.TestCase):
         )
         self.assertEqual({job["name"] for job in feature_push["include"]}, {linux})
 
-        # Tag pushes, scheduled runs, and manual dispatches (None paths) select all runners.
+        # Tag pushes and manual dispatches run Linux amd64/arm64 + Windows amd64 (macOS packaging runs separately).
         for env in (
-            {"GITHUB_EVENT_NAME": "push", "GITHUB_REF": "refs/tags/v0.4.43"},
-            {"GITHUB_EVENT_NAME": "schedule", "GITHUB_REF": "refs/heads/main"},
+            {"GITHUB_EVENT_NAME": "push", "GITHUB_REF": "refs/tags/v0.6.1"},
             {"GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REF": "refs/heads/main"},
         ):
             with self.subTest(env=env):

@@ -46,7 +46,7 @@ Run after each delegate wave (keep Phase 0 to setup/planning):
 - Commit locally; push only when asked; never use `--no-verify`.
 - **Never credit an AI in commits** (no `Co-Authored-By` or "Generated with"). Run `make hooks` once per clone (`core.hooksPath = .githooks`); pre-push rejects AI attribution and private files (`FACTORY.md`, `agentdocs/_*` at any depth).
 - Use GitHub Actions for CI rather than running full CI locally before push.
-- Pushes/PRs run lint, frontend check/test/build, Linux amd64 Go tests, plus runners selected by `build/ci/platforms.py` (platform names in paths; Unix adds macOS + Linux arm64; shared CI runs all).
-- Nightly runs lint + all 4 Go targets (raced/shuffled on Linux) in its own concurrency group. `.github/workflows/stress.yml` races timing-sensitive packages 10× nightly.
+- Pushes/PRs/tags run lint, frontend check/test/build, and Linux amd64/arm64 + Windows amd64 Go tests selected by `build/ci/platforms.py` (macOS Go tests run locally before pushing — alongside `make build` — rather than blocking PRs, pushes, or `v*` tag releases on hosted macOS capacity).
+- Nightly (`schedule`) runs lint + all 4 Go targets including `macOS arm64` (raced/shuffled on Linux) in its own concurrency group. `.github/workflows/stress.yml` races timing-sensitive packages 10× nightly.
 - Manual builds and `v*` tags test & package macOS arm64, Linux amd64/arm64, Windows amd64/arm64; only `v*` tags publish assets + `SHA256SUMS.txt`.
 - Put job commands in `build/ci/jobs.sh` (`.github/workflows/build.yml` = runner setup/triggers). Pushes/PRs filter on `paths:` (`cmd/`, `internal/`, `frontend/`, `packages/`, `build/`, `go.mod`, `go.sum`, `Makefile`, `CHANGELOG.md`, `AGENTS.md`, `GEMINI.md`, `.githooks/`, workflows) — add new build/test inputs outside those paths to both lists.
