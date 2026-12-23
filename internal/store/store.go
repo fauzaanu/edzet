@@ -264,6 +264,9 @@ func migrateSchema(ctx context.Context, tx *sql.Tx) error {
 	}
 	switch version {
 	case schemaVersion:
+		if err := ensureScheduleV2Columns(ctx, tx); err != nil {
+			return err
+		}
 		return tx.Commit()
 	case 0:
 		if _, err := tx.ExecContext(ctx, initialMigration); err != nil {
@@ -390,14 +393,8 @@ func migrateSchema(ctx context.Context, tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, chatSchedulesV2Migration); err != nil {
 			return err
 		}
-		hasChainDepth, err := hasColumn(ctx, tx, "chat_threads", "scheduled_chain_depth")
-		if err != nil {
+		if err := ensureScheduleV2Columns(ctx, tx); err != nil {
 			return err
-		}
-		if !hasChainDepth {
-			if _, err := tx.ExecContext(ctx, "ALTER TABLE chat_threads ADD COLUMN scheduled_chain_depth INTEGER NOT NULL DEFAULT 0"); err != nil {
-				return err
-			}
 		}
 	default:
 		return failure(model.ErrUnavailable, "unsupported workspace schema version %d", version)
@@ -438,6 +435,30 @@ func hasColumn(ctx context.Context, tx *sql.Tx, table, column string) (bool, err
 		}
 	}
 	return false, rows.Err()
+}
+
+func ensureScheduleV2Columns(ctx context.Context, tx *sql.Tx) error {
+	cols := []struct {
+		table  string
+		column string
+		ddl    string
+	}{
+		{"chat_threads", "scheduled_chain_depth", "ALTER TABLE chat_threads ADD COLUMN scheduled_chain_depth INTEGER NOT NULL DEFAULT 0"},
+		{"chat_schedules", "chain_depth", "ALTER TABLE chat_schedules ADD COLUMN chain_depth INTEGER NOT NULL DEFAULT 0"},
+		{"chat_schedules", "source_thread_id", "ALTER TABLE chat_schedules ADD COLUMN source_thread_id TEXT NOT NULL DEFAULT ''"},
+	}
+	for _, c := range cols {
+		exists, err := hasColumn(ctx, tx, c.table, c.column)
+		if err != nil {
+			return err
+		}
+		if !exists {
+			if _, err := tx.ExecContext(ctx, c.ddl); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // Keep the seed namespace stable so existing vault style and template IDs still resolve.

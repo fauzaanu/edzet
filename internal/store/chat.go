@@ -310,6 +310,9 @@ func (s *Store) AppendChatMessages(ctx context.Context, threadID string, message
 		)
 		if hasUser {
 			result, err = tx.ExecContext(ctx, "UPDATE chat_threads SET last_message_at = ?, updated_at = ?, scheduled_chain_depth = 0 WHERE id = ?", last, now, threadID)
+			if err == nil {
+				_, err = tx.ExecContext(ctx, "UPDATE chat_schedules SET chain_depth = 0 WHERE thread_id = ? OR source_thread_id = ?", threadID, threadID)
+			}
 		} else {
 			result, err = tx.ExecContext(ctx, "UPDATE chat_threads SET last_message_at = ?, updated_at = ? WHERE id = ?", last, now, threadID)
 		}

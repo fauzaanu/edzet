@@ -239,3 +239,58 @@ func TestClaimDueScheduleConditionalAndMultiScheduleExistingThread(t *testing.T)
 		t.Fatalf("archive did not clean up all existing_thread schedules: %+v %v", remaining, err)
 	}
 }
+
+func TestSchemaV19UpgradeMissingColumnsAndUserMessageResetsScheduleDepth(t *testing.T) {
+	ctx := t.Context()
+	dir := t.TempDir()
+	s := openTestStore(t, dir)
+	project, err := s.CreateProject(ctx, model.Project{Name: "Upgrade"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	thread, err := s.CreateChatThread(ctx, chat.Thread{ProjectID: project.ID, Title: "Chat"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetThreadChainDepth(ctx, thread.ID, 9); err != nil {
+		t.Fatal(err)
+	}
+	sched, err := s.CreateSchedule(ctx, chat.Schedule{
+		ProjectID:      project.ID,
+		ThreadID:       thread.ID,
+		SourceThreadID: thread.ID,
+		TargetMode:     chat.ScheduleTargetExisting,
+		Task:           "Pending follow-up",
+		DueAt:          time.Now().Add(time.Hour).UTC().Format(time.RFC3339),
+		ChainDepth:     10,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Appending a user message resets both the thread chain depth and any pending schedule's chain depth.
+	if _, err := s.AppendChatMessages(ctx, thread.ID, []chat.Message{{Role: "user", Text: "User intervention"}}); err != nil {
+		t.Fatal(err)
+	}
+	reloadedThread, err := s.GetChatThread(ctx, thread.ID)
+	if err != nil || reloadedThread.ChainDepth != 0 {
+		t.Fatalf("expected thread ChainDepth=0 after user message, got %d (err=%v)", reloadedThread.ChainDepth, err)
+	}
+	reloadedSched, err := s.GetSchedule(ctx, sched.ID)
+	if err != nil || reloadedSched.ChainDepth != 0 {
+		t.Fatalf("expected pending schedule ChainDepth=0 after user message, got %d (err=%v)", reloadedSched.ChainDepth, err)
+	}
+
+	// Simulate an earlier pre-release v19 database missing scheduled_chain_depth.
+	if _, err := s.db.ExecContext(ctx, "ALTER TABLE chat_threads DROP COLUMN scheduled_chain_depth"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	reopened := openTestStore(t, dir)
+	if _, err := reopened.GetChatThread(ctx, thread.ID); err != nil {
+		t.Fatalf("GetChatThread failed after v19 in-place column upgrade: %v", err)
+	}
+}
