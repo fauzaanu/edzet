@@ -31,7 +31,7 @@
     : section === changed ? modified : group ? available.filter(c => c.group === group) : available)
   const visible = $derived(matches.slice(0, limit))
   const basics = $derived(!search.length ? section === general
-    : search.every(word => 'theme color accent accentcolor interface font uifontfamily activeprojectcolor inactiveprojectcolor light dark system file browser files projects active inactive cards sidebar position left right dock'.includes(word)))
+    : search.every(word => 'theme color accent accentcolor interface font uifontfamily activeprojectcolor inactiveprojectcolor light dark system file browser files projects active inactive cards sidebar position left right dock comfortable width content column full studio plugins'.includes(word)))
   const writing = $derived(!search.length ? section === general
     : search.every(word => 'writing editor font size english dhivehi line height fontsize lineheight englishfontfamily dhivehifontfamily'.includes(word)))
 

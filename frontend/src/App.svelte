@@ -1730,7 +1730,7 @@
                     {/key}
                   {:else if !studio.loading && !studio.switching && !pendingOpen}
                     <!-- A mode with nothing in it yet: the same shell, one action. -->
-                    <EmptyCanvas mode={workspaceMode.core} oncreated={() => void created()} />
+                    <EmptyCanvas mode={workspaceMode.core} oncreated={() => void created()} ontemplates={() => { panel = 'templates' }} />
                   {/if}
                     </main>
                     <!-- Docs always has its status strip. Slides, Sheets and Canvas get one only for plugin items that ask for them. -->
@@ -1867,6 +1867,7 @@
       onselectbrowser={id => void openBrowserFile(id)}
       oncreatebrowser={folderId => void createBrowserFileInVault(folderId)}
       onexportcanvas={() => canvasWorkspace?.openExport()}
+      ontemplates={() => { panel = 'templates' }}
       onimport={() => void importDocuments()} onexported={file => { exported = file }} />
   {/snippet}
 
@@ -1893,6 +1894,7 @@
       onopenappearance={showAppearance}
       onopenbenchmark={() => toggleStudio('benchmark')}
       onopendictionary={() => layout.open('dictionary')}
+      onopentemplates={studio.project ? () => { panel = 'templates' } : undefined}
       onnewcanvas={studio.projectId ? () => void createNewCanvasFromCommand() : undefined}
       oncanvasinsert={isCanvas && canvasWorkspace ? () => canvasWorkspace?.openInsert?.() : undefined}
       oncanvasexport={isCanvas && canvasWorkspace ? () => canvasWorkspace?.openExport() : undefined}

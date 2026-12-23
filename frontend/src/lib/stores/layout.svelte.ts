@@ -104,9 +104,13 @@ class WorkspaceLayout {
     this.panels = stored.active
   }
 
-  toggleComfortable() {
-    this.comfortable = !this.comfortable
+  setComfortable(value: boolean) {
+    this.comfortable = value
     try { localStorage.setItem(comfortableKey, this.comfortable ? '1' : '0') } catch { /* Kept for this session. */ }
+  }
+
+  toggleComfortable() {
+    this.setComfortable(!this.comfortable)
   }
 
   get active() {

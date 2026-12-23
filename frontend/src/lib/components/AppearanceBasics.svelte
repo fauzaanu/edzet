@@ -109,6 +109,19 @@
         {/each}
       </div>
     </div>
+    <div class="setting-row" data-preference="comfortableWidth" class:focused={target === 'comfortableWidth'}>
+      <span class="setting-label" id={prefix + 'comfortableWidth'}>Content width</span>
+      <div class="segmented sides" role="group" aria-labelledby={prefix + 'comfortableWidth'}>
+        <button type="button" class="ghost" aria-pressed={!layout.comfortable}
+          onclick={() => layout.setComfortable(false)}>
+          Full
+        </button>
+        <button type="button" class="ghost" aria-pressed={layout.comfortable} title={t('comfortableWidthTitle')}
+          onclick={() => layout.setComfortable(true)}>
+          Comfortable
+        </button>
+      </div>
+    </div>
     <div class="setting-row" data-preference="accentColor" class:focused={target === 'accentColor'}>
       <span class="setting-label">Accent color</span>
       <AccentPicker />

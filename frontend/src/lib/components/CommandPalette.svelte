@@ -14,6 +14,7 @@
     onopenappearance,
     onopenbenchmark,
     onopendictionary,
+    onopentemplates,
     onvoicedictate,
     onvoicestop,
     onvoicepicker,
@@ -29,6 +30,7 @@
     onopenappearance?: () => void
     onopenbenchmark?: () => void
     onopendictionary?: () => void
+    onopentemplates?: () => void
     onvoicedictate?: () => void
     onvoicestop?: () => void
     onvoicepicker?: () => void
@@ -49,6 +51,8 @@
       description: 'Compare AI models on Dhivehi tasks (dv-bench)', keywords: 'benchmark dv-bench', chord: 'Mod+Shift+B', run: onopenbenchmark }] : []),
     ...(onopendictionary ? [{ key: 'core:dictionary', name: 'Dhivehi Dictionary',
       description: 'Search Radheef, check Thaana issues, and manage offline packs', keywords: 'dictionary radheef spell', chord: 'Mod+Shift+D', run: onopendictionary }] : []),
+    ...(onopentemplates ? [{ key: 'core:templates', name: 'Document Templates',
+      description: 'Start a new document from a saved or built-in template', keywords: 'template starter new document', chord: '', run: onopentemplates }] : []),
     ...(onnewcanvas ? [{ key: 'core:canvas-new', name: 'New Canvas',
       description: 'Create a new infinite canvas whiteboard in the open folder', keywords: 'canvas whiteboard board new create', chord: '', run: onnewcanvas }] : []),
     ...(oncanvasinsert ? [{ key: 'core:canvas-insert', name: 'Insert Card…',

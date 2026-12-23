@@ -2,7 +2,7 @@
   // The blank workspace canvas of a mode with nothing in it yet: one line and
   // one primary action, inside the same shell as an open item. Nothing is
   // created until the writer asks.
-  import { FileText, Folder, FolderOpen, Plus, Presentation, Sheet, VectorSquare, PenTool } from '@lucide/svelte'
+  import { FileText, Folder, FolderOpen, LayoutTemplate, Plus, Presentation, Sheet, VectorSquare, PenTool } from '@lucide/svelte'
   import { createItem, type ItemType } from '../api/createItem'
   import { errorMessage } from '../api/errors'
   import { t } from '../i18n.svelte'
@@ -10,7 +10,7 @@
   import { editor } from '../stores/editor.svelte'
   import { studio } from '../stores/workspace.svelte'
 
-  let { mode, oncreated }: { mode: CoreWorkspaceMode; oncreated?: () => void } = $props()
+  let { mode, oncreated, ontemplates }: { mode: CoreWorkspaceMode; oncreated?: () => void; ontemplates?: () => void } = $props()
 
   const types: Record<CoreWorkspaceMode, ItemType> = { documents: 'document', presentations: 'presentation', spreadsheets: 'spreadsheet', canvases: 'canvas', designs: 'design' }
   const icons = { documents: FileText, presentations: Presentation, spreadsheets: Sheet, canvases: VectorSquare, designs: PenTool }
@@ -49,13 +49,26 @@
   }
 </script>
 
+{#snippet createButton()}
+  <button type="button" class="primary lg" disabled={busy || studio.switching} onclick={() => void create()}>
+    <Plus size={16} strokeWidth={1.9} aria-hidden="true" />{newItemLabels[mode]}
+  </button>
+{/snippet}
+
 <section class="empty-canvas" aria-label={studio.project ? notes[mode] : 'No folder open'} data-import-zone={mode === 'documents' ? '' : undefined}>
   <span class="empty-icon" aria-hidden="true"><Icon size={24} strokeWidth={1.5} /></span>
   {#if studio.project}
     <p class="empty-note">{notes[mode]}</p>
-    <button type="button" class="primary lg" disabled={busy || studio.switching} onclick={() => void create()}>
-      <Plus size={16} strokeWidth={1.9} aria-hidden="true" />{newItemLabels[mode]}
-    </button>
+    {#if mode === 'documents' && ontemplates}
+      <div class="empty-actions">
+        {@render createButton()}
+        <button type="button" class="secondary lg" disabled={busy || studio.switching} onclick={ontemplates}>
+          <LayoutTemplate size={15} strokeWidth={1.75} aria-hidden="true" />From template
+        </button>
+      </div>
+    {:else}
+      {@render createButton()}
+    {/if}
   {:else}
     <p class="empty-note">No folder open.</p>
     <button type="button" class="primary lg" disabled={studio.switching} onclick={() => void studio.openFolder()}>
@@ -87,6 +100,16 @@
     box-shadow: var(--raise-1);
   }
   .empty-note { margin: 0; color: var(--ink); font-size: var(--fs-15); font-weight: 500; }
-  .empty-canvas .primary { gap: 6px; font-size: var(--fs-13); font-weight: 600; }
+  .empty-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+  }
+  .empty-canvas .primary, .empty-canvas .secondary { gap: 6px; font-size: var(--fs-13); font-weight: 600; }
+  .empty-canvas .secondary { background: var(--chrome); box-shadow: var(--raise-1); }
+  .empty-canvas .secondary:hover:not(:disabled) { background: var(--hover); }
+  .empty-canvas .secondary:active:not(:disabled) { background: var(--pressed); }
   .error { max-inline-size: 28rem; font-size: var(--fs-13); overflow-wrap: anywhere; }
 </style>

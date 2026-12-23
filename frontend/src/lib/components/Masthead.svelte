@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy, tick } from 'svelte'
   import { t } from '../i18n.svelte'
-  import { ChevronsLeft, ChevronsRight, Ellipsis, FileDown, FileCog, Globe, History, Gauge, Settings, Smartphone, SmartphoneNfc, WifiOff, PanelLeftOpen, PanelRightOpen, Puzzle, Redo2, RotateCcw, Undo2 } from '@lucide/svelte'
+  import { ChevronsLeft, ChevronsRight, Ellipsis, FileDown, FileCog, Globe, History, Gauge, LayoutTemplate, Settings, Smartphone, SmartphoneNfc, WifiOff, PanelLeftOpen, PanelRightOpen, Puzzle, Redo2, RotateCcw, Undo2 } from '@lucide/svelte'
   import { browserFeature } from '../browser/feature.svelte'
   import { browserStore } from '../stores/browser.svelte'
   import { canvasStatus } from '../canvas/canvasStatus.svelte'
@@ -29,7 +29,7 @@
   import { lazy } from '../lazy.svelte'
   import type { ToolPanel } from '../popovers/MoreOptions.svelte'
 
-  export type Panel = ToolPanel | 'mcp'
+  export type Panel = ToolPanel | 'mcp' | 'templates'
   let { toolsExpanded = $bindable(false), toolWidth, toolsOpen = false, onopen, onphone, onreview, onmailmerge, active: textOpen, deck = false, sheet = false, canvas = false, design = false, page = '', studioView, studioViewTitle, ontoggleplugins, ontogglesettings, ontogglebenchmark, ontogglebrowser, onexported, oncanvasexport, oncanvasundo, oncanvasredo }: {
     toolsExpanded?: boolean
     toolWidth: number
@@ -334,6 +334,8 @@
 
 {#snippet documentStrip()}
   {@render editingCommands(() => {}, true)}
+  <button type="button" class="icon ghost" aria-label={t('templates')} title={t('templates')} disabled={studio.switching}
+    onclick={() => onopen('templates')}><LayoutTemplate size={15} /></button>
   {@render historyMenu()}
 {/snippet}
 

@@ -1,21 +1,21 @@
 <script lang="ts">
-  import { AlignHorizontalSpaceAround, Command, LayoutGrid, ListTree, Plug, Terminal } from '@lucide/svelte'
+  import { Command, ListTree, Plug, Terminal } from '@lucide/svelte'
   import { t } from '../i18n.svelte'
   import { plugins } from '../plugins/runtime.svelte'
   import { resolvePluginIcon } from '../plugins/icons'
   import { layout } from '../stores/layout.svelte'
 
-  export type ToolPanel = 'templates' | 'setup'
+  export type ToolPanel = 'setup'
   let { onselect, onclose, outline = false }: {
     onselect: (panel: ToolPanel | 'mcp') => void; onclose?: () => void; outline?: boolean
   } = $props()
   const tools = [
-    { id: 'templates', label: 'templates', icon: LayoutGrid },
     { id: 'setup', label: 'aiSetup', icon: Terminal },
     { id: 'mcp', label: 'connectViaMCP', icon: Plug },
   ] as const
   const paletteKey = /mac|iphone|ipad/i.test(globalThis.navigator?.platform ?? '') ? '⇧⌘P' : 'Ctrl+Shift+P'
   const pluginItems = $derived(plugins.contextMenuFor('more'))
+  const leftPluginPanels = $derived(plugins.panels.filter(panel => !layout.isRight(panel.dockId)))
 
   function openPalette() {
     onclose?.()
@@ -44,16 +44,7 @@
     {/each}
   </div>
 {/if}
-
-<hr class="popover-divider" />
-<div role="group" aria-labelledby="more-view-title">
-  <p class="group-title" id="more-view-title">{t('view')}</p>
-  <button class="ghost popover-row" type="button" aria-pressed={layout.comfortable} title={t('comfortableWidthTitle')}
-    onclick={() => layout.toggleComfortable()}>
-    <AlignHorizontalSpaceAround size={15} strokeWidth={1.75} />{t('comfortableWidth')}
-  </button>
-</div>
-{#if outline || plugins.panels.length}
+{#if outline || leftPluginPanels.length}
   <hr class="popover-divider" />
   <div role="group" aria-labelledby="more-panels-title">
     <p class="group-title" id="more-panels-title">{t('panels')}</p>
@@ -63,7 +54,7 @@
         <ListTree size={15} strokeWidth={1.75} />{t('outlinePanel')}
       </button>
     {/if}
-    {#each plugins.panels as panel (panel.key)}
+    {#each leftPluginPanels as panel (panel.key)}
       {@const Icon = resolvePluginIcon(panel.icon, 'PanelRight')}
       <button class="ghost popover-row" type="button" aria-pressed={layout.visible(panel.dockId)}
         onclick={() => layout.toggle(panel.dockId)}>

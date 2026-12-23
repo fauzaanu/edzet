@@ -45,7 +45,7 @@ macOS Wails v3 uses WKWebView (WebKit), not Chromium. In every popover, modal, a
 
 ## Document views
 
-- Keep Document tools in the status strip, collapsed by default (saved locally). Keep Export visible even when collapsed or Projects is hidden. Expanded strip shows formatting, undo/redo, page setup, history; selection bubble covers plugin actions and collapsed formatting.
+- Keep Document tools in the status strip, collapsed by default (saved locally). Keep Export visible even when collapsed or Projects is hidden. Expanded strip shows formatting, undo/redo, page setup, templates, history; selection bubble covers plugin actions and collapsed formatting.
 - View selector stays in status strip: Editing opens by default (formatted at caret), Source edits Markdown, Reading renders paginated `PagePreview` read-only. Under an AI read-only lock, switch to Reading with live block highlights/navigation and restore view on finish.
 - Render blocks on `PageSheet` with `FormatPopover`, `PageStyles`, and `TableEditor`. `Tab`/`Shift+Tab` (`tabKey.ts`) indent, move table cells, or insert tabs — never during IME composition.
 
@@ -56,7 +56,7 @@ macOS Wails v3 uses WKWebView (WebKit), not Chromium. In every popover, modal, a
 - External supported files show tinted row, extension, and Import button (keeps source, opens Edzet copy, hides imported revision while copy exists).
 - Files view beside Search files filters to pinned/current/working and toggles compact rows & project counts (saved locally; missing folders stay marked).
 - Folder switch saves edits and keeps chat turns alive. Active heading shows monogram, Add menu, non-zero type counts, and unarchived top-level chat count. Inactive cards switch in 1 click (switch icon left, total right; management in context menu). Add folder appends; Remove never deletes files.
-- `activeProjectColor` / `inactiveProjectColor` (Appearance → General & agent tool) accept `#RRGGBB` or `""` (theme default). File browser position lives in Appearance → General.
+- `activeProjectColor` / `inactiveProjectColor` (Appearance → General & agent tool) accept `#RRGGBB` or `""` (theme default). File browser position and Content width (Full / Comfortable) live in Appearance → General.
 - Usage in Files footer expands in place for windows, reset times, credits, refresh, and hide/restore providers (hidden IDs stored locally). Show provider-reported amounts ([AI runtime](AI_RUNTIME.md)), `Permissions unavailable` for denied balance access, or `Unavailable` + reason.
 
 ## Browser controls

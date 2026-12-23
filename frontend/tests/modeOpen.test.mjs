@@ -166,10 +166,11 @@ test('Home is gone and each mode opens onto the workspace canvas', () => {
   assert.match(app, /rememberOpened\(vaultPath, modeForKind\(kind\), id\)/)
   assert.match(app, /void studio\.selectDocument\(modeTarget\(mode\)\)/)
   assert.match(app, /\{:else if !studio\.loading && !studio\.switching && !pendingOpen\}\s*<!--[^>]*-->\s*<EmptyCanvas mode=\{workspaceMode\.core\}/)
-  // The blank canvas has one primary action per state and creates only on a click.
+  // The blank canvas has one primary action per state (plus From template in documents) and creates only on a click.
   const empty = read('../src/lib/components/EmptyCanvas.svelte')
-  assert.equal(empty.match(/<button /g).length, 2)
+  assert.equal(empty.match(/<button /g).length, 3)
   assert.match(empty, /class="primary lg"[^>]*onclick=\{\(\) => void create\(\)\}>\s*<Plus[^>]*\/>\{newItemLabels\[mode\]\}/)
+  assert.match(empty, /\{#if mode === 'documents' && ontemplates\}[^]*?class="secondary lg"[^>]*onclick=\{ontemplates\}>\s*<LayoutTemplate[^>]*\/>From template/)
   assert.match(empty, /onclick=\{\(\) => void studio\.openFolder\(\)\}>\s*<FolderOpen[^>]*\/>Open folder/)
   assert.doesNotMatch(empty, /\$effect|onMount/, 'nothing is created on a mode switch')
   assert.deepEqual(newItemLabels, { documents: 'New document', presentations: 'New presentation', spreadsheets: 'New spreadsheet', canvases: 'New canvas', designs: 'New design' })

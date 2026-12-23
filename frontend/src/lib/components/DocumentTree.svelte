@@ -176,10 +176,12 @@
   import { itemCurrent } from '../studioView'
   import { sendToCanvas, type SendToCanvasItem } from '../canvas/sendToCanvas.svelte'
 
-  let { onreview, onmode, onimport, onexported, onexportcanvas, onselectitem, onselectbrowser, oncreatebrowser, viewActive = false }: {
+  let { onreview, onmode, onimport, ontemplates, onexported, onexportcanvas, onselectitem, onselectbrowser, oncreatebrowser, viewActive = false }: {
     onreview: () => void
     onmode: (mode: WorkspaceMode) => void
     onimport: () => void
+    /** Open the document templates dialog for the active project. */
+    ontemplates?: () => void
     /** A row was picked, the open item's own row included: the studio view steps aside for it. */
     onselectitem?: () => void
     /** A `kind: 'browser'` file was clicked while the Browser plugin is enabled. */
@@ -1424,6 +1426,12 @@
                         <button class="ft-menu-row" type="button" onclick={() => { close(); void inCard(card, () => createInTree('document')) }}>
                           <FilePlus size={15} strokeWidth={1.75} /><span>Document</span>
                         </button>
+                        {#if ontemplates}
+                          <button class="ft-menu-row subtype" type="button" title="Start a new document from a template"
+                            onclick={() => { close(); void inCard(card, () => { ontemplates() }) }}>
+                            <LayoutTemplate size={14} strokeWidth={1.75} /><span>From template</span>
+                          </button>
+                        {/if}
                         <!-- Document subtypes from plugins: Markdown documents with a template and defaults, never another file type. -->
                         {#each subtypes as subtype (subtype.spec.id)}
                           {@const SubtypeIcon = resolvePluginIcon(subtype.spec.icon, 'FileText')}
@@ -1667,7 +1675,7 @@
     {:else if action === 'template' && target}
       <form class="form" onsubmit={event => void saveTemplate(event)}>
         <label>{t('name')} <input dir="auto" required bind:value={templateName} /></label>
-        <p class="setting-hint">Saved templates appear in Templates.</p>
+        <p class="setting-hint">Use saved templates from Add → From template or Document tools.</p>
         <div class="toolbar">
           <button type="button" disabled={busy} onclick={() => { action = null }}>{t('cancel')}</button>
           <button class="primary" disabled={busy || !templateName.trim()}><LayoutTemplate size={15} strokeWidth={1.75} /> {t('save')}</button>

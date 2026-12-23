@@ -4,7 +4,7 @@ const messages = {
   panels: "Panels",
   view: "View",
   comfortableWidth: "Comfortable width",
-  comfortableWidthTitle: "Centre Home and Plugins in a narrower column",
+  comfortableWidthTitle: "Center full-page studio views in a narrower column",
   importDocument: "Import",
   importReadFailed: "Could not read the file",
   importFileType: "This file type cannot be imported",
