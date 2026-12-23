@@ -76,6 +76,10 @@ const activeKey = 'edzet.chat.active.v1'
 const importedKey = 'edzet.chat.imported.v1'
 const localPrefix = 'local:'
 
+export function isChildThread(thread: Thread) {
+  return thread.relation === Relation.RelationSubagent || !!thread.parentThreadId
+}
+
 // Reuse the old folder key. A file is context for one turn, never part of chat identity.
 export const scopeKey = (scope: ChatScope) => JSON.stringify([scope.projectId, ''])
 /** A chat with no folder to store it in lives in memory only. */
@@ -205,6 +209,7 @@ class ChatThreads {
   durations = $state<Record<string, (number | null)[]>>({})
   /** Whether the chat sidebar shows the thread or one of its sub-agent threads. */
   chatView = $state<'thread' | 'child'>('thread')
+  inspectedChildId = $state('')
   inspectedTaskId = $state('')
   /** Counts every stored change, so open lists know to read again. */
   revision = $state(0)
@@ -244,7 +249,7 @@ class ChatThreads {
 
   /** Threads of one scope the chat can switch to: no sub-agent threads, none archived, newest first. */
   threadsFor(scope: ChatScope): Thread[] {
-    return Object.values(this.threads).filter(thread => thread.relation === Relation.RelationChat && !thread.archivedAt
+    return Object.values(this.threads).filter(thread => thread.relation === Relation.RelationChat && !isChildThread(thread) && !thread.archivedAt
       && thread.projectId === scope.projectId && !isLocalThread(thread.id))
       .sort((a, b) => recency(b).localeCompare(recency(a)))
   }
@@ -298,12 +303,18 @@ class ChatThreads {
       for (const thread of page.items ?? []) this.threads[thread.id] = thread
       const remembered = readJSON<Record<string, string>>(activeKey, {})[key]
       // The selected chat may be older than the first page of project history.
-      if (remembered && !this.threads[remembered] && page.nextCursor) {
+      if (remembered && !this.threads[remembered]) {
         try {
           const thread = await chat.GetThread(remembered)
           if (this.scopeLoads.get(key) !== token) return
           if (thread.projectId === scope.projectId) this.threads[thread.id] = thread
         } catch { /* Deleted or unavailable: pick the newest chat below. */ }
+      }
+      const restored = this.threads[remembered]
+      if (!state.activeThreadId && restored?.projectId === scope.projectId && !restored.archivedAt && isChildThread(restored)) {
+        state.loaded = true
+        this.setActive(restored)
+        return
       }
       const listed = this.threadsFor(scope)
       // A chat started while the list was loading stays the active one.
@@ -331,10 +342,34 @@ class ChatThreads {
     const scope = { projectId: thread.projectId, documentId: thread.documentId }
     const state = this.scopeState(scope)
     this.threads[thread.id] = thread
-    state.activeThreadId = thread.id
     this.closeInspector()
+    if (isChildThread(thread)) {
+      const parentId = thread.parentThreadId || this.taskForChild(thread.id)?.parentThreadId
+      this.chatView = 'child'
+      this.inspectedChildId = thread.id
+      state.activeThreadId = parentId || thread.id
+      this.remember(scope, parentId || '')
+      if (parentId) return this.resolveParent(thread, parentId)
+      return
+    }
+    state.activeThreadId = thread.id
     this.remember(scope, thread.id)
     void this.openThread(thread.id)
+  }
+
+  private async resolveParent(child: Thread, parentId: string) {
+    const state = this.scopeState(child)
+    try {
+      const parent = this.threads[parentId] ?? await chat.GetThread(parentId)
+      if (parent.projectId !== child.projectId || state.activeThreadId !== parentId) return
+      this.threads[parentId] = parent
+      void this.loadMessages(parentId)
+      await this.loadSubagents(parentId)
+      const task = this.inspected
+      if (task?.childThreadId === child.id && isLive(task)) void this.followChild(task)
+    } catch (cause) {
+      if (state.activeThreadId === parentId) state.error = errorMessage(cause)
+    }
   }
 
   /** Starts a new chat in a scope. Its thread is created with the first message. */
@@ -535,11 +570,19 @@ class ChatThreads {
   /** Refresh tasks on first entry, even if a background event already populated part of the list. */
   async openThread(threadId: string) {
     if (!threadId || isLocalThread(threadId)) return
-    this.messages[threadId] ??= emptyMessages()
-    const state = this.messages[threadId]
-    if (!this.subagentsLoaded.has(threadId) || !this.subagents[threadId] || !state.loaded) {
+    const thread = this.threads[threadId] ?? await chat.GetThread(threadId).catch(() => undefined)
+    if (thread && isChildThread(thread)) return this.setActive(thread)
+    if (!this.subagentsLoaded.has(threadId) || !this.subagents[threadId] || !this.messages[threadId]?.loaded) {
       void this.loadSubagents(threadId)
     }
+    await this.loadMessages(threadId)
+  }
+
+  /** Reading an inspector transcript must never change the selected conversation. */
+  async loadMessages(threadId: string) {
+    if (!threadId || isLocalThread(threadId)) return
+    this.messages[threadId] ??= emptyMessages()
+    const state = this.messages[threadId]
     if (state.loaded || state.loading) return
     state.loading = true
     state.error = ''
@@ -849,22 +892,35 @@ class ChatThreads {
     return undefined
   }
 
+  private taskForChild(childId: string) {
+    for (const tasks of Object.values(this.subagents)) {
+      const task = tasks.find(item => item.childThreadId === childId)
+      if (task) return task
+    }
+  }
+
   get inspected(): Subagent | undefined {
-    return this.chatView === 'child' ? this.subagent(this.inspectedTaskId) : undefined
+    if (this.chatView !== 'child') return
+    if (this.inspectedChildId) {
+      return this.taskForChild(this.inspectedChildId)
+    }
+    return this.subagent(this.inspectedTaskId)
   }
 
   /** Opens a sub-agent's thread in the chat sidebar. */
   inspect(taskId: string) {
     const task = this.subagent(taskId)
     if (!task) return
+    this.inspectedChildId = ''
     this.inspectedTaskId = taskId
     this.chatView = 'child'
-    if (task.childThreadId) void this.openThread(task.childThreadId)
+    if (task.childThreadId) void this.loadMessages(task.childThreadId)
     if (isLive(task)) void this.followChild(task)
   }
 
   closeInspector() {
     this.chatView = 'thread'
+    this.inspectedChildId = ''
     this.inspectedTaskId = ''
   }
 
@@ -881,7 +937,7 @@ class ChatThreads {
       const current = this.subagent(task.taskId) ?? task
       if (!isLive(current)) return
       assistant.attach(task.childRunId, {
-        origin: 'subagent', harness: task.harness, model: task.model, threadId: task.childThreadId,
+        origin: 'subagent', parentThreadId: task.parentThreadId, harness: task.harness, model: task.model, threadId: task.childThreadId,
         scope: { projectId: parent.projectId, documentId: parent.documentId },
       })
     } catch { /* The stored thread still shows the result. */ }

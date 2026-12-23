@@ -48,12 +48,13 @@
         {#snippet children(close)}
           <div class="agent-list">
             {#each runs as run (run.id)}
-              {@const name = run.projectId === projectId ? 'Active project' : projectName(run.projectId)}
+              {@const project = run.projectId === projectId ? 'Active project' : projectName(run.projectId)}
+              {@const name = run.isSubagent ? 'Sub-agent · ' + project : project}
               {@const label = name + ' · ' + activity(run)}
               <button type="button" class="ghost agent-row" title={label} aria-label={'Focus ' + label}
                 onclick={() => { close(); void onfocusagent(run.id) }}>
                 <ProviderIcon provider={run.harness as HarnessId} size={18} />
-                <span class="details"><bdi class="truncate" dir="auto">{name}</bdi><span class="truncate">{activity(run)}</span></span>
+                <span class="details"><bdi class="truncate" dir="auto">{name}</bdi><span class="truncate" dir="auto">{activity(run)}</span></span>
                 <Crosshair size={15} />
               </button>
             {/each}

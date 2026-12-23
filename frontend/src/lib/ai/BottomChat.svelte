@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { ArrowUp, ListPlus, Zap, AtSign, FileText, Folder, GitCompareArrows, History, Image as ImageIcon, MessageSquarePlus, Mic, Paperclip, RotateCcw, SlidersHorizontal, Sparkles, Square, X } from '@lucide/svelte'
+  import { ArrowLeft, ArrowUp, ListPlus, Zap, AtSign, FileText, Folder, GitCompareArrows, History, Image as ImageIcon, MessageSquarePlus, Mic, Paperclip, RotateCcw, SlidersHorizontal, Sparkles, Square, X } from '@lucide/svelte'
   import { onDestroy, onMount, tick, untrack, type Snippet } from 'svelte'
   import { ai, type ChatAttachment, type Scope } from '../api/ai'
   import type { Thread } from '../api/chat'
@@ -23,7 +23,7 @@
   import { assistant } from '../stores/assistant.svelte'
   import { browserFeature } from '../browser/feature.svelte'
   import { browserStore } from '../stores/browser.svelte'
-  import { chatThreads, modelLabel, scopeKey, type ChatEntry } from '../stores/chatThreads.svelte'
+  import { chatThreads, isChildThread, modelLabel, scopeKey, type ChatEntry } from '../stores/chatThreads.svelte'
   import { editor } from '../stores/editor.svelte'
   import { modelPicker } from '../stores/modelPicker.svelte'
   import { studio } from '../stores/workspace.svelte'
@@ -138,11 +138,22 @@
   /** The run's turn stays on screen until its stored reply has arrived. */
   const shownRun = $derived(liveRun && !entries.some(entry => entry.role === 'assistant' && entry.runId === liveRun.id) ? liveRun : undefined)
   const loadingChat = $derived(!!scopeState?.loading || !!threadMessages?.loading)
-  /** A sub-agent's thread shows in place of the chat that started it. */
+  // A restored or externally selected child must never expose the composer,
+  // even before its parent and delegation record have arrived.
+  const directChild = $derived(thread && isChildThread(thread) ? thread : undefined)
+  const selectedChild = $derived(chatThreads.threads[chatThreads.inspectedChildId])
+  const child = $derived(directChild ?? (selectedChild?.projectId === scope.projectId ? selectedChild : undefined))
+  $effect(() => {
+    const target = directChild
+    if (target && target.id !== chatThreads.inspectedChildId) {
+      untrack(() => chatThreads.setActive(target))
+    }
+  })
   const inspected = $derived.by(() => {
     const task = chatThreads.inspected
     return task && task.parentThreadId === threadId ? task : undefined
   })
+  const inspecting = $derived(!!child || !!inspected)
   const delegation = $derived.by(() => {
     if (!inspected) return
     const { parentRunId, taskId } = inspected
@@ -167,7 +178,7 @@
   }
 
   export async function revealVoiceComposer() {
-    if (inspected) chatThreads.closeInspector()
+    if (inspecting) await closeInspector()
     await focusComposer()
   }
 
@@ -349,7 +360,7 @@
     void key
     // Only a project change resets the inspector and scroll position.
     untrack(() => {
-      chatThreads.closeInspector()
+      if (!inspecting) chatThreads.closeInspector()
       void chatThreads.loadScope(scope)
     })
     follow = true
@@ -513,9 +524,17 @@
     if (timeline) timeline.scrollTop += timeline.scrollHeight - before
   }
 
+  function focusBack(button: HTMLButtonElement) {
+    button.focus({ preventScroll: true })
+  }
+
   async function closeInspector() {
     const taskId = inspected?.taskId
-    chatThreads.closeInspector()
+    if (directChild) {
+      const parent = chatThreads.threads[directChild.parentThreadId] ?? chatThreads.threadsFor(scope)[0]
+      if (parent) chatThreads.setActive(parent)
+      else chatThreads.newChat(scope)
+    } else chatThreads.closeInspector()
     await tick()
     const row = taskId && timeline?.querySelector<HTMLButtonElement>(`[data-subagent="${CSS.escape(taskId)}"]`)
     if (row) {
@@ -783,7 +802,7 @@
   }
 
   function windowKeydown(event: KeyboardEvent) {
-    if (!open || inspected || event.isComposing || event.altKey || event.shiftKey) return
+    if (!open || inspecting || event.isComposing || event.altKey || event.shiftKey) return
     if ((event.metaKey || event.ctrlKey) && event.key === '/') {
       event.preventDefault()
       if (!event.repeat) modelPickerRef?.toggle()
@@ -842,8 +861,20 @@
   <div class="chat-view" hidden={!open} inert={!open}>
   {#if inspected}
     <SubagentInspector task={inspected} parentTitle={thread?.title?.trim() || 'New chat'} {delegation} onback={closeInspector} />
+  {:else if child}
+    <header class="chat-header" data-subagent-thread>
+      <button type="button" class="ghost" onclick={closeInspector} aria-label="Back to main chat"
+        use:focusBack onkeydown={event => { if (event.key === 'Escape') { event.stopPropagation(); void closeInspector() } }}>
+        <ArrowLeft size={16} />Back
+      </button>
+      <strong>Sub-agent</strong>
+    </header>
+    <div class="pending-child">
+      <strong dir="auto">{child.title}</strong>
+      <p dir="auto">{scopeState?.error || (child.parentThreadId && !chatThreads.subagents[child.parentThreadId] ? 'Loading task…' : 'Task details unavailable.')}</p>
+    </div>
   {/if}
-  <div class="chat-view" hidden={!!inspected} inert={!!inspected}>
+  <div class="chat-view" hidden={inspecting} inert={inspecting}>
   <header class="chat-header">
     <div class="heading">
       <h2>Chat</h2>
@@ -1186,6 +1217,8 @@
     border-inline-start: 1px solid var(--line);
   }
   .bottom-chat[hidden] { display: none; }
+  .pending-child { padding: 16px; overflow-wrap: anywhere; }
+  .pending-child p { color: var(--muted); }
   .chat-view { display: contents; }
   .chat-view[hidden] { display: none; }
   /* A right-side panel fills the sidebar under the same 44px header. */

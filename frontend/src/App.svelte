@@ -513,10 +513,10 @@
     const target = presence.latestTargetForRun(run.id)
     const id = target?.browserDocumentId || target?.documentId || (!run.threadId ? run.documentId : undefined)
     studioView = null
-    if (!id) {
-      if (run.threadId) await onOpenChatThread(run.projectId, run.threadId)
-      return
+    if (run.threadId && (!id || (!automatic && run.isSubagent))) {
+      await onOpenChatThread(run.projectId, run.threadId)
     }
+    if (!id || studio.projectId !== run.projectId) return
     if (!studio.documents.some(doc => doc.id === id)) await studio.refresh()
     if (automatic && !presence.followEnabled) return
     await openFollowed(id, run.projectId, automatic)

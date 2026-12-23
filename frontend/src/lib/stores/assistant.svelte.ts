@@ -267,11 +267,13 @@ class Assistant {
    * work on like any chat run. A run already followed is left as it is.
    */
   attach(id: string, info: {
-    origin: 'wake' | 'subagent' | 'remote'; harness: string; model: string; threadId: string
+    origin: 'wake' | 'subagent' | 'remote'; parentThreadId?: string; harness: string; model: string; threadId: string
     scope: { projectId: string; documentId: string }
   }) {
     if (!id || this.runs[id]) return
-    presence.start(id, 'chat', info.harness, info.scope)
+    presence.start(id, 'chat', info.harness, info.scope, {
+      threadId: info.threadId, parentThreadId: info.parentThreadId, isSubagent: info.origin === 'subagent',
+    })
     if (info.origin === 'subagent') this.quietRuns.add(id)
     this.track(id, { kind: 'chat', action: 'chat', harness: info.harness, model: info.model,
       documentId: info.scope.documentId, threadId: info.threadId, origin: info.origin })

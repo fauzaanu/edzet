@@ -36,6 +36,8 @@ function readFollow() {
 
 export interface PresenceRun {
   threadId?: string
+  parentThreadId?: string
+  isSubagent?: boolean
   latestTarget?: AgentTarget
   pending?: Record<string, string[]>
   startedAt: number
@@ -236,8 +238,9 @@ class Presence {
     this.schedule()
   }
 
-  start(id: string, kind: PresenceRun['kind'], harness: string, scope: PresenceRun['scope']) {
-    this.runs[id] = { startedAt: Date.now(), id, kind, harness, scope: { projectId: scope.projectId ?? '', documentId: scope.documentId ?? '' }, written: [], live: true }
+  start(id: string, kind: PresenceRun['kind'], harness: string, scope: PresenceRun['scope'],
+    thread: Pick<PresenceRun, 'threadId' | 'parentThreadId' | 'isSubagent'> = {}) {
+    this.runs[id] = { ...thread, startedAt: Date.now(), id, kind, harness, scope: { projectId: scope.projectId ?? '', documentId: scope.documentId ?? '' }, written: [], live: true }
   }
 
   focus(documentId: string | undefined): Focus | undefined {

@@ -23,9 +23,9 @@ test('compact activity, tool inspection and direct child navigation', async t =>
   const browser = await chromium.launch({ headless: true })
   t.after(() => browser.close())
   const origin = 'http://127.0.0.1:' + server.httpServer.address().port
-  const output = resolve('../agentdocs/_chat-activity')
+  const output = resolve(process.env.EDZET_CHAT_SCREENSHOTS_DIR || '../agentdocs/_chat-activity')
   if (process.env.EDZET_CHAT_SCREENSHOTS) mkdirSync(output, { recursive: true })
-  for (const [width, theme] of [[340, 'light'], [440, 'dark']]) {
+  for (const [width, theme] of [[340, 'light'], [440, 'dark'], [340, 'dark'], [440, 'light']]) {
     const page = await browser.newPage({ viewport: { width: 1060, height: 718 }, reducedMotion: 'reduce' })
     page.setDefaultTimeout(6000)
     const errors = []
@@ -39,8 +39,38 @@ test('compact activity, tool inspection and direct child navigation', async t =>
       const wide = await chat.evaluate(el => [...el.querySelectorAll('.timeline,.activity-line,.flow,.call,.inspector,.scroller,.branch,.foot')]
         .filter(el => el.scrollWidth > el.clientWidth + 1).map(el => el.className))
       assert.deepEqual(wide, [], state)
-      if (process.env.EDZET_CHAT_SCREENSHOTS) await chat.screenshot({ path: resolve(output, width + '-' + state + '.png'), animations: 'disabled' })
+      if (process.env.EDZET_CHAT_SCREENSHOTS) await chat.screenshot({ path: resolve(output, width + '-' + theme + '-' + state + '.png'), animations: 'disabled' })
     }
+    await chat.locator('.tools').waitFor()
+    await page.addStyleTag({ content: '#bottom-chat { --chat-width:' + width + 'px !important } .app { color-scheme:' + theme + ' !important }' })
+    await page.getByRole('button', { name: 'Working agents' }).click()
+    const worker = page.getByRole('button', { name: /Focus Sub-agent/ })
+    await worker.waitFor()
+    if (process.env.EDZET_CHAT_SCREENSHOTS) await page.screenshot({ path: resolve(output, width + '-' + theme + '-working.png') })
+    await worker.click()
+    await chat.getByRole('button', { name: 'Back to main chat' }).waitFor()
+    assert.equal(await chat.locator('[data-chat-prompt]:visible').count(), 0)
+    await shot('loading')
+    await page.evaluate(() => window.releaseTasks())
+    async function assertChild() {
+      await chat.getByRole('button', { name: 'Back to Reef guide' }).waitFor()
+      assert.equal(await chat.locator('.parent').innerText(), 'Sub-agent of Reef guide')
+      assert.equal(await chat.locator('[data-chat-prompt]:visible').count(), 0)
+      await chat.getByText('Check the reef guide against the field notes.').waitFor()
+    }
+    await assertChild()
+    await shot('focused')
+    await click('.back')
+    await chat.locator('[data-chat-prompt]').waitFor()
+    await chat.getByText('I’m checking the captions.').waitFor()
+    await page.evaluate(() => window.directChild())
+    await assertChild()
+    await page.keyboard.press('Escape')
+    await chat.locator('[data-chat-prompt]').waitFor()
+    await page.evaluate(() => localStorage.setItem('edzet.chat.active.v1', JSON.stringify({ '["project",""]': 'child0' })))
+    await page.reload()
+    await assertChild()
+    await click('.back')
     await chat.locator('.tools').waitFor()
     await page.addStyleTag({ content: '#bottom-chat { --chat-width:' + width + 'px !important } .app { color-scheme:' + theme + ' !important }' })
     await shot('parent')

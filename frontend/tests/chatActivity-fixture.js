@@ -1,6 +1,9 @@
 // Isolated desktop transport for real Chat UI interaction tests.
 import { mount } from 'svelte'
 import { setTransport } from '@wailsio/runtime'
+import WorkingAgentIndicator from '../src/lib/ai/WorkingAgentIndicator.svelte'
+import { presence } from '../src/lib/stores/presence.svelte'
+import { chat } from '../src/lib/api/chat'
 import BottomChat from '../src/lib/ai/BottomChat.svelte'
 import { studio } from '../src/lib/stores/workspace.svelte'
 import { chatThreads } from '../src/lib/stores/chatThreads.svelte'
@@ -25,9 +28,12 @@ const activity = [
   ...tasks.map(task => call('edzet_delegate_task', 'delegate-' + task.taskId, 'Done', { role: task.role, title: task.title })),
 ]
 const parent = { id: 'parent', title: 'Reef guide', projectId: 'project', relation: 'chat', harness: 'codex' }
+const child = { ...parent, id: 'child0', relation: 'subagent', parentThreadId: parent.id, title: tasks[0].title }
+let pendingTasks
 const methods = {
+  GetThread: id => id === parent.id ? parent : child,
   ListThreads: () => ({ items: [parent] }),
-  ListSubagents: id => id === 'parent' ? tasks : [],
+  ListSubagents: id => id === 'parent' ? pendingTasks ?? tasks : [],
   ListMessages: id => ({ items: id === 'parent' ? [
     { seq: 2, id: 'turn', role: 'assistant', runId: 'turn', text: 'I’m checking the captions.', harness: 'codex', activity: JSON.stringify(activity) },
     { seq: 1, id: 'prompt', role: 'user', text: 'Tidy the reef guide and check the Dhivehi captions.' },
@@ -46,6 +52,25 @@ const target = document.querySelector('#app')
 target.className = 'app'
 target.style.cssText = 'display:flex;color-scheme:light;--writing-font:Faruma,serif'
 studio.folder = { name: 'Field notes', workspace: { id: 'project' } }
+const toolbar = target.appendChild(document.createElement('div'))
+toolbar.style.flex = '1'
+presence.start('worker', 'chat', 'codex', { projectId: parent.projectId, documentId: '' },
+  { threadId: child.id, parentThreadId: parent.id, isSubagent: true })
+mount(WorkingAgentIndicator, { target: toolbar, props: {
+  projectId: parent.projectId, projectName: () => '', documentName: () => '',
+  async onfocusagent(id) {
+    pendingTasks = new Promise(resolve => {
+      window.releaseTasks = () => { pendingTasks = undefined; resolve(tasks) }
+    })
+    delete chatThreads.subagents.parent
+    delete chatThreads.threads.parent
+    chatThreads.setActive(await chat.GetThread(presence.runs[id].threadId))
+  },
+} })
+window.directChild = () => {
+  chatThreads.threads[child.id] = { ...child, relation: 'chat' }
+  Object.values(chatThreads.scopes)[0].activeThreadId = child.id
+}
 mount(BottomChat, { target, props: { open: true, onclose() {}, onsetup() {} } })
 window.singleAgent = () => {
   chatThreads.subagents.parent = tasks.slice(0, 1)

@@ -73,3 +73,28 @@ test('the running spinner stops for reduced motion', () => {
     assert.match(style(name), /@media \(prefers-reduced-motion: reduce\)\s*\{\s*\.status\.live :global\(svg\)\s*\{\s*animation:\s*none;/, name)
   }
 })
+
+test('opening a child by ID selects its parent and resolves the matching task', async t => {
+  const { startHarness } = await import('./pluginHarness.mjs')
+  const h = await startHarness('chat-child-navigation')
+  t.after(() => h.server.close())
+  const { chatThreads } = await h.load('/src/lib/stores/chatThreads.svelte.ts')
+  const parent = { projectId: 'p', documentId: '', id: 'parent', relation: 'chat' }
+  const child = { ...parent, id: 'child', parentThreadId: parent.id, relation: 'subagent' }
+  const calls = []
+  h.backend.handlers['chatservice.GetThread'] = id => id === child.id ? child : parent
+  h.backend.handlers['chatservice.ListMessages'] = () => ({ items: [] })
+  h.backend.handlers['chatservice.ListSubagents'] = id => {
+    calls.push(id)
+    return ['other', 'child'].map(childThreadId => ({
+      taskId: 'task-' + childThreadId, childThreadId, parentThreadId: id, status: 'done', createdAt: '',
+    }))
+  }
+  await chatThreads.openThread(child.id)
+  assert.deepEqual(calls, [parent.id])
+  assert.equal(chatThreads.activeThread(parent).id, parent.id)
+  assert.equal(chatThreads.inspected.taskId, 'task-child')
+  chatThreads.closeInspector()
+  assert.equal(chatThreads.inspected, undefined)
+  assert.equal(chatThreads.activeThread(parent).id, parent.id)
+})

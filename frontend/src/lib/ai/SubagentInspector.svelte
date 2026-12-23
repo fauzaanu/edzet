@@ -80,7 +80,7 @@
   onDestroy(frame.cancel)
 
   $effect(() => {
-    if (task.childThreadId) void chatThreads.openThread(task.childThreadId)
+    if (task.childThreadId) void chatThreads.loadMessages(task.childThreadId)
   })
   // Keyboard focus moves into the view that replaced the chat.
   $effect(() => { back?.focus({ preventScroll: true }) })
