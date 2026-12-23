@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 	"unicode"
@@ -431,10 +432,20 @@ func (s *stream) failure(provider string) string {
 
 func (s *stream) cleanProblem() string { return s.cleanText(s.problem) }
 
+var ansiEscapePattern = regexp.MustCompile(`\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_])`)
+
+func stripANSI(text string) string {
+	if !strings.ContainsRune(text, '\x1b') {
+		return text
+	}
+	return ansiEscapePattern.ReplaceAllString(text, "")
+}
+
 // cleanText makes provider text safe and short enough for a failure message.
 func (s *stream) cleanText(text string) string {
-	// Redact before truncating so a cut cannot leave part of a secret behind.
-	return bounded(strings.Join(strings.Fields(s.redact(text)), " "), providerErrorLimit)
+	// Strip ANSI before redacting so styled secrets still match, and redact
+	// before truncating so a cut cannot leave part of a secret behind.
+	return bounded(strings.Join(strings.Fields(s.redact(stripANSI(text))), " "), providerErrorLimit)
 }
 
 func (s *stream) setSession(id string) {

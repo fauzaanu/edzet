@@ -156,6 +156,23 @@ func TestCLIFailureIncludesStderr(t *testing.T) {
 	}
 }
 
+func TestCLIFailureStripsANSIAndRedactsStyledSecrets(t *testing.T) {
+	stderr := &tailBuffer{limit: 4 << 10}
+	_, _ = stderr.Write([]byte("\x1b[2m2026-12-23T22:48:07.470381Z\x1b[0m \x1b[31mERROR\x1b[0m \x1b[2mcodex_mcp::connection_manager\x1b[0m\x1b[2m:\x1b[0m MCP tool call failed during startup \x1b[3mserver\x1b[0m\x1b[2m=\x1b[0mcua_repl\n"))
+	got := cliFailure("Codex", stderr, TextRedactor())
+	want := "Codex returned no usable response. Check its installation and sign-in. It reported: 2026-12-23T22:48:07.470381Z ERROR codex_mcp::connection_manager: MCP tool call failed during startup server=cua_repl"
+	if got != want {
+		t.Fatalf("got %q\nwant %q", got, want)
+	}
+
+	styledSecret := &tailBuffer{limit: 4 << 10}
+	_, _ = styledSecret.Write([]byte("\x1b[31mAuthorization: Bearer sk-or-v1-\x1b[0m1234567890abcdef1234567890abcdef\n"))
+	gotSecret := cliFailure("Codex", styledSecret, TextRedactor())
+	if strings.Contains(gotSecret, "\x1b") || strings.Contains(gotSecret, "1234567890abcdef") {
+		t.Fatalf("expected ANSI stripped and styled secret redacted, got %q", gotSecret)
+	}
+}
+
 // Cancel sends SIGTERM first so the CLI can end the turn and save its
 // session (#27).
 func TestCancelTerminatesGracefully(t *testing.T) {

@@ -814,7 +814,7 @@ func (r *Runner) execute(ctx context.Context, path, id string, req Request) stri
 // last line it wrote to stderr when there is one.
 func cliFailure(provider string, stderr *tailBuffer, redact func(string) string) string {
 	failure := provider + " returned no usable response. Check its installation and sign-in."
-	if line := bounded(strings.Join(strings.Fields(redact(stderr.lastLine())), " "), providerErrorLimit); line != "" {
+	if line := bounded(strings.Join(strings.Fields(redact(stripANSI(stderr.lastLine()))), " "), providerErrorLimit); line != "" {
 		failure += " It reported: " + line
 	}
 	return failure
