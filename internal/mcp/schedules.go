@@ -36,6 +36,7 @@ func (l *Loopback) registerSchedules(cat *toolCatalog, redact func(string) strin
 	tool(cat, "scheduling", "schedule_task", "Schedule a one-time follow-up in this chat (or set newThread=true with optional title to run in a fresh chat in this folder) after a delay or at a given time. Runs once when Edzet is open.",
 		func(ctx context.Context, _ *sdk.CallToolRequest, in app.ScheduleRequest) (chat.Schedule, error) {
 			in.Task = redact(in.Task)
+			in.Title = redact(in.Title)
 			return l.scheduler.Schedule(ctx, run.ThreadID, run.RunID, in)
 		})
 	tool(cat, "scheduling", "get_scheduled_task", "Read this chat's pending follow-up, if any.",

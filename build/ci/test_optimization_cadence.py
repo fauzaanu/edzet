@@ -252,6 +252,63 @@ class OptimizationCadenceTest(unittest.TestCase):
         self.assertEqual(created_calls, [])
         self.assertIn("already open (#250)", out.getvalue())
 
+    def test_check_and_open_recovers_missed_milestone_at_release_6(self):
+        created_calls = []
+
+        def runner(args):
+            if args[0] == "api" and "/releases" in args[-1]:
+                return json.dumps([_make_releases_since_baseline(6)])
+            if args[0] == "api" and "/issues" in args[-1]:
+                return json.dumps([[]])
+            if args[:2] == ["issue", "create"]:
+                created_calls.append(args)
+                return "https://github.com/org/repo/issues/301\n"
+            raise AssertionError(f"Unexpected gh args: {args}")
+
+        out = io.StringIO()
+        code = oc.run_check_and_open("org/repo", runner=runner, out=out)
+        self.assertEqual(code, 0)
+        self.assertEqual(len(created_calls), 1)
+        cmd = created_calls[0]
+        self.assertEqual(cmd[cmd.index("--label") + 1], "neon")
+        title = cmd[cmd.index("--title") + 1]
+        body = cmd[cmd.index("--body") + 1]
+        self.assertIn("release #5", title)
+        self.assertIn(oc.MARKER, body)
+        self.assertIn(oc.milestone_marker(5), body)
+
+    def test_check_and_open_noop_at_release_6_when_milestone_5_exists(self):
+        for state in ("open", "closed"):
+            with self.subTest(state=state):
+                created_calls = []
+
+                def runner(args):
+                    if args[0] == "api" and "/releases" in args[-1]:
+                        return json.dumps([_make_releases_since_baseline(6)])
+                    if args[0] == "api" and "/issues" in args[-1]:
+                        return json.dumps(
+                            [
+                                [
+                                    {
+                                        "number": 250,
+                                        "state": state,
+                                        "title": "[Optimization Pass] release #5",
+                                        "body": f"{oc.MARKER}\n{oc.milestone_marker(5)}",
+                                    }
+                                ]
+                            ]
+                        )
+                    if args[:2] == ["issue", "create"]:
+                        created_calls.append(args)
+                        return ""
+                    raise AssertionError(f"Unexpected gh args: {args}")
+
+                out = io.StringIO()
+                code = oc.run_check_and_open("org/repo", runner=runner, out=out)
+                self.assertEqual(code, 0)
+                self.assertEqual(created_calls, [])
+                self.assertIn("milestone #5 already exists", out.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()

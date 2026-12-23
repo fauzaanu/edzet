@@ -107,6 +107,8 @@ type Schedule struct {
 	SubagentsEnabled bool      `json:"subagentsEnabled,omitempty"`
 	ThreadTitle      string    `json:"threadTitle,omitempty"`
 	ProjectName      string    `json:"projectName,omitempty"`
+	ChainDepth       int       `json:"-"`
+	SourceThreadID   string    `json:"-"`
 	CreatedAt        string    `json:"createdAt,omitempty"`
 	UpdatedAt        string    `json:"updatedAt,omitempty"`
 }

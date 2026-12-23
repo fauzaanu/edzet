@@ -19,12 +19,22 @@ type ScheduleRequest struct {
 	Title        string `json:"title,omitempty" jsonschema:"Optional short title for a new-thread scheduled task."`
 }
 
+const scheduleTimestampFormat = "2006-01-02T15:04:05.000000000Z"
+
 func validateScheduleTask(raw string) (string, error) {
 	task := strings.TrimSpace(raw)
 	if task == "" || len(task) > 4096 || ai.TextRedactor()(task) != task || strings.Contains(task, "[redacted]") {
 		return "", invalid("provide follow-up instructions up to 4096 bytes without credentials")
 	}
 	return task, nil
+}
+
+func validateScheduleTitle(raw string) (string, error) {
+	title := strings.TrimSpace(raw)
+	if len(title) > 200 || ai.TextRedactor()(title) != title || strings.Contains(title, "[redacted]") {
+		return "", invalid("provide a title up to 200 bytes without credentials")
+	}
+	return title, nil
 }
 
 func resolveScheduleDue(delaySeconds int, runAt string, now time.Time) (time.Time, error) {
@@ -63,6 +73,10 @@ func (a *AI) Schedule(ctx context.Context, threadID, runID string, req ScheduleR
 	if err != nil {
 		return chat.Schedule{}, err
 	}
+	title, err := validateScheduleTitle(req.Title)
+	if err != nil {
+		return chat.Schedule{}, err
+	}
 	due, err := resolveScheduleDue(req.DelaySeconds, req.RunAt, time.Now())
 	if err != nil {
 		return chat.Schedule{}, err
@@ -70,7 +84,9 @@ func (a *AI) Schedule(ctx context.Context, threadID, runID string, req ScheduleR
 	a.turnMu.Lock()
 	defer a.turnMu.Unlock()
 	a.mu.Lock()
-	scheduled := a.threadRuns[runID].origin == chat.OriginScheduled
+	runInfo := a.threadRuns[runID]
+	scheduled := runInfo.origin == chat.OriginScheduled
+	inheritedDepth := max(runInfo.chainDepth, a.threadChainDepth[threadID])
 	live := runID != "" && a.active[threadID] == runID && !a.stopped[threadID]
 	a.mu.Unlock()
 	if !live {
@@ -80,7 +96,8 @@ func (a *AI) Schedule(ctx context.Context, threadID, runID string, req ScheduleR
 	if err != nil {
 		return chat.Schedule{}, err
 	}
-	// Limit autonomous chains between user messages, including across restarts.
+	// Limit autonomous chains between user messages, including across restarts
+	// and new-thread transitions.
 	count, err := a.chats.store().ScheduledRepliesSinceUser(ctx, threadID)
 	if err != nil {
 		return chat.Schedule{}, err
@@ -88,23 +105,36 @@ func (a *AI) Schedule(ctx context.Context, threadID, runID string, req ScheduleR
 	if scheduled {
 		count++
 	}
+	count = max(count, inheritedDepth)
 	if count >= 10 {
 		return chat.Schedule{}, invalid("follow-up limit reached, wait for a user message")
 	}
 	if req.NewThread {
+		existing, err := a.chats.store().PendingScheduleBySourceThread(ctx, threadID)
+		if err != nil {
+			return chat.Schedule{}, err
+		}
+		if existing != nil {
+			if existing.Task == task {
+				return *existing, nil
+			}
+			return chat.Schedule{}, invalid("this chat already has a follow-up, cancel it before scheduling another")
+		}
 		item, err := a.chats.store().CreateSchedule(ctx, chat.Schedule{
 			ProjectID:        t.ProjectID,
 			TargetMode:       chat.ScheduleTargetNewThread,
 			DocumentID:       t.DocumentID,
-			Title:            cmp.Or(strings.TrimSpace(req.Title), summarizePrompt(task)),
+			Title:            cmp.Or(title, summarizePrompt(task)),
 			Task:             task,
-			DueAt:            due.UTC().Format(time.RFC3339Nano),
+			DueAt:            due.UTC().Format(scheduleTimestampFormat),
 			Harness:          t.Harness,
 			Model:            t.Model,
 			Effort:           t.Effort,
 			SkillMode:        t.SkillMode,
 			SkillNames:       t.SkillNames,
 			SubagentsEnabled: t.SubagentsOn,
+			ChainDepth:       count + 1,
+			SourceThreadID:   threadID,
 		})
 		if err == nil {
 			a.wakeScheduler()
@@ -134,6 +164,10 @@ func (a *AI) CreateSchedule(ctx context.Context, req chat.CreateScheduleRequest)
 		return chat.Schedule{}, err
 	}
 	task, err := validateScheduleTask(req.Task)
+	if err != nil {
+		return chat.Schedule{}, err
+	}
+	title, err := validateScheduleTitle(req.Title)
 	if err != nil {
 		return chat.Schedule{}, err
 	}
@@ -173,9 +207,9 @@ func (a *AI) CreateSchedule(ctx context.Context, req chat.CreateScheduleRequest)
 		ThreadID:         req.ThreadID,
 		TargetMode:       targetMode,
 		DocumentID:       req.DocumentID,
-		Title:            cmp.Or(strings.TrimSpace(req.Title), summarizePrompt(task)),
+		Title:            cmp.Or(title, summarizePrompt(task)),
 		Task:             task,
-		DueAt:            due.UTC().Format(time.RFC3339Nano),
+		DueAt:            due.UTC().Format(scheduleTimestampFormat),
 		Harness:          strings.TrimSpace(req.Harness),
 		Model:            strings.TrimSpace(req.Model),
 		Effort:           strings.TrimSpace(req.Effort),
@@ -197,7 +231,11 @@ func (a *AI) UpdateSchedule(ctx context.Context, id string, req chat.UpdateSched
 		return chat.Schedule{}, err
 	}
 	if req.Title != nil {
-		item.Title = strings.TrimSpace(*req.Title)
+		title, err := validateScheduleTitle(*req.Title)
+		if err != nil {
+			return chat.Schedule{}, err
+		}
+		item.Title = title
 	}
 	if req.Task != nil {
 		task, err := validateScheduleTask(*req.Task)
@@ -219,7 +257,7 @@ func (a *AI) UpdateSchedule(ctx context.Context, id string, req chat.UpdateSched
 		if err != nil {
 			return chat.Schedule{}, err
 		}
-		item.DueAt = due.UTC().Format(time.RFC3339Nano)
+		item.DueAt = due.UTC().Format(scheduleTimestampFormat)
 	}
 	if req.Paused != nil {
 		item.Paused = *req.Paused
@@ -281,7 +319,7 @@ func (a *AI) RunScheduleNow(ctx context.Context, id string) (string, error) {
 	}
 	if sched.TargetMode != chat.ScheduleTargetNewThread && sched.ThreadID != "" {
 		a.mu.Lock()
-		busy := a.active[sched.ThreadID] != ""
+		busy := a.active[sched.ThreadID] != "" || a.steering[sched.ThreadID]
 		a.mu.Unlock()
 		if busy {
 			return "", invalid("this chat is currently running; wait or stop it before sending the scheduled task")
@@ -300,7 +338,8 @@ func (a *AI) RunScheduleNow(ctx context.Context, id string) (string, error) {
 		delete(a.stopped, claimed.ThreadID)
 		a.mu.Unlock()
 	}
-	return a.executeClaimedSchedule(ctx, claimed)
+	runID, _, err := a.executeClaimedSchedule(ctx, claimed)
+	return runID, err
 }
 
 func (c *Chats) CancelSchedule(ctx context.Context, threadID, id string) (bool, error) {
@@ -359,13 +398,19 @@ func (a *AI) runDue(ctx context.Context, now time.Time) error {
 }
 
 func (a *AI) resumeSchedule(ctx context.Context, sched chat.Schedule, now time.Time) error {
-	due, err := time.Parse(time.RFC3339, sched.DueAt)
+	due, err := time.Parse(time.RFC3339Nano, sched.DueAt)
 	if err != nil || due.After(now) || sched.Paused {
 		return nil
 	}
-	if sched.TargetMode != chat.ScheduleTargetNewThread && sched.ThreadID != "" {
+	isNewThread := sched.TargetMode == chat.ScheduleTargetNewThread || sched.ThreadID == ""
+	if isNewThread {
+		if _, err := a.workspace.SidebarFolder(ctx, sched.ProjectID); err != nil {
+			_, _ = a.SetSchedulePaused(ctx, sched.ID, true)
+			return nil
+		}
+	} else {
 		a.mu.Lock()
-		busy := a.active[sched.ThreadID] != "" || a.stopped[sched.ThreadID]
+		busy := a.active[sched.ThreadID] != "" || a.stopped[sched.ThreadID] || a.steering[sched.ThreadID]
 		a.mu.Unlock()
 		if busy {
 			return nil
@@ -375,17 +420,17 @@ func (a *AI) resumeSchedule(ctx context.Context, sched chat.Schedule, now time.T
 			return nil
 		}
 	}
-	// Claim once before invoking the provider. A cancelled or replaced task
-	// must never run, including after a restart.
-	claimed, ok, err := a.chats.store().ClaimScheduleByID(ctx, sched.ID)
+	// Claim conditionally before invoking the provider so a paused or
+	// rescheduled task is never executed or lost.
+	claimed, ok, err := a.chats.store().ClaimDueSchedule(ctx, sched.ID, sched.DueAt, now)
 	if err != nil || !ok {
 		return err
 	}
-	_, err = a.executeClaimedSchedule(ctx, claimed)
-	if err != nil && claimed.TargetMode != chat.ScheduleTargetNewThread && claimed.ThreadID != "" {
+	_, targetThreadID, err := a.executeClaimedSchedule(ctx, claimed)
+	if err != nil && targetThreadID != "" {
 		saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
-		return a.chats.appendMessages(saveCtx, claimed.ThreadID, "", chat.Message{
+		return a.chats.appendMessages(saveCtx, targetThreadID, "", chat.Message{
 			Role: "assistant", Harness: claimed.Harness, Model: claimed.Model, Origin: chat.OriginScheduled, Status: chat.StatusFailed,
 			Error: "Scheduled follow-up could not start. Check the folder, document and AI provider.",
 		})
@@ -393,9 +438,9 @@ func (a *AI) resumeSchedule(ctx context.Context, sched chat.Schedule, now time.T
 	return nil
 }
 
-func (a *AI) executeClaimedSchedule(ctx context.Context, sched chat.Schedule) (string, error) {
+func (a *AI) executeClaimedSchedule(ctx context.Context, sched chat.Schedule) (string, string, error) {
 	if _, err := a.workspace.SidebarFolder(ctx, sched.ProjectID); err != nil {
-		return "", err
+		return "", sched.ThreadID, err
 	}
 	if sched.TargetMode == chat.ScheduleTargetNewThread || sched.ThreadID == "" {
 		subagents := sched.SubagentsEnabled
@@ -411,9 +456,9 @@ func (a *AI) executeClaimedSchedule(ctx context.Context, sched chat.Schedule) (s
 			SubagentsOn: &subagents,
 		})
 		if err != nil {
-			return "", err
+			return "", "", err
 		}
-		return a.startThreadTurn(ctx, ChatRequest{
+		runID, err := a.startThreadTurn(ctx, ChatRequest{
 			ThreadID:   created.ID,
 			Scope:      ai.Scope{ProjectID: created.ProjectID, DocumentID: created.DocumentID},
 			Harness:    created.Harness,
@@ -422,13 +467,14 @@ func (a *AI) executeClaimedSchedule(ctx context.Context, sched chat.Schedule) (s
 			SkillNames: created.SkillNames,
 			SkillMode:  created.SkillMode,
 			Message:    sched.Task,
-		}, chat.OriginScheduled)
+		}, chat.OriginScheduled, false, sched.ChainDepth)
+		return runID, created.ID, err
 	}
 	t, err := a.chats.GetThread(ctx, sched.ThreadID)
 	if err != nil {
-		return "", err
+		return "", sched.ThreadID, err
 	}
-	return a.startThreadTurn(ctx, ChatRequest{
+	runID, err := a.startThreadTurn(ctx, ChatRequest{
 		ThreadID:   t.ID,
 		Scope:      ai.Scope{ProjectID: t.ProjectID, DocumentID: sched.DocumentID},
 		Harness:    cmp.Or(sched.Harness, t.Harness),
@@ -437,5 +483,6 @@ func (a *AI) executeClaimedSchedule(ctx context.Context, sched chat.Schedule) (s
 		SkillNames: t.SkillNames,
 		SkillMode:  cmp.Or(sched.SkillMode, t.SkillMode),
 		Message:    sched.Task,
-	}, chat.OriginScheduled)
+	}, chat.OriginScheduled, false, sched.ChainDepth)
+	return runID, t.ID, err
 }

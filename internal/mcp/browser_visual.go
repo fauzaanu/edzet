@@ -11,6 +11,7 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"path/filepath"
 	"strings"
 
 	"github.com/google/uuid"
@@ -21,6 +22,7 @@ import (
 	"edzet/internal/browser"
 	"edzet/internal/canvas"
 	"edzet/internal/model"
+	"edzet/internal/vault"
 )
 
 const (
@@ -218,19 +220,11 @@ func registerBrowserVisualTools(cat *toolCatalog, mgr *browser.Manager, w *app.W
 
 		var assetsDir string
 		if saveToVault {
-			if w == nil {
-				return nil, browserScreenshotResult{}, &model.Error{Code: model.ErrUnavailable, Message: "workspace is unavailable"}
-			}
-			if hasRun && run.ProjectID != "" {
-				opened, oErr := w.GetOpenFolder(ctx)
-				if oErr != nil || opened.Workspace.ID != run.ProjectID {
-					return nil, browserScreenshotResult{}, browser.NewError(model.ErrValidation, "open the matching project before saving a screenshot to the vault")
-				}
-			}
-			assetsDir, err = w.AssetsDir()
+			_, folderPath, _, err := browserProjectFolder(ctx, w)
 			if err != nil {
 				return nil, browserScreenshotResult{}, err
 			}
+			assetsDir = filepath.Join(folderPath, vault.MediaDir)
 		}
 
 		shotOpts := browser.ScreenshotOptions{
@@ -493,7 +487,7 @@ func registerBrowserVisualTools(cat *toolCatalog, mgr *browser.Manager, w *app.W
 		}
 
 		// Validate canvas & project boundary BEFORE taking the screenshot or writing assets.
-		projectID, err := targetProject(ctx, w, "")
+		projectID, folderPath, _, err := browserProjectFolder(ctx, w)
 		if err != nil {
 			return nil, browserClipToCanvasResult{}, err
 		}
@@ -519,10 +513,7 @@ func registerBrowserVisualTools(cat *toolCatalog, mgr *browser.Manager, w *app.W
 			return nil, browserClipToCanvasResult{}, browser.NewError(model.ErrValidation, "frameId cannot be used with newCanvasTitle")
 		}
 
-		assetsDir, err := w.AssetsDir()
-		if err != nil {
-			return nil, browserClipToCanvasResult{}, err
-		}
+		assetsDir := filepath.Join(folderPath, vault.MediaDir)
 
 		shotOpts := browser.ScreenshotOptions{
 			Selector:           in.Selector,

@@ -169,3 +169,73 @@ func TestSchedulesV2MigrationAndMultiScheduleCRUD(t *testing.T) {
 		t.Fatalf("updated = %+v, %v", updated, err)
 	}
 }
+
+func TestClaimDueScheduleConditionalAndMultiScheduleExistingThread(t *testing.T) {
+	ctx := t.Context()
+	s := openTestStore(t, t.TempDir())
+	project, err := s.CreateProject(ctx, model.Project{Name: "Workspace"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	thread := newThread(t, s, chat.Thread{ProjectID: project.ID, Title: "Shared"})
+
+	// Equal due times, whole-second RFC3339 input normalized to fixed-width UTC.
+	base := time.Date(2026, 12, 25, 10, 0, 0, 0, time.UTC)
+	wholeSec := base.Format(time.RFC3339) // "2026-12-25T10:00:00Z"
+	s1, err := s.CreateSchedule(ctx, chat.Schedule{
+		ProjectID:  project.ID,
+		ThreadID:   thread.ID,
+		TargetMode: chat.ScheduleTargetExisting,
+		Title:      "First",
+		Task:       "Task 1",
+		DueAt:      wholeSec,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s2, err := s.CreateSchedule(ctx, chat.Schedule{
+		ProjectID:  project.ID,
+		ThreadID:   thread.ID,
+		TargetMode: chat.ScheduleTargetExisting,
+		Title:      "Second",
+		Task:       "Task 2",
+		DueAt:      wholeSec,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, err := s.NextSchedule(ctx)
+	if err != nil || !next.Equal(base) {
+		t.Fatalf("NextSchedule = %v, %v; want %v", next, err, base)
+	}
+
+	// Pausing s1 prevents ClaimDueSchedule from claiming or deleting it.
+	if _, err := s.SetSchedulePaused(ctx, s1.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := s.ClaimDueSchedule(ctx, s1.ID, s1.DueAt, base.Add(time.Minute)); err != nil || ok {
+		t.Fatalf("paused schedule was claimed: ok=%v err=%v", ok, err)
+	}
+	if still, err := s.GetSchedule(ctx, s1.ID); err != nil || !still.Paused {
+		t.Fatalf("paused schedule lost: %+v %v", still, err)
+	}
+
+	// Rescheduling s2 prevents ClaimDueSchedule with stale expectedDueAt.
+	s2.DueAt = base.Add(2 * time.Hour).Format(time.RFC3339)
+	if _, err := s.UpdateSchedule(ctx, s2); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := s.ClaimDueSchedule(ctx, s2.ID, s1.DueAt, base.Add(time.Minute)); err != nil || ok {
+		t.Fatalf("rescheduled task was claimed with stale due_at: ok=%v err=%v", ok, err)
+	}
+
+	// Archiving the thread cleans up all existing_thread schedules on it (including paused).
+	thread.ArchivedAt = ArchiveTimestamp()
+	if _, err := s.UpdateChatThread(ctx, thread); err != nil {
+		t.Fatal(err)
+	}
+	remaining, err := s.ListSchedules(ctx, chat.ListSchedulesRequest{ProjectID: project.ID, IncludePaused: true})
+	if err != nil || len(remaining) != 0 {
+		t.Fatalf("archive did not clean up all existing_thread schedules: %+v %v", remaining, err)
+	}
+}

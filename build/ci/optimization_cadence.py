@@ -230,11 +230,11 @@ def run_check_and_open(
     out = sys.stdout if out is None else out
     releases = gh_api_paginated(f"repos/{repo}/releases?per_page=100", runner=runner)
     count, newer = count_releases_since_baseline(releases, baseline_tag=BASELINE_TAG)
+    milestone = (count // CADENCE) * CADENCE
 
-    if count == 0 or count % CADENCE != 0:
-        next_milestone = ((count // CADENCE) + 1) * CADENCE
+    if milestone < CADENCE:
         print(
-            f"{count} release(s) since {BASELINE_TAG}; next optimization pass after release #{next_milestone}.",
+            f"{count} release(s) since {BASELINE_TAG}; next optimization pass after release #{CADENCE}.",
             file=out,
         )
         return 0
@@ -244,9 +244,9 @@ def run_check_and_open(
         runner=runner,
     )
 
-    if has_milestone_issue(issues, count):
+    if has_milestone_issue(issues, milestone):
         print(
-            f"Optimization pass issue for milestone #{count} already exists; skipping.",
+            f"Optimization pass issue for milestone #{milestone} already exists; skipping.",
             file=out,
         )
         return 0
@@ -261,8 +261,8 @@ def run_check_and_open(
         return 0
 
     latest_tag = newer[-1].get("tag_name") if newer else None
-    title = build_issue_title(count, latest_tag=latest_tag)
-    body = build_issue_body(count, latest_tag=latest_tag)
+    title = build_issue_title(milestone, latest_tag=latest_tag)
+    body = build_issue_body(milestone, latest_tag=latest_tag)
     created = runner(
         [
             "issue",
@@ -277,7 +277,10 @@ def run_check_and_open(
             body,
         ]
     ).strip()
-    print(f"Created optimization pass issue for release #{count}: {created}", file=out)
+    print(
+        f"Created optimization pass issue for milestone #{milestone} (at release #{count}): {created}",
+        file=out,
+    )
     return 0
 
 

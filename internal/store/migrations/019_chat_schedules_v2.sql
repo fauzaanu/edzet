@@ -16,6 +16,8 @@ CREATE TABLE chat_schedules_v2 (
     skill_mode TEXT NOT NULL DEFAULT '',
     skill_names TEXT,
     subagents_enabled INTEGER NOT NULL DEFAULT 1,
+    chain_depth INTEGER NOT NULL DEFAULT 0,
+    source_thread_id TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL DEFAULT '',
     updated_at TEXT NOT NULL DEFAULT ''
 );
@@ -52,6 +54,7 @@ ALTER TABLE chat_schedules_v2 RENAME TO chat_schedules;
 CREATE INDEX IF NOT EXISTS chat_schedules_due ON chat_schedules(paused, due_at);
 CREATE INDEX IF NOT EXISTS chat_schedules_thread ON chat_schedules(thread_id);
 CREATE INDEX IF NOT EXISTS chat_schedules_project ON chat_schedules(project_id);
+CREATE INDEX IF NOT EXISTS chat_schedules_source_thread ON chat_schedules(source_thread_id);
 
 CREATE TRIGGER IF NOT EXISTS chat_cancel_on_archive
 AFTER UPDATE OF archived_at ON chat_threads WHEN NEW.archived_at IS NOT NULL

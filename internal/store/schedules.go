@@ -14,19 +14,35 @@ import (
 
 const scheduleSelectColumns = `s.id, s.project_id, COALESCE(s.thread_id, ''), s.target_mode, s.document_id,
 	s.title, s.task, s.due_at, s.paused, s.harness, s.model, s.effort, s.skill_mode, s.skill_names,
-	s.subagents_enabled, s.created_at, s.updated_at`
+	s.subagents_enabled, s.chain_depth, s.source_thread_id, s.created_at, s.updated_at`
+
+const scheduleReturningColumns = `id, project_id, COALESCE(thread_id, ''), target_mode, document_id,
+	title, task, due_at, paused, harness, model, effort, skill_mode, skill_names,
+	subagents_enabled, chain_depth, source_thread_id, created_at, updated_at`
 
 const scheduleJoinedQuery = scheduleSelectColumns + `, COALESCE(t.title, ''), COALESCE(p.name, '')
 	FROM chat_schedules s
 	LEFT JOIN chat_threads t ON t.id = s.thread_id
 	LEFT JOIN projects p ON p.id = s.project_id`
 
+func normalizeScheduleDueAt(raw string) (string, error) {
+	if parsed, err := time.Parse(timestampFormat, raw); err == nil {
+		return parsed.UTC().Format(timestampFormat), nil
+	}
+	parsed, err := time.Parse(time.RFC3339Nano, raw)
+	if err != nil {
+		return "", failure(model.ErrValidation, "invalid schedule due timestamp")
+	}
+	return parsed.UTC().Format(timestampFormat), nil
+}
+
 func scanScheduleCore(row scanner) (chat.Schedule, error) {
 	var item chat.Schedule
 	var skills sql.NullString
 	if err := row.Scan(&item.ID, &item.ProjectID, &item.ThreadID, &item.TargetMode, &item.DocumentID,
 		&item.Title, &item.Task, &item.DueAt, &item.Paused, &item.Harness, &item.Model, &item.Effort,
-		&item.SkillMode, &skills, &item.SubagentsEnabled, &item.CreatedAt, &item.UpdatedAt); err != nil {
+		&item.SkillMode, &skills, &item.SubagentsEnabled, &item.ChainDepth, &item.SourceThreadID,
+		&item.CreatedAt, &item.UpdatedAt); err != nil {
 		return item, classify(err)
 	}
 	if skills.Valid {
@@ -44,8 +60,8 @@ func scanScheduleJoined(row scanner) (chat.Schedule, error) {
 	var skills sql.NullString
 	if err := row.Scan(&item.ID, &item.ProjectID, &item.ThreadID, &item.TargetMode, &item.DocumentID,
 		&item.Title, &item.Task, &item.DueAt, &item.Paused, &item.Harness, &item.Model, &item.Effort,
-		&item.SkillMode, &skills, &item.SubagentsEnabled, &item.CreatedAt, &item.UpdatedAt,
-		&item.ThreadTitle, &item.ProjectName); err != nil {
+		&item.SkillMode, &skills, &item.SubagentsEnabled, &item.ChainDepth, &item.SourceThreadID,
+		&item.CreatedAt, &item.UpdatedAt, &item.ThreadTitle, &item.ProjectName); err != nil {
 		return item, classify(err)
 	}
 	if skills.Valid {
@@ -68,7 +84,7 @@ func (s *Store) ScheduleChat(ctx context.Context, threadID, task string, due tim
 			(id, project_id, thread_id, target_mode, document_id, title, task, due_at, paused,
 			 harness, model, effort, skill_mode, skill_names, subagents_enabled, created_at, updated_at)
 			SELECT ?, project_id, id, ?, document_id, title, ?, ?, 0,
-			       harness, model, effort, skill_mode, skill_names, subagents_enabled, ?, ?
+			       '', '', '', skill_mode, skill_names, subagents_enabled, ?, ?
 			FROM chat_threads
 			WHERE id = ? AND archived_at IS NULL AND relation = 'chat'
 			  AND NOT EXISTS (
@@ -95,6 +111,11 @@ func (s *Store) CreateSchedule(ctx context.Context, item chat.Schedule) (chat.Sc
 			item.TargetMode = chat.ScheduleTargetNewThread
 		}
 	}
+	dueAt, err := normalizeScheduleDueAt(item.DueAt)
+	if err != nil {
+		return chat.Schedule{}, err
+	}
+	item.DueAt = dueAt
 	now := timestamp()
 	item.CreatedAt, item.UpdatedAt = now, now
 	skills, err := skillNamesValue(item.SkillNames)
@@ -108,16 +129,32 @@ func (s *Store) CreateSchedule(ctx context.Context, item chat.Schedule) (chat.Sc
 	err = s.write(ctx, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, `INSERT INTO chat_schedules
 			(id, project_id, thread_id, target_mode, document_id, title, task, due_at, paused,
-			 harness, model, effort, skill_mode, skill_names, subagents_enabled, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			 harness, model, effort, skill_mode, skill_names, subagents_enabled, chain_depth, source_thread_id, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			item.ID, item.ProjectID, threadID, item.TargetMode, item.DocumentID, item.Title, item.Task, item.DueAt, item.Paused,
-			item.Harness, item.Model, item.Effort, item.SkillMode, skills, item.SubagentsEnabled, item.CreatedAt, item.UpdatedAt)
+			item.Harness, item.Model, item.Effort, item.SkillMode, skills, item.SubagentsEnabled, item.ChainDepth, item.SourceThreadID, item.CreatedAt, item.UpdatedAt)
 		return err
 	})
 	if err != nil {
 		return chat.Schedule{}, err
 	}
 	return s.GetSchedule(ctx, item.ID)
+}
+
+func (s *Store) PendingScheduleBySourceThread(ctx context.Context, sourceThreadID string) (*chat.Schedule, error) {
+	if sourceThreadID == "" {
+		return nil, nil
+	}
+	item, err := scanScheduleJoined(s.reader().QueryRowContext(ctx,
+		"SELECT "+scheduleJoinedQuery+" WHERE s.source_thread_id = ? AND s.paused = 0 AND s.target_mode = ? ORDER BY s.due_at ASC, s.id ASC LIMIT 1",
+		sourceThreadID, chat.ScheduleTargetNewThread))
+	if errorCode(err) == model.ErrNotFound {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &item, nil
 }
 
 func (s *Store) GetSchedule(ctx context.Context, id string) (chat.Schedule, error) {
@@ -143,7 +180,12 @@ func (s *Store) ListSchedules(ctx context.Context, req chat.ListSchedulesRequest
 }
 
 func (s *Store) UpdateSchedule(ctx context.Context, item chat.Schedule) (chat.Schedule, error) {
-	err := s.write(ctx, func(tx *sql.Tx) error {
+	dueAt, err := normalizeScheduleDueAt(item.DueAt)
+	if err != nil {
+		return chat.Schedule{}, err
+	}
+	item.DueAt = dueAt
+	err = s.write(ctx, func(tx *sql.Tx) error {
 		result, err := tx.ExecContext(ctx, `UPDATE chat_schedules
 			SET title = ?, task = ?, due_at = ?, paused = ?, target_mode = ?, harness = ?, model = ?, effort = ?, updated_at = ?
 			WHERE id = ?`,
@@ -190,9 +232,28 @@ func (s *Store) ClaimScheduleByID(ctx context.Context, id string) (chat.Schedule
 	var removed bool
 	err := s.write(ctx, func(tx *sql.Tx) error {
 		row := tx.QueryRowContext(ctx, `DELETE FROM chat_schedules WHERE id = ?
-			RETURNING id, project_id, COALESCE(thread_id, ''), target_mode, document_id,
-			          title, task, due_at, paused, harness, model, effort, skill_mode, skill_names,
-			          subagents_enabled, created_at, updated_at`, id)
+			RETURNING `+scheduleReturningColumns, id)
+		scanned, err := scanScheduleCore(row)
+		if errorCode(err) == model.ErrNotFound {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		item, removed = scanned, true
+		return nil
+	})
+	return item, removed, err
+}
+
+func (s *Store) ClaimDueSchedule(ctx context.Context, id, expectedDueAt string, now time.Time) (chat.Schedule, bool, error) {
+	var item chat.Schedule
+	var removed bool
+	nowStr := now.UTC().Format(timestampFormat)
+	err := s.write(ctx, func(tx *sql.Tx) error {
+		row := tx.QueryRowContext(ctx, `DELETE FROM chat_schedules
+			WHERE id = ? AND paused = 0 AND due_at = ? AND due_at <= ?
+			RETURNING `+scheduleReturningColumns, id, expectedDueAt, nowStr)
 		scanned, err := scanScheduleCore(row)
 		if errorCode(err) == model.ErrNotFound {
 			return nil
@@ -232,7 +293,10 @@ func (s *Store) NextSchedule(ctx context.Context) (time.Time, error) {
 	if err := s.reader().QueryRowContext(ctx, "SELECT MIN(due_at) FROM chat_schedules WHERE paused = 0").Scan(&due); err != nil || !due.Valid {
 		return time.Time{}, err
 	}
-	return time.Parse(timestampFormat, due.String)
+	if parsed, err := time.Parse(timestampFormat, due.String); err == nil {
+		return parsed, nil
+	}
+	return time.Parse(time.RFC3339Nano, due.String)
 }
 
 // ScheduledRepliesSinceUser counts autonomous turns without loading message text or activity.

@@ -1,8 +1,10 @@
 package app
 
 import (
+	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"edzet/internal/ai"
 	"edzet/internal/chat"
@@ -165,5 +167,75 @@ func TestChatRunForScheduledContinuationSlimPrompt(t *testing.T) {
 	}
 	if !strings.Contains(freshRun.Prompt, "Scheduled task:\nCheck status and report back") {
 		t.Fatalf("fresh scheduled prompt missing scheduled task block: %q", freshRun.Prompt)
+	}
+}
+
+func TestSteerChatReservationBlocksCompetingTurnsAndCleansUp(t *testing.T) {
+	b := newBench(t)
+	ctx := t.Context()
+	thread := b.thread()
+
+	release := b.driver.hold("steer-race")
+	defer release()
+	firstRun := b.send(thread.ID, "HOLD:steer-race")
+
+	// Schedule a due task on the same thread.
+	if _, err := b.ai.Schedule(ctx, thread.ID, firstRun, ScheduleRequest{
+		Task:         "Competing scheduled task",
+		DelaySeconds: 1,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Start SteerChat; while it is steering, a competing StartChat, runDue, or wake must not steal the thread.
+	steerDone := make(chan struct {
+		runID string
+		err   error
+	}, 1)
+	go func() {
+		id, err := b.ai.SteerChat(ctx, ChatRequest{
+			ThreadID: thread.ID,
+			Harness:  "fake",
+			Message:  "Steered message wins",
+		})
+		steerDone <- struct {
+			runID string
+			err   error
+		}{id, err}
+	}()
+
+	// Race runDue and wake concurrently while SteerChat is in flight.
+	_ = b.ai.runDue(ctx, time.Now().Add(time.Minute))
+	b.ai.wake(thread.ID)
+
+	res := <-steerDone
+	if res.err != nil || res.runID == "" {
+		t.Fatalf("SteerChat failed: %q %v", res.runID, res.err)
+	}
+	b.end(res.runID)
+
+	// Verify steering reservation is cleared after SteerChat finishes.
+	b.ai.mu.Lock()
+	stillSteering := b.ai.steering[thread.ID]
+	b.ai.mu.Unlock()
+	if stillSteering {
+		t.Fatal("steering reservation was not cleared after SteerChat")
+	}
+
+	// Verify steering reservation is also cleared if SteerChat fails (e.g. cancelled ctx).
+	cancelCtx, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := b.ai.SteerChat(cancelCtx, ChatRequest{
+		ThreadID: thread.ID,
+		Harness:  "nonexistent-harness",
+		Message:  "Should fail cleanly",
+	}); err == nil {
+		t.Fatal("expected SteerChat to fail with nonexistent harness")
+	}
+	b.ai.mu.Lock()
+	stillSteering = b.ai.steering[thread.ID]
+	b.ai.mu.Unlock()
+	if stillSteering {
+		t.Fatal("steering reservation leaked after failed SteerChat")
 	}
 }

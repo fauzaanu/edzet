@@ -159,4 +159,28 @@ func TestScheduledPromptsSlimContinuationAndPreserveFreshScope(t *testing.T) {
 			t.Errorf("resumed scheduled prompt should omit %q:\n%s", forbid, resumed)
 		}
 	}
+
+	ctx.SubagentResults = SubagentResultsBlock([]SubagentResult{{
+		TaskID:  "task-1",
+		Title:   "Research",
+		Harness: "claude",
+		Status:  "done",
+		Text:    "Found three relevant citations.",
+	}})
+	resumedWithSubagents := ChatPrompt(ctx, scope, "Check the status")
+	subIdx := strings.Index(resumedWithSubagents, "Found three relevant citations.")
+	taskIdx := strings.Index(resumedWithSubagents, "Scheduled task:\nCheck the status")
+	if subIdx < 0 || taskIdx < 0 || subIdx >= taskIdx {
+		t.Fatalf("expected subagent results before scheduled task:\n%s", resumedWithSubagents)
+	}
+	for _, forbid := range []string{
+		"Workspace rules",
+		"Tools:",
+		"edzet_browser_status",
+		"FULL SKILL BODY",
+	} {
+		if strings.Contains(resumedWithSubagents, forbid) {
+			t.Errorf("resumed scheduled prompt with subagents should omit %q:\n%s", forbid, resumedWithSubagents)
+		}
+	}
 }

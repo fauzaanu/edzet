@@ -180,6 +180,10 @@ func ChatPrompt(c WritingContext, scope Scope, message string) string {
 		} else if scope.DocumentID != "" {
 			fmt.Fprintf(&b, ", documentId=%s", scope.DocumentID)
 		}
+		if c.SubagentResults != "" {
+			b.WriteString("\n\n")
+			b.WriteString(strings.TrimRight(c.SubagentResults, "\n"))
+		}
 		b.WriteString("\n\nScheduled task:\n")
 		b.WriteString(strings.TrimSpace(message))
 		return b.String()

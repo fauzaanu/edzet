@@ -1878,3 +1878,113 @@ func TestBackgroundProjectBrowserScoping(t *testing.T) {
 		t.Fatalf("expected error for removed sidebar folder in browser_status")
 	}
 }
+
+func TestBackgroundProjectBrowserDownloadAndVisualScoping(t *testing.T) {
+	ctx := t.Context()
+	loop, w, _, _, dir := hybridLoopback(t)
+	mgr, err := browser.NewManager(browser.ManagerOptions{
+		ResolveFile: w.ResolveBrowserFile,
+		AppDataDir:  dir,
+		Backend:     newVisualStubBrowserBackend(t, 800, 600),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mgr.SetPluginEnabled(ctx, true)
+	if _, err := mgr.UpdateSettings(browser.BrowserSettings{AllowAIAccess: true}); err != nil {
+		t.Fatal(err)
+	}
+	loop.SetBrowser(mgr)
+
+	bgFolder, err := w.GetOpenFolder(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bgDoc, err := w.CreateDocument(ctx, model.Document{
+		ProjectID: bgFolder.Workspace.ID,
+		Kind:      model.DocumentBrowser,
+		Title:     "BG Visual Research",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Background project grant.
+	access, revoke := loop.Grant(ai.WithGrantOptions(ctx, ai.GrantOptions{ProjectID: bgFolder.Workspace.ID}), false, nil, nil)
+	t.Cleanup(revoke)
+	session := overHTTP(t, access.URL, access.Token)
+
+	// Open a tab in the project's browser file while it is in the foreground.
+	var tab browser.TabState
+	if err := json.Unmarshal(successful(t, session, "call_tool", viaCallTool("edzet_browser_open", `{"documentId":"`+bgDoc.ID+`","url":"https://bg.example.com"}`)), &tab); err != nil {
+		t.Fatal(err)
+	}
+
+	// Switch foreground to a second folder so bgFolder is now a background sidebar project.
+	fgDir := t.TempDir()
+	fgFolder, err := w.OpenFolder(ctx, fgDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. edzet_browser_download saves into the background project's assets/ folder, not foreground.
+	srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		rw.Header().Set("Content-Type", "image/png")
+		_, _ = rw.Write([]byte("\x89PNG\r\n\x1a\nfake-png-data"))
+	}))
+	t.Cleanup(srv.Close)
+
+	var dlOut browser.DownloadResult
+	if err := json.Unmarshal(successful(t, session, "call_tool", viaCallTool("edzet_browser_download", `{"tabId":"`+tab.ID+`","url":`+jsonQuote(srv.URL+"/bg-hero.png")+`}`)), &dlOut); err != nil {
+		t.Fatal(err)
+	}
+	bgDownloadPath := filepath.Join(bgFolder.Path, dlOut.VaultPath)
+	if _, err := os.Stat(bgDownloadPath); err != nil {
+		t.Fatalf("expected downloaded file in background project at %s: %v", bgDownloadPath, err)
+	}
+	fgDownloadPath := filepath.Join(fgFolder.Path, dlOut.VaultPath)
+	if _, err := os.Stat(fgDownloadPath); !os.IsNotExist(err) {
+		t.Fatalf("downloaded file leaked into foreground project at %s", fgDownloadPath)
+	}
+
+	// 2. edzet_browser_screenshot saves into the background project's assets/ folder, not foreground.
+	var shotOut browserScreenshotResult
+	if err := json.Unmarshal(successful(t, session, "call_tool", viaCallTool("edzet_browser_screenshot", `{"tabId":"`+tab.ID+`","saveToVault":true,"filename":"bg-shot.png"}`)), &shotOut); err != nil {
+		t.Fatal(err)
+	}
+	if shotOut.VaultPath == "" {
+		t.Fatalf("expected vaultPath from background browser_screenshot")
+	}
+	bgShotPath := filepath.Join(bgFolder.Path, shotOut.VaultPath)
+	if _, err := os.Stat(bgShotPath); err != nil {
+		t.Fatalf("expected screenshot in background project at %s: %v", bgShotPath, err)
+	}
+	fgShotPath := filepath.Join(fgFolder.Path, shotOut.VaultPath)
+	if _, err := os.Stat(fgShotPath); !os.IsNotExist(err) {
+		t.Fatalf("screenshot leaked into foreground project at %s", fgShotPath)
+	}
+
+	// 3. edzet_browser_clip_to_canvas creates canvas in background project and saves asset there.
+	var clipOut browserClipToCanvasResult
+	if err := json.Unmarshal(successful(t, session, "call_tool", viaCallTool("edzet_browser_clip_to_canvas", `{"tabId":"`+tab.ID+`","newCanvasTitle":"BG Clipped Board","filename":"bg-clip.png"}`)), &clipOut); err != nil {
+		t.Fatal(err)
+	}
+	if clipOut.CanvasID == "" || clipOut.VaultPath == "" {
+		t.Fatalf("expected canvasId and vaultPath from background browser_clip_to_canvas, got %+v", clipOut)
+	}
+	bgClipPath := filepath.Join(bgFolder.Path, clipOut.VaultPath)
+	if _, err := os.Stat(bgClipPath); err != nil {
+		t.Fatalf("expected clipped image in background project at %s: %v", bgClipPath, err)
+	}
+	fgClipPath := filepath.Join(fgFolder.Path, clipOut.VaultPath)
+	if _, err := os.Stat(fgClipPath); !os.IsNotExist(err) {
+		t.Fatalf("clipped image leaked into foreground project at %s", fgClipPath)
+	}
+	canvasDoc, err := w.GetCanvas(ctx, clipOut.CanvasID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if canvasDoc.ProjectID != bgFolder.Workspace.ID {
+		t.Fatalf("clipped canvas projectID = %q, want background project %q", canvasDoc.ProjectID, bgFolder.Workspace.ID)
+	}
+}

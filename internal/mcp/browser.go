@@ -333,27 +333,36 @@ func redactTabState(tab browser.TabState) browser.TabState {
 	return tab
 }
 
-// browserProject resolves the project a browser tool targets and reports
-// whether it is a background sidebar project (different from the foreground
-// open folder).
-func browserProject(ctx context.Context, w *app.Workspace) (projectID string, isBackground bool, err error) {
+// browserProjectFolder resolves the project ID and folder path a browser tool
+// targets and reports whether it is a background sidebar project (different
+// from the foreground open folder).
+func browserProjectFolder(ctx context.Context, w *app.Workspace) (projectID string, folderPath string, isBackground bool, err error) {
 	if w == nil {
-		return "", false, &model.Error{Code: model.ErrUnavailable, Message: "workspace is unavailable"}
+		return "", "", false, &model.Error{Code: model.ErrUnavailable, Message: "workspace is unavailable"}
 	}
 	opened, openErr := w.GetOpenFolder(ctx)
 	if run, ok := ai.GrantOptionsFromContext(ctx); ok && run.ProjectID != "" {
 		if openErr == nil && opened.Workspace.ID == run.ProjectID {
-			return run.ProjectID, false, nil
+			return opened.Workspace.ID, opened.Path, false, nil
 		}
-		if _, err := w.SidebarFolder(ctx, run.ProjectID); err != nil {
-			return "", false, browser.NewError(model.ErrValidation, "open the matching project before browsing")
+		sidebarFolder, err := w.SidebarFolder(ctx, run.ProjectID)
+		if err != nil {
+			return "", "", false, browser.NewError(model.ErrValidation, "open the matching project before browsing")
 		}
-		return run.ProjectID, true, nil
+		return sidebarFolder.Workspace.ID, sidebarFolder.Path, true, nil
 	}
 	if openErr != nil {
-		return "", false, openErr
+		return "", "", false, openErr
 	}
-	return opened.Workspace.ID, false, nil
+	return opened.Workspace.ID, opened.Path, false, nil
+}
+
+// browserProject resolves the project a browser tool targets and reports
+// whether it is a background sidebar project (different from the foreground
+// open folder).
+func browserProject(ctx context.Context, w *app.Workspace) (projectID string, isBackground bool, err error) {
+	projectID, _, isBackground, err = browserProjectFolder(ctx, w)
+	return projectID, isBackground, err
 }
 
 func resolveBrowserFile(ctx context.Context, w *app.Workspace, mgr *browser.Manager, docID string) (app.BrowserFileDocument, error) {
@@ -794,23 +803,11 @@ func registerBrowserTools(cat *toolCatalog) {
 		if w == nil {
 			return browser.DownloadResult{}, &model.Error{Code: model.ErrUnavailable, Message: "workspace is unavailable"}
 		}
-		projectID, isBg, err := browserProject(ctx, w)
+		_, folderPath, _, err := browserProjectFolder(ctx, w)
 		if err != nil {
 			return browser.DownloadResult{}, err
 		}
-		var assetsDir string
-		if isBg {
-			folder, err := w.SidebarFolder(ctx, projectID)
-			if err != nil {
-				return browser.DownloadResult{}, err
-			}
-			assetsDir = filepath.Join(folder.Path, vault.MediaDir)
-		} else {
-			assetsDir, err = w.AssetsDir()
-			if err != nil {
-				return browser.DownloadResult{}, err
-			}
-		}
+		assetsDir := filepath.Join(folderPath, vault.MediaDir)
 		tabID := strings.TrimSpace(in.TabID)
 		if tabID == "" {
 			tabID = strings.TrimSpace(in.TabIDCamel)

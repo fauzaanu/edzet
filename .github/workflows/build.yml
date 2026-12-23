@@ -227,3 +227,19 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: sh build/ci/jobs.sh release
+
+  optimization-cadence:
+    name: Optimization cadence
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: [release]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check 5-release optimization cadence
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: sh build/ci/jobs.sh optimization-cadence
