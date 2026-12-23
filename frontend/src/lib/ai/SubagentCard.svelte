@@ -1,134 +1,85 @@
 <script lang="ts">
-  import { Ban, Bot, Check, CircleX, ClipboardCheck, Clock, Image, Loader, Search } from '@lucide/svelte'
+  import { ArrowRight, Ban, Check, ChevronRight, CircleX, Clock, Loader, Workflow } from '@lucide/svelte'
   import type { Subagent } from '../api/chat'
-  import { errorMessage } from '../api/errors'
-  import { subagentCard, type SubagentRoleIcon, type SubagentStatusIcon } from '../chat/subagentState'
+  import { subagentCard, type SubagentStatusIcon } from '../chat/subagentState'
   import ProviderIcon from '../components/ProviderIcon.svelte'
   import { chatThreads, modelLabel } from '../stores/chatThreads.svelte'
+  import SubagentTime from './SubagentTime.svelte'
 
-  /** One sub-agent task inside the assistant turn that started it. */
-  let { task }: { task: Subagent } = $props()
-
+  let { tasks }: { tasks: Subagent[] } = $props()
   const statusIcons: Record<SubagentStatusIcon, typeof Check> = { clock: Clock, loader: Loader, check: Check, 'circle-x': CircleX, ban: Ban }
-  const roleIcons: Record<SubagentRoleIcon, typeof Bot> = { bot: Bot, search: Search, 'clipboard-check': ClipboardCheck, image: Image }
-
-  const card = $derived(subagentCard(task))
-  const StatusIcon = $derived(statusIcons[card.statusIcon])
-  const RoleIcon = $derived(roleIcons[card.roleIcon])
-  const model = $derived(modelLabel(card.harness, card.model))
-  let cancelling = $state(false)
-  let failure = $state('')
-
-  async function cancel() {
-    if (cancelling) return
-    cancelling = true
-    failure = ''
-    try {
-      await chatThreads.cancelSubagent(card.taskId)
-    } catch (cause) {
-      failure = errorMessage(cause)
-    } finally {
-      cancelling = false
+  const grouped = $derived(tasks.length > 1)
+  const totals = $derived.by(() => {
+    const counts = new Map<SubagentStatusIcon, { label: string; count: number }>()
+    for (const task of tasks) {
+      const { statusIcon, statusLabel } = subagentCard(task)
+      const entry = counts.get(statusIcon)
+      if (entry) entry.count++
+      else counts.set(statusIcon, { label: statusLabel, count: 1 })
     }
-  }
+    return counts
+  })
+  let open = $state(true)
+  const id = $props.id()
 </script>
 
-<article class="subagent" aria-label={'Sub-agent: ' + card.title} aria-busy={card.live}>
-  <div class="top">
-    <span class="role" title={card.roleLabel + ' sub-agent'}><RoleIcon size={13} strokeWidth={1.9} aria-hidden="true" /></span>
-    <span class="title" dir="auto" title={card.title}>{card.title}</span>
-    <span class="status {card.tone}" class:live={card.statusIcon === 'loader'}>
-      <StatusIcon size={11} strokeWidth={2.4} aria-hidden="true" />{card.statusLabel}
-    </span>
-  </div>
-  <div class="meta">
-    <span class="provider" aria-hidden="true"><ProviderIcon provider={card.harness} size={13} /></span>
-    <span class="model" dir="auto">{model}</span>
-    <span class="role-name">{card.roleLabel}</span>
-  </div>
-  {#if card.detailKind !== 'none'}
-    <p class="detail" class:error={card.detailKind === 'error'} dir="auto" data-selectable>{card.detail}</p>
+<div class="agents">
+  {#if grouped}
+    <button type="button" class="heading" aria-expanded={open} aria-controls={id} onclick={() => open = !open}>
+      <Workflow size={14} aria-hidden="true" />{tasks.length} sub-agents
+      {#if !open}
+        {#each totals as [icon, total]}
+          {@const Icon = statusIcons[icon]}
+          <span class="status" class:danger={icon === 'circle-x'} class:live={icon === 'loader'}
+            title={total.label} aria-label="{total.count} {total.label}" role="img">
+            <Icon size={12} aria-hidden="true" />{total.count}
+          </span>
+        {/each}
+      {/if}
+      <ChevronRight size={12} aria-hidden="true" />
+    </button>
   {/if}
-  {#if failure}<p class="detail error" role="alert" dir="auto" data-selectable>{failure}</p>{/if}
-  <div class="actions" lang="en" dir="ltr">
-    {#if card.canOpen}
-      <button type="button" class="ghost sm" title="Open this sub-agent's thread" onclick={() => chatThreads.inspect(card.taskId)}>Open thread</button>
-    {/if}
-    {#if card.canCancel}
-      <button type="button" class="ghost sm" title="Cancel this sub-agent task" disabled={cancelling} onclick={() => void cancel()}>Cancel task</button>
-    {/if}
+  <div {id} class:grouped hidden={grouped && !open}>
+    {#each tasks as task (task.taskId)}
+      {@const card = subagentCard(task)}
+      {@const StatusIcon = statusIcons[card.statusIcon]}
+      {@const model = modelLabel(card.harness, card.model)}
+      <div class="branch">
+        <button type="button" class="subagent" data-subagent={card.taskId}
+          title="{card.title} · {card.roleLabel} · {model}" aria-label="Open sub-agent {card.title} · {model} · {card.statusLabel}"
+          onclick={() => chatThreads.inspect(card.taskId)}>
+          <ProviderIcon provider={card.harness} size={16} />
+          {#if !grouped}<span class="kind">Sub-agent</span>{/if}
+          <span class="title" dir="auto">{card.title}</span>
+          <SubagentTime {task} />
+          <span class="status {card.tone}" class:live={card.statusIcon === 'loader'}>
+            <StatusIcon size={12} strokeWidth={2.2} aria-hidden="true" />{card.statusLabel}
+          </span>
+          <ArrowRight size={14} aria-hidden="true" />
+        </button>
+      </div>
+    {/each}
   </div>
-</article>
+</div>
 
 <style>
-  .subagent {
-    display: grid;
-    gap: 4px;
-    inline-size: min(100%, 560px);
-    min-inline-size: 0;
-    padding: 10px 12px;
-    border-radius: var(--r-card);
-    background: var(--paper);
-    box-shadow: var(--raise-1);
+  button { gap: 6px; padding: 2px 4px; background: transparent; font-size: 12px; color: var(--muted); }
+  .heading { flex-wrap: wrap; justify-content: start; min-block-size: 26px; padding-inline-start: 0; }
+  .heading[aria-expanded=true] :global(svg:last-child) { transform: rotate(90deg); }
+  .grouped { margin-inline-start: 7px; }
+  .grouped .branch { position: relative; padding-inline-start: 16px; }
+  .grouped .branch::before, .grouped .branch:not(:last-child)::after {
+    content: ''; position: absolute; left: 0; top: 0; border-left: 1px solid var(--bezel);
   }
-  .top, .meta, .actions { display: flex; align-items: center; min-inline-size: 0; }
-  .top { gap: 7px; }
-  .provider, .role { display: inline-grid; place-items: center; flex: none; color: var(--muted); }
-  .title {
-    flex: 1 1 auto;
-    min-inline-size: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    color: var(--ink);
-    font-size: var(--fs-13);
-    font-weight: 600;
-    unicode-bidi: plaintext;
-  }
-  .title:dir(rtl) { font-family: var(--writing-font); }
-  .status {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    flex: none;
-    block-size: 20px;
-    padding-inline: 5px 6px;
-    border-radius: var(--r-chip);
-    background: var(--pill);
-    color: var(--muted);
-    font-size: var(--fs-11);
-    font-weight: 500;
-  }
-  .status.working { background: var(--accent-tint); color: var(--accent); }
-  .status.success { background: var(--success-tint); color: var(--success); }
-  .status.danger { background: var(--danger-tint); color: var(--danger); }
-  .status.live :global(svg) { animation: subagent-spin 1.1s linear infinite; }
-  .meta { gap: 7px; color: var(--muted); font-size: var(--fs-12); }
-  .model { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .role-name { flex: none; color: var(--quiet); }
-  .role-name::before { content: '·'; margin-inline-end: 8px; }
-  .detail {
-    margin-block-start: 2px;
-    -webkit-user-select: text;
-    user-select: text;
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 3;
-    line-clamp: 3;
-    overflow: hidden;
-    color: var(--muted);
-    font-size: var(--fs-12);
-    line-height: 1.5;
-    overflow-wrap: anywhere;
-  }
-  .detail:dir(rtl) { font-family: var(--writing-font); }
-  .detail.error { color: var(--danger); }
-  .actions { gap: 2px; flex-wrap: wrap; margin-block-start: 4px; padding-block-start: 6px; border-block-start: 1px solid var(--line); }
-  .actions:empty { display: none; }
-  .actions button.sm { padding-inline: 6px; color: var(--muted); font-size: var(--fs-12); }
-  .actions button:first-child:not(:only-child) { color: var(--accent); }
-  .actions button:hover:not(:disabled) { color: var(--ink); }
-  @keyframes subagent-spin { to { transform: rotate(360deg); } }
+  .grouped .branch::before { width: 12px; height: 16px; border-bottom: 1px solid var(--bezel); border-bottom-left-radius: 7px; }
+  .grouped .branch:not(:last-child)::after { top: 14px; bottom: 0; }
+  .subagent { inline-size: 100%; justify-content: start; min-block-size: 32px; }
+  .title { min-inline-size: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; text-align: start; font-size: 12.5px; color: var(--ink); }
+  .kind { font-size: 11px; }
+  .status { display: inline-flex; gap: 4px; align-items: center; font-size: 11.5px; }
+  .status.danger { color: var(--danger); }
+  .status.live :global(svg) { color: var(--ai-teal); animation: task-spin 1.1s linear infinite; }
+  @keyframes task-spin { to { transform: rotate(360deg); } }
   @media (prefers-reduced-motion: reduce) {
     .status.live :global(svg) { animation: none; }
   }

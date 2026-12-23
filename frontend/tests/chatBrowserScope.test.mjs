@@ -243,8 +243,8 @@ test('switching chats and reopening stored turns keeps cards in their own parent
       return render(BottomChat, { props: { open: true, onclose() {}, onsetup() {} } }).body
     }
     const check = body => {
-      assert.match(body, /Check references.*edzet_get_document.*Initial reply.*After sub-agents.*Review edits.*edzet_get_document.*Final reply/s)
-      assert.equal(body.match(/>Open thread</g)?.length, 2)
+      assert.match(body, /Check references.*Show 1 tool call.*Initial reply.*After sub-agents.*Review edits.*Show 1 tool call.*Final reply/s)
+      assert.equal(body.match(/data-subagent=/g)?.length, 2)
     }
     check(await show(thread))
     assert.doesNotMatch(await show({ ...thread, id: 'different' }), /Check references|Review edits/)

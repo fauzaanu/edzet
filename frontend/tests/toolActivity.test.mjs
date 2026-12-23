@@ -34,7 +34,7 @@ const stubWailsPlugin = {
   },
 }
 
-let server, describeTool, groupActivity, summarizeToolGroup, assistant, presence, render, RunActivity
+let server, describeTool, groupActivity, summarizeToolGroup, delegationFor, actionLabel, assistant, presence, render, RunActivity
 before(async () => {
   server = await createServer({
     cacheDir: fileURLToPath(new URL('../node_modules/.vite-tool-activity', import.meta.url)),
@@ -44,7 +44,7 @@ before(async () => {
     plugins: [stubWailsPlugin, svelte()],
     optimizeDeps: { noDiscovery: true },
   })
-  ;({ describeTool, groupActivity, summarizeToolGroup } = await server.ssrLoadModule('/src/lib/ai/toolActivity.ts'))
+  ;({ describeTool, groupActivity, summarizeToolGroup, delegationFor, actionLabel } = await server.ssrLoadModule('/src/lib/ai/toolActivity.ts'))
   assistant = (await server.ssrLoadModule('/src/lib/stores/assistant.svelte.ts')).assistant
   presence = (await server.ssrLoadModule('/src/lib/stores/presence.svelte.ts')).presence
   render = (await server.ssrLoadModule('svelte/server')).render
@@ -145,74 +145,43 @@ test('a cancelled run shows its unfinished native calls as failed', async () => 
   backend.run = null
 })
 
-test('activity rows render labels in English chrome and user text with dir="auto"', () => {
-  const items = [
-    { kind: 'tool', callId: 't1', toolName: 'WebSearch', arguments: args({ query: 'ދިވެހި ބަސް' }), status: 'Done' },
-    { kind: 'tool', callId: 't2', toolName: 'Bash', arguments: args({ command: 'ls', token: 'abc' }), status: 'Failed' },
-    { kind: 'tool', callId: 't3', toolName: 'mcp__github__search', arguments: '', status: 'Running' },
-    { kind: 'mcp', callId: 'm1', toolName: 'edzet_get_document', arguments: args({ id: 'd' }), status: 'Done' },
-  ]
-  // One call per burst, so every row renders on its own.
-  const body = items.map(item => render(RunActivity, { props: { items: [item], live: false } }).body).join('')
-  assert.match(body, />Web search</)
-  assert.match(body, /<span class="detail[^"]*" dir="auto">ދިވެހި ބަސް<\/span>/)
-  assert.match(body, />Command</)
-  assert.match(body, /<code dir="ltr"[^>]*>github · search<\/code>/)
-  assert.match(body, /<code dir="ltr"[^>]*>edzet_get_document<\/code>/, 'Edzet calls keep their exact names')
-  assert.match(body, />Failed</)
-  assert.match(body, />Running</)
-  assert.doesNotMatch(body, /abc/, 'secret arguments are never rendered')
-})
-
 const call = (callId, toolName = 'edzet_get_document', status = 'Done', kind = 'mcp') =>
   ({ kind, callId, toolName, arguments: '', status })
 const thought = text => ({ kind: 'thinking', text })
 
-test('consecutive calls group into one row while thinking keeps its original index', () => {
+test('a thought shares its row with consecutive calls and keeps its source index and live key', () => {
   assert.deepEqual(groupActivity([]), [])
-  const [single] = groupActivity([call('a')])
-  assert.deepEqual([single.kind, single.index, single.item.callId], ['call', 0, 'a'])
-
-  const items = [thought('one'), call('a'), call('b', 'WebSearch', 'Done', 'tool'), call('c'), thought('two'),
-    call('d'), thought('three'), call('e', 'Bash', 'Done', 'tool'), call('f')]
-  const entries = groupActivity(items)
-  assert.deepEqual(entries.map(entry => [entry.kind, entry.kind === 'group' ? entry.calls.map(c => c.callId).join('') : entry.index]),
-    [['thinking', 0], ['group', 'abc'], ['thinking', 4], ['call', 5], ['thinking', 6], ['group', 'ef']])
-  for (const entry of entries) if (entry.kind !== 'group') assert.equal(entry.item, items[entry.index])
-  assert.equal(new Set(entries.map(entry => entry.key)).size, entries.length)
-
-  // A live group keeps its key as calls are appended, so it stays expanded.
-  const before = groupActivity([thought('x'), call('a'), call('b')])[1]
-  const later = groupActivity([thought('x'), call('a'), call('b'), call('c')])[1]
-  assert.equal(later.key, before.key)
-  assert.equal(later.calls.length, 3)
+  const items = [thought('one'), call('a'), call('b', 'WebSearch', 'Done', 'tool'), thought('two'), thought('three'), call('c')]
+  const rows = groupActivity(items)
+  assert.deepEqual(rows.map(row => [row.index, row.thought.text, row.calls.map(c => c.callId)]),
+    [[0, 'one', ['a', 'b']], [3, 'two', []], [4, 'three', ['c']]])
+  for (const length of [1, 2, 3]) assert.equal(groupActivity(items.slice(0, length))[0].key, rows[0].key)
+  assert.equal(groupActivity([call('a')])[0].key, groupActivity([call('a'), call('b')])[0].key)
 })
 
-test('a group summary reports count, status, failures and what it is doing', () => {
-  const done = summarizeToolGroup([call('a'), call('b', 'edzet_update_document'), call('c')])
-  assert.deepEqual(done, { count: 3, label: '3 tool calls', status: 'Done', failedCount: 0, runningCount: 0,
-    detail: 'edzet_get_document, edzet_update_document' })
-
-  const running = summarizeToolGroup([call('a', 'edzet_get_document', 'Failed'), call('b', 'WebSearch', 'Running', 'tool'), call('c')])
-  assert.deepEqual([running.status, running.runningCount, running.failedCount, running.detail], ['Running', 1, 1, 'Web search'])
-
-  const partial = summarizeToolGroup([call('a'), call('b', 'Bash', 'Failed', 'tool')])
-  assert.deepEqual([partial.status, partial.failedCount, partial.detail], ['Failed', 1, 'edzet_get_document, Command'])
-  const all = summarizeToolGroup([call('a', 'x', 'Failed'), call('b', 'x', 'Failed')])
-  assert.deepEqual([all.status, all.failedCount, all.count], ['Failed', 2, 2])
+test('action labels use known verbs without copying arbitrary input into the timeline', () => {
+  assert.equal(actionLabel(call('a')), 'Read document')
+  assert.equal(actionLabel(call('b', 'WebSearch', 'Done', 'tool')), 'Web search')
+  const edit = op => ({ ...call('c', 'edzet_edit_canvas'), arguments: args({ operations: [{ op }] }) })
+  assert.equal(actionLabel(edit('move_objects')), 'Move objects')
+  assert.equal(actionLabel(edit('private title')), 'Edit canvas')
 })
 
-test('a burst renders as one collapsed, accessible row', () => {
-  const draw = items => render(RunActivity, { props: { items, live: false } }).body
-  const body = draw([call('a'), call('b', 'edzet_update_document'), call('c', 'WebSearch', 'Failed', 'tool')])
-  assert.equal(body.match(/<button/g).length, 1)
+test('single calls and mixed bursts start collapsed, showing failure count even while running', () => {
+  const draw = items => render(RunActivity, { props: { items, live: true } }).body
+  const single = draw([{ ...call('a'), arguments: args({ token: 'private argument' }) }])
+  assert.match(single, /title="Show 1 tool call"/)
+  assert.doesNotMatch(single, /edzet_get_document|private argument|>1 tool call</)
+  const calls = [call('a'), call('b', 'edzet_update_document', 'Running'), call('c', 'WebSearch', 'Failed', 'tool')]
+  assert.deepEqual(summarizeToolGroup(calls), { count: 3, running: 1, failed: [calls[2]] })
+  const body = draw(calls)
+  assert.equal(body.match(/<button/g).length, 2)
   assert.match(body, /aria-expanded="false"/)
-  assert.match(body, /title="Show 3 tool calls"/)
+  assert.match(body, /aria-label="3 tool calls, 1 running"/)
+  assert.match(body, /aria-label="Inspect 1 failed call"/)
   const controls = /aria-controls="([^"]+)"/.exec(body)[1]
-  assert.ok(body.includes(`id="${controls}"`), 'the controlled list exists')
-  assert.match(body, />3 tool calls</)
-  assert.match(body, /1 failed/)
-  assert.doesNotMatch(body, /<code/, 'individual calls stay hidden until expanded')
+  assert.ok(body.includes(`id="${controls}"`))
+  assert.doesNotMatch(body, /<code|>3 tool calls<|>Failed<|>Running<|class="flow/)
 })
 
 const delegate = (id, status = 'Done') => call('delegate-' + id, 'edzet_delegate_task', status)
@@ -220,24 +189,28 @@ const child = (id, status = 'running') => ({
   taskId: id, childThreadId: 'thread-' + id, title: 'Review ' + id, role: 'review',
   task: 'Check ' + id, harness: 'codex', model: '', status,
 })
-test('parallel delegations split bursts at launch, keeping later activity and original thinking indices', () => {
-  const items = [call('1'), call('2'), delegate('b', 'Running'), delegate('retry'), delegate('a'),
-    call('3'), call('4'), thought('After'), delegate('refused', 'Failed'), call('5')]
+test('parallel children replace only matched calls, preserving failed attempts and timing', () => {
+  const items = [call('1'), delegate('b', 'Running'), delegate('a'), delegate('retry'), thought('After'),
+    delegate('refused', 'Failed'), call('5')]
   const tasks = [child('a', 'done'), child('b')]
-  const keys = cards => groupActivity(items, cards).map(entry => entry.key)
-  assert.deepEqual(keys(tasks), ['group-0-1', 'call-2-delegate-b', 'task-b', 'call-3-delegate-retry',
-    'call-4-delegate-a', 'task-a', 'group-5-3', 'thinking-7', 'call-8-delegate-refused', 'call-9-5'])
-  assert.deepEqual(keys([child('b', 'failed'), child('a', 'done')]), keys(tasks))
-  assert.deepEqual(keys(tasks.slice(0, 1)), keys(tasks).filter(key => key !== 'task-b'))
-  const body = render(RunActivity, { props: { items, subagents: tasks, live: true, durations: { 7: 4 } } }).body
-  assert.equal(body.match(/>Open thread</g)?.length, 2)
-  assert.match(body, /Review b.*Review a.*2 tool calls.*Thought for 4s.*Failed.*edzet_get_document/s)
+  const rows = groupActivity(items, tasks)
+  assert.deepEqual(rows.map(row => row.kind === 'agents' ? row.tasks.map(t => t.taskId) : row.calls.map(c => c.callId)),
+    [['1'], ['b', 'a'], ['delegate-retry'], ['delegate-refused', '5']])
+  assert.equal(rows[3].index, 4)
+  assert.equal(delegationFor(items, tasks, 'b'), items[1])
+  assert.equal(delegationFor(items, tasks, 'retry'), undefined)
+  const body = render(RunActivity, { props: { items, subagents: tasks, live: true, durations: { 4: 4 } } }).body
+  assert.match(body, /2 sub-agents.*data-subagent="b".*data-subagent="a".*Thought for 4s.*Inspect 1 failed call/s)
+  assert.doesNotMatch(body, /Open thread|Cancel task|edzet_delegate_task/)
 })
 
-test('legacy calls use task details before start order and truncated history keeps unmatched children visible once', () => {
+test('legacy calls match titles before start order and truncated children stay visible once', () => {
   const older = (id, fields, status) => ({ ...call(id, 'edzet_delegate_task', status), arguments: args(fields) })
   const items = [older('bad', {}, 'Failed'), older('first', {}), thought('working'), older('second', { title: 'Review a' }), call('last')]
-  assert.deepEqual(groupActivity(items, [child('a'), child('b')]).map(entry => entry.key),
-    ['call-0-bad', 'call-1-first', 'task-b', 'thinking-2', 'call-3-second', 'task-a', 'call-4-last'])
-  assert.deepEqual(groupActivity([call('last')], [child('a'), child('a')]).map(entry => entry.key), ['task-a', 'call-0-last'])
+  const tasks = [child('a'), child('b')]
+  assert.equal(delegationFor(items, tasks, 'a'), items[3])
+  assert.equal(delegationFor(items, tasks, 'b'), items[1])
+  assert.deepEqual(groupActivity(items, tasks).map(entry => entry.key),
+    ['group-0-bad', 'task-b', 'thinking-2', 'task-a', 'group-4-last'])
+  assert.deepEqual(groupActivity([call('last')], [child('a'), child('a')])[0].tasks, [child('a')])
 })

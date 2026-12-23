@@ -45,7 +45,7 @@
 </div>
 
 <style>
-  .thinking { min-inline-size: 0; }
+  .thinking { display: contents; }
   .disclosure {
     min-block-size: 24px;
     gap: 6px;
@@ -73,6 +73,9 @@
   }
   .live :global(svg) { color: var(--accent); }
   p {
+    order: 1;
+    flex: 1 0 100%;
+    min-inline-size: 0;
     margin: 4px 0 2px;
     padding-inline-start: 12px;
     border-inline-start: 2px solid var(--line);

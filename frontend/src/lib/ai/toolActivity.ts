@@ -1,8 +1,7 @@
 /**
  * Describes a provider's own tool call (web search, URL fetch, command, file
  * read or edit, subagent, other MCP servers) for the chat activity row.
- * Edzet's own MCP calls keep their exact `edzet_*` names and are never described.
- * Also folds a burst of calls into one collapsed row.
+ * Groups consecutive calls and delegates for the chat timeline.
  */
 
 import type { Subagent } from '../api/chat'
@@ -117,12 +116,10 @@ export function settleTools(activity: { kind: string; status?: string }[], compl
 export type CallActivity = Extract<Activity, { kind: 'mcp' | 'tool' }>
 export type ThinkingActivity = Extract<Activity, { kind: 'thinking' }>
 
-/** One rendered row of a run's activity. `index` is the item's place in the original list. */
+/** A thought shares its row with the calls that follow it. Keep its source index for elapsed time. */
 export type ActivityEntry =
-  | { kind: 'thinking'; key: string; index: number; item: ThinkingActivity }
-  | { kind: 'call'; key: string; index: number; item: CallActivity }
-  | { kind: 'subagent'; key: string; task: Subagent }
-  | { kind: 'group'; key: string; calls: CallActivity[] }
+  | { kind: 'group'; key: string; index: number; thought?: ThinkingActivity; calls: CallActivity[] }
+  | { kind: 'agents'; key: string; tasks: Subagent[] }
 
 // The server reserves delegate-<task UUID> before announcing the call.
 // Only new tasks consume that UUID. A rejected call or an idempotent retry
@@ -162,82 +159,62 @@ function delegationSlots(items: readonly Activity[], tasks: readonly Subagent[])
   return { slots, pending }
 }
 
-/** Keep delegation calls expandable and split bursts on either side of a card. */
+/** Matched calls are inspected in the child thread. Unmatched attempts remain ordinary calls. */
+export function delegationFor(items: readonly Activity[], tasks: readonly Subagent[], taskId: string) {
+  for (const [index, task] of delegationSlots(items, tasks).slots) {
+    const item = items[index]
+    if (task.taskId === taskId && item.kind === 'mcp') return item
+  }
+}
+
 export function groupActivity(items: readonly Activity[], tasks: readonly Subagent[] = []): ActivityEntry[] {
   const entries: ActivityEntry[] = []
   const { slots, pending } = delegationSlots(items, tasks)
-  const card = (task: Subagent) => entries.push({ kind: 'subagent', key: `task-${task.taskId}`, task })
-  // Bounded snapshots and stored messages can lose their oldest calls.
-  // Keep those children accessible before the surviving activity.
-  for (const task of pending.values()) card(task)
-  let burst: CallActivity[] = []
-  let start = 0
-  const flush = () => {
-    if (burst.length === 1) entries.push({ kind: 'call', key: `call-${start}-${burst[0].callId}`, index: start, item: burst[0] })
-    else if (burst.length) entries.push({ kind: 'group', key: `group-${start}-${burst[0].callId}`, calls: burst })
-    burst = []
+  function appendTask(task: Subagent) {
+    const previous = entries.at(-1)
+    if (previous?.kind === 'agents') previous.tasks.push(task)
+    else entries.push({ kind: 'agents', key: 'task-' + task.taskId, tasks: [task] })
   }
+  // A bounded snapshot may have lost its oldest delegations.
+  for (const task of pending.values()) appendTask(task)
   items.forEach((item, index) => {
+    const task = slots.get(index)
+    if (task) return appendTask(task)
+    const previous = entries.at(-1)
     if (item.kind === 'thinking') {
-      flush()
-      entries.push({ kind: 'thinking', key: `thinking-${index}`, index, item })
-      return
+      entries.push({ kind: 'group', key: 'thinking-' + index, index, thought: item, calls: [] })
+    } else if (previous?.kind === 'group') {
+      previous.calls.push(item)
+    } else {
+      entries.push({ kind: 'group', key: 'group-' + index + '-' + item.callId, index, calls: [item] })
     }
-    if (item.kind === 'mcp' && item.toolName === 'edzet_delegate_task') {
-      flush()
-      entries.push({ kind: 'call', key: `call-${index}-${item.callId}`, index, item })
-      const task = slots.get(index)
-      if (task) card(task)
-      return
-    }
-    if (!burst.length) start = index
-    burst.push(item)
   })
-  flush()
   return entries
 }
 
-export interface ToolGroupSummary {
-  count: number
-  /** Short English label, at most three words. */
-  label: string
-  status: CallActivity['status']
-  failedCount: number
-  runningCount: number
-  /** The running call's name, else the distinct names in the group. */
-  detail: string
+/** Use only operation names, never document content or arbitrary arguments, for Edzet labels. */
+export function actionLabel(call: CallActivity): string {
+  if (call.kind === 'tool') return describeTool(call.toolName, call.arguments).label
+  const name = call.toolName.trim()
+  if (!name.startsWith('edzet_')) return name || 'Tool'
+  if (name === 'edzet_edit_canvas') {
+    const ops = parse(call.arguments).operations
+    if (Array.isArray(ops) && ops.length === 1 && typeof ops[0]?.op === 'string') {
+      const operation = ops[0].op
+      if (/^(add_object|update_object|move_objects|delete_objects|add_stroke|erase_strokes|reorder_objects|connect|add_card)$/.test(operation)) {
+        return humanize(operation)
+      }
+    }
+  }
+  return humanize(name.slice(6).replace(/^get_/, 'read_'))
 }
 
-/** Resolves a tool's short display label without parsing JSON arguments except for ACP search/fetch titles. */
-function toolLabel(toolName: string, args = ''): string {
-  const name = toolName.trim() || 'tool'
-  const mcp = mcpParts(name)
-  if (mcp) return mcp[0] + ' · ' + mcp[1]
-  if (/^(search|fetch)$/i.test(name) && args) {
-    const title = text(parse(args).title).trim()
-    if (/\b(web|google|internet|online)\b/i.test(title)) return 'Web search'
-  }
-  for (const [pattern, label] of rules) {
-    if (pattern.test(name)) return label
-  }
-  if (name === 'other' || name === 'tool') return 'Tool'
-  return name
+function humanize(name: string) {
+  return name.charAt(0).toUpperCase() + name.slice(1).replaceAll('_', ' ')
 }
 
-function callName(call: CallActivity): string {
-  return call.kind === 'tool' ? toolLabel(call.toolName, call.arguments) : call.toolName
-}
-
-export function summarizeToolGroup(calls: readonly CallActivity[]): ToolGroupSummary {
-  const running = calls.filter(call => call.status === 'Running')
-  const failedCount = calls.filter(call => call.status === 'Failed').length
-  const active = running.at(-1)
-  return {
-    count: calls.length,
-    label: `${calls.length} tool calls`,
-    status: active ? 'Running' : failedCount ? 'Failed' : 'Done',
-    failedCount,
-    runningCount: running.length,
-    detail: active ? callName(active) : [...new Set(calls.map(callName))].join(', '),
-  }
+export function summarizeToolGroup(calls: readonly CallActivity[]) {
+  const failed = calls.filter(call => call.status === 'Failed')
+  const running = calls.filter(call => call.status === 'Running').length
+  return { count: calls.length, running, failed }
 }

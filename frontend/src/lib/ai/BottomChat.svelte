@@ -31,6 +31,7 @@
   import { providers, type HarnessId } from './providers'
   import QueuedMessages from './QueuedMessages.svelte'
   import ScheduledFollowup from './ScheduledFollowup.svelte'
+  import { delegationFor } from './toolActivity'
   import RunActivity from './RunActivity.svelte'
   import SubagentInspector from './SubagentInspector.svelte'
   import SubagentToggle from './SubagentToggle.svelte'
@@ -141,6 +142,13 @@
   const inspected = $derived.by(() => {
     const task = chatThreads.inspected
     return task && task.parentThreadId === threadId ? task : undefined
+  })
+  const delegation = $derived.by(() => {
+    if (!inspected) return
+    const { parentRunId, taskId } = inspected
+    const activity = shownRun?.id === parentRunId ? shownRun.activity
+      : entries.find(entry => entry.role === 'assistant' && entry.runId === parentRunId)?.activity
+    return delegationFor(activity ?? [], tasksByRun.get(parentRunId) ?? [], taskId)
   })
   const scopeLabel = $derived(studio.folder?.name || studio.project?.name || '')
   const placeholder = $derived(scope.projectId ? 'Ask about this project…' : 'Ask a question…')
@@ -368,7 +376,7 @@
   const frame = frameTask(() => {
     stream.flush()
     void tick().then(() => {
-      if (timeline && follow) timeline.scrollTop = timeline.scrollHeight
+      if (timeline && follow && !inspected) timeline.scrollTop = timeline.scrollHeight
     })
   })
   const stream = streamText(text => { liveText = text }, frame.request)
@@ -385,7 +393,7 @@
   })
   $effect(() => {
     void [key, threadId, thread?.schedule?.id, entries.length, liveText, shownRun?.activity.length, shownRun?.settled, open, inspected]
-    if (open && follow) frame.request()
+    if (open && follow && !inspected) frame.request()
   })
   onDestroy(frame.cancel)
 
@@ -505,10 +513,15 @@
     if (timeline) timeline.scrollTop += timeline.scrollHeight - before
   }
 
-  function closeInspector() {
+  async function closeInspector() {
+    const taskId = inspected?.taskId
     chatThreads.closeInspector()
-    follow = true
-    void focusComposer()
+    await tick()
+    const row = taskId && timeline?.querySelector<HTMLButtonElement>(`[data-subagent="${CSS.escape(taskId)}"]`)
+    if (row) {
+      row.focus({ preventScroll: true })
+      row.scrollIntoView({ block: 'nearest' })
+    } else await focusComposer()
   }
 
   function attach(action: (thread: Composer) => Promise<void>) {
@@ -770,7 +783,7 @@
   }
 
   function windowKeydown(event: KeyboardEvent) {
-    if (!open || event.isComposing || event.altKey || event.shiftKey) return
+    if (!open || inspected || event.isComposing || event.altKey || event.shiftKey) return
     if ((event.metaKey || event.ctrlKey) && event.key === '/') {
       event.preventDefault()
       if (!event.repeat) modelPickerRef?.toggle()
@@ -828,8 +841,9 @@
   <!-- Chat stays mounted while a panel shows, keeping turns, streams and drafts alive. -->
   <div class="chat-view" hidden={!open} inert={!open}>
   {#if inspected}
-    <SubagentInspector task={inspected} onback={closeInspector} />
-  {:else}
+    <SubagentInspector task={inspected} parentTitle={thread?.title?.trim() || 'New chat'} {delegation} onback={closeInspector} />
+  {/if}
+  <div class="chat-view" hidden={!!inspected} inert={!!inspected}>
   <header class="chat-header">
     <div class="heading">
       <h2>Chat</h2>
@@ -1058,7 +1072,7 @@
       </div>
     </form>
   {/key}
-  {/if}
+  </div>
   </div>
 </section>
 

@@ -1,21 +1,50 @@
 <script lang="ts">
-  import { ArrowLeft, Ban, Check, CircleX, Clock, Loader } from '@lucide/svelte'
+  import { ArrowLeft, Ban, Bot, Check, ChevronRight, CircleX, ClipboardCheck, Clock, Image, Loader, LockKeyhole, Search, Square, Workflow } from '@lucide/svelte'
   import { onDestroy, tick } from 'svelte'
   import type { Subagent } from '../api/chat'
   import { errorMessage } from '../api/errors'
-  import { deliveryLabel, subagentCard, type SubagentStatusIcon } from '../chat/subagentState'
+  import { deliveryLabel, subagentCard, type SubagentRoleIcon, type SubagentStatusIcon } from '../chat/subagentState'
   import ProviderIcon from '../components/ProviderIcon.svelte'
   import MarkdownContent from '../MarkdownContent.svelte'
   import { assistant } from '../stores/assistant.svelte'
   import { chatThreads, modelLabel } from '../stores/chatThreads.svelte'
   import { frameTask, streamText } from './frames'
+  import MCPActivity from './MCPActivity.svelte'
+  import type { CallActivity } from './toolActivity'
+  import SubagentTime from './SubagentTime.svelte'
   import RunActivity from './RunActivity.svelte'
 
   /** A sub-agent's own thread, read-only, shown in the chat sidebar in place of the chat. */
-  let { task, onback }: { task: Subagent; onback: () => void } = $props()
+  let { task, parentTitle, delegation, onback }: {
+    task: Subagent
+    parentTitle: string
+    delegation?: CallActivity
+    onback: () => void
+  } = $props()
+  let showDelegation = $state(false)
+  let confirming = $state(false)
+  let cancelButton = $state<HTMLButtonElement>()
+  let keepButton = $state<HTMLButtonElement>()
+
+  async function confirmCancel(show: boolean) {
+    confirming = show
+    await tick()
+    const target = show ? keepButton : cancelButton ?? back
+    target?.focus()
+  }
+
+  function keydown(event: KeyboardEvent) {
+    if (event.key !== 'Escape' || event.isComposing || event.defaultPrevented) return
+    event.preventDefault()
+    event.stopPropagation()
+    if (confirming) void confirmCancel(false)
+    else onback()
+  }
 
   const statusIcons: Record<SubagentStatusIcon, typeof Check> = { clock: Clock, loader: Loader, check: Check, 'circle-x': CircleX, ban: Ban }
+  const roleIcons: Record<SubagentRoleIcon, typeof Bot> = { bot: Bot, search: Search, 'clipboard-check': ClipboardCheck, image: Image }
   const card = $derived(subagentCard(task))
+  const RoleIcon = $derived(roleIcons[card.roleIcon])
   const StatusIcon = $derived(statusIcons[card.statusIcon])
   const model = $derived(modelLabel(card.harness, card.model))
   const thread = $derived(task.childThreadId ? chatThreads.messages[task.childThreadId] : undefined)
@@ -75,21 +104,26 @@
       failure = errorMessage(cause)
     } finally {
       cancelling = false
+      void confirmCancel(false)
     }
   }
 </script>
 
-<div class="inspector" data-subagent-thread>
+<!-- svelte-ignore a11y_no_noninteractive_element_interactions (Escape bubbles from all controls in this thread.) -->
+<div class="inspector" data-subagent-thread role="region" aria-label="Sub-agent" onkeydown={keydown}>
   <header class="chat-header">
-    <button bind:this={back} type="button" class="ghost sm back" title="Back to the chat that started this task" onclick={onback}>
-      <ArrowLeft size={14} strokeWidth={2} aria-hidden="true" /> Back to chat
-    </button>
-    <div class="target" title={model + ' · ' + card.statusLabel}>
-      <span class="provider" aria-hidden="true"><ProviderIcon provider={card.harness} size={15} /></span>
-      <span class="model" dir="auto">{model}</span>
-      <span class="status {card.tone}" class:live={card.statusIcon === 'loader'}>
-        <StatusIcon size={11} strokeWidth={2.4} aria-hidden="true" />{card.statusLabel}
+    <button bind:this={back} type="button" class="ghost back" title="Back to {parentTitle}" aria-label="Back to {parentTitle}" onclick={onback}>
+      <ArrowLeft size={16} aria-hidden="true" />
+      <span class="titles">
+        <strong dir="auto">{card.title}</strong>
+        <span class="parent">Sub-agent of <bdi dir="auto">{parentTitle}</bdi></span>
       </span>
+    </button>
+    <div class="target">
+      <span class="status {card.tone}" class:live={card.statusIcon === 'loader'}>
+        <StatusIcon size={12} strokeWidth={2.2} aria-hidden="true" />{card.statusLabel}
+      </span>
+      <SubagentTime {task} />
     </div>
   </header>
 
@@ -98,10 +132,19 @@
     onscroll={() => { if (scroller) follow = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 48 }}>
     <div class="column">
       <section class="task" aria-label="Task">
-        <h3 dir="auto">{card.title}</h3>
-        <p class="kind">{card.roleLabel} sub-agent task</p>
+        {#if delegation}
+          <button type="button" class="ghost delegation" aria-expanded={showDelegation} onclick={() => showDelegation = !showDelegation}>
+            <Workflow size={13} aria-hidden="true" />Delegation<ChevronRight size={12} aria-hidden="true" />
+          </button>
+          {#if showDelegation}<MCPActivity call={delegation} />{/if}
+        {/if}
         <p class="prompt" dir="auto" data-selectable>{task.task}</p>
       </section>
+      <div class="identity">
+        <ProviderIcon provider={card.harness} size={16} />
+        <span class="model" dir="auto">{model}</span>
+        <span class="role"><RoleIcon size={12} aria-hidden="true" />{card.roleLabel}</span>
+      </div>
 
       {#if thread?.nextCursor}
         <button type="button" class="ghost sm earlier" disabled={thread.loadingOlder} onclick={() => void earlier()}>Load earlier</button>
@@ -130,6 +173,8 @@
           <p class="note">Loading the thread…</p>
         {:else if card.live}
           <p class="note">{card.status === 'queued' ? 'Waiting to start.' : 'Working. Nothing to show yet.'}</p>
+        {:else if card.status === 'cancelled'}
+          <p class="note">Task cancelled.</p>
         {:else if task.summary}
           <article class="reply-block" aria-label="Sub-agent result">
             <div class="reply"><MarkdownContent text={task.summary} /></div>
@@ -145,9 +190,17 @@
 
   <footer class="foot" lang="en" dir="ltr">
     {#if failure}<p class="error" role="alert" dir="auto" data-selectable>{failure}</p>{/if}
-    <span class="note">{card.live ? 'Read-only. The chat continues when this task finishes.' : delivery || 'Read-only.'}</span>
-    {#if card.canCancel}
-      <button type="button" class="sm" title="Cancel this sub-agent task" disabled={cancelling} onclick={() => void cancel()}>Cancel task</button>
+    {#if confirming && card.canCancel}
+      <span>Cancel task?</span>
+      <button bind:this={keepButton} type="button" class="sm" disabled={cancelling} onclick={() => void confirmCancel(false)}>Keep task</button>
+      <button type="button" class="sm stop" disabled={cancelling} onclick={() => void cancel()}>Cancel task</button>
+    {:else}
+      <span class="note"><LockKeyhole size={12} aria-hidden="true" />Read-only thread{delivery ? ' · ' + delivery : ''}</span>
+      {#if card.canCancel}
+        <button bind:this={cancelButton} type="button" class="sm" onclick={() => void confirmCancel(true)}>
+          <Square size={11} aria-hidden="true" />Cancel task
+        </button>
+      {/if}
     {/if}
   </footer>
 </div>
@@ -156,8 +209,9 @@
   /* Fills the sidebar's three rows in place of the chat's header, timeline and composer. */
   .inspector {
     grid-row: 1 / -1;
+    grid-template-columns: minmax(0, 1fr);
     display: grid;
-    grid-template-rows: var(--h-workspace-header) minmax(0, 1fr) auto;
+    grid-template-rows: auto minmax(0, 1fr) auto;
     min-block-size: 0;
     min-inline-size: 0;
   }
@@ -171,28 +225,20 @@
     background: var(--chrome);
     border-block-end: 1px solid var(--line);
   }
-  .back { flex: none; gap: 5px; padding-inline: 8px 10px; color: var(--muted); }
-  .back:hover:not(:disabled) { color: var(--ink); }
-  .target { display: flex; align-items: center; gap: 7px; min-inline-size: 0; color: var(--muted); font-size: var(--fs-12); }
-  .provider { display: inline-grid; place-items: center; flex: none; }
-  .model { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
-  .status {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    flex: none;
-    block-size: 20px;
-    padding-inline: 5px 6px;
-    border-radius: var(--r-chip);
-    background: var(--pill);
-    color: var(--muted);
-    font-size: var(--fs-11);
-    font-weight: 500;
-  }
-  .status.working { background: var(--accent-tint); color: var(--accent); }
-  .status.success { background: var(--success-tint); color: var(--success); }
-  .status.danger { background: var(--danger-tint); color: var(--danger); }
-  .status.live :global(svg) { animation: inspector-spin 1.1s linear infinite; }
+  .back { justify-content: start; min-inline-size: 0; gap: 8px; padding: 8px 4px; }
+  .titles { display: grid; text-align: start; min-inline-size: 0; gap: 2px; }
+  strong, .parent, .model { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  strong { font-size: 14px; font-weight: 600; }
+  .parent { color: var(--muted); font-size: 11.5px; font-weight: 400; }
+  .parent bdi { color: var(--accent); }
+  .back:hover bdi { text-decoration: underline; }
+  .target { display: grid; justify-items: end; flex: none; }
+  .identity { display: flex; align-items: center; gap: 7px; font-size: 12px; min-inline-size: 0; }
+  .model { font-weight: 600; }
+  .role { display: flex; align-items: center; gap: 4px; padding-inline-start: 7px; border-inline-start: 1px solid var(--bezel); color: var(--muted); }
+  .status { display: flex; align-items: center; gap: 4px; color: var(--muted); font-size: 11.5px; }
+  .status.danger { color: var(--danger); }
+  .status.live :global(svg) { color: var(--ai-teal); animation: inspector-spin 1.1s linear infinite; }
 
   .scroller {
     min-block-size: 0;
@@ -209,25 +255,28 @@
     margin-inline: auto;
     padding-block: 16px 24px;
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     align-content: start;
     gap: 16px;
     min-inline-size: 0;
     overflow-wrap: anywhere;
   }
-  .task {
-    display: grid;
-    gap: 3px;
-    padding: 12px 14px;
-    border-radius: var(--r-card);
-    background: var(--paper);
-    box-shadow: var(--raise-1);
+  .task { display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; }
+  .delegation { justify-self: end; color: var(--muted); font-size: 11.5px; padding: 2px 4px; min-block-size: 24px; }
+  .delegation[aria-expanded=true] :global(svg:last-child) { transform: rotate(90deg); }
+  .prompt {
+    justify-self: end;
+    max-inline-size: 85%;
+    margin: 0;
+    padding: 8px 14px;
+    border-radius: 14px 14px 4px 14px;
+    background: color-mix(in srgb, var(--accent-solid) 10%, var(--surface));
+    box-shadow: inset 0 0 0 1px var(--line);
+    white-space: pre-wrap;
+    font-size: 14.5px;
+    line-height: 1.55;
   }
-  .task .prompt { padding-block-start: 8px; border-block-start: 1px solid var(--line); }
-  h3 { margin: 0; font-size: var(--fs-control); font-weight: 600; line-height: 1.4; }
-  h3:dir(rtl), .prompt:dir(rtl) { font-family: var(--writing-font); }
-  .kind { margin: 0; color: var(--muted); font-size: var(--fs-12); }
-  .prompt { -webkit-user-select: text; user-select: text; margin: 4px 0 0; white-space: pre-wrap; color: var(--ink); font-size: 14px; line-height: 1.55; }
-  .prompt.follow-up { margin: 0; padding: 8px 12px; border-radius: 10px; background: var(--pill); }
+  .prompt:dir(rtl) { font-family: var(--writing-font); }
   .earlier { justify-self: center; color: var(--muted); }
   .reply-block { display: grid; gap: 8px; min-inline-size: 0; }
   .reply :global(.markdown-content) { font-size: 14.5px; line-height: 1.6; color: var(--ink); }
@@ -244,13 +293,16 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
+    font-size: 12px;
     flex-wrap: wrap;
     gap: 8px;
     min-block-size: 44px;
     padding: 8px 12px 0 16px;
     border-block-start: 1px solid var(--line);
   }
-  .foot .note { flex: 1 1 140px; }
+  .foot .note { flex: 1 1 120px; display: flex; align-items: center; gap: 6px; }
+  .foot button { font-size: 12px; padding-inline: 8px; }
+  .foot .stop { background: var(--danger-tint); color: var(--danger); }
   .foot .error { flex: 1 1 100%; }
   @keyframes inspector-spin { to { transform: rotate(360deg); } }
   @media (prefers-reduced-motion: reduce) {

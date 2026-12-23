@@ -55,7 +55,7 @@ test('user titles, messages and tasks take their own direction', () => {
   autoDirection('ChatHistory', "target.thread.title.trim() || 'this chat'")
   autoDirection('ChatHistory', 'documentLabel(thread)')
   autoDirection('SubagentCard', 'card.title')
-  autoDirection('SubagentCard', 'card.detail')
+  autoDirection('SubagentInspector', 'parentTitle')
   autoDirection('SubagentInspector', 'card.title')
   autoDirection('SubagentInspector', 'task.task')
   autoDirection('SubagentInspector', 'entry.text')

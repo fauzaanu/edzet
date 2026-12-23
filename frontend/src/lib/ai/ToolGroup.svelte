@@ -1,100 +1,122 @@
 <script lang="ts">
-  import { Check, ChevronRight, LoaderCircle, Wrench, X } from '@lucide/svelte'
+  import { Check, ChevronRight, CircleX, LoaderCircle, Wrench } from '@lucide/svelte'
   import MCPActivity from './MCPActivity.svelte'
-  import { summarizeToolGroup, type CallActivity } from './toolActivity'
+  import { actionLabel, summarizeToolGroup, type CallActivity } from './toolActivity'
 
-  /** A burst of tool calls as one row, collapsed until asked for. */
-  let { calls }: { calls: CallActivity[] } = $props()
-
+  let { calls, divider = false }: { calls: CallActivity[]; divider?: boolean } = $props()
   const summary = $derived(summarizeToolGroup(calls))
-
   const id = $props.id()
   let open = $state(false)
+  let selected = $state<number>()
+  const current = $derived(selected === undefined ? undefined : calls[selected])
+  const label = $derived(`${summary.count} tool call${summary.count === 1 ? '' : 's'}`)
+  const labels = $derived(open ? calls.map(actionLabel) : [])
+  let flow = $state<HTMLDivElement>()
+  let connectors = $state('')
+
+  // Read flex positions after layout. A wrap returns to the start of the next line.
+  $effect(() => {
+    const node = flow
+    if (!node || !labels.length) return
+    const steps = Array.from(node.querySelectorAll('button'))
+    function draw() {
+      const paths: string[] = []
+      for (let i = 1; i < steps.length; i++) {
+        const prev = steps[i - 1], next = steps[i]
+        const x = prev.offsetLeft + prev.offsetWidth + 2
+        const y = prev.offsetTop + prev.offsetHeight / 2
+        const end = next.offsetTop + next.offsetHeight / 2
+        if (end === y) paths.push(`M${x} ${y}h10m-3 -3l3 3-3 3`)
+        else {
+          const r = (end - y) / 4
+          paths.push(`M${x} ${y}h3a${r} ${r} 0 0 1 0 ${2 * r}H${r + 1}a${r} ${r} 0 0 0 0 ${2 * r}H13m-3 -3l3 3-3 3`)
+        }
+      }
+      connectors = paths.join(' ')
+    }
+    const observer = new ResizeObserver(draw)
+    observer.observe(node)
+    for (const step of steps) observer.observe(step)
+    return () => observer.disconnect()
+  })
+
+  function showFailure() {
+    const index = current ? summary.failed.indexOf(current) : -1
+    if (index === 0 && summary.failed.length === 1) selected = undefined
+    else selected = calls.indexOf(summary.failed[(index + 1) % summary.failed.length])
+    open = true
+  }
 </script>
 
-<div class="group" class:open>
-  <button type="button" class="pill-row" aria-expanded={open} aria-controls={id}
-    title="{open ? 'Hide' : 'Show'} {summary.label}" onclick={() => open = !open}>
-    <Wrench size={14} strokeWidth={1.8} aria-hidden="true" />
-    <span class="label">{summary.label}</span>
-    <span class="detail" dir="auto">{summary.detail}</span>
-    {#if summary.status === 'Running'}
-      <span class="status running"><LoaderCircle size={11} strokeWidth={2.4} class="spin" aria-hidden="true" />Running</span>
-    {:else if summary.status === 'Failed'}
-      <span class="status failed"><X size={11} strokeWidth={2.6} aria-hidden="true" />{summary.failedCount < summary.count
-        ? `${summary.failedCount} failed` : 'Failed'}</span>
-    {:else}
-      <span class="status done"><Check size={11} strokeWidth={2.8} aria-hidden="true" />Done</span>
-    {/if}
-    <span class="chevron" aria-hidden="true"><ChevronRight size={12} strokeWidth={2} /></span>
+<div class="controls" class:divider>
+  <button type="button" class="tools" aria-expanded={open} aria-controls={id}
+    title="{open ? 'Hide' : 'Show'} {label}" aria-label="{label}{summary.running ? ', ' + summary.running + ' running' : ''}"
+    onclick={() => { open = !open; selected = undefined }}>
+    <Wrench size={14} aria-hidden="true" /><span class="badge">{summary.count}</span>
+    {#if summary.running}<LoaderCircle size={13} class="spin" aria-hidden="true" />{/if}
+    <ChevronRight class="chevron" size={12} aria-hidden="true" />
   </button>
-  <div {id} class="calls" hidden={!open}>
-    {#if open}
-      {#each calls as call}<MCPActivity {call} />{/each}
+  {#if summary.failed.length}
+    <button type="button" class="failure" aria-controls={id} aria-pressed={current?.status === 'Failed'}
+      title="Inspect {summary.failed.length} failed {summary.failed.length === 1 ? 'call' : 'calls'}"
+      aria-label="Inspect {summary.failed.length} failed {summary.failed.length === 1 ? 'call' : 'calls'}" onclick={showFailure}>
+      <CircleX size={13} aria-hidden="true" /><span class="badge">{summary.failed.length}</span>
+    </button>
+  {/if}
+</div>
+<div {id} class="calls" hidden={!open}>
+  {#if open}
+    <div class="flow" bind:this={flow}>
+      {#each calls as call, index}
+        {@const label = labels[index]}
+        <button type="button" class="step" class:failed={call.status === 'Failed'} class:running={call.status === 'Running'}
+          title="{label} · {call.toolName} · {call.status}" aria-label="{index + 1} of {calls.length} · {label} · {call.status}"
+          aria-expanded={index === selected} onclick={() => selected = index === selected ? undefined : index}>
+          {#if call.status === 'Running'}<LoaderCircle class="spin" size={13} aria-hidden="true" />
+          {:else if call.status === 'Failed'}<CircleX size={13} aria-hidden="true" />
+          {:else}<Check size={13} aria-hidden="true" />{/if}
+          <bdi dir="auto">{label}</bdi>
+        </button>
+      {/each}
+      <svg aria-hidden="true"><path d={connectors} /></svg>
+    </div>
+    {#if current}
+      {#key selected}<MCPActivity call={current} />{/key}
     {/if}
-  </div>
+  {/if}
 </div>
 
 <style>
-  .group { display: grid; justify-items: start; gap: 4px; inline-size: fit-content; max-inline-size: 100%; min-inline-size: 0; }
-  .group.open { inline-size: min(100%, 560px); }
-  .pill-row {
-    max-inline-size: 100%;
-    min-inline-size: 0;
-    min-block-size: 28px;
-    justify-content: flex-start;
-    gap: 7px;
-    padding: 0 6px 0 9px;
-    border-radius: 8px;
-    background: var(--surface);
-    color: var(--muted);
-    transition: background-color 120ms var(--ease);
-  }
-  .pill-row:hover { background: var(--hover); color: var(--ink); }
-  .label { flex: none; color: var(--ink); font-size: 12px; font-weight: 500; }
-  .detail {
-    min-inline-size: 0;
-    max-inline-size: 22rem;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+  .controls { display: flex; align-items: center; gap: 2px; }
+  .divider::before { content: ''; block-size: 13px; inline-size: 1px; margin-inline: 4px 6px; background: var(--bezel); }
+  button {
+    min-block-size: 26px;
+    gap: 4px;
+    padding: 2px 5px;
+    background: transparent;
     color: var(--muted);
     font-size: 12px;
-    unicode-bidi: plaintext;
+    border: 0;
+    border-radius: var(--r-chip);
   }
-  .status {
-    display: inline-flex;
-    align-items: center;
-    gap: 3px;
-    flex: none;
-    block-size: 18px;
-    padding-inline: 5px 6px;
-    margin-inline-start: 4px;
-    border-radius: 5px;
-    font-size: 11px;
-    font-weight: 500;
-  }
-  .status.running { background: var(--accent-tint); color: var(--accent); }
-  .status.done { background: var(--success-tint); color: var(--success); }
-  .status.failed { background: var(--danger-tint); color: var(--danger); }
-  .chevron { display: inline-flex; flex: none; color: var(--quiet); transition: transform 160ms var(--ease); }
-  .open > .pill-row .chevron { transform: rotate(90deg); }
-  .status :global(.spin) { animation: group-spin .8s linear infinite; }
-  .calls {
-    display: grid;
-    justify-items: start;
-    gap: 4px;
-    justify-self: stretch;
-    min-inline-size: 0;
-    margin-inline-start: 15px;
-    padding-inline-start: 8px;
-    border-inline-start: 1px solid var(--line);
-  }
-  .calls[hidden] { display: none; }
-  .calls > :global(*) { max-inline-size: 100%; }
-  @keyframes group-spin { to { transform: rotate(360deg); } }
-  @media (prefers-reduced-motion: reduce) {
-    .status :global(.spin) { animation: none; }
-    .chevron, .pill-row { transition: none; }
+  .badge { min-inline-size: 17px; padding-inline: 4px; line-height: 17px; font-size: 11px; font-weight: 600; color: var(--ink); background: var(--pressed); border-radius: 5px; }
+  .failure, .failed { color: var(--danger); }
+  .failure .badge, .failed, .failure[aria-pressed=true] { background: var(--danger-tint); color: var(--danger); }
+  .tools :global(.chevron) { color: var(--quiet); }
+  .tools[aria-expanded=true] :global(.chevron) { transform: rotate(90deg); }
+  .calls { flex: 1 0 100%; min-inline-size: 0; order: 2; container-type: inline-size; }
+  .flow { position: relative; display: flex; flex-wrap: wrap; gap: 8px 0; padding: 5px 0 5px 16px; }
+  .flow > svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; fill: none; stroke: var(--quiet); stroke-linecap: round; stroke-linejoin: round; opacity: .75; }
+  .step { flex: none; min-inline-size: 0; max-inline-size: calc(100% - 17px); min-block-size: 24px; padding: 2px 4px; margin-inline-end: 17px; font-weight: 400; }
+  .step:last-of-type { margin-inline-end: 0; max-inline-size: 100%; }
+  .step bdi { overflow: hidden; text-overflow: ellipsis; }
+  .step[aria-expanded=true] { background: var(--selection); color: var(--accent); }
+  .failed[aria-expanded=true] { background: color-mix(in srgb, var(--danger) 19%, transparent); color: var(--danger); }
+  .running { color: var(--ink); font-weight: 500; }
+  button :global(.spin) { color: var(--ai-teal); animation: activity-spin 1s linear infinite; }
+  @keyframes activity-spin { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { button :global(.spin) { animation: none; } }
+  @container (max-width: 340px) {
+    .step { font-size: 11.5px; gap: 3px; padding-inline: 2px; margin-inline-end: 15px; }
   }
 </style>
