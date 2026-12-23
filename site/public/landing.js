@@ -24,33 +24,69 @@ if (!platform) {
   }
 }
 
-// Without scripting, each filename jumps to the corresponding workspace tool.
-const project = document.querySelector('.project')
-const preview = project.querySelector('.shot')
-const brief = preview.querySelector('img').cloneNode()
-const excerpt = project.querySelector('pre')
-const samples = {
-  'hero-studio': excerpt.textContent,
-  sheets: '## Forecast\n\nA1\tRevenue\nB1\t1200000',
-  slides: '# Q4 Stakeholder Review\n\n---\n\n## Revenue & costs',
-  design: '---\nedzet: 1\nkind: design\ntitle: Annual Summit\n---',
-  canvas: '---\nedzet: 1\nkind: canvas\ntitle: Q4 Launch\n---',
-  browser: '---\nedzet: 1\nkind: browser\ntitle: Market research\n---'
-}
-for (const file of project.querySelectorAll('[data-preview]')) {
-  file.addEventListener('click', event => {
-    if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.button !== 0) return
-    event.preventDefault()
-    if (file.hasAttribute('aria-current')) return
-    project.querySelector('[aria-current]').removeAttribute('aria-current')
-    file.setAttribute('aria-current', 'true')
-    const key = file.dataset.preview
-    excerpt.textContent = samples[key]
-    const image = key === 'hero-studio' ? brief : document.querySelector(file.hash + ' img')
-    const next = image.cloneNode()
-    next.loading = 'eager'
-    preview.replaceChildren(next)
-  })
+// Measure the stationary wrapper so the tilt never feeds back into scroll progress.
+const demo = document.querySelector('.demo-wrap')
+if (demo) {
+  const project = demo.querySelector('.project')
+  const motion = matchMedia('(prefers-reduced-motion: no-preference)')
+  let distance, progress, target, frame, previous
+
+  function scrollProgress() {
+    return Math.min(1, Math.max(0, window.scrollY / distance))
+  }
+
+  function paintTilt() {
+    const eased = progress * progress * (3 - 2 * progress)
+    project.style.setProperty('--tilt-progress', eased)
+  }
+
+  function glide(now) {
+    const dt = Math.max(0, now - previous)
+    previous = now
+    progress += (target - progress) * (1 - Math.exp(-dt / 72))
+    if (Math.abs(target - progress) < .001) progress = target
+    paintTilt()
+    frame = progress === target ? null : requestAnimationFrame(glide)
+  }
+
+  function trackScroll() {
+    target = scrollProgress()
+    if (frame == null && progress !== target) {
+      previous = performance.now()
+      frame = requestAnimationFrame(glide)
+    }
+  }
+
+  function measureTilt() {
+    const rect = demo.getBoundingClientRect()
+    distance = Math.max(120, window.scrollY + rect.top + (rect.height - window.innerHeight) / 2)
+  }
+
+  function resizeTilt() {
+    if (!motion.matches) return
+    measureTilt()
+    trackScroll()
+  }
+
+  function syncTilt() {
+    cancelAnimationFrame(frame)
+    frame = null
+    window.removeEventListener('scroll', trackScroll)
+    if (!motion.matches) {
+      project.style.removeProperty('--tilt-progress')
+      return
+    }
+    measureTilt()
+    progress = scrollProgress()
+    paintTilt()
+    window.addEventListener('scroll', trackScroll, { passive: true })
+  }
+
+  motion.addEventListener('change', syncTilt)
+  window.addEventListener('resize', resizeTilt)
+  window.addEventListener('pageshow', syncTilt)
+  document.fonts.ready.then(resizeTilt)
+  syncTilt()
 }
 
 // Show the footer as a persistent bottom bar once the user scrolls past the hero section.

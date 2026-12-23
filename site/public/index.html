@@ -24,6 +24,7 @@
   <link rel="preload" href="/fonts/geist-latin-wght.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/fonts/instrument-serif-latin-400.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/style.css">
+  <script src="/hero-demo.js" defer></script>
   <script src="/landing.js" defer></script>
   <script src="/screenshots.js" defer></script>
   <script src="/sunlight.js" defer></script>
@@ -38,6 +39,8 @@
       <symbol id="i-design" viewBox="0 0 24 24"><path d="M3 3l13 3 3 8-5 5-8-3zM3 3l7 7M13 20l7-7 2 2-7 7z"/><circle cx="11.5" cy="11.5" r="2"/></symbol>
       <symbol id="i-board" viewBox="0 0 24 24"><path d="M9 5h6M19 9v6M5 9v10h10"/><rect x="2" y="2" width="7" height="7" rx="1"/><rect x="15" y="2" width="7" height="7" rx="1"/><rect x="15" y="15" width="7" height="7" rx="1"/></symbol>
       <symbol id="i-web" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><ellipse cx="12" cy="12" rx="4" ry="10"/><path d="M2 12h20"/></symbol>
+      <symbol id="i-notebook" viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 3v18M12 9l2 2-2 2M15 13h2"/></symbol>
+      <symbol id="i-plugin" viewBox="0 0 24 24"><path d="M12 2v4M8 6h8v4a4 4 0 0 1-8 0zM12 14v7M9 18h6"/></symbol>
       <symbol id="i-claude" viewBox="0 0 24 24"><path d="M4.709 15.955l4.72-2.647.08-.23-.08-.128H9.2l-.79-.048-2.698-.073-2.339-.097-2.266-.122-.571-.121L0 11.784l.055-.352.48-.321.686.06 1.52.103 2.278.158 1.652.097 2.449.255h.389l.055-.157-.134-.098-.103-.097-2.358-1.596-2.552-1.688-1.336-.972-.724-.491-.364-.462-.158-1.008.656-.722.881.06.225.061.893.686 1.908 1.476 2.491 1.833.365.304.145-.103.019-.073-.164-.274-1.355-2.446-1.446-2.49-.644-1.032-.17-.619a2.97 2.97 0 01-.104-.729L6.283.134 6.696 0l.996.134.42.364.62 1.414 1.002 2.229 1.555 3.03.456.898.243.832.091.255h.158V9.01l.128-1.706.237-2.095.23-2.695.08-.76.376-.91.747-.492.584.28.48.685-.067.444-.286 1.851-.559 2.903-.364 1.942h.212l.243-.242.985-1.306 1.652-2.064.73-.82.85-.904.547-.431h1.033l.76 1.129-.34 1.166-1.064 1.347-.881 1.142-1.264 1.7-.79 1.36.073.11.188-.02 2.856-.606 1.543-.28 1.841-.315.833.388.091.395-.328.807-1.969.486-2.309.462-3.439.813-.042.03.049.061 1.549.146.662.036h1.622l3.02.225.79.522.474.638-.079.485-1.215.62-1.64-.389-3.829-.91-1.312-.329h-.182v.11l1.093 1.068 2.006 1.81 2.509 2.33.127.578-.322.455-.34-.049-2.205-1.657-.851-.747-1.926-1.62h-.128v.17l.444.649 2.345 3.521.122 1.08-.17.353-.608.213-.668-.122-1.374-1.925-1.415-2.167-1.143-1.943-.14.08-.674 7.254-.316.37-.729.28-.607-.461-.322-.747.322-1.476.389-1.924.315-1.53.286-1.9.17-.632-.012-.042-.14.018-1.434 1.967-2.18 2.945-1.726 1.845-.414.164-.717-.37.067-.662.401-.589 2.388-3.036 1.44-1.882.93-1.086-.006-.158h-.055L4.132 18.56l-1.13.146-.487-.456.061-.746.231-.243 1.908-1.312-.006.006z" fill="#D97757" fill-rule="nonzero"></path></symbol>
       <symbol id="i-codex" viewBox="0 0 24 24" fill="currentColor" fill-rule="evenodd"><path d="M9.205 8.658v-2.26c0-.19.072-.333.238-.428l4.543-2.616c.619-.357 1.356-.523 2.117-.523 2.854 0 4.662 2.212 4.662 4.566 0 .167 0 .357-.024.547l-4.71-2.759a.797.797 0 00-.856 0l-5.97 3.473zm10.609 8.8V12.06c0-.333-.143-.57-.429-.737l-5.97-3.473 1.95-1.118a.433.433 0 01.476 0l4.543 2.617c1.309.76 2.189 2.378 2.189 3.948 0 1.808-1.07 3.473-2.76 4.163zM7.802 12.703l-1.95-1.142c-.167-.095-.239-.238-.239-.428V5.899c0-2.545 1.95-4.472 4.591-4.472 1 0 1.927.333 2.712.928L8.23 5.067c-.285.166-.428.404-.428.737v6.898zM12 15.128l-2.795-1.57v-3.33L12 8.658l2.795 1.57v3.33L12 15.128zm1.796 7.23c-1 0-1.927-.332-2.712-.927l4.686-2.712c.285-.166.428-.404.428-.737v-6.898l1.974 1.142c.167.095.238.238.238.428v5.233c0 2.545-1.974 4.472-4.614 4.472zm-5.637-5.303l-4.544-2.617c-1.308-.761-2.188-2.378-2.188-3.948A4.482 4.482 0 014.21 6.327v5.423c0 .333.143.571.428.738l5.947 3.449-1.95 1.118a.432.432 0 01-.476 0zm-.262 3.9c-2.688 0-4.662-2.021-4.662-4.519 0-.19.024-.38.047-.57l4.686 2.71c.286.167.571.167.856 0l5.97-3.448v2.26c0 .19-.07.333-.237.428l-4.543 2.616c-.619.357-1.356.523-2.117.523zm5.899 2.83a5.947 5.947 0 005.827-4.756C22.287 18.339 24 15.84 24 13.296c0-1.665-.713-3.282-1.998-4.448.119-.5.19-.999.19-1.498 0-3.401-2.759-5.947-5.946-5.947-.642 0-1.26.095-1.88.31A5.962 5.962 0 0010.205 0a5.947 5.947 0 00-5.827 4.757C1.713 5.447 0 7.945 0 10.49c0 1.666.713 3.283 1.998 4.448-.119.5-.19 1-.19 1.499 0 3.401 2.759 5.946 5.946 5.946.642 0 1.26-.095 1.88-.309a5.96 5.96 0 004.162 1.713z"></path></symbol>
       <symbol id="i-antigravity" viewBox="0 0 24 24"><defs><linearGradient id="ag-base" x1="1" y1="22" x2="23" y2="2" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#3186FF"/><stop offset="42%" stop-color="#00B95C"/><stop offset="72%" stop-color="#FBBC04"/><stop offset="100%" stop-color="#FC413D"/></linearGradient><radialGradient id="ag-glow-blue" cx="17" cy="20" r="14" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#3186FF"/><stop offset="65%" stop-color="#3186FF" stop-opacity="0"/></radialGradient><radialGradient id="ag-glow-red" cx="21" cy="5" r="11" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#FC413D"/><stop offset="70%" stop-color="#FC413D" stop-opacity="0"/></radialGradient><radialGradient id="ag-glow-green" cx="4" cy="11" r="11" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#00B95C"/><stop offset="70%" stop-color="#00B95C" stop-opacity="0"/></radialGradient><radialGradient id="ag-glow-yellow" cx="11" cy="2" r="9" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#FFE432"/><stop offset="75%" stop-color="#FFE432" stop-opacity="0"/></radialGradient><clipPath id="ag-clip"><path d="M21.751 22.607c1.34 1.005 3.35.335 1.508-1.508C17.73 15.74 18.904 1 12.037 1 5.17 1 6.342 15.74.815 21.1c-2.01 2.009.167 2.511 1.507 1.506 5.192-3.517 4.857-9.714 9.715-9.714 4.857 0 4.522 6.197 9.714 9.715z"/></clipPath></defs><g clip-path="url(#ag-clip)"><rect width="24" height="24" fill="url(#ag-base)"/><rect width="24" height="24" fill="url(#ag-glow-green)"/><rect width="24" height="24" fill="url(#ag-glow-yellow)"/><rect width="24" height="24" fill="url(#ag-glow-red)"/><rect width="24" height="24" fill="url(#ag-glow-blue)"/></g></symbol>
@@ -63,7 +66,40 @@
       <canvas class="sunlight" aria-hidden="true"></canvas>
       <div class="wrap opening-copy">
         <h1 id="thesis">The open, <em>generative</em> <span>studio for work.</span></h1>
-        <p>Bring documents, presentations, spreadsheets, design, browsers, data notebooks, and your own plugins into one generative workspace AI can fully automate — and run it from your phone with Edzet Remote (experimental).</p>
+        <p>Bring
+          <span class="hero-kind k-doc"><svg aria-hidden="true" viewBox="0 0 24 24">
+            <path d="M5.5 5.5a2 2 0 0 1 2-2h6V8a1 1 0 0 0 1 1h4v9.5a2 2 0 0 1-2 2h-9a2 2 0 0 1-2-2z"/>
+            <path opacity=".75" d="M15 3.8 18.5 7.5H15z"/>
+            <path stroke="currentColor" stroke-width="1.7" stroke-linecap="round" d="M9 12h6m-6 4h4"/>
+          </svg>documents,</span>
+          <span class="hero-kind k-slides"><svg aria-hidden="true" viewBox="0 0 24 24">
+            <path d="M4 5.5A1.5 1.5 0 0 1 5.5 4h13A1.5 1.5 0 0 1 20 5.5v9a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 14.5z"/>
+            <path fill="none" stroke="#fffaf0" stroke-width="2" stroke-linecap="round" d="M12 15v2.5L8.5 20m3.5-2.5 3.5 2.5"/>
+            <path fill="currentColor" d="M11.4 6.5v4.1h4.1a3.6 3.6 0 1 1-4.1-4.1Z"/>
+            <path fill="currentColor" opacity=".7" d="M12.8 6a3.3 3.3 0 0 1 3.3 3.3h-3.3z"/>
+          </svg>presentations,</span>
+          <span class="hero-kind k-sheet"><svg aria-hidden="true" viewBox="0 0 24 24">
+            <path d="M4 8V6.5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2V8zM11 10h9v3.7h-9zm0 5.5h9v2a2 2 0 0 1-2 2h-7z"/>
+            <path opacity=".75" d="M4 10h5v3.7H4zm0 5.5h5v4H6a2 2 0 0 1-2-2z"/>
+          </svg>spreadsheets,</span>
+          <span class="hero-kind k-design"><svg aria-hidden="true" viewBox="0 0 24 24">
+            <path d="m4 5.4 5.6 5.5a2.2 2.2 0 1 0 1.3-1.3L5.4 4l11 2.7 2.2 6.1-5.8 5.8-6.1-2.2z"/>
+            <path opacity=".85" stroke="#fffaf0" stroke-width="2.5" stroke-linecap="round" d="m15.1 20 4.9-4.9"/>
+          </svg>design,</span>
+          <span class="hero-kind k-web"><svg aria-hidden="true" viewBox="0 0 24 24">
+            <circle cx="12" cy="12" r="8.5"/>
+            <path fill="none" stroke="currentColor" stroke-width="1.8" d="M3.5 12h17M12 3.8Q4 12 12 20.2M12 3.8q8 8.2 0 16.4"/>
+          </svg>browsers,</span>
+          <span class="hero-kind k-notebook"><svg aria-hidden="true" viewBox="0 0 24 24">
+            <path d="M8 4h9a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z"/>
+            <path stroke="currentColor" stroke-width="2" d="M10 16v-4m3.3 4V8m3.3 8v-6"/>
+            <path stroke="#fffaf0" stroke-width="2" stroke-linecap="round" d="M4 8h3m-3 4h3m-3 4h3"/>
+          </svg>data notebooks,</span>
+          and <span class="hero-kind k-plugin"><svg aria-hidden="true" viewBox="0 0 24 24">
+            <path stroke="#ffe2a3" stroke-width="2.5" stroke-linecap="round" d="M9 4.5V9m6-4.5V9m-3 6v5"/>
+            <path fill="#ffe2a3" d="M6 8h12v3a6 6 0 1 1-12 0z"/>
+            <rect x="5" y="8" width="14" height="2.5" rx="1.25"/>
+          </svg>your own plugins</span> into one generative workspace AI can fully automate — and run it from your phone with <span class="nb">Edzet Remote (experimental).</span></p>
         <div class="actions">
           <a class="btn primary" id="dl-hero" data-dl href="#download">Download Edzet</a>
           <a class="source-link" href="https://github.com/fauzaanu/edzet">View on GitHub <span aria-hidden="true">↗</span></a>
@@ -75,30 +111,15 @@
           <img class="horizon-photo" src="/img/hero-horizon.jpg" width="1942" height="809" alt="" aria-hidden="true">
         </div>
       </div>
-      <div class="wrap demo-wrap">
-        <div class="project">
-          <div class="files">
-            <div class="folder"><svg aria-hidden="true"><use href="#i-folder"/></svg>Q4 Launch Review</div>
-            <div class="file-list" role="group" aria-label="Preview a project file">
-              <a href="#documents" data-preview="hero-studio" aria-label="Brief.edzet, Documents" aria-current="true"><svg aria-hidden="true"><use href="#i-doc"/></svg>Brief<span>.edzet</span></a>
-              <a href="#sheets" data-preview="sheets" aria-label="Revenue.edzet, Spreadsheets"><svg aria-hidden="true"><use href="#i-sheet"/></svg>Revenue<span>.edzet</span></a>
-              <a href="#slides" data-preview="slides" aria-label="Review.edzet, Presentations"><svg aria-hidden="true"><use href="#i-slides"/></svg>Review<span>.edzet</span></a>
-              <a href="#design" data-preview="design" aria-label="Poster.edzet, Design &amp; Social Graphics"><svg aria-hidden="true"><use href="#i-design"/></svg>Poster<span>.edzet</span></a>
-              <a href="#canvas" data-preview="canvas" aria-label="Launch.edzet, Canvas"><svg aria-hidden="true"><use href="#i-board"/></svg>Launch<span>.edzet</span></a>
-              <a href="#browser" data-preview="browser" aria-label="Research.edzet, Browser &amp; AI Studio"><svg aria-hidden="true"><use href="#i-web"/></svg>Research<span>.edzet</span></a>
-            </div>
-            <div class="excerpt">
-              <span>Markdown excerpt</span>
-              <pre aria-live="polite"># Q4 Operations Brief
-
-**Annual Summit**
-19 November, Malé</pre>
+      <div class="demo-base">
+        <div class="wrap demo-wrap">
+          <div class="project">
+            <div class="studio" role="group" aria-label="Edzet Studio demo · Q4 Launch Review">
+              <img src="/img/ui/hero-studio.png" width="2840" height="1680"
+                   alt="The bilingual Q4 Operations Brief between Projects with live Usage and Chat with a model picker and microphone">
             </div>
           </div>
-          <div class="shot">
-            <img src="/img/ui/hero-studio.png" width="2840" height="1680" loading="eager" fetchpriority="high"
-                 alt="The bilingual Q4 Operations Brief between the Projects sidebar with live Usage and Chat with a model picker and microphone">
-          </div>
+          <button class="studio-playback" type="button" hidden></button>
         </div>
       </div>
     </section>
@@ -377,32 +398,20 @@ Confirm step-free venue route, live captions, and registration access field.</co
 
     <section class="extras" id="features" aria-labelledby="extra-title">
       <div class="wrap">
-        <h2 id="extra-title">Make the workspace <em>yours.</em></h2>
+        <h2 id="extra-title">Also <em>built in.</em></h2>
         <div class="gallery">
           <article id="voice-usage">
-            <div class="shot">
-              <img src="/img/ui/voice-usage.png" width="2400" height="1850" loading="lazy"
-                   alt="Chat transcribing Dhivehi beside the expanded Usage panel with Claude, Codex and Antigravity limits, reset times and a sample OpenRouter balance of $5,479.30">
-            </div>
             <h3>Voice Input &amp; Usage</h3>
-            <p>Dictate into project chat offline with Whisper in 99 languages, or use OpenRouter for Dhivehi. See usage limits, reset times and credits in the sidebar.</p>
+            <p>Dictate offline with Whisper or in Dhivehi via OpenRouter, and track provider limits and credits in the sidebar.</p>
           </article>
           <article id="skills">
-            <div class="shot">
-              <img src="/img/ui/skills.png" width="2480" height="1624" loading="lazy"
-                   alt="Discover Skills in full-screen Settings with Work Essentials for research, reports and data, plus an online skill search">
-            </div>
             <h3>Skills</h3>
-            <p>Save a document as a reusable skill. Give your AI the same instructions for every report, write your own workflow or install one from a collection.</p>
+            <p>Turn any document into a reusable skill, or install work-ready instructions from a collection.</p>
             <a class="detail" href="/img/ui/writer.png">See Skill Writer</a>
           </article>
           <article id="plugins">
-            <div class="shot">
-              <img src="/img/ui/plugins.png" width="2280" height="1260" loading="lazy"
-                   alt="Plugins Studio showing the Summit Register editor for .attend files and the database, Go, Python and R permissions it requests">
-            </div>
             <h3>Plugins 3.0</h3>
-            <p id="mcp">Add custom file formats, full-canvas editors, isolated SQLite databases and Go, Python or R scripts. Review permissions before enabling each plugin.</p>
+            <p id="mcp">Add custom formats, SQLite databases, and Python, Go, or R scripts behind explicit permission review.</p>
             <a href="/plugins.html">Plugin guide</a> <a href="/plugins.html#permissions">Security &amp; trust</a>
           </article>
         </div>
