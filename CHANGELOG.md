@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.1
+
+- **Compact Chat Tool Activity & One-Click Sub-Agent Threads:** redesigned main-chat tool-call display into compact collapsed-by-default tool and failure badges that expand into linked arrow-connected actions with icon-only statuses, and enabled one-click navigation directly into dedicated sub-agent threads with delegation details and cancellation inside the child view.
+- **Sub-Agent Inspector Consistency (`#165`):** ensured opening a sub-agent thread from any entry point — including the top-right Working Agents indicator — always resolves its parent chat and opens the read-only sub-agent inspector with Back/Escape return, sub-agent identity, and no top-level composer.
+- **Workspace Menu & Templates Cleanup:** moved **Templates** out of the global More tools popover into document-specific surfaces (`Add → Document → From template` and document tools) and moved **Content width** into Appearance settings.
+- **Faster CI & Releases:** moved hosted macOS Go unit tests to nightly scheduled runs while standardizing local macOS pre-push testing and builds so PRs, `main` pushes, and `v*` tag releases no longer stall on hosted macOS runner capacity.
+
 ## 0.6.0
 
 - **Chat QoL — Scheduling v2, Settings Management & Standalone Threads (`#162`, `#163`):** slimmed resumed scheduled continuation prompts so existing CLI sessions skip redundant workspace/tools/skill context, added atomic **Send now** (running immediately and cancelling the pending timer), added a full-canvas **Settings → Schedules** studio panel across all projects (create, edit, pause/resume, run now, delete, and open thread), and enabled scheduled tasks to run either inside an existing chat or as their own fresh individual chat thread.
