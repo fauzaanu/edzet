@@ -239,3 +239,59 @@ func TestSteerChatReservationBlocksCompetingTurnsAndCleansUp(t *testing.T) {
 		t.Fatal("steering reservation leaked after failed SteerChat")
 	}
 }
+
+func TestSteerChatConcurrentStartChatRace(t *testing.T) {
+	b := newBench(t)
+	ctx := t.Context()
+	thread := b.thread()
+
+	for i := 0; i < 10; i++ {
+		startRes := make(chan struct {
+			id  string
+			err error
+		}, 1)
+		steerRes := make(chan struct {
+			id  string
+			err error
+		}, 1)
+		go func() {
+			id, err := b.ai.StartChat(ctx, ChatRequest{
+				ThreadID: thread.ID,
+				Harness:  "fake",
+				Message:  "concurrent start",
+			})
+			startRes <- struct {
+				id  string
+				err error
+			}{id, err}
+		}()
+		go func() {
+			id, err := b.ai.SteerChat(ctx, ChatRequest{
+				ThreadID: thread.ID,
+				Harness:  "fake",
+				Message:  "concurrent steer",
+			})
+			steerRes <- struct {
+				id  string
+				err error
+			}{id, err}
+		}()
+		sr := <-startRes
+		tr := <-steerRes
+		if tr.err != nil {
+			t.Fatalf("iter %d: SteerChat should always succeed when racing StartChat, got %v", i, tr.err)
+		}
+		if sr.id != "" {
+			b.end(sr.id)
+		}
+		if tr.id != "" {
+			b.end(tr.id)
+		}
+		b.ai.mu.Lock()
+		leaked := b.ai.steering[thread.ID] || b.ai.active[thread.ID] != ""
+		b.ai.mu.Unlock()
+		if leaked {
+			t.Fatalf("iter %d: leaked steering or active state", i)
+		}
+	}
+}

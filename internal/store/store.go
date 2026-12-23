@@ -390,6 +390,15 @@ func migrateSchema(ctx context.Context, tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, chatSchedulesV2Migration); err != nil {
 			return err
 		}
+		hasChainDepth, err := hasColumn(ctx, tx, "chat_threads", "scheduled_chain_depth")
+		if err != nil {
+			return err
+		}
+		if !hasChainDepth {
+			if _, err := tx.ExecContext(ctx, "ALTER TABLE chat_threads ADD COLUMN scheduled_chain_depth INTEGER NOT NULL DEFAULT 0"); err != nil {
+				return err
+			}
+		}
 	default:
 		return failure(model.ErrUnavailable, "unsupported workspace schema version %d", version)
 	}

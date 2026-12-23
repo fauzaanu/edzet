@@ -96,6 +96,9 @@ func (a *AI) Schedule(ctx context.Context, threadID, runID string, req ScheduleR
 	if err != nil {
 		return chat.Schedule{}, err
 	}
+	if t.ArchivedAt != "" || t.Relation != chat.RelationChat {
+		return chat.Schedule{}, invalid("chat unavailable or already scheduled")
+	}
 	// Limit autonomous chains between user messages, including across restarts
 	// and new-thread transitions.
 	count, err := a.chats.store().ScheduledRepliesSinceUser(ctx, threadID)
@@ -105,22 +108,30 @@ func (a *AI) Schedule(ctx context.Context, threadID, runID string, req ScheduleR
 	if scheduled {
 		count++
 	}
-	count = max(count, inheritedDepth)
+	count = max(count, t.ChainDepth, inheritedDepth)
 	if count >= 10 {
 		return chat.Schedule{}, invalid("follow-up limit reached, wait for a user message")
 	}
+	wantMode := chat.ScheduleTargetExisting
 	if req.NewThread {
-		existing, err := a.chats.store().PendingScheduleBySourceThread(ctx, threadID)
-		if err != nil {
-			return chat.Schedule{}, err
+		wantMode = chat.ScheduleTargetNewThread
+	}
+	existing, err := a.chats.store().PendingScheduleForThread(ctx, threadID)
+	if err != nil {
+		return chat.Schedule{}, err
+	}
+	if existing != nil {
+		if existing.Task == task && existing.TargetMode == wantMode {
+			return *existing, nil
 		}
-		if existing != nil {
-			if existing.Task == task {
-				return *existing, nil
-			}
-			return chat.Schedule{}, invalid("this chat already has a follow-up, cancel it before scheduling another")
-		}
-		item, err := a.chats.store().CreateSchedule(ctx, chat.Schedule{
+		return chat.Schedule{}, invalid("this chat already has a follow-up, cancel it before scheduling another")
+	}
+	if runInfo.scheduledOnce {
+		return chat.Schedule{}, invalid("this chat already has a follow-up, cancel it before scheduling another")
+	}
+	var item chat.Schedule
+	if req.NewThread {
+		item, err = a.chats.store().CreateSchedule(ctx, chat.Schedule{
 			ProjectID:        t.ProjectID,
 			TargetMode:       chat.ScheduleTargetNewThread,
 			DocumentID:       t.DocumentID,
@@ -136,20 +147,32 @@ func (a *AI) Schedule(ctx context.Context, threadID, runID string, req ScheduleR
 			ChainDepth:       count + 1,
 			SourceThreadID:   threadID,
 		})
-		if err == nil {
-			a.wakeScheduler()
-		}
-		return item, err
+	} else {
+		item, err = a.chats.store().CreateSchedule(ctx, chat.Schedule{
+			ProjectID:        t.ProjectID,
+			ThreadID:         threadID,
+			TargetMode:       chat.ScheduleTargetExisting,
+			DocumentID:       t.DocumentID,
+			Title:            t.Title,
+			Task:             task,
+			DueAt:            due.UTC().Format(scheduleTimestampFormat),
+			SkillMode:        t.SkillMode,
+			SkillNames:       t.SkillNames,
+			SubagentsEnabled: t.SubagentsOn,
+			ChainDepth:       count + 1,
+			SourceThreadID:   threadID,
+		})
 	}
-	if t.Schedule != nil {
-		if t.Schedule.Task == task {
-			return *t.Schedule, nil
-		}
-		return chat.Schedule{}, invalid("this chat already has a follow-up, cancel it before scheduling another")
-	}
-	item, err := a.chats.store().ScheduleChat(ctx, threadID, task, due)
 	if err == nil {
-		a.chats.changed(t, "updated", "")
+		a.mu.Lock()
+		if info, ok := a.threadRuns[runID]; ok {
+			info.scheduledOnce = true
+			a.threadRuns[runID] = info
+		}
+		a.mu.Unlock()
+		if !req.NewThread {
+			a.chats.changed(t, "updated", "")
+		}
 		a.wakeScheduler()
 	}
 	return item, err
@@ -317,6 +340,9 @@ func (a *AI) RunScheduleNow(ctx context.Context, id string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if _, err := a.workspace.SidebarFolder(ctx, sched.ProjectID); err != nil {
+		return "", err
+	}
 	if sched.TargetMode != chat.ScheduleTargetNewThread && sched.ThreadID != "" {
 		a.mu.Lock()
 		busy := a.active[sched.ThreadID] != "" || a.steering[sched.ThreadID]
@@ -342,13 +368,20 @@ func (a *AI) RunScheduleNow(ctx context.Context, id string) (string, error) {
 	return runID, err
 }
 
+func (c *Chats) PendingScheduleForThread(ctx context.Context, threadID string) (*chat.Schedule, error) {
+	return c.store().PendingScheduleForThread(ctx, threadID)
+}
+
 func (c *Chats) CancelSchedule(ctx context.Context, threadID, id string) (bool, error) {
 	t, err := c.GetThread(ctx, threadID)
 	if err != nil {
 		return false, err
 	}
-	removed, err := c.store().RemoveSchedule(ctx, threadID, id)
+	removed, err := c.store().RemoveScheduleForThread(ctx, threadID, id)
 	if removed && err == nil {
+		if c.onScheduleCancelled != nil {
+			c.onScheduleCancelled(threadID)
+		}
 		c.changed(t, "updated", "")
 	}
 	return removed, err
@@ -443,10 +476,16 @@ func (a *AI) executeClaimedSchedule(ctx context.Context, sched chat.Schedule) (s
 		return "", sched.ThreadID, err
 	}
 	if sched.TargetMode == chat.ScheduleTargetNewThread || sched.ThreadID == "" {
+		docID := sched.DocumentID
+		if docID != "" {
+			if _, err := a.workspace.GetDocument(ctx, docID); err != nil {
+				docID = ""
+			}
+		}
 		subagents := sched.SubagentsEnabled
 		created, err := a.chats.CreateThread(ctx, chat.CreateThreadRequest{
 			ProjectID:   sched.ProjectID,
-			DocumentID:  sched.DocumentID,
+			DocumentID:  docID,
 			Title:       cmp.Or(strings.TrimSpace(sched.Title), summarizePrompt(sched.Task)),
 			Harness:     sched.Harness,
 			Model:       sched.Model,
@@ -456,7 +495,18 @@ func (a *AI) executeClaimedSchedule(ctx context.Context, sched chat.Schedule) (s
 			SubagentsOn: &subagents,
 		})
 		if err != nil {
+			restored := sched
+			restored.Paused = true
+			restoreCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			defer cancel()
+			if _, restoreErr := a.chats.store().CreateSchedule(restoreCtx, restored); restoreErr != nil {
+				log.Printf("Edzet could not restore failed scheduled task %s: %v", sched.ID, restoreErr)
+			}
 			return "", "", err
+		}
+		nextDepth := max(sched.ChainDepth, 1)
+		if err := a.chats.store().SetThreadChainDepth(ctx, created.ID, nextDepth); err != nil {
+			log.Printf("Edzet could not persist schedule chain depth for thread %s: %v", created.ID, err)
 		}
 		runID, err := a.startThreadTurn(ctx, ChatRequest{
 			ThreadID:   created.ID,
@@ -467,12 +517,17 @@ func (a *AI) executeClaimedSchedule(ctx context.Context, sched chat.Schedule) (s
 			SkillNames: created.SkillNames,
 			SkillMode:  created.SkillMode,
 			Message:    sched.Task,
-		}, chat.OriginScheduled, false, sched.ChainDepth)
+		}, chat.OriginScheduled, false, nextDepth)
 		return runID, created.ID, err
 	}
 	t, err := a.chats.GetThread(ctx, sched.ThreadID)
 	if err != nil {
 		return "", sched.ThreadID, err
+	}
+	priorReplies, _ := a.chats.store().ScheduledRepliesSinceUser(ctx, t.ID)
+	nextDepth := max(sched.ChainDepth, max(priorReplies, t.ChainDepth)+1)
+	if err := a.chats.store().SetThreadChainDepth(ctx, t.ID, nextDepth); err != nil {
+		log.Printf("Edzet could not persist schedule chain depth for thread %s: %v", t.ID, err)
 	}
 	runID, err := a.startThreadTurn(ctx, ChatRequest{
 		ThreadID:   t.ID,
@@ -483,6 +538,6 @@ func (a *AI) executeClaimedSchedule(ctx context.Context, sched chat.Schedule) (s
 		SkillNames: t.SkillNames,
 		SkillMode:  cmp.Or(sched.SkillMode, t.SkillMode),
 		Message:    sched.Task,
-	}, chat.OriginScheduled, false, sched.ChainDepth)
+	}, chat.OriginScheduled, false, nextDepth)
 	return runID, t.ID, err
 }

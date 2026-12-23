@@ -129,6 +129,7 @@ type AI struct {
 type threadRun struct {
 	threadID, model, effort, origin string
 	chainDepth                      int
+	scheduledOnce                   bool
 	started                         <-chan struct{}
 	done                            chan struct{}
 }
@@ -146,6 +147,18 @@ func (a *AI) SetChats(chats *Chats, subagents *Subagents) {
 	a.scheduleChanged = make(chan struct{}, 1)
 	a.threadRuns, a.active, a.stopped, a.steering, a.steeredRuns, a.threadChainDepth =
 		map[string]threadRun{}, map[string]string{}, map[string]bool{}, map[string]bool{}, map[string]bool{}, map[string]int{}
+	if chats != nil {
+		chats.onScheduleCancelled = func(threadID string) {
+			a.mu.Lock()
+			if runID := a.active[threadID]; runID != "" {
+				if info, ok := a.threadRuns[runID]; ok {
+					info.scheduledOnce = false
+					a.threadRuns[runID] = info
+				}
+			}
+			a.mu.Unlock()
+		}
+	}
 	a.runner.OnTerminal(a.threadRunEnded)
 	if subagents != nil {
 		subagents.prepare = a.childRun
@@ -232,9 +245,11 @@ func (a *AI) SteerChat(ctx context.Context, request ChatRequest) (string, error)
 	if request.ThreadID == "" {
 		return a.StartChat(ctx, request)
 	}
+	a.turnMu.Lock()
 	a.mu.Lock()
 	if a.steering[request.ThreadID] {
 		a.mu.Unlock()
+		a.turnMu.Unlock()
 		return "", invalid("this chat is already steering")
 	}
 	if a.steering != nil {
@@ -251,6 +266,7 @@ func (a *AI) SteerChat(ctx context.Context, request ChatRequest) (string, error)
 		}
 	}
 	a.mu.Unlock()
+	a.turnMu.Unlock()
 	reserved := true
 	defer func() {
 		if reserved {
@@ -798,15 +814,12 @@ func (a *AI) CancelRun(id string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	t, lookupErr := a.chats.GetThread(ctx, info.threadID)
-	if lookupErr != nil {
-		return errors.Join(err, lookupErr)
+	removed, cancelErr := a.chats.store().RemoveSchedulesForSource(ctx, info.threadID)
+	if removed && cancelErr == nil {
+		a.wakeScheduler()
+		a.notifyThreadSchedule(ctx, info.threadID)
 	}
-	if t.Schedule != nil {
-		_, cancelErr := a.chats.CancelSchedule(ctx, t.ID, t.Schedule.ID)
-		return errors.Join(err, cancelErr)
-	}
-	return err
+	return errors.Join(err, cancelErr)
 }
 
 func (a *AI) GetRun(id string) (ai.Run, error) { return a.runner.Get(id) }

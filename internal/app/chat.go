@@ -30,6 +30,8 @@ type Chats struct {
 	// defaultSkillsForKind returns the enabled skills that default on for a
 	// document kind (e.g. "presentation").
 	defaultSkillsForKind func(kind string) []string
+	// onScheduleCancelled notifies AI when a pending schedule is explicitly cancelled.
+	onScheduleCancelled func(threadID string)
 }
 
 // NewChats returns the chat service of a workspace. emit may be nil.

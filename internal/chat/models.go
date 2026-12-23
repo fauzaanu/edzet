@@ -169,6 +169,7 @@ type Thread struct {
 	UpdatedAt     string    `json:"updatedAt"`
 	LastMessageAt string    `json:"lastMessageAt,omitempty"`
 	ArchivedAt    string    `json:"archivedAt,omitempty"`
+	ChainDepth    int       `json:"-"`
 	// Sessions maps a harness to its provider session for this thread.
 	Sessions map[string]string `json:"sessions,omitempty"`
 }

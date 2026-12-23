@@ -41,8 +41,8 @@ func (l *Loopback) registerSchedules(cat *toolCatalog, redact func(string) strin
 		})
 	tool(cat, "scheduling", "get_scheduled_task", "Read this chat's pending follow-up, if any.",
 		func(ctx context.Context, _ *sdk.CallToolRequest, _ struct{}) (scheduleResult, error) {
-			t, err := l.chats.GetThread(ctx, run.ThreadID)
-			return scheduleResult{Schedule: t.Schedule}, err
+			sched, err := l.chats.PendingScheduleForThread(ctx, run.ThreadID)
+			return scheduleResult{Schedule: sched}, err
 		})
 	tool(cat, "scheduling", "cancel_scheduled_task", "Cancel this chat's pending follow-up by its schedule id.",
 		func(ctx context.Context, _ *sdk.CallToolRequest, in struct {

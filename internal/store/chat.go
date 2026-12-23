@@ -15,7 +15,7 @@ import (
 const chatThreadQuery = `t.id, t.project_id, t.document_id, COALESCE(t.parent_thread_id, ''), t.relation, t.root_thread_id, t.depth,
 	t.title, t.skill_mode, t.skill_names, t.subagents_enabled, t.harness, t.model, t.effort,
 	(SELECT COUNT(*) FROM chat_messages m WHERE m.thread_id = t.id),
-	t.created_at, t.updated_at, COALESCE(t.last_message_at, ''), COALESCE(t.archived_at, ''),
+	t.created_at, t.updated_at, COALESCE(t.last_message_at, ''), COALESCE(t.archived_at, ''), t.scheduled_chain_depth,
 	COALESCE(s.id, ''), COALESCE(s.project_id, ''), COALESCE(s.thread_id, ''), COALESCE(s.target_mode, ''),
 	COALESCE(s.document_id, ''), COALESCE(s.title, ''), COALESCE(s.due_at, ''), COALESCE(s.task, ''),
 	COALESCE(s.paused, 0), COALESCE(s.harness, ''), COALESCE(s.model, ''), COALESCE(s.effort, ''),
@@ -32,7 +32,7 @@ func scanChatThread(row scanner) (chat.Thread, error) {
 	var schedule chat.Schedule
 	if err := row.Scan(&t.ID, &t.ProjectID, &t.DocumentID, &t.ParentThreadID, &t.Relation, &t.RootThreadID, &t.Depth,
 		&t.Title, &t.SkillMode, &skills, &t.SubagentsOn, &t.Harness, &t.Model, &t.Effort, &t.MessageCount,
-		&t.CreatedAt, &t.UpdatedAt, &t.LastMessageAt, &t.ArchivedAt,
+		&t.CreatedAt, &t.UpdatedAt, &t.LastMessageAt, &t.ArchivedAt, &t.ChainDepth,
 		&schedule.ID, &schedule.ProjectID, &schedule.ThreadID, &schedule.TargetMode,
 		&schedule.DocumentID, &schedule.Title, &schedule.DueAt, &schedule.Task,
 		&schedule.Paused, &schedule.Harness, &schedule.Model, &schedule.Effort,
@@ -262,6 +262,7 @@ func (s *Store) AppendChatMessages(ctx context.Context, threadID string, message
 		}
 		now := timestamp()
 		last := ""
+		hasUser := false
 		for _, m := range messages {
 			if m.RunID != "" {
 				var exists int
@@ -295,12 +296,23 @@ func (s *Store) AppendChatMessages(ctx context.Context, threadID string, message
 				return err
 			}
 			last = max(last, m.CreatedAt)
+			if m.Role == "user" {
+				hasUser = true
+			}
 			stored = append(stored, m)
 		}
 		if len(stored) == 0 {
 			return nil
 		}
-		result, err := tx.ExecContext(ctx, "UPDATE chat_threads SET last_message_at = ?, updated_at = ? WHERE id = ?", last, now, threadID)
+		var (
+			result sql.Result
+			err    error
+		)
+		if hasUser {
+			result, err = tx.ExecContext(ctx, "UPDATE chat_threads SET last_message_at = ?, updated_at = ?, scheduled_chain_depth = 0 WHERE id = ?", last, now, threadID)
+		} else {
+			result, err = tx.ExecContext(ctx, "UPDATE chat_threads SET last_message_at = ?, updated_at = ? WHERE id = ?", last, now, threadID)
+		}
 		return oneRow(result, err, "chat thread not found")
 	})
 	return stored, err
@@ -338,6 +350,19 @@ func (s *Store) SetChatSession(ctx context.Context, threadID, harness, sessionID
 			ON CONFLICT (thread_id, harness) DO UPDATE SET session_id = excluded.session_id, updated_at = excluded.updated_at`,
 			threadID, harness, sessionID, timestamp())
 		return err
+	})
+}
+
+func (s *Store) GetThreadChainDepth(ctx context.Context, threadID string) (int, error) {
+	var depth int
+	err := s.reader().QueryRowContext(ctx, "SELECT scheduled_chain_depth FROM chat_threads WHERE id = ?", threadID).Scan(&depth)
+	return depth, classify(err)
+}
+
+func (s *Store) SetThreadChainDepth(ctx context.Context, threadID string, depth int) error {
+	return s.write(ctx, func(tx *sql.Tx) error {
+		result, err := tx.ExecContext(ctx, "UPDATE chat_threads SET scheduled_chain_depth = ? WHERE id = ?", depth, threadID)
+		return oneRow(result, err, "chat thread not found")
 	})
 }
 

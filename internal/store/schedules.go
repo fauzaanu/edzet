@@ -141,6 +141,22 @@ func (s *Store) CreateSchedule(ctx context.Context, item chat.Schedule) (chat.Sc
 	return s.GetSchedule(ctx, item.ID)
 }
 
+func (s *Store) PendingScheduleForThread(ctx context.Context, threadID string) (*chat.Schedule, error) {
+	if threadID == "" {
+		return nil, nil
+	}
+	item, err := scanScheduleJoined(s.reader().QueryRowContext(ctx,
+		"SELECT "+scheduleJoinedQuery+" WHERE (s.thread_id = ? OR s.source_thread_id = ?) AND s.paused = 0 ORDER BY s.due_at ASC, s.id ASC LIMIT 1",
+		threadID, threadID))
+	if errorCode(err) == model.ErrNotFound {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &item, nil
+}
+
 func (s *Store) PendingScheduleBySourceThread(ctx context.Context, sourceThreadID string) (*chat.Schedule, error) {
 	if sourceThreadID == "" {
 		return nil, nil
@@ -269,6 +285,40 @@ func (s *Store) ClaimDueSchedule(ctx context.Context, id, expectedDueAt string, 
 
 func (s *Store) RemoveSchedule(ctx context.Context, threadID, id string) (bool, error) {
 	_, removed, err := s.ClaimSchedule(ctx, threadID, id)
+	return removed, err
+}
+
+func (s *Store) RemoveScheduleForThread(ctx context.Context, threadID, id string) (bool, error) {
+	if threadID == "" || id == "" {
+		return false, nil
+	}
+	var removed bool
+	err := s.write(ctx, func(tx *sql.Tx) error {
+		result, err := tx.ExecContext(ctx, "DELETE FROM chat_schedules WHERE (thread_id = ? OR source_thread_id = ?) AND id = ?", threadID, threadID, id)
+		if err != nil {
+			return err
+		}
+		n, err := result.RowsAffected()
+		removed = n > 0
+		return err
+	})
+	return removed, err
+}
+
+func (s *Store) RemoveSchedulesForSource(ctx context.Context, threadID string) (bool, error) {
+	if threadID == "" {
+		return false, nil
+	}
+	var removed bool
+	err := s.write(ctx, func(tx *sql.Tx) error {
+		result, err := tx.ExecContext(ctx, "DELETE FROM chat_schedules WHERE (thread_id = ? OR source_thread_id = ?) AND paused = 0", threadID, threadID)
+		if err != nil {
+			return err
+		}
+		n, err := result.RowsAffected()
+		removed = n > 0
+		return err
+	})
 	return removed, err
 }
 
