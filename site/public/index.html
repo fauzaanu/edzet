@@ -28,6 +28,7 @@
   <script src="/landing.js" defer></script>
   <script src="/screenshots.js" defer></script>
   <script src="/sunlight.js" defer></script>
+  <script src="/ai-first.js" defer></script>
 </head>
 <body class="landing">
   <a class="skip" href="#main">Skip to content</a>
@@ -66,7 +67,7 @@
       <canvas class="sunlight" aria-hidden="true"></canvas>
       <div class="wrap opening-copy">
         <h1 id="thesis">The open, <em>generative</em> <span>studio for work.</span></h1>
-        <p>Bring
+        <p>Edzet brings
           <span class="hero-kind k-doc"><svg aria-hidden="true" viewBox="0 0 24 24">
             <path d="M5.5 5.5a2 2 0 0 1 2-2h6V8a1 1 0 0 0 1 1h4v9.5a2 2 0 0 1-2 2h-9a2 2 0 0 1-2-2z"/>
             <path opacity=".75" d="M15 3.8 18.5 7.5H15z"/>
@@ -86,6 +87,13 @@
             <path d="m4 5.4 5.6 5.5a2.2 2.2 0 1 0 1.3-1.3L5.4 4l11 2.7 2.2 6.1-5.8 5.8-6.1-2.2z"/>
             <path opacity=".85" stroke="#fffaf0" stroke-width="2.5" stroke-linecap="round" d="m15.1 20 4.9-4.9"/>
           </svg>design,</span>
+          <span class="hero-kind k-canvas"><svg aria-hidden="true" viewBox="0 0 24 24">
+            <path fill="none" stroke="#fffaf0" stroke-width="2" opacity=".8" d="M10 7.5h5M7.5 10v4.5a2 2 0 0 0 2 2H13"/>
+            <rect x="4" y="4" width="7" height="7" rx="1.75"/>
+            <circle cx="17" cy="7.5" r="3"/>
+            <rect x="11" y="13" width="9" height="7" rx="1.75"/>
+            <path stroke="currentColor" stroke-width="1.7" stroke-linecap="round" d="M13.5 16.5h4"/>
+          </svg>canvas,</span>
           <span class="hero-kind k-web"><svg aria-hidden="true" viewBox="0 0 24 24">
             <circle cx="12" cy="12" r="8.5"/>
             <path fill="none" stroke="currentColor" stroke-width="1.8" d="M3.5 12h17M12 3.8Q4 12 12 20.2M12 3.8q8 8.2 0 16.4"/>
@@ -99,7 +107,7 @@
             <path stroke="#ffe2a3" stroke-width="2.5" stroke-linecap="round" d="M9 4.5V9m6-4.5V9m-3 6v5"/>
             <path fill="#ffe2a3" d="M6 8h12v3a6 6 0 1 1-12 0z"/>
             <rect x="5" y="8" width="14" height="2.5" rx="1.25"/>
-          </svg>your own plugins</span> into one generative workspace AI can fully automate — and run it from your phone with <span class="nb">Edzet Remote (experimental).</span></p>
+          </svg>custom file types</span> you create <span class="nb">with plugins</span> into one generative workspace AI can fully automate — and lets you run it from your phone with <span class="nb">Edzet Remote (experimental).</span></p>
         <div class="actions">
           <a class="btn primary" id="dl-hero" data-dl href="#download">Download Edzet</a>
           <a class="source-link" href="https://github.com/fauzaanu/edzet">View on GitHub <span aria-hidden="true">↗</span></a>
@@ -125,7 +133,7 @@
     </section>
 
     <section class="wrap comparison" aria-label="Why one open folder">
-      <p class="statement">Keeping your work together in open formats makes more sense — for managing your focus and for helping LLMs understand what you’re working on. <strong>With Edzet, browsing belongs right inside your project folder too, keeping every source you researched in one place.</strong></p>
+      <p class="statement">Keeping your work together in open formats makes more sense — for managing your focus and for helping LLMs understand what you’re working on. <strong>With Edzet, every file type — including browsers — is an open Markdown file right inside your project folder.</strong></p>
       <div class="file-pair" role="group" aria-label="One research trail in Edzet and in your project folder">
         <figure class="file-pane file-pane-ui" aria-label="Edzet Browser">
           <figcaption class="file-sample-bar">
@@ -378,6 +386,18 @@ Confirm step-free venue route, live captions, and registration access field.</co
           <h3><svg aria-hidden="true"><use href="#i-web"/></svg>Browser &amp; AI Studio</h3>
           <p>Save a trail of pages and annotations in Markdown. Check sources alongside your draft and ask your AI to add the findings directly to the brief.</p>
         </article>
+      </div>
+    </section>
+
+    <section class="ai-first" id="ai-first" aria-labelledby="ai-first-title">
+      <canvas class="ai-first-bg" aria-hidden="true"></canvas>
+      <div class="wrap">
+        <h2 id="ai-first-title">AI <em>first.</em></h2>
+        <div class="ai-first-copy">
+          <p>Run agents and sub-agents in parallel across multiple project folders at once — and keep automated pipelines moving while you sleep with scheduled tasks.</p>
+          <p>Unlike proprietary tools that wall off half their features, <strong>every GUI action in Edzet is an unrestricted tool call</strong> — anything you can click, your agents can run too.</p>
+          <p>Direct, review, and scale more projects than ever from one workspace.</p>
+        </div>
       </div>
     </section>
 
