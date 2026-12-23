@@ -1,7 +1,7 @@
 <script lang="ts">
-  import { ArrowUp, AtSign, FileText, Folder, GitCompareArrows, History, Image as ImageIcon, MessageSquarePlus, Mic, Paperclip, RotateCcw, SlidersHorizontal, Sparkles, Square, X } from '@lucide/svelte'
+  import { ArrowUp, ListPlus, Zap, AtSign, FileText, Folder, GitCompareArrows, History, Image as ImageIcon, MessageSquarePlus, Mic, Paperclip, RotateCcw, SlidersHorizontal, Sparkles, Square, X } from '@lucide/svelte'
   import { onDestroy, onMount, tick, untrack, type Snippet } from 'svelte'
-  import { ai, type ChatAttachment, type ChatMessage, type Scope } from '../api/ai'
+  import { ai, type ChatAttachment, type Scope } from '../api/ai'
   import type { Thread } from '../api/chat'
   import { onWorkspaceChanged } from '../api/workspace'
   import { writing } from '../api/writing'
@@ -23,12 +23,13 @@
   import { assistant } from '../stores/assistant.svelte'
   import { browserFeature } from '../browser/feature.svelte'
   import { browserStore } from '../stores/browser.svelte'
-  import { chatThreads, isLocalThread, modelLabel, scopeKey, type ChatEntry } from '../stores/chatThreads.svelte'
+  import { chatThreads, modelLabel, scopeKey, type ChatEntry } from '../stores/chatThreads.svelte'
   import { editor } from '../stores/editor.svelte'
   import { modelPicker } from '../stores/modelPicker.svelte'
   import { studio } from '../stores/workspace.svelte'
   import { resolveChatScope } from './chatScope'
-  import { providerById, providers, type HarnessId } from './providers'
+  import { providers, type HarnessId } from './providers'
+  import QueuedMessages from './QueuedMessages.svelte'
   import ScheduledFollowup from './ScheduledFollowup.svelte'
   import RunActivity from './RunActivity.svelte'
   import SubagentInspector from './SubagentInspector.svelte'
@@ -95,8 +96,7 @@
   let composerWidth = $state(0)
   let modelWidth = $state(0)
   const compactComposer = $derived(composerWidth < 490)
-  /** Provider sessions of chats that have no folder to be stored in. */
-  const localSessions = new Map<string, string>()
+
   // The project owns the conversation. Only the context of the next turn follows the canvas.
   const resolvedScope = $derived(resolveChatScope({
     browserModeActive: browserFeature.enabled && browserFeature.workspaceTabOpen,
@@ -144,10 +144,10 @@
   })
   const scopeLabel = $derived(studio.folder?.name || studio.project?.name || '')
   const placeholder = $derived(scope.projectId ? 'Ask about this project…' : 'Ask a question…')
-  const busy = $derived(!!scopeState?.loading || !!runId || !!conversation?.pending || !!conversation?.staging)
+  const busy = $derived(!!scopeState?.loading || !!chatThreads.starting[threadId] || !!conversation?.pending || !!conversation?.staging)
   const ready = $derived(!!conversation && (!!conversation.text.trim() || conversation.files.length > 0 || !!conversation.contexts?.length))
   let voicePicker = $state<ReturnType<typeof VoicePicker>>()
-  const voiceBusy = $derived(!!conversation.pending || !!runId || studio.switching)
+  const voiceBusy = $derived(!!conversation.pending || studio.switching)
 
   function voiceTarget(element: HTMLTextAreaElement): ChatVoiceTarget {
     const originalThread = threadId
@@ -355,7 +355,6 @@
       const result = assistant.runs[liveId]
       if (result && !result.settled) continue
       untrack(() => {
-        if (result?.sessionId && isLocalThread(id)) localSessions.set(id + ':' + (chatThreads.threads[id]?.harness ?? ''), result.sessionId)
         void chatThreads.finishRun(id, liveId)
       })
     }
@@ -595,19 +594,6 @@
     stageFiles(files)
   }
 
-  function history(messages: readonly ChatEntry[]): ChatMessage[] {
-    const encoder = new TextEncoder()
-    const recent: ChatMessage[] = []
-    let bytes = 0
-    for (const { role, text } of [...messages].reverse()) {
-      if (!text.trim()) continue
-      bytes += encoder.encode(text).length
-      if (bytes > 1 << 20) break
-      recent.push({ role, text })
-    }
-    return recent.reverse()
-  }
-
   function findCommand(text: string) {
     const match = /^\/(\S+)(?:\s+([\s\S]*))?$/.exec(text.trim())
     if (!match) return null
@@ -616,7 +602,9 @@
   }
 
   /** Sends the message, running a plugin chat command first when the message names one. */
-  async function send() {
+  async function send(steer = false) {
+    const destination = threadId
+    const activeRun = runId
     const thread = conversation
     if (!thread || busy || studio.switching) return
     const command = findCommand(thread.text)
@@ -635,7 +623,7 @@
       thread.text = output ?? ''
       if (output === null || !output.trim()) return
     }
-    await dispatch()
+    if (destination === threadId && thread === conversation) await dispatch(steer, activeRun)
   }
 
   async function pickProvider(entry: ContextProviderEntry) {
@@ -676,7 +664,7 @@
     void focusComposer()
   }
 
-  async function dispatch() {
+  async function dispatch(steer: boolean, activeRun: string) {
     const draft = conversation
     const storageKey = key
     const originalThread = threadId
@@ -714,12 +702,9 @@
           if (!stillCurrent()) return
         }
       }
-      if (!stillCurrent() || threadId !== originalThread || runId) return
+      if (!stillCurrent() || threadId !== originalThread || chatThreads.starting[threadId]) return
       const text = draft.text.trim()
       const contexts = $state.snapshot(draft.contexts ?? [])
-      const message = contexts.length
-        ? contexts.map(chip => 'Context from ' + chip.label + ':\n' + chip.text).join('\n\n') + (text ? '\n\n' + text : '')
-        : text
       const files = $state.snapshot(draft.files)
       const model = assistant.selectedModel(harness)
       const effort = modelPicker.effortFor(harness, model)
@@ -727,25 +712,23 @@
       // The first message of a new chat creates its stored draft.
       const stored = await chatThreads.ensureThread(target, { harness, model, effort })
       if (!stillCurrent() || stored.id !== chatThreads.activeThread(target)?.id) return
-      const local = isLocalThread(stored.id)
-      const thread = { messages: chatThreads.messages[stored.id]?.items ?? [] }
-      const id = await assistant.startChat({
-        scope: target, harness, model, effort, message, attachments: files,
+      const item = {
+        id: crypto.randomUUID(), createdAt: Date.now(), text, contexts, attachments: files,
+        scope: { ...target }, harness, model, effort, subagentsEnabled: chosen.subagentsEnabled,
         ...(skillsManager.loaded
           ? skillsRequest(chosen.skillMode, chosen.skills, skillsManager.available)
           : chosen.skillMode === 'auto'
             ? { skillMode: 'auto', skillNames: null }
             : { skillMode: 'manual', skillNames: Array.isArray(chosen.skills) ? chosen.skills : [] }),
-        // A stored thread fills the session and the latest messages itself.
-        ...(local
-          ? { sessionId: localSessions.get(stored.id + ':' + harness) ?? '',
-              history: providerById(harness)?.history ? history(thread.messages) : [] }
-          : { sessionId: '', history: [], threadId: stored.id, subagentsEnabled: chosen.subagentsEnabled }),
-      })
-      chatThreads.beginRun(stored, id, {
-        text, sentText: message, files: files.map(({ name, kind }) => ({ name, kind })),
-        contexts: contexts.map(chip => chip.label), harness, model,
-      })
+      }
+      // A stop or failure while saving the document must never turn Queue into Send.
+      if (activeRun && !steer) {
+        chatThreads.enqueue(stored.id, item)
+        if (!chatThreads.runs[stored.id]) chatThreads.queuePaused[stored.id] = true
+      } else if (activeRun !== (chatThreads.runs[stored.id] ?? '')) {
+        draft.error = 'The active turn changed. Try again.'
+        return
+      } else await chatThreads.sendMessage(stored.id, item, steer)
       draft.text = ''
       draft.files = []
       draft.contexts = []
@@ -783,7 +766,7 @@
     }
     if (event.key !== 'Enter' || event.shiftKey || event.isComposing) return
     event.preventDefault()
-    if (!event.repeat) void send()
+    if (!event.repeat) void send(!!runId && (event.metaKey || event.ctrlKey))
   }
 
   function windowKeydown(event: KeyboardEvent) {
@@ -948,6 +931,9 @@
   </div>
 
   {#key key}
+    {#if chatThreads.queues[threadId]?.length}
+      {#key threadId}<QueuedMessages {threadId} />{/key}
+    {/if}
     <form class="composer" class:dragging bind:clientWidth={composerWidth} onsubmit={event => { event.preventDefault(); void send() }}
       onpaste={paste} ondragover={dragOver} ondrop={drop} ondragleave={event => {
         if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) dragging = false
@@ -1010,12 +996,12 @@
           </button>
           {#if plugins.contextProviders.length || studio.documents.length || studio.folders.length}
             <button class="ghost sm icon attach" type="button" bind:this={contextTrigger} aria-label="Add context" title="Add document, folder or plugin context (@)"
-              aria-pressed={contextMenu} disabled={contextBusy || conversation.pending || !!runId}
+              aria-pressed={contextMenu} disabled={contextBusy || conversation.pending}
               onclick={() => { contextMenu = !contextMenu; suggestion = 0; void focusComposer() }}>
               <AtSign size={16} strokeWidth={1.9} aria-hidden="true" />
             </button>
           {/if}
-          <div class="model-slot" bind:clientWidth={modelWidth} class:tight={modelWidth < 245} class:small={modelWidth < 175} class:compact-model={modelWidth < 100}>
+          <div class="model-slot" bind:clientWidth={modelWidth} class:tight={modelWidth < 245} class:small={modelWidth < 175} class:compact-model={modelWidth < 100} class:icon-model={modelWidth < 57}>
             <ModelPicker bind:this={modelPickerRef} running={run?.remote ? thread : undefined} disabled={conversation.pending || !!runId} {onsetup} />
           </div>
           {#if compactComposer}
@@ -1053,10 +1039,16 @@
               <VoicePicker bind:this={voicePicker} />
             </div>
           {/if}
+          {#if runId && ready}
+            <button type="submit" class="send ready" title="Queue message (Enter)" aria-label="Queue message"
+              disabled={busy || studio.switching}><ListPlus size={17} /></button>
+            <button type="button" class="send" title="Steer now — interrupt and send (Cmd/Ctrl+Enter)" aria-label="Steer now"
+              disabled={busy || studio.switching || run?.stopRequested} onclick={() => void send(true)}><Zap size={15} /></button>
+          {/if}
           {#if run}
-            <button class="send stop" type="button" aria-label="Stop" title="Stop response" disabled={run.stopRequested}
+            <button class="send stop" type="button" aria-label="Stop" title="Stop response" disabled={run.stopRequested || chatThreads.starting[threadId]}
               onclick={() => void assistant.stop(run.id)}><Square size={12} fill="currentColor" aria-hidden="true" /></button>
-          {:else}
+          {:else if !runId}
             <button class="send" class:ready type="submit" aria-label="Send" title="Send (Enter)"
               disabled={busy || studio.switching || !ready}>
               <ArrowUp size={17} strokeWidth={2.4} aria-hidden="true" />
@@ -1432,6 +1424,7 @@
   .model-slot.small :global(.picker-trigger .trigger-effort),
   .model-slot.small :global(.picker-trigger .quota) { display: none; }
   .model-slot.compact-model :global(.picker-trigger) { padding-inline: 4px; gap: 3px; }
+  .model-slot.icon-model :global(.trigger-icon + .trigger-model),
   .model-slot.compact-model :global(.trigger-chevron) { display: none; }
   .model-slot.compact-model :global(.trigger-model) { font-size: var(--fs-12); }
   @container (max-inline-size: 260px) {
@@ -1486,6 +1479,10 @@
     border-radius: 50%;
     background: var(--surface);
     color: var(--quiet);
+  }
+  @container (max-inline-size: 325px) {
+    .composer-actions:has(.stop):has(.ready) .composer-end { gap: 2px; }
+    .composer-actions:has(.stop):has(.ready) .send { inline-size: 26px; block-size: 26px; align-self: center; min-inline-size: 0; padding: 0; }
   }
   .send:disabled { background: var(--surface); color: var(--quiet); }
   .send.ready:not(:disabled) {

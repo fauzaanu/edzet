@@ -1,3 +1,4 @@
+import { presence } from './presence.svelte'
 import { untrack } from 'svelte'
 import { appearance } from '../appearance/index.svelte'
 import {
@@ -726,17 +727,23 @@ export class BrowserStore {
       this.api.onProgress(progress => this.applyProgress(progress)),
       this.api.onTabsChange(list => this.receiveEvent(() => {
         const project = list.agentProjectId
+        if (project && list.agentDocumentId && (list.revision === undefined || list.revision >= this.tabRevision)) {
+          const matches = list.tabs.filter(tab => tab.documentId === list.agentDocumentId && tab.projectId === project)
+          const tab = matches.find(tab => tab.id === list.activeTabId) ?? matches.at(-1)
+          if (tab) presence.recordBrowserTarget(project, list.agentDocumentId, tab.title, tab.id)
+        }
         if (project && this.hostHooks.currentProject && this.hostHooks.currentProject() !== project) return
         if (!this.acceptTabRevision(list.revision)) return
         if (project) {
           const id = list.agentDocumentId
           if (!id || !list.tabs.some(t => t.documentId === id && t.projectId === project)) return
-          if (list.agentBackground && this.activeFile && this.activeFile.id !== id) {
-            this.applyTabs(list.tabs, list.activeTabId)
+          if (!presence.followEnabled || (list.agentBackground && this.activeFile && this.activeFile.id !== id)) {
+            this.applyTabs(list.tabs, presence.followEnabled ? list.activeTabId : this.activeTabId)
+            if (!this.activeFile || this.activeFile.id === id) return
             for (const tab of this.tabs) {
               if (tab.documentId === id && tab.projectId === project) this.saveInactiveVisit(tab)
             }
-            void this.hostHooks.onFilesChanged?.()
+            if (presence.followEnabled) void this.hostHooks.onFilesChanged?.()
             return
           }
           if (!list.agentBackground) {
@@ -750,7 +757,7 @@ export class BrowserStore {
             void this.openBrowserFile(id, { followAgent: true, project }).then(file => {
               const events = this.pendingEvents ?? []
               this.pendingEvents = null
-              if (file && file.id === this.activeFile?.id) this.applyTabs(list.tabs, list.activeTabId)
+              if (file && file.id === this.activeFile?.id) this.applyTabs(list.tabs, presence.followEnabled ? list.activeTabId : this.activeTabId)
               for (const event of events) this.receiveEvent(event)
             })
             return
@@ -1691,6 +1698,7 @@ export class BrowserStore {
       if (!loaded.id || !loaded.projectId || (project && loaded.projectId !== project) || (cleanId && loaded.id !== cleanId)) {
         throw new Error('Browser file does not belong to this project')
       }
+      if (followAgent && !presence.followEnabled) return null
       if (implicit || followAgent) await this.hostHooks.onFilesChanged?.()
       if (this.hostHooks.currentProject && this.hostHooks.currentProject() !== loaded.projectId) return null
       if (seq !== this.activeFileLoadSeq) return null

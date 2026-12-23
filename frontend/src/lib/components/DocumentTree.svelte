@@ -235,6 +235,7 @@
   const visible = $derived(settled ? groups.settled.filter(card => matches(nameOf(card))) : groups.active)
   const split = $derived(!needle && !settled && !!visible[0]?.active)
   const pins = $derived(new Set(focus[path]?.files ?? []))
+  const workingProjects = $derived(presence.workingProjects())
   const running = $derived(presence.workingFiles(studio.projectId))
   const files = $derived(projectFiles(studio.documents, pins, running))
   const tabs = $derived(workspaceMode.tabs.filter(tab => tab.id !== BROWSER_WORKSPACE_MODE))
@@ -1361,6 +1362,8 @@
       {@const color = card.active ? settings.appearance.activeProjectColor : settings.appearance.inactiveProjectColor}
       {@const switchLabel = card.active || card.missing ? '' : 'Switch to '}
       {@const count = countOf(card)}
+      {@const workers = card.active ? 0 : workingProjects.get(card.projectId ?? '') ?? 0}
+      {@const activity = workers ? ' · ' + workers + (workers === 1 ? ' agent working' : ' agents working') : ''}
       {@const summary = projectSummary(count, counts[card.projectId ?? ''], card.active ? liveCounts : undefined)}
       {@const details = summaryTypes.flatMap(([key, Icon, label]) => {
         const value = key === 'files' && card.active ? fileEditors.files.length : summary[key]
@@ -1369,7 +1372,7 @@
       })}
       {@const description = card.missing ? t('folderMissing') : card.active && view.summary && details.length
         ? details.map(item => item.title).join(', ') : countLabel(count)}
-      <li class="card" class:active={card.active} class:custom={!!color}
+      <li class="card" class:working={workers > 0} class:active={card.active} class:custom={!!color}
         style:--project-bg={color || null} style:--project-ink={color ? cachedAccentInk(color) : null}
         class:missing={card.missing} class:menu-open={menuTarget === 'card:' + card.path}
         oncontextmenu={event => {
@@ -1477,13 +1480,15 @@
               </div>
             </div>
           {:else}
-            <button class="ft-item card-title" type="button" title={switchLabel + card.path + ' · ' + description}
-              aria-label={switchLabel + name + ' · ' + description}
+            <button class="ft-item card-title" type="button" title={switchLabel + card.path + ' · ' + description + activity}
+              aria-label={switchLabel + name + ' · ' + description + activity}
               disabled={card.missing} aria-disabled={studio.switching || card.missing}
               onclick={() => switchTo(card)}>
               <ArrowLeftRight size={16} strokeWidth={1.75} aria-hidden="true" />
               {@render projectName()}
-              {#if view.summary && !card.missing}
+              {#if workers}
+                <span class="working-label">Working{workers > 1 ? ' ×' + workers : ''}{#if view.summary}<span class="tab-count" title={countLabel(count)}>{count}</span>{/if}</span>
+              {:else if view.summary && !card.missing}
                 <span class="tab-count" title={countLabel(count)}>{count}</span>
               {/if}
             </button>
@@ -1809,6 +1814,11 @@
     border-radius: 17px;
     margin-block-end: 11px;
   }
+  .card.working {
+    border-color: transparent;
+    background: linear-gradient(var(--project-bg), var(--project-bg)) padding-box, var(--ai-rim) border-box;
+  }
+  .working-label { display: inline-flex; gap: 8px; align-items: center; color: var(--muted); font-size: 12px; font-weight: 500; }
   .card.active { --project-bg: light-dark(#e7f0ff, #233752); }
   .card.custom .card-title {
     --ink: var(--project-ink);

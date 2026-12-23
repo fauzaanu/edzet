@@ -47,6 +47,10 @@ type WritingContext struct {
 	// Delegation reports that the run lists the sub-agent tools.
 	Delegation bool
 	Scheduling bool
+	// Scheduled marks any chat.OriginScheduled run.
+	Scheduled bool
+	// ScheduledContinuation marks a scheduled run resuming an existing session.
+	ScheduledContinuation bool
 	// SubagentResults is the block of finished sub-agent results the chat has
 	// not seen yet. See SubagentResultsBlock.
 	SubagentResults string
@@ -164,6 +168,22 @@ type OpenItem struct {
 }
 
 func ChatPrompt(c WritingContext, scope Scope, message string) string {
+	if c.ScheduledContinuation {
+		var b strings.Builder
+		if c.Folder != nil {
+			fmt.Fprintf(&b, "Active folder: %s (%s), projectId=%s", oneLine(c.Folder.Name), oneLine(c.Folder.Path), scope.ProjectID)
+		} else {
+			fmt.Fprintf(&b, "Scope: projectId=%s", scope.ProjectID)
+		}
+		if c.Open != nil {
+			fmt.Fprintf(&b, ", openDocument=%q (id=%s)", oneLine(c.Open.Title), c.Open.ID)
+		} else if scope.DocumentID != "" {
+			fmt.Fprintf(&b, ", documentId=%s", scope.DocumentID)
+		}
+		b.WriteString("\n\nScheduled task:\n")
+		b.WriteString(strings.TrimSpace(message))
+		return b.String()
+	}
 	var b strings.Builder
 	b.WriteString("You are the Edzet writing assistant.\n")
 	fmt.Fprintf(&b, "Scope: project=%s document=%s\n", scope.ProjectID, cmp.Or(scope.DocumentID, "none"))
@@ -182,6 +202,11 @@ func ChatPrompt(c WritingContext, scope Scope, message string) string {
 		b.WriteByte('\n')
 		b.WriteString(c.SubagentResults)
 	}
+	if c.Scheduled {
+		b.WriteString("\nScheduled task:\n")
+		b.WriteString(strings.TrimSpace(message))
+		return b.String()
+	}
 	b.WriteString("\nUser message:\n")
 	b.WriteString(message)
 	return b.String()
@@ -195,7 +220,7 @@ func toolsLine(c WritingContext) string {
 		design = ", design"
 	}
 	line := "Tools: call core Edzet tools (edzet_get_document, edzet_create_document, edzet_update_document" + design +
-		", slides, sheets) directly, without searching. Only for extras (templates, exports, media, revisions, folders, plugins, settings, batch): edzet_search_tools, then edzet_call_tool {\"name\":\"edzet_...\",\"arguments\":{...}}.\n"
+		", slides, sheets, edzet_list_chat_threads, edzet_read_chat_thread) directly, without searching. Extras (templates, exports, media, revisions, folders, plugins, settings, batch): edzet_search_tools, then edzet_call_tool {\"name\":\"edzet_...\",\"arguments\":{...}}.\n"
 	line += browserGuidance(c.BrowserAccess)
 	if c.Scheduling {
 		line += "For unfinished work that needs time, use edzet_schedule_task to resume this chat later, report when, then end the turn. Edzet must be open to run it.\n"

@@ -211,19 +211,26 @@ type threadRead struct {
 	NextCursor string        `json:"nextCursor,omitempty"`
 }
 
-// threadProject resolves the one project a run may read chats of. A chat run
-// stays in its own thread's project; other callers get the open folder or a
-// sidebar folder they name.
+// threadProject resolves the project a run may read chats of. A chat run
+// defaults to its own thread's project, and may also read chats of any other
+// visible folder in the Edzet sidebar. Non-sidebar / hidden projects are
+// rejected.
 func threadProject(ctx context.Context, w *app.Workspace, chats *app.Chats, requested string) (projectID, current string, err error) {
 	if options, ok := ai.GrantOptionsFromContext(ctx); ok && options.ThreadID != "" {
 		own, err := chats.GetThread(ctx, options.ThreadID)
 		if err != nil {
 			return "", "", err
 		}
-		if requested != "" && requested != own.ProjectID {
-			return "", "", &model.Error{Code: model.ErrValidation, Message: "a chat reads the chat threads of its own project only"}
+		if requested == "" || requested == own.ProjectID {
+			return own.ProjectID, own.ID, nil
 		}
-		return own.ProjectID, own.ID, nil
+		if _, err := w.SidebarFolder(ctx, requested); err != nil {
+			if !errors.Is(err, model.ErrNotFound) {
+				return "", "", err
+			}
+			return "", "", &model.Error{Code: model.ErrValidation, Message: "chat threads are readable only for the open folder or a folder in the Edzet sidebar"}
+		}
+		return requested, own.ID, nil
 	}
 	projectID, err = targetProject(ctx, w, requested)
 	if err != nil {
@@ -239,12 +246,13 @@ func threadProject(ctx context.Context, w *app.Workspace, chats *app.Chats, requ
 // has.
 func registerChatThreadTools(cat *toolCatalog, w *app.Workspace) {
 	chats := app.NewChats(w, nil)
-	tool(cat, "delegation", "list_chat_threads", "List the stored chat threads of this folder, most recently updated first. Sub-agent threads are listed only with includeSubagents.",
+	tool(cat, "delegation", "list_chat_threads", "List the stored chat threads of this folder (or another visible Edzet sidebar folder via projectId), most recently updated first. Query matches thread titles and message text. Sub-agent threads are listed only with includeSubagents; archived threads only with includeArchived.",
 		func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
-			ProjectID        string `json:"projectId,omitempty" jsonschema:"Workspace ID; omit for the open folder"`
+			ProjectID        string `json:"projectId,omitempty" jsonschema:"Workspace ID; defaults to the current project or can target another visible Edzet sidebar project"`
 			DocumentID       string `json:"documentId,omitempty" jsonschema:"Only chats about this document. Omit for every chat of the folder."`
-			Query            string `json:"query,omitempty" jsonschema:"Search chat titles"`
+			Query            string `json:"query,omitempty" jsonschema:"Search chat titles and message text"`
 			IncludeSubagents bool   `json:"includeSubagents,omitempty"`
+			IncludeArchived  bool   `json:"includeArchived,omitempty" jsonschema:"Include archived chat threads"`
 			Cursor           string `json:"cursor,omitempty"`
 			Limit            int    `json:"limit,omitempty" jsonschema:"Page size, defaults to 25 and cannot exceed 100"`
 		}) (threadList, error) {
@@ -256,7 +264,7 @@ func registerChatThreadTools(cat *toolCatalog, w *app.Workspace) {
 				return threadList{}, err
 			}
 			page, err := chats.ListThreads(ctx, chat.ListThreadsRequest{ProjectID: projectID, DocumentID: in.DocumentID, AllDocuments: in.DocumentID == "",
-				Query: in.Query, IncludeSubagents: in.IncludeSubagents, Cursor: in.Cursor, Limit: in.Limit})
+				Query: in.Query, IncludeSubagents: in.IncludeSubagents, IncludeArchived: in.IncludeArchived, Cursor: in.Cursor, Limit: in.Limit})
 			if err != nil {
 				return threadList{}, err
 			}
@@ -266,7 +274,7 @@ func registerChatThreadTools(cat *toolCatalog, w *app.Workspace) {
 			}
 			return out, nil
 		})
-	tool(cat, "delegation", "read_chat_thread", "Read the messages of a stored chat thread of this folder, newest first. Long messages are shortened and tool activity is left out unless includeActivity is set.",
+	tool(cat, "delegation", "read_chat_thread", "Read the messages of a stored chat thread from this project or another visible Edzet sidebar folder, newest first. Long messages are shortened and tool activity is left out unless includeActivity is set.",
 		func(ctx context.Context, _ *sdk.CallToolRequest, in struct {
 			ThreadID        string `json:"threadId"`
 			Cursor          string `json:"cursor,omitempty"`

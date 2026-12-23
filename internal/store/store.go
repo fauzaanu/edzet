@@ -66,8 +66,11 @@ var scheduleDocumentMigration string
 //go:embed migrations/017_performance_indexes.sql
 var performanceIndexesMigration string
 
+//go:embed migrations/019_chat_schedules_v2.sql
+var chatSchedulesV2Migration string
+
 const (
-	schemaVersion = 18
+	schemaVersion = 19
 	databaseName  = "workspace.sqlite"
 )
 
@@ -380,6 +383,11 @@ func migrateSchema(ctx context.Context, tx *sql.Tx) error {
 		fallthrough
 	case 17:
 		if _, err := tx.ExecContext(ctx, performanceIndexesMigration); err != nil {
+			return err
+		}
+		fallthrough
+	case 18:
+		if _, err := tx.ExecContext(ctx, chatSchedulesV2Migration); err != nil {
 			return err
 		}
 	default:

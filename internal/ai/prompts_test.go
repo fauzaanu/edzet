@@ -118,3 +118,45 @@ func TestDesignChatPromptRoutesSplitsToNativeTool(t *testing.T) {
 		}
 	}
 }
+
+func TestScheduledPromptsSlimContinuationAndPreserveFreshScope(t *testing.T) {
+	ctx := WritingContext{
+		Folder:        &ActiveFolder{Name: "Notes", Path: "/tmp/notes"},
+		Open:          &OpenItem{ID: "doc-1", Title: "Weekly Plan"},
+		BrowserAccess: BrowserInteractive,
+		SkillMode:     SkillModeManual,
+		Skills:        []SkillSummary{{Name: "writer", Description: "Helps write", Body: "FULL SKILL BODY"}},
+		Scheduled:     true,
+	}
+	scope := Scope{ProjectID: "proj-1", DocumentID: "doc-1"}
+
+	fresh := ChatPrompt(ctx, scope, "Check the status")
+	for _, want := range []string{
+		`Active folder: "Notes" (project=proj-1)`,
+		"Workspace rules (mandatory):",
+		"FULL SKILL BODY",
+		"Scheduled task:\nCheck the status",
+	} {
+		if !strings.Contains(fresh, want) {
+			t.Errorf("fresh scheduled prompt missing %q:\n%s", want, fresh)
+		}
+	}
+
+	ctx.ScheduledContinuation = true
+	resumed := ChatPrompt(ctx, scope, "  Check the status  ")
+	if !strings.Contains(resumed, "Active folder: Notes (/tmp/notes), projectId=proj-1") ||
+		!strings.Contains(resumed, `openDocument="Weekly Plan" (id=doc-1)`) ||
+		!strings.Contains(resumed, "\n\nScheduled task:\nCheck the status") {
+		t.Fatalf("unexpected resumed scheduled prompt:\n%s", resumed)
+	}
+	for _, forbid := range []string{
+		"Workspace rules",
+		"Tools:",
+		"edzet_browser_status",
+		"FULL SKILL BODY",
+	} {
+		if strings.Contains(resumed, forbid) {
+			t.Errorf("resumed scheduled prompt should omit %q:\n%s", forbid, resumed)
+		}
+	}
+}

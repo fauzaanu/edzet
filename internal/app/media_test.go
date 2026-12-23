@@ -3,6 +3,8 @@ package app
 import (
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -317,5 +319,59 @@ func TestCanvasMediaOrphanProtectionAndForceDelete(t *testing.T) {
 	})
 	if err != nil || prev.Status != CardStatusMissingSource {
 		t.Fatalf("preview after forced media delete = %+v, err=%v", prev, err)
+	}
+}
+
+func TestImportMediaBackgroundSidebarVault(t *testing.T) {
+	ctx := t.Context()
+	db, err := store.Open(ctx, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	w := NewWorkspace(db, nil)
+
+	first, err := w.OpenFolder(ctx, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := w.OpenFolder(ctx, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w.OpenVaultPath() != second.Path {
+		t.Fatalf("active vault = %q, want %q", w.OpenVaultPath(), second.Path)
+	}
+
+	// Write a tiny PNG source file outside the vaults.
+	src := filepath.Join(t.TempDir(), "gen.png")
+	pngData := []byte{
+		0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+		0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+		0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+		0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4,
+		0x89, 0x00, 0x00, 0x00, 0x0a, 0x49, 0x44, 0x41,
+		0x54, 0x78, 0x9c, 0x63, 0x00, 0x01, 0x00, 0x00,
+		0x05, 0x00, 0x01, 0x0d, 0x0a, 0x2d, 0xb4, 0x00,
+		0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae,
+		0x42, 0x60, 0x82,
+	}
+	if err := os.WriteFile(src, pngData, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// ImportMediaFile targeting the background sidebar vault succeeds even though
+	// the foreground vault has switched to second.
+	rel, err := w.ImportMediaFile(first.Path, src, "image")
+	if err != nil {
+		t.Fatalf("ImportMediaFile on background sidebar vault failed: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(first.Path, filepath.FromSlash(rel))); err != nil {
+		t.Fatalf("imported media missing from background vault: %v", err)
+	}
+
+	// A path that is not in the sidebar is still rejected with ErrConflict.
+	if _, err := w.ImportMediaFile(t.TempDir(), src, "image"); !errors.Is(err, model.ErrConflict) {
+		t.Fatalf("ImportMediaFile on non-sidebar vault = %v, want ErrConflict", err)
 	}
 }

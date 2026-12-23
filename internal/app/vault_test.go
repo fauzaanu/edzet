@@ -294,3 +294,69 @@ func BenchmarkRefreshVaultUnchanged(b *testing.B) {
 	b.Run("stat", func(b *testing.B) { run(b, true) })
 	b.Run("full", func(b *testing.B) { run(b, false) })
 }
+
+func TestAtomicSyncWithoutOpenVaultAndCacheInvalidation(t *testing.T) {
+	ctx := t.Context()
+	db, err := store.Open(ctx, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	w := NewWorkspace(db, nil)
+
+	first, err := w.OpenFolder(ctx, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := w.OpenFolder(ctx, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Prime the folder card cache for first (background) and verify initial count is 0.
+	cards, err := w.ListFolderCards(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var firstCount int
+	for _, c := range cards {
+		if c.ProjectID == first.Workspace.ID {
+			firstCount = c.Documents
+		}
+	}
+	if firstCount != 0 {
+		t.Fatalf("initial background card count = %d, want 0", firstCount)
+	}
+
+	// Mutate a document in the background project and verify folder card cache
+	// invalidates immediately.
+	if _, err := w.CreateDocument(ctx, model.Document{ProjectID: first.Workspace.ID, Title: "BG Doc", Body: "hello"}); err != nil {
+		t.Fatal(err)
+	}
+	cards, err = w.ListFolderCards(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range cards {
+		if c.ProjectID == first.Workspace.ID {
+			firstCount = c.Documents
+		}
+	}
+	if firstCount != 1 {
+		t.Fatalf("background card count after CreateDocument = %d, want 1", firstCount)
+	}
+
+	// Clear w.opened (simulating no active foreground folder) and verify
+	// atomicSync still writes mutated project documents to disk.
+	w.vaultMu.Lock()
+	w.opened = ""
+	w.activeProject = ""
+	w.vaultMu.Unlock()
+
+	if _, err := w.CreateDocument(ctx, model.Document{ProjectID: second.Workspace.ID, Title: "NoOpenSync", Body: "synced"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(second.Path, "NoOpenSync.edzet")); err != nil {
+		t.Fatalf("expected NoOpenSync.edzet on disk when w.opened == \"\": %v", err)
+	}
+}

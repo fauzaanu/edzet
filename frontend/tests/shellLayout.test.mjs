@@ -20,7 +20,7 @@ test('Projects owns workspace tools and the canvas starts at the window top', ()
   assert.match(css, /\.masthead \{[^}]*block-size: var\(--h-workspace-header\);/)
   // The fallback row appears only when Projects is hidden.
   assert.equal(app.match(/<Masthead /g).length, 1)
-  assert.match(app, /<div class="canvas-column">\s*\{#if !layout.visible\('files'\)\}\{@render workspaceTools\(\)\}\{\/if\}\s*<div class="canvas-stage">/)
+  assert.match(app, /<div class="canvas-column">\s*\{#if !layout.visible\('files'\)\}\{@render workspaceTools\(\)\}\{\/if\}\s*<div class="canvas-stage" style:--overlay-chat-inset=[^>]+>/)
   assert.match(app, /<\/DockPanel>\s*\{#if item.id === 'files'\}\{@render workspaceTools\(\)\}/)
   assert.match(app, /\{#if rightPanel\?\.id === 'files'\}\{@render workspaceTools\(\)\}/)
   assert.match(app, /let toolsExpanded = \$state\(false\)/)
@@ -29,7 +29,7 @@ test('Projects owns workspace tools and the canvas starts at the window top', ()
   assert.match(app, /\.workspace-region \{[^}]*block-size: 100%;/)
   // Studio views (Plugins, Benchmark) fill the canvas stage; nothing overlays the sidebars.
   assert.doesNotMatch(app, /plugins-layer/)
-  assert.match(app, /<div class="canvas-stage">\s*<!--[^]*?-->\s*\{#if studioView\}\s*<div class="studio-stage">/)
+  assert.match(app, /<div class="canvas-stage" style:--overlay-chat-inset=[^>]+>\s*<WorkingAgentIndicator\b[^]*?\/>\s*<!--[^]*?-->\s*\{#if studioView\}\s*<div class="studio-stage">/)
   // Both dock headers align with the browser across the full workspace.
   assert.match(read('../src/lib/browser/BrowserToolbar.svelte'), /\.browser-toolbar-wrap:not\(\.compact\) \{[^}]*block-size: var\(--h-workspace-header\);/)
   assert.match(read('../src/lib/components/DockPanel.svelte'), /\.dock-header \{[^}]*min-block-size: var\(--h-workspace-header\);/)

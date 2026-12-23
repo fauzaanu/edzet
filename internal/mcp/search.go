@@ -87,6 +87,14 @@ func fitSchemas(tools []discoveredTool) searchToolsResult {
 		used += len(data) + 1
 		result.Tools = append(result.Tools, tool)
 	}
+	for len(result.Tools) > 1 {
+		if data, _ := json.Marshal(result); len(data) <= searchResultBudget {
+			break
+		}
+		last := result.Tools[len(result.Tools)-1]
+		result.Tools = result.Tools[:len(result.Tools)-1]
+		result.Omitted = append([]string{last.Name}, result.Omitted...)
+	}
 	return result
 }
 
@@ -257,6 +265,7 @@ var coreTools = slices.Concat([]string{
 	"edzet_read_attachment",
 	"edzet_read_skill", "edzet_read_skill_file",
 	"edzet_schedule_task",
+	"edzet_list_chat_threads", "edzet_read_chat_thread",
 	capabilitiesToolName, delegateToolName, taskStatusToolName,
 }, browserToolNames)
 

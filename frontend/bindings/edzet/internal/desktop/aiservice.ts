@@ -13,6 +13,9 @@ import * as ai$0 from "../ai/models.js";
 import * as app$0 from "../app/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as chat$0 from "../chat/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as model$0 from "../model/models.js";
 
 export function ApplyInlineAction(request: app$0.ApplyInlineRequest): $CancellablePromise<model$0.Document> {
@@ -21,6 +24,14 @@ export function ApplyInlineAction(request: app$0.ApplyInlineRequest): $Cancellab
 
 export function CancelRun(id: string): $CancellablePromise<void> {
     return $Call.ByID(3451386024, id);
+}
+
+export function CreateSchedule(request: chat$0.CreateScheduleRequest): $CancellablePromise<chat$0.Schedule> {
+    return $Call.ByID(652110960, request);
+}
+
+export function DeleteSchedule(id: string): $CancellablePromise<boolean> {
+    return $Call.ByID(3553649299, id);
 }
 
 export function GetRun(id: string): $CancellablePromise<ai$0.Run> {
@@ -39,8 +50,20 @@ export function ListModels(harness: string): $CancellablePromise<ai$0.Model[] | 
     return $Call.ByID(2346049107, harness);
 }
 
+export function ListSchedules(request: chat$0.ListSchedulesRequest): $CancellablePromise<chat$0.Schedule[] | null> {
+    return $Call.ByID(533333461, request);
+}
+
 export function PickChatAttachments(): $CancellablePromise<ai$0.ChatAttachment[] | null> {
     return $Call.ByID(1207200084);
+}
+
+export function RunScheduleNow(id: string): $CancellablePromise<string> {
+    return $Call.ByID(1895426853, id);
+}
+
+export function SetSchedulePaused(id: string, paused: boolean): $CancellablePromise<chat$0.Schedule> {
+    return $Call.ByID(2261306508, id, paused);
 }
 
 export function StageChatAttachmentBytes(filename: string, dataBase64: string): $CancellablePromise<ai$0.ChatAttachment> {
@@ -53,4 +76,12 @@ export function StartChat(request: app$0.ChatRequest): $CancellablePromise<strin
 
 export function StartInlineAction(request: app$0.InlineRequest): $CancellablePromise<string> {
     return $Call.ByID(1218266920, request);
+}
+
+export function SteerChat(request: app$0.ChatRequest): $CancellablePromise<string> {
+    return $Call.ByID(3532137372, request);
+}
+
+export function UpdateSchedule(id: string, request: chat$0.UpdateScheduleRequest): $CancellablePromise<chat$0.Schedule> {
+    return $Call.ByID(981548253, id, request);
 }

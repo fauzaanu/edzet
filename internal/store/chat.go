@@ -16,8 +16,15 @@ const chatThreadQuery = `t.id, t.project_id, t.document_id, COALESCE(t.parent_th
 	t.title, t.skill_mode, t.skill_names, t.subagents_enabled, t.harness, t.model, t.effort,
 	(SELECT COUNT(*) FROM chat_messages m WHERE m.thread_id = t.id),
 	t.created_at, t.updated_at, COALESCE(t.last_message_at, ''), COALESCE(t.archived_at, ''),
-	COALESCE(s.id, ''), COALESCE(s.due_at, ''), COALESCE(s.task, '')
-	FROM chat_threads t LEFT JOIN chat_schedules s ON s.thread_id = t.id`
+	COALESCE(s.id, ''), COALESCE(s.project_id, ''), COALESCE(s.thread_id, ''), COALESCE(s.target_mode, ''),
+	COALESCE(s.document_id, ''), COALESCE(s.title, ''), COALESCE(s.due_at, ''), COALESCE(s.task, ''),
+	COALESCE(s.paused, 0), COALESCE(s.harness, ''), COALESCE(s.model, ''), COALESCE(s.effort, ''),
+	COALESCE(s.skill_mode, ''), COALESCE(s.subagents_enabled, 1), COALESCE(s.created_at, ''), COALESCE(s.updated_at, '')
+	FROM chat_threads t LEFT JOIN chat_schedules s ON s.id = (
+		SELECT s2.id FROM chat_schedules s2
+		WHERE s2.thread_id = t.id AND s2.paused = 0 AND s2.target_mode = 'existing_thread'
+		ORDER BY s2.due_at ASC, s2.id ASC LIMIT 1
+	)`
 
 func scanChatThread(row scanner) (chat.Thread, error) {
 	var t chat.Thread
@@ -25,7 +32,11 @@ func scanChatThread(row scanner) (chat.Thread, error) {
 	var schedule chat.Schedule
 	if err := row.Scan(&t.ID, &t.ProjectID, &t.DocumentID, &t.ParentThreadID, &t.Relation, &t.RootThreadID, &t.Depth,
 		&t.Title, &t.SkillMode, &skills, &t.SubagentsOn, &t.Harness, &t.Model, &t.Effort, &t.MessageCount,
-		&t.CreatedAt, &t.UpdatedAt, &t.LastMessageAt, &t.ArchivedAt, &schedule.ID, &schedule.DueAt, &schedule.Task); err != nil {
+		&t.CreatedAt, &t.UpdatedAt, &t.LastMessageAt, &t.ArchivedAt,
+		&schedule.ID, &schedule.ProjectID, &schedule.ThreadID, &schedule.TargetMode,
+		&schedule.DocumentID, &schedule.Title, &schedule.DueAt, &schedule.Task,
+		&schedule.Paused, &schedule.Harness, &schedule.Model, &schedule.Effort,
+		&schedule.SkillMode, &schedule.SubagentsEnabled, &schedule.CreatedAt, &schedule.UpdatedAt); err != nil {
 		return t, classify(err)
 	}
 	if schedule.ID != "" {
@@ -133,7 +144,9 @@ func (s *Store) ListChatThreads(ctx context.Context, req chat.ListThreadsRequest
 		where = append(where, "t.archived_at IS NULL")
 	}
 	if req.Query != "" {
-		where, args = append(where, `t.title LIKE ? ESCAPE '\'`), append(args, "%"+likeEscaper.Replace(req.Query)+"%")
+		pattern := "%" + likeEscaper.Replace(req.Query) + "%"
+		where = append(where, `(t.title LIKE ? ESCAPE '\' OR EXISTS (SELECT 1 FROM chat_messages m WHERE m.thread_id = t.id AND m.text LIKE ? ESCAPE '\'))`)
+		args = append(args, pattern, pattern)
 	}
 	if req.Cursor != "" {
 		parts, err := chat.DecodeCursor(req.Cursor, 2)

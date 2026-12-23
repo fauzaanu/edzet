@@ -1822,3 +1822,59 @@ func TestBrowserMCPLiveMainViewFollowingForEngineTools(t *testing.T) {
 		t.Fatalf("edzet_browser_switch_engine did not emit foreground tab_engine_switched for tab2: %+v", swEvts)
 	}
 }
+
+func TestBackgroundProjectBrowserScoping(t *testing.T) {
+	ctx := t.Context()
+	loop, w, _, _, dir := hybridLoopback(t)
+	mgr, err := browser.NewManager(browser.ManagerOptions{
+		ResolveFile: w.ResolveBrowserFile,
+		AppDataDir:  dir,
+		Backend:     newMCPStubBrowserBackend(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mgr.SetPluginEnabled(ctx, true)
+	if _, err := mgr.UpdateSettings(browser.BrowserSettings{AllowAIAccess: true}); err != nil {
+		t.Fatal(err)
+	}
+	loop.SetBrowser(mgr)
+
+	bgFolder, err := w.GetOpenFolder(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bgDoc, err := w.CreateDocument(ctx, model.Document{
+		ProjectID: bgFolder.Workspace.ID,
+		Kind:      model.DocumentBrowser,
+		Title:     "BG Research",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Switch foreground to a second folder.
+	if _, err := w.OpenFolder(ctx, t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+
+	// Background project grant can call browser_status and see its own browser files.
+	access, revoke := loop.Grant(ai.WithGrantOptions(ctx, ai.GrantOptions{ProjectID: bgFolder.Workspace.ID}), false, nil, nil)
+	t.Cleanup(revoke)
+	session := overHTTP(t, access.URL, access.Token)
+
+	var status browserStatusResult
+	if err := json.Unmarshal(successful(t, session, "call_tool", viaCallTool("edzet_browser_status", `{}`)), &status); err != nil {
+		t.Fatal(err)
+	}
+	if len(status.Files) != 1 || status.Files[0].ID != bgDoc.ID {
+		t.Fatalf("background browser_status files = %+v, want [%s]", status.Files, bgDoc.ID)
+	}
+
+	// Removing the folder from the sidebar blocks background browser access.
+	if err := w.RemoveFolderCard(ctx, bgFolder.Path); err != nil {
+		t.Fatal(err)
+	}
+	if res := call(t, session, "call_tool", viaCallTool("edzet_browser_status", `{}`)); !res.IsError {
+		t.Fatalf("expected error for removed sidebar folder in browser_status")
+	}
+}

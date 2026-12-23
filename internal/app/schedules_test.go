@@ -133,3 +133,83 @@ func TestScheduleStaysWithOriginatingFileAcrossProjectTurns(t *testing.T) {
 		t.Fatal("scheduled follow-up changed file or thread")
 	}
 }
+
+func TestScheduleCRUDNewThreadAndRunNow(t *testing.T) {
+	b := newBench(t)
+	ctx := t.Context()
+	thread := b.thread()
+
+	// Create a new_thread schedule via CreateSchedule.
+	sched, err := b.ai.CreateSchedule(ctx, chat.CreateScheduleRequest{
+		ProjectID:    thread.ProjectID,
+		TargetMode:   chat.ScheduleTargetNewThread,
+		Title:        "Morning summary",
+		Task:         "Summarize open notes",
+		DelaySeconds: 3600,
+		Harness:      "fake",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sched.TargetMode != chat.ScheduleTargetNewThread || sched.ThreadID != "" {
+		t.Fatalf("unexpected schedule: %+v", sched)
+	}
+
+	// Pause, update, resume, list.
+	if paused, err := b.ai.SetSchedulePaused(ctx, sched.ID, true); err != nil || !paused.Paused {
+		t.Fatalf("pause failed: %+v %v", paused, err)
+	}
+	newTask := "Summarize updated notes"
+	unpaused := false
+	if updated, err := b.ai.UpdateSchedule(ctx, sched.ID, chat.UpdateScheduleRequest{Task: &newTask, Paused: &unpaused}); err != nil || updated.Task != newTask || updated.Paused {
+		t.Fatalf("update failed: %+v %v", updated, err)
+	}
+	items, err := b.ai.ListSchedules(ctx, chat.ListSchedulesRequest{ProjectID: thread.ProjectID, IncludePaused: true})
+	if err != nil || len(items) != 1 || items[0].ID != sched.ID {
+		t.Fatalf("list = %+v, %v", items, err)
+	}
+
+	// Run due for new_thread creates a fresh thread and runs it.
+	if err := b.ai.runDue(ctx, time.Now().Add(2*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	b.end(b.wakeRun())
+	runs := b.driver.requests()
+	if len(runs) != 1 || runs[0].ThreadID == thread.ID || !strings.Contains(runs[0].Prompt, newTask) {
+		t.Fatalf("new_thread run = %+v", runs)
+	}
+
+	// RunScheduleNow on existing_thread: refuses if busy without deleting schedule, then runs once idle.
+	release := b.driver.hold("busy-now")
+	defer release()
+	busyRun := b.send(thread.ID, "HOLD:busy-now")
+	existingSched, err := b.ai.CreateSchedule(ctx, chat.CreateScheduleRequest{
+		ProjectID:    thread.ProjectID,
+		ThreadID:     thread.ID,
+		TargetMode:   chat.ScheduleTargetExisting,
+		Task:         "Send when idle",
+		DelaySeconds: 3600,
+		Harness:      "fake",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.ai.RunScheduleNow(ctx, existingSched.ID); err == nil {
+		t.Fatal("expected busy error for RunScheduleNow")
+	}
+	// Schedule must still exist after busy rejection.
+	if _, err := b.chats.store().GetSchedule(ctx, existingSched.ID); err != nil {
+		t.Fatalf("schedule was lost on busy check: %v", err)
+	}
+	release()
+	b.end(busyRun)
+
+	runID, err := b.ai.RunScheduleNow(ctx, existingSched.ID)
+	if err != nil || runID == "" {
+		t.Fatalf("RunScheduleNow failed: %q %v", runID, err)
+	}
+	b.end(runID)
+	if _, err := b.chats.store().GetSchedule(ctx, existingSched.ID); err == nil {
+		t.Fatal("schedule still present after RunScheduleNow")
+	}
+}

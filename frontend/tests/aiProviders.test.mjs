@@ -336,7 +336,7 @@ test('the picker, chat, quota and Setup name no provider; Setup deep-links a plu
   assert.doesNotMatch(read('../src/lib/ai/modelPicker.ts'), /openrouter/i)
   assert.doesNotMatch(read('../src/lib/ai/quota.ts'), /openrouter/i)
   assert.doesNotMatch(read('../src/lib/components/SidebarUsage.svelte'), /openrouter/i)
-  assert.match(read('../src/lib/ai/BottomChat.svelte'), /history: providerById\(harness\)\?\.history \? history\(thread\.messages\) : \[\]/)
+  assert.match(read('../src/lib/stores/chatThreads.svelte.ts'), /history: providerById\(harness\)\?\.history \? history\(this\.messages\[threadId\]\?\.items \?\? \[\]\) : \[\]/)
   const setup = read('../src/lib/modals/Setup.svelte')
   assert.match(setup, /Plugin providers/)
   assert.match(setup, /plugins\.openPluginSettings\(provider\.pluginId!, provider\.settingsTab\)/)

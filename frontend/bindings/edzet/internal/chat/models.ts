@@ -11,6 +11,23 @@ export interface AttachmentRef {
     "size": number;
 }
 
+export interface CreateScheduleRequest {
+    "projectId": string;
+    "threadId"?: string;
+    "targetMode"?: string;
+    "documentId"?: string;
+    "title"?: string;
+    "task": string;
+    "delaySeconds"?: number;
+    "runAt"?: string;
+    "harness"?: string;
+    "model"?: string;
+    "effort"?: string;
+    "skillMode"?: string;
+    "skillNames"?: string[] | null;
+    "subagentsEnabled"?: boolean | null;
+}
+
 export interface CreateThreadRequest {
     "projectId": string;
     "documentId": string;
@@ -78,6 +95,11 @@ export interface LegacyMessage {
     "thoughts"?: json$0.RawMessage;
 }
 
+export interface ListSchedulesRequest {
+    "projectId"?: string;
+    "includePaused"?: boolean;
+}
+
 export interface ListThreadsRequest {
     "projectId": string;
     "documentId": string;
@@ -141,8 +163,24 @@ export enum Relation {
 
 export interface Schedule {
     "id": string;
-    "dueAt": string;
+    "projectId"?: string;
+    "threadId"?: string;
+    "targetMode"?: string;
+    "documentId"?: string;
+    "title"?: string;
     "task": string;
+    "dueAt": string;
+    "paused"?: boolean;
+    "harness"?: string;
+    "model"?: string;
+    "effort"?: string;
+    "skillMode"?: string;
+    "skillNames"?: string[] | null;
+    "subagentsEnabled"?: boolean;
+    "threadTitle"?: string;
+    "projectName"?: string;
+    "createdAt"?: string;
+    "updatedAt"?: string;
 }
 
 export interface Subagent {
@@ -220,6 +258,18 @@ export interface ThreadSettings {
     "setSkillNames"?: boolean;
     "skillNames"?: string[] | null;
     "subagentsEnabled"?: boolean | null;
+    "harness"?: string | null;
+    "model"?: string | null;
+    "effort"?: string | null;
+}
+
+export interface UpdateScheduleRequest {
+    "title"?: string | null;
+    "task"?: string | null;
+    "dueAt"?: string | null;
+    "delaySeconds"?: number | null;
+    "paused"?: boolean | null;
+    "targetMode"?: string | null;
     "harness"?: string | null;
     "model"?: string | null;
     "effort"?: string | null;

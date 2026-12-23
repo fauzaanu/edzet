@@ -33,7 +33,7 @@ func (l *Loopback) registerSchedules(cat *toolCatalog, redact func(string) strin
 	cat.entries = slices.Clip(cat.entries)
 	cat.byName = maps.Clone(cat.byName)
 	cat.writeNames = maps.Clone(cat.writeNames)
-	tool(cat, "scheduling", "schedule_task", "Schedule one follow-up in this chat after a delay or at a given time. Use for work still processing, such as browser image generation. Report the time and end the turn. Runs once when Edzet is open and this chat is idle. One pending task per chat.",
+	tool(cat, "scheduling", "schedule_task", "Schedule a one-time follow-up in this chat (or set newThread=true with optional title to run in a fresh chat in this folder) after a delay or at a given time. Runs once when Edzet is open.",
 		func(ctx context.Context, _ *sdk.CallToolRequest, in app.ScheduleRequest) (chat.Schedule, error) {
 			in.Task = redact(in.Task)
 			return l.scheduler.Schedule(ctx, run.ThreadID, run.RunID, in)
