@@ -60,6 +60,7 @@
   </header>
   <main id="main">
     <section class="opening" aria-labelledby="thesis">
+      <canvas class="sunlight" aria-hidden="true"></canvas>
       <div class="wrap opening-copy">
         <h1 id="thesis">The open, <em>generative</em> <span>studio for work.</span></h1>
         <p>Bring documents, presentations, spreadsheets, design, browsers, data notebooks, and your own plugins into one generative workspace AI can fully automate — and run it from your phone with Edzet Remote (experimental).</p>
@@ -72,7 +73,6 @@
         <div class="horizon-scene">
           <!-- Original generated office scene for Edzet. Light enters from the upper right. -->
           <img class="horizon-photo" src="/img/hero-horizon.jpg" width="1942" height="809" alt="" aria-hidden="true">
-          <canvas class="sunlight" aria-hidden="true"></canvas>
         </div>
       </div>
       <div class="wrap demo-wrap">
@@ -95,54 +95,222 @@
 19 November, Malé</pre>
             </div>
           </div>
-          <a class="shot" href="/img/ui/hero-studio.png">
+          <div class="shot">
             <img src="/img/ui/hero-studio.png" width="2840" height="1680" loading="eager" fetchpriority="high"
                  alt="The bilingual Q4 Operations Brief between the Projects sidebar with live Usage and Chat with a model picker and microphone">
-          </a>
+          </div>
         </div>
       </div>
     </section>
 
-    <section class="wrap comparison" aria-labelledby="why">
-      <div class="section-head">
-        <h2 id="why">One AI across <em>all your work.</em></h2>
-        <p>Stop paying for AI across multiple apps and providers. In Edzet, all your AI usage becomes one — and all your work becomes one.</p>
-      </div>
-      <div class="compare">
-        <div class="compare-old">
-          <h3>Separate apps</h3>
-          <p>Separate AI subscriptions across different providers, with briefs, budgets, decks, and graphics split across closed formats that are harder to keep connected.</p>
-        </div>
+    <section class="wrap comparison" aria-label="Why one open folder">
+      <p class="statement">Keeping your work together in open formats makes more sense — for managing your focus and for helping LLMs understand what you’re working on. <strong>With Edzet, browsing belongs right inside your project folder too, keeping every source you researched in one place.</strong></p>
+      <div class="file-pair" role="group" aria-label="One research trail in Edzet and in your project folder">
+        <figure class="file-pane file-pane-ui" aria-label="Edzet Browser">
+          <figcaption class="file-sample-bar">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18m5-12 3 3-3 3"/></svg>
+            <span>Market &amp; Standards<span class="file-sample-meta"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></svg>Saved</span></span>
+            <span class="trail-actions" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><path d="M10 2h4l1 3 2 1 3-.5 2 3-2 2.5v2l2 2.5-2 3-3-.5-2 1-1 3h-4l-1-3-2-1-3 .5-2-3L4 13v-2L2 8.5l2-3L7 6l2-1Z"/><circle cx="12" cy="12" r="3"/></svg>
+              <svg viewBox="0 0 24 24"><rect x="6" y="2" width="12" height="20" rx="2"/><path d="M12 18h.01"/></svg>
+              <svg viewBox="0 0 24 24"><path d="M3 18a10 10 0 1 1 18 0M12 14l4-5"/></svg>
+              <svg viewBox="0 0 24 24" stroke-width="3.5"><path d="M5 12h.01M12 12h.01M19 12h.01"/></svg>
+            </span>
+          </figcaption>
+          <div class="trail-bar">
+            <button type="button" disabled data-pages aria-label="Pages" aria-expanded="true" aria-controls="trail-pages">
+              <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18"/></svg>
+            </button>
+            <button type="button" disabled data-back aria-label="Back">
+              <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 12H4m7-7-7 7 7 7"/></svg>
+            </button>
+            <button type="button" disabled data-forward aria-label="Forward">
+              <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></svg>
+            </button>
+            <button type="button" disabled data-reload aria-label="Reload page">
+              <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M21 11a9 9 0 1 0-.8 5M21 4v7h-7"/></svg>
+            </button>
+            <div class="trail-address">
+              <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M7 10V7a5 5 0 0 1 10 0v3"/></svg>
+              <span>w3.org/WAI/teach-advocate/accessible-presentations</span>
+            </div>
+          </div>
+          <div class="trail-workspace">
+            <aside id="trail-pages" class="trail-pages" aria-label="Pages">
+              <div class="trail-controls">
+                <button type="button" disabled data-grip aria-label="Move or collapse pages" title="Drag to move or click to collapse">
+                  <svg aria-hidden="true" viewBox="0 0 24 24" stroke-width="3.75"><path d="M5 9h.01M12 9h.01M19 9h.01M5 15h.01M12 15h.01M19 15h.01"/></svg>
+                </button>
+                <button type="button" disabled data-search aria-label="Search pages" aria-expanded="false" aria-controls="trail-filter">
+                  <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="8"/><path d="m17 17 5 5"/></svg>
+                </button>
+                <span title="New branch" aria-label="New branch" role="img"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg></span>
+                <button type="button" disabled data-tools aria-label="Browser tools" aria-expanded="false" aria-controls="trail-tools">
+                  <svg aria-hidden="true" viewBox="0 0 24 24" stroke-width="3.5"><path d="M5 12h.01M12 12h.01M19 12h.01"/></svg>
+                </button>
+              </div>
+              <input id="trail-filter" type="search" hidden placeholder="Search pages" aria-label="Search pages">
+              <div id="trail-tools" hidden>
+                <strong>Browser tools</strong>
+                <span>Pin note</span><button type="button" data-notes>Notes 1</button>
+                <span>Find</span><span>View 100%</span>
+                <span>Ad blocker</span><span>Dock</span>
+              </div>
+              <div class="trail-tabs">
+                <button type="button" disabled data-node="n1">
+                  <span aria-hidden="true">W</span>W3C Web Accessibility Initiative
+                  <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
+                </button>
+                <button type="button" disabled data-node="n2">
+                  <span aria-hidden="true">T</span>Teach &amp; Advocate
+                  <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
+                </button>
+                <button type="button" disabled data-node="n3" aria-current="page"><span aria-hidden="true">M</span>Making Events Accessible Checklist</button>
+                <button type="button" disabled data-node="n4"><span aria-hidden="true">L</span>Live Captioning Guidance</button>
+                <p hidden role="status">No matches</p>
+              </div>
+            </aside>
+            <article class="trail-page">
+              <div class="wai-links">Skip to Content <span>Change Text Size or Colors</span> <span>All Translations</span></div>
+              <div class="wai-banner">
+                <b>W3C</b>
+                <span>Web Accessibility<span>Initiative <b>WAI</b></span></span>
+                <strong>☰ MENU</strong>
+              </div>
+              <div class="wai-nav"><span>Test &amp; Evaluate</span><span>Teach &amp; Advocate</span><span>Standards/Guidelines</span></div>
+              <div class="wai-content" aria-live="polite" aria-atomic="true">
+                <div data-page="n1" hidden>
+                  <div class="wai-path">Home</div>
+                  <h3>W3C Web Accessibility Initiative</h3>
+                  <div class="summary">
+                    <h4>Summary</h4>
+                    <p>Explore resources for making websites, applications, and digital content accessible to people with disabilities.</p>
+                  </div>
+                  <h4>Getting started</h4>
+                  <ul><li>Introduction to accessibility</li><li>Standards and guidelines</li><li>Teaching resources</li></ul>
+                </div>
+                <div data-page="n2" hidden>
+                  <div class="wai-path">Home <span>›</span> Teach &amp; Advocate</div>
+                  <h3>Teach &amp; Advocate</h3>
+                  <div class="summary">
+                    <h4>Summary</h4>
+                    <p>Plan an accessibility workshop, prepare training materials, or introduce accessibility to your team.</p>
+                  </div>
+                  <h4>Training resources</h4>
+                  <ul><li>Planning a presentation</li><li>Accessible events checklist</li><li>Activities for participants</li></ul>
+                </div>
+                <div data-page="n3">
+                  <div class="wai-path">Home <span>›</span> Teach &amp; Advocate</div>
+                  <h3>Making Events Accessible Checklist</h3>
+                  <div class="summary">
+                    <h4>Summary</h4>
+                    <p><mark>This page helps presenters, participants, and organizers make events inclusive, particularly to people with disabilities.</mark></p>
+                    <button type="button" disabled data-pin aria-label="Pinned note 1" aria-expanded="true" aria-controls="trail-note">1</button>
+                  </div>
+                  <aside id="trail-note" aria-label="Saved annotation c1">
+                    <strong>Element note <button type="button" disabled data-close aria-label="Close note">×</button></strong>
+                    <p>Confirm step-free venue route, live captions, and registration access field.</p>
+                  </aside>
+                  <h4>Planning the event</h4>
+                  <ul><li>Choose an accessible venue.</li><li>Ask about access needs.</li><li>Arrange live captions.</li></ul>
+                </div>
+                <div data-page="n4" hidden>
+                  <div class="wai-path">Home <span>›</span> Accessible Media</div>
+                  <h3>Live Captioning Guidance</h3>
+                  <div class="summary">
+                    <h4>Summary</h4>
+                    <p>Live captions give participants a text version of speech and important sounds during an event.</p>
+                  </div>
+                  <h4>Before going live</h4>
+                  <ul><li>Arrange for a captioner.</li><li>Share names and terminology.</li><li>Test the caption display.</li></ul>
+                </div>
+              </div>
+            </article>
+          </div>
+        </figure>
+        <figure class="file-pane file-pane-code" aria-label="Project folder showing Market and Standards.edzet">
+          <div class="win-titlebar" aria-hidden="true">
+            <svg class="file-link" viewBox="0 0 24 24"><path d="M3 8h17l-4-4m5 12H4l4 4"/></svg>
+            <div class="win-tab">
+              <svg class="win-folder-ico" viewBox="0 0 24 24"><path d="M2 6a2 2 0 0 1 2-2h5.2l2 2H20a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2z"/></svg>
+              <span>Q4-Launch</span>
+              <span class="win-tab-x">×</span>
+            </div>
+            <span class="win-tab-add">+</span>
+            <div class="win-caption">
+              <span>&#x2013;</span><span>&#x25A1;</span><span>&#x00D7;</span>
+            </div>
+          </div>
+          <div class="win-nav" aria-hidden="true">
+            <span class="win-nav-btns"><span>&#x2190;</span><span>&#x2192;</span><span>&#x2191;</span><span>&#x21BB;</span></span>
+            <div class="win-crumb">
+              <svg class="win-folder-ico" viewBox="0 0 24 24"><path d="M2 6a2 2 0 0 1 2-2h5.2l2 2H20a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2z"/></svg>
+              <span>Documents</span><i>›</i><span>Edzet</span><i>›</i><b>Q4-Launch</b>
+            </div>
+          </div>
+          <div class="file-pane-split">
+            <aside class="folder-tree" aria-label="Project folder contents">
+              <div class="win-col-head">Name</div>
+              <ul>
+                <li class="is-dir"><svg class="win-folder-ico" aria-hidden="true" viewBox="0 0 24 24"><path d="M2 6a2 2 0 0 1 2-2h5.2l2 2H20a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2z"/></svg>assets</li>
+                <li><svg class="win-file-ico" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 2h9l5 5v15H5z"/><path d="M14 2v5h5M8 12h8M8 16h5"/></svg>Brief.edzet</li>
+                <li><svg class="win-file-ico" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 2h9l5 5v15H5z"/><path d="M14 2v5h5M8 12h8M8 16h5"/></svg>Revenue.edzet</li>
+                <li><svg class="win-file-ico" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 2h9l5 5v15H5z"/><path d="M14 2v5h5M8 12h8M8 16h5"/></svg>Review.edzet</li>
+                <li><svg class="win-file-ico" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 2h9l5 5v15H5z"/><path d="M14 2v5h5M8 12h8M8 16h5"/></svg>Poster.edzet</li>
+                <li><svg class="win-file-ico" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 2h9l5 5v15H5z"/><path d="M14 2v5h5M8 12h8M8 16h5"/></svg>Launch.edzet</li>
+                <li class="is-active"><svg class="win-file-ico" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 2h9l5 5v15H5z"/><path d="M14 2v5h5M8 12h8M8 16h5"/></svg>Market &amp; Standards.edzet</li>
+              </ul>
+            </aside>
+            <div class="trail-editor">
+              <div class="trail-tab"><svg class="win-file-ico" aria-hidden="true" viewBox="0 0 24 24"><path d="M5 2h9l5 5v15H5z"/><path d="M14 2v5h5M8 12h8M8 16h5"/></svg>Market &amp; Standards.edzet</div>
+              <pre><code><span class="tok-dim">---</span>
+<span class="tok-key">edzet</span>: 1
+<span class="tok-key">kind</span>: browser
+<span class="tok-key">title</span>: Market &amp; Standards
+<span class="tok-selection"><span class="tok-key">active_node</span>: <span data-active-node>n3</span></span>
+<span class="tok-key">zoom</span>: 1
+<span class="tok-key">viewport</span>: responsive
+<span class="tok-dim">---</span>
 
-        <div class="compare-edzet">
-          <h3>Edzet</h3>
-          <p>Bring any model to one folder of open <code>.edzet</code> Markdown files. Review inline diffs across every format, and export DOCX, XLSX, PPTX, PDF, HTML, or PNG when sharing.</p>
-        </div>
+<span class="tok-head">## Trail</span>
+
+<span data-line="n1">- <span class="tok-node">[n1]</span> [W3C Web Accessibility Initiative]<span class="tok-url">(https://www.w3.org/WAI/)</span></span>
+<span data-line="n2">  - <span class="tok-node">[n2]</span> [Teach &amp; Advocate]<span class="tok-url">(https://www.w3.org/WAI/teach-advocate/)</span></span>
+<span data-line="n3">    - <span class="tok-node">[n3]</span> [Making Events Accessible Checklist]<span class="tok-url">(https://www.w3.org/WAI/teach-advocate/accessible-presentations)</span><span class="tok-active"> *(active)*</span></span>
+<span data-line="n4">  - <span class="tok-node">[n4]</span> [Live Captioning Guidance]<span class="tok-url">(https://www.w3.org/WAI/media/av/captions/)</span></span>
+
+<span class="tok-head">## Annotations</span>
+
+<span class="tok-head">### <span class="tok-node">[n3]</span> Making Events Accessible Checklist</span>
+<span class="tok-quote">&gt; "This page helps presenters, participants, and organizers make events inclusive, particularly to people with disabilities."</span>
+<span class="tok-dim">&lt;!-- edzet-anchor: {"id":"c1","node":"n3","selector":"main .summary p","color":"amber"} --&gt;</span>
+Confirm step-free venue route, live captions, and registration access field.</code></pre>
+            </div>
+          </div>
+          <div class="win-status" aria-hidden="true"><span>7 items</span><span>1 item selected · 2 KB</span></div>
+        </figure>
       </div>
     </section>
 
     <section id="workspace" class="wrap" aria-labelledby="workspace-title">
-      <div class="section-head">
-        <h2 id="workspace-title">One summit, <em>six files.</em></h2>
-        <p>Follow a project from the first access check to the final presentation. Select any screenshot to zoom in.</p>
-      </div>
+      <h2 id="workspace-title">Everything in a project <em>lives together.</em></h2>
       <div class="gallery">
         <article id="documents">
           <div class="mat">
-            <a class="shot" href="/img/ui/docs.png">
+            <div class="shot">
               <img src="/img/ui/docs.png" width="3300" height="2020" loading="lazy"
                    alt="A bilingual report on summit access and costs with the Export menu open to Markdown, DOCX, HTML, PDF and Save as Skill">
-            </a>
+            </div>
           </div>
           <h3><svg aria-hidden="true"><use href="#i-doc"/></svg>Documents</h3>
           <p>Write a bilingual brief in English and Dhivehi with automatic left-to-right and right-to-left text, native Thaana typography and HTML Design. Merge spreadsheet data into personalized letters.</p>
         </article>
         <article id="sheets">
           <div class="mat">
-            <a class="shot" href="/img/ui/sheets.png">
+            <div class="shot">
               <img src="/img/ui/sheets.png" width="2408" height="2000" loading="lazy"
                    alt="Quarterly revenue, operating costs and margins with a Python forecast formula and charts for the summit team">
-            </a>
+            </div>
           </div>
           <h3><svg aria-hidden="true"><use href="#i-sheet"/></svg>Spreadsheets</h3>
           <p>Model costs with 217 functions and Go, Python or R script formulas. Explore 26 chart types, including Sankey diagrams, and build interactive dashboards.</p>
@@ -150,20 +318,20 @@
         </article>
         <article id="slides">
           <div class="mat">
-            <a class="shot" href="/img/ui/slides.png">
+            <div class="shot">
               <img src="/img/ui/slides.png" width="2680" height="1690" loading="lazy"
                    alt="Q4 Stakeholder Review with a bilingual cover, five slide thumbnails and speaker notes about the final 80 seats">
-            </a>
+            </div>
           </div>
           <h3><svg aria-hidden="true"><use href="#i-slides"/></svg>Presentations</h3>
           <p>Ask your AI to turn the brief and revenue figures into a bilingual deck. Edit slide text and speaker notes, then share a PPTX or PDF.</p>
         </article>
         <article id="design">
           <div class="mat">
-            <a class="shot" href="/img/ui/design.png">
+            <div class="shot">
               <img src="/img/ui/design.png" width="2980" height="1944" loading="lazy"
                    alt="A 1080 × 1080 Annual Summit poster with the Layers panel, duotone swatches and color grading controls">
-            </a>
+            </div>
           </div>
           <h3><svg aria-hidden="true"><use href="#i-design"/></svg>Design &amp; Social Graphics</h3>
           <p>Build a poster on an artboard with masks, duotone and color grading. Use Split Layers with a supported OpenRouter model to separate a subject from its background.</p>
@@ -171,20 +339,20 @@
         </article>
         <article id="canvas">
           <div class="mat">
-            <a class="shot" href="/img/ui/canvas.png">
+            <div class="shot">
               <img src="/img/ui/canvas.png" width="2560" height="1780" loading="lazy"
                    alt="Q4 Launch &amp; Operations board connecting the brief, revenue chart and poster to access checks, registration and the summit schedule">
-            </a>
+            </div>
           </div>
           <h3><svg aria-hidden="true"><use href="#i-board"/></svg>Canvas</h3>
           <p>Connect the brief, live charts and poster on an infinite board. Add notes and arrows to show what depends on each decision, then export to PDF, PNG or JPEG.</p>
         </article>
         <article id="browser">
           <div class="mat">
-            <a class="shot" href="/img/ui/browser.png">
+            <div class="shot">
               <img src="/img/ui/browser.png" width="2780" height="1740" loading="lazy"
                    alt="Edzet Browser showing an event accessibility checklist beside a project chat about venue access and registration">
-            </a>
+            </div>
           </div>
           <h3><svg aria-hidden="true"><use href="#i-web"/></svg>Browser &amp; AI Studio</h3>
           <p>Save a trail of pages and annotations in Markdown. Check sources alongside your draft and ask your AI to add the findings directly to the brief.</p>
@@ -212,27 +380,27 @@
         <h2 id="extra-title">Make the workspace <em>yours.</em></h2>
         <div class="gallery">
           <article id="voice-usage">
-            <a class="shot" href="/img/ui/voice-usage.png">
+            <div class="shot">
               <img src="/img/ui/voice-usage.png" width="2400" height="1850" loading="lazy"
                    alt="Chat transcribing Dhivehi beside the expanded Usage panel with Claude, Codex and Antigravity limits, reset times and a sample OpenRouter balance of $5,479.30">
-            </a>
+            </div>
             <h3>Voice Input &amp; Usage</h3>
             <p>Dictate into project chat offline with Whisper in 99 languages, or use OpenRouter for Dhivehi. See usage limits, reset times and credits in the sidebar.</p>
           </article>
           <article id="skills">
-            <a class="shot" href="/img/ui/skills.png">
+            <div class="shot">
               <img src="/img/ui/skills.png" width="2480" height="1624" loading="lazy"
                    alt="Discover Skills in full-screen Settings with Work Essentials for research, reports and data, plus an online skill search">
-            </a>
+            </div>
             <h3>Skills</h3>
             <p>Save a document as a reusable skill. Give your AI the same instructions for every report, write your own workflow or install one from a collection.</p>
             <a class="detail" href="/img/ui/writer.png">See Skill Writer</a>
           </article>
           <article id="plugins">
-            <a class="shot" href="/img/ui/plugins.png">
+            <div class="shot">
               <img src="/img/ui/plugins.png" width="2280" height="1260" loading="lazy"
                    alt="Plugins Studio showing the Summit Register editor for .attend files and the database, Go, Python and R permissions it requests">
-            </a>
+            </div>
             <h3>Plugins 3.0</h3>
             <p id="mcp">Add custom file formats, full-canvas editors, isolated SQLite databases and Go, Python or R scripts. Review permissions before enabling each plugin.</p>
             <a href="/plugins.html">Plugin guide</a> <a href="/plugins.html#permissions">Security &amp; trust</a>
@@ -244,10 +412,10 @@
             <h2>Edzet Remote <em>for Android.</em></h2>
             <p>Scan a QR code to pair your phone over Wi-Fi or a tunnel. Read the brief, inspect slides, boards and live charts, or continue your AI chat while the files stay on your computer. Revoke access anytime.</p>
           </div>
-          <a class="shot remote-phone" href="/img/ui/remote-android.png">
+          <div class="shot remote-phone">
             <img src="/img/ui/remote-android.png" width="780" height="1688" loading="lazy"
                  alt="Edzet Remote on Android showing the Q4 launch board with the operations brief, revenue and costs chart and registration tasks">
-          </a>
+          </div>
         </article>
       </div>
     </section>
