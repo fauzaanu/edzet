@@ -1125,6 +1125,9 @@ footer .credit a {
 .landing a.strip-cell:hover, .landing .is-you { background: #e2f0e5; }
 .landing a.strip-cell::after { content: '↗'; margin-left: auto; color: var(--accent); }
 .access-note { font-size: .94rem; margin-top: 24px; max-width: 82ch; }
+.provider-tip { font-size: .84rem; line-height: 1.55; color: var(--muted); margin-top: 12px; max-width: 78ch; }
+.provider-tip strong { color: var(--ink); font-weight: 560; }
+.provider-tip a { color: var(--accent); text-underline-offset: 3px; white-space: nowrap; }
 .landing #download { background: #f5e7ce; }
 .landing .dl-os h3 { font-size: 1.2rem; }
 #faq { display: grid; grid-template-columns: 1fr 1.85fr; gap: 0 6%; }
