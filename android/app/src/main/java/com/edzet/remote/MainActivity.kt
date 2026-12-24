@@ -21,7 +21,6 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.core.view.doOnDetach
-import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import com.google.zxing.BarcodeFormat
 import com.journeyapps.barcodescanner.BarcodeView
@@ -31,72 +30,6 @@ import java.util.Base64
 import java.util.concurrent.Executors
 import org.json.JSONObject
 
-// Activity recreation may retain the destination, but never persist chat text
-// to the saved instance bundle or replay a command on the new connection.
-internal class RemoteDestination : ViewModel() {
-    var screen: Screen? = null
-    var picking: ComposerDraft? = null
-
-    // Hoisted session state survives transient backgrounding (file picker,
-    // permission dialogs, quick app switches) via a 20s grace timer.
-    var pairing: Pairing? = null
-    var remote: Remote? = null
-    var project: Project? = null
-    var projectRev: String = ""
-    var supportsDocState: Boolean = true
-    val cache = RemoteCache()
-    var cachedCatalogProjectId: String = ""
-    var cachedCatalog: ChatCatalog? = null
-
-    private val handler = Handler(Looper.getMainLooper())
-    private var graceTask: Runnable? = null
-    var onGraceExpire: (() -> Unit)? = null
-
-    class Screen(
-        val pairing: ByteArray, val projectId: String, val documentId: String?,
-        val mode: String?, val chat: ChatSnapshot?,
-    )
-
-    fun scheduleGraceDisconnect(delayMs: Long = 20_000L) {
-        cancelGraceDisconnect()
-        val task = Runnable {
-            graceTask = null
-            clearSession()
-            onGraceExpire?.invoke()
-        }
-        graceTask = task
-        handler.postDelayed(task, delayMs)
-    }
-
-    fun cancelGraceDisconnect() {
-        graceTask?.let { handler.removeCallbacks(it) }
-        graceTask = null
-    }
-
-    fun clearCaches() {
-        cache.clear()
-        cachedCatalog = null
-        cachedCatalogProjectId = ""
-        projectRev = ""
-    }
-
-    fun clearSession() {
-        cancelGraceDisconnect()
-        remote?.close()
-        remote = null
-        project = null
-        pairing?.erase()
-        pairing = null
-        supportsDocState = true
-        clearCaches()
-    }
-
-    override fun onCleared() {
-        clearSession()
-        super.onCleared()
-    }
-}
-
 private fun Pairing.identity(): ByteArray {
     val key = invitation().key
     return try { java.security.MessageDigest.getInstance("SHA-256").digest(key) }
@@ -104,7 +37,7 @@ private fun Pairing.identity(): ByteArray {
 }
 
 class MainActivity : AppCompatActivity() {
-    private val destination by lazy { ViewModelProvider(this)[RemoteDestination::class.java] }
+    private val destination by lazy { ViewModelProvider(this)[StudioSession::class.java] }
     private var documentId: String? = null
     private var previewMode: String? = null
     private val ui by lazy { Screens(this) }
@@ -121,10 +54,25 @@ class MainActivity : AppCompatActivity() {
     private var project: Project?
         get() = destination.project
         set(value) { destination.project = value }
+    private var shell: WorkspaceShell? = null
+    private var connectingLink: Remote? = null
+    private var invite: Invitation? = null
+    private val recent = ArrayDeque<String>()
+    private var switcher: androidx.appcompat.app.AlertDialog? = null
+    private var readerBack: (() -> Unit)? = null
+    private var chatReturn = Tab.FILES
+    private val networks by lazy { ConnectionController(this, main) {
+        if (pairing != null && !confirming && !saving) {
+            if (remote != null) lost()
+            retryNow()
+        }
+    } }
     private var scanner: BarcodeView? = null
     private var filter = Filter()
     private var library: Library? = null
     private var download: PageDownload? = null
+    private var nextRead = 0L
+    private val pendingReads = mutableMapOf<Long, Pair<Long, () -> Unit>>()
     private var activePreviewRid: Long = 0L
     private var activeBrowserPanel: BrowserPanel? = null
     private var activeCanvasReader: CanvasReader? = null
@@ -193,7 +141,8 @@ class MainActivity : AppCompatActivity() {
     private var confirming = false
     private var failures = 0
     private var saving = false
-    private val retry = Runnable { reconnect() }
+    private var started = false
+    private val retry = Runnable { if (started) reconnect() }
     private var back: (() -> Unit)? = null
     private val navigation = object : OnBackPressedCallback(false) {
         override fun handleOnBackPressed() { back?.invoke() }
@@ -249,6 +198,7 @@ class MainActivity : AppCompatActivity() {
             lastInsetRight = barsAndCutout.right
             lastInsetBottom = barsAndCutout.bottom
             lastInsetImeBottom = ime.bottom
+            shell?.setImeVisible(ime.bottom > 0)
             if (immersiveBrowser) {
                 view.setPadding(0, 0, 0, 0)
                 activeBrowserPanel?.applyInsets(
@@ -278,6 +228,8 @@ class MainActivity : AppCompatActivity() {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
+        shell?.resize(newConfig.screenWidthDp)
+        shell?.state?.tab?.let { navigate(it) }
         syncSystemBars()
     }
 
@@ -301,12 +253,16 @@ class MainActivity : AppCompatActivity() {
 
     override fun onStart() {
         super.onStart()
+        started = true
+        networks.start()
         destination.cancelGraceDisconnect()
         destination.onGraceExpire = {
             resetUiOnly()
             root.removeAllViews()
         }
+        if (pairing != null && remote == null) { reconnect(); return }
         // If session survived transient backgrounding (file picker, permission dialog, quick switch), keep it alive!
+        if (invite != null || saving) return
         if (remote != null && pairing != null && project != null && root.childCount > 0) {
             if (immersiveBrowser) setBrowserImmersive(true, showSystemBars = activeBrowserPanel?.isSystemBarsVisible == true)
             return
@@ -340,6 +296,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onStop() {
+        started = false
+        networks.stop()
+        main.removeCallbacks(retry)
         uncertain = uncertain || opening
         rememberScreen()
         closeCamera()
@@ -350,11 +309,20 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        // A retained socket would still dispatch into the previous Activity.
+        // Restore only the in-memory destination after reauthentication.
         destination.onGraceExpire = null
+        reset()
         super.onDestroy()
     }
 
     private fun cancelActivePreview() {
+        val reads = pendingReads.values.toList()
+        pendingReads.clear()
+        for ((rid, abandon) in reads) {
+            remote?.cancel(rid)
+            abandon()
+        }
         if (activePreviewRid > 0L) {
             remote?.cancel(activePreviewRid)
             activePreviewRid = 0L
@@ -362,6 +330,14 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun resetUiOnly() {
+        shell = null
+        recent.clear()
+        readerBack = null
+        switcher?.dismiss()
+        connectingLink?.close()
+        connectingLink = null
+        invite?.key?.fill(0)
+        invite = null
         back = null
         navigation.isEnabled = false
         generation++
@@ -372,6 +348,8 @@ class MainActivity : AppCompatActivity() {
         download?.close()
         download = null
         selected = null
+        documentId = null
+        previewMode = null
         activeBrowserPanel = null
         activeCanvasReader = null
         activeCanvasBoard = null
@@ -395,6 +373,12 @@ class MainActivity : AppCompatActivity() {
     private fun show(view: View, goBack: (() -> Unit)? = null, browserFullscreen: Boolean = false) {
         back = goBack
         navigation.isEnabled = goBack != null
+        if (shell != null) {
+            shell?.view?.visibility = View.GONE
+            while (root.childCount > 1) root.removeViewAt(1)
+            root.addView(view, FULL, FULL)
+            return
+        }
         if (!browserFullscreen) {
             activeBrowserPanel = null
             if (immersiveBrowser) setBrowserImmersive(false)
@@ -470,16 +454,28 @@ class MainActivity : AppCompatActivity() {
         val invitation = runCatching { Invitation.parse(payload) }.getOrNull()
             ?: return welcome("This code isn’t valid. Scan the QR code shown in Edzet.")
         show(ui.waiting("Connecting…") { welcome() }, { welcome() })
+        invite = invitation
         connect(invitation)
     }
 
-    private fun connect(invitation: Invitation) {
+    private fun connect(invitation: Invitation, preferLan: Boolean = true) {
         val epoch = ++generation
-        val connection = Remote(invitation) { if (generation == epoch) lost() }
-        remote = connection
+        val local = if (preferLan) invitation.local() else null
+        fun failed() {
+            if (epoch != generation) return
+            connectingLink?.close()
+            connectingLink = null
+            if (local != null && remote == null && !saving) connect(invitation, false)
+            else lost()
+        }
+        val connection = Remote(local ?: invitation, local != null, ::failed)
+        connectingLink = connection
         connection.start { reply ->
-            if (remote !== connection) return@start
-            if (!reply.optBoolean("ok")) return@start lost()
+            if (epoch != generation || connectingLink !== connection) return@start
+            if (!reply.optBoolean("ok")) return@start failed()
+            connectingLink = null
+            remote = connection
+            connection.listener = ::push
             val next = reply.project()
             val rev = reply.optString("rev")
             if (rev.isNotEmpty()) destination.projectRev = rev
@@ -489,6 +485,12 @@ class MainActivity : AppCompatActivity() {
             }
             val saved = pairing
             if (saved != null) {
+                val old = Triple(saved.lanHint, saved.mode, saved.ephemeral)
+                saved.update(reply)
+                if (old != Triple(saved.lanHint, saved.mode, saved.ephemeral)) {
+                    val copy = saved.snapshot()
+                    disk.execute { try { runCatching { storage.save(copy) } } finally { copy.erase() } }
+                }
                 online(next)
                 return@start
             }
@@ -497,6 +499,9 @@ class MainActivity : AppCompatActivity() {
             val resumeKey = runCatching { pairingKey(reply.getString("resumeKey")) }.getOrNull()
                 ?: return@start welcome("Pairing failed. Request a fresh code on your computer.")
             val record = Pairing(invitation.endpoint.removeSuffix("/v1/phone"), next.id, next.name, resumeKey)
+            record.update(reply, invitation.lanHint)
+            invite?.key?.fill(0)
+            invite = null
             saving = true
             show(ui.waiting("Saving connection…") { forget() }, { forget() })
             disk.execute {
@@ -522,8 +527,34 @@ class MainActivity : AppCompatActivity() {
     private fun online(next: Project) {
         failures = 0
         retryAtMs = 0L
-        if (project != null && project?.id != next.id) {
-            destination.clearCaches()
+        if (project != null && project?.id != next.id) return onProjectSwitched(next)
+        if (shell != null && project?.id == next.id) {
+            if (shell?.view?.visibility == View.GONE && !confirming) navigate(Tab.FILES)
+            destination.screen = null
+            val link = remote ?: return
+            val file = next.files.find { it.id == documentId }
+            if (documentId != null && file == null) return onProjectSwitched(next)
+            project = next.copy(activeId = documentId ?: next.activeId)
+            library?.watchSidebar(link)
+            library?.replace(project!!)
+            mountLauncher()
+            conversation?.rebind(link)
+            shell?.connected(true)
+            activeCanvasReader?.connected(true)
+            val page = selected
+            val mode = previewMode
+            if (file != null && page != null && mode != null) {
+                if (mode == "browser") activeBrowserPanel?.connected(true)
+                else if (!page.available) {
+                    val tab = shell!!.state.tab
+                    preview(file, mode)
+                    navigate(tab)
+                } else {
+                    watchPreview(page, link, next, file, mode)
+                    page.busy(false)
+                }
+            }
+            return
         }
         project = next
         val screen = destination.screen
@@ -532,8 +563,11 @@ class MainActivity : AppCompatActivity() {
             val doc = next.files.find { it.id == screen.documentId }
             if (screen.documentId != null && doc == null) return files()
             val mode = if (screen.mode == "design" && doc?.design != true) "pages" else screen.mode
-            if (screen.chat != null) return chat(doc, mode, screen.chat)
-            if (doc != null && mode != null) return preview(doc, mode)
+            files()
+            if (screen.chat != null) createChat(doc, screen.chat)
+            if (doc != null && mode != null) preview(doc, mode, restoring = true)
+            navigate(screen.tab)
+            return
         }
         files()
     }
@@ -542,54 +576,76 @@ class MainActivity : AppCompatActivity() {
         val saved = pairing ?: return
         val current = project ?: return
         if (selected == null && conversation == null) return
-        destination.screen = RemoteDestination.Screen(saved.identity(), current.id, documentId,
-            previewMode, conversation?.snapshot())
+        destination.screen = StudioSession.Screen(saved.identity(), current.id, documentId,
+            previewMode, conversation?.snapshot(), shell?.state?.tab ?: Tab.FILES)
     }
 
     private fun lost() {
-        rememberScreen()
         cancelActivePreview()
-        conversation?.close()
-        conversation = null
         remote?.close()
         remote = null
-        project = null
-        library = null
+        connectingLink?.close()
+        connectingLink = null
+        activeBrowserPanel?.connected(false)
+        activeCanvasReader?.connected(false)
+        conversation?.disconnected()
+        switcher?.dismiss()
+        library?.disconnected()
+        mountLauncher()
         download?.close()
         download = null
-        selected = null
-        activeBrowserPanel = null
-        activeCanvasReader = null
-        activeCanvasBoard = null
-        if (immersiveBrowser) setBrowserImmersive(false)
         uncertain = uncertain || opening
         opening = false
         if (saving) return
         if (pairing == null) {
-            destination.clearCaches()
-            return welcome("Couldn’t reach or verify Edzet. Check your connection and scan a fresh code.")
+            val scanned = invite
+            val delay = pairingDelay(failures++)
+            if (scanned == null || delay == null) return welcome("Couldn’t reach Edzet. Scan a fresh code.")
+            show(ui.waiting("Waiting for tunnel…") { welcome() }, { welcome() })
+            val epoch = generation
+            main.postDelayed({ if (generation == epoch && scanned === invite) connect(scanned) }, delay)
+            return
         }
         val delay = (1_000L shl failures.coerceAtMost(5)).coerceAtMost(30_000L)
         failures++
         retryAtMs = SystemClock.elapsedRealtime() + delay
         main.removeCallbacks(retry)
         if (!confirming) {
-            connection()
-            main.postDelayed(retry, delay)
+            if (shell != null) shell?.connected(false, pairing?.ephemeral == true && failures >= 2)
+            else connection()
+            if (started) main.postDelayed(retry, delay)
         }
+    }
+
+    private fun retryNow() {
+        if (remote != null) return
+        connectingLink?.close()
+        connectingLink = null
+        reconnect()
+    }
+
+    private fun rescan() {
+        reset()
+        if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) scan()
+        else requestPermissions(arrayOf(Manifest.permission.CAMERA), 1)
     }
 
     private fun reconnect() {
         val saved = pairing ?: return
-        if (confirming || remote != null) return
+        if (confirming || remote != null || connectingLink != null) return
         main.removeCallbacks(retry)
         retryAtMs = 0L
-        connection(connecting = true)
+        if (shell == null) connection(connecting = true)
         // Reconnect always re-lists. A lost open acknowledgement is never replayed.
         connect(saved.invitation())
     }
 
     private fun onProjectSwitched(next: Project) {
+        shell = null
+        library = null
+        readerBack = null
+        recent.clear()
+        switcher?.dismiss()
         cancelActivePreview()
         download?.close()
         download = null
@@ -617,7 +673,7 @@ class MainActivity : AppCompatActivity() {
             if (remote !== link) return@whenIdle
             link.send("list", current, null) { result ->
                 if (remote !== link) return@send
-                if (!result.optBoolean("ok")) return@send lost()
+                if (!result.optBoolean("ok")) return@send
                 val rev = result.optString("rev")
                 val updated = result.project()
                 onProjectSwitched(updated)
@@ -626,39 +682,74 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun openProjectSwitcher(anchor: View) {
+    private val refreshPush = Runnable { refresh() }
+
+    private fun push(event: RemotePush) {
+        val data = event.data
+        if (event.topic == Topic.PROJECT) {
+            if (data.optString("projectId") != project?.id || event.resync) handleProjectChanged()
+            return
+        }
+        if (data.optString("projectId") != project?.id) return
+        if (event.topic == Topic.SIDEBAR || event.resync) {
+            library?.invalidateSidebar()
+            main.removeCallbacks(refreshPush)
+            main.postDelayed(refreshPush, 180)
+        }
+        shell?.updateRuns(event)
+        conversation?.push(event)
+    }
+
+    internal fun quickSwitch(projects: Boolean = false) {
         val current = project ?: return
         val link = remote ?: return
-        if (!link.supports("projects")) return
-        val list = library
-        link.whenIdle {
-            if (remote !== link) return@whenIdle
-            link.send("projects", current, null) { reply ->
-                if (remote !== link || !anchor.isAttachedToWindow) return@send
-                if (!reply.optBoolean("ok")) {
-                    list?.notice("Couldn’t load desktop projects.")
-                    return@send
-                }
-                val items = reply.desktopProjects()
-                if (items.isEmpty()) {
-                    list?.notice("No projects found on desktop.")
-                    return@send
-                }
-                MenusPopup(anchor, MenusStyle.Projects).apply {
-                    items.forEach { proj ->
-                        val label = proj.name.ifBlank { "Untitled project" }
-                        item(
-                            label = label,
-                            symbol = if (proj.active) R.drawable.project_card_folder_open else R.drawable.project_card_folder,
-                            checked = proj.active,
-                        ) {
-                            dismiss()
-                            if (!proj.active) switchToProject(proj)
-                        }
-                    }
-                }.show()
-            }
+        switcher?.dismiss()
+        switcher = QuickSwitcher(this).open(current, link, recent.toList(), { preview(it) }, {
+            chat(null)
+            conversation?.openThread(it)
+        }, ::switchToProject, projects)
+    }
+
+    private fun mountLauncher() {
+        val current = project ?: return
+        if (documentId != null) return
+        shell?.mountLauncher(current, recent.toList(), remote != null,
+            onOpenFile = { preview(it) },
+            onCreateFile = { if (current.noProject) quickSwitch(true) else sidebarAction("create", "", it) },
+            onSwitchProject = { quickSwitch(true) },
+            onConnection = { connection() })
+    }
+
+    private fun navigate(tab: Tab) {
+        val current = project ?: return
+        val host = shell ?: return
+        if (current.noProject && tab == Tab.CHAT) return quickSwitch(true)
+        if (tab == Tab.CHAT && remote == null && conversation == null) return connection()
+        if (tab == Tab.WORKSPACE && documentId == null && remote != null) {
+            val resume = current.files.find { it.id == current.activeId }
+                ?: current.files.find { it.id == recent.firstOrNull() }
+            if (resume != null) return preview(resume)
         }
+        if (tab == Tab.CHAT && host.state.tab != Tab.CHAT) chatReturn = host.state.tab
+        host.select(tab)
+        if (!current.noProject && host.state.visible(Tab.CHAT) && conversation == null)
+            createChat(current.files.find { it.id == documentId }, null)
+        conversation?.split(host.state.split)
+        if (!host.state.visible(Tab.CHAT)) conversation?.cancelVoice()
+        back = when (tab) {
+            Tab.FILES -> null
+            Tab.WORKSPACE -> readerBack ?: ::files
+            Tab.CHAT -> { { navigate(chatReturn) } }
+        }
+        navigation.isEnabled = back != null
+        if (root.getChildAt(0) === host.view) {
+            while (root.childCount > 1) root.removeViewAt(1)
+            host.view.visibility = View.VISIBLE
+        } else {
+            root.removeAllViews()
+            root.addView(host.view, FULL, FULL)
+        }
+        setBrowserImmersive(host.state.visible(Tab.WORKSPACE) && activeBrowserPanel != null && !host.state.split)
     }
 
     private fun switchToProject(target: DesktopProject) {
@@ -685,21 +776,22 @@ class MainActivity : AppCompatActivity() {
 
     private fun connection(connecting: Boolean = false) {
         val saved = pairing ?: return
-        library = null
-        val online = project != null
-        val back = if (online) ::files else null
+        val online = remote != null && project != null
+        val back = if (shell != null) ::files else null
         val activeName = if (online) project?.name.orEmpty() else saved.projectName
         show(ui.connection(saved, online, connecting,
             if (uncertain) "Open wasn’t confirmed. Check your desktop." else "",
             back, ::reconnect, ::confirmForget, activeName,
             retryAtMs = if (online || connecting) 0L else retryAtMs,
-            failures = failures), back)
+            failures = failures, rescan = ::rescan), back)
     }
 
     private fun confirmForget() {
         main.removeCallbacks(retry)
         confirming = true
         if (project == null) {
+            connectingLink?.close()
+            connectingLink = null
             remote?.close()
             remote = null
             generation++
@@ -726,33 +818,29 @@ class MainActivity : AppCompatActivity() {
 
     private fun files() {
         val current = project ?: return
-        cancelActivePreview()
-        download?.close()
-        download = null
-        selected = null
-        activeCanvasReader = null
-        activeCanvasBoard = null
-        canvasReturnStack.clear()
-        documentId = null
-        previewMode = null
+        if (shell != null) return navigate(Tab.FILES)
+        val host = WorkspaceShell(this, ::navigate, ::retryNow, ::rescan)
+        host.setImeVisible(lastInsetImeBottom > 0)
+        shell = host
         val list = Library(this, current, filter, { preview(it) }, ::refresh, { connection() },
-            { chat(null) }, ::sidebarAction, remote?.supports("projects") == true, ::openProjectSwitcher,
-            online = remote != null)
+            ::sidebarAction, true, { quickSwitch(true) }, online = remote != null, activate = ::switchToProject)
         remote?.let(list::watchSidebar)
         library = list
-        show(list.view())
+        host.mount(Tab.FILES, list.view())
+        mountLauncher()
+        navigate(Tab.FILES)
         if (uncertain) list.notice("Open wasn’t confirmed. Check your desktop.")
         if (opening) list.notice("Opening on desktop…")
     }
 
     private fun refresh() = reload(null, null)
 
-    private fun reload(returnTo: Document?, mode: String?) {
+    private fun reload(returnTo: Document?, mode: String?, createdId: String? = null) {
         val current = project ?: return
         val link = remote ?: return
         val detail = selected
         val list = library
-        fun active() = remote === link && (list != null && library === list || detail != null && selected === detail)
+        fun active() = remote === link && project?.id == current.id && library === list && (returnTo == null || selected === detail)
         link.whenIdle {
             if (!active()) return@whenIdle
             val fields = if (returnTo == null && destination.projectRev.isNotEmpty()) {
@@ -760,7 +848,8 @@ class MainActivity : AppCompatActivity() {
             } else emptyMap()
             link.send("list", current, null, fields = fields) { result ->
                 if (!active()) return@send
-                if (!result.optBoolean("ok")) return@send lost()
+                list?.refreshed()
+                if (!result.optBoolean("ok")) return@send list?.notice("Refresh failed · Retry") ?: Unit
                 if (result.optBoolean("unchanged") && returnTo == null) return@send
                 val rev = result.optString("rev")
                 val updated = result.project()
@@ -770,11 +859,19 @@ class MainActivity : AppCompatActivity() {
                     return@send
                 }
                 if (rev.isNotEmpty()) destination.projectRev = rev
-                val file = updated.files.find { it.id == current.activeId }
-                val next = updated.copy(activeId = file?.id.orEmpty())
+                val file = updated.files.find { it.id == documentId }
+                val next = updated.copy(activeId = file?.id ?: updated.activeId)
                 project = next
-                if (list != null) list.replace(next)
-                else if (file != null && file.id == returnTo?.id && mode != null) {
+                list?.replace(next)
+                if (next != current) mountLauncher()
+                if (createdId != null && selected === detail && shell?.state?.tab != Tab.CHAT) {
+                    next.files.find { it.id == createdId }?.let { return@send preview(it) }
+                }
+                if (returnTo == null) {
+                    if (documentId != null && file == null) onProjectSwitched(next)
+                    return@send
+                }
+                if (file != null && file.id == returnTo.id && mode != null) {
                     preview(file, if (mode == "design" && !file.design) "pages" else mode)
                 } else files()
             }
@@ -782,31 +879,23 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun chat(doc: Document?, mode: String? = null, resume: ChatSnapshot? = null) {
+        if (project == null || remote == null) return
+        if (shell == null) files()
+        if (conversation == null) createChat(doc, resume)
+        else if (doc != null) conversation?.contextFile(doc)
+        navigate(Tab.CHAT)
+    }
+
+    private fun createChat(doc: Document?, resume: ChatSnapshot?) {
         val current = project ?: return
         val link = remote ?: return
-        cancelActivePreview()
-        download?.close()
-        download = null
-        library = null
-        selected = null
-        documentId = doc?.id
-        previewMode = mode
-        fun leave() {
-            conversation?.close()
-            conversation = null
-            // Re-list even if the last mutation completed after Chat closed.
-            if (doc != null && mode != null) preview(doc, mode, relist = true)
-            else {
-                files()
-                refresh()
-            }
-        }
         val screen = ChatScreen(
             context = this,
             remote = link,
             project = current,
             file = doc,
-            back = ::leave,
+            back = { navigate(if (shell?.state?.split == true) Tab.FILES else chatReturn) },
+            openTarget = { id -> project?.files?.find { it.id == id }?.let { preview(it) } },
             changed = {},
             getCachedCatalog = {
                 if (destination.cachedCatalogProjectId == current.id) destination.cachedCatalog else null
@@ -818,7 +907,7 @@ class MainActivity : AppCompatActivity() {
             onProjectChanged = ::handleProjectChanged,
         )
         conversation = screen
-        show(screen.view(resume), ::leave)
+        shell?.mount(Tab.CHAT, screen.view(resume))
     }
 
     private fun sidebarAction(action: String, id: String, value: String) {
@@ -869,7 +958,8 @@ class MainActivity : AppCompatActivity() {
                 if (reply.optBoolean("ok")) {
                     list.notice("")
                     destination.projectRev = ""
-                    return@send refresh()
+                    val created = reply.optString("documentId").takeIf { op == "create" && it.isNotBlank() }
+                    return@send reload(null, null, created)
                 }
                 val err = reply.optString("error")
                 if (err == "project_changed") return@send handleProjectChanged()
@@ -898,7 +988,7 @@ class MainActivity : AppCompatActivity() {
         doc.paged || doc.kind == "presentation" -> "pages"
         doc.kind == "spreadsheet" -> "workbook"
         else -> "preview"
-    }, relist: Boolean = false, restoredCamera: CanvasCamera? = null) {
+    }, relist: Boolean = false, restoredCamera: CanvasCamera? = null, restoring: Boolean = false) {
         val current = project ?: return
         val link = remote ?: return
         cancelActivePreview()
@@ -908,8 +998,14 @@ class MainActivity : AppCompatActivity() {
         activeCanvasBoard = null
         documentId = doc.id
         previewMode = mode
-        library = null
+        if (shell == null) files()
+        recent.remove(doc.id)
+        recent.addFirst(doc.id)
+        if (recent.size > 16) recent.removeLast()
+        activeBrowserPanel = null
+        conversation?.contextFile(doc)
         project = current.copy(activeId = doc.id)
+        library?.selectFile(doc.id)
         val leavePreview: () -> Unit = {
             val prev = if (canvasReturnStack.isNotEmpty()) canvasReturnStack.removeLast() else null
             if (prev != null) {
@@ -924,10 +1020,15 @@ class MainActivity : AppCompatActivity() {
             preview(doc, mode, relist = true)
         }, { open(doc) }, { chat(doc, mode) }, mode, { preview(doc, it) })
         selected = page
+        readerBack = leavePreview
+        shell?.mount(Tab.WORKSPACE, page.view)
+        navigate(Tab.WORKSPACE)
         if (mode == "browser" && !relist) {
             val panel = browserView(
                 context = this,
                 remote = link,
+                currentLink = { remote },
+                openOnShow = !restoring,
                 project = current,
                 doc = doc,
                 onExit = leavePreview,
@@ -938,7 +1039,8 @@ class MainActivity : AppCompatActivity() {
             )
             activeBrowserPanel = panel
             page.live(panel)
-            show(page.view, { if (!panel.consumeBack()) leavePreview() }, browserFullscreen = true)
+            readerBack = { if (!panel.consumeBack()) leavePreview() }
+            navigate(Tab.WORKSPACE)
             return
         }
         page.loading(when (mode) {
@@ -946,7 +1048,6 @@ class MainActivity : AppCompatActivity() {
             "canvas" -> "Loading canvas…"
             else -> "Loading preview…"
         })
-        show(page.view, leavePreview)
         if (relist) return reload(doc, mode)
         if (doc.kind != "browser") watchPreview(page, link, current, doc, mode)
         link.whenIdle {
@@ -1008,7 +1109,7 @@ class MainActivity : AppCompatActivity() {
                 val fields = if (destination.projectRev.isNotEmpty()) mapOf("rev" to destination.projectRev) else emptyMap()
                 link.send("list", current, null, fields = fields) { result ->
                     if (selected !== page || remote !== link) return@send
-                    if (!result.optBoolean("ok")) return@send lost()
+                    if (!result.optBoolean("ok")) return@send
                     if (result.optBoolean("unchanged")) return@send
                     val rev = result.optString("rev")
                     val latest = result.project()
@@ -1113,23 +1214,25 @@ class MainActivity : AppCompatActivity() {
 
         fun mountProgressive(pageSizes: List<Pair<Int, Int>>, resolvedVersion: Int, pageZeroBytes: ByteArray) {
             page.readProgressive(
-                cacheDir = cacheDir,
                 pageSizes = pageSizes,
                 pageZeroBytes = pageZeroBytes,
                 getCachedPage = { idx ->
                     destination.cache.getBytes(RemoteCache.Key(current.id, doc.id, resolvedVersion, mode, "page:$idx"))
                 },
                 fetchPage = { idx, onReady ->
-                    if (selected !== page || remote !== link) {
+                    val link = remote
+                    if (selected !== page || link == null) {
                         onReady(null)
                         0L
                     } else {
-                        link.sendRich(
+                        val token = ++nextRead
+                        val requestId = link.sendRich(
                             op = "page",
                             project = current,
                             file = doc,
                             fields = mapOf("version" to resolvedVersion, "mode" to mode, "index" to idx),
                         ) { reply ->
+                            pendingReads.remove(token)
                             if (selected !== page || remote !== link) return@sendRich
                             if (!reply.json.optBoolean("ok")) {
                                 if (reply.json.optString("error") == "project_changed") {
@@ -1149,12 +1252,14 @@ class MainActivity : AppCompatActivity() {
                                         RemoteCache.Entry.Bytes(bytes),
                                     )
                                 }
-                                main.post { onReady(bytes) }
+                                main.post { if (selected === page) onReady(bytes) }
                             }
                         }
+                        pendingReads[token] = requestId to { onReady(null) }
+                        token
                     }
                 },
-                cancelRequest = { rid -> link.cancel(rid) },
+                cancelRequest = { token -> pendingReads.remove(token)?.let { remote?.cancel(it.first) } },
             )
         }
 
@@ -1220,7 +1325,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun loadPagesLegacy(page: Detail, link: Remote, current: Project, doc: Document, mode: String) {
-        val transfer = PageDownload(cacheDir, current.id, doc.id)
+        val transfer = PageDownload(this, current.id, doc.id)
         download = transfer
         fun request() {
             if (download !== transfer) return
@@ -1280,14 +1385,10 @@ class MainActivity : AppCompatActivity() {
     private fun loadWorkbookProgressive(page: Detail, link: Remote, current: Project, doc: Document) {
         page.progressStatus("Loading spreadsheet…")
         var wbRid = 0L
-        wbRid = link.sendRich(
-            op = "workbookSlice",
-            project = current,
-            file = doc,
-            fields = mapOf("sheet" to -1, "rowStart" to 0, "rowCount" to 150),
-        ) { reply ->
+        val initialKey = RemoteCache.Key(current.id, doc.id, doc.version, "workbookSlice", "-1:0:150")
+        fun receiveSlice(reply: Reply) {
             if (activePreviewRid == wbRid) activePreviewRid = 0L
-            if (selected !== page || remote !== link) return@sendRich
+            if (selected !== page || remote !== link) return
             if (!reply.json.optBoolean("ok")) {
                 when (reply.json.optString("error")) {
                     "project_changed" -> handleProjectChanged()
@@ -1302,38 +1403,61 @@ class MainActivity : AppCompatActivity() {
                     }
                     else -> page.show(reply.json)
                 }
-                return@sendRich
+                return
             }
             io.execute {
                 val bundle = runCatching { parseWorkbookSliceBundle(reply.json) }.getOrNull()
+                val raw = if (bundle == null) null else reply.json.toString()
                 main.post {
                     if (selected !== page || remote !== link) return@post
                     if (bundle == null) {
                         page.show(JSONObject())
                         return@post
                     }
+                    if (raw != null) destination.cache.put(initialKey, RemoteCache.Entry.Json(raw))
                     page.showWorkbookSlice(bundle) { sheetIndex, rowStart, rowCount, done ->
-                        if (selected !== page || remote !== link) {
+                        val link = remote
+                        if (selected !== page || link == null) {
                             done(null)
                             return@showWorkbookSlice
                         }
-                        link.sendRich(
+                        val key = RemoteCache.Key(current.id, doc.id, doc.version, "workbookSlice", "$sheetIndex:$rowStart:$rowCount")
+                        destination.cache.getJson(key)?.let { cached ->
+                            done(JSONObject(cached))
+                            return@showWorkbookSlice
+                        }
+                        val token = ++nextRead
+                        val requestId = link.sendRich(
                             op = "workbookSlice",
                             project = current,
                             file = doc,
                             fields = mapOf("sheet" to sheetIndex, "rowStart" to rowStart, "rowCount" to rowCount),
                         ) { sliceReply ->
+                            pendingReads.remove(token)
                             if (selected !== page || remote !== link) return@sendRich
                             if (!sliceReply.json.optBoolean("ok") && sliceReply.json.optString("error") == "project_changed") {
                                 handleProjectChanged()
                                 return@sendRich
                             }
+                            if (sliceReply.json.optBoolean("ok"))
+                                destination.cache.put(key, RemoteCache.Entry.Json(sliceReply.json.toString()))
                             done(sliceReply.json)
                         }
+                        pendingReads[token] = requestId to { done(null) }
                     }
                 }
             }
         }
+        val cached = destination.cache.getJson(initialKey)
+        if (cached != null) {
+            io.execute {
+                val reply = Reply(JSONObject(cached))
+                main.post { receiveSlice(reply) }
+            }
+            return
+        }
+        wbRid = link.sendRich("workbookSlice", current, doc,
+            fields = mapOf("sheet" to -1, "rowStart" to 0, "rowCount" to 150), done = ::receiveSlice)
         activePreviewRid = wbRid
     }
 
@@ -1365,7 +1489,7 @@ class MainActivity : AppCompatActivity() {
                 onOpenOnDesktop = { targetDocId ->
                     val proj = project ?: current
                     val target = proj.files.find { it.id == targetDocId } ?: Document(targetDocId, "", "note")
-                    link.whenIdle {
+                    remote?.let { link -> link.whenIdle {
                         if (remote !== link) return@whenIdle
                         link.send("open", proj, target) { res ->
                             if (selected !== page) return@send
@@ -1378,13 +1502,13 @@ class MainActivity : AppCompatActivity() {
                                 error = !res.optBoolean("ok"),
                             )
                         }
-                    }
+                    } }
                 },
                 onAddNote = { text, color ->
-                    sendCanvasAction(page, link, current, doc, "addNote", text, color, null)
+                    remote?.let { sendCanvasAction(page, it, current, doc, "addNote", text, color, null) }
                 },
                 onEditNote = { objId, text, color ->
-                    sendCanvasAction(page, link, current, doc, "editNote", text, color, objId)
+                    remote?.let { sendCanvasAction(page, it, current, doc, "editNote", text, color, objId) }
                 },
             )
             activeCanvasReader = reader

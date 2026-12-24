@@ -18,7 +18,6 @@ import android.view.View
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.animation.DecelerateInterpolator
 import android.widget.OverScroller
-import java.io.File
 import java.util.concurrent.Executors
 import kotlin.math.sqrt
 
@@ -43,7 +42,6 @@ internal class PageReader private constructor(
     // Progressive pages_v2 mode (immediate Page 0 mount + on-demand per-page fetch & prefetch)
     constructor(
         context: Context,
-        cacheDir: File,
         pageSizes: List<Pair<Int, Int>>,
         pageZeroBytes: ByteArray,
         getCachedPage: (Int) -> ByteArray?,
@@ -53,7 +51,6 @@ internal class PageReader private constructor(
         failed: () -> Unit,
     ) : this(context, ready, failed) {
         this.progressive = true
-        this.pdfCacheDir = cacheDir
         this.getCachedPage = getCachedPage
         this.fetchPage = fetchPage
         this.cancelRequest = cancelRequest
@@ -63,11 +60,12 @@ internal class PageReader private constructor(
     private val worker = Executors.newSingleThreadExecutor()
     private var pdf: PdfRenderer? = null
     private var progressive = false
-    private var pdfCacheDir: File? = null
     private var getCachedPage: ((Int) -> ByteArray?)? = null
     private var fetchPage: ((Int, (ByteArray?) -> Unit) -> Long)? = null
     private var cancelRequest: ((Long) -> Unit)? = null
-    private val pageBytes = HashMap<Int, ByteArray>()
+    private val pageBytes = object : LinkedHashMap<Int, ByteArray>(8, .75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, ByteArray>?) = size > 6
+    }
     private val fetchingPages = HashSet<Int>()
     private val failedPages = HashSet<Int>()
     private val inFlightRids = HashMap<Int, Long>()
@@ -155,7 +153,7 @@ internal class PageReader private constructor(
     private val maxY get() = maxOf(0f, (pages.lastOrNull()?.bottom ?: 0f) * zoom + bottom - height)
 
     init {
-        setBackgroundColor(if (palette.dark) 0xff141518.toInt() else 0xffebedf2.toInt())
+        setBackgroundColor(palette.frame)
         if (Build.VERSION.SDK_INT >= 29) isForceDarkAllowed = false
     }
 
@@ -277,7 +275,7 @@ internal class PageReader private constructor(
             canvas.restore()
 
             val (w, h) = targetSize(rect)
-            if (!requested && !rendering && !closed && !pinch.isInProgress &&
+            if (i !in failedPages && !requested && !rendering && !closed && !pinch.isInProgress &&
                 (bitmap == null || bitmap.width < w)) {
                 if (progressive) {
                     val bytes = resolveProgressiveBytes(i)
@@ -296,7 +294,7 @@ internal class PageReader private constructor(
 
         // Prefetch adjacent page (lastVisible + 1) once visible pages are satisfied.
         val next = lastVisible + 1
-        if (!requested && !rendering && !closed && !pinch.isInProgress && next in pages.indices) {
+        if (!requested && !rendering && !closed && !pinch.isInProgress && next in pages.indices && next !in failedPages) {
             val rect = pages[next]
             if (!rect.isEmpty) {
                 val (w, h) = targetSize(rect)
@@ -330,6 +328,24 @@ internal class PageReader private constructor(
             canvas.drawRoundRect(pillRect, ph / 2f, ph / 2f, pillBorder)
             canvas.drawText(text, pillRect.centerX(), pillRect.centerY() - (pillText.ascent() + pillText.descent()) / 2f, pillText)
         }
+    }
+
+    fun jump() {
+        if (pages.isEmpty()) return
+        val field = StudioUi(context).field("Page 1–${pages.size}").apply {
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            literalText()
+            setText((currentViewportPage() + 1).toString())
+            selectAll()
+        }
+        androidx.appcompat.app.AlertDialog.Builder(context).setTitle("Go to page")
+            .setView(StudioUi(context).fieldPanel(field)).setNegativeButton("Cancel", null)
+            .setPositiveButton("Go") { _, _ ->
+                val page = (field.text.toString().toIntOrNull() ?: return@setPositiveButton).coerceIn(1, pages.size)
+                fling.forceFinished(true)
+                move(xOffset, (pages[page - 1].top - gap) * zoom)
+                pokeScrollPill()
+            }.show()
     }
 
     private fun currentViewportPage(): Int {
@@ -376,7 +392,7 @@ internal class PageReader private constructor(
             skeletonRect.set(rect.left + padX, y, rect.left + padX + (rect.width() - 2 * padX) * frac, y + barH)
             canvas.drawRoundRect(skeletonRect, barH / 2f, barH / 2f, skeletonBar)
         }
-        val text = if (index in failedPages) "Couldn’t load page ${index + 1}" else "Loading page ${index + 1}…"
+        val text = if (index in failedPages) "Page ${index + 1} · Tap to retry" else "Loading page ${index + 1}…"
         canvas.drawText(text, rect.centerX(), rect.centerY() + rect.height() * 0.12f, label)
     }
 
@@ -388,6 +404,7 @@ internal class PageReader private constructor(
     }
 
     private fun resolveProgressiveBytes(index: Int): ByteArray? {
+        if (index in fetchingPages || index in failedPages) return null
         pageBytes[index]?.let { return it }
         val fromCache = getCachedPage?.invoke(index)
         if (fromCache != null) {
@@ -439,18 +456,17 @@ internal class PageReader private constructor(
             post {
                 if (closed) return@post
                 rendering = false
-                if (image == null) return@post failed()
+                if (image == null) { failedPages.add(index); invalidate(); return@post }
                 publishBitmap(index, image)
             }
         }
     }
 
     private fun renderProgressive(index: Int, bytes: ByteArray, w: Int, h: Int) {
-        val dir = pdfCacheDir ?: return
         rendering = true
         worker.execute {
             val image = runCatching {
-                createUnlinkedPdfFd(dir, bytes).use { fd ->
+                memoryPdf(context, bytes).use { fd ->
                     PdfRenderer(fd).use { renderer ->
                         require(renderer.pageCount >= 1)
                         renderer.openPage(0).use { page -> renderPageToRgb565(page, w, h) }
@@ -461,10 +477,8 @@ internal class PageReader private constructor(
                 if (closed) return@post
                 rendering = false
                 if (image == null) {
-                    if (index == 0) failed() else {
-                        failedPages.add(index)
-                        invalidate()
-                    }
+                    failedPages.add(index)
+                    invalidate()
                     return@post
                 }
                 publishBitmap(index, image)
@@ -538,6 +552,16 @@ internal class PageReader private constructor(
             zoomAnimator?.cancel()
             fling.forceFinished(true)
             return true
+        }
+        override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
+            val index = pages.indexOfFirst { it.contains((xOffset + e.x) / zoom, (yOffset + e.y) / zoom) }
+            if (failedPages.remove(index)) {
+                pageBytes.remove(index)
+                if (progressive) ensurePageFetched(index)
+                invalidate()
+                return true
+            }
+            return false
         }
         override fun onDoubleTap(e: MotionEvent): Boolean {
             animateScale(if (zoom > 1.05f) 1f else 2f, e.x, e.y)

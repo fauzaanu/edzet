@@ -43,6 +43,12 @@ func (s *RemoteService) Stop(ctx context.Context) (remote.Status, error) {
 	}
 	return s.manager.Stop(), nil
 }
+func (s *RemoteService) RestartTunnel(ctx context.Context) (remote.Status, error) {
+	if err := s.check(ctx); err != nil {
+		return remote.Status{}, err
+	}
+	return s.manager.RestartTunnel(ctx), nil
+}
 func (s *RemoteService) Status(ctx context.Context) (remote.Status, error) {
 	if err := s.check(ctx); err != nil {
 		return remote.Status{}, err

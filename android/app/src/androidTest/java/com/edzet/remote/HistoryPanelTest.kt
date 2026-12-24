@@ -41,7 +41,7 @@ class HistoryPanelTest {
                     val header = HistoryHeader(ctx, "story", { clicked = "list" }, { clicked = "new" }, { clicked = "close" })
                     header.actions(true, true)
                     capture("header", header.view, width)
-                    check(header.view.height == dp(43) + dp(1))
+                    check(header.view.height == dp(48) + dp(36) + dp(1))
                     for ((label, action) in mapOf("Chat history" to "list", "New chat" to "new", "Close chat" to "close")) {
                         header.view.all().single { it.contentDescription == label }.performClick()
                         check(clicked == action)

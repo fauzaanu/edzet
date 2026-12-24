@@ -23,6 +23,20 @@ import org.junit.Test
 class BrowserParityTest {
     private val runner = InstrumentationRegistry.getInstrumentation()
 
+    @Test fun reconnectOnlyRequestsFrames() {
+        runner.runOnMainSync {
+            val ctx = ContextThemeWrapper(runner.targetContext, R.style.AppTheme)
+            val commands = mutableListOf<String>()
+            val panel = BrowserPanel(ctx, false, { false }) { command, _ -> commands += command.kind }
+            panel.onVisibilityAggregated(true)
+            panel.connected(false)
+            panel.connected(true)
+            panel.onVisibilityAggregated(true)
+            check(commands == listOf("open", "frame"))
+            panel.onVisibilityAggregated(false)
+        }
+    }
+
     @Test fun savedAndLive() {
         for (night in listOf(false, true)) {
             val config = Configuration(runner.targetContext.resources.configuration).apply {
@@ -229,6 +243,8 @@ class BrowserParityTest {
             try {
                 awaitLive()
                 runner.runOnMainSync {
+                    check(panel.control("Back").isEnabled)
+                    check(!panel.control("Forward").isEnabled)
                     // 1. Collapsed floating pill (portrait)
                     capture("portrait-collapsed", panel, 412, 860)
 
@@ -257,7 +273,11 @@ class BrowserParityTest {
                     panel.control("Send text").performClick()
                     val inCmd = receivedCommands.last()
                     check(inCmd.kind == "input" && inCmd.extra["text"] == "edzet.com")
-                    respond(binaryReply)
+                    check(edit.text.toString() == "edzet.com")
+                    respond(Reply(JSONObject().put("ok", true).put("unchanged", true)
+                        .put("canBack", false).put("canForward", true)))
+                    check(edit.text.isEmpty())
+                    check(!panel.control("Back").isEnabled && panel.control("Forward").isEnabled)
                 }
                 awaitLive()
                 runner.runOnMainSync {

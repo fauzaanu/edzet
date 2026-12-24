@@ -57,6 +57,13 @@ func (a phoneAssistant) StartChat(ctx context.Context, request app.ChatRequest) 
 	return a.AI.StartChat(ctx, request)
 }
 
+func (a phoneAssistant) SteerChat(ctx context.Context, request app.ChatRequest) (string, error) {
+	if err := a.prepare(ctx, request.Scope); err != nil {
+		return "", err
+	}
+	return a.AI.SteerChat(ctx, request)
+}
+
 // appIcon is the 256 px Edzet logo used by the about box and Linux windows.
 //
 //go:embed appicon.png
@@ -175,8 +182,11 @@ func runDesktop() error {
 	var browserManager *browser.Manager
 	var browserService *desktop.BrowserService
 	domain := app.NewWorkspace(workspace, app.EventPublisher(func(event app.WorkspaceChangedEvent) {
-		if phone != nil && (event.Operation == "open_folder" || event.Operation == "remove_folder_card" || event.Operation == "update_project") {
-			phone.FolderOpened(context.Background())
+		if phone != nil {
+			if event.Operation == "open_folder" || event.Operation == "remove_folder_card" || event.Operation == "update_project" {
+				phone.FolderOpened(context.Background())
+			}
+			phone.NotifyWorkspaceChanged(event)
 		}
 		if desktopApp != nil {
 			desktopApp.Event.Emit(app.WorkspaceChanged, event)
@@ -272,13 +282,21 @@ func runDesktop() error {
 	})
 	loopback.SetAppearance(appearance)
 	loopback.SetFollow(func(event ai.Event) {
+		if phone != nil {
+			phone.NotifyFollow(event)
+		}
 		if desktopApp != nil {
 			desktopApp.Event.Emit(mcp.FollowEvent, event)
 		}
 	})
 	// A plugin's outbound requests can never reach Edzet's own MCP server.
 	pluginManager.Net().BlockLoopbackURL(loopback.URL)
-	runner := ai.NewRunner(dir, loopback.Grant, func(event ai.Event) { desktopApp.Event.Emit(ai.RunEvent, event) }, workspace)
+	runner := ai.NewRunner(dir, loopback.Grant, func(event ai.Event) {
+		if phone != nil {
+			phone.NotifyRunEvent(event)
+		}
+		desktopApp.Event.Emit(ai.RunEvent, event)
+	}, workspace)
 	// Plugin AI providers run in the webview. Go keeps the run, its tool grant
 	// and the redaction of the plugin's secrets.
 	pluginManager.SetProviderDispatcher(func(call plugins.ProviderCallEvent) {
@@ -318,17 +336,25 @@ func runDesktop() error {
 	// Chat threads live in SQLite. A chat run may delegate to sub-agents on
 	// any available provider, and their results wake the chat that started them.
 	chats := app.NewChats(domain, func(event chat.Changed) {
+		if phone != nil {
+			phone.NotifyChatChanged(event)
+		}
 		if desktopApp != nil {
 			desktopApp.Event.Emit(chat.ChangedEvent, event)
 		}
 	})
 	chats.SetDefaultSkillsForKind(skillsManager.DefaultSkillsForKind)
 	subagents := app.NewSubagents(chats, runner, func(event chat.SubagentChanged) {
+		if phone != nil {
+			phone.NotifySubagentChanged(event)
+		}
 		if desktopApp != nil {
 			desktopApp.Event.Emit(chat.SubagentEvent, event)
 		}
 	})
 	assistant.SetChats(chats, subagents)
+	assistant.SetOnThreadRunEnded(phone.OnThreadRunEnded)
+	phone.SetSubagents(subagents)
 	phone.ConfigureChat(chats, phoneAssistant{assistant, func(ctx context.Context, scope ai.Scope) error {
 		if desktopApp == nil {
 			return errors.New("desktop unavailable")

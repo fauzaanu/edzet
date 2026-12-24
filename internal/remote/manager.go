@@ -35,21 +35,31 @@ var (
 	}
 	namedTunnelHealthyThreshold = 10 * time.Second
 	localRebindInterval         = 5 * time.Second
+	tunnelHealthInterval        = 15 * time.Second
+	tunnelWakeJumpThreshold     = 30 * time.Second
+	tunnelWakeRetryDelay        = 3 * time.Second
 )
 
 // Status travels only over a gated desktop call, never an event. The PNG is
 // itself a credential until the first authenticated request or expiry.
 type Status struct {
-	Relay     bool   `json:"relay"`
-	Mode      string `json:"mode"`
-	State     string `json:"state"`
-	QR        string `json:"qr"`
-	Project   string `json:"project"`
-	Endpoint  string `json:"endpoint,omitempty"`
-	LocalPort int    `json:"localPort,omitempty"`
-	Ephemeral bool   `json:"ephemeral,omitempty"`
-	ExpiresAt int64  `json:"expiresAt"`
-	Error     string `json:"error"`
+	Relay              bool   `json:"relay"`
+	Mode               string `json:"mode"`
+	State              string `json:"state"`
+	QR                 string `json:"qr"`
+	Project            string `json:"project"`
+	Endpoint           string `json:"endpoint,omitempty"`
+	LanHint            string `json:"lanHint,omitempty"`
+	LocalPort          int    `json:"localPort,omitempty"`
+	Ephemeral          bool   `json:"ephemeral,omitempty"`
+	ExpiresAt          int64  `json:"expiresAt"`
+	Error              string `json:"error"`
+	CloudflaredVersion string `json:"cloudflaredVersion,omitempty"`
+	TunnelHealthy      bool   `json:"tunnelHealthy,omitempty"`
+	ConnectedSince     int64  `json:"connectedSince,omitempty"`
+	LastError          string `json:"lastError,omitempty"`
+	SavedTunnelHost    string `json:"savedTunnelHost,omitempty"`
+	SavedLocalPort     int    `json:"savedLocalPort,omitempty"`
 }
 
 // StartOptions configures how Edzet exposes a remote phone session.
@@ -77,6 +87,7 @@ type Manager struct {
 	SwitchProject      ProjectSwitcher
 
 	chats     *app.Chats
+	subagents *app.Subagents
 	ai        assistant
 	store     *PairingStore
 	workspace *app.Workspace
@@ -91,14 +102,16 @@ type Manager struct {
 }
 
 type grant struct {
-	session  *Session
-	access   *access
-	pairing  pairing
-	peer     context.Context
-	cancel   context.CancelFunc
-	expiry   *time.Timer
-	done     chan struct{}
-	claiming bool
+	session   *Session
+	access    *access
+	pairing   pairing
+	peer      context.Context
+	cancel    context.CancelFunc
+	expiry    *time.Timer
+	done      chan struct{}
+	restartCh chan struct{}
+	lanHint   string
+	claiming  bool
 }
 
 func NewManager(w *app.Workspace, navigate Navigate, disabled bool, listen func() (net.Listener, error), store *PairingStore) *Manager {
@@ -177,6 +190,12 @@ func (m *Manager) Status() Status {
 	if hasCurrent {
 		st.Project = m.currentProjectName()
 	}
+	if m.store != nil {
+		if host, port := m.store.loadPrefs(); host != "" || port != 0 {
+			st.SavedTunnelHost = host
+			st.SavedLocalPort = port
+		}
+	}
 	return st
 }
 
@@ -245,6 +264,7 @@ func (m *Manager) FolderOpened(ctx context.Context) {
 	if sess != nil {
 		sess.SyncActiveProject(path, projectID)
 	}
+	m.NotifyProjectChanged(projectID, name, !ok)
 }
 
 func (m *Manager) Stop() Status {
@@ -286,8 +306,51 @@ func (m *Manager) Start(ctx context.Context, relay string) Status {
 	return m.StartWithOptions(ctx, StartOptions{Mode: ModeRelay, RelayURL: relay})
 }
 
+func (m *Manager) RestartTunnel(ctx context.Context) Status {
+	m.mu.Lock()
+	g := m.current
+	if g == nil || m.status.State == "disabled" || m.status.State == "off" {
+		st := m.status
+		m.mu.Unlock()
+		return st
+	}
+	mode := g.pairing.effectiveMode()
+	if mode == ModeCloudflareQuick {
+		m.status.Error = "Quick Tunnels cannot be restarted in place. Stop and start a new Quick Tunnel."
+		m.status.LastError = m.status.Error
+		st := m.status
+		m.mu.Unlock()
+		return st
+	}
+	if mode == ModeCloudflareNamed && m.status.State != "waiting" {
+		m.status.State = "starting"
+		m.status.Error = ""
+		m.status.TunnelHealthy = false
+	}
+	select {
+	case g.restartCh <- struct{}{}:
+	default:
+	}
+	st := m.status
+	m.mu.Unlock()
+	if m.store != nil {
+		if host, port := m.store.loadPrefs(); host != "" || port != 0 {
+			st.SavedTunnelHost = host
+			st.SavedLocalPort = port
+		}
+	}
+	return st
+}
+
 func encodeInvitationQR(endpoint string, key [32]byte) (string, error) {
+	return encodeInvitationQRWithHint(endpoint, key, "")
+}
+
+func encodeInvitationQRWithHint(endpoint string, key [32]byte, lanHint string) (string, error) {
 	payload := "edzet-remote-v1\n" + endpoint + "\n" + base64.RawURLEncoding.EncodeToString(key[:])
+	if lanHint != "" {
+		payload += "\n" + lanHint
+	}
 	code, err := qrcode.Encode(payload, qrcode.Medium, -8)
 	if err != nil {
 		return "", err
@@ -417,12 +480,13 @@ func (m *Manager) StartWithOptions(ctx context.Context, opts StartOptions) Statu
 			return st
 		}
 		m.status = Status{
-			State:     "starting",
-			Mode:      ModeCloudflareQuick,
-			Relay:     true,
-			Project:   projectName,
-			LocalPort: localPort,
-			Ephemeral: true,
+			State:              "starting",
+			Mode:               ModeCloudflareQuick,
+			Relay:              true,
+			Project:            projectName,
+			LocalPort:          localPort,
+			Ephemeral:          true,
+			CloudflaredVersion: cf.Version,
 		}
 		m.serveCloudflareQuick(s, pairing{
 			Mode:      ModeCloudflareQuick,
@@ -445,6 +509,10 @@ func (m *Manager) StartWithOptions(ctx context.Context, opts StartOptions) Statu
 		if err != nil {
 			return fail(err.Error())
 		}
+		// Persist non-secret defaults immediately so UI never loses them on error.
+		if m.store != nil {
+			_ = m.store.savePrefs(endpoint, localPort)
+		}
 		cf := m.CloudflaredStatus(ctx)
 		if !cf.Available {
 			return fail(fmt.Sprintf("cloudflared is not installed. Install it (%s) to use Cloudflare Tunnel.", cf.InstallHint))
@@ -461,12 +529,13 @@ func (m *Manager) StartWithOptions(ctx context.Context, opts StartOptions) Statu
 			return st
 		}
 		m.status = Status{
-			State:     "starting",
-			Mode:      ModeCloudflareNamed,
-			Relay:     true,
-			Project:   projectName,
-			Endpoint:  endpoint,
-			LocalPort: localPort,
+			State:              "starting",
+			Mode:               ModeCloudflareNamed,
+			Relay:              true,
+			Project:            projectName,
+			Endpoint:           endpoint,
+			LocalPort:          localPort,
+			CloudflaredVersion: cf.Version,
 		}
 		m.serveCloudflareNamed(s, pairing{
 			Mode:        ModeCloudflareNamed,
@@ -582,12 +651,13 @@ func (m *Manager) Restore(ctx context.Context) {
 			return
 		}
 		m.status = Status{
-			State:     "starting",
-			Mode:      ModeCloudflareNamed,
-			Relay:     true,
-			Project:   projectName,
-			Endpoint:  p.Endpoint,
-			LocalPort: p.LocalPort,
+			State:              "starting",
+			Mode:               ModeCloudflareNamed,
+			Relay:              true,
+			Project:            projectName,
+			Endpoint:           p.Endpoint,
+			LocalPort:          p.LocalPort,
+			CloudflaredVersion: cf.Version,
 		}
 		m.serveCloudflareNamed(s, *p, listener, false)
 		m.mu.Unlock()
@@ -600,13 +670,14 @@ func (m *Manager) newGrantLocked(s *Session, p pairing) (*grant, context.Context
 	s.switchProject = m.SwitchProject
 	life, cancel := context.WithCancel(context.Background())
 	g := &grant{
-		session: s,
-		cancel:  cancel,
-		pairing: p,
-		done:    make(chan struct{}),
+		session:   s,
+		cancel:    cancel,
+		pairing:   p,
+		done:      make(chan struct{}),
+		restartCh: make(chan struct{}, 1),
 	}
 	if m.chats != nil && m.ai != nil {
-		s.access = &access{preferences: m.ModelPreferences, chats: m.chats, ai: m.ai, runs: map[string]string{}}
+		s.access = &access{preferences: m.ModelPreferences, chats: m.chats, subagents: m.subagents, ai: m.ai, runs: map[string]string{}}
 		g.access = s.access
 	}
 	m.current = g
@@ -678,6 +749,7 @@ func (m *Manager) serveLocal(s *Session, p pairing, listener net.Listener) {
 			select {
 			case <-life.Done():
 				return
+			case <-g.restartCh:
 			case <-time.After(localRebindInterval):
 			}
 		}
@@ -710,46 +782,82 @@ func (m *Manager) serveRelay(s *Session, p pairing) {
 	g, life, keyFn, handleFn := m.newGrantLocked(s, p)
 	m.workers.Go(func() {
 		defer close(g.done)
-		err := transport.RunPairedWithHooks(life, p.Endpoint, keyFn, handleFn, transport.PairedHooks{
-			OnDialError: func(dialErr error) {
-				m.mu.Lock()
-				defer m.mu.Unlock()
-				if m.current != g {
-					return
+		for life.Err() == nil {
+			runCtx, cancelRun := context.WithCancel(life)
+			restartDone := make(chan struct{})
+			go func() {
+				defer close(restartDone)
+				select {
+				case <-runCtx.Done():
+				case <-g.restartCh:
+					cancelRun()
 				}
-				if m.status.State == "waiting" {
-					m.status.Error = "Could not reach relay (" + conciseDialError(dialErr) + "). Retrying…"
-				} else if m.status.State == "paired" {
-					m.status.State = "disconnected"
-				}
-			},
-			OnConnected: func() {
-				m.mu.Lock()
-				defer m.mu.Unlock()
-				if m.current != g {
-					return
-				}
-				if m.status.State == "waiting" {
-					m.status.Error = ""
-				} else if m.status.State == "disconnected" {
-					if g.peer != nil {
-						m.status.State = "connected"
-					} else {
-						m.status.State = "paired"
+			}()
+			err := transport.RunPairedWithHooks(runCtx, p.Endpoint, keyFn, handleFn, transport.PairedHooks{
+				OnDialError: func(dialErr error) {
+					m.mu.Lock()
+					defer m.mu.Unlock()
+					if m.current != g {
+						return
 					}
-					m.status.Error = ""
-				}
-			},
-		})
-		if err != nil && life.Err() == nil {
-			m.mu.Lock()
-			if m.current == g {
-				m.finish("error")
-				m.status.Error = "Relay connection stopped: " + conciseDialError(err)
+					msg := conciseDialError(dialErr)
+					m.status.LastError = msg
+					if m.status.State == "waiting" {
+						m.status.Error = "Could not reach relay (" + msg + "). Retrying…"
+					} else if m.status.State == "paired" {
+						m.status.State = "disconnected"
+					}
+				},
+				OnConnected: func() {
+					m.mu.Lock()
+					defer m.mu.Unlock()
+					if m.current != g {
+						return
+					}
+					if m.status.State == "waiting" {
+						m.status.Error = ""
+					} else if m.status.State == "disconnected" {
+						if g.peer != nil {
+							m.status.State = "connected"
+						} else {
+							m.status.State = "paired"
+						}
+						m.status.Error = ""
+					}
+				},
+			})
+			cancelRun()
+			<-restartDone
+			if life.Err() != nil {
+				return
 			}
-			m.mu.Unlock()
+			if errors.Is(err, context.Canceled) {
+				// Manual RestartTunnel canceled runCtx; immediately redial.
+				continue
+			}
+			if err != nil {
+				m.mu.Lock()
+				if m.current == g {
+					m.finish("error")
+					m.status.Error = "Relay connection stopped: " + conciseDialError(err)
+					m.status.LastError = m.status.Error
+				}
+				m.mu.Unlock()
+			}
+			return
 		}
 	})
+}
+
+func (m *Manager) tryListenLAN() (net.Listener, string) {
+	if m.listen == nil {
+		return nil, ""
+	}
+	l, err := m.listen()
+	if err != nil || l == nil {
+		return nil, ""
+	}
+	return l, "ws://" + l.Addr().String()
 }
 
 func (m *Manager) serveCloudflareQuick(s *Session, p pairing, listener net.Listener) {
@@ -757,6 +865,11 @@ func (m *Manager) serveCloudflareQuick(s *Session, p pairing, listener net.Liste
 	m.workers.Go(func() {
 		defer close(g.done)
 		defer listener.Close()
+
+		lanListener, lanHint := m.tryListenLAN()
+		if lanListener != nil {
+			defer lanListener.Close()
+		}
 
 		handle, err := m.startTunnel(life, TunnelSpec{
 			Mode:     ModeCloudflareQuick,
@@ -770,6 +883,7 @@ func (m *Manager) serveCloudflareQuick(s *Session, p pairing, listener net.Liste
 			if m.current == g {
 				m.finish("error")
 				m.status.Error = err.Error()
+				m.status.LastError = err.Error()
 			}
 			m.mu.Unlock()
 			return
@@ -782,9 +896,18 @@ func (m *Manager) serveCloudflareQuick(s *Session, p pairing, listener net.Liste
 		}()
 
 		endpoint := handle.Endpoint()
+		// Readiness warm-up before emitting QR so Android doesn't hit NXDOMAIN/502.
+		_ = WaitTunnelReady(life, handle, 4*time.Second)
+		if m.TunnelStarter == nil && life.Err() == nil {
+			warmQuickTunnelDNS(life, endpoint, 3*time.Second)
+		}
+		if life.Err() != nil {
+			return
+		}
+
 		var key [32]byte
 		rand.Read(key[:])
-		qr, err := encodeInvitationQR(endpoint, key)
+		qr, err := encodeInvitationQRWithHint(endpoint, key, lanHint)
 		if err != nil {
 			m.mu.Lock()
 			if m.current == g {
@@ -802,43 +925,75 @@ func (m *Manager) serveCloudflareQuick(s *Session, p pairing, listener net.Liste
 		}
 		g.pairing.Endpoint = endpoint
 		g.pairing.Key = key
+		g.lanHint = lanHint
 		m.status = Status{
-			State:     "waiting",
-			Mode:      ModeCloudflareQuick,
-			Relay:     true,
-			Project:   m.status.Project,
-			Endpoint:  endpoint,
-			LocalPort: p.LocalPort,
-			Ephemeral: true,
-			QR:        qr,
-			ExpiresAt: time.Now().Add(invitationLifetime).UnixMilli(),
+			State:              "waiting",
+			Mode:               ModeCloudflareQuick,
+			Relay:              true,
+			Project:            m.status.Project,
+			Endpoint:           endpoint,
+			LanHint:            lanHint,
+			LocalPort:          p.LocalPort,
+			Ephemeral:          true,
+			QR:                 qr,
+			ExpiresAt:          time.Now().Add(invitationLifetime).UnixMilli(),
+			CloudflaredVersion: m.status.CloudflaredVersion,
+			TunnelHealthy:      true,
 		}
 		m.armExpiryLocked(g)
 		m.mu.Unlock()
 
 		serveCtx, cancelServe := context.WithCancel(life)
+		var lanWG sync.WaitGroup
+		if lanListener != nil {
+			lanWG.Add(1)
+			go func() {
+				defer lanWG.Done()
+				_ = transport.ServeDirect(serveCtx, lanListener, keyFn, handleFn)
+			}()
+		}
+
 		monitorDone := make(chan struct{})
 		go func() {
 			defer close(monitorDone)
-			select {
-			case <-serveCtx.Done():
-				return
-			case <-handle.Done():
-				cancelServe()
-				if life.Err() != nil {
+			ticker := time.NewTicker(tunnelHealthInterval)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-serveCtx.Done():
+					return
+				case <-ticker.C:
+					healthy := handle.Ready(serveCtx)
+					m.mu.Lock()
+					if m.current == g {
+						m.status.TunnelHealthy = healthy
+					}
+					m.mu.Unlock()
+				case <-handle.Done():
+					cancelServe()
+					if life.Err() != nil {
+						return
+					}
+					msg := "Temporary Cloudflare Tunnel ended. Start a new Quick Tunnel or switch to a Named Tunnel for automatic reconnect."
+					lastErr := msg
+					if exitErr := handle.Err(); exitErr != nil {
+						lastErr = redactTunnelLine(conciseDialError(exitErr), "")
+					}
+					m.mu.Lock()
+					if m.current == g {
+						m.finish("error")
+						m.status.Error = msg
+						m.status.LastError = lastErr
+					}
+					m.mu.Unlock()
 					return
 				}
-				m.mu.Lock()
-				if m.current == g {
-					m.finish("error")
-					m.status.Error = "Temporary Cloudflare Tunnel ended. Start a new Quick Tunnel or switch to a Named Tunnel for automatic reconnect."
-				}
-				m.mu.Unlock()
 			}
 		}()
 
 		_ = transport.ServeDirect(serveCtx, listener, keyFn, handleFn)
 		cancelServe()
+		lanWG.Wait()
 		<-monitorDone
 	})
 }
@@ -853,6 +1008,17 @@ func (m *Manager) serveCloudflareNamed(s *Session, p pairing, listener net.Liste
 	m.workers.Go(func() {
 		defer close(g.done)
 		defer listener.Close()
+
+		lanListener, lanHint := m.tryListenLAN()
+		if lanListener != nil {
+			defer lanListener.Close()
+		}
+		m.mu.Lock()
+		if m.current == g {
+			g.lanHint = lanHint
+			m.status.LanHint = lanHint
+		}
+		m.mu.Unlock()
 
 		var (
 			handle    TunnelHandle
@@ -876,17 +1042,19 @@ func (m *Manager) serveCloudflareNamed(s *Session, p pairing, listener net.Liste
 				if life.Err() != nil {
 					return
 				}
+				msg := redactTunnelLine(err.Error(), p.TunnelToken)
 				m.mu.Lock()
 				if m.current == g {
 					m.finish("error")
-					m.status.Error = err.Error()
+					m.status.Error = msg
+					m.status.LastError = msg
 				}
 				m.mu.Unlock()
 				return
 			}
 			var key [32]byte
 			rand.Read(key[:])
-			qr, err := encodeInvitationQR(p.Endpoint, key)
+			qr, err := encodeInvitationQRWithHint(p.Endpoint, key, lanHint)
 			if err != nil {
 				_ = handle.Close()
 				m.mu.Lock()
@@ -905,14 +1073,17 @@ func (m *Manager) serveCloudflareNamed(s *Session, p pairing, listener net.Liste
 			}
 			g.pairing.Key = key
 			m.status = Status{
-				State:     "waiting",
-				Mode:      ModeCloudflareNamed,
-				Relay:     true,
-				Project:   m.status.Project,
-				Endpoint:  p.Endpoint,
-				LocalPort: p.LocalPort,
-				QR:        qr,
-				ExpiresAt: time.Now().Add(invitationLifetime).UnixMilli(),
+				State:              "waiting",
+				Mode:               ModeCloudflareNamed,
+				Relay:              true,
+				Project:            m.status.Project,
+				Endpoint:           p.Endpoint,
+				LanHint:            lanHint,
+				LocalPort:          p.LocalPort,
+				QR:                 qr,
+				ExpiresAt:          time.Now().Add(invitationLifetime).UnixMilli(),
+				CloudflaredVersion: m.status.CloudflaredVersion,
+				TunnelHealthy:      true,
 			}
 			m.armExpiryLocked(g)
 			m.mu.Unlock()
@@ -923,11 +1094,14 @@ func (m *Manager) serveCloudflareNamed(s *Session, p pairing, listener net.Liste
 				if life.Err() != nil {
 					return
 				}
+				msg := redactTunnelLine(conciseDialError(err), p.TunnelToken)
 				if errors.Is(err, ErrInvalidTunnelToken) {
 					m.mu.Lock()
 					if m.current == g {
 						m.status.State = "disconnected"
 						m.status.Error = err.Error()
+						m.status.LastError = err.Error()
+						m.status.TunnelHealthy = false
 					}
 					m.mu.Unlock()
 					<-life.Done()
@@ -936,7 +1110,9 @@ func (m *Manager) serveCloudflareNamed(s *Session, p pairing, listener net.Liste
 				m.mu.Lock()
 				if m.current == g {
 					m.status.State = "disconnected"
-					m.status.Error = ""
+					m.status.Error = msg
+					m.status.LastError = msg
+					m.status.TunnelHealthy = false
 				}
 				m.mu.Unlock()
 			} else {
@@ -944,35 +1120,115 @@ func (m *Manager) serveCloudflareNamed(s *Session, p pairing, listener net.Liste
 				if m.current == g && (m.status.State == "starting" || m.status.State == "disconnected") {
 					m.status.State = "paired"
 					m.status.Error = ""
+					m.status.TunnelHealthy = true
 				}
 				m.mu.Unlock()
 			}
 		}
 
-		// Keep ServeDirect running continuously on 127.0.0.1:<LocalPort> while
-		// cloudflared reconnects across transient outages.
-		serveDone := make(chan struct{})
+		// Keep ServeDirect running continuously on 127.0.0.1:<LocalPort> (and
+		// optional LAN listener) while cloudflared reconnects across outages.
+		var serveWG sync.WaitGroup
+		serveWG.Add(1)
 		go func() {
-			defer close(serveDone)
+			defer serveWG.Done()
 			_ = transport.ServeDirect(life, listener, keyFn, handleFn)
 		}()
+		if lanListener != nil {
+			serveWG.Add(1)
+			go func() {
+				defer serveWG.Done()
+				_ = transport.ServeDirect(life, lanListener, keyFn, handleFn)
+			}()
+		}
 		defer func() {
 			if handle != nil {
 				_ = handle.Close()
 			}
-			<-serveDone
+			serveWG.Wait()
 		}()
 
 		for life.Err() == nil {
+			manualRestart := false
 			if handle != nil {
 				stopCurrent := context.AfterFunc(life, func() { _ = handle.Close() })
-				select {
-				case <-life.Done():
-					stopCurrent()
-					return
-				case <-handle.Done():
-					stopCurrent()
+				healthTicker := time.NewTicker(tunnelHealthInterval)
+				lastTick := time.Now()
+				consecutiveUnhealthy := 0
+				wedged := false
+
+			watchLoop:
+				for {
+					select {
+					case <-life.Done():
+						healthTicker.Stop()
+						stopCurrent()
+						return
+					case <-g.restartCh:
+						manualRestart = true
+						attempt = 0
+						_ = handle.Close()
+						break watchLoop
+					case <-handle.Done():
+						break watchLoop
+					case now := <-healthTicker.C:
+						wakeJump := now.Sub(lastTick) > tunnelWakeJumpThreshold
+						lastTick = now
+						if handle.Ready(life) {
+							consecutiveUnhealthy = 0
+							m.mu.Lock()
+							if m.current == g {
+								m.status.TunnelHealthy = true
+								if m.status.State == "connected" || m.status.State == "paired" {
+									m.status.Error = ""
+								}
+							}
+							m.mu.Unlock()
+							continue
+						}
+						consecutiveUnhealthy++
+						m.mu.Lock()
+						if m.current == g {
+							m.status.TunnelHealthy = false
+						}
+						m.mu.Unlock()
+
+						if wakeJump {
+							// Post-sleep/wake: retry once briefly before forcing restart.
+							retryTimer := time.NewTimer(tunnelWakeRetryDelay)
+							select {
+							case <-life.Done():
+								retryTimer.Stop()
+								healthTicker.Stop()
+								stopCurrent()
+								return
+							case <-handle.Done():
+								retryTimer.Stop()
+								break watchLoop
+							case <-retryTimer.C:
+							}
+							if handle.Ready(life) {
+								consecutiveUnhealthy = 0
+								m.mu.Lock()
+								if m.current == g {
+									m.status.TunnelHealthy = true
+								}
+								m.mu.Unlock()
+								continue
+							}
+							wedged = true
+							_ = handle.Close()
+							break watchLoop
+						}
+						if consecutiveUnhealthy >= 3 {
+							wedged = true
+							_ = handle.Close()
+							break watchLoop
+						}
+					}
 				}
+				healthTicker.Stop()
+				stopCurrent()
 				if life.Err() != nil {
 					return
 				}
@@ -994,28 +1250,50 @@ func (m *Manager) serveCloudflareNamed(s *Session, p pairing, listener net.Liste
 					} else {
 						m.status.Error = "Cloudflare Tunnel stopped before pairing completed. Check your connection and try again."
 					}
+					m.status.LastError = m.status.Error
 					m.mu.Unlock()
 					return
 				}
-				m.status.State = "disconnected"
 				if errors.Is(exitErr, ErrInvalidTunnelToken) {
+					m.status.State = "disconnected"
 					m.status.Error = ErrInvalidTunnelToken.Error()
+					m.status.LastError = ErrInvalidTunnelToken.Error()
+					m.status.TunnelHealthy = false
 					m.mu.Unlock()
 					<-life.Done()
 					return
 				}
-				m.status.Error = ""
+				m.status.TunnelHealthy = false
+				if manualRestart {
+					m.status.State = "starting"
+					m.status.Error = ""
+				} else {
+					m.status.State = "disconnected"
+					msg := "Cloudflare Tunnel disconnected; retrying…"
+					if wedged {
+						msg = "Cloudflare Tunnel lost edge connectivity; restarting…"
+					} else if exitErr != nil {
+						msg = redactTunnelLine(conciseDialError(exitErr), p.TunnelToken)
+					}
+					m.status.Error = msg
+					m.status.LastError = msg
+				}
 				m.mu.Unlock()
 			}
 
-			delay := namedTunnelBackoffs[min(attempt, len(namedTunnelBackoffs)-1)]
-			attempt++
-			timer := time.NewTimer(delay)
-			select {
-			case <-life.Done():
-				timer.Stop()
-				return
-			case <-timer.C:
+			if !manualRestart {
+				delay := namedTunnelBackoffs[min(attempt, len(namedTunnelBackoffs)-1)]
+				attempt++
+				timer := time.NewTimer(delay)
+				select {
+				case <-life.Done():
+					timer.Stop()
+					return
+				case <-g.restartCh:
+					timer.Stop()
+					attempt = 0
+				case <-timer.C:
+				}
 			}
 
 			nextHandle, err := startAttempt()
@@ -1023,27 +1301,39 @@ func (m *Manager) serveCloudflareNamed(s *Session, p pairing, listener net.Liste
 				if life.Err() != nil {
 					return
 				}
+				msg := redactTunnelLine(conciseDialError(err), p.TunnelToken)
 				if errors.Is(err, ErrInvalidTunnelToken) {
 					m.mu.Lock()
 					if m.current == g {
 						m.status.State = "disconnected"
 						m.status.Error = err.Error()
+						m.status.LastError = err.Error()
+						m.status.TunnelHealthy = false
 					}
 					m.mu.Unlock()
 					<-life.Done()
 					return
 				}
+				m.mu.Lock()
+				if m.current == g {
+					m.status.State = "disconnected"
+					m.status.Error = msg
+					m.status.LastError = msg
+					m.status.TunnelHealthy = false
+				}
+				m.mu.Unlock()
 				continue
 			}
 			handle = nextHandle
 			m.mu.Lock()
-			if m.current == g && m.status.State == "disconnected" {
+			if m.current == g && (m.status.State == "disconnected" || m.status.State == "starting") {
 				if g.peer != nil {
 					m.status.State = "connected"
 				} else {
 					m.status.State = "paired"
 				}
 				m.status.Error = ""
+				m.status.TunnelHealthy = true
 			}
 			m.mu.Unlock()
 		}
@@ -1063,11 +1353,16 @@ func (m *Manager) dispatch(g *grant, s *Session, ctx context.Context, data []byt
 	}
 	// Every fresh connection starts with a list. Never execute an open as a
 	// handshake, including when another peer is finishing its disconnect.
+	// During initial pairing ("waiting"), keep strict single-claimer semantics.
+	// Once already paired, allow an authenticated resumed-key peer to take over
+	// cleanly from a stale peer.
 	var hello struct {
 		Op string `json:"op"`
 	}
 	hdrJSON, _, _, unpackErr := transport.UnpackFrame(data, 4096)
-	if g.claiming || (g.peer != nil && g.peer.Err() == nil) || unpackErr != nil || len(hdrJSON) > 4096 || json.Unmarshal(hdrJSON, &hello) != nil || hello.Op != "list" {
+	waitingInitial := m.status.State == "waiting"
+	peerBlocked := g.claiming || (waitingInitial && g.peer != nil && g.peer.Err() == nil)
+	if peerBlocked || unpackErr != nil || len(hdrJSON) > 4096 || json.Unmarshal(hdrJSON, &hello) != nil || hello.Op != "list" {
 		m.mu.Unlock()
 		return failure("denied")
 	}
@@ -1084,13 +1379,13 @@ func (m *Manager) dispatch(g *grant, s *Session, ctx context.Context, data []byt
 	}
 
 	m.mu.Lock()
-	if m.current != g || peer.Err() != nil || g.claiming || (g.peer != nil && g.peer.Err() == nil) {
+	waiting := m.status.State == "waiting"
+	if m.current != g || peer.Err() != nil || g.claiming || (waiting && g.peer != nil && g.peer.Err() == nil) {
 		m.mu.Unlock()
 		return failure("denied")
 	}
 	// Advertise the paired capabilities on the very first list, but keep
 	// the session locked until the invitation has been saved successfully.
-	waiting := m.status.State == "waiting"
 	mode := g.pairing.effectiveMode()
 	var next [32]byte
 	if waiting {
@@ -1104,6 +1399,11 @@ func (m *Manager) dispatch(g *grant, s *Session, ctx context.Context, data []byt
 	}
 	if g.access != nil {
 		list["actions"] = json.RawMessage("true")
+	}
+	list["mode"], _ = json.Marshal(mode)
+	list["ephemeral"], _ = json.Marshal(mode == ModeCloudflareQuick)
+	if g.lanHint != "" {
+		list["lanHint"], _ = json.Marshal(g.lanHint)
 	}
 	answerJSON, err = json.Marshal(list)
 	if err != nil {
@@ -1160,18 +1460,29 @@ func (m *Manager) dispatch(g *grant, s *Session, ctx context.Context, data []byt
 		g.access.enabled.Store(true)
 	}
 	g.peer = peer
+	if s.push != nil {
+		s.push.AttachPeer(peer, s.capsFor(ctx))
+	}
 	m.status = Status{
-		State:     "connected",
-		Mode:      mode,
-		Project:   m.status.Project,
-		Relay:     m.status.Relay,
-		Endpoint:  m.status.Endpoint,
-		LocalPort: m.status.LocalPort,
-		Ephemeral: mode == ModeCloudflareQuick,
+		State:              "connected",
+		Mode:               mode,
+		Project:            m.status.Project,
+		Relay:              m.status.Relay,
+		Endpoint:           m.status.Endpoint,
+		LanHint:            g.lanHint,
+		LocalPort:          m.status.LocalPort,
+		Ephemeral:          mode == ModeCloudflareQuick,
+		CloudflaredVersion: m.status.CloudflaredVersion,
+		TunnelHealthy:      m.status.TunnelHealthy,
+		ConnectedSince:     time.Now().UnixMilli(),
+		LastError:          m.status.LastError,
 	}
 	m.mu.Unlock()
 
 	context.AfterFunc(peer, func() {
+		if s.push != nil {
+			s.push.DetachPeer(peer)
+		}
 		m.mu.Lock()
 		defer m.mu.Unlock()
 		if m.current == g && g.peer == peer {

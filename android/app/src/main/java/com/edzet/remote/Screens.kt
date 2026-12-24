@@ -40,7 +40,7 @@ internal class Screens(context: Context) : StudioUi(context) {
     private fun LinearLayout.intro(symbol: Int, title: String, description: String) {
         addView(row().apply {
             addView(icon(symbol, p.accent, 44, pad = 10).apply {
-                background = surface(androidx.core.graphics.ColorUtils.setAlphaComponent(ctx.getColor(R.color.solid), 26), 12)
+                background = surface(androidx.core.graphics.ColorUtils.setAlphaComponent(p.accentSolid, 26), 12)
             })
             addView(View(ctx), dp(12), 1)
             fill(column().apply {
@@ -138,7 +138,7 @@ internal class Screens(context: Context) : StudioUi(context) {
         }
         val detail = text(value, if (project) TypeScale.TitleLarge else TypeScale.BodyMedium).apply {
             textSize = 13f
-            textAlignment = View.TEXT_ALIGNMENT_VIEW_END
+            userText()
         }
         addView((if (stacked) column() else row()).apply {
             val padding = if (compact) 7 else 11
@@ -157,7 +157,7 @@ internal class Screens(context: Context) : StudioUi(context) {
     fun connection(pairing: Pairing, online: Boolean, connecting: Boolean, warning: String,
                    back: (() -> Unit)?, retry: () -> Unit, forget: () -> Unit,
                    activeProjectName: String = pairing.projectName,
-                   retryAtMs: Long = 0L, failures: Int = 0) = column().apply {
+                   retryAtMs: Long = 0L, failures: Int = 0, rescan: (() -> Unit)? = null) = column().apply {
         val transport = TransportKind.fromOrigin(pairing.origin)
         addView(toolbar("Desktop connection", back), FULL, WRAP)
         if (connecting) progress()
@@ -181,7 +181,7 @@ internal class Screens(context: Context) : StudioUi(context) {
                 }
                 val headerRow = row().apply {
                     addView(icon(symbol, p.accent, 44, pad = 10).apply {
-                        background = surface(androidx.core.graphics.ColorUtils.setAlphaComponent(ctx.getColor(R.color.solid), 26), 12)
+                        background = surface(androidx.core.graphics.ColorUtils.setAlphaComponent(p.accentSolid, 26), 12)
                     })
                     addView(View(ctx), dp(12), 1)
                     fill(column().apply {
@@ -220,12 +220,12 @@ internal class Screens(context: Context) : StudioUi(context) {
                 space(12)
                 copy(access)
             }
-            if (!online && transport == TransportKind.CLOUDFLARE_QUICK && failures >= 2) {
+            if (!online && pairing.ephemeral && failures >= 2) {
                 space(if (compact) 8 else 12)
-                copy("Quick Tunnels expire when Edzet restarts. Pair again on your desktop.", p.accent)
+                if (rescan != null) addView(action("Scan new QR code", ButtonKind.Primary, click = rescan))
             }
             space(if (compact) 8 else 14)
-            copy(if (online) "Follows desktop project switches. Stays paired when you quit Edzet."
+            copy(if (pairing.ephemeral) "Ends when Edzet quits" else if (online) "Follows desktop project switches. Stays paired when you quit Edzet."
                 else "Keep Edzet running on your desktop. If your network changed, you may need to pair again.")
             encryption()
             val actions = if (stacked) column() else row()
@@ -270,55 +270,35 @@ internal class Detail(context: Context, private val doc: Document, private val p
         setPadding(dp(8), dp(6), dp(8), dp(6))
         visibility = View.GONE
     }
-    private val saved = icon(R.drawable.ic_check, p.quiet, 13).apply {
-        contentDescription = "Saved preview"
-        visibility = View.GONE
-    }
-    private val action = workspaceButton("Open on desktop", R.drawable.ic_monitor) { open() }
     private var stale = false
-    private var available = false
+    var available = false
+        private set
     private var loadingText: android.widget.TextView? = null
-    private val bar = row().apply {
-        addView(workspaceTool(R.drawable.workspace_panel_left_open, "Back", back))
-        val heading = row().apply {
-            val title = text(doc.title.ifBlank { project.name }, TypeScale.TitleMedium, lines = 1).apply {
-                textSize = 13f
-                typeface = android.graphics.Typeface.create(typeface, 600, false)
-                tooltipText = text
-            }
-            addView(title, LinearLayout.LayoutParams(WRAP, WRAP, 1f).apply { marginEnd = dp(6) })
-            if (doc.kind != "browser") addView(saved)
-        }
-        fill(android.widget.FrameLayout(ctx).apply {
-            addView(heading, android.widget.FrameLayout.LayoutParams(WRAP, WRAP, Gravity.CENTER))
-        })
-        if (doc.kind == "browser") {
-            if (mode == "browser") addView(workspaceTool(R.drawable.tree_book_open, "Browser Trail") { switch("preview") })
-            else addView(workspaceTool(R.drawable.tree_globe, "Live browser") { switch("browser") })
-        } else addView(workspaceTool(R.drawable.ic_refresh, "Refresh", refresh))
-        addView(workspaceTool(R.drawable.tree_message_square, "Chat", chat))
-    }
+    private val bar = ReaderTopBarView(ctx, doc.title.ifBlank { project.name }, doc.fileType,
+        onBack = back, onQuickSwitch = { (ctx as? MainActivity)?.quickSwitch() },
+        onRefresh = refresh, onOpenDesktop = open, onChat = chat, saved = false,
+        symbol = if (mode == "design") R.drawable.ic_pen_tool else doc.fileSymbol,
+        onLiveBrowser = if (doc.kind == "browser") ({ switch("browser") }) else null)
+    private var reader: PageReader? = null
+    private val modes = if (doc.paged) buildList {
+        add("pages")
+        if (doc.design) add("design")
+        add("source")
+        add("html")
+    } else if (doc.kind == "presentation") listOf("pages", "slides") else emptyList()
+    private val paginated = doc.paged && mode in listOf("pages", "design")
+    private val modeBar = if (modes.isEmpty()) null else DocumentModeBarView(ctx,
+        mode = if (mode == "preview" && doc.kind == "presentation") "slides" else mode,
+        metric = doc.metric,
+        onMode = { switch(if (it == "slides") "preview" else it) },
+        onPageJump = if (paginated) ({ reader?.jump() }) else null, modes = modes)
 
     val view = column().apply {
         setBackgroundColor(p.canvas)
-        if (mode != "browser") {
-            addView(bar, FULL, WRAP)
-            addView(View(ctx).apply { setBackgroundColor(p.line) }, FULL, dp(1))
-        }
+        if (mode != "browser") addView(bar, FULL, WRAP)
         fill(content)
-        if (doc.kind == "browser" || mode == "canvas") return@apply
         addView(feedback, FULL, WRAP)
-        addView(View(ctx).apply { setBackgroundColor(p.line) }, FULL, dp(1))
-        addView(row().apply {
-            inset(8, 2, 2)
-            if (doc.paged || doc.kind == "presentation") addView(workspaceModes(doc, mode, switch))
-            fill(text(doc.metric, TypeScale.BodySmall, p.muted, 1).apply {
-                setPadding(dp(6), 0, dp(6), 0)
-                gravity = Gravity.CENTER
-                textAlignment = View.TEXT_ALIGNMENT_CENTER
-            })
-            addView(action)
-        }, FULL, WRAP)
+        modeBar?.let { addView(it, FULL, WRAP) }
     }
 
     fun live(browser: View) {
@@ -340,6 +320,7 @@ internal class Detail(context: Context, private val doc: Document, private val p
     fun loading(stage: String = "Loading preview…") {
         available = false
         stale = false
+        reader = null
         busy(true)
         content.removeAllViews()
         content.inset(0)
@@ -369,14 +350,25 @@ internal class Detail(context: Context, private val doc: Document, private val p
         loadingText = null
         content.removeAllViews()
         content.inset(0)
-        content.fill(PageReader(ctx, file, ready = {
+        if (doc.kind == "presentation") {
+            content.fill(DeckPager(ctx, descriptor = file, ready = { available = true; busy(false) },
+                failed = { show(JSONObject()) }).view)
+            return
+        }
+        val reader = PageReader(ctx, file, ready = {
             available = true
             busy(false)
-        }) { show(JSONObject()) })
+        }) { show(JSONObject()) }
+        mountReader(reader)
+    }
+
+    private fun mountReader(reader: PageReader, count: Int? = null) {
+        this.reader = reader
+        content.fill(reader)
+        modeBar?.showMetric(count?.let { if (it == 1) "1 page" else "$it pages" } ?: "Go to page")
     }
 
     fun readProgressive(
-        cacheDir: java.io.File,
         pageSizes: List<Pair<Int, Int>>,
         pageZeroBytes: ByteArray,
         getCachedPage: (Int) -> ByteArray?,
@@ -386,9 +378,14 @@ internal class Detail(context: Context, private val doc: Document, private val p
         loadingText = null
         content.removeAllViews()
         content.inset(0)
-        content.fill(PageReader(
+        if (doc.kind == "presentation") {
+            content.fill(DeckPager(ctx, count = pageSizes.size, first = pageZeroBytes, cached = getCachedPage,
+                fetch = fetchPage, cancel = cancelRequest, ready = { available = true; busy(false) },
+                failed = { show(JSONObject()) }).view)
+            return
+        }
+        mountReader(PageReader(
             context = ctx,
-            cacheDir = cacheDir,
             pageSizes = pageSizes,
             pageZeroBytes = pageZeroBytes,
             getCachedPage = getCachedPage,
@@ -399,7 +396,7 @@ internal class Detail(context: Context, private val doc: Document, private val p
                 busy(false)
             },
             failed = { show(JSONObject()) },
-        ))
+        ), pageSizes.size)
     }
 
     fun showWorkbookSlice(
@@ -415,6 +412,8 @@ internal class Detail(context: Context, private val doc: Document, private val p
     }
 
     fun show(reply: JSONObject) {
+        reader = null
+        modeBar?.showMetric(doc.metric)
         loadingText = null
         content.removeAllViews()
         content.inset(if (mode == "workbook" || mode == "html") 0 else 8)
@@ -445,23 +444,11 @@ internal class Detail(context: Context, private val doc: Document, private val p
     fun busy(value: Boolean, status: String = "", error: Boolean = false) {
         val update = "New version saved · Refresh"
         if (status == update) stale = true
-        action.isEnabled = !value
-        action.alpha = if (value) .54f else 1f
-        saved.visibility = if (available && !stale) View.VISIBLE else View.GONE
-        val notice = status.ifBlank { if (stale) update else "" }
+        bar.busy(value)
+        bar.showStatus(available && !stale && doc.kind != "browser", stale)
+        val notice = if (status == update) "" else status
         feedback.visibility = if (notice.isBlank()) View.GONE else View.VISIBLE
         feedback.setTextColor(if (error) p.danger else p.accent)
         feedback.text = notice
-        feedback.isFocusable = notice == update
-        if (notice == update) {
-            feedback.minimumHeight = dp(48)
-            feedback.foreground = feedback()
-            feedback.setOnClickListener { if (it.isAttachedToWindow) refresh() }
-        } else {
-            feedback.minimumHeight = 0
-            feedback.foreground = null
-            feedback.setOnClickListener(null)
-            feedback.isClickable = false
-        }
     }
 }

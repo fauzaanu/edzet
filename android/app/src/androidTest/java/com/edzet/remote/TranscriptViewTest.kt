@@ -28,8 +28,7 @@ class TranscriptViewTest {
                     val remote = Remote(Invitation.resume("ws://localhost:8080", ByteArray(32) { 1 })) {}
                     val screen = ChatScreen(ctx, remote, Project("test", "story", emptyList()), null, {}, {})
                     fun field(name: String) = ChatScreen::class.java.getDeclaredField(name).apply { isAccessible = true }
-                    val scroll = field("scroll").get(screen) as TranscriptScroll
-                    val body = field("body").get(screen) as LinearLayout
+                    val scroll = field("scroll").get(screen) as androidx.recyclerview.widget.RecyclerView
                     val history = field("history").get(screen) as ChatHistory
                     val live = field("live").get(screen) as TextView
                     val user = ChatMessage("user", "Create a document about business types in Maldives law", "")
@@ -38,7 +37,7 @@ class TranscriptViewTest {
                     field("settings").set(screen, ChatSettings("codex", "GPT-6.3-Astra"))
                     field("providers").set(screen, listOf(ChatChoice("codex", "Codex")))
                     fun draw(name: String, width: Int = 342, height: Int = 520) {
-                        ChatScreen::class.java.getDeclaredMethod("render").apply { isAccessible = true }.invoke(screen)
+                        ChatScreen::class.java.getDeclaredMethod("render", Boolean::class.javaPrimitiveType).apply { isAccessible = true }.invoke(screen, false)
                         scroll.measure(View.MeasureSpec.makeMeasureSpec(dp(width), View.MeasureSpec.EXACTLY),
                             View.MeasureSpec.makeMeasureSpec(dp(height), View.MeasureSpec.EXACTLY))
                         scroll.layout(0, 0, dp(width), dp(height))
@@ -55,18 +54,17 @@ class TranscriptViewTest {
                     draw("empty")
                     history.update(listOf(user), "", false)
                     field("running").setBoolean(screen, true)
-                    val activity = field("activity").get(screen) as LinearLayout
                     val events = listOf(ChatActivity("0", "Thought", "done", "", true, 4)) + List(15) {
                         ChatActivity("call-$it", if (it % 2 == 0) "edzet_browser_status" else "edzet_get_document",
                             if (it == 4 || it == 10) "failed" else "done", "")
                     }
-                    activity.addView(ActivityViews(ctx, mutableSetOf()).render(events), FULL, WRAP)
+                    history.updateActivity(events, false)
                     draw("activity")
-                    activity.removeAllViews()
+                    history.updateActivity(emptyList(), false)
                     live.visibility = View.VISIBLE
                     live.text = transcriptMarkdown("Here is the **first** section…")
                     draw("stream")
-                    assertTrue(body.getChildAt(0).width <= body.width * .8f)
+                    assertTrue(scroll.adapter!!.itemCount >= 3)
                     field("running").setBoolean(screen, false)
                     live.visibility = View.GONE
                     history.update(listOf(reply, user), "", false)
@@ -77,14 +75,11 @@ class TranscriptViewTest {
                     draw("earlier", 286)
                     history.update(List(12) { user }, "", false)
                     draw("long", 900, 300)
-                    assertTrue(body.width <= dp(720) + 1)
-                    assertTrue(scroll.nearBottom())
-                    scroll.scrollTo(0, 0)
-                    assertTrue(!scroll.nearBottom())
-                    scroll.scrollTo(0, body.height - scroll.height - dp(47))
-                    assertTrue(scroll.nearBottom())
-                    scroll.scrollTo(0, body.height - scroll.height - dp(49))
-                    assertTrue(!scroll.nearBottom())
+                    assertTrue(scroll.adapter!!.itemCount == 12)
+                    assertTrue(scroll.childCount < 12)
+                    assertTrue(scroll.canScrollVertically(1))
+                    screen.close()
+                    remote.close()
                 }
             }
         }

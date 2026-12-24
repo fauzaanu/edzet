@@ -81,6 +81,25 @@ func (r *relay) reserve(id, ip string, phone bool) (*room, int) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	s := r.rooms[id]
+	if s != nil {
+		reserved := s.desktopReserved
+		attached := s.desktop != nil
+		if phone {
+			reserved = s.phoneReserved
+			attached = s.phone != nil
+		}
+		if reserved {
+			if !attached {
+				// Reject simultaneous mid-upgrade races.
+				return nil, http.StatusConflict
+			}
+			// Preempt stale attached same-role peer cleanly.
+			r.releaseUnmatchedLocked(s)
+			delete(r.rooms, id)
+			s.cancel()
+			s = nil
+		}
+	}
 	if s == nil {
 		if len(r.rooms) >= r.maxRooms {
 			return nil, http.StatusServiceUnavailable
@@ -101,14 +120,11 @@ func (r *relay) reserve(id, ip string, phone bool) (*room, int) {
 			r.unmatchedByIP[ip]++
 		}
 	}
-	reserved := &s.desktopReserved
 	if phone {
-		reserved = &s.phoneReserved
+		s.phoneReserved = true
+	} else {
+		s.desktopReserved = true
 	}
-	if *reserved {
-		return nil, http.StatusConflict
-	}
-	*reserved = true
 	return s, 0
 }
 

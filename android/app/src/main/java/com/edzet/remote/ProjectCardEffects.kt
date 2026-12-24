@@ -47,50 +47,36 @@ internal class ProjectCardActions(context: Context) : LinearLayout(context) {
     }
 }
 
-/** Stationary inner glow from AIIndicator.svelte. Rebuild shaders only when the row changes size. */
-internal class ProjectCardGlow(private val density: Float, private val fill: Int) : Drawable() {
+internal class ProjectCardGlow(private val density: Float, private val palette: Palette, private val fill: Int) : Drawable() {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val area = RectF()
-    private val radius = 10 * density
-    private var lights = emptyList<Shader>()
+    private val radius = 9 * density
+    private var rim: Shader? = null
 
     override fun onBoundsChange(bounds: Rect) {
         area.set(bounds)
-        fun light(x: Float, y: Float, spread: Float, color: Int): Shader {
-            val w = area.width() * 1.55f
-            val h = area.height() * 1.30f
-            return RadialGradient(0f, 0f, 1f, color, Color.TRANSPARENT, Shader.TileMode.CLAMP).apply {
-                setLocalMatrix(Matrix().apply {
-                    val r = spread * 1.4142f
-                    setScale(w * maxOf(x, 1 - x) * r, h * maxOf(y, 1 - y) * r)
-                    postTranslate(w * x + if (x > .5f) area.width() - w else 0f,
-                        h * y + if (y > .5f) area.height() - h else 0f)
-                })
-            }
-        }
-        lights = listOf(light(.42f, 1.08f, .34f, 0x30b2f96b), light(.84f, 1.05f, .43f, 0x5238edd5),
-            light(.14f, 0f, .44f, 0x5861f7b5))
+        area.inset(density, density)
+        val half = (area.width() * .866f + area.height() * .5f) / 2
+        if (half <= 0f) return
+        val dx = half * .866f
+        val dy = half * .5f
+        rim = android.graphics.LinearGradient(area.centerX() - dx, area.centerY() - dy,
+            area.centerX() + dx, area.centerY() + dy,
+            intArrayOf(palette.aiLime, palette.aiGreen, palette.aiTeal, palette.aiLime),
+            floatArrayOf(0f, .35f, .65f, 1f), Shader.TileMode.CLAMP)
     }
 
     override fun draw(canvas: Canvas) {
-        paint.style = Paint.Style.FILL
-        paint.color = fill
-        canvas.drawRoundRect(area, radius, radius, paint)
-        paint.color = Color.WHITE
-        for (light in lights) {
-            paint.shader = light
-            canvas.drawRoundRect(area, radius, radius, paint)
-        }
         paint.shader = null
+        paint.style = Paint.Style.FILL
+        paint.color = androidx.core.graphics.ColorUtils.compositeColors(
+            androidx.core.graphics.ColorUtils.setAlphaComponent(palette.aiHalo, 18), fill)
+        canvas.drawRoundRect(area, radius, radius, paint)
         paint.style = Paint.Style.STROKE
-        for (i in 0..10) {
-            val inset = (i + .5f) * density
-            area.inset(inset, inset)
-            paint.strokeWidth = density
-            paint.color = if (i == 0) 0x802bc990.toInt() else ((11 - i) * 4 shl 24) or 0x14ed96
-            canvas.drawRoundRect(area, maxOf(0f, radius - inset), maxOf(0f, radius - inset), paint)
-            area.inset(-inset, -inset)
-        }
+        paint.color = Color.WHITE
+        paint.strokeWidth = density * 1.5f
+        paint.shader = rim
+        canvas.drawRoundRect(area, radius, radius, paint)
     }
 
     override fun setAlpha(alpha: Int) = Unit

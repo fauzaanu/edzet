@@ -1,6 +1,17 @@
 import { RemoteService } from '../../../bindings/edzet/internal/desktop'
-import type { StartOptions } from '../../../bindings/edzet/internal/remote/models'
+import type { StartOptions, Status } from '../../../bindings/edzet/internal/remote/models'
 import { onWorkspaceChanged } from '../api/workspace'
+
+// Optional until the desktop bindings are regenerated.
+type PhoneStatus = Status & {
+  lanHint?: string
+  cloudflaredVersion?: string
+  tunnelHealthy?: boolean
+  connectedSince?: number
+  lastError?: string
+  savedTunnelHost?: string
+  savedLocalPort?: number
+}
 
 export interface CloudflaredState {
   available: boolean
@@ -18,6 +29,15 @@ class Phone {
   mode = $state('')
   project = $state('')
   endpoint = $state('')
+  lanHint = $state('')
+  cloudflaredVersion = $state('')
+  tunnelHealthy = $state(false)
+  connectedSince = $state(0)
+  lastError = $state('')
+  savedTunnelHost = $state('')
+  savedLocalPort = $state(0)
+  restarting = $state(false)
+  restartError = $state('')
   localPort = $state(0)
   ephemeral = $state(false)
   error = $state('')
@@ -35,7 +55,7 @@ class Phone {
   })
   paired = $derived(this.state === 'connected' || this.state === 'paired' || this.state === 'disconnected')
   active = $derived(this.state === 'starting' || this.state === 'waiting' || this.paired)
-  restoreError = $derived(this.state === 'disconnected' && !!this.error)
+  restoreError = $derived(this.state === 'disconnected' && !!(this.error || this.lastError))
   label = $derived(this.restoreError ? 'Phone unavailable'
     : this.state === 'connected' ? 'Phone connected'
     : this.state === 'paired' ? 'Phone offline'
@@ -112,6 +132,12 @@ class Phone {
     }
   }
 
+  restartTunnel() {
+    if (this.busy || !this.paired || this.ephemeral) return
+    this.pairing = false
+    return this.update('restart')
+  }
+
   stop() {
     if (!this.busy) void this.update('stop')
   }
@@ -141,28 +167,44 @@ class Phone {
     }
   }
 
-  private async update(action: 'start' | 'startOptions' | 'stop' | 'status', relay = '', opts?: StartOptions) {
+  private async update(action: 'start' | 'startOptions' | 'stop' | 'restart' | 'status', relay = '', opts?: StartOptions) {
     clearTimeout(this.timer)
     const revision = ++this.revision
     this.busy = action !== 'status'
     if (this.busy) {
-      this.error = ''
+      this.restartError = ''
       this.ipcError = ''
       this.renderCode?.('')
     }
     try {
-      const status = await (action === 'start' ? RemoteService.Start(relay)
+      const restart = Reflect.get(RemoteService, 'RestartTunnel') as (() => Promise<PhoneStatus>) | undefined
+      if (action === 'restart' && typeof restart !== 'function') {
+        this.restartError = 'Restart Edzet to reconnect. This version cannot restart the tunnel separately.'
+        return
+      }
+      const status: PhoneStatus = await (action === 'restart' ? restart!()
+        : action === 'start' ? RemoteService.Start(relay)
         : action === 'startOptions' ? RemoteService.StartWithOptions(opts!)
         : action === 'stop' ? RemoteService.Stop() : RemoteService.Status())
       if (revision !== this.revision) return
       this.ipcError = ''
-      this.state = status.state
-      this.mode = status.mode ?? ''
+      const expired = status.state === 'expired'
+      this.mode = status.mode || (expired ? this.mode : '')
       this.usingRelay = !!status.relay
-      this.endpoint = status.endpoint ?? ''
+      this.endpoint = status.endpoint || (expired ? this.endpoint : '')
       this.localPort = status.localPort ?? 0
+      this.lanHint = status.lanHint ?? ''
+      this.cloudflaredVersion = status.cloudflaredVersion ?? ''
+      this.tunnelHealthy = status.tunnelHealthy ?? false
+      this.connectedSince = status.connectedSince ?? 0
+      this.lastError = status.lastError ?? ''
+      this.savedTunnelHost = status.savedTunnelHost ?? ''
+      this.savedLocalPort = status.savedLocalPort ?? 0
+      if (status.state === 'connected' && this.state !== 'connected') this.restartError = ''
+      this.restarting = status.state === 'starting' && (action === 'restart' || this.restarting || this.paired)
+      this.state = status.state
       this.ephemeral = !!status.ephemeral
-      if ((status.state === 'starting' || status.state === 'waiting') && this.renderCode) this.pairing = true
+      if (status.state === 'waiting' && this.renderCode) this.pairing = true
       if (status.state !== 'starting' && status.state !== 'waiting' && status.state !== 'connected') this.pairing = false
       this.project = status.project ?? ''
       this.error = status.error ?? ''
@@ -172,6 +214,10 @@ class Phone {
     } catch {
       if (revision !== this.revision) return
       this.renderCode?.('')
+      if (action === 'restart') {
+        this.restartError = 'Could not restart the tunnel. Check the connection and try again.'
+        return
+      }
       if (!this.active) this.state = 'error'
       this.ipcError = 'Could not confirm phone sharing. Check the connection and try again.'
     } finally {

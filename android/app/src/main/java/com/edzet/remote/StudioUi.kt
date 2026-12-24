@@ -30,12 +30,6 @@ import androidx.core.graphics.ColorUtils
 internal const val FULL = ViewGroup.LayoutParams.MATCH_PARENT
 internal const val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
 
-internal enum class TypeScale(val size: Float, val weight: Int = 400) {
-    BodySmall(12f), BodyMedium(14f), BodyLarge(15f), LabelLarge(12f, 500),
-    TitleMedium(13.5f, 600), TitleLarge(17f, 600), HeadlineSmall(18f, 600),
-    HeadlineMedium(22f, 600), HeadlineLarge(28f, 600)
-}
-
 internal enum class ButtonKind { Primary, Secondary, Quiet }
 
 private fun enabledColors(normal: Int, disabled: Int, selected: Int = normal) = ColorStateList(
@@ -48,7 +42,7 @@ internal open class StudioButton(context: Context, kind: ButtonKind) : Button(co
         val ui = StudioUi(context)
         with(ui) {
             val primary = kind == ButtonKind.Primary
-            val foregroundColor = if (primary) ctx.getColor(R.color.on_accent) else p.ink
+            val foregroundColor = if (primary) p.onAccent else p.ink
             setTextColor(enabledColors(foregroundColor, p.quiet, if (primary) foregroundColor else p.accent))
             typeface = Typeface.create(Typeface.DEFAULT, 500, false)
             textSize = 13.5f
@@ -59,7 +53,7 @@ internal open class StudioButton(context: Context, kind: ButtonKind) : Button(co
             // Leave the entire touch target active outside the visible 36/32dp control.
             val gap = dp(if (primary) 6 else 8)
             fun inset(drawable: Drawable) = InsetDrawable(drawable, 0, gap, 0, gap)
-            val solid = ctx.getColor(R.color.solid)
+            val solid = p.accentSolid
             background = inset(StateListDrawable().apply {
                 val base = if (kind == ButtonKind.Quiet) Color.TRANSPARENT else p.container
                 addState(intArrayOf(-android.R.attr.state_enabled), surface(base, 8))
@@ -212,8 +206,7 @@ internal open class StudioUi(val ctx: Context) {
         setLineSpacing(0f, 1.13f)
         text = value
         setTextColor(color)
-        textDirection = View.TEXT_DIRECTION_FIRST_STRONG_LTR
-        textAlignment = View.TEXT_ALIGNMENT_TEXT_START
+        userText()
         if (lines != Int.MAX_VALUE) {
             maxLines = lines
             ellipsize = TextUtils.TruncateAt.END
@@ -257,7 +250,7 @@ internal open class StudioUi(val ctx: Context) {
             setHorizontallyScrolling(false)
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
-            textDirection = View.TEXT_DIRECTION_FIRST_STRONG_LTR
+            userText()
             textAlignment = View.TEXT_ALIGNMENT_TEXT_START
         }
         setTitleTextColor(p.ink)
@@ -276,7 +269,7 @@ internal open class StudioUi(val ctx: Context) {
             navigationContentDescription = "Back"
             setNavigationOnClickListener { if (isAttachedToWindow) back() }
         }
-        minimumHeight = dp(44)
+        minimumHeight = dp(48)
     }
 
     private fun toolbarIcon(id: Int) = LayerDrawable(arrayOf(ctx.getDrawable(id)!!.mutate().apply {
@@ -306,7 +299,7 @@ internal open class StudioUi(val ctx: Context) {
         setTextColor(enabledColors(p.ink, p.quiet))
         setHintTextColor(enabledColors(p.quiet, ColorUtils.setAlphaComponent(p.quiet, 179)))
         textAlignment = View.TEXT_ALIGNMENT_TEXT_START
-        textDirection = View.TEXT_DIRECTION_FIRST_STRONG_LTR
+        userText()
         isSaveEnabled = false
         importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
         imeOptions = android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING or

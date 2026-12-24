@@ -27,7 +27,7 @@ class PageTransferTest {
             val bytes = if (offset == 0) "%PDF-".toByteArray().copyOf(chunk) else byteArrayOf(0)
             put("data", Base64.getEncoder().encodeToString(bytes))
         }
-        PageDownload(cache, "project", "story").use { download ->
+        PageDownload(InstrumentationRegistry.getInstrumentation().targetContext, "project", "story").use { download ->
             check(download.append(frame(0)) == null)
             check(download.offset == chunk && download.version == 2)
             val descriptor = checkNotNull(download.append(frame(chunk)))
@@ -37,7 +37,7 @@ class PageTransferTest {
         }
         for ((key, value) in mapOf("format" to "html", "projectId" to "other", "documentId" to "other",
             "version" to 3, "offset" to 1, "size" to Int.MAX_VALUE)) {
-            PageDownload(cache, "project", "story").use {
+            PageDownload(InstrumentationRegistry.getInstrumentation().targetContext, "project", "story").use {
                 check(it.append(frame(0)) == null)
                 check(cache.listFiles().orEmpty().none { f -> f.name.startsWith("edzet-") && f.extension == "pdf" })
                 check(runCatching { it.append(frame(chunk).put(key, value)) }.isFailure)

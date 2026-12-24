@@ -1,14 +1,9 @@
 package com.edzet.remote
 
 import android.content.Context
-import android.graphics.Typeface
-import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
 import android.widget.FrameLayout
-import android.widget.HorizontalScrollView
-import android.widget.LinearLayout
-import android.widget.TextView
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -161,73 +156,31 @@ private fun StudioUi.buildWorkbookChrome(
     mountSheet: (Int, FrameLayout, (String, String) -> Unit) -> Unit,
 ): View {
     val panel = FrameLayout(ctx)
-    fun label(size: Float) = TextView(ctx).apply {
-        textSize = size
-        setTextColor(p.ink)
-        gravity = Gravity.CENTER
-        includeFontPadding = false
-        maxLines = 1
-        textDirection = View.TEXT_DIRECTION_FIRST_STRONG
+    val formula = WorkbookHeaderBarView(ctx)
+    var selected = activeIndex
+    fun select(index: Int) {
+        selected = index
+        formula.showFormula("", "")
+        mountSheet(index, panel) { cell, content ->
+            if (selected == index) formula.showFormula(cell, content)
+        }
     }
-    val address = label(12f).apply {
-        typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-        setAutoSizeTextTypeUniformWithConfiguration(8, 12, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
-    }
-    val value = label(13f).apply {
-        typeface = Typeface.MONOSPACE
-        setPadding(dp(12), 0, dp(12), 0)
-        setTextIsSelectable(true)
-        gravity = Gravity.CENTER_VERTICAL or Gravity.START
-    }
-    val scroller = HorizontalScrollView(ctx).apply {
-        isHorizontalScrollBarEnabled = false
-        addView(value, WRAP, FULL)
-    }
-    val formula = row().apply {
-        setBackgroundColor(p.paper)
-        addView(address, dp(88), FULL)
-        addView(View(ctx).apply { setBackgroundColor(p.bezel) }, dp(1), dp(18))
-        addView(label(14f).apply {
-            text = "fx"
-            typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD_ITALIC)
-            setTextColor(p.muted)
-        }, dp(38), FULL)
-        addView(View(ctx).apply { setBackgroundColor(p.bezel) }, dp(1), dp(18))
-        addView(scroller, LinearLayout.LayoutParams(0, FULL, 1f))
-    }
-    val readout = label(11f).apply {
-        ellipsize = TextUtils.TruncateAt.END
-        maxWidth = dp(128)
-        setPadding(dp(6), 0, dp(6), 0)
-        typeface = Typeface.DEFAULT_BOLD
-    }
-    val ref = label(11f).apply { setTextColor(p.muted) }
-    val divider = View(ctx).apply { setBackgroundColor(p.line) }
-    val showFormula: (String, String) -> Unit = { name, content ->
-        address.text = name
-        value.text = content
-        scroller.scrollTo(0, 0)
-        ref.text = if (content.isEmpty()) "" else "$name  "
-        divider.visibility = if (content.isEmpty()) View.GONE else View.VISIBLE
-        readout.text = content
-    }
-    val tabs = SheetTabs(ctx, sheetNames) { index ->
-        mountSheet(index, panel, showFormula)
-    }
-    tabs.select(activeIndex)
+    lateinit var tabs: WorkbookSheetTabsView
+    tabs = WorkbookSheetTabsView(ctx, sheetNames, activeIndex, ::select, onSheetList = {
+        androidx.appcompat.app.AlertDialog.Builder(ctx)
+            .setTitle("All sheets")
+            .setSingleChoiceItems(sheetNames.toTypedArray(), selected) { dialog, index ->
+                dialog.dismiss()
+                tabs.select(index)
+            }.show()
+    })
+    select(activeIndex)
     return column().apply {
         layoutDirection = View.LAYOUT_DIRECTION_LTR
         setBackgroundColor(p.canvas)
         if (truncated) label("Showing part of this file", color = p.muted)
-        addView(formula, FULL, dp(32))
-        addView(View(ctx).apply { setBackgroundColor(p.line) }, FULL, dp(1))
+        addView(formula, FULL, WRAP)
         fill(panel)
-        addView(View(ctx).apply { setBackgroundColor(p.line) }, FULL, dp(1))
-        addView(row().apply {
-            addView(tabs, LinearLayout.LayoutParams(0, FULL, 1f))
-            addView(ref)
-            addView(divider, dp(1), dp(14))
-            addView(readout)
-        }, FULL, dp(27))
+        addView(tabs, FULL, WRAP)
     }
 }

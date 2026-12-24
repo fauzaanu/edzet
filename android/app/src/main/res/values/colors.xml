@@ -1,4 +1,12 @@
 <resources>
+    <color name="frame">#ebedf2</color>
+    <color name="warning">#b06000</color>
+    <color name="ai_lime">#68a000</color>
+    <color name="ai_green">#00995c</color>
+    <color name="ai_teal">#008879</color>
+    <color name="ai_halo">#00bc78</color>
+    <color name="active_project">#e7f0ff</color>
+    <color name="accent_tint">#1a1a72e6</color>
     <color name="canvas">#f7f8fa</color>
     <color name="paper">#ffffff</color>
     <color name="ink">#1b1d21</color>

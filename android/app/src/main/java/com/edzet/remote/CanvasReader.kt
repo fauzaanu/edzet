@@ -6,7 +6,6 @@ import android.content.Intent
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Rect
-import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
@@ -20,7 +19,6 @@ import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
-import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.core.graphics.ColorUtils
@@ -31,7 +29,7 @@ import kotlin.math.roundToInt
 internal class CanvasReader(
     context: Context,
     initialBoard: CanvasBoard,
-    private val actionsEnabled: Boolean,
+    private var actionsEnabled: Boolean,
     private val onOpenFile: (docId: String) -> Unit,
     private val onOpenOnDesktop: ((docId: String) -> Unit)? = null,
     private val onAddNote: (text: String, color: String) -> Unit = { _, _ -> },
@@ -56,23 +54,14 @@ internal class CanvasReader(
         visibility = GONE
     }
 
-    private val zoomReadout = ui.text("100%", TypeScale.LabelLarge, ui.p.ink, lines = 1).apply {
-        gravity = Gravity.CENTER
-        minWidth = ui.dp(46)
-        minHeight = ui.dp(36)
-        setPadding(ui.dp(6), 0, ui.dp(6), 0)
-        fontFeatureSettings = "tnum"
-        contentDescription = "Zoom level, tap to reset to 100%"
-        tooltipText = "Reset zoom to 100%"
-        foreground = ui.feedback()
-        setOnClickListener {
-            performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-            canvasView.zoomTo(1f, animated = true)
-        }
-    }
-
-    private val addNoteBtn: TextView
-    private val toolbarPill: LinearLayout
+    private val toolbarPill = CanvasPillToolbarView(context,
+        onZoomOut = { canvasView.zoomBy(1f / 1.25f, animated = true) },
+        onResetZoom = { canvasView.zoomTo(1f, animated = true) },
+        onZoomIn = { canvasView.zoomBy(1.25f, animated = true) },
+        onFit = { canvasView.fitToContent(animated = true) },
+        onOutline = ::showOutlineDialog,
+        onAddNote = { if (canEdit()) showNoteEditorDialog(existing = null) },
+    )
 
     val isGesturing: Boolean get() = canvasView.isGesturing
     fun camera(): CanvasCamera = canvasView.camera()
@@ -97,73 +86,6 @@ internal class CanvasReader(
             rightMargin = ui.dp(16)
         })
 
-        // Floating translucent bottom pill toolbar
-        toolbarPill = ui.row().apply {
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(ui.dp(6), ui.dp(4), ui.dp(6), ui.dp(4))
-            background = GradientDrawable().apply {
-                setColor(pillFill)
-                cornerRadius = ui.dp(24).toFloat()
-                setStroke(ui.dp(1), pillBorder)
-            }
-            elevation = ui.dp(6).toFloat()
-        }
-
-        fun pillLabelBtn(label: String, desc: String, bold: Boolean = false, accent: Boolean = false, click: () -> Unit): TextView {
-            return ui.text(label, TypeScale.LabelLarge, if (accent) ui.p.accent else ui.p.ink, lines = 1).apply {
-                if (bold) typeface = Typeface.create(Typeface.DEFAULT, 600, false)
-                gravity = Gravity.CENTER
-                minWidth = ui.dp(36)
-                minHeight = ui.dp(36)
-                setPadding(ui.dp(9), 0, ui.dp(9), 0)
-                contentDescription = desc
-                tooltipText = desc
-                foreground = ui.feedback()
-                setOnClickListener {
-                    performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                    click()
-                }
-            }
-        }
-
-        fun pillDivider(): View = View(context).apply {
-            setBackgroundColor(ui.p.line)
-            layoutParams = LinearLayout.LayoutParams(ui.dp(1), ui.dp(18)).apply {
-                marginStart = ui.dp(2)
-                marginEnd = ui.dp(2)
-            }
-        }
-
-        toolbarPill.addView(pillLabelBtn("Fit", "Fit canvas to view", bold = true) {
-            canvasView.fitToContent(animated = true)
-        })
-        toolbarPill.addView(pillDivider())
-        toolbarPill.addView(pillLabelBtn("−", "Zoom out", bold = true) {
-            canvasView.zoomBy(1f / 1.25f, animated = true)
-        })
-        toolbarPill.addView(zoomReadout)
-        toolbarPill.addView(pillLabelBtn("+", "Zoom in", bold = true) {
-            canvasView.zoomBy(1.25f, animated = true)
-        })
-        toolbarPill.addView(pillDivider())
-        toolbarPill.addView(ui.icon(R.drawable.tree_list_filter, ui.p.ink, 36, pad = 9).apply {
-            contentDescription = "Canvas outline"
-            tooltipText = "Outline"
-            foreground = ui.feedback()
-            setOnClickListener {
-                performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                showOutlineDialog()
-            }
-        })
-
-        addNoteBtn = pillLabelBtn("+ Note", "Add sticky note", bold = true, accent = true) {
-            showNoteEditorDialog(existing = null)
-        }.apply {
-            background = ui.surface(ui.p.tint, 16)
-            layoutParams = LinearLayout.LayoutParams(WRAP, ui.dp(34)).apply { marginStart = ui.dp(4) }
-        }
-        toolbarPill.addView(addNoteBtn)
-
         toolbarPill.addOnLayoutChangeListener { view, _, _, _, _, _, _, _, _ ->
             if (Build.VERSION.SDK_INT >= 29) {
                 view.systemGestureExclusionRects = listOf(Rect(0, 0, view.width, view.height))
@@ -171,14 +93,12 @@ internal class CanvasReader(
         }
 
         addView(toolbarPill, LayoutParams(WRAP, WRAP, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
-            bottomMargin = ui.dp(14)
-            leftMargin = ui.dp(12)
-            rightMargin = ui.dp(12)
+            bottomMargin = ui.dp(20)
         })
 
         canvasView.onCameraChanged = { cam ->
             val pct = (cam.zoom * 100f).roundToInt().coerceIn(1, 999)
-            zoomReadout.text = "$pct%"
+            toolbarPill.showZoom(pct)
         }
         canvasView.onObjectTap = ::handleObjectTap
 
@@ -202,12 +122,18 @@ internal class CanvasReader(
         banner.text = message
     }
 
+    fun connected(value: Boolean) {
+        actionsEnabled = value
+        toolbarPill.editable(canEdit())
+        rebuildEmptyState()
+    }
+
     private fun canEdit(): Boolean = actionsEnabled && !board.readOnly && !board.corrupt
 
     private fun bindBoard(next: CanvasBoard, preserveCamera: Boolean) {
         board = next
         canvasView.setBoard(next, preserveCamera = preserveCamera)
-        addNoteBtn.visibility = if (canEdit()) VISIBLE else GONE
+        toolbarPill.editable(canEdit())
         updateBannerFromBoard()
         rebuildEmptyState()
     }
@@ -372,7 +298,7 @@ internal class CanvasReader(
             if (excerpt.isNotBlank()) {
                 space(8)
                 addView(text(excerpt, TypeScale.BodyMedium, p.muted, if (chartSvg != null) 3 else 6).apply {
-                    textDirection = if (detectCanvasRtl(excerpt)) TEXT_DIRECTION_RTL else TEXT_DIRECTION_FIRST_STRONG_LTR
+                    userText()
                 }, FULL, WRAP)
             }
             space(14)
@@ -413,7 +339,7 @@ internal class CanvasReader(
                     else -> "Card"
                 }
                 fill(text(badge, TypeScale.TitleMedium, p.ink, 1))
-                addView(icon(R.drawable.project_card_x, p.muted, 32, pad = 8).apply {
+                addView(icon(R.drawable.project_card_x, p.muted, 48, pad = 16).apply {
                     contentDescription = "Close"
                     foreground = feedback()
                     setOnClickListener { activeDialog?.dismiss() }
@@ -424,7 +350,7 @@ internal class CanvasReader(
                 addView(text(bodyText.ifBlank { "(Empty)" }, TypeScale.BodyLarge, p.ink).apply {
                     setTextIsSelectable(true)
                     setLineSpacing(0f, 1.35f)
-                    textDirection = if (obj.isRtl()) TEXT_DIRECTION_RTL else TEXT_DIRECTION_FIRST_STRONG_LTR
+                    userText()
                     textAlignment = TEXT_ALIGNMENT_TEXT_START
                 }, FULL, WRAP)
             }
@@ -463,7 +389,7 @@ internal class CanvasReader(
             minLines = 3
             maxLines = 8
             gravity = Gravity.TOP or Gravity.START
-            textDirection = TEXT_DIRECTION_FIRST_STRONG_LTR
+            userText()
             background = surface(p.container, 10, p.line)
             setPadding(dp(12), dp(10), dp(12), dp(10))
             isSaveEnabled = false
@@ -484,7 +410,7 @@ internal class CanvasReader(
 
         val swatchRow = row().apply {
             for (name in CANVAS_NOTE_COLORS) {
-                val dot = View(ctx).apply {
+                val swatch = View(ctx).apply {
                     contentDescription = "Color $name"
                     isFocusable = true
                     setOnClickListener {
@@ -493,13 +419,17 @@ internal class CanvasReader(
                         refreshSwatches()
                     }
                 }
-                swatches.add(name to dot)
-                addView(dot, LinearLayout.LayoutParams(dp(30), dp(30)).apply { marginEnd = dp(10) })
+                swatches.add(name to swatch)
+                addView(swatch, LinearLayout.LayoutParams(dp(48), dp(48)))
             }
         }
         refreshSwatches()
 
         val saveBtn = button(if (existing == null) "Add note" else "Save", 0, ButtonKind.Primary) {
+            if (!canEdit()) {
+                input.error = "Reconnect before saving"
+                return@button
+            }
             val content = input.text.toString().trim()
             if (content.isEmpty()) return@button
             activeDialog?.dismiss()
@@ -516,7 +446,7 @@ internal class CanvasReader(
             background = surface(p.elevated, 16, p.line)
             addView(text(if (existing == null) "Add sticky note" else "Edit note", TypeScale.TitleMedium, p.ink, 1), FULL, WRAP)
             space(10)
-            addView(swatchRow, FULL, WRAP)
+            addView(android.widget.HorizontalScrollView(ctx).apply { addView(swatchRow) }, FULL, WRAP)
             space(10)
             addView(input, FULL, WRAP)
             space(12)
@@ -545,7 +475,7 @@ internal class CanvasReader(
         val listBody = column()
         val search = field("Filter objects…").apply {
             setSingleLine(true)
-            minHeight = dp(38)
+            minHeight = dp(48)
         }
 
         fun renderList(query: String) {
@@ -567,7 +497,7 @@ internal class CanvasReader(
             }
             for (obj in filtered) {
                 val itemRow = row().apply {
-                    minimumHeight = dp(44)
+                    minimumHeight = dp(48)
                     inset(10, 6, 6)
                     foreground = feedback()
                     if (obj.id == canvasView.selectedObjectId) background = surface(p.tint, 8)
@@ -626,7 +556,7 @@ internal class CanvasReader(
             background = surface(p.elevated, 16, p.line)
             addView(row().apply {
                 fill(text("Canvas objects (${listed.size})", TypeScale.TitleMedium, p.ink, 1))
-                addView(icon(R.drawable.project_card_x, p.muted, 32, pad = 8).apply {
+                addView(icon(R.drawable.project_card_x, p.muted, 48, pad = 16).apply {
                     contentDescription = "Close outline"
                     foreground = feedback()
                     setOnClickListener { activeDialog?.dismiss() }

@@ -7,7 +7,6 @@ import android.graphics.Typeface
 import android.view.Gravity
 import android.view.View
 import android.widget.LinearLayout
-import android.widget.ScrollView
 import android.widget.TextView
 import androidx.core.graphics.ColorUtils
 import androidx.core.view.doOnDetach
@@ -17,45 +16,6 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.roundToLong
 
-internal class TranscriptScroll(context: Context, body: LinearLayout) : ScrollView(context) {
-    private val unit = resources.displayMetrics.density
-    var onScrollEdgeChanged: ((nearBottom: Boolean) -> Unit)? = null
-
-    init {
-        isFillViewport = true
-        addView(body, FULL, WRAP)
-    }
-
-    fun nearBottom() = getChildAt(0).height - height - scrollY < 48 * unit
-
-    override fun onScrollChanged(l: Int, t: Int, oldl: Int, oldt: Int) {
-        super.onScrollChanged(l, t, oldl, oldt)
-        onScrollEdgeChanged?.invoke(nearBottom())
-    }
-
-    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        val width = MeasureSpec.getSize(widthMeasureSpec)
-        val gutter = maxOf((16 * unit).toInt(), (width - (720 * unit).toInt()) / 2)
-        if (paddingLeft != gutter) setPadding(gutter, 0, gutter, 0)
-        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
-    }
-
-    // Keep the latest reply in view as the keyboard or composer changes height.
-    private var followResize = false
-
-    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
-        followResize = oldh > 0 && getChildAt(0).height - oldh - scrollY < 48 * unit
-        super.onSizeChanged(w, h, oldw, oldh)
-    }
-
-    override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
-        super.onLayout(changed, l, t, r, b)
-        if (followResize) scrollTo(0, getChildAt(0).height)
-        followResize = false
-        onScrollEdgeChanged?.invoke(nearBottom())
-    }
-}
-
 private class TranscriptBubble(context: Context) : TextView(context) {
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val limit = MeasureSpec.getSize(widthMeasureSpec) * 4 / 5
@@ -64,8 +24,8 @@ private class TranscriptBubble(context: Context) : TextView(context) {
 }
 
 internal fun TextView.transcriptTypography(height: Float = 1.6f) {
-    textSize = 14.5f
-    includeFontPadding = false
+    textSize = 15f
+    includeFontPadding = true
     setLineHeight((textSize * height).toInt())
     textDirection = View.TEXT_DIRECTION_FIRST_STRONG
     textAlignment = View.TEXT_ALIGNMENT_TEXT_START
@@ -76,7 +36,7 @@ internal fun StudioUi.transcriptBubble(value: String): TextView = TranscriptBubb
     includeFontPadding = true
     text = value
     setTextColor(p.ink)
-    background = surface(ColorUtils.blendARGB(p.container, ctx.getColor(R.color.solid), .1f), 14, p.line).apply {
+    background = surface(ColorUtils.blendARGB(p.container, p.accentSolid, .1f), 14, p.line).apply {
         cornerRadii = FloatArray(8) { dp(if (it in 4..5) 4 else 14).toFloat() }
     }
     setPadding(dp(14), dp(9), dp(14), dp(10))
@@ -88,7 +48,7 @@ internal fun StudioUi.transcriptEmpty() = column().apply {
     gravity = Gravity.CENTER
     inset(0, 8, 8)
     addView(icon(R.drawable.transcript_sparkles, p.accent, 36,
-        ColorUtils.setAlphaComponent(ctx.getColor(R.color.solid), 26), 9))
+        ColorUtils.setAlphaComponent(p.accentSolid, 26), 9))
     space(10)
     addView(text("Ask about this project", TypeScale.TitleMedium).apply {
         gravity = Gravity.CENTER
@@ -179,15 +139,6 @@ internal fun StudioUi.transcriptEarlier(load: () -> Unit) =
         layoutParams = LinearLayout.LayoutParams(WRAP, WRAP).apply { gravity = Gravity.CENTER_HORIZONTAL }
     }
 
-// An empty activity slot must not double the gap before the reply.
-internal class TranscriptActivitySpacing(private val slot: LinearLayout, private val gap: Int) :
-    android.view.ViewGroup.OnHierarchyChangeListener {
-    init { update() }
-    private fun update() = slot.setPadding(0, if (slot.childCount == 0) 0 else gap, 0, 0)
-    override fun onChildViewAdded(parent: View, child: View) = update()
-    override fun onChildViewRemoved(parent: View, child: View) = update()
-}
-
 // Keep literal blocks LTR and separately selectable, even in a Thaana reply.
 // Limit the number of views for generated transcripts with many short fences.
 private val transcriptFence = Regex("(?m)^```[^\\r\\n]*$")
@@ -233,7 +184,8 @@ private fun StudioUi.codeBlockView(literal: String, language: String): View = co
     val copyBtn = text("Copy", TypeScale.BodySmall, p.muted, 1).apply {
         typeface = Typeface.create(Typeface.DEFAULT, 500, false)
         gravity = Gravity.CENTER
-        minHeight = dp(28)
+        minHeight = dp(48)
+        minWidth = dp(48)
         setPadding(dp(10), dp(4), dp(10), dp(4))
         background = surface(p.elevated, 6, p.line)
         foreground = feedback()

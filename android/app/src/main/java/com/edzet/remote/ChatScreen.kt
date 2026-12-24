@@ -7,13 +7,9 @@ import android.graphics.Typeface
 import android.text.TextUtils
 import android.text.SpannableString
 import android.text.Spanned
-import android.text.style.RelativeSizeSpan
-import android.text.style.StyleSpan
-import android.text.style.TypefaceSpan
 import android.view.View
-import android.widget.ScrollView
+import android.widget.LinearLayout
 import androidx.appcompat.app.AlertDialog
-import androidx.core.view.doOnPreDraw
 import androidx.core.widget.doAfterTextChanged
 import org.json.JSONObject
 
@@ -151,25 +147,39 @@ internal class ChatSnapshot(
 
 internal class ChatScreen(
     context: Context,
-    private val remote: Remote,
+    private var remote: Remote,
     private val project: Project,
-    private val file: Document?,
+    private var file: Document?,
     private val back: () -> Unit,
     private val changed: () -> Unit,
     private val getCachedCatalog: () -> ChatCatalog? = { null },
     private val saveCachedCatalog: (ChatCatalog) -> Unit = {},
     private val onProjectChanged: () -> Unit = {},
+    private val openTarget: (String) -> Unit = {},
 ) : StudioUi(context) {
     private val main = Handler(Looper.getMainLooper())
+    private var dirty = false
+    private val invalidateChat = Runnable { dirty = false; loadMessages() }
     private val poll = Runnable { loadMessages() }
     private val discovery = Runnable { discoverProviders() }
     private var closed = false
-    private var pending = false
+    private var online = true
+    private var reading = false
+    private var refreshRequired = false
+    private var subscribed: String? = null
+    private var follow = true
+    private val store = ChatStore()
+    private val controller = ComposerController()
+    private val sheets = SheetHost(ctx)
+    private val parity get() = remote.supports("parity_v1")
+    private var inspector: SubagentInspector? = null
+    private val harnesses = mutableMapOf<String, String>()
     private var resolving = false
     private var resolvedDefault: String? = null
     private var running = false
     private var stopping = false
     private var sending = false
+    private var sendingFile: Document? = null
     private var ready = false
     private var dialog: AlertDialog? = null
     private var thread = ""
@@ -183,7 +193,7 @@ internal class ChatScreen(
     private val provider get() = providers.find { it.id == settings.harness }
     private val drafts = mutableMapOf<String, String>()
     private var history = ChatHistory()
-    private val deltaState = ChatDeltaState()
+    private val deltaState get() = store.delta
     private var threadTitle = "New chat"
     private val bar = HistoryHeader(
         context = ctx,
@@ -191,12 +201,28 @@ internal class ChatScreen(
         history = { showHistory() },
         fresh = { select(null) },
         close = back,
-        contextIcon = file?.fileType?.symbol ?: R.drawable.ic_folder,
-        contextKind = if (file != null) file.fileType.label else "Project",
-    )
-    private val body = column().apply { inset(0, 16, 24) }
-    private val scroll = TranscriptScroll(ctx, body)
-    private val jumpToBottom = icon(R.drawable.ic_down, p.ink, 36, pad = 9).apply {
+        contextIcon = file?.fileSymbol ?: R.drawable.ic_folder,
+        contextKind = file?.fileType?.label ?: "Project",
+        follow = {
+            follow = !follow
+            toast.removeAllViews()
+            subscribe(true)
+            controls()
+        },
+    ).apply {
+        split(false)
+        onAgents = {
+            when {
+                store.tasks.values.any { it.running } -> scroll.scrollToPosition(agentPosition)
+                store.background.isNotEmpty() -> showHistory()
+                else -> timeline.latest()
+            }
+        }
+    }
+    private var agentPosition = 0
+    private val timeline = TimelineAdapter(ctx)
+    private val scroll = timeline.list
+    private val jumpToBottom = icon(R.drawable.ic_down, p.ink, 48, pad = 14).apply {
         background = surface(p.elevated, 18, p.line)
         elevation = dp(4).toFloat()
         foreground = feedback()
@@ -205,17 +231,19 @@ internal class ChatScreen(
         visibility = View.GONE
         setOnClickListener {
             tapHaptic(it)
-            scroll.smoothScrollTo(0, body.height)
+            timeline.latest()
             visibility = View.GONE
         }
     }
-    private val activity = column()
     private fun activityView(events: List<ChatActivity>) =
         ActivityViews(ctx, history.expandedGroups).render(events)
-    private val live = text("", TypeScale.BodyLarge).apply {
-        visibility = View.GONE
-        textSize = 14.5f
+    private val live = text("", TypeScale.BodyLarge)
+    private val markdown = LiveMarkdown(this, live) {
+        if (!scroll.canScrollVertically(1)) timeline.latest()
     }
+    private val toast = column()
+    private val queued = QueuedMessagesView(ctx, ::steerQueued, ::removeQueued)
+    private val actions = ActiveRunActionsView(ctx, ::queue) { send(true) }
     private val notice = text("", color = p.danger).apply {
         textSize = 13f
         setPadding(dp(2), dp(6), dp(2), dp(2))
@@ -281,7 +309,7 @@ internal class ChatScreen(
             draft.options = it
             dialog?.dismiss()
         }
-        show(AlertDialog.Builder(ctx).setView(panel).create())
+        show(sheets.create(panel))
         dialog?.window?.apply {
             setBackgroundDrawable(surface(p.elevated, 14))
             setLayout(minOf(dp(396), composer.rootView.width - dp(32)), WRAP)
@@ -306,10 +334,12 @@ internal class ChatScreen(
             if (running) {
                 stopping = true
                 controls()
-                if (!pending) stop()
+                stop()
             } else send()
         }
     }
+
+    fun split(active: Boolean) = bar.split(active)
 
     fun snapshot() = ChatSnapshot(project.id, file?.id, ChatThread(thread, threadTitle, settings),
         drafts + (thread to composer.text.toString()), selections.toMap(), modelLabels.toMap(), extras.toMap())
@@ -319,20 +349,24 @@ internal class ChatScreen(
         addView(bar.view, FULL, WRAP)
         val transcriptFrame = android.widget.FrameLayout(ctx).apply {
             addView(scroll, android.widget.FrameLayout.LayoutParams(FULL, FULL))
-            addView(jumpToBottom, android.widget.FrameLayout.LayoutParams(dp(36), dp(36), android.view.Gravity.BOTTOM or android.view.Gravity.END).apply {
+            addView(jumpToBottom, android.widget.FrameLayout.LayoutParams(dp(48), dp(48), android.view.Gravity.BOTTOM or android.view.Gravity.END).apply {
                 marginEnd = dp(14)
                 bottomMargin = dp(12)
             })
         }
-        scroll.onScrollEdgeChanged = { nearBottom ->
-            val scrollable = body.height > scroll.height + dp(64)
-            jumpToBottom.visibility = if (scrollable && !nearBottom && (history.messages.isNotEmpty() || running)) {
-                View.VISIBLE
-            } else {
-                View.GONE
+        scroll.addOnScrollListener(object : androidx.recyclerview.widget.RecyclerView.OnScrollListener() {
+            override fun onScrolled(view: androidx.recyclerview.widget.RecyclerView, dx: Int, dy: Int) {
+                jumpToBottom.visibility = if (scroll.canScrollVertically(1)) View.VISIBLE else View.GONE
             }
-        }
+        })
         fill(transcriptFrame)
+        addView(toast, FULL, WRAP)
+        addView(queued, LinearLayout.LayoutParams(FULL, WRAP).apply {
+            setMargins(dp(16), dp(8), dp(16), 0)
+        })
+        addView(actions, LinearLayout.LayoutParams(FULL, WRAP).apply {
+            setMargins(dp(16), dp(8), dp(16), 0)
+        })
         addView(composerPanel(composer, notice, retry, picker, submit, tools), FULL, WRAP)
         if (resume != null && resume.projectId == project.id && resume.documentId == file?.id) {
             thread = resume.active.id
@@ -353,6 +387,8 @@ internal class ChatScreen(
 
     fun close() {
         closed = true
+        markdown.reset()
+        inspector?.dismiss()
         voice.cancel()
         draft.changed = null
         main.removeCallbacksAndMessages(null)
@@ -362,21 +398,32 @@ internal class ChatScreen(
     }
 
     private fun controls() {
-        val editable = !pending && !sending && !voice.active && !draft.reading
+        val editable = online && !sending && !voice.active && !draft.reading
         tools.clip.visibility = if (supported) View.VISIBLE else View.GONE
         tools.settings.visibility = tools.clip.visibility
-        tools.clip.isEnabled = editable && !running && draft.files.size < 8
-        tools.mic.alpha = if (running) .6f else 1f
-        tools.settings.isEnabled = editable && ready && !running
+        tools.clip.isEnabled = editable && draft.files.size < 8
+        tools.mic.alpha = if (online) 1f else .6f
+        tools.settings.isEnabled = editable && ready
         tools.lockFiles(sending)
-        tools.mic.isEnabled = !running && !sending && !draft.reading && ready
+        tools.mic.isEnabled = online && !sending && !draft.reading && ready
         bar.actions(editable, thread.isNotEmpty())
         picker.selection(provider, modelLabel, effortLabel(settings.effort))
-        picker.isEnabled = ready && editable && !running
+        picker.isEnabled = ready && editable
         submit.update(running, sending, stopping,
             ready && editable && !resolving && (composer.text.isNotBlank() || draft.files.isNotEmpty()) && provider?.available == true)
         notice.visibility = if (notice.text.isEmpty()) View.GONE else View.VISIBLE
-        retry.isEnabled = !pending
+        if (!online) submit.isEnabled = false
+        retry.isEnabled = online && !reading
+        val activeThread = parity && thread.isNotEmpty()
+        val canSend = editable && ready && !resolving && !stopping
+        actions.bind(activeThread && running,
+            canSend && controller.canQueue(composer.text.toString(), draft.files.size, draft.options != null),
+            canSend && provider?.available == true && (composer.text.isNotBlank() || draft.files.isNotEmpty()))
+        queued.bind(if (activeThread) store.queued else emptyList(), running && !stopping, editable)
+        bar.following(parity && remote.supports("push"), online, follow)
+        val agents = store.tasks.values.count { it.running }
+        val count = store.background.size + agents + if (running) 1 else 0
+        bar.bind(if (thread.isEmpty()) "Chat" else threadTitle, count, settings.harness)
     }
 
     private fun error(message: String = "", canRetry: Boolean = false) {
@@ -388,41 +435,18 @@ internal class ChatScreen(
     private fun request(
         op: String, fields: Map<String, String>, owner: AlertDialog? = null, done: (JSONObject) -> Unit,
     ) {
-        if (closed || pending) return
-        main.removeCallbacks(poll)
-        resolving = false
-        // A dismissed picker can still have one page on the wire.
-        if (remote.busy) {
-            pending = true
-            controls()
-            remote.whenIdle {
-                pending = false
-                if (closed) return@whenIdle
-                if (owner == null || (dialog === owner && owner.isShowing)) request(op, fields, owner, done)
-                else {
-                    controls()
-                    if (stopping) stop() else if (running) schedule()
-                }
-            }
-            return
-        }
-        pending = true
-        controls()
+        if (closed || !online) return
+        val target = history
         val contextFile = when (op) {
+            "send", "steer", "chatUpload", "newChat" -> sendingFile
             "threads" -> if (owner == null) file else null
-            "chatArchived", "chatRename", "chatArchive", "chatRestore" -> null
+            "chatArchived", "chatRename", "chatArchive", "chatRestore", "stop", "queue",
+            "cancelQueued", "cancelSchedule", "cancelSubagent" -> null
             else -> file
         }
         remote.send(op, project, contextFile, fields = fields) { reply ->
-            if (closed) return@send
-            pending = false
-            // Closing history abandons its page, including any error. A stop
-            // tapped while that page was in flight still belongs to this chat.
-            if (owner != null && (!owner.isShowing || dialog !== owner)) {
-                controls()
-                if (stopping) stop() else if (running) schedule()
-                return@send
-            }
+            if (closed || target !== history || !online) return@send
+            if (owner != null && (!owner.isShowing || dialog !== owner)) return@send
             if (!reply.optBoolean("ok")) {
                 if (reply.optString("error") == "project_changed") {
                     dialog?.dismiss()
@@ -430,11 +454,10 @@ internal class ChatScreen(
                     onProjectChanged()
                     return@send
                 }
-                if (!ready && thread.isEmpty()) body.removeAllViews()
-                if (!ready && op == "messages") body.removeAllViews()
-                stopping = false
-                sending = false
+                if (op == "stop") stopping = false
+                if (op in listOf("send", "newChat", "chatUpload", "queue", "steer", "cancelQueued")) sending = false
                 val message = if (op == "chatUpload" || (op == "send" && draft.files.isNotEmpty())) "Couldn’t send files. Check the file types and try again." else when (reply.optString("error")) {
+                    "timeout" -> "No confirmation · Check desktop before trying again."
                     "busy" -> "A reply is already in progress."
                     "denied" -> if (op == "threads") "Update Edzet on your desktop to use Chat."
                         else "This chat or model is unavailable on desktop."
@@ -460,9 +483,8 @@ internal class ChatScreen(
     }
 
     private fun refreshChoices() {
-        body.removeAllViews()
         ready = false
-        body.addView(skeletonChatList("Loading chats…"), FULL, WRAP)
+        loading("Loading chats…")
         request("threads", mapOf("cursor" to "")) { reply ->
             updateProviders(reply)
             if (thread.isNotEmpty()) loadMessages() else {
@@ -501,7 +523,7 @@ internal class ChatScreen(
         resolving = useDefault
         controls()
         val catalog = ChatCatalog(listOf(source))
-        fun active() = !closed && target === history && settings == initial && !pending && dialog?.isShowing != true
+        fun active() = !closed && target === history && settings == initial && online && dialog?.isShowing != true
         fun page() {
             if (!active()) return
             val cursor = catalog.request(source)?.second ?: return
@@ -535,12 +557,12 @@ internal class ChatScreen(
     }
 
     private fun discoverProviders() {
-        if (closed || pending || running || dialog != null || !ready || provider?.available == true) return
+        if (closed || !online || running || dialog != null || !ready || provider?.available == true) return
         val target = history
         remote.whenIdle {
-            if (closed || pending || target !== history || dialog != null) return@whenIdle
+            if (closed || !online || target !== history || dialog != null) return@whenIdle
             remote.send("threads", project, file, fields = mapOf("cursor" to "")) { reply ->
-                if (closed || pending || target !== history || dialog != null) return@send
+                if (closed || !online || target !== history || dialog != null) return@send
                 if (reply.optBoolean("ok")) updateProviders(reply)
                 if (provider?.available == true) {
                     error()
@@ -558,20 +580,19 @@ internal class ChatScreen(
 
     private fun show(sheet: AlertDialog) {
         if (closed) return
-        main.removeCallbacks(poll)
         dialog?.dismiss()
         dialog = sheet
         sheet.setOnDismissListener {
             if (dialog === sheet) {
                 dialog = null
                 scheduleDiscovery()
-                if (!closed && !pending) {
+                if (!closed && online) {
                     if (running) schedule()
                     else if (ready && thread.isEmpty()) resolveSelection()
                 }
             }
         }
-        sheet.show()
+        sheets.show(sheet)
     }
 
     private fun showPicker() {
@@ -649,7 +670,7 @@ internal class ChatScreen(
     }
 
     private fun showHistory() {
-        if (closed || pending) return
+        if (closed || !online || sending) return
         lateinit var sheet: AlertDialog
         val panel = HistoryPanel(ctx, thread, running,
             model = { choice ->
@@ -683,60 +704,74 @@ internal class ChatScreen(
                     else if (running) schedule()
                 }
             })
-        sheet = AlertDialog.Builder(ctx).setView(panel.view).create()
+        sheet = sheets.create(panel.view)
         show(sheet)
         panel.fit(sheet)
         panel.load()
     }
 
     private fun select(choice: ChatThread?) {
-        if (closed || pending) return
+        if (closed || !online || sending) return
         main.removeCallbacks(poll)
+        controller.remember(thread, composer.selectionStart, composer.selectionEnd)
         drafts[thread] = composer.text.toString()
         draft.changed = null
         defaults = null
+        if (running) store.background.add(thread)
         thread = choice?.id.orEmpty()
         bindDraft()
         threadTitle = choice?.label ?: "New chat"
         history = ChatHistory()
-        deltaState.reset()
+        store.background.remove(thread)
+        inspector?.dismiss()
+        inspector = null
+        queued.expanded = false
+        harnesses.clear()
+        store.clearThread()
+        subscribed = null
+        reading = false
+        refreshRequired = false
+        markdown.reset()
+        toast.removeAllViews()
         resolvedDefault = null
-        activity.removeAllViews()
         settings = selections[thread] ?: choice?.settings ?: ChatSettings("")
         running = false
         stopping = false
         ready = false
         composer.setText(drafts.remove(thread).orEmpty())
-        composer.setSelection(composer.length())
+        controller.cursor(thread, composer.length()).let { composer.setSelection(it.first, it.second) }
         error()
-        body.removeAllViews()
-        if (choice == null) refreshChoices() else {
-            body.addView(skeletonChatList("Loading messages…"), FULL, WRAP)
+        resolving = false
+        if (choice == null || providers.isEmpty()) refreshChoices() else {
+            loading("Loading messages…")
             loadMessages()
         }
     }
 
-    private fun send() {
-        if (closed || pending || resolving || !ready || running || sending || voice.active || draft.reading || (composer.text.isBlank() && draft.files.isEmpty()) || provider?.available != true) return
+    private fun send(steer: Boolean = false) {
+        val op = if (steer) "steer" else "send"
+        if (closed || !online || resolving || !ready || running != steer || sending || voice.active || draft.reading || (composer.text.isBlank() && draft.files.isEmpty()) || provider?.available != true) return
         val selection = settings.fields().toMutableMap()
         val files = draft.files.toList()
         if (!supported && (files.isNotEmpty() || draft.options != null)) return error("Update Edzet on desktop to send this draft.")
         draft.options?.let { selection["options"] = it.toString() }
         val message = composer.text.toString().trim()
-        val wire = JSONObject().put("op", "send").put("projectId", project.id)
+        val wire = JSONObject().put("op", op).put("projectId", project.id)
             .put("thread", thread.ifEmpty { "0".repeat(64) }).put("message", message)
         for ((key, value) in selection) wire.put(key, value)
         if (files.isNotEmpty()) wire.put("upload", "0".repeat(36))
-        if (file != null) wire.put("documentId", file.id)
+        file?.let { wire.put("documentId", it.id) }
         if (wire.toString().encodeToByteArray().size > 64 * 1024) {
             error("Message too long. Shorten it and send again.")
             return
         }
         draft.problem = ""
         tools.display(draft)
+        sendingFile = file
         sending = true
+        controls()
         fun submitTurn() {
-            request("send", selection + mapOf("thread" to thread, "message" to message)) {
+            request(op, selection + mapOf("thread" to thread, "message" to message)) {
                 if (composer.text.toString().trim() == message) composer.text.clear()
                 sending = false
                 draft.files.removeAll(files.toSet())
@@ -760,18 +795,16 @@ internal class ChatScreen(
                     if (remote.supports("bin")) {
                         val size = minOf(256 * 1024, data.size - start)
                         val chunk = data.copyOfRange(start, start + size)
-                        if (closed || pending) return
-                        pending = true
+                        if (closed || !online) return
                         controls()
                         remote.sendRich(
                             op = "chatUpload",
                             project = project,
-                            file = file,
+                            file = sendingFile,
                             fields = mapOf("thread" to thread, "upload" to token, "offset" to offset, "binary" to true),
                             binary = chunk,
                         ) { reply ->
                             if (closed) return@sendRich
-                            pending = false
                             if (!reply.json.optBoolean("ok")) {
                                 sending = false
                                 error("Couldn’t send files. Check the file types and try again.")
@@ -817,13 +850,22 @@ internal class ChatScreen(
 
     private fun schedule() {
         main.removeCallbacks(poll)
-        if (!closed && !pending && dialog?.isShowing != true) main.postDelayed(poll, if (remote.relay) 350 else 160)
+        if (!closed && online && thread.isNotEmpty()) main.postDelayed(poll, when {
+            subscribed == thread -> 15000L
+            !running -> 3000L
+            remote.relay -> 350L
+            else -> 160L
+        })
     }
 
     private fun loadMessages(earlier: Boolean = false) {
+        if (closed || !online || thread.isEmpty()) return
+        if (reading) { refreshRequired = true; return }
+        subscribe()
         val target = history
         val cursor = if (earlier) history.cursor else ""
-        val useDelta = remote.supports("chat_delta") && !earlier && ready
+        val useDelta = remote.supports("chat_delta") && !earlier && ready && !refreshRequired
+        refreshRequired = false
         val typedFields = mutableMapOf<String, Any>("thread" to thread, "cursor" to cursor)
         if (useDelta) {
             typedFields["streamOffset"] = deltaState.streamOffset
@@ -868,11 +910,10 @@ internal class ChatScreen(
             running = reply.optBoolean("running") || (earlier && wasRunning)
             ready = true
             val redraw = if (page != null) history.update(page, reply.optString("cursor"), earlier) else false
-            val follow = !earlier && scroll.nearBottom()
-            val oldHeight = body.height
-            val oldY = scroll.scrollY
-
             if (!earlier) {
+                store.queue(reply)
+                store.runId = reply.optString("runId", store.runId)
+                store.origin = reply.optString("origin", store.origin)
                 val streamDelta = if (reply.has("streamDelta")) reply.optString("streamDelta") else null
                 val fullStream = if (reply.has("stream")) reply.optString("stream") else null
                 val serverStreamOffset = if (reply.has("streamOffset")) reply.optInt("streamOffset") else null
@@ -892,116 +933,295 @@ internal class ChatScreen(
                 val latest = merged.activity
                 val waiting = running && stream.isBlank() && latest.isEmpty()
                 val events = if (waiting) listOf(ChatActivity("", "", "running", "", thought = true)) else latest
-                if (history.updateActivity(events, false)) {
-                    activity.removeAllViews()
-                    if (events.isNotEmpty()) activity.addView(activityView(events), FULL, WRAP)
-                }
-                if (live.tag != stream) {
-                    live.tag = stream
-                    live.text = formatted(stream)
-                }
-                live.visibility = if (running && stream.isNotBlank()) View.VISIBLE else View.GONE
-            }
-            if (redraw || wasRunning != running) render()
-            if (earlier || follow) scroll.doOnPreDraw {
-                if (closed || target !== history) return@doOnPreDraw
-                if (earlier) scroll.scrollTo(0, oldY + body.height - oldHeight)
-                else scroll.scrollTo(0, body.height)
-            }
+                val activityChanged = history.updateActivity(events, false)
+                if (merged.streamChanged && running) markdown.offer(stream)
+                if (redraw || activityChanged || wasRunning != running || !useDelta ||
+                    (merged.streamChanged && !timeline.hasLive)) render()
+            } else render(false)
             if (!running) {
                 stopping = false
-                if (!earlier) deltaState.reset()
+                if (!earlier) { deltaState.reset(); markdown.reset() }
                 scheduleDiscovery()
                 if (!earlier) resolveSelection()
                 if (wasRunning) changed()
-            } else if (stopping) stop() else schedule()
-        }
-        if (useDelta) {
-            if (closed || pending) return
-            main.removeCallbacks(poll)
-            resolving = false
-            pending = true
-            controls()
-            remote.sendRich("messages", project, file, fields = typedFields) { reply ->
-                if (closed) return@sendRich
-                pending = false
-                if (!reply.json.optBoolean("ok")) {
-                    if (reply.json.optString("error") == "project_changed") {
-                        dialog?.dismiss()
-                        close()
-                        onProjectChanged()
-                        return@sendRich
-                    }
-                    stopping = false
-                    val msg = when (reply.json.optString("error")) {
-                        "denied" -> "This chat or model is unavailable on desktop."
-                        "too_large" -> "This chat is too large to load on the phone."
-                        else -> "Couldn’t load chat. Check your desktop."
-                    }
-                    error(msg, true)
-                    controls()
-                    return@sendRich
-                }
-                error()
-                handleReply(reply.json)
-                controls()
             }
-        } else {
-            request("messages", mapOf("thread" to thread, "cursor" to cursor)) { reply ->
-                handleReply(reply)
+            schedule()
+        }
+        reading = true
+        main.removeCallbacks(poll)
+        remote.sendRich("messages", project, file, fields = typedFields) { reply ->
+            if (closed || !online || target !== history) return@sendRich
+            reading = false
+            if (!reply.json.optBoolean("ok")) {
+                if (reply.json.optString("error") == "project_changed") return@sendRich onProjectChanged()
+                error("Couldn’t load chat. Check your desktop.", true)
+                if (ready) schedule()
+                return@sendRich
+            }
+            handleReply(reply.json)
+            controls()
+            if (refreshRequired) loadMessages()
+        }
+    }
+
+    fun contextFile(doc: Document) {
+        file = doc
+        bar.context(doc.displayTitle, doc.fileSymbol, doc.fileType.label)
+    }
+
+    fun openThread(choice: ChatThread) {
+        if (sending) return error("Wait for the message to finish sending.")
+        select(choice)
+    }
+
+    fun disconnected() {
+        online = false
+        cancelVoice()
+        toast.removeAllViews()
+        dirty = false
+        reading = false
+        resolving = false
+        subscribed = null
+        main.removeCallbacksAndMessages(null)
+        dialog?.dismiss()
+        inspector?.dismiss()
+        if (sending || stopping) error("Action unconfirmed · Check desktop before trying again.")
+        sending = false
+        stopping = false
+        controls()
+    }
+
+    fun rebind(link: Remote) {
+        remote = link
+        online = true
+        refreshRequired = true
+        store.background.clear()
+        if (thread.isEmpty() || providers.isEmpty()) refreshChoices() else loadMessages()
+        controls()
+    }
+
+    private fun subscribe(force: Boolean = false) {
+        if (!parity || thread.isEmpty() || (!force && subscribed == thread)) return
+        val target = history
+        if (remote.supports("push")) {
+            subscribed = thread
+            remote.sendRich("subscribe", project, fields = mapOf("thread" to thread, "follow" to follow)) {
+                if (history === target && !it.json.optBoolean("ok")) {
+                    subscribed = null
+                    schedule()
+                }
+            }
+        }
+        refreshCards()
+    }
+
+    private var cardVersion = 0
+    private fun refreshCards() {
+        if (!online || !parity || thread.isBlank()) return
+        val target = history
+        val version = ++cardVersion
+        for (op in listOf("subagents", "schedules")) {
+            remote.send(op, project, null, fields = mapOf("thread" to thread)) { reply ->
+                if (closed || !online || history !== target || version != cardVersion || !reply.optBoolean("ok")) return@send
+                if (op == "subagents") {
+                    store.tasks.clear()
+                    harnesses.clear()
+                    reply.objects("items").forEach(::updateTask)
+                } else store.schedules(reply, thread)
+                controls()
+                if (ready) render()
             }
         }
     }
 
-    private fun formatted(source: String): CharSequence = transcriptMarkdown(source)
+    fun push(event: RemotePush) {
+        if (closed || !online) return
+        val data = event.data
+        val id = data.optString("threadId")
+        if (event.resync) {
+            refreshRequired = true
+            refreshCards()
+            loadMessages()
+            return
+        }
+        when (event.topic) {
+            Topic.FOLLOW -> if (follow && parity) {
+                val target = data.optString("documentId")
+                if (target.isBlank()) return
+                toast.removeAllViews()
+                val doc = project.files.find { it.id == target }
+                val type = doc?.fileType ?: ProjectFileType.entries.find { it.kind == data.optString("kind") }
+                toast.addView(FollowToastView(ctx, data.optString("label").ifBlank { doc?.displayTitle.orEmpty() },
+                    onOpen = {
+                        toast.removeAllViews()
+                        openTarget(target)
+                    },
+                    onDismiss = { toast.removeAllViews() },
+                    created = data.optBoolean("created"),
+                    fileIcon = if (data.optString("kind") == "design" || doc?.kind == "design")
+                        R.drawable.ic_pen_tool else type?.symbol ?: R.drawable.tree_file_text))
+            }
+            Topic.SUBAGENT -> if (data.optString("parentThreadId") == thread) {
+                data.optJSONObject("task")?.let(::updateTask)
+                render()
+                controls()
+            }
+            Topic.SCHEDULE -> if (id == thread) refreshCards()
+            Topic.CHAT -> {
+                // A coalesced event without byte offsets is only an invalidation.
+                // Fetch the authoritative delta instead of appending an ambiguous suffix.
+                if (thread.isNotEmpty() && (id.isEmpty() || id == thread &&
+                        data.optString("event") == "delta" && !data.has("streamOffset"))) {
+                    if (!dirty) { dirty = true; main.postDelayed(invalidateChat, 70L) }
+                    return
+                }
+                if (id != thread || thread.isEmpty()) {
+                    if (data.optBoolean("running")) store.background.add(id) else store.background.remove(id)
+                    controls()
+                    return
+                }
+                store.queue(data)
+                if (data.optString("event") == "queue") return controls()
+                if (reading || !ready || !running || data.optString("event") == "committed" ||
+                    !data.optBoolean("running", running) ||
+                    !store.append(data) { history.timed(it, android.os.SystemClock.elapsedRealtime()) }) {
+                    refreshRequired = true
+                    loadMessages()
+                    return
+                }
+                if (history.updateActivity(deltaState.activity, false) ||
+                    (deltaState.streamOffset > 0 && !timeline.hasLive)) render()
+                if (data.optString("streamDelta").isNotEmpty()) markdown.offer(deltaState.streamText)
+                if (data.has("queued") || data.optString("event") != "delta") controls()
+            }
+            else -> Unit
+        }
+    }
 
-    private fun render() {
-        body.removeAllViews()
-        val empty = history.messages.isEmpty() && !running && history.cursor.isEmpty()
-        body.gravity = if (empty) android.view.Gravity.CENTER else android.view.Gravity.TOP
-        if (history.cursor.isNotEmpty()) body.addView(transcriptEarlier { if (!pending) loadMessages(true) })
-        if (empty) {
-            body.addView(transcriptEmpty(), FULL, WRAP)
+    private fun queue() {
+        val message = composer.text.toString()
+        if (!running || !parity || sending || !online || !controller.canQueue(message, draft.files.size, draft.options != null)) return
+        sending = true
+        controls()
+        request("queue", mapOf("thread" to thread, "message" to message)) {
+            sending = false
+            store.queue(it)
+            if (controller.acknowledged(message, composer.text.toString())) composer.text.clear()
+        }
+    }
+
+    private fun removeQueued(item: Queued) {
+        if (!online || sending || item !in store.queued) return
+        sending = true
+        controls()
+        request("cancelQueued", mapOf("thread" to thread, "queueId" to item.id)) {
+            sending = false
+            store.queue(it)
+        }
+    }
+
+    private fun steerQueued(item: Queued) {
+        if (!online || sending || !running || stopping || item !in store.queued) return
+        // Steering does not consume the queue entry on the desktop. Keep the original
+        // until the desktop accepts the steer, and leave the current composer untouched.
+        sending = true
+        sendingFile = file
+        controls()
+        request("steer", settings.fields() + mapOf("thread" to thread, "message" to item.text)) {
+            sending = false
+            removeQueued(item)
+            loadMessages()
+        }
+    }
+
+    private fun updateTask(row: JSONObject) {
+        store.task(row)
+        val id = row.optString("taskId")
+        val task = store.tasks[id] ?: return
+        row.optString("harness").takeIf { it.isNotBlank() }?.let { harnesses[id] = it }
+        inspector?.update(task)
+    }
+
+    private fun agentProvider(task: AgentTask): ChatChoice {
+        val id = harnesses[task.id] ?: settings.harness
+        return providers.find { it.id == id } ?: ChatChoice(id, id)
+    }
+
+    private fun inspect(task: AgentTask) {
+        if (!online || closed) return
+        val owner = history
+        inspector?.dismiss()
+        val sheet = SubagentInspector(ctx, remote, project, thread, task)
+        inspector = sheet
+        sheet.open(threadTitle, agentProvider(task)) { result ->
+            if (!closed && history === owner) {
+                updateTask(result)
+                controls()
+                render()
+            }
+        }
+    }
+
+    private fun loading(stage: String) {
+        timeline.replace(listOf(TimelineRow("loading", stage) { skeletonChatList(stage) }))
+    }
+
+    private fun render(autoFollow: Boolean = !scroll.canScrollVertically(1)) {
+        val rows = mutableListOf<TimelineRow>()
+        if (history.cursor.isNotEmpty()) rows += TimelineRow("earlier", history.cursor) {
+            transcriptEarlier { if (!reading) loadMessages(true) }
+        }
+        if (history.messages.isEmpty() && !running && history.cursor.isEmpty()) {
+            rows += TimelineRow("empty", true) { transcriptEmpty() }
             if (thread.isEmpty() && providers.none { it.available }) error("No providers available on desktop.")
         }
-        // Polling can replace the activity independently of the message list.
-        activity.setOnHierarchyChangeListener(TranscriptActivitySpacing(activity, dp(8)))
-        live.transcriptTypography()
-        val settledActivity = !running && history.messages.lastOrNull()?.role == "assistant"
-        for ((index, item) in history.messages.withIndex()) {
-            if (body.childCount > 0) body.space(20)
-            if (item.role == "user") {
-                body.addView(if (item.files.isEmpty()) transcriptBubble(item.text) else transcriptFiles(item))
-                continue
-            }
-            if (item.role == "assistant") {
-                val source = providers.find { it.id == item.harness }
-                val label = modelLabels[item.harness to item.model] ?: item.model
-                body.addView(transcriptIdentity(item.harness, label, source, item.createdAt))
-            } else body.label(item.speaker, TypeScale.LabelLarge)
-            if (settledActivity && index == history.messages.lastIndex) {
-                body.addView(activity, FULL, WRAP)
-            } else if (item.activity.isNotEmpty()) {
-                body.space(8)
-                body.addView(activityView(item.activity), FULL, WRAP)
-            }
-            if (item.text.isNotEmpty()) {
-                body.space(8)
-                if (item.role == "assistant") body.addView(transcriptReply(item.text), FULL, WRAP)
-                else body.label(item.text).setTextIsSelectable(true)
-            }
-            if (item.outcome.isNotEmpty()) {
-                body.space(8)
-                body.label(item.outcome, TypeScale.BodySmall,
-                    if (item.status == "failed") p.danger else p.muted)
+        val owner = history
+        history.messages.forEachIndexed { index, item ->
+            val events = if (!running && index == history.messages.lastIndex && item.role == "assistant" &&
+                history.activity.isNotEmpty()) history.activity else item.activity
+            rows += TimelineRow("message:${history.messages.lastIndex - index}", Triple(owner, item, events)) {
+                column().apply {
+                    if (item.role == "user") {
+                        addView(if (item.files.isEmpty()) transcriptBubble(item.text) else transcriptFiles(item))
+                    } else {
+                        if (item.role == "assistant") addView(transcriptIdentity(item.harness,
+                            modelLabels[item.harness to item.model] ?: item.model,
+                            providers.find { it.id == item.harness }, item.createdAt))
+                        else label(item.speaker, TypeScale.LabelLarge)
+                        if (events.isNotEmpty()) addView(activityView(events), FULL, WRAP)
+                        if (item.text.isNotEmpty()) {
+                            space(8)
+                            if (item.role == "assistant") addView(transcriptReply(item.text), FULL, WRAP)
+                            else label(item.text).setTextIsSelectable(true)
+                        }
+                        if (item.outcome.isNotEmpty()) label(item.outcome, TypeScale.BodySmall,
+                            if (item.status == "failed") p.danger else p.muted)
+                    }
+                }
             }
         }
         if (running) {
-            if (body.childCount > 0) body.space(20)
-            body.addView(transcriptIdentity(settings.harness, modelLabel.takeIf { settings.model.isNotEmpty() }
-                .orEmpty(), provider))
+            rows += TimelineRow("identity", settings to store.origin) {
+                transcriptIdentity(settings.harness, modelLabel, provider)
+            }
+            rows += TimelineRow("activity", owner to history.activity) { activityView(owner.activity) }
         }
-        if (!settledActivity) body.addView(activity, FULL, WRAP)
-        body.addView(live, android.widget.LinearLayout.LayoutParams(FULL, WRAP).apply { topMargin = dp(8) })
+        val tasks = store.tasks.values.toList()
+        agentPosition = rows.size
+        if (tasks.isNotEmpty()) rows += TimelineRow("agents", owner to tasks) {
+            SubagentGroupView(ctx, ::agentProvider) { task ->
+                if (history === owner) inspect(task)
+            }.apply { bind(tasks) }
+        }
+        if (running && deltaState.streamOffset > 0) rows += TimelineRow("live", owner) {
+            live.apply { visibility = View.VISIBLE; transcriptTypography(); setTextIsSelectable(true) }
+        }
+        for (schedule in store.schedules) rows += TimelineRow("schedule:${schedule.id}", owner to schedule) {
+            ScheduledFollowupView(ctx, schedule) {
+                if (history === owner) request("cancelSchedule", mapOf("thread" to thread,
+                    "scheduleId" to it.id)) { refreshCards() }
+            }
+        }
+        timeline.replace(rows, autoFollow)
     }
 }

@@ -1,44 +1,47 @@
 package com.edzet.remote
 
 import android.os.ParcelFileDescriptor
-import java.io.File
 import java.util.Base64
 import org.json.JSONObject
 
 internal val Document.paged get() = kind != "browser" && kind != "presentation" && kind != "spreadsheet" && kind != "canvas"
 
-internal fun createUnlinkedPdfFd(cache: File, bytes: ByteArray): ParcelFileDescriptor {
-    require(bytes.size >= 5 && bytes.copyOfRange(0, 5).decodeToString() == "%PDF-")
-    val file = File.createTempFile("edzet-p-", ".pdf", cache)
-    var input: ParcelFileDescriptor? = null
-    var output: ParcelFileDescriptor.AutoCloseOutputStream? = null
-    try {
-        input = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
-        output = ParcelFileDescriptor.AutoCloseOutputStream(
-            ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_WRITE_ONLY)
-        )
-    } catch (e: Exception) {
-        runCatching { output?.close() }
-        runCatching { input?.close() }
-        throw e
-    } finally {
-        check(file.delete())
-    }
-    try {
-        output.write(bytes)
-        output.close()
-        return input
-    } catch (e: Exception) {
-        runCatching { output.close() }
-        runCatching { input.close() }
-        throw e
-    }
+// PdfRenderer needs random access. A memory file avoids even temporary
+// filesystem writes. Older Android versions use a read-only proxy descriptor.
+private val pdfHandler by lazy {
+    android.os.Handler(android.os.HandlerThread("Edzet PDF").apply { start() }.looper)
 }
 
-// Unlink before writing a single byte. Only the descriptor handed to
-// PdfRenderer can outlive the download, including on process death.
+internal fun memoryPdf(context: android.content.Context, bytes: ByteArray): ParcelFileDescriptor {
+    require(bytes.size >= 5 && bytes.copyOfRange(0, 5).decodeToString() == "%PDF-")
+    if (android.os.Build.VERSION.SDK_INT >= 30) {
+        val fd = android.system.Os.memfd_create("Edzet", 0)
+        try {
+            var pos = 0
+            while (pos < bytes.size) {
+                val written = android.system.Os.write(fd, bytes, pos, bytes.size - pos)
+                check(written > 0)
+                pos += written
+            }
+            android.system.Os.lseek(fd, 0, android.system.OsConstants.SEEK_SET)
+            return ParcelFileDescriptor.dup(fd)
+        } finally { android.system.Os.close(fd) }
+    }
+    return context.getSystemService(android.os.storage.StorageManager::class.java).openProxyFileDescriptor(
+        ParcelFileDescriptor.MODE_READ_ONLY, object : android.os.ProxyFileDescriptorCallback() {
+            override fun onRelease() = Unit
+            override fun onGetSize() = bytes.size.toLong()
+            override fun onRead(offset: Long, size: Int, data: ByteArray): Int {
+                if (offset !in 0L until bytes.size.toLong()) return 0
+                val count = minOf(size, bytes.size - offset.toInt())
+                bytes.copyInto(data, 0, offset.toInt(), offset.toInt() + count)
+                return count
+            }
+        }, pdfHandler)
+}
+
 internal class PageDownload(
-    private val cache: File, private val project: String, private val document: String,
+    private val context: android.content.Context, private val project: String, private val document: String,
 ) : AutoCloseable {
     var offset = 0
         private set
@@ -46,8 +49,7 @@ internal class PageDownload(
         private set
     var totalSize = 0
         private set
-    private var output: ParcelFileDescriptor.AutoCloseOutputStream? = null
-    private var input: ParcelFileDescriptor? = null
+    private var buffer: ByteArray? = null
 
     fun append(reply: JSONObject, binary: ByteArray? = null): ParcelFileDescriptor? {
         require(reply.getString("format") == "pdf" && reply.getString("projectId") == project &&
@@ -62,28 +64,16 @@ internal class PageDownload(
             require(bytes.take(5).toByteArray().decodeToString() == "%PDF-")
             totalSize = total.toInt()
             version = revision.toInt()
-            val file = File.createTempFile("edzet-", ".pdf", cache)
-            try {
-                input = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
-                output = ParcelFileDescriptor.AutoCloseOutputStream(
-                    ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_WRITE_ONLY))
-            } finally {
-                check(file.delete())
-            }
+            buffer = ByteArray(totalSize)
         }
         require(total == totalSize.toLong() && revision == version.toLong())
-        output!!.write(bytes)
+        val data = checkNotNull(buffer)
+        bytes.copyInto(data, offset)
         offset += bytes.size
         if (offset < totalSize) return null
-        output!!.close()
-        output = null
-        return input.also { input = null }
+        buffer = null
+        return memoryPdf(context, data)
     }
 
-    override fun close() {
-        runCatching { output?.close() }
-        runCatching { input?.close() }
-        input = null
-        output = null
-    }
+    override fun close() { buffer = null }
 }

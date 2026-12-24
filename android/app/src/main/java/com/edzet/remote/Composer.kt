@@ -71,14 +71,14 @@ internal class ComposerAction(context: Context) : StudioButton(context, ButtonKi
         val fill = when {
             !enabled -> ui.p.container
             running -> ui.p.ink
-            else -> context.getColor(R.color.solid)
+            else -> ui.p.accentSolid
         }
         background = ui.composerShell(fill, circle = true)
         icon = context.getDrawable(if (running) R.drawable.ic_stop else R.drawable.ic_send)!!.mutate().apply {
             setTint(when {
                 !enabled -> ui.p.quiet
                 running -> ui.p.paper
-                else -> context.getColor(R.color.on_accent)
+                else -> ui.p.onAccent
             })
             val size = ui.dp(if (running) 12 else 17)
             val offset = (ui.dp(48) - size) / 2
@@ -93,12 +93,12 @@ internal class ComposerAction(context: Context) : StudioButton(context, ButtonKi
 
 internal fun StudioUi.composerField() = field("Ask about this project…").apply {
     background = null
-    textSize = 14.5f
+    textSize = 16f
     setHintTextColor(p.quiet)
     setPadding(dp(2), dp(4), dp(2), dp(6))
     gravity = Gravity.TOP or Gravity.START
     textAlignment = View.TEXT_ALIGNMENT_TEXT_START
-    textDirection = View.TEXT_DIRECTION_FIRST_STRONG_LTR
+    textDirection = View.TEXT_DIRECTION_FIRST_STRONG
     inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or
         InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
     minHeight = dp(56)
@@ -128,7 +128,7 @@ internal fun StudioUi.composerPanel(input: EditText, notice: View, retry: View,
         elevation = dp(2).toFloat()
         val focus = View.OnFocusChangeListener { _, focused ->
             background = surface(p.elevated, 12, if (focused) p.fieldLine else p.bezel)
-            elevation = dp(if (focused) 4 else 2).toFloat()
+            elevation = dp(2).toFloat()
         }
         listOf(input, picker, submit, retry).forEach { it.onFocusChangeListener = focus }
         if (tools != null) addView(tools.tray, FULL, WRAP)

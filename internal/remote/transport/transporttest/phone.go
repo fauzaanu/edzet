@@ -21,7 +21,8 @@ import (
 type Phone struct {
 	socket        *websocket.Conn
 	send, receive cipher.AEAD
-	seq           uint64
+	sendSeq       uint64
+	recvSeq       uint64
 }
 
 func Dial(ctx context.Context, relayURL string, key [32]byte) (*Phone, error) {
@@ -66,12 +67,16 @@ func dial(ctx context.Context, relayURL string, roomKey, key, challenge [32]byte
 }
 
 func (p *Phone) Request(ctx context.Context, data []byte) ([]byte, error) {
-	p.seq++
+	p.sendSeq++
 	var iv [12]byte
-	binary.BigEndian.PutUint64(iv[4:], p.seq)
+	binary.BigEndian.PutUint64(iv[4:], p.sendSeq)
 	if err := p.socket.Write(ctx, websocket.MessageBinary, p.send.Seal(nil, iv[:], data, nil)); err != nil {
 		return nil, err
 	}
+	return p.Read(ctx)
+}
+
+func (p *Phone) Read(ctx context.Context) ([]byte, error) {
 	kind, data, err := p.socket.Read(ctx)
 	if err != nil {
 		return nil, err
@@ -79,6 +84,9 @@ func (p *Phone) Request(ctx context.Context, data []byte) ([]byte, error) {
 	if kind != websocket.MessageBinary {
 		return nil, errors.New("invalid reply type")
 	}
+	p.recvSeq++
+	var iv [12]byte
+	binary.BigEndian.PutUint64(iv[4:], p.recvSeq)
 	return p.receive.Open(nil, iv[:], data, nil)
 }
 

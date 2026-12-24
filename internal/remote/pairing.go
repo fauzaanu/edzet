@@ -40,16 +40,89 @@ func (p pairing) effectiveMode() string {
 // any Cloudflare Named Tunnel token) live solely inside the OS credential store
 // under a namespace inaccessible to plugin secret APIs.
 type PairingStore struct {
-	mu      sync.Mutex
-	file    string
-	backend plugins.SecretBackend
+	mu        sync.Mutex
+	file      string
+	prefsFile string
+	backend   plugins.SecretBackend
+}
+
+// remotePrefs persists ONLY non-secret Named Tunnel defaults (hostname and
+// local port). It MUST NEVER contain TunnelToken or pairing Key.
+type remotePrefs struct {
+	TunnelHost string `json:"tunnelHost,omitempty"`
+	LocalPort  int    `json:"localPort,omitempty"`
 }
 
 func NewPairingStore(dir string) *PairingStore {
 	return &PairingStore{
-		file:    filepath.Join(dir, "edzet-phone"),
-		backend: plugins.NewPlatformSecretBackend(filepath.Join(dir, "remote")),
+		file:      filepath.Join(dir, "edzet-phone"),
+		prefsFile: filepath.Join(dir, "edzet-phone-prefs.json"),
+		backend:   plugins.NewPlatformSecretBackend(filepath.Join(dir, "remote")),
 	}
+}
+
+func (s *PairingStore) savePrefs(host string, port int) error {
+	if s == nil || s.prefsFile == "" {
+		return nil
+	}
+	host = strings.TrimSpace(host)
+	if strings.HasPrefix(host, "wss://") {
+		host = strings.TrimPrefix(host, "wss://")
+	}
+	if port < 1024 || port > 65535 {
+		port = 0
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	data, err := json.Marshal(remotePrefs{TunnelHost: host, LocalPort: port})
+	if err != nil {
+		return err
+	}
+	dir := filepath.Dir(s.prefsFile)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, ".edzet-phone-prefs-*")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmp.Name()
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	if err := os.Rename(tmpPath, s.prefsFile); err != nil {
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	return nil
+}
+
+func (s *PairingStore) loadPrefs() (string, int) {
+	if s == nil || s.prefsFile == "" {
+		return "", 0
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	raw, err := os.ReadFile(s.prefsFile)
+	if err != nil {
+		return "", 0
+	}
+	var p remotePrefs
+	if json.Unmarshal(raw, &p) != nil {
+		return "", 0
+	}
+	return strings.TrimSpace(p.TunnelHost), p.LocalPort
 }
 
 func (s *PairingStore) save(p pairing) error {

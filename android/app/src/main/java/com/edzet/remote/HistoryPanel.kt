@@ -40,7 +40,7 @@ internal class HistoryPanel(
     }
     private val clear = historyAction(R.drawable.history_close, "Clear search", { search.text.clear() }, 12).apply {
         visibility = View.GONE
-        layoutParams = LinearLayout.LayoutParams(dp(32), dp(32))
+        layoutParams = LinearLayout.LayoutParams(dp(48), dp(48))
         setPadding(dp(10), dp(10), dp(10), dp(10))
     }
     private val rows = column().apply {
@@ -80,7 +80,7 @@ internal class HistoryPanel(
                 inset(20, 4, 22)
                 addView(row().apply {
                     setPadding(dp(10), 0, 0, 0)
-                    minimumHeight = dp(32)
+                    minimumHeight = dp(48)
                     background = surface(p.container, 8, p.line)
                     addView(icon(R.drawable.history_search, p.muted, 14))
                     addView(View(ctx), dp(7), 1)
@@ -120,7 +120,7 @@ internal class HistoryPanel(
 
     private fun input(label: String) = field(label).apply {
         setSingleLine()
-        minHeight = dp(32)
+        minHeight = dp(48)
         textSize = 13f
         setPadding(dp(10), 0, dp(10), 0)
         contentDescription = label
@@ -129,7 +129,7 @@ internal class HistoryPanel(
     private fun link(label: String, symbol: Int, color: Int, click: () -> Unit) =
         text(label, color = color).apply {
             textSize = if (label == "Show archived") 12f else 13f
-            minHeight = dp(36)
+            minHeight = dp(48)
             gravity = Gravity.CENTER
             setPadding(dp(7), 0, dp(7), 0)
             if (symbol != 0) {

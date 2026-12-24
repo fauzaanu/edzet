@@ -23,7 +23,7 @@
   let relay = $state('')
   let cfHostname = $state('')
   let cfToken = $state('')
-  let cfLocalPort = $state(String(DEFAULT_CLOUDFLARE_LOCAL_PORT))
+  let cfLocalPort = $state(DEFAULT_CLOUDFLARE_LOCAL_PORT)
   let showToken = $state(false)
   let copiedKey = $state('')
   let copyTimer: ReturnType<typeof setTimeout> | undefined
@@ -36,12 +36,10 @@
   const relayAddress = $derived(relay.trim())
   const relayValid = $derived(validRelayUrl(relayAddress))
   const normalizedHost = $derived(normalizeCloudflareHostname(cfHostname))
-  const parsedPort = $derived(Number.parseInt(cfLocalPort.trim(), 10))
-  const portValid = $derived(/^\d+$/.test(cfLocalPort.trim()) && validLocalPort(parsedPort))
-  const tokenTrimmed = $derived(cfToken.trim())
-  const tokenValid = $derived(tokenTrimmed.length > 0 && !/\s/.test(tokenTrimmed))
+  const portValid = $derived(validLocalPort(cfLocalPort))
+  const tokenValid = $derived(cfToken.trim().length > 0 && !/\s/.test(cfToken.trim()))
   const namedValid = $derived(!!normalizedHost && tokenValid && portValid)
-  const localOrigin = $derived(`http://127.0.0.1:${portValid ? parsedPort : DEFAULT_CLOUDFLARE_LOCAL_PORT}`)
+  const localOrigin = $derived(`http://127.0.0.1:${portValid ? cfLocalPort : DEFAULT_CLOUDFLARE_LOCAL_PORT}`)
   const canSubmit = $derived(
     routeTab === 'local' ? true
     : routeTab === 'relay' ? relayValid
@@ -53,13 +51,47 @@
     : phone.mode === 'cloudflare_named' ? 'Cloudflare Named'
     : phone.mode === 'relay' ? 'Custom Relay'
     : phone.mode === 'local' ? 'Local Wi-Fi'
-    : phone.usingRelay ? 'Custom Relay' : 'Local Wi-Fi',
+    : phone.usingRelay ? 'Custom Relay' : 'Unavailable',
   )
   const isCloudflareActive = $derived(phone.mode === 'cloudflare_quick' || phone.mode === 'cloudflare_named')
   const StatusIcon = $derived(phone.restoreError ? Link2Off : phone.state === 'connected' ? SmartphoneNfc : phone.state === 'disconnected' ? WifiOff : Smartphone)
-  const alertError = $derived(phone.ipcError || (!phone.restoreError ? phone.error : ''))
+  const problem = $derived(phone.lastError || phone.error || phone.ipcError)
+  const health = $derived(phone.tunnelHealthy ? 'Healthy'
+    : phone.state === 'starting' || (phone.state === 'disconnected' && !problem) ? 'Reconnecting' : 'Unavailable')
+  let now = $state(Date.now())
+  const seconds = $derived(Math.max(0, Math.floor((now - phone.connectedSince) / 1000)))
+  const duration = $derived([Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
+    .map(n => String(n).padStart(2, '0')).join(':'))
+  const expired = $derived(phone.state === 'expired')
+  let tokenInput = $state<HTMLInputElement>()
+  let hostInput = $state<HTMLInputElement>()
+
+  $effect(() => {
+    if (phone.state !== 'connected' || !phone.connectedSince) return
+    now = Date.now()
+    const timer = setInterval(() => now = Date.now(), 1000)
+    return () => clearInterval(timer)
+  })
+
+  function fillSavedRoute() {
+    if (!cfHostname) cfHostname = phone.savedTunnelHost
+    if (!cfLocalPort || cfLocalPort === DEFAULT_CLOUDFLARE_LOCAL_PORT) {
+      cfLocalPort = phone.savedLocalPort || DEFAULT_CLOUDFLARE_LOCAL_PORT
+    }
+  }
+
+  async function toggleNamed(named: boolean) {
+    if (named) fillSavedRoute()
+    useNamed = named
+    cfToken = ''
+    showToken = false
+    await tick()
+    if (named) (cfHostname ? tokenInput : hostInput)?.focus()
+  }
 
   function selectRoute(next: RouteTab) {
+    cfToken = ''
+    showToken = false
     routeTab = next
     if (next === 'cloudflare') {
       void phone.checkCloudflared()
@@ -81,13 +113,12 @@
       phone.connectWithOptions({ mode: 'cloudflare_quick' })
       return
     }
-    const token = tokenTrimmed
+    const token = cfToken.trim()
     const hostname = cfHostname.trim()
-    const localPort = parsedPort
+    const localPort = cfLocalPort
     // Immediately clear token from component state after handing off to Go.
     cfToken = ''
     showToken = false
-    useNamed = false
     phone.connectWithOptions({
       mode: 'cloudflare_named',
       hostname,
@@ -122,9 +153,20 @@
   }
 
   onMount(() => {
+    if (['starting', 'waiting', 'expired', 'error'].includes(phone.state)) {
+      if (isCloudflareActive) {
+        selectRoute('cloudflare')
+        fillSavedRoute()
+        useNamed = phone.mode === 'cloudflare_named'
+      } else if (phone.mode === 'relay') {
+        selectRoute('relay')
+        relay = phone.endpoint
+      }
+    }
     const stopShow = phone.show(image => { code = image })
     return () => {
       clearTimeout(copyTimer)
+      code = ''
       cfToken = ''
       showToken = false
       stopShow()
@@ -139,10 +181,48 @@
   })
 </script>
 
+{#snippet diagnostics()}
+  <dl>
+    <div>
+      <dt>
+        {#if isCloudflareActive}<Cloud size={15} />
+        {:else if phone.usingRelay}<Globe size={15} />
+        {:else}<Wifi size={15} />{/if}
+        Connection
+      </dt>
+      <dd>{transportLabel}<span>{phone.ephemeral ? 'Session-only Quick Tunnel' : 'Stays paired'}</span></dd>
+    </div>
+    {#if isCloudflareActive}
+      <div>
+        <dt><Server size={15} />Tunnel</dt>
+        <dd>{health}{#if phone.cloudflaredVersion}<span>{phone.cloudflaredVersion}</span>{/if}</dd>
+      </div>
+    {/if}
+    {#if endpointHost}
+      <div><dt><Server size={15} />Host</dt><dd class="mono" dir="ltr" data-selectable>{endpointHost}</dd></div>
+    {/if}
+    {#if isCloudflareActive && phone.lanHint}
+      <div><dt><Wifi size={15} />Local Wi-Fi</dt><dd class="mono" dir="ltr" data-selectable>{formatEndpointHost(phone.lanHint)}</dd></div>
+    {/if}
+    {#if phone.state === 'connected' && phone.connectedSince}
+      <div><dt><Clock3 size={15} />Connected for</dt><dd class="timer">{duration}</dd></div>
+    {/if}
+    {#if phone.paired}
+      <div><dt><Folder size={15} />Active project</dt><dd><bdi dir="auto">{activeProject || 'None open'}</bdi></dd></div>
+    {/if}
+  </dl>
+  {#if phone.paired && !phone.ephemeral && !confirming}
+    <button class="restart" type="button" disabled={phone.busy || studio.switching} onclick={() => void phone.restartTunnel()}>
+      <RefreshCw size={14} />Restart tunnel
+    </button>
+  {/if}
+  {#if phone.restartError}<p role="alert" class="error">{phone.restartError}</p>{/if}
+{/snippet}
+
 {#if phone.state === 'checking' || phone.state === 'disabled'}
-  <p role="status">{phone.state === 'checking' ? 'Checking phone connection…' : phone.error || 'Phone sharing is unavailable in this session.'}</p>
+  <p role="status">{phone.state === 'checking' ? 'Checking phone connection…' : problem || 'Phone sharing is unavailable in this session.'}</p>
 {:else}
-  {#if alertError}<p class="error" role="alert">{alertError}</p>{/if}
+  {#if problem && !phone.restoreError}<p class="error" role="alert">{problem}</p>{/if}
   {#if phone.paired}
     <div class="card device">
       <div class="intro" role="status">
@@ -150,65 +230,38 @@
         <div>
           <h4>{phone.label}</h4>
           {#if phone.restoreError}
-            <p>{phone.error}</p>
+            <p>{problem}</p>
           {:else if phone.state === 'connected'}
             <p>Edzet Remote is connected to this computer.</p>
           {:else if phone.state === 'paired'}
             <p>Open Edzet Remote on Android to reconnect.</p>
           {:else}
-            <p>Network unavailable. Retrying automatically while paired.</p>
+            <p>Trying to reconnect automatically.</p>
           {/if}
         </div>
       </div>
-      {#if !phone.restoreError}
-        <dl>
-          <div>
-            <dt>
-              {#if isCloudflareActive}<Cloud size={15} />
-              {:else if phone.usingRelay}<Globe size={15} />
-              {:else}<Wifi size={15} />{/if}
-              Connection
-            </dt>
-            <dd>{transportLabel}</dd>
-          </div>
-          {#if phone.endpoint}
-            <div>
-              <dt><Server size={15} />Host</dt>
-              <dd class="mono" dir="ltr" data-selectable>{endpointHost}</dd>
-            </div>
-          {/if}
-          <div>
-            <dt><Folder size={15} />Active project</dt>
-            <dd><bdi dir="auto">{activeProject || 'None open'}</bdi></dd>
-          </div>
-        </dl>
-      {/if}
+      {@render diagnostics()}
     </div>
-    {#if !phone.restoreError}
-      <p class="availability">
-        Follows desktop project switches. Access includes projects, AI chat, and live Browser pages.
-        {#if phone.ephemeral}
-          {isMac ? ' Closing the window keeps Edzet running.' : ''} Session-only Quick Tunnel — ends when Edzet quits.
-        {:else}
-          {isMac ? ' Closing the window keeps Edzet running.' : ''} Stays paired when you quit.
-        {/if}
-      </p>
-    {/if}
+    <p class="availability">
+      Follows desktop project switches. Access includes projects, AI chat, and live Browser pages.
+      {isMac ? ' Closing the window keeps Edzet running.' : ''}
+    </p>
   {:else if phone.state === 'starting'}
     <div class="card starting-card" role="status">
       <div class="intro">
         <span class="device-icon"><Loader size={22} strokeWidth={1.75} class="spin" /></span>
         <div>
-          <h4>Starting Cloudflare Tunnel…</h4>
+          <h4>{phone.restarting ? 'Restarting tunnel…' : 'Starting Cloudflare Tunnel…'}</h4>
           <p>
-            {#if phone.mode === 'cloudflare_named' && endpointHost}
-              Connecting <span class="mono" dir="ltr">{endpointHost}</span> with Cloudflare.
+            {#if phone.mode === 'cloudflare_named'}
+              Connecting your custom domain.
             {:else}
               Creating a temporary session URL.
             {/if}
           </p>
         </div>
       </div>
+      {@render diagnostics()}
     </div>
   {:else if phone.state === 'waiting'}
     <div class="card pair">
@@ -236,7 +289,7 @@
       </div>
     </div>
   {:else}
-    {#if phone.state === 'expired'}<p class="notice" role="status">This code expired. Start again for a new QR code.</p>{/if}
+    {#if phone.state === 'expired'}<p class="notice" role="status">This code expired.{#if routeTab === 'cloudflare' && useNamed} Enter your tunnel token again to generate a new code.{/if}</p>{/if}
     <form class="card" onsubmit={submitForm}>
       <div class="intro">
         <span class="device-icon"><MonitorSmartphone size={24} strokeWidth={1.75} /></span>
@@ -260,7 +313,7 @@
       {#if routeTab === 'local'}
         <p>Keep both devices on the same Wi-Fi network, then scan the QR code.</p>
         <button class="primary connect" type="submit" disabled={!canSubmit || phone.busy || studio.switching}>
-          <QrCode size={15} />{phone.busy ? 'Starting…' : 'Show QR code'}
+          <QrCode size={15} />{phone.busy ? 'Starting…' : expired ? 'Generate new code' : 'Show QR code'}
         </button>
 
       {:else if routeTab === 'cloudflare'}
@@ -287,18 +340,18 @@
             </div>
           </div>
         {:else if !useNamed}
-          <p>Starts a temporary session URL — ready in seconds.</p>
+          <p>Session-only Quick Tunnel. Access ends when Edzet quits.</p>
           <div class="cf-actions">
             <button class="primary" type="submit" disabled={!canSubmit || phone.busy || studio.switching}>
-              <Cloud size={15} />{phone.busy ? 'Starting…' : 'Start Quick Tunnel'}
+              <Cloud size={15} />{phone.busy ? 'Starting…' : expired ? 'Generate new code' : phone.state === 'error' ? 'Retry Quick Tunnel' : 'Start Quick Tunnel'}
             </button>
-            <button type="button" class="ghost" aria-pressed={useNamed} disabled={phone.busy} onclick={() => { useNamed = true }}>
+            <button type="button" class="ghost" aria-pressed={useNamed} disabled={phone.busy} onclick={() => void toggleNamed(true)}>
               <SlidersHorizontal size={14} />Use custom domain
             </button>
           </div>
         {:else}
           <div class="cf-toggle-row">
-            <button type="button" class="ghost sm" aria-pressed={useNamed} disabled={phone.busy} onclick={() => { useNamed = false }}>
+            <button type="button" class="ghost sm" aria-pressed={useNamed} disabled={phone.busy} onclick={() => void toggleNamed(false)}>
               <SlidersHorizontal size={14} />Use Quick Tunnel
             </button>
           </div>
@@ -306,7 +359,7 @@
             <label>
               Hostname
               <input type="text" dir="ltr" autocomplete="off" spellcheck="false" placeholder="edzet.example.com"
-                bind:value={cfHostname} disabled={phone.busy} aria-invalid={!!cfHostname.trim() && !normalizedHost} />
+                bind:this={hostInput} bind:value={cfHostname} disabled={phone.busy} aria-invalid={!!cfHostname.trim() && !normalizedHost} />
             </label>
             {#if cfHostname.trim() && !normalizedHost}
               <p class="field-hint error">Enter a hostname such as edzet.example.com without a path or query.</p>
@@ -317,7 +370,7 @@
               <span class="secret-input">
                 <input type={showToken ? 'text' : 'password'} dir="ltr" autocomplete="off" spellcheck="false"
                   placeholder="Paste Cloudflare Zero Trust token"
-                  bind:value={cfToken} disabled={phone.busy} aria-invalid={!!cfToken && !tokenValid} />
+                  bind:this={tokenInput} bind:value={cfToken} disabled={phone.busy} aria-invalid={!!cfToken && !tokenValid} />
                 <button type="button" class="icon ghost sm toggle-secret"
                   aria-label={showToken ? 'Hide tunnel token' : 'Show tunnel token'}
                   title={showToken ? 'Hide token' : 'Show token'}
@@ -347,7 +400,7 @@
             </div>
           </div>
           <button class="primary connect" type="submit" disabled={!canSubmit || phone.busy || studio.switching}>
-            <Cloud size={15} />{phone.busy ? 'Starting…' : 'Start Tunnel'}
+            <Cloud size={15} />{phone.busy ? 'Starting…' : expired ? 'Generate new code' : 'Start Tunnel'}
           </button>
         {/if}
 
@@ -359,7 +412,7 @@
         </label>
         <p class="relay-hint" class:error={!!relayAddress && !relayValid}>Use a wss:// address without a path, password or query.</p>
         <button class="primary connect" type="submit" disabled={!canSubmit || phone.busy || studio.switching}>
-          <QrCode size={15} />{phone.busy ? 'Connecting…' : 'Connect'}
+          <QrCode size={15} />{phone.busy ? 'Connecting…' : expired ? 'Generate new code' : 'Connect'}
         </button>
       {/if}
     </form>
@@ -372,10 +425,12 @@
     {:else}
       <span><LockKeyhole size={14} strokeWidth={1.75} />End-to-end encrypted</span>
       {#if phone.paired}
-        <button class="ghost danger" type="button" bind:this={unpair} onclick={() => void confirmUnpair(true)}>
+        <button class="ghost danger" type="button" disabled={phone.busy} bind:this={unpair} onclick={() => void confirmUnpair(true)}>
           <Link2Off size={15} />Unpair
         </button>
         <button class="primary" type="button" onclick={ondone}>Done</button>
+      {:else if phone.restarting}
+        <button type="button" onclick={ondone}>Done</button>
       {:else if phone.active}
         <button type="button" disabled={phone.busy} onclick={() => phone.stop()}>Cancel</button>
       {/if}
@@ -392,6 +447,8 @@
   .error { color: var(--danger); }
   .notice, .foot p { color: var(--ink); }
   .card { border-radius: var(--r-card); background: var(--paper); box-shadow: var(--raise-1); padding: 18px; }
+  dd span { display: block; margin-block-start: 3px; font-size: var(--fs-12); color: var(--muted); }
+  .restart { margin-block: 6px 12px; }
   .device:has(dl) { padding-block-end: 6px; }
   .pair, .intro { display: flex; gap: 16px; align-items: center; }
   .intro { gap: 12px; align-items: flex-start; }
@@ -403,7 +460,7 @@
   dt { flex: none; color: var(--muted); }
   dd { margin: 0; min-inline-size: 0; text-align: end; overflow-wrap: anywhere; }
   .availability { margin-block-start: 12px; font-size: var(--fs-12); }
-  .code { flex: none; display: grid; place-items: center; inline-size: min(220px, 43%); aspect-ratio: 1; border-radius: var(--r-control); background: white; color: #222; font-size: var(--fs-13); }
+  .code { flex: none; display: grid; place-items: center; inline-size: min(220px, 43%); aspect-ratio: 1; border-radius: var(--r-control); padding: 8px; background: white; color: #222; font-size: var(--fs-13); }
   img { display: block; inline-size: 100%; border-radius: inherit; image-rendering: pixelated; pointer-events: none; user-select: none; }
   .steps { min-inline-size: 0; }
   .timer { display: flex; align-items: center; gap: 6px; font-variant-numeric: tabular-nums; }
@@ -418,7 +475,7 @@
   .cf-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-block-start: 12px; }
   .cf-toggle-row { display: flex; justify-content: flex-end; margin-block-end: 8px; }
   .copy-row { display: flex; align-items: center; gap: 8px; min-inline-size: 0; }
-  .copy-code { flex: 1 1 0; min-inline-size: 0; padding: 6px 10px; border-radius: var(--r-control); background: var(--surface); color: var(--ink); overflow-x: auto; white-space: nowrap; }
+  .copy-code { flex: 1 1 0; min-inline-size: 0; padding: 6px 10px; border-radius: var(--r-control); background: var(--surface); color: var(--ink); white-space: normal; overflow-wrap: anywhere; }
   .fields { display: grid; gap: 10px; }
   label { display: grid; gap: 5px; font-size: var(--fs-13); color: var(--ink); }
   .field-hint { margin-block: -4px 0; font-size: var(--fs-12); }
@@ -453,6 +510,7 @@
     dl div { padding-block: 7px; }
   }
   @container preferences (max-width: 450px) {
+    .intro > div, label, .secret-input, .origin-box { min-inline-size: 0; }
     .pair { padding: 12px; gap: 12px; }
     .steps p { font-size: var(--fs-12); }
     .foot span, .foot p { flex-basis: 100%; }
@@ -460,7 +518,11 @@
   }
   @container preferences (max-width: 350px) {
     .card { padding: 12px; }
+    .origin-box .copy-row { flex-wrap: wrap; }
+    .origin-box .copy-code { flex-basis: 100%; }
     .routes button { flex: 1 1 auto; padding-inline: 5px; font-size: var(--fs-12); gap: 3px; }
+    dl div { flex-direction: column; align-items: flex-start; gap: 4px; }
+    dd { text-align: start; max-inline-size: 100%; padding-inline-start: 23px; }
     .pair { flex-direction: column; align-items: stretch; gap: 12px; }
     .code { inline-size: min(204px, 100%); align-self: center; }
   }

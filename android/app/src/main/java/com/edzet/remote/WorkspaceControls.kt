@@ -9,7 +9,7 @@ import android.widget.TextView
 
 internal fun StudioUi.workspaceTool(symbol: Int, label: String, click: () -> Unit) =
     icon(symbol, p.muted, 42, pad = 13).apply {
-        layoutParams = android.widget.LinearLayout.LayoutParams(dp(44), dp(42))
+        layoutParams = android.widget.LinearLayout.LayoutParams(dp(48), dp(48))
         contentDescription = label
         isFocusable = true
         tooltipText = label
@@ -27,9 +27,9 @@ internal fun StudioUi.workspaceButton(label: String, symbol: Int, selector: Bool
     text(label, TypeScale.LabelLarge, lines = 1).apply {
         gravity = Gravity.CENTER
         textAlignment = View.TEXT_ALIGNMENT_CENTER
-        minHeight = dp(42)
+        minHeight = dp(48)
         isFocusable = true
-        minWidth = dp(if (selector) 80 else 44)
+        minWidth = dp(if (selector) 80 else 48)
         background = InsetDrawable(surface(p.pill, 6, if (selector) p.line else p.fieldLine), 0, dp(9), 0, dp(9))
         foreground = InsetDrawable(feedback(), 0, dp(9), 0, dp(9))
         setPadding(dp(8), dp(11), dp(8), dp(11))

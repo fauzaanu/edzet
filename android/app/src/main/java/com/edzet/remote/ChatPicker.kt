@@ -64,7 +64,7 @@ internal class ChatPicker(
         selector = feedback()
     }
     private val wide get() = ctx.resources.configuration.screenWidthDp > 386
-    private val clear = icon(R.drawable.project_card_x, p.muted, 32, pad = 9).apply {
+    private val clear = icon(R.drawable.project_card_x, p.muted, 48, pad = 16).apply {
         contentDescription = "Clear search"
         foreground = feedback()
         setOnClickListener { reset() }
@@ -125,7 +125,7 @@ internal class ChatPicker(
             addView(text("", TypeScale.BodySmall, p.muted, 3))
             space(6)
             addView(action("Show all").apply {
-                minHeight = dp(28)
+                minHeight = dp(48)
                 background = surface(p.container, 7)
                 setOnClickListener { reset() }
             }, WRAP, WRAP)
@@ -150,7 +150,7 @@ internal class ChatPicker(
     private fun bindMore(recycled: View?, item: Item): View {
         val label = (recycled as? TextView) ?: caption("", 12).apply {
             setPadding(dp(9), 0, 0, 0)
-            minHeight = dp(32)
+            minHeight = dp(48)
         }
         label.text = "${item.more} more models"
         return label
@@ -161,7 +161,7 @@ internal class ChatPicker(
             space(4)
             rule()
             addView(row().apply {
-                minimumHeight = dp(28)
+                minimumHeight = dp(48)
                 setPadding(dp(9), 0, dp(6), 0)
                 addView(android.widget.FrameLayout(ctx), WRAP, WRAP)
                 gap(7)
@@ -225,7 +225,7 @@ internal class ChatPicker(
             addView(badgeRankText)
         }
         val rankBg = surface(p.container, 6)
-        val pin = icon(R.drawable.picker_pin, p.quiet, 32, pad = 9).apply {
+        val pin = icon(R.drawable.picker_pin, p.quiet, 48, pad = 16).apply {
             addOnLayoutChangeListener { view, _, _, _, _, _, _, _, _ ->
                 val bounds = android.graphics.Rect()
                 view.getHitRect(bounds)
@@ -243,7 +243,7 @@ internal class ChatPicker(
         init {
             gravity = Gravity.CENTER_VERTICAL
             isBaselineAligned = false
-            minimumHeight = dp(32)
+            minimumHeight = dp(48)
             setPadding(dp(9), 0, dp(6), 0)
             addView(providerSlot, WRAP, WRAP)
             addView(providerGap, dp(8), 1)
@@ -345,7 +345,7 @@ internal class ChatPicker(
         }
 
     private fun action(title: String) = caption(title, 12, weight = 500).apply {
-        minHeight = dp(36)
+        minHeight = dp(48)
         setPadding(dp(10), 0, dp(10), 0)
         foreground = feedback()
         isFocusable = true
@@ -371,7 +371,7 @@ internal class ChatPicker(
             rule()
         }
         addView(row().apply {
-            minimumHeight = dp(28)
+            minimumHeight = dp(48)
             setPadding(dp(9), 0, dp(6), 0)
             val source = item.source
             if (source != null) {
@@ -391,7 +391,7 @@ internal class ChatPicker(
         val model = option.model
         val selected = source.available && option.selected(current)
         isActivated = selected
-        minimumHeight = dp(if (option.pick.isEmpty()) 32 else 44)
+        minimumHeight = dp(48)
         setPadding(dp(9), 0, dp(6), 0)
         if (option.pick.isNotEmpty()) {
             val mark = when (option.pick) {
@@ -452,7 +452,7 @@ internal class ChatPicker(
             })
             val pinned = option.pinned(pins, unpinned)
             addView(icon(if (pinned) R.drawable.picker_pin_filled else R.drawable.picker_pin,
-                if (pinned) p.accent else p.quiet, 32, pad = 9).apply {
+                if (pinned) p.accent else p.quiet, 48, pad = 16).apply {
                 addOnLayoutChangeListener { view, _, _, _, _, _, _, _, _ ->
                     val bounds = android.graphics.Rect()
                     view.getHitRect(bounds)
@@ -496,8 +496,8 @@ internal class ChatPicker(
             }
             val chip = row().apply {
                 gravity = Gravity.CENTER
-                minimumHeight = dp(26)
-                minimumWidth = dp(32)
+                minimumHeight = dp(48)
+                minimumWidth = dp(48)
                 isSelected = active
                 isFocusable = true
                 contentDescription = if (choice == null) name else "${choice.label} models"
@@ -555,7 +555,8 @@ internal class ChatPicker(
         option.model.efforts.forEach { effort ->
             val selected = effort == level
             levels.addView(caption(effortLabel(effort), 12, if (selected) p.ink else p.muted, 500).apply {
-                minHeight = dp(24)
+                minWidth = dp(48)
+                minHeight = dp(48)
                 val pad = dp(if (wide) 9 else 5)
                 setPadding(pad, 0, pad, 0)
                 isSelected = selected
@@ -578,7 +579,7 @@ internal class ChatPicker(
 
     internal val panel = object : LinearLayout(ctx) {
         override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-            val limit = minOf(dp(480), MeasureSpec.getSize(heightMeasureSpec).takeIf { it > 0 } ?: dp(480))
+            val limit = minOf(dp(570), MeasureSpec.getSize(heightMeasureSpec).takeIf { it > 0 } ?: dp(570))
             super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(limit, MeasureSpec.AT_MOST))
         }
     }.apply {
@@ -590,7 +591,7 @@ internal class ChatPicker(
         addView(column().apply {
             inset(10, 10, 7)
             addView(row().apply {
-                minimumHeight = dp(32)
+                minimumHeight = dp(48)
                 setPadding(dp(9), 0, 0, 0)
                 background = surface(p.container, 8, p.line)
                 addView(icon(R.drawable.ic_search, p.muted, 14))
@@ -602,7 +603,7 @@ internal class ChatPicker(
                         android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
                     textAlignment = View.TEXT_ALIGNMENT_TEXT_START
                     setPadding(0, 0, 0, 0)
-                    minHeight = dp(32)
+                    minHeight = dp(48)
                     textSize = 13f
                     background = null
                     setOnFocusChangeListener { v, focused ->

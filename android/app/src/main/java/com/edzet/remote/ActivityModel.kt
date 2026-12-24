@@ -83,3 +83,21 @@ internal class ActivitySummary(calls: List<ChatActivity>) {
         else -> "Done"
     }
 }
+
+internal data class CompactGroup(val thought: ChatActivity?, val calls: List<ChatActivity>) {
+    val failures = calls.count { it.status == "failed" }
+    val active = calls.any { it.status == "running" }
+}
+
+internal fun compactGroups(events: List<ChatActivity>): List<CompactGroup> = buildList {
+    var thought: ChatActivity? = null
+    var calls = mutableListOf<ChatActivity>()
+    fun flush() {
+        if (thought != null || calls.isNotEmpty()) add(CompactGroup(thought, calls))
+        calls = mutableListOf()
+    }
+    events.forEach {
+        if (it.thought) { flush(); thought = it } else calls.add(it)
+    }
+    flush()
+}
