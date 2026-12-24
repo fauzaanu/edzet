@@ -40,6 +40,7 @@
   import { onDestroy, onMount, tick, untrack } from 'svelte'
   import * as WorkspaceService from '../../../bindings/edzet/internal/desktop/workspaceservice'
   import { errorCode, errorMessage } from '../api/errors'
+  import { focusUnlessInChat } from '../ai/chatFocus'
   import { BROWSER_COMMAND_EVENT } from '../browser/feature.svelte'
   import { encodeMediaPath, mediaKind as detectMediaKind } from '../media'
   import { browserStore } from '../stores/browser.svelte'
@@ -891,7 +892,7 @@
             ? pendingRestore.focusedId
             : null
           await tick()
-          rootEl?.focus({ preventScroll: true })
+          focusUnlessInChat(rootEl, { preventScroll: true })
         } else {
           selectedIds = new Set()
           focusedId = null

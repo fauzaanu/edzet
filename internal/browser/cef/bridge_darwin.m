@@ -13,6 +13,7 @@
 #import <dispatch/dispatch.h>
 #import <dlfcn.h>
 #import <math.h>
+#import <objc/runtime.h>
 #import <pthread.h>
 #import <stdatomic.h>
 #import <stdio.h>
@@ -29,6 +30,7 @@
 #include "include/capi/cef_display_handler_capi.h"
 #include "include/capi/cef_download_handler_capi.h"
 #include "include/capi/cef_find_handler_capi.h"
+#include "include/capi/cef_focus_handler_capi.h"
 #include "include/capi/cef_frame_capi.h"
 #include "include/capi/cef_jsdialog_handler_capi.h"
 #include "include/capi/cef_life_span_handler_capi.h"
@@ -1263,6 +1265,82 @@ static void CEF_CALLBACK edzet_dlh_on_download_updated(
     edzet_release_cef_obj(browser);
 }
 
+// --- FocusHandler ---
+// Prevent CEF navigations, tab creations, page autofocus, and CDP actions from
+// stealing macOS NSWindow firstResponder away from Edzet's Wails UI (e.g. Chat).
+typedef struct {
+    cef_focus_handler_t handler;
+    _Atomic int ref_count;
+    char tab_id[96];
+} edzet_focus_handler_t;
+
+EDZET_IMPL_REFCOUNT(edzet_focus_handler_t, handler)
+
+static EdzetPageHost *edzet_page_host_for_browser(struct _cef_browser_t *browser) {
+    if (browser == NULL || browser->get_host == NULL) {
+        return nil;
+    }
+    EdzetPageHost *pageHost = nil;
+    cef_browser_host_t *host = browser->get_host(browser);
+    if (host != NULL) {
+        if (host->get_window_handle != NULL) {
+            cef_window_handle_t vh = host->get_window_handle(host);
+            if (vh != NULL) {
+                NSView *view = (__bridge NSView *)vh;
+                if ([view.superview isKindOfClass:[EdzetPageHost class]]) {
+                    pageHost = (EdzetPageHost *)view.superview;
+                }
+            }
+        }
+        edzet_release_cef_obj(host);
+    }
+    return pageHost;
+}
+
+static int CEF_CALLBACK edzet_focus_on_set_focus(
+    struct _cef_focus_handler_t *self,
+    struct _cef_browser_t *browser,
+    cef_focus_source_t source) {
+    (void)self;
+    int cancel = 0;
+    int is_popup = (browser != NULL && browser->is_popup != NULL && browser->is_popup(browser));
+    if (!is_popup && browser != NULL) {
+        EdzetPageHost *pageHost = edzet_page_host_for_browser(browser);
+        if (source == FOCUS_SOURCE_NAVIGATION) {
+            // Allow navigation focus only when the user is already focused in this CEF host;
+            // never steal focus from Chat or the editor on navigation/tab open.
+            if (pageHost == nil || ![pageHost allowsNavigationFocus]) {
+                cancel = 1;
+            }
+        } else if (pageHost == nil || ![pageHost allowsFocusTransfer]) {
+            cancel = 1;
+        }
+    }
+    edzet_release_cef_obj(browser);
+    return cancel;
+}
+
+static void CEF_CALLBACK edzet_focus_on_got_focus(
+    struct _cef_focus_handler_t *self,
+    struct _cef_browser_t *browser) {
+    (void)self;
+    int is_popup = (browser != NULL && browser->is_popup != NULL && browser->is_popup(browser));
+    if (!is_popup && browser != NULL) {
+        EdzetPageHost *pageHost = edzet_page_host_for_browser(browser);
+        if (pageHost != nil && [pageHost shouldRejectGotFocus]) {
+            cef_browser_host_t *host = browser->get_host != NULL ? browser->get_host(browser) : NULL;
+            if (host != NULL) {
+                if (host->set_focus != NULL) {
+                    host->set_focus(host, 0);
+                }
+                edzet_release_cef_obj(host);
+            }
+            [pageHost restoreSiblingWebViewFocus];
+        }
+    }
+    edzet_release_cef_obj(browser);
+}
+
 // --- Client ---
 typedef struct {
     cef_client_t client;
@@ -1272,6 +1350,7 @@ typedef struct {
     edzet_load_handler_t *lh;
     edzet_request_handler_t *rh;
     edzet_find_handler_t *fh;
+    edzet_focus_handler_t *focus_h;
     edzet_jsdialog_handler_t *jsh;
     edzet_context_menu_handler_t *cmh;
     edzet_download_handler_t *dlh;
@@ -1291,6 +1370,7 @@ static int CEF_CALLBACK edzet_client_release(cef_base_ref_counted_t *self) {
         if (obj->lh) edzet_release_cef_obj(&obj->lh->handler);
         if (obj->rh) edzet_release_cef_obj(&obj->rh->handler);
         if (obj->fh) edzet_release_cef_obj(&obj->fh->handler);
+        if (obj->focus_h) edzet_release_cef_obj(&obj->focus_h->handler);
         if (obj->jsh) edzet_release_cef_obj(&obj->jsh->handler);
         if (obj->cmh) edzet_release_cef_obj(&obj->cmh->handler);
         if (obj->dlh) edzet_release_cef_obj(&obj->dlh->handler);
@@ -1338,6 +1418,12 @@ static struct _cef_find_handler_t *CEF_CALLBACK edzet_client_get_fh(struct _cef_
     edzet_client_t *c = (edzet_client_t *)self;
     c->fh->handler.base.add_ref(&c->fh->handler.base);
     return &c->fh->handler;
+}
+
+static struct _cef_focus_handler_t *CEF_CALLBACK edzet_client_get_focus_h(struct _cef_client_t *self) {
+    edzet_client_t *c = (edzet_client_t *)self;
+    c->focus_h->handler.base.add_ref(&c->focus_h->handler.base);
+    return &c->focus_h->handler;
 }
 
 static struct _cef_jsdialog_handler_t *CEF_CALLBACK edzet_client_get_jsh(struct _cef_client_t *self) {
@@ -1416,6 +1502,12 @@ static edzet_client_t *edzet_client_create(const char *tab_id) {
     edzet_copy_str(c->fh->tab_id, sizeof(c->fh->tab_id), tab_id);
     c->fh->handler.on_find_result = edzet_fh_on_find_result;
 
+    c->focus_h = (edzet_focus_handler_t *)calloc(1, sizeof(edzet_focus_handler_t));
+    edzet_focus_handler_t_init_base(c->focus_h);
+    edzet_copy_str(c->focus_h->tab_id, sizeof(c->focus_h->tab_id), tab_id);
+    c->focus_h->handler.on_set_focus = edzet_focus_on_set_focus;
+    c->focus_h->handler.on_got_focus = edzet_focus_on_got_focus;
+
     c->jsh = (edzet_jsdialog_handler_t *)calloc(1, sizeof(edzet_jsdialog_handler_t));
     edzet_jsdialog_handler_t_init_base(c->jsh);
     edzet_copy_str(c->jsh->tab_id, sizeof(c->jsh->tab_id), tab_id);
@@ -1441,6 +1533,7 @@ static edzet_client_t *edzet_client_create(const char *tab_id) {
     c->client.get_load_handler = edzet_client_get_lh;
     c->client.get_request_handler = edzet_client_get_rh;
     c->client.get_find_handler = edzet_client_get_fh;
+    c->client.get_focus_handler = edzet_client_get_focus_h;
     c->client.get_jsdialog_handler = edzet_client_get_jsh;
     c->client.get_context_menu_handler = edzet_client_get_cmh;
     c->client.get_download_handler = edzet_client_get_dlh;
@@ -1525,6 +1618,54 @@ static int edzet_resolve_cef_api(void *dl, char *err_buf, size_t err_buf_len) {
     return 0;
 }
 
+static BOOL edzet_cef_nswindow_makeFirstResponder(id self, SEL _cmd, NSResponder *aResponder) {
+    (void)_cmd;
+    EdzetPageHost *targetHost = nil;
+    if ([aResponder isKindOfClass:[NSView class]]) {
+        NSView *v = (NSView *)aResponder;
+        while (v != nil) {
+            if ([v isKindOfClass:[EdzetPageHost class]]) {
+                targetHost = (EdzetPageHost *)v;
+                if (![targetHost allowsFocusTransfer]) {
+                    return NO;
+                }
+                break;
+            }
+            v = v.superview;
+        }
+    }
+    SEL origSel = @selector(edzet_cef_swizzled_makeFirstResponder:);
+    IMP imp = [self methodForSelector:origSel];
+    if (imp != NULL) {
+        BOOL (*orig)(id, SEL, NSResponder *) = (BOOL (*)(id, SEL, NSResponder *))imp;
+        BOOL ok = orig(self, origSel, aResponder);
+        if (ok && [self isKindOfClass:[NSWindow class]]) {
+            [EdzetPageHost clearAuthorizedFocusInViewTree:((NSWindow *)self).contentView except:targetHost];
+        }
+        return ok;
+    }
+    return NO;
+}
+
+static void edzet_cef_install_focus_guard(void) {
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        Class winClass = [NSWindow class];
+        if (winClass == Nil) return;
+        SEL origSel = @selector(makeFirstResponder:);
+        SEL swizzledSel = @selector(edzet_cef_swizzled_makeFirstResponder:);
+        Method origMethod = class_getInstanceMethod(winClass, origSel);
+        if (origMethod != NULL) {
+            if (class_addMethod(winClass, swizzledSel, (IMP)edzet_cef_nswindow_makeFirstResponder, method_getTypeEncoding(origMethod))) {
+                Method swizzledMethod = class_getInstanceMethod(winClass, swizzledSel);
+                if (swizzledMethod != NULL) {
+                    method_exchangeImplementations(origMethod, swizzledMethod);
+                }
+            }
+        }
+    });
+}
+
 int edzet_cef_bridge_init(uintptr_t runtime_handle,
                           const edzet_cef_bridge_init_params_t *params,
                           char *err_buf,
@@ -1562,6 +1703,7 @@ int edzet_cef_bridge_init(uintptr_t runtime_handle,
     __block NSString *init_err = nil;
 
     edzet_bridge_main_sync(^{
+        edzet_cef_install_focus_guard();
         // Configure CEF API version before any other CEF call.
         const char *hash = g_api.api_hash(CEF_API_VERSION_LAST, 0);
         if (hash == NULL || hash[0] == '\0') {

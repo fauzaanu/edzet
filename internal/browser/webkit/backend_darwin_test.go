@@ -25,6 +25,7 @@ import (
 	"edzet/internal/browser"
 	"edzet/internal/browser/adblock"
 	"edzet/internal/browser/annotations"
+	"edzet/internal/browser/webkit/internal/wktest"
 	"edzet/internal/model"
 )
 
@@ -32,13 +33,13 @@ var testHeadlessWindow uintptr
 
 func TestMain(m *testing.M) {
 	runtime.LockOSThread()
-	testHeadlessWindow = testInitHeadlessWindow()
+	testHeadlessWindow = wktest.InitHeadlessWindow()
 
 	done := make(chan int, 1)
 	go func() {
 		code := m.Run()
 		done <- code
-		testWakeMainRunLoop()
+		wktest.WakeMainRunLoop()
 	}()
 
 	var exitCode int
@@ -48,11 +49,11 @@ loop:
 		case exitCode = <-done:
 			break loop
 		default:
-			testPumpRunLoopOnce()
+			wktest.PumpRunLoopOnce()
 		}
 	}
 
-	testCleanupHeadlessWindow()
+	wktest.CleanupHeadlessWindow()
 	os.Exit(exitCode)
 }
 
@@ -190,7 +191,7 @@ func TestWebKitBackendNavigationCodecsAndUserAgent(t *testing.T) {
 	rec.mu.Unlock()
 
 	// Verify default customUserAgent is nil (keeps Apple WebKit Site-Specific Quirks active).
-	if ua, ok := testTabCustomUserAgent("tab-nav"); ok {
+	if ua, ok := wktest.TabCustomUserAgent("tab-nav"); ok {
 		t.Fatalf("expected customUserAgent to be nil by default, got %q", ua)
 	}
 
@@ -199,14 +200,14 @@ func TestWebKitBackendNavigationCodecsAndUserAgent(t *testing.T) {
 		t.Fatalf("SetViewport mobile failed: %v", err)
 	}
 	time.Sleep(100 * time.Millisecond)
-	if ua, ok := testTabCustomUserAgent("tab-nav"); !ok || !strings.Contains(ua, "iPhone") {
+	if ua, ok := wktest.TabCustomUserAgent("tab-nav"); !ok || !strings.Contains(ua, "iPhone") {
 		t.Fatalf("expected mobile customUserAgent, got %q (set=%v)", ua, ok)
 	}
 	if err := be.SetViewport(ctx, "tab-nav", browser.ViewportSetting{Preset: "responsive"}); err != nil {
 		t.Fatalf("SetViewport responsive failed: %v", err)
 	}
 	time.Sleep(100 * time.Millisecond)
-	if ua, ok := testTabCustomUserAgent("tab-nav"); ok {
+	if ua, ok := wktest.TabCustomUserAgent("tab-nav"); ok {
 		t.Fatalf("expected customUserAgent to reset to nil on responsive viewport, got %q", ua)
 	}
 
@@ -301,7 +302,7 @@ func TestWebKitBackendDataStoreIsolationAndCookies(t *testing.T) {
 	}
 
 	// Verify cookie did NOT leak into WKWebsiteDataStore.defaultDataStore (Wails UI store!).
-	if testDefaultStoreHasCookie(cookieName) {
+	if wktest.DefaultStoreHasCookie(cookieName) {
 		t.Fatalf("SECURITY VIOLATION: cookie %q leaked into WKWebsiteDataStore.defaultDataStore", cookieName)
 	}
 
@@ -789,5 +790,135 @@ func TestWebKitBackendDownloadAndMediaDiagnostics(t *testing.T) {
 		ds := append([]browser.DiagnosticEvent(nil), rec.diagnostics...)
 		rec.mu.Unlock()
 		t.Fatalf("expected media diagnostic on broken <video>, got %+v", ds)
+	}
+}
+
+func TestWebKitBackendPreservesSiblingFirstResponderDuringAgentActions(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = fmt.Fprint(w, `<!doctype html><html><head><title>Autofocus Page</title></head><body>
+			<input id="q" type="text" autofocus value="" />
+			<button id="go" type="button" onclick="document.getElementById('q').focus()">Go</button>
+			<script>window.addEventListener('load', () => { document.getElementById('q').focus(); });</script>
+		</body></html>`)
+	}))
+	defer srv.Close()
+
+	rec := &testEventRecorder{}
+	be := NewBackend()
+	ctx := context.Background()
+	if err := be.Init(ctx, browser.BackendConfig{
+		EngineID:           browser.EngineWebKit,
+		WebKitStoreID:      "",
+		URLPolicy:          browser.NewURLPolicy(),
+		ParentWindowHandle: testHeadlessWindow,
+		OnTabEvent:         rec.onTabEvent,
+	}); err != nil {
+		t.Fatalf("Init failed: %v", err)
+	}
+	defer func() { _ = be.Shutdown(ctx) }()
+
+	// Simulate Wails's app WKWebView (Chat composer) holding NSWindow firstResponder.
+	if !wktest.FocusSiblingChatView() {
+		t.Fatal("failed to focus sibling chat view")
+	}
+	if !wktest.SiblingChatViewIsFirstResponder() {
+		t.Fatal("sibling chat view should start as NSWindow firstResponder")
+	}
+
+	// Open a visible WebKit tab loading a page with <input autofocus> + JS focus().
+	if _, err := be.OpenTab(ctx, browser.OpenTabRequest{
+		TabID:         "tab-focus",
+		InstanceToken: "tok-focus",
+		URL:           srv.URL + "/form",
+		Bounds:        &browser.ViewportRect{X: 20, Y: 40, Width: 640, Height: 480},
+		Visible:       true,
+	}); err != nil {
+		t.Fatalf("OpenTab failed: %v", err)
+	}
+	waitForLoadedURL(t, rec, "tab-focus", "/form")
+
+	// Navigating and loading an autofocus page must NOT steal firstResponder.
+	if !wktest.SiblingChatViewIsFirstResponder() {
+		t.Fatal("opening/loading an autofocus WebKit tab stole NSWindow firstResponder from sibling chat view")
+	}
+
+	// Programmatic agent click + type via automation.js must work inside the page
+	// WITHOUT stealing NSWindow firstResponder from the sibling chat view.
+	if _, err := be.Act(ctx, "tab-focus", browser.ActionRequest{
+		Action:   "click",
+		Selector: "#go",
+	}); err != nil {
+		t.Fatalf("Act click failed: %v", err)
+	}
+	if !wktest.SiblingChatViewIsFirstResponder() {
+		t.Fatal("Act(click) stole NSWindow firstResponder from sibling chat view")
+	}
+
+	if _, err := be.Act(ctx, "tab-focus", browser.ActionRequest{
+		Action:   "type",
+		Selector: "#q",
+		Text:     "hello agent",
+	}); err != nil {
+		t.Fatalf("Act type failed: %v", err)
+	}
+	if !wktest.SiblingChatViewIsFirstResponder() {
+		t.Fatal("Act(type) stole NSWindow firstResponder from sibling chat view")
+	}
+
+	evalRes, err := be.Evaluate(ctx, "tab-focus", browser.EvalRequest{
+		Expression: `document.getElementById('q').value`,
+	})
+	if err != nil {
+		t.Fatalf("Evaluate failed: %v", err)
+	}
+	if got := fmt.Sprint(evalRes.Value); !strings.Contains(got, "hello agent") {
+		t.Fatalf("expected input #q to receive typed text without stealing OS focus, got %q", got)
+	}
+
+	// Direct programmatic makeFirstResponder without a user click is rejected.
+	if wktest.TryFocusTab("tab-focus", false) {
+		t.Fatal("programmatic makeFirstResponder on EdzetWKWebView should be rejected while sibling holds focus")
+	}
+	if !wktest.SiblingChatViewIsFirstResponder() {
+		t.Fatal("sibling chat view must still be firstResponder after rejected programmatic focus")
+	}
+	if resigns := wktest.SiblingChatViewResignCount(); resigns != 0 {
+		t.Fatalf("sibling chat view resigned firstResponder %d times during agent browser actions (want 0)", resigns)
+	}
+
+	// A genuine user click inside the non-cutout viewport followed by benign MouseMoved + LeftMouseUp
+	// events must still authorize focus transfer to EdzetWKWebView within the 350ms grace window.
+	if !wktest.TryFocusTabAfterClickAndFollowUp("tab-focus") {
+		t.Fatal("expected LeftMouseDown -> MouseMoved -> LeftMouseUp in EdzetWKPageHost to authorize focus transfer to EdzetWKWebView")
+	}
+
+	// Returning focus to the sibling Chat view must immediately clear browser authorization so
+	// subsequent agent actions, JS focus(), and programmatic makeFirstResponder stay blocked with resignCount == 0.
+	if !wktest.FocusSiblingChatView() {
+		t.Fatal("failed to return focus to sibling chat view")
+	}
+	if !wktest.SiblingChatViewIsFirstResponder() {
+		t.Fatal("sibling chat view should be firstResponder after returning from browser")
+	}
+	if wktest.TryFocusTab("tab-focus", false) {
+		t.Fatal("stale browser click authorization must be cleared after returning focus to sibling chat view")
+	}
+	if _, err := be.Act(ctx, "tab-focus", browser.ActionRequest{
+		Action:   "click",
+		Selector: "#go",
+	}); err != nil {
+		t.Fatalf("Act click after return to chat failed: %v", err)
+	}
+	if _, err := be.Evaluate(ctx, "tab-focus", browser.EvalRequest{
+		Expression: `document.getElementById('q').focus(); true`,
+	}); err != nil {
+		t.Fatalf("Evaluate focus() after return to chat failed: %v", err)
+	}
+	if !wktest.SiblingChatViewIsFirstResponder() {
+		t.Fatal("sibling chat view lost focus after returning from browser and running agent actions")
+	}
+	if resigns := wktest.SiblingChatViewResignCount(); resigns != 0 {
+		t.Fatalf("sibling chat view resigned firstResponder %d times after returning from browser (want 0)", resigns)
 	}
 }

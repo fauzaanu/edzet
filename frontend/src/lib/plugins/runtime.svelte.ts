@@ -1324,7 +1324,7 @@ class PluginRuntime {
   }
 
   /** Runs plugin code that a user action triggered and reports a failure to the user. */
-  private invoke(pluginId: string, label: string, run: () => unknown) {
+  private invoke(pluginId: string, label: string, run: () => unknown): Promise<void> | undefined {
     const fail = (cause: unknown) => {
       console.error('[plugin ' + pluginId + '] ' + label + ' failed', cause)
       const text = label + ': ' + message(cause)
@@ -1333,10 +1333,11 @@ class PluginRuntime {
     }
     try {
       const result = run()
-      if (result instanceof Promise) result.catch(fail)
+      if (result instanceof Promise) return result.then(() => undefined, fail)
     } catch (cause) {
       fail(cause)
     }
+    return undefined
   }
 
   /**
@@ -1998,7 +1999,7 @@ class PluginRuntime {
    * when that function is called, or at once when the plugin stops.
    */
   private mountPage(pluginId: string, label: string, container: HTMLElement,
-    run: (signal: AbortSignal) => unknown, onError?: (cause: unknown) => void): () => void {
+    run: (signal: AbortSignal) => unknown, onError?: (cause: unknown) => void): RenderCleanup {
     const instance = this.instances.get(pluginId)
     if (!instance?.active) return () => undefined
     const abort = new AbortController()
@@ -2009,7 +2010,7 @@ class PluginRuntime {
     } catch (cause) {
       onError?.(cause)
     }
-    return this.track(instance, () => {
+    const unmount: RenderCleanup = this.track(instance, () => {
       abort.abort()
       try {
         cleanup?.()
@@ -2019,6 +2020,8 @@ class PluginRuntime {
       }
       container.replaceChildren()
     })
+    if (cleanup?.ready) unmount.ready = cleanup.ready
+    return unmount
   }
 
   /** Mounts a workspace tab or page. It needs no open document. */
@@ -2283,8 +2286,9 @@ class PluginRuntime {
     return this.render(entry.pluginId, 'view ' + entry.label, () => entry.render(container, document))
   }
 
-  updateDocumentView(entry: DocumentViewEntry, document: PluginDocument) {
-    if (entry.onUpdate) this.invoke(entry.pluginId, entry.label, () => entry.onUpdate!(document))
+  updateDocumentView(entry: DocumentViewEntry, document: PluginDocument): Promise<void> | undefined {
+    if (entry.onUpdate) return this.invoke(entry.pluginId, entry.label, () => entry.onUpdate!(document))
+    return undefined
   }
 
   private render(pluginId: string, label: string, run: () => unknown): RenderCleanup | undefined {

@@ -3,6 +3,7 @@ import type { DesignDocument, DesignImageOutput } from '../../../bindings/edzet/
 import { workspace } from '../api/workspace'
 import { readMediaBase64 } from '../media'
 import { errorMessage } from '../api/errors'
+import { isFocusInChat } from '../ai/chatFocus'
 import { editor } from '../stores/editor.svelte'
 import { ancestors, newLayer, uid } from './shapes'
 import type { Layer, Scene, Op, Kind, Finding, Effects } from './types'
@@ -68,10 +69,11 @@ export class DesignEditor {
       const active = document.activeElement
       if (
         active instanceof HTMLElement &&
+        !isFocusInChat(active) &&
         (active instanceof HTMLTextAreaElement ||
           active instanceof HTMLInputElement ||
           active instanceof HTMLSelectElement) &&
-        (this.editing || active.closest('.design, .inspector'))
+        active.closest('.design, .inspector')
       ) {
         active.blur()
       }

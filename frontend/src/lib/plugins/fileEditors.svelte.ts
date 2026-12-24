@@ -1,4 +1,5 @@
 import { errorCode, errorMessage } from '../api/errors'
+import { preserveChatFocusInContainer } from '../ai/chatFocus'
 import { exportCustom } from '../api/exports'
 import { base64ToBytes, bytesToBase64, pluginHost, type PluginInfo } from '../api/plugins'
 import { workspace } from '../api/workspace'
@@ -258,7 +259,7 @@ export class VaultFileEditor {
       if (signal.aborted || entry !== this.binding) return
       this.accept(result.file, base64ToBytes(result.base64))
       this.unavailable = false
-      const instance = await entry.handler.mount(container, {
+      const instance = await preserveChatFocusInContainer(container, () => entry.handler.mount(container, {
         file: this.handle(signal), signal,
         setDirty: dirty => {
           if (signal.aborted || (this.captureWrite && !dirty)) return
@@ -270,7 +271,7 @@ export class VaultFileEditor {
           if (!signal.aborted) this.listeners.add(fn)
           return () => { this.listeners.delete(fn) }
         },
-      })
+      }), signal)
       if (signal.aborted) instance?.dispose?.()
       else this.instance = instance || undefined
     } catch (cause) {

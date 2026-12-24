@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, tick, untrack } from 'svelte'
+  import { isFocusInChat } from '../ai/chatFocus'
   import {
     CalendarClock, CircleArrowUp, Globe, Image as ImageIcon, Palette, PenLine, Puzzle, RefreshCw, Smartphone, Sparkles, Terminal, X,
   } from '@lucide/svelte'
@@ -68,7 +69,7 @@
   const unused = $derived(mediaPanel?.unusedCount() ?? 0)
 
   onMount(() => {
-    if (!document.activeElement?.closest('input, textarea, select, [contenteditable]')) heading.focus({ preventScroll: true })
+    if (!isFocusInChat() && !document.activeElement?.closest('input, textarea, select, [contenteditable]')) heading.focus({ preventScroll: true })
   })
 
   // Select the plugin before mounting its host. Consuming the tab request must

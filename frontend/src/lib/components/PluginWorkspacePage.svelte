@@ -4,6 +4,7 @@
   // Leaving the tab, or disabling, reloading or removing the plugin, runs the
   // plugin's cleanup and empties the container.
   import { errorMessage } from '../api/errors'
+  import { focusUnlessInChat, preserveChatFocusInContainer } from '../ai/chatFocus'
   import { plugins, type WorkspaceTabEntry } from '../plugins/runtime.svelte'
 
   let { tab }: { tab: WorkspaceTabEntry } = $props()
@@ -11,9 +12,19 @@
 
   function mount(node: HTMLElement, entry: WorkspaceTabEntry) {
     error = ''
-    const unmount = plugins.mountWorkspacePage(entry, node, cause => { error = errorMessage(cause) })
-    void Promise.resolve().then(() => node.focus({ preventScroll: true }))
-    return { destroy: unmount }
+    const abort = new AbortController()
+    const unmount = preserveChatFocusInContainer(
+      node,
+      () => plugins.mountWorkspacePage(entry, node, cause => { error = errorMessage(cause) }),
+      abort.signal,
+    )
+    void Promise.resolve().then(() => focusUnlessInChat(node, { preventScroll: true }))
+    return {
+      destroy() {
+        abort.abort()
+        unmount()
+      },
+    }
   }
 </script>
 

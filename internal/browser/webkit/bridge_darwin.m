@@ -9,6 +9,7 @@
 #import <WebKit/WebKit.h>
 #import <dispatch/dispatch.h>
 #import <math.h>
+#import <objc/runtime.h>
 #import <pthread.h>
 #import <stdatomic.h>
 #import <stdio.h>
@@ -47,16 +48,98 @@ static NSComparisonResult edzetWKFrontmost(NSView *a, NSView *b, void *context) 
 @interface EdzetWKPageHost : NSView
 - (void)applyFrame:(NSRect)frame child:(NSView *)child visible:(BOOL)visible chrome:(const double *)chrome;
 - (void)updateChrome:(const double *)chrome;
+- (void)noteUserMouseDownAtEventTimestamp:(NSTimeInterval)timestamp;
+- (void)clearUserPointerActivation;
+- (BOOL)allowsFocusTransfer;
+- (BOOL)allowsFocusTransferForEvent:(NSEvent *)ev;
 @end
 
 @implementation EdzetWKPageHost {
     double _chrome[EDZET_WK_CHROME_VALUES];
     NSRect _maskBounds;
     CGFloat _maskScale;
+    BOOL _hasUserMouseDown;
+    CFTimeInterval _lastUserMouseDownTime;
+    NSTimeInterval _lastUserMouseDownEventTimestamp;
+}
+
+static BOOL edzetWKIsMouseDownEvent(NSEvent *ev) {
+    if (ev == nil) return NO;
+    NSEventType type = ev.type;
+    return type == NSEventTypeLeftMouseDown ||
+           type == NSEventTypeRightMouseDown ||
+           type == NSEventTypeOtherMouseDown;
+}
+
+static BOOL edzetWKIsKeyEvent(NSEvent *ev) {
+    if (ev == nil) return NO;
+    NSEventType type = ev.type;
+    return type == NSEventTypeKeyDown ||
+           type == NSEventTypeKeyUp;
+}
+
+- (void)noteUserMouseDownAtEventTimestamp:(NSTimeInterval)timestamp {
+    _hasUserMouseDown = YES;
+    _lastUserMouseDownTime = CACurrentMediaTime();
+    _lastUserMouseDownEventTimestamp = timestamp;
+}
+
+- (void)clearUserPointerActivation {
+    _hasUserMouseDown = NO;
+}
+
+- (BOOL)containsResponder:(NSResponder *)responder {
+    if (![responder isKindOfClass:[NSView class]]) return NO;
+    NSView *view = (NSView *)responder;
+    return view == self || [view isDescendantOf:self];
+}
+
+- (BOOL)containsWindowPoint:(NSPoint)pointInWindow {
+    NSPoint inSelf = [self convertPoint:pointInWindow fromView:nil];
+    if (!NSPointInRect(inSelf, self.bounds)) return NO;
+    CAShapeLayer *mask = (CAShapeLayer *)self.layer.mask;
+    return !mask || CGPathContainsPoint(mask.path, NULL, inSelf, true);
+}
+
+- (BOOL)allowsFocusTransferForEvent:(NSEvent *)ev {
+    if (self.hidden) return NO;
+    NSWindow *win = self.window;
+    if (win != nil && [self containsResponder:win.firstResponder]) {
+        return YES;
+    }
+    if (win != nil && ev != nil && ev.window == win && edzetWKIsMouseDownEvent(ev)) {
+        if ([self containsWindowPoint:ev.locationInWindow]) {
+            [self noteUserMouseDownAtEventTimestamp:ev.timestamp];
+            return YES;
+        }
+        [self clearUserPointerActivation];
+        return NO;
+    }
+    if (!_hasUserMouseDown) return NO;
+    CFTimeInterval age = CACurrentMediaTime() - _lastUserMouseDownTime;
+    if (age < 0 || age > 0.35) return NO;
+    // Allow benign pointer follow-up events (MouseMoved, LeftMouseDragged, LeftMouseUp,
+    // FlagsChanged, etc.) during the 350ms grace window; only reject newer user interaction
+    // outside the host (mouse-down elsewhere, or key events while focus is outside the host).
+    if (ev != nil && ev.timestamp > _lastUserMouseDownEventTimestamp) {
+        if (edzetWKIsMouseDownEvent(ev)) {
+            [self clearUserPointerActivation];
+            return NO;
+        }
+        if (edzetWKIsKeyEvent(ev) && (win == nil || ![self containsResponder:win.firstResponder])) {
+            return NO;
+        }
+    }
+    return YES;
+}
+
+- (BOOL)allowsFocusTransfer {
+    return [self allowsFocusTransferForEvent:[NSApp currentEvent]];
 }
 
 - (void)applyFrame:(NSRect)frame child:(NSView *)child visible:(BOOL)visible chrome:(const double *)chrome {
     if (!visible) {
+        _hasUserMouseDown = NO;
         if (!self.hidden) self.hidden = YES;
         return;
     }
@@ -83,9 +166,24 @@ static NSComparisonResult edzetWKFrontmost(NSView *a, NSView *b, void *context) 
 - (NSView *)hitTest:(NSPoint)point {
     CAShapeLayer *mask = (CAShapeLayer *)self.layer.mask;
     if (mask && !CGPathContainsPoint(mask.path, NULL, [self convertPoint:point fromView:self.superview], true)) {
+        NSEvent *ev = [NSApp currentEvent];
+        if (ev != nil && ev.window == self.window && edzetWKIsMouseDownEvent(ev) &&
+            ![self containsWindowPoint:ev.locationInWindow]) {
+            [self clearUserPointerActivation];
+        }
         return nil;
     }
-    return [super hitTest:point];
+    NSView *hit = [super hitTest:point];
+    NSEvent *ev = [NSApp currentEvent];
+    if (hit != nil) {
+        if (ev != nil && ev.window == self.window && edzetWKIsMouseDownEvent(ev)) {
+            [self noteUserMouseDownAtEventTimestamp:ev.timestamp];
+        }
+    } else if (ev != nil && ev.window == self.window && edzetWKIsMouseDownEvent(ev) &&
+               ![self containsWindowPoint:ev.locationInWindow]) {
+        [self clearUserPointerActivation];
+    }
+    return hit;
 }
 
 - (void)updateChrome:(const double *)chrome {
@@ -174,6 +272,30 @@ static NSComparisonResult edzetWKFrontmost(NSView *a, NSView *b, void *context) 
 @end
 
 @implementation EdzetWKWebView
+
+// Guard AppKit firstResponder acquisition so programmatic WebKit operations
+// (automation.js el.focus(), page autofocus, navigation, findString:) never
+// steal NSWindow firstResponder from Edzet's Wails UI (e.g. while typing in Chat).
+// Real user clicks inside the non-cutout viewport authorize focus via hitTest:.
+- (BOOL)acceptsFirstResponder {
+    if (self.window != nil && [self.superview isKindOfClass:[EdzetWKPageHost class]]) {
+        EdzetWKPageHost *host = (EdzetWKPageHost *)self.superview;
+        if (![host allowsFocusTransfer]) {
+            return NO;
+        }
+    }
+    return [super acceptsFirstResponder];
+}
+
+- (BOOL)becomeFirstResponder {
+    if (self.window != nil && [self.superview isKindOfClass:[EdzetWKPageHost class]]) {
+        EdzetWKPageHost *host = (EdzetWKPageHost *)self.superview;
+        if (![host allowsFocusTransfer]) {
+            return NO;
+        }
+    }
+    return [super becomeFirstResponder];
+}
 
 - (void)willOpenMenu:(NSMenu *)menu withEvent:(NSEvent *)event {
     [super willOpenMenu:menu withEvent:event];
@@ -855,6 +977,68 @@ static void edzet_wk_reply_string(int64_t req_id, NSString *str) {
 
 @end
 
+static void edzet_wk_clear_other_page_hosts(NSView *root, EdzetWKPageHost *keepHost) {
+    if (root == nil) return;
+    if ([root isKindOfClass:[EdzetWKPageHost class]]) {
+        EdzetWKPageHost *host = (EdzetWKPageHost *)root;
+        if (host != keepHost) {
+            [host clearUserPointerActivation];
+        }
+        return;
+    }
+    for (NSView *sub in root.subviews) {
+        edzet_wk_clear_other_page_hosts(sub, keepHost);
+    }
+}
+
+static BOOL edzet_wk_nswindow_makeFirstResponder(id self, SEL _cmd, NSResponder *aResponder) {
+    (void)_cmd;
+    EdzetWKPageHost *targetHost = nil;
+    if ([aResponder isKindOfClass:[NSView class]]) {
+        NSView *v = (NSView *)aResponder;
+        while (v != nil) {
+            if ([v isKindOfClass:[EdzetWKPageHost class]]) {
+                targetHost = (EdzetWKPageHost *)v;
+                if (![targetHost allowsFocusTransfer]) {
+                    return NO;
+                }
+                break;
+            }
+            v = v.superview;
+        }
+    }
+    SEL origSel = @selector(edzet_wk_swizzled_makeFirstResponder:);
+    IMP imp = [self methodForSelector:origSel];
+    if (imp != NULL) {
+        BOOL (*orig)(id, SEL, NSResponder *) = (BOOL (*)(id, SEL, NSResponder *))imp;
+        BOOL ok = orig(self, origSel, aResponder);
+        if (ok && [self isKindOfClass:[NSWindow class]]) {
+            edzet_wk_clear_other_page_hosts(((NSWindow *)self).contentView, targetHost);
+        }
+        return ok;
+    }
+    return NO;
+}
+
+static void edzet_wk_install_focus_guard(void) {
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        Class winClass = [NSWindow class];
+        if (winClass == Nil) return;
+        SEL origSel = @selector(makeFirstResponder:);
+        SEL swizzledSel = @selector(edzet_wk_swizzled_makeFirstResponder:);
+        Method origMethod = class_getInstanceMethod(winClass, origSel);
+        if (origMethod != NULL) {
+            if (class_addMethod(winClass, swizzledSel, (IMP)edzet_wk_nswindow_makeFirstResponder, method_getTypeEncoding(origMethod))) {
+                Method swizzledMethod = class_getInstanceMethod(winClass, swizzledSel);
+                if (swizzledMethod != NULL) {
+                    method_exchangeImplementations(origMethod, swizzledMethod);
+                }
+            }
+        }
+    });
+}
+
 // ---------------------------------------------------------------------------
 // Public C bridge API
 // ---------------------------------------------------------------------------
@@ -880,6 +1064,7 @@ int edzet_wk_bridge_init(const char *store_uuid,
     __block NSString *initErr = nil;
 
     edzet_wk_main_sync(^{
+        edzet_wk_install_focus_guard();
         @try {
             pthread_mutex_lock(&g_wk_lock);
             if (g_wk_tabs == nil) {

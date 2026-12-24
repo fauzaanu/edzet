@@ -1,6 +1,7 @@
 <script lang="ts">
   import { ChevronLeft, ChevronRight, X } from '@lucide/svelte'
   import { onMount } from 'svelte'
+  import { focusUnlessInChat } from '../ai/chatFocus'
   import type { SheetController } from './controller.svelte'
   import { cellRef } from './refs'
   import { findAll, replaceAll, type Match } from './workbook'
@@ -21,7 +22,7 @@
     return findAll(ctl.wb, query, options, (sheet, cell) => ctl.display(cell, sheet))
   })
 
-  onMount(() => field?.focus())
+  onMount(() => { focusUnlessInChat(field) })
 
   function go(step: number) {
     if (!matches.length) return

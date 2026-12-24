@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte'
+  import { focusUnlessInChat } from '../ai/chatFocus'
   import { CalendarClock, MessageSquare, MessageSquarePlus, Plus } from '@lucide/svelte'
   import type { Schedule } from '../../../bindings/edzet/internal/chat/models'
   import { providerList } from '../ai/providers'
@@ -79,7 +80,7 @@
     if (!active || !root) return
     const row = id && root.querySelector<HTMLElement>('[data-id="' + CSS.escape(id) + '"]')
     const target = row || root.querySelector<HTMLInputElement>('input[type=search]')
-    target?.focus({ preventScroll: true })
+    focusUnlessInChat(target, { preventScroll: true })
     target?.scrollIntoView({ block: row ? 'center' : 'nearest' })
   }
 

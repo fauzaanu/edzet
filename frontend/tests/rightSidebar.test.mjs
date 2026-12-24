@@ -122,7 +122,7 @@ test('the shell renders one right sidebar and a rail instead of right docks besi
   assert.match(app, /aria-pressed=\{layout\.rightOpen && layout\.rightActive === item\.id\}/)
   assert.doesNotMatch(app.match(/\.right-rail[^]*?@media print/)[0], /border-radius: 50%/, 'no status dots on the rail')
   const chat = read('../src/lib/ai/BottomChat.svelte')
-  assert.match(chat, /<div class="chat-view" hidden=\{!open\} inert=\{!open\}>/)
+  assert.match(chat, /<div class="chat-view" data-chat-pane hidden=\{!open\} inert=\{!open\}>/)
   assert.match(chat, /hidden=\{!sidebarOpen\}/)
   const runtime = read('../src/lib/plugins/runtime.svelte.ts')
   assert.match(runtime, /icon: optionalText\(panel\.icon, 40\) \|\| optionalText\(this\.list\.find/)

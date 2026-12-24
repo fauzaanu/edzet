@@ -9,6 +9,7 @@
   import { hooks } from '../plugins/core.svelte'
   import { editorBridge } from '../plugins/editorBridge'
   import { presence, type PresenceMode } from '../stores/presence.svelte'
+  import { isFocusInChat } from '../ai/chatFocus'
   import { sheetIndex } from '../ai/itemFocus'
   import { sheetStatus } from '../stores/sheetStatus.svelte'
   import {
@@ -350,7 +351,7 @@
       loaded = true
       loadError = ''
       await tick()
-      grid?.focus()
+      if (!isFocusInChat()) grid?.focus()
     } catch (cause) {
       loadError = errorMessage(cause)
     }

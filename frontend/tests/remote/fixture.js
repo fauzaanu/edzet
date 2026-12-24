@@ -27,6 +27,31 @@ if (window.fixture.testChat) Object.assign(methods, {
     { name: 'Overview', cells: { A1: 'Summary' }, styles: {}, rows: {}, cols: {} },
     { name: 'Counts', cells: { A1: 'Site', B1: 'Count', A2: 'North reef', B2: '12' }, styles: {}, rows: {}, cols: {} },
   ] } }),
+  GetDesign: id => ({ id, projectId, title: 'Poster Design', version: 1, scene: {
+    version: 1,
+    artboard: { width: 1080, height: 1080, background: '#ffffff', preset: 'square' },
+    layers: [{
+      id: 'layer-1', kind: 'text', name: 'Headline',
+      x: 80, y: 120, width: 520, height: 140, rotation: 0, opacity: 1,
+      text: 'Edzet Studio', fontSize: 56, fontWeight: 700, fill: '#111827', align: 'left',
+      visible: true, locked: false,
+    }],
+  } }),
+  GetCanvas: id => ({
+    id, projectId, folderId: null, title: 'Strategy Board', version: 1, updatedAt: '2026-12-24T01:04:00Z',
+    body: '', readOnly: false, readOnlyReason: '', corrupt: false, errorMessage: '',
+    scene: {
+      version: 1,
+      viewport: { x: 0, y: 0, zoom: 1 },
+      objects: [{
+        id: 'note-1', kind: 'sticky', x: 100, y: 100, width: 220, height: 140, zIndex: 1,
+        text: 'Board sticky note', color: 'amber',
+      }],
+    },
+  }),
+  ListSystemFonts: () => ['Inter', 'MV Typewriter'],
+  ListPluginFiles: () => [],
+  SetPluginFileOpen: () => true,
   ListModels: () => [{ id: 'survey', label: 'Survey', efforts: ['low', 'high'] }],
   GetThread: () => window.turn.thread,
   ListMessages: () => window.turn.messages,

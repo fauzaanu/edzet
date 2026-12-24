@@ -24,6 +24,7 @@
   import { untrack, type Snippet } from 'svelte'
   import { Trash2 } from '@lucide/svelte'
   import { errorMessage } from '../api/errors'
+  import { preserveChatFocusInContainer } from '../ai/chatFocus'
   import type { PluginInfo, SettingsScope } from '../api/plugins'
   import { plugins, settingsLayout, type SettingsTabEntry } from '../plugins/runtime.svelte'
   import { BROWSER_PLUGIN, BROWSER_SETTINGS_KEY, browserFeature } from '../browser/feature.svelte'
@@ -150,7 +151,14 @@
 
   /** Mounts a page the plugin draws. Leaving it, or the plugin stopping, runs its cleanup and empties it. */
   function mountTab(node: HTMLElement, entry: SettingsTabEntry) {
-    return { destroy: plugins.mountSettingsTab(entry, node, fail) }
+    const abort = new AbortController()
+    const destroy = preserveChatFocusInContainer(node, () => plugins.mountSettingsTab(entry, node, fail), abort.signal)
+    return {
+      destroy() {
+        abort.abort()
+        destroy()
+      },
+    }
   }
 </script>
 

@@ -4,6 +4,7 @@
     type LucideIconNode,
   } from '@lucide/svelte'
   import { onDestroy, onMount, tick, type Snippet } from 'svelte'
+  import { focusUnlessInChat } from '../ai/chatFocus'
   import { errorMessage } from '../api/errors'
   import {
     inspectPlugin, pinPluginRef, pluginService, previewPluginUpdate, readPluginFile, revealPluginSecret, setVaultPluginEnabled, SourceKind,
@@ -118,7 +119,7 @@
 
   onMount(() => {
     void plugins.sync()
-    heading.focus({ preventScroll: true })
+    focusUnlessInChat(heading, { preventScroll: true })
     return () => {
       // Hand focus back to the masthead if it would otherwise be lost with this view.
       if (view.contains(document.activeElement)) queueMicrotask(() => document.getElementById('plugins-toggle')?.focus())

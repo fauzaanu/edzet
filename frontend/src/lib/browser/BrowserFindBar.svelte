@@ -1,6 +1,7 @@
 <script lang="ts">
   import { ChevronDown, ChevronUp, Search, X } from '@lucide/svelte'
   import { onMount } from 'svelte'
+  import { focusUnlessInChat } from '../ai/chatFocus'
   import { browserStore, type BrowserStore } from '../stores/browser.svelte'
 
   let { store = browserStore }: { store?: BrowserStore } = $props()
@@ -8,8 +9,7 @@
   let inputEl: HTMLInputElement | undefined
 
   onMount(() => {
-    inputEl?.focus({ preventScroll: true })
-    inputEl?.select()
+    if (focusUnlessInChat(inputEl, { preventScroll: true })) inputEl?.select()
   })
 
   const matchLabel = $derived.by(() => {

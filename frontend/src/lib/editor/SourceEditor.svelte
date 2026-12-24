@@ -1,5 +1,6 @@
 <script lang="ts">
   import { editor } from '../stores/editor.svelte'
+  import { isFocusInChat } from '../ai/chatFocus'
 
   let { value, disabled }: { value: string; disabled: boolean } = $props()
   let field: HTMLTextAreaElement
@@ -10,6 +11,7 @@
     const target = editor.lastRestore
     if (!target || restored === target.seq) return
     restored = target.seq
+    if (isFocusInChat()) return
     const start = target.caretStart ?? 0
     field.focus()
     field.setSelectionRange(start, target.caretEnd ?? start)

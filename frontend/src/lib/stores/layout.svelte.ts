@@ -81,11 +81,13 @@ class WorkspaceLayout {
     else this.rightRequested = open
   }
 
-  setCompactPanels(files: boolean, right: boolean) {
+  setCompactPanels(files: boolean, right: boolean, preserveRight = false) {
+    const wasRightOpen = this.rightOpen
     this.compactFiles = files
     this.compactRight = right
     if (!files) this.revealedFiles = false
     if (!right) this.revealedRight = false
+    else if (preserveRight && wasRightOpen) this.revealedRight = true
   }
 
   /** What the right sidebar shows. Right-docked panels replace Chat there instead of sitting beside it. */

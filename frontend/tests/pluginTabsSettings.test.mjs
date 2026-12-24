@@ -246,7 +246,7 @@ test('disabling the plugin of the open tab returns to Docs and leaves nothing be
   assert.match(app, /if \(isPluginMode\(mode\)\) return/, 'switching to a plugin tab does not close the open item')
   const page = read('../src/lib/components/PluginWorkspacePage.svelte')
   assert.match(page, /plugins\.mountWorkspacePage\(entry, node,/)
-  assert.match(page, /return \{ destroy: unmount \}/)
+  assert.match(page, /destroy\(\)\s*\{\s*abort\.abort\(\)\s*unmount\(\)\s*\}/)
   assert.doesNotMatch(page, /editor\.draft/, 'the page does not depend on an open document')
 
   // Reloading brings the tab back; removing the plugin clears it again, tab not open this time.
@@ -415,7 +415,8 @@ test('a settings schema is laid out in sections and groups, with conditional fie
 
   const host = read('../src/lib/components/PluginSettingsHost.svelte')
   assert.match(host, /const sections = \$derived\(settingsLayout\(schema, values\)\)/)
-  assert.match(host, /return \{ destroy: plugins\.mountSettingsTab\(entry, node, fail\) \}/)
+  assert.match(host, /plugins\.mountSettingsTab\(entry, node, fail\)/)
+  assert.match(host, /destroy\(\)\s*\{\s*abort\.abort\(\)\s*destroy\(\)\s*\}/)
   assert.doesNotMatch(host, /border-radius: 50%|[▸▼]/, 'no status dots and no chevrons')
   // Plugins Studio and the Settings view both use the host.
   const studio = read('../src/lib/components/PluginsView.svelte')

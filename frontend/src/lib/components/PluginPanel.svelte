@@ -1,5 +1,6 @@
 <script lang="ts">
   import { errorMessage } from '../api/errors'
+  import { preserveChatFocusInContainer } from '../ai/chatFocus'
   import { plugins, type PanelEntry, type RenderCleanup } from '../plugins/runtime.svelte'
 
   // Hosts the content a plugin draws for its dock panel.
@@ -10,11 +11,12 @@
   $effect(() => {
     const entry = panel
     const container = host
+    const abort = new AbortController()
     let cleanup: RenderCleanup | undefined
     let live = true
     error = ''
     try {
-      cleanup = plugins.renderPanel(entry, container)
+      cleanup = preserveChatFocusInContainer(container, () => plugins.renderPanel(entry, container), abort.signal)
     } catch (cause) {
       error = errorMessage(cause)
     }
@@ -27,6 +29,7 @@
     }
     return () => {
       live = false
+      abort.abort()
       try { cleanup?.() } catch (cause) { console.error('[plugin ' + entry.pluginId + '] panel cleanup failed', cause) }
       container.replaceChildren()
     }

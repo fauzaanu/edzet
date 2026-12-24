@@ -1,6 +1,7 @@
 <script lang="ts">
   import { Gauge, Plus, RotateCcw, Square, Trash2, X } from '@lucide/svelte'
   import { onMount } from 'svelte'
+  import { focusUnlessInChat } from '../ai/chatFocus'
   import {
     cancelRun, deleteRun, getCatalog, getRun, listRuns, onProgress, resumeRun, startRun, submitArenaVote,
     type Catalog, type ModelScorecard, type ProgressEvent, type RunConfig, type RunDetail, type RunSummary, type Target,
@@ -58,7 +59,7 @@
   }
 
   onMount(() => {
-    heading?.focus()
+    focusUnlessInChat(heading)
     const stop = onProgress(event => {
       if (event.runId !== summary?.id && event.phase !== 'started') return
       live = event

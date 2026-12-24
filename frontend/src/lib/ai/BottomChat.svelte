@@ -765,6 +765,9 @@
       draft.files = []
       draft.contexts = []
       if (key === storageKey) follow = true
+      if (typeof document !== 'undefined' && document.activeElement === document.body) {
+        void focusComposer()
+      }
     } catch (cause) {
       draft.error = errorMessage(cause)
     } finally {
@@ -858,7 +861,7 @@
     </div>
   {/if}
   <!-- Chat stays mounted while a panel shows, keeping turns, streams and drafts alive. -->
-  <div class="chat-view" hidden={!open} inert={!open}>
+  <div class="chat-view" data-chat-pane hidden={!open} inert={!open}>
   {#if inspected}
     <SubagentInspector task={inspected} parentTitle={thread?.title?.trim() || 'New chat'} {delegation} onback={closeInspector} />
   {:else if child}
@@ -1086,16 +1089,16 @@
           {/if}
           {#if runId && ready}
             <button type="submit" class="send ready" title="Queue message (Enter)" aria-label="Queue message"
-              disabled={busy || studio.switching}><ListPlus size={17} /></button>
+              onpointerdown={event => event.preventDefault()} disabled={busy || studio.switching}><ListPlus size={17} /></button>
             <button type="button" class="send" title="Steer now — interrupt and send (Cmd/Ctrl+Enter)" aria-label="Steer now"
-              disabled={busy || studio.switching || run?.stopRequested} onclick={() => void send(true)}><Zap size={15} /></button>
+              onpointerdown={event => event.preventDefault()} disabled={busy || studio.switching || run?.stopRequested} onclick={() => void send(true)}><Zap size={15} /></button>
           {/if}
           {#if run}
             <button class="send stop" type="button" aria-label="Stop" title="Stop response" disabled={run.stopRequested || chatThreads.starting[threadId]}
-              onclick={() => void assistant.stop(run.id)}><Square size={12} fill="currentColor" aria-hidden="true" /></button>
+              onpointerdown={event => event.preventDefault()} onclick={() => void assistant.stop(run.id)}><Square size={12} fill="currentColor" aria-hidden="true" /></button>
           {:else if !runId}
             <button class="send" class:ready type="submit" aria-label="Send" title="Send (Enter)"
-              disabled={busy || studio.switching || !ready}>
+              onpointerdown={event => event.preventDefault()} disabled={busy || studio.switching || !ready}>
               <ArrowUp size={17} strokeWidth={2.4} aria-hidden="true" />
             </button>
           {/if}

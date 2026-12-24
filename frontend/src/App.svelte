@@ -21,6 +21,7 @@
   import BottomChat from './lib/ai/BottomChat.svelte'
   import { appearance } from './lib/appearance/index.svelte'
   import { BROWSER_COMFORT_MIN, CHAT_MIN_WIDTH, shouldOverlayChat } from './lib/ai/chatLayout'
+  import { focusUnlessInChat, isFocusInChat, isTypingInChat, preserveChatFocusInContainer } from './lib/ai/chatFocus'
   import WorkingAgentIndicator from './lib/ai/WorkingAgentIndicator.svelte'
   import { chatThreads } from './lib/stores/chatThreads.svelte'
   import { assistant } from './lib/stores/assistant.svelte'
@@ -151,7 +152,7 @@
     }
     const filesWidth = leftPanels.find(panel => panel.id === 'files')?.width ?? 0
     const remaining = windowWidth - railWidth - otherLeftWidth - filesWidth - (filesWidth ? toolWidth : 0) - (layout.rightRequested ? CHAT_MIN_WIDTH : 0)
-    layout.setCompactPanels(remaining < BROWSER_COMFORT_MIN, chatOverlay)
+    layout.setCompactPanels(remaining < BROWSER_COMFORT_MIN, chatOverlay, isFocusInChat())
   })
   // The canvas keeps 320px where the window allows it, and never forces a scroll the docks alone would not.
   const canvasMinWidth = $derived(Math.min(320, Math.max(240, windowWidth - dockWidth)))
@@ -373,10 +374,17 @@
   function mountView(node: HTMLElement, params: { entry: DocumentViewEntry; doc: PluginDocument }) {
     let entry = params.entry
     let cleanup: (() => void) | undefined
+    let mountAbort: AbortController | undefined
     const mount = (doc: PluginDocument) => {
       viewError = ''
+      mountAbort?.abort()
+      mountAbort = new AbortController()
       try {
-        const result = plugins.renderDocumentView(entry, node, doc)
+        const result = preserveChatFocusInContainer(
+          node,
+          () => plugins.renderDocumentView(entry, node, doc),
+          mountAbort.signal,
+        )
         cleanup = result
         result?.ready?.catch(cause => { viewError = errorMessage(cause) })
       } catch (cause) {
@@ -384,19 +392,27 @@
       }
     }
     const unmount = () => {
+      mountAbort?.abort()
+      mountAbort = undefined
       try { cleanup?.() } catch (cause) { console.error(cause) }
       cleanup = undefined
       node.replaceChildren()
     }
     mount(params.doc)
-    if (entry.mode === 'replace') void tick().then(() => node.focus({ preventScroll: true }))
+    if (entry.mode === 'replace') void tick().then(() => focusUnlessInChat(node, { preventScroll: true }))
     return {
       update(next: { entry: DocumentViewEntry; doc: PluginDocument }) {
         if (next.entry !== entry) {
           unmount()
           entry = next.entry
           mount(next.doc)
-        } else plugins.updateDocumentView(entry, next.doc)
+        } else {
+          preserveChatFocusInContainer(
+            node,
+            () => plugins.updateDocumentView(entry, next.doc),
+            mountAbort?.signal,
+          )
+        }
       },
       destroy: unmount,
     }
@@ -656,7 +672,7 @@
 
   onMount(() => connectSchedules(async id => {
     await settingsView.load()
-    if (chatOverlay && chatOpen) layout.rightOpen = false
+    if (chatOverlay && chatOpen && !isTypingInChat()) layout.rightOpen = false
     openSettings('schedules')
     await tick()
     await settingsPanel?.revealSchedules(id)
@@ -664,7 +680,7 @@
 
   onMount(() => connectSkills(async name => {
     await settingsView.load()
-    if (chatOverlay && chatOpen) layout.rightOpen = false
+    if (chatOverlay && chatOpen && !isTypingInChat()) layout.rightOpen = false
     openSettings('skills')
     await tick()
     await settingsPanel?.revealSkills(name)

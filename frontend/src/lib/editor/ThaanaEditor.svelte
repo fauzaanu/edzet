@@ -43,6 +43,7 @@
   import type { Decoration, SuggesterContext, SuggesterMatch, SuggestionItem } from '../plugins/types'
   import { plugins, type PlacedFold, type PlacedGutterMarker, type SelectionActionEntry, type SuggesterEntry } from '../plugins/runtime.svelte'
   import { presence } from '../stores/presence.svelte'
+  import { focusUnlessInChat, isFocusInChat } from '../ai/chatFocus'
   import { blockKey as aiBlockKey, blockOffset } from '../ai/presence'
   import type { ExplainWordResult, ReviewSuggestion } from '../api/dhivehi'
   import { dhivehi, containsThaana, extractSentenceAt, locatePhraseSpan, resolveActiveAITarget } from '../stores/dhivehi.svelte'
@@ -378,6 +379,7 @@
   }))
 
   async function restoreEditorFocus(restore: RestoreCaret) {
+    if (isFocusInChat()) return
     if (slip && !slipBusy) dropSlip()
     closeSuggester()
     closeMergeSuggest()
@@ -447,7 +449,7 @@
     await tick()
     const target = blockElement(start)
       ?? (editing && start >= editing.start && start <= editing.end ? canvas.node : undefined)
-    target?.focus({ preventScroll: true })
+    focusUnlessInChat(target, { preventScroll: true })
     const calm = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
     target?.scrollIntoView({ block: 'center', inline: 'nearest', behavior: smooth && !calm ? 'smooth' : 'auto' })
   }

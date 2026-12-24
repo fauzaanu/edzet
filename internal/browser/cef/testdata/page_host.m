@@ -1,5 +1,6 @@
 #import "page_host_darwin.h"
 #import <QuartzCore/QuartzCore.h>
+#import <objc/runtime.h>
 
 @interface MeasuredHost : EdzetPageHost
 @property int frames;
@@ -16,9 +17,101 @@
 }
 @end
 
-// A detached view hierarchy only. No application, window, WebKit or CEF.
+@interface FocusableTestView : NSView
+@end
+@implementation FocusableTestView
+- (BOOL)acceptsFirstResponder { return YES; }
+@end
+
+@interface EdzetWKPageHost : NSView
+@end
+@implementation EdzetWKPageHost
+- (BOOL)acceptsFirstResponder { return YES; }
+@end
+
+@interface EdzetWKWebView : NSView
+@end
+@implementation EdzetWKWebView
+- (BOOL)acceptsFirstResponder { return YES; }
+@end
+
+@interface FakeWailsWKWebView : NSView
+@end
+@implementation FakeWailsWKWebView
+- (BOOL)acceptsFirstResponder { return YES; }
+@end
+
+static BOOL test_swizzled_makeFirstResponder(id self, SEL _cmd, NSResponder *aResponder) {
+    (void)_cmd;
+    EdzetPageHost *targetHost = nil;
+    if ([aResponder isKindOfClass:[NSView class]]) {
+        NSView *v = (NSView *)aResponder;
+        while (v != nil) {
+            if ([v isKindOfClass:[EdzetPageHost class]]) {
+                targetHost = (EdzetPageHost *)v;
+                if (![targetHost allowsFocusTransfer]) {
+                    return NO;
+                }
+                break;
+            }
+            v = v.superview;
+        }
+    }
+    SEL origSel = @selector(test_orig_makeFirstResponder:);
+    IMP imp = [self methodForSelector:origSel];
+    if (imp != NULL) {
+        BOOL (*orig)(id, SEL, NSResponder *) = (BOOL (*)(id, SEL, NSResponder *))imp;
+        BOOL ok = orig(self, origSel, aResponder);
+        if (ok && [self isKindOfClass:[NSWindow class]]) {
+            [EdzetPageHost clearAuthorizedFocusInViewTree:((NSWindow *)self).contentView except:targetHost];
+        }
+        return ok;
+    }
+    return NO;
+}
+
+static void install_test_make_first_responder_guard(void) {
+    Class winClass = [NSWindow class];
+    SEL origSel = @selector(makeFirstResponder:);
+    SEL swizzledSel = @selector(test_orig_makeFirstResponder:);
+    Method origMethod = class_getInstanceMethod(winClass, origSel);
+    assert(origMethod != NULL);
+    assert(class_addMethod(winClass, swizzledSel, (IMP)test_swizzled_makeFirstResponder, method_getTypeEncoding(origMethod)));
+    Method swizzledMethod = class_getInstanceMethod(winClass, swizzledSel);
+    assert(swizzledMethod != NULL);
+    method_exchangeImplementations(origMethod, swizzledMethod);
+}
+
+static NSEvent *makeMouseEvent(NSEventType type, NSPoint loc, NSTimeInterval ts, NSInteger winNum) {
+    return [NSEvent mouseEventWithType:type
+                              location:loc
+                         modifierFlags:0
+                             timestamp:ts
+                          windowNumber:winNum
+                               context:nil
+                           eventNumber:1
+                            clickCount:1
+                              pressure:(type == NSEventTypeLeftMouseDown ? 1.0 : 0.0)];
+}
+
+static NSEvent *makeKeyEvent(NSEventType type, NSTimeInterval ts, NSInteger winNum) {
+    return [NSEvent keyEventWithType:type
+                            location:NSZeroPoint
+                       modifierFlags:0
+                           timestamp:ts
+                        windowNumber:winNum
+                             context:nil
+                          characters:@"a"
+         charactersIgnoringModifiers:@"a"
+                           isARepeat:NO
+                             keyCode:0];
+}
+
+// Strictly headless: detached view hierarchy + unshown offscreen NSWindow with
+// NSApplicationActivationPolicyProhibited (never ordered front).
 int main(void) {
     @autoreleasepool {
+        // 1. Detached view hierarchy hit testing, clipping, and basic focus authorization.
         NSView *root = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 1000, 800)];
         NSView *shell = [[NSView alloc] initWithFrame:root.bounds];
         [root addSubview:shell];
@@ -84,5 +177,119 @@ int main(void) {
         [host updateChrome:empty];
         assert(!host.layer.mask);
         assert(hit(712, 431) == page);
+
+        // 2. Headless offscreen NSWindow tests for real focus/event progression.
+        [NSApplication sharedApplication];
+        [NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
+        install_test_make_first_responder_guard();
+
+        NSWindow *win = [[NSWindow alloc] initWithContentRect:NSMakeRect(-10000, -10000, 1000, 800)
+                                                    styleMask:NSWindowStyleMaskBorderless
+                                                      backing:NSBackingStoreBuffered
+                                                        defer:NO];
+        win.releasedWhenClosed = NO;
+
+        // Place EdzetWKPageHost/EdzetWKWebView BEFORE FakeWailsWKWebView so naive iteration would hit WebKit first.
+        EdzetWKPageHost *wkHost = [[EdzetWKPageHost alloc] initWithFrame:NSMakeRect(20, 50, 740, 586)];
+        EdzetWKWebView *wkChild = [[EdzetWKWebView alloc] initWithFrame:wkHost.bounds];
+        [wkHost addSubview:wkChild];
+        [win.contentView addSubview:wkHost];
+
+        FakeWailsWKWebView *wailsUI = [[FakeWailsWKWebView alloc] initWithFrame:win.contentView.bounds];
+        [win.contentView addSubview:wailsUI];
+
+        EdzetPageHost *cefHost = [[EdzetPageHost alloc] initWithFrame:NSMakeRect(20, 50, 740, 586)];
+        cefHost.wantsLayer = YES;
+        FocusableTestView *cefChild = [[FocusableTestView alloc] initWithFrame:cefHost.bounds];
+        [cefHost addSubview:cefChild];
+        [win.contentView addSubview:cefHost];
+
+        assert([win makeFirstResponder:wailsUI]);
+        assert(win.firstResponder == wailsUI);
+
+        // Programmatic focus & navigation focus must be denied while Wails Chat holds focus.
+        assert(![cefHost allowsFocusTransfer]);
+        assert(![cefHost allowsNavigationFocus]);
+        assert([cefHost shouldRejectGotFocus]);
+        assert(![win makeFirstResponder:cefChild]);
+        assert(win.firstResponder == wailsUI);
+
+        // User LeftMouseDown inside cefHost authorizes focus, and benign pointer follow-ups
+        // (MouseMoved, LeftMouseDragged, LeftMouseUp, FlagsChanged) preserve the 350ms grace window.
+        NSPoint insideWin = NSMakePoint(200, 300);
+        NSPoint outsideWin = NSMakePoint(900, 300);
+        NSTimeInterval t0 = 100.0;
+
+        NSEvent *downInside = makeMouseEvent(NSEventTypeLeftMouseDown, insideWin, t0, win.windowNumber);
+        assert([cefHost allowsFocusTransferForEvent:downInside]);
+        assert(cefHost.authorizedFocus);
+
+        NSEvent *movedEv = makeMouseEvent(NSEventTypeMouseMoved, NSMakePoint(204, 302), t0 + 0.02, win.windowNumber);
+        assert([cefHost allowsFocusTransferForEvent:movedEv]);
+
+        NSEvent *dragged = makeMouseEvent(NSEventTypeLeftMouseDragged, NSMakePoint(206, 304), t0 + 0.03, win.windowNumber);
+        assert([cefHost allowsFocusTransferForEvent:dragged]);
+
+        NSEvent *up = makeMouseEvent(NSEventTypeLeftMouseUp, NSMakePoint(206, 304), t0 + 0.04, win.windowNumber);
+        assert([cefHost allowsFocusTransferForEvent:up]);
+
+        NSEvent *flags = [NSEvent keyEventWithType:NSEventTypeFlagsChanged
+                                          location:NSZeroPoint
+                                     modifierFlags:NSEventModifierFlagShift
+                                         timestamp:t0 + 0.05
+                                      windowNumber:win.windowNumber
+                                           context:nil
+                                        characters:@""
+                       charactersIgnoringModifiers:@""
+                                         isARepeat:NO
+                                           keyCode:56];
+        assert([cefHost allowsFocusTransferForEvent:flags]);
+
+        // Newer KeyDown while firstResponder is STILL outside cefHost (on wailsUI) must be rejected.
+        NSEvent *keyWhileInChat = makeKeyEvent(NSEventTypeKeyDown, t0 + 0.06, win.windowNumber);
+        assert(![cefHost allowsFocusTransferForEvent:keyWhileInChat]);
+
+        // Re-authorize with a fresh click inside cefHost, then move focus into cefChild.
+        assert([cefHost allowsFocusTransferForEvent:makeMouseEvent(NSEventTypeLeftMouseDown, insideWin, t0 + 0.10, win.windowNumber)]);
+        assert([win makeFirstResponder:cefChild]);
+        assert(win.firstResponder == cefChild);
+        assert(cefHost.authorizedFocus);
+        assert([cefHost allowsNavigationFocus]);
+
+        // Typing inside a legitimately focused CEF view (KeyDown/KeyUp after grace window) must NEVER be ejected.
+        NSEvent *keyInCEF = makeKeyEvent(NSEventTypeKeyDown, t0 + 5.0, win.windowNumber);
+        assert([cefHost allowsFocusTransferForEvent:keyInCEF]);
+        assert(![cefHost shouldRejectGotFocusForEvent:keyInCEF]);
+        NSEvent *keyUpInCEF = makeKeyEvent(NSEventTypeKeyUp, t0 + 5.05, win.windowNumber);
+        assert(![cefHost shouldRejectGotFocusForEvent:keyUpInCEF]);
+
+        // Moving focus back to Wails Chat via makeFirstResponder: MUST clear authorizedFocus & _hasUserMouseDown.
+        assert([win makeFirstResponder:wailsUI]);
+        assert(win.firstResponder == wailsUI);
+        assert(!cefHost.authorizedFocus);
+        assert(![cefHost allowsFocusTransfer]);
+        assert(![cefHost allowsNavigationFocus]);
+        assert([cefHost shouldRejectGotFocus]);
+        assert(![win makeFirstResponder:cefChild]);
+        assert(win.firstResponder == wailsUI);
+
+        // Mouse-down outside cefHost also immediately clears authorization.
+        assert([cefHost allowsFocusTransferForEvent:makeMouseEvent(NSEventTypeLeftMouseDown, insideWin, t0 + 6.0, win.windowNumber)]);
+        assert(cefHost.authorizedFocus);
+        NSEvent *downOutside = makeMouseEvent(NSEventTypeLeftMouseDown, outsideWin, t0 + 6.02, win.windowNumber);
+        assert(![cefHost allowsFocusTransferForEvent:downOutside]);
+        assert(!cefHost.authorizedFocus);
+
+        // restoreSiblingWebViewFocus must skip EdzetWKPageHost/EdzetWKWebView and restore FakeWailsWKWebView.
+        assert([cefHost allowsFocusTransferForEvent:makeMouseEvent(NSEventTypeLeftMouseDown, insideWin, t0 + 7.0, win.windowNumber)]);
+        assert([win makeFirstResponder:cefChild]);
+        assert(win.firstResponder == cefChild);
+        [cefHost restoreSiblingWebViewFocus];
+        assert(win.firstResponder == wailsUI);
+        assert(win.firstResponder != wkHost);
+        assert(win.firstResponder != wkChild);
+        assert(!cefHost.authorizedFocus);
+
+        [win close];
     }
 }
