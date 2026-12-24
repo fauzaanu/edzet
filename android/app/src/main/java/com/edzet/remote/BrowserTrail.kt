@@ -35,7 +35,7 @@ private class BrowserTrail(context: Context, nodes: JSONArray) : StudioUi(contex
         setHintTextColor(p.muted)
         setTextColor(p.ink)
         textSize = 12f
-        textDirection = View.TEXT_DIRECTION_FIRST_STRONG
+        userText()
         background = null
         setPadding(dp(6), 0, 0, 0)
         setSingleLine()

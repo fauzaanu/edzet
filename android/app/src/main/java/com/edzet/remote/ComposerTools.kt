@@ -15,7 +15,7 @@ internal class ComposerTools(ctx: Context, attach: () -> Unit, options: () -> Un
         isFocusable = true
         foreground = composerFeedback()
         setPadding(dp(9), dp(16), dp(9), dp(16))
-        layoutParams = LinearLayout.LayoutParams(dp(34), dp(48))
+        layoutParams = LinearLayout.LayoutParams(dp(48), dp(48))
         setOnClickListener { run() }
     }
 
@@ -81,7 +81,7 @@ internal fun StudioUi.optionsPanel(names: List<String>, current: JSONObject?, sa
         textSize = 13f
         setTextColor(p.ink)
         isChecked = on
-        minHeight = dp(42)
+        minHeight = dp(48)
     }
     val agents = toggle("Sub-agents", current?.optBoolean("agents", true) ?: true)
     val list = column().apply {

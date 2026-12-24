@@ -33,6 +33,7 @@ const (
 )
 
 type peerCtxKey struct{}
+type pushCtxKey struct{}
 
 // withPeerContext attaches the stable connection-level peer context to a
 // per-request cancellable context so handlers can check peer identity while
@@ -54,6 +55,28 @@ func PeerContext(ctx context.Context) context.Context {
 		return peer
 	}
 	return ctx
+}
+
+func withPushSender(ctx context.Context, fn func([]byte) bool) context.Context {
+	if ctx == nil || fn == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, pushCtxKey{}, fn)
+}
+
+// Push enqueues a server-initiated frame on the peer's encrypted WebSocket
+// stream without blocking. Returns false if the peer has no push sink, is
+// closed, or its outbound push queue is full.
+func Push(peerCtx context.Context, frame []byte) bool {
+	peer := PeerContext(peerCtx)
+	if peer == nil || len(frame) == 0 || len(frame) > MaxFramePayload {
+		return false
+	}
+	fn, ok := peer.Value(pushCtxKey{}).(func([]byte) bool)
+	if !ok || fn == nil {
+		return false
+	}
+	return fn(frame)
 }
 
 var gzipWriterPool = sync.Pool{

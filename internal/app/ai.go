@@ -123,6 +123,7 @@ type AI struct {
 	steering         map[string]bool
 	steeredRuns      map[string]bool
 	threadChainDepth map[string]int
+	onThreadRunEnded func(threadID, status string)
 }
 
 // threadRun is a live chat run of a stored thread.
@@ -457,12 +458,16 @@ func (a *AI) threadRunEnded(ended ai.Terminal) {
 	}
 	steered := a.steeredRuns[ended.Run.RunID]
 	delete(a.steeredRuns, ended.Run.RunID)
+	onEnded := a.onThreadRunEnded
 	a.mu.Unlock()
 	if info.done != nil {
 		close(info.done)
 	}
 	if !steered {
 		a.wake(info.threadID)
+		if onEnded != nil {
+			go onEnded(info.threadID, ended.Run.Status)
+		}
 	}
 }
 
@@ -820,6 +825,33 @@ func (a *AI) CancelRun(id string) error {
 		a.notifyThreadSchedule(ctx, info.threadID)
 	}
 	return errors.Join(err, cancelErr)
+}
+
+func (a *AI) SetOnThreadRunEnded(fn func(threadID, status string)) {
+	a.mu.Lock()
+	a.onThreadRunEnded = fn
+	a.mu.Unlock()
+}
+
+// ActiveRunForThread returns the active run ID for a stored chat thread, if any.
+func (a *AI) ActiveRunForThread(threadID string) (string, bool) {
+	if a == nil || threadID == "" {
+		return "", false
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	id, ok := a.active[threadID]
+	return id, ok && id != ""
+}
+
+// RunOrigin returns the recorded origin ("desktop", "phone", "scheduled") for an active thread run.
+func (a *AI) RunOrigin(runID string) string {
+	if a == nil || runID == "" {
+		return ""
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.threadRuns[runID].origin
 }
 
 func (a *AI) GetRun(id string) (ai.Run, error) { return a.runner.Get(id) }

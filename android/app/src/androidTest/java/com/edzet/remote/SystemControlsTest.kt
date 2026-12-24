@@ -118,7 +118,7 @@ class SystemControlsTest {
                             bitmap.recycle()
                         }
                         capture("controls", controls, width)
-                        check(bar.height == dp(44)) { "Toolbar was ${bar.height}px" }
+                        check(bar.height == dp(48)) { "Toolbar was ${bar.height}px" }
                         check(disabled.height >= dp(48) && name.height >= dp(48))
                         check(name.layout.getParagraphDirection(0) == -1)
                         check(bar.menu.getItem(0).icon!!.intrinsicWidth == dp(16))

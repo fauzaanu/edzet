@@ -110,6 +110,8 @@ class PickerPanelTest {
                     }, "")
                     picker.render()
                     capture("shortlist")
+                    list.setSelection(list.count - 1)
+                    capture("shortlist-end")
                     val more = list.childCount - 1
                     check((list.getChildAt(more) as TextView).text == "7 more models")
                     search.dispatchKeyEvent(android.view.KeyEvent(0L, 0L, android.view.KeyEvent.ACTION_DOWN,

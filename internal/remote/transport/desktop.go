@@ -31,8 +31,8 @@ const (
 	roomHeader        = "X-Edzet-Room"
 	handshakeTimeout  = 10 * time.Second
 	writeTimeout      = 30 * time.Second
-	keepAliveInterval = 15 * time.Second
-	keepAliveTimeout  = 10 * time.Second
+	keepAliveInterval = 10 * time.Second
+	keepAliveTimeout  = 5 * time.Second
 	muxWorkers        = 4
 	muxMaxPending     = 64
 )
@@ -282,6 +282,35 @@ func exchange(ctx context.Context, c *websocket.Conn, key [32]byte, handle func(
 		}
 	}()
 
+	pushCh := make(chan []byte, 32)
+	peerCtx := withPushSender(ctx, func(frame []byte) bool {
+		if ctx.Err() != nil || len(frame) == 0 || len(frame) > maxPayload {
+			return false
+		}
+		cp := make([]byte, len(frame))
+		copy(cp, frame)
+		select {
+		case pushCh <- cp:
+			return true
+		default:
+			return false
+		}
+	})
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case frame := <-pushCh:
+				if !writeReply(frame) {
+					return
+				}
+			}
+		}
+	}()
+
 	for seq := uint64(1); seq <= 1<<20; seq++ {
 		var frame []byte
 		select {
@@ -297,7 +326,7 @@ func exchange(ctx context.Context, c *websocket.Conn, key [32]byte, handle func(
 		}
 		op, rid, targetRid, hasRID := peekRequestMeta(plain)
 		if !hasRID {
-			reply := handle(ctx, plain)
+			reply := handle(peerCtx, plain)
 			if !isDeniedReply(reply) {
 				sessionReady.Store(true)
 			}
@@ -318,7 +347,7 @@ func exchange(ctx context.Context, c *websocket.Conn, key [32]byte, handle func(
 			inFlightMu.Unlock()
 			if !sessionReady.Load() && !targetActive {
 				// Never bypass connection-level session auth/initialization with a synthetic cancel ack.
-				reply := handle(ctx, plain)
+				reply := handle(peerCtx, plain)
 				if len(reply) > maxPayload || ctx.Err() != nil {
 					return
 				}
@@ -373,7 +402,7 @@ func exchange(ctx context.Context, c *websocket.Conn, key [32]byte, handle func(
 				}
 				return
 			}
-			reply := handle(withPeerContext(rCtx, ctx), reqPlain)
+			reply := handle(withPeerContext(rCtx, peerCtx), reqPlain)
 			if !isDeniedReply(reply) {
 				sessionReady.Store(true)
 			}

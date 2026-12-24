@@ -32,8 +32,15 @@ export interface Status {
     "qr": string;
     "project": string;
     "endpoint"?: string;
+    "lanHint"?: string;
     "localPort"?: number;
     "ephemeral"?: boolean;
     "expiresAt": number;
     "error": string;
+    "cloudflaredVersion"?: string;
+    "tunnelHealthy"?: boolean;
+    "connectedSince"?: number;
+    "lastError"?: string;
+    "savedTunnelHost"?: string;
+    "savedLocalPort"?: number;
 }

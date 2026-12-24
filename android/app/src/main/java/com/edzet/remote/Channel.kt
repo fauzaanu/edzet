@@ -124,18 +124,27 @@ internal fun decodeEnvelope(frame: ByteArray, maxDecoded: Int = MAX_DECODED_PAYL
 
 // A QR code is untrusted input. Do not interpret a scanned URL as a
 // deep link, route it to another app, or resolve names to validate a LAN IP.
-internal class Invitation private constructor(val endpoint: String, val key: ByteArray) {
+internal class Invitation private constructor(val endpoint: String, val key: ByteArray, val lanHint: String = "") {
+    fun local(): Invitation? = lanHint.takeIf { it.isNotEmpty() && phoneUrl(it) != endpoint }
+        ?.let { Invitation(phoneUrl(it), key.copyOf()) }
+
     companion object {
-        fun resume(origin: String, key: ByteArray) = Invitation(phoneUrl(origin), key.copyOf())
+        fun resume(origin: String, key: ByteArray, hint: String = "") =
+            Invitation(phoneUrl(origin), key.copyOf(), lanOrigin(hint))
 
         fun parse(payload: String): Invitation {
             require(payload.length <= 2200)
             val fields = payload.split('\n')
-            require(fields.size == 3 && fields[0] == "edzet-remote-v1")
-            return Invitation(phoneUrl(fields[1]), pairingKey(fields[2]))
+            require(fields.size in 3..4 && fields[0] == "edzet-remote-v1")
+            val hint = fields.getOrNull(3)?.let { lanOrigin(it).also { origin -> require(origin.isNotEmpty()) } }.orEmpty()
+            return Invitation(phoneUrl(fields[1]), pairingKey(fields[2]), hint)
         }
     }
 }
+
+internal fun lanOrigin(value: String): String = value.takeIf {
+    it.startsWith("ws://") && runCatching { phoneUrl(it) }.isSuccess
+}.orEmpty()
 
 private fun localHost(host: String): Boolean {
     if (host == "localhost") return true

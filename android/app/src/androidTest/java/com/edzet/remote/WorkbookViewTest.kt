@@ -61,7 +61,7 @@ class WorkbookViewTest {
                 assertTrue("$value is outside the viewport", cell.getGlobalVisibleRect(Rect()))
             }
             layout()
-            val tabs = view.tree().filterIsInstance<SheetTabs>().first()
+            val tabs = view.tree().filterIsInstance<WorkbookSheetTabsView>().first()
             assertEquals(1, tabs.selectedTabPosition)
             assertVisible("200")
             assertTrue(find("200").typeface.isBold)

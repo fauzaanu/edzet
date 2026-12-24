@@ -36,7 +36,7 @@ internal data class DesktopProject(
 
 internal data class Reply(val json: JSONObject, val binary: ByteArray? = null)
 
-internal val CLIENT_CAPS = listOf("gzip", "bin", "mux", "pages_v2", "wb_v2", "chat_delta", "browser_v2", "projects", "canvas_v1")
+internal val CLIENT_CAPS = listOf("gzip", "bin", "mux", "pages_v2", "wb_v2", "chat_delta", "browser_v2", "projects", "canvas_v1", "push", "parity_v1")
 
 internal enum class TransportKind(val label: String) {
     LOCAL_WIFI("Local Wi-Fi"),
@@ -93,6 +93,7 @@ internal fun JSONObject.project(): Project {
         chats = optInt("chats"),
         folders = names,
         folderVersions = versions,
+        activeId = optString("activeId"),
         noProject = noProject,
     )
 }
@@ -110,7 +111,7 @@ internal fun JSONObject.desktopProjects(): List<DesktopProject> {
     }
 }
 
-internal val PROJECT_AGNOSTIC_OPS = setOf("list", "projects", "switchProject")
+internal val PROJECT_AGNOSTIC_OPS = setOf("list", "projects", "switchProject", "usage")
 
 internal fun buildRemoteRequestFields(
     op: String,
@@ -180,14 +181,17 @@ internal class RelayPacer(
 
 // Serialize state transitions on the main thread, while JSON serialization,
 // gzip, AES-GCM sealing, and decryption run off the main thread.
-internal class Remote(invitation: Invitation, private val lost: () -> Unit) {
+internal class Remote(invitation: Invitation, private val fastLan: Boolean = false, private val lost: () -> Unit) {
     companion object {
         private const val MAX_INFLIGHT = 8
         private val client = OkHttpClient.Builder()
             .followRedirects(false)
             .retryOnConnectionFailure(false)
             .minWebSocketMessageToCompress(Long.MAX_VALUE)
-            .pingInterval(20, TimeUnit.SECONDS)
+            .connectTimeout(4, TimeUnit.SECONDS)
+            .readTimeout(12, TimeUnit.SECONDS)
+            .writeTimeout(12, TimeUnit.SECONDS)
+            .pingInterval(10, TimeUnit.SECONDS)
             .build()
     }
 
@@ -200,20 +204,37 @@ internal class Remote(invitation: Invitation, private val lost: () -> Unit) {
     // A LAN connection must go straight to the scanned IP, even when the
     // device has an HTTP proxy. All messages still use the encrypted channel.
     val transportKind = TransportKind.fromOrigin(invitation.endpoint)
-    val relay = invitation.endpoint.startsWith("wss://")
+    var relay = transportKind == TransportKind.SECURE_TUNNEL
+        private set
+    var listener: ((RemotePush) -> Unit)? = null
+    private val pushes = PushDecoder()
     private val transport = if (!relay)
-        client.newBuilder().proxy(java.net.Proxy.NO_PROXY).build() else client
+        client.newBuilder().apply {
+            if (transportKind == TransportKind.LOCAL_WIFI) proxy(java.net.Proxy.NO_PROXY)
+            if (fastLan) connectTimeout(850, TimeUnit.MILLISECONDS)
+        }.build() else client
 
     private val main = Handler(Looper.getMainLooper())
     private val sendExecutor = Executors.newSingleThreadExecutor()
-    private val pacer = if (relay) RelayPacer() else null
+    @Volatile private var pacer = if (relay) RelayPacer() else null
     private val channel = Channel(invitation.key)
     private val request = Request.Builder().url(invitation.endpoint).header("X-Edzet-Room", channel.room).build()
     @Volatile private var socket: WebSocket? = null
     @Volatile private var closed = false
 
     private var legacyPending: ((Reply) -> Unit)? = null
-    private val legacyTimeout = Runnable { fail() }
+    // A legacy reply has no rid. Keep its slot occupied until the late
+    // response arrives so it can never acknowledge a different command.
+    private val legacyDrainTimeout = Runnable { fail() }
+    private var handshaking = true
+    private val legacyTimeout = Runnable {
+        if (handshaking) fail() else {
+            val expired = legacyPending
+            legacyPending = { main.removeCallbacks(legacyDrainTimeout) }
+            main.postDelayed(legacyDrainTimeout, 20_000)
+            expired?.invoke(timeoutReply())
+        }
+    }
 
     private var nextRid = 1L
     private val inflight = linkedMapOf<Long, PendingCall>()
@@ -258,11 +279,16 @@ internal class Remote(invitation: Invitation, private val lost: () -> Unit) {
                     }
                     caps = set
                 }
+                if (json.optString("mode").startsWith("cloudflare_")) {
+                    relay = false
+                    pacer = null
+                }
+                handshaking = false
                 onList(json)
             }
         }
         legacyPending = handleInitialList
-        main.postDelayed(legacyTimeout, 20_000)
+        main.postDelayed(legacyTimeout, if (fastLan) 1800 else 12000)
         socket = transport.newWebSocket(request, object : WebSocketListener() {
             private var first = true
 
@@ -384,8 +410,7 @@ internal class Remote(invitation: Invitation, private val lost: () -> Unit) {
         if (mux && rid > 0L) {
             message.put("rid", rid)
             val timer = Runnable {
-                val expired = inflight.remove(rid)
-                if (expired != null) fail()
+                expireRequest(inflight, rid, ::cancel) { it.done(timeoutReply()) }
             }
             inflight[rid] = PendingCall(rid, done, timer)
             main.postDelayed(timer, effectiveTimeout)
@@ -445,6 +470,10 @@ internal class Remote(invitation: Invitation, private val lost: () -> Unit) {
     private fun receive(reply: Reply) {
         if (closed) return
         val rid = reply.json.optLong("rid", 0L)
+        if (rid == 0L && reply.json.has("push")) {
+            if (supports("push")) pushes.decode(reply.json)?.let { listener?.invoke(it) }
+            return
+        }
         if (rid > 0L && supports("mux")) {
             val call = inflight.remove(rid) ?: return // Cancelled or already discarded
             main.removeCallbacks(call.timeout)
@@ -480,6 +509,8 @@ internal class Remote(invitation: Invitation, private val lost: () -> Unit) {
     }
 
     fun close() {
+        main.removeCallbacks(legacyDrainTimeout)
+        listener = null
         closed = true
         main.removeCallbacks(legacyTimeout)
         legacyPending = null
@@ -492,4 +523,29 @@ internal class Remote(invitation: Invitation, private val lost: () -> Unit) {
         socket = null
         sendExecutor.shutdownNow()
     }
+}
+
+internal fun timeoutReply() = Reply(JSONObject().put("ok", false).put("error", "timeout"))
+
+internal enum class Topic { CHAT, SUBAGENT, SCHEDULE, SIDEBAR, FOLLOW, PROJECT }
+internal class RemotePush(val topic: Topic, val data: JSONObject, val seq: Long, val ts: Long, val resync: Boolean)
+
+internal class PushDecoder {
+    private var last = 0L
+    fun decode(frame: JSONObject): RemotePush? {
+        if (frame.optLong("rid") != 0L) return null
+        val topic = Topic.entries.find { it.name.lowercase() == frame.optString("push") } ?: return null
+        val data = frame.optJSONObject("data") ?: return null
+        val seq = frame.optLong("seq")
+        if (seq > 0 && seq <= last) return null
+        val gap = last > 0 && seq > last + 1
+        if (seq > 0) last = seq
+        return RemotePush(topic, data, seq, frame.optLong("ts"), gap || frame.optBoolean("resync"))
+    }
+}
+
+internal fun <T : Any> expireRequest(inflight: Map<Long, T>, rid: Long, cancel: (Long) -> Unit, deliver: (T) -> Unit) {
+    val call = inflight[rid] ?: return
+    cancel(rid)
+    deliver(call)
 }

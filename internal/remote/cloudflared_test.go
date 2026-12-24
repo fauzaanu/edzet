@@ -130,7 +130,7 @@ func TestCloudflaredQuickTunnelReadyAndEnvStripping(t *testing.T) {
 	if rec.HasTokenEnv || rec.TunnelToken != "" {
 		t.Fatalf("ambient TUNNEL_TOKEN leaked to Quick Tunnel child: %+v", rec)
 	}
-	wantArgs := []string{"tunnel", "--no-autoupdate", "--url", "http://127.0.0.1:18787"}
+	wantArgs := []string{"tunnel", "--no-autoupdate", "--metrics", "127.0.0.1:0", "--url", "http://127.0.0.1:18787"}
 	if strings.Join(rec.Args, " ") != strings.Join(wantArgs, " ") {
 		t.Fatalf("unexpected args: got %v want %v", rec.Args, wantArgs)
 	}
@@ -216,7 +216,7 @@ func TestCloudflaredNamedTunnelTokenOnlyInEnv(t *testing.T) {
 			t.Fatalf("secret token or --token flag appeared in argv: %v", rec.Args)
 		}
 	}
-	wantArgs := []string{"tunnel", "--no-autoupdate", "run"}
+	wantArgs := []string{"tunnel", "--no-autoupdate", "--metrics", "127.0.0.1:0", "run"}
 	if strings.Join(rec.Args, " ") != strings.Join(wantArgs, " ") {
 		t.Fatalf("unexpected args: got %v want %v", rec.Args, wantArgs)
 	}

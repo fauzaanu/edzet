@@ -181,9 +181,30 @@ func liveActivityCalls(run ai.Run) []activityCall {
 			continue
 		}
 		seen[e.CallID] = len(calls)
-		calls = append(calls, activityCall{Kind: e.Kind, ToolName: e.ToolName, Status: e.Status})
+		toolName := e.ToolName
+		if inner := resolveCallToolName(toolName, e.Arguments); inner != "" {
+			toolName = inner
+		}
+		calls = append(calls, activityCall{Kind: e.Kind, ToolName: toolName, Status: e.Status})
 	}
 	return calls
+}
+
+// resolveCallToolName unwraps edzet_call_tool when the event summary identifies
+// a static built-in MCP tool name, keeping provider-controlled inputs scrubbed.
+func resolveCallToolName(rawTool, summary string) string {
+	norm := strings.TrimPrefix(strings.TrimPrefix(rawTool, "mcp__edzet__"), "mcp_edzet_")
+	if norm != "edzet_call_tool" {
+		return ""
+	}
+	for _, field := range strings.Fields(summary) {
+		cand := strings.Trim(field, ":,()[]\"'`")
+		cand = strings.TrimPrefix(strings.TrimPrefix(cand, "mcp__edzet__"), "mcp_edzet_")
+		if suffix, ok := strings.CutPrefix(cand, "edzet_"); ok && slices.Contains(phoneTools, suffix) {
+			return cand
+		}
+	}
+	return ""
 }
 
 func activityTitle(name string) string {

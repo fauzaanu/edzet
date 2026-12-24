@@ -51,14 +51,14 @@ internal class SheetTabs(context: Context, names: List<String>, private val chan
                 gravity = Gravity.CENTER
                 includeFontPadding = false
                 textSize = 13f
-                minWidth = ui.dp(44)
+                minWidth = ui.dp(48)
                 setPadding(ui.dp(10), 0, ui.dp(10), 0)
                 setOnClickListener { select(index) }
-                textDirection = TEXT_DIRECTION_FIRST_STRONG
+                userText()
                 maxLines = 1
                 maxWidth = ui.dp(224)
                 ellipsize = TextUtils.TruncateAt.END
-            }, android.widget.LinearLayout.LayoutParams(WRAP, ui.dp(23)).apply { marginStart = ui.dp(2) })
+            }, android.widget.LinearLayout.LayoutParams(WRAP, ui.dp(48)).apply { marginStart = ui.dp(2) })
         }
     }
 
@@ -174,8 +174,8 @@ internal class WorkbookGrid(
     private var columns: List<Int>
     private var edges: IntArray
     private var gutter: Int
-    private val solid = ctx.getColor(R.color.solid)
-    private val onAccent = ctx.getColor(R.color.on_accent)
+    private val solid = p.accentSolid
+    private val onAccent = p.onAccent
     private val markedBg = ColorUtils.blendARGB(p.canvas, solid, .16f)
     private val rangeHighlightColor = ColorUtils.setAlphaComponent(solid, 33)
     private val oneDp = dp(1)
@@ -265,13 +265,14 @@ internal class WorkbookGrid(
     private var lastViewportWidth = 0
     private val cellPool = ArrayDeque<WorkbookCell>()
     private val colHeaderPool = ArrayDeque<HeadingView>()
-    private val headerHolder = RowHolder(header, -1)
     private val clickCell = View.OnClickListener { v ->
         when (v) {
             is WorkbookCell -> select(v.cellRow, v.cellCol)
             is HeadingView -> select(v.headingRow, v.headingCol)
         }
     }
+
+    private val headerHolder = RowHolder(header, -1)
 
     private inner class RowHolder(val line: FrameLayout, var row: Int) {
         val activeCells = HashMap<Int, WorkbookCell>()
@@ -318,7 +319,7 @@ internal class WorkbookGrid(
         edges[0] = if (rtl) 0 else gutter
         for ((i, col) in columns.withIndex()) {
             val width = widths[col] ?: 104
-            edges[i + 1] = edges[i] + scaled(width.coerceIn(16, 1200))
+            edges[i + 1] = edges[i] + maxOf(dp(48), scaled(width.coerceIn(16, 1200)))
         }
     }
 
@@ -352,7 +353,7 @@ internal class WorkbookGrid(
         val table = column().apply {
             minimumWidth = total
             setBackgroundColor(ColorUtils.blendARGB(p.paper, ColorUtils.compositeColors(p.line, p.paper), .82f))
-            addView(header, FULL, dp(26))
+            addView(header, FULL, dp(48))
             fill(list)
         }
         tableContainer = table
@@ -371,7 +372,7 @@ internal class WorkbookGrid(
                 val line = (recycled as? FrameLayout) ?: FrameLayout(ctx).also { it.tag = RowHolder(it, row) }
                 val holder = line.tag as RowHolder
                 val height = heights[row] ?: 26
-                val targetHeight = scaled(height.coerceIn(16, 600))
+                val targetHeight = maxOf(dp(48), scaled(height.coerceIn(16, 600)))
                 val lp = line.layoutParams as? AbsListView.LayoutParams
                 if (lp == null || lp.height != targetHeight) {
                     line.layoutParams = AbsListView.LayoutParams(FULL, targetHeight)

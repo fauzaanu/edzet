@@ -88,19 +88,9 @@ class WorkspaceTest {
                     Thread.sleep(250)
                     scenario.onActivity {
                         capture(detail.view, "$theme-fit")
-                        check(detail.view.tree().single { it.contentDescription == "Preview mode" }.performClick())
-                    }
-                    runner.waitForIdleSync()
-                    if (android.os.Build.VERSION.SDK_INT >= 29) {
-                        scenario.onActivity {
-                            val menu = WindowInspector.getGlobalWindowViews().single { root ->
-                                root.tree().any { it is TextView && it.text.toString() == "Markdown" }
-                            }
-                            capture(menu, "$theme-menu")
-                            check(menu.tree().single { it is TextView && it.text.toString() == "Pages" }.isSelected)
-                            menu.tree().single { it is TextView && it.text.toString() == "Markdown" }.performClick()
-                            check(selected == "source")
-                        }
+                        check(detail.view.tree().single { it is TextView && it.text.toString() == "Pages" }.isSelected)
+                        check(detail.view.tree().single { it is TextView && it.text.toString() == "Source" }.performClick())
+                        check(selected == "source")
                     }
                     for ((step, action) in listOf("second" to AccessibilityNodeInfo.ACTION_SCROLL_FORWARD,
                         "top" to AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD, "zoom" to AccessibilityNodeInfo.ACTION_CLICK,

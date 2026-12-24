@@ -195,18 +195,32 @@ func TestPairingSaveFailureDeniesActions(t *testing.T) {
 }
 
 type fakeTunnelHandle struct {
-	endpoint  string
-	done      chan struct{}
-	closeOnce sync.Once
-	mu        sync.Mutex
-	err       error
+	endpoint    string
+	metricsAddr string
+	readyFn     func(context.Context) bool
+	done        chan struct{}
+	closeOnce   sync.Once
+	mu          sync.Mutex
+	err         error
 }
 
 func newFakeTunnelHandle(endpoint string) *fakeTunnelHandle {
 	return &fakeTunnelHandle{endpoint: endpoint, done: make(chan struct{})}
 }
 
-func (f *fakeTunnelHandle) Endpoint() string      { return f.endpoint }
+func (f *fakeTunnelHandle) Endpoint() string    { return f.endpoint }
+func (f *fakeTunnelHandle) MetricsAddr() string { return f.metricsAddr }
+func (f *fakeTunnelHandle) Ready(ctx context.Context) bool {
+	select {
+	case <-f.done:
+		return false
+	default:
+	}
+	if f.readyFn != nil {
+		return f.readyFn(ctx)
+	}
+	return true
+}
 func (f *fakeTunnelHandle) Done() <-chan struct{} { return f.done }
 func (f *fakeTunnelHandle) Err() error {
 	f.mu.Lock()

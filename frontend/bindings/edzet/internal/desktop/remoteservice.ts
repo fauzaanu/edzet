@@ -18,6 +18,10 @@ export function CloudflaredStatus(): $CancellablePromise<remote$0.CloudflaredSta
     return $Call.ByID(2944247172);
 }
 
+export function RestartTunnel(): $CancellablePromise<remote$0.Status> {
+    return $Call.ByID(1351816586);
+}
+
 export function Start(relay: string): $CancellablePromise<remote$0.Status> {
     return $Call.ByID(4164289915, relay);
 }

@@ -6,10 +6,7 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
-import android.graphics.Rect
 import android.graphics.RectF
-import android.graphics.drawable.GradientDrawable
-import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -17,20 +14,12 @@ import android.util.Base64
 import android.view.GestureDetector
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
-import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import android.view.View
-import android.view.inputmethod.EditorInfo
-import android.view.inputmethod.InputMethodManager
-import android.widget.EditText
 import android.widget.FrameLayout
-import android.widget.HorizontalScrollView
-import android.widget.ImageView
-import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.OverScroller
-import android.widget.TextView
-import androidx.core.graphics.ColorUtils
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
 import org.json.JSONObject
@@ -38,6 +27,8 @@ import org.json.JSONObject
 internal fun browserView(
     context: Context,
     remote: Remote,
+    currentLink: () -> Remote? = { remote },
+    openOnShow: Boolean = true,
     project: Project,
     doc: Document,
     onExit: (() -> Unit)? = null,
@@ -50,15 +41,17 @@ internal fun browserView(
     return BrowserPanel(
         context = context,
         relay = remote.relay,
+        openOnShow = openOnShow,
         browserV2 = v2,
         fullscreen = onExit != null,
-        busy = { remote.busy },
+        busy = { currentLink()?.busy != false },
         onExit = onExit,
         onTrail = onTrail,
         onChat = onChat,
         onToggleSystemBars = onToggleSystemBars,
         onProjectChanged = onProjectChanged,
     ) { command, frameParams, done ->
+        val remote = currentLink() ?: return@BrowserPanel
         val fields = mutableMapOf<String, Any>("kind" to command.kind)
         if (!v2) {
             fields["value"] = command.value
@@ -93,7 +86,7 @@ internal fun browserView(
             fields["lastHash"] = frameParams.lastHash
         }
         remote.sendRich("browser", project, doc, fields = fields) { reply -> done(reply) }
-    }
+    }.also { it.documentTitle = doc.displayTitle }
 }
 
 internal data class BrowserFrameParams(
@@ -183,6 +176,7 @@ internal class BrowserPanel(
     private val onChat: (() -> Unit)?,
     private val onToggleSystemBars: ((Boolean) -> Unit)?,
     private val onProjectChanged: (() -> Unit)? = null,
+    private var openOnShow: Boolean = true,
     private val sendRich: (BrowserCommand, BrowserFrameParams, (Reply) -> Unit) -> Unit,
 ) : FrameLayout(context) {
 
@@ -210,54 +204,36 @@ internal class BrowserPanel(
     private val main = Handler(Looper.getMainLooper())
     private val input = BrowserInput()
     private val bitmapPool = FrameBitmapPool()
-    private val page = BrowserPage(context, browserV2, fullscreen, ::act, ::onUserCanvasInteraction)
+    private val page = BrowserPage(context, browserV2, ::act, ::onUserCanvasInteraction)
     private val status = ui.text("", lines = 1).apply {
         textSize = 13f
         accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
     }
-    private val message = ui.text("", TypeScale.BodySmall, ui.p.muted).apply {
-        gravity = Gravity.CENTER
-        textAlignment = TEXT_ALIGNMENT_GRAVITY
-        setPadding(ui.dp(20), 0, ui.dp(20), 0)
-    }
-    private val retry = ui.button("Try again", R.drawable.browser_reload, ButtonKind.Secondary) { start() }
-    private val notice = ui.column().apply {
-        gravity = Gravity.CENTER
-        setBackgroundColor(ui.p.paper)
-        addView(message, FULL, WRAP)
-        addView(retry, LinearLayout.LayoutParams(WRAP, WRAP).apply { topMargin = ui.dp(12) })
-    }
-
-    // Legacy docked top bar (only used when fullscreen == false)
+    var documentTitle = ""
     private val legacyControls = ui.row()
-
-    // Fullscreen floating pill & IME input bar
-    private val pillContainer = FrameLayout(context)
-    private val collapsedPill = ui.row()
-    private val expandedBar = ui.row()
-    private val expandedScroll = HorizontalScrollView(context).apply {
-        isHorizontalScrollBarEnabled = false
-        addView(expandedBar)
-    }
-    private val statusDot = View(context)
-    private val statusDotDrawable = GradientDrawable().apply { shape = GradientDrawable.OVAL }
     private val navButtons = mutableListOf<View>()
-    private var mobileFitButton: ImageView? = null
-    private var keyboardButton: ImageView? = null
-    private var barsButton: ImageView? = null
+    private val history = BrowserHistory()
+    private var online = true
     private var pillExpanded = false
     private var mobileFit = false
     private var systemBarsVisible = false
     private var inputVisible = false
-
-    private val inputBar = ui.row()
-    private val inputField = EditText(context)
-
-    private var insetLeft = 0
-    private var insetTop = 0
-    private var insetRight = 0
-    private var insetBottom = 0
-    private var insetImeBottom = 0
+    private var navigationEnabled = false
+    private var liveStatus = BrowserLiveStatus.Paused
+    private val chrome = if (fullscreen) BrowserChromeView(context, ::onAction, ::act) else null
+    private val overlayCard = BrowserOverlayCard(context, "opening",
+        onRetry = { if (online) start(openDesktop = true) },
+        onTrail = onTrail)
+    private val notice = ScrollView(context).apply {
+        setBackgroundColor(ui.p.frame)
+        addView(ui.column().apply {
+            gravity = Gravity.CENTER
+            setPadding(ui.dp(20), ui.dp(12), ui.dp(20), ui.dp(12))
+            addView(overlayCard, FULL, WRAP)
+        }, FULL, WRAP)
+        // Leave the card scrollable on short landscape screens.
+        isFillViewport = true
+    }
 
     private var receivedFrame = false
     private var active = false
@@ -276,7 +252,10 @@ internal class BrowserPanel(
     init {
         setBackgroundColor(if (fullscreen) Color.BLACK else ui.p.paper)
         if (fullscreen) {
-            buildFullscreenLayout()
+            addView(page, FULL, FULL)
+            addView(notice, FULL, FULL)
+            addView(requireNotNull(chrome), FULL, FULL)
+            applyInsets(0, 0, 0, 0, 0)
         } else {
             buildDockedLayout()
         }
@@ -314,213 +293,40 @@ internal class BrowserPanel(
         addView(container, FULL, FULL)
     }
 
-    private fun buildFullscreenLayout() = with(ui) {
-        addView(page, FULL, FULL)
-        addView(notice, FULL, FULL)
-
-        val pillFill = if (p.dark) 0xd81c1e24.toInt() else 0xe6ffffff.toInt()
-        val pillBorder = if (p.dark) 0x44ffffff else 0x26101828
-        val pillBg = GradientDrawable().apply {
-            setColor(pillFill)
-            cornerRadius = dp(22).toFloat()
-            setStroke(dp(1), pillBorder)
-        }
-
-        // Collapsed translucent pill: live dot + chevron/controls icon
-        statusDotDrawable.setColor(p.muted)
-        statusDot.background = statusDotDrawable
-        collapsedPill.apply {
-            gravity = Gravity.CENTER
-            minimumWidth = dp(52)
-            minimumHeight = dp(40)
-            setPadding(dp(12), 0, dp(10), 0)
-            background = pillBg
-            elevation = dp(6).toFloat()
-            contentDescription = "Browser controls"
-            tooltipText = "Browser controls"
-            foreground = feedback()
-            addView(statusDot, LinearLayout.LayoutParams(dp(8), dp(8)).apply { marginEnd = dp(8) })
-            addView(icon(R.drawable.tree_ellipsis, p.ink, 16))
-            setOnClickListener { setPillExpanded(true) }
-        }
-
-        // Expanded floating translucent control bar
-        val expandedBg = GradientDrawable().apply {
-            setColor(pillFill)
-            cornerRadius = dp(22).toFloat()
-            setStroke(dp(1), pillBorder)
-        }
-        expandedBar.apply {
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(4), dp(2), dp(4), dp(2))
-        }
-        fun pillAction(
-            name: String,
-            iconId: Int,
-            mirror: Boolean = false,
-            isNav: Boolean = false,
-            click: () -> Unit,
-        ): ImageView {
-            return icon(iconId, p.ink, 36, pad = 9).apply {
-                if (mirror) scaleX = -1f
-                contentDescription = name
-                tooltipText = name
-                foreground = feedback()
-                setOnClickListener {
-                    scheduleAutoCollapse()
-                    click()
-                }
-                if (isNav) navButtons.add(this)
-                expandedBar.addView(this)
+    private fun onAction(action: BrowserChromeAction) {
+        when (action) {
+            BrowserChromeAction.Expand -> setPillExpanded(true)
+            BrowserChromeAction.Collapse -> setPillExpanded(false)
+            BrowserChromeAction.Files -> onExit?.invoke()
+            BrowserChromeAction.Trail -> onTrail?.invoke()
+            BrowserChromeAction.Chat -> onChat?.invoke()
+            BrowserChromeAction.Back -> act(BrowserCommand("back"))
+            BrowserChromeAction.Forward -> act(BrowserCommand("forward"))
+            BrowserChromeAction.Reload -> act(BrowserCommand("reload"))
+            BrowserChromeAction.MobileFit -> toggleMobileFit()
+            BrowserChromeAction.Keyboard -> {
+                inputVisible = !inputVisible
+                renderChrome()
             }
-        }
-
-        pillAction("Back to files", R.drawable.workspace_panel_left_open) { onExit?.invoke() }
-        pillAction("Back", R.drawable.ic_back, isNav = true) { act(BrowserCommand("back")) }
-        pillAction("Forward", R.drawable.ic_back, mirror = true, isNav = true) { act(BrowserCommand("forward")) }
-        pillAction("Reload", R.drawable.browser_reload, isNav = true) { act(BrowserCommand("reload")) }
-        if (browserV2) {
-            mobileFitButton = pillAction("Mobile Fit", R.drawable.ic_devices, isNav = true) { toggleMobileFit() }
-            keyboardButton = pillAction("Keyboard", R.drawable.sidebar_pencil_line, isNav = true) { toggleInputBar() }
-        }
-        if (onTrail != null) {
-            pillAction("Browser Trail", R.drawable.tree_book_open) { onTrail.invoke() }
-        }
-        if (onChat != null) {
-            pillAction("Chat", R.drawable.tree_message_square) { onChat.invoke() }
-        }
-        if (onToggleSystemBars != null) {
-            barsButton = pillAction("System bars", R.drawable.ic_monitor) {
+            BrowserChromeAction.CloseKeyboard -> hideInputBar()
+            BrowserChromeAction.SystemBars -> {
                 systemBarsVisible = !systemBarsVisible
-                updateToggleBadges()
-                onToggleSystemBars.invoke(systemBarsVisible)
+                renderChrome()
+                onToggleSystemBars?.invoke(systemBarsVisible)
             }
         }
-        pillAction("Hide controls", R.drawable.project_card_x) { setPillExpanded(false) }
-
-        expandedScroll.apply {
-            background = expandedBg
-            clipToOutline = true
-            elevation = dp(6).toFloat()
-            visibility = GONE
-        }
-
-        pillContainer.apply {
-            addView(collapsedPill, LayoutParams(WRAP, dp(40), Gravity.END))
-            addView(expandedScroll, LayoutParams(WRAP, dp(40), Gravity.END))
-            addOnLayoutChangeListener { view, _, _, _, _, _, _, _, _ ->
-                if (Build.VERSION.SDK_INT >= 29) {
-                    view.systemGestureExclusionRects = listOf(Rect(0, 0, view.width, view.height))
-                }
-            }
-        }
-        addView(pillContainer, LayoutParams(WRAP, WRAP, Gravity.TOP or Gravity.END))
-
-        // Floating compact IME input bar (bottom-anchored above soft keyboard)
-        buildInputBar(pillFill, pillBorder)
-        addView(inputBar, LayoutParams(FULL, WRAP, Gravity.BOTTOM))
-        updateOverlayMargins()
+        scheduleAutoCollapse()
     }
 
-    private fun buildInputBar(fillColor: Int, borderColor: Int) = with(ui) {
-        inputBar.apply {
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(8), dp(4), dp(4), dp(4))
-            background = GradientDrawable().apply {
-                setColor(fillColor)
-                cornerRadius = dp(18).toFloat()
-                setStroke(dp(1), borderColor)
-            }
-            elevation = dp(8).toFloat()
-            visibility = GONE
-        }
-        inputField.apply {
-            hint = "Type into page…"
-            setHintTextColor(p.muted)
-            setTextColor(p.ink)
-            textSize = 14f
-            background = null
-            setSingleLine(true)
-            setPadding(dp(6), dp(8), dp(6), dp(8))
-            imeOptions = EditorInfo.IME_ACTION_SEND or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
-            importantForAutofill = IMPORTANT_FOR_AUTOFILL_NO
-            setOnEditorActionListener { _, actionId, _ ->
-                if (actionId == EditorInfo.IME_ACTION_SEND || actionId == EditorInfo.IME_ACTION_DONE) {
-                    sendTypedText(submitEnter = true)
-                    true
-                } else false
-            }
-            setOnKeyListener { _, keyCode, event ->
-                if (event.action == KeyEvent.ACTION_DOWN && keyCode == KeyEvent.KEYCODE_ENTER) {
-                    sendTypedText(submitEnter = true)
-                    true
-                } else false
-            }
-        }
-        inputBar.addView(inputField, LinearLayout.LayoutParams(0, WRAP, 1f))
-
-        fun quickKey(label: String, keyName: String, desc: String) {
-            inputBar.addView(TextView(ctx).apply {
-                text = label
-                textSize = 12f
-                setTextColor(p.ink)
-                gravity = Gravity.CENTER
-                minWidth = dp(32)
-                minHeight = dp(34)
-                setPadding(dp(6), 0, dp(6), 0)
-                background = surface(p.container, 8, p.line)
-                foreground = feedback()
-                contentDescription = desc
-                tooltipText = desc
-                setOnClickListener {
-                    act(BrowserCommand("input", extra = mapOf("key" to keyName)))
-                }
-            }, LinearLayout.LayoutParams(WRAP, dp(34)).apply { marginStart = dp(4) })
-        }
-
-        inputBar.addView(icon(R.drawable.ic_send, p.accent, 36, pad = 9).apply {
-            contentDescription = "Send text"
-            tooltipText = "Send text"
-            foreground = feedback()
-            setOnClickListener { sendTypedText(submitEnter = false) }
-        })
-        quickKey("↵", "Enter", "Enter")
-        quickKey("⌫", "Backspace", "Backspace")
-        quickKey("⇥", "Tab", "Tab")
-        quickKey("Esc", "Escape", "Escape")
-        inputBar.addView(icon(R.drawable.project_card_x, p.muted, 36, pad = 10).apply {
-            contentDescription = "Close keyboard"
-            tooltipText = "Close keyboard"
-            foreground = feedback()
-            setOnClickListener { hideInputBar() }
-        })
-    }
-
-    private fun sendTypedText(submitEnter: Boolean) {
-        val text = inputField.text.toString()
-        if (text.isNotEmpty()) {
-            val extra = mutableMapOf<String, Any>("text" to text)
-            if (submitEnter) extra["key"] = "Enter"
-            act(BrowserCommand("input", extra = extra))
-            inputField.text.clear()
-        } else if (submitEnter) {
-            act(BrowserCommand("input", extra = mapOf("key" to "Enter")))
-        }
-    }
-
-    private fun toggleInputBar() {
-        if (inputVisible) hideInputBar() else showInputBar()
-    }
-
-    private fun showInputBar() {
-        inputVisible = true
-        inputBar.visibility = VISIBLE
-        updateToggleBadges()
-        inputField.requestFocus()
-        post {
-            context.getSystemService(InputMethodManager::class.java)
-                ?.showSoftInput(inputField, InputMethodManager.SHOW_IMPLICIT)
-        }
+    private fun renderChrome() {
+        val layer = chrome ?: return
+        val state = BrowserChromeState(
+            status = liveStatus, expanded = pillExpanded, title = documentTitle,
+            canBack = history.canBack, canForward = history.canForward,
+            mobileFit = mobileFit, keyboardOpen = inputVisible, systemBarsVisible = systemBarsVisible,
+            navigationEnabled = navigationEnabled, browserV2 = browserV2,
+        )
+        layer.render(state)
     }
 
     val isSystemBarsVisible: Boolean get() = systemBarsVisible
@@ -540,16 +346,12 @@ internal class BrowserPanel(
     private fun hideInputBar() {
         if (!inputVisible) return
         inputVisible = false
-        inputBar.visibility = GONE
-        updateToggleBadges()
-        context.getSystemService(InputMethodManager::class.java)
-            ?.hideSoftInputFromWindow(inputField.windowToken, 0)
-        inputField.clearFocus()
+        renderChrome()
     }
 
     private fun toggleMobileFit() {
         mobileFit = !mobileFit
-        updateToggleBadges()
+        renderChrome()
         if (mobileFit) {
             val dm = resources.displayMetrics
             val w = (if (width > 0) width else dm.widthPixels) / dm.density
@@ -568,28 +370,11 @@ internal class BrowserPanel(
         }
     }
 
-    private fun updateToggleBadges() = with(ui) {
-        mobileFitButton?.apply {
-            background = if (mobileFit) surface(p.tint, 18) else null
-            imageTintList = android.content.res.ColorStateList.valueOf(if (mobileFit) p.accent else p.ink)
-            contentDescription = if (mobileFit) "Desktop viewport" else "Mobile Fit"
-        }
-        keyboardButton?.apply {
-            background = if (inputVisible) surface(p.tint, 18) else null
-            imageTintList = android.content.res.ColorStateList.valueOf(if (inputVisible) p.accent else p.ink)
-        }
-        barsButton?.apply {
-            background = if (systemBarsVisible) surface(p.tint, 18) else null
-            imageTintList = android.content.res.ColorStateList.valueOf(if (systemBarsVisible) p.accent else p.ink)
-        }
-    }
-
     private fun setPillExpanded(expanded: Boolean) {
         if (!fullscreen) return
         pillExpanded = expanded
         main.removeCallbacks(autoCollapse)
-        collapsedPill.visibility = if (expanded) GONE else VISIBLE
-        expandedScroll.visibility = if (expanded) VISIBLE else GONE
+        renderChrome()
         if (expanded) scheduleAutoCollapse()
     }
 
@@ -603,48 +388,38 @@ internal class BrowserPanel(
     }
 
     fun applyInsets(left: Int, top: Int, right: Int, bottom: Int, imeBottom: Int) {
-        insetLeft = left
-        insetTop = top
-        insetRight = right
-        insetBottom = bottom
-        insetImeBottom = imeBottom
-        updateOverlayMargins()
+        chrome?.applyInsets(left, top, right, bottom, imeBottom)
+        notice.setPadding(left, top + ui.dp(60), right, maxOf(bottom, imeBottom))
     }
 
-    private fun updateOverlayMargins() {
-        if (!fullscreen) return
-        val margin = ui.dp(10)
-        (pillContainer.layoutParams as? LayoutParams)?.let { lp ->
-            lp.topMargin = insetTop + margin
-            lp.marginEnd = insetRight + margin
-            lp.marginStart = insetLeft + margin
-            pillContainer.layoutParams = lp
-        }
-        (inputBar.layoutParams as? LayoutParams)?.let { lp ->
-            lp.leftMargin = insetLeft + ui.dp(8)
-            lp.rightMargin = insetRight + ui.dp(8)
-            lp.bottomMargin = maxOf(insetBottom, insetImeBottom) + ui.dp(8)
-            inputBar.layoutParams = lp
-        }
+    private fun updateStatus(state: BrowserLiveStatus) {
+        liveStatus = state
+        status.text = state.name
+        status.setTextColor(ui.p.muted)
+        renderChrome()
     }
 
-    private fun updateStatusDot(state: Int) {
-        // 0=loading/offline, 1=live, 2=updating
-        val color = when (state) {
-            1 -> if (ui.p.dark) 0xff4ade80.toInt() else 0xff16a34a.toInt()
-            2 -> if (ui.p.dark) 0xfffbbf24.toInt() else 0xffd97706.toInt()
-            else -> ui.p.muted
-        }
-        statusDotDrawable.setColor(color)
-        val label = status.text?.toString().orEmpty()
-        collapsedPill.contentDescription = if (label.isNotEmpty()) "Browser controls · $label" else "Browser controls"
+    fun connected(value: Boolean) {
+        online = value
+        if (!value) {
+            mobileFit = false
+            openOnShow = false
+            stop(clearCanvas = true)
+            receivedFrame = false
+            loading("offline")
+        } else if (isShown) start()
     }
 
     override fun onVisibilityAggregated(isVisible: Boolean) {
         super.onVisibilityAggregated(isVisible)
-        if (isVisible && !active) {
+        if (isVisible && online && !active) {
             if (receivedFrame) resumeStreaming() else start()
         } else if (!isVisible && active) {
+            if (mobileFit && browserV2 && online) {
+                mobileFit = false
+                sendRich(BrowserCommand("viewport", extra = mapOf("reset" to true)), BrowserFrameParams()) {}
+                renderChrome()
+            }
             pauseStreaming()
         }
     }
@@ -669,6 +444,8 @@ internal class BrowserPanel(
         decoding = null
         input.take()
         flight = null
+        navigation(false)
+        updateStatus(BrowserLiveStatus.Paused)
     }
 
     private fun resumeStreaming() {
@@ -676,6 +453,7 @@ internal class BrowserPanel(
         generation++
         flight = null
         burstStep = -1
+        updateStatus(BrowserLiveStatus.Updating)
         schedule(0L)
     }
 
@@ -690,28 +468,32 @@ internal class BrowserPanel(
     }
 
     private fun navigation(enabled: Boolean) {
+        navigationEnabled = enabled
         for (button in navButtons) {
-            button.isEnabled = enabled
-            button.alpha = if (enabled) 1f else .4f
+            button.isEnabled = enabled && history.permits(button.contentDescription.toString())
+            button.alpha = if (button.isEnabled) 1f else .4f
         }
     }
 
-    private fun loading() {
-        message.text = "Opening desktop browser…"
-        retry.visibility = GONE
+    private fun loading(code: String = "opening") {
+        hideInputBar()
         navigation(false)
-        status.text = "Opening…"
-        updateStatusDot(0)
+        updateStatus(if (code == "opening") BrowserLiveStatus.Updating else BrowserLiveStatus.Paused)
         page.visibility = GONE
+        overlayCard.render(code)
         notice.visibility = VISIBLE
     }
 
-    private fun start() {
+    private fun start(openDesktop: Boolean = openOnShow) {
         stop(clearCanvas = true)
         active = true
+        receivedFrame = false
         staleRetries = 0
         loading()
-        act(BrowserCommand("open"))
+        // A fresh tap may ask the desktop to open the document. Reattachment
+        // and transport recovery can only read its currently visible frame.
+        openOnShow = false
+        if (openDesktop) act(BrowserCommand("open")) else request()
     }
 
     private fun error(code: String) {
@@ -726,42 +508,33 @@ internal class BrowserPanel(
             flight = null
             lastHash = ""
             input.take()
-            act(BrowserCommand("open"))
+            schedule(150)
             return
         }
         input.take()
         flight = null
         page.clear()
         lastHash = ""
-        loading()
-        status.text = "Unavailable"
-        updateStatusDot(0)
-        message.text = when (code) {
-            "no_page" -> "Open a page in this browser on your desktop."
-            "stale" -> "The desktop page changed. Reconnect to continue."
-            "blocked" -> "The desktop blocked this browser action."
-            "invalid" -> "Update Edzet on your desktop to use the live browser."
-            "too_large" -> "Make the desktop browser window smaller and try again."
-            "denied" -> if (receivedFrame) "The desktop no longer allows access to this browser."
-                else "Desktop access denied. Check that this browser is shared. If you use an older version of Edzet, update it on your desktop."
-            else -> "The desktop browser is unavailable."
-        }
-        retry.visibility = VISIBLE
+        receivedFrame = false
+        loading(code)
     }
 
     private fun act(command: BrowserCommand) {
-        if (!active || (command.kind != "open" && page.visibility != VISIBLE)) return
-        if (flight?.kind in listOf("tap", "back", "forward", "reload", "viewport", "input")) {
-            if (command.kind != "viewport" && command.kind != "open") return
+        val blocked = !active || !online || (command.kind != "open" && page.visibility != VISIBLE) ||
+            (flight?.kind in listOf("tap", "back", "forward", "reload", "viewport", "input"))
+        if (blocked || !input.offer(command)) {
+            if (command.kind != "scroll") android.widget.Toast.makeText(context,
+                "Browser busy · Try again", android.widget.Toast.LENGTH_SHORT).show()
+            return
         }
-        if (flight?.kind == "scroll" && command.kind == "tap") return
-        input.offer(command)
         if (command.kind != "open") {
-            status.text = "Updating…"
-            updateStatusDot(2)
+            updateStatus(BrowserLiveStatus.Updating)
             burstStep = 0
         }
-        if (input.pending != null && input.pending?.kind != "scroll") navigation(false)
+        if (input.pending != null && input.pending?.kind != "scroll") {
+            navigation(false)
+            renderChrome()
+        }
         main.removeCallbacks(pump)
         request()
     }
@@ -818,12 +591,14 @@ internal class BrowserPanel(
                 error(json.optString("error"))
                 return@sendRich
             }
+            history.applyFrame(json)
+            val sent = command.extra["text"] as? String
+            if (sent != null) chrome?.input?.acknowledge(sent)
             if (json.optBoolean("unchanged")) {
                 flight = null
                 staleRetries = 0
                 navigation(input.pending == null || input.pending?.kind == "scroll")
-                status.text = if (input.pending != null) "Updating…" else if (relay) "Live · Tunnel" else "Live"
-                updateStatusDot(if (input.pending != null) 2 else 1)
+                updateStatus(if (input.pending != null) BrowserLiveStatus.Updating else BrowserLiveStatus.Live)
                 schedule(nextPollDelay(0))
                 return@sendRich
             }
@@ -859,8 +634,7 @@ internal class BrowserPanel(
                     notice.visibility = GONE
                     navigation(input.pending == null || input.pending?.kind == "scroll")
                     page.visibility = VISIBLE
-                    status.text = if (input.pending != null) "Updating…" else if (relay) "Live · Tunnel" else "Live"
-                    updateStatusDot(if (input.pending != null) 2 else 1)
+                    updateStatus(if (input.pending != null) BrowserLiveStatus.Updating else BrowserLiveStatus.Live)
                     schedule(nextPollDelay(wireSize))
                 }
             }
@@ -871,7 +645,6 @@ internal class BrowserPanel(
 private class BrowserPage(
     context: Context,
     private val browserV2: Boolean,
-    private val doubleTapEnabled: Boolean,
     val action: (BrowserCommand) -> Unit,
     val onInteract: () -> Unit,
 ) : View(context) {
@@ -908,33 +681,12 @@ private class BrowserPage(
         }
 
         override fun onSingleTapUp(e: MotionEvent): Boolean {
-            if (!doubleTapEnabled && !multiTouch) {
+            if (!multiTouch) {
                 onInteract()
                 viewport.tap(e.x, e.y)?.let {
                     performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                     action(BrowserCommand("tap", it))
                 }
-            }
-            return true
-        }
-
-        override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
-            if (doubleTapEnabled && !multiTouch) {
-                onInteract()
-                viewport.tap(e.x, e.y)?.let {
-                    performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                    action(BrowserCommand("tap", it))
-                }
-            }
-            return true
-        }
-
-        override fun onDoubleTap(e: MotionEvent): Boolean {
-            if (doubleTapEnabled && !multiTouch) {
-                scroller.forceFinished(true)
-                onInteract()
-                viewport.toggleDoubleTapZoom(e.x, e.y, 2.25f)
-                invalidate()
             }
             return true
         }
@@ -956,7 +708,12 @@ private class BrowserPage(
             postInvalidateOnAnimation()
             return true
         }
-    }).apply { setIsLongpressEnabled(false) }
+    }).apply { setIsLongpressEnabled(false); setOnDoubleTapListener(null) }
+
+    fun zoom() {
+        viewport.toggleDoubleTapZoom(width / 2f, height / 2f, 2.25f)
+        invalidate()
+    }
 
     private fun dispatchScroll(distanceX: Float, distanceY: Float, touchX: Float, touchY: Float) {
         if (browserV2) {

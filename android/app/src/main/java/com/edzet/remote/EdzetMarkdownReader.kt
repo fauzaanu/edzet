@@ -113,7 +113,9 @@ internal class EdzetMarkdownReader(context: Context, private val rich: Boolean) 
         val size = size(block, kind)
         val text = TextView(ctx).apply {
             textSize = size
-            textDirection = if (rtl) View.TEXT_DIRECTION_RTL else View.TEXT_DIRECTION_LTR
+            if (kind == "code" || kind == "math") literalText() else userText()
+            if (kind == "math" || block.optString("align") in listOf("center", "right", "end", "left"))
+                textAlignment = View.TEXT_ALIGNMENT_GRAVITY
             // The app keeps its chrome LTR. Mirror only the reading surface,
             // including in hosts without Android layout-direction support.
             val end = block.optString("align") in listOf("right", "end")

@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
+	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
@@ -58,6 +60,8 @@ type TunnelSpec struct {
 // TunnelHandle controls a running tunnel subprocess.
 type TunnelHandle interface {
 	Endpoint() string
+	MetricsAddr() string
+	Ready(ctx context.Context) bool
 	Done() <-chan struct{}
 	Err() error
 	Close() error
@@ -67,9 +71,10 @@ type TunnelHandle interface {
 type TunnelStarter func(ctx context.Context, spec TunnelSpec) (TunnelHandle, error)
 
 var (
-	quickURLPattern   = regexp.MustCompile(`https://([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.trycloudflare\.com)`)
-	jwtOrTokenPattern = regexp.MustCompile(`eyJ[A-Za-z0-9+/_-]{20,}={0,2}(?:\.[A-Za-z0-9+/_-]{10,}={0,2}){0,2}`)
-	flagTokenPattern  = regexp.MustCompile(`(?i)((?:tunnel[_-]?token|--token|authorization:\s*bearer)\s*[=:\s]\s*)\S+`)
+	quickURLPattern    = regexp.MustCompile(`https://([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.trycloudflare\.com)`)
+	metricsAddrPattern = regexp.MustCompile(`Starting metrics server on (127\.0\.0\.1:\d+)`)
+	jwtOrTokenPattern  = regexp.MustCompile(`eyJ[A-Za-z0-9+/_-]{20,}={0,2}(?:\.[A-Za-z0-9+/_-]{10,}={0,2}){0,2}`)
+	flagTokenPattern   = regexp.MustCompile(`(?i)((?:tunnel[_-]?token|--token|authorization:\s*bearer)\s*[=:\s]\s*)\S+`)
 )
 
 type cloudflaredVersionKey struct {
@@ -346,12 +351,109 @@ type cloudflaredHandle struct {
 	done      chan struct{}
 	closeOnce sync.Once
 
+	metricsMu   sync.Mutex
+	metricsAddr string
+
 	errMu sync.Mutex
 	err   error
 }
 
 func (h *cloudflaredHandle) Endpoint() string      { return h.endpoint }
 func (h *cloudflaredHandle) Done() <-chan struct{} { return h.done }
+
+func (h *cloudflaredHandle) setMetricsAddr(addr string) {
+	h.metricsMu.Lock()
+	if h.metricsAddr == "" {
+		h.metricsAddr = addr
+	}
+	h.metricsMu.Unlock()
+}
+
+func (h *cloudflaredHandle) MetricsAddr() string {
+	h.metricsMu.Lock()
+	defer h.metricsMu.Unlock()
+	return h.metricsAddr
+}
+
+var tunnelReadyHTTPClient = &http.Client{
+	Timeout: 2 * time.Second,
+	CheckRedirect: func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	},
+}
+
+func (h *cloudflaredHandle) Ready(ctx context.Context) bool {
+	select {
+	case <-h.done:
+		return false
+	default:
+	}
+	addr := h.MetricsAddr()
+	if addr == "" {
+		// Older cloudflared without metrics output: treat alive process as ready.
+		return true
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	reqCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, "http://"+addr+"/ready", nil)
+	if err != nil {
+		return false
+	}
+	resp, err := tunnelReadyHTTPClient.Do(req)
+	if err != nil {
+		return false
+	}
+	_ = resp.Body.Close()
+	return resp.StatusCode == http.StatusOK
+}
+
+// WaitTunnelReady polls handle.Ready until it returns true, maxWait elapses,
+// or ctx/handle finishes.
+func WaitTunnelReady(ctx context.Context, handle TunnelHandle, maxWait time.Duration) bool {
+	if handle == nil {
+		return false
+	}
+	if handle.Ready(ctx) {
+		return true
+	}
+	if maxWait <= 0 {
+		return false
+	}
+	deadline := time.NewTimer(maxWait)
+	defer deadline.Stop()
+	ticker := time.NewTicker(300 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return false
+		case <-handle.Done():
+			return false
+		case <-deadline.C:
+			return handle.Ready(ctx)
+		case <-ticker.C:
+			if handle.Ready(ctx) {
+				return true
+			}
+		}
+	}
+}
+
+func warmQuickTunnelDNS(ctx context.Context, endpoint string, maxWait time.Duration) {
+	u, err := url.Parse(endpoint)
+	if err != nil || u.Hostname() == "" {
+		return
+	}
+	if maxWait <= 0 {
+		maxWait = 3 * time.Second
+	}
+	dnsCtx, cancel := context.WithTimeout(ctx, maxWait)
+	defer cancel()
+	_, _ = net.DefaultResolver.LookupHost(dnsCtx, u.Hostname())
+}
 
 func (h *cloudflaredHandle) setErr(err error) {
 	h.errMu.Lock()
@@ -405,7 +507,7 @@ func StartCloudflared(ctx context.Context, spec TunnelSpec) (TunnelHandle, error
 		if n, err := strconv.ParseUint(u.Port(), 10, 16); err != nil || n == 0 {
 			return nil, errors.New("invalid local port for Quick Tunnel")
 		}
-		args = []string{"tunnel", "--no-autoupdate", "--url", localURL}
+		args = []string{"tunnel", "--no-autoupdate", "--metrics", "127.0.0.1:0", "--url", localURL}
 	case ModeCloudflareNamed:
 		var err error
 		endpoint, err = normalizeCloudflareHostname(spec.Hostname)
@@ -417,7 +519,7 @@ func StartCloudflared(ctx context.Context, spec TunnelSpec) (TunnelHandle, error
 			return nil, err
 		}
 		// Security invariant: NEVER pass the token in argv; use TUNNEL_TOKEN env only.
-		args = []string{"tunnel", "--no-autoupdate", "run"}
+		args = []string{"tunnel", "--no-autoupdate", "--metrics", "127.0.0.1:0", "run"}
 	default:
 		return nil, errors.New("unsupported Cloudflare Tunnel mode")
 	}
@@ -466,6 +568,9 @@ func StartCloudflared(ctx context.Context, spec TunnelSpec) (TunnelHandle, error
 	)
 
 	handleLine := func(raw string) {
+		if m := metricsAddrPattern.FindStringSubmatch(raw); len(m) == 2 {
+			h.setMetricsAddr(m[1])
+		}
 		lower := strings.ToLower(raw)
 		if spec.Mode == ModeCloudflareQuick {
 			if m := quickURLPattern.FindStringSubmatch(lower); len(m) == 2 {

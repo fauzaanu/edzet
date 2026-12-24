@@ -20,7 +20,7 @@ import (
 
 type Navigate func(ctx context.Context, projectID, documentID string) error
 
-var serverCaps = []string{"gzip", "bin", "mux", "pages_v2", "wb_v2", "chat_delta", "browser_v2", "projects", "canvas_v1"}
+var serverCaps = []string{"gzip", "bin", "mux", "pages_v2", "wb_v2", "chat_delta", "browser_v2", "projects", "canvas_v1", "push", "parity_v1"}
 
 type peerCaps struct {
 	gzip      bool
@@ -32,6 +32,8 @@ type peerCaps struct {
 	browserV2 bool
 	projects  bool
 	canvasV1  bool
+	push      bool
+	parityV1  bool
 }
 
 type activeProject struct {
@@ -56,6 +58,7 @@ type Session struct {
 	pages         *pageTransfer
 	cache         *renderCache
 	caps          map[context.Context]peerCaps
+	push          *pushHub
 }
 
 // NewSession creates a device-scoped remote session that follows whichever
@@ -69,6 +72,7 @@ func NewSession(workspace *app.Workspace, navigate Navigate) (*Session, error) {
 		workspace: workspace,
 		navigate:  navigate,
 		cache:     newRenderCache(defaultRenderCacheBytes),
+		push:      newPushHub(),
 	}
 	if ok {
 		s.lastPath = path
@@ -191,6 +195,10 @@ func (s *Session) setCaps(ctx context.Context, list []string) {
 			c.projects = true
 		case "canvas_v1":
 			c.canvasV1 = true
+		case "push":
+			c.push = true
+		case "parity_v1":
+			c.parityV1 = true
 		}
 	}
 	s.mu.Lock()
@@ -379,8 +387,15 @@ func (s *Session) handleCommand(ctx context.Context, req command, bin []byte) []
 		return failure("invalid")
 	}
 	switch req.Op {
+	case "subscribe":
+		return s.handleSubscribe(ctx, req)
+	case "usage":
+		return s.handleUsage(ctx, req)
 	case "threads", "newChat", "messages", "send", "stop", "create",
-		"chatSettings", "chatRename", "chatArchive", "chatRestore", "chatArchived":
+		"chatSettings", "chatRename", "chatArchive", "chatRestore", "chatArchived",
+		"steer", "queue", "cancelQueued",
+		"subagents", "subagentMessages", "cancelSubagent",
+		"schedules", "cancelSchedule":
 		return s.action(ctx, req, nil)
 	case "browser":
 		return s.browserDisplay(ctx, req)

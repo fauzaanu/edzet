@@ -20,12 +20,22 @@ internal class Pairing(
     val projectId: String,
     val projectName: String,
     private val resumeKey: ByteArray,
+    var mode: String = "",
+    var ephemeral: Boolean = TransportKind.fromOrigin(origin) == TransportKind.CLOUDFLARE_QUICK,
+    var lanHint: String = "",
 ) {
-    fun invitation() = Invitation.resume(origin, resumeKey)
+    fun snapshot() = Pairing(origin, projectId, projectName, resumeKey.copyOf(), mode, ephemeral, lanHint)
+    fun invitation() = Invitation.resume(origin, resumeKey, lanHint)
+    fun update(reply: JSONObject, hint: String = lanHint) {
+        mode = reply.optString("mode", mode)
+        ephemeral = reply.optBoolean("ephemeral", ephemeral || mode == "cloudflare_quick")
+        lanHint = lanOrigin(reply.optString("lanHint", hint))
+    }
     fun erase() = resumeKey.fill(0)
 
     fun encode(): ByteArray = JSONObject()
         .put("origin", origin)
+        .put("mode", mode).put("ephemeral", ephemeral).put("lanHint", lanHint)
         .put("projectId", projectId)
         .put("projectName", projectName)
         .put("key", Base64.getUrlEncoder().withoutPadding().encodeToString(resumeKey))
@@ -82,7 +92,7 @@ internal class PairingStore(context: Context) {
             val origin = obj.getString("origin")
             phoneUrl(origin)
             return Pairing(origin, obj.optString("projectId"), obj.optString("projectName"),
-                pairingKey(obj.getString("key")))
+                pairingKey(obj.getString("key"))).apply { update(obj) }
         } finally { plain.fill(0) }
     }
 

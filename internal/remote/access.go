@@ -35,6 +35,7 @@ type access struct {
 	catalog     chatCatalog
 	preferences ModelPreferenceReader
 	chats       *app.Chats
+	subagents   *app.Subagents
 	ai          assistant
 
 	mu             sync.Mutex
@@ -42,6 +43,7 @@ type access struct {
 	cancel         context.CancelFunc
 	upload         *chatUpload
 	runs           map[string]string // only turns started by this grant
+	queued         map[string][]queuedMessage
 	providersCache *cachedProviders
 	threadLastMsg  map[string]threadMsgState
 }
@@ -57,6 +59,7 @@ func (a *access) revoke() {
 	}
 	runs := a.runs
 	a.runs = nil
+	a.queued = nil
 	if a.upload != nil {
 		a.upload.timer.Stop()
 		a.upload = nil
@@ -157,8 +160,13 @@ type command struct {
 	Kind     string  `json:"kind"`
 	FolderID string  `json:"folderId"`
 	Value    string  `json:"value"`
-	ObjectID string  `json:"objectId,omitempty"`
-	Color    string  `json:"color,omitempty"`
+	ObjectID   string `json:"objectId,omitempty"`
+	Color      string `json:"color,omitempty"`
+	Follow     *bool  `json:"follow,omitempty"`
+	QueueID    string `json:"queueId,omitempty"`
+	TaskID     string `json:"taskId,omitempty"`
+	ScheduleID string `json:"scheduleId,omitempty"`
+	Refresh    bool   `json:"refresh,omitempty"`
 }
 
 func (q command) onlySidebarFields() bool {
@@ -269,7 +277,17 @@ func (s *Session) action(ctx context.Context, q command, bin []byte) []byte {
 			return bad
 		}
 		answer["thread"] = t.ID
-	case "messages", "send", "stop", "chatUpload":
+	case "subagents":
+		return s.handleSubagents(ctx, ap, q)
+	case "subagentMessages":
+		return s.handleSubagentMessages(ctx, ap, q)
+	case "cancelSubagent":
+		return s.handleCancelSubagent(ctx, ap, q)
+	case "schedules":
+		return s.handleSchedules(ctx, ap, q)
+	case "cancelSchedule":
+		return s.handleCancelSchedule(ctx, ap, q)
+	case "messages", "send", "stop", "chatUpload", "steer", "queue", "cancelQueued":
 		t, err := a.chats.GetThread(ctx, q.Thread)
 		if err != nil || t.ProjectID != ap.project.ID || t.Relation != chat.RelationChat || t.ArchivedAt != "" || !s.chatDocument(ctx, ap.project.ID, q.DocumentID) {
 			return denied
@@ -277,6 +295,15 @@ func (s *Session) action(ctx context.Context, q command, bin []byte) []byte {
 		a.mu.Lock()
 		id, tracked := a.runs[t.ID]
 		a.mu.Unlock()
+		fromPhone := tracked
+		if !tracked {
+			if finder, ok := a.ai.(activeRunFinder); ok {
+				if activeID, ok := finder.ActiveRunForThread(t.ID); ok {
+					id = activeID
+					tracked = true
+				}
+			}
+		}
 		if life.Err() != nil {
 			return denied
 		}
@@ -293,11 +320,13 @@ func (s *Session) action(ctx context.Context, q command, bin []byte) []byte {
 				return denied
 			}
 			if run.Status != "queued" && run.Status != "running" {
-				a.mu.Lock()
-				if a.runs[t.ID] == id {
-					delete(a.runs, t.ID)
+				if fromPhone {
+					a.mu.Lock()
+					if a.runs[t.ID] == id {
+						delete(a.runs, t.ID)
+					}
+					a.mu.Unlock()
 				}
-				a.mu.Unlock()
 				tracked = false
 			}
 		}
@@ -312,6 +341,33 @@ func (s *Session) action(ctx context.Context, q command, bin []byte) []byte {
 				return failure("busy")
 			}
 			return s.send(ctx, life, peer, ap, t, q)
+		case "steer":
+			return s.handleSteer(ctx, life, peer, ap, t, q)
+		case "queue":
+			queued, ok := a.enqueueMessage(t.ID, q.Message)
+			if !ok {
+				return failure("invalid")
+			}
+			if s.push != nil {
+				s.push.PushChatImmediate(t.ID, map[string]any{
+					"projectId": ap.project.ID,
+					"threadId":  t.ID,
+					"event":     "queue",
+					"queued":    queued,
+				})
+			}
+			return encode(map[string]any{"ok": true, "queued": queued})
+		case "cancelQueued":
+			queued, _ := a.cancelQueuedMessage(t.ID, q.QueueID)
+			if s.push != nil {
+				s.push.PushChatImmediate(t.ID, map[string]any{
+					"projectId": ap.project.ID,
+					"threadId":  t.ID,
+					"event":     "queue",
+					"queued":    queued,
+				})
+			}
+			return encode(map[string]any{"ok": true, "queued": queued})
 		case "stop":
 			if !tracked || a.ai.CancelRun(id) != nil {
 				return bad
@@ -352,6 +408,22 @@ func (s *Session) action(ctx context.Context, q command, bin []byte) []byte {
 				}
 				if !tracked {
 					answer["options"] = a.threadOptions(t)
+				}
+				if tracked && run.RunID != "" {
+					answer["runId"] = run.RunID
+					origin := "desktop"
+					if fromPhone {
+						origin = "phone"
+					}
+					if ro, ok := a.ai.(runOriginReader); ok {
+						if o := ro.RunOrigin(run.RunID); o != "" {
+							origin = o
+						}
+					}
+					answer["origin"] = origin
+				}
+				if queued := a.listQueued(t.ID); len(queued) > 0 {
+					answer["queued"] = queued
 				}
 			}
 			answer["harness"], answer["model"], answer["effort"] = t.Harness, t.Model, t.Effort

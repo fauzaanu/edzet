@@ -12,12 +12,20 @@
 
 Local pairing needs no terminal, USB connection or separate server. Sharing is unavailable in Safe Mode. A code expires after two minutes or the first successful pairing. Closing the dialog leaves a pending invitation available until it expires or you cancel it.
 
+## Move between files and Chat
+
+Use **Files**, **Workspace** and **Chat** to move between the project list, reader and conversation. Switching tabs keeps your place and your draft. On wider screens the tabs move to the side. Tablets can show Workspace and Chat together.
+
+Tap the project name to open the **Quick switcher**. Use Recent, Files or Chats to jump within the project. On supported desktops, choosing a different project under Projects also changes the project on your computer. Finish or copy unsent drafts first.
+
+Pull down on Files to refresh. Expand **Usage / Quota** to see the limits reported by your desktop providers, where available.
+
 ## Use the live Browser
 
 With Browser enabled on macOS (CEF) or Windows (WebView2), the phone shows updated images of the active, visible Edzet tab for that Browser file. Only the rendered page is shared. The phone does not mirror the rest of the desktop or load the site in an Android browser. Linux does not support live viewing or control.
 
 - Tap to click, swipe vertically to scroll, or use **Go back**, **Go forward** and **Reload page**. Pinch to zoom on the phone. When zoomed in, dragging pans the image before scrolling the page at its edge.
-- Enter text and addresses on the computer. If live viewing stops after you hide the page, switch tabs or open a dialog, bring the intended page back into view, dismiss any dialog and tap **Try again**.
+- On supported desktops, focus a field on the page and use the keyboard control to send text. Check the page before resending text after a disconnect. If live viewing stops after you hide the page, switch tabs or open a dialog, bring the intended page back into view, dismiss any dialog and tap **Try again**.
 - Choose **Browser Trail** for the saved page tree, including filtered titles and the active page marker. Browser Trail omits addresses and annotations and works without live capture. Choose **Live browser** to return.
 
 ## Read saved files
@@ -25,13 +33,15 @@ With Browser enabled on macOS (CEF) or Windows (WebView2), the phone shows updat
 Pairing gives the phone access to the current project’s file and folder list, chat counts, search, saved previews and **Open on desktop**. File previews use the last saved version. Search includes file titles, rendered Markdown text, slide text, sheet names and literal cell values. It skips Browser history, speaker notes and formulas.
 
 - Markdown files, including plugin-defined Markdown types, have **Pages**, **HTML** and **Markdown** views. The Markdown reader receives filtered source and selected text styles. **HTML Design** appears for files with saved design CSS while the desktop plugin is enabled.
-- Presentations have desktop-rendered PDF pages and a simplified slide view. Spreadsheets show saved sheets with calculated values and selected formatting.
+- Swipe between rendered slides or tap a thumbnail to jump. Use **Fit** to reset the zoom. In paginated documents, use **Go to page** or tap a failed page to retry. Spreadsheets show saved sheets, calculated values and a formula bar.
 
 Some media may appear as placeholders. Large previews may be shortened or unavailable. Each reply is limited to 1 MiB. PDF previews up to 32 MiB and workbook previews up to 8 MiB can arrive in multiple replies. A change during transfer can interrupt a preview.
 
 ## Chat and file actions
 
-Open **Chat** to start a conversation or read, rename, archive and restore project chats. The phone can stop turns it started.
+Open **Chat** to start a conversation or read, rename, archive and restore project chats. On supported desktops, you can follow and stop a run started on either device. Expand a tool group to inspect its steps. Open a sub-agent card for a read-only conversation and use Back to return to the parent.
+
+During a run, **Queue** saves a text follow-up for later and **Steer now** sends a change immediately. Tap **Queued** to review or cancel pending messages. Scheduled follow-ups appear at the end of the conversation. Use the follow control to turn off file suggestions from the agent.
 
 Use the paperclip to choose up to eight images or documents, 8 MiB total. Remove a file with the × beside its name. Files stay in the phone draft until you press **Send**. Sending transfers them to the paired computer for processing by the selected AI provider. Desktop file type checks still apply. An interrupted send keeps the draft. Check the conversation before retrying.
 
@@ -47,8 +57,9 @@ You can create folders, notes, presentations, spreadsheets and Browser files. Yo
 
 ## Reconnect or unpair
 
-- Keep the computer awake with Edzet running. On Android, **Desktop connection** shows the connection status and offers **Retry now** when offline.
-- To revoke access, choose **Settings → Phone → Unpair phone → Unpair** on the computer. Switching projects also revokes the pairing. On Android, **Forget desktop** removes the saved connection from that phone only. If the phone is lost, unpair it on the computer.
+- Keep the computer awake with Edzet running. If the connection drops, the workspace stays open and live Browser images are cleared. Tap **Retry** to reconnect immediately. Check the desktop before repeating any unconfirmed action.
+- A Quick Tunnel ends when Edzet quits. After repeated connection failures, choose **Scan new QR code** and use a fresh code from your computer. When the desktop supplies a local address, the phone tries it first and falls back to the tunnel.
+- To revoke access, choose **Settings → Phone → Unpair phone → Unpair** on the computer. On Android, **Forget desktop** removes the saved connection from that phone only. If the phone is lost, unpair it on the computer.
 - Local pairing remembers one private IPv4 address and port. Guest Wi-Fi can isolate devices, and VPNs can affect address selection. If the computer changes address, or pairing was interrupted after scanning, unpair on the computer, forget the desktop on Android and scan a fresh code.
 
 ## Optional internet relay

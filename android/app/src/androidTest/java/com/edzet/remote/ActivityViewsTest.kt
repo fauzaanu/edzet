@@ -45,13 +45,13 @@ class ActivityViewsTest {
                     bitmap.recycle()
                 }
                 val root = ui.render(events)
-                val group = root.getChildAt(2) as ViewGroup
+                val group = root.getChildAt(0) as ViewGroup
                 val button = group.getChildAt(0)
                 check(button.contentDescription.contains("15 tool calls") && button.contentDescription.contains("2 failed"))
                 capture(root, "collapsed")
                 check(button.height >= ui.dp(48) && button.performClick() && group.childCount == 2)
                 capture(root, "expanded")
-                check((ui.render(events).getChildAt(2) as ViewGroup).childCount == 2)
+                check((ui.render(events).getChildAt(0) as ViewGroup).childCount == 2)
                 check(button.performClick() && group.childCount == 1)
                 val states = ui.column()
                 val call = events[1]

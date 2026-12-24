@@ -156,18 +156,16 @@ internal class BrowserInput {
     var pending: BrowserCommand? = null
         private set
 
-    fun offer(command: BrowserCommand) {
+    fun offer(command: BrowserCommand): Boolean {
         val previous = pending
         pending = when {
             previous == null -> command
-            previous.kind != "scroll" -> when (command.kind) {
-                "viewport", "back", "forward", "reload", "open" -> command
-                else -> previous
-            }
+            previous.kind != "scroll" -> return false
             command.kind == "scroll" -> coalesceScroll(previous, command)
-            command.kind == "tap" -> previous
+            command.kind == "tap" -> return false
             else -> command
         }
+        return true
     }
 
     private fun coalesceScroll(previous: BrowserCommand, next: BrowserCommand): BrowserCommand? {
@@ -188,4 +186,20 @@ internal class BrowserInput {
     }
 
     fun take() = pending.also { pending = null }
+}
+
+internal class BrowserHistory {
+    var canBack = true
+        private set
+    var canForward = true
+        private set
+    fun applyFrame(json: org.json.JSONObject) {
+        canBack = json.optBoolean("canBack", canBack)
+        canForward = json.optBoolean("canForward", canForward)
+    }
+    fun permits(action: String) = when (action) {
+        "Back" -> canBack
+        "Forward" -> canForward
+        else -> true
+    }
 }

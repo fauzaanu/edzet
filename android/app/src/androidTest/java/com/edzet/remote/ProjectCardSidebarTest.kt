@@ -53,7 +53,7 @@ class ProjectCardSidebarTest {
                     sidebar = project.sidebar(reply)
                     val frame = column().apply {
                         setBackgroundColor(surface)
-                        addView(heading(false, true, false, {}, {}, {}, {}, caption(activity(now)!!, 11)))
+                        addView(heading(false, true, false, {}, {}, {}, {}))
                         docs.forEachIndexed { index, doc ->
                             val row = FileRow()
                             row.bind(ProjectRow.File(doc), docs.getOrNull(index - 1)?.let { ProjectRow.File(it) },
