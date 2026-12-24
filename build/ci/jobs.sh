@@ -185,11 +185,25 @@ release)
     if [ -n "${GITHUB_REPOSITORY:-}" ]; then
         repo_flag="--repo=$GITHUB_REPOSITORY"
     fi
+    # Extract curated notes for this version from CHANGELOG.md when present;
+    # --generate-notes appends the GitHub PR list and Full Changelog link.
+    notes_file=$(mktemp)
+    trap 'rm -f "$notes_file"' EXIT
+    awk -v ver="${tag#v}" '
+        $0 ~ "^## " ver "([[:space:]]|$)" { in_section = 1; next }
+        in_section && /^## / { exit }
+        in_section { print }
+    ' CHANGELOG.md | sed '/./,$!d' >"$notes_file"
     # Drafted first, so the release is only public once every file is on it.
     (
         cd release
-        gh release create "$tag" ${repo_flag:+"$repo_flag"} --verify-tag --draft ${prerelease:+"$prerelease"} \
-            --title "Edzet ${tag#v}" --generate-notes "$@" SHA256SUMS.txt
+        if [ -s "$notes_file" ]; then
+            gh release create "$tag" ${repo_flag:+"$repo_flag"} --verify-tag --draft ${prerelease:+"$prerelease"} \
+                --title "Edzet ${tag#v}" --notes-file "$notes_file" --generate-notes "$@" SHA256SUMS.txt
+        else
+            gh release create "$tag" ${repo_flag:+"$repo_flag"} --verify-tag --draft ${prerelease:+"$prerelease"} \
+                --title "Edzet ${tag#v}" --generate-notes "$@" SHA256SUMS.txt
+        fi
     )
     gh release edit "$tag" ${repo_flag:+"$repo_flag"} --draft=false
     ;;
