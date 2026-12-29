@@ -97,6 +97,7 @@ export function widths(model: TableModel): number[] {
 }
 
 export function setWidth(model: TableModel, c: number, percent: number): TableModel {
+  if (!Number.isFinite(percent) || c < 0 || c >= model.align.length) return model
   const next = copy(model)
   const values = widths(model)
   values[c] = Math.min(95, Math.max(5, percent))

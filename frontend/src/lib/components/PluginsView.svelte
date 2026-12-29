@@ -115,7 +115,7 @@
     { id: 'tools', label: copy.tabTools, count: plugins.aiTools.length, hint: t('pluginToolsHint') },
   ] as const)
   const inviting = $derived(tab === 'installed' && !needle && installed.length <= 2)
-  const reloadable = $derived(plugins.list.some(plugin => plugin.enabled))
+  const reloadable = $derived(plugins.list.some(plugin => plugin.enabled) || !!studio.folder)
 
   onMount(() => {
     void plugins.sync()
@@ -234,6 +234,7 @@
   }
 
   function popoverKey(event: KeyboardEvent) {
+    if (trust) return
     if (event.key === 'Escape' && !event.isComposing) {
       // Escape closes only the popover, never the whole view.
       event.preventDefault()
@@ -254,6 +255,7 @@
   $effect(() => {
     if (!installOpen) return
     const outside = (event: PointerEvent) => {
+      if (trust) return
       const path = event.composedPath()
       if ((installForm && path.includes(installForm)) || (installTrigger && path.includes(installTrigger))) return
       closeInstall(false)
@@ -731,8 +733,8 @@
 
     <p class="trust"><ShieldAlert size={14} strokeWidth={1.75} aria-hidden="true" />Plugins run code and can access your documents. Enable only plugins you trust, including AI-built ones.</p>
 
-    {#if (error && failed !== 'install') || plugins.listError}
-      <p class="alert" role="alert" dir="auto">{error && failed !== 'install' ? error : plugins.listError}</p>
+    {#if (error && !(installOpen && failed === 'install')) || plugins.listError}
+      <p class="alert" role="alert" dir="auto">{error && !(installOpen && failed === 'install') ? error : plugins.listError}</p>
     {/if}
 
     <div id={titleId + '-panel'} class="panel" role="tabpanel" aria-labelledby={titleId + '-tab-' + tab}>

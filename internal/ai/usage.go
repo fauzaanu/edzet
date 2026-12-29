@@ -116,13 +116,26 @@ func (r *Runner) usageHarnesses() []Harness {
 // last rate_limit_event Claude Code streamed during an Edzet run. A reading
 // is reused for usageTTL and callers that overlap share one set of probes.
 func (r *Runner) Usage(ctx context.Context) ([]HarnessUsage, error) {
+	return r.usageSnapshot(ctx, false)
+}
+
+// RefreshUsage bypasses the usageTTL cache and starts a fresh set of probes,
+// replacing the cached reading when it completes.
+func (r *Runner) RefreshUsage(ctx context.Context) ([]HarnessUsage, error) {
+	return r.usageSnapshot(ctx, true)
+}
+
+func (r *Runner) usageSnapshot(ctx context.Context, force bool) ([]HarnessUsage, error) {
 	r.usageMu.Lock()
-	if r.usageCached != nil && time.Since(r.usageAt) < usageTTL {
+	if !force && r.usageCached != nil && time.Since(r.usageAt) < usageTTL {
 		usage := cloneUsage(r.usageCached)
 		r.usageMu.Unlock()
 		return usage, nil
 	}
-	flight := r.usageFlight
+	var flight *usageFlight
+	if !force {
+		flight = r.usageFlight
+	}
 	if flight == nil {
 		flight = &usageFlight{done: make(chan struct{})}
 		r.usageFlight = flight

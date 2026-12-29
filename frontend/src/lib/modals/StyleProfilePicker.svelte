@@ -4,6 +4,7 @@
   import { sameLayout } from '../editor/history'
   import { builtinProfile, type StyleProfile } from '../docmodel'
   import { captureProfile, isProfile, readProfiles, storeProfiles } from '../editor/styleProfiles'
+  import { hasAnyStyleOverrides, hasStyleOverrides } from '../editor/pageStylePatch'
 
   type Raw = Record<string, unknown>
   let { value, profile, defaults, styles, onPatchLayout }: {
@@ -21,7 +22,7 @@
   let nameField = $state<HTMLInputElement>()
   let error = $state('')
   let pending = $state('')
-  const edited = $derived(Object.keys(defaults).length > 0 || Object.keys(styles).length > 0)
+  const edited = $derived(hasStyleOverrides(defaults) || hasAnyStyleOverrides(styles))
   const saved = $derived(library.find(entry => entry.id === profile.id))
   const embedded = $derived(isProfile(value) && (!saved || !sameLayout(saved, value)))
   const selected = $derived(!value ? '' : embedded ? 'document' : profile.id)

@@ -10,6 +10,7 @@
     Layers,
     Lock,
     LockOpen,
+    PenTool,
     Pencil,
     Presentation,
     Search,
@@ -68,6 +69,7 @@
 
   function objectTypeLabel(obj: CanvasObject): string {
     if (obj.type === 'card') {
+      if (obj.cardKind === 'design') return 'Design'
       if (obj.cardKind === 'presentation') return 'Slides'
       if (obj.cardKind === 'spreadsheet') {
         return obj.target?.mode === 'chart' || obj.target?.chartId ? 'Chart' : 'Sheet'
@@ -207,7 +209,9 @@
                 {:else if obj.type === 'connector'}
                   <ArrowUpRight size={14} strokeWidth={1.75} />
                 {:else if obj.type === 'card'}
-                  {#if obj.cardKind === 'presentation'}
+                  {#if obj.cardKind === 'design'}
+                    <PenTool size={14} strokeWidth={1.75} />
+                  {:else if obj.cardKind === 'presentation'}
                     <Presentation size={14} strokeWidth={1.75} />
                   {:else if obj.cardKind === 'spreadsheet'}
                     <Table2 size={14} strokeWidth={1.75} />

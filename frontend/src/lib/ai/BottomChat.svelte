@@ -278,6 +278,7 @@
   let checkpointError = $state('')
 
   onMount(() => {
+    skillsManager.start()
     const disconnectThreads = chatThreads.connect(next => {
       if (next.projectId !== scope.projectId) return
       historyOpen = false
@@ -734,6 +735,7 @@
           if (!stillCurrent()) return
         }
       }
+      if (!skillsManager.loaded) await skillsManager.refresh()
       if (!stillCurrent() || threadId !== originalThread || chatThreads.starting[threadId]) return
       const text = draft.text.trim()
       const contexts = $state.snapshot(draft.contexts ?? [])

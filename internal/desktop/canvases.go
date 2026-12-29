@@ -18,15 +18,28 @@ type CanvasService struct {
 	workspace *app.Workspace
 	exports   *app.Exports
 	choose    app.SaveDialog
+	saved     *ExportService
 }
 
-func NewCanvasService(gate *CoreGate, workspace *app.Workspace, exports *app.Exports, choose app.SaveDialog) *CanvasService {
+func NewCanvasService(gate *CoreGate, workspace *app.Workspace, exports *app.Exports, choose app.SaveDialog, saved ...*ExportService) *CanvasService {
+	var exp *ExportService
+	if len(saved) > 0 {
+		exp = saved[0]
+	}
 	return &CanvasService{
 		core:      core{gate},
 		workspace: workspace,
 		exports:   exports,
 		choose:    choose,
+		saved:     exp,
 	}
+}
+
+func (s *CanvasService) rememberExport(result model.ExportResult, err error) (model.ExportResult, error) {
+	if s.saved != nil {
+		return s.saved.remember(result, err)
+	}
+	return result, err
 }
 
 func (s *CanvasService) CreateCanvas(ctx context.Context, projectID string, folderID *string, title string) (app.CanvasDocument, error) {
@@ -110,7 +123,7 @@ func (s *CanvasService) ExportJSONCanvasFile(ctx context.Context, id string, acc
 	if title == "" {
 		title = "canvas"
 	}
-	return s.exports.SaveCustom(title+".canvas", []byte(raw), s.choose)
+	return s.rememberExport(s.exports.SaveCustom(title+".canvas", []byte(raw), s.choose))
 }
 
 var pngMagicHeader = []byte{0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A}
@@ -168,7 +181,7 @@ func (s *CanvasService) ExportCanvasImageFile(ctx context.Context, title string,
 	}
 
 	filename := canvas.SanitizeExportFilename(title, ext)
-	return s.exports.SaveCustomMax(filename, raw, canvas.MaxExportImageBytes, s.choose)
+	return s.rememberExport(s.exports.SaveCustomMax(filename, raw, canvas.MaxExportImageBytes, s.choose))
 }
 
 // ExportCanvasPDFFile wraps a rendered JPEG canvas snapshot in a single-page
@@ -187,5 +200,5 @@ func (s *CanvasService) ExportCanvasPDFFile(ctx context.Context, title string, j
 	}
 	filename := canvas.SanitizeExportFilename(title, ".pdf")
 	// PDF overhead is ~1 KiB over the JPEG stream; allow a tiny margin above MaxExportImageBytes.
-	return s.exports.SaveCustomMax(filename, pdfBytes, canvas.MaxExportImageBytes+(64<<10), s.choose)
+	return s.rememberExport(s.exports.SaveCustomMax(filename, pdfBytes, canvas.MaxExportImageBytes+(64<<10), s.choose))
 }

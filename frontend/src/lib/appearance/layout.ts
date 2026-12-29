@@ -30,6 +30,16 @@ export function pluginWidthControl(id: string) {
   return length(pluginWidthId(id), 'Left dock width · ' + name, 264, minPanelWidth, maxPanelWidth)
 }
 
+export function builtinDockWidthId(id: 'outline' | 'dictionary') {
+  return `plugin-dock-${id}-width`
+}
+
+export function builtinDockWidthControl(id: 'outline' | 'dictionary') {
+  return id === 'outline'
+    ? length(builtinDockWidthId('outline'), 'Left docked outline width', 224, minPanelWidth, maxPanelWidth)
+    : length(builtinDockWidthId('dictionary'), 'Left docked dictionary width', 296, minPanelWidth, maxPanelWidth)
+}
+
 // Store preferred sizes. A narrow workspace may temporarily fit them to the
 // available space without overwriting the user's choices.
 export const layoutControls = [
@@ -43,8 +53,6 @@ export const layoutControls = [
   length('document-padding-top', 'Plain document top padding', 72, 0, 200),
   length('document-padding-bottom', 'Plain document bottom padding', 96, 0, 240),
   length('rail-width', 'Right icon rail width', 40, 32, 96),
-  length('outline-width', 'Left docked outline width', 224, minPanelWidth, maxPanelWidth),
-  length('dictionary-width', 'Left docked dictionary width', 296, minPanelWidth, maxPanelWidth),
   length('browser-width', 'Browser side pane width', DEFAULT_SIDE_PANE_WIDTH, MIN_SIDE_PANE_WIDTH, MAX_SIDE_PANE_WIDTH),
   length('notes-width', 'Browser notes width', DEFAULT_COMMENTS_PANEL_WIDTH, MIN_COMMENTS_PANEL_WIDTH, MAX_COMMENTS_PANEL_WIDTH),
 ]
@@ -65,7 +73,12 @@ export function legacyLayoutValues(): Record<string, number> {
     const stored = JSON.parse(localStorage.getItem('edzet.workspace-layout') ?? 'null')
     if (stored?.version === 1 && Array.isArray(stored.active)) {
       for (const dock of stored.active) {
-        if (['files', 'outline', 'dictionary'].includes(dock?.id)) read(dock.id + '-width', dock.width)
+        if (dock?.id === 'files') read('files-width', dock.width)
+        else if (dock?.id === 'outline') {
+          read('outline-width', dock.width, length('outline-width', 'Left docked outline width', 224, minPanelWidth, maxPanelWidth))
+        } else if (dock?.id === 'dictionary') {
+          read('dictionary-width', dock.width, length('dictionary-width', 'Left docked dictionary width', 296, minPanelWidth, maxPanelWidth))
+        }
         if (typeof dock?.id === 'string' && /^plugin:[a-z0-9_-]{1,64}:[a-z0-9_-]{1,64}$/.test(dock.id)) {
           // The plugin may not be enabled until a later session.
           const control = pluginWidthControl(dock.id)

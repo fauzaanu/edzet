@@ -34,7 +34,10 @@
     if (projectId) void studio.ensureTemplates(projectId)
   })
 
+  const isReadOnlyTemplate = (template: Template) => template.id.startsWith('plugin:')
+
   function edit(template: Template) {
+    if (isReadOnlyTemplate(template)) return
     editing = template
     name = template.name
     body = template.content?.body ?? ''
@@ -42,13 +45,19 @@
   }
 
   function askDelete(template: Template, anchor?: DeleteAnchor) {
+    if (isReadOnlyTemplate(template)) return
     editError = ''
     pending = { template, anchor }
   }
 
   function templateMenu(event: MouseEvent, template: Template) {
+    const useItem = { label: 'Use template', icon: FilePlus, disabled: busy || studio.switching, run: () => create(template) }
+    if (isReadOnlyTemplate(template)) {
+      contextMenu.open(event, [useItem])
+      return
+    }
     contextMenu.open(event, [
-      { label: 'Use template', icon: FilePlus, disabled: busy || studio.switching, run: () => create(template) },
+      useItem,
       { label: 'Edit', icon: Pencil, disabled: busy, run: () => edit(template) },
       'divider',
       { label: t('delete'), icon: Trash2, danger: true, disabled: busy, run: anchor => askDelete(template, anchor) },
@@ -128,7 +137,7 @@
     onpick={item => void create(item.template)} onmenu={(event, item) => { if (item.template) templateMenu(event, item.template) }}>
     {#snippet actions(item)}
       {@const template = item.template}
-      {#if template}
+      {#if template && !isReadOnlyTemplate(template)}
         <button type="button" disabled={busy} title="Edit template"
           aria-label={'Edit template · ' + template.name} onclick={() => edit(template)}><Pencil size={13} strokeWidth={1.75} /></button>
         {#if layout === 'grid'}

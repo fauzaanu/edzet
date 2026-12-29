@@ -58,6 +58,18 @@ export function PickChatAttachments(): $CancellablePromise<ai$0.ChatAttachment[]
     return $Call.ByID(1207200084);
 }
 
+export function RefreshHarnesses(): $CancellablePromise<ai$0.Harness[] | null> {
+    return $Call.ByID(43503512);
+}
+
+export function RefreshModels(harness: string): $CancellablePromise<ai$0.Model[] | null> {
+    return $Call.ByID(1819012570, harness);
+}
+
+export function RefreshUsage(): $CancellablePromise<ai$0.HarnessUsage[] | null> {
+    return $Call.ByID(3336032871);
+}
+
 export function RunScheduleNow(id: string): $CancellablePromise<string> {
     return $Call.ByID(1895426853, id);
 }

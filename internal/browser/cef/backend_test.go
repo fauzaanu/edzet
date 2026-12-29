@@ -782,3 +782,72 @@ func TestBackendPropagatesInstanceTokenAndEngine(t *testing.T) {
 		t.Fatalf("expected TabEventError to carry renderer_terminated diagnostic, got %+v", events)
 	}
 }
+
+func TestFindInPageTracksQueryAndClearsStaleResult(t *testing.T) {
+	dir := t.TempDir()
+	fakeFramework := filepath.Join(dir, "libcef.fake")
+	if err := os.WriteFile(fakeFramework, []byte("cef"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	loader := newFakeLiveLoader()
+	be := NewBackend(BackendOptions{
+		Loader:              loader,
+		GOOS:                "darwin",
+		GOARCH:              "arm64",
+		SkipAppProtocolHook: true,
+	})
+	if err := be.Init(context.Background(), browser.BackendConfig{
+		EngineID:      browser.EngineChromium,
+		RuntimeDir:    dir,
+		FrameworkPath: fakeFramework,
+		HelperPath:    filepath.Join(dir, "helper"),
+		ProfilesRoot:  filepath.Join(dir, "profiles"),
+	}); err != nil {
+		t.Fatalf("Init: %v", err)
+	}
+	defer be.Shutdown(context.Background())
+
+	if _, err := be.OpenTab(context.Background(), browser.OpenTabRequest{
+		TabID:      "t-find",
+		ProfileDir: filepath.Join(dir, "profiles", "default"),
+		URL:        "https://example.com",
+	}); err != nil {
+		t.Fatalf("OpenTab: %v", err)
+	}
+
+	// First search sets LastFindQuery and starts fresh.
+	res, err := be.FindInPage(context.Background(), "t-find", "alpha", true, false)
+	if err != nil {
+		t.Fatalf("FindInPage(alpha): %v", err)
+	}
+	if got := be.LastFindQuery("t-find"); got != "alpha" {
+		t.Fatalf("LastFindQuery = %q, want alpha", got)
+	}
+	if res.Count != 0 || res.Final {
+		t.Fatalf("expected initial pending FindResult{Count:0,Final:false}, got %+v", res)
+	}
+
+	// Async CEF callback populates lastFindResult.
+	loader.cb.OnFindResult("t-find", 4, 2, true)
+
+	// New query clears stale lastFindResult instead of returning previous count.
+	res2, err := be.FindInPage(context.Background(), "t-find", "beta", true, false)
+	if err != nil {
+		t.Fatalf("FindInPage(beta): %v", err)
+	}
+	if got := be.LastFindQuery("t-find"); got != "beta" {
+		t.Fatalf("LastFindQuery = %q, want beta", got)
+	}
+	if res2.Count != 0 || res2.ActiveMatch != 0 || res2.Final {
+		t.Fatalf("expected stale result cleared for new query, got %+v", res2)
+	}
+
+	// Empty query stops find and clears LastFindQuery.
+	res3, err := be.FindInPage(context.Background(), "t-find", "", true, false)
+	if err != nil {
+		t.Fatalf("FindInPage(empty): %v", err)
+	}
+	if got := be.LastFindQuery("t-find"); got != "" || !res3.Final {
+		t.Fatalf("expected cleared query and final result, got query=%q res=%+v", got, res3)
+	}
+}

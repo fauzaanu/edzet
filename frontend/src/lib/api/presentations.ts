@@ -1,10 +1,10 @@
 import { ExportService, PresentationService, WorkspaceService } from '../../../bindings/edzet/internal/desktop'
 import { ExportFormat, type Document, type MediaItem } from '../../../bindings/edzet/internal/model'
-import { encodeMediaPath, localMarkdownMedia, mediaKind, readMediaBase64, type MediaKind } from '../media'
+import { encodeMediaPath, mediaKind, readMediaBase64, type MediaKind } from '../media'
 import type { CheckReport } from '../presentations/check'
 import { builtInCoreThemes, syncThemeV1, type Deck, type LayoutDef, type Theme } from '../presentations/deck'
 import { builtInLayouts } from '../presentations/layout'
-import { printDocument, type PrintOptions } from '../presentations/render'
+import { buildPrintLayout, type PrintOptions } from '../presentations/render'
 
 export interface DeckThemeEntry {
   id: string
@@ -142,24 +142,7 @@ export async function pickMedia(kind: MediaKind) {
  * URIs because the print renderer cannot reach the app's media route.
  */
 export async function printLayout(deck: Deck, title: string, options: PrintOptions) {
-  const sources = new Set<string>()
-  for (const slide of deck.slides) for (const el of slide.elements) if (el.type === 'image' && el.src) sources.add(el.src)
-  const inline = new Map<string, string>()
-  await Promise.all([...sources].map(async src => {
-    const url = localMarkdownMedia(src)?.url
-    if (!url) return
-    try {
-      const blob = await (await fetch(url)).blob()
-      if (blob.size > 8 << 20) return
-      inline.set(src, await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader()
-        reader.onload = () => resolve(String(reader.result))
-        reader.onerror = () => reject(reader.error)
-        reader.readAsDataURL(blob)
-      }))
-    } catch { /* A missing image prints as its label. */ }
-  }))
-  return printDocument(deck, title, { ...options, mediaURL: src => inline.get(src) })
+  return buildPrintLayout(deck, title, options)
 }
 
 export const printSlides = (markup: string) => PresentationService.PrintSlides(markup)

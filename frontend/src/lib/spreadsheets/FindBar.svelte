@@ -4,7 +4,7 @@
   import { focusUnlessInChat } from '../ai/chatFocus'
   import type { SheetController } from './controller.svelte'
   import { cellRef } from './refs'
-  import { findAll, replaceAll, type Match } from './workbook'
+  import { findAll, patchChangedCellCount, replaceAll, type Match } from './workbook'
 
   let { ctl, onclose }: { ctl: SheetController; onclose: () => void } = $props()
 
@@ -21,12 +21,21 @@
     void ctl.revision
     return findAll(ctl.wb, query, options, (sheet, cell) => ctl.display(cell, sheet))
   })
+  const activeIndex = $derived(matches.length ? Math.max(0, Math.min(index, matches.length - 1)) : 0)
+
+  $effect(() => {
+    if (matches.length === 0) {
+      if (index !== 0) index = 0
+    } else if (index >= matches.length) {
+      index = matches.length - 1
+    }
+  })
 
   onMount(() => { focusUnlessInChat(field) })
 
   function go(step: number) {
     if (!matches.length) return
-    index = (index + step + matches.length) % matches.length
+    index = (activeIndex + step + matches.length) % matches.length
     show(matches[index])
   }
 
@@ -36,17 +45,29 @@
   }
 
   function replaceOne() {
-    const match = matches[index]
-    if (!match || ctl.locked) return
+    if (!matches.length || ctl.locked) return
+    const targetIdx = activeIndex
+    const match = matches[targetIdx]
+    if (!match) return
     const changed = ctl.commit(replaceAll(ctl.wb, query, replacement, options, [match]))
+    if (changed) {
+      if (matches.length > 0) {
+        index = Math.min(targetIdx, matches.length - 1)
+        show(matches[index])
+      } else {
+        index = 0
+      }
+    }
     message = changed ? 'Replaced ' + cellRef(match.cell) : 'Formulas are not replaced'
   }
 
   function replaceEvery() {
     if (!matches.length || ctl.locked) return
     const count = matches.length
-    const changed = ctl.commit(replaceAll(ctl.wb, query, replacement, options, matches))
-    message = changed ? `Replaced in ${count - matches.length} of ${count} cells` : 'Nothing replaced; formulas are left as they are'
+    const patch = replaceAll(ctl.wb, query, replacement, options, matches)
+    const replaced = patchChangedCellCount(patch)
+    const changed = ctl.commit(patch)
+    message = changed ? `Replaced in ${replaced} of ${count} cells` : 'Nothing replaced; formulas are left as they are'
   }
 </script>
 

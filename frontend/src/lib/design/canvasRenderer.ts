@@ -33,6 +33,37 @@ export async function renderDesignImage(
   }
 }
 
+const pendingCanvasRenders = new WeakMap<HTMLCanvasElement, Promise<unknown>>()
+
+export function trackCanvasRender(canvas: HTMLCanvasElement, promise: Promise<unknown>): void {
+  canvas.dataset.designRenderState = 'pending'
+  const settled = promise.then(
+    () => {
+      if (pendingCanvasRenders.get(canvas) === settled) {
+        canvas.dataset.designRenderState = 'ready'
+      }
+    },
+    () => {
+      if (pendingCanvasRenders.get(canvas) === settled) {
+        canvas.dataset.designRenderState = 'error'
+      }
+    },
+  )
+  pendingCanvasRenders.set(canvas, settled)
+}
+
+export async function waitForDesignCanvases(root: ParentNode, timeoutMs = 2500): Promise<void> {
+  const canvases = Array.from(root.querySelectorAll<HTMLCanvasElement>('canvas[data-design-card-canvas]'))
+  const pending = canvases
+    .map((c) => pendingCanvasRenders.get(c))
+    .filter((p): p is Promise<unknown> => Boolean(p))
+  if (pending.length === 0) return
+  await Promise.race([
+    Promise.allSettled(pending),
+    new Promise<void>((resolve) => setTimeout(resolve, timeoutMs)),
+  ])
+}
+
 export class CanvasRenderer {
   private images = new Map<string, Promise<HTMLImageElement>>()
   private generation = 0

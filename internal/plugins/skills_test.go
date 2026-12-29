@@ -117,3 +117,128 @@ func TestInstalledPluginSkills(t *testing.T) {
 		t.Fatalf("symlinked skills folder = %+v, %v", plugin, err)
 	}
 }
+
+func TestVaultPluginLifecycleAndSkills(t *testing.T) {
+	write := func(base, name, content string) {
+		t.Helper()
+		path := filepath.Join(base, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	dataDir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	vault, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	manager := NewManager(dataDir, nil)
+	manager.SetActiveVault(vault)
+
+	// Add a vault-scoped plugin AFTER SetActiveVault — Reload("") and List() must discover it.
+	vpDir := filepath.Join(vault, vaultConfigDir, vaultPluginsDir, "vault-skill-pack")
+	write(vpDir, ManifestName, `{"id":"vault-skill-pack","name":"Vault Pack","version":"1.0.0"}`)
+	write(vpDir, "index.js", "export function activate() {}")
+	write(vpDir, "skills/vault-guide/SKILL.md", "---\nname: vault-guide\ndescription: Vault guide\n---\n")
+
+	if err := manager.Reload(""); err != nil {
+		t.Fatalf("Reload(\"\"): %v", err)
+	}
+	list, err := manager.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var found *Plugin
+	for i := range list {
+		if list[i].ID == "vault-skill-pack" {
+			found = &list[i]
+			break
+		}
+	}
+	if found == nil || found.VaultScope != ScopeVault {
+		t.Fatalf("vault plugin not discovered after Reload(\"\"): %+v", found)
+	}
+
+	// Vault plugins start disabled, so their skills are hidden until enabled.
+	if got := manager.PluginSkills(); slices.ContainsFunc(got, func(s PluginSkill) bool { return s.Name == "vault-guide" }) {
+		t.Fatalf("disabled vault plugin exposed skill: %+v", got)
+	}
+
+	// Enable the vault plugin: PluginSkills must now include its skill.
+	if _, err := manager.SetEnabled("vault-skill-pack", true); err != nil {
+		t.Fatalf("SetEnabled vault plugin: %v", err)
+	}
+	if got := manager.PluginSkills(); !slices.ContainsFunc(got, func(s PluginSkill) bool {
+		return s.Name == "vault-guide" && s.Plugin == "vault-skill-pack"
+	}) {
+		t.Fatalf("enabled vault plugin skill missing: %+v", got)
+	}
+
+	// Reload(id) and Update(ctx, id) must succeed on vault-scoped plugins and re-read manifest.
+	before, err := manager.Get("vault-skill-pack")
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(vpDir, ManifestName, `{"id":"vault-skill-pack","name":"Vault Pack Updated","version":"1.1.0"}`)
+	if err := manager.Reload("vault-skill-pack"); err != nil {
+		t.Fatalf("Reload(vault-skill-pack): %v", err)
+	}
+	afterReload, err := manager.Get("vault-skill-pack")
+	if err != nil || afterReload.Revision <= before.Revision || afterReload.Version != "1.1.0" {
+		t.Fatalf("after Reload(id): %+v (err=%v)", afterReload, err)
+	}
+	write(vpDir, ManifestName, `{"id":"vault-skill-pack","name":"Vault Pack v2","version":"2.0.0"}`)
+	updated, err := manager.Update(t.Context(), "vault-skill-pack")
+	if err != nil || updated.Revision <= afterReload.Revision || updated.Version != "2.0.0" {
+		t.Fatalf("Update(vault-skill-pack): %+v, %v", updated, err)
+	}
+
+	// Removing the vault plugin folder is picked up by Reload("") / List().
+	if err := os.RemoveAll(vpDir); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.Reload(""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := manager.Get("vault-skill-pack"); err == nil {
+		t.Fatal("removed vault plugin still returned by Get")
+	}
+
+	// Per-vault override on a globally disabled installed plugin must expose its skills.
+	globalFolder := t.TempDir()
+	write(globalFolder, ManifestName, `{"id":"global-pack","name":"Global Pack"}`)
+	write(globalFolder, "index.js", "export function activate() {}")
+	write(globalFolder, "skills/override-skill/SKILL.md", "---\nname: override-skill\ndescription: Override\n---\n")
+	if _, err := manager.AddLocal(globalFolder); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := manager.SetEnabled("global-pack", false); err != nil {
+		t.Fatal(err)
+	}
+	if got := manager.PluginSkills(); slices.ContainsFunc(got, func(s PluginSkill) bool { return s.Name == "override-skill" }) {
+		t.Fatalf("globally disabled plugin exposed skill: %+v", got)
+	}
+	on := true
+	if _, err := manager.SetVaultEnabled("global-pack", &on); err != nil {
+		t.Fatal(err)
+	}
+	if got := manager.PluginSkills(); !slices.ContainsFunc(got, func(s PluginSkill) bool {
+		return s.Name == "override-skill" && s.Plugin == "global-pack"
+	}) {
+		t.Fatalf("vault-enabled global plugin skill missing: %+v", got)
+	}
+	off := false
+	if _, err := manager.SetVaultEnabled("global-pack", &off); err != nil {
+		t.Fatal(err)
+	}
+	if got := manager.PluginSkills(); slices.ContainsFunc(got, func(s PluginSkill) bool { return s.Name == "override-skill" }) {
+		t.Fatalf("vault-disabled plugin still exposed skill: %+v", got)
+	}
+}

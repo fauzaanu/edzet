@@ -583,11 +583,14 @@
     closeModal()
   }
 
+  const normalizedManualUrl = $derived(manualUrl.trim() ? normalizeManualUrl(manualUrl) : '')
+  const manualUrlInvalid = $derived(manualUrl.trim().length > 0 && normalizedManualUrl.length === 0)
+
   const canConfirm = $derived.by(() => {
     if (activeTab === 'import' || capturingTab) return false
     if (activeTab === 'browser') {
       if (browserSubMode === 'tabs') return selectedBrowserTab !== null
-      if (browserSubMode === 'url') return manualUrl.trim().length > 0
+      if (browserSubMode === 'url') return normalizedManualUrl.length > 0
       return selectedDoc !== null
     }
     return selectedDoc !== null || selectedMedia !== null
@@ -809,9 +812,13 @@
               <input
                 type="url"
                 placeholder="https://example.com/article"
+                aria-invalid={manualUrlInvalid}
                 bind:value={manualUrl}
-                onkeydown={(e) => { if (e.key === 'Enter' && manualUrl.trim()) void handleConfirmInsert() }}
+                onkeydown={(e) => { if (e.key === 'Enter' && normalizedManualUrl) void handleConfirmInsert() }}
               />
+              {#if manualUrlInvalid}
+                <span class="field-error" role="alert">Enter a valid http:// or https:// URL.</span>
+              {/if}
             </label>
             <label class="field-label">
               <span>Title (optional)</span>
@@ -1548,6 +1555,12 @@
 
   .doc-row.selected .doc-icon {
     color: var(--accent);
+  }
+
+  .field-error {
+    color: var(--danger);
+    font-size: var(--fs-12);
+    line-height: 1.35;
   }
 
   .doc-title {

@@ -35,6 +35,27 @@ type lexEntry struct {
 	n    uint16
 }
 
+type fileStamp struct {
+	exists  bool
+	modTime int64
+	size    int64
+}
+
+func statFile(path string) (fileStamp, error) {
+	info, err := os.Stat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return fileStamp{exists: false}, nil
+	}
+	if err != nil {
+		return fileStamp{}, err
+	}
+	return fileStamp{
+		exists:  true,
+		modTime: info.ModTime().UnixNano(),
+		size:    info.Size(),
+	}, nil
+}
+
 // Manager owns the offline Radheef/Wiktionary SQLite index, custom personal and
 // vault glossaries, and Thaana orthography/spell-check operations.
 type Manager struct {
@@ -54,15 +75,18 @@ type Manager struct {
 
 	lexReady chan struct{}
 
-	mu       sync.RWMutex
-	wordSet  map[string]struct{}
-	normMap  map[string][]string
-	byLen    map[int][]lexEntry
-	skelMap  map[string][]lexEntry
-	runeSlab []rune
-	manifest packManifest
-	personal map[string]CustomWord
-	vaults   map[string]map[string]CustomWord
+	mu             sync.RWMutex
+	wordSet        map[string]struct{}
+	normMap        map[string][]string
+	byLen          map[int][]lexEntry
+	skelMap        map[string][]lexEntry
+	runeSlab       []rune
+	manifest       packManifest
+	personalLoaded bool
+	personalStamp  fileStamp
+	personal       map[string]CustomWord
+	vaults         map[string]map[string]CustomWord
+	vaultStamps    map[string]fileStamp
 
 	aiMu        sync.Mutex
 	completer   TextCompleter
@@ -112,6 +136,7 @@ func NewManager(appDataDir string, progress func(ProgressEvent)) (*Manager, erro
 		manifest:      packManifest{Packs: map[string]packRecord{}},
 		personal:      map[string]CustomWord{},
 		vaults:        map[string]map[string]CustomWord{},
+		vaultStamps:   map[string]fileStamp{},
 		aiRuns:        map[string]aiRunEntry{},
 		aiCachePath:   filepath.Join(dir, "ai-cache.json"),
 	}
@@ -303,6 +328,7 @@ func (m *Manager) recordPack(rec packRecord) error {
 // Status returns the installation state of all dictionary packs and custom word counts.
 func (m *Manager) Status(projectID string) Status {
 	m.waitLexiconReady()
+	_ = m.refreshPersonal()
 	m.mu.RLock()
 	packs := make(map[string]packRecord, len(m.manifest.Packs))
 	for k, v := range m.manifest.Packs {
@@ -376,25 +402,50 @@ func validateProjectID(projectID string) (string, error) {
 }
 
 func (m *Manager) loadPersonal() error {
-	data, err := os.ReadFile(m.personalPath)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
+	stamp, err := statFile(m.personalPath)
 	if err != nil {
 		return err
 	}
-	var list []CustomWord
-	if err := json.Unmarshal(data, &list); err != nil {
-		return err
-	}
-	m.mu.Lock()
-	for _, cw := range list {
-		if cw.Word != "" {
-			m.personal[cw.Word] = cw
+	loaded := map[string]CustomWord{}
+	if stamp.exists {
+		data, err := os.ReadFile(m.personalPath)
+		if err != nil {
+			if !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
+			stamp = fileStamp{exists: false}
+		} else {
+			var list []CustomWord
+			if err := json.Unmarshal(data, &list); err != nil {
+				return err
+			}
+			for _, cw := range list {
+				if cw.Word != "" {
+					loaded[cw.Word] = cw
+				}
+			}
 		}
 	}
+	m.mu.Lock()
+	m.personal = loaded
+	m.personalStamp = stamp
+	m.personalLoaded = true
 	m.mu.Unlock()
 	return nil
+}
+
+func (m *Manager) refreshPersonal() error {
+	stamp, err := statFile(m.personalPath)
+	if err != nil {
+		return err
+	}
+	m.mu.RLock()
+	unchanged := m.personalLoaded && m.personalStamp == stamp
+	m.mu.RUnlock()
+	if unchanged {
+		return nil
+	}
+	return m.loadPersonal()
 }
 
 func (m *Manager) getVaultWords(projectID string) (map[string]CustomWord, error) {
@@ -406,30 +457,43 @@ func (m *Manager) getVaultWords(projectID string) (map[string]CustomWord, error)
 		return nil, err
 	}
 
+	path := filepath.Join(m.vaultsDir, safeID+".json")
+	stamp, err := statFile(path)
+	if err != nil {
+		return nil, err
+	}
+
 	m.mu.RLock()
 	cached, ok := m.vaults[safeID]
+	sameStamp := ok && m.vaultStamps[safeID] == stamp
 	m.mu.RUnlock()
-	if ok {
+	if sameStamp {
 		return cached, nil
 	}
 
-	path := filepath.Join(m.vaultsDir, safeID+".json")
 	loaded := map[string]CustomWord{}
-	if data, err := os.ReadFile(path); err == nil {
-		var list []CustomWord
-		if jerr := json.Unmarshal(data, &list); jerr == nil {
-			for _, cw := range list {
-				if cw.Word != "" {
-					loaded[cw.Word] = cw
+	if stamp.exists {
+		if data, err := os.ReadFile(path); err == nil {
+			var list []CustomWord
+			if jerr := json.Unmarshal(data, &list); jerr == nil {
+				for _, cw := range list {
+					if cw.Word != "" {
+						loaded[cw.Word] = cw
+					}
 				}
+			} else if ok {
+				return cached, nil
 			}
+		} else if errors.Is(err, os.ErrNotExist) {
+			stamp = fileStamp{exists: false}
+		} else {
+			return nil, err
 		}
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return nil, err
 	}
 
 	m.mu.Lock()
 	m.vaults[safeID] = loaded
+	m.vaultStamps[safeID] = stamp
 	m.mu.Unlock()
 	return loaded, nil
 }
@@ -454,6 +518,7 @@ func (m *Manager) ListCustomWords(scope, projectID string) ([]CustomWord, error)
 	var src map[string]CustomWord
 	switch scope {
 	case ScopePersonal, "":
+		_ = m.refreshPersonal()
 		m.mu.RLock()
 		src = make(map[string]CustomWord, len(m.personal))
 		for k, v := range m.personal {
@@ -498,9 +563,16 @@ func (m *Manager) AddCustomWord(scope, projectID, word, definition, note string)
 	}
 	switch scope {
 	case ScopePersonal, "":
+		_ = m.refreshPersonal()
 		m.mu.Lock()
 		m.personal[word] = cw
 		err := saveCustomWordMap(m.personalPath, m.personal)
+		if err == nil {
+			if stamp, serr := statFile(m.personalPath); serr == nil {
+				m.personalStamp = stamp
+				m.personalLoaded = true
+			}
+		}
 		m.mu.Unlock()
 		return cw, err
 	case ScopeVault:
@@ -511,12 +583,18 @@ func (m *Manager) AddCustomWord(scope, projectID, word, definition, note string)
 		if _, err := m.getVaultWords(safeID); err != nil {
 			return CustomWord{}, err
 		}
+		path := filepath.Join(m.vaultsDir, safeID+".json")
 		m.mu.Lock()
 		if m.vaults[safeID] == nil {
 			m.vaults[safeID] = map[string]CustomWord{}
 		}
 		m.vaults[safeID][word] = cw
-		err = saveCustomWordMap(filepath.Join(m.vaultsDir, safeID+".json"), m.vaults[safeID])
+		err = saveCustomWordMap(path, m.vaults[safeID])
+		if err == nil {
+			if stamp, serr := statFile(path); serr == nil {
+				m.vaultStamps[safeID] = stamp
+			}
+		}
 		m.mu.Unlock()
 		return cw, err
 	default:
@@ -532,9 +610,16 @@ func (m *Manager) RemoveCustomWord(scope, projectID, word string) error {
 	}
 	switch scope {
 	case ScopePersonal, "":
+		_ = m.refreshPersonal()
 		m.mu.Lock()
 		delete(m.personal, word)
 		err := saveCustomWordMap(m.personalPath, m.personal)
+		if err == nil {
+			if stamp, serr := statFile(m.personalPath); serr == nil {
+				m.personalStamp = stamp
+				m.personalLoaded = true
+			}
+		}
 		m.mu.Unlock()
 		return err
 	case ScopeVault:
@@ -545,10 +630,16 @@ func (m *Manager) RemoveCustomWord(scope, projectID, word string) error {
 		if _, err := m.getVaultWords(safeID); err != nil {
 			return err
 		}
+		path := filepath.Join(m.vaultsDir, safeID+".json")
 		m.mu.Lock()
 		if m.vaults[safeID] != nil {
 			delete(m.vaults[safeID], word)
-			err = saveCustomWordMap(filepath.Join(m.vaultsDir, safeID+".json"), m.vaults[safeID])
+			err = saveCustomWordMap(path, m.vaults[safeID])
+			if err == nil {
+				if stamp, serr := statFile(path); serr == nil {
+					m.vaultStamps[safeID] = stamp
+				}
+			}
 		}
 		m.mu.Unlock()
 		return err
@@ -616,6 +707,7 @@ func (m *Manager) LookupWord(ctx context.Context, word, projectID string) (Looku
 		res.Issues = issues
 	}
 
+	_ = m.refreshPersonal()
 	vaultWords, _ := m.getVaultWords(projectID)
 	lemmas := CandidateLemmas(cleaned)
 
@@ -753,6 +845,7 @@ func (m *Manager) Search(ctx context.Context, query, projectID string, limit int
 	}
 
 	qLower := strings.ToLower(q)
+	_ = m.refreshPersonal()
 	vaultWords, _ := m.getVaultWords(projectID)
 
 	m.mu.RLock()
@@ -924,6 +1017,7 @@ func (m *Manager) CheckText(ctx context.Context, text, projectID string, opts Ch
 	}
 
 	if opts.CheckUnknownWords && dictReady && len(res.Issues) < maxIssues {
+		_ = m.refreshPersonal()
 		vaultWords, _ := m.getVaultWords(projectID)
 		knownCache := make(map[string]bool, min(len(words), 256))
 		fixCache := make(map[string][]Fix, 32)

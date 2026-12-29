@@ -297,6 +297,20 @@ export function applyMergeCompletion(
   return { text, caret: start + token.length }
 }
 
+const mergeConfigListeners = new Set<(documentId: string) => void>()
+
+/** Notifies open editors that a document's saved Mail Merge config changed. */
+export function notifyMergeConfigChanged(documentId: string): void {
+  if (!documentId) return
+  for (const listener of mergeConfigListeners) listener(documentId)
+}
+
+/** Subscribes to Mail Merge config updates for cache invalidation. */
+export function onMergeConfigChanged(listener: (documentId: string) => void): () => void {
+  mergeConfigListeners.add(listener)
+  return () => { mergeConfigListeners.delete(listener) }
+}
+
 const DRAFT_MERGE_CACHE_MAX = 4
 const draftMergeCache = new Map<string, MergeFieldInfo[]>()
 

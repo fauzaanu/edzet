@@ -973,6 +973,11 @@ export const browserApi: BrowserBridge = {
   syncBounds: rect => activeBridge.syncBounds(rect),
   setViewportVisible: visible => activeBridge.setViewportVisible(visible),
   captureViewportPreview: tabId => activeBridge.captureViewportPreview?.(tabId) ?? Promise.resolve(''),
+  saveTabSnapshotToVault: tabId => activeBridge.saveTabSnapshotToVault?.(tabId) ?? Promise.resolve(''),
+  saveTabScreenshotToVault: (tabId, options) =>
+    activeBridge.saveTabScreenshotToVault
+      ? activeBridge.saveTabScreenshotToVault(tabId, options)
+      : Promise.reject(new Error('saveTabScreenshotToVault is unavailable')),
   getAdBlockStatus: tabId => activeBridge.getAdBlockStatus(tabId),
   setAdBlockEnabled: enabled => activeBridge.setAdBlockEnabled(enabled),
   toggleAdBlockSite: hostOrUrl => activeBridge.toggleAdBlockSite(hostOrUrl),

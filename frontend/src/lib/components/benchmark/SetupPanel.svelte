@@ -20,6 +20,7 @@
 
   type Row = { entry: ModelEntry; key: string }
   let models = $state<Record<string, Row[]>>({})
+  let modelLoading = $state<Record<string, boolean>>({})
   let modelErrors = $state<Record<string, string>>({})
   /** Selected target keys (`harness|baseId`) mapped to the chosen Thinking Level. */
   let selected = $state<Record<string, ThinkingLevel>>({})
@@ -45,12 +46,16 @@
 
   $effect(() => {
     for (const harness of harnesses) {
-      if (!harness.available || models[harness.id]) continue
-      models[harness.id] = []
+      if (!harness.available || harness.id in models || modelLoading[harness.id] || modelErrors[harness.id]) continue
+      modelLoading[harness.id] = true
       ai.ListModels(harness.id).then(list => {
         models[harness.id] = benchmarkEntries(harness.id as HarnessId, list)
           .map(entry => ({ entry, key: rowKey(harness.id, entry.baseId) }))
-      }, cause => { modelErrors[harness.id] = errorMessage(cause) })
+      }, cause => {
+        modelErrors[harness.id] = errorMessage(cause)
+      }).finally(() => {
+        modelLoading[harness.id] = false
+      })
     }
   })
 
@@ -199,7 +204,8 @@
           <span class="harness-name">{harness.label}</span>
           {#if !harness.available}<span class="note">Unavailable</span>
           {:else if modelErrors[harness.id]}<span class="note error" title={modelErrors[harness.id]}>Models unavailable</span>
-          {:else if !rows.length}<span class="note">Loading models</span>{/if}
+          {:else if modelLoading[harness.id] || !(harness.id in models)}<span class="note">Loading models</span>
+          {:else if !rows.length}<span class="note">No models available</span>{/if}
         </label>
         {#if harness.available && rows.length}
           <ul class="models">

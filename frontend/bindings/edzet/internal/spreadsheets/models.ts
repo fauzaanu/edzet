@@ -520,6 +520,8 @@ export interface DashboardPanelResult {
     "refitModels": boolean;
     "refitApplied": boolean;
     "filteredSourceRows"?: number[] | null;
+    "brushField"?: string;
+    "brushValues"?: TypedFilterValue[] | null;
     "chart"?: ChartPreview | null;
     "analysis"?: AnalysisSummary | null;
     "scorecard"?: ScorecardResult | null;

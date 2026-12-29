@@ -163,7 +163,7 @@
       <span class="tt-sep" aria-hidden="true"></span>
       <button type="button" class="ghost labelled" title="Sort ascending" aria-label="Sort ascending" {disabled} onclick={() => ctl.sort(true)}><ArrowUpNarrowWide size={15} strokeWidth={1.75} /><span class="tt-label">Sort A–Z</span></button>
       <button type="button" class="ghost labelled" title="Sort descending" aria-label="Sort descending" {disabled} onclick={() => ctl.sort(false)}><ArrowDownWideNarrow size={15} strokeWidth={1.75} /><span class="tt-label">Sort Z–A</span></button>
-      <button type="button" class="ghost labelled" title="Filter rows" aria-label="Filter" aria-pressed={!!ctl.filters[ctl.sheetIndex]} onclick={() => ctl.toggleFilter()}><Funnel size={15} strokeWidth={1.75} /><span class="tt-label">Filter</span></button>
+      <button type="button" class="ghost labelled" title="Filter rows" aria-label="Filter" aria-pressed={!!ctl.filters[ctl.sheetIndex]} {disabled} onclick={() => ctl.toggleFilter()}><Funnel size={15} strokeWidth={1.75} /><span class="tt-label">Filter</span></button>
       <span class="tt-sep" aria-hidden="true"></span>
       <button type="button" class="ghost labelled" title="Data validation" aria-label="Data validation" {disabled} onclick={() => onrules('validation')}><ListChecks size={15} strokeWidth={1.75} /><span class="tt-label">Validation</span></button>
       <button type="button" class="ghost labelled" title="Conditional formatting" aria-label="Conditional formatting" {disabled} onclick={() => onrules('conditional')}><Columns3 size={15} strokeWidth={1.75} /><span class="tt-label">Conditional</span></button>

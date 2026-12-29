@@ -376,8 +376,12 @@ class ChatThreads {
   newChat(scope: ChatScope) {
     const state = this.scopeState(scope)
     state.loaded = state.loaded || !scope.projectId
-    // The new chat keeps the skills and sub-agent choices of the one before it.
-    state.draft = { ...this.settings(scope) }
+    // When leaving an active thread, carry its skills and sub-agent choices
+    // forward. For a brand-new draft, preserve only explicit user overrides so
+    // default skills are not prematurely frozen to [] before skills load.
+    if (this.activeThread(scope)) {
+      state.draft = { ...this.settings(scope) }
+    }
     const previous = state.activeThreadId
     state.activeThreadId = ''
     if (previous && isLocalThread(previous)) {

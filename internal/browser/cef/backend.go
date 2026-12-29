@@ -972,6 +972,11 @@ func (b *Backend) FindInPage(_ context.Context, tabID, query string, forward, ma
 	findNext := tab.lastFindQuery == query && tab.lastFindMatchCase == matchCase && query != ""
 	tab.lastFindQuery = query
 	tab.lastFindMatchCase = matchCase
+	if query == "" {
+		tab.lastFindResult = browser.FindResult{Final: true}
+	} else if !findNext {
+		tab.lastFindResult = browser.FindResult{}
+	}
 	lastRes := tab.lastFindResult
 	b.mu.Unlock()
 
@@ -985,9 +990,24 @@ func (b *Backend) FindInPage(_ context.Context, tabID, query string, forward, ma
 		if err := live.FindLiveTab(tabID, query, forward, matchCase, findNext); err != nil {
 			return browser.FindResult{}, err
 		}
+		b.mu.RLock()
+		if current, exists := b.tabs[tabID]; exists {
+			lastRes = current.lastFindResult
+		}
+		b.mu.RUnlock()
 		return lastRes, nil
 	}
 	return browser.FindResult{Final: true}, nil
+}
+
+// LastFindQuery returns the active in-page find query for tabID, if any.
+func (b *Backend) LastFindQuery(tabID string) string {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	if tab, ok := b.tabs[tabID]; ok {
+		return tab.lastFindQuery
+	}
+	return ""
 }
 
 // CDPProvider selects a transport once for this backend. System webviews

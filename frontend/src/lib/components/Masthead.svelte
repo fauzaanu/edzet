@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy, tick } from 'svelte'
+  import { onDestroy, tick, untrack } from 'svelte'
   import { t } from '../i18n.svelte'
   import { ChevronsLeft, ChevronsRight, Ellipsis, FileDown, FileCog, Globe, History, Gauge, LayoutTemplate, Settings, Smartphone, SmartphoneNfc, WifiOff, PanelLeftOpen, PanelRightOpen, Puzzle, Redo2, RotateCcw, Undo2 } from '@lucide/svelte'
   import { browserFeature } from '../browser/feature.svelte'
@@ -65,8 +65,8 @@
   const studioOpen = $derived(!!studioView)
   const active = $derived(textOpen && !studioOpen)
   const canvasOpen = $derived(canvas && !studioOpen)
-  // A deck has history and an outline too; a spreadsheet and canvas keep their own tools.
-  const documentShown = $derived((textOpen || deck) && !studioOpen)
+  // Outline applies to text documents; presentations/sheets/designs/canvases have their own structure.
+  const outlineShown = $derived(active)
   // History is available for the file in the editor.
   const titleShown = $derived((textOpen || deck || sheet || canvas || design) && !studioOpen && !!studio.document)
   const browserActive = $derived(browserFeature.enabled && browserFeature.workspaceTabOpen && !!browserStore.activeFile && !studioOpen)
@@ -75,8 +75,9 @@
   const toggleLabel = $derived(toolsExpanded ? 'Collapse workspace tools' : 'Expand workspace tools')
   const aiDocument = $derived(browserActive ? browserStore.activeFile?.id : (titleShown ? studio.document?.id : undefined))
   const working = $derived(!docked && aiDocument ? presence.workingFiles(studio.projectId).get(aiDocument) : undefined)
-  const writingLocked = $derived(active && presence.locking(editor.draft?.document.id).length > 0)
-  const editDisabled = $derived(editor.pagesView || studio.switching || editor.locked || writingLocked)
+  const aiLocked = $derived(titleShown && presence.locking(editor.draft?.document.id).length > 0)
+  const editDisabled = $derived(editor.pagesView || studio.switching || editor.locked || aiLocked)
+  const restoreDisabled = $derived(studio.switching || editor.locked || aiLocked)
   const fileTitle = $derived(studio.document?.title || (sheet ? 'Untitled spreadsheet' : design ? 'Untitled design' : canvas ? 'Untitled canvas' : t('untitled')))
 
   /** Reopens the collapsed Files sidebar and hands focus to its own collapse button. */
@@ -97,8 +98,24 @@
   let exporting = false
   let notice = $state('')
   let exportFailed = $state(false)
+  let exportError = $state('')
+  let historyError = $state('')
   let moreError = $state('')
   let noticeTimer: ReturnType<typeof setTimeout>
+
+  function loadExportOptions() {
+    exportError = ''
+    void exportOptions.load().catch(cause => {
+      exportError = errorMessage(cause) || 'Could not load export options.'
+    })
+  }
+
+  function loadHistoryOptions() {
+    historyError = ''
+    void historyOptions.load().catch(cause => {
+      historyError = errorMessage(cause) || 'Could not load history.'
+    })
+  }
 
   function loadMoreOptions() {
     moreError = ''
@@ -145,12 +162,17 @@
     }
     try { if (!el.matches(':popover-open')) el.showPopover() } catch { /* Detached or unsupported. */ }
     positionNotice()
-    const onMove = () => positionNotice()
+    if (browserFeature.enabled) untrack(() => browserStore.requestBoundsSync())
+    const onMove = () => {
+      positionNotice()
+      if (browserFeature.enabled) untrack(() => browserStore.requestBoundsSync())
+    }
     window.addEventListener('resize', onMove)
     window.addEventListener('scroll', onMove, true)
     return () => {
       window.removeEventListener('resize', onMove)
       window.removeEventListener('scroll', onMove, true)
+      if (browserFeature.enabled) untrack(() => browserStore.requestBoundsSync())
     }
   })
   // The popovers and version preview load on first use.
@@ -195,7 +217,7 @@
 
   async function restorePreview() {
     const target = previewTarget
-    if (!target || previewBusy || !previewReady || editDisabled) return
+    if (!target || previewBusy || !previewReady || restoreDisabled) return
     previewBusy = true
     previewError = ''
     try {
@@ -288,7 +310,7 @@
 {#snippet exportMenu(compact = false)}
   {#if active}
     <Popover label={t('export')} title={t('exportFormats')} triggerClass={compact ? 'icon ghost quick-export' : 'export-trigger'} disabled={studio.switching} width="16rem"
-      onopen={() => void exportOptions.load()}>
+      onopen={loadExportOptions}>
       {#snippet trigger()}<FileDown size={compact ? 16 : 14} strokeWidth={1.75} />{#if !compact}{t('export')}{:else if docked}<span class="action-label">{t('export')}</span>{/if}{/snippet}
       {#snippet children(close)}
         {#if exportOptions.component}
@@ -297,6 +319,13 @@
             onsaveasskill={() => saveAsSkill(close)}
             showMailMerge={active && !deck && !sheet && !!onmailmerge}
             onmailmerge={onmailmerge ? () => void openMailMerge(close) : undefined} />
+        {:else if exportError}
+          <div class="more-load-error" role="alert">
+            <span>{exportError}</span>
+            <button type="button" class="ghost sm" onclick={loadExportOptions}>Retry</button>
+          </div>
+        {:else}
+          <p class="popover-empty" role="status">Loading…</p>
         {/if}
       {/snippet}
     </Popover>
@@ -311,11 +340,20 @@
 {#snippet historyMenu(inRail = false)}
   {#if titleShown}
     {#key studio.document?.id}
-      <Popover label={t('history')} triggerClass="icon ghost quick-history" disabled={studio.switching || writingLocked} width="23.5rem"
-        onopen={() => void historyOptions.load()}>
+      <Popover label={t('history')} triggerClass="icon ghost quick-history" disabled={studio.switching || aiLocked} width="23.5rem"
+        onopen={loadHistoryOptions}>
         {#snippet trigger()}<History size={16} strokeWidth={1.75} />{#if inRail}<span class="action-label">History</span>{/if}{/snippet}
         {#snippet children(close)}
-          {#if historyOptions.component}<historyOptions.component onclose={close} />{/if}
+          {#if historyOptions.component}
+            <historyOptions.component onclose={close} />
+          {:else if historyError}
+            <div class="more-load-error" role="alert">
+              <span>{historyError}</span>
+              <button type="button" class="ghost sm" onclick={loadHistoryOptions}>Retry</button>
+            </div>
+          {:else}
+            <p class="popover-empty" role="status">{t('loadingHistory')}</p>
+          {/if}
         {/snippet}
       </Popover>
     {/key}
@@ -459,7 +497,7 @@
             <hr class="popover-divider" />
           {/if}
           {#if moreOptions.component}
-            <moreOptions.component outline={documentShown} onclose={close} onselect={panel => {
+            <moreOptions.component outline={outlineShown} onclose={close} onselect={panel => {
               close()
               onopen(panel)
             }} />
@@ -473,7 +511,7 @@
       </Popover>
     </div>
   </nav>
-  <div class="export-notice" class:error={exportFailed} bind:this={noticeEl} popover="manual" dir="auto" role={exportFailed ? 'alert' : 'status'}>{notice}</div>
+  <div class="export-notice" class:error={exportFailed} bind:this={noticeEl} data-browser-cutout={notice ? '8' : undefined} popover="manual" dir="auto" role={exportFailed ? 'alert' : 'status'}>{notice}</div>
 </header>
 
 {#if previewTarget}
@@ -500,7 +538,7 @@
 
 {#snippet previewFooter()}
   <button type="button" disabled={previewBusy} onclick={closePreview}>{t('cancel')}</button>
-  <button class="primary" type="button" disabled={previewBusy || !previewReady || !snapshotPreview.component || editDisabled}
+  <button class="primary" type="button" disabled={previewBusy || !previewReady || !snapshotPreview.component || restoreDisabled}
     onclick={() => void restorePreview()}>
     <RotateCcw size={14} strokeWidth={1.75} /> {restoreLabel}
   </button>

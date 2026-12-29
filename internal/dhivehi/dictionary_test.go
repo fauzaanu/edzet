@@ -6,6 +6,8 @@ import (
 	"encoding/hex"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -274,5 +276,61 @@ func TestDownloadRadheefAndWiktionary(t *testing.T) {
 	masRes, err := mgr.LookupWord(ctx, "މަސް", "")
 	if err != nil || !masRes.Found || masRes.Entries[0].POS != "ނަން" {
 		t.Fatalf("LookupWord(މަސް) = %+v, err=%v", masRes, err)
+	}
+}
+
+func TestCustomWordsReloadOnExternalDiskChange(t *testing.T) {
+	ctx := context.Background()
+	appData := t.TempDir()
+	mgr, err := NewManager(appData, nil)
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	defer mgr.Close()
+
+	// Seed caches by querying before external edits.
+	if list, err := mgr.ListCustomWords(ScopePersonal, ""); err != nil || len(list) != 0 {
+		t.Fatalf("initial personal list = %+v, err=%v", list, err)
+	}
+	if list, err := mgr.ListCustomWords(ScopeVault, "proj-sync"); err != nil || len(list) != 0 {
+		t.Fatalf("initial vault list = %+v, err=%v", list, err)
+	}
+
+	// Simulate an external process writing personal.json and vaults/proj-sync.json.
+	personalJSON := `[{"word":"އެޑްޒެޓް","definition":"ލިޔާ އެޕް","note":"sync"}]`
+	if err := os.WriteFile(mgr.personalPath, []byte(personalJSON), 0o600); err != nil {
+		t.Fatalf("write personal.json: %v", err)
+	}
+	vaultPath := filepath.Join(mgr.vaultsDir, "proj-sync.json")
+	vaultJSON := `[{"word":"ޚާއްޞަ","definition":"vault sync","note":""}]`
+	if err := os.WriteFile(vaultPath, []byte(vaultJSON), 0o600); err != nil {
+		t.Fatalf("write vault json: %v", err)
+	}
+
+	pRes, err := mgr.LookupWord(ctx, "އެޑްޒެޓް", "proj-sync")
+	if err != nil || !pRes.Found || !pRes.InPersonalDict {
+		t.Fatalf("expected personal word reloaded from disk, got %+v, err=%v", pRes, err)
+	}
+	vRes, err := mgr.LookupWord(ctx, "ޚާއްޞަ", "proj-sync")
+	if err != nil || !vRes.Found || !vRes.InVaultGlossary {
+		t.Fatalf("expected vault word reloaded from disk, got %+v, err=%v", vRes, err)
+	}
+	st := mgr.Status("proj-sync")
+	if st.PersonalWordCount != 1 || st.VaultWordCount != 1 {
+		t.Fatalf("expected status counts 1/1 after reload, got %+v", st)
+	}
+
+	// External deletion should also invalidate caches cleanly.
+	if err := os.Remove(mgr.personalPath); err != nil {
+		t.Fatalf("remove personal.json: %v", err)
+	}
+	if err := os.Remove(vaultPath); err != nil {
+		t.Fatalf("remove vault json: %v", err)
+	}
+	if list, err := mgr.ListCustomWords(ScopePersonal, ""); err != nil || len(list) != 0 {
+		t.Fatalf("expected empty personal list after removal, got %+v, err=%v", list, err)
+	}
+	if list, err := mgr.ListCustomWords(ScopeVault, "proj-sync"); err != nil || len(list) != 0 {
+		t.Fatalf("expected empty vault list after removal, got %+v, err=%v", list, err)
 	}
 }

@@ -4,11 +4,13 @@
   import { onMount, tick } from 'svelte'
   import { t } from '../i18n.svelte'
   import { localProviders, providers, type HarnessId } from '../ai/providers'
+  import { refreshUsage } from '../ai/refresh'
   import { plugins } from '../plugins/runtime.svelte'
   import { ai, type HarnessUsage } from '../api/ai'
   import { bindingQuota, clampPercent, periodName, quotaSummary, untilReset } from '../ai/quota'
   import ProviderIcon from '../components/ProviderIcon.svelte'
   import { assistant } from '../stores/assistant.svelte'
+  import { modelPicker } from '../stores/modelPicker.svelte'
 
   let { focusHarness, onopenplugins }: { focusHarness?: string; onopenplugins?: () => void } = $props()
 
@@ -37,9 +39,10 @@
     if (overview && modelProvider && assistant.available(modelProvider)) void assistant.discover(modelProvider)
   })
 
-  async function loadUsage() {
+  async function loadUsage(force = false) {
     try {
-      usage = await ai.GetUsage() ?? []
+      usage = force ? await refreshUsage() : (await ai.GetUsage() ?? [])
+      if (force) void modelPicker.loadUsage(true)
       now = Date.now()
     } catch {
       usage = []
@@ -50,9 +53,12 @@
     if (checking) return
     checking = true
     try {
-      await Promise.all([assistant.detect(), loadUsage()])
-      if (refreshModels && overview && modelProvider && assistant.available(modelProvider)) {
-        await assistant.discover(modelProvider, true)
+      await Promise.all([assistant.detect(refreshModels), loadUsage(refreshModels)])
+      if (refreshModels) {
+        const target = overview ? modelProvider : cli?.id
+        if (target && assistant.available(target)) {
+          await assistant.discover(target, true)
+        }
       }
     } finally {
       checking = false

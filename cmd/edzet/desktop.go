@@ -390,10 +390,21 @@ func runDesktop() error {
 	loopback.SetDhivehi(dhivehiMgr)
 	browserSyncCtx, stopBrowserSync := context.WithCancel(context.Background())
 	browserSyncDone := make(chan struct{})
+	backends := browserBackends()
+	findQueryForTab := func(tabID string) string {
+		for _, reg := range backends {
+			if q, ok := reg.Backend.(interface{ LastFindQuery(string) string }); ok {
+				if query := q.LastFindQuery(tabID); query != "" {
+					return query
+				}
+			}
+		}
+		return ""
+	}
 	if bm, bmErr := browser.NewManager(browser.ManagerOptions{
 		ResolveFile:          domain.ResolveBrowserFile,
 		AppDataDir:           dir,
-		Backends:             browserBackends(),
+		Backends:             backends,
 		ContentRulesCompiler: webkit.CompileAdBlockRules,
 		ParentWindowHandleProvider: func() uintptr {
 			if window == nil {
@@ -419,6 +430,7 @@ func runDesktop() error {
 			if desktopApp != nil {
 				desktopApp.Event.Emit(desktop.BrowserFindResultEvent, desktop.BrowserFindResult{
 					TabID:              tabID,
+					Query:              findQueryForTab(tabID),
 					ActiveMatchOrdinal: result.ActiveMatch,
 					Matches:            result.Count,
 					FinalUpdate:        result.Final,
@@ -588,8 +600,8 @@ func runDesktop() error {
 			application.NewService(desktop.NewWritingService(coreGate, domain)),
 			application.NewService(desktop.NewLibraryService(coreGate, domain)),
 			application.NewService(desktop.NewSpreadsheetService(coreGate, domain)),
-			application.NewService(desktop.NewCanvasService(coreGate, domain, exports, saveExport)),
-			application.NewService(desktop.NewDesignService(coreGate, domain, exports, saveExport)),
+			application.NewService(desktop.NewCanvasService(coreGate, domain, exports, saveExport, exportService)),
+			application.NewService(desktop.NewDesignService(coreGate, domain, exports, saveExport, exportService)),
 			application.NewService(desktop.NewPluginService(coreGate, pluginManager, crashGuard, safeModeReason, func() (string, error) {
 				return desktopApp.Dialog.OpenFile().CanChooseFiles(false).CanChooseDirectories(true).
 					AttachToWindow(window).PromptForSingleSelection()

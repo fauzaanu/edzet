@@ -73,13 +73,13 @@
       <span class="setting-label">{t('dhivehiFont')}</span>
       <FontPicker label={t('dhivehiFont')} value={settings.appearance.dhivehiFontFamily}
         fonts={settings.systemFonts} filter="thaana" automaticLabel={t('automatic')} loading={settings.fontsLoading}
-        disabled={busy} onchange={font => void settings.save({ dhivehiFontFamily: font })} />
+        disabled={busy} onopen={() => void settings.loadSystemFonts()} onchange={font => void settings.save({ dhivehiFontFamily: font })} />
     </div>
     <div class="setting-row" data-preference="englishFontFamily" class:focused={target === 'englishFontFamily'}>
       <span class="setting-label">{t('englishFont')}</span>
       <FontPicker label={t('englishFont')} value={settings.appearance.englishFontFamily}
         fonts={settings.systemFonts} filter="latin" automaticLabel={t('automatic')} loading={settings.fontsLoading}
-        disabled={busy} onchange={font => void settings.save({ englishFontFamily: font })} />
+        disabled={busy} onopen={() => void settings.loadSystemFonts()} onchange={font => void settings.save({ englishFontFamily: font })} />
     </div>
     {#each metrics as { key, min, max, step } (key)}
       {@render stepperRow(key, min, max, step)}
@@ -136,7 +136,7 @@
       <span class="setting-label">{t('interfaceFont')}</span>
       <FontPicker label={t('interfaceFont')} value={settings.uiFont === 'system-ui' ? '' : settings.uiFont}
         fonts={settings.systemFonts} filter="all" automaticLabel={t('system')} loading={settings.fontsLoading}
-        disabled={busy} onchange={font => void settings.setUIFont(font || 'system-ui')} />
+        disabled={busy} onopen={() => void settings.loadSystemFonts()} onchange={font => void settings.setUIFont(font || 'system-ui')} />
     </div>
   </div>
 {/if}

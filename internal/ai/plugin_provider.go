@@ -222,12 +222,14 @@ func (r *Runner) SyncPluginProviders(list []ProviderInfo) {
 			delete(next, d.ID())
 		}
 	}
-	addedCount := 0
 	for _, info := range list {
 		if added, ok := next[info.HarnessID]; ok {
 			r.registry.Register(&pluginDriver{info: added, r: r})
-			r.InvalidateModelCache(added.HarnessID)
-			addedCount++
+		}
+		// Re-registering an existing provider (for example after saving or clearing
+		// an API key) signals that its models and quota must be probed again.
+		if info.HarnessID != "" && !isBuiltinHarness(info.HarnessID) {
+			r.InvalidateModelCache(info.HarnessID)
 		}
 	}
 	for id := range gone {
@@ -240,7 +242,7 @@ func (r *Runner) SyncPluginProviders(list []ProviderInfo) {
 		}
 	}
 	r.mu.Unlock()
-	if len(gone) > 0 || addedCount > 0 {
+	if len(gone) > 0 || len(list) > 0 {
 		r.usageMu.Lock()
 		r.usageCached = nil
 		// The next caller needs the new provider list even during a startup probe.

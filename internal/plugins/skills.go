@@ -50,15 +50,27 @@ func SkillOwner(name string) string {
 }
 
 // PluginSkills lists the skill folders of the enabled installed plugins, in
-// install order. Bundled plugin skills come from BundledSkills.
+// install order, including enabled vault-scoped plugins and per-vault overrides.
+// Bundled plugin skills come from BundledSkills.
 func (m *Manager) PluginSkills() []PluginSkill {
-	if m == nil || !m.readLock() {
+	if m == nil {
+		return nil
+	}
+	m.refreshVaultPlugins(false)
+	if !m.readLock() {
 		return nil
 	}
 	var enabled []Plugin
 	for _, item := range m.records {
-		if item.Plugin.Enabled && item.Plugin.Source != SourceBundled {
-			enabled = append(enabled, item.Plugin)
+		plugin := m.effectivePlugin(item)
+		if plugin.Enabled && plugin.Error == "" && plugin.Source != SourceBundled {
+			enabled = append(enabled, plugin)
+		}
+	}
+	for _, vp := range m.vaultPlugins {
+		plugin := m.effectiveVaultPlugin(vp)
+		if plugin.Enabled && plugin.Error == "" {
+			enabled = append(enabled, plugin)
 		}
 	}
 	m.mu.RUnlock()

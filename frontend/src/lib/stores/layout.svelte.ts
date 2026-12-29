@@ -1,5 +1,5 @@
 import { appearance } from '../appearance/index.svelte'
-import { minPanelWidth, maxPanelWidth, pluginWidthControl, pluginWidthId } from '../appearance/layout'
+import { builtinDockWidthControl, builtinDockWidthId, minPanelWidth, maxPanelWidth, pluginWidthControl, pluginWidthId } from '../appearance/layout'
 export { minPanelWidth, maxPanelWidth }
 
 export const panelIds = ['files', 'outline', 'dictionary'] as const
@@ -27,7 +27,9 @@ function savedComfortable() {
 export const isPluginPanel = (id: unknown): id is PluginPanelId => typeof id === 'string' && /^plugin:[a-z0-9_:-]{1,160}$/.test(id)
 
 function widthId(id: PanelId) {
-  return isPluginPanel(id) ? pluginWidthId(id) : id + '-width'
+  if (isPluginPanel(id)) return pluginWidthId(id)
+  if (id === 'outline' || id === 'dictionary') return builtinDockWidthId(id)
+  return id + '-width'
 }
 
 function clampWidth(width: number) {
@@ -104,6 +106,11 @@ class WorkspaceLayout {
     const stored = load()
     this.parked = stored.parked
     this.panels = stored.active
+    for (const panel of stored.active) {
+      if (panel.side === 'left' && (panel.id === 'outline' || panel.id === 'dictionary')) {
+        appearance.register(builtinDockWidthControl(panel.id))
+      }
+    }
   }
 
   setComfortable(value: boolean) {
@@ -250,9 +257,15 @@ class WorkspaceLayout {
     const index = target ? next.findIndex(panel => panel.id === target && panel.side === side) : -1
     next.splice(index < 0 ? (side === 'left' ? 0 : next.length) : index + Number(after), 0, { ...panel, side })
     if (this.drag?.id === id) this.drag = undefined
-    if (isPluginPanel(id) && panel.side !== side && side === 'left') appearance.register(pluginWidthControl(id))
+    if (panel.side !== side && side === 'left') {
+      if (isPluginPanel(id)) appearance.register(pluginWidthControl(id))
+      else if (id === 'outline' || id === 'dictionary') appearance.register(builtinDockWidthControl(id))
+    }
     this.panels = next
-    if (isPluginPanel(id) && panel.side !== side && side === 'right') appearance.unregister(pluginWidthId(id))
+    if (panel.side !== side && side === 'right') {
+      if (isPluginPanel(id)) appearance.unregister(pluginWidthId(id))
+      else if (id === 'outline' || id === 'dictionary') appearance.unregister(widthId(id))
+    }
     if (side === 'left' && this.rightActive === id) this.rightActive = 'chat'
     this.persist()
   }

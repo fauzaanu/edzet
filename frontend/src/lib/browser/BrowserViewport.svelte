@@ -44,10 +44,21 @@
     const target = nativeAnchor ?? container
     if (!target) return null
     const rect = target.getBoundingClientRect()
-    const chrome = Array.from(container?.querySelectorAll<HTMLElement>('[data-browser-cutout]') ?? [], el => {
+    const cutoutRoot = typeof document !== 'undefined' && container?.isConnected ? document : container
+    const chrome: number[][] = []
+    for (const el of cutoutRoot?.querySelectorAll<HTMLElement>('[data-browser-cutout], .plugin-toast') ?? []) {
       const box = el.getBoundingClientRect()
-      return [box.left - rect.left, box.top - rect.top, box.width, box.height, Number(el.dataset.browserCutout)]
-    })
+      if (box.width <= 0 || box.height <= 0) continue
+      if (box.right <= rect.left || box.left >= rect.right || box.bottom <= rect.top || box.top >= rect.bottom) continue
+      const parsed = el.dataset.browserCutout !== undefined ? Number(el.dataset.browserCutout) : 12
+      chrome.push([
+        box.left - rect.left,
+        box.top - rect.top,
+        box.width,
+        box.height,
+        Number.isFinite(parsed) ? parsed : 0,
+      ])
+    }
     return {
       chrome,
       x: rect.left,

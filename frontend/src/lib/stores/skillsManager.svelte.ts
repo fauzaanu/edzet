@@ -27,11 +27,10 @@ class SkillsManagerStore {
       if (request !== this.#request) return
       this.available = list.filter(skill => skill.enabled)
       this.error = ''
+      this.loaded = true
     } catch (error) {
       if (request !== this.#request) return
       this.error = error instanceof Error ? error.message : String(error)
-    } finally {
-      if (request === this.#request) this.loaded = true
     }
   }
 }

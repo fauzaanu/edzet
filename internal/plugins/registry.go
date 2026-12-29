@@ -164,10 +164,12 @@ type Manager struct {
 	bundled *bundledSet
 
 	// Active vault state for per-vault plugin discovery, overrides & settings.
-	vaultRoot    string
-	vaultPlugins []Plugin
-	vaultState   vaultPluginState
-	vaultGrants  map[string][]string
+	vaultRoot         string
+	vaultPlugins      []Plugin
+	vaultState        vaultPluginState
+	vaultGrants       map[string][]string
+	vaultPluginsStamp fileStamp
+	vaultStateStamp   fileStamp
 
 	// manifests caches validated manifests by plugin folder. See manifest().
 	manifestMu sync.Mutex
@@ -799,6 +801,7 @@ func (m *Manager) effectiveVaultPlugin(p Plugin) Plugin {
 // List returns every registered plugin in install order, followed by any
 // vault-scoped plugins discovered in the active vault.
 func (m *Manager) List() ([]Plugin, error) {
+	m.refreshVaultPlugins(false)
 	m.mu.Lock()
 	if err := m.load(); err != nil {
 		m.mu.Unlock()
@@ -821,6 +824,7 @@ func (m *Manager) List() ([]Plugin, error) {
 
 // Get returns one registered plugin (global or active vault-scoped).
 func (m *Manager) Get(id string) (Plugin, error) {
+	m.refreshVaultPlugins(false)
 	m.mu.Lock()
 	if err := m.load(); err != nil {
 		m.mu.Unlock()
@@ -1046,6 +1050,7 @@ func (m *Manager) setEnabled(id string, enabled bool, reviewed []string) (Plugin
 // The registry lock is released while the network fetch runs.
 func (m *Manager) Update(ctx context.Context, id string) (Plugin, error) {
 	m.waitRemoving(id)
+	m.refreshVaultPlugins(false)
 	current, err := m.Get(id)
 	if err != nil {
 		return Plugin{}, err
@@ -1069,6 +1074,32 @@ func (m *Manager) Update(ctx context.Context, id string) (Plugin, error) {
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if err := m.load(); err != nil {
+		return Plugin{}, err
+	}
+	if m.find(id) < 0 {
+		if vidx := m.findVault(id); vidx >= 0 {
+			previous := m.vaultPlugins[vidx]
+			if previous.Source != current.Source || previous.Path != current.Path {
+				return Plugin{}, failure(model.ErrConflict, "plugin changed while it was updating")
+			}
+			plugin := previous
+			plugin.apply(manifest)
+			if needsGrantReview(m.vaultGrants[plugin.Path], plugin.Permissions) {
+				plugin.PendingReview = true
+			}
+			plugin.UpdatedAt = m.timestamp()
+			plugin.Revision++
+			m.vaultPlugins[vidx] = plugin
+			effective := m.effectiveVaultPlugin(plugin)
+			if !effective.Enabled {
+				m.sessions.RevokePlugin(id)
+			}
+			m.notify("update", id)
+			effective.Skills = m.shippedSkills(effective)
+			return effective, nil
+		}
+	}
 	index, err := m.lookup(id)
 	if err != nil {
 		return Plugin{}, err

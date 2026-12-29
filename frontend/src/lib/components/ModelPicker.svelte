@@ -20,6 +20,7 @@
     type WriterPick,
   } from '../ai/modelPicker'
   import { isLocalProvider, providerById, providers, type HarnessId } from '../ai/providers'
+  import { refreshUsage } from '../ai/refresh'
   import { quotaSummary, quotaTone } from '../ai/quota'
   import { assistant } from '../stores/assistant.svelte'
   import { modelPicker } from '../stores/modelPicker.svelte'
@@ -239,8 +240,9 @@
     if (refreshing) return
     refreshing = true
     try {
+      await assistant.detect(true)
       await Promise.all([
-        modelPicker.loadUsage(true),
+        refreshUsage().catch(() => undefined).then(() => modelPicker.loadUsage(true)),
         ...providers.filter(item => assistant.available(item.id)).map(item => assistant.discover(item.id, true)),
       ])
     } finally {

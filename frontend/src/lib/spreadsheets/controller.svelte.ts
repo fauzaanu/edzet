@@ -23,7 +23,7 @@ import type { PluginSheet, SheetsBridge } from '../plugins/editorBridge'
 import { at, selectionRange, type Selection } from './selection'
 import {
   addSheet, applyPatch, bounds, clampRange, copyRange, deleteSheet, fill, fillSelection, filteredRows, merge, moveSheet,
-  normalizeWorkbook, paste, renameSheet, setCells, sheetNameError, sheetsOf, shiftCells, sortRange, structural, updateMeta, updateStyles,
+  normalizeWorkbook, paste, remapSheetFilters, renameSheet, setCells, sheetNameError, sheetsOf, shiftCells, sortRange, structural, updateMeta, updateStyles,
   type Clip, type ColumnFilter, type Patch, type Sheet, type SheetMetaKey, type Style, type Workbook,
 } from './workbook'
 
@@ -79,10 +79,12 @@ export class SheetController {
 
   /** Replaces the workbook from storage while keeping the view, after a reload. */
   replace(wb: Workbook) {
+    const prevSheets = sheetsOf(this.wb)
     const active = this.wb.active
     this.wb = normalizeWorkbook(structuredClone(wb))
     if (active < sheetsOf(this.wb).length) this.wb.active = active
     this.activeSheet = this.wb.active
+    this.filters = remapSheetFilters(prevSheets, sheetsOf(this.wb), this.filters)
     this._evaluator.setOptions({ date1904: !!this.wb.date1904, scriptCache: this.wb.scriptCache ?? undefined })
     this._evaluator.setSheets(sheetsOf(this.wb))
     this.history.clear()
@@ -209,8 +211,11 @@ export class SheetController {
   private syncAfterPatch(patch: Patch, forward: boolean) {
     this.activeSheet = this.wb.active
     if (patch.kind === 'workbook') {
+      const prevSheets = sheetsOf(forward ? patch.before : patch.after)
+      const nextSheets = sheetsOf(this.wb)
+      this.filters = remapSheetFilters(prevSheets, nextSheets, this.filters)
       this._evaluator.setOptions({ date1904: !!this.wb.date1904, scriptCache: this.wb.scriptCache ?? undefined })
-      this._evaluator.setSheets(sheetsOf(this.wb))
+      this._evaluator.setSheets(nextSheets)
       this.dataRevision++
       this.scriptInputRevision++
       this.styleRevision++

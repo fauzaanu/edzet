@@ -14,17 +14,17 @@
     automaticLabel: string
     loading?: boolean
     disabled?: boolean
+    onopen?: () => void
     onchange: (value: string) => void
   }
 
-  let { label, value, fonts, filter, automaticLabel, loading = false, disabled = false, onchange }: Props = $props()
+  let { label, value, fonts, filter, automaticLabel, loading = false, disabled = false, onopen, onchange }: Props = $props()
 
   const EDGE = 8
   const GAP = 4
   const id = $props.id()
   let open = $state(false)
   let query = $state('')
-  let showAll = $state(false)
   let active = $state(0)
   let trigger = $state<HTMLButtonElement>()
   let sheet = $state<HTMLDivElement>()
@@ -32,26 +32,51 @@
   let list = $state<HTMLUListElement>()
   let root = $state<HTMLDivElement>()
 
-  interface Choice { value: string; name: string; note?: string }
+  interface Choice { value: string; name: string; note?: string; section?: string }
 
-  const families = $derived([...new Set(fonts.map(font => font.family))])
-  const installed = $derived(new Set(families.map(name => name.toLowerCase())))
-  const missing = $derived(value !== '' && !loading && fonts.length > 0 && !installed.has(value.toLowerCase()))
+  const catalog = $derived.by(() => {
+    const byFamily = new Map<string, { family: string; thaana: boolean; latin: boolean }>()
+    for (const font of fonts) {
+      const existing = byFamily.get(font.family)
+      if (existing) {
+        existing.thaana = existing.thaana || !!font.thaana
+        existing.latin = existing.latin || !!font.latin
+      } else {
+        byFamily.set(font.family, { family: font.family, thaana: !!font.thaana, latin: !!font.latin })
+      }
+    }
+    return [...byFamily.values()]
+  })
+  const installed = $derived(new Set(catalog.map(font => font.family.toLowerCase())))
+  const missing = $derived(value !== '' && !loading && catalog.length > 0 && !installed.has(value.toLowerCase()))
 
   const choices = $derived.by(() => {
     const needle = query.trim().toLowerCase()
-    // Searching always covers every installed font, so unusual Dhivehi fonts stay reachable.
-    const pool = needle || showAll || filter === 'all' ? fonts
-      : fonts.filter(font => filter === 'thaana' ? font.thaana : font.latin)
-    const names = [...new Set(pool.map(font => font.family))]
-      .filter(name => !needle || name.toLowerCase().includes(needle))
-      .sort((a, b) => a.localeCompare(b))
+    const matched = catalog.filter(font => !needle || font.family.toLowerCase().includes(needle))
+    const preferred: string[] = []
+    const others: string[] = []
+    for (const font of matched) {
+      const isPreferred = filter === 'thaana' ? font.thaana : filter === 'latin' ? font.latin : false
+      if (isPreferred) preferred.push(font.family)
+      else others.push(font.family)
+    }
+    preferred.sort((a, b) => a.localeCompare(b))
+    others.sort((a, b) => a.localeCompare(b))
+    const names = [...preferred, ...others]
     const items: Choice[] = []
     if (!needle || automaticLabel.toLowerCase().includes(needle)) items.push({ value: '', name: automaticLabel })
     if (missing && !names.includes(value) && (!needle || value.toLowerCase().includes(needle))) {
       items.push({ value, name: value, note: '(not installed)' })
     }
-    for (const name of names) items.push({ value: name, name })
+    for (const name of preferred) items.push({ value: name, name })
+    const showSection = !needle && preferred.length > 0 && others.length > 0
+    for (let i = 0; i < others.length; i++) {
+      items.push({
+        value: others[i],
+        name: others[i],
+        section: showSection && i === 0 ? (filter === 'thaana' ? 'System fonts' : 'Other system fonts') : undefined,
+      })
+    }
     return items
   })
 
@@ -59,6 +84,7 @@
 
   async function show() {
     if (disabled) return
+    onopen?.()
     open = true
     query = ''
     await tick()
@@ -124,9 +150,7 @@
       const above = Math.max(0, Math.min(vh - EDGE, rect.top - GAP) - EDGE)
       const listHeight = Math.min(240, list?.scrollHeight ?? 0)
       const searchHeight = search?.offsetHeight ?? 0
-      const toggleHeight = panel.querySelector<HTMLElement>('.toggle')?.offsetHeight ?? 0
-      const gapTotal = toggleHeight ? 12 : 6
-      const needed = listHeight + searchHeight + toggleHeight + gapTotal + 14
+      const needed = listHeight + searchHeight + 6 + 14
       const placeAbove = needed > below && above > below
       const maxH = Math.max(0, placeAbove ? above : below)
       panel.style.maxBlockSize = maxH + 'px'
@@ -230,6 +254,9 @@
         oninput={() => { active = 0 }} onkeydown={key} />
       <ul class="options" role="listbox" id={id + '-list'} aria-label={label} bind:this={list}>
         {#each choices as choice, index (choice.value + '\u0000' + (choice.note ?? ''))}
+          {#if choice.section}
+            <li class="group-label" role="presentation">{choice.section}</li>
+          {/if}
           <!-- Keyboard selection runs through the combobox input (aria-activedescendant). -->
           <!-- svelte-ignore a11y_click_events_have_key_events -->
           <li role="option" id={id + '-opt-' + index} aria-selected={choice.value === value}
@@ -244,13 +271,10 @@
         {:else}
           <li class="empty" role="presentation">{loading ? 'Loading fonts…' : 'No matching fonts'}</li>
         {/each}
+        {#if loading && catalog.length === 0 && !query.trim()}
+          <li class="empty" role="presentation">Loading fonts…</li>
+        {/if}
       </ul>
-      {#if filter === 'thaana'}
-        <label class="toggle">
-          <input type="checkbox" bind:checked={showAll} onchange={() => { active = 0; search?.focus() }} />
-          Show all system fonts
-        </label>
-      {/if}
     </div>
   {/if}
 </div>
@@ -305,6 +329,15 @@
   .options li.active { background: var(--hover); }
   .options li[aria-selected='true'] { color: var(--accent); }
   .options .name { flex: 1; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .options .group-label {
+    margin-block-start: 4px;
+    padding: 6px 8px 3px;
+    border-block-start: 1px solid var(--line);
+    border-radius: 0;
+    color: var(--muted);
+    font-size: var(--fs-11);
+    font-weight: 500;
+    cursor: default;
+  }
   .options .empty { color: var(--muted); cursor: default; font-size: var(--fs-13); }
-  .toggle { flex: none; display: flex; align-items: center; gap: 6px; padding: 2px 4px; color: var(--muted); font-size: var(--fs-11); }
 </style>

@@ -95,7 +95,15 @@
     </div>
     <label class="width">Width
       <input type="number" min="5" max="95" step="5" aria-label="Column width in percent" {disabled} value={sizes[at.c]}
-        onchange={event => write(setWidth(model, at.c, Number(event.currentTarget.value)))} />%
+        onchange={event => {
+          const raw = event.currentTarget.value.trim()
+          const parsed = raw === '' ? Number.NaN : Number(raw)
+          if (!Number.isFinite(parsed)) {
+            event.currentTarget.value = String(sizes[at.c])
+            return
+          }
+          write(setWidth(model, at.c, parsed))
+        }} />%
     </label>
     <div class="group remove">
       <button type="button" class="ghost sm" disabled={disabled || !at.r} aria-label="Delete row" title="Delete this row" onclick={() => change(removeRow(model, at.r))}><Trash2 size={14} />Row</button>

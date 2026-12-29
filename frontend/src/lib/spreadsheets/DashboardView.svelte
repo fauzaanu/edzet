@@ -22,6 +22,7 @@
     formatDashboardNumber,
     formatGauge,
     formatScorecard,
+    parseAnalysisGroupFilterValue,
     polarPoint,
     setMeasureOverride,
     setNumericRange,
@@ -49,6 +50,7 @@
     evaluation,
     selection,
     modified = false,
+    canSaveDefaults,
     busy = false,
     readonly = false,
     error = '',
@@ -61,6 +63,7 @@
     evaluation: DashboardEvaluation | null
     selection: SelectionState
     modified?: boolean
+    canSaveDefaults?: boolean
     busy?: boolean
     readonly?: boolean
     error?: string
@@ -74,16 +77,19 @@
   const panels = $derived(spec.panels ?? [])
   const links = $derived(spec.links ?? [])
   const cycleCheck = $derived(detectCrossFilterCycle(links))
+  const activeEvaluation = $derived(
+    evaluation && evaluation.dashboardId === spec.id ? evaluation : null,
+  )
 
   const controlStateMap = $derived.by(() => {
     const map = new Map<string, DashboardControlState>()
-    for (const c of evaluation?.controls ?? []) map.set(c.id, c)
+    for (const c of activeEvaluation?.controls ?? []) map.set(c.id, c)
     return map
   })
 
   const panelResultMap = $derived.by(() => {
     const map = new Map<string, DashboardPanelResult>()
-    for (const p of evaluation?.panels ?? []) map.set(p.panelId, p)
+    for (const p of activeEvaluation?.panels ?? []) map.set(p.panelId, p)
     return map
   })
 
@@ -104,9 +110,10 @@
     return map
   })
 
-  const effectiveSelection = $derived(evaluation?.effectiveSelection ?? selection)
-  const privateOverrideIds = $derived(new Set(evaluation?.sessionPrivateControlIds ?? []))
-  const usingDefaults = $derived(!modified && (evaluation ? evaluation.usingDefaults : true))
+  const effectiveSelection = $derived(selection)
+  const privateOverrideIds = $derived(new Set(activeEvaluation?.sessionPrivateControlIds ?? []))
+  const usingDefaults = $derived(!modified && (activeEvaluation ? activeEvaluation.usingDefaults : true))
+  const allowSaveDefaults = $derived(canSaveDefaults ?? !usingDefaults)
   const activeBrushChips = $derived(
     summarizeSelectionChips({ brushes: effectiveSelection.brushes }, controls),
   )
@@ -191,12 +198,18 @@
     return 'span-3'
   }
 
-  function panelBrushOptions(panel: DashboardPanel): { field: string; values: TypedFilterValue[] } | null {
+  function panelBrushOptions(
+    panel: DashboardPanel,
+    result?: DashboardPanelResult,
+  ): { field: string; values: TypedFilterValue[] } | null {
     const panelLinks = sourceLinkMap.get(panel.id)
     if (!panelLinks?.length) return null
-    const field = panelLinks[0].field
-    // Reuse matching control distinct values when available for deterministic brush chips
-    const matchingCtrl = (evaluation?.controls ?? []).find(
+    const field = result?.brushField || panelLinks[0].field
+    if (result?.brushValues?.length) {
+      return { field, values: result.brushValues.slice(0, 8) }
+    }
+    // Fall back to matching control distinct values when panel-level options are absent
+    const matchingCtrl = (activeEvaluation?.controls ?? []).find(
       c => c.kind === 'slicer' && c.field.toLowerCase() === field.toLowerCase() && (c.distinctValues?.length ?? 0) > 0,
     )
     if (matchingCtrl?.distinctValues?.length) {
@@ -265,9 +278,9 @@
           <RefreshCw size={12} strokeWidth={1.75} aria-hidden="true" />
           Updating…
         </span>
-      {:else if evaluation}
+      {:else if activeEvaluation}
         <span class="meta-note" title="Filtering never edits cells or formulas on the sheet">
-          Read-only view · <bdi>{evaluation.sheet}</bdi>
+          Read-only view · <bdi>{activeEvaluation.sheet}</bdi>
         </span>
       {/if}
     </div>
@@ -287,8 +300,8 @@
         <button
           type="button"
           class="sm"
-          class:primary={!usingDefaults}
-          disabled={usingDefaults || busy || cycleCheck.hasCycle}
+          class:primary={allowSaveDefaults}
+          disabled={!allowSaveDefaults || busy || cycleCheck.hasCycle}
           title="Save current non-private session filters as dashboard defaults"
           onclick={onsavedefaults}
         >
@@ -724,7 +737,7 @@
             </div>
           {:else if panel.kind === 'chart' && result.chart}
             {@const ch = result.chart}
-            {@const brushOpts = panelBrushOptions(panel)}
+            {@const brushOpts = panelBrushOptions(panel, result)}
             <div class="chart-body">
               <p class="chart-summary" dir="auto"><bdi>{ch.summary}</bdi></p>
               <div class="stat-chips" dir="ltr">
@@ -794,12 +807,12 @@
                       {#each anRows.slice(0, 8) as row, ri (ri)}
                         {@const groupText = formatAnalysisGroup(row.group, row.field)}
                         {@const panelLinks = sourceLinkMap.get(panel.id)}
-                        {@const canBrushRow = Boolean(panelLinks?.length && row.group?.length)}
-                        {@const rowFilterVal: TypedFilterValue = { kind: 'text', text: formatAnalysisGroup(row.group?.slice(0, 1), '') }}
-                        {@const rowBrushed = canBrushRow && isBrushed(panel.id, rowFilterVal)}
+                        {@const rowFilterVal = parseAnalysisGroupFilterValue(row.group?.[0])}
+                        {@const canBrushRow = Boolean(panelLinks?.length && rowFilterVal)}
+                        {@const rowBrushed = canBrushRow && rowFilterVal ? isBrushed(panel.id, rowFilterVal) : false}
                         <tr class:brushed-row={rowBrushed}>
                           <td>
-                            {#if canBrushRow && panelLinks}
+                            {#if canBrushRow && panelLinks && rowFilterVal}
                               <button
                                 type="button"
                                 class="ghost cell-brush-btn"

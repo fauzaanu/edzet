@@ -10,10 +10,12 @@
     PreviewDashboard,
   } from '../../../bindings/edzet/internal/desktop/spreadsheetservice'
   import {
+    canSaveSelectionAsDefaults,
     isSelectionModified,
     mergeSelection,
     resetSelection,
     sanitizeSelectionForDefaults,
+    storyStepIndex,
     type DashboardEvaluation,
     type DashboardSpec,
     type ExportDataAudit,
@@ -81,6 +83,8 @@
 
   // Story evaluation & export state
   let storyStepEvals = $state.raw<Record<string, DashboardEvaluation | null>>({})
+  let storyStepErrors = $state.raw<Record<string, string>>({})
+  let currentStoryStep = $state.raw<{ index: number; step: StoryStep } | null>(null)
   let storyStepLoading = $state(false)
   let exporting = $state(false)
   let exportAudit = $state.raw<ExportDataAudit | null>(null)
@@ -127,16 +131,25 @@
   })
 
   // Clear synced local overrides once sheetDashboards / version catches up,
-  // and invalidate cached story step evaluations on workbook version changes.
+  // and invalidate & reload cached story step evaluations on workbook version changes.
   let lastSyncedVersion = untrack(() => version)
   $effect(() => {
     const currentVersion = version
     void sheetDashboards
+    void sheetStories
     untrack(() => {
       if (currentVersion !== lastSyncedVersion) {
         lastSyncedVersion = currentVersion
         cancelStoryEval()
         storyStepEvals = {}
+        storyStepErrors = {}
+        if (activeTab === 'stories' && activeStory?.steps?.length) {
+          const idx = storyStepIndex(currentStoryStep?.index ?? 0, activeStory.steps.length)
+          const step = activeStory.steps[idx]
+          if (step) {
+            void handleStoryStepChange(idx, step, { force: true })
+          }
+        }
       }
       const entries = Object.entries(localDefaultOverrides)
       if (entries.length > 0) {
@@ -182,8 +195,16 @@
   const effectiveSelection = $derived(
     activeDashboard ? mergeSelection(activeDashboard.defaults, activeSession) : {},
   )
+  const privateControlIds = $derived(
+    (activeDashboard?.controls ?? []).filter(c => c.private).map(c => c.id),
+  )
   const modified = $derived(
     activeDashboard ? isSelectionModified(activeDashboard.defaults, effectiveSelection) : false,
+  )
+  const canSaveDefaults = $derived(
+    activeDashboard
+      ? canSaveSelectionAsDefaults(activeDashboard.defaults, effectiveSelection, privateControlIds)
+      : false,
   )
 
   async function runEvaluate(dash: DashboardSpec, selection: SelectionState) {
@@ -221,16 +242,23 @@
   }
 
   // Evaluate active dashboard on initial open, dashboard switch, or session selection change
+  let lastEvaluatedDashboardId = ''
   $effect(() => {
     if (activeTab !== 'dashboards') return
     const dash = activeDashboard
     if (!dash) {
+      lastEvaluatedDashboardId = ''
       cancelEval()
       evaluation = null
       return
     }
     const sel = activeSession ?? resetSelection()
     untrack(() => {
+      if (dash.id !== lastEvaluatedDashboardId) {
+        lastEvaluatedDashboardId = dash.id
+        evaluation = null
+        evalError = ''
+      }
       void runEvaluate(dash, sel)
     })
   })
@@ -254,7 +282,7 @@
   }
 
   async function handleSaveDefaults() {
-    if (!activeDashboard || conflict || ctl.locked || savingDefaults) return
+    if (!activeDashboard || !canSaveDefaults || conflict || ctl.locked || savingDefaults) return
     const targetDash = activeDashboard
     const ticket = ++saveDefaultsSeq
     savingDefaults = true
@@ -303,6 +331,7 @@
       }
       cancelStoryEval()
       storyStepEvals = {}
+      storyStepErrors = {}
       saveNotice = 'Saved current filters as dashboard defaults.'
     } catch (cause) {
       if (!destroyed && ticket === saveDefaultsSeq) {
@@ -315,14 +344,25 @@
     }
   }
 
-  async function handleStoryStepChange(_index: number, step: StoryStep) {
-    if (!step.dashboardId) return
-    if (storyStepEvals[step.id]) return
+  async function handleStoryStepChange(index: number, step: StoryStep, options?: { force?: boolean }) {
+    currentStoryStep = { index, step }
+    if (!step.dashboardId) {
+      cancelStoryEval()
+      return
+    }
+    if (!options?.force && storyStepEvals[step.id]) return
     cancelStoryEval()
     const ticket = ++storyEvalSeq
     storyStepLoading = true
+    if (storyStepErrors[step.id]) {
+      const nextErrors = { ...storyStepErrors }
+      delete nextErrors[step.id]
+      storyStepErrors = nextErrors
+    }
     try {
-      if (!await save()) return
+      if (!await save()) {
+        throw new Error(saveError || 'Save pending sheet edits before evaluating step snapshot.')
+      }
       await tick()
       if (ticket !== storyEvalSeq) return
       const op = EvaluateDashboard({
@@ -338,8 +378,13 @@
         ...storyStepEvals,
         [step.id]: res.evaluation ?? null,
       }
-    } catch {
-      // Keep static narrative step usable even if live preview cannot evaluate
+    } catch (cause) {
+      if (ticket === storyEvalSeq) {
+        storyStepErrors = {
+          ...storyStepErrors,
+          [step.id]: errorMessage(cause),
+        }
+      }
     } finally {
       if (ticket === storyEvalSeq) {
         storyStepLoading = false
@@ -451,6 +496,8 @@
           value={selectedDashboardId}
           onchange={e => {
             selectedDashboardId = e.currentTarget.value
+            evaluation = null
+            evalError = ''
             saveNotice = ''
           }}
         >
@@ -493,6 +540,7 @@
           {evaluation}
           selection={effectiveSelection}
           {modified}
+          {canSaveDefaults}
           busy={evalBusy || savingDefaults}
           readonly={conflict || ctl.locked}
           error={evalError}
@@ -515,12 +563,14 @@
         story={activeStory}
         {dashboards}
         stepEvaluations={storyStepEvals}
+        stepErrors={storyStepErrors}
         stepLoading={storyStepLoading}
         {exporting}
         {exportAudit}
         {exportFilename}
         {exportError}
-        onstepchange={handleStoryStepChange}
+        onstepchange={(index, step) => void handleStoryStepChange(index, step)}
+        onretry={(index, step) => void handleStoryStepChange(index, step, { force: true })}
         onexport={handleStoryExport}
       />
     {:else}

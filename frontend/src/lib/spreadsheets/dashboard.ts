@@ -4,9 +4,9 @@ import type {
   CrossFilterLink,
   DashboardControl,
   DashboardControlState,
-  DashboardEvaluation,
+  DashboardEvaluation as GeneratedDashboardEvaluation,
   DashboardPanel,
-  DashboardPanelResult,
+  DashboardPanelResult as GeneratedDashboardPanelResult,
   DashboardSpec,
   ExportDataAudit,
   GaugeResult,
@@ -24,13 +24,20 @@ import type {
   TypedFilterValue,
 } from '../../../bindings/edzet/internal/spreadsheets/models'
 
+export interface DashboardPanelResult extends GeneratedDashboardPanelResult {
+  brushField?: string
+  brushValues?: TypedFilterValue[] | null
+}
+
+export interface DashboardEvaluation extends Omit<GeneratedDashboardEvaluation, 'panels'> {
+  panels: DashboardPanelResult[] | null
+}
+
 export type {
   CrossFilterLink,
   DashboardControl,
   DashboardControlState,
-  DashboardEvaluation,
   DashboardPanel,
-  DashboardPanelResult,
   DashboardSpec,
   ExportDataAudit,
   GaugeResult,
@@ -326,6 +333,22 @@ export function isSelectionModified(
 ): boolean {
   if (!active || active.reset) return false
   return canonicalSelectionKey(defaults) !== canonicalSelectionKey(active)
+}
+
+/**
+ * Returns true iff promoting the active selection (after stripping session-private controls)
+ * actually changes the saved dashboard defaults.
+ */
+export function canSaveSelectionAsDefaults(
+  defaults?: SelectionState | null,
+  active?: SelectionState | null,
+  privateControlIds?: Iterable<string>,
+): boolean {
+  if (!active || active.reset) return false
+  return isSelectionModified(
+    defaults,
+    sanitizeSelectionForDefaults(active, privateControlIds),
+  )
 }
 
 /**
@@ -983,6 +1006,24 @@ export function formatGauge(
   }
 }
 
+export function parseAnalysisGroupFilterValue(part?: string | null): TypedFilterValue | null {
+  if (!part) return null
+  if (part === 'empty:') return { kind: 'empty' }
+  if (part.startsWith('text:')) return { kind: 'text', text: part.slice(5) }
+  if (part.startsWith('number:')) {
+    const num = Number(part.slice(7))
+    return Number.isFinite(num) ? { kind: 'number', num } : null
+  }
+  if (part.startsWith('boolean:') || part.startsWith('bool:')) {
+    const raw = part.slice(part.indexOf(':') + 1).trim().toUpperCase()
+    if (raw === 'TRUE') return { kind: 'bool', bool: true }
+    if (raw === 'FALSE') return { kind: 'bool', bool: false }
+    return null
+  }
+  if (part.startsWith('error:')) return null
+  return { kind: 'text', text: part }
+}
+
 export function formatAnalysisGroup(group?: string[] | null, fallback = ''): string {
   if (!group?.length) return fallback
   return group
@@ -990,7 +1031,9 @@ export function formatAnalysisGroup(group?: string[] | null, fallback = ''): str
       if (part === 'empty:') return '(Blank)'
       if (part.startsWith('text:')) return part.slice(5)
       if (part.startsWith('number:')) return part.slice(7)
+      if (part.startsWith('boolean:')) return part.slice(8).toUpperCase()
       if (part.startsWith('bool:')) return part.slice(5).toUpperCase()
+      if (part.startsWith('error:')) return part.slice(6)
       return part
     })
     .join(' / ')

@@ -25,7 +25,7 @@
   import type { ScriptCellDiagnostic } from '../../../bindings/edzet/internal/app/models'
   import type { ScriptRuntimeStatus } from '../../../bindings/edzet/internal/spreadsheets/models'
   import { lazy } from '../lazy.svelte'
-  import ChartView from './ChartView.svelte'
+  import SavedChartView from './SavedChartView.svelte'
   import ChartExport from './ChartExport.svelte'
   import { chartLayers } from './chartLayers'
   import { chartSource } from './chartSource'
@@ -128,6 +128,48 @@
     runtimesInitialFocus = focus
     showRuntimesModal = true
   }
+
+  function jumpToScriptCell(sheetName: string, ref: string) {
+    const parsed = parseRange(ref)
+    if (!parsed) return
+    let targetIndex = ctl.sheetIndex
+    if (sheetName) {
+      const found = ctl.sheets.findIndex(s => s.name.toLowerCase() === sheetName.toLowerCase())
+      if (found >= 0) targetIndex = found
+    }
+    ctl.showSheet(targetIndex, parsed)
+    void tick().then(() => grid?.focus())
+  }
+
+  const activeSheetScriptErrors = $derived.by(() => {
+    void ctl.dataRevision
+    const sheetName = ctl.sheet?.name ?? ''
+    if (!sheetName) return new Map<string, string>()
+    const sheetLower = sheetName.toLowerCase()
+    const errors = new Map<string, string>()
+    const cache = ctl.wb.scriptCache
+    if (cache) {
+      for (const [key, res] of Object.entries(cache)) {
+        if (!res?.error) continue
+        const bang = key.indexOf('!')
+        if (bang > 0) {
+          const kSheet = key.slice(0, bang)
+          const kCell = key.slice(bang + 1).toUpperCase()
+          if (kSheet.toLowerCase() === sheetLower && kCell) {
+            errors.set(kCell, res.error)
+          }
+        }
+      }
+    }
+    for (const d of scriptDiagnostics) {
+      if (!d.error || !d.cell) continue
+      if (!d.sheet || d.sheet.toLowerCase() === sheetLower) {
+        const prefix = d.lang ? `${d.lang.toUpperCase()} error: ` : ''
+        errors.set(d.cell.toUpperCase(), `${prefix}${d.error}`)
+      }
+    }
+    return errors
+  })
 
   async function loadScriptContext(docId: string) {
     const seq = ++trustLoadSeq
@@ -798,10 +840,12 @@
         missingRuntimes={missingScriptRuntimes}
         error={scriptError}
         diagnosticsCount={scriptDiagnostics.length}
+        diagnostics={scriptDiagnostics}
         onenable={() => void enableWorkbookScripts()}
         ondisable={() => void disableWorkbookScripts()}
         onrun={() => void runWorkbookScripts()}
         onruntimes={focus => openRuntimes(focus)}
+        onjump={(sheetName, ref) => jumpToScriptCell(sheetName, ref)}
         ondismisserror={() => { scriptError = '' }}
       />
     {/if}
@@ -844,7 +888,7 @@
 
     <div class="body" class:ai-frame={aiRuns.length > 0 || !!gridGlow} data-ai={gridGlow ?? 'work'} aria-busy={aiRuns.length > 0}>
       {#if finding}<FindBar {ctl} onclose={() => { finding = false; grid?.focus() }} />{/if}
-      <Grid bind:this={grid} {ctl} onfind={() => { finding = true }} onshortcuts={() => { dialog = 'shortcuts' }} onprint={() => void print()} />
+      <Grid bind:this={grid} {ctl} cellErrors={activeSheetScriptErrors} onfind={() => { finding = true }} onshortcuts={() => { dialog = 'shortcuts' }} onprint={() => void print()} />
       {#if charts.length}
         <aside bind:this={chartPanel} class="charts" class:collapsed={!showCharts} aria-label="Charts">
           <div class="charts-head">
@@ -854,9 +898,22 @@
           {#each charts as item (item.chart.id)}
             <div class="chart-card" class:chart-focused={focusedChartId === item.chart.id} data-chart-id={item.chart.id}>
               {#if item.data && item.type && item.plot}
-                <ChartView data={item.data} type={item.type} title={item.chart.title} description={item.chart.description} theme={item.chart.theme}
+                <SavedChartView
+                  {documentId}
+                  {version}
+                  sheetName={ctl.sheet.name}
+                  chart={item.chart}
+                  data={item.data}
+                  type={item.type}
+                  plot={item.plot}
+                  baseline={dirty || saving ? baseline : undefined}
+                  currentWorkbook={ctl.wb}
+                  dirty={dirty || saving}
+                  {conflict}
+                  active={showCharts || printing}
+                  dataRevision={ctl.dataRevision}
                   ondrill={ctl.locked || ctl.editing ? undefined : ref => showSource(item.chart, ref)}
-                  plot={item.plot} primaryTitle={item.chart.primaryTitle} secondaryTitle={item.chart.secondaryTitle} />
+                />
               {:else}
                 <p class="chart-problem" role="alert">
                   {#if !supportedChart(item.chart) || !item.type}Unsupported chart.

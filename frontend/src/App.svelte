@@ -9,7 +9,7 @@
   import { resolvePluginIcon } from './lib/plugins/icons'
   import { editorBridge } from './lib/plugins/editorBridge'
   import { canvasStatus } from './lib/canvas/canvasStatus.svelte'
-  import { createCanvas } from './lib/canvas/api'
+  import { createItem } from './lib/api/createItem'
   import { sendToCanvas } from './lib/canvas/sendToCanvas.svelte'
   import SendToCanvasModal from './lib/canvas/SendToCanvasModal.svelte'
   import { presence, type FollowRequest } from './lib/stores/presence.svelte'
@@ -38,7 +38,7 @@
   import { loadTab, saveTab } from './lib/components/toolbarTabs'
   import { HTML_DESIGN_VIEW, type HostViewProps } from './lib/htmlDesign/feature.svelte'
   import { BROWSER_COMMAND_EVENT, BROWSER_PLUGIN, BROWSER_TAB_KEY, BROWSER_TAB_MODE, browserFeature } from './lib/browser/feature.svelte'
-  import { handleBrowserCommand, hasActiveAppOverlay, routeBrowserShortcut, type BrowserCommandDetail } from './lib/browser/host'
+  import { handleBrowserCommand, hasActiveAppOverlay, isBrowserPinShortcut, routeBrowserShortcut, type BrowserCommandDetail } from './lib/browser/host'
   import { browserStore } from './lib/stores/browser.svelte'
   import { contextMenu } from './lib/stores/contextMenu.svelte'
   import PluginPanel from './lib/components/PluginPanel.svelte'
@@ -58,7 +58,8 @@
   import { normalizeDocumentDirection } from './lib/editor/direction'
   import { errorMessage } from './lib/api/errors'
   import { lazy, type Lazy } from './lib/lazy.svelte'
-  import type { OutlineHeading } from './lib/markdown'
+  import { markdownOutline, type OutlineHeading } from './lib/markdown'
+  import { dhivehi } from './lib/stores/dhivehi.svelte'
   import { editor } from './lib/stores/editor.svelte'
   import { layout, minPanelWidth, type DockSide, type PanelId } from './lib/stores/layout.svelte'
   import { settings } from './lib/stores/settings.svelte'
@@ -126,7 +127,7 @@
   // A plugin's workspace tab or page fills the canvas in place of the open item, which stays open beneath it.
   const pluginTab = $derived(workspaceMode.pluginTab ? plugins.workspaceTabs.find(tab => tab.key === workspaceMode.current) : undefined)
   // Only left docks sit beside the canvas; right-side panels show inside the right sidebar in place of Chat.
-  const leftPanels = $derived(layout.active.filter(item => item.side === 'left' && (item.id !== 'outline' || (editor.draft && !isSpreadsheet && !isDesign && !isCanvas && !pluginTab))))
+  const leftPanels = $derived(layout.active.filter(item => item.side === 'left' && (item.id !== 'outline' || (editor.draft && !isPresentation && !isSpreadsheet && !isDesign && !isCanvas && !pluginTab))))
   let windowWidth = $state(window.innerWidth)
   const browserWorkspace = $derived(browserFeature.enabled && browserFeature.workspaceTabOpen && !studioView)
   const otherLeftWidth = $derived(leftPanels.reduce((sum, panel) =>
@@ -173,6 +174,31 @@
   const isSpreadsheet = $derived(editor.draft?.document.kind === 'spreadsheet')
   const isDesign = $derived(editor.draft?.document.kind === 'design')
   const isCanvas = $derived(editor.draft?.document.kind === 'canvas')
+  const textDocumentOpen = $derived(Boolean(editor.draft && !isPresentation && !isSpreadsheet && !isDesign && !isCanvas && !pluginTab))
+  const thaanaEditorMounted = $derived(textDocumentOpen && (editor.view !== 'source' || aiLocked))
+  const outlineHeadings = $derived.by(() => {
+    if (!textDocumentOpen || !editor.draft) return []
+    return thaanaEditorMounted ? headings : markdownOutline(editor.draft.document.body)
+  })
+
+  $effect(() => {
+    const activeTextId = textDocumentOpen ? (openDocument ?? '') : ''
+    const mounted = thaanaEditorMounted
+    untrack(() => {
+      dhivehi.setActiveDocument(activeTextId)
+      if (!activeTextId || !mounted) dhivehi.clearDocumentIssues()
+    })
+  })
+
+  let lastOutlineDocId: string | undefined
+  $effect.pre(() => {
+    const id = textDocumentOpen ? openDocument : undefined
+    const mounted = thaanaEditorMounted
+    if (id !== lastOutlineDocId || !mounted) {
+      lastOutlineDocId = id
+      headings = []
+    }
+  })
 
   // A plugin document view shows in place of the editor or beside it.
   const activePluginView = $derived(plugins.documentViews.find(view => view.key === plugins.activeDocumentViewId))
@@ -218,7 +244,7 @@
       : (pluginTab?.title ?? ''),
   )
   const showBrowserSidePane = $derived(
-    browserFeature.enabled && browserStore.sidePaneOpen && !hostWorkspaceTab && !studioView,
+    browserFeature.enabled && browserStore.sidePaneOpen && !pluginTab && !studioView,
   )
 
   let triedBrowserOpen = $state('')
@@ -353,9 +379,23 @@
     chatOverlayOpen: false,
   }))
   const hasTopOverlay = $derived(blockingOverlay || (chatOverlay && layout.rightOpen))
+  const hasBrowserOverlay = $derived(hasActiveAppOverlay({
+    panel,
+    paletteOpen,
+    updateModalOpen: updates.modalOpen,
+    pageStylesOpen,
+    contextMenuOpen: contextMenu.occludesBrowser,
+    pluginModalOpen,
+    chatOverlayOpen: chatOverlay && layout.rightOpen,
+  }))
   $effect(() => {
-    if (!browserFeature.enabled || !hasTopOverlay) return
+    if (!browserFeature.enabled || !hasBrowserOverlay) return
     return untrack(() => browserStore.pushOverlay())
+  })
+  $effect(() => {
+    void [plugins.safeMode.active, plugins.toasts.length, Boolean(plugins.activePublish), Boolean(exported)]
+    if (!browserFeature.enabled) return
+    untrack(() => browserStore.requestBoundsSync())
   })
 
   // Closing the document, or the plugin unloading or hiding its view, returns to the editor.
@@ -810,9 +850,14 @@
     if (!studio.projectId || studio.switching) return
     if (!await editor.flush()) return
     studioView = null
-    const created = await createCanvas(studio.projectId, null, 'Untitled canvas')
-    await studio.refreshFolder?.()
-    await studio.selectDocument(created.id)
+    try {
+      const siblings = studio.documents.filter(item => item.folderId === null)
+      const created = await createItem('canvas', studio.projectId, null, siblings)
+      await studio.refresh()
+      await studio.selectDocument(created.id)
+    } catch (cause) {
+      studio.error = errorMessage(cause)
+    }
   }
 
   function addCurrentFileToCanvas() {
@@ -1129,7 +1174,9 @@
     if (showBrowserSidePane) void browserSidePaneView.load().catch(loadFailed)
   })
   $effect(() => {
-    if (rightPanel?.id === 'dictionary') void dictionaryPanel.load().catch(loadFailed)
+    if (rightPanel?.id === 'dictionary' || docks.some(dock => dock.id === 'dictionary')) {
+      void dictionaryPanel.load().catch(loadFailed)
+    }
   })
   $effect(() => {
     if (paletteOpen) void commandPalette.load().catch(cause => {
@@ -1138,10 +1185,13 @@
     })
   })
   $effect(() => {
-    if (pageStylesOpen) void pageStyles.load().catch(cause => {
-      editor.pageSetup = null
-      loadFailed(cause)
-    })
+    if (pageStylesOpen) {
+      untrack(() => void settings.loadSystemFonts())
+      void pageStyles.load().catch(cause => {
+        editor.pageSetup = null
+        loadFailed(cause)
+      })
+    }
   })
 
   const titles = $derived({
@@ -1238,6 +1288,7 @@
       await plugins.exitSafeMode()
     } catch (cause) {
       console.error('[plugins] could not leave Safe Mode', cause)
+      studio.error = errorMessage(cause)
     } finally {
       leavingSafeMode = false
     }
@@ -1293,7 +1344,9 @@
   })
 
   async function jumpToHeading(start: number) {
+    if (!textDocumentOpen) return
     if (hostView) plugins.openDocumentView(null)
+    if (editor.view !== 'editing') editor.view = 'editing'
     await tick()
     await livePreview?.focusBlock(start)
   }
@@ -1450,6 +1503,22 @@
       return
     }
     const mod = event.metaKey || event.ctrlKey
+    const target = event.target instanceof Element ? event.target : null
+    const typing = !!target?.closest('input, textarea, select, [contenteditable=""], [contenteditable="true"]')
+    const inDialog = !!target?.closest('dialog, [role="dialog"]')
+    const browserActive = Boolean((hostWorkspaceTab && !studioView) || target?.closest('[data-browser-surface]'))
+    const browserOverlayOpen = paletteOpen || Boolean(panel) || inDialog || browserStore.overlaySuppressed
+    if (browserFeature.enabled && browserActive && !browserOverlayOpen && !studioView && isBrowserPinShortcut(event)) {
+      if (routeBrowserShortcut(browserStore, event, {
+        enabled: browserFeature.enabled,
+        active: browserActive,
+        overlayOpen: browserOverlayOpen,
+        studioViewOpen: Boolean(studioView),
+        typing,
+      })) {
+        return
+      }
+    }
     if (mod && event.shiftKey && !event.altKey && (event.code === 'KeyM' || event.key.toLowerCase() === 'm') && voice.available) {
       event.preventDefault()
       if (!event.repeat) {
@@ -1501,14 +1570,10 @@
       }
     }
     // Text fields and dialogs keep plain keys; plugin shortcuts need a modifier there.
-    const target = event.target instanceof Element ? event.target : null
-    const typing = !!target?.closest('input, textarea, select, [contenteditable=""], [contenteditable="true"]')
-    const inDialog = !!target?.closest('dialog, [role="dialog"]')
-    const browserActive = Boolean((hostWorkspaceTab && !studioView) || target?.closest('[data-browser-surface]'))
     if (routeBrowserShortcut(browserStore, event, {
       enabled: browserFeature.enabled,
       active: browserActive,
-      overlayOpen: paletteOpen || Boolean(panel) || inDialog || browserStore.overlaySuppressed,
+      overlayOpen: browserOverlayOpen,
       studioViewOpen: Boolean(studioView),
       typing,
     })) {
@@ -1767,7 +1832,7 @@
                   {/if}
                 </div>
                 {#if plugins.safeMode.active}
-                  <div class="safe-mode" role="status" style:--overlay-chat-inset={overlayChatInset + 'px'}>
+                  <div class="safe-mode" data-browser-cutout="10" role="status" style:--overlay-chat-inset={overlayChatInset + 'px'}>
                     <ShieldAlert size={15} aria-hidden="true" />
                     <span class="safe-mode-label">Safe Mode</span>
                     <span class="safe-mode-text">
@@ -1787,7 +1852,7 @@
                     {/if}
                     {#if plugins.activePublish}
                       {@const job = plugins.activePublish}
-                      <div class="publish-strip" role="status" aria-live="polite">
+                      <div class="publish-strip" data-browser-cutout="10" role="status" aria-live="polite">
                         <span class="publish-label" dir="auto">{job.label}</span>
                         <span class="publish-state" dir="auto">
                           {job.status === 'running' ? (job.message || 'Publishing') + (job.fraction !== null ? ' · ' + Math.round(job.fraction * 100) + '%' : '')
@@ -1820,7 +1885,9 @@
                 {#if item.id === 'files'}
                   {@render projectFiles()}
                 {:else if item.id === 'outline'}
-                  <OutlinePanel headings={editor.draft ? headings : []} onjump={start => void jumpToHeading(start)} />
+                  <OutlinePanel headings={outlineHeadings} onjump={start => void jumpToHeading(start)} />
+                {:else if item.id === 'dictionary'}
+                  {#if dictionaryPanel.component}<dictionaryPanel.component />{/if}
                 {:else if pluginPanel}
                   {#key pluginPanel}<PluginPanel panel={pluginPanel} />{/key}
                 {/if}
@@ -1893,7 +1960,7 @@
     {:else if rightPanel?.id === 'files'}
       {@render projectFiles()}
     {:else if rightPanel?.id === 'outline'}
-      <OutlinePanel headings={editor.draft ? headings : []} onjump={start => void jumpToHeading(start)} />
+      <OutlinePanel headings={outlineHeadings} onjump={start => void jumpToHeading(start)} />
     {:else if rightPanel?.id === 'dictionary'}
       {#if dictionaryPanel.component}<dictionaryPanel.component />{/if}
     {:else if rightPluginPanel}
@@ -1923,7 +1990,8 @@
   {/if}
 
   {#if pageStylesOpen && editor.pageSetup && editor.draft && pageStyles.component}
-    <pageStyles.component open direction={editor.draft.document.direction} body={editor.draft.document.body} initialTab={editor.pageSetup} layout={editor.draft.document.layout ?? null} systemFonts={settings.systemFonts}
+    <pageStyles.component open direction={editor.draft.document.direction} body={editor.draft.document.body} initialTab={editor.pageSetup} layout={editor.draft.document.layout ?? null} systemFonts={settings.systemFonts} fontsLoading={settings.fontsLoading}
+      onOpenFonts={() => void settings.loadSystemFonts()}
       onPatchLayout={patch => { editor.patchLayout(patch) }} onApplyPreset={name => { editor.applyPreset(name) }}
       onClose={() => { editor.pageSetup = null }} />
   {/if}

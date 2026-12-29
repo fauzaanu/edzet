@@ -296,6 +296,8 @@ func (r *Runner) listModelsCached(ctx context.Context, harness string, force boo
 			if r.modelsFlight[harness] == flight {
 				if cacheable && probeCtx.Err() == nil {
 					r.modelsCache[harness] = cachedModels{models: cloneModels(models), at: time.Now()}
+				} else if force {
+					delete(r.modelsCache, harness)
 				}
 				delete(r.modelsFlight, harness)
 			}

@@ -653,12 +653,14 @@ export async function captureCanvasSnapshot(
         fontCss,
         cardOverlayMod,
         richOverlayMod,
+        designRendererMod,
       ] = await Promise.all([
         import('svelte'),
         import('modern-screenshot'),
         import('../documentFonts').then(m => m.loadDocumentFontCSS()).catch(() => ''),
         cards.length > 0 ? import('./CanvasCardOverlay.svelte') : Promise.resolve(null),
         richObjects.length > 0 ? import('./CanvasRichTextOverlay.svelte') : Promise.resolve(null),
+        cards.some(c => c.cardKind === 'design') ? import('../design/canvasRenderer') : Promise.resolve(null),
       ])
 
       if (cardOverlayMod && cards.length > 0) {
@@ -717,7 +719,10 @@ export async function captureCanvasSnapshot(
 
       await svelteMod.tick()
       await nextFrame()
-      await waitForFontsAndImages(domLayerEl, 2500)
+      await Promise.all([
+        waitForFontsAndImages(domLayerEl, 2500),
+        designRendererMod ? designRendererMod.waitForDesignCanvases(domLayerEl, 2500) : Promise.resolve(),
+      ])
       await nextFrame()
 
       domCanvas = await modernScreenshot.domToCanvas(domLayerEl, {

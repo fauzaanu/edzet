@@ -3,7 +3,7 @@ import {
   deleteSlide, describeSlide, duplicateSlide, insertSlide, moveSlide, newId, newSlide, normalize, parse, patchSlide, resolved, serialize, syncThemeV1,
   type BackgroundValue, type Deck, type LayoutDef, type ResolvedElement, type Section, type Slide, type SlideElement, type Theme,
 } from './deck'
-import { isV2Archetype, resolveLayout } from './layout'
+import { isV2Archetype, lookupLayout, resolveLayout } from './layout'
 import type { PluginSlide, SlideInput, SlidePatch, SlidesBridge } from '../plugins/editorBridge'
 
 export type DeckView = 'edit' | 'sorter' | 'source'
@@ -94,8 +94,14 @@ export class DeckEditor {
   get slide(): Slide | undefined { return this.deck.slides[this.current] }
 
   get element(): SlideElement | undefined {
-    const elements = this.master ? this.deck.settings.masters[this.master]?.elements : this.slide?.elements
-    return elements?.find(el => el.id === this.selected)
+    if (this.master) {
+      return this.deck.settings.masters[this.master]?.elements.find(el => el.id === this.selected)
+    }
+    const slide = this.slide
+    if (!slide || !this.selected) return undefined
+    const explicit = slide.elements.find(el => el.id === this.selected)
+    if (explicit) return explicit
+    return this.resolve(slide).find(el => el.id === this.selected && !el.master)
   }
 
   /** The elements to draw for a slide, with master placeholders or v2 layout slots resolved. */
@@ -290,6 +296,140 @@ export class DeckEditor {
     if (this.commit(deck => { target = moveSlide(deck, from, to) })) this.current = target
   }
 
+  private isDeclarativeSlide(deck: Deck, slide: Slide): boolean {
+    return Boolean((slide.slots && Object.keys(slide.slots).length) || isV2Archetype(slide.layout, deck.settings.layouts))
+  }
+
+  private cloneResolvedAsElement(el: ResolvedElement, pinned = true): SlideElement {
+    const copy: SlideElement & { master?: boolean } = JSON.parse(JSON.stringify(el))
+    delete copy.master
+    if (pinned) copy.pinned = true
+    return copy
+  }
+
+  private materializeSlide(deck: Deck, slide: Slide): SlideElement[] {
+    const resolvedEls = resolveLayout(deck, slide, deck.settings.layouts)
+      .filter(el => !el.master)
+      .map(el => this.cloneResolvedAsElement(el, false))
+    slide.elements = resolvedEls
+    delete slide.slots
+    slide.layout = 'blank'
+    return slide.elements
+  }
+
+  private materializeDirectSlot(deck: Deck, slide: Slide, id: string): SlideElement | undefined {
+    const found = resolveLayout(deck, slide, deck.settings.layouts).find(el => el.id === id && !el.master)
+    if (!found) return undefined
+    const copy = this.cloneResolvedAsElement(found, true)
+    slide.elements.push(copy)
+    if (slide.slots) {
+      const nextSlots = { ...slide.slots }
+      delete nextSlots[id]
+      if (Object.keys(nextSlots).length) slide.slots = nextSlots
+      else delete slide.slots
+    }
+    return copy
+  }
+
+  private tryPatchSlotContent(deck: Deck, slide: Slide, id: string, patch: Partial<SlideElement>): boolean {
+    const def = lookupLayout(slide.layout, deck.settings.layouts)
+    const keys = Object.keys(patch)
+    if (!keys.length) return true
+
+    // Pure text edit (non-empty: clearing to "" materializes so inline editing doesn't lose the box).
+    if (keys.length === 1 && keys[0] === 'text' && typeof patch.text === 'string' && patch.text.length > 0) {
+      if (def?.id === 'agenda' && id === 'items') {
+        const lines = patch.text
+          .split('\n')
+          .map(line => line.replace(/^\s*\d+\.\s*/, '').trim())
+          .filter(Boolean)
+        if (!lines.length) return false
+        const nextSlots: Record<string, unknown> = { ...(slide.slots ?? {}), items: lines }
+        delete nextSlots.sections
+        slide.slots = nextSlots
+        return true
+      }
+      if (def?.slots[id]?.type === 'text' || (slide.slots && typeof slide.slots[id] === 'string')) {
+        slide.slots = { ...(slide.slots ?? {}), [id]: patch.text }
+        return true
+      }
+      const cardMatch = /^card-(\d+)-(title|body)$/.exec(id)
+      if (cardMatch && Array.isArray(slide.slots?.cards)) {
+        const idx = Number(cardMatch[1]) - 1
+        const field = cardMatch[2]
+        if (idx >= 0 && idx < slide.slots.cards.length) {
+          const cards = JSON.parse(JSON.stringify(slide.slots.cards)) as unknown[]
+          const existing = cards[idx]
+          const cardObj: Record<string, unknown> = existing && typeof existing === 'object'
+            ? (existing as Record<string, unknown>)
+            : { title: typeof existing === 'string' ? existing : '' }
+          cardObj[field] = patch.text
+          cards[idx] = cardObj
+          slide.slots = { ...slide.slots, cards }
+          return true
+        }
+      }
+      const stepMatch = /^step-(\d+)-(date|title|detail)$/.exec(id)
+      if (stepMatch && Array.isArray(slide.slots?.steps)) {
+        const idx = Number(stepMatch[1]) - 1
+        const field = stepMatch[2]
+        if (idx >= 0 && idx < slide.slots.steps.length) {
+          const steps = JSON.parse(JSON.stringify(slide.slots.steps)) as unknown[]
+          const existing = steps[idx]
+          const stepObj: Record<string, unknown> = existing && typeof existing === 'object'
+            ? (existing as Record<string, unknown>)
+            : { title: typeof existing === 'string' ? existing : '' }
+          stepObj[field] = patch.text
+          steps[idx] = stepObj
+          slide.slots = { ...slide.slots, steps }
+          return true
+        }
+      }
+      return false
+    }
+
+    // Pure table edit on a table slot.
+    if (keys.length === 1 && keys[0] === 'table' && Array.isArray(patch.table) && def?.slots[id]?.type === 'table') {
+      slide.slots = { ...(slide.slots ?? {}), [id]: patch.table }
+      return true
+    }
+
+    // Pure chart edit on a chart slot.
+    if (keys.length === 1 && keys[0] === 'chart' && patch.chart && def?.slots[id]?.type === 'chart') {
+      slide.slots = { ...(slide.slots ?? {}), [id]: patch.chart }
+      return true
+    }
+
+    // Pure image alt/src edit on an image slot.
+    if (keys.every(k => k === 'alt' || k === 'src') && def?.slots[id]?.type === 'image') {
+      const prev = slide.slots?.[id]
+      const prevSrc = typeof prev === 'string'
+        ? prev
+        : (prev && typeof prev === 'object' && typeof (prev as Record<string, unknown>).src === 'string'
+          ? (prev as Record<string, unknown>).src as string
+          : '')
+      const prevAlt = prev && typeof prev === 'object' && typeof (prev as Record<string, unknown>).alt === 'string'
+        ? (prev as Record<string, unknown>).alt as string
+        : ''
+      const nextSrc = patch.src !== undefined ? patch.src : prevSrc
+      const nextAlt = patch.alt !== undefined ? (patch.alt ?? '') : prevAlt
+      slide.slots = { ...(slide.slots ?? {}), [id]: nextAlt ? { src: nextSrc, alt: nextAlt } : nextSrc }
+      return true
+    }
+
+    return false
+  }
+
+  private canMaterializeSingleSlot(deck: Deck, slide: Slide, id: string): boolean {
+    const def = lookupLayout(slide.layout, deck.settings.layouts)
+    if (!def || !(id in def.slots)) return false
+    const spec = def.slots[id]
+    if (!['text', 'image', 'table', 'chart'].includes(spec.type)) return false
+    if (def.id === 'agenda' && id === 'items') return false
+    if (spec.type === 'image' && def.id !== 'cover') return false
+    return Boolean(slide.slots && id in slide.slots)
+  }
+
   /** Updates fields of an element on the current slide or master being edited. */
   updateElement(id: string, patch: Partial<SlideElement>, key = '') {
     const master = this.master
@@ -297,20 +437,43 @@ export class DeckEditor {
     const slideId = !master ? this.deck.slides[index]?.id : undefined
     const deferSerialize = key !== '' && key !== 'geometry'
     this.commit(deck => {
-      const elements = master ? deck.settings.masters[master]?.elements : deck.slides[index]?.elements
-      const el = elements?.find(item => item.id === id)
-      if (el) Object.assign(el, patch)
+      if (master) {
+        const el = deck.settings.masters[master]?.elements.find(item => item.id === id)
+        if (el) Object.assign(el, patch)
+        return
+      }
+      const slide = deck.slides[index]
+      if (!slide) return
+      const existing = slide.elements.find(item => item.id === id)
+      if (existing) {
+        Object.assign(existing, patch)
+        return
+      }
+      if (!this.isDeclarativeSlide(deck, slide)) return
+      if (this.tryPatchSlotContent(deck, slide, id, patch)) return
+      if (this.canMaterializeSingleSlot(deck, slide, id)) {
+        const materialized = this.materializeDirectSlot(deck, slide, id)
+        if (materialized) Object.assign(materialized, patch)
+        return
+      }
+      const elements = this.materializeSlide(deck, slide)
+      const target = elements.find(item => item.id === id)
+      if (target) Object.assign(target, patch)
     }, key ? `${key}:${id}` : '', { skipNormalize: true, slideId, deferSerialize })
   }
 
   addElement(element: SlideElement) {
     const master = this.master
     const index = this.current
-    const slideId = !master ? this.deck.slides[index]?.id : undefined
+    const slide = !master ? this.deck.slides[index] : undefined
+    const slideId = slide?.id
+    const toAdd: SlideElement = slide && this.isDeclarativeSlide(this.deck, slide)
+      ? { ...element, pinned: true }
+      : element
     if (this.commit(deck => {
       const elements = master ? deck.settings.masters[master]?.elements : deck.slides[index]?.elements
-      elements?.push(element)
-    }, '', { slideId })) this.selected = element.id
+      elements?.push(toAdd)
+    }, '', { slideId })) this.selected = toAdd.id
   }
 
   removeElement(id: string) {
@@ -318,9 +481,30 @@ export class DeckEditor {
     const index = this.current
     const slideId = !master ? this.deck.slides[index]?.id : undefined
     this.commit(deck => {
-      const elements = master ? deck.settings.masters[master]?.elements : deck.slides[index]?.elements
-      const at = elements?.findIndex(item => item.id === id) ?? -1
-      if (elements && at >= 0) elements.splice(at, 1)
+      if (master) {
+        const elements = deck.settings.masters[master]?.elements
+        const at = elements?.findIndex(item => item.id === id) ?? -1
+        if (elements && at >= 0) elements.splice(at, 1)
+        return
+      }
+      const slide = deck.slides[index]
+      if (!slide) return
+      const at = slide.elements.findIndex(item => item.id === id)
+      if (at >= 0) {
+        slide.elements.splice(at, 1)
+        return
+      }
+      if (!this.isDeclarativeSlide(deck, slide)) return
+      if (this.canMaterializeSingleSlot(deck, slide, id)) {
+        const nextSlots = { ...(slide.slots ?? {}) }
+        delete nextSlots[id]
+        if (Object.keys(nextSlots).length) slide.slots = nextSlots
+        else delete slide.slots
+        return
+      }
+      const elements = this.materializeSlide(deck, slide)
+      const idx = elements.findIndex(item => item.id === id)
+      if (idx >= 0) elements.splice(idx, 1)
     }, '', { skipNormalize: true, slideId })
     if (this.selected === id) this.selected = null
   }
@@ -331,10 +515,21 @@ export class DeckEditor {
     const master = this.master
     const slideId = !master ? this.deck.slides[index]?.id : undefined
     this.commit(deck => {
-      const elements = master ? deck.settings.masters[master]?.elements : deck.slides[index]?.elements
-      const at = elements?.findIndex(item => item.id === id) ?? -1
+      if (master) {
+        const elements = deck.settings.masters[master]?.elements
+        const at = elements?.findIndex(item => item.id === id) ?? -1
+        const to = at + direction
+        if (elements && at >= 0 && to >= 0 && to < elements.length) elements.splice(to, 0, ...elements.splice(at, 1))
+        return
+      }
+      const slide = deck.slides[index]
+      if (!slide) return
+      const elements = this.isDeclarativeSlide(deck, slide)
+        ? this.materializeSlide(deck, slide)
+        : slide.elements
+      const at = elements.findIndex(item => item.id === id)
       const to = at + direction
-      if (elements && at >= 0 && to >= 0 && to < elements.length) elements.splice(to, 0, ...elements.splice(at, 1))
+      if (at >= 0 && to >= 0 && to < elements.length) elements.splice(to, 0, ...elements.splice(at, 1))
     }, '', { skipNormalize: true, slideId })
   }
 

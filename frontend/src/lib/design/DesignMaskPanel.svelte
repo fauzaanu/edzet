@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte'
   import { Target, type BrushStroke } from '../../../bindings/edzet/internal/design/masking/models'
   import type { MaskRequest } from '../../../bindings/edzet/internal/app/models'
   import * as api from '../../../bindings/edzet/internal/desktop/designservice'
@@ -6,6 +7,7 @@
   import { errorMessage } from '../api/errors'
   import { encodeMediaPath, localMarkdownMedia } from '../media'
   import { settings } from '../stores/settings.svelte'
+  import { studio } from '../stores/workspace.svelte'
   import FontPicker from '../components/FontPicker.svelte'
   import DesignImagePicker from './DesignImagePicker.svelte'
   import DesignPickObjectModal from './DesignPickObjectModal.svelte'
@@ -37,6 +39,11 @@
   const url = (path: string) => localMarkdownMedia(encodeMediaPath(path))?.url || ''
 
   $effect(() => {
+    if (mode === 'text-clip') untrack(() => void settings.loadSystemFonts())
+  })
+
+  $effect(() => {
+    void studio.mediaRevision
     if (mode !== 'alpha' && !(mode === 'subject' && layer.kind !== 'image')) return
     let stale = false
     void workspace
@@ -150,6 +157,7 @@
         loading={settings.fontsLoading}
         automaticLabel="Automatic"
         filter="all"
+        onopen={() => void settings.loadSystemFonts()}
         onchange={(v) => patch({ fontFamily: v })}
       />
     </div>

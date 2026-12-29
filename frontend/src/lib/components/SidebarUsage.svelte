@@ -30,7 +30,9 @@
   import { bindingQuota, clampPercent, periodName, quotaGroups, quotaSummary, quotaTone, untilReset, usageBalance, usageHarness, usageName } from '../ai/quota'
   import { t, uiLanguage } from '../i18n.svelte'
   import { onProvidersSynced, providers } from '../ai/providers'
+  import { refreshUsage } from '../ai/refresh'
   import { creditReports, refreshCredits } from '../plugins/credits.svelte'
+  import { assistant } from '../stores/assistant.svelte'
   import { sharedUsage } from '../stores/modelPicker.svelte'
   import ProviderIcon from './ProviderIcon.svelte'
 
@@ -42,8 +44,10 @@
   let detailList = $state<HTMLDivElement>()
   const visible = $derived(usage.filter(entry => !hidden.includes(entry.harness)))
   const concealed = $derived(usage.filter(entry => hidden.includes(entry.harness)))
-  const loading = $derived(sharedUsage.loading || (!sharedUsage.updatedAt && !sharedUsage.failed))
-  const failed = $derived(sharedUsage.failed)
+  let refreshing = $state(false)
+  let refreshFailed = $state(false)
+  const loading = $derived(refreshing || sharedUsage.loading || (!sharedUsage.updatedAt && !sharedUsage.failed && !refreshFailed))
+  const failed = $derived(sharedUsage.failed || refreshFailed)
   let now = $state(Date.now())
   const refreshLabel = $derived(t('refresh') + ' · ' + t('usageTitle'))
   // Names and marks come from the provider list, so plugin providers show theirs.
@@ -66,22 +70,37 @@
   }
 
   async function refresh(force = false) {
-    await sharedUsage.load(force)
+    if (force) {
+      refreshing = true
+      refreshFailed = false
+      try {
+        await refreshUsage()
+        await sharedUsage.load(true)
+      } catch {
+        refreshFailed = true
+      } finally {
+        refreshing = false
+        now = Date.now()
+      }
+      return
+    }
+    refreshFailed = false
+    await sharedUsage.load(false)
     now = Date.now()
   }
 
   onMount(() => {
-    let providerSignature = providers.map(p => p.id).join(',')
+    let mounted = true
     void refresh(false)
     // Keeps reset countdowns current without asking the CLIs again.
     const timer = setInterval(() => { now = Date.now() }, 60_000)
     const unsubscribe = onProvidersSynced(() => {
-      const nextSignature = providers.map(p => p.id).join(',')
-      const changed = nextSignature !== providerSignature
-      providerSignature = nextSignature
-      void refresh(changed)
+      void assistant.whenHarnessesReady().finally(() => {
+        if (mounted) void refresh(true)
+      })
     })
     return () => {
+      mounted = false
       clearInterval(timer)
       unsubscribe()
     }

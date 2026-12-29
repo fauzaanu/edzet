@@ -1,19 +1,21 @@
 <script lang="ts">
-  import { CanvasRenderer } from './canvasRenderer'
+  import { CanvasRenderer, trackCanvasRender } from './canvasRenderer'
   import type { Scene } from './types'
   let { scene, mediaVersion = 0 }: { scene: Scene; mediaVersion?: number } = $props()
   let canvas: HTMLCanvasElement
   const renderer = new CanvasRenderer()
   $effect(() => {
-    void renderer.render(canvas, scene, {
+    if (!canvas) return
+    const task = renderer.render(canvas, scene, {
       scale: Math.min(1, 900 / Math.max(scene.artboard.width, scene.artboard.height)),
       revision: mediaVersion,
     })
+    trackCanvasRender(canvas, task)
   })
 </script>
 
 <div class="design-card">
-  <canvas bind:this={canvas} aria-label={scene.artboard.altText || 'Design preview'}></canvas>
+  <canvas bind:this={canvas} data-design-card-canvas aria-label={scene.artboard.altText || 'Design preview'}></canvas>
 </div>
 
 <style>

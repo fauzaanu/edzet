@@ -29,6 +29,7 @@ const (
 	MaxDashboardTablePageSize     = 100
 	DefaultDashboardTablePageSize = 25
 	maxControlDistinctValues      = 256
+	maxPanelBrushValues           = 32
 )
 
 // DashboardSpec is a portable, versioned dashboard definition persisted on a sheet.
@@ -970,8 +971,10 @@ type DashboardPanelResult struct {
 	FiltersApplied     bool             `json:"filtersApplied"`
 	RefitModels        bool             `json:"refitModels"`
 	RefitApplied       bool             `json:"refitApplied"`
-	FilteredSourceRows []int            `json:"filteredSourceRows,omitempty"`
-	Chart              *ChartPreview    `json:"chart,omitempty"`
+	FilteredSourceRows []int              `json:"filteredSourceRows,omitempty"`
+	BrushField         string             `json:"brushField,omitempty"`
+	BrushValues        []TypedFilterValue `json:"brushValues,omitempty"`
+	Chart              *ChartPreview      `json:"chart,omitempty"`
 	Analysis           *AnalysisSummary `json:"analysis,omitempty"`
 	Scorecard          *ScorecardResult `json:"scorecard,omitempty"`
 	Gauge              *GaugeResult     `json:"gauge,omitempty"`
@@ -1381,6 +1384,23 @@ func EvaluateDashboard(ctx context.Context, wb *Workbook, sheet *Sheet, spec Das
 		h.Write(selBytes)
 	}
 
+	panelBrushField := make(map[string]string, len(spec.Panels))
+	for _, link := range spec.Links {
+		if link.Field == "" {
+			continue
+		}
+		if _, exists := panelBrushField[link.SourcePanelID]; !exists {
+			panelBrushField[link.SourcePanelID] = link.Field
+		}
+		if link.Direction == "bidirectional" {
+			for _, target := range link.TargetPanelIDs {
+				if _, exists := panelBrushField[target]; !exists {
+					panelBrushField[target] = link.Field
+				}
+			}
+		}
+	}
+
 	for _, panel := range spec.Panels {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -1388,7 +1408,7 @@ func EvaluateDashboard(ctx context.Context, wb *Workbook, sheet *Sheet, spec Das
 		preds := predicatesByPanel[panel.ID]
 		measureOverride := measureOverrideByPanel[panel.ID]
 		sortOvr, hasSortOvr := effective.Sort[panel.ID]
-		res, err := evaluateDashboardPanel(ctx, wb, sheet, ownerIdx, eval, panel, preds, measureOverride, sortOvr, hasSortOvr)
+		res, err := evaluateDashboardPanel(ctx, wb, sheet, ownerIdx, eval, panel, preds, measureOverride, sortOvr, hasSortOvr, panelBrushField[panel.ID])
 		if err != nil {
 			return nil, fmt.Errorf("panel %q: %w", panel.ID, err)
 		}
@@ -1791,6 +1811,7 @@ func evaluateDashboardPanel(
 	measureOverride string,
 	sortOvr PanelSortOverride,
 	hasSortOvr bool,
+	brushField string,
 ) (DashboardPanelResult, error) {
 	res := DashboardPanelResult{
 		PanelID:        panel.ID,
@@ -1802,7 +1823,7 @@ func evaluateDashboardPanel(
 
 	switch panel.Kind {
 	case "chart":
-		return evaluateChartPanel(ctx, wb, sheet, ownerIdx, eval, panel, preds, res)
+		return evaluateChartPanel(ctx, wb, sheet, ownerIdx, eval, panel, preds, brushField, res)
 	case "analysis":
 		return evaluateAnalysisPanel(ctx, wb, sheet, ownerIdx, eval, panel, preds, res)
 	case "scorecard":
@@ -1827,7 +1848,32 @@ func resolvePanelSourceSheet(wb *Workbook, owner *Sheet, ownerIdx int, sourceShe
 	return s, idx, nil
 }
 
-func evaluateChartPanel(ctx context.Context, wb *Workbook, sheet *Sheet, ownerIdx int, eval *Evaluator, panel DashboardPanel, preds []rowPredicate, res DashboardPanelResult) (DashboardPanelResult, error) {
+func collectPanelBrushValues(ctx context.Context, eval *Evaluator, srcSheet *Sheet, srcIdx int, r Range, headersMode, brushField string) []TypedFilterValue {
+	if strings.TrimSpace(brushField) == "" {
+		return nil
+	}
+	firstDataRow, hasHeader := detectTableHeader(eval, srcSheet, srcIdx, r, headersMode)
+	colIdx, ok := resolveFieldColumn(eval, srcSheet, srcIdx, r, hasHeader, brushField)
+	if !ok {
+		return nil
+	}
+	seen := make(map[string]bool)
+	values := make([]TypedFilterValue, 0, 8)
+	for row := firstDataRow; row <= r.End.Row && len(values) < maxPanelBrushValues; row++ {
+		if (row-firstDataRow)%256 == 0 && ctx.Err() != nil {
+			break
+		}
+		v := readEvaluatedCell(eval, srcSheet, srcIdx, Cell{Row: row, Col: colIdx})
+		tv, key := valueToTypedFilter(v)
+		if key != "" && !seen[key] {
+			seen[key] = true
+			values = append(values, tv)
+		}
+	}
+	return values
+}
+
+func evaluateChartPanel(ctx context.Context, wb *Workbook, sheet *Sheet, ownerIdx int, eval *Evaluator, panel DashboardPanel, preds []rowPredicate, brushField string, res DashboardPanelResult) (DashboardPanelResult, error) {
 	idx := slices.IndexFunc(sheet.Charts, func(c Chart) bool { return c.ID == panel.ChartID })
 	if idx < 0 {
 		return res, fmt.Errorf("chart %q not found", panel.ChartID)
@@ -1846,6 +1892,14 @@ func evaluateChartPanel(ctx context.Context, wb *Workbook, sheet *Sheet, ownerId
 		aSpec := sheet.Analyses[aIdx]
 		if aSpec.Method != "pivot" {
 			return res, fmt.Errorf("chart panel %q analysisId %q must be a pivot analysis", panel.ID, panel.AnalysisID)
+		}
+		if brushField != "" {
+			if normSpec, pr, _, vErr := validateAnalysis(aSpec); vErr == nil {
+				if vals := collectPanelBrushValues(ctx, eval, sheet, ownerIdx, pr, normSpec.Headers, brushField); len(vals) > 0 {
+					res.BrushField = brushField
+					res.BrushValues = vals
+				}
+			}
 		}
 		aRes, err := evaluateAnalysisPanel(ctx, wb, sheet, ownerIdx, eval, DashboardPanel{
 			ID:         panel.ID + ":pivot",
@@ -1880,6 +1934,12 @@ func evaluateChartPanel(ctx context.Context, wb *Workbook, sheet *Sheet, ownerId
 		r, _, err = extendChartRange(ctx, srcSheet, r, cols, chart.Orientation == "rows")
 		if err != nil {
 			return res, err
+		}
+	}
+	if brushField != "" && chart.Orientation != "rows" {
+		if vals := collectPanelBrushValues(ctx, eval, srcSheet, srcIdx, r, chart.Headers, brushField); len(vals) > 0 {
+			res.BrushField = brushField
+			res.BrushValues = vals
 		}
 	}
 	if len(preds) == 0 || chart.Orientation == "rows" {

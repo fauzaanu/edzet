@@ -59,8 +59,9 @@ export function chartJobRequest(input: ChartJobInput): ChartJobRequest {
   return request
 }
 
-type Bridge = Pick<typeof Service, 'OpenChartJob' | 'ReadChartPage' | 'ReleaseChartJob'> &
+export type ChartJobBridge = Pick<typeof Service, 'OpenChartJob' | 'ReadChartPage' | 'ReleaseChartJob'> &
   Partial<Pick<typeof Service, 'ReadChartGraphPage' | 'ReadChartMapPage' | 'ReadChartHierarchyPage'>>
+type Bridge = ChartJobBridge
 type Opening = ReturnType<Bridge['OpenChartJob']>
 type Reading = ReturnType<Bridge['ReadChartPage']>
 type GraphReading = ReturnType<typeof Service.ReadChartGraphPage>
@@ -320,5 +321,37 @@ export class ChartJobClient {
       // A closed window or expired job can lose the acknowledgement. The
       // desktop pool also expires every handle on a fixed two-minute timer.
     }
+  }
+}
+
+export interface LoadSavedMapSceneOptions extends Omit<LoadMapSceneOptions, 'startSequence' | 'checkSequence'> {
+  bridge?: ChartJobBridge
+}
+
+/**
+ * Streams a complete MapScene for a saved local-GeoJSON chart from Go and
+ * releases the server-side chart job handle immediately once paging finishes.
+ */
+export async function loadSavedMapScene(
+  input: ChartJobInput,
+  options: LoadSavedMapSceneOptions = {},
+): Promise<{ info: ChartJobInfo; scene: MapScene } | undefined> {
+  const { bridge, signal, onProgress } = options
+  const client = new ChartJobClient(bridge)
+  const onAbort = () => { void client.close() }
+  signal?.addEventListener('abort', onAbort, { once: true })
+  try {
+    if (signal?.aborted) return undefined
+    const info = await client.open(input)
+    if (!info || signal?.aborted) return undefined
+    if (!info.profile?.map) {
+      throw new Error('Map scene preview is unavailable for this chart.')
+    }
+    const scene = await client.mapScene({ signal, onProgress })
+    if (!scene || signal?.aborted) return undefined
+    return { info, scene }
+  } finally {
+    signal?.removeEventListener('abort', onAbort)
+    await client.close()
   }
 }

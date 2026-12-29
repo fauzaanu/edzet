@@ -59,6 +59,7 @@
   } from '../history/timeline'
   import { editor } from '../stores/editor.svelte'
   import { historyPreview } from '../stores/historyPreview.svelte'
+  import { presence } from '../stores/presence.svelte'
   import { studio } from '../stores/workspace.svelte'
 
   let {
@@ -83,6 +84,8 @@
   let now = $state(Date.now())
 
   const sourceList = $derived(items ?? editor.revisions)
+  const aiLocked = $derived(presence.locking(editor.draft?.document.id).length > 0)
+  const actionDisabled = $derived(busy || editor.locked || studio.switching || aiLocked)
   const timeline = $derived(groupRevisions(sourceList))
   const visible = $derived(filterTimeline(timeline, filter))
   const aiCount = $derived(filterTimeline(timeline, 'ai').length)
@@ -113,7 +116,7 @@
   })
 
   async function run(operation: () => Promise<boolean>, success: 'snapshotSaved' | 'revisionRestored') {
-    if (busy || editor.locked || studio.switching) return
+    if (actionDisabled) return
     busy = true
     error = status = ''
     try {
@@ -173,7 +176,7 @@
   <form class="snapshot-form" onsubmit={save}>
     <input class="snapshot-name" lang="dv" dir="auto" aria-label={t('snapshotName')}
       placeholder={t('snapshotName')} bind:value={label} />
-    <button class="sm" type="submit" disabled={busy || editor.locked} title={t('saveSnapshot')}>
+    <button class="sm" type="submit" disabled={actionDisabled} title={t('saveSnapshot')}>
       <Camera size={14} strokeWidth={1.75} />{t('save')}
     </button>
   </form>
@@ -242,7 +245,7 @@
                   </span>
                 </span>
               </button>
-              <button type="button" class="ghost icon sm revision-restore" disabled={busy || editor.locked}
+              <button type="button" class="ghost icon sm revision-restore" disabled={actionDisabled}
                 title="Revert to before turn" aria-label={'Revert to before turn · ' + modelName + ' · ' + date}
                 onclick={() => void run(() => editor.restore(entry.revertRevisionId), 'revisionRestored')}>
                 <RotateCcw size={14} strokeWidth={1.75} />
@@ -265,7 +268,7 @@
                   </span>
                 </span>
               </button>
-              <button type="button" class="ghost icon sm revision-restore" disabled={busy || editor.locked}
+              <button type="button" class="ghost icon sm revision-restore" disabled={actionDisabled}
                 title={t('restore')} aria-label={t('restore') + ' · ' + name + ' · ' + date}
                 onclick={() => void run(() => editor.restore(item.id), 'revisionRestored')}>
                 <RotateCcw size={14} strokeWidth={1.75} />

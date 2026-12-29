@@ -1,6 +1,15 @@
 <script lang="ts">
   import { Plus, RotateCcw, Trash2, X } from '@lucide/svelte'
   import { documentProfile, styleProperties } from '../editor/styleProfiles'
+  import {
+    buildDefaultsLayoutPatch,
+    buildFontPatch,
+    buildNamedStyleLayoutPatch,
+    buildResetNormalLayoutPatch,
+    hasAnyStyleOverrides,
+    hasStyleOverrides,
+    isNormalEdited,
+  } from '../editor/pageStylePatch'
   import StyleProfilePicker from './StyleProfilePicker.svelte'
   import FontPicker from '../components/FontPicker.svelte'
   import Modal from '../components/Modal.svelte'
@@ -15,13 +24,15 @@
   type Variant = 'default' | 'first' | 'even'
   type SlotName = 'start' | 'center' | 'end'
 
-  let { open, initialTab = 'page', direction = 'auto', body = '', layout, systemFonts, onPatchLayout, onApplyPreset, onClose }: {
+  let { open, initialTab = 'page', direction = 'auto', body = '', layout, systemFonts, fontsLoading = false, onOpenFonts, onPatchLayout, onApplyPreset, onClose }: {
     open: boolean
     initialTab?: Tab
     direction?: string
     body?: string
     layout: Record<string, unknown> | null
     systemFonts: Array<{ family: string; thaana?: boolean; latin?: boolean }>
+    fontsLoading?: boolean
+    onOpenFonts?: () => void
     onPatchLayout: (patch: Record<string, unknown>) => void
     onApplyPreset?: (preset: Preset) => void
     onClose: () => void
@@ -65,15 +76,13 @@
   }
   const hex = (value: unknown) => typeof value === 'string' ? parseColor(value) : null
   const clean = (n: number) => String(Math.round(n * 100) / 100)
-
-  function fontPatch(own: Raw, slot: 'dhivehi' | 'english', family: string): Raw {
-    const both = typeof own.font === 'string' ? own.font : null
-    const other = slot === 'dhivehi' ? 'english' : 'dhivehi'
-    return {
-      font: both ? { [slot]: family || null, [other]: both } : { [slot]: family || null },
-      [slot === 'dhivehi' ? 'dvFont' : 'enFont']: null,
-      [slot + 'Font']: null,
-    }
+  const weightLabel = (value: unknown): string => {
+    const code = value === true ? '700' : str(value)
+    return WEIGHTS.find(([k]) => k === code)?.[1] ?? code
+  }
+  const alignLabel = (value: unknown): string => {
+    const v = str(value)
+    return v ? v[0]!.toUpperCase() + v.slice(1) : ''
   }
 
   const fonts = $derived(systemFonts.map(font => ({ family: font.family, thaana: !!font.thaana, latin: !!font.latin })))
@@ -82,9 +91,16 @@
   const columns = $derived(obj(page.columns))
   const pageBorder = $derived(obj(page.border))
   const defaults = $derived(obj(layout?.defaults))
-  const profile = $derived(documentProfile(layout?.profile, direction, body))
-  const type = $derived({ ...styleProperties(profile.defaults), ...styleProperties(profile.styles.Normal), ...styleProperties(defaults) })
   const rawStyles = $derived(obj(layout?.styles))
+  const rawNormal = $derived(obj(rawStyles.Normal))
+  const profile = $derived(documentProfile(layout?.profile, direction, body))
+  const typeBase = $derived({
+    ...obj(base.styles.Normal),
+    ...styleProperties(profile.defaults),
+    ...styleProperties(profile.styles.Normal),
+  })
+  const typeOwn = $derived(styleProperties({ ...defaults, ...rawNormal }))
+  const type = $derived({ ...typeBase, ...typeOwn })
   const watermark = $derived(obj(layout?.watermark))
   const numbering = $derived(obj(layout?.numbering))
   const headings = $derived(obj(numbering.headings))
@@ -96,7 +112,7 @@
 
   // --- writing ---------------------------------------------------------------
   const patchPage = (patch: Raw) => onPatchLayout({ page: patch })
-  const patchDefaults = (patch: Raw) => onPatchLayout({ defaults: patch })
+  const patchDefaults = (patch: Raw) => onPatchLayout(buildDefaultsLayoutPatch(defaults, rawStyles, patch))
   const patchNumbering = (patch: Raw) => onPatchLayout({ numbering: patch })
   function applyPreset(name: Preset) {
     if (onApplyPreset) return onApplyPreset(name)
@@ -126,10 +142,14 @@
   // --- styles ----------------------------------------------------------------
   const styleNames = $derived([...base.styleOrder, ...Object.keys({ ...profile.styles, ...rawStyles }).filter(name => !base.styleOrder.includes(name)).sort()])
   const isBuiltin = (name: string) => base.styleOrder.includes(name)
-  const ownStyle = (name: string): Raw => ({
+  const baseStyleProps = (name: string): Raw => ({
     ...obj(base.styles[name]),
-    ...(name === 'Normal' ? type : styleProperties(profile.styles[name])),
-    ...styleProperties(rawStyles[name]),
+    ...(name === 'Normal' ? typeBase : styleProperties(profile.styles[name])),
+  })
+  const docOwnStyle = (name: string): Raw => name === 'Normal' ? typeOwn : styleProperties(rawStyles[name])
+  const ownStyle = (name: string): Raw => ({
+    ...baseStyleProps(name),
+    ...docOwnStyle(name),
   })
   function effective(name: string, depth = 0): Raw {
     const own = ownStyle(name)
@@ -138,6 +158,15 @@
     const inherited = effective(parent, depth + 1)
     const merged: Raw = { ...inherited }
     for (const [key, value] of Object.entries(own)) if (value !== undefined && value !== null) merged[key] = value
+    return merged
+  }
+  function fallbackStyle(name: string): Raw {
+    const ownBase = baseStyleProps(name)
+    const explicitParent = str(docOwnStyle(name).basedOn)
+    const parent = explicitParent || str(ownBase.basedOn) || (name === 'Normal' ? '' : 'Normal')
+    const parentEffective = parent && parent !== name ? effective(parent, 1) : {}
+    const merged: Raw = { ...parentEffective }
+    for (const [key, value] of Object.entries(ownBase)) if (value !== undefined && value !== null) merged[key] = value
     return merged
   }
   function sample(name: string, cap: number, dhivehi = false): string {
@@ -157,13 +186,14 @@
     ].join(';')
   }
   const current = $derived(styleNames.includes(selected) ? selected : 'Normal')
-  const own = $derived(ownStyle(current))
-  const inherited = $derived(effective(current))
+  const own = $derived(docOwnStyle(current))
+  const styleBase = $derived(baseStyleProps(current))
+  const inherited = $derived(fallbackStyle(current))
   const custom = $derived(!isBuiltin(current))
   const fromProfile = $derived(Object.hasOwn(profile.styles, current))
-  const edited = $derived(Object.keys(obj(rawStyles[current])).length > 0)
-  const styleKind = $derived(str(own.type) || 'paragraph')
-  const patchStyle = (patch: Raw) => onPatchLayout({ styles: { [current]: patch } })
+  const edited = $derived(current === 'Normal' ? isNormalEdited(defaults, rawStyles) : hasStyleOverrides(rawStyles[current]))
+  const styleKind = $derived(str(own.type) || str(styleBase.type) || 'paragraph')
+  const patchStyle = (patch: Raw) => onPatchLayout(buildNamedStyleLayoutPatch(current, defaults, rawStyles, patch))
   const newStyleOk = $derived(validName(newStyle.trim())
     && !styleNames.some(name => name.toLowerCase() === newStyle.trim().toLowerCase()))
   function createStyle(event: SubmitEvent) {
@@ -175,7 +205,14 @@
     newStyle = ''
   }
   function removeStyle() {
-    onPatchLayout({ styles: { [current]: null } })
+    if (current === 'Normal') {
+      const patch = buildResetNormalLayoutPatch(defaults, rawStyles)
+      if (Object.keys(patch).length) onPatchLayout(patch)
+      return
+    }
+    const remaining: Raw = { ...rawStyles }
+    delete remaining[current]
+    onPatchLayout({ styles: hasAnyStyleOverrides(remaining) ? { [current]: null } : null })
     if (custom) selected = 'Normal'
   }
 
@@ -381,7 +418,7 @@
           <section class="block">
             <h3>Columns</h3>
             <div class="grid">
-              {@render num('Count', columns.count, 1, 1, 6, 1, value => patchPage({ columns: { count: value } }))}
+              {@render num('Count', columns.count, 1, 1, 4, 1, value => patchPage({ columns: { count: value } }))}
               {@render len('Gap', columns.gap, base.page.columnGap, 'mm', value => patchPage({ columns: { gap: value } }))}
             </div>
             {@render toggle('column-rule', 'Rule between columns', columns.rule === true,
@@ -431,13 +468,15 @@
             <div class="grid two">
               <div class="field">
                 <span>Dhivehi font</span>
-                <FontPicker label="Dhivehi font" value={str(type.dvFont)} {fonts} filter="thaana" automaticLabel="Automatic"
-                  onchange={value => patchDefaults(fontPatch(defaults, 'dhivehi', value))} />
+                <FontPicker label="Dhivehi font" value={str(typeOwn.dvFont)} {fonts} loading={fontsLoading} filter="thaana"
+                  automaticLabel={typeBase.dvFont ? `Automatic (${str(typeBase.dvFont)})` : 'Automatic'}
+                  onopen={onOpenFonts} onchange={value => patchDefaults(buildFontPatch({ ...defaults, ...rawNormal }, 'dhivehi', value))} />
               </div>
               <div class="field">
                 <span>English font</span>
-                <FontPicker label="English font" value={str(type.enFont)} {fonts} filter="latin" automaticLabel="Automatic"
-                  onchange={value => patchDefaults(fontPatch(defaults, 'english', value))} />
+                <FontPicker label="English font" value={str(typeOwn.enFont)} {fonts} loading={fontsLoading} filter="latin"
+                  automaticLabel={typeBase.enFont ? `Automatic (${str(typeBase.enFont)})` : 'Automatic'}
+                  onopen={onOpenFonts} onchange={value => patchDefaults(buildFontPatch({ ...defaults, ...rawNormal }, 'english', value))} />
               </div>
             </div>
             <div class="sample" style:background={paper}>
@@ -449,16 +488,16 @@
           <section class="block">
             <h3>Size and spacing</h3>
             <div class="grid">
-              {@render len('English size', type.size, base.styles.Normal?.size, 'pt', value => patchDefaults({ size: value }))}
-              {@render len('Dhivehi size', type.dvSize, type.size ?? base.styles.Normal?.size, 'pt', value => patchDefaults({ dhivehiSize: value, dvSize: null }))}
-              {@render num('English line height', type.lineHeight, base.styles.Normal?.lineHeight, 0.5, 5, 0.05, value => patchDefaults({ lineHeight: value }))}
-              {@render num('Dhivehi line height', type.dvLineHeight, type.lineHeight ?? base.styles.Normal?.lineHeight, 0.5, 5, 0.05,
-                value => patchDefaults({ dhivehiLineHeight: value, dvLineHeight: null }))}
-              {@render len('Space before', type.spaceBefore, '0pt', 'pt', value => patchDefaults({ spaceBefore: value }))}
-              {@render len('Space after', type.spaceAfter, base.styles.Normal?.spaceAfter, 'pt', value => patchDefaults({ spaceAfter: value }))}
-              {@render len('Tab width', type.tabWidth, base.defaults.tabWidth, 'mm', value => patchDefaults({ tabWidth: value }))}
-              {@render swatch('Text color', type.color, hex(base.styles.Normal?.color) ?? '#111111', value => patchDefaults({ color: value }))}
-              {@render pick('Digits', str(type.digits) || base.defaults.digits || 'latin', [['latin', 'Latin (1 2 3)'], ['arabic-indic', 'Arabic-Indic (١ ٢ ٣)']],
+              {@render len('English size', typeOwn.size, typeBase.size, 'pt', value => patchDefaults({ size: value }))}
+              {@render len('Dhivehi size', typeOwn.dvSize, type.size ?? typeBase.dvSize ?? typeBase.size, 'pt', value => patchDefaults({ dvSize: value, dhivehiSize: null }))}
+              {@render num('English line height', typeOwn.lineHeight, typeBase.lineHeight, 0.5, 5, 0.05, value => patchDefaults({ lineHeight: value }))}
+              {@render num('Dhivehi line height', typeOwn.dvLineHeight, type.lineHeight ?? typeBase.dvLineHeight ?? typeBase.lineHeight, 0.5, 5, 0.05,
+                value => patchDefaults({ dvLineHeight: value, dhivehiLineHeight: null }))}
+              {@render len('Space before', typeOwn.spaceBefore, typeBase.spaceBefore ?? '0pt', 'pt', value => patchDefaults({ spaceBefore: value }))}
+              {@render len('Space after', typeOwn.spaceAfter, typeBase.spaceAfter, 'pt', value => patchDefaults({ spaceAfter: value }))}
+              {@render len('Tab width', typeOwn.tabWidth, typeBase.tabWidth ?? base.defaults.tabWidth, 'mm', value => patchDefaults({ tabWidth: value }))}
+              {@render swatch('Text color', typeOwn.color, hex(typeBase.color) ?? '#111111', value => patchDefaults({ color: value }))}
+              {@render pick('Digits', str(typeOwn.digits) || str(typeBase.digits) || base.defaults.digits || 'latin', [['latin', 'Latin (1 2 3)'], ['arabic-indic', 'Arabic-Indic (١ ٢ ٣)']],
                 value => patchDefaults({ digits: value }))}
             </div>
           </section>
@@ -472,7 +511,7 @@
                     <button type="button" class="style-row" aria-pressed={current === name} onclick={() => { selected = name }}>
                       <span class="style-name">
                         <bdi>{name}</bdi>
-                        {#if !isBuiltin(name)}<span class="tag">Custom</span>{:else if Object.keys(obj(rawStyles[name])).length}<span class="tag">Edited</span>{/if}
+                        {#if !isBuiltin(name)}<span class="tag">Custom</span>{:else if name === 'Normal' ? isNormalEdited(defaults, rawStyles) : hasStyleOverrides(rawStyles[name])}<span class="tag">Edited</span>{/if}
                       </span>
                       <span class="style-sample" dir="auto" style={sample(name, 17)} style:background={paper}>English ދިވެހި</span>
                     </button>
@@ -505,33 +544,39 @@
                     value => patchStyle({ type: value === 'paragraph' ? null : value }))}
                 {/if}
                 {#if current !== 'Normal'}
-                  {@render pick('Based on', str(own.basedOn), [['', 'Normal (default)'], ...styleNames.filter(name => name !== current).map(name => [name, name] as [string, string])],
+                  {@render pick('Based on', str(own.basedOn), [[ '', str(styleBase.basedOn) ? `Inherit (${str(styleBase.basedOn)})` : 'Normal (default)' ], ...styleNames.filter(name => name !== current).map(name => [name, name] as [string, string])],
                     value => patchStyle({ basedOn: value || null }))}
                 {/if}
                 {#if styleKind === 'paragraph'}
-                  {@render pick('Next style', str(own.next), [['', 'Same style'], ...styleNames.map(name => [name, name] as [string, string])],
+                  {@render pick('Next style', str(own.next), [[ '', str(styleBase.next) ? `Inherit (${str(styleBase.next)})` : 'Same style' ], ...styleNames.map(name => [name, name] as [string, string])],
                     value => patchStyle({ next: value || null }))}
                 {/if}
                 <div class="field">
                   <span>Dhivehi font</span>
-                  <FontPicker label="Dhivehi font" value={str(own.dvFont)} {fonts} filter="thaana" automaticLabel="Inherit"
-                    onchange={value => patchStyle(fontPatch(obj(rawStyles[current]), 'dhivehi', value))} />
+                  <FontPicker label="Dhivehi font" value={str(own.dvFont)} {fonts} loading={fontsLoading} filter="thaana"
+                    automaticLabel={inherited.dvFont ? `Inherit (${str(inherited.dvFont)})` : 'Inherit'}
+                    onopen={onOpenFonts} onchange={value => patchStyle(buildFontPatch(current === 'Normal' ? { ...defaults, ...rawNormal } : obj(rawStyles[current]), 'dhivehi', value))} />
                 </div>
                 <div class="field">
                   <span>English font</span>
-                  <FontPicker label="English font" value={str(own.enFont)} {fonts} filter="latin" automaticLabel="Inherit"
-                    onchange={value => patchStyle(fontPatch(obj(rawStyles[current]), 'english', value))} />
+                  <FontPicker label="English font" value={str(own.enFont)} {fonts} loading={fontsLoading} filter="latin"
+                    automaticLabel={inherited.enFont ? `Inherit (${str(inherited.enFont)})` : 'Inherit'}
+                    onopen={onOpenFonts} onchange={value => patchStyle(buildFontPatch(current === 'Normal' ? { ...defaults, ...rawNormal } : obj(rawStyles[current]), 'english', value))} />
                 </div>
                 {@render len('English size', own.size, inherited.size, 'pt', value => patchStyle({ size: value }))}
-                {@render len('Dhivehi size', own.dvSize, inherited.dvSize ?? inherited.size, 'pt', value => patchStyle({ dvSize: value, dhivehiSize: null }))}
-                {@render pick('Weight', own.bold === true ? '700' : str(own.weight), [['', 'Inherit'], ...WEIGHTS],
-                  value => patchStyle({ weight: value === '' ? null : Number(value), bold: null }))}
+                {@render len('Dhivehi size', own.dvSize, own.size ?? inherited.dvSize ?? inherited.size, 'pt', value => patchStyle({ dvSize: value, dhivehiSize: null }))}
+                {@render pick('Weight', own.bold === true ? '700' : str(own.weight), [
+                  ['', (inherited.bold === true || inherited.weight) ? `Inherit (${weightLabel(inherited.bold === true ? true : inherited.weight)})` : 'Inherit'],
+                  ...WEIGHTS,
+                ], value => patchStyle({ weight: value === '' ? null : Number(value), bold: null }))}
                 {@render swatch('Color', own.color, hex(inherited.color) ?? '#111111', value => patchStyle({ color: value }))}
                 {#if styleKind === 'paragraph'}
-                  {@render pick('Align', str(own.align), [['', 'Inherit'], ['start', 'Start'], ['center', 'Center'], ['end', 'End'], ['justify', 'Justify']],
-                    value => patchStyle({ align: value || null }))}
+                  {@render pick('Align', str(own.align), [
+                    ['', inherited.align ? `Inherit (${alignLabel(inherited.align)})` : 'Inherit'],
+                    ['start', 'Start'], ['center', 'Center'], ['end', 'End'], ['justify', 'Justify'],
+                  ], value => patchStyle({ align: value || null }))}
                   {@render num('English line height', own.lineHeight, inherited.lineHeight, 0.5, 5, 0.05, value => patchStyle({ lineHeight: value }))}
-                  {@render num('Dhivehi line height', own.dvLineHeight, inherited.dvLineHeight ?? inherited.lineHeight, 0.5, 5, 0.05,
+                  {@render num('Dhivehi line height', own.dvLineHeight, own.lineHeight ?? inherited.dvLineHeight ?? inherited.lineHeight, 0.5, 5, 0.05,
                     value => patchStyle({ dvLineHeight: value, dhivehiLineHeight: null }))}
                   {@render len('Space before', own.spaceBefore, inherited.spaceBefore, 'pt', value => patchStyle({ spaceBefore: value }))}
                   {@render len('Space after', own.spaceAfter, inherited.spaceAfter, 'pt', value => patchStyle({ spaceAfter: value }))}

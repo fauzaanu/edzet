@@ -6,9 +6,9 @@
   import MarkdownContent from '../MarkdownContent.svelte'
   import { blockOutline, markdownBlocks, markdownReferences, mayHoldHeading, mergeReferences, renderMarkdown, renderRichDocument, renderRichBlock, richContext, richParse, type MarkdownBlock, type OutlineHeading } from '../markdown'
   import type { Token, Tokens } from 'marked'
-  import { workspace } from '../api/workspace'
+  import { onWorkspaceChanged, workspace } from '../api/workspace'
   import { inspectMailMerge } from '../api/exports'
-  import { applyMergeCompletion, detectMergeTrigger, extractDraftMergeFields } from './mergeFields'
+  import { applyMergeCompletion, detectMergeTrigger, extractDraftMergeFields, onMergeConfigChanged } from './mergeFields'
   import { mediaKind, mediaMarkdown, readMediaBase64 } from '../media'
   import { settings } from '../stores/settings.svelte'
   import { editor as documentEditor, type DocEditMeta, type RestoreCaret } from '../stores/editor.svelte'
@@ -344,10 +344,18 @@
     return () => cancelAnimationFrame(frame)
   })
 
-  // An AI run takes the document: close the open block. Its text is already
-  // in the draft, so nothing typed is lost. IME composition finishes first.
+  // An AI run or Reading view takes the document: close the open block and any
+  // non-busy overlays so hidden listeners/popovers never fire while disabled.
   $effect(() => {
-    if (disabled && editing && !composing) untrack(endEdit)
+    if (!disabled) return
+    untrack(() => {
+      if (editing && !composing) endEdit()
+      if (slip && !slipBusy) dropSlip()
+      if (format) format = null
+      closeSuggester()
+      closeMergeSuggest()
+      dismissHover()
+    })
   })
 
   let handledRestoreSeq = documentEditor.lastRestore?.seq ?? 0
@@ -623,10 +631,28 @@
   async function insertRich(command: RichCommand, at: number) {
     let text = command.text
     if (command.token === 'figure') {
-      const path = await workspace.PickMedia('image')
+      if (importingMedia || disabled || composing || slip) return
+      const startDocId = documentId
+      const startBody = body
+      importingMedia = true
+      mediaError = null
+      let path = ''
+      try {
+        path = await workspace.PickMedia('image')
+      } catch {
+        mediaError = 'mediaImportError'
+        return
+      } finally {
+        importingMedia = false
+      }
       if (!path) return
+      if (documentId !== startDocId || body !== startBody || disabled || composing || slip) {
+        mediaError = 'mediaEditChanged'
+        return
+      }
       text = mediaMarkdown(path) + text
     }
+    if (disabled || composing || slip) return
     const next = asRich([at])
     let source = next.body
     let offset = next.offsets[0]!
@@ -667,13 +693,18 @@
     // A block's own offset, past its attribute line, so edits find it again.
     const start = range ? range.start : editing && blockStart === undefined ? editing.start : at
     format = { mode: range ? 'selection' : 'block', start, end: range ? range.end : start, anchorRect: rect }
+    void settings.loadSystemFonts()
     endEdit()
   }
 
-  let formatAttrs = $derived.by(() => {
+  let formatBlockAttrs = $derived.by(() => {
     if (!format) return {}
     const parsedDoc = !editing && richPage?.doc.dialect === 2 ? richPage.doc : undefined
-    const own = blockAttrs(body, format.start, parsedDoc)
+    return blockAttrs(body, format.start, parsedDoc)
+  })
+  let formatAttrs = $derived.by(() => {
+    if (!format) return {}
+    const own = formatBlockAttrs
     if (format.mode === 'block') return own
     const span = spanAt(body, format.start, format.end)
     return { ...Object.fromEntries(Object.entries(own).filter(([key]) => paragraphKeys.has(key))),
@@ -702,15 +733,40 @@
     }
   }
 
-  /** Moves a block's direct formatting into a named style. */
+  function applyBlockFormat(patch: AttrPatch) {
+    const target = format
+    if (!target || disabled) return
+    const next = asRich([target.start, target.end])
+    const [start, end] = next.offsets as [number, number]
+    const parsedDoc = !editing && richPage?.doc.dialect === 2 && next.body === body ? richPage.doc : undefined
+    const edit = setBlockAttrs(next.body, start, patch, parsedDoc)
+    commit(edit.body, next.layout)
+    if (target.mode === 'selection') {
+      const shift = edit.at <= start ? edit.delta : 0
+      const nextStart = Math.max(0, start + shift)
+      format = { ...target, start: nextStart, end: Math.max(nextStart, end + shift) }
+    } else {
+      const moved = edit.at <= start ? Math.max(edit.at, start + edit.delta) : start
+      format = { ...target, start: moved, end: moved }
+    }
+  }
+
+  /** Moves a block's or selection's direct formatting into a named style. */
   function saveStyle(name: string, created: boolean) {
     if (!format) return
-    const own = Object.entries(formatAttrs).filter(([key]) => key !== 'id' && key !== 'style')
+    const selection = format.mode === 'selection'
+    const own = Object.entries(formatAttrs).filter(([key]) =>
+      key !== 'id' && key !== 'style' && (!selection || !paragraphKeys.has(key)))
     const typed = (value: unknown) => typeof value === 'string' && /^\d+(\.\d+)?$/.test(value) ? Number(value) : value
     const props = Object.fromEntries(own.map(([key, value]) => [key, typed(value)]))
-    const basedOn = String(formatAttrs.style ?? 'Normal')
+    const basedOn = typeof formatAttrs.style === 'string' && formatAttrs.style ? formatAttrs.style : 'Normal'
+    const styleDef = created
+      ? (selection
+          ? { type: 'character', ...(basedOn !== 'Normal' ? { basedOn } : {}), ...props }
+          : { basedOn, ...props })
+      : props
     applyFormat({ ...Object.fromEntries(own.map(([key]) => [key, null])), style: name },
-      () => ({ styles: { [name]: { ...(created && { basedOn }), ...props } } }))
+      () => ({ styles: { [name]: styleDef } }))
   }
 
   function handleUndoRedoKey(event: KeyboardEvent, fromCanvas: boolean): boolean {
@@ -1092,30 +1148,34 @@
   let boundSheetHeaders = $state.raw<string[] | null>(null)
   let boundSheetDocId = ''
   let boundSheetVersion = -1
+  let boundSheetFetchedAt = 0
   let boundSheetSeq = 0
   let boundSheetPendingKey = ''
+  const BOUND_SHEET_TTL_MS = 5_000
   const mergeSuggestId = 'merge-suggester-' + Math.random().toString(36).slice(2, 8)
   const effectiveDocVersion = $derived(
     documentVersion || (documentEditor.draft?.document.id === documentId ? documentEditor.draft.document.version : 0),
   )
+
+  function invalidateBoundSheetHeaders() {
+    boundSheetSeq++
+    boundSheetHeaders = null
+    boundSheetVersion = -1
+    boundSheetFetchedAt = 0
+    boundSheetPendingKey = ''
+  }
 
   $effect(() => {
     const id = documentId
     const ver = effectiveDocVersion
     untrack(() => {
       if (boundSheetDocId !== id) {
-        boundSheetSeq++
-        boundSheetHeaders = null
+        invalidateBoundSheetHeaders()
         boundSheetDocId = id
-        boundSheetVersion = -1
-        boundSheetPendingKey = ''
         mergeSuggestDismissed = null
         closeMergeSuggest()
       } else if (boundSheetVersion !== -1 && boundSheetVersion !== ver) {
-        boundSheetSeq++
-        boundSheetHeaders = null
-        boundSheetVersion = -1
-        boundSheetPendingKey = ''
+        invalidateBoundSheetHeaders()
       }
     })
   })
@@ -1132,7 +1192,10 @@
     if (!documentId) return
     const reqDoc = documentId
     const reqVer = effectiveDocVersion
-    if (boundSheetDocId === reqDoc && boundSheetVersion === reqVer) return
+    const fresh = boundSheetDocId === reqDoc
+      && boundSheetVersion === reqVer
+      && Date.now() - boundSheetFetchedAt < BOUND_SHEET_TTL_MS
+    if (fresh) return
     const key = `${reqDoc}:${reqVer}`
     if (boundSheetPendingKey === key) return
     const seq = ++boundSheetSeq
@@ -1142,13 +1205,15 @@
         if (seq !== boundSheetSeq || documentId !== reqDoc) return
         boundSheetDocId = reqDoc
         boundSheetVersion = reqVer
+        boundSheetFetchedAt = Date.now()
         boundSheetHeaders = res?.headers ?? []
         refreshMergeSuggest()
       })
       .catch(() => {
         if (seq !== boundSheetSeq || documentId !== reqDoc) return
         boundSheetDocId = reqDoc
-        boundSheetVersion = reqVer
+        boundSheetVersion = -1
+        boundSheetFetchedAt = Date.now()
         boundSheetHeaders = []
       })
       .finally(() => {
@@ -2005,9 +2070,24 @@
       closeSuggester()
       closeMergeSuggest()
     }
+    const stopMergeConfig = onMergeConfigChanged(changedId => {
+      if (changedId === documentId) invalidateBoundSheetHeaders()
+    })
+    let stopWorkspaceEvents: (() => void) | undefined
+    try {
+      stopWorkspaceEvents = onWorkspaceChanged(change => {
+        if (change?.operation === 'set_document_meta' || change?.operation === 'update_document') {
+          invalidateBoundSheetHeaders()
+        }
+      })
+    } catch {
+      // Ignore in headless/non-Wails test environments.
+    }
     window.addEventListener('scroll', scrolled, true)
     return () => {
       window.removeEventListener('scroll', scrolled, true)
+      stopMergeConfig()
+      stopWorkspaceEvents?.()
       observer.disconnect()
       detachBridge()
       cancelAnimationFrame(frame)
@@ -2018,6 +2098,15 @@
       cancelHoverAI()
       clearHighlights()
       boundSheetSeq++
+      dhivehiCheckSeq++
+      dhivehi.clearDocumentIssues()
+      lastOutlineEmitted = null
+      onoutline?.([])
+      format = null
+      dropSlip()
+      closeSuggester()
+      closeMergeSuggest()
+      dismissHover()
     }
   })
 
@@ -3407,8 +3496,11 @@
 
 <FormatPopover open={!!format} anchorRect={format?.anchorRect} mode={format?.mode ?? 'block'}
   currentStyle={typeof formatAttrs.style === 'string' ? formatAttrs.style : undefined} currentProps={formatAttrs}
-  styles={formatStyles} systemFonts={settings.systemFonts} disabled={disabled}
-  onApply={patch => applyFormat(patch)} onApplyStyle={name => applyFormat({ style: name })}
+  blockProps={formatBlockAttrs}
+  styles={formatStyles} systemFonts={settings.systemFonts} fontsLoading={settings.fontsLoading} disabled={disabled}
+  onOpenFonts={() => void settings.loadSystemFonts()}
+  onApply={patch => applyFormat(patch)} onApplyBlock={patch => applyBlockFormat(patch)}
+  onApplyStyle={name => applyFormat({ style: name })}
   onUpdateStyle={name => saveStyle(name, false)} onCreateStyle={name => saveStyle(name, true)}
   onClose={() => { format = null }} />
 

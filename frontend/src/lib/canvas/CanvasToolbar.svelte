@@ -35,8 +35,12 @@
     Upload,
     Wand2,
   } from '@lucide/svelte'
+  import { untrack } from 'svelte'
+  import { errorMessage } from '../api/errors'
   import { listMedia } from '../api/presentations'
+  import { browserFeature } from '../browser/feature.svelte'
   import { encodeMediaPath } from '../media'
+  import { browserStore } from '../stores/browser.svelte'
   import type { AutoFlowMode } from './autoflow'
   import {
     NOTE_PALETTE,
@@ -158,8 +162,14 @@
   let showImagePopover = $state(false)
   let showAutoFlowPopover = $state(false)
   let loadingImages = $state(false)
+  let imageLoadError = $state('')
   let vaultImages = $state<{ path: string; name: string }[]>([])
   let uploadInputEl = $state<HTMLInputElement | null>(null)
+
+  $effect(() => {
+    if ((!showAutoFlowPopover && !showImagePopover) || !browserFeature.enabled) return
+    return untrack(() => browserStore.pushOverlay())
+  })
 
   $effect(() => {
     if (!showAutoFlowPopover) return
@@ -230,11 +240,13 @@
     showAutoFlowPopover = false
     showImagePopover = true
     loadingImages = true
+    imageLoadError = ''
     try {
       const items = await listMedia('image')
       vaultImages = items.map(m => ({ path: m.path, name: m.name }))
-    } catch {
+    } catch (cause) {
       vaultImages = []
+      imageLoadError = errorMessage(cause)
     } finally {
       loadingImages = false
     }
@@ -1024,6 +1036,8 @@
 
       {#if loadingImages}
         <div class="img-pop-empty">Loading vault images…</div>
+      {:else if imageLoadError}
+        <div class="img-pop-empty img-pop-error" role="alert">{imageLoadError}</div>
       {:else if vaultImages.length === 0}
         <div class="img-pop-empty">No vault images yet. Upload or drop an image onto the note.</div>
       {:else}
@@ -1489,5 +1503,9 @@
     font-size: var(--fs-11);
     color: var(--muted);
     line-height: 1.3;
+  }
+
+  .img-pop-error {
+    color: var(--danger);
   }
 </style>

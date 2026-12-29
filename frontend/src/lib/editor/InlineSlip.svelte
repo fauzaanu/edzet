@@ -663,8 +663,14 @@
     }
   }
 
+  function isVisible(): boolean {
+    if (!root || !root.isConnected) return false
+    if (root.closest('[hidden]')) return false
+    return root.offsetParent !== null || getComputedStyle(root).position === 'fixed'
+  }
+
   function shortcuts(event: KeyboardEvent) {
-    if (event.defaultPrevented || composing(event) || event.repeat ||
+    if (!isVisible() || event.defaultPrevented || composing(event) || event.repeat ||
         (event.target instanceof Element && event.target.closest('dialog, [popover], .context-menu'))) return
     if (event.key === 'Escape') {
       event.preventDefault()

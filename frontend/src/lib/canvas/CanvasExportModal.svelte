@@ -297,7 +297,7 @@
   }
 </script>
 
-<Modal title={modalTitle} onclose={onclose}>
+<Modal title={modalTitle} closable={!exporting} onclose={onclose}>
   <div class="export-body" dir="ltr">
     {#if mode === 'visual'}
       <!-- Live Thumbnail Preview -->

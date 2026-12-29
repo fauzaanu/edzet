@@ -20,6 +20,7 @@
   let { onclose }: { onclose: () => void } = $props()
 
   let catalog = $state<Catalog>()
+  let catalogLoading = $state(true)
   let runs = $state<RunSummary[]>([])
   let detail = $state<RunDetail>()
   let view = $state<'setup' | 'results'>('results')
@@ -48,41 +49,61 @@
 
   async function refreshRuns() { runs = await listRuns() }
 
+  async function loadCatalog() {
+    catalogLoading = true
+    error = ''
+    try {
+      catalog = await getCatalog()
+      await refreshRuns()
+      const first = catalog.activeRunId || runs[0]?.id
+      if (first) await open(first)
+      else view = 'setup'
+    } catch (cause) {
+      error = errorMessage(cause)
+    } finally {
+      catalogLoading = false
+    }
+  }
+
   async function open(id: string) {
     error = ''
     confirmDelete = false
     try {
       detail = await getRun(id)
+      const fresh = detail.summary
+      const idx = runs.findIndex(run => run.id === fresh.id)
+      if (idx >= 0) runs = runs.map((run, i) => (i === idx ? fresh : run))
       view = 'results'
-      if (detail.summary.status !== 'running') { active = {}; live = undefined }
+      if (fresh.status !== 'running') { active = {}; live = undefined }
     } catch (cause) { error = errorMessage(cause) }
   }
 
   onMount(() => {
     focusUnlessInChat(heading)
     const stop = onProgress(event => {
-      if (event.runId !== summary?.id && event.phase !== 'started') return
+      if (event.phase === 'finished') {
+        if (event.runId === summary?.id) {
+          live = event
+          active = {}
+          void open(event.runId).then(() => refreshRuns().catch(() => undefined))
+        } else {
+          void refreshRuns().catch(() => undefined)
+        }
+        return
+      }
+      if (event.runId !== summary?.id) {
+        if (event.phase === 'started') void refreshRuns().catch(() => undefined)
+        return
+      }
       live = event
       if (event.activeTarget && event.phase === 'item_started') {
         active[event.activeTarget.harness] = { target: event.activeTarget, task: event.activeTask ?? '' }
       }
       // A provider that finished its item leaves the banner until it starts the next one.
       if (event.activeTarget && event.phase === 'item_completed') delete active[event.activeTarget.harness]
-      if (event.phase === 'finished') {
-        active = {}
-        void open(event.runId).then(refreshRuns)
-      }
     })
     const tick = setInterval(() => { if (running) now = Date.now() }, 1000)
-    void (async () => {
-      try {
-        catalog = await getCatalog()
-        await refreshRuns()
-        const first = catalog.activeRunId || runs[0]?.id
-        if (first) await open(first)
-        else view = 'setup'
-      } catch (cause) { error = errorMessage(cause) }
-    })()
+    void loadCatalog()
     return () => {
       stop()
       clearInterval(tick)
@@ -169,7 +190,7 @@
           {/each}
         </select>
       {/if}
-      <button class="primary" type="button" title="Set up a new benchmark run" disabled={view === 'setup'}
+      <button class="primary" type="button" title="Set up a new benchmark run" disabled={view === 'setup' || !catalog}
         onclick={() => { view = 'setup'; error = '' }}><Plus size={15} strokeWidth={1.75} />New Run</button>
       <button class="ghost icon" type="button" aria-label="Close" title="Close Benchmark" onclick={leave}><X size={16} /></button>
     </div>
@@ -178,7 +199,15 @@
   {#if error}<p class="alert error" role="alert">{error}</p>{/if}
 
   {#if !catalog}
-    <p class="muted">Loading</p>
+    {#if catalogLoading}
+      <p class="muted">Loading</p>
+    {:else}
+      <div class="retry-row">
+        <button class="secondary sm" type="button" onclick={() => void loadCatalog()}>
+          <RotateCcw size={14} strokeWidth={1.75} />Retry
+        </button>
+      </div>
+    {/if}
   {:else if view === 'setup'}
     <SetupPanel bind:catalog busy={busy || runs.some(run => run.status === 'running')} onstart={start} />
   {:else if summary}
@@ -240,7 +269,7 @@
       {#if tab === 'leaderboard'}
         {#key suite}<Leaderboard {scorecards} {suite} hideArena={blind} oninspect={inspect} />{/key}
       {:else if tab === 'arena' && suite === 'writing'}
-        <Arena pairs={arena} {busy} onvote={vote} />
+        {#key summary.id}<Arena pairs={arena} {busy} onvote={vote} />{/key}
       {:else}
         <Inspect items={detail?.items ?? []} results={detail?.results ?? []} targets={summary.targets ?? []} {blind} allowed={suiteTasks(suite)} bind:target={inspectTarget} />
       {/if}
@@ -261,6 +290,7 @@
   .muted { color: var(--muted); font-size: var(--fs-13); }
   .small { font-size: var(--fs-12); }
   .alert { padding: 8px 12px; border-radius: var(--r-control); background: var(--danger-tint); font-size: var(--fs-13); }
+  .retry-row { display: flex; align-items: center; gap: 8px; }
   .run-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
   .run-head h2 { font-size: var(--fs-17); font-weight: 600; }
   .run-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-inline-start: auto; }

@@ -888,6 +888,44 @@ export function sortRange(wb: Workbook, sheetIndex: number, range: Range, column
 /** A column filter: the display texts to show, or a text to contain. */
 export interface ColumnFilter { col: number; values?: string[]; contains?: string }
 
+/**
+ * Remaps index-keyed sheet filters across structural workbook changes
+ * (sheet deletion, reordering, addition, reload, undo/redo, and in-place rename).
+ */
+export function remapSheetFilters<T>(
+  prevSheets: readonly Sheet[],
+  nextSheets: readonly Sheet[],
+  prevFilters: Record<number, T | undefined>,
+): Record<number, T | undefined> {
+  if (!Object.values(prevFilters).some(v => v !== undefined)) return {}
+  const next: Record<number, T | undefined> = {}
+  const prevByName = new Map<string, { index: number; filter: T | undefined }>()
+  const prevNames = new Set<string>()
+  prevSheets.forEach((sheet, i) => {
+    const key = sheet.name.toLowerCase()
+    prevNames.add(key)
+    prevByName.set(key, { index: i, filter: prevFilters[i] })
+  })
+  const nextNames = new Set(nextSheets.map(sheet => sheet.name.toLowerCase()))
+  nextSheets.forEach((sheet, j) => {
+    const key = sheet.name.toLowerCase()
+    const match = prevByName.get(key)
+    if (match) {
+      if (match.filter !== undefined) next[j] = match.filter
+      return
+    }
+    if (
+      prevSheets.length === nextSheets.length &&
+      prevFilters[j] !== undefined &&
+      !nextNames.has(prevSheets[j].name.toLowerCase()) &&
+      !prevNames.has(key)
+    ) {
+      next[j] = prevFilters[j]
+    }
+  })
+  return next
+}
+
 /** The rows of a range hidden by filters (the header row always shows). */
 export function filteredRows(range: Range, filters: ColumnFilter[], display: (cell: Cell) => string): Set<number> {
   const hidden = new Set<number>()
@@ -973,6 +1011,28 @@ export function replaceAll(wb: Workbook, query: string, replacement: string, opt
   const before = structuredClone(wb)
   for (const [sheet, entries] of bySheet) setCells(wb, sheet, entries)
   return { kind: 'workbook', before, after: structuredClone(wb) }
+}
+
+/** Counts how many cells were modified by a cells or workbook patch (e.g. from replaceAll). */
+export function patchChangedCellCount(patch: Patch | null): number {
+  if (!patch) return 0
+  if (patch.kind === 'cells') return patch.cells.length
+  if (patch.kind === 'workbook') {
+    let count = 0
+    const beforeSheets = sheetsOf(patch.before)
+    const afterSheets = sheetsOf(patch.after)
+    const len = Math.max(beforeSheets.length, afterSheets.length)
+    for (let i = 0; i < len; i++) {
+      const beforeCells = beforeSheets[i]?.cells ?? {}
+      const afterCells = afterSheets[i]?.cells ?? {}
+      const refs = new Set([...Object.keys(beforeCells), ...Object.keys(afterCells)])
+      for (const ref of refs) {
+        if ((beforeCells[ref] ?? '') !== (afterCells[ref] ?? '')) count++
+      }
+    }
+    return count
+  }
+  return 0
 }
 
 // ----------------------------------------------------------------- summary

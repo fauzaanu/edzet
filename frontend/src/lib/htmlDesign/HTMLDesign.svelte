@@ -106,9 +106,17 @@
     if (run.status === 'done') {
       const css = run.text.trim().replace(/^```(?:css)?[ \t]*\r?\n([\s\S]*?)\r?\n```$/i, '$1').trim()
       if (css) draftCss = css
-      else operationError = t('noGeneratedText')
+      else {
+        operationError = t('noGeneratedText')
+        if (runId) assistant.discardInline(runId)
+        runId = ''
+        generated = undefined
+      }
     } else {
       operationError = run.error || (run.status === 'cancelled' ? t('stopped') : t('noGeneratedText'))
+      if (runId) assistant.discardInline(runId)
+      runId = ''
+      generated = undefined
     }
   })
 
@@ -181,8 +189,13 @@
   }
 
   function editCSS(value: string) {
+    if (runId && run?.status !== 'done') {
+      assistant.discardInline(runId)
+      runId = ''
+    }
     generated = undefined
     feedback = ''
+    operationError = ''
     if (draftCss === null) editVersion = version
     draftCss = value
   }
@@ -190,7 +203,7 @@
   async function save(reset = false) {
     const css = reset ? '' : draftCss
     const reviewedVersion = reset ? version : editVersion
-    const reviewedRun = reset ? '' : runId
+    const reviewedRun = reset || run?.status !== 'done' ? '' : runId
     if (saving || thinking || css === null || (!reset && !canKeep)) return
     saving = true
     operationError = ''

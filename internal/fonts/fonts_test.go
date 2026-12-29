@@ -93,6 +93,40 @@ func TestListCanceledContext(t *testing.T) {
 	}
 }
 
+func TestDirStampsDetectNewFontFile(t *testing.T) {
+	dir := t.TempDir()
+	writeTestFile(t, filepath.Join(dir, "alpha.ttf"), buildMinimalTTF("Alpha Sans", "", []rune{'A', 'a'}))
+
+	fonts1, stamps, err := scanDirsWithStamps(t.Context(), []string{dir})
+	if err != nil {
+		t.Fatalf("scanDirsWithStamps: %v", err)
+	}
+	if len(fonts1) != 1 || fonts1[0].Family != "Alpha Sans" {
+		t.Fatalf("unexpected initial fonts: %+v", fonts1)
+	}
+	if !dirStampsUnchanged(stamps) {
+		t.Fatal("expected stamps unchanged before modification")
+	}
+
+	// Simulate installing a new font file with a newer directory mtime.
+	writeTestFile(t, filepath.Join(dir, "beta.ttf"), buildMinimalTTF("Beta Sans", "", []rune{'A', 'a'}))
+	future := stamps[0].modTime.Add(2 * 1e9)
+	if err := os.Chtimes(dir, future, future); err != nil {
+		t.Fatalf("chtimes: %v", err)
+	}
+	if dirStampsUnchanged(stamps) {
+		t.Fatal("expected stamps invalidated after adding a font file")
+	}
+
+	fonts2, _, err := scanDirsWithStamps(t.Context(), []string{dir})
+	if err != nil {
+		t.Fatalf("rescanDirsWithStamps: %v", err)
+	}
+	if len(fonts2) != 2 || fonts2[0].Family != "Alpha Sans" || fonts2[1].Family != "Beta Sans" {
+		t.Fatalf("unexpected rescanned fonts: %+v", fonts2)
+	}
+}
+
 func writeTestFile(t *testing.T, path string, data []byte) {
 	t.Helper()
 	if err := os.WriteFile(path, data, 0o600); err != nil {

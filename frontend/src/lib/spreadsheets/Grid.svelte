@@ -37,8 +37,9 @@
   import { at, isWholeColumns, isWholeRows, moveSelection, selectAll, selectColumns, selectRows } from './selection'
   import { columnValues, fill, parseTSV, sheetsOf } from './workbook'
 
-  let { ctl, onfind, onshortcuts, onprint }: {
+  let { ctl, cellErrors, onfind, onshortcuts, onprint }: {
     ctl: SheetController
+    cellErrors?: ReadonlyMap<string, string>
     onfind: () => void
     onshortcuts: () => void
     onprint: () => void
@@ -544,8 +545,10 @@
   {@const style = value || baseStyle ? displayStyle(ctl.style({ row, col }, value ?? undefined)) : undefined}
   {@const isActive = row === active.row && col === active.col}
   {@const inRange = selected({ row, col })}
+  {@const cellErrorTooltip = cellErrors?.get(ref)}
   <div class="cell" class:selected={inRange} class:active={isActive} class:wrap={style?.wrap}
     class:error={value?.kind === 'error'} data-row={row} data-col={col} role="gridcell" aria-selected={inRange}
+    title={cellErrorTooltip || undefined}
     style:inset-inline-start={x(col) + 'px'} style:top={rowTop + 'px'} style:inline-size={cols.size(col) + 'px'} style:block-size={rowHeight + 'px'}
     style:text-align={value ? alignCss(style, value) : undefined} style={styleCss(style, rtl)}>
     {#if inRange && !editing && !ctl.locked && !wholeRows && !wholeCols && row === range.end.row && col === range.end.col}
@@ -558,7 +561,8 @@
     {/if}
     {#if filter && row === filter.range.start.row && col >= filter.range.start.col && col <= filter.range.end.col}
       <button type="button" class="filter-button ghost" class:on={filter.columns.some(c => c.col === col)}
-        aria-label={'Filter column ' + columnName(col)} aria-expanded={filterMenu?.col === col} title="Filter" onclick={() => openFilter(col)}>
+        disabled={ctl.locked}
+        aria-label={'Filter column ' + columnName(col)} aria-expanded={filterMenu?.col === col} title={ctl.locked ? 'Filtering is disabled while locked' : 'Filter'} onclick={() => openFilter(col)}>
         <Funnel size={11} strokeWidth={2} aria-hidden="true" />
       </button>
     {/if}
@@ -817,7 +821,8 @@
     border: 1px solid var(--bezel);
     border-radius: 4px;
   }
-  .cell .filter-button:is(.on, :hover, [aria-expanded="true"]) { color: var(--on-accent); background: var(--accent-solid); }
+  .cell .filter-button:disabled { opacity: 0.45; cursor: default; }
+  .cell .filter-button:is(.on, :hover:not(:disabled), [aria-expanded="true"]) { color: var(--on-accent); background: var(--accent-solid); }
   .filter-menu {
     --width: min(17rem, 100% - 16px);
     position: absolute;

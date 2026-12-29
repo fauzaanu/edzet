@@ -86,13 +86,15 @@
 
 <script lang="ts">
   import {
-    ArrowRight, FileSpreadsheet, Info, Layers, Presentation, Sparkles, StickyNote, Wrench,
+    ArrowRight, FileSpreadsheet, Info, Layers, LayoutGrid, Presentation, Sparkles, StickyNote, Wrench,
   } from '@lucide/svelte'
   import { untrack } from 'svelte'
   import { t, uiLanguage } from '../i18n.svelte'
   import { errorMessage } from '../api/errors'
   import {
     DocumentKind,
+    type CanvasPreview,
+    type DesignPreview,
     type DocumentSnapshot,
     type RevisionDiff,
     type RevisionPreview,
@@ -100,10 +102,12 @@
   } from '../api/workspace'
   import { writing } from '../api/writing'
   import type { HarnessId } from '../ai/providers'
+  import { mathEngineVersion, onMathEngineReady } from '../docmodel/math'
   import MarkdownContent from '../MarkdownContent.svelte'
   import ProviderIcon from './ProviderIcon.svelte'
   import SlideView from '../presentations/SlideView.svelte'
   import { parse as parseDeck, slideTitle as deckSlideTitle, type Deck } from '../presentations/deck'
+  import { buildStaticCanvasPreview, buildStaticDesignPreview, buildStaticWorkbookPreview } from '../history/staticPreview'
   import { compactModelName, revisionBadge } from '../history/timeline'
   import { editor } from '../stores/editor.svelte'
   import type { HistoryPreviewTurn } from '../stores/historyPreview.svelte'
@@ -128,7 +132,7 @@
     onerror,
   }: {
     /** Static snapshot mode (used by Conflict review). */
-    snapshot?: Pick<DocumentSnapshot, 'title' | 'body'> & Partial<Pick<DocumentSnapshot, 'direction' | 'layout'>>
+    snapshot?: Pick<DocumentSnapshot, 'title' | 'body'> & Partial<Pick<DocumentSnapshot, 'kind' | 'direction' | 'layout'>>
     /** Mode-aware revision mode: document id + revision ids to preview & diff. */
     documentId?: string
     fromRevisionId?: string
@@ -163,7 +167,15 @@
   let selectedSlide = $state(0)
   let selectedSheet = $state(0)
   let slideStageWidth = $state(640)
+  let mathVersion = $state(mathEngineVersion())
   let requestSeq = 0
+
+  $effect(() => {
+    mathVersion = mathEngineVersion()
+    return onMathEngineReady(() => {
+      mathVersion = mathEngineVersion()
+    })
+  })
 
   const isRevisionMode = $derived(Boolean(fromRevisionId || preloadedPreview || preloadedDiff))
 
@@ -257,12 +269,14 @@
   )
   const metaBadge = $derived(meta ? revisionBadge({ kind: meta.kind ?? ('' as any), source: meta.source }) : null)
 
-  // Resolved document kind.
+  // Resolved document kind (supports both revision mode and static Conflict snapshots).
   const docKind = $derived<DocumentKind | string>(
-    previewData?.kind ?? diffData?.kind ?? DocumentKind.DocumentNote
+    previewData?.kind ?? diffData?.kind ?? snapshot?.kind ?? DocumentKind.DocumentNote
   )
   const isSlides = $derived(docKind === DocumentKind.DocumentPresentation)
   const isSheets = $derived(docKind === DocumentKind.DocumentSpreadsheet)
+  const isCanvas = $derived(docKind === DocumentKind.DocumentCanvas)
+  const isDesign = $derived(docKind === DocumentKind.DocumentDesign)
 
   // Docs preview content (supports both revision mode and static snapshot mode).
   const docTitle = $derived(previewData?.title ?? snapshot?.title ?? '')
@@ -274,7 +288,11 @@
   // Docs diff rows.
   const docDiffFrom = $derived(isRevisionMode ? (diffData?.doc?.fromBody ?? '') : (current ?? editor.draft?.document.body ?? ''))
   const docDiffTo = $derived(isRevisionMode ? (diffData?.doc?.toBody ?? '') : (snapshot?.body ?? ''))
-  const docRows = $derived(compare && view === 'changes' && !isSlides && !isSheets ? foldDiff(lineDiff(docDiffFrom, docDiffTo)) : [])
+  const docRows = $derived(
+    compare && view === 'changes' && !isSlides && !isSheets && !isCanvas && !isDesign
+      ? foldDiff(lineDiff(docDiffFrom, docDiffTo))
+      : [],
+  )
   const docCounts = $derived.by(() => {
     if (isRevisionMode && diffData?.doc) {
       return { added: diffData.doc.addedLines, removed: diffData.doc.removedLines }
@@ -298,8 +316,9 @@
     return items
   })
 
-  // Slides preview state.
-  const activeSlide = $derived(parsedDeck?.slides[Math.min(selectedSlide, Math.max(0, (parsedDeck?.slides.length ?? 1) - 1))])
+  // Slides preview state (supports both revision mode and static snapshot mode).
+  const activeDeck = $derived(parsedDeck ?? (isSlides && !isRevisionMode ? tryParseDeck(snapshot?.body) : null))
+  const activeSlide = $derived(activeDeck?.slides[Math.min(selectedSlide, Math.max(0, (activeDeck?.slides.length ?? 1) - 1))])
   const slideCards = $derived(previewData?.deck?.slides ?? [])
   const slideWidth = $derived(Math.max(240, Math.min(500, slideStageWidth - 2)))
 
@@ -308,8 +327,9 @@
   const changedSlides = $derived((slideDiff?.slides ?? []).filter(s => s.status !== 'unchanged'))
   const unchangedSlideCount = $derived(slideDiff?.unchangedCount ?? 0)
 
-  // Sheets preview state.
-  const previewSheets = $derived(previewData?.workbook?.sheets ?? [])
+  // Sheets preview state (supports both revision mode and static snapshot mode).
+  const staticWorkbook = $derived(isSheets && !isRevisionMode ? buildStaticWorkbookPreview(snapshot?.body) : null)
+  const previewSheets = $derived(previewData?.workbook?.sheets ?? staticWorkbook?.sheets ?? [])
   const activePreviewSheet = $derived(previewSheets[Math.min(selectedSheet, Math.max(0, previewSheets.length - 1))])
   const previewSheetColCount = $derived.by(() => {
     const rows = activePreviewSheet?.previewRows ?? []
@@ -321,6 +341,25 @@
   // Sheets diff helpers.
   const sheetDiff = $derived(diffData?.spreadsheet ?? null)
   const changedSheets = $derived((sheetDiff?.sheets ?? []).filter(s => s.status !== 'unchanged'))
+
+  // Design preview state (supports both revision mode and static snapshot mode).
+  const designPreview = $derived<DesignPreview | null>(
+    previewData?.design ?? (isDesign && !isRevisionMode ? buildStaticDesignPreview(snapshot?.body) : null),
+  )
+
+  // Canvas preview & diff state (supports both revision mode and static snapshot mode).
+  const canvasPreview = $derived<CanvasPreview | null>(
+    previewData?.canvas ?? (isCanvas && !isRevisionMode ? buildStaticCanvasPreview(snapshot?.body) : null),
+  )
+  const canvasTypeEntries = $derived.by(() => {
+    const counts = canvasPreview?.countsByType
+    if (!counts) return [] as Array<[string, number]>
+    return Object.entries(counts)
+      .filter((entry): entry is [string, number] => typeof entry[1] === 'number' && entry[1] > 0)
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+  })
+  const canvasDiff = $derived(diffData?.canvas ?? null)
+  const canvasDiffItems = $derived(canvasDiff?.items ?? [])
 
   function slideStatusLabel(status: string): string {
     switch (status) {
@@ -425,40 +464,85 @@
       class="snapshot-sheet"
       class:mode-slides={isSlides}
       class:mode-sheets={isSheets}
+      class:mode-canvas={isCanvas}
       id={id + '-panel'}
       role={compare ? 'tabpanel' : undefined}
       aria-labelledby={compare ? id + (view === 'preview' ? '-preview' : '-changes') : undefined}
     >
       {#if view === 'preview' || !compare}
         <!-- ======================== PREVIEW TAB ======================== -->
-        {#if previewData?.design}
-          {@const art = previewData.design}
-          <h3 class="sheet-title" dir="auto">{docTitle}</h3>
+        {#if designPreview}
+          {@const art = designPreview}
+          <h3 class="sheet-title" dir="auto">{docTitle || t('untitled')}</h3>
           <p>{art.corrupt ? 'Unreadable design' : art.width+' × '+art.height+' · '+art.layerCount+' layers'}</p>
-          <p dir="auto" style="white-space:pre-wrap">{art.text}</p>
+          {#if art.text}<p dir="auto" style="white-space:pre-wrap">{art.text}</p>{/if}
+        {:else if isCanvas}
+          {#if canvasPreview}
+            <div class="canvas-preview-head">
+              <span class="deck-meta-chip">
+                <LayoutGrid size={13} strokeWidth={1.8} aria-hidden="true" />
+                Canvas
+              </span>
+              {#if canvasPreview.readOnly}
+                <span class="meta-pill warning">Read-only</span>
+              {/if}
+              <span class="deck-meta-count">
+                {canvasPreview.objectCount} {canvasPreview.objectCount === 1 ? 'object' : 'objects'}
+              </span>
+            </div>
+            {#if canvasPreview.corrupt}
+              <p class="truncation-note" role="alert">
+                <Info size={13} strokeWidth={1.8} aria-hidden="true" />
+                Unreadable canvas data in this revision.
+              </p>
+            {:else if canvasPreview.readOnly && canvasPreview.readOnlyReason}
+              <p class="truncation-note">
+                <Info size={13} strokeWidth={1.8} aria-hidden="true" />
+                {canvasPreview.readOnlyReason}
+              </p>
+            {/if}
+            {#if canvasTypeEntries.length}
+              <div class="canvas-type-chips" aria-label="Canvas objects by type">
+                {#each canvasTypeEntries as [kind, count] (kind)}
+                  <span class="meta-pill neutral">{count} {kind}</span>
+                {/each}
+              </div>
+            {/if}
+            {#if canvasPreview.samples?.length}
+              <ul class="canvas-sample-list" aria-label="Canvas items">
+                {#each canvasPreview.samples as sampleText, idx (idx)}
+                  <li class="canvas-sample-item" dir="auto">{sampleText}</li>
+                {/each}
+              </ul>
+            {:else if canvasPreview.objectCount === 0 && !canvasPreview.corrupt}
+              <p class="empty">Empty canvas.</p>
+            {/if}
+          {:else}
+            <p class="empty">Empty canvas.</p>
+          {/if}
         {:else if isSlides}
-          {#if parsedDeck && activeSlide}
+          {#if activeDeck && activeSlide}
             <div class="deck-preview-head">
               <span class="deck-meta-chip">
                 <Presentation size={13} strokeWidth={1.8} aria-hidden="true" />
-                {previewData?.deck?.themeName || parsedDeck.settings.theme.name || 'Presentation'}
+                {previewData?.deck?.themeName || activeDeck.settings.theme.name || 'Presentation'}
               </span>
-              <span class="deck-meta-chip">{parsedDeck.settings.size || '16:9'}</span>
-              <span class="deck-meta-count">Slide {selectedSlide + 1} of {parsedDeck.slides.length}</span>
+              <span class="deck-meta-chip">{activeDeck.settings.size || '16:9'}</span>
+              <span class="deck-meta-count">Slide {selectedSlide + 1} of {activeDeck.slides.length}</span>
             </div>
             <div class="slide-stage" bind:clientWidth={slideStageWidth}>
               <div class="slide-frame">
                 <SlideView
-                  deck={parsedDeck}
+                  deck={activeDeck}
                   slide={activeSlide}
                   width={slideWidth}
                   label={'Slide ' + (selectedSlide + 1) + ': ' + (deckSlideTitle(activeSlide) || 'Untitled')}
                 />
               </div>
             </div>
-            {#if parsedDeck.slides.length > 1}
+            {#if activeDeck.slides.length > 1}
               <div class="slide-strip" role="listbox" aria-label="Slides">
-                {#each parsedDeck.slides as slide, idx (slide.id || idx)}
+                {#each activeDeck.slides as slide, idx (slide.id || idx)}
                   {@const label = deckSlideTitle(slide) || `Slide ${idx + 1}`}
                   <button type="button" class="slide-tab" role="option" aria-selected={selectedSlide === idx}
                     onclick={() => { selectedSlide = idx }}>
@@ -552,7 +636,11 @@
         {:else}
           <h3 class="sheet-title" dir="auto">{docTitle || t('untitled')}</h3>
           {#if docBody?.trim()}
-            <div class="sheet-body"><MarkdownContent text={docBody} direction={docDirection} layout={docLayout} title={docTitle} /></div>
+            <div class="sheet-body">
+              {#key mathVersion}
+                <MarkdownContent text={docBody} direction={docDirection} layout={docLayout} title={docTitle} />
+              {/key}
+            </div>
           {:else}
             <p class="empty">{t('emptyDocument')}</p>
           {/if}
@@ -574,6 +662,35 @@
           {#each diffData.design.items ?? [] as layer}
             <p><bdi dir="auto">{layer.summary || layer.id}</bdi> · {layer.type} {layer.status}</p>
           {/each}
+        {:else if isCanvas && canvasDiff}
+          <div class="diff-legend wrap">
+            {#if canvasDiff.addedCount > 0}<span class="legend add">+{canvasDiff.addedCount} added</span>{/if}
+            {#if canvasDiff.modifiedCount > 0}<span class="legend accent">~{canvasDiff.modifiedCount} modified</span>{/if}
+            {#if canvasDiff.removedCount > 0}<span class="legend del">−{canvasDiff.removedCount} removed</span>{/if}
+            <span class="legend neutral">{canvasDiff.fromObjectCount} → {canvasDiff.toObjectCount} objects</span>
+          </div>
+          {#if canvasDiff.truncated}
+            <p class="truncation-note">
+              <Info size={13} strokeWidth={1.8} aria-hidden="true" />
+              Showing first {canvasDiffItems.length} changed objects.
+            </p>
+          {/if}
+          {#if !canvasDiffItems.length && !metaChanges.length}
+            <p class="empty">No canvas changes.</p>
+          {:else}
+            <ul class="canvas-diff-list" aria-label="Canvas changes">
+              {#each canvasDiffItems as item, idx ((item.id || '') + ':' + item.status + ':' + idx)}
+                <li class="canvas-diff-row">
+                  <span class={['status-pill', item.status]}>{slideStatusLabel(item.status)}</span>
+                  <span class="meta-pill neutral">{item.type}</span>
+                  <span class="canvas-diff-summary" dir="auto">{item.summary || item.id}</span>
+                </li>
+              {/each}
+            </ul>
+            {#if canvasDiff.unchangedCount > 0}
+              <p class="unchanged-note">{canvasDiff.unchangedCount} unchanged {canvasDiff.unchangedCount === 1 ? 'object' : 'objects'}</p>
+            {/if}
+          {/if}
         {:else if isSlides && slideDiff}
           <div class="diff-legend wrap">
             {#if slideDiff.themeChanged}
@@ -874,7 +991,8 @@
     box-shadow: var(--paper-shadow), 0 0 0 1px var(--line);
   }
   .snapshot-sheet.mode-slides,
-  .snapshot-sheet.mode-sheets {
+  .snapshot-sheet.mode-sheets,
+  .snapshot-sheet.mode-canvas {
     padding: 14px 16px 16px;
     background: var(--surface);
   }
@@ -1187,4 +1305,59 @@
   }
   .kind-pill.formula { background: var(--accent-tint); color: var(--accent); }
   .kind-pill.cleared { background: var(--danger-tint); color: var(--danger); }
+
+  /* ---------- Canvas Preview & Diff ---------- */
+  .canvas-preview-head {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-block-end: 10px;
+    font-size: var(--fs-12);
+    color: var(--muted);
+  }
+  .canvas-type-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-block-end: 10px;
+  }
+  .canvas-sample-list,
+  .canvas-diff-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .canvas-sample-item {
+    flex: none;
+    padding: 7px 10px;
+    border-radius: var(--r-control);
+    background: var(--paper);
+    box-shadow: inset 0 0 0 1px var(--line);
+    color: var(--ink);
+    font-size: var(--fs-13);
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+  }
+  .canvas-diff-row {
+    flex: none;
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 7px;
+    padding: 7px 10px;
+    border-radius: var(--r-control);
+    background: var(--paper);
+    box-shadow: inset 0 0 0 1px var(--line);
+    font-size: var(--fs-13);
+  }
+  .canvas-diff-summary {
+    flex: 1 1 10rem;
+    min-inline-size: 0;
+    color: var(--ink);
+    overflow-wrap: anywhere;
+  }
 </style>

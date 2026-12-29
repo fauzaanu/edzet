@@ -62,11 +62,13 @@ func TestCanvasServiceExportImageAndPDF(t *testing.T) {
 	var chosen string
 	var offeredName string
 	var offeredExt string
-	svc := NewCanvasService(NewTestCoreGate(), workspace, exports, func(name string, format export.FormatInfo) (string, error) {
+	gate := NewTestCoreGate()
+	exportSvc := NewExportService(gate, exports, nil)
+	svc := NewCanvasService(gate, workspace, exports, func(name string, format export.FormatInfo) (string, error) {
 		offeredName = name
 		offeredExt = format.Extension
 		return chosen, nil
-	})
+	}, exportSvc)
 
 	jpgB64 := encodeCanvasTestJPEG(t, 400, 240)
 	pngB64 := encodeCanvasTestPNG(t, 320, 180)
@@ -83,6 +85,9 @@ func TestCanvasServiceExportImageAndPDF(t *testing.T) {
 	data, err := os.ReadFile(chosen)
 	if err != nil || len(data) < 4 || data[0] != 0xFF || data[1] != 0xD8 {
 		t.Fatalf("saved JPEG invalid: len=%d err=%v", len(data), err)
+	}
+	if err := exportSvc.checkExportedFile(chosen); err != nil {
+		t.Fatalf("JPEG export not registered in ExportService allowlist: %v", err)
 	}
 
 	// PNG export
@@ -111,6 +116,9 @@ func TestCanvasServiceExportImageAndPDF(t *testing.T) {
 	pdfData, err := os.ReadFile(chosen)
 	if err != nil || !bytes.HasPrefix(pdfData, []byte("%PDF-1.4\n")) || !bytes.Contains(pdfData, []byte("/MediaBox [0 0 841.89 595.28]")) {
 		t.Fatalf("saved PDF invalid: len=%d err=%v", len(pdfData), err)
+	}
+	if err := exportSvc.checkExportedFile(chosen); err != nil {
+		t.Fatalf("PDF export not registered in ExportService allowlist: %v", err)
 	}
 
 	// Cancel dialog returns Cancelled=true with nil error

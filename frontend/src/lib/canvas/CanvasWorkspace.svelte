@@ -36,6 +36,7 @@
     Trash,
     TriangleExclamationPoint,
     Type,
+    X,
   } from '@lucide/svelte'
   import { onDestroy, onMount, tick, untrack } from 'svelte'
   import * as WorkspaceService from '../../../bindings/edzet/internal/desktop/workspaceservice'
@@ -293,6 +294,21 @@
   // Live accessibility status message
   let liveAnnouncement = $state('')
   let announceTimer: ReturnType<typeof setTimeout> | undefined
+  let workspaceError = $state('')
+  let workspaceErrorTimer: ReturnType<typeof setTimeout> | undefined
+
+  function showWorkspaceError(message: string) {
+    workspaceError = message
+    clearTimeout(workspaceErrorTimer)
+    workspaceErrorTimer = setTimeout(() => {
+      workspaceError = ''
+    }, 8000)
+  }
+
+  function dismissWorkspaceError() {
+    clearTimeout(workspaceErrorTimer)
+    workspaceError = ''
+  }
 
   // DOM refs
   let rootEl = $state<HTMLDivElement | null>(null)
@@ -1103,6 +1119,7 @@
     clearTimeout(saveTimer)
     clearTimeout(cameraTimer)
     clearTimeout(announceTimer)
+    clearTimeout(workspaceErrorTimer)
     if (rafId) cancelAnimationFrame(rafId)
     if (animRafId) cancelAnimationFrame(animRafId)
     cancelCameraAnimation()
@@ -1599,9 +1616,10 @@
       const b64 = await readFileAsBase64(file)
       const assetPath = await WorkspaceService.ImportMediaBytes(name, b64)
       const alt = name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim() || 'image'
+      dismissWorkspaceError()
       insertImageIntoRichObject(targetId, assetPath, alt)
-    } catch {
-      // Ignore unsupported or oversized image upload
+    } catch (cause) {
+      showWorkspaceError(`Could not insert image: ${errorMessage(cause)}`)
     }
   }
 
@@ -2303,6 +2321,7 @@
     const supported = files.filter(f => detectMediaKind(f.name) !== null || f.type.startsWith('image/') || f.type.startsWith('audio/') || f.type.startsWith('video/'))
     if (supported.length === 0) return
     const items: InsertCardPayload[] = []
+    const failures: string[] = []
     for (const file of supported) {
       try {
         const ext = file.name.includes('.') ? '' : file.type === 'image/jpeg' ? '.jpg' : file.type === 'image/webp' ? '.webp' : '.png'
@@ -2316,9 +2335,16 @@
           title: name,
           target: { mediaKind: mKind },
         })
-      } catch {
-        // Ignore unsupported or oversized individual file.
+      } catch (cause) {
+        failures.push(`${file.name || 'media file'}: ${errorMessage(cause)}`)
       }
+    }
+    if (failures.length === 1) {
+      showWorkspaceError(`Could not import ${failures[0]}`)
+    } else if (failures.length > 1) {
+      showWorkspaceError(`Could not import ${failures.length} files (${failures[0]})`)
+    } else if (items.length > 0) {
+      dismissWorkspaceError()
     }
     if (items.length === 1) placeCard(items[0], worldPt)
     else if (items.length > 1) placeCards(items, worldPt)
@@ -4072,6 +4098,35 @@
 >
   <div class="sr-only" aria-live="polite" aria-atomic="true">{liveAnnouncement}</div>
 
+  <!-- Kept outside the conditional inline editor so native file-picker blur does not unmount it -->
+  <input
+    bind:this={inlineUploadInputEl}
+    type="file"
+    accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml"
+    hidden
+    onchange={(e) => {
+      const input = e.currentTarget
+      const file = input.files?.[0]
+      input.value = ''
+      const targetId = editingId ?? inlineUploadTargetId
+      inlineUploadTargetId = null
+      if (file && targetId) {
+        void importImageFileForRichObject(targetId, file)
+      }
+    }}
+  />
+
+  {#if workspaceError}
+    <div class="workspace-banner danger" role="alert">
+      <TriangleExclamationPoint size={16} strokeWidth={1.75} />
+      <span>{workspaceError}</span>
+      <button type="button" class="banner-btn" aria-label="Dismiss error" onclick={dismissWorkspaceError}>
+        <X size={13} strokeWidth={1.75} />
+        <span>Dismiss</span>
+      </button>
+    </div>
+  {/if}
+
   {#if loadError}
     <div class="workspace-banner danger" role="alert">
       <TriangleExclamationPoint size={16} strokeWidth={1.75} />
@@ -4301,22 +4356,6 @@
             >
               <ImagePlus size={13} strokeWidth={1.85} />
             </button>
-            <input
-              bind:this={inlineUploadInputEl}
-              type="file"
-              accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml"
-              hidden
-              onchange={(e) => {
-                const input = e.currentTarget
-                const file = input.files?.[0]
-                input.value = ''
-                const targetId = editingId ?? inlineUploadTargetId
-                inlineUploadTargetId = null
-                if (file && targetId) {
-                  void importImageFileForRichObject(targetId, file)
-                }
-              }}
-            />
           </div>
         {/if}
         <textarea

@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { Download, LoaderCircle, Play, ShieldAlert, ShieldCheck, Terminal, X } from '@lucide/svelte'
+  import { AlertTriangle, Download, LoaderCircle, Play, ShieldAlert, ShieldCheck, Terminal, X } from '@lucide/svelte'
+  import type { ScriptCellDiagnostic } from '../../../bindings/edzet/internal/app/models'
   import type { ScriptLanguage } from './formula'
 
   let {
@@ -10,10 +11,12 @@
     missingRuntimes = [],
     error = '',
     diagnosticsCount = 0,
+    diagnostics = [],
     onenable,
     ondisable,
     onrun,
     onruntimes,
+    onjump,
     ondismisserror,
   }: {
     languages: ScriptLanguage[]
@@ -23,17 +26,34 @@
     missingRuntimes?: ('python' | 'r')[]
     error?: string
     diagnosticsCount?: number
+    diagnostics?: ScriptCellDiagnostic[]
     onenable: () => void
     ondisable: () => void
     onrun: () => void
     onruntimes: (focus?: ScriptLanguage) => void
+    onjump?: (sheet: string, cell: string) => void
     ondismisserror?: () => void
   } = $props()
 
-  function formulaTag(lang: ScriptLanguage): string {
-    if (lang === 'go') return '=GO'
-    if (lang === 'python') return '=PYTHON'
+  let showDiagnostics = $state(false)
+  const errorDiagnostics = $derived((diagnostics ?? []).filter(d => !!d.error))
+  const errorCount = $derived(errorDiagnostics.length || diagnosticsCount)
+
+  $effect(() => {
+    if (!trusted || errorDiagnostics.length === 0) {
+      showDiagnostics = false
+    }
+  })
+
+  function formulaTag(lang: string): string {
+    const lower = lang.toLowerCase()
+    if (lower === 'go') return '=GO'
+    if (lower === 'python' || lower === 'py') return '=PYTHON'
     return '=R'
+  }
+
+  function diagLocation(d: ScriptCellDiagnostic): string {
+    return d.sheet ? `${d.sheet}!${d.cell}` : d.cell
   }
 
   function runtimeName(lang: 'python' | 'r'): string {
@@ -91,9 +111,20 @@
           <LoaderCircle size={12} strokeWidth={1.75} class="spin" />
           <span>Running…</span>
         </span>
-      {:else if diagnosticsCount > 0}
+      {:else if errorDiagnostics.length > 0}
+        <button
+          type="button"
+          class="diag-toggle"
+          aria-expanded={showDiagnostics}
+          title={showDiagnostics ? 'Hide script formula errors' : 'Inspect per-cell script formula errors'}
+          onclick={() => { showDiagnostics = !showDiagnostics }}
+        >
+          <AlertTriangle size={12} strokeWidth={1.75} aria-hidden="true" />
+          <span>{errorCount} script {errorCount === 1 ? 'error' : 'errors'} · {showDiagnostics ? 'Hide' : 'Details'}</span>
+        </button>
+      {:else if errorCount > 0}
         <span class="status-note warn" role="status">
-          {diagnosticsCount} script {diagnosticsCount === 1 ? 'error' : 'errors'}
+          {errorCount} script {errorCount === 1 ? 'error' : 'errors'}
         </span>
       {/if}
       {#each missingRuntimes as rt (rt)}
@@ -122,6 +153,36 @@
       </button>
     </div>
   </div>
+
+  {#if showDiagnostics && errorDiagnostics.length > 0}
+    <div class="script-diagnostics" role="region" aria-label="Script formula error details">
+      <ul class="diag-list">
+        {#each errorDiagnostics as diag, i (`${diag.sheet}!${diag.cell}:${i}`)}
+          <li class="diag-item">
+            <div class="diag-row">
+              {#if onjump && diag.cell}
+                <button
+                  type="button"
+                  class="ghost diag-jump"
+                  title={'Jump to ' + diagLocation(diag)}
+                  onclick={() => onjump(diag.sheet, diag.cell)}
+                >
+                  <bdi dir="ltr">{diagLocation(diag)}</bdi>
+                </button>
+              {:else}
+                <code class="diag-ref" dir="ltr">{diagLocation(diag)}</code>
+              {/if}
+              <code class="lang-tag">{formulaTag(diag.lang)}</code>
+              <span class="diag-message" dir="auto" data-selectable>{diag.error}</span>
+            </div>
+            {#if diag.stdout}
+              <pre class="diag-stdout" dir="ltr" data-selectable>{diag.stdout}</pre>
+            {/if}
+          </li>
+        {/each}
+      </ul>
+    </div>
+  {/if}
 {/if}
 
 {#if error}
@@ -133,6 +194,36 @@
       </button>
     {/if}
   </div>
+
+  {#if showDiagnostics && errorDiagnostics.length > 0}
+    <div class="script-diagnostics" role="region" aria-label="Script formula error details">
+      <ul class="diag-list">
+        {#each errorDiagnostics as diag, i (`${diag.sheet}!${diag.cell}:${i}`)}
+          <li class="diag-item">
+            <div class="diag-row">
+              {#if onjump && diag.cell}
+                <button
+                  type="button"
+                  class="ghost diag-jump"
+                  title={'Jump to ' + diagLocation(diag)}
+                  onclick={() => onjump(diag.sheet, diag.cell)}
+                >
+                  <bdi dir="ltr">{diagLocation(diag)}</bdi>
+                </button>
+              {:else}
+                <code class="diag-ref" dir="ltr">{diagLocation(diag)}</code>
+              {/if}
+              <code class="lang-tag">{formulaTag(diag.lang)}</code>
+              <span class="diag-message" dir="auto" data-selectable>{diag.error}</span>
+            </div>
+            {#if diag.stdout}
+              <pre class="diag-stdout" dir="ltr" data-selectable>{diag.stdout}</pre>
+            {/if}
+          </li>
+        {/each}
+      </ul>
+    </div>
+  {/if}
 {/if}
 
 <style>
@@ -243,6 +334,99 @@
     color: var(--warning);
     font-weight: 500;
   }
+  .diag-toggle {
+    min-block-size: 24px;
+    padding: 1px 8px;
+    gap: 5px;
+    border-radius: var(--r-chip);
+    border: 1px solid color-mix(in srgb, var(--warning) 30%, transparent);
+    background: var(--warning-tint);
+    color: var(--warning);
+    font-size: var(--fs-12);
+    font-weight: 500;
+  }
+  .diag-toggle:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--warning-tint) 85%, var(--warning) 15%);
+  }
+  .diag-toggle:focus-visible {
+    text-decoration: underline;
+  }
+  .script-diagnostics {
+    flex: none;
+    border-block-end: 1px solid var(--line);
+    background: color-mix(in srgb, var(--warning-tint) 35%, var(--paper));
+    padding: 6px 12px;
+  }
+  .diag-list {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    max-block-size: 160px;
+    overflow-y: auto;
+  }
+  .diag-item {
+    flex: none;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 5px 8px;
+    border-radius: var(--r-control);
+    background: var(--paper);
+    border: 1px solid var(--line);
+    font-size: var(--fs-12);
+  }
+  .diag-row {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 6px 8px;
+    min-inline-size: 0;
+  }
+  .diag-jump {
+    flex: none;
+    min-block-size: 22px;
+    padding: 0 6px;
+    border-radius: var(--r-chip);
+    color: var(--accent);
+    font-family: var(--mono-font);
+    font-size: var(--fs-11);
+    font-weight: 600;
+  }
+  .diag-jump:hover,
+  .diag-jump:focus-visible {
+    background: var(--selection);
+    text-decoration: underline;
+  }
+  .diag-ref {
+    flex: none;
+    font-family: var(--mono-font);
+    font-size: var(--fs-11);
+    font-weight: 600;
+    color: var(--ink);
+  }
+  .diag-message {
+    flex: 1 1 200px;
+    min-inline-size: 0;
+    color: var(--danger);
+    overflow-wrap: anywhere;
+    line-height: 1.4;
+  }
+  .diag-stdout {
+    margin: 0;
+    padding: 4px 6px;
+    border-radius: var(--r-chip);
+    background: var(--chrome);
+    color: var(--muted);
+    font-family: var(--mono-font);
+    font-size: var(--fs-11);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    max-block-size: 80px;
+    overflow-y: auto;
+  }
   .runtime-pill {
     min-block-size: 24px;
     padding: 1px 8px;
@@ -296,6 +480,6 @@
     .script-banner :global(.spin) { animation: none; }
   }
   @media print {
-    .script-banner, .script-error { display: none; }
+    .script-banner, .script-diagnostics, .script-error { display: none; }
   }
 </style>

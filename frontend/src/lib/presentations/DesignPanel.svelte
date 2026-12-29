@@ -27,7 +27,7 @@
     disabled?: boolean
     onreport: (message: string, failed?: boolean) => void
     onopentheme: () => void
-    onlayout: (layoutId: string) => void
+    onlayout: (layoutId: string, layoutDef?: LayoutDef) => void
   } = $props()
 
   const deck = $derived(editor.deck)
@@ -230,6 +230,7 @@
     name: string
     description: string
     group: 'Classic' | 'Declarative' | 'Custom'
+    def?: LayoutDef
   }
 
   const layoutOptions = $derived.by((): LayoutOption[] => {
@@ -267,6 +268,7 @@
         name: def.name || id,
         description: def.description || def.name || id,
         group: 'Custom',
+        def,
       })
     }
     return list
@@ -340,7 +342,8 @@
       {/each}
     </div>
 
-    <Popover label="Background" title="Slide background: solid, gradient or image" triggerClass="ghost labelled" {disabled} width="19rem">
+    <Popover label="Background" title="Slide background: solid, gradient or image" triggerClass="ghost labelled" {disabled} width="19rem"
+      onopen={() => { if (bgMode === 'image') void loadBgMedia() }}>
       {#snippet trigger()}<PaintBucket size={15} strokeWidth={1.75} /><span class="tt-label">Background</span>{/snippet}
       {#snippet children()}
         <div class="bg-pop">
@@ -444,7 +447,7 @@
                   <h3>{opt.group === 'Declarative' ? 'Archetypes' : opt.group}</h3>
                 {/if}
                 <button type="button" class="layout-card" aria-pressed={slide.layout === opt.id} title={opt.description}
-                  onclick={() => { onlayout(opt.id); close() }}>
+                  onclick={() => { onlayout(opt.id, opt.def); close() }}>
                   <span class="layout-card-inner">
                     <span class="layout-mini" style:background={resolved.roles.surface} style:border-color={resolved.roles.muted}>
                       <svg width="100%" height="100%" viewBox="0 0 80 45" aria-hidden="true">

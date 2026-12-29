@@ -10,6 +10,7 @@
     Image as ImageIcon,
     Link2,
     Loader,
+    PenTool,
     Presentation,
     Ratio,
     RefreshCw,
@@ -19,6 +20,7 @@
     X,
   } from '@lucide/svelte'
   import { encodeMediaPath } from '../media'
+  import DesignCard from '../design/DesignCard.svelte'
   import SlideView from '../presentations/SlideView.svelte'
   import ChartView from '../spreadsheets/ChartView.svelte'
   import { canvasChartPreview } from './chartPreview'
@@ -160,7 +162,7 @@
 
   $effect(() => {
     const docId = card.docId
-    if (!docId || status === 'missing_source' || card.cardKind === 'media' || card.cardKind === 'url') {
+    if (!docId || status === 'missing_source' || card.cardKind === 'media' || card.cardKind === 'url' || card.cardKind === 'design') {
       targets = null
       return
     }
@@ -361,7 +363,9 @@
   <header class="insp-header">
     <div class="insp-title-wrap">
       <span class="insp-icon" aria-hidden="true">
-        {#if card.cardKind === 'presentation'}
+        {#if card.cardKind === 'design'}
+          <PenTool size={15} strokeWidth={1.75} />
+        {:else if card.cardKind === 'presentation'}
           <Presentation size={15} strokeWidth={1.75} />
         {:else if card.cardKind === 'spreadsheet'}
           {#if preview?.spreadsheet?.chart}
@@ -452,7 +456,11 @@
 
     {#if status === 'ok'}
       <section class="insp-preview">
-        {#if card.cardKind === 'presentation' && preview?.presentation}
+        {#if card.cardKind === 'design' && preview?.design}
+          <div class="design-preview-frame">
+            <DesignCard scene={preview.design} {mediaVersion} />
+          </div>
+        {:else if card.cardKind === 'presentation' && preview?.presentation}
           <div class="preview-meta">
             <span>Slide {(preview.presentation.slideIndex ?? 0) + 1} of {preview.presentation.slideCount}</span>
             {#if preview.presentation.slideTitle}
@@ -969,11 +977,18 @@
   }
 
   .slide-frame,
-  .chart-box {
+  .chart-box,
+  .design-preview-frame {
     border-radius: var(--r-control);
     overflow: hidden;
     border: 1px solid var(--line);
     background: var(--paper);
+  }
+
+  .design-preview-frame {
+    inline-size: 100%;
+    block-size: 196px;
+    background: var(--surface);
   }
 
   .chart-box {

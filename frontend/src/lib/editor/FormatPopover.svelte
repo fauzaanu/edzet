@@ -16,18 +16,22 @@
   type Patch = Record<string, unknown | null>
 
   let {
-    open, anchorRect = null, mode, currentStyle, currentProps, styles, systemFonts, disabled = false,
-    onApply, onApplyStyle, onUpdateStyle, onCreateStyle, onClose,
+    open, anchorRect = null, mode, currentStyle, currentProps, blockProps, styles, systemFonts, fontsLoading = false, disabled = false,
+    onOpenFonts, onApply, onApplyBlock, onApplyStyle, onUpdateStyle, onCreateStyle, onClose,
   }: {
     open: boolean
     anchorRect?: AnchorRect | null
     mode: 'block' | 'selection'
     currentStyle?: string
     currentProps: Record<string, unknown>
+    blockProps?: Record<string, unknown>
     styles: Array<{ name: string; type?: string; basedOn?: string }>
     systemFonts: Array<{ family: string; thaana?: boolean; latin?: boolean }>
+    fontsLoading?: boolean
     disabled?: boolean
+    onOpenFonts?: () => void
     onApply: (patch: Patch) => void
+    onApplyBlock?: (patch: Patch) => void
     onApplyStyle: (styleName: string | null) => void
     onUpdateStyle?: (styleName: string) => void
     onCreateStyle?: (name: string) => void
@@ -83,7 +87,11 @@
     const v = currentProps[key]
     return typeof v === 'number' ? String(v) : typeof v === 'string' && v.trim() !== '' && !Number.isNaN(Number(v)) ? v : ''
   }
-  const color = (key: string) => { const v = text(key); return v ? parseColor(v) : null }
+  const colorIn = (props: Record<string, unknown>, key: string) => {
+    const v = typeof props[key] === 'string' ? props[key] as string : ''
+    return v ? parseColor(v) : null
+  }
+  const color = (key: string) => colorIn(currentProps, key)
   const bold = $derived(on('bold') || Number(currentProps.weight) >= 600)
   const underline = $derived(on('u') ? 'single' : UNDERLINES.includes(text('u')) ? text('u') : '')
   const struck = $derived(on('strike') || text('strike') === 'double')
@@ -296,18 +304,19 @@
 
 <svelte:window onkeydown={keydown} />
 
-{#snippet swatches(key: string, label: string, palette: string[])}
+{#snippet swatches(key: string, label: string, palette: string[], props: Record<string, unknown> = currentProps, apply: (patch: Patch) => void = onApply)}
+  {@const activeColor = colorIn(props, key)}
   <div class="row">
     <span class="row-label">{label}</span>
     <div class="swatches" role="group" aria-label={label}>
       <button type="button" class="swatch clear" aria-label={'No ' + label.toLowerCase()} title="None"
-        aria-pressed={!color(key)} onclick={() => onApply({ [key]: null })}><Ban size={13} strokeWidth={1.75} /></button>
+        aria-pressed={!activeColor} onclick={() => apply({ [key]: null })}><Ban size={13} strokeWidth={1.75} /></button>
       {#each palette as hex (hex)}
         <button type="button" class="swatch" style:--swatch={hex} aria-label={label + ' ' + hex} title={hex}
-          aria-pressed={color(key) === hex} onclick={() => onApply({ [key]: hex })}></button>
+          aria-pressed={activeColor === hex} onclick={() => apply({ [key]: hex })}></button>
       {/each}
       <input type="color" class="custom" aria-label={'Custom ' + label.toLowerCase()} title="Custom color"
-        value={color(key) ?? '#000000'} onchange={event => onApply({ [key]: event.currentTarget.value })} />
+        value={activeColor ?? '#000000'} onchange={event => apply({ [key]: event.currentTarget.value })} />
     </div>
   </div>
 {/snippet}
@@ -374,13 +383,13 @@
       <section class="group" aria-label="Text">
         <div class="row">
           <span class="row-label">Dhivehi font</span>
-          <FontPicker label="Dhivehi font" value={text('dvFont')} {fonts} filter="thaana" automaticLabel="Automatic"
-            {disabled} onchange={value => onApply({ dvFont: value || null })} />
+          <FontPicker label="Dhivehi font" value={text('dvFont')} {fonts} loading={fontsLoading} filter="thaana" automaticLabel="Automatic"
+            {disabled} onopen={onOpenFonts} onchange={value => onApply({ dvFont: value || null })} />
         </div>
         <div class="row">
           <span class="row-label">English font</span>
-          <FontPicker label="English font" value={text('enFont')} {fonts} filter="latin" automaticLabel="Automatic"
-            {disabled} onchange={value => onApply({ enFont: value || null })} />
+          <FontPicker label="English font" value={text('enFont')} {fonts} loading={fontsLoading} filter="latin" automaticLabel="Automatic"
+            {disabled} onopen={onOpenFonts} onchange={value => onApply({ enFont: value || null })} />
         </div>
         <div class="row">
           <label class="row-label" for={id + '-size'}>Size</label>
@@ -393,7 +402,7 @@
             {#if selection}
               <div class="seg" role="group" aria-label="Character format">
                 <button type="button" class="ghost sm icon" aria-label="Bold" title="Bold" aria-pressed={bold}
-                  onclick={() => onApply({ bold: bold ? null : true })}><Bold size={15} strokeWidth={2} /></button>
+                  onclick={() => onApply(bold ? { bold: null, weight: null } : { bold: true })}><Bold size={15} strokeWidth={2} /></button>
                 <button type="button" class="ghost sm icon" aria-label="Italic" title="Italic" aria-pressed={on('italic')}
                   onclick={() => toggle('italic')}><Italic size={15} strokeWidth={1.75} /></button>
                 <button type="button" class="ghost sm icon" aria-label="Strikethrough" title="Strikethrough" aria-pressed={struck}
@@ -543,7 +552,7 @@
 
       <section class="block">
         <h3>Shading</h3>
-        {@render swatches('bg', 'Fill color', FILL_COLORS)}
+        {@render swatches('bg', 'Fill color', FILL_COLORS, blockProps ?? currentProps, onApplyBlock ?? onApply)}
         <div class="quad">{@render measure('padding', 'Padding', 'pt', 1)}</div>
       </section>
 

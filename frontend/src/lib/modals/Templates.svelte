@@ -18,11 +18,24 @@
   let saved = $state('')
   let nameInput = $state<HTMLInputElement>()
 
-  const source = $derived(studio.project && editor.draft?.document.projectId === studio.projectId ? editor.draft.document : null)
+  const NON_TEMPLATEABLE_KINDS = new Set<DocumentKind | string>([
+    DocumentKind.DocumentSpreadsheet,
+    DocumentKind.DocumentDesign,
+    DocumentKind.DocumentCanvas,
+    DocumentKind.DocumentBrowser,
+  ])
+
+  const source = $derived(
+    studio.project
+    && editor.draft?.document.projectId === studio.projectId
+    && !NON_TEMPLATEABLE_KINDS.has(editor.draft.document.kind)
+      ? editor.draft.document
+      : null,
+  )
 
   $effect(() => {
     const projectId = studio.projectId
-    if (projectId) void studio.ensureTemplates(projectId)
+    if (projectId) void studio.refresh(undefined, { shell: false, tree: 'none', library: true })
   })
 
   // The shared App modal shows `Save current` in its header while a document is open.
@@ -44,12 +57,20 @@
   /** Saves the open document's text, direction, layout and HTML design as a template. */
   async function save(event: SubmitEvent) {
     event.preventDefault()
-    const document = source
     const label = name.trim()
-    if (!document || !label || busy) return
+    if (!source || !label || busy) return
     busy = true
     error = ''
     try {
+      if (!await editor.flush()) {
+        error = editor.error || t('resolveFirst')
+        return
+      }
+      const document = editor.draft?.document
+      if (!document || document.projectId !== studio.projectId || NON_TEMPLATEABLE_KINDS.has(document.kind)) {
+        error = 'The open item cannot be saved as a template.'
+        return
+      }
       const kind = [DocumentKind.DocumentEssay, DocumentKind.DocumentArticle, DocumentKind.DocumentPresentation].includes(document.kind)
         ? document.kind
         : DocumentKind.DocumentNote

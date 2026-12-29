@@ -1,8 +1,11 @@
 <script lang="ts">
+  import { untrack } from 'svelte'
   import { Check, ExternalLink, Loader, Plus, VectorSquare, X } from '@lucide/svelte'
   import { errorMessage } from '../api/errors'
   import { DocumentKind } from '../api/workspace'
+  import { browserFeature } from '../browser/feature.svelte'
   import Modal from '../components/Modal.svelte'
+  import { browserStore } from '../stores/browser.svelte'
   import { studio } from '../stores/workspace.svelte'
   import { sendToCanvas } from './sendToCanvas.svelte'
 
@@ -23,6 +26,11 @@
       .filter(d => d.kind === DocumentKind.DocumentCanvas)
       .sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || '')),
   )
+
+  $effect(() => {
+    if (!sendToCanvas.toast || !browserFeature.enabled) return
+    return untrack(() => browserStore.pushOverlay())
+  })
 
   $effect(() => {
     if (!sendToCanvas.openModal) return

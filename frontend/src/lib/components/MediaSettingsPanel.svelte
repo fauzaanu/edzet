@@ -1,5 +1,6 @@
 <script lang="ts">
   import { Film, ImageOff, Music, RefreshCw, Trash2, Upload } from '@lucide/svelte'
+  import { untrack } from 'svelte'
   import { errorMessage } from '../api/errors'
   import { workspace, type MediaItem } from '../api/workspace'
   import { t } from '../i18n.svelte'
@@ -45,6 +46,14 @@
     confirmingMedia = null
     confirmingCleanup = false
     void loadMedia()
+  })
+
+  let lastMediaRevision = untrack(() => studio.mediaRevision)
+  $effect(() => {
+    const rev = studio.mediaRevision
+    if (rev === lastMediaRevision) return
+    lastMediaRevision = rev
+    if (studio.folder?.path) void loadMedia(true)
   })
 
   async function loadMedia(keepError = false) {

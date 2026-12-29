@@ -185,6 +185,13 @@ func NewAI(workspace *Workspace, runner *ai.Runner) *AI {
 }
 
 func (a *AI) ListHarnesses() []ai.Harness { return a.runner.ListHarnesses() }
+
+// RefreshHarnesses clears cached CLI login state before re-checking available harnesses.
+func (a *AI) RefreshHarnesses() []ai.Harness {
+	ai.InvalidateHarnessCache()
+	return a.runner.ListHarnesses()
+}
+
 func (a *AI) ListModels(ctx context.Context, harness string) []ai.Model {
 	return a.runner.ListModels(ctx, harness)
 }
@@ -800,6 +807,12 @@ func (a *AI) StartInlineAction(ctx context.Context, request InlineRequest) (stri
 
 func (a *AI) GetUsage(ctx context.Context) ([]ai.HarnessUsage, error) {
 	return a.runner.Usage(ctx)
+}
+
+// RefreshUsage bypasses the runner's usage TTL cache so explicit user refreshes
+// read live provider quota and balances.
+func (a *AI) RefreshUsage(ctx context.Context) ([]ai.HarnessUsage, error) {
+	return a.runner.RefreshUsage(ctx)
 }
 
 // CancelRun stops a run for the user. A chat the user stopped is not woken by

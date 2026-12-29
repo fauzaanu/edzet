@@ -2,6 +2,7 @@ import { ai, onRunEvent, type ChatRequest, type Harness, type InlineRequest, typ
 import { errorMessage } from '../api/errors'
 import { callTarget } from '../ai/presence'
 import { imageProviders, onProvidersSynced, providerList, providerById, setProviderList, type AIChoice, type HarnessId } from '../ai/providers'
+import { refreshHarnesses as fetchFreshHarnesses, refreshModels as fetchFreshModels } from '../ai/refresh'
 import { settleTools } from '../ai/toolActivity'
 import { hooks } from '../plugins/core.svelte'
 import { editor } from './editor.svelte'
@@ -81,6 +82,7 @@ class Assistant {
   harnesses = $state.raw<Harness[] | null>(null)
   detectionError = $state('')
   models = $state<Partial<Record<HarnessId, Model[]>>>({})
+  modelErrors = $state<Partial<Record<HarnessId, string>>>({})
   runs = $state<Record<string, LiveRun>>({})
   /** What each run was started for, repeated in its lifecycle hooks. */
   private runInfo = new Map<string, Record<string, unknown>>()
@@ -98,9 +100,12 @@ class Assistant {
   private lastEventAt = new Map<string, number>()
   /** O(1) lookup for live run activity entries by `kind:callId`. */
   private activityByCall = new Map<string, Map<string, Extract<Activity, { kind: 'mcp' | 'tool' }>>>()
-  private modelRequests = new Map<HarnessId, Promise<void>>()
+  private modelRequests = new Map<HarnessId, { promise: Promise<void>; seq: number; force: boolean }>()
+  private modelSeq = new Map<HarnessId, number>()
 
   private detection?: Promise<void>
+  private detectionSeq = 0
+  private detectionForced = false
   defaultProvider = $derived(
     (this.preference.provider && this.available(this.preference.provider) ? this.preference.provider : undefined)
     ?? providerList.find(item => this.available(item.id))?.id
@@ -171,49 +176,81 @@ class Assistant {
   }
 
   private pendingRefresh = false
+  private pendingForce = false
 
   /** Lists the harnesses again, after any detection already running. */
-  refreshHarnesses() {
+  refreshHarnesses(force = false) {
     if (this.detection) {
       this.pendingRefresh = true
+      this.pendingForce = this.pendingForce || force
       return this.detection.then(() => {
         if (!this.pendingRefresh) return
+        const nextForce = this.pendingForce
         this.pendingRefresh = false
-        return this.detect()
+        this.pendingForce = false
+        return this.detect(nextForce)
       })
     }
-    return this.detect()
+    return this.detect(force)
   }
 
-  detect() {
-    if (this.detection) return this.detection
+  /** Resolves once any in-flight harness detection (and queued refresh) has settled. */
+  async whenHarnessesReady(): Promise<void> {
+    while (this.detection) {
+      await this.detection
+    }
+  }
+
+  detect(refresh = false) {
+    if (this.detection && (!refresh || this.detectionForced)) return this.detection
+    const seq = ++this.detectionSeq
+    this.detectionForced = refresh
     this.detectionError = ''
-    this.detection = Promise.resolve().then(() => ai.ListHarnesses()).then(list => {
-      this.harnesses = list ?? []
-      setProviderList(this.harnesses)
-      // Models of a provider whose list may have changed are asked for again.
-      for (const harness of this.harnesses) if (harness.source === 'plugin') delete this.models[harness.id]
-    }).catch(error => {
-      this.detectionError = errorMessage(error)
-    }).finally(() => { this.detection = undefined })
-    return this.detection
+    const request = Promise.resolve()
+      .then(() => (refresh ? fetchFreshHarnesses() : ai.ListHarnesses()))
+      .then(list => {
+        if (seq !== this.detectionSeq) return
+        this.harnesses = list ?? []
+        setProviderList(this.harnesses)
+        // Models of a provider whose list may have changed are asked for again.
+        for (const harness of this.harnesses) if (harness.source === 'plugin') delete this.models[harness.id]
+      })
+      .catch(error => {
+        if (seq !== this.detectionSeq) return
+        this.detectionError = errorMessage(error)
+      })
+      .finally(() => {
+        if (this.detection === request) {
+          this.detection = undefined
+          this.detectionForced = false
+        }
+      })
+    this.detection = request
+    return request
   }
 
   discover(id: HarnessId, refresh = false) {
     if (this.models[id] && !refresh) return
     const pending = this.modelRequests.get(id)
-    if (pending) return pending
-    const request = (async () => {
+    if (pending && (!refresh || pending.force)) return pending.promise
+    const seq = (this.modelSeq.get(id) ?? 0) + 1
+    this.modelSeq.set(id, seq)
+    const promise = (async () => {
       try {
-        this.models[id] = (await ai.ListModels(id) ?? []).filter(model => model.id !== '')
-      } catch {
-        this.models[id] = []
+        const list = refresh ? await fetchFreshModels(id) : await ai.ListModels(id)
+        if (this.modelSeq.get(id) !== seq) return
+        this.models[id] = (list ?? []).filter(model => model.id !== '')
+        delete this.modelErrors[id]
+      } catch (cause) {
+        if (this.modelSeq.get(id) !== seq) return
+        // Never cache [] after a transient fetch error, so later UI opens retry.
+        this.modelErrors[id] = errorMessage(cause)
       } finally {
-        this.modelRequests.delete(id)
+        if (this.modelRequests.get(id)?.seq === seq) this.modelRequests.delete(id)
       }
     })()
-    this.modelRequests.set(id, request)
-    return request
+    this.modelRequests.set(id, { promise, seq, force: refresh })
+    return promise
   }
 
   selectedModel(id: HarnessId) {

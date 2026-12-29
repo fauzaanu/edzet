@@ -766,7 +766,10 @@ export class BrowserStore {
         this.applyTabs(list.tabs, list.activeTabId)
       })),
       this.api.onTabUpdate(tab => this.receiveEvent(() => this.upsertTab(tab))),
-      this.api.onFindResult(result => this.applyFindResult(result)),
+      this.api.onFindResult(result => {
+        this.findEventSeq += 1
+        this.applyFindResult(result)
+      }),
       this.api.onSettingsChange(settings => this.applySettings(settings)),
       this.api.onAnnotationEvent(payload => {
         void this.handleAnnotationEvent(payload)
@@ -1564,9 +1567,12 @@ export class BrowserStore {
     }
   }
 
+  private findEventSeq = 0
+
   private applyFindResult(result: BrowserFindResult): void {
     if (result.tabId && result.tabId !== this.activeTab?.id) return
-    if (result.query !== this.findQuery && this.findQuery) return
+    if (!this.findQuery) return
+    if (result.query && result.query !== this.findQuery) return
     this.findMatches = Math.max(0, result.matches)
     this.findActiveOrdinal = Math.max(0, result.activeMatchOrdinal)
   }
@@ -2901,6 +2907,7 @@ export class BrowserStore {
   }
 
   async setFindQuery(query: string): Promise<void> {
+    const changed = this.findQuery !== query
     this.findQuery = query
     const tabId = this.activeTab?.id
     if (!tabId) return
@@ -2909,6 +2916,10 @@ export class BrowserStore {
       this.findActiveOrdinal = 0
       try { await this.api.stopFindInPage(tabId) } catch { /* Ignore. */ }
       return
+    }
+    if (changed) {
+      this.findMatches = 0
+      this.findActiveOrdinal = 0
     }
     await this.runFind(query, { forward: true, findNext: false })
   }
@@ -2933,12 +2944,15 @@ export class BrowserStore {
   private async runFind(query: string, options: { forward: boolean; findNext: boolean }): Promise<void> {
     const tabId = this.activeTab?.id
     if (!tabId) return
+    const seqBefore = this.findEventSeq
     try {
       const result = await this.api.findInPage(tabId, query, {
         forward: options.forward,
         findNext: options.findNext,
         matchCase: this.findMatchCase,
       })
+      // Avoid clobbering a fresher async OnFindResult with a non-final initial return.
+      if (!result.finalUpdate && this.findEventSeq !== seqBefore) return
       this.applyFindResult(result)
     } catch (cause) {
       this.error = errorMessage(cause)

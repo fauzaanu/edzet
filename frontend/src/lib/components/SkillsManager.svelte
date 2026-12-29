@@ -140,7 +140,7 @@
     function outside(event: Event) {
       const path = event.composedPath()
       if (path.includes(panel) || path.includes(btn)) return
-      close(event.type === 'pointerdown')
+      close(false)
     }
 
     function handleDocumentKeydown(event: KeyboardEvent) {

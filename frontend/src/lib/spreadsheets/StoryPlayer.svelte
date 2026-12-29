@@ -35,6 +35,7 @@
     story,
     dashboards = [],
     stepEvaluations = {},
+    stepErrors = {},
     stepLoading = false,
     exporting = false,
     exportAudit = null,
@@ -42,11 +43,13 @@
     exportError = '',
     reducedMotionOverride,
     onstepchange,
+    onretry,
     onexport,
   }: {
     story: StorySpec
     dashboards?: DashboardSpec[] | null
     stepEvaluations?: Record<string, DashboardEvaluation | null>
+    stepErrors?: Record<string, string>
     stepLoading?: boolean
     exporting?: boolean
     exportAudit?: ExportDataAudit | null
@@ -54,6 +57,7 @@
     exportError?: string
     reducedMotionOverride?: boolean
     onstepchange?: (index: number, step: StoryStep) => void
+    onretry?: (index: number, step: StoryStep) => void
     onexport?: (format: 'svg' | 'html') => void
   } = $props()
 
@@ -72,6 +76,7 @@
       : null,
   )
   const currentEval = $derived(currentStep ? (stepEvaluations[currentStep.id] ?? null) : null)
+  const currentStepError = $derived(currentStep ? (stepErrors[currentStep.id] ?? '') : '')
   const autoPlayAllowed = $derived(canAutoPlay(reducedMotion, Boolean(currentStep?.reducedMotion)))
   const cameraText = $derived(describeMapCamera(currentStep?.camera))
   const selectionChips = $derived(
@@ -383,6 +388,14 @@
 
             {#if stepLoading}
               <p class="preview-status" role="status">Evaluating step snapshot…</p>
+            {:else if currentStepError}
+              <div class="step-error" role="alert">
+                <AlertTriangle size={14} strokeWidth={1.75} aria-hidden="true" />
+                <span dir="auto">{currentStepError}</span>
+                {#if onretry && currentStep}
+                  <button type="button" class="ghost sm" onclick={() => onretry(safeIndex, currentStep)}>Retry</button>
+                {/if}
+              </div>
             {:else if currentEval?.panels?.length}
               <div class="snapshot-grid">
                 {#each currentEval.panels as p (p.panelId)}
@@ -556,6 +569,26 @@
     background: var(--warning-tint);
     color: var(--warning);
     font-size: var(--fs-12);
+  }
+  .step-error {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 7px 10px;
+    border-radius: var(--r-control);
+    background: var(--warning-tint);
+    color: var(--warning);
+    font-size: var(--fs-12);
+  }
+  .step-error span {
+    flex: 1 1 auto;
+    min-inline-size: 0;
+    overflow-wrap: anywhere;
+  }
+  .step-error button {
+    flex: none;
+    margin-inline-start: auto;
   }
 
   .story-layout {

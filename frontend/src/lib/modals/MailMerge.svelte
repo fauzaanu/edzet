@@ -37,7 +37,7 @@
   import { listSpreadsheets } from '../spreadsheets/api'
   import type { SpreadsheetSummary } from '../../../bindings/edzet/internal/app/models'
   import { useModal } from '../components/Modal.svelte'
-  import { extractDraftMergeFields, previewFilenamePattern } from '../editor/mergeFields'
+  import { extractDraftMergeFields, notifyMergeConfigChanged, previewFilenamePattern } from '../editor/mergeFields'
   import { htmlDesign } from '../htmlDesign/feature.svelte'
   import { editor } from '../stores/editor.svelte'
   import { t } from '../i18n.svelte'
@@ -91,6 +91,7 @@
   let openingOutput = $state(false)
 
   let spreadsheets = $state.raw<SpreadsheetSummary[]>([])
+  let spreadsheetsError = $state('')
   let inspection = $state.raw<MailMergeInspection | null>(null)
   let preview = $state.raw<MailMergePreview | null>(null)
   let platform = $state('')
@@ -102,6 +103,7 @@
   let pickedFile = $state.raw<PickedMailMergeFile | null>(null)
   let selectedSheet = $state('')
   let headerRow = $state(1)
+  let headerRowInput = $state('1')
 
   // 2. Column mapping overrides (field -> column header, '' = explicit unmap)
   let mapping = $state.raw<Record<string, string>>({})
@@ -287,6 +289,7 @@
     if (cfg.spreadsheetId) selectedSpreadsheetId = cfg.spreadsheetId
     selectedSheet = cfg.sheet || fallbackSheet || ''
     headerRow = cfg.headerRow && cfg.headerRow >= 1 ? cfg.headerRow : 1
+    headerRowInput = String(headerRow)
     const nextMapping: Record<string, string> = {}
     if (cfg.mapping) {
       for (const [k, v] of Object.entries(cfg.mapping)) {
@@ -304,7 +307,7 @@
     rowStart = cfg.rowStart && cfg.rowStart > 0 ? String(cfg.rowStart) : ''
     rowEnd = cfg.rowEnd && cfg.rowEnd > 0 ? String(cfg.rowEnd) : ''
     filterColumn = cfg.filterColumn ?? ''
-    filterValue = cfg.filterValue ?? ''
+    filterValue = cfg.filterColumn ? (cfg.filterValue ?? '') : ''
     if (rowStart || rowEnd || filterColumn || filterValue || onMissing !== 'warn') {
       advancedOpen = true
     }
@@ -455,8 +458,9 @@
           listSpreadsheets(projectId),
         ])
         if (disposed) return
-        const list = listRes.status === 'fulfilled' ? listRes.value : []
+        const list = listRes.status === 'fulfilled' ? (listRes.value ?? []) : []
         spreadsheets = list
+        spreadsheetsError = listRes.status === 'rejected' ? errorMessage(listRes.reason) : ''
         if (userInteracted) return
 
         if (inspectRes.status === 'fulfilled') {
@@ -594,6 +598,7 @@
     cancelPending()
     selectedSheet = nextSheet
     filterColumn = ''
+    filterValue = ''
     recordIndex = 0
     exportResult = null
     outputActionError = ''
@@ -602,11 +607,24 @@
 
   function changeHeaderRow(raw: string) {
     userInteracted = true
-    const parsed = Number.parseInt(raw, 10)
-    headerRow = Number.isFinite(parsed) && parsed >= 1 ? parsed : 1
+    headerRowInput = raw
     exportResult = null
     outputActionError = ''
+    const trimmed = raw.trim()
+    if (trimmed === '') return
+    const parsed = Number.parseInt(trimmed, 10)
+    if (!Number.isFinite(parsed) || parsed < 1) return
+    headerRow = Math.min(1000, parsed)
     if (initialized && hasSource) scheduleInspect(180, true)
+  }
+
+  function commitHeaderRow() {
+    const parsed = Number.parseInt(headerRowInput.trim(), 10)
+    const next = Number.isFinite(parsed) && parsed >= 1 ? Math.min(1000, parsed) : 1
+    const changed = next !== headerRow
+    headerRow = next
+    headerRowInput = String(next)
+    if (changed && initialized && hasSource) scheduleInspect(0, true)
   }
 
   function changeFieldMapping(fieldName: string, columnName: string) {
@@ -680,7 +698,7 @@
       ...(parsedRowStart > 0 ? { rowStart: parsedRowStart } : {}),
       ...(parsedRowEnd > 0 ? { rowEnd: parsedRowEnd } : {}),
       ...(filterColumn ? { filterColumn } : {}),
-      ...(filterValue.trim() ? { filterValue: filterValue.trim() } : {}),
+      ...(filterColumn && filterValue.trim() ? { filterValue: filterValue.trim() } : {}),
     }
   }
 
@@ -717,6 +735,7 @@
             config: buildConfigToSave(),
           })
           if (updated?.version) currentVersion = Math.max(currentVersion, updated.version)
+          notifyMergeConfigChanged(documentId)
           onconfigured?.()
         } catch (saveCause) {
           if (!disposed) outputActionError = `Exported, but failed to remember settings: ${errorMessage(saveCause)}`
@@ -879,7 +898,9 @@
                   <option value={sheetItem.id}>{sheetItem.title || 'Untitled spreadsheet'}</option>
                 {/each}
               </select>
-              {#if !loading && !spreadsheets.length}
+              {#if spreadsheetsError}
+                <p class="footer-error" role="alert" dir="auto">Could not load spreadsheets: {spreadsheetsError}</p>
+              {:else if !loading && !spreadsheets.length}
                 <p class="note">No spreadsheets in this folder yet. Switch to Excel / CSV File or create one in Sheets.</p>
               {/if}
             </div>
@@ -921,9 +942,10 @@
                   type="number"
                   min="1"
                   max="1000"
-                  value={headerRow}
+                  value={headerRowInput}
                   disabled={exporting}
                   oninput={event => changeHeaderRow(event.currentTarget.value)}
+                  onblur={commitHeaderRow}
                 />
               </div>
             </div>
@@ -1120,7 +1142,11 @@
                       dir="auto"
                       value={filterColumn}
                       disabled={!hasSource || exporting || headers.length === 0}
-                      onchange={event => { filterColumn = event.currentTarget.value; changeFilterOrRange() }}
+                      onchange={event => {
+                        filterColumn = event.currentTarget.value
+                        if (!filterColumn) filterValue = ''
+                        changeFilterOrRange()
+                      }}
                     >
                       <option value="">(None)</option>
                       {#each headers as header (header)}

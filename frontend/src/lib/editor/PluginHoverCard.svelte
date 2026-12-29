@@ -240,6 +240,10 @@
     min-block-size: 0;
     user-select: text;
   }
+  .card-body > * {
+    flex: none;
+    min-inline-size: 0;
+  }
   .card-head {
     display: flex;
     align-items: baseline;

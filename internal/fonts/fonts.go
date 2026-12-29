@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"edzet/internal/model"
 
@@ -20,13 +21,21 @@ const (
 	maxWalkDepth = 4
 )
 
+type dirStamp struct {
+	path    string
+	exists  bool
+	modTime time.Time
+}
+
 var (
-	cacheMu sync.Mutex
-	cached  []model.SystemFont
+	cacheMu      sync.Mutex
+	cached       []model.SystemFont
+	cachedStamps []dirStamp
 )
 
 // List returns deduplicated, case-insensitively sorted bundled and system fonts.
-// Results are cached in memory unless refresh is true.
+// Results are cached in memory unless refresh is true or a watched font
+// directory changed on disk.
 func List(ctx context.Context, refresh bool) ([]model.SystemFont, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -34,10 +43,11 @@ func List(ctx context.Context, refresh bool) ([]model.SystemFont, error) {
 	cacheMu.Lock()
 	defer cacheMu.Unlock()
 
-	if !refresh && cached != nil {
+	if !refresh && cached != nil && dirStampsUnchanged(cachedStamps) {
 		return slices.Clone(cached), nil
 	}
-	fonts, err := ScanDirs(ctx, platformFontDirs())
+	dirs := platformFontDirs()
+	fonts, stamps, err := scanDirsWithStamps(ctx, dirs)
 	if err != nil {
 		return nil, err
 	}
@@ -50,7 +60,27 @@ func List(ctx context.Context, refresh bool) ([]model.SystemFont, error) {
 		return strings.Compare(strings.ToLower(a.Family), strings.ToLower(b.Family))
 	})
 	cached = fonts
+	cachedStamps = stamps
 	return slices.Clone(cached), nil
+}
+
+func dirStampsUnchanged(stamps []dirStamp) bool {
+	if len(stamps) == 0 {
+		return false
+	}
+	for _, stamp := range stamps {
+		info, err := os.Lstat(stamp.path)
+		if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+			if stamp.exists {
+				return false
+			}
+			continue
+		}
+		if !stamp.exists || !info.ModTime().Equal(stamp.modTime) {
+			return false
+		}
+	}
+	return true
 }
 
 // ScanDirs scans the provided directories for .ttf, .otf, and .ttc fonts using
@@ -58,8 +88,13 @@ func List(ctx context.Context, refresh bool) ([]model.SystemFont, error) {
 // tables instead of loading multi-MB glyph outlines into memory) across a
 // bounded worker pool. Overlapping or duplicate directories are walked once.
 func ScanDirs(ctx context.Context, dirs []string) ([]model.SystemFont, error) {
+	fonts, _, err := scanDirsWithStamps(ctx, dirs)
+	return fonts, err
+}
+
+func scanDirsWithStamps(ctx context.Context, dirs []string) ([]model.SystemFont, []dirStamp, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	type fontJob struct {
@@ -67,6 +102,15 @@ func ScanDirs(ctx context.Context, dirs []string) ([]model.SystemFont, error) {
 		ext  string
 	}
 	var jobs []fontJob
+	stamps := make([]dirStamp, 0, len(dirs)*2)
+	recordedStamp := make(map[string]struct{}, len(dirs)*2)
+	addStamp := func(path string, exists bool, modTime time.Time) {
+		if _, ok := recordedStamp[path]; ok {
+			return
+		}
+		recordedStamp[path] = struct{}{}
+		stamps = append(stamps, dirStamp{path: path, exists: exists, modTime: modTime})
+	}
 	visitedDirs := make([]os.FileInfo, 0, len(dirs)*4)
 	seenDir := func(info os.FileInfo) bool {
 		for _, prev := range visitedDirs {
@@ -80,15 +124,17 @@ func ScanDirs(ctx context.Context, dirs []string) ([]model.SystemFont, error) {
 
 	for _, root := range dirs {
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if root == "" {
 			continue
 		}
 		info, err := os.Lstat(root)
 		if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+			addStamp(root, false, time.Time{})
 			continue
 		}
+		addStamp(root, true, info.ModTime())
 		if seenDir(info) {
 			continue
 		}
@@ -118,8 +164,11 @@ func ScanDirs(ctx context.Context, dirs []string) ([]model.SystemFont, error) {
 					return filepath.SkipDir
 				}
 				if rel != "." {
-					if subInfo, err := d.Info(); err == nil && seenDir(subInfo) {
-						return filepath.SkipDir
+					if subInfo, err := d.Info(); err == nil {
+						addStamp(path, true, subInfo.ModTime())
+						if seenDir(subInfo) {
+							return filepath.SkipDir
+						}
 					}
 				}
 				return nil
@@ -139,7 +188,7 @@ func ScanDirs(ctx context.Context, dirs []string) ([]model.SystemFont, error) {
 			return nil
 		})
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
 
@@ -153,7 +202,7 @@ func ScanDirs(ctx context.Context, dirs []string) ([]model.SystemFont, error) {
 			var buf sfnt.Buffer
 			for _, job := range jobs {
 				if err := ctx.Err(); err != nil {
-					return nil, err
+					return nil, nil, err
 				}
 				inspectFontFile(job.path, job.ext, &buf, byFamily)
 			}
@@ -181,7 +230,7 @@ func ScanDirs(ctx context.Context, dirs []string) ([]model.SystemFont, error) {
 			}
 			wg.Wait()
 			if err := ctx.Err(); err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			for _, local := range partials {
 				for family, item := range local {
@@ -207,7 +256,7 @@ func ScanDirs(ctx context.Context, dirs []string) ([]model.SystemFont, error) {
 		}
 		return strings.Compare(a.Family, b.Family)
 	})
-	return result, nil
+	return result, stamps, nil
 }
 
 func inspectFontFile(path, ext string, buf *sfnt.Buffer, byFamily map[string]model.SystemFont) {

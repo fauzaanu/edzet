@@ -1,7 +1,9 @@
 <script lang="ts">
-  import { onMount, tick } from 'svelte'
+  import { onMount, tick, untrack } from 'svelte'
   import { fade, fly } from 'svelte/transition'
   import { ChevronLeft, ChevronRight, Monitor, Pause, Play, RotateCcw, X } from '@lucide/svelte'
+  import { browserFeature } from '../browser/feature.svelte'
+  import { browserStore } from '../stores/browser.svelte'
   import { dimensions, slideTitle, type Deck, type Transition } from './deck'
   import { ShowKeys, step } from './keys'
   import { formatDuration, openShowChannel, Stopwatch, type ShowMessage } from './presenter'
@@ -46,6 +48,11 @@
 
   let channel: BroadcastChannel | null = null
   const broadcast = (message: ShowMessage) => { try { channel?.postMessage(message) } catch { /* The audience window closed. */ } }
+
+  $effect(() => {
+    if (!browserFeature.enabled) return
+    return untrack(() => browserStore.pushOverlay())
+  })
 
   $effect(() => {
     broadcast({ type: 'state', documentId, body: source, index, blank })
@@ -124,6 +131,7 @@
       case 'last': go(step(hidden, deck.slides.length, -1)); break
       case 'goto': go(Math.min(action.number, deck.slides.length) - 1); break
       case 'blank': blank = blank === action.color ? '' : action.color; break
+      case 'unblank': blank = ''; break
       case 'exit': exit(); break
     }
   }

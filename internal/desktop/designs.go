@@ -16,10 +16,15 @@ type DesignService struct {
 	workspace *app.Workspace
 	exports   *app.Exports
 	choose    app.SaveDialog
+	saved     *ExportService
 }
 
-func NewDesignService(gate *CoreGate, w *app.Workspace, e *app.Exports, choose app.SaveDialog) *DesignService {
-	return &DesignService{core{gate}, w, e, choose}
+func NewDesignService(gate *CoreGate, w *app.Workspace, e *app.Exports, choose app.SaveDialog, saved ...*ExportService) *DesignService {
+	var exp *ExportService
+	if len(saved) > 0 {
+		exp = saved[0]
+	}
+	return &DesignService{core{gate}, w, e, choose, exp}
 }
 
 func (s *DesignService) CreateDesign(ctx context.Context, project string, folder *string, title, preset string, width, height float64) (app.DesignDocument, error) {
@@ -96,7 +101,11 @@ func (s *DesignService) ExportDesignFile(ctx context.Context, id, format, data s
 	} else if (format != "png" && format != "jpeg" && format != "webp") || http.DetectContentType(raw) != "image/"+format {
 		return model.ExportResult{}, &model.Error{Code: model.ErrValidation, Message: "invalid design snapshot"}
 	}
-	return s.exports.SaveCustomMax(canvas.SanitizeExportFilename(d.Title, "."+format), raw, canvas.MaxExportImageBytes+65536, s.choose)
+	result, err := s.exports.SaveCustomMax(canvas.SanitizeExportFilename(d.Title, "."+format), raw, canvas.MaxExportImageBytes+65536, s.choose)
+	if s.saved != nil {
+		return s.saved.remember(result, err)
+	}
+	return result, err
 }
 
 func (s *DesignService) TakeRenderRequest(ctx context.Context, callID string) (string, error) {

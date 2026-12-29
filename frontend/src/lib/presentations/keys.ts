@@ -37,7 +37,7 @@ export function editorCommand(event: KeyLike, typing: boolean): EditorCommand | 
 
 export type ShowAction =
   | { type: 'next' } | { type: 'back' } | { type: 'first' } | { type: 'last' }
-  | { type: 'goto'; number: number } | { type: 'blank'; color: 'black' | 'white' } | { type: 'exit' }
+  | { type: 'goto'; number: number } | { type: 'blank'; color: 'black' | 'white' } | { type: 'unblank' } | { type: 'exit' }
 
 /**
  * The slide show keyboard: Next/Back with arrows, Space and Page keys,
@@ -64,7 +64,7 @@ export class ShowKeys {
       return number > 0 ? { type: 'goto', number } : null
     }
     this.typed = ''
-    if (blanked && !['b', 'B', 'w', 'W', '.', ','].includes(key)) return { type: 'blank', color: 'black' }
+    if (blanked && !['b', 'B', 'w', 'W', '.', ','].includes(key)) return { type: 'unblank' }
     switch (key) {
       case 'ArrowRight': case 'ArrowDown': case 'PageDown': case ' ': case 'Enter': case 'n': case 'N':
         return event.shiftKey && key === ' ' ? { type: 'back' } : { type: 'next' }

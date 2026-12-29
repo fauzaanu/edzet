@@ -8,7 +8,7 @@
   import { sendToCanvas } from '../canvas/sendToCanvas.svelte'
   import type { Document } from '../api/workspace'
   import { errorMessage } from '../api/errors'
-  import { exportPPTX, importMediaFile, listDeckDesigns, listMedia, pickMedia, printLayout, printSlides, saveSlidesPDF } from '../api/presentations'
+  import { exportPPTX, importMediaFile, listDeckDesigns, listMedia, pickMedia, printSlides, saveSlidesPDF } from '../api/presentations'
   import Modal from '../components/Modal.svelte'
   import Popover from '../components/Popover.svelte'
   import ToolbarTabs from '../components/ToolbarTabs.svelte'
@@ -24,8 +24,8 @@
   import { slideIndex } from '../ai/itemFocus'
   import { settings } from '../stores/settings.svelte'
   import {
-    LAYOUT_LABELS, dimensions, elementRange, indentLine, mapLines, newId, parse, resolveSlideVariant, resolveTheme, setSize, slideTitle, toggleList,
-    type Chart, type Slide, type SlideElement, type Style, type Theme, type Transition,
+    LAYOUT_LABELS, customizeTheme, dimensions, elementRange, indentLine, mapLines, newId, parse, resolveSlideVariant, resolveTheme, setSize, slideTitle, toggleList,
+    type Chart, type LayoutDef, type Slide, type SlideElement, type Style, type Theme, type Transition,
   } from './deck'
   import { DeckEditor, type DeckView } from './editor.svelte'
   import { editorCommand } from './keys'
@@ -35,8 +35,8 @@
   import SlideView from './SlideView.svelte'
   import DesignPanel from './DesignPanel.svelte'
   import DesignCheckPopover from './DesignCheckPopover.svelte'
-  import { isV2Archetype } from './layout'
-  import type { PrintMode } from './render'
+  import { builtInLayouts, isV2Archetype } from './layout'
+  import { buildPrintLayout, type PrintMode } from './render'
 
   let { document: doc, disabled = false, onsetup, onexported, onreview, mediaVersion = 0 }: {
     document: Document
@@ -450,16 +450,18 @@
     deckEditor.addElement({ id: newId(), type: kind, src, ...box })
   }
 
-  let mediaItems = $state<{ path: string; name: string }[]>([])
-  let mediaLoading = $state(false)
+  let mediaItems = $state<Record<MediaKind, { path: string; name: string }[]>>({ image: [], video: [], audio: [] })
+  let mediaLoading = $state<Record<MediaKind, boolean>>({ image: false, video: false, audio: false })
+  let mediaLoaded = $state<Record<MediaKind, boolean>>({ image: false, video: false, audio: false })
   async function loadMedia(kind: MediaKind) {
-    mediaLoading = true
+    mediaLoading[kind] = true
     try {
-      mediaItems = (await listMedia(kind)).map(item => ({ path: item.path, name: item.name }))
+      mediaItems[kind] = (await listMedia(kind)).map(item => ({ path: item.path, name: item.name }))
+      mediaLoaded[kind] = true
     } catch (cause) {
       report(errorMessage(cause), true)
     } finally {
-      mediaLoading = false
+      mediaLoading[kind] = false
     }
   }
 
@@ -581,15 +583,28 @@
 
   // ---------- theme, masters and transitions ----------
 
-  let themeDraft = $state<{ theme: Theme; size: string; transition: Transition } | null>(null)
+  let themeDraft = $state<{ theme: Theme; size: string; transition: Transition; presetApplied: boolean } | null>(null)
   function openTheme() {
-    themeDraft = JSON.parse(JSON.stringify({ theme: deck.settings.theme, size: deck.settings.size, transition: deck.settings.transition }))
+    const rt = resolveTheme(deck.settings.theme)
+    const copy: Theme = JSON.parse(JSON.stringify(deck.settings.theme))
+    copy.background = rt.roles.surface
+    copy.text = rt.roles.onSurface
+    copy.accent = rt.roles.primary
+    copy.accent2 = rt.roles.secondary
+    if (!copy.headingFont && rt.type.heading.latin) copy.headingFont = rt.type.heading.latin
+    if (!copy.bodyFont && rt.type.body.latin) copy.bodyFont = rt.type.body.latin
+    themeDraft = {
+      theme: copy,
+      size: deck.settings.size,
+      transition: JSON.parse(JSON.stringify(deck.settings.transition)),
+      presetApplied: false,
+    }
   }
   function saveTheme() {
     const draft = themeDraft
     if (!draft) return
     deckEditor.commit(d => {
-      d.settings.theme = { ...draft.theme, headingFont: draft.theme.headingFont?.trim() || undefined, bodyFont: draft.theme.bodyFont?.trim() || undefined }
+      d.settings.theme = customizeTheme(d.settings.theme, draft.theme, { preset: draft.presetApplied })
       d.settings.transition = draft.transition
       setSize(d, draft.size)
     })
@@ -613,8 +628,20 @@
     })
   }
 
-  function setLayout(layout: string) {
+  function setLayout(layout: string, layoutDef?: LayoutDef) {
     const index = deckEditor.current
+    if (layoutDef && !(layout in (deck.settings.layouts ?? {}))) {
+      deckEditor.commit(d => {
+        d.settings.design = 2
+        d.settings.layouts = { ...(d.settings.layouts ?? {}), [layout]: JSON.parse(JSON.stringify(layoutDef)) }
+        const slide = d.slides[index]
+        if (slide) {
+          slide.layout = layout
+          if (!slide.slots) slide.slots = {}
+        }
+      }, '', { slideId: deck.slides[index]?.id })
+      return
+    }
     if (isV2Archetype(layout, deck.settings.layouts)) {
       deckEditor.setSlideLayout(layout, index)
       return
@@ -716,7 +743,7 @@
         if (!result.cancelled && result.path) onexported({ path: result.path, filename: result.filename })
         return
       }
-      const markup = await printLayout(deck, doc.title || 'Presentation', {
+      const markup = await buildPrintLayout(deck, doc.title || 'Presentation', {
         mode: printMode, perPage, noteLines, slideNumbers, thumbnails, writingFont: settings.fontStack,
       })
       if (kind === 'print') {
@@ -1024,7 +1051,23 @@
             <div class="form">
               <label>Layout
                 <select value={deckEditor.slide?.layout} onchange={event => setLayout(event.currentTarget.value)}>
-                  {#each Object.keys(deck.settings.masters) as layout (layout)}<option value={layout}>{deck.settings.masters[layout].name || layout}</option>{/each}
+                  <optgroup label="Classic">
+                    {#each Object.keys(deck.settings.masters) as layout (layout)}
+                      <option value={layout}>{deck.settings.masters[layout].name || LAYOUT_LABELS[layout] || layout}</option>
+                    {/each}
+                  </optgroup>
+                  <optgroup label="Archetypes">
+                    {#each builtInLayouts() as def (def.id)}
+                      <option value={def.id}>{def.name}</option>
+                    {/each}
+                  </optgroup>
+                  {#if Object.keys(deck.settings.layouts ?? {}).length > 0}
+                    <optgroup label="Custom">
+                      {#each Object.entries(deck.settings.layouts ?? {}) as [id, def] (id)}
+                        <option value={id}>{def.name || id}</option>
+                      {/each}
+                    </optgroup>
+                  {/if}
                 </select>
               </label>
               <label>Transition
@@ -1234,8 +1277,12 @@
   <div class="media-menu">
     <button type="button" class="ghost wide" onclick={() => void pickAndInsert(kind, close)}><Plus size={14} strokeWidth={1.75} />Import {kind}</button>
     <button type="button" class="ghost wide" onclick={() => void loadMedia(kind)}>Vault {kind === 'audio' ? 'audio' : kind + 's'}</button>
-    {#if mediaLoading}<p class="muted" role="status">Loading</p>{/if}
-    {#each mediaItems.filter(item => mediaKind(item.name) === kind) as item (item.path)}
+    {#if mediaLoading[kind]}
+      <p class="muted" role="status">Loading</p>
+    {:else if mediaLoaded[kind] && mediaItems[kind].length === 0}
+      <p class="muted" role="status">No vault {kind === 'audio' ? 'audio' : kind + 's'} found.</p>
+    {/if}
+    {#each mediaItems[kind] as item (item.path)}
       <button type="button" class="ghost wide asset" title={item.path}
         onclick={() => { close(); void insertMediaPath(encodeMediaPath(item.path), kind) }}><bdi dir="auto">{item.name}</bdi></button>
     {/each}
@@ -1318,7 +1365,11 @@
     <div class="theme-form">
       <div class="presets" role="group" aria-label="Theme presets">
         {#each themePresets as preset (preset.name)}
-          <button type="button" class="preset" title={preset.name} onclick={() => { if (themeDraft) themeDraft.theme = { ...themeDraft.theme, ...preset } }}
+          <button type="button" class="preset" title={preset.name} onclick={() => {
+            if (!themeDraft) return
+            themeDraft.theme = customizeTheme(themeDraft.theme, { ...themeDraft.theme, ...preset }, { preset: true })
+            themeDraft.presetApplied = true
+          }}
             style:background={preset.background} style:color={preset.text}>
             <span style:background={preset.accent}></span>{preset.name}
           </button>

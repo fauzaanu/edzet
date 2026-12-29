@@ -14,6 +14,7 @@ import { exportDocument, exportMarkdown, exportRendered } from '../api/exports'
 import { ExportFormat, type Document } from '../api/workspace'
 import { writing } from '../api/writing'
 import { dialectOf, parse, parseLayout, renderHTML, resolve } from '../docmodel'
+import { ensureMathEngine } from '../docmodel/math'
 import { exportCSS } from '../htmlDesign/feature.svelte'
 import { renderMarkdown } from '../markdown'
 import { hooks, pluginDocument } from '../plugins/core.svelte'
@@ -150,6 +151,9 @@ export async function prepareExport(document: Source, format: ExportFormat): Pro
       const rich = richDocument(document.layout)
         ? { layout: document.layout, title, bands: format === ExportFormat.ExportHTML }
         : undefined
+      if (rich && prepared.markdown.includes('$')) {
+        await ensureMathEngine().catch(() => undefined)
+      }
       prepared.html = renderForExport(prepared.markdown, context, rich)
     }
     prepared.css = await exportCSS(format, { id: document.id, htmlCss })

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onMount } from 'svelte'
   import { editor } from '../stores/editor.svelte'
   import { isFocusInChat } from '../ai/chatFocus'
 
@@ -6,6 +7,10 @@
   let field: HTMLTextAreaElement
   let before: { beforeCaretStart: number; beforeCaretEnd: number } | undefined
   let restored = editor.lastRestore?.seq
+
+  onMount(() => editor.attachCaretReader(() => field
+    ? { caretStart: field.selectionStart, caretEnd: field.selectionEnd }
+    : null))
 
   $effect(() => {
     const target = editor.lastRestore

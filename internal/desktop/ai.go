@@ -44,6 +44,13 @@ func (s *AIService) ListHarnesses(ctx context.Context) []ai.Harness {
 	return s.service.ListHarnesses()
 }
 
+func (s *AIService) RefreshHarnesses(ctx context.Context) []ai.Harness {
+	if err := s.check(ctx); err != nil {
+		return nil
+	}
+	return s.service.RefreshHarnesses()
+}
+
 func (s *AIService) GetUsage(ctx context.Context) ([]ai.HarnessUsage, error) {
 	if err := s.check(ctx); err != nil {
 		return nil, err
@@ -51,11 +58,25 @@ func (s *AIService) GetUsage(ctx context.Context) ([]ai.HarnessUsage, error) {
 	return s.service.GetUsage(ctx)
 }
 
+func (s *AIService) RefreshUsage(ctx context.Context) ([]ai.HarnessUsage, error) {
+	if err := s.check(ctx); err != nil {
+		return nil, err
+	}
+	return s.service.RefreshUsage(ctx)
+}
+
 func (s *AIService) ListModels(ctx context.Context, harness string) []ai.Model {
 	if err := s.check(ctx); err != nil {
 		return nil
 	}
 	return s.service.ListModels(ctx, harness)
+}
+
+func (s *AIService) RefreshModels(ctx context.Context, harness string) []ai.Model {
+	if err := s.check(ctx); err != nil {
+		return nil
+	}
+	return s.service.RefreshModels(ctx, harness)
 }
 
 func (s *AIService) StartChat(ctx context.Context, request app.ChatRequest) (string, error) {

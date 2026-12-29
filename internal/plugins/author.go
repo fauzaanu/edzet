@@ -465,22 +465,54 @@ func (m *Manager) writeFile(id, name, content string, reviewed bool) (Plugin, er
 // bumps that plugin's revision; with an empty id every enabled plugin reloads.
 func (m *Manager) Reload(id string) error {
 	if id == "" {
+		m.refreshVaultPlugins(true)
 		m.notify("reload", "")
 		return nil
 	}
+	m.refreshVaultPlugins(false)
 	m.mu.Lock()
-	defer m.mu.Unlock()
-	index, err := m.lookup(id)
-	if err != nil {
+	if err := m.load(); err != nil {
+		m.mu.Unlock()
 		return err
 	}
-	previous := m.records[index].Plugin
-	m.records[index].Plugin.UpdatedAt = m.timestamp()
-	m.records[index].Plugin.Revision++
-	if err := m.save(); err != nil {
-		m.records[index].Plugin = previous
-		return err
+	if index := m.find(id); index >= 0 {
+		previous := m.records[index].Plugin
+		m.records[index].Plugin.UpdatedAt = m.timestamp()
+		m.records[index].Plugin.Revision++
+		if err := m.save(); err != nil {
+			m.records[index].Plugin = previous
+			m.mu.Unlock()
+			return err
+		}
+		m.mu.Unlock()
+		m.notify("reload", id)
+		return nil
 	}
-	m.notify("reload", id)
-	return nil
+	if vidx := m.findVault(id); vidx >= 0 {
+		dir := m.vaultPlugins[vidx].Path
+		m.mu.Unlock()
+		manifest, readErr := ReadManifest(dir)
+		m.mu.Lock()
+		vidx = m.findVault(id)
+		if vidx < 0 {
+			m.mu.Unlock()
+			return failure(model.ErrNotFound, "plugin is not installed")
+		}
+		if readErr == nil && manifest.ID == id {
+			m.vaultPlugins[vidx].apply(manifest)
+			if needsGrantReview(m.vaultGrants[m.vaultPlugins[vidx].Path], m.vaultPlugins[vidx].Permissions) {
+				m.vaultPlugins[vidx].PendingReview = true
+			}
+		}
+		m.vaultPlugins[vidx].UpdatedAt = m.timestamp()
+		m.vaultPlugins[vidx].Revision++
+		if !m.effectiveVaultPlugin(m.vaultPlugins[vidx]).Enabled {
+			m.sessions.RevokePlugin(id)
+		}
+		m.mu.Unlock()
+		m.notify("reload", id)
+		return nil
+	}
+	m.mu.Unlock()
+	return failure(model.ErrNotFound, "plugin is not installed")
 }

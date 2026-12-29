@@ -3,6 +3,7 @@
   import type { ChartLayer, ChartPlot } from './chartLayers'
   import { pageSize, type ChartReview } from './chartReview.svelte'
   import { lazy } from '../lazy.svelte'
+  import type { MapScene } from './chartMap'
   import type { MapCameraPatch } from './MapView.svelte'
   import StageView from './StageView.svelte'
   import XYPlot from './XYPlot.svelte'
@@ -18,12 +19,47 @@
   const mapView = lazy(() => import('./MapView.svelte'))
   const distributionView = lazy(() => import('./DistributionView.svelte'))
 
-  let { data, review, ondrill, onmapcamera, onmapresetcamera, onhierarchyroot, type, title = '', description = '', theme = '', plot, primaryTitle, secondaryTitle }: {
+  let {
+    data,
+    review,
+    mapScene,
+    mapLoading = false,
+    mapProgress = null,
+    mapError = '',
+    onmapretry,
+    ondrill,
+    onmapcamera,
+    onmapresetcamera,
+    onhierarchyroot,
+    type,
+    title = '',
+    description = '',
+    theme = '',
+    plot,
+    primaryTitle,
+    secondaryTitle,
+  }: {
     ondrill?: (ref: string) => void; onmapcamera?: (patch: MapCameraPatch) => void; onmapresetcamera?: () => void
-    onhierarchyroot?: (rootId: string) => void
-    review?: ChartReview; plot: ChartPlot; primaryTitle?: string; secondaryTitle?: string
+    onhierarchyroot?: (rootId: string) => void; onmapretry?: () => void
+    review?: ChartReview; mapScene?: MapScene; mapLoading?: boolean; mapProgress?: { loaded: number; total: number } | null; mapError?: string
+    plot: ChartPlot; primaryTitle?: string; secondaryTitle?: string
     data: ChartData; type: ChartType; title?: string; description?: string; theme?: string
   } = $props()
+
+  const resolvedMapScene = $derived(
+    data.map
+      ? (mapScene ?? review?.mapScene ?? (data.map.hasLocalAsset ? undefined : data.map.scene))
+      : undefined,
+  )
+  const resolvedMapLoading = $derived(
+    Boolean(
+      mapLoading ||
+      review?.mapLoading ||
+      (data.map?.hasLocalAsset && review && !review.problem && !review.mapScene && review.busy),
+    ),
+  )
+  const resolvedMapProgress = $derived(mapProgress ?? review?.mapProgress ?? null)
+  const resolvedMapError = $derived(mapError || (data.map?.hasLocalAsset ? review?.problem : '') || '')
 
   const resolvedTheme = $derived(
     theme || (plot.palette[0] === '#006b83' ? 'ocean' : plot.palette[0] === '#b8402a' ? 'ember' : ''),
@@ -76,7 +112,7 @@
     if (layer.fit) info.push('linear trend (n = ' + layer.fit.count + ')')
     return info.join(' · ')
   }))
-  const summary = $derived(plot.xy?.summary ?? chartSummary(data, type, review?.mapScene?.summary ?? review?.profile?.map ?? undefined, review?.hierarchyScene?.summary ?? review?.profile?.hierarchy ?? undefined) + (plot.mode === 'percent'
+  const summary = $derived(plot.xy?.summary ?? chartSummary(data, type, resolvedMapScene?.summary ?? review?.profile?.map ?? undefined, review?.hierarchyScene?.summary ?? review?.profile?.hierarchy ?? undefined) + (plot.mode === 'percent'
     ? ' · Positive and negative values each use their own total per category. Zeros remain zero.'
     : plot.mixed ? ' · Only areas stack. Each axis has separate positive and negative totals.'
     : plot.mode === 'stacked' ? ' · Positive and negative values stack separately.' : ''))
@@ -177,7 +213,7 @@
     if (data.radar) void radarView.load()
     else if (data.market) void marketView.load()
     else if (data.graph && (review?.graphScene || data.graph.scene)) void graphView.load()
-    else if (data.map && (review?.mapScene || data.map.scene)) void mapView.load()
+    else if (data.map && resolvedMapScene) void mapView.load()
     else if (data.hierarchy && (review?.hierarchyScene || data.hierarchy.scene)) void hierarchyView.load()
     else if (data.distribution) void distributionView.load()
   })
@@ -219,23 +255,45 @@
     {:else}
       <p role="status">Loading graph chart…</p>
     {/if}
-  {:else if data.map && (review?.mapScene || data.map.scene)}
-    {#if mapView.component}
-      {@const MapView = mapView.component}
-      <MapView
-        scene={(review?.mapScene ?? data.map.scene)!}
-        palette={plot.palette}
-        theme={resolvedTheme}
-        label={description || title || type + ' chart'}
-        hasValueOrCatBinding={!!(data.map.options?.value || data.map.options?.category)}
-        loading={!!review?.mapLoading}
-        progress={review?.mapProgress}
-        {ondrill}
-        oncamera={onmapcamera}
-        onresetcamera={onmapresetcamera}
-      />
+  {:else if data.map}
+    {#if resolvedMapError && !resolvedMapScene}
+      <div class="map-status" role="alert">
+        <p class="review">{resolvedMapError}</p>
+        {#if onmapretry}
+          <button type="button" class="ghost sm" onclick={onmapretry}>Retry</button>
+        {/if}
+      </div>
+    {:else if resolvedMapScene}
+      {#if mapView.component}
+        {@const MapView = mapView.component}
+        <MapView
+          scene={resolvedMapScene}
+          palette={plot.palette}
+          theme={resolvedTheme}
+          label={description || title || type + ' chart'}
+          hasValueOrCatBinding={!!(data.map.options?.value || data.map.options?.category)}
+          loading={resolvedMapLoading}
+          progress={resolvedMapProgress}
+          {ondrill}
+          oncamera={onmapcamera}
+          onresetcamera={onmapresetcamera}
+        />
+      {:else}
+        <p role="status">Loading map chart…</p>
+      {/if}
+    {:else if resolvedMapLoading}
+      <p role="status">
+        {resolvedMapProgress && resolvedMapProgress.total > 0
+          ? `Loading local GeoJSON map (${resolvedMapProgress.loaded}/${resolvedMapProgress.total})…`
+          : 'Loading local GeoJSON map…'}
+      </p>
     {:else}
-      <p role="status">Loading map chart…</p>
+      <div class="map-status" role="alert">
+        <p class="review">Local GeoJSON map preview unavailable.</p>
+        {#if onmapretry}
+          <button type="button" class="ghost sm" onclick={onmapretry}>Retry</button>
+        {/if}
+      </div>
     {/if}
   {:else if data.hierarchy && (review?.hierarchyScene || data.hierarchy.scene)}
     {#if hierarchyView.component}
@@ -448,6 +506,8 @@
   @media screen { .key.mixed { max-block-size: 14rem; } }
   .key li { display: inline-flex; align-items: center; gap: 5px; }
   .key span { flex: none; inline-size: 10px; block-size: 10px; border-radius: 2px; }
+  .map-status { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .map-status p { margin: 0; flex: 1 1 auto; min-inline-size: 0; }
   p { margin: 0; color: var(--muted); line-height: 1.5; }
   .review { color: var(--warning); }
   summary { cursor: pointer; color: var(--accent); }

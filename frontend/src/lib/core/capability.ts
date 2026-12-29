@@ -63,8 +63,7 @@ function post(headers: Record<string, string>, body: BodyInit) {
 }
 
 /** Sends a large body in pieces, as the Wails runtime does. Only the last answer carries the result. */
-async function postChunked(headers: Record<string, string>, text: string) {
-  const bytes = new Encoder().encode(text)
+async function postChunked(headers: Record<string, string>, bytes: Uint8Array<ArrayBuffer>) {
   const total = Math.ceil(bytes.length / chunkThreshold)
   const chunkId = clientId + '-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2)
   const part = (index: number) => post(bare({ ...headers, 'x-wails-chunk-id': chunkId, 'x-wails-chunk-index': String(index),
@@ -98,7 +97,9 @@ setTransport({
       [capabilityHeader]: coreToken })
     if (windowName) headers['x-wails-window-name'] = windowName
     const text = stringify(request)
-    const response = text.length > chunkThreshold ? await postChunked(headers, text) : await post(headers, text)
+    // A UTF-16 code unit expands to at most 3 UTF-8 bytes (surrogate pairs: 2 units -> 4 bytes).
+    const bytes = text.length * 3 > chunkThreshold ? new Encoder().encode(text) : null
+    const response = bytes && bytes.length > chunkThreshold ? await postChunked(headers, bytes) : await post(headers, text)
     if (!response.ok) throw await failure(response)
     return response.headers.get('Content-Type')?.includes('application/json') ? response.json() : response.text()
   },

@@ -1,6 +1,7 @@
 import type { ImportSource } from '../../../bindings/edzet/internal/app'
 import { t } from '../i18n.svelte'
 import { errorMessage } from '../api/errors'
+import { onPluginsChanged } from '../api/plugins'
 import { library, listTree, onWorkspaceChanged, workspace, type Document, type Folder, type FolderCard, type OpenFolder, type Template, type WorkspaceChangedEvent } from '../api/workspace'
 import { writing } from '../api/writing'
 import { fileEditors, type PluginVaultFile } from '../plugins/fileEditors.svelte'
@@ -60,6 +61,10 @@ class Workspace {
       dispatchVaultDeltas(hooks, change)
       batcher.push(change)
     })
+    const disconnectPlugins = onPluginsChanged(() => {
+      this.invalidateTemplates()
+      if (this.projectId) void this.ensureTemplates(this.projectId, true)
+    })
     // Boot loads only the shell and file tree on the critical path; templates load
     // on demand when Templates opens, and import sources scan asynchronously after.
     void this.refresh(undefined, { shell: true, tree: 'full', library: false }, true)
@@ -67,6 +72,7 @@ class Workspace {
     return () => {
       batcher.cancel()
       disconnect()
+      disconnectPlugins()
     }
   }
 
@@ -108,9 +114,15 @@ class Workspace {
     await this.refresh(batch, batchScope(batch))
   }
 
+  /** Invalidates the cached templates list so the next open or refresh reloads from Go. */
+  invalidateTemplates() {
+    this.templatesProjectId = null
+    this.templatesRequest++
+  }
+
   /** Loads templates on demand for the active project when the Templates UI opens. */
-  async ensureTemplates(projectId = this.projectId) {
-    if (!projectId || this.templatesProjectId === projectId) return
+  async ensureTemplates(projectId = this.projectId, force = false) {
+    if (!projectId || (!force && this.templatesProjectId === projectId)) return
     const request = ++this.templatesRequest
     try {
       const list = await library.ListTemplates(projectId)

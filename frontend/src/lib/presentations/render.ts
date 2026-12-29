@@ -518,8 +518,73 @@ function printFont(stack: string | undefined) {
   return value && !/[;{}<>\\\p{Cc}]/u.test(value) ? value : defaultWritingFont
 }
 
-function plainText(slide: Slide) {
-  return slide.elements.filter(el => el.type === 'text' || el.type === 'shape').map(el => el.text ?? '').join('\n')
+function plainText(deck: Deck, slide: Slide) {
+  const hasSlots = !!(slide.slots && Object.keys(slide.slots).length)
+  const elements = (hasSlots || isV2Archetype(slide.layout, deck.settings.layouts))
+    ? resolveLayout(deck, slide, deck.settings.layouts)
+    : resolved(deck, slide)
+  return elements
+    .filter(el => !el.master && (el.type === 'text' || el.type === 'shape'))
+    .map(el => el.text ?? '')
+    .filter(Boolean)
+    .join('\n')
+}
+
+/**
+ * Collects every vault image `src` referenced by a deck for print/PDF inlining:
+ * resolved v2 slot & classic elements, explicit slide/master elements, and
+ * image backgrounds on slides, masters, and theme motif.
+ */
+export function collectDeckImageSources(deck: Deck): Set<string> {
+  const sources = new Set<string>()
+  const addBg = (bg?: Background) => {
+    if (bg?.type === 'image' && bg.src) sources.add(bg.src)
+  }
+  addBg(effectiveBackground(deck.settings.theme.motif?.background))
+  for (const master of Object.values(deck.settings.masters ?? {})) {
+    addBg(effectiveBackground(master.background))
+    for (const el of master.elements ?? []) {
+      if (el.type === 'image' && el.src) sources.add(el.src)
+    }
+  }
+  for (const slide of deck.slides) {
+    addBg(effectiveBackground(slide.background))
+    const hasSlots = !!(slide.slots && Object.keys(slide.slots).length)
+    const elements = (hasSlots || isV2Archetype(slide.layout, deck.settings.layouts))
+      ? resolveLayout(deck, slide, deck.settings.layouts)
+      : resolved(deck, slide)
+    for (const el of elements) {
+      if (el.type === 'image' && el.src) sources.add(el.src)
+    }
+    for (const el of slide.elements ?? []) {
+      if (el.type === 'image' && el.src) sources.add(el.src)
+    }
+  }
+  return sources
+}
+
+/**
+ * Builds a self-contained print/PDF HTML document with all slide, master, v2
+ * slot, and background vault images inlined as data URIs.
+ */
+export async function buildPrintLayout(deck: Deck, title: string, options: PrintOptions) {
+  const sources = collectDeckImageSources(deck)
+  const inline = new Map<string, string>()
+  await Promise.all([...sources].map(async src => {
+    const url = localMarkdownMedia(src)?.url
+    if (!url) return
+    try {
+      const blob = await (await fetch(url)).blob()
+      if (blob.size > 8 << 20) return
+      inline.set(src, await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader()
+        reader.onload = () => resolve(String(reader.result))
+        reader.onerror = () => reject(reader.error)
+        reader.readAsDataURL(blob)
+      }))
+    } catch { /* A missing image prints as its label. */ }
+  }))
+  return printDocument(deck, title, { ...options, mediaURL: src => inline.get(src) })
 }
 
 /** Builds a self-contained HTML document for printing or saving as PDF. */
@@ -551,7 +616,7 @@ export function printDocument(deck: Deck, title: string, options: PrintOptions) 
     for (let i = 0; i < slides.length; i += perPage) {
       const items = slides.slice(i, i + perPage).map(({ slide, num }) => {
         const number = numbers ? `<span class="number">${num}</span>` : ''
-        const visual = thumbs ? render(slide, scale) : `<div class="outline" dir="auto">${runsHTML(plainText(slide))}</div>`
+        const visual = thumbs ? render(slide, scale) : `<div class="outline" dir="auto">${runsHTML(plainText(deck, slide))}</div>`
         const ruled = lines ? `<div class="lines">${'<span></span>'.repeat(perPage === 3 ? 7 : 5)}</div>` : ''
         return `<div class="handout">${number}${visual}${ruled}</div>`
       }).join('')

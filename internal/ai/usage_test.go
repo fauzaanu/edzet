@@ -2,11 +2,13 @@ package ai
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -256,6 +258,90 @@ func TestUsageSkipsLoginProbeAndReusesReading(t *testing.T) {
 	if calls := loggedCalls(t, log); len(calls) != 6 {
 		t.Fatalf("an expired reading was reused: %q", calls)
 	}
+
+	// Explicit RefreshUsage bypasses usageTTL and updates the cache.
+	if _, err := r.RefreshUsage(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if calls := loggedCalls(t, log); len(calls) != 9 {
+		t.Fatalf("RefreshUsage did not bypass TTL: %q", calls)
+	}
+	// A non-forced call right after RefreshUsage reuses the fresh reading.
+	if _, err := r.Usage(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if calls := loggedCalls(t, log); len(calls) != 9 {
+		t.Fatalf("Usage after RefreshUsage did not reuse fresh cache: %q", calls)
+	}
+}
+
+func TestSyncProvidersInvalidatesCachesOnReregister(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses shell scripts")
+	}
+	dir := t.TempDir()
+	for _, name := range []string{"agy", "codex", "claude"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\nexit 1\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", dir+":/usr/bin:/bin")
+	t.Setenv("HOME", t.TempDir())
+
+	var quotaCalls, modelCalls int
+	host := funcHost(func(_ context.Context, pluginID, providerID, op string, _ any, _ ProviderSink) (json.RawMessage, error) {
+		switch op {
+		case "quota":
+			quotaCalls++
+			return json.RawMessage(`{"balance":{"amount":` + strconv.Itoa(quotaCalls*5) + `,"currency":"USD"}}`), nil
+		case "models":
+			modelCalls++
+			return json.RawMessage(`[{"id":"m-` + strconv.Itoa(modelCalls) + `","label":"Model"}]`), nil
+		case "status":
+			return json.RawMessage(`{"configured":true}`), nil
+		default:
+			return json.RawMessage(`{}`), nil
+		}
+	})
+	r := NewRunner(t.TempDir(), nil, nil, nil)
+	t.Cleanup(r.stop)
+	r.SetProviderHost(host, nil)
+	info := ProviderInfo{HarnessID: "openrouter", PluginID: "openrouter", ID: "openrouter", Name: "OpenRouter", Quota: true}
+	r.SyncPluginProviders([]ProviderInfo{info})
+
+	u1, err := r.Usage(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := usageOf(t, u1, "openrouter").Balance; got == nil || got.Amount != 5 {
+		t.Fatalf("initial balance = %+v, want 5", got)
+	}
+	m1 := r.ListModels(t.Context(), "openrouter")
+	if len(m1) == 0 || m1[len(m1)-1].ID != "m-1" {
+		t.Fatalf("initial models = %+v", m1)
+	}
+
+	// Re-registering the exact same ProviderInfo (e.g. after saving an API key)
+	// must invalidate both usage and model caches.
+	r.SyncPluginProviders([]ProviderInfo{info})
+
+	u2, err := r.Usage(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := usageOf(t, u2, "openrouter").Balance; got == nil || got.Amount != 10 {
+		t.Fatalf("balance after re-sync = %+v, want 10", got)
+	}
+	m2 := r.ListModels(t.Context(), "openrouter")
+	if len(m2) == 0 || m2[len(m2)-1].ID != "m-2" {
+		t.Fatalf("models after re-sync = %+v", m2)
+	}
+}
+
+type funcHost func(ctx context.Context, pluginID, providerID, op string, payload any, sink ProviderSink) (json.RawMessage, error)
+
+func (f funcHost) Call(ctx context.Context, pluginID, providerID, op string, payload any, sink ProviderSink) (json.RawMessage, error) {
+	return f(ctx, pluginID, providerID, op, payload, sink)
 }
 
 func TestUsageHonoursCallerCancellation(t *testing.T) {

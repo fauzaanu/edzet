@@ -57,27 +57,43 @@ class Settings {
   fontsLoading = $state(false)
   fontsError = $state('')
   private fontsLoaded = false
+  private fontsPending: Promise<void> | null = null
+  private queuedPatch: Partial<Preferences> | null = null
+  private queuedWaiters: Array<(ok: boolean) => void> = []
 
-  /** Lists installed system fonts once; `refresh` rescans the font folders. */
+  /** Lists installed system fonts and re-checks silently so newly installed fonts appear without flicker. */
   async loadSystemFonts(refresh = false) {
-    if (this.fontsLoading || (this.fontsLoaded && !refresh)) return
-    this.fontsLoading = true
-    this.fontsError = ''
-    try {
-      this.systemFonts = await workspace.ListSystemFonts(refresh) ?? []
-      this.fontsLoaded = true
-    } catch (cause) {
-      this.fontsError = errorMessage(cause)
-    } finally {
-      this.fontsLoading = false
+    if (this.fontsPending) {
+      if (!refresh) return this.fontsPending
+      await this.fontsPending
     }
+    const showLoading = refresh || !this.fontsLoaded
+    if (showLoading) this.fontsLoading = true
+    this.fontsError = ''
+    const task = (async () => {
+      try {
+        const next = await workspace.ListSystemFonts(refresh) ?? []
+        if (!sameFonts(this.systemFonts, next)) this.systemFonts = next
+        this.fontsLoaded = true
+      } catch (cause) {
+        this.fontsError = errorMessage(cause)
+      } finally {
+        if (showLoading) this.fontsLoading = false
+        this.fontsPending = null
+      }
+    })()
+    this.fontsPending = task
+    return task
   }
 
-  setUIFont(font: string) {
-    if (!validFontName(font)) return Promise.resolve(false)
-    this.cachedUIFont = font
-    cacheUIFont(font)
-    return this.save({ [SettingKey.SettingUIFontFamily]: font })
+  async setUIFont(font: string) {
+    if (!validFontName(font)) return false
+    const ok = await this.save({ [SettingKey.SettingUIFontFamily]: font })
+    if (ok) {
+      this.cachedUIFont = font
+      cacheUIFont(font)
+    }
+    return ok
   }
 
   has(key: string) {
@@ -106,20 +122,46 @@ class Settings {
   }
 
   async save(patch: Partial<Preferences>) {
-    if (this.saving) return false
+    if (this.saving) {
+      this.queuedPatch = { ...(this.queuedPatch ?? {}), ...patch }
+      this.pending = { ...this.pending, ...patch }
+      return new Promise<boolean>(resolve => {
+        this.queuedWaiters.push(resolve)
+      })
+    }
     this.saving = true
     this.error = ''
-    this.pending = patch
+    let currentPatch: Partial<Preferences> = patch
+    let currentWaiters: Array<(ok: boolean) => void> = []
+    let firstResult = false
+    let isFirst = true
     try {
-      const updates = Object.entries(patch).map(([key, value]) => ({
-        key: key as SettingKey, value, version: this.values[key as Preference]?.version ?? 0,
-      }))
-      if (updates.length) this.merge(await workspace.UpdateSettings(updates) ?? [])
-      return true
-    } catch (cause) {
-      this.error = errorMessage(cause)
-      await this.load()
-      return false
+      while (true) {
+        this.pending = { ...this.pending, ...currentPatch }
+        let ok = true
+        try {
+          const updates = Object.entries(currentPatch).map(([key, value]) => ({
+            key: key as SettingKey, value, version: this.values[key as Preference]?.version ?? 0,
+          }))
+          if (updates.length) this.merge(await workspace.UpdateSettings(updates) ?? [])
+        } catch (cause) {
+          ok = false
+          this.error = errorMessage(cause)
+          await this.load()
+        }
+        if (isFirst) {
+          firstResult = ok
+          isFirst = false
+        }
+        for (const resolve of currentWaiters) resolve(ok)
+        if (!this.queuedPatch) break
+        currentPatch = this.queuedPatch
+        currentWaiters = this.queuedWaiters
+        this.queuedPatch = null
+        this.queuedWaiters = []
+        this.pending = currentPatch
+      }
+      return firstResult
     } finally {
       this.pending = {}
       this.saving = false
@@ -128,3 +170,11 @@ class Settings {
 }
 
 export const settings = new Settings()
+
+function sameFonts(a: SystemFont[], b: SystemFont[]): boolean {
+  if (a.length !== b.length) return false
+  for (let i = 0; i < a.length; i++) {
+    if (a[i].family !== b[i].family || !!a[i].thaana !== !!b[i].thaana || !!a[i].latin !== !!b[i].latin) return false
+  }
+  return true
+}

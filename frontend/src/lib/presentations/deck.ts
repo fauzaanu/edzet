@@ -1190,6 +1190,66 @@ export function syncThemeV1(t: Theme): void {
   }
 }
 
+/**
+ * Applies Customize Theme edits (or a v1 preset) cleanly to a v1 or v2 Theme
+ * so v2 `roles` and `type` fonts stay in sync instead of overwriting v1 fields
+ * on normalize/resolveTheme.
+ */
+export function customizeTheme(base: Theme, edits: Theme, options?: { preset?: boolean }): Theme {
+  const prevResolved = resolveTheme(base)
+  const next: Theme = JSON.parse(JSON.stringify(edits))
+  next.headingFont = next.headingFont?.trim() || undefined
+  next.bodyFont = next.bodyFont?.trim() || undefined
+
+  if (options?.preset) {
+    delete next.roles
+    delete next.colors
+    delete next.variants
+    delete next.source
+  } else if (next.roles) {
+    const bgChanged = normalizeHex(next.background) !== normalizeHex(prevResolved.roles.surface)
+    const textChanged = normalizeHex(next.text) !== normalizeHex(prevResolved.roles.onSurface)
+    const accChanged = normalizeHex(next.accent) !== normalizeHex(prevResolved.roles.primary)
+    const acc2Changed = normalizeHex(next.accent2) !== normalizeHex(prevResolved.roles.secondary)
+
+    next.roles = {
+      ...next.roles,
+      surface: next.background,
+      onSurface: next.text,
+      primary: next.accent,
+      secondary: next.accent2 || next.accent,
+    }
+    if (bgChanged || textChanged) {
+      delete next.roles.surfaceAlt
+      delete next.roles.muted
+    }
+    if (acc2Changed && (!next.roles.emphasis || resolveColor(base, prevResolved.roles, next.roles.emphasis, '') === prevResolved.roles.secondary)) {
+      next.roles.emphasis = next.accent2 || next.accent
+    }
+    if ((accChanged || acc2Changed) && next.roles.chart?.length) {
+      const chart = [...next.roles.chart]
+      if (accChanged) chart[0] = next.accent
+      if (acc2Changed && chart.length > 1) chart[1] = next.accent2 || next.accent
+      next.roles.chart = chart
+    }
+  }
+
+  if (next.type) {
+    if (next.headingFont) {
+      next.type.heading = { ...(next.type.heading ?? {}), latin: next.headingFont }
+    } else if (next.type.heading) {
+      delete next.type.heading.latin
+    }
+    if (next.bodyFont) {
+      next.type.body = { ...(next.type.body ?? {}), latin: next.bodyFont }
+    } else if (next.type.body) {
+      delete next.type.body.latin
+    }
+  }
+
+  return next
+}
+
 // --- SafePaint validation ---
 
 const ICON_NAME_RE = /^[a-z0-9-]+$/

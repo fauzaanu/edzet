@@ -624,6 +624,135 @@ func TestDashboardStoryPersistenceRoundTripAndDiff(t *testing.T) {
 	_ = s
 }
 
+func TestEvaluateDashboardLinkedChartPanelBrushValuesWithoutSlicer(t *testing.T) {
+	wb, s := buildDashboardTestWorkbook()
+	dash := DashboardSpec{
+		Schema: DashboardSchema,
+		ID:     "d-chart-brush",
+		Title:  "Linked Chart Without Slicer",
+		Panels: []DashboardPanel{
+			{ID: "p-chart", Kind: "chart", ChartID: "rev-col", Col: 0, Row: 0, ColSpan: 6, RowSpan: 4},
+			{ID: "p-kpi", Kind: "scorecard", Range: "A1:E7", ValueField: "D", Col: 6, Row: 0, ColSpan: 6, RowSpan: 2},
+		},
+		Links: []CrossFilterLink{
+			{ID: "l1", SourcePanelID: "p-chart", TargetPanelIDs: []string{"p-kpi"}, Field: "Region", Direction: "oneWay"},
+		},
+	}
+
+	ev, err := EvaluateDashboard(context.Background(), wb, s, dash, SelectionState{})
+	if err != nil {
+		t.Fatalf("EvaluateDashboard failed: %v", err)
+	}
+	if len(ev.Panels) != 2 {
+		t.Fatalf("expected 2 panels, got %d", len(ev.Panels))
+	}
+	chartRes := ev.Panels[0]
+	if chartRes.BrushField != "Region" {
+		t.Fatalf("expected BrushField 'Region', got %q", chartRes.BrushField)
+	}
+	if len(chartRes.BrushValues) != 2 {
+		t.Fatalf("expected 2 distinct brush values (North, South), got %+v", chartRes.BrushValues)
+	}
+	if chartRes.BrushValues[0].Kind != "text" || chartRes.BrushValues[0].Text != "North" ||
+		chartRes.BrushValues[1].Kind != "text" || chartRes.BrushValues[1].Text != "South" {
+		t.Fatalf("unexpected brush values: %+v", chartRes.BrushValues)
+	}
+
+	// Brushing using one of the returned BrushValues filters the linked scorecard.
+	brushedEv, err := EvaluateDashboard(context.Background(), wb, s, dash, SelectionState{
+		Brushes: map[string]PanelBrushSelection{
+			"p-chart": {
+				Field:  chartRes.BrushField,
+				Values: []TypedFilterValue{chartRes.BrushValues[0]},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("EvaluateDashboard with brush failed: %v", err)
+	}
+	kpiRes := brushedEv.Panels[1]
+	if !kpiRes.FiltersApplied || kpiRes.MatchedRows != 3 {
+		t.Fatalf("expected linked KPI to match 3 North rows, got filtersApplied=%v matched=%d", kpiRes.FiltersApplied, kpiRes.MatchedRows)
+	}
+	if len(brushedEv.Panels[0].BrushValues) != 2 {
+		t.Fatalf("expected chart panel brush options to stay intact while brushed, got %+v", brushedEv.Panels[0].BrushValues)
+	}
+}
+
+func TestEvaluateDashboardTypedAnalysisCrossFilterValues(t *testing.T) {
+	s := NewSheet("Data", false)
+	s.Cells = map[string]string{
+		"A1": "Year", "B1": "Active", "C1": "Notes", "D1": "Amount",
+		"A2": "2024", "B2": "TRUE", "C2": "", "D2": "100",
+		"A3": "2024", "B3": "FALSE", "C3": "ok", "D3": "50",
+		"A4": "2025", "B4": "TRUE", "C4": "", "D4": "200",
+	}
+	s.Analyses = []AnalysisSpec{
+		{
+			Schema: AnalysisSchema,
+			ID:     "an-year",
+			Method: "pivot",
+			Range:  "A1:D4",
+			Groups: []string{"A"},
+			Values: []string{"D"},
+		},
+	}
+	wb := &Workbook{Active: 0, Sheets: []*Sheet{s}}
+	dash := DashboardSpec{
+		Schema: DashboardSchema,
+		ID:     "d-typed",
+		Panels: []DashboardPanel{
+			{ID: "p-an", Kind: "analysis", AnalysisID: "an-year", Col: 0, Row: 0, ColSpan: 6, RowSpan: 4},
+			{ID: "p-kpi", Kind: "scorecard", Range: "A1:D4", ValueField: "D", Col: 6, Row: 0, ColSpan: 6, RowSpan: 2},
+		},
+		Links: []CrossFilterLink{
+			{ID: "l-yr", SourcePanelID: "p-an", TargetPanelIDs: []string{"p-kpi"}, Field: "Year", Direction: "oneWay"},
+		},
+	}
+
+	num2024 := 2024.0
+	evNum, err := EvaluateDashboard(context.Background(), wb, s, dash, SelectionState{
+		Brushes: map[string]PanelBrushSelection{
+			"p-an": {Field: "Year", Values: []TypedFilterValue{{Kind: "number", Num: &num2024}}},
+		},
+	})
+	if err != nil {
+		t.Fatalf("numeric brush failed: %v", err)
+	}
+	if evNum.Panels[1].MatchedRows != 2 || evNum.Panels[1].Scorecard == nil || evNum.Panels[1].Scorecard.Value == nil || *evNum.Panels[1].Scorecard.Value != 150 {
+		t.Fatalf("expected numeric brush to match 2 rows with sum 150, got %+v", evNum.Panels[1])
+	}
+
+	// Bool brush
+	dash.Links[0].Field = "Active"
+	bTrue := true
+	evBool, err := EvaluateDashboard(context.Background(), wb, s, dash, SelectionState{
+		Brushes: map[string]PanelBrushSelection{
+			"p-an": {Field: "Active", Values: []TypedFilterValue{{Kind: "bool", Bool: &bTrue}}},
+		},
+	})
+	if err != nil {
+		t.Fatalf("bool brush failed: %v", err)
+	}
+	if evBool.Panels[1].MatchedRows != 2 || evBool.Panels[1].Scorecard == nil || evBool.Panels[1].Scorecard.Value == nil || *evBool.Panels[1].Scorecard.Value != 300 {
+		t.Fatalf("expected bool brush to match 2 rows with sum 300, got %+v", evBool.Panels[1])
+	}
+
+	// Empty brush
+	dash.Links[0].Field = "Notes"
+	evEmpty, err := EvaluateDashboard(context.Background(), wb, s, dash, SelectionState{
+		Brushes: map[string]PanelBrushSelection{
+			"p-an": {Field: "Notes", Values: []TypedFilterValue{{Kind: "empty"}}},
+		},
+	})
+	if err != nil {
+		t.Fatalf("empty brush failed: %v", err)
+	}
+	if evEmpty.Panels[1].MatchedRows != 2 || evEmpty.Panels[1].Scorecard == nil || evEmpty.Panels[1].Scorecard.Value == nil || *evEmpty.Panels[1].Scorecard.Value != 300 {
+		t.Fatalf("expected empty brush to match 2 blank rows with sum 300, got %+v", evEmpty.Panels[1])
+	}
+}
+
 func BenchmarkEvaluateDashboard(b *testing.B) {
 	wb, s := buildDashboardTestWorkbook()
 	dash := DashboardSpec{

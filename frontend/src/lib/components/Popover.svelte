@@ -188,7 +188,7 @@
     }
 
     function escape(event: KeyboardEvent) {
-      if (!open || event.key !== 'Escape' || event.isComposing) return
+      if (!open || event.key !== 'Escape' || event.isComposing || event.defaultPrevented) return
       event.preventDefault()
       event.stopPropagation()
       close()
@@ -196,11 +196,13 @@
 
     // Register dismissal listeners BEFORE showPopover() or positioning so an error
     // or rapid remount can never leave the popover stuck open without listeners.
+    // Listen for Escape in bubble phase so inner sub-views (e.g. StarterDeckPopover)
+    // can handle back-navigation first and preventDefault/stopPropagation.
     window.addEventListener('resize', position)
     window.addEventListener('scroll', onScroll, true)
     document.addEventListener('pointerdown', outside, true)
     document.addEventListener('focusin', outside, true)
-    document.addEventListener('keydown', escape, true)
+    document.addEventListener('keydown', escape)
 
     showPopoverSafe(panel)
     try {
@@ -236,7 +238,7 @@
       window.removeEventListener('scroll', onScroll, true)
       document.removeEventListener('pointerdown', outside, true)
       document.removeEventListener('focusin', outside, true)
-      document.removeEventListener('keydown', escape, true)
+      document.removeEventListener('keydown', escape)
       hidePopoverSafe(panel)
     }
   })

@@ -25,8 +25,20 @@ test('FontPicker uses top-layer manual popover, viewport clamping, capture dismi
   // WKWebView rule: flex column scroll container with flex: none rows, not grid + max-block-size + overflow-y.
   assert.match(src, /\.options\s*\{[^}]*flex:\s*1 1 auto;[^}]*min-block-size:\s*0;[^}]*overflow-y:\s*auto;/)
   assert.match(src, /\.options li\s*\{[^}]*flex:\s*none;/)
-  // Escape inside onDocumentKeydown calls both preventDefault and stopPropagation so focusing the checkbox still closes on Escape.
+  // Escape inside onDocumentKeydown calls both preventDefault and stopPropagation so focusing any control inside closes on Escape.
   assert.match(src, /if \(event\.key === 'Escape'\) \{[\s\S]*?event\.preventDefault\(\)[\s\S]*?event\.stopPropagation\(\)[\s\S]*?close\(\)/)
+  // Always show all installed system fonts without gating behind a checkbox.
+  assert.doesNotMatch(src, /Show all system fonts/)
+  assert.doesNotMatch(src, /type="checkbox"/)
+})
+
+test('PageStyles and FormatPopover load system fonts when opened', () => {
+  const appSrc = read('../src/App.svelte')
+  const editorSrc = read('../src/lib/editor/ThaanaEditor.svelte')
+  assert.match(appSrc, /if \(pageStylesOpen\) \{[\s\S]*?settings\.loadSystemFonts\(\)/)
+  assert.match(appSrc, /<pageStyles\.component[\s\S]*?fontsLoading=\{settings\.fontsLoading\}/)
+  assert.match(editorSrc, /void settings\.loadSystemFonts\(\)/)
+  assert.match(editorSrc, /<FormatPopover[\s\S]*?fontsLoading=\{settings\.fontsLoading\}/)
 })
 
 test('FormatPopover uses capture outside-click, focusin, scroll, ResizeObserver, flip clamping, and Escape isolation', () => {

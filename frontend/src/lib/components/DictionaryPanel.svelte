@@ -1,6 +1,7 @@
 <script lang="ts">
   import { BookOpen, Check, Copy, Download, LoaderCircle, Plus, Search, Sparkles, Trash2, Upload, X } from '@lucide/svelte'
-  import { onMount } from 'svelte'
+  import { Clipboard } from '@wailsio/runtime'
+  import { onMount, tick } from 'svelte'
   import type { CustomWord, Entry, ExplainWordResult, Issue, ReviewSuggestion } from '../api/dhivehi'
   import { editorBridge } from '../plugins/editorBridge'
   import {
@@ -34,7 +35,20 @@
 
   const projectId = $derived(projectIdOverride ?? studio.project?.id ?? '')
   const docId = $derived(docIdOverride ?? editor.draft?.document.id ?? '')
-  const docBody = $derived(docBodyOverride ?? editor.draft?.document.body ?? '')
+  const openKind = $derived(editor.draft?.document.kind)
+  const isTextDoc = $derived(
+    docBodyOverride !== undefined ||
+    (Boolean(editor.draft) &&
+      openKind !== 'presentation' &&
+      openKind !== 'spreadsheet' &&
+      openKind !== 'design' &&
+      openKind !== 'canvas' &&
+      openKind !== 'browser'),
+  )
+  const editableTextDoc = $derived(
+    docBodyOverride !== undefined || (isTextDoc && editor.view === 'editing' && !editor.pagesView),
+  )
+  const docBody = $derived(docBodyOverride ?? (isTextDoc ? (editor.draft?.document.body ?? '') : ''))
   const hasThaanaDoc = $derived(Boolean(docBody && containsThaana(docBody)))
   const activeTarget = $derived(activeTargetOverride ?? resolveActiveAITarget())
 
@@ -57,6 +71,7 @@
   let addingWord = $state(false)
   let copiedKey = $state('')
   let savedAIKey = $state('')
+  let actionNotice = $state('')
 
   const reviewSuggestions = $derived(
     !docId || !store.reviewDocId || store.reviewDocId === docId ? store.activeReviewSuggestions : [],
@@ -127,6 +142,12 @@
     return () => clearTimeout(timer)
   })
 
+  $effect(() => {
+    void docId
+    void store.activeTab
+    actionNotice = ''
+  })
+
   function switchTab(tab: DhivehiPanelTab) {
     store.activeTab = tab
   }
@@ -172,17 +193,38 @@
     void store.runReview(docBody, docId, projectId, activeTarget)
   }
 
-  function jumpToSuggestion(suggestion: ReviewSuggestion) {
-    const span = locatePhraseSpan(docBody, suggestion.start, suggestion.original, suggestion.end)
-    editorBridge.current?.scrollToOffset?.(span?.start ?? suggestion.start)
+  async function ensureEditableBridge(): Promise<typeof editorBridge.current> {
+    if (docBodyOverride === undefined && isTextDoc && editor.view !== 'editing') {
+      editor.view = 'editing'
+      await tick()
+    }
+    return editorBridge.current
   }
 
-  function applySuggestion(suggestion: ReviewSuggestion) {
+  async function jumpToSuggestion(suggestion: ReviewSuggestion) {
+    actionNotice = ''
     const span = locatePhraseSpan(docBody, suggestion.start, suggestion.original, suggestion.end)
-    if (!span) return
-    const applied = editorBridge.current?.replaceRange(span.start, span.end, suggestion.replacement)
-    if (applied !== false) {
+    const bridge = await ensureEditableBridge()
+    if (!bridge?.scrollToOffset) {
+      actionNotice = 'Open this document in Editing view to jump to suggestions.'
+      return
+    }
+    bridge.scrollToOffset(span?.start ?? suggestion.start)
+  }
+
+  async function applySuggestion(suggestion: ReviewSuggestion) {
+    actionNotice = ''
+    const span = locatePhraseSpan(docBody, suggestion.start, suggestion.original, suggestion.end)
+    if (!span) {
+      actionNotice = 'Could not locate the original text in the document.'
+      return
+    }
+    const bridge = await ensureEditableBridge()
+    const applied = bridge?.replaceRange(span.start, span.end, suggestion.replacement) === true
+    if (applied) {
       store.dismissSuggestion(suggestion.id)
+    } else {
+      actionNotice = 'Switch to Editing view on an unlocked document to apply suggestions.'
     }
   }
 
@@ -201,42 +243,86 @@
     const term = res.phrase || res.word || store.searchQuery.trim()
     if (!term) return
     const targetScope = scope === 'vault' && projectId ? 'vault' : 'personal'
-    await store.addCustomWord(targetScope, projectId, term, res.meaningDv || res.meaningEn, res.meaningEn)
+    const created = await store.addCustomWord(targetScope, projectId, term, res.meaningDv || res.meaningEn, res.meaningEn)
+    if (!created) return
     savedAIKey = `${targetScope}:${term}`
     await loadCustomLists()
   }
 
-  function copyAIResult(res: ExplainWordResult) {
+  async function writeClipboard(text: string): Promise<boolean> {
+    try {
+      await Clipboard.SetText(text)
+      return true
+    } catch {
+      if (typeof navigator !== 'undefined' && typeof navigator.clipboard?.writeText === 'function') {
+        try {
+          await navigator.clipboard.writeText(text)
+          return true
+        } catch {
+          return false
+        }
+      }
+      return false
+    }
+  }
+
+  async function copyAIResult(res: ExplainWordResult) {
+    actionNotice = ''
+    const key = 'ai:' + (res.phrase || res.word)
     const text = [res.phrase || res.word, res.meaningDv, res.meaningEn, res.note].filter(Boolean).join('\n')
-    void navigator.clipboard?.writeText(text)
-    copiedKey = 'ai:' + (res.phrase || res.word)
+    if (!await writeClipboard(text)) {
+      actionNotice = 'Could not copy to clipboard.'
+      return
+    }
+    copiedKey = key
     setTimeout(() => {
-      if (copiedKey === 'ai:' + (res.phrase || res.word)) copiedKey = ''
+      if (copiedKey === key) copiedKey = ''
     }, 1500)
   }
 
-  function copyEntry(entry: Entry, idx: number) {
+  async function copyEntry(entry: Entry, idx: number) {
+    actionNotice = ''
+    const key = `${entry.word}:${idx}`
     const text = [entry.word, entry.defDv, entry.defEn].filter(Boolean).join('\n')
-    void navigator.clipboard?.writeText(text)
-    copiedKey = `${entry.word}:${idx}`
+    if (!await writeClipboard(text)) {
+      actionNotice = 'Could not copy to clipboard.'
+      return
+    }
+    copiedKey = key
     setTimeout(() => {
-      if (copiedKey === `${entry.word}:${idx}`) copiedKey = ''
+      if (copiedKey === key) copiedKey = ''
     }, 1500)
   }
 
-  function insertWord(word: string) {
-    const bridge = editorBridge.current
+  async function insertWord(word: string) {
+    actionNotice = ''
+    const bridge = await ensureEditableBridge()
     const sel = bridge?.getSelection()
-    if (!bridge || !sel) return
-    bridge.replaceRange(sel.start, sel.end, word)
+    if (!bridge || !sel) {
+      actionNotice = 'Place the cursor in Editing view to insert text.'
+      return
+    }
+    if (bridge.replaceRange(sel.start, sel.end, word) !== true) {
+      actionNotice = 'Cannot insert while the document is locked or read-only.'
+    }
   }
 
-  function jumpToIssue(issue: Issue) {
-    editorBridge.current?.scrollToOffset?.(issue.start)
+  async function jumpToIssue(issue: Issue) {
+    actionNotice = ''
+    const bridge = await ensureEditableBridge()
+    if (!bridge?.scrollToOffset) {
+      actionNotice = 'Open this document in Editing view to jump to script issues.'
+      return
+    }
+    bridge.scrollToOffset(issue.start)
   }
 
-  function applyIssueFix(issue: Issue, text: string) {
-    editorBridge.current?.replaceRange(issue.start, issue.end, text)
+  async function applyIssueFix(issue: Issue, text: string) {
+    actionNotice = ''
+    const bridge = await ensureEditableBridge()
+    if (bridge?.replaceRange(issue.start, issue.end, text) !== true) {
+      actionNotice = 'Switch to Editing view on an unlocked document to apply quick fixes.'
+    }
   }
 
   async function addCustom(event: Event) {
@@ -246,7 +332,8 @@
     addingWord = true
     try {
       const scope = customScope === 'vault' && projectId ? 'vault' : 'personal'
-      await store.addCustomWord(scope, projectId, word, '', newNote.trim())
+      const created = await store.addCustomWord(scope, projectId, word, '', newNote.trim())
+      if (!created) return
       newWord = ''
       newNote = ''
       await loadCustomLists()
@@ -256,8 +343,8 @@
   }
 
   async function removeCustom(scope: 'personal' | 'vault', word: string) {
-    await store.removeCustomWord(scope, projectId, word)
-    await loadCustomLists()
+    const removed = await store.removeCustomWord(scope, projectId, word)
+    if (removed) await loadCustomLists()
   }
 
   function issueKindLabel(issue: Issue): string {
@@ -305,6 +392,9 @@
 
   {#if store.error}
     <p class="dict-error" role="alert">{store.error}</p>
+  {/if}
+  {#if actionNotice}
+    <p class="dict-error" role="status">{actionNotice}</p>
   {/if}
 
   {#if store.activeTab === 'review'}
@@ -575,7 +665,7 @@
                   + Personal
                 {/if}
               </button>
-              <button type="button" class="ghost xs" onclick={() => copyAIResult(aiRes)}>
+              <button type="button" class="ghost xs" onclick={() => void copyAIResult(aiRes)}>
                 <Copy size={12} strokeWidth={1.8} />{copiedKey === 'ai:' + (aiRes.phrase || aiRes.word) ? 'Copied' : 'Copy'}
               </button>
             </footer>
@@ -631,11 +721,11 @@
                 <p class="entry-en" dir="ltr">{entry.defEn}</p>
               {/if}
               <footer class="entry-actions">
-                <button type="button" class="ghost xs" onclick={() => copyEntry(entry, idx)}>
+                <button type="button" class="ghost xs" onclick={() => void copyEntry(entry, idx)}>
                   <Copy size={12} strokeWidth={1.8} />{copiedKey === `${entry.word}:${idx}` ? 'Copied' : 'Copy'}
                 </button>
-                {#if editorBridge.current?.getSelection()}
-                  <button type="button" class="ghost xs" onclick={() => insertWord(entry.word)}>
+                {#if editableTextDoc && editorBridge.current?.getSelection()}
+                  <button type="button" class="ghost xs" onclick={() => void insertWord(entry.word)}>
                     Insert
                   </button>
                 {/if}

@@ -437,8 +437,16 @@
   }
 
   let starterCardId = $state<string | null>(null)
+  let starterLoadError = $state('')
+  function loadStarterDeckPopover() {
+    starterLoadError = ''
+    void starterDeckPopover.load().catch(cause => {
+      starterLoadError = errorMessage(cause)
+      error = starterLoadError
+    })
+  }
   $effect(() => {
-    if (starterCardId) void starterDeckPopover.load().catch(cause => { error = errorMessage(cause) })
+    if (starterCardId) loadStarterDeckPopover()
   })
 
   /** Creates exactly the item named, whatever the current mode is. */
@@ -1420,6 +1428,16 @@
                             void inCard(card, () => createStarterDeck(starter))
                           }}
                         />
+                      {:else if starterLoadError}
+                        <div class="ft-menu">
+                          <p class="error" role="alert">{starterLoadError}</p>
+                          <button class="ft-menu-row" type="button" onclick={loadStarterDeckPopover}>Retry</button>
+                          <button class="ft-menu-row" type="button" onclick={() => { starterCardId = null }}>Back</button>
+                        </div>
+                      {:else}
+                        <div class="ft-menu">
+                          <p class="muted" role="status">Loading starter decks…</p>
+                        </div>
                       {/if}
                     {:else}
                       <div class="ft-menu">

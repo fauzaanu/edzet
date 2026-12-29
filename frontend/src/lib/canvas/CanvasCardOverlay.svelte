@@ -22,7 +22,8 @@
     Trash,
     TriangleExclamationPoint,
   } from '@lucide/svelte'
-  import { onDestroy } from 'svelte'
+  import { onDestroy, untrack } from 'svelte'
+  import { browserFeature } from '../browser/feature.svelte'
   import { renderMarkdown } from '../markdown'
   import { encodeMediaPath } from '../media'
   import { dimensions } from '../presentations/deck'
@@ -131,6 +132,11 @@
     disposed = true
     inFlight.clear()
     lastKeyByCardId.clear()
+  })
+
+  $effect(() => {
+    if (!openPopover || !browserFeature.enabled) return
+    return untrack(() => browserStore.pushOverlay())
   })
 
   $effect(() => {

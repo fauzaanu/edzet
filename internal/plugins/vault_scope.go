@@ -8,9 +8,24 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"edzet/internal/model"
 )
+
+type fileStamp struct {
+	exists  bool
+	modTime time.Time
+	size    int64
+}
+
+func statPath(path string) fileStamp {
+	info, err := os.Stat(path)
+	if err != nil {
+		return fileStamp{}
+	}
+	return fileStamp{exists: true, modTime: info.ModTime(), size: info.Size()}
+}
 
 const (
 	vaultConfigDir  = ".edzet"
@@ -28,8 +43,11 @@ func (m *Manager) SetActiveVault(vaultRoot string) {
 	vaultRoot = strings.TrimSpace(vaultRoot)
 	var discovered []Plugin
 	var state vaultPluginState
+	var pluginsStamp, stateStamp fileStamp
 
 	if vaultRoot != "" {
+		pluginsStamp = statPath(filepath.Join(vaultRoot, vaultConfigDir, vaultPluginsDir))
+		stateStamp = statPath(filepath.Join(vaultRoot, vaultConfigDir, vaultStateFile))
 		state = loadVaultState(vaultRoot)
 		discovered = scanVaultPlugins(vaultRoot, m.timestamp())
 	}
@@ -42,6 +60,8 @@ func (m *Manager) SetActiveVault(vaultRoot string) {
 	m.db.setVault(vaultRoot)
 	m.vaultRoot = vaultRoot
 	m.vaultState = state
+	m.vaultPluginsStamp = pluginsStamp
+	m.vaultStateStamp = stateStamp
 	// Avoid shadowing global plugin IDs with vault plugins of the same ID.
 	_ = m.load()
 	for _, item := range m.records {
@@ -59,6 +79,93 @@ func (m *Manager) SetActiveVault(vaultRoot string) {
 	m.vaultPlugins = filtered
 	m.mu.Unlock()
 	m.notify("vault", "")
+}
+
+// refreshVaultPlugins re-scans <vault>/.edzet/plugins/ and plugins-state.json
+// when their on-disk metadata changed or when force is true (e.g. Reload("")).
+// Caller must NOT hold m.mu.
+func (m *Manager) refreshVaultPlugins(force bool) {
+	m.mu.RLock()
+	vaultRoot := m.vaultRoot
+	prevPluginsStamp := m.vaultPluginsStamp
+	prevStateStamp := m.vaultStateStamp
+	m.mu.RUnlock()
+	if vaultRoot == "" {
+		return
+	}
+
+	pluginsPath := filepath.Join(vaultRoot, vaultConfigDir, vaultPluginsDir)
+	statePath := filepath.Join(vaultRoot, vaultConfigDir, vaultStateFile)
+	curPluginsStamp := statPath(pluginsPath)
+	curStateStamp := statPath(statePath)
+
+	pluginsChanged := force || curPluginsStamp != prevPluginsStamp
+	stateChanged := force || curStateStamp != prevStateStamp
+	if !pluginsChanged && !stateChanged {
+		return
+	}
+
+	var state vaultPluginState
+	if stateChanged {
+		state = loadVaultState(vaultRoot)
+	}
+	var discovered []Plugin
+	if pluginsChanged {
+		discovered = scanVaultPlugins(vaultRoot, m.timestamp())
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.vaultRoot != vaultRoot {
+		return
+	}
+	_ = m.load()
+
+	if stateChanged {
+		m.vaultState = state
+		m.vaultStateStamp = curStateStamp
+		for _, item := range m.records {
+			if !m.effectivePlugin(item).Enabled {
+				m.sessions.RevokePlugin(item.Plugin.ID)
+			}
+		}
+	}
+	if pluginsChanged {
+		existing := make(map[string]Plugin, len(m.vaultPlugins))
+		for _, vp := range m.vaultPlugins {
+			existing[vp.ID] = vp
+		}
+		seen := make(map[string]bool, len(discovered))
+		filtered := make([]Plugin, 0, len(discovered))
+		for _, vp := range discovered {
+			if m.find(vp.ID) >= 0 {
+				continue
+			}
+			seen[vp.ID] = true
+			if prev, ok := existing[vp.ID]; ok && prev.Path == vp.Path {
+				vp.InstalledAt = prev.InstalledAt
+				vp.Revision = prev.Revision
+				if force {
+					vp.Revision++
+				} else {
+					vp.UpdatedAt = prev.UpdatedAt
+				}
+			}
+			filtered = append(filtered, vp)
+		}
+		for _, prev := range m.vaultPlugins {
+			if !seen[prev.ID] {
+				m.sessions.RevokePlugin(prev.ID)
+			}
+		}
+		m.vaultPlugins = filtered
+		m.vaultPluginsStamp = curPluginsStamp
+	}
+	for _, vp := range m.vaultPlugins {
+		if !m.effectiveVaultPlugin(vp).Enabled {
+			m.sessions.RevokePlugin(vp.ID)
+		}
+	}
 }
 
 func loadVaultState(vaultRoot string) vaultPluginState {
@@ -109,7 +216,11 @@ func (m *Manager) saveVaultStateLocked() error {
 	if err != nil {
 		return failure(model.ErrUnavailable, "vault plugin state could not be saved")
 	}
-	return writeAtomic(root, vaultConfigDir+"/"+vaultStateFile, string(data)+"\n")
+	if err := writeAtomic(root, vaultConfigDir+"/"+vaultStateFile, string(data)+"\n"); err != nil {
+		return err
+	}
+	m.vaultStateStamp = statPath(filepath.Join(m.vaultRoot, vaultConfigDir, vaultStateFile))
+	return nil
 }
 
 func scanVaultPlugins(vaultRoot, now string) []Plugin {

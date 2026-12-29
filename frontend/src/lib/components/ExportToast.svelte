@@ -1,7 +1,10 @@
 <script lang="ts">
   import { Check, ExternalLink, FolderOpen, X } from '@lucide/svelte'
+  import { untrack } from 'svelte'
   import { openExportedFile, revealExportedFile } from '../api/exports'
+  import { browserFeature } from '../browser/feature.svelte'
   import { t } from '../i18n.svelte'
+  import { browserStore } from '../stores/browser.svelte'
 
   let { file, platform, onclose }: {
     file: { path: string; filename: string }; platform: string; onclose: () => void
@@ -18,6 +21,12 @@
   const saved = $derived(t('exportSaved').split('{filename}'))
   const manager = $derived(platform === 'darwin' ? 'Finder' : platform === 'windows' ? 'Explorer' : 'Files')
   const revealTitle = $derived(t(platform === 'darwin' ? 'showInFinder' : platform === 'windows' ? 'showInExplorer' : 'showInFiles'))
+
+  $effect(() => {
+    if (!browserFeature.enabled) return
+    untrack(() => browserStore.requestBoundsSync())
+    return () => untrack(() => browserStore.requestBoundsSync())
+  })
 
   $effect(() => {
     if (visibilityState !== 'visible' || hovering || focused || busy) return
@@ -56,7 +65,7 @@
 <svelte:document bind:visibilityState />
 <svelte:window onkeydown={shortcuts} />
 
-<div class="toast" bind:this={toast} role="group" aria-label={t('export')}
+<div class="toast" bind:this={toast} data-browser-cutout="12" role="group" aria-label={t('export')}
   onpointerenter={() => { hovering = true }} onpointerleave={() => { hovering = false }}
   onfocusin={event => {
     if (!focused) previousFocus = event.relatedTarget instanceof HTMLElement ? event.relatedTarget : null

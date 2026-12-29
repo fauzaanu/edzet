@@ -277,6 +277,7 @@
                 loading={settings.fontsLoading}
                 automaticLabel="Automatic"
                 filter="all"
+                onopen={() => void settings.loadSystemFonts()}
                 onchange={(v) => patch('fontFamily', v)}
               />
               <div class="fields">

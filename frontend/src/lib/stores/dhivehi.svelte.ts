@@ -415,6 +415,7 @@ export function createDhivehiStore(api: DhivehiApi = defaultApi) {
   function setActiveDocument(docId: string): void {
     if (activeDocId === docId) return
     activeDocId = docId
+    clearDocumentIssues()
     if (reviewDocId && reviewDocId !== docId) {
       if (reviewRunning && reviewRunId) {
         const prev = reviewRunId
@@ -475,16 +476,29 @@ export function createDhivehiStore(api: DhivehiApi = defaultApi) {
   ): Promise<CustomWord | null> {
     const trimmed = word.trim()
     if (!trimmed) return null
-    const created = await api.addCustomWord(scope, projectId, trimmed, def, note)
-    bumpRevision()
-    void refreshStatus(projectId)
-    return created
+    error = ''
+    try {
+      const created = await api.addCustomWord(scope, projectId, trimmed, def, note)
+      bumpRevision()
+      void refreshStatus(projectId)
+      return created
+    } catch (err) {
+      error = err instanceof Error ? err.message : String(err)
+      return null
+    }
   }
 
-  async function removeCustomWord(scope: 'personal' | 'vault', projectId: string, word: string): Promise<void> {
-    await api.removeCustomWord(scope, projectId, word)
-    bumpRevision()
-    void refreshStatus(projectId)
+  async function removeCustomWord(scope: 'personal' | 'vault', projectId: string, word: string): Promise<boolean> {
+    error = ''
+    try {
+      await api.removeCustomWord(scope, projectId, word)
+      bumpRevision()
+      void refreshStatus(projectId)
+      return true
+    } catch (err) {
+      error = err instanceof Error ? err.message : String(err)
+      return false
+    }
   }
 
   function ignoreWord(word: string): void {
