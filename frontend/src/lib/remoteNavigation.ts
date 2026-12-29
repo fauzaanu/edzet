@@ -1,4 +1,4 @@
-import { Events } from '@wailsio/runtime'
+import { Events } from './core/runtime'
 import type { Document } from './api/workspace'
 import { BROWSER_WORKSPACE_MODE, isBrowserKind, modeForKind, projectFile } from './modeOpen'
 import { browserStore } from './stores/browser.svelte'

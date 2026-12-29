@@ -30,17 +30,17 @@ after(async () => {
 })
 
 // ---- Domain 6 #1: browserApi method parity & delegation ----
-test('D6 #1: browserApi exposes and delegates every method of createWailsBrowserBridge including vault snapshot/screenshot', async () => {
+test('D6 #1: browserApi exposes and delegates every method of createBrowserBridge including vault snapshot/screenshot', async () => {
   const mod = await server.ssrLoadModule('/src/lib/api/browser.ts')
-  const { browserApi, createWailsBrowserBridge, setBrowserBridge, resetBrowserBridge } = mod
-  const wailsBridge = createWailsBrowserBridge()
-  const missing = Object.keys(wailsBridge).filter(key => typeof browserApi[key] !== 'function')
+  const { browserApi, createBrowserBridge, setBrowserBridge, resetBrowserBridge } = mod
+  const rpcBridge = createBrowserBridge()
+  const missing = Object.keys(rpcBridge).filter(key => typeof browserApi[key] !== 'function')
   assert.deepEqual(missing, [], `browserApi is missing bridge methods: ${missing.join(', ')}`)
 
   let snapshotTab = ''
   let screenshotCall = null
   setBrowserBridge({
-    ...wailsBridge,
+    ...rpcBridge,
     async saveTabSnapshotToVault(tabId) {
       snapshotTab = tabId
       return 'assets/snap-1.png'
@@ -79,7 +79,7 @@ test('D6 #2: BrowserStore accepts async CEF find results with empty query and pr
 
   const fakeBridge = {
     async getStatus() {
-      return { state: 'installed', installed: true, version: '134', downloadSizeBytes: 0, diskUsage: { engineBytes: 0, profilesBytes: 0, totalBytes: 0 }, progress: null, error: '' }
+      return { state: 'installed', installed: true, version: '134', diskUsage: { engineBytes: 0, profilesBytes: 0, totalBytes: 0 }, error: '' }
     },
     async listTabs() {
       return {
@@ -88,7 +88,6 @@ test('D6 #2: BrowserStore accepts async CEF find results with empty query and pr
         activeTabId: 't1',
       }
     },
-    async listEngines() { return { defaultEngine: 'chromium', engines: [] } },
     async getSettings() {
       return { searchEngine: 'google', customSearchUrl: '', defaultZoom: 1, defaultAppearance: 'system', defaultViewportPreset: 'responsive', aiAccessEnabled: true, adBlockEnabled: true, adBlockAllowlist: [], hideAnnotationPins: false }
     },
@@ -102,15 +101,12 @@ test('D6 #2: BrowserStore accepts async CEF find results with empty query and pr
     async syncBounds() {},
     async setViewportVisible() {},
     onStatusChange() { return () => {} },
-    onProgress() { return () => {} },
     onTabsChange() { return () => {} },
     onTabUpdate() { return () => {} },
     onFindResult(fn) { findListeners.add(fn); return () => findListeners.delete(fn) },
     onSettingsChange() { return () => {} },
     onAnnotationEvent() { return () => {} },
-    onEnginesChange() { return () => {} },
     onDiagnostics() { return () => {} },
-    onSwitchRequest() { return () => {} },
   }
 
   const store = new BrowserStore(fakeBridge)
@@ -147,19 +143,15 @@ test('D6 #2: BrowserStore accepts async CEF find results with empty query and pr
   store.stop()
 })
 
-// ---- Domain 6 #11: UTF-8 byte length chunking threshold ----
-test('D6 #11: capability.ts chunks payloads by UTF-8 byte length, not UTF-16 code units', async () => {
+// ---- Domain 6 #11: Direct HTTP RPC handles large UTF-8 Thaana payloads without 512 KiB Wails chunking ----
+test('D6 #11: capability.ts sends UTF-8 JSON directly to /edzet-rpc/call with prototype-free headers', async () => {
   const src = read('../src/lib/core/capability.ts')
-  assert.match(src, /text\.length \* 3 > chunkThreshold/)
-  assert.match(src, /bytes && bytes\.length > chunkThreshold \? await postChunked\(headers, bytes\)/)
-  assert.doesNotMatch(src, /text\.length > chunkThreshold/)
-  // Verify the math: 300,000 Thaana chars have length < 512 KiB (524,288) in UTF-16,
-  // but 600,000 bytes in UTF-8 (> 512 KiB).
+  assert.match(src, /const rpcCallPath = '\/edzet-rpc\/call'/)
+  assert.match(src, /bare\(\{[\s\S]*'Content-Type': 'application\/json'[\s\S]*\[capabilityHeader\]: coreToken/)
+  assert.match(src, /body: stringify\(\{ service, method, args \}\)/)
+  // Large Thaana strings (300k chars = 600 KB UTF-8) serialize cleanly without legacy Wails chunking.
   const thaana = 'ދ'.repeat(300_000)
-  const threshold = 512 * 1024
-  assert.ok(thaana.length < threshold, 'UTF-16 length is under threshold')
-  assert.ok(thaana.length * 3 > threshold, 'fast-path guard triggers encoding')
-  assert.ok(new TextEncoder().encode(thaana).length > threshold, 'UTF-8 byte length exceeds threshold')
+  assert.ok(new TextEncoder().encode(JSON.stringify({ service: 'WritingService', method: 'UpdateDocument', args: [thaana] })).length > 512 * 1024)
 })
 
 // ---- Domain 1 #1 & #9: Dhivehi store document-switch clearing & custom-word error handling ----
@@ -200,7 +192,7 @@ test('D1 #1 & #9: dhivehi store clears document issues on document switch and su
 
 test('D1 #1 & #9: DictionaryPanel requires strict applied===true, gates text docs, and awaits clipboard', () => {
   const src = read('../src/lib/components/DictionaryPanel.svelte')
-  assert.match(src, /import \{ Clipboard \} from '@wailsio\/runtime'/)
+  assert.match(src, /import \{ Clipboard \} from '\.\.\/core\/runtime'/)
   assert.match(src, /const applied = bridge\?\.replaceRange\(span\.start, span\.end, suggestion\.replacement\) === true/)
   assert.match(src, /if \(applied\) \{\s*store\.dismissSuggestion\(suggestion\.id\)/)
   assert.doesNotMatch(src, /if \(applied !== false\)/)

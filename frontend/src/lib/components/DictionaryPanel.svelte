@@ -1,6 +1,6 @@
 <script lang="ts">
   import { BookOpen, Check, Copy, Download, LoaderCircle, Plus, Search, Sparkles, Trash2, Upload, X } from '@lucide/svelte'
-  import { Clipboard } from '@wailsio/runtime'
+  import { Clipboard } from '../core/runtime'
   import { onMount, tick } from 'svelte'
   import type { CustomWord, Entry, ExplainWordResult, Issue, ReviewSuggestion } from '../api/dhivehi'
   import { editorBridge } from '../plugins/editorBridge'

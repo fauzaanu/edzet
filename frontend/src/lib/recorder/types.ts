@@ -10,11 +10,17 @@ export interface Capabilities {
   isAdHocSigned: boolean
 }
 
+export interface PermissionRequest {
+  screen: boolean
+  microphone: boolean
+}
+
 export interface PermissionStatus {
   granted: boolean
   screenRecording: string
   microphone: string
   isAdHocSigned: boolean
+  needsRelaunch?: boolean
   hint?: string
 }
 
@@ -31,6 +37,7 @@ export interface RecorderState {
   state: 'idle' | 'recording' | 'paused' | 'finalizing'
   takeId?: string
   elapsedMs: number
+  markerCount?: number
   desktopAudio: boolean
   desktopAudioScope?: 'edzet' | 'all'
   microphone: boolean

@@ -1,4 +1,4 @@
-import { Events } from '@wailsio/runtime'
+import { Events } from '../core/runtime'
 import * as chat from '../../../bindings/edzet/internal/desktop/chatservice'
 import type { Subagent } from '../../../bindings/edzet/internal/chat/models'
 

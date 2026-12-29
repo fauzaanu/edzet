@@ -239,13 +239,22 @@ export interface PauseSpan {
 }
 
 /**
+ * PermissionRequest asks the desktop host to trigger OS TCC prompts for
+ * screen recording and/or microphone access.
+ */
+export interface PermissionRequest {
+    "screen": boolean;
+    "microphone": boolean;
+}
+
+/**
  * PermissionStatus reports macOS TCC screen recording and microphone readiness.
  */
 export interface PermissionStatus {
     "granted": boolean;
 
     /**
-     * "granted" | "denied" | "unknown"
+     * "granted" | "denied" | "not_determined" | "unknown"
      */
     "screenRecording": string;
 
@@ -254,16 +263,18 @@ export interface PermissionStatus {
      */
     "microphone": string;
     "isAdHocSigned": boolean;
+    "needsRelaunch"?: boolean;
     "hint"?: string;
 }
 
 /**
- * RecorderState is the live recording state broadcast over Wails events and RPC.
+ * RecorderState is the live recording state broadcast over desktop events and RPC.
  */
 export interface RecorderState {
     "state": string;
     "takeId"?: string;
     "elapsedMs": number;
+    "markerCount"?: number;
     "desktopAudio": boolean;
     "desktopAudioScope"?: string;
     "microphone": boolean;

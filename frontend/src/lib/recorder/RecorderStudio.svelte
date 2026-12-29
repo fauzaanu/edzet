@@ -294,8 +294,16 @@
       <p>Capture the Edzet window, then trim pauses, adjust the frame and export an MP4.</p>
       {#if store.capabilities?.supported === false}<p>{store.capabilities.reason}</p>
       {:else if store.permissions && !store.permissions.granted}
-        <p>{store.permissions.hint || 'Allow Edzet to record your screen in System Settings.'}</p>
-        <button class="sm" onclick={() => void store.openPermissionsSettings()}>Open System Settings</button>
+        {#if store.permissions.needsRelaunch}
+          <p>{store.permissions.hint || 'Quit and reopen Edzet Blood for macOS Screen Recording permission to take effect.'}</p>
+          <button class="sm" disabled={store.busy} onclick={() => void store.openPermissionsSettings('screen')}>Open System Settings</button>
+        {:else}
+          <p>{store.permissions.hint || 'Allow Edzet Blood to record your screen in System Settings.'}</p>
+          <div class="empty-actions">
+            <button class="sm" disabled={store.busy} onclick={() => void store.requestPermissions({ screen: true })}>Allow Screen Recording</button>
+            <button class="sm ghost" disabled={store.busy} onclick={() => void store.openPermissionsSettings('screen')}>Open System Settings</button>
+          </div>
+        {/if}
       {/if}
       {@render controls(true)}
     </div>
@@ -323,7 +331,7 @@
   .choices button[aria-pressed=true] { background:var(--surface); color:var(--accent); font-weight:600 }
   .swatches { display:grid; grid-template-columns:repeat(3,1fr); gap:7px }
   .swatches button { height:32px; border:1px solid var(--line); border-radius:6px }
-  .swatches button:focus-visible { outline:2px solid var(--ink); outline-offset:2px }
+  .swatches button:focus-visible { border:2px solid var(--accent) }
   .swatches button[aria-pressed=true] { border:2px solid var(--ink); box-shadow:inset 0 0 0 2px var(--surface) }
   .colors { justify-content:space-between }
   .colors select { flex:1 }
@@ -332,6 +340,7 @@
   .slider span:last-of-type { color:var(--muted) }
   input[type=range], progress { width:100%; margin:0; accent-color:var(--accent-solid) }
   .empty { display:flex; align-items:center; text-align:center; flex-direction:column; gap:14px; margin:auto; padding:32px; max-width:400px }
+  .empty-actions { display:flex; flex-wrap:wrap; justify-content:center; gap:8px }
   h2,p { margin:0 }
   p { color:var(--muted); line-height:1.6; font-size:14px }
   [role=alert] { padding:8px 14px; color:light-dark(#9c2424, #ffadad) }

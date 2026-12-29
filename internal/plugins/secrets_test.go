@@ -405,3 +405,55 @@ func TestPluginToolOutputIsRedacted(t *testing.T) {
 		t.Fatalf("tool error: %v", err)
 	}
 }
+
+func TestSecretServiceNameEnvOverride(t *testing.T) {
+	t.Run("default and invalid values fall back to SecretService", func(t *testing.T) {
+		for _, raw := range []string{
+			"",
+			"   ",
+			"-leading-dash",
+			"com.edzet..plugins",
+			"com.edzet.app plugins",
+			"com.edzet.app\nadd-generic-password",
+			"com.edzet.app;rm",
+			"com.edzet.app/plugins",
+		} {
+			t.Setenv(SecretServiceEnv, raw)
+			if got := secretServiceName(); got != SecretService {
+				t.Errorf("EDZET_KEYCHAIN_SERVICE=%q -> %q, want %q", raw, got, SecretService)
+			}
+		}
+	})
+
+	t.Run("valid override isolates SecretStore backend namespace", func(t *testing.T) {
+		const electronSvc = "com.edzet.electron.plugins"
+		t.Setenv(SecretServiceEnv, "  "+electronSvc+"  ")
+		if got := secretServiceName(); got != electronSvc {
+			t.Fatalf("secretServiceName() = %q, want %q", got, electronSvc)
+		}
+
+		backend := NewMemorySecretBackend()
+		store := NewSecretStore(t.TempDir(), backend)
+		if err := store.Set("alpha", "apiKey", "electron-secret-123"); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := backend.Get(electronSvc, "alpha:apiKey"); err != nil || got != "electron-secret-123" {
+			t.Fatalf("backend.Get(%q) = %q, %v", electronSvc, got, err)
+		}
+		if _, err := backend.Get(SecretService, "alpha:apiKey"); !errors.Is(err, ErrSecretNotFound) {
+			t.Fatalf("secret leaked into default service %q: err=%v", SecretService, err)
+		}
+
+		// Reopening reads back from the overridden service name.
+		reopened := NewSecretStore(store.dir, backend)
+		if got, found, err := reopened.Get("alpha", "apiKey"); err != nil || !found || got != "electron-secret-123" {
+			t.Fatalf("reopened.Get = %q, %v, %v", got, found, err)
+		}
+		if err := reopened.Delete("alpha", "apiKey"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := backend.Get(electronSvc, "alpha:apiKey"); !errors.Is(err, ErrSecretNotFound) {
+			t.Fatalf("Delete did not remove entry from %q: err=%v", electronSvc, err)
+		}
+	})
+}

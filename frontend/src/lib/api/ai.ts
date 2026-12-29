@@ -1,4 +1,4 @@
-import { Events } from '@wailsio/runtime'
+import { Events } from '../core/runtime'
 import * as ai from '../../../bindings/edzet/internal/desktop/aiservice'
 import type { Event } from '../../../bindings/edzet/internal/ai/models'
 

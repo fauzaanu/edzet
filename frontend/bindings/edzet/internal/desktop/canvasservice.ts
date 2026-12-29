@@ -9,7 +9,7 @@
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
-import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wailsio/runtime";
+import { Call as $Call, CancellablePromise as $CancellablePromise } from "../../../../src/lib/core/runtime.js";
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
@@ -22,11 +22,11 @@ import * as canvas$0 from "../canvas/models.js";
 import * as model$0 from "../model/models.js";
 
 export function ApplyCanvasOps(id: string, version: number, opID: string, ops: canvas$0.Op[] | null): $CancellablePromise<app$0.CanvasOpResult> {
-    return $Call.ByID(111391719, id, version, opID, ops);
+    return $Call.ByName("CanvasService", "ApplyCanvasOps", id, version, opID, ops);
 }
 
 export function CreateCanvas(projectID: string, folderID: string | null, title: string): $CancellablePromise<app$0.CanvasDocument> {
-    return $Call.ByID(1695286431, projectID, folderID, title);
+    return $Call.ByName("CanvasService", "CreateCanvas", projectID, folderID, title);
 }
 
 /**
@@ -34,7 +34,7 @@ export function CreateCanvas(projectID: string, folderID: string | null, title: 
  * saves it through the native file dialog.
  */
 export function ExportCanvasImageFile(title: string, format: string, dataBase64: string): $CancellablePromise<model$0.ExportResult> {
-    return $Call.ByID(1138562092, title, format, dataBase64);
+    return $Call.ByName("CanvasService", "ExportCanvasImageFile", title, format, dataBase64);
 }
 
 /**
@@ -42,11 +42,11 @@ export function ExportCanvasImageFile(title: string, format: string, dataBase64:
  * PDF 1.4 document and saves it through the native file dialog.
  */
 export function ExportCanvasPDFFile(title: string, jpegBase64: string, widthPx: number, heightPx: number, pageMode: string): $CancellablePromise<model$0.ExportResult> {
-    return $Call.ByID(2843618851, title, jpegBase64, widthPx, heightPx, pageMode);
+    return $Call.ByName("CanvasService", "ExportCanvasPDFFile", title, jpegBase64, widthPx, heightPx, pageMode);
 }
 
 export function ExportJSONCanvas(id: string, acceptLossy: boolean): $CancellablePromise<string> {
-    return $Call.ByID(3360100483, id, acceptLossy);
+    return $Call.ByName("CanvasService", "ExportJSONCanvas", id, acceptLossy);
 }
 
 /**
@@ -54,29 +54,29 @@ export function ExportJSONCanvas(id: string, acceptLossy: boolean): $Cancellable
  * it to a user-selected path through the native save dialog.
  */
 export function ExportJSONCanvasFile(id: string, acceptLossy: boolean): $CancellablePromise<model$0.ExportResult> {
-    return $Call.ByID(1223255837, id, acceptLossy);
+    return $Call.ByName("CanvasService", "ExportJSONCanvasFile", id, acceptLossy);
 }
 
 export function GetCanvas(id: string): $CancellablePromise<app$0.CanvasDocument> {
-    return $Call.ByID(2484400105, id);
+    return $Call.ByName("CanvasService", "GetCanvas", id);
 }
 
 export function ImportJSONCanvas(projectID: string, folderID: string | null, title: string, rawJSON: string): $CancellablePromise<app$0.JSONCanvasImportResult> {
-    return $Call.ByID(3559397424, projectID, folderID, title, rawJSON);
+    return $Call.ByName("CanvasService", "ImportJSONCanvas", projectID, folderID, title, rawJSON);
 }
 
 export function InspectJSONCanvasExport(id: string): $CancellablePromise<canvas$0.JSONCanvasExportReport> {
-    return $Call.ByID(3724222597, id);
+    return $Call.ByName("CanvasService", "InspectJSONCanvasExport", id);
 }
 
 export function ListCardTargets(docID: string): $CancellablePromise<app$0.CardTargetOptions> {
-    return $Call.ByID(3114691337, docID);
+    return $Call.ByName("CanvasService", "ListCardTargets", docID);
 }
 
 export function ResolveCardPreview(canvasID: string, card: canvas$0.$Object): $CancellablePromise<app$0.CardPreview> {
-    return $Call.ByID(3462290705, canvasID, card);
+    return $Call.ByName("CanvasService", "ResolveCardPreview", canvasID, card);
 }
 
 export function SaveCanvas(id: string, version: number, scene: canvas$0.Scene): $CancellablePromise<app$0.CanvasSaved> {
-    return $Call.ByID(2354926146, id, version, scene);
+    return $Call.ByName("CanvasService", "SaveCanvas", id, version, scene);
 }

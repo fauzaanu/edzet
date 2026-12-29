@@ -44,15 +44,10 @@ export {
 
 export type {
     BrowserAdBlockStatus,
-    BrowserCompatSuggestion,
     BrowserCreateFileRequest,
     BrowserDiagnosticEvent,
     BrowserDiskUsage,
-    BrowserEngineCapabilities,
-    BrowserEngineInfo,
-    BrowserEngineProgress,
     BrowserEngineStatus,
-    BrowserEnginesStatus,
     BrowserFileDTO,
     BrowserFileSavePayload,
     BrowserFindOptions,
@@ -63,15 +58,14 @@ export type {
     BrowserScreenshotOptions,
     BrowserSettings,
     BrowserSettingsPatch,
-    BrowserSwitchEngineOptions,
-    BrowserSwitchEngineResult,
     BrowserTab,
     BrowserTabDiagnostics,
     BrowserTabList,
-    BrowserVerifyResult,
     BrowserViewportRect,
+    DefaultBrowserStatus,
     DesktopStoryExport,
     PickedMailMergeFile,
     SafeModeStatus,
+    SetDefaultBrowserResult,
     SpreadsheetExport
 } from "./models.js";

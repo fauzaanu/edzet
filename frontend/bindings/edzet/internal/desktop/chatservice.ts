@@ -10,26 +10,26 @@
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
-import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wailsio/runtime";
+import { Call as $Call, CancellablePromise as $CancellablePromise } from "../../../../src/lib/core/runtime.js";
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
 import * as chat$0 from "../chat/models.js";
 
 export function ArchiveThread(threadID: string, archived: boolean): $CancellablePromise<chat$0.Thread> {
-    return $Call.ByID(1558735445, threadID, archived);
+    return $Call.ByName("ChatService", "ArchiveThread", threadID, archived);
 }
 
 export function CancelSchedule(threadID: string, id: string): $CancellablePromise<boolean> {
-    return $Call.ByID(2396379894, threadID, id);
+    return $Call.ByName("ChatService", "CancelSchedule", threadID, id);
 }
 
 export function CancelSubagent(taskID: string): $CancellablePromise<chat$0.Subagent> {
-    return $Call.ByID(1771243720, taskID);
+    return $Call.ByName("ChatService", "CancelSubagent", taskID);
 }
 
 export function CreateThread(request: chat$0.CreateThreadRequest): $CancellablePromise<chat$0.Thread> {
-    return $Call.ByID(3816516797, request);
+    return $Call.ByName("ChatService", "CreateThread", request);
 }
 
 /**
@@ -37,15 +37,15 @@ export function CreateThread(request: chat$0.CreateThreadRequest): $CancellableP
  * reports how many went with it.
  */
 export function DeleteThread(threadID: string): $CancellablePromise<chat$0.DeleteResult> {
-    return $Call.ByID(459316202, threadID);
+    return $Call.ByName("ChatService", "DeleteThread", threadID);
 }
 
 export function GetSubagent(taskID: string): $CancellablePromise<chat$0.Subagent> {
-    return $Call.ByID(1990768340, taskID);
+    return $Call.ByName("ChatService", "GetSubagent", taskID);
 }
 
 export function GetThread(threadID: string): $CancellablePromise<chat$0.Thread> {
-    return $Call.ByID(925710739, threadID);
+    return $Call.ByName("ChatService", "GetThread", threadID);
 }
 
 /**
@@ -53,7 +53,7 @@ export function GetThread(threadID: string): $CancellablePromise<chat$0.Thread> 
  * once per storage key and up to 50 per call.
  */
 export function ImportLegacyChats(items: chat$0.LegacyConversation[] | null): $CancellablePromise<chat$0.ImportResult> {
-    return $Call.ByID(2207254342, items);
+    return $Call.ByName("ChatService", "ImportLegacyChats", items);
 }
 
 /**
@@ -61,28 +61,28 @@ export function ImportLegacyChats(items: chat$0.LegacyConversation[] | null): $C
  * read older messages.
  */
 export function ListMessages(threadID: string, cursor: string, limit: number): $CancellablePromise<chat$0.MessagePage> {
-    return $Call.ByID(2212301845, threadID, cursor, limit);
+    return $Call.ByName("ChatService", "ListMessages", threadID, cursor, limit);
 }
 
 export function ListSubagents(parentThreadID: string): $CancellablePromise<chat$0.Subagent[] | null> {
-    return $Call.ByID(362059519, parentThreadID);
+    return $Call.ByName("ChatService", "ListSubagents", parentThreadID);
 }
 
 export function ListThreads(request: chat$0.ListThreadsRequest): $CancellablePromise<chat$0.ThreadPage> {
-    return $Call.ByID(2162836742, request);
+    return $Call.ByName("ChatService", "ListThreads", request);
 }
 
 export function RenameThread(threadID: string, title: string): $CancellablePromise<chat$0.Thread> {
-    return $Call.ByID(1548931639, threadID, title);
+    return $Call.ByName("ChatService", "RenameThread", threadID, title);
 }
 
 /**
  * SchedulesReady signals that chat listeners and plugin providers are loaded.
  */
 export function SchedulesReady(): $CancellablePromise<void> {
-    return $Call.ByID(3919652456);
+    return $Call.ByName("ChatService", "SchedulesReady");
 }
 
 export function UpdateSettings(threadID: string, settings: chat$0.ThreadSettings): $CancellablePromise<chat$0.Thread> {
-    return $Call.ByID(3838491141, threadID, settings);
+    return $Call.ByName("ChatService", "UpdateSettings", threadID, settings);
 }

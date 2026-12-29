@@ -86,9 +86,18 @@
     <p>{caps.reason || 'Screen recording is unavailable on this device.'}</p>
   {:else}
     {#if store.permissions && !store.permissions.granted}
-      <div class="permission">
-        <p>{store.permissions.hint || 'Allow Edzet to record your screen in System Settings.'}</p>
-        <button class="sm" onclick={() => store.openPermissionsSettings()}>Allow Screen Recording</button>
+      <div class="permission" role="status">
+        {#if store.permissions.needsRelaunch}
+          <strong>Quit and reopen Edzet Blood</strong>
+          <p>{store.permissions.hint || 'Quit and reopen Edzet Blood for macOS Screen Recording permission to take effect.'}</p>
+          <button class="sm" disabled={store.busy} onclick={() => void store.openPermissionsSettings('screen')}>Open System Settings</button>
+        {:else}
+          <p>{store.permissions.hint || 'Allow Edzet Blood to record your screen in System Settings.'}</p>
+          <div class="permission-actions">
+            <button class="sm" disabled={store.busy} onclick={() => void store.requestPermissions({ screen: true })}>Allow Screen Recording</button>
+            <button class="sm ghost" disabled={store.busy} onclick={() => void store.openPermissionsSettings('screen')}>Open System Settings</button>
+          </div>
+        {/if}
       </div>
     {/if}
     <div class="row">
@@ -114,7 +123,10 @@
         onclick={() => store.setPreferences({ microphone: !prefs.microphone })}></button>
     </div>
     {#if prefs.microphone && store.permissions?.microphone === 'denied'}
-      <p class="notice" role="status">Microphone access is denied. Enable Edzet in System Settings → Privacy &amp; Security → Microphone, or turn Microphone off to record without it.</p>
+      <div class="permission" role="status">
+        <p>Microphone access is denied. Enable Edzet Blood in System Settings → Privacy &amp; Security → Microphone, or turn Microphone off to record without it.</p>
+        <button class="sm" disabled={store.busy} onclick={() => void store.openPermissionsSettings('microphone')}>Open Microphone Settings</button>
+      </div>
     {/if}
     {#if prefs.microphone && store.voiceMicActive}
       <p class="notice" role="status">Voice dictation is using the microphone. Finish dictation or turn Microphone off before recording.</p>
@@ -158,7 +170,10 @@
   .actions button, .segments button { flex: 1; font-size: var(--fs-12); padding-inline: 6px; }
   .permission, .segments, .status { background: var(--pill); border-radius: var(--r-control); }
   .permission, .status { padding: 12px; }
+  .permission strong { display: block; margin-bottom: 4px; color: var(--ink); font-size: var(--fs-12); }
   .permission button { margin-top: 8px; width: 100%; white-space: normal; }
+  .permission-actions { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+  .permission-actions button { margin-top: 0; }
   .segments { display: flex; padding: 2px; gap: 2px; }
   .segments button { color: var(--muted); }
   .segments button[aria-pressed="true"] { color: var(--ink); background: var(--elevated); box-shadow: 0 1px 3px #0002; }

@@ -8,18 +8,18 @@
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
-import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wailsio/runtime";
+import { Call as $Call, CancellablePromise as $CancellablePromise } from "../../../../src/lib/core/runtime.js";
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
 import * as updater$0 from "../updater/models.js";
 
 export function CancelUpdateDownload(): $CancellablePromise<void> {
-    return $Call.ByID(956969941);
+    return $Call.ByName("UpdateService", "CancelUpdateDownload");
 }
 
 export function CheckForUpdates(): $CancellablePromise<updater$0.CheckResult> {
-    return $Call.ByID(3181571185);
+    return $Call.ByName("UpdateService", "CheckForUpdates");
 }
 
 /**
@@ -27,16 +27,16 @@ export function CheckForUpdates(): $CancellablePromise<updater$0.CheckResult> {
  * connection never times out the webview call.
  */
 export function DownloadAndInstallUpdate(): $CancellablePromise<updater$0.Status> {
-    return $Call.ByID(2400865379);
+    return $Call.ByName("UpdateService", "DownloadAndInstallUpdate");
 }
 
 export function GetUpdateStatus(): $CancellablePromise<updater$0.Status> {
-    return $Call.ByID(313245705);
+    return $Call.ByName("UpdateService", "GetUpdateStatus");
 }
 
 /**
  * RestartToApplyUpdate quits Edzet; the updated app then opens.
  */
 export function RestartToApplyUpdate(): $CancellablePromise<void> {
-    return $Call.ByID(3966865489);
+    return $Call.ByName("UpdateService", "RestartToApplyUpdate");
 }

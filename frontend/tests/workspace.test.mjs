@@ -93,19 +93,6 @@ test('merged version maps keep the highest version of each entity', () => {
 
 // ---- the store against a fake backend ----
 
-const ids = {}
-for (const [file, names] of Object.entries({
-  workspaceservice: ['ImportDocument', 'ImportDocumentBytes', 'ListImportSources', 'ImportProjectFile', 'RemoveFolderCard', 'OpenFolder', 'GetOpenFolder', 'ListRecentFolders', 'ListFolderCards', 'ListFolders', 'GetSettings'],
-  writingservice: ['ListDocuments', 'ListProjectDocuments', 'GetDocument', 'UpdateDocument', 'ListRevisionSummaries'],
-  libraryservice: ['ListTemplates'],
-  remoteservice: ['Start', 'StartWithOptions', 'CloudflaredStatus', 'Stop', 'Status'],
-})) {
-  const source = read(`../bindings/edzet/internal/desktop/${file}.ts`)
-  for (const name of names) {
-    ids[source.match(new RegExp(`export function ${name}\\([^]*?ByID\\((\\d+)`))[1]] = name
-  }
-}
-
 const backend = { calls: [], documents: [], folders: [], listeners: [] }
 const reply = {
   GetOpenFolder: () => ({ path: '/vault', name: 'vault', workspace: { id: 'p', name: 'vault', version: 1 } }),
@@ -138,11 +125,10 @@ const hold = name => {
   held.set(name, new Promise(resolve => { release = resolve }))
   return () => { held.delete(name); release() }
 }
-globalThis.__edzetCall = async (id, ...args) => {
-  const name = ids[id]
-  backend.calls.push(name ?? 'unknown:' + id)
+globalThis.__edzetCall = async (_service, name, ...args) => {
+  backend.calls.push(name ?? 'unknown')
   await held.get(name)
-  return name ? reply[name](...args) : []
+  return name && reply[name] ? reply[name](...args) : []
 }
 const remoteListeners = new Map()
 globalThis.__edzetListen = (name, listener) => {
@@ -161,17 +147,19 @@ Object.defineProperty(globalThis, 'localStorage', {
   configurable: true,
   value: { getItem: () => null, setItem: () => undefined, removeItem: () => undefined },
 })
-const stubWailsPlugin = {
-  name: 'stub-wails-runtime',
+const stubRuntimePlugin = {
+  name: 'stub-edzet-runtime',
   enforce: 'pre',
-  resolveId(id) { if (id === '@wailsio/runtime') return '\0wails-runtime' },
+  resolveId(id) { if (/(?:^|\/)core\/runtime(?:\.[jt]s)?$/.test(id)) return '\0edzet-runtime' },
   load(id) {
-    if (id === '\0wails-runtime') return `
-      export const Call = { ByID: (...args) => globalThis.__edzetCall(...args) }
-      export const Create = new Proxy({}, { get: () => () => value => value })
-      export class CancellablePromise extends Promise {}
+    if (id === '\0edzet-runtime') return `
+      export class RuntimeError extends Error {}
+      export const Call = { ByName: (...args) => globalThis.__edzetCall(...args), RuntimeError }
+      export class CancellablePromise extends Promise { cancel() {} }
       export const Browser = { OpenURL: async () => undefined }
-      export const Events = { On: globalThis.__edzetListen, Emit: globalThis.__edzetEmit }`
+      export const Clipboard = { SetText: async () => true, Text: async () => '' }
+      export const Events = { On: globalThis.__edzetListen, Once: globalThis.__edzetListen, Off: () => undefined, Emit: globalThis.__edzetEmit }
+      export const isDesktopRuntime = () => false`
   },
 }
 
@@ -189,8 +177,7 @@ before(async () => {
     cacheDir: fileURLToPath(new URL('../node_modules/.vite-workspace', import.meta.url)),
     root, configFile: false, appType: 'custom', logLevel: 'silent',
     server: { middlewareMode: true, hmr: false, ws: false, watch: null },
-    ssr: { noExternal: ['@wailsio/runtime'] },
-    plugins: [stubWailsPlugin, svelte()],
+    plugins: [stubRuntimePlugin, svelte()],
     optimizeDeps: { noDiscovery: true },
   })
   studio = (await server.ssrLoadModule('/src/lib/stores/workspace.svelte.ts')).studio

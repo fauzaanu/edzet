@@ -17,6 +17,7 @@ export type {
     Marker,
     MarkerInput,
     PauseSpan,
+    PermissionRequest,
     PermissionStatus,
     RecorderState,
     StartOptions,

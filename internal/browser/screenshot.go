@@ -171,11 +171,10 @@ func (m *Manager) CaptureScreenshot(ctx context.Context, tabID string, opts Scre
 		return ScreenshotResult{}, NewError(model.ErrConflict, "snapshot ref epoch is stale; capture a new snapshot")
 	}
 
-	route, err := m.resolveTabRoute(targetID)
-	if err != nil {
+	if err := m.requireTabExists(targetID); err != nil {
 		return ScreenshotResult{}, err
 	}
-	be, err := m.ensureEngineInitialized(ctx, route.engine)
+	be, err := m.ensureBackendInitialized(ctx)
 	if err != nil {
 		return ScreenshotResult{}, err
 	}
@@ -188,13 +187,13 @@ func (m *Manager) CaptureScreenshot(ctx context.Context, tabID string, opts Scre
 	if cdp, endpoint, _ := m.resolveTabCDP(ctx, targetID); cdp != nil && endpoint != "" {
 		csp, ok := cdp.(CDPScreenshotProvider)
 		if !ok {
-			return ScreenshotResult{}, NewError(ErrEngineUnsupported, fmt.Sprintf("%s CDP provider does not support screenshots", EngineDisplayName(route.engine)))
+			return ScreenshotResult{}, NewError(ErrEngineUnsupported, fmt.Sprintf("%s CDP provider does not support screenshots", EngineDisplayName(EngineChromium)))
 		}
 		res, err = csp.CaptureScreenshot(ctx, endpoint, targetID, norm)
 	} else if sb, ok := be.(ScreenshotBackend); ok {
 		res, err = sb.CaptureScreenshot(ctx, targetID, norm)
 	} else {
-		return ScreenshotResult{}, NewError(ErrEngineUnsupported, fmt.Sprintf("%s browser engine does not support screenshots", EngineDisplayName(route.engine)))
+		return ScreenshotResult{}, NewError(ErrEngineUnsupported, fmt.Sprintf("%s browser engine does not support screenshots", EngineDisplayName(EngineChromium)))
 	}
 	if err != nil {
 		return ScreenshotResult{}, err

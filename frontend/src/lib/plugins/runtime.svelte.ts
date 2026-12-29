@@ -39,7 +39,7 @@ import {
 } from './voiceBridge'
 import { registerCreditBalance } from './credits.svelte'
 import { notifyProvidersSynced } from '../ai/providers'
-import { Events } from '@wailsio/runtime'
+import { Events } from '../core/runtime'
 import { cleanStylesheet, sanitizePluginHTML, scopeStylesheet, targetsCoreChrome, validScope } from './sanitize'
 import type {
   BlockDirection, BlockProcessor, FoldProvider, GutterProvider, HoverCardAction, HoverContext, HoverProvider, InlineWidget, InlineWidgetContext,

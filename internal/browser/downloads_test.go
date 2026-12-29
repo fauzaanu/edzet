@@ -237,7 +237,6 @@ func TestDownloadAssetStreamingCookiesSniffingCollisionsAndRedirects(t *testing.
 			events = append(events, ev)
 			evMu.Unlock()
 		},
-		InstallerOptions: &InstallerOptions{GOOS: "darwin", GOARCH: "arm64"},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -475,7 +474,6 @@ func TestManagerNativeCEFDownloadCallbacks(t *testing.T) {
 			changedEvents = append(changedEvents, ev)
 			mu.Unlock()
 		},
-		InstallerOptions: &InstallerOptions{GOOS: "darwin", GOARCH: "arm64"},
 	})
 	if err != nil {
 		t.Fatal(err)

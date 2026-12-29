@@ -1,0 +1,376 @@
+namespace edzet_blood
+
+/// Command-line flags parsed by `edzet-blood`.
+@derive(std.Eq, std.Show)
+pub struct CliConfig {
+    pub headless_smoke: bool = false
+    pub safe_mode: bool = false
+    pub show_help: bool = false
+    pub show_version: bool = false
+    pub core_bin: Option<str> = .None
+}
+
+@derive(std.Eq, std.Show)
+pub enum CliError {
+    MissingValue { flag: str }
+    UnknownFlag { flag: str }
+}
+
+pub const DEFAULT_KEYCHAIN_SERVICE: str = "com.edzet.blood.plugins"
+pub const DEFAULT_OAUTH_SCHEME: str = "edzet-blood"
+pub const APP_DISPLAY_NAME: str = "Edzet Blood"
+
+/// Native macOS Cocoa/WKWebView and Foundation smoke bridge compiled into `edzet-blood`.
+priv extern service MacBridge {
+    fn exe_path(mut out_buf: [u8]) -> i32 = "blood_shell_exe_path"
+    fn headless_smoke(
+        url: std.ffi.CStr,
+        shell_ws: std.ffi.CStr,
+        shell_token: std.ffi.CStr,
+    ) -> i32 = "blood_shell_headless_smoke"
+    fn run_app(
+        url: std.ffi.CStr,
+        shell_ws: std.ffi.CStr,
+        shell_token: std.ffi.CStr,
+        core_pid: i32,
+    ) -> i32 = "blood_shell_run"
+}
+
+/// Parses CLI arguments for the `edzet-blood` desktop shell.
+pub fn parse_cli_args(args: [str]) -> CliConfig fails { CliError } {
+    let cfg = CliConfig {}
+    let i: u64 = 0u64
+    while i < args.len() {
+        let a = args[i]
+        if a == "--headless-smoke" {
+            cfg.headless_smoke = true
+        } else if a == "--safe-mode" {
+            cfg.safe_mode = true
+        } else if a == "--help" || a == "-h" {
+            cfg.show_help = true
+        } else if a == "--version" || a == "-v" {
+            cfg.show_version = true
+        } else if a == "--core-bin" {
+            if i + 1u64 >= args.len() {
+                fail CliError.MissingValue { flag: "--core-bin" }
+            }
+            i += 1u64
+            cfg.core_bin = .Some(args[i].clone())
+        } else if a.starts_with("--core-bin=") {
+            let val = a[11u64..a.len()]
+            if val.is_empty() {
+                fail CliError.MissingValue { flag: "--core-bin" }
+            }
+            cfg.core_bin = .Some(val.clone())
+        } else if a.starts_with("-psn_") {
+            // macOS LaunchServices legacy process serial number flag: ignore.
+        } else if a.starts_with("-") {
+            fail CliError.UnknownFlag { flag: a.clone() }
+        }
+        i += 1u64
+    }
+    cfg
+}
+
+/// Returns ordered candidate paths for locating the bundled or dev `edzet-core` binary.
+pub fn resolve_core_bin_candidates(
+    cli_override: Option<str>,
+    env_override: Option<str>,
+    exe_path: str,
+) -> Vec<str> {
+    let candidates: Vec<str> = []
+    if cli_override is .Some(p) {
+        let t = p.trim()
+        if !t.is_empty() {
+            candidates.push(t)
+        }
+    }
+    if env_override is .Some(p) {
+        let t = p.trim()
+        if !t.is_empty() {
+            candidates.push(t)
+        }
+    }
+    let exe_trimmed = exe_path.trim()
+    if !exe_trimmed.is_empty() {
+        let exe_dir = std.path.parent(exe_trimmed) catch { _ => "" }
+        if !exe_dir.is_empty() {
+            // Inside Edzet Blood.app/Contents/MacOS/Edzet Blood -> ../Resources/bin/edzet-core
+            let contents_dir = std.path.parent(exe_dir) catch { _ => "" }
+            if !contents_dir.is_empty() {
+                candidates.push(std.path.join(contents_dir, "Resources/bin/edzet-core"))
+            }
+            candidates.push(std.path.join(exe_dir, "edzet-core"))
+        }
+    }
+    candidates.push("build/bin/edzet-core")
+    candidates
+}
+
+priv fn has_env_key(entries: [str], key_prefix: str) -> bool {
+    for entry in entries {
+        if entry.starts_with(key_prefix) {
+            return true
+        }
+    }
+    false
+}
+
+/// Builds the environment vector for `edzet-core`, injecting `Edzet Blood` defaults
+/// for keychain service, OAuth scheme, and Application Support data directory without
+/// clobbering caller-provided overrides.
+pub fn build_core_env(
+    inherited: [str],
+    home_dir: Option<str>,
+    data_dir_override: Option<str>,
+) -> Vec<str> {
+    let out: Vec<str> = []
+    for entry in inherited {
+        if !entry.is_empty() && entry.contains("=") {
+            out.push(entry.clone())
+        }
+    }
+    if !has_env_key(out.view_of(), "EDZET_KEYCHAIN_SERVICE=") {
+        out.push("EDZET_KEYCHAIN_SERVICE=${DEFAULT_KEYCHAIN_SERVICE}")
+    }
+    if !has_env_key(out.view_of(), "EDZET_OAUTH_SCHEME=") {
+        out.push("EDZET_OAUTH_SCHEME=${DEFAULT_OAUTH_SCHEME}")
+    }
+    if !has_env_key(out.view_of(), "EDZET_DATA_DIR=") {
+        if data_dir_override is .Some(d) {
+            let t = d.trim()
+            if !t.is_empty() {
+                out.push("EDZET_DATA_DIR=${t}")
+            }
+        } else if home_dir is .Some(h) {
+            let t = h.trim()
+            if !t.is_empty() {
+                let data_dir = std.path.join(t, "Library/Application Support/${APP_DISPLAY_NAME}")
+                out.push("EDZET_DATA_DIR=${data_dir}")
+            }
+        }
+    }
+    out
+}
+
+priv fn current_exe_path() -> str needs { MacBridge } {
+    let buf = Vec.filled<u8>(4096u64, 0u8)
+    let n = MacBridge.exe_path(mut buf.items.slice_mut(0u64, 4096u64))
+    if n <= 0i32 {
+        return ""
+    }
+    let len = n.to_u64()
+    std.text.from_utf8_slice(buf.slice(0u64, len).view_of()) catch { _ => "" }
+}
+
+priv fn find_existing_core_bin(candidates: [str]) -> Option<str> needs { std.sys.Fs } {
+    for path in candidates {
+        let ok = std.sys.Fs.exists(path) catch { _ => false }
+        if ok {
+            return .Some(path.clone())
+        }
+    }
+    .None
+}
+
+priv fn collect_inherited_env() -> Vec<str> needs { std.sys.Env } {
+    let raw_list = std.os.environ_bytes()
+    let out: Vec<str> = []
+    for item in raw_list {
+        let s = item.to_str() catch { _ => "" }
+        if !s.is_empty() && s.contains("=") {
+            out.push(s)
+        }
+    }
+    out
+}
+
+priv fn read_handshake_line(mut child: std.sys.IoChild) -> str fails { HandshakeError } {
+    let line_buf = std.bytes.Bytes.with_capacity(512u64)
+    let attempts: u64 = 0u64
+    // Up to 20 seconds total (40 * 500ms) waiting for `edzet-core` to print its JSON handshake line.
+    while attempts < 40u64 {
+        let chunk = std.bytes.Bytes.with_capacity(512u64)
+        let n = child.read_stdout_within(mut chunk, 500_000_000u64) catch {
+            _ => fail HandshakeError.InvalidJson { detail: "failed reading edzet-core stdout" }
+        }
+        if n > 0u64 {
+            let bytes = chunk.view_of()
+            for i in 0u64..bytes.len() {
+                let b = bytes[i]
+                if b == 10u8 {
+                    let s = line_buf.to_str() catch {
+                        _ => fail HandshakeError.InvalidJson { detail: "non-UTF8 handshake output" }
+                    }
+                    return s
+                }
+                line_buf.push_byte(b)
+            }
+        } else {
+            // Check if the child exited early before printing a handshake.
+            let exited = child.try_wait() catch { _ => .None }
+            if exited is .Some(_) {
+                let partial = line_buf.to_str() catch { _ => "" }
+                if !partial.trim().is_empty() {
+                    return partial
+                }
+                fail HandshakeError.InvalidJson { detail: "edzet-core exited before emitting handshake" }
+            }
+        }
+        attempts += 1u64
+    }
+    fail HandshakeError.InvalidJson { detail: "timed out waiting for edzet-core handshake" }
+}
+
+priv fn print_usage() needs { std.sys.Stdio } {
+    let text = "Edzet Blood — native macOS Blood + Cocoa/WKWebView shell for Edzet\n\nUsage:\n  edzet-blood [options]\n\nOptions:\n  --headless-smoke     Launch edzet-core, validate HTTP + Shell WS handshake headlessly, and exit\n  --core-bin <path>    Override path to edzet-core binary\n  --safe-mode          Forward --safe-mode to edzet-core\n  -v, --version        Print shell version\n  -h, --help           Show this help\n"
+    let _ = try { std.sys.Stdio.write_out(text)? }
+}
+
+priv fn write_err(msg: str) needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("[edzet-blood] ${msg}")
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, MacBridge } {
+        let args = std.os.args()
+        let cfg = parse_cli_args(args.view_of()) catch {
+            e => {
+                write_err("argument error: ${std.text.show(e)}")
+                return 2u8
+            }
+        }
+
+        if cfg.show_help {
+            print_usage()
+            return 0u8
+        }
+        if cfg.show_version {
+            let _ = try { std.sys.Stdio.write_out("Edzet Blood shell (Blood native macOS)\n")? }
+            return 0u8
+        }
+
+        let exe = current_exe_path()
+        let env_core_bin = std.sys.Env.var("EDZET_CORE_BIN")
+        let candidates = resolve_core_bin_candidates(cfg.core_bin, env_core_bin, exe)
+        let .Some(core_bin) = find_existing_core_bin(candidates.view_of()) else {
+            write_err("edzet-core binary not found. Set EDZET_CORE_BIN or pass --core-bin <path>.")
+            return 1u8
+        }
+
+        let cmd = std.sys.command(core_bin)
+        if cfg.safe_mode {
+            cmd.args.push("--safe-mode")
+        }
+        if cfg.headless_smoke {
+            cmd.args.push("--headless")
+        }
+
+        let inherited_env = collect_inherited_env()
+        let home_dir = std.sys.Env.var("HOME")
+        let data_dir = std.sys.Env.var("EDZET_DATA_DIR")
+        cmd.env = .Some(build_core_env(inherited_env.view_of(), home_dir, data_dir))
+
+        let spawn_opts = std.sys.SpawnOptions {
+            stdin: .Null,
+            stdout: .Capture,
+            stderr: .Inherit,
+            own_group: true,
+            reset_sigpipe: false,
+            detached: false,
+        }
+
+        let child = std.sys.spawn_io(cmd, spawn_opts) catch {
+            e => {
+                write_err("failed to spawn edzet-core at '${core_bin}': ${std.text.show(e)}")
+                return 1u8
+            }
+        }
+
+        let core_pid = child.pid()
+        let raw_line = read_handshake_line(mut child) catch {
+            e => {
+                write_err(format_handshake_error(e))
+                child.abort()
+                return 1u8
+            }
+        }
+
+        let hs = parse_handshake(raw_line) catch {
+            e => {
+                write_err(format_handshake_error(e))
+                child.abort()
+                return 1u8
+            }
+        }
+
+        let exit_code: i32 = provide { std.mem.Arena } {
+            let url_c = std.ffi.CStr.from_str(hs.url) catch { _ => c"" }
+            let ws_c = std.ffi.CStr.from_str(hs.shell_ws) catch { _ => c"" }
+            let tok_c = std.ffi.CStr.from_str(hs.shell_token) catch { _ => c"" }
+
+            if cfg.headless_smoke {
+                MacBridge.headless_smoke(url_c, ws_c, tok_c)
+            } else {
+                MacBridge.run_app(url_c, ws_c, tok_c, core_pid.to_i32())
+            }
+        }
+
+        // Guarantee `edzet-core` is cleanly terminated before `edzet-blood` exits.
+        child.abort()
+
+        if cfg.headless_smoke {
+            if exit_code == 0i32 {
+                let _ = try {
+                    std.sys.Stdio.write_out("edzet-blood headless smoke OK: url=${hs.url} shellWs=${hs.shell_ws} corePid=${core_pid}\n")?
+                }
+                return 0u8
+            } else {
+                write_err("headless smoke check failed (code=${exit_code})")
+                return 1u8
+            }
+        }
+
+        if exit_code == 0i32 { 0u8 } else { 1u8 }
+    }
+}
+
+test "parse_cli_args handles flags and overrides" {
+    let args1 = ["--headless-smoke", "--core-bin", "/tmp/edzet-core", "--safe-mode"]
+    let cfg1 = parse_cli_args(args1)?
+    assert(cfg1.headless_smoke)
+    assert(cfg1.safe_mode)
+    assert(cfg1.core_bin == .Some("/tmp/edzet-core"))
+
+    let args2 = ["--core-bin=/opt/edzet-core", "-psn_0_12345"]
+    let cfg2 = parse_cli_args(args2)?
+    assert(!cfg2.headless_smoke)
+    assert(cfg2.core_bin == .Some("/opt/edzet-core"))
+
+    let bad_args = ["--unknown-flag"]
+    let bad_ok = try { let _ = parse_cli_args(bad_args)?; true } catch { _ => false }
+    assert(!bad_ok)
+}
+
+test "resolve_core_bin_candidates orders bundle and fallback paths" {
+    let list = resolve_core_bin_candidates(
+        .Some("/cli/edzet-core"),
+        .Some("/env/edzet-core"),
+        "/Applications/Edzet Blood.app/Contents/MacOS/Edzet Blood",
+    )
+    assert(list.len() == 5u64)
+    assert(list[0] == "/cli/edzet-core")
+    assert(list[1] == "/env/edzet-core")
+    assert(list[2] == "/Applications/Edzet Blood.app/Contents/Resources/bin/edzet-core")
+    assert(list[3] == "/Applications/Edzet Blood.app/Contents/MacOS/edzet-core")
+    assert(list[4] == "build/bin/edzet-core")
+}
+
+test "build_core_env sets Blood defaults without overwriting explicit overrides" {
+    let base = ["PATH=/usr/bin", "EDZET_OAUTH_SCHEME=custom-scheme"]
+    let env = build_core_env(base, .Some("/Users/tester"), .None)
+    assert(env.contains("PATH=/usr/bin"))
+    assert(env.contains("EDZET_OAUTH_SCHEME=custom-scheme"))
+    assert(env.contains("EDZET_KEYCHAIN_SERVICE=com.edzet.blood.plugins"))
+    assert(env.contains("EDZET_DATA_DIR=/Users/tester/Library/Application Support/Edzet Blood"))
+}

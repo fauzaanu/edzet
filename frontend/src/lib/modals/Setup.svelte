@@ -1,6 +1,6 @@
 <script lang="ts">
   import { Check, ChevronLeft, Copy, RefreshCw } from '@lucide/svelte'
-  import { Clipboard } from '@wailsio/runtime'
+  import { Clipboard } from '../core/runtime'
   import { onMount, tick } from 'svelte'
   import { t } from '../i18n.svelte'
   import { localProviders, providers, type HarnessId } from '../ai/providers'

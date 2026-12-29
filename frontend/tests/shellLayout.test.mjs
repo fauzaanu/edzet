@@ -20,7 +20,7 @@ test('Projects owns workspace tools and the canvas starts at the window top', ()
   assert.match(css, /\.masthead \{[^}]*block-size: var\(--h-workspace-header\);/)
   // The fallback row appears only when Projects is hidden.
   assert.equal(app.match(/<Masthead /g).length, 1)
-  assert.match(app, /<div class="canvas-column">\s*\{#if !layout.visible\('files'\)\}\{@render workspaceTools\(\)\}\{\/if\}\s*<div class="canvas-stage" style:--overlay-chat-inset=[^>]+>/)
+  assert.match(app, /<div class="canvas-column"[^>]*>\s*\{#if !layout.visible\('files'\)\}\{@render workspaceTools\(\)\}\{\/if\}\s*<div class="canvas-stage" style:--overlay-chat-inset=[^>]+>/)
   assert.match(app, /<\/DockPanel>\s*\{#if item.id === 'files'\}\{@render workspaceTools\(\)\}/)
   assert.match(app, /\{#if rightPanel\?\.id === 'files'\}\{@render workspaceTools\(\)\}/)
   assert.match(app, /let toolsExpanded = \$state\(false\)/)

@@ -14,17 +14,16 @@ before(async () => {
     logLevel: 'silent',
     cacheDir: fileURLToPath(new URL('../node_modules/.vite-chart-map', import.meta.url)),
     server: { middlewareMode: true, hmr: false, ws: false, watch: null },
-    ssr: { noExternal: ['@wailsio/runtime'] },
     plugins: [
       {
-        name: 'stub-wails-runtime',
+        name: 'stub-edzet-runtime',
         enforce: 'pre',
         resolveId(id) {
-          if (id === '@wailsio/runtime') return '\0wails-runtime'
+          if (/(?:^|\/)core\/runtime(?:\.[jt]s)?$/.test(id)) return '\0edzet-runtime'
         },
         load(id) {
-          if (id === '\0wails-runtime') {
-            return 'export const Call = {}; export class CancellablePromise extends Promise {}'
+          if (id === '\0edzet-runtime') {
+            return 'export class RuntimeError extends Error {}; export const Call = { ByName: async () => [], RuntimeError }; export class CancellablePromise extends Promise { cancel() {} }; export const Events = { On: () => () => undefined, Once: () => () => undefined, Off: () => undefined, Emit: async () => false }; export const Browser = { OpenURL: async () => undefined }; export const Clipboard = { SetText: async () => true, Text: async () => "" }; export const isDesktopRuntime = () => false'
           }
         },
       },

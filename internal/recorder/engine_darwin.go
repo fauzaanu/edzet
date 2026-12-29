@@ -171,6 +171,9 @@ func (e *darwinEngine) StartCapture(_ context.Context, cfg CaptureConfig, callba
 		cCfg.microphone = 1
 	}
 	cCfg.windowHandle = C.uintptr_t(winHandle)
+	cCfg.targetWindowID = C.uint32_t(cfg.TargetWindowID)
+	cCfg.targetPID = C.int32_t(cfg.TargetPID)
+	cCfg.targetScaleFactor = C.double(cfg.TargetScaleFactor)
 
 	var cErr *C.char
 	handle := C.edzet_recorder_start_capture(&cCfg, &cErr)
@@ -423,4 +426,8 @@ func testInspectMP4(path string, sampleTimeSec float64) (testMP4Inspection, erro
 		CenterRGBA:  [4]uint8{uint8(center[0]), uint8(center[1]), uint8(center[2]), uint8(center[3])},
 		CornerRGBA:  [4]uint8{uint8(corner[0]), uint8(corner[1]), uint8(corner[2]), uint8(corner[3])},
 	}, nil
+}
+
+func testFirstShareableWindowID() uint32 {
+	return uint32(C.edzet_recorder_test_first_shareable_window_id())
 }

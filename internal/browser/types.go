@@ -1,7 +1,7 @@
-// Package browser implements Edzet's built-in Browser domain: on-demand native
-// Chromium (CEF) runtime installation, persistent session storage, built-in ad
+// Package browser implements Edzet's built-in Browser domain backed by
+// Electron's embedded Chromium runtime: persistent session storage, built-in ad
 // blocking, always-on Shadow DOM page annotations, strict URL/origin
-// confinement, ref-epoch tracking, and tab lifecycle orchestration.
+// confinement, ref-epoch tracking, diagnostics, and tab lifecycle orchestration.
 package browser
 
 import (
@@ -9,32 +9,23 @@ import (
 	"edzet/internal/model"
 )
 
-// Event names emitted to the frontend over Wails events. Payloads carry only
-// metadata, annotation events, and progress—never cookies, credentials, or
-// full page text.
+// Event names emitted to the frontend. Payloads carry only metadata,
+// diagnostics, and annotation events—never cookies, credentials, or full page
+// text.
 const (
-	ChangedEventName        = "browser:changed"
-	EngineProgressEventName = "browser:engine-progress"
-	AnnotationEventName     = "browser:annotation"
-	EnginesEventName        = "browser:engines"
-	DiagnosticEventName     = "browser:diagnostics"
-	SwitchRequestEventName  = "browser:switch_request"
+	ChangedEventName    = "browser:changed"
+	AnnotationEventName = "browser:annotation"
+	DiagnosticEventName = "browser:diagnostics"
 )
 
-// Browser-specific structured error codes built on model.ErrorCode so Wails and
-// MCP adapters surface consistent machine-readable errors.
+// Browser-specific structured error codes built on model.ErrorCode so desktop
+// RPC and MCP adapters surface consistent machine-readable errors.
 const (
 	ErrAIDisabled         model.ErrorCode = "ai_disabled"
 	ErrEngineNotInstalled model.ErrorCode = "engine_not_installed"
 	ErrPluginDisabled     model.ErrorCode = "plugin_disabled"
 	ErrURLBlocked         model.ErrorCode = "url_blocked"
-	ErrPolicyDenied       model.ErrorCode = "policy_denied"
-	ErrDirtyForm          model.ErrorCode = "dirty_form"
-	ErrSwitchLoop         model.ErrorCode = "switch_loop"
-	ErrApprovalRequired   model.ErrorCode = "approval_required"
-	ErrApprovalDenied     model.ErrorCode = "approval_denied"
 	ErrEngineUnsupported  model.ErrorCode = "engine_unsupported"
-	ErrEngineUnavailable  model.ErrorCode = "engine_unavailable"
 )
 
 // NewError creates a structured Edzet error carrying a stable code.
@@ -45,33 +36,17 @@ func NewError(code model.ErrorCode, message string) *model.Error {
 	}
 }
 
-// EngineState describes the lifecycle state of the on-demand browser engine.
+// EngineState describes the lifecycle state of the embedded browser engine.
 type EngineState string
 
 const (
 	EngineStateNotInstalled EngineState = "not_installed"
-	EngineStateDownloading  EngineState = "downloading"
-	EngineStateVerifying    EngineState = "verifying"
-	EngineStateExtracting   EngineState = "extracting"
 	EngineStateReady        EngineState = "ready"
 	EngineStateRunning      EngineState = "running"
 	EngineStateError        EngineState = "error"
 )
 
-// EngineProgress is emitted as browser:engine-progress while installing or
-// updating the on-demand Chromium runtime.
-type EngineProgress struct {
-	Stage           EngineState `json:"stage"`
-	Version         string      `json:"version,omitempty"`
-	DownloadedBytes int64       `json:"downloadedBytes"`
-	TotalBytes      int64       `json:"totalBytes"`
-	Percent         int         `json:"percent"`
-	Message         string      `json:"message,omitempty"`
-	Error           string      `json:"error,omitempty"`
-}
-
-// DiskUsage reports disk consumption separately for the browser runtime binary
-// and persistent user profiles.
+// DiskUsage reports disk consumption for browser user profiles.
 type DiskUsage struct {
 	EngineBytes   int64 `json:"engineBytes"`
 	ProfilesBytes int64 `json:"profilesBytes"`
@@ -80,33 +55,17 @@ type DiskUsage struct {
 
 // EngineStatus describes the current state and footprint of the browser engine.
 type EngineStatus struct {
-	State           EngineState    `json:"state"`
-	Installed       bool           `json:"installed"`
-	Version         string         `json:"version,omitempty"`
-	ChromiumVersion string         `json:"chromiumVersion,omitempty"`
-	Platform        string         `json:"platform"`
-	InstallDir      string         `json:"installDir,omitempty"`
-	Progress        EngineProgress `json:"progress"`
-	EngineBytes     int64          `json:"engineBytes"`
-	ProfilesBytes   int64          `json:"profilesBytes"`
-	Error           string         `json:"error,omitempty"`
-	PluginEnabled   bool           `json:"pluginEnabled"`
-}
-
-// RuntimeManifest identifies a system runtime or a pinned CEF archive.
-type RuntimeManifest struct {
-	SystemManaged       bool     `json:"systemManaged,omitempty"`
-	Platform            string   `json:"platform"`
-	CEFVersion          string   `json:"cefVersion"`
-	ChromiumVersion     string   `json:"chromiumVersion"`
-	ReleaseTag          string   `json:"releaseTag"`
-	ArchiveName         string   `json:"archiveName"`
-	Size                int64    `json:"size"`
-	SHA256              string   `json:"sha256"`
-	DownloadURL         string   `json:"downloadUrl"`
-	BinaryRelPath       string   `json:"binaryRelPath"`
-	HelperRelPath       string   `json:"helperRelPath"`
-	ExtraHelperRelPaths []string `json:"extraHelperRelPaths,omitempty"`
+	State           EngineState `json:"state"`
+	Installed       bool        `json:"installed"`
+	Ready           bool        `json:"ready"`
+	SystemManaged   bool        `json:"systemManaged"`
+	Version         string      `json:"version,omitempty"`
+	ChromiumVersion string      `json:"chromiumVersion,omitempty"`
+	Platform        string      `json:"platform"`
+	EngineBytes     int64       `json:"engineBytes"`
+	ProfilesBytes   int64       `json:"profilesBytes"`
+	Error           string      `json:"error,omitempty"`
+	PluginEnabled   bool        `json:"pluginEnabled"`
 }
 
 // DefaultProfileID is the internal directory name under
@@ -214,12 +173,10 @@ type TabState struct {
 	Bounds        *ViewportRect   `json:"bounds,omitempty"`
 	Active        bool            `json:"active"`
 	Visible       bool            `json:"visible"`
-	ParentTabID             string                   `json:"parentTabId,omitempty"`
-	Epoch                   uint64                   `json:"epoch"`
-	Engine                  EngineID                 `json:"engine"`
-	EngineGeneration        uint64                   `json:"engineGeneration"`
-	CompatibilitySuggestion *CompatibilitySuggestion `json:"compatibilitySuggestion,omitempty"`
-	Dialog                  *DialogState             `json:"dialog,omitempty"`
+	ParentTabID   string          `json:"parentTabId,omitempty"`
+	Epoch         uint64          `json:"epoch"`
+	Engine        EngineID        `json:"engine"`
+	Dialog        *DialogState    `json:"dialog,omitempty"`
 	BlockedCount  int             `json:"blockedCount"`
 	AdBlockPaused bool            `json:"adBlockPaused"`
 	AdBlockHost   string          `json:"adBlockHost,omitempty"`
@@ -335,18 +292,15 @@ type FindResult struct {
 
 // BrowserSettings stores user-configurable defaults for the Browser plugin.
 type BrowserSettings struct {
-	AllowAIAccess           bool                `json:"allowAIAccess"`
-	SearchEngine            SearchEngine        `json:"searchEngine"`
-	CustomSearchURL         string              `json:"customSearchUrl,omitempty"`
-	DefaultZoom             float64             `json:"defaultZoom"`
-	DefaultAppearance       Appearance          `json:"defaultAppearance"`
-	DefaultViewport         ViewportSetting     `json:"defaultViewport"`
-	AdBlockEnabled          bool                `json:"adBlockEnabled"`
-	AdBlockAllowlist        []string            `json:"adBlockAllowlist"`
-	HideAnnotationPins      bool                `json:"hideAnnotationPins"`
-	DefaultEngine           EngineID            `json:"defaultEngine"`
-	AgentEngineSwitchPolicy AgentSwitchPolicy   `json:"agentEngineSwitchPolicy"`
-	SiteEnginePreferences   map[string]EngineID `json:"siteEnginePreferences"`
+	AllowAIAccess      bool            `json:"allowAIAccess"`
+	SearchEngine       SearchEngine    `json:"searchEngine"`
+	CustomSearchURL    string          `json:"customSearchUrl,omitempty"`
+	DefaultZoom        float64         `json:"defaultZoom"`
+	DefaultAppearance  Appearance      `json:"defaultAppearance"`
+	DefaultViewport    ViewportSetting `json:"defaultViewport"`
+	AdBlockEnabled     bool            `json:"adBlockEnabled"`
+	AdBlockAllowlist   []string        `json:"adBlockAllowlist"`
+	HideAnnotationPins bool            `json:"hideAnnotationPins"`
 }
 
 // Cookie represents a browser cookie fetched via CDP for authenticated
@@ -381,22 +335,20 @@ type DownloadResult struct {
 	Markdown  string `json:"markdown"`
 }
 
-// ChangedEvent is emitted as browser:changed whenever tab, ad-block, engine,
-// plugin, download, or settings state changes. It never carries page content,
-// cookies, or tokens.
+// ChangedEvent is emitted as browser:changed whenever tab, ad-block, plugin,
+// download, or settings state changes. It never carries page content, cookies,
+// or tokens.
 type ChangedEvent struct {
-	AgentBackground bool        `json:"agentBackground,omitempty"`
-	AgentProjectID  string      `json:"agentProjectId,omitempty"`
-	Operation       string      `json:"operation"`
-	TabID           string      `json:"tabId,omitempty"`
-	Epoch           uint64      `json:"epoch,omitempty"`
-	Engine          EngineID    `json:"engine,omitempty"`
-	RequestID       string      `json:"requestId,omitempty"`
-	EngineState     EngineState `json:"engineState,omitempty"`
-	PluginEnabled   *bool       `json:"pluginEnabled,omitempty"`
-	Filename        string      `json:"filename,omitempty"`
-	VaultPath       string      `json:"vaultPath,omitempty"`
-	SizeBytes       int64       `json:"sizeBytes,omitempty"`
+	AgentBackground bool     `json:"agentBackground,omitempty"`
+	AgentProjectID  string   `json:"agentProjectId,omitempty"`
+	Operation       string   `json:"operation"`
+	TabID           string   `json:"tabId,omitempty"`
+	Epoch           uint64   `json:"epoch,omitempty"`
+	Engine          EngineID `json:"engine,omitempty"`
+	PluginEnabled   *bool    `json:"pluginEnabled,omitempty"`
+	Filename        string   `json:"filename,omitempty"`
+	VaultPath       string   `json:"vaultPath,omitempty"`
+	SizeBytes       int64    `json:"sizeBytes,omitempty"`
 }
 
 const (

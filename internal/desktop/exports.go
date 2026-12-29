@@ -44,6 +44,7 @@ type ExportService struct {
 	chooseDir         app.DirDialog
 	openFile          app.OpenFileDialog
 	emitMergeProgress func(MailMergeProgress)
+	printHTML         func(context.Context, string) error
 	mu                sync.RWMutex
 	exported          map[string]struct{}
 }
@@ -70,6 +71,16 @@ func AttachExportMailMerge(s *ExportService, chooseDir app.DirDialog, openFile a
 	s.chooseDir = chooseDir
 	s.openFile = openFile
 	s.emitMergeProgress = emitProgress
+}
+
+// AttachExportPrinter wires an optional HTML print handler (such as Electron's
+// ShellBridge print.html RPC) used by PrintDocument instead of the in-process
+// macOS WebKit print sheet.
+func AttachExportPrinter(s *ExportService, printHTML func(context.Context, string) error) {
+	if s == nil {
+		return
+	}
+	s.printHTML = printHTML
 }
 
 func (s *ExportService) ExportDocument(ctx context.Context, request model.ExportRequest) (model.ExportResult, error) {
@@ -249,6 +260,20 @@ func (s *ExportService) PreviewHTML(ctx context.Context, documentID string, over
 func (s *ExportService) PrintDocument(ctx context.Context, documentID string) (bool, error) {
 	if err := s.check(ctx); err != nil {
 		return false, err
+	}
+	if s.printHTML != nil {
+		emptyCSS := ""
+		rendered, err := s.exports.ExportStyledWithDialog(ctx, model.ExportRequest{
+			DocumentID: documentID,
+			Format:     model.ExportHTML,
+		}, nil, &emptyCSS)
+		if err != nil {
+			return false, err
+		}
+		if err := s.printHTML(ctx, rendered.Content); err != nil {
+			return false, err
+		}
+		return true, nil
 	}
 	return s.exports.PrintDocument(ctx, documentID)
 }

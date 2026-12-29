@@ -14,17 +14,19 @@ Object.defineProperty(globalThis, 'localStorage', {
   configurable: true,
   value: { getItem: () => null, setItem: () => undefined, removeItem: () => undefined },
 })
-const stubWailsPlugin = {
-  name: 'stub-wails-runtime',
+const stubRuntimePlugin = {
+  name: 'stub-edzet-runtime',
   enforce: 'pre',
-  resolveId(id) { if (id === '@wailsio/runtime') return '\0wails-runtime' },
+  resolveId(id) { if (/(?:^|\/)core\/runtime(?:\.[jt]s)?$/.test(id)) return '\0edzet-runtime' },
   load(id) {
-    if (id === '\0wails-runtime') return `
-      export const Call = { ByID: async () => [] }
-      export const Create = new Proxy({}, { get: () => () => value => value })
-      export class CancellablePromise extends Promise {}
+    if (id === '\0edzet-runtime') return `
+      export class RuntimeError extends Error {}
+      export const Call = { ByName: async () => [], RuntimeError }
+      export class CancellablePromise extends Promise { cancel() {} }
       export const Browser = { OpenURL: async () => undefined }
-      export const Events = { On: () => () => undefined }`
+      export const Clipboard = { SetText: async () => true, Text: async () => '' }
+      export const Events = { On: () => () => undefined, Once: () => () => undefined, Off: () => undefined, Emit: async () => false }
+      export const isDesktopRuntime = () => false`
   },
 }
 
@@ -34,8 +36,7 @@ before(async () => {
     cacheDir: fileURLToPath(new URL('../node_modules/.vite-markdown', import.meta.url)),
     root, configFile: false, appType: 'custom', logLevel: 'silent',
     server: { middlewareMode: true, hmr: false, ws: false, watch: null },
-    ssr: { noExternal: ['@wailsio/runtime'] },
-    plugins: [stubWailsPlugin, svelte()],
+    plugins: [stubRuntimePlugin, svelte()],
     optimizeDeps: { noDiscovery: true },
   })
   markdown = await server.ssrLoadModule('/src/lib/markdown.ts')

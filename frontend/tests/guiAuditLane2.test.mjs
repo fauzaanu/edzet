@@ -11,36 +11,18 @@ const root = fileURLToPath(new URL('..', import.meta.url))
 const read = rel => readFileSync(new URL(rel, import.meta.url), 'utf8')
 
 const calls = []
-const byNameCalls = []
 const methodHandlers = new Map()
-const byNameHandlers = new Map()
 const listeners = new Map()
 
-// Map Wails ByID numbers from the generated desktop bindings so calls route by name.
-const bindingIds = new Map()
-for (const file of ['aiservice.ts', 'skillsservice.ts', 'chatservice.ts', 'workspaceservice.ts']) {
-  const src = read(`../bindings/edzet/internal/desktop/${file}`)
-  for (const [, method, id] of src.matchAll(/export function (\w+)\([^]*?\$Call\.ByID\((\d+)/g)) {
-    bindingIds.set(Number(id), file.replace('.ts', '') + '.' + method)
-  }
-}
-
 globalThis.__lane2TestBridge = {
-  byID(id, ...args) {
-    const name = bindingIds.get(id) ?? `id:${id}`
+  byName(service, method, ...args) {
+    const name = service.toLowerCase() + '.' + method
     calls.push([name, ...args])
     const handler = methodHandlers.get(name)
-    if (!handler) return Promise.resolve(null)
-    try {
-      return Promise.resolve(handler(...args))
-    } catch (cause) {
-      return Promise.reject(cause)
+    if (!handler) {
+      if (method.startsWith('Refresh')) return Promise.reject(new ReferenceError(`unknown method: ${service}.${method}`))
+      return Promise.resolve(null)
     }
-  },
-  byName(methodName, ...args) {
-    byNameCalls.push([methodName, ...args])
-    const handler = byNameHandlers.get(methodName)
-    if (!handler) return Promise.reject(new ReferenceError(`unknown method: ${methodName}`))
     try {
       return Promise.resolve(handler(...args))
     } catch (cause) {
@@ -53,25 +35,26 @@ globalThis.__lane2TestBridge = {
   },
 }
 
-const stubWailsPlugin = {
-  name: 'stub-wails-lane2',
+const stubRuntimePlugin = {
+  name: 'stub-edzet-lane2',
   enforce: 'pre',
   resolveId(id) {
-    if (id === '@wailsio/runtime') return '\0wails-lane2'
+    if (/(?:^|\/)core\/runtime(?:\.[jt]s)?$/.test(id)) return '\0edzet-lane2'
   },
   load(id) {
-    if (id !== '\0wails-lane2') return
+    if (id !== '\0edzet-lane2') return
     return `
       const bridge = globalThis.__lane2TestBridge
+      export class RuntimeError extends Error {}
       export const Call = {
-        ByID: (...args) => bridge.byID(...args),
         ByName: (...args) => bridge.byName(...args),
+        RuntimeError,
       }
-      export const Create = new Proxy({}, { get: () => () => value => value })
-      export class CancellablePromise extends Promise {}
+      export class CancellablePromise extends Promise { cancel() {} }
       export const Browser = { OpenURL: async () => undefined }
-      export const Clipboard = { SetText: async () => undefined }
-      export const Events = { On: (name, cb) => bridge.on(name, cb) }
+      export const Clipboard = { SetText: async () => true, Text: async () => '' }
+      export const Events = { On: (name, cb) => bridge.on(name, cb), Once: (name, cb) => bridge.on(name, cb), Off: () => undefined, Emit: async () => false }
+      export const isDesktopRuntime = () => false
     `
   },
 }
@@ -102,8 +85,7 @@ before(async () => {
     appType: 'custom',
     logLevel: 'silent',
     server: { middlewareMode: true, hmr: false, ws: false, watch: null },
-    ssr: { noExternal: ['@wailsio/runtime'] },
-    plugins: [stubWailsPlugin, svelte({ compilerOptions: { runes: true } })],
+    plugins: [stubRuntimePlugin, svelte({ compilerOptions: { runes: true } })],
   })
   assistantMod = await server.ssrLoadModule('/src/lib/stores/assistant.svelte.ts')
   refreshMod = await server.ssrLoadModule('/src/lib/ai/refresh.ts')
@@ -121,9 +103,7 @@ after(async () => {
 
 function resetMocks() {
   calls.length = 0
-  byNameCalls.length = 0
   methodHandlers.clear()
-  byNameHandlers.clear()
 }
 
 // ---- Domain 1 #3: assistant.discover() must not cache [] on transient errors ----
@@ -161,14 +141,14 @@ test('Domain 2 #5 & Domain 6 #8: assistant.detect(true), discover(id, true), and
   delete assistant.models.codex
 
   methodHandlers.set('aiservice.ListHarnesses', () => [{ id: 'codex', label: 'Codex', available: false }])
-  byNameHandlers.set('edzet/internal/desktop.AIService.RefreshHarnesses', () => [
+  methodHandlers.set('aiservice.RefreshHarnesses', () => [
     { id: 'codex', label: 'Codex', available: true, image: true },
   ])
   methodHandlers.set('aiservice.ListModels', () => [{ id: 'stale-model', label: 'Stale' }])
-  byNameHandlers.set('edzet/internal/desktop.AIService.RefreshModels', harness => [
+  methodHandlers.set('aiservice.RefreshModels', harness => [
     { id: `${harness}-fresh`, label: 'Fresh Model' },
   ])
-  byNameHandlers.set('edzet/internal/desktop.AIService.RefreshUsage', () => [
+  methodHandlers.set('aiservice.RefreshUsage', () => [
     { harness: 'codex', label: 'Codex', available: true, plan: 'Plus', quota: [], checkedAt: '2026-12-29T00:00:00Z' },
   ])
 
@@ -178,7 +158,7 @@ test('Domain 2 #5 & Domain 6 #8: assistant.detect(true), discover(id, true), and
   // Forced detect calls RefreshHarnesses and picks up the newly installed CLI.
   await assistant.detect(true)
   assert.equal(assistant.available('codex'), true)
-  assert.ok(byNameCalls.some(c => c[0] === 'edzet/internal/desktop.AIService.RefreshHarnesses'))
+  assert.ok(calls.some(c => c[0] === 'aiservice.RefreshHarnesses'))
 
   // Cached discover uses ListModels; forced discover bypasses Go TTL via RefreshModels.
   await assistant.discover('codex', false)
@@ -186,16 +166,16 @@ test('Domain 2 #5 & Domain 6 #8: assistant.detect(true), discover(id, true), and
 
   await assistant.discover('codex', true)
   assert.equal(assistant.models.codex?.[0]?.id, 'codex-fresh')
-  assert.ok(byNameCalls.some(c => c[0] === 'edzet/internal/desktop.AIService.RefreshModels' && c[1] === 'codex'))
+  assert.ok(calls.some(c => c[0] === 'aiservice.RefreshModels' && c[1] === 'codex'))
 
   // refreshUsage invokes AIService.RefreshUsage.
   const usage = await refreshMod.refreshUsage()
   assert.equal(usage.length, 1)
   assert.equal(usage[0].harness, 'codex')
-  assert.ok(byNameCalls.some(c => c[0] === 'edzet/internal/desktop.AIService.RefreshUsage'))
+  assert.ok(calls.some(c => c[0] === 'aiservice.RefreshUsage'))
 
   // When RefreshUsage is absent (legacy stub), refreshUsage falls back cleanly to GetUsage.
-  byNameHandlers.delete('edzet/internal/desktop.AIService.RefreshUsage')
+  methodHandlers.delete('aiservice.RefreshUsage')
   methodHandlers.set('aiservice.GetUsage', () => [{ harness: 'claude', label: 'Claude', available: true, plan: 'Max', quota: [], checkedAt: '' }])
   const fallbackUsage = await refreshMod.refreshUsage()
   assert.equal(fallbackUsage[0]?.harness, 'claude')

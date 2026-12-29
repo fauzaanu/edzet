@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Events } from '@wailsio/runtime'
+  import { Events } from '../core/runtime'
   import { onMount } from 'svelte'
   import { workspace } from '../api/workspace'
   import { closeAppearance } from '../studioView'

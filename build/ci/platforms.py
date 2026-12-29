@@ -26,9 +26,9 @@ def matrix(paths=None, *, event_name=None, ref=None):
         if path == "build/ci/linux-packages.txt":
             selected.add("Linux arm64")
             continue
-        if path.startswith((".github/workflows/", "build/ci/")):
+        if path.startswith((".github/workflows/", "build/ci/", "electron/")):
             selected.update(RUNNERS)
-        if re.search(r"(^|[/_.-])(windows|webview2)([/_.-]|$)", path):
+        if re.search(r"(^|[/_.-])windows([/_.-]|$)", path):
             selected.add("Windows amd64")
         if re.search(r"(^|[/_.-])(linux|arm64|unix)([/_.-]|$)", path):
             selected.add("Linux arm64")

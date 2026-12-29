@@ -54,15 +54,7 @@ globalThis.FileReader = class {
 const startTimer = globalThis.setTimeout
 globalThis.setTimeout = (...args) => { const timer = startTimer(...args); timer.unref?.(); return timer }
 
-// ---- The desktop backend: generated bindings call these by method name. ----
-const methodNames = new Map()
-const bindings = root + 'bindings/edzet/internal/desktop/'
-for (const file of readdirSync(bindings)) {
-  const source = readFileSync(bindings + file, 'utf8')
-  for (const [, name, id] of source.matchAll(/export function (\w+)\([^]*?\$Call\.ByID\((\d+)/g)) {
-    methodNames.set(Number(id), file.replace('.ts', '') + '.' + name)
-  }
-}
+// ---- The desktop backend: generated bindings call these by service and method name. ----
 const backend = { registry: [], settings: {}, documents: new Map(), updates: [], saved: [], listeners: new Map(),
   toolSyncs: [], toolAnswers: [] }
 const handlers = {
@@ -85,10 +77,10 @@ const handlers = {
 }
 // A plugin's own calls arrive with its session token and are answered by the handlers above.
 const host = hostBridge(handlers)
-globalThis.__edzetCall = (id, sent) => {
+globalThis.__edzetCall = (service, method, sent) => {
   let name, args
   try {
-    [name, ...args] = host.resolve(methodNames.get(id), sent)
+    [name, ...args] = host.resolve(service.toLowerCase() + '.' + method, sent)
   } catch (cause) {
     return Promise.reject(cause)
   }
@@ -96,15 +88,20 @@ globalThis.__edzetCall = (id, sent) => {
   return Promise.resolve().then(() => handlers[name](...args))
 }
 globalThis.__edzetEvents = backend.listeners
-const wailsRuntime = `
-  export const Call = { ByID: (id, ...args) => globalThis.__edzetCall(id, args) }
-  export const Create = new Proxy({}, { get: () => () => value => value })
-  export class CancellablePromise extends Promise {}
+const runtimeStub = `
+  export class RuntimeError extends Error {}
+  export const Call = { ByName: (service, method, ...args) => globalThis.__edzetCall(service, method, args), RuntimeError }
+  export class CancellablePromise extends Promise { cancel() {} }
   export const Browser = { OpenURL: async () => undefined }
+  export const Clipboard = { SetText: async () => true, Text: async () => '' }
   export const Events = { On(name, listener) {
     globalThis.__edzetEvents.set(name, listener)
     return () => globalThis.__edzetEvents.delete(name)
-  } }
+  }, Once(name, listener) {
+    globalThis.__edzetEvents.set(name, listener)
+    return () => globalThis.__edzetEvents.delete(name)
+  }, Off(name) { globalThis.__edzetEvents.delete(name) }, Emit: async () => false }
+  export const isDesktopRuntime = () => false
 `
 
 // ---- Plugin packages, served where the desktop app serves /edzet-plugins/. ----
@@ -115,11 +112,11 @@ const servePlugins = {
   name: 'edzet-test-plugins',
   enforce: 'pre',
   resolveId(id) {
-    if (id === '@wailsio/runtime') return '\0wails-runtime'
+    if (/(?:^|\/)core\/runtime(?:\.[jt]s)?$/.test(id)) return '\0edzet-runtime'
     if (id.startsWith('/edzet-plugins/')) return '\0' + id
   },
   load(id) {
-    if (id === '\0wails-runtime') return wailsRuntime
+    if (id === '\0edzet-runtime') return runtimeStub
     if (!id.startsWith('\0/edzet-plugins/')) return
     const [, pluginId, file] = /^\0\/edzet-plugins\/([^/]+)\/([^?]+)/.exec(id)
     imported.push(id.slice(1))
@@ -183,8 +180,6 @@ const take = () => globalThis.__log.splice(0)
 before(async () => {
   server = await createServer({ cacheDir: fileURLToPath(new URL('../node_modules/.vite-runtime', import.meta.url)), root, configFile: false, logLevel: 'silent', appType: 'custom',
     server: { middlewareMode: true, hmr: false, ws: false, watch: null }, optimizeDeps: { noDiscovery: true },
-    // Without this the real desktop runtime is loaded from node_modules instead of the stub below.
-    ssr: { noExternal: ['@wailsio/runtime'] },
     plugins: [servePlugins, svelte()] })
   ;({ plugins } = await server.ssrLoadModule('/src/lib/plugins/runtime.svelte.ts'))
   ;({ hooks } = await server.ssrLoadModule('/src/lib/plugins/core.svelte.ts'))

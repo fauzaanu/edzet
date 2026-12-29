@@ -61,7 +61,7 @@ func (m *Manager) MigrateOpenRouterKey() {
 		return
 	}
 	// Read the backend itself: the store answers from its cache.
-	if saved, err := store.backend.Get(SecretService, secretAccount(openRouterPlugin, openRouterSecret)); err != nil || saved != key {
+	if saved, err := store.backend.Get(secretServiceName(), secretAccount(openRouterPlugin, openRouterSecret)); err != nil || saved != key {
 		_ = store.Delete(openRouterPlugin, openRouterSecret)
 		keep("the saved key did not read back")
 		return

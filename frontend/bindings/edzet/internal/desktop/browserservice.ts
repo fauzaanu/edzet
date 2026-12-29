@@ -9,7 +9,7 @@
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
-import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wailsio/runtime";
+import { Call as $Call, CancellablePromise as $CancellablePromise } from "../../../../src/lib/core/runtime.js";
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
@@ -23,21 +23,14 @@ import * as $models from "./models.js";
  * ActivateTab switches the active visible browser tab to tabID.
  */
 export function ActivateTab(tabID: string): $CancellablePromise<void> {
-    return $Call.ByID(458238233, tabID);
-}
-
-/**
- * CancelInstall cancels an active browser runtime download.
- */
-export function CancelInstall(): $CancellablePromise<void> {
-    return $Call.ByID(3739237740);
+    return $Call.ByName("BrowserService", "ActivateTab", tabID);
 }
 
 /**
  * CancelPinMode exits crosshair pin mode in tabID's page overlay.
  */
 export function CancelPinMode(tabID: string): $CancellablePromise<void> {
-    return $Call.ByID(3498539483, tabID);
+    return $Call.ByName("BrowserService", "CancelPinMode", tabID);
 }
 
 /**
@@ -47,7 +40,7 @@ export function CancelPinMode(tabID: string): $CancellablePromise<void> {
  * Never returns an error to the UI on timeout or unavailable CDP.
  */
 export function CaptureViewportPreview(tabID: string): $CancellablePromise<string> {
-    return $Call.ByID(2150547519, tabID);
+    return $Call.ByName("BrowserService", "CaptureViewportPreview", tabID);
 }
 
 /**
@@ -55,44 +48,28 @@ export function CaptureViewportPreview(tabID: string): $CancellablePromise<strin
  * persistent browser session.
  */
 export function ClearBrowsingData(): $CancellablePromise<void> {
-    return $Call.ByID(2296591309);
-}
-
-/**
- * ClearSiteEnginePreferences clears all remembered per-site engine choices.
- */
-export function ClearSiteEnginePreferences(): $CancellablePromise<void> {
-    return $Call.ByID(396034589);
+    return $Call.ByName("BrowserService", "ClearBrowsingData");
 }
 
 /**
  * CloseTab closes tabID.
  */
 export function CloseTab(tabID: string): $CancellablePromise<void> {
-    return $Call.ByID(3270660348, tabID);
+    return $Call.ByName("BrowserService", "CloseTab", tabID);
 }
 
 /**
  * CreateBrowserFile creates a new kind: browser .edzet workspace file in the vault.
  */
 export function CreateBrowserFile(req: $models.BrowserCreateFileRequest): $CancellablePromise<$models.BrowserFileDTO> {
-    return $Call.ByID(3248605435, req);
-}
-
-/**
- * DismissCompatibilitySuggestion dismisses the active compatibility suggestion
- * banner on tabID for this session and optionally remembers the current engine
- * for the tab's host.
- */
-export function DismissCompatibilitySuggestion(tabID: string, remember: boolean): $CancellablePromise<void> {
-    return $Call.ByID(1834403451, tabID, remember);
+    return $Call.ByName("BrowserService", "CreateBrowserFile", req);
 }
 
 /**
  * EnsureBrowserDocument reuses the selected browser or creates the first one.
  */
 export function EnsureBrowserDocument(projectID: string, preferredDocumentID: string): $CancellablePromise<$models.BrowserFileDTO> {
-    return $Call.ByID(3073130842, projectID, preferredDocumentID);
+    return $Call.ByName("BrowserService", "EnsureBrowserDocument", projectID, preferredDocumentID);
 }
 
 /**
@@ -100,21 +77,21 @@ export function EnsureBrowserDocument(projectID: string, preferredDocumentID: st
  * standalone kind: browser .edzet file in the same folder.
  */
 export function ExtractBrowserNode(docID: string, nodeID: string, title: string): $CancellablePromise<$models.BrowserFileDTO> {
-    return $Call.ByID(974527472, docID, nodeID, title);
+    return $Call.ByName("BrowserService", "ExtractBrowserNode", docID, nodeID, title);
 }
 
 /**
  * FindInPage searches for query within tabID.
  */
 export function FindInPage(tabID: string, query: string, options: $models.BrowserFindOptions): $CancellablePromise<$models.BrowserFindResult> {
-    return $Call.ByID(42820192, tabID, query, options);
+    return $Call.ByName("BrowserService", "FindInPage", tabID, query, options);
 }
 
 /**
  * FocusAnnotation scrolls to, pulses, and opens the popover for annotationID on tabID.
  */
 export function FocusAnnotation(tabID: string, annotationID: string): $CancellablePromise<void> {
-    return $Call.ByID(1430227884, tabID, annotationID);
+    return $Call.ByName("BrowserService", "FocusAnnotation", tabID, annotationID);
 }
 
 /**
@@ -122,7 +99,7 @@ export function FocusAnnotation(tabID: string, annotationID: string): $Cancellab
  * and blocked request count for tabID (or the active tab when tabID is empty).
  */
 export function GetAdBlockStatus(tabID: string): $CancellablePromise<$models.BrowserAdBlockStatus> {
-    return $Call.ByID(4276379671, tabID);
+    return $Call.ByName("BrowserService", "GetAdBlockStatus", tabID);
 }
 
 /**
@@ -130,7 +107,14 @@ export function GetAdBlockStatus(tabID: string): $CancellablePromise<$models.Bro
  * settings metadata, Trail tree nodes, and Annotations.
  */
 export function GetBrowserFile(docID: string): $CancellablePromise<$models.BrowserFileDTO> {
-    return $Call.ByID(2896863133, docID);
+    return $Call.ByName("BrowserService", "GetBrowserFile", docID);
+}
+
+/**
+ * GetDefaultBrowserStatus reports whether Edzet Electron is currently the OS default browser.
+ */
+export function GetDefaultBrowserStatus(): $CancellablePromise<$models.DefaultBrowserStatus> {
+    return $Call.ByName("BrowserService", "GetDefaultBrowserStatus");
 }
 
 /**
@@ -138,14 +122,14 @@ export function GetBrowserFile(docID: string): $CancellablePromise<$models.Brows
  * AI access preferences.
  */
 export function GetSettings(): $CancellablePromise<$models.BrowserSettings> {
-    return $Call.ByID(1181914484);
+    return $Call.ByName("BrowserService", "GetSettings");
 }
 
 /**
  * GetStatus returns the current on-demand browser engine status and disk usage.
  */
 export function GetStatus(): $CancellablePromise<$models.BrowserEngineStatus> {
-    return $Call.ByID(1810937483);
+    return $Call.ByName("BrowserService", "GetStatus");
 }
 
 /**
@@ -154,74 +138,49 @@ export function GetStatus(): $CancellablePromise<$models.BrowserEngineStatus> {
  * active tab when tabID is empty).
  */
 export function GetTabDiagnostics(tabID: string): $CancellablePromise<$models.BrowserTabDiagnostics> {
-    return $Call.ByID(3495282340, tabID);
+    return $Call.ByName("BrowserService", "GetTabDiagnostics", tabID);
 }
 
 /**
  * GoBack navigates tabID backward in history.
  */
 export function GoBack(tabID: string): $CancellablePromise<void> {
-    return $Call.ByID(3031964114, tabID);
+    return $Call.ByName("BrowserService", "GoBack", tabID);
 }
 
 /**
  * GoForward navigates tabID forward in history.
  */
 export function GoForward(tabID: string): $CancellablePromise<void> {
-    return $Call.ByID(2972080330, tabID);
-}
-
-/**
- * InstallEngine downloads, SHA-256 verifies, and installs the pinned Chromium
- * runtime on demand.
- */
-export function InstallEngine(): $CancellablePromise<$models.BrowserEngineStatus> {
-    return $Call.ByID(155490052);
-}
-
-/**
- * ListEngines returns platform-supported browser engines, their installation
- * and runtime readiness, capabilities, limitations, default engine, switch
- * policy, and remembered site preferences.
- */
-export function ListEngines(): $CancellablePromise<$models.BrowserEnginesStatus> {
-    return $Call.ByID(2579276046);
+    return $Call.ByName("BrowserService", "GoForward", tabID);
 }
 
 /**
  * ListTabs returns all open tabs and the active tab ID.
  */
 export function ListTabs(): $CancellablePromise<$models.BrowserTabList> {
-    return $Call.ByID(737821367);
+    return $Call.ByName("BrowserService", "ListTabs");
 }
 
 /**
  * Navigate resolves address-bar input (URL or search query) and navigates tabID.
  */
 export function Navigate(tabID: string, input: string): $CancellablePromise<$models.BrowserTab> {
-    return $Call.ByID(2090728028, tabID, input);
+    return $Call.ByName("BrowserService", "Navigate", tabID, input);
 }
 
 /**
  * OpenTab opens a new browser tab.
  */
 export function OpenTab(options: $models.BrowserOpenTabOptions): $CancellablePromise<$models.BrowserTab> {
-    return $Call.ByID(3493314698, options);
+    return $Call.ByName("BrowserService", "OpenTab", options);
 }
 
 /**
  * Reload reloads tabID, bypassing cache when ignoreCache is true.
  */
 export function Reload(tabID: string, ignoreCache: boolean): $CancellablePromise<void> {
-    return $Call.ByID(3068925126, tabID, ignoreCache);
-}
-
-/**
- * RespondEngineSwitchRequest delivers the user's approval decision for a
- * pending Ask-first AI engine switch request.
- */
-export function RespondEngineSwitchRequest(requestID: string, allow: boolean, remember: boolean): $CancellablePromise<void> {
-    return $Call.ByID(1028200747, requestID, allow, remember);
+    return $Call.ByName("BrowserService", "Reload", tabID, ignoreCache);
 }
 
 /**
@@ -229,7 +188,7 @@ export function RespondEngineSwitchRequest(requestID: string, allow: boolean, re
  * Annotations for a kind: browser .edzet file at the expected version.
  */
 export function SaveBrowserFile(docID: string, payload: $models.BrowserFileSavePayload): $CancellablePromise<$models.BrowserFileDTO> {
-    return $Call.ByID(4038124664, docID, payload);
+    return $Call.ByName("BrowserService", "SaveBrowserFile", docID, payload);
 }
 
 /**
@@ -239,7 +198,7 @@ export function SaveBrowserFile(docID: string, payload: $models.BrowserFileSaveP
  * returns the saved asset path and measured dimensions.
  */
 export function SaveTabScreenshotToVault(tabID: string, opts: $models.BrowserScreenshotOptions): $CancellablePromise<$models.BrowserSavedScreenshot> {
-    return $Call.ByID(3326283288, tabID, opts);
+    return $Call.ByName("BrowserService", "SaveTabScreenshotToVault", tabID, opts);
 }
 
 /**
@@ -250,109 +209,98 @@ export function SaveTabScreenshotToVault(tabID: string, opts: $models.BrowserScr
  * browser engine or active vault is not ready so offline/headless callers stay resilient.
  */
 export function SaveTabSnapshotToVault(tabID: string): $CancellablePromise<string> {
-    return $Call.ByID(1503694188, tabID);
+    return $Call.ByName("BrowserService", "SaveTabSnapshotToVault", tabID);
 }
 
 /**
  * SetAdBlockEnabled toggles the built-in ad blocker globally and persists the setting.
  */
 export function SetAdBlockEnabled(enabled: boolean): $CancellablePromise<$models.BrowserAdBlockStatus> {
-    return $Call.ByID(2071046674, enabled);
+    return $Call.ByName("BrowserService", "SetAdBlockEnabled", enabled);
 }
 
 /**
  * SetAppearance updates preferred color-scheme emulation for tabID.
  */
 export function SetAppearance(tabID: string, appearance: string): $CancellablePromise<void> {
-    return $Call.ByID(4228912623, tabID, appearance);
+    return $Call.ByName("BrowserService", "SetAppearance", tabID, appearance);
+}
+
+/**
+ * SetAsDefaultBrowser requests the OS to set Edzet Electron as the default web browser.
+ */
+export function SetAsDefaultBrowser(): $CancellablePromise<$models.SetDefaultBrowserResult> {
+    return $Call.ByName("BrowserService", "SetAsDefaultBrowser");
 }
 
 /**
  * SetMuted mutes or unmutes tabID.
  */
 export function SetMuted(tabID: string, muted: boolean): $CancellablePromise<void> {
-    return $Call.ByID(3103737216, tabID, muted);
+    return $Call.ByName("BrowserService", "SetMuted", tabID, muted);
 }
 
 /**
  * SetPinsVisible toggles annotation pin visibility (quiet view) on tabID.
  */
 export function SetPinsVisible(tabID: string, visible: boolean): $CancellablePromise<void> {
-    return $Call.ByID(3973040593, tabID, visible);
-}
-
-/**
- * SetSiteEnginePreference saves or removes (when engine is empty) a remembered
- * per-host browser engine preference.
- */
-export function SetSiteEnginePreference(host: string, engine: string): $CancellablePromise<void> {
-    return $Call.ByID(2612073657, host, engine);
+    return $Call.ByName("BrowserService", "SetPinsVisible", tabID, visible);
 }
 
 /**
  * SetViewport applies a named viewport preset to tabID.
  */
 export function SetViewport(tabID: string, preset: string): $CancellablePromise<void> {
-    return $Call.ByID(1729985203, tabID, preset);
+    return $Call.ByName("BrowserService", "SetViewport", tabID, preset);
 }
 
 /**
  * SetViewportVisible controls the native browser view across tab changes.
  */
 export function SetViewportVisible(visible: boolean): $CancellablePromise<void> {
-    return $Call.ByID(2698226135, visible);
+    return $Call.ByName("BrowserService", "SetViewportVisible", visible);
 }
 
 /**
  * SetZoom updates the zoom factor of tabID.
  */
 export function SetZoom(tabID: string, zoomFactor: number): $CancellablePromise<void> {
-    return $Call.ByID(735041506, tabID, zoomFactor);
+    return $Call.ByName("BrowserService", "SetZoom", tabID, zoomFactor);
 }
 
 /**
  * StartPinMode activates one-shot crosshair pin mode in tabID's page overlay.
  */
 export function StartPinMode(tabID: string, repinAnnotationID: string): $CancellablePromise<void> {
-    return $Call.ByID(3934336855, tabID, repinAnnotationID);
+    return $Call.ByName("BrowserService", "StartPinMode", tabID, repinAnnotationID);
 }
 
 /**
  * Stop halts an active page load in tabID.
  */
 export function Stop(tabID: string): $CancellablePromise<void> {
-    return $Call.ByID(3149675543, tabID);
+    return $Call.ByName("BrowserService", "Stop", tabID);
 }
 
 /**
  * StopFindInPage clears an active in-page search on tabID.
  */
 export function StopFindInPage(tabID: string): $CancellablePromise<void> {
-    return $Call.ByID(3428345576, tabID);
-}
-
-/**
- * SwitchTabEngine switches tabID to target engine while preserving tab identity
- * and settings. When unsaved form input is detected and opts.Force is false,
- * returns a result with NeedsConfirmation=true and nil error so the UI can
- * prompt the user.
- */
-export function SwitchTabEngine(tabID: string, engine: string, opts: $models.BrowserSwitchEngineOptions): $CancellablePromise<$models.BrowserSwitchEngineResult> {
-    return $Call.ByID(3782165012, tabID, engine, opts);
+    return $Call.ByName("BrowserService", "StopFindInPage", tabID);
 }
 
 /**
  * SyncAnnotations reconciles the Shadow DOM annotation overlay for tabID.
  */
 export function SyncAnnotations(tabID: string, anns: annotations$0.OverlayAnnotation[] | null, visible: boolean, activeNodeID: string): $CancellablePromise<void> {
-    return $Call.ByID(1948944138, tabID, anns, visible, activeNodeID);
+    return $Call.ByName("BrowserService", "SyncAnnotations", tabID, anns, visible, activeNodeID);
 }
 
 /**
  * SyncBounds updates the native browser child-view bounds for the active tab.
  */
 export function SyncBounds(rect: $models.BrowserViewportRect): $CancellablePromise<void> {
-    return $Call.ByID(2078643369, rect);
+    return $Call.ByName("BrowserService", "SyncBounds", rect);
 }
 
 /**
@@ -360,34 +308,12 @@ export function SyncBounds(rect: $models.BrowserViewportRect): $CancellablePromi
  * updated allowlist, and returns the updated ad-blocker status.
  */
 export function ToggleAdBlockSite(hostOrURL: string): $CancellablePromise<$models.BrowserAdBlockStatus> {
-    return $Call.ByID(3465075048, hostOrURL);
-}
-
-/**
- * UninstallEngine stops active browser tabs, removes the runtime binaries, and
- * deletes stored session data only when deleteSessionData is true.
- */
-export function UninstallEngine(deleteSessionData: boolean): $CancellablePromise<$models.BrowserEngineStatus> {
-    return $Call.ByID(1597025213, deleteSessionData);
-}
-
-/**
- * UpdateEngine installs or updates the pinned browser runtime.
- */
-export function UpdateEngine(): $CancellablePromise<$models.BrowserEngineStatus> {
-    return $Call.ByID(2153243228);
+    return $Call.ByName("BrowserService", "ToggleAdBlockSite", hostOrURL);
 }
 
 /**
  * UpdateSettings applies a partial update to browser defaults and persists it.
  */
 export function UpdateSettings(patch: $models.BrowserSettingsPatch): $CancellablePromise<$models.BrowserSettings> {
-    return $Call.ByID(1325776427, patch);
-}
-
-/**
- * VerifyEngine validates the installed browser runtime manifest and binaries.
- */
-export function VerifyEngine(): $CancellablePromise<$models.BrowserVerifyResult> {
-    return $Call.ByID(2507735944);
+    return $Call.ByName("BrowserService", "UpdateSettings", patch);
 }

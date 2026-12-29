@@ -1,5 +1,3 @@
-//go:build (darwin && cgo) || windows || (linux && (cgo || purego))
-
 package main
 
 import (
@@ -27,12 +25,11 @@ import (
 	"edzet/internal/app"
 	"edzet/internal/browser"
 	"edzet/internal/browser/trail"
+	"edzet/internal/desktop/rpc"
 	"edzet/internal/model"
 	"edzet/internal/remote"
 	"edzet/internal/spreadsheets"
 	"edzet/internal/store"
-
-	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
 // TestAndroidRemote requires a dedicated emulator with the debug and test APKs
@@ -189,8 +186,8 @@ Island observations · 12 June`},
 		}
 		return json.Unmarshal(lines.Bytes(), reply)
 	}
-	var bus navigationBus
-	bus.EventProcessor = application.NewWailsEventProcessor(func(event *application.CustomEvent) {
+	var bus *navigationBus
+	bus = newNavigationBus(func(event rpc.Event) {
 		reply := "remote:opened"
 		if event.Name == "remote:sidebar" {
 			reply = "remote:sidebarState"
@@ -203,7 +200,7 @@ Island observations · 12 June`},
 		if exchange(map[string]any{"name": event.Name, "data": event.Data}, &ack) != nil {
 			return
 		}
-		_ = bus.EventProcessor.Emit(&application.CustomEvent{Name: reply, Sender: "main", Data: ack})
+		bus.Dispatch(rpc.Event{Name: reply, Sender: "main", Data: ack})
 	})
 	manager := remote.NewManager(w, func(ctx context.Context, p, d string) error {
 		err := navigateRemote(ctx, bus, p, d)
@@ -214,7 +211,7 @@ Island observations · 12 June`},
 	}, false, emulatorListener, remote.NewPairingStore(dir))
 	windowResponse := func(name string) func(func(any)) func() {
 		return func(receive func(any)) func() {
-			return bus.On(name, func(event *application.CustomEvent) {
+			return bus.On(name, func(event rpc.Event) {
 				if event.Sender == "main" {
 					receive(event.Data)
 				}

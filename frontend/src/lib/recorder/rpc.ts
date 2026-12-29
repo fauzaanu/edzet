@@ -1,7 +1,8 @@
-import { Call, Events } from '@wailsio/runtime'
+import { Call, Events } from '../core/runtime'
 import type {
   AutoTrimOptions, CameraKeyframe, Capabilities, CutsSpec, ExportJob, ExportProgressEvent,
-  ExportRequest, MarkerInput, PermissionStatus, RecorderState, StartOptions, TakeDetail, TakeSummary,
+  ExportRequest, MarkerInput, PermissionRequest, PermissionStatus, RecorderState, StartOptions,
+  TakeDetail, TakeSummary,
 } from './types'
 
 type RecorderEvents = {
@@ -19,20 +20,22 @@ declare global {
 }
 
 async function invoke<T>(name: keyof typeof recorderRpc, ...args: unknown[]): Promise<T> {
-  const mock = window.__EDZET_RECORDER_MOCK__
+  const mock = typeof window !== 'undefined' ? window.__EDZET_RECORDER_MOCK__ : undefined
   if (mock) {
     const method = mock[name]
     if (!method) throw new Error(`Recorder preview does not implement ${name}.`)
     return Reflect.apply(method, mock, args)
   }
-  return Call.ByName(`edzet/internal/desktop.RecorderService.${name}`, ...args)
+  return Call.ByName<T>('RecorderService', name, ...args)
 }
 
 export const recorderRpc = {
   GetState: () => invoke<RecorderState>('GetState'),
   GetCapabilities: () => invoke<Capabilities>('GetCapabilities'),
   CheckPermissions: () => invoke<PermissionStatus>('CheckPermissions'),
+  RequestPermissions: (req: PermissionRequest) => invoke<PermissionStatus>('RequestPermissions', req),
   OpenScreenRecordingSettings: () => invoke<void>('OpenScreenRecordingSettings'),
+  OpenPermissionSettings: (pane: 'screen' | 'microphone') => invoke<void>('OpenPermissionSettings', pane),
   StartRecording: (opts: StartOptions) => invoke<TakeSummary>('StartRecording', opts),
   PauseRecording: () => invoke<RecorderState>('PauseRecording'),
   ResumeRecording: () => invoke<RecorderState>('ResumeRecording'),
@@ -54,7 +57,7 @@ export const recorderRpc = {
 }
 
 export function onRecorderEvent<K extends keyof RecorderEvents>(name: K, listener: (data: RecorderEvents[K]) => void) {
-  const mock = window.__EDZET_RECORDER_MOCK__
+  const mock = typeof window !== 'undefined' ? window.__EDZET_RECORDER_MOCK__ : undefined
   if (mock) return mock.on?.(name, listener) ?? (() => {})
   return Events.On(name, event => {
     const payload = Array.isArray(event?.data) ? event.data[0] : event?.data

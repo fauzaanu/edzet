@@ -4,6 +4,7 @@
  */
 
 import * as CanvasService from '../../../bindings/edzet/internal/desktop/canvasservice'
+import { isDesktopRuntime } from '../core/runtime'
 import type {
   CanvasDocument as GoCanvasDocument,
   CanvasOpResult as GoCanvasOpResult,
@@ -442,12 +443,6 @@ export async function exportJSONCanvasFile(
 
 export type CanvasPDFPageMode = 'canvas' | 'a4' | 'letter'
 
-function isWailsDesktopRuntime(): boolean {
-  if (typeof window === 'undefined') return false
-  const w = window as unknown as { _wails?: unknown; wails?: unknown }
-  return Boolean(w._wails || w.wails)
-}
-
 function sanitizeBrowserFilename(title: string, ext: string): string {
   const normExt = ext.startsWith('.') ? ext.toLowerCase() : `.${ext.toLowerCase()}`
   let base = (title || '').trim()
@@ -582,7 +577,7 @@ export async function exportCanvasImageFile(
   format: 'jpeg' | 'png',
   dataBase64: string,
 ): Promise<ExportResult> {
-  if (isWailsDesktopRuntime()) {
+  if (isDesktopRuntime()) {
     return CanvasService.ExportCanvasImageFile(title, format, dataBase64)
   }
   const ext = format === 'png' ? '.png' : '.jpg'
@@ -605,7 +600,7 @@ export async function exportCanvasPDFFile(
   heightPx: number,
   pageMode: CanvasPDFPageMode = 'canvas',
 ): Promise<ExportResult> {
-  if (isWailsDesktopRuntime()) {
+  if (isDesktopRuntime()) {
     return CanvasService.ExportCanvasPDFFile(title, jpegBase64, widthPx, heightPx, pageMode)
   }
   const filename = sanitizeBrowserFilename(title, '.pdf')

@@ -38,7 +38,7 @@
 
 <script lang="ts">
   import type { Token } from 'marked'
-  import { Browser } from '@wailsio/runtime'
+  import { Browser } from './core/runtime'
   import { onMount, tick, untrack } from 'svelte'
   import { renderMarkdownWithPlugins, renderRichDocument, richContext, safeMarkdownLink, withRichPlugins, type MarkdownDirection } from './markdown'
   import { renderStreamingBlock, splitStreamingMarkdown } from './ai/streamingMarkdown'

@@ -1,6 +1,5 @@
 // Real editor and inspector with an in-memory transport and local test art.
 import { mount, unmount } from 'svelte'
-import { setTransport } from '@wailsio/runtime'
 import Workspace from '../src/lib/design/DesignWorkspace.svelte'
 import { renderDesignImage } from '../src/lib/design/canvasRenderer'
 import DesignCard from '../src/lib/design/DesignCard.svelte'
@@ -156,13 +155,10 @@ const methods = {
     return { ...doc, inverse: [{ op: 'restore_scene', scene: original }] }
   },
 }
-setTransport({
-  async call(object, method, name, args) {
-    if (object !== 0) return false
-    const fn = methods[__METHODS__[args.methodID]]
-    return structuredClone((await fn?.(...JSON.parse(JSON.stringify(args.args)))) ?? [])
-  },
-})
+window.__edzetTestCall = async (_service, method, args) => {
+  const fn = methods[method]
+  return structuredClone((await fn?.(...JSON.parse(JSON.stringify(args)))) ?? [])
+}
 const originalSrc = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, 'src')
 Object.defineProperty(HTMLImageElement.prototype, 'src', {
   ...originalSrc,

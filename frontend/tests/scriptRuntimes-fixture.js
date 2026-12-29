@@ -1,6 +1,5 @@
-// Use the real Settings and Wails service with a deterministic, offline transport.
+// Use the real Settings and desktop service with a deterministic, offline transport.
 import { mount } from 'svelte'
-import { setTransport } from '@wailsio/runtime'
 import Settings from '../src/lib/components/SettingsView.svelte'
 import ScriptRuntimesModal from '../src/lib/spreadsheets/ScriptRuntimesModal.svelte'
 import '../src/app.css'
@@ -37,27 +36,23 @@ const runtimes = [
 ]
 
 window.calls = []
-setTransport({
-  async call(object, method, name, args) {
-    if (object !== 0) return false
-    const action = __METHODS__[args.methodID]
-    if (!action) return []
-    const [lang, spec] = args.args
-    const rt = runtimes.find(rt => rt.id === lang)
-    if (action !== 'GetScriptRuntimeStatus') window.calls.push([action, ...args.args])
-    if (action === 'InstallCustomScriptLibrary') {
-      if (window.hold) await new Promise(resolve => { window.release = resolve })
-      if (window.fail) throw new Error('The registry is unavailable. Try again when you are online.')
-      rt.libraries.push(custom(spec.split(/[=<>]/)[0], spec, lang === 'r' ? 'cran' : 'pypi'))
-    } else if (action === 'RemoveScriptLibrary') {
-      rt.libraries = rt.libraries.filter(lib => lib.id !== spec)
-    } else if (action === 'RemoveScriptRuntime') {
-      rt.ready = rt.installed = false
-      rt.libraries = rt.libraries.filter(lib => !lib.custom).map(lib => ({ ...lib, installed: false }))
-    }
-    return structuredClone({ runtimes })
-  },
-})
+window.__edzetTestCall = async (_service, action, args) => {
+  if (!action) return []
+  const [lang, spec] = args
+  const rt = runtimes.find(rt => rt.id === lang)
+  if (action !== 'GetScriptRuntimeStatus') window.calls.push([action, ...args])
+  if (action === 'InstallCustomScriptLibrary') {
+    if (window.hold) await new Promise(resolve => { window.release = resolve })
+    if (window.fail) throw new Error('The registry is unavailable. Try again when you are online.')
+    rt.libraries.push(custom(spec.split(/[=<>]/)[0], spec, lang === 'r' ? 'cran' : 'pypi'))
+  } else if (action === 'RemoveScriptLibrary') {
+    rt.libraries = rt.libraries.filter(lib => lib.id !== spec)
+  } else if (action === 'RemoveScriptRuntime') {
+    rt.ready = rt.installed = false
+    rt.libraries = rt.libraries.filter(lib => !lib.custom).map(lib => ({ ...lib, installed: false }))
+  }
+  return structuredClone({ runtimes })
+}
 const target = document.querySelector('#app')
 target.className = 'app'
 target.style.colorScheme = 'light'

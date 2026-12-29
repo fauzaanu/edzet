@@ -1,6 +1,6 @@
 <script lang="ts">
   import { Download, ExternalLink, ImagePlus, Languages, Play, Trash2 } from '@lucide/svelte'
-  import { Browser } from '@wailsio/runtime'
+  import { Browser } from '../../core/runtime'
   import { ai } from '../../api/ai'
   import {
     addCustomOCR, deleteCustomOCR, downloadFenvaru, pickOCRImage, type Catalog, type PickedImage, type Target, RunSize, TaskKind,

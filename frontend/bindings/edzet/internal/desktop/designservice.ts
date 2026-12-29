@@ -3,7 +3,7 @@
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
-import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wailsio/runtime";
+import { Call as $Call, CancellablePromise as $CancellablePromise } from "../../../../src/lib/core/runtime.js";
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
@@ -19,65 +19,65 @@ import * as masking$0 from "../design/masking/models.js";
 import * as model$0 from "../model/models.js";
 
 export function ApplyDesignImages(id: string, layerID: string, version: number, output: app$0.DesignImageOutput): $CancellablePromise<app$0.DesignDocument> {
-    return $Call.ByID(209790243, id, layerID, version, output);
+    return $Call.ByName("DesignService", "ApplyDesignImages", id, layerID, version, output);
 }
 
 export function ApplyDesignOps(id: string, version: number, ops: design$0.Op[] | null): $CancellablePromise<app$0.DesignDocument> {
-    return $Call.ByID(1102878931, id, version, ops);
+    return $Call.ByName("DesignService", "ApplyDesignOps", id, version, ops);
 }
 
 export function CreateDesign(project: string, folder: string | null, title: string, preset: string, width: number, height: number): $CancellablePromise<app$0.DesignDocument> {
-    return $Call.ByID(2329418979, project, folder, title, preset, width, height);
+    return $Call.ByName("DesignService", "CreateDesign", project, folder, title, preset, width, height);
 }
 
 export function DetectMaskTargets(id: string, layerID: string): $CancellablePromise<app$0.MaskTargets> {
-    return $Call.ByID(1462398020, id, layerID);
+    return $Call.ByName("DesignService", "DetectMaskTargets", id, layerID);
 }
 
 export function ExportDesignFile(id: string, format: string, data: string, width: number, height: number, transparent: boolean): $CancellablePromise<model$0.ExportResult> {
-    return $Call.ByID(1615035579, id, format, data, width, height, transparent);
+    return $Call.ByName("DesignService", "ExportDesignFile", id, format, data, width, height, transparent);
 }
 
 export function GenerateDesignImages(id: string, layerID: string, version: number, req: app$0.DesignImageRequest): $CancellablePromise<app$0.DesignImagePreview> {
-    return $Call.ByID(2479291890, id, layerID, version, req);
+    return $Call.ByName("DesignService", "GenerateDesignImages", id, layerID, version, req);
 }
 
 export function GetDesign(id: string): $CancellablePromise<app$0.DesignDocument> {
-    return $Call.ByID(735999529, id);
+    return $Call.ByName("DesignService", "GetDesign", id);
 }
 
 export function LintDesign(id: string): $CancellablePromise<design$0.Finding[] | null> {
-    return $Call.ByID(1633962998, id);
+    return $Call.ByName("DesignService", "LintDesign", id);
 }
 
 export function ListDesigns(project: string): $CancellablePromise<app$0.DesignSummary[] | null> {
-    return $Call.ByID(1898596372, project);
+    return $Call.ByName("DesignService", "ListDesigns", project);
 }
 
 export function MaskLayer(id: string, version: number, layerID: string, req: app$0.MaskRequest): $CancellablePromise<app$0.MaskResult> {
-    return $Call.ByID(2468638182, id, version, layerID, req);
+    return $Call.ByName("DesignService", "MaskLayer", id, version, layerID, req);
 }
 
 export function RefineMaskBrush(id: string, version: number, layerID: string, strokes: masking$0.BrushStroke[] | null): $CancellablePromise<app$0.DesignDocument> {
-    return $Call.ByID(1742623100, id, version, layerID, strokes);
+    return $Call.ByName("DesignService", "RefineMaskBrush", id, version, layerID, strokes);
 }
 
 export function RefineMaskEdge(id: string, version: number, layerID: string, expand: number, feather: number, contrast: number): $CancellablePromise<app$0.DesignDocument> {
-    return $Call.ByID(631729393, id, version, layerID, expand, feather, contrast);
+    return $Call.ByName("DesignService", "RefineMaskEdge", id, version, layerID, expand, feather, contrast);
 }
 
 export function ResizeDesign(id: string, version: number, preset: string, width: number, height: number): $CancellablePromise<app$0.DesignDocument> {
-    return $Call.ByID(1099355327, id, version, preset, width, height);
+    return $Call.ByName("DesignService", "ResizeDesign", id, version, preset, width, height);
 }
 
 export function ResolveRenderRequest(callID: string, resultBase64: string, mimeType: string, failure: string): $CancellablePromise<void> {
-    return $Call.ByID(1306523812, callID, resultBase64, mimeType, failure);
+    return $Call.ByName("DesignService", "ResolveRenderRequest", callID, resultBase64, mimeType, failure);
 }
 
 export function SetDesignContextDocs(id: string, version: number, ids: string[] | null): $CancellablePromise<app$0.DesignDocument> {
-    return $Call.ByID(819350651, id, version, ids);
+    return $Call.ByName("DesignService", "SetDesignContextDocs", id, version, ids);
 }
 
 export function TakeRenderRequest(callID: string): $CancellablePromise<string> {
-    return $Call.ByID(3312681299, callID);
+    return $Call.ByName("DesignService", "TakeRenderRequest", callID);
 }

@@ -1,5 +1,3 @@
-import { setTransport } from '@wailsio/runtime'
-
 const { projectId, projectName, files, browserId, trail } = window.fixture
 const path = '/demo/' + projectName
 const folder = { path, name: projectName, workspace: { id: projectId, name: projectName, version: 1 } }
@@ -59,11 +57,44 @@ if (window.fixture.testChat) Object.assign(methods, {
   ListHarnesses: () => [{ id: 'synthetic', name: 'Test provider', label: 'Test provider', available: true, source: 'plugin' }],
   UpdateDocument: doc => Object.assign(files.find(file => file.id === doc.id), doc, { version: doc.version + 1 }),
 })
-setTransport({
-  async call(object, method, name, args) {
-    if (object === 3 && ['remote:opened', 'remote:sidebarState', 'remote:modelPreferenceState'].includes(args.name)) window.ack(args.data)
-    if (object === 0) return structuredClone(methods[__METHODS__[args.methodID]]?.(...args.args) ?? [])
-    return false
-  },
-})
+
+export class RuntimeError extends Error {
+  constructor(message) {
+    super(message)
+    this.name = 'RuntimeError'
+  }
+}
+
 export const coreReady = Promise.resolve()
+export const hasCoreSession = () => true
+
+export async function callGo(_service, method, args = []) {
+  return structuredClone(await methods[method]?.(...args) ?? [])
+}
+
+const activeHandlers = new Set()
+window.__edzetTestDispatch = event => {
+  const payload = JSON.stringify({
+    type: 'event',
+    name: event.name,
+    data: event.data,
+    sender: event.sender ?? '',
+  })
+  for (const h of activeHandlers) h.onMessage(payload)
+}
+
+export async function connectEvents(handlers) {
+  activeHandlers.add(handlers)
+  queueMicrotask(() => handlers.onMessage(JSON.stringify({ type: 'ready' })))
+  return {
+    send(raw) {
+      const msg = JSON.parse(raw)
+      if (msg.type === 'emit' && ['remote:opened', 'remote:sidebarState', 'remote:modelPreferenceState'].includes(msg.name)) {
+        window.ack?.(msg.data)
+      }
+    },
+    close() {
+      activeHandlers.delete(handlers)
+    },
+  }
+}

@@ -1,4 +1,4 @@
-import { Events } from '@wailsio/runtime'
+import { Events } from '../core/runtime'
 import { SkillsService } from '../../../bindings/edzet/internal/desktop'
 import { Source as SkillSource, type Skill, type SkillDetail, type SkillFile } from '../../../bindings/edzet/internal/skills/models'
 

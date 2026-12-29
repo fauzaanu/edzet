@@ -3,7 +3,7 @@
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
-import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wailsio/runtime";
+import { Call as $Call, CancellablePromise as $CancellablePromise } from "../../../../src/lib/core/runtime.js";
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
@@ -17,15 +17,15 @@ import * as model$0 from "../model/models.js";
 import * as $models from "./models.js";
 
 export function ConfigureMailMerge(req: app$0.ConfigureMailMergeRequest): $CancellablePromise<model$0.Document> {
-    return $Call.ByID(2712700012, req);
+    return $Call.ByName("ExportService", "ConfigureMailMerge", req);
 }
 
 export function ConvertToMergeFields(req: app$0.ConvertToMergeFieldsRequest): $CancellablePromise<app$0.ConvertToMergeFieldsResult> {
-    return $Call.ByID(3265072094, req);
+    return $Call.ByName("ExportService", "ConvertToMergeFields", req);
 }
 
 export function ExportDocument(request: model$0.ExportRequest): $CancellablePromise<model$0.ExportResult> {
-    return $Call.ByID(1327344170, request);
+    return $Call.ByName("ExportService", "ExportDocument", request);
 }
 
 /**
@@ -35,7 +35,7 @@ export function ExportDocument(request: model$0.ExportRequest): $CancellableProm
  * saved document is not changed.
  */
 export function ExportDocumentMarkdown(request: model$0.ExportRequest, body: string, title: string | null): $CancellablePromise<model$0.ExportResult> {
-    return $Call.ByID(898103231, request, body, title);
+    return $Call.ByName("ExportService", "ExportDocumentMarkdown", request, body, title);
 }
 
 /**
@@ -46,7 +46,7 @@ export function ExportDocumentMarkdown(request: model$0.ExportRequest, body: str
  * A non-nil title stands in for the saved one, as the export:before filter set it.
  */
 export function ExportDocumentRendered(request: model$0.ExportRequest, css: string | null, renderedHTML: string, headHTML: string, title: string | null): $CancellablePromise<model$0.ExportResult> {
-    return $Call.ByID(2188750239, request, css, renderedHTML, headHTML, title);
+    return $Call.ByName("ExportService", "ExportDocumentRendered", request, css, renderedHTML, headHTML, title);
 }
 
 /**
@@ -54,7 +54,7 @@ export function ExportDocumentRendered(request: model$0.ExportRequest, css: stri
  * in place of the saved design. Plugins use it through the html:css filter.
  */
 export function ExportDocumentStyled(request: model$0.ExportRequest, css: string | null): $CancellablePromise<model$0.ExportResult> {
-    return $Call.ByID(3369848961, request, css);
+    return $Call.ByName("ExportService", "ExportDocumentStyled", request, css);
 }
 
 /**
@@ -63,15 +63,15 @@ export function ExportDocumentStyled(request: model$0.ExportRequest, css: string
  * remembering exported output files for OpenExportedFile/RevealExportedFile.
  */
 export function ExportMailMerge(req: app$0.MailMergeExportRequest): $CancellablePromise<app$0.MailMergeExportResult> {
-    return $Call.ByID(3856358404, req);
+    return $Call.ByName("ExportService", "ExportMailMerge", req);
 }
 
 export function InspectMailMerge(req: app$0.InspectMailMergeRequest): $CancellablePromise<app$0.MailMergeInspection> {
-    return $Call.ByID(1665661912, req);
+    return $Call.ByName("ExportService", "InspectMailMerge", req);
 }
 
 export function OpenExportedFile(path: string): $CancellablePromise<void> {
-    return $Call.ByID(1516581540, path);
+    return $Call.ByName("ExportService", "OpenExportedFile", path);
 }
 
 /**
@@ -80,27 +80,27 @@ export function OpenExportedFile(path: string): $CancellablePromise<void> {
  * exposing raw filesystem paths.
  */
 export function PickMailMergeSource(): $CancellablePromise<$models.PickedMailMergeFile> {
-    return $Call.ByID(2820880284);
+    return $Call.ByName("ExportService", "PickMailMergeSource");
 }
 
 export function Platform(): $CancellablePromise<string> {
-    return $Call.ByID(1151186782);
+    return $Call.ByName("ExportService", "Platform");
 }
 
 export function PreviewHTML(documentID: string, overrideCSS: string | null): $CancellablePromise<string> {
-    return $Call.ByID(1849431566, documentID, overrideCSS);
+    return $Call.ByName("ExportService", "PreviewHTML", documentID, overrideCSS);
 }
 
 export function PreviewMailMergeRecord(req: app$0.PreviewMailMergeRequest): $CancellablePromise<app$0.MailMergePreview> {
-    return $Call.ByID(529801333, req);
+    return $Call.ByName("ExportService", "PreviewMailMergeRecord", req);
 }
 
 export function PrintDocument(documentID: string): $CancellablePromise<boolean> {
-    return $Call.ByID(924166469, documentID);
+    return $Call.ByName("ExportService", "PrintDocument", documentID);
 }
 
 export function RevealExportedFile(path: string): $CancellablePromise<void> {
-    return $Call.ByID(472951949, path);
+    return $Call.ByName("ExportService", "RevealExportedFile", path);
 }
 
 /**
@@ -108,7 +108,7 @@ export function RevealExportedFile(path: string): $CancellablePromise<void> {
  * path the user picks in the native save dialog.
  */
 export function SaveCustomExport(filename: string, dataBase64: string): $CancellablePromise<model$0.ExportResult> {
-    return $Call.ByID(1930623589, filename, dataBase64);
+    return $Call.ByName("ExportService", "SaveCustomExport", filename, dataBase64);
 }
 
 /**
@@ -117,5 +117,5 @@ export function SaveCustomExport(filename: string, dataBase64: string): $Cancell
  * the written file path (or empty string if cancelled).
  */
 export function SaveCustomExportBytes(defaultName: string, ext: string, base64Data: string): $CancellablePromise<string> {
-    return $Call.ByID(1602340228, defaultName, ext, base64Data);
+    return $Call.ByName("ExportService", "SaveCustomExportBytes", defaultName, ext, base64Data);
 }

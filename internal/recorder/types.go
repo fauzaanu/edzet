@@ -54,7 +54,7 @@ const (
 	ExportStatusFailed    = "failed"
 	ExportStatusCancelled = "cancelled"
 
-	// Wails event names.
+	// Desktop event names.
 	EventState          = "recorder:state"
 	EventExportProgress = "recorder:export_progress"
 
@@ -78,10 +78,25 @@ type Capabilities struct {
 // PermissionStatus reports macOS TCC screen recording and microphone readiness.
 type PermissionStatus struct {
 	Granted         bool   `json:"granted"`
-	ScreenRecording string `json:"screenRecording"` // "granted" | "denied" | "unknown"
+	ScreenRecording string `json:"screenRecording"` // "granted" | "denied" | "not_determined" | "unknown"
 	Microphone      string `json:"microphone"`      // "granted" | "denied" | "not_determined" | "unknown"
 	IsAdHocSigned   bool   `json:"isAdHocSigned"`
+	NeedsRelaunch   bool   `json:"needsRelaunch,omitempty"`
 	Hint            string `json:"hint,omitempty"`
+}
+
+// PermissionRequest asks the desktop host to trigger OS TCC prompts for
+// screen recording and/or microphone access.
+type PermissionRequest struct {
+	Screen     bool `json:"screen"`
+	Microphone bool `json:"microphone"`
+}
+
+// TargetWindowInfo identifies the host desktop window to capture (e.g. Electron BrowserWindow).
+type TargetWindowInfo struct {
+	WindowID    uint32  `json:"windowId,omitempty"`
+	PID         int32   `json:"pid,omitempty"`
+	ScaleFactor float64 `json:"scaleFactor,omitempty"`
 }
 
 // StartOptions configures a new capture session.
@@ -94,11 +109,12 @@ type StartOptions struct {
 	Microphone        bool   `json:"microphone"`                  // capture microphone as separate track
 }
 
-// RecorderState is the live recording state broadcast over Wails events and RPC.
+// RecorderState is the live recording state broadcast over desktop events and RPC.
 type RecorderState struct {
 	State             string `json:"state"`
 	TakeID            string `json:"takeId,omitempty"`
 	ElapsedMs         int64  `json:"elapsedMs"`
+	MarkerCount       int    `json:"markerCount,omitempty"`
 	DesktopAudio      bool   `json:"desktopAudio"`
 	DesktopAudioScope string `json:"desktopAudioScope,omitempty"`
 	Microphone        bool   `json:"microphone"`
@@ -376,7 +392,7 @@ type ExportJob struct {
 	Error      string  `json:"error,omitempty"`
 }
 
-// ExportProgressEvent is emitted over Wails as recorder:export_progress.
+// ExportProgressEvent is emitted over desktop events as recorder:export_progress.
 type ExportProgressEvent = ExportJob
 
 // CompiledSegment is one kept or sped-up output interval in a CompiledEDL.
@@ -413,6 +429,9 @@ type CaptureConfig struct {
 	DesktopAudioScope string
 	Microphone        bool
 	WindowHandle      uintptr
+	TargetWindowID    uint32
+	TargetPID         int32
+	TargetScaleFactor float64
 }
 
 // CaptureCallbacks receives asynchronous capture lifecycle events from Engine.

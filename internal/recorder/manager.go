@@ -31,9 +31,10 @@ type Manager struct {
 
 	recording atomic.Bool
 
-	mu             sync.Mutex
-	windowProvider func() uintptr
-	state          RecorderState
+	mu                   sync.Mutex
+	windowProvider       func() uintptr
+	targetWindowProvider func(context.Context) TargetWindowInfo
+	state                RecorderState
 	session        CaptureSession
 	activeTakeID    string
 	activeMeta      TakeMeta
@@ -77,6 +78,15 @@ func (m *Manager) SetWindowProvider(fn func() uintptr) {
 	}
 }
 
+// SetTargetWindowProvider registers a callback returning the host window ID,
+// owning PID, and backing scale factor (used by Electron to target its main
+// BrowserWindow from the child edzet-core process).
+func (m *Manager) SetTargetWindowProvider(fn func(context.Context) TargetWindowInfo) {
+	m.mu.Lock()
+	m.targetWindowProvider = fn
+	m.mu.Unlock()
+}
+
 // StartMediaServer starts the ephemeral localhost Range preview server.
 func (m *Manager) StartMediaServer() error {
 	return m.media.Start()
@@ -115,6 +125,7 @@ func (m *Manager) State() RecorderState {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	st := m.state
+	st.MarkerCount = m.markerCount
 	if st.State == StateRecording || st.State == StatePaused {
 		st.ElapsedMs = m.elapsedMsLocked(HostClockNowNs())
 	}
@@ -169,6 +180,19 @@ func (m *Manager) StartRecording(ctx context.Context, opts StartOptions) (TakeSu
 			reason = "screen recording is not supported on this platform"
 		}
 		return TakeSummary{}, errors.New(reason)
+	}
+
+	m.mu.Lock()
+	if m.state.State != StateIdle {
+		m.mu.Unlock()
+		return TakeSummary{}, fmt.Errorf("recorder is busy (%s)", m.state.State)
+	}
+	targetWindowFn := m.targetWindowProvider
+	m.mu.Unlock()
+
+	var targetWin TargetWindowInfo
+	if targetWindowFn != nil {
+		targetWin = targetWindowFn(ctx)
 	}
 
 	m.mu.Lock()
@@ -244,6 +268,9 @@ func (m *Manager) StartRecording(ctx context.Context, opts StartOptions) (TakeSu
 		DesktopAudioScope: audioScope,
 		Microphone:        opts.Microphone,
 		WindowHandle:      winHandle,
+		TargetWindowID:    targetWin.WindowID,
+		TargetPID:         targetWin.PID,
+		TargetScaleFactor: targetWin.ScaleFactor,
 	}
 
 	// Mark active before StartCapture so callbacks (OnFrame0) can fire synchronously.
@@ -350,6 +377,7 @@ func (m *Manager) handleFrame0(takeID string, t0HostNs int64, width, height int,
 		flushed = append(flushed, m.materializeMarkerLocked(pm.seq, pm.input))
 	}
 	m.markerCount += len(flushed)
+	m.state.MarkerCount = m.markerCount
 	metaCopy := m.activeMeta
 	m.mu.Unlock()
 
@@ -572,13 +600,17 @@ func (m *Manager) DropManualMarkerFrom(src, label string) error {
 	if label == "" {
 		label = "Highlight"
 	}
-	return m.IngestMarkers(takeID, []MarkerInput{{
+	if err := m.IngestMarkers(takeID, []MarkerInput{{
 		HostTimeNs: HostClockNowNs(),
 		Src:        src,
 		Type:       "manual_marker",
 		Zone:       "workspace",
 		Label:      label,
-	}})
+	}}); err != nil {
+		return err
+	}
+	m.emit(EventState, m.State())
+	return nil
 }
 
 // RecordGoMarker records a Go-side marker with zero lock contention when idle.
@@ -621,6 +653,7 @@ func (m *Manager) IngestMarkers(takeID string, batch []MarkerInput) error {
 					seq:   m.markerSeq,
 				})
 			}
+			m.state.MarkerCount = m.markerCount + len(m.pendingMarkers)
 			m.mu.Unlock()
 			return nil
 		}
@@ -630,6 +663,7 @@ func (m *Manager) IngestMarkers(takeID string, batch []MarkerInput) error {
 			out = append(out, m.materializeMarkerLocked(m.markerSeq, in))
 		}
 		m.markerCount += len(out)
+		m.state.MarkerCount = m.markerCount
 		m.mu.Unlock()
 		return m.store.AppendMarkers(takeID, out)
 	}

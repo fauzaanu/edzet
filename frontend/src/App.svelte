@@ -13,7 +13,7 @@
   import { sendToCanvas } from './lib/canvas/sendToCanvas.svelte'
   import SendToCanvasModal from './lib/canvas/SendToCanvasModal.svelte'
   import { presence, type FollowRequest } from './lib/stores/presence.svelte'
-  import { Events } from '@wailsio/runtime'
+  import { Events } from './lib/core/runtime'
   import { listenRemoteModelPreferences } from './lib/remoteModelPreferences'
   import { listenRemoteSidebar } from './lib/remoteSidebar'
   import { listenRemoteNavigation } from './lib/remoteNavigation'

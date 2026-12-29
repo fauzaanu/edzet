@@ -35,6 +35,9 @@ typedef struct {
     const char *desktopAudioScope;
     int microphone;
     uintptr_t windowHandle;
+    uint32_t targetWindowID;
+    int32_t targetPID;
+    double targetScaleFactor;
 } EdzetCaptureConfig;
 
 typedef struct {
@@ -94,6 +97,8 @@ int edzet_recorder_test_inspect_mp4(
     uint8_t *outCornerRGBA,
     char **errOut
 );
+
+uint32_t edzet_recorder_test_first_shareable_window_id(void);
 
 #ifdef __cplusplus
 }

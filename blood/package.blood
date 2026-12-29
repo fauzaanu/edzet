@@ -1,0 +1,25 @@
+Package {
+    name: "edzet_blood"
+    entry: "edzet_blood.main"
+    caps: [.Stdio, .Process, .Env, .Fs]
+    ffi: Ffi {
+        symbols: [
+            "blood_shell_exe_path",
+            "blood_shell_headless_smoke",
+            "blood_shell_run",
+        ]
+        macos: Link {
+            c_sources: ["mac_bridge.m"]
+            include_dirs: ["."]
+            c_flags: ["-fobjc-arc"]
+            frameworks: [
+                "Foundation",
+                "AppKit",
+                "WebKit",
+                "AVFoundation",
+                "CoreGraphics",
+                "UniformTypeIdentifiers",
+            ]
+        }
+    }
+}

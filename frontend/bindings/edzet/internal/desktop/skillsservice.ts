@@ -8,92 +8,92 @@
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
-import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wailsio/runtime";
+import { Call as $Call, CancellablePromise as $CancellablePromise } from "../../../../src/lib/core/runtime.js";
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
 import * as skills$0 from "../skills/models.js";
 
 export function AddSkillRegistry(repoSpec: string, label: string): $CancellablePromise<skills$0.Registry> {
-    return $Call.ByID(3410723410, repoSpec, label);
+    return $Call.ByName("SkillsService", "AddSkillRegistry", repoSpec, label);
 }
 
 export function BrowseSkillRegistry(registryIDOrRepo: string, query: string, refresh: boolean): $CancellablePromise<skills$0.Catalog> {
-    return $Call.ByID(1324380835, registryIDOrRepo, query, refresh);
+    return $Call.ByName("SkillsService", "BrowseSkillRegistry", registryIDOrRepo, query, refresh);
 }
 
 export function CreateSkill(input: skills$0.CreateInput): $CancellablePromise<skills$0.SkillDetail> {
-    return $Call.ByID(2401415478, input);
+    return $Call.ByName("SkillsService", "CreateSkill", input);
 }
 
 export function DeleteSkill(name: string): $CancellablePromise<void> {
-    return $Call.ByID(2299340739, name);
+    return $Call.ByName("SkillsService", "DeleteSkill", name);
 }
 
 export function DeleteSkillFile(name: string, relPath: string): $CancellablePromise<void> {
-    return $Call.ByID(3431891549, name, relPath);
+    return $Call.ByName("SkillsService", "DeleteSkillFile", name, relPath);
 }
 
 export function DocumentSkillDraft(input: skills$0.DocumentInput): $CancellablePromise<skills$0.CreateInput> {
-    return $Call.ByID(322691688, input);
+    return $Call.ByName("SkillsService", "DocumentSkillDraft", input);
 }
 
 export function ForkSkill(sourceName: string, newName: string): $CancellablePromise<skills$0.SkillDetail> {
-    return $Call.ByID(3096890994, sourceName, newName);
+    return $Call.ByName("SkillsService", "ForkSkill", sourceName, newName);
 }
 
 export function GetSkill(name: string): $CancellablePromise<skills$0.SkillDetail> {
-    return $Call.ByID(420613732, name);
+    return $Call.ByName("SkillsService", "GetSkill", name);
 }
 
 export function InstallRemoteSkill(repo: string, ref: string, path: string, overwrite: boolean): $CancellablePromise<skills$0.SkillDetail> {
-    return $Call.ByID(2391646135, repo, ref, path, overwrite);
+    return $Call.ByName("SkillsService", "InstallRemoteSkill", repo, ref, path, overwrite);
 }
 
 export function ListSkillFiles(name: string): $CancellablePromise<skills$0.SkillFile[] | null> {
-    return $Call.ByID(3857233029, name);
+    return $Call.ByName("SkillsService", "ListSkillFiles", name);
 }
 
 export function ListSkillRegistries(): $CancellablePromise<skills$0.Registry[] | null> {
-    return $Call.ByID(2509543717);
+    return $Call.ByName("SkillsService", "ListSkillRegistries");
 }
 
 export function ListSkills(): $CancellablePromise<skills$0.Skill[] | null> {
-    return $Call.ByID(634618355);
+    return $Call.ByName("SkillsService", "ListSkills");
 }
 
 export function PreviewRemoteSkill(repo: string, ref: string, path: string): $CancellablePromise<skills$0.RemotePreview> {
-    return $Call.ByID(175621966, repo, ref, path);
+    return $Call.ByName("SkillsService", "PreviewRemoteSkill", repo, ref, path);
 }
 
 export function ReadRemoteSkillFile(repo: string, ref: string, path: string, relPath: string): $CancellablePromise<string> {
-    return $Call.ByID(3666246030, repo, ref, path, relPath);
+    return $Call.ByName("SkillsService", "ReadRemoteSkillFile", repo, ref, path, relPath);
 }
 
 export function ReadSkillFile(name: string, relPath: string): $CancellablePromise<string> {
-    return $Call.ByID(945536456, name, relPath);
+    return $Call.ByName("SkillsService", "ReadSkillFile", name, relPath);
 }
 
 export function ReloadSkills(): $CancellablePromise<skills$0.Skill[] | null> {
-    return $Call.ByID(215811166);
+    return $Call.ByName("SkillsService", "ReloadSkills");
 }
 
 export function RemoveSkillRegistry(id: string): $CancellablePromise<void> {
-    return $Call.ByID(3525164981, id);
+    return $Call.ByName("SkillsService", "RemoveSkillRegistry", id);
 }
 
 export function SaveDocumentAsSkill(input: skills$0.DocumentInput): $CancellablePromise<skills$0.SkillDetail> {
-    return $Call.ByID(4210204282, input);
+    return $Call.ByName("SkillsService", "SaveDocumentAsSkill", input);
 }
 
 export function ToggleSkill(name: string, enabled: boolean): $CancellablePromise<skills$0.Skill> {
-    return $Call.ByID(1930777230, name, enabled);
+    return $Call.ByName("SkillsService", "ToggleSkill", name, enabled);
 }
 
 export function UpdateSkill(input: skills$0.UpdateInput): $CancellablePromise<skills$0.SkillDetail> {
-    return $Call.ByID(1361339473, input);
+    return $Call.ByName("SkillsService", "UpdateSkill", input);
 }
 
 export function WriteSkillFile(name: string, relPath: string, content: string): $CancellablePromise<void> {
-    return $Call.ByID(14899023, name, relPath, content);
+    return $Call.ByName("SkillsService", "WriteSkillFile", name, relPath, content);
 }

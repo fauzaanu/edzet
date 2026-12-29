@@ -1,6 +1,5 @@
 // Isolated desktop transport for real Chat UI interaction tests.
 import { mount } from 'svelte'
-import { setTransport } from '@wailsio/runtime'
 import WorkingAgentIndicator from '../src/lib/ai/WorkingAgentIndicator.svelte'
 import { presence } from '../src/lib/stores/presence.svelte'
 import { chat } from '../src/lib/api/chat'
@@ -42,12 +41,7 @@ const methods = {
   ] }),
   CancelSubagent: id => ({ ...tasks.find(task => task.taskId === id), status: 'cancelled', finishedAt: new Date().toISOString() }),
 }
-setTransport({
-  async call(object, method, name, args) {
-    if (object !== 0) return false
-    return methods[__METHODS__[args.methodID]]?.(...args.args) ?? []
-  },
-})
+window.__edzetTestCall = async (_service, method, args) => methods[method]?.(...args) ?? []
 const target = document.querySelector('#app')
 target.className = 'app'
 target.style.cssText = 'display:flex;color-scheme:light;--writing-font:Faruma,serif'

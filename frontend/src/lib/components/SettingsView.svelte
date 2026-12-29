@@ -12,7 +12,6 @@
   import { plugins } from '../plugins/runtime.svelte'
   import ScriptRuntimesPanel from '../spreadsheets/ScriptRuntimesPanel.svelte'
   import { settings } from '../stores/settings.svelte'
-  import { studio } from '../stores/workspace.svelte'
   import { handleSettingsEscape, settingsNavTarget, studioViewToggleId, type SettingsSection } from '../studioView'
   import UpdateSettings from '../updater/UpdateSettings.svelte'
   import { updates } from '../updater/updates.svelte'
@@ -177,7 +176,7 @@
     <div class="settings-pane" bind:this={pane} role={useSelect ? 'region' : 'tabpanel'} id={uid + '-panel'}
       aria-label={useSelect ? sections.find(item => item.id === section)?.label : undefined}
       aria-labelledby={useSelect ? undefined : uid + '-tab-' + section} tabindex="-1">
-      <div class="inner" class:skills={section === 'skills'} class:media={section === 'media'}>
+      <div class="inner" class:skills={section === 'skills'}>
         {#if section === 'appearance'}
           <SettingsHeading title="Appearance" />
           <AppearanceSection bind:this={appearancePanel} onscrolltop={scrollTop} />
@@ -228,7 +227,7 @@
         {/if}
         <SkillsSettingsPanel bind:this={skillsPanel} active={section === 'skills'} onscrolltop={scrollTop} />
         <SchedulesSettingsPanel bind:this={schedulesPanel} active={section === 'schedules'} {onOpenChatThread} />
-        <MediaSettingsPanel bind:this={mediaPanel} active={section === 'media'} onopendoc={async id => { await studio.selectDocument(id); close() }} />
+        <MediaSettingsPanel bind:this={mediaPanel} active={section === 'media'} />
         {#if settings.error}<p class="error" role="alert">{settings.error}</p>{/if}
       </div>
     </div>
@@ -301,7 +300,7 @@
     background: var(--frame);
   }
   .inner { padding-block: 18px 40px; max-inline-size: 880px; margin-inline: auto; container: preferences / inline-size; }
-  .inner.skills, .inner.media { max-inline-size: 1200px; }
+  .inner.skills { max-inline-size: 1200px; }
   h3 { margin-block: 20px 8px; font-size: 14px; font-weight: 600; }
   .helper { margin-block: 0 14px; color: var(--muted); font-size: var(--fs-13); line-height: 1.5; }
   .type-sample {

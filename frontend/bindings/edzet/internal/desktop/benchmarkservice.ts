@@ -9,46 +9,46 @@
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
-import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wailsio/runtime";
+import { Call as $Call, CancellablePromise as $CancellablePromise } from "../../../../src/lib/core/runtime.js";
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
 import * as benchmark$0 from "../benchmark/models.js";
 
 export function AddCustomOCR($in: benchmark$0.AddCustomOCRInput): $CancellablePromise<benchmark$0.CustomOCRItem> {
-    return $Call.ByID(1796153732, $in);
+    return $Call.ByName("BenchmarkService", "AddCustomOCR", $in);
 }
 
 export function CancelRun(runID: string): $CancellablePromise<void> {
-    return $Call.ByID(1899488719, runID);
+    return $Call.ByName("BenchmarkService", "CancelRun", runID);
 }
 
 export function DeleteCustomOCR(id: string): $CancellablePromise<void> {
-    return $Call.ByID(4078378324, id);
+    return $Call.ByName("BenchmarkService", "DeleteCustomOCR", id);
 }
 
 export function DeleteRun(runID: string): $CancellablePromise<void> {
-    return $Call.ByID(2521678072, runID);
+    return $Call.ByName("BenchmarkService", "DeleteRun", runID);
 }
 
 export function DownloadFenvaru(): $CancellablePromise<benchmark$0.DatasetStatus> {
-    return $Call.ByID(3455496601);
+    return $Call.ByName("BenchmarkService", "DownloadFenvaru");
 }
 
 export function GetCatalog(): $CancellablePromise<benchmark$0.Catalog> {
-    return $Call.ByID(667787951);
+    return $Call.ByName("BenchmarkService", "GetCatalog");
 }
 
 export function GetRun(runID: string): $CancellablePromise<benchmark$0.RunDetail> {
-    return $Call.ByID(3888861925, runID);
+    return $Call.ByName("BenchmarkService", "GetRun", runID);
 }
 
 export function ListCustomOCR(): $CancellablePromise<benchmark$0.CustomOCRItem[] | null> {
-    return $Call.ByID(328537785);
+    return $Call.ByName("BenchmarkService", "ListCustomOCR");
 }
 
 export function ListRuns(): $CancellablePromise<benchmark$0.RunSummary[] | null> {
-    return $Call.ByID(959251774);
+    return $Call.ByName("BenchmarkService", "ListRuns");
 }
 
 /**
@@ -56,17 +56,17 @@ export function ListRuns(): $CancellablePromise<benchmark$0.RunSummary[] | null>
  * the dialog is cancelled.
  */
 export function PickOCRImage(): $CancellablePromise<benchmark$0.PickedImage> {
-    return $Call.ByID(3487898444);
+    return $Call.ByName("BenchmarkService", "PickOCRImage");
 }
 
 export function ResumeRun(runID: string): $CancellablePromise<void> {
-    return $Call.ByID(530146880, runID);
+    return $Call.ByName("BenchmarkService", "ResumeRun", runID);
 }
 
 export function StartRun(cfg: benchmark$0.RunConfig): $CancellablePromise<string> {
-    return $Call.ByID(2835393901, cfg);
+    return $Call.ByName("BenchmarkService", "StartRun", cfg);
 }
 
 export function SubmitArenaVote(runID: string, pairID: string, winner: string): $CancellablePromise<benchmark$0.RunDetail> {
-    return $Call.ByID(3114149779, runID, pairID, winner);
+    return $Call.ByName("BenchmarkService", "SubmitArenaVote", runID, pairID, winner);
 }

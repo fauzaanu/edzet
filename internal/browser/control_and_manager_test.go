@@ -1136,9 +1136,9 @@ func TestViewportSuppressionSurvivesTabChanges(t *testing.T) {
 	check(true)
 }
 
-func TestClearWebViewProfileDoesNotDeleteLiveDirectory(t *testing.T) {
+func TestClearProfileDoesNotDeleteLiveDirectory(t *testing.T) {
 	be := newMockBackend()
-	mgr, err := NewManager(ManagerOptions{ResolveFile: testBrowserFile, AppDataDir: t.TempDir(), Backend: be, InstallerOptions: &InstallerOptions{GOOS: "windows", GOARCH: "amd64"}})
+	mgr, err := NewManager(ManagerOptions{ResolveFile: testBrowserFile, AppDataDir: t.TempDir(), Backend: be})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1151,19 +1151,71 @@ func TestClearWebViewProfileDoesNotDeleteLiveDirectory(t *testing.T) {
 	if err := os.WriteFile(marker, []byte("open"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	mgr.backendReady[EngineWebView2] = true
+	mgr.backendReady = true
 	if err := mgr.ClearBrowsingData(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(marker); err != nil || be.clearedCount != 1 {
 		t.Fatalf("live clear: marker=%v, native clears=%d", err, be.clearedCount)
 	}
-	mgr.backendReady[EngineWebView2] = false
+	mgr.backendReady = false
 	if err := mgr.ClearBrowsingData(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(marker); !os.IsNotExist(err) {
 		t.Fatalf("closed profile not removed: %v", err)
+	}
+}
+
+func TestSingleEngineStatusAndDiagnostics(t *testing.T) {
+	ctx := context.Background()
+	be := newMockBackend()
+	var diagEvents []DiagnosticEvent
+	mgr, err := NewManager(ManagerOptions{
+		ResolveFile: testBrowserFile,
+		AppDataDir:  t.TempDir(),
+		Backend:     be,
+		OnDiagnostic: func(_ string, ev DiagnosticEvent) {
+			diagEvents = append(diagEvents, ev)
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mgr.Close()
+
+	st := mgr.Status()
+	if !st.Installed || !st.Ready || !st.SystemManaged || st.Version != "electron" || st.State != EngineStateReady {
+		t.Fatalf("unexpected initial status: %+v", st)
+	}
+
+	tab, err := mgr.OpenTab(ctx, OpenTabOptions{URL: "https://alice:pw@example.com/page?token=secret999"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tab.Engine != EngineChromium {
+		t.Fatalf("tab.Engine = %q, want %q", tab.Engine, EngineChromium)
+	}
+	if stRun := mgr.Status(); stRun.State != EngineStateRunning || !stRun.Installed || !stRun.Ready {
+		t.Fatalf("unexpected running status: %+v", stRun)
+	}
+
+	be.cfg.OnDiagnostic(tab.ID, "", DiagnosticEvent{
+		Kind:        DiagWebGLUnavailable,
+		Severity:    "warning",
+		Summary:     "WebGL failed on https://alice:pw@cdn.example.com/a?token=secret111",
+		MediaOrigin: "https://alice:pw@cdn.example.com/a?token=secret111",
+	})
+	if len(diagEvents) != 1 || diagEvents[0].MediaOrigin != "https://cdn.example.com" {
+		t.Fatalf("unexpected diagnostic callback events: %+v", diagEvents)
+	}
+
+	diag, err := mgr.GetTabDiagnostics(ctx, tab.ID)
+	if err != nil {
+		t.Fatalf("GetTabDiagnostics: %v", err)
+	}
+	if diag.TabID != tab.ID || diag.Engine != EngineChromium || len(diag.Issues) != 1 {
+		t.Fatalf("unexpected TabDiagnostics: %+v", diag)
 	}
 }
 

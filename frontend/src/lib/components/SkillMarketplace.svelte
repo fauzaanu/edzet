@@ -1,6 +1,6 @@
 <script lang="ts">
   import { ArrowLeft, BookOpen, Download, ExternalLink, FolderGit2, Globe, Paperclip, Plus, RefreshCw, Search } from '@lucide/svelte'
-  import { Browser } from '@wailsio/runtime'
+  import { Browser } from '../core/runtime'
   import { onMount } from 'svelte'
   import { skillsService, type Catalog, type Registry, type RemotePreview, type RemoteSkill } from '../api/skills'
   import { errorMessage } from '../api/errors'

@@ -3,32 +3,32 @@
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
-import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wailsio/runtime";
+import { Call as $Call, CancellablePromise as $CancellablePromise } from "../../../../src/lib/core/runtime.js";
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
 import * as model$0 from "../model/models.js";
 
 export function ApplyTemplate(request: model$0.TemplateApplication): $CancellablePromise<model$0.Document> {
-    return $Call.ByID(1214779598, request);
+    return $Call.ByName("LibraryService", "ApplyTemplate", request);
 }
 
 export function CreateTemplate(item: model$0.Template): $CancellablePromise<model$0.Template> {
-    return $Call.ByID(4146261342, item);
+    return $Call.ByName("LibraryService", "CreateTemplate", item);
 }
 
 export function DeleteTemplate(id: string, version: number): $CancellablePromise<void> {
-    return $Call.ByID(2953414553, id, version);
+    return $Call.ByName("LibraryService", "DeleteTemplate", id, version);
 }
 
 export function GetTemplate(id: string): $CancellablePromise<model$0.Template> {
-    return $Call.ByID(2901552694, id);
+    return $Call.ByName("LibraryService", "GetTemplate", id);
 }
 
 export function ListTemplates(projectID: string | null): $CancellablePromise<model$0.Template[] | null> {
-    return $Call.ByID(2053281155, projectID);
+    return $Call.ByName("LibraryService", "ListTemplates", projectID);
 }
 
 export function UpdateTemplate(item: model$0.Template, version: number): $CancellablePromise<model$0.Template> {
-    return $Call.ByID(2134691991, item, version);
+    return $Call.ByName("LibraryService", "UpdateTemplate", item, version);
 }

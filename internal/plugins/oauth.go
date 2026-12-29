@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -26,13 +27,36 @@ import (
 const (
 	oauthTimeout      = 5 * time.Minute
 	oauthCallbackPath = "/oauth/callback"
-	// OAuthScheme is Edzet's own URL scheme.
+	// OAuthScheme is Edzet's default URL scheme.
 	OAuthScheme = "edzet"
+	// OAuthBloodScheme is the URL scheme used by side-by-side Edzet Blood builds.
+	OAuthBloodScheme = "edzet-blood"
+	// OAuthElectronScheme is the URL scheme used by side-by-side Edzet Electron builds.
+	OAuthElectronScheme = "edzet-electron"
+	// OAuthSchemeEnv selects the active OAuth deep-link scheme ("edzet", "edzet-blood", or "edzet-electron").
+	OAuthSchemeEnv = "EDZET_OAUTH_SCHEME"
 	// Opening the browser is capped at 3 times in 10 seconds per plugin.
 	externalOpenLimit  = 3
 	externalOpenWindow = 10 * time.Second
 	maxTokenResponse   = 1 << 20
 )
+
+func oauthSchemeFromEnv() string {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv(OAuthSchemeEnv))) {
+	case OAuthBloodScheme:
+		return OAuthBloodScheme
+	case OAuthElectronScheme:
+		return OAuthElectronScheme
+	default:
+		return OAuthScheme
+	}
+}
+
+func isAllowedOAuthScheme(scheme string) bool {
+	return strings.EqualFold(scheme, OAuthScheme) ||
+		strings.EqualFold(scheme, OAuthBloodScheme) ||
+		strings.EqualFold(scheme, OAuthElectronScheme)
+}
 
 // OAuthRequest is what a plugin passes to api.oauth.authorize.
 type OAuthRequest struct {
@@ -90,6 +114,12 @@ type OAuthManager struct {
 func NewOAuthManager(client func() *http.Client) *OAuthManager {
 	return &OAuthManager{client: client, timeout: oauthTimeout, now: time.Now,
 		pending: map[string]*pendingAuth{}, active: map[string]bool{}, opened: map[string][]time.Time{}}
+}
+
+// ActiveScheme returns the active deep-link URL scheme ("edzet" or
+// "edzet-electron"), configured via EDZET_OAUTH_SCHEME.
+func (o *OAuthManager) ActiveScheme() string {
+	return oauthSchemeFromEnv()
 }
 
 // SetBrowser sets how a URL is shown in the system browser.
@@ -214,11 +244,12 @@ func (o *OAuthManager) Authorize(ctx context.Context, pluginID string, request O
 	if clientID == "" || len(clientID) > 512 {
 		return OAuthResult{}, invalid("clientId is required")
 	}
+	scheme := o.ActiveScheme()
 	redirect := strings.ToLower(strings.TrimSpace(request.Redirect))
 	if redirect == "" {
 		redirect = "loopback"
 	}
-	if redirect != "loopback" && redirect != OAuthScheme {
+	if redirect != "loopback" && redirect != OAuthScheme && redirect != scheme {
 		return OAuthResult{}, invalid(`redirect must be "loopback" or "edzet"`)
 	}
 	state, err := randomURLToken(32)
@@ -246,7 +277,7 @@ func (o *OAuthManager) Authorize(ctx context.Context, pluginID string, request O
 	ctx, cancel := context.WithTimeout(ctx, o.timeout)
 	defer cancel()
 	result := make(chan oauthCallback, 1)
-	redirectURI := OAuthScheme + "://oauth/" + pluginID
+	redirectURI := scheme + "://oauth/" + pluginID
 	if redirect == "loopback" {
 		listener, err := net.Listen("tcp", "127.0.0.1:0")
 		if err != nil {
@@ -391,11 +422,12 @@ func serveOAuthCallback(listener net.Listener, state string, result chan<- oauth
 	return stop
 }
 
-// HandleCallback routes an edzet://oauth/<pluginId>?code=...&state=... URL to
-// the sign-in that waits for it. Each state is answered once.
+// HandleCallback routes an edzet://oauth/<pluginId>?code=...&state=... (or
+// edzet-electron://oauth/<pluginId>?...) URL to the sign-in that waits for it.
+// Each state is answered once.
 func (o *OAuthManager) HandleCallback(raw string) error {
 	parsed, err := url.Parse(raw)
-	if err != nil || !strings.EqualFold(parsed.Scheme, OAuthScheme) || !strings.EqualFold(parsed.Host, "oauth") {
+	if err != nil || !isAllowedOAuthScheme(parsed.Scheme) || !strings.EqualFold(parsed.Host, "oauth") {
 		return invalid("not an Edzet sign-in link")
 	}
 	pluginID, _, _ := strings.Cut(strings.Trim(parsed.Path, "/"), "/")
@@ -416,11 +448,11 @@ func (o *OAuthManager) HandleCallback(raw string) error {
 	return nil
 }
 
-// HandleURL routes any edzet:// URL the operating system hands to Edzet.
-// Only sign-in links are known; everything else is refused.
+// HandleURL routes any edzet:// or edzet-electron:// URL the operating system
+// hands to Edzet. Only sign-in links are known; everything else is refused.
 func (o *OAuthManager) HandleURL(raw string) error {
 	parsed, err := url.Parse(raw)
-	if err != nil || !strings.EqualFold(parsed.Scheme, OAuthScheme) {
+	if err != nil || !isAllowedOAuthScheme(parsed.Scheme) {
 		return invalid("not an Edzet link")
 	}
 	if strings.EqualFold(parsed.Host, "oauth") {

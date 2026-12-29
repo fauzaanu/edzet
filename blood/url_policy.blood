@@ -1,0 +1,227 @@
+namespace edzet_blood
+
+/// Incoming macOS URL event classification for Edzet Blood.
+@derive(Copy, std.Eq, std.Show)
+pub enum IncomingUrlKind {
+    DeepLink
+    Http
+    Ignored
+}
+
+/// Returns true if `host` refers to a loopback address (`localhost`, `*.localhost`,
+/// `127.0.0.0/8`, `::1`, `0.0.0.0`, `::`, or IPv4-mapped `::ffff:127.*`).
+pub fn is_loopback_host(raw_host: str) -> bool {
+    let trimmed = std.text.ascii_lower_str(raw_host.trim())
+    if trimmed.is_empty() {
+        return false
+    }
+    let host = if trimmed.starts_with("[") && trimmed.ends_with("]") && trimmed.len() >= 2u64 {
+        trimmed[1u64..(trimmed.len() - 1u64)].clone()
+    } else {
+        trimmed.clone()
+    }
+    if host == "localhost" || host.ends_with(".localhost") {
+        return true
+    }
+    if host == "::1" || host == "0:0:0:0:0:0:0:1" || host == "::" || host == "0.0.0.0" {
+        return true
+    }
+    if host.starts_with("127.") {
+        return is_ipv4_127(host)
+    }
+    if host.starts_with("::ffff:127.") || host.starts_with("::ffff:7f") {
+        return true
+    }
+    false
+}
+
+priv fn is_ipv4_127(host: str) -> bool {
+    let parts = host.split(".")
+    if parts.len() != 4u64 {
+        return false
+    }
+    if parts[0] != "127" {
+        return false
+    }
+    for i in 1u64..4u64 {
+        let p = parts[i]
+        if p.is_empty() || p.len() > 3u64 {
+            return false
+        }
+        let n = std.num.parse_u64(p) catch { _ => return false }
+        if n > 255u64 {
+            return false
+        }
+    }
+    true
+}
+
+/// Computes canonical `scheme://host[:port]` origin for `http`/`https`/`ws`/`wss` URLs.
+pub fn canonical_origin(raw_url: str) -> Option<str> {
+    let trimmed = raw_url.trim()
+    if trimmed.is_empty() {
+        return .None
+    }
+    let parsed = std.url.parse(trimmed) catch { _ => return .None }
+    let s = parsed.scheme
+    if s != "http" && s != "https" && s != "ws" && s != "wss" {
+        return .None
+    }
+    if parsed.host.is_empty() {
+        return .None
+    }
+    let out = "${s}://${parsed.host}"
+    if parsed.port is .Some(p) {
+        let is_default = (s == "http" && p == 80u16)
+            || (s == "ws" && p == 80u16)
+            || (s == "https" && p == 443u16)
+            || (s == "wss" && p == 443u16)
+        if !is_default {
+            out.push(":${p}")
+        }
+    }
+    .Some(out)
+}
+
+/// Returns true iff `raw_url` belongs to the exact Edzet loopback origin.
+pub fn is_edzet_origin(raw_url: str, allowed_origin: str) -> bool {
+    let norm_allowed = allowed_origin.trim()
+    if norm_allowed.is_empty() || norm_allowed == "null" {
+        return false
+    }
+    let .Some(got) = canonical_origin(raw_url) else {
+        return false
+    }
+    let .Some(want) = canonical_origin(norm_allowed) else {
+        return false
+    }
+    got == want
+}
+
+/// Returns true iff `raw_url` is safe to pass to `NSWorkspace.openURL`
+/// (`http:`, `https:`, or `mailto:` only).
+pub fn is_allowed_external_url(raw_url: str) -> bool {
+    let trimmed = raw_url.trim()
+    if trimmed.is_empty() {
+        return false
+    }
+    let parsed = std.url.parse(trimmed) catch { _ => return false }
+    if parsed.scheme == "http" || parsed.scheme == "https" {
+        return !parsed.host.is_empty()
+    }
+    if parsed.scheme == "mailto" {
+        return !parsed.path.is_empty()
+    }
+    false
+}
+
+/// Returns true iff `raw_url` is an Edzet presentation audience popup URL
+/// (`<allowed_origin>/...#edzet-audience`).
+pub fn is_audience_window_url(raw_url: str, allowed_origin: str) -> bool {
+    if !is_edzet_origin(raw_url, allowed_origin) {
+        return false
+    }
+    let parsed = std.url.parse(raw_url.trim()) catch { _ => return false }
+    if parsed.fragment is .Some(frag) {
+        frag == "edzet-audience"
+    } else {
+        false
+    }
+}
+
+/// Returns true if an embedded browser tab navigation must be blocked
+/// (disallowed schemes or attempts to reach Edzet's own loopback core origin).
+pub fn is_blocked_browser_nav_url(raw_url: str, edzet_origin: str) -> bool {
+    let trimmed = raw_url.trim()
+    if trimmed.is_empty() || trimmed == "about:blank" {
+        return false
+    }
+    let parsed = std.url.parse(trimmed) catch { _ => return true }
+    if parsed.scheme != "http" && parsed.scheme != "https" {
+        return true
+    }
+    if is_edzet_origin(trimmed, edzet_origin) {
+        return true
+    }
+    false
+}
+
+/// Classifies an incoming macOS URL handed to `Edzet Blood.app`.
+pub fn classify_incoming_url(raw_url: str) -> IncomingUrlKind {
+    let trimmed = raw_url.trim()
+    if trimmed.is_empty() || trimmed.starts_with("-") {
+        return .Ignored
+    }
+    let lower = std.text.ascii_lower_str(trimmed)
+    if lower.starts_with("edzet://") || lower.starts_with("edzet-blood://") {
+        return .DeepLink
+    }
+    if lower.starts_with("http://") || lower.starts_with("https://") {
+        let parsed = std.url.parse(trimmed) catch { _ => return .Ignored }
+        if (parsed.scheme == "http" || parsed.scheme == "https") && !parsed.host.is_empty() {
+            return .Http
+        }
+    }
+    .Ignored
+}
+
+test "is_loopback_host recognizes ipv4, ipv6, and localhost" {
+    assert(is_loopback_host("127.0.0.1"))
+    assert(is_loopback_host("127.0.1.9"))
+    assert(is_loopback_host("localhost"))
+    assert(is_loopback_host("LOCALHOST"))
+    assert(is_loopback_host("app.localhost"))
+    assert(is_loopback_host("::1"))
+    assert(is_loopback_host("[::1]"))
+    assert(!is_loopback_host("example.com"))
+    assert(!is_loopback_host("127.999.0.1"))
+    assert(!is_loopback_host("192.168.1.1"))
+    assert(!is_loopback_host(""))
+}
+
+test "is_edzet_origin matches exact scheme host and port" {
+    let origin = "http://127.0.0.1:51234"
+    assert(is_edzet_origin("http://127.0.0.1:51234/", origin))
+    assert(is_edzet_origin("http://127.0.0.1:51234/docs/123?x=1#top", origin))
+    assert(!is_edzet_origin("http://127.0.0.1:51235/", origin))
+    assert(!is_edzet_origin("https://127.0.0.1:51234/", origin))
+    assert(!is_edzet_origin("http://localhost:51234/", origin))
+    assert(!is_edzet_origin("https://edzet.com/", origin))
+    assert(!is_edzet_origin("javascript:alert(1)", origin))
+}
+
+test "is_allowed_external_url permits http, https, mailto and rejects unsafe schemes" {
+    assert(is_allowed_external_url("https://edzet.com/docs"))
+    assert(is_allowed_external_url("http://example.org"))
+    assert(is_allowed_external_url("mailto:hello@edzet.com"))
+    assert(!is_allowed_external_url("file:///etc/passwd"))
+    assert(!is_allowed_external_url("javascript:alert(1)"))
+    assert(!is_allowed_external_url("data:text/html,<h1>x</h1>"))
+    assert(!is_allowed_external_url("chrome://settings"))
+    assert(!is_allowed_external_url(""))
+}
+
+test "is_audience_window_url requires same origin and #edzet-audience hash" {
+    let origin = "http://127.0.0.1:54321"
+    assert(is_audience_window_url("http://127.0.0.1:54321/#edzet-audience", origin))
+    assert(is_audience_window_url("http://127.0.0.1:54321/index.html#edzet-audience", origin))
+    assert(!is_audience_window_url("http://127.0.0.1:54321/#other", origin))
+    assert(!is_audience_window_url("https://evil.example/#edzet-audience", origin))
+}
+
+test "is_blocked_browser_nav_url protects edzet core origin and dangerous schemes" {
+    let origin = "http://127.0.0.1:54321"
+    assert(!is_blocked_browser_nav_url("about:blank", origin))
+    assert(!is_blocked_browser_nav_url("https://edzet.com", origin))
+    assert(is_blocked_browser_nav_url("http://127.0.0.1:54321/edzet-rpc/call", origin))
+    assert(is_blocked_browser_nav_url("file:///Users/test/secret.txt", origin))
+    assert(is_blocked_browser_nav_url("javascript:void(0)", origin))
+}
+
+test "classify_incoming_url routes deep links and http(s) links" {
+    assert(classify_incoming_url("edzet-blood://oauth/openrouter?code=1") == .DeepLink)
+    assert(classify_incoming_url("edzet://oauth/openrouter?code=1") == .DeepLink)
+    assert(classify_incoming_url("https://edzet.com") == .Http)
+    assert(classify_incoming_url("--headless-smoke") == .Ignored)
+    assert(classify_incoming_url("file:///tmp/a.txt") == .Ignored)
+}

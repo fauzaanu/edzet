@@ -28,8 +28,11 @@ import (
 // result. Each plugin sees only its own.
 
 const (
-	// SecretService is the service name of every Edzet plugin secret.
+	// SecretService is the default service name of every Edzet plugin secret.
 	SecretService = "com.edzet.app.plugins"
+	// SecretServiceEnv optionally overrides the keychain service name
+	// (e.g. "com.edzet.electron.plugins" for side-by-side Electron builds).
+	SecretServiceEnv = "EDZET_KEYCHAIN_SERVICE"
 	// SecretSetMarker is what settings show in place of a stored secret.
 	SecretSetMarker = "__secretSet"
 	// Redacted replaces a secret value wherever it would be shown.
@@ -45,7 +48,21 @@ const (
 // ErrSecretNotFound is what a backend returns for a secret it does not hold.
 var ErrSecretNotFound = errors.New("secret not found")
 
-var secretKeyPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$`)
+var (
+	secretKeyPattern     = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$`)
+	secretServicePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
+)
+
+// secretServiceName resolves the active keychain/secure-storage service name
+// from EDZET_KEYCHAIN_SERVICE, falling back to SecretService when unset or
+// invalid.
+func secretServiceName() string {
+	raw := strings.TrimSpace(os.Getenv(SecretServiceEnv))
+	if raw == "" || !secretServicePattern.MatchString(raw) || strings.Contains(raw, "..") {
+		return SecretService
+	}
+	return raw
+}
 
 // SecretBackend is one platform's secure storage.
 type SecretBackend interface {
@@ -241,7 +258,7 @@ func (s *SecretStore) Get(pluginID, key string) (value string, found bool, err e
 	}
 	s.mu.Unlock()
 
-	value, err = s.backend.Get(SecretService, secretAccount(pluginID, key))
+	value, err = s.backend.Get(secretServiceName(), secretAccount(pluginID, key))
 	if errors.Is(err, ErrSecretNotFound) {
 		return "", false, nil
 	}
@@ -294,7 +311,7 @@ func (s *SecretStore) Set(pluginID, key, value string) error {
 	}
 	s.mu.Unlock()
 
-	if err := s.backend.Set(SecretService, secretAccount(pluginID, key), value); err != nil {
+	if err := s.backend.Set(secretServiceName(), secretAccount(pluginID, key), value); err != nil {
 		return secretUnavailable("the secret could not be saved to secure storage")
 	}
 
@@ -323,7 +340,7 @@ func (s *SecretStore) Delete(pluginID, key string) error {
 	}
 	s.mu.Unlock()
 
-	if err := s.backend.Delete(SecretService, secretAccount(pluginID, key)); err != nil && !errors.Is(err, ErrSecretNotFound) {
+	if err := s.backend.Delete(secretServiceName(), secretAccount(pluginID, key)); err != nil && !errors.Is(err, ErrSecretNotFound) {
 		return secretUnavailable("the secret could not be removed from secure storage")
 	}
 
@@ -371,7 +388,7 @@ func (s *SecretStore) DeleteAll(pluginID string) error {
 	var first error
 	var deleted []string
 	for _, key := range keys {
-		if err := s.backend.Delete(SecretService, secretAccount(pluginID, key)); err != nil && !errors.Is(err, ErrSecretNotFound) {
+		if err := s.backend.Delete(secretServiceName(), secretAccount(pluginID, key)); err != nil && !errors.Is(err, ErrSecretNotFound) {
 			if first == nil {
 				first = secretUnavailable("the secret could not be removed from secure storage")
 			}
@@ -425,7 +442,7 @@ func (s *SecretStore) prime(pluginID string) {
 	fetched := make(map[string]string, len(missing))
 	hadError := false
 	for _, key := range missing {
-		value, err := s.backend.Get(SecretService, secretAccount(pluginID, key))
+		value, err := s.backend.Get(secretServiceName(), secretAccount(pluginID, key))
 		if err == nil {
 			fetched[key] = value
 		} else if !errors.Is(err, ErrSecretNotFound) {

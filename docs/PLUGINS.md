@@ -20,9 +20,9 @@ GitHub, local-folder, vault-local and AI-built plugins start disabled. Review th
 
 See [Plugin security](PLUGIN_SECURITY.md) for enforcement paths and limitations.
 
-## Bundled plugins (20)
+## Bundled plugins (19)
 
-Edzet ships **20 bundled plugins**. The **13 enabled by default** include the nine plugins that provide default Agent Skills, `openrouter`, `openrouter-voice`, `whisper-voice` and `browser`. Seven more are opt-in starters. Bundled plugins are read-only reference examples of the public API (inspect via Plugins Studio or `edzet_read_plugin_file`).
+Edzet ships **19 bundled plugins**. The **13 enabled by default** include the nine plugins that provide default Agent Skills, `openrouter`, `openrouter-voice`, `whisper-voice` and `browser`. Six more are opt-in starters. Bundled plugins are read-only reference examples of the public API (inspect via Plugins Studio or `edzet_read_plugin_file`).
 
 | Plugin | ID | Default | Adds |
 | --- | --- | --- | --- |
@@ -45,7 +45,6 @@ Edzet ships **20 bundled plugins**. The **13 enabled by default** include the ni
 | Table of Contents | `toc-generator` | Opt-in | `/toc` and `generate_toc` tool. |
 | Editorial Theme | `editorial-theme` | Opt-in | Serif canvas style + publication CSS (`html:css` priority `5`). |
 | Read Aloud | `read-aloud` | Opt-in | Offline WASM Kokoro-82M v1.0 TTS: status item, player panel, commands (`Read Document`, `Read Selection`, `Pause / Resume`, `Stop Read Aloud`), sentence mark, settings page. English only (skips Thaana). |
-| Screen Recorder | `recorder` | Opt-in | macOS screen recorder for Edzet demos: Retina 60 fps capture, dual audio tracks, event markers, auto-trim, vertical auto-follow export, Studio tab, sidebar panel, and `edzet_recorder_*` MCP tools. |
 
 ### Data Notebook
 

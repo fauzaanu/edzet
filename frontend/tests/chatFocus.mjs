@@ -9,7 +9,7 @@
 //   NODE_PATH=... node --test tests/chatFocus.mjs
 // Set EDZET_ISSUE166_SCREENSHOTS=1 to write screenshots to ../agentdocs/issue-166/.
 import assert from 'node:assert/strict'
-import { mkdirSync, readFileSync, readdirSync } from 'node:fs'
+import { mkdirSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
 import { test } from 'node:test'
@@ -19,24 +19,17 @@ import { createServer } from 'vite'
 const { chromium } = createRequire(import.meta.url)('playwright-core')
 
 test('Chat composer never loses focus during agent live-follow across all workspace surfaces', async t => {
-  const bindings = resolve('bindings/edzet/internal/desktop')
-  const methods = {}
-  for (const file of readdirSync(bindings).filter(name => name.endsWith('service.ts'))) {
-    const source = readFileSync(resolve(bindings, file), 'utf8')
-    for (const [, name, id] of source.matchAll(/export function (\w+)\([^]*?\$Call\.ByID\((\d+)/g)) methods[id] = name
-  }
-
   const server = await createServer({
     configFile: false,
     cacheDir: resolve('node_modules/.vite-chat-focus-e2e'),
     logLevel: 'silent',
-    define: { __EDZET_VERSION__: '"test"', __METHODS__: JSON.stringify(methods) },
+    define: { __EDZET_VERSION__: '"test"' },
     server: { host: '127.0.0.1', port: 0, hmr: false },
     plugins: [svelte(), {
       name: 'chat-focus-test-bindings',
       enforce: 'pre',
       resolveId(id) {
-        if (id.endsWith('/core/capability')) return resolve('tests/remote/fixture.js')
+        if (/(?:^|\/)core\/capability(?:\.[jt]s)?$/.test(id) || id === './capability') return resolve('tests/remote/fixture.js')
       },
     }],
   })

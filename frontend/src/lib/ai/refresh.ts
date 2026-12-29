@@ -1,4 +1,4 @@
-import { Call } from '@wailsio/runtime'
+import { Call } from '../core/runtime'
 import { ai, type Harness, type HarnessUsage, type Model } from '../api/ai'
 
 type RefreshBindings = {
@@ -15,16 +15,22 @@ function isMissingMethodError(cause: unknown): boolean {
 
 async function callRefresh<T>(
   bound: ((...args: never[]) => Promise<T>) | undefined,
-  methodName: string,
+  service: string,
+  method: string,
   args: unknown[],
   fallback: () => Promise<T>,
 ): Promise<T> {
   if (typeof bound === 'function') {
-    return (bound as (...params: unknown[]) => Promise<T>)(...args)
+    try {
+      return await (bound as (...params: unknown[]) => Promise<T>)(...args)
+    } catch (cause) {
+      if (!isMissingMethodError(cause)) throw cause
+      return fallback()
+    }
   }
   if (typeof Call?.ByName === 'function') {
     try {
-      return await Call.ByName(methodName, ...args) as T
+      return await Call.ByName(service, method, ...args) as T
     } catch (cause) {
       if (!isMissingMethodError(cause)) throw cause
     }
@@ -37,7 +43,8 @@ export async function refreshHarnesses(): Promise<Harness[]> {
   const bindings = ai as unknown as RefreshBindings
   return (await callRefresh(
     bindings.RefreshHarnesses,
-    'edzet/internal/desktop.AIService.RefreshHarnesses',
+    'AIService',
+    'RefreshHarnesses',
     [],
     () => ai.ListHarnesses(),
   )) ?? []
@@ -48,7 +55,8 @@ export async function refreshModels(harness: string): Promise<Model[]> {
   const bindings = ai as unknown as RefreshBindings
   return (await callRefresh(
     bindings.RefreshModels,
-    'edzet/internal/desktop.AIService.RefreshModels',
+    'AIService',
+    'RefreshModels',
     [harness],
     () => ai.ListModels(harness),
   )) ?? []
@@ -59,7 +67,8 @@ export async function refreshUsage(): Promise<HarnessUsage[]> {
   const bindings = ai as unknown as RefreshBindings
   return (await callRefresh(
     bindings.RefreshUsage,
-    'edzet/internal/desktop.AIService.RefreshUsage',
+    'AIService',
+    'RefreshUsage',
     [],
     () => ai.GetUsage(),
   )) ?? []

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { ArrowDown, ExternalLink } from '@lucide/svelte'
-  import { Browser } from '@wailsio/runtime'
+  import { Browser } from '../../core/runtime'
   import type { ModelScorecard } from '../../api/benchmark'
   import type { HarnessId } from '../../ai/providers'
   import {

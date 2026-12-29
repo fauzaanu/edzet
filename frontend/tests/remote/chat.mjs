@@ -16,7 +16,7 @@ export async function checkChat(page, lines, output) {
     const { projectId, files } = window.fixture
     window.prepareChat = async (project = projectId) => {
       const ack = new Promise(resolve => { window.ack = resolve })
-      window._wails.dispatchWailsEvent({ name: 'remote:open', data: {
+      window.__edzetTestDispatch({ name: 'remote:open', data: {
         requestId: crypto.randomUUID(), projectId: project, documentId: files[1].id, prepareChat: true, expiresAt: Date.now() + 3000,
       } })
       return (await ack).opened
@@ -44,7 +44,7 @@ export async function checkChat(page, lines, output) {
       await page.evaluate(update => {
         window.turn = update
         Object.assign(window.fixture.files[1], update.files[1])
-        for (const event of update.events) window._wails.dispatchWailsEvent(event)
+        for (const event of update.events) window.__edzetTestDispatch(event)
       }, update)
       const busy = run.status === 'running'
       await page.getByLabel(busy ? 'Stop' : 'Send', { exact: true }).first().waitFor()
@@ -88,7 +88,7 @@ export async function checkChat(page, lines, output) {
 // the native app. They don't invoke a provider or a native browser engine.
 async function checkTargets(page, shot) {
   const follow = (toolName, args, status = 'Running') => page.evaluate(({ toolName, args, status }) => {
-    window._wails.dispatchWailsEvent({ name: 'workspace:tool', data: {
+    window.__edzetTestDispatch({ name: 'workspace:tool', data: {
       scope: { projectId: window.fixture.projectId }, status, callId: toolName, toolName, arguments: JSON.stringify(args),
     } })
   }, { toolName, args, status })
@@ -116,7 +116,7 @@ async function checkTargets(page, shot) {
   await page.waitForFunction(() => window.stores.browserStore.installed)
   const tabs = background => page.evaluate(background => {
     const { projectId, browserId } = window.fixture
-    window._wails.dispatchWailsEvent({ name: 'browser:tabs', data: {
+    window.__edzetTestDispatch({ name: 'browser:tabs', data: {
       agentProjectId: projectId, agentDocumentId: browserId, agentBackground: background,
       revision: background ? 3 : 2, activeTabId: 'atlas',
       tabs: [{ id: 'atlas', projectId, documentId: browserId, title: 'Coral atlas', active: true, visible: true,

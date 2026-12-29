@@ -15,7 +15,7 @@
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
-import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wailsio/runtime";
+import { Call as $Call, CancellablePromise as $CancellablePromise } from "../../../../src/lib/core/runtime.js";
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
@@ -28,39 +28,39 @@ import * as model$0 from "../model/models.js";
 import * as plugins$0 from "../plugins/models.js";
 
 export function ApplyTemplate(token: string, request: model$0.TemplateApplication): $CancellablePromise<model$0.Document> {
-    return $Call.ByID(105452608, token, request);
+    return $Call.ByName("PluginHostService", "ApplyTemplate", token, request);
 }
 
 export function CreateDocument(token: string, item: model$0.Document): $CancellablePromise<model$0.Document> {
-    return $Call.ByID(3071698543, token, item);
+    return $Call.ByName("PluginHostService", "CreateDocument", token, item);
 }
 
 export function CreateFolder(token: string, item: model$0.Folder): $CancellablePromise<model$0.Folder> {
-    return $Call.ByID(907103514, token, item);
+    return $Call.ByName("PluginHostService", "CreateFolder", token, item);
 }
 
 export function CreateSnapshot(token: string, request: model$0.SnapshotRequest): $CancellablePromise<model$0.Revision> {
-    return $Call.ByID(1410567518, token, request);
+    return $Call.ByName("PluginHostService", "CreateSnapshot", token, request);
 }
 
 export function CreateVaultFile(token: string, id: string, name: string, base64: string): $CancellablePromise<app$0.PluginVaultFile> {
-    return $Call.ByID(3005623480, token, id, name, base64);
+    return $Call.ByName("PluginHostService", "CreateVaultFile", token, id, name, base64);
 }
 
 export function DBClose(token: string, opts: plugins$0.DBOptions): $CancellablePromise<void> {
-    return $Call.ByID(848247136, token, opts);
+    return $Call.ByName("PluginHostService", "DBClose", token, opts);
 }
 
 export function DBExec(token: string, stmt: plugins$0.DBStatement, opts: plugins$0.DBOptions): $CancellablePromise<plugins$0.DBExecResult> {
-    return $Call.ByID(367892245, token, stmt, opts);
+    return $Call.ByName("PluginHostService", "DBExec", token, stmt, opts);
 }
 
 export function DBInfo(token: string, opts: plugins$0.DBOptions): $CancellablePromise<plugins$0.DBInfo> {
-    return $Call.ByID(3304565632, token, opts);
+    return $Call.ByName("PluginHostService", "DBInfo", token, opts);
 }
 
 export function DBMigrate(token: string, migrations: plugins$0.DBMigration[] | null, opts: plugins$0.DBOptions): $CancellablePromise<plugins$0.DBMigrateResult> {
-    return $Call.ByID(2736665313, token, migrations, opts);
+    return $Call.ByName("PluginHostService", "DBMigrate", token, migrations, opts);
 }
 
 /**
@@ -68,48 +68,48 @@ export function DBMigrate(token: string, migrations: plugins$0.DBMigration[] | n
  * resolve the session and check the manifest grant for every operation.
  */
 export function DBQuery(token: string, stmt: plugins$0.DBStatement, opts: plugins$0.DBOptions): $CancellablePromise<plugins$0.DBQueryResult> {
-    return $Call.ByID(987687576, token, stmt, opts);
+    return $Call.ByName("PluginHostService", "DBQuery", token, stmt, opts);
 }
 
 export function DBTransaction(token: string, statements: plugins$0.DBStatement[] | null, opts: plugins$0.DBOptions): $CancellablePromise<plugins$0.DBTransactionResult> {
-    return $Call.ByID(2213718708, token, statements, opts);
+    return $Call.ByName("PluginHostService", "DBTransaction", token, statements, opts);
 }
 
 export function DataList(token: string, scope: string, dir: string, recursive: boolean): $CancellablePromise<plugins$0.DataEntry[] | null> {
-    return $Call.ByID(1868195842, token, scope, dir, recursive);
+    return $Call.ByName("PluginHostService", "DataList", token, scope, dir, recursive);
 }
 
 export function DataMkdir(token: string, scope: string, dir: string): $CancellablePromise<void> {
-    return $Call.ByID(3412230709, token, scope, dir);
+    return $Call.ByName("PluginHostService", "DataMkdir", token, scope, dir);
 }
 
 /**
  * DataRemove deletes a file or an empty folder, or with recursive a whole folder.
  */
 export function DataRemove(token: string, scope: string, path: string, recursive: boolean): $CancellablePromise<void> {
-    return $Call.ByID(720305074, token, scope, path, recursive);
+    return $Call.ByName("PluginHostService", "DataRemove", token, scope, path, recursive);
 }
 
 export function DataRename(token: string, scope: string, $from: string, to: string): $CancellablePromise<void> {
-    return $Call.ByID(3312019888, token, scope, $from, to);
+    return $Call.ByName("PluginHostService", "DataRename", token, scope, $from, to);
 }
 
 /**
  * DataStat describes one file or folder, or returns nil when there is none.
  */
 export function DataStat(token: string, scope: string, path: string): $CancellablePromise<plugins$0.DataEntry | null> {
-    return $Call.ByID(3605210828, token, scope, path);
+    return $Call.ByName("PluginHostService", "DataStat", token, scope, path);
 }
 
 /**
  * DataUsage reports the disk the calling plugin uses in one scope, and its quota.
  */
 export function DataUsage(token: string, scope: string): $CancellablePromise<plugins$0.DataUsage> {
-    return $Call.ByID(1616756385, token, scope);
+    return $Call.ByName("PluginHostService", "DataUsage", token, scope);
 }
 
 export function DeleteDocument(token: string, id: string, version: number): $CancellablePromise<model$0.WorkspaceChangedEvent> {
-    return $Call.ByID(3195283464, token, id, version);
+    return $Call.ByName("PluginHostService", "DeleteDocument", token, id, version);
 }
 
 /**
@@ -118,31 +118,31 @@ export function DeleteDocument(token: string, id: string, version: number): $Can
  * Edzet's own frontend asks for and then carries out itself.
  */
 export function DeleteMedia(token: string, path: string): $CancellablePromise<void> {
-    return $Call.ByID(3513112703, token, path);
+    return $Call.ByName("PluginHostService", "DeleteMedia", token, path);
 }
 
 export function DeleteSecret(token: string, key: string): $CancellablePromise<void> {
-    return $Call.ByID(2390753333, token, key);
+    return $Call.ByName("PluginHostService", "DeleteSecret", token, key);
 }
 
 export function DeleteVaultFile(token: string, id: string, name: string, expectedRevision: string): $CancellablePromise<void> {
-    return $Call.ByID(1708270157, token, id, name, expectedRevision);
+    return $Call.ByName("PluginHostService", "DeleteVaultFile", token, id, name, expectedRevision);
 }
 
 export function DuplicateDocument(token: string, id: string): $CancellablePromise<model$0.Document> {
-    return $Call.ByID(2020633042, token, id);
+    return $Call.ByName("PluginHostService", "DuplicateDocument", token, id);
 }
 
 export function GetDocument(token: string, id: string): $CancellablePromise<model$0.Document> {
-    return $Call.ByID(3120975919, token, id);
+    return $Call.ByName("PluginHostService", "GetDocument", token, id);
 }
 
 export function GetDocumentMeta(token: string, docID: string): $CancellablePromise<{ [_ in string]?: any } | null> {
-    return $Call.ByID(2538713410, token, docID);
+    return $Call.ByName("PluginHostService", "GetDocumentMeta", token, docID);
 }
 
 export function GetFolder(token: string, id: string): $CancellablePromise<model$0.Folder> {
-    return $Call.ByID(2437612250, token, id);
+    return $Call.ByName("PluginHostService", "GetFolder", token, id);
 }
 
 /**
@@ -150,7 +150,7 @@ export function GetFolder(token: string, id: string): $CancellablePromise<model$
  * one document, or "unresolved" or "graph" for the whole vault.
  */
 export function GetLinks(token: string, what: string, documentID: string): $CancellablePromise<model$0.DocumentLinks> {
-    return $Call.ByID(358248475, token, what, documentID);
+    return $Call.ByName("PluginHostService", "GetLinks", token, what, documentID);
 }
 
 /**
@@ -159,7 +159,7 @@ export function GetLinks(token: string, what: string, documentID: string): $Canc
  * never name another plugin's secret.
  */
 export function GetSecret(token: string, key: string): $CancellablePromise<string | null> {
-    return $Call.ByID(3482997058, token, key);
+    return $Call.ByName("PluginHostService", "GetSecret", token, key);
 }
 
 /**
@@ -167,25 +167,25 @@ export function GetSecret(token: string, key: string): $CancellablePromise<strin
  * (the default) or "vault".
  */
 export function GetSettings(token: string, scope: string): $CancellablePromise<{ [_ in string]?: any } | null> {
-    return $Call.ByID(318565527, token, scope);
+    return $Call.ByName("PluginHostService", "GetSettings", token, scope);
 }
 
 /**
  * GetTags lists every tag of the open vault with its document count.
  */
 export function GetTags(token: string): $CancellablePromise<model$0.TagCount[] | null> {
-    return $Call.ByID(1387540411, token);
+    return $Call.ByName("PluginHostService", "GetTags", token);
 }
 
 /**
  * GetTasks lists the Markdown tasks of the open vault.
  */
 export function GetTasks(token: string, query: model$0.TaskQuery): $CancellablePromise<model$0.VaultTask[] | null> {
-    return $Call.ByID(484123780, token, query);
+    return $Call.ByName("PluginHostService", "GetTasks", token, query);
 }
 
 export function HasSecret(token: string, key: string): $CancellablePromise<boolean> {
-    return $Call.ByID(2984433038, token, key);
+    return $Call.ByName("PluginHostService", "HasSecret", token, key);
 }
 
 /**
@@ -193,46 +193,46 @@ export function HasSecret(token: string, key: string): $CancellablePromise<boole
  * under the calling plugin's own namespace only.
  */
 export function ImportDocument(token: string, folderID: string, title: string, content: string, kind: string, meta: { [_ in string]?: any } | null): $CancellablePromise<model$0.Document> {
-    return $Call.ByID(1458399614, token, folderID, title, content, kind, meta);
+    return $Call.ByName("PluginHostService", "ImportDocument", token, folderID, title, content, kind, meta);
 }
 
 export function ImportMediaBytes(token: string, filename: string, dataBase64: string): $CancellablePromise<string> {
-    return $Call.ByID(2125256252, token, filename, dataBase64);
+    return $Call.ByName("PluginHostService", "ImportMediaBytes", token, filename, dataBase64);
 }
 
 export function ListDocumentKinds(token: string): $CancellablePromise<plugins$0.DocumentKindSpec[] | null> {
-    return $Call.ByID(667497650, token);
+    return $Call.ByName("PluginHostService", "ListDocumentKinds", token);
 }
 
 export function ListFolders(token: string, projectID: string): $CancellablePromise<model$0.Folder[] | null> {
-    return $Call.ByID(3007250587, token, projectID);
+    return $Call.ByName("PluginHostService", "ListFolders", token, projectID);
 }
 
 export function ListMedia(token: string): $CancellablePromise<model$0.MediaItem[] | null> {
-    return $Call.ByID(4077128738, token);
+    return $Call.ByName("PluginHostService", "ListMedia", token);
 }
 
 export function ListRevisions(token: string, documentID: string): $CancellablePromise<model$0.Revision[] | null> {
-    return $Call.ByID(2651858616, token, documentID);
+    return $Call.ByName("PluginHostService", "ListRevisions", token, documentID);
 }
 
 /**
  * ListSecretKeys returns the key names of the calling plugin's secrets, never the values.
  */
 export function ListSecretKeys(token: string): $CancellablePromise<string[] | null> {
-    return $Call.ByID(1426743134, token);
+    return $Call.ByName("PluginHostService", "ListSecretKeys", token);
 }
 
 export function ListTemplates(token: string, projectID: string | null): $CancellablePromise<model$0.Template[] | null> {
-    return $Call.ByID(2417948821, token, projectID);
+    return $Call.ByName("PluginHostService", "ListTemplates", token, projectID);
 }
 
 export function MoveDocument(token: string, move: model$0.DocumentMove): $CancellablePromise<model$0.Document> {
-    return $Call.ByID(516682742, token, move);
+    return $Call.ByName("PluginHostService", "MoveDocument", token, move);
 }
 
 export function MoveVaultFile(token: string, id: string, name: string, to: string, expectedRevision: string): $CancellablePromise<app$0.PluginVaultFile> {
-    return $Call.ByID(2230354307, token, id, name, to, expectedRevision);
+    return $Call.ByName("PluginHostService", "MoveVaultFile", token, id, name, to, expectedRevision);
 }
 
 /**
@@ -240,7 +240,7 @@ export function MoveVaultFile(token: string, id: string, name: string, to: strin
  * waits for the provider's answer. It ends when the plugin is unloaded.
  */
 export function OAuthAuthorize(token: string, request: plugins$0.OAuthRequest): $CancellablePromise<plugins$0.OAuthResult> {
-    return $Call.ByID(1692093072, token, request);
+    return $Call.ByName("PluginHostService", "OAuthAuthorize", token, request);
 }
 
 /**
@@ -248,45 +248,45 @@ export function OAuthAuthorize(token: string, request: plugins$0.OAuthRequest): 
  * scheme is accepted, and a plugin can open only a few links in a row.
  */
 export function OpenExternal(token: string, url: string): $CancellablePromise<void> {
-    return $Call.ByID(3960891477, token, url);
+    return $Call.ByName("PluginHostService", "OpenExternal", token, url);
 }
 
 /**
  * PatchSettings merges keys into one scope of the calling plugin's settings.
  */
 export function PatchSettings(token: string, patch: { [_ in string]?: any } | null, scope: string): $CancellablePromise<{ [_ in string]?: any } | null> {
-    return $Call.ByID(4072145489, token, patch, scope);
+    return $Call.ByName("PluginHostService", "PatchSettings", token, patch, scope);
 }
 
 /**
  * QueryIndex lists the indexed documents of the open vault that pass a filter.
  */
 export function QueryIndex(token: string, query: model$0.IndexQuery): $CancellablePromise<model$0.IndexedDocument[] | null> {
-    return $Call.ByID(634896014, token, query);
+    return $Call.ByName("PluginHostService", "QueryIndex", token, query);
 }
 
 export function ReadVaultFile(token: string, id: string, name: string): $CancellablePromise<app$0.PluginFileContent> {
-    return $Call.ByID(1758746596, token, id, name);
+    return $Call.ByName("PluginHostService", "ReadVaultFile", token, id, name);
 }
 
 export function RegisterFileFormat(token: string, id: string): $CancellablePromise<void> {
-    return $Call.ByID(3498201102, token, id);
+    return $Call.ByName("PluginHostService", "RegisterFileFormat", token, id);
 }
 
 export function ResetSettings(token: string, scope: string): $CancellablePromise<void> {
-    return $Call.ByID(2616377252, token, scope);
+    return $Call.ByName("PluginHostService", "ResetSettings", token, scope);
 }
 
 export function RunScript(token: string, lang: string, req: plugins$0.ScriptRequest): $CancellablePromise<plugins$0.ScriptResult> {
-    return $Call.ByID(1774860632, token, lang, req);
+    return $Call.ByName("PluginHostService", "RunScript", token, lang, req);
 }
 
 export function RuntimeStatus(token: string): $CancellablePromise<plugins$0.RuntimeStatus> {
-    return $Call.ByID(2187567488, token);
+    return $Call.ByName("PluginHostService", "RuntimeStatus", token);
 }
 
 export function SaveVaultFile(token: string, id: string, name: string, base64: string, expectedRevision: string): $CancellablePromise<app$0.PluginVaultFile> {
-    return $Call.ByID(1468148179, token, id, name, base64, expectedRevision);
+    return $Call.ByName("PluginHostService", "SaveVaultFile", token, id, name, base64, expectedRevision);
 }
 
 /**
@@ -294,35 +294,35 @@ export function SaveVaultFile(token: string, id: string, name: string, base64: s
  * filter's folder, document kinds and metadata predicates.
  */
 export function SearchDocuments(token: string, query: string, filter: model$0.SearchFilter): $CancellablePromise<model$0.DocumentMatch[] | null> {
-    return $Call.ByID(3215723720, token, query, filter);
+    return $Call.ByName("PluginHostService", "SearchDocuments", token, query, filter);
 }
 
 export function SetDocumentMeta(token: string, docID: string, data: { [_ in string]?: any } | null): $CancellablePromise<{ [_ in string]?: any } | null> {
-    return $Call.ByID(584964174, token, docID, data);
+    return $Call.ByName("PluginHostService", "SetDocumentMeta", token, docID, data);
 }
 
 /**
  * SetSecret stores one secret of the calling plugin. An empty value deletes it.
  */
 export function SetSecret(token: string, key: string, value: string): $CancellablePromise<void> {
-    return $Call.ByID(2157893414, token, key, value);
+    return $Call.ByName("PluginHostService", "SetSecret", token, key, value);
 }
 
 /**
  * SetSettings replaces the calling plugin's global settings.
  */
 export function SetSettings(token: string, settings: { [_ in string]?: any } | null): $CancellablePromise<{ [_ in string]?: any } | null> {
-    return $Call.ByID(3061283195, token, settings);
+    return $Call.ByName("PluginHostService", "SetSettings", token, settings);
 }
 
 export function UnregisterFileFormat(token: string, id: string): $CancellablePromise<void> {
-    return $Call.ByID(301740309, token, id);
+    return $Call.ByName("PluginHostService", "UnregisterFileFormat", token, id);
 }
 
 export function UpdateDocument(token: string, item: model$0.Document, version: number): $CancellablePromise<model$0.Document> {
-    return $Call.ByID(2782265834, token, item, version);
+    return $Call.ByName("PluginHostService", "UpdateDocument", token, item, version);
 }
 
 export function UpdateFolder(token: string, item: model$0.Folder, version: number): $CancellablePromise<model$0.Folder> {
-    return $Call.ByID(153387147, token, item, version);
+    return $Call.ByName("PluginHostService", "UpdateFolder", token, item, version);
 }

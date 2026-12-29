@@ -1,6 +1,7 @@
 package browser
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/url"
@@ -10,14 +11,17 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"edzet/internal/model"
 )
 
 const (
 	maxDiagnosticSummaryLen = 240
 	maxTabDiagnostics       = 50
+	dirtyFormProbeTimeout   = 500 * time.Millisecond
 )
 
-// DiagnosticKind categorizes corroborated page or engine compatibility failures.
+// DiagnosticKind categorizes corroborated page or media playback failures.
 type DiagnosticKind string
 
 const (
@@ -29,9 +33,9 @@ const (
 	DiagNavigationFailed      DiagnosticKind = "navigation_failed"
 )
 
-// DiagnosticEvent records a single sanitized compatibility or media diagnostic
-// observed on a browser tab. It never carries cookies, credentials, query
-// strings, or page text.
+// DiagnosticEvent records a single sanitized page or media diagnostic observed
+// on a browser tab. It never carries cookies, credentials, query strings, or
+// page text.
 type DiagnosticEvent struct {
 	ID                string         `json:"id"`
 	Kind              DiagnosticKind `json:"kind"`
@@ -45,19 +49,7 @@ type DiagnosticEvent struct {
 	UnsupportedCodecs []string       `json:"unsupportedCodecs,omitempty"`
 	FailedMediaCount  int            `json:"failedMediaCount,omitempty"`
 	PlayingMediaCount int            `json:"playingMediaCount,omitempty"`
-	SuggestedEngine   EngineID       `json:"suggestedEngine,omitempty"`
 	OccurredAt        string         `json:"occurredAt"`
-}
-
-// CompatibilitySuggestion describes an actionable inline banner suggestion to
-// switch a tab to a more compatible browser engine.
-type CompatibilitySuggestion struct {
-	Host            string         `json:"host"`
-	IssueKind       DiagnosticKind `json:"issueKind"`
-	Reason          string         `json:"reason"`
-	CurrentEngine   EngineID       `json:"currentEngine"`
-	SuggestedEngine EngineID       `json:"suggestedEngine"`
-	OccurredAt      string         `json:"occurredAt"`
 }
 
 // DirtyFormState reports whether a tab appears to have unsaved user form edits
@@ -68,61 +60,14 @@ type DirtyFormState struct {
 	HasBeforeUnload bool `json:"hasBeforeUnload"`
 }
 
-// SwitchOptions configures a per-tab browser engine switch.
-type SwitchOptions struct {
-	FromAgent bool   `json:"fromAgent,omitempty"`
-	RunID     string `json:"runId,omitempty"`
-	Reason    string `json:"reason,omitempty"`
-	Force     bool   `json:"force,omitempty"`
-	Remember  bool   `json:"remember,omitempty"`
-}
-
-// SwitchResult summarizes the outcome and resulting engine capabilities of a
-// tab engine switch request.
-type SwitchResult struct {
-	Tab                 TabState           `json:"tab"`
-	PreviousEngine      EngineID           `json:"previousEngine"`
-	Engine              EngineID           `json:"engine"`
-	Switched            bool               `json:"switched"`
-	NeedsConfirmation   bool               `json:"needsConfirmation,omitempty"`
-	DirtyForm           *DirtyFormState    `json:"dirtyForm,omitempty"`
-	Capabilities        EngineCapabilities `json:"capabilities"`
-	UnavailableFeatures []string           `json:"unavailableFeatures,omitempty"`
-	Limitations         []string           `json:"limitations,omitempty"`
-	Note                string             `json:"note,omitempty"`
-}
-
-// EngineSwitchApprovalRequest is emitted to the desktop UI when an AI agent
-// requests an engine switch under the Ask-first policy.
-type EngineSwitchApprovalRequest struct {
-	RequestID     string   `json:"requestId"`
-	TabID         string   `json:"tabId"`
-	Host          string   `json:"host,omitempty"`
-	CurrentEngine EngineID `json:"currentEngine"`
-	TargetEngine  EngineID `json:"targetEngine"`
-	Reason        string   `json:"reason,omitempty"`
-	RunID         string   `json:"runId,omitempty"`
-	CreatedAt     string   `json:"createdAt"`
-}
-
-// EngineSwitchApprovalDecision captures the user's response to an Ask-first
-// engine switch approval request.
-type EngineSwitchApprovalDecision struct {
-	Approved bool `json:"approved"`
-	Remember bool `json:"remember,omitempty"`
-}
-
 // TabDiagnostics is the sanitized diagnostic snapshot returned by
 // Manager.GetTabDiagnostics and edzet_browser_diagnostics.
 type TabDiagnostics struct {
-	TabID               string            `json:"tabId"`
-	Engine              EngineID          `json:"engine"`
-	URL                 string            `json:"url"`
-	Issues              []DiagnosticEvent `json:"issues"`
-	SuggestedEngine     EngineID          `json:"suggestedEngine,omitempty"`
-	SuggestionDismissed bool              `json:"suggestionDismissed,omitempty"`
-	RememberedEngine    EngineID          `json:"rememberedEngine,omitempty"`
-	HasDirtyForm        bool              `json:"hasDirtyForm"`
+	TabID        string            `json:"tabId"`
+	Engine       EngineID          `json:"engine"`
+	URL          string            `json:"url"`
+	Issues       []DiagnosticEvent `json:"issues"`
+	HasDirtyForm bool              `json:"hasDirtyForm"`
 }
 
 var (
@@ -147,7 +92,7 @@ func IsKnownDiagnosticKind(kind DiagnosticKind) bool {
 }
 
 // IsProprietaryCodecString reports whether raw mentions a proprietary media
-// codec commonly absent from open-source CEF builds (H.264, HEVC, AAC, AC-3).
+// codec (H.264, HEVC, AAC, AC-3).
 func IsProprietaryCodecString(raw string) bool {
 	return diagProprietaryRe.MatchString(raw)
 }
@@ -181,8 +126,6 @@ func SanitizeDiagnosticSummary(raw string) string {
 	if trimmed == "" {
 		return ""
 	}
-	// Replace any embedded HTTP(S) URLs with scheme://host only (stripping
-	// userinfo, signed paths, and query tokens).
 	cleaned := diagURLInTextRe.ReplaceAllStringFunc(trimmed, func(match string) string {
 		if origin := SanitizeMediaOrigin(match); origin != "" {
 			return origin
@@ -240,9 +183,6 @@ func SanitizeDiagnosticEvent(ev DiagnosticEvent) DiagnosticEvent {
 		}
 		out.UnsupportedCodecs = dedup
 	}
-	if out.SuggestedEngine != "" {
-		out.SuggestedEngine = NormalizeEngineID(string(out.SuggestedEngine))
-	}
 	if strings.TrimSpace(out.OccurredAt) == "" {
 		out.OccurredAt = time.Now().UTC().Format(time.RFC3339)
 	}
@@ -287,7 +227,6 @@ func DiagnosticFromCDPMediaErrors(errorType string, code int, stackFiles []strin
 		(strings.Contains(lowerCause, "unsupported") && (strings.Contains(lowerCause, "decoder") || strings.Contains(lowerCause, "codec")))
 
 	if !isDemuxerUnsupported && !isDecoderUnsupported {
-		// Check stack files for ffmpeg_demuxer / decoder hints combined with could_not_parse.
 		hasDemuxerStack := false
 		for _, f := range stackFiles {
 			lf := strings.ToLower(f)
@@ -326,92 +265,6 @@ func DiagnosticFromCDPMediaErrors(errorType string, code int, stackFiles []strin
 	return SanitizeDiagnosticEvent(ev), true
 }
 
-// SuggestedEngineForDiagnostic recommends an alternate engine from
-// availableEngines when currentEngine cannot handle the diagnosed failure.
-func SuggestedEngineForDiagnostic(currentEngine EngineID, ev DiagnosticEvent, availableEngines []EngineID) EngineID {
-	cur := NormalizeEngineID(string(currentEngine))
-	hasAvailable := func(candidate EngineID) bool {
-		if candidate == "" || candidate == cur {
-			return false
-		}
-		return slices.Contains(availableEngines, candidate)
-	}
-
-	switch ev.Kind {
-	case DiagMediaUnsupportedCodec, DiagMediaDecodeError, DiagEMEUnsupported:
-		if cur == EngineChromium && hasAvailable(EngineWebKit) {
-			return EngineWebKit
-		}
-		if cur == EngineWebKit && hasAvailable(EngineChromium) {
-			return EngineChromium
-		}
-	case DiagWebGLUnavailable:
-		if cur == EngineChromium && hasAvailable(EngineWebKit) {
-			return EngineWebKit
-		}
-		if cur == EngineWebKit && hasAvailable(EngineChromium) {
-			return EngineChromium
-		}
-	case DiagRendererTerminated:
-		if cur == EngineWebKit && hasAvailable(EngineChromium) {
-			return EngineChromium
-		}
-		if cur == EngineChromium && hasAvailable(EngineWebKit) {
-			return EngineWebKit
-		}
-	}
-	return ""
-}
-
-// BuildCompatibilitySuggestion creates a user-facing CompatibilitySuggestion
-// for the inline banner when a better alternate engine is available.
-func BuildCompatibilitySuggestion(host string, currentEngine EngineID, ev DiagnosticEvent, availableEngines []EngineID) *CompatibilitySuggestion {
-	suggested := ev.SuggestedEngine
-	if suggested == "" || suggested == currentEngine || !slices.Contains(availableEngines, suggested) {
-		suggested = SuggestedEngineForDiagnostic(currentEngine, ev, availableEngines)
-	}
-	if suggested == "" || suggested == currentEngine {
-		return nil
-	}
-	reason := suggestionReason(currentEngine, suggested, ev)
-	occurred := ev.OccurredAt
-	if occurred == "" {
-		occurred = time.Now().UTC().Format(time.RFC3339)
-	}
-	return &CompatibilitySuggestion{
-		Host:            host,
-		IssueKind:       ev.Kind,
-		Reason:          SanitizeDiagnosticSummary(reason),
-		CurrentEngine:   currentEngine,
-		SuggestedEngine: suggested,
-		OccurredAt:      occurred,
-	}
-}
-
-func suggestionReason(currentEngine, suggested EngineID, ev DiagnosticEvent) string {
-	targetName := EngineDisplayName(suggested)
-	switch ev.Kind {
-	case DiagMediaUnsupportedCodec:
-		if currentEngine == EngineChromium && suggested == EngineWebKit {
-			return "This page tried to play H.264/AAC or HEVC media, which Edzet's Chromium runtime does not include on macOS. Switch this tab to WebKit to play it."
-		}
-		return fmt.Sprintf("This page uses media codecs unsupported by %s. Switch this tab to %s to play it.", EngineDisplayName(currentEngine), targetName)
-	case DiagMediaDecodeError:
-		return fmt.Sprintf("Media playback failed to decode in %s. Switching this tab to %s may fix playback.", EngineDisplayName(currentEngine), targetName)
-	case DiagEMEUnsupported:
-		return fmt.Sprintf("Protected media playback (DRM/EME) is unavailable in %s. Switch this tab to %s to try system playback.", EngineDisplayName(currentEngine), targetName)
-	case DiagWebGLUnavailable:
-		return fmt.Sprintf("WebGL could not initialize in %s. Switch this tab to %s to try again.", EngineDisplayName(currentEngine), targetName)
-	case DiagRendererTerminated:
-		return fmt.Sprintf("The %s renderer stopped unexpectedly. Switch this tab to %s or reload.", EngineDisplayName(currentEngine), targetName)
-	default:
-		if ev.Summary != "" {
-			return ev.Summary
-		}
-		return fmt.Sprintf("Compatibility issue detected in %s. Switch this tab to %s to try again.", EngineDisplayName(currentEngine), targetName)
-	}
-}
-
 func defaultSummaryForDiagnostic(kind DiagnosticKind) string {
 	switch kind {
 	case DiagMediaUnsupportedCodec:
@@ -427,11 +280,138 @@ func defaultSummaryForDiagnostic(kind DiagnosticKind) string {
 	case DiagNavigationFailed:
 		return "Page navigation failed."
 	default:
-		return "Page compatibility issue detected."
+		return "Page diagnostic event detected."
 	}
 }
 
-// DismissKey returns the session-scoped dismissal key for a compatibility banner.
-func DismissKey(host string, kind DiagnosticKind, suggested EngineID) string {
-	return fmt.Sprintf("%s|%s|%s", strings.ToLower(strings.TrimSpace(host)), kind, NormalizeEngineID(string(suggested)))
+type tabRuntime struct {
+	instanceToken string
+	diagnostics   []DiagnosticEvent
+}
+
+func newTabRuntime(instanceToken string) *tabRuntime {
+	return &tabRuntime{
+		instanceToken: instanceToken,
+	}
+}
+
+func (r *tabRuntime) recordDiagnostic(ev DiagnosticEvent) {
+	if len(r.diagnostics) >= maxTabDiagnostics {
+		copy(r.diagnostics, r.diagnostics[1:])
+		r.diagnostics[len(r.diagnostics)-1] = ev
+		return
+	}
+	r.diagnostics = append(r.diagnostics, ev)
+}
+
+func metaMatches(meta *tabRuntime, instanceToken string) bool {
+	if meta == nil {
+		return false
+	}
+	if instanceToken != "" && meta.instanceToken != "" && instanceToken != meta.instanceToken {
+		return false
+	}
+	return true
+}
+
+// GetTabDiagnostics returns the sanitized diagnostic history and dirty-form
+// status for tabID (or the active tab when tabID is empty).
+func (m *Manager) GetTabDiagnostics(ctx context.Context, tabID string) (TabDiagnostics, error) {
+	if err := m.requirePluginEnabled(); err != nil {
+		return TabDiagnostics{}, err
+	}
+	targetID := strings.TrimSpace(tabID)
+	if targetID == "" {
+		targetID = m.ActiveTabID()
+	}
+	if targetID == "" {
+		return TabDiagnostics{}, NewError(model.ErrNotFound, "no active browser tab")
+	}
+
+	m.mu.RLock()
+	tab, ok := m.tabs[targetID]
+	if !ok {
+		m.mu.RUnlock()
+		return TabDiagnostics{}, NewError(model.ErrNotFound, fmt.Sprintf("tab %q not found", targetID))
+	}
+	meta := m.tabMeta[targetID]
+	tabEngine := tab.Engine
+	tabURL := tab.URL
+	var issues []DiagnosticEvent
+	if meta != nil {
+		issues = make([]DiagnosticEvent, len(meta.diagnostics))
+		copy(issues, meta.diagnostics)
+	} else {
+		issues = []DiagnosticEvent{}
+	}
+	m.mu.RUnlock()
+
+	dirty, _ := m.probeDirtyForm(ctx, targetID)
+
+	return TabDiagnostics{
+		TabID:        targetID,
+		Engine:       tabEngine,
+		URL:          RedactURL(tabURL),
+		Issues:       issues,
+		HasDirtyForm: dirty.Dirty,
+	}, nil
+}
+
+func (m *Manager) probeDirtyForm(ctx context.Context, tabID string) (DirtyFormState, error) {
+	m.mu.RLock()
+	be := m.backend
+	ready := m.backendReady
+	m.mu.RUnlock()
+	if be == nil || !ready {
+		return DirtyFormState{}, nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, dirtyFormProbeTimeout)
+	defer cancel()
+
+	if dfp, ok := be.(DirtyFormProbeBackend); ok {
+		st, err := dfp.CheckDirtyForm(probeCtx, tabID)
+		if err == nil {
+			return st, nil
+		}
+	}
+	if cdp, endpoint, _ := m.resolveTabCDP(probeCtx, tabID); cdp != nil && endpoint != "" {
+		if cdpDirty, ok := cdp.(CDPDirtyFormProvider); ok {
+			st, err := cdpDirty.CheckDirtyForm(probeCtx, endpoint, tabID)
+			if err == nil {
+				return st, nil
+			}
+		}
+	}
+	return DirtyFormState{}, nil
+}
+
+func (m *Manager) handleDiagnosticEvent(tabID, instanceToken string, ev DiagnosticEvent) {
+	if strings.TrimSpace(tabID) == "" {
+		return
+	}
+	sanitized := SanitizeDiagnosticEvent(ev)
+	if !IsKnownDiagnosticKind(sanitized.Kind) {
+		return
+	}
+
+	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		return
+	}
+	meta := m.tabMeta[tabID]
+	if _, ok := m.tabs[tabID]; !ok || !metaMatches(meta, instanceToken) {
+		m.mu.Unlock()
+		return
+	}
+	meta.recordDiagnostic(sanitized)
+	onDiag := m.onDiagnostic
+	m.mu.Unlock()
+
+	if onDiag != nil {
+		onDiag(tabID, sanitized)
+	}
 }

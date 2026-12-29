@@ -18,7 +18,7 @@ import (
 	"time"
 )
 
-const bundleID = "com.edzet.app"
+const bundleID = "com.edzet.blood"
 
 // plistStrings reads the top-level string values of an XML property list.
 func plistStrings(data []byte) (map[string]string, error) {

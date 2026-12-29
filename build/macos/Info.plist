@@ -33,11 +33,22 @@
   <array>
     <dict>
       <key>CFBundleURLName</key>
-      <string>com.edzet.app</string>
+      <string>com.edzet.blood</string>
       <key>CFBundleTypeRole</key>
       <string>Viewer</string>
       <key>CFBundleURLSchemes</key>
-      <array><string>edzet</string></array>
+      <array><string>edzet-blood</string></array>
+    </dict>
+    <dict>
+      <key>CFBundleURLName</key>
+      <string>com.edzet.blood.http</string>
+      <key>CFBundleTypeRole</key>
+      <string>Viewer</string>
+      <key>CFBundleURLSchemes</key>
+      <array>
+        <string>http</string>
+        <string>https</string>
+      </array>
     </dict>
   </array>
   <key>UTImportedTypeDeclarations</key>
@@ -81,34 +92,45 @@
   <key>CFBundleDevelopmentRegion</key>
   <string>en</string>
   <key>CFBundleDisplayName</key>
-  <string>Edzet</string>
+  <string>Edzet Blood</string>
   <key>CFBundleExecutable</key>
-  <string>edzet</string>
+  <string>Edzet Blood</string>
   <key>CFBundleIconFile</key>
   <string>AppIcon</string>
   <key>CFBundleIdentifier</key>
-  <string>com.edzet.app</string>
+  <string>com.edzet.blood</string>
   <key>CFBundleInfoDictionaryVersion</key>
   <string>6.0</string>
   <key>CFBundleName</key>
-  <string>Edzet</string>
+  <string>Edzet Blood</string>
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>
   <string>0.6.1</string>
   <key>CFBundleVersion</key>
   <string>0.6.1</string>
+  <key>LSApplicationCategoryType</key>
+  <string>public.app-category.productivity</string>
   <key>LSMinimumSystemVersion</key>
   <string>15.0</string>
+  <key>NSAppTransportSecurity</key>
+  <dict>
+    <key>NSAllowsArbitraryLoads</key>
+    <true/>
+  </dict>
   <key>NSHighResolutionCapable</key>
   <true/>
+  <key>NSPrincipalClass</key>
+  <string>NSApplication</string>
+  <key>NSSupportsAutomaticGraphicsSwitching</key>
+  <true/>
   <key>NSLocalNetworkUsageDescription</key>
-  <string>Edzet connects to your phone on this network when you choose Connect phone.</string>
+  <string>Edzet Blood connects to your phone on this network when you choose Connect phone.</string>
   <key>NSMicrophoneUsageDescription</key>
-  <string>Edzet plugins use the microphone for voice input and audio recording when you start recording.</string>
+  <string>Edzet Blood plugins use the microphone for voice input and audio recording when you start recording.</string>
   <key>NSScreenCaptureUsageDescription</key>
-  <string>Edzet Screen Recorder captures the Edzet window and optional audio when you start a recording.</string>
+  <string>Edzet Blood Screen Recorder captures the Edzet window and optional audio when you start a recording.</string>
   <key>NSCameraUsageDescription</key>
-  <string>Edzet plugins use the camera when you capture photos or video.</string>
+  <string>Edzet Blood plugins use the camera when you capture photos or video.</string>
 </dict>
 </plist>

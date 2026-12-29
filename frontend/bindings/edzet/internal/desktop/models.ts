@@ -22,19 +22,6 @@ export interface BrowserAdBlockStatus {
 }
 
 /**
- * BrowserCompatSuggestion describes an actionable inline banner suggestion to
- * switch a tab to a more compatible browser engine.
- */
-export interface BrowserCompatSuggestion {
-    "host": string;
-    "issueKind": string;
-    "reason": string;
-    "currentEngine": string;
-    "suggestedEngine": string;
-    "occurredAt": string;
-}
-
-/**
  * BrowserCreateFileRequest creates a new kind: browser .edzet workspace file.
  */
 export interface BrowserCreateFileRequest {
@@ -77,80 +64,14 @@ export interface BrowserDiskUsage {
 }
 
 /**
- * BrowserEngineCapabilities reports structured feature support for a browser engine.
- */
-export interface BrowserEngineCapabilities {
-    "snapshots": string;
-    "actions": string;
-    "frameAccess": string;
-    "annotations": string;
-    "filtering": string;
-    "blockedCount": boolean;
-    "downloads": string;
-    "screenshots": string;
-    "findInPage": string;
-    "devtools": string;
-    "mediaCodecs": string;
-    "viewportEmulation": string;
-}
-
-/**
- * BrowserEngineInfo describes a platform-supported browser engine, its readiness,
- * capabilities, and limitations.
- */
-export interface BrowserEngineInfo {
-    "id": string;
-    "displayName": string;
-    "installed": boolean;
-    "ready": boolean;
-    "systemManaged": boolean;
-    "isDefault": boolean;
-    "version"?: string;
-    "state": string;
-    "capabilities": BrowserEngineCapabilities;
-    "limitations"?: string[] | null;
-    "unavailableFeatures"?: string[] | null;
-}
-
-/**
- * BrowserEngineProgress matches BrowserEngineProgress in frontend/src/lib/api/browser.ts.
- */
-export interface BrowserEngineProgress {
-    "stage": string;
-    "downloadedBytes": number;
-    "totalBytes": number;
-    "percent": number;
-    "message"?: string;
-}
-
-/**
  * BrowserEngineStatus matches BrowserEngineStatus in frontend/src/lib/api/browser.ts.
  */
 export interface BrowserEngineStatus {
-    "systemManaged"?: boolean;
     "state": string;
     "installed": boolean;
     "version": string;
-    "latestVersion"?: string;
-    "updateAvailable"?: boolean;
-    "downloadSizeBytes": number;
-    "sha256"?: string;
-    "installPath"?: string;
     "diskUsage": BrowserDiskUsage;
-    "progress": BrowserEngineProgress | null;
     "error"?: string;
-    "verifiedAt"?: string;
-}
-
-/**
- * BrowserEnginesStatus is the aggregate engine registry and policy snapshot.
- */
-export interface BrowserEnginesStatus {
-    "platform": string;
-    "defaultEngine": string;
-    "agentSwitchPolicy": string;
-    "engines": BrowserEngineInfo[] | null;
-    "sitePreferences": { [_ in string]?: string } | null;
 }
 
 /**
@@ -207,7 +128,6 @@ export interface BrowserOpenTabOptions {
     "documentId"?: string;
     "url"?: string;
     "activate"?: boolean | null;
-    "engine"?: string;
 }
 
 /**
@@ -265,9 +185,6 @@ export interface BrowserSettings {
     "adBlockEnabled": boolean;
     "adBlockAllowlist": string[] | null;
     "hideAnnotationPins": boolean;
-    "defaultEngine": string;
-    "agentEngineSwitchPolicy": string;
-    "siteEnginePreferences": { [_ in string]?: string } | null;
 }
 
 /**
@@ -283,35 +200,6 @@ export interface BrowserSettingsPatch {
     "adBlockEnabled"?: boolean | null;
     "adBlockAllowlist"?: string[] | null;
     "hideAnnotationPins"?: boolean | null;
-    "defaultEngine"?: string | null;
-    "agentEngineSwitchPolicy"?: string | null;
-    "siteEnginePreferences"?: { [_ in string]?: string } | null;
-}
-
-/**
- * BrowserSwitchEngineOptions configures a per-tab browser engine switch from desktop UI.
- */
-export interface BrowserSwitchEngineOptions {
-    "force"?: boolean;
-    "remember"?: boolean;
-    "reason"?: string;
-}
-
-/**
- * BrowserSwitchEngineResult summarizes the outcome and resulting engine capabilities
- * of a per-tab browser engine switch.
- */
-export interface BrowserSwitchEngineResult {
-    "tab": BrowserTab;
-    "previousEngine": string;
-    "engine": string;
-    "switched": boolean;
-    "needsConfirmation"?: boolean;
-    "dirtyFieldCount"?: number;
-    "capabilities": BrowserEngineCapabilities;
-    "unavailableFeatures"?: string[] | null;
-    "limitations"?: string[] | null;
-    "note"?: string;
 }
 
 /**
@@ -334,9 +222,6 @@ export interface BrowserTab {
     "audible": boolean;
     "appearance": string;
     "viewportPreset": string;
-    "engine": string;
-    "engineGeneration": number;
-    "compatibilitySuggestion"?: BrowserCompatSuggestion | null;
     "blockedCount": number;
     "adBlockPaused": boolean;
     "adBlockHost"?: string;
@@ -371,16 +256,6 @@ export interface BrowserTabList {
 }
 
 /**
- * BrowserVerifyResult matches BrowserVerifyResult in frontend/src/lib/api/browser.ts.
- */
-export interface BrowserVerifyResult {
-    "ok": boolean;
-    "checkedFiles": number;
-    "message": string;
-    "error"?: string;
-}
-
-/**
  * BrowserViewportRect matches BrowserViewportRect in frontend/src/lib/api/browser.ts.
  */
 export interface BrowserViewportRect {
@@ -390,6 +265,15 @@ export interface BrowserViewportRect {
     "width": number;
     "height": number;
     "dpr": number;
+}
+
+/**
+ * DefaultBrowserStatus reports whether Edzet Electron is the OS default web browser.
+ */
+export interface DefaultBrowserStatus {
+    "isDefault": boolean;
+    "supported": boolean;
+    "platform": string;
 }
 
 /**
@@ -423,6 +307,14 @@ export interface SafeModeStatus {
      * when it was turned on in this session.
      */
     "reason": string;
+}
+
+/**
+ * SetDefaultBrowserResult reports the outcome of requesting OS default browser registration.
+ */
+export interface SetDefaultBrowserResult {
+    "isDefault": boolean;
+    "openedSettings": boolean;
 }
 
 /**

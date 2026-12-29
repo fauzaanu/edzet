@@ -185,7 +185,7 @@ class Presence {
         focus: navigate && target.item ? { key, runId, item: target.item } : undefined })
       if (!navigate) return
       if (isBrowser) {
-        if (event.toolName !== 'edzet_browser_status' && event.toolName !== 'edzet_browser_engines') {
+        if (event.toolName !== 'edzet_browser_status') {
           this.latestTarget = key
           this.request = null
         }

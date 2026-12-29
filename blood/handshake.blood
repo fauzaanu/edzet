@@ -1,0 +1,143 @@
+namespace edzet_blood
+
+/// Startup JSON handshake printed on a single line to stdout by `edzet-core`.
+/// Matches `internal/desktop/rpc/server.go`'s `rpc.Handshake` wire format:
+/// `{"url":"http://127.0.0.1:...","shellWs":"ws://127.0.0.1:.../edzet-shell/ws","shellToken":"..."}`
+@derive(std.Json, std.Eq, std.Show)
+@std.Json(rename_all: "camelCase")
+pub struct CoreHandshake {
+    pub url: str
+    @std.Json(alias: "shellWsUrl")
+    pub shell_ws: str
+    pub shell_token: str
+}
+
+/// Errors produced while parsing or validating `edzet-core`'s startup handshake.
+@derive(std.Eq, std.Show)
+pub enum HandshakeError {
+    EmptyInput
+    InvalidJson { detail: str }
+    MissingField { field: str }
+    InvalidUrl { field: str, value: str }
+    InvalidToken { reason: str }
+}
+
+/// Formats a human-readable diagnostic for a `HandshakeError`.
+pub fn format_handshake_error(err: HandshakeError) -> str {
+    match err {
+        .EmptyInput => "edzet-core stdout handshake line was empty"
+        .InvalidJson { detail } => "invalid edzet-core handshake JSON: ${detail}"
+        .MissingField { field } => "edzet-core handshake missing required field '${field}'"
+        .InvalidUrl { field, value } => "edzet-core handshake has invalid ${field}: ${value}"
+        .InvalidToken { reason } => "edzet-core handshake has invalid shellToken: ${reason}"
+    }
+}
+
+priv fn validate_loopback_url(
+    field: str,
+    raw: str,
+    scheme_a: str,
+    scheme_b: str,
+    required_path: Option<str>,
+) -> str fails { HandshakeError } {
+    let trimmed = raw.trim()
+    if trimmed.is_empty() {
+        fail HandshakeError.MissingField { field: field.clone() }
+    }
+    let parsed = std.url.parse(trimmed) catch {
+        _ => fail HandshakeError.InvalidUrl { field: field.clone(), value: trimmed.clone() }
+    }
+    if parsed.scheme != scheme_a && parsed.scheme != scheme_b {
+        fail HandshakeError.InvalidUrl { field: field.clone(), value: trimmed.clone() }
+    }
+    if !is_loopback_host(parsed.host) {
+        fail HandshakeError.InvalidUrl { field: field.clone(), value: trimmed.clone() }
+    }
+    if required_path is .Some(expected) {
+        if parsed.path != expected {
+            fail HandshakeError.InvalidUrl { field: field.clone(), value: trimmed.clone() }
+        }
+    }
+    trimmed
+}
+
+priv fn validate_token(raw: str) -> str fails { HandshakeError } {
+    let trimmed = raw.trim()
+    if trimmed.is_empty() {
+        fail HandshakeError.MissingField { field: "shellToken" }
+    }
+    if trimmed.len() < 16u64 {
+        fail HandshakeError.InvalidToken { reason: "token shorter than 16 bytes" }
+    }
+    if trimmed.contains(" ") || trimmed.contains("\t") || trimmed.contains("\r") || trimmed.contains("\n") {
+        fail HandshakeError.InvalidToken { reason: "token contains whitespace" }
+    }
+    trimmed
+}
+
+/// Parses and strictly validates the JSON handshake line emitted by `edzet-core`.
+pub fn parse_handshake(raw_line: str) -> CoreHandshake fails { HandshakeError } {
+    let trimmed = raw_line.trim()
+    if trimmed.is_empty() {
+        fail HandshakeError.EmptyInput
+    }
+    let parsed = std.json.decode<CoreHandshake>(trimmed) catch {
+        e => fail HandshakeError.InvalidJson { detail: std.text.show(e) }
+    }
+    let url = validate_loopback_url("url", parsed.url, "http", "https", .None)?
+    let shell_ws = validate_loopback_url("shellWs", parsed.shell_ws, "ws", "wss", .Some("/edzet-shell/ws"))?
+    let shell_token = validate_token(parsed.shell_token)?
+    CoreHandshake {
+        url,
+        shell_ws,
+        shell_token,
+    }
+}
+
+/// Extracts the canonical `scheme://host[:port]` origin from a validated handshake URL.
+pub fn handshake_origin(hs: CoreHandshake) -> str fails { HandshakeError } {
+    let .Some(origin) = canonical_origin(hs.url) else {
+        fail HandshakeError.InvalidUrl { field: "url", value: hs.url.clone() }
+    }
+    origin
+}
+
+test "parse_handshake accepts valid edzet-core handshake" {
+    let line = r#"{"url":"http://127.0.0.1:54321","shellWs":"ws://127.0.0.1:54321/edzet-shell/ws","shellToken":"0123456789abcdef0123456789abcdef"}"#
+    let hs = parse_handshake(line)?
+    assert(hs.url == "http://127.0.0.1:54321")
+    assert(hs.shell_ws == "ws://127.0.0.1:54321/edzet-shell/ws")
+    assert(hs.shell_token == "0123456789abcdef0123456789abcdef")
+    let origin = handshake_origin(hs)?
+    assert(origin == "http://127.0.0.1:54321")
+}
+
+test "parse_handshake accepts shellWsUrl alias and surrounding whitespace" {
+    let line = "  {\"url\":\"http://localhost:8765\",\"shellWsUrl\":\"ws://localhost:8765/edzet-shell/ws\",\"shellToken\":\"abcdef0123456789abcdef0123456789\"}  \n"
+    let hs = parse_handshake(line)?
+    assert(hs.shell_ws == "ws://localhost:8765/edzet-shell/ws")
+}
+
+test "parse_handshake rejects non-loopback urls" {
+    let line = r#"{"url":"http://example.com:8080","shellWs":"ws://127.0.0.1:8080/edzet-shell/ws","shellToken":"0123456789abcdef0123456789abcdef"}"#
+    let ok = try {
+        let _ = parse_handshake(line)?
+        true
+    } catch {
+        _ => false
+    }
+    assert(!ok)
+}
+
+test "parse_handshake rejects wrong shellWs path or short token" {
+    let bad_path = r#"{"url":"http://127.0.0.1:8080","shellWs":"ws://127.0.0.1:8080/other","shellToken":"0123456789abcdef0123456789abcdef"}"#
+    let ok1 = try { let _ = parse_handshake(bad_path)?; true } catch { _ => false }
+    assert(!ok1)
+
+    let bad_tok = r#"{"url":"http://127.0.0.1:8080","shellWs":"ws://127.0.0.1:8080/edzet-shell/ws","shellToken":"short"}"#
+    let ok2 = try { let _ = parse_handshake(bad_tok)?; true } catch { _ => false }
+    assert(!ok2)
+
+    let empty_ok = try { let _ = parse_handshake("   \n")?; true } catch { _ => false }
+    assert(!empty_ok)
+}

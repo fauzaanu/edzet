@@ -13,7 +13,7 @@
     Sparkles,
     Terminal,
   } from '@lucide/svelte'
-  import { Clipboard } from '@wailsio/runtime'
+  import { Clipboard } from '../core/runtime'
   import { onDestroy, onMount } from 'svelte'
   import { checkMCPConnection, getMCPSetup, type MCPCheckResult, type MCPSetupInfo } from '../api/workspace'
   import { errorMessage } from '../api/errors'

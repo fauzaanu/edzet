@@ -2,10 +2,12 @@ package desktop
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
+	"sync"
 	"testing"
 	"time"
 
@@ -39,6 +41,8 @@ func (s *stubRecorderSession) Cancel() error { s.cancelled = true; return nil }
 type stubRecorderEngine struct {
 	session     *stubRecorderSession
 	unsupported bool
+	perms       *recorder.PermissionStatus
+	lastCfg     recorder.CaptureConfig
 }
 
 func (e *stubRecorderEngine) Capabilities() recorder.Capabilities {
@@ -48,11 +52,15 @@ func (e *stubRecorderEngine) Capabilities() recorder.Capabilities {
 	return recorder.Capabilities{Supported: true, Platform: "darwin", SupportsDesktopAudio: true, SupportsMicrophone: true}
 }
 func (e *stubRecorderEngine) CheckPermissions(context.Context) (recorder.PermissionStatus, error) {
+	if e.perms != nil {
+		return *e.perms, nil
+	}
 	return recorder.PermissionStatus{Granted: true, ScreenRecording: "granted", Microphone: "granted"}, nil
 }
 func (e *stubRecorderEngine) OpenScreenRecordingSettings() error { return nil }
 func (e *stubRecorderEngine) SetWindowProvider(func() uintptr)   {}
 func (e *stubRecorderEngine) StartCapture(_ context.Context, cfg recorder.CaptureConfig, cb recorder.CaptureCallbacks) (recorder.CaptureSession, error) {
+	e.lastCfg = cfg
 	_ = os.WriteFile(cfg.OutputMovPath, []byte("fake-mov"), 0o600)
 	if cb.OnFrame0 != nil {
 		cb.OnFrame0(1_000_000_000, 1920, 1080, 2.0)
@@ -68,6 +76,83 @@ func (e *stubRecorderEngine) ExportTake(_ context.Context, req recorder.EngineEx
 	return recorder.EngineExportResult{OutputPath: req.OutputPath, DurationMs: 4200, Bytes: 8, Width: 1920, Height: 1080}, nil
 }
 
+type mockRecorderShell struct {
+	mu             sync.Mutex
+	connected      bool
+	calls          []string
+	lastParams     map[string]any
+	notifications  []struct {
+		method string
+		params any
+	}
+	notifyHandlers map[string]func(json.RawMessage)
+	callHandler    func(method string, params any) (any, error)
+}
+
+func newMockRecorderShell() *mockRecorderShell {
+	return &mockRecorderShell{
+		connected:      true,
+		lastParams:     map[string]any{},
+		notifyHandlers: map[string]func(json.RawMessage){},
+	}
+}
+
+func (m *mockRecorderShell) Connected() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.connected
+}
+
+func (m *mockRecorderShell) Call(_ context.Context, method string, params any, resultOut any) error {
+	m.mu.Lock()
+	m.calls = append(m.calls, method)
+	m.lastParams[method] = params
+	handler := m.callHandler
+	m.mu.Unlock()
+
+	if handler == nil {
+		return nil
+	}
+	res, err := handler(method, params)
+	if err != nil {
+		return err
+	}
+	if resultOut != nil && res != nil {
+		raw, err := json.Marshal(res)
+		if err != nil {
+			return err
+		}
+		return json.Unmarshal(raw, resultOut)
+	}
+	return nil
+}
+
+func (m *mockRecorderShell) Notify(method string, params any) error {
+	m.mu.Lock()
+	m.notifications = append(m.notifications, struct {
+		method string
+		params any
+	}{method: method, params: params})
+	m.mu.Unlock()
+	return nil
+}
+
+func (m *mockRecorderShell) HandleNotification(method string, fn func(params json.RawMessage)) {
+	m.mu.Lock()
+	m.notifyHandlers[method] = fn
+	m.mu.Unlock()
+}
+
+func (m *mockRecorderShell) emitFromElectron(method string, payload any) {
+	m.mu.Lock()
+	fn := m.notifyHandlers[method]
+	m.mu.Unlock()
+	if fn != nil {
+		raw, _ := json.Marshal(payload)
+		fn(raw)
+	}
+}
+
 func TestRecorderServiceRequiresCoreOnEveryMethod(t *testing.T) {
 	gate, err := NewCoreGate()
 	if err != nil {
@@ -79,7 +164,9 @@ func TestRecorderServiceRequiresCoreOnEveryMethod(t *testing.T) {
 		"GetCapabilities",
 		"GetState",
 		"CheckPermissions",
+		"RequestPermissions",
 		"OpenScreenRecordingSettings",
+		"OpenPermissionSettings",
 		"StartRecording",
 		"PauseRecording",
 		"ResumeRecording",
@@ -166,8 +253,14 @@ func TestRecorderServicePluginGuardAndFlow(t *testing.T) {
 	}
 
 	// Recorder plugin is off by default: all mutating/OS methods must be rejected.
+	if _, err := svc.RequestPermissions(ctx, recorder.PermissionRequest{Screen: true}); !errors.Is(err, model.ErrUnavailable) {
+		t.Fatalf("RequestPermissions disabled = %v, want ErrUnavailable", err)
+	}
 	if err := svc.OpenScreenRecordingSettings(ctx); !errors.Is(err, model.ErrUnavailable) {
 		t.Fatalf("OpenScreenRecordingSettings disabled = %v, want ErrUnavailable", err)
+	}
+	if err := svc.OpenPermissionSettings(ctx, "microphone"); !errors.Is(err, model.ErrUnavailable) {
+		t.Fatalf("OpenPermissionSettings disabled = %v, want ErrUnavailable", err)
 	}
 	if _, err := svc.StartRecording(ctx, recorder.StartOptions{Title: "Demo"}); !errors.Is(err, model.ErrUnavailable) {
 		t.Fatalf("StartRecording disabled = %v, want ErrUnavailable", err)
@@ -319,6 +412,118 @@ func TestRecorderServicePluginGuardAndFlow(t *testing.T) {
 	}
 	if len(stateUpdates) == 0 {
 		t.Fatal("expected onStateChange callbacks")
+	}
+}
+
+func TestRecorderServiceElectronShellBridgeIntegration(t *testing.T) {
+	ctx := context.Background()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	pm := plugins.NewManager(dir, nil)
+	if _, err := pm.SetEnabled(plugins.Recorder, true); err != nil {
+		t.Fatal(err)
+	}
+
+	eng := &stubRecorderEngine{
+		perms: &recorder.PermissionStatus{
+			Granted:         false,
+			ScreenRecording: "denied",
+			Microphone:      "not_determined",
+			IsAdHocSigned:   true,
+		},
+	}
+	mgr := recorder.NewManager(dir, eng, nil)
+	t.Cleanup(func() { _ = mgr.Close() })
+
+	shell := newMockRecorderShell()
+	shell.callHandler = func(method string, params any) (any, error) {
+		switch method {
+		case "recorder.checkPermissions":
+			return electronPermissionResponse{
+				Screen:     "granted",
+				Microphone: "not-determined",
+				Platform:   "darwin",
+			}, nil
+		case "recorder.requestPermissions":
+			return electronPermissionResponse{
+				Screen:        "denied",
+				Microphone:    "granted",
+				Platform:      "darwin",
+				NeedsRelaunch: true,
+			}, nil
+		case "recorder.getTargetWindow":
+			return recorder.TargetWindowInfo{
+				WindowID:    4242,
+				PID:         9999,
+				ScaleFactor: 2.0,
+			}, nil
+		case "recorder.openScreenSettings", "window.show":
+			return map[string]bool{"ok": true}, nil
+		default:
+			return nil, nil
+		}
+	}
+
+	svc := NewRecorderService(NewTestCoreGate(), mgr, pm, nil, nil)
+	AttachRecorderShell(svc, shell)
+
+	// 1. Electron reports screen=granted while native preflight is false => NeedsRelaunch=true.
+	perms, err := svc.CheckPermissions(ctx)
+	if err != nil {
+		t.Fatalf("CheckPermissions: %v", err)
+	}
+	if perms.Granted || !perms.NeedsRelaunch || perms.Microphone != "not_determined" {
+		t.Fatalf("expected NeedsRelaunch=true and mic=not_determined, got %+v", perms)
+	}
+
+	// 2. RequestPermissions delegates to Electron and reconciles result.
+	reqPerms, err := svc.RequestPermissions(ctx, recorder.PermissionRequest{Screen: true, Microphone: true})
+	if err != nil {
+		t.Fatalf("RequestPermissions: %v", err)
+	}
+	if !reqPerms.NeedsRelaunch || reqPerms.Microphone != "granted" {
+		t.Fatalf("unexpected RequestPermissions result: %+v", reqPerms)
+	}
+
+	// 3. OpenPermissionSettings routes to Electron recorder.openScreenSettings.
+	if err := svc.OpenPermissionSettings(ctx, "microphone"); err != nil {
+		t.Fatalf("OpenPermissionSettings(microphone): %v", err)
+	}
+
+	// 4. StartRecording queries Electron target window and passes it to CaptureConfig,
+	//    and sends recorder.trayUpdate notification.
+	if _, err := svc.StartRecording(ctx, recorder.StartOptions{Title: "Electron Demo", Microphone: true}); err != nil {
+		t.Fatalf("StartRecording: %v", err)
+	}
+	if eng.lastCfg.TargetWindowID != 4242 || eng.lastCfg.TargetPID != 9999 || eng.lastCfg.TargetScaleFactor != 2.0 {
+		t.Fatalf("expected Electron target window info in CaptureConfig, got %+v", eng.lastCfg)
+	}
+
+	// 5. Tray actions from Electron control pause -> resume -> marker -> stop.
+	shell.emitFromElectron("recorder.trayAction", map[string]string{"action": "pause"})
+	if st, _ := svc.GetState(ctx); st.State != recorder.StatePaused {
+		t.Fatalf("after tray pause, state = %q, want paused", st.State)
+	}
+	shell.emitFromElectron("recorder.trayAction", map[string]string{"action": "resume"})
+	if st, _ := svc.GetState(ctx); st.State != recorder.StateRecording {
+		t.Fatalf("after tray resume, state = %q, want recording", st.State)
+	}
+	shell.emitFromElectron("recorder.trayAction", map[string]string{"action": "marker"})
+	if st, _ := svc.GetState(ctx); st.MarkerCount < 1 {
+		t.Fatalf("after tray marker, markerCount = %d, want >= 1", st.MarkerCount)
+	}
+	shell.emitFromElectron("recorder.trayAction", map[string]string{"action": "stop"})
+	if st, _ := svc.GetState(ctx); st.State != recorder.StateIdle {
+		t.Fatalf("after tray stop, state = %q, want idle", st.State)
+	}
+
+	shell.mu.Lock()
+	notifyCount := len(shell.notifications)
+	shell.mu.Unlock()
+	if notifyCount == 0 {
+		t.Fatal("expected recorder.trayUpdate notifications to be sent to Electron")
 	}
 }
 

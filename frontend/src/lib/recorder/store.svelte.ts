@@ -3,8 +3,8 @@ import { errorMessage } from '../api/errors'
 import { onRecorderEvent, recorderRpc as rpc } from './rpc'
 import { startTelemetry } from './telemetry'
 import type {
-  AutoTrimOptions, Capabilities, CutsSpec, ExportJob, ExportRequest, PermissionStatus,
-  RecorderState, StartOptions, TakeDetail, TakeSummary,
+  AutoTrimOptions, Capabilities, CutsSpec, ExportJob, ExportRequest, PermissionRequest,
+  PermissionStatus, RecorderState, StartOptions, TakeDetail, TakeSummary,
 } from './types'
 
 type Preferences = Required<Pick<StartOptions, 'desktopAudio' | 'desktopAudioScope' | 'microphone' | 'fps'>>
@@ -165,9 +165,19 @@ class RecorderStore {
       return result
     })
   }
-  openPermissionsSettings() {
+  requestPermissions(req: Partial<PermissionRequest> = { screen: true }) {
     return this.run(async current => {
-      await rpc.OpenScreenRecordingSettings()
+      const result = await rpc.RequestPermissions({
+        screen: Boolean(req.screen),
+        microphone: Boolean(req.microphone),
+      })
+      if (current()) this.permissions = result
+      return result
+    })
+  }
+  openPermissionsSettings(pane: 'screen' | 'microphone' = 'screen') {
+    return this.run(async current => {
+      await rpc.OpenPermissionSettings(pane)
       if (current()) await this.refreshPermissions()
     })
   }

@@ -1,28 +1,40 @@
 // The core capability: what lets Edzet's own frontend, and nothing else in
-// the webview, call the bound Go services.
+// the webview, call the bound Go services and subscribe to desktop events.
 //
 // Plugins run in this same webview. Without a gate any of them could POST to
-// /wails/runtime and call every Go method, including the ones that start AI
-// CLIs with a shell. Go therefore hands one capability to this module, once
-// per native window, and refuses every runtime call that does not carry it.
+// /edzet-rpc/call or open /edzet-rpc/events and invoke every Go method,
+// including the ones that start AI CLIs with a shell. Go therefore hands one
+// capability to this module, once per native window, and refuses every RPC
+// or event connection that does not carry it.
 //
 // This file must stay the first import of main.ts, so it runs before any
 // plugin code is fetched. The capability lives in this module's closure only:
 // never on window or globalThis, in localStorage, in the DOM or in app state,
 // and never in anything passed to a plugin.
-import { Call, clientId, setTransport } from '@wailsio/runtime'
 
 // Taken before any plugin can replace them.
-const nativeFetch = globalThis.fetch.bind(globalThis)
+const nativeFetch = typeof globalThis.fetch === 'function' ? globalThis.fetch.bind(globalThis) : null
+const NativeWebSocket = typeof globalThis.WebSocket === 'function' ? globalThis.WebSocket : null
 const stringify = JSON.stringify
 const create = Object.create
-const Encoder = globalThis.TextEncoder
 const origin = globalThis.location?.origin ?? ''
+const wsOrigin = origin ? origin.replace(/^http/i, 'ws') : ''
 
 const bootstrapPath = '/edzet-internal/core-bootstrap'
+const rpcCallPath = '/edzet-rpc/call'
+const rpcEventsPath = '/edzet-rpc/events'
 const capabilityHeader = 'X-Edzet-Core-Cap'
-// The same limit the Wails runtime uses, under WebView2's request body limit.
-const chunkThreshold = 512 * 1024
+const windowHeader = 'X-Edzet-Window-Name'
+
+/**
+ * Error thrown when a bound Go RPC method returns a runtime error payload.
+ */
+export class RuntimeError extends Error {
+  constructor(message?: string) {
+    super(message)
+    this.name = 'RuntimeError'
+  }
+}
 
 /**
  * An object without a prototype. fetch() looks options up through the
@@ -38,7 +50,11 @@ function bare<T extends Record<string, unknown>>(values: T): T {
 let coreToken = ''
 
 async function redeem() {
-  const response = await nativeFetch(origin + bootstrapPath, bare({ method: 'POST', credentials: 'same-origin', cache: 'no-store' }) as RequestInit)
+  if (!nativeFetch) throw new Error('Edzet could not start its secure session.')
+  const response = await nativeFetch(
+    origin + bootstrapPath,
+    bare({ method: 'POST', credentials: 'same-origin', cache: 'no-store' }) as RequestInit,
+  )
   if (!response.ok) throw new Error('Edzet could not start its secure session (' + response.status + ').')
   const body: unknown = await response.json()
   const token = (body as { token?: unknown } | null)?.token
@@ -58,21 +74,9 @@ export const coreReady: Promise<void> = audience ? Promise.resolve() : redeem()
 // The caller decides what a failure means; an unobserved one must not be reported twice.
 coreReady.catch(() => undefined)
 
-function post(headers: Record<string, string>, body: BodyInit) {
-  return nativeFetch(origin + '/wails/runtime', bare({ method: 'POST', headers, body }) as RequestInit)
-}
-
-/** Sends a large body in pieces, as the Wails runtime does. Only the last answer carries the result. */
-async function postChunked(headers: Record<string, string>, bytes: Uint8Array<ArrayBuffer>) {
-  const total = Math.ceil(bytes.length / chunkThreshold)
-  const chunkId = clientId + '-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2)
-  const part = (index: number) => post(bare({ ...headers, 'x-wails-chunk-id': chunkId, 'x-wails-chunk-index': String(index),
-    'x-wails-chunk-total': String(total) }), bytes.subarray(index * chunkThreshold, (index + 1) * chunkThreshold))
-  for (let index = 0; index < total - 1; index++) {
-    const response = await part(index)
-    if (!response.ok) throw new Error(await response.text())
-  }
-  return part(total - 1)
+/** Reports whether this window has redeemed a live core capability token. */
+export function hasCoreSession(): boolean {
+  return coreToken.length === 64
 }
 
 async function failure(response: Response) {
@@ -80,27 +84,97 @@ async function failure(response: Response) {
   const body = await response.json() as { kind?: string; message?: string; cause?: unknown }
   const error = body.kind === 'ReferenceError' ? new ReferenceError(body.message)
     : body.kind === 'TypeError' ? new TypeError(body.message)
-      : body.kind === 'RuntimeError' ? new Call.RuntimeError(body.message)
+      : body.kind === 'RuntimeError' ? new RuntimeError(body.message)
         : new Error(body.message)
   ;(error as Error & { cause?: unknown }).cause = body.cause
   return error
 }
 
-// Every Wails call of the bundle goes through here and carries the capability.
-setTransport({
-  async call(objectID: number, method: number, windowName: string, args: unknown) {
-    await coreReady
-    if (!coreToken) throw new Error('This window cannot reach Edzet.')
-    const request: { object: number; method: number; args?: unknown } = { object: objectID, method }
-    if (args !== null && args !== undefined) request.args = args
-    const headers: Record<string, string> = bare({ 'x-wails-client-id': clientId, 'Content-Type': 'application/json',
-      [capabilityHeader]: coreToken })
-    if (windowName) headers['x-wails-window-name'] = windowName
-    const text = stringify(request)
-    // A UTF-16 code unit expands to at most 3 UTF-8 bytes (surrogate pairs: 2 units -> 4 bytes).
-    const bytes = text.length * 3 > chunkThreshold ? new Encoder().encode(text) : null
-    const response = bytes && bytes.length > chunkThreshold ? await postChunked(headers, bytes) : await post(headers, text)
-    if (!response.ok) throw await failure(response)
-    return response.headers.get('Content-Type')?.includes('application/json') ? response.json() : response.text()
-  },
-})
+/**
+ * Invokes a bound Go service method over Edzet's authenticated HTTP RPC endpoint.
+ * Used only by core/runtime.ts; never exposed on window or to plugins.
+ */
+export async function callGo(
+  service: string,
+  method: string,
+  args: unknown[],
+  signal?: AbortSignal,
+): Promise<unknown> {
+  await coreReady
+  if (!coreToken || !nativeFetch) throw new Error('This window cannot reach Edzet.')
+  const headers: Record<string, string> = bare({
+    'Content-Type': 'application/json',
+    [capabilityHeader]: coreToken,
+    [windowHeader]: 'main',
+  })
+  const init: Record<string, unknown> = bare({
+    method: 'POST',
+    headers,
+    body: stringify({ service, method, args }),
+  })
+  if (signal) init.signal = signal
+  const response = await nativeFetch(origin + rpcCallPath, init as RequestInit)
+  if (!response.ok) throw await failure(response)
+  if (response.status === 204) return undefined
+  if (response.headers.get('Content-Type')?.includes('application/json')) return response.json()
+  const text = await response.text()
+  return text === '' ? undefined : text
+}
+
+export interface EventsConnection {
+  send(payload: string): void
+  close(): void
+}
+
+export interface EventsHandlers {
+  onMessage(raw: string): void
+  onClose(): void
+  onError?(): void
+}
+
+/**
+ * Opens an authenticated WebSocket to Go's event bus.
+ * The capability token is sent in the first auth frame after `open` — never in
+ * the URL — and never leaves this module's closure.
+ */
+export async function connectEvents(handlers: EventsHandlers): Promise<EventsConnection> {
+  await coreReady
+  if (!coreToken || !NativeWebSocket || !wsOrigin) {
+    throw new Error('This window cannot reach Edzet.')
+  }
+  const ws = new NativeWebSocket(wsOrigin + rpcEventsPath)
+  let closed = false
+  ws.addEventListener('open', () => {
+    if (closed) return
+    try {
+      ws.send(stringify({ type: 'auth', token: coreToken, windowName: 'main' }))
+    } catch {
+      try { ws.close() } catch { /* ignore */ }
+    }
+  }, { once: true })
+  ws.addEventListener('message', event => {
+    if (closed) return
+    if (typeof event.data === 'string') handlers.onMessage(event.data)
+  })
+  ws.addEventListener('error', () => {
+    if (closed) return
+    handlers.onError?.()
+  })
+  ws.addEventListener('close', () => {
+    if (closed) return
+    closed = true
+    handlers.onClose()
+  })
+  return {
+    send(payload: string) {
+      if (!closed && ws.readyState === NativeWebSocket.OPEN) {
+        ws.send(payload)
+      }
+    },
+    close() {
+      if (closed) return
+      closed = true
+      try { ws.close() } catch { /* ignore */ }
+    },
+  }
+}

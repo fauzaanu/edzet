@@ -1,6 +1,10 @@
+import os
+import sys
 import unittest
 
-from platforms import RUNNERS, matrix, select_matrix
+sys.path.insert(0, os.path.dirname(__file__))
+
+from platforms import RUNNERS, matrix, select_matrix  # noqa: E402
 
 
 class PlatformSelection(unittest.TestCase):
@@ -10,12 +14,13 @@ class PlatformSelection(unittest.TestCase):
         win = "Windows amd64"
         cases = [
             (["frontend/src/App.svelte", "internal/app/app.go"], {linux}),
-            (["internal/browser/cef/bridge_darwin.m"], {linux}),
+            (["internal/export/pdf_darwin.go"], {linux}),
             (["build/macos/package.sh"], {linux}),
-            (["internal/browser/cef/cdp_windows_test.go"], {linux, win}),
+            (["internal/app/shell_windows_test.go"], {linux, win}),
             (["build/ci/linux-packages.txt"], {linux, arm}),
             (["internal/app/owner_unix.go"], {linux, arm}),
             (["build/windows/installer.nsi", "cmd/edzet/desktop_linux.go"], {linux, arm, win}),
+            (["electron/src/main.ts"], set(RUNNERS)),
             ([".github/workflows/build.yml"], set(RUNNERS)),
             (["build/ci/jobs.sh"], set(RUNNERS)),
             (None, set(RUNNERS)),

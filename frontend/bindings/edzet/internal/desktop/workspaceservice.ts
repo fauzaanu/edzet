@@ -3,7 +3,7 @@
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
-import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wailsio/runtime";
+import { Call as $Call, CancellablePromise as $CancellablePromise } from "../../../../src/lib/core/runtime.js";
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
@@ -13,166 +13,166 @@ import * as app$0 from "../app/models.js";
 import * as model$0 from "../model/models.js";
 
 export function Batch(commands: model$0.Command[] | null): $CancellablePromise<model$0.WorkspaceChangedEvent> {
-    return $Call.ByID(1887810402, commands);
+    return $Call.ByName("WorkspaceService", "Batch", commands);
 }
 
 export function CheckMCPConnection(): $CancellablePromise<model$0.MCPCheckResult> {
-    return $Call.ByID(2957798502);
+    return $Call.ByName("WorkspaceService", "CheckMCPConnection");
 }
 
 export function CreateFolder(item: model$0.Folder): $CancellablePromise<model$0.Folder> {
-    return $Call.ByID(462508442, item);
+    return $Call.ByName("WorkspaceService", "CreateFolder", item);
 }
 
 export function DeleteFolder(id: string, version: number): $CancellablePromise<model$0.WorkspaceChangedEvent> {
-    return $Call.ByID(1364231121, id, version);
+    return $Call.ByName("WorkspaceService", "DeleteFolder", id, version);
 }
 
 /**
  * DeleteMedia removes a file from assets/. Referenced files need force.
  */
 export function DeleteMedia(path: string, force: boolean): $CancellablePromise<void> {
-    return $Call.ByID(85627391, path, force);
+    return $Call.ByName("WorkspaceService", "DeleteMedia", path, force);
 }
 
 export function FileChatCounts(projectID: string): $CancellablePromise<{ [_ in string]?: number } | null> {
-    return $Call.ByID(1018040498, projectID);
+    return $Call.ByName("WorkspaceService", "FileChatCounts", projectID);
 }
 
 export function FinishPluginFileClose(saved: boolean): $CancellablePromise<void> {
-    return $Call.ByID(782739076, saved);
+    return $Call.ByName("WorkspaceService", "FinishPluginFileClose", saved);
 }
 
 export function GetFolder(id: string): $CancellablePromise<model$0.Folder> {
-    return $Call.ByID(1269022810, id);
+    return $Call.ByName("WorkspaceService", "GetFolder", id);
 }
 
 export function GetMCPSetup(): $CancellablePromise<model$0.MCPSetupInfo> {
-    return $Call.ByID(3441194411);
+    return $Call.ByName("WorkspaceService", "GetMCPSetup");
 }
 
 export function GetOpenFolder(): $CancellablePromise<model$0.OpenFolder> {
-    return $Call.ByID(2919257218);
+    return $Call.ByName("WorkspaceService", "GetOpenFolder");
 }
 
 export function GetSettings(): $CancellablePromise<model$0.Setting[] | null> {
-    return $Call.ByID(1186047511);
+    return $Call.ByName("WorkspaceService", "GetSettings");
 }
 
 export function GetWorkspace(): $CancellablePromise<model$0.Workspace> {
-    return $Call.ByID(1203848403);
+    return $Call.ByName("WorkspaceService", "GetWorkspace");
 }
 
 export function ImportDocument(folderID: string, sourcePath: string): $CancellablePromise<model$0.Document | null> {
-    return $Call.ByID(2207531518, folderID, sourcePath);
+    return $Call.ByName("WorkspaceService", "ImportDocument", folderID, sourcePath);
 }
 
 export function ImportDocumentBytes(folderID: string, filename: string, dataBase64: string): $CancellablePromise<model$0.Document> {
-    return $Call.ByID(3838643685, folderID, filename, dataBase64);
+    return $Call.ByName("WorkspaceService", "ImportDocumentBytes", folderID, filename, dataBase64);
 }
 
 export function ImportMediaBytes(filename: string, dataBase64: string): $CancellablePromise<string> {
-    return $Call.ByID(55091900, filename, dataBase64);
+    return $Call.ByName("WorkspaceService", "ImportMediaBytes", filename, dataBase64);
 }
 
 export function ImportProjectFile(projectID: string, key: string): $CancellablePromise<string> {
-    return $Call.ByID(2361247838, projectID, key);
+    return $Call.ByName("WorkspaceService", "ImportProjectFile", projectID, key);
 }
 
 /**
  * ListFolderCards lists the sidebar's opened folders in order, marking the active one.
  */
 export function ListFolderCards(): $CancellablePromise<model$0.FolderCard[] | null> {
-    return $Call.ByID(3633269417);
+    return $Call.ByName("WorkspaceService", "ListFolderCards");
 }
 
 export function ListFolders(projectID: string, parentID: string | null): $CancellablePromise<model$0.Folder[] | null> {
-    return $Call.ByID(3874732571, projectID, parentID);
+    return $Call.ByName("WorkspaceService", "ListFolders", projectID, parentID);
 }
 
 export function ListImportSources(projectID: string): $CancellablePromise<app$0.ImportSource[] | null> {
-    return $Call.ByID(415153483, projectID);
+    return $Call.ByName("WorkspaceService", "ListImportSources", projectID);
 }
 
 /**
  * ListMedia lists the files in the open vault's assets folder and the documents that use them.
  */
 export function ListMedia(): $CancellablePromise<model$0.MediaItem[] | null> {
-    return $Call.ByID(2908539298);
+    return $Call.ByName("WorkspaceService", "ListMedia");
 }
 
 /**
  * Only the host Files tree may list metadata (including disabled formats).
  */
 export function ListPluginFiles(project: string): $CancellablePromise<app$0.PluginVaultFile[] | null> {
-    return $Call.ByID(4085745112, project);
+    return $Call.ByName("WorkspaceService", "ListPluginFiles", project);
 }
 
 export function ListRecentFolders(): $CancellablePromise<string[] | null> {
-    return $Call.ByID(1640783982);
+    return $Call.ByName("WorkspaceService", "ListRecentFolders");
 }
 
 export function ListSystemFonts(refresh: boolean): $CancellablePromise<model$0.SystemFont[] | null> {
-    return $Call.ByID(1488123251, refresh);
+    return $Call.ByName("WorkspaceService", "ListSystemFonts", refresh);
 }
 
 export function MoveFolder(move: model$0.FolderMove): $CancellablePromise<model$0.Folder> {
-    return $Call.ByID(3351782055, move);
+    return $Call.ByName("WorkspaceService", "MoveFolder", move);
 }
 
 export function OpenFolder(path: string): $CancellablePromise<model$0.OpenFolder | null> {
-    return $Call.ByID(1972467814, path);
+    return $Call.ByName("WorkspaceService", "OpenFolder", path);
 }
 
 export function PickMedia(kind: string): $CancellablePromise<string> {
-    return $Call.ByID(4270583081, kind);
+    return $Call.ByName("WorkspaceService", "PickMedia", kind);
 }
 
 /**
  * ProjectCounts loads all visible sidebar summaries in one call.
  */
 export function ProjectCounts(ids: string[] | null): $CancellablePromise<{ [_ in string]?: model$0.ProjectCounts } | null> {
-    return $Call.ByID(577128503, ids);
+    return $Call.ByName("WorkspaceService", "ProjectCounts", ids);
 }
 
 export function RefreshVault(): $CancellablePromise<model$0.WorkspaceChangedEvent> {
-    return $Call.ByID(979687527);
+    return $Call.ByName("WorkspaceService", "RefreshVault");
 }
 
 /**
  * RemoveFolderCard takes a folder off the sidebar list without touching its files.
  */
 export function RemoveFolderCard(path: string): $CancellablePromise<void> {
-    return $Call.ByID(129219984, path);
+    return $Call.ByName("WorkspaceService", "RemoveFolderCard", path);
 }
 
 export function ReorderFolders(order: model$0.SiblingOrder): $CancellablePromise<model$0.Folder[] | null> {
-    return $Call.ByID(1798026178, order);
+    return $Call.ByName("WorkspaceService", "ReorderFolders", order);
 }
 
 export function ResolveAppearance(callID: string, resultJSON: string, failure: string): $CancellablePromise<void> {
-    return $Call.ByID(3476167940, callID, resultJSON, failure);
+    return $Call.ByName("WorkspaceService", "ResolveAppearance", callID, resultJSON, failure);
 }
 
 export function SetPluginFileOpen(open: boolean): $CancellablePromise<void> {
-    return $Call.ByID(1334001475, open);
+    return $Call.ByName("WorkspaceService", "SetPluginFileOpen", open);
 }
 
 /**
  * TakeAppearanceRequest claims a single desktop request by its event ID.
  */
 export function TakeAppearanceRequest(callID: string): $CancellablePromise<string> {
-    return $Call.ByID(1403833144, callID);
+    return $Call.ByName("WorkspaceService", "TakeAppearanceRequest", callID);
 }
 
 export function UpdateFolder(item: model$0.Folder, version: number): $CancellablePromise<model$0.Folder> {
-    return $Call.ByID(4003759371, item, version);
+    return $Call.ByName("WorkspaceService", "UpdateFolder", item, version);
 }
 
 export function UpdateProject(item: model$0.Project, version: number): $CancellablePromise<model$0.Project> {
-    return $Call.ByID(2259779996, item, version);
+    return $Call.ByName("WorkspaceService", "UpdateProject", item, version);
 }
 
 export function UpdateSettings(updates: model$0.SettingUpdate[] | null): $CancellablePromise<model$0.Setting[] | null> {
-    return $Call.ByID(2883446450, updates);
+    return $Call.ByName("WorkspaceService", "UpdateSettings", updates);
 }

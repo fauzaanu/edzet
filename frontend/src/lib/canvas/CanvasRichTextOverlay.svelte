@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Browser } from '@wailsio/runtime'
+  import { Browser } from '../core/runtime'
   import { onDestroy } from 'svelte'
   import { safeMarkdownLink } from '../markdown'
   import { isThaanaText } from './geometry'

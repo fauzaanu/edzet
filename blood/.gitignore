@@ -1,0 +1,5 @@
+# Local Blood build outputs and cache
+edzet-blood
+.blood/
+*.o
+*.dSYM/

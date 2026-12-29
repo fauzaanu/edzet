@@ -2,12 +2,15 @@ package desktop
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
+	"time"
 
+	"edzet/internal/ai"
 	"edzet/internal/app"
 	"edzet/internal/export"
 	"edzet/internal/model"
@@ -15,7 +18,35 @@ import (
 	"edzet/internal/recorder"
 )
 
-// RecorderService exposes Edzet's screen recorder to the desktop webview,
+// RecorderShellBridge is the minimal subset of *rpc.ShellBridge needed by
+// RecorderService for Electron-native macOS TCC permission checks/prompts,
+// target BrowserWindow lookup, and native menu-bar Tray synchronization.
+type RecorderShellBridge interface {
+	Connected() bool
+	Call(ctx context.Context, method string, params any, resultOut any) error
+	Notify(method string, params any) error
+	HandleNotification(method string, fn func(params json.RawMessage))
+}
+
+type electronPermissionResponse struct {
+	Screen        string `json:"screen"`
+	Microphone    string `json:"microphone"`
+	Platform      string `json:"platform,omitempty"`
+	NeedsRelaunch bool   `json:"needsRelaunch,omitempty"`
+	Hint          string `json:"hint,omitempty"`
+}
+
+type electronTrayUpdate struct {
+	Status      string `json:"status"`
+	ElapsedMs   int64  `json:"elapsedMs"`
+	MarkerCount int    `json:"markerCount"`
+}
+
+type electronTrayAction struct {
+	Action string `json:"action"`
+}
+
+// RecorderService exposes Edzet's screen recorder to the desktop frontend,
 // strictly behind CoreGate.
 type RecorderService struct {
 	core
@@ -23,6 +54,7 @@ type RecorderService struct {
 	plugins       *plugins.Manager
 	choose        app.SaveDialog
 	onStateChange func(recorder.RecorderState)
+	shell         RecorderShellBridge
 	revealFn      func(path string) error
 	mu            sync.RWMutex
 	exported      map[string]bool
@@ -38,6 +70,154 @@ func NewRecorderService(gate *CoreGate, manager *recorder.Manager, pluginsMgr *p
 		onStateChange: onStateChange,
 		exported:      make(map[string]bool),
 	}
+}
+
+// AttachRecorderShell binds the Electron ShellBridge to svc so macOS TCC
+// permissions, ScreenCaptureKit target-window lookup, and native menu-bar
+// tray actions run through the signed parent Electron app bundle.
+func AttachRecorderShell(svc *RecorderService, shell RecorderShellBridge) {
+	if svc == nil {
+		return
+	}
+	svc.mu.Lock()
+	svc.shell = shell
+	mgr := svc.manager
+	svc.mu.Unlock()
+
+	if shell == nil {
+		return
+	}
+
+	if mgr != nil {
+		mgr.SetTargetWindowProvider(func(ctx context.Context) recorder.TargetWindowInfo {
+			if !shell.Connected() {
+				return recorder.TargetWindowInfo{}
+			}
+			callCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+			defer cancel()
+			var info recorder.TargetWindowInfo
+			if err := shell.Call(callCtx, "recorder.getTargetWindow", nil, &info); err != nil {
+				return recorder.TargetWindowInfo{}
+			}
+			return info
+		})
+	}
+
+	shell.HandleNotification("recorder.trayAction", func(raw json.RawMessage) {
+		var payload electronTrayAction
+		if err := json.Unmarshal(raw, &payload); err != nil {
+			return
+		}
+		svc.handleTrayAction(strings.TrimSpace(payload.Action))
+	})
+}
+
+// SyncRecorderTray sends the current recording state to the Electron native
+// menu-bar Tray controller. Safe to call when shell is nil or disconnected.
+func SyncRecorderTray(shell RecorderShellBridge, st recorder.RecorderState) {
+	if shell == nil || !shell.Connected() {
+		return
+	}
+	status := st.State
+	if status == recorder.StateFinalizing {
+		status = "processing"
+	}
+	_ = shell.Notify("recorder.trayUpdate", electronTrayUpdate{
+		Status:      status,
+		ElapsedMs:   st.ElapsedMs,
+		MarkerCount: st.MarkerCount,
+	})
+}
+
+// TapRecorderAIRunMarker records Go-side AI run lifecycle markers with zero
+// lock overhead when no recording is active.
+func TapRecorderAIRunMarker(mgr *recorder.Manager, event ai.Event) {
+	if mgr == nil || !mgr.IsRecording() {
+		return
+	}
+	switch event.Kind {
+	case "start", "run_start":
+		mgr.RecordGoMarker(recorder.MarkerInput{
+			Src:   "go",
+			Type:  "ai_start",
+			Zone:  "chat",
+			RunID: event.RunID,
+		})
+	case "thinking", "reasoning":
+		markerType := "ai_thinking_start"
+		if event.Status == "Done" || event.Status == "done" {
+			markerType = "ai_thinking_end"
+		}
+		mgr.RecordGoMarker(recorder.MarkerInput{
+			Src:   "go",
+			Type:  markerType,
+			Zone:  "chat",
+			RunID: event.RunID,
+		})
+	// MCP/workspace tool_start and tool_end markers are emitted once by
+	// loopback.SetFollow, so skip "mcp"/"tool" here to avoid duplicates.
+	case "done", "error", "cancelled":
+		mgr.RecordGoMarker(recorder.MarkerInput{
+			Src:   "go",
+			Type:  "ai_end",
+			Zone:  "chat",
+			RunID: event.RunID,
+		})
+	}
+}
+
+func (s *RecorderService) shellBridge() RecorderShellBridge {
+	s.mu.RLock()
+	sh := s.shell
+	s.mu.RUnlock()
+	return sh
+}
+
+func (s *RecorderService) handleTrayAction(action string) {
+	mgr := s.manager
+	if mgr == nil {
+		return
+	}
+	switch action {
+	case "pause":
+		if s.requireEnabled() != nil {
+			return
+		}
+		if st, err := mgr.PauseRecording(); err == nil {
+			s.emitStateUpdate(st)
+		}
+	case "resume":
+		if s.requireEnabled() != nil {
+			return
+		}
+		if st, err := mgr.ResumeRecording(); err == nil {
+			s.emitStateUpdate(st)
+		}
+	case "marker":
+		if s.requireEnabled() != nil {
+			return
+		}
+		_ = mgr.DropGoManualMarker("Highlight")
+		s.emitStateUpdate(mgr.State())
+	case "stop":
+		_, _ = mgr.StopRecording()
+		s.emitStateUpdate(mgr.State())
+		if sh := s.shellBridge(); sh != nil && sh.Connected() {
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			_ = sh.Call(ctx, "window.show", nil, nil)
+		}
+	case "cancel":
+		_ = mgr.CancelRecording()
+		s.emitStateUpdate(mgr.State())
+	}
+}
+
+func (s *RecorderService) emitStateUpdate(st recorder.RecorderState) {
+	if s.onStateChange != nil {
+		s.onStateChange(st)
+	}
+	SyncRecorderTray(s.shellBridge(), st)
 }
 
 func (s *RecorderService) requireManager() (*recorder.Manager, error) {
@@ -68,9 +248,64 @@ func (s *RecorderService) rememberExport(path string) {
 }
 
 func (s *RecorderService) notifyState(mgr *recorder.Manager) {
-	if s.onStateChange != nil && mgr != nil {
-		s.onStateChange(mgr.State())
+	if mgr != nil {
+		s.emitStateUpdate(mgr.State())
 	}
+}
+
+func normalizeElectronMediaStatus(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "granted":
+		return "granted"
+	case "denied", "restricted":
+		return "denied"
+	case "not-determined", "not_determined":
+		return "not_determined"
+	default:
+		return "unknown"
+	}
+}
+
+func reconcileElectronPermissions(native recorder.PermissionStatus, shellResp electronPermissionResponse) recorder.PermissionStatus {
+	out := native
+
+	if mic := normalizeElectronMediaStatus(shellResp.Microphone); mic != "unknown" {
+		out.Microphone = mic
+	}
+
+	screen := normalizeElectronMediaStatus(shellResp.Screen)
+	if shellResp.NeedsRelaunch {
+		out.NeedsRelaunch = true
+	}
+
+	switch {
+	case native.Granted:
+		out.Granted = true
+		out.ScreenRecording = "granted"
+		out.NeedsRelaunch = false
+	case screen == "granted" && !native.Granted:
+		// Parent Electron app sees Screen Recording enabled in TCC, but edzet-core's
+		// ScreenCaptureKit preflight/probe does not yet have access — classic macOS
+		// relaunch-required (or ad-hoc rebuild) state.
+		out.Granted = false
+		out.ScreenRecording = "denied"
+		out.NeedsRelaunch = true
+		if out.IsAdHocSigned {
+			out.Hint = "Screen Recording is enabled in System Settings, but Edzet Blood needs a relaunch to activate capture (for local ad-hoc builds, toggle Edzet Blood off and on after rebuilding)."
+		} else {
+			out.Hint = "Screen Recording is enabled in System Settings. Quit and relaunch Edzet Blood for capture permission to take effect."
+		}
+	case screen != "unknown":
+		out.Granted = false
+		out.ScreenRecording = screen
+		if shellResp.Hint != "" {
+			out.Hint = shellResp.Hint
+		} else if out.Hint == "" {
+			out.Hint = "Click Allow Screen Recording to register Edzet Blood in System Settings, then turn the switch on and relaunch."
+		}
+	}
+
+	return out
 }
 
 func (s *RecorderService) GetCapabilities(ctx context.Context) (recorder.Capabilities, error) {
@@ -103,10 +338,71 @@ func (s *RecorderService) CheckPermissions(ctx context.Context) (recorder.Permis
 	if err != nil {
 		return recorder.PermissionStatus{}, err
 	}
+	native, err := mgr.CheckPermissions(ctx)
+	if err != nil {
+		return recorder.PermissionStatus{}, err
+	}
+	sh := s.shellBridge()
+	if sh == nil || !sh.Connected() {
+		return native, nil
+	}
+	callCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	var shellResp electronPermissionResponse
+	if callErr := sh.Call(callCtx, "recorder.checkPermissions", nil, &shellResp); callErr != nil {
+		return native, nil
+	}
+	return reconcileElectronPermissions(native, shellResp), nil
+}
+
+func (s *RecorderService) RequestPermissions(ctx context.Context, req recorder.PermissionRequest) (recorder.PermissionStatus, error) {
+	if err := s.check(ctx); err != nil {
+		return recorder.PermissionStatus{}, err
+	}
+	if err := s.requireEnabled(); err != nil {
+		return recorder.PermissionStatus{}, err
+	}
+	mgr, err := s.requireManager()
+	if err != nil {
+		return recorder.PermissionStatus{}, err
+	}
+	// Default to requesting screen permission when neither flag is explicitly set.
+	if !req.Screen && !req.Microphone {
+		req.Screen = true
+	}
+
+	sh := s.shellBridge()
+	if sh != nil && sh.Connected() {
+		callCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+		var shellResp electronPermissionResponse
+		if err := sh.Call(callCtx, "recorder.requestPermissions", req, &shellResp); err != nil {
+			return recorder.PermissionStatus{}, err
+		}
+		native, nativeErr := mgr.CheckPermissions(ctx)
+		if nativeErr != nil {
+			return recorder.PermissionStatus{
+				Granted:         normalizeElectronMediaStatus(shellResp.Screen) == "granted" && !shellResp.NeedsRelaunch,
+				ScreenRecording: normalizeElectronMediaStatus(shellResp.Screen),
+				Microphone:      normalizeElectronMediaStatus(shellResp.Microphone),
+				NeedsRelaunch:   shellResp.NeedsRelaunch,
+				Hint:            shellResp.Hint,
+			}, nil
+		}
+		return reconcileElectronPermissions(native, shellResp), nil
+	}
+
+	if req.Screen {
+		_ = mgr.OpenScreenRecordingSettings()
+	}
 	return mgr.CheckPermissions(ctx)
 }
 
 func (s *RecorderService) OpenScreenRecordingSettings(ctx context.Context) error {
+	return s.OpenPermissionSettings(ctx, "screen")
+}
+
+func (s *RecorderService) OpenPermissionSettings(ctx context.Context, pane string) error {
 	if err := s.check(ctx); err != nil {
 		return err
 	}
@@ -116,6 +412,15 @@ func (s *RecorderService) OpenScreenRecordingSettings(ctx context.Context) error
 	mgr, err := s.requireManager()
 	if err != nil {
 		return err
+	}
+	normalizedPane := "screen"
+	if strings.EqualFold(strings.TrimSpace(pane), "microphone") {
+		normalizedPane = "microphone"
+	}
+	if sh := s.shellBridge(); sh != nil && sh.Connected() {
+		callCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		return sh.Call(callCtx, "recorder.openScreenSettings", map[string]string{"pane": normalizedPane}, nil)
 	}
 	return mgr.OpenScreenRecordingSettings()
 }
@@ -130,6 +435,22 @@ func (s *RecorderService) StartRecording(ctx context.Context, opts recorder.Star
 	mgr, err := s.requireManager()
 	if err != nil {
 		return recorder.TakeSummary{}, err
+	}
+	// Under Electron, trigger microphone TCC from the signed parent app bundle
+	// before edzet-core starts ScreenCaptureKit so macOS attributes the prompt
+	// cleanly to Edzet Electron.app.
+	if opts.Microphone {
+		if sh := s.shellBridge(); sh != nil && sh.Connected() {
+			checkCtx, cancelCheck := context.WithTimeout(ctx, 3*time.Second)
+			var status electronPermissionResponse
+			checkErr := sh.Call(checkCtx, "recorder.checkPermissions", nil, &status)
+			cancelCheck()
+			if checkErr == nil && normalizeElectronMediaStatus(status.Microphone) == "not_determined" {
+				reqCtx, cancelReq := context.WithTimeout(ctx, 30*time.Second)
+				_ = sh.Call(reqCtx, "recorder.requestPermissions", recorder.PermissionRequest{Microphone: true}, nil)
+				cancelReq()
+			}
+		}
 	}
 	summary, err := mgr.StartRecording(ctx, opts)
 	if err != nil {
@@ -154,9 +475,7 @@ func (s *RecorderService) PauseRecording(ctx context.Context) (recorder.Recorder
 	if err != nil {
 		return recorder.RecorderState{}, err
 	}
-	if s.onStateChange != nil {
-		s.onStateChange(st)
-	}
+	s.emitStateUpdate(st)
 	return st, nil
 }
 
@@ -175,9 +494,7 @@ func (s *RecorderService) ResumeRecording(ctx context.Context) (recorder.Recorde
 	if err != nil {
 		return recorder.RecorderState{}, err
 	}
-	if s.onStateChange != nil {
-		s.onStateChange(st)
-	}
+	s.emitStateUpdate(st)
 	return st, nil
 }
 
@@ -221,7 +538,11 @@ func (s *RecorderService) DropManualMarker(ctx context.Context, label string) er
 	if err != nil {
 		return err
 	}
-	return mgr.DropManualMarker(label)
+	if err := mgr.DropManualMarker(label); err != nil {
+		return err
+	}
+	s.notifyState(mgr)
+	return nil
 }
 
 func (s *RecorderService) SyncClock(ctx context.Context) (int64, error) {
