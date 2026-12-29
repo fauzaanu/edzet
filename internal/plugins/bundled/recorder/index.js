@@ -38,11 +38,27 @@ export function activate(api) {
       return renderFallback(
         container,
         'Screen Recorder',
-        'Edzet Screen Recorder Studio runs inside the desktop host view. Use the Record button in the masthead or Recorder commands to capture and export Edzet demos.',
+        'Edzet Screen Recorder Studio runs inside the desktop host view. Use the Screen Recorder sidebar or Recorder commands to capture and export Edzet demos.',
       )
     },
   })
   disposers.push(() => workspaceTab.dispose())
+
+  const sidebarPanel = api.ui.registerPanel({
+    id: 'controls',
+    title: 'Screen Recorder',
+    icon: 'Video',
+    defaultSide: 'right',
+    defaultVisible: true,
+    render(container) {
+      return renderFallback(
+        container,
+        'Screen Recorder',
+        'Screen Recorder controls run inside the desktop host sidebar.',
+      )
+    },
+  })
+  disposers.push(() => sidebarPanel.dispose())
 
   const registerCommand = (id, name, description, run) => {
     disposers.push(api.commands.registerCommand({

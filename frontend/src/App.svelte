@@ -37,7 +37,7 @@
   import Status from './lib/components/Status.svelte'
   import { loadTab, saveTab } from './lib/components/toolbarTabs'
   import { HTML_DESIGN_VIEW, type HostViewProps } from './lib/htmlDesign/feature.svelte'
-  import { RECORDER_COMMAND_EVENT, RECORDER_TAB_KEY, RECORDER_TAB_MODE, isRecorderTabKey, recorderFeature } from './lib/recorder/feature.svelte'
+  import { RECORDER_COMMAND_EVENT, RECORDER_PANEL_KEY, RECORDER_TAB_KEY, RECORDER_TAB_MODE, isRecorderPanelKey, isRecorderTabKey, recorderFeature } from './lib/recorder/feature.svelte'
   import { recorderStore } from './lib/recorder/store.svelte'
   import { recordViewSwitch } from './lib/recorder/telemetry'
   import { BROWSER_COMMAND_EVENT, BROWSER_PLUGIN, BROWSER_TAB_KEY, BROWSER_TAB_MODE, browserFeature } from './lib/browser/feature.svelte'
@@ -230,11 +230,13 @@
    * Host-mounted workspace tabs, by registry key: Edzet Svelte components that
    * render in place of a plugin's fallback workspace DOM container.
    */
+  const recorderSidebarView = lazy(() => import('./lib/recorder/RecorderSidebarPanel.svelte'))
   const recorderStudioView = lazy(() => import('./lib/recorder/RecorderStudio.svelte'))
   const browserWorkspaceView = lazy(() => import('./lib/browser/BrowserWorkspace.svelte'))
   const browserSidePaneView = lazy(() => import('./lib/browser/BrowserSidePane.svelte'))
   const hostWorkspaceTabs: Record<string, Lazy<Component<{
     onswitchtosidepane?: () => void
+    onopensidebar?: () => void
   }>>> = {
     [RECORDER_TAB_KEY]: recorderStudioView,
     [RECORDER_TAB_MODE]: recorderStudioView,
@@ -262,25 +264,28 @@
     changeMode(RECORDER_TAB_MODE)
   }
 
+  async function stopAndOpenRecorder() {
+    if (await recorderStore.stopRecording()) openRecorderStudioTab()
+  }
+
   async function onRecorderCommand(event: Event) {
     const detail = (event as CustomEvent<{ action: string; label?: string }>).detail
     switch (detail?.action) {
       case 'open-studio': openRecorderStudioTab(); break
       case 'start-recording': await recorderStore.startRecording(); break
-      case 'stop-recording':
-        if (await recorderStore.stopRecording()) openRecorderStudioTab()
-        break
+      case 'stop-recording': await stopAndOpenRecorder(); break
       case 'drop-marker': await recorderStore.dropManualMarker(detail.label ?? ''); break
     }
   }
 
+  const recorderEnabled = $derived(recorderFeature.enabled)
   $effect(() => {
-    if (!recorderFeature.enabled) return
+    if (!recorderEnabled) return
     untrack(() => void recorderStore.init())
     window.addEventListener(RECORDER_COMMAND_EVENT, onRecorderCommand)
     return () => {
       window.removeEventListener(RECORDER_COMMAND_EVENT, onRecorderCommand)
-      recorderStore.dispose()
+      untrack(() => recorderStore.dispose())
     }
   })
 
@@ -1214,6 +1219,11 @@
     if (showBrowserSidePane) void browserSidePaneView.load().catch(loadFailed)
   })
   $effect(() => {
+    if (recorderEnabled && (isRecorderPanelKey(rightPanel?.id) || docks.some(dock => isRecorderPanelKey(dock.id)))) {
+      void recorderSidebarView.load().catch(loadFailed)
+    }
+  })
+  $effect(() => {
     if (rightPanel?.id === 'dictionary' || docks.some(dock => dock.id === 'dictionary')) {
       void dictionaryPanel.load().catch(loadFailed)
     }
@@ -1559,6 +1569,15 @@
         return
       }
     }
+    if (recorderEnabled && event.metaKey && event.shiftKey && !event.ctrlKey && !event.altKey &&
+        event.code === 'KeyR' && !inDialog && !paletteOpen) {
+      event.preventDefault()
+      if (event.repeat || !recorderStore.stateReady) return
+      const phase = recorderStore.state.state
+      if (phase === 'idle' && recorderStore.capabilities?.supported) void recorderStore.startRecording()
+      else if (phase === 'recording' || phase === 'paused') void stopAndOpenRecorder()
+      return
+    }
     if (mod && event.shiftKey && !event.altKey && (event.code === 'KeyM' || event.key.toLowerCase() === 'm') && voice.available) {
       event.preventDefault()
       if (!event.repeat) {
@@ -1656,7 +1675,7 @@
   {/if}
 {/snippet}
 
-<svelte:window bind:innerWidth={windowWidth} onkeydown={shortcuts} onkeyup={handleKeyup} onblur={releaseHoldToTalk} oncontextmenu={event => {
+<svelte:window onfocus={() => { if (recorderEnabled) void recorderStore.syncState() }} bind:innerWidth={windowWidth} onkeydown={shortcuts} onkeyup={handleKeyup} onblur={releaseHoldToTalk} oncontextmenu={event => {
   if (contextMenu.current && !(event.target instanceof Element && event.target.closest('.context-menu'))) {
     contextMenu.close(false)
   }
@@ -1712,7 +1731,7 @@
                 {#if pluginTab && !hostWorkspaceTab}<div class="tab-slot" hidden={!!studioView} inert={!!studioView}><PluginWorkspacePage tab={pluginTab} /></div>{/if}
                 {#if hostWorkspaceTab && !studioView}
                   {@const HostTab = hostWorkspaceTabs[hostWorkspaceTab.key].component}
-                  {#if HostTab}<div class="tab-slot"><HostTab onswitchtosidepane={dockBrowserToSidePane} /></div>{/if}
+                  {#if HostTab}<div class="tab-slot"><HostTab onswitchtosidepane={dockBrowserToSidePane} onopensidebar={() => layout.open(RECORDER_PANEL_KEY)} /></div>{/if}
                 {/if}
                 <!-- The open item stays mounted under a plugin page or studio view, so it keeps its state and unsaved edits. -->
                 <div class="canvas-workspace" hidden={!!pluginTab || !!studioView} inert={!!pluginTab || !!studioView}>
@@ -1928,6 +1947,8 @@
                   <OutlinePanel headings={outlineHeadings} onjump={start => void jumpToHeading(start)} />
                 {:else if item.id === 'dictionary'}
                   {#if dictionaryPanel.component}<dictionaryPanel.component />{/if}
+                {:else if recorderEnabled && isRecorderPanelKey(pluginPanel?.key)}
+                  {#if recorderSidebarView.component}<recorderSidebarView.component onopenstudio={openRecorderStudioTab} />{/if}
                 {:else if pluginPanel}
                   {#key pluginPanel}<PluginPanel panel={pluginPanel} />{/key}
                 {/if}
@@ -1973,7 +1994,7 @@
   </div>
 
   {#snippet workspaceTools()}
-    <Masthead onopenrecorder={openRecorderStudioTab} bind:toolsExpanded {toolWidth} onphone={openPhone} bind:this={masthead} {toolsOpen} {studioView} studioViewTitle={studioViewTitle(studioView)} ontoggleplugins={() => toggleStudio('plugins')}
+    <Masthead bind:toolsExpanded {toolWidth} onphone={openPhone} bind:this={masthead} {toolsOpen} {studioView} studioViewTitle={studioViewTitle(studioView)} ontoggleplugins={() => toggleStudio('plugins')}
       ontogglesettings={toggleSettings}
       ontogglebenchmark={() => toggleStudio('benchmark')} ontogglebrowser={toggleBrowserSidePane}
       active={!!editor.draft && !isPresentation && !isSpreadsheet && !isDesign && !isCanvas && !pluginTab}
@@ -2003,6 +2024,8 @@
       <OutlinePanel headings={outlineHeadings} onjump={start => void jumpToHeading(start)} />
     {:else if rightPanel?.id === 'dictionary'}
       {#if dictionaryPanel.component}<dictionaryPanel.component />{/if}
+    {:else if recorderEnabled && isRecorderPanelKey(rightPluginPanel?.key)}
+      {#if recorderSidebarView.component}<recorderSidebarView.component onopenstudio={openRecorderStudioTab} />{/if}
     {:else if rightPluginPanel}
       {#key rightPluginPanel}<PluginPanel panel={rightPluginPanel} />{/key}
     {/if}

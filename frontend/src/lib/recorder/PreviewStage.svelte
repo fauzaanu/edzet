@@ -11,18 +11,24 @@
   }
 
   // Like edzet_eval_camera, start easing at the destination keyframe's timestamp.
-  function cameraTransform(frames: CameraKeyframe[], time: number) {
-    if (!frames?.length) return 'none'
+  function cameraTransform(frames: CameraKeyframe[], time: number, srcW: number, srcH: number, targetAR: number) {
+    if (!frames?.length) return cropTransform(srcW, srcH, targetAR, 1, .5, .5)
     let i = 0
     while (i + 1 < frames.length && frames[i + 1].srcTimeMs <= time) i++
     const current = frames[i], previous = frames[i - 1] ?? current
     const u = current.easeMs ? Math.max(0, Math.min(1, (time - current.srcTimeMs) / current.easeMs)) : 1
     const ease = u < .5 ? 4 * u ** 3 : 1 - 4 * (1 - u) ** 3
     const mix = (key: 'zoom' | 'cx' | 'cy') => previous[key] + ease * (current[key] - previous[key])
-    const zoom = Math.max(1, mix('zoom'))
-    const half = .5 / zoom
-    const shift = (center: number) => 100 * (.5 - Math.max(half, Math.min(1 - half, center)))
-    return zoom <= 1.001 ? 'none' : `scale(${zoom}) translate(${shift(mix('cx'))}%, ${shift(mix('cy'))}%)`
+    return cropTransform(srcW, srcH, targetAR, Math.max(1, mix('zoom')), mix('cx'), mix('cy'))
+  }
+
+  function cropTransform(srcW: number, srcH: number, targetAR: number, zoom: number, cx: number, cy: number) {
+    const cropW = Math.min(srcW, srcH * targetAR) / zoom
+    const cropH = Math.min(srcH, srcW / targetAR) / zoom
+    const x = Math.max(0, Math.min(srcW - cropW, cx * srcW - cropW / 2))
+    const y = Math.max(0, Math.min(srcH - cropH, cy * srcH - cropH / 2))
+    // The video starts stretched to the inner frame. Scale each axis back to the source crop.
+    return `translate(${-100 * x / cropW}%, ${-100 * y / cropH}%) scale(${srcW / cropW}, ${srcH / cropH})`
   }
 </script>
 
@@ -35,12 +41,16 @@
   const capture = $derived(take.meta.capture)
   const duration = $derived(take.meta.durationMediaMs)
   const portrait = $derived(canvas.aspectRatio === '9:16')
-  const transform = $derived(portrait && canvas.verticalFraming === 'auto-follow' ? cameraTransform(cuts.camera, time) : 'none')
+  const follow = $derived(portrait && canvas.verticalFraming === 'auto-follow')
   const outW = $derived(({ '16:9': 1920, '9:16': 1080, '1:1': 1080, '4:3': 1440 })[canvas.aspectRatio])
   const outH = $derived(portrait ? 1920 : 1080)
   let width = $state(0), height = $state(0)
   const scale = $derived(Math.min(width / outW, height / outH))
-  const fit = $derived((1 - 2 * canvas.paddingPct) * Math.min(outW / capture.width, outH / capture.height))
+  const availW = $derived(outW * (1 - 2 * canvas.paddingPct))
+  const availH = $derived(outH * (1 - 2 * canvas.paddingPct))
+  const fit = $derived(Math.min(availW / capture.width, availH / capture.height))
+  const transform = $derived(follow
+    ? cameraTransform(cuts.camera, time, capture.width, capture.height, availW / availH) : 'none')
   const elevated = $derived(canvas.shadow === 'elevated')
   const shadow = $derived(canvas.shadow === 'none' ? 'none' :
     `0 ${scale * (elevated ? 14 : 6)}px ${scale * (elevated ? 56 : 24)}px rgb(0 0 0 / ${elevated ? .42 : .25})`)
@@ -51,7 +61,7 @@
   const skipped = $derived(cuts.segments.filter(s => s.action === 'cut').length)
   function outputTime(position: number) {
     return cuts.segments.reduce((sum, s) => sum + (s.action === 'cut' ? 0 :
-      Math.max(0, Math.min(position, s.srcEndMs) - s.srcStartMs) / (s.action === 'speed' ? s.speed : 1)), 0)
+      Math.round(Math.max(0, Math.min(position, s.srcEndMs) - s.srcStartMs) / (s.action === 'speed' ? s.speed : 1))), 0)
   }
   const total = $derived(outputTime(duration))
 
@@ -104,8 +114,8 @@
 
 <div class="stage" bind:clientWidth={width} bind:clientHeight={height}>
   <div class="output" style:width={outW * scale + 'px'} style:height={outH * scale + 'px'} style:background={paint(canvas.background)}>
-    <div class="capture" style:width={Math.round(capture.width * fit) * scale + 'px'}
-      style:height={Math.round(capture.height * fit) * scale + 'px'}
+    <div class="capture" style:width={Math.round(follow ? availW : capture.width * fit) * scale + 'px'}
+      style:height={Math.round(follow ? availH : capture.height * fit) * scale + 'px'}
       style:border-radius={canvas.cornerRadiusPx * scale + 'px'} style:box-shadow={shadow}>
       {#if take.previewUrl && !offline}
         <!-- svelte-ignore a11y_media_has_caption (local user recording) -->
@@ -122,7 +132,7 @@
   </div>
 </div>
 <div class="transport">
-  <button class="sm ghost" aria-label={playing ? 'Pause' : 'Play'} disabled={!video || !total} onclick={toggle}>
+  <button class="sm ghost" title={playing ? 'Pause' : 'Play'} aria-label={playing ? 'Pause' : 'Play'} disabled={!video || !total} onclick={toggle}>
     {#if playing}<Pause size={15} fill="currentColor" />{:else}<Play size={15} fill="currentColor" />{/if}
   </button>
   <span><b>{clock(outputTime(time))}</b> / {clock(total)}</span>
@@ -141,6 +151,7 @@
   .stage { flex:1; min-height:0; margin:20px 20px 0; contain:size }
   .output { border-radius:5px }
   .capture { overflow:hidden; container-type:inline-size; background:#111318 }
+  video { object-fit:fill; transform-origin:top left }
   video, .poster { display:block; width:100%; height:100% }
   .poster { display:grid; color:#28364a; background:linear-gradient(120deg,#f9f6ef,#d8e2ee); font:2.2cqw system-ui }
   .poster div { display:grid; justify-items:center; gap:.7em; max-width:80%; min-width:0 }

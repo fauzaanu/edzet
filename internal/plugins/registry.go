@@ -80,7 +80,6 @@ type Plugin struct {
 	Author          string             `json:"author"`
 	Icon            string             `json:"icon,omitempty"`
 	Kind            string             `json:"kind,omitempty"`
-	Internal        bool               `json:"internal,omitempty"`
 	Isolation       string             `json:"isolation,omitempty"`
 	Entry           string             `json:"entry"`
 	Styles          []string           `json:"styles"`
@@ -240,6 +239,14 @@ func NewManager(dir string, onChange func(ChangedEvent)) *Manager {
 	m.data = NewDataStore(m.sessions, dir, m.activeVault, DefaultDataQuota())
 	m.net.SetDataStore(m.data)
 	return m
+}
+
+// Dir returns the Edzet data directory backing this plugin manager.
+func (m *Manager) Dir() string {
+	if m == nil {
+		return ""
+	}
+	return m.dir
 }
 
 // Data returns the confined file storage of plugins.
@@ -749,7 +756,6 @@ func (p *Plugin) apply(manifest Manifest) {
 	p.ID, p.Name, p.Version = manifest.ID, manifest.Name, manifest.Version
 	p.Description, p.Author, p.Entry = manifest.Description, manifest.Author, manifest.Entry
 	p.Icon, p.Kind, p.Isolation = manifest.Icon, manifest.Kind, manifest.Isolation
-	p.Internal = manifest.Internal && p.Source == SourceBundled
 	p.Styles, p.Permissions = manifest.Styles, manifest.Permissions
 	p.Dependencies = manifest.Dependencies
 	p.SettingsSchema = manifest.SettingsSchema

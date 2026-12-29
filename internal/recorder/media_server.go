@@ -23,6 +23,7 @@ type MediaServer struct {
 	mu       sync.RWMutex
 	listener net.Listener
 	server   *http.Server
+	port     int
 	baseURL  string
 	capToken string
 }
@@ -54,6 +55,7 @@ func (s *MediaServer) Start() error {
 	}
 
 	s.capToken = hex.EncodeToString(tokenBytes)
+	s.port = tcpAddr.Port
 	s.baseURL = fmt.Sprintf("http://localhost:%d", tcpAddr.Port)
 	s.listener = ln
 	s.server = &http.Server{
@@ -73,6 +75,7 @@ func (s *MediaServer) Close() error {
 	srv := s.server
 	s.server = nil
 	s.listener = nil
+	s.port = 0
 	s.baseURL = ""
 	s.capToken = ""
 	s.mu.Unlock()
@@ -116,7 +119,13 @@ func (s *MediaServer) serveHTTP(w http.ResponseWriter, r *http.Request) {
 
 	s.mu.RLock()
 	expected := s.capToken
+	port := s.port
 	s.mu.RUnlock()
+
+	if port <= 0 || (r.Host != fmt.Sprintf("127.0.0.1:%d", port) && r.Host != fmt.Sprintf("localhost:%d", port)) {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
 
 	provided := r.URL.Query().Get("cap")
 	if expected == "" || len(provided) != len(expected) ||
@@ -162,5 +171,7 @@ func (s *MediaServer) serveHTTP(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "video/quicktime")
 	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Referrer-Policy", "no-referrer")
 	http.ServeContent(w, r, rawMovFileName, info.ModTime(), f)
 }

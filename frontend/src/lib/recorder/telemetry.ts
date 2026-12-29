@@ -13,6 +13,14 @@ export function recordManualMarker(label: string) {
 const clamp = (v: number) => Math.max(0, Math.min(1, v))
 const chat = '[data-chat-pane], .chat-sidebar, .chat-pane, .ai-panel'
 
+// Buttons can also contain filenames and user-supplied tab titles.
+const chromeLabels = new Set([
+  'Save', 'Open', 'Close', 'Undo', 'Redo', 'Copy', 'Paste', 'Settings', 'Search',
+  'Files', 'Docs', 'Slides', 'Sheets', 'Chat', 'Send', 'Plugins', 'Browser',
+  'Pause', 'Resume', 'Stop Recording', 'Drop Marker', 'Open Studio', 'Open Recorder Sidebar',
+])
+const userContent = '[contenteditable], .ProseMirror, .cm-editor, textarea, input, [dir="auto"], bdi'
+
 function focus(target: EventTarget | null, x?: number): Pick<MarkerInput, 'zone' | 'rect'> {
   const el = target instanceof Element ? target : document.activeElement
   const region = el?.closest(`[data-recorder-zone], ${chat}, aside, .sidebar, main`)
@@ -38,6 +46,7 @@ export function startTelemetry(
 ) {
   const started = performance.now()
   let offset: number | undefined
+  let inFlight = Promise.resolve()
   let pending: MarkerInput[] = []
   let typing: ReturnType<typeof focus> | undefined
   let idle: number | undefined
@@ -74,13 +83,19 @@ export function startTelemetry(
   function click(event: MouseEvent) {
     const x = clamp(event.clientX / Math.max(1, window.innerWidth))
     const y = clamp(event.clientY / Math.max(1, window.innerHeight))
-    const button = event.target instanceof Element ? event.target.closest('button, [role="button"], [role="tab"]') : null
-    const label = (button?.getAttribute('aria-label') || button?.textContent)?.trim()
+    const target = event.target instanceof Element ? event.target : null
+    const button = target?.closest('[data-recorder-label], button, [role="tab"]')
+    let label: string | undefined
+    if (button && !target?.closest(userContent) && !button.querySelector(userContent)) {
+      const explicit = button.getAttribute('data-recorder-label')?.trim()
+      const chrome = (button.getAttribute('aria-label') || button.textContent)?.trim()
+      label = explicit || (chrome && chromeLabels.has(chrome) ? chrome : undefined)
+    }
     emit({ type: 'click', ...focus(button ?? event.target, x), x, y, label: label && label.length <= 32 ? label : undefined })
   }
 
-  async function flush(finalMediaStartMs?: number) {
-    if (!pending.length) return
+  function flush(finalMediaStartMs?: number) {
+    if (!pending.length) return inFlight
     const batch = pending
     pending = []
     for (const marker of batch) {
@@ -91,8 +106,10 @@ export function startTelemetry(
       if (offset === undefined) delete marker.hostTimeNs
       else marker.hostTimeNs = marker.hostTimeNs! + offset
     }
-    try { await sendBatch(takeId, batch) }
-    catch { /* A native stop may already have closed this take. */ }
+    inFlight = inFlight.then(() => sendBatch(takeId, batch)).catch(() => {
+      // A native stop may already have closed this take.
+    })
+    return inFlight
   }
 
   current = mark

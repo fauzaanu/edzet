@@ -245,8 +245,7 @@ static CMSampleBufferRef edzet_copy_sample_buffer_with_offset(CMSampleBufferRef 
     OSStatus err = CMSampleBufferCreateCopyWithNewTiming(kCFAllocatorDefault, sampleBuffer, count, timing, &outBuf);
     free(timing);
     if (err != noErr || !outBuf) {
-        CFRetain(sampleBuffer);
-        return sampleBuffer;
+        return NULL;
     }
     return outBuf;
 }
@@ -271,8 +270,10 @@ static CMSampleBufferRef edzet_copy_sample_buffer_with_offset(CMSampleBufferRef 
 @property (nonatomic, strong) dispatch_queue_t sampleQueue;
 
 @property (nonatomic, assign) BOOL writerStarted;
-@property (nonatomic, assign) BOOL stopped;
+@property (atomic, assign) BOOL stopped;
 @property (nonatomic, assign) BOOL paused;
+@property (nonatomic, assign) BOOL desktopAudioAppendWarned;
+@property (nonatomic, assign) BOOL micAudioAppendWarned;
 @property (nonatomic, assign) CMTime firstPTS;
 @property (nonatomic, assign) CMTime lastVideoPTS;
 @property (nonatomic, assign) CMTime totalPausedTime;
@@ -315,10 +316,12 @@ static CMSampleBufferRef edzet_copy_sample_buffer_with_offset(CMSampleBufferRef 
 
 - (void)appendWarning:(NSString *)msg {
     if (!msg || msg.length == 0) return;
-    if (!self.warning) {
-        self.warning = msg;
-    } else {
-        self.warning = [NSString stringWithFormat:@"%@; %@", self.warning, msg];
+    @synchronized(self) {
+        if (!self.warning) {
+            self.warning = msg;
+        } else {
+            self.warning = [NSString stringWithFormat:@"%@; %@", self.warning, msg];
+        }
     }
     edzetRecorderOnWarning(self.sessionID, [msg UTF8String]);
 }
@@ -336,6 +339,11 @@ static CMSampleBufferRef edzet_copy_sample_buffer_with_offset(CMSampleBufferRef 
                 dispatch_semaphore_signal(micSem);
             }];
             dispatch_semaphore_wait(micSem, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(30 * NSEC_PER_SEC)));
+            micStatus = [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio];
+        }
+        if (micStatus != AVAuthorizationStatusAuthorized) {
+            self.microphone = NO;
+            [self appendWarning:@"Microphone permission was denied. Enable Edzet in System Settings → Privacy & Security → Microphone."];
         }
     }
 
@@ -365,16 +373,27 @@ static CMSampleBufferRef edzet_copy_sample_buffer_with_offset(CMSampleBufferRef 
 
     // Resolve target Edzet window
     CGWindowID targetWindowID = 0;
-    double scale = 2.0;
-    if (self.windowHandle != 0) {
+    double scale = 0.0;
+    {
         __block CGWindowID winID = 0;
-        __block double winScale = 2.0;
+        __block double winScale = 0.0;
         void (^resolveBlock)(void) = ^{
-            NSWindow *nsWin = (__bridge NSWindow *)(void *)self.windowHandle;
-            if (nsWin) {
-                winID = (CGWindowID)[nsWin windowNumber];
-                if (nsWin.backingScaleFactor > 0) {
-                    winScale = nsWin.backingScaleFactor;
+            if (self.windowHandle != 0) {
+                NSWindow *nsWin = (__bridge NSWindow *)(void *)self.windowHandle;
+                if (nsWin) {
+                    NSInteger num = [nsWin windowNumber];
+                    if (num > 0) {
+                        winID = (CGWindowID)num;
+                    }
+                    if (nsWin.backingScaleFactor > 0) {
+                        winScale = nsWin.backingScaleFactor;
+                    }
+                }
+            }
+            if (winScale <= 0) {
+                NSScreen *mainScreen = [NSScreen mainScreen];
+                if (mainScreen && mainScreen.backingScaleFactor > 0) {
+                    winScale = mainScreen.backingScaleFactor;
                 }
             }
         };
@@ -397,7 +416,8 @@ static CMSampleBufferRef edzet_copy_sample_buffer_with_offset(CMSampleBufferRef 
     }
     if (!targetWindow) {
         for (SCWindow *w in shareable.windows) {
-            if (w.owningApplication.processID == myPID && w.frame.size.width >= 200 && w.frame.size.height >= 200) {
+            if (w.owningApplication.processID == myPID && w.isOnScreen && w.windowLayer == 0 &&
+                w.frame.size.width >= 200 && w.frame.size.height >= 200) {
                 targetWindow = w;
                 break;
             }
@@ -411,7 +431,7 @@ static CMSampleBufferRef edzet_copy_sample_buffer_with_offset(CMSampleBufferRef 
         return NO;
     }
 
-    self.scaleFactor = scale > 0 ? scale : 2.0;
+    self.scaleFactor = scale > 0 ? scale : 1.0;
     int32_t pixW = (int32_t)llround(targetWindow.frame.size.width * self.scaleFactor);
     int32_t pixH = (int32_t)llround(targetWindow.frame.size.height * self.scaleFactor);
     // Clamp to even dimensions for H.264/HEVC
@@ -511,15 +531,47 @@ static CMSampleBufferRef edzet_copy_sample_buffer_with_offset(CMSampleBufferRef 
         return NO;
     }
     if (self.desktopAudio && !wantAllDesktopAudio) {
-        [self.stream addStreamOutput:self type:SCStreamOutputTypeAudio sampleHandlerQueue:self.sampleQueue error:nil];
+        NSError *audioOutErr = nil;
+        if (![self.stream addStreamOutput:self type:SCStreamOutputTypeAudio sampleHandlerQueue:self.sampleQueue error:&audioOutErr]) {
+            [self appendWarning:@"Desktop audio unavailable for this recording"];
+        }
     }
     if (self.microphone) {
         if (@available(macOS 15.0, *)) {
-            [self.stream addStreamOutput:self type:SCStreamOutputTypeMicrophone sampleHandlerQueue:self.sampleQueue error:nil];
+            NSError *micOutErr = nil;
+            if (![self.stream addStreamOutput:self type:SCStreamOutputTypeMicrophone sampleHandlerQueue:self.sampleQueue error:&micOutErr]) {
+                [self appendWarning:@"Microphone audio unavailable for this recording"];
+            }
         }
     }
 
+    // Helper to fall back to primary stream audio when all-desktop audio fails
+    void (^fallbackToPrimaryAudio)(void) = ^{
+        NSError *fbErr = nil;
+        BOOL added = [self.stream addStreamOutput:self type:SCStreamOutputTypeAudio sampleHandlerQueue:self.sampleQueue error:&fbErr];
+        if (!added) {
+            [self appendWarning:@"Desktop audio unavailable for this recording"];
+            return;
+        }
+        config.capturesAudio = YES;
+        config.sampleRate = 48000;
+        config.channelCount = 2;
+        dispatch_semaphore_t updSem = dispatch_semaphore_create(0);
+        __block NSError *updErr = nil;
+        [self.stream updateConfiguration:config completionHandler:^(NSError *error) {
+            updErr = error;
+            dispatch_semaphore_signal(updSem);
+        }];
+        long updWait = dispatch_semaphore_wait(updSem, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3 * NSEC_PER_SEC)));
+        if (updWait != 0 || updErr != nil) {
+            [self appendWarning:@"Desktop audio unavailable for this recording"];
+        } else {
+            [self appendWarning:@"All-desktop audio unavailable; falling back to Edzet audio"];
+        }
+    };
+
     // Optional secondary display-level audio-only SCStream when desktopAudioScope == "all"
+    BOOL needPrimaryAudioFallback = NO;
     if (wantAllDesktopAudio) {
         SCDisplay *display = shareable.displays.firstObject;
         if (display) {
@@ -535,10 +587,10 @@ static CMSampleBufferRef edzet_copy_sample_buffer_with_offset(CMSampleBufferRef 
             NSError *audioAddErr = nil;
             if (![self.desktopAudioStream addStreamOutput:self type:SCStreamOutputTypeAudio sampleHandlerQueue:self.sampleQueue error:&audioAddErr]) {
                 self.desktopAudioStream = nil;
-                [self appendWarning:@"All-desktop audio unavailable; falling back to Edzet audio"];
+                needPrimaryAudioFallback = YES;
             }
         } else {
-            [self appendWarning:@"No display available for all-desktop audio"];
+            needPrimaryAudioFallback = YES;
         }
     }
 
@@ -554,7 +606,14 @@ static CMSampleBufferRef edzet_copy_sample_buffer_with_offset(CMSampleBufferRef 
         startErr = error;
         dispatch_semaphore_signal(startSem);
     }];
-    dispatch_semaphore_wait(startSem, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(5 * NSEC_PER_SEC)));
+    if (dispatch_semaphore_wait(startSem, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(5 * NSEC_PER_SEC))) != 0) {
+        [self.writer cancelWriting];
+        if (errorOut) {
+            *errorOut = [NSError errorWithDomain:@"EdzetRecorder" code:5
+                                        userInfo:@{NSLocalizedDescriptionKey: @"Timed out starting ScreenCaptureKit stream"}];
+        }
+        return NO;
+    }
     if (startErr) {
         [self.writer cancelWriting];
         if (errorOut) *errorOut = startErr;
@@ -568,11 +627,15 @@ static CMSampleBufferRef edzet_copy_sample_buffer_with_offset(CMSampleBufferRef 
             audioStartErr = error;
             dispatch_semaphore_signal(audioSem);
         }];
-        dispatch_semaphore_wait(audioSem, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3 * NSEC_PER_SEC)));
-        if (audioStartErr) {
+        long audioWait = dispatch_semaphore_wait(audioSem, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3 * NSEC_PER_SEC)));
+        if (audioWait != 0 || audioStartErr != nil) {
             self.desktopAudioStream = nil;
-            [self appendWarning:@"All-desktop audio stream failed to start"];
+            needPrimaryAudioFallback = YES;
         }
+    }
+
+    if (needPrimaryAudioFallback) {
+        fallbackToPrimaryAudio();
     }
 
     return YES;
@@ -595,36 +658,54 @@ static CMSampleBufferRef edzet_copy_sample_buffer_with_offset(CMSampleBufferRef 
     }
 
     if (type == SCStreamOutputTypeScreen) {
+        // Guard against ScreenCaptureKit idle/blank/status-only frames before anchoring Frame 0
+        CFArrayRef attachments = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, false);
+        if (!attachments || CFArrayGetCount(attachments) == 0) {
+            return;
+        }
+        NSDictionary *att = (__bridge NSDictionary *)CFArrayGetValueAtIndex(attachments, 0);
+        NSNumber *statusNum = att[SCStreamFrameInfoStatus];
+        if (!statusNum || [statusNum integerValue] != SCFrameStatusComplete) {
+            return;
+        }
+        if (CMSampleBufferGetImageBuffer(sampleBuffer) == NULL) {
+            return;
+        }
+
+        CMSampleBufferRef adjusted = edzet_copy_sample_buffer_with_offset(sampleBuffer, self.totalPausedTime);
+        if (!adjusted) {
+            return;
+        }
+        CMTime adjPTS = CMSampleBufferGetPresentationTimeStamp(adjusted);
         if (!self.writerStarted) {
             self.writerStarted = YES;
-            self.firstPTS = pts;
+            self.firstPTS = adjPTS;
             self.t0HostNs = edzet_host_clock_now_ns();
-            [self.writer startSessionAtSourceTime:pts];
+            [self.writer startSessionAtSourceTime:adjPTS];
             edzetRecorderOnFrame0(self.sessionID, self.t0HostNs, self.width, self.height, self.scaleFactor);
         }
-        CMSampleBufferRef adjusted = edzet_copy_sample_buffer_with_offset(sampleBuffer, self.totalPausedTime);
-        if (adjusted) {
-            if (self.videoInput.readyForMoreMediaData) {
-                if ([self.videoInput appendSampleBuffer:adjusted]) {
-                    CMTime adjPTS = CMSampleBufferGetPresentationTimeStamp(adjusted);
-                    self.lastVideoPTS = adjPTS;
-                    self.frameCount++;
-                    CMTime rel = CMTimeSubtract(adjPTS, self.firstPTS);
-                    int64_t mediaNs = (int64_t)CMTimeConvertScale(rel, 1000000000, kCMTimeRoundingMethod_Default).value;
-                    if (mediaNs < 0) mediaNs = 0;
-                    if (self.framesIdxFile) {
-                        fprintf(self.framesIdxFile, "{\"mediaNs\":%lld}\n", (long long)mediaNs);
-                    }
+        if (self.videoInput.readyForMoreMediaData) {
+            if ([self.videoInput appendSampleBuffer:adjusted]) {
+                self.lastVideoPTS = adjPTS;
+                self.frameCount++;
+                CMTime rel = CMTimeSubtract(adjPTS, self.firstPTS);
+                int64_t mediaNs = (int64_t)CMTimeConvertScale(rel, 1000000000, kCMTimeRoundingMethod_Default).value;
+                if (mediaNs < 0) mediaNs = 0;
+                if (self.framesIdxFile) {
+                    fprintf(self.framesIdxFile, "{\"mediaNs\":%lld}\n", (long long)mediaNs);
                 }
             }
-            CFRelease(adjusted);
         }
+        CFRelease(adjusted);
     } else if (type == SCStreamOutputTypeAudio) {
         if (!self.writerStarted || !self.desktopAudioInput) return;
         CMSampleBufferRef adjusted = edzet_copy_sample_buffer_with_offset(sampleBuffer, self.totalPausedTime);
         if (adjusted) {
             if (self.desktopAudioInput.readyForMoreMediaData) {
-                [self.desktopAudioInput appendSampleBuffer:adjusted];
+                if (![self.desktopAudioInput appendSampleBuffer:adjusted] && !self.desktopAudioAppendWarned) {
+                    self.desktopAudioAppendWarned = YES;
+                    [self appendWarning:@"Desktop audio sample append failed"];
+                }
             }
             CFRelease(adjusted);
         }
@@ -635,7 +716,10 @@ static CMSampleBufferRef edzet_copy_sample_buffer_with_offset(CMSampleBufferRef 
                 CMSampleBufferRef adjusted = edzet_copy_sample_buffer_with_offset(sampleBuffer, self.totalPausedTime);
                 if (adjusted) {
                     if (self.micAudioInput.readyForMoreMediaData) {
-                        [self.micAudioInput appendSampleBuffer:adjusted];
+                        if (![self.micAudioInput appendSampleBuffer:adjusted] && !self.micAudioAppendWarned) {
+                            self.micAudioAppendWarned = YES;
+                            [self appendWarning:@"Microphone audio sample append failed"];
+                        }
                     }
                     CFRelease(adjusted);
                 }
@@ -646,6 +730,10 @@ static CMSampleBufferRef edzet_copy_sample_buffer_with_offset(CMSampleBufferRef 
 
 - (void)stream:(SCStream *)stream didStopWithError:(NSError *)error {
     if (error && !self.stopped) {
+        if (stream == self.desktopAudioStream) {
+            [self appendWarning:[NSString stringWithFormat:@"Desktop audio stream stopped: %@", [error localizedDescription]]];
+            return;
+        }
         edzetRecorderOnError(self.sessionID, [[error localizedDescription] UTF8String]);
     }
 }
@@ -736,7 +824,13 @@ static CMSampleBufferRef edzet_copy_sample_buffer_with_offset(CMSampleBufferRef 
         [self.writer finishWritingWithCompletionHandler:^{
             dispatch_semaphore_signal(wSem);
         }];
-        dispatch_semaphore_wait(wSem, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(10 * NSEC_PER_SEC)));
+        if (dispatch_semaphore_wait(wSem, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(120 * NSEC_PER_SEC))) != 0) {
+            if (errorOut) {
+                *errorOut = [NSError errorWithDomain:@"EdzetRecorder" code:6
+                                            userInfo:@{NSLocalizedDescriptionKey: @"Timed out finalizing recording"}];
+            }
+            return NO;
+        }
         if (self.writer.status == AVAssetWriterStatusFailed) {
             if (errorOut) *errorOut = self.writer.error;
             return NO;
@@ -769,8 +863,12 @@ static CMSampleBufferRef edzet_copy_sample_buffer_with_offset(CMSampleBufferRef 
                 outResult->pauseSpansJSON = edzet_strdup([jsonStr UTF8String]);
             }
         }
-        if (self.warning.length > 0) {
-            outResult->warning = edzet_strdup([self.warning UTF8String]);
+        NSString *warnCopy = nil;
+        @synchronized(self) {
+            warnCopy = [self.warning copy];
+        }
+        if (warnCopy.length > 0) {
+            outResult->warning = edzet_strdup([warnCopy UTF8String]);
         }
     }
     return YES;
@@ -779,10 +877,6 @@ static CMSampleBufferRef edzet_copy_sample_buffer_with_offset(CMSampleBufferRef 
 - (void)cancelCapture {
     dispatch_sync(self.sampleQueue, ^{
         self.stopped = YES;
-        if (self.framesIdxFile) {
-            fclose(self.framesIdxFile);
-            self.framesIdxFile = NULL;
-        }
     });
     if (self.desktopAudioStream) {
         dispatch_semaphore_t s = dispatch_semaphore_create(0);
@@ -800,9 +894,19 @@ static CMSampleBufferRef edzet_copy_sample_buffer_with_offset(CMSampleBufferRef 
         dispatch_semaphore_wait(s, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3 * NSEC_PER_SEC)));
         self.stream = nil;
     }
+    // Drain sampleQueue after streams stop before closing files or cancelling writer
+    dispatch_sync(self.sampleQueue, ^{
+        if (self.framesIdxFile) {
+            fclose(self.framesIdxFile);
+            self.framesIdxFile = NULL;
+        }
+    });
     [self.writer cancelWriting];
     if (self.outputMovPath.length > 0) {
         [[NSFileManager defaultManager] removeItemAtPath:self.outputMovPath error:nil];
+    }
+    if (self.framesIdxPath.length > 0) {
+        [[NSFileManager defaultManager] removeItemAtPath:self.framesIdxPath error:nil];
     }
 }
 
@@ -1024,6 +1128,7 @@ static void edzet_eval_camera(NSArray<NSDictionary *> *keyframes, double srcMs, 
         }
     }
     if (zoom < 1.0) zoom = 1.0;
+    if (zoom > 4.0) zoom = 4.0;
     double half = 0.5 / zoom;
     if (cx < half) cx = half;
     if (cx > 1.0 - half) cx = 1.0 - half;
@@ -1092,6 +1197,7 @@ int edzet_recorder_export_take(uint64_t exportID, const char *specJSON, EdzetExp
         NSString *rawMovPath = spec[@"rawMovPath"];
         NSString *outputPath = spec[@"outputPath"];
         NSString *quality = spec[@"quality"] ?: @"high";
+        NSArray<NSString *> *audioTrackRoles = [spec[@"audioTracks"] isKindOfClass:[NSArray class]] ? spec[@"audioTracks"] : nil;
         NSDictionary *cuts = spec[@"cuts"];
         NSDictionary *plan = spec[@"plan"];
         NSDictionary *canvas = cuts[@"canvas"];
@@ -1157,10 +1263,12 @@ int edzet_recorder_export_take(uint64_t exportID, const char *specJSON, EdzetExp
         CIContext *ciContext = nil;
         id<MTLDevice> mtlDevice = MTLCreateSystemDefaultDevice();
         if (mtlDevice) {
+            CGColorSpaceRef workCS = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
             ciContext = [CIContext contextWithMTLDevice:mtlDevice options:@{
-                kCIContextWorkingColorSpace: (__bridge id)CGColorSpaceCreateWithName(kCGColorSpaceSRGB),
+                kCIContextWorkingColorSpace: (__bridge id)workCS,
                 kCIContextCacheIntermediates: @(NO),
             }];
+            if (workCS) CGColorSpaceRelease(workCS);
         }
         if (!ciContext) {
             ciContext = [CIContext contextWithOptions:@{kCIContextUseSoftwareRenderer: @(YES)}];
@@ -1255,13 +1363,24 @@ int edzet_recorder_export_take(uint64_t exportID, const char *specJSON, EdzetExp
 
                         double fadeInMs = [seg[@"crossfadeInMs"] doubleValue];
                         double fadeOutMs = [seg[@"crossfadeOutMs"] doubleValue];
-                        if (fadeInMs <= 0) fadeInMs = 25.0;
-                        if (fadeOutMs <= 0) fadeOutMs = 25.0;
+                        if (fadeInMs < 0) fadeInMs = 0.0;
+                        if (fadeOutMs < 0) fadeOutMs = 0.0;
                         int64_t fadeInSamples = (int64_t)llround((fadeInMs / 1000.0) * audioSampleRate);
                         int64_t fadeOutSamples = (int64_t)llround((fadeOutMs / 1000.0) * audioSampleRate);
+                        int64_t maxFadeSamples = segLen / 2;
+                        if (fadeInSamples > maxFadeSamples) fadeInSamples = maxFadeSamples;
+                        if (fadeOutSamples > maxFadeSamples) fadeOutSamples = maxFadeSamples;
 
                         for (NSUInteger tIdx = 0; tIdx < audioPCMTracks.count; tIdx++) {
                             double vol = (tIdx == 0) ? desktopVol : micVol;
+                            if (audioTrackRoles && tIdx < audioTrackRoles.count) {
+                                NSString *role = audioTrackRoles[tIdx];
+                                if ([role isEqualToString:@"mic"]) {
+                                    vol = micVol;
+                                } else if ([role isEqualToString:@"desktop"]) {
+                                    vol = desktopVol;
+                                }
+                            }
                             if (vol <= 0.0001) continue;
                             NSData *pcmData = audioPCMTracks[tIdx];
                             const float *srcSamples = (const float *)pcmData.bytes;
@@ -1289,12 +1408,17 @@ int edzet_recorder_export_take(uint64_t exportID, const char *specJSON, EdzetExp
                                     float v0 = srcSamples[s0 * audioChannels + c];
                                     float v1 = srcSamples[s1 * audioChannels + c];
                                     float sample = (v0 + (v1 - v0) * frac) * gain;
-                                    float sum = mixBuf[dstIdx + c] + sample;
-                                    if (sum > 1.0f) sum = 1.0f;
-                                    if (sum < -1.0f) sum = -1.0f;
-                                    mixBuf[dstIdx + c] = sum;
+                                    mixBuf[dstIdx + c] += sample;
                                 }
                             }
+                        }
+                    }
+                    // Soft limiter to prevent hard clipping when summing multiple audio tracks
+                    int64_t totalFloats = totalOutSamples * audioChannels;
+                    for (int64_t idx = 0; idx < totalFloats; idx++) {
+                        float v = mixBuf[idx];
+                        if (v > 0.9f || v < -0.9f) {
+                            mixBuf[idx] = tanhf(v);
                         }
                     }
                 }
@@ -1366,16 +1490,19 @@ int edzet_recorder_export_take(uint64_t exportID, const char *specJSON, EdzetExp
         double cornerRadius = [canvas[@"cornerRadiusPx"] doubleValue];
         if (cornerRadius < 0.0) cornerRadius = 0.0;
         NSString *shadowStyle = canvas[@"shadow"] ?: @"none";
+        NSString *aspectRatio = canvas[@"aspectRatio"] ?: @"16:9";
         NSString *verticalFraming = canvas[@"verticalFraming"] ?: @"auto-follow";
+        BOOL useAutoFollow = [aspectRatio isEqualToString:@"9:16"] && [verticalFraming isEqualToString:@"auto-follow"];
 
         int64_t totalFrames = (int64_t)llround(((double)totalOutMs / 1000.0) * (double)fps);
         if (totalFrames < 1) totalFrames = 1;
 
-        // Maintain current & next decoded source frame from videoReader
+        // Maintain current & next decoded source frame from videoReader (rebased to first frame PTS)
         CMSampleBufferRef curSB = [videoOutput copyNextSampleBuffer];
         CMSampleBufferRef nextSB = curSB ? [videoOutput copyNextSampleBuffer] : NULL;
-        double curSrcMs = curSB ? CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(curSB)) * 1000.0 : 0.0;
-        double nextSrcMs = nextSB ? CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(nextSB)) * 1000.0 : 1e12;
+        double firstVideoSrcMs = curSB ? CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(curSB)) * 1000.0 : 0.0;
+        double curSrcMs = 0.0;
+        double nextSrcMs = nextSB ? (CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(nextSB)) * 1000.0 - firstVideoSrcMs) : 1e12;
 
         CGColorSpaceRef srgbCS = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
         int64_t writtenFrames = 0;
@@ -1406,7 +1533,7 @@ int edzet_recorder_export_take(uint64_t exportID, const char *specJSON, EdzetExp
                     curSB = nextSB;
                     curSrcMs = nextSrcMs;
                     nextSB = [videoOutput copyNextSampleBuffer];
-                    nextSrcMs = nextSB ? CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(nextSB)) * 1000.0 : 1e12;
+                    nextSrcMs = nextSB ? (CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(nextSB)) * 1000.0 - firstVideoSrcMs) : 1e12;
                 }
 
                 CVImageBufferRef srcPB = curSB ? CMSampleBufferGetImageBuffer(curSB) : NULL;
@@ -1416,18 +1543,34 @@ int edzet_recorder_export_take(uint64_t exportID, const char *specJSON, EdzetExp
                     CIImage *srcImg = [CIImage imageWithCVPixelBuffer:srcPB];
                     CGRect srcExt = srcImg.extent;
                     if (srcExt.size.width > 0 && srcExt.size.height > 0) {
-                        // Camera crop/zoom when auto-follow
-                        double zoom = 1.0, cx = 0.5, cy = 0.5;
-                        if ([verticalFraming isEqualToString:@"auto-follow"] && camera.count > 0) {
-                            edzet_eval_camera(camera, targetSrcMs, &zoom, &cx, &cy);
-                        }
+                        double padX = outW * paddingPct;
+                        double padY = outH * paddingPct;
+                        double availW = MAX(16.0, outW - 2.0 * padX);
+                        double availH = MAX(16.0, outH - 2.0 * padY);
+
+                        // Camera target-aspect crop/zoom when 9:16 auto-follow is active
                         CIImage *cropped = srcImg;
-                        if (zoom > 1.001) {
-                            double cropW = srcExt.size.width / zoom;
-                            double cropH = srcExt.size.height / zoom;
+                        if (useAutoFollow) {
+                            double zoom = 1.0, cx = 0.5, cy = 0.5;
+                            if (camera.count > 0) {
+                                edzet_eval_camera(camera, targetSrcMs, &zoom, &cx, &cy);
+                            }
+                            double srcW = srcExt.size.width;
+                            double srcH = srcExt.size.height;
+                            double targetAR = availW / availH;
+                            double baseW, baseH;
+                            if (srcW / srcH > targetAR) {
+                                baseH = srcH;
+                                baseW = srcH * targetAR;
+                            } else {
+                                baseW = srcW;
+                                baseH = srcW / targetAR;
+                            }
+                            double cropW = MIN(srcW, baseW / zoom);
+                            double cropH = MIN(srcH, baseH / zoom);
                             double ciCY = 1.0 - cy; // UI top-left -> CI bottom-left
-                            double cropX = srcExt.origin.x + cx * srcExt.size.width - cropW * 0.5;
-                            double cropY = srcExt.origin.y + ciCY * srcExt.size.height - cropH * 0.5;
+                            double cropX = srcExt.origin.x + cx * srcW - cropW * 0.5;
+                            double cropY = srcExt.origin.y + ciCY * srcH - cropH * 0.5;
                             if (cropX < srcExt.origin.x) cropX = srcExt.origin.x;
                             if (cropY < srcExt.origin.y) cropY = srcExt.origin.y;
                             if (cropX + cropW > CGRectGetMaxX(srcExt)) cropX = CGRectGetMaxX(srcExt) - cropW;
@@ -1439,10 +1582,6 @@ int edzet_recorder_export_take(uint64_t exportID, const char *specJSON, EdzetExp
                         }
 
                         // Scale into padded inner rect
-                        double padX = outW * paddingPct;
-                        double padY = outH * paddingPct;
-                        double availW = MAX(16.0, outW - 2.0 * padX);
-                        double availH = MAX(16.0, outH - 2.0 * padY);
                         double scale = MIN(availW / cropped.extent.size.width, availH / cropped.extent.size.height);
                         double drawW = round(cropped.extent.size.width * scale);
                         double drawH = round(cropped.extent.size.height * scale);
@@ -1550,7 +1689,7 @@ int edzet_recorder_export_take(uint64_t exportID, const char *specJSON, EdzetExp
 
         if (cancelled) {
             [writer cancelWriting];
-            dispatch_group_wait(audioGroup, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(5 * NSEC_PER_SEC)));
+            dispatch_group_wait(audioGroup, DISPATCH_TIME_FOREVER);
             if (mixBuf) free(mixBuf);
             [[NSFileManager defaultManager] removeItemAtURL:outURL error:nil];
             if (errOut && !*errOut) {
@@ -1560,7 +1699,7 @@ int edzet_recorder_export_take(uint64_t exportID, const char *specJSON, EdzetExp
         }
 
         [videoIn markAsFinished];
-        dispatch_group_wait(audioGroup, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(30 * NSEC_PER_SEC)));
+        dispatch_group_wait(audioGroup, DISPATCH_TIME_FOREVER);
         if (mixBuf) free(mixBuf);
         if (audioIn && hasAudio) {
             edzetRecorderExportProgress(exportID, 0.98);
@@ -1570,7 +1709,10 @@ int edzet_recorder_export_take(uint64_t exportID, const char *specJSON, EdzetExp
         [writer finishWritingWithCompletionHandler:^{
             dispatch_semaphore_signal(finSem);
         }];
-        dispatch_semaphore_wait(finSem, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(30 * NSEC_PER_SEC)));
+        if (dispatch_semaphore_wait(finSem, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(120 * NSEC_PER_SEC))) != 0) {
+            edzet_set_err(errOut, @"timed out finalizing MP4");
+            return -1;
+        }
 
         if (writer.status != AVAssetWriterStatusCompleted) {
             edzet_set_err(errOut, writer.error ? [writer.error localizedDescription] : @"failed to finalize MP4");

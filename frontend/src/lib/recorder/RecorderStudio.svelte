@@ -1,18 +1,18 @@
 <script lang="ts">
-  import { onDestroy, untrack } from 'svelte'
-  import { Download, Mic, Monitor, ScreenShare, Trash2, Video, RefreshCw } from '@lucide/svelte'
+  import { onDestroy, tick, untrack } from 'svelte'
+  import { Download, Mic, Monitor, ScreenShare, Trash2, PanelRightOpen, RefreshCw } from '@lucide/svelte'
   import PreviewStage, { paint, clock } from './PreviewStage.svelte'
   import TimelineTrack from './TimelineTrack.svelte'
   import { recorderStore as store } from './store.svelte'
   import { BACKGROUND_PRESETS, type CutsSpec, type CanvasSpec } from './types'
 
   // Shared lazy host-tab contract. Only Browser uses the docking callback.
-  let {}: { onswitchtosidepane?: () => void } = $props()
+  let { onopensidebar }: { onswitchtosidepane?: () => void; onopensidebar?: () => void } = $props()
 
   const take = $derived(store.activeTake)
   const ready = $derived(store.takes.filter(t => t.status === 'ready'))
   const job = $derived(store.exportJob)
-  const recording = $derived(store.starting || store.state.state !== 'idle')
+  const phase = $derived(store.state.state)
   let preview = $state<PreviewStage>()
   let time = $state(0)
   let draft = $state<CutsSpec>()
@@ -39,7 +39,10 @@
       void flush()
       time = 0
       confirmDelete = false
-      draft = current ? $state.snapshot(current.cuts) : undefined
+      const unsaved = current && store.draftFor(current.meta.takeId)
+      draft = current ? $state.snapshot(unsaved?.snapshot ?? current.cuts) : undefined
+      failed = false
+      trackSave(unsaved?.saved ?? Promise.resolve(true))
     })
   })
   $effect(() => {
@@ -55,16 +58,19 @@
     timer = setTimeout(flush, 350)
   }
 
+  function trackSave(request: Promise<boolean>) {
+    saving = request
+    void request.then(saved => {
+      if (saving === request) failed = !saved
+    })
+  }
+
   function flush() {
     clearTimeout(timer)
     if (pending) {
       const snapshot = $state.snapshot(pending)
       pending = undefined
-      saving = saving.then(async () => {
-        const saved = await store.saveCuts(snapshot.takeId, snapshot)
-        failed = !saved
-        return !!saved
-      })
+      trackSave(store.queueSave(snapshot))
     }
     return saving
   }
@@ -73,10 +79,17 @@
   async function afterSave(action: (id: string) => Promise<unknown>) {
     if (!take || locked) return
     const id = take.meta.takeId
+    const focus = document.activeElement
     locked = true
     try {
       if (await flush() && take?.meta.takeId === id) await action(id)
-    } finally { locked = false }
+    } finally {
+      locked = false
+      await tick()
+      if (document.activeElement === document.body && focus instanceof HTMLElement && focus.isConnected) {
+        focus.focus({ preventScroll: true })
+      }
+    }
   }
 
   function camera() {
@@ -123,10 +136,9 @@
   }
 </script>
 
-{#snippet start(empty: boolean)}
-  <button class:primary={empty} class="sm" disabled={recording || store.capabilities?.supported === false}
-    onclick={() => void store.startRecording()}>
-    <Video size={15}/>{recording ? 'Recording…' : empty ? 'Start Recording' : 'New Recording'}
+{#snippet controls(empty: boolean)}
+  <button class:primary={empty} class="sm" onclick={onopensidebar}>
+    <PanelRightOpen size={15}/>Open Recorder Sidebar
   </button>
 {/snippet}
 
@@ -142,6 +154,12 @@
     <div role="alert">{store.error || 'Could not save changes.'}
       {#if failed}<button class="sm" onclick={() => { changed(); void flush() }}>Retry save</button>{/if}
     </div>
+  {/if}
+  {#if store.state.warning}<div class="notice" role="status">{store.state.warning}</div>{/if}
+  {#if phase === 'recording' || phase === 'paused'}
+    <div class="notice" role="status">Recording in progress — use the Screen Recorder sidebar to stop.</div>
+  {:else if phase === 'finalizing' || store.starting}
+    <div class="notice" role="status">{store.starting ? 'Starting…' : 'Saving recording…'}</div>
   {/if}
   {#if take && draft && draft.takeId === take.meta.takeId}
     {@const meta = take.meta}
@@ -162,7 +180,7 @@
           {#if meta.capture.microphone}<span><Mic size={12}/>Mic</span>{/if}
         </div>
       </div>
-      {@render start(false)}
+      {@render controls(false)}
       <button class="sm ghost danger" title="Delete Take" aria-label={confirmDelete ? 'Confirm delete' : 'Delete Take'}
         disabled={job?.status === 'running' && job.takeId === meta.takeId} onclick={remove} onblur={() => { confirmDelete = false }}>
         <Trash2 size={15}/>{#if confirmDelete}Delete?{/if}
@@ -236,8 +254,8 @@
           </section>
           <section>
             <strong>Window Frame</strong>
-            {@render slider('Padding', canvas.paddingPct * 100, 18, '%', v => canvas.paddingPct = v / 100)}
-            {@render slider('Corner radius', canvas.cornerRadiusPx, 36, ' px', v => canvas.cornerRadiusPx = v)}
+            {@render slider('Padding', canvas.paddingPct * 100, 25, '%', v => canvas.paddingPct = v / 100)}
+            {@render slider('Corner radius', canvas.cornerRadiusPx, 64, ' px', v => canvas.cornerRadiusPx = v)}
             <div class="choices" role="group" aria-label="Shadow">
               {#each ['none','subtle','elevated'] as shadow}
                 <button aria-pressed={canvas.shadow === shadow} onclick={() => { canvas.shadow = shadow as CanvasSpec['shadow']; changed() }}>{shadow}</button>
@@ -246,7 +264,8 @@
           </section>
           {#if meta.capture.desktopAudio || meta.capture.microphone}
             <section>
-              <strong>Audio Mix</strong>
+              <strong>Export Audio Mix</strong>
+              <small>Applied on MP4 export</small>
               {#if meta.capture.desktopAudio}{@render slider('Desktop Audio', audio.desktopVolume * 100, 200, '%', v => audio.desktopVolume = v / 100)}{/if}
               {#if meta.capture.microphone}{@render slider('Microphone', audio.micVolume * 100, 200, '%', v => audio.micVolume = v / 100)}{/if}
               <label class="colors">Mute above
@@ -258,6 +277,11 @@
           {/if}
         </div>
       </aside>
+    </div>
+  {:else if phase !== 'idle' || store.starting}
+    <div class="empty">
+      <ScreenShare size={32} strokeWidth={1.4}/>
+      {@render controls(true)}
     </div>
   {:else if store.busy || take}
     <div class="empty" role="status">Loading recording…</div>
@@ -273,13 +297,15 @@
         <p>{store.permissions.hint || 'Allow Edzet to record your screen in System Settings.'}</p>
         <button class="sm" onclick={() => void store.openPermissionsSettings()}>Open System Settings</button>
       {/if}
-      {@render start(true)}
+      {@render controls(true)}
     </div>
   {/if}
 </div>
 
 <style>
   .recorder-studio { flex:1; min-width:0; min-height:0; display:flex; flex-direction:column; background:var(--surface); container-type:inline-size; font-size:12px; overflow:auto }
+  .notice { padding:8px 14px; background:var(--pill); color:var(--ink) }
+  small { color:var(--muted); font-size:11px; margin-top:-8px }
   header, .colors, .meta, .meta span, .choices { display:flex; align-items:center; gap:6px }
   header { flex-wrap:wrap; padding:10px 14px; border-bottom:1px solid var(--line) }
   .picker { flex:1; min-width:160px; max-width:100% }
@@ -297,6 +323,7 @@
   .choices button[aria-pressed=true] { background:var(--surface); color:var(--accent); font-weight:600 }
   .swatches { display:grid; grid-template-columns:repeat(3,1fr); gap:7px }
   .swatches button { height:32px; border:1px solid var(--line); border-radius:6px }
+  .swatches button:focus-visible { outline:2px solid var(--ink); outline-offset:2px }
   .swatches button[aria-pressed=true] { border:2px solid var(--ink); box-shadow:inset 0 0 0 2px var(--surface) }
   .colors { justify-content:space-between }
   .colors select { flex:1 }
@@ -307,7 +334,7 @@
   .empty { display:flex; align-items:center; text-align:center; flex-direction:column; gap:14px; margin:auto; padding:32px; max-width:400px }
   h2,p { margin:0 }
   p { color:var(--muted); line-height:1.6; font-size:14px }
-  [role=alert] { padding:8px 14px; color:var(--danger) }
+  [role=alert] { padding:8px 14px; color:light-dark(#9c2424, #ffadad) }
   @container (max-width:720px) {
     .body { flex-direction:column; flex:none }
     .editor { flex:none; height:clamp(450px,70vh,700px) }

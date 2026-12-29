@@ -81,7 +81,6 @@ var knownManifestKeys = map[string]bool{
 	"author":          true,
 	"icon":            true,
 	"kind":            true,
-	"internal":        true,
 	"isolation":       true,
 	"entry":           true,
 	"styles":          true,
@@ -238,7 +237,6 @@ type Manifest struct {
 	Author          string             `json:"author,omitempty"`
 	Icon            string             `json:"icon,omitempty"`
 	Kind            string             `json:"kind,omitempty"`
-	Internal        bool               `json:"internal,omitempty"`
 	Isolation       string             `json:"isolation,omitempty"`
 	Entry           string             `json:"entry,omitempty"`
 	Styles          []string           `json:"styles,omitempty"`

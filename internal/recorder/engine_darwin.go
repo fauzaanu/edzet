@@ -300,20 +300,29 @@ func (s *darwinCaptureSession) Cancel() error {
 }
 
 type darwinExportSpec struct {
-	RawMovPath string      `json:"rawMovPath"`
-	OutputPath string      `json:"outputPath"`
-	Quality    string      `json:"quality"`
-	Cuts       CutsSpec    `json:"cuts"`
-	Plan       CompiledEDL `json:"plan"`
+	RawMovPath  string      `json:"rawMovPath"`
+	OutputPath  string      `json:"outputPath"`
+	Quality     string      `json:"quality"`
+	AudioTracks []string    `json:"audioTracks,omitempty"`
+	Cuts        CutsSpec    `json:"cuts"`
+	Plan        CompiledEDL `json:"plan"`
 }
 
 func (e *darwinEngine) ExportTake(ctx context.Context, req EngineExportRequest, onProgress func(float64)) (EngineExportResult, error) {
+	var audioTracks []string
+	if req.Meta.Capture.DesktopAudio {
+		audioTracks = append(audioTracks, "desktop")
+	}
+	if req.Meta.Capture.Microphone {
+		audioTracks = append(audioTracks, "mic")
+	}
 	spec := darwinExportSpec{
-		RawMovPath: req.RawMovPath,
-		OutputPath: req.OutputPath,
-		Quality:    req.Quality,
-		Cuts:       req.Cuts,
-		Plan:       req.Plan,
+		RawMovPath:  req.RawMovPath,
+		OutputPath:  req.OutputPath,
+		Quality:     req.Quality,
+		AudioTracks: audioTracks,
+		Cuts:        req.Cuts,
+		Plan:        req.Plan,
 	}
 	rawJSON, err := json.Marshal(spec)
 	if err != nil {

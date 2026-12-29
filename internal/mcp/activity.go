@@ -122,7 +122,7 @@ func observeTools(server *sdk.Server, emit func(ai.Event), redact func(string) s
 				}
 				emit(event)
 			}
-			suppressFollow := strings.HasPrefix(toolName, "edzet_recorder_") && cat.recorder != nil && cat.recorder.IsRecording()
+			suppressFollow := strings.HasPrefix(toolName, "edzet_recorder_")
 			live := ai.Event{Kind: "mcp", ToolName: event.ToolName, CallID: event.CallID, Status: event.Status}
 			if follow != nil && !suppressFollow && (!coordinatesOnly || coordinates != "{}") {
 				if cat.run != nil {

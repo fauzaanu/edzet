@@ -30,7 +30,7 @@
     edit(next)
   }
   function shortcut(e: KeyboardEvent) {
-    if (e.defaultPrevented || e.repeat || e.metaKey || e.ctrlKey || e.altKey || e.key.toLowerCase() !== 's') return
+    if (e.isComposing || e.defaultPrevented || e.repeat || e.metaKey || e.ctrlKey || e.altKey || e.key.toLowerCase() !== 's') return
     if (rail.closest('[inert]') || !(e.target instanceof Element)) return
     if (e.target !== document.body && !e.target.closest('.recorder-studio')) return
     if (e.target.closest('input:not([type=range]), select, textarea, [contenteditable]')) return
@@ -84,7 +84,7 @@
   </div>
   <div class="rail" bind:this={rail} role="group" tabindex="-1" aria-label="Recording timeline"
     onpointerdown={e => {
-      if (e.button !== 0) return
+      if (e.button !== 0 || (e.target instanceof Element && e.target.closest('.markers button'))) return
       rail.focus({ preventScroll:true })
       rail.setPointerCapture(e.pointerId)
       scrub(e)
@@ -95,16 +95,18 @@
     </div>
     <div class="markers">
       {#each events as {marker, end}}
-        <span class={marker.type} style:left={percent(marker.tMs)} style:width={percent(end - marker.tMs)}
-          title={[marker.label, marker.type, marker.tool, marker.zone, clock(marker.tMs) + (end > marker.tMs ? ' – ' + clock(end) : '')].filter(Boolean).join(' · ')}>
+        {@const title = [marker.label, marker.type.replaceAll('_', ' '), marker.tool, marker.zone,
+          clock(marker.tMs) + (end > marker.tMs ? ' – ' + clock(end) : '')].filter(Boolean).join(' · ')}
+        <button class={marker.type} style:left={percent(marker.tMs)} style:width={percent(end - marker.tMs)}
+          {title} aria-label={title} onclick={() => seek(marker.tMs)}>
           {#if marker.type === 'manual_marker'}<Flag size={12} fill="currentColor"/>{/if}
-        </span>
+        </button>
       {/each}
     </div>
     <div class="clips">
       {#each segments as segment, i}
         {@const name = label(action(segment))}
-        <button class={segment.action} class:current={index === i}
+        <button class={segment.action} class:current={index === i} aria-current={index === i ? 'true' : undefined}
           style:left={percent(segment.srcStartMs)} style:width={percent(segment.srcEndMs - segment.srcStartMs)}
           title={name + ' · ' + clock(segment.srcStartMs) + ' – ' + clock(segment.srcEndMs)}
           aria-label={name + ' segment ' + (i + 1)}
@@ -115,7 +117,13 @@
     </div>
     <div class="head" style:left={percent(time)}></div>
   </div>
-  <input type="range" aria-label="Playhead" min="0" max={duration} value={time} oninput={e => seek(e.currentTarget.valueAsNumber)}/>
+  <input type="range" aria-label="Playhead" aria-valuetext={clock(time) + ' of ' + clock(duration)}
+    onkeydown={e => {
+      const direction = ['ArrowRight', 'ArrowUp'].includes(e.key) ? 1 : ['ArrowLeft', 'ArrowDown'].includes(e.key) ? -1 : 0
+      if (!direction || e.isComposing) return
+      e.preventDefault()
+      seek(time + direction * (e.shiftKey ? 5000 : 1000))
+    }} min="0" max={duration} value={time} oninput={e => seek(e.currentTarget.valueAsNumber)}/>
 </div>
 
 <style>
@@ -129,7 +137,8 @@
   .ruler { justify-content:space-between; font-size:11px; font-variant-numeric:tabular-nums; color:var(--muted) }
   .markers, .clips { position:relative }
   .markers { height:26px }
-  .markers span { position:absolute; top:6px; height:4px; min-width:3px; border-radius:2px; background:var(--accent) }
+  .markers button:focus-visible { z-index:1; background:var(--ink); color:var(--surface) }
+  .markers button { padding:0; min-height:0; border:0; position:absolute; top:6px; height:4px; min-width:3px; border-radius:2px; background:var(--accent) }
   .markers .ai_thinking_start { top:12px; background:#9581ce }
   .markers .tool_start { top:18px; background:#c58a43 }
   .markers .click { top:11px; min-width:5px; height:5px; border-radius:50%; background:var(--muted) }

@@ -2,6 +2,8 @@ package recorder
 
 import (
 	"bufio"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -22,10 +24,21 @@ const (
 
 var validTakeIDPattern = regexp.MustCompile(`^[a-zA-Z0-9_-]{4,64}$`)
 
+var windowsReservedNames = map[string]struct{}{
+	"CON": {}, "PRN": {}, "AUX": {}, "NUL": {},
+	"COM1": {}, "COM2": {}, "COM3": {}, "COM4": {}, "COM5": {},
+	"COM6": {}, "COM7": {}, "COM8": {}, "COM9": {},
+	"LPT1": {}, "LPT2": {}, "LPT3": {}, "LPT4": {}, "LPT5": {},
+	"LPT6": {}, "LPT7": {}, "LPT8": {}, "LPT9": {},
+}
+
 // ValidateTakeID checks that takeID is a safe single-segment directory name.
 func ValidateTakeID(takeID string) error {
 	if !validTakeIDPattern.MatchString(takeID) {
 		return fmt.Errorf("invalid take id %q", takeID)
+	}
+	if _, reserved := windowsReservedNames[strings.ToUpper(takeID)]; reserved {
+		return fmt.Errorf("invalid take id %q: reserved name", takeID)
 	}
 	return nil
 }
@@ -344,8 +357,12 @@ func (s *Store) writeJSONAtomic(takeID, filename string, value any) error {
 	}
 	data = append(data, '\n')
 
-	tmpName := "." + filename + ".tmp"
-	f, err := root.OpenFile(tmpName, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	var rnd [8]byte
+	if _, err := rand.Read(rnd[:]); err != nil {
+		return fmt.Errorf("generate temp filename: %w", err)
+	}
+	tmpName := "." + filename + "." + hex.EncodeToString(rnd[:]) + ".tmp"
+	f, err := root.OpenFile(tmpName, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0o600)
 	if err != nil {
 		return err
 	}

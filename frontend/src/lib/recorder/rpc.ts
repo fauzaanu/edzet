@@ -29,6 +29,7 @@ async function invoke<T>(name: keyof typeof recorderRpc, ...args: unknown[]): Pr
 }
 
 export const recorderRpc = {
+  GetState: () => invoke<RecorderState>('GetState'),
   GetCapabilities: () => invoke<Capabilities>('GetCapabilities'),
   CheckPermissions: () => invoke<PermissionStatus>('CheckPermissions'),
   OpenScreenRecordingSettings: () => invoke<void>('OpenScreenRecordingSettings'),
@@ -55,5 +56,8 @@ export const recorderRpc = {
 export function onRecorderEvent<K extends keyof RecorderEvents>(name: K, listener: (data: RecorderEvents[K]) => void) {
   const mock = window.__EDZET_RECORDER_MOCK__
   if (mock) return mock.on?.(name, listener) ?? (() => {})
-  return Events.On(name, event => listener(event.data as RecorderEvents[K]))
+  return Events.On(name, event => {
+    const payload = Array.isArray(event?.data) ? event.data[0] : event?.data
+    if (payload) listener(payload as RecorderEvents[K])
+  })
 }

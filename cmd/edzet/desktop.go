@@ -248,6 +248,19 @@ func runDesktop() error {
 			default:
 			}
 		}
+		if (event.PluginID == "" || event.PluginID == plugins.Recorder) && pluginManager != nil && !pluginManager.RecorderEnabled() {
+			if recorderManager != nil {
+				if recorderManager.IsRecording() {
+					_ = recorderManager.CancelRecording()
+				}
+				if c, ok := any(recorderManager).(interface{ CancelAllExports() }); ok {
+					c.CancelAllExports()
+				}
+			}
+			if recorderTray != nil {
+				recorderTray.Destroy()
+			}
+		}
 	})
 	// A plugin tool called over MCP runs in the webview, where plugins live.
 	pluginManager.SetToolDispatcher(func(call plugins.ToolCallEvent) {
@@ -536,13 +549,15 @@ func runDesktop() error {
 		}
 	})
 	recorderTray = newRecorderTrayController(recorderManager)
-	if err := recorderManager.StartMediaServer(); err != nil {
-		slog.Warn("recorder preview media server could not start", "error", err)
-	} else if mediaURL := recorderManager.MediaBaseURL(); mediaURL != "" {
-		pluginManager.Net().BlockLoopbackURL(mediaURL)
-		if browserManager != nil {
-			if err := browserManager.BlockLoopbackURL(mediaURL); err != nil {
-				slog.Warn("could not block recorder media origin in browser URL policy", "error", err)
+	if recorderManager.Capabilities().Supported {
+		if err := recorderManager.StartMediaServer(); err != nil {
+			slog.Warn("recorder preview media server could not start", "error", err)
+		} else if mediaURL := recorderManager.MediaBaseURL(); mediaURL != "" {
+			pluginManager.Net().BlockLoopbackURL(mediaURL)
+			if browserManager != nil {
+				if err := browserManager.BlockLoopbackURL(mediaURL); err != nil {
+					slog.Warn("could not block recorder media origin in browser URL policy", "error", err)
+				}
 			}
 		}
 	}
@@ -612,11 +627,7 @@ func runDesktop() error {
 		return d.PromptForSingleSelection()
 	}
 	exportService := desktop.NewExportService(coreGate, exports, saveExport)
-	recorderService := desktop.NewRecorderService(coreGate, recorderManager, pluginManager, saveExport, func(st recorder.RecorderState) {
-		if recorderTray != nil {
-			recorderTray.Sync(st)
-		}
-	})
+	recorderService := desktop.NewRecorderService(coreGate, recorderManager, pluginManager, saveExport, nil)
 	desktop.AttachExportWorkspace(exportService, domain)
 	desktop.AttachExportMailMerge(exportService, chooseDir, openDataFile, func(progress desktop.MailMergeProgress) {
 		if desktopApp != nil {
@@ -749,6 +760,9 @@ func runDesktop() error {
 		})
 	}
 	window.RegisterHook(events.Common.WindowClosing, func(event *application.WindowEvent) {
+		if event.IsCancelled() {
+			return
+		}
 		if !canClose(false) {
 			event.Cancel()
 			return

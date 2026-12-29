@@ -2,7 +2,12 @@ package mcp
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
+	"time"
 
 	"edzet/internal/model"
 	"edzet/internal/plugins"
@@ -62,7 +67,7 @@ type recorderSetCutsInput struct {
 
 type recorderExportInput struct {
 	TakeID      string `json:"takeId" jsonschema:"Take ID to export"`
-	OutputPath  string `json:"outputPath" jsonschema:"Destination MP4 file path"`
+	OutputPath  string `json:"outputPath,omitempty" jsonschema:"Optional destination .mp4 path inside the recorder exports or active vault exports directory"`
 	AspectRatio string `json:"aspectRatio,omitempty" jsonschema:"Optional aspect ratio override (16:9, 9:16, 1:1, 4:3)"`
 	Quality     string `json:"quality,omitempty" jsonschema:"Export quality: standard or high (default high)"`
 }
@@ -178,19 +183,153 @@ func registerRecorderTools(cat *toolCatalog, rec *recorder.Manager) {
 	tool(cat, "recorder", "recorder_export",
 		"Start an asynchronous native MP4 export for a recorded take.",
 		func(ctx context.Context, _ *sdk.CallToolRequest, in recorderExportInput) (recorder.ExportJob, error) {
-			if strings.TrimSpace(in.TakeID) == "" {
+			takeID := strings.TrimSpace(in.TakeID)
+			if takeID == "" {
 				return recorder.ExportJob{}, &model.Error{Code: model.ErrValidation, Message: "takeId is required"}
 			}
-			if strings.TrimSpace(in.OutputPath) == "" {
-				return recorder.ExportJob{}, &model.Error{Code: model.ErrValidation, Message: "outputPath is required"}
+			outPath, err := resolveRecorderExportPath(cat, takeID, in.OutputPath)
+			if err != nil {
+				return recorder.ExportJob{}, err
 			}
 			return rec.StartExport(ctx, recorder.ExportRequest{
-				TakeID:      in.TakeID,
-				OutputPath:  in.OutputPath,
+				TakeID:      takeID,
+				OutputPath:  outPath,
 				AspectRatio: in.AspectRatio,
 				Quality:     in.Quality,
 			})
 		})
 
 	cat.gate(plugins.Recorder, recorderToolNames...)
+}
+
+func resolveRecorderExportPath(cat *toolCatalog, takeID, rawOutput string) (string, error) {
+	var allowedRoots []string
+	var defaultExportsDir string
+	if cat != nil && cat.plugins != nil && cat.plugins.Dir() != "" {
+		defaultExportsDir = filepath.Join(cat.plugins.Dir(), "plugins-data", "recorder", "exports")
+		allowedRoots = append(allowedRoots, defaultExportsDir)
+	}
+	if cat != nil && cat.workspace != nil {
+		if vaultRoot := strings.TrimSpace(cat.workspace.OpenVaultPath()); vaultRoot != "" {
+			allowedRoots = append(allowedRoots, filepath.Join(vaultRoot, "exports"))
+		}
+	}
+	if len(allowedRoots) == 0 {
+		return "", &model.Error{Code: model.ErrUnavailable, Message: "recorder export directory is unavailable"}
+	}
+
+	raw := strings.TrimSpace(rawOutput)
+	if raw == "" {
+		if defaultExportsDir == "" {
+			defaultExportsDir = allowedRoots[0]
+		}
+		if err := os.MkdirAll(defaultExportsDir, 0o700); err != nil {
+			return "", &model.Error{Code: model.ErrUnavailable, Message: "could not create recorder exports directory"}
+		}
+		resolvedDir, err := filepath.EvalSymlinks(defaultExportsDir)
+		if err != nil {
+			return "", &model.Error{Code: model.ErrUnavailable, Message: "could not resolve recorder exports directory"}
+		}
+		safeTake := strings.Map(func(r rune) rune {
+			if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_' || r == '-' {
+				return r
+			}
+			return '_'
+		}, takeID)
+		if safeTake == "" {
+			safeTake = "take"
+		}
+		return filepath.Join(resolvedDir, fmt.Sprintf("%s_%d.mp4", safeTake, time.Now().UTC().UnixNano())), nil
+	}
+
+	// Reject path traversal segments, ~ expansion attempts, or non-.mp4 extensions.
+	if strings.HasPrefix(raw, "~") || strings.ContainsAny(raw, "\x00") {
+		return "", &model.Error{Code: model.ErrValidation, Message: "outputPath must be a confined .mp4 path inside the recorder or vault exports directory"}
+	}
+	for _, seg := range strings.FieldsFunc(raw, func(r rune) bool { return r == '/' || r == '\\' }) {
+		if seg == ".." {
+			return "", &model.Error{Code: model.ErrValidation, Message: "outputPath must not contain '..' path traversal"}
+		}
+	}
+	if !strings.EqualFold(filepath.Ext(raw), ".mp4") {
+		return "", &model.Error{Code: model.ErrValidation, Message: "outputPath must have a .mp4 extension"}
+	}
+
+	var candidate string
+	if filepath.IsAbs(raw) {
+		candidate = filepath.Clean(raw)
+	} else {
+		base := defaultExportsDir
+		if base == "" {
+			base = allowedRoots[0]
+		}
+		candidate = filepath.Join(base, filepath.Clean(raw))
+	}
+
+	// Ensure candidate does not already exist (never overwrite existing files or symlinks).
+	if _, err := os.Lstat(candidate); err == nil {
+		return "", &model.Error{Code: model.ErrValidation, Message: "outputPath already exists and will not be overwritten"}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return "", &model.Error{Code: model.ErrValidation, Message: "outputPath could not be inspected"}
+	}
+
+	// Resolve allowed roots and the nearest existing ancestor of candidate to reject symlinks.
+	resolvedTarget, err := resolvePathWithoutSymlinks(candidate)
+	if err != nil {
+		return "", &model.Error{Code: model.ErrValidation, Message: "outputPath contains an invalid or symlinked directory"}
+	}
+	for _, root := range allowedRoots {
+		if err := os.MkdirAll(root, 0o700); err != nil {
+			continue
+		}
+		resolvedRoot, err := filepath.EvalSymlinks(root)
+		if err != nil {
+			continue
+		}
+		rel, err := filepath.Rel(resolvedRoot, resolvedTarget)
+		if err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			if err := os.MkdirAll(filepath.Dir(resolvedTarget), 0o700); err != nil {
+				return "", &model.Error{Code: model.ErrUnavailable, Message: "could not create export directory"}
+			}
+			// Re-check after creating parent directory that no file or symlink exists at target.
+			if _, err := os.Lstat(resolvedTarget); err == nil {
+				return "", &model.Error{Code: model.ErrValidation, Message: "outputPath already exists and will not be overwritten"}
+			}
+			return resolvedTarget, nil
+		}
+	}
+	return "", &model.Error{Code: model.ErrValidation, Message: "outputPath must be strictly inside the recorder exports or active vault exports directory"}
+}
+
+// resolvePathWithoutSymlinks resolves the deepest existing ancestor of target
+// via filepath.EvalSymlinks and re-appends any not-yet-created suffix segments.
+func resolvePathWithoutSymlinks(target string) (string, error) {
+	clean := filepath.Clean(target)
+	var suffix []string
+	cur := clean
+	for {
+		info, err := os.Lstat(cur)
+		if err == nil {
+			if info.Mode()&os.ModeSymlink != 0 {
+				return "", errors.New("symlink not allowed")
+			}
+			resolved, err := filepath.EvalSymlinks(cur)
+			if err != nil {
+				return "", err
+			}
+			for i := len(suffix) - 1; i >= 0; i-- {
+				resolved = filepath.Join(resolved, suffix[i])
+			}
+			return resolved, nil
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			return "", err
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return "", err
+		}
+		suffix = append(suffix, filepath.Base(cur))
+		cur = parent
+	}
 }

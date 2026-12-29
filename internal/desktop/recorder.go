@@ -3,10 +3,10 @@ package desktop
 import (
 	"context"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 
 	"edzet/internal/app"
 	"edzet/internal/export"
@@ -15,8 +15,8 @@ import (
 	"edzet/internal/recorder"
 )
 
-// RecorderService exposes Edzet's internal screen recorder to the desktop
-// webview, strictly behind CoreGate.
+// RecorderService exposes Edzet's screen recorder to the desktop webview,
+// strictly behind CoreGate.
 type RecorderService struct {
 	core
 	manager       *recorder.Manager
@@ -24,6 +24,8 @@ type RecorderService struct {
 	choose        app.SaveDialog
 	onStateChange func(recorder.RecorderState)
 	revealFn      func(path string) error
+	mu            sync.RWMutex
+	exported      map[string]bool
 }
 
 // NewRecorderService constructs a RecorderService bound behind gate.
@@ -34,6 +36,7 @@ func NewRecorderService(gate *CoreGate, manager *recorder.Manager, pluginsMgr *p
 		plugins:       pluginsMgr,
 		choose:        choose,
 		onStateChange: onStateChange,
+		exported:      make(map[string]bool),
 	}
 }
 
@@ -42,6 +45,26 @@ func (s *RecorderService) requireManager() (*recorder.Manager, error) {
 		return nil, &model.Error{Code: model.ErrUnavailable, Message: "screen recorder is unavailable"}
 	}
 	return s.manager, nil
+}
+
+func (s *RecorderService) requireEnabled() error {
+	if s.plugins != nil && !s.plugins.RecorderEnabled() {
+		return &model.Error{Code: model.ErrUnavailable, Message: "screen recorder plugin is disabled"}
+	}
+	return nil
+}
+
+func (s *RecorderService) rememberExport(path string) {
+	clean := filepath.Clean(strings.TrimSpace(path))
+	if clean == "" || clean == "." || !filepath.IsAbs(clean) {
+		return
+	}
+	s.mu.Lock()
+	if s.exported == nil {
+		s.exported = make(map[string]bool)
+	}
+	s.exported[clean] = true
+	s.mu.Unlock()
 }
 
 func (s *RecorderService) notifyState(mgr *recorder.Manager) {
@@ -61,6 +84,17 @@ func (s *RecorderService) GetCapabilities(ctx context.Context) (recorder.Capabil
 	return mgr.Capabilities(), nil
 }
 
+func (s *RecorderService) GetState(ctx context.Context) (recorder.RecorderState, error) {
+	if err := s.check(ctx); err != nil {
+		return recorder.RecorderState{}, err
+	}
+	mgr, err := s.requireManager()
+	if err != nil {
+		return recorder.RecorderState{}, err
+	}
+	return mgr.State(), nil
+}
+
 func (s *RecorderService) CheckPermissions(ctx context.Context) (recorder.PermissionStatus, error) {
 	if err := s.check(ctx); err != nil {
 		return recorder.PermissionStatus{}, err
@@ -76,6 +110,9 @@ func (s *RecorderService) OpenScreenRecordingSettings(ctx context.Context) error
 	if err := s.check(ctx); err != nil {
 		return err
 	}
+	if err := s.requireEnabled(); err != nil {
+		return err
+	}
 	mgr, err := s.requireManager()
 	if err != nil {
 		return err
@@ -87,8 +124,8 @@ func (s *RecorderService) StartRecording(ctx context.Context, opts recorder.Star
 	if err := s.check(ctx); err != nil {
 		return recorder.TakeSummary{}, err
 	}
-	if s.plugins != nil && !s.plugins.RecorderEnabled() {
-		return recorder.TakeSummary{}, &model.Error{Code: model.ErrUnavailable, Message: "screen recorder plugin is disabled"}
+	if err := s.requireEnabled(); err != nil {
+		return recorder.TakeSummary{}, err
 	}
 	mgr, err := s.requireManager()
 	if err != nil {
@@ -104,6 +141,9 @@ func (s *RecorderService) StartRecording(ctx context.Context, opts recorder.Star
 
 func (s *RecorderService) PauseRecording(ctx context.Context) (recorder.RecorderState, error) {
 	if err := s.check(ctx); err != nil {
+		return recorder.RecorderState{}, err
+	}
+	if err := s.requireEnabled(); err != nil {
 		return recorder.RecorderState{}, err
 	}
 	mgr, err := s.requireManager()
@@ -122,6 +162,9 @@ func (s *RecorderService) PauseRecording(ctx context.Context) (recorder.Recorder
 
 func (s *RecorderService) ResumeRecording(ctx context.Context) (recorder.RecorderState, error) {
 	if err := s.check(ctx); err != nil {
+		return recorder.RecorderState{}, err
+	}
+	if err := s.requireEnabled(); err != nil {
 		return recorder.RecorderState{}, err
 	}
 	mgr, err := s.requireManager()
@@ -171,6 +214,9 @@ func (s *RecorderService) DropManualMarker(ctx context.Context, label string) er
 	if err := s.check(ctx); err != nil {
 		return err
 	}
+	if err := s.requireEnabled(); err != nil {
+		return err
+	}
 	mgr, err := s.requireManager()
 	if err != nil {
 		return err
@@ -191,6 +237,9 @@ func (s *RecorderService) SyncClock(ctx context.Context) (int64, error) {
 
 func (s *RecorderService) IngestMarkers(ctx context.Context, takeID string, batch []recorder.MarkerInput) error {
 	if err := s.check(ctx); err != nil {
+		return err
+	}
+	if err := s.requireEnabled(); err != nil {
 		return err
 	}
 	mgr, err := s.requireManager()
@@ -237,6 +286,9 @@ func (s *RecorderService) SaveCuts(ctx context.Context, takeID string, cuts reco
 	if err := s.check(ctx); err != nil {
 		return recorder.CutsSpec{}, err
 	}
+	if err := s.requireEnabled(); err != nil {
+		return recorder.CutsSpec{}, err
+	}
 	mgr, err := s.requireManager()
 	if err != nil {
 		return recorder.CutsSpec{}, err
@@ -246,6 +298,9 @@ func (s *RecorderService) SaveCuts(ctx context.Context, takeID string, cuts reco
 
 func (s *RecorderService) AutoTrim(ctx context.Context, takeID string, opts recorder.AutoTrimOptions) (recorder.CutsSpec, error) {
 	if err := s.check(ctx); err != nil {
+		return recorder.CutsSpec{}, err
+	}
+	if err := s.requireEnabled(); err != nil {
 		return recorder.CutsSpec{}, err
 	}
 	mgr, err := s.requireManager()
@@ -259,6 +314,9 @@ func (s *RecorderService) GenerateCamera(ctx context.Context, takeID string, asp
 	if err := s.check(ctx); err != nil {
 		return nil, err
 	}
+	if err := s.requireEnabled(); err != nil {
+		return nil, err
+	}
 	mgr, err := s.requireManager()
 	if err != nil {
 		return nil, err
@@ -270,9 +328,15 @@ func (s *RecorderService) StartExport(ctx context.Context, req recorder.ExportRe
 	if err := s.check(ctx); err != nil {
 		return recorder.ExportJob{}, err
 	}
+	if err := s.requireEnabled(); err != nil {
+		return recorder.ExportJob{}, err
+	}
 	mgr, err := s.requireManager()
 	if err != nil {
 		return recorder.ExportJob{}, err
+	}
+	if !mgr.Capabilities().Supported {
+		return recorder.ExportJob{}, &model.Error{Code: model.ErrUnavailable, Message: "screen recorder export is not supported on this platform"}
 	}
 	if strings.TrimSpace(req.OutputPath) == "" {
 		if s.choose == nil {
@@ -299,7 +363,15 @@ func (s *RecorderService) StartExport(ctx context.Context, req recorder.ExportRe
 		}
 		req.OutputPath = picked
 	}
-	return mgr.StartExport(ctx, req)
+	job, err := mgr.StartExport(ctx, req)
+	if err != nil {
+		return recorder.ExportJob{}, err
+	}
+	if job.Status != recorder.ExportStatusCancelled {
+		s.rememberExport(req.OutputPath)
+		s.rememberExport(job.OutputPath)
+	}
+	return job, nil
 }
 
 func (s *RecorderService) CancelExport(ctx context.Context, jobID string) error {
@@ -317,6 +389,9 @@ func (s *RecorderService) DeleteTake(ctx context.Context, takeID string) error {
 	if err := s.check(ctx); err != nil {
 		return err
 	}
+	if err := s.requireEnabled(); err != nil {
+		return err
+	}
 	mgr, err := s.requireManager()
 	if err != nil {
 		return err
@@ -328,20 +403,49 @@ func (s *RecorderService) RevealFile(ctx context.Context, path string) error {
 	if err := s.check(ctx); err != nil {
 		return err
 	}
-	clean := strings.TrimSpace(path)
-	if clean == "" {
+	if err := s.requireEnabled(); err != nil {
+		return err
+	}
+	raw := strings.TrimSpace(path)
+	if raw == "" {
 		return &model.Error{Code: model.ErrValidation, Message: "path is required"}
 	}
-	if _, err := os.Stat(clean); err != nil {
-		return &model.Error{Code: model.ErrNotFound, Message: "file not found"}
+	clean := filepath.Clean(raw)
+	if !filepath.IsAbs(clean) {
+		return &model.Error{Code: model.ErrValidation, Message: "path must be absolute"}
+	}
+	if runtime.GOOS == "windows" && strings.Contains(clean, "\"") {
+		return &model.Error{Code: model.ErrValidation, Message: "path contains invalid characters"}
+	}
+	s.mu.RLock()
+	allowed := s.exported[clean]
+	s.mu.RUnlock()
+	if !allowed {
+		return &model.Error{Code: model.ErrValidation, Message: "path was not exported in this session"}
+	}
+	info, err := os.Lstat(clean)
+	if err != nil || !info.Mode().IsRegular() {
+		return &model.Error{Code: model.ErrValidation, Message: "exported file is unavailable"}
+	}
+	resolved, err := filepath.EvalSymlinks(clean)
+	if err != nil || resolved != clean {
+		return &model.Error{Code: model.ErrValidation, Message: "exported file path has changed"}
 	}
 	if s.revealFn != nil {
 		return s.revealFn(clean)
 	}
-	if runtime.GOOS == "darwin" {
-		return exec.Command("open", "-R", clean).Start()
+	return openExport(clean, true)
+}
+
+func isWindowsReservedDeviceName(name string) bool {
+	upper := strings.ToUpper(strings.TrimRight(strings.TrimSpace(name), ". "))
+	switch upper {
+	case "CON", "PRN", "AUX", "NUL",
+		"COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+		"LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9":
+		return true
 	}
-	return openExport(filepath.Clean(clean), true)
+	return false
 }
 
 func sanitizeRecorderFilename(title string) string {
@@ -359,6 +463,12 @@ func sanitizeRecorderFilename(title string) string {
 	out := strings.TrimSpace(b.String())
 	if len(out) > 64 {
 		out = strings.TrimSpace(out[:64])
+	}
+	if out == "" {
+		return ""
+	}
+	if isWindowsReservedDeviceName(out) {
+		return "edzet-recording"
 	}
 	return out
 }

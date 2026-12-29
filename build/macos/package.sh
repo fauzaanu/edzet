@@ -81,6 +81,7 @@ int main(int argc, char **argv) {
 }
 C
 "$stage/publish" "$app" release/Edzet.app
+/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$PWD/release/Edzet.app" >/dev/null 2>&1 || true
 if [ "$dmg" = yes ]; then
     mv -f "$stage/Edzet-macos-arm64.dmg" release/Edzet-macos-arm64.dmg
     printf 'Disk image written to %s\n' release/Edzet-macos-arm64.dmg

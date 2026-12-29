@@ -209,7 +209,6 @@ export interface Plugin {
     "author": string;
     "icon"?: string;
     "kind"?: string;
-    "internal"?: boolean;
     "isolation"?: string;
     "entry": string;
     "styles": string[] | null;

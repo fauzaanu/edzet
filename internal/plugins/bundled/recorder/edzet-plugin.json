@@ -3,18 +3,16 @@
   "id": "recorder",
   "name": "Screen Recorder",
   "version": "1.0.0",
-  "description": "Internal macOS screen recorder for capturing Edzet demos with Retina 60 fps video, dual audio tracks, event markers, auto-trim, and vertical auto-follow export.",
+  "description": "Capture Edzet demos on macOS with Retina 60 fps video, dual audio tracks, event markers, auto-trim, and vertical auto-follow export.",
   "author": "Edzet",
   "icon": "Video",
   "kind": "extension",
-  "internal": true,
   "entry": "index.js",
   "styles": [
     "styles.css"
   ],
   "permissions": [
     "ui:chrome",
-    "ui:css",
-    "storage"
+    "ui:css"
   ]
 }

@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"os"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -36,9 +35,10 @@ type Manager struct {
 	windowProvider func() uintptr
 	state          RecorderState
 	session        CaptureSession
-	activeTakeID   string
-	activeMeta     TakeMeta
-	t0HostNs       int64
+	activeTakeID    string
+	activeMeta      TakeMeta
+	startedAtHostNs int64
+	t0HostNs        int64
 	frame0Ready    bool
 	pauseSpans     []PauseSpan
 	pausedAtHostNs int64
@@ -85,7 +85,12 @@ func (m *Manager) StartMediaServer() error {
 // Close cancels any active recording/exports and stops the media server.
 func (m *Manager) Close() error {
 	_ = m.CancelRecording()
+	m.CancelAllExports()
+	return m.media.Close()
+}
 
+// CancelAllExports cancels all in-flight export jobs.
+func (m *Manager) CancelAllExports() {
 	m.exportsMu.Lock()
 	for _, exp := range m.exports {
 		if exp.cancel != nil {
@@ -93,8 +98,6 @@ func (m *Manager) Close() error {
 		}
 	}
 	m.exportsMu.Unlock()
-
-	return m.media.Close()
 }
 
 // MediaBaseURL returns the preview server base URL, or "" if not started.
@@ -159,6 +162,13 @@ func (m *Manager) SyncClock() int64 {
 func (m *Manager) StartRecording(ctx context.Context, opts StartOptions) (TakeSummary, error) {
 	if m.engine == nil {
 		return TakeSummary{}, errors.New("screen recorder engine is unavailable")
+	}
+	if caps := m.engine.Capabilities(); !caps.Supported {
+		reason := caps.Reason
+		if reason == "" {
+			reason = "screen recording is not supported on this platform"
+		}
+		return TakeSummary{}, errors.New(reason)
 	}
 
 	m.mu.Lock()
@@ -239,6 +249,7 @@ func (m *Manager) StartRecording(ctx context.Context, opts StartOptions) (TakeSu
 	// Mark active before StartCapture so callbacks (OnFrame0) can fire synchronously.
 	m.activeTakeID = takeID
 	m.activeMeta = meta
+	m.startedAtHostNs = HostClockNowNs()
 	m.t0HostNs = 0
 	m.frame0Ready = false
 	m.pauseSpans = nil
@@ -265,6 +276,9 @@ func (m *Manager) StartRecording(ctx context.Context, opts StartOptions) (TakeSu
 			m.mu.Lock()
 			if m.activeTakeID == takeID {
 				m.state.Warning = msg
+				if m.state.State == StateRecording || m.state.State == StatePaused {
+					m.state.ElapsedMs = m.elapsedMsLocked(HostClockNowNs())
+				}
 				st := m.state
 				m.mu.Unlock()
 				m.emit(EventState, st)
@@ -278,6 +292,7 @@ func (m *Manager) StartRecording(ctx context.Context, opts StartOptions) (TakeSu
 			}
 			m.mu.Lock()
 			if m.activeTakeID == takeID {
+				m.resetActiveLocked()
 				m.state.Warning = err.Error()
 				st := m.state
 				m.mu.Unlock()
@@ -292,8 +307,10 @@ func (m *Manager) StartRecording(ctx context.Context, opts StartOptions) (TakeSu
 	if err != nil {
 		m.mu.Lock()
 		m.resetActiveLocked()
+		idleState := m.state
 		m.mu.Unlock()
 		_ = m.store.DeleteTake(takeID)
+		m.emit(EventState, idleState)
 		return TakeSummary{}, err
 	}
 
@@ -349,6 +366,7 @@ func (m *Manager) PauseRecording() (RecorderState, error) {
 		m.mu.Unlock()
 		return RecorderState{}, errors.New("no active recording to pause")
 	}
+	takeID := m.activeTakeID
 	sess := m.session
 	m.mu.Unlock()
 
@@ -357,6 +375,10 @@ func (m *Manager) PauseRecording() (RecorderState, error) {
 	}
 
 	m.mu.Lock()
+	if m.activeTakeID != takeID || m.session != sess {
+		m.mu.Unlock()
+		return RecorderState{}, errors.New("recording was cancelled")
+	}
 	m.pausedAtHostNs = HostClockNowNs()
 	m.state.State = StatePaused
 	m.state.ElapsedMs = m.elapsedMsLocked(m.pausedAtHostNs)
@@ -374,6 +396,7 @@ func (m *Manager) ResumeRecording() (RecorderState, error) {
 		m.mu.Unlock()
 		return RecorderState{}, errors.New("recording is not paused")
 	}
+	takeID := m.activeTakeID
 	sess := m.session
 	m.mu.Unlock()
 
@@ -382,6 +405,10 @@ func (m *Manager) ResumeRecording() (RecorderState, error) {
 	}
 
 	m.mu.Lock()
+	if m.activeTakeID != takeID || m.session != sess {
+		m.mu.Unlock()
+		return RecorderState{}, errors.New("recording was cancelled")
+	}
 	nowNs := HostClockNowNs()
 	if m.pausedAtHostNs > 0 && nowNs > m.pausedAtHostNs {
 		startMs := m.hostToMediaMsLocked(m.pausedAtHostNs)
@@ -420,6 +447,10 @@ func (m *Manager) StopRecording() (TakeDetail, error) {
 	res, err := sess.Stop()
 
 	m.mu.Lock()
+	if m.activeTakeID != takeID || m.session != sess {
+		m.mu.Unlock()
+		return TakeDetail{}, errors.New("recording was cancelled")
+	}
 	// Flush any remaining pre-Frame-0 markers using stop result's T0HostNs if available.
 	if !m.frame0Ready && res.T0HostNs > 0 {
 		m.t0HostNs = res.T0HostNs
@@ -460,10 +491,11 @@ func (m *Manager) StopRecording() (TakeDetail, error) {
 	}
 	meta.RawBytes = res.RawBytes
 	if meta.RawBytes == 0 {
-		if rawPath, pErr := m.store.RawMovPath(takeID); pErr == nil {
-			if info, sErr := os.Stat(rawPath); sErr == nil {
+		if f, oErr := m.store.OpenRawMov(takeID); oErr == nil {
+			if info, sErr := f.Stat(); sErr == nil {
 				meta.RawBytes = info.Size()
 			}
+			_ = f.Close()
 		}
 	}
 	meta.MarkerCount = m.markerCount
@@ -515,8 +547,18 @@ func (m *Manager) CancelRecording() error {
 	return cancelErr
 }
 
-// DropManualMarker appends a manual_marker at the current host clock time.
+// DropManualMarker appends a frontend manual_marker at the current host clock time.
 func (m *Manager) DropManualMarker(label string) error {
+	return m.DropManualMarkerFrom("fe", label)
+}
+
+// DropGoManualMarker appends a Go/tray manual_marker at the current host clock time.
+func (m *Manager) DropGoManualMarker(label string) error {
+	return m.DropManualMarkerFrom("go", label)
+}
+
+// DropManualMarkerFrom appends a manual_marker from src ("fe" or "go") at the current host clock time.
+func (m *Manager) DropManualMarkerFrom(src, label string) error {
 	m.mu.Lock()
 	takeID := m.activeTakeID
 	active := m.state.State == StateRecording || m.state.State == StatePaused
@@ -524,12 +566,15 @@ func (m *Manager) DropManualMarker(label string) error {
 	if !active || takeID == "" {
 		return errors.New("no active recording")
 	}
+	if src == "" {
+		src = "fe"
+	}
 	if label == "" {
 		label = "Highlight"
 	}
 	return m.IngestMarkers(takeID, []MarkerInput{{
 		HostTimeNs: HostClockNowNs(),
-		Src:        "fe",
+		Src:        src,
 		Type:       "manual_marker",
 		Zone:       "workspace",
 		Label:      label,
@@ -735,6 +780,13 @@ func (m *Manager) StartExport(ctx context.Context, req ExportRequest) (ExportJob
 	if m.engine == nil {
 		return ExportJob{}, errors.New("screen recorder engine is unavailable")
 	}
+	if caps := m.engine.Capabilities(); !caps.Supported {
+		reason := caps.Reason
+		if reason == "" {
+			reason = "screen recording export is not supported on this platform"
+		}
+		return ExportJob{}, errors.New(reason)
+	}
 	if req.OutputPath == "" {
 		return ExportJob{}, errors.New("outputPath is required")
 	}
@@ -867,6 +919,7 @@ func (m *Manager) resetActiveLocked() {
 	m.session = nil
 	m.activeTakeID = ""
 	m.activeMeta = TakeMeta{}
+	m.startedAtHostNs = 0
 	m.t0HostNs = 0
 	m.frame0Ready = false
 	m.pauseSpans = nil
@@ -910,8 +963,8 @@ func (m *Manager) materializeMarkerLocked(seq int64, in MarkerInput) Marker {
 	}
 }
 
-func (m *Manager) hostToMediaMsLocked(hostNs int64) int64 {
-	if !m.frame0Ready || m.t0HostNs == 0 {
+func (m *Manager) elapsedSinceLocked(originHostNs, hostNs int64) int64 {
+	if originHostNs <= 0 {
 		return 0
 	}
 	var pausedNs int64
@@ -930,15 +983,25 @@ func (m *Manager) hostToMediaMsLocked(hostNs int64) int64 {
 	if m.pausedAtHostNs > 0 && hostNs > m.pausedAtHostNs {
 		pausedNs += hostNs - m.pausedAtHostNs
 	}
-	deltaNs := hostNs - m.t0HostNs - pausedNs
+	deltaNs := hostNs - originHostNs - pausedNs
 	if deltaNs < 0 {
 		return 0
 	}
 	return deltaNs / int64(time.Millisecond)
 }
 
+func (m *Manager) hostToMediaMsLocked(hostNs int64) int64 {
+	if !m.frame0Ready || m.t0HostNs == 0 {
+		return 0
+	}
+	return m.elapsedSinceLocked(m.t0HostNs, hostNs)
+}
+
 func (m *Manager) elapsedMsLocked(nowHostNs int64) int64 {
-	return m.hostToMediaMsLocked(nowHostNs)
+	if m.frame0Ready && m.t0HostNs > 0 {
+		return m.elapsedSinceLocked(m.t0HostNs, nowHostNs)
+	}
+	return m.elapsedSinceLocked(m.startedAtHostNs, nowHostNs)
 }
 
 func (m *Manager) emit(name string, payload any) {

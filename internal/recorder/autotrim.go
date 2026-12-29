@@ -5,6 +5,7 @@ import "sort"
 const (
 	autoTrimBufferMs      int64 = 250
 	manualMarkerProtectMs int64 = 500
+	minIdleCutMs          int64 = 400
 )
 
 type spanEdit struct {
@@ -97,6 +98,24 @@ func AutoTrim(meta TakeMeta, markers []Marker, current CutsSpec, opts AutoTrimOp
 			}
 		}
 	}
+	if typingStart >= 0 && dur > typingStart {
+		edits = append(edits, spanEdit{
+			start:  typingStart,
+			end:    dur,
+			action: ActionSpeed,
+			speed:  speedTyping,
+			reason: "typing",
+		})
+	}
+	if thinkingStart >= 0 && dur > thinkingStart {
+		edits = append(edits, spanEdit{
+			start:  thinkingStart,
+			end:    dur,
+			action: ActionSpeed,
+			speed:  speedAIThinking,
+			reason: "ai_thinking",
+		})
+	}
 
 	// 2. Detect long idle gaps (> cutIdleMs) between consecutive markers.
 	addIdleCut := func(cutStart, cutEnd int64) {
@@ -111,7 +130,7 @@ func AutoTrim(meta TakeMeta, markers []Marker, current CutsSpec, opts AutoTrimOp
 				}
 			}
 		}
-		if cutEnd > cutStart && !overlapsAny(cutStart, cutEnd, edits) && !overlapsProtected(cutStart, cutEnd, protected) {
+		if cutEnd-cutStart >= minIdleCutMs && !overlapsAny(cutStart, cutEnd, edits) && !overlapsProtected(cutStart, cutEnd, protected) {
 			edits = append(edits, spanEdit{
 				start:  cutStart,
 				end:    cutEnd,

@@ -155,11 +155,9 @@ func ValidateAndNormalizeCuts(cuts CutsSpec, durationMs int64) (CutsSpec, error)
 			return cams[i].SrcTimeMs < cams[j].SrcTimeMs
 		})
 		for i := range cams {
-			if cams[i].SrcTimeMs < 0 {
-				cams[i].SrcTimeMs = 0
-			}
+			cams[i].SrcTimeMs = clampInt64(cams[i].SrcTimeMs, 0, durationMs)
 			cams[i].Zoom, cams[i].CX, cams[i].CY = clampCamera(cams[i].Zoom, cams[i].CX, cams[i].CY)
-			if cams[i].EaseMs <= 0 {
+			if cams[i].EaseMs < 0 {
 				cams[i].EaseMs = 450
 			}
 		}

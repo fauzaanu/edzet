@@ -34,7 +34,7 @@ export interface BackgroundSpec {
     "kind": string;
     "presetId"?: string;
     "colors": string[] | null;
-    "angleDeg"?: number;
+    "angleDeg": number;
 }
 
 /**

@@ -231,7 +231,7 @@ type BackgroundSpec struct {
 	Kind     string   `json:"kind"` // "gradient" | "solid"
 	PresetID string   `json:"presetId,omitempty"`
 	Colors   []string `json:"colors"`
-	AngleDeg float64  `json:"angleDeg,omitempty"`
+	AngleDeg float64  `json:"angleDeg"`
 }
 
 // BackgroundPreset is a curated background option shared by Studio and Export.
@@ -240,7 +240,7 @@ type BackgroundPreset struct {
 	Name     string   `json:"name"`
 	Kind     string   `json:"kind"`
 	Colors   []string `json:"colors"`
-	AngleDeg float64  `json:"angleDeg,omitempty"`
+	AngleDeg float64  `json:"angleDeg"`
 }
 
 // BackgroundPresets returns the curated built-in background presets.

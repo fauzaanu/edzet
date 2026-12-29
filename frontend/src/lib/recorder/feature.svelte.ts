@@ -2,6 +2,12 @@ import { plugins } from '../plugins/runtime.svelte'
 import { workspaceMode, type PluginWorkspaceMode } from '../stores/mode.svelte'
 
 export const RECORDER_PLUGIN = 'recorder'
+export const RECORDER_PANEL_KEY = 'plugin:recorder:controls'
+
+export function isRecorderPanelKey(key: string | null | undefined): boolean {
+  return key === RECORDER_PANEL_KEY
+}
+
 /** The registry key of the Recorder workspace tab registered by the bundled plugin. */
 export const RECORDER_TAB_KEY = RECORDER_PLUGIN + ':tab:studio'
 /** The workspace mode key (`plugin:recorder:tab:studio`) assigned by the plugin runtime. */

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
+	"time"
 
 	"edzet/internal/export"
 	"edzet/internal/model"
@@ -36,10 +37,14 @@ func (s *stubRecorderSession) Stop() (recorder.CaptureStopResult, error) {
 func (s *stubRecorderSession) Cancel() error { s.cancelled = true; return nil }
 
 type stubRecorderEngine struct {
-	session *stubRecorderSession
+	session     *stubRecorderSession
+	unsupported bool
 }
 
 func (e *stubRecorderEngine) Capabilities() recorder.Capabilities {
+	if e.unsupported {
+		return recorder.Capabilities{Supported: false, Platform: "linux"}
+	}
 	return recorder.Capabilities{Supported: true, Platform: "darwin", SupportsDesktopAudio: true, SupportsMicrophone: true}
 }
 func (e *stubRecorderEngine) CheckPermissions(context.Context) (recorder.PermissionStatus, error) {
@@ -72,6 +77,7 @@ func TestRecorderServiceRequiresCoreOnEveryMethod(t *testing.T) {
 
 	expectedMethods := []string{
 		"GetCapabilities",
+		"GetState",
 		"CheckPermissions",
 		"OpenScreenRecordingSettings",
 		"StartRecording",
@@ -135,7 +141,10 @@ func TestRecorderServiceRequiresCoreOnEveryMethod(t *testing.T) {
 
 func TestRecorderServicePluginGuardAndFlow(t *testing.T) {
 	ctx := context.Background()
-	dir := t.TempDir()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	pm := plugins.NewManager(dir, nil)
 	mgr := recorder.NewManager(dir, &stubRecorderEngine{}, nil)
 	if err := mgr.StartMediaServer(); err != nil {
@@ -156,14 +165,59 @@ func TestRecorderServicePluginGuardAndFlow(t *testing.T) {
 		return nil
 	}
 
-	// Recorder plugin is off by default: StartRecording must be rejected.
+	// Recorder plugin is off by default: all mutating/OS methods must be rejected.
+	if err := svc.OpenScreenRecordingSettings(ctx); !errors.Is(err, model.ErrUnavailable) {
+		t.Fatalf("OpenScreenRecordingSettings disabled = %v, want ErrUnavailable", err)
+	}
 	if _, err := svc.StartRecording(ctx, recorder.StartOptions{Title: "Demo"}); !errors.Is(err, model.ErrUnavailable) {
-		t.Fatalf("expected ErrUnavailable when recorder plugin is disabled, got %v", err)
+		t.Fatalf("StartRecording disabled = %v, want ErrUnavailable", err)
+	}
+	if _, err := svc.PauseRecording(ctx); !errors.Is(err, model.ErrUnavailable) {
+		t.Fatalf("PauseRecording disabled = %v, want ErrUnavailable", err)
+	}
+	if _, err := svc.ResumeRecording(ctx); !errors.Is(err, model.ErrUnavailable) {
+		t.Fatalf("ResumeRecording disabled = %v, want ErrUnavailable", err)
+	}
+	if err := svc.DropManualMarker(ctx, "x"); !errors.Is(err, model.ErrUnavailable) {
+		t.Fatalf("DropManualMarker disabled = %v, want ErrUnavailable", err)
+	}
+	if err := svc.IngestMarkers(ctx, "rec_1", nil); !errors.Is(err, model.ErrUnavailable) {
+		t.Fatalf("IngestMarkers disabled = %v, want ErrUnavailable", err)
+	}
+	if _, err := svc.SaveCuts(ctx, "rec_1", recorder.CutsSpec{}); !errors.Is(err, model.ErrUnavailable) {
+		t.Fatalf("SaveCuts disabled = %v, want ErrUnavailable", err)
+	}
+	if _, err := svc.AutoTrim(ctx, "rec_1", recorder.AutoTrimOptions{}); !errors.Is(err, model.ErrUnavailable) {
+		t.Fatalf("AutoTrim disabled = %v, want ErrUnavailable", err)
+	}
+	if _, err := svc.GenerateCamera(ctx, "rec_1", "9:16", "follow"); !errors.Is(err, model.ErrUnavailable) {
+		t.Fatalf("GenerateCamera disabled = %v, want ErrUnavailable", err)
+	}
+	if _, err := svc.StartExport(ctx, recorder.ExportRequest{TakeID: "rec_1"}); !errors.Is(err, model.ErrUnavailable) {
+		t.Fatalf("StartExport disabled = %v, want ErrUnavailable", err)
+	}
+	if err := svc.DeleteTake(ctx, "rec_1"); !errors.Is(err, model.ErrUnavailable) {
+		t.Fatalf("DeleteTake disabled = %v, want ErrUnavailable", err)
+	}
+	if err := svc.RevealFile(ctx, filepath.Join(dir, "out.mp4")); !errors.Is(err, model.ErrUnavailable) {
+		t.Fatalf("RevealFile disabled = %v, want ErrUnavailable", err)
+	}
+
+	// Read-only queries still work while disabled.
+	if _, err := svc.GetCapabilities(ctx); err != nil {
+		t.Fatalf("GetCapabilities while disabled: %v", err)
+	}
+	if _, err := svc.GetState(ctx); err != nil {
+		t.Fatalf("GetState while disabled: %v", err)
 	}
 
 	// Enable recorder plugin.
 	if _, err := pm.SetEnabled(plugins.Recorder, true); err != nil {
 		t.Fatalf("enable recorder plugin: %v", err)
+	}
+
+	if st, err := svc.GetState(ctx); err != nil || st.State != recorder.StateIdle {
+		t.Fatalf("initial GetState = (%+v, %v), want idle", st, err)
 	}
 
 	summary, err := svc.StartRecording(ctx, recorder.StartOptions{Title: "My Demo"})
@@ -173,12 +227,21 @@ func TestRecorderServicePluginGuardAndFlow(t *testing.T) {
 	if summary.TakeID == "" {
 		t.Fatal("expected non-empty takeID")
 	}
+	if st, err := svc.GetState(ctx); err != nil || st.State != recorder.StateRecording || st.TakeID != summary.TakeID {
+		t.Fatalf("recording GetState = (%+v, %v), want recording for %s", st, err, summary.TakeID)
+	}
 
 	if _, err := svc.PauseRecording(ctx); err != nil {
 		t.Fatalf("PauseRecording: %v", err)
 	}
+	if st, err := svc.GetState(ctx); err != nil || st.State != recorder.StatePaused || st.TakeID != summary.TakeID {
+		t.Fatalf("paused GetState = (%+v, %v), want paused for %s", st, err, summary.TakeID)
+	}
 	if _, err := svc.ResumeRecording(ctx); err != nil {
 		t.Fatalf("ResumeRecording: %v", err)
+	}
+	if st, err := svc.GetState(ctx); err != nil || st.State != recorder.StateRecording || st.TakeID != summary.TakeID {
+		t.Fatalf("resumed GetState = (%+v, %v), want recording for %s", st, err, summary.TakeID)
 	}
 	if err := svc.DropManualMarker(ctx, "Highlight"); err != nil {
 		t.Fatalf("DropManualMarker: %v", err)
@@ -194,6 +257,9 @@ func TestRecorderServicePluginGuardAndFlow(t *testing.T) {
 	if detail.Meta.TakeID != summary.TakeID || detail.PreviewURL == "" {
 		t.Fatalf("unexpected TakeDetail: %+v", detail)
 	}
+	if st, err := svc.GetState(ctx); err != nil || st.State != recorder.StateIdle {
+		t.Fatalf("post-stop GetState = (%+v, %v), want idle", st, err)
+	}
 
 	// Cancelled save dialog returns ExportStatusCancelled without error.
 	dialogPicked = ""
@@ -202,23 +268,50 @@ func TestRecorderServicePluginGuardAndFlow(t *testing.T) {
 		t.Fatalf("cancelled StartExport = (%+v, %v)", cancelledJob, err)
 	}
 
-	// Accepted save dialog starts export.
+	// Accepted save dialog starts export and records path in RevealFile allowlist.
 	dialogPicked = filepath.Join(dir, "out.mp4")
 	job, err := svc.StartExport(ctx, recorder.ExportRequest{TakeID: summary.TakeID})
 	if err != nil || job.JobID == "" || job.OutputPath != dialogPicked {
 		t.Fatalf("StartExport = (%+v, %v)", job, err)
 	}
+	// Wait briefly for stub export goroutine to write the file.
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, statErr := os.Stat(dialogPicked); statErr == nil {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 
-	// RevealFile validates path and invokes mockable revealFn.
-	sampleFile := filepath.Join(dir, "reveal.mp4")
-	if err := os.WriteFile(sampleFile, []byte("ok"), 0o600); err != nil {
+	// RevealFile succeeds for session-exported file.
+	if err := svc.RevealFile(ctx, dialogPicked); err != nil || revealed != dialogPicked {
+		t.Fatalf("RevealFile(exported) = %v, revealed=%q", err, revealed)
+	}
+
+	// RevealFile rejects empty, relative, traversal, unexported, and symlink paths.
+	if err := svc.RevealFile(ctx, ""); !errors.Is(err, model.ErrValidation) {
+		t.Fatalf("RevealFile('') = %v, want ErrValidation", err)
+	}
+	if err := svc.RevealFile(ctx, "relative/out.mp4"); !errors.Is(err, model.ErrValidation) {
+		t.Fatalf("RevealFile(relative) = %v, want ErrValidation", err)
+	}
+	if err := svc.RevealFile(ctx, "../escape.mp4"); !errors.Is(err, model.ErrValidation) {
+		t.Fatalf("RevealFile(traversal) = %v, want ErrValidation", err)
+	}
+	unexported := filepath.Join(dir, "unexported.mp4")
+	if err := os.WriteFile(unexported, []byte("nope"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.RevealFile(ctx, sampleFile); err != nil || revealed != sampleFile {
-		t.Fatalf("RevealFile = %v, revealed=%q", err, revealed)
+	if err := svc.RevealFile(ctx, unexported); !errors.Is(err, model.ErrValidation) {
+		t.Fatalf("RevealFile(unexported) = %v, want ErrValidation", err)
 	}
-	if err := svc.RevealFile(ctx, ""); !errors.Is(err, model.ErrValidation) {
-		t.Fatalf("expected ErrValidation for empty path, got %v", err)
+	linkPath := filepath.Join(dir, "link.mp4")
+	if err := os.Symlink(dialogPicked, linkPath); err != nil {
+		t.Fatal(err)
+	}
+	svc.rememberExport(linkPath)
+	if err := svc.RevealFile(ctx, linkPath); !errors.Is(err, model.ErrValidation) {
+		t.Fatalf("RevealFile(symlink) = %v, want ErrValidation", err)
 	}
 
 	if err := svc.DeleteTake(ctx, summary.TakeID); err != nil {
@@ -226,5 +319,55 @@ func TestRecorderServicePluginGuardAndFlow(t *testing.T) {
 	}
 	if len(stateUpdates) == 0 {
 		t.Fatal("expected onStateChange callbacks")
+	}
+}
+
+func TestRecorderServiceStartExportUnsupportedFailsBeforeDialog(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	pm := plugins.NewManager(dir, nil)
+	if _, err := pm.SetEnabled(plugins.Recorder, true); err != nil {
+		t.Fatal(err)
+	}
+	mgr := recorder.NewManager(dir, &stubRecorderEngine{unsupported: true}, nil)
+	t.Cleanup(func() { _ = mgr.Close() })
+
+	dialogCalled := false
+	svc := NewRecorderService(NewTestCoreGate(), mgr, pm, func(filename string, format export.FormatInfo) (string, error) {
+		dialogCalled = true
+		return filepath.Join(dir, "never.mp4"), nil
+	}, nil)
+
+	if _, err := svc.StartExport(ctx, recorder.ExportRequest{TakeID: "rec_1"}); !errors.Is(err, model.ErrUnavailable) {
+		t.Fatalf("StartExport unsupported = %v, want ErrUnavailable", err)
+	}
+	if dialogCalled {
+		t.Fatal("SaveFile dialog must not be opened when platform is unsupported")
+	}
+}
+
+func TestSanitizeRecorderFilename(t *testing.T) {
+	cases := []struct {
+		in   string
+		want string
+	}{
+		{"", ""},
+		{"   ", ""},
+		{"My Demo 2026!", "My Demo 2026"},
+		{"CON", "edzet-recording"},
+		{"con", "edzet-recording"},
+		{"prn", "edzet-recording"},
+		{"AUX", "edzet-recording"},
+		{"nul", "edzet-recording"},
+		{"COM1", "edzet-recording"},
+		{"com9", "edzet-recording"},
+		{"LPT1", "edzet-recording"},
+		{"lpt9", "edzet-recording"},
+		{"COM10", "COM10"},
+	}
+	for _, tc := range cases {
+		if got := sanitizeRecorderFilename(tc.in); got != tc.want {
+			t.Errorf("sanitizeRecorderFilename(%q) = %q, want %q", tc.in, got, tc.want)
+		}
 	}
 }

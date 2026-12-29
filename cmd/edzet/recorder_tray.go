@@ -15,11 +15,12 @@ import (
 // ONLY while a capture is recording or paused. Destroying it on idle/close
 // ensures macOS ApplicationShouldTerminateAfterLastWindowClosed keeps working.
 type recorderTrayController struct {
-	mu      sync.Mutex
-	app     *application.App
-	manager *recorder.Manager
-	window  *application.WebviewWindow
-	tray    *application.SystemTray
+	mu        sync.Mutex
+	app       *application.App
+	manager   *recorder.Manager
+	window    *application.WebviewWindow
+	tray      *application.SystemTray
+	lastState string
 }
 
 func newRecorderTrayController(manager *recorder.Manager) *recorderTrayController {
@@ -44,9 +45,13 @@ func (c *recorderTrayController) Sync(st recorder.RecorderState) {
 	if c.app == nil || c.manager == nil {
 		return
 	}
+	if c.tray != nil && c.lastState == st.State {
+		return
+	}
 	if c.tray == nil {
 		c.tray = c.app.SystemTray.New()
 	}
+	c.lastState = st.State
 
 	statusLabel := "● Recording"
 	toggleLabel := "Pause Recording"
@@ -75,7 +80,12 @@ func (c *recorderTrayController) Sync(st recorder.RecorderState) {
 	})
 	menu.Add("Drop Marker").OnClick(func(_ *application.Context) {
 		go func() {
-			_ = c.manager.DropManualMarker("Highlight")
+			c.manager.RecordGoMarker(recorder.MarkerInput{
+				Src:   "go",
+				Type:  "manual",
+				Zone:  "workspace",
+				Label: "Highlight",
+			})
 		}()
 	})
 	menu.Add("Stop & Open Studio").OnClick(func(_ *application.Context) {
@@ -110,6 +120,7 @@ func (c *recorderTrayController) destroyLocked() {
 		c.tray.Destroy()
 		c.tray = nil
 	}
+	c.lastState = ""
 }
 
 // tapAIRunMarker records Go-side AI run lifecycle markers with zero lock
@@ -137,18 +148,9 @@ func tapAIRunMarker(mgr *recorder.Manager, event ai.Event) {
 			Zone:  "chat",
 			RunID: event.RunID,
 		})
-	case "mcp", "tool":
-		markerType := "tool_start"
-		if event.Status == "Done" || event.Status == "Failed" {
-			markerType = "tool_end"
-		}
-		mgr.RecordGoMarker(recorder.MarkerInput{
-			Src:   "go",
-			Type:  markerType,
-			Zone:  "workspace",
-			RunID: event.RunID,
-			Tool:  event.ToolName,
-		})
+	// Note: MCP/workspace tool_start and tool_end markers are emitted once by
+	// loopback.SetFollow in desktop.go, so we intentionally skip "mcp"/"tool"
+	// events here to avoid double-emitting tool markers.
 	case "done", "error", "cancelled":
 		mgr.RecordGoMarker(recorder.MarkerInput{
 			Src:   "go",

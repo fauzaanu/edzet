@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 
@@ -124,13 +126,23 @@ func TestRecorderMCPPluginGatingAndTools(t *testing.T) {
 		t.Fatalf("edzet_recorder_status: %+v, %v", res, err)
 	}
 
-	// Start recording.
+	// Start recording must also suppress follow events (no race before IsRecording flips true).
+	mu.Lock()
+	followEvents = nil
+	mu.Unlock()
+
 	startRes, err := session.CallTool(ctx, &sdk.CallToolParams{
 		Name:      "edzet_recorder_start",
 		Arguments: map[string]any{"title": "MCP Demo", "fps": 60},
 	})
 	if err != nil || startRes.IsError {
 		t.Fatalf("edzet_recorder_start: %+v, %v", startRes, err)
+	}
+	mu.Lock()
+	startFollowCount := len(followEvents)
+	mu.Unlock()
+	if startFollowCount != 0 {
+		t.Fatalf("expected 0 follow events for edzet_recorder_start, got %d", startFollowCount)
 	}
 	var started recorder.TakeSummary
 	raw, _ := json.Marshal(startRes.StructuredContent)
@@ -191,5 +203,53 @@ func TestRecorderMCPPluginGatingAndTools(t *testing.T) {
 	// Verify followCoordinates returns "{}" for edzet_recorder_* tools.
 	if coords := followCoordinates("edzet_recorder_set_cuts", json.RawMessage(`{"takeId":"rec_1"}`), func(s string) string { return s }); coords != "{}" {
 		t.Fatalf("followCoordinates for edzet_recorder_set_cuts = %q, want {}", coords)
+	}
+
+	// Export confinement: reject arbitrary paths, traversal, and overwrites; allow empty or confined paths.
+	for _, badPath := range []string{"/etc/passwd", "~/.zshrc", "../escape.mp4", filepath.Join(dir, "outside.mp4"), "not-a-video.txt"} {
+		badRes, err := session.CallTool(ctx, &sdk.CallToolParams{
+			Name:      "edzet_recorder_export",
+			Arguments: map[string]any{"takeId": started.TakeID, "outputPath": badPath},
+		})
+		if err == nil && !badRes.IsError {
+			t.Fatalf("expected edzet_recorder_export to reject %q, got %+v", badPath, badRes)
+		}
+	}
+
+	// Empty outputPath generates a safe unique .mp4 inside <appData>/plugins-data/recorder/exports/.
+	autoRes, err := session.CallTool(ctx, &sdk.CallToolParams{
+		Name:      "edzet_recorder_export",
+		Arguments: map[string]any{"takeId": started.TakeID},
+	})
+	if err != nil || autoRes.IsError {
+		t.Fatalf("edzet_recorder_export(auto): %+v, %v", autoRes, err)
+	}
+	var autoJob recorder.ExportJob
+	rawAuto, _ := json.Marshal(autoRes.StructuredContent)
+	_ = json.Unmarshal(rawAuto, &autoJob)
+	if !strings.HasSuffix(autoJob.OutputPath, ".mp4") || !strings.Contains(autoJob.OutputPath, filepath.Join("plugins-data", "recorder", "exports")) {
+		t.Fatalf("unexpected auto export path: %q", autoJob.OutputPath)
+	}
+
+	// Confined explicit path succeeds, and overwriting an existing file is rejected.
+	exportsDir := filepath.Join(dir, "plugins-data", "recorder", "exports")
+	explicitOut := filepath.Join(exportsDir, "demo.mp4")
+	expRes, err := session.CallTool(ctx, &sdk.CallToolParams{
+		Name:      "edzet_recorder_export",
+		Arguments: map[string]any{"takeId": started.TakeID, "outputPath": explicitOut},
+	})
+	if err != nil || expRes.IsError {
+		t.Fatalf("edzet_recorder_export(confined): %+v, %v", expRes, err)
+	}
+	existingOut := filepath.Join(exportsDir, "existing.mp4")
+	if err := os.WriteFile(existingOut, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	overwriteRes, err := session.CallTool(ctx, &sdk.CallToolParams{
+		Name:      "edzet_recorder_export",
+		Arguments: map[string]any{"takeId": started.TakeID, "outputPath": existingOut},
+	})
+	if err == nil && !overwriteRes.IsError {
+		t.Fatalf("expected edzet_recorder_export to refuse overwriting existing file %q", existingOut)
 	}
 }
