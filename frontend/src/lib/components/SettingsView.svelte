@@ -16,7 +16,6 @@
   import { handleSettingsEscape, settingsNavTarget, studioViewToggleId, type SettingsSection } from '../studioView'
   import UpdateSettings from '../updater/UpdateSettings.svelte'
   import { updates } from '../updater/updates.svelte'
-  import { labs } from '../recorder/labs.svelte'
   import AppearanceBasics from './AppearanceBasics.svelte'
   import AppearanceSection from './AppearanceSection.svelte'
   import MediaSettingsPanel from './MediaSettingsPanel.svelte'
@@ -207,15 +206,6 @@
           <SettingsHeading title="Updates" />
           <UpdateSettings {updates} autoCheck={settings.appearance.autoCheckUpdates} saving={settings.saving}
             ontoggle={value => void settings.save({ autoCheckUpdates: value })} />
-          <div class="labs">
-            <div>
-              <strong id={uid + '-labs'}>Show internal plugins (Labs)</strong>
-              <p class="helper" id={uid + '-labs-description'}>Reveal experimental built-in plugins like Screen Recorder in Plugins.</p>
-            </div>
-            <button type="button" class="switch" role="switch" aria-labelledby={uid + '-labs'}
-              aria-describedby={uid + '-labs-description'} aria-checked={labs.showInternalPlugins}
-              onclick={() => { labs.showInternalPlugins = !labs.showInternalPlugins }}></button>
-          </div>
         {:else if section === 'plugins' && settingsPlugin}
           <SettingsHeading title="Plugins" />
           {#if pluginsWithSettings.length > 1}
@@ -326,12 +316,6 @@
     line-height: var(--writing-leading);
     overflow-wrap: anywhere;
   }
-  .labs {
-    display: flex; align-items: center; justify-content: space-between; gap: 16px;
-    margin-block-start: 24px; padding-block: 16px; border-block-start: 1px solid var(--line);
-    font-size: var(--fs-control);
-  }
-  .labs .helper { margin: 4px 0 0; }
   .plugin-card {
     padding: 16px;
     background: var(--paper);
