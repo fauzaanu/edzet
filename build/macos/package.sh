@@ -159,10 +159,17 @@ with open(base_path, "wb") as f:
 PY
 plutil -lint "$app/Contents/Info.plist"
 
-# Strip extended attributes, ad-hoc sign edzet-core first, then sign and verify the bundle.
+# Strip extended attributes, sign edzet-core first, then sign and verify the bundle.
 xattr -cr "$app"
-codesign --force --sign - "$app/Contents/Resources/bin/edzet-core"
-codesign --force --deep --sign - "$app"
+if [ -n "${EDZET_CODESIGN_IDENTITY:-}" ]; then
+    CODESIGN_ID="$EDZET_CODESIGN_IDENTITY"
+elif security find-identity -p codesigning "$HOME/Library/Keychains/login.keychain-db" 2>/dev/null | grep -q '"Edzet Local Dev"'; then
+    CODESIGN_ID="Edzet Local Dev"
+else
+    CODESIGN_ID="-"
+fi
+codesign --force --sign "$CODESIGN_ID" "$app/Contents/Resources/bin/edzet-core"
+codesign --force --deep --sign "$CODESIGN_ID" "$app"
 codesign --verify --deep --strict "$app"
 
 if [ "$dmg" = yes ]; then

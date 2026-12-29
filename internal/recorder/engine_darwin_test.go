@@ -4,7 +4,10 @@ package recorder
 
 import (
 	"context"
+	"os"
+	"os/exec"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 )
@@ -180,5 +183,52 @@ func TestDarwinMetalExport16x9And9x16Camera(t *testing.T) {
 	// Late center pixel should be predominantly BLUE (B > R + 80)
 	if int(late.CenterRGBA[2]) <= int(late.CenterRGBA[0])+80 {
 		t.Fatalf("expected late 9:16 center pixel to be BLUE, got RGBA=%v", late.CenterRGBA)
+	}
+}
+
+// TestDarwinStartCaptureInitializesCoreGraphicsWithoutNSApp guards against the
+// SkyLight CGS_REQUIRE_INIT SIGABRT in headless edzet-core child binaries when
+// Electron provides TargetScaleFactor > 0 (bypassing edzet_display_scale_for_rect)
+// and against TCC SIGABRT when Microphone is enabled without an embedded Info.plist.
+func TestDarwinStartCaptureInitializesCoreGraphicsWithoutNSApp(t *testing.T) {
+	if targetStr := os.Getenv("EDZET_TEST_CGS_SUBPROCESS_WIN_ID"); targetStr != "" {
+		winID64, err := strconv.ParseUint(targetStr, 10, 32)
+		if err != nil {
+			t.Fatalf("invalid target window id %q: %v", targetStr, err)
+		}
+		eng := NewPlatformEngine()
+		tmpDir := t.TempDir()
+		sess, err := eng.StartCapture(context.Background(), CaptureConfig{
+			TakeID:            "rec_cgs_regression",
+			OutputMovPath:     filepath.Join(tmpDir, "raw.mov"),
+			FramesIdxPath:     filepath.Join(tmpDir, "frames.idx"),
+			FPS:               30,
+			Codec:             "h264",
+			DesktopAudio:      true,
+			DesktopAudioScope: AudioScopeEdzet,
+			Microphone:        true,
+			TargetWindowID:    uint32(winID64),
+			TargetScaleFactor: 2.0,
+		}, CaptureCallbacks{})
+		if err != nil {
+			// A returned Go error (e.g. if window vanished) is fine; crashing with SIGABRT is not.
+			t.Logf("StartCapture returned error (non-crash): %v", err)
+			return
+		}
+		_ = sess.Cancel()
+		return
+	}
+
+	winID := testFirstShareableWindowID()
+	if winID == 0 {
+		t.Skip("Screen Recording permission unavailable or no shareable window present")
+	}
+
+	// Run in a fresh subprocess so CoreGraphics/SkyLight starts completely uninitialized.
+	cmd := exec.Command(os.Args[0], "-test.v", "-test.run=^TestDarwinStartCaptureInitializesCoreGraphicsWithoutNSApp$")
+	cmd.Env = append(os.Environ(), "EDZET_TEST_CGS_SUBPROCESS_WIN_ID="+strconv.FormatUint(uint64(winID), 10))
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("fresh-process StartCapture with TargetScaleFactor=2.0 failed (possible CGS_REQUIRE_INIT or TCC abort): %v\n%s", err, string(out))
 	}
 }

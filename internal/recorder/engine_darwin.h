@@ -98,6 +98,8 @@ int edzet_recorder_test_inspect_mp4(
     char **errOut
 );
 
+uint32_t edzet_recorder_test_first_shareable_window_id(void);
+
 #ifdef __cplusplus
 }
 #endif

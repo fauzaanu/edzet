@@ -427,3 +427,7 @@ func testInspectMP4(path string, sampleTimeSec float64) (testMP4Inspection, erro
 		CornerRGBA:  [4]uint8{uint8(corner[0]), uint8(corner[1]), uint8(corner[2]), uint8(corner[3])},
 	}, nil
 }
+
+func testFirstShareableWindowID() uint32 {
+	return uint32(C.edzet_recorder_test_first_shareable_window_id())
+}

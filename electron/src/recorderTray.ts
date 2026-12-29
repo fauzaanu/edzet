@@ -180,12 +180,21 @@ export class RecorderTrayController {
       return;
     }
 
-    if (!this.tray || this.tray.isDestroyed()) {
-      const icon = this.deps.createTemplateIcon();
-      this.tray = this.deps.createTray(icon);
-    }
+    try {
+      if (!this.tray || this.tray.isDestroyed()) {
+        const icon = this.deps.createTemplateIcon();
+        this.tray = this.deps.createTray(icon);
+      }
 
-    this.renderTray(elapsedMs);
+      this.renderTray(elapsedMs);
+    } catch (err) {
+      console.error(
+        '[edzet-electron] recorder tray update failed:',
+        err instanceof Error ? err.message : String(err),
+      );
+      this.stopTimer();
+      return;
+    }
 
     if (rawStatus === 'recording') {
       this.ensureTimer();

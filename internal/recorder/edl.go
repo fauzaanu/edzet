@@ -297,9 +297,8 @@ func easeInOutCubic(t float64) float64 {
 
 func clampCamera(zoom, cx, cy float64) (float64, float64, float64) {
 	zoom = clampFloat(zoom, 1.0, 4.0)
-	half := 0.5 / zoom
-	cx = clampFloat(cx, half, 1.0-half)
-	cy = clampFloat(cy, half, 1.0-half)
+	cx = clampFloat(cx, 0.0, 1.0)
+	cy = clampFloat(cy, 0.0, 1.0)
 	return zoom, cx, cy
 }
 

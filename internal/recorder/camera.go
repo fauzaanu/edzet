@@ -6,8 +6,17 @@ import (
 )
 
 const (
-	cameraMinDwellMs int64 = 2000
-	cameraDefaultEaseMs int64 = 500
+	cameraMinSpacingMs    int64   = 160
+	cameraMinEaseMs       int64   = 140
+	cameraMaxEaseMs       int64   = 340
+	cameraInitialAnchorMs int64   = 2500
+	cameraPunchHoldMs     int64   = 1600
+	cameraBaseZoom        float64 = 1.05
+	cameraPunchZoom       float64 = 1.28
+	cameraDeadzone        float64 = 0.025
+	cameraCursorAlpha     float64 = 0.42
+	cameraActionAlpha     float64 = 0.75
+	cameraTargetAR9x16    float64 = 9.0 / 16.0
 )
 
 // GenerateCamera builds smooth eased camera keyframes from markers.
@@ -25,28 +34,49 @@ func GenerateCamera(meta TakeMeta, markers []Marker, aspectRatio string, mode st
 		return sorted[i].TMs < sorted[j].TMs
 	})
 
-	keyframes := []CameraKeyframe{
-		{SrcTimeMs: 0, Zoom: 1.0, CX: 0.5, CY: 0.5, EaseMs: 450},
+	srcW := float64(meta.Capture.Width)
+	srcH := float64(meta.Capture.Height)
+	if srcW <= 0 || srcH <= 0 {
+		srcW, srcH = 16.0, 9.0
 	}
 
-	lastEmitMs := int64(-cameraMinDwellMs)
-	lastZoom, lastCX, lastCY := 1.0, 0.5, 0.5
+	// Anchor t=0 to the first cursor/click/target position within the first 2500 ms
+	// so the video starts already framed on the user's cursor instead of empty center.
+	initZoom := cameraBaseZoom
+	initCX, initCY := 0.5, 0.5
+	for _, m := range sorted {
+		if m.TMs > cameraInitialAnchorMs {
+			break
+		}
+		if cx, cy, ok := markerCameraTarget(m); ok {
+			initCX, initCY = cx, cy
+			if m.TMs <= 0 && (m.Type == "click" || m.Type == "typing_start") {
+				initZoom = cameraPunchZoom
+			}
+			break
+		}
+	}
+	initCX, initCY = clampCenterForAspect(initZoom, initCX, initCY, srcW, srcH, cameraTargetAR9x16)
+
+	keyframes := []CameraKeyframe{
+		{SrcTimeMs: 0, Zoom: initZoom, CX: initCX, CY: initCY, EaseMs: cameraMinEaseMs},
+	}
+
+	smoothCX, smoothCY := initCX, initCY
+	lastEmitMs := int64(0)
+	lastEmitZoom, lastEmitCX, lastEmitCY := initZoom, initCX, initCY
+	punchHoldUntilMs := int64(-1)
+	if initZoom == cameraPunchZoom {
+		punchHoldUntilMs = cameraPunchHoldMs
+	}
 
 	for _, m := range sorted {
-		zoom, cx, cy, ok := markerCameraTarget(m)
+		targetCX, targetCY, ok := markerCameraTarget(m)
 		if !ok {
 			continue
 		}
-		zoom, cx, cy = clampCamera(zoom, cx, cy)
-
-		// Enforce >= 2000 ms dwell hysteresis between transitions.
-		if m.TMs-lastEmitMs < cameraMinDwellMs {
-			continue
-		}
-		// Skip negligible moves.
-		if math.Abs(zoom-lastZoom) < 0.05 && math.Abs(cx-lastCX) < 0.04 && math.Abs(cy-lastCY) < 0.04 {
-			continue
-		}
+		targetCX = clampFloat(targetCX, 0.0, 1.0)
+		targetCY = clampFloat(targetCY, 0.0, 1.0)
 
 		tMs := m.TMs
 		if tMs < 0 {
@@ -56,50 +86,100 @@ func GenerateCamera(meta TakeMeta, markers []Marker, aspectRatio string, mode st
 			tMs = meta.DurationMediaMs
 		}
 
-		kf := CameraKeyframe{
+		isPunch := m.Type == "click" || m.Type == "typing_start"
+		if isPunch {
+			punchHoldUntilMs = tMs + cameraPunchHoldMs
+		}
+
+		targetZoom := cameraBaseZoom
+		if tMs <= punchHoldUntilMs {
+			targetZoom = cameraPunchZoom
+		}
+
+		alpha := cameraActionAlpha
+		if m.Type == "cursor" {
+			alpha = cameraCursorAlpha
+		}
+		smoothCX += alpha * (targetCX - smoothCX)
+		smoothCY += alpha * (targetCY - smoothCY)
+
+		clampedCX, clampedCY := clampCenterForAspect(targetZoom, smoothCX, smoothCY, srcW, srcH, cameraTargetAR9x16)
+
+		if tMs == 0 {
+			keyframes[0].Zoom = targetZoom
+			keyframes[0].CX = clampedCX
+			keyframes[0].CY = clampedCY
+			lastEmitZoom, lastEmitCX, lastEmitCY = targetZoom, clampedCX, clampedCY
+			continue
+		}
+
+		dt := tMs - lastEmitMs
+		if dt < cameraMinSpacingMs {
+			continue
+		}
+
+		zoomChanged := math.Abs(targetZoom-lastEmitZoom) >= 0.02
+		dist := math.Hypot(clampedCX-lastEmitCX, clampedCY-lastEmitCY)
+		if !zoomChanged && dist < cameraDeadzone {
+			continue
+		}
+
+		easeMs := clampInt64(dt, cameraMinEaseMs, cameraMaxEaseMs)
+		if len(keyframes) > 0 {
+			prev := &keyframes[len(keyframes)-1]
+			gap := tMs - prev.SrcTimeMs
+			if prev.EaseMs > gap {
+				prev.EaseMs = gap
+			}
+		}
+
+		keyframes = append(keyframes, CameraKeyframe{
 			SrcTimeMs: tMs,
-			Zoom:      zoom,
-			CX:        cx,
-			CY:        cy,
-			EaseMs:    cameraDefaultEaseMs,
-		}
-		if len(keyframes) == 1 && tMs == 0 {
-			keyframes[0] = kf
-		} else {
-			keyframes = append(keyframes, kf)
-		}
+			Zoom:      targetZoom,
+			CX:        clampedCX,
+			CY:        clampedCY,
+			EaseMs:    easeMs,
+		})
 		lastEmitMs = tMs
-		lastZoom, lastCX, lastCY = zoom, cx, cy
+		lastEmitZoom, lastEmitCX, lastEmitCY = targetZoom, clampedCX, clampedCY
 	}
 
 	return keyframes
 }
 
-func markerCameraTarget(m Marker) (zoom, cx, cy float64, ok bool) {
-	switch m.Zone {
-	case "chat":
-		zoom, cx, cy, ok = 1.85, 0.82, 0.58, true
-	case "sidebar":
-		zoom, cx, cy, ok = 1.85, 0.18, 0.50, true
-	case "workspace":
-		zoom, cx, cy, ok = 1.65, 0.44, 0.50, true
+func clampCenterForAspect(zoom, cx, cy, srcW, srcH, targetAR float64) (float64, float64) {
+	if srcW <= 0 || srcH <= 0 {
+		srcW, srcH = 16.0, 9.0
+	}
+	if targetAR <= 0 {
+		targetAR = cameraTargetAR9x16
+	}
+	zoom = clampFloat(zoom, 1.0, 4.0)
+	halfX := 0.5 * math.Min(1.0, (srcH*targetAR)/srcW) / zoom
+	halfY := 0.5 * math.Min(1.0, (srcW/targetAR)/srcH) / zoom
+	return clampFloat(cx, halfX, 1.0-halfX), clampFloat(cy, halfY, 1.0-halfY)
+}
+
+func markerCameraTarget(m Marker) (cx, cy float64, ok bool) {
+	// 1. Always prefer exact (X, Y) coordinates first (cursor, click).
+	if m.X != nil && m.Y != nil {
+		return *m.X, *m.Y, true
 	}
 
+	// 2. Fall back to Rect center (typing_start, typing_end) when X/Y are nil.
 	if len(m.Rect) == 4 && m.Rect[2] > 0 && m.Rect[3] > 0 {
-		cx = m.Rect[0] + m.Rect[2]/2
-		cy = m.Rect[1] + m.Rect[3]/2
-		if !ok {
-			zoom = 1.75
-			ok = true
-		}
-	} else if m.X != nil && m.Y != nil {
-		cx = *m.X
-		cy = *m.Y
-		if !ok {
-			zoom = 1.75
-			ok = true
-		}
+		return m.Rect[0] + m.Rect[2]/2, m.Rect[1] + m.Rect[3]/2, true
 	}
 
-	return zoom, cx, cy, ok
+	// 3. Fall back to semantic zone only when neither X/Y nor Rect is set.
+	switch m.Zone {
+	case "sidebar":
+		return 0.14, 0.50, true
+	case "chat":
+		return 0.86, 0.50, true
+	case "workspace":
+		return 0.50, 0.50, true
+	}
+
+	return 0, 0, false
 }

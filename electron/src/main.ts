@@ -482,7 +482,10 @@ function spawnEdzetCore(): Promise<{ child: ChildProcess; handshake: CoreHandsha
           new Error(`edzet-core exited before handshake (code=${code}, signal=${signal})`),
         );
       } else if (!isQuitting) {
-        // Core exited unexpectedly; shut down shell cleanly.
+        // Core exited unexpectedly; log and shut down shell cleanly.
+        console.error(
+          `[edzet-electron] edzet-core exited unexpectedly (code=${code}, signal=${signal})`,
+        );
         isQuitting = true;
         allowWindowClose = true;
         app.quit();

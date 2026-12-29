@@ -14,12 +14,20 @@
   function cameraTransform(frames: CameraKeyframe[], time: number, srcW: number, srcH: number, targetAR: number) {
     if (!frames?.length) return cropTransform(srcW, srcH, targetAR, 1, .5, .5)
     let i = 0
-    while (i + 1 < frames.length && frames[i + 1].srcTimeMs <= time) i++
+    let end = frames.length
+    while (i + 1 < end) {
+      const mid = Math.floor((i + end) / 2)
+      if (frames[mid].srcTimeMs <= time) i = mid
+      else end = mid
+    }
     const current = frames[i], previous = frames[i - 1] ?? current
     const u = current.easeMs ? Math.max(0, Math.min(1, (time - current.srcTimeMs) / current.easeMs)) : 1
     const ease = u < .5 ? 4 * u ** 3 : 1 - 4 * (1 - u) ** 3
     const mix = (key: 'zoom' | 'cx' | 'cy') => previous[key] + ease * (current[key] - previous[key])
-    return cropTransform(srcW, srcH, targetAR, Math.max(1, mix('zoom')), mix('cx'), mix('cy'))
+    const zoom = Math.max(1, Math.min(4, mix('zoom')))
+    const cx = Math.max(0, Math.min(1, mix('cx')))
+    const cy = Math.max(0, Math.min(1, mix('cy')))
+    return cropTransform(srcW, srcH, targetAR, zoom, cx, cy)
   }
 
   function cropTransform(srcW: number, srcH: number, targetAR: number, zoom: number, cx: number, cy: number) {
@@ -72,7 +80,8 @@
 
   function sync() {
     if (!video) return
-    let position = Math.round(video.currentTime * 1000)
+    const mediaMs = video.currentTime * 1000
+    let position = mediaMs
     let rate = 1
     for (const s of cuts.segments) {
       if (position < s.srcStartMs) break
@@ -83,7 +92,7 @@
         break
       }
     }
-    if (position !== Math.round(video.currentTime * 1000)) seek(position)
+    if (position !== mediaMs) seek(position)
     else time = position
     if (video.playbackRate !== rate) video.playbackRate = rate
     video.muted = !volume || rate > cuts.audio.muteAboveSpeed

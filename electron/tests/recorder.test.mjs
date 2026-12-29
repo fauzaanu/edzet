@@ -322,6 +322,25 @@ test('RecorderTrayController formats titles, manages tray lifecycle, emits trayA
     assert.equal(headlessTray.getStatus(), 'recording');
     headlessTray.destroy();
     assert.equal(headlessTray.getStatus(), 'idle');
+
+    // Native Tray creation errors must be caught and never crash the Electron main process
+    const failingTray = new RecorderTrayController({
+      bridge: pair.bridge,
+      getMainWindow: () => null,
+      isHeadlessTest: false,
+      deps: {
+        createTray: () => {
+          throw new Error('simulated native tray failure');
+        },
+        createTemplateIcon: () => ({}),
+        buildMenu: (template) => template,
+        now: () => 1_000_000,
+      },
+    });
+    assert.doesNotThrow(() => {
+      failingTray.update({ status: 'recording', elapsedMs: 1000, markerCount: 0 });
+    });
+    failingTray.destroy();
   } finally {
     await pair.close();
   }

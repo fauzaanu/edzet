@@ -53,6 +53,19 @@ static int64_t edzet_host_clock_now_ns(void) {
     return (int64_t)nsTime.value;
 }
 
+static void edzet_ensure_cg_initialized(void) {
+    // Headless Go child binaries (edzet-core under Electron) do not bootstrap
+    // NSApplication, so CoreGraphics/SkyLight remains uninitialized until a CG
+    // display call runs. Calling CGMainDisplayID() once ensures CGS_REQUIRE_INIT
+    // succeeds before ScreenCaptureKit constructs SCContentFilter or SCStream
+    // (critical when Electron supplies targetScaleFactor > 0 and skips
+    // edzet_display_scale_for_rect).
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        (void)CGMainDisplayID();
+    });
+}
+
 static int edzet_is_adhoc_signed(void) {
     SecCodeRef selfCode = NULL;
     OSStatus status = SecCodeCopySelf(kSecCSDefaultFlags, &selfCode);
@@ -103,6 +116,8 @@ void edzet_recorder_check_permissions(EdzetRecorderPermissions *out) {
     if (!out) return;
     memset(out, 0, sizeof(*out));
     @autoreleasepool {
+        @try {
+        edzet_ensure_cg_initialized();
         int isAdHoc = edzet_is_adhoc_signed();
         out->isAdHocSigned = isAdHoc;
 
@@ -168,11 +183,19 @@ void edzet_recorder_check_permissions(EdzetRecorderPermissions *out) {
                 strlcpy(out->hint, "Screen Recording permission could not be verified.", sizeof(out->hint));
             }
         }
+        } @catch (NSException *ex) {
+            out->granted = 0;
+            strlcpy(out->screenRecording, "denied", sizeof(out->screenRecording));
+            NSString *reason = ex.reason ?: @"Unexpected macOS error checking permissions.";
+            strlcpy(out->hint, [reason UTF8String], sizeof(out->hint));
+        }
     }
 }
 
 int edzet_recorder_open_screen_recording_settings(void) {
     @autoreleasepool {
+        @try {
+        edzet_ensure_cg_initialized();
         // Trigger macOS TCC registration first so Edzet automatically appears in
         // System Settings > Privacy & Security > Screen & System Audio Recording
         // (and shows macOS's native consent prompt) without manual "+" browsing.
@@ -200,6 +223,10 @@ int edzet_recorder_open_screen_recording_settings(void) {
         NSURL *url = [NSURL URLWithString:@"x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"];
         BOOL ok = url ? [[NSWorkspace sharedWorkspace] openURL:url] : NO;
         return ok ? 0 : -1;
+        } @catch (NSException *ex) {
+            (void)ex;
+            return -1;
+        }
     }
 }
 
@@ -379,23 +406,33 @@ static CMSampleBufferRef edzet_copy_sample_buffer_with_offset(CMSampleBufferRef 
 }
 
 - (BOOL)startWithError:(NSError **)errorOut {
+    edzet_ensure_cg_initialized();
     if (!CGPreflightScreenCaptureAccess()) {
         CGRequestScreenCaptureAccess();
     }
     if (self.microphone) {
         AVAuthorizationStatus micStatus = [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio];
         if (micStatus == AVAuthorizationStatusNotDetermined) {
-            dispatch_semaphore_t micSem = dispatch_semaphore_create(0);
-            [AVCaptureDevice requestAccessForMediaType:AVMediaTypeAudio completionHandler:^(BOOL granted) {
-                (void)granted;
-                dispatch_semaphore_signal(micSem);
-            }];
-            dispatch_semaphore_wait(micSem, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(30 * NSEC_PER_SEC)));
-            micStatus = [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio];
+            // Only prompt directly from this process when its main bundle embeds
+            // NSMicrophoneUsageDescription. Under Electron, edzet-core is a headless
+            // child Mach-O without an embedded Info.plist, and the signed parent
+            // Edzet Electron.app prompts microphone TCC before StartRecording runs;
+            // calling requestAccessForMediaType: without a usage description can
+            // trigger a macOS TCC SIGABRT.
+            id micUsageDesc = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"NSMicrophoneUsageDescription"];
+            if (micUsageDesc != nil) {
+                dispatch_semaphore_t micSem = dispatch_semaphore_create(0);
+                [AVCaptureDevice requestAccessForMediaType:AVMediaTypeAudio completionHandler:^(BOOL granted) {
+                    (void)granted;
+                    dispatch_semaphore_signal(micSem);
+                }];
+                dispatch_semaphore_wait(micSem, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(30 * NSEC_PER_SEC)));
+                micStatus = [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio];
+            }
         }
         if (micStatus != AVAuthorizationStatusAuthorized) {
             self.microphone = NO;
-            [self appendWarning:@"Microphone permission was denied. Enable Edzet in System Settings → Privacy & Security → Microphone."];
+            [self appendWarning:@"Microphone permission was not granted. Enable Edzet in System Settings → Privacy & Security → Microphone."];
         }
     }
 
@@ -979,26 +1016,32 @@ void *edzet_recorder_start_capture(const EdzetCaptureConfig *cfg, char **errOut)
         return NULL;
     }
     @autoreleasepool {
-        EdzetCaptureController *ctrl = [[EdzetCaptureController alloc] init];
-        ctrl.sessionID = cfg->sessionID;
-        ctrl.outputMovPath = [NSString stringWithUTF8String:cfg->outputMovPath];
-        ctrl.framesIdxPath = cfg->framesIdxPath ? [NSString stringWithUTF8String:cfg->framesIdxPath] : @"";
-        ctrl.fps = cfg->fps > 0 ? cfg->fps : 60;
-        ctrl.codec = cfg->codec ? [NSString stringWithUTF8String:cfg->codec] : @"h264";
-        ctrl.desktopAudio = cfg->desktopAudio != 0;
-        ctrl.desktopAudioScope = cfg->desktopAudioScope ? [NSString stringWithUTF8String:cfg->desktopAudioScope] : @"edzet";
-        ctrl.microphone = cfg->microphone != 0;
-        ctrl.windowHandle = cfg->windowHandle;
-        ctrl.targetWindowID = cfg->targetWindowID;
-        ctrl.targetPID = cfg->targetPID;
-        ctrl.targetScaleFactor = cfg->targetScaleFactor;
+        @try {
+            EdzetCaptureController *ctrl = [[EdzetCaptureController alloc] init];
+            ctrl.sessionID = cfg->sessionID;
+            ctrl.outputMovPath = [NSString stringWithUTF8String:cfg->outputMovPath];
+            ctrl.framesIdxPath = cfg->framesIdxPath ? [NSString stringWithUTF8String:cfg->framesIdxPath] : @"";
+            ctrl.fps = cfg->fps > 0 ? cfg->fps : 60;
+            ctrl.codec = cfg->codec ? [NSString stringWithUTF8String:cfg->codec] : @"h264";
+            ctrl.desktopAudio = cfg->desktopAudio != 0;
+            ctrl.desktopAudioScope = cfg->desktopAudioScope ? [NSString stringWithUTF8String:cfg->desktopAudioScope] : @"edzet";
+            ctrl.microphone = cfg->microphone != 0;
+            ctrl.windowHandle = cfg->windowHandle;
+            ctrl.targetWindowID = cfg->targetWindowID;
+            ctrl.targetPID = cfg->targetPID;
+            ctrl.targetScaleFactor = cfg->targetScaleFactor;
 
-        NSError *err = nil;
-        if (![ctrl startWithError:&err]) {
-            edzet_set_err(errOut, err ? [err localizedDescription] : @"failed to start capture");
+            NSError *err = nil;
+            if (![ctrl startWithError:&err]) {
+                edzet_set_err(errOut, err ? [err localizedDescription] : @"failed to start capture");
+                return NULL;
+            }
+            return (void *)CFBridgingRetain(ctrl);
+        } @catch (NSException *ex) {
+            NSString *msg = [NSString stringWithFormat:@"Native capture failed (%@): %@", ex.name ?: @"NSException", ex.reason ?: @"unknown error"];
+            edzet_set_err(errOut, msg);
             return NULL;
         }
-        return (void *)CFBridgingRetain(ctrl);
     }
 }
 
@@ -1008,9 +1051,14 @@ int edzet_recorder_pause_capture(void *handle, char **errOut) {
         return -1;
     }
     @autoreleasepool {
-        EdzetCaptureController *ctrl = (__bridge EdzetCaptureController *)handle;
-        [ctrl pauseCapture];
-        return 0;
+        @try {
+            EdzetCaptureController *ctrl = (__bridge EdzetCaptureController *)handle;
+            [ctrl pauseCapture];
+            return 0;
+        } @catch (NSException *ex) {
+            edzet_set_err(errOut, ex.reason ?: @"pause failed");
+            return -1;
+        }
     }
 }
 
@@ -1020,9 +1068,14 @@ int edzet_recorder_resume_capture(void *handle, char **errOut) {
         return -1;
     }
     @autoreleasepool {
-        EdzetCaptureController *ctrl = (__bridge EdzetCaptureController *)handle;
-        [ctrl resumeCapture];
-        return 0;
+        @try {
+            EdzetCaptureController *ctrl = (__bridge EdzetCaptureController *)handle;
+            [ctrl resumeCapture];
+            return 0;
+        } @catch (NSException *ex) {
+            edzet_set_err(errOut, ex.reason ?: @"resume failed");
+            return -1;
+        }
     }
 }
 
@@ -1032,13 +1085,18 @@ int edzet_recorder_stop_capture(void *handle, EdzetCaptureStopResult *out, char 
         return -1;
     }
     @autoreleasepool {
-        EdzetCaptureController *ctrl = (__bridge EdzetCaptureController *)handle;
-        NSError *err = nil;
-        if (![ctrl stopWithResult:out error:&err]) {
-            edzet_set_err(errOut, err ? [err localizedDescription] : @"failed to stop capture");
+        @try {
+            EdzetCaptureController *ctrl = (__bridge EdzetCaptureController *)handle;
+            NSError *err = nil;
+            if (![ctrl stopWithResult:out error:&err]) {
+                edzet_set_err(errOut, err ? [err localizedDescription] : @"failed to stop capture");
+                return -1;
+            }
+            return 0;
+        } @catch (NSException *ex) {
+            edzet_set_err(errOut, ex.reason ?: @"stop failed");
             return -1;
         }
-        return 0;
     }
 }
 
@@ -1048,9 +1106,14 @@ int edzet_recorder_cancel_capture(void *handle, char **errOut) {
         return -1;
     }
     @autoreleasepool {
-        EdzetCaptureController *ctrl = (__bridge EdzetCaptureController *)handle;
-        [ctrl cancelCapture];
-        return 0;
+        @try {
+            EdzetCaptureController *ctrl = (__bridge EdzetCaptureController *)handle;
+            [ctrl cancelCapture];
+            return 0;
+        } @catch (NSException *ex) {
+            edzet_set_err(errOut, ex.reason ?: @"cancel failed");
+            return -1;
+        }
     }
 }
 
@@ -1193,11 +1256,10 @@ static void edzet_eval_camera(NSArray<NSDictionary *> *keyframes, double srcMs, 
     }
     if (zoom < 1.0) zoom = 1.0;
     if (zoom > 4.0) zoom = 4.0;
-    double half = 0.5 / zoom;
-    if (cx < half) cx = half;
-    if (cx > 1.0 - half) cx = 1.0 - half;
-    if (cy < half) cy = half;
-    if (cy > 1.0 - half) cy = 1.0 - half;
+    if (cx < 0.0) cx = 0.0;
+    if (cx > 1.0) cx = 1.0;
+    if (cy < 0.0) cy = 0.0;
+    if (cy > 1.0) cy = 1.0;
 
     *outZoom = zoom;
     *outCX = cx;
@@ -2038,5 +2100,31 @@ int edzet_recorder_test_inspect_mp4(
         }
         if (outVideoFrames) *outVideoFrames = count;
         return 0;
+    }
+}
+
+uint32_t edzet_recorder_test_first_shareable_window_id(void) {
+    @autoreleasepool {
+        if (!CGPreflightScreenCaptureAccess()) {
+            return 0;
+        }
+        edzet_ensure_cg_initialized();
+        __block uint32_t found = 0;
+        dispatch_semaphore_t sem = dispatch_semaphore_create(0);
+        [SCShareableContent getShareableContentExcludingDesktopWindows:YES
+                                                   onScreenWindowsOnly:YES
+                                                     completionHandler:^(SCShareableContent *content, NSError *error) {
+            if (content && !error) {
+                for (SCWindow *w in content.windows) {
+                    if (w.isOnScreen && w.windowLayer == 0 && w.frame.size.width >= 100 && w.frame.size.height >= 100) {
+                        found = (uint32_t)w.windowID;
+                        break;
+                    }
+                }
+            }
+            dispatch_semaphore_signal(sem);
+        }];
+        dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3 * NSEC_PER_SEC)));
+        return found;
     }
 }

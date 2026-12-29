@@ -2,6 +2,8 @@
 # Exercise the real Makefile, Electron bundling, signing, and atomic swap without touching the local app.
 set -eu
 
+export EDZET_CODESIGN_IDENTITY=-
+
 root=$(cd "$(dirname "$0")/../.." && pwd)
 stage=$(mktemp -d "${TMPDIR:-/tmp}/edzet-build-test.XXXXXX")
 trap 'rm -rf "$stage"' EXIT
