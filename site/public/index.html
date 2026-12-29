@@ -122,12 +122,18 @@
       <div class="demo-base">
         <div class="wrap demo-wrap">
           <div class="project">
-            <div class="studio" role="group" aria-label="Edzet Studio demo · Q4 Launch Review">
-              <img src="/img/ui/hero-studio.png" width="2840" height="1680"
-                   alt="The bilingual Q4 Operations Brief between Projects with live Usage and Chat with a model picker and microphone">
+            <div class="studio">
+              <video id="studio-demo" width="1600" height="900" autoplay muted loop playsinline preload="metadata"
+                     poster="/img/ui/hero-studio-poster.webp" data-src="/video/hero-demo.mp4"
+                     aria-label="Edzet demo showing parallel research, a canvas of sources, a Dhivehi report, a spreadsheet, slides and a poster."></video>
             </div>
           </div>
-          <button class="studio-playback" type="button" hidden></button>
+          <button class="studio-playback" type="button" aria-controls="studio-demo" hidden>
+            <svg aria-hidden="true" width="14" height="14" viewBox="0 0 14 14" fill="currentColor">
+              <path d="M3 1 13 7 3 13Z"/>
+            </svg>
+            <span>Play demo</span>
+          </button>
         </div>
       </div>
     </section>
