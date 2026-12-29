@@ -99,10 +99,10 @@
     })
   }
 
-  function aspect(value: CanvasSpec['aspectRatio']) {
+  function framing(value: CanvasSpec['aspectRatio'], mode?: CanvasSpec['verticalFraming']) {
     if (!draft) return
     draft.canvas.aspectRatio = value
-    draft.canvas.verticalFraming ??= 'auto-follow'
+    draft.canvas.verticalFraming = mode ?? draft.canvas.verticalFraming ?? 'auto-follow'
     changed()
     if (value === '9:16' && draft.canvas.verticalFraming === 'auto-follow' && (draft.camera?.length ?? 0) <= 1) camera()
   }
@@ -216,14 +216,14 @@
             <strong>Frame &amp; Aspect</strong>
             <div class="choices">
               {#each ['16:9','9:16','1:1','4:3'] as ratio}
-                <button aria-pressed={canvas.aspectRatio === ratio} onclick={() => aspect(ratio as CanvasSpec['aspectRatio'])}>{ratio}</button>
+                <button aria-pressed={canvas.aspectRatio === ratio} onclick={() => framing(ratio as CanvasSpec['aspectRatio'])}>{ratio}</button>
               {/each}
             </div>
             {#if canvas.aspectRatio === '9:16'}
               <div class="choices" role="group" aria-label="Vertical framing">
                 <button aria-pressed={canvas.verticalFraming === 'auto-follow'}
-                  onclick={() => { canvas.verticalFraming = 'auto-follow'; changed(); if (!draft!.camera || draft!.camera.length <= 1) camera() }}>Auto-Follow</button>
-                <button aria-pressed={canvas.verticalFraming === 'fit'} onclick={() => { canvas.verticalFraming = 'fit'; changed() }}>Fit</button>
+                  onclick={() => framing('9:16', 'auto-follow')}>Auto-Follow</button>
+                <button aria-pressed={canvas.verticalFraming === 'fit'} onclick={() => framing('9:16', 'fit')}>Fit</button>
               </div>
               <button class="sm" disabled={canvas.verticalFraming === 'fit'} onclick={camera}><RefreshCw size={13}/>Regenerate Camera</button>
             {/if}

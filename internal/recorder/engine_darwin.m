@@ -1129,11 +1129,10 @@ static void edzet_eval_camera(NSArray<NSDictionary *> *keyframes, double srcMs, 
     }
     if (zoom < 1.0) zoom = 1.0;
     if (zoom > 4.0) zoom = 4.0;
-    double half = 0.5 / zoom;
-    if (cx < half) cx = half;
-    if (cx > 1.0 - half) cx = 1.0 - half;
-    if (cy < half) cy = half;
-    if (cy > 1.0 - half) cy = 1.0 - half;
+    if (cx < 0.0) cx = 0.0;
+    if (cx > 1.0) cx = 1.0;
+    if (cy < 0.0) cy = 0.0;
+    if (cy > 1.0) cy = 1.0;
 
     *outZoom = zoom;
     *outCX = cx;

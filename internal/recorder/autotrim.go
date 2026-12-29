@@ -143,6 +143,9 @@ func AutoTrim(meta TakeMeta, markers []Marker, current CutsSpec, opts AutoTrimOp
 
 	prevT := int64(0)
 	for _, m := range sorted {
+		if m.Type == "cursor" {
+			continue
+		}
 		t := clampInt64(m.TMs, 0, dur)
 		gap := t - prevT
 		if gap > cutIdleMs {

@@ -11,7 +11,8 @@
   let preset = $state('balanced')
   const index = $derived(segments.findIndex(s => time >= s.srcStartMs && time < s.srcEndMs))
   const selected = $derived(segments[index])
-  const canSplit = $derived(selected && time > selected.srcStartMs)
+  const splitMs = $derived(Math.round(time))
+  const canSplit = $derived(selected && splitMs > selected.srcStartMs && splitMs < selected.srcEndMs)
   const actions = [1, 0, 2, 4, 6, 8, 10]
   const action = (s: CutSegment) => s.action === 'cut' ? 0 : s.action === 'keep' ? 1 : s.speed
   const label = (speed: number) => speed === 1 ? 'Keep' : speed === 0 ? 'Cut' : speed + '×'
@@ -26,7 +27,7 @@
   function split() {
     if (!canSplit) return
     const next = segments.slice()
-    next.splice(index, 1, { ...selected, srcEndMs: time }, { ...selected, id: crypto.randomUUID(), srcStartMs: time })
+    next.splice(index, 1, { ...selected, srcEndMs: splitMs }, { ...selected, id: crypto.randomUUID(), srcStartMs: splitMs })
     edit(next)
   }
   function shortcut(e: KeyboardEvent) {
@@ -42,6 +43,7 @@
     const open = new Map<string, { marker: Marker; end: number }[]>()
     const rail: { marker: Marker; end: number }[] = []
     for (const marker of markers ?? []) {
+      if (marker.type === 'cursor') continue
       const kind = marker.type.replace(/_(start|end)$/, '')
       const key = [kind, marker.runId, marker.tool].join('/')
       const entry = { marker, end: marker.tMs }

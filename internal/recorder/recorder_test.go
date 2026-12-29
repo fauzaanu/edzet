@@ -138,19 +138,23 @@ func TestEDLValidationCompilationAndEvalCamera(t *testing.T) {
 		t.Fatalf("unexpected crossfades: %+v", edl.Segments)
 	}
 
-	// EvalCamera ease-in-out and edge clamping.
+	// EvalCamera ease-in-out and [0, 1] coordinate clamping.
 	kfs := []CameraKeyframe{
 		{SrcTimeMs: 0, Zoom: 1.0, CX: 0.5, CY: 0.5, EaseMs: 500},
 		{SrcTimeMs: 1000, Zoom: 2.0, CX: 0.99, CY: 0.01, EaseMs: 500},
+		{SrcTimeMs: 2000, Zoom: 1.0, CX: 1.5, CY: -0.2, EaseMs: 0},
 	}
 	zMid, cxMid, _ := EvalCamera(kfs, 1250)
 	if math.Abs(zMid-1.5) > 0.05 || cxMid <= 0.5 {
 		t.Fatalf("unexpected midpoint camera: zoom=%v cx=%v", zMid, cxMid)
 	}
 	zEnd, cxEnd, cyEnd := EvalCamera(kfs, 1600)
-	// At zoom=2.0, half=0.25 so cx clamped to 0.75, cy clamped to 0.25.
-	if math.Abs(zEnd-2.0) > 1e-6 || math.Abs(cxEnd-0.75) > 1e-6 || math.Abs(cyEnd-0.25) > 1e-6 {
-		t.Fatalf("expected clamped camera (2.0, 0.75, 0.25), got (%v, %v, %v)", zEnd, cxEnd, cyEnd)
+	if math.Abs(zEnd-2.0) > 1e-6 || math.Abs(cxEnd-0.99) > 1e-6 || math.Abs(cyEnd-0.01) > 1e-6 {
+		t.Fatalf("expected camera (2.0, 0.99, 0.01), got (%v, %v, %v)", zEnd, cxEnd, cyEnd)
+	}
+	zClamped, cxClamped, cyClamped := EvalCamera(kfs, 2100)
+	if math.Abs(zClamped-1.0) > 1e-6 || math.Abs(cxClamped-1.0) > 1e-6 || math.Abs(cyClamped-0.0) > 1e-6 {
+		t.Fatalf("expected [0,1] clamped camera (1.0, 1.0, 0.0), got (%v, %v, %v)", zClamped, cxClamped, cyClamped)
 	}
 }
 
@@ -197,15 +201,14 @@ func TestAutoTrimAndCameraHysteresis(t *testing.T) {
 		t.Fatalf("missing expected autotrim segments: %+v", trimmed.Segments)
 	}
 
-	// Verify 9:16 camera dwell hysteresis (>= 2000 ms between pan transitions; 15500 click suppressed).
-	for i := 2; i < len(trimmed.Camera); i++ {
-		if trimmed.Camera[i].SrcTimeMs-trimmed.Camera[i-1].SrcTimeMs < 2000 {
-			t.Fatalf("camera violated 2000ms dwell hysteresis: %+v", trimmed.Camera)
+	// Verify 9:16 camera minimum spacing (>= 160 ms) and continuous ease capping.
+	for i := 1; i < len(trimmed.Camera); i++ {
+		gap := trimmed.Camera[i].SrcTimeMs - trimmed.Camera[i-1].SrcTimeMs
+		if gap < cameraMinSpacingMs {
+			t.Fatalf("camera violated %dms minimum spacing: %+v", cameraMinSpacingMs, trimmed.Camera)
 		}
-	}
-	for _, kf := range trimmed.Camera {
-		if kf.SrcTimeMs == 15500 {
-			t.Fatalf("expected 15500ms marker to be suppressed by 2000ms dwell hysteresis: %+v", trimmed.Camera)
+		if trimmed.Camera[i-1].EaseMs > gap {
+			t.Fatalf("camera easeMs (%d) exceeded gap (%d): %+v", trimmed.Camera[i-1].EaseMs, gap, trimmed.Camera)
 		}
 	}
 
@@ -213,6 +216,120 @@ func TestAutoTrimAndCameraHysteresis(t *testing.T) {
 	fitCam := GenerateCamera(meta, markers, Aspect9x16, FramingFit)
 	if len(fitCam) != 1 || fitCam[0].Zoom != 1.0 {
 		t.Fatalf("expected single full-frame keyframe for fit mode, got %+v", fitCam)
+	}
+}
+
+func ptrFloat(v float64) *float64 { return &v }
+
+func TestCameraCursorAutoFollowPanAndClickPunchIn(t *testing.T) {
+	meta := TakeMeta{
+		TakeID:          "rec_20261230_010000_pan",
+		DurationMediaMs: 8000,
+		Capture:         CaptureMeta{Width: 1920, Height: 1080, FPS: 60},
+	}
+
+	// Continuous cursor sweep from x=0.08 -> 0.50 -> 0.92, with a click punch-in at 2000ms
+	// and continued cursor movement past the 1600ms punch hold.
+	markers := []Marker{
+		{Seq: 1, TMs: 100, Type: "cursor", X: ptrFloat(0.08), Y: ptrFloat(0.50)},
+		{Seq: 2, TMs: 300, Type: "cursor", X: ptrFloat(0.08), Y: ptrFloat(0.50)},
+		{Seq: 3, TMs: 600, Type: "cursor", X: ptrFloat(0.25), Y: ptrFloat(0.50)},
+		{Seq: 4, TMs: 900, Type: "cursor", X: ptrFloat(0.40), Y: ptrFloat(0.50)},
+		{Seq: 5, TMs: 1200, Type: "cursor", X: ptrFloat(0.50), Y: ptrFloat(0.50)},
+		{Seq: 6, TMs: 1500, Type: "cursor", X: ptrFloat(0.50), Y: ptrFloat(0.50)},
+		{Seq: 7, TMs: 2000, Type: "click", X: ptrFloat(0.50), Y: ptrFloat(0.50)},
+		{Seq: 8, TMs: 3800, Type: "cursor", X: ptrFloat(0.75), Y: ptrFloat(0.50)},
+		{Seq: 9, TMs: 4100, Type: "cursor", X: ptrFloat(0.88), Y: ptrFloat(0.50)},
+		{Seq: 10, TMs: 4400, Type: "cursor", X: ptrFloat(0.92), Y: ptrFloat(0.50)},
+		{Seq: 11, TMs: 4700, Type: "cursor", X: ptrFloat(0.92), Y: ptrFloat(0.50)},
+		{Seq: 12, TMs: 5000, Type: "cursor", X: ptrFloat(0.92), Y: ptrFloat(0.50)},
+	}
+
+	kfs := GenerateCamera(meta, markers, Aspect9x16, FramingAutoFollow)
+	if len(kfs) < 4 {
+		t.Fatalf("expected smooth multi-keyframe camera path, got %d keyframes: %+v", len(kfs), kfs)
+	}
+
+	// Anchored at t=0 near the left edge (~0.15-0.17) with base zoom ~1.05.
+	if kfs[0].SrcTimeMs != 0 || math.Abs(kfs[0].Zoom-1.05) > 0.01 || kfs[0].CX > 0.18 {
+		t.Fatalf("expected t=0 anchored near left edge at zoom 1.05, got %+v", kfs[0])
+	}
+
+	// Verify punch-in on click (~1.28) and ease back to ~1.05 afterwards,
+	// and final keyframe reaches right edge (~0.83-0.86).
+	sawPunch := false
+	for _, kf := range kfs {
+		if kf.SrcTimeMs == 2000 && math.Abs(kf.Zoom-1.28) < 0.01 {
+			sawPunch = true
+		}
+	}
+	if !sawPunch {
+		t.Fatalf("expected click punch-in to zoom ~1.28 at 2000ms, got %+v", kfs)
+	}
+
+	last := kfs[len(kfs)-1]
+	if math.Abs(last.Zoom-1.05) > 0.01 || last.CX < 0.80 {
+		t.Fatalf("expected final keyframe near right edge (>=0.80) at zoom ~1.05, got %+v", last)
+	}
+}
+
+func TestCameraClickPrefersExactXYOverRect(t *testing.T) {
+	meta := TakeMeta{
+		TakeID:          "rec_20261230_010000_xy",
+		DurationMediaMs: 5000,
+		Capture:         CaptureMeta{Width: 1920, Height: 1080, FPS: 60},
+	}
+
+	// Click has BOTH a giant Rect (center 0.5, 0.5) and exact X=0.84, Y=0.35.
+	markers := []Marker{
+		{
+			Seq:  1,
+			TMs:  500,
+			Type: "click",
+			Zone: "workspace",
+			Rect: []float64{0.0, 0.0, 1.0, 1.0},
+			X:    ptrFloat(0.84),
+			Y:    ptrFloat(0.35),
+		},
+	}
+
+	kfs := GenerateCamera(meta, markers, Aspect9x16, FramingAutoFollow)
+	if len(kfs) == 0 {
+		t.Fatal("expected non-empty keyframes")
+	}
+	// Should anchor and follow X=0.84 (well to the right of 0.50).
+	if kfs[0].CX < 0.75 {
+		t.Fatalf("expected click with X=0.84 and giant Rect to follow X, got CX=%v (kfs=%+v)", kfs[0].CX, kfs)
+	}
+}
+
+func TestAutoTrimIgnoresCursorMarkersForIdle(t *testing.T) {
+	meta := TakeMeta{
+		TakeID:          "rec_20261230_010000_idle_cursor",
+		DurationMediaMs: 10000,
+	}
+	// Only cursor markers between 1000ms and 8000ms (7000ms idle span).
+	markers := []Marker{
+		{Seq: 1, TMs: 1000, Type: "click", X: ptrFloat(0.2), Y: ptrFloat(0.5)},
+		{Seq: 2, TMs: 2500, Type: "cursor", X: ptrFloat(0.3), Y: ptrFloat(0.5)},
+		{Seq: 3, TMs: 4000, Type: "cursor", X: ptrFloat(0.4), Y: ptrFloat(0.5)},
+		{Seq: 4, TMs: 5500, Type: "cursor", X: ptrFloat(0.5), Y: ptrFloat(0.5)},
+		{Seq: 5, TMs: 7000, Type: "cursor", X: ptrFloat(0.6), Y: ptrFloat(0.5)},
+		{Seq: 6, TMs: 8000, Type: "click", X: ptrFloat(0.7), Y: ptrFloat(0.5)},
+	}
+
+	base := DefaultCutsSpec(meta.TakeID, meta.DurationMediaMs)
+	trimmed := AutoTrim(meta, markers, base, AutoTrimOptions{Preset: "balanced"})
+
+	hasIdleCut := false
+	for _, seg := range trimmed.Segments {
+		if seg.Action == ActionCut && seg.Reason == "idle" && seg.SrcStartMs >= 1000 && seg.SrcEndMs <= 8000 {
+			hasIdleCut = true
+			break
+		}
+	}
+	if !hasIdleCut {
+		t.Fatalf("expected AutoTrim to cut idle span despite cursor markers, got segments: %+v", trimmed.Segments)
 	}
 }
 
