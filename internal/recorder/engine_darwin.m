@@ -129,15 +129,9 @@ void edzet_recorder_check_permissions(EdzetRecorderPermissions *out) {
         if (!preflight) {
             out->granted = 0;
             strlcpy(out->screenRecording, "denied", sizeof(out->screenRecording));
-            if (isAdHoc) {
-                strlcpy(out->hint,
-                        "Enable Screen Recording for Edzet in System Settings. Because this build is ad-hoc signed, you may need to remove and re-add Edzet after rebuilding.",
-                        sizeof(out->hint));
-            } else {
-                strlcpy(out->hint,
-                        "Enable Screen Recording for Edzet in System Settings > Privacy & Security > Screen & System Audio Recording.",
-                        sizeof(out->hint));
-            }
+            strlcpy(out->hint,
+                    "Click Allow Screen Recording to register Edzet in System Settings, then turn the Edzet switch on.",
+                    sizeof(out->hint));
             return;
         }
 
@@ -179,9 +173,39 @@ void edzet_recorder_check_permissions(EdzetRecorderPermissions *out) {
 
 int edzet_recorder_open_screen_recording_settings(void) {
     @autoreleasepool {
-        NSURL *url = [NSURL URLWithString:@"x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"];
-        if (!url) return -1;
-        BOOL ok = [[NSWorkspace sharedWorkspace] openURL:url];
+        // Trigger macOS TCC registration first so Edzet automatically appears in
+        // System Settings > Privacy & Security > Screen & System Audio Recording
+        // (and shows macOS's native consent prompt) without manual "+" browsing.
+        BOOL granted = CGPreflightScreenCaptureAccess();
+        if (!granted) {
+            granted = CGRequestScreenCaptureAccess();
+            if (!granted) {
+                dispatch_semaphore_t sem = dispatch_semaphore_create(0);
+                [SCShareableContent getShareableContentExcludingDesktopWindows:NO
+                                                           onScreenWindowsOnly:YES
+                                                             completionHandler:^(SCShareableContent *content, NSError *error) {
+                    (void)content;
+                    (void)error;
+                    dispatch_semaphore_signal(sem);
+                }];
+                dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(400 * NSEC_PER_MSEC)));
+            }
+        }
+        if (granted) {
+            return 0;
+        }
+        __block BOOL ok = NO;
+        void (^openPane)(void) = ^{
+            NSURL *url = [NSURL URLWithString:@"x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"];
+            if (url) {
+                ok = [[NSWorkspace sharedWorkspace] openURL:url];
+            }
+        };
+        if ([NSThread isMainThread]) {
+            openPane();
+        } else {
+            dispatch_sync(dispatch_get_main_queue(), openPane);
+        }
         return ok ? 0 : -1;
     }
 }
@@ -300,6 +324,21 @@ static CMSampleBufferRef edzet_copy_sample_buffer_with_offset(CMSampleBufferRef 
 }
 
 - (BOOL)startWithError:(NSError **)errorOut {
+    if (!CGPreflightScreenCaptureAccess()) {
+        CGRequestScreenCaptureAccess();
+    }
+    if (self.microphone) {
+        AVAuthorizationStatus micStatus = [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio];
+        if (micStatus == AVAuthorizationStatusNotDetermined) {
+            dispatch_semaphore_t micSem = dispatch_semaphore_create(0);
+            [AVCaptureDevice requestAccessForMediaType:AVMediaTypeAudio completionHandler:^(BOOL granted) {
+                (void)granted;
+                dispatch_semaphore_signal(micSem);
+            }];
+            dispatch_semaphore_wait(micSem, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(30 * NSEC_PER_SEC)));
+        }
+    }
+
     __block SCShareableContent *shareable = nil;
     __block NSError *contentErr = nil;
     dispatch_semaphore_t sem = dispatch_semaphore_create(0);

@@ -46,10 +46,10 @@
         {#if permission && !permission.granted}
           <div class="permission" role="status">
             <strong>Allow Screen Recording for Edzet</strong>
-            {#if permission.isAdHocSigned}
-              <p>{permission.hint || 'This build is ad-hoc signed. You may need to grant access again after an update.'}</p>
+            {#if permission.hint}
+              <p>{permission.hint}</p>
             {/if}
-            <button type="button" class="sm" onclick={() => void store.openPermissionsSettings()}>Open System Settings</button>
+            <button type="button" class="sm" onclick={async () => { await store.openPermissionsSettings(); await store.refreshPermissions() }}>Allow Screen Recording</button>
           </div>
         {/if}
         <div class="row">
