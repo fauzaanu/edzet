@@ -34,7 +34,8 @@ if ! file "$app/Contents/Resources/AppIcon.icns" | grep -q 'Mac OS X icon'; then
     echo "build/macos/AppIcon.icns is not a valid icon file." >&2
     exit 1
 fi
-codesign --force --sign - "$app"
+CODESIGN_ID="${EDZET_CODESIGN_IDENTITY:--}"
+codesign --force --sign "$CODESIGN_ID" "$app"
 codesign --verify --strict "$app"
 
 if [ "$dmg" = yes ]; then

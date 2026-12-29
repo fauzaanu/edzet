@@ -33,6 +33,7 @@ import (
 	"edzet/internal/mcp"
 	"edzet/internal/model"
 	"edzet/internal/plugins"
+	"edzet/internal/recorder"
 	"edzet/internal/remote"
 	"edzet/internal/skills"
 	"edzet/internal/store"
@@ -98,6 +99,8 @@ func init() {
 	application.RegisterEvent[desktop.BrowserFindResult](desktop.BrowserFindResultEvent)
 	application.RegisterEvent[desktop.BrowserSettings](desktop.BrowserSettingsEvent)
 	application.RegisterEvent[desktop.MailMergeProgress](desktop.MailMergeProgressEvent)
+	application.RegisterEvent[recorder.RecorderState](recorder.EventState)
+	application.RegisterEvent[recorder.ExportProgressEvent](recorder.EventExportProgress)
 }
 
 // providerHost lets the AI runner call the plugin providers in the webview.
@@ -181,12 +184,22 @@ func runDesktop() error {
 	var window *application.WebviewWindow
 	var browserManager *browser.Manager
 	var browserService *desktop.BrowserService
+	var recorderManager *recorder.Manager
+	var recorderTray *recorderTrayController
 	domain := app.NewWorkspace(workspace, app.EventPublisher(func(event app.WorkspaceChangedEvent) {
 		if phone != nil {
 			if event.Operation == "open_folder" || event.Operation == "remove_folder_card" || event.Operation == "update_project" {
 				phone.FolderOpened(context.Background())
 			}
 			phone.NotifyWorkspaceChanged(event)
+		}
+		if recorderManager != nil && recorderManager.IsRecording() {
+			recorderManager.RecordGoMarker(recorder.MarkerInput{
+				Src:   "go",
+				Type:  "view_switch",
+				Zone:  "workspace",
+				Label: event.Operation,
+			})
 		}
 		if desktopApp != nil {
 			desktopApp.Event.Emit(app.WorkspaceChanged, event)
@@ -285,6 +298,19 @@ func runDesktop() error {
 		if phone != nil {
 			phone.NotifyFollow(event)
 		}
+		if recorderManager != nil && recorderManager.IsRecording() {
+			markerType := "tool_start"
+			if event.Status == "Done" || event.Status == "Failed" {
+				markerType = "tool_end"
+			}
+			recorderManager.RecordGoMarker(recorder.MarkerInput{
+				Src:   "go",
+				Type:  markerType,
+				Zone:  "workspace",
+				RunID: event.RunID,
+				Tool:  event.ToolName,
+			})
+		}
 		if desktopApp != nil {
 			desktopApp.Event.Emit(mcp.FollowEvent, event)
 		}
@@ -294,6 +320,9 @@ func runDesktop() error {
 	runner := ai.NewRunner(dir, loopback.Grant, func(event ai.Event) {
 		if phone != nil {
 			phone.NotifyRunEvent(event)
+		}
+		if recorderManager != nil {
+			tapAIRunMarker(recorderManager, event)
 		}
 		desktopApp.Event.Emit(ai.RunEvent, event)
 	}, workspace)
@@ -413,6 +442,14 @@ func runDesktop() error {
 			return uintptr(window.NativeWindow())
 		},
 		OnChanged: func(event browser.ChangedEvent) {
+			if recorderManager != nil && recorderManager.IsRecording() {
+				recorderManager.RecordGoMarker(recorder.MarkerInput{
+					Src:   "go",
+					Type:  "view_switch",
+					Zone:  "workspace",
+					Label: "browser:" + event.Operation,
+				})
+			}
 			if desktopApp != nil {
 				desktopApp.Event.Emit(browser.ChangedEventName, event)
 				desktop.EmitBrowserChangedEvents(browserService, event, func(name string, payload any) {
@@ -488,6 +525,28 @@ func runDesktop() error {
 			desktopApp.Event.Emit(name, payload)
 		}
 	})
+	recorderManager = recorder.NewManager(dir, nil, func(name string, payload any) {
+		if name == recorder.EventState {
+			if st, ok := payload.(recorder.RecorderState); ok && recorderTray != nil {
+				recorderTray.Sync(st)
+			}
+		}
+		if desktopApp != nil {
+			desktopApp.Event.Emit(name, payload)
+		}
+	})
+	recorderTray = newRecorderTrayController(recorderManager)
+	if err := recorderManager.StartMediaServer(); err != nil {
+		slog.Warn("recorder preview media server could not start", "error", err)
+	} else if mediaURL := recorderManager.MediaBaseURL(); mediaURL != "" {
+		pluginManager.Net().BlockLoopbackURL(mediaURL)
+		if browserManager != nil {
+			if err := browserManager.BlockLoopbackURL(mediaURL); err != nil {
+				slog.Warn("could not block recorder media origin in browser URL policy", "error", err)
+			}
+		}
+	}
+	loopback.SetRecorder(recorderManager)
 	// Native shells can terminate the process before Run returns. The shutdown hook
 	// releases the workspace on native quit, and the defer covers startup errors.
 	watchCtx, stopWatching := context.WithCancel(context.Background())
@@ -504,6 +563,12 @@ func runDesktop() error {
 		schedules.Wait()
 		if browserManager != nil {
 			_ = browserManager.Close()
+		}
+		if recorderTray != nil {
+			recorderTray.Destroy()
+		}
+		if recorderManager != nil {
+			_ = recorderManager.Close()
 		}
 		benchManager.Close()
 		_ = dhivehiMgr.Close()
@@ -547,6 +612,11 @@ func runDesktop() error {
 		return d.PromptForSingleSelection()
 	}
 	exportService := desktop.NewExportService(coreGate, exports, saveExport)
+	recorderService := desktop.NewRecorderService(coreGate, recorderManager, pluginManager, saveExport, func(st recorder.RecorderState) {
+		if recorderTray != nil {
+			recorderTray.Sync(st)
+		}
+	})
 	desktop.AttachExportWorkspace(exportService, domain)
 	desktop.AttachExportMailMerge(exportService, chooseDir, openDataFile, func(progress desktop.MailMergeProgress) {
 		if desktopApp != nil {
@@ -613,6 +683,7 @@ func runDesktop() error {
 			application.NewService(exportService),
 			application.NewService(presentationService),
 			application.NewService(browserService),
+			application.NewService(recorderService),
 		},
 		Assets: application.AssetOptions{
 			Handler: application.BundledAssetFileServer(frontend.Assets),
@@ -649,6 +720,13 @@ func runDesktop() error {
 	// One native window may redeem the core capability, once.
 	coreGate.ArmWindow()
 	window = desktopApp.Window.NewWithOptions(windowOptions)
+	recorderManager.SetWindowProvider(func() uintptr {
+		if window == nil {
+			return 0
+		}
+		return uintptr(window.NativeWindow())
+	})
+	recorderTray.Attach(desktopApp, window)
 	windowResponse := func(name string) func(func(any)) func() {
 		return func(receive func(any)) func() {
 			return desktopApp.Event.On(name, func(event *application.CustomEvent) {
@@ -673,6 +751,13 @@ func runDesktop() error {
 	window.RegisterHook(events.Common.WindowClosing, func(event *application.WindowEvent) {
 		if !canClose(false) {
 			event.Cancel()
+			return
+		}
+		if recorderManager != nil && recorderManager.IsRecording() {
+			_ = recorderManager.CancelRecording()
+		}
+		if recorderTray != nil {
+			recorderTray.Destroy()
 		}
 	})
 	phone.Restore(watchCtx)

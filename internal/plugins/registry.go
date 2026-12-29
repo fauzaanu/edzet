@@ -45,6 +45,10 @@ const HTMLDesign = "html-design"
 // declarative layouts, starter decks and the presentation-designer Agent Skill.
 const SlideDesign = "slide-design"
 
+// Recorder is the internal, off-by-default built-in plugin that owns Edzet's
+// macOS screen recorder, Studio workspace tab, and recorder MCP tools.
+const Recorder = "recorder"
+
 // enabledByDefault lists the built-in plugins that start enabled, both in a
 // new registry and in an existing one that has not seen them yet.
 var enabledByDefault = map[string]bool{
@@ -76,6 +80,7 @@ type Plugin struct {
 	Author          string             `json:"author"`
 	Icon            string             `json:"icon,omitempty"`
 	Kind            string             `json:"kind,omitempty"`
+	Internal        bool               `json:"internal,omitempty"`
 	Isolation       string             `json:"isolation,omitempty"`
 	Entry           string             `json:"entry"`
 	Styles          []string           `json:"styles"`
@@ -744,6 +749,7 @@ func (p *Plugin) apply(manifest Manifest) {
 	p.ID, p.Name, p.Version = manifest.ID, manifest.Name, manifest.Version
 	p.Description, p.Author, p.Entry = manifest.Description, manifest.Author, manifest.Entry
 	p.Icon, p.Kind, p.Isolation = manifest.Icon, manifest.Kind, manifest.Isolation
+	p.Internal = manifest.Internal && p.Source == SourceBundled
 	p.Styles, p.Permissions = manifest.Styles, manifest.Permissions
 	p.Dependencies = manifest.Dependencies
 	p.SettingsSchema = manifest.SettingsSchema
@@ -1371,6 +1377,9 @@ func (m *Manager) HTMLDesignEnabled() bool { return m.IsEnabled(HTMLDesign) }
 
 // BrowserEnabled reports whether the built-in Browser plugin is on.
 func (m *Manager) BrowserEnabled() bool { return m.IsEnabled(Browser) }
+
+// RecorderEnabled reports whether the internal built-in Screen Recorder plugin is on.
+func (m *Manager) RecorderEnabled() bool { return m.IsEnabled(Recorder) }
 
 // PinRef pins a GitHub plugin to a specific branch, tag, or commit. Passing an
 // empty ref unpins it.

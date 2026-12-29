@@ -2,6 +2,9 @@
   import { onDestroy, tick, untrack } from 'svelte'
   import { t } from '../i18n.svelte'
   import { ChevronsLeft, ChevronsRight, Ellipsis, FileDown, FileCog, Globe, History, Gauge, LayoutTemplate, Settings, Smartphone, SmartphoneNfc, WifiOff, PanelLeftOpen, PanelRightOpen, Puzzle, Redo2, RotateCcw, Undo2 } from '@lucide/svelte'
+  import { recorderFeature, RECORDER_COMMAND_EVENT } from '../recorder/feature.svelte'
+  import { recorderStore } from '../recorder/store.svelte'
+  import RecordPopover from '../recorder/RecordPopover.svelte'
   import { browserFeature } from '../browser/feature.svelte'
   import { browserStore } from '../stores/browser.svelte'
   import { canvasStatus } from '../canvas/canvasStatus.svelte'
@@ -30,7 +33,7 @@
   import type { ToolPanel } from '../popovers/MoreOptions.svelte'
 
   export type Panel = ToolPanel | 'mcp' | 'templates'
-  let { toolsExpanded = $bindable(false), toolWidth, toolsOpen = false, onopen, onphone, onreview, onmailmerge, active: textOpen, deck = false, sheet = false, canvas = false, design = false, page = '', studioView, studioViewTitle, ontoggleplugins, ontogglesettings, ontogglebenchmark, ontogglebrowser, onexported, oncanvasexport, oncanvasundo, oncanvasredo }: {
+  let { toolsExpanded = $bindable(false), toolWidth, toolsOpen = false, onopen, onphone, onreview, onmailmerge, active: textOpen, deck = false, sheet = false, canvas = false, design = false, page = '', studioView, studioViewTitle, ontoggleplugins, ontogglesettings, ontogglebenchmark, ontogglebrowser, onopenrecorder, onexported, oncanvasexport, oncanvasundo, oncanvasredo }: {
     toolsExpanded?: boolean
     toolWidth: number
     toolsOpen?: boolean
@@ -55,12 +58,23 @@
     ontoggleplugins: () => void
     ontogglesettings: () => void
     ontogglebenchmark: () => void
+    onopenrecorder?: () => void
     ontogglebrowser?: () => void
     onexported: (file: { path: string; filename: string }) => void
     oncanvasexport?: () => void
     oncanvasundo?: () => void
     oncanvasredo?: () => void
   } = $props()
+  $effect(() => {
+    if (recorderFeature.enabled) untrack(() => void recorderStore.init())
+    else untrack(() => recorderStore.dispose())
+  })
+
+  function openRecorder() {
+    if (onopenrecorder) onopenrecorder()
+    else window.dispatchEvent(new CustomEvent(RECORDER_COMMAND_EVENT, { detail: { action: 'open-studio' } }))
+  }
+
   // Document tools step aside while a studio view fills the canvas.
   const studioOpen = $derived(!!studioView)
   const active = $derived(textOpen && !studioOpen)
@@ -102,6 +116,19 @@
   let historyError = $state('')
   let moreError = $state('')
   let noticeTimer: ReturnType<typeof setTimeout>
+  let recordingError = $state('')
+
+  function reportRecordingError(message: string) {
+    recordingError = message
+    report(message, true)
+  }
+
+  $effect(() => {
+    if (recordingError && (recorderStore.starting || recorderStore.state.state !== 'idle' || !recorderFeature.enabled)) {
+      if (notice === recordingError) report('')
+      recordingError = ''
+    }
+  })
 
   function loadExportOptions() {
     exportError = ''
@@ -458,6 +485,9 @@
         </button>
       {/if}
       {#if !toolsOpen}{@render historyMenu(docked)}{/if}
+      {#if recorderFeature.enabled && recorderStore.state.state === 'idle' && !recorderStore.starting}
+        <RecordPopover onopenstudio={openRecorder} onerror={reportRecordingError} {docked} />
+      {/if}
       <UpdateButton {updates} />
     </div>
     <div class="masthead-group workspace-shortcuts">

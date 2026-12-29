@@ -37,6 +37,9 @@
   import Status from './lib/components/Status.svelte'
   import { loadTab, saveTab } from './lib/components/toolbarTabs'
   import { HTML_DESIGN_VIEW, type HostViewProps } from './lib/htmlDesign/feature.svelte'
+  import { RECORDER_COMMAND_EVENT, RECORDER_TAB_KEY, RECORDER_TAB_MODE, isRecorderTabKey, recorderFeature } from './lib/recorder/feature.svelte'
+  import { recorderStore } from './lib/recorder/store.svelte'
+  import { recordViewSwitch } from './lib/recorder/telemetry'
   import { BROWSER_COMMAND_EVENT, BROWSER_PLUGIN, BROWSER_TAB_KEY, BROWSER_TAB_MODE, browserFeature } from './lib/browser/feature.svelte'
   import { handleBrowserCommand, hasActiveAppOverlay, isBrowserPinShortcut, routeBrowserShortcut, type BrowserCommandDetail } from './lib/browser/host'
   import { browserStore } from './lib/stores/browser.svelte'
@@ -227,19 +230,23 @@
    * Host-mounted workspace tabs, by registry key: Edzet Svelte components that
    * render in place of a plugin's fallback workspace DOM container.
    */
+  const recorderStudioView = lazy(() => import('./lib/recorder/RecorderStudio.svelte'))
   const browserWorkspaceView = lazy(() => import('./lib/browser/BrowserWorkspace.svelte'))
   const browserSidePaneView = lazy(() => import('./lib/browser/BrowserSidePane.svelte'))
   const hostWorkspaceTabs: Record<string, Lazy<Component<{
     onswitchtosidepane?: () => void
   }>>> = {
+    [RECORDER_TAB_KEY]: recorderStudioView,
+    [RECORDER_TAB_MODE]: recorderStudioView,
     [BROWSER_TAB_KEY]: browserWorkspaceView,
     [BROWSER_TAB_MODE]: browserWorkspaceView,
   }
   const hostWorkspaceTab = $derived(
-    pluginTab && browserFeature.enabled && pluginTab.key in hostWorkspaceTabs ? pluginTab : undefined,
+    pluginTab && pluginTab.key in hostWorkspaceTabs &&
+      (isRecorderTabKey(pluginTab.key) ? recorderFeature.enabled : browserFeature.enabled) ? pluginTab : undefined,
   )
   const mastheadPage = $derived(
-    hostWorkspaceTab
+    isRecorderTabKey(hostWorkspaceTab?.key) ? 'Recorder' : hostWorkspaceTab
       ? (browserStore.activeFileTitle || pluginTab?.title || 'Browser')
       : (pluginTab?.title ?? ''),
   )
@@ -248,6 +255,39 @@
   )
 
   let triedBrowserOpen = $state('')
+
+  function openRecorderStudioTab() {
+    if (!recorderFeature.enabled) return
+    studioView = null
+    changeMode(RECORDER_TAB_MODE)
+  }
+
+  async function onRecorderCommand(event: Event) {
+    const detail = (event as CustomEvent<{ action: string; label?: string }>).detail
+    switch (detail?.action) {
+      case 'open-studio': openRecorderStudioTab(); break
+      case 'start-recording': await recorderStore.startRecording(); break
+      case 'stop-recording':
+        if (await recorderStore.stopRecording()) openRecorderStudioTab()
+        break
+      case 'drop-marker': await recorderStore.dropManualMarker(detail.label ?? ''); break
+    }
+  }
+
+  $effect(() => {
+    if (!recorderFeature.enabled) return
+    untrack(() => void recorderStore.init())
+    window.addEventListener(RECORDER_COMMAND_EVENT, onRecorderCommand)
+    return () => {
+      window.removeEventListener(RECORDER_COMMAND_EVENT, onRecorderCommand)
+      recorderStore.dispose()
+    }
+  })
+
+  $effect(() => {
+    const mode = workspaceMode.current
+    recordViewSwitch(studioView ?? mode)
+  })
 
   function openBrowserWorkspaceTab() {
     if (!browserFeature.enabled) return
@@ -361,7 +401,7 @@
   // the Browser workspace tab or cover it with a studio view.
   $effect(() => {
     if (!browserFeature.enabled) return
-    if ((!hostWorkspaceTab || studioView) && browserStore.surfaceMode === 'workspace') {
+    if (!browserWorkspace && browserStore.surfaceMode === 'workspace') {
       untrack(() => browserStore.setSurfaceMode(browserStore.sidePaneOpen ? 'side-pane' : 'hidden'))
     }
   })
@@ -1506,7 +1546,7 @@
     const target = event.target instanceof Element ? event.target : null
     const typing = !!target?.closest('input, textarea, select, [contenteditable=""], [contenteditable="true"]')
     const inDialog = !!target?.closest('dialog, [role="dialog"]')
-    const browserActive = Boolean((hostWorkspaceTab && !studioView) || target?.closest('[data-browser-surface]'))
+    const browserActive = Boolean(browserWorkspace || target?.closest('[data-browser-surface]'))
     const browserOverlayOpen = paletteOpen || Boolean(panel) || inDialog || browserStore.overlaySuppressed
     if (browserFeature.enabled && browserActive && !browserOverlayOpen && !studioView && isBrowserPinShortcut(event)) {
       if (routeBrowserShortcut(browserStore, event, {
@@ -1558,7 +1598,7 @@
       return
     }
     if (event.key.toLowerCase() === 's' && (event.metaKey || event.ctrlKey)) {
-      if (hostWorkspaceTab && !studioView && browserStore.activeFile) {
+      if (browserWorkspace && browserStore.activeFile) {
         event.preventDefault()
         void browserStore.saveActiveFileNow()
         return
@@ -1644,7 +1684,7 @@
         {#each workspaceItems as item (item.id)}
           {#if item.id === 'canvas'}
             <!-- Keep access to file tools when Projects is hidden. -->
-            <div class="canvas-column">
+            <div class="canvas-column" data-recorder-zone="workspace">
               {#if !layout.visible('files')}{@render workspaceTools()}{/if}
               <div class="canvas-stage" style:--overlay-chat-inset={overlayChatInset + 'px'}>
                 <WorkingAgentIndicator projectId={studio.projectId}
@@ -1879,7 +1919,7 @@
             </div>
           {:else}
             {@const pluginPanel = plugins.panels.find(panel => panel.dockId === item.id)}
-            <div class="dock-slot">
+            <div class="dock-slot" data-recorder-zone="sidebar">
               <DockPanel id={item.id} side={item.side} width={item.width} label={pluginPanel?.title}
                 heading={item.id === 'files' ? vaultHeading : undefined} ondrag={startDrag} ondragend={endDrag}>
                 {#if item.id === 'files'}
@@ -1903,7 +1943,7 @@
 
     <!-- One full-height right sidebar: Chat, or a right-side panel in its place at the same width.
          Chat stays mounted while collapsed or covered, keeping active turns and subscriptions alive. -->
-    <div class="chat-sidebar" class:open={layout.rightOpen} class:overlay={chatOverlay} bind:clientWidth={chatSidebarWidth} style:--rail-width={railWidth + 'px'}>
+    <div class="chat-sidebar" data-recorder-zone="chat" class:open={layout.rightOpen} class:overlay={chatOverlay} bind:clientWidth={chatSidebarWidth} style:--rail-width={railWidth + 'px'}>
       {#if rightPanel?.id === 'files'}{@render workspaceTools()}{/if}
       <BottomChat bind:this={chat} open={chatOpen} sidebarOpen={layout.rightOpen}
         canvasWidth={browserWorkspace ? BROWSER_COMFORT_MIN : undefined} reservedWidth={chatOverlay ? railWidth + rightToolWidth : dockWidth} overlay={chatOverlay}
@@ -1933,7 +1973,7 @@
   </div>
 
   {#snippet workspaceTools()}
-    <Masthead bind:toolsExpanded {toolWidth} onphone={openPhone} bind:this={masthead} {toolsOpen} {studioView} studioViewTitle={studioViewTitle(studioView)} ontoggleplugins={() => toggleStudio('plugins')}
+    <Masthead onopenrecorder={openRecorderStudioTab} bind:toolsExpanded {toolWidth} onphone={openPhone} bind:this={masthead} {toolsOpen} {studioView} studioViewTitle={studioViewTitle(studioView)} ontoggleplugins={() => toggleStudio('plugins')}
       ontogglesettings={toggleSettings}
       ontogglebenchmark={() => toggleStudio('benchmark')} ontogglebrowser={toggleBrowserSidePane}
       active={!!editor.draft && !isPresentation && !isSpreadsheet && !isDesign && !isCanvas && !pluginTab}

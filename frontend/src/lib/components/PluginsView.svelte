@@ -3,7 +3,7 @@
     BookOpen, Eye, EyeOff, FolderPlus, Globe, Icon, PenLine, Pin, Play, Puzzle, RefreshCw, Search, ShieldAlert, ShieldCheck, Sparkles, Trash2, Wrench,
     type LucideIconNode,
   } from '@lucide/svelte'
-  import { onDestroy, onMount, tick, type Snippet } from 'svelte'
+  import { onDestroy, onMount, tick, untrack, type Snippet } from 'svelte'
   import { focusUnlessInChat } from '../ai/chatFocus'
   import { errorMessage } from '../api/errors'
   import {
@@ -17,6 +17,7 @@
   import { resolvePluginIcon } from '../plugins/icons'
   import { plugins, type ToolTestResult } from '../plugins/runtime.svelte'
   import { BROWSER_PLUGIN, browserFeature } from '../browser/feature.svelte'
+  import { labs } from '../recorder/labs.svelte'
   import { layout } from '../stores/layout.svelte'
   import { studio } from '../stores/workspace.svelte'
   import Modal from './Modal.svelte'
@@ -48,7 +49,9 @@
   }
 
   const bundled = (plugin: PluginInfo) => plugin.source === SourceKind.SourceBundled
-  let tab = $state<Tab>(plugins.list.some(plugin => !bundled(plugin)) ? 'installed' : 'starters')
+  const internal = (plugin: PluginInfo) => (plugin as PluginInfo & { internal?: boolean }).internal === true
+  const visible = $derived(plugins.list.filter(plugin => !internal(plugin) || plugin.enabled || labs.showInternalPlugins))
+  let tab = $state<Tab>(untrack(() => visible.some(plugin => !bundled(plugin))) ? 'installed' : 'starters')
   let query = $state('')
   let repo = $state('')
   let ref = $state('')
@@ -104,8 +107,8 @@
 
   const needle = $derived(query.trim().toLowerCase())
   const matches = (...fields: string[]) => !needle || fields.some(field => field.toLowerCase().includes(needle))
-  const installed = $derived(plugins.list.filter(plugin => !bundled(plugin)))
-  const starters = $derived(plugins.list.filter(bundled))
+  const installed = $derived(visible.filter(plugin => !bundled(plugin)))
+  const starters = $derived(visible.filter(bundled))
   const shown = $derived((tab === 'starters' ? starters : installed)
     .filter(plugin => matches(plugin.name, plugin.id, plugin.description, plugin.author)))
   const tools = $derived(plugins.aiTools.filter(tool => matches(tool.name, tool.description, tool.pluginId, pluginName(tool.pluginId))))
@@ -342,7 +345,7 @@
 
   // ---- Themes, reload and review ----
 
-  const themePacks = $derived(plugins.list.filter(plugin => plugin.kind === 'theme'))
+  const themePacks = $derived(visible.filter(plugin => plugin.kind === 'theme'))
   const enabledThemes = $derived(plugins.themes())
 
   function fullReload() {
@@ -821,6 +824,7 @@
                   <div class="name">
                     <h2><bdi>{plugin.name}</bdi></h2>
                     {#if plugin.version}<span class="version" dir="ltr">{plugin.version}</span>{/if}
+                    {#if internal(plugin)}<span class="pill internal">Internal</span>{/if}
                     {#if plugin.pendingReview}<span class="state review">Needs review</span>{/if}
                     {#if plugin.vaultScope}<span class="state">This vault</span>{/if}
                     {#if plugin.pinnedRef}<span class="state" title="Updates stay on this ref"><Pin size={11} strokeWidth={2} aria-hidden="true" />{plugin.pinnedRef}</span>{/if}
@@ -1308,6 +1312,7 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
+  .internal { padding: 2px 6px; background: var(--pill); color: var(--muted); font-size: var(--fs-11); }
   .version { overflow-wrap: anywhere; color: var(--muted); font-size: var(--fs-11); font-variant-numeric: tabular-nums; }
   .state { overflow-wrap: anywhere; font-size: var(--fs-12); font-weight: 500; }
   .state.failed { color: var(--danger); }

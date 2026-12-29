@@ -12,9 +12,11 @@
   import { plugins } from '../plugins/runtime.svelte'
   import ScriptRuntimesPanel from '../spreadsheets/ScriptRuntimesPanel.svelte'
   import { settings } from '../stores/settings.svelte'
+  import { studio } from '../stores/workspace.svelte'
   import { handleSettingsEscape, settingsNavTarget, studioViewToggleId, type SettingsSection } from '../studioView'
   import UpdateSettings from '../updater/UpdateSettings.svelte'
   import { updates } from '../updater/updates.svelte'
+  import { labs } from '../recorder/labs.svelte'
   import AppearanceBasics from './AppearanceBasics.svelte'
   import AppearanceSection from './AppearanceSection.svelte'
   import MediaSettingsPanel from './MediaSettingsPanel.svelte'
@@ -176,7 +178,7 @@
     <div class="settings-pane" bind:this={pane} role={useSelect ? 'region' : 'tabpanel'} id={uid + '-panel'}
       aria-label={useSelect ? sections.find(item => item.id === section)?.label : undefined}
       aria-labelledby={useSelect ? undefined : uid + '-tab-' + section} tabindex="-1">
-      <div class="inner" class:skills={section === 'skills'}>
+      <div class="inner" class:skills={section === 'skills'} class:media={section === 'media'}>
         {#if section === 'appearance'}
           <SettingsHeading title="Appearance" />
           <AppearanceSection bind:this={appearancePanel} onscrolltop={scrollTop} />
@@ -205,6 +207,15 @@
           <SettingsHeading title="Updates" />
           <UpdateSettings {updates} autoCheck={settings.appearance.autoCheckUpdates} saving={settings.saving}
             ontoggle={value => void settings.save({ autoCheckUpdates: value })} />
+          <div class="labs">
+            <div>
+              <strong id={uid + '-labs'}>Show internal plugins (Labs)</strong>
+              <p class="helper" id={uid + '-labs-description'}>Reveal experimental built-in plugins like Screen Recorder in Plugins.</p>
+            </div>
+            <button type="button" class="switch" role="switch" aria-labelledby={uid + '-labs'}
+              aria-describedby={uid + '-labs-description'} aria-checked={labs.showInternalPlugins}
+              onclick={() => { labs.showInternalPlugins = !labs.showInternalPlugins }}></button>
+          </div>
         {:else if section === 'plugins' && settingsPlugin}
           <SettingsHeading title="Plugins" />
           {#if pluginsWithSettings.length > 1}
@@ -227,7 +238,7 @@
         {/if}
         <SkillsSettingsPanel bind:this={skillsPanel} active={section === 'skills'} onscrolltop={scrollTop} />
         <SchedulesSettingsPanel bind:this={schedulesPanel} active={section === 'schedules'} {onOpenChatThread} />
-        <MediaSettingsPanel bind:this={mediaPanel} active={section === 'media'} />
+        <MediaSettingsPanel bind:this={mediaPanel} active={section === 'media'} onopendoc={async id => { await studio.selectDocument(id); close() }} />
         {#if settings.error}<p class="error" role="alert">{settings.error}</p>{/if}
       </div>
     </div>
@@ -300,7 +311,7 @@
     background: var(--frame);
   }
   .inner { padding-block: 18px 40px; max-inline-size: 880px; margin-inline: auto; container: preferences / inline-size; }
-  .inner.skills { max-inline-size: 1200px; }
+  .inner.skills, .inner.media { max-inline-size: 1200px; }
   h3 { margin-block: 20px 8px; font-size: 14px; font-weight: 600; }
   .helper { margin-block: 0 14px; color: var(--muted); font-size: var(--fs-13); line-height: 1.5; }
   .type-sample {
@@ -315,6 +326,12 @@
     line-height: var(--writing-leading);
     overflow-wrap: anywhere;
   }
+  .labs {
+    display: flex; align-items: center; justify-content: space-between; gap: 16px;
+    margin-block-start: 24px; padding-block: 16px; border-block-start: 1px solid var(--line);
+    font-size: var(--fs-control);
+  }
+  .labs .helper { margin: 4px 0 0; }
   .plugin-card {
     padding: 16px;
     background: var(--paper);
