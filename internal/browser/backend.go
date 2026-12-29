@@ -54,10 +54,6 @@ type PopupRequest struct {
 // BackendConfig supplies runtime paths, policy, and callbacks to Backend.Init.
 type BackendConfig struct {
 	EngineID                   EngineID
-	WebKitStoreID              string
-	RuntimeDir                 string
-	FrameworkPath              string
-	HelperPath                 string
 	ChromiumVersion            string
 	ProfilesRoot               string
 	URLPolicy                  *URLPolicy
@@ -87,8 +83,8 @@ type OpenTabRequest struct {
 	Visible       bool
 }
 
-// Backend abstracts the native browser engine (implemented by internal/browser/cef
-// in production and by mock backends in tests).
+// Backend abstracts the embedded browser engine (implemented by
+// internal/browser/electron in production and by mock backends in tests).
 type Backend interface {
 	Init(ctx context.Context, cfg BackendConfig) error
 	Shutdown(ctx context.Context) error
@@ -148,9 +144,9 @@ type CDPProvider interface {
 	Close() error
 }
 
-// OverlayBackend is an optional native capability interface for engines
-// (such as macOS WebKit) that host Shadow DOM annotations, cosmetic CSS,
-// viewport screenshots, and ref invalidation without a CDP WebSocket.
+// OverlayBackend is an optional capability interface for backends that host
+// Shadow DOM annotations, cosmetic CSS, viewport screenshots, and ref
+// invalidation directly without a CDP WebSocket.
 type OverlayBackend interface {
 	SetAnnotationHandler(fn func(tabID, instanceToken string, ev annotations.OverlayEvent))
 	EnsureOverlay(ctx context.Context, tabID string) error
@@ -165,27 +161,20 @@ type OverlayBackend interface {
 	InvalidateRefs(tabID string, epoch uint64)
 }
 
-// CookieBackend is an optional native capability interface for engines that
-// expose tab cookies directly (e.g., WKHTTPCookieStore) when CDP is absent.
+// CookieBackend is an optional capability interface for backends that expose
+// tab cookies directly when CDP is absent.
 type CookieBackend interface {
 	GetCookies(ctx context.Context, tabID, targetURL string) ([]Cookie, error)
 }
 
-// ContentRulesBackend is an optional native capability interface for engines
-// that enforce ad-blocking rules via compiled content-blocker rule lists
-// (e.g., WebKit WKContentRuleList).
-type ContentRulesBackend interface {
-	SyncAdBlockRules(ctx context.Context, enabled bool, rulesJSON string) error
-}
-
-// DirtyFormProbeBackend is an optional native capability interface for engines
-// that probe unsaved form input and beforeunload handlers before switching.
+// DirtyFormProbeBackend is an optional capability interface for backends that
+// probe unsaved form input and beforeunload handlers.
 type DirtyFormProbeBackend interface {
 	CheckDirtyForm(ctx context.Context, tabID string) (DirtyFormState, error)
 }
 
-// DiagnosticsBackend is an optional native capability interface for engines
-// that report corroborated compatibility diagnostics directly.
+// DiagnosticsBackend is an optional capability interface for backends that
+// report corroborated page diagnostics directly.
 type DiagnosticsBackend interface {
 	SetDiagnosticHandler(fn func(tabID, instanceToken string, ev DiagnosticEvent))
 }
@@ -198,7 +187,7 @@ type CDPDiagnosticsProvider interface {
 }
 
 // CDPDirtyFormProvider is optionally implemented by a CDPProvider (such as
-// *CDPBridge) to probe unsaved form state before switching engines.
+// *CDPBridge) to probe unsaved form state.
 type CDPDirtyFormProvider interface {
 	CheckDirtyForm(ctx context.Context, endpoint, tabID string) (DirtyFormState, error)
 }
@@ -209,9 +198,9 @@ type CDPScreenshotProvider interface {
 	CaptureScreenshot(ctx context.Context, endpoint, tabID string, opts ScreenshotOptions) (ScreenshotResult, error)
 }
 
-// ScreenshotBackend is an optional native capability interface for engines
-// (such as macOS WebKit or test backends) that capture viewport, element, or
-// region screenshots directly without a CDP WebSocket.
+// ScreenshotBackend is an optional capability interface for backends (such as
+// test backends) that capture viewport, element, or region screenshots directly
+// without a CDP WebSocket.
 type ScreenshotBackend interface {
 	CaptureScreenshot(ctx context.Context, tabID string, opts ScreenshotOptions) (ScreenshotResult, error)
 }

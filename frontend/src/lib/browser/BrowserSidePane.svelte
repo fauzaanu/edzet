@@ -9,10 +9,7 @@
   } from '../stores/browser.svelte'
   import BrowserAdBlockBar from './BrowserAdBlockBar.svelte'
   import BrowserAnnotationsPopover from './BrowserAnnotationsPopover.svelte'
-  import BrowserCompatBanner from './BrowserCompatBanner.svelte'
-  import BrowserEngineBar from './BrowserEngineBar.svelte'
   import BrowserFindBar from './BrowserFindBar.svelte'
-  import BrowserSetup from './BrowserSetup.svelte'
   import BrowserToolbar from './BrowserToolbar.svelte'
   import BrowserViewBar from './BrowserViewBar.svelte'
   import BrowserViewport from './BrowserViewport.svelte'
@@ -179,9 +176,7 @@
       </div>
     </header>
 
-    {#if !store.installed}
-      <BrowserSetup {store} compact />
-    {:else if !store.activeFile}
+    {#if !store.activeFile}
       <div class="file-status">
         <p role="status">{store.error || 'Opening browser file…'}</p>
         {#if store.error}
@@ -200,10 +195,7 @@
         <BrowserAdBlockBar {store} compact />
       {:else if store.activeToolbarBar === 'view'}
         <BrowserViewBar {store} compact />
-      {:else if store.activeToolbarBar === 'engine'}
-        <BrowserEngineBar {store} compact />
       {/if}
-      <BrowserCompatBanner {store} compact />
       {#if store.findOpen}
         <BrowserFindBar {store} />
       {/if}

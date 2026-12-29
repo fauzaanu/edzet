@@ -1,6 +1,7 @@
 package desktop
 
 import (
+	"context"
 	"encoding/base64"
 	"errors"
 	"os"
@@ -364,5 +365,82 @@ func TestDesktopMailMergeService(t *testing.T) {
 	}
 	if err := service.checkExportedFile(filepath.Join(outFolder, folderRes.Files[0])); err != nil {
 		t.Fatalf("folder output file not remembered for Open/Reveal: %v", err)
+	}
+}
+
+func TestExportServicePrintDocumentDelegatesToPrinter(t *testing.T) {
+	ctx := t.Context()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := store.Open(ctx, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	workspace := app.NewWorkspace(db, nil)
+	// Confirm PrintDocument works even when HTML Design is disabled.
+	workspace.SetHTMLDesign(func() bool { return false })
+
+	project, err := db.CreateProject(ctx, model.Project{Name: "Print tests"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	customCSS := ".custom-only { color: red; }"
+	doc, err := workspace.CreateDocument(ctx, model.Document{
+		ProjectID: project.ID,
+		Kind:      model.DocumentNote,
+		Title:     "Print Target",
+		Body:      "Hello printable world",
+		HTMLCSS:   &customCSS,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var gotHTML string
+	var printErr error
+	calls := 0
+	service := NewExportService(NewTestCoreGate(), app.NewExports(workspace, dir), nil)
+	AttachExportPrinter(service, func(_ context.Context, html string) error {
+		calls++
+		gotHTML = html
+		return printErr
+	})
+
+	ok, err := service.PrintDocument(ctx, doc.ID)
+	if err != nil || !ok {
+		t.Fatalf("PrintDocument = (%v, %v), want (true, nil)", ok, err)
+	}
+	if calls != 1 {
+		t.Fatalf("printer calls = %d, want 1", calls)
+	}
+	if !strings.Contains(gotHTML, "Hello printable world") || !strings.Contains(gotHTML, "Print Target") {
+		t.Fatalf("printer did not receive rendered document HTML: %q", gotHTML)
+	}
+	if strings.Contains(gotHTML, "custom-only") {
+		t.Fatalf("PrintDocument should ignore saved HTML Design CSS: %q", gotHTML)
+	}
+
+	// Propagates printer errors and reports false.
+	printErr = errors.New("print sheet failed")
+	ok, err = service.PrintDocument(ctx, doc.ID)
+	if !errors.Is(err, printErr) || ok {
+		t.Fatalf("PrintDocument on error = (%v, %v), want (false, %v)", ok, err, printErr)
+	}
+
+	// Enforces CoreGate before invoking the printer hook.
+	lockedGate, err := NewCoreGate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	locked := NewExportService(lockedGate, app.NewExports(workspace, dir), nil)
+	AttachExportPrinter(locked, func(_ context.Context, _ string) error {
+		t.Fatal("printer should not run without CoreGate authorization")
+		return nil
+	})
+	if ok, err := locked.PrintDocument(ctx, doc.ID); err == nil || ok {
+		t.Fatalf("locked PrintDocument = (%v, %v), want error", ok, err)
 	}
 }

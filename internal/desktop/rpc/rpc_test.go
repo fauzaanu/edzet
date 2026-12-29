@@ -524,6 +524,7 @@ func TestShellBridgeAuthAndRoundtrips(t *testing.T) {
 
 	notifyRecvCh := make(chan string, 1)
 	electronRespCh := make(chan json.RawMessage, 1)
+	printHTMLCh := make(chan string, 1)
 
 	// Mock Electron loop: responds to Go -> Electron calls, captures Go -> Electron notifications,
 	// and forwards responses to Electron -> Go requests.
@@ -558,6 +559,17 @@ func TestShellBridgeAuthAndRoundtrips(t *testing.T) {
 				result = map[string]any{"path": "/tmp/out.pdf"}
 			case "window.show", "window.hide", "window.close", "app.quit", "shell.openExternal":
 				result = map[string]any{"ok": true}
+			case "shell.getDefaultBrowserStatus":
+				result = map[string]any{"isDefault": true, "supported": true, "platform": "darwin"}
+			case "shell.setAsDefaultBrowser":
+				result = map[string]any{"isDefault": false, "openedSettings": true}
+			case "print.html":
+				var p struct {
+					HTML string `json:"html"`
+				}
+				_ = json.Unmarshal(msg.Params, &p)
+				printHTMLCh <- p.HTML
+				result = map[string]any{"ok": true}
 			default:
 				result = map[string]any{"echo": msg.Method}
 			}
@@ -578,11 +590,30 @@ func TestShellBridgeAuthAndRoundtrips(t *testing.T) {
 	if err := srv.Shell().OpenExternal(ctx, "https://edzet.com"); err != nil {
 		t.Fatalf("OpenExternal: %v", err)
 	}
+	defStatus, err := srv.Shell().GetDefaultBrowserStatus(ctx)
+	if err != nil || !defStatus.IsDefault || !defStatus.Supported || defStatus.Platform != "darwin" {
+		t.Fatalf("GetDefaultBrowserStatus = (%+v, %v)", defStatus, err)
+	}
+	setDefRes, err := srv.Shell().SetAsDefaultBrowser(ctx)
+	if err != nil || setDefRes.IsDefault || !setDefRes.OpenedSettings {
+		t.Fatalf("SetAsDefaultBrowser = (%+v, %v)", setDefRes, err)
+	}
 	if err := srv.Shell().ShowWindow(ctx); err != nil {
 		t.Fatalf("ShowWindow: %v", err)
 	}
 	if err := srv.Shell().HideWindow(ctx); err != nil {
 		t.Fatalf("HideWindow: %v", err)
+	}
+	if err := srv.Shell().PrintHTML(ctx, "<html><body>Print Me</body></html>"); err != nil {
+		t.Fatalf("PrintHTML: %v", err)
+	}
+	select {
+	case gotHTML := <-printHTMLCh:
+		if gotHTML != "<html><body>Print Me</body></html>" {
+			t.Fatalf("print.html received %q", gotHTML)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for print.html payload")
 	}
 
 	// 4. Go -> Electron Notify.

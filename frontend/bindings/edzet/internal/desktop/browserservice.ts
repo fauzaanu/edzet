@@ -27,13 +27,6 @@ export function ActivateTab(tabID: string): $CancellablePromise<void> {
 }
 
 /**
- * CancelInstall cancels an active browser runtime download.
- */
-export function CancelInstall(): $CancellablePromise<void> {
-    return $Call.ByName("BrowserService", "CancelInstall");
-}
-
-/**
  * CancelPinMode exits crosshair pin mode in tabID's page overlay.
  */
 export function CancelPinMode(tabID: string): $CancellablePromise<void> {
@@ -59,13 +52,6 @@ export function ClearBrowsingData(): $CancellablePromise<void> {
 }
 
 /**
- * ClearSiteEnginePreferences clears all remembered per-site engine choices.
- */
-export function ClearSiteEnginePreferences(): $CancellablePromise<void> {
-    return $Call.ByName("BrowserService", "ClearSiteEnginePreferences");
-}
-
-/**
  * CloseTab closes tabID.
  */
 export function CloseTab(tabID: string): $CancellablePromise<void> {
@@ -77,15 +63,6 @@ export function CloseTab(tabID: string): $CancellablePromise<void> {
  */
 export function CreateBrowserFile(req: $models.BrowserCreateFileRequest): $CancellablePromise<$models.BrowserFileDTO> {
     return $Call.ByName("BrowserService", "CreateBrowserFile", req);
-}
-
-/**
- * DismissCompatibilitySuggestion dismisses the active compatibility suggestion
- * banner on tabID for this session and optionally remembers the current engine
- * for the tab's host.
- */
-export function DismissCompatibilitySuggestion(tabID: string, remember: boolean): $CancellablePromise<void> {
-    return $Call.ByName("BrowserService", "DismissCompatibilitySuggestion", tabID, remember);
 }
 
 /**
@@ -134,6 +111,13 @@ export function GetBrowserFile(docID: string): $CancellablePromise<$models.Brows
 }
 
 /**
+ * GetDefaultBrowserStatus reports whether Edzet Electron is currently the OS default browser.
+ */
+export function GetDefaultBrowserStatus(): $CancellablePromise<$models.DefaultBrowserStatus> {
+    return $Call.ByName("BrowserService", "GetDefaultBrowserStatus");
+}
+
+/**
  * GetSettings returns the current browser defaults, ad-blocker, annotation, and
  * AI access preferences.
  */
@@ -172,23 +156,6 @@ export function GoForward(tabID: string): $CancellablePromise<void> {
 }
 
 /**
- * InstallEngine downloads, SHA-256 verifies, and installs the pinned Chromium
- * runtime on demand.
- */
-export function InstallEngine(): $CancellablePromise<$models.BrowserEngineStatus> {
-    return $Call.ByName("BrowserService", "InstallEngine");
-}
-
-/**
- * ListEngines returns platform-supported browser engines, their installation
- * and runtime readiness, capabilities, limitations, default engine, switch
- * policy, and remembered site preferences.
- */
-export function ListEngines(): $CancellablePromise<$models.BrowserEnginesStatus> {
-    return $Call.ByName("BrowserService", "ListEngines");
-}
-
-/**
  * ListTabs returns all open tabs and the active tab ID.
  */
 export function ListTabs(): $CancellablePromise<$models.BrowserTabList> {
@@ -214,14 +181,6 @@ export function OpenTab(options: $models.BrowserOpenTabOptions): $CancellablePro
  */
 export function Reload(tabID: string, ignoreCache: boolean): $CancellablePromise<void> {
     return $Call.ByName("BrowserService", "Reload", tabID, ignoreCache);
-}
-
-/**
- * RespondEngineSwitchRequest delivers the user's approval decision for a
- * pending Ask-first AI engine switch request.
- */
-export function RespondEngineSwitchRequest(requestID: string, allow: boolean, remember: boolean): $CancellablePromise<void> {
-    return $Call.ByName("BrowserService", "RespondEngineSwitchRequest", requestID, allow, remember);
 }
 
 /**
@@ -268,6 +227,13 @@ export function SetAppearance(tabID: string, appearance: string): $CancellablePr
 }
 
 /**
+ * SetAsDefaultBrowser requests the OS to set Edzet Electron as the default web browser.
+ */
+export function SetAsDefaultBrowser(): $CancellablePromise<$models.SetDefaultBrowserResult> {
+    return $Call.ByName("BrowserService", "SetAsDefaultBrowser");
+}
+
+/**
  * SetMuted mutes or unmutes tabID.
  */
 export function SetMuted(tabID: string, muted: boolean): $CancellablePromise<void> {
@@ -279,14 +245,6 @@ export function SetMuted(tabID: string, muted: boolean): $CancellablePromise<voi
  */
 export function SetPinsVisible(tabID: string, visible: boolean): $CancellablePromise<void> {
     return $Call.ByName("BrowserService", "SetPinsVisible", tabID, visible);
-}
-
-/**
- * SetSiteEnginePreference saves or removes (when engine is empty) a remembered
- * per-host browser engine preference.
- */
-export function SetSiteEnginePreference(host: string, engine: string): $CancellablePromise<void> {
-    return $Call.ByName("BrowserService", "SetSiteEnginePreference", host, engine);
 }
 
 /**
@@ -332,16 +290,6 @@ export function StopFindInPage(tabID: string): $CancellablePromise<void> {
 }
 
 /**
- * SwitchTabEngine switches tabID to target engine while preserving tab identity
- * and settings. When unsaved form input is detected and opts.Force is false,
- * returns a result with NeedsConfirmation=true and nil error so the UI can
- * prompt the user.
- */
-export function SwitchTabEngine(tabID: string, engine: string, opts: $models.BrowserSwitchEngineOptions): $CancellablePromise<$models.BrowserSwitchEngineResult> {
-    return $Call.ByName("BrowserService", "SwitchTabEngine", tabID, engine, opts);
-}
-
-/**
  * SyncAnnotations reconciles the Shadow DOM annotation overlay for tabID.
  */
 export function SyncAnnotations(tabID: string, anns: annotations$0.OverlayAnnotation[] | null, visible: boolean, activeNodeID: string): $CancellablePromise<void> {
@@ -364,30 +312,8 @@ export function ToggleAdBlockSite(hostOrURL: string): $CancellablePromise<$model
 }
 
 /**
- * UninstallEngine stops active browser tabs, removes the runtime binaries, and
- * deletes stored session data only when deleteSessionData is true.
- */
-export function UninstallEngine(deleteSessionData: boolean): $CancellablePromise<$models.BrowserEngineStatus> {
-    return $Call.ByName("BrowserService", "UninstallEngine", deleteSessionData);
-}
-
-/**
- * UpdateEngine installs or updates the pinned browser runtime.
- */
-export function UpdateEngine(): $CancellablePromise<$models.BrowserEngineStatus> {
-    return $Call.ByName("BrowserService", "UpdateEngine");
-}
-
-/**
  * UpdateSettings applies a partial update to browser defaults and persists it.
  */
 export function UpdateSettings(patch: $models.BrowserSettingsPatch): $CancellablePromise<$models.BrowserSettings> {
     return $Call.ByName("BrowserService", "UpdateSettings", patch);
-}
-
-/**
- * VerifyEngine validates the installed browser runtime manifest and binaries.
- */
-export function VerifyEngine(): $CancellablePromise<$models.BrowserVerifyResult> {
-    return $Call.ByName("BrowserService", "VerifyEngine");
 }

@@ -45,6 +45,10 @@ const HTMLDesign = "html-design"
 // declarative layouts, starter decks and the presentation-designer Agent Skill.
 const SlideDesign = "slide-design"
 
+// Recorder is the internal, off-by-default built-in plugin that owns Edzet's
+// macOS screen recorder, Studio workspace tab, and recorder MCP tools.
+const Recorder = "recorder"
+
 // enabledByDefault lists the built-in plugins that start enabled, both in a
 // new registry and in an existing one that has not seen them yet.
 var enabledByDefault = map[string]bool{
@@ -235,6 +239,14 @@ func NewManager(dir string, onChange func(ChangedEvent)) *Manager {
 	m.data = NewDataStore(m.sessions, dir, m.activeVault, DefaultDataQuota())
 	m.net.SetDataStore(m.data)
 	return m
+}
+
+// Dir returns the Edzet data directory backing this plugin manager.
+func (m *Manager) Dir() string {
+	if m == nil {
+		return ""
+	}
+	return m.dir
 }
 
 // Data returns the confined file storage of plugins.
@@ -1371,6 +1383,9 @@ func (m *Manager) HTMLDesignEnabled() bool { return m.IsEnabled(HTMLDesign) }
 
 // BrowserEnabled reports whether the built-in Browser plugin is on.
 func (m *Manager) BrowserEnabled() bool { return m.IsEnabled(Browser) }
+
+// RecorderEnabled reports whether the internal built-in Screen Recorder plugin is on.
+func (m *Manager) RecorderEnabled() bool { return m.IsEnabled(Recorder) }
 
 // PinRef pins a GitHub plugin to a specific branch, tag, or commit. Passing an
 // empty ref unpins it.

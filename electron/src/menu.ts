@@ -1,7 +1,7 @@
 import { app, BrowserWindow, Menu, MenuItemConstructorOptions } from 'electron';
 
 export interface MenuOptions {
-  isDev: boolean;
+  isDev?: boolean;
   getMainWindow: () => BrowserWindow | null;
 }
 
@@ -12,8 +12,12 @@ export interface MenuOptions {
 export function installApplicationMenu(options: MenuOptions): void {
   const isMac = process.platform === 'darwin';
 
+  // Match coreGate.AllowReloads() in cmd/edzet/desktop.go: gate page reloads
+  // strictly on EDZET_DEV=1 (not !app.isPackaged) so Cmd+R never hits
+  // 403 core capability was already redeemed.
+  const allowReloads = process.env.EDZET_DEV === '1';
   const viewSubmenu: MenuItemConstructorOptions[] = [];
-  if (options.isDev) {
+  if (allowReloads) {
     viewSubmenu.push(
       { role: 'reload' },
       { role: 'forceReload' },

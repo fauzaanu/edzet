@@ -18,6 +18,7 @@ import (
 	"edzet/internal/dhivehi"
 	"edzet/internal/model"
 	"edzet/internal/plugins"
+	"edzet/internal/recorder"
 	"edzet/internal/skills"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -70,6 +71,7 @@ type Loopback struct {
 	chats      *app.Chats
 	dhivehi    *dhivehi.Manager
 	browser    *browser.Manager
+	recorder   *recorder.Manager
 	appearance *AppearanceBridge
 	root       *modeHandlers
 	follow     func(ai.Event)
@@ -103,7 +105,7 @@ func newModeHandlers(cat *toolCatalog, observe func(*sdk.Server)) *modeHandlers 
 }
 
 func (l *Loopback) desktopCatalog(readOnly bool, files []ai.AttachedFile) *toolCatalog {
-	cat := buildCatalogWithAll(l.workspace, l.exports, l.plugins, l.skills, files, readOnly, l.subagents, l.dhivehi, l.browser)
+	cat := buildCatalogWithAll(l.workspace, l.exports, l.plugins, l.skills, files, readOnly, l.subagents, l.dhivehi, l.browser, l.recorder)
 	cat.runtimeMode = RuntimeDesktop
 	if l.appearance != nil {
 		registerAppearanceTools(cat, l.appearance)
@@ -163,6 +165,18 @@ func (l *Loopback) SetBrowser(mgr *browser.Manager) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.browser = mgr
+	l.rootCatalog = l.desktopCatalog(false, nil)
+	l.root = l.ownerHandlers()
+	l.readOnlyOnce = sync.Once{}
+	l.readOnlyCatalog = nil
+}
+
+// SetRecorder attaches the internal screen recorder Manager to the loopback MCP server.
+// Call at startup before any run is granted.
+func (l *Loopback) SetRecorder(mgr *recorder.Manager) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.recorder = mgr
 	l.rootCatalog = l.desktopCatalog(false, nil)
 	l.root = l.ownerHandlers()
 	l.readOnlyOnce = sync.Once{}

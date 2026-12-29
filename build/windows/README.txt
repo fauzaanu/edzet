@@ -1,13 +1,13 @@
 Edzet for Windows
 ====================
 
-Run Edzet.exe. No installer is needed.
+Pure-Go edzet-core backend (CGO-free; pairs with the Electron desktop shell
+or runs standalone in headless / MCP mode).
+
+Run edzet-core.exe. No installer is needed.
 
 Requirements
 - Windows 10 or 11 (x64 or ARM64 build to match your PC).
-- Microsoft Edge WebView2 Runtime. It ships with Windows 11 and current
-  Windows 10. If Edzet opens a blank window, install the Evergreen
-  runtime from https://developer.microsoft.com/microsoft-edge/webview2/
 
 Where Edzet keeps data
 - Workspace database and settings: %APPDATA%\Edzet
@@ -23,6 +23,6 @@ Optional tools
   you have installed and signed in to.
 
 Headless MCP server for external clients:
-  Edzet.exe mcp
+  edzet-core.exe mcp
 
 The executable is unsigned. SmartScreen may ask you to confirm the first run.

@@ -264,9 +264,10 @@ func NewNetProxy(sessions *SessionManager, limits NetLimits) *NetProxy {
 }
 
 // BlockLoopbackPort refuses every request to a port on this machine. Edzet
-// blocks its own MCP port this way, so a plugin cannot reach the MCP server.
+// blocks its own MCP, RPC, and Electron CDP ports this way, so a plugin cannot
+// reach Edzet's internal local services.
 func (p *NetProxy) BlockLoopbackPort(port int) {
-	if port <= 0 {
+	if port < 1 || port > 65535 {
 		return
 	}
 	p.mu.Lock()
@@ -274,9 +275,10 @@ func (p *NetProxy) BlockLoopbackPort(port int) {
 	p.mu.Unlock()
 }
 
-// BlockLoopbackURL blocks the port of a loopback URL such as the MCP endpoint.
+// BlockLoopbackURL blocks the port of a loopback URL such as the MCP, RPC, or
+// Electron CDP endpoint.
 func (p *NetProxy) BlockLoopbackURL(raw string) {
-	if parsed, err := url.Parse(raw); err == nil {
+	if parsed, err := url.Parse(strings.TrimSpace(raw)); err == nil {
 		if port, err := strconv.Atoi(parsed.Port()); err == nil {
 			p.BlockLoopbackPort(port)
 		}

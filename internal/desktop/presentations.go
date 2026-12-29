@@ -26,6 +26,7 @@ type PresentationService struct {
 	saved     *ExportService
 	workspace *app.Workspace
 	plugins   *plugins.Manager
+	printHTML func(context.Context, string) error
 }
 
 func NewPresentationService(gate *CoreGate, exports *app.Exports, choose app.SaveDialog, saved *ExportService) *PresentationService {
@@ -42,6 +43,16 @@ func AttachPresentationDeps(s *PresentationService, workspace *app.Workspace, pm
 	s.plugins = pm
 }
 
+// AttachPresentationPrinter wires an optional HTML print handler (such as
+// Electron's ShellBridge print.html RPC) used by PrintSlides instead of
+// export.PrintHTML.
+func AttachPresentationPrinter(s *PresentationService, fn func(context.Context, string) error) {
+	if s == nil {
+		return
+	}
+	s.printHTML = fn
+}
+
 func checkMarkup(markup string) error {
 	if len(markup) == 0 || len(markup) > export.MaxMarkup {
 		return &model.Error{Code: model.ErrValidation, Message: "print layout must be 1 byte to 48 MiB of HTML"}
@@ -56,6 +67,12 @@ func (s *PresentationService) PrintSlides(ctx context.Context, markup string) (b
 	}
 	if err := checkMarkup(markup); err != nil {
 		return false, err
+	}
+	if s.printHTML != nil {
+		if err := s.printHTML(ctx, markup); err != nil {
+			return false, err
+		}
+		return true, nil
 	}
 	return export.PrintHTML([]byte(markup))
 }

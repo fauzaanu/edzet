@@ -23,35 +23,21 @@ const (
 	adBlockEmitDebounceMs = 150
 )
 
-// EngineRegistration binds an EngineID to its native Backend and optional
-// CDPProvider (nil for non-CDP engines such as macOS WebKit).
-type EngineRegistration struct {
-	ID      EngineID
-	Backend Backend
-	CDP     CDPProvider
-}
-
 // ManagerOptions configures a browser Manager.
 type ManagerOptions struct {
 	ResolveFile                func(context.Context, string, string) (string, string, error)
 	AppDataDir                 string
-	Installer                  *Installer
-	InstallerOptions           *InstallerOptions
 	Profiles                   *ProfileStore
 	URLPolicy                  *URLPolicy
 	AdBlock                    *adblock.Engine
 	Backend                    Backend
 	CDP                        CDPProvider
-	Backends                   []EngineRegistration
 	ParentWindowHandle         uintptr
 	ParentWindowHandleProvider func() uintptr
 	OnChanged                  func(ChangedEvent)
-	OnEngineProgress           func(EngineProgress)
 	OnFindResult               func(tabID string, result FindResult)
 	OnAnnotation               func(AnnotationEvent)
 	OnDiagnostic               func(tabID string, ev DiagnosticEvent)
-	OnSwitchRequest            func(req EngineSwitchApprovalRequest)
-	ContentRulesCompiler       func(adblock.ContentBlockerSnapshot) (string, error)
 	DownloadDirProvider        func() string
 	OnDownloadCompleted        func(vaultPath, filename string, sizeBytes int64)
 }
@@ -64,39 +50,23 @@ type OpenTabOptions struct {
 	Bounds                *ViewportRect
 	ParentTabID           string
 	FromAgent             bool
-	Engine                EngineID
-	RunID                 string
-	Reason                string
 	// PrepareFile runs after access and URL checks, before native dispatch.
 	PrepareFile func(context.Context, string) (string, string, error)
 }
 
-type tabRoute struct {
-	engine        EngineID
-	instanceToken string
-	backend       Backend
-	cdp           CDPProvider
-}
-
-// Manager orchestrates Edzet's Browser domain: runtime installation, persistent
-// session storage, built-in ad blocking, always-on Shadow DOM annotations, URL
-// confinement, ref-epoch tracking, multi-engine tab lifecycle, per-tab engine
-// switching, compatibility diagnostics, and plugin enable/disable teardown.
+// Manager orchestrates Edzet's Browser domain backed by Electron's embedded
+// Chromium engine: persistent session storage, built-in ad blocking, always-on
+// Shadow DOM annotations, URL confinement, ref-epoch tracking, page
+// diagnostics, and tab lifecycle orchestration.
 type Manager struct {
 	resolveFile                func(context.Context, string, string) (string, string, error)
-	installer                  *Installer
 	profiles                   *ProfileStore
 	policy                     *URLPolicy
 	adblock                    *adblock.Engine
 	control                    *SessionControl
-	goos                       string
-	goarch                     string
-	supportedEngines           []EngineID
-	primaryEngine              EngineID
 	parentWindowHandle         uintptr
 	parentWindowHandleProvider func() uintptr
 	onChanged                  func(ChangedEvent)
-	onEngineProgress           func(EngineProgress)
 	onFindResult               func(tabID string, result FindResult)
 	onAnnotation               func(AnnotationEvent)
 	downloadDirProvider        func() string
@@ -104,9 +74,7 @@ type Manager struct {
 
 	agentOpenMu  sync.Mutex
 	visibilityMu sync.Mutex
-
-	initMuMapMu   sync.Mutex
-	backendInitMu map[EngineID]*sync.Mutex
+	initMu       sync.Mutex
 
 	downloadMu        sync.Mutex
 	reservedDownloads map[string]struct{}
@@ -114,32 +82,26 @@ type Manager struct {
 	blockEmitMu     sync.Mutex
 	blockEmitTimers map[string]*time.Timer
 
-	approvalMu       sync.Mutex
-	pendingApprovals map[string]*pendingSwitchApproval
-	approvalTimeout  time.Duration
-
-	mu                   sync.RWMutex
-	backends             map[EngineID]Backend
-	cdps                 map[EngineID]CDPProvider
-	backendReady         map[EngineID]bool
-	onDiagnostic         func(tabID string, ev DiagnosticEvent)
-	onSwitchRequest      func(req EngineSwitchApprovalRequest)
-	contentRulesCompiler func(adblock.ContentBlockerSnapshot) (string, error)
-	pluginEnabled        bool
-	closed               bool
-	tabs                 map[string]*TabState
-	tabMeta              map[string]*tabRuntime
-	tabOrder             []string
-	tabRevision          uint64
-	activeTabID          string
-	viewportHidden       bool
-	lastBounds           *ViewportRect
+	mu             sync.RWMutex
+	backend        Backend
+	cdp            CDPProvider
+	backendReady   bool
+	onDiagnostic   func(tabID string, ev DiagnosticEvent)
+	pluginEnabled  bool
+	closed         bool
+	tabs           map[string]*TabState
+	tabMeta        map[string]*tabRuntime
+	tabOrder       []string
+	tabRevision    uint64
+	activeTabID    string
+	viewportHidden bool
+	lastBounds     *ViewportRect
 }
 
-// NewManager creates a Manager and wires its Installer, ProfileStore, URLPolicy,
-// multi-engine Backend registry, and SessionControl together.
+// NewManager creates a single-engine Manager and wires its ProfileStore,
+// URLPolicy, AdBlock engine, Backend, optional CDPProvider, and SessionControl.
 func NewManager(opts ManagerOptions) (*Manager, error) {
-	if opts.Installer == nil && opts.Profiles == nil && strings.TrimSpace(opts.AppDataDir) == "" {
+	if opts.Profiles == nil && strings.TrimSpace(opts.AppDataDir) == "" {
 		return nil, NewError(model.ErrValidation, "AppDataDir is required")
 	}
 
@@ -171,77 +133,33 @@ func NewManager(opts ManagerOptions) (*Manager, error) {
 		})
 	}
 
-	goos, goarch := runtime.GOOS, runtime.GOARCH
-	if opts.Installer != nil {
-		if opts.Installer.goos != "" {
-			goos = opts.Installer.goos
-		}
-		if opts.Installer.goarch != "" {
-			goarch = opts.Installer.goarch
-		}
-	} else if opts.InstallerOptions != nil {
-		if opts.InstallerOptions.GOOS != "" {
-			goos = opts.InstallerOptions.GOOS
-		}
-		if opts.InstallerOptions.GOARCH != "" {
-			goarch = opts.InstallerOptions.GOARCH
-		}
-	}
-
-	supported := SupportedEnginesForPlatform(goos, goarch)
-	primary := DefaultEngineForPlatform(goos, goarch)
-	if primary == "" {
-		primary = EngineChromium
-	}
-	if len(supported) > 0 {
-		profiles.SetSupportedEngines(supported)
-	}
-
 	m := &Manager{
 		resolveFile:                opts.ResolveFile,
 		profiles:                   profiles,
 		policy:                     policy,
 		adblock:                    adblockEngine,
-		goos:                       goos,
-		goarch:                     goarch,
-		supportedEngines:           supported,
-		primaryEngine:              primary,
 		parentWindowHandle:         opts.ParentWindowHandle,
 		parentWindowHandleProvider: opts.ParentWindowHandleProvider,
 		onChanged:                  opts.OnChanged,
-		onEngineProgress:           opts.OnEngineProgress,
 		onFindResult:               opts.OnFindResult,
 		onAnnotation:               opts.OnAnnotation,
 		onDiagnostic:               opts.OnDiagnostic,
-		onSwitchRequest:            opts.OnSwitchRequest,
-		contentRulesCompiler:       opts.ContentRulesCompiler,
 		downloadDirProvider:        opts.DownloadDirProvider,
 		onDownloadCompleted:        opts.OnDownloadCompleted,
-		backendInitMu:              make(map[EngineID]*sync.Mutex),
 		reservedDownloads:          make(map[string]struct{}),
 		blockEmitTimers:            make(map[string]*time.Timer),
-		pendingApprovals:           make(map[string]*pendingSwitchApproval),
-		approvalTimeout:            defaultSwitchApprovalTimeout,
-		backends:                   make(map[EngineID]Backend),
-		cdps:                       make(map[EngineID]CDPProvider),
-		backendReady:               make(map[EngineID]bool),
+		backend:                    opts.Backend,
+		cdp:                        opts.CDP,
 		pluginEnabled:              true,
 		tabs:                       make(map[string]*TabState),
 		tabMeta:                    make(map[string]*tabRuntime),
 	}
 
-	if len(opts.Backends) > 0 {
-		for _, reg := range opts.Backends {
-			id := NormalizeEngineID(string(reg.ID))
-			if id == "" {
-				id = primary
-			}
-			m.registerEngineLocked(id, reg.Backend, reg.CDP)
-		}
-	} else {
-		if opts.Backend != nil || opts.CDP != nil {
-			m.registerEngineLocked(primary, opts.Backend, opts.CDP)
-		}
+	if m.backend != nil {
+		m.wireBackendHandlers(m.backend)
+	}
+	if m.cdp != nil {
+		m.wireCDPHandlers(m.cdp)
 	}
 
 	m.control = NewSessionControl(
@@ -253,81 +171,32 @@ func NewManager(opts ManagerOptions) (*Manager, error) {
 		},
 	)
 
-	installer := opts.Installer
-	if installer == nil {
-		instOpts := InstallerOptions{
-			AppDataDir: opts.AppDataDir,
-		}
-		if opts.InstallerOptions != nil {
-			instOpts = *opts.InstallerOptions
-			if instOpts.AppDataDir == "" {
-				instOpts.AppDataDir = opts.AppDataDir
-			}
-		}
-		origProgress := instOpts.OnProgress
-		instOpts.OnProgress = func(prog EngineProgress) {
-			if origProgress != nil {
-				origProgress(prog)
-			}
-			if m.onEngineProgress != nil {
-				m.onEngineProgress(prog)
-			}
-		}
-		instOpts.BeforeUninstall = func(ctx context.Context) error {
-			return m.teardownEngine(ctx, m.primaryEngine)
-		}
-		var err error
-		installer, err = NewInstaller(instOpts)
-		if err != nil {
-			return nil, err
-		}
-	} else {
-		installer.SetBeforeUninstall(func(ctx context.Context) error {
-			return m.teardownEngine(ctx, m.primaryEngine)
-		})
-	}
-	m.installer = installer
-
 	return m, nil
 }
 
-func (m *Manager) registerEngineLocked(id EngineID, be Backend, cdp CDPProvider) {
-	if be != nil {
-		m.backends[id] = be
-		m.wireBackendHandlers(id, be)
-	}
-	if cdp != nil {
-		m.cdps[id] = cdp
-		m.wireCDPHandlers(id, cdp)
-	}
-}
-
-func (m *Manager) wireBackendHandlers(eng EngineID, be Backend) {
+func (m *Manager) wireBackendHandlers(be Backend) {
 	if ob, ok := be.(OverlayBackend); ok {
 		ob.SetAnnotationHandler(func(tabID, instanceToken string, ev annotations.OverlayEvent) {
-			m.handleAnnotationEvent(eng, tabID, instanceToken, ev)
+			m.handleAnnotationEvent(tabID, instanceToken, ev)
 		})
 	}
 	if db, ok := be.(DiagnosticsBackend); ok {
 		db.SetDiagnosticHandler(func(tabID, instanceToken string, ev DiagnosticEvent) {
-			m.handleDiagnosticEvent(eng, tabID, instanceToken, ev)
+			m.handleDiagnosticEvent(tabID, instanceToken, ev)
 		})
 	}
 }
 
-func (m *Manager) wireCDPHandlers(eng EngineID, cdp CDPProvider) {
+func (m *Manager) wireCDPHandlers(cdp CDPProvider) {
 	cdp.SetAnnotationHandler(func(tabID string, ev annotations.OverlayEvent) {
-		m.handleAnnotationEvent(eng, tabID, "", ev)
+		m.handleAnnotationEvent(tabID, "", ev)
 	})
 	if cdpDiag, ok := cdp.(CDPDiagnosticsProvider); ok {
 		cdpDiag.SetDiagnosticHandler(func(tabID string, ev DiagnosticEvent) {
-			m.handleDiagnosticEvent(eng, tabID, "", ev)
+			m.handleDiagnosticEvent(tabID, "", ev)
 		})
 	}
 }
-
-// Installer returns the underlying runtime Installer.
-func (m *Manager) Installer() *Installer { return m.installer }
 
 // Profiles returns the underlying ProfileStore.
 func (m *Manager) Profiles() *ProfileStore { return m.profiles }
@@ -341,57 +210,21 @@ func (m *Manager) AdBlock() *adblock.Engine { return m.adblock }
 // Control returns the Manager's SessionControl coordinator.
 func (m *Manager) Control() *SessionControl { return m.control }
 
-// SetCDPProvider attaches or replaces the optional CDP automation provider for
-// the platform's primary engine.
+// SetCDPProvider attaches or replaces the optional CDP automation provider.
 func (m *Manager) SetCDPProvider(provider CDPProvider) {
 	m.mu.Lock()
-	if provider == nil {
-		delete(m.cdps, m.primaryEngine)
-	} else {
-		m.cdps[m.primaryEngine] = provider
-	}
+	m.cdp = provider
 	m.mu.Unlock()
 	if provider != nil {
-		m.wireCDPHandlers(m.primaryEngine, provider)
+		m.wireCDPHandlers(provider)
 	}
 }
 
-// SetOnDiagnostic registers a callback for sanitized per-tab compatibility diagnostics.
+// SetOnDiagnostic registers a callback for sanitized per-tab page diagnostics.
 func (m *Manager) SetOnDiagnostic(fn func(tabID string, ev DiagnosticEvent)) {
 	m.mu.Lock()
 	m.onDiagnostic = fn
 	m.mu.Unlock()
-}
-
-// SetOnSwitchRequest registers the Ask-first engine switch approval callback.
-func (m *Manager) SetOnSwitchRequest(fn func(req EngineSwitchApprovalRequest)) {
-	m.mu.Lock()
-	m.onSwitchRequest = fn
-	m.mu.Unlock()
-}
-
-// SetContentRulesCompiler registers the optional compiler that translates
-// adblock.ContentBlockerSnapshot into native ContentRulesBackend JSON.
-func (m *Manager) SetContentRulesCompiler(fn func(adblock.ContentBlockerSnapshot) (string, error)) {
-	m.mu.Lock()
-	m.contentRulesCompiler = fn
-	m.mu.Unlock()
-}
-
-// EnsureEngineReady lazily initializes the specified browser engine backend.
-func (m *Manager) EnsureEngineReady(ctx context.Context, engine EngineID) error {
-	if err := m.requirePluginEnabled(); err != nil {
-		return err
-	}
-	norm := NormalizeEngineID(string(engine))
-	if norm == "" {
-		norm = m.primaryEngine
-	}
-	if !m.isEngineSupported(norm) {
-		return NewError(ErrEngineUnsupported, fmt.Sprintf("browser engine %q is not supported on this platform", engine))
-	}
-	_, err := m.ensureEngineInitialized(ctx, norm)
-	return err
 }
 
 // BlockLoopbackURL unconditionally blocks Edzet's MCP loopback origin (or any
@@ -408,8 +241,8 @@ func (m *Manager) PluginEnabled() bool {
 }
 
 // SetPluginEnabled toggles the built-in Browser plugin. Disabling tears down
-// all open tabs and shuts down all active engines cleanly WITHOUT deleting the
-// installed runtime or any user profiles.
+// all open tabs and shuts down the active backend cleanly without deleting
+// user profiles.
 func (m *Manager) SetPluginEnabled(ctx context.Context, enabled bool) error {
 	m.mu.Lock()
 	if m.closed {
@@ -437,92 +270,85 @@ func (m *Manager) SetPluginEnabled(ctx context.Context, enabled bool) error {
 	return nil
 }
 
-// EngineStatus returns the combined primary-engine status, disk footprint, and plugin state.
+// Status returns the current embedded browser engine status and profile usage.
+func (m *Manager) Status() EngineStatus {
+	return m.EngineStatus()
+}
+
+// EngineStatus returns the embedded Electron Chromium status, profile disk
+// footprint, and plugin state. When a backend is configured, the engine is
+// always installed and immediately ready.
 func (m *Manager) EngineStatus() EngineStatus {
-	status := m.installer.Status()
 	m.mu.RLock()
-	ready := m.backendReady[m.primaryEngine]
+	hasBackend := m.backend != nil
+	ready := m.backendReady
 	enabled := m.pluginEnabled
 	m.mu.RUnlock()
 
-	status.PluginEnabled = enabled
-	if ready && status.Installed && !isBusyEngineState(status.State) {
-		status.State = EngineStateRunning
-		status.Progress.Stage = EngineStateRunning
+	profilesBytes, _ := dirSizeBytes(m.profiles.RootDir())
+	platform := runtime.GOOS + "/" + runtime.GOARCH
+
+	if !hasBackend {
+		return EngineStatus{
+			State:         EngineStateNotInstalled,
+			Installed:     false,
+			Ready:         false,
+			SystemManaged: true,
+			Platform:      platform,
+			ProfilesBytes: profilesBytes,
+			PluginEnabled: enabled,
+		}
 	}
-	return status
+
+	state := EngineStateReady
+	if ready {
+		state = EngineStateRunning
+	}
+	return EngineStatus{
+		State:           state,
+		Installed:       true,
+		Ready:           true,
+		SystemManaged:   true,
+		Version:         "electron",
+		ChromiumVersion: DefaultChromiumVersion,
+		Platform:        platform,
+		ProfilesBytes:   profilesBytes,
+		PluginEnabled:   enabled,
+	}
 }
 
-// InstallEngine downloads, verifies, and installs the pinned CEF runtime.
-func (m *Manager) InstallEngine(ctx context.Context) (EngineStatus, error) {
-	status, err := m.installer.Install(ctx)
-	m.mu.RLock()
-	status.PluginEnabled = m.pluginEnabled
-	m.mu.RUnlock()
-	m.emitChanged(ChangedEvent{
-		Operation:   "engine_changed",
-		EngineState: status.State,
-		Engine:      m.primaryEngine,
-	})
-	return status, err
-}
-
-// CancelEngineInstall aborts an in-progress engine download.
-func (m *Manager) CancelEngineInstall() {
-	m.installer.Cancel()
-}
-
-// DiskUsage returns separate byte totals for engine binaries and profiles.
+// DiskUsage returns disk consumption for browser user profiles.
 func (m *Manager) DiskUsage() (DiskUsage, error) {
-	return m.installer.DiskUsage()
-}
-
-// UninstallEngine gracefully stops all primary-engine tabs and the runtime,
-// deletes the engine binaries, and deletes profiles only when deleteProfiles is true.
-func (m *Manager) UninstallEngine(ctx context.Context, deleteProfiles bool) error {
-	if err := m.installer.Uninstall(ctx, deleteProfiles); err != nil {
-		return err
+	profilesBytes, err := dirSizeBytes(m.profiles.RootDir())
+	if err != nil {
+		return DiskUsage{}, err
 	}
-	if deleteProfiles {
-		_ = m.profiles.Reload()
-	}
-	m.emitChanged(ChangedEvent{
-		Operation:   "engine_changed",
-		EngineState: EngineStateNotInstalled,
-		Engine:      m.primaryEngine,
-	})
-	return nil
+	return DiskUsage{
+		EngineBytes:   0,
+		ProfilesBytes: profilesBytes,
+		TotalBytes:    profilesBytes,
+	}, nil
 }
 
 // Session data, ad-blocker, & settings operations.
 
-// ClearBrowsingData wipes cookies, cache, and site data across all active
-// engines and the persistent Chromium session while preserving settings.json
-// and webkit-store-id.json.
+// ClearBrowsingData wipes cookies, cache, and site data for the persistent
+// Chromium session while preserving settings.json.
 func (m *Manager) ClearBrowsingData(ctx context.Context) error {
 	m.mu.RLock()
-	primaryActive := m.backendReady[m.primaryEngine] && m.backends[m.primaryEngine] != nil
-	readyBackends := make([]Backend, 0, len(m.backends))
-	for eng, ready := range m.backendReady {
-		if ready && m.backends[eng] != nil {
-			readyBackends = append(readyBackends, m.backends[eng])
-		}
-	}
+	be := m.backend
+	ready := m.backendReady
 	m.mu.RUnlock()
 
-	for _, be := range readyBackends {
+	if ready && be != nil {
 		if err := be.ClearBrowsingData(ctx); err != nil {
 			return err
 		}
-	}
-	// WebView2 already cleared the active profile through its native API.
-	// Never remove a directory while the WebView2 browser process owns it.
-	if !primaryActive || !m.installer.Manifest().SystemManaged {
+	} else {
 		if err := m.profiles.ClearBrowsingData(); err != nil {
 			return err
 		}
 	}
-	m.installer.InvalidateDiskUsageCache()
 	m.emitChanged(ChangedEvent{Operation: "browsing_data_cleared"})
 	return nil
 }
@@ -550,7 +376,6 @@ func (m *Manager) UpdateSettings(next BrowserSettings) (BrowserSettings, error) 
 	}
 	if prev.AdBlockEnabled != updated.AdBlockEnabled || !slices.Equal(prev.AdBlockAllowlist, updated.AdBlockAllowlist) {
 		m.resyncCosmeticCSSAllTabs(context.Background())
-		m.syncContentRulesAllEngines(context.Background())
 	}
 	if prev.HideAnnotationPins != updated.HideAnnotationPins {
 		m.resyncPinsVisibleAllTabs(context.Background(), !updated.HideAnnotationPins)
@@ -586,7 +411,7 @@ func (m *Manager) GetAdBlockStatus(tabID string) AdBlockStatus {
 }
 
 // SetAdBlockEnabled toggles the built-in ad blocker globally, persists the
-// setting, updates the engine, and re-syncs cosmetic CSS and native content rules.
+// setting, updates the engine, and re-syncs cosmetic CSS.
 func (m *Manager) SetAdBlockEnabled(ctx context.Context, enabled bool) (AdBlockStatus, error) {
 	next := m.profiles.GetSettings()
 	next.AdBlockEnabled = enabled
@@ -597,7 +422,6 @@ func (m *Manager) SetAdBlockEnabled(ctx context.Context, enabled bool) (AdBlockS
 		m.adblock.SetEnabled(enabled)
 	}
 	m.resyncCosmeticCSSAllTabs(ctx)
-	m.syncContentRulesAllEngines(ctx)
 	m.emitChanged(ChangedEvent{Operation: "settings_updated"})
 	if activeID := m.ActiveTabID(); activeID != "" {
 		m.emitChanged(ChangedEvent{Operation: "tab_updated", TabID: activeID})
@@ -606,8 +430,7 @@ func (m *Manager) SetAdBlockEnabled(ctx context.Context, enabled bool) (AdBlockS
 }
 
 // ToggleAdBlockSite pauses or resumes ad blocking for rawURLOrHost, persists
-// the updated allowlist, re-syncs cosmetic CSS and native content rules, and
-// emits browser:changed.
+// the updated allowlist, re-syncs cosmetic CSS, and emits browser:changed.
 func (m *Manager) ToggleAdBlockSite(ctx context.Context, rawURLOrHost string) (AdBlockStatus, error) {
 	host := adblock.NormalizeHost(rawURLOrHost)
 	if host == "" {
@@ -626,7 +449,6 @@ func (m *Manager) ToggleAdBlockSite(ctx context.Context, rawURLOrHost string) (A
 	}
 
 	m.resyncCosmeticCSSAllTabs(ctx)
-	m.syncContentRulesAllEngines(ctx)
 	m.emitChanged(ChangedEvent{Operation: "settings_updated"})
 	activeID := m.ActiveTabID()
 	for _, tab := range m.ListTabs() {
@@ -724,71 +546,8 @@ func (m *Manager) checkTabFile(ctx context.Context, tabID string) error {
 	return err
 }
 
-func (m *Manager) resolveEngineForOpen(ctx context.Context, targetURL string, opts OpenTabOptions, parentEngine EngineID, settings BrowserSettings) (EngineID, bool, error) {
-	host := adblock.NormalizeHost(targetURL)
-	remembered := settings.SiteEnginePreferences[host]
-	if remembered != "" && !m.isEngineSupported(remembered) {
-		remembered = ""
-	}
-	defaultEng := settings.DefaultEngine
-	if !m.isEngineSupported(defaultEng) {
-		defaultEng = m.primaryEngine
-	}
-
-	if requested := NormalizeEngineID(string(opts.Engine)); requested != "" {
-		if !m.isEngineSupported(requested) {
-			return "", false, NewError(ErrEngineUnsupported, fmt.Sprintf("browser engine %q is not supported on this platform", opts.Engine))
-		}
-		if m.backendForEngine(requested) == nil {
-			return "", false, NewError(ErrEngineUnavailable, fmt.Sprintf("browser engine %q is not available", EngineDisplayName(requested)))
-		}
-		var rememberAfter bool
-		if opts.FromAgent {
-			if remembered != "" && requested != remembered {
-				return "", false, NewError(ErrPolicyDenied, fmt.Sprintf("site %q is locked to %s by a remembered user preference", host, EngineDisplayName(remembered)))
-			}
-			if requested != defaultEng && requested != remembered {
-				switch settings.AgentEngineSwitchPolicy {
-				case AgentSwitchManual:
-					return "", false, NewError(ErrPolicyDenied, "agent engine selection is disabled by settings (manual only)")
-				case AgentSwitchAsk:
-					decision, appErr := m.requestEngineSwitchApproval(ctx, "", host, defaultEng, requested, opts.Reason, opts.RunID)
-					if appErr != nil {
-						return "", false, appErr
-					}
-					if !decision.Approved {
-						return "", false, NewError(ErrApprovalDenied, fmt.Sprintf("user declined opening tab in %s", EngineDisplayName(requested)))
-					}
-					rememberAfter = decision.Remember
-				case AgentSwitchAutomatic:
-					// Permitted.
-				default:
-					return "", false, NewError(ErrPolicyDenied, "unsupported agent engine switch policy")
-				}
-			}
-		}
-		return requested, rememberAfter, nil
-	}
-
-	if remembered != "" && m.backendForEngine(remembered) != nil {
-		return remembered, false, nil
-	}
-	if parentEngine != "" && m.isEngineSupported(parentEngine) && m.backendForEngine(parentEngine) != nil {
-		return parentEngine, false, nil
-	}
-	if m.backendForEngine(defaultEng) != nil {
-		return defaultEng, false, nil
-	}
-	for _, cand := range m.supportedEngines {
-		if m.backendForEngine(cand) != nil {
-			return cand, false, nil
-		}
-	}
-	return defaultEng, false, nil
-}
-
 // OpenTab opens a new browser tab. When opts.FromAgent is true, global AI
-// browser access and agent engine selection policy are enforced automatically.
+// browser access is enforced automatically.
 func (m *Manager) OpenTab(ctx context.Context, opts OpenTabOptions) (TabState, error) {
 	// Keep concurrent research opens in order through native creation,
 	// visibility and delivery of each selection. Page loading remains async.
@@ -825,14 +584,12 @@ func (m *Manager) OpenTab(ctx context.Context, opts OpenTabOptions) (TabState, e
 		}
 	}
 
-	var parentEngine EngineID
 	if opts.ParentTabID != "" {
 		parent, pErr := m.GetTab(opts.ParentTabID)
 		if pErr != nil {
 			return TabState{}, pErr
 		}
 		opts.ProjectID, opts.DocumentID = parent.ProjectID, parent.DocumentID
-		parentEngine = parent.Engine
 	}
 	if opts.PrepareFile != nil {
 		opts.ProjectID, opts.DocumentID, err = opts.PrepareFile(ctx, agentProjectID(ctx))
@@ -845,12 +602,7 @@ func (m *Manager) OpenTab(ctx context.Context, opts OpenTabOptions) (TabState, e
 		return TabState{}, err
 	}
 
-	resolvedEngine, rememberSite, err := m.resolveEngineForOpen(ctx, targetURL, opts, parentEngine, settings)
-	if err != nil {
-		return TabState{}, err
-	}
-
-	be, err := m.ensureEngineInitialized(ctx, resolvedEngine)
+	be, err := m.ensureBackendInitialized(ctx)
 	if err != nil {
 		return TabState{}, err
 	}
@@ -863,7 +615,7 @@ func (m *Manager) OpenTab(ctx context.Context, opts OpenTabOptions) (TabState, e
 		effectiveBounds = m.currentLastBounds()
 	}
 
-	meta := newTabRuntime(resolvedEngine, 1, instanceToken)
+	meta := newTabRuntime(instanceToken)
 	m.mu.Lock()
 	m.tabMeta[tabID] = meta
 	m.mu.Unlock()
@@ -905,27 +657,26 @@ func (m *Manager) OpenTab(ctx context.Context, opts OpenTabOptions) (TabState, e
 	}
 
 	tab := &TabState{
-		ProjectID:        project,
-		DocumentID:       document,
-		ID:               tabID,
-		URL:              firstNonEmpty(backendState.URL, targetURL),
-		Title:            backendState.Title,
-		FaviconURL:       backendState.FaviconURL,
-		Status:           firstNavStatus(backendState.Status, NavStatusIdle),
-		CanGoBack:        backendState.CanGoBack,
-		CanGoForward:     backendState.CanGoForward,
-		Zoom:             settings.DefaultZoom,
-		Muted:            backendState.Muted,
-		Appearance:       settings.DefaultAppearance,
-		Viewport:         settings.DefaultViewport,
-		Active:           false,
-		Visible:          false,
-		ParentTabID:      parentTabID,
-		Epoch:            epoch,
-		Engine:           resolvedEngine,
-		EngineGeneration: 1,
-		CreatedAt:        now,
-		UpdatedAt:        now,
+		ProjectID:    project,
+		DocumentID:   document,
+		ID:           tabID,
+		URL:          firstNonEmpty(backendState.URL, targetURL),
+		Title:        backendState.Title,
+		FaviconURL:   backendState.FaviconURL,
+		Status:       firstNavStatus(backendState.Status, NavStatusIdle),
+		CanGoBack:    backendState.CanGoBack,
+		CanGoForward: backendState.CanGoForward,
+		Zoom:         settings.DefaultZoom,
+		Muted:        backendState.Muted,
+		Appearance:   settings.DefaultAppearance,
+		Viewport:     settings.DefaultViewport,
+		Active:       false,
+		Visible:      false,
+		ParentTabID:  parentTabID,
+		Epoch:        epoch,
+		Engine:       EngineChromium,
+		CreatedAt:    now,
+		UpdatedAt:    now,
 	}
 	if effectiveBounds != nil {
 		b := *effectiveBounds
@@ -934,7 +685,7 @@ func (m *Manager) OpenTab(ctx context.Context, opts OpenTabOptions) (TabState, e
 
 	var prevActiveID string
 	m.mu.Lock()
-	if m.closed || !m.pluginEnabled || !m.backendReady[resolvedEngine] {
+	if m.closed || !m.pluginEnabled || !m.backendReady {
 		closed := m.closed
 		delete(m.tabMeta, tabID)
 		m.mu.Unlock()
@@ -977,12 +728,6 @@ func (m *Manager) OpenTab(ctx context.Context, opts OpenTabOptions) (TabState, e
 		}
 	}
 
-	if rememberSite {
-		if host := adblock.NormalizeHost(targetURL); host != "" {
-			_ = m.SetSiteEnginePreference(ctx, host, resolvedEngine)
-		}
-	}
-
 	var projectID string
 	if opts.FromAgent && !opts.Background {
 		projectID = project
@@ -993,7 +738,7 @@ func (m *Manager) OpenTab(ctx context.Context, opts OpenTabOptions) (TabState, e
 		Operation:       "tab_opened",
 		TabID:           tabID,
 		Epoch:           result.Epoch,
-		Engine:          resolvedEngine,
+		Engine:          EngineChromium,
 	})
 	return result, nil
 }
@@ -1001,15 +746,13 @@ func (m *Manager) OpenTab(ctx context.Context, opts OpenTabOptions) (TabState, e
 // CloseTab closes a tab and promotes another tab to active if necessary.
 func (m *Manager) CloseTab(ctx context.Context, tabID string) error {
 	m.mu.Lock()
-	closingTab, ok := m.tabs[tabID]
-	if !ok {
+	if _, ok := m.tabs[tabID]; !ok {
 		m.mu.Unlock()
 		return NewError(model.ErrNotFound, fmt.Sprintf("tab %q not found", tabID))
 	}
-	closingEngine := closingTab.Engine
-	closingBackend := m.backends[closingEngine]
-	closingCDP := m.cdps[closingEngine]
-	closingReady := m.backendReady[closingEngine]
+	be := m.backend
+	cdp := m.cdp
+	ready := m.backendReady
 
 	m.tabRevision++
 	delete(m.tabs, tabID)
@@ -1019,8 +762,6 @@ func (m *Manager) CloseTab(ctx context.Context, tabID string) error {
 	var (
 		nextActiveID string
 		nextBounds   *ViewportRect
-		nextBackend  Backend
-		nextReady    bool
 	)
 	if m.activeTabID == tabID {
 		m.activeTabID = ""
@@ -1030,8 +771,6 @@ func (m *Manager) CloseTab(ctx context.Context, tabID string) error {
 			if next, exists := m.tabs[nextActiveID]; exists {
 				next.Active = true
 				next.Visible = !m.viewportHidden
-				nextBackend = m.backends[next.Engine]
-				nextReady = m.backendReady[next.Engine]
 				if m.lastBounds != nil {
 					b := *m.lastBounds
 					next.Bounds = &b
@@ -1046,17 +785,17 @@ func (m *Manager) CloseTab(ctx context.Context, tabID string) error {
 	m.cancelBlockedCountTimer(tabID)
 	m.adblock.RemoveTab(tabID)
 	m.control.RemoveTab(tabID)
-	if closingCDP != nil {
-		_ = closingCDP.CloseTab(tabID)
+	if cdp != nil {
+		_ = cdp.CloseTab(tabID)
 	}
-	if closingReady && closingBackend != nil {
-		if err := closingBackend.CloseTab(ctx, tabID); err != nil {
+	if ready && be != nil {
+		if err := be.CloseTab(ctx, tabID); err != nil {
 			return err
 		}
 	}
-	if nextActiveID != "" && nextReady && nextBackend != nil {
+	if nextActiveID != "" && ready && be != nil {
 		if nextBounds != nil {
-			_ = nextBackend.SetBounds(ctx, nextActiveID, *nextBounds)
+			_ = be.SetBounds(ctx, nextActiveID, *nextBounds)
 		}
 		_ = m.syncTabVisibility(ctx, nextActiveID)
 	}
@@ -1064,7 +803,7 @@ func (m *Manager) CloseTab(ctx context.Context, tabID string) error {
 	m.emitChanged(ChangedEvent{
 		Operation: "tab_closed",
 		TabID:     tabID,
-		Engine:    closingEngine,
+		Engine:    EngineChromium,
 	})
 	return nil
 }
@@ -1074,10 +813,10 @@ func (m *Manager) SetActiveTab(ctx context.Context, tabID string) (TabState, err
 	if err := m.requirePluginEnabled(); err != nil {
 		return TabState{}, err
 	}
-
 	if err := m.checkTabFile(ctx, tabID); err != nil {
 		return TabState{}, err
 	}
+
 	m.mu.Lock()
 	tab, ok := m.tabs[tabID]
 	if !ok {
@@ -1104,16 +843,16 @@ func (m *Manager) SetActiveTab(ctx context.Context, tabID string) (TabState, err
 	}
 	tab.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
 	result := m.copyTabLocked(tab)
-	tabBackend := m.backends[tab.Engine]
-	tabReady := m.backendReady[tab.Engine]
+	be := m.backend
+	ready := m.backendReady
 	m.mu.Unlock()
 
 	if prevID != "" && prevID != tabID {
 		_ = m.syncTabVisibility(ctx, prevID)
 	}
-	if tabReady && tabBackend != nil {
+	if ready && be != nil {
 		if boundsToApply != nil {
-			if err := tabBackend.SetBounds(ctx, tabID, *boundsToApply); err != nil {
+			if err := be.SetBounds(ctx, tabID, *boundsToApply); err != nil {
 				return TabState{}, err
 			}
 		}
@@ -1127,14 +866,12 @@ func (m *Manager) SetActiveTab(ctx context.Context, tabID string) (TabState, err
 		Operation:      "tab_activated",
 		TabID:          tabID,
 		Epoch:          result.Epoch,
-		Engine:         result.Engine,
+		Engine:         EngineChromium,
 	})
 	return result, nil
 }
 
-// Navigate navigates tabID to a validated URL. When a user navigates a clean
-// tab to a host with a remembered engine preference differing from the tab's
-// current engine, Manager switches cleanly at most once per host transition.
+// Navigate navigates tabID to a validated URL.
 func (m *Manager) Navigate(ctx context.Context, tabID, rawURL string) (TabState, error) {
 	if err := m.requirePluginEnabled(); err != nil {
 		return TabState{}, err
@@ -1146,46 +883,11 @@ func (m *Manager) Navigate(ctx context.Context, tabID, rawURL string) (TabState,
 	if err != nil {
 		return TabState{}, err
 	}
-
-	route, err := m.resolveTabRoute(tabID)
-	if err != nil {
+	if err := m.requireTabExists(tabID); err != nil {
 		return TabState{}, err
 	}
 
-	// Apply remembered per-site engine preference on clean user navigations
-	// without ever looping or losing dirty form input.
-	host := adblock.NormalizeHost(validated)
-	if !AgentBinding(ctx) && host != "" {
-		settings := m.profiles.GetSettings()
-		pref := settings.SiteEnginePreferences[host]
-		if pref != "" && pref != route.engine && m.isEngineSupported(pref) && m.backendForEngine(pref) != nil {
-			if meta, mErr := m.getTabRuntime(tabID); mErr == nil {
-				m.mu.RLock()
-				alreadySwitched := meta.navSwitchedHost == host
-				m.mu.RUnlock()
-				if !alreadySwitched {
-					res, swErr := m.switchTabEngineWithURL(ctx, tabID, pref, validated, SwitchOptions{
-						FromAgent: false,
-						Force:     false,
-					})
-					if swErr == nil && res.Switched {
-						m.mu.Lock()
-						meta.navSwitchedHost = host
-						m.mu.Unlock()
-						return res.Tab, nil
-					}
-				}
-			}
-		} else if meta, mErr := m.getTabRuntime(tabID); mErr == nil {
-			m.mu.Lock()
-			if meta.navSwitchedHost != "" && meta.navSwitchedHost != host {
-				meta.navSwitchedHost = ""
-			}
-			m.mu.Unlock()
-		}
-	}
-
-	be, err := m.ensureEngineInitialized(ctx, route.engine)
+	be, err := m.ensureBackendInitialized(ctx)
 	if err != nil {
 		return TabState{}, err
 	}
@@ -1201,7 +903,6 @@ func (m *Manager) Navigate(ctx context.Context, tabID, rawURL string) (TabState,
 		tab.URL = validated
 		if !sameURLOrigin(prevURL, validated) {
 			tab.FaviconURL = ""
-			tab.CompatibilitySuggestion = nil
 			if meta := m.tabMeta[tabID]; meta != nil {
 				meta.diagnostics = nil
 			}
@@ -1214,7 +915,7 @@ func (m *Manager) Navigate(ctx context.Context, tabID, rawURL string) (TabState,
 	}
 	m.mu.Unlock()
 
-	m.emitChanged(ChangedEvent{Operation: "tab_updated", TabID: tabID, Epoch: epoch, Engine: route.engine})
+	m.emitChanged(ChangedEvent{Operation: "tab_updated", TabID: tabID, Epoch: epoch, Engine: EngineChromium})
 	return updated, nil
 }
 
@@ -1236,11 +937,10 @@ func (m *Manager) Reload(ctx context.Context, tabID string, ignoreCache bool) er
 	if err := m.checkTabFile(ctx, tabID); err != nil {
 		return err
 	}
-	route, err := m.resolveTabRoute(tabID)
-	if err != nil {
+	if err := m.requireTabExists(tabID); err != nil {
 		return err
 	}
-	be, err := m.ensureEngineInitialized(ctx, route.engine)
+	be, err := m.ensureBackendInitialized(ctx)
 	if err != nil {
 		return err
 	}
@@ -1252,7 +952,7 @@ func (m *Manager) Reload(ctx context.Context, tabID string, ignoreCache bool) er
 		t.Status = NavStatusLoading
 		t.Epoch = epoch
 	})
-	m.emitChanged(ChangedEvent{Operation: "tab_updated", TabID: tabID, Epoch: epoch, Engine: route.engine})
+	m.emitChanged(ChangedEvent{Operation: "tab_updated", TabID: tabID, Epoch: epoch, Engine: EngineChromium})
 	return nil
 }
 
@@ -1260,11 +960,10 @@ func (m *Manager) Stop(ctx context.Context, tabID string) error {
 	if err := m.requirePluginEnabled(); err != nil {
 		return err
 	}
-	route, err := m.resolveTabRoute(tabID)
-	if err != nil {
+	if err := m.requireTabExists(tabID); err != nil {
 		return err
 	}
-	be, err := m.ensureEngineInitialized(ctx, route.engine)
+	be, err := m.ensureBackendInitialized(ctx)
 	if err != nil {
 		return err
 	}
@@ -1282,11 +981,10 @@ func (m *Manager) GoBack(ctx context.Context, tabID string) error {
 	if err := m.checkTabFile(ctx, tabID); err != nil {
 		return err
 	}
-	route, err := m.resolveTabRoute(tabID)
-	if err != nil {
+	if err := m.requireTabExists(tabID); err != nil {
 		return err
 	}
-	be, err := m.ensureEngineInitialized(ctx, route.engine)
+	be, err := m.ensureBackendInitialized(ctx)
 	if err != nil {
 		return err
 	}
@@ -1295,7 +993,7 @@ func (m *Manager) GoBack(ctx context.Context, tabID string) error {
 	}
 	epoch := m.control.BumpEpoch(tabID, "go_back")
 	m.mutateTab(tabID, func(t *TabState) { t.Epoch = epoch })
-	m.emitChanged(ChangedEvent{Operation: "tab_updated", TabID: tabID, Epoch: epoch, Engine: route.engine})
+	m.emitChanged(ChangedEvent{Operation: "tab_updated", TabID: tabID, Epoch: epoch, Engine: EngineChromium})
 	return nil
 }
 
@@ -1306,11 +1004,10 @@ func (m *Manager) GoForward(ctx context.Context, tabID string) error {
 	if err := m.checkTabFile(ctx, tabID); err != nil {
 		return err
 	}
-	route, err := m.resolveTabRoute(tabID)
-	if err != nil {
+	if err := m.requireTabExists(tabID); err != nil {
 		return err
 	}
-	be, err := m.ensureEngineInitialized(ctx, route.engine)
+	be, err := m.ensureBackendInitialized(ctx)
 	if err != nil {
 		return err
 	}
@@ -1319,7 +1016,7 @@ func (m *Manager) GoForward(ctx context.Context, tabID string) error {
 	}
 	epoch := m.control.BumpEpoch(tabID, "go_forward")
 	m.mutateTab(tabID, func(t *TabState) { t.Epoch = epoch })
-	m.emitChanged(ChangedEvent{Operation: "tab_updated", TabID: tabID, Epoch: epoch, Engine: route.engine})
+	m.emitChanged(ChangedEvent{Operation: "tab_updated", TabID: tabID, Epoch: epoch, Engine: EngineChromium})
 	return nil
 }
 
@@ -1330,11 +1027,10 @@ func (m *Manager) SetZoom(ctx context.Context, tabID string, zoom float64) error
 	if zoom < minZoomLevel || zoom > maxZoomLevel {
 		return NewError(model.ErrValidation, fmt.Sprintf("zoom must be between %.2f and %.2f", minZoomLevel, maxZoomLevel))
 	}
-	route, err := m.resolveTabRoute(tabID)
-	if err != nil {
+	if err := m.requireTabExists(tabID); err != nil {
 		return err
 	}
-	be, err := m.ensureEngineInitialized(ctx, route.engine)
+	be, err := m.ensureBackendInitialized(ctx)
 	if err != nil {
 		return err
 	}
@@ -1342,7 +1038,7 @@ func (m *Manager) SetZoom(ctx context.Context, tabID string, zoom float64) error
 		return err
 	}
 	m.mutateTab(tabID, func(t *TabState) { t.Zoom = zoom })
-	m.emitChanged(ChangedEvent{Operation: "tab_updated", TabID: tabID, Engine: route.engine})
+	m.emitChanged(ChangedEvent{Operation: "tab_updated", TabID: tabID, Engine: EngineChromium})
 	return nil
 }
 
@@ -1350,11 +1046,10 @@ func (m *Manager) SetMuted(ctx context.Context, tabID string, muted bool) error 
 	if err := m.requirePluginEnabled(); err != nil {
 		return err
 	}
-	route, err := m.resolveTabRoute(tabID)
-	if err != nil {
+	if err := m.requireTabExists(tabID); err != nil {
 		return err
 	}
-	be, err := m.ensureEngineInitialized(ctx, route.engine)
+	be, err := m.ensureBackendInitialized(ctx)
 	if err != nil {
 		return err
 	}
@@ -1362,7 +1057,7 @@ func (m *Manager) SetMuted(ctx context.Context, tabID string, muted bool) error 
 		return err
 	}
 	m.mutateTab(tabID, func(t *TabState) { t.Muted = muted })
-	m.emitChanged(ChangedEvent{Operation: "tab_updated", TabID: tabID, Engine: route.engine})
+	m.emitChanged(ChangedEvent{Operation: "tab_updated", TabID: tabID, Engine: EngineChromium})
 	return nil
 }
 
@@ -1375,11 +1070,10 @@ func (m *Manager) SetAppearance(ctx context.Context, tabID string, appearance Ap
 	default:
 		return NewError(model.ErrValidation, fmt.Sprintf("unsupported appearance %q", appearance))
 	}
-	route, err := m.resolveTabRoute(tabID)
-	if err != nil {
+	if err := m.requireTabExists(tabID); err != nil {
 		return err
 	}
-	be, err := m.ensureEngineInitialized(ctx, route.engine)
+	be, err := m.ensureBackendInitialized(ctx)
 	if err != nil {
 		return err
 	}
@@ -1392,7 +1086,7 @@ func (m *Manager) SetAppearance(ctx context.Context, tabID string, appearance Ap
 		}
 	}
 	m.mutateTab(tabID, func(t *TabState) { t.Appearance = appearance })
-	m.emitChanged(ChangedEvent{Operation: "tab_updated", TabID: tabID, Engine: route.engine})
+	m.emitChanged(ChangedEvent{Operation: "tab_updated", TabID: tabID, Engine: EngineChromium})
 	return nil
 }
 
@@ -1403,11 +1097,10 @@ func (m *Manager) SetViewport(ctx context.Context, tabID string, viewport Viewpo
 	if viewport.Width < 0 || viewport.Height < 0 {
 		return NewError(model.ErrValidation, "viewport dimensions cannot be negative")
 	}
-	route, err := m.resolveTabRoute(tabID)
-	if err != nil {
+	if err := m.requireTabExists(tabID); err != nil {
 		return err
 	}
-	be, err := m.ensureEngineInitialized(ctx, route.engine)
+	be, err := m.ensureBackendInitialized(ctx)
 	if err != nil {
 		return err
 	}
@@ -1424,7 +1117,7 @@ func (m *Manager) SetViewport(ctx context.Context, tabID string, viewport Viewpo
 		t.Viewport = viewport
 		t.Epoch = epoch
 	})
-	m.emitChanged(ChangedEvent{Operation: "tab_updated", TabID: tabID, Epoch: epoch, Engine: route.engine})
+	m.emitChanged(ChangedEvent{Operation: "tab_updated", TabID: tabID, Epoch: epoch, Engine: EngineChromium})
 	return nil
 }
 
@@ -1432,11 +1125,10 @@ func (m *Manager) SetBounds(ctx context.Context, tabID string, bounds ViewportRe
 	if err := m.requirePluginEnabled(); err != nil {
 		return err
 	}
-	route, err := m.resolveTabRoute(tabID)
-	if err != nil {
+	if err := m.requireTabExists(tabID); err != nil {
 		return err
 	}
-	be, err := m.ensureEngineInitialized(ctx, route.engine)
+	be, err := m.ensureBackendInitialized(ctx)
 	if err != nil {
 		return err
 	}
@@ -1482,12 +1174,8 @@ func (m *Manager) syncTabVisibility(ctx context.Context, id string) error {
 	m.mu.RLock()
 	tab := m.tabs[id]
 	visible := tab != nil && tab.Visible
-	var be Backend
-	var ready bool
-	if tab != nil {
-		be = m.backends[tab.Engine]
-		ready = m.backendReady[tab.Engine]
-	}
+	be := m.backend
+	ready := m.backendReady
 	m.mu.RUnlock()
 	if tab == nil || be == nil || !ready {
 		return nil
@@ -1505,11 +1193,10 @@ func (m *Manager) FindInPage(ctx context.Context, tabID, query string, forward, 
 	if err := m.requirePluginEnabled(); err != nil {
 		return FindResult{}, err
 	}
-	route, err := m.resolveTabRoute(tabID)
-	if err != nil {
+	if err := m.requireTabExists(tabID); err != nil {
 		return FindResult{}, err
 	}
-	be, err := m.ensureEngineInitialized(ctx, route.engine)
+	be, err := m.ensureBackendInitialized(ctx)
 	if err != nil {
 		return FindResult{}, err
 	}
@@ -1585,11 +1272,10 @@ func (m *Manager) AgentSnapshot(ctx context.Context, tabID string, opts Snapshot
 	if err := m.SelectAgentTab(ctx, tabID); err != nil {
 		return SnapshotResult{}, err
 	}
-	route, err := m.resolveTabRoute(tabID)
-	if err != nil {
+	if err := m.requireTabExists(tabID); err != nil {
 		return SnapshotResult{}, err
 	}
-	be, err := m.ensureEngineInitialized(ctx, route.engine)
+	be, err := m.ensureBackendInitialized(ctx)
 	if err != nil {
 		return SnapshotResult{}, err
 	}
@@ -1624,11 +1310,10 @@ func (m *Manager) AgentAct(ctx context.Context, tabID string, req ActionRequest)
 	if err := m.SelectAgentTab(ctx, tabID); err != nil {
 		return ActionResult{}, err
 	}
-	route, err := m.resolveTabRoute(tabID)
-	if err != nil {
+	if err := m.requireTabExists(tabID); err != nil {
 		return ActionResult{}, err
 	}
-	be, err := m.ensureEngineInitialized(ctx, route.engine)
+	be, err := m.ensureBackendInitialized(ctx)
 	if err != nil {
 		return ActionResult{}, err
 	}
@@ -1650,11 +1335,10 @@ func (m *Manager) AgentWaitFor(ctx context.Context, tabID string, req WaitReques
 	if err := m.SelectAgentTab(ctx, tabID); err != nil {
 		return err
 	}
-	route, err := m.resolveTabRoute(tabID)
-	if err != nil {
+	if err := m.requireTabExists(tabID); err != nil {
 		return err
 	}
-	be, err := m.ensureEngineInitialized(ctx, route.engine)
+	be, err := m.ensureBackendInitialized(ctx)
 	if err != nil {
 		return err
 	}
@@ -1668,11 +1352,10 @@ func (m *Manager) AgentEvaluate(ctx context.Context, tabID string, req EvalReque
 	if err := m.SelectAgentTab(ctx, tabID); err != nil {
 		return EvalResult{}, err
 	}
-	route, err := m.resolveTabRoute(tabID)
-	if err != nil {
+	if err := m.requireTabExists(tabID); err != nil {
 		return EvalResult{}, err
 	}
-	be, err := m.ensureEngineInitialized(ctx, route.engine)
+	be, err := m.ensureBackendInitialized(ctx)
 	if err != nil {
 		return EvalResult{}, err
 	}
@@ -1686,11 +1369,10 @@ func (m *Manager) HandleDialog(ctx context.Context, tabID string, accept bool, p
 	if err := m.requirePluginEnabled(); err != nil {
 		return err
 	}
-	route, err := m.resolveTabRoute(tabID)
-	if err != nil {
+	if err := m.requireTabExists(tabID); err != nil {
 		return err
 	}
-	be, err := m.ensureEngineInitialized(ctx, route.engine)
+	be, err := m.ensureBackendInitialized(ctx)
 	if err != nil {
 		return err
 	}
@@ -1703,7 +1385,7 @@ func (m *Manager) HandleDialog(ctx context.Context, tabID string, accept bool, p
 		return err
 	}
 	m.mutateTab(tabID, func(t *TabState) { t.Dialog = nil })
-	m.emitChanged(ChangedEvent{Operation: "tab_updated", TabID: tabID, Engine: route.engine})
+	m.emitChanged(ChangedEvent{Operation: "tab_updated", TabID: tabID, Engine: EngineChromium})
 	return nil
 }
 
@@ -1722,11 +1404,10 @@ func (m *Manager) EnsureOverlay(ctx context.Context, tabID string) error {
 	if err := m.requirePluginEnabled(); err != nil {
 		return err
 	}
-	route, err := m.resolveTabRoute(tabID)
-	if err != nil {
+	if err := m.requireTabExists(tabID); err != nil {
 		return err
 	}
-	be, err := m.ensureEngineInitialized(ctx, route.engine)
+	be, err := m.ensureBackendInitialized(ctx)
 	if err != nil {
 		return err
 	}
@@ -1745,11 +1426,10 @@ func (m *Manager) SyncAnnotations(ctx context.Context, tabID string, anns []anno
 	if err := m.requirePluginEnabled(); err != nil {
 		return err
 	}
-	route, err := m.resolveTabRoute(tabID)
-	if err != nil {
+	if err := m.requireTabExists(tabID); err != nil {
 		return err
 	}
-	be, err := m.ensureEngineInitialized(ctx, route.engine)
+	be, err := m.ensureBackendInitialized(ctx)
 	if err != nil {
 		return err
 	}
@@ -1767,11 +1447,10 @@ func (m *Manager) StartPinMode(ctx context.Context, tabID, repinAnnotationID str
 	if err := m.requirePluginEnabled(); err != nil {
 		return err
 	}
-	route, err := m.resolveTabRoute(tabID)
-	if err != nil {
+	if err := m.requireTabExists(tabID); err != nil {
 		return err
 	}
-	be, err := m.ensureEngineInitialized(ctx, route.engine)
+	be, err := m.ensureBackendInitialized(ctx)
 	if err != nil {
 		return err
 	}
@@ -1789,11 +1468,10 @@ func (m *Manager) CancelPinMode(ctx context.Context, tabID string) error {
 	if err := m.requirePluginEnabled(); err != nil {
 		return err
 	}
-	route, err := m.resolveTabRoute(tabID)
-	if err != nil {
+	if err := m.requireTabExists(tabID); err != nil {
 		return err
 	}
-	be, err := m.ensureEngineInitialized(ctx, route.engine)
+	be, err := m.ensureBackendInitialized(ctx)
 	if err != nil {
 		return err
 	}
@@ -1812,11 +1490,10 @@ func (m *Manager) AddNoteAtPoint(ctx context.Context, tabID string, x, y float64
 	if err := m.requirePluginEnabled(); err != nil {
 		return err
 	}
-	route, err := m.resolveTabRoute(tabID)
-	if err != nil {
+	if err := m.requireTabExists(tabID); err != nil {
 		return err
 	}
-	be, err := m.ensureEngineInitialized(ctx, route.engine)
+	be, err := m.ensureBackendInitialized(ctx)
 	if err != nil {
 		return err
 	}
@@ -1834,11 +1511,10 @@ func (m *Manager) FocusAnnotation(ctx context.Context, tabID, annotationID strin
 	if err := m.requirePluginEnabled(); err != nil {
 		return err
 	}
-	route, err := m.resolveTabRoute(tabID)
-	if err != nil {
+	if err := m.requireTabExists(tabID); err != nil {
 		return err
 	}
-	be, err := m.ensureEngineInitialized(ctx, route.engine)
+	be, err := m.ensureBackendInitialized(ctx)
 	if err != nil {
 		return err
 	}
@@ -1856,11 +1532,10 @@ func (m *Manager) SetPinsVisible(ctx context.Context, tabID string, visible bool
 	if err := m.requirePluginEnabled(); err != nil {
 		return err
 	}
-	route, err := m.resolveTabRoute(tabID)
-	if err != nil {
+	if err := m.requireTabExists(tabID); err != nil {
 		return err
 	}
-	be, err := m.ensureEngineInitialized(ctx, route.engine)
+	be, err := m.ensureBackendInitialized(ctx)
 	if err != nil {
 		return err
 	}
@@ -1878,11 +1553,10 @@ func (m *Manager) SyncCosmeticCSS(ctx context.Context, tabID, css string) error 
 	if err := m.requirePluginEnabled(); err != nil {
 		return err
 	}
-	route, err := m.resolveTabRoute(tabID)
-	if err != nil {
+	if err := m.requireTabExists(tabID); err != nil {
 		return err
 	}
-	be, err := m.ensureEngineInitialized(ctx, route.engine)
+	be, err := m.ensureBackendInitialized(ctx)
 	if err != nil {
 		return err
 	}
@@ -1909,11 +1583,10 @@ func (m *Manager) CaptureViewportPreview(ctx context.Context, tabID string) (str
 	if targetID == "" {
 		return "", nil
 	}
-	route, err := m.resolveTabRoute(targetID)
-	if err != nil {
+	if err := m.requireTabExists(targetID); err != nil {
 		return "", nil
 	}
-	be, err := m.ensureEngineInitialized(ctx, route.engine)
+	be, err := m.ensureBackendInitialized(ctx)
 	if err != nil {
 		return "", nil
 	}
@@ -1926,9 +1599,8 @@ func (m *Manager) CaptureViewportPreview(ctx context.Context, tabID string) (str
 	return "", nil
 }
 
-// Close cancels any active download and pending switch approvals, closes all
-// open tabs, shuts down all initialized backends and CDP providers, and marks
-// the Manager closed.
+// Close closes all open tabs, shuts down the backend and CDP provider, and
+// marks the Manager closed.
 func (m *Manager) Close() error {
 	m.mu.Lock()
 	if m.closed {
@@ -1936,18 +1608,10 @@ func (m *Manager) Close() error {
 		return nil
 	}
 	m.closed = true
-	cdps := make([]CDPProvider, 0, len(m.cdps))
-	for _, c := range m.cdps {
-		if c != nil {
-			cdps = append(cdps, c)
-		}
-	}
+	cdp := m.cdp
 	m.mu.Unlock()
 
-	m.cancelAllPendingApprovals()
 	m.cancelAllBlockedCountTimers()
-	m.installer.Cancel()
-	m.installer.Wait()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -1956,7 +1620,7 @@ func (m *Manager) Close() error {
 	if err := m.teardownRuntime(ctx); err != nil {
 		firstErr = err
 	}
-	for _, cdp := range cdps {
+	if cdp != nil {
 		if err := cdp.Close(); err != nil && firstErr == nil {
 			firstErr = err
 		}
@@ -1965,131 +1629,23 @@ func (m *Manager) Close() error {
 }
 
 func (m *Manager) teardownRuntime(ctx context.Context) error {
-	m.cancelAllPendingApprovals()
 	m.cancelAllBlockedCountTimers()
 
-	type tabCloseItem struct {
-		id      string
-		backend Backend
-		cdp     CDPProvider
-		ready   bool
-	}
-
 	m.mu.Lock()
-	tabItems := make([]tabCloseItem, 0, len(m.tabOrder))
-	for _, id := range m.tabOrder {
-		if tab, ok := m.tabs[id]; ok {
-			tabItems = append(tabItems, tabCloseItem{
-				id:      id,
-				backend: m.backends[tab.Engine],
-				cdp:     m.cdps[tab.Engine],
-				ready:   m.backendReady[tab.Engine],
-			})
-		}
-	}
+	tabIDs := slices.Clone(m.tabOrder)
+	be := m.backend
+	cdp := m.cdp
+	wasReady := m.backendReady
+	m.backendReady = false
 	m.tabRevision++
 	m.tabs = make(map[string]*TabState)
 	m.tabMeta = make(map[string]*tabRuntime)
 	m.tabOrder = nil
 	m.activeTabID = ""
-
-	readyEngines := make([]struct {
-		id      EngineID
-		backend Backend
-	}, 0, len(m.backendReady))
-	for eng, ready := range m.backendReady {
-		if ready {
-			m.backendReady[eng] = false
-			if be := m.backends[eng]; be != nil {
-				readyEngines = append(readyEngines, struct {
-					id      EngineID
-					backend Backend
-				}{id: eng, backend: be})
-			}
-		}
-	}
 	m.mu.Unlock()
 
 	var firstErr error
-	for _, item := range tabItems {
-		m.adblock.RemoveTab(item.id)
-		m.control.RemoveTab(item.id)
-		if item.cdp != nil {
-			_ = item.cdp.CloseTab(item.id)
-		}
-		if item.ready && item.backend != nil {
-			if err := item.backend.CloseTab(ctx, item.id); err != nil && firstErr == nil {
-				firstErr = err
-			}
-		}
-	}
-	for _, eng := range readyEngines {
-		initMu := m.engineInitMutex(eng.id)
-		initMu.Lock()
-		err := eng.backend.Shutdown(ctx)
-		initMu.Unlock()
-		if err != nil && firstErr == nil {
-			firstErr = err
-		}
-	}
-	return firstErr
-}
-
-func (m *Manager) teardownEngine(ctx context.Context, engine EngineID) error {
-	initMu := m.engineInitMutex(engine)
-	initMu.Lock()
-	defer initMu.Unlock()
-
-	m.mu.Lock()
-	be := m.backends[engine]
-	cdp := m.cdps[engine]
-	wasReady := m.backendReady[engine]
-	m.backendReady[engine] = false
-
-	var closedIDs []string
-	var keptOrder []string
-	for _, id := range m.tabOrder {
-		tab := m.tabs[id]
-		if tab != nil && tab.Engine == engine {
-			closedIDs = append(closedIDs, id)
-			delete(m.tabs, id)
-			delete(m.tabMeta, id)
-		} else {
-			keptOrder = append(keptOrder, id)
-		}
-	}
-	m.tabOrder = keptOrder
-	var nextActiveID string
-	var nextBounds *ViewportRect
-	var nextBackend Backend
-	var nextReady bool
-	if len(closedIDs) > 0 {
-		m.tabRevision++
-		if slices.Contains(closedIDs, m.activeTabID) {
-			m.activeTabID = ""
-			if len(m.tabOrder) > 0 {
-				nextActiveID = m.tabOrder[len(m.tabOrder)-1]
-				m.activeTabID = nextActiveID
-				if next := m.tabs[nextActiveID]; next != nil {
-					next.Active = true
-					next.Visible = !m.viewportHidden
-					nextBackend = m.backends[next.Engine]
-					nextReady = m.backendReady[next.Engine]
-					if m.lastBounds != nil {
-						b := *m.lastBounds
-						next.Bounds = &b
-						nb := b
-						nextBounds = &nb
-					}
-				}
-			}
-		}
-	}
-	m.mu.Unlock()
-
-	var firstErr error
-	for _, id := range closedIDs {
-		m.cancelBlockedCountTimer(id)
+	for _, id := range tabIDs {
 		m.adblock.RemoveTab(id)
 		m.control.RemoveTab(id)
 		if cdp != nil {
@@ -2102,34 +1658,41 @@ func (m *Manager) teardownEngine(ctx context.Context, engine EngineID) error {
 		}
 	}
 	if wasReady && be != nil {
-		if err := be.Shutdown(ctx); err != nil && firstErr == nil {
+		m.initMu.Lock()
+		err := be.Shutdown(ctx)
+		m.initMu.Unlock()
+		if err != nil && firstErr == nil {
 			firstErr = err
 		}
-	}
-	if nextActiveID != "" && nextReady && nextBackend != nil {
-		if nextBounds != nil {
-			_ = nextBackend.SetBounds(ctx, nextActiveID, *nextBounds)
-		}
-		_ = m.syncTabVisibility(ctx, nextActiveID)
 	}
 	return firstErr
 }
 
-func (m *Manager) ensureEngineInitialized(ctx context.Context, eng EngineID) (Backend, error) {
-	be := m.backendForEngine(eng)
+func (m *Manager) ensureBackendInitialized(ctx context.Context) (Backend, error) {
+	m.mu.RLock()
+	be := m.backend
+	ready := m.backendReady
+	m.mu.RUnlock()
 	if be == nil {
-		return nil, NewError(ErrEngineNotInstalled, fmt.Sprintf("no browser engine backend is configured for %s", EngineDisplayName(eng)))
+		return nil, NewError(ErrEngineNotInstalled, "no browser engine backend is configured")
 	}
-	if m.isEngineReady(eng) {
+	if ready {
 		return be, nil
 	}
 
-	initMu := m.engineInitMutex(eng)
-	initMu.Lock()
-	defer initMu.Unlock()
+	m.initMu.Lock()
+	defer m.initMu.Unlock()
 
-	if m.isEngineReady(eng) {
+	m.mu.RLock()
+	if m.backendReady {
+		be = m.backend
+		m.mu.RUnlock()
 		return be, nil
+	}
+	be = m.backend
+	m.mu.RUnlock()
+	if be == nil {
+		return nil, NewError(ErrEngineNotInstalled, "no browser engine backend is configured")
 	}
 
 	parentHandle := m.parentWindowHandle
@@ -2137,115 +1700,45 @@ func (m *Manager) ensureEngineInitialized(ctx context.Context, eng EngineID) (Ba
 		parentHandle = m.parentWindowHandleProvider()
 	}
 
-	var (
-		runtimeDir      string
-		frameworkPath   string
-		helperPath      string
-		chromiumVersion string
-		webkitStoreID   string
-	)
-	if eng == EngineWebKit {
-		id, err := m.profiles.WebKitStoreID()
-		if err != nil {
-			return nil, err
-		}
-		webkitStoreID = id
-	} else {
-		manifest := m.installer.Manifest()
-		installDir := m.installer.InstallDir()
-		runtimeDir = installDir
-		frameworkPath = manifest.ExpectedBinaryPath(installDir)
-		helperPath = manifest.ExpectedHelperPath(installDir)
-		chromiumVersion = manifest.ChromiumVersion
-	}
-
-	engineTag := eng
 	cfg := BackendConfig{
-		EngineID:                   engineTag,
-		WebKitStoreID:              webkitStoreID,
-		RuntimeDir:                 runtimeDir,
-		FrameworkPath:              frameworkPath,
-		HelperPath:                 helperPath,
-		ChromiumVersion:            chromiumVersion,
+		EngineID:                   EngineChromium,
+		ChromiumVersion:            DefaultChromiumVersion,
 		ProfilesRoot:               m.profiles.RootDir(),
 		URLPolicy:                  m.policy,
 		ParentWindowHandle:         parentHandle,
 		ParentWindowHandleProvider: m.parentWindowHandleProvider,
 		OnTabEvent: func(ev TabEvent) {
 			if ev.Engine == "" {
-				ev.Engine = engineTag
+				ev.Engine = EngineChromium
 			}
 			m.handleTabEvent(ev)
 		},
 		OnPopupRequested: func(req PopupRequest) {
 			if req.Engine == "" {
-				req.Engine = engineTag
+				req.Engine = EngineChromium
 			}
 			m.handlePopupRequested(req)
 		},
 		OnAdBlockCheck: m.handleAdBlockCheck,
 		OnContextMenuAddNote: func(tabID string, x, y int) {
-			m.handleContextMenuAddNote(engineTag, tabID, x, y)
+			m.handleContextMenuAddNote(tabID, x, y)
 		},
 		OnBeforeDownload:  m.handleBeforeDownload,
 		OnDownloadUpdated: m.handleDownloadUpdated,
 		OnDiagnostic: func(tabID, instanceToken string, ev DiagnosticEvent) {
-			m.handleDiagnosticEvent(engineTag, tabID, instanceToken, ev)
+			m.handleDiagnosticEvent(tabID, instanceToken, ev)
 		},
 	}
 
 	if err := be.Init(ctx, cfg); err != nil {
 		return nil, err
 	}
-	m.wireBackendHandlers(engineTag, be)
+	m.wireBackendHandlers(be)
 
 	m.mu.Lock()
-	m.backendReady[engineTag] = true
+	m.backendReady = true
 	m.mu.Unlock()
-
-	m.syncContentRulesForEngine(ctx, engineTag)
 	return be, nil
-}
-
-func (m *Manager) syncContentRulesAllEngines(ctx context.Context) {
-	m.mu.RLock()
-	engines := make([]EngineID, 0, len(m.backendReady))
-	for eng, ready := range m.backendReady {
-		if ready {
-			engines = append(engines, eng)
-		}
-	}
-	m.mu.RUnlock()
-	for _, eng := range engines {
-		m.syncContentRulesForEngine(ctx, eng)
-	}
-}
-
-func (m *Manager) syncContentRulesForEngine(ctx context.Context, eng EngineID) {
-	if m.adblock == nil {
-		return
-	}
-	m.mu.RLock()
-	be := m.backends[eng]
-	ready := m.backendReady[eng]
-	compiler := m.contentRulesCompiler
-	m.mu.RUnlock()
-	if !ready || be == nil || compiler == nil {
-		return
-	}
-	crb, ok := be.(ContentRulesBackend)
-	if !ok {
-		return
-	}
-	snap := m.adblock.SnapshotForContentBlocker()
-	rulesJSON, err := compiler(snap)
-	if err != nil {
-		return
-	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	_ = crb.SyncAdBlockRules(ctx, snap.Enabled, rulesJSON)
 }
 
 func (m *Manager) handleAdBlockCheck(tabID, reqURL, pageURL, resourceType string) bool {
@@ -2266,11 +1759,11 @@ func (m *Manager) handleAdBlockCheck(tabID, reqURL, pageURL, resourceType string
 	return blocked
 }
 
-func (m *Manager) handleContextMenuAddNote(engine EngineID, tabID string, x, y int) {
+func (m *Manager) handleContextMenuAddNote(tabID string, x, y int) {
 	if strings.TrimSpace(tabID) == "" {
 		return
 	}
-	if !m.matchesActiveTabInstance(tabID, engine, "") {
+	if !m.matchesActiveTabInstance(tabID, "") {
 		return
 	}
 	go func() {
@@ -2280,8 +1773,8 @@ func (m *Manager) handleContextMenuAddNote(engine EngineID, tabID string, x, y i
 	}()
 }
 
-func (m *Manager) handleAnnotationEvent(engine EngineID, tabID, instanceToken string, ev annotations.OverlayEvent) {
-	if !m.matchesActiveTabInstance(tabID, engine, instanceToken) {
+func (m *Manager) handleAnnotationEvent(tabID, instanceToken string, ev annotations.OverlayEvent) {
+	if !m.matchesActiveTabInstance(tabID, instanceToken) {
 		return
 	}
 	if m.onAnnotation != nil {
@@ -2347,14 +1840,12 @@ func (m *Manager) syncTabOverlayAndCosmeticAsync(tabID, pageURL string) {
 		return
 	}
 	go func() {
-		route, err := m.resolveTabRoute(tabID)
-		if err != nil {
-			return
-		}
 		m.mu.RLock()
-		closed := m.closed || !m.pluginEnabled || !m.backendReady[route.engine]
+		closed := m.closed || !m.pluginEnabled || !m.backendReady
+		be := m.backend
+		_, exists := m.tabs[tabID]
 		m.mu.RUnlock()
-		if closed {
+		if closed || !exists || be == nil {
 			return
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -2374,7 +1865,7 @@ func (m *Manager) syncTabOverlayAndCosmeticAsync(tabID, pageURL string) {
 			}
 			return
 		}
-		if ob, ok := route.backend.(OverlayBackend); ok {
+		if ob, ok := be.(OverlayBackend); ok {
 			_ = ob.EnsureOverlay(ctx, tabID)
 			if m.adblock != nil {
 				_ = ob.SyncCosmeticCSS(ctx, tabID, m.adblock.CosmeticCSS(pageURL))
@@ -2387,16 +1878,16 @@ func (m *Manager) syncTabOverlayAndCosmeticAsync(tabID, pageURL string) {
 }
 
 func (m *Manager) resyncCosmeticCSSAllTabs(ctx context.Context) {
-	if m.adblock == nil || !m.anyEngineReady() {
+	m.mu.RLock()
+	ready := m.backendReady
+	m.mu.RUnlock()
+	if m.adblock == nil || !ready {
 		return
 	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	for _, tab := range m.ListTabs() {
-		if !m.isEngineReady(tab.Engine) {
-			continue
-		}
 		css := m.adblock.CosmeticCSS(tab.URL)
 		if cdp, endpoint, be := m.resolveTabCDP(ctx, tab.ID); cdp != nil && endpoint != "" {
 			_ = cdp.SyncCosmeticCSS(ctx, endpoint, tab.ID, css)
@@ -2407,16 +1898,16 @@ func (m *Manager) resyncCosmeticCSSAllTabs(ctx context.Context) {
 }
 
 func (m *Manager) resyncPinsVisibleAllTabs(ctx context.Context, visible bool) {
-	if !m.anyEngineReady() {
+	m.mu.RLock()
+	ready := m.backendReady
+	m.mu.RUnlock()
+	if !ready {
 		return
 	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	for _, tab := range m.ListTabs() {
-		if !m.isEngineReady(tab.Engine) {
-			continue
-		}
 		if cdp, endpoint, be := m.resolveTabCDP(ctx, tab.ID); cdp != nil && endpoint != "" {
 			_ = cdp.SetPinsVisible(ctx, endpoint, tab.ID, visible)
 		} else if ob, ok := be.(OverlayBackend); ok {
@@ -2429,8 +1920,8 @@ func (m *Manager) handlePopupRequested(req PopupRequest) {
 	if strings.TrimSpace(req.URL) == "" {
 		return
 	}
-	if req.ParentTabID != "" && (req.Engine != "" || req.InstanceToken != "") {
-		if !m.matchesActiveTabInstance(req.ParentTabID, req.Engine, req.InstanceToken) {
+	if req.ParentTabID != "" && req.InstanceToken != "" {
+		if !m.matchesActiveTabInstance(req.ParentTabID, req.InstanceToken) {
 			return
 		}
 	}
@@ -2457,12 +1948,12 @@ func (m *Manager) handleTabEvent(ev TabEvent) {
 	}
 	if ev.Kind == TabEventDiagnostic {
 		if ev.Diagnostic != nil {
-			m.handleDiagnosticEvent(ev.Engine, ev.TabID, ev.InstanceToken, *ev.Diagnostic)
+			m.handleDiagnosticEvent(ev.TabID, ev.InstanceToken, *ev.Diagnostic)
 		}
 		return
 	}
 	if ev.Kind == TabEventFind {
-		if !m.matchesActiveTabInstance(ev.TabID, ev.Engine, ev.InstanceToken) {
+		if !m.matchesActiveTabInstance(ev.TabID, ev.InstanceToken) {
 			return
 		}
 		if ev.Find != nil && m.onFindResult != nil {
@@ -2472,14 +1963,15 @@ func (m *Manager) handleTabEvent(ev TabEvent) {
 	}
 	if ev.Kind == TabEventClosed {
 		m.mu.Lock()
-		closingTab, ok := m.tabs[ev.TabID]
+		_, ok := m.tabs[ev.TabID]
 		meta := m.tabMeta[ev.TabID]
-		if !ok || !metaMatches(meta, ev.Engine, ev.InstanceToken) {
+		if !ok || !metaMatches(meta, ev.InstanceToken) {
 			m.mu.Unlock()
 			return
 		}
-		closingEngine := closingTab.Engine
-		closingCDP := m.cdps[closingEngine]
+		cdp := m.cdp
+		be := m.backend
+		ready := m.backendReady
 		m.tabRevision++
 		delete(m.tabs, ev.TabID)
 		delete(m.tabMeta, ev.TabID)
@@ -2487,8 +1979,6 @@ func (m *Manager) handleTabEvent(ev TabEvent) {
 		var (
 			nextActiveID string
 			nextBounds   *ViewportRect
-			nextBackend  Backend
-			nextReady    bool
 		)
 		if m.activeTabID == ev.TabID {
 			m.activeTabID = ""
@@ -2498,8 +1988,6 @@ func (m *Manager) handleTabEvent(ev TabEvent) {
 				if next, exists := m.tabs[nextActiveID]; exists {
 					next.Active = true
 					next.Visible = !m.viewportHidden
-					nextBackend = m.backends[next.Engine]
-					nextReady = m.backendReady[next.Engine]
 					if m.lastBounds != nil {
 						b := *m.lastBounds
 						next.Bounds = &b
@@ -2514,24 +2002,24 @@ func (m *Manager) handleTabEvent(ev TabEvent) {
 		m.cancelBlockedCountTimer(ev.TabID)
 		m.adblock.RemoveTab(ev.TabID)
 		m.control.RemoveTab(ev.TabID)
-		if closingCDP != nil {
-			_ = closingCDP.CloseTab(ev.TabID)
+		if cdp != nil {
+			_ = cdp.CloseTab(ev.TabID)
 		}
-		if nextActiveID != "" && nextReady && nextBackend != nil {
+		if nextActiveID != "" && ready && be != nil {
 			if nextBounds != nil {
-				_ = nextBackend.SetBounds(context.Background(), nextActiveID, *nextBounds)
+				_ = be.SetBounds(context.Background(), nextActiveID, *nextBounds)
 			}
 			_ = m.syncTabVisibility(context.Background(), nextActiveID)
 		}
 		m.emitChanged(ChangedEvent{
 			Operation: "tab_closed",
 			TabID:     ev.TabID,
-			Engine:    closingEngine,
+			Engine:    EngineChromium,
 		})
 		return
 	}
 
-	if !m.matchesActiveTabInstance(ev.TabID, ev.Engine, ev.InstanceToken) {
+	if !m.matchesActiveTabInstance(ev.TabID, ev.InstanceToken) {
 		return
 	}
 
@@ -2545,7 +2033,7 @@ func (m *Manager) handleTabEvent(ev TabEvent) {
 	m.mu.Lock()
 	tab, ok := m.tabs[ev.TabID]
 	meta := m.tabMeta[ev.TabID]
-	if !ok || !metaMatches(meta, ev.Engine, ev.InstanceToken) {
+	if !ok || !metaMatches(meta, ev.InstanceToken) {
 		m.mu.Unlock()
 		return
 	}
@@ -2556,7 +2044,6 @@ func (m *Manager) handleTabEvent(ev TabEvent) {
 			if ev.FaviconURL == "" {
 				tab.FaviconURL = ""
 			}
-			tab.CompatibilitySuggestion = nil
 			if meta != nil {
 				meta.diagnostics = nil
 			}
@@ -2605,11 +2092,10 @@ func (m *Manager) handleTabEvent(ev TabEvent) {
 	tab.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
 	curEpoch := tab.Epoch
 	curURL := tab.URL
-	curEngine := tab.Engine
 	m.mu.Unlock()
 
 	if ev.Diagnostic != nil {
-		m.handleDiagnosticEvent(ev.Engine, ev.TabID, ev.InstanceToken, *ev.Diagnostic)
+		m.handleDiagnosticEvent(ev.TabID, ev.InstanceToken, *ev.Diagnostic)
 	}
 
 	if ev.Kind == TabEventNavigated || (ev.Kind == TabEventStatus && ev.Status == NavStatusLoaded) {
@@ -2620,132 +2106,60 @@ func (m *Manager) handleTabEvent(ev TabEvent) {
 		Operation: "tab_updated",
 		TabID:     ev.TabID,
 		Epoch:     curEpoch,
-		Engine:    curEngine,
+		Engine:    EngineChromium,
 	})
 }
 
 func (m *Manager) handleRefInvalidation(tabID string, epoch uint64, _ string) {
 	m.mu.RLock()
-	cdps := make([]CDPProvider, 0, len(m.cdps))
-	for _, c := range m.cdps {
-		if c != nil {
-			cdps = append(cdps, c)
-		}
-	}
-	overlays := make([]OverlayBackend, 0, len(m.backends))
-	for _, be := range m.backends {
-		if ob, ok := be.(OverlayBackend); ok {
-			overlays = append(overlays, ob)
-		}
-	}
+	cdp := m.cdp
+	be := m.backend
 	m.mu.RUnlock()
 
-	for _, cdp := range cdps {
+	if cdp != nil {
 		cdp.InvalidateRefs(tabID, epoch)
 	}
-	for _, ob := range overlays {
+	if ob, ok := be.(OverlayBackend); ok {
 		ob.InvalidateRefs(tabID, epoch)
 	}
 }
 
-func (m *Manager) resolveTabRoute(tabID string) (tabRoute, error) {
+func (m *Manager) requireTabExists(tabID string) error {
 	m.mu.RLock()
-	defer m.mu.RUnlock()
-	tab, ok := m.tabs[tabID]
+	_, ok := m.tabs[tabID]
+	m.mu.RUnlock()
 	if !ok {
-		return tabRoute{}, NewError(model.ErrNotFound, fmt.Sprintf("tab %q not found", tabID))
+		return NewError(model.ErrNotFound, fmt.Sprintf("tab %q not found", tabID))
 	}
-	eng := tab.Engine
-	if eng == "" {
-		eng = m.primaryEngine
-	}
-	var tok string
-	if meta := m.tabMeta[tabID]; meta != nil {
-		tok = meta.instanceToken
-	}
-	return tabRoute{
-		engine:        eng,
-		instanceToken: tok,
-		backend:       m.backends[eng],
-		cdp:           m.cdps[eng],
-	}, nil
-}
-
-func (m *Manager) getTabRuntime(tabID string) (*tabRuntime, error) {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-	meta, ok := m.tabMeta[tabID]
-	if !ok || meta == nil {
-		return nil, NewError(model.ErrNotFound, fmt.Sprintf("tab %q not found", tabID))
-	}
-	return meta, nil
+	return nil
 }
 
 func (m *Manager) resolveTabCDP(ctx context.Context, tabID string) (CDPProvider, string, Backend) {
-	route, err := m.resolveTabRoute(tabID)
-	if err != nil || route.backend == nil {
+	m.mu.RLock()
+	_, exists := m.tabs[tabID]
+	be := m.backend
+	cdp := m.cdp
+	m.mu.RUnlock()
+	if !exists || be == nil {
 		return nil, "", nil
 	}
-	if route.cdp == nil {
-		return nil, "", route.backend
+	if cdp == nil {
+		return nil, "", be
 	}
-	endpoint, err := route.backend.DevToolsEndpoint(ctx, tabID)
+	endpoint, err := be.DevToolsEndpoint(ctx, tabID)
 	if err != nil || strings.TrimSpace(endpoint) == "" {
-		return nil, "", route.backend
+		return nil, "", be
 	}
-	return route.cdp, endpoint, route.backend
+	return cdp, endpoint, be
 }
 
-func (m *Manager) matchesActiveTabInstance(tabID string, engine EngineID, instanceToken string) bool {
+func (m *Manager) matchesActiveTabInstance(tabID, instanceToken string) bool {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	if _, ok := m.tabs[tabID]; !ok {
 		return false
 	}
-	meta := m.tabMeta[tabID]
-	return metaMatches(meta, engine, instanceToken)
-}
-
-func (m *Manager) isEngineSupported(id EngineID) bool {
-	norm := NormalizeEngineID(string(id))
-	if norm == "" {
-		return false
-	}
-	return slices.Contains(m.supportedEngines, norm)
-}
-
-func (m *Manager) backendForEngine(id EngineID) Backend {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-	return m.backends[id]
-}
-
-func (m *Manager) engineInitMutex(id EngineID) *sync.Mutex {
-	m.initMuMapMu.Lock()
-	defer m.initMuMapMu.Unlock()
-	mu, ok := m.backendInitMu[id]
-	if !ok {
-		mu = &sync.Mutex{}
-		m.backendInitMu[id] = mu
-	}
-	return mu
-}
-
-func (m *Manager) isEngineReady(id EngineID) bool {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-	return m.backendReady[id]
-}
-
-func (m *Manager) anyEngineReady() bool {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-	for _, ready := range m.backendReady {
-		if ready {
-			return true
-		}
-	}
-	return false
+	return metaMatches(m.tabMeta[tabID], instanceToken)
 }
 
 func (m *Manager) requirePluginEnabled() error {
@@ -2793,10 +2207,6 @@ func (m *Manager) copyTabLocked(tab *TabState) TabState {
 	if tab.Dialog != nil {
 		d := *tab.Dialog
 		cp.Dialog = &d
-	}
-	if tab.CompatibilitySuggestion != nil {
-		s := *tab.CompatibilitySuggestion
-		cp.CompatibilitySuggestion = &s
 	}
 	if epoch := m.control.CurrentEpoch(tab.ID); epoch > 0 {
 		cp.Epoch = epoch

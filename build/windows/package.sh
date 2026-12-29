@@ -1,8 +1,8 @@
 #!/bin/sh
-# Cross-compiles native Windows desktop builds of Edzet from macOS, Linux
-# or Windows (Git Bash). Wails uses WebView2 on Windows, so no cgo or C
-# toolchain is involved. Output, per architecture:
-#   release/Edzet-windows-<arch>/Edzet.exe (+ README.txt)
+# Cross-compiles pure-Go (CGO_ENABLED=0) Windows edzet-core builds of Edzet
+# from macOS, Linux, or Windows (Git Bash). No cgo or C toolchain is involved.
+# Output, per architecture:
+#   release/Edzet-windows-<arch>/edzet-core.exe (+ README.txt)
 #   release/Edzet-windows-<arch>.zip
 #   release/Edzet-windows-<arch>-setup.exe (when makensis is installed)
 # The previous release stays in place unless the new build verifies.
@@ -12,14 +12,9 @@ cd "$(dirname "$0")/../.."
 version=${EDZET_VERSION:-$(cat internal/version/VERSION)}
 version=$(printf '%s' "$version" | tr -d '\r\n')
 arches=${EDZET_WINDOWS_ARCHES:-"amd64 arm64"}
-wails=${WAILS:-build/bin/wails3-v3.1.0}
 
 if [ ! -f frontend/dist/index.html ]; then
     echo "frontend/dist is empty. Build the frontend first (make frontend)." >&2
-    exit 1
-fi
-if [ ! -x "$wails" ]; then
-    echo "Wails CLI not found at $wails. Run make $wails first." >&2
     exit 1
 fi
 num_version=${version%%-*}
@@ -34,15 +29,9 @@ version4=$(printf '%s.0.0.0' "$num_version" | cut -d. -f1-4)
 mkdir -p release
 stage=$(mktemp -d release/.edzet-windows.XXXXXX)
 cleanup() {
-    for arch in amd64 arm64; do
-        [ -f "cmd/edzet/rsrc_windows_$arch.syso" ] && rm -f "cmd/edzet/rsrc_windows_$arch.syso"
-    done
     [ -n "$stage" ] && rm -rf "$stage"
 }
 trap cleanup EXIT
-
-sed -e "s/@VERSION4@/$version4/g" -e "s/@VERSION@/$version/g" build/windows/Edzet.exe.manifest.in >"$stage/Edzet.exe.manifest"
-sed -e "s/@VERSION4@/$version4/g" -e "s/@VERSION@/$version/g" build/windows/info.json.in >"$stage/info.json"
 
 winpath() {
     if command -v cygpath >/dev/null 2>&1; then
@@ -96,8 +85,8 @@ verify_zip() { # verify_zip <zip-path>
 
 for arch in $arches; do
     case "$arch" in
-        amd64) expect='PE32\+ executable.*\(GUI\).*(x86-64|AMD64)' ;;
-        arm64) expect='PE32\+ executable.*\(GUI\).*(Aarch64|ARM64)' ;;
+        amd64) expect='PE32\+ executable.*(x86-64|AMD64)' ;;
+        arm64) expect='PE32\+ executable.*(Aarch64|ARM64)' ;;
         *)
             echo "Unsupported Windows architecture: $arch" >&2
             exit 1
@@ -106,18 +95,12 @@ for arch in $arches; do
     name="Edzet-windows-$arch"
     out="$stage/$name"
     mkdir -p "$out"
-    syso="cmd/edzet/rsrc_windows_$arch.syso"
-    # The resource object carries the icon, DPI-aware manifest and version
-    # info. Go links *_windows_<arch>.syso files automatically.
-    "$wails" generate syso -arch "$arch" -icon build/windows/Edzet.ico \
-        -manifest "$stage/Edzet.exe.manifest" -info "$stage/info.json" -out "$syso"
     GOOS=windows GOARCH="$arch" CGO_ENABLED=0 go build -tags production -trimpath \
-        -ldflags "-H windowsgui -s -w" -o "$out/Edzet.exe" ./cmd/edzet
-    rm -f "$syso"
-    description=$(file -b "$out/Edzet.exe")
-    printf '%s: %s\n' "$name/Edzet.exe" "$description"
+        -ldflags "-s -w" -o "$out/edzet-core.exe" ./cmd/edzet
+    description=$(file -b "$out/edzet-core.exe")
+    printf '%s: %s\n' "$name/edzet-core.exe" "$description"
     if ! printf '%s\n' "$description" | grep -Eqi "$expect"; then
-        echo "$name/Edzet.exe is not a Windows GUI $arch executable." >&2
+        echo "$name/edzet-core.exe is not a Windows $arch executable." >&2
         exit 1
     fi
     install -m 644 build/windows/README.txt "$out/README.txt"

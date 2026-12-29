@@ -1,0 +1,334 @@
+package recorder
+
+import (
+	"fmt"
+	"math"
+	"sort"
+)
+
+const defaultCrossfadeMs int64 = 25
+
+// OutputDimensions maps a supported aspect ratio string to pixel dimensions.
+func OutputDimensions(aspectRatio string) (width, height int, err error) {
+	switch aspectRatio {
+	case Aspect16x9:
+		return 1920, 1080, nil
+	case Aspect9x16:
+		return 1080, 1920, nil
+	case Aspect1x1:
+		return 1080, 1080, nil
+	case Aspect4x3:
+		return 1440, 1080, nil
+	default:
+		return 0, 0, fmt.Errorf("unsupported aspect ratio %q", aspectRatio)
+	}
+}
+
+// ValidateAndNormalizeCuts validates and normalizes a CutsSpec for a take of durationMs.
+func ValidateAndNormalizeCuts(cuts CutsSpec, durationMs int64) (CutsSpec, error) {
+	if durationMs < 0 {
+		durationMs = 0
+	}
+	out := cuts
+	out.SchemaVersion = SchemaVersion
+
+	// Canvas normalization.
+	if out.Canvas.AspectRatio == "" {
+		out.Canvas.AspectRatio = Aspect16x9
+	}
+	if _, _, err := OutputDimensions(out.Canvas.AspectRatio); err != nil {
+		return CutsSpec{}, err
+	}
+	if out.Canvas.VerticalFraming == "" {
+		out.Canvas.VerticalFraming = FramingAutoFollow
+	}
+	switch out.Canvas.VerticalFraming {
+	case FramingAutoFollow, FramingFit:
+	default:
+		return CutsSpec{}, fmt.Errorf("unsupported vertical framing %q", out.Canvas.VerticalFraming)
+	}
+	if out.Canvas.Shadow == "" {
+		out.Canvas.Shadow = ShadowElevated
+	}
+	switch out.Canvas.Shadow {
+	case ShadowNone, ShadowSubtle, ShadowElevated:
+	default:
+		return CutsSpec{}, fmt.Errorf("unsupported shadow %q", out.Canvas.Shadow)
+	}
+	out.Canvas.PaddingPct = clampFloat(out.Canvas.PaddingPct, 0, 0.25)
+	out.Canvas.CornerRadiusPx = clampFloat(out.Canvas.CornerRadiusPx, 0, 64)
+	if out.Canvas.Background.Kind == "" {
+		out.Canvas.Background.Kind = "gradient"
+	}
+	if len(out.Canvas.Background.Colors) == 0 {
+		out.Canvas.Background.PresetID = "twilight"
+		out.Canvas.Background.Colors = []string{"#0f172a", "#1e3a5f", "#0d9488"}
+		out.Canvas.Background.AngleDeg = 135
+	}
+
+	// Audio normalization.
+	out.Audio.DesktopVolume = clampFloat(out.Audio.DesktopVolume, 0, 2.0)
+	out.Audio.MicVolume = clampFloat(out.Audio.MicVolume, 0, 2.0)
+	if out.Audio.MuteAboveSpeed <= 0 {
+		out.Audio.MuteAboveSpeed = 2.0
+	}
+
+	// Segments normalization: sort, clamp to [0, durationMs], resolve overlaps, fill gaps as keep.
+	normalizedSegs := make([]CutSegment, 0, len(cuts.Segments)+2)
+	if durationMs > 0 {
+		sorted := make([]CutSegment, len(cuts.Segments))
+		copy(sorted, cuts.Segments)
+		sort.SliceStable(sorted, func(i, j int) bool {
+			if sorted[i].SrcStartMs != sorted[j].SrcStartMs {
+				return sorted[i].SrcStartMs < sorted[j].SrcStartMs
+			}
+			return sorted[i].SrcEndMs < sorted[j].SrcEndMs
+		})
+
+		cursor := int64(0)
+		for _, seg := range sorted {
+			start := clampInt64(seg.SrcStartMs, 0, durationMs)
+			end := clampInt64(seg.SrcEndMs, 0, durationMs)
+			if start < cursor {
+				start = cursor
+			}
+			if end <= start {
+				continue
+			}
+			if start > cursor {
+				normalizedSegs = append(normalizedSegs, CutSegment{
+					SrcStartMs: cursor,
+					SrcEndMs:   start,
+					Action:     ActionKeep,
+					Speed:      1.0,
+				})
+			}
+			action := seg.Action
+			speed := clampFloat(seg.Speed, 1.0, 10.0)
+			switch action {
+			case ActionCut:
+				speed = 1.0
+			case ActionSpeed:
+				if speed <= 1.0 {
+					action = ActionKeep
+					speed = 1.0
+				}
+			default:
+				action = ActionKeep
+				speed = 1.0
+			}
+			normalizedSegs = append(normalizedSegs, CutSegment{
+				ID:         seg.ID,
+				SrcStartMs: start,
+				SrcEndMs:   end,
+				Action:     action,
+				Speed:      speed,
+				Reason:     seg.Reason,
+			})
+			cursor = end
+		}
+		if cursor < durationMs {
+			normalizedSegs = append(normalizedSegs, CutSegment{
+				SrcStartMs: cursor,
+				SrcEndMs:   durationMs,
+				Action:     ActionKeep,
+				Speed:      1.0,
+			})
+		}
+		for i := range normalizedSegs {
+			if normalizedSegs[i].ID == "" {
+				normalizedSegs[i].ID = fmt.Sprintf("s%d", i+1)
+			}
+		}
+	}
+	out.Segments = normalizedSegs
+
+	// Camera keyframes normalization.
+	if len(cuts.Camera) == 0 {
+		out.Camera = []CameraKeyframe{
+			{SrcTimeMs: 0, Zoom: 1.0, CX: 0.5, CY: 0.5, EaseMs: 450},
+		}
+	} else {
+		cams := make([]CameraKeyframe, len(cuts.Camera))
+		copy(cams, cuts.Camera)
+		sort.SliceStable(cams, func(i, j int) bool {
+			return cams[i].SrcTimeMs < cams[j].SrcTimeMs
+		})
+		for i := range cams {
+			cams[i].SrcTimeMs = clampInt64(cams[i].SrcTimeMs, 0, durationMs)
+			cams[i].Zoom, cams[i].CX, cams[i].CY = clampCamera(cams[i].Zoom, cams[i].CX, cams[i].CY)
+			if cams[i].EaseMs < 0 {
+				cams[i].EaseMs = 450
+			}
+		}
+		out.Camera = cams
+	}
+
+	return out, nil
+}
+
+// CompileEDL compiles normalized cuts into a deterministic export timeline.
+func CompileEDL(cuts CutsSpec, meta TakeMeta, overrideAspect string, overrideFPS int) (CompiledEDL, error) {
+	norm, err := ValidateAndNormalizeCuts(cuts, meta.DurationMediaMs)
+	if err != nil {
+		return CompiledEDL{}, err
+	}
+	aspect := norm.Canvas.AspectRatio
+	if overrideAspect != "" {
+		aspect = overrideAspect
+	}
+	outW, outH, err := OutputDimensions(aspect)
+	if err != nil {
+		return CompiledEDL{}, err
+	}
+	fps := overrideFPS
+	if fps <= 0 {
+		fps = meta.Capture.FPS
+	}
+	if fps <= 0 {
+		fps = 60
+	}
+	if fps > 60 {
+		fps = 60
+	}
+
+	compiled := make([]CompiledSegment, 0, len(norm.Segments))
+	var outCursor int64
+	for _, seg := range norm.Segments {
+		if seg.Action == ActionCut {
+			continue
+		}
+		speed := seg.Speed
+		if seg.Action == ActionKeep || speed < 1.0 {
+			speed = 1.0
+		}
+		srcDur := seg.SrcEndMs - seg.SrcStartMs
+		if srcDur <= 0 {
+			continue
+		}
+		outDur := int64(math.Round(float64(srcDur) / speed))
+		if outDur <= 0 {
+			continue
+		}
+		compiled = append(compiled, CompiledSegment{
+			ID:         seg.ID,
+			SrcStartMs: seg.SrcStartMs,
+			SrcEndMs:   seg.SrcEndMs,
+			OutStartMs: outCursor,
+			OutEndMs:   outCursor + outDur,
+			Speed:      speed,
+			MuteAudio:  speed > norm.Audio.MuteAboveSpeed,
+		})
+		outCursor += outDur
+	}
+
+	// Apply 25 ms crossfades at internal segment boundaries, clamped to half segment output duration.
+	for i := range compiled {
+		outDur := compiled[i].OutEndMs - compiled[i].OutStartMs
+		maxFade := outDur / 2
+		if i > 0 {
+			compiled[i].CrossfadeInMs = minInt64(defaultCrossfadeMs, maxFade)
+		}
+		if i < len(compiled)-1 {
+			compiled[i].CrossfadeOutMs = minInt64(defaultCrossfadeMs, maxFade)
+		}
+	}
+
+	return CompiledEDL{
+		OutWidth:   outW,
+		OutHeight:  outH,
+		FPS:        fps,
+		TotalOutMs: outCursor,
+		Segments:   compiled,
+		Camera:     norm.Camera,
+	}, nil
+}
+
+// EvalCamera evaluates the eased, edge-clamped camera state at srcTimeMs.
+func EvalCamera(keyframes []CameraKeyframe, srcTimeMs int64) (zoom, cx, cy float64) {
+	if len(keyframes) == 0 {
+		return 1.0, 0.5, 0.5
+	}
+	if len(keyframes) == 1 || srcTimeMs <= keyframes[0].SrcTimeMs {
+		return clampCamera(keyframes[0].Zoom, keyframes[0].CX, keyframes[0].CY)
+	}
+
+	// Find the last keyframe with SrcTimeMs <= srcTimeMs.
+	idx := 0
+	for i := 1; i < len(keyframes); i++ {
+		if keyframes[i].SrcTimeMs <= srcTimeMs {
+			idx = i
+		} else {
+			break
+		}
+	}
+	if idx == 0 {
+		return clampCamera(keyframes[0].Zoom, keyframes[0].CX, keyframes[0].CY)
+	}
+
+	prev := keyframes[idx-1]
+	cur := keyframes[idx]
+	easeMs := cur.EaseMs
+	if easeMs <= 0 {
+		return clampCamera(cur.Zoom, cur.CX, cur.CY)
+	}
+	elapsed := srcTimeMs - cur.SrcTimeMs
+	if elapsed >= easeMs {
+		return clampCamera(cur.Zoom, cur.CX, cur.CY)
+	}
+	t := float64(elapsed) / float64(easeMs)
+	e := easeInOutCubic(t)
+	pz, px, py := clampCamera(prev.Zoom, prev.CX, prev.CY)
+	cz, cx2, cy2 := clampCamera(cur.Zoom, cur.CX, cur.CY)
+	z := pz + (cz-pz)*e
+	x := px + (cx2-px)*e
+	y := py + (cy2-py)*e
+	return clampCamera(z, x, y)
+}
+
+func easeInOutCubic(t float64) float64 {
+	t = clampFloat(t, 0, 1)
+	if t < 0.5 {
+		return 4 * t * t * t
+	}
+	p := -2*t + 2
+	return 1 - (p*p*p)/2
+}
+
+func clampCamera(zoom, cx, cy float64) (float64, float64, float64) {
+	zoom = clampFloat(zoom, 1.0, 4.0)
+	half := 0.5 / zoom
+	cx = clampFloat(cx, half, 1.0-half)
+	cy = clampFloat(cy, half, 1.0-half)
+	return zoom, cx, cy
+}
+
+func clampFloat(v, lo, hi float64) float64 {
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return lo
+	}
+	if v < lo {
+		return lo
+	}
+	if v > hi {
+		return hi
+	}
+	return v
+}
+
+func clampInt64(v, lo, hi int64) int64 {
+	if v < lo {
+		return lo
+	}
+	if v > hi {
+		return hi
+	}
+	return v
+}
+
+func minInt64(a, b int64) int64 {
+	if a < b {
+		return a
+	}
+	return b
+}

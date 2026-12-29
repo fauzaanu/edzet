@@ -32,20 +32,15 @@ func makeTestPNGBytes(t *testing.T, w, h int) []byte {
 
 type screenshotMockBackend struct {
 	*mockBackend
-	engine     EngineID
-	shotData   []byte
-	lastOpts   ScreenshotOptions
-	rejectFull bool
+	shotData []byte
+	lastOpts ScreenshotOptions
 }
 
 func (b *screenshotMockBackend) CaptureScreenshot(_ context.Context, tabID string, opts ScreenshotOptions) (ScreenshotResult, error) {
 	b.lastOpts = opts
-	if b.rejectFull && opts.FullPage {
-		return ScreenshotResult{}, NewError(ErrEngineUnsupported, "WebKit supports viewport, element, and region screenshots; use Chromium for full-page")
-	}
 	return ScreenshotResult{
 		TabID:        tabID,
-		Engine:       b.engine,
+		Engine:       EngineChromium,
 		Format:       "png",
 		MIMEType:     "image/png",
 		Data:         b.shotData,
@@ -59,22 +54,11 @@ func TestManagerCaptureScreenshotAndVaultSave(t *testing.T) {
 	assetsDir := filepath.Join(t.TempDir(), "assets")
 	pngBytes := makeTestPNGBytes(t, 420, 240)
 
-	wkBackend := &screenshotMockBackend{
-		mockBackend: newMockBackend(),
-		engine:      EngineWebKit,
-		shotData:    pngBytes,
-		rejectFull:  true,
-	}
-
 	var followed []ChangedEvent
 	mgr, err := NewManager(ManagerOptions{
 		ResolveFile: testBrowserFile,
 		AppDataDir:  appData,
-		Backends: []EngineRegistration{
-			{ID: EngineChromium, Backend: &screenshotMockBackend{mockBackend: newMockBackend(), engine: EngineChromium, shotData: pngBytes}},
-			{ID: EngineWebKit, Backend: wkBackend},
-		},
-		InstallerOptions: &InstallerOptions{GOOS: "darwin", GOARCH: "arm64"},
+		Backend:     &screenshotMockBackend{mockBackend: newMockBackend(), shotData: pngBytes},
 		OnChanged: func(ev ChangedEvent) {
 			if ev.Operation == "tab_activated" || ev.Operation == "agent_page" {
 				followed = append(followed, ev)
@@ -86,21 +70,18 @@ func TestManagerCaptureScreenshotAndVaultSave(t *testing.T) {
 	}
 	defer mgr.Close()
 
-	// Open a Chromium tab and a WebKit tab (with sensitive query token in URL).
+	// Open two Chromium tabs (with sensitive query token in URL).
 	tab1, err := mgr.OpenTab(ctx, OpenTabOptions{
 		ProjectID: "proj-1",
 		URL:       "https://example.com/design?token=super-secret-123",
-		Engine:    EngineChromium,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	tab2, err := mgr.OpenTab(ctx, OpenTabOptions{
+	if _, err := mgr.OpenTab(ctx, OpenTabOptions{
 		ProjectID: "proj-1",
 		URL:       "https://example.org/pricing?api_key=leak-me",
-		Engine:    EngineWebKit,
-	})
-	if err != nil {
+	}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -133,17 +114,7 @@ func TestManagerCaptureScreenshotAndVaultSave(t *testing.T) {
 		}
 	}
 
-	// 3. WebKit fullPage returns ErrEngineUnsupported.
-	if _, err := mgr.AgentCaptureScreenshot(ctx, tab2.ID, ScreenshotOptions{FullPage: true}); err == nil {
-		t.Fatal("expected WebKit fullPage ErrEngineUnsupported")
-	} else {
-		var me *model.Error
-		if !errors.As(err, &me) || me.Code != ErrEngineUnsupported {
-			t.Fatalf("expected ErrEngineUnsupported, got %v", err)
-		}
-	}
-
-	// 4. Disabling AI access rejects AgentCaptureScreenshot with ErrAIDisabled.
+	// 3. Disabling AI access rejects AgentCaptureScreenshot with ErrAIDisabled.
 	st := mgr.GetSettings()
 	st.AllowAIAccess = false
 	if _, err := mgr.UpdateSettings(st); err != nil {

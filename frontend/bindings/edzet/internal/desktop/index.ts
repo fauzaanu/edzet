@@ -13,6 +13,7 @@ import * as LibraryService from "./libraryservice.js";
 import * as PluginHostService from "./pluginhostservice.js";
 import * as PluginService from "./pluginservice.js";
 import * as PresentationService from "./presentationservice.js";
+import * as RecorderService from "./recorderservice.js";
 import * as RemoteService from "./remoteservice.js";
 import * as SkillsService from "./skillsservice.js";
 import * as SpreadsheetService from "./spreadsheetservice.js";
@@ -32,6 +33,7 @@ export {
     PluginHostService,
     PluginService,
     PresentationService,
+    RecorderService,
     RemoteService,
     SkillsService,
     SpreadsheetService,
@@ -42,15 +44,10 @@ export {
 
 export type {
     BrowserAdBlockStatus,
-    BrowserCompatSuggestion,
     BrowserCreateFileRequest,
     BrowserDiagnosticEvent,
     BrowserDiskUsage,
-    BrowserEngineCapabilities,
-    BrowserEngineInfo,
-    BrowserEngineProgress,
     BrowserEngineStatus,
-    BrowserEnginesStatus,
     BrowserFileDTO,
     BrowserFileSavePayload,
     BrowserFindOptions,
@@ -61,15 +58,14 @@ export type {
     BrowserScreenshotOptions,
     BrowserSettings,
     BrowserSettingsPatch,
-    BrowserSwitchEngineOptions,
-    BrowserSwitchEngineResult,
     BrowserTab,
     BrowserTabDiagnostics,
     BrowserTabList,
-    BrowserVerifyResult,
     BrowserViewportRect,
+    DefaultBrowserStatus,
     DesktopStoryExport,
     PickedMailMergeFile,
     SafeModeStatus,
+    SetDefaultBrowserResult,
     SpreadsheetExport
 } from "./models.js";

@@ -90,7 +90,7 @@ func followCoordinates(tool string, raw json.RawMessage, redact func(string) str
 		data, _ := json.Marshal(out)
 		return ai.RedactArguments(data, redact)
 	}
-	if (strings.HasPrefix(tool, "edzet_browser_") && !strings.Contains(tool, "annotation")) || strings.HasPrefix(tool, "edzet_plugin_") {
+	if (strings.HasPrefix(tool, "edzet_browser_") && !strings.Contains(tool, "annotation")) || strings.HasPrefix(tool, "edzet_plugin_") || strings.HasPrefix(tool, "edzet_recorder_") {
 		return "{}"
 	}
 	var args struct {

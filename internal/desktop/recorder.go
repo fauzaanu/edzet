@@ -1,0 +1,795 @@
+package desktop
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"time"
+
+	"edzet/internal/ai"
+	"edzet/internal/app"
+	"edzet/internal/export"
+	"edzet/internal/model"
+	"edzet/internal/plugins"
+	"edzet/internal/recorder"
+)
+
+// RecorderShellBridge is the minimal subset of *rpc.ShellBridge needed by
+// RecorderService for Electron-native macOS TCC permission checks/prompts,
+// target BrowserWindow lookup, and native menu-bar Tray synchronization.
+type RecorderShellBridge interface {
+	Connected() bool
+	Call(ctx context.Context, method string, params any, resultOut any) error
+	Notify(method string, params any) error
+	HandleNotification(method string, fn func(params json.RawMessage))
+}
+
+type electronPermissionResponse struct {
+	Screen        string `json:"screen"`
+	Microphone    string `json:"microphone"`
+	Platform      string `json:"platform,omitempty"`
+	NeedsRelaunch bool   `json:"needsRelaunch,omitempty"`
+	Hint          string `json:"hint,omitempty"`
+}
+
+type electronTrayUpdate struct {
+	Status      string `json:"status"`
+	ElapsedMs   int64  `json:"elapsedMs"`
+	MarkerCount int    `json:"markerCount"`
+}
+
+type electronTrayAction struct {
+	Action string `json:"action"`
+}
+
+// RecorderService exposes Edzet's screen recorder to the desktop frontend,
+// strictly behind CoreGate.
+type RecorderService struct {
+	core
+	manager       *recorder.Manager
+	plugins       *plugins.Manager
+	choose        app.SaveDialog
+	onStateChange func(recorder.RecorderState)
+	shell         RecorderShellBridge
+	revealFn      func(path string) error
+	mu            sync.RWMutex
+	exported      map[string]bool
+}
+
+// NewRecorderService constructs a RecorderService bound behind gate.
+func NewRecorderService(gate *CoreGate, manager *recorder.Manager, pluginsMgr *plugins.Manager, choose app.SaveDialog, onStateChange func(recorder.RecorderState)) *RecorderService {
+	return &RecorderService{
+		core:          core{gate},
+		manager:       manager,
+		plugins:       pluginsMgr,
+		choose:        choose,
+		onStateChange: onStateChange,
+		exported:      make(map[string]bool),
+	}
+}
+
+// AttachRecorderShell binds the Electron ShellBridge to svc so macOS TCC
+// permissions, ScreenCaptureKit target-window lookup, and native menu-bar
+// tray actions run through the signed parent Electron app bundle.
+func AttachRecorderShell(svc *RecorderService, shell RecorderShellBridge) {
+	if svc == nil {
+		return
+	}
+	svc.mu.Lock()
+	svc.shell = shell
+	mgr := svc.manager
+	svc.mu.Unlock()
+
+	if shell == nil {
+		return
+	}
+
+	if mgr != nil {
+		mgr.SetTargetWindowProvider(func(ctx context.Context) recorder.TargetWindowInfo {
+			if !shell.Connected() {
+				return recorder.TargetWindowInfo{}
+			}
+			callCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+			defer cancel()
+			var info recorder.TargetWindowInfo
+			if err := shell.Call(callCtx, "recorder.getTargetWindow", nil, &info); err != nil {
+				return recorder.TargetWindowInfo{}
+			}
+			return info
+		})
+	}
+
+	shell.HandleNotification("recorder.trayAction", func(raw json.RawMessage) {
+		var payload electronTrayAction
+		if err := json.Unmarshal(raw, &payload); err != nil {
+			return
+		}
+		svc.handleTrayAction(strings.TrimSpace(payload.Action))
+	})
+}
+
+// SyncRecorderTray sends the current recording state to the Electron native
+// menu-bar Tray controller. Safe to call when shell is nil or disconnected.
+func SyncRecorderTray(shell RecorderShellBridge, st recorder.RecorderState) {
+	if shell == nil || !shell.Connected() {
+		return
+	}
+	status := st.State
+	if status == recorder.StateFinalizing {
+		status = "processing"
+	}
+	_ = shell.Notify("recorder.trayUpdate", electronTrayUpdate{
+		Status:      status,
+		ElapsedMs:   st.ElapsedMs,
+		MarkerCount: st.MarkerCount,
+	})
+}
+
+// TapRecorderAIRunMarker records Go-side AI run lifecycle markers with zero
+// lock overhead when no recording is active.
+func TapRecorderAIRunMarker(mgr *recorder.Manager, event ai.Event) {
+	if mgr == nil || !mgr.IsRecording() {
+		return
+	}
+	switch event.Kind {
+	case "start", "run_start":
+		mgr.RecordGoMarker(recorder.MarkerInput{
+			Src:   "go",
+			Type:  "ai_start",
+			Zone:  "chat",
+			RunID: event.RunID,
+		})
+	case "thinking", "reasoning":
+		markerType := "ai_thinking_start"
+		if event.Status == "Done" || event.Status == "done" {
+			markerType = "ai_thinking_end"
+		}
+		mgr.RecordGoMarker(recorder.MarkerInput{
+			Src:   "go",
+			Type:  markerType,
+			Zone:  "chat",
+			RunID: event.RunID,
+		})
+	// MCP/workspace tool_start and tool_end markers are emitted once by
+	// loopback.SetFollow, so skip "mcp"/"tool" here to avoid duplicates.
+	case "done", "error", "cancelled":
+		mgr.RecordGoMarker(recorder.MarkerInput{
+			Src:   "go",
+			Type:  "ai_end",
+			Zone:  "chat",
+			RunID: event.RunID,
+		})
+	}
+}
+
+func (s *RecorderService) shellBridge() RecorderShellBridge {
+	s.mu.RLock()
+	sh := s.shell
+	s.mu.RUnlock()
+	return sh
+}
+
+func (s *RecorderService) handleTrayAction(action string) {
+	mgr := s.manager
+	if mgr == nil {
+		return
+	}
+	switch action {
+	case "pause":
+		if s.requireEnabled() != nil {
+			return
+		}
+		if st, err := mgr.PauseRecording(); err == nil {
+			s.emitStateUpdate(st)
+		}
+	case "resume":
+		if s.requireEnabled() != nil {
+			return
+		}
+		if st, err := mgr.ResumeRecording(); err == nil {
+			s.emitStateUpdate(st)
+		}
+	case "marker":
+		if s.requireEnabled() != nil {
+			return
+		}
+		_ = mgr.DropGoManualMarker("Highlight")
+		s.emitStateUpdate(mgr.State())
+	case "stop":
+		_, _ = mgr.StopRecording()
+		s.emitStateUpdate(mgr.State())
+		if sh := s.shellBridge(); sh != nil && sh.Connected() {
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			_ = sh.Call(ctx, "window.show", nil, nil)
+		}
+	case "cancel":
+		_ = mgr.CancelRecording()
+		s.emitStateUpdate(mgr.State())
+	}
+}
+
+func (s *RecorderService) emitStateUpdate(st recorder.RecorderState) {
+	if s.onStateChange != nil {
+		s.onStateChange(st)
+	}
+	SyncRecorderTray(s.shellBridge(), st)
+}
+
+func (s *RecorderService) requireManager() (*recorder.Manager, error) {
+	if s.manager == nil {
+		return nil, &model.Error{Code: model.ErrUnavailable, Message: "screen recorder is unavailable"}
+	}
+	return s.manager, nil
+}
+
+func (s *RecorderService) requireEnabled() error {
+	if s.plugins != nil && !s.plugins.RecorderEnabled() {
+		return &model.Error{Code: model.ErrUnavailable, Message: "screen recorder plugin is disabled"}
+	}
+	return nil
+}
+
+func (s *RecorderService) rememberExport(path string) {
+	clean := filepath.Clean(strings.TrimSpace(path))
+	if clean == "" || clean == "." || !filepath.IsAbs(clean) {
+		return
+	}
+	s.mu.Lock()
+	if s.exported == nil {
+		s.exported = make(map[string]bool)
+	}
+	s.exported[clean] = true
+	s.mu.Unlock()
+}
+
+func (s *RecorderService) notifyState(mgr *recorder.Manager) {
+	if mgr != nil {
+		s.emitStateUpdate(mgr.State())
+	}
+}
+
+func normalizeElectronMediaStatus(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "granted":
+		return "granted"
+	case "denied", "restricted":
+		return "denied"
+	case "not-determined", "not_determined":
+		return "not_determined"
+	default:
+		return "unknown"
+	}
+}
+
+func reconcileElectronPermissions(native recorder.PermissionStatus, shellResp electronPermissionResponse) recorder.PermissionStatus {
+	out := native
+
+	if mic := normalizeElectronMediaStatus(shellResp.Microphone); mic != "unknown" {
+		out.Microphone = mic
+	}
+
+	screen := normalizeElectronMediaStatus(shellResp.Screen)
+	if shellResp.NeedsRelaunch {
+		out.NeedsRelaunch = true
+	}
+
+	switch {
+	case native.Granted:
+		out.Granted = true
+		out.ScreenRecording = "granted"
+		out.NeedsRelaunch = false
+	case screen == "granted" && !native.Granted:
+		// Parent Electron app sees Screen Recording enabled in TCC, but edzet-core's
+		// ScreenCaptureKit preflight/probe does not yet have access — classic macOS
+		// relaunch-required (or ad-hoc rebuild) state.
+		out.Granted = false
+		out.ScreenRecording = "denied"
+		out.NeedsRelaunch = true
+		if out.IsAdHocSigned {
+			out.Hint = "Screen Recording is enabled in System Settings, but Edzet Electron needs a relaunch to activate capture (for local ad-hoc builds, toggle Edzet Electron off and on after rebuilding)."
+		} else {
+			out.Hint = "Screen Recording is enabled in System Settings. Quit and relaunch Edzet Electron for capture permission to take effect."
+		}
+	case screen != "unknown":
+		out.Granted = false
+		out.ScreenRecording = screen
+		if shellResp.Hint != "" {
+			out.Hint = shellResp.Hint
+		} else if out.Hint == "" {
+			out.Hint = "Click Allow Screen Recording to register Edzet Electron in System Settings, then turn the switch on and relaunch."
+		}
+	}
+
+	return out
+}
+
+func (s *RecorderService) GetCapabilities(ctx context.Context) (recorder.Capabilities, error) {
+	if err := s.check(ctx); err != nil {
+		return recorder.Capabilities{}, err
+	}
+	mgr, err := s.requireManager()
+	if err != nil {
+		return recorder.Capabilities{}, err
+	}
+	return mgr.Capabilities(), nil
+}
+
+func (s *RecorderService) GetState(ctx context.Context) (recorder.RecorderState, error) {
+	if err := s.check(ctx); err != nil {
+		return recorder.RecorderState{}, err
+	}
+	mgr, err := s.requireManager()
+	if err != nil {
+		return recorder.RecorderState{}, err
+	}
+	return mgr.State(), nil
+}
+
+func (s *RecorderService) CheckPermissions(ctx context.Context) (recorder.PermissionStatus, error) {
+	if err := s.check(ctx); err != nil {
+		return recorder.PermissionStatus{}, err
+	}
+	mgr, err := s.requireManager()
+	if err != nil {
+		return recorder.PermissionStatus{}, err
+	}
+	native, err := mgr.CheckPermissions(ctx)
+	if err != nil {
+		return recorder.PermissionStatus{}, err
+	}
+	sh := s.shellBridge()
+	if sh == nil || !sh.Connected() {
+		return native, nil
+	}
+	callCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	var shellResp electronPermissionResponse
+	if callErr := sh.Call(callCtx, "recorder.checkPermissions", nil, &shellResp); callErr != nil {
+		return native, nil
+	}
+	return reconcileElectronPermissions(native, shellResp), nil
+}
+
+func (s *RecorderService) RequestPermissions(ctx context.Context, req recorder.PermissionRequest) (recorder.PermissionStatus, error) {
+	if err := s.check(ctx); err != nil {
+		return recorder.PermissionStatus{}, err
+	}
+	if err := s.requireEnabled(); err != nil {
+		return recorder.PermissionStatus{}, err
+	}
+	mgr, err := s.requireManager()
+	if err != nil {
+		return recorder.PermissionStatus{}, err
+	}
+	// Default to requesting screen permission when neither flag is explicitly set.
+	if !req.Screen && !req.Microphone {
+		req.Screen = true
+	}
+
+	sh := s.shellBridge()
+	if sh != nil && sh.Connected() {
+		callCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+		var shellResp electronPermissionResponse
+		if err := sh.Call(callCtx, "recorder.requestPermissions", req, &shellResp); err != nil {
+			return recorder.PermissionStatus{}, err
+		}
+		native, nativeErr := mgr.CheckPermissions(ctx)
+		if nativeErr != nil {
+			return recorder.PermissionStatus{
+				Granted:         normalizeElectronMediaStatus(shellResp.Screen) == "granted" && !shellResp.NeedsRelaunch,
+				ScreenRecording: normalizeElectronMediaStatus(shellResp.Screen),
+				Microphone:      normalizeElectronMediaStatus(shellResp.Microphone),
+				NeedsRelaunch:   shellResp.NeedsRelaunch,
+				Hint:            shellResp.Hint,
+			}, nil
+		}
+		return reconcileElectronPermissions(native, shellResp), nil
+	}
+
+	if req.Screen {
+		_ = mgr.OpenScreenRecordingSettings()
+	}
+	return mgr.CheckPermissions(ctx)
+}
+
+func (s *RecorderService) OpenScreenRecordingSettings(ctx context.Context) error {
+	return s.OpenPermissionSettings(ctx, "screen")
+}
+
+func (s *RecorderService) OpenPermissionSettings(ctx context.Context, pane string) error {
+	if err := s.check(ctx); err != nil {
+		return err
+	}
+	if err := s.requireEnabled(); err != nil {
+		return err
+	}
+	mgr, err := s.requireManager()
+	if err != nil {
+		return err
+	}
+	normalizedPane := "screen"
+	if strings.EqualFold(strings.TrimSpace(pane), "microphone") {
+		normalizedPane = "microphone"
+	}
+	if sh := s.shellBridge(); sh != nil && sh.Connected() {
+		callCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		return sh.Call(callCtx, "recorder.openScreenSettings", map[string]string{"pane": normalizedPane}, nil)
+	}
+	return mgr.OpenScreenRecordingSettings()
+}
+
+func (s *RecorderService) StartRecording(ctx context.Context, opts recorder.StartOptions) (recorder.TakeSummary, error) {
+	if err := s.check(ctx); err != nil {
+		return recorder.TakeSummary{}, err
+	}
+	if err := s.requireEnabled(); err != nil {
+		return recorder.TakeSummary{}, err
+	}
+	mgr, err := s.requireManager()
+	if err != nil {
+		return recorder.TakeSummary{}, err
+	}
+	// Under Electron, trigger microphone TCC from the signed parent app bundle
+	// before edzet-core starts ScreenCaptureKit so macOS attributes the prompt
+	// cleanly to Edzet Electron.app.
+	if opts.Microphone {
+		if sh := s.shellBridge(); sh != nil && sh.Connected() {
+			checkCtx, cancelCheck := context.WithTimeout(ctx, 3*time.Second)
+			var status electronPermissionResponse
+			checkErr := sh.Call(checkCtx, "recorder.checkPermissions", nil, &status)
+			cancelCheck()
+			if checkErr == nil && normalizeElectronMediaStatus(status.Microphone) == "not_determined" {
+				reqCtx, cancelReq := context.WithTimeout(ctx, 30*time.Second)
+				_ = sh.Call(reqCtx, "recorder.requestPermissions", recorder.PermissionRequest{Microphone: true}, nil)
+				cancelReq()
+			}
+		}
+	}
+	summary, err := mgr.StartRecording(ctx, opts)
+	if err != nil {
+		return recorder.TakeSummary{}, err
+	}
+	s.notifyState(mgr)
+	return summary, nil
+}
+
+func (s *RecorderService) PauseRecording(ctx context.Context) (recorder.RecorderState, error) {
+	if err := s.check(ctx); err != nil {
+		return recorder.RecorderState{}, err
+	}
+	if err := s.requireEnabled(); err != nil {
+		return recorder.RecorderState{}, err
+	}
+	mgr, err := s.requireManager()
+	if err != nil {
+		return recorder.RecorderState{}, err
+	}
+	st, err := mgr.PauseRecording()
+	if err != nil {
+		return recorder.RecorderState{}, err
+	}
+	s.emitStateUpdate(st)
+	return st, nil
+}
+
+func (s *RecorderService) ResumeRecording(ctx context.Context) (recorder.RecorderState, error) {
+	if err := s.check(ctx); err != nil {
+		return recorder.RecorderState{}, err
+	}
+	if err := s.requireEnabled(); err != nil {
+		return recorder.RecorderState{}, err
+	}
+	mgr, err := s.requireManager()
+	if err != nil {
+		return recorder.RecorderState{}, err
+	}
+	st, err := mgr.ResumeRecording()
+	if err != nil {
+		return recorder.RecorderState{}, err
+	}
+	s.emitStateUpdate(st)
+	return st, nil
+}
+
+func (s *RecorderService) StopRecording(ctx context.Context) (recorder.TakeDetail, error) {
+	if err := s.check(ctx); err != nil {
+		return recorder.TakeDetail{}, err
+	}
+	mgr, err := s.requireManager()
+	if err != nil {
+		return recorder.TakeDetail{}, err
+	}
+	detail, err := mgr.StopRecording()
+	s.notifyState(mgr)
+	if err != nil {
+		return recorder.TakeDetail{}, err
+	}
+	return detail, nil
+}
+
+func (s *RecorderService) CancelRecording(ctx context.Context) error {
+	if err := s.check(ctx); err != nil {
+		return err
+	}
+	mgr, err := s.requireManager()
+	if err != nil {
+		return err
+	}
+	err = mgr.CancelRecording()
+	s.notifyState(mgr)
+	return err
+}
+
+func (s *RecorderService) DropManualMarker(ctx context.Context, label string) error {
+	if err := s.check(ctx); err != nil {
+		return err
+	}
+	if err := s.requireEnabled(); err != nil {
+		return err
+	}
+	mgr, err := s.requireManager()
+	if err != nil {
+		return err
+	}
+	if err := mgr.DropManualMarker(label); err != nil {
+		return err
+	}
+	s.notifyState(mgr)
+	return nil
+}
+
+func (s *RecorderService) SyncClock(ctx context.Context) (int64, error) {
+	if err := s.check(ctx); err != nil {
+		return 0, err
+	}
+	mgr, err := s.requireManager()
+	if err != nil {
+		return 0, err
+	}
+	return mgr.SyncClock(), nil
+}
+
+func (s *RecorderService) IngestMarkers(ctx context.Context, takeID string, batch []recorder.MarkerInput) error {
+	if err := s.check(ctx); err != nil {
+		return err
+	}
+	if err := s.requireEnabled(); err != nil {
+		return err
+	}
+	mgr, err := s.requireManager()
+	if err != nil {
+		return err
+	}
+	return mgr.IngestMarkers(takeID, batch)
+}
+
+func (s *RecorderService) ListTakes(ctx context.Context) ([]recorder.TakeSummary, error) {
+	if err := s.check(ctx); err != nil {
+		return nil, err
+	}
+	mgr, err := s.requireManager()
+	if err != nil {
+		return nil, err
+	}
+	return mgr.ListTakes()
+}
+
+func (s *RecorderService) GetTake(ctx context.Context, takeID string) (recorder.TakeDetail, error) {
+	if err := s.check(ctx); err != nil {
+		return recorder.TakeDetail{}, err
+	}
+	mgr, err := s.requireManager()
+	if err != nil {
+		return recorder.TakeDetail{}, err
+	}
+	return mgr.GetTake(takeID)
+}
+
+func (s *RecorderService) GetPreviewURL(ctx context.Context, takeID string) (string, error) {
+	if err := s.check(ctx); err != nil {
+		return "", err
+	}
+	mgr, err := s.requireManager()
+	if err != nil {
+		return "", err
+	}
+	return mgr.GetPreviewURL(takeID)
+}
+
+func (s *RecorderService) SaveCuts(ctx context.Context, takeID string, cuts recorder.CutsSpec) (recorder.CutsSpec, error) {
+	if err := s.check(ctx); err != nil {
+		return recorder.CutsSpec{}, err
+	}
+	if err := s.requireEnabled(); err != nil {
+		return recorder.CutsSpec{}, err
+	}
+	mgr, err := s.requireManager()
+	if err != nil {
+		return recorder.CutsSpec{}, err
+	}
+	return mgr.SaveCuts(takeID, cuts)
+}
+
+func (s *RecorderService) AutoTrim(ctx context.Context, takeID string, opts recorder.AutoTrimOptions) (recorder.CutsSpec, error) {
+	if err := s.check(ctx); err != nil {
+		return recorder.CutsSpec{}, err
+	}
+	if err := s.requireEnabled(); err != nil {
+		return recorder.CutsSpec{}, err
+	}
+	mgr, err := s.requireManager()
+	if err != nil {
+		return recorder.CutsSpec{}, err
+	}
+	return mgr.AutoTrim(takeID, opts)
+}
+
+func (s *RecorderService) GenerateCamera(ctx context.Context, takeID string, aspectRatio string, mode string) ([]recorder.CameraKeyframe, error) {
+	if err := s.check(ctx); err != nil {
+		return nil, err
+	}
+	if err := s.requireEnabled(); err != nil {
+		return nil, err
+	}
+	mgr, err := s.requireManager()
+	if err != nil {
+		return nil, err
+	}
+	return mgr.GenerateCamera(takeID, aspectRatio, mode)
+}
+
+func (s *RecorderService) StartExport(ctx context.Context, req recorder.ExportRequest) (recorder.ExportJob, error) {
+	if err := s.check(ctx); err != nil {
+		return recorder.ExportJob{}, err
+	}
+	if err := s.requireEnabled(); err != nil {
+		return recorder.ExportJob{}, err
+	}
+	mgr, err := s.requireManager()
+	if err != nil {
+		return recorder.ExportJob{}, err
+	}
+	if !mgr.Capabilities().Supported {
+		return recorder.ExportJob{}, &model.Error{Code: model.ErrUnavailable, Message: "screen recorder export is not supported on this platform"}
+	}
+	if strings.TrimSpace(req.OutputPath) == "" {
+		if s.choose == nil {
+			return recorder.ExportJob{}, &model.Error{Code: model.ErrUnavailable, Message: "save dialog is unavailable"}
+		}
+		defaultName := "recording.mp4"
+		if detail, dErr := mgr.GetTake(req.TakeID); dErr == nil {
+			if name := sanitizeRecorderFilename(detail.Meta.Title); name != "" {
+				defaultName = name + ".mp4"
+			}
+		}
+		picked, err := s.choose(defaultName, export.FormatInfo{
+			Extension: ".mp4",
+			MediaType: "video/mp4",
+		})
+		if err != nil {
+			return recorder.ExportJob{}, err
+		}
+		if strings.TrimSpace(picked) == "" {
+			return recorder.ExportJob{
+				TakeID: req.TakeID,
+				Status: recorder.ExportStatusCancelled,
+			}, nil
+		}
+		req.OutputPath = picked
+	}
+	job, err := mgr.StartExport(ctx, req)
+	if err != nil {
+		return recorder.ExportJob{}, err
+	}
+	if job.Status != recorder.ExportStatusCancelled {
+		s.rememberExport(req.OutputPath)
+		s.rememberExport(job.OutputPath)
+	}
+	return job, nil
+}
+
+func (s *RecorderService) CancelExport(ctx context.Context, jobID string) error {
+	if err := s.check(ctx); err != nil {
+		return err
+	}
+	mgr, err := s.requireManager()
+	if err != nil {
+		return err
+	}
+	return mgr.CancelExport(jobID)
+}
+
+func (s *RecorderService) DeleteTake(ctx context.Context, takeID string) error {
+	if err := s.check(ctx); err != nil {
+		return err
+	}
+	if err := s.requireEnabled(); err != nil {
+		return err
+	}
+	mgr, err := s.requireManager()
+	if err != nil {
+		return err
+	}
+	return mgr.DeleteTake(takeID)
+}
+
+func (s *RecorderService) RevealFile(ctx context.Context, path string) error {
+	if err := s.check(ctx); err != nil {
+		return err
+	}
+	if err := s.requireEnabled(); err != nil {
+		return err
+	}
+	raw := strings.TrimSpace(path)
+	if raw == "" {
+		return &model.Error{Code: model.ErrValidation, Message: "path is required"}
+	}
+	clean := filepath.Clean(raw)
+	if !filepath.IsAbs(clean) {
+		return &model.Error{Code: model.ErrValidation, Message: "path must be absolute"}
+	}
+	if runtime.GOOS == "windows" && strings.Contains(clean, "\"") {
+		return &model.Error{Code: model.ErrValidation, Message: "path contains invalid characters"}
+	}
+	s.mu.RLock()
+	allowed := s.exported[clean]
+	s.mu.RUnlock()
+	if !allowed {
+		return &model.Error{Code: model.ErrValidation, Message: "path was not exported in this session"}
+	}
+	info, err := os.Lstat(clean)
+	if err != nil || !info.Mode().IsRegular() {
+		return &model.Error{Code: model.ErrValidation, Message: "exported file is unavailable"}
+	}
+	resolved, err := filepath.EvalSymlinks(clean)
+	if err != nil || resolved != clean {
+		return &model.Error{Code: model.ErrValidation, Message: "exported file path has changed"}
+	}
+	if s.revealFn != nil {
+		return s.revealFn(clean)
+	}
+	return openExport(clean, true)
+}
+
+func isWindowsReservedDeviceName(name string) bool {
+	upper := strings.ToUpper(strings.TrimRight(strings.TrimSpace(name), ". "))
+	switch upper {
+	case "CON", "PRN", "AUX", "NUL",
+		"COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+		"LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9":
+		return true
+	}
+	return false
+}
+
+func sanitizeRecorderFilename(title string) string {
+	title = strings.TrimSpace(title)
+	if title == "" {
+		return ""
+	}
+	var b strings.Builder
+	for _, r := range title {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '-', r == '_', r == ' ':
+			b.WriteRune(r)
+		}
+	}
+	out := strings.TrimSpace(b.String())
+	if len(out) > 64 {
+		out = strings.TrimSpace(out[:64])
+	}
+	if out == "" {
+		return ""
+	}
+	if isWindowsReservedDeviceName(out) {
+		return "edzet-recording"
+	}
+	return out
+}

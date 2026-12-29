@@ -30,17 +30,17 @@ after(async () => {
 })
 
 // ---- Domain 6 #1: browserApi method parity & delegation ----
-test('D6 #1: browserApi exposes and delegates every method of createWailsBrowserBridge including vault snapshot/screenshot', async () => {
+test('D6 #1: browserApi exposes and delegates every method of createBrowserBridge including vault snapshot/screenshot', async () => {
   const mod = await server.ssrLoadModule('/src/lib/api/browser.ts')
-  const { browserApi, createWailsBrowserBridge, setBrowserBridge, resetBrowserBridge } = mod
-  const wailsBridge = createWailsBrowserBridge()
-  const missing = Object.keys(wailsBridge).filter(key => typeof browserApi[key] !== 'function')
+  const { browserApi, createBrowserBridge, setBrowserBridge, resetBrowserBridge } = mod
+  const rpcBridge = createBrowserBridge()
+  const missing = Object.keys(rpcBridge).filter(key => typeof browserApi[key] !== 'function')
   assert.deepEqual(missing, [], `browserApi is missing bridge methods: ${missing.join(', ')}`)
 
   let snapshotTab = ''
   let screenshotCall = null
   setBrowserBridge({
-    ...wailsBridge,
+    ...rpcBridge,
     async saveTabSnapshotToVault(tabId) {
       snapshotTab = tabId
       return 'assets/snap-1.png'
@@ -79,7 +79,7 @@ test('D6 #2: BrowserStore accepts async CEF find results with empty query and pr
 
   const fakeBridge = {
     async getStatus() {
-      return { state: 'installed', installed: true, version: '134', downloadSizeBytes: 0, diskUsage: { engineBytes: 0, profilesBytes: 0, totalBytes: 0 }, progress: null, error: '' }
+      return { state: 'installed', installed: true, version: '134', diskUsage: { engineBytes: 0, profilesBytes: 0, totalBytes: 0 }, error: '' }
     },
     async listTabs() {
       return {
@@ -88,7 +88,6 @@ test('D6 #2: BrowserStore accepts async CEF find results with empty query and pr
         activeTabId: 't1',
       }
     },
-    async listEngines() { return { defaultEngine: 'chromium', engines: [] } },
     async getSettings() {
       return { searchEngine: 'google', customSearchUrl: '', defaultZoom: 1, defaultAppearance: 'system', defaultViewportPreset: 'responsive', aiAccessEnabled: true, adBlockEnabled: true, adBlockAllowlist: [], hideAnnotationPins: false }
     },
@@ -102,15 +101,12 @@ test('D6 #2: BrowserStore accepts async CEF find results with empty query and pr
     async syncBounds() {},
     async setViewportVisible() {},
     onStatusChange() { return () => {} },
-    onProgress() { return () => {} },
     onTabsChange() { return () => {} },
     onTabUpdate() { return () => {} },
     onFindResult(fn) { findListeners.add(fn); return () => findListeners.delete(fn) },
     onSettingsChange() { return () => {} },
     onAnnotationEvent() { return () => {} },
-    onEnginesChange() { return () => {} },
     onDiagnostics() { return () => {} },
-    onSwitchRequest() { return () => {} },
   }
 
   const store = new BrowserStore(fakeBridge)

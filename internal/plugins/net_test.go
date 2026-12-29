@@ -403,6 +403,66 @@ func TestNetProxyBlocksEdzetAndUnsafeAddresses(t *testing.T) {
 	}
 }
 
+func TestNetProxyBlocksCDPLoopbackPort(t *testing.T) {
+	f := newNetFixture(t)
+	var hits atomic.Int32
+	cdpServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		_, _ = w.Write([]byte(`[{"id":"target-1"}]`))
+	}))
+	defer cdpServer.Close()
+
+	// Out-of-range ports are ignored cleanly.
+	f.proxy.BlockLoopbackPort(0)
+	f.proxy.BlockLoopbackPort(-42)
+	f.proxy.BlockLoopbackPort(70000)
+
+	portStr := mustPort(t, cdpServer.URL)
+	port, err := strconv.Atoi(portStr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.proxy.BlockLoopbackPort(port)
+
+	httpTargets := map[string]string{
+		"127.0.0.1 http":  "http://127.0.0.1:" + portStr + "/json/list",
+		"localhost http":  "http://localhost:" + portStr + "/json/version",
+		"ipv6 http":       "http://[::1]:" + portStr + "/json/list",
+		"127.0.0.1 https": "https://127.0.0.1:" + portStr + "/json/list",
+	}
+	for name, target := range httpTargets {
+		got := f.post(t, "request", f.online.Token, NetRequest{URL: target})
+		if got.Code != http.StatusForbidden {
+			t.Errorf("%s (%s) was not blocked: %d %s", name, target, got.Code, got.Body.String())
+		}
+	}
+
+	wsTargets := map[string]string{
+		"127.0.0.1 ws":  "ws://127.0.0.1:" + portStr + "/devtools/browser/1",
+		"localhost ws":  "ws://localhost:" + portStr + "/devtools/page/1",
+		"ipv6 ws":       "ws://[::1]:" + portStr + "/devtools/page/1",
+		"127.0.0.1 wss": "wss://127.0.0.1:" + portStr + "/devtools/page/1",
+	}
+	for name, target := range wsTargets {
+		got := f.post(t, "ws/open", f.online.Token, SocketRequest{URL: target})
+		if got.Code != http.StatusForbidden {
+			t.Errorf("%s (%s) was not blocked: %d %s", name, target, got.Code, got.Body.String())
+		}
+	}
+	if hits.Load() != 0 {
+		t.Fatalf("blocked CDP loopback server received %d hits", hits.Load())
+	}
+
+	// Non-blocked loopback servers remain reachable.
+	allowed := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("ok"))
+	}))
+	defer allowed.Close()
+	if got := f.post(t, "request", f.online.Token, NetRequest{URL: allowed.URL}); got.Code != http.StatusOK {
+		t.Fatalf("non-blocked loopback server failed: %d %s", got.Code, got.Body.String())
+	}
+}
+
 func mustPort(t *testing.T, raw string) string {
 	t.Helper()
 	parsed, err := url.Parse(raw)

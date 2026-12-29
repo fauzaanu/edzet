@@ -191,6 +191,7 @@ class OptimizationCadenceTest(unittest.TestCase):
                 self.assertIn(oc.MARKER, body)
                 self.assertIn(oc.milestone_marker(milestone), body)
                 self.assertIn("optimization-gate", body)
+                self.assertIn("Frontend (Svelte 5 & Electron/Chromium)", body)
 
     def test_check_and_open_idempotent_when_milestone_already_exists_even_if_closed(self):
         created_calls = []

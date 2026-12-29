@@ -62,7 +62,7 @@ test('studio views render in the canvas stage and never cover or disable the sid
   const app = read('../src/App.svelte')
   assert.doesNotMatch(app, /plugins-layer|pluginsOpen|let benchmarkOpen/)
   assert.match(app, /\.studio-stage \{ flex: 1; min-inline-size: 0; min-block-size: 0; display: flex; flex-direction: column; background: var\(--frame\); \}/)
-  assert.match(app, /<div class="dock-slot">/)
+  assert.match(app, /<div class="dock-slot"[^>]*>/)
   assert.doesNotMatch(app, /class="(dock-slot|canvas-stage)" inert/)
   assert.doesNotMatch(app, /bind:offsetWidth=\{chatInlineSize\} inert/)
   // The open item stays mounted, hidden and inert, and its status strip steps aside.

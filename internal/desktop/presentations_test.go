@@ -79,3 +79,57 @@ func TestPresentationServiceDesignBindings(t *testing.T) {
 		t.Fatalf("DeleteUserDeckDesign: %v", err)
 	}
 }
+
+func TestPresentationServicePrintSlidesPrinterDelegation(t *testing.T) {
+	gate, err := NewCoreGate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	service := NewPresentationService(gate, nil, nil, nil)
+
+	var printed string
+	var calls int
+	AttachPresentationPrinter(service, func(_ context.Context, html string) error {
+		calls++
+		printed = html
+		return nil
+	})
+
+	// Unauthorized context must be rejected before printer is invoked.
+	if _, err := service.PrintSlides(context.Background(), "<html><body>Deck</body></html>"); !errors.Is(err, model.ErrUnauthorized) {
+		t.Fatalf("PrintSlides unauthorized err = %v, want ErrUnauthorized", err)
+	}
+	if calls != 0 {
+		t.Fatalf("printer invoked %d times on unauthorized call", calls)
+	}
+
+	coreCtx := gate.WithCore(t.Context())
+
+	// Empty markup fails validation before printer is invoked.
+	if _, err := service.PrintSlides(coreCtx, ""); !isValidation(err) {
+		t.Fatalf("PrintSlides empty err = %v, want validation", err)
+	}
+	if calls != 0 {
+		t.Fatalf("printer invoked %d times on invalid markup", calls)
+	}
+
+	// Valid markup delegates to attached printer.
+	markup := "<!doctype html><html><body><section>Slide 1</section></body></html>"
+	ok, err := service.PrintSlides(coreCtx, markup)
+	if err != nil || !ok {
+		t.Fatalf("PrintSlides = (%v, %v), want (true, nil)", ok, err)
+	}
+	if calls != 1 || printed != markup {
+		t.Fatalf("printer received calls=%d html=%q", calls, printed)
+	}
+
+	// Printer errors are surfaced with ok=false.
+	wantErr := errors.New("print dialog failed")
+	AttachPresentationPrinter(service, func(context.Context, string) error {
+		return wantErr
+	})
+	ok, err = service.PrintSlides(coreCtx, markup)
+	if ok || !errors.Is(err, wantErr) {
+		t.Fatalf("PrintSlides error = (%v, %v), want (false, %v)", ok, err, wantErr)
+	}
+}

@@ -77,7 +77,6 @@ function createFakeBridge(initial = {}) {
   const calls = []
   const listeners = {
     status: new Set(),
-    progress: new Set(),
     tabs: new Set(),
     tabUpdate: new Set(),
     find: new Set(),
@@ -88,9 +87,7 @@ function createFakeBridge(initial = {}) {
     state: 'installed',
     installed: true,
     version: '134.0.0',
-    downloadSizeBytes: 150 * 1024 * 1024,
-    diskUsage: { engineBytes: 280 * 1024 * 1024, profilesBytes: 14 * 1024 * 1024, totalBytes: 294 * 1024 * 1024 },
-    progress: null,
+    diskUsage: { engineBytes: 0, profilesBytes: 14 * 1024 * 1024, totalBytes: 14 * 1024 * 1024 },
     error: '',
     ...initial.status,
   }
@@ -120,11 +117,6 @@ function createFakeBridge(initial = {}) {
     calls,
     listeners,
     async getStatus() { calls.push(['getStatus']); return status },
-    async installEngine() { calls.push(['installEngine']); return status },
-    async cancelInstall() { calls.push(['cancelInstall']) },
-    async verifyEngine() { calls.push(['verifyEngine']); return { ok: true, checkedFiles: 42, message: 'OK' } },
-    async updateEngine() { calls.push(['updateEngine']); return status },
-    async uninstallEngine(opts) { calls.push(['uninstallEngine', opts]); return { ...status, state: 'not_installed', installed: false } },
     async clearBrowsingData() { calls.push(['clearBrowsingData']) },
     async listTabs() { calls.push(['listTabs']); return { tabs, activeTabId } },
     async openTab(opts = {}) {
@@ -168,7 +160,6 @@ function createFakeBridge(initial = {}) {
     async getSettings() { calls.push(['getSettings']); return settings },
     async updateSettings(patch) { calls.push(['updateSettings', patch]); return { ...settings, ...patch } },
     onStatusChange(fn) { listeners.status.add(fn); return () => listeners.status.delete(fn) },
-    onProgress(fn) { listeners.progress.add(fn); return () => listeners.progress.delete(fn) },
     onTabsChange(fn) { listeners.tabs.add(fn); return () => listeners.tabs.delete(fn) },
     onTabUpdate(fn) { listeners.tabUpdate.add(fn); return () => listeners.tabUpdate.delete(fn) },
     onFindResult(fn) { listeners.find.add(fn); return () => listeners.find.delete(fn) },
@@ -520,8 +511,9 @@ test('Masthead, Settings, and PluginSettingsHost SSR-render Browser host control
       },
     }).body
     assert.ok(hostHtml.includes(`data-host-settings="${featureMod.BROWSER_SETTINGS_KEY}"`))
-    assert.ok(hostHtml.includes('Browser Engine'))
+    assert.ok(hostHtml.includes('Session &amp; Storage'))
     assert.ok(hostHtml.includes('Allow AI browser access'))
+    assert.ok(!hostHtml.includes('Browser Engine'))
     assert.ok(!/[▸▼▶▾]/.test(hostHtml))
   } finally {
     unregisterTab()
@@ -562,7 +554,6 @@ test('App shell, Modal, Popover, and Browser UI contain zero chevrons and zero s
 
   // Confirm zero disclosure chevrons and zero circular status dots across browser UI files.
   const browserFiles = [
-    '../src/lib/browser/BrowserSetup.svelte',
     '../src/lib/browser/BrowserWorkspace.svelte',
     '../src/lib/browser/BrowserSidePane.svelte',
     '../src/lib/browser/BrowserSettings.svelte',
@@ -571,8 +562,6 @@ test('App shell, Modal, Popover, and Browser UI contain zero chevrons and zero s
     '../src/lib/browser/BrowserAnnotationsPopover.svelte',
     '../src/lib/browser/BrowserAdBlockBar.svelte',
     '../src/lib/browser/BrowserViewBar.svelte',
-    '../src/lib/browser/BrowserEngineBar.svelte',
-    '../src/lib/browser/BrowserCompatBanner.svelte',
     '../src/lib/browser/BrowserFindBar.svelte',
     '../src/lib/browser/BrowserViewport.svelte',
   ]

@@ -7,23 +7,19 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"slices"
 	"sort"
 	"strings"
 	"sync"
-
-	"github.com/google/uuid"
 
 	"edzet/internal/browser/adblock"
 	"edzet/internal/model"
 )
 
 const (
-	settingsFileName         = "settings.json"
-	webkitStoreIDFileName    = "webkit-store-id.json"
-	minZoomLevel             = 0.25
-	maxZoomLevel             = 5.0
-	maxSiteEnginePreferences = 500
+	profilesDirName  = "browser-profiles"
+	settingsFileName = "settings.json"
+	minZoomLevel     = 0.25
+	maxZoomLevel     = 5.0
 )
 
 // DefaultSettings returns the default Browser plugin settings.
@@ -36,25 +32,20 @@ func DefaultSettings() BrowserSettings {
 		DefaultViewport: ViewportSetting{
 			Preset: "responsive",
 		},
-		AdBlockEnabled:          true,
-		AdBlockAllowlist:        []string{},
-		HideAnnotationPins:      false,
-		DefaultEngine:           CurrentDefaultEngine(),
-		AgentEngineSwitchPolicy: AgentSwitchAutomatic,
-		SiteEnginePreferences:   map[string]EngineID{},
+		AdBlockEnabled:     true,
+		AdBlockAllowlist:   []string{},
+		HideAnnotationPins: false,
 	}
 }
 
 // ProfileStore manages Edzet Browser's single persistent default session
 // directory (<appData>/browser-profiles/default/) and atomic settings.json.
 type ProfileStore struct {
-	rootDir           string
-	settingsPath      string
-	webkitStoreIDPath string
+	rootDir      string
+	settingsPath string
 
-	mu               sync.RWMutex
-	supportedEngines []EngineID
-	settings         BrowserSettings
+	mu       sync.RWMutex
+	settings BrowserSettings
 }
 
 // NewProfileStore opens or initializes the browser session and settings store
@@ -69,11 +60,9 @@ func NewProfileStore(appDataDir string) (*ProfileStore, error) {
 	}
 	root := filepath.Join(absAppData, profilesDirName)
 	store := &ProfileStore{
-		rootDir:           root,
-		settingsPath:      filepath.Join(root, settingsFileName),
-		webkitStoreIDPath: filepath.Join(root, webkitStoreIDFileName),
-		supportedEngines:  CurrentSupportedEngines(),
-		settings:          DefaultSettings(),
+		rootDir:      root,
+		settingsPath: filepath.Join(root, settingsFileName),
+		settings:     DefaultSettings(),
 	}
 	if err := store.Reload(); err != nil {
 		return nil, err
@@ -81,24 +70,12 @@ func NewProfileStore(appDataDir string) (*ProfileStore, error) {
 	return store, nil
 }
 
-// SetSupportedEngines overrides the platform-supported engines validated by
-// this ProfileStore (used by Manager when InstallerOptions specifies an
-// explicit target platform in tests).
-func (s *ProfileStore) SetSupportedEngines(engines []EngineID) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.supportedEngines = slices.Clone(engines)
-	if len(s.supportedEngines) > 0 && !slices.Contains(s.supportedEngines, s.settings.DefaultEngine) {
-		s.settings.DefaultEngine = s.supportedEngines[0]
-	}
-}
-
 // RootDir returns <appData>/browser-profiles.
 func (s *ProfileStore) RootDir() string { return s.rootDir }
 
 // Reload reads settings.json from disk, falling back to defaults when the
-// directory or file does not exist yet. Legacy keys such as defaultProfileId
-// are ignored cleanly.
+// directory or file does not exist yet. Legacy keys such as defaultProfileId,
+// defaultEngine, agentEngineSwitchPolicy, or siteEnginePreferences are ignored.
 func (s *ProfileStore) Reload() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -107,13 +84,10 @@ func (s *ProfileStore) Reload() error {
 
 	if data, err := os.ReadFile(s.settingsPath); err == nil {
 		loaded := DefaultSettings()
-		if len(s.supportedEngines) > 0 {
-			loaded.DefaultEngine = s.supportedEngines[0]
-		}
 		if err := json.Unmarshal(data, &loaded); err != nil {
 			return fmt.Errorf("parse %s: %w", settingsFileName, err)
 		}
-		if normalized, err := normalizeSettingsForEngines(loaded, s.supportedEngines, false); err == nil {
+		if normalized, err := normalizeSettings(loaded); err == nil {
 			s.settings = normalized
 		}
 	} else if !errors.Is(err, fs.ErrNotExist) {
@@ -121,41 +95,6 @@ func (s *ProfileStore) Reload() error {
 	}
 
 	return nil
-}
-
-type webkitStoreIDFile struct {
-	StoreID string `json:"storeId"`
-}
-
-// WebKitStoreID loads or generates a persistent random UUID v4 identifier
-// stored at <appData>/browser-profiles/webkit-store-id.json (0600 permissions)
-// so macOS WKWebView tabs use an isolated WKWebsiteDataStore that never
-// collides with Wails's defaultDataStore or Chromium's profile directory.
-func (s *ProfileStore) WebKitStoreID() (string, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	if !isWithinDir(s.rootDir, s.webkitStoreIDPath) {
-		return "", NewError(model.ErrValidation, "webkit store id path escapes browser data root")
-	}
-
-	if data, err := os.ReadFile(s.webkitStoreIDPath); err == nil {
-		var rec webkitStoreIDFile
-		if uErr := json.Unmarshal(data, &rec); uErr == nil {
-			trimmed := strings.TrimSpace(rec.StoreID)
-			if parsed, pErr := uuid.Parse(trimmed); pErr == nil && parsed.Version() == 4 {
-				return parsed.String(), nil
-			}
-		}
-	} else if !errors.Is(err, fs.ErrNotExist) {
-		return "", fmt.Errorf("read %s: %w", webkitStoreIDFileName, err)
-	}
-
-	id := uuid.NewString()
-	if err := writeJSONAtomic(s.webkitStoreIDPath, webkitStoreIDFile{StoreID: id}); err != nil {
-		return "", fmt.Errorf("persist %s: %w", webkitStoreIDFileName, err)
-	}
-	return id, nil
 }
 
 // SessionDir returns the persistent default browser session directory
@@ -196,7 +135,7 @@ func (s *ProfileStore) UpdateSettings(next BrowserSettings) (BrowserSettings, er
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	normalized, err := normalizeSettingsForEngines(next, s.supportedEngines, true)
+	normalized, err := normalizeSettings(next)
 	if err != nil {
 		return BrowserSettings{}, err
 	}
@@ -216,23 +155,10 @@ func cloneSettings(in BrowserSettings) BrowserSettings {
 	} else {
 		out.AdBlockAllowlist = append([]string(nil), in.AdBlockAllowlist...)
 	}
-	if len(in.SiteEnginePreferences) == 0 {
-		out.SiteEnginePreferences = map[string]EngineID{}
-	} else {
-		prefs := make(map[string]EngineID, len(in.SiteEnginePreferences))
-		for host, eng := range in.SiteEnginePreferences {
-			prefs[host] = eng
-		}
-		out.SiteEnginePreferences = prefs
-	}
 	return out
 }
 
 func normalizeSettings(in BrowserSettings) (BrowserSettings, error) {
-	return normalizeSettingsForEngines(in, CurrentSupportedEngines(), true)
-}
-
-func normalizeSettingsForEngines(in BrowserSettings, supported []EngineID, strictEngines bool) (BrowserSettings, error) {
 	out := in
 
 	engine, err := ValidateSearchEngine(out.SearchEngine)
@@ -278,70 +204,6 @@ func normalizeSettingsForEngines(in BrowserSettings, supported []EngineID, stric
 	}
 
 	out.AdBlockAllowlist = normalizeAllowlist(out.AdBlockAllowlist)
-
-	defaultEng := NormalizeEngineID(string(out.DefaultEngine))
-	fallbackDefault := CurrentDefaultEngine()
-	if len(supported) > 0 {
-		fallbackDefault = supported[0]
-	}
-	if defaultEng == "" {
-		defaultEng = fallbackDefault
-	} else if len(supported) > 0 && !slices.Contains(supported, defaultEng) {
-		if strictEngines {
-			return BrowserSettings{}, NewError(ErrEngineUnsupported, fmt.Sprintf("browser engine %q is not supported on this platform", out.DefaultEngine))
-		}
-		defaultEng = fallbackDefault
-	}
-	out.DefaultEngine = defaultEng
-
-	policy, err := ValidateAgentSwitchPolicy(out.AgentEngineSwitchPolicy)
-	if err != nil {
-		return BrowserSettings{}, err
-	}
-	out.AgentEngineSwitchPolicy = policy
-
-	prefs, err := normalizeSiteEnginePreferences(out.SiteEnginePreferences, supported, strictEngines)
-	if err != nil {
-		return BrowserSettings{}, err
-	}
-	out.SiteEnginePreferences = prefs
-	return out, nil
-}
-
-func normalizeSiteEnginePreferences(raw map[string]EngineID, supported []EngineID, strictEngines bool) (map[string]EngineID, error) {
-	out := make(map[string]EngineID, len(raw))
-	if len(raw) == 0 {
-		return out, nil
-	}
-	keys := make([]string, 0, len(raw))
-	for k := range raw {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	for _, rawHost := range keys {
-		host := adblock.NormalizeHost(rawHost)
-		if host == "" {
-			continue
-		}
-		eng := NormalizeEngineID(string(raw[rawHost]))
-		if eng == "" {
-			continue
-		}
-		if len(supported) > 0 && !slices.Contains(supported, eng) {
-			if strictEngines {
-				return nil, NewError(ErrEngineUnsupported, fmt.Sprintf("site preference engine %q is not supported on this platform", raw[rawHost]))
-			}
-			continue
-		}
-		out[host] = eng
-		if len(out) > maxSiteEnginePreferences {
-			if strictEngines {
-				return nil, NewError(model.ErrValidation, fmt.Sprintf("site engine preferences cannot exceed %d entries", maxSiteEnginePreferences))
-			}
-			delete(out, host)
-			break
-		}
-	}
 	return out, nil
 }
 
@@ -413,4 +275,44 @@ func writeJSONAtomic(targetPath string, v any) error {
 	}
 	cleanup = false
 	return nil
+}
+
+func isWithinDir(root, target string) bool {
+	rel, err := filepath.Rel(root, target)
+	if err != nil {
+		return false
+	}
+	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
+}
+
+func dirSizeBytes(root string) (int64, error) {
+	info, err := os.Stat(root)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return 0, nil
+		}
+		return 0, err
+	}
+	if !info.IsDir() {
+		return info.Size(), nil
+	}
+	var total int64
+	err = filepath.WalkDir(root, func(_ string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			if errors.Is(walkErr, fs.ErrNotExist) {
+				return nil
+			}
+			return nil
+		}
+		if d.IsDir() || d.Type()&os.ModeSymlink != 0 {
+			return nil
+		}
+		fi, err := d.Info()
+		if err != nil {
+			return nil
+		}
+		total += fi.Size()
+		return nil
+	})
+	return total, err
 }

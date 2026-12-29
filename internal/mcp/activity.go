@@ -122,8 +122,9 @@ func observeTools(server *sdk.Server, emit func(ai.Event), redact func(string) s
 				}
 				emit(event)
 			}
+			suppressFollow := strings.HasPrefix(toolName, "edzet_recorder_")
 			live := ai.Event{Kind: "mcp", ToolName: event.ToolName, CallID: event.CallID, Status: event.Status}
-			if follow != nil && (!coordinatesOnly || coordinates != "{}") {
+			if follow != nil && !suppressFollow && (!coordinatesOnly || coordinates != "{}") {
 				if cat.run != nil {
 					live.RunID = cat.run.RunID
 					live.Scope.ProjectID = cat.run.ProjectID
@@ -153,7 +154,7 @@ func observeTools(server *sdk.Server, emit func(ai.Event), redact func(string) s
 			if emit != nil {
 				emit(event)
 			}
-			if follow != nil && (!coordinatesOnly || coordinates != "{}") {
+			if follow != nil && !suppressFollow && (!coordinatesOnly || coordinates != "{}") {
 				live.Status = event.Status
 				live.Arguments = ""
 				if event.Status == "Done" {

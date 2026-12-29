@@ -11,8 +11,8 @@
 #   stress          nightly: the timing-sensitive packages, raced, ten times
 #   macos           Apple Silicon app bundle, .zip and .dmg
 #   publish-macos   local Apple Silicon package and upload to the GitHub release
-#   linux           the cgo GTK3 .tar.gz + .deb for EDZET_LINUX_ARCHES
-#   windows         Windows amd64/arm64 .zip + NSIS -setup.exe
+#   linux           pure-Go edzet-core .tar.gz + .deb for EDZET_LINUX_ARCHES
+#   windows         pure-Go edzet-core Windows amd64/arm64 .zip + NSIS -setup.exe
 #   release         on a v* tag: SHA256SUMS.txt and the GitHub release, from
 #                   the packages in release/
 #   optimization-gate     on a v* tag: block release if an optimization pass issue is open
@@ -89,13 +89,14 @@ frontend)
     npm ci --prefix frontend
     npm run check --prefix frontend
     npm test --prefix frontend
-    # Uses the committed Wails bindings in frontend/bindings.
     npm run build --prefix frontend
     ;;
 macos)
     # The Go tests run in the test job.
-    GOOS=darwin GOARCH=arm64 CGO_ENABLED=1 MACOSX_DEPLOYMENT_TARGET=15.0 go build -tags production -trimpath \
-        -ldflags "-extldflags=-mmacosx-version-min=15.0" -o build/bin/edzet ./cmd/edzet
+    GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -tags production -trimpath \
+        -o build/bin/edzet-core ./cmd/edzet
+    npm ci --prefix electron
+    npm run build --prefix electron
     sh build/macos/package.sh
     rm -f release/Edzet-macos-arm64.zip
     ditto -c -k --keepParent release/Edzet.app release/Edzet-macos-arm64.zip
@@ -103,31 +104,13 @@ macos)
     test -s release/Edzet-macos-arm64.dmg
     ;;
 linux)
-    EDZET_LINUX_BACKEND=cgo-gtk3 EDZET_LINUX_REQUIRE_DEB=1 sh build/linux/package.sh
+    EDZET_LINUX_REQUIRE_DEB=1 sh build/linux/package.sh
     for arch in ${EDZET_LINUX_ARCHES:-$(go env GOHOSTARCH)}; do
         test -s "release/Edzet-linux-$arch.tar.gz"
         test -s "release/Edzet-linux-$arch.deb"
     done
     ;;
 windows)
-    wails_version=v3.1.0
-    wails_bin="build/bin/wails3-$wails_version"
-    case "$(uname -s)" in
-        MINGW* | MSYS* | CYGWIN*) wails_bin="$wails_bin.exe" ;;
-    esac
-    if [ ! -x "$wails_bin" ]; then
-        mkdir -p build/bin
-        gobin="$(pwd)/build/bin"
-        if command -v cygpath >/dev/null 2>&1; then
-            gobin=$(cygpath -w "$gobin")
-        fi
-        CGO_ENABLED=0 GOBIN="$gobin" go install "github.com/wailsapp/wails/v3/cmd/wails3@$wails_version"
-        if [ -f build/bin/wails3.exe ]; then
-            mv build/bin/wails3.exe "$wails_bin"
-        else
-            mv build/bin/wails3 "$wails_bin"
-        fi
-    fi
     if ! command -v makensis >/dev/null 2>&1 \
         && [ ! -x "/c/Program Files (x86)/NSIS/makensis.exe" ] \
         && [ ! -x "/c/Program Files/NSIS/makensis.exe" ]; then
@@ -135,7 +118,7 @@ windows)
             choco install nsis -y --no-progress
         fi
     fi
-    EDZET_WINDOWS_REQUIRE_INSTALLER=1 WAILS="$wails_bin" sh build/windows/package.sh
+    EDZET_WINDOWS_REQUIRE_INSTALLER=1 sh build/windows/package.sh
     for arch in ${EDZET_WINDOWS_ARCHES:-amd64 arm64}; do
         test -s "release/Edzet-windows-$arch.zip"
         test -s "release/Edzet-windows-$arch-setup.exe"

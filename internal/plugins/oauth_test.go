@@ -255,6 +255,88 @@ func TestOAuthEdzetSchemeCallback(t *testing.T) {
 	}
 }
 
+func TestOAuthSchemeEnvConfiguration(t *testing.T) {
+	t.Run("default and invalid env fall back to edzet", func(t *testing.T) {
+		for _, val := range []string{"", "edzet", "EDZET", "  edzet  ", "javascript", "https", "evil-scheme"} {
+			t.Setenv(OAuthSchemeEnv, val)
+			manager := NewOAuthManager(nil)
+			if got := manager.ActiveScheme(); got != OAuthScheme {
+				t.Fatalf("EDZET_OAUTH_SCHEME=%q -> ActiveScheme()=%q, want %q", val, got, OAuthScheme)
+			}
+		}
+	})
+
+	t.Run("edzet-electron scheme generates redirect_uri and accepts callback", func(t *testing.T) {
+		t.Setenv(OAuthSchemeEnv, OAuthElectronScheme)
+		manager := NewOAuthManager(nil)
+		if got := manager.ActiveScheme(); got != OAuthElectronScheme {
+			t.Fatalf("ActiveScheme() = %q, want %q", got, OAuthElectronScheme)
+		}
+
+		opened := newBrowser()
+		manager.SetBrowser(opened.open)
+		done := authorize(manager, t.Context(), "alpha", OAuthRequest{
+			AuthURL:  "https://auth.example/a",
+			ClientID: "c",
+			Redirect: "edzet",
+		})
+		query := opened.wait(t).Query()
+		state := query.Get("state")
+		if got := query.Get("redirect_uri"); got != "edzet-electron://oauth/alpha" {
+			t.Fatalf("redirect_uri = %q, want edzet-electron://oauth/alpha", got)
+		}
+
+		// Non-edzet schemes and non-oauth hosts are still rejected.
+		for name, link := range map[string]string{
+			"https scheme":  "https://oauth/alpha?code=x&state=" + state,
+			"evil scheme":   "evil://oauth/alpha?code=x&state=" + state,
+			"wrong host":    "edzet-electron://plugin/alpha?code=x&state=" + state,
+			"wrong plugin":  "edzet-electron://oauth/beta?code=x&state=" + state,
+			"unknown state": "edzet-electron://oauth/alpha?code=x&state=unknown",
+		} {
+			if err := manager.HandleURL(link); err == nil {
+				t.Errorf("%s (%q) was accepted", name, link)
+			}
+		}
+
+		if err := manager.HandleURL("edzet-electron://oauth/alpha?code=electron-code&state=" + state); err != nil {
+			t.Fatalf("HandleURL(edzet-electron): %v", err)
+		}
+		outcome := <-done
+		if outcome.err != nil || outcome.result.Code != "electron-code" || outcome.result.RedirectURI != "edzet-electron://oauth/alpha" {
+			t.Fatalf("outcome = %+v, err = %v", outcome.result, outcome.err)
+		}
+		// One-shot guarantee holds for edzet-electron too.
+		if err := manager.HandleURL("edzet-electron://oauth/alpha?code=replay&state=" + state); !errors.Is(err, model.ErrNotFound) {
+			t.Fatalf("replayed callback = %v, want ErrNotFound", err)
+		}
+	})
+
+	t.Run("HandleCallback accepts edzet-electron even when default scheme active", func(t *testing.T) {
+		t.Setenv(OAuthSchemeEnv, "")
+		manager := NewOAuthManager(nil)
+		opened := newBrowser()
+		manager.SetBrowser(opened.open)
+		done := authorize(manager, t.Context(), "alpha", OAuthRequest{
+			AuthURL:  "https://auth.example/a",
+			ClientID: "c",
+			Redirect: "edzet",
+		})
+		query := opened.wait(t).Query()
+		state := query.Get("state")
+		if got := query.Get("redirect_uri"); got != "edzet://oauth/alpha" {
+			t.Fatalf("redirect_uri = %q, want edzet://oauth/alpha", got)
+		}
+		if err := manager.HandleURL("edzet-electron://oauth/alpha?code=cross-code&state=" + state); err != nil {
+			t.Fatalf("HandleURL(edzet-electron): %v", err)
+		}
+		outcome := <-done
+		if outcome.err != nil || outcome.result.Code != "cross-code" {
+			t.Fatalf("outcome = %+v, err = %v", outcome.result, outcome.err)
+		}
+	})
+}
+
 func TestOAuthExchangesTheCodeInGo(t *testing.T) {
 	var form url.Values
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

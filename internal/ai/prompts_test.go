@@ -61,9 +61,7 @@ func TestBrowserInstructionsReachProviderSystemPrompt(t *testing.T) {
 		if access == BrowserInteractive {
 			for _, want := range []string{
 				"Omit background unless the user explicitly requests background tabs",
-				"edzet_browser_engines",
 				"edzet_browser_diagnostics",
-				"edzet_browser_switch_engine",
 			} {
 				if !strings.Contains(system, want) {
 					t.Errorf("interactive prompt lacks %q", want)
@@ -71,13 +69,8 @@ func TestBrowserInstructionsReachProviderSystemPrompt(t *testing.T) {
 			}
 		}
 		if access == BrowserReadOnly {
-			for _, want := range []string{"edzet_browser_engines", "edzet_browser_diagnostics"} {
-				if !strings.Contains(system, want) {
-					t.Errorf("read-only prompt lacks %q", want)
-				}
-			}
-			if strings.Contains(system, "edzet_browser_switch_engine") {
-				t.Errorf("read-only prompt must not advertise edzet_browser_switch_engine")
+			if !strings.Contains(system, "edzet_browser_diagnostics") {
+				t.Errorf("read-only prompt lacks edzet_browser_diagnostics")
 			}
 		}
 		if access == BrowserUnavailable || access == BrowserDisabled {

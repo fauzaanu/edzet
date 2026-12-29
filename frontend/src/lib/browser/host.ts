@@ -130,7 +130,7 @@ export function handleBrowserCommand(
           const existing = store.tabs.find(t => t.url === safeTarget)
           if (existing) {
             await store.activateTab(existing.id)
-          } else if (store.installed || store.hasAnyReadyEngine) {
+          } else {
             await store.openTab({ url: safeTarget, activate: true })
           }
         }
@@ -144,21 +144,19 @@ export function handleBrowserCommand(
       } else if (store.sidePaneOpen) {
         actions.leaveStudioView?.()
       }
-      if (store.installed) {
-        let safeUrl: string | undefined
-        if (detail?.url) {
-          try {
-            const parsed = new URL(detail.url.trim())
-            if ((parsed.protocol === 'http:' || parsed.protocol === 'https:') && parsed.host) {
-              safeUrl = parsed.toString()
-            }
-          } catch { /* ignore */ }
-        }
-        void store.openTab({
-          ...(safeUrl ? { url: safeUrl } : {}),
-          activate: true,
-        })
+      let safeUrl: string | undefined
+      if (detail?.url) {
+        try {
+          const parsed = new URL(detail.url.trim())
+          if ((parsed.protocol === 'http:' || parsed.protocol === 'https:') && parsed.host) {
+            safeUrl = parsed.toString()
+          }
+        } catch { /* ignore */ }
       }
+      void store.openTab({
+        ...(safeUrl ? { url: safeUrl } : {}),
+        activate: true,
+      })
       return true
     }
 

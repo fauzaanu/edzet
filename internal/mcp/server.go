@@ -14,6 +14,7 @@ import (
 	"edzet/internal/dhivehi"
 	"edzet/internal/model"
 	"edzet/internal/plugins"
+	"edzet/internal/recorder"
 	"edzet/internal/skills"
 	"edzet/internal/spreadsheets"
 	"edzet/internal/version"
@@ -57,6 +58,7 @@ var categoryOrder = []categoryInfo{
 	{Name: "delegation", Description: "sub-agents on any AI provider, and stored chat threads"},
 	{Name: "dhivehi language", Description: "Dhivehi dictionary lookup, Radheef search, and Thaana orthography/spellcheck"},
 	{Name: "browser", Description: "Edzet Browser for research and source verification. Start with edzet_browser_status. Each Browser file has multiple tabs and a separate saved Trail"},
+	{Name: "recorder", Description: "Internal screen recorder for capturing Edzet takes, inspecting event markers, trimming cuts, and exporting MP4 videos"},
 }
 
 type toolEntry struct {
@@ -87,6 +89,7 @@ type toolCatalog struct {
 	plugins     *plugins.Manager
 	dhivehi     *dhivehi.Manager
 	browser     *browser.Manager
+	recorder    *recorder.Manager
 	entries     []*toolEntry
 	byName      map[string]*toolEntry
 	writeNames  map[string]bool
@@ -143,16 +146,18 @@ func buildCatalogFor(workspace *app.Workspace, exports *app.Exports, manager *pl
 }
 
 func buildCatalogWithDhivehi(workspace *app.Workspace, exports *app.Exports, manager *plugins.Manager, skillsManager *skills.Manager, files []ai.AttachedFile, readOnly bool, subagents *app.Subagents, dhivehiMgr *dhivehi.Manager) *toolCatalog {
-	return buildCatalogWithAll(workspace, exports, manager, skillsManager, files, readOnly, subagents, dhivehiMgr, nil)
+	return buildCatalogWithAll(workspace, exports, manager, skillsManager, files, readOnly, subagents, dhivehiMgr, nil, nil)
 }
 
-func buildCatalogWithAll(workspace *app.Workspace, exports *app.Exports, manager *plugins.Manager, skillsManager *skills.Manager, files []ai.AttachedFile, readOnly bool, subagents *app.Subagents, dhivehiMgr *dhivehi.Manager, browserMgr *browser.Manager) *toolCatalog {
+func buildCatalogWithAll(workspace *app.Workspace, exports *app.Exports, manager *plugins.Manager, skillsManager *skills.Manager, files []ai.AttachedFile, readOnly bool, subagents *app.Subagents, dhivehiMgr *dhivehi.Manager, browserMgr *browser.Manager, rec *recorder.Manager) *toolCatalog {
 	cat := newToolCatalog(readOnly, workspace, manager)
 	cat.dhivehi = dhivehiMgr
 	cat.browser = browserMgr
+	cat.recorder = rec
 	registerTools(cat, workspace, exports, manager, skillsManager)
 	registerDhivehiTools(cat)
 	registerBrowserTools(cat)
+	registerRecorderTools(cat, rec)
 	registerAttachments(cat, files)
 	registerDelegationTools(cat, subagents)
 	return cat
@@ -263,14 +268,15 @@ func serverFromCatalog(cat *toolCatalog, mode CatalogMode) *sdk.Server {
 func readTool(name string) bool {
 	// check_updates only reads the official release list. The two sub-agent
 	// reads change no document. Dhivehi lookup/check, browser status/snapshot/
-	// engines/diagnostics, and inspect_* are pure reads.
+	// diagnostics, and inspect_* are pure reads.
 	return name == "detect_mask_targets" || name == "design_catalog" || name == "preview_design" || name == "lint_design" || name == "screenshot_ui" || name == "check_updates" || name == "orchestrator_capabilities" || name == "task_status" ||
 		name == "lookup_dhivehi" || name == "check_dhivehi" ||
 		name == "run_analysis" || name == "profile_range" || name == "preview_chart" ||
 		name == "evaluate_dashboard" || name == "preview_dashboard" ||
 		name == "browser_status" || name == "browser_snapshot" || name == "browser_screenshot" ||
 		name == "browser_inspect_elements" || name == "browser_list_annotations" ||
-		name == "browser_engines" || name == "browser_diagnostics" ||
+		name == "browser_diagnostics" ||
+		name == "recorder_status" || name == "recorder_list_takes" || name == "recorder_get_markers" ||
 		strings.HasPrefix(name, "get_") || strings.HasPrefix(name, "list_") || strings.HasPrefix(name, "read_") || strings.HasPrefix(name, "search_") || strings.HasPrefix(name, "inspect_")
 }
 

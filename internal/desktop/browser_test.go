@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -147,11 +148,9 @@ func TestBrowserServiceRequiresCoreOnEveryMethod(t *testing.T) {
 	}
 	svc := NewBrowserService(gate, nil)
 
-	// Every Wails RPC method exposed on BrowserService must exist and enforce CoreGate.
+	// Every RPC method exposed on BrowserService must exist and enforce CoreGate.
 	expectedMethods := []string{
-		"GetStatus", "InstallEngine", "CancelInstall", "VerifyEngine", "UpdateEngine", "UninstallEngine",
-		"ListEngines", "SwitchTabEngine", "GetTabDiagnostics", "DismissCompatibilitySuggestion",
-		"SetSiteEnginePreference", "ClearSiteEnginePreferences", "RespondEngineSwitchRequest",
+		"GetStatus", "GetDefaultBrowserStatus", "SetAsDefaultBrowser", "GetTabDiagnostics",
 		"ListTabs", "OpenTab", "CloseTab", "ActivateTab", "Navigate", "GoBack", "GoForward", "Reload",
 		"Stop", "SetZoom", "SetMuted", "SetAppearance", "SetViewport", "FindInPage", "StopFindInPage",
 		"SyncBounds", "SetViewportVisible", "CaptureViewportPreview", "SaveTabSnapshotToVault", "SaveTabScreenshotToVault",
@@ -214,10 +213,6 @@ func TestBrowserServiceEndToEnd(t *testing.T) {
 		ResolveFile: testBrowserFile,
 		AppDataDir:  dir,
 		Backend:     backend,
-		InstallerOptions: &browser.InstallerOptions{
-			GOOS:   "darwin",
-			GOARCH: "arm64",
-		},
 		OnChanged: func(ev browser.ChangedEvent) {
 			EmitBrowserChangedEvents(svc, ev, func(name string, payload any) {
 				emitted = append(emitted, name)
@@ -239,17 +234,13 @@ func TestBrowserServiceEndToEnd(t *testing.T) {
 
 	svc = NewBrowserService(NewTestCoreGate(), mgr)
 
-	// Status before installation.
+	// Built-in Electron Chromium engine is always installed and immediately ready.
 	status, err := svc.GetStatus(ctx)
 	if err != nil {
 		t.Fatalf("GetStatus: %v", err)
 	}
-	if status.State != "not_installed" || status.Installed || status.DownloadSizeBytes <= 0 {
+	if status.State != "installed" || !status.Installed || !status.Ready || !status.SystemManaged || status.Version != "electron" {
 		t.Fatalf("unexpected status: %+v", status)
-	}
-	verifyRes, err := svc.VerifyEngine(ctx)
-	if err != nil || verifyRes.OK {
-		t.Fatalf("VerifyEngine when not installed: %+v, %v", verifyRes, err)
 	}
 
 	// Settings partial patch & JSON field names.
@@ -279,7 +270,7 @@ func TestBrowserServiceEndToEnd(t *testing.T) {
 	rawSettings, _ := json.Marshal(updatedSettings)
 	var settingsJSON map[string]any
 	_ = json.Unmarshal(rawSettings, &settingsJSON)
-	for _, key := range []string{"searchEngine", "customSearchUrl", "defaultZoom", "defaultAppearance", "defaultViewportPreset", "aiAccessEnabled", "adBlockEnabled", "adBlockAllowlist", "hideAnnotationPins", "defaultEngine", "agentEngineSwitchPolicy", "siteEnginePreferences"} {
+	for _, key := range []string{"searchEngine", "customSearchUrl", "defaultZoom", "defaultAppearance", "defaultViewportPreset", "aiAccessEnabled", "adBlockEnabled", "adBlockAllowlist", "hideAnnotationPins"} {
 		if _, ok := settingsJSON[key]; !ok {
 			t.Errorf("BrowserSettings JSON missing key %q: %s", key, rawSettings)
 		}
@@ -404,16 +395,6 @@ func TestBrowserServiceEndToEnd(t *testing.T) {
 	if len(emitted) == 0 {
 		t.Fatal("expected fine-grained browser events to be emitted")
 	}
-
-	// MapBrowserEngineProgress converts ready -> installed.
-	prog := MapBrowserEngineProgress(browser.EngineProgress{
-		Stage:   browser.EngineStateReady,
-		Percent: 100,
-		Message: "Ready",
-	})
-	if prog.Stage != "installed" || prog.Percent != 100 {
-		t.Fatalf("MapBrowserEngineProgress: %+v", prog)
-	}
 }
 
 func TestBrowserServiceCustomSearchPersistenceAndBlockedSchemes(t *testing.T) {
@@ -425,10 +406,6 @@ func TestBrowserServiceCustomSearchPersistenceAndBlockedSchemes(t *testing.T) {
 			ResolveFile: testBrowserFile,
 			AppDataDir:  dir,
 			Backend:     newStubBrowserBackend(),
-			InstallerOptions: &browser.InstallerOptions{
-				GOOS:   "darwin",
-				GOARCH: "arm64",
-			},
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -493,82 +470,6 @@ func TestBrowserServiceCustomSearchPersistenceAndBlockedSchemes(t *testing.T) {
 	}
 }
 
-func TestBrowserServiceVerifyCountAndUpdateAvailable(t *testing.T) {
-	ctx := context.Background()
-	dir := t.TempDir()
-
-	manifest := browser.RuntimeManifest{
-		Platform:        "linux/amd64",
-		CEFVersion:      "135.0.0",
-		ChromiumVersion: "135.0.0.0",
-		ArchiveName:     "Edzet-browser-runtime-linux-amd64.tar.gz",
-		Size:            1024,
-		SHA256:          "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
-		BinaryRelPath:   "libcef.so",
-		HelperRelPath:   "edzet-browser-helper",
-	}
-
-	// Seed an older installed marker to test UpdateAvailable == true.
-	oldDir := filepath.Join(dir, "browser-runtime", "134.0.0")
-	if err := os.MkdirAll(oldDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(oldDir, ".installed.json"), []byte(`{"version":"134.0.0","platform":"linux/amd64","sha256":"aaaa"}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	mgr, err := browser.NewManager(browser.ManagerOptions{
-		ResolveFile: testBrowserFile,
-		AppDataDir:  dir,
-		Backend:     newStubBrowserBackend(),
-		InstallerOptions: &browser.InstallerOptions{
-			GOOS:     "linux",
-			GOARCH:   "amd64",
-			Manifest: &manifest,
-		},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer mgr.Close()
-
-	svc := NewBrowserService(NewTestCoreGate(), mgr)
-	status, err := svc.GetStatus(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !status.UpdateAvailable {
-		t.Fatalf("expected UpdateAvailable == true when older version marker is installed")
-	}
-
-	// Install matching version files and verify CheckedFiles == 3 and UpdateAvailable == false.
-	curDir := mgr.Installer().InstallDir()
-	if err := os.MkdirAll(curDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(curDir, ".installed.json"), []byte(`{"version":"135.0.0","platform":"linux/amd64","sha256":"`+manifest.SHA256+`"}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(curDir, "libcef.so"), []byte("lib"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(curDir, "edzet-browser-helper"), []byte("hlp"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-
-	verifyRes, err := svc.VerifyEngine(ctx)
-	if err != nil || !verifyRes.OK || verifyRes.CheckedFiles != 3 {
-		t.Fatalf("VerifyEngine = (%+v, %v), want OK=true CheckedFiles=3", verifyRes, err)
-	}
-	status2, err := svc.GetStatus(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if status2.UpdateAvailable {
-		t.Fatalf("expected UpdateAvailable == false when installed version matches manifest")
-	}
-}
-
 func TestBrowserServiceBoundsReappliedOnActivateAndVisibilityRestore(t *testing.T) {
 	ctx := context.Background()
 	backend := newStubBrowserBackend()
@@ -576,10 +477,6 @@ func TestBrowserServiceBoundsReappliedOnActivateAndVisibilityRestore(t *testing.
 		ResolveFile: testBrowserFile,
 		AppDataDir:  t.TempDir(),
 		Backend:     backend,
-		InstallerOptions: &browser.InstallerOptions{
-			GOOS:   "darwin",
-			GOARCH: "arm64",
-		},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -737,27 +634,6 @@ func TestBrowserServiceWorkspaceFileMethods(t *testing.T) {
 	}
 }
 
-func TestWindowsBrowserStatusUsesSystemRuntime(t *testing.T) {
-	mgr, err := browser.NewManager(browser.ManagerOptions{
-		ResolveFile:      testBrowserFile,
-		AppDataDir:       t.TempDir(),
-		Backend:          newStubBrowserBackend(),
-		InstallerOptions: &browser.InstallerOptions{GOOS: "windows", GOARCH: "amd64"},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer mgr.Close()
-	svc := NewBrowserService(NewTestCoreGate(), mgr)
-	status, err := svc.GetStatus(t.Context())
-	if err != nil || !status.SystemManaged || status.DownloadSizeBytes != 0 || status.SHA256 != "" || status.InstallPath != "" || status.UpdateAvailable {
-		t.Fatalf("system runtime status: %+v, %v", status, err)
-	}
-	if !status.Installed && !strings.Contains(status.Error, "WebView2") {
-		t.Fatalf("no repair guidance: %+v", status)
-	}
-}
-
 func testBrowserFile(_ context.Context, project, _ string) (string, string, error) {
 	if project == "" {
 		project = "proj"
@@ -765,72 +641,52 @@ func testBrowserFile(_ context.Context, project, _ string) (string, string, erro
 	return project, "test-browser", nil
 }
 
-type desktopMultiEngineBackend struct {
+type desktopDiagnosticsBackend struct {
 	*stubBrowserBackend
 	dirty      browser.DirtyFormState
 	diagFn     func(tabID, instanceToken string, ev browser.DiagnosticEvent)
 	lastTokens map[string]string
 }
 
-func newDesktopMultiEngineBackend() *desktopMultiEngineBackend {
-	return &desktopMultiEngineBackend{
+func newDesktopDiagnosticsBackend() *desktopDiagnosticsBackend {
+	return &desktopDiagnosticsBackend{
 		stubBrowserBackend: newStubBrowserBackend(),
 		lastTokens:         make(map[string]string),
 	}
 }
 
-func (b *desktopMultiEngineBackend) OpenTab(ctx context.Context, req browser.OpenTabRequest) (browser.TabState, error) {
+func (b *desktopDiagnosticsBackend) OpenTab(ctx context.Context, req browser.OpenTabRequest) (browser.TabState, error) {
 	b.lastTokens[req.TabID] = req.InstanceToken
 	return b.stubBrowserBackend.OpenTab(ctx, req)
 }
 
-func (b *desktopMultiEngineBackend) CheckDirtyForm(context.Context, string) (browser.DirtyFormState, error) {
+func (b *desktopDiagnosticsBackend) CheckDirtyForm(context.Context, string) (browser.DirtyFormState, error) {
 	return b.dirty, nil
 }
 
-func (b *desktopMultiEngineBackend) SetDiagnosticHandler(fn func(tabID, instanceToken string, ev browser.DiagnosticEvent)) {
+func (b *desktopDiagnosticsBackend) SetDiagnosticHandler(fn func(tabID, instanceToken string, ev browser.DiagnosticEvent)) {
 	b.diagFn = fn
 }
 
-func TestBrowserServiceMultiEngineAndEvents(t *testing.T) {
+func TestBrowserServiceDiagnosticsAndEvents(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
-	chromBackend := newDesktopMultiEngineBackend()
-	wkBackend := newDesktopMultiEngineBackend()
+	backend := newDesktopDiagnosticsBackend()
 
 	var (
-		emittedNames   []string
-		lastEnginesEvt BrowserEnginesStatus
-		lastTabsEvt    BrowserTabList
-		lastDiagEvt    BrowserDiagnosticEvent
-		switchReqCh    = make(chan BrowserEngineSwitchRequest, 2)
-		svc            *BrowserService
+		lastDiagEvt BrowserDiagnosticEvent
+		svc         *BrowserService
 	)
-	emit := func(name string, payload any) {
-		emittedNames = append(emittedNames, name)
-		switch p := payload.(type) {
-		case BrowserEnginesStatus:
-			lastEnginesEvt = p
-		case BrowserTabList:
-			lastTabsEvt = p
-		case BrowserDiagnosticEvent:
+	emit := func(_ string, payload any) {
+		if p, ok := payload.(BrowserDiagnosticEvent); ok {
 			lastDiagEvt = p
-		case BrowserEngineSwitchRequest:
-			switchReqCh <- p
 		}
 	}
 
 	mgr, err := browser.NewManager(browser.ManagerOptions{
 		ResolveFile: testBrowserFile,
 		AppDataDir:  dir,
-		Backends: []browser.EngineRegistration{
-			{ID: browser.EngineChromium, Backend: chromBackend},
-			{ID: browser.EngineWebKit, Backend: wkBackend},
-		},
-		InstallerOptions: &browser.InstallerOptions{
-			GOOS:   "darwin",
-			GOARCH: "arm64",
-		},
+		Backend:     backend,
 		OnChanged: func(ev browser.ChangedEvent) {
 			EmitBrowserChangedEvents(svc, ev, emit)
 		},
@@ -843,155 +699,27 @@ func TestBrowserServiceMultiEngineAndEvents(t *testing.T) {
 	svc = NewBrowserService(NewTestCoreGate(), mgr)
 	AttachBrowserEventEmitter(svc, emit)
 
-	// 1. ListEngines reports both Chromium and WebKit on darwin/arm64.
-	enginesStatus, err := svc.ListEngines(ctx)
-	if err != nil {
-		t.Fatalf("ListEngines: %v", err)
-	}
-	if enginesStatus.Platform != "darwin/arm64" || enginesStatus.DefaultEngine != "chromium" || enginesStatus.AgentSwitchPolicy != "automatic" || len(enginesStatus.Engines) != 2 {
-		t.Fatalf("unexpected ListEngines: %+v", enginesStatus)
-	}
-	if enginesStatus.Engines[0].ID != "chromium" || enginesStatus.Engines[1].ID != "webkit" || !enginesStatus.Engines[1].SystemManaged || !enginesStatus.Engines[1].Installed {
-		t.Fatalf("unexpected engine entries: %+v", enginesStatus.Engines)
-	}
-
-	// 2. OpenTab with explicit Engine opens directly on WebKit; default opens on Chromium.
-	wkTab, err := svc.OpenTab(ctx, BrowserOpenTabOptions{URL: "https://media.example.com/watch", Engine: "webkit"})
-	if err != nil || wkTab.Engine != "webkit" || wkTab.EngineGeneration != 1 {
-		t.Fatalf("OpenTab(webkit) = (%+v, %v)", wkTab, err)
-	}
 	tab, err := svc.OpenTab(ctx, BrowserOpenTabOptions{URL: "https://alice:pw@video.example.com/clip?token=secret999"})
-	if err != nil || tab.Engine != "chromium" || tab.EngineGeneration != 1 {
-		t.Fatalf("OpenTab(chromium) = (%+v, %v)", tab, err)
-	}
-	if err := svc.SyncBounds(ctx, BrowserViewportRect{X: 10, Y: 20, Width: 900, Height: 640, DPR: 2}); err != nil {
-		t.Fatal(err)
+	if err != nil || tab.Engine != "chromium" {
+		t.Fatalf("OpenTab = (%+v, %v)", tab, err)
 	}
 
-	// 3. Diagnostics & compatibility suggestion + dismiss with remember.
-	chromBackend.diagFn(tab.ID, chromBackend.lastTokens[tab.ID], browser.DiagnosticEvent{
-		Kind:        browser.DiagMediaUnsupportedCodec,
-		Severity:    "error",
-		Summary:     "Failed playing https://alice:pw@cdn.example.com/v.mp4?token=secret111",
-		Codec:       "avc1.64001f",
-		MediaOrigin: "https://alice:pw@cdn.example.com/v.mp4?token=secret111",
+	backend.dirty = browser.DirtyFormState{Dirty: true, FieldCount: 2}
+	backend.diagFn(tab.ID, backend.lastTokens[tab.ID], browser.DiagnosticEvent{
+		Kind:        browser.DiagWebGLUnavailable,
+		Severity:    "warning",
+		Summary:     "WebGL failed at https://alice:pw@cdn.example.com/app?token=secret111",
+		MediaOrigin: "https://alice:pw@cdn.example.com/app?token=secret111",
 	})
-	if lastDiagEvt.TabID != tab.ID || lastDiagEvt.Kind != string(browser.DiagMediaUnsupportedCodec) || strings.Contains(lastDiagEvt.Summary, "secret111") {
+	if lastDiagEvt.TabID != tab.ID || lastDiagEvt.Kind != string(browser.DiagWebGLUnavailable) || strings.Contains(lastDiagEvt.Summary, "secret111") {
 		t.Fatalf("unexpected browser:diagnostics event: %+v", lastDiagEvt)
 	}
 	diag, err := svc.GetTabDiagnostics(ctx, tab.ID)
 	if err != nil {
 		t.Fatalf("GetTabDiagnostics: %v", err)
 	}
-	if diag.TabID != tab.ID || diag.Engine != "chromium" || diag.SuggestedEngine != "webkit" || len(diag.Issues) != 1 || strings.Contains(diag.URL, "secret999") {
+	if diag.TabID != tab.ID || diag.Engine != "chromium" || !diag.HasDirtyForm || len(diag.Issues) != 1 || strings.Contains(diag.URL, "secret999") {
 		t.Fatalf("unexpected GetTabDiagnostics: %+v", diag)
-	}
-	tabsWithSuggestion, err := svc.ListTabs(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var foundSuggestion *BrowserCompatSuggestion
-	for _, item := range tabsWithSuggestion.Tabs {
-		if item.ID == tab.ID {
-			foundSuggestion = item.CompatibilitySuggestion
-		}
-	}
-	if foundSuggestion == nil || foundSuggestion.SuggestedEngine != "webkit" || foundSuggestion.Host != "video.example.com" {
-		t.Fatalf("expected CompatibilitySuggestion on BrowserTab, got %+v", foundSuggestion)
-	}
-	if err := svc.DismissCompatibilitySuggestion(ctx, tab.ID, true); err != nil {
-		t.Fatalf("DismissCompatibilitySuggestion: %v", err)
-	}
-	diagAfterDismiss, err := svc.GetTabDiagnostics(ctx, tab.ID)
-	if err != nil || !diagAfterDismiss.SuggestionDismissed || diagAfterDismiss.RememberedEngine != "chromium" {
-		t.Fatalf("unexpected diagnostics after dismiss+remember: %+v, %v", diagAfterDismiss, err)
-	}
-
-	// 4. Site engine preferences + partial BrowserSettingsPatch never clobbers SiteEnginePreferences.
-	if err := svc.SetSiteEnginePreference(ctx, "https://vimeo.com/12345", "webkit"); err != nil {
-		t.Fatalf("SetSiteEnginePreference: %v", err)
-	}
-	zoom := 1.25
-	patched, err := svc.UpdateSettings(ctx, BrowserSettingsPatch{DefaultZoom: &zoom})
-	if err != nil {
-		t.Fatalf("partial UpdateSettings: %v", err)
-	}
-	if patched.SiteEnginePreferences["vimeo.com"] != "webkit" || patched.SiteEnginePreferences["video.example.com"] != "chromium" {
-		t.Fatalf("partial BrowserSettingsPatch clobbered SiteEnginePreferences: %+v", patched.SiteEnginePreferences)
-	}
-	if lastEnginesEvt.SitePreferences["vimeo.com"] != "webkit" {
-		t.Fatalf("expected browser:engines event with updated site preferences, got %+v", lastEnginesEvt)
-	}
-
-	// 5. Dirty form protection returns NeedsConfirmation=true with nil error, Force=true completes switch.
-	chromBackend.dirty = browser.DirtyFormState{Dirty: true, FieldCount: 3}
-	confirmRes, err := svc.SwitchTabEngine(ctx, tab.ID, "webkit", BrowserSwitchEngineOptions{Remember: true})
-	if err != nil {
-		t.Fatalf("expected nil error with NeedsConfirmation=true on dirty form, got err=%v", err)
-	}
-	if confirmRes.Switched || !confirmRes.NeedsConfirmation || confirmRes.DirtyFieldCount != 3 || confirmRes.Engine != "chromium" {
-		t.Fatalf("unexpected dirty-form switch result: %+v", confirmRes)
-	}
-	wkBackend.boundsCalls = nil
-	switchedRes, err := svc.SwitchTabEngine(ctx, tab.ID, "webkit", BrowserSwitchEngineOptions{Force: true, Remember: true})
-	if err != nil {
-		t.Fatalf("forced SwitchTabEngine: %v", err)
-	}
-	if !switchedRes.Switched || switchedRes.PreviousEngine != "chromium" || switchedRes.Engine != "webkit" || switchedRes.Tab.Engine != "webkit" || switchedRes.Tab.EngineGeneration != 2 {
-		t.Fatalf("unexpected forced switch result: %+v", switchedRes)
-	}
-	if len(switchedRes.UnavailableFeatures) == 0 || len(switchedRes.Limitations) == 0 {
-		t.Fatalf("expected WebKit limitations & unavailable features, got %+v", switchedRes)
-	}
-	if len(wkBackend.boundsCalls) == 0 {
-		t.Fatal("expected bounds reapplied to WebKit backend after SwitchTabEngine")
-	}
-
-	// 6. ClearSiteEnginePreferences clears all remembered site preferences.
-	if err := svc.ClearSiteEnginePreferences(ctx); err != nil {
-		t.Fatalf("ClearSiteEnginePreferences: %v", err)
-	}
-	clearedSettings, err := svc.GetSettings(ctx)
-	if err != nil || len(clearedSettings.SiteEnginePreferences) != 0 {
-		t.Fatalf("expected empty SiteEnginePreferences after clear, got %+v, %v", clearedSettings.SiteEnginePreferences, err)
-	}
-
-	// 7. Ask-first approval request emits redacted BrowserEngineSwitchRequest + RespondEngineSwitchRequest approves,
-	//    and EmitBrowserChangedEvents emits foreground BrowserTabsEvent with AgentProjectID/AgentDocumentID on tab_engine_switched.
-	askPolicy := "ask"
-	if _, err := svc.UpdateSettings(ctx, BrowserSettingsPatch{AgentEngineSwitchPolicy: &askPolicy}); err != nil {
-		t.Fatalf("set ask policy: %v", err)
-	}
-	agentCtx := browser.WithAgentProject(ctx, "proj")
-	switchDone := make(chan error, 1)
-	go func() {
-		_, sErr := mgr.SwitchTabEngine(agentCtx, tab.ID, browser.EngineChromium, browser.SwitchOptions{
-			FromAgent: true,
-			RunID:     "run-1",
-			Reason:    "Need full CDP DevTools",
-		})
-		switchDone <- sErr
-	}()
-
-	reqEvt := <-switchReqCh
-	if reqEvt.RequestID == "" || reqEvt.TabID != tab.ID || reqEvt.CurrentEngine != "webkit" || reqEvt.TargetEngine != "chromium" {
-		t.Fatalf("unexpected BrowserEngineSwitchRequest: %+v", reqEvt)
-	}
-	if strings.Contains(reqEvt.URL, "secret999") || strings.Contains(reqEvt.URL, "pw") {
-		t.Fatalf("BrowserEngineSwitchRequest leaked URL secrets: %q", reqEvt.URL)
-	}
-	if err := svc.RespondEngineSwitchRequest(ctx, reqEvt.RequestID, true, true); err != nil {
-		t.Fatalf("RespondEngineSwitchRequest: %v", err)
-	}
-	if err := <-switchDone; err != nil {
-		t.Fatalf("agent SwitchTabEngine after approval: %v", err)
-	}
-	if lastTabsEvt.AgentProjectID != "proj" || lastTabsEvt.AgentDocumentID != "test-browser" || lastTabsEvt.ActiveTabID == nil || *lastTabsEvt.ActiveTabID != tab.ID {
-		t.Fatalf("expected foreground BrowserTabsEvent on agent tab_engine_switched, got %+v", lastTabsEvt)
-	}
-	afterApprovalSettings, err := svc.GetSettings(ctx)
-	if err != nil || afterApprovalSettings.SiteEnginePreferences["video.example.com"] != "chromium" {
-		t.Fatalf("expected remembered site preference after approval(remember=true), got %+v, %v", afterApprovalSettings.SiteEnginePreferences, err)
 	}
 }
 
@@ -1019,10 +747,6 @@ func TestBrowserServiceSaveTabScreenshotToVault(t *testing.T) {
 		ResolveFile: ws.ResolveBrowserFile,
 		AppDataDir:  dir,
 		Backend:     backend,
-		InstallerOptions: &browser.InstallerOptions{
-			GOOS:   "darwin",
-			GOARCH: "arm64",
-		},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -1059,5 +783,70 @@ func TestBrowserServiceSaveTabScreenshotToVault(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(assetsDir, filepath.Base(saved.AssetPath))); err != nil {
 		t.Fatalf("expected saved screenshot file on disk: %v", err)
+	}
+}
+
+func TestBrowserServiceDefaultBrowser(t *testing.T) {
+	ctx := context.Background()
+	svc := NewBrowserService(NewTestCoreGate(), nil)
+
+	// Without an attached handler: GetDefaultBrowserStatus falls back cleanly,
+	// and SetAsDefaultBrowser returns ErrUnavailable.
+	status, err := svc.GetDefaultBrowserStatus(ctx)
+	if err != nil {
+		t.Fatalf("unattached GetDefaultBrowserStatus: %v", err)
+	}
+	if status.IsDefault || status.Supported || status.Platform != runtime.GOOS {
+		t.Fatalf("unexpected unattached DefaultBrowserStatus: %+v", status)
+	}
+	if _, err := svc.SetAsDefaultBrowser(ctx); !errors.Is(err, model.ErrUnavailable) {
+		t.Fatalf("unattached SetAsDefaultBrowser err = %v, want ErrUnavailable", err)
+	}
+
+	// Attach handlers and verify delegation + JSON wire keys.
+	AttachBrowserDefaultHandler(svc, func(context.Context) (DefaultBrowserStatus, error) {
+		return DefaultBrowserStatus{IsDefault: true, Supported: true, Platform: "darwin"}, nil
+	}, func(context.Context) (SetDefaultBrowserResult, error) {
+		return SetDefaultBrowserResult{IsDefault: false, OpenedSettings: true}, nil
+	})
+
+	status, err = svc.GetDefaultBrowserStatus(ctx)
+	if err != nil || !status.IsDefault || !status.Supported || status.Platform != "darwin" {
+		t.Fatalf("attached GetDefaultBrowserStatus = (%+v, %v)", status, err)
+	}
+	rawStatus, _ := json.Marshal(status)
+	var statusJSON map[string]any
+	_ = json.Unmarshal(rawStatus, &statusJSON)
+	for _, key := range []string{"isDefault", "supported", "platform"} {
+		if _, ok := statusJSON[key]; !ok {
+			t.Errorf("DefaultBrowserStatus JSON missing %q: %s", key, rawStatus)
+		}
+	}
+
+	res, err := svc.SetAsDefaultBrowser(ctx)
+	if err != nil || res.IsDefault || !res.OpenedSettings {
+		t.Fatalf("attached SetAsDefaultBrowser = (%+v, %v)", res, err)
+	}
+	rawRes, _ := json.Marshal(res)
+	var resJSON map[string]any
+	_ = json.Unmarshal(rawRes, &resJSON)
+	for _, key := range []string{"isDefault", "openedSettings"} {
+		if _, ok := resJSON[key]; !ok {
+			t.Errorf("SetDefaultBrowserResult JSON missing %q: %s", key, rawRes)
+		}
+	}
+
+	// Propagated errors from handlers pass through unchanged.
+	boom := errors.New("shell call failed")
+	AttachBrowserDefaultHandler(svc, func(context.Context) (DefaultBrowserStatus, error) {
+		return DefaultBrowserStatus{}, boom
+	}, func(context.Context) (SetDefaultBrowserResult, error) {
+		return SetDefaultBrowserResult{}, boom
+	})
+	if _, err := svc.GetDefaultBrowserStatus(ctx); !errors.Is(err, boom) {
+		t.Fatalf("GetDefaultBrowserStatus error = %v, want %v", err, boom)
+	}
+	if _, err := svc.SetAsDefaultBrowser(ctx); !errors.Is(err, boom) {
+		t.Fatalf("SetAsDefaultBrowser error = %v, want %v", err, boom)
 	}
 }

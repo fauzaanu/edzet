@@ -2,7 +2,6 @@
   import {
     ArrowLeft,
     ArrowRight,
-    Compass,
     Crop,
     Globe,
     Lock,
@@ -32,9 +31,6 @@
 
   const activeTab = $derived(store.activeTab)
   const activeUrl = $derived(activeTab?.url ?? store.activeTrailNode?.url ?? '')
-  const activeEngineId = $derived(store.activeTabEngine)
-  const activeEngineLabel = $derived(store.engineDisplayName(activeEngineId) || 'Chromium')
-  const showEngineToggle = $derived(store.engines.length > 1 && Boolean(activeTab))
   const isSecure = $derived(activeUrl.startsWith('https://'))
   const displayUrl = $derived.by(() => {
     const raw = activeUrl.trim()
@@ -224,24 +220,6 @@
       />
     </form>
 
-    {#if showEngineToggle}
-      <button
-        type="button"
-        class="ghost sm engine-toggle"
-        aria-expanded={store.activeToolbarBar === 'engine'}
-        aria-label={`Switch browser engine (${activeEngineLabel})`}
-        title="Switch browser engine"
-        onclick={() => store.toggleToolbarBar('engine')}
-      >
-        {#if activeEngineId === 'webkit'}
-          <Compass size={13} strokeWidth={1.8} />
-        {:else}
-          <Globe size={13} strokeWidth={1.8} />
-        {/if}
-        <span class="engine-label">{activeEngineLabel}</span>
-      </button>
-    {/if}
-
     {#if activeUrl && activeUrl !== 'about:blank'}
       <button
         type="button"
@@ -358,17 +336,6 @@
     border-color: transparent;
   }
 
-  .engine-toggle {
-    flex: none;
-    gap: 4px;
-    padding-inline: 7px;
-    font-size: var(--fs-12);
-    color: var(--muted);
-  }
-  .engine-toggle:hover:not(:disabled) {
-    color: var(--ink);
-  }
-  .engine-toggle[aria-expanded='true'],
   .clip-btn.active {
     color: var(--accent);
     background: var(--selection);
@@ -378,21 +345,12 @@
     .browser-toolbar {
       padding: 4px;
     }
-    .browser-toolbar button.sm:not(.engine-toggle) {
+    .browser-toolbar button.sm {
       inline-size: 26px;
       padding-inline: 0;
     }
     .nav-group {
       gap: 0;
-    }
-  }
-  @container (max-width: 390px) {
-    .engine-toggle {
-      inline-size: 26px;
-      padding-inline: 0;
-    }
-    .engine-label {
-      display: none;
     }
   }
 </style>

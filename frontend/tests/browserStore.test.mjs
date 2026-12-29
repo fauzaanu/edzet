@@ -12,7 +12,6 @@ let server
 let BrowserStore
 let browserApiModule
 let render
-let BrowserSetup
 let BrowserWorkspace
 let BrowserSidePane
 let BrowserSettings
@@ -20,8 +19,6 @@ let BrowserSidebar
 let BrowserAnnotationsPopover
 let BrowserAdBlockBar
 let BrowserViewBar
-let BrowserEngineBar
-let BrowserCompatBanner
 let BrowserToolbar
 let BrowserViewport
 let presenceStore
@@ -41,7 +38,6 @@ before(async () => {
   browserApiModule = await load('/src/lib/api/browser.ts')
   ;({ BrowserStore } = await load('/src/lib/stores/browser.svelte.ts'))
   ;({ render } = await load('svelte/server'))
-  BrowserSetup = (await load('/src/lib/browser/BrowserSetup.svelte')).default
   BrowserWorkspace = (await load('/src/lib/browser/BrowserWorkspace.svelte')).default
   BrowserSidePane = (await load('/src/lib/browser/BrowserSidePane.svelte')).default
   BrowserSettings = (await load('/src/lib/browser/BrowserSettings.svelte')).default
@@ -49,8 +45,6 @@ before(async () => {
   BrowserAnnotationsPopover = (await load('/src/lib/browser/BrowserAnnotationsPopover.svelte')).default
   BrowserAdBlockBar = (await load('/src/lib/browser/BrowserAdBlockBar.svelte')).default
   BrowserViewBar = (await load('/src/lib/browser/BrowserViewBar.svelte')).default
-  BrowserEngineBar = (await load('/src/lib/browser/BrowserEngineBar.svelte')).default
-  BrowserCompatBanner = (await load('/src/lib/browser/BrowserCompatBanner.svelte')).default
   BrowserToolbar = (await load('/src/lib/browser/BrowserToolbar.svelte')).default
   BrowserViewport = (await load('/src/lib/browser/BrowserViewport.svelte')).default
   ;({ presence: presenceStore } = await load('/src/lib/stores/presence.svelte.ts'))
@@ -74,9 +68,6 @@ function makeTab(id, over = {}) {
     audible: false,
     appearance: 'system',
     viewportPreset: 'responsive',
-    engine: 'chromium',
-    engineGeneration: 1,
-    compatibilitySuggestion: null,
     blockedCount: 0,
     adBlockPaused: false,
     adBlockHost: 'example.com',
@@ -111,12 +102,10 @@ function createFakeBridge(initial = {}) {
   let tabSeq = 0
   let fileSeq = 0
   let status = {
-    state: 'not_installed',
-    installed: false,
-    version: '',
-    downloadSizeBytes: 150 * 1024 * 1024,
+    state: 'installed',
+    installed: true,
+    version: '134.0.0',
     diskUsage: { engineBytes: 0, profilesBytes: 12 * 1024 * 1024, totalBytes: 12 * 1024 * 1024 },
-    progress: null,
     error: '',
     ...initial.status,
   }
@@ -132,17 +121,7 @@ function createFakeBridge(initial = {}) {
     adBlockEnabled: true,
     adBlockAllowlist: [],
     hideAnnotationPins: false,
-    defaultEngine: '',
-    agentEngineSwitchPolicy: 'automatic',
-    siteEnginePreferences: {},
     ...initial.settings,
-  }
-  let enginesStatus = {
-    platform: initial.enginesStatus?.platform ?? '',
-    defaultEngine: initial.enginesStatus?.defaultEngine ?? settings.defaultEngine ?? '',
-    agentSwitchPolicy: initial.enginesStatus?.agentSwitchPolicy ?? settings.agentEngineSwitchPolicy ?? 'automatic',
-    engines: structuredClone(initial.enginesStatus?.engines ?? []),
-    sitePreferences: { ...(initial.enginesStatus?.sitePreferences ?? settings.siteEnginePreferences ?? {}) },
   }
   let adBlockStatus = {
     enabled: settings.adBlockEnabled,
@@ -161,15 +140,12 @@ function createFakeBridge(initial = {}) {
   const calls = []
   const listeners = {
     status: new Set(),
-    progress: new Set(),
     tabs: new Set(),
     tabUpdate: new Set(),
     find: new Set(),
     settings: new Set(),
     annotation: new Set(),
-    engines: new Set(),
     diagnostics: new Set(),
-    switchRequest: new Set(),
   }
 
   const bridge = {
@@ -179,9 +155,6 @@ function createFakeBridge(initial = {}) {
     emitStatus(next) {
       status = { ...status, ...next }
       for (const fn of listeners.status) fn(status)
-    },
-    emitProgress(progress) {
-      for (const fn of listeners.progress) fn(progress)
     },
     emitTabs(nextTabs, nextActiveId = nextTabs[0]?.id ?? null, agentProjectId, agentBackground = false) {
       tabs = [...nextTabs]
@@ -197,73 +170,11 @@ function createFakeBridge(initial = {}) {
     emitAnnotation(tabId, event) {
       for (const fn of listeners.annotation) fn({ tabId, event })
     },
-    emitEngines(next) {
-      enginesStatus = {
-        ...enginesStatus,
-        ...next,
-        engines: structuredClone(next.engines ?? enginesStatus.engines),
-        sitePreferences: { ...(next.sitePreferences ?? enginesStatus.sitePreferences) },
-      }
-      for (const fn of listeners.engines) fn(structuredClone(enginesStatus))
-    },
     emitDiagnostic(ev) {
       for (const fn of listeners.diagnostics) fn(ev)
     },
-    emitSwitchRequest(req) {
-      for (const fn of listeners.switchRequest) fn(req)
-    },
 
     async getStatus() { calls.push(['getStatus']); return status },
-    async installEngine() {
-      calls.push(['installEngine'])
-      status = {
-        ...status,
-        state: 'downloading',
-        installed: false,
-        progress: { stage: 'downloading', downloadedBytes: 0, totalBytes: 150 * 1024 * 1024, percent: 0 },
-      }
-      return status
-    },
-    async cancelInstall() {
-      calls.push(['cancelInstall'])
-      status = { ...status, state: 'not_installed', installed: false, progress: null }
-    },
-    async verifyEngine() {
-      calls.push(['verifyEngine'])
-      return { ok: true, checkedFiles: 42, message: 'All 42 engine files verified.' }
-    },
-    async updateEngine() {
-      calls.push(['updateEngine'])
-      status = { ...status, state: 'installed', installed: true, version: '132.0.1', updateAvailable: false }
-      return status
-    },
-    async uninstallEngine(options = {}) {
-      calls.push(['uninstallEngine', options])
-      tabs = []
-      activeTabId = null
-      if (options.deleteSessionData) {
-        status = {
-          ...status,
-          state: 'not_installed',
-          installed: false,
-          version: '',
-          diskUsage: { engineBytes: 0, profilesBytes: 0, totalBytes: 0 },
-        }
-      } else {
-        status = {
-          ...status,
-          state: 'not_installed',
-          installed: false,
-          version: '',
-          diskUsage: {
-            engineBytes: 0,
-            profilesBytes: status.diskUsage.profilesBytes,
-            totalBytes: status.diskUsage.profilesBytes,
-          },
-        }
-      }
-      return status
-    },
     async clearBrowsingData() {
       calls.push(['clearBrowsingData'])
       status = {
@@ -278,7 +189,6 @@ function createFakeBridge(initial = {}) {
       const tab = makeTab(id, {
         url: options.url || 'about:blank',
         title: options.url ? options.url : 'New Tab',
-        engine: options.engine || enginesStatus.defaultEngine || 'chromium',
       })
       tabs = [...tabs, tab]
       if (options.activate !== false) activeTabId = id
@@ -417,181 +327,23 @@ function createFakeBridge(initial = {}) {
     async updateSettings(patch) {
       calls.push(['updateSettings', patch])
       settings = { ...settings, ...patch }
-      if (patch.defaultEngine !== undefined) {
-        enginesStatus = {
-          ...enginesStatus,
-          defaultEngine: patch.defaultEngine,
-          engines: enginesStatus.engines.map(e => ({ ...e, isDefault: e.id === patch.defaultEngine })),
-        }
-      }
-      if (patch.agentEngineSwitchPolicy !== undefined) {
-        enginesStatus = { ...enginesStatus, agentSwitchPolicy: patch.agentEngineSwitchPolicy }
-      }
-      if (patch.siteEnginePreferences !== undefined) {
-        enginesStatus = { ...enginesStatus, sitePreferences: { ...patch.siteEnginePreferences } }
-      }
       return settings
-    },
-    async listEngines() {
-      calls.push(['listEngines'])
-      return structuredClone(enginesStatus)
-    },
-    async switchTabEngine(tabId, engine, options = {}) {
-      calls.push(['switchTabEngine', tabId, engine, options])
-      const existing = tabs.find(t => t.id === tabId) ?? makeTab(tabId)
-      const prevEngine = existing.engine || 'chromium'
-      if (initial.dirtySwitch && !options.force) {
-        return {
-          tab: existing,
-          previousEngine: prevEngine,
-          engine: prevEngine,
-          switched: false,
-          needsConfirmation: true,
-          dirtyFieldCount: initial.dirtyFieldCount ?? 2,
-          capabilities: { snapshots: 'full', actions: 'full', frameAccess: 'all_frames', annotations: 'full', filtering: 'network_and_cosmetic', blockedCount: true, downloads: 'full', screenshots: 'full', findInPage: 'full', devtools: 'full', mediaCodecs: 'open_codecs', viewportEmulation: 'full' },
-        }
-      }
-      const nextTab = {
-        ...existing,
-        engine,
-        engineGeneration: (existing.engineGeneration ?? 1) + 1,
-        compatibilitySuggestion: null,
-        url: initial.switchRedirectUrl ?? existing.url,
-      }
-      tabs = tabs.map(t => (t.id === tabId ? nextTab : t))
-      if (options.remember && existing.url) {
-        try {
-          const host = new URL(existing.url).hostname.toLowerCase()
-          enginesStatus.sitePreferences[host] = engine
-          settings.siteEnginePreferences = { ...enginesStatus.sitePreferences }
-        } catch { /* ignore */ }
-      }
-      return {
-        tab: nextTab,
-        previousEngine: prevEngine,
-        engine,
-        switched: true,
-        needsConfirmation: false,
-        dirtyFieldCount: 0,
-        capabilities: { snapshots: engine === 'webkit' ? 'dom_js' : 'full', actions: engine === 'webkit' ? 'dom_js' : 'full', frameAccess: engine === 'webkit' ? 'same_origin' : 'all_frames', annotations: 'full', filtering: engine === 'webkit' ? 'content_rules_and_cosmetic' : 'network_and_cosmetic', blockedCount: engine !== 'webkit', downloads: 'full', screenshots: engine === 'webkit' ? 'viewport' : 'full', findInPage: engine === 'webkit' ? 'basic' : 'full', devtools: engine === 'webkit' ? 'diagnostics_only' : 'full', mediaCodecs: engine === 'webkit' ? 'system_codecs' : 'open_codecs', viewportEmulation: engine === 'webkit' ? 'bounds_and_ua' : 'full' },
-      }
     },
     async getTabDiagnostics(tabId = '') {
       calls.push(['getTabDiagnostics', tabId])
       const tab = tabs.find(t => t.id === tabId) ?? tabs[0]
-      return { tabId: tab?.id ?? tabId, engine: tab?.engine ?? 'chromium', url: tab?.url ?? '', issues: [], hasDirtyForm: false }
-    },
-    async dismissCompatibilitySuggestion(tabId, remember = false) {
-      calls.push(['dismissCompatibilitySuggestion', tabId, remember])
-      tabs = tabs.map(t => (t.id === tabId ? { ...t, compatibilitySuggestion: null } : t))
-    },
-    async setSiteEnginePreference(host, engine) {
-      calls.push(['setSiteEnginePreference', host, engine])
-      if (!engine) delete enginesStatus.sitePreferences[host]
-      else enginesStatus.sitePreferences[host] = engine
-      settings.siteEnginePreferences = { ...enginesStatus.sitePreferences }
-    },
-    async clearSiteEnginePreferences() {
-      calls.push(['clearSiteEnginePreferences'])
-      enginesStatus.sitePreferences = {}
-      settings.siteEnginePreferences = {}
-    },
-    async respondEngineSwitchRequest(requestId, allow, remember = false) {
-      calls.push(['respondEngineSwitchRequest', requestId, allow, remember])
+      return { tabId: tab?.id ?? tabId, url: tab?.url ?? '', issues: [], hasDirtyForm: false }
     },
     onStatusChange(fn) { listeners.status.add(fn); return () => listeners.status.delete(fn) },
-    onProgress(fn) { listeners.progress.add(fn); return () => listeners.progress.delete(fn) },
     onTabsChange(fn) { listeners.tabs.add(fn); return () => listeners.tabs.delete(fn) },
     onTabUpdate(fn) { listeners.tabUpdate.add(fn); return () => listeners.tabUpdate.delete(fn) },
     onFindResult(fn) { listeners.find.add(fn); return () => listeners.find.delete(fn) },
     onSettingsChange(fn) { listeners.settings.add(fn); return () => listeners.settings.delete(fn) },
     onAnnotationEvent(fn) { listeners.annotation.add(fn); return () => listeners.annotation.delete(fn) },
-    onEnginesChange(fn) { listeners.engines.add(fn); return () => listeners.engines.delete(fn) },
     onDiagnostics(fn) { listeners.diagnostics.add(fn); return () => listeners.diagnostics.delete(fn) },
-    onSwitchRequest(fn) { listeners.switchRequest.add(fn); return () => listeners.switchRequest.delete(fn) },
   }
   return bridge
 }
-
-test('install progress transitions from not_installed to installed and supports cancel', async () => {
-  const bridge = createFakeBridge()
-  const store = new BrowserStore(bridge)
-  const stop = store.start()
-  await store.hydrate()
-
-  assert.equal(store.installed, false)
-  assert.equal(store.installing, false)
-
-  await store.installEngine()
-  assert.equal(store.status.state, 'downloading')
-  assert.equal(store.installing, true)
-
-  bridge.emitProgress({ stage: 'downloading', downloadedBytes: 75 * 1024 * 1024, totalBytes: 150 * 1024 * 1024, percent: 50 })
-  assert.equal(store.progress.percent, 50)
-  assert.equal(store.status.state, 'downloading')
-
-  bridge.emitProgress({ stage: 'verifying', downloadedBytes: 150 * 1024 * 1024, totalBytes: 150 * 1024 * 1024, percent: 100 })
-  assert.equal(store.status.state, 'verifying')
-
-  bridge.emitProgress({ stage: 'extracting', downloadedBytes: 150 * 1024 * 1024, totalBytes: 150 * 1024 * 1024, percent: 100 })
-  assert.equal(store.status.state, 'extracting')
-
-  bridge.emitStatus({
-    state: 'installed',
-    installed: true,
-    version: '132.0.0',
-    diskUsage: { engineBytes: 310 * 1024 * 1024, profilesBytes: 12 * 1024 * 1024, totalBytes: 322 * 1024 * 1024 },
-  })
-  assert.equal(store.installed, true)
-  assert.equal(store.installing, false)
-  assert.equal(store.status.version, '132.0.0')
-  stop()
-
-  const bridge2 = createFakeBridge()
-  const store2 = new BrowserStore(bridge2)
-  const stop2 = store2.start()
-  await store2.installEngine()
-  assert.equal(store2.installing, true)
-  bridge2.emitProgress({ stage: 'downloading', downloadedBytes: 10, totalBytes: 100, percent: 10 })
-  assert.equal(store2.progress?.percent, 10)
-  bridge2.emitProgress({ stage: 'not_installed', downloadedBytes: 0, totalBytes: 0, percent: 0 })
-  assert.equal(store2.progress, null)
-  assert.equal(store2.status.state, 'not_installed')
-  assert.equal(store2.status.progress, null)
-  await store2.cancelInstall()
-  assert.equal(store2.installing, false)
-  assert.equal(store2.status.state, 'not_installed')
-  stop2()
-})
-
-test('uninstall clears engine state and tabs while preserving session data unless deleteSessionData is true', async () => {
-  const bridge = createFakeBridge({
-    status: {
-      state: 'installed',
-      installed: true,
-      version: '132.0.0',
-      diskUsage: { engineBytes: 300 * 1024 * 1024, profilesBytes: 24 * 1024 * 1024, totalBytes: 324 * 1024 * 1024 },
-    },
-    tabs: [makeTab('t1')],
-    activeTabId: 't1',
-  })
-  const store = new BrowserStore(bridge)
-  await store.hydrate()
-  assert.equal(store.installed, true)
-  assert.equal(store.tabs.length, 1)
-
-  await store.uninstallEngine({ deleteSessionData: false })
-  assert.equal(store.installed, false)
-  assert.equal(store.tabs.length, 0)
-  assert.equal(store.activeTabId, null)
-  assert.equal(store.status.diskUsage.engineBytes, 0)
-  assert.equal(store.status.diskUsage.profilesBytes, 24 * 1024 * 1024)
-
-  bridge.emitStatus({ state: 'installed', installed: true, version: '132.0.0' })
-  await store.uninstallEngine({ deleteSessionData: true })
-  assert.equal(store.installed, false)
-  assert.equal(store.status.diskUsage.profilesBytes, 0)
-})
 
 test('clearBrowsingData invokes single-session wipe and refreshes disk usage', async () => {
   const bridge = createFakeBridge({
@@ -1702,13 +1454,7 @@ test('keyboard shortcut helper handles browser chords, Escape cancels pin mode, 
   assert.equal(store.findOpen, false)
 })
 
-test('Browser UI components SSR-render cleanly with File-over-App empty state, Trail, Annotations, Ad Blocker, and zero profiles/incognito', async () => {
-  const notInstalled = new BrowserStore(createFakeBridge())
-  const setupHtml = render(BrowserSetup, { props: { store: notInstalled } }).body
-  assert.ok(setupHtml.includes('Download Browser Engine'))
-  assert.ok(setupHtml.includes('SHA-256'))
-  assert.ok(!/[▸▼▶▾]/.test(setupHtml))
-
+test('Browser UI components SSR-render cleanly with File-over-App empty state, Trail, Annotations, Ad Blocker, and zero multi-engine or setup gates', async () => {
   const emptyBridge = createFakeBridge({
     status: { state: 'installed', installed: true, version: '156.0.0' },
   })
@@ -1717,6 +1463,8 @@ test('Browser UI components SSR-render cleanly with File-over-App empty state, T
   const emptyHtml = render(BrowserWorkspace, { props: { store: emptyStore } }).body
   assert.ok(emptyHtml.includes('New browser'))
   assert.ok(emptyHtml.includes('data-browser-empty'))
+  assert.ok(!emptyHtml.includes('Download Browser Engine'))
+  assert.ok(!emptyHtml.includes('SHA-256'))
 
   const sampleFile = makeBrowserFile('doc-1', {
     title: 'Dhivehi Research',
@@ -1831,7 +1579,11 @@ test('Browser UI components SSR-render cleanly with File-over-App empty state, T
   assert.ok(!/[▸▼▶▾]/.test(sidePaneHtml))
 
   const settingsHtml = render(BrowserSettings, { props: { store } }).body
-  assert.ok(settingsHtml.includes('Browser Engine'))
+  assert.ok(!settingsHtml.includes('Browser Engine'))
+  assert.ok(!settingsHtml.includes('Default browser engine'))
+  assert.ok(!settingsHtml.includes('Engine Switching'))
+  assert.ok(!settingsHtml.includes('Uninstall Engine'))
+  assert.ok(!settingsHtml.includes('wails://'))
   assert.ok(settingsHtml.includes('Session &amp; Storage'))
   assert.ok(settingsHtml.includes('Clear browsing data'))
   assert.ok(settingsHtml.includes('Ad Blocker'))
@@ -1841,6 +1593,9 @@ test('Browser UI components SSR-render cleanly with File-over-App empty state, T
   assert.ok(!settingsHtml.includes('Add Profile'))
   assert.ok(!settingsHtml.includes('Incognito'))
   assert.ok(!/[▸▼▶▾]/.test(settingsHtml))
+
+  const toolbarHtml = render(BrowserToolbar, { props: { store, sidebarOpen: false, ontoggle: () => {} } }).body
+  assert.doesNotMatch(toolbarHtml, /Switch browser engine/)
 
   assert.equal(browserApiModule.DEFAULT_BROWSER_SETTINGS.aiAccessEnabled, true)
   assert.equal(browserApiModule.DEFAULT_BROWSER_SETTINGS.searchEngine, 'google')
@@ -2296,24 +2051,6 @@ test('concurrent dock navigation prepares one project file and fails closed on d
   assert.ok(!bridge.calls.some(([name]) => name === 'openTab' || name === 'navigate'))
 })
 
-test('Windows WebView2 can be rechecked without a CEF download or uninstall', async () => {
-  const bridge = createFakeBridge()
-  bridge.getStatus = async () => ({ systemManaged: true, installed: true, version: '152.0.1.2', state: 'installed' })
-  const store = new BrowserStore(bridge)
-  store.status = { ...store.status, systemManaged: true, error: 'Repair Microsoft Edge WebView2 Runtime.' }
-  for (const Component of [BrowserSetup, BrowserSettings]) {
-    const html = render(Component, { props: { store } }).body
-    assert.match(html, /WebView2/)
-    assert.match(html, /Check again/)
-    assert.doesNotMatch(html, /Download Engine|Retry Download|Download Browser Engine|SHA-256|Uninstall Engine/)
-  }
-  await store.refreshStatus()
-  assert.equal(store.installed, true)
-  const html = render(BrowserSettings, { props: { store } }).body
-  assert.match(html, /152\.0\.1\.2/)
-  assert.doesNotMatch(html, /Verify Integrity|Uninstall Engine|Update Engine|SHA-256/)
-})
-
 test('a project switch during file preparation cancels navigation and rejects stale agent events', async () => {
   const bridge = createFakeBridge({ status: { state: 'installed', installed: true } })
   let project = 'proj-1'
@@ -2494,308 +2231,12 @@ test('an overlay never displays a preview from a different tab or a previous URL
   detach()
 })
 
-function makeMacEngines(chromiumInstalled = true, defaultEngine = 'chromium') {
-  return {
-    platform: 'darwin/arm64',
-    defaultEngine,
-    agentSwitchPolicy: 'automatic',
-    engines: [
-      {
-        id: 'chromium',
-        displayName: 'Chromium',
-        installed: chromiumInstalled,
-        ready: chromiumInstalled,
-        systemManaged: false,
-        isDefault: defaultEngine === 'chromium',
-        version: chromiumInstalled ? '134.0.0' : '',
-        state: chromiumInstalled ? 'ready' : 'not_installed',
-        capabilities: {
-          snapshots: 'full', actions: 'full', frameAccess: 'all_frames', annotations: 'full',
-          filtering: 'network_and_cosmetic', blockedCount: true, downloads: 'full', screenshots: 'full',
-          findInPage: 'full', devtools: 'full', mediaCodecs: 'open_codecs', viewportEmulation: 'full',
-        },
-      },
-      {
-        id: 'webkit',
-        displayName: 'WebKit',
-        installed: true,
-        ready: true,
-        systemManaged: true,
-        isDefault: defaultEngine === 'webkit',
-        version: 'macOS',
-        state: 'ready',
-        capabilities: {
-          snapshots: 'dom_js', actions: 'dom_js', frameAccess: 'same_origin', annotations: 'full',
-          filtering: 'content_rules_and_cosmetic', blockedCount: false, downloads: 'full', screenshots: 'viewport',
-          findInPage: 'basic', devtools: 'diagnostics_only', mediaCodecs: 'system_codecs', viewportEmulation: 'bounds_and_ua',
-        },
-      },
-    ],
-    sitePreferences: {},
-  }
-}
-
-test('macOS WebKit is usable without Chromium installed via useWebKitNow and BrowserSetup shows both options', async () => {
-  const bridge = createFakeBridge({
-    status: { state: 'not_installed', installed: false },
-    settings: { defaultEngine: 'chromium', agentEngineSwitchPolicy: 'automatic', siteEnginePreferences: {} },
-    enginesStatus: makeMacEngines(false, 'chromium'),
-    files: [makeBrowserFile('b1', { nodes: [{ id: 'n1', parentId: '', title: 'Home', url: 'https://edzet.com', active: true }] })],
-  })
-  const store = new BrowserStore(bridge)
-  const stop = store.start()
-  await store.hydrate()
-
-  assert.equal(store.engines.length, 2)
-  assert.equal(store.chromiumInstalled, false)
-  assert.equal(store.webkitAvailable, true)
-  assert.equal(store.hasAnyReadyEngine, true)
-  // Default engine is Chromium (not installed) and no tabs open -> setup screen offers both choices.
-  assert.equal(store.installed, false)
-  const setupHtml = render(BrowserSetup, { props: { store } }).body
-  assert.match(setupHtml, /Download Chromium/)
-  assert.match(setupHtml, /Use WebKit now/)
-
-  // Clicking "Use WebKit now" switches defaultEngine to webkit and opens browsing immediately.
-  await store.useWebKitNow()
-  assert.equal(store.defaultEngine, 'webkit')
-  assert.equal(store.installed, true)
-  assert.equal(store.chromiumInstalled, false)
-  assert.equal(store.activeTab?.engine, 'webkit')
-  assert.ok(bridge.calls.some(([name, arg]) => name === 'updateSettings' && arg?.defaultEngine === 'webkit'))
-  assert.ok(bridge.calls.some(([name]) => name === 'openTab'))
-  stop()
-})
-
-test('switchTabEngine preserves tab ID and Trail node without duplicate branching, re-syncs annotations, and handles errors', async () => {
-  const file = makeBrowserFile('video-research', {
-    nodes: [{ id: 'n1', parentId: '', title: 'Vimeo Clip', url: 'https://vimeo.com/123', active: true }],
-    annotations: [{ id: 'a1', node: 'n1', color: 'amber', body: 'Check codec note', pageLevel: true }],
-  })
-  const bridge = createFakeBridge({
-    status: { state: 'installed', installed: true, version: '134.0.0' },
-    settings: { defaultEngine: 'chromium', agentEngineSwitchPolicy: 'automatic', siteEnginePreferences: {} },
-    enginesStatus: makeMacEngines(true, 'chromium'),
-    files: [file],
-    tabs: [makeTab('tab-1', { projectId: 'proj-1', documentId: 'video-research', url: 'https://vimeo.com/123', title: 'Vimeo Clip', engine: 'chromium', active: true })],
-    activeTabId: 'tab-1',
-    switchRedirectUrl: 'https://vimeo.com/123/watch',
-  })
-  const store = new BrowserStore(bridge)
-  const stop = store.start()
-  await store.hydrate()
-  await store.openBrowserFile('video-research')
-
-  assert.equal(store.activeFile.nodes.length, 1)
-  assert.equal(store.activeTab.id, 'tab-1')
-  assert.equal(store.activeTab.engine, 'chromium')
-  bridge.calls.length = 0
-
-  const res = await store.switchTabEngine('tab-1', 'webkit', { remember: true })
-  assert.equal(res?.switched, true)
-  assert.equal(store.activeTab.id, 'tab-1')
-  assert.equal(store.activeTab.engine, 'webkit')
-  // Even with a redirect during switch, Trail updates in place and NEVER forks a duplicate branch.
-  assert.equal(store.activeFile.nodes.length, 1)
-  assert.equal(store.activeFile.nodes[0].id, 'n1')
-  assert.ok(bridge.calls.some(([name, id]) => name === 'syncAnnotations' && id === 'tab-1'))
-  assert.equal(store.siteEnginePreferences['vimeo.com'], 'webkit')
-
-  // Failure during switch keeps the original tab intact and populates engineSwitchError.
-  bridge.switchTabEngine = async () => { throw new Error('WebKit process failed to launch') }
-  const failed = await store.switchTabEngine('tab-1', 'chromium')
-  assert.equal(failed, null)
-  assert.equal(store.activeTab.id, 'tab-1')
-  assert.equal(store.activeTab.engine, 'webkit')
-  assert.match(store.engineSwitchError ?? '', /WebKit process failed/)
-  stop()
-})
-
-test('dirty-form engine switch prompts confirmation and completes on confirmDirtySwitch', async () => {
-  const file = makeBrowserFile('form-doc', {
-    nodes: [{ id: 'n1', parentId: '', title: 'Form Page', url: 'https://forms.example.com', active: true }],
-  })
-  const bridge = createFakeBridge({
-    status: { state: 'installed', installed: true, version: '134.0.0' },
-    settings: { defaultEngine: 'chromium', agentEngineSwitchPolicy: 'automatic', siteEnginePreferences: {} },
-    enginesStatus: makeMacEngines(true, 'chromium'),
-    files: [file],
-    tabs: [makeTab('tab-1', { projectId: 'proj-1', documentId: 'form-doc', url: 'https://forms.example.com', engine: 'chromium', active: true })],
-    activeTabId: 'tab-1',
-    dirtySwitch: true,
-    dirtyFieldCount: 3,
-  })
-  const store = new BrowserStore(bridge)
-  await store.hydrate()
-  await store.openBrowserFile('form-doc')
-  store.toggleToolbarBar('engine')
-
-  const first = await store.switchTabEngine('tab-1', 'webkit', { remember: true })
-  assert.equal(first?.needsConfirmation, true)
-  assert.equal(store.activeTab.engine, 'chromium')
-  assert.deepEqual(store.pendingDirtyConfirm, {
-    tabId: 'tab-1',
-    targetEngine: 'webkit',
-    remember: true,
-    reason: undefined,
-    dirtyFieldCount: 3,
-  })
-
-  const barHtml = render(BrowserEngineBar, { props: { store } }).body
-  assert.match(barHtml, /Unsaved form input \(3 fields\) will be lost on reload\./)
-  assert.match(barHtml, /Switch anyway/)
-  assert.match(barHtml, /Cancel/)
-
-  store.cancelDirtySwitch()
-  assert.equal(store.pendingDirtyConfirm, null)
-
-  await store.switchTabEngine('tab-1', 'webkit', { remember: true })
-  const confirmed = await store.confirmDirtySwitch()
-  assert.equal(confirmed?.switched, true)
-  assert.equal(store.activeTab.engine, 'webkit')
-  assert.equal(store.pendingDirtyConfirm, null)
-  assert.ok(bridge.calls.some(([name, id, eng, opts]) =>
-    name === 'switchTabEngine' && id === 'tab-1' && eng === 'webkit' && opts?.force === true && opts?.remember === true))
-})
-
-test('compatibility suggestion banner, dismiss/remember, site preferences, and BrowserSettings multi-engine vs single-engine SSR', async () => {
-  const suggestion = {
-    host: 'media.example.com',
-    issueKind: 'media_unsupported_codec',
-    reason: 'H.264 video playback failed in Chromium.',
-    currentEngine: 'chromium',
-    suggestedEngine: 'webkit',
-    occurredAt: '2026-12-18T12:00:00Z',
-  }
-  const file = makeBrowserFile('media-doc', {
-    nodes: [{ id: 'n1', parentId: '', title: 'Stream', url: 'https://media.example.com/watch', active: true }],
-  })
-  const bridge = createFakeBridge({
-    status: { state: 'installed', installed: true, version: '134.0.0' },
-    settings: { defaultEngine: 'chromium', agentEngineSwitchPolicy: 'automatic', siteEnginePreferences: { 'vimeo.com': 'webkit' } },
-    enginesStatus: { ...makeMacEngines(true, 'chromium'), sitePreferences: { 'vimeo.com': 'webkit' } },
-    files: [file],
-    tabs: [makeTab('tab-1', { projectId: 'proj-1', documentId: 'media-doc', url: 'https://media.example.com/watch', engine: 'chromium', compatibilitySuggestion: suggestion, active: true })],
-    activeTabId: 'tab-1',
-  })
-  const store = new BrowserStore(bridge)
-  await store.hydrate()
-  await store.openBrowserFile('media-doc')
-
-  const bannerHtml = render(BrowserCompatBanner, { props: { store } }).body
-  assert.match(bannerHtml, /H\.264 video playback failed in Chromium\./)
-  assert.match(bannerHtml, /Switch to WebKit/)
-  assert.match(bannerHtml, /Keep Chromium/)
-  assert.match(bannerHtml, /Remember for .*media\.example\.com/)
-
-  // Dismiss with remember=true clears banner and calls bridge.
-  await store.dismissSuggestion('tab-1', true)
-  assert.equal(store.activeTab.compatibilitySuggestion, null)
-  assert.ok(bridge.calls.some(([name, id, rem]) => name === 'dismissCompatibilitySuggestion' && id === 'tab-1' && rem === true))
-
-  // Site preference CRUD.
-  await store.setSiteEnginePreference('stream.example.org', 'webkit')
-  assert.equal(store.siteEnginePreferences['stream.example.org'], 'webkit')
-  const macSettingsHtml = render(BrowserSettings, { props: { store } }).body
-  assert.match(macSettingsHtml, /Default browser engine/)
-  assert.match(macSettingsHtml, /Engine Switching &amp; Site Choices/)
-  assert.match(macSettingsHtml, /Agent engine switching/)
-  assert.match(macSettingsHtml, /stream\.example\.org/)
-  assert.match(macSettingsHtml, /Clear all/)
-  assert.match(macSettingsHtml, /Built into macOS/)
-
-  await store.setSiteEnginePreference('stream.example.org', '')
-  assert.equal(store.siteEnginePreferences['stream.example.org'], undefined)
-  await store.clearSiteEnginePreferences()
-  assert.deepEqual(store.siteEnginePreferences, {})
-
-  // Single-engine platform (Windows/Linux) hides multi-engine settings & toolbar engine toggle.
-  const singleBridge = createFakeBridge({
-    status: { state: 'installed', installed: true, version: '134.0.0' },
-    enginesStatus: {
-      platform: 'linux/amd64',
-      defaultEngine: 'chromium',
-      agentSwitchPolicy: 'automatic',
-      engines: [makeMacEngines(true, 'chromium').engines[0]],
-      sitePreferences: {},
-    },
-    tabs: [makeTab('tab-1', { active: true })],
-    activeTabId: 'tab-1',
-  })
-  const singleStore = new BrowserStore(singleBridge)
-  await singleStore.hydrate()
-  const singleSettingsHtml = render(BrowserSettings, { props: { store: singleStore } }).body
-  assert.doesNotMatch(singleSettingsHtml, /Default browser engine|Engine Switching|Remembered site choices/)
-  const singleToolbarHtml = render(BrowserToolbar, { props: { store: singleStore, sidebarOpen: false, ontoggle: () => {} } }).body
-  assert.doesNotMatch(singleToolbarHtml, /Switch browser engine/)
-})
-
-test('Ask-first browser:switch_request takes precedence over compatibility suggestion and sends response', async () => {
-  const suggestion = {
-    host: 'media.example.com',
-    issueKind: 'media_unsupported_codec',
-    reason: 'Codec missing.',
-    currentEngine: 'chromium',
-    suggestedEngine: 'webkit',
-    occurredAt: '2026-12-18T12:00:00Z',
-  }
-  const file = makeBrowserFile('ask-doc', {
-    nodes: [{ id: 'n1', parentId: '', title: 'Media', url: 'https://media.example.com', active: true }],
-  })
-  const bridge = createFakeBridge({
-    status: { state: 'installed', installed: true, version: '134.0.0' },
-    enginesStatus: makeMacEngines(true, 'chromium'),
-    files: [file],
-    tabs: [makeTab('tab-1', { projectId: 'proj-1', documentId: 'ask-doc', url: 'https://media.example.com', engine: 'chromium', compatibilitySuggestion: suggestion, active: true })],
-    activeTabId: 'tab-1',
-  })
-  const store = new BrowserStore(bridge)
-  const stop = store.start()
-  await store.hydrate()
-  await store.openBrowserFile('ask-doc')
-
-  bridge.emitSwitchRequest({
-    requestId: 'req-42',
-    tabId: 'tab-1',
-    host: 'media.example.com',
-    currentEngine: 'chromium',
-    targetEngine: 'webkit',
-    reason: 'Play H.264 stream with system codecs.',
-    createdAt: '2026-12-18T12:01:00Z',
-  })
-  assert.equal(store.pendingSwitchRequest?.requestId, 'req-42')
-
-  const approvalHtml = render(BrowserCompatBanner, { props: { store } }).body
-  assert.match(approvalHtml, /data-browser-approval-banner/)
-  assert.match(approvalHtml, /AI wants to switch this tab to WebKit/)
-  assert.match(approvalHtml, /Allow once/)
-  assert.match(approvalHtml, /Always for site/)
-  assert.match(approvalHtml, /Keep Chromium/)
-  assert.doesNotMatch(approvalHtml, /data-browser-compat-banner/)
-
-  await store.respondEngineSwitchRequest('req-42', true, true)
-  assert.equal(store.pendingSwitchRequest, null)
-  assert.ok(bridge.calls.some(([name, id, allow, rem]) =>
-    name === 'respondEngineSwitchRequest' && id === 'req-42' && allow === true && rem === true))
-  stop()
-})
-
-test('presence.follow excludes edzet_browser_engines alongside edzet_browser_status from clearing follow request', () => {
+test('presence.follow excludes edzet_browser_status from clearing follow request', () => {
   const prevReq = presenceStore.request
   try {
     presenceStore.request = { key: 'doc-1', projectId: 'proj-1', documentId: 'doc-1', created: false }
 
-    // edzet_browser_engines has no navigable target: must leave workspace view undisturbed.
-    presenceStore.follow({
-      callId: 'c-engines',
-      toolName: 'edzet_browser_engines',
-      arguments: '{}',
-      status: 'Running',
-      scope: { projectId: 'proj-1', documentId: '' },
-    }, 'proj-1')
-    assert.equal(presenceStore.request?.key, 'doc-1')
-
-    // edzet_browser_status also leaves workspace view undisturbed.
+    // edzet_browser_status has no navigable target: must leave workspace view undisturbed.
     presenceStore.follow({
       callId: 'c-status',
       toolName: 'edzet_browser_status',
@@ -2805,11 +2246,11 @@ test('presence.follow excludes edzet_browser_engines alongside edzet_browser_sta
     }, 'proj-1')
     assert.equal(presenceStore.request?.key, 'doc-1')
 
-    // edzet_browser_switch_engine hands view ownership to browser activation events (clears document follow request).
+    // Navigating tools hand view ownership to browser activation events (clears document follow request).
     presenceStore.follow({
-      callId: 'c-switch',
-      toolName: 'edzet_browser_switch_engine',
-      arguments: '{"engine":"webkit"}',
+      callId: 'c-nav',
+      toolName: 'edzet_browser_navigate',
+      arguments: '{"url":"https://edzet.com"}',
       status: 'Running',
       scope: { projectId: 'proj-1', documentId: '' },
     }, 'proj-1')
@@ -2817,53 +2258,6 @@ test('presence.follow excludes edzet_browser_engines alongside edzet_browser_sta
   } finally {
     presenceStore.request = prevReq
   }
-})
-
-test('wave 3A: switchTabEngine opens engine bar for dirty confirm and errors, including background tabs', async () => {
-  const file = makeBrowserFile('wave3a-doc', {
-    nodes: [
-      { id: 'n1', parentId: '', title: 'Active Page', url: 'https://a.example.com', active: true },
-      { id: 'n2', parentId: '', title: 'Background Form', url: 'https://b.example.com', active: false },
-    ],
-  })
-  const bridge = createFakeBridge({
-    status: { state: 'installed', installed: true, version: '134.0.0' },
-    settings: { defaultEngine: 'chromium', agentEngineSwitchPolicy: 'automatic', siteEnginePreferences: {} },
-    enginesStatus: makeMacEngines(true, 'chromium'),
-    files: [file],
-    tabs: [
-      makeTab('tab-1', { projectId: 'proj-1', documentId: 'wave3a-doc', url: 'https://a.example.com', title: 'Active Page', engine: 'chromium', active: true }),
-      makeTab('tab-2', { projectId: 'proj-1', documentId: 'wave3a-doc', url: 'https://b.example.com', title: 'Background Form', engine: 'chromium', active: false }),
-    ],
-    activeTabId: 'tab-1',
-    dirtySwitch: true,
-    dirtyFieldCount: 2,
-  })
-  const store = new BrowserStore(bridge)
-  await store.hydrate()
-  await store.openBrowserFile('wave3a-doc')
-
-  // Engine bar starts closed; switching a background tab with dirty fields must open it.
-  assert.equal(store.activeToolbarBar, null)
-  const dirtyRes = await store.switchTabEngine('tab-2', 'webkit')
-  assert.equal(dirtyRes?.needsConfirmation, true)
-  assert.equal(store.activeToolbarBar, 'engine')
-  const bgBarHtml = render(BrowserEngineBar, { props: { store } }).body
-  assert.match(bgBarHtml, /data-browser-dirty-confirm/)
-  assert.match(bgBarHtml, /Background Form/)
-  assert.match(bgBarHtml, /Unsaved form input \(2 fields\) will be lost on reload\./)
-
-  // Close engine bar, then trigger a switch error; engine bar must open again.
-  store.closeToolbarBar()
-  assert.equal(store.activeToolbarBar, null)
-  bridge.switchTabEngine = async () => { throw new Error('Engine launch failed') }
-  const errRes = await store.switchTabEngine('tab-1', 'webkit')
-  assert.equal(errRes, null)
-  assert.equal(store.activeToolbarBar, 'engine')
-  assert.match(store.engineSwitchError ?? '', /Engine launch failed/)
-  const errBarHtml = render(BrowserEngineBar, { props: { store } }).body
-  assert.match(errBarHtml, /data-browser-engine-error/)
-  assert.match(errBarHtml, /Engine launch failed/)
 })
 
 test('wave 3A: BrowserAnnotationsPopover places selectable quote and body outside jump button', async () => {

@@ -151,3 +151,65 @@ export interface SaveFileDialogParams {
   canCreateDirectories?: boolean;
   filters?: FileFilterParam[];
 }
+
+export type RecorderMediaStatus = 'granted' | 'denied' | 'not_determined' | 'unknown';
+
+export interface RecorderPermissionResponse {
+  screen: RecorderMediaStatus;
+  microphone: RecorderMediaStatus;
+  platform: NodeJS.Platform | string;
+  needsRelaunch?: boolean;
+  hint?: string;
+}
+
+export interface RecorderRequestPermissionsParams {
+  screen?: boolean;
+  microphone?: boolean;
+}
+
+export interface RecorderOpenSettingsParams {
+  pane?: 'screen' | 'microphone';
+}
+
+export interface RecorderTargetWindowResponse {
+  windowId: number;
+  pid: number;
+  scaleFactor: number;
+}
+
+export type RecorderTrayStatus = 'idle' | 'recording' | 'paused' | 'processing' | 'finalizing';
+
+export interface RecorderTrayUpdateParams {
+  status?: RecorderTrayStatus | string;
+  state?: RecorderTrayStatus | string;
+  elapsedMs?: number;
+  markerCount?: number;
+}
+
+export type RecorderTrayAction = 'pause' | 'resume' | 'marker' | 'stop' | 'cancel';
+
+export interface ShellCdpReadyParams {
+  port: number;
+  cdpBaseUrl: string;
+}
+
+export interface PrintHtmlParams {
+  html?: string;
+}
+
+export interface PrintHtmlResult {
+  ok: boolean;
+  canceled?: boolean;
+  headless?: boolean;
+}
+
+export interface DefaultBrowserStatusResponse {
+  isDefault: boolean;
+  supported: boolean;
+  platform: NodeJS.Platform | string;
+}
+
+export interface SetAsDefaultBrowserResponse {
+  isDefault: boolean;
+  openedSettings: boolean;
+}

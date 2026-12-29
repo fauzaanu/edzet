@@ -375,17 +375,24 @@ func (m *Manager) cookieHeaderForURL(ctx context.Context, tabID, targetURL strin
 	if tabID == "" {
 		return ""
 	}
-	route, err := m.resolveTabRoute(tabID)
-	if err != nil || route.backend == nil || !m.isEngineReady(route.engine) {
+	m.mu.RLock()
+	_, exists := m.tabs[tabID]
+	be := m.backend
+	ready := m.backendReady
+	m.mu.RUnlock()
+	if !exists || be == nil || !ready {
 		return ""
 	}
 	cookieCtx, cancel := context.WithTimeout(ctx, cookieFetchTimeout)
 	defer cancel()
 
-	var cookies []Cookie
+	var (
+		cookies []Cookie
+		err     error
+	)
 	if cdp, endpoint, _ := m.resolveTabCDP(cookieCtx, tabID); cdp != nil && endpoint != "" {
 		cookies, err = cdp.GetCookies(cookieCtx, endpoint, tabID, targetURL)
-	} else if cb, ok := route.backend.(CookieBackend); ok {
+	} else if cb, ok := be.(CookieBackend); ok {
 		cookies, err = cb.GetCookies(cookieCtx, tabID, targetURL)
 	} else {
 		return ""

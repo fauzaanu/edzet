@@ -77,6 +77,21 @@ type SaveFileDialogOptions struct {
 	CanCreateDirectories bool         `json:"canCreateDirectories,omitempty"`
 }
 
+// DefaultBrowserStatus reports whether Edzet Electron is currently registered
+// as the operating system's default web browser.
+type DefaultBrowserStatus struct {
+	IsDefault bool   `json:"isDefault"`
+	Supported bool   `json:"supported"`
+	Platform  string `json:"platform"`
+}
+
+// SetDefaultBrowserResult reports the outcome of asking the OS to set Edzet
+// Electron as the default web browser.
+type SetDefaultBrowserResult struct {
+	IsDefault      bool `json:"isDefault"`
+	OpenedSettings bool `json:"openedSettings"`
+}
+
 type shellMessage struct {
 	ID     string          `json:"id,omitempty"`
 	Method string          `json:"method,omitempty"`
@@ -606,6 +621,31 @@ func (b *ShellBridge) SaveFileDialog(ctx context.Context, opts SaveFileDialogOpt
 // OpenExternal opens targetURL in the user's default OS browser via Electron shell.
 func (b *ShellBridge) OpenExternal(ctx context.Context, targetURL string) error {
 	return b.Call(ctx, "shell.openExternal", map[string]string{"url": targetURL}, nil)
+}
+
+// GetDefaultBrowserStatus asks Electron whether Edzet is currently registered
+// as the OS default browser for http and https URLs.
+func (b *ShellBridge) GetDefaultBrowserStatus(ctx context.Context) (DefaultBrowserStatus, error) {
+	var res DefaultBrowserStatus
+	if err := b.Call(ctx, "shell.getDefaultBrowserStatus", nil, &res); err != nil {
+		return DefaultBrowserStatus{}, err
+	}
+	return res, nil
+}
+
+// SetAsDefaultBrowser asks Electron to register Edzet as the OS default browser.
+func (b *ShellBridge) SetAsDefaultBrowser(ctx context.Context) (SetDefaultBrowserResult, error) {
+	var res SetDefaultBrowserResult
+	if err := b.Call(ctx, "shell.setAsDefaultBrowser", nil, &res); err != nil {
+		return SetDefaultBrowserResult{}, err
+	}
+	return res, nil
+}
+
+// PrintHTML asks Electron to render html in a hidden print host and show the
+// native print dialog.
+func (b *ShellBridge) PrintHTML(ctx context.Context, html string) error {
+	return b.Call(ctx, "print.html", map[string]string{"html": html}, nil)
 }
 
 // ShowWindow raises and focuses the main Electron window.

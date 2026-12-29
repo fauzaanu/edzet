@@ -8,9 +8,11 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -30,6 +32,7 @@ import (
 	"edzet/internal/mcp"
 	"edzet/internal/model"
 	"edzet/internal/plugins"
+	"edzet/internal/recorder"
 	"edzet/internal/remote"
 	"edzet/internal/skills"
 	"edzet/internal/store"
@@ -97,26 +100,122 @@ func makeFileFilters(name, pattern string) []rpc.FileFilter {
 	return []rpc.FileFilter{{Name: name, Extensions: exts}}
 }
 
-func electronInstallerOptions(goos, goarch string) *browser.InstallerOptions {
-	if goos == "" {
-		goos = runtime.GOOS
+func parseValidPort(raw string) (int, bool) {
+	port, err := strconv.Atoi(strings.TrimSpace(raw))
+	if err != nil || port < 1 || port > 65535 {
+		return 0, false
 	}
-	if goarch == "" {
-		goarch = runtime.GOARCH
+	return port, true
+}
+
+func extractCDPBlockURLs(params json.RawMessage) []string {
+	var payload struct {
+		Port       int    `json:"port"`
+		CDPBaseURL string `json:"cdpBaseUrl"`
 	}
-	return &browser.InstallerOptions{
-		GOOS:   goos,
-		GOARCH: goarch,
-		Manifest: &browser.RuntimeManifest{
-			Platform:        goos + "/" + goarch,
-			SystemManaged:   true,
-			BinaryRelPath:   "electron",
-			ChromiumVersion: "electron",
-		},
-		SystemVersion: func() (string, error) {
-			return "electron", nil
-		},
+	if err := json.Unmarshal(params, &payload); err != nil {
+		return nil
 	}
+	seen := map[int]struct{}{}
+	var urls []string
+	addPort := func(port int) {
+		if port < 1 || port > 65535 {
+			return
+		}
+		if _, ok := seen[port]; ok {
+			return
+		}
+		seen[port] = struct{}{}
+		urls = append(urls, fmt.Sprintf("http://127.0.0.1:%d", port))
+	}
+	addPort(payload.Port)
+	if raw := strings.TrimSpace(payload.CDPBaseURL); raw != "" {
+		if parsed, err := url.Parse(raw); err == nil {
+			if port, ok := parseValidPort(parsed.Port()); ok {
+				addPort(port)
+			}
+		}
+	}
+	return urls
+}
+
+func blockCDPLoopbackURL(cdpURL string, netProxy *plugins.NetProxy, browserMgr *browser.Manager) {
+	if netProxy != nil {
+		netProxy.BlockLoopbackURL(cdpURL)
+	}
+	if browserMgr != nil {
+		if err := browserMgr.BlockLoopbackURL(cdpURL); err != nil {
+			slog.Warn("could not block CDP loopback origin in browser URL policy", "error", err)
+		}
+	}
+}
+
+func wireCDPPortBlocking(shell *rpc.ShellBridge, netProxy *plugins.NetProxy, browserMgr *browser.Manager) {
+	if port, ok := parseValidPort(os.Getenv("EDZET_CDP_PORT")); ok {
+		blockCDPLoopbackURL(fmt.Sprintf("http://127.0.0.1:%d", port), netProxy, browserMgr)
+	}
+	if shell == nil {
+		return
+	}
+	shell.HandleNotification("shell.cdpReady", func(params json.RawMessage) {
+		for _, cdpURL := range extractCDPBlockURLs(params) {
+			blockCDPLoopbackURL(cdpURL, netProxy, browserMgr)
+		}
+	})
+}
+
+func parseExternalHTTPURL(raw string) (string, bool) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", false
+	}
+	parsed, err := url.Parse(trimmed)
+	if err != nil {
+		return "", false
+	}
+	scheme := strings.ToLower(parsed.Scheme)
+	if (scheme != "http" && scheme != "https") || parsed.Host == "" {
+		return "", false
+	}
+	return parsed.String(), true
+}
+
+func wireOpenHTTPURLHandler(shell *rpc.ShellBridge, events *rpc.EventHub, browserMgr *browser.Manager) {
+	if shell == nil {
+		return
+	}
+	shell.HandleNotification("app.openHttpUrl", func(params json.RawMessage) {
+		var payload struct {
+			URL string `json:"url"`
+		}
+		if err := json.Unmarshal(params, &payload); err != nil {
+			return
+		}
+		targetURL, ok := parseExternalHTTPURL(payload.URL)
+		if !ok {
+			slog.Warn("rejected non-http(s) URL from app.openHttpUrl", "url", payload.URL)
+			return
+		}
+		if browserMgr == nil {
+			return
+		}
+		go func(rawURL string) {
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+			tab, err := browserMgr.OpenTab(ctx, browser.OpenTabOptions{URL: rawURL})
+			if err != nil {
+				slog.Warn("could not open external HTTP URL in Edzet Browser", "error", err)
+				return
+			}
+			if events != nil {
+				events.Emit(desktop.BrowserFocusWorkspaceEvent, map[string]any{
+					"tabId": tab.ID,
+					"url":   tab.URL,
+				})
+			}
+			_ = shell.ShowWindow(ctx)
+		}(targetURL)
+	})
 }
 
 func runDesktop() error {
@@ -173,6 +272,7 @@ func runDesktop() error {
 	var phone *remote.Manager
 	var browserManager *browser.Manager
 	var browserService *desktop.BrowserService
+	var recorderManager *recorder.Manager
 
 	showWindowIfMac := func(ctx context.Context) {
 		if runtime.GOOS == "darwin" && !headlessRequested && ctx.Err() == nil && shellBridge.Connected() {
@@ -188,6 +288,14 @@ func runDesktop() error {
 				phone.FolderOpened(context.Background())
 			}
 			phone.NotifyWorkspaceChanged(event)
+		}
+		if recorderManager != nil && recorderManager.IsRecording() {
+			recorderManager.RecordGoMarker(recorder.MarkerInput{
+				Src:   "go",
+				Type:  "view_switch",
+				Zone:  "workspace",
+				Label: event.Operation,
+			})
 		}
 		events.Emit(app.WorkspaceChanged, event)
 	}))
@@ -217,13 +325,21 @@ func runDesktop() error {
 	exports := app.NewExports(domain, dir)
 	// Registry changes made over MCP reach the open renderer through this event.
 	browserPluginSyncCh := make(chan struct{}, 1)
-	pluginManager := plugins.NewManager(dir, func(event plugins.ChangedEvent) {
+	recorderPluginSyncCh := make(chan struct{}, 1)
+	var pluginManager *plugins.Manager
+	pluginManager = plugins.NewManager(dir, func(event plugins.ChangedEvent) {
 		events.Emit(plugins.Changed, event)
 		// Plugins ship skills, so any registry change can change the catalog.
 		events.Emit(skills.Changed, skills.ChangedEvent{Operation: "plugins"})
 		if event.PluginID == "" || event.PluginID == plugins.Browser {
 			select {
 			case browserPluginSyncCh <- struct{}{}:
+			default:
+			}
+		}
+		if event.PluginID == "" || event.PluginID == plugins.Recorder {
+			select {
+			case recorderPluginSyncCh <- struct{}{}:
 			default:
 			}
 		}
@@ -274,6 +390,19 @@ func runDesktop() error {
 		if phone != nil {
 			phone.NotifyFollow(event)
 		}
+		if recorderManager != nil && recorderManager.IsRecording() {
+			markerType := "tool_start"
+			if event.Status == "Done" || event.Status == "Failed" {
+				markerType = "tool_end"
+			}
+			recorderManager.RecordGoMarker(recorder.MarkerInput{
+				Src:   "go",
+				Type:  markerType,
+				Zone:  "workspace",
+				RunID: event.RunID,
+				Tool:  event.ToolName,
+			})
+		}
 		events.Emit(mcp.FollowEvent, event)
 	})
 	// A plugin's outbound requests can never reach Edzet's own MCP server.
@@ -283,6 +412,7 @@ func runDesktop() error {
 		if phone != nil {
 			phone.NotifyRunEvent(event)
 		}
+		desktop.TapRecorderAIRunMarker(recorderManager, event)
 		events.Emit(ai.RunEvent, event)
 	}, workspace)
 	// Plugin AI providers run in the renderer. Go keeps the run, its tool grant
@@ -416,27 +546,24 @@ func runDesktop() error {
 	browserSyncCtx, stopBrowserSync := context.WithCancel(context.Background())
 	browserSyncDone := make(chan struct{})
 	electronBackend := electron.NewBackend(server.Shell())
-	backends := []browser.EngineRegistration{
-		{
-			ID:      browser.EngineChromium,
-			Backend: electronBackend,
-			CDP:     electronBackend.CDPProvider(),
-		},
-	}
 	if bm, bmErr := browser.NewManager(browser.ManagerOptions{
-		ResolveFile:      domain.ResolveBrowserFile,
-		AppDataDir:       dir,
-		InstallerOptions: electronInstallerOptions(runtime.GOOS, runtime.GOARCH),
-		Backends:         backends,
+		ResolveFile: domain.ResolveBrowserFile,
+		AppDataDir:  dir,
+		Backend:     electronBackend,
+		CDP:         electronBackend.CDPProvider(),
 		OnChanged: func(event browser.ChangedEvent) {
+			if recorderManager != nil && recorderManager.IsRecording() {
+				recorderManager.RecordGoMarker(recorder.MarkerInput{
+					Src:   "go",
+					Type:  "view_switch",
+					Zone:  "workspace",
+					Label: "browser:" + event.Operation,
+				})
+			}
 			server.Events().Emit(browser.ChangedEventName, event)
 			desktop.EmitBrowserChangedEvents(browserService, event, func(name string, payload any) {
 				server.Events().Emit(name, payload)
 			})
-		},
-		OnEngineProgress: func(progress browser.EngineProgress) {
-			server.Events().Emit(browser.EngineProgressEventName, progress)
-			server.Events().Emit(desktop.BrowserProgressEvent, desktop.MapBrowserEngineProgress(progress))
 		},
 		OnFindResult: func(tabID string, result browser.FindResult) {
 			server.Events().Emit(desktop.BrowserFindResultEvent, desktop.BrowserFindResult{
@@ -493,11 +620,62 @@ func runDesktop() error {
 		}(bm)
 	}
 
+	// Block Electron's Chromium DevTools Protocol loopback port in both the
+	// plugin network proxy and the embedded browser URL policy (at startup via
+	// EDZET_CDP_PORT and dynamically when Electron reports shell.cdpReady).
+	wireCDPPortBlocking(server.Shell(), pluginManager.Net(), browserManager)
+
 	browserService = desktop.NewBrowserService(coreGate, browserManager)
 	desktop.AttachBrowserWorkspace(browserService, domain)
 	desktop.AttachBrowserEventEmitter(browserService, func(name string, payload any) {
 		server.Events().Emit(name, payload)
 	})
+	desktop.AttachBrowserDefaultHandler(browserService, func(ctx context.Context) (desktop.DefaultBrowserStatus, error) {
+		st, err := server.Shell().GetDefaultBrowserStatus(ctx)
+		if err != nil {
+			return desktop.DefaultBrowserStatus{}, err
+		}
+		return desktop.DefaultBrowserStatus{
+			IsDefault: st.IsDefault,
+			Supported: st.Supported,
+			Platform:  st.Platform,
+		}, nil
+	}, func(ctx context.Context) (desktop.SetDefaultBrowserResult, error) {
+		res, err := server.Shell().SetAsDefaultBrowser(ctx)
+		if err != nil {
+			return desktop.SetDefaultBrowserResult{}, err
+		}
+		return desktop.SetDefaultBrowserResult{
+			IsDefault:      res.IsDefault,
+			OpenedSettings: res.OpenedSettings,
+		}, nil
+	})
+
+	recorderManager = recorder.NewManager(dir, nil, func(name string, payload any) {
+		if name == recorder.EventState {
+			if st, ok := payload.(recorder.RecorderState); ok {
+				desktop.SyncRecorderTray(server.Shell(), st)
+			}
+		}
+		server.Events().Emit(name, payload)
+	})
+	if recorderManager.Capabilities().Supported {
+		if err := recorderManager.StartMediaServer(); err != nil {
+			slog.Warn("recorder preview media server could not start", "error", err)
+		} else if mediaURL := recorderManager.MediaBaseURL(); mediaURL != "" {
+			pluginManager.Net().BlockLoopbackURL(mediaURL)
+			if browserManager != nil {
+				if err := browserManager.BlockLoopbackURL(mediaURL); err != nil {
+					slog.Warn("could not block recorder media origin in browser URL policy", "error", err)
+				}
+			}
+		}
+	}
+	loopback.SetRecorder(recorderManager)
+
+	recorderSyncCtx, stopRecorderSync := context.WithCancel(context.Background())
+	recorderSyncDone := make(chan struct{})
+	go syncRecorderPluginLifecycle(recorderSyncCtx, recorderPluginSyncCh, pluginManager, recorderManager, server.Shell(), recorderSyncDone)
 
 	watchCtx, stopWatching := context.WithCancel(context.Background())
 	watchDone := make(chan struct{})
@@ -517,11 +695,17 @@ func runDesktop() error {
 		updates.Close()
 		stopBrowserSync()
 		<-browserSyncDone
+		stopRecorderSync()
+		<-recorderSyncDone
 		stopWatching()
 		<-watchDone
 		schedules.Wait()
 		if browserManager != nil {
 			_ = browserManager.Close()
+		}
+		if recorderManager != nil {
+			_ = recorderManager.Close()
+			desktop.SyncRecorderTray(server.Shell(), recorder.RecorderState{State: recorder.StateIdle})
 		}
 		benchManager.Close()
 		_ = dhivehiMgr.Close()
@@ -579,8 +763,12 @@ func runDesktop() error {
 	desktop.AttachExportMailMerge(exportService, chooseDir, openDataFile, func(progress desktop.MailMergeProgress) {
 		server.Events().Emit(desktop.MailMergeProgressEvent, progress)
 	})
+	desktop.AttachExportPrinter(exportService, server.Shell().PrintHTML)
 	presentationService := desktop.NewPresentationService(coreGate, exports, saveExport, exportService)
 	desktop.AttachPresentationDeps(presentationService, domain, pluginManager)
+	desktop.AttachPresentationPrinter(presentationService, server.Shell().PrintHTML)
+	recorderService := desktop.NewRecorderService(coreGate, recorderManager, pluginManager, saveExport, nil)
+	desktop.AttachRecorderShell(recorderService, server.Shell())
 	workspaceService := desktop.NewWorkspaceService(coreGate, domain, appearance, func() (string, error) {
 		return openSingle(rpc.OpenFileDialogOptions{
 			CanChooseFiles:       false,
@@ -665,6 +853,7 @@ func runDesktop() error {
 		exportService,
 		presentationService,
 		browserService,
+		recorderService,
 	}
 	for _, svc := range services {
 		if err := server.RegisterService(svc); err != nil {
@@ -686,6 +875,9 @@ func runDesktop() error {
 		}
 	})
 
+	// http:// and https:// links when Edzet Electron is the OS default browser.
+	wireOpenHTTPURLHandler(server.Shell(), server.Events(), browserManager)
+
 	server.Shell().HandleRequest("window.closing", func(_ context.Context, _ json.RawMessage) (any, error) {
 		if runtime.GOOS == "darwin" {
 			switch phone.Status().State {
@@ -698,7 +890,12 @@ func runDesktop() error {
 				return map[string]bool{"allow": false}, nil
 			}
 		}
-		return map[string]bool{"allow": canClose(false)}, nil
+		allow := canClose(false)
+		if allow && recorderManager != nil && recorderManager.IsRecording() {
+			_ = recorderManager.CancelRecording()
+			desktop.SyncRecorderTray(server.Shell(), recorder.RecorderState{State: recorder.StateIdle})
+		}
+		return map[string]bool{"allow": allow}, nil
 	})
 
 	server.Shell().HandleRequest("app.beforeQuit", func(_ context.Context, _ json.RawMessage) (any, error) {
@@ -759,4 +956,36 @@ func runDesktop() error {
 	defer cancelShutdown()
 	_ = server.Shutdown(shutdownCtx)
 	return nil
+}
+
+// syncRecorderPluginLifecycle reacts asynchronously to plugin registry changes
+// so the pluginManager onChange callback never re-enters pluginManager.mu.
+func syncRecorderPluginLifecycle(
+	ctx context.Context,
+	syncCh <-chan struct{},
+	pluginManager *plugins.Manager,
+	recorderManager *recorder.Manager,
+	shell *rpc.ShellBridge,
+	done chan<- struct{},
+) {
+	defer close(done)
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-syncCh:
+			if pluginManager == nil || pluginManager.RecorderEnabled() {
+				continue
+			}
+			if recorderManager != nil {
+				if recorderManager.IsRecording() {
+					_ = recorderManager.CancelRecording()
+				}
+				recorderManager.CancelAllExports()
+			}
+			if shell != nil {
+				desktop.SyncRecorderTray(shell, recorder.RecorderState{State: recorder.StateIdle})
+			}
+		}
+	}
 }

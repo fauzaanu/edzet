@@ -86,7 +86,7 @@ func (m *Manager) remoteTab(ctx context.Context, documentID string) (TabState, e
 	defer m.mu.RUnlock()
 	tab := m.tabs[id]
 	if ctx.Err() != nil || !m.pluginEnabled || m.closed || m.viewportHidden || m.activeTabID != id ||
-		tab == nil || !m.backendReady[tab.Engine] || !tab.Visible || !tab.Active || tab.DocumentID != documentID || tab.Dialog != nil {
+		tab == nil || !m.backendReady || !tab.Visible || !tab.Active || tab.DocumentID != documentID || tab.Dialog != nil {
 		return TabState{}, errRemotePage
 	}
 	return m.copyTabLocked(tab), nil
@@ -108,8 +108,10 @@ func (m *Manager) RemoteFrameWithOptions(ctx context.Context, documentID string,
 	if err != nil {
 		return RemoteViewport{}, err
 	}
-	route, err := m.resolveTabRoute(tab.ID)
-	if err != nil || route.backend == nil {
+	m.mu.RLock()
+	be := m.backend
+	m.mu.RUnlock()
+	if be == nil {
 		return RemoteViewport{}, errRemotePage
 	}
 	var (
@@ -117,9 +119,9 @@ func (m *Manager) RemoteFrameWithOptions(ctx context.Context, documentID string,
 		format     string
 		cssW, cssH float64
 	)
-	if v2, ok := route.backend.(remoteSurfaceV2); ok {
+	if v2, ok := be.(remoteSurfaceV2); ok {
 		data, format, cssW, cssH, err = v2.CapturePageOptions(ctx, tab.ID, opts)
-	} else if surface, ok := route.backend.(remoteSurface); ok {
+	} else if surface, ok := be.(remoteSurface); ok {
 		format = "jpeg"
 		data, err = surface.CapturePage(ctx, tab.ID)
 	} else {
@@ -212,11 +214,13 @@ func (m *Manager) RemoteInput(ctx context.Context, documentID string, expected T
 	case "reload":
 		err = m.Reload(ctx, expected.ID, false)
 	case "click", "scroll":
-		route, rErr := m.resolveTabRoute(expected.ID)
-		if rErr != nil || route.backend == nil {
+		m.mu.RLock()
+		be := m.backend
+		m.mu.RUnlock()
+		if be == nil {
 			return errRemotePage
 		}
-		surface, ok := route.backend.(remoteSurface)
+		surface, ok := be.(remoteSurface)
 		if !ok || !(x >= 0 && x <= 1 && y >= 0 && y <= 1 && math.Abs(dx) <= 4096 && math.Abs(dy) <= 4096) {
 			return errRemotePage
 		}
@@ -237,11 +241,13 @@ func (m *Manager) RemoteViewportSet(ctx context.Context, documentID string, expe
 	if !m.remoteCurrent(ctx, documentID, expected) {
 		return errRemotePage
 	}
-	route, err := m.resolveTabRoute(expected.ID)
-	if err != nil || route.backend == nil {
+	m.mu.RLock()
+	be := m.backend
+	m.mu.RUnlock()
+	if be == nil {
 		return errRemotePage
 	}
-	v2, ok := route.backend.(remoteSurfaceV2)
+	v2, ok := be.(remoteSurfaceV2)
 	if !ok {
 		return errRemotePage
 	}
@@ -254,11 +260,13 @@ func (m *Manager) RemoteViewportClear(ctx context.Context, tabID string) error {
 	if m == nil || tabID == "" {
 		return nil
 	}
-	route, err := m.resolveTabRoute(tabID)
-	if err != nil || route.backend == nil {
+	m.mu.RLock()
+	be := m.backend
+	m.mu.RUnlock()
+	if be == nil {
 		return nil
 	}
-	v2, ok := route.backend.(remoteSurfaceV2)
+	v2, ok := be.(remoteSurfaceV2)
 	if !ok {
 		return nil
 	}
@@ -287,11 +295,13 @@ func (m *Manager) RemoteKeyInput(ctx context.Context, documentID string, expecte
 	if key != "" && !allowedRemoteKeys[key] {
 		return errRemotePage
 	}
-	route, err := m.resolveTabRoute(expected.ID)
-	if err != nil || route.backend == nil {
+	m.mu.RLock()
+	be := m.backend
+	m.mu.RUnlock()
+	if be == nil {
 		return errRemotePage
 	}
-	v2, ok := route.backend.(remoteSurfaceV2)
+	v2, ok := be.(remoteSurfaceV2)
 	if !ok {
 		return errRemotePage
 	}

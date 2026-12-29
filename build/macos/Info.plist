@@ -39,6 +39,17 @@
       <key>CFBundleURLSchemes</key>
       <array><string>edzet-electron</string></array>
     </dict>
+    <dict>
+      <key>CFBundleURLName</key>
+      <string>com.edzet.electron.http</string>
+      <key>CFBundleTypeRole</key>
+      <string>Viewer</string>
+      <key>CFBundleURLSchemes</key>
+      <array>
+        <string>http</string>
+        <string>https</string>
+      </array>
+    </dict>
   </array>
   <key>UTImportedTypeDeclarations</key>
   <array>
@@ -117,6 +128,8 @@
   <string>Edzet Electron connects to your phone on this network when you choose Connect phone.</string>
   <key>NSMicrophoneUsageDescription</key>
   <string>Edzet Electron plugins use the microphone for voice input and audio recording when you start recording.</string>
+  <key>NSScreenCaptureUsageDescription</key>
+  <string>Edzet Electron Screen Recorder captures the Edzet window and optional audio when you start a recording.</string>
   <key>NSCameraUsageDescription</key>
   <string>Edzet Electron plugins use the camera when you capture photos or video.</string>
 </dict>
