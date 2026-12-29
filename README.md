@@ -38,6 +38,19 @@ Extend Edzet with custom vault file formats, full-canvas editors, isolated per-p
 
 [Plugin guide](https://edzet.com/plugins.html) · [API & permissions](docs/PLUGINS.md) · [Security & trust](docs/PLUGIN_SECURITY.md)
 
+## <img src="build/icons/edzet-electron-1024.png" width="24" alt="" align="absmiddle"> Edzet Electron (Experimental)
+
+An ongoing Wails-free Electron edition is being built on the [`electron-experiment`](https://github.com/fauzaanu/edzet/tree/electron-experiment) branch (tracked in [#171](https://github.com/fauzaanu/edzet/issues/171)).
+
+- **Single unified Chromium runtime:** Electron 45 (Chromium 156) shell + Go `edzet-core` RPC daemon with native `WebContentsView` browser tabs (no separate CEF runtime download, no multi-engine switching) and OS default browser support.
+- **Side-by-side install:** Builds as `release/Edzet Electron.app` with the blue gradient icon, its own bundle identifier (`com.edzet.electron`), and isolated app data (`~/Library/Application Support/Edzet Electron/`), so developers can run both `Edzet.app` and `Edzet Electron.app` simultaneously on the same machine.
+
+```sh
+git fetch origin electron-experiment
+git checkout electron-experiment
+make build
+```
+
 ## Get started
 
 [Download Edzet](https://edzet.com/#download) for macOS 15+ (Apple Silicon), Windows 10 or 11 (WebView2) or Linux (GTK 3 and WebKit2GTK 4.1). Windows and Linux builds support x64 and ARM64. **Keep backups of important files.**
