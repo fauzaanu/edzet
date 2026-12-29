@@ -1,4 +1,4 @@
-import { Events } from '@wailsio/runtime'
+import { Events } from './core/runtime'
 import { LEVEL_EFFORT, parseVariantId, resolveRawModelId } from './ai/modelPicker'
 import { assistant } from './stores/assistant.svelte'
 import { modelPicker } from './stores/modelPicker.svelte'

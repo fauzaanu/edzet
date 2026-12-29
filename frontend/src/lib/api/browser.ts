@@ -1,4 +1,4 @@
-import { Events } from '@wailsio/runtime'
+import { Events } from '../core/runtime'
 import type { OverlayAnnotation } from '../../../bindings/edzet/internal/browser/annotations/models'
 import type {
   Annotation as WireAnnotation,

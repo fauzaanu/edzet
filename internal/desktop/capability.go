@@ -17,8 +17,13 @@ const (
 	// CoreBootstrapPath hands the core capability to Edzet's own frontend, once
 	// per native window.
 	CoreBootstrapPath = "/edzet-internal/core-bootstrap"
-	// CoreCapabilityHeader carries the capability on every Wails runtime call.
+	// CoreCapabilityHeader carries the capability on every core RPC/runtime call.
 	CoreCapabilityHeader = "X-Edzet-Core-Cap"
+	// CoreRPCCallPath is the HTTP RPC endpoint gated by the core capability header.
+	CoreRPCCallPath = "/edzet-rpc/call"
+	// CoreRPCEventsPath is the WebSocket event stream authenticated via its first
+	// WebSocket auth frame using VerifyToken (never via URL query parameters).
+	CoreRPCEventsPath = "/edzet-rpc/events"
 
 	internalPrefix   = "/edzet-internal/"
 	wailsRuntimePath = "/wails/runtime"
@@ -78,6 +83,16 @@ func (g *CoreGate) redeem() bool {
 	}
 }
 
+// VerifyToken reports whether presented matches this process's core capability
+// token using a constant-time comparison. Used by the RPC event hub to verify
+// the first WebSocket auth frame without exposing tokenHex directly.
+func (g *CoreGate) VerifyToken(presented string) bool {
+	if g == nil || g.tokenHex == "" {
+		return false
+	}
+	return subtle.ConstantTimeCompare([]byte(presented), []byte(g.tokenHex)) == 1
+}
+
 func refuse(rw http.ResponseWriter, status int, message string) {
 	rw.Header().Set("Content-Type", "application/json")
 	rw.Header().Set("Cache-Control", "no-store")
@@ -109,15 +124,18 @@ func (g *CoreGate) Middleware(next http.Handler) http.Handler {
 		case clean+"/" == internalPrefix || len(clean) > len(internalPrefix) && clean[:len(internalPrefix)] == internalPrefix:
 			http.NotFound(rw, r)
 		case clean == "/wails/runtime.js" || clean == "/wails/transport.js":
-			// Edzet bundles the Wails runtime. Nothing else may load it.
+			// Edzet bundles the runtime transport. Nothing else may load it.
 			http.NotFound(rw, r)
-		case clean == wailsRuntimePath:
-			presented := r.Header.Get(CoreCapabilityHeader)
-			if subtle.ConstantTimeCompare([]byte(presented), []byte(g.tokenHex)) != 1 {
+		case clean == wailsRuntimePath || clean == CoreRPCCallPath:
+			if !g.VerifyToken(r.Header.Get(CoreCapabilityHeader)) {
 				refuse(rw, http.StatusForbidden, "this call needs the Edzet core capability")
 				return
 			}
 			next.ServeHTTP(rw, r.WithContext(context.WithValue(r.Context(), coreVerifiedKey{}, g)))
+		case clean == CoreRPCEventsPath:
+			// Authenticates via its first WebSocket auth frame using VerifyToken,
+			// never via URL query params, and never receives coreVerifiedKey{}.
+			next.ServeHTTP(rw, r)
 		default:
 			next.ServeHTTP(rw, r)
 		}

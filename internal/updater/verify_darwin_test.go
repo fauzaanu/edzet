@@ -12,7 +12,7 @@ import (
 // the production checks, and stops verifying once altered.
 func TestRealBundleRoundTrip(t *testing.T) {
 	dir := t.TempDir()
-	app := filepath.Join(dir, "src", "Edzet.app")
+	app := filepath.Join(dir, "src", "Edzet Electron.app")
 	if err := os.MkdirAll(filepath.Join(app, "Contents", "MacOS"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -28,7 +28,7 @@ func TestRealBundleRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for path, data := range map[string][]byte{"Contents/MacOS/edzet": program, "Contents/Info.plist": info} {
+	for path, data := range map[string][]byte{"Contents/MacOS/Edzet Electron": program, "Contents/Info.plist": info} {
 		if err := os.WriteFile(filepath.Join(app, path), data, 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -48,7 +48,7 @@ func TestRealBundleRoundTrip(t *testing.T) {
 	if err != nil || values["CFBundleIdentifier"] != bundleID {
 		t.Fatal(values, err)
 	}
-	staged := filepath.Join(out, "Edzet.app")
+	staged := filepath.Join(out, "Edzet Electron.app")
 	if err := u.checkBundle(t.Context(), staged, values["CFBundleShortVersionString"]); err != nil {
 		t.Fatal(err)
 	}

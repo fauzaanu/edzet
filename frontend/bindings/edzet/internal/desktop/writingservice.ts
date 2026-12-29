@@ -3,7 +3,7 @@
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
-import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wailsio/runtime";
+import { Call as $Call, CancellablePromise as $CancellablePromise } from "../../../../src/lib/core/runtime.js";
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
@@ -20,7 +20,7 @@ import * as model$0 from "../model/models.js";
  * the current live document.
  */
 export function CompareRevisionWithCurrent(documentID: string, revisionID: string): $CancellablePromise<model$0.RevisionDiff> {
-    return $Call.ByID(4134578032, documentID, revisionID);
+    return $Call.ByName("WritingService", "CompareRevisionWithCurrent", documentID, revisionID);
 }
 
 /**
@@ -28,63 +28,63 @@ export function CompareRevisionWithCurrent(documentID: string, revisionID: strin
  * fromRevID and the current document when toRevID is empty).
  */
 export function CompareRevisions(documentID: string, fromRevID: string, toRevID: string): $CancellablePromise<model$0.RevisionDiff> {
-    return $Call.ByID(1445431276, documentID, fromRevID, toRevID);
+    return $Call.ByName("WritingService", "CompareRevisions", documentID, fromRevID, toRevID);
 }
 
 export function CreateDocument(item: model$0.Document): $CancellablePromise<model$0.Document> {
-    return $Call.ByID(3693628802, item);
+    return $Call.ByName("WritingService", "CreateDocument", item);
 }
 
 export function CreateSnapshot(request: model$0.SnapshotRequest): $CancellablePromise<model$0.Revision> {
-    return $Call.ByID(1879696831, request);
+    return $Call.ByName("WritingService", "CreateSnapshot", request);
 }
 
 export function DeleteDocument(id: string, version: number): $CancellablePromise<model$0.WorkspaceChangedEvent> {
-    return $Call.ByID(2526261357, id, version);
+    return $Call.ByName("WritingService", "DeleteDocument", id, version);
 }
 
 /**
  * DuplicateDocument copies a document into its folder as "<Title> (Copy)".
  */
 export function DuplicateDocument(id: string): $CancellablePromise<model$0.Document> {
-    return $Call.ByID(2242055337, id);
+    return $Call.ByName("WritingService", "DuplicateDocument", id);
 }
 
 /**
  * EditDocumentBlocks applies block operations addressed by block refs.
  */
 export function EditDocumentBlocks(id: string, version: number, ops: docmodel$0.EditOp[] | null): $CancellablePromise<app$0.DocumentEdit> {
-    return $Call.ByID(1671446832, id, version, ops);
+    return $Call.ByName("WritingService", "EditDocumentBlocks", id, version, ops);
 }
 
 export function GetDocument(id: string): $CancellablePromise<model$0.Document> {
-    return $Call.ByID(4167612832, id);
+    return $Call.ByName("WritingService", "GetDocument", id);
 }
 
 /**
  * GetDocumentBlocks lists a page of a document's blocks with their refs.
  */
 export function GetDocumentBlocks(id: string, $from: number, limit: number): $CancellablePromise<app$0.DocumentBlocks> {
-    return $Call.ByID(1042127142, id, $from, limit);
+    return $Call.ByName("WritingService", "GetDocumentBlocks", id, $from, limit);
 }
 
 export function GetDocumentMeta(docID: string, $namespace: string): $CancellablePromise<{ [_ in string]?: any } | null> {
-    return $Call.ByID(2371101637, docID, $namespace);
+    return $Call.ByName("WritingService", "GetDocumentMeta", docID, $namespace);
 }
 
 /**
  * GetDocumentReport reports a document's formatting problems and outline.
  */
 export function GetDocumentReport(id: string): $CancellablePromise<app$0.DocumentReport> {
-    return $Call.ByID(2290294202, id);
+    return $Call.ByName("WritingService", "GetDocumentReport", id);
 }
 
 export function GetRevision(id: string): $CancellablePromise<model$0.Revision> {
-    return $Call.ByID(175230092, id);
+    return $Call.ByName("WritingService", "GetRevision", id);
 }
 
 export function ImportPluginDocument(folderID: string, title: string, content: string, kind: string, meta: { [_ in string]?: any } | null): $CancellablePromise<model$0.Document> {
-    return $Call.ByID(1374045216, folderID, title, content, kind, meta);
+    return $Call.ByName("WritingService", "ImportPluginDocument", folderID, title, content, kind, meta);
 }
 
 /**
@@ -92,11 +92,11 @@ export function ImportPluginDocument(folderID: string, title: string, content: s
  * html_css, or layout payloads.
  */
 export function ListDocumentMeta(projectID: string, folderID: string | null): $CancellablePromise<model$0.Document[] | null> {
-    return $Call.ByID(1114957583, projectID, folderID);
+    return $Call.ByName("WritingService", "ListDocumentMeta", projectID, folderID);
 }
 
 export function ListDocuments(projectID: string, folderID: string | null): $CancellablePromise<model$0.Document[] | null> {
-    return $Call.ByID(1212809411, projectID, folderID);
+    return $Call.ByName("WritingService", "ListDocuments", projectID, folderID);
 }
 
 /**
@@ -104,7 +104,7 @@ export function ListDocuments(projectID: string, folderID: string | null): $Canc
  * without loading body, html_css, or layout payloads.
  */
 export function ListProjectDocumentMeta(projectID: string): $CancellablePromise<model$0.Document[] | null> {
-    return $Call.ByID(3956986376, projectID);
+    return $Call.ByName("WritingService", "ListProjectDocumentMeta", projectID);
 }
 
 /**
@@ -112,7 +112,7 @@ export function ListProjectDocumentMeta(projectID: string): $CancellablePromise<
  * of a project in one call, in sidebar order.
  */
 export function ListProjectDocuments(projectID: string): $CancellablePromise<model$0.Document[] | null> {
-    return $Call.ByID(309062578, projectID);
+    return $Call.ByName("WritingService", "ListProjectDocuments", projectID);
 }
 
 /**
@@ -120,7 +120,7 @@ export function ListProjectDocuments(projectID: string): $CancellablePromise<mod
  * without loading snapshot payloads.
  */
 export function ListRevisionSummaries(documentID: string): $CancellablePromise<model$0.RevisionSummary[] | null> {
-    return $Call.ByID(950376194, documentID);
+    return $Call.ByName("WritingService", "ListRevisionSummaries", documentID);
 }
 
 /**
@@ -128,7 +128,7 @@ export function ListRevisionSummaries(documentID: string): $CancellablePromise<m
  * snapshot_json from SQLite (use GetRevision or PreviewRevision for content).
  */
 export function ListRevisions(documentID: string): $CancellablePromise<model$0.Revision[] | null> {
-    return $Call.ByID(985165343, documentID);
+    return $Call.ByName("WritingService", "ListRevisions", documentID);
 }
 
 /**
@@ -136,46 +136,46 @@ export function ListRevisions(documentID: string): $CancellablePromise<model$0.R
  * (matching run_id or parent_run_id).
  */
 export function ListRunRevisions(documentID: string, runIDs: string[] | null): $CancellablePromise<model$0.RevisionSummary[] | null> {
-    return $Call.ByID(3314454546, documentID, runIDs);
+    return $Call.ByName("WritingService", "ListRunRevisions", documentID, runIDs);
 }
 
 export function MoveDocument(move: model$0.DocumentMove): $CancellablePromise<model$0.Document> {
-    return $Call.ByID(3548649003, move);
+    return $Call.ByName("WritingService", "MoveDocument", move);
 }
 
 /**
  * PreviewRevision returns a bounded, mode-aware preview of a revision.
  */
 export function PreviewRevision(revisionID: string): $CancellablePromise<model$0.RevisionPreview> {
-    return $Call.ByID(3106429020, revisionID);
+    return $Call.ByName("WritingService", "PreviewRevision", revisionID);
 }
 
 export function ReorderDocuments(order: model$0.SiblingOrder): $CancellablePromise<model$0.Document[] | null> {
-    return $Call.ByID(3893050368, order);
+    return $Call.ByName("WritingService", "ReorderDocuments", order);
 }
 
 export function RestoreRevision(request: model$0.RestoreRequest): $CancellablePromise<model$0.Document> {
-    return $Call.ByID(1599826774, request);
+    return $Call.ByName("WritingService", "RestoreRevision", request);
 }
 
 /**
  * SearchDocuments searches titles and bodies in the open vault, optionally in one folder.
  */
 export function SearchDocuments(query: string, folderID: string | null, limit: number): $CancellablePromise<model$0.DocumentMatch[] | null> {
-    return $Call.ByID(533913355, query, folderID, limit);
+    return $Call.ByName("WritingService", "SearchDocuments", query, folderID, limit);
 }
 
 export function SetDocumentMeta(docID: string, $namespace: string, data: { [_ in string]?: any } | null): $CancellablePromise<{ [_ in string]?: any } | null> {
-    return $Call.ByID(3784422513, docID, $namespace, data);
+    return $Call.ByName("WritingService", "SetDocumentMeta", docID, $namespace, data);
 }
 
 export function UpdateDocument(item: model$0.Document, version: number): $CancellablePromise<model$0.Document> {
-    return $Call.ByID(938147251, item, version);
+    return $Call.ByName("WritingService", "UpdateDocument", item, version);
 }
 
 /**
  * UpdateDocumentLayout applies a JSON merge patch to a document's layout.
  */
 export function UpdateDocumentLayout(id: string, version: number, patch: { [_ in string]?: any } | null): $CancellablePromise<app$0.DocumentEdit> {
-    return $Call.ByID(4227310233, id, version, patch);
+    return $Call.ByName("WritingService", "UpdateDocumentLayout", id, version, patch);
 }

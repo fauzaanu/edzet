@@ -1,7 +1,7 @@
 // From frontend, with playwright-core on NODE_PATH, run node --test tests/skillsStudio.mjs.
 // Set EDZET_SKILL_SCREENSHOTS=1 to also collect the desktop/narrow theme matrix.
 import assert from 'node:assert/strict'
-import { mkdirSync, readFileSync } from 'node:fs'
+import { mkdirSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
 import { test } from 'node:test'
@@ -14,14 +14,26 @@ const output = resolve('../agentdocs/issue-153')
 const discovery = resolve('../agentdocs/issue-156')
 
 test('skill management, authoring, companion files, discovery, Chat and document conversion', async t => {
-  const source = readFileSync('bindings/edzet/internal/desktop/skillsservice.ts', 'utf8')
-  const methods = {}
-  for (const [, name, id] of source.matchAll(/export function (\w+)\([^]*?\$Call\.ByID\((\d+)/g)) methods[id] = name
   const server = await createServer({
     configFile: false, cacheDir: resolve('node_modules/.vite-skills'), logLevel: 'silent',
-    define: { __EDZET_VERSION__: '"test"', __METHODS__: JSON.stringify(methods) },
+    define: { __EDZET_VERSION__: '"test"' },
     server: { host: '127.0.0.1', port: 0, hmr: false, fs: { allow: [resolve('..')] } },
-    plugins: [svelte(), { name: 'skill-fixture', transformIndexHtml: html => html.replace('/src/main.ts', '/tests/skills-fixture.js') }],
+    plugins: [svelte(), {
+      name: 'skill-fixture',
+      enforce: 'pre',
+      resolveId(id) {
+        if (/(?:^|\/)core\/capability(?:\.[jt]s)?$/.test(id) || id === './capability') return '\0test-capability'
+      },
+      load(id) {
+        if (id === '\0test-capability') return `
+          export class RuntimeError extends Error { constructor(m) { super(m); this.name = 'RuntimeError' } }
+          export const coreReady = Promise.resolve()
+          export const hasCoreSession = () => true
+          export const callGo = (service, method, args) => window.__edzetTestCall(service, method, args)
+          export const connectEvents = async () => ({ send() {}, close() {} })`
+      },
+      transformIndexHtml: html => html.replace('/src/main.ts', '/tests/skills-fixture.js'),
+    }],
   })
   t.after(() => server.close())
   await server.listen()

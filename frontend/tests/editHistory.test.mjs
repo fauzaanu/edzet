@@ -264,21 +264,10 @@ test('groupRevisions pairs ai_before + ai_after by runId, folds child sub-agents
 
 // ---- Editor store integration (fake backend) ----
 
-const ids = {}
-for (const [file, names] of Object.entries({
-  writingservice: ['GetDocument', 'UpdateDocument', 'ListRevisionSummaries', 'CreateSnapshot', 'RestoreRevision'],
-})) {
-  const source = read(`../bindings/edzet/internal/desktop/${file}.ts`)
-  for (const name of names) {
-    ids[source.match(new RegExp(`export function ${name}\\([^]*?ByID\\((\\d+)`))[1]] = name
-  }
-}
-
 const fakeDocs = new Map()
 const fakeCalls = []
 
-globalThis.__edzetHistoryCall = async (id, ...args) => {
-  const name = ids[id]
+globalThis.__edzetHistoryCall = async (_service, name, ...args) => {
   fakeCalls.push({ name, args })
   if (name === 'GetDocument') return structuredClone(fakeDocs.get(args[0]))
   if (name === 'UpdateDocument') {
@@ -307,17 +296,19 @@ globalThis.__edzetHistoryCall = async (id, ...args) => {
   return null
 }
 
-const stubWails = {
-  name: 'stub-wails-history',
+const stubRuntime = {
+  name: 'stub-edzet-history',
   enforce: 'pre',
-  resolveId(id) { if (id === '@wailsio/runtime') return '\0wails-history' },
+  resolveId(id) { if (/(?:^|\/)core\/runtime(?:\.[jt]s)?$/.test(id)) return '\0edzet-history' },
   load(id) {
-    if (id === '\0wails-history') return `
-      export const Call = { ByID: (...args) => globalThis.__edzetHistoryCall(...args) }
-      export const Create = new Proxy({}, { get: () => () => value => value })
-      export class CancellablePromise extends Promise {}
+    if (id === '\0edzet-history') return `
+      export class RuntimeError extends Error {}
+      export const Call = { ByName: (...args) => globalThis.__edzetHistoryCall(...args), RuntimeError }
+      export class CancellablePromise extends Promise { cancel() {} }
       export const Browser = { OpenURL: async () => undefined }
-      export const Events = { On: () => () => undefined }`
+      export const Clipboard = { SetText: async () => true, Text: async () => '' }
+      export const Events = { On: () => () => undefined, Once: () => () => undefined, Off: () => undefined, Emit: async () => false }
+      export const isDesktopRuntime = () => false`
   },
 }
 
@@ -327,8 +318,7 @@ before(async () => {
     cacheDir: fileURLToPath(new URL('../node_modules/.vite-edit-history', import.meta.url)),
     root, configFile: false, appType: 'custom', logLevel: 'silent',
     server: { middlewareMode: true, hmr: false, ws: false, watch: null },
-    ssr: { noExternal: ['@wailsio/runtime'] },
-    plugins: [stubWails, svelte()],
+    plugins: [stubRuntime, svelte()],
     optimizeDeps: { noDiscovery: true },
   })
   editor = (await server.ssrLoadModule('/src/lib/stores/editor.svelte.ts')).editor

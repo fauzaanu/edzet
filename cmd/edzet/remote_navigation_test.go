@@ -1,5 +1,3 @@
-//go:build (darwin && cgo) || windows || (linux && (cgo || purego))
-
 package main
 
 import (
@@ -9,34 +7,104 @@ import (
 	"maps"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"edzet/internal/app"
+	"edzet/internal/desktop/rpc"
 	"edzet/internal/model"
 	"edzet/internal/remote"
 	"edzet/internal/store"
-
-	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
-// Exercise the Wails event processor without launching a native window.
+// navigationBus exercises the desktop RPC event bus without launching a native window.
 type navigationBus struct {
-	*application.EventProcessor
+	mu        sync.RWMutex
+	nextID    atomic.Uint64
+	listeners map[string][]struct {
+		id uint64
+		fn func(rpc.Event)
+	}
+	onEmit func(rpc.Event)
 }
 
-func (b navigationBus) Emit(name string, data ...any) bool {
-	return b.EventProcessor.Emit(&application.CustomEvent{Name: name, Data: data[0]}) != nil
+func newNavigationBus(onEmit func(rpc.Event)) *navigationBus {
+	return &navigationBus{
+		listeners: make(map[string][]struct {
+			id uint64
+			fn func(rpc.Event)
+		}),
+		onEmit: onEmit,
+	}
+}
+
+func (b *navigationBus) On(name string, fn func(rpc.Event)) func() {
+	id := b.nextID.Add(1)
+	b.mu.Lock()
+	b.listeners[name] = append(b.listeners[name], struct {
+		id uint64
+		fn func(rpc.Event)
+	}{id: id, fn: fn})
+	b.mu.Unlock()
+	return func() {
+		b.mu.Lock()
+		list := b.listeners[name]
+		for i, item := range list {
+			if item.id == id {
+				list = append(list[:i], list[i+1:]...)
+				break
+			}
+		}
+		if len(list) == 0 {
+			delete(b.listeners, name)
+		} else {
+			b.listeners[name] = list
+		}
+		b.mu.Unlock()
+	}
+}
+
+func (b *navigationBus) Dispatch(ev rpc.Event) {
+	b.mu.RLock()
+	src := b.listeners[ev.Name]
+	var snapshot []func(rpc.Event)
+	if len(src) > 0 {
+		snapshot = make([]func(rpc.Event), len(src))
+		for i, item := range src {
+			snapshot[i] = item.fn
+		}
+	}
+	b.mu.RUnlock()
+	for _, fn := range snapshot {
+		fn(ev)
+	}
+}
+
+func (b *navigationBus) Emit(name string, data ...any) bool {
+	var payload any
+	if len(data) == 1 {
+		payload = data[0]
+	} else if len(data) > 1 {
+		payload = data
+	}
+	ev := rpc.Event{Name: name, Data: payload}
+	b.Dispatch(ev)
+	if b.onEmit != nil {
+		b.onEmit(ev)
+	}
+	return false
 }
 
 func TestRemoteNavigationRequiresMatchingAcknowledgement(t *testing.T) {
 	for _, opened := range []bool{true, false} {
 		requests := make(chan map[string]any, 1)
-		bus := navigationBus{application.NewWailsEventProcessor(func(event *application.CustomEvent) {
+		bus := newNavigationBus(func(event rpc.Event) {
 			if event.Name == "remote:open" {
 				requests <- event.Data.(map[string]any)
 			}
-		})}
+		})
 		ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 		defer cancel()
 		done := make(chan error, 1)
@@ -54,9 +122,7 @@ func TestRemoteNavigationRequiresMatchingAcknowledgement(t *testing.T) {
 		bus.Emit("remote:opened", maps.Clone(ack)) // not from a window
 		send := func(data any) {
 			t.Helper()
-			if err := bus.EventProcessor.Emit(&application.CustomEvent{Name: "remote:opened", Sender: "main", Data: data}); err != nil {
-				t.Fatal(err)
-			}
+			bus.Dispatch(rpc.Event{Name: "remote:opened", Sender: "main", Data: data})
 		}
 		for _, field := range []string{"requestId", "projectId", "documentId", "opened"} {
 			wrong := maps.Clone(ack)
@@ -73,11 +139,11 @@ func TestRemoteNavigationRequiresMatchingAcknowledgement(t *testing.T) {
 
 func TestRemoteNavigationCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
-	events := make(chan *application.CustomEvent, 2)
-	bus := navigationBus{application.NewWailsEventProcessor(func(event *application.CustomEvent) {
+	events := make(chan rpc.Event, 2)
+	bus := newNavigationBus(func(event rpc.Event) {
 		events <- event
 		cancel()
-	})}
+	})
 	if err := navigateRemote(ctx, bus, "project", "file"); !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancelled request returned %v", err)
 	}
@@ -114,21 +180,21 @@ func TestSwitchProjectRemoteHandshake(t *testing.T) {
 
 	// 1. Vetoed prepareSwitch returns remote.ErrSwitchBlocked and never opens target folder.
 	t.Run("vetoed", func(t *testing.T) {
-		var bus navigationBus
-		bus = navigationBus{application.NewWailsEventProcessor(func(event *application.CustomEvent) {
+		var bus *navigationBus
+		bus = newNavigationBus(func(event rpc.Event) {
 			if event.Name == "remote:prepareSwitch" {
 				payload := event.Data.(map[string]any)
 				raw, _ := json.Marshal(payload)
 				if strings.Contains(string(raw), secondPath) {
 					t.Errorf("prepareSwitch leaked host path: %s", raw)
 				}
-				_ = bus.EventProcessor.Emit(&application.CustomEvent{
+				bus.Dispatch(rpc.Event{
 					Name:   "remote:switchPrepared",
 					Sender: "main",
 					Data:   map[string]any{"requestId": payload["requestId"], "ready": false},
 				})
 			}
-		})}
+		})
 		if _, err := switchProjectRemote(ctx, bus, domain, secondPath); !errors.Is(err, remote.ErrSwitchBlocked) {
 			t.Fatalf("expected ErrSwitchBlocked, got %v", err)
 		}
@@ -139,18 +205,18 @@ func TestSwitchProjectRemoteHandshake(t *testing.T) {
 
 	// 2. Successful prepare -> OpenFolder -> projectSwitched -> projectSwitchDone (zero host paths).
 	t.Run("success", func(t *testing.T) {
-		var bus navigationBus
+		var bus *navigationBus
 		sawSwitched := make(chan string, 1)
-		bus = navigationBus{application.NewWailsEventProcessor(func(event *application.CustomEvent) {
+		bus = newNavigationBus(func(event rpc.Event) {
 			switch event.Name {
 			case "remote:prepareSwitch":
 				payload := event.Data.(map[string]any)
 				// Unauthenticated sender (empty) must be ignored.
-				_ = bus.EventProcessor.Emit(&application.CustomEvent{
+				bus.Dispatch(rpc.Event{
 					Name: "remote:switchPrepared",
 					Data: map[string]any{"requestId": payload["requestId"], "ready": false},
 				})
-				_ = bus.EventProcessor.Emit(&application.CustomEvent{
+				bus.Dispatch(rpc.Event{
 					Name:   "remote:switchPrepared",
 					Sender: "main",
 					Data:   map[string]any{"requestId": payload["requestId"], "ready": true},
@@ -163,13 +229,13 @@ func TestSwitchProjectRemoteHandshake(t *testing.T) {
 				}
 				projID, _ := payload["projectId"].(string)
 				sawSwitched <- projID
-				_ = bus.EventProcessor.Emit(&application.CustomEvent{
+				bus.Dispatch(rpc.Event{
 					Name:   "remote:projectSwitchDone",
 					Sender: "main",
 					Data:   map[string]any{"requestId": payload["requestId"], "projectId": projID},
 				})
 			}
-		})}
+		})
 		opened, err := switchProjectRemote(ctx, bus, domain, secondPath)
 		if err != nil {
 			t.Fatalf("switchProjectRemote failed: %v", err)
@@ -190,13 +256,13 @@ func TestSwitchProjectRemoteHandshake(t *testing.T) {
 	// 3. Cancelled context emits remote:cancel for prepareSwitch.
 	t.Run("cancelled", func(t *testing.T) {
 		cctx, ccancel := context.WithCancel(t.Context())
-		events := make(chan *application.CustomEvent, 2)
-		bus := navigationBus{application.NewWailsEventProcessor(func(event *application.CustomEvent) {
+		events := make(chan rpc.Event, 2)
+		bus := newNavigationBus(func(event rpc.Event) {
 			events <- event
 			if event.Name == "remote:prepareSwitch" {
 				ccancel()
 			}
-		})}
+		})
 		var zero model.OpenFolder
 		if got, err := switchProjectRemote(cctx, bus, domain, firstPath); !errors.Is(err, context.Canceled) || got != zero {
 			t.Fatalf("expected context.Canceled, got folder=%+v err=%v", got, err)

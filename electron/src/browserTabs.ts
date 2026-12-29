@@ -1,0 +1,1225 @@
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import crypto from 'crypto';
+import {
+  BrowserWindow,
+  Menu,
+  Session,
+  WebContents,
+  WebContentsView,
+  clipboard,
+  session,
+} from 'electron';
+import { ShellBridge } from './shellBridge';
+import {
+  CdpPortConfig,
+  resolveActiveCdpPort,
+  resolveDevToolsEndpointForTarget,
+  resolveWebContentsTargetId,
+} from './cdp';
+import {
+  OriginPolicy,
+  isLikelyOAuthUrl,
+  normalizeElectronResourceType,
+  sanitizeProfilePartition,
+} from './urlPolicy';
+import {
+  Appearance,
+  FindResult,
+  NavStatus,
+  OpenTabParams,
+  PopupRequest,
+  TabEvent,
+  TabStateResponse,
+  ViewportRect,
+  ViewportSetting,
+} from './types';
+
+interface ManagedTab {
+  tabId: string;
+  instanceToken: string;
+  partition: string;
+  view: WebContentsView;
+  webContents: WebContents;
+  url: string;
+  title: string;
+  faviconUrl: string;
+  status: NavStatus;
+  hadLoadError: boolean;
+  zoom: number;
+  muted: boolean;
+  appearance: Appearance;
+  viewport: ViewportSetting;
+  bounds?: ViewportRect;
+  visible: boolean;
+  attachedToWindow: boolean;
+  deviceEmulationEnabled: boolean;
+  cdpTargetId?: string;
+  devToolsEndpoint?: string;
+  lastFindQuery: string;
+  pendingFind?: {
+    requestId: number;
+    resolve: (res: FindResult) => void;
+    timer: NodeJS.Timeout;
+  };
+  closed: boolean;
+}
+
+export interface BrowserTabManagerOptions {
+  bridge: ShellBridge;
+  getMainWindow: () => BrowserWindow | null;
+  cdpPortConfig: CdpPortConfig;
+  originPolicy: OriginPolicy;
+  isHeadlessTest: boolean;
+}
+
+const ADBLOCK_RPC_TIMEOUT_MS = 400;
+const BEFORE_DOWNLOAD_TIMEOUT_MS = 4_000;
+const FIND_IN_PAGE_TIMEOUT_MS = 1_500;
+
+export class BrowserTabManager {
+  private readonly bridge: ShellBridge;
+  private readonly getMainWindow: () => BrowserWindow | null;
+  private readonly cdpPortConfig: CdpPortConfig;
+  private readonly originPolicy: OriginPolicy;
+  private readonly isHeadlessTest: boolean;
+
+  private readonly tabs = new Map<string, ManagedTab>();
+  private readonly tabsByWebContentsId = new Map<number, ManagedTab>();
+  private readonly configuredSessions = new WeakSet<Session>();
+  private readonly managedSessions = new Map<string, Session>();
+
+  private cdpPort = 0;
+  private profilesRoot = '';
+
+  constructor(options: BrowserTabManagerOptions) {
+    this.bridge = options.bridge;
+    this.getMainWindow = options.getMainWindow;
+    this.cdpPortConfig = options.cdpPortConfig;
+    this.originPolicy = options.originPolicy;
+    this.isHeadlessTest = options.isHeadlessTest;
+  }
+
+  /** Registers every browser.* RPC method on the ShellBridge. */
+  registerHandlers(): void {
+    this.bridge.handle('browser.init', (params) => this.handleInit(params));
+    this.bridge.handle('browser.shutdown', () => this.handleShutdown());
+    this.bridge.handle('browser.openTab', (params) => this.handleOpenTab(params));
+    this.bridge.handle('browser.closeTab', (params) => this.handleCloseTab(params));
+    this.bridge.handle('browser.navigate', (params) => this.handleNavigate(params));
+    this.bridge.handle('browser.reload', (params) => this.handleReload(params));
+    this.bridge.handle('browser.stop', (params) => this.handleStop(params));
+    this.bridge.handle('browser.goBack', (params) => this.handleGoBack(params));
+    this.bridge.handle('browser.goForward', (params) => this.handleGoForward(params));
+    this.bridge.handle('browser.setZoom', (params) => this.handleSetZoom(params));
+    this.bridge.handle('browser.setMuted', (params) => this.handleSetMuted(params));
+    this.bridge.handle('browser.setAppearance', (params) => this.handleSetAppearance(params));
+    this.bridge.handle('browser.setViewport', (params) => this.handleSetViewport(params));
+    this.bridge.handle('browser.setBounds', (params) => this.handleSetBounds(params));
+    this.bridge.handle('browser.setVisible', (params) => this.handleSetVisible(params));
+    this.bridge.handle('browser.findInPage', (params) => this.handleFindInPage(params));
+    this.bridge.handle('browser.openDevTools', (params) => this.handleOpenDevTools(params));
+    this.bridge.handle('browser.handleDialog', (params) => this.handleDialog(params));
+    this.bridge.handle('browser.clearBrowsingData', (params) => this.handleClearBrowsingData(params));
+    this.bridge.handle('browser.devToolsEndpoint', (params) => this.handleDevToolsEndpoint(params));
+  }
+
+  /** Tears down all active WebContentsView tabs (e.g. on app quit). */
+  shutdownAll(): void {
+    const ids = Array.from(this.tabs.keys());
+    for (const tabId of ids) {
+      this.destroyTab(tabId, false);
+    }
+  }
+
+  private async handleInit(rawParams: unknown): Promise<{
+    cdpBaseUrl: string;
+    chromiumVersion: string;
+  }> {
+    const params = asRecord(rawParams);
+    if (typeof params.profilesRoot === 'string' && params.profilesRoot.trim()) {
+      this.profilesRoot = params.profilesRoot.trim();
+    }
+    if (Array.isArray(params.blockedLoopbackUrls)) {
+      for (const item of params.blockedLoopbackUrls) {
+        if (typeof item === 'string' && item.trim()) {
+          this.originPolicy.blockOriginUrl(item);
+        }
+      }
+    }
+
+    if (this.cdpPort <= 0) {
+      this.cdpPort = await resolveActiveCdpPort(this.cdpPortConfig);
+    }
+
+    return {
+      cdpBaseUrl: `http://127.0.0.1:${this.cdpPort}`,
+      chromiumVersion: process.versions.chrome ?? '',
+    };
+  }
+
+  private handleShutdown(): { ok: boolean } {
+    this.shutdownAll();
+    return { ok: true };
+  }
+
+  private async handleOpenTab(rawParams: unknown): Promise<TabStateResponse> {
+    const params = asRecord(rawParams) as unknown as OpenTabParams;
+    const tabId = String(params.tabId ?? '').trim();
+    if (!tabId) {
+      throw new Error('browser.openTab requires tabId');
+    }
+
+    const mainWindow = this.getMainWindow();
+    if (!mainWindow || mainWindow.isDestroyed()) {
+      throw new Error('Main window is not available');
+    }
+
+    if (this.cdpPort <= 0) {
+      this.cdpPort = await resolveActiveCdpPort(this.cdpPortConfig);
+    }
+
+    // Replace any pre-existing tab with the same ID cleanly.
+    if (this.tabs.has(tabId)) {
+      this.destroyTab(tabId, false);
+    }
+
+    const initialUrl = typeof params.url === 'string' ? params.url.trim() : '';
+    if (initialUrl && this.originPolicy.isBlockedRequest(initialUrl, true)) {
+      throw new Error(`Navigation blocked by URL policy: ${initialUrl}`);
+    }
+
+    const partition = `persist:edzet-${sanitizeProfilePartition(params.profileDir)}`;
+    const tabSession = session.fromPartition(partition);
+    this.ensureSessionHooks(partition, tabSession);
+
+    const view = new WebContentsView({
+      webPreferences: {
+        partition,
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: true,
+      },
+    });
+    const wc = view.webContents;
+
+    const zoom = clampZoom(typeof params.zoom === 'number' && params.zoom > 0 ? params.zoom : 1);
+    const appearance: Appearance = normalizeAppearance(params.appearance);
+    const viewport: ViewportSetting = params.viewport ? { ...params.viewport } : {};
+    const bounds = sanitizeBounds(params.bounds);
+    const visible = Boolean(params.visible);
+
+    const tab: ManagedTab = {
+      tabId,
+      instanceToken: typeof params.instanceToken === 'string' ? params.instanceToken : '',
+      partition,
+      view,
+      webContents: wc,
+      url: initialUrl || 'about:blank',
+      title: '',
+      faviconUrl: '',
+      status: initialUrl ? 'loading' : 'idle',
+      hadLoadError: false,
+      zoom,
+      muted: false,
+      appearance,
+      viewport,
+      bounds,
+      visible,
+      attachedToWindow: false,
+      deviceEmulationEnabled: false,
+      lastFindQuery: '',
+      closed: false,
+    };
+
+    this.tabs.set(tabId, tab);
+    this.tabsByWebContentsId.set(wc.id, tab);
+
+    this.wireTabEvents(tab);
+
+    mainWindow.contentView.addChildView(view);
+    tab.attachedToWindow = true;
+    if (bounds) {
+      view.setBounds(toElectronRect(bounds));
+    } else {
+      view.setBounds({ x: 0, y: 0, width: 0, height: 0 });
+    }
+    view.setVisible(visible);
+
+    if (zoom !== 1) {
+      wc.setZoomFactor(zoom);
+    }
+
+    // Resolve and cache the exact Chromium CDP targetId right after creation
+    // while no external CDP client is connected yet.
+    try {
+      tab.cdpTargetId = await resolveWebContentsTargetId(wc);
+      if (this.cdpPort > 0 && tab.cdpTargetId) {
+        tab.devToolsEndpoint = `ws://127.0.0.1:${this.cdpPort}/devtools/page/${tab.cdpTargetId}`;
+      }
+    } catch {
+      // Will retry lazily if browser.devToolsEndpoint is called later.
+    }
+
+    if (initialUrl) {
+      void wc.loadURL(initialUrl).catch((err: unknown) => {
+        if (tab.closed) return;
+        const msg = err instanceof Error ? err.message : String(err);
+        // Ignore ERR_ABORTED (-3) caused by redirects or subsequent navigation.
+        if (msg.includes('ERR_ABORTED') || msg.includes('(-3)')) {
+          return;
+        }
+        tab.hadLoadError = true;
+        tab.status = 'error';
+        this.emitTabEvent(tab, {
+          kind: 'error',
+          url: tab.url,
+          status: 'error',
+          error: msg,
+        });
+      });
+    } else {
+      void wc.loadURL('about:blank').catch(() => {
+        // ignore initial blank load errors
+      });
+    }
+
+    if (this.wantsDeviceEmulation(viewport)) {
+      wc.once('dom-ready', () => {
+        if (!tab.closed && this.wantsDeviceEmulation(tab.viewport)) {
+          this.applyViewport(tab, tab.viewport);
+        }
+      });
+    }
+
+    return this.buildTabState(tab);
+  }
+
+  private handleCloseTab(rawParams: unknown): { ok: boolean } {
+    const tabId = requireTabId(rawParams);
+    this.destroyTab(tabId, true);
+    return { ok: true };
+  }
+
+  private async handleNavigate(rawParams: unknown): Promise<{ ok: boolean }> {
+    const params = asRecord(rawParams);
+    const tab = this.requireTab(requireTabId(params));
+    const url = String(params.url ?? '').trim();
+    if (!url) {
+      throw new Error('browser.navigate requires url');
+    }
+    if (this.originPolicy.isBlockedRequest(url, true)) {
+      throw new Error(`Navigation blocked by URL policy: ${url}`);
+    }
+    tab.hadLoadError = false;
+    tab.url = url;
+    tab.status = 'loading';
+    void tab.webContents.loadURL(url).catch((err: unknown) => {
+      if (tab.closed) return;
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.includes('ERR_ABORTED') || msg.includes('(-3)')) {
+        return;
+      }
+      tab.hadLoadError = true;
+      tab.status = 'error';
+      this.emitTabEvent(tab, {
+        kind: 'error',
+        url,
+        status: 'error',
+        error: msg,
+      });
+    });
+    return { ok: true };
+  }
+
+  private handleReload(rawParams: unknown): { ok: boolean } {
+    const params = asRecord(rawParams);
+    const tab = this.requireTab(requireTabId(params));
+    tab.hadLoadError = false;
+    if (params.ignoreCache) {
+      tab.webContents.reloadIgnoringCache();
+    } else {
+      tab.webContents.reload();
+    }
+    return { ok: true };
+  }
+
+  private handleStop(rawParams: unknown): { ok: boolean } {
+    const tab = this.requireTab(requireTabId(rawParams));
+    tab.webContents.stop();
+    return { ok: true };
+  }
+
+  private handleGoBack(rawParams: unknown): { ok: boolean } {
+    const tab = this.requireTab(requireTabId(rawParams));
+    if (canGoBack(tab.webContents)) {
+      tab.webContents.navigationHistory.goBack();
+    }
+    return { ok: true };
+  }
+
+  private handleGoForward(rawParams: unknown): { ok: boolean } {
+    const tab = this.requireTab(requireTabId(rawParams));
+    if (canGoForward(tab.webContents)) {
+      tab.webContents.navigationHistory.goForward();
+    }
+    return { ok: true };
+  }
+
+  private handleSetZoom(rawParams: unknown): { ok: boolean; zoom: number } {
+    const params = asRecord(rawParams);
+    const tab = this.requireTab(requireTabId(params));
+    const zoom = clampZoom(Number(params.zoom));
+    tab.zoom = zoom;
+    tab.webContents.setZoomFactor(zoom);
+    return { ok: true, zoom };
+  }
+
+  private handleSetMuted(rawParams: unknown): { ok: boolean; muted: boolean } {
+    const params = asRecord(rawParams);
+    const tab = this.requireTab(requireTabId(params));
+    const muted = Boolean(params.muted);
+    tab.muted = muted;
+    tab.webContents.setAudioMuted(muted);
+    return { ok: true, muted };
+  }
+
+  private async handleSetAppearance(rawParams: unknown): Promise<{ ok: boolean }> {
+    const params = asRecord(rawParams);
+    const tab = this.requireTab(requireTabId(params));
+    const appearance = normalizeAppearance(params.appearance);
+    tab.appearance = appearance;
+
+    // Go's CDPBridge applies Emulation.setEmulatedMedia on its persistent CDP
+    // session. If wc.debugger is already attached locally, mirror it there too.
+    if (!tab.webContents.isDestroyed() && tab.webContents.debugger.isAttached()) {
+      const value = appearance === 'dark' ? 'dark' : appearance === 'light' ? 'light' : '';
+      try {
+        await tab.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', {
+          features: [{ name: 'prefers-color-scheme', value }],
+        });
+      } catch {
+        // Non-fatal: CDPBridge handles persistent emulation.
+      }
+    }
+    return { ok: true };
+  }
+
+  private handleSetViewport(rawParams: unknown): { ok: boolean } {
+    const params = asRecord(rawParams);
+    const tab = this.requireTab(requireTabId(params));
+    const viewport = (params.viewport && typeof params.viewport === 'object'
+      ? params.viewport
+      : params) as ViewportSetting;
+    this.applyViewport(tab, viewport);
+    return { ok: true };
+  }
+
+  private handleSetBounds(rawParams: unknown): { ok: boolean } {
+    const params = asRecord(rawParams);
+    const tab = this.requireTab(requireTabId(params));
+    const rawBounds =
+      params.bounds && typeof params.bounds === 'object'
+        ? (params.bounds as ViewportRect)
+        : (params as unknown as ViewportRect);
+    const bounds = sanitizeBounds(rawBounds);
+    if (!bounds) {
+      throw new Error('browser.setBounds requires valid x, y, width, height');
+    }
+    tab.bounds = bounds;
+    tab.view.setBounds(toElectronRect(bounds));
+    return { ok: true };
+  }
+
+  private handleSetVisible(rawParams: unknown): { ok: boolean } {
+    const params = asRecord(rawParams);
+    const tab = this.requireTab(requireTabId(params));
+    const visible = Boolean(params.visible);
+    tab.visible = visible;
+
+    const mainWindow = this.getMainWindow();
+    if (visible && mainWindow && !mainWindow.isDestroyed() && !tab.attachedToWindow) {
+      mainWindow.contentView.addChildView(tab.view);
+      tab.attachedToWindow = true;
+    }
+    if (tab.bounds) {
+      tab.view.setBounds(toElectronRect(tab.bounds));
+    }
+    tab.view.setVisible(visible);
+    return { ok: true };
+  }
+
+  private handleFindInPage(rawParams: unknown): Promise<FindResult> {
+    const params = asRecord(rawParams);
+    const tab = this.requireTab(requireTabId(params));
+    const query = typeof params.query === 'string' ? params.query : '';
+    const forward = params.forward === undefined ? true : Boolean(params.forward);
+    const matchCase = Boolean(params.matchCase);
+
+    if (!query) {
+      this.clearPendingFind(tab, { count: 0, activeMatch: 0, final: true });
+      tab.lastFindQuery = '';
+      tab.webContents.stopFindInPage('clearSelection');
+      return Promise.resolve({ count: 0, activeMatch: 0, final: true });
+    }
+
+    const findNext =
+      params.findNext !== undefined ? Boolean(params.findNext) : tab.lastFindQuery === query;
+    tab.lastFindQuery = query;
+
+    this.clearPendingFind(tab, { count: 0, activeMatch: 0, final: true });
+
+    return new Promise<FindResult>((resolve) => {
+      const requestId = tab.webContents.findInPage(query, {
+        forward,
+        findNext,
+        matchCase,
+      });
+
+      const timer = setTimeout(() => {
+        if (tab.pendingFind?.requestId === requestId) {
+          tab.pendingFind = undefined;
+          resolve({ count: 0, activeMatch: 0, final: true });
+        }
+      }, FIND_IN_PAGE_TIMEOUT_MS);
+
+      tab.pendingFind = { requestId, resolve, timer };
+    });
+  }
+
+  private handleOpenDevTools(rawParams: unknown): { ok: boolean } {
+    const tab = this.requireTab(requireTabId(rawParams));
+    if (!this.isHeadlessTest) {
+      tab.webContents.openDevTools({ mode: 'detach' });
+    }
+    return { ok: true };
+  }
+
+  private async handleDialog(rawParams: unknown): Promise<{ ok: boolean }> {
+    const params = asRecord(rawParams);
+    const tab = this.requireTab(requireTabId(params));
+    const accept = Boolean(params.accept);
+    const promptText = typeof params.promptText === 'string' ? params.promptText : undefined;
+
+    const dbg = tab.webContents.debugger;
+    const wasAttached = dbg.isAttached();
+    try {
+      if (!wasAttached) {
+        dbg.attach('1.3');
+      }
+      await dbg.sendCommand('Page.handleJavaScriptDialog', {
+        accept,
+        ...(promptText !== undefined ? { promptText } : {}),
+      });
+    } catch {
+      // No open JavaScript dialog or handled concurrently via external CDP.
+    } finally {
+      if (!wasAttached && !tab.webContents.isDestroyed() && dbg.isAttached()) {
+        try {
+          dbg.detach();
+        } catch {
+          // ignore
+        }
+      }
+    }
+    return { ok: true };
+  }
+
+  private async handleClearBrowsingData(rawParams: unknown): Promise<{ ok: boolean }> {
+    const params = asRecord(rawParams);
+    const profileDir = typeof params.profileDir === 'string' ? params.profileDir.trim() : '';
+
+    const targets: Session[] = [];
+    if (profileDir) {
+      const partition = `persist:edzet-${sanitizeProfilePartition(profileDir)}`;
+      targets.push(session.fromPartition(partition));
+    } else if (this.managedSessions.size > 0) {
+      targets.push(...this.managedSessions.values());
+    } else {
+      targets.push(session.fromPartition('persist:edzet-default'));
+    }
+
+    await Promise.all(
+      targets.map(async (sess) => {
+        await sess.clearStorageData();
+        await sess.clearCache();
+      }),
+    );
+    return { ok: true };
+  }
+
+  private async handleDevToolsEndpoint(rawParams: unknown): Promise<{
+    endpoint: string;
+    webSocketDebuggerUrl: string;
+    wsUrl: string;
+    targetId: string;
+  }> {
+    const tab = this.requireTab(requireTabId(rawParams));
+    if (this.cdpPort <= 0) {
+      this.cdpPort = await resolveActiveCdpPort(this.cdpPortConfig);
+    }
+    if (!tab.cdpTargetId) {
+      tab.cdpTargetId = await resolveWebContentsTargetId(tab.webContents);
+    }
+    const endpoint = await resolveDevToolsEndpointForTarget(this.cdpPort, tab.cdpTargetId);
+    tab.devToolsEndpoint = endpoint;
+    return {
+      endpoint,
+      webSocketDebuggerUrl: endpoint,
+      wsUrl: endpoint,
+      targetId: tab.cdpTargetId,
+    };
+  }
+
+  private wireTabEvents(tab: ManagedTab): void {
+    const wc = tab.webContents;
+
+    wc.on('did-start-loading', () => {
+      if (tab.closed) return;
+      tab.hadLoadError = false;
+      tab.status = 'loading';
+      this.emitTabEvent(tab, {
+        kind: 'status',
+        status: 'loading',
+        url: wc.getURL() || tab.url,
+      });
+    });
+
+    wc.on('did-stop-loading', () => {
+      if (tab.closed) return;
+      tab.url = wc.getURL() || tab.url;
+      tab.status = tab.hadLoadError ? 'error' : 'loaded';
+      this.emitTabEvent(tab, {
+        kind: 'status',
+        status: tab.status,
+        url: tab.url,
+      });
+    });
+
+    wc.on('did-navigate', (_event, url) => {
+      if (tab.closed) return;
+      tab.url = url;
+      this.emitTabEvent(tab, {
+        kind: 'navigated',
+        url,
+      });
+    });
+
+    wc.on('did-navigate-in-page', (_event, url, isMainFrame) => {
+      if (tab.closed || !isMainFrame) return;
+      tab.url = url;
+      this.emitTabEvent(tab, {
+        kind: 'navigated',
+        url,
+      });
+    });
+
+    wc.on('page-title-updated', (_event, title) => {
+      if (tab.closed) return;
+      tab.title = title;
+      this.emitTabEvent(tab, {
+        kind: 'title',
+        title,
+      });
+    });
+
+    wc.on('page-favicon-updated', (_event, favicons) => {
+      if (tab.closed || !favicons || favicons.length === 0) return;
+      tab.faviconUrl = favicons[0] ?? '';
+      if (tab.faviconUrl) {
+        this.emitTabEvent(tab, {
+          kind: 'favicon',
+          faviconUrl: tab.faviconUrl,
+        });
+      }
+    });
+
+    wc.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
+      if (tab.closed || !isMainFrame || errorCode === -3) {
+        return;
+      }
+      tab.hadLoadError = true;
+      tab.status = 'error';
+      if (validatedURL) {
+        tab.url = validatedURL;
+      }
+      this.emitTabEvent(tab, {
+        kind: 'error',
+        url: validatedURL || tab.url,
+        status: 'error',
+        error: `${errorDescription} (${errorCode})`,
+      });
+    });
+
+    wc.on('found-in-page', (_event, result) => {
+      if (tab.closed) return;
+      const find: FindResult = {
+        count: result.matches,
+        activeMatch: result.activeMatchOrdinal,
+        final: result.finalUpdate,
+      };
+      this.emitTabEvent(tab, {
+        kind: 'find',
+        find,
+      });
+      if (tab.pendingFind && tab.pendingFind.requestId === result.requestId && result.finalUpdate) {
+        const pending = tab.pendingFind;
+        tab.pendingFind = undefined;
+        clearTimeout(pending.timer);
+        pending.resolve(find);
+      }
+    });
+
+    wc.on('will-navigate', (event, url) => {
+      if (this.originPolicy.isBlockedRequest(url, true)) {
+        event.preventDefault();
+        this.emitTabEvent(tab, {
+          kind: 'error',
+          url,
+          status: 'error',
+          error: `Navigation blocked by URL policy: ${url}`,
+        });
+      }
+    });
+
+    wc.on('will-redirect', (event, url, _isInPlace, isMainFrame) => {
+      if (this.originPolicy.isBlockedRequest(url, isMainFrame)) {
+        event.preventDefault();
+      }
+    });
+
+    wc.setWindowOpenHandler((details) => {
+      if (!tab.closed && details.url && !this.originPolicy.isBlockedRequest(details.url, true)) {
+        const popup: PopupRequest = {
+          parentTabId: tab.tabId,
+          engine: 'chromium',
+          instanceToken: tab.instanceToken || undefined,
+          url: details.url,
+          background: details.disposition === 'background-tab',
+          isOAuth: isLikelyOAuthUrl(details.url),
+          preserveOpener: false,
+        };
+        this.bridge.notify('browser.popupRequested', popup);
+      }
+      return { action: 'deny' };
+    });
+
+    wc.on('context-menu', (_event, params) => {
+      if (tab.closed || this.isHeadlessTest) return;
+      const mainWindow = this.getMainWindow();
+      if (!mainWindow || mainWindow.isDestroyed()) return;
+
+      const template: Electron.MenuItemConstructorOptions[] = [
+        {
+          label: 'Back',
+          enabled: canGoBack(wc),
+          click: () => {
+            if (!wc.isDestroyed() && canGoBack(wc)) {
+              wc.navigationHistory.goBack();
+            }
+          },
+        },
+        {
+          label: 'Forward',
+          enabled: canGoForward(wc),
+          click: () => {
+            if (!wc.isDestroyed() && canGoForward(wc)) {
+              wc.navigationHistory.goForward();
+            }
+          },
+        },
+        {
+          label: 'Reload',
+          click: () => {
+            if (!wc.isDestroyed()) {
+              wc.reload();
+            }
+          },
+        },
+        { type: 'separator' },
+        {
+          label: 'Add Note at Point',
+          click: () => {
+            this.bridge.notify('browser.contextMenuAddNote', {
+              tabId: tab.tabId,
+              x: Math.round(params.x),
+              y: Math.round(params.y),
+            });
+          },
+        },
+      ];
+
+      if (params.linkURL) {
+        template.push({
+          label: 'Copy Link',
+          click: () => {
+            clipboard.writeText(params.linkURL);
+          },
+        });
+      }
+      if (params.selectionText) {
+        template.push({
+          label: 'Copy',
+          click: () => {
+            clipboard.writeText(params.selectionText);
+          },
+        });
+      }
+
+      template.push(
+        { type: 'separator' },
+        {
+          label: 'Inspect Element',
+          click: () => {
+            if (!wc.isDestroyed()) {
+              wc.openDevTools({ mode: 'detach' });
+              wc.inspectElement(params.x, params.y);
+            }
+          },
+        },
+      );
+
+      const menu = Menu.buildFromTemplate(template);
+      menu.popup({ window: mainWindow });
+    });
+
+    wc.once('destroyed', () => {
+      this.tabsByWebContentsId.delete(wc.id);
+      const current = this.tabs.get(tab.tabId);
+      if (current === tab) {
+        this.tabs.delete(tab.tabId);
+      }
+      if (!tab.closed) {
+        tab.closed = true;
+        this.clearPendingFind(tab, { count: 0, activeMatch: 0, final: true });
+        this.emitTabEvent(tab, { kind: 'closed' });
+      }
+    });
+  }
+
+  /**
+   * Installs session-wide webRequest & will-download hooks once per partition
+   * session and routes each event to the owning ManagedTab via webContentsId.
+   */
+  private ensureSessionHooks(partition: string, sess: Session): void {
+    this.managedSessions.set(partition, sess);
+    if (this.configuredSessions.has(sess)) {
+      return;
+    }
+    this.configuredSessions.add(sess);
+
+    sess.webRequest.onBeforeRequest((details, callback) => {
+      const wcId = details.webContentsId;
+      const tab = wcId !== undefined ? this.tabsByWebContentsId.get(wcId) : undefined;
+      if (!tab || tab.closed) {
+        callback({ cancel: false });
+        return;
+      }
+
+      const isMainFrame = details.resourceType === 'mainFrame';
+      if (this.originPolicy.isBlockedRequest(details.url, isMainFrame)) {
+        callback({ cancel: true });
+        return;
+      }
+
+      // Main-frame navigations and non-HTTP(S) schemes bypass ad-blocking.
+      if (isMainFrame || (!details.url.startsWith('http://') && !details.url.startsWith('https://'))) {
+        callback({ cancel: false });
+        return;
+      }
+
+      if (!this.bridge.isConnected()) {
+        callback({ cancel: false });
+        return;
+      }
+
+      const pageUrl = !tab.webContents.isDestroyed() ? tab.webContents.getURL() || tab.url : tab.url;
+      const resourceType = normalizeElectronResourceType(details.resourceType);
+
+      let done = false;
+      const finish = (cancel: boolean) => {
+        if (done) return;
+        done = true;
+        callback({ cancel });
+      };
+
+      void this.bridge
+        .call<boolean | { blocked?: boolean; block?: boolean }>(
+          'browser.adBlockCheck',
+          {
+            tabId: tab.tabId,
+            url: details.url,
+            pageUrl,
+            resourceType,
+          },
+          ADBLOCK_RPC_TIMEOUT_MS,
+        )
+        .then((res) => {
+          const blocked =
+            typeof res === 'boolean'
+              ? res
+              : Boolean(res && (res.blocked || res.block));
+          finish(blocked);
+        })
+        .catch(() => {
+          // Never stall page loading on an adBlock RPC timeout/disconnect.
+          finish(false);
+        });
+    });
+
+    sess.on('will-download', (_event, item, webContents) => {
+      const tab = this.tabsByWebContentsId.get(webContents.id);
+      if (!tab || tab.closed) {
+        item.cancel();
+        return;
+      }
+
+      const downloadUrl = item.getURL();
+      const urlChain = item.getURLChain();
+      const originalUrl = urlChain.length > 0 ? urlChain[0] : downloadUrl;
+      const suggestedName = item.getFilename();
+      const mimeType = item.getMimeType();
+
+      // Enforce URLPolicy synchronously before touching disk or calling Go.
+      if (
+        this.originPolicy.isBlockedRequest(downloadUrl, true) ||
+        (originalUrl && this.originPolicy.isBlockedRequest(originalUrl, true))
+      ) {
+        item.cancel();
+        return;
+      }
+
+      // Electron requires setSavePath() synchronously inside will-download to
+      // suppress the native OS save dialog. Stage to a private temp file and
+      // pause until Go's browser.beforeDownload confirms the vault destination.
+      const stagingDir = this.profilesRoot
+        ? path.join(this.profilesRoot, '.downloads-staging')
+        : path.join(os.tmpdir(), 'edzet-electron-downloads');
+      try {
+        fs.mkdirSync(stagingDir, { recursive: true });
+      } catch {
+        item.cancel();
+        return;
+      }
+      const stagingPath = path.join(
+        stagingDir,
+        `dl-${Date.now()}-${crypto.randomBytes(6).toString('hex')}`,
+      );
+      item.setSavePath(stagingPath);
+      item.pause();
+
+      let finalDestPath = '';
+      let allowed = false;
+      let finished = false;
+
+      const cleanupStaging = () => {
+        try {
+          if (fs.existsSync(stagingPath)) {
+            fs.unlinkSync(stagingPath);
+          }
+        } catch {
+          // ignore cleanup failure
+        }
+      };
+
+      const donePromise = new Promise<{ state: string; receivedBytes: number }>((resolve) => {
+        item.once('done', (_doneEvent, state) => {
+          finished = true;
+          resolve({ state, receivedBytes: item.getReceivedBytes() });
+        });
+      });
+
+      void (async () => {
+        try {
+          const resp = await this.bridge.call<{ destPath?: string; allow?: boolean }>(
+            'browser.beforeDownload',
+            {
+              tabId: tab.tabId,
+              url: downloadUrl,
+              originalUrl,
+              suggestedName,
+              mimeType,
+            },
+            BEFORE_DOWNLOAD_TIMEOUT_MS,
+          );
+          finalDestPath = typeof resp?.destPath === 'string' ? resp.destPath.trim() : '';
+          allowed = Boolean(resp?.allow) && finalDestPath.length > 0;
+        } catch {
+          allowed = false;
+        }
+
+        if (!allowed) {
+          if (!finished) {
+            try {
+              item.cancel();
+            } catch {
+              // ignore
+            }
+          }
+          cleanupStaging();
+          return;
+        }
+
+        if (!finished) {
+          try {
+            item.resume();
+          } catch {
+            // ignore if already completed/canceled
+          }
+        }
+
+        const { state, receivedBytes } = await donePromise;
+        const normalizedState = mapDownloadState(state);
+
+        if (normalizedState === 'complete') {
+          try {
+            fs.mkdirSync(path.dirname(finalDestPath), { recursive: true });
+            moveFileSync(stagingPath, finalDestPath);
+          } catch {
+            cleanupStaging();
+            this.bridge.notify('browser.downloadUpdated', {
+              tabId: tab.tabId,
+              fullPath: finalDestPath,
+              state: 'interrupted',
+              receivedBytes,
+            });
+            return;
+          }
+        } else {
+          cleanupStaging();
+        }
+
+        this.bridge.notify('browser.downloadUpdated', {
+          tabId: tab.tabId,
+          fullPath: finalDestPath,
+          state: normalizedState,
+          receivedBytes,
+        });
+      })();
+    });
+  }
+
+  private wantsDeviceEmulation(viewport: ViewportSetting): boolean {
+    const width = Number(viewport.width ?? 0);
+    const height = Number(viewport.height ?? 0);
+    const preset = String(viewport.preset ?? '').trim().toLowerCase();
+    return width > 0 && height > 0 && preset !== 'responsive' && preset !== 'default';
+  }
+
+  private applyViewport(tab: ManagedTab, viewport: ViewportSetting): void {
+    tab.viewport = { ...viewport };
+    const wc = tab.webContents;
+    if (wc.isDestroyed()) return;
+
+    if (this.wantsDeviceEmulation(viewport)) {
+      const width = Math.round(Number(viewport.width));
+      const height = Math.round(Number(viewport.height));
+      wc.enableDeviceEmulation({
+        screenPosition: viewport.mobile ? 'mobile' : 'desktop',
+        screenSize: { width, height },
+        viewPosition: { x: 0, y: 0 },
+        deviceScaleFactor:
+          typeof viewport.deviceScaleFactor === 'number' && viewport.deviceScaleFactor > 0
+            ? viewport.deviceScaleFactor
+            : 0,
+        viewSize: { width, height },
+        scale: 1,
+      });
+      tab.deviceEmulationEnabled = true;
+    } else if (tab.deviceEmulationEnabled) {
+      wc.disableDeviceEmulation();
+      tab.deviceEmulationEnabled = false;
+    }
+  }
+
+  private destroyTab(tabId: string, emitClosed: boolean): void {
+    const tab = this.tabs.get(tabId);
+    if (!tab) return;
+
+    tab.closed = true;
+    this.tabs.delete(tabId);
+    this.tabsByWebContentsId.delete(tab.webContents.id);
+    this.clearPendingFind(tab, { count: 0, activeMatch: 0, final: true });
+
+    const mainWindow = this.getMainWindow();
+    if (tab.attachedToWindow && mainWindow && !mainWindow.isDestroyed()) {
+      try {
+        mainWindow.contentView.removeChildView(tab.view);
+      } catch {
+        // ignore if already removed
+      }
+      tab.attachedToWindow = false;
+    }
+
+    if (!tab.webContents.isDestroyed()) {
+      try {
+        tab.webContents.close({ waitForBeforeUnload: false });
+      } catch {
+        // ignore
+      }
+    }
+
+    if (emitClosed) {
+      this.emitTabEvent(tab, { kind: 'closed' });
+    }
+  }
+
+  private clearPendingFind(tab: ManagedTab, fallback: FindResult): void {
+    if (!tab.pendingFind) return;
+    const pending = tab.pendingFind;
+    tab.pendingFind = undefined;
+    clearTimeout(pending.timer);
+    pending.resolve(fallback);
+  }
+
+  private requireTab(tabId: string): ManagedTab {
+    const tab = this.tabs.get(tabId);
+    if (!tab || tab.closed || tab.webContents.isDestroyed()) {
+      throw new Error(`Browser tab not found: ${tabId}`);
+    }
+    return tab;
+  }
+
+  private emitTabEvent(
+    tab: ManagedTab,
+    partial: Omit<TabEvent, 'tabId' | 'engine' | 'instanceToken' | 'canGoBack' | 'canGoForward'>,
+  ): void {
+    const alive = !tab.webContents.isDestroyed();
+    const event: TabEvent = {
+      ...partial,
+      tabId: tab.tabId,
+      engine: 'chromium',
+      ...(tab.instanceToken ? { instanceToken: tab.instanceToken } : {}),
+      ...(alive
+        ? {
+            canGoBack: canGoBack(tab.webContents),
+            canGoForward: canGoForward(tab.webContents),
+          }
+        : {}),
+    };
+    this.bridge.notify('browser.tabEvent', event);
+  }
+
+  private buildTabState(tab: ManagedTab): TabStateResponse {
+    const alive = !tab.webContents.isDestroyed();
+    return {
+      id: tab.tabId,
+      tabId: tab.tabId,
+      url: alive ? tab.webContents.getURL() || tab.url : tab.url,
+      title: alive ? tab.webContents.getTitle() || tab.title : tab.title,
+      ...(tab.faviconUrl ? { faviconUrl: tab.faviconUrl } : {}),
+      status: tab.status,
+      canGoBack: alive ? canGoBack(tab.webContents) : false,
+      canGoForward: alive ? canGoForward(tab.webContents) : false,
+      zoom: tab.zoom,
+      muted: tab.muted,
+      appearance: tab.appearance,
+      viewport: tab.viewport,
+      ...(tab.bounds ? { bounds: tab.bounds } : {}),
+      visible: tab.visible,
+      engine: 'chromium',
+      ...(tab.devToolsEndpoint
+        ? { devToolsEndpoint: tab.devToolsEndpoint, endpoint: tab.devToolsEndpoint }
+        : {}),
+    };
+  }
+}
+
+function asRecord(value: unknown): Record<string, unknown> {
+  if (value && typeof value === 'object' && !Array.isArray(value)) {
+    return value as Record<string, unknown>;
+  }
+  return {};
+}
+
+function requireTabId(rawParams: unknown): string {
+  const params = asRecord(rawParams);
+  const tabId = String(params.tabId ?? params.id ?? '').trim();
+  if (!tabId) {
+    throw new Error('tabId is required');
+  }
+  return tabId;
+}
+
+function clampZoom(zoom: number): number {
+  if (!Number.isFinite(zoom) || zoom <= 0) {
+    return 1;
+  }
+  return Math.min(5, Math.max(0.25, zoom));
+}
+
+function normalizeAppearance(raw: unknown): Appearance {
+  if (raw === 'light' || raw === 'dark' || raw === 'system') {
+    return raw;
+  }
+  return 'system';
+}
+
+function sanitizeBounds(raw: ViewportRect | undefined): ViewportRect | undefined {
+  if (!raw || typeof raw !== 'object') {
+    return undefined;
+  }
+  const x = Number(raw.x);
+  const y = Number(raw.y);
+  const width = Number(raw.width);
+  const height = Number(raw.height);
+  if (![x, y, width, height].every(Number.isFinite)) {
+    return undefined;
+  }
+  return {
+    x: Math.round(x),
+    y: Math.round(y),
+    width: Math.max(0, Math.round(width)),
+    height: Math.max(0, Math.round(height)),
+    ...(typeof raw.deviceScaleFactor === 'number' && Number.isFinite(raw.deviceScaleFactor)
+      ? { deviceScaleFactor: raw.deviceScaleFactor }
+      : {}),
+  };
+}
+
+function toElectronRect(bounds: ViewportRect): Electron.Rectangle {
+  return {
+    x: Math.round(bounds.x),
+    y: Math.round(bounds.y),
+    width: Math.max(0, Math.round(bounds.width)),
+    height: Math.max(0, Math.round(bounds.height)),
+  };
+}
+
+function canGoBack(wc: WebContents): boolean {
+  if (wc.isDestroyed()) return false;
+  return wc.navigationHistory.canGoBack();
+}
+
+function canGoForward(wc: WebContents): boolean {
+  if (wc.isDestroyed()) return false;
+  return wc.navigationHistory.canGoForward();
+}
+
+function mapDownloadState(electronState: string): string {
+  switch (electronState) {
+    case 'completed':
+      return 'complete';
+    case 'cancelled':
+      return 'canceled';
+    case 'interrupted':
+      return 'interrupted';
+    default:
+      return electronState || 'interrupted';
+  }
+}
+
+function moveFileSync(src: string, dest: string): void {
+  try {
+    fs.renameSync(src, dest);
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException)?.code;
+    if (code === 'EXDEV') {
+      fs.copyFileSync(src, dest);
+      fs.unlinkSync(src);
+      return;
+    }
+    throw err;
+  }
+}

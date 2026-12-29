@@ -10,12 +10,11 @@ before(async () => {
     configFile: false, appType: 'custom', logLevel: 'silent',
     cacheDir: fileURLToPath(new URL('../node_modules/.vite-chart-jobs', import.meta.url)),
     server: { middlewareMode: true, hmr: false, ws: false, watch: null },
-    ssr: { noExternal: ['@wailsio/runtime'] },
     plugins: [{
-      name: 'stub-wails-runtime',
+      name: 'stub-edzet-runtime',
       enforce: 'pre',
-      resolveId(id) { if (id === '@wailsio/runtime') return '\0wails-runtime' },
-      load(id) { if (id === '\0wails-runtime') return 'export const Call = {}; export class CancellablePromise extends Promise {}' },
+      resolveId(id) { if (/(?:^|\/)core\/runtime(?:\.[jt]s)?$/.test(id)) return '\0edzet-runtime' },
+      load(id) { if (id === '\0edzet-runtime') return 'export class RuntimeError extends Error {}; export const Call = { ByName: async () => [], RuntimeError }; export class CancellablePromise extends Promise { cancel() {} }; export const Events = { On: () => () => undefined, Once: () => () => undefined, Off: () => undefined, Emit: async () => false }; export const Browser = { OpenURL: async () => undefined }; export const Clipboard = { SetText: async () => true, Text: async () => "" }; export const isDesktopRuntime = () => false' },
     }],
   })
   const jobs = await server.ssrLoadModule('/src/lib/spreadsheets/chartJobs.ts')

@@ -1,4 +1,4 @@
-//go:build (!darwin && !windows && !linux) || ((darwin || linux) && !cgo)
+//go:build (!darwin && !linux) || ((darwin || linux) && !cgo)
 
 package cef
 

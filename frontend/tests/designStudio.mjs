@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { createRequire } from 'node:module'
-import { readFileSync, mkdirSync } from 'node:fs'
+import { mkdirSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { createServer } from 'vite'
 import { svelte } from '@sveltejs/vite-plugin-svelte'
@@ -10,22 +10,28 @@ import { svelte } from '@sveltejs/vite-plugin-svelte'
 const { chromium } = createRequire(import.meta.url)('playwright-core')
 const output = resolve('../agentdocs/fix-split-layers')
 test('Design layers, effects, AI previews and native cutouts', async (t) => {
-  const methods = {}
-  for (const service of ['aiservice', 'designservice']) {
-    const source = readFileSync('bindings/edzet/internal/desktop/' + service + '.ts', 'utf8')
-    for (const [, name, id] of source.matchAll(/export function (\w+)\([^]*?\$Call\.ByID\((\d+)/g))
-      methods[id] = name
-  }
   const server = await createServer({
     configFile: false,
     cacheDir: resolve('node_modules/.vite-design'),
     logLevel: 'error',
-    define: { __EDZET_VERSION__: '"test"', __METHODS__: JSON.stringify(methods) },
+    define: { __EDZET_VERSION__: '"test"' },
     server: { host: '127.0.0.1', port: 0, hmr: false, fs: { allow: [resolve('..')] } },
     plugins: [
       svelte(),
       {
         name: 'design-fixture',
+        enforce: 'pre',
+        resolveId(id) {
+          if (/(?:^|\/)core\/capability(?:\.[jt]s)?$/.test(id) || id === './capability') return '\0test-capability'
+        },
+        load(id) {
+          if (id === '\0test-capability') return `
+            export class RuntimeError extends Error { constructor(m) { super(m); this.name = 'RuntimeError' } }
+            export const coreReady = Promise.resolve()
+            export const hasCoreSession = () => true
+            export const callGo = (service, method, args) => window.__edzetTestCall(service, method, args)
+            export const connectEvents = async () => ({ send() {}, close() {} })`
+        },
         transformIndexHtml: (html) => html.replace('/src/main.ts', '/tests/design-fixture.js'),
       },
     ],

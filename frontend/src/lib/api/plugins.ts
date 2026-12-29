@@ -1,4 +1,4 @@
-import { Events } from '@wailsio/runtime'
+import { Events } from '../core/runtime'
 import { PluginHostService, PluginService } from '../../../bindings/edzet/internal/desktop'
 import type { SafeModeStatus } from '../../../bindings/edzet/internal/desktop/models'
 import { SourceKind, type Plugin, type Tool } from '../../../bindings/edzet/internal/plugins/models'

@@ -101,7 +101,7 @@ test('the capability is redeemed once and rides on every runtime call', async ()
     return url.endsWith('/edzet-internal/core-bootstrap') ? json({ token }) : json({ ok: true })
   }
   try {
-    const { coreReady } = await h.load('/src/lib/core/capability.ts')
+    const { coreReady, callGo } = await h.load('/src/lib/core/capability.ts')
     await coreReady
     assert.equal(requests.length, 1)
     assert.equal(requests[0].options.method, 'POST')
@@ -110,13 +110,14 @@ test('the capability is redeemed once and rides on every runtime call', async ()
     // A plugin that replaces fetch afterwards sees nothing.
     let leaked = 0
     globalThis.fetch = async () => { leaked++; return json({}) }
-    assert.deepEqual(await globalThis.__edzetTransport.call(1, 2, '', ['x']), { ok: true })
+    assert.deepEqual(await callGo('WorkspaceService', 'GetOpenFolder', ['x']), { ok: true })
     assert.equal(leaked, 0)
     const sent = requests[1]
-    assert.ok(sent.url.endsWith('/wails/runtime'))
+    assert.ok(sent.url.endsWith('/edzet-rpc/call'))
     assert.equal(sent.options.headers['X-Edzet-Core-Cap'], token)
+    assert.equal(sent.options.headers['X-Edzet-Window-Name'], 'main')
     assert.equal(Object.getPrototypeOf(sent.options.headers), null)
-    assert.deepEqual(JSON.parse(sent.options.body), { object: 1, method: 2, args: ['x'] })
+    assert.deepEqual(JSON.parse(sent.options.body), { service: 'WorkspaceService', method: 'GetOpenFolder', args: ['x'] })
 
     // Nowhere a plugin could read it.
     assert.ok(!Object.values(globalThis).includes(token))

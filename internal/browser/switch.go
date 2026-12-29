@@ -114,7 +114,16 @@ func (m *Manager) ListEngines(_ context.Context) EnginesStatus {
 	if !slices.Contains(supported, defaultEng) && len(supported) > 0 {
 		defaultEng = supported[0]
 	}
+	if defaultEng != "" && m.backends[defaultEng] == nil {
+		for _, cand := range supported {
+			if m.backends[cand] != nil {
+				defaultEng = cand
+				break
+			}
+		}
+	}
 
+	manifestSystemManaged := m.installer.Manifest().SystemManaged
 	engines := make([]EngineInfo, 0, len(supported))
 	for _, id := range supported {
 		be := m.backends[id]
@@ -139,17 +148,26 @@ func (m *Manager) ListEngines(_ context.Context) EnginesStatus {
 			}
 			version = "macOS WKWebView"
 		} else {
-			installed = instStatus.Installed || isReady
-			ready = installed && be != nil
-			state = instStatus.State
-			if isReady && !isBusyEngineState(state) {
-				state = EngineStateRunning
-			} else if installed && state == EngineStateNotInstalled {
-				state = EngineStateReady
+			if manifestSystemManaged {
+				sysManaged = true
 			}
-			version = instStatus.ChromiumVersion
-			if version == "" {
-				version = instStatus.Version
+			if be == nil && manifestSystemManaged && m.backends[EngineChromium] != nil && id != EngineChromium {
+				installed = false
+				ready = false
+				state = EngineStateNotInstalled
+			} else {
+				installed = instStatus.Installed || isReady
+				ready = installed && be != nil
+				state = instStatus.State
+				if isReady && !isBusyEngineState(state) {
+					state = EngineStateRunning
+				} else if installed && state == EngineStateNotInstalled {
+					state = EngineStateReady
+				}
+				version = instStatus.ChromiumVersion
+				if version == "" {
+					version = instStatus.Version
+				}
 			}
 		}
 

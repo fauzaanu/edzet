@@ -1,7 +1,6 @@
+//go:build windows
+
 package browser
 
-import "github.com/wailsapp/go-webview2/webviewloader"
-
-func webView2Version() (string, error) {
-	return webviewloader.GetAvailableCoreWebView2BrowserVersionString("")
-}
+// In Electron mode the host supplies Chromium's version via InstallerOptions.SystemVersion.
+func webView2Version() (string, error) { return "", nil }

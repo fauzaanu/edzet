@@ -77,7 +77,7 @@ func SupportedEnginesForPlatform(goos, goarch string) []EngineID {
 	case "darwin/arm64", "darwin/amd64":
 		return []EngineID{EngineChromium, EngineWebKit}
 	case "windows/amd64", "windows/arm64":
-		return []EngineID{EngineWebView2}
+		return []EngineID{EngineWebView2, EngineChromium}
 	case "linux/amd64", "linux/arm64":
 		return []EngineID{EngineChromium}
 	default:

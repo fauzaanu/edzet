@@ -1,7 +1,7 @@
 // From frontend with playwright-core on NODE_PATH, run node --test tests/scriptRuntimes.mjs.
 // EDZET_RUNTIME_SCREENSHOTS=1 captures both widths and color schemes.
 import assert from 'node:assert/strict'
-import { mkdirSync, readFileSync } from 'node:fs'
+import { mkdirSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
 import { test } from 'node:test'
@@ -13,14 +13,26 @@ const capture = process.env.EDZET_RUNTIME_SCREENSHOTS
 const output = resolve('../agentdocs/issue-158')
 
 test('custom package review, explicit approval, retry, removal and runtime availability', async t => {
-  const source = readFileSync('bindings/edzet/internal/desktop/spreadsheetservice.ts', 'utf8')
-  const methods = {}
-  for (const [, name, id] of source.matchAll(/export function (\w+)\([^]*?\$Call\.ByID\((\d+)/g)) methods[id] = name
   const server = await createServer({
     configFile: false, cacheDir: resolve('node_modules/.vite-script-runtimes'), logLevel: 'silent',
-    define: { __EDZET_VERSION__: '"test"', __METHODS__: JSON.stringify(methods) },
+    define: { __EDZET_VERSION__: '"test"' },
     server: { host: '127.0.0.1', port: 0, hmr: false, fs: { allow: [resolve('..')] } },
-    plugins: [svelte(), { name: 'runtime-fixture', transformIndexHtml: html => html.replace('/src/main.ts', '/tests/scriptRuntimes-fixture.js') }],
+    plugins: [svelte(), {
+      name: 'runtime-fixture',
+      enforce: 'pre',
+      resolveId(id) {
+        if (/(?:^|\/)core\/capability(?:\.[jt]s)?$/.test(id) || id === './capability') return '\0test-capability'
+      },
+      load(id) {
+        if (id === '\0test-capability') return `
+          export class RuntimeError extends Error { constructor(m) { super(m); this.name = 'RuntimeError' } }
+          export const coreReady = Promise.resolve()
+          export const hasCoreSession = () => true
+          export const callGo = (service, method, args) => window.__edzetTestCall(service, method, args)
+          export const connectEvents = async () => ({ send() {}, close() {} })`
+      },
+      transformIndexHtml: html => html.replace('/src/main.ts', '/tests/scriptRuntimes-fixture.js'),
+    }],
   })
   t.after(() => server.close())
   await server.listen()

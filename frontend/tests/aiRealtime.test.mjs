@@ -16,24 +16,12 @@ Object.defineProperty(globalThis, 'localStorage', {
   value: { getItem: () => null, setItem: () => undefined, removeItem: () => undefined },
 })
 
-const ids = {}
-for (const [file, names] of Object.entries({
-  'desktop/writingservice': ['GetDocument'],
-  'desktop/aiservice': ['StartChat', 'GetRun'],
-})) {
-  const source = read(`../bindings/edzet/internal/${file}.ts`)
-  for (const name of names) {
-    ids[source.match(new RegExp(`export function ${name}\\([^]*?ByID\\((\\d+)`))[1]] = name
-  }
-}
-
 const backend = { saved: new Map(), reads: [], manual: false, run: null }
 const document = (id, version) => ({
   id, version, title: id, body: 'v' + version, folderId: null, projectId: 'p', kind: 'presentation', styleId: null, direction: 'auto',
 })
 const save = (id, version) => backend.saved.set(id, document(id, version))
-globalThis.__edzetCall = async (call, ...args) => {
-  const name = ids[call]
+globalThis.__edzetCall = async (_service, name, ...args) => {
   if (name === 'GetDocument') {
     // The answer is what was saved when the read began, as with a real query.
     const result = structuredClone(backend.saved.get(args[0]))
@@ -49,17 +37,19 @@ globalThis.__edzetCall = async (call, ...args) => {
   return []
 }
 backend.runs = 0
-const stubWailsPlugin = {
-  name: 'stub-wails-runtime',
+const stubRuntimePlugin = {
+  name: 'stub-edzet-runtime',
   enforce: 'pre',
-  resolveId(id) { if (id === '@wailsio/runtime') return '\0wails-runtime' },
+  resolveId(id) { if (/(?:^|\/)core\/runtime(?:\.[jt]s)?$/.test(id)) return '\0edzet-runtime' },
   load(id) {
-    if (id === '\0wails-runtime') return `
-      export const Call = { ByID: (...args) => globalThis.__edzetCall(...args) }
-      export const Create = new Proxy({}, { get: () => () => value => value })
-      export class CancellablePromise extends Promise {}
+    if (id === '\0edzet-runtime') return `
+      export class RuntimeError extends Error {}
+      export const Call = { ByName: (...args) => globalThis.__edzetCall(...args), RuntimeError }
+      export class CancellablePromise extends Promise { cancel() {} }
       export const Browser = { OpenURL: async () => undefined }
-      export const Events = { On: () => () => undefined }`
+      export const Clipboard = { SetText: async () => true, Text: async () => '' }
+      export const Events = { On: () => () => undefined, Once: () => () => undefined, Off: () => undefined, Emit: async () => false }
+      export const isDesktopRuntime = () => false`
   },
 }
 
@@ -69,8 +59,7 @@ before(async () => {
     cacheDir: fileURLToPath(new URL('../node_modules/.vite-ai-realtime', import.meta.url)),
     root, configFile: false, appType: 'custom', logLevel: 'silent',
     server: { middlewareMode: true, hmr: false, ws: false, watch: null },
-    ssr: { noExternal: ['@wailsio/runtime'] },
-    plugins: [stubWailsPlugin, svelte()],
+    plugins: [stubRuntimePlugin, svelte()],
     optimizeDeps: { noDiscovery: true },
   })
   helpers = await server.ssrLoadModule('/src/lib/ai/presence.ts')

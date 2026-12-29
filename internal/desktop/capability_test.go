@@ -261,3 +261,62 @@ func TestEveryServiceMethodRequiresCore(t *testing.T) {
 		t.Fatalf("only %d methods were checked", total)
 	}
 }
+
+func TestCoreGateRefusesRPCCallsWithoutTheCapability(t *testing.T) {
+	gate, serve, reached := gated(t)
+	gate.ArmWindow()
+	token := redeemed(t, serve(http.MethodPost, CoreBootstrapPath, nil))
+
+	capability := func(value string) http.Header { return http.Header{CoreCapabilityHeader: {value}} }
+	for name, header := range map[string]http.Header{
+		"no header":    nil,
+		"empty":        capability(""),
+		"wrong":        capability(strings.Repeat("0", 64)),
+		"prefix":       capability(token[:63]),
+		"longer":       capability(token + "0"),
+		"other header": {"Authorization": {"Bearer " + token}},
+	} {
+		if response := serve(http.MethodPost, CoreRPCCallPath, header); response.Code != http.StatusForbidden {
+			t.Errorf("%s: RPC call answered %d", name, response.Code)
+		}
+	}
+	for _, target := range []string{"/edzet-rpc//call", "/edzet-rpc/./call", "/edzet-rpc/x/../call", "//edzet-rpc/call", "/edzet-rpc/call/"} {
+		if response := serve(http.MethodPost, target, nil); response.Code != http.StatusForbidden {
+			t.Errorf("%s answered %d without the capability", target, response.Code)
+		}
+	}
+	if *reached != 0 {
+		t.Fatalf("%d refused RPC calls reached the handler", *reached)
+	}
+
+	response := serve(http.MethodPost, CoreRPCCallPath, capability(token))
+	if response.Code != http.StatusOK || response.Header().Get("X-Core") != "yes" || *reached != 1 {
+		t.Fatalf("a core RPC call was refused: %d, core %q, reached %d", response.Code, response.Header().Get("X-Core"), *reached)
+	}
+
+	// The WebSocket events endpoint passes through for first-frame auth and never
+	// attaches coreVerifiedKey{} to the HTTP request context.
+	evResp := serve(http.MethodGet, CoreRPCEventsPath, capability(token))
+	if evResp.Code != http.StatusOK || evResp.Header().Get("X-Core") != "no" {
+		t.Fatalf("events endpoint: %d, core %q", evResp.Code, evResp.Header().Get("X-Core"))
+	}
+}
+
+func TestCoreGateVerifyToken(t *testing.T) {
+	gate, err := NewCoreGate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var nilGate *CoreGate
+	if nilGate.VerifyToken(gate.tokenHex) {
+		t.Fatal("nil gate accepted a token")
+	}
+	if !gate.VerifyToken(gate.tokenHex) {
+		t.Fatal("gate rejected its own token")
+	}
+	for _, bad := range []string{"", strings.Repeat("a", 64), gate.tokenHex[:63], gate.tokenHex + "0"} {
+		if gate.VerifyToken(bad) {
+			t.Errorf("gate accepted invalid token %q", bad)
+		}
+	}
+}

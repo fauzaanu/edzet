@@ -9,72 +9,72 @@
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
-import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wailsio/runtime";
+import { Call as $Call, CancellablePromise as $CancellablePromise } from "../../../../src/lib/core/runtime.js";
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
 import * as dhivehi$0 from "../dhivehi/models.js";
 
 export function AddCustomWord(scope: string, projectID: string, word: string, definition: string, note: string): $CancellablePromise<dhivehi$0.CustomWord> {
-    return $Call.ByID(3280864362, scope, projectID, word, definition, note);
+    return $Call.ByName("DhivehiService", "AddCustomWord", scope, projectID, word, definition, note);
 }
 
 export function CancelAIRun(runID: string): $CancellablePromise<void> {
-    return $Call.ByID(691656539, runID);
+    return $Call.ByName("DhivehiService", "CancelAIRun", runID);
 }
 
 export function CheckText(text: string, projectID: string, opts: dhivehi$0.CheckOptions): $CancellablePromise<dhivehi$0.CheckResult> {
-    return $Call.ByID(1272839237, text, projectID, opts);
+    return $Call.ByName("DhivehiService", "CheckText", text, projectID, opts);
 }
 
 export function DeleteDataset(id: string): $CancellablePromise<dhivehi$0.Status> {
-    return $Call.ByID(5410855, id);
+    return $Call.ByName("DhivehiService", "DeleteDataset", id);
 }
 
 export function DownloadRadheef(): $CancellablePromise<dhivehi$0.Status> {
-    return $Call.ByID(1498245537);
+    return $Call.ByName("DhivehiService", "DownloadRadheef");
 }
 
 export function DownloadWiktionary(): $CancellablePromise<dhivehi$0.Status> {
-    return $Call.ByID(3299943253);
+    return $Call.ByName("DhivehiService", "DownloadWiktionary");
 }
 
 export function ExplainWordAI(req: dhivehi$0.ExplainWordRequest): $CancellablePromise<dhivehi$0.ExplainWordResult> {
-    return $Call.ByID(3266195367, req);
+    return $Call.ByName("DhivehiService", "ExplainWordAI", req);
 }
 
 export function GetCachedWordAI(word: string, sentence: string, model: string): $CancellablePromise<dhivehi$0.ExplainWordResult | null> {
-    return $Call.ByID(566624466, word, sentence, model);
+    return $Call.ByName("DhivehiService", "GetCachedWordAI", word, sentence, model);
 }
 
 export function GetStatus(projectID: string): $CancellablePromise<dhivehi$0.Status> {
-    return $Call.ByID(4152694908, projectID);
+    return $Call.ByName("DhivehiService", "GetStatus", projectID);
 }
 
 export function ImportPackBytes(filename: string, dataBase64: string): $CancellablePromise<dhivehi$0.Status> {
-    return $Call.ByID(1296215181, filename, dataBase64);
+    return $Call.ByName("DhivehiService", "ImportPackBytes", filename, dataBase64);
 }
 
 export function ListCustomWords(scope: string, projectID: string): $CancellablePromise<dhivehi$0.CustomWord[] | null> {
-    return $Call.ByID(1172854750, scope, projectID);
+    return $Call.ByName("DhivehiService", "ListCustomWords", scope, projectID);
 }
 
 export function LookupWord(word: string, projectID: string): $CancellablePromise<dhivehi$0.LookupResult> {
-    return $Call.ByID(1732693032, word, projectID);
+    return $Call.ByName("DhivehiService", "LookupWord", word, projectID);
 }
 
 export function PickAndImportPack(): $CancellablePromise<dhivehi$0.Status> {
-    return $Call.ByID(1199976712);
+    return $Call.ByName("DhivehiService", "PickAndImportPack");
 }
 
 export function RemoveCustomWord(scope: string, projectID: string, word: string): $CancellablePromise<void> {
-    return $Call.ByID(3387532649, scope, projectID, word);
+    return $Call.ByName("DhivehiService", "RemoveCustomWord", scope, projectID, word);
 }
 
 export function ReviewTextAI(req: dhivehi$0.ReviewTextRequest): $CancellablePromise<dhivehi$0.ReviewTextResult> {
-    return $Call.ByID(467673511, req);
+    return $Call.ByName("DhivehiService", "ReviewTextAI", req);
 }
 
 export function SearchDictionary(query: string, projectID: string, limit: number): $CancellablePromise<dhivehi$0.Entry[] | null> {
-    return $Call.ByID(2591196218, query, projectID, limit);
+    return $Call.ByName("DhivehiService", "SearchDictionary", query, projectID, limit);
 }

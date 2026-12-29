@@ -8,32 +8,32 @@
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
-import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wailsio/runtime";
+import { Call as $Call, CancellablePromise as $CancellablePromise } from "../../../../src/lib/core/runtime.js";
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
 import * as remote$0 from "../remote/models.js";
 
 export function CloudflaredStatus(): $CancellablePromise<remote$0.CloudflaredStatus> {
-    return $Call.ByID(2944247172);
+    return $Call.ByName("RemoteService", "CloudflaredStatus");
 }
 
 export function RestartTunnel(): $CancellablePromise<remote$0.Status> {
-    return $Call.ByID(1351816586);
+    return $Call.ByName("RemoteService", "RestartTunnel");
 }
 
 export function Start(relay: string): $CancellablePromise<remote$0.Status> {
-    return $Call.ByID(4164289915, relay);
+    return $Call.ByName("RemoteService", "Start", relay);
 }
 
 export function StartWithOptions(opts: remote$0.StartOptions): $CancellablePromise<remote$0.Status> {
-    return $Call.ByID(1278920983, opts);
+    return $Call.ByName("RemoteService", "StartWithOptions", opts);
 }
 
 export function Status(): $CancellablePromise<remote$0.Status> {
-    return $Call.ByID(929350299);
+    return $Call.ByName("RemoteService", "Status");
 }
 
 export function Stop(): $CancellablePromise<remote$0.Status> {
-    return $Call.ByID(1509640233);
+    return $Call.ByName("RemoteService", "Stop");
 }

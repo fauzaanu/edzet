@@ -12,16 +12,19 @@ import { createServer } from 'vite'
 const root = fileURLToPath(new URL('..', import.meta.url))
 const fixture = JSON.parse(readFileSync(new URL('../../internal/spreadsheets/testdata/formulas.json', import.meta.url), 'utf8'))
 
-const stubWailsPlugin = {
-  name: 'stub-wails-runtime',
+const stubRuntimePlugin = {
+  name: 'stub-edzet-runtime',
   enforce: 'pre',
-  resolveId(id) { if (id === '@wailsio/runtime') return '\0wails-runtime' },
+  resolveId(id) { if (/(?:^|\/)core\/runtime(?:\.[jt]s)?$/.test(id)) return '\0edzet-runtime' },
   load(id) {
-    if (id === '\0wails-runtime') {
-      return `export const Call = { ByID: async () => [] }
-export const Create = new Proxy({}, { get: () => () => value => value })
-export class CancellablePromise extends Promise {}
-export const Events = { On: () => () => undefined }`
+    if (id === '\0edzet-runtime') {
+      return `export class RuntimeError extends Error {}
+export const Call = { ByName: async () => [], RuntimeError }
+export class CancellablePromise extends Promise { cancel() {} }
+export const Browser = { OpenURL: async () => undefined }
+export const Clipboard = { SetText: async () => true, Text: async () => '' }
+export const Events = { On: () => () => undefined, Once: () => () => undefined, Off: () => undefined, Emit: async () => false }
+export const isDesktopRuntime = () => false`
     }
   },
 }
@@ -51,8 +54,7 @@ before(async () => {
     appType: 'custom',
     logLevel: 'silent',
     server: { middlewareMode: true, hmr: false, ws: false, watch: null },
-    ssr: { noExternal: ['@wailsio/runtime'] },
-    plugins: [stubWailsPlugin, svelte()],
+    plugins: [stubRuntimePlugin, svelte()],
   })
   F = await server.ssrLoadModule('/src/lib/spreadsheets/formula.ts')
   FC = await server.ssrLoadModule('/src/lib/spreadsheets/formulaCatalog.ts')

@@ -1,4 +1,4 @@
-import { Browser, Events } from '@wailsio/runtime'
+import { Browser, Events } from '../core/runtime'
 import { UpdateService } from '../../../bindings/edzet/internal/desktop'
 import type { CheckResult, Progress, Status } from '../../../bindings/edzet/internal/updater/models'
 

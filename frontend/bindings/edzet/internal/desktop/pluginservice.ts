@@ -8,7 +8,7 @@
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
-import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wailsio/runtime";
+import { Call as $Call, CancellablePromise as $CancellablePromise } from "../../../../src/lib/core/runtime.js";
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
@@ -23,30 +23,30 @@ import * as $models from "./models.js";
  * native folder picker, and a cancelled picker returns nil.
  */
 export function AddLocalPlugin(path: string): $CancellablePromise<plugins$0.Plugin | null> {
-    return $Call.ByID(1361111829, path);
+    return $Call.ByName("PluginService", "AddLocalPlugin", path);
 }
 
 export function GetPluginSettings(id: string): $CancellablePromise<{ [_ in string]?: any } | null> {
-    return $Call.ByID(2882775402, id);
+    return $Call.ByName("PluginService", "GetPluginSettings", id);
 }
 
 /**
  * GetSafeMode reports whether Safe Mode is on and why.
  */
 export function GetSafeMode(): $CancellablePromise<$models.SafeModeStatus> {
-    return $Call.ByID(1691798430);
+    return $Call.ByName("PluginService", "GetSafeMode");
 }
 
 export function GetScopedPluginSettings(id: string, scope: string): $CancellablePromise<{ [_ in string]?: any } | null> {
-    return $Call.ByID(2677820770, id, scope);
+    return $Call.ByName("PluginService", "GetScopedPluginSettings", id, scope);
 }
 
 export function InspectPlugin(id: string): $CancellablePromise<plugins$0.PluginDetail> {
-    return $Call.ByID(1460406559, id);
+    return $Call.ByName("PluginService", "InspectPlugin", id);
 }
 
 export function InstallPluginFromGitHub(repo: string, ref: string): $CancellablePromise<plugins$0.Plugin> {
-    return $Call.ByID(2748932959, repo, ref);
+    return $Call.ByName("PluginService", "InstallPluginFromGitHub", repo, ref);
 }
 
 /**
@@ -55,15 +55,15 @@ export function InstallPluginFromGitHub(repo: string, ref: string): $Cancellable
  * instance makes, and Go takes the plugin's identity from it alone.
  */
 export function IssuePluginSession(id: string): $CancellablePromise<string> {
-    return $Call.ByID(4238268756, id);
+    return $Call.ByName("PluginService", "IssuePluginSession", id);
 }
 
 export function ListDocumentKinds(): $CancellablePromise<plugins$0.DocumentKindSpec[] | null> {
-    return $Call.ByID(905435260);
+    return $Call.ByName("PluginService", "ListDocumentKinds");
 }
 
 export function ListPlugins(): $CancellablePromise<plugins$0.Plugin[] | null> {
-    return $Call.ByID(3319592592);
+    return $Call.ByName("PluginService", "ListPlugins");
 }
 
 /**
@@ -71,26 +71,26 @@ export function ListPlugins(): $CancellablePromise<plugins$0.Plugin[] | null> {
  * its plugins have loaded and it has stayed up for a moment.
  */
 export function MarkBootHealthy(): $CancellablePromise<void> {
-    return $Call.ByID(1236056926);
+    return $Call.ByName("PluginService", "MarkBootHealthy");
 }
 
 export function PatchPluginSettings(id: string, patch: { [_ in string]?: any } | null, scope: string): $CancellablePromise<{ [_ in string]?: any } | null> {
-    return $Call.ByID(2703423564, id, patch, scope);
+    return $Call.ByName("PluginService", "PatchPluginSettings", id, patch, scope);
 }
 
 export function PinPluginRef(id: string, ref: string): $CancellablePromise<plugins$0.Plugin> {
-    return $Call.ByID(2182290081, id, ref);
+    return $Call.ByName("PluginService", "PinPluginRef", id, ref);
 }
 
 export function PreviewPluginUpdate(id: string): $CancellablePromise<plugins$0.UpdatePreview> {
-    return $Call.ByID(758590894, id);
+    return $Call.ByName("PluginService", "PreviewPluginUpdate", id);
 }
 
 /**
  * ProviderCallTool runs an Edzet tool through the run's own grant.
  */
 export function ProviderCallTool(callID: string, name: string, argsJSON: string): $CancellablePromise<plugins$0.ProviderToolResult> {
-    return $Call.ByID(3977556155, callID, name, argsJSON);
+    return $Call.ByName("PluginService", "ProviderCallTool", callID, name, argsJSON);
 }
 
 /**
@@ -98,19 +98,19 @@ export function ProviderCallTool(callID: string, name: string, argsJSON: string)
  * running provider call.
  */
 export function ProviderStream(callID: string, kind: string, text: string): $CancellablePromise<void> {
-    return $Call.ByID(1800232005, callID, kind, text);
+    return $Call.ByName("PluginService", "ProviderStream", callID, kind, text);
 }
 
 export function ReadPluginFile(id: string, relPath: string): $CancellablePromise<string> {
-    return $Call.ByID(2778181025, id, relPath);
+    return $Call.ByName("PluginService", "ReadPluginFile", id, relPath);
 }
 
 export function ReloadPlugin(id: string): $CancellablePromise<plugins$0.Plugin> {
-    return $Call.ByID(1933148786, id);
+    return $Call.ByName("PluginService", "ReloadPlugin", id);
 }
 
 export function RemovePlugin(id: string): $CancellablePromise<void> {
-    return $Call.ByID(929411363, id);
+    return $Call.ByName("PluginService", "RemovePlugin", id);
 }
 
 /**
@@ -119,11 +119,11 @@ export function RemovePlugin(id: string): $CancellablePromise<void> {
  * client as progress. fraction is 0 to 1, or -1 when the tool did not say.
  */
 export function ReportPluginToolProgress(callID: string, message: string, fraction: number): $CancellablePromise<void> {
-    return $Call.ByID(1158538560, callID, message, fraction);
+    return $Call.ByName("PluginService", "ReportPluginToolProgress", callID, message, fraction);
 }
 
 export function ResetPluginSettings(id: string, scope: string): $CancellablePromise<void> {
-    return $Call.ByID(3007824721, id, scope);
+    return $Call.ByName("PluginService", "ResetPluginSettings", id, scope);
 }
 
 /**
@@ -131,7 +131,7 @@ export function ResetPluginSettings(id: string, scope: string): $CancellableProm
  * tool's JSON result and failure its error message, if it failed.
  */
 export function ResolvePluginToolCall(callID: string, resultJSON: string, failure: string): $CancellablePromise<void> {
-    return $Call.ByID(843686453, callID, resultJSON, failure);
+    return $Call.ByName("PluginService", "ResolvePluginToolCall", callID, resultJSON, failure);
 }
 
 /**
@@ -139,7 +139,7 @@ export function ResolvePluginToolCall(callID: string, resultJSON: string, failur
  * operation's JSON result and failure its error message, if it failed.
  */
 export function ResolveProviderCall(callID: string, resultJSON: string, failure: string): $CancellablePromise<void> {
-    return $Call.ByID(316411253, callID, resultJSON, failure);
+    return $Call.ByName("PluginService", "ResolveProviderCall", callID, resultJSON, failure);
 }
 
 /**
@@ -148,33 +148,33 @@ export function ResolveProviderCall(callID: string, resultJSON: string, failure:
  * secret can be revealed.
  */
 export function RevealPluginSecret(id: string, key: string): $CancellablePromise<string> {
-    return $Call.ByID(1046882306, id, key);
+    return $Call.ByName("PluginService", "RevealPluginSecret", id, key);
 }
 
 /**
  * RevokePluginSession ends the session of an instance that was unloaded.
  */
 export function RevokePluginSession(token: string): $CancellablePromise<void> {
-    return $Call.ByID(1679542731, token);
+    return $Call.ByName("PluginService", "RevokePluginSession", token);
 }
 
 export function SetPluginEnabled(id: string, enabled: boolean): $CancellablePromise<plugins$0.Plugin> {
-    return $Call.ByID(1589536496, id, enabled);
+    return $Call.ByName("PluginService", "SetPluginEnabled", id, enabled);
 }
 
 export function SetPluginSettings(id: string, settings: { [_ in string]?: any } | null): $CancellablePromise<{ [_ in string]?: any } | null> {
-    return $Call.ByID(4241219350, id, settings);
+    return $Call.ByName("PluginService", "SetPluginSettings", id, settings);
 }
 
 /**
  * SetSafeMode pauses or resumes third-party plugins at once, without a restart.
  */
 export function SetSafeMode(on: boolean): $CancellablePromise<$models.SafeModeStatus> {
-    return $Call.ByID(160300354, on);
+    return $Call.ByName("PluginService", "SetSafeMode", on);
 }
 
 export function SetVaultPluginEnabled(id: string, enabled: boolean | null): $CancellablePromise<plugins$0.Plugin> {
-    return $Call.ByID(313865316, id, enabled);
+    return $Call.ByName("PluginService", "SetVaultPluginEnabled", id, enabled);
 }
 
 /**
@@ -182,7 +182,7 @@ export function SetVaultPluginEnabled(id: string, enabled: boolean | null): $Can
  * api.ai.registerTool, so MCP clients can list and call them.
  */
 export function SyncPluginTools(tools: plugins$0.Tool[] | null): $CancellablePromise<void> {
-    return $Call.ByID(2197677491, tools);
+    return $Call.ByName("PluginService", "SyncPluginTools", tools);
 }
 
 /**
@@ -190,13 +190,13 @@ export function SyncPluginTools(tools: plugins$0.Tool[] | null): $CancellablePro
  * api.ai.registerProvider.
  */
 export function SyncProviders(providers: plugins$0.Provider[] | null): $CancellablePromise<void> {
-    return $Call.ByID(1299002739, providers);
+    return $Call.ByName("PluginService", "SyncProviders", providers);
 }
 
 export function UpdatePlugin(id: string): $CancellablePromise<plugins$0.Plugin> {
-    return $Call.ByID(1076383198, id);
+    return $Call.ByName("PluginService", "UpdatePlugin", id);
 }
 
 export function WritePluginFile(id: string, relPath: string, content: string): $CancellablePromise<plugins$0.Plugin> {
-    return $Call.ByID(3489796698, id, relPath, content);
+    return $Call.ByName("PluginService", "WritePluginFile", id, relPath, content);
 }

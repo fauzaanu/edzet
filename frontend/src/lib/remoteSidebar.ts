@@ -1,4 +1,4 @@
-import { Events } from '@wailsio/runtime'
+import { Events } from './core/runtime'
 import type { Document } from './api/workspace'
 import { browserFeature } from './browser/feature.svelte'
 import { parseBrowserDocument } from './browser/trail'

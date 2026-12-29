@@ -1,4 +1,4 @@
-import { Events } from '@wailsio/runtime'
+import { Events } from '../core/runtime'
 import * as service from '../../../bindings/edzet/internal/desktop/benchmarkservice'
 import type {
   AddCustomOCRInput, Catalog, CustomOCRItem, DatasetStatus, ModelScorecard, PickedImage, RunConfig, RunDetail, RunStatus, RunSummary, Target, TaskKind,

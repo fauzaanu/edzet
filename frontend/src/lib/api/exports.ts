@@ -1,4 +1,4 @@
-import { Events } from '@wailsio/runtime'
+import { Events } from '../core/runtime'
 import { ExportService } from '../../../bindings/edzet/internal/desktop'
 import type { PickedMailMergeFile } from '../../../bindings/edzet/internal/desktop/models'
 import type {

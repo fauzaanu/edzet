@@ -1,8 +1,7 @@
-// The real Svelte components and generated Wails calls, with an in-memory
+// The real Svelte components and generated desktop calls, with an in-memory
 // desktop transport. No GitHub access, vault or native window is needed.
 import { mount, unmount } from 'svelte'
 import { parse } from 'yaml'
-import { setTransport } from '@wailsio/runtime'
 import { connectSkills } from '../src/lib/studioView'
 import Settings from '../src/lib/components/SettingsView.svelte'
 import Masthead from '../src/lib/components/Masthead.svelte'
@@ -127,13 +126,10 @@ const methods = {
     return detail(skill)
   },
 }
-setTransport({
-  async call(object, method, name, args) {
-    if (object !== 0) return false
-    const parameters = JSON.parse(JSON.stringify(args.args))
-    return JSON.parse(JSON.stringify(await methods[__METHODS__[args.methodID]]?.(...parameters) ?? []))
-  },
-})
+window.__edzetTestCall = async (_service, method, args) => {
+  const parameters = JSON.parse(JSON.stringify(args))
+  return JSON.parse(JSON.stringify(await methods[method]?.(...parameters) ?? []))
+}
 const target = document.querySelector('#app')
 target.className = 'app'
 target.style.cssText = 'display:flex;flex-direction:column;align-items:stretch;color-scheme:light;--writing-font:"Source Serif 4",Faruma,serif'

@@ -75,7 +75,7 @@
 
 <script lang="ts">
   import { ArrowLeft } from '@lucide/svelte'
-  import { Call } from '@wailsio/runtime'
+  import { Call } from '../core/runtime'
   import { onMount, tick } from 'svelte'
 
   let { onselect, onback }: {
@@ -94,7 +94,7 @@
 
   async function loadCatalog() {
     try {
-      const reg = await Call.ByName('edzet/internal/desktop.PresentationService.ListDeckDesigns', '') as {
+      const reg = await Call.ByName('PresentationService', 'ListDeckDesigns', '') as {
         starters?: RegistryStarterItem[]
       } | null
       if (reg?.starters?.length) {

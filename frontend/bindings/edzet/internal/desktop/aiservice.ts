@@ -3,7 +3,7 @@
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
-import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wailsio/runtime";
+import { Call as $Call, CancellablePromise as $CancellablePromise } from "../../../../src/lib/core/runtime.js";
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
@@ -19,81 +19,81 @@ import * as chat$0 from "../chat/models.js";
 import * as model$0 from "../model/models.js";
 
 export function ApplyInlineAction(request: app$0.ApplyInlineRequest): $CancellablePromise<model$0.Document> {
-    return $Call.ByID(203941396, request);
+    return $Call.ByName("AIService", "ApplyInlineAction", request);
 }
 
 export function CancelRun(id: string): $CancellablePromise<void> {
-    return $Call.ByID(3451386024, id);
+    return $Call.ByName("AIService", "CancelRun", id);
 }
 
 export function CreateSchedule(request: chat$0.CreateScheduleRequest): $CancellablePromise<chat$0.Schedule> {
-    return $Call.ByID(652110960, request);
+    return $Call.ByName("AIService", "CreateSchedule", request);
 }
 
 export function DeleteSchedule(id: string): $CancellablePromise<boolean> {
-    return $Call.ByID(3553649299, id);
+    return $Call.ByName("AIService", "DeleteSchedule", id);
 }
 
 export function GetRun(id: string): $CancellablePromise<ai$0.Run> {
-    return $Call.ByID(3154787940, id);
+    return $Call.ByName("AIService", "GetRun", id);
 }
 
 export function GetUsage(): $CancellablePromise<ai$0.HarnessUsage[] | null> {
-    return $Call.ByID(3014882562);
+    return $Call.ByName("AIService", "GetUsage");
 }
 
 export function ListHarnesses(): $CancellablePromise<ai$0.Harness[] | null> {
-    return $Call.ByID(3411715395);
+    return $Call.ByName("AIService", "ListHarnesses");
 }
 
 export function ListModels(harness: string): $CancellablePromise<ai$0.Model[] | null> {
-    return $Call.ByID(2346049107, harness);
+    return $Call.ByName("AIService", "ListModels", harness);
 }
 
 export function ListSchedules(request: chat$0.ListSchedulesRequest): $CancellablePromise<chat$0.Schedule[] | null> {
-    return $Call.ByID(533333461, request);
+    return $Call.ByName("AIService", "ListSchedules", request);
 }
 
 export function PickChatAttachments(): $CancellablePromise<ai$0.ChatAttachment[] | null> {
-    return $Call.ByID(1207200084);
+    return $Call.ByName("AIService", "PickChatAttachments");
 }
 
 export function RefreshHarnesses(): $CancellablePromise<ai$0.Harness[] | null> {
-    return $Call.ByID(43503512);
+    return $Call.ByName("AIService", "RefreshHarnesses");
 }
 
 export function RefreshModels(harness: string): $CancellablePromise<ai$0.Model[] | null> {
-    return $Call.ByID(1819012570, harness);
+    return $Call.ByName("AIService", "RefreshModels", harness);
 }
 
 export function RefreshUsage(): $CancellablePromise<ai$0.HarnessUsage[] | null> {
-    return $Call.ByID(3336032871);
+    return $Call.ByName("AIService", "RefreshUsage");
 }
 
 export function RunScheduleNow(id: string): $CancellablePromise<string> {
-    return $Call.ByID(1895426853, id);
+    return $Call.ByName("AIService", "RunScheduleNow", id);
 }
 
 export function SetSchedulePaused(id: string, paused: boolean): $CancellablePromise<chat$0.Schedule> {
-    return $Call.ByID(2261306508, id, paused);
+    return $Call.ByName("AIService", "SetSchedulePaused", id, paused);
 }
 
 export function StageChatAttachmentBytes(filename: string, dataBase64: string): $CancellablePromise<ai$0.ChatAttachment> {
-    return $Call.ByID(347390497, filename, dataBase64);
+    return $Call.ByName("AIService", "StageChatAttachmentBytes", filename, dataBase64);
 }
 
 export function StartChat(request: app$0.ChatRequest): $CancellablePromise<string> {
-    return $Call.ByID(448125309, request);
+    return $Call.ByName("AIService", "StartChat", request);
 }
 
 export function StartInlineAction(request: app$0.InlineRequest): $CancellablePromise<string> {
-    return $Call.ByID(1218266920, request);
+    return $Call.ByName("AIService", "StartInlineAction", request);
 }
 
 export function SteerChat(request: app$0.ChatRequest): $CancellablePromise<string> {
-    return $Call.ByID(3532137372, request);
+    return $Call.ByName("AIService", "SteerChat", request);
 }
 
 export function UpdateSchedule(id: string, request: chat$0.UpdateScheduleRequest): $CancellablePromise<chat$0.Schedule> {
-    return $Call.ByID(981548253, id, request);
+    return $Call.ByName("AIService", "UpdateSchedule", id, request);
 }

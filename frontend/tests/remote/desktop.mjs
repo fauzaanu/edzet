@@ -1,7 +1,7 @@
-// Run by TestAndroidRemote and TestPhoneDesktopChat. Use the real App and Wails JS event runtime
+// Run by TestAndroidRemote and TestPhoneDesktopChat. Use the real App and native event runtime
 // in headless Chromium, with local fixture reads in place of native bindings.
 import { createRequire } from 'node:module'
-import { readFileSync, readdirSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import { createServer } from 'vite'
@@ -11,23 +11,16 @@ const { chromium } = createRequire(import.meta.url)('playwright-core')
 const lines = createInterface({ input: process.stdin })[Symbol.asyncIterator]()
 const workspace = JSON.parse((await lines.next()).value)
 const output = resolve(workspace.testChat ? '../agentdocs/_135-desktop' : '../agentdocs/_remote-checks')
-const bindings = 'bindings/edzet/internal/desktop'
-const methods = {}
-for (const file of readdirSync(bindings).filter(name => name.endsWith('service.ts'))) {
-  const source = readFileSync(resolve(bindings, file), 'utf8')
-  for (const [, name, id] of source.matchAll(/export function (\w+)\([^]*?\$Call\.ByID\((\d+)/g)) methods[id] = name
-}
 const server = await createServer({
   configFile: false, cacheDir: resolve(output, 'vite'), logLevel: 'silent',
   define: {
     __EDZET_VERSION__: JSON.stringify(JSON.parse(readFileSync('package.json', 'utf8')).version),
-    __METHODS__: JSON.stringify(methods),
   },
   server: { host: '127.0.0.1', port: 0, hmr: false },
   plugins: [svelte(), {
     name: 'remote-test-bindings', enforce: 'pre',
     resolveId(id) {
-      if (id.endsWith('/core/capability')) return resolve('tests/remote/fixture.js')
+      if (/(?:^|\/)core\/capability(?:\.[jt]s)?$/.test(id) || id === './capability') return resolve('tests/remote/fixture.js')
     },
   }],
 })
@@ -137,7 +130,7 @@ async function android(page, shot) {
     }
     const ack = await page.evaluate(event => {
       const result = new Promise(resolve => { window.ack = resolve })
-      window._wails.dispatchWailsEvent(event)
+      window.__edzetTestDispatch(event)
       return Promise.race([result, new Promise(resolve => setTimeout(() => resolve({}), 5000))])
     }, event)
     if (event.name === 'remote:open' && ack.opened) {

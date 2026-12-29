@@ -133,13 +133,6 @@ export async function startHarness(name, { storage = {} } = {}) {
     : String(url).includes('/edzet-plugin-io/')
       ? Promise.resolve().then(() => backend.netFetch(String(url), init)) : realFetch(url, init)
 
-  const methodNames = new Map()
-  const bindings = root + 'bindings/edzet/internal/desktop/'
-  for (const file of readdirSync(bindings)) {
-    for (const [, method, id] of readFileSync(bindings + file, 'utf8').matchAll(/export function (\w+)\([^]*?\$Call\.ByID\((\d+)/g)) {
-      methodNames.set(Number(id), file.replace('.ts', '') + '.' + method)
-    }
-  }
   // calls records what reached the backend, with a plugin's host calls shown as the core call they stand for.
   // hostCalls records those host calls as sent: the method and the session token, never a plugin id.
   const backend = { registry: [], global: {}, vault: {}, files: {}, calls: [], hostCalls: [], handlers: {}, listeners: new Map(),
@@ -279,9 +272,9 @@ export async function startHarness(name, { storage = {} } = {}) {
   })
   const host = hostBridge(backend.handlers)
   backend.sessions = host.sessions
-  globalThis.__edzetCall = (id, sent) => {
-    const binding = methodNames.get(id)
-    if (binding?.startsWith('pluginhostservice.')) backend.hostCalls.push([binding, ...sent])
+  globalThis.__edzetCall = (service, methodName, sent) => {
+    const binding = service.toLowerCase() + '.' + methodName
+    if (binding.startsWith('pluginhostservice.')) backend.hostCalls.push([binding, ...sent])
     let method, args
     try {
       [method, ...args] = host.resolve(binding, sent)
@@ -293,28 +286,26 @@ export async function startHarness(name, { storage = {} } = {}) {
     return Promise.resolve().then(() => backend.handlers[method](...args))
   }
   globalThis.__edzetEvents = backend.listeners
-  const wails = `
+  const runtimeStub = `
     export class RuntimeError extends Error {}
-    export const Call = { ByID: (id, ...args) => globalThis.__edzetCall(id, args), RuntimeError }
-    export const clientId = 'test-client'
-    export function setTransport(transport) { globalThis.__edzetTransport = transport }
-    export const Create = new Proxy({}, { get: () => () => value => value })
-    export class CancellablePromise extends Promise {}
+    export const Call = { ByName: (service, method, ...args) => globalThis.__edzetCall(service, method, args), RuntimeError }
+    export class CancellablePromise extends Promise { cancel() {} }
     export const Browser = { OpenURL: async () => undefined }
-    export const Events = { On(name, listener) { globalThis.__edzetEvents.set(name, listener); return () => {} } }
+    export const Clipboard = { SetText: async () => true, Text: async () => '' }
+    export const Events = { On(name, listener) { globalThis.__edzetEvents.set(name, listener); return () => {} }, Once(name, listener) { globalThis.__edzetEvents.set(name, listener); return () => {} }, Off() {}, Emit: async () => false }
+    export const isDesktopRuntime = () => false
   `
   const sources = {}
   const server = await createServer({ root, configFile: false, logLevel: 'silent', appType: 'custom',
     cacheDir: root + 'node_modules/.vite-' + name,
     server: { middlewareMode: true, hmr: false, ws: false, watch: null }, optimizeDeps: { noDiscovery: true },
-    ssr: { noExternal: ['@wailsio/runtime'] },
     plugins: [{ name: 'edzet-test-plugins', enforce: 'pre',
       resolveId(id) {
-        if (id === '@wailsio/runtime') return '\0wails-runtime'
+        if (/(?:^|\/)core\/runtime(?:\.[jt]s)?$/.test(id)) return '\0edzet-runtime'
         if (id.startsWith('/edzet-plugins/')) return '\0' + id
       },
       load(id) {
-        if (id === '\0wails-runtime') return wails
+        if (id === '\0edzet-runtime') return runtimeStub
         if (!id.startsWith('\0/edzet-plugins/')) return
         const [, plugin, file] = /^\0\/edzet-plugins\/([^/]+)\/([^?]+)/.exec(id)
         return sources[plugin]?.[file]

@@ -1,4 +1,4 @@
-import { Events } from '@wailsio/runtime'
+import { Events } from '../core/runtime'
 import * as service from '../../../bindings/edzet/internal/desktop/dhivehiservice'
 import type {
   CheckOptions,

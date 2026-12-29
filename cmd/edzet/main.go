@@ -33,15 +33,35 @@ func main() {
 // every plugin that is not built in paused.
 var safeModeRequested bool
 
+// headlessRequested is set by --headless or EDZET_NO_SHELL=1 when running
+// edzet-core without attaching an Electron shell window.
+var headlessRequested bool
+
 // desktopLaunch reports whether the arguments start the desktop app: none, or
-// only --safe-mode.
+// only desktop flags (--safe-mode, --headless).
 func desktopLaunch(args []string) bool {
-	return len(args) == 0 || (len(args) == 1 && args[0] == "--safe-mode")
+	for _, arg := range args {
+		switch arg {
+		case "--safe-mode", "--headless":
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 func run(args []string) error {
 	if desktopLaunch(args) {
-		safeModeRequested = len(args) == 1
+		safeModeRequested = false
+		headlessRequested = os.Getenv("EDZET_NO_SHELL") == "1"
+		for _, arg := range args {
+			switch arg {
+			case "--safe-mode":
+				safeModeRequested = true
+			case "--headless":
+				headlessRequested = true
+			}
+		}
 		return runDesktop()
 	}
 	if args[0] == "version" || args[0] == "--version" {

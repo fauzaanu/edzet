@@ -1,4 +1,4 @@
-import { Events } from '@wailsio/runtime'
+import { Events } from '../core/runtime'
 import { LibraryService, WorkspaceService } from '../../../bindings/edzet/internal/desktop'
 import type { Document, Folder, WorkspaceChangedEvent } from '../../../bindings/edzet/internal/model'
 import { writing } from './writing'

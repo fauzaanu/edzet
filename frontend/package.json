@@ -11,7 +11,6 @@
   "dependencies": {
     "@lobehub/icons-static-svg": "1.107.0",
     "@lucide/svelte": "1.82.0",
-    "@wailsio/runtime": "3.1.0",
     "marked": "18.3.0",
     "modern-screenshot": "4.7.0",
     "svelte": "5.59.2",

@@ -11,7 +11,7 @@
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
-import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wailsio/runtime";
+import { Call as $Call, CancellablePromise as $CancellablePromise } from "../../../../src/lib/core/runtime.js";
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
@@ -27,7 +27,7 @@ import * as presentations$0 from "../presentations/models.js";
  * CheckPresentation runs deterministic design checks on a saved presentation.
  */
 export function CheckPresentation(id: string): $CancellablePromise<presentations$0.CheckReport> {
-    return $Call.ByID(3591552613, id);
+    return $Call.ByName("PresentationService", "CheckPresentation", id);
 }
 
 /**
@@ -35,47 +35,47 @@ export function CheckPresentation(id: string): $CancellablePromise<presentations
  * and/or theme ID. If themeID is empty, a deterministic non-default theme is picked.
  */
 export function CreateFromStarter(projectID: string, title: string, starterID: string, themeID: string): $CancellablePromise<model$0.Document> {
-    return $Call.ByID(2657908778, projectID, title, starterID, themeID);
+    return $Call.ByName("PresentationService", "CreateFromStarter", projectID, title, starterID, themeID);
 }
 
 /**
  * DeleteUserDeckDesign removes a writer deck design pack.
  */
 export function DeleteUserDeckDesign(kind: string, stem: string): $CancellablePromise<void> {
-    return $Call.ByID(1017830300, kind, stem);
+    return $Call.ByName("PresentationService", "DeleteUserDeckDesign", kind, stem);
 }
 
 /**
  * ListDeckDesigns returns the merged deck design catalog (themes, layouts, starters).
  */
 export function ListDeckDesigns(search: string): $CancellablePromise<app$0.DeckDesignRegistry> {
-    return $Call.ByID(2891203349, search);
+    return $Call.ByName("PresentationService", "ListDeckDesigns", search);
 }
 
 /**
  * PrintSlides opens the native print dialog for a deck's print layout.
  */
 export function PrintSlides(markup: string): $CancellablePromise<boolean> {
-    return $Call.ByID(544382736, markup);
+    return $Call.ByName("PresentationService", "PrintSlides", markup);
 }
 
 /**
  * RenderSlide renders one slide of a presentation to a base64-encoded PNG.
  */
 export function RenderSlide(id: string, slideIndex: number): $CancellablePromise<string> {
-    return $Call.ByID(2749127884, id, slideIndex);
+    return $Call.ByName("PresentationService", "RenderSlide", id, slideIndex);
 }
 
 /**
  * SaveSlidesPDF renders a deck's print layout to PDF at a path the user picks.
  */
 export function SaveSlidesPDF(title: string, markup: string): $CancellablePromise<model$0.ExportResult> {
-    return $Call.ByID(3263669906, title, markup);
+    return $Call.ByName("PresentationService", "SaveSlidesPDF", title, markup);
 }
 
 /**
  * SaveUserDeckDesign validates and persists a writer deck design pack.
  */
 export function SaveUserDeckDesign(kind: string, stem: string, raw: string): $CancellablePromise<string> {
-    return $Call.ByID(1425738734, kind, stem, raw);
+    return $Call.ByName("PresentationService", "SaveUserDeckDesign", kind, stem, raw);
 }

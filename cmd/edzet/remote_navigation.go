@@ -1,5 +1,3 @@
-//go:build (darwin && cgo) || windows || (linux && (cgo || purego))
-
 package main
 
 import (
@@ -9,14 +7,13 @@ import (
 	"time"
 
 	"edzet/internal/app"
+	"edzet/internal/desktop/rpc"
 	"edzet/internal/model"
 	"edzet/internal/remote"
-
-	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
 type remoteEvents interface {
-	On(string, func(*application.CustomEvent)) func()
+	On(string, func(rpc.Event)) func()
 	Emit(string, ...any) bool
 }
 
@@ -35,7 +32,7 @@ func requestDesktop(ctx context.Context, events remoteEvents, projectID, documen
 	deadline, _ := ctx.Deadline()
 	id := rand.Text()
 	result := make(chan bool, 1)
-	off := events.On("remote:opened", func(event *application.CustomEvent) {
+	off := events.On("remote:opened", func(event rpc.Event) {
 		ack, ok := event.Data.(map[string]any)
 		if !ok || event.Sender == "" || ack["requestId"] != id || ack["projectId"] != projectID || ack["documentId"] != documentID {
 			return
@@ -67,7 +64,7 @@ func requestDesktop(ctx context.Context, events remoteEvents, projectID, documen
 
 // switchProjectRemote coordinates a three-step live-follow handshake with the
 // desktop UI so unsaved edits flush before switching, the desktop main view
-// switches to the new project, and raw filesystem paths never cross Wails events.
+// switches to the new project, and raw filesystem paths never cross desktop events.
 func switchProjectRemote(ctx context.Context, events remoteEvents, domain *app.Workspace, targetPath string) (model.OpenFolder, error) {
 	// Step 1: Ask the desktop UI to flush edits/browser state and confirm readiness.
 	prepCtx, prepCancel := context.WithTimeout(ctx, 10*time.Second)
@@ -78,7 +75,7 @@ func switchProjectRemote(ctx context.Context, events remoteEvents, domain *app.W
 	prepDeadline, _ := prepCtx.Deadline()
 	prepID := rand.Text()
 	prepResult := make(chan bool, 1)
-	offPrep := events.On("remote:switchPrepared", func(event *application.CustomEvent) {
+	offPrep := events.On("remote:switchPrepared", func(event rpc.Event) {
 		ack, ok := event.Data.(map[string]any)
 		if !ok || event.Sender == "" || ack["requestId"] != prepID {
 			return
@@ -125,7 +122,7 @@ func switchProjectRemote(ctx context.Context, events remoteEvents, domain *app.W
 	followDeadline, _ := followCtx.Deadline()
 	followID := rand.Text()
 	followDone := make(chan struct{}, 1)
-	offFollow := events.On("remote:projectSwitchDone", func(event *application.CustomEvent) {
+	offFollow := events.On("remote:projectSwitchDone", func(event rpc.Event) {
 		ack, ok := event.Data.(map[string]any)
 		if !ok || event.Sender == "" || ack["requestId"] != followID || ack["projectId"] != opened.Workspace.ID {
 			return

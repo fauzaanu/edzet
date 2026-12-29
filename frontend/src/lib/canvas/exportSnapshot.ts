@@ -484,10 +484,9 @@ async function resolveMissingCardPreviews(
   const missing = cards.filter(c => !merged.has(c.id))
   if (missing.length === 0) return merged
 
-  const w = typeof window !== 'undefined' ? (window as unknown as { _wails?: unknown; wails?: unknown }) : null
-  if (!w || (!w._wails && !w.wails)) return merged
-
   try {
+    const { isDesktopRuntime } = await import('../core/runtime')
+    if (!isDesktopRuntime()) return merged
     const { resolveCardPreview } = await import('./api')
     await Promise.race([
       Promise.all(

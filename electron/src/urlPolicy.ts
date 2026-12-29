@@ -1,0 +1,230 @@
+import crypto from 'crypto';
+
+const BLOCKED_NAVIGATION_SCHEMES = new Set([
+  'file:',
+  'chrome:',
+  'chrome-extension:',
+  'devtools:',
+  'wails:',
+  'javascript:',
+  'data:',
+  'blob:',
+  'vbscript:',
+  'view-source:',
+  'filesystem:',
+  'ftp:',
+  'ws:',
+  'wss:',
+]);
+
+const BLOCKED_SUBRESOURCE_SCHEMES = new Set([
+  'file:',
+  'chrome:',
+  'chrome-extension:',
+  'devtools:',
+  'wails:',
+  'vbscript:',
+  'view-source:',
+  'filesystem:',
+  'ftp:',
+]);
+
+const ALLOWED_EXTERNAL_SCHEMES = new Set(['http:', 'https:', 'mailto:']);
+
+export function isLoopbackHostname(hostname: string): boolean {
+  const host = hostname.trim().toLowerCase().replace(/^\[|\]$/g, '');
+  if (!host) return false;
+  if (host === 'localhost' || host.endsWith('.localhost')) return true;
+  if (host === '::1' || host === '0:0:0:0:0:0:0:1' || host === '::' || host === '0.0.0.0') {
+    return true;
+  }
+  // 127.0.0.0/8
+  if (/^127\.(?:[0-9]{1,3}\.){2}[0-9]{1,3}$/.test(host)) {
+    return true;
+  }
+  // IPv4-mapped IPv6 ::ffff:127.x.x.x
+  if (host.startsWith('::ffff:127.')) {
+    return true;
+  }
+  return false;
+}
+
+export function normalizedPort(url: URL): string {
+  if (url.port) return url.port;
+  if (url.protocol === 'http:' || url.protocol === 'ws:') return '80';
+  if (url.protocol === 'https:' || url.protocol === 'wss:') return '443';
+  return '';
+}
+
+export class OriginPolicy {
+  private readonly blockedLoopbackPorts = new Set<string>();
+  private readonly blockedHosts = new Set<string>();
+  private blockAllLoopback = false;
+
+  blockOriginUrl(rawUrl: string): void {
+    const trimmed = rawUrl.trim();
+    if (!trimmed) return;
+    let parsed: URL;
+    try {
+      parsed = new URL(trimmed);
+    } catch {
+      return;
+    }
+    const host = parsed.hostname.toLowerCase();
+    const port = normalizedPort(parsed);
+    if (isLoopbackHostname(host)) {
+      if (port) {
+        this.blockedLoopbackPorts.add(port);
+      } else {
+        this.blockAllLoopback = true;
+      }
+      return;
+    }
+    if (port) {
+      this.blockedHosts.add(`${host}:${port}`);
+    } else {
+      this.blockedHosts.add(host);
+    }
+  }
+
+  isBlockedOrigin(rawUrl: string): boolean {
+    let parsed: URL;
+    try {
+      parsed = new URL(rawUrl);
+    } catch {
+      return false;
+    }
+    const host = parsed.hostname.toLowerCase();
+    const port = normalizedPort(parsed);
+    if (isLoopbackHostname(host)) {
+      if (this.blockAllLoopback) return true;
+      if (port && this.blockedLoopbackPorts.has(port)) return true;
+    }
+    if (this.blockedHosts.has(host)) return true;
+    if (port && this.blockedHosts.has(`${host}:${port}`)) return true;
+    return false;
+  }
+
+  /**
+   * Validates whether a browser tab may navigate to or request rawUrl.
+   */
+  isBlockedRequest(rawUrl: string, isMainFrame: boolean): boolean {
+    const trimmed = rawUrl.trim();
+    if (!trimmed) return false;
+    if (trimmed === 'about:blank') return false;
+
+    let parsed: URL;
+    try {
+      parsed = new URL(trimmed);
+    } catch {
+      return isMainFrame;
+    }
+
+    const scheme = parsed.protocol.toLowerCase();
+    if (isMainFrame) {
+      if (BLOCKED_NAVIGATION_SCHEMES.has(scheme)) {
+        return true;
+      }
+      if (scheme !== 'http:' && scheme !== 'https:' && scheme !== 'about:') {
+        return true;
+      }
+    } else {
+      if (BLOCKED_SUBRESOURCE_SCHEMES.has(scheme)) {
+        return true;
+      }
+    }
+
+    return this.isBlockedOrigin(trimmed);
+  }
+}
+
+/**
+ * Validates that an external URL uses an allowed scheme (http:, https:, mailto:).
+ */
+export function validateExternalUrl(rawUrl: string): string {
+  const trimmed = String(rawUrl ?? '').trim();
+  if (!trimmed) {
+    throw new Error('External URL cannot be empty');
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new Error(`Invalid external URL: ${trimmed}`);
+  }
+  if (!ALLOWED_EXTERNAL_SCHEMES.has(parsed.protocol.toLowerCase())) {
+    throw new Error(`Disallowed external URL scheme: ${parsed.protocol}`);
+  }
+  return parsed.toString();
+}
+
+/**
+ * Converts Electron's webRequest resourceType into the normalized token
+ * expected by Go's internal/browser/adblock engine.
+ */
+export function normalizeElectronResourceType(rt: string | undefined): string {
+  switch ((rt ?? '').trim()) {
+    case 'mainFrame':
+      return 'main_frame';
+    case 'subFrame':
+      return 'sub_frame';
+    case 'stylesheet':
+      return 'stylesheet';
+    case 'script':
+      return 'script';
+    case 'image':
+      return 'image';
+    case 'font':
+      return 'font';
+    case 'object':
+      return 'object';
+    case 'xhr':
+      return 'xmlhttprequest';
+    case 'ping':
+      return 'ping';
+    case 'cspReport':
+      return 'csp_report';
+    case 'media':
+      return 'media';
+    case 'webSocket':
+      return 'websocket';
+    default:
+      return 'other';
+  }
+}
+
+/**
+ * Produces a stable, safe Electron session partition suffix for a profileDir.
+ */
+export function sanitizeProfilePartition(profileDir: string | undefined): string {
+  const trimmed = (profileDir ?? '').trim();
+  if (!trimmed || trimmed === 'default') {
+    return 'default';
+  }
+  // If it's already a clean short profile name, keep it readable; otherwise hash it.
+  if (/^[a-zA-Z0-9_-]{1,32}$/.test(trimmed)) {
+    return trimmed.toLowerCase();
+  }
+  const digest = crypto.createHash('sha256').update(trimmed).digest('hex').slice(0, 16);
+  return `p-${digest}`;
+}
+
+/**
+ * Heuristic matching common OAuth / SSO popup authorization URLs.
+ */
+export function isLikelyOAuthUrl(rawUrl: string): boolean {
+  try {
+    const u = new URL(rawUrl);
+    const full = `${u.hostname}${u.pathname}${u.search}`.toLowerCase();
+    return (
+      full.includes('oauth') ||
+      full.includes('authorize') ||
+      full.includes('accounts.google.com') ||
+      full.includes('login.microsoftonline.com') ||
+      full.includes('github.com/login') ||
+      full.includes('appleid.apple.com')
+    );
+  } catch {
+    return false;
+  }
+}

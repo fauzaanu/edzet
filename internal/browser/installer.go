@@ -60,6 +60,10 @@ type InstallerOptions struct {
 	GOARCH string
 	// Manifest optionally overrides the pinned platform manifest (useful for tests).
 	Manifest *RuntimeManifest
+	// SystemVersion optionally probes the version of a system- or host-managed
+	// browser runtime (such as Electron's embedded Chromium) when
+	// Manifest.SystemManaged is true.
+	SystemVersion func() (string, error)
 	// BaseURL overrides the download base URL; defaults to EDZET_BROWSER_RUNTIME_BASE_URL
 	// or the official fauzaanu/edzet GitHub release origin.
 	BaseURL string
@@ -179,7 +183,11 @@ func NewInstaller(opts InstallerOptions) (*Installer, error) {
 		state:           EngineStateNotInstalled,
 	}
 	if manifest.SystemManaged {
-		inst.systemVersion = webView2Version
+		if opts.SystemVersion != nil {
+			inst.systemVersion = opts.SystemVersion
+		} else {
+			inst.systemVersion = webView2Version
+		}
 		return inst, nil
 	}
 
@@ -272,12 +280,13 @@ func (i *Installer) Status() EngineStatus {
 	if i.systemVersion != nil {
 		version, err := i.checkSystemRuntime()
 		status := EngineStatus{
-			Platform:      i.manifest.Platform,
-			State:         EngineStateReady,
-			Installed:     err == nil,
-			Version:       version,
-			ProfilesBytes: usage.ProfilesBytes,
-			PluginEnabled: true,
+			Platform:        i.manifest.Platform,
+			State:           EngineStateReady,
+			Installed:       err == nil,
+			Version:         version,
+			ChromiumVersion: i.manifest.ChromiumVersion,
+			ProfilesBytes:   usage.ProfilesBytes,
+			PluginEnabled:   true,
 		}
 		if err != nil {
 			status.State = EngineStateNotInstalled

@@ -1,0 +1,568 @@
+package electron_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/coder/websocket"
+
+	"edzet/internal/browser"
+	"edzet/internal/browser/electron"
+	"edzet/internal/desktop/rpc"
+	"edzet/internal/model"
+)
+
+type recordedCall struct {
+	Method string
+	Params json.RawMessage
+}
+
+type mockElectronShell struct {
+	bridge *rpc.ShellBridge
+	server *httptest.Server
+	conn   *websocket.Conn
+	ctx    context.Context
+	cancel context.CancelFunc
+
+	mu         sync.Mutex
+	calls      []recordedCall
+	handlers   map[string]func(json.RawMessage) (any, *rpc.ShellRPCError)
+	writeMu    sync.Mutex
+	respMu     sync.Mutex
+	pendingReq map[string]chan json.RawMessage
+}
+
+func newMockElectronShell(t *testing.T) *mockElectronShell {
+	t.Helper()
+	bridge, err := rpc.NewShellBridge()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(bridge)
+	ctx, cancel := context.WithCancel(context.Background())
+
+	wsURL := "ws" + strings.TrimPrefix(ts.URL, "http")
+	conn, _, err := websocket.Dial(ctx, wsURL, &websocket.DialOptions{
+		HTTPHeader: http.Header{rpc.ShellTokenHeader: {bridge.Token()}},
+	})
+	if err != nil {
+		cancel()
+		ts.Close()
+		_ = bridge.Close()
+		t.Fatalf("dial mock shell WS: %v", err)
+	}
+
+	m := &mockElectronShell{
+		bridge:     bridge,
+		server:     ts,
+		conn:       conn,
+		ctx:        ctx,
+		cancel:     cancel,
+		handlers:   make(map[string]func(json.RawMessage) (any, *rpc.ShellRPCError)),
+		pendingReq: make(map[string]chan json.RawMessage),
+	}
+
+	go m.readLoop()
+
+	waitCtx, waitCancel := context.WithTimeout(ctx, 2*time.Second)
+	defer waitCancel()
+	if err := bridge.WaitConnected(waitCtx); err != nil {
+		t.Fatalf("WaitConnected: %v", err)
+	}
+
+	t.Cleanup(func() {
+		cancel()
+		_ = conn.CloseNow()
+		_ = bridge.Close()
+		ts.Close()
+	})
+	return m
+}
+
+func (m *mockElectronShell) onCall(method string, fn func(json.RawMessage) (any, *rpc.ShellRPCError)) {
+	m.mu.Lock()
+	m.handlers[method] = fn
+	m.mu.Unlock()
+}
+
+func (m *mockElectronShell) callCount(method string) int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	n := 0
+	for _, c := range m.calls {
+		if c.Method == method {
+			n++
+		}
+	}
+	return n
+}
+
+func (m *mockElectronShell) lastCall(method string) (recordedCall, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i := len(m.calls) - 1; i >= 0; i-- {
+		if m.calls[i].Method == method {
+			return m.calls[i], true
+		}
+	}
+	return recordedCall{}, false
+}
+
+func (m *mockElectronShell) writeJSON(v any) error {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	m.writeMu.Lock()
+	defer m.writeMu.Unlock()
+	return m.conn.Write(m.ctx, websocket.MessageText, raw)
+}
+
+func (m *mockElectronShell) sendNotification(t *testing.T, method string, params any) {
+	t.Helper()
+	if err := m.writeJSON(map[string]any{
+		"method": method,
+		"params": params,
+	}); err != nil {
+		t.Fatalf("sendNotification %s: %v", method, err)
+	}
+}
+
+func (m *mockElectronShell) sendRequest(t *testing.T, id, method string, params any) json.RawMessage {
+	t.Helper()
+	ch := make(chan json.RawMessage, 1)
+	m.respMu.Lock()
+	m.pendingReq[id] = ch
+	m.respMu.Unlock()
+
+	if err := m.writeJSON(map[string]any{
+		"id":     id,
+		"method": method,
+		"params": params,
+	}); err != nil {
+		t.Fatalf("sendRequest %s: %v", method, err)
+	}
+
+	select {
+	case res := <-ch:
+		return res
+	case <-time.After(3 * time.Second):
+		t.Fatalf("timed out waiting for response to request %s (%s)", id, method)
+		return nil
+	}
+}
+
+func (m *mockElectronShell) readLoop() {
+	for {
+		_, data, err := m.conn.Read(m.ctx)
+		if err != nil {
+			return
+		}
+		var msg struct {
+			ID     string          `json:"id"`
+			Method string          `json:"method"`
+			Params json.RawMessage `json:"params"`
+			Result json.RawMessage `json:"result"`
+		}
+		if err := json.Unmarshal(data, &msg); err != nil {
+			continue
+		}
+		if msg.Method == "" && msg.ID != "" {
+			m.respMu.Lock()
+			ch := m.pendingReq[msg.ID]
+			delete(m.pendingReq, msg.ID)
+			m.respMu.Unlock()
+			if ch != nil {
+				ch <- msg.Result
+			}
+			continue
+		}
+		if msg.Method != "" {
+			m.mu.Lock()
+			m.calls = append(m.calls, recordedCall{Method: msg.Method, Params: msg.Params})
+			fn := m.handlers[msg.Method]
+			m.mu.Unlock()
+			if msg.ID != "" {
+				var res any
+				var rpcErr *rpc.ShellRPCError
+				if fn != nil {
+					res, rpcErr = fn(msg.Params)
+				}
+				reply := map[string]any{"id": msg.ID}
+				if rpcErr != nil {
+					reply["error"] = rpcErr
+				} else {
+					reply["result"] = res
+				}
+				_ = m.writeJSON(reply)
+			}
+		}
+	}
+}
+
+func TestElectronBackendLifecycleAndTabOperations(t *testing.T) {
+	shell := newMockElectronShell(t)
+	be := electron.NewBackend(shell.bridge)
+
+	if be.CDPProvider() == nil {
+		t.Fatal("CDPProvider() returned nil")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	// Configure mock Electron responses.
+	shell.onCall("browser.init", func(_ json.RawMessage) (any, *rpc.ShellRPCError) {
+		return map[string]any{"ok": true}, nil
+	})
+	shell.onCall("browser.openTab", func(params json.RawMessage) (any, *rpc.ShellRPCError) {
+		var p struct {
+			TabID string `json:"tabId"`
+			URL   string `json:"url"`
+		}
+		_ = json.Unmarshal(params, &p)
+		return map[string]any{
+			"url":              p.URL,
+			"status":           "loading",
+			"devToolsEndpoint": "",
+		}, nil
+	})
+	shell.onCall("browser.findInPage", func(params json.RawMessage) (any, *rpc.ShellRPCError) {
+		var p struct {
+			Query    string `json:"query"`
+			FindNext bool   `json:"findNext"`
+		}
+		_ = json.Unmarshal(params, &p)
+		if p.Query == "" {
+			return browser.FindResult{Count: 0, ActiveMatch: 0, Final: true}, nil
+		}
+		active := 1
+		if p.FindNext {
+			active = 2
+		}
+		return browser.FindResult{Count: 3, ActiveMatch: active, Final: true}, nil
+	})
+	shell.onCall("browser.devToolsEndpoint", func(params json.RawMessage) (any, *rpc.ShellRPCError) {
+		return map[string]any{"endpoint": "ws://127.0.0.1:9222/devtools/page/tab-1"}, nil
+	})
+
+	policy := browser.NewURLPolicy("http://127.0.0.1:41234")
+	tabEventCh := make(chan browser.TabEvent, 8)
+	popupCh := make(chan browser.PopupRequest, 4)
+	downloadUpdCh := make(chan string, 4)
+	addNoteCh := make(chan [2]int, 4)
+	diagCh := make(chan browser.DiagnosticEvent, 4)
+
+	err := be.Init(ctx, browser.BackendConfig{
+		EngineID:     browser.EngineChromium,
+		ProfilesRoot: "/tmp/edzet-profiles",
+		URLPolicy:    policy,
+		OnTabEvent: func(ev browser.TabEvent) {
+			tabEventCh <- ev
+		},
+		OnPopupRequested: func(req browser.PopupRequest) {
+			popupCh <- req
+		},
+		OnAdBlockCheck: func(tabID, reqURL, pageURL, resourceType string) bool {
+			return strings.Contains(reqURL, "doubleclick.net")
+		},
+		OnBeforeDownload: func(tabID, downloadURL, suggestedName string) (string, bool) {
+			return "/tmp/vault/assets/" + suggestedName, true
+		},
+		OnDownloadUpdated: func(tabID, fullPath, state string, receivedBytes int64) {
+			downloadUpdCh <- state + ":" + fullPath
+		},
+		OnContextMenuAddNote: func(tabID string, x, y int) {
+			addNoteCh <- [2]int{x, y}
+		},
+		OnDiagnostic: func(tabID, instanceToken string, ev browser.DiagnosticEvent) {
+			diagCh <- ev
+		},
+	})
+	if err != nil {
+		t.Fatalf("Init: %v", err)
+	}
+	if shell.callCount("browser.init") != 1 {
+		t.Fatalf("expected 1 browser.init call, got %d", shell.callCount("browser.init"))
+	}
+
+	// OpenTab rejects blocked URL schemes and blocked loopback MCP origins.
+	if _, err := be.OpenTab(ctx, browser.OpenTabRequest{TabID: "bad-1", URL: "file:///etc/passwd"}); !errors.Is(err, browser.ErrURLBlocked) {
+		t.Fatalf("expected ErrURLBlocked for file://, got %v", err)
+	}
+	if _, err := be.OpenTab(ctx, browser.OpenTabRequest{TabID: "bad-2", URL: "http://127.0.0.1:41234/mcp"}); !errors.Is(err, browser.ErrURLBlocked) {
+		t.Fatalf("expected ErrURLBlocked for loopback MCP, got %v", err)
+	}
+
+	// OpenTab succeeds and returns TabState.
+	tab, err := be.OpenTab(ctx, browser.OpenTabRequest{
+		TabID:         "tab-1",
+		InstanceToken: "tok-1",
+		URL:           "https://example.com",
+		Zoom:          1.0,
+		Appearance:    browser.AppearanceDark,
+		Bounds:        &browser.ViewportRect{X: 10, Y: 20, Width: 800, Height: 600, DeviceScaleFactor: 2},
+		Visible:       true,
+	})
+	if err != nil {
+		t.Fatalf("OpenTab: %v", err)
+	}
+	if tab.ID != "tab-1" || tab.URL != "https://example.com" || !tab.Visible {
+		t.Fatalf("unexpected TabState: %+v", tab)
+	}
+
+	// Navigate.
+	if err := be.Navigate(ctx, "tab-1", "https://edzet.com/docs"); err != nil {
+		t.Fatalf("Navigate: %v", err)
+	}
+	if call, ok := shell.lastCall("browser.navigate"); !ok || !strings.Contains(string(call.Params), "https://edzet.com/docs") {
+		t.Fatalf("browser.navigate params mismatch: %+v", call)
+	}
+
+	// SetBounds & SetVisible.
+	if err := be.SetBounds(ctx, "tab-1", browser.ViewportRect{X: 50, Y: 80, Width: 1024, Height: 700, DeviceScaleFactor: 2}); err != nil {
+		t.Fatalf("SetBounds: %v", err)
+	}
+	if call, ok := shell.lastCall("browser.setBounds"); !ok || !strings.Contains(string(call.Params), `"width":1024`) {
+		t.Fatalf("browser.setBounds params mismatch: %+v", call)
+	}
+	if err := be.SetVisible(ctx, "tab-1", false); err != nil {
+		t.Fatalf("SetVisible: %v", err)
+	}
+	if call, ok := shell.lastCall("browser.setVisible"); !ok || !strings.Contains(string(call.Params), `"visible":false`) {
+		t.Fatalf("browser.setVisible params mismatch: %+v", call)
+	}
+
+	// FindInPage + LastFindQuery + findNext tracking.
+	res1, err := be.FindInPage(ctx, "tab-1", "dhivehi", true, false)
+	if err != nil || res1.Count != 3 || res1.ActiveMatch != 1 {
+		t.Fatalf("FindInPage #1 = %+v, err=%v", res1, err)
+	}
+	if got := be.LastFindQuery("tab-1"); got != "dhivehi" {
+		t.Fatalf("LastFindQuery = %q, want dhivehi", got)
+	}
+	res2, err := be.FindInPage(ctx, "tab-1", "dhivehi", true, false)
+	if err != nil || res2.ActiveMatch != 2 {
+		t.Fatalf("FindInPage #2 (findNext) = %+v, err=%v", res2, err)
+	}
+	resClear, err := be.FindInPage(ctx, "tab-1", "", true, false)
+	if err != nil || !resClear.Final || be.LastFindQuery("tab-1") != "" {
+		t.Fatalf("FindInPage clear = %+v, query=%q, err=%v", resClear, be.LastFindQuery("tab-1"), err)
+	}
+
+	// DevToolsEndpoint fetches from Electron and caches it.
+	ep, err := be.DevToolsEndpoint(ctx, "tab-1")
+	if err != nil || ep != "ws://127.0.0.1:9222/devtools/page/tab-1" {
+		t.Fatalf("DevToolsEndpoint = %q, err=%v", ep, err)
+	}
+	ep2, err := be.DevToolsEndpoint(ctx, "tab-1")
+	if err != nil || ep2 != ep || shell.callCount("browser.devToolsEndpoint") != 1 {
+		t.Fatalf("DevToolsEndpoint cache failed: ep2=%q calls=%d err=%v", ep2, shell.callCount("browser.devToolsEndpoint"), err)
+	}
+
+	// Incoming Electron -> Go tabEvent notification.
+	canBack := true
+	shell.sendNotification(t, "browser.tabEvent", browser.TabEvent{
+		Kind:      browser.TabEventStatus,
+		TabID:     "tab-1",
+		Status:    browser.NavStatusLoaded,
+		CanGoBack: &canBack,
+	})
+	select {
+	case ev := <-tabEventCh:
+		if ev.TabID != "tab-1" || ev.Status != browser.NavStatusLoaded || ev.InstanceToken != "tok-1" || ev.Engine != browser.EngineChromium {
+			t.Fatalf("unexpected tabEvent: %+v", ev)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for tabEvent")
+	}
+
+	// Incoming Electron -> Go popupRequested notification.
+	shell.sendNotification(t, "browser.popupRequested", map[string]any{
+		"parentTabId": "tab-1",
+		"url":         "https://accounts.example.com/oauth",
+		"isOAuth":     true,
+	})
+	select {
+	case req := <-popupCh:
+		if req.ParentTabID != "tab-1" || req.URL != "https://accounts.example.com/oauth" || !req.IsOAuth || req.InstanceToken != "tok-1" {
+			t.Fatalf("unexpected popup request: %+v", req)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for popupRequested")
+	}
+
+	// Incoming Electron -> Go adBlockCheck request (ad URL blocked, loopback MCP blocked, normal URL allowed).
+	rawBlocked := shell.sendRequest(t, "ab-1", "browser.adBlockCheck", map[string]any{
+		"tabId":        "tab-1",
+		"url":          "https://pagead.doubleclick.net/ad.js",
+		"resourceType": "script",
+	})
+	var abRes struct{ Block bool }
+	if err := json.Unmarshal(rawBlocked, &abRes); err != nil || !abRes.Block {
+		t.Fatalf("expected ad URL to be blocked, got %s", rawBlocked)
+	}
+
+	rawLoopback := shell.sendRequest(t, "ab-2", "browser.adBlockCheck", map[string]any{
+		"tabId": "tab-1",
+		"url":   "http://127.0.0.1:41234/mcp",
+	})
+	if err := json.Unmarshal(rawLoopback, &abRes); err != nil || !abRes.Block {
+		t.Fatalf("expected blocked loopback URL to be blocked, got %s", rawLoopback)
+	}
+
+	rawAllowed := shell.sendRequest(t, "ab-3", "browser.adBlockCheck", map[string]any{
+		"tabId": "tab-1",
+		"url":   "https://edzet.com/app.js",
+	})
+	if err := json.Unmarshal(rawAllowed, &abRes); err != nil || abRes.Block {
+		t.Fatalf("expected normal URL to be allowed, got %s", rawAllowed)
+	}
+
+	// Incoming Electron -> Go beforeDownload request & downloadUpdated notification.
+	rawDl := shell.sendRequest(t, "dl-1", "browser.beforeDownload", map[string]any{
+		"tabId":         "tab-1",
+		"url":           "https://edzet.com/report.pdf",
+		"suggestedName": "report.pdf",
+	})
+	var dlRes struct {
+		Allow    bool   `json:"allow"`
+		DestPath string `json:"destPath"`
+	}
+	if err := json.Unmarshal(rawDl, &dlRes); err != nil || !dlRes.Allow || dlRes.DestPath != "/tmp/vault/assets/report.pdf" {
+		t.Fatalf("unexpected beforeDownload response: %s", rawDl)
+	}
+
+	shell.sendNotification(t, "browser.downloadUpdated", map[string]any{
+		"tabId":         "tab-1",
+		"fullPath":      "/tmp/vault/assets/report.pdf",
+		"state":         "completed",
+		"receivedBytes": 4096,
+	})
+	select {
+	case got := <-downloadUpdCh:
+		if got != "completed:/tmp/vault/assets/report.pdf" {
+			t.Fatalf("downloadUpdated = %q", got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for downloadUpdated")
+	}
+
+	// Incoming contextMenuAddNote & diagnostic notifications.
+	shell.sendNotification(t, "browser.contextMenuAddNote", map[string]any{
+		"tabId": "tab-1",
+		"x":     120,
+		"y":     240,
+	})
+	select {
+	case pt := <-addNoteCh:
+		if pt != [2]int{120, 240} {
+			t.Fatalf("addNote point = %v", pt)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for contextMenuAddNote")
+	}
+
+	shell.sendNotification(t, "browser.diagnostic", map[string]any{
+		"tabId": "tab-1",
+		"event": browser.DiagnosticEvent{
+			Kind:     browser.DiagWebGLUnavailable,
+			Severity: "warning",
+			Summary:  "WebGL context failed",
+		},
+	})
+	select {
+	case ev := <-diagCh:
+		if ev.Kind != browser.DiagWebGLUnavailable {
+			t.Fatalf("unexpected diagnostic: %+v", ev)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for diagnostic")
+	}
+
+	// Remaining methods forward cleanly.
+	if err := be.Reload(ctx, "tab-1", true); err != nil {
+		t.Fatalf("Reload: %v", err)
+	}
+	if err := be.Stop(ctx, "tab-1"); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+	if err := be.GoBack(ctx, "tab-1"); err != nil {
+		t.Fatalf("GoBack: %v", err)
+	}
+	if err := be.GoForward(ctx, "tab-1"); err != nil {
+		t.Fatalf("GoForward: %v", err)
+	}
+	if err := be.SetZoom(ctx, "tab-1", 1.25); err != nil {
+		t.Fatalf("SetZoom: %v", err)
+	}
+	if err := be.SetMuted(ctx, "tab-1", true); err != nil {
+		t.Fatalf("SetMuted: %v", err)
+	}
+	if err := be.SetAppearance(ctx, "tab-1", browser.AppearanceLight); err != nil {
+		t.Fatalf("SetAppearance: %v", err)
+	}
+	if err := be.SetViewport(ctx, "tab-1", browser.ViewportSetting{Preset: "mobile", Width: 390, Height: 844, Mobile: true}); err != nil {
+		t.Fatalf("SetViewport: %v", err)
+	}
+	if err := be.HandleDialog(ctx, "tab-1", true, "ok"); err != nil {
+		t.Fatalf("HandleDialog: %v", err)
+	}
+	if err := be.ClearBrowsingData(ctx); err != nil {
+		t.Fatalf("ClearBrowsingData: %v", err)
+	}
+	if err := be.CloseTab(ctx, "tab-1"); err != nil {
+		t.Fatalf("CloseTab: %v", err)
+	}
+	if err := be.Shutdown(ctx); err != nil {
+		t.Fatalf("Shutdown: %v", err)
+	}
+	if shell.callCount("browser.shutdown") != 1 {
+		t.Fatalf("expected 1 browser.shutdown call, got %d", shell.callCount("browser.shutdown"))
+	}
+}
+
+func TestElectronBackendAutomationWhenNotReady(t *testing.T) {
+	shell := newMockElectronShell(t)
+	be := electron.NewBackend(shell.bridge)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	shell.onCall("browser.init", func(_ json.RawMessage) (any, *rpc.ShellRPCError) {
+		return map[string]any{"ok": true}, nil
+	})
+	shell.onCall("browser.openTab", func(_ json.RawMessage) (any, *rpc.ShellRPCError) {
+		return map[string]any{}, nil
+	})
+	shell.onCall("browser.devToolsEndpoint", func(_ json.RawMessage) (any, *rpc.ShellRPCError) {
+		return map[string]any{"endpoint": ""}, nil
+	})
+
+	if err := be.Init(ctx, browser.BackendConfig{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := be.OpenTab(ctx, browser.OpenTabRequest{TabID: "tab-nr", URL: "https://example.com"}); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := be.Snapshot(ctx, "tab-nr", browser.SnapshotOptions{}); !errors.Is(err, model.ErrUnavailable) {
+		t.Fatalf("Snapshot without endpoint: got %v, want ErrUnavailable", err)
+	}
+	if _, err := be.Act(ctx, "tab-nr", browser.ActionRequest{Action: "click"}); !errors.Is(err, model.ErrUnavailable) {
+		t.Fatalf("Act without endpoint: got %v, want ErrUnavailable", err)
+	}
+	if err := be.WaitFor(ctx, "tab-nr", browser.WaitRequest{Text: "hi"}); !errors.Is(err, model.ErrUnavailable) {
+		t.Fatalf("WaitFor without endpoint: got %v, want ErrUnavailable", err)
+	}
+	if _, err := be.Evaluate(ctx, "tab-nr", browser.EvalRequest{Expression: "1+1"}); !errors.Is(err, model.ErrUnavailable) {
+		t.Fatalf("Evaluate without endpoint: got %v, want ErrUnavailable", err)
+	}
+}
