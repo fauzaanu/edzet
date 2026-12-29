@@ -34,7 +34,13 @@ if ! file "$app/Contents/Resources/AppIcon.icns" | grep -q 'Mac OS X icon'; then
     echo "build/macos/AppIcon.icns is not a valid icon file." >&2
     exit 1
 fi
-CODESIGN_ID="${EDZET_CODESIGN_IDENTITY:--}"
+if [ -n "${EDZET_CODESIGN_IDENTITY:-}" ]; then
+    CODESIGN_ID="$EDZET_CODESIGN_IDENTITY"
+elif security find-identity -p codesigning "$HOME/Library/Keychains/login.keychain-db" 2>/dev/null | grep -q '"Edzet Local Dev"'; then
+    CODESIGN_ID="Edzet Local Dev"
+else
+    CODESIGN_ID="-"
+fi
 codesign --force --sign "$CODESIGN_ID" "$app"
 codesign --verify --strict "$app"
 
