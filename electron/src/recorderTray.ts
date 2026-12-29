@@ -124,6 +124,7 @@ export class RecorderTrayController {
   private tray: RecorderTrayInstance | null = null;
   private tickTimer: NodeJS.Timeout | null = null;
   private currentStatus: 'idle' | 'recording' | 'paused' = 'idle';
+  private stopping = false;
   private baseElapsedMs = 0;
   private syncedAtMs = 0;
   private markerCount = 0;
@@ -171,6 +172,7 @@ export class RecorderTrayController {
     }
 
     this.currentStatus = rawStatus;
+    this.stopping = false;
     this.baseElapsedMs = elapsedMs;
     this.syncedAtMs = this.deps.now();
     this.markerCount = markerCount;
@@ -206,6 +208,7 @@ export class RecorderTrayController {
   destroy(): void {
     this.stopTimer();
     this.currentStatus = 'idle';
+    this.stopping = false;
     this.baseElapsedMs = 0;
     this.syncedAtMs = 0;
     this.markerCount = 0;
@@ -272,9 +275,9 @@ export class RecorderTrayController {
     }
 
     const isPaused = this.currentStatus === 'paused';
-    const statusWord = isPaused ? 'Paused' : 'Recording';
+    const statusWord = this.stopping ? 'Stopping…' : isPaused ? 'Paused' : 'Recording';
     const formatted = formatRecorderElapsed(elapsedMs);
-    const title = buildRecorderTrayTitle(this.currentStatus, elapsedMs);
+    const title = this.stopping ? '■ Stopping…' : buildRecorderTrayTitle(this.currentStatus, elapsedMs);
     const markerSuffix =
       this.markerCount > 0
         ? ` · ${this.markerCount} marker${this.markerCount === 1 ? '' : 's'}`
@@ -291,17 +294,26 @@ export class RecorderTrayController {
       { type: 'separator' },
       {
         label: isPaused ? 'Resume Recording' : 'Pause Recording',
+        enabled: !this.stopping,
         click: () => this.sendAction(isPaused ? 'resume' : 'pause'),
       },
       {
         label: 'Drop Marker',
+        enabled: !this.stopping,
         click: () => this.sendAction('marker'),
       },
       {
-        label: 'Stop & Open Studio',
+        label: this.stopping ? 'Stopping…' : 'Stop & Open Studio',
+        enabled: !this.stopping,
         click: () => {
+          if (this.stopping) {
+            return;
+          }
+          this.stopping = true;
+          this.stopTimer();
           this.sendAction('stop');
           this.focusMainWindow();
+          this.renderTray(this.currentElapsedMs());
         },
       },
       { type: 'separator' },

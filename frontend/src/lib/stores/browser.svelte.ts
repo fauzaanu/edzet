@@ -128,11 +128,21 @@ function clampCommentsPanelWidth(width: number): number {
 }
 
 function normalizeViewportRect(rect: BrowserViewportRect): BrowserViewportRect {
+  const rawX = Number.isFinite(rect.x) ? rect.x : 0
+  const rawY = Number.isFinite(rect.y) ? rect.y : 0
+  const rawW = Number.isFinite(rect.width) ? Math.max(0, rect.width) : 0
+  const rawH = Number.isFinite(rect.height) ? Math.max(0, rect.height) : 0
+  // Snap fractional DOMRect edges inward (with 0.05px tolerance for float noise)
+  // so the native WebContentsView never bleeds 1px over adjacent borders or sidebars.
+  const x = Math.max(0, Math.ceil(rawX - 0.05))
+  const y = Math.max(0, Math.ceil(rawY - 0.05))
+  const right = Math.max(x, Math.floor(rawX + rawW + 0.05))
+  const bottom = Math.max(y, Math.floor(rawY + rawH + 0.05))
   return {
-    x: Math.round(rect.x),
-    y: Math.round(rect.y),
-    width: Math.max(0, Math.round(rect.width)),
-    height: Math.max(0, Math.round(rect.height)),
+    x,
+    y,
+    width: Math.max(0, right - x),
+    height: Math.max(0, bottom - y),
     dpr: rect.dpr > 0 ? rect.dpr : 1,
     ...(rect.chrome?.length ? { chrome: rect.chrome } : {}),
   }
@@ -650,7 +660,10 @@ export class BrowserStore {
           const tab = matches.find(tab => tab.id === list.activeTabId) ?? matches.at(-1)
           if (tab) presence.recordBrowserTarget(project, list.agentDocumentId, tab.title, tab.id)
         }
-        if (project && this.hostHooks.currentProject && this.hostHooks.currentProject() !== project) return
+        if (project && this.hostHooks.currentProject && this.hostHooks.currentProject() !== project) {
+          if (!this.viewportVisible) void this.syncViewportVisibility(false)
+          return
+        }
         if (!this.acceptTabRevision(list.revision)) return
         if (project) {
           const id = list.agentDocumentId
@@ -699,6 +712,7 @@ export class BrowserStore {
         ? [this.api.onFocusWorkspace(payload => this.focusWorkspaceFromExternalLink(payload))]
         : []),
     ]
+    void this.syncViewportVisibility()
     void this.hydrate()
     return () => this.stop()
   }
@@ -2872,8 +2886,11 @@ export class BrowserStore {
   private async drainVisibilitySync(): Promise<void> {
     try {
       while (this.pendingVisibility !== null) {
-        const want = this.pendingVisibility
+        const requested = this.pendingVisibility
         this.pendingVisibility = null
+        // Never allow a stale queued `true` to reveal the native WebContentsView
+        // if an overlay, document switch, or viewport unmount already hid it.
+        const want = requested && this.viewportVisible
         if (this.lastVisibilitySent === want) {
           if (want) {
             this.backdrop = null
@@ -2883,7 +2900,7 @@ export class BrowserStore {
         try {
           await this.api.setViewportVisible(want)
           this.lastVisibilitySent = want
-          if (want && this.pendingVisibility === null) {
+          if (want && this.pendingVisibility === null && this.viewportVisible) {
             // BrowserService restores its saved bounds before showing the tab.
             // Measure again for layout changes while the overlay was open.
             this.requestBoundsSync()

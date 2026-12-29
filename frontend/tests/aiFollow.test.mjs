@@ -179,3 +179,39 @@ test('follows the sheet an AI run writes in the open spreadsheet', () => {
   assert.deepEqual(presence.locking('wb'), [])
   editor.draft = null
 })
+
+test('no-follow mode blocks automatic document, block, and item navigation while preserving write locks and manual focus', () => {
+  presence.start('run', 'chat', 'codex', { projectId: 'p', documentId: 'doc-a' })
+  presence.setFollowEnabled(false)
+  try {
+    live('nf-read', 'edzet_get_document_blocks', { id: 'doc-b', from: 12 })
+    assert.equal(presence.request, null, 'reads never request navigation in no-follow mode')
+    assert.equal(presence.blockRequest, null, 'reads never scroll blocks in no-follow mode')
+    assert.equal(presence.latestTargetForRun('run')?.documentId, 'doc-b', 'latestTarget still tracks for WorkingAgentIndicator')
+    live('nf-read', 'edzet_get_document_blocks', { id: 'doc-b', from: 12 }, 'Done', 'doc-b')
+    assert.equal(presence.request, null)
+
+    live('nf-write', 'edzet_write_range', { id: 'wb', range: 'Sheet1!A1:B2' })
+    assert.equal(presence.request, null, 'writes never request navigation in no-follow mode')
+    assert.equal(presence.focus('wb'), undefined, 'writes never emit automatic item focus in no-follow mode')
+    assert.equal(presence.locking('wb').length, 1, 'writes still lock the target document')
+    live('nf-write', 'edzet_write_range', { id: 'wb', range: 'Sheet1!A1:B2' }, 'Done', 'wb')
+    assert.equal(presence.request, null)
+    assert.ok(presence.runs.run.written.includes('wb'))
+
+    // Disabling follow clears pending automatic requests but preserves explicit manual focus.
+    presence.setFollowEnabled(true)
+    live('auto-nav', 'edzet_get_slide', { id: 'deck', number: 2 })
+    assert.equal(presence.request?.documentId, 'deck')
+    assert.equal(presence.focus('deck')?.item.number, 2)
+    presence.revealBlocks({ key: 'k', runId: 'run', projectId: 'p', threadId: '', documentId: 'doc-a', toolName: 'edzet_get_document_blocks', mode: 'read', harness: 'codex', index: 5, updatedAt: Date.now() })
+    assert.equal(presence.blockRequest?.manual, true)
+    presence.setFollowEnabled(false)
+    assert.equal(presence.request, null)
+    assert.equal(presence.focus('deck'), undefined)
+    assert.equal(presence.blockRequest?.manual, true, 'manual reveal is preserved when turning off follow')
+  } finally {
+    presence.end('run')
+    presence.setFollowEnabled(true)
+  }
+})

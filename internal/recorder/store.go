@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 )
 
 const (
@@ -45,7 +46,8 @@ func ValidateTakeID(takeID string) error {
 
 // Store manages confined take storage under <appData>/plugins-data/recorder/takes/.
 type Store struct {
-	takesDir string
+	takesDir  string
+	markersMu sync.Mutex
 }
 
 // NewStore creates a Store rooted at <appDataDir>/plugins-data/recorder/takes.
@@ -192,6 +194,9 @@ func (s *Store) AppendMarkers(takeID string, markers []Marker) error {
 	if len(markers) == 0 {
 		return nil
 	}
+	s.markersMu.Lock()
+	defer s.markersMu.Unlock()
+
 	root, err := s.openTakeRoot(takeID)
 	if err != nil {
 		return err
@@ -222,6 +227,9 @@ func (s *Store) AppendMarkers(takeID string, markers []Marker) error {
 
 // LoadMarkers reads all markers from markers.jsonl. A missing file returns an empty slice.
 func (s *Store) LoadMarkers(takeID string) ([]Marker, error) {
+	s.markersMu.Lock()
+	defer s.markersMu.Unlock()
+
 	root, err := s.openTakeRoot(takeID)
 	if err != nil {
 		return nil, err

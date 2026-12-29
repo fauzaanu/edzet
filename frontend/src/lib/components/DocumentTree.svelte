@@ -287,6 +287,8 @@
     const current = path
     untrack(() => {
       closeTreeMenu()
+      queuedSelectId = ''
+      queuedFolderPath = ''
       if (current) update(current, { last: Date.now() })
       managingFolders = settled = false
       query = ''
@@ -681,6 +683,39 @@
   const currentFiles = $derived(files.remaining.filter(item => item.id === activeDocumentId))
   const focused = $derived(view.focus && !renaming && (currentFiles.length + files.pinned.length + files.working.length > 0))
 
+  let queuedSelectId = $state('')
+  let queuedFolderPath = $state('')
+
+  function requestSelect(id: string) {
+    if (studio.switching) {
+      queuedSelectId = id
+      queuedFolderPath = ''
+      onselectitem?.()
+      return
+    }
+    queuedSelectId = ''
+    queuedFolderPath = ''
+    void select(id)
+  }
+
+  $effect(() => {
+    if (studio.switching) return
+    if (queuedFolderPath) {
+      const nextPath = queuedFolderPath
+      queuedFolderPath = ''
+      untrack(() => {
+        const card = studio.cards.find(item => item.path === nextPath && !item.missing)
+        if (card) void switchTo(card)
+      })
+      return
+    }
+    if (queuedSelectId) {
+      const nextId = queuedSelectId
+      queuedSelectId = ''
+      untrack(() => void select(nextId))
+    }
+  })
+
   async function select(id: string) {
     if (studio.switching) return
     onselectitem?.()
@@ -691,6 +726,7 @@
       return
     }
     await studio.selectDocument(id)
+    if (queuedSelectId || queuedFolderPath) return
     const activeDoc = editor.draft?.document
     if (activeDoc && activeDoc.id === id) {
       const targetKind = activeDoc.kind || listed?.kind
@@ -701,6 +737,9 @@
       ) {
         workspaceMode.set(modeForKind(targetKind))
       }
+    } else if (studio.documents.some(item => item.id === id)) {
+      if (editor.conflict) onreview()
+      else if (editor.error) error = editor.error
     }
   }
 
@@ -1129,9 +1168,18 @@
   const countLabel = (count: number) => count === 1 ? '1 file' : count + ' files'
 
   function switchTo(card: FolderCard) {
-    if (card.active || studio.switching) return
+    if (card.active || card.missing) return
+    if (studio.switching) {
+      queuedFolderPath = card.path
+      queuedSelectId = ''
+      return
+    }
+    queuedFolderPath = ''
+    queuedSelectId = ''
     query = ''
-    void studio.openFolder(card.path)
+    void studio.openFolder(card.path).then(() => {
+      if (studio.folder?.path !== card.path && editor.conflict) onreview()
+    })
   }
 
   /** Only create after the chosen project opened successfully. */
@@ -1238,7 +1286,7 @@
           if (focusObjectId && document.kind === 'canvas') {
             canvasStatus.requestFocusObject(document.id, focusObjectId)
           }
-          void select(document.id)
+          requestSelect(document.id)
         }}
         ondblclick={() => void beginRename({ type: 'document', row: document })}>
         <span class="type-icon" data-kind={badge} title={kindLabel}>
@@ -1718,6 +1766,7 @@
     display: flex;
     flex-direction: column;
     flex: 1;
+    min-inline-size: 0;
     min-block-size: 0;
   }
 
@@ -1907,6 +1956,7 @@
     color: var(--ink);
     border-radius: 7px;
   }
+  .card-head .card-title > span { min-inline-size: 0; }
   .card-head .card-title:focus-visible { background: color-mix(in srgb, var(--ink) 9%, transparent); }
   .monogram {
     display: grid;

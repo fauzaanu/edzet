@@ -905,11 +905,21 @@
     slip = { source: body, kind, scope, caret: kind === 'line' ? range.start : caret, inBlock: false, initial }
   }
 
-  function closeSlip() {
+  async function closeSlip() {
     slip = null
     slipReview = null
+    slipBusy = false
+    await tick()
+    if (documentEditor.inlinePaused && !slip) documentEditor.resumeAfterInline()
     if (slipElement) deckEditor.selected = slipElement
   }
+
+  $effect(() => {
+    if (!disabled) return
+    untrack(() => {
+      if (slip && !slipBusy) void closeSlip()
+    })
+  })
 </script>
 
 <!-- svelte-ignore a11y_no_static_element_interactions (Keyboard shortcuts supplement the toolbar buttons.) -->
@@ -1504,16 +1514,16 @@
   .row button { display: inline-flex; align-items: center; gap: 6px; }
   .table-form { display: grid; gap: 8px; padding: 10px; }
   .master-banner {
-    display: flex; align-items: center; gap: 10px; padding: 6px 14px;
+    display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-inline-size: 0; padding: 6px 14px;
     background: var(--accent-tint); color: var(--accent); font-size: var(--fs-13);
   }
-  .master-banner span { flex: 1; }
+  .master-banner span { flex: 1 1 12rem; min-inline-size: 0; }
   .master-banner .inline { display: inline-flex; align-items: center; gap: 6px; color: var(--ink); }
   .master-banner button { display: inline-flex; align-items: center; gap: 4px; }
   .deck-notice { margin: 0; padding: 6px 14px; font-size: var(--fs-13); background: var(--paper); border-block-end: 1px solid var(--line); }
   .deck-notice.error { color: var(--danger); }
-  .deck-conflict { display: flex; align-items: center; gap: 12px; color: var(--danger); }
-  .deck-conflict p { margin: 0; flex: 1; }
+  .deck-conflict { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; min-inline-size: 0; color: var(--danger); }
+  .deck-conflict p { margin: 0; flex: 1 1 14rem; min-inline-size: 0; }
   .format-bar input.font { inline-size: clamp(90px, 15cqi, 140px); max-inline-size: 100%; min-inline-size: 0; }
   .format-bar input.size { inline-size: 54px; margin-inline-end: 3px; }
   .format-bar input.alt { inline-size: 14rem; max-inline-size: 100%; min-inline-size: 0; }
@@ -1530,6 +1540,7 @@
   .filmstrip-pane {
     flex: none;
     inline-size: clamp(152px, 23cqi, 194px);
+    min-inline-size: 0;
     min-block-size: 0;
     border-inline-end: 1px solid var(--line);
     background: var(--chrome);
@@ -1582,7 +1593,7 @@
   li[aria-selected="true"] .number { color: var(--accent); font-weight: 600; }
   .hidden-slide :global(.slide-view), .hidden-slide .slide-placeholder { opacity: .45; }
   .drop-target::before { content: ''; position: absolute; inset-inline: 0; inset-block-start: 0; block-size: 2px; border-radius: 1px; background: var(--accent); z-index: 2; pointer-events: none; }
-  .stage-column { flex: 1; min-inline-size: 0; display: flex; flex-direction: column; }
+  .stage-column { flex: 1; min-inline-size: 0; min-block-size: 0; display: flex; flex-direction: column; }
 
   .canvas-frame { position: relative; display: grid; place-items: center; }
   .canvas-frame.ai-frame::after, li.ai-frame::after { inset: -3px; border-radius: 6px; }

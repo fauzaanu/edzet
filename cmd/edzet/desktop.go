@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -218,6 +219,164 @@ func wireOpenHTTPURLHandler(shell *rpc.ShellBridge, events *rpc.EventHub, browse
 	})
 }
 
+const recorderMarkerQueueSize = 512
+
+// isStreamAIEvent classifies high-frequency non-terminal ai:run frames so
+// EventHub routes them to its stream lane and never head-of-line blocks or
+// drops critical lifecycle events (recorder:state, chat:subagent, workspace:changed,
+// plugin provider cancellations, or terminal ai:run completions).
+func isStreamAIEvent(name string, payload any) bool {
+	if name != ai.RunEvent {
+		return false
+	}
+	switch ev := payload.(type) {
+	case ai.Event:
+		return rpc.IsNonTerminalAIStream(ev.Kind, ev.Status)
+	case *ai.Event:
+		if ev == nil {
+			return false
+		}
+		return rpc.IsNonTerminalAIStream(ev.Kind, ev.Status)
+	case map[string]any:
+		kind, _ := ev["kind"].(string)
+		status, _ := ev["status"].(string)
+		return rpc.IsNonTerminalAIStream(kind, status)
+	default:
+		return false
+	}
+}
+
+// recorderMarkerQueue decouples Go-side recorder marker disk writes from hot
+// callbacks (ai.Runner.emitMu, loopback.SetFollow, workspace.EventPublisher,
+// browser.OnChanged) so recording markers never block AI streaming, subagent
+// cancellation, or StopRecording().
+type recorderMarkerQueue struct {
+	mgrRef *atomic.Pointer[recorder.Manager]
+	ch     chan recorder.MarkerInput
+	stopCh chan struct{}
+	done   chan struct{}
+	once   sync.Once
+
+	thinkMu      sync.Mutex
+	thinkingRuns map[string]bool
+}
+
+func newRecorderMarkerQueue(mgrRef *atomic.Pointer[recorder.Manager]) *recorderMarkerQueue {
+	q := &recorderMarkerQueue{
+		mgrRef:       mgrRef,
+		ch:           make(chan recorder.MarkerInput, recorderMarkerQueueSize),
+		stopCh:       make(chan struct{}),
+		done:         make(chan struct{}),
+		thinkingRuns: make(map[string]bool),
+	}
+	go q.run()
+	return q
+}
+
+func (q *recorderMarkerQueue) run() {
+	defer close(q.done)
+	for {
+		select {
+		case input := <-q.ch:
+			if mgr := q.mgrRef.Load(); mgr != nil && mgr.IsRecording() {
+				mgr.RecordGoMarker(input)
+			}
+		case <-q.stopCh:
+			return
+		}
+	}
+}
+
+func (q *recorderMarkerQueue) Close() {
+	q.once.Do(func() {
+		close(q.stopCh)
+	})
+	<-q.done
+}
+
+func (q *recorderMarkerQueue) Enqueue(input recorder.MarkerInput) {
+	mgr := q.mgrRef.Load()
+	if mgr == nil || !mgr.IsRecording() {
+		return
+	}
+	if input.HostTimeNs == 0 && input.TMs == nil {
+		input.HostTimeNs = recorder.HostClockNowNs()
+	}
+	select {
+	case <-q.stopCh:
+		return
+	default:
+	}
+	select {
+	case q.ch <- input:
+	default:
+	}
+}
+
+func (q *recorderMarkerQueue) EnqueueAIRunEvent(event ai.Event) {
+	mgr := q.mgrRef.Load()
+	if mgr == nil || !mgr.IsRecording() {
+		return
+	}
+	switch event.Kind {
+	case "start", "run_start":
+		q.thinkMu.Lock()
+		delete(q.thinkingRuns, event.RunID)
+		q.thinkMu.Unlock()
+		q.Enqueue(recorder.MarkerInput{
+			Src:   "go",
+			Type:  "ai_start",
+			Zone:  "chat",
+			RunID: event.RunID,
+		})
+	case "thinking", "reasoning":
+		if event.Status == "Done" || event.Status == "done" {
+			q.thinkMu.Lock()
+			delete(q.thinkingRuns, event.RunID)
+			q.thinkMu.Unlock()
+			q.Enqueue(recorder.MarkerInput{
+				Src:   "go",
+				Type:  "ai_thinking_end",
+				Zone:  "chat",
+				RunID: event.RunID,
+			})
+			return
+		}
+		// Deduplicate repeated streaming thinking chunks per run so a thinking
+		// burst emits one ai_thinking_start marker instead of hundreds of disk appends.
+		q.thinkMu.Lock()
+		alreadyThinking := q.thinkingRuns[event.RunID]
+		if !alreadyThinking {
+			q.thinkingRuns[event.RunID] = true
+		}
+		q.thinkMu.Unlock()
+		if !alreadyThinking {
+			q.Enqueue(recorder.MarkerInput{
+				Src:   "go",
+				Type:  "ai_thinking_start",
+				Zone:  "chat",
+				RunID: event.RunID,
+			})
+		}
+	case "done", "error", "cancelled":
+		q.thinkMu.Lock()
+		delete(q.thinkingRuns, event.RunID)
+		q.thinkMu.Unlock()
+		q.Enqueue(recorder.MarkerInput{
+			Src:   "go",
+			Type:  "ai_end",
+			Zone:  "chat",
+			RunID: event.RunID,
+		})
+	case "status":
+		if !rpc.IsNonTerminalAIStream(event.Kind, event.Status) {
+			q.thinkMu.Lock()
+			delete(q.thinkingRuns, event.RunID)
+			q.thinkMu.Unlock()
+		}
+	}
+}
+
 func runDesktop() error {
 	dir, err := store.DefaultDirectory()
 	if err != nil {
@@ -246,6 +405,7 @@ func runDesktop() error {
 	}
 
 	events := rpc.NewEventHub(coreGate)
+	events.SetStreamClassifier(isStreamAIEvent)
 	shellBridge, err := rpc.NewShellBridge()
 	if err != nil {
 		_ = events.Close()
@@ -269,10 +429,12 @@ func runDesktop() error {
 		}
 	}
 
-	var phone *remote.Manager
+	var phoneRef atomic.Pointer[remote.Manager]
 	var browserManager *browser.Manager
-	var browserService *desktop.BrowserService
-	var recorderManager *recorder.Manager
+	var browserServiceRef atomic.Pointer[desktop.BrowserService]
+	var recorderRef atomic.Pointer[recorder.Manager]
+	markerQueue := newRecorderMarkerQueue(&recorderRef)
+	defer markerQueue.Close()
 
 	showWindowIfMac := func(ctx context.Context) {
 		if runtime.GOOS == "darwin" && !headlessRequested && ctx.Err() == nil && shellBridge.Connected() {
@@ -283,20 +445,18 @@ func runDesktop() error {
 	}
 
 	domain := app.NewWorkspace(workspace, app.EventPublisher(func(event app.WorkspaceChangedEvent) {
-		if phone != nil {
+		if phone := phoneRef.Load(); phone != nil {
 			if event.Operation == "open_folder" || event.Operation == "remove_folder_card" || event.Operation == "update_project" {
 				phone.FolderOpened(context.Background())
 			}
 			phone.NotifyWorkspaceChanged(event)
 		}
-		if recorderManager != nil && recorderManager.IsRecording() {
-			recorderManager.RecordGoMarker(recorder.MarkerInput{
-				Src:   "go",
-				Type:  "view_switch",
-				Zone:  "workspace",
-				Label: event.Operation,
-			})
-		}
+		markerQueue.Enqueue(recorder.MarkerInput{
+			Src:   "go",
+			Type:  "view_switch",
+			Zone:  "workspace",
+			Label: event.Operation,
+		})
 		events.Emit(app.WorkspaceChanged, event)
 	}))
 	if err := domain.InitVault(context.Background()); err != nil {
@@ -307,7 +467,7 @@ func runDesktop() error {
 		return err
 	}
 
-	phone = remote.NewManager(domain, func(ctx context.Context, projectID, documentID string) error {
+	phone := remote.NewManager(domain, func(ctx context.Context, projectID, documentID string) error {
 		showWindowIfMac(ctx)
 		return navigateRemote(ctx, events, projectID, documentID)
 	}, safeMode, remote.ListenLocal, remote.NewPairingStore(dir))
@@ -315,6 +475,7 @@ func runDesktop() error {
 		showWindowIfMac(ctx)
 		return switchProjectRemote(ctx, events, domain, path)
 	}
+	phoneRef.Store(phone)
 
 	updates := updater.New(updater.Options{Progress: func(progress updater.Progress) {
 		events.Emit(updater.ProgressEvent, progress)
@@ -387,32 +548,30 @@ func runDesktop() error {
 	})
 	loopback.SetAppearance(appearance)
 	loopback.SetFollow(func(event ai.Event) {
-		if phone != nil {
-			phone.NotifyFollow(event)
+		if p := phoneRef.Load(); p != nil {
+			p.NotifyFollow(event)
 		}
-		if recorderManager != nil && recorderManager.IsRecording() {
-			markerType := "tool_start"
-			if event.Status == "Done" || event.Status == "Failed" {
-				markerType = "tool_end"
-			}
-			recorderManager.RecordGoMarker(recorder.MarkerInput{
-				Src:   "go",
-				Type:  markerType,
-				Zone:  "workspace",
-				RunID: event.RunID,
-				Tool:  event.ToolName,
-			})
+		markerType := "tool_start"
+		if event.Status == "Done" || event.Status == "Failed" {
+			markerType = "tool_end"
 		}
+		markerQueue.Enqueue(recorder.MarkerInput{
+			Src:   "go",
+			Type:  markerType,
+			Zone:  "workspace",
+			RunID: event.RunID,
+			Tool:  event.ToolName,
+		})
 		events.Emit(mcp.FollowEvent, event)
 	})
 	// A plugin's outbound requests can never reach Edzet's own MCP server.
 	pluginManager.Net().BlockLoopbackURL(loopback.URL)
 
 	runner := ai.NewRunner(dir, loopback.Grant, func(event ai.Event) {
-		if phone != nil {
-			phone.NotifyRunEvent(event)
+		if p := phoneRef.Load(); p != nil {
+			p.NotifyRunEvent(event)
 		}
-		desktop.TapRecorderAIRunMarker(recorderManager, event)
+		markerQueue.EnqueueAIRunEvent(event)
 		events.Emit(ai.RunEvent, event)
 	}, workspace)
 	// Plugin AI providers run in the renderer. Go keeps the run, its tool grant
@@ -552,16 +711,14 @@ func runDesktop() error {
 		Backend:     electronBackend,
 		CDP:         electronBackend.CDPProvider(),
 		OnChanged: func(event browser.ChangedEvent) {
-			if recorderManager != nil && recorderManager.IsRecording() {
-				recorderManager.RecordGoMarker(recorder.MarkerInput{
-					Src:   "go",
-					Type:  "view_switch",
-					Zone:  "workspace",
-					Label: "browser:" + event.Operation,
-				})
-			}
+			markerQueue.Enqueue(recorder.MarkerInput{
+				Src:   "go",
+				Type:  "view_switch",
+				Zone:  "workspace",
+				Label: "browser:" + event.Operation,
+			})
 			server.Events().Emit(browser.ChangedEventName, event)
-			desktop.EmitBrowserChangedEvents(browserService, event, func(name string, payload any) {
+			desktop.EmitBrowserChangedEvents(browserServiceRef.Load(), event, func(name string, payload any) {
 				server.Events().Emit(name, payload)
 			})
 		},
@@ -625,7 +782,8 @@ func runDesktop() error {
 	// EDZET_CDP_PORT and dynamically when Electron reports shell.cdpReady).
 	wireCDPPortBlocking(server.Shell(), pluginManager.Net(), browserManager)
 
-	browserService = desktop.NewBrowserService(coreGate, browserManager)
+	browserService := desktop.NewBrowserService(coreGate, browserManager)
+	browserServiceRef.Store(browserService)
 	desktop.AttachBrowserWorkspace(browserService, domain)
 	desktop.AttachBrowserEventEmitter(browserService, func(name string, payload any) {
 		server.Events().Emit(name, payload)
@@ -651,14 +809,15 @@ func runDesktop() error {
 		}, nil
 	})
 
-	recorderManager = recorder.NewManager(dir, nil, func(name string, payload any) {
+	recorderManager := recorder.NewManager(dir, nil, func(name string, payload any) {
+		server.Events().Emit(name, payload)
 		if name == recorder.EventState {
 			if st, ok := payload.(recorder.RecorderState); ok {
 				desktop.SyncRecorderTray(server.Shell(), st)
 			}
 		}
-		server.Events().Emit(name, payload)
 	})
+	recorderRef.Store(recorderManager)
 	if recorderManager.Capabilities().Supported {
 		if err := recorderManager.StartMediaServer(); err != nil {
 			slog.Warn("recorder preview media server could not start", "error", err)
@@ -703,6 +862,7 @@ func runDesktop() error {
 		if browserManager != nil {
 			_ = browserManager.Close()
 		}
+		markerQueue.Close()
 		if recorderManager != nil {
 			_ = recorderManager.Close()
 			desktop.SyncRecorderTray(server.Shell(), recorder.RecorderState{State: recorder.StateIdle})

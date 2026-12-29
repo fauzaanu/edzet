@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { tick } from 'svelte'
+  import { tick, untrack } from 'svelte'
   import { Minus, Plus, Scan, RotateCw } from '@lucide/svelte'
   import type { DesignEditor } from './design.svelte'
   import type { Layer, Scene } from './types'
@@ -194,6 +194,19 @@
       }
     })
   }
+  function cancelDrag() {
+    drag = undefined
+    vx = hy = undefined
+    temp = undefined
+    space = false
+  }
+  $effect(() => {
+    if (!d.readOnly) return
+    untrack(() => {
+      if (drag) cancelDrag()
+      if (d.editing && document.activeElement !== textarea) finish(true)
+    })
+  })
   async function end(e: PointerEvent) {
     if (!drag || drag.id !== e.pointerId) return
     drag = undefined
@@ -278,6 +291,8 @@
   }
 </script>
 
+<svelte:window onblur={cancelDrag} />
+
 <!-- Keyboard focus stays on the composite drawing surface for nudge, paste and grouping. -->
 <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
 <div
@@ -292,6 +307,9 @@
   onpointermove={move}
   onpointerup={end}
   onpointercancel={end}
+  onlostpointercapture={(e) => {
+    if (drag?.id === e.pointerId) cancelDrag()
+  }}
   ondblclick={edit}
   onkeydown={key}
   onkeyup={() => (space = false)}

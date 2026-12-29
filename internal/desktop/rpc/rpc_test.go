@@ -8,6 +8,8 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -66,6 +68,35 @@ func (s *sampleService) JoinVariadic(ctx context.Context, sep string, parts ...s
 		return "", err
 	}
 	return strings.Join(parts, sep), nil
+}
+
+type blockingService struct {
+	gate    *desktop.CoreGate
+	release chan struct{}
+	entered chan struct{}
+}
+
+func (s *blockingService) Slow(ctx context.Context) (string, error) {
+	if err := s.gate.RequireCore(ctx); err != nil {
+		return "", err
+	}
+	select {
+	case s.entered <- struct{}{}:
+	default:
+	}
+	select {
+	case <-s.release:
+		return "slow-done", nil
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
+}
+
+func (s *blockingService) Fast(ctx context.Context, label string) (string, error) {
+	if err := s.gate.RequireCore(ctx); err != nil {
+		return "", err
+	}
+	return "fast:" + label, nil
 }
 
 func marshalTestWorkspaceError(err error) []byte {
@@ -665,5 +696,533 @@ func TestShellBridgeAuthAndRoundtrips(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("timed out waiting for Electron->Go notification")
+	}
+}
+
+func TestRPCConcurrentCallsDoNotBlockEachOther(t *testing.T) {
+	srv, gate, token := startTestServer(t)
+	bsvc := &blockingService{
+		gate:    gate,
+		release: make(chan struct{}),
+		entered: make(chan struct{}, 8),
+	}
+	if err := srv.RegisterService(bsvc); err != nil {
+		t.Fatal(err)
+	}
+
+	const slowCount = 4
+	var wg sync.WaitGroup
+	slowErrs := make(chan error, slowCount)
+	for range slowCount {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			resp := postRPC(t, srv.URL(), token, map[string]any{
+				"service": "blockingService",
+				"method":  "Slow",
+			})
+			defer resp.Body.Close()
+			if resp.StatusCode != http.StatusOK {
+				slowErrs <- errors.New("slow RPC returned non-200")
+			}
+		}()
+	}
+
+	// Wait for all slow RPCs to be actively blocked inside the service method.
+	for range slowCount {
+		select {
+		case <-bsvc.entered:
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out waiting for slow RPCs to enter handler")
+		}
+	}
+
+	// Fast RPCs must complete immediately while slow RPCs are in flight.
+	fastDone := make(chan error, 1)
+	go func() {
+		resp := postRPC(t, srv.URL(), token, map[string]any{
+			"service": "blockingService",
+			"method":  "Fast",
+			"args":    []any{"cancel-subagent"},
+		})
+		defer resp.Body.Close()
+		var got string
+		if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
+			fastDone <- err
+			return
+		}
+		if got != "fast:cancel-subagent" {
+			fastDone <- errors.New("unexpected fast RPC response: " + got)
+			return
+		}
+		fastDone <- nil
+	}()
+
+	select {
+	case err := <-fastDone:
+		if err != nil {
+			t.Fatalf("fast RPC failed while slow RPCs blocked: %v", err)
+		}
+	case <-time.After(1 * time.Second):
+		close(bsvc.release)
+		t.Fatal("fast RPC was blocked by concurrent slow RPCs")
+	}
+
+	close(bsvc.release)
+	wg.Wait()
+	close(slowErrs)
+	for err := range slowErrs {
+		t.Fatal(err)
+	}
+}
+
+func TestEventHubPriorityLaneSurvivesStreamingFlood(t *testing.T) {
+	srv, _, token := startTestServer(t)
+	wsURL := "ws" + strings.TrimPrefix(srv.URL(), "http") + rpc.RPCEventsPath
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	conn, _, err := websocket.Dial(ctx, wsURL, nil)
+	if err != nil {
+		t.Fatalf("dial events ws: %v", err)
+	}
+	defer conn.CloseNow()
+
+	authFrame, _ := json.Marshal(map[string]string{
+		"type":       "auth",
+		"token":      token,
+		"windowName": "main",
+	})
+	if err := conn.Write(ctx, websocket.MessageText, authFrame); err != nil {
+		t.Fatalf("write auth: %v", err)
+	}
+	if _, _, err := conn.Read(ctx); err != nil {
+		t.Fatalf("read ready: %v", err)
+	}
+
+	// Flood 2,500 non-terminal ai:run streaming events without reading from WS,
+	// interleaving critical lifecycle events that must never be dropped.
+	emitStart := time.Now()
+	for i := range 2500 {
+		srv.Events().Emit("ai:run", map[string]any{
+			"runId":    "run-1",
+			"kind":     "response",
+			"sequence": i + 1,
+			"text":     strings.Repeat("x", 256),
+		})
+		if i == 500 {
+			srv.Events().Emit("chat:subagent", map[string]any{"taskId": "sub-1", "status": "cancelled"})
+		}
+		if i == 1500 {
+			srv.Events().Emit("recorder:state", map[string]any{"state": "idle"})
+		}
+	}
+	srv.Events().Emit("ai:run", map[string]any{
+		"runId":    "run-1",
+		"kind":     "status",
+		"status":   "cancelled",
+		"sequence": 2501,
+	})
+	if elapsed := time.Since(emitStart); elapsed > 3*time.Second {
+		t.Fatalf("Emit blocked during streaming flood: %v", elapsed)
+	}
+
+	// Read frames and verify all critical events arrive without being dropped
+	// (and ahead of the remaining streaming backlog).
+	sawSubagent := false
+	sawRecorder := false
+	sawTerminal := false
+	readCount := 0
+	for !(sawSubagent && sawRecorder && sawTerminal) {
+		_, raw, err := conn.Read(ctx)
+		if err != nil {
+			t.Fatalf("read event after %d frames: %v (subagent=%v recorder=%v terminal=%v)",
+				readCount, err, sawSubagent, sawRecorder, sawTerminal)
+		}
+		readCount++
+		var frame struct {
+			Type string         `json:"type"`
+			Name string         `json:"name"`
+			Data map[string]any `json:"data"`
+		}
+		if err := json.Unmarshal(raw, &frame); err != nil {
+			continue
+		}
+		switch frame.Name {
+		case "chat:subagent":
+			if frame.Data["taskId"] == "sub-1" && frame.Data["status"] == "cancelled" {
+				sawSubagent = true
+			}
+		case "recorder:state":
+			if frame.Data["state"] == "idle" {
+				sawRecorder = true
+			}
+		case "ai:run":
+			if frame.Data["kind"] == "status" && frame.Data["status"] == "cancelled" {
+				sawTerminal = true
+			}
+		}
+		if readCount > 2600 {
+			t.Fatalf("critical events were dropped during flood (subagent=%v recorder=%v terminal=%v)",
+				sawSubagent, sawRecorder, sawTerminal)
+		}
+	}
+}
+
+func TestEventHubReentrancyPanicIsolationAndNonBlockingInbound(t *testing.T) {
+	srv, _, token := startTestServer(t)
+	wsURL := "ws" + strings.TrimPrefix(srv.URL(), "http") + rpc.RPCEventsPath
+
+	// 1. Re-entrant Emit + On + unsub inside listener must not deadlock.
+	reentrantDone := make(chan struct{}, 1)
+	var unsubOuter func()
+	unsubOuter = srv.Events().On("outer", func(ev rpc.Event) {
+		unsubInner := srv.Events().On("inner", func(rpc.Event) {
+			reentrantDone <- struct{}{}
+		})
+		defer unsubInner()
+		srv.Events().Emit("inner", "ok")
+		unsubOuter()
+	})
+	srv.Events().Emit("outer", "go")
+	select {
+	case <-reentrantDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("re-entrant EventHub listener deadlocked or did not fire")
+	}
+
+	// 2. Panic in one listener must not prevent subsequent listeners from running.
+	survivorCh := make(chan struct{}, 1)
+	unsubPanic := srv.Events().On("panic:test", func(rpc.Event) { panic("boom") })
+	defer unsubPanic()
+	unsubSurvivor := srv.Events().On("panic:test", func(rpc.Event) { survivorCh <- struct{}{} })
+	defer unsubSurvivor()
+	srv.Events().Emit("panic:test")
+	select {
+	case <-survivorCh:
+	case <-time.After(2 * time.Second):
+		t.Fatal("listener after panicking listener did not run")
+	}
+
+	// 3. Blocking inbound listener must not stall conn.Read or outbound WS delivery.
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	conn, _, err := websocket.Dial(ctx, wsURL, nil)
+	if err != nil {
+		t.Fatalf("dial events ws: %v", err)
+	}
+	defer conn.CloseNow()
+
+	authFrame, _ := json.Marshal(map[string]string{"type": "auth", "token": token, "windowName": "main"})
+	if err := conn.Write(ctx, websocket.MessageText, authFrame); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := conn.Read(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	unblockSlow := make(chan struct{})
+	slowEntered := make(chan struct{}, 1)
+	unsubSlow := srv.Events().On("inbound:slow", func(rpc.Event) {
+		select {
+		case slowEntered <- struct{}{}:
+		default:
+		}
+		<-unblockSlow
+	})
+	defer unsubSlow()
+
+	slowFrame, _ := json.Marshal(map[string]any{"type": "emit", "name": "inbound:slow", "data": "wait"})
+	if err := conn.Write(ctx, websocket.MessageText, slowFrame); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-slowEntered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("slow inbound listener did not start")
+	}
+
+	// While inbound:slow is blocked, Ping (processed by server's conn.Read) and
+	// outbound Go->client Emit must still complete cleanly. Run client conn.Read
+	// concurrently as required by coder/websocket for Ping/Pong delivery.
+	readCh := make(chan string, 1)
+	readErrCh := make(chan error, 1)
+	go func() {
+		_, raw, err := conn.Read(ctx)
+		if err != nil {
+			readErrCh <- err
+			return
+		}
+		readCh <- string(raw)
+	}()
+
+	if err := conn.Ping(ctx); err != nil {
+		close(unblockSlow)
+		t.Fatalf("WebSocket Ping stalled while inbound listener was blocked: %v", err)
+	}
+	srv.Events().Emit("outbound:ping", map[string]string{"ok": "yes"})
+	select {
+	case raw := <-readCh:
+		close(unblockSlow)
+		if !strings.Contains(raw, "outbound:ping") {
+			t.Fatalf("unexpected outbound event while inbound listener was blocked: %s", raw)
+		}
+	case err := <-readErrCh:
+		close(unblockSlow)
+		t.Fatalf("outbound event read failed while inbound listener was blocked: %v", err)
+	case <-time.After(2 * time.Second):
+		close(unblockSlow)
+		t.Fatal("timed out waiting for outbound event while inbound listener was blocked")
+	}
+}
+
+func TestShellBridgeCancelledCallDoesNotKillConnection(t *testing.T) {
+	srv, _, _ := startTestServer(t)
+	hs := srv.Handshake()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	shellConn, _, err := websocket.Dial(ctx, hs.ShellWS, &websocket.DialOptions{
+		HTTPHeader: http.Header{rpc.ShellTokenHeader: {hs.ShellToken}},
+	})
+	if err != nil {
+		t.Fatalf("dial shell ws: %v", err)
+	}
+	defer shellConn.CloseNow()
+
+	if err := srv.Shell().WaitConnected(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	releaseSlow := make(chan struct{})
+	defer close(releaseSlow)
+
+	go func() {
+		for {
+			_, data, err := shellConn.Read(ctx)
+			if err != nil {
+				return
+			}
+			var msg struct {
+				ID     string `json:"id"`
+				Method string `json:"method"`
+			}
+			if err := json.Unmarshal(data, &msg); err != nil || msg.ID == "" {
+				continue
+			}
+			if msg.Method == "slow.op" {
+				go func(id string) {
+					<-releaseSlow
+					reply, _ := json.Marshal(map[string]any{"id": id, "result": map[string]bool{"ok": true}})
+					_ = shellConn.Write(ctx, websocket.MessageText, reply)
+				}(msg.ID)
+				continue
+			}
+			reply, _ := json.Marshal(map[string]any{"id": msg.ID, "result": map[string]string{"method": msg.Method}})
+			_ = shellConn.Write(ctx, websocket.MessageText, reply)
+		}
+	}()
+
+	// 1. Pre-cancelled context must fail cleanly without hurting the bridge.
+	canceledCtx, cancelNow := context.WithCancel(ctx)
+	cancelNow()
+	if err := srv.Shell().Call(canceledCtx, "fast.op", nil, nil); !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected context.Canceled, got %v", err)
+	}
+
+	// 2. Call whose context expires while waiting must NOT close the shared ShellBridge WS.
+	shortCtx, cancelShort := context.WithTimeout(ctx, 40*time.Millisecond)
+	defer cancelShort()
+	if err := srv.Shell().Call(shortCtx, "slow.op", nil, nil); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("expected context.DeadlineExceeded for slow.op, got %v", err)
+	}
+
+	if !srv.Shell().Connected() {
+		t.Fatal("ShellBridge disconnected after a single per-call timeout")
+	}
+
+	// 3. Subsequent calls over the same ShellBridge connection must succeed.
+	var res map[string]string
+	if err := srv.Shell().Call(ctx, "fast.op", nil, &res); err != nil {
+		t.Fatalf("fast.op failed after cancelled call: %v", err)
+	}
+	if res["method"] != "fast.op" {
+		t.Fatalf("unexpected fast.op result: %+v", res)
+	}
+}
+
+func TestShellBridgeConcurrentInboundRequestAndPerMethodNotificationIsolation(t *testing.T) {
+	srv, _, _ := startTestServer(t)
+	hs := srv.Handshake()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	// Inbound request handler makes a nested outbound ShellBridge.Call — must not deadlock.
+	srv.Shell().HandleRequest("window.closing", func(reqCtx context.Context, _ json.RawMessage) (any, error) {
+		var target map[string]any
+		if err := srv.Shell().Call(reqCtx, "recorder.getTargetWindow", nil, &target); err != nil {
+			return nil, err
+		}
+		return map[string]any{"allow": true, "windowId": target["windowId"]}, nil
+	})
+
+	// Slow browser.tabEvent handler must NOT block recorder.trayAction notifications.
+	blockBrowser := make(chan struct{})
+	browserEntered := make(chan struct{}, 1)
+	var browserOrderMu sync.Mutex
+	var browserOrder []int
+	srv.Shell().HandleNotification("browser.tabEvent", func(params json.RawMessage) {
+		var p struct {
+			Seq int `json:"seq"`
+		}
+		_ = json.Unmarshal(params, &p)
+		if p.Seq == 1 {
+			select {
+			case browserEntered <- struct{}{}:
+			default:
+			}
+			<-blockBrowser
+		}
+		browserOrderMu.Lock()
+		browserOrder = append(browserOrder, p.Seq)
+		browserOrderMu.Unlock()
+	})
+
+	trayStopCh := make(chan string, 1)
+	srv.Shell().HandleNotification("recorder.trayAction", func(params json.RawMessage) {
+		var p struct {
+			Action string `json:"action"`
+		}
+		_ = json.Unmarshal(params, &p)
+		trayStopCh <- p.Action
+	})
+
+	shellConn, _, err := websocket.Dial(ctx, hs.ShellWS, &websocket.DialOptions{
+		HTTPHeader: http.Header{rpc.ShellTokenHeader: {hs.ShellToken}},
+	})
+	if err != nil {
+		t.Fatalf("dial shell ws: %v", err)
+	}
+	defer shellConn.CloseNow()
+
+	if err := srv.Shell().WaitConnected(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	closingRespCh := make(chan json.RawMessage, 1)
+	var trayNotifyCount atomic.Int32
+	go func() {
+		for {
+			_, data, err := shellConn.Read(ctx)
+			if err != nil {
+				return
+			}
+			var msg struct {
+				ID     string          `json:"id"`
+				Method string          `json:"method"`
+				Result json.RawMessage `json:"result"`
+			}
+			if err := json.Unmarshal(data, &msg); err != nil {
+				continue
+			}
+			if msg.Method == "" && msg.ID == "el-close-1" {
+				closingRespCh <- msg.Result
+				continue
+			}
+			if msg.ID == "" && msg.Method == "recorder.trayUpdate" {
+				trayNotifyCount.Add(1)
+				continue
+			}
+			if msg.ID != "" && msg.Method == "recorder.getTargetWindow" {
+				reply, _ := json.Marshal(map[string]any{
+					"id":     msg.ID,
+					"result": map[string]any{"windowId": 42},
+				})
+				_ = shellConn.Write(ctx, websocket.MessageText, reply)
+			}
+		}
+	}()
+
+	// 1. Block browser.tabEvent worker with seq=1 and queue seq=2 behind it.
+	for _, seq := range []int{1, 2} {
+		raw, _ := json.Marshal(map[string]any{
+			"method": "browser.tabEvent",
+			"params": map[string]int{"seq": seq},
+		})
+		if err := shellConn.Write(ctx, websocket.MessageText, raw); err != nil {
+			t.Fatal(err)
+		}
+	}
+	select {
+	case <-browserEntered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("browser.tabEvent handler did not start")
+	}
+
+	// 2. While browser.tabEvent is blocked, recorder.trayAction("stop") must run immediately!
+	trayRaw, _ := json.Marshal(map[string]any{
+		"method": "recorder.trayAction",
+		"params": map[string]string{"action": "stop"},
+	})
+	if err := shellConn.Write(ctx, websocket.MessageText, trayRaw); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case action := <-trayStopCh:
+		if action != "stop" {
+			t.Fatalf("unexpected tray action %q", action)
+		}
+	case <-time.After(2 * time.Second):
+		close(blockBrowser)
+		t.Fatal("recorder.trayAction was starved by blocked browser.tabEvent handler")
+	}
+
+	// 3. Burst outbound Notify calls concurrently with a nested inbound->outbound Call.
+	for i := range 32 {
+		if err := srv.Shell().Notify("recorder.trayUpdate", map[string]any{"status": "recording", "elapsedMs": i * 100}); err != nil {
+			t.Fatalf("Notify failed: %v", err)
+		}
+	}
+	closingReq, _ := json.Marshal(map[string]any{
+		"id":     "el-close-1",
+		"method": "window.closing",
+		"params": map[string]any{},
+	})
+	if err := shellConn.Write(ctx, websocket.MessageText, closingReq); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case rawRes := <-closingRespCh:
+		var res struct {
+			Allow    bool `json:"allow"`
+			WindowID int  `json:"windowId"`
+		}
+		if err := json.Unmarshal(rawRes, &res); err != nil || !res.Allow || res.WindowID != 42 {
+			t.Fatalf("unexpected window.closing nested Call result: %s", rawRes)
+		}
+	case <-time.After(2 * time.Second):
+		close(blockBrowser)
+		t.Fatal("nested inbound window.closing -> outbound recorder.getTargetWindow deadlocked")
+	}
+
+	// 4. Unblock browser.tabEvent and verify per-method FIFO ordering was preserved.
+	close(blockBrowser)
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		browserOrderMu.Lock()
+		n := len(browserOrder)
+		got := append([]int(nil), browserOrder...)
+		browserOrderMu.Unlock()
+		if n == 2 {
+			if got[0] != 1 || got[1] != 2 {
+				t.Fatalf("browser.tabEvent lost per-method FIFO order: %v", got)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for browser.tabEvent seq=2, got %v", got)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }

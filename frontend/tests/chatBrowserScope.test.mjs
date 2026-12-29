@@ -256,3 +256,51 @@ test('switching chats and reopening stored turns keeps cards in their own parent
     delete globalThis.timelineFixture
   }
 })
+
+test('composer Send button stays available while switching files or while sub-agents are running after a wake turn settles', async () => {
+  const { chatThreads } = chatThreadsMod
+  const { assistant } = await server.ssrLoadModule('/src/lib/stores/assistant.svelte.ts')
+  const folder = studioStore.folder
+  const prevSwitching = studioStore.switching
+  const projectId = 'composer-send-project'
+  const thread = { projectId, id: 'wake-thread', documentId: '', relation: 'chat', harness: 'codex', model: 'gpt-5', subagentsEnabled: true }
+  try {
+    studioStore.folder = { path: '/tmp/composer', name: 'Composer', workspace: { id: projectId, name: 'Composer' } }
+    chatThreads.setActive(thread)
+    // Simulate a settled wake run still lingering in chatThreads.runs alongside active parallel subagents and a file switch.
+    assistant.runs['settled-wake'] = {
+      id: 'settled-wake', remote: false, sequence: 1, status: 'done', text: 'Done', sessionId: '',
+      thinking: '', activity: [], error: '', connectionError: '', stopRequested: false, settled: true,
+    }
+    chatThreads.runs[thread.id] = 'settled-wake'
+    chatThreads.subagents[thread.id] = [
+      {
+        taskId: 'sub-1', parentThreadId: thread.id, childThreadId: 'c1', parentRunId: 'settled-wake', childRunId: 'cr1',
+        role: 'general', mode: 'async', title: 'Research one', task: 'Work', harness: 'codex', model: '', effort: '',
+        status: 'running', workState: 'working', summary: '', resultTruncated: false, error: '', delivered: false,
+        createdAt: '2026-01-01T10:00:00Z',
+      },
+      {
+        taskId: 'sub-2', parentThreadId: thread.id, childThreadId: 'c2', parentRunId: 'settled-wake', childRunId: 'cr2',
+        role: 'general', mode: 'async', title: 'Research two', task: 'Work', harness: 'codex', model: '', effort: '',
+        status: 'running', workState: 'working', summary: '', resultTruncated: false, error: '', delivered: false,
+        createdAt: '2026-01-01T10:00:01Z',
+      },
+    ]
+    studioStore.switching = true
+    const { body } = render(BottomChat, { props: { open: true, onclose() {}, onsetup() {} } })
+    assert.match(body, /aria-label="Send"/, 'Send button renders when the parent run is settled instead of disappearing')
+    assert.doesNotMatch(body, /aria-label="Stop"/, 'settled wake run does not render a stale Stop button')
+    // Composer controls must not stay disabled once the parent run has settled.
+    assert.match(body, /aria-label="Chat options"/)
+    assert.doesNotMatch(body, /aria-label="Chat options"[^>]*disabled/)
+    assert.match(body, /aria-label="Cancel all running sub-agents"/)
+    assert.match(body, /aria-label="Cancel sub-agent Research one"/)
+  } finally {
+    delete chatThreads.runs[thread.id]
+    delete chatThreads.subagents[thread.id]
+    delete assistant.runs['settled-wake']
+    studioStore.folder = folder
+    studioStore.switching = prevSwitching
+  }
+})

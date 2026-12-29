@@ -96,12 +96,17 @@
 <style>
   .find-bar {
     flex: none;
+    min-inline-size: 0;
+    overflow: hidden;
     display: flex;
     align-items: center;
     gap: 4px;
     padding: 5px 10px;
     background: var(--chrome);
     border-block-end: 1px solid var(--line);
+  }
+  .find-bar > button {
+    flex: none;
   }
   .find-icon {
     flex: none;

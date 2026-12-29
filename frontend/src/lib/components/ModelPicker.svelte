@@ -377,9 +377,11 @@
       searchInput?.focus({ preventScroll: true })
     })
 
+    const hostEl = variant === 'chat' ? trigger.closest<HTMLElement>('.chat-sidebar, .bottom-chat') : null
     const observer = new ResizeObserver(position)
     observer.observe(trigger)
     observer.observe(panel)
+    if (hostEl) observer.observe(hostEl)
 
     return () => {
       observer.disconnect()
@@ -766,9 +768,11 @@
     display: flex;
     flex-direction: column;
     flex: 1 1 auto;
+    min-inline-size: 0;
     min-block-size: 0;
     max-block-size: inherit;
     overflow-y: auto;
+    overflow-x: hidden;
     overscroll-behavior: contain;
     container: picker / inline-size;
   }
@@ -784,11 +788,16 @@
   .providers {
     grid-column: 1 / -1;
     display: flex;
+    min-inline-size: 0;
     gap: 4px;
     overflow-x: auto;
     overscroll-behavior-inline: contain;
+    scrollbar-width: none;
   }
   .filter-chip {
+    min-inline-size: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
     gap: 5px;
     min-block-size: 26px;
     padding: 0 5px;
@@ -859,6 +868,7 @@
     flex: 1 1 auto;
     min-block-size: 0;
     overflow-y: auto;
+    overflow-x: hidden;
     overscroll-behavior: contain;
     padding: 0 8px 8px;
     scrollbar-width: thin;
@@ -968,8 +978,8 @@
     color: var(--accent);
   }
   .model-row.pick.unavailable .pick-icon { background: var(--surface); color: var(--quiet); }
-  .pick-text { flex: 1; min-inline-size: 0; display: grid; gap: 1px; }
-  .pick-title { font-weight: 550; line-height: 1.25; }
+  .pick-text { flex: 1; min-inline-size: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 1px; }
+  .pick-title { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 550; line-height: 1.25; }
   .pick-note {
     min-inline-size: 0;
     overflow: hidden;
@@ -1089,6 +1099,8 @@
     flex: none;
     max-inline-size: calc(100% - 64px);
     overflow-x: auto;
+    overscroll-behavior-inline: contain;
+    scrollbar-width: none;
     gap: 2px;
     padding: 2px;
     box-shadow: inset 0 0 0 1px var(--line);
@@ -1096,6 +1108,7 @@
     background: var(--surface);
   }
   .thinking-option {
+    flex: none;
     block-size: 24px;
     min-block-size: 24px;
     padding: 0 9px;
@@ -1115,10 +1128,12 @@
     .pick .row-icon { display: none; }
     .thinking-model { display: none; }
     .thinking-option { padding-inline: 5px; }
-    .thinking-strip { padding-inline: 9px; gap: 4px; }
-    .thinking-levels { max-inline-size: calc(100% - 56px); }
+    .thinking-strip { padding-inline: 16px 10px; gap: 6px; }
+    .thinking-levels { max-inline-size: calc(100% - 64px); }
   }
   @container picker (max-width: 310px) {
+    .thinking-strip { padding-inline: 10px; gap: 4px; }
+    .thinking-levels { max-inline-size: calc(100% - 56px); }
     .thinking-option { padding-inline: 3px; font-size: var(--fs-11); }
     .model-row.pick .model-select { gap: 6px; }
     .shortcut-hint { display: none; }

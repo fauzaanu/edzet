@@ -16,10 +16,11 @@ func (s *Store) SavedSnapshotForDocument(ctx context.Context, d model.Document) 
 	return captureSnapshot(ctx, s.reader(), d)
 }
 
-// SavedSnapshot reads the complete aggregate inside one SQLite transaction.
+// SavedSnapshot reads the complete aggregate inside one read-only SQLite
+// WAL snapshot so it never blocks on or contends with concurrent writers.
 func (s *Store) SavedSnapshot(ctx context.Context, id string) (model.DocumentSnapshot, error) {
 	var snapshot model.DocumentSnapshot
-	err := s.write(ctx, func(tx *sql.Tx) error {
+	err := s.readTx(ctx, func(tx *sql.Tx) error {
 		d, err := getDocument(ctx, tx, id)
 		if err != nil {
 			return err

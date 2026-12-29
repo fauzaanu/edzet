@@ -203,9 +203,11 @@ func (s *RecorderService) handleTrayAction(action string) {
 		_, _ = mgr.StopRecording()
 		s.emitStateUpdate(mgr.State())
 		if sh := s.shellBridge(); sh != nil && sh.Connected() {
-			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-			defer cancel()
-			_ = sh.Call(ctx, "window.show", nil, nil)
+			go func(bridge RecorderShellBridge) {
+				ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+				defer cancel()
+				_ = bridge.Call(ctx, "window.show", nil, nil)
+			}(sh)
 		}
 	case "cancel":
 		_ = mgr.CancelRecording()

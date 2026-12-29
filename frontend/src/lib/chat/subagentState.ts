@@ -90,12 +90,15 @@ export function groupByParentRun<T extends Pick<Subagent, 'taskId' | 'createdAt'
   return groups
 }
 
-/** Adds or replaces one task by id, keeping start order. A stale event never replaces a finished task. */
-export function upsertSubagent<T extends Pick<Subagent, 'taskId' | 'createdAt' | 'status'> & Partial<Pick<Subagent, 'delivered'>>>(tasks: readonly T[], next: T): T[] {
+/** Adds or replaces one task by id, keeping start order. A stale event never replaces a finished task or clears a pending cancel request. */
+export function upsertSubagent<T extends Pick<Subagent, 'taskId' | 'createdAt' | 'status'> & Partial<Pick<Subagent, 'delivered' | 'cancelledBy'>>>(tasks: readonly T[], next: T): T[] {
   const known = tasks.find(task => task.taskId === next.taskId)
   if (known && ((!isLive(known) && isLive(next)) || (known.status === 'running' && next.status === 'queued')
     || (known.delivered && !next.delivered))) return [...tasks]
-  return orderSubagents([...tasks.filter(task => task.taskId !== next.taskId), next])
+  const merged = known && isLive(known) && isLive(next) && known.cancelledBy && !next.cancelledBy
+    ? { ...next, cancelledBy: known.cancelledBy }
+    : next
+  return orderSubagents([...tasks.filter(task => task.taskId !== next.taskId), merged])
 }
 
 const clip = (text: string, limit: number) => {
@@ -125,6 +128,7 @@ export interface SubagentCardModel {
   detail: string
   detailKind: 'error' | 'summary' | 'none'
   canCancel: boolean
+  cancelling: boolean
   canOpen: boolean
 }
 
@@ -150,6 +154,7 @@ export function subagentCard(task: Subagent): SubagentCardModel {
     detail: error || summary,
     detailKind: error ? 'error' : summary ? 'summary' : 'none',
     canCancel: live,
+    cancelling: live && Boolean(task.cancelledBy),
     canOpen: !!task.childThreadId,
   }
 }

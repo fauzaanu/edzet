@@ -51,6 +51,28 @@ export function mergeChanges(batch: ChangeBatch | null, change: WorkspaceChange,
   return merged
 }
 
+export function mergeBatches(a: ChangeBatch | null, b: ChangeBatch): ChangeBatch {
+  if (!a) {
+    return {
+      operation: b.operation,
+      operations: [...b.operations],
+      projectIds: [...b.projectIds],
+      documentIds: [...b.documentIds],
+      entityIds: [...b.entityIds],
+      versions: mergeVersions(b.versions),
+      receivedAt: b.receivedAt,
+    }
+  }
+  union(a.operations, b.operations)
+  union(a.projectIds, b.projectIds)
+  union(a.documentIds, b.documentIds)
+  union(a.entityIds, b.entityIds)
+  a.versions = mergeVersions(a.versions, b.versions)
+  a.operation = a.operations.length === 1 ? a.operations[0] : 'batch'
+  a.receivedAt = Math.max(a.receivedAt, b.receivedAt)
+  return a
+}
+
 /** What a refresh reloads. */
 export interface RefreshScope {
   /** The open folder, the recent folders and the folder cards. */
@@ -63,9 +85,12 @@ export interface RefreshScope {
 
 export const fullScope: RefreshScope = { shell: true, tree: 'full', library: true }
 
-// These change the content or history of documents that already exist, and
-// nothing about where they are.
-const documentOperations = new Set(['update_document', 'create_snapshot', 'restore_revision', 'apply_inline_action', 'apply_template'])
+// These change the content, metadata, or history of documents that already exist,
+// and nothing about where they are.
+const documentOperations = new Set([
+  'update_document', 'create_snapshot', 'restore_revision', 'apply_inline_action',
+  'apply_template', 'ai_checkpoint', 'set_document_meta',
+])
 const libraryOperations = new Set(['create_template', 'update_template', 'delete_template', 'create_style', 'update_style', 'delete_style'])
 // Media lives outside everything the workspace store holds.
 const mediaOperations = new Set(['import_media', 'delete_media'])
@@ -86,6 +111,7 @@ export function unionScope(a: RefreshScope, b: RefreshScope): RefreshScope {
 }
 
 export const isFullScope = (scope: RefreshScope) => scope.shell && scope.tree === 'full' && scope.library
+export const isEmptyScope = (scope: RefreshScope) => !scope.shell && scope.tree === 'none' && !scope.library
 
 export function batchScope(batch: Pick<ChangeBatch, 'operations' | 'documentIds'>): RefreshScope {
   return batch.operations.reduce<RefreshScope>(

@@ -283,8 +283,14 @@ test('RecorderTrayController formats titles, manages tray lifecycle, emits trayA
     const stopItem = lastMenuTemplate.find((item) => item.label === 'Stop & Open Studio');
     stopItem.click();
     assert.equal(windowFocused, true);
-
+    assert.equal(lastTitle, '■ Stopping…');
+    // Duplicate clicks on Stop while stopping must be ignored, while Cancel remains enabled.
+    stopItem.click();
+    const stoppingMenuStop = lastMenuTemplate.find((item) => item.label === 'Stopping…');
+    assert.ok(stoppingMenuStop);
+    assert.equal(stoppingMenuStop.enabled, false);
     const cancelItem = lastMenuTemplate.find((item) => item.label === 'Cancel Recording');
+    assert.notEqual(cancelItem.enabled, false);
     cancelItem.click();
 
     // Allow WebSocket notifications to flush

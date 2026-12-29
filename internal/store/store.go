@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -75,9 +76,10 @@ const (
 )
 
 type Store struct {
-	db  *sql.DB
-	tx  *sql.Tx
-	dir string
+	db     *sql.DB
+	readDB *sql.DB
+	tx     *sql.Tx
+	dir    string
 }
 
 // Dir returns the absolute app-data directory that backs this store.
@@ -92,6 +94,9 @@ func (s *Store) reader() reader {
 	if s.tx != nil {
 		return s.tx
 	}
+	if s.readDB != nil {
+		return s.readDB
+	}
 	return s.db
 }
 
@@ -101,7 +106,11 @@ func (s *Store) Atomic(ctx context.Context, fn func(*Store) error) error {
 	if s.tx != nil {
 		return failure(model.ErrValidation, "nested workspace transactions are unavailable")
 	}
-	return s.write(ctx, func(tx *sql.Tx) error { return fn(&Store{db: s.db, tx: tx, dir: s.dir}) })
+	return s.write(ctx, func(tx *sql.Tx) error { return fn(&Store{db: s.db, readDB: s.readDB, tx: tx, dir: s.dir}) })
+}
+
+func readPoolMaxOpenConns() int {
+	return min(max(runtime.NumCPU(), 4), 12)
 }
 
 func DefaultDirectory() (string, error) {
@@ -142,21 +151,24 @@ func Open(ctx context.Context, dir string) (*Store, error) {
 		return nil, err
 	}
 
-	query := url.Values{}
+	writeQuery := url.Values{}
+	writeQuery.Set("_txlock", "immediate")
 	for _, pragma := range []string{
-		"busy_timeout(3000)",
+		"busy_timeout(5000)",
 		"foreign_keys(1)",
 		"journal_mode(WAL)",
 		"synchronous(NORMAL)",
 		"temp_store(MEMORY)",
 		"cache_size(-16000)",
 	} {
-		query.Add("_pragma", pragma)
+		writeQuery.Add("_pragma", pragma)
 	}
-	db, err := sql.Open("sqlite", sqliteFileURI(path, query))
+	db, err := sql.Open("sqlite", sqliteFileURI(path, writeQuery))
 	if err != nil {
 		return nil, err
 	}
+	// Serialize in-process writes through one connection so concurrent writers
+	// queue cleanly in Go rather than contending on SQLite locks.
 	db.SetMaxOpenConns(1)
 	db.SetMaxIdleConns(1)
 	s := &Store{db: db, dir: dir}
@@ -168,6 +180,34 @@ func Open(ctx context.Context, dir string) (*Store, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("open workspace: %w", err)
 	}
+
+	// Open a dedicated concurrent read-only WAL connection pool after migrations
+	// and WAL initialization finish. Intentionally omit journal_mode(WAL) here
+	// so opening new pooled reader connections never contends for a write lock.
+	readQuery := url.Values{}
+	readQuery.Set("_query_only", "1")
+	for _, pragma := range []string{
+		"busy_timeout(5000)",
+		"foreign_keys(1)",
+		"temp_store(MEMORY)",
+		"cache_size(-4000)",
+	} {
+		readQuery.Add("_pragma", pragma)
+	}
+	readDB, err := sql.Open("sqlite", sqliteFileURI(path, readQuery))
+	if err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("open workspace reader pool: %w", err)
+	}
+	maxReaders := readPoolMaxOpenConns()
+	readDB.SetMaxOpenConns(maxReaders)
+	readDB.SetMaxIdleConns(min(maxReaders, 4))
+	if err := readDB.PingContext(ctx); err != nil {
+		_ = readDB.Close()
+		_ = db.Close()
+		return nil, fmt.Errorf("open workspace reader pool: %w", err)
+	}
+	s.readDB = readDB
 	return s, nil
 }
 
@@ -226,7 +266,18 @@ func hasWindowsDrivePrefix(path string) bool {
 	return len(path) == 2 || path[2] == '/' || path[2] == '\\'
 }
 
-func (s *Store) Close() error { return s.db.Close() }
+func (s *Store) Close() error {
+	var err error
+	// Close readers before the writer so SQLite can cleanly checkpoint WAL on
+	// the final read-write connection close.
+	if s.readDB != nil {
+		err = errors.Join(err, s.readDB.Close())
+	}
+	if s.db != nil {
+		err = errors.Join(err, s.db.Close())
+	}
+	return err
+}
 
 func (s *Store) GetWorkspace(ctx context.Context) (model.Workspace, error) {
 	var workspace model.Workspace
@@ -580,6 +631,24 @@ func (s *Store) write(ctx context.Context, fn func(*sql.Tx) error) error {
 		return classify(err)
 	}
 	return classify(tx.Commit())
+}
+
+// readTx runs a multi-statement read inside a single WAL snapshot on the
+// reader pool without contending on the writer connection.
+func (s *Store) readTx(ctx context.Context, fn func(*sql.Tx) error) error {
+	if s.tx != nil {
+		return classify(fn(s.tx))
+	}
+	db := s.readDB
+	if db == nil {
+		db = s.db
+	}
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return classify(err)
+	}
+	defer tx.Rollback()
+	return classify(fn(tx))
 }
 
 const timestampFormat = "2006-01-02T15:04:05.000000000Z"

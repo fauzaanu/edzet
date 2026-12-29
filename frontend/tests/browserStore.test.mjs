@@ -2398,3 +2398,87 @@ test('reconcileActiveFile and syncActiveFileMeta keep browser file version synce
   assert.equal(store.activeFile?.annotations.length, 1)
   assert.equal(store.activeFile?.annotations[0].id, 'ext-1')
 })
+
+test('syncBounds snaps sub-pixel DOMRect inward, start() hides viewport eagerly, and stale queued shows cannot beat an active overlay', async () => {
+  const doc = makeBrowserFile('doc-align', {
+    nodes: [{ id: 'n1', parentId: '', title: 'Home', url: 'https://example.com/align', active: true }],
+  })
+  const bridge = createFakeBridge({
+    status: { state: 'installed', installed: true },
+    tabs: [makeTab('t1', { projectId: 'proj-1', documentId: 'doc-align', url: 'https://example.com/align', active: true })],
+    activeTabId: 't1',
+    files: [doc],
+  })
+
+  // 1. start() must send setViewportVisible(false) immediately before async hydrate() completes
+  //    so background/agent tabs opened while user is on a Document never flash visible.
+  let resolveStatus
+  const origGetStatus = bridge.getStatus
+  bridge.getStatus = () => {
+    bridge.getStatus = origGetStatus
+    bridge.calls.push(['getStatus'])
+    return new Promise(resolve => { resolveStatus = resolve })
+  }
+  const store = new BrowserStore(bridge, { currentProject: () => 'proj-1' })
+  const stop = store.start()
+  assert.equal(
+    bridge.calls.find(c => c[0] === 'setViewportVisible')?.[1],
+    false,
+    'start() eagerly hides native viewport before hydrate resolves',
+  )
+  resolveStatus({
+    state: 'installed',
+    installed: true,
+    version: '134.0.0',
+    diskUsage: { engineBytes: 0, profilesBytes: 0, totalBytes: 0 },
+    error: '',
+  })
+  await store.hydrate()
+
+  // 2. Agent tab event for another project while viewing a Document never reveals the viewport.
+  bridge.emitTabs([makeTab('t-other', { projectId: 'proj-other', documentId: 'other-doc', active: true })], 't-other', 'proj-other')
+  for (let i = 0; i < 4; i++) await Promise.resolve()
+  assert.equal(store.viewportVisible, false)
+  assert.equal(bridge.calls.filter(c => c[0] === 'setViewportVisible' && c[1] === true).length, 0)
+
+  // 3. Sub-pixel DOMRect coordinates snap inward without bleeding 1px across adjacent borders.
+  await store.openBrowserFile('doc-align')
+  store.setSurfaceMode('workspace')
+  const detach = store.attachViewport({ x: 240.6, y: 44.4, width: 799.6, height: 600.2, dpr: 2 })
+  for (let i = 0; i < 4; i++) await Promise.resolve()
+  const synced = bridge.calls.filter(c => c[0] === 'syncBounds').at(-1)?.[1]
+  assert.deepEqual(synced, { x: 241, y: 45, width: 799, height: 599, dpr: 2 })
+
+  // Negative origin (e.g. clipped horizontally scrolled workspace) clamps cleanly to >= 0.
+  await store.syncBounds({ x: -25, y: 44, width: 600, height: 500, dpr: 2 })
+  assert.deepEqual(bridge.calls.filter(c => c[0] === 'syncBounds').at(-1)?.[1], {
+    x: 0, y: 44, width: 575, height: 500, dpr: 2,
+  })
+
+  // 4. Stale queued `true` in visibility drain is suppressed if an overlay opens before drain runs.
+  const visOrder = []
+  const visResolvers = []
+  bridge.setViewportVisible = visible => {
+    bridge.calls.push(['setViewportVisible', visible])
+    visOrder.push(visible)
+    return new Promise(resolve => { visResolvers.push(resolve) })
+  }
+
+  const release1 = store.pushOverlay() // queues & starts hide (false)
+  assert.deepEqual(visOrder, [false])
+  release1() // schedules microtask to show
+  for (let i = 0; i < 3; i++) await Promise.resolve() // microtask queues pendingVisibility = true while hide is in flight
+  const release2 = store.pushOverlay() // second overlay opens before hide finishes!
+  visResolvers.shift()() // finish initial hide
+  for (let i = 0; i < 4; i++) await Promise.resolve()
+  assert.deepEqual(visOrder, [false], 'must NEVER send a stale show while a replacement overlay is open')
+
+  release2()
+  for (let i = 0; i < 4; i++) await Promise.resolve()
+  assert.deepEqual(visOrder, [false, true], 'restores visibility cleanly once all overlays close')
+  visResolvers.shift()()
+  await Promise.resolve()
+  detach()
+  while (visResolvers.length) visResolvers.shift()()
+  stop()
+})

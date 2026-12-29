@@ -9,7 +9,11 @@
   } = $props()
 
   let preset = $state('balanced')
-  const index = $derived(segments.findIndex(s => time >= s.srcStartMs && time < s.srcEndMs))
+  const index = $derived.by(() => {
+    const i = segments.findIndex(s => time >= s.srcStartMs && time < s.srcEndMs)
+    if (i >= 0) return i
+    return segments.length > 0 && time >= duration ? segments.length - 1 : -1
+  })
   const selected = $derived(segments[index])
   const splitMs = $derived(Math.round(time))
   const canSplit = $derived(selected && splitMs > selected.srcStartMs && splitMs < selected.srcEndMs)

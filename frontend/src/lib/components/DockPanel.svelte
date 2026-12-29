@@ -107,7 +107,7 @@
   <div class="resize" role="separator" tabindex="0" aria-orientation="vertical" aria-label={t('resizePanel') + ' · ' + title}
     aria-controls={contentId} aria-valuemin={minPanelWidth} aria-valuemax={maxPanelWidth} aria-valuenow={width}
     onkeydown={resizeKey} onpointerdown={startResize} onpointermove={resize}
-    onpointerup={finishResize} onlostpointercapture={finishResize}></div>
+    onpointerup={finishResize} onpointercancel={finishResize} onlostpointercapture={finishResize}></div>
 </aside>
 
 <style>
@@ -117,6 +117,7 @@
     flex: none;
     display: flex;
     flex-direction: column;
+    min-inline-size: 0;
     min-block-size: 0;
     background: var(--chrome);
     border: 0;
@@ -130,7 +131,9 @@
     display: flex;
     align-items: center;
     gap: 2px;
+    min-inline-size: 0;
     min-block-size: var(--h-workspace-header);
+    block-size: var(--h-workspace-header);
     border-block-end: 1px solid var(--line);
     padding-inline: 14px 8px;
     color: var(--quiet);
@@ -168,7 +171,7 @@
     .dock-controls { opacity: .55; transition: opacity 120ms var(--ease, ease-out); }
     .dock-header:is(:hover, :focus-within) .dock-controls { opacity: 1; }
   }
-  .dock-content { flex: 1; min-block-size: 0; overflow: auto; padding: 0 6px 6px; display: flex; flex-direction: column; }
+  .dock-content { flex: 1; min-inline-size: 0; min-block-size: 0; overflow: auto; padding: 0 6px 6px; display: flex; flex-direction: column; }
   /* Files owns its full-bleed rows and footer; other docks keep the 6px gutter. */
   .dock-panel[data-dock="files"] .dock-content { padding: 0; }
   .resize {

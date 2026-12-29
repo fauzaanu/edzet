@@ -295,3 +295,136 @@ func TestSteerChatConcurrentStartChatRace(t *testing.T) {
 		}
 	}
 }
+
+func TestCancelRunAndOtherThreadsDoNotBlockDuringSlowThreadStart(t *testing.T) {
+	b := newBench(t)
+	ctx := t.Context()
+	slow := &slowStartDriver{id: "slowstart", started: make(chan struct{})}
+	b.runner.Runner.RegisterHarness(slow)
+
+	threadA := b.thread()
+	threadB := b.thread()
+	releaseB := b.driver.hold("threadB")
+	defer releaseB()
+
+	// Start a live run on Thread B first.
+	runB := b.send(threadB.ID, "HOLD:threadB")
+
+	// Block Thread A inside Runner.Start (slow plugin/driver startup).
+	startACtx, cancelA := context.WithCancel(ctx)
+	defer cancelA()
+	startADone := make(chan error, 1)
+	go func() {
+		_, err := b.ai.StartChat(startACtx, ChatRequest{
+			ThreadID: threadA.ID,
+			Harness:  "slowstart",
+			Message:  "Slow start on thread A",
+		})
+		startADone <- err
+	}()
+
+	select {
+	case <-slow.started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("Thread A did not enter slowstart")
+	}
+
+	// Cancelling Thread B's run must NOT block behind Thread A's startup.
+	cancelDone := make(chan error, 1)
+	go func() {
+		cancelDone <- b.ai.CancelRun(runB)
+	}()
+	select {
+	case err := <-cancelDone:
+		if err != nil {
+			t.Fatalf("CancelRun on Thread B failed: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("CancelRun on Thread B blocked behind Thread A's slow StartChat")
+	}
+	b.end(runB)
+
+	// Starting a new turn on Thread B must ALSO not block behind Thread A.
+	startBDone := make(chan error, 1)
+	go func() {
+		id, err := b.ai.StartChat(ctx, ChatRequest{
+			ThreadID: threadB.ID,
+			Harness:  "fake",
+			Message:  "Follow up on thread B",
+		})
+		if err == nil {
+			b.end(id)
+		}
+		startBDone <- err
+	}()
+	select {
+	case err := <-startBDone:
+		if err != nil {
+			t.Fatalf("StartChat on Thread B failed: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("StartChat on Thread B blocked behind Thread A's slow StartChat")
+	}
+
+	cancelA()
+	select {
+	case <-startADone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Thread A StartChat did not abort on context cancel")
+	}
+}
+
+func TestFollowUpStartChatAndSteerChatAllowedWhileSubagentsActive(t *testing.T) {
+	b := newBench(t)
+	ctx := t.Context()
+	thread := b.thread()
+
+	releaseSub := b.driver.hold("sub-live")
+	defer releaseSub()
+	releaseFollow := b.driver.hold("follow-live")
+	defer releaseFollow()
+
+	// Start MaxConcurrentChildren parallel live subagents on the thread.
+	var taskIDs []string
+	for i := range chat.MaxConcurrentChildren {
+		st := b.delegate(thread.ID, DelegateRequest{
+			Task:  "HOLD:sub-live task",
+			Title: "Parallel subagent",
+		})
+		if st.Status != chat.StatusRunning {
+			t.Fatalf("subagent %d status = %+v", i, st)
+		}
+		taskIDs = append(taskIDs, st.TaskID)
+	}
+
+	// Follow-up StartChat on the parent thread must NOT be locked out while subagents run.
+	followRun, err := b.ai.StartChat(ctx, ChatRequest{
+		ThreadID: thread.ID,
+		Harness:  "fake",
+		Message:  "stop all subagents HOLD:follow-live",
+	})
+	if err != nil {
+		t.Fatalf("StartChat while subagents active failed: %v", err)
+	}
+
+	// Steering while subagents are active must also work cleanly.
+	steeredRun, err := b.ai.SteerChat(ctx, ChatRequest{
+		ThreadID: thread.ID,
+		Harness:  "fake",
+		Message:  "cancel everything now",
+	})
+	if err != nil {
+		t.Fatalf("SteerChat while subagents active failed: %v", err)
+	}
+	b.end(followRun)
+	b.end(steeredRun)
+
+	// Cancel all live subagents concurrently while the parent thread is active/idle.
+	for _, id := range taskIDs {
+		stopped, err := b.subs.CancelByUser(ctx, id)
+		if err != nil || stopped.Status != chat.StatusCancelled {
+			t.Fatalf("CancelByUser(%s) = %+v, %v", id, stopped, err)
+		}
+		b.end(stopped.ChildRunID)
+	}
+}

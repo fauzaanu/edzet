@@ -10,11 +10,15 @@ import (
 	"image/png"
 	"io"
 	"os"
+	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"reflect"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -293,6 +297,16 @@ func TestCodexAppServerProcess(t *testing.T) {
 		answer("approved")
 	case "silent":
 		awaitInterrupt()
+	case "stuck":
+		// Simulate a wedged Codex process that ignores turn/interrupt, ignores
+		// SIGTERM, and spawns a child holding stdout open.
+		signal.Ignore(syscall.SIGTERM)
+		child := exec.Command("/bin/sleep", "30")
+		child.Stdout = os.Stdout
+		if err := child.Start(); err == nil {
+			_ = os.WriteFile("child.pid", []byte(strconv.Itoa(child.Process.Pid)), 0600)
+		}
+		select {}
 	default:
 		fail("unknown scenario")
 	}

@@ -102,6 +102,7 @@ export class BrowserTabManager {
 
   private cdpPort = 0;
   private profilesRoot = '';
+  private detachWindowListeners: (() => void) | null = null;
 
   constructor(options: BrowserTabManagerOptions) {
     this.bridge = options.bridge;
@@ -136,8 +137,69 @@ export class BrowserTabManager {
     this.bridge.handle('browser.devToolsEndpoint', (params) => this.handleDevToolsEndpoint(params));
   }
 
+  /**
+   * Attaches window geometry listeners so visible WebContentsViews never
+   * overflow the main window frame during resize/maximize/fullscreen transitions.
+   */
+  attachMainWindow(win: BrowserWindow): void {
+    this.detachMainWindow();
+    if (!win || win.isDestroyed()) return;
+
+    const clampVisibleTabs = () => {
+      if (win.isDestroyed()) return;
+      for (const tab of this.tabs.values()) {
+        if (tab.closed || !tab.visible || !tab.bounds) continue;
+        const clamped = this.toClampedElectronRect(tab.bounds, win);
+        if (clamped.width <= 0 || clamped.height <= 0) {
+          tab.view.setVisible(false);
+        } else {
+          tab.view.setBounds(clamped);
+        }
+      }
+    };
+
+    const events = [
+      'resize',
+      'resized',
+      'maximize',
+      'unmaximize',
+      'enter-full-screen',
+      'leave-full-screen',
+    ] as const;
+
+    for (const ev of events) {
+      win.on(ev as 'resize', clampVisibleTabs);
+    }
+
+    const onClosed = () => {
+      this.detachMainWindow();
+    };
+    win.once('closed', onClosed);
+
+    this.detachWindowListeners = () => {
+      if (!win.isDestroyed()) {
+        for (const ev of events) {
+          win.off(ev as 'resize', clampVisibleTabs);
+        }
+        win.off('closed', onClosed);
+      }
+    };
+  }
+
+  private detachMainWindow(): void {
+    if (this.detachWindowListeners) {
+      try {
+        this.detachWindowListeners();
+      } catch {
+        // ignore
+      }
+      this.detachWindowListeners = null;
+    }
+  }
+
   /** Tears down all active WebContentsView tabs (e.g. on app quit). */
   shutdownAll(): void {
+    this.detachMainWindow();
     const ids = Array.from(this.tabs.keys());
     for (const tabId of ids) {
       this.destroyTab(tabId, false);
@@ -259,14 +321,17 @@ export class BrowserTabManager {
 
     this.wireTabEvents(tab);
 
+    // Always hide BEFORE attaching to contentView so background or no-follow
+    // agent tabs never flash visibly or steal clicks/focus over the Studio UI.
+    view.setVisible(false);
     mainWindow.contentView.addChildView(view);
     tab.attachedToWindow = true;
     if (bounds) {
-      view.setBounds(toElectronRect(bounds));
+      view.setBounds(this.toClampedElectronRect(bounds, mainWindow));
     } else {
       view.setBounds({ x: 0, y: 0, width: 0, height: 0 });
     }
-    view.setVisible(visible);
+    this.applyTabVisibility(tab);
 
     if (zoom !== 1) {
       wc.setZoomFactor(zoom);
@@ -438,7 +503,29 @@ export class BrowserTabManager {
       throw new Error('browser.setBounds requires valid x, y, width, height');
     }
     tab.bounds = bounds;
-    tab.view.setBounds(toElectronRect(bounds));
+    const mainWindow = this.getMainWindow();
+    const rect = this.toClampedElectronRect(bounds, mainWindow);
+    if (tab.visible) {
+      if (rect.width <= 0 || rect.height <= 0) {
+        tab.view.setVisible(false);
+        tab.view.setBounds(rect);
+      } else {
+        this.hideOtherTabs(tab.tabId);
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.contentView.addChildView(tab.view);
+          tab.attachedToWindow = true;
+        }
+        tab.view.setBounds(rect);
+        tab.view.setVisible(true);
+      }
+    } else {
+      // Keep non-empty bounds applied on hidden tabs so background CDP layout
+      // and screenshots have accurate viewport dimensions without showing the view.
+      tab.view.setVisible(false);
+      if (rect.width > 0 && rect.height > 0) {
+        tab.view.setBounds(rect);
+      }
+    }
     return { ok: true };
   }
 
@@ -447,17 +534,77 @@ export class BrowserTabManager {
     const tab = this.requireTab(requireTabId(params));
     const visible = Boolean(params.visible);
     tab.visible = visible;
+    this.applyTabVisibility(tab);
+    return { ok: true };
+  }
 
+  private hideOtherTabs(exceptTabId: string): void {
+    for (const other of this.tabs.values()) {
+      if (other.tabId === exceptTabId || other.closed) continue;
+      if (other.visible) {
+        other.visible = false;
+      }
+      other.view.setVisible(false);
+    }
+  }
+
+  private restoreMainWindowFocusIfNeeded(mainWindow: BrowserWindow | null, tabWasFocused: boolean): void {
+    if (
+      !tabWasFocused ||
+      this.isHeadlessTest ||
+      !mainWindow ||
+      mainWindow.isDestroyed() ||
+      !mainWindow.isFocused()
+    ) {
+      return;
+    }
+    try {
+      mainWindow.webContents.focus();
+    } catch {
+      // ignore focus restoration failures
+    }
+  }
+
+  private applyTabVisibility(tab: ManagedTab): void {
     const mainWindow = this.getMainWindow();
-    if (visible && mainWindow && !mainWindow.isDestroyed() && !tab.attachedToWindow) {
+    if (!tab.visible) {
+      const wasFocused = !tab.webContents.isDestroyed() && tab.webContents.isFocused();
+      tab.view.setVisible(false);
+      this.restoreMainWindowFocusIfNeeded(mainWindow, wasFocused);
+      return;
+    }
+
+    // Never leave multiple WebContentsViews visible at once.
+    this.hideOtherTabs(tab.tabId);
+
+    const rect = tab.bounds ? this.toClampedElectronRect(tab.bounds, mainWindow) : null;
+    if (!rect || rect.width <= 0 || rect.height <= 0) {
+      // Keep native view hidden until non-empty bounds are received so a zero-sized
+      // or unpositioned WebContentsView never flashes over the UI.
+      tab.view.setVisible(false);
+      return;
+    }
+
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      // Re-adding an already attached view brings it to the top of contentView z-order.
       mainWindow.contentView.addChildView(tab.view);
       tab.attachedToWindow = true;
     }
-    if (tab.bounds) {
-      tab.view.setBounds(toElectronRect(tab.bounds));
+    tab.view.setBounds(rect);
+    tab.view.setVisible(true);
+  }
+
+  private toClampedElectronRect(bounds: ViewportRect, mainWindow: BrowserWindow | null): Electron.Rectangle {
+    const base = toElectronRect(bounds);
+    if (!mainWindow || mainWindow.isDestroyed()) {
+      return base;
     }
-    tab.view.setVisible(visible);
-    return { ok: true };
+    try {
+      const [contentWidth, contentHeight] = mainWindow.getContentSize();
+      return clampBoundsToContentSize(base, contentWidth, contentHeight);
+    } catch {
+      return base;
+    }
   }
 
   private handleFindInPage(rawParams: unknown): Promise<FindResult> {
@@ -799,6 +946,14 @@ export class BrowserTabManager {
       menu.popup({ window: mainWindow });
     });
 
+    wc.on('focus', () => {
+      if (tab.closed || tab.visible || this.isHeadlessTest) return;
+      // Prevent hidden/background tabs (e.g. agent pages with autofocus inputs)
+      // from stealing keyboard focus away from the main Studio UI.
+      const mainWindow = this.getMainWindow();
+      this.restoreMainWindowFocusIfNeeded(mainWindow, true);
+    });
+
     wc.once('destroyed', () => {
       this.tabsByWebContentsId.delete(wc.id);
       const current = this.tabs.get(tab.tabId);
@@ -1089,6 +1244,8 @@ export class BrowserTabManager {
     this.clearPendingFind(tab, { count: 0, activeMatch: 0, final: true });
 
     const mainWindow = this.getMainWindow();
+    const wasFocused = !tab.webContents.isDestroyed() && tab.webContents.isFocused();
+    tab.view.setVisible(false);
     if (tab.attachedToWindow && mainWindow && !mainWindow.isDestroyed()) {
       try {
         mainWindow.contentView.removeChildView(tab.view);
@@ -1105,6 +1262,7 @@ export class BrowserTabManager {
         // ignore
       }
     }
+    this.restoreMainWindowFocusIfNeeded(mainWindow, wasFocused);
 
     if (emitClosed) {
       this.emitTabEvent(tab, { kind: 'closed' });
@@ -1210,32 +1368,59 @@ function normalizeAppearance(raw: unknown): Appearance {
   return 'system';
 }
 
-function sanitizeBounds(raw: ViewportRect | undefined): ViewportRect | undefined {
+export function sanitizeBounds(raw: ViewportRect | undefined): ViewportRect | undefined {
   if (!raw || typeof raw !== 'object') {
     return undefined;
   }
-  const x = Number(raw.x);
-  const y = Number(raw.y);
-  const width = Number(raw.width);
-  const height = Number(raw.height);
-  if (![x, y, width, height].every(Number.isFinite)) {
+  const rawX = Number(raw.x);
+  const rawY = Number(raw.y);
+  const rawWidth = Number(raw.width);
+  const rawHeight = Number(raw.height);
+  if (![rawX, rawY, rawWidth, rawHeight].every(Number.isFinite)) {
     return undefined;
   }
+  // Snap fractional DOMRect edges inward (with a 0.05px tolerance for float noise)
+  // so the native WebContentsView never bleeds 1px over adjacent borders or sidebars.
+  const x = Math.max(0, Math.ceil(rawX - 0.05));
+  const y = Math.max(0, Math.ceil(rawY - 0.05));
+  const right = Math.max(x, Math.floor(rawX + Math.max(0, rawWidth) + 0.05));
+  const bottom = Math.max(y, Math.floor(rawY + Math.max(0, rawHeight) + 0.05));
   return {
-    x: Math.round(x),
-    y: Math.round(y),
-    width: Math.max(0, Math.round(width)),
-    height: Math.max(0, Math.round(height)),
+    x,
+    y,
+    width: Math.max(0, right - x),
+    height: Math.max(0, bottom - y),
     ...(typeof raw.deviceScaleFactor === 'number' && Number.isFinite(raw.deviceScaleFactor)
       ? { deviceScaleFactor: raw.deviceScaleFactor }
       : {}),
   };
 }
 
+export function clampBoundsToContentSize(
+  bounds: Electron.Rectangle,
+  contentWidth: number,
+  contentHeight: number,
+): Electron.Rectangle {
+  const maxW = Number.isFinite(contentWidth) && contentWidth > 0 ? Math.floor(contentWidth) : 0;
+  const maxH = Number.isFinite(contentHeight) && contentHeight > 0 ? Math.floor(contentHeight) : 0;
+  const x = Math.max(0, Math.round(bounds.x));
+  const y = Math.max(0, Math.round(bounds.y));
+  const rawW = Math.max(0, Math.round(bounds.width));
+  const rawH = Math.max(0, Math.round(bounds.height));
+  if (maxW <= 0 || maxH <= 0) {
+    return { x, y, width: rawW, height: rawH };
+  }
+  const clampedX = Math.min(x, maxW);
+  const clampedY = Math.min(y, maxH);
+  const width = Math.max(0, Math.min(rawW, maxW - clampedX));
+  const height = Math.max(0, Math.min(rawH, maxH - clampedY));
+  return { x: clampedX, y: clampedY, width, height };
+}
+
 function toElectronRect(bounds: ViewportRect): Electron.Rectangle {
   return {
-    x: Math.round(bounds.x),
-    y: Math.round(bounds.y),
+    x: Math.max(0, Math.round(bounds.x)),
+    y: Math.max(0, Math.round(bounds.y)),
     width: Math.max(0, Math.round(bounds.width)),
     height: Math.max(0, Math.round(bounds.height)),
   };

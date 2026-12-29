@@ -121,6 +121,7 @@ func NewServer(cfg Config) (*Server, error) {
 	httpSrv := &http.Server{
 		Handler:           root,
 		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       60 * time.Second,
 	}
 
 	s := &Server{

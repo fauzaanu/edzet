@@ -445,17 +445,22 @@
   .metadata {
     margin-block-start: 3px;
     gap: 5px;
+    min-inline-size: 0;
+    overflow: hidden;
     font-size: var(--fs-11);
     line-height: 15px;
   }
   .trail-title:dir(rtl) + .metadata { justify-content: flex-end; }
-  .metadata img { flex: none; border-radius: 3px; }
+  .metadata img,
+  .metadata :global(svg) { flex: none; }
+  .metadata img { border-radius: 3px; }
   .trail-site {
+    min-inline-size: 0;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  .note-count { gap: 3px; }
+  .note-count { flex: none; gap: 3px; white-space: nowrap; }
   .warning { color: var(--warning); }
   .actions {
     position: absolute;
@@ -494,10 +499,17 @@
     padding: 4px;
   }
   .tools button {
+    min-inline-size: 0;
     justify-content: flex-start;
     border-radius: 10px;
     font-weight: 450;
     color: var(--ink);
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .tools button :global(svg) {
+    flex: none;
   }
   .tools span {
     color: var(--muted);

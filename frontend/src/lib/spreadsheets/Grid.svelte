@@ -611,8 +611,8 @@
 
 <svelte:window onblur={clearPointerState} />
 
-<div class="grid" dir={rtl ? 'rtl' : 'ltr'} class:locked={ctl.locked} bind:clientWidth={viewWidth} bind:clientHeight={viewHeight}>
-  <div class="scroller" bind:this={scroller} {onscroll} role="grid" tabindex="-1" aria-label={(sheet?.name ?? 'Sheet') + ' grid'}
+<div class="grid" dir={rtl ? 'rtl' : 'ltr'} class:locked={ctl.locked}>
+  <div class="scroller" bind:this={scroller} bind:clientWidth={viewWidth} bind:clientHeight={viewHeight} {onscroll} role="grid" tabindex="-1" aria-label={(sheet?.name ?? 'Sheet') + ' grid'}
     aria-rowcount={extentRows} aria-colcount={extentCols} aria-multiselectable="true"
     onpointerdown={pointerdown} onpointermove={pointermove} onpointerup={pointerup} onpointercancel={pointerup} onlostpointercapture={lostpointercapture} ondblclick={dblclick}>
     <div class="sizer" style:inline-size={totalWidth + 'px'} style:block-size={totalHeight + 'px'}>

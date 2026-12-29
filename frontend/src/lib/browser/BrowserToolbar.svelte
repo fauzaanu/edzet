@@ -265,6 +265,7 @@
   .browser-toolbar-wrap:not(.compact) {
     display: grid;
     block-size: var(--h-workspace-header);
+    box-sizing: border-box;
   }
 
   .browser-toolbar,
@@ -274,7 +275,14 @@
     gap: 2px;
   }
   .browser-toolbar {
+    min-inline-size: 0;
+    overflow: hidden;
     padding: 6px 8px;
+  }
+  .nav-group,
+  .browser-toolbar > button,
+  .nav-group > button {
+    flex: none;
   }
   .sidebar-toggle {
     margin-inline-end: 4px;
@@ -287,7 +295,7 @@
   .address-form {
     flex: 1 1 60px;
     margin: 0 4px;
-    min-inline-size: 56px;
+    min-inline-size: 40px;
     display: flex;
     align-items: center;
     gap: 5px;
@@ -296,6 +304,7 @@
     border-radius: var(--r-control);
     border: 1px solid var(--line);
     background: var(--surface);
+    overflow: hidden;
     transition: border-color 120ms var(--ease), background-color 120ms var(--ease);
   }
   .compact .address-form {

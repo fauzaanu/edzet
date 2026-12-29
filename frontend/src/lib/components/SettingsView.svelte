@@ -92,6 +92,7 @@
   $effect(() => {
     if (section === 'appearance' || section === 'editor') untrack(() => void settings.loadSystemFonts())
     scrollTop()
+    if (compact && !useSelect) tabs[section]?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   })
 
   // Wait for the conditionally mounted section before the agent captures the workspace.
@@ -249,18 +250,22 @@
     flex: none;
     justify-content: space-between;
     align-items: center;
-    padding: 12px 18px;
+    gap: 8px;
+    block-size: var(--h-workspace-header);
+    padding: 0 10px 0 18px;
     border-block-end: 1px solid var(--line);
   }
-  h1 { font-size: 21px; font-weight: 600; letter-spacing: -.025em; outline: none; }
-  .body { display: flex; flex: 1; min-block-size: 0; }
+  h1 { font-size: var(--fs-17); font-weight: 600; letter-spacing: -.015em; line-height: 1.25; outline: none; }
+  .body { display: flex; flex: 1; min-block-size: 0; min-inline-size: 0; }
   nav {
     display: flex;
     flex-direction: column;
     flex: none;
     inline-size: 190px;
+    min-block-size: 0;
     padding: 12px 8px 0;
-    overflow: auto;
+    overflow-y: auto;
+    overflow-x: hidden;
     border-inline-end: 1px solid var(--line);
   }
   .nav-list { display: flex; flex: none; flex-direction: column; gap: 3px; padding-block-end: 12px; }
@@ -268,6 +273,7 @@
     justify-content: flex-start;
     flex: none;
     gap: 9px;
+    min-inline-size: 0;
     min-block-size: 36px;
     padding-inline: 10px;
     border-radius: var(--r-control);
@@ -276,7 +282,7 @@
     font-size: var(--fs-13);
     font-weight: 500;
   }
-  .nav-label { flex: 1; text-align: start; }
+  .nav-label { flex: 1; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; text-align: start; }
   .nav-row :global(svg) { color: var(--muted); }
   .nav-row:hover:not(:disabled) { background: var(--hover); }
   .nav-row[aria-selected="true"], .nav-row[aria-selected="true"]:hover { background: var(--selection); color: var(--accent); }
@@ -294,12 +300,14 @@
     flex: 1;
     min-inline-size: 0;
     min-block-size: 0;
-    overflow: auto;
+    overflow-y: auto;
+    overflow-x: hidden;
     overscroll-behavior: contain;
+    scrollbar-gutter: stable both-edges;
     padding-inline: 24px;
     background: var(--frame);
   }
-  .inner { padding-block: 18px 40px; max-inline-size: 880px; margin-inline: auto; container: preferences / inline-size; }
+  .inner { min-inline-size: 0; padding-block: 18px 40px; max-inline-size: 880px; margin-inline: auto; container: preferences / inline-size; }
   .inner.skills { max-inline-size: 1200px; }
   h3 { margin-block: 20px 8px; font-size: 14px; font-weight: 600; }
   .helper { margin-block: 0 14px; color: var(--muted); font-size: var(--fs-13); line-height: 1.5; }
@@ -316,6 +324,7 @@
     overflow-wrap: anywhere;
   }
   .plugin-card {
+    min-inline-size: 0;
     padding: 16px;
     background: var(--paper);
     border-radius: var(--r-card);
@@ -331,9 +340,10 @@
   }
   .plugin-choice select { max-inline-size: 100%; min-inline-size: 0; background-color: var(--paper); }
   .compact { flex-direction: column; }
-  .compact nav { inline-size: auto; padding: 6px; border-inline-end: 0; border-block-end: 1px solid var(--line); }
-  .compact .nav-list { flex-direction: row; padding: 0; overflow-x: auto; }
+  .compact nav { inline-size: auto; min-inline-size: 0; padding: 6px; overflow: hidden; border-inline-end: 0; border-block-end: 1px solid var(--line); }
+  .compact .nav-list { flex-direction: row; gap: 2px; min-inline-size: 0; padding: 0; overflow-x: auto; overscroll-behavior-inline: contain; scrollbar-width: none; }
   .compact .nav-row { flex: 1 0 auto; justify-content: center; padding-inline: 8px; }
+  .compact .nav-row:not([aria-selected="true"]) { padding-inline: 6px; min-inline-size: 30px; }
   .compact .nav-row:not([aria-selected="true"]) :is(.nav-label, .pill) { display: none; }
   .compact .nav-label { flex: none; }
   .compact .app-version { display: none; }

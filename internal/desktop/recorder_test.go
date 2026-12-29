@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"edzet/internal/ai"
 	"edzet/internal/export"
 	"edzet/internal/model"
 	"edzet/internal/plugins"
@@ -574,5 +575,77 @@ func TestSanitizeRecorderFilename(t *testing.T) {
 		if got := sanitizeRecorderFilename(tc.in); got != tc.want {
 			t.Errorf("sanitizeRecorderFilename(%q) = %q, want %q", tc.in, got, tc.want)
 		}
+	}
+}
+
+func TestRecorderServiceTrayStopDuringConcurrentAgentActivity(t *testing.T) {
+	ctx := context.Background()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	pm := plugins.NewManager(dir, nil)
+	if _, err := pm.SetEnabled(plugins.Recorder, true); err != nil {
+		t.Fatal(err)
+	}
+
+	eng := &stubRecorderEngine{}
+	mgr := recorder.NewManager(dir, eng, nil)
+	t.Cleanup(func() { _ = mgr.Close() })
+
+	shell := newMockRecorderShell()
+	windowShown := make(chan struct{}, 1)
+	shell.callHandler = func(method string, _ any) (any, error) {
+		if method == "window.show" {
+			select {
+			case windowShown <- struct{}{}:
+			default:
+			}
+			return map[string]bool{"ok": true}, nil
+		}
+		return nil, nil
+	}
+
+	svc := NewRecorderService(NewTestCoreGate(), mgr, pm, nil, nil)
+	AttachRecorderShell(svc, shell)
+
+	summary, err := svc.StartRecording(ctx, recorder.StartOptions{Title: "Agent Tray Stop"})
+	if err != nil {
+		t.Fatalf("StartRecording: %v", err)
+	}
+
+	stopLoad := make(chan struct{})
+	var wg sync.WaitGroup
+	for range 6 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				select {
+				case <-stopLoad:
+					return
+				default:
+					TapRecorderAIRunMarker(mgr, ai.Event{Kind: "thinking", RunID: "run_1"})
+					TapRecorderAIRunMarker(mgr, ai.Event{Kind: "thinking", Status: "Done", RunID: "run_1"})
+					_ = svc.IngestMarkers(ctx, summary.TakeID, []recorder.MarkerInput{
+						{Src: "fe", Type: "cursor", Zone: "workspace"},
+					})
+				}
+			}
+		}()
+	}
+
+	time.Sleep(15 * time.Millisecond)
+	shell.emitFromElectron("recorder.trayAction", map[string]string{"action": "stop"})
+	close(stopLoad)
+	wg.Wait()
+
+	if st, err := svc.GetState(ctx); err != nil || st.State != recorder.StateIdle {
+		t.Fatalf("expected idle after tray stop, got (%+v, %v)", st, err)
+	}
+	select {
+	case <-windowShown:
+	case <-time.After(2 * time.Second):
+		t.Fatal("expected tray stop to invoke window.show")
 	}
 }

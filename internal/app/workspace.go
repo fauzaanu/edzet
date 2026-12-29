@@ -11,17 +11,20 @@ func (w *Workspace) GetWorkspace(ctx context.Context) (model.Workspace, error) {
 }
 
 func (w *Workspace) ListProjects(ctx context.Context) ([]model.Project, error) {
-	w.vaultMu.Lock()
-	defer w.vaultMu.Unlock()
 	projects, err := w.store.ListProjects(ctx)
-	for i, project := range projects {
-		if project.ID == w.activeProject && i > 0 {
-			copy(projects[1:i+1], projects[:i])
-			projects[0] = project
-			break
+	if err != nil {
+		return nil, err
+	}
+	if _, active, ok := w.ActiveProjectSnapshot(); ok {
+		for i, project := range projects {
+			if project.ID == active.ID && i > 0 {
+				copy(projects[1:i+1], projects[:i])
+				projects[0] = project
+				break
+			}
 		}
 	}
-	return projects, err
+	return projects, nil
 }
 
 func (w *Workspace) GetProject(ctx context.Context, id string) (model.Project, error) {

@@ -1059,3 +1059,222 @@ func TestNamedResearchDelegation(t *testing.T) {
 		t.Fatalf("bad session = %v", err)
 	}
 }
+
+// slowStartDriver blocks in Available(ctx) until cancelled or released,
+// simulating a slow plugin provider prepare() during Runner.Start.
+type slowStartDriver struct {
+	id      string
+	started chan struct{}
+	once    sync.Once
+}
+
+func (d *slowStartDriver) ID() string    { return d.id }
+func (d *slowStartDriver) Label() string { return "Slow Start" }
+func (d *slowStartDriver) Available(ctx context.Context) bool {
+	d.once.Do(func() { close(d.started) })
+	<-ctx.Done()
+	return false
+}
+func (d *slowStartDriver) ListModels(context.Context) ([]ai.Model, error) { return nil, nil }
+func (d *slowStartDriver) Run(context.Context, ai.Request, func(ai.Event)) error {
+	return nil
+}
+
+type slowBenchRunner struct {
+	*benchRunner
+}
+
+func (r slowBenchRunner) ListHarnesses() []ai.Harness {
+	return append(r.benchRunner.ListHarnesses(), ai.Harness{ID: "slowstart", Label: "Slow Start", Available: true, Source: "builtin"})
+}
+
+func TestCancelQueuedSubagentDuringSlowStartDoesNotBlockOrFail(t *testing.T) {
+	b := newBench(t)
+	slow := &slowStartDriver{id: "slowstart", started: make(chan struct{})}
+	b.runner.Runner.RegisterHarness(slow)
+	b.subs.runner = slowBenchRunner{b.runner}
+
+	thread := b.thread()
+	delegateDone := make(chan struct {
+		status TaskStatus
+		err    error
+	}, 1)
+	go func() {
+		status, err := b.subs.Delegate(t.Context(), b.caller(thread.ID), DelegateRequest{
+			Task:    "Slow queued task",
+			Title:   "Slow queued",
+			Harness: "slowstart",
+		})
+		delegateDone <- struct {
+			status TaskStatus
+			err    error
+		}{status, err}
+	}()
+
+	select {
+	case <-slow.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("slowstart driver was not entered")
+	}
+
+	tasks, err := b.subs.List(t.Context(), thread.ID)
+	if err != nil || len(tasks) != 1 {
+		t.Fatalf("expected 1 queued subagent, got %+v (%v)", tasks, err)
+	}
+	if tasks[0].Status != chat.StatusQueued {
+		t.Fatalf("expected queued status, got %q", tasks[0].Status)
+	}
+
+	cancelled, err := b.subs.CancelByUser(t.Context(), tasks[0].TaskID)
+	if err != nil {
+		t.Fatalf("CancelByUser on queued subagent failed: %v", err)
+	}
+	if cancelled.Status != chat.StatusCancelled || cancelled.CancelledBy != chat.CancelledByUser {
+		t.Fatalf("cancelled queued subagent = %+v", cancelled)
+	}
+
+	select {
+	case res := <-delegateDone:
+		if res.err != nil {
+			t.Fatalf("Delegate returned error after queued cancel: %v", res.err)
+		}
+		if res.status.Status != chat.StatusCancelled {
+			t.Fatalf("Delegate status = %+v, want cancelled", res.status)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Delegate did not unblock after queued cancel")
+	}
+
+	// Verify chat:subagent emitted a cancelled event.
+	sawCancelled := false
+	for {
+		select {
+		case ev := <-b.tasks:
+			if ev.TaskID == tasks[0].TaskID && ev.Status == chat.StatusCancelled {
+				sawCancelled = true
+			}
+		default:
+			goto done
+		}
+	}
+done:
+	if !sawCancelled {
+		t.Fatal("expected chat:subagent cancelled event for queued subagent")
+	}
+}
+
+func TestCancelRunningSubagentUnblocksWaitModeAndOrphanedAndBatch(t *testing.T) {
+	b := newBench(t)
+	thread := b.thread()
+	ctx := t.Context()
+
+	// 1. Wait-mode subagent cancelled by user unblocks Delegate immediately and emits event.
+	releaseWait := b.driver.hold("wait-cancel")
+	defer releaseWait()
+	waitRes := make(chan struct {
+		status TaskStatus
+		err    error
+	}, 1)
+	go func() {
+		st, err := b.subs.Delegate(ctx, b.caller(thread.ID), DelegateRequest{
+			Task:      "HOLD:wait-cancel",
+			Title:     "Wait cancel",
+			Mode:      chat.ModeWait,
+			TimeoutMs: 20000,
+		})
+		waitRes <- struct {
+			status TaskStatus
+			err    error
+		}{st, err}
+	}()
+
+	var waitTask chat.Subagent
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		listed, err := b.subs.List(ctx, thread.ID)
+		if err == nil && len(listed) == 1 && listed[0].ChildRunID != "" {
+			waitTask = listed[0]
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if waitTask.TaskID == "" {
+		t.Fatal("wait-mode subagent did not start")
+	}
+
+	stopped, err := b.subs.CancelByUser(ctx, waitTask.TaskID)
+	if err != nil || stopped.Status != chat.StatusCancelled {
+		t.Fatalf("CancelByUser on wait-mode subagent = %+v, %v", stopped, err)
+	}
+	select {
+	case res := <-waitRes:
+		if res.err != nil || res.status.Status != chat.StatusCancelled {
+			t.Fatalf("Delegate(wait) after cancel = %+v, %v", res.status, res.err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("Delegate(wait) did not unblock after CancelByUser")
+	}
+	b.end(waitTask.ChildRunID)
+
+	// 2. Orphaned live task in SQLite (no active run in runner) settles to cancelled instead of failing.
+	child, err := b.w.store.CreateChatThread(ctx, chat.Thread{ProjectID: thread.ProjectID, ParentThreadID: thread.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	orphan, err := b.w.store.CreateChatSubagent(ctx, chat.Subagent{
+		ParentThreadID: thread.ID, ChildThreadID: child.ID, Role: "general", Mode: "async", Task: "orphan", Harness: "fake",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := b.w.store.StartChatSubagent(ctx, orphan.TaskID, "missing-run-id"); err != nil {
+		t.Fatal(err)
+	}
+	cancelledOrphan, err := b.subs.CancelByUser(ctx, orphan.TaskID)
+	if err != nil || cancelledOrphan.Status != chat.StatusCancelled || cancelledOrphan.CancelledBy != chat.CancelledByUser {
+		t.Fatalf("CancelByUser on orphaned task = %+v, %v", cancelledOrphan, err)
+	}
+
+	// 3. Running image batch subagent cancels cleanly and settles in SQLite.
+	releaseBatch := b.image.hold("batch-hold")
+	defer releaseBatch()
+	batchImg := fakeImageDriver{b.image}
+	b.runner.Runner.RegisterHarness(&holdingImageDriver{fakeImageDriver: batchImg, hold: b.image})
+	batchStatus := b.delegate(thread.ID, DelegateRequest{
+		Role:    "image",
+		Harness: "fakeimg",
+		Title:   "Batch cancel",
+		Images: []ImageBatchItem{
+			{Name: "one", Prompt: "HOLD:batch-hold first"},
+			{Name: "two", Prompt: "HOLD:batch-hold second"},
+		},
+	})
+	cancelledBatch, err := b.subs.CancelByUser(ctx, batchStatus.TaskID)
+	if err != nil || cancelledBatch.Status != chat.StatusCancelled {
+		t.Fatalf("CancelByUser on batch image task = %+v, %v", cancelledBatch, err)
+	}
+}
+
+type holdingImageDriver struct {
+	fakeImageDriver
+	hold *fakeDriver
+}
+
+func (d *holdingImageDriver) RunImage(ctx context.Context, req ai.Request, emit func(ai.Event)) error {
+	d.hold.mu.Lock()
+	var gate chan struct{}
+	for name, candidate := range d.hold.gates {
+		if strings.Contains(req.Prompt, "HOLD:"+name) {
+			gate = candidate
+		}
+	}
+	d.hold.mu.Unlock()
+	if gate != nil {
+		select {
+		case <-gate:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return d.fakeImageDriver.RunImage(ctx, req, emit)
+}

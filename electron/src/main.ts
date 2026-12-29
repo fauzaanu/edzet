@@ -12,6 +12,7 @@ import {
   clipboard,
   dialog,
   ipcMain,
+  screen,
   shell,
   systemPreferences,
 } from 'electron';
@@ -47,6 +48,13 @@ export const DEFAULT_KEYCHAIN_SERVICE = 'com.edzet.electron.plugins';
 export const DEFAULT_OAUTH_SCHEME = 'edzet-electron';
 export const MACOS_DEFAULT_BROWSER_SETTINGS_URL =
   'x-apple.systempreferences:com.apple.Desktop-Settings.extension';
+
+export const DEFAULT_WINDOW_WIDTH = 1280;
+export const DEFAULT_WINDOW_HEIGHT = 840;
+export const MIN_WINDOW_WIDTH = 640;
+export const MIN_WINDOW_HEIGHT = 480;
+export const WINDOW_STATE_FILENAME = 'window-state.json';
+const WINDOW_STATE_SAVE_DEBOUNCE_MS = 300;
 
 // ---------------------------------------------------------------------------
 // Exported pure helpers (unit-testable without booting Electron)
@@ -285,6 +293,194 @@ export async function setAsDefaultBrowser(
   }
 
   return { isDefault, openedSettings };
+}
+
+export interface DisplayLike {
+  workArea: Electron.Rectangle;
+}
+
+export interface ScreenLike {
+  getDisplayMatching: (rect: Electron.Rectangle) => DisplayLike;
+  getPrimaryDisplay: () => DisplayLike;
+}
+
+export interface PersistedWindowState {
+  x?: number;
+  y?: number;
+  width: number;
+  height: number;
+  maximized: boolean;
+}
+
+export function resolveWindowStatePath(userDataDir: string): string {
+  return path.join(userDataDir, WINDOW_STATE_FILENAME);
+}
+
+function safeWorkArea(display: DisplayLike | null | undefined): Electron.Rectangle | null {
+  const wa = display?.workArea;
+  if (
+    !wa ||
+    ![wa.x, wa.y, wa.width, wa.height].every(Number.isFinite) ||
+    wa.width <= 0 ||
+    wa.height <= 0
+  ) {
+    return null;
+  }
+  return {
+    x: Math.round(wa.x),
+    y: Math.round(wa.y),
+    width: Math.round(wa.width),
+    height: Math.round(wa.height),
+  };
+}
+
+function defaultWindowStateForScreen(screenLike?: ScreenLike | null): PersistedWindowState {
+  let width = DEFAULT_WINDOW_WIDTH;
+  let height = DEFAULT_WINDOW_HEIGHT;
+  try {
+    const work = safeWorkArea(screenLike?.getPrimaryDisplay?.());
+    if (work) {
+      width = Math.max(MIN_WINDOW_WIDTH, Math.min(DEFAULT_WINDOW_WIDTH, work.width));
+      height = Math.max(MIN_WINDOW_HEIGHT, Math.min(DEFAULT_WINDOW_HEIGHT, work.height));
+    }
+  } catch {
+    // Fall back to default dimensions when screen API is unavailable.
+  }
+  return { width, height, maximized: false };
+}
+
+export function validateWindowBounds(
+  raw: Partial<PersistedWindowState> | null | undefined,
+  screenLike?: ScreenLike | null,
+): PersistedWindowState {
+  const fallback = defaultWindowStateForScreen(screenLike);
+  if (!raw || typeof raw !== 'object') {
+    return fallback;
+  }
+  const rawW = Number(raw.width);
+  const rawH = Number(raw.height);
+  if (!Number.isFinite(rawW) || !Number.isFinite(rawH) || rawW <= 0 || rawH <= 0) {
+    return fallback;
+  }
+
+  let width = Math.max(MIN_WINDOW_WIDTH, Math.round(rawW));
+  let height = Math.max(MIN_WINDOW_HEIGHT, Math.round(rawH));
+  const maximized = Boolean(raw.maximized);
+
+  const hasPos = Number.isFinite(raw.x) && Number.isFinite(raw.y);
+  if (!hasPos) {
+    try {
+      const work = safeWorkArea(screenLike?.getPrimaryDisplay?.());
+      if (work) {
+        width = Math.min(width, Math.max(MIN_WINDOW_WIDTH, work.width));
+        height = Math.min(height, Math.max(MIN_WINDOW_HEIGHT, work.height));
+      }
+    } catch {
+      // keep clamped width/height
+    }
+    return { width, height, maximized };
+  }
+
+  const candX = Math.round(Number(raw.x));
+  const candY = Math.round(Number(raw.y));
+  const candidate: Electron.Rectangle = { x: candX, y: candY, width, height };
+
+  let work: Electron.Rectangle | null = null;
+  try {
+    work =
+      safeWorkArea(screenLike?.getDisplayMatching?.(candidate)) ??
+      safeWorkArea(screenLike?.getPrimaryDisplay?.());
+  } catch {
+    work = null;
+  }
+
+  if (!work) {
+    return { x: candX, y: candY, width, height, maximized };
+  }
+
+  const clampedW = Math.min(width, Math.max(MIN_WINDOW_WIDTH, work.width));
+  const clampedH = Math.min(height, Math.max(MIN_WINDOW_HEIGHT, work.height));
+
+  const overlapX =
+    Math.min(candX + clampedW, work.x + work.width) - Math.max(candX, work.x);
+  const overlapY =
+    Math.min(candY + clampedH, work.y + work.height) - Math.max(candY, work.y);
+  const minVisibleW = Math.min(120, clampedW);
+  const minVisibleH = Math.min(60, clampedH);
+  const titlebarVisible =
+    candY >= work.y && candY <= work.y + Math.max(0, work.height - 40);
+
+  if (overlapX >= minVisibleW && overlapY >= minVisibleH && titlebarVisible) {
+    return { x: candX, y: candY, width: clampedW, height: clampedH, maximized };
+  }
+
+  // Disconnected display or completely off-screen -> center inside workArea.
+  if (overlapX <= 0 || overlapY <= 0) {
+    return {
+      x: work.x + Math.round(Math.max(0, work.width - clampedW) / 2),
+      y: work.y + Math.round(Math.max(0, work.height - clampedH) / 2),
+      width: clampedW,
+      height: clampedH,
+      maximized,
+    };
+  }
+
+  // Partially off-screen -> pull back inside workArea.
+  const maxX = work.x + Math.max(0, work.width - clampedW);
+  const maxY = work.y + Math.max(0, work.height - clampedH);
+  return {
+    x: Math.min(Math.max(candX, work.x), maxX),
+    y: Math.min(Math.max(candY, work.y), maxY),
+    width: clampedW,
+    height: clampedH,
+    maximized,
+  };
+}
+
+export function loadWindowState(
+  statePath: string,
+  screenLike?: ScreenLike | null,
+  isHeadlessTest = false,
+): PersistedWindowState {
+  if (isHeadlessTest) {
+    return { width: DEFAULT_WINDOW_WIDTH, height: DEFAULT_WINDOW_HEIGHT, maximized: false };
+  }
+  try {
+    const rawText = fs.readFileSync(statePath, 'utf8');
+    const parsed = JSON.parse(rawText) as Partial<PersistedWindowState>;
+    return validateWindowBounds(parsed, screenLike);
+  } catch {
+    return defaultWindowStateForScreen(screenLike);
+  }
+}
+
+export function saveWindowStateSync(
+  statePath: string,
+  state: PersistedWindowState,
+  isHeadlessTest = false,
+): boolean {
+  if (isHeadlessTest || !statePath) {
+    return false;
+  }
+  const normalized: PersistedWindowState = {
+    ...(Number.isFinite(state.x) ? { x: Math.round(Number(state.x)) } : {}),
+    ...(Number.isFinite(state.y) ? { y: Math.round(Number(state.y)) } : {}),
+    width: Math.max(MIN_WINDOW_WIDTH, Math.round(state.width)),
+    height: Math.max(MIN_WINDOW_HEIGHT, Math.round(state.height)),
+    maximized: Boolean(state.maximized),
+  };
+  try {
+    fs.mkdirSync(path.dirname(statePath), { recursive: true });
+    const tmpPath = `${statePath}.${process.pid}.tmp`;
+    fs.writeFileSync(tmpPath, JSON.stringify(normalized, null, 2) + '\n', {
+      encoding: 'utf8',
+      mode: 0o600,
+    });
+    fs.renameSync(tmpPath, statePath);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export function normalizeFileFilters(rawFilters: FileFilterParam[]): FileFilter[] {
@@ -760,12 +956,17 @@ function registerShellHandlers(bridge: ShellBridge): void {
 // ---------------------------------------------------------------------------
 function createMainWindow(handshake: CoreHandshake): BrowserWindow {
   const allowedOrigin = new URL(handshake.url).origin;
+  const windowStatePath = resolveWindowStatePath(app.getPath('userData'));
+  const initialState = loadWindowState(windowStatePath, screen, IS_HEADLESS_TEST);
 
   const win = new BrowserWindow({
-    width: 1080,
-    height: 760,
-    minWidth: 640,
-    minHeight: 480,
+    ...(initialState.x !== undefined && initialState.y !== undefined
+      ? { x: initialState.x, y: initialState.y }
+      : {}),
+    width: initialState.width,
+    height: initialState.height,
+    minWidth: MIN_WINDOW_WIDTH,
+    minHeight: MIN_WINDOW_HEIGHT,
     title: APP_DISPLAY_NAME,
     show: !IS_HEADLESS_TEST,
     webPreferences: {
@@ -775,6 +976,71 @@ function createMainWindow(handshake: CoreHandshake): BrowserWindow {
       sandbox: true,
     },
   });
+
+  if (!IS_HEADLESS_TEST && initialState.maximized) {
+    win.maximize();
+  }
+
+  let lastNormalBounds: Electron.Rectangle = {
+    x: initialState.x ?? win.getBounds().x,
+    y: initialState.y ?? win.getBounds().y,
+    width: initialState.width,
+    height: initialState.height,
+  };
+  let saveStateTimer: NodeJS.Timeout | null = null;
+
+  const captureWindowState = (): PersistedWindowState => {
+    if (!win.isDestroyed() && !win.isMaximized() && !win.isMinimized() && !win.isFullScreen()) {
+      const current = typeof win.getNormalBounds === 'function' ? win.getNormalBounds() : win.getBounds();
+      if (current.width >= MIN_WINDOW_WIDTH && current.height >= MIN_WINDOW_HEIGHT) {
+        lastNormalBounds = { ...current };
+      }
+    }
+    return {
+      x: Math.round(lastNormalBounds.x),
+      y: Math.round(lastNormalBounds.y),
+      width: Math.max(MIN_WINDOW_WIDTH, Math.round(lastNormalBounds.width)),
+      height: Math.max(MIN_WINDOW_HEIGHT, Math.round(lastNormalBounds.height)),
+      maximized: !win.isDestroyed() && win.isMaximized(),
+    };
+  };
+
+  const flushWindowState = () => {
+    if (saveStateTimer) {
+      clearTimeout(saveStateTimer);
+      saveStateTimer = null;
+    }
+    if (IS_HEADLESS_TEST || win.isDestroyed()) return;
+    saveWindowStateSync(windowStatePath, captureWindowState(), IS_HEADLESS_TEST);
+  };
+
+  const scheduleWindowStateSave = () => {
+    if (IS_HEADLESS_TEST || win.isDestroyed()) return;
+    // Update lastNormalBounds immediately when resizing/moving in normal state
+    // so maximize/close immediately after never loses the latest geometry.
+    if (!win.isMaximized() && !win.isMinimized() && !win.isFullScreen()) {
+      const current = typeof win.getNormalBounds === 'function' ? win.getNormalBounds() : win.getBounds();
+      if (current.width >= MIN_WINDOW_WIDTH && current.height >= MIN_WINDOW_HEIGHT) {
+        lastNormalBounds = { ...current };
+      }
+    }
+    if (saveStateTimer) {
+      clearTimeout(saveStateTimer);
+    }
+    saveStateTimer = setTimeout(() => {
+      saveStateTimer = null;
+      if (!win.isDestroyed()) {
+        saveWindowStateSync(windowStatePath, captureWindowState(), IS_HEADLESS_TEST);
+      }
+    }, WINDOW_STATE_SAVE_DEBOUNCE_MS);
+  };
+
+  if (!IS_HEADLESS_TEST) {
+    win.on('resize', scheduleWindowStateSave);
+    win.on('move', scheduleWindowStateSave);
+    win.on('maximize', scheduleWindowStateSave);
+    win.on('unmaximize', scheduleWindowStateSave);
+  }
 
   const allowedPermissions = new Set([
     'clipboard-read',
@@ -876,6 +1142,7 @@ function createMainWindow(handshake: CoreHandshake): BrowserWindow {
   // Coordinate close with edzet-core via window.closing with a short timeout fallback.
   let closeInFlight = false;
   win.on('close', (event) => {
+    flushWindowState();
     if (allowWindowClose || isQuitting || !shellBridge || !shellBridge.isConnected()) {
       return;
     }
@@ -911,6 +1178,10 @@ function createMainWindow(handshake: CoreHandshake): BrowserWindow {
   });
 
   win.on('closed', () => {
+    if (saveStateTimer) {
+      clearTimeout(saveStateTimer);
+      saveStateTimer = null;
+    }
     if (mainWindow === win) {
       mainWindow = null;
     }
@@ -1049,6 +1320,7 @@ async function bootstrap(): Promise<void> {
   }
 
   mainWindow = createMainWindow(handshake);
+  browserTabs.attachMainWindow(mainWindow);
 
   flushPendingIncomingUrls();
 

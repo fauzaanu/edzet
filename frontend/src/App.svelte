@@ -95,14 +95,21 @@
   let toolsExpanded = $state(false)
   const toolWidth = $derived(toolsExpanded ? 164 : 44)
   const visibleToolWidth = $derived(layout.visible('files') && !layout.isRight('files') ? toolWidth : 0)
+  const railWidth = $derived(appearance.value('rail-width'))
   // Chat opens beside the workspace by default; a window too narrow for it starts with chat closed instead of covered.
   layout.rightOpen = !shouldOverlayChat(window.innerWidth,
-    layout.active.filter(item => item.visible && item.side === 'left' && item.id !== 'outline').reduce((width, dock) => width + dock.width, untrack(() => visibleToolWidth)))
+    layout.active.filter(item => item.visible && item.side === 'left' && item.id !== 'outline')
+      .reduce((width, dock) => width + dock.width, untrack(() => visibleToolWidth) + untrack(() => railWidth)))
   // Chat and right-side panels share one full-height right sidebar; chat is open while it is that sidebar's view.
   const chatOpen = $derived(layout.rightOpen && layout.rightActive === 'chat')
   // One full-canvas utility view (Plugins, Benchmark, Settings) at a time, shown in the main content area.
   let studioView = $state<StudioViewId | null>(null)
-  const toggleStudio = (id: StudioViewId) => { studioView = toggleStudioView(studioView, id) }
+  let userNavSeq = 0
+  function markUserNavigation() { userNavSeq++ }
+  const toggleStudio = (id: StudioViewId) => {
+    markUserNavigation()
+    studioView = toggleStudioView(studioView, id)
+  }
   let paletteOpen = $state(false)
   let viewError = $state('')
   let chat = $state<ReturnType<typeof BottomChat>>()
@@ -141,7 +148,6 @@
   }))
   // Chat remains available on the rail even with all other panels hidden.
   const railPanels = $derived(layout.railPanels)
-  const railWidth = $derived(appearance.value('rail-width'))
   const rightPanel = $derived(layout.rightOpen && layout.rightActive !== 'chat' ? railPanels.find(item => item.id === layout.rightActive) : undefined)
   const rightPluginPanel = $derived(rightPanel ? plugins.panels.find(panel => panel.dockId === rightPanel.id) : undefined)
   const rightToolWidth = $derived(rightPanel?.id === 'files' ? toolWidth : 0)
@@ -150,13 +156,19 @@
   const chatOverlay = $derived(shouldOverlayChat(windowWidth, dockWidth))
   // Budget from preferred panels, independent of the temporary visibility overrides.
   $effect.pre(() => {
+    const filesPanel = leftPanels.find(panel => panel.id === 'files')
+    const preferredFilesWidth = filesPanel?.visible ? filesPanel.width : 0
+    const preferredToolsWidth = preferredFilesWidth ? toolWidth : 0
+    const preferredLeftWidth = otherLeftWidth + preferredFilesWidth + preferredToolsWidth
+    const preserveRight = isFocusInChat() || untrack(() => layout.rightOpen && layout.rightActive !== 'chat')
     if (!browserWorkspace) {
-      layout.setCompactPanels(false, false)
+      layout.setCompactPanels(false, shouldOverlayChat(windowWidth, preferredLeftWidth + railWidth), preserveRight)
       return
     }
-    const filesWidth = leftPanels.find(panel => panel.id === 'files')?.width ?? 0
-    const remaining = windowWidth - railWidth - otherLeftWidth - filesWidth - (filesWidth ? toolWidth : 0) - (layout.rightRequested ? CHAT_MIN_WIDTH : 0)
-    layout.setCompactPanels(remaining < BROWSER_COMFORT_MIN, chatOverlay, isFocusInChat())
+    const remaining = windowWidth - railWidth - preferredLeftWidth - (layout.rightRequested ? CHAT_MIN_WIDTH : 0)
+    const compactFiles = remaining < BROWSER_COMFORT_MIN
+    const budgetDocks = otherLeftWidth + (compactFiles ? 0 : preferredFilesWidth + preferredToolsWidth) + railWidth
+    layout.setCompactPanels(compactFiles, shouldOverlayChat(windowWidth, budgetDocks), preserveRight)
   })
   // The canvas keeps 320px where the window allows it, and never forces a scroll the docks alone would not.
   const canvasMinWidth = $derived(Math.min(320, Math.max(240, windowWidth - dockWidth)))
@@ -296,20 +308,26 @@
 
   function openBrowserWorkspaceTab() {
     if (!browserFeature.enabled) return
+    markUserNavigation()
     studioView = null
     changeMode(browserFeature.workspaceTab?.mode ?? BROWSER_TAB_MODE)
   }
 
-  async function openBrowserFile(docId: string) {
+  async function openBrowserFile(docId: string, { automatic = false } = {}) {
+    if (automatic && !presence.followEnabled) return
+    if (!automatic) markUserNavigation()
+    const navSeq = userNavSeq
     if (!browserFeature.enabled) {
-      await studio.selectDocument(docId)
+      await studio.selectDocument(docId, automatic ? () => presence.followEnabled && navSeq === userNavSeq : undefined)
       return
     }
     studioView = null
     if (fileEditors.active && !await editor.open(null)) return
+    if (navSeq !== userNavSeq || (automatic && !presence.followEnabled)) return
     const targetMode = browserFeature.workspaceTab?.mode ?? BROWSER_TAB_MODE
     if (workspaceMode.current !== targetMode) workspaceMode.set(targetMode)
-    const opened = await browserStore.openBrowserFile(docId)
+    const opened = await browserStore.openBrowserFile(docId, { followAgent: automatic })
+    if (navSeq !== userNavSeq || (automatic && !presence.followEnabled)) return
     if (opened && vaultPath) {
       triedBrowserOpen = ''
       rememberOpened(vaultPath, BROWSER_WORKSPACE_MODE, opened.id)
@@ -347,11 +365,13 @@
   }
 
   function openSettings(section: SettingsSection = 'appearance') {
+    markUserNavigation()
     settingsSection = section
     studioView = 'settings'
   }
 
   function toggleSettings() {
+    markUserNavigation()
     beforeAppearance = undefined
     if (studioView === 'settings') studioView = null
     else openSettings()
@@ -544,13 +564,15 @@
 
   async function follow(request: FollowRequest, title: string, kind: string) {
     presence.settle(request.key)
+    if (!presence.followEnabled) return
+    const navSeq = userNavSeq
     const { documentId, projectId, created } = request
     if (editor.inlinePaused && documentId !== openDocument) {
       followOffer = { documentId, title, kind: itemKind(kind), created, projectId }
       return
     }
     await openFollowed(documentId, projectId, true)
-    if (!presence.followEnabled || projectId !== studio.projectId || documentId !== openDocument || isBrowserKind(kind)) return
+    if (!presence.followEnabled || navSeq !== userNavSeq || projectId !== studio.projectId || documentId !== openDocument || isBrowserKind(kind)) return
     if (request.design && hostEntries.some(entry => entry.key === HTML_DESIGN_VIEW)) {
       plugins.openDocumentView(HTML_DESIGN_VIEW)
     } else if (presence.blockRequest?.key === request.key || hostView || replacing) {
@@ -607,10 +629,13 @@
   }
 
   async function revealAgent(runId: string | undefined, automatic: boolean) {
+    if (automatic && !presence.followEnabled) return
+    const navSeq = userNavSeq
     const runs = presence.activeRuns()
     const run = runId ? runs.find(item => item.id === runId)
       : runs.find(item => item.projectId === studio.projectId) ?? runs[0]
     if (!run || (run.projectId !== studio.projectId && !await switchProject(run.projectId))) return
+    if (automatic && (!presence.followEnabled || navSeq !== userNavSeq)) return
     const target = presence.latestTargetForRun(run.id)
     const id = target?.browserDocumentId || target?.documentId || (!run.threadId ? run.documentId : undefined)
     studioView = null
@@ -618,14 +643,15 @@
       await onOpenChatThread(run.projectId, run.threadId)
     }
     if (!id || studio.projectId !== run.projectId) return
+    if (automatic && (!presence.followEnabled || navSeq !== userNavSeq)) return
     if (!studio.documents.some(doc => doc.id === id)) await studio.refresh()
-    if (automatic && !presence.followEnabled) return
+    if (automatic && (!presence.followEnabled || navSeq !== userNavSeq)) return
     await openFollowed(id, run.projectId, automatic)
-    if (studio.projectId !== run.projectId || !target || (automatic && !presence.followEnabled)) return
+    if (studio.projectId !== run.projectId || !target || (automatic && (!presence.followEnabled || navSeq !== userNavSeq))) return
     if (target.browserDocumentId) {
       if (target.tabId && browserStore.activeFile?.id === id) {
         if (!browserStore.tabs.some(tab => tab.id === target.tabId)) await browserStore.refreshTabs()
-        if ((!automatic || presence.followEnabled) && browserStore.activeFile?.id === id
+        if ((!automatic || (presence.followEnabled && navSeq === userNavSeq)) && browserStore.activeFile?.id === id
             && browserStore.tabs.some(tab => tab.id === target.tabId && tab.projectId === run.projectId && tab.documentId === id)) {
           await browserStore.activateTab(target.tabId)
         }
@@ -646,17 +672,23 @@
   }
 
   async function openFollowed(documentId: string, projectId: string, automatic = false) {
+    if (automatic && !presence.followEnabled) return
+    const navSeq = userNavSeq
     followOffer = null
     if (projectId !== studio.projectId) return
     const listed = studio.documents.find(item => item.id === documentId && item.projectId === projectId)
     if (!listed) return
+    if (automatic && (!presence.followEnabled || navSeq !== userNavSeq)) return
     studioView = null
-    if (isBrowserKind(listed.kind)) return openBrowserFile(documentId)
+    if (isBrowserKind(listed.kind)) return openBrowserFile(documentId, { automatic })
     // The browser can cover the same draft. Reveal it even on a repeated
     // read or edit of the turn's original document. Switching files uses
     // editor.open's save/conflict guards, including slide and grid saves.
-    if (openDocument === documentId) workspaceMode.set(modeForKind(listed.kind))
-    else await studio.selectDocument(documentId, automatic ? () => presence.followEnabled && studio.projectId === projectId : undefined)
+    if (openDocument === documentId) {
+      if (!automatic || (presence.followEnabled && navSeq === userNavSeq)) workspaceMode.set(modeForKind(listed.kind))
+    } else {
+      await studio.selectDocument(documentId, automatic ? () => presence.followEnabled && navSeq === userNavSeq && studio.projectId === projectId : undefined)
+    }
   }
 
   // Restore the phone indicator even when Settings hasn't been opened.
@@ -773,12 +805,14 @@
 
   onMount(() => connectAppearance({
     async open(control) {
+      if (!presence.followEnabled) return
       await settingsView.load()
       showAppearance()
       await tick()
       if (control) await settingsPanel?.revealAppearance(control)
     },
     async close() {
+      if (!presence.followEnabled) return
       if (studioView === 'settings' && settingsSection === 'appearance') {
         studioView = beforeAppearance?.view ?? null
         settingsSection = beforeAppearance?.section ?? 'appearance'
@@ -1013,14 +1047,22 @@
     await studio.selectDocument(docId)
   }
   // The mode follows the open document. Derived, so a reload of the same
-  // document never undoes a mode just chosen while it closes.
+  // document never undoes a mode just chosen while it closes, and a subtype
+  // change on a hidden draft never yanks the user out of Browser or Recorder.
   const openKind = $derived(editor.draft?.document.kind)
+  let lastSyncedDocId: string | undefined
   $effect(() => {
     const kind = openKind
     // Opening another item from the Files sidebar also leaves a plugin tab for that item's mode.
     const docId = openDocument
-    if (!kind) return
+    if (!kind) {
+      lastSyncedDocId = undefined
+      return
+    }
+    const sameDoc = docId === lastSyncedDocId
+    lastSyncedDocId = docId
     untrack(() => {
+      if (sameDoc && isPluginMode(workspaceMode.current)) return
       if (isBrowserKind(kind) && browserFeature.enabled && docId) {
         void openBrowserFile(docId)
         return
@@ -1029,6 +1071,7 @@
     })
   })
   // Keep BrowserStore's active file synchronized with vault switches, renames, deletes, and Browser mode entry.
+  let browserAutoOpenKey = ''
   $effect(() => {
     const enabled = browserFeature.enabled
     const inBrowserMode = browserFeature.workspaceTabOpen
@@ -1045,6 +1088,7 @@
       if (active && projectId && active.projectId !== projectId) {
         browserStore.clearActiveFile()
         triedBrowserOpen = ''
+        browserAutoOpenKey = ''
         return
       }
       if (active && !loading && projectId === active.projectId) {
@@ -1061,8 +1105,17 @@
           }
         }
       }
+      if (!inBrowserMode && !docked) {
+        browserAutoOpenKey = ''
+        return
+      }
       if ((inBrowserMode || docked) && !loading && projectId && !browserStore.activeFile && !browserStore.fileLoading) {
         if (agentProjectId === projectId && !docked) return
+        const entryKey = `${projectId}|${inBrowserMode ? 1 : 0}|${docked ? 1 : 0}`
+        const alreadyEmptyHere = browserAutoOpenKey === entryKey
+        browserAutoOpenKey = entryKey
+        // In No-Follow mode, an agent creating a browser file in the background must not hijack an empty Browser view.
+        if (alreadyEmptyHere && !presence.followEnabled && presence.workingProjects().has(projectId)) return
         const targetId = pickForMode(
           docs.filter(item => item.projectId === projectId),
           BROWSER_WORKSPACE_MODE,
@@ -1134,14 +1187,18 @@
     return untrack(() => fileEditors.watch(declared && project ? project : '', message => { studio.error = message }))
   })
   /** The item about to open in an empty workspace, which holds back the blank canvas. */
+  let visibleProject = $state<string | null>(null)
   const pendingOpen = $derived.by(() => {
     if (fileEditors.active || editor.draft || studio.loading || !studio.projectId) return null
+    // Plugin tabs (Browser, Recorder) own their own surfaces; never auto-load a doc into editor.draft behind them or behind Settings/Plugins/Benchmark.
+    if (studioView || isPluginMode(workspaceMode.current)) return null
+    // In No-Follow mode, an agent creating files in the current project must not auto-open them onto an empty canvas.
+    if (!presence.followEnabled && visibleProject === studio.projectId && presence.workingProjects().has(studio.projectId)) return null
     const id = modeTarget(workspaceMode.current)
     return id && vaultPath + '|' + workspaceMode.current + '|' + id !== triedOpen ? id : null
   })
   // When a project becomes visible, pick up its ongoing work even if the
   // last dispatch arrived while it was in the background.
-  let visibleProject: string | null = null
   $effect(() => {
     if (studio.switching || studio.loading) return
     const project = studio.projectId
@@ -1175,6 +1232,7 @@
 
   /** Switching mode opens that mode's item in place of the open one, saving it first. */
   function changeMode(mode: WorkspaceMode) {
+    markUserNavigation()
     // Any mode tab leaves a studio view, the mode already underneath it included.
     const change = modeChange(workspaceMode.current, mode)
     studioView = change.view
@@ -2007,7 +2065,7 @@
       onopen={value => { panel = value }} onexported={file => { exported = file }} />
   {/snippet}
   {#snippet projectFiles()}
-    <DocumentTree onmode={changeMode} onreview={() => { panel = 'conflict' }} viewActive={!!studioView} onselectitem={() => { studioView = null }}
+    <DocumentTree onmode={changeMode} onreview={() => { panel = 'conflict' }} viewActive={!!studioView} onselectitem={() => { markUserNavigation(); studioView = null }}
       onselectbrowser={id => void openBrowserFile(id)}
       oncreatebrowser={folderId => void createBrowserFileInVault(folderId)}
       onexportcanvas={() => canvasWorkspace?.openExport()}
@@ -2087,7 +2145,7 @@
 <style>
   /* Full-height docks, canvas and chat. */
   .workspace-region { position: relative; display: flex; min-inline-size: 0; min-block-size: 0; block-size: 100%; }
-  .workspace-scroll { flex: 1; min-inline-size: 0; block-size: 100%; overflow-x: auto; }
+  .workspace-scroll { flex: 1; min-inline-size: 0; block-size: 100%; overflow-x: auto; overflow-y: hidden; }
   .chat-sidebar { flex: none; display: flex; min-block-size: 0; max-inline-size: 100%; }
   .chat-sidebar:not(.open) { display: none; }
   /* Narrow windows, or docks that leave the canvas too little room: chat overlays the workspace instead of squeezing it. */
@@ -2168,6 +2226,7 @@
     }
   }
   .writing-pane { flex: 1; min-block-size: 0; overflow-wrap: anywhere; }
+  .writing-pane:has(> :global(.empty-canvas)) { padding-inline-end: var(--overlay-chat-inset, 0px); }
   .writing-pane.deck-pane { display: flex; flex-direction: column; min-block-size: 0; overflow: hidden; }
   .writing-pane.grid-pane { overflow: hidden; }
   .writing-pane.canvas-pane { display: flex; flex-direction: column; min-block-size: 0; overflow: hidden; }
@@ -2177,7 +2236,7 @@
     display: flex;
     align-items: center;
     gap: 4px;
-    padding: 6px 12px 0;
+    padding: 6px calc(12px + var(--overlay-chat-inset, 0px)) 0 12px;
   }
   .canvas-return-pill {
     display: inline-flex;

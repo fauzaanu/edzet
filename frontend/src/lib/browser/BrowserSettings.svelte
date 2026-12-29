@@ -414,10 +414,15 @@
     background: var(--paper);
   }
   .session-meta {
+    flex: 1 1 200px;
     min-inline-size: 0;
     display: flex;
     align-items: center;
     gap: 10px;
+  }
+  .session-card > button,
+  .default-pill {
+    flex: none;
   }
   .session-icon {
     flex: none;
@@ -496,11 +501,15 @@
   }
   .allowlist-row {
     flex: none;
+    min-inline-size: 0;
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 10px;
     padding: 7px 10px;
+  }
+  .allowlist-row > button {
+    flex: none;
   }
   .allowlist-row + .allowlist-row {
     border-block-start: 1px solid var(--line);
@@ -519,25 +528,33 @@
     gap: 10px;
   }
   .field-row {
+    min-inline-size: 0;
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: 16px;
+    gap: 8px 16px;
     font-size: var(--fs-13);
   }
   .field-row > span {
+    min-inline-size: 0;
     color: var(--ink);
   }
   .field-row select,
   .field-row input {
+    min-inline-size: 0;
     inline-size: min(240px, 55%);
   }
 
   .toggle-row {
+    min-inline-size: 0;
     display: flex;
     align-items: flex-start;
     justify-content: space-between;
     gap: 16px;
+  }
+  .toggle-row > .switch {
+    flex: none;
   }
   .toggle-copy {
     min-inline-size: 0;

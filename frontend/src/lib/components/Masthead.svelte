@@ -547,6 +547,23 @@
 <style>
   .edit-tools { display: flex; flex-wrap: wrap; gap: 2px; }
   .edit-tools button { flex: 1 0 auto; inline-size: auto; justify-content: center; padding-inline: 4px; }
+  .masthead:not(.docked) .masthead-actions { min-inline-size: 0; }
+  /* Keep every docked vertical rail button (including Browser and plugin buttons) identically aligned
+     despite the horizontal masthead container query in app.css. */
+  .masthead.docked .masthead-group > :global(button.labelled:has(svg)),
+  .masthead.docked .masthead-group > :global(button.plugin-button) {
+    inline-size: 100%;
+    min-inline-size: 0;
+    max-inline-size: none;
+    padding: 0;
+    justify-content: center;
+    gap: 9px;
+  }
+  .masthead.docked.expanded .masthead-group > :global(button.labelled:has(svg)),
+  .masthead.docked.expanded .masthead-group > :global(button.plugin-button) {
+    padding-inline: 8px;
+    justify-content: flex-start;
+  }
   .plugin-button { flex: 0 1 auto; min-inline-size: 0; max-inline-size: 11rem; padding-inline: 8px; }
   .plugin-button :global(svg) { flex: none; }
   .plugin-button span { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

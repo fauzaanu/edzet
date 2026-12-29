@@ -186,6 +186,7 @@
 <style>
   dialog {
     inline-size: min(620px, calc(100vw - 32px));
+    max-inline-size: calc(100vw - 32px);
     max-block-size: min(760px, calc(100vh - 48px));
     overflow: hidden;
     box-shadow: var(--raise-popover), 0 16px 42px -12px light-dark(rgb(16 24 40 / 15%), rgb(0 0 0 / 32%));
@@ -223,6 +224,7 @@
   .dialog-heading {
     position: relative;
     flex: none;
+    min-inline-size: 0;
     gap: 12px;
     min-block-size: 52px;
     padding-block: 6px;
@@ -249,13 +251,14 @@
 
   .dialog-content {
     flex: 1 1 auto;
+    min-inline-size: 0;
     min-block-size: 0;
     overflow: auto;
     overscroll-behavior: contain;
     padding: 4px 20px 22px;
     gap: 20px;
   }
-  dialog.flush > .dialog-content { display: flex; padding: 0; overflow: hidden; }
+  dialog.flush > .dialog-content { display: flex; min-inline-size: 0; padding: 0; overflow: hidden; }
 
   /* A toolbar placed last in the content (as older callers do) becomes the
      same right-aligned sticky footer as the footer snippet. */
@@ -263,6 +266,7 @@
   .dialog-content > :global(.toolbar:last-child) {
     position: sticky;
     inset-block-end: 0;
+    inset-inline-start: -20px;
     z-index: 1;
     margin-inline: -20px;
   }
@@ -295,6 +299,6 @@
     .dialog-heading { transition: none; }
   }
   @media (max-width: 640px) {
-    dialog.wide, dialog.xl { block-size: calc(100vh - 32px); }
+    dialog.wide, dialog.xl { block-size: calc(100vh - 32px); max-block-size: calc(100vh - 32px); }
   }
 </style>

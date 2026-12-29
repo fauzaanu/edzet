@@ -12,7 +12,7 @@
 
   // macOS can hide native scrollbars while idle. Keep the native scrolling
   // behavior and draw a persistent thumb only when the file list overflows.
-  const overflow = $derived(content > height && height > 0)
+  const overflow = $derived(content > height + 1 && height > 0)
   const track = $derived(Math.max(0, height - 16))
   const thumb = $derived(overflow ? Math.min(track, Math.max(24, track * height / content)) : 0)
   const travel = $derived(track - thumb)
@@ -102,6 +102,7 @@
     position: relative;
     display: flex;
     flex-direction: column;
+    min-inline-size: 0;
     min-block-size: 46px;
     margin: 0 8px 8px;
     border: 1px solid color-mix(in srgb, var(--ink) 11%, transparent);
@@ -110,8 +111,10 @@
     overflow: hidden;
   }
   .viewport {
+    min-inline-size: 0;
     min-block-size: 0;
-    overflow: auto;
+    overflow-x: hidden;
+    overflow-y: auto;
     overscroll-behavior: contain;
     scrollbar-width: none;
     scroll-padding-block: 5px;

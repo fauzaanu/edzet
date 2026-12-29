@@ -287,13 +287,18 @@ func (s *Store) DescendantIDs(ctx context.Context, projectID string, root *strin
 		UNION SELECT f.id FROM project_folders f JOIN subtree parent ON f.parent_id = parent.id
 	) `
 	scanID := func(row scanner) (string, error) { var id string; err := row.Scan(&id); return id, err }
-	folders, err := list(ctx, s.reader(), scanID, subtree+"SELECT id FROM subtree ORDER BY id", projectID, root)
-	if err != nil {
-		return nil, nil, err
-	}
-	documents, err := list(ctx, s.reader(), scanID, subtree+`SELECT d.id FROM documents d JOIN projects p ON p.id = d.project_id
-		WHERE d.project_id = ?1 AND d.deleted_at IS NULL AND p.deleted_at IS NULL
-		AND ((?2 IS NULL AND d.folder_id IS NULL) OR d.folder_id IN (SELECT id FROM subtree))
-		ORDER BY d.id`, projectID, root)
+	var folders, documents []string
+	err := s.readTx(ctx, func(tx *sql.Tx) error {
+		var err error
+		folders, err = list(ctx, tx, scanID, subtree+"SELECT id FROM subtree ORDER BY id", projectID, root)
+		if err != nil {
+			return err
+		}
+		documents, err = list(ctx, tx, scanID, subtree+`SELECT d.id FROM documents d JOIN projects p ON p.id = d.project_id
+			WHERE d.project_id = ?1 AND d.deleted_at IS NULL AND p.deleted_at IS NULL
+			AND ((?2 IS NULL AND d.folder_id IS NULL) OR d.folder_id IN (SELECT id FROM subtree))
+			ORDER BY d.id`, projectID, root)
+		return err
+	})
 	return folders, documents, err
 }

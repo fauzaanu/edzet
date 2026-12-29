@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -110,20 +111,52 @@ type AI struct {
 	// not stored and cannot delegate.
 	chats     *Chats
 	subagents *Subagents
-	// turnMu serializes starting a thread's turn with the decision to wake it.
+	// turnMu serializes schedule transitions. Chat turns use per-thread locks
+	// (threadLocks) so unrelated threads never block each other.
 	turnMu          sync.Mutex
 	scheduleChanged chan struct{}
-	// mu guards the maps below and orders a run's start against its end.
-	mu         sync.Mutex
-	threadRuns map[string]threadRun
-	// active is the live run of each thread, and stopped the threads whose
-	// run the user stopped since their last message.
+	// mu guards the maps below; never hold it across runner.Start or SQLite I/O.
+	mu          sync.Mutex
+	threadLocks map[string]*threadLock
+	threadRuns  map[string]threadRun
+	// active is the live run of each thread, starting marks a turn mid-start,
+	// and stopped the threads whose run the user stopped since their last message.
 	active           map[string]string
+	starting         map[string]bool
 	stopped          map[string]bool
 	steering         map[string]bool
 	steeredRuns      map[string]bool
 	threadChainDepth map[string]int
 	onThreadRunEnded func(threadID, status string)
+}
+
+type threadLock struct {
+	mu   sync.Mutex
+	refs int
+}
+
+func (a *AI) lockThread(threadID string) func() {
+	a.mu.Lock()
+	if a.threadLocks == nil {
+		a.threadLocks = map[string]*threadLock{}
+	}
+	tl := a.threadLocks[threadID]
+	if tl == nil {
+		tl = &threadLock{}
+		a.threadLocks[threadID] = tl
+	}
+	tl.refs++
+	a.mu.Unlock()
+	tl.mu.Lock()
+	return func() {
+		tl.mu.Unlock()
+		a.mu.Lock()
+		tl.refs--
+		if tl.refs == 0 && a.threadLocks[threadID] == tl {
+			delete(a.threadLocks, threadID)
+		}
+		a.mu.Unlock()
+	}
 }
 
 // threadRun is a live chat run of a stored thread.
@@ -146,8 +179,8 @@ const wakeMessage = "Sub-agents you started have finished. Their results are abo
 func (a *AI) SetChats(chats *Chats, subagents *Subagents) {
 	a.chats, a.subagents = chats, subagents
 	a.scheduleChanged = make(chan struct{}, 1)
-	a.threadRuns, a.active, a.stopped, a.steering, a.steeredRuns, a.threadChainDepth =
-		map[string]threadRun{}, map[string]string{}, map[string]bool{}, map[string]bool{}, map[string]bool{}, map[string]int{}
+	a.threadLocks, a.threadRuns, a.active, a.starting, a.stopped, a.steering, a.steeredRuns, a.threadChainDepth =
+		map[string]*threadLock{}, map[string]threadRun{}, map[string]string{}, map[string]bool{}, map[string]bool{}, map[string]bool{}, map[string]bool{}, map[string]int{}
 	if chats != nil {
 		chats.onScheduleCancelled = func(threadID string) {
 			a.mu.Lock()
@@ -229,8 +262,8 @@ func (a *AI) StartChat(ctx context.Context, request ChatRequest) (string, error)
 		return "", invalid("enter a chat message up to 1 MiB")
 	}
 	if request.ThreadID != "" {
-		a.turnMu.Lock()
-		defer a.turnMu.Unlock()
+		unlock := a.lockThread(request.ThreadID)
+		defer unlock()
 		return a.startThreadTurn(ctx, request, "", false, 0)
 	}
 	run, err := a.chatRun(ctx, request)
@@ -253,11 +286,11 @@ func (a *AI) SteerChat(ctx context.Context, request ChatRequest) (string, error)
 	if request.ThreadID == "" {
 		return a.StartChat(ctx, request)
 	}
-	a.turnMu.Lock()
+	unlock := a.lockThread(request.ThreadID)
 	a.mu.Lock()
 	if a.steering[request.ThreadID] {
 		a.mu.Unlock()
-		a.turnMu.Unlock()
+		unlock()
 		return "", invalid("this chat is already steering")
 	}
 	if a.steering != nil {
@@ -274,7 +307,6 @@ func (a *AI) SteerChat(ctx context.Context, request ChatRequest) (string, error)
 		}
 	}
 	a.mu.Unlock()
-	a.turnMu.Unlock()
 	reserved := true
 	defer func() {
 		if reserved {
@@ -284,6 +316,7 @@ func (a *AI) SteerChat(ctx context.Context, request ChatRequest) (string, error)
 		}
 	}()
 	if activeRunID != "" {
+		unlock()
 		_ = a.runner.Cancel(activeRunID)
 		if done != nil {
 			timer := time.NewTimer(10 * time.Second)
@@ -296,9 +329,9 @@ func (a *AI) SteerChat(ctx context.Context, request ChatRequest) (string, error)
 				return "", &model.Error{Code: model.ErrUnavailable, Message: "timed out waiting for the active run to stop"}
 			}
 		}
+		unlock = a.lockThread(request.ThreadID)
 	}
-	a.turnMu.Lock()
-	defer a.turnMu.Unlock()
+	defer unlock()
 	id, err := a.startThreadTurn(ctx, request, "", true, 0)
 	if err == nil {
 		reserved = false
@@ -326,11 +359,25 @@ func (a *AI) startThreadTurn(ctx context.Context, request ChatRequest, origin st
 	// A second send racing a wake or a file switch must not retarget a
 	// running turn, its children or its pending schedule.
 	a.mu.Lock()
-	busy := a.active[thread.ID] != "" || (a.steering[thread.ID] && !forSteer)
+	busy := a.active[thread.ID] != "" || a.starting[thread.ID] || (a.steering[thread.ID] && !forSteer)
+	if !busy {
+		if a.starting == nil {
+			a.starting = map[string]bool{}
+		}
+		a.starting[thread.ID] = true
+	}
 	a.mu.Unlock()
 	if busy {
 		return "", invalid("this chat is already running")
 	}
+	startingReserved := true
+	defer func() {
+		if startingReserved {
+			a.mu.Lock()
+			delete(a.starting, thread.ID)
+			a.mu.Unlock()
+		}
+	}()
 	// The conversation belongs to the project. An explicit project with no
 	// document means the folder itself. Older callers and sub-agent wake-ups
 	// omit the scope and continue with the thread's most recent file.
@@ -380,12 +427,15 @@ func (a *AI) startThreadTurn(ctx context.Context, request ChatRequest, origin st
 			return "", err
 		}
 	}
-	a.mu.Lock()
-	run.DiscardAttachments = request.Remote && len(request.Attachments) > 0
-	id, err := a.runner.Start(run)
-	if err == nil {
-		started := make(chan struct{})
-		defer close(started)
+	started := make(chan struct{})
+	defer close(started)
+	var registered atomic.Bool
+	registerRun := func(id string) {
+		if !registered.CompareAndSwap(false, true) {
+			return
+		}
+		a.mu.Lock()
+		delete(a.starting, thread.ID)
 		if forSteer {
 			delete(a.steering, thread.ID)
 		}
@@ -397,12 +447,18 @@ func (a *AI) startThreadTurn(ctx context.Context, request ChatRequest, origin st
 		}
 		a.threadRuns[id] = threadRun{threadID: thread.ID, model: request.Model, effort: request.Effort, origin: origin, chainDepth: chainDepth, started: started, done: make(chan struct{})}
 		a.active[thread.ID] = id
+		a.mu.Unlock()
 	}
-	a.mu.Unlock()
+	run.DiscardAttachments = request.Remote && len(request.Attachments) > 0
+	run.StartCtx = ctx
+	run.OnStart = registerRun
+	id, err := a.runner.Start(run)
 	if err != nil {
 		// The results stay pending for the next turn.
 		return "", err
 	}
+	registerRun(id)
+	startingReserved = false
 	if len(pending) != 0 {
 		a.subagents.delivered(ctx, pending)
 	}
@@ -488,10 +544,10 @@ func (a *AI) wake(threadID string) {
 	if a.chats == nil || a.subagents == nil {
 		return
 	}
-	a.turnMu.Lock()
-	defer a.turnMu.Unlock()
+	unlock := a.lockThread(threadID)
+	defer unlock()
 	a.mu.Lock()
-	idle := a.active[threadID] == "" && !a.stopped[threadID] && !a.steering[threadID]
+	idle := a.active[threadID] == "" && !a.starting[threadID] && !a.stopped[threadID] && !a.steering[threadID]
 	a.mu.Unlock()
 	if !idle {
 		return
@@ -815,11 +871,10 @@ func (a *AI) RefreshUsage(ctx context.Context) ([]ai.HarnessUsage, error) {
 	return a.runner.RefreshUsage(ctx)
 }
 
-// CancelRun stops a run for the user. A chat the user stopped is not woken by
-// its sub-agents until the user writes to it again.
+// CancelRun stops a run for the user immediately without blocking on any
+// thread turn startup lock. A chat the user stopped is not woken by its
+// sub-agents until the user writes to it again.
 func (a *AI) CancelRun(id string) error {
-	a.turnMu.Lock()
-	defer a.turnMu.Unlock()
 	a.mu.Lock()
 	info, ok := a.threadRuns[id]
 	if ok {

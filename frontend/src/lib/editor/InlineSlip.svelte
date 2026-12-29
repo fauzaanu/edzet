@@ -480,6 +480,10 @@
   }
 
   function fail(title: string, message: string, stale = false) {
+    if (stale && paused) {
+      editor.resumeAfterInline()
+      paused = false
+    }
     review = null
     failure = { title, message, stale }
     mode = 'error'
@@ -538,6 +542,10 @@
     attempt++
     starting = false
     resetRun()
+    if (paused) {
+      editor.resumeAfterInline()
+      paused = false
+    }
     prompting = prompted
     query = prompted ? kept : instruction
     active = 0

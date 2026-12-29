@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
 import { createRequire } from 'node:module';
 
@@ -6,9 +9,18 @@ const require = createRequire(import.meta.url);
 const { WebSocketServer } = require('ws');
 const { ShellBridge } = require('../dist/shellBridge.js');
 const {
+  clampBoundsToContentSize,
+  sanitizeBounds,
+} = require('../dist/browserTabs.js');
+const {
   DEFAULT_KEYCHAIN_SERVICE,
   DEFAULT_OAUTH_SCHEME,
+  DEFAULT_WINDOW_HEIGHT,
+  DEFAULT_WINDOW_WIDTH,
   MACOS_DEFAULT_BROWSER_SETTINGS_URL,
+  MIN_WINDOW_HEIGHT,
+  MIN_WINDOW_WIDTH,
+  WINDOW_STATE_FILENAME,
   buildCoreSpawnEnv,
   classifyIncomingUrl,
   createMainWindowSenderGuard,
@@ -19,7 +31,11 @@ const {
   handleDarwinMicrophonePermission,
   isAudienceWindowUrl,
   isEdzetOrigin,
+  loadWindowState,
+  resolveWindowStatePath,
+  saveWindowStateSync,
   setAsDefaultBrowser,
+  validateWindowBounds,
 } = require('../dist/main.js');
 
 const EDZET_ORIGIN = 'http://127.0.0.1:41234';
@@ -487,4 +503,140 @@ test('ShellBridge carries shell.cdpReady, app.openHttpUrl, and default browser R
     serverSocket?.terminate();
     await new Promise((resolve) => wss.close(() => resolve()));
   }
+});
+
+test('window state defaults to 1280x840, validates against screen.getDisplayMatching, persists cleanly, and disables under headless test', () => {
+  assert.equal(DEFAULT_WINDOW_WIDTH, 1280);
+  assert.equal(DEFAULT_WINDOW_HEIGHT, 840);
+  assert.equal(MIN_WINDOW_WIDTH, 640);
+  assert.equal(MIN_WINDOW_HEIGHT, 480);
+  assert.equal(WINDOW_STATE_FILENAME, 'window-state.json');
+
+  const primaryScreen = {
+    getPrimaryDisplay: () => ({ workArea: { x: 0, y: 25, width: 1728, height: 1080 } }),
+    getDisplayMatching: () => ({ workArea: { x: 0, y: 25, width: 1728, height: 1080 } }),
+  };
+
+  // Missing / corrupt state falls back to 1280x840 non-maximized.
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'edzet-winstate-'));
+  const statePath = resolveWindowStatePath(tmpDir);
+  try {
+    assert.deepEqual(loadWindowState(statePath, primaryScreen, false), {
+      width: 1280,
+      height: 840,
+      maximized: false,
+    });
+
+    // Save & restore valid on-screen bounds + maximized flag.
+    const saved = saveWindowStateSync(
+      statePath,
+      { x: 120, y: 80, width: 1440, height: 900, maximized: true },
+      false,
+    );
+    assert.equal(saved, true);
+    assert.deepEqual(loadWindowState(statePath, primaryScreen, false), {
+      x: 120,
+      y: 80,
+      width: 1440,
+      height: 900,
+      maximized: true,
+    });
+
+    // Headless test mode ignores disk state and refuses to write.
+    assert.deepEqual(loadWindowState(statePath, primaryScreen, true), {
+      width: 1280,
+      height: 840,
+      maximized: false,
+    });
+    const headlessPath = path.join(tmpDir, 'headless-state.json');
+    assert.equal(
+      saveWindowStateSync(headlessPath, { x: 10, y: 30, width: 1200, height: 800, maximized: false }, true),
+      false,
+    );
+    assert.equal(fs.existsSync(headlessPath), false);
+
+    // Off-screen saved bounds (e.g. disconnected external monitor) are centered inside workArea.
+    const recovered = validateWindowBounds(
+      { x: 3200, y: 120, width: 1200, height: 800, maximized: false },
+      primaryScreen,
+    );
+    assert.equal(recovered.x, Math.round((1728 - 1200) / 2));
+    assert.equal(recovered.y, 25 + Math.round((1080 - 800) / 2));
+    assert.equal(recovered.width, 1200);
+    assert.equal(recovered.height, 800);
+
+    // Titlebar buried above menu bar is pulled back into workArea.
+    const pulledBack = validateWindowBounds(
+      { x: 100, y: -50, width: 1000, height: 700, maximized: false },
+      primaryScreen,
+    );
+    assert.equal(pulledBack.y, 25);
+    assert.equal(pulledBack.x, 100);
+
+    // Undersized bounds clamp up to min 640x480; oversized clamp down to display workArea.
+    const clampedMin = validateWindowBounds(
+      { x: 50, y: 50, width: 200, height: 100, maximized: false },
+      primaryScreen,
+    );
+    assert.equal(clampedMin.width, 640);
+    assert.equal(clampedMin.height, 480);
+
+    const smallScreen = {
+      getPrimaryDisplay: () => ({ workArea: { x: 0, y: 25, width: 1024, height: 740 } }),
+      getDisplayMatching: () => ({ workArea: { x: 0, y: 25, width: 1024, height: 740 } }),
+    };
+    const clampedMax = validateWindowBounds(
+      { x: 0, y: 25, width: 1920, height: 1200, maximized: false },
+      smallScreen,
+    );
+    assert.equal(clampedMax.width, 1024);
+    assert.equal(clampedMax.height, 740);
+
+    // Corrupt JSON recovers cleanly to default.
+    fs.writeFileSync(statePath, '{not-valid-json', 'utf8');
+    assert.deepEqual(loadWindowState(statePath, primaryScreen, false), {
+      width: 1280,
+      height: 840,
+      maximized: false,
+    });
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('browserTabs sanitizeBounds snaps sub-pixel edges inward and clampBoundsToContentSize prevents overflow', () => {
+  // Exact integers pass through cleanly.
+  assert.deepEqual(
+    sanitizeBounds({ x: 240, y: 44, width: 800, height: 600, deviceScaleFactor: 2 }),
+    { x: 240, y: 44, width: 800, height: 600, deviceScaleFactor: 2 },
+  );
+
+  // Fractional DOMRect edges snap inward so the native view never bleeds 1px over sidebars/borders.
+  // left=240.6, right=1040.2 (width=799.6) -> x=241, right=1040 -> width=799
+  assert.deepEqual(
+    sanitizeBounds({ x: 240.6, y: 44.4, width: 799.6, height: 600.2 }),
+    { x: 241, y: 45, width: 799, height: 599 },
+  );
+
+  // Tiny floating-point noise snaps cleanly to the integer edge without shrinking 1px.
+  assert.deepEqual(
+    sanitizeBounds({ x: 240.01, y: 43.99, width: 800.01, height: 600.01 }),
+    { x: 240, y: 44, width: 800, height: 600 },
+  );
+
+  // Negative origin (e.g. scrolled overflow container) clips to 0.
+  assert.deepEqual(
+    sanitizeBounds({ x: -50, y: -10, width: 500, height: 400 }),
+    { x: 0, y: 0, width: 450, height: 390 },
+  );
+
+  // Clamping to shrunk BrowserWindow content size prevents native view from bleeding outside the window.
+  assert.deepEqual(
+    clampBoundsToContentSize({ x: 240, y: 44, width: 1200, height: 900 }, 1000, 700),
+    { x: 240, y: 44, width: 760, height: 656 },
+  );
+  assert.deepEqual(
+    clampBoundsToContentSize({ x: 1100, y: 44, width: 400, height: 600 }, 1000, 700),
+    { x: 1000, y: 44, width: 0, height: 600 },
+  );
 });

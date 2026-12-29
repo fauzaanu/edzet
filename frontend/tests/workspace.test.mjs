@@ -826,3 +826,30 @@ test('remote project switch flushes edits, follows the new project, and refreshe
   assert.equal(count('Status'), 1)
   assert.equal(phone.project, 'Vault B')
 })
+
+test('editor.conflict blocks navigation only when there are unsaved local edits', async t => {
+  t.after(async () => {
+    editor.conflict = false
+    editor.inlinePaused = false
+    await editor.open(null)
+  })
+  await studio.selectDocument('a1')
+  assert.equal(editor.draft?.document.id, 'a1')
+  assert.equal(editor.dirty, false)
+
+  // Clean conflict (no unsaved local edits) must not trap file navigation.
+  editor.conflict = true
+  assert.equal(await editor.flush(), true)
+  assert.equal(await editor.open('b1'), true)
+  assert.equal(editor.draft?.document.id, 'b1')
+  assert.equal(editor.conflict, false)
+
+  // Dirty conflict must continue blocking navigation to protect unsaved local edits.
+  editor.editDocument({ body: 'Unsaved local edit' })
+  editor.conflict = true
+  assert.equal(editor.dirty, true)
+  assert.equal(await editor.flush(), false)
+  assert.equal(await editor.open('a1'), false)
+  assert.equal(editor.draft?.document.id, 'b1')
+  assert.equal(editor.conflict, true)
+})

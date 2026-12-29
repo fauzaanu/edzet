@@ -53,7 +53,11 @@ func edzetRecorderOnFrame0(sessionID C.uint64_t, t0HostNs C.int64_t, width C.int
 func edzetRecorderOnWarning(sessionID C.uint64_t, msg *C.char) {
 	if v, ok := sessionCbs.Load(uint64(sessionID)); ok {
 		if cb, ok := v.(CaptureCallbacks); ok && cb.OnWarning != nil {
-			cb.OnWarning(C.GoString(msg))
+			text := C.GoString(msg)
+			// Dispatch off ObjC sampleQueue so warnings (which may emit state and
+			// notify the Electron tray over WebSocket) can never stall or ABBA-deadlock
+			// with edzet_recorder_stop_capture's dispatch_sync(sampleQueue).
+			go cb.OnWarning(text)
 		}
 	}
 }
@@ -62,7 +66,10 @@ func edzetRecorderOnWarning(sessionID C.uint64_t, msg *C.char) {
 func edzetRecorderOnError(sessionID C.uint64_t, msg *C.char) {
 	if v, ok := sessionCbs.Load(uint64(sessionID)); ok {
 		if cb, ok := v.(CaptureCallbacks); ok && cb.OnError != nil {
-			cb.OnError(errors.New(C.GoString(msg)))
+			text := C.GoString(msg)
+			// Dispatch off SCStreamDelegate's callback queue so error cleanup
+			// (which may cancel the session or emit state) never deadlocks.
+			go cb.OnError(errors.New(text))
 		}
 	}
 }

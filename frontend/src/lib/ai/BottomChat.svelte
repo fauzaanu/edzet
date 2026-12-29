@@ -163,7 +163,7 @@
   })
   const scopeLabel = $derived(studio.folder?.name || studio.project?.name || '')
   const placeholder = $derived(scope.projectId ? 'Ask about this project…' : 'Ask a question…')
-  const busy = $derived(!!scopeState?.loading || !!chatThreads.starting[threadId] || !!conversation?.pending || !!conversation?.staging)
+  const busy = $derived((!!scopeState?.loading && !threadId) || !!chatThreads.starting[threadId] || !!conversation?.pending || !!conversation?.staging)
   const ready = $derived(!!conversation && (!!conversation.text.trim() || conversation.files.length > 0 || !!conversation.contexts?.length))
   let voicePicker = $state<ReturnType<typeof VoicePicker>>()
   const voiceBusy = $derived(!!conversation.pending || studio.switching)
@@ -637,9 +637,9 @@
   /** Sends the message, running a plugin chat command first when the message names one. */
   async function send(steer = false) {
     const destination = threadId
-    const activeRun = runId
+    const activeRun = run?.id ?? ''
     const thread = conversation
-    if (!thread || busy || studio.switching) return
+    if (!thread || busy) return
     const command = findCommand(thread.text)
     if (command) {
       thread.pending = true
@@ -703,8 +703,10 @@
     const originalThread = threadId
     const target = scope
     const isBrowserScope = scopeKind === 'browser' && !!target.documentId
-    const stillCurrent = () => key === storageKey && target.documentId === scope.documentId && !studio.switching
-    if (!draft || busy || studio.switching) return
+    // Chat is project-scoped: switching documents within the same project must
+    // never block sending a message (for example telling the agent to stop).
+    const stillCurrent = () => key === storageKey
+    if (!draft || busy) return
     if (!draft.text.trim() && !draft.files.length && !draft.contexts?.length) return
     draft.pending = true
     draft.error = ''
@@ -721,7 +723,7 @@
           await browserStore.flushActiveFileSave()
         }
         if (!stillCurrent()) return
-      } else if (target.documentId && !await editor.flush()) {
+      } else if (target.documentId && editor.dirty && !await editor.flush()) {
         draft.error = editor.error || 'Save the document before starting a chat turn.'
         return
       }
@@ -730,7 +732,7 @@
         if (browserFeature.enabled && browserFeature.workspaceTabOpen && browserStore.activeFile) {
           await browserStore.flushActiveFileSave()
           if (!stillCurrent()) return
-        } else if (editor.draft) {
+        } else if (editor.draft && editor.dirty) {
           await editor.flush()
           if (!stillCurrent()) return
         }
@@ -755,11 +757,16 @@
             ? { skillMode: 'auto', skillNames: null }
             : { skillMode: 'manual', skillNames: Array.isArray(chosen.skills) ? chosen.skills : [] }),
       }
+      const currentLiveId = (() => {
+        const id = chatThreads.runs[stored.id] ?? ''
+        const live = id ? assistant.runs[id] : undefined
+        return live && !live.settled ? id : ''
+      })()
       // A stop or failure while saving the document must never turn Queue into Send.
       if (activeRun && !steer) {
         chatThreads.enqueue(stored.id, item)
-        if (!chatThreads.runs[stored.id]) chatThreads.queuePaused[stored.id] = true
-      } else if (activeRun !== (chatThreads.runs[stored.id] ?? '')) {
+        if (!currentLiveId) chatThreads.queuePaused[stored.id] = true
+      } else if (activeRun !== currentLiveId) {
         draft.error = 'The active turn changed. Try again.'
         return
       } else await chatThreads.sendMessage(stored.id, item, steer)
@@ -803,7 +810,7 @@
     }
     if (event.key !== 'Enter' || event.shiftKey || event.isComposing) return
     event.preventDefault()
-    if (!event.repeat) void send(!!runId && (event.metaKey || event.ctrlKey))
+    if (!event.repeat) void send(!!run && (event.metaKey || event.ctrlKey))
   }
 
   function windowKeydown(event: KeyboardEvent) {
@@ -1052,20 +1059,20 @@
             </button>
           {/if}
           <div class="model-slot" bind:clientWidth={modelWidth} class:tight={modelWidth < 245} class:small={modelWidth < 175} class:compact-model={modelWidth < 100} class:icon-model={modelWidth < 57}>
-            <ModelPicker bind:this={modelPickerRef} running={run?.remote ? thread : undefined} disabled={conversation.pending || !!runId} {onsetup} />
+            <ModelPicker bind:this={modelPickerRef} running={run?.remote ? thread : undefined} disabled={conversation.pending || !!run} {onsetup} />
           </div>
           {#if compactComposer}
             <button class="ghost sm icon options-trigger" type="button" aria-label="Chat options" aria-haspopup="dialog"
-              title={optionsTitle} disabled={conversation.pending || !!runId}
+              title={optionsTitle} disabled={conversation.pending || !!run}
               onpointerenter={() => void chatOptionsModal.load()} onfocus={() => void chatOptionsModal.load()}
               onclick={() => { optionsOpen = true }}>
               <SlidersHorizontal size={15} strokeWidth={1.8} aria-hidden="true" />
             </button>
           {:else}
-            <SkillsManager mode={settings.skillMode} selection={settings.skills} disabled={conversation.pending || !!runId}
+            <SkillsManager mode={settings.skillMode} selection={settings.skills} disabled={conversation.pending || !!run}
               onchange={next => setSkills(next)} onmodechange={next => setSkillMode(next)} />
             {#if scope.projectId}
-              <SubagentToggle enabled={settings.subagentsEnabled} disabled={conversation.pending || !!runId} onchange={setSubagents} />
+              <SubagentToggle enabled={settings.subagentsEnabled} disabled={conversation.pending || !!run} onchange={setSubagents} />
             {/if}
           {/if}
         </div>
@@ -1089,18 +1096,18 @@
               <VoicePicker bind:this={voicePicker} />
             </div>
           {/if}
-          {#if runId && ready}
+          {#if run && ready}
             <button type="submit" class="send ready" title="Queue message (Enter)" aria-label="Queue message"
-              onpointerdown={event => event.preventDefault()} disabled={busy || studio.switching}><ListPlus size={17} /></button>
+              onpointerdown={event => event.preventDefault()} disabled={busy}><ListPlus size={17} /></button>
             <button type="button" class="send" title="Steer now — interrupt and send (Cmd/Ctrl+Enter)" aria-label="Steer now"
-              onpointerdown={event => event.preventDefault()} disabled={busy || studio.switching || run?.stopRequested} onclick={() => void send(true)}><Zap size={15} /></button>
+              onpointerdown={event => event.preventDefault()} disabled={busy || run.stopRequested} onclick={() => void send(true)}><Zap size={15} /></button>
           {/if}
           {#if run}
             <button class="send stop" type="button" aria-label="Stop" title="Stop response" disabled={run.stopRequested || chatThreads.starting[threadId]}
               onpointerdown={event => event.preventDefault()} onclick={() => void assistant.stop(run.id)}><Square size={12} fill="currentColor" aria-hidden="true" /></button>
-          {:else if !runId}
+          {:else}
             <button class="send" class:ready type="submit" aria-label="Send" title="Send (Enter)"
-              onpointerdown={event => event.preventDefault()} disabled={busy || studio.switching || !ready}>
+              onpointerdown={event => event.preventDefault()} disabled={busy || !ready}>
               <ArrowUp size={17} strokeWidth={2.4} aria-hidden="true" />
             </button>
           {/if}
@@ -1125,7 +1132,7 @@
     selection={settings.skills}
     subagentsEnabled={settings.subagentsEnabled}
     showSubagents={!!scope.projectId}
-    disabled={conversation?.pending || !!runId}
+    disabled={conversation?.pending || !!run}
     onskillschange={setSkills}
     onskillmodechange={setSkillMode}
     onsubagentschange={setSubagents}
@@ -1216,6 +1223,7 @@
     block-size: 100%;
     min-block-size: 0;
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     grid-template-rows: var(--h-workspace-header) minmax(0, 1fr) auto;
     padding-block-end: 12px;
     background: var(--chrome);
@@ -1227,7 +1235,7 @@
   .chat-view { display: contents; }
   .chat-view[hidden] { display: none; }
   /* A right-side panel fills the sidebar under the same 44px header. */
-  .panel-view { grid-row: 1 / -1; display: grid; grid-template-rows: var(--h-workspace-header) minmax(0, 1fr); min-block-size: 0; margin-block-end: -12px; }
+  .panel-view { grid-row: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: var(--h-workspace-header) minmax(0, 1fr); min-block-size: 0; min-inline-size: 0; margin-block-end: -12px; }
   .panel-view .heading :global(svg) { flex: none; color: var(--muted); }
   .panel-body.projects { display: flex; flex-direction: column; padding: 0; }
   .panel-body { min-block-size: 0; overflow: auto; padding: 10px 12px; }
@@ -1325,6 +1333,7 @@
     min-block-size: 100%;
     padding-block: 16px 24px;
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     align-content: start;
     gap: 20px;
   }
@@ -1333,7 +1342,9 @@
   .message.user { display: flex; flex-direction: column; align-items: flex-end; }
   .bubble {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 6px;
+    min-inline-size: 0;
     max-inline-size: 80%;
     padding: 8px 14px;
     border-radius: 14px;
@@ -1345,7 +1356,7 @@
   .user-text { margin: 0; white-space: pre-wrap; font-size: 14.5px; line-height: 1.55; }
   .user-text:dir(rtl) { font-family: var(--writing-font); }
   .message.assistant { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
-  .identity { gap: 8px; min-block-size: 20px; color: var(--muted); font-size: var(--fs-12); }
+  .identity { gap: 8px; min-block-size: 20px; min-inline-size: 0; color: var(--muted); font-size: var(--fs-12); }
   .avatar {
     display: inline-grid;
     place-items: center;
@@ -1354,7 +1365,7 @@
     block-size: 20px;
     color: var(--muted);
   }
-  .model { font-weight: 600; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .model { min-inline-size: 0; flex: 0 1 auto; font-weight: 600; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .woke { flex: none; color: var(--quiet); }
   .woke::before { content: '·'; margin-inline-end: 8px; }
   .earlier { justify-self: center; color: var(--muted); }
@@ -1362,6 +1373,7 @@
   time::before { content: '·'; margin-inline-end: 8px; color: var(--quiet); }
 
   /* Assistant reply typography: 14.5px / 1.6 editorial body. */
+  .reply { min-inline-size: 0; }
   .reply :global(.markdown-content) { font-size: 14.5px; line-height: 1.6; color: var(--ink); }
   .reply :global(.markdown-content > :first-child) { margin-block-start: 0; }
   .reply :global(.markdown-content > :last-child) { margin-block-end: 0; }
@@ -1523,7 +1535,7 @@
   }
   .send {
     flex: none;
-    align-self: flex-end;
+    align-self: center;
     inline-size: 32px;
     block-size: 32px;
     min-block-size: 0;

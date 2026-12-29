@@ -591,3 +591,265 @@ func TestManagerLifecycleMarkerRebasingAndExportCancel(t *testing.T) {
 		t.Fatalf("timed out waiting for cancelled export event (last=%q)", lastExportStatus)
 	}
 }
+
+type stressSession struct {
+	mu       sync.Mutex
+	onStop   func() (CaptureStopResult, error)
+	canceled bool
+	cancelCh chan struct{}
+}
+
+func (s *stressSession) Pause() error  { return nil }
+func (s *stressSession) Resume() error { return nil }
+func (s *stressSession) Stop() (CaptureStopResult, error) {
+	if s.onStop != nil {
+		return s.onStop()
+	}
+	return CaptureStopResult{DurationMediaMs: 1200, Width: 1920, Height: 1080, ScaleFactor: 2.0}, nil
+}
+func (s *stressSession) Cancel() error {
+	s.mu.Lock()
+	already := s.canceled
+	s.canceled = true
+	ch := s.cancelCh
+	s.mu.Unlock()
+	if !already && ch != nil {
+		close(ch)
+	}
+	return nil
+}
+
+type stressEngine struct {
+	mu           sync.Mutex
+	startCapture func(ctx context.Context, cfg CaptureConfig, cb CaptureCallbacks) (CaptureSession, error)
+}
+
+func (e *stressEngine) Capabilities() Capabilities {
+	return Capabilities{Supported: true, Platform: "test", SupportsDesktopAudio: true, SupportsMicrophone: true}
+}
+func (e *stressEngine) CheckPermissions(context.Context) (PermissionStatus, error) {
+	return PermissionStatus{Granted: true, ScreenRecording: "granted", Microphone: "granted"}, nil
+}
+func (e *stressEngine) OpenScreenRecordingSettings() error { return nil }
+func (e *stressEngine) SetWindowProvider(func() uintptr)   {}
+func (e *stressEngine) StartCapture(ctx context.Context, cfg CaptureConfig, cb CaptureCallbacks) (CaptureSession, error) {
+	return e.startCapture(ctx, cfg, cb)
+}
+func (e *stressEngine) ExportTake(context.Context, EngineExportRequest, func(float64)) (EngineExportResult, error) {
+	return EngineExportResult{}, nil
+}
+
+func TestManagerStopRecordingUnderHeavyConcurrentMarkersAndLateError(t *testing.T) {
+	var capturedCB CaptureCallbacks
+	eng := &stressEngine{}
+	eng.startCapture = func(_ context.Context, cfg CaptureConfig, cb CaptureCallbacks) (CaptureSession, error) {
+		capturedCB = cb
+		_ = os.WriteFile(cfg.OutputMovPath, []byte("fake-mov-data"), 0o600)
+		return &stressSession{
+			onStop: func() (CaptureStopResult, error) {
+				// Simulate a late SCStream error & warning racing while Stop() is finalizing.
+				if capturedCB.OnWarning != nil {
+					capturedCB.OnWarning("late audio warning")
+				}
+				if capturedCB.OnError != nil {
+					capturedCB.OnError(io.ErrUnexpectedEOF)
+				}
+				time.Sleep(40 * time.Millisecond)
+				return CaptureStopResult{
+					DurationMediaMs: 2500,
+					Width:           1920,
+					Height:          1080,
+					ScaleFactor:     2.0,
+					T0HostNs:        HostClockNowNs() - int64(2500*time.Millisecond),
+					RawBytes:        13,
+				}, nil
+			},
+		}, nil
+	}
+
+	var sawFinalizing sync.WaitGroup
+	sawFinalizing.Add(1)
+	var finalizeOnce sync.Once
+	var recordingDuringFinalize bool
+	var mgr *Manager
+	mgr = NewManager(t.TempDir(), eng, func(name string, payload any) {
+		if name == EventState {
+			if st, ok := payload.(RecorderState); ok && st.State == StateFinalizing {
+				finalizeOnce.Do(func() {
+					recordingDuringFinalize = mgr.IsRecording()
+					sawFinalizing.Done()
+				})
+			}
+		}
+	})
+	defer mgr.Close()
+
+	summary, err := mgr.StartRecording(context.Background(), StartOptions{Title: "Agent Storm", FPS: 60})
+	if err != nil {
+		t.Fatalf("StartRecording: %v", err)
+	}
+	capturedCB.OnFrame0(HostClockNowNs()-int64(time.Second), 1920, 1080, 2.0)
+
+	// Hammer RecordGoMarker, IngestMarkers, and State concurrently like active AI agents.
+	stopLoad := make(chan struct{})
+	var loadWG sync.WaitGroup
+	for g := range 10 {
+		loadWG.Add(1)
+		go func(id int) {
+			defer loadWG.Done()
+			for i := 0; ; i++ {
+				select {
+				case <-stopLoad:
+					return
+				default:
+				}
+				mgr.RecordGoMarker(MarkerInput{
+					Src:   "go",
+					Type:  "tool_start",
+					Zone:  "workspace",
+					RunID: "run_agent",
+					Tool:  "edit_document",
+				})
+				if i%3 == 0 {
+					_ = mgr.IngestMarkers(summary.TakeID, []MarkerInput{
+						{Src: "fe", Type: "click", Zone: "chat"},
+					})
+				}
+				_ = mgr.State()
+			}
+		}(g)
+	}
+
+	time.Sleep(20 * time.Millisecond)
+
+	stopDone := make(chan struct{})
+	var detail TakeDetail
+	var stopErr error
+	go func() {
+		detail, stopErr = mgr.StopRecording()
+		close(stopDone)
+	}()
+
+	select {
+	case <-stopDone:
+	case <-time.After(5 * time.Second):
+		close(stopLoad)
+		t.Fatal("StopRecording deadlocked or hung under concurrent marker load")
+	}
+	close(stopLoad)
+	loadWG.Wait()
+	sawFinalizing.Wait()
+
+	if stopErr != nil {
+		t.Fatalf("StopRecording failed under concurrent load + late error: %v", stopErr)
+	}
+	if recordingDuringFinalize {
+		t.Fatal("expected IsRecording() == false immediately upon entering StateFinalizing")
+	}
+	if mgr.IsRecording() {
+		t.Fatal("expected IsRecording() == false after stop")
+	}
+	if st := mgr.State(); st.State != StateIdle {
+		t.Fatalf("expected StateIdle after stop, got %+v", st)
+	}
+	if detail.Meta.TakeID != summary.TakeID || detail.Meta.Status != TakeStatusReady {
+		t.Fatalf("unexpected finalized take: %+v", detail.Meta)
+	}
+	if len(detail.Markers) == 0 {
+		t.Fatal("expected concurrent markers to be persisted cleanly")
+	}
+}
+
+func TestManagerStopErrorAndOnErrorRecovery(t *testing.T) {
+	// 1. sess.Stop() returns an error (e.g. AVAssetWriter failed): manager must return to idle with warning.
+	eng1 := &stressEngine{
+		startCapture: func(_ context.Context, _ CaptureConfig, _ CaptureCallbacks) (CaptureSession, error) {
+			return &stressSession{
+				onStop: func() (CaptureStopResult, error) {
+					return CaptureStopResult{}, io.ErrClosedPipe
+				},
+			}, nil
+		},
+	}
+	mgr1 := NewManager(t.TempDir(), eng1, nil)
+	defer mgr1.Close()
+
+	summary1, err := mgr1.StartRecording(context.Background(), StartOptions{Title: "Writer Fail"})
+	if err != nil {
+		t.Fatalf("StartRecording: %v", err)
+	}
+	if _, err := mgr1.StopRecording(); err == nil {
+		t.Fatal("expected StopRecording error when native stop fails")
+	}
+	if mgr1.IsRecording() {
+		t.Fatal("expected IsRecording == false after failed stop")
+	}
+	st := mgr1.State()
+	if st.State != StateIdle || !strings.Contains(st.Warning, io.ErrClosedPipe.Error()) {
+		t.Fatalf("expected idle state with error warning after failed stop, got %+v", st)
+	}
+	if meta, err := mgr1.store.LoadMeta(summary1.TakeID); err != nil || meta.Status != TakeStatusError {
+		t.Fatalf("expected TakeStatusError persisted, got (%+v, %v)", meta, err)
+	}
+
+	// 2. Async OnError while recording must cancel the leaked session and reset to idle.
+	cancelCh := make(chan struct{})
+	var cb2 CaptureCallbacks
+	eng2 := &stressEngine{
+		startCapture: func(_ context.Context, _ CaptureConfig, cb CaptureCallbacks) (CaptureSession, error) {
+			cb2 = cb
+			return &stressSession{cancelCh: cancelCh}, nil
+		},
+	}
+	mgr2 := NewManager(t.TempDir(), eng2, nil)
+	defer mgr2.Close()
+
+	if _, err := mgr2.StartRecording(context.Background(), StartOptions{Title: "Stream Died"}); err != nil {
+		t.Fatalf("StartRecording: %v", err)
+	}
+	cb2.OnError(io.ErrUnexpectedEOF)
+	select {
+	case <-cancelCh:
+	case <-time.After(2 * time.Second):
+		t.Fatal("expected OnError to cancel underlying capture session")
+	}
+	if st := mgr2.State(); st.State != StateIdle || st.Warning == "" {
+		t.Fatalf("expected idle state with warning after OnError, got %+v", st)
+	}
+
+	// 3. CancelRecording while StartCapture is still running must cancel the returned session.
+	startEntered := make(chan struct{})
+	releaseStart := make(chan struct{})
+	lateCancelCh := make(chan struct{})
+	eng3 := &stressEngine{
+		startCapture: func(_ context.Context, _ CaptureConfig, _ CaptureCallbacks) (CaptureSession, error) {
+			close(startEntered)
+			<-releaseStart
+			return &stressSession{cancelCh: lateCancelCh}, nil
+		},
+	}
+	mgr3 := NewManager(t.TempDir(), eng3, nil)
+	defer mgr3.Close()
+
+	startErrCh := make(chan error, 1)
+	go func() {
+		_, err := mgr3.StartRecording(context.Background(), StartOptions{Title: "Cancel During Start"})
+		startErrCh <- err
+	}()
+	<-startEntered
+	if err := mgr3.CancelRecording(); err != nil {
+		t.Fatalf("CancelRecording: %v", err)
+	}
+	close(releaseStart)
+	if err := <-startErrCh; err == nil {
+		t.Fatal("expected StartRecording to fail after concurrent CancelRecording")
+	}
+	select {
+	case <-lateCancelCh:
+	case <-time.After(2 * time.Second):
+		t.Fatal("expected StartRecording to cancel late session after CancelRecording")
+	}
+	if st := mgr3.State(); st.State != StateIdle {
+		t.Fatalf("expected StateIdle, got %+v", st)
+	}
+}

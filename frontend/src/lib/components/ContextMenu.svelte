@@ -44,6 +44,7 @@
   let subCloseTimer: ReturnType<typeof setTimeout> | null = null
 
   const isSub = (entry: MenuItem): entry is SubmenuAction => entry !== 'divider' && 'submenu' in entry
+  const hasIcons = (entries: MenuItem[]) => entries.some(entry => entry !== 'divider' && !!entry.icon)
   const rows = (root: HTMLElement | undefined) =>
     [...(root?.querySelectorAll<HTMLButtonElement>(':scope > button:not(:disabled)') ?? [])]
 
@@ -132,7 +133,10 @@
 
     let active = true
     showPopoverSafe(panel)
-    try {
+    const position = () => {
+      // Measure from (0, 0) so a prior edge coordinate never shrink-wraps fit-content width.
+      panel.style.left = '0px'
+      panel.style.top = '0px'
       const { width, height } = panel.getBoundingClientRect()
       const viewportWidth = document.documentElement.clientWidth
       const viewportHeight = document.documentElement.clientHeight
@@ -153,16 +157,24 @@
       if (y + height > viewportHeight - EDGE) y = menu.y - OFFSET - height
       left = Math.max(EDGE, Math.min(x, viewportWidth - width - EDGE))
       top = Math.max(EDGE, Math.min(y, viewportHeight - height - EDGE))
+      panel.style.left = left + 'px'
+      panel.style.top = top + 'px'
+    }
+    try {
+      position()
     } catch {
       left = Math.max(EDGE, menu.x)
       top = Math.max(EDGE, menu.y)
     }
+    const observer = new ResizeObserver(() => { try { position() } catch { /* ignore */ } })
+    observer.observe(panel)
     void tick().then(() => {
       if (active && contextMenu.current === menu) rows(panel)[0]?.focus({ preventScroll: true })
     })
 
     return () => {
       active = false
+      observer.disconnect()
       clearSubTimers()
       document.removeEventListener('pointerdown', outside, true)
       document.removeEventListener('focusin', outside, true)
@@ -184,6 +196,8 @@
     showPopoverSafe(sub)
     const position = () => {
       const menuPadding = 5
+      sub.style.left = '0px'
+      sub.style.top = '0px'
       const parent = panel.getBoundingClientRect()
       const row = panel.querySelector<HTMLElement>(`:scope > button[data-index="${index}"]`)
       const rowRect = row?.getBoundingClientRect() ?? parent
@@ -206,6 +220,8 @@
       subLeft = Math.max(EDGE, Math.min(rawX, viewportWidth - subRect.width - EDGE))
       const rawY = rowRect.top - menuPadding
       subTop = Math.max(EDGE, Math.min(rawY, viewportHeight - subRect.height - EDGE))
+      sub.style.left = subLeft + 'px'
+      sub.style.top = subTop + 'px'
     }
     try { position() } catch { /* keep mounted submenu safe */ }
     const observer = new ResizeObserver(() => { try { position() } catch { /* ignore */ } })
@@ -333,9 +349,9 @@
   }
 </script>
 
-{#snippet item(entry: MenuAction, index: number, sub: boolean)}
+{#snippet item(entry: MenuAction, index: number, sub: boolean, showIconColumn: boolean)}
   {@const nested = !sub && isSub(entry)}
-  <button type="button" role="menuitem" class:danger={entry.danger} disabled={entry.disabled}
+  <button type="button" role="menuitem" class:danger={entry.danger} class:no-icon={!showIconColumn} disabled={entry.disabled}
     data-index={sub ? undefined : index} data-submenu={nested ? '' : undefined}
     aria-haspopup={nested ? 'menu' : undefined} aria-expanded={nested ? openSub === index : undefined}
     class:open={nested && openSub === index}
@@ -350,7 +366,9 @@
     }}
     onpointerleave={() => { if (nested && openSub === index) scheduleSubClose() }}
     onclick={event => { if (nested) void showSub(index, true); else choose(entry, event) }}>
-    <span class="menu-icon" aria-hidden="true">{#if entry.icon}<entry.icon size={15} strokeWidth={1.75} />{/if}</span>
+    {#if showIconColumn}
+      <span class="menu-icon" aria-hidden="true">{#if entry.icon}<entry.icon size={15} strokeWidth={1.75} />{/if}</span>
+    {/if}
     <span class="menu-label" dir="auto">{entry.label}</span>
     {#if nested}
       <ChevronRight class="menu-chevron" size={14} strokeWidth={1.75} aria-hidden="true" />
@@ -362,14 +380,16 @@
 
 {#if contextMenu.current}
   {@const entries = contextMenu.current.entries as MenuItem[]}
+  {@const mainIcons = hasIcons(entries)}
   <div class="context-menu" bind:this={surface} popover="manual" role="menu" tabindex="-1" aria-label="Context menu"
     style:left={left + 'px'} style:top={top + 'px'} oncontextmenu={event => event.preventDefault()}>
     {#each entries as entry, index (index)}
       {#if entry === 'divider'}
         <hr />
       {:else}
-        {@render item(entry, index, false)}
+        {@render item(entry, index, false, mainIcons)}
         {#if isSub(entry) && openSub === index}
+          {@const subIcons = hasIcons(entry.submenu)}
           <div class="submenu" class:flip={subFlip} bind:this={subSurface} popover="manual" role="menu" tabindex="-1" aria-label={entry.label}
             style:left={subLeft + 'px'} style:top={subTop + 'px'}
             onpointerenter={clearSubTimers}
@@ -383,7 +403,7 @@
               }
             }}>
             {#each entry.submenu as child, childIndex (childIndex)}
-              {#if child === 'divider'}<hr />{:else}{@render item(child, childIndex, true)}{/if}
+              {#if child === 'divider'}<hr />{:else}{@render item(child, childIndex, true, subIcons)}{/if}
             {/each}
           </div>
         {/if}
@@ -398,6 +418,7 @@
     max-inline-size: min(20rem, calc(100vw - 24px));
     max-block-size: calc(100vh - 24px);
     overflow-y: auto;
+    overflow-x: hidden;
     overscroll-behavior: contain;
     --menu-padding: 5px;
     padding: var(--menu-padding);
@@ -434,6 +455,10 @@
     text-align: start;
     justify-content: stretch;
   }
+  button.no-icon {
+    grid-template-columns: minmax(0, 1fr) auto;
+    padding-inline: 10px 8px;
+  }
   button:is(:hover, :focus-visible, .open):not(:disabled) {
     outline: none;
     background: var(--hover);
@@ -444,7 +469,7 @@
   button.danger:enabled { color: var(--danger); }
   button.danger:is(:hover, :focus-visible):not(:disabled) { background: var(--danger-tint); }
   button:is(.danger, .open, :focus-visible, :disabled) .menu-icon { color: inherit; }
-  .menu-icon { display: inline-flex; color: var(--muted); }
+  .menu-icon { display: inline-flex; align-items: center; justify-content: center; color: var(--muted); }
   .menu-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   button :global(.menu-chevron) { color: var(--quiet); margin-inline-end: -2px; }
   kbd {

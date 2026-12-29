@@ -23,6 +23,23 @@ function readPreferences(): Preferences {
 }
 
 const idle: RecorderState = { state: 'idle', elapsedMs: 0, desktopAudio: false, microphone: false }
+const telemetryDrainTimeoutMs = 400
+const finalizingPollMs = 1500
+
+function waitBounded(promise: Promise<unknown>, timeoutMs: number): Promise<void> {
+  return new Promise(resolve => {
+    let settled = false
+    const finish = () => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      resolve()
+    }
+    const timer = setTimeout(finish, timeoutMs)
+    ;(timer as { unref?: () => void })?.unref?.()
+    void promise.then(finish, finish)
+  })
+}
 
 class RecorderStore {
   capabilities = $state<Capabilities | null>(null)
@@ -34,12 +51,14 @@ class RecorderStore {
   preferences = $state(readPreferences())
   error = $state('')
   starting = $state(false)
+  stopping = $state(false)
   controlling = $state(false)
   stateError = $state('')
   get voiceMicActive() { return voice.active }
   stateReady = $state(false)
   elapsedDisplayMs = $state(0)
-  private elapsedTimer?: number
+  private elapsedTimer?: ReturnType<typeof setInterval>
+  private finalizingTimer?: ReturnType<typeof setInterval>
   private revision = 0
   private session = 0
   private syncing?: Promise<void>
@@ -87,10 +106,14 @@ class RecorderStore {
     for (const unsubscribe of this.subscriptions.splice(0)) unsubscribe()
     this.session++
     this.syncing = undefined
+    clearInterval(this.elapsedTimer)
+    this.elapsedTimer = undefined
+    clearInterval(this.finalizingTimer)
+    this.finalizingTimer = undefined
     this.transition(idle)
     this.draining = Promise.resolve()
     this.pending = 0
-    this.controlling = this.starting = false
+    this.controlling = this.starting = this.stopping = false
     this.error = this.stateError = ''
     this.drafts.clear()
     this.saves = Promise.resolve(true)
@@ -130,24 +153,49 @@ class RecorderStore {
     const changed = this.state.takeId !== next.takeId || this.state.state !== next.state
     if (changed || next.elapsedMs > this.elapsedDisplayMs) {
       clearInterval(this.elapsedTimer)
+      this.elapsedTimer = undefined
       this.elapsedDisplayMs = next.elapsedMs
       if (next.state === 'recording') {
         const syncedAt = performance.now()
         const session = this.session
-        this.elapsedTimer = window.setInterval(() => {
+        this.elapsedTimer = setInterval(() => {
           if (session === this.session) this.elapsedDisplayMs = next.elapsedMs + performance.now() - syncedAt
         }, 1000)
+        ;(this.elapsedTimer as { unref?: () => void })?.unref?.()
       }
     }
     this.state = next
-    if (!changed) return
+    if (next.state === 'finalizing') {
+      // Fallback poll in case a WebSocket recorder:state=idle event is dropped
+      // under heavy AI agent event traffic (EventHub drops frames on full buffer).
+      if (!this.finalizingTimer && this.subscriptions.length) {
+        const session = this.session
+        this.finalizingTimer = setInterval(() => {
+          if (session === this.session && this.state.state === 'finalizing') {
+            void this.syncState()
+          }
+        }, finalizingPollMs)
+        ;(this.finalizingTimer as { unref?: () => void })?.unref?.()
+      }
+    } else if (this.finalizingTimer) {
+      clearInterval(this.finalizingTimer)
+      this.finalizingTimer = undefined
+    }
+    if (!changed) {
+      if (next.state === 'recording' && next.takeId && !this.stopTelemetry && !this.stopping) {
+        this.stopTelemetry = startTelemetry(next.takeId, rpc.SyncClock, rpc.IngestMarkers)
+      }
+      return
+    }
     if (next.state === 'idle' && this.subscriptions.length) void this.loadTakes()
     if (this.stopTelemetry) {
-      const stopped = this.stopTelemetry(next.state === 'finalizing' ? this.mediaStartMs : undefined)
-      this.draining = Promise.all([this.draining, stopped]).then(() => {})
+      const stop = this.stopTelemetry
+      this.stopTelemetry = undefined
+      const stopped = stop(next.state === 'finalizing' ? this.mediaStartMs : undefined)
+      this.draining = Promise.all([this.draining, stopped]).then(() => {}, () => {})
     }
     this.mediaStartMs = next.elapsedMs
-    this.stopTelemetry = next.state === 'recording' && next.takeId
+    this.stopTelemetry = next.state === 'recording' && next.takeId && !this.stopping
       ? startTelemetry(next.takeId, rpc.SyncClock, rpc.IngestMarkers) : undefined
   }
 
@@ -237,21 +285,27 @@ class RecorderStore {
   stopRecording() {
     return this.control(async current => {
       const before = this.state
-      await Promise.all([this.draining, this.stopTelemetry?.()])
-      if (!current()) return
+      const stopTelemetry = this.stopTelemetry
       this.stopTelemetry = undefined
+      this.stopping = true
       try {
+        // Immediately detach listeners and bound the telemetry drain wait so
+        // slow or backed-up IngestMarkers calls under heavy AI agent activity
+        // can never hang or block StopRecording.
+        const drain = Promise.all([this.draining, stopTelemetry?.()])
+        this.draining = drain.then(() => {}, () => {})
+        await waitBounded(drain, telemetryDrainTimeoutMs)
+        if (!current()) return
         const take = await rpc.StopRecording()
         if (!current()) return
-        if (this.state.takeId === before.takeId) this.transition(idle)
+        if (this.state.takeId === before.takeId || this.state.state === 'finalizing') {
+          this.transition(idle)
+        }
         this.selection++
         this.activeTake = take
         return take
-      } catch (cause) {
-        if (current() && !this.stopTelemetry && this.state.state === 'recording' && this.state.takeId) {
-          this.stopTelemetry = startTelemetry(this.state.takeId, rpc.SyncClock, rpc.IngestMarkers)
-        }
-        throw cause
+      } finally {
+        if (current()) this.stopping = false
       }
     })
   }

@@ -118,17 +118,21 @@ func (r *Runner) stageAttachment(name string, source io.Reader) (ChatAttachment,
 	}
 
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	if r.root.Err() != nil {
+		r.mu.Unlock()
 		return ChatAttachment{}, errors.New("AI service unavailable")
 	}
 	if r.attachmentDir == "" {
 		r.attachmentDir, err = os.MkdirTemp(r.dir, ".chat-attachments-")
 		if err != nil {
+			r.mu.Unlock()
 			return ChatAttachment{}, errors.New("could not prepare chat attachments")
 		}
 	}
-	path := filepath.Join(r.attachmentDir, uuid.NewString()+strings.ToLower(filepath.Ext(name)))
+	attachDir := r.attachmentDir
+	r.mu.Unlock()
+
+	path := filepath.Join(attachDir, uuid.NewString()+strings.ToLower(filepath.Ext(name)))
 	if err := os.WriteFile(path, data, 0600); err != nil {
 		_ = os.Remove(path)
 		return ChatAttachment{}, errors.New("could not stage the chat attachment")
@@ -139,7 +143,14 @@ func (r *Runner) stageAttachment(name string, source io.Reader) (ChatAttachment,
 		return ChatAttachment{}, errors.New("could not verify the chat attachment")
 	}
 	pointer := ChatAttachment{Path: path, Name: name, Kind: kind}
+	r.mu.Lock()
+	if r.root.Err() != nil {
+		r.mu.Unlock()
+		_ = os.Remove(path)
+		return ChatAttachment{}, errors.New("AI service unavailable")
+	}
 	r.attachments[path] = AttachedFile{ChatAttachment: pointer, info: info}
+	r.mu.Unlock()
 	return pointer, nil
 }
 

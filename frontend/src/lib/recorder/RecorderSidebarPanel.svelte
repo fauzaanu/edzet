@@ -25,7 +25,9 @@
 
   function refresh() {
     void store.syncState()
-    void store.refreshPermissions()
+    if (store.state.state === 'idle') {
+      void store.refreshPermissions()
+    }
   }
   onMount(refresh)
 </script>
@@ -59,7 +61,7 @@
     </div>
     <button class="danger solid lg" disabled={store.controlling}
       onclick={async () => { if (await store.stopRecording()) onopenstudio() }}>
-      <Square size={13} fill="currentColor"/>Stop Recording
+      <Square size={13} fill="currentColor"/>{store.stopping ? 'Stopping…' : 'Stop Recording'}
     </button>
     <div class="actions">
       <button disabled={store.controlling} onclick={() => paused ? store.resumeRecording() : store.pauseRecording()}>
@@ -79,7 +81,11 @@
       <button class="ghost sm" bind:this={cancelButton} title="Discard this recording" disabled={store.controlling} onclick={() => confirmDiscard(true)}>Cancel</button>
     {/if}
   {:else if capture.state === 'finalizing'}
-    <p role="status">Saving recording…</p>
+    <div class="status">
+      <div class="row">
+        <strong role="status">Saving recording…</strong>
+      </div>
+    </div>
   {:else if !caps || !store.stateReady}
     {#if !store.stateError}<p role="status">Checking recording support…</p>{/if}
   {:else if !caps.supported}
@@ -100,7 +106,7 @@
         {/if}
       </div>
     {/if}
-    <div class="row">
+    <div class="row toggle-row">
       <span><Monitor size={15}/>Desktop / App Audio</span>
       <button class="switch" role="switch" title="Record desktop or Edzet audio" aria-label="Desktop / App Audio"
         aria-checked={prefs.desktopAudio && caps.supportsDesktopAudio} disabled={!caps.supportsDesktopAudio}
@@ -116,7 +122,7 @@
         {/each}
       </div>
     {/if}
-    <div class="row">
+    <div class="row toggle-row">
       <span><Mic size={15}/>Microphone</span>
       <button class="switch" role="switch" title="Record microphone audio" aria-label="Microphone"
         aria-checked={prefs.microphone && caps.supportsMicrophone} disabled={!caps.supportsMicrophone}
@@ -164,10 +170,14 @@
 <style>
   .recorder { padding: 10px 8px; font-size: var(--fs-13); display: flex; flex-direction: column; gap: 12px; min-width: 0; }
   .recorder > * { flex: none; }
+  .recorder > button.lg { width: 100%; min-width: 0; padding-inline: 10px; }
   .row, span, .actions, .badges { display: flex; align-items: center; gap: 6px; }
-  .row { justify-content: space-between; flex-wrap: wrap; }
+  .row { justify-content: space-between; flex-wrap: wrap; min-width: 0; }
+  .row.toggle-row { flex-wrap: nowrap; gap: 8px; }
+  .row.toggle-row > span { min-width: 0; flex: 1; }
+  .row.toggle-row > button.switch { flex: none; }
   .actions { flex-wrap: wrap; }
-  .actions button, .segments button { flex: 1; font-size: var(--fs-12); padding-inline: 6px; }
+  .actions button, .segments button { flex: 1; min-width: 0; font-size: var(--fs-12); padding-inline: 6px; }
   .permission, .segments, .status { background: var(--pill); border-radius: var(--r-control); }
   .permission, .status { padding: 12px; }
   .permission strong { display: block; margin-bottom: 4px; color: var(--ink); font-size: var(--fs-12); }
@@ -177,17 +187,17 @@
   .segments { display: flex; padding: 2px; gap: 2px; }
   .segments button { color: var(--muted); }
   .segments button[aria-pressed="true"] { color: var(--ink); background: var(--elevated); box-shadow: 0 1px 3px #0002; }
-  kbd { font: inherit; opacity: .85; }
+  kbd { font: inherit; font-size: var(--fs-11); opacity: .85; }
   .status, p.notice { color: var(--ink); }
   .status strong { display: flex; align-items: center; gap: 6px; }
   p.notice { background: var(--pill); padding: 10px; border-radius: var(--r-control); }
   time { font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; }
-  .badges { margin-top: 8px; }
+  .badges { margin-top: 8px; flex-wrap: wrap; }
   .badges span { padding: 3px 6px; background: var(--surface); border-radius: 5px; font-size: var(--fs-12); }
-  section { border-top: 1px solid var(--line); padding-top: 10px; }
+  section { border-top: 1px solid var(--line); padding-top: 10px; min-width: 0; }
   section .row { margin-bottom: 6px; }
   section .row button { color: var(--accent); }
-  .take { width: 100%; flex-direction: column; align-items: stretch; text-align: start; gap: 3px; padding: 8px; font-size: inherit; }
+  .take { width: 100%; min-width: 0; max-width: 100%; flex-direction: column; align-items: stretch; text-align: start; gap: 3px; padding: 8px; font-size: inherit; }
   bdi { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   p, small { margin: 0; color: var(--muted); font-size: var(--fs-12); line-height: 1.45; overflow-wrap: anywhere; }
   .permission button.danger, p[role="alert"] { color: light-dark(#9c2424, #ffadad); }

@@ -212,33 +212,42 @@
     <button
       class="split"
       title="Split this image into editable layers with Google: Nano Banana 3"
+      aria-label="Split Layers"
       disabled={d.locked || d.busy || !d.movable().length}
       onclick={() => {
         d.splitLayer = d.selected[0]
         oninspect()
       }}
     >
-      <Sparkles size={14} />Split Layers
+      <Sparkles size={14} /><span>Split Layers</span>
     </button>
   {/if}
-  <button class="export" title="Export" disabled={d.busy} onclick={() => (d.exporting = true)}>
-    <Download size={14} />Export
+  <button class="export" title="Export" aria-label="Export" disabled={d.busy} onclick={() => (d.exporting = true)}>
+    <Download size={14} /><span>Export</span>
   </button>
 </div>
 
 <style>
   .tools {
+    flex: none;
+    min-inline-size: 0;
     display: flex;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
     align-items: center;
     gap: 2px;
     padding: 7px 10px;
+    overflow-x: auto;
+    scrollbar-width: none;
     border-block-end: 1px solid var(--line);
     background: var(--surface);
     container-type: inline-size;
   }
+  .tools::-webkit-scrollbar {
+    display: none;
+  }
   .tools > button,
   .tools :global(.design-icon) {
+    flex: none;
     min-block-size: 29px;
     padding: 5px 7px;
     gap: 5px;
@@ -287,6 +296,20 @@
       padding-inline: 4px;
     }
     .tools :global(.design-icon span) {
+      display: none;
+    }
+  }
+  @container (max-width:540px) {
+    .tools {
+      padding-inline: 6px;
+      gap: 1px;
+    }
+    .tools > button,
+    .tools :global(.design-icon) {
+      padding-inline: 4px;
+    }
+    .split span,
+    .export span {
       display: none;
     }
   }

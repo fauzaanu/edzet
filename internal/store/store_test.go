@@ -46,7 +46,7 @@ func TestMigrationWALForeignKeysAndPermissions(t *testing.T) {
 	for pragma, want := range map[string]string{
 		"journal_mode": "wal",
 		"foreign_keys": "1",
-		"busy_timeout": "3000",
+		"busy_timeout": "5000",
 	} {
 		var got string
 		if err := s.db.QueryRowContext(ctx, "PRAGMA "+pragma).Scan(&got); err != nil || got != want {
@@ -60,7 +60,23 @@ func TestMigrationWALForeignKeysAndPermissions(t *testing.T) {
 		t.Fatalf("schema has %d tables, err = %v", tables, err)
 	}
 	if got := s.db.Stats().MaxOpenConnections; got != 1 {
-		t.Fatalf("max open connections = %d", got)
+		t.Fatalf("writer max open connections = %d, want 1", got)
+	}
+	if s.readDB == nil {
+		t.Fatal("expected readDB pool to be initialized")
+	}
+	if got := s.readDB.Stats().MaxOpenConnections; got < 4 {
+		t.Fatalf("reader max open connections = %d, want >= 4", got)
+	}
+	for pragma, want := range map[string]string{
+		"query_only":   "1",
+		"foreign_keys": "1",
+		"busy_timeout": "5000",
+	} {
+		var got string
+		if err := s.readDB.QueryRowContext(ctx, "PRAGMA "+pragma).Scan(&got); err != nil || got != want {
+			t.Fatalf("readDB %s = %q, want %q, err = %v", pragma, got, want, err)
+		}
 	}
 	if runtime.GOOS != "windows" {
 		for path, mode := range map[string]os.FileMode{
@@ -471,7 +487,7 @@ func TestOpenStoreWithSpecialDirectoryNames(t *testing.T) {
 			for pragma, want := range map[string]string{
 				"journal_mode": "wal",
 				"foreign_keys": "1",
-				"busy_timeout": "3000",
+				"busy_timeout": "5000",
 			} {
 				var got string
 				if err := s.db.QueryRowContext(ctx, "PRAGMA "+pragma).Scan(&got); err != nil || got != want {

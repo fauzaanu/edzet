@@ -52,7 +52,9 @@ type codexMessage struct {
 type codexServer struct {
 	cmd      *exec.Cmd
 	in       io.WriteCloser
+	out      io.ReadCloser
 	messages chan codexMessage
+	stopRead chan struct{}
 	readDone chan struct{}
 	stderr   *tailBuffer
 	sequence int
@@ -90,9 +92,12 @@ func startCodexServer(path, dir string, access Access, images *codexImages, stre
 	}
 	if err != nil {
 		_ = stdin.Close()
+		if stdout != nil {
+			_ = stdout.Close()
+		}
 		return nil, err
 	}
-	server := &codexServer{cmd: cmd, in: stdin, messages: make(chan codexMessage, 64), readDone: make(chan struct{}),
+	server := &codexServer{cmd: cmd, in: stdin, out: stdout, messages: make(chan codexMessage, 64), stopRead: make(chan struct{}), readDone: make(chan struct{}),
 		stderr: stderr, stream: stream, images: images, alive: alive, phases: map[string]string{}, streamed: map[string]bool{}}
 	go server.read(stdout)
 	return server, nil
@@ -109,14 +114,25 @@ func (c *codexServer) read(stdout io.ReadCloser) {
 		if json.Unmarshal(scanner.Bytes(), &message) != nil {
 			continue
 		}
-		c.messages <- message
+		select {
+		case c.messages <- message:
+		case <-c.stopRead:
+			return
+		}
 	}
 }
 
 func (c *codexServer) send(message codexMessage) error {
+	return c.sendWithDeadline(time.Now().Add(2*time.Second), message)
+}
+
+func (c *codexServer) sendWithDeadline(deadline time.Time, message codexMessage) error {
 	data, err := json.Marshal(message)
 	if err != nil {
 		return err
+	}
+	if w, ok := c.in.(interface{ SetWriteDeadline(time.Time) error }); ok {
+		_ = w.SetWriteDeadline(deadline)
 	}
 	if _, err := c.in.Write(append(data, '\n')); err != nil {
 		return errCodexTransport
@@ -133,13 +149,20 @@ func (c *codexServer) notify(method string, params any) error {
 }
 
 func (c *codexServer) call(ctx context.Context, method string, params, result any) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	c.sequence++
 	id := strconv.Itoa(c.sequence)
 	raw, err := json.Marshal(params)
 	if err != nil {
 		return err
 	}
-	if err := c.send(codexMessage{ID: json.RawMessage(id), Method: method, Params: raw}); err != nil {
+	deadline := time.Now().Add(2 * time.Second)
+	if until, ok := ctx.Deadline(); ok && until.Before(deadline) {
+		deadline = until
+	}
+	if err := c.sendWithDeadline(deadline, codexMessage{ID: json.RawMessage(id), Method: method, Params: raw}); err != nil {
 		return err
 	}
 	for {
@@ -386,40 +409,46 @@ func (c *codexServer) checkConfig(ctx context.Context) string {
 	return ""
 }
 
-// close interrupts an active turn, then ends the app-server process.
+// close interrupts an active turn, then ends the app-server process and its
+// process group promptly so cancellation never stalls or leaves orphans.
 func (c *codexServer) close() {
 	if c.turn != "" && !c.completed {
 		c.interrupted = true
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 		if c.call(ctx, "turn/interrupt", map[string]string{"threadId": c.thread, "turnId": c.turn}, nil) == nil {
 			_ = c.wait(ctx)
 		}
 		cancel()
 	}
+	close(c.stopRead)
 	_ = c.in.Close()
+	if c.out != nil {
+		_ = c.out.Close()
+	}
 	wait := make(chan struct{})
 	go func() {
-		<-c.readDone
 		_ = c.cmd.Wait()
 		close(wait)
-	}()
-	// Drain output so the reader can finish.
-	go func() {
-		for range c.messages {
-		}
 	}()
 	pid := c.cmd.Process.Pid
 	select {
 	case <-wait:
-		return
-	case <-time.After(time.Second):
+	case <-time.After(250 * time.Millisecond):
 		_ = signalProcessGroup(pid, false)
+		select {
+		case <-wait:
+		case <-time.After(500 * time.Millisecond):
+			_ = signalProcessGroup(pid, true)
+			_ = c.cmd.Process.Kill()
+			select {
+			case <-wait:
+			case <-time.After(500 * time.Millisecond):
+			}
+		}
 	}
 	select {
-	case <-wait:
-	case <-time.After(2 * time.Second):
-		_ = signalProcessGroup(pid, true)
-		<-wait
+	case <-c.readDone:
+	case <-time.After(200 * time.Millisecond):
 	}
 }
 
@@ -455,6 +484,9 @@ func codexInputs(input string, files []AttachedFile) []map[string]string {
 }
 
 func executeCodex(ctx context.Context, path, dir string, access Access, req Request, input string, emit func(Event)) string {
+	if ctx.Err() != nil {
+		return ""
+	}
 	stream := newStream("codex", access.Token, emit)
 	var images *codexImages
 	if req.ImageStore != nil {

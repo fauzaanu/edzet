@@ -1,5 +1,5 @@
 import { ai, onRunEvent, type ChatRequest, type Harness, type InlineRequest, type Model, type RunEvent } from '../api/ai'
-import { errorMessage } from '../api/errors'
+import { errorCode, errorMessage } from '../api/errors'
 import { callTarget } from '../ai/presence'
 import { imageProviders, onProvidersSynced, providerList, providerById, setProviderList, type AIChoice, type HarnessId } from '../ai/providers'
 import { refreshHarnesses as fetchFreshHarnesses, refreshModels as fetchFreshModels } from '../ai/refresh'
@@ -76,6 +76,8 @@ function readPreference(): Preference {
 
 const TRUNCATED_RECONCILE_MS = 350
 const WATCHDOG_INTERVAL_MS = 4000
+const QUIET_WATCHDOG_INTERVAL_MS = 12000
+const MAX_WATCHDOG_PER_TICK = 2
 
 class Assistant {
   preference = $state(readPreference())
@@ -146,19 +148,30 @@ class Assistant {
       this.lastEventAt.set(run.id, Date.now())
       if (event.sequence === run.sequence + 1) this.consume(run, event)
       const immediate = event.sequence > run.sequence || !activeRun(run.status)
-      if (immediate || event.truncated) {
-        // Sequence gaps and terminal states reconcile right away (coalesced via
-        // single-flight dirty flag); truncated streaming deltas throttle to ~3 Hz.
+      // Sequence gaps and terminal states reconcile right away (coalesced via
+      // single-flight dirty flag). For background sub-agent runs (`quietRuns`),
+      // avoid 3 Hz truncated-text HTTP polling so parallel sub-agents do not
+      // saturate the local HTTP/1.1 connection pool while streaming.
+      if (immediate || (event.truncated && !this.quietRuns.has(run.id))) {
         this.scheduleReconcile(run.id, immediate)
       }
     })
-    // Recover a missed final event when a run has been quiet for 4 seconds.
+    // Recover a missed final event when a run has been quiet. Stagger quiet
+    // background sub-agents and cap per-tick polls so many parallel sub-agents
+    // never flood the local RPC transport or stall user file navigation.
     const timer = setInterval(() => {
       const now = Date.now()
+      let dispatched = 0
       for (const run of Object.values(this.runs)) {
-        if (run.settled) continue
+        if (run.settled || this.syncs.has(run.id)) continue
+        const quiet = this.quietRuns.has(run.id)
+        const interval = quiet ? QUIET_WATCHDOG_INTERVAL_MS : WATCHDOG_INTERVAL_MS
         const last = this.lastEventAt.get(run.id) ?? 0
-        if (now - last >= WATCHDOG_INTERVAL_MS) void this.reconcile(run.id)
+        if (now - last < interval) continue
+        if (quiet && dispatched >= MAX_WATCHDOG_PER_TICK) continue
+        this.lastEventAt.set(run.id, now)
+        dispatched++
+        void this.reconcile(run.id)
       }
     }, WATCHDOG_INTERVAL_MS)
     return () => {
@@ -324,6 +337,28 @@ class Assistant {
     else this.discardedInlineRuns.add(id)
   }
 
+  /**
+   * Settles a run whose terminal state arrived out-of-band (for example via
+   * `chat:subagent` or `CancelSubagent`) before its `ai:run` terminal event
+   * arrived or after an event drop, releasing document locks and active
+   * indicators immediately.
+   */
+  settleExternally(id: string, status: string, error = '') {
+    if (!id) return
+    const run = this.runs[id]
+    if (!run) {
+      presence.end(id)
+      return
+    }
+    if (run.settled) {
+      presence.end(id)
+      return
+    }
+    run.status = status
+    if (error && !run.error) run.error = error
+    this.finish(run)
+  }
+
   async startInline(request: InlineRequest) {
     const instruction = await this.filterPrompt(request.instruction, { kind: 'inline', action: request.action,
       harness: request.harness, model: request.model, documentId: request.target.documentId })
@@ -357,6 +392,7 @@ class Assistant {
 
   private track(id: string, info: Record<string, unknown>) {
     this.runInfo.set(id, info)
+    this.lastEventAt.set(id, Date.now())
     if (!this.quietRuns.has(id)) void hooks.doAction('ai:runStart', { runId: id, ...info })
     this.runs[id] = {
       id, remote: info.origin === 'remote', sequence: 0, status: 'queued', text: '', sessionId: '', thinking: '', activity: [],
@@ -374,6 +410,10 @@ class Assistant {
       await ai.CancelRun(id)
       await this.reconcile(id)
     } catch (error) {
+      if (errorCode(error) === 'not_found') {
+        await this.reconcile(id)
+        return
+      }
       run.error = errorMessage(error)
       run.stopRequested = false
     }
@@ -439,15 +479,24 @@ class Assistant {
     try {
       const snapshot = await ai.GetRun(id)
       const events = snapshot.events ?? []
-      if ((events.at(-1)?.sequence ?? 0) < run.sequence) return
+      const lastSeq = events.at(-1)?.sequence ?? 0
+      const terminal = !activeRun(snapshot.status)
+      if (lastSeq < run.sequence && !terminal) return
       for (const event of events) if (event.sequence > run.sequence) this.consume(run, event)
       // Streaming snapshots can be truncated by the backend. GetRun returns the full reply.
-      run.text = snapshot.text
-      run.sessionId = snapshot.sessionId
+      if (lastSeq >= run.sequence || snapshot.text) run.text = snapshot.text
+      if (lastSeq >= run.sequence || snapshot.sessionId) run.sessionId = snapshot.sessionId
       run.status = snapshot.status
       run.connectionError = ''
-      if (!activeRun(snapshot.status)) this.finish(run)
+      if (terminal) this.finish(run)
     } catch (error) {
+      if (errorCode(error) === 'not_found') {
+        run.status = run.stopRequested ? 'cancelled' : (run.text ? 'done' : 'failed')
+        if (run.status === 'failed' && !run.error) run.error = errorMessage(error)
+        run.connectionError = ''
+        this.finish(run)
+        return
+      }
       run.connectionError = errorMessage(error)
       // A lost connection must never leave the document locked.
       presence.end(id)
@@ -533,6 +582,7 @@ class Assistant {
     const target = callTarget(toolName, args)
     if (target.mode !== 'write') return
     this.wroteRuns.add(runId)
+    if (target.created && !target.documents.length) return
     const open = editor.draft?.document.id
     if (!target.documents.length || target.documents.some(document => document.id === open)) this.reloadOpen()
   }

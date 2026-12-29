@@ -64,10 +64,64 @@ test('the active project always shows its files and only inactive headers switch
 test('chat opens by default beside the workspace on desktop widths', () => {
   const app = read('../src/App.svelte')
   assert.match(app, /layout\.rightOpen = !shouldOverlayChat\(window\.innerWidth,/)
+  // Startup chat visibility must include railWidth so it never disagrees with chatOverlay at 1080px.
+  assert.match(app, /layout\.rightOpen = !shouldOverlayChat\(window\.innerWidth,[^;]*untrack\(\(\) => visibleToolWidth\) \+ untrack\(\(\) => railWidth\)\)\)/)
   // Files (244px) open with chat docked leaves a comfortable canvas on common desktop widths.
   for (const width of [1080, 1280, 1366, 1440, 1680]) assert.equal(shouldOverlayChat(width, 244), false, `${width} opens chat`)
+  // With default left docks + vertical tools + right rail (244 + 44 + 40 = 328px), 1080px overlays (starts closed) while 1280px+ docks.
+  assert.equal(shouldOverlayChat(1080, 244 + 44 + 40), true, '1080px with full chrome starts with overlay chat closed')
+  for (const width of [1280, 1366, 1440, 1680]) assert.equal(shouldOverlayChat(width, 244 + 44 + 40), false, `${width} with full chrome docks chat`)
   // Narrow windows start with chat closed instead of covering the canvas.
   for (const width of [720, 900]) assert.equal(shouldOverlayChat(width, 244), true, `${width} keeps chat closed`)
+})
+
+test('shell layout aligns docked vertical tools, empty canvas under overlay chat, and pane overflow', () => {
+  const app = read('../src/App.svelte')
+  const masthead = read('../src/lib/components/Masthead.svelte')
+  const dock = read('../src/lib/components/DockPanel.svelte')
+  const tree = read('../src/lib/components/DocumentTree.svelte')
+  const pane = read('../src/lib/components/FileListPane.svelte')
+
+  // Compact panel budgeting uses preferred panel widths (no circular dependency on chatOverlay) and folds overlay chat when resizing narrow.
+  assert.match(app, /const preferredFilesWidth = filesPanel\?\.visible \? filesPanel\.width : 0/)
+  assert.doesNotMatch(app, /layout\.setCompactPanels\(remaining < BROWSER_COMFORT_MIN, chatOverlay/)
+  assert.match(app, /\.workspace-scroll \{[^}]*overflow-x: auto; overflow-y: hidden;/)
+  assert.match(app, /\.writing-pane:has\(> :global\(\.empty-canvas\)\) \{ padding-inline-end: var\(--overlay-chat-inset, 0px\); \}/)
+
+  // Docked Masthead buttons (including Browser and plugin triggers) align identically collapsed and expanded.
+  assert.match(masthead, /\.masthead\.docked \.masthead-group > :global\(button\.labelled:has\(svg\)\)/)
+  assert.match(masthead, /\.masthead\.docked\.expanded \.masthead-group > :global\(button\.labelled:has\(svg\)\)/)
+
+  // DockPanel header stays locked to --h-workspace-header and shrinks cleanly horizontally.
+  assert.match(dock, /\.dock-header \{[^}]*block-size: var\(--h-workspace-header\);/)
+  assert.match(dock, /onpointercancel=\{finishResize\}/)
+
+  // DocumentTree and FileListPane prevent horizontal blow-out on narrow sidebars.
+  assert.match(tree, /\.card-head \.card-title > span \{ min-inline-size: 0; \}/)
+  assert.match(pane, /overflow-x: hidden;\s*overflow-y: auto;/)
+})
+
+test('no-follow mode isolates user file navigation from background agent runs', () => {
+  const app = read('../src/App.svelte')
+  const tree = read('../src/lib/components/DocumentTree.svelte')
+
+  // pendingOpen never steals focus into plugin tabs (Browser/Recorder), studio views, or agent-created files in No-Follow mode.
+  assert.match(app, /if \(studioView \|\| isPluginMode\(workspaceMode\.current\)\) return null/)
+  assert.match(app, /if \(!presence\.followEnabled && visibleProject === studio\.projectId && presence\.workingProjects\(\)\.has\(studio\.projectId\)\) return null/)
+
+  // Automatic follow guards presence.followEnabled and userNavSeq before clearing studioView, switching to Browser, or changing mode.
+  assert.match(app, /async function openFollowed\(documentId: string, projectId: string, automatic = false\) \{\s*if \(automatic && !presence\.followEnabled\) return/)
+  assert.match(app, /if \(isBrowserKind\(listed\.kind\)\) return openBrowserFile\(documentId, \{ automatic \}\)/)
+  assert.match(app, /if \(sameDoc && isPluginMode\(workspaceMode\.current\)\) return/)
+  assert.match(app, /if \(alreadyEmptyHere && !presence\.followEnabled && presence\.workingProjects\(\)\.has\(projectId\)\) return/)
+  assert.match(app, /connectAppearance\(\{\s*async open\(control\) \{\s*if \(!presence\.followEnabled\) return/)
+  assert.match(app, /async close\(\) \{\s*if \(!presence\.followEnabled\) return/)
+
+  // DocumentTree queues rapid clicks during studio.switching and surfaces conflicts/errors instead of silently dropping navigation.
+  assert.match(tree, /function requestSelect\(id: string\)/)
+  assert.match(tree, /if \(studio\.switching\) \{\s*queuedSelectId = id\s*queuedFolderPath = ''/)
+  assert.match(tree, /if \(queuedSelectId \|\| queuedFolderPath\) return/)
+  assert.match(tree, /if \(editor\.conflict\) onreview\(\)/)
 })
 
 test('the Files view shows project counts by default and restores only valid preferences', () => {

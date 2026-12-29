@@ -145,3 +145,160 @@ test('recorderStore requestPermissions, openPermissionsSettings, and sidebar/stu
     else globalThis.window = prevWindow
   }
 })
+
+test('recorderStore stopRecording does not hang when IngestMarkers is stalled under agent activity', async () => {
+  const { startTelemetry } = await server.ssrLoadModule('/src/lib/recorder/telemetry.ts')
+  let stopCalls = 0
+  let ingestCalls = 0
+  let releaseIngest
+  const stateListeners = new Set()
+
+  const takeDetail = {
+    meta: {
+      schemaVersion: 1,
+      takeId: 'rec_hang_test',
+      title: 'Agent Test',
+      createdAt: '2026-12-30T00:00:00Z',
+      status: 'ready',
+      durationMediaMs: 4000,
+      capture: { width: 1920, height: 1080, scaleFactor: 2, fps: 60, codec: 'h264', desktopAudio: true, microphone: false },
+      clock: { domain: 'macos_host_time', t0HostNs: 1000, pauseSpans: [] },
+      rawBytes: 1024,
+      markerCount: 3,
+    },
+    markers: [],
+    cuts: {
+      schemaVersion: 1,
+      takeId: 'rec_hang_test',
+      canvas: { aspectRatio: '16:9', verticalFraming: 'auto-follow', background: { kind: 'solid', colors: ['#111318'] }, paddingPct: 0.05, cornerRadiusPx: 12, shadow: 'subtle' },
+      audio: { desktopVolume: 0.8, micVolume: 1, muteAboveSpeed: 2 },
+      segments: [{ id: 's1', srcStartMs: 0, srcEndMs: 4000, action: 'keep', speed: 1 }],
+      camera: [],
+    },
+    previewUrl: 'http://localhost:9999/media/rec_hang_test/raw.mov?cap=abc',
+  }
+
+  let currentState = { state: 'idle', elapsedMs: 0, desktopAudio: false, microphone: false }
+  const prevWindow = globalThis.window
+  globalThis.window = {
+    __EDZET_RECORDER_MOCK__: {
+      on: (name, cb) => {
+        if (name === 'recorder:state') stateListeners.add(cb)
+        return () => stateListeners.delete(cb)
+      },
+      GetState: async () => currentState,
+      GetCapabilities: async () => ({
+        supported: true,
+        platform: 'darwin',
+        supportsDesktopAudio: true,
+        supportsMicrophone: true,
+        isAdHocSigned: false,
+      }),
+      CheckPermissions: async () => ({
+        granted: true,
+        screenRecording: 'granted',
+        microphone: 'granted',
+        isAdHocSigned: false,
+      }),
+      ListTakes: async () => [takeDetail.meta],
+      SyncClock: async () => 1_000_000_000,
+      IngestMarkers: () => {
+        ingestCalls++
+        // Simulate a completely stalled IngestMarkers RPC while AI agents saturate the backend.
+        return new Promise(resolve => { releaseIngest = resolve })
+      },
+      StartRecording: async () => {
+        currentState = { state: 'recording', takeId: 'rec_hang_test', elapsedMs: 0, desktopAudio: true, microphone: false }
+        return {
+          takeId: 'rec_hang_test',
+          title: 'Agent Test',
+          createdAt: '2026-12-30T00:00:00Z',
+          status: 'recording',
+          durationMediaMs: 0,
+          width: 1920,
+          height: 1080,
+          fps: 60,
+          desktopAudio: true,
+          microphone: false,
+          rawBytes: 0,
+          markerCount: 0,
+        }
+      },
+      StopRecording: async () => {
+        stopCalls++
+        const sidebarStopping = render(RecorderSidebarPanel, { props: { onopenstudio: () => {} } }).body
+        assert.match(sidebarStopping, /Stopping…/)
+        currentState = { state: 'idle', elapsedMs: 0, desktopAudio: false, microphone: false }
+        return takeDetail
+      },
+    },
+  }
+
+  try {
+    recorderStore.dispose()
+    await recorderStore.init()
+    await recorderStore.startRecording()
+    assert.equal(recorderStore.state.state, 'recording')
+
+    // Emit markers through telemetry while IngestMarkers is stalled.
+    const { recordViewSwitch } = await server.ssrLoadModule('/src/lib/recorder/telemetry.ts')
+    recordViewSwitch('chat')
+    recordViewSwitch('docs')
+
+    const startedAt = Date.now()
+    const result = await recorderStore.stopRecording()
+    const elapsedMs = Date.now() - startedAt
+
+    assert.equal(stopCalls, 1, 'StopRecording RPC must be called even when IngestMarkers is stalled')
+    assert.ok(elapsedMs < 1500, `stopRecording took ${elapsedMs}ms; must not hang waiting on stalled IngestMarkers`)
+    assert.equal(result?.meta.takeId, 'rec_hang_test')
+    assert.equal(recorderStore.state.state, 'idle')
+    assert.equal(recorderStore.stopping, false)
+    assert.equal(recorderStore.controlling, false)
+    assert.equal(recorderStore.activeTake?.meta.takeId, 'rec_hang_test')
+
+    // Verify finalizing UI card and recovery poll when a WebSocket idle event is dropped.
+    currentState = { state: 'idle', elapsedMs: 0, desktopAudio: false, microphone: false }
+    for (const cb of stateListeners) {
+      cb({ state: 'finalizing', takeId: 'rec_hang_test', elapsedMs: 4000, desktopAudio: true, microphone: false })
+    }
+    assert.equal(recorderStore.state.state, 'finalizing')
+    const finalizingSidebar = render(RecorderSidebarPanel, { props: { onopenstudio: () => {} } }).body
+    assert.match(finalizingSidebar, /Saving recording…/)
+
+    // Wait for finalizing fallback poll to reconcile back to idle.
+    await new Promise(resolve => setTimeout(resolve, 1750))
+    assert.equal(recorderStore.state.state, 'idle')
+
+    // Verify startTelemetry coalesces pending markers instead of chaining concurrent requests.
+    let batchCount = 0
+    let resolveFirstBatch
+    const stopTel = startTelemetry(
+      'rec_coalesce',
+      async () => 1_000_000,
+      async () => {
+        batchCount++
+        if (batchCount === 1) {
+          await new Promise(resolve => { resolveFirstBatch = resolve })
+        }
+      },
+    )
+    recordViewSwitch('first')
+    await new Promise(resolve => setTimeout(resolve, 550))
+    assert.equal(batchCount, 1)
+    recordViewSwitch('second')
+    recordViewSwitch('third')
+    await new Promise(resolve => setTimeout(resolve, 600))
+    assert.equal(batchCount, 1, 'telemetry must coalesce pending markers while a batch is in flight')
+    const stopPromise = stopTel()
+    resolveFirstBatch?.()
+    await stopPromise
+    assert.equal(batchCount, 2, 'final flush on stop must send coalesced markers once')
+    assert.ok(ingestCalls >= 1)
+    releaseIngest?.()
+  } finally {
+    recorderStore.dispose()
+    if (prevWindow === undefined) delete globalThis.window
+    else globalThis.window = prevWindow
+  }
+})

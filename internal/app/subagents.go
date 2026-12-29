@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -155,6 +156,29 @@ type Capabilities struct {
 	Omitted int `json:"omitted,omitempty"`
 }
 
+// liveSubagent tracks one active sub-agent task from creation until it settles.
+type liveSubagent struct {
+	taskID      string
+	runID       string
+	started     chan struct{}
+	startedOnce sync.Once
+	done        chan struct{}
+	doneOnce    sync.Once
+	cancelStart context.CancelFunc
+	batchCancel context.CancelFunc
+	cancelled   bool
+	cancelledBy string
+	handoff     bool
+}
+
+func (l *liveSubagent) markStarted() {
+	l.startedOnce.Do(func() { close(l.started) })
+}
+
+func (l *liveSubagent) markDone() {
+	l.doneOnce.Do(func() { close(l.done) })
+}
+
 // Subagents starts and tracks the child runs a chat delegates to. A child is
 // an ordinary run on any available harness, recorded as a sub-agent thread of
 // the chat that started it.
@@ -173,24 +197,31 @@ type Subagents struct {
 	// quotaLeft optionally returns human-readable quota words for a harness.
 	quotaLeft func(ctx context.Context, harnessID string) string
 
-	// mu guards the maps and orders a task's start against its end.
+	// mu guards only the in-memory maps and liveSubagent state; never hold it
+	// across SQLite calls, runner.Start, or event emissions.
 	mu sync.Mutex
 	// Discovered models are scoped to the calling run and shared by parallel delegates.
-	discovered  map[string]map[string][]ai.Model
-	byRun       map[string]string
-	batchRuns   map[string]chan ai.Terminal
-	batchCancel map[string]context.CancelFunc
-	roleOf      map[string]string
-	settled     map[string]chan struct{}
-	waiting     map[string]int
+	discovered map[string]map[string][]ai.Model
+	byRun      map[string]*liveSubagent
+	batchRuns  map[string]chan ai.Terminal
+	roleOf     map[string]string
+	live       map[string]*liveSubagent
+	waiting    map[string]int
 }
 
 // NewSubagents wires the runtime to the runner. emit may be nil.
 func NewSubagents(chats *Chats, runner ChildRunner, emit func(chat.SubagentChanged)) *Subagents {
-	s := &Subagents{discovered: make(map[string]map[string][]ai.Model), chats: chats, runner: runner, emit: emit, byRun: map[string]string{},
-		batchRuns: map[string]chan ai.Terminal{}, batchCancel: map[string]context.CancelFunc{},
-		roleOf:  map[string]string{},
-		settled: map[string]chan struct{}{}, waiting: map[string]int{}}
+	s := &Subagents{
+		discovered: make(map[string]map[string][]ai.Model),
+		chats:      chats,
+		runner:     runner,
+		emit:       emit,
+		byRun:      map[string]*liveSubagent{},
+		batchRuns:  map[string]chan ai.Terminal{},
+		roleOf:     map[string]string{},
+		live:       map[string]*liveSubagent{},
+		waiting:    map[string]int{},
+	}
 	runner.OnTerminal(s.settle)
 	chats.beforeDelete = s.stopThread
 	return s
@@ -224,12 +255,6 @@ func (s *Subagents) withDisplayRole(task chat.Subagent) chat.Subagent {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.withDisplayRoleLocked(task)
-}
-
-func (s *Subagents) notifyLocked(task chat.Subagent) {
-	if s.emit != nil {
-		s.emit(chat.SubagentChanged{Subagent: s.withDisplayRoleLocked(task), UpdatedAt: time.Now().UTC().Format(time.RFC3339Nano)})
-	}
 }
 
 func (s *Subagents) notify(task chat.Subagent) {
@@ -587,36 +612,40 @@ func (s *Subagents) buildRun(ctx context.Context, parent chat.Thread, cleaned ch
 	return run, nil
 }
 
-// start records the task and its child thread, and starts the child run. The
-// lock is held across the start so the run cannot end before it is recorded.
+// start records the task and its child thread, and starts the child run
+// without holding s.mu across SQLite, runner startup, or event emissions.
 func (s *Subagents) start(ctx context.Context, caller TaskCaller, parent chat.Thread, cleaned chat.Task, run ai.Request, childSkills []string) (chat.Subagent, bool, error) {
 	harnessID, modelID, effort := run.Harness, run.Model, run.Effort
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if cleaned.ClientRequestID != "" {
-		if existing, found, err := s.store().ChatSubagentByRequest(ctx, parent.ID, cleaned.ClientRequestID); err != nil || found {
-			return existing, found, err
-		}
-	}
-	live, total, err := s.store().CountChatSubagents(ctx, parent.ID)
-	if err != nil {
-		return chat.Subagent{}, false, err
-	}
-	if live >= chat.MaxConcurrentChildren {
-		return chat.Subagent{}, false, chat.Refuse(model.ErrValidation, chat.ReasonLimitReached, "three sub-agents of this chat are still running; wait for one to finish")
-	}
-	if total >= chat.MaxChildrenPerRoot {
-		return chat.Subagent{}, false, chat.Refuse(model.ErrValidation, chat.ReasonLimitReached, "this chat has started its 20 sub-agents")
-	}
-
 	skillsSlice := []string{}
 	if len(childSkills) > 0 {
 		skillsSlice = slices.Clone(childSkills)
 	}
-	var task chat.Subagent
-	var child chat.Thread
-	err = s.store().Atomic(ctx, func(tx *store.Store) error {
-		var err error
+	var (
+		task      chat.Subagent
+		child     chat.Thread
+		duplicate bool
+	)
+	err := s.store().Atomic(ctx, func(tx *store.Store) error {
+		if cleaned.ClientRequestID != "" {
+			existing, found, err := tx.ChatSubagentByRequest(ctx, parent.ID, cleaned.ClientRequestID)
+			if err != nil {
+				return err
+			}
+			if found {
+				task, duplicate = existing, true
+				return nil
+			}
+		}
+		live, total, err := tx.CountChatSubagents(ctx, parent.ID)
+		if err != nil {
+			return err
+		}
+		if live >= chat.MaxConcurrentChildren {
+			return chat.Refuse(model.ErrValidation, chat.ReasonLimitReached, "three sub-agents of this chat are still running; wait for one to finish")
+		}
+		if total >= chat.MaxChildrenPerRoot {
+			return chat.Refuse(model.ErrValidation, chat.ReasonLimitReached, "this chat has started its 20 sub-agents")
+		}
 		child, err = tx.CreateChatThread(ctx, chat.Thread{ProjectID: parent.ProjectID, DocumentID: parent.DocumentID, ParentThreadID: parent.ID,
 			Title: cleaned.Title, SkillMode: ai.SkillModeManual, SkillNames: &skillsSlice, Harness: harnessID, Model: modelID, Effort: effort})
 		if err != nil {
@@ -630,12 +659,40 @@ func (s *Subagents) start(ctx context.Context, caller TaskCaller, parent chat.Th
 	if err != nil {
 		return chat.Subagent{}, false, err
 	}
+	if duplicate {
+		return s.withDisplayRole(task), true, nil
+	}
+
+	startCtx, cancelStart := context.WithCancel(ctx)
+	entry := &liveSubagent{
+		taskID:      task.TaskID,
+		started:     make(chan struct{}),
+		done:        make(chan struct{}),
+		cancelStart: cancelStart,
+	}
+	s.mu.Lock()
 	if cleaned.Role != storedRole(cleaned.Role) {
 		if len(s.roleOf) >= 256 {
 			clear(s.roleOf)
 		}
 		s.roleOf[task.TaskID] = cleaned.Role
 	}
+	s.live[task.TaskID] = entry
+	if cleaned.Mode == chat.ModeWait {
+		s.waiting[task.TaskID]++
+	}
+	s.mu.Unlock()
+
+	cleanupWait := func() {
+		if cleaned.Mode == chat.ModeWait {
+			s.mu.Lock()
+			if s.waiting[task.TaskID]--; s.waiting[task.TaskID] <= 0 {
+				delete(s.waiting, task.TaskID)
+			}
+			s.mu.Unlock()
+		}
+	}
+
 	s.chats.changed(child, "created", "")
 	run.ThreadID = child.ID
 	run.ParentThreadID = parent.ID
@@ -645,59 +702,144 @@ func (s *Subagents) start(ctx context.Context, caller TaskCaller, parent chat.Th
 	} else if run.PromptSummary == "" {
 		run.PromptSummary = summarizePrompt(cleaned.Text)
 	}
+	run.StartCtx = startCtx
+
+	var registered atomic.Bool
+	registerRun := func(runID string) {
+		if !registered.CompareAndSwap(false, true) {
+			return
+		}
+		s.mu.Lock()
+		entry.runID = runID
+		s.byRun[runID] = entry
+		alreadyCancelled := entry.cancelled
+		s.mu.Unlock()
+		if alreadyCancelled {
+			_ = s.runner.Cancel(runID)
+		}
+	}
+	run.OnStart = registerRun
+
+	s.mu.Lock()
+	preCancelled := entry.cancelled
+	preCancelledBy := entry.cancelledBy
+	s.mu.Unlock()
+	if preCancelled {
+		cancelStart()
+		return s.finishCancelledStart(context.WithoutCancel(ctx), task.TaskID, preCancelledBy, entry)
+	}
+
 	runID, err := s.runner.Start(run)
+	cancelStart()
+	s.mu.Lock()
+	entry.cancelStart = nil
+	wasCancelled := entry.cancelled
+	cancelledBy := entry.cancelledBy
+	s.mu.Unlock()
 	if err != nil {
+		if wasCancelled {
+			return s.finishCancelledStart(context.WithoutCancel(ctx), task.TaskID, cancelledBy, entry)
+		}
+		cleanupWait()
+		s.mu.Lock()
+		if s.live[task.TaskID] == entry {
+			delete(s.live, task.TaskID)
+		}
+		s.mu.Unlock()
+		entry.markStarted()
 		message, _ := chat.Clip(err.Error(), chat.MaxSummaryBytes)
 		if _, finishErr := s.store().FinishChatSubagent(ctx, task.TaskID, chat.StatusFailed, "", false, message, true); finishErr == nil {
 			if failed, getErr := s.store().GetChatSubagent(ctx, task.TaskID); getErr == nil {
-				s.notifyLocked(failed)
+				s.notify(failed)
 			}
 		}
+		entry.markDone()
 		reason, code := chat.ReasonProviderUnavailable, model.ErrUnavailable
 		if errors.Is(err, model.ErrValidation) {
 			reason, code = chat.ReasonModelInvalid, model.ErrValidation
 		}
 		return chat.Subagent{}, false, chat.Refuse(code, reason, "the sub-agent did not start: "+message)
 	}
+	registerRun(runID)
+
 	if err := s.store().StartChatSubagent(ctx, task.TaskID, runID); err != nil {
 		_ = s.runner.Cancel(runID)
+		cleanupWait()
+		s.mu.Lock()
+		delete(s.byRun, runID)
+		if s.live[task.TaskID] == entry {
+			delete(s.live, task.TaskID)
+		}
+		s.mu.Unlock()
+		entry.markStarted()
+		entry.markDone()
 		return chat.Subagent{}, false, err
 	}
-	s.byRun[runID] = task.TaskID
-	s.settled[task.TaskID] = make(chan struct{})
-	if cleaned.Mode == chat.ModeWait {
-		s.waiting[task.TaskID]++
-	}
 	_ = s.chats.appendMessages(ctx, child.ID, runID, chat.Message{Role: "user", Text: cleaned.Text, RunID: runID})
+	entry.markStarted()
+
 	task, err = s.store().GetChatSubagent(ctx, task.TaskID)
-	if r := s.roleOf[task.TaskID]; r != "" {
-		task.Role = r
-	}
-	return task, false, err
+	return s.withDisplayRole(task), false, err
 }
 
-func (s *Subagents) startImageBatch(ctx context.Context, caller TaskCaller, parent chat.Thread, cleaned chat.Task, harness ai.Harness, modelID string, req DelegateRequest) (chat.Subagent, bool, error) {
+func (s *Subagents) finishCancelledStart(ctx context.Context, taskID, by string, entry *liveSubagent) (chat.Subagent, bool, error) {
+	finishCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	if cleaned.ClientRequestID != "" {
-		if existing, found, err := s.store().ChatSubagentByRequest(ctx, parent.ID, cleaned.ClientRequestID); err != nil || found {
-			return existing, found, err
-		}
+	waiting := s.waiting[taskID] > 0
+	if waiting {
+		entry.handoff = true
 	}
-	live, total, err := s.store().CountChatSubagents(ctx, parent.ID)
+	s.mu.Unlock()
+	delivered := waiting || by == chat.CancelledByAgent
+	settled, err := s.store().FinishChatSubagent(finishCtx, taskID, chat.StatusCancelled, "", false, "", delivered)
+	s.mu.Lock()
+	if s.live[taskID] == entry {
+		delete(s.live, taskID)
+	}
+	s.mu.Unlock()
+	entry.markStarted()
+	entry.markDone()
 	if err != nil {
 		return chat.Subagent{}, false, err
 	}
-	if live >= chat.MaxConcurrentChildren {
-		return chat.Subagent{}, false, chat.Refuse(model.ErrValidation, chat.ReasonLimitReached, "three sub-agents of this chat are still running; wait for one to finish")
+	updated, err := s.store().GetChatSubagent(finishCtx, taskID)
+	if err != nil {
+		return chat.Subagent{}, false, err
 	}
-	if total >= chat.MaxChildrenPerRoot {
-		return chat.Subagent{}, false, chat.Refuse(model.ErrValidation, chat.ReasonLimitReached, "this chat has started its 20 sub-agents")
+	if settled {
+		s.notify(updated)
 	}
-	var task chat.Subagent
-	var child chat.Thread
-	err = s.store().Atomic(ctx, func(tx *store.Store) error {
-		var err error
+	return s.withDisplayRole(updated), false, nil
+}
+
+func (s *Subagents) startImageBatch(ctx context.Context, caller TaskCaller, parent chat.Thread, cleaned chat.Task, harness ai.Harness, modelID string, req DelegateRequest) (chat.Subagent, bool, error) {
+	var (
+		task      chat.Subagent
+		child     chat.Thread
+		duplicate bool
+	)
+	err := s.store().Atomic(ctx, func(tx *store.Store) error {
+		if cleaned.ClientRequestID != "" {
+			existing, found, err := tx.ChatSubagentByRequest(ctx, parent.ID, cleaned.ClientRequestID)
+			if err != nil {
+				return err
+			}
+			if found {
+				task, duplicate = existing, true
+				return nil
+			}
+		}
+		live, total, err := tx.CountChatSubagents(ctx, parent.ID)
+		if err != nil {
+			return err
+		}
+		if live >= chat.MaxConcurrentChildren {
+			return chat.Refuse(model.ErrValidation, chat.ReasonLimitReached, "three sub-agents of this chat are still running; wait for one to finish")
+		}
+		if total >= chat.MaxChildrenPerRoot {
+			return chat.Refuse(model.ErrValidation, chat.ReasonLimitReached, "this chat has started its 20 sub-agents")
+		}
 		child, err = tx.CreateChatThread(ctx, chat.Thread{ProjectID: parent.ProjectID, DocumentID: parent.DocumentID, ParentThreadID: parent.ID,
 			Title: cleaned.Title, SkillMode: ai.SkillModeManual, SkillNames: &[]string{}, Harness: harness.ID, Model: modelID, Effort: req.Effort})
 		if err != nil {
@@ -711,24 +853,61 @@ func (s *Subagents) startImageBatch(ctx context.Context, caller TaskCaller, pare
 	if err != nil {
 		return chat.Subagent{}, false, err
 	}
-	s.chats.changed(child, "created", "")
-	batchRunID := "batch-" + task.TaskID
-	if err := s.store().StartChatSubagent(ctx, task.TaskID, batchRunID); err != nil {
-		return chat.Subagent{}, false, err
+	if duplicate {
+		return task, true, nil
 	}
+
 	batchCtx, cancel := context.WithCancel(context.Background())
-	s.batchCancel[task.TaskID] = cancel
-	s.settled[task.TaskID] = make(chan struct{})
+	batchRunID := "batch-" + task.TaskID
+	entry := &liveSubagent{
+		taskID:      task.TaskID,
+		runID:       batchRunID,
+		started:     make(chan struct{}),
+		done:        make(chan struct{}),
+		batchCancel: cancel,
+	}
+	entry.markStarted()
+	s.mu.Lock()
+	s.live[task.TaskID] = entry
 	if cleaned.Mode == chat.ModeWait {
 		s.waiting[task.TaskID]++
+	}
+	s.mu.Unlock()
+
+	s.chats.changed(child, "created", "")
+	if err := s.store().StartChatSubagent(ctx, task.TaskID, batchRunID); err != nil {
+		cancel()
+		s.mu.Lock()
+		if s.live[task.TaskID] == entry {
+			delete(s.live, task.TaskID)
+		}
+		if cleaned.Mode == chat.ModeWait {
+			if s.waiting[task.TaskID]--; s.waiting[task.TaskID] <= 0 {
+				delete(s.waiting, task.TaskID)
+			}
+		}
+		s.mu.Unlock()
+		entry.markDone()
+		return chat.Subagent{}, false, err
 	}
 	_ = s.chats.appendMessages(ctx, child.ID, batchRunID, chat.Message{Role: "user", Text: cleaned.Text, RunID: batchRunID})
 	task, err = s.store().GetChatSubagent(ctx, task.TaskID)
 	if err != nil {
 		cancel()
+		s.mu.Lock()
+		if s.live[task.TaskID] == entry {
+			delete(s.live, task.TaskID)
+		}
+		if cleaned.Mode == chat.ModeWait {
+			if s.waiting[task.TaskID]--; s.waiting[task.TaskID] <= 0 {
+				delete(s.waiting, task.TaskID)
+			}
+		}
+		s.mu.Unlock()
+		entry.markDone()
 		return chat.Subagent{}, false, err
 	}
-	go s.runImageBatch(batchCtx, parent, child, task, harness, modelID, req)
+	go s.runImageBatch(batchCtx, parent, child, task, entry, harness, modelID, req)
 	return task, false, nil
 }
 
@@ -742,7 +921,7 @@ func parseImageMarkdown(text string) (path, markdown, alt string) {
 
 const maxImageBatchConcurrency = 3
 
-func (s *Subagents) runImageBatch(ctx context.Context, parent, child chat.Thread, task chat.Subagent, harness ai.Harness, modelID string, req DelegateRequest) {
+func (s *Subagents) runImageBatch(ctx context.Context, parent, child chat.Thread, task chat.Subagent, entry *liveSubagent, harness ai.Harness, modelID string, req DelegateRequest) {
 	results := make([]ImageBatchResult, len(req.Images))
 	var succeeded atomic.Int64
 	workers := min(maxImageBatchConcurrency, len(req.Images))
@@ -777,23 +956,25 @@ func (s *Subagents) runImageBatch(ctx context.Context, parent, child chat.Thread
 					run.Harness, run.Model, run.Effort = harness.ID, modelID, req.Effort
 					run.Depth, run.Delegation, run.SessionID, run.History = 1, false, "", nil
 					run.SkillMode, run.AllowedSkills, run.ThreadID = ai.SkillModeManual, nil, child.ID
+					run.StartCtx = ctx
 
 					doneCh := make(chan ai.Terminal, 1)
-					s.mu.Lock()
-					if ctx.Err() != nil {
-						s.mu.Unlock()
-						results[i] = ImageBatchResult{Name: name, Error: "cancelled"}
-						continue
-					}
-					runID, startErr := s.runner.Start(run)
-					if startErr == nil {
+					var registered atomic.Bool
+					registerBatch := func(runID string) {
+						if !registered.CompareAndSwap(false, true) {
+							return
+						}
+						s.mu.Lock()
 						s.batchRuns[runID] = doneCh
+						s.mu.Unlock()
 					}
-					s.mu.Unlock()
+					run.OnStart = registerBatch
+					runID, startErr := s.runner.Start(run)
 					if startErr != nil {
 						results[i] = ImageBatchResult{Name: name, Error: startErr.Error()}
 						continue
 					}
+					registerBatch(runID)
 
 					var ended ai.Terminal
 					select {
@@ -836,21 +1017,27 @@ func (s *Subagents) runImageBatch(ctx context.Context, parent, child chat.Thread
 
 	finishCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	s.mu.Lock()
-	delete(s.batchCancel, task.TaskID)
-	done := s.settled[task.TaskID]
-	delete(s.settled, task.TaskID)
 	current, err := s.store().GetChatSubagent(finishCtx, task.TaskID)
+	settled := false
 	if err == nil {
 		clipped, truncated := chat.Clip(summary, chat.MaxResultBytes)
-		delivered := s.waiting[task.TaskID] > 0 || current.CancelledBy == chat.CancelledByAgent
-		_, err = s.store().FinishChatSubagent(finishCtx, task.TaskID, status, clipped, truncated, failure, delivered)
+		s.mu.Lock()
+		waiting := s.waiting[task.TaskID] > 0
+		if waiting {
+			entry.handoff = true
+		}
+		cancelledBy := cmp.Or(current.CancelledBy, entry.cancelledBy)
+		s.mu.Unlock()
+		delivered := waiting || cancelledBy == chat.CancelledByAgent
+		settled, err = s.store().FinishChatSubagent(finishCtx, task.TaskID, status, clipped, truncated, failure, delivered)
 	}
-	if done != nil {
-		close(done)
+	s.mu.Lock()
+	if s.live[task.TaskID] == entry {
+		delete(s.live, task.TaskID)
 	}
 	s.mu.Unlock()
-	if err != nil {
+	entry.markDone()
+	if err != nil || !settled {
 		return
 	}
 	_ = s.chats.appendMessages(finishCtx, child.ID, task.ChildRunID, chat.Message{
@@ -870,7 +1057,11 @@ func (s *Subagents) runImageBatch(ctx context.Context, parent, child chat.Thread
 // a wake-up of the parent.
 func (s *Subagents) await(ctx context.Context, taskID string, timeout time.Duration) (TaskStatus, error) {
 	s.mu.Lock()
-	done := s.settled[taskID]
+	entry := s.live[taskID]
+	var done chan struct{}
+	if entry != nil {
+		done = entry.done
+	}
 	s.mu.Unlock()
 	// Reply before the transport gives up on the call.
 	if deadline, ok := ctx.Deadline(); ok {
@@ -889,11 +1080,26 @@ func (s *Subagents) await(ctx context.Context, taskID string, timeout time.Durat
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
 	s.mu.Lock()
-	if s.waiting[taskID]--; s.waiting[taskID] <= 0 {
-		delete(s.waiting, taskID)
+	handoff := entry != nil && entry.handoff
+	if !handoff {
+		if s.waiting[taskID]--; s.waiting[taskID] <= 0 {
+			delete(s.waiting, taskID)
+		}
+	}
+	s.mu.Unlock()
+	if handoff && done != nil {
+		// settle already committed to handing off the result; wait for the DB write.
+		select {
+		case <-done:
+		case <-ctx.Done():
+		}
+		s.mu.Lock()
+		if s.waiting[taskID]--; s.waiting[taskID] <= 0 {
+			delete(s.waiting, taskID)
+		}
+		s.mu.Unlock()
 	}
 	task, err := s.store().GetChatSubagent(ctx, taskID)
-	s.mu.Unlock()
 	if err != nil {
 		return TaskStatus{}, err
 	}
@@ -917,18 +1123,23 @@ func (s *Subagents) settle(ended ai.Terminal) {
 		ch <- ended
 		return
 	}
-	taskID, ok := s.byRun[ended.Run.RunID]
+	entry, ok := s.byRun[ended.Run.RunID]
 	if !ok {
 		s.mu.Unlock()
 		return
 	}
+	delete(s.byRun, ended.Run.RunID)
+	s.mu.Unlock()
+
+	// Wait for StartChatSubagent and the initial user message to commit before
+	// finishing the task and appending the assistant reply.
+	<-entry.started
+
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	delete(s.byRun, ended.Run.RunID)
-	done := s.settled[taskID]
-	delete(s.settled, taskID)
+	taskID := entry.taskID
 	task, err := s.store().GetChatSubagent(ctx, taskID)
-	delivered := false
+	settled := false
 	if err == nil {
 		result, truncated := chat.Clip(ended.Run.Text, chat.MaxResultBytes)
 		failure := ""
@@ -937,15 +1148,24 @@ func (s *Subagents) settle(ended ai.Terminal) {
 		}
 		// A caller blocked in wait mode takes the result itself, and an agent
 		// that cancelled its own task already knows.
-		delivered = s.waiting[taskID] > 0 || task.CancelledBy == chat.CancelledByAgent
-		_, err = s.store().FinishChatSubagent(ctx, taskID, ended.Run.Status, result, truncated, failure, delivered)
+		s.mu.Lock()
+		waiting := s.waiting[taskID] > 0
+		if waiting {
+			entry.handoff = true
+		}
+		cancelledBy := cmp.Or(task.CancelledBy, entry.cancelledBy)
+		s.mu.Unlock()
+		delivered := waiting || cancelledBy == chat.CancelledByAgent
+		settled, err = s.store().FinishChatSubagent(ctx, taskID, ended.Run.Status, result, truncated, failure, delivered)
 	}
-	if done != nil {
-		close(done)
+	s.mu.Lock()
+	if s.live[taskID] == entry {
+		delete(s.live, taskID)
 	}
 	s.mu.Unlock()
-	if err != nil {
-		// The chat was deleted while its sub-agent ran.
+	entry.markDone()
+	if err != nil || !settled {
+		// The chat was deleted or the task was already settled while running.
 		return
 	}
 	_ = s.chats.appendMessages(ctx, task.ChildThreadID, ended.Run.RunID, replyMessage(ended, task.Model, task.Effort, ""))
@@ -1002,31 +1222,108 @@ func (s *Subagents) CancelByUser(ctx context.Context, taskID string) (chat.Subag
 
 func (s *Subagents) cancel(ctx context.Context, task chat.Subagent, by string) (chat.Subagent, error) {
 	if !task.Live() {
-		return task, nil
-	}
-	s.mu.Lock()
-	done := s.settled[task.TaskID]
-	batchCancel := s.batchCancel[task.TaskID]
-	s.mu.Unlock()
-	if done == nil || task.ChildRunID == "" {
-		return task, chat.Refuse(model.ErrValidation, chat.ReasonNotCancellable, "the task has no run to interrupt")
+		return s.withDisplayRole(task), nil
 	}
 	if err := s.store().SetChatSubagentCancelledBy(ctx, task.TaskID, by); err != nil {
-		return task, err
+		return s.withDisplayRole(task), err
 	}
+	s.mu.Lock()
+	entry := s.live[task.TaskID]
+	var (
+		done        chan struct{}
+		runID       string
+		cancelStart context.CancelFunc
+		batchCancel context.CancelFunc
+	)
+	if entry != nil {
+		entry.cancelled = true
+		if entry.cancelledBy == "" {
+			entry.cancelledBy = by
+		}
+		done = entry.done
+		runID = entry.runID
+		cancelStart = entry.cancelStart
+		batchCancel = entry.batchCancel
+	}
+	s.mu.Unlock()
+
+	if runID == "" {
+		runID = task.ChildRunID
+	}
+	if cancelStart != nil {
+		cancelStart()
+	}
+	var cancelErr error
 	if batchCancel != nil {
 		batchCancel()
-	} else if err := s.runner.Cancel(task.ChildRunID); err != nil {
-		return task, chat.Refuse(model.ErrValidation, chat.ReasonNotCancellable, "the task has no run to interrupt")
+	} else if runID != "" {
+		cancelErr = s.runner.Cancel(runID)
 	}
+
+	// If no live handle exists (orphaned DB row) or the runner no longer tracks
+	// the run and nothing is starting it, settle it directly so cancel never fails
+	// on a stuck live task.
+	if entry == nil || (batchCancel == nil && cancelStart == nil && runID != "" && cancelErr != nil) {
+		if entry != nil {
+			select {
+			case <-done:
+			case <-time.After(50 * time.Millisecond):
+			}
+		}
+		return s.forceCancel(context.WithoutCancel(ctx), task.TaskID, by, entry)
+	}
+
 	timer := time.NewTimer(cancelSettleWait)
 	defer timer.Stop()
 	select {
 	case <-done:
 	case <-timer.C:
+		return s.forceCancel(context.WithoutCancel(ctx), task.TaskID, by, entry)
 	case <-ctx.Done():
 	}
-	return s.store().GetChatSubagent(context.WithoutCancel(ctx), task.TaskID)
+	updated, err := s.store().GetChatSubagent(context.WithoutCancel(ctx), task.TaskID)
+	if err != nil {
+		return task, err
+	}
+	return s.withDisplayRole(updated), nil
+}
+
+func (s *Subagents) forceCancel(ctx context.Context, taskID, by string, entry *liveSubagent) (chat.Subagent, error) {
+	finishCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	s.mu.Lock()
+	waiting := s.waiting[taskID] > 0
+	if entry != nil && waiting {
+		entry.handoff = true
+	}
+	s.mu.Unlock()
+	delivered := waiting || by == chat.CancelledByAgent
+	settled, err := s.store().FinishChatSubagent(finishCtx, taskID, chat.StatusCancelled, "", false, "", delivered)
+	if err != nil {
+		return chat.Subagent{}, err
+	}
+	s.mu.Lock()
+	if entry != nil {
+		if entry.runID != "" && s.byRun[entry.runID] == entry {
+			delete(s.byRun, entry.runID)
+		}
+		if s.live[taskID] == entry {
+			delete(s.live, taskID)
+		}
+	}
+	s.mu.Unlock()
+	if entry != nil {
+		entry.markStarted()
+		entry.markDone()
+	}
+	updated, err := s.store().GetChatSubagent(finishCtx, taskID)
+	if err != nil {
+		return chat.Subagent{}, err
+	}
+	if settled {
+		s.notify(updated)
+	}
+	return s.withDisplayRole(updated), nil
 }
 
 // stopThread cancels the live sub-agents of a chat that is being deleted.
@@ -1036,16 +1333,37 @@ func (s *Subagents) stopThread(ctx context.Context, threadID string) {
 		return
 	}
 	for _, task := range tasks {
-		if task.Live() && task.ChildRunID != "" {
-			_ = s.store().SetChatSubagentCancelledBy(ctx, task.TaskID, chat.CancelledByUser)
-			s.mu.Lock()
-			batchCancel := s.batchCancel[task.TaskID]
-			s.mu.Unlock()
-			if batchCancel != nil {
-				batchCancel()
-			} else {
-				_ = s.runner.Cancel(task.ChildRunID)
+		if !task.Live() {
+			continue
+		}
+		_ = s.store().SetChatSubagentCancelledBy(ctx, task.TaskID, chat.CancelledByUser)
+		s.mu.Lock()
+		entry := s.live[task.TaskID]
+		var (
+			runID       string
+			cancelStart context.CancelFunc
+			batchCancel context.CancelFunc
+		)
+		if entry != nil {
+			entry.cancelled = true
+			if entry.cancelledBy == "" {
+				entry.cancelledBy = chat.CancelledByUser
 			}
+			runID = entry.runID
+			cancelStart = entry.cancelStart
+			batchCancel = entry.batchCancel
+		}
+		s.mu.Unlock()
+		if runID == "" {
+			runID = task.ChildRunID
+		}
+		if cancelStart != nil {
+			cancelStart()
+		}
+		if batchCancel != nil {
+			batchCancel()
+		} else if runID != "" {
+			_ = s.runner.Cancel(runID)
 		}
 	}
 }

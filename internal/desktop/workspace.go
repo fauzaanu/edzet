@@ -47,10 +47,18 @@ func (s *WorkspaceService) GetOpenFolder(ctx context.Context) (model.OpenFolder,
 	}
 	// An empty sidebar is a valid desktop state. Operations that need a
 	// vault still use the domain method directly and fail when none is open.
-	if s.workspace.OpenVaultPath() == "" {
+	// Read the active folder via the lock-free atomic snapshot and fetch fresh
+	// project metadata via the concurrent SQLite read pool so file navigation
+	// never blocks behind vaultMu during agent disk/SQLite writes.
+	path, project, ok := s.workspace.ActiveProjectSnapshot()
+	if !ok {
 		return model.OpenFolder{}, nil
 	}
-	return s.workspace.GetOpenFolder(ctx)
+	latest, err := s.workspace.GetProject(ctx, project.ID)
+	if err != nil {
+		return model.OpenFolder{}, err
+	}
+	return model.OpenFolder{Path: path, Name: filepath.Base(path), Workspace: latest}, nil
 }
 
 func (s *WorkspaceService) OpenFolder(ctx context.Context, path string) (*model.OpenFolder, error) {
@@ -82,15 +90,19 @@ func (s *WorkspaceService) PickMedia(ctx context.Context, kind string) (string, 
 	if s.pickFile == nil {
 		return "", &model.Error{Code: model.ErrUnavailable, Message: "media picker is unavailable"}
 	}
-	folder, err := s.workspace.GetOpenFolder(ctx)
-	if err != nil {
-		return "", err
+	vaultPath, _, ok := s.workspace.ActiveProjectSnapshot()
+	if !ok {
+		folder, err := s.workspace.GetOpenFolder(ctx)
+		if err != nil {
+			return "", err
+		}
+		vaultPath = folder.Path
 	}
 	filename, err := s.pickFile(kind, pattern)
 	if err != nil || filename == "" {
 		return "", err
 	}
-	return s.workspace.ImportMediaFile(folder.Path, filename, kind)
+	return s.workspace.ImportMediaFile(vaultPath, filename, kind)
 }
 
 func (s *WorkspaceService) ImportDocument(ctx context.Context, folderID, sourcePath string) (*model.Document, error) {
@@ -102,11 +114,16 @@ func (s *WorkspaceService) ImportDocument(ctx context.Context, folderID, sourceP
 		if s.pickFile == nil {
 			return nil, &model.Error{Code: model.ErrUnavailable, Message: "document picker is unavailable"}
 		}
-		folder, err := s.workspace.GetOpenFolder(ctx)
-		if err != nil {
-			return nil, err
+		vaultPath, _, ok := s.workspace.ActiveProjectSnapshot()
+		if !ok {
+			folder, err := s.workspace.GetOpenFolder(ctx)
+			if err != nil {
+				return nil, err
+			}
+			vaultPath = folder.Path
 		}
-		expectedVault = folder.Path
+		expectedVault = vaultPath
+		var err error
 		sourcePath, err = s.pickFile("Documents", app.ImportFilter())
 		if err != nil || sourcePath == "" {
 			return nil, err

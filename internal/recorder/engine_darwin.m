@@ -558,6 +558,8 @@ static CMSampleBufferRef edzet_copy_sample_buffer_with_offset(CMSampleBufferRef 
     self.videoInput.expectsMediaDataInRealTime = YES;
     if ([self.writer canAddInput:self.videoInput]) {
         [self.writer addInput:self.videoInput];
+    } else {
+        self.videoInput = nil;
     }
 
     NSDictionary *audioSettings = @{
@@ -571,6 +573,8 @@ static CMSampleBufferRef edzet_copy_sample_buffer_with_offset(CMSampleBufferRef 
         self.desktopAudioInput.expectsMediaDataInRealTime = YES;
         if ([self.writer canAddInput:self.desktopAudioInput]) {
             [self.writer addInput:self.desktopAudioInput];
+        } else {
+            self.desktopAudioInput = nil;
         }
     }
     if (self.microphone) {
@@ -578,6 +582,8 @@ static CMSampleBufferRef edzet_copy_sample_buffer_with_offset(CMSampleBufferRef 
         self.micAudioInput.expectsMediaDataInRealTime = YES;
         if ([self.writer canAddInput:self.micAudioInput]) {
             [self.writer addInput:self.micAudioInput];
+        } else {
+            self.micAudioInput = nil;
         }
     }
 
@@ -693,7 +699,10 @@ static CMSampleBufferRef edzet_copy_sample_buffer_with_offset(CMSampleBufferRef 
         dispatch_semaphore_signal(startSem);
     }];
     if (dispatch_semaphore_wait(startSem, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(5 * NSEC_PER_SEC))) != 0) {
-        [self.writer cancelWriting];
+        self.stopped = YES;
+        if (self.writer.status == AVAssetWriterStatusWriting) {
+            [self.writer cancelWriting];
+        }
         if (errorOut) {
             *errorOut = [NSError errorWithDomain:@"EdzetRecorder" code:5
                                         userInfo:@{NSLocalizedDescriptionKey: @"Timed out starting ScreenCaptureKit stream"}];
@@ -701,7 +710,10 @@ static CMSampleBufferRef edzet_copy_sample_buffer_with_offset(CMSampleBufferRef 
         return NO;
     }
     if (startErr) {
-        [self.writer cancelWriting];
+        self.stopped = YES;
+        if (self.writer.status == AVAssetWriterStatusWriting) {
+            [self.writer cancelWriting];
+        }
         if (errorOut) *errorOut = startErr;
         return NO;
     }
@@ -764,13 +776,21 @@ static CMSampleBufferRef edzet_copy_sample_buffer_with_offset(CMSampleBufferRef 
         }
         CMTime adjPTS = CMSampleBufferGetPresentationTimeStamp(adjusted);
         if (!self.writerStarted) {
+            if (self.writer.status != AVAssetWriterStatusWriting) {
+                CFRelease(adjusted);
+                return;
+            }
             self.writerStarted = YES;
             self.firstPTS = adjPTS;
             self.t0HostNs = edzet_host_clock_now_ns();
             [self.writer startSessionAtSourceTime:adjPTS];
             edzetRecorderOnFrame0(self.sessionID, self.t0HostNs, self.width, self.height, self.scaleFactor);
         }
-        if (self.writer.status == AVAssetWriterStatusWriting && self.videoInput.readyForMoreMediaData) {
+        // Guard strictly monotonic video PTS so pause/resume clock skew cannot poison AVAssetWriter.
+        BOOL videoInOrder = CMTIME_IS_VALID(adjPTS) &&
+                            CMTimeCompare(adjPTS, self.firstPTS) >= 0 &&
+                            (CMTIME_IS_INVALID(self.lastVideoPTS) || CMTimeCompare(adjPTS, self.lastVideoPTS) > 0);
+        if (videoInOrder && self.writer.status == AVAssetWriterStatusWriting && self.videoInput && self.videoInput.readyForMoreMediaData) {
             if ([self.videoInput appendSampleBuffer:adjusted]) {
                 self.lastVideoPTS = adjPTS;
                 self.frameCount++;
@@ -832,6 +852,7 @@ static CMSampleBufferRef edzet_copy_sample_buffer_with_offset(CMSampleBufferRef 
             [self appendWarning:[NSString stringWithFormat:@"Desktop audio stream stopped: %@", [error localizedDescription]]];
             return;
         }
+        self.stopped = YES;
         edzetRecorderOnError(self.sessionID, [[error localizedDescription] UTF8String]);
     }
 }
@@ -871,7 +892,39 @@ static CMSampleBufferRef edzet_copy_sample_buffer_with_offset(CMSampleBufferRef 
     });
 }
 
+- (void)stopStreamsWithTimeoutSeconds:(int64_t)timeoutSec {
+    SCStream *audioStream = self.desktopAudioStream;
+    SCStream *primaryStream = self.stream;
+    self.desktopAudioStream = nil;
+    self.stream = nil;
+
+    if (!audioStream && !primaryStream) {
+        return;
+    }
+
+    dispatch_group_t stopGroup = dispatch_group_create();
+    if (audioStream) {
+        dispatch_group_enter(stopGroup);
+        [audioStream stopCaptureWithCompletionHandler:^(NSError *error) {
+            (void)error;
+            dispatch_group_leave(stopGroup);
+        }];
+    }
+    if (primaryStream) {
+        dispatch_group_enter(stopGroup);
+        [primaryStream stopCaptureWithCompletionHandler:^(NSError *error) {
+            (void)error;
+            dispatch_group_leave(stopGroup);
+        }];
+    }
+    dispatch_group_wait(stopGroup, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(timeoutSec * NSEC_PER_SEC)));
+}
+
 - (BOOL)stopWithResult:(EdzetCaptureStopResult *)outResult error:(NSError **)errorOut {
+    // Flip atomic stopped flag first so any already-queued sample callbacks on
+    // sampleQueue short-circuit immediately instead of encoding more frames.
+    self.stopped = YES;
+
     dispatch_sync(self.sampleQueue, ^{
         if (self.paused) {
             // Close open pause span
@@ -884,26 +937,9 @@ static CMSampleBufferRef edzet_copy_sample_buffer_with_offset(CMSampleBufferRef 
             }];
             self.paused = NO;
         }
-        self.stopped = YES;
     });
 
-    if (self.desktopAudioStream) {
-        dispatch_semaphore_t s = dispatch_semaphore_create(0);
-        [self.desktopAudioStream stopCaptureWithCompletionHandler:^(NSError *error) {
-            dispatch_semaphore_signal(s);
-        }];
-        dispatch_semaphore_wait(s, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3 * NSEC_PER_SEC)));
-        self.desktopAudioStream = nil;
-    }
-
-    if (self.stream) {
-        dispatch_semaphore_t s = dispatch_semaphore_create(0);
-        [self.stream stopCaptureWithCompletionHandler:^(NSError *error) {
-            dispatch_semaphore_signal(s);
-        }];
-        dispatch_semaphore_wait(s, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(5 * NSEC_PER_SEC)));
-        self.stream = nil;
-    }
+    [self stopStreamsWithTimeoutSeconds:5];
 
     // Drain sampleQueue
     dispatch_sync(self.sampleQueue, ^{
@@ -915,25 +951,45 @@ static CMSampleBufferRef edzet_copy_sample_buffer_with_offset(CMSampleBufferRef 
     });
 
     if (self.writerStarted) {
-        [self.videoInput markAsFinished];
-        [self.desktopAudioInput markAsFinished];
-        [self.micAudioInput markAsFinished];
-        dispatch_semaphore_t wSem = dispatch_semaphore_create(0);
-        [self.writer finishWritingWithCompletionHandler:^{
-            dispatch_semaphore_signal(wSem);
-        }];
-        if (dispatch_semaphore_wait(wSem, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(120 * NSEC_PER_SEC))) != 0) {
+        AVAssetWriterStatus status = self.writer ? self.writer.status : AVAssetWriterStatusUnknown;
+        if (status == AVAssetWriterStatusFailed) {
             if (errorOut) {
-                *errorOut = [NSError errorWithDomain:@"EdzetRecorder" code:6
-                                            userInfo:@{NSLocalizedDescriptionKey: @"Timed out finalizing recording"}];
+                *errorOut = self.writer.error ?: [NSError errorWithDomain:@"EdzetRecorder" code:7
+                                                                userInfo:@{NSLocalizedDescriptionKey: @"Recording writer failed before stop"}];
             }
             return NO;
         }
-        if (self.writer.status == AVAssetWriterStatusFailed) {
-            if (errorOut) *errorOut = self.writer.error;
+        if (status == AVAssetWriterStatusCancelled) {
+            if (errorOut) {
+                *errorOut = [NSError errorWithDomain:@"EdzetRecorder" code:8
+                                            userInfo:@{NSLocalizedDescriptionKey: @"Recording writer was cancelled"}];
+            }
             return NO;
         }
-    } else {
+        if (status == AVAssetWriterStatusWriting) {
+            [self.videoInput markAsFinished];
+            [self.desktopAudioInput markAsFinished];
+            [self.micAudioInput markAsFinished];
+            dispatch_semaphore_t wSem = dispatch_semaphore_create(0);
+            [self.writer finishWritingWithCompletionHandler:^{
+                dispatch_semaphore_signal(wSem);
+            }];
+            if (dispatch_semaphore_wait(wSem, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(20 * NSEC_PER_SEC))) != 0) {
+                if (self.writer.status == AVAssetWriterStatusWriting) {
+                    [self.writer cancelWriting];
+                }
+                if (errorOut) {
+                    *errorOut = [NSError errorWithDomain:@"EdzetRecorder" code:6
+                                                userInfo:@{NSLocalizedDescriptionKey: @"Timed out finalizing recording"}];
+                }
+                return NO;
+            }
+            if (self.writer.status == AVAssetWriterStatusFailed) {
+                if (errorOut) *errorOut = self.writer.error;
+                return NO;
+            }
+        }
+    } else if (self.writer && self.writer.status == AVAssetWriterStatusWriting) {
         [self.writer cancelWriting];
     }
 
@@ -973,25 +1029,11 @@ static CMSampleBufferRef edzet_copy_sample_buffer_with_offset(CMSampleBufferRef 
 }
 
 - (void)cancelCapture {
+    self.stopped = YES;
     dispatch_sync(self.sampleQueue, ^{
-        self.stopped = YES;
+        self.paused = NO;
     });
-    if (self.desktopAudioStream) {
-        dispatch_semaphore_t s = dispatch_semaphore_create(0);
-        [self.desktopAudioStream stopCaptureWithCompletionHandler:^(NSError *error) {
-            dispatch_semaphore_signal(s);
-        }];
-        dispatch_semaphore_wait(s, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2 * NSEC_PER_SEC)));
-        self.desktopAudioStream = nil;
-    }
-    if (self.stream) {
-        dispatch_semaphore_t s = dispatch_semaphore_create(0);
-        [self.stream stopCaptureWithCompletionHandler:^(NSError *error) {
-            dispatch_semaphore_signal(s);
-        }];
-        dispatch_semaphore_wait(s, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3 * NSEC_PER_SEC)));
-        self.stream = nil;
-    }
+    [self stopStreamsWithTimeoutSeconds:3];
     // Drain sampleQueue after streams stop before closing files or cancelling writer
     dispatch_sync(self.sampleQueue, ^{
         if (self.framesIdxFile) {
@@ -999,7 +1041,9 @@ static CMSampleBufferRef edzet_copy_sample_buffer_with_offset(CMSampleBufferRef 
             self.framesIdxFile = NULL;
         }
     });
-    [self.writer cancelWriting];
+    if (self.writer && self.writer.status == AVAssetWriterStatusWriting) {
+        [self.writer cancelWriting];
+    }
     if (self.outputMovPath.length > 0) {
         [[NSFileManager defaultManager] removeItemAtPath:self.outputMovPath error:nil];
     }

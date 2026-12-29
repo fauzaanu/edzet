@@ -23,6 +23,7 @@
   } = $props()
   let showDelegation = $state(false)
   let confirming = $state(false)
+  let cancelling = $state(false)
   let cancelButton = $state<HTMLButtonElement>()
   let keepButton = $state<HTMLButtonElement>()
 
@@ -44,6 +45,7 @@
   const statusIcons: Record<SubagentStatusIcon, typeof Check> = { clock: Clock, loader: Loader, check: Check, 'circle-x': CircleX, ban: Ban }
   const roleIcons: Record<SubagentRoleIcon, typeof Bot> = { bot: Bot, search: Search, 'clipboard-check': ClipboardCheck, image: Image }
   const card = $derived(subagentCard(task))
+  const isCancelling = $derived(cancelling || chatThreads.isCancellingSubagent(task))
   const RoleIcon = $derived(roleIcons[card.roleIcon])
   const StatusIcon = $derived(statusIcons[card.statusIcon])
   const model = $derived(modelLabel(card.harness, card.model))
@@ -61,7 +63,6 @@
   let scroller = $state<HTMLDivElement>()
   let back = $state<HTMLButtonElement>()
   let follow = true
-  let cancelling = $state(false)
   let failure = $state('')
 
   let liveText = $state('')
@@ -80,7 +81,14 @@
   onDestroy(frame.cancel)
 
   $effect(() => {
+    void task.taskId
+    confirming = false
+    failure = ''
+    showDelegation = false
     if (task.childThreadId) void chatThreads.loadMessages(task.childThreadId)
+  })
+  $effect(() => {
+    if (!card.canCancel && confirming) confirming = false
   })
   // Keyboard focus moves into the view that replaced the chat.
   $effect(() => { back?.focus({ preventScroll: true }) })
@@ -95,7 +103,7 @@
   }
 
   async function cancel() {
-    if (cancelling) return
+    if (isCancelling) return
     cancelling = true
     failure = ''
     try {
@@ -120,8 +128,12 @@
       </span>
     </button>
     <div class="target">
-      <span class="status {card.tone}" class:live={card.statusIcon === 'loader'}>
-        <StatusIcon size={12} strokeWidth={2.2} aria-hidden="true" />{card.statusLabel}
+      <span class="status {card.tone}" class:live={card.statusIcon === 'loader' || isCancelling}>
+        {#if isCancelling}
+          <Loader size={12} strokeWidth={2.2} aria-hidden="true" />Cancelling…
+        {:else}
+          <StatusIcon size={12} strokeWidth={2.2} aria-hidden="true" />{card.statusLabel}
+        {/if}
       </span>
       <SubagentTime {task} />
     </div>
@@ -190,10 +202,15 @@
 
   <footer class="foot" lang="en" dir="ltr">
     {#if failure}<p class="error" role="alert" dir="auto" data-selectable>{failure}</p>{/if}
-    {#if confirming && card.canCancel}
+    {#if isCancelling && card.canCancel}
+      <span class="note"><LockKeyhole size={12} aria-hidden="true" />Read-only thread</span>
+      <button type="button" class="sm stop" disabled>
+        <Loader size={11} class="spin" aria-hidden="true" />Cancelling…
+      </button>
+    {:else if confirming && card.canCancel}
       <span>Cancel task?</span>
-      <button bind:this={keepButton} type="button" class="sm" disabled={cancelling} onclick={() => void confirmCancel(false)}>Keep task</button>
-      <button type="button" class="sm stop" disabled={cancelling} onclick={() => void cancel()}>Cancel task</button>
+      <button bind:this={keepButton} type="button" class="sm" disabled={isCancelling} onclick={() => void confirmCancel(false)}>Keep task</button>
+      <button type="button" class="sm stop" disabled={isCancelling} onclick={() => void cancel()}>Cancel task</button>
     {:else}
       <span class="note"><LockKeyhole size={12} aria-hidden="true" />Read-only thread{delivery ? ' · ' + delivery : ''}</span>
       {#if card.canCancel}
@@ -225,7 +242,7 @@
     background: var(--chrome);
     border-block-end: 1px solid var(--line);
   }
-  .back { justify-content: start; min-inline-size: 0; gap: 8px; padding: 8px 4px; }
+  .back { flex: 1 1 auto; justify-content: start; min-inline-size: 0; gap: 8px; padding: 8px 4px; }
   .titles { display: grid; text-align: start; min-inline-size: 0; gap: 2px; }
   strong, .parent, .model { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   strong { font-size: 14px; font-weight: 600; }
@@ -235,8 +252,8 @@
   .target { display: grid; justify-items: end; flex: none; }
   .identity { display: flex; align-items: center; gap: 7px; font-size: 12px; min-inline-size: 0; }
   .model { font-weight: 600; }
-  .role { display: flex; align-items: center; gap: 4px; padding-inline-start: 7px; border-inline-start: 1px solid var(--bezel); color: var(--muted); }
-  .status { display: flex; align-items: center; gap: 4px; color: var(--muted); font-size: 11.5px; }
+  .role { display: flex; flex: none; align-items: center; gap: 4px; padding-inline-start: 7px; border-inline-start: 1px solid var(--bezel); color: var(--muted); white-space: nowrap; }
+  .status { display: flex; flex: none; align-items: center; gap: 4px; color: var(--muted); font-size: 11.5px; white-space: nowrap; }
   .status.danger { color: var(--danger); }
   .status.live :global(svg) { color: var(--ai-teal); animation: inspector-spin 1.1s linear infinite; }
 
@@ -267,6 +284,8 @@
   .prompt {
     justify-self: end;
     max-inline-size: 85%;
+    min-inline-size: 0;
+    overflow-wrap: anywhere;
     margin: 0;
     padding: 8px 14px;
     border-radius: 14px 14px 4px 14px;
@@ -278,7 +297,8 @@
   }
   .prompt:dir(rtl) { font-family: var(--writing-font); }
   .earlier { justify-self: center; color: var(--muted); }
-  .reply-block { display: grid; gap: 8px; min-inline-size: 0; }
+  .reply-block { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; min-inline-size: 0; }
+  .reply { min-inline-size: 0; }
   .reply :global(.markdown-content) { font-size: 14.5px; line-height: 1.6; color: var(--ink); }
   .reply :global(.markdown-content > :last-child) { margin-block-end: 0; }
   .reply :global(.markdown-content p) { margin-block: 0 .7em; }
@@ -303,9 +323,11 @@
   .foot .note { flex: 1 1 120px; display: flex; align-items: center; gap: 6px; }
   .foot button { font-size: 12px; padding-inline: 8px; }
   .foot .stop { background: var(--danger-tint); color: var(--danger); }
+  .foot .stop :global(.spin) { animation: inspector-spin 1.1s linear infinite; }
   .foot .error { flex: 1 1 100%; }
   @keyframes inspector-spin { to { transform: rotate(360deg); } }
   @media (prefers-reduced-motion: reduce) {
     .status.live :global(svg) { animation: none; }
+    .foot .stop :global(.spin) { animation: none; }
   }
 </style>

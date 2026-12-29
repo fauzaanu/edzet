@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -544,4 +545,134 @@ func TestRecorderPluginLifecycleSyncDoesNotDeadlock(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("SetEnabled(recorder) deadlocked")
 	}
+}
+
+func TestIsStreamAIEventClassification(t *testing.T) {
+	cases := []struct {
+		label   string
+		name    string
+		payload any
+		want    bool
+	}{
+		{"response chunk", ai.RunEvent, ai.Event{Kind: "response", Text: "hello"}, true},
+		{"thinking chunk", ai.RunEvent, ai.Event{Kind: "thinking", Text: "hmm"}, true},
+		{"running status", ai.RunEvent, ai.Event{Kind: "status", Status: "running"}, true},
+		{"queued status", ai.RunEvent, ai.Event{Kind: "status", Status: "queued"}, true},
+		{"mcp event", ai.RunEvent, ai.Event{Kind: "mcp", Status: "Running"}, true},
+		{"terminal status cancelled", ai.RunEvent, ai.Event{Kind: "status", Status: "cancelled"}, false},
+		{"terminal status done", ai.RunEvent, ai.Event{Kind: "status", Status: "done"}, false},
+		{"terminal status failed", ai.RunEvent, ai.Event{Kind: "status", Status: "failed"}, false},
+		{"terminal kind cancelled", ai.RunEvent, ai.Event{Kind: "cancelled"}, false},
+		{"terminal kind done", ai.RunEvent, ai.Event{Kind: "done"}, false},
+		{"terminal kind error", ai.RunEvent, ai.Event{Kind: "error"}, false},
+		{"recorder state", recorder.EventState, recorder.RecorderState{State: recorder.StateIdle}, false},
+		{"chat subagent", "chat:subagent", map[string]any{"status": "cancelled"}, false},
+		{"workspace changed", "workspace:changed", map[string]any{"operation": "save"}, false},
+	}
+	for _, tc := range cases {
+		if got := isStreamAIEvent(tc.name, tc.payload); got != tc.want {
+			t.Errorf("%s: isStreamAIEvent(%q, %T) = %v, want %v", tc.label, tc.name, tc.payload, got, tc.want)
+		}
+	}
+}
+
+type fakeRecorderEngine struct{}
+
+type fakeRecorderSession struct{}
+
+func (fakeRecorderSession) Pause() error  { return nil }
+func (fakeRecorderSession) Resume() error { return nil }
+func (fakeRecorderSession) Stop() (recorder.CaptureStopResult, error) {
+	return recorder.CaptureStopResult{DurationMediaMs: 1000, T0HostNs: recorder.HostClockNowNs()}, nil
+}
+func (fakeRecorderSession) Cancel() error { return nil }
+
+func (fakeRecorderEngine) Capabilities() recorder.Capabilities {
+	return recorder.Capabilities{Supported: true}
+}
+func (fakeRecorderEngine) CheckPermissions(context.Context) (recorder.PermissionStatus, error) {
+	return recorder.PermissionStatus{Granted: true, ScreenRecording: "granted"}, nil
+}
+func (fakeRecorderEngine) OpenScreenRecordingSettings() error { return nil }
+func (fakeRecorderEngine) SetWindowProvider(func() uintptr)   {}
+func (fakeRecorderEngine) StartCapture(_ context.Context, _ recorder.CaptureConfig, cb recorder.CaptureCallbacks) (recorder.CaptureSession, error) {
+	if cb.OnFrame0 != nil {
+		cb.OnFrame0(recorder.HostClockNowNs(), 1280, 720, 2)
+	}
+	return fakeRecorderSession{}, nil
+}
+func (fakeRecorderEngine) ExportTake(context.Context, recorder.EngineExportRequest, func(float64)) (recorder.EngineExportResult, error) {
+	return recorder.EngineExportResult{}, nil
+}
+
+func TestAsyncRecorderMarkerQueueNonBlockingAndDeduplicatesThinking(t *testing.T) {
+	mgr := recorder.NewManager(t.TempDir(), fakeRecorderEngine{}, nil)
+	t.Cleanup(func() { _ = mgr.Close() })
+
+	var mgrRef atomic.Pointer[recorder.Manager]
+	mgrRef.Store(mgr)
+	q := newRecorderMarkerQueue(&mgrRef)
+	t.Cleanup(q.Close)
+
+	summary, err := mgr.StartRecording(t.Context(), recorder.StartOptions{Title: "Agent Burst"})
+	if err != nil {
+		t.Fatalf("StartRecording: %v", err)
+	}
+
+	// Emit a burst of 200 streaming thinking chunks concurrently across 4 runs.
+	var wg sync.WaitGroup
+	start := time.Now()
+	for r := range 4 {
+		runID := "run-" + strconv.Itoa(r)
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			q.EnqueueAIRunEvent(ai.Event{RunID: runID, Kind: "start"})
+			for range 50 {
+				q.EnqueueAIRunEvent(ai.Event{RunID: runID, Kind: "thinking", Text: "step"})
+			}
+			q.EnqueueAIRunEvent(ai.Event{RunID: runID, Kind: "thinking", Status: "Done"})
+			q.EnqueueAIRunEvent(ai.Event{RunID: runID, Kind: "done"})
+		}()
+	}
+	wg.Wait()
+	if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
+		t.Fatalf("async marker enqueue blocked: %v", elapsed)
+	}
+
+	// Wait briefly for worker to drain markers into the active take.
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		if mgr.State().MarkerCount >= 16 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for async markers, count=%d", mgr.State().MarkerCount)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	detail, err := mgr.StopRecording()
+	if err != nil {
+		t.Fatalf("StopRecording: %v", err)
+	}
+	if detail.Meta.TakeID != summary.TakeID {
+		t.Fatalf("unexpected take id %q", detail.Meta.TakeID)
+	}
+
+	// Each of the 4 runs should have produced exactly 1 ai_thinking_start (not 50!).
+	thinkStarts := 0
+	for _, m := range detail.Markers {
+		if m.Type == "ai_thinking_start" {
+			thinkStarts++
+		}
+	}
+	if thinkStarts != 4 {
+		t.Fatalf("expected 4 deduplicated ai_thinking_start markers (1 per run), got %d (total markers=%d)", thinkStarts, len(detail.Markers))
+	}
+
+	// Enqueue after Close must be a safe no-op (never panic).
+	q.Close()
+	q.Enqueue(recorder.MarkerInput{Src: "go", Type: "view_switch", Zone: "workspace", Label: "after-close"})
+	q.EnqueueAIRunEvent(ai.Event{RunID: "run-after", Kind: "start"})
 }

@@ -329,6 +329,9 @@
 
   .browser-empty {
     flex: 1 1 auto;
+    min-inline-size: 0;
+    min-block-size: 0;
+    overflow: auto;
     display: grid;
     place-content: center;
     justify-items: center;

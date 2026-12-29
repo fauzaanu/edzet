@@ -40,6 +40,7 @@ interface WorkspaceView {
 /** Only the running desktop can consent to leaving its current draft. */
 async function openRemote(request: OpenRequest, view: WorkspaceView, cancelled: () => boolean) {
   const { projectId, documentId, expiresAt } = request
+  if (cancelled() || Date.now() >= expiresAt) return false
   if (request.prepareChat) {
     const ready = () => !cancelled() && Date.now() < expiresAt && !studio.loading && !studio.switching
       && !view.blocked(true) && !editor.inlinePaused && !editor.conflict && !editor.locked
@@ -79,6 +80,7 @@ async function openRemote(request: OpenRequest, view: WorkspaceView, cancelled: 
 
 async function prepareProjectSwitch(request: PrepareSwitchRequest, view: WorkspaceView, cancelled: () => boolean) {
   const { expiresAt } = request
+  if (cancelled() || Date.now() >= expiresAt) return false
   const ready = () => !cancelled() && Date.now() < expiresAt && !studio.loading && !studio.switching
     && !view.blocked(true) && !editor.inlinePaused && !editor.conflict && !editor.locked
   await view.finishPairing?.()
@@ -89,6 +91,7 @@ async function prepareProjectSwitch(request: PrepareSwitchRequest, view: Workspa
 
 async function followProjectSwitch(request: ProjectSwitchedRequest, view: WorkspaceView, cancelled: () => boolean) {
   const { projectId, expiresAt } = request
+  if (cancelled() || Date.now() >= expiresAt) return
   if (editor.draft && editor.draft.document.projectId !== projectId) {
     await editor.open(null)
   }
@@ -122,7 +125,7 @@ async function followProjectSwitch(request: ProjectSwitchedRequest, view: Worksp
 export function listenRemoteNavigation(view: WorkspaceView) {
   const pending = new Set<string>()
   const cancel = Events.On('remote:cancel', event => {
-    if (!event.sender) pending.delete(event.data)
+    if (!event.sender && typeof event.data === 'string') pending.delete(event.data)
   })
   const open = Events.On('remote:open', async event => {
     const data: OpenRequest = event.data

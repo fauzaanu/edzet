@@ -37,16 +37,20 @@ function point(event: MouseEvent) {
 }
 
 function focus(target: EventTarget | null, x?: number): Pick<MarkerInput, 'zone' | 'rect'> {
-  const el = target instanceof Element ? target : document.activeElement
+  const el = typeof Element !== 'undefined' && target instanceof Element
+    ? target
+    : (typeof document !== 'undefined' ? document.activeElement : null)
   const box = el?.getBoundingClientRect()
-  const w = Math.max(1, window.innerWidth)
-  const h = Math.max(1, window.innerHeight)
+  const w = Math.max(1, (typeof window !== 'undefined' && window.innerWidth) || 1)
+  const h = Math.max(1, (typeof window !== 'undefined' && window.innerHeight) || 1)
   const left = clamp((box?.left ?? 0) / w)
   const top = clamp((box?.top ?? 0) / h)
   const right = clamp((box?.right ?? w) / w)
   const bottom = clamp((box?.bottom ?? h) / h)
   return { zone: zoneFor(el, x ?? (left + right) / 2), rect: [left, top, right - left, bottom - top] }
 }
+
+const maxPendingMarkers = 2000
 
 export function startTelemetry(
   takeId: string,
@@ -55,13 +59,16 @@ export function startTelemetry(
 ) {
   const started = performance.now()
   let offset: number | undefined
-  let inFlight = Promise.resolve()
+  let inFlight: Promise<void> = Promise.resolve()
+  let sending = false
+  let stopped = false
   let pending: MarkerInput[] = []
   let typing: ReturnType<typeof focus> | undefined
-  let idle: number | undefined
+  let idle: ReturnType<typeof setTimeout> | undefined
   const nowNs = () => Math.round(performance.now() * 1e6)
 
   async function sync() {
+    if (stopped) return
     const sent = performance.now()
     try {
       const hostNs = await syncClock()
@@ -70,10 +77,15 @@ export function startTelemetry(
   }
 
   function emit(marker: MarkerInput) {
+    if (stopped) return
+    if (pending.length >= maxPendingMarkers) {
+      const cursorIdx = pending.findIndex(item => item.type === 'cursor')
+      pending.splice(cursorIdx >= 0 ? cursorIdx : 0, 1)
+    }
     pending.push({ src: 'fe', hostTimeNs: nowNs(), ...marker })
   }
   function mark(marker: MarkerInput) {
-    emit({ ...focus(document.activeElement), ...marker })
+    emit({ ...focus(typeof document !== 'undefined' ? document.activeElement : null), ...marker })
   }
   function endTyping() {
     if (typing) emit({ type: 'typing_end', ...typing })
@@ -81,13 +93,13 @@ export function startTelemetry(
   }
   function input(event: Event) {
     const el = event.target
-    if (!(el instanceof HTMLElement) || !(el.isContentEditable || el.matches('textarea, input, [role="textbox"]'))) return
+    if (typeof HTMLElement === 'undefined' || !(el instanceof HTMLElement) || !(el.isContentEditable || el.matches('textarea, input, [role="textbox"]'))) return
     if (!typing) {
       typing = focus(el)
       emit({ type: 'typing_start', ...typing })
     }
     clearTimeout(idle)
-    idle = window.setTimeout(endTyping, 1000)
+    idle = setTimeout(endTyping, 1000)
   }
   let lastCursor: { x: number; y: number } | undefined
   let lastMoveAt = -Infinity
@@ -119,8 +131,7 @@ export function startTelemetry(
     emit({ type: 'click', ...focus(button ?? event.target, x), x, y, label: label && label.length <= 32 ? label : undefined })
   }
 
-  function flush(finalMediaStartMs?: number) {
-    if (!pending.length) return inFlight
+  function prepareBatch(finalMediaStartMs?: number): MarkerInput[] {
     const batch = pending
     pending = []
     for (const marker of batch) {
@@ -131,33 +142,59 @@ export function startTelemetry(
       if (offset === undefined) delete marker.hostTimeNs
       else marker.hostTimeNs = marker.hostTimeNs! + offset
     }
-    inFlight = inFlight.then(() => sendBatch(takeId, batch)).catch(() => {
-      // A native stop may already have closed this take.
-    })
+    return batch
+  }
+
+  function flush(finalMediaStartMs?: number, force = false) {
+    if (!pending.length) return inFlight
+    // Coalesce pending markers while a batch is already in flight so a slow RPC
+    // under heavy AI agent activity cannot build an unbounded sequential queue.
+    if (sending && !force) return inFlight
+    const batch = prepareBatch(finalMediaStartMs)
+    sending = true
+    const run = async () => {
+      try {
+        await sendBatch(takeId, batch)
+      } catch {
+        // A native stop may already have closed this take.
+      } finally {
+        sending = false
+      }
+    }
+    inFlight = inFlight.then(run, run)
     return inFlight
   }
 
   current = mark
   void sync()
-  const ping = window.setInterval(sync, 15000)
-  const timer = window.setInterval(flush, 500)
+  const ping = setInterval(sync, 15000)
+  const timer = setInterval(() => { void flush() }, 500)
+  ;(ping as { unref?: () => void })?.unref?.()
+  ;(timer as { unref?: () => void })?.unref?.()
   const options = { passive: true, capture: true }
-  window.addEventListener('pointermove', cursor, options)
-  window.addEventListener('wheel', cursor, options)
-  window.addEventListener('keydown', input, options)
-  window.addEventListener('input', input, options)
-  window.addEventListener('click', click, options)
+  const hasWindowListeners = typeof window !== 'undefined' && typeof window.addEventListener === 'function'
+  if (hasWindowListeners) {
+    window.addEventListener('pointermove', cursor, options)
+    window.addEventListener('wheel', cursor, options)
+    window.addEventListener('keydown', input, options)
+    window.addEventListener('input', input, options)
+    window.addEventListener('click', click, options)
+  }
   return function stop(finalMediaStartMs?: number) {
+    if (stopped) return inFlight
     if (current === mark) current = undefined
-    window.removeEventListener('pointermove', cursor, options)
-    window.removeEventListener('wheel', cursor, options)
-    window.removeEventListener('keydown', input, options)
-    window.removeEventListener('input', input, options)
-    window.removeEventListener('click', click, options)
+    if (hasWindowListeners) {
+      window.removeEventListener('pointermove', cursor, options)
+      window.removeEventListener('wheel', cursor, options)
+      window.removeEventListener('keydown', input, options)
+      window.removeEventListener('input', input, options)
+      window.removeEventListener('click', click, options)
+    }
     clearInterval(ping)
     clearInterval(timer)
     clearTimeout(idle)
     endTyping()
-    return flush(finalMediaStartMs)
+    stopped = true
+    return flush(finalMediaStartMs, true)
   }
 }

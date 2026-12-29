@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 
 	"edzet/internal/model"
@@ -387,5 +388,93 @@ func TestStreamBufCompactSplitBearerAndInlineSecret(t *testing.T) {
 	out2 := b2.snapshot(redactor(string(b2.tail)))
 	if strings.Contains(out2, "def123456789") || strings.Contains(out2, "sk-abc") {
 		t.Fatalf("split inline secret leaked after compaction: %q", out2[max(0, len(out2)-200):])
+	}
+}
+
+type blockingEmitDriver struct {
+	id string
+}
+
+func (d blockingEmitDriver) ID() string                     { return d.id }
+func (d blockingEmitDriver) Label() string                  { return d.id }
+func (d blockingEmitDriver) Available(context.Context) bool { return true }
+func (d blockingEmitDriver) ListModels(context.Context) ([]Model, error) {
+	return nil, nil
+}
+func (d blockingEmitDriver) Run(ctx context.Context, req Request, emit func(Event)) error {
+	emit(Event{Kind: "status", Status: "running"})
+	emit(Event{Kind: "response", Text: req.Prompt})
+	if req.Prompt == "block-publish" {
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	return nil
+}
+
+func TestRunnerConcurrentEmitDoesNotSerializeAcrossRuns(t *testing.T) {
+	publishBlocked := make(chan struct{})
+	releasePublish := make(chan struct{})
+	var blockOnce sync.Once
+	runBDone := make(chan struct{})
+	var runBID string
+	var idMu sync.Mutex
+
+	runner := NewRunner(t.TempDir(), nil, func(event Event) {
+		if event.Kind == "response" && event.Text == "block-publish" {
+			blockOnce.Do(func() {
+				close(publishBlocked)
+				<-releasePublish
+			})
+		}
+		idMu.Lock()
+		bID := runBID
+		idMu.Unlock()
+		if bID != "" && event.RunID == bID && event.Kind == "status" && event.Status == "done" {
+			close(runBDone)
+		}
+	}, nil)
+	defer func() {
+		select {
+		case <-releasePublish:
+		default:
+			close(releasePublish)
+		}
+		runner.Close()
+	}()
+	runner.RegisterHarness(blockingEmitDriver{id: "emit-test"})
+
+	runA, err := runner.Start(Request{Harness: "emit-test", Prompt: "block-publish"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-publishBlocked:
+	case <-time.After(3 * time.Second):
+		t.Fatal("run A did not reach publish")
+	}
+
+	runB, err := runner.Start(Request{
+		Harness: "emit-test",
+		Prompt:  "fast-run",
+		OnStart: func(id string) {
+			idMu.Lock()
+			runBID = id
+			idMu.Unlock()
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-runBDone:
+	case <-time.After(3 * time.Second):
+		t.Fatal("run B was blocked by run A's publish callback")
+	}
+	if err := runner.Cancel(runA); err != nil {
+		t.Fatal(err)
+	}
+	close(releasePublish)
+	if got, err := runner.Get(runB); err != nil || got.Status != "done" || got.Text != "fast-run" {
+		t.Fatalf("runB = %+v, %v", got, err)
 	}
 }

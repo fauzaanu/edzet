@@ -118,7 +118,7 @@ class Presence {
     this.followEnabled = enabled
     if (!enabled) {
       this.request = null
-      this.blockRequest = null
+      if (!this.blockRequest?.manual) this.blockRequest = null
       this.latestTarget = ''
       for (const action of this.actions) if (!action.focus?.manual) action.focus = undefined
     }
@@ -181,8 +181,10 @@ class Presence {
         toolName, mode: target.mode, harness: run.harness, item: target.item,
         refs: target.refs, index: target.blockIndex, updatedAt: Date.now(),
       }
-      this.actions.push({ key, projectId, runId, mode: target.mode, until: Infinity, documentId: id,
-        focus: navigate && target.item ? { key, runId, item: target.item } : undefined })
+      if (navigate || target.mode === 'write') {
+        this.actions.push({ key, projectId, runId, mode: target.mode, until: Infinity, documentId: id,
+          focus: navigate && target.item ? { key, runId, item: target.item } : undefined })
+      }
       if (!navigate) return
       if (isBrowser) {
         if (event.toolName !== 'edzet_browser_status') {
@@ -202,12 +204,11 @@ class Presence {
     }
 
     const action = this.actions.find(action => action.key === key && action.runId === runId)
-    if (!action) return
-    action.until = Date.now() + MIN_VISIBLE_MS
-    const id = event.scope.documentId || action.documentId || target.documents.at(-1)?.id
+    const id = event.scope.documentId || action?.documentId || target.documents.at(-1)?.id
     if (event.status === 'Done') {
       const created = /^edzet_(create_|import_|duplicate_|apply_template)/.test(toolName)
-      if (id && run && (action.mode === 'write' || created || toolName === 'edzet_browser_clip_to_canvas')
+      const mode = action?.mode ?? target.mode
+      if (id && run && (mode === 'write' || created || toolName === 'edzet_browser_clip_to_canvas')
           && !run.written.includes(id)) run.written.push(id)
       if (run?.latestTarget?.key === key) {
         const latest = run.latestTarget
@@ -218,13 +219,15 @@ class Presence {
         }
         if (target.item) latest.item = target.item
       }
-      if (id && navigate && action.projectId === projectId) {
+      if (action && id && navigate && this.followEnabled && action.projectId === projectId) {
         action.documentId = id
         if (target.item && this.latestTarget === key) action.focus = { key, runId, item: target.item }
         if (event.scope.documentId && this.latestTarget === key) this.request = { key, projectId, documentId: id, created }
       }
     }
     if (event.status === 'Failed' && this.request?.key === key) this.request = null
+    if (!action) return
+    action.until = Date.now() + MIN_VISIBLE_MS
     this.schedule()
   }
 
@@ -278,12 +281,18 @@ class Presence {
   /** The run finished, failed, was cancelled or lost its connection: unlock and fade its glow. */
   end(id: string) {
     delete this.runs[id]
-    this.actions = this.actions.filter(action => action.runId !== id || action.until !== Infinity)
-    const now = Date.now()
-    for (const pulse of this.pulses) {
-      if (pulse.runId === id && pulse.until === Infinity) pulse.until = Math.max(pulse.started + MIN_VISIBLE_MS, now + AFTERGLOW_MS)
+    if (this.actions.some(action => action.runId === id && action.until === Infinity)) {
+      this.actions = this.actions.filter(action => action.runId !== id || action.until !== Infinity)
     }
-    this.schedule()
+    const now = Date.now()
+    let updatedPulses = false
+    for (const pulse of this.pulses) {
+      if (pulse.runId === id && pulse.until === Infinity) {
+        pulse.until = Math.max(pulse.started + MIN_VISIBLE_MS, now + AFTERGLOW_MS)
+        updatedPulses = true
+      }
+    }
+    if (updatedPulses || this.pulses.length || this.actions.length) this.schedule()
   }
 
   /** Records one Edzet MCP call event (Running, then Done or Failed). */
@@ -391,12 +400,20 @@ class Presence {
   /** Prunes faded pulses and wakes again at the next fade. */
   private schedule() {
     clearTimeout(this.timer)
-    this.now = Date.now()
-    this.pulses = this.pulses.filter(pulse => pulse.until > this.now)
-    this.actions = this.actions.filter(action => action.until > this.now)
+    const now = Date.now()
+    const expiredPulses = this.pulses.some(pulse => pulse.until <= now)
+    if (expiredPulses) this.pulses = this.pulses.filter(pulse => pulse.until > now)
+    if (expiredPulses || this.pulses.length) this.now = now
+    const staleAction = (action: Action) =>
+      action.until <= now || (action.until === Infinity && Boolean(action.runId) && !this.runs[action.runId!])
+    if (this.actions.some(staleAction)) {
+      this.actions = this.actions.filter(action => !staleAction(action))
+    }
     if (this.blockRequest && !this.actions.some(action => action.key === this.blockRequest?.key)) this.blockRequest = null
-    const next = Math.min(...this.pulses.map(pulse => pulse.until), ...this.actions.map(action => action.until))
-    if (Number.isFinite(next)) this.timer = setTimeout(() => this.schedule(), Math.max(16, next - this.now + 4))
+    let next = Infinity
+    for (const pulse of this.pulses) if (pulse.until < next) next = pulse.until
+    for (const action of this.actions) if (action.until < next) next = action.until
+    if (Number.isFinite(next)) this.timer = setTimeout(() => this.schedule(), Math.max(16, next - now + 4))
   }
 }
 

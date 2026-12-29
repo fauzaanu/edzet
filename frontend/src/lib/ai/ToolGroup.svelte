@@ -26,9 +26,9 @@
         const x = prev.offsetLeft + prev.offsetWidth + 2
         const y = prev.offsetTop + prev.offsetHeight / 2
         const end = next.offsetTop + next.offsetHeight / 2
-        if (end === y) paths.push(`M${x} ${y}h10m-3 -3l3 3-3 3`)
+        if (Math.abs(end - y) < 2) paths.push(`M${x} ${y}h10m-3 -3l3 3-3 3`)
         else {
-          const r = (end - y) / 4
+          const r = Math.max(1, (end - y) / 4)
           paths.push(`M${x} ${y}h3a${r} ${r} 0 0 1 0 ${2 * r}H${r + 1}a${r} ${r} 0 0 0 0 ${2 * r}H13m-3 -3l3 3-3 3`)
         }
       }
@@ -87,7 +87,7 @@
 </div>
 
 <style>
-  .controls { display: flex; align-items: center; gap: 2px; }
+  .controls { display: flex; align-items: center; flex-wrap: nowrap; min-inline-size: 0; gap: 2px; }
   .divider::before { content: ''; block-size: 13px; inline-size: 1px; margin-inline: 4px 6px; background: var(--bezel); }
   button {
     min-block-size: 26px;

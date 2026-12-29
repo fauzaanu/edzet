@@ -95,7 +95,15 @@
   }
   p,
   .error {
+    flex: none;
     padding: 8px 12px;
     font-size: 12px;
+  }
+  .error {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    min-inline-size: 0;
   }
 </style>

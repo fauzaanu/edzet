@@ -14,8 +14,11 @@ type DocumentBody struct {
 // mediaDocuments limits a query to the visible documents of one project at
 // the vault root or in a top-level folder, in sidebar order: root documents
 // first, then each folder's documents.
-const mediaDocuments = ` FROM visible_documents d LEFT JOIN folders f ON f.id = d.folder_id
-	WHERE d.project_id = ? AND (d.folder_id IS NULL OR f.parent_id IS NULL) AND `
+const mediaDocuments = ` FROM documents d
+	JOIN projects p ON p.id = d.project_id
+	LEFT JOIN folders f ON f.id = d.folder_id AND f.project_id = d.project_id AND f.parent_id IS NULL AND f.deleted_at IS NULL
+	WHERE d.project_id = ? AND d.deleted_at IS NULL AND p.deleted_at IS NULL
+	AND (d.folder_id IS NULL OR f.id IS NOT NULL) AND `
 
 // ListDocumentBodies returns, in one query, the id and body of every document
 // of a project whose body contains marker. Documents that cannot reference
@@ -25,7 +28,7 @@ func (s *Store) ListDocumentBodies(ctx context.Context, projectID, marker string
 		var document DocumentBody
 		err := row.Scan(&document.ID, &document.Body)
 		return document, err
-	}, visibleDocuments+"SELECT d.id, d.body"+mediaDocuments+`instr(d.body, ?) > 0
+	}, "SELECT d.id, d.body"+mediaDocuments+`instr(d.body, ?) > 0
 		ORDER BY d.folder_id IS NOT NULL, f.position, f.id, d.position, d.id`, projectID, marker)
 }
 
@@ -41,7 +44,7 @@ func (s *Store) CountDocumentsContaining(ctx context.Context, projectID string, 
 		args = append(args, text)
 	}
 	var count int
-	err := s.reader().QueryRowContext(ctx, visibleDocuments+"SELECT count(*)"+mediaDocuments+"("+
+	err := s.reader().QueryRowContext(ctx, "SELECT count(*)"+mediaDocuments+"("+
 		strings.TrimSuffix(strings.Repeat("instr(d.body, ?) > 0 OR ", len(texts)), " OR ")+")", args...).Scan(&count)
 	return count, classify(err)
 }

@@ -797,6 +797,8 @@
     scheduleRender()
   }
 
+  let flushing = false
+
   function scheduleSave() {
     if (effectiveReadOnly) return
     clearTimeout(saveTimer)
@@ -806,7 +808,7 @@
   }
 
   function commitScene(nextScene: CanvasScene, label: string, pushHistory = true) {
-    if (effectiveReadOnly) return
+    if (effectiveReadOnly && !(flushing && !boardReadOnly && !corrupt && !conflict)) return
     const before = scene
     if (pushHistory) {
       const recorded = history.push(before, nextScene, label)
@@ -819,12 +821,19 @@
     saveError = ''
     rebuildIndex()
     reportStatus()
-    scheduleSave()
+    if (!flushing) scheduleSave()
   }
 
   async function flush(): Promise<boolean> {
     clearTimeout(saveTimer)
-    if (editingId) commitInlineEdit()
+    if (editingId) {
+      flushing = true
+      try {
+        commitInlineEdit()
+      } finally {
+        flushing = false
+      }
+    }
     if (pendingSave) {
       return pendingSave.then(ok => {
         if (!ok) return false
@@ -832,7 +841,7 @@
       })
     }
     if (conflict) return false
-    if (boardReadOnly || corrupt || readOnly) return !dirty
+    if (boardReadOnly || corrupt) return !dirty
     if (!dirty || !loaded) return true
 
     const targetDocId = documentId
@@ -874,12 +883,14 @@
     clearTimeout(saveTimer)
     if (gesture) cancelGesture()
     const seq = ++loadSeq
-    loaded = false
+    if (!preserveCamera) {
+      loaded = false
+      editingId = null
+      showInspector = false
+    }
     loadError = ''
     saveError = ''
     conflict = false
-    editingId = null
-    showInspector = false
     history.clear()
     syncUndoState()
 
@@ -899,7 +910,10 @@
       editor.syncExternalVersion(id, doc.version)
       rebuildIndex()
 
-      if (!preserveCamera) {
+      if (preserveCamera) {
+        selectedIds = new Set([...selectedIds].filter(sid => objectMap.has(sid)))
+        if (focusedId && !objectMap.has(focusedId)) focusedId = null
+      } else {
         const pendingRestore = canvasStatus.consumePendingRestore(id)
         if (pendingRestore) {
           setCamera(pendingRestore.camera, false)
@@ -960,14 +974,23 @@
     loadedDocId = id
     readyPromise = new Promise<void>(resolve => { readyResolve = resolve })
     untrack(() => {
-      if (outgoingId && dirty && loaded && !boardReadOnly && !corrupt && !readOnly) {
-        if (editingId) commitInlineEdit()
-        const prevVersion = version
-        const prevScene = scene
-        clearTimeout(saveTimer)
-        void saveCanvas(outgoingId, prevVersion, prevScene).catch(() => {
-          // Best-effort flush on fast document switch without blocking incoming load.
-        })
+      if (outgoingId && (dirty || editingId) && loaded && !boardReadOnly && !corrupt && !conflict) {
+        if (editingId) {
+          flushing = true
+          try {
+            commitInlineEdit()
+          } finally {
+            flushing = false
+          }
+        }
+        if (dirty) {
+          const prevVersion = version
+          const prevScene = scene
+          clearTimeout(saveTimer)
+          void saveCanvas(outgoingId, prevVersion, prevScene).catch(() => {
+            // Best-effort flush on fast document switch without blocking incoming load.
+          })
+        }
       }
       cardImageMetrics = new Map()
       pendingRatioSnapIds.clear()
@@ -982,7 +1005,7 @@
     const lv = listedVersion
     if (!loaded || lv === undefined || lv <= version || saving) return
     untrack(() => {
-      if (!dirty) {
+      if (!dirty && !editingId) {
         void loadBoard(documentId, true)
       } else {
         conflict = true
@@ -3815,10 +3838,13 @@
       return
     }
     if (mod && key === 'l') {
-      event.preventDefault()
       if (event.shiftKey) {
+        event.preventDefault()
         runAutoFlow('smart')
-      } else {
+        return
+      }
+      if (selectedIds.size > 0 && !effectiveReadOnly) {
+        event.preventDefault()
         toggleLockSelection()
       }
       return
@@ -4287,7 +4313,7 @@
     {#if editingObject && inlineEditStyle}
       {#if inlineEditStyle.multiline}
         {#if editingObject.type === 'note' || editingObject.type === 'text'}
-          {@const barTop = Math.max(10, inlineEditStyle.top - (editingObject.type === 'note' ? 52 : 40))}
+          {@const barTop = Math.max(panelTopOffset, inlineEditStyle.top - (editingObject.type === 'note' ? 52 : 40))}
           {@const barLeft = clamp(inlineEditStyle.left, 10, Math.max(10, viewportWidth - 220))}
           <div
             class="inline-format-bar"
@@ -4731,6 +4757,7 @@
     flex-direction: column;
     inline-size: 100%;
     block-size: 100%;
+    min-inline-size: 0;
     min-block-size: 0;
     background: var(--paper);
     overflow: hidden;
@@ -4812,6 +4839,7 @@
   .canvas-stage {
     position: relative;
     flex: 1 1 auto;
+    min-inline-size: 0;
     min-block-size: 0;
     overflow: hidden;
     touch-action: none;

@@ -221,6 +221,10 @@
     border-inline-start: 1px solid var(--line);
     overflow: hidden;
   }
+  .browser-side-pane.dragging {
+    cursor: col-resize;
+    user-select: none;
+  }
 
   .resize-handle {
     position: absolute;
@@ -262,20 +266,29 @@
     align-items: center;
     justify-content: space-between;
     gap: 8px;
+    min-inline-size: 0;
     min-block-size: 36px;
     padding: 3px 6px 3px 10px;
     background: var(--chrome);
     border-block-end: 1px solid var(--line);
   }
   .pane-title {
+    min-inline-size: 0;
     display: inline-flex;
     align-items: center;
     gap: 6px;
     font-size: var(--fs-13);
     font-weight: 600;
     color: var(--ink);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .pane-title :global(svg) {
+    flex: none;
   }
   .pane-actions {
+    flex: none;
     display: flex;
     align-items: center;
     gap: 2px;

@@ -15,6 +15,7 @@
 // Taken before any plugin can replace them.
 const nativeFetch = typeof globalThis.fetch === 'function' ? globalThis.fetch.bind(globalThis) : null
 const NativeWebSocket = typeof globalThis.WebSocket === 'function' ? globalThis.WebSocket : null
+const NativeAbortController = typeof globalThis.AbortController === 'function' ? globalThis.AbortController : null
 const stringify = JSON.stringify
 const create = Object.create
 const origin = globalThis.location?.origin ?? ''
@@ -25,6 +26,111 @@ const rpcCallPath = '/edzet-rpc/call'
 const rpcEventsPath = '/edzet-rpc/events'
 const capabilityHeader = 'X-Edzet-Core-Cap'
 const windowHeader = 'X-Edzet-Window-Name'
+
+// Chromium caps HTTP/1.1 connections per origin (http://127.0.0.1:<port>) at 6.
+// Keep background polling, sidebar refreshes, telemetry, and streaming updates
+// within 3 concurrent slots so interactive actions (CancelSubagent, CancelRun,
+// StopRecording, GetDocument, OpenFolder, etc.) and media always have free
+// connections without queuing behind agent bursts.
+const MAX_BACKGROUND_INFLIGHT = 3
+const BACKGROUND_RPC_TIMEOUT_MS = 30_000
+const SLOW_BACKGROUND_RPC_TIMEOUT_MS = 90_000
+
+const BACKGROUND_RPC_METHODS: Record<string, ReadonlySet<string>> = {
+  AIService: new Set([
+    'GetRun', 'GetUsage', 'RefreshUsage', 'ListModels', 'RefreshModels',
+    'ListHarnesses', 'RefreshHarnesses', 'ListSchedules',
+  ]),
+  WorkspaceService: new Set([
+    'GetOpenFolder', 'ListRecentFolders', 'ListFolderCards', 'ListFolders',
+    'ListImportSources', 'ListMedia', 'CheckMCPConnection', 'GetMCPSetup', 'GetSettings',
+  ]),
+  WritingService: new Set([
+    'ListProjectDocuments', 'ListDocuments', 'ListRevisionSummaries', 'ListRevisions',
+    'ListRunRevisions', 'ListDocumentMeta', 'ListProjectDocumentMeta',
+  ]),
+  LibraryService: new Set(['ListTemplates']),
+  ChatService: new Set(['ListThreads', 'GetThread', 'ListMessages', 'ListSubagents', 'GetSubagent']),
+  BrowserService: new Set([
+    'ListTabs', 'SyncBounds', 'SyncAnnotations', 'CaptureViewportPreview',
+    'GetTabDiagnostics', 'GetStatus', 'GetAdBlockStatus', 'GetSettings', 'GetDefaultBrowserStatus',
+  ]),
+  RecorderService: new Set([
+    'GetState', 'GetCapabilities', 'CheckPermissions', 'SyncClock', 'IngestMarkers', 'ListTakes',
+  ]),
+  RemoteService: new Set(['Status', 'CloudflaredStatus']),
+  SkillsService: new Set(['ListSkills', 'ListSkillFiles', 'ListSkillRegistries']),
+  PluginService: new Set([
+    'ListPlugins', 'ListDocumentKinds', 'ProviderStream', 'ReportPluginToolProgress',
+  ]),
+  PluginHostService: new Set([
+    'QueryIndex', 'GetLinks', 'GetTags', 'GetTasks', 'ListFolders', 'ListMedia',
+    'ListRevisions', 'ListTemplates', 'ListDocumentKinds', 'SearchDocuments',
+    'RuntimeStatus', 'DataList', 'DataStat', 'DataUsage',
+  ]),
+  UpdateService: new Set(['GetUpdateStatus', 'CheckForUpdates']),
+}
+
+const SLOW_BACKGROUND_METHODS = new Set([
+  'RefreshUsage', 'RefreshModels', 'RefreshHarnesses', 'CheckForUpdates', 'CheckMCPConnection',
+])
+
+function isBackgroundRpc(service: string, method: string): boolean {
+  return BACKGROUND_RPC_METHODS[service]?.has(method) ?? false
+}
+
+function makeAbortError(reason?: unknown): Error {
+  if (reason instanceof Error) return reason
+  const err = new Error(typeof reason === 'string' && reason ? reason : 'The operation was aborted.')
+  err.name = 'AbortError'
+  return err
+}
+
+interface BackgroundWaiter {
+  grant: () => void
+  cancel: () => void
+}
+
+let backgroundInFlight = 0
+const backgroundQueue: BackgroundWaiter[] = []
+
+function acquireBackgroundSlot(signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) return Promise.reject(makeAbortError(signal.reason))
+  if (backgroundInFlight < MAX_BACKGROUND_INFLIGHT) {
+    backgroundInFlight++
+    return Promise.resolve()
+  }
+  return new Promise<void>((resolve, reject) => {
+    let settled = false
+    const onAbort = () => {
+      if (settled) return
+      settled = true
+      const idx = backgroundQueue.indexOf(waiter)
+      if (idx >= 0) backgroundQueue.splice(idx, 1)
+      reject(makeAbortError(signal?.reason))
+    }
+    const waiter: BackgroundWaiter = {
+      grant() {
+        if (settled) return
+        settled = true
+        signal?.removeEventListener('abort', onAbort)
+        backgroundInFlight++
+        resolve()
+      },
+      cancel: onAbort,
+    }
+    signal?.addEventListener('abort', onAbort, { once: true })
+    backgroundQueue.push(waiter)
+  })
+}
+
+function releaseBackgroundSlot(): void {
+  backgroundInFlight = Math.max(0, backgroundInFlight - 1)
+  while (backgroundInFlight < MAX_BACKGROUND_INFLIGHT && backgroundQueue.length > 0) {
+    const next = backgroundQueue.shift()
+    next?.grant()
+  }
+}
 
 /**
  * Error thrown when a bound Go RPC method returns a runtime error payload.
@@ -100,29 +206,65 @@ export async function callGo(
   args: unknown[],
   signal?: AbortSignal,
 ): Promise<unknown> {
+  if (signal?.aborted) throw makeAbortError(signal.reason)
   await coreReady
+  if (signal?.aborted) throw makeAbortError(signal.reason)
   if (!coreToken || !nativeFetch) throw new Error('This window cannot reach Edzet.')
-  const headers: Record<string, string> = bare({
-    'Content-Type': 'application/json',
-    [capabilityHeader]: coreToken,
-    [windowHeader]: 'main',
-  })
-  const init: Record<string, unknown> = bare({
-    method: 'POST',
-    headers,
-    body: stringify({ service, method, args }),
-  })
-  if (signal) init.signal = signal
-  const response = await nativeFetch(origin + rpcCallPath, init as RequestInit)
-  if (!response.ok) throw await failure(response)
-  if (response.status === 204) return undefined
-  if (response.headers.get('Content-Type')?.includes('application/json')) return response.json()
-  const text = await response.text()
-  return text === '' ? undefined : text
+
+  const background = isBackgroundRpc(service, method)
+  if (background) await acquireBackgroundSlot(signal)
+
+  let timeoutTimer: ReturnType<typeof setTimeout> | undefined
+  let onCallerAbort: (() => void) | undefined
+  try {
+    let requestSignal: AbortSignal | undefined = signal
+    if (background && NativeAbortController) {
+      const controller = new NativeAbortController()
+      requestSignal = controller.signal
+      if (signal) {
+        if (signal.aborted) {
+          controller.abort(signal.reason)
+        } else {
+          onCallerAbort = () => controller.abort(signal.reason)
+          signal.addEventListener('abort', onCallerAbort, { once: true })
+        }
+      }
+      const timeoutMs = SLOW_BACKGROUND_METHODS.has(method)
+        ? SLOW_BACKGROUND_RPC_TIMEOUT_MS
+        : BACKGROUND_RPC_TIMEOUT_MS
+      timeoutTimer = setTimeout(() => {
+        timeoutTimer = undefined
+        controller.abort(new Error(`RPC timed out: ${service}.${method}`))
+      }, timeoutMs)
+      ;(timeoutTimer as { unref?: () => void })?.unref?.()
+    }
+
+    const headers: Record<string, string> = bare({
+      'Content-Type': 'application/json',
+      [capabilityHeader]: coreToken,
+      [windowHeader]: 'main',
+    })
+    const init: Record<string, unknown> = bare({
+      method: 'POST',
+      headers,
+      body: stringify({ service, method, args }),
+    })
+    if (requestSignal) init.signal = requestSignal
+    const response = await nativeFetch(origin + rpcCallPath, init as RequestInit)
+    if (!response.ok) throw await failure(response)
+    if (response.status === 204) return undefined
+    if (response.headers.get('Content-Type')?.includes('application/json')) return await response.json()
+    const text = await response.text()
+    return text === '' ? undefined : text
+  } finally {
+    if (timeoutTimer !== undefined) clearTimeout(timeoutTimer)
+    if (signal && onCallerAbort) signal.removeEventListener('abort', onCallerAbort)
+    if (background) releaseBackgroundSlot()
+  }
 }
 
 export interface EventsConnection {
-  send(payload: string): void
+  send(payload: string): boolean | void
   close(): void
 }
 
@@ -166,9 +308,13 @@ export async function connectEvents(handlers: EventsHandlers): Promise<EventsCon
     handlers.onClose()
   })
   return {
-    send(payload: string) {
-      if (!closed && ws.readyState === NativeWebSocket.OPEN) {
+    send(payload: string): boolean {
+      if (closed || ws.readyState !== NativeWebSocket.OPEN) return false
+      try {
         ws.send(payload)
+        return true
+      } catch {
+        return false
       }
     },
     close() {

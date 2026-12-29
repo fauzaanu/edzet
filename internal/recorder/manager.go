@@ -318,11 +318,17 @@ func (m *Manager) StartRecording(ctx context.Context, opts StartOptions) (TakeSu
 				return
 			}
 			m.mu.Lock()
-			if m.activeTakeID == takeID {
+			if m.activeTakeID == takeID && (m.state.State == StateRecording || m.state.State == StatePaused) {
+				sessToCancel := m.session
 				m.resetActiveLocked()
 				m.state.Warning = err.Error()
 				st := m.state
 				m.mu.Unlock()
+				if sessToCancel != nil {
+					go func() {
+						_ = sessToCancel.Cancel()
+					}()
+				}
 				m.emit(EventState, st)
 				return
 			}
@@ -333,7 +339,9 @@ func (m *Manager) StartRecording(ctx context.Context, opts StartOptions) (TakeSu
 	sess, err := m.engine.StartCapture(ctx, cfg, callbacks)
 	if err != nil {
 		m.mu.Lock()
-		m.resetActiveLocked()
+		if m.activeTakeID == takeID {
+			m.resetActiveLocked()
+		}
 		idleState := m.state
 		m.mu.Unlock()
 		_ = m.store.DeleteTake(takeID)
@@ -342,6 +350,13 @@ func (m *Manager) StartRecording(ctx context.Context, opts StartOptions) (TakeSu
 	}
 
 	m.mu.Lock()
+	if m.activeTakeID != takeID {
+		m.mu.Unlock()
+		if sess != nil {
+			_ = sess.Cancel()
+		}
+		return TakeSummary{}, errors.New("recording was cancelled")
+	}
 	m.session = sess
 	st := m.state
 	summary := m.activeMeta.Summary()
@@ -466,6 +481,9 @@ func (m *Manager) StopRecording() (TakeDetail, error) {
 	}
 	sess := m.session
 	takeID := m.activeTakeID
+	// Clear the lock-free recording flag immediately so concurrent AI/workspace/browser
+	// event taps stop hammering m.mu while native capture is finalizing.
+	m.recording.Store(false)
 	m.state.State = StateFinalizing
 	finalizingState := m.state
 	m.mu.Unlock()
@@ -533,6 +551,9 @@ func (m *Manager) StopRecording() (TakeDetail, error) {
 		meta.Status = TakeStatusReady
 	}
 	m.resetActiveLocked()
+	if err != nil {
+		m.state.Warning = err.Error()
+	}
 	idleState := m.state
 	m.mu.Unlock()
 
@@ -618,20 +639,36 @@ func (m *Manager) RecordGoMarker(input MarkerInput) {
 	if !m.IsRecording() {
 		return
 	}
-	m.mu.Lock()
-	takeID := m.activeTakeID
-	active := m.state.State == StateRecording || m.state.State == StatePaused
-	m.mu.Unlock()
-	if !active || takeID == "" {
-		return
-	}
 	if input.Src == "" {
 		input.Src = "go"
 	}
 	if input.HostTimeNs == 0 && input.TMs == nil {
 		input.HostTimeNs = HostClockNowNs()
 	}
-	_ = m.IngestMarkers(takeID, []MarkerInput{input})
+
+	m.mu.Lock()
+	if m.activeTakeID == "" || (m.state.State != StateRecording && m.state.State != StatePaused) {
+		m.mu.Unlock()
+		return
+	}
+	takeID := m.activeTakeID
+	if !m.frame0Ready {
+		m.markerSeq++
+		m.pendingMarkers = append(m.pendingMarkers, pendingMarker{
+			input: input,
+			seq:   m.markerSeq,
+		})
+		m.state.MarkerCount = m.markerCount + len(m.pendingMarkers)
+		m.mu.Unlock()
+		return
+	}
+	m.markerSeq++
+	marker := m.materializeMarkerLocked(m.markerSeq, input)
+	m.markerCount++
+	m.state.MarkerCount = m.markerCount
+	m.mu.Unlock()
+
+	_ = m.store.AppendMarkers(takeID, []Marker{marker})
 }
 
 // IngestMarkers translates and persists a batch of event markers for takeID.
@@ -644,7 +681,7 @@ func (m *Manager) IngestMarkers(takeID string, batch []MarkerInput) error {
 	}
 
 	m.mu.Lock()
-	if m.activeTakeID == takeID && (m.state.State == StateRecording || m.state.State == StatePaused) {
+	if m.activeTakeID == takeID && (m.state.State == StateRecording || m.state.State == StatePaused || m.state.State == StateFinalizing) {
 		if !m.frame0Ready {
 			for _, in := range batch {
 				m.markerSeq++

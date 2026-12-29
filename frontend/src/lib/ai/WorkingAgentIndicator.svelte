@@ -85,9 +85,9 @@
   .agents :global(svg), .agents :global(img) { flex: none; }
   .truncate { display: block; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .following, .agents button:focus-visible, .agents :global(.agent-summary:focus-visible) { background: var(--selection); color: var(--accent); outline: none; }
-  .agent-list { max-block-size: min(48vh, 21rem); overflow-y: auto; }
+  .agent-list { display: flex; flex-direction: column; gap: 2px; max-block-size: min(48vh, 21rem); overflow-y: auto; }
   .agent-row, .footer { inline-size: 100%; flex: none; justify-content: start; gap: 10px; padding: 8px; border-radius: var(--r-control); }
-  .details { flex: 1; min-inline-size: 0; text-align: start; }
+  .details { display: flex; flex-direction: column; flex: 1; min-inline-size: 0; text-align: start; }
   .details bdi { font-size: 11px; color: var(--muted); text-align: left; }
   .footer { margin-block-start: 4px; }
   @container (max-width: 430px) { .optional { display: none; } }

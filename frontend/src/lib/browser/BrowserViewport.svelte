@@ -30,6 +30,55 @@
   let container: HTMLDivElement | undefined
   let nativeAnchor = $state<HTMLDivElement | undefined>()
   let rafId: number | null = null
+  let transitionRafId: number | null = null
+  let transitionEndTimer: ReturnType<typeof setTimeout> | null = null
+  let resizeSettleTimer: ReturnType<typeof setTimeout> | null = null
+  let activeLayoutTransitions = 0
+
+  const LAYOUT_TRANSITION_PROPS = new Set([
+    'all',
+    'width',
+    'min-width',
+    'max-width',
+    'inline-size',
+    'min-inline-size',
+    'max-inline-size',
+    'height',
+    'min-height',
+    'max-height',
+    'block-size',
+    'min-block-size',
+    'max-block-size',
+    'flex',
+    'flex-basis',
+    'flex-grow',
+    'flex-shrink',
+    'transform',
+    'translate',
+    'left',
+    'right',
+    'top',
+    'bottom',
+    'inset',
+    'inset-inline',
+    'inset-inline-start',
+    'inset-inline-end',
+    'inset-block',
+    'inset-block-start',
+    'inset-block-end',
+    'margin',
+    'margin-left',
+    'margin-right',
+    'margin-top',
+    'margin-bottom',
+    'padding',
+    'padding-left',
+    'padding-right',
+    'padding-top',
+    'padding-bottom',
+    'grid-template-columns',
+    'grid-template-rows',
+  ])
 
   const activeTab = $derived(store.activeTab)
   const activePreset = $derived<BrowserViewportPreset>(activeTab?.viewportPreset ?? 'responsive')
@@ -44,27 +93,78 @@
     const target = nativeAnchor ?? container
     if (!target) return null
     const rect = target.getBoundingClientRect()
+
+    let left = rect.left
+    let top = rect.top
+    let right = rect.right
+    let bottom = rect.bottom
+
+    // Clip against every scroll/overflow-clipping ancestor so the native
+    // WebContentsView never overlaps sibling sidebars (e.g. Chat or left dock)
+    // when `.workspace-scroll` overflows or scrolls horizontally.
+    if (typeof getComputedStyle === 'function') {
+      for (let el = target.parentElement; el; el = el.parentElement) {
+        const style = getComputedStyle(el)
+        const ox = style.overflowX
+        const oy = style.overflowY
+        const clipsX = ox === 'hidden' || ox === 'clip' || ox === 'scroll' || ox === 'auto'
+        const clipsY = oy === 'hidden' || oy === 'clip' || oy === 'scroll' || oy === 'auto'
+        if (!clipsX && !clipsY) continue
+        const box = el.getBoundingClientRect()
+        if (clipsX) {
+          left = Math.max(left, box.left)
+          right = Math.min(right, box.right)
+        }
+        if (clipsY) {
+          top = Math.max(top, box.top)
+          bottom = Math.min(bottom, box.bottom)
+        }
+      }
+    }
+
+    if (typeof window !== 'undefined') {
+      if (window.innerWidth > 0) {
+        left = Math.max(left, 0)
+        right = Math.min(right, window.innerWidth)
+      }
+      if (window.innerHeight > 0) {
+        top = Math.max(top, 0)
+        bottom = Math.min(bottom, window.innerHeight)
+      }
+    }
+
+    // Snap fractional DOMRect edges inward so the native view never bleeds 1px
+    // across adjacent toolbar or sidebar borders.
+    const x = Math.max(0, Math.ceil(left - 0.05))
+    const y = Math.max(0, Math.ceil(top - 0.05))
+    const width = Math.max(0, Math.floor(right + 0.05) - x)
+    const height = Math.max(0, Math.floor(bottom + 0.05) - y)
+    const clippedRight = x + width
+    const clippedBottom = y + height
+
     const cutoutRoot = typeof document !== 'undefined' && container?.isConnected ? document : container
     const chrome: number[][] = []
-    for (const el of cutoutRoot?.querySelectorAll<HTMLElement>('[data-browser-cutout], .plugin-toast') ?? []) {
-      const box = el.getBoundingClientRect()
-      if (box.width <= 0 || box.height <= 0) continue
-      if (box.right <= rect.left || box.left >= rect.right || box.bottom <= rect.top || box.top >= rect.bottom) continue
-      const parsed = el.dataset.browserCutout !== undefined ? Number(el.dataset.browserCutout) : 12
-      chrome.push([
-        box.left - rect.left,
-        box.top - rect.top,
-        box.width,
-        box.height,
-        Number.isFinite(parsed) ? parsed : 0,
-      ])
+    if (width > 0 && height > 0) {
+      for (const el of cutoutRoot?.querySelectorAll<HTMLElement>('[data-browser-cutout], .plugin-toast') ?? []) {
+        const box = el.getBoundingClientRect()
+        if (box.width <= 0 || box.height <= 0) continue
+        if (box.right <= x || box.left >= clippedRight || box.bottom <= y || box.top >= clippedBottom) continue
+        const parsed = el.dataset.browserCutout !== undefined ? Number(el.dataset.browserCutout) : 12
+        chrome.push([
+          box.left - x,
+          box.top - y,
+          box.width,
+          box.height,
+          Number.isFinite(parsed) ? parsed : 0,
+        ])
+      }
     }
     return {
       chrome,
-      x: rect.left,
-      y: rect.top,
-      width: rect.width,
-      height: rect.height,
+      x,
+      y,
+      width,
+      height,
       dpr: typeof window !== 'undefined' && window.devicePixelRatio > 0 ? window.devicePixelRatio : 1,
     }
   }
@@ -83,36 +183,161 @@
     })
   }
 
+  function scheduleResizeSettle() {
+    schedulePushBounds()
+    if (resizeSettleTimer !== null) clearTimeout(resizeSettleTimer)
+    // macOS maximize/unmaximize/fullscreen transitions can settle a frame or two
+    // after the last window resize event; re-measure to guarantee final-frame sync.
+    resizeSettleTimer = setTimeout(() => {
+      resizeSettleTimer = null
+      schedulePushBounds()
+    }, 120)
+  }
+
+  function stopTransitionTracking() {
+    activeLayoutTransitions = 0
+    if (transitionRafId !== null && typeof cancelAnimationFrame !== 'undefined') {
+      cancelAnimationFrame(transitionRafId)
+      transitionRafId = null
+    }
+    if (transitionEndTimer !== null) {
+      clearTimeout(transitionEndTimer)
+      transitionEndTimer = null
+    }
+  }
+
+  function tickTransitionBounds() {
+    transitionRafId = null
+    pushBounds()
+    if (activeLayoutTransitions > 0 && typeof requestAnimationFrame !== 'undefined') {
+      transitionRafId = requestAnimationFrame(tickTransitionBounds)
+    }
+  }
+
+  function onLayoutTransitionRun(event: TransitionEvent) {
+    if (!LAYOUT_TRANSITION_PROPS.has(event.propertyName)) return
+    activeLayoutTransitions += 1
+    if (transitionRafId === null && typeof requestAnimationFrame !== 'undefined') {
+      transitionRafId = requestAnimationFrame(tickTransitionBounds)
+    }
+    if (transitionEndTimer !== null) clearTimeout(transitionEndTimer)
+    // Safety cap so a cancelled/unmounted element never leaves the rAF loop spinning.
+    transitionEndTimer = setTimeout(() => {
+      stopTransitionTracking()
+      schedulePushBounds()
+    }, 600)
+  }
+
+  function onLayoutTransitionDone(event: TransitionEvent) {
+    if (!LAYOUT_TRANSITION_PROPS.has(event.propertyName)) return
+    activeLayoutTransitions = Math.max(0, activeLayoutTransitions - 1)
+    if (activeLayoutTransitions === 0) {
+      stopTransitionTracking()
+    }
+    schedulePushBounds()
+  }
+
   onMount(() => {
     const initial = measure()
     const detach = store.attachViewport(initial ?? undefined)
 
+    const observed = new Set<Element>()
     const observer = typeof ResizeObserver !== 'undefined'
       ? new ResizeObserver(schedulePushBounds)
       : null
-    if (observer && container) {
-      const targets = new Set<Element>([container])
-      if (container.parentElement) targets.add(container.parentElement)
-      const canvasWorkspace = container.closest('.canvas-workspace')
-      if (canvasWorkspace) targets.add(canvasWorkspace)
-      const workspace = container.closest('.workspace')
-      if (workspace) targets.add(workspace)
-      if (document.body) targets.add(document.body)
-      if (document.documentElement) targets.add(document.documentElement)
-      for (const el of targets) observer.observe(el)
+
+    const observeEl = (el: Element | null | undefined) => {
+      if (!observer || !el || observed.has(el)) return
+      observed.add(el)
+      observer.observe(el)
     }
 
-    window.addEventListener('resize', schedulePushBounds)
+    const observeLayoutTree = () => {
+      if (!observer || !container) return
+      // Observe every ancestor up to <html> so shifts from sidebars, banners,
+      // or scroll containers always trigger a re-measure.
+      for (let el: Element | null = container; el; el = el.parentElement) {
+        observeEl(el)
+      }
+      const workspace = container.closest('.workspace')
+      const region = container.closest('.workspace-region')
+      for (const root of [workspace, region]) {
+        if (!root) continue
+        observeEl(root)
+        for (const child of root.children) {
+          observeEl(child)
+          // `.dock-slot` uses `display: contents`; observe its direct panel child too.
+          if (child.classList.contains('dock-slot')) {
+            for (const grandChild of child.children) observeEl(grandChild)
+          }
+        }
+      }
+      if (document.body) observeEl(document.body)
+      if (document.documentElement) observeEl(document.documentElement)
+    }
+
+    observeLayoutTree()
+
+    // Watch `.workspace` and `.workspace-region` for dynamically mounted/toggled
+    // docks, chat sidebar, recorder sidebar, or agent indicator banners.
+    const mutationObserver = typeof MutationObserver !== 'undefined'
+      ? new MutationObserver(() => {
+          observeLayoutTree()
+          schedulePushBounds()
+        })
+      : null
+    if (mutationObserver && container) {
+      const region = container.closest('.workspace-region')
+      const workspace = container.closest('.workspace')
+      const stage = container.closest('.canvas-stage')
+      for (const root of new Set([region, workspace, stage].filter(Boolean) as Element[])) {
+        mutationObserver.observe(root, {
+          childList: true,
+          attributes: true,
+          attributeFilter: ['class', 'style', 'hidden'],
+        })
+      }
+    }
+
+    const transitionHost = container?.closest('.workspace-region') ?? document
+    const onAnimationEnd = () => schedulePushBounds()
+    const onVisibilityChange = () => {
+      if (!document.hidden) schedulePushBounds()
+    }
+
+    window.addEventListener('resize', scheduleResizeSettle)
     window.addEventListener('scroll', schedulePushBounds, true)
+    window.addEventListener('focus', schedulePushBounds)
+    document.addEventListener('visibilitychange', onVisibilityChange)
+    transitionHost.addEventListener('transitionrun', onLayoutTransitionRun as EventListener, true)
+    transitionHost.addEventListener('transitionend', onLayoutTransitionDone as EventListener, true)
+    transitionHost.addEventListener('transitioncancel', onLayoutTransitionDone as EventListener, true)
+    transitionHost.addEventListener('animationend', onAnimationEnd, true)
+    window.visualViewport?.addEventListener('resize', scheduleResizeSettle)
+    window.visualViewport?.addEventListener('scroll', schedulePushBounds)
 
     return () => {
       if (rafId !== null && typeof cancelAnimationFrame !== 'undefined') {
         cancelAnimationFrame(rafId)
         rafId = null
       }
+      if (resizeSettleTimer !== null) {
+        clearTimeout(resizeSettleTimer)
+        resizeSettleTimer = null
+      }
+      stopTransitionTracking()
       observer?.disconnect()
-      window.removeEventListener('resize', schedulePushBounds)
+      mutationObserver?.disconnect()
+      window.removeEventListener('resize', scheduleResizeSettle)
       window.removeEventListener('scroll', schedulePushBounds, true)
+      window.removeEventListener('focus', schedulePushBounds)
+      document.removeEventListener('visibilitychange', onVisibilityChange)
+      transitionHost.removeEventListener('transitionrun', onLayoutTransitionRun as EventListener, true)
+      transitionHost.removeEventListener('transitionend', onLayoutTransitionDone as EventListener, true)
+      transitionHost.removeEventListener('transitioncancel', onLayoutTransitionDone as EventListener, true)
+      transitionHost.removeEventListener('animationend', onAnimationEnd, true)
+      window.visualViewport?.removeEventListener('resize', scheduleResizeSettle)
+      window.visualViewport?.removeEventListener('scroll', schedulePushBounds)
       detach()
     }
   })

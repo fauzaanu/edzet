@@ -6,7 +6,8 @@
   }
 
   export function clock(ms: number) {
-    const seconds = Math.floor(ms / 1000)
+    const safe = Number.isFinite(ms) && ms > 0 ? ms : 0
+    const seconds = Math.floor(safe / 1000)
     return Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0')
   }
 
@@ -56,9 +57,11 @@
   const scale = $derived(Math.min(width / outW, height / outH))
   const availW = $derived(outW * (1 - 2 * canvas.paddingPct))
   const availH = $derived(outH * (1 - 2 * canvas.paddingPct))
-  const fit = $derived(Math.min(availW / capture.width, availH / capture.height))
+  const srcW = $derived(Math.max(1, capture.width || outW))
+  const srcH = $derived(Math.max(1, capture.height || outH))
+  const fit = $derived(Math.min(availW / srcW, availH / srcH))
   const transform = $derived(follow
-    ? cameraTransform(cuts.camera, time, capture.width, capture.height, availW / availH) : 'none')
+    ? cameraTransform(cuts.camera, time, srcW, srcH, availW / availH) : 'none')
   const elevated = $derived(canvas.shadow === 'elevated')
   const shadow = $derived(canvas.shadow === 'none' ? 'none' :
     `0 ${scale * (elevated ? 14 : 6)}px ${scale * (elevated ? 56 : 24)}px rgb(0 0 0 / ${elevated ? .42 : .25})`)
@@ -123,8 +126,8 @@
 
 <div class="stage" bind:clientWidth={width} bind:clientHeight={height}>
   <div class="output" style:width={outW * scale + 'px'} style:height={outH * scale + 'px'} style:background={paint(canvas.background)}>
-    <div class="capture" style:width={Math.round(follow ? availW : capture.width * fit) * scale + 'px'}
-      style:height={Math.round(follow ? availH : capture.height * fit) * scale + 'px'}
+    <div class="capture" style:width={Math.round(follow ? availW : srcW * fit) * scale + 'px'}
+      style:height={Math.round(follow ? availH : srcH * fit) * scale + 'px'}
       style:border-radius={canvas.cornerRadiusPx * scale + 'px'} style:box-shadow={shadow}>
       {#if take.previewUrl && !offline}
         <!-- svelte-ignore a11y_media_has_caption (local user recording) -->

@@ -382,9 +382,14 @@
     }])
   }
 
+  let destroyed = false
+  let loadSeq = 0
+
   async function load() {
+    const seq = ++loadSeq
     try {
       const doc = await getWorkbook(documentId)
+      if (destroyed || seq !== loadSeq) return
       if (!doc.workbook) throw new Error('The spreadsheet has no workbook')
       baseline = doc.workbook
       ctl.load(doc.workbook)
@@ -393,8 +398,9 @@
       loaded = true
       loadError = ''
       await tick()
-      if (!isFocusInChat()) grid?.focus()
+      if (!destroyed && seq === loadSeq && !isFocusInChat()) grid?.focus()
     } catch (cause) {
+      if (destroyed || seq !== loadSeq) return
       loadError = errorMessage(cause)
     }
   }
@@ -410,7 +416,7 @@
   function save(): Promise<boolean> {
     clearTimeout(timer)
     if (ctl.editing) ctl.commitEdit()
-    if (pending) return pending.then(() => (dirty ? save() : !conflict))
+    if (pending) return pending.then(ok => (ok ? (dirty ? save() : !conflict) : false))
     if (conflict) return Promise.resolve(false)
     if (!dirty || !loaded) return Promise.resolve(true)
     pending = (async () => {
@@ -450,9 +456,11 @@
   })
 
   async function reload() {
+    const seq = ++loadSeq
     try {
       const doc = await getWorkbook(documentId)
-      if (!doc.workbook) return
+      if (destroyed || seq !== loadSeq || !doc.workbook) return
+      if (loaded && doc.version < version) return
       baseline = doc.workbook
       ctl.replace(doc.workbook)
       version = doc.version
@@ -461,6 +469,7 @@
       conflict = false
       saveError = ''
     } catch (cause) {
+      if (destroyed || seq !== loadSeq) return
       saveError = errorMessage(cause)
     }
   }
@@ -498,6 +507,8 @@
     window.addEventListener('beforeprint', onBeforePrint)
     window.addEventListener('afterprint', onAfterPrint)
     return () => {
+      destroyed = true
+      clearTimeout(timer)
       window.removeEventListener('beforeprint', onBeforePrint)
       window.removeEventListener('afterprint', onAfterPrint)
       detach()
@@ -505,6 +516,8 @@
     }
   })
   onDestroy(() => {
+    destroyed = true
+    clearTimeout(timer)
     clearTimeout(noticeTimer)
     clearTimeout(focusedChartTimer)
     clearTimeout(scriptEvalTimer)
@@ -1060,6 +1073,7 @@
     flex: none;
     display: flex;
     align-items: center;
+    min-inline-size: 0;
     block-size: 33px;
     background: var(--paper);
     border-block-end: 1px solid var(--line);
@@ -1075,7 +1089,7 @@
     font-variant-numeric: tabular-nums;
   }
   .formula-row input:focus { background: var(--chrome); box-shadow: inset 0 -2px var(--accent-solid); }
-  .name-box { block-size: 100%; }
+  .name-box { flex: none; display: flex; align-items: center; block-size: 100%; }
   .name-box input { inline-size: 8rem; padding-inline: 6px; text-align: center; font-size: var(--fs-12); font-weight: 600; }
   .fx {
     flex: none;
@@ -1101,7 +1115,7 @@
   .body.ai-frame[data-ai='read']::after {
     box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ai-halo) 45%, transparent), inset 0 0 36px color-mix(in srgb, var(--ai-halo) 22%, transparent);
   }
-  .charts { flex: none; inline-size: min(26rem, 40%); overflow: auto; border-inline-start: 1px solid var(--line); background: var(--frame); padding: 8px; display: flex; flex-direction: column; gap: 10px; }
+  .charts { flex: none; inline-size: min(26rem, 40%); min-inline-size: 0; min-block-size: 0; overflow: auto; border-inline-start: 1px solid var(--line); background: var(--frame); padding: 8px; display: flex; flex-direction: column; gap: 10px; }
   .charts-head { display: flex; align-items: center; justify-content: space-between; font-size: var(--fs-12); color: var(--muted); }
   .chart-card { flex: none; padding: 10px; border-radius: var(--r-card); background: var(--paper); box-shadow: var(--raise-1); transition: box-shadow 0.2s ease; }
   .chart-card.chart-focused { box-shadow: 0 0 0 2px var(--accent-solid), var(--raise-2); }

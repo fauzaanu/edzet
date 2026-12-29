@@ -71,6 +71,7 @@ export type EventCallback<T = any> = (event: EdzetEvent<T>) => void
 const MAX_PENDING_EMITS = 512
 const BASE_RECONNECT_MS = 250
 const MAX_RECONNECT_MS = 5000
+const HANDSHAKE_TIMEOUT_MS = 10_000
 
 const listeners = new Map<string, Set<EventCallback>>()
 const pendingEmits: Array<{ payload: string; resolve: (ok: boolean) => void }> = []
@@ -78,27 +79,68 @@ const pendingEmits: Array<{ payload: string; resolve: (ok: boolean) => void }> =
 let conn: EventsConnection | null = null
 let connecting = false
 let ready = false
+let connectionSeq = 0
 let reconnectAttempt = 0
 let reconnectTimer: ReturnType<typeof setTimeout> | undefined
+let handshakeTimer: ReturnType<typeof setTimeout> | undefined
 
 function canOpenSocket(): boolean {
   return typeof globalThis.WebSocket === 'function' && Boolean(globalThis.location?.origin)
 }
 
+function clearHandshakeTimer() {
+  if (handshakeTimer !== undefined) {
+    clearTimeout(handshakeTimer)
+    handshakeTimer = undefined
+  }
+}
+
+function dropDeadConnection() {
+  clearHandshakeTimer()
+  const stale = conn
+  conn = null
+  ready = false
+  connecting = false
+  if (stale) {
+    try {
+      stale.close()
+    } catch {
+      // Ignore close failures on already-dead sockets.
+    }
+  }
+}
+
 function flushPending(ok: boolean) {
   if (!pendingEmits.length) return
+  if (ok && !conn) {
+    // Ready arrived before connectEvents() resolved; let the .then() handler flush.
+    return
+  }
   const queued = pendingEmits.splice(0, pendingEmits.length)
-  for (const item of queued) {
+  for (let i = 0; i < queued.length; i++) {
+    const item = queued[i]
     if (ok && conn) {
+      let sent: boolean | void = false
       try {
-        conn.send(item.payload)
-        item.resolve(true)
+        sent = conn.send(item.payload)
       } catch {
-        item.resolve(false)
+        sent = false
       }
-    } else {
-      item.resolve(false)
+      if (sent !== false) {
+        item.resolve(true)
+        continue
+      }
+      // Socket died mid-flush: keep remaining items for reconnect instead of reporting success.
+      const remaining = queued.slice(i)
+      const keep = Math.max(0, MAX_PENDING_EMITS - pendingEmits.length)
+      const toRequeue = remaining.slice(0, keep)
+      for (const dropped of remaining.slice(keep)) dropped.resolve(false)
+      pendingEmits.unshift(...toRequeue)
+      dropDeadConnection()
+      scheduleReconnect()
+      return
     }
+    item.resolve(false)
   }
 }
 
@@ -106,6 +148,7 @@ function dispatch(event: EdzetEvent) {
   const set = listeners.get(event.name)
   if (!set || set.size === 0) return
   for (const callback of [...set]) {
+    if (!set.has(callback)) continue
     try {
       callback(event)
     } catch (error) {
@@ -124,20 +167,34 @@ function scheduleReconnect() {
   reconnectAttempt++
   reconnectTimer = setTimeout(() => {
     reconnectTimer = undefined
-    ensureConnected()
+    connectNow()
   }, delay)
   ;(reconnectTimer as { unref?: () => void })?.unref?.()
 }
 
 function ensureConnected() {
   if (conn || connecting || !canOpenSocket()) return
+  // Respect active exponential backoff after a real disconnect/error instead of
+  // hammering the server on every listener registration.
+  if (reconnectTimer !== undefined && reconnectAttempt > 0) return
+  connectNow()
+}
+
+function connectNow() {
+  if (conn || connecting || !canOpenSocket()) return
   if (reconnectTimer !== undefined) {
     clearTimeout(reconnectTimer)
     reconnectTimer = undefined
   }
+  clearHandshakeTimer()
   connecting = true
+  ready = false
+  const gen = ++connectionSeq
+  let attemptClosed = false
+
   connectEvents({
     onMessage(raw: string) {
+      if (attemptClosed || gen !== connectionSeq) return
       let msg: { type?: unknown; name?: unknown; data?: unknown; sender?: unknown }
       try {
         msg = JSON.parse(raw)
@@ -145,6 +202,7 @@ function ensureConnected() {
         return
       }
       if (msg?.type === 'ready') {
+        clearHandshakeTimer()
         ready = true
         reconnectAttempt = 0
         flushPending(true)
@@ -159,6 +217,10 @@ function ensureConnected() {
       }
     },
     onClose() {
+      if (attemptClosed) return
+      attemptClosed = true
+      if (gen !== connectionSeq) return
+      clearHandshakeTimer()
       conn = null
       ready = false
       connecting = false
@@ -168,10 +230,32 @@ function ensureConnected() {
       // Close handler manages teardown and backoff reconnection.
     },
   }).then(connection => {
+    if (attemptClosed || gen !== connectionSeq) {
+      try {
+        connection.close()
+      } catch {
+        // Ignore close failure on superseded connection.
+      }
+      return
+    }
     connecting = false
     conn = connection
-    if (ready) flushPending(true)
+    if (ready) {
+      flushPending(true)
+    } else {
+      handshakeTimer = setTimeout(() => {
+        handshakeTimer = undefined
+        if (gen !== connectionSeq || attemptClosed || ready) return
+        attemptClosed = true
+        dropDeadConnection()
+        scheduleReconnect()
+      }, HANDSHAKE_TIMEOUT_MS)
+      ;(handshakeTimer as { unref?: () => void })?.unref?.()
+    }
   }).catch(() => {
+    if (gen !== connectionSeq) return
+    attemptClosed = true
+    clearHandshakeTimer()
     connecting = false
     ready = false
     if (!hasCoreSession()) {
@@ -219,12 +303,15 @@ export const Events = {
   Emit(name: string, data?: unknown): Promise<boolean> {
     const payload = JSON.stringify(data === undefined ? { type: 'emit', name } : { type: 'emit', name, data })
     if (ready && conn) {
+      let sent: boolean | void = false
       try {
-        conn.send(payload)
-        return Promise.resolve(true)
+        sent = conn.send(payload)
       } catch {
-        // Fall through to queue + reconnect.
+        sent = false
       }
+      if (sent !== false) return Promise.resolve(true)
+      // Socket is no longer open; tear it down and queue for reconnect.
+      dropDeadConnection()
     }
     if (!canOpenSocket()) {
       return Promise.resolve(false)

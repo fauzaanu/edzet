@@ -86,7 +86,14 @@ type Request struct {
 	// events, so it never shows in Chat or the top bar. See RunSync.
 	Silent             bool
 	DiscardAttachments bool `json:"-"`
-	attachmentFiles    []AttachedFile
+	// StartCtx optionally cancels slow startup work (such as plugin provider
+	// preparation or usage recording) if the caller aborts before the run begins.
+	StartCtx context.Context `json:"-"`
+	// OnStart is invoked synchronously by Runner.Start after the run is
+	// registered in the runner and before the run goroutine executes, so callers
+	// can bind run IDs without holding their own mutexes across Start.
+	OnStart         func(runID string) `json:"-"`
+	attachmentFiles []AttachedFile
 	// touch reports provider activity to the run's idle watchdog.
 	touch func()
 	// runID is the id Start gave the run.
@@ -124,6 +131,9 @@ func (req Request) sessionOwner() sessionOwner {
 
 type runState struct {
 	Run
+	// emitMu serializes event sequence assignment and publishing per run so
+	// concurrent runs never block each other's streams.
+	emitMu sync.Mutex
 	cancel context.CancelFunc
 	owner  sessionOwner
 	// remove stops the run because its plugin provider went away.
@@ -143,7 +153,6 @@ type Runner struct {
 	publish          func(Event)
 	usage            *store.Store
 	mu               sync.Mutex
-	emitMu           sync.Mutex
 	runs             map[string]*runState
 	completed        []string
 	completedReviews []string
@@ -364,13 +373,24 @@ func (r *Runner) Start(req Request) (string, error) {
 			return "", attachmentError("invalid chat history")
 		}
 	}
+	startCtx := r.root
+	if req.StartCtx != nil {
+		var cancelStart context.CancelFunc
+		startCtx, cancelStart = context.WithCancel(r.root)
+		defer cancelStart()
+		stopLink := context.AfterFunc(req.StartCtx, cancelStart)
+		defer stopLink()
+	}
+	if err := startCtx.Err(); err != nil {
+		return "", &model.Error{Code: model.ErrUnavailable, Message: "AI service unavailable"}
+	}
 	var path string
 	if isPlugin {
-		if err := plugged.prepare(r.root, &req); err != nil {
+		if err := plugged.prepare(startCtx, &req); err != nil {
 			return "", err
 		}
 	} else if customDriver != nil {
-		if !customDriver.Available(r.root) {
+		if !customDriver.Available(startCtx) {
 			return "", &model.Error{Code: model.ErrUnavailable, Message: "AI harness is not available"}
 		}
 	} else {
@@ -380,24 +400,36 @@ func (r *Runner) Start(req Request) (string, error) {
 			return "", &model.Error{Code: model.ErrUnavailable, Message: "AI CLI is not installed"}
 		}
 	}
+
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	if r.root.Err() != nil || (cli && req.SaveImage == nil && r.grant == nil) {
+		r.mu.Unlock()
 		return "", &model.Error{Code: model.ErrUnavailable, Message: "AI service unavailable"}
 	}
 	files, err := r.resolveAttachments(req.Attachments)
+	r.mu.Unlock()
 	if err != nil {
 		return "", err
 	}
 	req.attachmentFiles = files
 	id := uuid.NewString()
 	req.runID = id
+
+	// Record AI usage outside r.mu so SQLite contention never blocks Cancel,
+	// Get, or streaming emit calls on active runs.
 	if r.usage != nil && !req.Silent {
-		ctx, cancel := context.WithTimeout(r.root, 4*time.Second)
-		defer cancel()
-		if err := r.usage.StartAIUsage(ctx, id, usageHarness(req.Harness), req.Model, utf8.RuneCountInString(req.Prompt), time.Now()); err != nil {
+		usageCtx, cancelUsage := context.WithTimeout(startCtx, 4*time.Second)
+		err := r.usage.StartAIUsage(usageCtx, id, usageHarness(req.Harness), req.Model, utf8.RuneCountInString(req.Prompt), time.Now())
+		cancelUsage()
+		if err != nil {
 			return "", &model.Error{Code: model.ErrUnavailable, Message: "Could not record AI usage"}
 		}
+	}
+
+	r.mu.Lock()
+	if r.root.Err() != nil {
+		r.mu.Unlock()
+		return "", &model.Error{Code: model.ErrUnavailable, Message: "AI service unavailable"}
 	}
 	ctx, cancelCause := context.WithCancelCause(r.root)
 	cancel := func() { cancelCause(errRunCancelled) }
@@ -411,6 +443,11 @@ func (r *Runner) Start(req Request) (string, error) {
 	}
 	r.runs[id] = state
 	r.wg.Add(1)
+	r.mu.Unlock()
+
+	if req.OnStart != nil {
+		req.OnStart(id)
+	}
 	go func() {
 		defer r.wg.Done()
 		if req.DiscardAttachments {
@@ -601,10 +638,15 @@ func (r *Runner) Close() {
 }
 
 func (r *Runner) emit(id string, event Event) {
-	r.emitMu.Lock()
-	defer r.emitMu.Unlock()
 	r.mu.Lock()
 	state := r.runs[id]
+	r.mu.Unlock()
+	if state == nil {
+		return
+	}
+	state.emitMu.Lock()
+	defer state.emitMu.Unlock()
+	r.mu.Lock()
 	state.sequence++
 	event.RunID, event.Scope, event.Harness, event.Sequence = id, state.Scope, state.Harness, state.sequence
 	switch event.Kind {
@@ -703,6 +745,9 @@ func (r *Runner) execute(ctx context.Context, path, id string, req Request) stri
 		if errors.As(err, &scopeErr) {
 			return scopeErr.Message
 		}
+		return ""
+	}
+	if ctx.Err() != nil {
 		return ""
 	}
 	var access Access
@@ -824,8 +869,9 @@ func cliFailure(provider string, stderr *tailBuffer, redact func(string) string)
 
 // configureProcess ends a cancelled CLI gracefully: SIGTERM lets Claude Code
 // and Codex stop the turn and save the session, and the process group is
-// force-killed only if it is still running two seconds later. Call the
-// returned cleanup function after cmd.Wait() so no stray SIGKILL timer fires.
+// force-killed before WaitDelay if it is still running so child processes are
+// never orphaned. Call the returned cleanup function after cmd.Wait() so no
+// stray SIGKILL timer fires.
 func configureProcess(cmd *exec.Cmd) func() {
 	setProcessGroup(cmd)
 	var mu sync.Mutex
@@ -840,12 +886,15 @@ func configureProcess(cmd *exec.Cmd) func() {
 		pid := cmd.Process.Pid
 		err := signalProcessGroup(pid, false)
 		if killTimer == nil {
-			killTimer = time.AfterFunc(2*time.Second, func() {
+			killTimer = time.AfterFunc(1500*time.Millisecond, func() {
 				mu.Lock()
 				stillRunning := !done
 				mu.Unlock()
 				if stillRunning {
 					_ = signalProcessGroup(pid, true)
+					if cmd.Process != nil {
+						_ = cmd.Process.Kill()
+					}
 				}
 			})
 		}

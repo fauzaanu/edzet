@@ -145,6 +145,7 @@ body { margin: 0; -webkit-user-select: none; user-select: none; }
   display: grid;
   /* One row: the sidebars run full height; the 44px top bar lives in the centre column. */
   grid-template-rows: minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
   overflow: hidden;
 }
 
@@ -330,6 +331,9 @@ select {
   background-repeat: no-repeat;
   background-position: right 14px center, right 10px center;
 }
+select:dir(rtl) {
+  background-position: left 10px center, left 14px center;
+}
 
 /* Switch: <button class="switch" role="switch" aria-checked>. 32x18 track. */
 button.switch, .switch {
@@ -390,7 +394,7 @@ h1, h2, h3, h4, p { margin: 0; }
 [lang="dv"] { font-family: var(--writing-font); }
 kbd { font-family: var(--ui-font); }
 code, pre, samp { font-family: var(--mono-font); font-size: .92em; }
-label { display: grid; gap: 6px; color: var(--muted); font-size: var(--fs-13); font-weight: 500; }
+label { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; color: var(--muted); font-size: var(--fs-13); font-weight: 500; }
 label input, label select, label textarea { color: var(--ink); font-weight: 400; }
 .sr-only { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
@@ -760,6 +764,7 @@ button.popover-row:active:enabled { background: var(--pressed); }
   justify-content: space-between;
   align-items: center;
   gap: 12px;
+  min-inline-size: 0;
   margin: 16px auto 0;
   padding: 8px 8px 8px 14px;
   border-radius: var(--r-control);
@@ -767,7 +772,8 @@ button.popover-row:active:enabled { background: var(--pressed); }
   color: var(--danger);
   font-size: var(--fs-13);
 }
-.workspace-error button { min-block-size: var(--h-compact); font-size: var(--fs-13); }
+.workspace-error > p { min-inline-size: 0; overflow-wrap: anywhere; }
+.workspace-error button { flex: none; min-block-size: var(--h-compact); font-size: var(--fs-13); }
 
 /* ==========================================================================
    Dialogs
@@ -778,6 +784,7 @@ dialog {
   border: 0;
   border-radius: var(--r-modal);
   inline-size: min(620px, calc(100vw - 28px));
+  max-inline-size: calc(100vw - 28px);
   max-block-size: min(760px, 86vh);
   padding: 0;
   overflow: auto;
@@ -799,10 +806,10 @@ dialog::backdrop { background: var(--overlay); }
 dialog :is(input:not([type="checkbox"], [type="radio"], [type="range"]), select, textarea) { background-color: var(--surface); }
 .dialog-heading h2 { font-size: var(--fs-15); font-weight: 600; letter-spacing: -.01em; }
 .dialog-content :is(button, input, select, textarea) { font-size: var(--fs-control); }
-.dialog-content, .form { display: grid; gap: 14px; align-content: start; }
+.dialog-content, .form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; align-content: start; min-inline-size: 0; }
 .dialog-content { padding: 20px 22px 24px; gap: 22px; }
 .form > button, .dialog-content > button { justify-self: start; }
-.settings-section { display: grid; gap: 10px; }
+.settings-section { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; min-inline-size: 0; }
 .settings-section + .settings-section { padding-block-start: 20px; border-block-start: 1px solid var(--line); }
 .settings-section h3, .section-heading h3 { color: var(--ink); font-size: var(--fs-13); font-weight: 600; letter-spacing: 0; }
 .section-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
@@ -812,7 +819,10 @@ dialog :is(input:not([type="checkbox"], [type="radio"], [type="range"]), select,
 .checkbox { display: flex; align-items: center; }
 .snapshot {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
   gap: 8px;
+  min-inline-size: 0;
   max-block-size: 320px;
   overflow: auto;
   border-radius: 10px;
@@ -909,7 +919,7 @@ dialog :is(input:not([type="checkbox"], [type="radio"], [type="range"]), select,
   white-space: nowrap;
 }
 @container masthead (max-width: 480px) {
-  .masthead:not(.docked) .masthead-actions { max-inline-size: 60cqi; overflow-x: auto; scrollbar-width: thin; }
+  .masthead:not(.docked) .masthead-actions { max-inline-size: 60cqi; overflow-x: auto; scrollbar-width: none; }
 }
 @media (prefers-reduced-motion: reduce) {
   button, input, textarea, select, :is(button.switch, .switch)::after { transition: none; }

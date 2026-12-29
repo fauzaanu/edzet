@@ -247,7 +247,6 @@ func (c *acpClient) close(cancelled bool) {
 	close(c.stopRead)
 	_ = c.in.Close()
 	_ = c.out.Close()
-	<-c.readDone
 	wait := make(chan struct{})
 	go func() {
 		_ = c.cmd.Wait()
@@ -256,15 +255,22 @@ func (c *acpClient) close(cancelled bool) {
 	pid := c.cmd.Process.Pid
 	select {
 	case <-wait:
-		return
 	case <-time.After(300 * time.Millisecond):
 		_ = signalProcessGroup(pid, false)
+		select {
+		case <-wait:
+		case <-time.After(300 * time.Millisecond):
+			_ = signalProcessGroup(pid, true)
+			_ = c.cmd.Process.Kill()
+			select {
+			case <-wait:
+			case <-time.After(500 * time.Millisecond):
+			}
+		}
 	}
 	select {
-	case <-wait:
-	case <-time.After(300 * time.Millisecond):
-		_ = signalProcessGroup(pid, true)
-		<-wait
+	case <-c.readDone:
+	case <-time.After(200 * time.Millisecond):
 	}
 }
 

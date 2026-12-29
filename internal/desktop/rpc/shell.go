@@ -28,7 +28,9 @@ const (
 
 	maxShellMessageBytes    = 16 << 20
 	shellWriteTimeout       = 10 * time.Second
+	shellWriteQueueSize     = 256
 	shellNotifyQueueSize    = 256
+	shellCloseGrace         = 2 * time.Second
 	defaultShellCallTimeout = 30 * time.Second
 )
 
@@ -110,29 +112,125 @@ type shellNotificationItem struct {
 	params json.RawMessage
 }
 
+type shellNotifyQueue struct {
+	ch chan shellNotificationItem
+}
+
 type activeShellConn struct {
-	conn    *websocket.Conn
-	writeMu sync.Mutex
-	closed  chan struct{}
-	once    sync.Once
+	conn       *websocket.Conn
+	connCtx    context.Context
+	cancelConn context.CancelFunc
+
+	priorityCh chan []byte
+	notifyCh   chan []byte
+	closed     chan struct{}
+	writerDone chan struct{}
+	once       sync.Once
+}
+
+func newActiveShellConn(parentCtx context.Context, conn *websocket.Conn) *activeShellConn {
+	connCtx, cancelConn := context.WithCancel(parentCtx)
+	ac := &activeShellConn{
+		conn:       conn,
+		connCtx:    connCtx,
+		cancelConn: cancelConn,
+		priorityCh: make(chan []byte, shellWriteQueueSize),
+		notifyCh:   make(chan []byte, shellWriteQueueSize),
+		closed:     make(chan struct{}),
+		writerDone: make(chan struct{}),
+	}
+	go ac.runWriter()
+	return ac
 }
 
 func (c *activeShellConn) closeSignal() {
 	c.once.Do(func() {
+		c.cancelConn()
 		close(c.closed)
 	})
 }
 
-func (c *activeShellConn) writeJSON(ctx context.Context, msg shellMessage) error {
+func (c *activeShellConn) runWriter() {
+	defer close(c.writerDone)
+	for {
+		var payload []byte
+		// Always drain priority frames (outbound Call requests and inbound request replies)
+		// before fire-and-forget Notify frames so notifications never starve RPCs.
+		select {
+		case <-c.closed:
+			return
+		case payload = <-c.priorityCh:
+		default:
+			select {
+			case <-c.closed:
+				return
+			case payload = <-c.priorityCh:
+			case payload = <-c.notifyCh:
+			}
+		}
+
+		// Use the connection-scoped context (never a per-call context) so a single
+		// cancelled Call cannot trigger coder/websocket's ctx-cancel connection teardown.
+		wCtx, cancel := context.WithTimeout(c.connCtx, shellWriteTimeout)
+		err := c.conn.Write(wCtx, websocket.MessageText, payload)
+		cancel()
+		if err != nil {
+			c.closeSignal()
+			_ = c.conn.Close(websocket.StatusGoingAway, "shell write failed")
+			return
+		}
+	}
+}
+
+func (c *activeShellConn) writePriority(ctx context.Context, msg shellMessage) error {
 	payload, err := json.Marshal(msg)
 	if err != nil {
 		return err
 	}
-	c.writeMu.Lock()
-	defer c.writeMu.Unlock()
-	wCtx, cancel := context.WithTimeout(ctx, shellWriteTimeout)
-	defer cancel()
-	return c.conn.Write(wCtx, websocket.MessageText, payload)
+	select {
+	case <-c.closed:
+		return &model.Error{Code: model.ErrUnavailable, Message: "Electron shell connection closed"}
+	default:
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	select {
+	case <-c.closed:
+		return &model.Error{Code: model.ErrUnavailable, Message: "Electron shell connection closed"}
+	case <-ctx.Done():
+		return ctx.Err()
+	case c.priorityCh <- payload:
+		return nil
+	}
+}
+
+func (c *activeShellConn) writeNotify(msg shellMessage) error {
+	payload, err := json.Marshal(msg)
+	if err != nil {
+		return err
+	}
+	select {
+	case <-c.closed:
+		return &model.Error{Code: model.ErrUnavailable, Message: "Electron shell connection closed"}
+	default:
+	}
+	select {
+	case c.notifyCh <- payload:
+		return nil
+	default:
+		// Non-blocking: evict oldest queued notification so latest state wins
+		// without stalling callers (e.g. SyncRecorderTray inside recorder callbacks).
+		select {
+		case <-c.notifyCh:
+		default:
+		}
+		select {
+		case c.notifyCh <- payload:
+		default:
+		}
+		return nil
+	}
 }
 
 // ShellRequestHandler handles an incoming JSON-RPC request from Electron to Go.
@@ -155,10 +253,10 @@ type ShellBridge struct {
 	pending        map[string]chan shellCallResponse
 	reqHandlers    map[string]ShellRequestHandler
 	notifyHandlers map[string]ShellNotificationHandler
+	notifyQueues   map[string]*shellNotifyQueue
 
-	notifyCh   chan shellNotificationItem
-	notifyDone chan struct{}
-	closeOnce  sync.Once
+	notifyWG  sync.WaitGroup
+	closeOnce sync.Once
 }
 
 // NewShellBridge mints a fresh 32-byte hex authentication token and constructs a ShellBridge.
@@ -173,10 +271,8 @@ func NewShellBridge() (*ShellBridge, error) {
 		pending:        make(map[string]chan shellCallResponse),
 		reqHandlers:    make(map[string]ShellRequestHandler),
 		notifyHandlers: make(map[string]ShellNotificationHandler),
-		notifyCh:       make(chan shellNotificationItem, shellNotifyQueueSize),
-		notifyDone:     make(chan struct{}),
+		notifyQueues:   make(map[string]*shellNotifyQueue),
 	}
-	go b.runNotificationWorker()
 	return b, nil
 }
 
@@ -288,7 +384,7 @@ func (b *ShellBridge) Call(ctx context.Context, method string, params any, resul
 		b.mu.Unlock()
 	}
 
-	if err := conn.writeJSON(ctx, shellMessage{
+	if err := conn.writePriority(ctx, shellMessage{
 		ID:     id,
 		Method: method,
 		Params: rawParams,
@@ -339,7 +435,7 @@ func (b *ShellBridge) Notify(method string, params any) error {
 		return &model.Error{Code: model.ErrUnavailable, Message: "Electron shell is not connected"}
 	}
 
-	return conn.writeJSON(context.Background(), shellMessage{
+	return conn.writeNotify(shellMessage{
 		Method: method,
 		Params: rawParams,
 	})
@@ -361,14 +457,13 @@ func (b *ShellBridge) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	}
 	wsConn.SetReadLimit(maxShellMessageBytes)
 
-	ac := &activeShellConn{
-		conn:   wsConn,
-		closed: make(chan struct{}),
-	}
+	ac := newActiveShellConn(r.Context(), wsConn)
 
 	b.mu.Lock()
 	if b.closed {
 		b.mu.Unlock()
+		ac.closeSignal()
+		<-ac.writerDone
 		_ = wsConn.Close(websocket.StatusGoingAway, "server shutting down")
 		return
 	}
@@ -399,6 +494,7 @@ func (b *ShellBridge) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		}
 		b.mu.Unlock()
 		_ = wsConn.CloseNow()
+		<-ac.writerDone
 	}()
 
 	for {
@@ -427,7 +523,7 @@ func (b *ShellBridge) handleIncomingRequest(ctx context.Context, ac *activeShell
 	b.mu.RUnlock()
 
 	if handler == nil {
-		_ = ac.writeJSON(ctx, shellMessage{
+		_ = ac.writePriority(ctx, shellMessage{
 			ID: msg.ID,
 			Error: &ShellRPCError{
 				Code:    "method_not_found",
@@ -453,7 +549,7 @@ func (b *ShellBridge) handleIncomingRequest(ctx context.Context, ac *activeShell
 		if errors.As(err, &domain) {
 			code = string(domain.Code)
 		}
-		_ = ac.writeJSON(ctx, shellMessage{
+		_ = ac.writePriority(ctx, shellMessage{
 			ID: msg.ID,
 			Error: &ShellRPCError{
 				Code:    code,
@@ -467,7 +563,7 @@ func (b *ShellBridge) handleIncomingRequest(ctx context.Context, ac *activeShell
 	if res != nil {
 		encoded, mErr := json.Marshal(res)
 		if mErr != nil {
-			_ = ac.writeJSON(ctx, shellMessage{
+			_ = ac.writePriority(ctx, shellMessage{
 				ID: msg.ID,
 				Error: &ShellRPCError{
 					Code:    "internal",
@@ -481,37 +577,51 @@ func (b *ShellBridge) handleIncomingRequest(ctx context.Context, ac *activeShell
 		rawResult = json.RawMessage("null")
 	}
 
-	_ = ac.writeJSON(ctx, shellMessage{
+	_ = ac.writePriority(ctx, shellMessage{
 		ID:     msg.ID,
 		Result: rawResult,
 	})
 }
 
 func (b *ShellBridge) dispatchNotification(method string, params json.RawMessage) {
-	b.mu.RLock()
-	handler := b.notifyHandlers[method]
-	if handler == nil || b.closed {
-		b.mu.RUnlock()
+	b.mu.Lock()
+	if b.closed {
+		b.mu.Unlock()
 		return
+	}
+	handler := b.notifyHandlers[method]
+	if handler == nil {
+		b.mu.Unlock()
+		return
+	}
+	q := b.notifyQueues[method]
+	if q == nil {
+		q = &shellNotifyQueue{ch: make(chan shellNotificationItem, shellNotifyQueueSize)}
+		b.notifyQueues[method] = q
+		b.notifyWG.Add(1)
+		go b.runMethodNotificationWorker(q)
 	}
 	copied := make(json.RawMessage, len(params))
 	copy(copied, params)
 	queued := false
 	select {
-	case b.notifyCh <- shellNotificationItem{fn: handler, params: copied}:
+	case q.ch <- shellNotificationItem{fn: handler, params: copied}:
 		queued = true
 	default:
 	}
-	b.mu.RUnlock()
+	b.mu.Unlock()
 	if !queued {
-		// If the ordered queue is full, run asynchronously rather than dropping or deadlocking the read loop.
-		go handler(copied)
+		// If this method's ordered queue is full, run asynchronously rather than dropping or deadlocking the read loop.
+		go func() {
+			defer func() { _ = recover() }()
+			handler(copied)
+		}()
 	}
 }
 
-func (b *ShellBridge) runNotificationWorker() {
-	defer close(b.notifyDone)
-	for item := range b.notifyCh {
+func (b *ShellBridge) runMethodNotificationWorker(q *shellNotifyQueue) {
+	defer b.notifyWG.Done()
+	for item := range q.ch {
 		func() {
 			defer func() { _ = recover() }()
 			item.fn(item.params)
@@ -565,14 +675,29 @@ func (b *ShellBridge) Close() error {
 		default:
 			close(b.connectedCh)
 		}
-		close(b.notifyCh)
+		queues := make([]*shellNotifyQueue, 0, len(b.notifyQueues))
+		for k, q := range b.notifyQueues {
+			queues = append(queues, q)
+			delete(b.notifyQueues, k)
+		}
+		for _, q := range queues {
+			close(q.ch)
+		}
 		b.mu.Unlock()
 
 		if active != nil {
 			active.closeSignal()
 			_ = active.conn.Close(websocket.StatusGoingAway, "server shutting down")
 		}
-		<-b.notifyDone
+		done := make(chan struct{})
+		go func() {
+			b.notifyWG.Wait()
+			close(done)
+		}()
+		select {
+		case <-done:
+		case <-time.After(shellCloseGrace):
+		}
 	})
 	return nil
 }

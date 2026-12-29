@@ -332,7 +332,7 @@ class Editor {
   private flushDraft(): Promise<boolean> {
     clearTimeout(this.timer)
     if (this.pending) return this.pending
-    if (this.conflict) return Promise.resolve(false)
+    if (this.conflict) return Promise.resolve(!this.dirty)
     if (this.inlinePaused) return Promise.resolve(!this.dirty)
     if (!this.dirty) return Promise.resolve(true)
     return this.run(async () => {
@@ -444,7 +444,7 @@ class Editor {
 
   async mutate(action: (document: Document) => Promise<Document | void>, refresh = false) {
     const id = this.draft?.document.id
-    if (!await this.flush() || !id || this.saved?.document.id !== id || this.inlinePaused) return false
+    if (!await this.flush() || !id || this.saved?.document.id !== id || this.conflict || this.inlinePaused) return false
     return this.mutateSaved(action, refresh)
   }
 

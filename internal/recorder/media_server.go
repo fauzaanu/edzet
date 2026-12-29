@@ -58,13 +58,14 @@ func (s *MediaServer) Start() error {
 	s.port = tcpAddr.Port
 	s.baseURL = fmt.Sprintf("http://localhost:%d", tcpAddr.Port)
 	s.listener = ln
-	s.server = &http.Server{
+	srv := &http.Server{
 		Handler:           http.HandlerFunc(s.serveHTTP),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
+	s.server = srv
 
 	go func() {
-		_ = s.server.Serve(ln)
+		_ = srv.Serve(ln)
 	}()
 	return nil
 }

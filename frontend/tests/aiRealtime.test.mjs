@@ -33,7 +33,14 @@ globalThis.__edzetCall = async (_service, name, ...args) => {
     return result
   }
   if (name === 'StartChat') return 'run-' + (++backend.runs)
-  if (name === 'GetRun') return structuredClone(backend.run)
+  if (name === 'GetRun') {
+    if (backend.getRunError) throw backend.getRunError
+    return structuredClone(backend.run)
+  }
+  if (name === 'CancelRun') {
+    if (backend.cancelRunError) throw backend.cancelRunError
+    return undefined
+  }
   return []
 }
 backend.runs = 0
@@ -212,4 +219,41 @@ test('a generated image bumps the media revision and reloads the open item at th
   await step([], 'completed')
   assert.equal(studio.mediaRevision, start + 2)
   assert.equal(editor.draft.document.version, 6)
+})
+
+test('readRun settles on terminal status even when snapshot events are empty and on not_found errors', async () => {
+  backend.getRunError = null
+  backend.cancelRunError = null
+  sequence = 0
+  backend.run = { status: 'running', text: 'partial', sessionId: '', events: [{ kind: 'response', sequence: 5, text: 'partial' }] }
+  const id1 = await assistant.startChat({ message: 'hi', harness: 'codex', model: '', scope: { projectId: 'p', documentId: 'deck' } })
+  await tick()
+  assert.equal(assistant.runs[id1].sequence, 5)
+  // Backend returns terminal status with an empty events list: must still settle!
+  backend.run = { status: 'done', text: 'final answer', sessionId: 's1', events: [] }
+  await assistant.reconcile(id1)
+  assert.equal(assistant.runs[id1].settled, true)
+  assert.equal(assistant.runs[id1].status, 'done')
+  assert.equal(assistant.runs[id1].text, 'final answer')
+
+  // If GetRun fails with not_found (evicted run), the run settles instead of staying stuck forever.
+  backend.run = { status: 'running', text: '', sessionId: '', events: [] }
+  const id2 = await assistant.startChat({ message: 'hi', harness: 'codex', model: '', scope: { projectId: 'p', documentId: 'deck' } })
+  await tick()
+  const notFound = new Error('AI run not found')
+  notFound.cause = { code: 'not_found', message: 'AI run not found' }
+  backend.getRunError = notFound
+  backend.cancelRunError = notFound
+  await assistant.stop(id2)
+  assert.equal(assistant.runs[id2].settled, true)
+  assert.equal(assistant.runs[id2].status, 'cancelled')
+  backend.getRunError = null
+  backend.cancelRunError = null
+})
+
+test('pure create tools do not spuriously reload the currently open document', async () => {
+  const step = await startRun()
+  await step([event('edzet_create_document', 'Done', { title: 'Brand new note' })])
+  assert.equal(backend.reads.length, 0)
+  await step([], 'completed')
 })

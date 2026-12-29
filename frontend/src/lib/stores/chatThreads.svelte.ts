@@ -10,7 +10,7 @@ import { hooks } from '../plugins/core.svelte'
 import { providerById, providerLabel } from '../ai/providers'
 import { DEFAULT_SKILL_MODE, defaultManualSkills, normalizeSkillMode, type SkillMode, type SkillSelection } from '../ai/skillsManager'
 import { collectLegacyChats, legacyBatches, legacyHandled, pendingLegacyChats } from '../chat/legacyImport'
-import { isLive, upsertSubagent } from '../chat/subagentState'
+import { isLive, subagentStatus, upsertSubagent } from '../chat/subagentState'
 import { assistant, type Activity } from './assistant.svelte'
 import type { SkillInfo } from '../api/skills'
 import { BROWSER_WORKSPACE_MODE } from '../modeOpen'
@@ -203,6 +203,8 @@ class ChatThreads {
   messages = $state<Record<string, ThreadMessages>>({})
   /** Sub-agent tasks by the thread that started them, in start order. */
   subagents = $state<Record<string, Subagent[]>>({})
+  /** Sub-agent task IDs currently being cancelled (optimistic + post-RPC settling). */
+  cancellingSubagents = $state<Record<string, boolean>>({})
   /** The live run of a thread, by thread id. */
   runs = $state<Record<string, string>>({})
   /** Measured thinking seconds of this session's runs, by run id. */
@@ -230,6 +232,8 @@ class ChatThreads {
   }>>()
   /** What a user message looked like when it was sent with plugin context, by run id. */
   private sent = new Map<string, { text: string; contexts: string[] }>()
+  /** Bounded reconcile timers for sub-agent cancellations whose process takes longer than CancelSubagent's wait. */
+  private cancelTimers = new Map<string, ReturnType<typeof setTimeout>>()
 
   /** Starts following chat:changed and chat:subagent. Returns the matching stop. */
   connect(onRemote?: (thread: Thread) => void) {
@@ -242,6 +246,8 @@ class ChatThreads {
       if (--this.connections > 0) return
       this.disconnect?.()
       this.disconnect = undefined
+      for (const timer of this.cancelTimers.values()) clearTimeout(timer)
+      this.cancelTimers.clear()
     }
   }
 
@@ -496,6 +502,8 @@ class ChatThreads {
     const inspected = this.inspected
     if (inspected && (inspected.parentThreadId === threadId || inspected.childThreadId === threadId)) this.closeInspector()
     for (const task of this.subagents[threadId] ?? []) {
+      this.clearCancelPoll(task.taskId)
+      delete this.cancellingSubagents[task.taskId]
       delete this.threads[task.childThreadId]
       delete this.messages[task.childThreadId]
       this.parsedEntries.delete(task.childThreadId)
@@ -612,6 +620,10 @@ class ChatThreads {
       try {
         this.merge(threadId, await chat.ListMessages(threadId, '', PAGE))
         state.error = ''
+        const activeRunId = this.runs[threadId]
+        if (activeRunId && state.items.some(entry => !entry.local && entry.role === 'assistant' && entry.runId === activeRunId)) {
+          void assistant.reconcile(activeRunId)
+        }
       } catch (cause) {
         state.error = errorMessage(cause)
       } finally {
@@ -928,8 +940,114 @@ class ChatThreads {
     this.inspectedTaskId = ''
   }
 
+  /** Whether cancellation has been requested for a live sub-agent task. */
+  isCancellingSubagent(task: Pick<Subagent, 'taskId' | 'status' | 'cancelledBy'>): boolean {
+    return isLive(task) && (Boolean(this.cancellingSubagents[task.taskId]) || Boolean(task.cancelledBy))
+  }
+
+  private clearCancelPoll(taskId: string) {
+    const timer = this.cancelTimers.get(taskId)
+    if (timer !== undefined) {
+      clearTimeout(timer)
+      this.cancelTimers.delete(taskId)
+    }
+  }
+
+  private pollCancelledSubagent(taskId: string, remaining = 15) {
+    this.clearCancelPoll(taskId)
+    if (remaining <= 0) {
+      delete this.cancellingSubagents[taskId]
+      return
+    }
+    const timer = setTimeout(() => {
+      this.cancelTimers.delete(taskId)
+      const known = this.subagent(taskId)
+      if (known && !isLive(known)) {
+        delete this.cancellingSubagents[taskId]
+        return
+      }
+      void chat.GetSubagent(taskId).then(fresh => {
+        if (fresh?.taskId) this.taskChanged(fresh)
+        if (!fresh || !isLive(fresh)) {
+          delete this.cancellingSubagents[taskId]
+          return
+        }
+        this.pollCancelledSubagent(taskId, remaining - 1)
+      }).catch(() => {
+        this.pollCancelledSubagent(taskId, remaining - 1)
+      })
+    }, 1200)
+    ;(timer as { unref?: () => void })?.unref?.()
+    this.cancelTimers.set(taskId, timer)
+  }
+
   async cancelSubagent(taskId: string) {
-    this.taskChanged(await chat.CancelSubagent(taskId))
+    if (!taskId || this.cancellingSubagents[taskId]) return
+    const known = this.subagent(taskId)
+    const prevCancelledBy = known?.cancelledBy
+    this.cancellingSubagents[taskId] = true
+    if (known && isLive(known)) {
+      this.subagents[known.parentThreadId] = upsertSubagent(
+        this.subagents[known.parentThreadId] ?? [],
+        { ...known, cancelledBy: known.cancelledBy || 'user' },
+      )
+      const liveChild = known.childRunId ? assistant.runs[known.childRunId] : undefined
+      if (liveChild && !liveChild.settled) liveChild.stopRequested = true
+    }
+    try {
+      const updated = await chat.CancelSubagent(taskId)
+      if (updated?.taskId) {
+        const next = isLive(updated) && !updated.cancelledBy ? { ...updated, cancelledBy: 'user' } : updated
+        this.taskChanged(next)
+        if (isLive(next)) {
+          if (next.childRunId) void ai.CancelRun(next.childRunId).catch(() => undefined)
+          this.pollCancelledSubagent(taskId)
+        } else {
+          this.clearCancelPoll(taskId)
+          delete this.cancellingSubagents[taskId]
+        }
+      } else {
+        this.clearCancelPoll(taskId)
+        delete this.cancellingSubagents[taskId]
+      }
+    } catch (cause) {
+      // Reconcile DB state in case the sub-agent already finished or its run ended before cancel landed.
+      const fresh = await chat.GetSubagent(taskId).catch(() => undefined)
+      if (fresh?.taskId && !isLive(fresh)) {
+        this.taskChanged(fresh)
+        this.clearCancelPoll(taskId)
+        delete this.cancellingSubagents[taskId]
+        return
+      }
+      const fallbackRunId = fresh?.childRunId || known?.childRunId
+      if (fallbackRunId) {
+        await ai.CancelRun(fallbackRunId).catch(() => undefined)
+        const afterFallback = await chat.GetSubagent(taskId).catch(() => undefined)
+        if (afterFallback?.taskId && !isLive(afterFallback)) {
+          this.taskChanged(afterFallback)
+          this.clearCancelPoll(taskId)
+          delete this.cancellingSubagents[taskId]
+          return
+        }
+      }
+      this.clearCancelPoll(taskId)
+      delete this.cancellingSubagents[taskId]
+      const current = this.subagent(taskId)
+      if (current && isLive(current) && !prevCancelledBy && (!fresh || !fresh.cancelledBy)) {
+        this.subagents[current.parentThreadId] = (this.subagents[current.parentThreadId] ?? [])
+          .map(item => item.taskId === taskId ? { ...item, cancelledBy: '' } : item)
+      }
+      throw cause
+    }
+  }
+
+  /** Cancels every live sub-agent task of a parent thread in parallel. */
+  async cancelAllSubagents(parentThreadId: string) {
+    const live = (this.subagents[parentThreadId] ?? []).filter(task => isLive(task) && !this.cancellingSubagents[task.taskId])
+    if (!live.length) return
+    const results = await Promise.allSettled(live.map(task => this.cancelSubagent(task.taskId)))
+    const rejected = results.find((res): res is PromiseRejectedResult => res.status === 'rejected')
+    if (rejected) throw rejected.reason
   }
 
   /** Streams a live sub-agent's run, on the scope of the chat that started it. */
@@ -955,8 +1073,13 @@ class ChatThreads {
       void this.followChild(current)
       return
     }
+    this.clearCancelPoll(current.taskId)
+    delete this.cancellingSubagents[current.taskId]
     if (current.childThreadId) void this.refreshLatest(current.childThreadId)
-    if (current.childRunId) assistant.release(current.childRunId)
+    if (current.childRunId) {
+      assistant.settleExternally(current.childRunId, subagentStatus(current), current.error)
+      assistant.release(current.childRunId)
+    }
   }
 
   // Events

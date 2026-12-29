@@ -54,6 +54,8 @@ test('a mode tab or another item leaves the studio view', () => {
   // The open item reloading, or closing, leaves the view alone.
   assert.equal(leavesStudioView('a', 'a'), false)
   assert.equal(leavesStudioView('a', undefined), false)
+  // Opening a studio view on an empty folder must not be closed by pendingOpen when an agent creates a file.
+  assert.match(read('../src/App.svelte'), /if \(studioView \|\| isPluginMode\(workspaceMode\.current\)\) return null/)
   // A row click closes the view even for the item already open.
   assert.match(read('../src/lib/components/DocumentTree.svelte'), /async function select\(id: string\) \{\s*if \(studio\.switching\) return\s*onselectitem\?\.\(\)/)
 })

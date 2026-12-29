@@ -157,9 +157,11 @@
   {/if}
   {#if store.state.warning}<div class="notice" role="status">{store.state.warning}</div>{/if}
   {#if phase === 'recording' || phase === 'paused'}
-    <div class="notice" role="status">Recording in progress — use the Screen Recorder sidebar to stop.</div>
-  {:else if phase === 'finalizing' || store.starting}
-    <div class="notice" role="status">{store.starting ? 'Starting…' : 'Saving recording…'}</div>
+    <div class="notice" role="status">
+      <span>{store.stopping ? 'Stopping recording…' : 'Recording in progress — use the Screen Recorder sidebar to stop.'}</span>
+    </div>
+  {:else if phase === 'finalizing' || store.starting || store.stopping}
+    <div class="notice" role="status">{store.starting ? 'Starting…' : store.stopping ? 'Stopping…' : 'Saving recording…'}</div>
   {/if}
   {#if take && draft && draft.takeId === take.meta.takeId}
     {@const meta = take.meta}
@@ -318,7 +320,7 @@
   header { flex-wrap:wrap; padding:10px 14px; border-bottom:1px solid var(--line) }
   .picker { flex:1; min-width:160px; max-width:100% }
   select { min-width:0; font-size:12px; min-height:28px }
-  .picker select { width:100%; max-width:390px; padding:0; font-weight:600; font-size:13px; text-overflow:ellipsis }
+  .picker select { width:100%; max-width:390px; padding:0 20px 0 0; font-weight:600; font-size:13px; text-overflow:ellipsis }
   .meta { color:var(--muted); font-size:11px; flex-wrap:wrap }
   .meta span { background:var(--pill); padding:2px 5px; border-radius:4px; gap:4px }
   .body { display:flex; flex:1; min-height:0 }
@@ -343,7 +345,7 @@
   .empty-actions { display:flex; flex-wrap:wrap; justify-content:center; gap:8px }
   h2,p { margin:0 }
   p { color:var(--muted); line-height:1.6; font-size:14px }
-  [role=alert] { padding:8px 14px; color:light-dark(#9c2424, #ffadad) }
+  [role=alert] { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; padding:8px 14px; color:light-dark(#9c2424, #ffadad) }
   @container (max-width:720px) {
     .body { flex-direction:column; flex:none }
     .editor { flex:none; height:clamp(450px,70vh,700px) }
