@@ -38,6 +38,7 @@ import {
   ShellCdpReadyParams,
 } from './types';
 import { OriginPolicy, validateExternalUrl } from './urlPolicy';
+import { buildCleanBrowserUserAgent } from './userAgent';
 
 const APP_DISPLAY_NAME = 'Edzet Electron';
 const IS_HEADLESS_TEST = process.env.EDZET_HEADLESS_TEST === '1';
@@ -1062,6 +1063,7 @@ function startElectronApp(): void {
   // 1. Side-by-side coexistence with main Edzet.app (MUST run before app ready)
   // -------------------------------------------------------------------------
   app.setName(APP_DISPLAY_NAME);
+  app.userAgentFallback = buildCleanBrowserUserAgent(process.versions.chrome);
 
   const userDataDir = (process.env.EDZET_ELECTRON_USER_DATA ?? '').trim()
     || path.join(app.getPath('appData'), APP_DISPLAY_NAME);
@@ -1082,9 +1084,12 @@ function startElectronApp(): void {
 
   app.commandLine.appendSwitch('remote-debugging-port', String(requestedCdpPort));
   app.commandLine.appendSwitch('remote-debugging-address', '127.0.0.1');
+  app.commandLine.appendSwitch('disable-blink-features', 'AutomationControlled');
 
   // Enforce single-instance lock scoped to Edzet Electron (isolated from Edzet.app).
-  gotSingleInstanceLock = app.requestSingleInstanceLock();
+  // Skip in headless test mode so isolated test runs never collide with or focus
+  // a live user instance of Edzet Electron.
+  gotSingleInstanceLock = IS_HEADLESS_TEST ? true : app.requestSingleInstanceLock();
   if (!gotSingleInstanceLock) {
     app.exit(0);
     return;

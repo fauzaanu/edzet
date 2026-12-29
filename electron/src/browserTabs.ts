@@ -8,6 +8,7 @@ import {
   Session,
   WebContents,
   WebContentsView,
+  app,
   clipboard,
   session,
 } from 'electron';
@@ -24,6 +25,12 @@ import {
   normalizeElectronResourceType,
   sanitizeProfilePartition,
 } from './urlPolicy';
+import {
+  buildAcceptLanguages,
+  buildCleanBrowserUserAgent,
+  buildMobileBrowserUserAgent,
+  sanitizeRequestHeadersForBrowserTab,
+} from './userAgent';
 import {
   Appearance,
   FindResult,
@@ -55,7 +62,9 @@ interface ManagedTab {
   visible: boolean;
   attachedToWindow: boolean;
   deviceEmulationEnabled: boolean;
+  mobileUserAgentApplied: boolean;
   cdpTargetId?: string;
+  cdpTargetIdPromise?: Promise<string>;
   devToolsEndpoint?: string;
   lastFindQuery: string;
   pendingFind?: {
@@ -84,6 +93,7 @@ export class BrowserTabManager {
   private readonly cdpPortConfig: CdpPortConfig;
   private readonly originPolicy: OriginPolicy;
   private readonly isHeadlessTest: boolean;
+  private readonly cleanUserAgent: string;
 
   private readonly tabs = new Map<string, ManagedTab>();
   private readonly tabsByWebContentsId = new Map<number, ManagedTab>();
@@ -99,6 +109,7 @@ export class BrowserTabManager {
     this.cdpPortConfig = options.cdpPortConfig;
     this.originPolicy = options.originPolicy;
     this.isHeadlessTest = options.isHeadlessTest;
+    this.cleanUserAgent = buildCleanBrowserUserAgent(process.versions.chrome);
   }
 
   /** Registers every browser.* RPC method on the ShellBridge. */
@@ -209,6 +220,15 @@ export class BrowserTabManager {
     const viewport: ViewportSetting = params.viewport ? { ...params.viewport } : {};
     const bounds = sanitizeBounds(params.bounds);
     const visible = Boolean(params.visible);
+    const wantsMobileUA = this.wantsDeviceEmulation(viewport) && Boolean(viewport.mobile);
+
+    // Apply a clean standard Chromium User-Agent before any navigation begins
+    // so Electron/Edzet tokens never leak on the initial request.
+    wc.setUserAgent(
+      wantsMobileUA
+        ? buildMobileBrowserUserAgent(process.versions.chrome)
+        : this.cleanUserAgent,
+    );
 
     const tab: ManagedTab = {
       tabId,
@@ -229,6 +249,7 @@ export class BrowserTabManager {
       visible,
       attachedToWindow: false,
       deviceEmulationEnabled: false,
+      mobileUserAgentApplied: wantsMobileUA,
       lastFindQuery: '',
       closed: false,
     };
@@ -249,17 +270,6 @@ export class BrowserTabManager {
 
     if (zoom !== 1) {
       wc.setZoomFactor(zoom);
-    }
-
-    // Resolve and cache the exact Chromium CDP targetId right after creation
-    // while no external CDP client is connected yet.
-    try {
-      tab.cdpTargetId = await resolveWebContentsTargetId(wc);
-      if (this.cdpPort > 0 && tab.cdpTargetId) {
-        tab.devToolsEndpoint = `ws://127.0.0.1:${this.cdpPort}/devtools/page/${tab.cdpTargetId}`;
-      }
-    } catch {
-      // Will retry lazily if browser.devToolsEndpoint is called later.
     }
 
     if (initialUrl) {
@@ -560,7 +570,12 @@ export class BrowserTabManager {
       this.cdpPort = await resolveActiveCdpPort(this.cdpPortConfig);
     }
     if (!tab.cdpTargetId) {
-      tab.cdpTargetId = await resolveWebContentsTargetId(tab.webContents);
+      if (!tab.cdpTargetIdPromise) {
+        tab.cdpTargetIdPromise = resolveWebContentsTargetId(tab.webContents).finally(() => {
+          tab.cdpTargetIdPromise = undefined;
+        });
+      }
+      tab.cdpTargetId = await tab.cdpTargetIdPromise;
     }
     const endpoint = await resolveDevToolsEndpointForTarget(this.cdpPort, tab.cdpTargetId);
     tab.devToolsEndpoint = endpoint;
@@ -809,6 +824,24 @@ export class BrowserTabManager {
     }
     this.configuredSessions.add(sess);
 
+    sess.setUserAgent(this.cleanUserAgent, buildAcceptLanguages(safeAppLocale()));
+
+    sess.webRequest.onBeforeSendHeaders((details, callback) => {
+      const requestHeaders = details.requestHeaders;
+      if (
+        requestHeaders &&
+        sanitizeRequestHeadersForBrowserTab(
+          requestHeaders,
+          this.cleanUserAgent,
+          process.versions.chrome,
+        )
+      ) {
+        callback({ requestHeaders });
+        return;
+      }
+      callback({});
+    });
+
     sess.webRequest.onBeforeRequest((details, callback) => {
       const wcId = details.webContentsId;
       const tab = wcId !== undefined ? this.tabsByWebContentsId.get(wcId) : undefined;
@@ -1015,6 +1048,13 @@ export class BrowserTabManager {
     if (this.wantsDeviceEmulation(viewport)) {
       const width = Math.round(Number(viewport.width));
       const height = Math.round(Number(viewport.height));
+      if (viewport.mobile) {
+        wc.setUserAgent(buildMobileBrowserUserAgent(process.versions.chrome));
+        tab.mobileUserAgentApplied = true;
+      } else if (tab.mobileUserAgentApplied) {
+        wc.setUserAgent(this.cleanUserAgent);
+        tab.mobileUserAgentApplied = false;
+      }
       wc.enableDeviceEmulation({
         screenPosition: viewport.mobile ? 'mobile' : 'desktop',
         screenSize: { width, height },
@@ -1027,9 +1067,15 @@ export class BrowserTabManager {
         scale: 1,
       });
       tab.deviceEmulationEnabled = true;
-    } else if (tab.deviceEmulationEnabled) {
-      wc.disableDeviceEmulation();
-      tab.deviceEmulationEnabled = false;
+    } else {
+      if (tab.deviceEmulationEnabled) {
+        wc.disableDeviceEmulation();
+        tab.deviceEmulationEnabled = false;
+      }
+      if (tab.mobileUserAgentApplied) {
+        wc.setUserAgent(this.cleanUserAgent);
+        tab.mobileUserAgentApplied = false;
+      }
     }
   }
 
@@ -1123,6 +1169,14 @@ export class BrowserTabManager {
         ? { devToolsEndpoint: tab.devToolsEndpoint, endpoint: tab.devToolsEndpoint }
         : {}),
     };
+  }
+}
+
+function safeAppLocale(): string {
+  try {
+    return typeof app?.getLocale === 'function' ? app.getLocale() : '';
+  } catch {
+    return '';
   }
 }
 
