@@ -956,9 +956,10 @@ func renderMergedCombinedHTML(ctx context.Context, base Document, records []Merg
 			recResCopy.Doc = recDoc
 			recRes := &recResCopy
 			opts := docmodel.HTMLOptions{
-				Title: resolvedTitles[i],
-				Date:  base.Date,
-				Bands: false,
+				Title:     resolvedTitles[i],
+				Date:      base.Date,
+				Bands:     false,
+				Citations: base.Citations,
 			}
 			secDirAttr := ""
 			if recDoc.Direction == "rtl" || recDoc.Direction == "ltr" {

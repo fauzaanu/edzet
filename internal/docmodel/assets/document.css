@@ -47,6 +47,9 @@
   .ez-code code, .ez-doc code { font-family: "Courier New", monospace; }
   .ez-math { direction: ltr; unicode-bidi: isolate; }
   div.ez-math { text-align: center; margin-block: 0.5em; }
+  div.ez-math-numbered { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; }
+  div.ez-math-numbered .ez-math-body { grid-column: 2; text-align: center; }
+  .ez-eq-num { grid-column: 3; justify-self: end; padding-inline-start: 1em; white-space: nowrap; font-variant-numeric: tabular-nums; }
   .ez-math-error { font-family: "Courier New", monospace; color: #a00000; }
   .ez-rule { border: 0; border-top: 1px solid #999999; margin-block: 0.75em; }
 
@@ -131,6 +134,11 @@
   }
   .ez-fnref { font-size: 0.75em; vertical-align: super; line-height: 0; }
   .ez-fnref a { text-decoration: none; }
+  .ez-cite { unicode-bidi: isolate; }
+  .ez-cite-missing { color: #a00000; }
+  .ez-bibliography { margin-block: 1.5em 0.5em; }
+  .ez-bib-title { font-weight: 700; font-size: 1.25em; margin-block: 0 0.5em; break-after: avoid; }
+  .ez-bib-entry { padding-inline-start: 0.5in; text-indent: -0.5in; margin-block: 0 6pt; }
   .ez-footnotes, .ez-endnotes { border-top: 0.75pt solid #999999; margin-block-start: 1.5em; padding-block-start: 0.5em; font-size: 0.85em; }
   .ez-footnotes ol, .ez-endnotes ol { list-style: none; padding: 0; margin: 0; }
   .ez-note-label { margin-inline-end: 0.4em; }

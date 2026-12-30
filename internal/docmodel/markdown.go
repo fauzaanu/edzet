@@ -3,7 +3,15 @@ package docmodel
 import (
 	"strconv"
 	"strings"
+
+	"edzet/internal/citations"
 )
+
+// PlainMarkdownOptions configures PlainMarkdownWithOptions.
+type PlainMarkdownOptions struct {
+	MergeValues map[string]string
+	Citations   *citations.Library
+}
 
 // PlainMarkdown degrades a dialect-2 document to portable Markdown: attribute
 // lines, ids and layout are dropped, spans keep their text (with ** and ~~
@@ -11,15 +19,31 @@ import (
 // em space, form fields become blanks and boxes, page fields and breaks are
 // removed, and footnotes and math are kept.
 func PlainMarkdown(d *Document) string {
-	return PlainMarkdownWithMerge(d, nil)
+	return PlainMarkdownWithOptions(d, PlainMarkdownOptions{})
 }
 
 // PlainMarkdownWithMerge degrades a dialect-2 document to portable Markdown,
 // resolving {{name}} merge fields with values when non-nil (or preserving
 // {{name}} placeholders when values is nil).
 func PlainMarkdownWithMerge(d *Document, values map[string]string) string {
-	m := &mdWriter{doc: d, values: values}
+	return PlainMarkdownWithOptions(d, PlainMarkdownOptions{MergeValues: values})
+}
+
+// PlainMarkdownWithOptions degrades a dialect-2 document to portable Markdown
+// with optional merge values and citation library resolution.
+func PlainMarkdownWithOptions(d *Document, opts PlainMarkdownOptions) string {
+	m := &mdWriter{
+		doc:    d,
+		values: opts.MergeValues,
+		lib:    opts.Citations,
+		cites:  ResolveDocumentCitations(d, opts.Citations),
+	}
 	parts := m.blocks(d.Blocks)
+	if m.cites != nil && !m.cites.HasBib && d.Layout.Citations != nil && d.Layout.Citations.AutoBibliography && len(m.cites.Result.Bibliography) > 0 {
+		if bib := m.bibliography(nil); bib != "" {
+			parts = append(parts, bib)
+		}
+	}
 	for _, id := range noteIDs(d) {
 		note := d.Footnotes[id]
 		if note.Label == "" {
@@ -34,12 +58,23 @@ func PlainMarkdownWithMerge(d *Document, values map[string]string) string {
 		}
 		parts = append(parts, "[^"+id+"]: "+strings.Join(lines, "\n"))
 	}
+	for _, cn := range m.citeNotes {
+		parts = append(parts, "[^"+cn.id+"]: "+cn.text)
+	}
 	return strings.Join(parts, "\n\n") + "\n"
 }
 
+type mdCiteNote struct {
+	id   string
+	text string
+}
+
 type mdWriter struct {
-	doc    *Document
-	values map[string]string
+	doc       *Document
+	values    map[string]string
+	lib       *citations.Library
+	cites     *DocumentCitations
+	citeNotes []mdCiteNote
 }
 
 var (
@@ -210,8 +245,33 @@ func (m *mdWriter) block(b *Block) string {
 		return strings.Join(items, "\n")
 	case KindListOf, KindIndex:
 		return ""
+	case KindBibliography:
+		return m.bibliography(b)
 	}
 	return strings.Join(m.blocks(b.Children), "\n\n")
+}
+
+func (m *mdWriter) bibliography(b *Block) string {
+	if m.cites == nil || m.lib == nil {
+		return ""
+	}
+	res := m.cites.Result
+	if override := BibliographyCitationStyle(b); override != "" && override != res.Style {
+		opts := m.cites.Options
+		opts.Style = override
+		res = citations.FormatDocument(*m.lib, m.cites.Groups, opts)
+	}
+	if len(res.Bibliography) == 0 {
+		return ""
+	}
+	var parts []string
+	if title := BibliographyHeading(m.doc, b, res); title != "" {
+		parts = append(parts, "## "+title)
+	}
+	for _, entry := range res.Bibliography {
+		parts = append(parts, entry.Text)
+	}
+	return strings.Join(parts, "\n\n")
 }
 
 func (m *mdWriter) table(b *Block) string {
@@ -349,6 +409,19 @@ func (m *mdWriter) inline(n *Inline, atLineStart bool) string {
 		return ""
 	case InlineFootnoteRef:
 		return "[^" + n.Arg + "]"
+	case InlineCitation:
+		if m.cites != nil {
+			if idx, ok := m.cites.Indices[n]; ok && idx < len(m.cites.Result.Citations) {
+				rc := m.cites.Result.Citations[idx]
+				if rc.IsNote {
+					id := "cite-" + strconv.Itoa(rc.NoteNumber)
+					m.citeNotes = append(m.citeNotes, mdCiteNote{id: id, text: rc.Text})
+					return "[^" + id + "]"
+				}
+				return rc.Text
+			}
+		}
+		return n.Text
 	case InlineSpan:
 		if _, del := n.Attrs["del"]; del {
 			return ""

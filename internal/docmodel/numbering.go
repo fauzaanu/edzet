@@ -107,6 +107,7 @@ type numberer struct {
 	headings     [9]int
 	figures      int
 	tables       int
+	equations    int
 	lastCounters []int
 	anchors      map[string]Anchor
 	footnotes    int
@@ -284,7 +285,20 @@ func (n *numberer) walk(blocks []*Block, ctx *listCtx) {
 			}
 			n.anchor(b.ID, Anchor{Kind: "table", Label: label, Ref: b.Ref}, b.Lines[0])
 		case KindMath:
-			n.anchor(b.ID, Anchor{Kind: "equation", Ref: b.Ref}, b.Lines[0])
+			label := ""
+			numAttr, _ := b.Attrs["number"].(bool)
+			explicitFalse := false
+			if v, ok := b.Attrs["number"]; ok {
+				if vb, ok := v.(bool); ok && !vb {
+					explicitFalse = true
+				}
+			}
+			if (b.ID != "" && !explicitFalse) || numAttr {
+				n.equations++
+				b.Number = n.captionLabel("equation", n.equations)
+				label = "Equation " + FormatNumber(n.equations, "decimal", n.digits)
+			}
+			n.anchor(b.ID, Anchor{Kind: "equation", Label: label, Ref: b.Ref}, b.Lines[0])
 		case KindList:
 			n.list(b, ctx)
 			continue

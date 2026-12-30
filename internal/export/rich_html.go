@@ -126,6 +126,7 @@ func richHTMLFromModel(d Document, m *richModel, headHTML string, mode htmlMode,
 		Bands:               mode == modeFlow && len(omitBands) == 0,
 		MergeValues:         d.MergeValues,
 		WarnUnresolvedMerge: d.WarnUnresolvedMerge,
+		Citations:           d.Citations,
 	}
 	body := bodyOverride
 	if body == "" {

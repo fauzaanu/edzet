@@ -7,6 +7,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"edzet/internal/citations"
 )
 
 // HTMLOptions controls HTML.
@@ -25,6 +27,8 @@ type HTMLOptions struct {
 	// WarnUnresolvedMerge emits WarnUnresolvedMerge when a merge field has no
 	// value or default (or when MergeValues is nil).
 	WarnUnresolvedMerge bool `json:"warnUnresolvedMerge,omitempty"`
+	// Citations resolves [@key] citations and :::bibliography blocks when non-nil.
+	Citations *citations.Library `json:"citations,omitempty"`
 }
 
 var (
@@ -144,6 +148,15 @@ func anchorID(id string) string {
 	return "ez-" + id
 }
 
+type htmlNote struct {
+	id      string
+	label   string
+	endnote bool
+	fn      *Footnote
+	html    string
+	dir     string
+}
+
 type htmlWriter struct {
 	r         *Resolved
 	opts      HTMLOptions
@@ -151,9 +164,10 @@ type htmlWriter struct {
 	warnings  []Warning
 	headingID map[*Block]string
 	fnSeen    map[string]bool
-	notes     []*Footnote
+	notes     []htmlNote
 	thStyle   []string
 	ids       map[string]bool
+	cites     *DocumentCitations
 }
 
 // id returns the element id for an anchor, once: a duplicate id (already
@@ -172,6 +186,7 @@ func HTML(r *Resolved, opts HTMLOptions) (string, []Warning) {
 	load()
 	w := &htmlWriter{r: r, opts: opts, headingID: map[*Block]string{}, fnSeen: map[string]bool{}, ids: map[string]bool{}}
 	doc := r.Doc
+	w.cites = ResolveDocumentCitations(doc, opts.Citations)
 	if hasKind(doc.Blocks, KindTOC) {
 		n := 0
 		eachBlock(doc.Blocks, func(b *Block) {
@@ -190,6 +205,9 @@ func HTML(r *Resolved, opts HTMLOptions) (string, []Warning) {
 		w.band(doc.Layout.Headers, "header")
 	}
 	w.blocks(doc.Blocks, "")
+	if w.cites != nil && !w.cites.HasBib && doc.Layout.Citations != nil && doc.Layout.Citations.AutoBibliography && len(w.cites.Result.Bibliography) > 0 {
+		w.bibliography(nil, "", "")
+	}
 	w.footnotes()
 	if opts.Bands {
 		w.band(doc.Layout.Footers, "footer")
@@ -369,9 +387,16 @@ func (w *htmlWriter) block(b *Block, parentDir string) {
 		w.out.WriteString(openTag("pre", []attr{{"class", classes("ez-code", styleClass(b.Style))}, {"id", id}, {"dir", "ltr"}, {"style", style}}))
 		w.out.WriteString(openTag("code", []attr{{"class", lang}}) + EscapeHTML(b.Literal) + "</code></pre>\n")
 	case KindMath:
-		w.out.WriteString(openTag("div", []attr{{"class", "ez-math"}, {"id", id}, {"dir", "ltr"}, {"style", style}}))
-		w.math(b.Literal, true, b.Lines[0])
-		w.out.WriteString("</div>\n")
+		if b.Number != "" {
+			w.out.WriteString(openTag("div", []attr{{"class", "ez-math ez-math-numbered"}, {"id", id}, {"dir", "ltr"}, {"style", style}}))
+			w.out.WriteString(`<span class="ez-math-body">`)
+			w.math(b.Literal, true, b.Lines[0])
+			w.out.WriteString(`</span><span class="ez-eq-num">` + w.text(b.Number) + `</span></div>` + "\n")
+		} else {
+			w.out.WriteString(openTag("div", []attr{{"class", "ez-math"}, {"id", id}, {"dir", "ltr"}, {"style", style}}))
+			w.math(b.Literal, true, b.Lines[0])
+			w.out.WriteString("</div>\n")
+		}
 	case KindRule:
 		w.out.WriteString(openTag("hr", []attr{{"class", "ez-rule"}, {"id", id}, {"style", ruleStyle(b.Attrs)}}) + "\n")
 	case KindTable:
@@ -498,6 +523,8 @@ func (w *htmlWriter) block(b *Block, parentDir string) {
 		w.listOf(b, id, dir)
 	case KindIndex:
 		w.index(b, id, dir)
+	case KindBibliography:
+		w.bibliography(b, id, dir)
 	case KindRow:
 		w.blocks(b.Children, parentDir)
 	default:
@@ -891,24 +918,44 @@ func (w *htmlWriter) listOf(b *Block, id, dir string) {
 	}
 	w.out.WriteString("<ol>\n")
 	want := KindImage
-	if kind == "table" {
+	switch kind {
+	case "table":
 		want = KindTable
+	case "equation":
+		want = KindMath
 	}
 	eachBlock(w.r.Doc.Blocks, func(t *Block) {
 		if t.Kind != want || t.Number == "" {
 			return
 		}
-		var caption []*Inline
-		if t.Image != nil {
-			caption = t.Image.Caption
-		} else if t.Table != nil {
-			caption = t.Table.Caption
-		}
 		w.out.WriteString(`<li class="ez-toc-entry">`)
 		if t.ID != "" {
 			w.out.WriteString(openTag("a", []attr{{"href", "#" + anchorID(t.ID)}}))
 		}
-		w.inlines(caption, t.Lines[0])
+		if t.Kind == KindMath {
+			eqLabel := ""
+			if t.ID != "" {
+				if a, ok := w.r.Doc.Anchors[t.ID]; ok {
+					eqLabel = a.Label
+				}
+			}
+			if eqLabel == "" {
+				if strings.HasPrefix(t.Number, "(") && strings.HasSuffix(t.Number, ")") {
+					eqLabel = "Equation " + strings.TrimSuffix(strings.TrimPrefix(t.Number, "("), ")")
+				} else {
+					eqLabel = t.Number
+				}
+			}
+			w.out.WriteString(w.text(eqLabel))
+		} else {
+			var caption []*Inline
+			if t.Image != nil {
+				caption = t.Image.Caption
+			} else if t.Table != nil {
+				caption = t.Table.Caption
+			}
+			w.inlines(caption, t.Lines[0])
+		}
 		if t.ID != "" {
 			w.out.WriteString("</a>")
 		}
@@ -946,14 +993,58 @@ func (w *htmlWriter) index(b *Block, id, dir string) {
 	w.out.WriteString("</ul>\n</nav>\n")
 }
 
+func (w *htmlWriter) bibliography(b *Block, id, dir string) {
+	if w.cites == nil || w.opts.Citations == nil {
+		return
+	}
+	res := w.cites.Result
+	if override := BibliographyCitationStyle(b); override != "" && override != res.Style {
+		opts := w.cites.Options
+		opts.Style = override
+		res = citations.FormatDocument(*w.opts.Citations, w.cites.Groups, opts)
+	}
+	if len(res.Bibliography) == 0 {
+		return
+	}
+	secDir := dir
+	if secDir == "" {
+		if w.r.Doc.Direction == "rtl" || w.r.Doc.Direction == "ltr" {
+			secDir = w.r.Doc.Direction
+		} else {
+			secDir = res.Dir
+		}
+	}
+	cls := "ez-bibliography"
+	if b != nil && b.Style != "" && BibliographyCitationStyle(b) == "" {
+		cls = classes(cls, styleClass(b.Style))
+	}
+	w.out.WriteString(openTag("section", []attr{{"class", cls}, {"role", "doc-bibliography"}, {"id", id}, {"dir", secDir}}) + "\n")
+	title := BibliographyHeading(w.r.Doc, b, res)
+	if title != "" {
+		w.out.WriteString(`<h2 class="ez-bib-title">` + w.text(title) + "</h2>\n")
+	}
+	w.out.WriteString(`<div class="ez-bib-list">` + "\n")
+	for _, entry := range res.Bibliography {
+		w.out.WriteString(openTag("p", []attr{
+			{"class", "ez-bib-entry ez-style-Bibliography"},
+			{"id", "ez-ref-" + entry.ID},
+			{"data-ez-cite-key", entry.ID},
+			{"dir", entry.Dir},
+		}))
+		w.out.WriteString(entry.HTML)
+		w.out.WriteString("</p>\n")
+	}
+	w.out.WriteString("</div>\n</section>\n")
+}
+
 func (w *htmlWriter) footnotes() {
 	if len(w.notes) == 0 {
 		return
 	}
 	for _, endnotes := range []bool{false, true} {
-		var notes []*Footnote
+		var notes []htmlNote
 		for _, n := range w.notes {
-			if n.Endnote == endnotes {
+			if n.endnote == endnotes {
 				notes = append(notes, n)
 			}
 		}
@@ -966,10 +1057,14 @@ func (w *htmlWriter) footnotes() {
 		}
 		w.out.WriteString(openTag("section", []attr{{"class", cls}, {"role", "doc-endnotes"}}) + "\n<ol>\n")
 		for _, n := range notes {
-			w.out.WriteString(openTag("li", []attr{{"id", "ez-fn-" + n.ID}}))
-			w.out.WriteString(`<span class="ez-note-label">` + w.text(n.Label) + "</span>\n")
-			w.blocks(n.Blocks, "")
-			w.out.WriteString(openTag("a", []attr{{"class", "ez-backref"}, {"href", "#ez-fnref-" + n.ID}, {"aria-label", "Back to reference"}}) + "↩</a></li>\n")
+			w.out.WriteString(openTag("li", []attr{{"id", "ez-fn-" + n.id}}))
+			w.out.WriteString(`<span class="ez-note-label">` + w.text(n.label) + "</span>\n")
+			if n.fn != nil {
+				w.blocks(n.fn.Blocks, "")
+			} else {
+				w.out.WriteString(openTag("p", []attr{{"class", "ez-p"}, {"dir", n.dir}}) + n.html + "</p>\n")
+			}
+			w.out.WriteString(openTag("a", []attr{{"class", "ez-backref"}, {"href", "#ez-fnref-" + n.id}, {"aria-label", "Back to reference"}}) + "↩</a></li>\n")
 		}
 		w.out.WriteString("</ol>\n</section>\n")
 	}
@@ -1137,13 +1232,38 @@ func (w *htmlWriter) inline(n *Inline, line int) {
 			w.fnSeen[n.Arg] = true
 			id = "ez-fnref-" + n.Arg
 			if note != nil {
-				w.notes = append(w.notes, note)
+				w.notes = append(w.notes, htmlNote{id: note.ID, label: note.Label, endnote: note.Endnote, fn: note})
 			}
 		}
 		w.out.WriteString(openTag("sup", []attr{{"class", "ez-fnref"}, {"id", id}}) + openTag("a", []attr{{"href", "#ez-fn-" + n.Arg}}) + w.text(n.Text) + "</a></sup>")
+	case InlineCitation:
+		w.citation(n)
 	case InlineSpan:
 		w.span(n, line)
 	}
+}
+
+func (w *htmlWriter) citation(n *Inline) {
+	if w.cites != nil {
+		if idx, ok := w.cites.Indices[n]; ok && idx < len(w.cites.Result.Citations) {
+			rc := w.cites.Result.Citations[idx]
+			if rc.IsNote {
+				noteID := "cite-" + strconv.Itoa(rc.NoteNumber)
+				label := strconv.Itoa(rc.NoteNumber)
+				w.notes = append(w.notes, htmlNote{id: noteID, label: label, html: rc.HTML, dir: rc.Dir})
+				w.out.WriteString(openTag("sup", []attr{{"class", "ez-fnref ez-cite-fnref"}, {"id", "ez-fnref-" + noteID}, {"data-ez-keys", n.Arg}}) +
+					openTag("a", []attr{{"href", "#ez-fn-" + noteID}}) + w.text(label) + "</a></sup>")
+				return
+			}
+			cls := "ez-cite"
+			if len(rc.MissingKeys) > 0 {
+				cls += " ez-cite-missing"
+			}
+			w.out.WriteString(openTag("span", []attr{{"class", cls}, {"data-ez-keys", n.Arg}, {"dir", rc.Dir}}) + rc.HTML + "</span>")
+			return
+		}
+	}
+	w.out.WriteString(openTag("span", []attr{{"class", "ez-cite"}, {"data-ez-keys", n.Arg}, {"dir", "ltr"}}) + "<bdi>" + w.text(n.Text) + "</bdi></span>")
 }
 
 func (w *htmlWriter) wrap(tag string, attrs []attr, children []*Inline, line int) {

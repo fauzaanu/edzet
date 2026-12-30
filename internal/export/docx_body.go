@@ -3,12 +3,14 @@ package export
 import (
 	"bytes"
 	"fmt"
+	"html"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 	"unicode"
 
+	"edzet/internal/citations"
 	"edzet/internal/docmodel"
 )
 
@@ -60,6 +62,8 @@ type docxWriter struct {
 	warnUnresolvedMerge bool
 	sectionWatermarks   map[string]string
 
+	cites *docmodel.DocumentCitations
+
 	baseCache map[string]docmodel.Props
 }
 
@@ -73,6 +77,7 @@ func newDocxWriter(d Document, m *richModel) *docxWriter {
 		bandRIDs: map[string]string{}, seq: map[string]int{},
 		footRels: &relSet{}, endRels: &relSet{},
 		mergeValues: d.MergeValues, warnUnresolvedMerge: d.WarnUnresolvedMerge,
+		cites:     docmodel.ResolveDocumentCitations(m.doc, d.Citations),
 		baseCache: map[string]docmodel.Props{},
 	}
 	w.out = &w.body
@@ -107,6 +112,9 @@ func (w *docxWriter) render() {
 		w.legacyHeading(ctx)
 	}
 	w.blocks(w.doc.Blocks, ctx)
+	if w.cites != nil && !w.cites.HasBib && w.layout().Citations != nil && w.layout().Citations.AutoBibliography && len(w.cites.Result.Bibliography) > 0 {
+		w.bibliography(nil, ctx)
+	}
 	final := w.sect
 	if w.pending != nil && !w.sectContent {
 		final = *w.pending
@@ -357,6 +365,8 @@ func (w *docxWriter) block(b *docmodel.Block, ctx blockCtx) {
 		w.listOf(b, ctx)
 	case docmodel.KindIndex:
 		w.indexBlock(b, ctx)
+	case docmodel.KindBibliography:
+		w.bibliography(b, ctx)
 	case docmodel.KindRow, docmodel.KindCell:
 		w.blocks(b.Children, ctx.inner())
 	default:
@@ -1269,6 +1279,142 @@ func (w *docxWriter) inline(n *docmodel.Inline, c inlineCtx) {
 		w.out.WriteString(w.dropdown(strings.Split(n.Arg, "|")))
 	case docmodel.InlineFootnoteRef:
 		w.noteRef(n, c)
+	case docmodel.InlineCitation:
+		w.citation(n, c)
+	}
+}
+
+func (w *docxWriter) citation(n *docmodel.Inline, c inlineCtx) {
+	if w.cites != nil {
+		if idx, ok := w.cites.Indices[n]; ok && idx < len(w.cites.Result.Citations) {
+			rc := w.cites.Result.Citations[idx]
+			if rc.IsNote {
+				noteID := fmt.Sprintf("cite-%d", rc.NoteNumber)
+				note := &docmodel.Footnote{
+					ID:    noteID,
+					Label: strconv.Itoa(rc.NoteNumber),
+					Blocks: []*docmodel.Block{
+						{
+							Kind:    docmodel.KindParagraph,
+							Dir:     rc.Dir,
+							Inlines: parseCiteHTMLInlines(rc.HTML),
+						},
+					},
+				}
+				w.writeFootnote(noteID, note, c)
+				return
+			}
+			cc := c
+			if rc.Dir == "ltr" && c.rtl {
+				cc.forceDir = "ltr"
+				cc.rtl = false
+			} else if rc.Dir == "rtl" && !c.rtl {
+				cc.forceDir = "rtl"
+				cc.rtl = true
+			}
+			w.inlines(parseCiteHTMLInlines(rc.HTML), cc)
+			return
+		}
+	}
+	cc := c
+	if c.rtl {
+		cc.forceDir = "ltr"
+		cc.rtl = false
+	}
+	direct, full := w.runProps(cc)
+	w.textRuns(n.Text, direct, full, cc)
+}
+
+func parseCiteHTMLInlines(s string) []*docmodel.Inline {
+	var out []*docmodel.Inline
+	for len(s) > 0 {
+		lt := strings.IndexByte(s, '<')
+		if lt < 0 {
+			if t := html.UnescapeString(s); t != "" {
+				out = append(out, &docmodel.Inline{Kind: docmodel.InlineText, Text: t})
+			}
+			break
+		}
+		if lt > 0 {
+			if t := html.UnescapeString(s[:lt]); t != "" {
+				out = append(out, &docmodel.Inline{Kind: docmodel.InlineText, Text: t})
+			}
+			s = s[lt:]
+		}
+		gt := strings.IndexByte(s, '>')
+		if gt < 0 {
+			out = append(out, &docmodel.Inline{Kind: docmodel.InlineText, Text: html.UnescapeString(s)})
+			break
+		}
+		tag := s[1:gt]
+		s = s[gt+1:]
+		lower := strings.ToLower(strings.TrimSpace(tag))
+		switch {
+		case strings.HasPrefix(lower, "bdi") || lower == "/bdi":
+			continue
+		case lower == "em" || lower == "i":
+			closeTag := "</" + lower + ">"
+			if idx := strings.Index(strings.ToLower(s), closeTag); idx >= 0 {
+				inner := s[:idx]
+				s = s[idx+len(closeTag):]
+				out = append(out, &docmodel.Inline{Kind: docmodel.InlineEmph, Children: parseCiteHTMLInlines(inner)})
+			}
+		case strings.HasPrefix(lower, "a "):
+			href := ""
+			if hi := strings.Index(tag, `href="`); hi >= 0 {
+				rest := tag[hi+6:]
+				if end := strings.IndexByte(rest, '"'); end >= 0 {
+					href = html.UnescapeString(rest[:end])
+				}
+			}
+			if idx := strings.Index(strings.ToLower(s), "</a>"); idx >= 0 {
+				inner := s[:idx]
+				s = s[idx+4:]
+				out = append(out, &docmodel.Inline{Kind: docmodel.InlineLink, Href: href, Children: parseCiteHTMLInlines(inner)})
+			}
+		}
+	}
+	return out
+}
+
+func (w *docxWriter) bibliography(b *docmodel.Block, ctx blockCtx) {
+	if w.cites == nil || w.d.Citations == nil {
+		return
+	}
+	res := w.cites.Result
+	if override := docmodel.BibliographyCitationStyle(b); override != "" && override != res.Style {
+		opts := w.cites.Options
+		opts.Style = override
+		res = citations.FormatDocument(*w.d.Citations, w.cites.Groups, opts)
+	}
+	if len(res.Bibliography) == 0 {
+		return
+	}
+	secDir := ""
+	if b != nil && b.Dir != "" {
+		secDir = b.Dir
+	} else if w.doc.Direction == "rtl" || w.doc.Direction == "ltr" {
+		secDir = w.doc.Direction
+	} else {
+		secDir = res.Dir
+	}
+	title := docmodel.BibliographyHeading(w.doc, b, res)
+	if title != "" {
+		hb := &docmodel.Block{
+			Kind:    docmodel.KindHeading,
+			Level:   2,
+			Dir:     secDir,
+			Inlines: []*docmodel.Inline{{Kind: docmodel.InlineText, Text: title}},
+		}
+		w.paragraph(hb, ctx, paraOpts{style: "Heading2", keepNext: true}, hb.Inlines)
+	}
+	for _, entry := range res.Bibliography {
+		eb := &docmodel.Block{
+			Kind:  docmodel.KindParagraph,
+			Style: "Bibliography",
+			Dir:   entry.Dir,
+		}
+		w.paragraph(eb, ctx, paraOpts{style: "Bibliography", indent: 720, hanging: 720}, parseCiteHTMLInlines(entry.HTML))
 	}
 }
 
@@ -1616,10 +1762,29 @@ func (w *docxWriter) takeMarks(b *docmodel.Block) []string {
 func (w *docxWriter) mathBlock(b *docmodel.Block, ctx blockCtx) {
 	w.out.WriteString(`<w:p>`)
 	e := newElems(pPrOrder)
+	c := inlineCtx{b: b, base: w.baseProps("")}
+	if b.Number != "" {
+		width := ctx.width
+		if width <= 0 {
+			width = w.sect.textWidth()
+		}
+		e.set("w:tabs", tabsXML([]docmodel.TabStop{
+			{Pos: width / 2, Align: "center", Leader: "none"},
+			{Pos: width, Align: "right", Leader: "none"},
+		}))
+		w.out.WriteString(e.wrap("w:pPr", false))
+		ids := w.openMarks(w.takeMarks(b))
+		w.out.WriteString(`<w:r><w:tab/></w:r>`)
+		w.out.WriteString(w.omml(b.Literal, false, c))
+		w.out.WriteString(`<w:r><w:tab/></w:r>`)
+		w.textRuns(b.Number, docmodel.Props{}, c.base, c)
+		w.closeMarks(ids)
+		w.out.WriteString(`</w:p>`)
+		return
+	}
 	e.set("w:jc", `<w:jc w:val="center"/>`)
 	w.out.WriteString(e.wrap("w:pPr", false))
 	ids := w.openMarks(w.takeMarks(b))
-	c := inlineCtx{b: b, base: w.baseProps("")}
 	w.out.WriteString(w.omml(b.Literal, true, c))
 	w.closeMarks(ids)
 	w.out.WriteString(`</w:p>`)
@@ -1731,6 +1896,21 @@ func (w *docxWriter) listOf(b *docmodel.Block, ctx blockCtx) {
 			entries = append(entries, tocEntry{level: 1, text: docmodel.PlainText(x.Image.Caption), mark: w.blockMark(x)})
 		case kind == "table" && x.Kind == docmodel.KindTable && x.Table != nil && len(x.Table.Caption) > 0:
 			entries = append(entries, tocEntry{level: 1, text: docmodel.PlainText(x.Table.Caption), mark: w.blockMark(x)})
+		case kind == "equation" && x.Kind == docmodel.KindMath && x.Number != "":
+			eqLabel := ""
+			if x.ID != "" {
+				if a, ok := w.doc.Anchors[x.ID]; ok {
+					eqLabel = a.Label
+				}
+			}
+			if eqLabel == "" {
+				if strings.HasPrefix(x.Number, "(") && strings.HasSuffix(x.Number, ")") {
+					eqLabel = "Equation " + strings.TrimSuffix(strings.TrimPrefix(x.Number, "("), ")")
+				} else {
+					eqLabel = x.Number
+				}
+			}
+			entries = append(entries, tocEntry{level: 1, text: eqLabel, mark: w.blockMark(x)})
 		}
 	})
 	w.tocField(`TOC \h \z \c "`+label+`"`, entries, "dot", b.Dir == "rtl", ctx)
@@ -1793,18 +1973,25 @@ func collectIndex(list []*docmodel.Inline, fn func(string)) {
 func captionLabel(layout *docmodel.Layout, kind string) string {
 	pattern := layout.Numbering.Captions[kind]
 	if pattern == "" {
-		if kind == "table" {
+		switch kind {
+		case "table":
 			pattern = "Table {n}"
-		} else {
+		case "equation":
+			pattern = "Equation {n}"
+		default:
 			pattern = "Figure {n}"
 		}
 	}
 	label, _, _ := strings.Cut(pattern, "{n}")
 	label = strings.TrimSpace(label)
-	if label == "" {
-		label = "Figure"
-		if kind == "table" {
+	if label == "" || label == "(" {
+		switch kind {
+		case "table":
 			label = "Table"
+		case "equation":
+			label = "Equation"
+		default:
+			label = "Figure"
 		}
 	}
 	return label

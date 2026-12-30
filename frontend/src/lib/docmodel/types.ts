@@ -5,11 +5,11 @@
 export type BlockKind =
   | 'paragraph' | 'heading' | 'list' | 'listItem' | 'quote' | 'code' | 'math' | 'rule' | 'table' | 'row' | 'cell'
   | 'image' | 'section' | 'columns' | 'callout' | 'box' | 'grid' | 'keep' | 'pageBreak' | 'columnBreak' | 'toc'
-  | 'listOf' | 'index' | 'unknown'
+  | 'listOf' | 'index' | 'bibliography' | 'unknown'
 
 export type InlineKind =
   | 'text' | 'span' | 'emph' | 'strong' | 'strike' | 'highlight' | 'code' | 'link' | 'image' | 'math' | 'tab'
-  | 'break' | 'field' | 'blank' | 'check' | 'select' | 'footnoteRef'
+  | 'break' | 'field' | 'blank' | 'check' | 'select' | 'footnoteRef' | 'citation'
 
 export type PropValue = string | number | boolean
 export type Props = Record<string, PropValue>

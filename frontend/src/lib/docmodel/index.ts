@@ -41,6 +41,7 @@ export {
   type Numbering,
   type Notes,
   type Note,
+  type CitationConfig,
 } from './layout'
 export { parse, profileFor, plainText, blockRef, blockSegments, type Document, type ParseOptions } from './parse'
 export { formatNumber, detectDirection, isStrongRTL, isThaana, eachInlines } from './numbering'
@@ -50,7 +51,8 @@ export { renderHTML, renderContentsBlock, thaanaRuns, thaanaWrap, eachBlock, typ
 export { renderMath, ensureMathEngine, isMathEngineLoaded, mathEngineVersion, onMathEngineReady } from './math'
 export { escapeHTML, safeHref, safeImagePath, formatDate } from './safety'
 export { canonicalJSON, canonicalAST } from './canonical'
-export { plainMarkdown, plainMarkdownWithMerge } from './markdown'
+export { plainMarkdown, plainMarkdownWithMerge, plainMarkdownWithOptions, type PlainMarkdownOptions } from './markdown'
+export { collectCitations, resolveDocumentCitations, bibliographyCitationStyle, bibliographyHeading, documentCitationOptions, type DocumentCitations } from './citations'
 export { upgrade, renderedText, type Change } from './upgrade'
 export {
   validMergeFieldName,

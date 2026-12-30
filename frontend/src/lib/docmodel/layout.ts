@@ -82,6 +82,13 @@ export interface Note {
   text?: string
 }
 
+export interface CitationConfig {
+  style?: string
+  locale?: string
+  autoBibliography?: boolean
+  bibliographyTitle?: string
+}
+
 /** Typed view of edzet_layout. Unknown keys stay in the stored JSON. */
 export interface Layout {
   profile?: ProfileID | StyleProfile
@@ -96,6 +103,7 @@ export interface Layout {
   numbering: Numbering
   notes: Notes
   comments?: Record<string, Note>
+  citations?: CitationConfig
 }
 
 const numberFormats = new Set(['decimal', 'lower-roman', 'upper-roman', 'arabic-indic', 'thaana', 'lower-alpha', 'upper-alpha'])
@@ -143,7 +151,7 @@ export function parseLayout(raw: unknown): { layout: Layout; warnings: Warning[]
   let root: Raw | null = isPlainObject(raw) ? raw : null
   if (raw !== null && raw !== undefined && root === null) v.add(Warn.BadValue, 'edzet_layout must be a mapping')
   if (root === null) root = {}
-  const known = new Set(['dialect', 'profile', 'page', 'defaults', 'styles', 'headers', 'footers', 'watermark', 'numbering', 'notes', 'comments'])
+  const known = new Set(['dialect', 'profile', 'page', 'defaults', 'styles', 'headers', 'footers', 'watermark', 'numbering', 'notes', 'comments', 'citations'])
   for (const key of sortStrings(Object.keys(root))) if (!known.has(key)) v.add(Warn.UnknownLayoutKey, 'unknown key edzet_layout.' + key)
   const d = root.dialect
   if (d !== undefined && d !== null) {
@@ -165,6 +173,8 @@ export function parseLayout(raw: unknown): { layout: Layout; warnings: Warning[]
   layout.notes = parseNotes(v, root.notes)
   const comments = parseComments(v, root.comments)
   if (comments) layout.comments = comments
+  const citations = parseCitationsConfig(v, root.citations)
+  if (citations) layout.citations = citations
   return { layout: applyProfile(layout, root.profile, v), warnings: v.warnings }
 }
 
@@ -569,8 +579,8 @@ function parseNumbering(v: Validation, raw: unknown): Numbering {
   }
   const cm = asMap(v, m.captions, 'numbering.captions')
   if (cm) {
-    unknownKeys(v, cm, 'numbering.captions', 'figure', 'table')
-    for (const kind of ['figure', 'table']) {
+    unknownKeys(v, cm, 'numbering.captions', 'figure', 'table', 'equation')
+    for (const kind of ['figure', 'table', 'equation']) {
       const s = stringField(v, cm, kind, 'numbering.captions')
       if (s !== null) {
         if (runeLength(s) <= 60 && !/[\n\r]/.test(s)) (n.captions ??= {})[kind] = s
@@ -618,6 +628,25 @@ function parseComments(v: Validation, raw: unknown): Record<string, Note> | null
     out[id] = note
   }
   return Object.keys(out).length ? out : null
+}
+
+function parseCitationsConfig(v: Validation, raw: unknown): CitationConfig | null {
+  const m = asMap(v, raw, 'citations')
+  if (!m) return null
+  unknownKeys(v, m, 'citations', 'style', 'locale', 'autoBibliography', 'bibliographyTitle')
+  const cfg: CitationConfig = {}
+  const style = stringField(v, m, 'style', 'citations', 'apa7', 'mla9', 'chicago17-author-date', 'chicago17-notes', 'harvard', 'ieee', 'vancouver')
+  if (style !== null) cfg.style = style
+  const locale = stringField(v, m, 'locale', 'citations', 'en', 'dv', 'auto')
+  if (locale !== null) cfg.locale = locale
+  const autoBib = boolField(v, m, 'autoBibliography', 'citations')
+  if (autoBib !== null) cfg.autoBibliography = autoBib
+  const bibTitle = stringField(v, m, 'bibliographyTitle', 'citations')
+  if (bibTitle !== null) {
+    if (runeLength(bibTitle) > 200 || /[\n\r]/.test(bibTitle)) v.add(Warn.BadValue, 'citations.bibliographyTitle is too long')
+    else cfg.bibliographyTitle = bibTitle
+  }
+  return cfg
 }
 
 function stripNulls(v: unknown): unknown {

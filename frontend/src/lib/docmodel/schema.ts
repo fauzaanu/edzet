@@ -130,7 +130,7 @@ export function inheritable(): Set<string> {
 
 /** Names of the bundled layout presets. */
 export function presets(): string[] {
-  return ['report', 'letter', 'letter-dv', 'memo', 'form']
+  return ['report', 'letter', 'letter-dv', 'memo', 'form', 'apa7', 'mla9', 'chicago17', 'ieee', 'thesis', 'academic-dv']
 }
 
 /** A preset's layout and document direction. */

@@ -304,9 +304,9 @@ func (s *Exports) savedExport(ctx context.Context, id string) (export.Document, 
 func (s *Exports) savedExportWith(ctx context.Context, id string, body, title *string) (export.Document, error) {
 	w := s.workspace
 	w.vaultMu.Lock()
-	defer w.vaultMu.Unlock()
 	snapshot, err := w.store.SavedSnapshot(ctx, id)
 	if err != nil {
+		w.vaultMu.Unlock()
 		return export.Document{}, err
 	}
 	if body != nil {
@@ -328,12 +328,19 @@ func (s *Exports) savedExportWith(ctx context.Context, id string, body, title *s
 	if w.opened != "" {
 		item, err := w.store.GetDocument(ctx, id)
 		if err != nil {
+			w.vaultMu.Unlock()
 			return export.Document{}, err
 		}
 		// An export of a document from a different project must not resolve
 		// relative paths against whoever opened this vault most recently.
 		if item.ProjectID == w.activeProject {
 			document.Media, _ = w.openMediaVault()
+		}
+	}
+	w.vaultMu.Unlock()
+	if hasLayout(snapshot.Kind) {
+		if rawCitations, err := w.GetDocumentMeta(ctx, id, "citations"); err == nil && len(rawCitations) > 0 {
+			document.Citations = export.CitationsFromRaw(rawCitations)
 		}
 	}
 	return document, nil

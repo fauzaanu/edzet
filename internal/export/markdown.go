@@ -65,26 +65,16 @@ func richMarkdownFromModel(d Document, m *richModel, fields []docmodel.MergeFiel
 	if title != "" {
 		out.WriteString("# " + markdownText(strings.Join(strings.Fields(title), " ")) + "\n\n")
 	}
-	var md string
-	if d.MergeValues != nil {
-		md = docmodel.PlainMarkdownWithMerge(m.doc, d.MergeValues)
-		if d.WarnUnresolvedMerge {
-			if fields == nil {
-				fields = docmodel.ExtractMergeFields(m.doc)
-			}
-			for _, field := range fields {
-				if d.MergeValues[field.Name] == "" && field.Default == "" {
-					warnings = append(warnings, docmodel.Warning{Code: docmodel.WarnUnresolvedMerge, Message: "unresolved merge field " + field.Name})
-				}
-			}
+	md := docmodel.PlainMarkdownWithOptions(m.doc, docmodel.PlainMarkdownOptions{
+		MergeValues: d.MergeValues,
+		Citations:   d.Citations,
+	})
+	if d.WarnUnresolvedMerge {
+		if fields == nil {
+			fields = docmodel.ExtractMergeFields(m.doc)
 		}
-	} else {
-		md = docmodel.PlainMarkdown(m.doc)
-		if d.WarnUnresolvedMerge {
-			if fields == nil {
-				fields = docmodel.ExtractMergeFields(m.doc)
-			}
-			for _, field := range fields {
+		for _, field := range fields {
+			if d.MergeValues[field.Name] == "" && field.Default == "" {
 				warnings = append(warnings, docmodel.Warning{Code: docmodel.WarnUnresolvedMerge, Message: "unresolved merge field " + field.Name})
 			}
 		}

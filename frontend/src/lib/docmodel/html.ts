@@ -1,3 +1,5 @@
+import { formatDocument, type Library } from '../citations'
+import { bibliographyCitationStyle, bibliographyHeading, resolveDocumentCitations, type DocumentCitations } from './citations'
 import { formatDate, escapeHTML, safeHref, safeImagePath } from './safety'
 import { blockState } from './parse'
 import { eachInlines, isThaana } from './numbering'
@@ -23,6 +25,8 @@ export interface HTMLOptions {
   mergeValues?: Record<string, string>
   /** Emits Warn.UnresolvedMerge when a merge field has no value or default (or when mergeValues is unset). */
   warnUnresolvedMerge?: boolean
+  /** Resolves [@key] citations and :::bibliography blocks when provided. */
+  citations?: Library
 }
 
 const languagePattern = /^[A-Za-z0-9_+.#-]{1,32}$/
@@ -218,6 +222,15 @@ function blockData(b: Block): Attr[] {
   return out
 }
 
+interface HTMLNote {
+  id: string
+  label: string
+  endnote: boolean
+  fn?: Footnote
+  html?: string
+  dir?: string
+}
+
 class HTMLWriter {
   r: Resolved
   opts: HTMLOptions
@@ -225,13 +238,15 @@ class HTMLWriter {
   warnings: Warning[] = []
   headingID = new Map<Block, string>()
   fnSeen = new Set<string>()
-  notes: Footnote[] = []
+  notes: HTMLNote[] = []
   thStyle: string[] = []
   ids = new Set<string>()
+  cites: DocumentCitations | null = null
 
   constructor(r: Resolved, opts: HTMLOptions) {
     this.r = r
     this.opts = opts
+    this.cites = resolveDocumentCitations(r.doc, opts.citations)
   }
 
   id(id: string | undefined): string {
@@ -336,9 +351,16 @@ class HTMLWriter {
           break
         }
         case 'math':
-          this.out += openTag('div', [['class', 'ez-math'], ['id', id], ['dir', 'ltr'], ['style', style]])
-          this.math(b.literal ?? '', true, b.lines[0])
-          this.out += '</div>\n'
+          if (b.number) {
+            this.out += openTag('div', [['class', 'ez-math ez-math-numbered'], ['id', id], ['dir', 'ltr'], ['style', style]])
+            this.out += '<span class="ez-math-body">'
+            this.math(b.literal ?? '', true, b.lines[0])
+            this.out += `</span><span class="ez-eq-num">${this.text(b.number)}</span></div>\n`
+          } else {
+            this.out += openTag('div', [['class', 'ez-math'], ['id', id], ['dir', 'ltr'], ['style', style]])
+            this.math(b.literal ?? '', true, b.lines[0])
+            this.out += '</div>\n'
+          }
           break
         case 'rule':
           this.out += openTag('hr', [['class', 'ez-rule'], ['id', id], ['style', ruleStyle(a)]]) + '\n'
@@ -443,6 +465,9 @@ class HTMLWriter {
           break
         case 'index':
           this.index(b, id, dir)
+          break
+        case 'bibliography':
+          this.bibliography(b, id, dir)
           break
         case 'row':
           this.blocks(b.children, parentDir)
@@ -638,13 +663,22 @@ class HTMLWriter {
     const title = str(a.title)
     if (title) this.out += `<p class="ez-toc-title">${this.text(title)}</p>\n`
     this.out += '<ol>\n'
-    const want = kind === 'table' ? 'table' : 'image'
+    const want = kind === 'table' ? 'table' : kind === 'equation' ? 'math' : 'image'
     eachBlock(this.r.doc.blocks, (t) => {
       if (t.kind !== want || !t.number) return
-      const caption = t.image ? t.image.caption : t.table?.caption
       this.out += '<li class="ez-toc-entry">'
       if (t.id) this.out += openTag('a', [['href', '#' + anchorID(t.id)]])
-      this.inlines(caption, t.lines[0])
+      if (t.kind === 'math') {
+        let eqLabel = t.id ? this.r.doc.anchors?.[t.id]?.label ?? '' : ''
+        if (!eqLabel) {
+          if (t.number.startsWith('(') && t.number.endsWith(')')) eqLabel = 'Equation ' + t.number.slice(1, -1)
+          else eqLabel = t.number
+        }
+        this.out += this.text(eqLabel)
+      } else {
+        const caption = t.image ? t.image.caption : t.table?.caption
+        this.inlines(caption, t.lines[0])
+      }
       if (t.id) this.out += '</a>'
       this.out += '<span class="ez-toc-leader"></span>'
       this.out += openTag('span', [['class', 'ez-toc-page'], ['data-ez-pageref', anchorID(t.id)]]) + '</span></li>\n'
@@ -670,16 +704,49 @@ class HTMLWriter {
     this.out += '</ul>\n</nav>\n'
   }
 
+  bibliography(b: Block | null, id: string, dir: string) {
+    if (!this.cites || !this.opts.citations) return
+    let res = this.cites.result
+    const override = bibliographyCitationStyle(b)
+    if (override && override !== res.style) {
+      res = formatDocument(this.opts.citations, this.cites.groups, { ...this.cites.options, style: override })
+    }
+    if (!res.bibliography.length) return
+    let secDir = dir
+    if (!secDir) {
+      if (this.r.doc.direction === 'rtl' || this.r.doc.direction === 'ltr') secDir = this.r.doc.direction
+      else secDir = res.dir
+    }
+    let cls = 'ez-bibliography'
+    if (b?.style && !bibliographyCitationStyle(b)) cls = classes(cls, styleClass(b.style))
+    this.out += openTag('section', [['class', cls], ['role', 'doc-bibliography'], ['id', id], ['dir', secDir]]) + '\n'
+    const title = bibliographyHeading(this.r.doc, b, res)
+    if (title) this.out += `<h2 class="ez-bib-title">${this.text(title)}</h2>\n`
+    this.out += '<div class="ez-bib-list">\n'
+    for (const entry of res.bibliography) {
+      this.out += openTag('p', [
+        ['class', 'ez-bib-entry ez-style-Bibliography'],
+        ['id', 'ez-ref-' + entry.id],
+        ['data-ez-cite-key', entry.id],
+        ['dir', entry.dir],
+      ])
+      this.out += entry.html
+      this.out += '</p>\n'
+    }
+    this.out += '</div>\n</section>\n'
+  }
+
   footnotes() {
     if (!this.notes.length) return
     for (const endnotes of [false, true]) {
-      const notes = this.notes.filter((n) => !!n.endnote === endnotes)
+      const notes = this.notes.filter((n) => n.endnote === endnotes)
       if (!notes.length) continue
       this.out += openTag('section', [['class', endnotes ? 'ez-endnotes' : 'ez-footnotes'], ['role', 'doc-endnotes']]) + '\n<ol>\n'
       for (const n of notes) {
         this.out += openTag('li', [['id', 'ez-fn-' + n.id]])
         this.out += `<span class="ez-note-label">${this.text(n.label)}</span>\n`
-        this.blocks(n.blocks, '')
+        if (n.fn) this.blocks(n.fn.blocks, '')
+        else this.out += openTag('p', [['class', 'ez-p'], ['dir', n.dir ?? '']]) + (n.html ?? '') + '</p>\n'
         this.out += openTag('a', [['class', 'ez-backref'], ['href', '#ez-fnref-' + n.id], ['aria-label', 'Back to reference']]) + '↩</a></li>\n'
       }
       this.out += '</ol>\n</section>\n'
@@ -795,15 +862,44 @@ class HTMLWriter {
         if (!this.fnSeen.has(argId)) {
           this.fnSeen.add(argId)
           id = 'ez-fnref-' + argId
-          if (note) this.notes.push(note)
+          if (note) this.notes.push({ id: note.id, label: note.label ?? '', endnote: !!note.endnote, fn: note })
         }
         this.out += openTag('sup', [['class', 'ez-fnref'], ['id', id]]) + openTag('a', [['href', '#ez-fn-' + argId]]) + this.text(n.text) + '</a></sup>'
         break
       }
+      case 'citation':
+        this.citation(n)
+        break
       case 'span':
         this.span(n, line)
         break
     }
+  }
+
+  citation(n: Inline) {
+    const keys = n.arg ?? ''
+    if (this.cites) {
+      const idx = this.cites.indices.get(n)
+      if (idx !== undefined && idx < this.cites.result.citations.length) {
+        const rc = this.cites.result.citations[idx]!
+        if (rc.isNote) {
+          const num = rc.noteNumber ?? idx + 1
+          const noteID = 'cite-' + num
+          const label = String(num)
+          this.notes.push({ id: noteID, label, endnote: false, html: rc.html, dir: rc.dir })
+          this.out +=
+            openTag('sup', [['class', 'ez-fnref ez-cite-fnref'], ['id', 'ez-fnref-' + noteID], ['data-ez-keys', keys]]) +
+            openTag('a', [['href', '#ez-fn-' + noteID]]) +
+            this.text(label) +
+            '</a></sup>'
+          return
+        }
+        const cls = rc.missingKeys?.length ? 'ez-cite ez-cite-missing' : 'ez-cite'
+        this.out += openTag('span', [['class', cls], ['data-ez-keys', keys], ['dir', rc.dir]]) + rc.html + '</span>'
+        return
+      }
+    }
+    this.out += openTag('span', [['class', 'ez-cite'], ['data-ez-keys', keys], ['dir', 'ltr']]) + '<bdi>' + this.text(n.text) + '</bdi></span>'
   }
 
   span(n: Inline, line: number) {
@@ -887,6 +983,9 @@ export function renderHTML(r: Resolved, opts: HTMLOptions = {}): { html: string;
   w.out += openTag('div', [['class', 'ez-doc'], ['dir', dir]]) + '\n'
   if (opts.bands) w.band(doc.layout.headers, 'header')
   w.blocks(doc.blocks, '')
+  if (w.cites && !w.cites.hasBib && doc.layout.citations?.autoBibliography && w.cites.result.bibliography.length > 0) {
+    w.bibliography(null, '', '')
+  }
   w.footnotes()
   if (opts.bands) w.band(doc.layout.footers, 'footer')
   w.out += '</div>\n'

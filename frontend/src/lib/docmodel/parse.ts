@@ -1,3 +1,4 @@
+import { parseCitations } from '../citations'
 import { attrListEnd, parseAttrList, findSpec, Validation } from './attrs'
 import { withAutomaticProfile, type Layout, type Band, type Slot } from './layout'
 import { mergeTokenEnd, parseMergeToken } from './merge'
@@ -1711,6 +1712,14 @@ class InlineParser {
       }
     }
     if (end < 0) {
+      if (!image && label.includes('@')) {
+        const raw = s.slice(open, closeAt + 1)
+        const groups = parseCitations(raw)
+        if (groups.length === 1 && groups[0]!.start === 0 && groups[0]!.end === raw.length) {
+          const keys = groups[0]!.items.map((item) => item.key).join(',')
+          return [{ kind: 'citation', text: groups[0]!.raw, arg: keys }, after]
+        }
+      }
       const def = this.p.refs.get(normalizeLabel(label))
       if (def && label !== '') {
         href = def.href
@@ -1882,6 +1891,7 @@ export function plainText(nodes: Inline[] | undefined): string {
         case 'code':
         case 'math':
         case 'image':
+        case 'citation':
           out += n.text ?? ''
           break
         case 'tab':

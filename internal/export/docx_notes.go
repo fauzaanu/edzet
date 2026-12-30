@@ -16,7 +16,11 @@ func (w *docxWriter) noteRef(n *docmodel.Inline, c inlineCtx) {
 		w.textRuns("["+n.Arg+"]", docmodel.Props{}, c.base, c)
 		return
 	}
-	if _, seen := w.noteIDs[n.Arg]; seen {
+	w.writeFootnote(n.Arg, note, c)
+}
+
+func (w *docxWriter) writeFootnote(key string, note *docmodel.Footnote, c inlineCtx) {
+	if _, seen := w.noteIDs[key]; seen {
 		cc := c
 		cc.extra = docmodel.Props{"sup": true}
 		direct, full := w.runProps(cc)
@@ -32,7 +36,7 @@ func (w *docxWriter) noteRef(n *docmodel.Inline, c inlineCtx) {
 		tag, refTag, style = "w:endnote", "w:endnoteRef", "EndnoteReference"
 	}
 	id := len(*list) + 1
-	w.noteIDs[n.Arg] = id
+	w.noteIDs[key] = id
 	fmt.Fprintf(w.out, `<w:r><w:rPr><w:rStyle w:val="%s"/></w:rPr><%sReference w:id="%d"/></w:r>`, style, tag, id)
 
 	// Render the note's body into its own story.

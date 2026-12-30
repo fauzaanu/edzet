@@ -41,9 +41,10 @@ const (
 	KindPageBreak   BlockKind = "pageBreak"
 	KindColumnBreak BlockKind = "columnBreak"
 	KindTOC         BlockKind = "toc"
-	KindListOf      BlockKind = "listOf"
-	KindIndex       BlockKind = "index"
-	KindUnknown     BlockKind = "unknown"
+	KindListOf       BlockKind = "listOf"
+	KindIndex        BlockKind = "index"
+	KindBibliography BlockKind = "bibliography"
+	KindUnknown      BlockKind = "unknown"
 )
 
 // InlineKind names an inline node.
@@ -67,6 +68,7 @@ const (
 	InlineCheck       InlineKind = "check"
 	InlineSelect      InlineKind = "select"
 	InlineFootnoteRef InlineKind = "footnoteRef"
+	InlineCitation    InlineKind = "citation"
 )
 
 // Props holds validated, canonical property values: strings (lengths as
@@ -436,7 +438,7 @@ func BuiltinJSON() []byte {
 // Presets lists the names of the built-in layout presets.
 func Presets() []string {
 	load()
-	return []string{"report", "letter", "letter-dv", "memo", "form"}
+	return []string{"report", "letter", "letter-dv", "memo", "form", "apa7", "mla9", "chicago17", "ieee", "thesis", "academic-dv"}
 }
 
 // Preset returns the edzet_layout JSON of a built-in preset and the document

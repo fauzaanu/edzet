@@ -1,3 +1,4 @@
+import { validStyle } from '../citations'
 import { findSpec, sortStrings, Validation } from './attrs'
 import { applyProfile, parseStyles, type Layout, type Style } from './layout'
 import type { Document } from './parse'
@@ -236,6 +237,7 @@ export function resolve(d: Document, base: ResolveBase = {}): Resolved {
       if (name) {
         const s = r.styles[name]
         if (s) styleProps = s.chain
+        else if (b.kind === 'bibliography' && validStyle(name)) styleProps = r.styles.Bibliography?.chain
         else if (b.style) r.warn(Warn.UnknownStyle, `style ${b.style} is not defined (line ${b.lines[0]})`)
       }
       Object.assign(props, styleProps ?? {}, inherited)

@@ -5,6 +5,8 @@ import (
 	"sort"
 	"strings"
 	"sync"
+
+	"edzet/internal/citations"
 )
 
 // FontCoverage tells which scripts an installed family covers.
@@ -278,6 +280,10 @@ func Resolve(d *Document, base ResolveBase) *Resolved {
 			if name != "" {
 				if s := r.styles[name]; s != nil {
 					styleProps = s.Chain
+				} else if b.Kind == KindBibliography && citations.ValidStyle(citations.StyleID(name)) {
+					if s := r.styles["Bibliography"]; s != nil {
+						styleProps = s.Chain
+					}
 				} else if b.Style != "" {
 					r.warn(WarnUnknownStyle, "style %s is not defined (line %d)", b.Style, b.Lines[0])
 				}

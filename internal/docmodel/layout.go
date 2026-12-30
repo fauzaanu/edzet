@@ -28,6 +28,15 @@ type Layout struct {
 	Numbering        Numbering         `json:"numbering"`
 	Notes            Notes             `json:"notes"`
 	Comments         map[string]*Note  `json:"comments,omitempty"`
+	Citations        *CitationConfig   `json:"citations,omitempty"`
+}
+
+// CitationConfig configures citation and bibliography formatting in edzet_layout.citations.
+type CitationConfig struct {
+	Style             string `json:"style,omitempty"`
+	Locale            string `json:"locale,omitempty"`
+	AutoBibliography  bool   `json:"autoBibliography,omitempty"`
+	BibliographyTitle string `json:"bibliographyTitle,omitempty"`
 }
 
 // Page is the page setup. Lengths are twips.
@@ -228,7 +237,7 @@ func ParseLayout(raw any) (Layout, []Warning) {
 	if root == nil {
 		root = map[string]any{}
 	}
-	known := map[string]bool{"dialect": true, "profile": true, "page": true, "defaults": true, "styles": true, "headers": true, "footers": true, "watermark": true, "numbering": true, "notes": true, "comments": true}
+	known := map[string]bool{"dialect": true, "profile": true, "page": true, "defaults": true, "styles": true, "headers": true, "footers": true, "watermark": true, "numbering": true, "notes": true, "comments": true, "citations": true}
 	for _, key := range sortedKeys(root) {
 		if !known[key] {
 			v.add(WarnUnknownLayoutKey, "unknown key edzet_layout."+key)
@@ -250,6 +259,7 @@ func ParseLayout(raw any) (Layout, []Warning) {
 	layout.Numbering = parseNumbering(v, root["numbering"])
 	layout.Notes = parseNotes(v, root["notes"])
 	layout.Comments = parseComments(v, root["comments"])
+	layout.Citations = parseCitationsConfig(v, root["citations"])
 	return applyProfile(v, layout, root["profile"], ResolveBase{}), v.warnings
 }
 
@@ -724,8 +734,8 @@ func parseNumbering(v *validation, raw any) Numbering {
 		}
 	}
 	if cm := asMap(v, m["captions"], "numbering.captions"); cm != nil {
-		unknownKeys(v, cm, "numbering.captions", "figure", "table")
-		for _, kind := range []string{"figure", "table"} {
+		unknownKeys(v, cm, "numbering.captions", "figure", "table", "equation")
+		for _, kind := range []string{"figure", "table", "equation"} {
 			if s, ok := stringField(v, cm, kind, "numbering.captions"); ok {
 				if len([]rune(s)) <= 60 && !strings.ContainsAny(s, "\n\r") {
 					if n.Captions == nil {
@@ -792,6 +802,32 @@ func parseComments(v *validation, raw any) map[string]*Note {
 		return nil
 	}
 	return out
+}
+
+func parseCitationsConfig(v *validation, raw any) *CitationConfig {
+	m := asMap(v, raw, "citations")
+	if m == nil {
+		return nil
+	}
+	unknownKeys(v, m, "citations", "style", "locale", "autoBibliography", "bibliographyTitle")
+	cfg := &CitationConfig{}
+	if s, ok := stringField(v, m, "style", "citations", "apa7", "mla9", "chicago17-author-date", "chicago17-notes", "harvard", "ieee", "vancouver"); ok {
+		cfg.Style = s
+	}
+	if s, ok := stringField(v, m, "locale", "citations", "en", "dv", "auto"); ok {
+		cfg.Locale = s
+	}
+	if b, ok := boolField(v, m, "autoBibliography", "citations"); ok {
+		cfg.AutoBibliography = b
+	}
+	if s, ok := stringField(v, m, "bibliographyTitle", "citations"); ok {
+		if len([]rune(s)) > 200 || strings.ContainsAny(s, "\n\r") {
+			v.add(WarnBadValue, "citations.bibliographyTitle is too long")
+		} else {
+			cfg.BibliographyTitle = s
+		}
+	}
+	return cfg
 }
 
 // ValidateLayout strictly checks an edzet_layout value and returns every

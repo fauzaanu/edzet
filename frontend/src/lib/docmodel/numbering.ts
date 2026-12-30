@@ -97,6 +97,7 @@ export class Numberer {
   headings = [0, 0, 0, 0, 0, 0, 0, 0, 0]
   figures = 0
   tables = 0
+  equations = 0
   lastCounters: number[] | null = null
   anchors: Record<string, Anchor> = {}
   footnotes = 0
@@ -242,9 +243,18 @@ export class Numberer {
           this.anchor(b.id, { kind: 'table', label, ref: b.ref }, b.lines[0])
           break
         }
-        case 'math':
-          this.anchor(b.id, { kind: 'equation', ref: b.ref }, b.lines[0])
+        case 'math': {
+          let label = ''
+          const numAttr = b.attrs?.number === true
+          const explicitFalse = b.attrs?.number === false
+          if ((b.id && !explicitFalse) || numAttr) {
+            this.equations++
+            b.number = this.captionLabel('equation', this.equations)
+            label = 'Equation ' + formatNumber(this.equations, 'decimal', this.digits)
+          }
+          this.anchor(b.id, { kind: 'equation', label, ref: b.ref }, b.lines[0])
           break
+        }
         case 'list':
           this.list(b, ctx)
           continue

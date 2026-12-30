@@ -2,8 +2,10 @@
 package export
 
 import (
+	"encoding/json"
 	"strings"
 
+	"edzet/internal/citations"
 	"edzet/internal/docmodel"
 
 	"edzet/internal/model"
@@ -71,6 +73,53 @@ type Document struct {
 	MergeValues map[string]string
 	// WarnUnresolvedMerge reports unresolved merge fields as export warnings.
 	WarnUnresolvedMerge bool
+	// Citations holds the document's bibliography library (from meta.citations).
+	Citations *citations.Library
+}
+
+// CitationsFromMeta extracts a citation library from a document's frontmatter
+// meta map (meta.citations) or directly from a raw citations map.
+func CitationsFromMeta(meta map[string]any) *citations.Library {
+	if len(meta) == 0 {
+		return nil
+	}
+	if raw, ok := meta["citations"]; ok && raw != nil {
+		return CitationsFromRaw(raw)
+	}
+	if nested, ok := meta["meta"].(map[string]any); ok {
+		if raw, ok := nested["citations"]; ok && raw != nil {
+			return CitationsFromRaw(raw)
+		}
+	}
+	return nil
+}
+
+// CitationsFromRaw decodes an untyped YAML/JSON citation library value into *citations.Library.
+func CitationsFromRaw(raw any) *citations.Library {
+	if raw == nil {
+		return nil
+	}
+	if lib, ok := raw.(*citations.Library); ok {
+		if lib == nil || len(lib.Items) == 0 {
+			return nil
+		}
+		return lib
+	}
+	if lib, ok := raw.(citations.Library); ok {
+		if len(lib.Items) == 0 {
+			return nil
+		}
+		return &lib
+	}
+	data, err := json.Marshal(docmodel.NormalizeValue(raw))
+	if err != nil {
+		return nil
+	}
+	var lib citations.Library
+	if err := json.Unmarshal(data, &lib); err != nil || len(lib.Items) == 0 {
+		return nil
+	}
+	return &lib
 }
 
 type Field struct {

@@ -27,7 +27,8 @@
     "Header": ".ez-header", "Footer": ".ez-footer",
     "FootnoteText": ":is(.ez-footnotes,.ez-endnotes)",
     "TOC1": ".ez-toc-l1", "TOC2": ".ez-toc-l2", "TOC3": ".ez-toc-l3",
-    "TOC4": ".ez-toc-l4", "TOC5": ".ez-toc-l5", "TOC6": ".ez-toc-l6"
+    "TOC4": ".ez-toc-l4", "TOC5": ".ez-toc-l5", "TOC6": ".ez-toc-l6",
+    "Bibliography": ".ez-bib-entry"
   },
   "styles": {
     "Normal": {"size": "12pt", "lineHeight": 1.5, "spaceAfter": "6pt", "color": "#111111"},
@@ -54,9 +55,10 @@
     "TOC4": {"basedOn": "Normal", "spaceAfter": "2pt", "indent": "18mm"},
     "TOC5": {"basedOn": "Normal", "spaceAfter": "2pt", "indent": "24mm"},
     "TOC6": {"basedOn": "Normal", "spaceAfter": "2pt", "indent": "30mm"},
-    "Signature": {"basedOn": "Normal", "spaceBefore": "24pt", "keepTogether": true}
+    "Signature": {"basedOn": "Normal", "spaceBefore": "24pt", "keepTogether": true},
+    "Bibliography": {"basedOn": "Normal", "hanging": "12.7mm", "spaceAfter": "6pt"}
   },
-  "styleOrder": ["Normal", "Title", "Subtitle", "Heading1", "Heading2", "Heading3", "Heading4", "Heading5", "Heading6", "Quote", "Caption", "Code", "ListParagraph", "TableText", "TableHeader", "Header", "Footer", "FootnoteText", "TOC1", "TOC2", "TOC3", "TOC4", "TOC5", "TOC6", "Signature"],
+  "styleOrder": ["Normal", "Title", "Subtitle", "Heading1", "Heading2", "Heading3", "Heading4", "Heading5", "Heading6", "Quote", "Caption", "Code", "ListParagraph", "TableText", "TableHeader", "Header", "Footer", "FootnoteText", "TOC1", "TOC2", "TOC3", "TOC4", "TOC5", "TOC6", "Signature", "Bibliography"],
   "pageSizes": {
     "A3": {"width": "297mm", "height": "420mm"},
     "A4": {"width": "210mm", "height": "297mm"},
@@ -90,7 +92,7 @@
     "green": "#008000", "lime": "#00ff00", "olive": "#808000", "yellow": "#ffff00",
     "navy": "#000080", "blue": "#0000ff", "teal": "#008080", "aqua": "#00ffff", "orange": "#ffa500"
   },
-  "captions": {"figure": "Figure {n}", "table": "Table {n}"},
+  "captions": {"figure": "Figure {n}", "table": "Table {n}", "equation": "({n})"},
   "callouts": {"info": "Info", "note": "Note", "tip": "Tip", "warning": "Warning", "danger": "Danger"},
   "presets": {
     "report": {
@@ -138,6 +140,73 @@
         "defaults": {"size": "11pt", "lineHeight": 1.4, "spaceAfter": "4pt"},
         "styles": {"Field": {"type": "character", "weight": 600}},
         "footers": {"default": {"center": "{page} / {pages}"}}
+      }
+    },
+    "apa7": {
+      "layout": {
+        "dialect": 2,
+        "page": {"size": "Letter", "margins": {"top": "1in", "bottom": "1in", "start": "1in", "end": "1in", "header": "0.5in", "footer": "0.5in"}},
+        "defaults": {"enFont": "Times New Roman", "size": "12pt", "lineHeight": 2.0, "firstLine": "0.5in", "spaceAfter": "0pt"},
+        "styles": {
+          "Heading1": {"basedOn": "Normal", "size": "12pt", "weight": 700, "align": "center", "firstLine": "0pt", "spaceBefore": "12pt", "spaceAfter": "0pt"},
+          "Heading2": {"basedOn": "Normal", "size": "12pt", "weight": 700, "align": "left", "firstLine": "0pt", "spaceBefore": "12pt", "spaceAfter": "0pt"},
+          "Heading3": {"basedOn": "Normal", "size": "12pt", "weight": 700, "italic": true, "align": "left", "firstLine": "0pt", "spaceBefore": "12pt", "spaceAfter": "0pt"}
+        },
+        "headers": {"default": {"start": "{title}", "end": "{page}"}},
+        "citations": {"style": "apa7", "bibliographyTitle": "References", "autoBibliography": true}
+      }
+    },
+    "mla9": {
+      "layout": {
+        "dialect": 2,
+        "page": {"size": "Letter", "margins": {"top": "1in", "bottom": "1in", "start": "1in", "end": "1in", "header": "0.5in", "footer": "0.5in"}},
+        "defaults": {"enFont": "Times New Roman", "size": "12pt", "lineHeight": 2.0, "firstLine": "0.5in", "spaceAfter": "0pt"},
+        "headers": {"default": {"end": "{page}"}},
+        "citations": {"style": "mla9", "bibliographyTitle": "Works Cited", "autoBibliography": true}
+      }
+    },
+    "chicago17": {
+      "layout": {
+        "dialect": 2,
+        "page": {"size": "Letter", "margins": {"top": "1in", "bottom": "1in", "start": "1in", "end": "1in", "header": "0.5in", "footer": "0.5in"}},
+        "defaults": {"enFont": "Source Serif 4", "size": "12pt", "lineHeight": 2.0, "spaceAfter": "0pt"},
+        "footers": {"default": {"center": "{page}"}, "first": "none"},
+        "citations": {"style": "chicago17-notes", "bibliographyTitle": "Bibliography", "autoBibliography": true}
+      }
+    },
+    "ieee": {
+      "layout": {
+        "dialect": 2,
+        "page": {"size": "Letter", "margins": {"top": "0.75in", "bottom": "1in", "start": "0.625in", "end": "0.625in"}, "columns": {"count": 2, "gap": "0.25in"}},
+        "defaults": {"enFont": "Times New Roman", "size": "10pt", "lineHeight": 1.15, "spaceAfter": "4pt"},
+        "citations": {"style": "ieee", "bibliographyTitle": "References", "autoBibliography": true}
+      }
+    },
+    "thesis": {
+      "layout": {
+        "dialect": 2,
+        "page": {"size": "A4", "margins": {"top": "25mm", "bottom": "25mm", "start": "35mm", "end": "25mm", "header": "12mm", "footer": "12mm"}},
+        "defaults": {"enFont": "Source Serif 4", "size": "12pt", "lineHeight": 1.5, "widows": 2, "spaceAfter": "6pt"},
+        "numbering": {"headings": {"enabled": true, "levels": ["%1.", "%1.%2", "%1.%2.%3"]}, "captions": {"figure": "Figure {n}", "table": "Table {n}", "equation": "({n})"}},
+        "citations": {"style": "apa7", "bibliographyTitle": "References", "autoBibliography": true}
+      }
+    },
+    "academic-dv": {
+      "direction": "rtl",
+      "layout": {
+        "dialect": 2,
+        "page": {"size": "A4", "margins": {"top": "25mm", "bottom": "25mm", "start": "25mm", "end": "25mm", "header": "12mm", "footer": "12mm"}},
+        "defaults": {"dvFont": "Faruma", "enFont": "Source Serif 4", "size": "11.5pt", "dvSize": "13pt", "lineHeight": 1.85, "spaceAfter": "6pt"},
+        "styles": {
+          "Title": {"dvFont": "MV Waheed"},
+          "Heading1": {"dvFont": "MV Waheed"},
+          "Heading2": {"dvFont": "MV Waheed"},
+          "Heading3": {"dvFont": "MV Waheed"},
+          "Heading4": {"dvFont": "MV Waheed"},
+          "Heading5": {"dvFont": "MV Waheed"},
+          "Heading6": {"dvFont": "MV Waheed"}
+        },
+        "citations": {"style": "apa7", "locale": "dv", "bibliographyTitle": "މަޞްދަރުތައް", "autoBibliography": true}
       }
     }
   }

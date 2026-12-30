@@ -5,6 +5,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"edzet/internal/citations"
 )
 
 var (
@@ -572,6 +574,16 @@ func (ip *inlineParser) bracket(s string, i int, image bool, depth int, sc *inli
 		}
 	}
 	if end < 0 {
+		if !image && strings.ContainsRune(label, '@') {
+			raw := s[open : closeAt+1]
+			if groups := citations.ParseCitations(raw); len(groups) == 1 && groups[0].Start == 0 && groups[0].End == len(raw) {
+				keys := make([]string, 0, len(groups[0].Items))
+				for _, item := range groups[0].Items {
+					keys = append(keys, item.Key)
+				}
+				return &Inline{Kind: InlineCitation, Text: groups[0].Raw, Arg: strings.Join(keys, ",")}, after
+			}
+		}
 		if def, ok := ip.p.refs[normalizeLabel(label)]; ok && label != "" {
 			href, title, end = def.href, def.title, after
 		} else {
@@ -793,7 +805,7 @@ func PlainText(in []*Inline) string {
 	walk = func(nodes []*Inline) {
 		for _, n := range nodes {
 			switch n.Kind {
-			case InlineText, InlineCode, InlineMath, InlineImage:
+			case InlineText, InlineCode, InlineMath, InlineImage, InlineCitation:
 				out.WriteString(n.Text)
 			case InlineTab:
 				out.WriteByte('\t')

@@ -16,7 +16,7 @@
     "heading": ["common", "paragraph", "run"],
     "quote": ["common", "paragraph", "run"],
     "code": ["common", "paragraph", "run"],
-    "math": ["common", "paragraph"],
+    "math": ["common", "paragraph", "math"],
     "list": ["common", "paragraph", "run", "list"],
     "image": ["common", "image"],
     "inlineImage": ["common", "image"],
@@ -37,6 +37,7 @@
     "container:toc": ["common", "toc"],
     "container:list-of": ["common", "listof"],
     "container:index": ["common", "index"],
+    "container:bibliography": ["common", "bibliography"],
     "container:table": ["common", "table", "paragraph", "run"],
     "container:row": ["common", "row"],
     "container:cell": ["common", "cell", "paragraph", "run"],
@@ -45,7 +46,7 @@
   },
   "properties": [
     {"name": "id", "groups": ["common"], "type": "id"},
-    {"name": "style", "groups": ["common"], "type": "name"},
+    {"name": "style", "groups": ["common", "bibliography"], "type": "name"},
     {"name": "dir", "groups": ["common", "run", "paragraph"], "type": "enum", "values": ["rtl", "ltr"]},
 
     {"name": "font", "groups": ["run"], "type": "font", "css": "font-family"},
@@ -154,7 +155,7 @@
     {"name": "balance", "groups": ["columns"], "type": "bool"},
 
     {"name": "type", "groups": ["callout"], "type": "enum", "values": ["info", "note", "tip", "warning", "danger"]},
-    {"name": "title", "groups": ["callout", "toc", "listof", "index"], "type": "string"},
+    {"name": "title", "groups": ["callout", "toc", "listof", "index", "bibliography"], "type": "string"},
 
     {"name": "radius", "groups": ["box"], "type": "length", "units": ["abs"], "min": "0mm", "max": "50mm"},
     {"name": "float", "groups": ["box"], "type": "enum", "values": ["start", "end"]},
@@ -166,7 +167,8 @@
 
     {"name": "depth", "groups": ["toc"], "type": "int", "min": 1, "max": 6},
     {"name": "leader", "groups": ["toc"], "type": "enum", "values": ["none", "dot", "dash", "underline", "heavy"]},
-    {"name": "kind", "groups": ["listof"], "type": "enum", "values": ["figure", "table"]}
+    {"name": "kind", "groups": ["listof"], "type": "enum", "values": ["figure", "table", "equation"]},
+    {"name": "number", "groups": ["math"], "type": "bool"}
   ],
   "containers": {
     "section": {"kind": "section"},
@@ -182,7 +184,8 @@
     "colbreak": {"kind": "columnBreak", "leaf": true},
     "toc": {"kind": "toc", "leaf": true},
     "list-of": {"kind": "listOf", "leaf": true},
-    "index": {"kind": "index", "leaf": true}
+    "index": {"kind": "index", "leaf": true},
+    "bibliography": {"kind": "bibliography", "leaf": true}
   },
   "css": {
     "inheritable": ["font", "dvFont", "enFont", "size", "dvSize", "weight", "bold", "italic", "color", "u", "uColor", "strike", "smallCaps", "caps", "tracking", "lang", "align", "lineHeight", "dvLineHeight", "dir"]
