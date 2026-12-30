@@ -362,13 +362,159 @@ test('Canvas manual editing: in-place text, notes, shapes, frames, drawing, move
   await page.keyboard.press('Meta+Enter')
   await inlineEditor.waitFor({ state: 'detached' })
 
+  // 9b. Delayed human-pause tests (>1000ms past 550ms autosave timer)
+  // (a) Keyboard 't' -> click canvas -> wait 1100ms -> still mounted & focused -> type -> commit
+  await page.mouse.click(stageBox.x + 60, stageBox.y + 620)
+  await page.waitForTimeout(80)
+  await page.keyboard.press('t')
+  assert.equal(await textBtn.getAttribute('aria-pressed'), 'true')
+  const savesBeforeDelayedKeyT = await page.evaluate(() => window.__saveCount)
+  await page.mouse.click(stageBox.x + 420, stageBox.y + 610)
+  await inlineEditor.waitFor({ state: 'visible' })
+  await page.waitForTimeout(1100)
+  const delayedKeyTState = await page.evaluate(() => {
+    const ed = document.querySelector('textarea.inline-editor')
+    return {
+      mounted: Boolean(ed),
+      visible: Boolean(ed && ed.getBoundingClientRect().height > 0),
+      isActive: document.activeElement === ed,
+      saveCount: window.__saveCount,
+    }
+  })
+  assert.equal(delayedKeyTState.mounted, true, 'Keyboard T inline editor must remain mounted past 550ms autosave window')
+  assert.equal(delayedKeyTState.visible, true, 'Keyboard T inline editor must remain visible past 550ms autosave window')
+  assert.equal(delayedKeyTState.isActive, true, 'Keyboard T inline editor must stay focused past 550ms autosave window')
+  assert.equal(delayedKeyTState.saveCount, savesBeforeDelayedKeyT, 'Autosave must defer while inline text editor is active')
+  await page.keyboard.type('Delayed text after autosave window')
+  await page.keyboard.press('Meta+Enter')
+  await inlineEditor.waitFor({ state: 'detached' })
+  assert.equal(
+    await page.locator('[data-object-type="text"]', { hasText: 'Delayed text after autosave window' }).count(),
+    1,
+    'Delayed keyboard T text must commit cleanly',
+  )
+
+  // (b) Toolbar T button -> click canvas -> wait 1100ms -> still mounted & focused -> type -> click outside to commit
+  await textBtn.click()
+  assert.equal(await textBtn.getAttribute('aria-pressed'), 'true')
+  await page.mouse.click(stageBox.x + 420, stageBox.y + 670)
+  await inlineEditor.waitFor({ state: 'visible' })
+  await page.waitForTimeout(1100)
+  const delayedToolbarTState = await page.evaluate(() => {
+    const ed = document.querySelector('textarea.inline-editor')
+    return {
+      mounted: Boolean(ed),
+      isActive: document.activeElement === ed,
+    }
+  })
+  assert.equal(delayedToolbarTState.mounted, true, 'Toolbar T inline editor must remain mounted past 550ms autosave window')
+  assert.equal(delayedToolbarTState.isActive, true, 'Toolbar T inline editor must remain focused past 550ms autosave window')
+  await page.keyboard.type('Toolbar T text')
+  await saveShot(page, '01b-delayed-inline-text.png')
+  // Click empty canvas outside the inline editor to commit
+  await page.mouse.click(stageBox.x + 60, stageBox.y + 680)
+  await inlineEditor.waitFor({ state: 'detached' })
+  assert.equal(
+    await page.locator('[data-object-type="text"]', { hasText: 'Toolbar T text' }).count(),
+    1,
+    'Delayed toolbar T text must commit on outside click',
+  )
+
+  // (c) Toolbar N (Sticky note) button -> click canvas -> wait 1100ms -> type -> pause 800ms mid-sentence -> continue typing -> commit
+  const noteBtn = page.getByRole('button', { name: 'Sticky note tool' })
+  await noteBtn.click()
+  assert.equal(await noteBtn.getAttribute('aria-pressed'), 'true')
+  await page.mouse.click(stageBox.x + 960, stageBox.y + 600)
+  await inlineEditor.waitFor({ state: 'visible' })
+  await page.waitForTimeout(1100)
+  assert.equal(
+    await page.evaluate(() => document.activeElement === document.querySelector('textarea.inline-editor')),
+    true,
+    'Sticky note inline editor must remain focused past 550ms autosave window',
+  )
+  await page.keyboard.type('Delayed note')
+  await page.waitForTimeout(800)
+  assert.equal(
+    await page.evaluate(() => document.activeElement === document.querySelector('textarea.inline-editor')),
+    true,
+    'Sticky note inline editor must never kick user out during an 800ms mid-sentence pause',
+  )
+  await page.keyboard.type(' continued')
+  await page.keyboard.press('Meta+Enter')
+  await inlineEditor.waitFor({ state: 'detached' })
+  assert.equal(
+    await page.locator('.canvas-rich-node.kind-note', { hasText: 'Delayed note continued' }).count(),
+    1,
+    'Sticky note text typed across pauses must persist intact',
+  )
+
+  // (d) Empty new text box: clicking outside still cancels/removes it, and Escape still cancels/removes it
+  const textCountBeforeEmptyCancel = await page.locator('[data-object-type="text"]').count()
+  await textBtn.click()
+  await page.mouse.click(stageBox.x + 700, stageBox.y + 670)
+  await inlineEditor.waitFor({ state: 'visible' })
+  await page.waitForTimeout(700)
+  assert.equal(await page.evaluate(() => document.activeElement === document.querySelector('textarea.inline-editor')), true)
+  await page.mouse.click(stageBox.x + 60, stageBox.y + 680)
+  await inlineEditor.waitFor({ state: 'detached' })
+  assert.equal(
+    await page.locator('[data-object-type="text"]').count(),
+    textCountBeforeEmptyCancel,
+    'Clicking outside an empty new text box must still cancel/remove it',
+  )
+
+  await page.keyboard.press('t')
+  await page.mouse.click(stageBox.x + 700, stageBox.y + 670)
+  await inlineEditor.waitFor({ state: 'visible' })
+  await page.waitForTimeout(700)
+  await page.keyboard.press('Escape')
+  await inlineEditor.waitFor({ state: 'detached' })
+  assert.equal(
+    await page.locator('[data-object-type="text"]').count(),
+    textCountBeforeEmptyCancel,
+    'Pressing Escape on an empty new text box must still cancel/remove it',
+  )
+
+  // (e) Empty new sticky note committed without typing still triggers deferred autosave
+  await page.waitForTimeout(750)
+  const savesBeforeEmptyNote = await page.evaluate(() => window.__saveCount)
+  await noteBtn.click()
+  await page.mouse.click(stageBox.x + 1120, stageBox.y + 620)
+  await inlineEditor.waitFor({ state: 'visible' })
+  await page.waitForTimeout(700)
+  await page.mouse.click(stageBox.x + 60, stageBox.y + 680)
+  await inlineEditor.waitFor({ state: 'detached' })
+  await page.waitForFunction(
+    (prev) => window.__saveCount > prev,
+    savesBeforeEmptyNote,
+    { timeout: 3000 },
+  )
+
+  // (f) Explicit flush() while actively inline-editing commits & saves immediately
+  await page.keyboard.press('t')
+  await page.mouse.click(stageBox.x + 700, stageBox.y + 680)
+  await inlineEditor.waitFor({ state: 'visible' })
+  await page.keyboard.type('Flushed inline text')
+  const flushOk = await page.evaluate(() => window.__ws.flush())
+  assert.equal(flushOk, true, 'Explicit flush() must succeed')
+  await inlineEditor.waitFor({ state: 'detached' })
+  const afterFlush = await page.evaluate(() => window.__getScene())
+  assert.ok(
+    afterFlush.objects.some((o) => o.type === 'text' && o.text === 'Flushed inline text'),
+    'Explicit flush() must commit and save active inline edits',
+  )
+
   // 10. Wait for autosave flush and verify persisted scene contains our edits
   await page.waitForFunction(() => window.__saveCount > 0, null, { timeout: 4000 })
   await page.waitForTimeout(700)
   const saved = await page.evaluate(() => window.__getScene())
   assert.ok(saved.objects.some((o) => o.type === 'text' && o.text === 'Hello Canvas ދިވެބަސް!'), 'Edited English+Dhivehi text must persist')
   assert.ok(saved.objects.some((o) => o.type === 'text' && o.text === 'Context note'), 'Context menu text must persist')
+  assert.ok(saved.objects.some((o) => o.type === 'text' && o.text === 'Delayed text after autosave window'), 'Delayed keyboard T text must persist')
+  assert.ok(saved.objects.some((o) => o.type === 'text' && o.text === 'Toolbar T text'), 'Delayed toolbar T text must persist')
+  assert.ok(saved.objects.some((o) => o.type === 'text' && o.text === 'Flushed inline text'), 'Explicitly flushed text must persist')
   assert.ok(saved.objects.some((o) => o.type === 'note' && o.text === '**Key milestone**'), 'Formatted sticky note must persist')
+  assert.ok(saved.objects.some((o) => o.type === 'note' && o.text === 'Delayed note continued'), 'Delayed sticky note must persist')
   assert.ok(saved.objects.some((o) => o.type === 'shape' && o.label === 'Review Step'), 'Shape label must persist')
   assert.ok(saved.objects.some((o) => o.type === 'frame' && o.title === 'Roadmap'), 'Frame title must persist')
   assert.ok(saved.objects.some((o) => o.type === 'stroke'), 'Pen stroke must persist')

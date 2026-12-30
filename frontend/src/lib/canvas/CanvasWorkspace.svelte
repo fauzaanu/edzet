@@ -806,10 +806,11 @@
   let flushing = false
 
   function scheduleSave() {
-    if (effectiveReadOnly) return
     clearTimeout(saveTimer)
+    if (effectiveReadOnly || editingId) return
     saveTimer = setTimeout(() => {
-      void flush()
+      if (editingId) return
+      void saveDirtyScene()
     }, 550)
   }
 
@@ -830,20 +831,11 @@
     if (!flushing) scheduleSave()
   }
 
-  async function flush(): Promise<boolean> {
-    clearTimeout(saveTimer)
-    if (editingId) {
-      flushing = true
-      try {
-        commitInlineEdit()
-      } finally {
-        flushing = false
-      }
-    }
+  async function saveDirtyScene(): Promise<boolean> {
     if (pendingSave) {
       return pendingSave.then(ok => {
         if (!ok) return false
-        return dirty ? flush() : !conflict
+        return dirty && !editingId ? saveDirtyScene() : !conflict
       })
     }
     if (conflict) return false
@@ -856,7 +848,7 @@
       saveError = ''
       reportStatus()
       try {
-        while (dirty && !conflict && targetDocId === documentId) {
+        while (dirty && !conflict && targetDocId === documentId && (!editingId || flushing)) {
           const seqAtStart = editSeq
           const snapshot = scene
           const saved = await saveCanvas(targetDocId, version, snapshot)
@@ -883,6 +875,19 @@
       }
     })()
     return pendingSave
+  }
+
+  export async function flush(): Promise<boolean> {
+    clearTimeout(saveTimer)
+    if (editingId) {
+      flushing = true
+      try {
+        commitInlineEdit()
+      } finally {
+        flushing = false
+      }
+    }
+    return saveDirtyScene()
   }
 
   async function loadBoard(id: string, preserveCamera = false) {
@@ -1755,6 +1760,7 @@
     if (editingId && editingId !== obj.id) {
       commitInlineEdit()
     }
+    clearTimeout(saveTimer)
     editBeforeScene = scene
     editingId = obj.id
     editIsNew = isNew
@@ -1783,7 +1789,10 @@
     editBeforeScene = null
 
     const obj = objectMap.get(id)
-    if (!obj) return
+    if (!obj) {
+      if (dirty && !flushing) scheduleSave()
+      return
+    }
 
     // Remove brand-new empty text box rather than leaving an invisible object
     if (wasNew && obj.type === 'text' && value.trim() === '') {
@@ -1819,6 +1828,7 @@
       commitScene({ ...beforeScene, objects: finalObjects }, 'Edit text')
     } else {
       rebuildIndex()
+      if (dirty && !flushing) scheduleSave()
     }
     scheduleRender()
   }
@@ -1834,13 +1844,16 @@
       scene = beforeScene
       rebuildIndex()
     }
+    let cancelled = false
     if (wasNew && id) {
       const obj = scene.objects.find(o => o.id === id)
       if (obj && obj.type === 'text' && !obj.text.trim()) {
         replaceObjects(scene.objects.filter(o => o.id !== id), 'Cancel text')
         selectedIds = new Set()
+        cancelled = true
       }
     }
+    if (!cancelled && dirty && !flushing) scheduleSave()
     rootEl?.focus({ preventScroll: true })
     scheduleRender()
   }
