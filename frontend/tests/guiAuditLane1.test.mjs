@@ -386,8 +386,9 @@ test('D1 #2, #4, #5, #6, #8, #11 & D6 #3, #6, #9: shell, masthead, popover, medi
   assert.match(mastheadSrc, /onclick=\{loadExportOptions\}>Retry</)
   assert.match(mastheadSrc, /onclick=\{loadHistoryOptions\}>Retry</)
 
-  // D6 #3: showBrowserSidePane checks !pluginTab && !studioView.
-  assert.match(appSrc, /const showBrowserSidePane = \$derived\(\s*browserFeature\.enabled && browserStore\.sidePaneOpen && !pluginTab && !studioView/)
+  // D6 #3: showBrowserSidePane / activeBrowserSurface checks !pluginTab && !studioView.
+  assert.match(appSrc, /if \(browserStore\.sidePaneOpen && !pluginTab && !studioView && !browserInHost\) return 'center-split'/)
+  assert.match(appSrc, /const showBrowserSidePane = \$derived\(activeBrowserSurface === 'center-split'\)/)
 
   // D6 #6: BrowserViewport measures document-level cutouts; Safe Mode, Publish strip, ExportToast, and Masthead export-notice declare cutouts & sync bounds.
   assert.match(viewportSrc, /querySelectorAll<HTMLElement>\('\[data-browser-cutout\], \.plugin-toast'\)/)

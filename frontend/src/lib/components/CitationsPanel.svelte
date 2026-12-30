@@ -888,8 +888,9 @@
   }
   .entry :global(.excerpt:is(:hover, :focus-visible):enabled) { background: transparent; color: var(--accent); }
   .entry :global(.excerpt:dir(rtl)) { font-size: var(--fs-15); line-height: 1.85; }
-  .entry :global(.quote) { border-inline-start: 2px solid var(--bezel); border-radius: 0; padding-inline-start: 9px; }
-  .reference :global(.excerpt), .entry :global(.quote) { color: var(--ink); }
+  .entry :global(button.ui-button.quote) { display: block; text-align: start; color: var(--ink); padding: 5px 8px; border-radius: var(--r-control); background: var(--surface); }
+  .entry :global(button.ui-button.quote:is(:hover, :focus-visible):enabled) { background: var(--selection); color: var(--ink); }
+  .reference :global(.excerpt) { color: var(--ink); }
   .actions { margin: 4px -6px 0; gap: 2px; color: var(--muted); }
   .actions :global(button) { min-block-size: 26px; }
   .actions :global(.resolve) { color: var(--quiet); }

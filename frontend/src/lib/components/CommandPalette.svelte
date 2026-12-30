@@ -15,6 +15,7 @@
     onopenappearance,
     onopenusage,
     onopencontrols,
+    onopenplugins,
     onopendictionary,
     onopentemplates,
     onvoicedictate,
@@ -32,6 +33,7 @@
     onopenappearance?: () => void
     onopenusage?: () => void
     onopencontrols?: () => void
+    onopenplugins?: () => void
     onopendictionary?: () => void
     onopentemplates?: () => void
     onvoicedictate?: () => void
@@ -52,8 +54,10 @@
       description: 'Adjust colors, fonts, icons and spacing', keywords: 'theme size width layout settings', chord: '', run: onopenappearance }] : []),
     ...(onopenusage ? [{ key: 'core:usage', name: 'Usage',
       description: 'Toggle the AI provider quota and credit balance panel', keywords: 'usage quota balance credits limits', chord: '', run: onopenusage }] : []),
+    ...(onopenplugins ? [{ key: 'core:plugins', name: 'Plugins',
+      description: 'Manage plugins and their settings', keywords: 'plugin settings extensions configuration', chord: '', run: onopenplugins }] : []),
     ...(onopencontrols ? [{ key: 'core:controls', name: 'Controls',
-      description: 'Toggle the workspace panels, devices, and actions hub', keywords: 'controls panels settings phone plugins mcp', chord: '', run: onopencontrols }] : []),
+      description: 'Toggle the workspace panels, devices, and actions hub', keywords: 'controls panels settings phone mcp', chord: '', run: onopencontrols }] : []),
     ...(onopendictionary ? [{ key: 'core:dictionary', name: 'Dhivehi Dictionary',
       description: 'Search Radheef, check Thaana issues, and manage offline packs', keywords: 'dictionary radheef spell', chord: 'Mod+Shift+D', run: onopendictionary }] : []),
     ...(onopentemplates ? [{ key: 'core:templates', name: 'Document Templates',
@@ -342,17 +346,6 @@
   }
   li + li { margin-block-start: var(--ui-row-gap); }
   li[aria-selected="true"] { background: var(--selection); }
-  li[aria-selected="true"]::before {
-    content: '';
-    position: absolute;
-    inset-inline-start: 0;
-    inset-block-start: 50%;
-    translate: 0 -50%;
-    inline-size: 3px;
-    block-size: 18px;
-    border-radius: var(--r-mark);
-    background: var(--accent-solid);
-  }
   .palette :global(.run) {
     display: inline-flex;
     min-block-size: var(--h-control);

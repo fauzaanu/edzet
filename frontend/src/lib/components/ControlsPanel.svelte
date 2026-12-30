@@ -89,7 +89,8 @@
       browserFeature.workspaceTabOpen ||
       layout.edgeZoneOf('browser') !== null ||
       layout.leftExtras.includes('browser') ||
-      (layout.rightOpen && layout.rightStack.includes('browser'))
+      (layout.rightOpen && layout.rightStack.includes('browser')) ||
+      layout.isDetached('browser')
     ),
   )
 
@@ -122,6 +123,14 @@
   }
 
   function toggleBrowserPanel() {
+    if (ontogglebrowser) {
+      ontogglebrowser()
+      return
+    }
+    if (layout.isDetached('browser')) {
+      layout.dockBack('browser')
+      return
+    }
     const edge = layout.edgeZoneOf('browser')
     if (edge) {
       layout.removeFromEdge('browser', edge)
@@ -135,8 +144,11 @@
       layout.closeRightView('browser')
       return
     }
-    if (ontogglebrowser) ontogglebrowser()
-    else browserStore.toggleSidePane()
+    if (layout.rightStack.includes('browser')) {
+      layout.rightOpen = true
+      return
+    }
+    browserStore.toggleSidePane()
   }
 
   function openPalette() {

@@ -449,3 +449,91 @@ test('capability header injector and IPC sender guard authorize detached panel w
     /not the Edzet main window/i,
   );
 });
+
+test('dynamic file:<docId> detached windows validate IDs, use Document defaults, persist bounds, and dock back cleanly', () => {
+  const validIds = ['file:doc-123', 'file:abc_456.edzet', 'file:proj/sub:doc-9'];
+  for (const id of validIds) {
+    assert.equal(isValidDetachedPanelId(id), true, `expected ${id} valid`);
+    assert.equal(normalizeDetachedPanelId(id), id);
+  }
+
+  const invalidIds = [
+    'file:',
+    'file:../etc/passwd',
+    'file:/leading-slash',
+    'file:trailing-slash/',
+    'file:has space',
+    'file:bad?query=1',
+    'file:bad#hash',
+    'file:' + 'x'.repeat(201),
+  ];
+  for (const bad of invalidIds) {
+    assert.equal(isValidDetachedPanelId(bad), false, `expected reject for ${bad}`);
+    assert.throws(() => normalizeDetachedPanelId(bad), /Invalid detached panel ID/i);
+  }
+
+  assert.equal(
+    buildDetachedPanelUrl(EDZET_ORIGIN, 'file:doc-123'),
+    `${EDZET_ORIGIN}/?detachedPanel=file%3Adoc-123`,
+  );
+  assert.equal(buildDetachedPanelTitle('file:doc-123'), 'Document — Edzet');
+  assert.equal(buildDetachedPanelTitle('file:doc-123', 'Quarterly Report'), 'Quarterly Report — Edzet');
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'edzet-detached-file-'));
+  const statePath = resolveWindowStatePath(tmpDir);
+  const screenLike = {
+    getPrimaryDisplay: () => ({ workArea: { x: 0, y: 25, width: 1728, height: 1080 } }),
+    getAllDisplays: () => [{ workArea: { x: 0, y: 25, width: 1728, height: 1080 } }],
+  };
+  const created = new Map();
+  const events = [];
+  let nextWcId = 300;
+
+  const manager = new DetachedPanelManager({
+    getBaseUrl: () => EDZET_ORIGIN,
+    getStatePath: () => statePath,
+    screen: screenLike,
+    isHeadlessTest: false,
+    createWindow: (spec) => {
+      const win = createFakeWindow(nextWcId++, spec.bounds);
+      created.set(spec.panelId, { spec, win });
+      return win;
+    },
+    onChanged: (ev) => events.push(ev),
+  });
+
+  try {
+    // 1. Open detached file window with default 820x680 size and custom title.
+    const opened = manager.openDetachedPanel('file:doc-123', 'Project Brief');
+    assert.equal(opened.ok, true);
+    assert.equal(opened.focused, false);
+    assert.deepEqual(opened.detachedPanels, ['file:doc-123']);
+    const entry = created.get('file:doc-123');
+    assert.equal(entry.spec.title, 'Project Brief — Edzet');
+    assert.equal(entry.spec.url, `${EDZET_ORIGIN}/?detachedPanel=file%3Adoc-123`);
+    assert.equal(entry.spec.bounds.width, 820);
+    assert.equal(entry.spec.bounds.height, 680);
+
+    // 2. Re-opening focuses existing window without creating a duplicate.
+    const refocused = manager.openDetachedPanel('file:doc-123', 'Project Brief');
+    assert.equal(refocused.focused, true);
+    assert.equal(entry.win.stats().focusCalls, 1);
+
+    // 3. Moving/resizing persists bounds under window-state.json.
+    entry.win.setBounds({ x: 240, y: 110, width: 900, height: 740 });
+    assert.deepEqual(
+      loadDetachedPanelBounds(statePath, 'file:doc-123', screenLike, false),
+      { x: 240, y: 110, width: 900, height: 740 },
+    );
+
+    // 4. Docking back closes the window cleanly and emits 'docked-back'.
+    const docked = manager.dockPanelBack('file:doc-123');
+    assert.equal(docked.ok, true);
+    assert.deepEqual(docked.detachedPanels, []);
+    assert.equal(events.at(-1).panelId, 'file:doc-123');
+    assert.equal(events.at(-1).action, 'docked-back');
+    assert.equal(manager.getWindow('file:doc-123'), null);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

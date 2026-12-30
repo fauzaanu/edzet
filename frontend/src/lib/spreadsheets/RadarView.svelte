@@ -87,7 +87,7 @@
   p, small { color: var(--muted); margin: 4px 0; }
   .radar :global(input) { display: block; padding: 0; margin: 6px 0; width: 100%; accent-color: var(--accent); }
   .values { margin-block-start: 4px; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr)); gap: 4px 8px; }
-  span { display: inline-block; width: 18px; border-top: 3px solid; vertical-align: middle; }
+  span { display: inline-block; width: 18px; /* ui-ignore accent-border -- radar chart series line legend swatch */ border-top: 3px solid; vertical-align: middle; }
   span.dashed { border-top-style: dashed; }
   .radar :global(button) { font: inherit; color: var(--accent); padding: 0 2px; min-block-size: 0; }
   .radar :global(button:hover), .radar :global(button:focus-visible) { text-decoration: underline; }

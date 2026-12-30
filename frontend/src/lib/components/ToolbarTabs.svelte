@@ -126,23 +126,14 @@
     min-block-size: 34px;
     padding: 0 10px;
     border: 0;
-    border-radius: var(--r-chip) var(--r-chip) 0 0;
+    border-radius: var(--r-chip);
     background: transparent;
     color: var(--muted);
     font-size: var(--fs-13);
     font-weight: 500;
   }
   .tabbed-toolbar :global(.tt-tab:hover) { background: var(--hover); color: var(--ink); }
-  .tabbed-toolbar :global(.tt-tab[aria-selected='true']) { color: var(--ink); background: transparent; }
-  .tabbed-toolbar :global(.tt-tab[aria-selected='true'])::after {
-    content: '';
-    position: absolute;
-    inset-inline: 7px;
-    inset-block-end: 0;
-    block-size: 2px;
-    border-radius: var(--r-mark) var(--r-mark) 0 0;
-    background: var(--accent-solid);
-  }
+  .tabbed-toolbar :global(.tt-tab[aria-selected='true']) { color: var(--ink); background: var(--tree-active); }
   .tabbed-toolbar :global(.tt-tab:active) { background: var(--pressed); }
   .tabbed-toolbar :global(.tt-tab:focus-visible) { background: var(--hover); outline-offset: -3px; }
   /* The active tab's controls: one row that never wraps. */

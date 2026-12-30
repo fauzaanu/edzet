@@ -13,6 +13,7 @@
     "lint:ui": "node scripts/lint-design-system.mjs",
     "lint:elyx": "node scripts/lint-elyx.mjs",
     "render:elyx": "node scripts/render-elyx.mjs",
+    "sync:solar": "node scripts/sync-solar-icons.mjs",
     "sync:ui": "node scripts/sync-android-ui.mjs && node scripts/sync-elyx-ui.mjs"
   },
   "dependencies": {
@@ -27,6 +28,7 @@
   },
   "devDependencies": {
     "@elyx-design/cli": "1.0.3",
+    "@iconify-json/solar": "^1.2.18",
     "@sveltejs/vite-plugin-svelte": "6.2.4",
     "@types/node": "24.10.0",
     "color-name": "2.0.0",

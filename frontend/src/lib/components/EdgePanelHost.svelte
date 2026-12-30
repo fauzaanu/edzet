@@ -4,6 +4,7 @@
   import { onDestroy, type Snippet } from 'svelte'
   import type { PluginIconComponent } from '../plugins/icons'
   import {
+    isFilePanelId,
     MAX_EDGE_HOST_RATIO,
     MIN_EDGE_HOST_HEIGHT,
     type EdgeHostPanelId,
@@ -185,7 +186,7 @@
             onreset={onsplitreset}
           />
         {/if}
-        {@const selfHeader = id === 'chat' || id === 'browser'}
+        {@const selfHeader = id === 'chat' || id === 'browser' || isFilePanelId(id)}
         {@const heading = panelHeading?.(id)}
         {@const Icon = panelIcon?.(id)}
         {@const title = panelTitle(id)}

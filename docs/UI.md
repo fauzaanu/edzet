@@ -28,6 +28,15 @@ Consecutive stacked interactive rows, file-tree items, menu options, rail button
 - **Don't** stack interactive rounded-fill rows at `0px` gap or strip vertical separation in compact density modes.
 - **Verify daylight separation.** Inspect adjacent selected + hovered/focused rows in Light and Dark Playwright screenshots to confirm clean daylight separation between rounded pills.
 
+## Zero Directional Accent Lines & Underline Indicators (Hard Rule)
+
+- **Zero directional accent lines & underline indicators (hard rule):** Decorative side, top, or bottom colored accent border lines (`border-left`, `border-right`, `border-inline-start`, `border-inline-end`, `border-top`, `border-bottom` colored/thick stripes on cards, notes, callouts, banners, quotes, or active rows) and active underline bars (under rail icons, tabs, or buttons) are **STRICTLY BANNED** across Desktop, Browser overlays, Android, and Elyx.
+- **Structural seams vs. semantic state:** Structural `1px solid var(--line)` panel/header seams are allowed ONLY for panel geometry boundaries; semantic color, grouping, and active states MUST be expressed through uniform subtle neutral surfaces/tints, quiet circular status dots (`6–7px`), compact badges/pills, or the Chemical Light Green Optical Halo (spanning icon + label together in expanded rails, icon in collapsed rails, with zero underline).
+
+## Zero OS-Native Dropdowns (`<select>` Ban, Hard Rule)
+
+- **Zero OS-native dropdowns (`<select>` ban, hard rule):** Raw HTML `<select>` elements and OS-native dropdown popups are **STRICTLY BANNED** across Edzet Desktop. Every select control MUST use `$lib/ui/Select.svelte` (custom accessible listbox styled with Edzet tokens, `--ui-row-gap`, Emerald selection indicator, and viewport-aware positioning).
+
 ## Zero Floating Workspace Toolbars & Docked Panels (Hard Rule)
 
 - **Zero floating workspace toolbars / floating shell panels (hard rule):** Workspace tools, utility launchers (`Controls`), `Usage`, canvas drawing tools, and browser side tools MUST open as docked panels or live in the Contextual Left Tool Rail — NEVER as floating pill toolbars inside a workspace or floating `More` popovers over the canvas. (Small contextual action menus like `+ New` or `PanelLayoutMenu` and the B2 bottom document status bar are distinct from workspace tool panels.)
@@ -54,12 +63,12 @@ macOS Wails v3 uses WKWebView (WebKit), not Chromium. In every popover, modal, a
 - No Home screen: open directly into Docs, Slides, or Sheets (reopening last item per folder/mode or blank canvas via `modeOpen.ts`, `EmptyCanvas.svelte`).
 - Projects and Chat span full window height; canvas starts at window top. Save errors/retry stay above the file list. The Contextual Left Tool Rail adapts to the active workspace (Document, Canvas, Browser) with `Controls` anchored at the bottom; `Usage` and `Controls` open as standalone dockable/stackable/detachable panels (never glued inside Projects or floated over the canvas). Chat sits on the right rail; selecting a file opens its editor; keep file-type switches out of dock/top bar. Sidebar header owns collapse; top bar has one reopen button (`Cmd/Ctrl+\`).
 - Appearance stores `accentColor` (`#RRGGBB`): `--accent` for foregrounds, `--accent-solid` + `--on-accent` for filled controls, theme tokens for selections/focus.
-- Active Files mode gets an underline; active right sidebar panel gets a straight inner-edge rule.
+- Active Files mode and active tabs use a uniform subtle surface/pill fill (never an underline bar); active left and right rail buttons use the Chemical Light Green Optical Halo (spanning icon + label together in expanded rails, icon in collapsed rails, with zero underline or inner-edge stripe).
 - **Zero coloured dots as status indicators** (no green/red dots). Show state with text, dimming, `ProviderIcon.svelte`, or `@lucide/svelte`; drop indicators that duplicate a toggle/control.
 - Settings fills the main canvas alongside Projects and Chat. The section rail becomes a horizontal tab bar below 680px and a selector below 440px. Appearance commands and agent requests reveal the requested control inside Settings. Editor, Runtimes, Skills, Media, Phone, Updates and enabled plugin and Browser settings share the same view. Escape dismisses an active search or confirmation first, then closes Settings and returns focus to the Settings toggle.
 - Put templates, revision previews, conflict review, and AI setup in accessible `Modal.svelte` dialogs or compact popovers. Avoid config walls and `▸`/`▼` disclosure chevrons; preserve focus, dismissal, and focus return.
 - Chrome is unselectable; editable/copyable content is selectable (`data-selectable` for new copyable regions, controls outside).
-- **No browser focus outlines or ring shadows** — use surface tint, text change, or underline (keep carets, sheet selections, object handles). **Never draw a focus box around document text** (margin rule for focusable blocks; container cue inside inline slip).
+- **No browser focus outlines or ring shadows** — use a uniform surface tint or text change (never active underline bars; keep carets, sheet selections, object handles). **Never draw a focus box around document text** (subtle container cue inside inline slip).
 
 ## Skills in Settings
 

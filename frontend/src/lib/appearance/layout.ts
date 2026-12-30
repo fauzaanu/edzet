@@ -39,6 +39,17 @@ export function pluginWidthControl(id: string) {
   return length(pluginWidthId(id), 'Left dock width · ' + name, 264, minPanelWidth, maxPanelWidth)
 }
 
+export function fileWidthId(id: string) {
+  let hash = 2166136261
+  for (let i = 0; i < id.length; i++) hash = Math.imul(hash ^ id.charCodeAt(i), 16777619)
+  const name = id.slice('file:'.length).toLowerCase().replace(/[^a-z0-9-]/g, '-').slice(0, 96)
+  return 'plugin-dock-file-' + name + '-' + (hash >>> 0).toString(36) + '-width'
+}
+
+export function fileWidthControl(id: string) {
+  return length(fileWidthId(id), 'Left docked file width', 360, minPanelWidth, maxPanelWidth)
+}
+
 export type BuiltinDockWidthPanelId = 'outline' | 'dictionary' | 'citations' | 'usage' | 'controls'
 
 export function builtinDockWidthId(id: BuiltinDockWidthPanelId) {

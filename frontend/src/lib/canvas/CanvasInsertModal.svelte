@@ -1325,7 +1325,7 @@
     white-space: nowrap;
   }
 
-  .insert-layout :global(.tab-btn:hover) {
+  .insert-layout :global(.tab-btn:hover:enabled) {
     background: var(--hover);
     color: var(--ink);
   }
@@ -1374,7 +1374,7 @@
     white-space: nowrap;
   }
 
-  .insert-layout :global(.subtab-btn:hover) {
+  .insert-layout :global(.subtab-btn:hover:enabled) {
     background: var(--hover);
     color: var(--ink);
   }
@@ -1486,7 +1486,7 @@
     white-space: nowrap;
   }
 
-  .insert-layout :global(.doc-row:hover) {
+  .insert-layout :global(.doc-row:hover:enabled) {
     background: var(--hover);
   }
 
@@ -1546,7 +1546,7 @@
     white-space: normal;
   }
 
-  .insert-layout :global(.media-card-btn:hover) {
+  .insert-layout :global(.media-card-btn:hover:enabled) {
     border-color: var(--field-line);
     background: var(--hover);
   }
@@ -1644,7 +1644,7 @@
     font-weight: 500;
   }
 
-  .insert-layout :global(.link-btn:hover) {
+  .insert-layout :global(.link-btn:hover:enabled) {
     background: var(--hover);
   }
 

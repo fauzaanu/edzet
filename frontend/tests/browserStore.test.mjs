@@ -1217,12 +1217,13 @@ test('resizable Trails and Comments panel widths clamp, reset, persist, and rend
     appearance.reset('browser-width')
     assert.equal(store2.sidePaneWidth, 460)
 
-    // Only Notes reserves canvas space.
+    // Both docks reserve space outside the native view.
     store.toggleCommentsPanel()
     const html = render(BrowserWorkspace, { props: { store } }).body
     assert.ok(!html.includes('data-resize-handle="trail"'))
     assert.ok(html.includes('data-resize-handle="comments"'))
-    assert.ok(html.includes('data-browser-cutout'))
+    assert.match(html, /data-browser-trail-panel[^]*class="browser-main[^]*class="docked-panel docked-right/)
+    assert.doesNotMatch(html, /data-browser-cutout/)
     assert.ok(html.includes('--comments-panel-width: 360px'))
     assert.ok(html.includes('role="separator"'))
     assert.ok(html.includes('aria-orientation="vertical"'))
@@ -1503,34 +1504,29 @@ test('Browser UI components SSR-render cleanly with File-over-App empty state, T
   store.openFind()
 
   const workspaceHtml = render(BrowserWorkspace, { props: { store } }).body
-  const toolbar = workspaceHtml.split('class="browser-stage')[0]
+  const toolbar = workspaceHtml.split('class="browser-main')[1].split('class="browser-stage')[0]
   assert.match(toolbar, /aria-label="Back"/)
   assert.match(toolbar, /aria-label="Address or search"/)
   assert.doesNotMatch(toolbar, /Browser tools|Pin a note|Ad blocker|Dock to side pane|Clip element|Add current tab/)
   assert.match(workspaceHtml, /aria-label="Search pages"/)
   assert.match(workspaceHtml, /aria-label="Browser tools"/)
-  assert.match(workspaceHtml, /Move or collapse pages/)
-  assert.equal(workspaceHtml.match(/data-browser-cutout=/g)?.length, 3, 'handle and two separate page cutouts')
+  assert.match(workspaceHtml, /aria-label="Close pages panel"/)
+  assert.doesNotMatch(workspaceHtml, /data-browser-cutout|bubble-layer/)
+  assert.doesNotMatch(render(BrowserViewport, { props: { store } }).body, /data-browser-trail-panel|bubble-layer/)
   assert.match(workspaceHtml, /<span[^>]*dir="auto"[^>]*>Sub Article<\/span>/, 'child title is visible without hover')
-  assert.doesNotMatch(workspaceHtml, /Dock to side pane|docked-left/)
-  const tools = render(BrowserSidebar, { props: { store, mode: 'tools' } }).body
-  assert.match(tools, /Pin a note/)
-  assert.match(tools, /Ad blocker/)
-  assert.match(tools, /Dock to side pane/)
-  assert.match(tools, /Zoom, appearance, and viewport/)
-  assert.doesNotMatch(tools, /Search pages/)
   store.toggleTrailPanel('workspace')
   const closedHtml = render(BrowserWorkspace, { props: { store } }).body
   assert.doesNotMatch(closedHtml, /Browser tools|data-browser-trail-panel/)
-  assert.match(closedHtml, /aria-label="Expand pages"/)
+  assert.doesNotMatch(closedHtml, /bubble-layer|data-browser-cutout/)
   store.toggleTrailPanel('workspace')
   store.toggleTrailPanel('side-pane')
   const paneToolsHtml = render(BrowserSidePane, { props: { store } }).body
-  assert.match(paneToolsHtml, /Browser tools/)
+  assert.match(paneToolsHtml, /data-browser-trail-panel[^]*class="browser-viewport/)
+  assert.doesNotMatch(paneToolsHtml, /bubble-layer|data-browser-cutout/)
   assert.doesNotMatch(paneToolsHtml, /Dock to side pane/)
   store.toggleTrailPanel('side-pane')
 
-  assert.ok(workspaceHtml.includes('data-browser-trail-panel'), 'workspace renders floating pages by default')
+  assert.ok(workspaceHtml.includes('data-browser-trail-panel'), 'workspace docks pages by default')
   assert.ok(!workspaceHtml.includes('AI driving'), 'AI driving indicator is fully removed')
   assert.ok(!workspaceHtml.includes('Take Control'), 'Take Control button is fully removed')
   assert.ok(!workspaceHtml.includes('Hand Back'), 'Hand Back button is fully removed')
@@ -1541,7 +1537,7 @@ test('Browser UI components SSR-render cleanly with File-over-App empty state, T
 
   const trailHtml = render(BrowserSidebar, { props: { store } }).body
   assert.ok(trailHtml.includes('Search pages'))
-  assert.ok(workspaceHtml.includes('New branch'))
+  assert.ok(workspaceHtml.includes('New Tab'))
   assert.ok(trailHtml.includes('ދިވެހި ޞަފްޙާ'))
   assert.ok(trailHtml.includes('Sub Article'))
   assert.ok(trailHtml.includes('trail-title'))

@@ -21,6 +21,7 @@
     Type,
     X,
   } from '@lucide/svelte'
+  import { stripMarkdownForLod } from './richText'
   import { isThaanaText } from './geometry'
   import type { CanvasObject } from './types'
 
@@ -50,9 +51,10 @@
   function objectLabel(obj: CanvasObject): string {
     switch (obj.type) {
       case 'text':
-        return obj.text.trim().split('\n')[0] || 'Text'
-      case 'note':
-        return obj.text.trim().split('\n')[0] || 'Sticky note'
+      case 'note': {
+        const { title, body } = stripMarkdownForLod(obj.text)
+        return title || body || (obj.type === 'note' ? 'Sticky note' : 'Text')
+      }
       case 'shape':
         return obj.label?.trim() || `${obj.shape.charAt(0).toUpperCase()}${obj.shape.slice(1)}`
       case 'frame':
@@ -328,7 +330,7 @@
     white-space: nowrap;
   }
 
-  .object-list-panel :global(.panel-icon-btn:hover) {
+  .object-list-panel :global(.panel-icon-btn:hover:enabled) {
     background: var(--hover);
     color: var(--ink);
   }
@@ -409,7 +411,7 @@
     white-space: nowrap;
   }
 
-  .object-list-panel :global(.obj-row-btn:hover) {
+  .object-list-panel :global(.obj-row-btn:hover:enabled) {
     background: var(--hover);
   }
 
@@ -464,7 +466,7 @@
     white-space: nowrap;
   }
 
-  .object-list-panel :global(.lock-btn:hover) {
+  .object-list-panel :global(.lock-btn:hover:enabled) {
     background: var(--hover);
     color: var(--ink);
   }

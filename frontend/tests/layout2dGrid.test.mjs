@@ -37,6 +37,7 @@ before(async () => {
 after(() => server?.close())
 
 beforeEach(() => {
+  for (const id of [...layout.dockedFileIds]) layout.closeFilePanel(id)
   for (const id of [...layout.detachedPanels]) layout.dockBack(id)
   for (const id of [...layout.bottomPanels]) layout.removeFromEdge(id, 'bottom')
   for (const id of [...layout.topPanels]) layout.removeFromEdge(id, 'top')
@@ -589,4 +590,233 @@ test('usage and controls panels support 4-edge docking, stacking, detaching, and
   assert.ok(parsed.topPanels.includes('usage'))
   assert.equal(parsed.active.find(p => p.id === 'controls')?.side, 'left')
   assert.equal(parsed.active.find(p => p.id === 'controls')?.visible, true)
+})
+
+test('browser panel supports full 4-edge docking, vertical stacking in left & right, detach, and v3 persistence round-trip', () => {
+  const { parseStoredLayout, isDetachablePanelId } = layoutMod
+  assert.equal(isDetachablePanelId('browser'), true)
+
+  // 1. Stack Browser vertically above Chat in the right sidebar (e.g. YouTube above Chat).
+  layout.stackRight('browser', 'top', 'chat')
+  assert.equal(layout.panelZone('browser'), 'right')
+  assert.deepEqual(layout.rightStack, ['browser', 'chat'])
+  assert.deepEqual(layout.rightRatios, [0.5, 0.5])
+  assert.equal(layout.isRightStacked, true)
+
+  // Persist & round-trip rightStack with browser + chat.
+  let parsed = parseStoredLayout(storage.get('edzet.workspace-layout'))
+  assert.deepEqual(parsed.rightStack, ['browser', 'chat'])
+  assert.deepEqual(parsed.rightRatios, [0.5, 0.5])
+
+  // Reorder inside right stack and verify ratio swap.
+  layout.moveRightView('browser', 1)
+  assert.deepEqual(layout.rightStack, ['chat', 'browser'])
+
+  // 2. Stack Browser vertically below Projects in the left sidebar.
+  layout.stackLeft('browser', 'files', 'bottom')
+  assert.equal(layout.panelZone('browser'), 'left')
+  assert.ok(layout.leftExtras.includes('browser'))
+  assert.equal(layout.browserLeftStacked, true)
+  assert.equal(layout.isLeftStacked('browser'), true)
+  assert.equal(layout.rightStack.includes('browser'), false)
+
+  const leftCols = layout.leftColumns(layout.active.filter(p => p.side === 'left' && layout.visible(p.id)))
+  assert.equal(leftCols.length, 1)
+  assert.deepEqual(
+    leftCols[0].slots.map(s => s.kind === 'panel' ? s.panel.id : s.kind),
+    ['files', 'browser'],
+  )
+
+  // Persist & round-trip leftGroups containing browser.
+  parsed = parseStoredLayout(storage.get('edzet.workspace-layout'))
+  assert.ok(parsed.leftExtras.includes('browser'))
+  assert.equal(parsed.leftGroups.length, 1)
+  assert.deepEqual(parsed.leftGroups[0].items, ['files', 'browser'])
+
+  // Unstacking Browser in left keeps it docked on the left as its own column.
+  layout.unstackLeft('browser')
+  assert.equal(layout.browserLeftStacked, false)
+  assert.equal(layout.panelZone('browser'), 'left')
+
+  // 3. Dock Browser to Top and Bottom horizontal hosts.
+  layout.dockPanel('browser', 'top')
+  assert.equal(layout.panelZone('browser'), 'top')
+  assert.deepEqual(layout.topPanels, ['browser'])
+  assert.equal(layout.leftExtras.includes('browser'), false)
+
+  parsed = parseStoredLayout(storage.get('edzet.workspace-layout'))
+  assert.deepEqual(parsed.topPanels, ['browser'])
+
+  layout.dockPanel('browser', 'bottom')
+  assert.equal(layout.panelZone('browser'), 'bottom')
+  assert.deepEqual(layout.bottomPanels, ['browser'])
+  assert.deepEqual(layout.topPanels, [])
+
+  // 4. Detach Browser to its own window and dock back cleanly to previous host ('bottom').
+  layout.detachPanel('browser')
+  assert.equal(layout.isDetached('browser'), true)
+  assert.equal(layout.panelZone('browser'), 'detached')
+  assert.deepEqual(layout.bottomPanels, [])
+
+  layout.dockBack('browser')
+  assert.equal(layout.isDetached('browser'), false)
+  assert.equal(layout.panelZone('browser'), 'bottom')
+  assert.deepEqual(layout.bottomPanels, ['browser'])
+
+  // 5. closeBrowserPanel clears Browser from whichever host contains it.
+  layout.closeBrowserPanel()
+  assert.equal(layout.panelZone('browser'), null)
+  assert.deepEqual(layout.bottomPanels, [])
+})
+
+test('Browser 4-edge single-viewport guard, workspace layout menu, and right-stack self-header wiring', () => {
+  const app = read('../src/App.svelte')
+  const chat = read('../src/lib/ai/BottomChat.svelte')
+  const toolbar = read('../src/lib/browser/BrowserToolbar.svelte')
+  const workspace = read('../src/lib/browser/BrowserWorkspace.svelte')
+
+  assert.match(app, /const activeBrowserSurface = \$derived\.by/)
+  assert.match(app, /activeBrowserSurface === 'right'/)
+  assert.match(app, /activeBrowserSurface === 'left'/)
+  assert.match(app, /activeBrowserSurface === hostEdge/)
+  assert.match(app, /Stack above Chat/)
+  assert.match(app, /Expand to Main Workspace/)
+  assert.match(chat, /const selfHeader = item\.id === 'browser'/)
+  assert.match(chat, /const selfHeader = singleRightId === 'browser'/)
+  assert.match(toolbar, /<PanelLayoutMenu/)
+  assert.match(workspace, /BrowserExtensionsPanel/)
+})
+
+test('dynamic file:<docId> panels support all 4 edges, stacking with Chat and Projects, detaching, v3 persistence, and pruning', () => {
+  const {
+    FILE_PANEL_PREFIX,
+    filePanelId,
+    isFilePanelId,
+    filePanelDocId,
+    isPanelId,
+    isDetachablePanelId,
+    parseStoredLayout,
+  } = layoutMod
+
+  assert.equal(FILE_PANEL_PREFIX, 'file:')
+  assert.equal(filePanelId('doc-alpha'), 'file:doc-alpha')
+  assert.equal(isFilePanelId('file:doc-alpha'), true)
+  assert.equal(isPanelId('file:doc-alpha'), true)
+  assert.equal(isDetachablePanelId('file:doc-alpha'), true)
+  assert.equal(filePanelDocId('file:doc-alpha'), 'doc-alpha')
+  assert.equal(filePanelDocId('chat'), '')
+
+  for (const bad of ['file:', 'file:../secret', 'file:/abs', 'file:trail/', 'file:has space', 'file:bad?x=1']) {
+    assert.equal(isFilePanelId(bad), false, `expected reject for ${bad}`)
+  }
+  assert.throws(() => filePanelId('../bad'), /Invalid file panel document ID/i)
+
+  // 1. Stack Document A above Chat in the right sidebar.
+  const docA = layout.dockFileToPanel('doc-alpha', 'right', { stack: true })
+  assert.equal(docA, 'file:doc-alpha')
+  assert.equal(layout.panelZone(docA), 'right')
+  assert.deepEqual(layout.rightStack, ['file:doc-alpha', 'chat'])
+  assert.deepEqual(layout.rightRatios, [0.5, 0.5])
+  assert.equal(layout.isFileDocked('doc-alpha'), true)
+  assert.ok(layout.dockedFileIds.includes('file:doc-alpha'))
+
+  // Persist & round-trip rightStack with file:<docId> + chat.
+  let parsed = parseStoredLayout(storage.get('edzet.workspace-layout'))
+  assert.deepEqual(parsed.rightStack, ['file:doc-alpha', 'chat'])
+  assert.deepEqual(parsed.rightRatios, [0.5, 0.5])
+
+  // 2. Dock Canvas B in the bottom host and Sheet C in the top host simultaneously.
+  const canvasB = layout.dockFileToPanel('canvas-beta', 'bottom')
+  const sheetC = layout.dockFileToPanel('sheet-gamma', 'top')
+  assert.equal(layout.panelZone(canvasB), 'bottom')
+  assert.deepEqual(layout.bottomPanels, ['file:canvas-beta'])
+  assert.equal(layout.panelZone(sheetC), 'top')
+  assert.deepEqual(layout.topPanels, ['file:sheet-gamma'])
+
+  parsed = parseStoredLayout(storage.get('edzet.workspace-layout'))
+  assert.deepEqual(parsed.bottomPanels, ['file:canvas-beta'])
+  assert.deepEqual(parsed.topPanels, ['file:sheet-gamma'])
+
+  // 3. Dock Deck D on the left, stacked vertically below Projects.
+  const deckD = layout.dockFileToPanel('deck-delta', 'left', { stack: true })
+  assert.equal(layout.panelZone(deckD), 'left')
+  assert.equal(layout.visible(deckD), true)
+  assert.equal(layout.isLeftStacked(deckD), true)
+
+  const leftCols = layout.leftColumns(layout.active.filter(p => p.side === 'left' && layout.visible(p.id)))
+  assert.equal(leftCols.length, 1)
+  assert.deepEqual(
+    leftCols[0].slots.map(s => (s.kind === 'panel' ? s.panel.id : s.kind)),
+    ['files', 'file:deck-delta'],
+  )
+
+  parsed = parseStoredLayout(storage.get('edzet.workspace-layout'))
+  assert.equal(parsed.leftGroups.length, 1)
+  assert.deepEqual(parsed.leftGroups[0].items, ['files', 'file:deck-delta'])
+
+  // 4. Detach Document A to a separate OS window and dock back cleanly to its previous zone ('right').
+  layout.dockFileToPanel('doc-alpha', 'detached')
+  assert.equal(layout.isDetached(docA), true)
+  assert.equal(layout.panelZone(docA), 'detached')
+  assert.deepEqual(layout.rightStack, ['chat'])
+  assert.equal(detachedBridgeMod.getDetachedPanelParam('?detachedPanel=file:doc-alpha'), 'file:doc-alpha')
+
+  layout.dockBack(docA)
+  assert.equal(layout.isDetached(docA), false)
+  assert.equal(layout.panelZone(docA), 'right')
+  assert.equal(layout.isRightVisible(docA), true)
+
+  // 5. Closing a file panel removes it completely and collapses remaining stack ratios cleanly.
+  layout.closeFilePanel('canvas-beta')
+  assert.equal(layout.isFileDocked('canvas-beta'), false)
+  assert.deepEqual(layout.bottomPanels, [])
+  assert.equal(layout.panelZone(canvasB), null)
+
+  // 6. Pruning deleted documents closes only stale file panels and preserves live ones.
+  const pruned = layout.pruneFilePanels(new Set(['doc-alpha', 'deck-delta']))
+  assert.deepEqual(pruned, ['file:sheet-gamma'])
+  assert.equal(layout.isFileDocked('sheet-gamma'), false)
+  assert.equal(layout.isFileDocked('doc-alpha'), true)
+  assert.equal(layout.isFileDocked('deck-delta'), true)
+
+  // Clean close of remaining panels leaves dockedFileIds empty.
+  layout.closeFilePanel('doc-alpha')
+  layout.closeFilePanel('deck-delta')
+  assert.deepEqual(layout.dockedFileIds, [])
+})
+
+test('Universal file-to-panel multitasking wires DockedFilePanel, main header menu, hosts, and Projects context menu', () => {
+  const dockedFile = read('../src/lib/components/DockedFilePanel.svelte')
+  const app = read('../src/App.svelte')
+  const tree = read('../src/lib/components/DocumentTree.svelte')
+  const edgeHost = read('../src/lib/components/EdgePanelHost.svelte')
+  const chat = read('../src/lib/ai/BottomChat.svelte')
+  const detachedShell = read('../src/lib/components/DetachedPanelShell.svelte')
+  const dockPanel = read('../src/lib/components/DockPanel.svelte')
+
+  assert.match(dockedFile, /<PanelFrame \/>/)
+  assert.match(dockedFile, /<PanelLayoutMenu/)
+  assert.match(dockedFile, /block-size: var\(--h-workspace-header\);/)
+  assert.match(dockedFile, /Expand to Main Workspace/)
+  assert.doesNotMatch(dockedFile, /stores\/editor\.svelte/, 'DockedFilePanel must never mutate the main editor singleton')
+
+  assert.match(app, /Dock in Right Panel/)
+  assert.match(app, /Stack in Right/)
+  assert.match(app, /Dock in Left Panel/)
+  assert.match(app, /Dock in Top Panel/)
+  assert.match(app, /Dock in Bottom Panel/)
+  assert.match(app, /Detach Window/)
+  assert.match(app, /<DockedFilePanel/)
+  assert.match(app, /runMainFileLayoutAction/)
+  assert.match(app, /expandFileToMain/)
+
+  assert.match(tree, /Open in Right Panel/)
+  assert.match(tree, /Open in New Window/)
+  assert.match(tree, /isDockedFile\?\.\(id\)/)
+
+  assert.match(edgeHost, /isFilePanelId\(id\)/)
+  assert.match(chat, /isFilePanelId\(item\.id\)/)
+  assert.match(chat, /isFilePanelId\(singleRightId\)/)
+  assert.match(detachedShell, /<DockedFilePanel/)
+  assert.match(dockPanel, /selfHeader/)
 })

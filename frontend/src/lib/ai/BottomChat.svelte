@@ -1,7 +1,7 @@
 <script module lang="ts">
   import type { Choice } from '../ui'
   import type { PluginIconComponent } from '../plugins/icons'
-  import type { RightView } from '../stores/layout.svelte'
+  import { isFilePanelId, type RightView } from '../stores/layout.svelte'
 
   export type RightStackedItem = {
     id: RightView
@@ -1053,41 +1053,47 @@
   {/if}
   {#if isStacked}
     {#each stackedPanels as item (item.id)}
+      {@const selfHeader = item.id === 'browser' || isFilePanelId(item.id)}
       <div
         class="right-stack-pane"
         class:not-first={item.index > 0}
+        class:self-header={selfHeader}
         data-right-panel
         data-right-pane={item.id}
         style:order={item.index * 2}
         style:flex={`${item.ratio} 1 0`}
       >
         <PanelFrame />
-        <!-- svelte-ignore a11y_no_static_element_interactions (Draggable chrome header; keyboard users use PanelLayoutMenu.) -->
-        <header
-          class="chat-header"
-          class:draggable={!!ondragstart}
-          draggable={!!ondragstart}
-          ondragstart={event => ondragstart?.(item.id, event)}
-          {ondragend}
-        >
-          {#if item.id === 'files' && panelHeading}
-            {@render panelHeading()}
-          {:else}
-            <div class="heading">
-              {#if item.icon}{@const Icon = item.icon}<Icon size={14} strokeWidth={1.9} />{/if}
-              <h2 dir="auto">{item.title}</h2>
-            </div>
-            <div class="header-actions">
-              {#if item.layoutOptions?.length && item.onlayoutaction}
-                <PanelLayoutMenu label="Panel layout" options={item.layoutOptions} onselect={item.onlayoutaction} />
-              {/if}
-              <IconButton size="sm" title={'Close ' + item.title} label={'Close ' + item.title} onclick={item.onclose}>
-                <X size={16} strokeWidth={1.9} aria-hidden="true" />
-              </IconButton>
-            </div>
-          {/if}
-        </header>
-        <div class="panel-body" class:projects={item.id === 'files'}>{@render renderPanel?.(item.id)}</div>
+        {#if selfHeader}
+          <div class="panel-self">{@render renderPanel?.(item.id)}</div>
+        {:else}
+          <!-- svelte-ignore a11y_no_static_element_interactions (Draggable chrome header; keyboard users use PanelLayoutMenu.) -->
+          <header
+            class="chat-header"
+            class:draggable={!!ondragstart}
+            draggable={!!ondragstart}
+            ondragstart={event => ondragstart?.(item.id, event)}
+            {ondragend}
+          >
+            {#if item.id === 'files' && panelHeading}
+              {@render panelHeading()}
+            {:else}
+              <div class="heading">
+                {#if item.icon}{@const Icon = item.icon}<Icon size={14} strokeWidth={1.9} />{/if}
+                <h2 dir="auto">{item.title}</h2>
+              </div>
+              <div class="header-actions">
+                {#if item.layoutOptions?.length && item.onlayoutaction}
+                  <PanelLayoutMenu label="Panel layout" options={item.layoutOptions} onselect={item.onlayoutaction} />
+                {/if}
+                <IconButton size="sm" title={'Close ' + item.title} label={'Close ' + item.title} onclick={item.onclose}>
+                  <X size={16} strokeWidth={1.9} aria-hidden="true" />
+                </IconButton>
+              </div>
+            {/if}
+          </header>
+          <div class="panel-body" class:projects={item.id === 'files'}>{@render renderPanel?.(item.id)}</div>
+        {/if}
       </div>
     {/each}
     {#if rightOrder && rightRatios && onsplitresize && onsplitreset}
@@ -1103,33 +1109,38 @@
       {/each}
     {/if}
   {:else if panel && !open}
-    <div class="panel-view" data-right-panel data-right-pane={singleRightId}>
-      <!-- svelte-ignore a11y_no_static_element_interactions (Draggable chrome header; keyboard users use PanelLayoutMenu.) -->
-      <header
-        class="chat-header"
-        class:draggable={!!ondragstart && !!singleRightId}
-        draggable={!!ondragstart && !!singleRightId}
-        ondragstart={event => { if (singleRightId) ondragstart?.(singleRightId, event) }}
-        {ondragend}
-      >
-        {#if panelHeading}
-          {@render panelHeading()}
-        {:else}
-          <div class="heading">
-            {#if panelIcon}{@const Icon = panelIcon}<Icon size={14} strokeWidth={1.9} />{/if}
-            <h2 dir="auto">{panelTitle}</h2>
-          </div>
-          <div class="header-actions">
-            {#if panelLayoutOptions?.length && onpanellayoutaction}
-              <PanelLayoutMenu label="Panel layout" options={panelLayoutOptions} onselect={onpanellayoutaction} />
-            {/if}
-            <IconButton size="sm" title="Close sidebar" label="Close sidebar" onclick={onpanelclose}>
-              <X size={16} strokeWidth={1.9} aria-hidden="true" />
-            </IconButton>
-          </div>
-        {/if}
-      </header>
-      <div class="panel-body" class:projects={!!panelHeading}>{@render panel()}</div>
+    {@const selfHeader = singleRightId === 'browser' || isFilePanelId(singleRightId)}
+    <div class="panel-view" class:self-header={selfHeader} data-right-panel data-right-pane={singleRightId}>
+      {#if selfHeader}
+        <div class="panel-self">{@render panel()}</div>
+      {:else}
+        <!-- svelte-ignore a11y_no_static_element_interactions (Draggable chrome header; keyboard users use PanelLayoutMenu.) -->
+        <header
+          class="chat-header"
+          class:draggable={!!ondragstart && !!singleRightId}
+          draggable={!!ondragstart && !!singleRightId}
+          ondragstart={event => { if (singleRightId) ondragstart?.(singleRightId, event) }}
+          {ondragend}
+        >
+          {#if panelHeading}
+            {@render panelHeading()}
+          {:else}
+            <div class="heading">
+              {#if panelIcon}{@const Icon = panelIcon}<Icon size={14} strokeWidth={1.9} />{/if}
+              <h2 dir="auto">{panelTitle}</h2>
+            </div>
+            <div class="header-actions">
+              {#if panelLayoutOptions?.length && onpanellayoutaction}
+                <PanelLayoutMenu label="Panel layout" options={panelLayoutOptions} onselect={onpanellayoutaction} />
+              {/if}
+              <IconButton size="sm" title="Close sidebar" label="Close sidebar" onclick={onpanelclose}>
+                <X size={16} strokeWidth={1.9} aria-hidden="true" />
+              </IconButton>
+            </div>
+          {/if}
+        </header>
+        <div class="panel-body" class:projects={!!panelHeading}>{@render panel()}</div>
+      {/if}
     </div>
   {/if}
   <!-- Chat stays mounted while a panel shows, keeping turns, streams and drafts alive. -->
@@ -1612,6 +1623,18 @@
   .chat-view[hidden] { display: none; }
   /* A right-side panel fills the sidebar under the same 44px header. */
   .panel-view { grid-row: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: var(--h-workspace-header) minmax(0, 1fr); min-block-size: 0; min-inline-size: 0; margin-block-end: -12px; }
+  .right-stack-pane.self-header,
+  .panel-view.self-header {
+    grid-template-rows: minmax(0, 1fr);
+  }
+  .panel-self {
+    min-inline-size: 0;
+    min-block-size: 0;
+    block-size: 100%;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
   .panel-view .heading :global(svg) { flex: none; color: var(--muted); }
   .panel-body.projects { display: flex; flex-direction: column; padding: 0; }
   .panel-body { min-block-size: 0; overflow: auto; padding: 10px 12px; }
@@ -1838,24 +1861,15 @@
     font-size: var(--fs-12);
     font-weight: 500;
   }
-  .context-shelf :global(button.scope) { min-inline-size: min(5rem, 40%); }
+  .context-shelf :global(button.scope) { min-inline-size: min(5rem, 40%); border-radius: var(--r-chip); }
   .context-shelf bdi { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .scope-separator { flex: none; color: var(--quiet); }
-  .context-shelf :global(.scope[aria-pressed="true"]) { color: var(--ink); }
+  .context-shelf :global(.scope[aria-pressed="true"]) { color: var(--ink); background: var(--selection); }
   .context-shelf :global(.scope[aria-pressed="true"] svg),
   .context-shelf :global(button.scope:hover) { color: var(--ai-index); }
-  .context-shelf :global(.scope[aria-pressed="true"]::after) {
-    content: "";
-    position: absolute;
-    inset-inline: 0;
-    inset-block-end: 0;
-    border-block-end: 2px solid var(--ai-index);
-    border-radius: var(--r-full);
-  }
   .context-shelf :global(button.scope:focus-visible) {
-    background: var(--selection);
-    text-decoration: underline;
-    text-underline-offset: 3px;
+    background-color: color-mix(in srgb, var(--accent-solid) 22%, var(--paper));
+    color: var(--ink);
   }
   .stacked-pane .composer { max-block-size: max(145px, 52cqh); }
   .composer-body {

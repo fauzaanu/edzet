@@ -134,7 +134,7 @@
   import { settings } from '../stores/settings.svelte'
   import { accentPalette } from '../accent'
   import { ChevronDown, ChevronRight, Pin, PinOff, ArrowDown, ArrowUp, Check, CircleAlert, Copy, Ellipsis, ExternalLink, File, FileArchive, FileMusic, Film, Folder as FolderIcon, Image, SlidersHorizontal, FileCode, FileDown, FilePlus, FileText, FileOutput, FileUp,
-    FolderInput, FolderMinus, FolderOpen, FolderPlus, Globe, Hash, LayoutTemplate, MessageSquare, Files, Pencil, Plus, Presentation, RefreshCw, Search, Sheet, Table, Trash2, VectorSquare, PenTool, X } from '@lucide/svelte'
+    FolderInput, FolderMinus, FolderOpen, FolderPlus, Globe, Hash, LayoutTemplate, MessageSquare, Files, PanelRight, Pencil, PictureInPicture2, Plus, Presentation, RefreshCw, Search, Sheet, Table, Trash2, VectorSquare, PenTool, X } from '@lucide/svelte'
   import { Events } from '../core/runtime'
   import { errorMessage } from '../api/errors'
   import { browserFeature } from '../browser/feature.svelte'
@@ -168,6 +168,7 @@
   import { resolvePluginIcon } from '../plugins/icons'
   import { contextMenu, type MenuAction, type MenuEntry } from '../stores/contextMenu.svelte'
   import { onChatChanged } from '../api/chat'
+  import { mediaMarkdown, VAULT_ASSET_DRAG } from '../media'
   import { writing } from '../api/writing'
   import { editor } from '../stores/editor.svelte'
   import { studio } from '../stores/workspace.svelte'
@@ -190,7 +191,7 @@
   import { itemCurrent } from '../studioView'
   import { sendToCanvas, type SendToCanvasItem } from '../canvas/sendToCanvas.svelte'
 
-  let { onreview, onmode, onimport, ontemplates, onexported, onexportcanvas, onselectitem, onselectbrowser, oncreatebrowser, viewActive = false }: {
+  let { onreview, onmode, onimport, ontemplates, onexported, onexportcanvas, onselectitem, onselectbrowser, oncreatebrowser, onopeninpanel, isDockedFile, onfocusdockedfile, viewActive = false }: {
     onreview: () => void
     onmode: (mode: WorkspaceMode) => void
     onimport: () => void
@@ -202,6 +203,12 @@
     onselectbrowser?: (id: string) => void | Promise<void>
     /** Create a new `kind: 'browser'` workspace file in `folderId` and open it in Browser space. */
     oncreatebrowser?: (folderId: string | null) => void | Promise<void>
+    /** Opens any vault file directly inside a docked side panel or detached window without disturbing the main file. */
+    onopeninpanel?: (doc: Document, target: 'right' | 'detached') => void | Promise<void>
+    /** Returns true when a document is already open in a docked or detached file panel. */
+    isDockedFile?: (docId: string) => boolean
+    /** Focuses/reveals an already-open docked or detached file panel instead of opening a duplicate main editor. */
+    onfocusdockedfile?: (docId: string) => void
     /** A studio view fills the canvas: no row is the current one. */
     viewActive?: boolean
     onexported?: (file: { path: string; filename: string }) => void
@@ -762,6 +769,49 @@
   const fileStem = (name: string, ext: string) => (ext && name.toLowerCase().endsWith(ext.toLowerCase()) && name.length > ext.length)
     ? name.slice(0, -ext.length) : name
 
+  function dragAsset(event: DragEvent, asset: VaultAsset) {
+    const transfer = event.dataTransfer
+    if (!transfer) return
+    transfer.effectAllowed = 'copy'
+    transfer.setData(VAULT_ASSET_DRAG, asset.path)
+    transfer.setData('text/plain', asset.mediaUrl ? mediaMarkdown(asset.path) : asset.path)
+    if (!asset.mediaUrl) return
+
+    // Canvas accepts File drops. Resolve only the dropped local asset so browsing
+    // large vaults never requires loading every audio or video file into memory.
+    const source = path
+    const drag = new AbortController()
+    const canvasStage = (target: EventTarget | null) =>
+      target instanceof Element ? target.closest('.canvas-stage:has(> .canvas-surface)') : null
+    window.addEventListener('dragend', () => drag.abort(), { once: true, signal: drag.signal })
+    window.addEventListener('dragover', over => {
+      if (!canvasStage(over.target) || !over.dataTransfer) return
+      over.preventDefault()
+      over.dataTransfer.dropEffect = 'copy'
+    }, { signal: drag.signal })
+    window.addEventListener('drop', async drop => {
+      const stage = canvasStage(drop.target)
+      if (!stage || source !== path) return
+      drop.preventDefault()
+      drop.stopPropagation()
+      drag.abort()
+      try {
+        if (asset.sizeBytes > 16 * 1024 * 1024) throw new Error('For files over 16 MiB, use Insert → Vault Media on the canvas.')
+        const response = await fetch(asset.mediaUrl)
+        if (!response.ok) throw new Error('Could not load ' + asset.name)
+        const blob = await response.blob()
+        if (!stage.isConnected || source !== path) return
+        const dataTransfer = new DataTransfer()
+        dataTransfer.items.add(new window.File([blob], asset.name, { type: blob.type }))
+        stage.dispatchEvent(new DragEvent('drop', {
+          bubbles: true, cancelable: true, clientX: drop.clientX, clientY: drop.clientY, dataTransfer,
+        }))
+      } catch (cause) {
+        error = errorMessage(cause)
+      }
+    }, { capture: true, once: true, signal: drag.signal })
+  }
+
   function assetMenu(event: MouseEvent, asset: VaultAsset) {
     error = ''
     openMenu(event, 'asset:' + asset.path, [
@@ -917,6 +967,10 @@
   async function select(id: string) {
     if (studio.switching) return
     onselectitem?.()
+    if (isDockedFile?.(id)) {
+      onfocusdockedfile?.(id)
+      return
+    }
     const listed = studio.documents.find(item => item.id === id)
     if (listed && needle) {
       projectCollapsed = false
@@ -1322,7 +1376,15 @@
         }]),
       })
     }
+    const panelActions: MenuItem[] = onopeninpanel
+      ? [
+          { label: 'Open in Right Panel', icon: PanelRight, disabled: busy, run: () => onopeninpanel(document, 'right') },
+          { label: 'Open in New Window', icon: PictureInPicture2, disabled: busy, run: () => onopeninpanel(document, 'detached') },
+          'divider',
+        ]
+      : []
     openMenu(event, document.id, [
+      ...panelActions,
       { label: pins.has(document.id) ? 'Unpin file' : 'Pin file', icon: pins.has(document.id) ? PinOff : Pin, run: () => pinFile(document.id) },
       { label: t('rename'), icon: Pencil, shortcut: 'F2', disabled: busy, run: () => beginRename(item) },
       { label: 'Duplicate', icon: Copy, shortcut: modKey('D'), disabled: busy, run: () => duplicate(document) },
@@ -1595,30 +1657,34 @@
 
 {#snippet assetRows()}
   {#if filteredAssets.length}
-    <ul class="ft-branch" role="presentation">
+    <ul class="asset-grid">
       {#each filteredAssets as asset (asset.path)}
         {@const Icon = assetIconFor(asset.kind)}
         {@const extChip = assetExtBadge(asset.ext, asset.name)}
         {@const sizeLabel = formatAssetSize(asset.sizeBytes)}
         {@const displayName = fileStem(asset.name, asset.ext)}
-        <li class="ft-row file-card asset-row" class:menu-open={menuTarget === 'asset:' + asset.path}
+        <li class="asset-card" class:menu-open={menuTarget === 'asset:' + asset.path}
           oncontextmenu={event => assetMenu(event, asset)}>
-          <Button variant="plain" class="ft-item"
-            title={asset.path + ' · ' + extChip + ' · ' + sizeLabel}
-            aria-haspopup="menu"
-            onclick={event => assetMenu(event, asset)}
-            ondblclick={() => void runVaultFileAction(() => openVaultFile(asset.path))}>
-            <span class="type-icon asset-icon" data-asset-kind={asset.kind}>
-              <Icon size={15} strokeWidth={1.75} aria-hidden="true" />
+          <Button variant="plain" class="asset-preview" draggable="true"
+            title={asset.path} aria-label={asset.name + ' · ' + extChip + ' · ' + sizeLabel}
+            ondragstart={event => dragAsset(event, asset)}
+            onclick={event => { if (event.detail < 2) void runVaultFileAction(() => openVaultFile(asset.path)) }}>
+            <span class="asset-thumb" data-asset-kind={asset.kind}>
+              <Icon size={24} strokeWidth={1.5} aria-hidden="true" />
+              <span class="ext-chip">{extChip}</span>
+              {#if asset.kind === 'image' && asset.mediaUrl}
+                {#key asset.mediaUrl + asset.modTime}
+                  <img src={asset.mediaUrl + '?v=' + encodeURIComponent(asset.modTime)} alt="" draggable="false"
+                    loading="lazy" decoding="async" onerror={event => { event.currentTarget.setAttribute('hidden', '') }} />
+                {/key}
+              {/if}
+              <span class="asset-meta">{extChip} · {sizeLabel}</span>
             </span>
-            <bdi class="ft-label" dir="auto" lang={/\p{Script=Thaana}/u.test(displayName) ? 'dv' : undefined}>
+            <bdi class="asset-name" dir="auto" lang={/\p{Script=Thaana}/u.test(displayName) ? 'dv' : undefined}>
               {#if needle}{@render marked(displayName)}{:else}{displayName}{/if}
             </bdi>
-            <span class="asset-meta">
-              <span class="ext-chip">{extChip}</span>
-              <span class="asset-size">{sizeLabel}</span>
-            </span>
           </Button>
+          {@render moreButton(asset.name, event => assetMenu(event, asset))}
         </li>
       {/each}
     </ul>
@@ -1769,98 +1835,96 @@
             {/if}
           </Button>
           <div class="project-actions">
-            {#if card.active}
-                <Popover label={'Add to ' + name} title="New document, presentation, spreadsheet, canvas, design, folder or import" triggerClass="ghost card-new" width={starterCardId === card.path ? '16.5rem' : '14rem'}
-                  disabled={studio.switching || card.missing || busy}
-                  onclose={() => { if (starterCardId === card.path) starterCardId = null }}>
-                  {#snippet trigger()}<Plus size={15} />{/snippet}
-                  {#snippet children(close)}
-                    {#if starterCardId === card.path}
-                      {#if starterDeckPopover.component}
-                        <starterDeckPopover.component
-                          onback={() => { starterCardId = null }}
-                          onselect={(starter: DeckStarterChoice) => {
-                            starterCardId = null
-                            close()
-                            void inCard(card, () => createStarterDeck(starter))
-                          }}
-                        />
-                      {:else if starterLoadError}
-                        <div class="ft-menu">
-                          <p class="error" role="alert">{starterLoadError}</p>
-                          <Button variant="plain" class="ft-menu-row" onclick={loadStarterDeckPopover}>Retry</Button>
-                          <Button variant="plain" class="ft-menu-row" onclick={() => { starterCardId = null }}>Back</Button>
-                        </div>
-                      {:else}
-                        <div class="ft-menu">
-                          <p class="muted" role="status">Loading starter decks…</p>
-                        </div>
-                      {/if}
-                    {:else}
-                      <div class="ft-menu">
-                        <Button variant="plain" class="ft-menu-row" onclick={() => { close(); void inCard(card, () => createInTree('document')) }}>
-                          <FilePlus size={15} strokeWidth={1.75} /><span>Document</span>
-                        </Button>
-                        {#if ontemplates}
-                          <Button variant="plain" class="ft-menu-row subtype" title="Start a new document from a template"
-                            onclick={() => { close(); void inCard(card, () => { ontemplates() }) }}>
-                            <LayoutTemplate size={14} strokeWidth={1.75} /><span>From template</span>
-                          </Button>
-                        {/if}
-                        <!-- Document subtypes from plugins: Markdown documents with a template and defaults, never another file type. -->
-                        {#each subtypes as subtype (subtype.spec.id)}
-                          {@const SubtypeIcon = resolvePluginIcon(subtype.spec.icon, 'FileText')}
-                          <Button variant="plain" class="ft-menu-row subtype" title={'New document: ' + subtype.spec.label}
-                            onclick={() => { close(); void inCard(card, () => createOfKind(subtype)) }}>
-                            <SubtypeIcon size={14} strokeWidth={1.75} /><span dir="auto">{subtype.spec.label}</span>
-                          </Button>
-                        {/each}
-                        <Button variant="plain" class="ft-menu-row" onclick={() => { close(); void inCard(card, () => createInTree('presentation')) }}>
-                          <Presentation size={15} strokeWidth={1.75} /><span>Presentation</span>
-                        </Button>
-                        <Button variant="plain" class="ft-menu-row subtype" title="Choose a starter deck for the new presentation"
-                          onclick={() => { starterCardId = card.path }}>
-                          <Presentation size={14} strokeWidth={1.75} /><span>From starter</span>
-                        </Button>
-                        <Button variant="plain" class="ft-menu-row" onclick={() => { close(); void inCard(card, () => createInTree('spreadsheet')) }}>
-                          <Sheet size={15} strokeWidth={1.75} /><span>Spreadsheet</span>
-                        </Button>
-                        <Button variant="plain" class="ft-menu-row" onclick={() => { close(); void inCard(card, () => createInTree('canvas')) }}>
-                          <VectorSquare size={15} strokeWidth={1.75} /><span>Canvas</span>
-                        </Button>
-                        <Button variant="plain" class="ft-menu-row" onclick={() => { close(); void inCard(card, () => createInTree('design')) }}>
-                          <PenTool size={15} strokeWidth={1.75} /><span>Design</span>
-                        </Button>
-                        {#each writableFormats as entry (entry.key)}
-                          {@const FormatIcon = resolvePluginIcon(entry.spec.icon, 'File')}
-                          <Button variant="plain" class="ft-menu-row" title={entry.spec.label + ' · ' + entry.spec.extensions.join(', ')}
-                            onclick={() => { close(); void inCard(card, () => createFile(entry)) }}>
-                            <FormatIcon size={15} strokeWidth={1.75} /><span class="ft-label" dir="auto">{entry.spec.label}</span>
-                          </Button>
-                        {/each}
-                        {#if browserFeature.enabled}
-                          <Button variant="plain" class="ft-menu-row" onclick={() => { close(); void inCard(card, () => createBrowserInTree(null)) }}>
-                            <Globe size={15} strokeWidth={1.75} /><span>Browser</span>
-                          </Button>
-                        {/if}
-                        <Button variant="plain" class="ft-menu-row" onclick={() => { close(); void inCard(card, () => createInTree('folder')) }}>
-                          <FolderPlus size={15} strokeWidth={1.75} /><span>Folder</span>
-                        </Button>
-                        <hr />
-                        <Button variant="plain" class="ft-menu-row" title={t('importDocument')} onclick={() => { close(); void inCard(card, onimport) }}>
-                          <FileUp size={15} strokeWidth={1.75} /><span>Import</span>
-                        </Button>
-                        {#each plugins.importers as importer (importer.key)}
-                          <Button variant="plain" class="ft-menu-row" title={importer.label + ' (' + importer.extensions.join(', ') + ')'}
-                            onclick={() => { close(); void inCard(card, () => pickWithImporter(importer)) }}>
-                            <FileUp size={15} strokeWidth={1.75} /><span dir="auto">{importer.label}</span>
-                          </Button>
-                        {/each}
-                      </div>
+            <Popover label={'Add to ' + name} title="New document, presentation, spreadsheet, canvas, design, folder or import" triggerClass="ghost card-new" width={starterCardId === card.path ? '16.5rem' : '14rem'}
+              disabled={studio.switching || card.missing || busy}
+              onclose={() => { if (starterCardId === card.path) starterCardId = null }}>
+              {#snippet trigger()}<Plus size={15} />{/snippet}
+              {#snippet children(close)}
+                {#if starterCardId === card.path}
+                  {#if starterDeckPopover.component}
+                    <starterDeckPopover.component
+                      onback={() => { starterCardId = null }}
+                      onselect={(starter: DeckStarterChoice) => {
+                        starterCardId = null
+                        close()
+                        void inCard(card, () => createStarterDeck(starter))
+                      }}
+                    />
+                  {:else if starterLoadError}
+                    <div class="ft-menu">
+                      <p class="error" role="alert">{starterLoadError}</p>
+                      <Button variant="plain" class="ft-menu-row" onclick={loadStarterDeckPopover}>Retry</Button>
+                      <Button variant="plain" class="ft-menu-row" onclick={() => { starterCardId = null }}>Back</Button>
+                    </div>
+                  {:else}
+                    <div class="ft-menu">
+                      <p class="muted" role="status">Loading starter decks…</p>
+                    </div>
+                  {/if}
+                {:else}
+                  <div class="ft-menu">
+                    <Button variant="plain" class="ft-menu-row" onclick={() => { close(); void inCard(card, () => createInTree('document')) }}>
+                      <FilePlus size={15} strokeWidth={1.75} /><span>Document</span>
+                    </Button>
+                    {#if ontemplates}
+                      <Button variant="plain" class="ft-menu-row subtype" title="Start a new document from a template"
+                        onclick={() => { close(); void inCard(card, () => { ontemplates() }) }}>
+                        <LayoutTemplate size={14} strokeWidth={1.75} /><span>From template</span>
+                      </Button>
                     {/if}
-                  {/snippet}
-                </Popover>
-            {/if}
+                    <!-- Document subtypes from plugins: Markdown documents with a template and defaults, never another file type. -->
+                    {#each subtypes as subtype (subtype.spec.id)}
+                      {@const SubtypeIcon = resolvePluginIcon(subtype.spec.icon, 'FileText')}
+                      <Button variant="plain" class="ft-menu-row subtype" title={'New document: ' + subtype.spec.label}
+                        onclick={() => { close(); void inCard(card, () => createOfKind(subtype)) }}>
+                        <SubtypeIcon size={14} strokeWidth={1.75} /><span dir="auto">{subtype.spec.label}</span>
+                      </Button>
+                    {/each}
+                    <Button variant="plain" class="ft-menu-row" onclick={() => { close(); void inCard(card, () => createInTree('presentation')) }}>
+                      <Presentation size={15} strokeWidth={1.75} /><span>Presentation</span>
+                    </Button>
+                    <Button variant="plain" class="ft-menu-row subtype" title="Choose a starter deck for the new presentation"
+                      onclick={() => { starterCardId = card.path }}>
+                      <Presentation size={14} strokeWidth={1.75} /><span>From starter</span>
+                    </Button>
+                    <Button variant="plain" class="ft-menu-row" onclick={() => { close(); void inCard(card, () => createInTree('spreadsheet')) }}>
+                      <Sheet size={15} strokeWidth={1.75} /><span>Spreadsheet</span>
+                    </Button>
+                    <Button variant="plain" class="ft-menu-row" onclick={() => { close(); void inCard(card, () => createInTree('canvas')) }}>
+                      <VectorSquare size={15} strokeWidth={1.75} /><span>Canvas</span>
+                    </Button>
+                    <Button variant="plain" class="ft-menu-row" onclick={() => { close(); void inCard(card, () => createInTree('design')) }}>
+                      <PenTool size={15} strokeWidth={1.75} /><span>Design</span>
+                    </Button>
+                    {#each writableFormats as entry (entry.key)}
+                      {@const FormatIcon = resolvePluginIcon(entry.spec.icon, 'File')}
+                      <Button variant="plain" class="ft-menu-row" title={entry.spec.label + ' · ' + entry.spec.extensions.join(', ')}
+                        onclick={() => { close(); void inCard(card, () => createFile(entry)) }}>
+                        <FormatIcon size={15} strokeWidth={1.75} /><span class="ft-label" dir="auto">{entry.spec.label}</span>
+                      </Button>
+                    {/each}
+                    {#if browserFeature.enabled}
+                      <Button variant="plain" class="ft-menu-row" onclick={() => { close(); void inCard(card, () => createBrowserInTree(null)) }}>
+                        <Globe size={15} strokeWidth={1.75} /><span>Browser</span>
+                      </Button>
+                    {/if}
+                    <Button variant="plain" class="ft-menu-row" onclick={() => { close(); void inCard(card, () => createInTree('folder')) }}>
+                      <FolderPlus size={15} strokeWidth={1.75} /><span>Folder</span>
+                    </Button>
+                    <hr />
+                    <Button variant="plain" class="ft-menu-row" title={t('importDocument')} onclick={() => { close(); void inCard(card, onimport) }}>
+                      <FileUp size={15} strokeWidth={1.75} /><span>Import</span>
+                    </Button>
+                    {#each plugins.importers as importer (importer.key)}
+                      <Button variant="plain" class="ft-menu-row" title={importer.label + ' (' + importer.extensions.join(', ') + ')'}
+                        onclick={() => { close(); void inCard(card, () => pickWithImporter(importer)) }}>
+                        <FileUp size={15} strokeWidth={1.75} /><span dir="auto">{importer.label}</span>
+                      </Button>
+                    {/each}
+                  </div>
+                {/if}
+              {/snippet}
+            </Popover>
             {@render moreButton(name, event => cardMenu(event, card))}
           </div>
         </div>
@@ -2265,9 +2329,9 @@
     border-radius: var(--r-chip);
     color: var(--muted);
   }
-  .project-head :global(.card-new:is(:hover, [aria-expanded="true"]):enabled) { background: var(--pressed); color: var(--ink); }
+  .project-head :global(.card-new:is(:hover, :focus-visible, [aria-expanded="true"]):enabled) { background: var(--pressed); color: var(--ink); }
   @media (hover: hover) {
-    .project:not(.menu-open, .missing) .project-head:not(:hover, :focus-within, :has(:global([aria-haspopup][aria-expanded="true"]))) .project-actions,
+    .project:not(.menu-open, .missing) .project-head:not(:hover, :focus-within, :has(:global([aria-haspopup][aria-expanded="true"]))) .project-actions :global(.ft-action),
     .ft-row:not(:hover, :focus-within, .menu-open) .ft-actions { opacity: 0; pointer-events: none; }
   }
   .project .ft-branch { border-inline-start: 1px solid var(--line); padding-inline-start: 4px; }
@@ -2355,20 +2419,99 @@
   }
 
   /* Assets & external folder rows */
-  .asset-row .asset-icon { color: var(--muted); }
-  .asset-meta {
-    flex: none;
-    margin-inline-start: auto;
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    white-space: nowrap;
+  .asset-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: max(var(--ui-row-gap), 8px) 8px;
+    list-style: none;
+    margin: 0;
+    padding: 4px 2px 8px;
   }
-  .asset-size {
+  @container (max-width: 211px) {
+    .asset-grid { grid-template-columns: minmax(0, 1fr); }
+  }
+  .asset-card {
+    position: relative;
+    min-inline-size: 0;
+    background: var(--paper);
+    border: 1px solid var(--line);
+    border-radius: var(--r-control);
+    overflow: hidden;
+  }
+  .asset-card:hover { border-color: var(--field-line); box-shadow: var(--raise-1); }
+  .asset-card:is(:focus-within, .menu-open) { border-color: var(--accent-solid); background: var(--tree-active); }
+  .asset-card :global(.asset-preview) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+    inline-size: 100%;
+    padding: 0 0 6px;
+    border: 0;
+    background: transparent;
+    color: var(--ink);
+    text-align: start;
+  }
+  .asset-thumb {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    aspect-ratio: 1;
+    min-inline-size: 0;
+    background: var(--surface);
+    color: var(--muted);
+  }
+  .asset-thumb img {
+    position: absolute;
+    inset: 0;
+    inline-size: 100%;
+    block-size: 100%;
+    object-fit: contain;
+    background: var(--surface);
+  }
+  .asset-name, .asset-meta {
+    padding-inline: 7px;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    line-height: 16px;
+  }
+  .asset-name { margin-block-start: 5px; font-size: var(--fs-12); font-weight: 500; }
+  .asset-meta {
+    position: absolute;
+    inset-block-end: 5px;
+    max-inline-size: calc(100% - 8px);
+    padding: 1px 5px;
+    border-radius: var(--r-chip);
+    background: var(--elevated);
+    color: var(--ink);
     font-size: var(--fs-11);
-    color: var(--quiet);
     font-variant-numeric: tabular-nums;
-    font-weight: 450;
+    box-shadow: var(--raise-1);
+    pointer-events: none;
+  }
+  .document-tree .asset-card :global(.ft-action) {
+    position: absolute;
+    inset: 4px 4px auto auto;
+    background: var(--elevated);
+    color: var(--ink);
+    box-shadow: var(--raise-1);
+  }
+  .document-tree .asset-card :global(.ft-action:hover:enabled) { background: var(--ink); color: var(--paper); }
+  @media (hover: hover) {
+    .asset-card:not(:hover, :has(:global(button:focus-visible)), .menu-open) .asset-meta,
+    .asset-card:not(:hover, :has(:global(button:focus-visible)), .menu-open) :global(.ft-action) { opacity: 0; pointer-events: none; }
+  }
+  @media (hover: none) {
+    .asset-card:not(:has(:global(button:focus-visible)), .menu-open) .asset-meta { opacity: 0; }
+    .asset-name { padding-inline-end: 28px; }
+    .document-tree .asset-card :global(.ft-action) {
+      inset: auto 2px 2px auto;
+      background: transparent;
+      box-shadow: none;
+    }
   }
   .ext-chip {
     flex: none;
@@ -2403,9 +2546,6 @@
     font-family: var(--mono-font);
     font-size: var(--fs-12);
     word-break: break-all;
-  }
-  @container (max-width: 215px) {
-    .asset-meta .ext-chip { display: none; }
   }
   .ft-row {
     --row-bg: transparent;

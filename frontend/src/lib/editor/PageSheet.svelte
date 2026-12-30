@@ -175,32 +175,18 @@
   .page-sheet > :global(.band.header) { align-items: flex-start; }
   .page-sheet > :global(.band.footer) { align-items: flex-end; }
   .page-sheet > :global(.band:hover:enabled), .page-sheet > :global(.band:focus-visible) {
-    background: linear-gradient(to bottom, transparent, color-mix(in srgb, var(--accent-tint) 50%, transparent)); opacity: 1;
+    background: color-mix(in srgb, var(--accent-tint) 60%, transparent);
+    opacity: 1;
   }
-  .page-sheet > :global(.band.footer:hover:enabled), .page-sheet > :global(.band.footer:focus-visible) { background: linear-gradient(to top, transparent, color-mix(in srgb, var(--accent-tint) 50%, transparent)); }
   .page-sheet > :global(.band:focus-visible) { outline: none; }
-  .page-sheet > :global(.band::before) {
+  .page-sheet > :global(.band.rule::after) {
     content: '';
     position: absolute;
     inset-inline: 0;
-    block-size: 7px;
-    border-inline: 1px solid transparent;
-    transition: border-color 120ms var(--ease);
-  }
-  .page-sheet > :global(.band.header::before) { inset-block-end: 0; }
-  .page-sheet > :global(.band.footer::before) { inset-block-start: 0; }
-  .page-sheet > :global(.band:is(:hover:enabled, :focus-visible)::before) { border-color: var(--field-line); }
-  .page-sheet > :global(.band::after) {
-    content: '';
-    position: absolute;
-    inset-inline: 0;
-    border-block-start: 1px dashed transparent;
-    transition: border-color 120ms var(--ease);
+    border-block-start: 1px solid color-mix(in srgb, currentColor 45%, transparent);
   }
   .page-sheet > :global(.band.header::after) { inset-block-end: 0; }
   .page-sheet > :global(.band.footer::after) { inset-block-start: 0; }
-  .page-sheet > :global(.band:hover:enabled::after), .page-sheet > :global(.band:focus-visible::after) { border-block-start-color: var(--accent); }
-  .page-sheet > :global(.band.rule::after) { border-block-start: 1px solid color-mix(in srgb, currentColor 45%, transparent); }
 
   .slots { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, auto) minmax(0, 1fr); align-items: baseline; gap: 12px; inline-size: 100%; }
   .slot { min-inline-size: 0; max-inline-size: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

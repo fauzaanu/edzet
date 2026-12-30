@@ -13,6 +13,8 @@
     listedVersion,
     readOnly = false,
     mediaVersion = 0,
+    standalone = false,
+    onstatuschange,
     onhistory,
     oninspect,
     onexported,
@@ -22,6 +24,8 @@
     listedVersion: number
     readOnly?: boolean
     mediaVersion?: number
+    standalone?: boolean
+    onstatuschange?: (status: { saving: boolean; error: string }) => void
     onhistory: () => void
     oninspect: () => void
     onexported: (file: { path: string; filename: string }) => void
@@ -35,7 +39,13 @@
   export function focusLayer(id: string) {
     return d.focusLayer(id)
   }
-  $effect(() => editor.attach(() => d.flush()))
+  $effect(() => {
+    if (standalone) return
+    return editor.attach(() => d.flush())
+  })
+  $effect(() => {
+    onstatuschange?.({ saving: d.busy, error: d.error })
+  })
   $effect(() => {
     if (readOnly && !untrack(() => d.readOnly)) untrack(() => void d.flush())
     d.readOnly = readOnly

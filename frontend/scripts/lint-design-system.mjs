@@ -19,7 +19,8 @@ const messages = {
   shadow: 'Use an elevation token',
   layer: 'Use a named stacking layer',
   logical: 'Use a logical inline property',
-  select: 'Use Select',
+  select: 'Raw HTML <select> is banned; use custom $lib/ui/Select.svelte',
+  'accent-border': 'Decorative directional accent borders (>= 2px) are banned; use uniform neutral surfaces, badges, or 1px structural seams',
   control: 'Use a shared control from src/lib/ui',
   'android-control': 'Use a StudioUi or ui/ factory',
   segments: 'Use SegmentedControl',
@@ -41,6 +42,21 @@ function hasColor(prop, value) {
 }
 
 const physical = /^(?:(?:margin-|padding-|scroll-margin-|scroll-padding-)?(?:left|right)|border-(?:left|right)(?:-.+)?|border-(?:top|bottom)-(?:left|right)-radius)$/
+const directionalBorder = /^border-(?:left|right|top|bottom|inline-start|inline-end|block-start|block-end)(?:-width)?$/
+const proseBlockquote = /(?:^|[\s>+~:(])blockquote(?=$|[\s>+~:,).])/i
+function hasThickDirectionalBorder(prop, value, context) {
+  if (!directionalBorder.test(prop)) return false
+  if (proseBlockquote.test(context)) return false
+  const match = value.match(/(?:^|\s)(\d+(?:\.\d+)?)(px|r?em|pt)\b/i)
+  if (!match) return false
+  const size = Number(match[1])
+  const unit = match[2].toLowerCase()
+  if (!Number.isFinite(size)) return false
+  if (unit === 'px') return size >= 2
+  if (unit === 'pt') return size >= 1.5
+  if (unit === 'rem' || unit === 'em') return size >= 0.125
+  return false
+}
 const reset = /^(?:none|inherit|initial|unset|revert(?:-layer)?|0(?:px)?)$/i
 const roles = {
   type: /^(?:fs-[\w-]+|font-size-[\w-]+|ui-heading|writing-size)$/,
@@ -226,6 +242,7 @@ export function lintSource(file, source) {
       const sides = /^(margin|padding)$/.test(prop) ? postcss.list.space(value) : []
       if (physical.test(prop) || sides.length === 4 && sides[1] !== sides[3]
         || /^(?:text-align|float|clear)$/.test(prop) && /^(left|right)$/.test(value)) emit('logical')
+      if (hasThickDirectionalBorder(prop, value, context)) emit('accent-border')
       if (!reset.test(value) && value !== 'DYNAMIC') {
         if (prop === 'font-size' && !usesTokens('type', value)
           || prop === 'font' && /[\d.](?:px|r?em|pt|%)/.test(value.split('/')[0])) emit('type')
@@ -265,7 +282,7 @@ export function lintSource(file, source) {
         const tag = node.name
         const opening = source.slice(node.start, node.attributes.at(-1)?.end ?? node.start + tag.length + 1)
         const emit = rule => report(rule, node.start, opening, annotation)
-        if (tag === 'select' && file !== 'src/lib/ui/Select.svelte') emit('select')
+        if (tag === 'select') emit('select')
         if (file.startsWith('src/') && (
           !file.startsWith('src/lib/ui/') && ['button', 'input', 'textarea'].includes(tag)
           || tag === 'dialog' && file !== 'src/lib/components/Modal.svelte'

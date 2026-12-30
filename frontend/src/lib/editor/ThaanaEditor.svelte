@@ -10,7 +10,7 @@
   import { onWorkspaceChanged, workspace } from '../api/workspace'
   import { inspectMailMerge } from '../api/exports'
   import { applyMergeCompletion, detectMergeTrigger, extractDraftMergeFields, onMergeConfigChanged } from './mergeFields'
-  import { mediaKind, mediaMarkdown, readMediaBase64 } from '../media'
+  import { mediaKind, mediaMarkdown, readMediaBase64, VAULT_ASSET_DRAG } from '../media'
   import { settings } from '../stores/settings.svelte'
   import { editor as documentEditor, sameLayout, type DocEditMeta, type RestoreCaret } from '../stores/editor.svelte'
   import { readSelection, type TextSelection } from './selection'
@@ -1901,7 +1901,7 @@
 
   function dragOver(event: DragEvent) {
     const transfer = event.dataTransfer
-    if (transfer?.types.includes('Files')) {
+    if (transfer?.types.includes('Files') || transfer?.types.includes(VAULT_ASSET_DRAG)) {
       event.preventDefault()
       transfer.dropEffect = !disabled && !slipBusy && !composing && !importingMedia ? 'copy' : 'none'
     }
@@ -1911,8 +1911,8 @@
     const transfer = event.dataTransfer
     let files = Array.from(transfer?.files ?? [])
     const filtered = hooks.hasFilter('editor:drop')
-    // Dropped text goes to plugins only while one filters drops; otherwise the native drop keeps it.
-    let text = filtered ? transfer?.getData('text/plain') ?? '' : ''
+    // Vault assets carry a ready-to-insert Markdown reference. Leave other text to native drops.
+    let text = filtered || transfer?.types.includes(VAULT_ASSET_DRAG) ? transfer?.getData('text/plain') ?? '' : ''
     const uriList = filtered ? transfer?.getData('text/uri-list') ?? '' : ''
     if (!files.length && !text) return
     event.preventDefault()
@@ -3871,15 +3871,12 @@
   .format-bubble > :global(button:hover:not(:disabled)) { color: var(--ink); }
   .format-bubble > :global(.plugin-action) { inline-size: auto; padding-inline: 8px; font-size: var(--fs-13); }
 
-  /* Blocks are focusable so the keyboard can reach them. Focus shows as a rule
-     in the margin, never as a box drawn around the text. */
+  /* Keep keyboard focus visible on blocks in either writing direction. */
   .writing-preview { position: relative; }
   .writing-preview:is(:focus, :focus-visible) { outline: none; }
-  .writing-preview:focus-visible { border-radius: 0; background: linear-gradient(var(--accent), var(--accent)) no-repeat left / 2px 100%; }
-  .writing-body[dir='rtl'] .writing-preview:focus-visible { background-position: right; }
+  .writing-preview:focus-visible { border-radius: var(--r-paper); background: var(--accent-tint); }
   .writing-body :global(.writing-append:is(:focus, :focus-visible)) { outline: none; }
-  .writing-body :global(.writing-append:focus-visible) { background: linear-gradient(var(--accent), var(--accent)) no-repeat left top / 2px 1.6em; }
-  .writing-body[dir='rtl'] :global(.writing-append:focus-visible) { background-position: right top; }
+  .writing-body :global(.writing-append:focus-visible) { background: var(--accent-tint); }
 
   /* Keep the transparent button in the gutter so moving directly onto it
      reveals the same action as hovering the corresponding text. */
@@ -3930,13 +3927,11 @@
   .writing-preview[data-block='h4']:has(:global(h4:dir(rtl))) { --mark-line: 1.575em; }
   .writing-preview:first-child { --mark-gap: 0em; }
 
-  /* The text an open slip works on, joined to the slip by a rule in the margin. */
+  /* Keep the source and its inline editing controls visually grouped. */
   .writing-target { cursor: default; }
   @media screen {
-    /* Spacing belongs inside the rail. A margin here would break the join. */
-    .writing-target { padding-block-end: 6px; border-radius: 0; background: linear-gradient(var(--accent-solid), var(--accent-solid)) no-repeat left / 2px 100%; }
-    .writing-target:dir(rtl) { background-position: right; }
-    .writing-target + :global(section.inline-slip) { margin-block-start: 0; }
+    .writing-target { padding-block-end: 6px; border-radius: var(--r-control); background: var(--hover); }
+    .writing-target + :global(section.inline-slip) { margin-block-start: var(--ui-row-gap); }
   }
   .target-text { padding: 2px 8px; white-space: pre-wrap; overflow-wrap: anywhere; text-align: start; }
   .target-text mark {
@@ -3951,7 +3946,7 @@
   .change { padding-block: 2px; border-radius: var(--r-paper); cursor: pointer; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
   .change:hover { background: var(--hover); }
   .change:is(:focus, :focus-visible) { outline: none; }
-  .change:focus-visible { background-image: linear-gradient(var(--accent-solid), var(--accent-solid)); background-repeat: no-repeat; background-position: bottom; background-size: 100% 2px; }
+  .change:focus-visible { background: var(--selection); }
   .change :is(del, ins) {
     padding: 1px 2px;
     border-radius: var(--r-paper);

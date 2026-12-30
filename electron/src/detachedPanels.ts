@@ -20,6 +20,10 @@ export type DetachedBuiltinPanelId = (typeof DETACHED_PANEL_BUILTIN_IDS)[number]
 
 const BUILTIN_SET = new Set<string>(DETACHED_PANEL_BUILTIN_IDS);
 const PLUGIN_PANEL_RE = /^plugin:[a-z0-9_:-]{1,160}$/;
+export const FILE_PANEL_PREFIX = 'file:';
+const FILE_PANEL_RE = /^file:[A-Za-z0-9._:/-]{1,200}$/;
+export const DEFAULT_DETACHED_FILE_WIDTH = 820;
+export const DEFAULT_DETACHED_FILE_HEIGHT = 680;
 
 export const MIN_DETACHED_WIDTH = 320;
 export const MIN_DETACHED_HEIGHT = 360;
@@ -70,6 +74,16 @@ export interface DetachedScreenLike {
   getPrimaryDisplay: () => DetachedDisplayLike;
 }
 
+export function isValidFilePanelId(raw: unknown): raw is string {
+  if (typeof raw !== 'string') return false;
+  if (!FILE_PANEL_RE.test(raw)) return false;
+  const docId = raw.slice(FILE_PANEL_PREFIX.length);
+  if (!docId || docId.includes('..') || docId.startsWith('/') || docId.endsWith('/')) {
+    return false;
+  }
+  return true;
+}
+
 export function isValidDetachedPanelId(raw: unknown): raw is string {
   if (typeof raw !== 'string') {
     return false;
@@ -78,7 +92,7 @@ export function isValidDetachedPanelId(raw: unknown): raw is string {
   if (!trimmed || trimmed !== raw) {
     return false;
   }
-  return BUILTIN_SET.has(trimmed) || PLUGIN_PANEL_RE.test(trimmed);
+  return BUILTIN_SET.has(trimmed) || PLUGIN_PANEL_RE.test(trimmed) || isValidFilePanelId(trimmed);
 }
 
 export function normalizeDetachedPanelId(raw: unknown): string {
@@ -109,7 +123,9 @@ export function buildDetachedPanelTitle(panelId: string, requestedTitle?: unknow
   }
   const fallback = BUILTIN_SET.has(validId)
     ? PANEL_DEFAULT_TITLES[validId as DetachedBuiltinPanelId]
-    : validId.slice('plugin:'.length).replace(/[:_-]+/g, ' ').trim() || 'Panel';
+    : validId.startsWith(FILE_PANEL_PREFIX)
+      ? 'Document'
+      : validId.slice('plugin:'.length).replace(/[:_-]+/g, ' ').trim() || 'Panel';
   return `${fallback} — Edzet`;
 }
 
@@ -136,6 +152,12 @@ function defaultDetachedSize(panelId: string): { width: number; height: number }
     return PANEL_DEFAULT_SIZES[panelId as DetachedBuiltinPanelId] ?? {
       width: DEFAULT_DETACHED_WIDTH,
       height: DEFAULT_DETACHED_HEIGHT,
+    };
+  }
+  if (panelId.startsWith(FILE_PANEL_PREFIX)) {
+    return {
+      width: DEFAULT_DETACHED_FILE_WIDTH,
+      height: DEFAULT_DETACHED_FILE_HEIGHT,
     };
   }
   return { width: DEFAULT_DETACHED_WIDTH, height: DEFAULT_DETACHED_HEIGHT };

@@ -79,7 +79,8 @@
     min-inline-size: 0;
     margin: 4px 0 2px;
     padding-inline-start: 12px;
-    border-inline-start: 2px solid var(--line);
+    border-radius: var(--r-chip);
+    background: var(--hover);
     color: var(--muted);
     font-family: var(--writing-font);
     font-size: var(--fs-13);

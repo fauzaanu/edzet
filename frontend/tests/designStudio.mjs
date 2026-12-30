@@ -15,6 +15,7 @@ test('Design layers, effects, AI previews and native cutouts', async (t) => {
     cacheDir: resolve('node_modules/.vite-design'),
     logLevel: 'error',
     define: { __EDZET_VERSION__: '"test"' },
+    resolve: { alias: { '@lucide/svelte': resolve('src/lib/ui/icons/solarExports.ts') } },
     server: { host: '127.0.0.1', port: 0, hmr: false, fs: { allow: [resolve('..')] } },
     plugins: [
       svelte(),
@@ -62,6 +63,10 @@ test('Design layers, effects, AI previews and native cutouts', async (t) => {
     const button = (name) => page.getByRole('button', { name, exact: true })
     const field = (name) => page.getByLabel(name, { exact: true })
     const section = (name) => page.locator('summary').filter({ hasText: name }).first()
+    const chooseSelect = async (name, optionLabel) => {
+      await page.getByRole('combobox', { name }).click()
+      await page.locator('.ui-select-menu:popover-open').getByRole('option', { name: optionLabel, exact: true }).click()
+    }
     async function shot(state, focus) {
       if (focus) await section(focus).evaluate((el) => el.scrollIntoView({ block: 'start' }))
       await page.evaluate(() => document.fonts.ready)
@@ -134,10 +139,10 @@ test('Design layers, effects, AI previews and native cutouts', async (t) => {
     await section('Adjustments').click()
     await section('AI Edit').click()
     await button('Relight & Color Match').click()
-    await page.getByRole('combobox', { name: 'Resolution' }).selectOption({ label: '2K' })
+    await chooseSelect('Resolution', '2K')
     await shot('edit', 'AI Edit')
     await button('Generate Variations').click()
-    await page.getByRole('combobox', { name: 'Output' }).selectOption({ label: 'Replace Layer' })
+    await chooseSelect('Output', 'Replace Layer')
     await button('Generate preview').click()
     await button('Variant 2').click()
     await shot('variants', 'AI Edit')
@@ -161,12 +166,12 @@ test('Design layers, effects, AI previews and native cutouts', async (t) => {
     assert.equal(await button('Decompose into Layers').getAttribute('aria-pressed'), 'true')
     const model = page.getByRole('combobox', { name: 'Model', exact: true })
     assert.ok(await model.isDisabled())
-    assert.deepEqual(await model.locator('option').allTextContents(), ['Google: Nano Banana 3'])
-    assert.equal(await model.inputValue(), 'google/gemini-nano-banana-3')
+    assert.equal(await model.locator('.ui-select-value').textContent(), 'Google: Nano Banana 3')
+    assert.equal(await model.evaluate(el => el.value), 'google/gemini-nano-banana-3')
     const planes = field('Layers, back to front')
     const defaults = 'Clean Background\nForeground Subject'
     assert.equal(await planes.inputValue(), defaults)
-    await page.getByRole('combobox', { name: 'Resolution' }).selectOption({ label: '8K' })
+    await chooseSelect('Resolution', '8K')
     await shot('decompose')
     await planes.fill('Background\n1\n2\n3\n4')
     assert.ok(await button('Generate preview').isDisabled())

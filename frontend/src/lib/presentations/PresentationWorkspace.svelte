@@ -39,9 +39,13 @@
   import { builtInLayouts, isV2Archetype } from './layout'
   import { buildPrintLayout, type PrintMode } from './render'
 
-  let { document: doc, disabled = false, onsetup, onexported, onreview, mediaVersion = 0 }: {
+  let { document: doc, disabled = false, standalone = false, onsavebody, onflush, onsetup, onexported, onreview, mediaVersion = 0 }: {
     document: Document
     disabled?: boolean
+    /** When true, runs inside a docked/detached panel without mutating the main editor singleton. */
+    standalone?: boolean
+    onsavebody?: (body: string) => void
+    onflush?: () => Promise<boolean>
     /** Opens the conflict review for this presentation. */
     onreview?: () => void
     /** Changes when vault media changes so slide images reload. */
@@ -50,7 +54,10 @@
     onexported: (file: { path: string; filename: string }) => void
   } = $props()
 
-  const deckEditor = new DeckEditor(body => documentEditor.editDocument({ body }))
+  const deckEditor = new DeckEditor(body => {
+    if (standalone) onsavebody?.(body)
+    else documentEditor.editDocument({ body })
+  })
   // Load the stored deck, and reload it when the body changes from outside (AI, MCP, restore).
   $effect(() => {
     const id = doc.id, body = doc.body
@@ -58,12 +65,19 @@
   })
   const deck = $derived(deckEditor.deck)
   const aiRuns = $derived(presence.locking(doc.id))
-  const locked = $derived(disabled || documentEditor.inlinePaused || aiRuns.length > 0)
+  const locked = $derived(disabled || (!standalone && documentEditor.inlinePaused) || aiRuns.length > 0)
+
+  async function flushDeck(): Promise<boolean> {
+    canvas?.finish()
+    deckEditor.flush()
+    if (standalone) return onflush ? await onflush() : true
+    return await documentEditor.flush()
+  }
 
   // Every slide edit goes through the document editor's autosave; a flush
   // (before a chat turn, an export or a switch) also ends typing on the canvas
   // and flushes any debounced deck serialization synchronously.
-  onMount(() => documentEditor.attach(async () => {
+  onMount(() => standalone ? () => {} : documentEditor.attach(async () => {
     canvas?.finish()
     deckEditor.flush()
     return true
@@ -73,6 +87,7 @@
   // Plugins read and change the open deck through this bridge (api.slides).
   // It honours the same lock as the toolbar, so an AI run keeps the deck.
   onMount(() => {
+    if (standalone) return () => {}
     const base = deckEditor.bridge(() => locked)
     return editorBridge.attachSlides({
       ...base,
@@ -711,7 +726,7 @@
   let show = $state<{ view: ShowView; start: number } | null>(null)
   function present(view: ShowView, start: number) {
     if (!deck.slides.length) return
-    void documentEditor.flush()
+    void flushDeck()
     deckEditor.selected = null
     show = { view, start }
   }
@@ -735,8 +750,8 @@
     close()
     exporting = true
     try {
-      if (!await documentEditor.flush()) {
-        report(documentEditor.error || 'Resolve the save problem before exporting.', true)
+      if (!await flushDeck()) {
+        report((!standalone && documentEditor.error) || 'Resolve the save problem before exporting.', true)
         return
       }
       if (kind === 'pptx') {
@@ -881,6 +896,7 @@
   let slipElement = ''
 
   async function openSlip(initial?: string) {
+    if (standalone) return
     const el = deckEditor.element
     const slide = deckEditor.slide
     if (!el || !slide || deckEditor.master || el.type !== 'text' && el.type !== 'shape') {
@@ -1119,7 +1135,7 @@
     {@render formatBar()}
   {/if}
 
-  {#if documentEditor.conflict}
+  {#if !standalone && documentEditor.conflict}
     <div class="deck-notice deck-conflict" role="alert">
       <p dir="auto">This presentation changed outside this view. Live updates are paused until you review.</p>
       <Button onclick={() => onreview?.()} title="Compare your edits with the saved presentation">Review</Button>
@@ -1206,7 +1222,7 @@
             </div>
           {/if}
         </div>
-        {#if slip && documentEditor.draft}
+        {#if !standalone && slip && documentEditor.draft}
           <div class="slip-host">
             <InlineSlip documentId={doc.id} target={slip} body={documentEditor.draft.document.body} blocks={[]} allowMergeField={false}
               bind:review={slipReview} bind:busy={slipBusy} {onsetup}

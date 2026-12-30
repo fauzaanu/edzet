@@ -7,8 +7,7 @@ import "design/resources/assets/sliders.svg" as settings
 import "design/controls/ListRow.elyx" as rows
 
 metrics = tokens {
-  column: 288,
-  underline: 2
+  column: 288
 }
 
 @variants(
@@ -20,7 +19,7 @@ metrics = tokens {
   tabsPanelFocus
 )
 export tabs = frame {
-  doc: "Keep the active underline under its label. Wrap long labels and render only the current panel below.",
+  doc: "Use a rounded fill for the current tab. Wrap long labels and render only the current panel below.",
   meta: {
     android: "android/app/src/main/java/com/edzet/remote/ui/BottomSheetViews.kt",
     code: "frontend/src/lib/ui/Tabs.svelte"
@@ -47,11 +46,8 @@ export tabs = frame {
       width: 100%,
       min-height: rhythm.height.control,
       layout: {stack: {justify-content: .center, align-items: .center}},
-      border: {
-        color: colors.accent.accent,
-        width: metrics.underline,
-        sides: .bottom
-      },
+      fill: colors.accent.accentTint,
+      corner-radius: rhythm.spacing.base,
       children: label,
 
       label = text {
@@ -65,7 +61,7 @@ export tabs = frame {
     }
 
     blocks = frame : controls {
-      border[0].visible: .false,
+      fill[0].visible: .false,
 
       label {
         fill[0].color: colors.ink.muted,
@@ -74,7 +70,7 @@ export tabs = frame {
     }
 
     screens = frame : controls {
-      border[0].visible: .false,
+      fill[0].visible: .false,
 
       label {
         fill[0].color: colors.ink.muted,
@@ -112,7 +108,7 @@ export tabsSelected = frame : tabs {
         fill[0].color: colors.ink.muted
       }
 
-      border[0].visible: .false
+      fill[0].visible: .false
     }
 
     blocks {
@@ -120,7 +116,7 @@ export tabsSelected = frame : tabs {
         fill[0].color: colors.accent.accent
       }
 
-      border[0].visible: .true
+      fill[0].visible: .true
     }
   }
 
@@ -143,7 +139,8 @@ export tabsHover = frame : tabs {
 
   list {
     blocks {
-      fill[0].color: colors.lines.hover
+      fill[0].color: colors.lines.hover,
+      fill[0].visible: .true
     }
   }
 }
@@ -154,7 +151,8 @@ export tabsPressed = frame : tabs {
 
   list {
     blocks {
-      fill[0].color: colors.lines.pressed
+      fill[0].color: colors.lines.pressed,
+      fill[0].visible: .true
     }
   }
 }
@@ -165,9 +163,7 @@ export tabsFocus = frame : tabs {
 
   list {
     controls {
-      label {
-        underline: .single
-      }
+      border[0].color: colors.accent.accent
     }
   }
 }

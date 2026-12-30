@@ -1128,7 +1128,7 @@
     white-space: nowrap;
   }
 
-  .toolbar-stack :global(.swatch-btn:hover) {
+  .toolbar-stack :global(.swatch-btn:hover:enabled) {
     background: var(--hover);
   }
 
@@ -1268,7 +1268,7 @@
     white-space: nowrap;
   }
 
-  .image-picker-popover :global(.img-upload-btn:hover) {
+  .image-picker-popover :global(.img-upload-btn:hover:enabled) {
     background: var(--hover);
   }
 
@@ -1305,7 +1305,7 @@
     text-align: start;
   }
 
-  .image-picker-popover :global(.img-thumb-btn:hover) {
+  .image-picker-popover :global(.img-thumb-btn:hover:enabled) {
     border-color: var(--accent-solid);
     background: var(--hover);
   }
@@ -1393,7 +1393,7 @@
     white-space: normal;
   }
 
-  .af-list :global(.af-option:hover) {
+  .af-list :global(.af-option:hover:enabled) {
     background: var(--hover);
   }
 
@@ -1407,7 +1407,7 @@
     background: var(--surface);
   }
 
-  .af-list :global(.af-option.af-primary:hover),
+  .af-list :global(.af-option.af-primary:hover:enabled),
   .af-list :global(.af-option.af-primary:focus-visible) {
     background: var(--selection);
   }

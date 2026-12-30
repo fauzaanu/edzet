@@ -116,7 +116,13 @@ const scene = {
 }
 const trail = {
   meta: { activeNode: 'n1', zoom: 1, appearance: 'system', viewport: 'responsive' },
-  nodes: [{ id: 'n1', parentId: '', active: true, title: 'Reading a lagoon', url: 'https://survey.example/lagoon' }],
+  nodes: [
+    { id: 'n1', parentId: '', active: true, title: 'Reading a lagoon', url: 'https://survey.example/lagoon' },
+    { id: 'n2', parentId: 'n1', active: false, title: 'Tides and currents', url: 'https://survey.example/tides' },
+    { id: 'n3', parentId: 'n1', active: false, title: 'Mapping seagrass', url: 'https://survey.example/seagrass' },
+    { id: 'n4', parentId: '', active: false, title: 'Reef monitoring', url: 'https://atlas.example/reef' },
+    { id: 'n5', parentId: '', active: false, title: 'ކަނޑުފަޅު', url: 'https://atlas.example/lagoon' },
+  ],
   annotations: [
     {
       id: 'c1',
@@ -173,6 +179,10 @@ const usage = [
 const fixture = {
   projectId: 'lagoon',
   projectName: 'Lagoon survey',
+  assets: ['lagoon.svg', 'shore.svg'].map(name => ({
+    name, path: 'assets/' + name, kind: 'image', ext: '.svg', sizeBytes: 1024,
+    mediaUrl: '/edzet-media/assets/' + name, modTime: '1',
+  })),
   files,
   browserId: 'trail',
   trail,
@@ -186,6 +196,7 @@ test('Docked rails, panel geometry and browser presets in Light and Dark', async
     cacheDir: resolve(root, 'node_modules/.vite-workspace-polish'),
     logLevel: 'error',
     define: { __EDZET_VERSION__: '"test"' },
+    resolve: { alias: { '@lucide/svelte': resolve(root, 'src/lib/ui/icons/solarExports.ts') } },
     server: { host: '127.0.0.1', port: 0, hmr: false },
     plugins: [
       svelte(),
@@ -207,6 +218,7 @@ test('Docked rails, panel geometry and browser presets in Light and Dark', async
   for (const theme of ['light', 'dark']) {
     const page = await browser.newPage({
       viewport: { width: 1580, height: 900 },
+      deviceScaleFactor: output ? 2 : 1,
       reducedMotion: 'reduce',
       colorScheme: theme,
     })
@@ -216,6 +228,10 @@ test('Docked rails, panel geometry and browser presets in Light and Dark', async
     await page.route('**/*', (route) =>
       route.request().url().startsWith(origin + '/') ? route.continue() : route.abort(),
     )
+    await page.route('**/edzet-media/assets/*.svg*', route => route.fulfill({
+      contentType: 'image/svg+xml',
+      body: '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="60"><rect width="120" height="60"/></svg>',
+    }))
     await page.addInitScript(
       (value) => {
         window.fixture = value
@@ -267,18 +283,18 @@ test('Docked rails, panel geometry and browser presets in Light and Dark', async
     const rail = '.masthead .masthead-group > button'
     const expand = () => click('.masthead .rail-toggle')
     const header =
-      '.rail-header:visible,.dock-header:visible,.document-header:visible,.tool-header:visible,.browser-toolbar-wrap:visible,.ann-top:visible,.chat-header:visible'
+      '.rail-header:visible,.dock-header:visible,.document-header:visible,.tool-header:visible,.browser-toolbar-wrap:not(.compact):visible,.pages-header:visible,.ann-top:visible,.chat-header:visible'
     async function shot(name, selector, hover = false) {
       if (!hover) await page.mouse.move(0, 0)
       await page.evaluate(() => document.fonts.ready)
       await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))))
       for (const [, y, , height] of await boxes(header)) {
         assert.equal(height, 44, name)
-        if (!name.startsWith('stack')) assert.equal(y, 0, name)
+        if (!name.startsWith('stack') && !name.startsWith('side')) assert.equal(y, 0, name)
       }
       const over = await page
         .locator(
-          '.context-tools,.canvas-options,.opt-row,.usage-panel-root,.controls-panel,.ann-panel,.ann-top,.emulation-bar,.ann-header,.browser-toolbar,.opt-chip,.ui-row',
+          '.context-tools,.canvas-options,.opt-row,.usage-panel-root,.controls-panel,.ann-panel,.ann-top,.pages-header,.pages,.emulation-bar,.ann-header,.browser-toolbar,.opt-chip,.ui-row',
         )
         .evaluateAll((els) => els.filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.className))
       assert.deepEqual(over, [], name + ' overflow')
@@ -300,6 +316,42 @@ test('Docked rails, panel geometry and browser presets in Light and Dark', async
     const controls = '[data-controls-panel]'
     await el('.app[data-theme="' + theme + '"]').waitFor()
     await checkRail('document', 40)
+    await page.evaluate(() => {
+      studio.cards = [...studio.cards, ...['Reef atlas', 'Field journal'].map((name, i) => ({
+        path: '/demo/' + name, active: false, missing: false, projectId: 'archive' + i, name, documents: 12 + i,
+      }))]
+    })
+    const add = page.locator('.project-head .card-new')
+    await page.mouse.move(0, 0)
+    assert.equal(await add.count(), 3)
+    for (const button of await add.all()) {
+      assert.equal(await button.evaluate(el => {
+        const r = el.getBoundingClientRect()
+        return el.checkVisibility({ checkOpacity: true }) && el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))
+      }), true)
+    }
+    await shot('projects', '[data-dock="files"]')
+    await click('.folder-tab:nth-child(2)')
+    await page.waitForFunction(() => document.querySelector('.asset-thumb img')?.naturalWidth > 0)
+    const grid = await boxes('.asset-card')
+    assert.equal(grid.length, 2)
+    assert.equal(grid[0][1], grid[1][1])
+    assert.equal(await el('.asset-thumb img').evaluate(img => getComputedStyle(img).objectFit), 'contain')
+    const metadata = () => el('.asset-meta').evaluate(el => getComputedStyle(el).opacity)
+    assert.equal(await metadata(), '0')
+    await stable('.asset-card', () => el('.asset-preview').hover())
+    assert.equal(await metadata(), '1')
+    await shot('asset-hover', '[data-dock="files"]', true)
+    await click('.folder-tab:first-child')
+    await stable('.project-head, .project-title, .project-actions button', () => add.nth(1).hover())
+    await shot('project-hover', '[data-dock="files"]', true)
+    await page.mouse.move(0, 0)
+    await stable('.project-head, .project-title, .project-actions button', () => add.nth(1).focus())
+    await page.keyboard.press('Enter')
+    await el('.ft-menu').waitFor()
+    await shot('project-add')
+    await page.keyboard.press('Escape')
+    await el('.ft-menu').waitFor({ state: 'hidden' })
     await stable(rail, () => click('#controls-toggle'))
     await stable(controls + ' button, ' + rail, () => click('#usage-toggle'))
     await el('.provider-item').waitFor()
@@ -342,12 +394,40 @@ test('Docked rails, panel geometry and browser presets in Light and Dark', async
     await click('#controls-toggle')
     await page.evaluate(() => layout.toggleChat())
     await el('.chat-header:visible').waitFor()
-    await shot('chat', '.chat-header')
+    async function checkHalo(selector) {
+      const [halo, bar] = await el(selector).evaluate(node => [
+        getComputedStyle(node, '::before').backgroundImage, getComputedStyle(node, '::after').content,
+      ])
+      assert.match(halo, /radial-gradient/)
+      assert.equal(bar, 'none')
+    }
+    await checkHalo('#chat-toggle')
+    await shot('chat', '.right-rail')
     await page.evaluate(() => layout.toggleChat())
-    await page.evaluate(() => studio.selectDocument('board'))
+    await page.evaluate(async () => {
+      const url = fixture.trail.nodes[0].url
+      fixture.boards.board.scene.objects.push({
+        id: 'web', type: 'card', cardKind: 'url', url, title: 'Lagoon', x: 80, y: 596, width: 320, height: 180,
+        target: { snapshotAsset: 'assets/lagoon.svg' },
+      })
+      fixture.previews = { web: {
+        status: 'ok', cardKind: 'url', title: 'Lagoon',
+        url: { url, host: 'survey.example', snapshotUrl: '/edzet-media/assets/lagoon.svg' },
+      } }
+      await studio.selectDocument('board')
+      browserStore.tabs = [{ id: 'atlas', documentId: 'trail', title: 'Lagoon', url, zoomFactor: 1 }]
+    })
     await click('[data-tool="canvas-options"]')
     await el('.canvas-surface').waitFor()
     await checkRail('canvas', 40)
+    await el('.snapshot-action').waitFor()
+    await stable('.web-card-actions button', () => el('.snapshot-action').hover())
+    await el('.ui-tooltip').waitFor()
+    assert.ok(await el('.snapshot-action').evaluate(button => {
+      const { color, backgroundColor } = getComputedStyle(button)
+      return button.matches(':hover') && backgroundColor.startsWith('rgb(') && color !== backgroundColor
+    }))
+    await page.mouse.move(0, 0)
     await setHeight(478)
     const scrollRail = async (position) =>
       el('.context-tools').evaluate((node, position) => {
@@ -359,6 +439,8 @@ test('Docked rails, panel geometry and browser presets in Light and Dark', async
     await expand()
     await scrollRail('start')
     await checkRail('canvas', 164)
+    assert.ok(await el('[data-tool="canvas-options"]').evaluate(button =>
+      parseFloat(getComputedStyle(button, '::before').width) >= button.clientWidth))
     await stable('#controls-toggle', () => scrollRail('end'))
     await shot('short-expanded', '.masthead')
     await setHeight(900)
@@ -406,6 +488,10 @@ test('Docked rails, panel geometry and browser presets in Light and Dark', async
     await stable(options + ' button', () => click('[aria-label="Font family"] button:nth-child(2)'))
     await el('#workspace-tool .dock-content').evaluate((e) => (e.scrollTop = e.scrollHeight))
     await shot('selection', '[data-dock="canvas-options"]')
+    await click('.folder-tab:nth-child(2)')
+    await el('.asset-preview').dragTo(el('.canvas-surface'), { targetPosition: { x: 550, y: 220 } })
+    await el('.media-img-body img').waitFor()
+    await click('.folder-tab:first-child')
     await page.evaluate(async () => {
       layout.selectTool(null)
       await studio.selectDocument('trail')
@@ -441,22 +527,10 @@ test('Docked rails, panel geometry and browser presets in Light and Dark', async
     await shot('pin-notes', '.ann-top')
     await stable(browserGeometry, () => page.evaluate(() => (browserStore.pinModeActive = false)))
     await shot('desktop', '.masthead')
-    for (const [preset, width] of [
-      ['tablet', 768],
-      ['mobile', 390],
-    ]) {
-      await stable(browserGeometry, () => click('[data-browser-viewport="' + preset + '"]'))
-      const surface = el('.native-placeholder')
-      const b = await surface.boundingBox(),
-        stage = await el('.emulation-stage').boundingBox()
-      assert.equal(b.width, width)
-      assert.ok(Number.isInteger(b.x))
-      assert.ok(Math.abs((b.x - stage.x) * 2 + width - stage.width) <= 1)
-      assert.equal(await el('[data-browser-viewport="' + preset + '"]').getAttribute('aria-pressed'), 'true')
-      assert.equal(await page.locator('.browser-viewport.emulated .bubble-layer').count(), 0)
+    async function showGuide() {
       // Substitute a local page at the native anchor, as the Electron subview is absent in Chromium.
-      if (output)
-        await surface.evaluate((node, theme) => {
+      if (!output) return
+      await el('.native-placeholder').evaluate((node, theme) => {
           const frame = document.createElement('iframe')
           frame.title = 'Local field guide'
           frame.style.cssText = 'display:block;border:0;width:100%;height:100%'
@@ -483,8 +557,73 @@ test('Docked rails, panel geometry and browser presets in Light and Dark', async
       <figcaption>Fig. 1 &nbsp; / &nbsp; Reef, lagoon and sand bank</figcaption>
       <h2>Along the waterline</h2><p>The darkest patches are often seagrass. Follow the edge of the meadow. Where it breaks into smaller patches, look for a change in depth.</p>
       <footer>Next chapter &nbsp; → &nbsp; Tides and currents</footer></main>`
+          const loaded = new Promise(resolve => frame.onload = () => resolve())
           node.replaceChildren(frame)
+          return loaded
         }, theme)
+    }
+    const pagesButton = '[data-browser-tool="pages"]'
+    async function checkPages() {
+      await el('.pages-header').waitFor()
+      assert.equal(await el(pagesButton).getAttribute('aria-pressed'), 'true')
+      assert.equal(await page.locator('.browser-viewport [data-browser-trail-panel],.bubble-layer').count(), 0)
+      if (await page.locator('.masthead.docked').count()) await checkHalo(pagesButton)
+      // Match the measured anchor and its neighbours in the same frame as the bounds push.
+      await page.waitForFunction(() => {
+        const b = browserStore.lastBounds
+        const r = document.querySelector('.native-placeholder')?.getBoundingClientRect()
+        if (!b || !r || !b.width || !b.height) return false
+        return ['x', 'y', 'width', 'height'].every(key => Math.abs(b[key] - r[key]) < 1) &&
+          [...document.querySelectorAll('.browser-sidebar,.ann-panel')].every(panel => {
+            const { left, right, top, bottom } = panel.getBoundingClientRect()
+            return right <= b.x || left >= b.x + b.width || bottom <= b.y || top >= b.y + b.height
+          })
+      })
+    }
+    await click(pagesButton)
+    await checkPages()
+    await assertRowSpacing(page.locator('[data-trail-node]'), 'Trail pages')
+    await shot('trail-hover', '.browser-sidebar', true)
+    await assertRowSpacing(page.locator('.ann-card'), 'Page notes')
+    await click('.pages-header [aria-label="Browser tools"]')
+    for (const label of ['Pin a note', 'Ad blocker', 'Dock to side pane', 'Zoom, appearance, and viewport'])
+      await el('.browser-sidebar [title*="' + label + '"]').waitFor()
+    await shot('page-tools', '.browser-sidebar')
+    await click('.pages-header [aria-label="Browser tools"]')
+    await showGuide()
+    await shot('polish-wave-c')
+    await expand()
+    await checkPages()
+    await shot('desktop-collapsed', '.masthead')
+    await page.setViewportSize({ width: 1840, height: 900 })
+    await page.evaluate(() => {
+      layout.dock('usage', 'right')
+      layout.open('usage')
+    })
+    await el('.provider-item').waitFor()
+    await checkHalo('.right-rail .rail-button.active')
+    await checkPages()
+    await shot('both-rails')
+    await page.evaluate(() => layout.close('usage'))
+    await expand()
+    await click('[aria-label="Close pages panel"]')
+    assert.equal(await el(pagesButton).getAttribute('aria-pressed'), 'false')
+    await click(pagesButton)
+    await page.setViewportSize({ width: 1840, height: 900 })
+    for (const [preset, width] of [
+      ['tablet', 768],
+      ['mobile', 390],
+    ]) {
+      await stable(browserGeometry, () => click('[data-browser-viewport="' + preset + '"]'))
+      const surface = el('.native-placeholder')
+      const b = await surface.boundingBox(),
+        stage = await el('.emulation-stage').boundingBox()
+      assert.equal(b.width, width)
+      assert.ok(Number.isInteger(b.x))
+      assert.ok(Math.abs((b.x - stage.x) * 2 + width - stage.width) <= 1)
+      assert.equal(await el('[data-browser-viewport="' + preset + '"]').getAttribute('aria-pressed'), 'true')
+      await checkPages()
+      await showGuide()
       await shot(preset === 'mobile' ? 'browser' : 'tablet')
       await expand()
       await checkRail('browser', 40)
@@ -498,6 +637,49 @@ test('Docked rails, panel geometry and browser presets in Light and Dark', async
     await shot('trail-narrow', '.ann-panel')
     await stable(browserGeometry, () => click('.emulation-reset'))
     assert.equal(await page.locator('.emulation-stage').count(), 0)
+    await page.evaluate(() => {
+      browserStore.activeFile = {
+        ...browserStore.activeFile,
+        annotations: [...fixture.trail.annotations, {
+          id: 'c4', node: 'n1', color: 'rose', unanchored: true, body: 'Check the tide table for this transect.',
+        }],
+      }
+    })
+    await el('.ann-card.unanchored').waitFor()
+    assert.equal(await page.locator('.ann-card').evaluateAll(cards => cards.every(card => {
+      const style = getComputedStyle(card)
+      const dot = getComputedStyle(card.querySelector('.ann-meta'), '::before')
+      return style.borderWidth === '1px' && style.borderColor === style.borderTopColor &&
+        dot.width === '7px' && dot.height === '7px' && parseFloat(dot.borderRadius) >= 3.5
+    })), true)
+    await shot('unanchored', '.ann-panel')
+    await page.setViewportSize({ width: 796, height: 900 })
+    await el(pagesButton + '[aria-pressed="false"]').waitFor()
+    await click(pagesButton)
+    await el('.browser-workspace.stacked').waitFor()
+    await checkPages()
+    await showGuide()
+    await shot('stack-browser', '.browser-workspace')
+    await page.setViewportSize({ width: 1580, height: 900 })
+    await el('.browser-workspace:not(.stacked) .browser-sidebar').waitFor()
+    await checkPages()
+    await click('.pages-header [aria-label="Browser tools"]')
+    await click('[title="Dock to side pane"]')
+    await el('.browser-side-pane').waitFor()
+    assert.equal(await el(pagesButton).getAttribute('aria-pressed'), 'false')
+    await click(pagesButton)
+    await checkPages()
+    await showGuide()
+    await shot('side', '.browser-side-pane')
+    await page.evaluate(() => browserStore.setSidePaneWidth(360))
+    await el('.browser-side-pane .browser-stage.stacked').waitFor()
+    await checkPages()
+    await showGuide()
+    await shot('side-stacked', '.browser-side-pane')
+    await click('.pages-header .new-tab')
+    await el('[aria-current="page"] .trail-title:text-is("New Tab")').waitFor()
+    await click('[aria-label="Close pages panel"]')
+    assert.equal(await el(pagesButton).getAttribute('aria-pressed'), 'false')
     assert.deepEqual(errors, [])
     await page.close()
   }

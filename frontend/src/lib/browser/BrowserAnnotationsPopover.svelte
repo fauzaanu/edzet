@@ -169,9 +169,12 @@
             {@const quote = quotePreview(ann)}
             {@const pageTitle = nodeTitles.get(ann.node)}
             <li class="ann-card unanchored" style:--note-color={colorCss(ann.color)}>
-              {#if scope === 'trail' && pageTitle}
-                <div class="ann-page" dir="auto">{pageTitle}</div>
-              {/if}
+              <div class="ann-meta">
+                <span class="ann-kind">Unanchored</span>
+                {#if scope === 'trail' && pageTitle}
+                  <bdi class="ann-page-inline" dir="auto">{pageTitle}</bdi>
+                {/if}
+              </div>
               {#if quote}
                 <blockquote class="ann-quote" dir="auto" data-selectable>{quote}</blockquote>
               {/if}
@@ -463,7 +466,7 @@
     padding: 0;
     display: flex;
     flex-direction: column;
-    gap: max(6px, var(--ui-row-gap));
+    gap: var(--ui-row-gap);
   }
 
   .ann-card {
@@ -474,13 +477,7 @@
     padding: 8px 9px;
     border-radius: var(--r-control);
     border: 1px solid var(--line);
-    border-inline-start: 3px solid var(--note-color, var(--warning));
     background: var(--paper);
-  }
-
-  .ann-card.unanchored {
-    background: color-mix(in srgb, var(--warning-tint) 35%, var(--paper));
-    border-color: color-mix(in srgb, var(--warning) 28%, var(--line));
   }
 
   .ann-card-row {
@@ -519,8 +516,13 @@
     min-inline-size: 0;
     gap: 6px;
   }
-  .ann-meta:empty {
-    display: none;
+  .ann-meta::before {
+    content: '';
+    flex: none;
+    inline-size: 7px;
+    block-size: 7px;
+    border-radius: var(--r-full);
+    background: var(--note-color);
   }
 
   .ann-kind {
@@ -535,7 +537,6 @@
     font-weight: 500;
   }
 
-  .ann-page,
   .ann-page-inline {
     min-inline-size: 0;
     max-inline-size: 100%;

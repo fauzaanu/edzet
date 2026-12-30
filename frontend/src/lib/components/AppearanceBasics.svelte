@@ -1,6 +1,7 @@
 <script lang="ts">
-  import { IconButton, Input, SegmentedControl } from '../ui'
-  import { Minus, Plus } from '@lucide/svelte'
+  import { IconButton, Input, SegmentedControl, Select } from '../ui'
+  import { Minus, Monitor, Moon, PanelLeft, PanelRight, Plus, Sun } from '@lucide/svelte'
+  import { appearance, ICON_VARIANTS, type IconVariant } from '../appearance/index.svelte'
   import { layout } from '../stores/layout.svelte'
   import { settings } from '../stores/settings.svelte'
   import { t } from '../i18n.svelte'
@@ -10,14 +11,15 @@
   let { writing = false, target = '' }: { writing?: boolean; target?: string } = $props()
   const prefix = $props.id()
   const busy = $derived(settings.saving)
+  const themeIcons = { light: Sun, dark: Moon, system: Monitor }
   const themes = ['light', 'dark', 'system'] as const
   const projectColors = [
     ['activeProjectColor', 'Active project card'],
     ['inactiveProjectColor', 'Inactive project cards'],
   ] as const
   const sides = [
-    { id: 'left', label: 'Left' },
-    { id: 'right', label: 'Right' },
+    { id: 'left', label: 'Left', icon: PanelLeft },
+    { id: 'right', label: 'Right', icon: PanelRight },
   ] as const
 
   function placeFiles(side: 'left' | 'right') {
@@ -87,8 +89,13 @@
     <div class="setting-row" data-preference="theme" class:focused={target === 'theme'}>
       <span class="setting-label">{t('theme')}</span>
       <SegmentedControl label={t('theme')} value={settings.appearance.theme} disabled={busy}
-        options={themes.map(id => ({ id, label: t(id) }))}
+        options={themes.map(id => ({ id, label: t(id), icon: themeIcons[id] }))}
         onchange={theme => { if (!busy && settings.appearance.theme !== theme) void settings.save({ theme }) }} />
+    </div>
+    <div class="setting-row" data-preference="iconVariant" class:focused={target === 'iconVariant'}>
+      <span class="setting-label">Icon style</span>
+      <Select label="Icon style" value={appearance.iconVariant} options={ICON_VARIANTS}
+        onchange={event => appearance.setIconVariant(event.currentTarget.value as IconVariant)} />
     </div>
     <div class="setting-row">
       <span class="setting-label">File browser position</span>
@@ -143,7 +150,7 @@
   }
   .setting-row.focused { background: var(--selection); }
   .setting-row + .setting-row { border-block-start: 1px solid var(--line); }
-  .setting-row > :global(.font-picker) { inline-size: 100%; }
+  .setting-row > :global(.font-picker), .setting-row > :global(.ui-select) { inline-size: 100%; }
   .setting-label { color: var(--ink); font-size: var(--fs-13); font-weight: 500; }
   .setting-row :global(.ui-choices) {
     display: grid;
@@ -154,28 +161,6 @@
     box-shadow: var(--ui-switch-shadow);
   }
   .setting-row :global(.ui-choices > button) { min-block-size: var(--h-compact); gap: 5px; padding-inline: 2px; }
-  /* SegmentedControl renders text labels. Keep the decorative glyphs out of the radio names. */
-  .setting-row :global([data-value="light"]) {
-    --glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='1.75' stroke-linecap='round'%3E%3Ccircle cx='12' cy='12' r='4'/%3E%3Cpath d='M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5'/%3E%3C/svg%3E");
-  }
-  .setting-row :global([data-value="dark"]) {
-    --glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='1.75' stroke-linejoin='round'%3E%3Cpath d='M21 13A9 9 0 1 1 11 3a7 7 0 0 0 10 10Z'/%3E%3C/svg%3E");
-  }
-  .setting-row :global([data-value="system"]) {
-    --glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='1.75' stroke-linecap='round'%3E%3Crect x='2' y='3' width='20' height='14' rx='2'/%3E%3Cpath d='M12 17v4m-4 0h8'/%3E%3C/svg%3E");
-  }
-  .setting-row :global(:is([data-value="left"], [data-value="right"])) {
-    --glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='1.75'%3E%3Crect x='3' y='3' width='18' height='18' rx='2'/%3E%3Cpath d='M9 3v18'/%3E%3C/svg%3E");
-  }
-  .setting-row :global(.ui-choices > button:not([data-value="full"], [data-value="comfortable"])::before) {
-    content: '';
-    flex: none;
-    inline-size: 14px;
-    block-size: 14px;
-    background: currentColor;
-    mask: var(--glyph) center / contain no-repeat;
-  }
-  .setting-row :global([data-value="right"]::before) { transform: scaleX(-1); }
   .stepper {
     display: grid;
     grid-template-columns: 32px minmax(0, 1fr) 32px;

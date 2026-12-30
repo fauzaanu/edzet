@@ -74,6 +74,6 @@ export darkControls = tokens : colors.controls {
   controlWhite: .white,
   shade: .black,
   railActiveBg: rgb(0%, 87.8431%, 35.2941%, 32%),
-  railActiveInk: rgb(93.7255%, 94.5098%, 96.0784%),
+  railActiveInk: rgb(68.6275%, 100%, 81.1765%),
   railActiveHover: rgb(0%, 87.8431%, 35.2941%, 45%)
 }

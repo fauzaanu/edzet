@@ -1,12 +1,15 @@
 import { appearance } from '../appearance/index.svelte'
-import { builtinDockWidthControl, builtinDockWidthId, minPanelWidth, minToolWidth, maxPanelWidth, pluginWidthControl, pluginWidthId } from '../appearance/layout'
+import { builtinDockWidthControl, builtinDockWidthId, fileWidthControl, fileWidthId, minPanelWidth, minToolWidth, maxPanelWidth, pluginWidthControl, pluginWidthId } from '../appearance/layout'
 export { minPanelWidth, minToolWidth, maxPanelWidth }
 
 export const panelIds = ['files', 'outline', 'dictionary', 'citations', 'usage', 'controls'] as const
 export type BuiltinPanelId = typeof panelIds[number]
 /** Plugin panels dock beside the built-in ones under a `plugin:` id. */
 export type PluginPanelId = `plugin:${string}`
-export type PanelId = BuiltinPanelId | PluginPanelId
+/** Any vault file (Document, Canvas, Spreadsheet, Presentation, Design) can dock under a `file:` id. */
+export const FILE_PANEL_PREFIX = 'file:'
+export type FilePanelId = `file:${string}`
+export type PanelId = BuiltinPanelId | PluginPanelId | FilePanelId
 // Tools share a transient slot when on the left, or dock individually in top/bottom/right/detached hosts.
 export type WorkspaceTool = 'history' | 'export' | 'appearance' | 'canvas-options' | 'plugin-menu'
 export const workspaceTools = ['history', 'export', 'appearance', 'canvas-options', 'plugin-menu'] as const
@@ -26,13 +29,14 @@ export const detachableBuiltinIds = [
   'browser',
 ] as const
 export type DetachableBuiltinPanelId = typeof detachableBuiltinIds[number]
-export type DetachablePanelId = DetachableBuiltinPanelId | PluginPanelId
+export type DetachablePanelId = DetachableBuiltinPanelId | PluginPanelId | FilePanelId
 export type EdgeHostPanelId = DetachablePanelId
 export type DockSide = 'left' | 'right'
 export type HorizontalHostZone = 'bottom' | 'top'
 export type HostZone = DockSide | HorizontalHostZone
+export type FilePanelTarget = HostZone | 'detached'
 export type LeftExtraId = 'chat' | 'browser'
-export type LeftSlotId = PanelId | 'tools'
+export type LeftSlotId = PanelId | 'tools' | 'browser'
 export type CenterSplitOrientation = 'horizontal' | 'vertical'
 export type StackPosition = 'top' | 'bottom'
 export type Dock = Readonly<{ id: PanelId; side: DockSide; width: number; visible: boolean }>
@@ -40,6 +44,7 @@ export type LeftStackGroup = Readonly<{ items: readonly LeftSlotId[]; ratios: re
 export type LeftSlot =
   | { kind: 'panel'; panel: Dock }
   | { kind: 'tool'; tool: WorkspaceTool }
+  | { kind: 'browser' }
 export type LeftColumn = Readonly<{
   key: string
   primaryId: PanelId | 'tools'
@@ -89,6 +94,27 @@ function savedComfortable() {
 
 export const isPluginPanel = (id: unknown): id is PluginPanelId => typeof id === 'string' && /^plugin:[a-z0-9_:-]{1,160}$/.test(id)
 
+const FILE_PANEL_RE = /^file:[A-Za-z0-9._:/-]{1,200}$/
+const MAX_PERSISTED_FILE_PANELS = 12
+
+export function isFilePanelId(id: unknown): id is FilePanelId {
+  if (typeof id !== 'string' || !FILE_PANEL_RE.test(id)) return false
+  const docId = id.slice(FILE_PANEL_PREFIX.length)
+  return Boolean(docId) && !docId.includes('..') && !docId.startsWith('/') && !docId.endsWith('/')
+}
+
+export function filePanelId(docId: string): FilePanelId {
+  const id = `${FILE_PANEL_PREFIX}${docId}`
+  if (!isFilePanelId(id)) {
+    throw new Error(`Invalid file panel document ID: ${String(docId ?? '')}`)
+  }
+  return id
+}
+
+export function filePanelDocId(id: string): string {
+  return isFilePanelId(id) ? id.slice(FILE_PANEL_PREFIX.length) : ''
+}
+
 export function isWorkspaceTool(id: unknown): id is WorkspaceTool {
   return id === 'history' || id === 'export' || id === 'appearance' || id === 'canvas-options' || id === 'plugin-menu'
 }
@@ -98,7 +124,7 @@ export function isBuiltinPanel(id: unknown): id is BuiltinPanelId {
 }
 
 export function isPanelId(id: unknown): id is PanelId {
-  return isBuiltinPanel(id) || isPluginPanel(id)
+  return isBuiltinPanel(id) || isPluginPanel(id) || isFilePanelId(id)
 }
 
 export function isDetachablePanelId(id: unknown): id is DetachablePanelId {
@@ -112,7 +138,7 @@ function isLeftExtraId(id: unknown): id is LeftExtraId {
 }
 
 function isLeftSlotId(id: unknown): id is LeftSlotId {
-  return id === 'tools' || isPanelId(id)
+  return id === 'tools' || id === 'browser' || isPanelId(id)
 }
 
 export function clampEdgeHostHeight(
@@ -128,6 +154,7 @@ export function clampEdgeHostHeight(
 
 function widthId(id: PanelId | 'tools') {
   if (isPluginPanel(id)) return pluginWidthId(id)
+  if (isFilePanelId(id)) return fileWidthId(id)
   if (id === 'outline' || id === 'dictionary' || id === 'citations' || id === 'usage' || id === 'controls') return builtinDockWidthId(id)
   return id + '-width'
 }
@@ -256,20 +283,25 @@ export function parseStoredLayout(raw: string | null): ParsedLayout {
     }
 
     const panels: Dock[] = []
+    const fileDocks = new Map<FilePanelId, Dock>()
     for (const item of stored.active) {
       const builtin = isBuiltinPanel(item?.id)
-      if (!builtin && !isPluginPanel(item?.id)) continue
+      const plugin = !builtin && isPluginPanel(item?.id)
+      const file = !builtin && !plugin && isFilePanelId(item?.id)
+      if (!builtin && !plugin && !file) continue
       if ((item.side !== 'left' && item.side !== 'right') || typeof item.visible !== 'boolean' ||
-          !Number.isFinite(item.width) || panels.some(panel => panel.id === item.id)) continue
+          !Number.isFinite(item.width) || panels.some(panel => panel.id === item.id) || fileDocks.has(item.id)) continue
       const dock: Dock = { id: item.id, side: item.side, width: clampWidth(item.width), visible: item.visible }
       // A plugin panel waits here until its plugin registers it again.
       if (builtin) panels.push(dock)
-      else if (parked.size < 64) parked.set(item.id, dock)
+      else if (file) {
+        if (fileDocks.size < MAX_PERSISTED_FILE_PANELS) fileDocks.set(item.id, dock)
+      } else if (parked.size < 64) parked.set(item.id, dock)
     }
-    const active = [...panels, ...defaults.filter(panel => !panels.some(saved => saved.id === panel.id))]
+    const baseActive = [...panels, ...defaults.filter(panel => !panels.some(saved => saved.id === panel.id))]
 
     if (stored.version === 1) {
-      return { ...fallback, active, parked }
+      return { ...fallback, active: baseActive, parked }
     }
 
     const claimedEdge = new Set<EdgeHostPanelId>()
@@ -294,7 +326,51 @@ export function parseStoredLayout(raw: string | null): ParsedLayout {
       }
     }
 
+    // Ensure every file panel referenced in top/bottom edge hosts or active visible docks is tracked cleanly.
+    const resolvedFileDocks = new Map<FilePanelId, Dock>()
+    for (const [id, dock] of fileDocks) {
+      if (dock.visible || claimedEdge.has(id)) resolvedFileDocks.set(id, dock)
+    }
+    for (const id of [...bottomHost.panels, ...topHost.panels]) {
+      if (isFilePanelId(id) && !resolvedFileDocks.has(id) && resolvedFileDocks.size < MAX_PERSISTED_FILE_PANELS) {
+        resolvedFileDocks.set(id, { id, side: 'right', width: 360, visible: true })
+      }
+    }
+
+    const rightStack: RightView[] = []
+    if (Array.isArray(stored.rightStack)) {
+      for (const entry of stored.rightStack) {
+        if (rightStack.length >= MAX_STACK_PANELS || rightStack.includes(entry)) continue
+        if (isEdgeHostPanelId(entry) && claimedEdge.has(entry)) continue
+        if (isLeftExtraId(entry) && leftExtras.includes(entry)) continue
+        if (entry === 'chat') {
+          rightStack.push('chat')
+        } else if (stored.version === 3 && (isWorkspaceTool(entry) || entry === 'browser')) {
+          rightStack.push(entry)
+        } else if (stored.version === 3 && isFilePanelId(entry)) {
+          if (!resolvedFileDocks.has(entry) && resolvedFileDocks.size < MAX_PERSISTED_FILE_PANELS) {
+            resolvedFileDocks.set(entry, { id: entry, side: 'right', width: 360, visible: true })
+          }
+          const fileDock = resolvedFileDocks.get(entry)
+          if (fileDock && fileDock.side === 'right') {
+            resolvedFileDocks.set(entry, { ...fileDock, visible: true })
+            rightStack.push(entry)
+          }
+        } else if (isBuiltinPanel(entry)) {
+          const panel = baseActive.find(item => item.id === entry && item.side === 'right')
+          if (panel && (panel.visible || entry === 'files')) rightStack.push(entry)
+        }
+      }
+    }
+    if (!rightStack.length && !claimedEdge.has('chat') && !leftExtras.includes('chat')) {
+      rightStack.push('chat')
+    }
+    const rightRatios = rightStack.length ? normalizeRatios(stored.rightRatios, rightStack.length) : []
+
+    const active = [...baseActive, ...resolvedFileDocks.values()]
+
     const leftIds = new Set<LeftSlotId>(['tools'])
+    if (leftExtras.includes('browser') && !claimedEdge.has('browser')) leftIds.add('browser')
     for (const panel of active) {
       if (panel.side === 'left' && !claimedEdge.has(panel.id)) leftIds.add(panel.id)
     }
@@ -326,27 +402,6 @@ export function parseStoredLayout(raw: string | null): ParsedLayout {
       stored.centerSplit?.orientation === 'vertical' ? 'vertical' : 'horizontal'
     const centerSplitRatio = clampSplitRatio(Number(stored.centerSplit?.ratio))
     const centerSplitSwapped = Boolean(stored.centerSplit?.swapped)
-
-    const rightStack: RightView[] = []
-    if (Array.isArray(stored.rightStack)) {
-      for (const entry of stored.rightStack) {
-        if (rightStack.length >= MAX_STACK_PANELS || rightStack.includes(entry)) continue
-        if (isEdgeHostPanelId(entry) && claimedEdge.has(entry)) continue
-        if (isLeftExtraId(entry) && leftExtras.includes(entry)) continue
-        if (entry === 'chat') {
-          rightStack.push('chat')
-        } else if (stored.version === 3 && (isWorkspaceTool(entry) || entry === 'browser')) {
-          rightStack.push(entry)
-        } else if (isBuiltinPanel(entry)) {
-          const panel = active.find(item => item.id === entry && item.side === 'right')
-          if (panel && (panel.visible || entry === 'files')) rightStack.push(entry)
-        }
-      }
-    }
-    if (!rightStack.length && !claimedEdge.has('chat') && !leftExtras.includes('chat')) {
-      rightStack.push('chat')
-    }
-    const rightRatios = rightStack.length ? normalizeRatios(stored.rightRatios, rightStack.length) : []
 
     return {
       active,
@@ -503,7 +558,23 @@ class WorkspaceLayout {
     if (!this.tool) return false
     const group = this._leftGroups.find(item => item.items.includes('tools'))
     if (!group) return false
-    return group.items.some(id => id !== 'tools' && this.visible(id))
+    return group.items.some(id =>
+      id === 'browser'
+        ? this._leftExtras.includes('browser') && !this.isDetached('browser') && this.edgeZoneOf('browser') === null
+        : id !== 'tools' && this.visible(id),
+    )
+  }
+
+  /** True when Browser is docked on the left and vertically stacked inside a visible left column. */
+  get browserLeftStacked(): boolean {
+    if (!this._leftExtras.includes('browser') || this.isDetached('browser') || this.edgeZoneOf('browser') !== null) {
+      return false
+    }
+    const group = this._leftGroups.find(item => item.items.includes('browser'))
+    if (!group) return false
+    return group.items.some(id =>
+      id === 'tools' ? this.tool !== null : id !== 'browser' && this.visible(id),
+    )
   }
 
   get centerSplitRatio(): number {
@@ -598,8 +669,12 @@ class WorkspaceLayout {
     this._topRatios = stored.topRatios
     this._topHeight = stored.topHeight
     for (const panel of stored.active) {
-      if (panel.side === 'left' && (panel.id === 'outline' || panel.id === 'dictionary' || panel.id === 'citations' || panel.id === 'usage' || panel.id === 'controls')) {
-        appearance.register(builtinDockWidthControl(panel.id))
+      if (panel.side === 'left') {
+        if (panel.id === 'outline' || panel.id === 'dictionary' || panel.id === 'citations' || panel.id === 'usage' || panel.id === 'controls') {
+          appearance.register(builtinDockWidthControl(panel.id))
+        } else if (isFilePanelId(panel.id)) {
+          appearance.register(fileWidthControl(panel.id))
+        }
       }
     }
   }
@@ -709,12 +784,132 @@ class WorkspaceLayout {
     return this.rightOpen && this._rightStack.includes(view)
   }
 
-  /** Right-side panels with an icon on the rail: every plugin panel, Outline/Usage/Controls while open, Dictionary when enabled, and Citations when a document is open. */
+  /** All currently open `file:<docId>` panel IDs across left, right, top, bottom, and detached hosts. */
+  get dockedFileIds(): readonly FilePanelId[] {
+    const ids = new Set<FilePanelId>()
+    for (const panel of this.panels) {
+      if (isFilePanelId(panel.id) && (panel.visible || this._rightStack.includes(panel.id))) {
+        ids.add(panel.id)
+      }
+    }
+    for (const view of this._rightStack) {
+      if (isFilePanelId(view)) ids.add(view)
+    }
+    for (const id of this._bottomPanels) {
+      if (isFilePanelId(id)) ids.add(id)
+    }
+    for (const id of this._topPanels) {
+      if (isFilePanelId(id)) ids.add(id)
+    }
+    for (const id of this._detachedPanels) {
+      if (isFilePanelId(id)) ids.add(id)
+    }
+    return [...ids]
+  }
+
+  isFileDocked(docId: string): boolean {
+    try {
+      return this.dockedFileIds.includes(filePanelId(docId))
+    } catch {
+      return false
+    }
+  }
+
+  private ensureFileDock(id: FilePanelId, side: DockSide): Dock {
+    const existing = this.panels.find(panel => panel.id === id)
+    if (existing) {
+      if (!existing.visible) {
+        this.panels = this.panels.map(panel => panel.id === id ? { ...panel, visible: true } : panel)
+      }
+      return existing
+    }
+    const control = fileWidthControl(id)
+    const dock: Dock = { id, side, width: control.defaultValue, visible: true }
+    if (side === 'left') appearance.register(control)
+    this.panels = [...this.panels, dock]
+    return dock
+  }
+
+  private dropFileDock(id: FilePanelId) {
+    const existing = this.panels.find(panel => panel.id === id)
+    if (existing) {
+      if (existing.side === 'left') appearance.unregister(fileWidthId(id))
+      this.panels = this.panels.filter(panel => panel.id !== id)
+    }
+    if (this.drag?.id === id) this.drag = undefined
+    this.pruneLeftGroups(id)
+  }
+
+  /** Docks, stacks, or detaches any vault file (`file:<docId>`) onto any of the 4 panel edges or a detached window. */
+  dockFileToPanel(
+    docId: string,
+    target: FilePanelTarget,
+    opts?: { stack?: boolean },
+  ): FilePanelId {
+    const id = filePanelId(docId)
+    if (target === 'detached') {
+      this.detachPanel(id)
+      return id
+    }
+    if (target === 'top' || target === 'bottom') {
+      this.ensureFileDock(id, 'right')
+      this.dockToEdge(id, target)
+      return id
+    }
+    if (target === 'left') {
+      this.ensureFileDock(id, 'left')
+      this.dockPanel(id, 'left')
+      if (opts?.stack && this.visible('files') && !this.isRight('files') && this.edgeZoneOf('files') === null) {
+        this.stackLeft(id, 'files', 'bottom')
+      }
+      return id
+    }
+    // target === 'right'
+    this.ensureFileDock(id, 'right')
+    if (opts?.stack) {
+      this.stackRight(id, 'top', 'chat')
+    } else {
+      this.dockPanel(id, 'right')
+    }
+    return id
+  }
+
+  /** Closes a docked/detached `file:<docId>` panel from whichever host contains it. */
+  closeFilePanel(docIdOrPanelId: string) {
+    let id: FilePanelId
+    try {
+      id = isFilePanelId(docIdOrPanelId) ? docIdOrPanelId : filePanelId(docIdOrPanelId)
+    } catch {
+      return
+    }
+    this.removeFromEdgeWithoutHiding(id)
+    if (this._rightStack.includes(id)) {
+      this.removeFromRightStack(id, this._rightStack.length <= 1)
+    }
+    if (this._detachedPanels.includes(id)) {
+      this._detachedPanels = this._detachedPanels.filter(item => item !== id)
+      this.detachedReturnZone.delete(id)
+    }
+    this.dropFileDock(id)
+    this.persist()
+  }
+
+  /** Removes any stale `file:<docId>` panels whose documents no longer exist in the active vault. */
+  pruneFilePanels(validDocIds: ReadonlySet<string>): readonly FilePanelId[] {
+    const stale = this.dockedFileIds.filter(id => !validDocIds.has(filePanelDocId(id)))
+    for (const id of stale) {
+      this.closeFilePanel(id)
+    }
+    return stale
+  }
+
+  /** Right-side panels with an icon on the rail: every plugin panel, open file panels, Outline/Usage/Controls while open, Dictionary when enabled, and Citations when a document is open. */
   get railPanels() {
     return this.panels.filter(
       panel =>
         panel.side === 'right' &&
         this.edgeZoneOf(panel.id) === null &&
+        (!isFilePanelId(panel.id) || panel.visible || this.isDetached(panel.id)) &&
         (panel.id !== 'outline' || panel.visible || this.isDetached(panel.id)) &&
         (panel.id !== 'usage' || panel.visible || this.isDetached(panel.id)) &&
         (panel.id !== 'controls' || panel.visible || this.isDetached(panel.id)) &&
@@ -751,16 +946,20 @@ class WorkspaceLayout {
   /** Rail behaviour: an inactive view opens and switches; clicking the sole active view collapses the sidebar. */
   selectRight(view: RightView) {
     if (isDetachablePanelId(view) && this.isDetached(view)) return
-    if (isPanelId(view) && !this.isRight(view)) return
-    if (view === 'chat' && (this.edgeZoneOf('chat') !== null || this._leftExtras.includes('chat'))) {
-      this.removeFromEdgeWithoutHiding('chat')
-      this._leftExtras = this._leftExtras.filter(item => item !== 'chat')
+    if (isFilePanelId(view)) {
+      this.ensureFileDock(view, 'right')
+      if (!this.isRight(view)) this.dock(view, 'right')
+    } else if (isPanelId(view) && !this.isRight(view)) return
+    if ((view === 'chat' || view === 'browser') && (this.edgeZoneOf(view) !== null || this._leftExtras.includes(view))) {
+      this.removeFromEdgeWithoutHiding(view)
+      this._leftExtras = this._leftExtras.filter(item => item !== view)
+      if (view === 'browser') this.pruneLeftGroups('browser')
     }
     if (this.rightOpen && this._rightStack.length === 1 && this._rightStack[0] === view) {
       this.rightOpen = false
       return
     }
-    if (view === 'outline' || view === 'dictionary' || view === 'citations' || view === 'usage' || view === 'controls') {
+    if (view === 'outline' || view === 'dictionary' || view === 'citations' || view === 'usage' || view === 'controls' || isFilePanelId(view)) {
       this.panels = this.panels.map(panel => panel.id === view ? { ...panel, visible: true } : panel)
     }
     this._rightStack = [view]
@@ -776,11 +975,15 @@ class WorkspaceLayout {
       this._detachedPanels = this._detachedPanels.filter(item => item !== view)
       this.detachedReturnZone.delete(view)
     }
-    if (isPanelId(view)) {
+    if (isFilePanelId(view)) {
+      this.ensureFileDock(view, 'right')
+      if (!this.isRight(view)) this.dock(view, 'right')
+    } else if (isPanelId(view)) {
       if (!this.isRight(view)) this.dock(view, 'right')
     } else if (view !== 'design') {
       this.removeFromEdgeWithoutHiding(view)
       if (isLeftExtraId(view)) this._leftExtras = this._leftExtras.filter(item => item !== view)
+      if (view === 'browser') this.pruneLeftGroups('browser')
       if (isWorkspaceTool(view) && this.tool === view) this.tool = null
     }
     if (view === 'outline' || view === 'dictionary' || view === 'citations' || view === 'usage' || view === 'controls') {
@@ -843,7 +1046,9 @@ class WorkspaceLayout {
     } else {
       this.removeFromRightStack(view, true)
     }
-    if (view === 'outline' || view === 'dictionary' || view === 'citations' || view === 'usage' || view === 'controls') {
+    if (isFilePanelId(view)) {
+      this.dropFileDock(view)
+    } else if (view === 'outline' || view === 'dictionary' || view === 'citations' || view === 'usage' || view === 'controls') {
       this.panels = this.panels.map(panel => panel.id === view ? { ...panel, visible: false } : panel)
     }
     this.persist()
@@ -963,12 +1168,16 @@ class WorkspaceLayout {
     const group = this.leftGroupOf(id)
     if (!group) return false
     const activeCount = group.items.filter(item =>
-      item === 'tools' ? this.tool !== null : this.visible(item),
+      item === 'tools'
+        ? this.tool !== null
+        : item === 'browser'
+          ? this._leftExtras.includes('browser') && !this.isDetached('browser') && this.edgeZoneOf('browser') === null
+          : this.visible(item),
     ).length
     return activeCount >= 2
   }
 
-  /** Groups visible left panels (and stacked workspace tool, if any) into 2D columns. */
+  /** Groups visible left panels (and stacked workspace tool or Browser, if any) into 2D columns. */
   leftColumns(visibleLeftPanels: readonly Dock[]): readonly LeftColumn[] {
     const byId = new Map<PanelId, Dock>(visibleLeftPanels.map(panel => [panel.id, panel]))
     const consumed = new Set<LeftSlotId>()
@@ -985,6 +1194,11 @@ class WorkspaceLayout {
             if (this.tool) {
               activeEntries.push({ id: 'tools', slot: { kind: 'tool', tool: this.tool }, weight: groupRatios[idx] ?? 1 })
               consumed.add('tools')
+            }
+          } else if (slotId === 'browser') {
+            if (this._leftExtras.includes('browser') && !this.isDetached('browser') && this.edgeZoneOf('browser') === null) {
+              activeEntries.push({ id: 'browser', slot: { kind: 'browser' }, weight: groupRatios[idx] ?? 1 })
+              consumed.add('browser')
             }
           } else {
             const match = byId.get(slotId)
@@ -1024,11 +1238,25 @@ class WorkspaceLayout {
     return columns
   }
 
-  /** Stacks a panel or workspace tool vertically above or below a target panel in a left column. */
+  /** Stacks a panel, Browser, or workspace tool vertically above or below a target slot in a left column. */
   stackLeft(id: LeftSlotId, target: LeftSlotId, position: StackPosition = 'bottom') {
     if (id === target) return
-    if (target !== 'tools' && this.isRight(target)) return
-    if (id !== 'tools') {
+    if (target !== 'tools' && target !== 'browser' && this.isRight(target)) return
+    if (target === 'browser' && !this._leftExtras.includes('browser')) return
+    if (id === 'browser') {
+      if (this._detachedPanels.includes('browser')) {
+        this._detachedPanels = this._detachedPanels.filter(item => item !== 'browser')
+        this.detachedReturnZone.delete('browser')
+      }
+      this.removeFromEdgeWithoutHiding('browser')
+      if (this._rightStack.includes('browser')) this.removeFromRightStack('browser', false)
+      if (!this._leftExtras.includes('browser')) {
+        this._leftExtras = [...this._leftExtras, 'browser']
+      }
+    } else if (id !== 'tools') {
+      if (isFilePanelId(id)) {
+        this.ensureFileDock(id, 'left')
+      }
       if (this.isRight(id)) {
         this.dock(id, 'left')
       }
@@ -1162,6 +1390,7 @@ class WorkspaceLayout {
     }
     this.removeFromEdgeWithoutHiding(id)
     if (isPanelId(id)) {
+      if (isFilePanelId(id)) this.ensureFileDock(id, 'right')
       this.pruneLeftGroups(id)
       if (this._rightStack.includes(id)) this.removeFromRightStack(id, false)
       this.panels = this.panels.map(panel => panel.id === id ? { ...panel, visible: true } : panel)
@@ -1170,6 +1399,7 @@ class WorkspaceLayout {
       if (this._rightStack.includes(id)) this.removeFromRightStack(id, false)
     } else if (isLeftExtraId(id)) {
       this._leftExtras = this._leftExtras.filter(item => item !== id)
+      if (id === 'browser') this.pruneLeftGroups('browser')
       if (this._rightStack.includes(id)) this.removeFromRightStack(id, false)
     }
 
@@ -1210,7 +1440,9 @@ class WorkspaceLayout {
       this._topRatios = remaining.length ? equalRatios(remaining.length) : []
       this.topRatioDrag = undefined
     }
-    if (isPanelId(id)) {
+    if (isFilePanelId(id)) {
+      this.dropFileDock(id)
+    } else if (isPanelId(id)) {
       this.panels = this.panels.map(panel => panel.id === id ? { ...panel, visible: false } : panel)
     }
     if (id === 'chat' && this._rightStack.length === 0) {
@@ -1317,12 +1549,21 @@ class WorkspaceLayout {
   removeLeftExtra(id: LeftExtraId) {
     if (!this._leftExtras.includes(id)) return
     this._leftExtras = this._leftExtras.filter(item => item !== id)
+    if (id === 'browser') this.pruneLeftGroups('browser')
     if (id === 'chat' && this._rightStack.length === 0) {
       this._rightStack = ['chat']
       this._rightRatios = [1]
       this.rightOpen = false
     }
     this.persist()
+  }
+
+  /** Removes Browser from whichever panel host (left, right, top, bottom) currently contains it. */
+  closeBrowserPanel() {
+    const edge = this.edgeZoneOf('browser')
+    if (edge) this.removeFromEdge('browser', edge)
+    if (this._leftExtras.includes('browser')) this.removeLeftExtra('browser')
+    if (this._rightStack.includes('browser')) this.closeRightView('browser')
   }
 
   /** Unified 4-edge docking entry point for ANY dockable panel (left, right, bottom, top). */
@@ -1339,6 +1580,7 @@ class WorkspaceLayout {
     if (zone === 'left') {
       this.removeFromEdgeWithoutHiding(id)
       if (isPanelId(id)) {
+        if (isFilePanelId(id)) this.ensureFileDock(id, 'left')
         this.dock(id, 'left')
         this.show(id, true)
         return
@@ -1362,6 +1604,7 @@ class WorkspaceLayout {
     // zone === 'right'
     this.removeFromEdgeWithoutHiding(id)
     if (isPanelId(id)) {
+      if (isFilePanelId(id)) this.ensureFileDock(id, 'right')
       this.dock(id, 'right')
       this.selectRight(id)
       return
@@ -1371,6 +1614,7 @@ class WorkspaceLayout {
     }
     if (isLeftExtraId(id)) {
       this._leftExtras = this._leftExtras.filter(item => item !== id)
+      if (id === 'browser') this.pruneLeftGroups('browser')
     }
     this.selectRight(id)
     this.persist()
@@ -1381,6 +1625,9 @@ class WorkspaceLayout {
   /** Marks a panel as popped out into its own native Electron window and removes it from main-window docks. */
   detachPanel(id: DetachablePanelId) {
     if (!isDetachablePanelId(id)) return
+    if (isFilePanelId(id) && !this.panels.some(panel => panel.id === id)) {
+      this.ensureFileDock(id, 'right')
+    }
     if (!this._detachedPanels.includes(id)) {
       const currentZone = this.panelZone(id)
       const fallbackZone: HostZone =
@@ -1403,6 +1650,7 @@ class WorkspaceLayout {
       if (this._rightStack.includes(id)) this.removeFromRightStack(id, false)
     } else if (isLeftExtraId(id)) {
       this._leftExtras = this._leftExtras.filter(item => item !== id)
+      if (id === 'browser') this.pruneLeftGroups('browser')
       if (this._rightStack.includes(id)) this.removeFromRightStack(id, false)
     }
     this.persist()
@@ -1473,6 +1721,10 @@ class WorkspaceLayout {
   }
 
   show(id: PanelId, visible: boolean) {
+    if (isFilePanelId(id) && !visible) {
+      this.closeFilePanel(id)
+      return
+    }
     if (this.edgeZoneOf(id) !== null) {
       if (!visible) this.removeFromEdge(id)
       return
@@ -1529,6 +1781,9 @@ class WorkspaceLayout {
       this.dockToEdge(id, side)
       return
     }
+    if (isFilePanelId(id) && !this.panels.some(panel => panel.id === id)) {
+      this.ensureFileDock(id, side)
+    }
     const panel = this.panels.find(panel => panel.id === id)
     if (!panel || target === id) return
     this.removeFromEdgeWithoutHiding(id)
@@ -1542,11 +1797,13 @@ class WorkspaceLayout {
     if (this.drag?.id === id) this.drag = undefined
     if (panel.side !== side && side === 'left') {
       if (isPluginPanel(id)) appearance.register(pluginWidthControl(id))
+      else if (isFilePanelId(id)) appearance.register(fileWidthControl(id))
       else if (id === 'outline' || id === 'dictionary' || id === 'citations' || id === 'usage' || id === 'controls') appearance.register(builtinDockWidthControl(id))
     }
     this.panels = next
     if (panel.side !== side && side === 'right') {
       if (isPluginPanel(id)) appearance.unregister(pluginWidthId(id))
+      else if (isFilePanelId(id)) appearance.unregister(fileWidthId(id))
       else if (id === 'outline' || id === 'dictionary' || id === 'citations' || id === 'usage' || id === 'controls') appearance.unregister(widthId(id))
     }
     // Moving into a column or onto the other side removes any stale left stack membership.

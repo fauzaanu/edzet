@@ -32,11 +32,12 @@
   import { browserStore } from '../stores/browser.svelte'
   import { contextMenu } from '../stores/contextMenu.svelte'
   import { editor } from '../stores/editor.svelte'
-  import { isPluginPanel, type DetachablePanelId } from '../stores/layout.svelte'
+  import { filePanelDocId, isFilePanelId, isPluginPanel, type DetachablePanelId } from '../stores/layout.svelte'
   import { settings } from '../stores/settings.svelte'
   import { studio } from '../stores/workspace.svelte'
   import ContextMenu from './ContextMenu.svelte'
   import ControlsPanel from './ControlsPanel.svelte'
+  import DockedFilePanel from './DockedFilePanel.svelte'
   import DocumentTree from './DocumentTree.svelte'
   import Modal from './Modal.svelte'
   import OutlinePanel from './OutlinePanel.svelte'
@@ -60,7 +61,13 @@
     isPluginPanel(panelId) ? plugins.panels.find(panel => panel.dockId === panelId) : undefined,
   )
 
+  const matchedFileDocId = $derived(isFilePanelId(panelId) ? filePanelDocId(panelId) : '')
+  const matchedFileDoc = $derived(
+    matchedFileDocId ? studio.documents.find(doc => doc.id === matchedFileDocId) : undefined,
+  )
+
   const panelTitle = $derived.by(() => {
+    if (isFilePanelId(panelId)) return matchedFileDoc?.title || 'Document'
     if (panelId === 'files') return 'Projects'
     if (panelId === 'usage') return t('usageTitle')
     if (panelId === 'controls') return t('controlsPanel')
@@ -94,7 +101,7 @@
     return resolvePluginIcon(matchedPlugin?.icon, 'PanelRight')
   })
 
-  const selfHostedHeader = $derived(panelId === 'chat' || panelId === 'browser')
+  const selfHostedHeader = $derived(panelId === 'chat' || panelId === 'browser' || isFilePanelId(panelId))
 
   const outlineHeadings = $derived.by(() => {
     const body = editor.draft?.document.body ?? studio.document?.body ?? ''
@@ -208,6 +215,16 @@
             {:else}
               <p class="detached-status" role="status">Loading Browser…</p>
             {/if}
+          {:else if isFilePanelId(panelId)}
+            <DockedFilePanel
+              documentId={matchedFileDocId}
+              hostEdge="detached"
+              detached
+              macTrafficLights={isMac}
+              ondockback={() => void handleDockBack()}
+              onclose={() => void handleDockBack()}
+              onsetup={() => { setupOpen = true }}
+            />
           {/if}
         </div>
       {:else}

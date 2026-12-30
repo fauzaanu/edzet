@@ -169,7 +169,7 @@
   td { border: 1px solid var(--field-line); padding: 0; }
   tr:first-child td { background: var(--hover); font-weight: 600; border-block-end-color: color-mix(in srgb, currentColor 28%, transparent); }
   td:hover { background: var(--hover); }
-  tr td:focus-within { background: var(--accent-tint); background-image: linear-gradient(var(--accent-solid), var(--accent-solid)); background-repeat: no-repeat; background-position: bottom; background-size: 100% 2px; }
+  tr td:focus-within { background: var(--selection); }
   td [data-cell] :global(p) { margin: 0; font: inherit; }
   td [data-cell] {
     overflow-wrap: anywhere; min-block-size: 1.8em; white-space: pre-wrap;

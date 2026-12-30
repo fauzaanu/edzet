@@ -265,6 +265,7 @@
     width: 100%;
     min-width: 0;
     height: 28px;
+    border: 2px solid transparent;
   }
   .tone label {
     justify-content: space-between;
@@ -286,9 +287,11 @@
     min-width: 0;
     padding: 0;
     height: 28px;
+    border: 2px solid transparent;
   }
   .swatches :global(button:is([aria-pressed='true'], :focus-visible)) {
-    border-bottom: 4px solid var(--accent);
+    border-color: var(--ink);
+    filter: brightness(.85);
   }
   .presets {
     grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));

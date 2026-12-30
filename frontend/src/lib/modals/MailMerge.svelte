@@ -1674,7 +1674,7 @@
     align-items: flex-start;
     gap: 8px;
     padding: 8px 14px;
-    border-block-end: 1px solid color-mix(in srgb, var(--warning) 24%, var(--line));
+    border-block-end: 1px solid var(--line);
     background: var(--warning-tint);
     color: color-mix(in srgb, var(--warning) 85%, var(--ink));
     font-size: var(--fs-12);

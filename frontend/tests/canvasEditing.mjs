@@ -26,6 +26,7 @@ test('Canvas manual editing: in-place text, notes, shapes, frames, drawing, move
     cacheDir: resolve(root, 'node_modules/.vite-canvas-editing'),
     logLevel: 'error',
     define: { __EDZET_VERSION__: '"test"' },
+    resolve: { alias: { '@lucide/svelte': resolve(root, 'src/lib/ui/icons/solarExports.ts') } },
     server: { host: '127.0.0.1', port: 0, hmr: false, fs: { allow: [resolve(root, '..')] } },
     plugins: [
       svelte(),
@@ -588,5 +589,271 @@ test('Canvas manual editing: in-place text, notes, shapes, frames, drawing, move
   await saveShot(page, '03-canvas-dark.png')
 
   assert.deepEqual(pageErrors, [], 'No uncaught page errors during Canvas manual editing')
+  await page.close()
+})
+
+test('Canvas rapid consecutive drags with delayed SaveCanvas + mid-drag listedVersion echoes have zero snap-back', async (t) => {
+  const server = await createServer({
+    root,
+    configFile: false,
+    cacheDir: resolve(root, 'node_modules/.vite-canvas-rapid-drag'),
+    logLevel: 'error',
+    define: { __EDZET_VERSION__: '"test"' },
+    resolve: { alias: { '@lucide/svelte': resolve(root, 'src/lib/ui/icons/solarExports.ts') } },
+    server: { host: '127.0.0.1', port: 0, hmr: false, fs: { allow: [resolve(root, '..')] } },
+    plugins: [
+      svelte(),
+      {
+        name: 'canvas-rapid-drag-fixture',
+        enforce: 'pre',
+        resolveId(id) {
+          if (/(?:^|\/)core\/capability(?:\.[jt]s)?$/.test(id) || id === './capability') return '\0canvas-drag-cap'
+          if (id === '/tests/canvas-drag-main.js') return '\0canvas-drag-main'
+          if (id === '/tests/CanvasDragHarness.svelte') return '\0canvas-drag-harness.svelte'
+        },
+        load(id) {
+          if (id === '\0canvas-drag-cap') {
+            return `
+              export class RuntimeError extends Error { constructor(m) { super(m); this.name = 'RuntimeError' } }
+              export const coreReady = Promise.resolve()
+              export const hasCoreSession = () => true
+              export const callGo = (service, method, args) => window.__canvasTestCall(service, method, args)
+              export const connectEvents = async () => ({ send() {}, close() {} })
+            `
+          }
+          if (id === '\0canvas-drag-harness.svelte') {
+            return `
+              <script lang="ts">
+                import CanvasWorkspace from '/src/lib/canvas/CanvasWorkspace.svelte'
+                let listedVersion = $state<number>(1)
+                let wsRef = $state<any>(null)
+                ;(window as any).__setListedVersion = (v: number) => { listedVersion = v }
+                ;(window as any).__getListedVersion = () => listedVersion
+                ;(window as any).__flushWs = () => wsRef?.flush?.()
+              </script>
+              <CanvasWorkspace
+                bind:this={wsRef}
+                documentId="canvas-rapid-1"
+                title="Rapid Drag Stress"
+                {listedVersion}
+                vaultPath="/test-vault"
+              />
+            `
+          }
+          if (id === '\0canvas-drag-main') {
+            return `
+              import { mount } from 'svelte'
+              import '/src/app.css'
+              import '/src/lib/ui/controls.css'
+              import Harness from '/tests/CanvasDragHarness.svelte'
+
+              let savedVersion = 1
+              let storedScene = {
+                version: 1,
+                meta: { background: 'dots', gridSize: 24 },
+                objects: [
+                  {
+                    id: 'note-1',
+                    type: 'note',
+                    x: 80,
+                    y: 120,
+                    width: 220,
+                    height: 140,
+                    text: 'Rapid drag note',
+                    dir: 'auto',
+                    style: { noteColor: 'yellow', fontSize: 15 },
+                  },
+                ],
+              }
+
+              window.__saveCount = 0
+              window.__getCanvasCount = 0
+              window.__saveDelayMs = 220
+              window.__getCanvasDelayMs = 40
+              window.__getScene = () => structuredClone(storedScene)
+              window.__getServerVersion = () => savedVersion
+              window.__injectExternalEdit = (extraText) => {
+                savedVersion++
+                storedScene = {
+                  ...storedScene,
+                  objects: [
+                    ...storedScene.objects,
+                    {
+                      id: 'ai-external-' + savedVersion,
+                      type: 'note',
+                      x: 520,
+                      y: 120,
+                      width: 200,
+                      height: 120,
+                      text: extraText,
+                      dir: 'auto',
+                      style: { noteColor: 'blue', fontSize: 15 },
+                    },
+                  ],
+                }
+                window.__setListedVersion(savedVersion)
+              }
+
+              const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+              window.__canvasTestCall = async (_service, method, args) => {
+                if (method === 'GetCanvas') {
+                  window.__getCanvasCount++
+                  const snapVer = savedVersion
+                  const snapScene = structuredClone(storedScene)
+                  if (window.__getCanvasDelayMs > 0) await sleep(window.__getCanvasDelayMs)
+                  return {
+                    id: args[0],
+                    projectId: 'proj-1',
+                    folderId: null,
+                    title: 'Rapid Drag Stress',
+                    version: snapVer,
+                    updatedAt: '2026-12-30T00:00:00Z',
+                    scene: snapScene,
+                    rawBody: '',
+                    readOnly: false,
+                    readOnlyReason: '',
+                    corrupt: false,
+                    errorMessage: '',
+                  }
+                }
+                if (method === 'SaveCanvas') {
+                  const expectedVer = args[1]
+                  const incomingScene = structuredClone(args[2])
+                  if (expectedVer !== savedVersion) {
+                    const err = new Error('conflict')
+                    err.code = 'conflict'
+                    throw err
+                  }
+                  const nextVer = savedVersion + 1
+                  // Simulate workspace:changed arriving over WebSocket BEFORE HTTP SaveCanvas resolves!
+                  setTimeout(() => {
+                    window.__setListedVersion(nextVer)
+                  }, Math.floor(window.__saveDelayMs / 2))
+                  await sleep(window.__saveDelayMs)
+                  savedVersion = nextVer
+                  window.__saveCount++
+                  storedScene = incomingScene
+                  return { id: args[0], version: savedVersion, updatedAt: '2026-12-30T00:00:01Z' }
+                }
+                return []
+              }
+
+              const app = document.createElement('div')
+              app.className = 'app'
+              app.setAttribute('data-theme', 'light')
+              app.style.colorScheme = 'light'
+              app.style.width = '100vw'
+              app.style.height = '100vh'
+              app.style.display = 'flex'
+              document.body.innerHTML = ''
+              document.body.appendChild(app)
+
+              mount(Harness, { target: app })
+            `
+          }
+        },
+        transformIndexHtml: (html) => html.replace('/src/main.ts', '/tests/canvas-drag-main.js'),
+      },
+    ],
+  })
+  t.after(() => server.close())
+  await server.listen()
+  const origin = 'http://127.0.0.1:' + server.httpServer.address().port
+
+  const browser = await chromium.launch({
+    headless: true,
+    executablePath: process.env.EDZET_TEST_CHROMIUM,
+  })
+  t.after(() => browser.close())
+
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' })
+  page.setDefaultTimeout(8000)
+  const pageErrors = []
+  page.on('pageerror', (err) => pageErrors.push(err.message))
+  await page.route('**/*', (route) => (route.request().url().startsWith(origin + '/') ? route.continue() : route.abort()))
+
+  await page.goto(origin, { timeout: 30000 })
+  await page.waitForSelector('[data-object-id="note-1"]')
+  await page.waitForTimeout(150)
+
+  const note = page.locator('[data-object-id="note-1"]')
+  const startBox = await note.boundingBox()
+  assert.ok(startBox, 'Initial note-1 must be visible')
+
+  const dragNote = async (dx, dy, midDragEchoVersion) => {
+    const box = await note.boundingBox()
+    assert.ok(box)
+    const cx = box.x + box.width / 2
+    const cy = box.y + box.height / 2
+    await page.mouse.move(cx, cy)
+    await page.mouse.down()
+    await page.mouse.move(cx + dx / 2, cy + dy / 2, { steps: 3 })
+    if (midDragEchoVersion !== undefined) {
+      // Inject a delayed/spurious listedVersion watcher echo RIGHT IN THE MIDDLE of the drag!
+      await page.evaluate((v) => window.__setListedVersion(v), midDragEchoVersion)
+      await page.waitForTimeout(30)
+    }
+    await page.mouse.move(cx + dx, cy + dy, { steps: 3 })
+    await page.mouse.up()
+  }
+
+  // Move 1: (+90, +40), then wait 250ms (right into the delayed SaveCanvas window)
+  await dragNote(90, 40)
+  await page.waitForTimeout(250)
+  const afterMove1 = await note.boundingBox()
+  assert.ok(
+    Math.abs(afterMove1.x - (startBox.x + 90)) <= 4 && Math.abs(afterMove1.y - (startBox.y + 40)) <= 4,
+    `Move 1 snapped back! got (${afterMove1.x}, ${afterMove1.y}), want (${startBox.x + 90}, ${startBox.y + 40})`,
+  )
+
+  // Move 2: (+110, +50) with a mid-drag listedVersion echo, then wait 400ms
+  await dragNote(110, 50, 2)
+  await page.waitForTimeout(400)
+  const afterMove2 = await note.boundingBox()
+  assert.ok(
+    Math.abs(afterMove2.x - (startBox.x + 200)) <= 6 && Math.abs(afterMove2.y - (startBox.y + 90)) <= 6,
+    `Move 2 snapped back! got (${afterMove2.x}, ${afterMove2.y}), want (${startBox.x + 200}, ${startBox.y + 90})`,
+  )
+
+  // Move 3: (+80, -30) with another mid-drag echo while SaveCanvas from Move 2 may still be settling
+  await dragNote(80, -30, 3)
+
+  // Wait for all debounced + delayed saves to settle completely
+  await page.waitForTimeout(900)
+
+  const afterMove3 = await note.boundingBox()
+  const expectedX = startBox.x + 280
+  const expectedY = startBox.y + 60
+  assert.ok(
+    Math.abs(afterMove3.x - expectedX) <= 6 && Math.abs(afterMove3.y - expectedY) <= 6,
+    `Move 3 snapped back! got (${afterMove3.x}, ${afterMove3.y}), want (${expectedX}, ${expectedY})`,
+  )
+
+  // Verify backend received the exact Move 3 coordinates and zero conflict banner appeared
+  const persisted = await page.evaluate(() => ({
+    scene: window.__getScene(),
+    saveCount: window.__saveCount,
+    getCanvasCount: window.__getCanvasCount,
+    conflictBanner: document.querySelectorAll('.conflict-banner, [data-conflict="true"]').length,
+  }))
+  const persistedNote = persisted.scene.objects.find((o) => o.id === 'note-1')
+  assert.ok(persistedNote, 'note-1 must exist in persisted scene')
+  assert.ok(
+    Math.abs(persistedNote.x - (80 + 280)) <= 6 && Math.abs(persistedNote.y - (120 + 60)) <= 6,
+    `Persisted scene mismatch: got (${persistedNote.x}, ${persistedNote.y}), want (360, 180)`,
+  )
+  assert.equal(persisted.getCanvasCount, 1, 'Delayed own SaveCanvas + mid-drag echoes must trigger ZERO spurious GetCanvas reloads')
+  assert.equal(persisted.conflictBanner, 0, 'Own delayed saves must never trigger conflict state')
+
+  // Verify a genuine external edit while idle DOES reload cleanly
+  await page.evaluate(() => window.__injectExternalEdit('Live AI note'))
+  await page.locator('.canvas-rich-node.kind-note', { hasText: 'Live AI note' }).waitFor({ state: 'visible' })
+  const noteAfterExternal = await note.boundingBox()
+  assert.ok(
+    Math.abs(noteAfterExternal.x - expectedX) <= 6 && Math.abs(noteAfterExternal.y - expectedY) <= 6,
+    'Genuine external reload must preserve our persisted Move 3 coordinates',
+  )
+
+  assert.deepEqual(pageErrors, [], 'No uncaught page errors during rapid drag stress test')
   await page.close()
 })

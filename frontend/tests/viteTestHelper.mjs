@@ -23,7 +23,7 @@ import { createServer } from 'vite'
 
 export const FRONTEND_ROOT = path.resolve(fileURLToPath(new URL('..', import.meta.url)))
 
-const CACHE_SCHEMA = 'edzet-vite-ssr-v1'
+const CACHE_SCHEMA = 'edzet-vite-ssr-v2-solar'
 const PKG_VERSIONS = (() => {
   try {
     const pkg = JSON.parse(fs.readFileSync(path.join(FRONTEND_ROOT, 'package.json'), 'utf8'))
@@ -47,105 +47,20 @@ function ensureCacheDir() {
   cacheDirReady = true
 }
 
-const LUCIDE_DIST = path.join(FRONTEND_ROOT, 'node_modules', '@lucide', 'svelte', 'dist')
-const LUCIDE_ICONS_DIR = path.join(LUCIDE_DIST, 'icons')
-let lucideAliasMap = null
-let lucideContextExports = null
-
-function getLucideAliasMap() {
-  if (lucideAliasMap) return lucideAliasMap
-  lucideAliasMap = new Map()
-  for (const sub of ['icons/index.js', 'aliases/aliases.js', 'aliases/prefixed.js', 'aliases/suffixed.js']) {
-    const file = path.join(LUCIDE_DIST, sub)
-    if (!fs.existsSync(file)) continue
-    const dir = path.dirname(file)
-    const txt = fs.readFileSync(file, 'utf8')
-    for (const m of txt.matchAll(
-      /export\s*\{\s*(?:\/\*[\s\S]*?\*\/\s*)?default\s+as\s+(\w+)\s*\}\s*from\s*['"]([^'"]+)['"]/g,
-    )) {
-      let target = path.resolve(dir, m[2])
-      if (target.endsWith('.js') && !fs.existsSync(target) && fs.existsSync(target.replace(/\.js$/, '.svelte'))) {
-        target = target.replace(/\.js$/, '.svelte')
-      }
-      lucideAliasMap.set(m[1], target)
-    }
-  }
-  return lucideAliasMap
-}
-
-function getLucideContextExports() {
-  if (lucideContextExports) return lucideContextExports
-  lucideContextExports = new Set()
-  const ctxFile = path.join(LUCIDE_DIST, 'context.js')
-  if (fs.existsSync(ctxFile)) {
-    const txt = fs.readFileSync(ctxFile, 'utf8')
-    for (const m of txt.matchAll(/export\s+(?:function|const|let|var)\s+(\w+)/g)) {
-      lucideContextExports.add(m[1])
-    }
-  }
-  return lucideContextExports
-}
-
-function resolveLucideSymbol(name) {
-  if (name === 'Icon') {
-    return { target: path.join(LUCIDE_DIST, 'Icon.svelte'), defaultImport: true }
-  }
-  if (name === 'defaultAttributes') {
-    return { target: path.join(LUCIDE_DIST, 'utils', 'defaultAttributes.js'), defaultImport: true }
-  }
-  if (getLucideContextExports().has(name)) {
-    return { target: path.join(LUCIDE_DIST, 'context.js'), defaultImport: false }
-  }
-  const kebab = name
-    .replace(/([a-z0-9])([A-Z])/g, '$1-$2')
-    .replace(/([A-Z]+)([A-Z][a-z])/g, '$1-$2')
-    .replace(/([a-zA-Z])(\d)/g, '$1-$2')
-    .toLowerCase()
-  const directSvelte = path.join(LUCIDE_ICONS_DIR, `${kebab}.svelte`)
-  if (fs.existsSync(directSvelte)) return { target: directSvelte, defaultImport: true }
-  const directJs = path.join(LUCIDE_ICONS_DIR, `${kebab}.js`)
-  if (fs.existsSync(directJs)) return { target: directJs, defaultImport: true }
-  const aliasTarget = getLucideAliasMap().get(name)
-  if (aliasTarget && fs.existsSync(aliasTarget)) return { target: aliasTarget, defaultImport: true }
-  return null
-}
+const SOLAR_EXPORTS = path.join(FRONTEND_ROOT, 'src', 'lib', 'ui', 'icons', 'solarExports.ts')
 
 /**
- * Vite plugin that rewrites named `@lucide/svelte` imports to direct per-icon
- * imports after Svelte/TypeScript compilation and before SSR module resolution.
+ * Vite plugin that aliases `@lucide/svelte` directly to Edzet's offline Solar
+ * icon exports in SSR tests (matching vite.config.ts and avoiding loading the
+ * 4,500+ file @lucide/svelte barrel).
  */
 export function fastLucidePlugin() {
   return {
     name: 'edzet-fast-lucide-ssr',
-    enforce: 'post',
-    transform(code, id) {
-      if (!code.includes('@lucide/svelte') || id.includes('node_modules/@lucide/svelte')) return null
-      let changed = false
-      const out = code.replace(
-        /import\s*\{([^}]+)\}\s*from\s*['"]@lucide\/svelte['"]\s*;?/g,
-        (full, inner) => {
-          const lines = []
-          for (const raw of inner.split(',')) {
-            const part = raw.trim()
-            if (!part || part.startsWith('type ')) continue
-            const m = /^(\w+)(?:\s+as\s+(\w+))?$/.exec(part)
-            if (!m) return full
-            const [, orig, local = orig] = m
-            const resolved = resolveLucideSymbol(orig)
-            if (!resolved) return full
-            if (resolved.defaultImport) {
-              lines.push(`import ${local} from ${JSON.stringify(resolved.target)};`)
-            } else if (local === orig) {
-              lines.push(`import { ${orig} } from ${JSON.stringify(resolved.target)};`)
-            } else {
-              lines.push(`import { ${orig} as ${local} } from ${JSON.stringify(resolved.target)};`)
-            }
-          }
-          changed = true
-          return lines.join('\n')
-        },
-      )
-      return changed ? { code: out, map: null } : null
+    enforce: 'pre',
+    resolveId(id) {
+      if (id === '@lucide/svelte') return SOLAR_EXPORTS
+      return null
     },
   }
 }

@@ -47,7 +47,7 @@
   })
 
   const basics = $derived(!search.length ? (section === all || section === general)
-    : search.every(word => 'theme color accent accentcolor interface font uifontfamily activeprojectcolor inactiveprojectcolor light dark system file browser files projects active inactive cards sidebar position left right dock comfortable width content column full studio plugins'.includes(word)))
+    : search.every(word => 'theme icon icons iconvariant style duotone bold line linear color accent accentcolor interface font uifontfamily activeprojectcolor inactiveprojectcolor light dark system file browser files projects active inactive cards sidebar position left right dock comfortable width content column full studio plugins'.includes(word)))
   const writing = $derived(!search.length ? (section === all || section === general)
     : search.every(word => 'writing editor font size english dhivehi line height fontsize lineheight englishfontfamily dhivehifontfamily'.includes(word)))
 

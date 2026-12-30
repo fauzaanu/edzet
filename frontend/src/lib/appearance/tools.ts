@@ -3,7 +3,15 @@ import { defaultAccent } from '../accent'
 import { validFontName } from '../editor/fonts.svelte'
 import { settings, type Preferences } from '../stores/settings.svelte'
 import { openAppearance } from '../studioView'
-import { appearance, loadAppearanceCatalog, validate } from './index.svelte'
+import {
+  appearance,
+  DEFAULT_ICON_VARIANT,
+  ICON_VARIANTS,
+  isIconVariant,
+  loadAppearanceCatalog,
+  validate,
+  type IconVariant,
+} from './index.svelte'
 
 type Request = {
   action: 'get' | 'update' | 'reset'
@@ -17,6 +25,7 @@ type Request = {
 }
 const basics = [
   { id: 'theme', label: 'Theme', defaultValue: 'light', options: ['light', 'dark', 'system'] },
+  { id: 'iconVariant', label: 'Icon style', defaultValue: DEFAULT_ICON_VARIANT, options: ICON_VARIANTS.map(v => v.id) },
   { id: 'accentColor', label: 'Accent color (#RRGGBB)', defaultValue: defaultAccent },
   { id: 'activeProjectColor', label: 'Active project card color (#RRGGBB)', defaultValue: '' },
   { id: 'inactiveProjectColor', label: 'Inactive project card color (#RRGGBB)', defaultValue: '' },
@@ -32,6 +41,10 @@ function catalog() {
 
 function describe(control: ReturnType<typeof catalog>[number]) {
   const { id, defaultValue } = control
+  if (id === 'iconVariant') {
+    const value = appearance.iconVariant
+    return { ...control, value, modified: value !== defaultValue }
+  }
   const general = control.group === 'General'
   const value = general ? settings.appearance[id as keyof Preferences] : appearance.value(id)
   return { ...control, value, modified: general ? value !== defaultValue : appearance.modified(id) }
@@ -57,11 +70,17 @@ export async function handleAppearance(request: Request) {
     : action === 'reset' ? keys : Object.keys(values)
   const preferences: Partial<Preferences> = {}
   const sizes = new Map<string, number>()
+  let nextIconVariant: IconVariant | undefined
   // Validate the entire request before changing either storage layer.
   for (const id of ids) {
     const c = byId.get(id)
     if (!c) throw Error('Unknown appearance control: ' + id)
     const value = action === 'reset' ? c.defaultValue : values[id]
+    if (id === 'iconVariant') {
+      if (!isIconVariant(value)) throw Error('Invalid value for ' + id)
+      nextIconVariant = value
+      continue
+    }
     if (c.group !== 'General') {
       validate(id, value)
       sizes.set(id, value)
@@ -79,6 +98,7 @@ export async function handleAppearance(request: Request) {
   if (Object.keys(preferences).length && !await settings.save(preferences)) {
     throw Error('Could not save appearance preferences. Refresh and try again.')
   }
+  if (nextIconVariant !== undefined) appearance.setIconVariant(nextIconVariant)
   if (request.all) appearance.reset()
   else for (const [id, value] of sizes) {
     if (action === 'reset') appearance.reset(id)

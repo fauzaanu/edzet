@@ -27,6 +27,7 @@
     PanelRightOpen,
     Pencil,
     Plus,
+    Puzzle,
     Redo2,
     RotateCcw,
     Search,
@@ -54,6 +55,7 @@
   import { settings } from '../stores/settings.svelte'
   import DockPanel from './DockPanel.svelte'
   import FileSaveStatus from './FileSaveStatus.svelte'
+  import PanelLayoutMenu from './PanelLayoutMenu.svelte'
   import { presence } from '../stores/presence.svelte'
   import AIIndicator from '../ai/AIIndicator.svelte'
   import { errorMessage } from '../api/errors'
@@ -96,6 +98,8 @@
     ontoollayout,
     ontooldrag,
     ontooldragend,
+    fileLayoutOptions,
+    onfilelayout,
   }: {
     /** Keep one owner for dialogs and tool state while the shell moves the rail. */
     shell?: Snippet<[Snippet, Snippet<[boolean?, (PanelId | 'tools')?]>, Snippet]>
@@ -126,6 +130,8 @@
     ontoollayout?: (action: string) => void
     ontooldrag?: (id: LeftSlotId, event: DragEvent) => void
     ontooldragend?: () => void
+    fileLayoutOptions?: readonly Choice<string>[]
+    onfilelayout?: (action: string) => void
   } = $props()
 
   // Document tools step aside while a studio view fills the canvas.
@@ -136,7 +142,16 @@
   // History is available for the file in the editor.
   const titleShown = $derived((textOpen || deck || sheet || canvas || design) && !studioOpen && !!studio.document)
   const browserActive = $derived(browserFeature.enabled && browserFeature.workspaceTabOpen && !!browserStore.activeFile && !studioOpen)
-  const browserSideActive = $derived(browserFeature.enabled && browserStore.sidePaneOpen && !browserActive && !studioOpen)
+  const browserHosted = $derived(
+    !layout.isDetached('browser') && (
+      layout.edgeZoneOf('browser') !== null ||
+      layout.leftExtras.includes('browser') ||
+      (layout.rightOpen && layout.rightStack.includes('browser'))
+    ),
+  )
+  const browserSideActive = $derived(
+    browserFeature.enabled && (browserStore.sidePaneOpen || browserHosted) && !browserActive && !studioOpen,
+  )
   const docked = $derived(layout.visible('files'))
   const onRight = $derived(layout.isRight('files'))
   const toggleLabel = $derived(toolsExpanded ? 'Collapse workspace tools' : 'Expand workspace tools')
@@ -594,6 +609,18 @@
   >
     <Shield size={16} strokeWidth={1.75} /><span class="action-label">Ad Blocker</span>
   </Button>
+
+  <Button
+    variant="ghost"
+    class="labelled"
+    data-browser-tool="extensions"
+    aria-label="Extensions"
+    aria-pressed={browserStore.extensionsPanelOpen}
+    title="Browser Extensions"
+    onclick={() => browserStore.toggleExtensionsPanel()}
+  >
+    <Puzzle size={16} strokeWidth={1.75} /><span class="action-label">Extensions</span>
+  </Button>
 {/snippet}
 
 {#snippet canvasRailTools()}
@@ -965,7 +992,7 @@
         {/each}
         {#if showBrowserToggle}
           <Button variant="ghost" class="labelled" id="browser-pane-toggle" aria-label="Toggle Browser side pane"
-            aria-pressed={browserStore.sidePaneOpen} title="Toggle Browser side pane"
+            aria-pressed={browserStore.sidePaneOpen || browserHosted} title="Toggle Browser side pane"
             onclick={() => { if (ontogglebrowser) ontogglebrowser(); else browserStore.toggleSidePane() }}>
             <Globe size={15} strokeWidth={1.75} /><span class="action-label">Browser</span>
           </Button>
@@ -978,6 +1005,9 @@
       {/if}
     </div>
     <div class="masthead-group workspace-shortcuts">
+      {#if !docked && fileLayoutOptions?.length && onfilelayout}
+        <PanelLayoutMenu label="File layout" options={fileLayoutOptions} onselect={onfilelayout} />
+      {/if}
       <UpdateButton {updates} />
       <IconButton
         id="controls-toggle"
@@ -1067,6 +1097,7 @@
   .masthead.docked.expanded .masthead-group > :global(button.plugin-button) {
     padding-inline: 8px;
     justify-content: flex-start;
+    overflow: visible;
   }
   .rail-title {
     flex: 1;

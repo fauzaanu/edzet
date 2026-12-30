@@ -420,7 +420,9 @@ test('document capsule exposes tools on demand and keeps preview read-only', asy
     formatting: createRawSnippet(() => ({ render: () => '<button>Format text</button>' })),
     actions: createRawSnippet(() => ({ render: () => '<button>Page setup</button>' })),
   } }).body
-  assert.match(strip(false), /aria-label="Document view"[^]*Reading[^]*Editing[^]*Source/)
+  const defaultStrip = strip(false)
+  assert.match(defaultStrip, /Reading[^]*Editing[^]*Source[^]*aria-label="Document view"/)
+  assert.match(defaultStrip, /<button[^>]*aria-label="Document view"[^>]*role="combobox"/)
   assert.equal(editor.pageMode, false)
   assert.match(strip(false), /class="capsule[^"]*"/)
   assert.match(strip(false), /title="[^"]*words? · [^"]*characters? · [^"]*"[^>]*>[0-9,]+w</)

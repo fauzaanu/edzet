@@ -171,7 +171,7 @@
   <p role="status">
     {splitting
       ? 'Splitting into layers requires Google: Nano Banana 3 via OpenRouter.'
-      : 'Set up an image editing model in Settings → Plugins → OpenRouter.'}
+      : 'Set up an image editing model in Plugins → OpenRouter → Settings.'}
   </p>
   <div class="row">
     <Button onclick={() => plugins.openPluginSettings('openrouter', 'openrouter-settings')}>

@@ -9,12 +9,29 @@ const methods = {
     if (project !== projectId || id !== browserId) throw new Error('Unexpected browser document')
     return { ...files.find(file => file.id === id), ...trail }
   },
+  SaveBrowserFile: (id, payload) => {
+    if (id !== browserId) throw new Error('Unexpected browser document')
+    Object.assign(trail, payload, { version: payload.version + 1 })
+    return { ...files.find(file => file.id === id), ...trail }
+  },
+  Navigate: (id, url) => ({ id, documentId: browserId, projectId, active: true, visible: true, url, zoomFactor: 1 }),
   OpenTab: ({ url }) => ({ id: 'study', documentId: browserId, projectId, active: true, visible: true, url, title: 'Lagoon study', zoom: 1 }),
   GetSettings: () => window.fixture.settings ?? [],
   GetUsage: () => window.fixture.usage ?? [],
   GetCanvas: id => window.fixture.boards?.[id],
   SaveCanvas: (id, version, scene) => Object.assign(window.fixture.boards[id], { version: version + 1, scene }),
   GetOpenFolder: () => folder,
+  ResolveCardPreview: (_canvas, card) => card.cardKind === 'media' ? {
+    status: 'ok', cardKind: 'media', title: card.title,
+    media: { mediaKind: card.target.mediaKind, mediaUrl: '/edzet-media/' + card.asset },
+  } : window.fixture.previews?.[card.id],
+  ImportMediaBytes: name => 'assets/' + name,
+  ListFolderAssets: () => window.fixture.assets ?? [],
+  ListPlugins: () => window.fixture.plugins ?? [],
+  InspectPlugin: () => ({ files: [] }),
+  GetState: () => ({ state: 'idle' }),
+  GetCapabilities: () => ({ supported: true, supportsDesktopAudio: true, supportsMicrophone: true }),
+  CheckPermissions: () => ({ granted: true }),
   ListFolderCards: () => [{ path, name: projectName, active: true, missing: false, projectId, documents: files.length }],
   ListProjectDocuments: () => files,
   ListDocuments: () => files,

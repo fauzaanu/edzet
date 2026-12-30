@@ -34,7 +34,12 @@ if (!globalThis.navigator) {
 if (!globalThis.window) {
   Object.defineProperty(globalThis, 'window', {
     configurable: true,
-    value: { innerWidth: 1280, innerHeight: 800 },
+    value: {
+      innerWidth: 1280,
+      innerHeight: 800,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    },
   })
 }
 
@@ -194,11 +199,17 @@ test('ThaanaEditor sets dir=rtl on writing-body while keeping UI chrome LTR and 
   }
   const status = () => render(Status).body
   const auto = status()
-  assert.match(auto, /<select[^>]*aria-label="Document direction"[^>]*title="Auto-detect document direction \(currently RTL\)"/)
+  assert.match(auto, /<button[^>]*aria-label="Document direction"[^>]*title="Auto-detect document direction \(currently RTL\)"[^>]*role="combobox"/)
+  const expectedTitles = {
+    rtl: 'Force right-to-left document direction',
+    ltr: 'Force left-to-right document direction',
+    auto: 'Auto-detect document direction (currently RTL)',
+  }
   for (const id of ['rtl', 'ltr', 'auto']) {
     editor.draft.document.direction = id
     const markup = status()
-    assert.match(markup, new RegExp('<option value="' + id + '"[^>]*selected[^>]*>'))
+    assert.match(markup, new RegExp('<option value="' + id + '"[^>]*>'))
+    assert.match(markup, new RegExp('<button[^>]*aria-label="Document direction"[^>]*title="' + expectedTitles[id].replace(/[()]/g, '\\$&') + '"'))
     assert.doesNotMatch(markup, /direction-pill|direction-option/)
   }
 

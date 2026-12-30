@@ -81,6 +81,6 @@ export controls = tokens {
   controlWhite: .white,
   shade: .black,
   railActiveBg: rgb(0%, 76.8627%, 31.3725%, 32%),
-  railActiveInk: rgb(10.5882%, 11.3725%, 12.9412%),
+  railActiveInk: rgb(2.3529%, 27.0588%, 18.0392%),
   railActiveHover: rgb(0%, 76.8627%, 31.3725%, 45%)
 }

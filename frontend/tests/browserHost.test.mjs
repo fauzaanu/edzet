@@ -482,25 +482,9 @@ test('Masthead, Settings, and PluginSettingsHost SSR-render Browser host control
     const mastheadOnBrowserTab = render(Masthead, { props: { ...mastheadProps, active: false, page: 'Browser' } }).body
     assert.ok(!mastheadOnBrowserTab.includes('id="browser-pane-toggle"'))
 
-    // Settings view exposes a single top-level Browser section tab and does NOT duplicate browser in Plugins.
     workspaceModeStore.set('documents')
-    const settingsEnabled = render(Settings, { props: { section: 'browser' } }).body
-    assert.match(settingsEnabled, /data-browser-settings/)
-    assert.ok(settingsEnabled.includes('-tab-browser'))
-    assert.ok(!settingsEnabled.includes('-tab-plugins'), 'Browser alone must not trigger a duplicate Plugins section')
-
-    // When another plugin also has settings, Plugins section appears but omits Browser.
-    pluginsStore.list = [
-      { id: 'browser', name: 'Browser', enabled: true, error: '' },
-      { id: 'other', name: 'Other Plugin', enabled: true, error: '', settingsSchema: [{ key: 'k', label: 'K', type: 'string' }] },
-    ]
-    const settingsWithOtherPlugin = render(Settings, { props: { section: 'plugins' } }).body
-    assert.ok(settingsWithOtherPlugin.includes('-tab-browser'))
-    assert.ok(settingsWithOtherPlugin.includes('-tab-plugins'))
-    assert.match(settingsWithOtherPlugin, /Other Plugin/)
-    assert.doesNotMatch(settingsWithOtherPlugin, /data-browser-settings/)
-    assert.ok(!settingsWithOtherPlugin.includes('<option value="browser"'))
-    pluginsStore.list = [{ id: 'browser', name: 'Browser', enabled: true, error: '' }]
+    const settingsEnabled = render(Settings, { props: {} }).body
+    assert.doesNotMatch(settingsEnabled, /-tab-browser|-tab-plugins|data-browser-settings/)
 
     // PluginSettingsHost host-mounts BrowserSettings for BROWSER_SETTINGS_KEY.
     const hostHtml = render(PluginSettingsHost, {
@@ -522,7 +506,7 @@ test('Masthead, Settings, and PluginSettingsHost SSR-render Browser host control
   }
 })
 
-test('App shell, Modal, Popover, and Browser UI contain zero chevrons and zero status dots', () => {
+test('App shell, Modal, Popover, and Browser UI contain no disclosure chevrons and only note color dots', () => {
   const app = read('../src/App.svelte')
   assert.match(app, /browserStore\.setHostHooks\(/)
   assert.match(app, /browserStore\.start\(\)/)
@@ -569,6 +553,11 @@ test('App shell, Modal, Popover, and Browser UI contain zero chevrons and zero s
   for (const file of browserFiles) {
     const src = read(file)
     assert.doesNotMatch(src, /[▸▼▶▾]/, `${file} has no disclosure chevrons`)
+    if (file.endsWith('BrowserAnnotationsPopover.svelte')) {
+      assert.match(src, /\.ann-meta::before[^}]*inline-size: 7px;[^}]*background: var\(--note-color\)/)
+      assert.doesNotMatch(src, /border-inline-start:/)
+      continue
+    }
     assert.doesNotMatch(src, /border-radius:\s*50%/, `${file} has no circular status dots`)
   }
 })

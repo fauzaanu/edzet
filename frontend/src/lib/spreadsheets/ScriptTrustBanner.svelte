@@ -205,7 +205,6 @@
   .script-banner.untrusted {
     padding: 9px 14px;
     background: color-mix(in srgb, var(--warning-tint) 65%, var(--paper));
-    border-inline-start: 3px solid var(--warning);
   }
   .script-banner.trusted {
     min-block-size: 34px;

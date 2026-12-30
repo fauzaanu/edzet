@@ -152,7 +152,7 @@
     border-radius: var(--r-circle);
     background: currentColor;
   }
-  .quote { padding-inline-start: .9em; border-inline-start: 2px solid var(--field-line); color: var(--muted); }
+  .quote { padding-inline-start: .9em; /* ui-ignore accent-border -- miniature markdown blockquote preview */ border-inline-start: 2px solid var(--field-line); color: var(--muted); }
   hr { margin: .9em 0; border: 0; border-block-start: 1px solid var(--line); }
   .overlay { position: absolute; inset: 0; display: grid; place-items: center; }
   @media (prefers-reduced-motion: reduce) { .paper-thumbnail { transition: none; } }

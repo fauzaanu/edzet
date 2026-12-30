@@ -1,3 +1,11 @@
+import {
+  DEFAULT_ICON_VARIANT,
+  ICON_VARIANTS,
+  iconVariantState,
+  isIconVariant,
+  setIconVariant,
+  type IconVariant,
+} from './iconVariant.svelte'
 import { layoutControls, legacyLayoutValues } from './layout'
 import {
   semanticCssProperties,
@@ -6,6 +14,7 @@ import {
   type AppearanceControl,
 } from './tokens'
 
+export { DEFAULT_ICON_VARIANT, ICON_VARIANTS, isIconVariant, setIconVariant, type IconVariant }
 export type Control = AppearanceControl
 
 const builtInControls: Control[] = [...semanticTokens, ...layoutControls]
@@ -105,6 +114,9 @@ try {
 export const appearance = {
   get controls() { return controls },
   get catalogLoaded() { return true },
+  get iconVariant(): IconVariant { return iconVariantState.value },
+  set iconVariant(next: IconVariant) { setIconVariant(next) },
+  setIconVariant,
   get modifiedControls(): Control[] {
     const list: Control[] = []
     for (const id of Object.keys(overrides)) {

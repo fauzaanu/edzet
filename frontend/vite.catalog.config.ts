@@ -8,7 +8,12 @@ export default defineConfig({
   root: path('./catalog'),
   base: './',
   publicDir: false,
-  resolve: { alias: { $lib: path('./src/lib') } },
+  resolve: {
+    alias: {
+      $lib: path('./src/lib'),
+      '@lucide/svelte': path('./src/lib/ui/icons/solarExports.ts'),
+    },
+  },
   server: { fs: { allow: ['.', '../design', '../android/app/src', '../internal/fonts/assets'].map(path) } },
   build: { outDir: path('./dist-catalog'), emptyOutDir: true, assetsInlineLimit: 0 },
   plugins: [

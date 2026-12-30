@@ -6,7 +6,7 @@
   import type { ScriptRuntimeStatus } from '../bindings/edzet/internal/spreadsheets/models'
   import ImportNotice from './lib/components/ImportNotice.svelte'
   import { onMount, tick, untrack, type Component, type Snippet } from 'svelte'
-  import { Activity, ArrowLeft, FileDown, FolderOpen, Globe, History, BookMarked, BookOpen, ListTree, MessageSquare, Palette, PanelRightClose, PanelRightOpen, Puzzle, SlidersHorizontal, ShieldAlert, X } from '@lucide/svelte'
+  import { Activity, ArrowLeft, FileDown, FileText, FolderOpen, Globe, History, BookMarked, BookOpen, ListTree, MessageSquare, Palette, PanelRightClose, PanelRightOpen, PenTool, Presentation, Puzzle, Sheet, SlidersHorizontal, ShieldAlert, VectorSquare, X } from '@lucide/svelte'
   import { fileEditors } from './lib/plugins/fileEditors.svelte'
   import PluginFileEditorHost from './lib/components/PluginFileEditorHost.svelte'
   import { resolvePluginIcon } from './lib/plugins/icons'
@@ -30,8 +30,10 @@
   import { assistant } from './lib/stores/assistant.svelte'
   import ContextMenu from './lib/components/ContextMenu.svelte'
   import ControlsPanel from './lib/components/ControlsPanel.svelte'
+  import DockedFilePanel from './lib/components/DockedFilePanel.svelte'
   import DockPanel from './lib/components/DockPanel.svelte'
   import EdgePanelHost from './lib/components/EdgePanelHost.svelte'
+  import PanelLayoutMenu from './lib/components/PanelLayoutMenu.svelte'
   import RowSplitter from './lib/components/RowSplitter.svelte'
   import ToolPanelBody from './lib/components/ToolPanelBody.svelte'
   import UsagePanel from './lib/components/UsagePanel.svelte'
@@ -79,13 +81,17 @@
   import { dhivehi } from './lib/stores/dhivehi.svelte'
   import { editor } from './lib/stores/editor.svelte'
   import {
+    filePanelDocId,
+    filePanelId,
     isDetachablePanelId,
+    isFilePanelId,
     isPanelId,
     isWorkspaceTool,
     layout,
     minPanelWidth,
     type DetachablePanelId,
     type EdgeHostPanelId,
+    type FilePanelId,
     type HorizontalHostZone,
     type HostZone,
     type LeftExtraId,
@@ -97,7 +103,7 @@
   } from './lib/stores/layout.svelte'
   import { settings } from './lib/stores/settings.svelte'
   import { phone } from './lib/stores/phone.svelte'
-  import { workspace } from './lib/api/workspace'
+  import { workspace, type Document } from './lib/api/workspace'
   import { studio } from './lib/stores/workspace.svelte'
   import { updates } from './lib/updater/updates.svelte'
   import { isPluginMode, kindInMode, modeForKind, workspaceMode, type WorkspaceMode } from './lib/stores/mode.svelte'
@@ -106,10 +112,23 @@
 
   layout.enableDictionaryRail()
   /** The rail and sidebar header label for a right-side panel. */
+  function filePanelDocument(id: FilePanelId) {
+    const docId = filePanelDocId(id)
+    return studio.documents.find(doc => doc.id === docId)
+  }
+  function fileIconForKind(kind: string | undefined) {
+    if (kind === 'canvas') return VectorSquare
+    if (kind === 'spreadsheet') return Sheet
+    if (kind === 'presentation') return Presentation
+    if (kind === 'design') return PenTool
+    if (kind && isBrowserKind(kind)) return Globe
+    return FileText
+  }
   function railPanel(id: PanelId) {
     return plugins.panels.find(panel => panel.dockId === id)
   }
   function railLabel(id: PanelId) {
+    if (isFilePanelId(id)) return filePanelDocument(id)?.title || 'Document'
     if (id === 'files') return 'Projects'
     if (id === 'usage') return t('usageTitle')
     if (id === 'controls') return t('controlsPanel')
@@ -119,6 +138,7 @@
     return railPanel(id)?.title ?? id
   }
   function railTooltip(id: PanelId) {
+    if (isFilePanelId(id)) return railLabel(id)
     if (id === 'dictionary') return 'Radheef & Spell Check'
     if (id === 'citations') return 'Citations & Academic Integrity'
     if (id === 'usage') return 'AI Provider Usage & Quotas'
@@ -136,6 +156,7 @@
     return railLabel(id)
   }
   function railIcon(id: PanelId) {
+    if (isFilePanelId(id)) return fileIconForKind(filePanelDocument(id)?.kind)
     if (id === 'files') return FolderOpen
     if (id === 'usage') return Activity
     if (id === 'controls') return SlidersHorizontal
@@ -240,9 +261,6 @@
     layout.leftExtras.includes('browser') ||
     layout.isDetached('browser'),
   )
-  const showBrowserSidePane = $derived(
-    browserFeature.enabled && browserStore.sidePaneOpen && !pluginTab && !studioView && !browserInHost,
-  )
   function isEdgePanelAvailable(id: EdgeHostPanelId): boolean {
     if (layout.isDetached(id)) return false
     if (id === 'browser') return browserFeature.enabled
@@ -262,7 +280,10 @@
       : visibleTopPanels.map(() => 1 / Math.max(1, visibleTopPanels.length)),
   )
   const visibleLeftExtras = $derived(
-    layout.leftExtras.filter(id => !layout.isDetached(id) && (id !== 'browser' || browserFeature.enabled)),
+    layout.leftExtras.filter(id =>
+      !layout.isDetached(id) &&
+      (id !== 'browser' || (browserFeature.enabled && !layout.browserLeftStacked)),
+    ),
   )
 
   const standaloneToolWidth = $derived(layout.tool && !layout.toolStacked ? layout.toolWidth : 0)
@@ -296,6 +317,18 @@
       ? layout.rightRatios
       : visibleRightOrder.map(() => 1 / Math.max(1, visibleRightOrder.length)),
   )
+  // Guarantees strictly one live BrowserViewport owns native WebContentsView bounds at any time.
+  const activeBrowserSurface = $derived.by<'workspace' | 'top' | 'bottom' | 'left' | 'right' | 'center-split' | 'none'>(() => {
+    if (!browserFeature.enabled || layout.isDetached('browser')) return 'none'
+    if (browserWorkspace) return 'workspace'
+    if (visibleTopPanels.includes('browser')) return 'top'
+    if (visibleBottomPanels.includes('browser')) return 'bottom'
+    if (layout.leftExtras.includes('browser')) return 'left'
+    if (layout.rightOpen && visibleRightOrder.includes('browser')) return 'right'
+    if (browserStore.sidePaneOpen && !pluginTab && !studioView && !browserInHost) return 'center-split'
+    return 'none'
+  })
+  const showBrowserSidePane = $derived(activeBrowserSurface === 'center-split')
   const rightPanelView = $derived(
     layout.rightOpen && visibleRightOrder.length > 0 && visibleRightOrder[0] !== 'chat' && visibleRightOrder[0] !== 'design'
       ? visibleRightOrder[0]
@@ -409,6 +442,8 @@
   const hostWorkspaceTabs: Record<string, Lazy<Component<{
     onswitchtosidepane?: () => void
     onopensidebar?: () => void
+    layoutOptions?: readonly Choice<string>[]
+    onlayoutaction?: (action: string) => void
   }>>> = {
     [RECORDER_TAB_KEY]: recorderStudioView,
     [RECORDER_TAB_MODE]: recorderStudioView,
@@ -470,6 +505,7 @@
     if (!browserFeature.enabled) return
     markUserNavigation()
     studioView = null
+    layout.closeBrowserPanel()
     changeMode(browserFeature.workspaceTab?.mode ?? BROWSER_TAB_MODE)
   }
 
@@ -482,6 +518,7 @@
       return
     }
     studioView = null
+    layout.closeBrowserPanel()
     if (fileEditors.active && !await editor.open(null)) return
     if (navSeq !== userNavSeq || (automatic && !presence.followEnabled)) return
     const targetMode = browserFeature.workspaceTab?.mode ?? BROWSER_TAB_MODE
@@ -498,6 +535,7 @@
     const projectId = studio.projectId
     if (!projectId || !browserFeature.enabled) return
     studioView = null
+    layout.closeBrowserPanel()
     const siblings = studio.documents.filter(item => item.folderId === folderId)
     const taken = new Set(siblings.map(item => item.title))
     let title = 'Untitled browser'
@@ -520,6 +558,7 @@
   function dockBrowserToSidePane() {
     if (!browserFeature.enabled) return
     studioView = null
+    layout.closeBrowserPanel()
     if (browserFeature.workspaceTabOpen) changeMode(workspaceMode.core)
     browserStore.openSidePane()
   }
@@ -536,16 +575,44 @@
     else openSettings()
   }
 
+  function openPlugins() {
+    markUserNavigation()
+    studioView = 'plugins'
+  }
+
   function openPhone() {
     openSettings('phone')
   }
 
   function openBrowserSettings() {
-    if (browserFeature.enabled) openSettings('browser')
+    if (browserFeature.enabled) plugins.openPluginSettings(BROWSER_PLUGIN, 'browser')
   }
 
   function toggleBrowserSidePane() {
     if (!browserFeature.enabled) return
+    if (layout.isDetached('browser')) {
+      focusOrDockDetached('browser', true)
+      return
+    }
+    if (layout.edgeZoneOf('browser') !== null) {
+      layout.removeFromEdge('browser')
+      browserStore.closeSidePane()
+      return
+    }
+    if (layout.leftExtras.includes('browser')) {
+      layout.removeLeftExtra('browser')
+      browserStore.closeSidePane()
+      return
+    }
+    if (layout.rightStack.includes('browser')) {
+      if (layout.rightOpen) {
+        layout.closeRightView('browser')
+        browserStore.closeSidePane()
+      } else {
+        layout.rightOpen = true
+      }
+      return
+    }
     if (browserFeature.workspaceTabOpen && !studioView) {
       dockBrowserToSidePane()
       return
@@ -582,11 +649,13 @@
   })
 
   // Ensure the native Chromium child view is immediately hidden whenever we leave
-  // the Browser workspace tab or cover it with a studio view.
+  // the Browser workspace tab, cover it with a studio view, or have no active browser host.
   $effect(() => {
     if (!browserFeature.enabled) return
     if (!browserWorkspace && browserStore.surfaceMode === 'workspace') {
-      untrack(() => browserStore.setSurfaceMode(browserStore.sidePaneOpen ? 'side-pane' : 'hidden'))
+      untrack(() => browserStore.setSurfaceMode(activeBrowserSurface === 'none' ? 'hidden' : 'side-pane', { syncSidePaneOpen: false }))
+    } else if (activeBrowserSurface === 'none' && browserStore.surfaceMode !== 'hidden') {
+      untrack(() => browserStore.setSurfaceMode('hidden', { syncSidePaneOpen: false }))
     }
   })
 
@@ -1244,7 +1313,7 @@
   $effect(() => {
     const enabled = browserFeature.enabled
     const inBrowserMode = browserFeature.workspaceTabOpen
-    const docked = browserStore.sidePaneOpen && browserStore.installed
+    const docked = (browserStore.sidePaneOpen || (browserInHost && !layout.isDetached('browser'))) && browserStore.installed
     const projectId = studio.projectId
     const docs = studio.documents
     const loading = studio.loading
@@ -1344,8 +1413,27 @@
   // Every mode opens straight onto its canvas: the item last opened in it for
   // this folder, otherwise its most recently updated one. Nothing is created.
   const vaultPath = $derived(studio.folder?.path ?? '')
-  const modeDocuments = $derived(studio.projectId ? studio.documents.filter(item => item.projectId === studio.projectId) : [])
+  const modeDocuments = $derived(studio.projectId ? studio.documents.filter(item => item.projectId === studio.projectId && !layout.isFileDocked(item.id)) : [])
   const modeTarget = (mode: WorkspaceMode) => pickForMode(modeDocuments, mode, vaultPath ? lastOpened(vaultPath, mode) : null)
+  /** Recently opened main-workspace document IDs so docking the current file hands off to the previous different file cleanly. */
+  let recentMainDocIds: string[] = []
+  $effect(() => {
+    const id = openDocument
+    if (!id) return
+    recentMainDocIds = [id, ...recentMainDocIds.filter(item => item !== id)].slice(0, 12)
+  })
+  // Prune stale `file:<docId>` panels when their underlying document is deleted or no longer in the active vault.
+  $effect(() => {
+    if (studio.loading || studio.switching || !studio.projectId) return
+    if (!layout.dockedFileIds.length) return
+    const valid = new Set(studio.documents.map(item => item.id))
+    untrack(() => {
+      const removed = layout.pruneFilePanels(valid)
+      for (const id of removed) {
+        void dockDetachedPanelBack(id).catch(() => undefined)
+      }
+    })
+  })
   /** The last pick that was tried, so one that cannot open is not tried in a loop. */
   let triedOpen = $state('')
   $effect(() => {
@@ -1573,6 +1661,13 @@
       if (event.action === 'opened') {
         layout.detachPanel(event.panelId)
       } else {
+        if (isFilePanelId(event.panelId)) {
+          const docId = filePanelDocId(event.panelId)
+          if (studio.projectId && !studio.loading && !studio.documents.some(doc => doc.id === docId)) {
+            layout.closeFilePanel(event.panelId)
+            return
+          }
+        }
         layout.dockBack(event.panelId)
         if (event.panelId === 'browser' && browserFeature.enabled) {
           browserStore.requestBoundsSync()
@@ -1619,13 +1714,7 @@
     if (!request) return
     untrack(() => {
       if (panel === 'setup') close()
-      if (request.pluginId === BROWSER_PLUGIN) {
-        plugins.settingsRequest = null
-        openBrowserSettings()
-      } else {
-        // PluginSettingsHost consumes the request after opening the requested custom tab.
-        openSettings('plugins')
-      }
+      openPlugins()
     })
   })
   $effect(() => {
@@ -1792,10 +1881,18 @@
   }
 
   function leftLayoutOptions(slotId: LeftSlotId): Choice<string>[] {
+    if (slotId === 'browser') return browserPanelLayoutOptions('left')
+    if (isFilePanelId(slotId)) return filePanelLayoutOptions('left', slotId)
     const options: Choice<string>[] = []
     const group = layout.leftGroupOf(slotId)
     const activeGroupItems = group
-      ? group.items.filter(item => item === 'tools' ? layout.tool !== null : layout.visible(item))
+      ? group.items.filter(item =>
+          item === 'tools'
+            ? layout.tool !== null
+            : item === 'browser'
+              ? layout.leftExtras.includes('browser') && !layout.isDetached('browser') && layout.edgeZoneOf('browser') === null
+              : layout.visible(item),
+        )
       : []
     const isStacked = activeGroupItems.length >= 2
 
@@ -1828,6 +1925,14 @@
   }
 
   function runLeftLayoutAction(slotId: LeftSlotId, action: string) {
+    if (slotId === 'browser') {
+      runBrowserPanelLayoutAction('left', action)
+      return
+    }
+    if (isFilePanelId(slotId)) {
+      runFilePanelLayoutAction('left', slotId, action)
+      return
+    }
     const resolvedId: DetachablePanelId | null = slotId === 'tools' ? layout.tool : slotId
     if (handleSharedDockAction(resolvedId, action)) {
       if (browserFeature.enabled) browserStore.requestBoundsSync()
@@ -1855,6 +1960,8 @@
   }
 
   function rightLayoutOptions(view: RightView): Choice<string>[] {
+    if (view === 'browser') return browserPanelLayoutOptions('right')
+    if (isFilePanelId(view)) return filePanelLayoutOptions('right', view)
     const options: Choice<string>[] = []
     const order = visibleRightOrder
     const idx = order.indexOf(view)
@@ -1889,6 +1996,14 @@
   }
 
   function runRightLayoutAction(view: RightView, action: string) {
+    if (view === 'browser') {
+      runBrowserPanelLayoutAction('right', action)
+      return
+    }
+    if (isFilePanelId(view)) {
+      runFilePanelLayoutAction('right', view, action)
+      return
+    }
     if (view !== 'design' && handleSharedDockAction(view, action)) {
       if (browserFeature.enabled) browserStore.requestBoundsSync()
       return
@@ -1911,6 +2026,8 @@
   }
 
   function edgeLayoutOptions(edge: HorizontalHostZone, id: EdgeHostPanelId): Choice<string>[] {
+    if (id === 'browser') return browserPanelLayoutOptions(edge)
+    if (isFilePanelId(id)) return filePanelLayoutOptions(edge, id)
     const options: Choice<string>[] = []
     const panels = edge === 'bottom' ? visibleBottomPanels : visibleTopPanels
     const idx = panels.indexOf(id)
@@ -1923,6 +2040,14 @@
   }
 
   function runEdgeLayoutAction(edge: HorizontalHostZone, id: EdgeHostPanelId, action: string) {
+    if (id === 'browser') {
+      runBrowserPanelLayoutAction(edge, action)
+      return
+    }
+    if (isFilePanelId(id)) {
+      runFilePanelLayoutAction(edge, id, action)
+      return
+    }
     if (handleSharedDockAction(id, action)) {
       if (browserFeature.enabled) browserStore.requestBoundsSync()
       return
@@ -1936,24 +2061,456 @@
   }
 
   function leftExtraLayoutOptions(id: LeftExtraId): Choice<string>[] {
+    if (id === 'browser') return browserPanelLayoutOptions('left')
     const options: Choice<string>[] = []
     appendFourEdgeOptions(options, 'left', true)
     return options
   }
 
   function runLeftExtraLayoutAction(id: LeftExtraId, action: string) {
+    if (id === 'browser') {
+      runBrowserPanelLayoutAction('left', action)
+      return
+    }
     handleSharedDockAction(id, action)
     if (browserFeature.enabled) browserStore.requestBoundsSync()
   }
 
-  function browserSidePaneLayoutOptions(): Choice<string>[] {
+  function browserWorkspaceLayoutOptions(): Choice<string>[] {
+    return [
+      { id: 'stack-right-chat', label: 'Stack above Chat' },
+      { id: 'dock:right', label: 'Dock in Right Panel' },
+      { id: 'dock:left', label: 'Dock in Left Panel' },
+      { id: 'dock:top', label: 'Dock in Top Panel' },
+      { id: 'dock:bottom', label: 'Dock in Bottom Panel' },
+      { id: 'center-split', label: 'Center Split', separatorBefore: true },
+      { id: 'pop-out', label: 'Detach Window', separatorBefore: true },
+    ]
+  }
+
+  function runBrowserWorkspaceLayoutAction(action: string) {
+    if (!browserFeature.enabled) return
+    studioView = null
+    if (action === 'center-split') {
+      layout.closeBrowserPanel()
+      if (browserFeature.workspaceTabOpen) changeMode(workspaceMode.core)
+      browserStore.openSidePane()
+      browserStore.requestBoundsSync()
+      return
+    }
+    if (action === 'pop-out') {
+      if (browserFeature.workspaceTabOpen) changeMode(workspaceMode.core)
+      popOutPanel('browser')
+      return
+    }
+    // Keep the live Chromium tab open while handing off seamlessly from workspace to panel host.
+    browserStore.setSurfaceMode('side-pane', { syncSidePaneOpen: false })
+    if (browserFeature.workspaceTabOpen) changeMode(workspaceMode.core)
+    if (action === 'stack-right-chat') {
+      layout.stackRight('browser', 'top', 'chat')
+    } else {
+      handleSharedDockAction('browser', action)
+    }
+    browserStore.requestBoundsSync()
+  }
+
+  function browserPanelLayoutOptions(host: HostZone | 'center'): Choice<string>[] {
     const options: Choice<string>[] = []
-    appendFourEdgeOptions(options, 'center', true)
+    if (host === 'left') {
+      const group = layout.leftGroupOf('browser')
+      const activeGroupItems = group
+        ? group.items.filter(item =>
+            item === 'tools'
+              ? layout.tool !== null
+              : item === 'browser'
+                ? layout.leftExtras.includes('browser') && !layout.isDetached('browser') && layout.edgeZoneOf('browser') === null
+                : layout.visible(item),
+          )
+        : []
+      if (activeGroupItems.length >= 2) {
+        const idx = activeGroupItems.indexOf('browser')
+        if (idx > 0) options.push({ id: 'move-up', label: 'Move up' })
+        if (idx >= 0 && idx < activeGroupItems.length - 1) options.push({ id: 'move-down', label: 'Move down' })
+        options.push({ id: 'unstack', label: 'Unstack to column' })
+      } else {
+        for (const other of docks) {
+          options.push({ id: 'stack-below:' + other.id, label: 'Stack below ' + railLabel(other.id) })
+        }
+      }
+    } else if (host === 'right') {
+      const order = visibleRightOrder
+      const idx = order.indexOf('browser')
+      if (order.length > 1) {
+        if (idx > 0) options.push({ id: 'move-up', label: 'Move up' })
+        if (idx >= 0 && idx < order.length - 1) options.push({ id: 'move-down', label: 'Move down' })
+        options.push({ id: 'solo', label: 'Expand to full height' })
+      }
+      if (!order.includes('chat') && !layout.isDetached('chat') && layout.edgeZoneOf('chat') === null && !layout.leftExtras.includes('chat')) {
+        options.push({ id: 'stack:chat', label: 'Stack with Chat' })
+      }
+      for (const item of railPanels) {
+        if (!order.includes(item.id) && !layout.isDetached(item.id)) {
+          options.push({ id: 'stack:' + item.id, label: 'Stack with ' + rightViewLabel(item.id) })
+        }
+      }
+    } else if (host === 'top' || host === 'bottom') {
+      const panels = host === 'bottom' ? visibleBottomPanels : visibleTopPanels
+      const idx = panels.indexOf('browser')
+      if (panels.length > 1) {
+        if (idx > 0) options.push({ id: 'move-edge-left', label: 'Move left' })
+        if (idx >= 0 && idx < panels.length - 1) options.push({ id: 'move-edge-right', label: 'Move right' })
+      }
+    }
+
+    const edgeChoices: { id: string; label: string }[] = []
+    if (host !== 'left') edgeChoices.push({ id: 'dock:left', label: 'Move Left' })
+    if (host !== 'right') {
+      edgeChoices.push({ id: 'dock:right', label: 'Move Right' })
+      edgeChoices.push({ id: 'stack-right-chat', label: 'Stack in Right' })
+    }
+    if (host !== 'top') edgeChoices.push({ id: 'dock:top', label: 'Move Top' })
+    if (host !== 'bottom') edgeChoices.push({ id: 'dock:bottom', label: 'Move Bottom' })
+    if (host !== 'center') edgeChoices.push({ id: 'center-split', label: 'Center Split' })
+    edgeChoices.forEach((choice, idx) => {
+      options.push({ ...choice, ...(idx === 0 && options.length > 0 ? { separatorBefore: true } : {}) })
+    })
+
+    options.push({ id: 'pop-out', label: 'Detach Window', separatorBefore: true })
+    options.push({ id: 'expand-main', label: 'Expand to Main Workspace', separatorBefore: true })
+    options.push({ id: 'close-panel', label: 'Close' })
     return options
   }
 
+  function runBrowserPanelLayoutAction(host: HostZone | 'center', action: string) {
+    if (action === 'expand-main') {
+      layout.closeBrowserPanel()
+      browserStore.popToWorkspaceTab()
+      return
+    }
+    if (action === 'close-panel') {
+      layout.closeBrowserPanel()
+      browserStore.closeSidePane()
+      return
+    }
+    if (action === 'center-split') {
+      layout.closeBrowserPanel()
+      studioView = null
+      browserStore.openSidePane()
+      browserStore.requestBoundsSync()
+      return
+    }
+    if (action === 'stack-right-chat') {
+      browserStore.closeSidePane()
+      layout.stackRight('browser', 'top', 'chat')
+      browserStore.requestBoundsSync()
+      return
+    }
+    if (handleSharedDockAction('browser', action)) {
+      if (browserFeature.enabled) browserStore.requestBoundsSync()
+      return
+    }
+    if (host === 'left') {
+      if (action === 'move-up') layout.moveLeftInStack('browser', -1)
+      else if (action === 'move-down') layout.moveLeftInStack('browser', 1)
+      else if (action === 'unstack') layout.unstackLeft('browser')
+      else if (action.startsWith('stack-below:')) {
+        const target = action.slice('stack-below:'.length) as PanelId
+        layout.stackLeft('browser', target, 'bottom')
+      }
+    } else if (host === 'right') {
+      if (action === 'move-up') layout.moveRightView('browser', -1)
+      else if (action === 'move-down') layout.moveRightView('browser', 1)
+      else if (action === 'solo') layout.soloRightView('browser')
+      else if (action.startsWith('stack:')) {
+        const target = action.slice('stack:'.length) as RightView
+        layout.stackRight(target)
+      }
+    } else if (host === 'top' || host === 'bottom') {
+      if (action === 'move-edge-left') layout.moveInEdge(host, 'browser', -1)
+      else if (action === 'move-edge-right') layout.moveInEdge(host, 'browser', 1)
+    }
+    if (browserFeature.enabled) browserStore.requestBoundsSync()
+  }
+
+  function browserSidePaneLayoutOptions(): Choice<string>[] {
+    return browserPanelLayoutOptions('center')
+  }
+
   function runBrowserSidePaneLayoutAction(action: string) {
-    handleSharedDockAction('browser', action)
+    runBrowserPanelLayoutAction('center', action)
+  }
+
+  // --- Universal File-to-Panel Multitasking ---
+
+  const mainFileDockable = $derived(
+    Boolean(editor.draft && !pluginTab && !studioView && !fileEditors.active),
+  )
+
+  function mainFileLayoutOptions(): Choice<string>[] {
+    if (!mainFileDockable) return []
+    return [
+      { id: 'dock:right', label: 'Dock in Right Panel' },
+      { id: 'stack-right-chat', label: 'Stack in Right' },
+      { id: 'dock:left', label: 'Dock in Left Panel' },
+      { id: 'dock:top', label: 'Dock in Top Panel' },
+      { id: 'dock:bottom', label: 'Dock in Bottom Panel' },
+      { id: 'pop-out', label: 'Detach Window', separatorBefore: true },
+    ]
+  }
+
+  function pickFallbackMainDoc(excludingId: string): string | null {
+    const validIds = new Set(
+      studio.documents
+        .filter(item => item.id !== excludingId && !isBrowserKind(item.kind) && !layout.isFileDocked(item.id))
+        .map(item => item.id),
+    )
+    for (const candidate of recentMainDocIds) {
+      if (validIds.has(candidate)) return candidate
+    }
+    return null
+  }
+
+  async function routeBrowserFileToPanel(docId: string, action: string) {
+    if (!browserFeature.enabled) return
+    await browserStore.openBrowserFile(docId)
+    browserStore.setSurfaceMode('side-pane', { syncSidePaneOpen: false })
+    if (browserFeature.workspaceTabOpen) changeMode(workspaceMode.core)
+    if (action === 'pop-out') {
+      popOutPanel('browser')
+    } else if (action === 'stack-right-chat') {
+      layout.stackRight('browser', 'top', 'chat')
+    } else if (action === 'dock:left') {
+      layout.dockPanel('browser', 'left')
+    } else if (action === 'dock:top') {
+      layout.dockPanel('browser', 'top')
+    } else if (action === 'dock:bottom') {
+      layout.dockPanel('browser', 'bottom')
+    } else {
+      layout.dockPanel('browser', 'right')
+    }
+    browserStore.requestBoundsSync()
+  }
+
+  async function runMainFileLayoutAction(action: string) {
+    const current = editor.draft?.document
+    if (!current) return
+    if (!await editor.flush()) return
+    const docId = current.id
+    const docTitle = current.title || 'Document'
+    const docKind = current.kind
+
+    if (isBrowserKind(docKind) && browserFeature.enabled) {
+      await routeBrowserFileToPanel(docId, action)
+      return
+    }
+
+    const panelId = filePanelId(docId)
+    if (action === 'pop-out') {
+      layout.dockFileToPanel(docId, 'detached')
+    } else if (action === 'stack-right-chat') {
+      layout.dockFileToPanel(docId, 'right', { stack: true })
+    } else if (action === 'dock:left') {
+      layout.dockFileToPanel(docId, 'left')
+    } else if (action === 'dock:top') {
+      layout.dockFileToPanel(docId, 'top')
+    } else if (action === 'dock:bottom') {
+      layout.dockFileToPanel(docId, 'bottom')
+    } else {
+      layout.dockFileToPanel(docId, 'right')
+    }
+
+    const fallbackId = pickFallbackMainDoc(docId)
+    if (fallbackId) {
+      await studio.selectDocument(fallbackId)
+    } else {
+      await editor.open(null)
+    }
+
+    if (action === 'pop-out') {
+      void openDetachedPanelWindow(panelId, docTitle).catch(cause => {
+        studio.error = errorMessage(cause)
+        layout.dockBack(panelId)
+      })
+    }
+    if (browserFeature.enabled) browserStore.requestBoundsSync()
+  }
+
+  async function openFileInPanel(doc: Document, target: 'right' | 'detached') {
+    if (isBrowserKind(doc.kind) && browserFeature.enabled) {
+      await routeBrowserFileToPanel(doc.id, target === 'detached' ? 'pop-out' : 'dock:right')
+      return
+    }
+    if (editor.draft?.document.id === doc.id) {
+      await runMainFileLayoutAction(target === 'detached' ? 'pop-out' : 'dock:right')
+      return
+    }
+    const panelId = filePanelId(doc.id)
+    if (target === 'detached') {
+      layout.dockFileToPanel(doc.id, 'detached')
+      void openDetachedPanelWindow(panelId, doc.title || 'Document').catch(cause => {
+        studio.error = errorMessage(cause)
+        layout.dockBack(panelId)
+      })
+    } else {
+      layout.dockFileToPanel(doc.id, 'right')
+    }
+    if (browserFeature.enabled) browserStore.requestBoundsSync()
+  }
+
+  function focusDockedFile(docId: string) {
+    let panelId: FilePanelId
+    try {
+      panelId = filePanelId(docId)
+    } catch {
+      return
+    }
+    if (layout.isDetached(panelId)) {
+      focusOrDockDetached(panelId, false)
+      return
+    }
+    const zone = layout.panelZone(panelId)
+    if (zone === 'right') {
+      if (!layout.rightOpen || !layout.rightStack.includes(panelId)) {
+        layout.selectRight(panelId)
+      }
+    } else if (zone === 'left') {
+      if (!layout.visible(panelId)) layout.open(panelId)
+    }
+    void tick().then(() => {
+      const el = document.querySelector<HTMLElement>(`[data-docked-file="${CSS.escape(docId)}"]`)
+      el?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    })
+  }
+
+  async function expandFileToMain(docId: string) {
+    let panelId: FilePanelId
+    try {
+      panelId = filePanelId(docId)
+    } catch {
+      return
+    }
+    const wasDetached = layout.isDetached(panelId)
+    layout.closeFilePanel(panelId)
+    if (wasDetached) {
+      void dockDetachedPanelBack(panelId).catch(() => undefined)
+    }
+    markUserNavigation()
+    studioView = null
+    const listed = studio.documents.find(item => item.id === docId)
+    if (listed && isBrowserKind(listed.kind) && browserFeature.enabled) {
+      await openBrowserFile(docId)
+      return
+    }
+    await studio.selectDocument(docId)
+    if (browserFeature.enabled) browserStore.requestBoundsSync()
+  }
+
+  function filePanelLayoutOptions(host: HostZone, id: FilePanelId): Choice<string>[] {
+    const options: Choice<string>[] = [
+      { id: 'expand-main', label: 'Expand to Main Workspace' },
+    ]
+    if (host === 'left') {
+      const group = layout.leftGroupOf(id)
+      const activeGroupItems = group
+        ? group.items.filter(item =>
+            item === 'tools'
+              ? layout.tool !== null
+              : item === 'browser'
+                ? layout.leftExtras.includes('browser') && !layout.isDetached('browser') && layout.edgeZoneOf('browser') === null
+                : layout.visible(item),
+          )
+        : []
+      if (activeGroupItems.length >= 2) {
+        const idx = activeGroupItems.indexOf(id)
+        if (idx > 0) options.push({ id: 'move-up', label: 'Move up', separatorBefore: true })
+        if (idx >= 0 && idx < activeGroupItems.length - 1) options.push({ id: 'move-down', label: 'Move down' })
+        options.push({ id: 'unstack', label: 'Unstack to column' })
+      } else {
+        let firstStack = true
+        for (const other of docks) {
+          if (other.id !== id) {
+            options.push({ id: 'stack-below:' + other.id, label: 'Stack below ' + railLabel(other.id), ...(firstStack ? { separatorBefore: true } : {}) })
+            firstStack = false
+          }
+        }
+      }
+    } else if (host === 'right') {
+      const order = visibleRightOrder
+      const idx = order.indexOf(id)
+      if (order.length > 1) {
+        if (idx > 0) options.push({ id: 'move-up', label: 'Move up', separatorBefore: true })
+        if (idx >= 0 && idx < order.length - 1) options.push({ id: 'move-down', label: 'Move down' })
+        options.push({ id: 'solo', label: 'Expand to full height' })
+      }
+      if (!order.includes('chat') && !layout.isDetached('chat') && layout.edgeZoneOf('chat') === null && !layout.leftExtras.includes('chat')) {
+        options.push({ id: 'stack:chat', label: 'Stack with Chat', separatorBefore: order.length <= 1 })
+      }
+    } else if (host === 'top' || host === 'bottom') {
+      const panels = host === 'bottom' ? visibleBottomPanels : visibleTopPanels
+      const idx = panels.indexOf(id)
+      if (panels.length > 1) {
+        if (idx > 0) options.push({ id: 'move-edge-left', label: 'Move left', separatorBefore: true })
+        if (idx >= 0 && idx < panels.length - 1) options.push({ id: 'move-edge-right', label: 'Move right' })
+      }
+    }
+
+    const moves: { id: string; label: string }[] = []
+    if (host !== 'left') moves.push({ id: 'dock:left', label: 'Move Left' })
+    if (host !== 'right') {
+      moves.push({ id: 'dock:right', label: 'Move Right' })
+      moves.push({ id: 'stack-right-chat', label: 'Stack in Right' })
+    }
+    if (host !== 'top') moves.push({ id: 'dock:top', label: 'Move Top' })
+    if (host !== 'bottom') moves.push({ id: 'dock:bottom', label: 'Move Bottom' })
+    moves.forEach((choice, idx) => {
+      options.push({ ...choice, ...(idx === 0 ? { separatorBefore: true } : {}) })
+    })
+
+    options.push({ id: 'pop-out', label: 'Detach Window', separatorBefore: true })
+    options.push({ id: 'close-panel', label: 'Close', separatorBefore: true })
+    return options
+  }
+
+  function runFilePanelLayoutAction(host: HostZone, id: FilePanelId, action: string) {
+    const docId = filePanelDocId(id)
+    if (action === 'expand-main') {
+      void expandFileToMain(docId)
+      return
+    }
+    if (action === 'close-panel') {
+      layout.closeFilePanel(id)
+      if (browserFeature.enabled) browserStore.requestBoundsSync()
+      return
+    }
+    if (action === 'stack-right-chat') {
+      layout.stackRight(id, 'top', 'chat')
+      if (browserFeature.enabled) browserStore.requestBoundsSync()
+      return
+    }
+    if (handleSharedDockAction(id, action)) {
+      if (browserFeature.enabled) browserStore.requestBoundsSync()
+      return
+    }
+    if (host === 'left') {
+      if (action === 'move-up') layout.moveLeftInStack(id, -1)
+      else if (action === 'move-down') layout.moveLeftInStack(id, 1)
+      else if (action === 'unstack') layout.unstackLeft(id)
+      else if (action.startsWith('stack-below:')) {
+        const target = action.slice('stack-below:'.length) as PanelId
+        layout.stackLeft(id, target, 'bottom')
+      }
+    } else if (host === 'right') {
+      if (action === 'move-up') layout.moveRightView(id, -1)
+      else if (action === 'move-down') layout.moveRightView(id, 1)
+      else if (action === 'solo') layout.soloRightView(id)
+      else if (action.startsWith('stack:')) {
+        const target = action.slice('stack:'.length) as RightView
+        layout.stackRight(target)
+      }
+    } else if (host === 'top' || host === 'bottom') {
+      if (action === 'move-edge-left') layout.moveInEdge(host, id, -1)
+      else if (action === 'move-edge-right') layout.moveInEdge(host, id, 1)
+    }
     if (browserFeature.enabled) browserStore.requestBoundsSync()
   }
 
@@ -2047,6 +2604,7 @@
     const isDesignDrag = dragging.kind === 'right' && draggedId === 'design'
     const isLeftStackable =
       dragging.kind === 'left' ||
+      resolvedPanel === 'browser' ||
       (resolvedPanel !== null && isPanelId(resolvedPanel))
 
     // 0. Hovering an existing Bottom or Top panel host cell (horizontal side-by-side docking).
@@ -2133,7 +2691,7 @@
           label: 'Stack below',
         }
       }
-      if (slotId !== 'tools') {
+      if (slotId !== 'tools' && slotId !== 'browser') {
         const after = relX >= 0.5
         return {
           kind: 'left-col',
@@ -2244,6 +2802,9 @@
       } else if (destination.kind === 'left-stack') {
         if (source.kind === 'left') {
           layout.stackLeft(source.id, destination.target, destination.position)
+        } else if (resolvedPanel === 'browser') {
+          layout.stackLeft('browser', destination.target, destination.position)
+          browserStore.closeSidePane()
         } else if (resolvedPanel && isPanelId(resolvedPanel)) {
           layout.stackLeft(resolvedPanel, destination.target, destination.position)
         }
@@ -2514,7 +3075,9 @@
       toolLayoutOptions={leftLayoutOptions('tools')}
       ontoollayout={action => runLeftLayoutAction('tools', action)}
       ontooldrag={startDrag}
-      ontooldragend={endDrag} />
+      ontooldragend={endDrag}
+      fileLayoutOptions={mainFileLayoutOptions()}
+      onfilelayout={action => void runMainFileLayoutAction(action)} />
     {#if drop}
       <div
         class="drop-preview"
@@ -2537,7 +3100,7 @@
         {#each workspaceItems as entry (entry.id)}
           {#if entry.id === 'canvas'}
             {#each visibleLeftExtras as extraId (extraId)}
-              <div class="left-extra-slot" data-recorder-zone="sidebar" data-left-extra={extraId}>
+              <div class="left-extra-slot" data-recorder-zone="sidebar" data-left-extra={extraId} data-left-slot={extraId === 'browser' ? 'browser' : undefined}>
                 <PanelFrame />
                 {#if extraId === 'chat'}
                   <BottomChat
@@ -2551,7 +3114,7 @@
                     ondragstart={(_view, event) => startLeftExtraDrag('chat', event)}
                     ondragend={endDrag}
                   />
-                {:else if extraId === 'browser' && browserSidePaneView.component}
+                {:else if extraId === 'browser' && activeBrowserSurface === 'left' && browserSidePaneView.component}
                   <browserSidePaneView.component
                     embedded
                     layoutOptions={leftExtraLayoutOptions('browser')}
@@ -2562,7 +3125,10 @@
                       layout.removeLeftExtra('browser')
                       openBrowserWorkspaceTab()
                     }}
-                    onclose={() => layout.removeLeftExtra('browser')}
+                    onclose={() => {
+                      layout.removeLeftExtra('browser')
+                      browserStore.closeSidePane()
+                    }}
                   />
                 {/if}
               </div>
@@ -2630,7 +3196,8 @@
                 {#if pluginTab && !hostWorkspaceTab}<div class="tab-slot" hidden={!!studioView} inert={!!studioView}><PluginWorkspacePage tab={pluginTab} /></div>{/if}
                 {#if hostWorkspaceTab && !studioView}
                   {@const HostTab = hostWorkspaceTabs[hostWorkspaceTab.key].component}
-                  {#if HostTab}<div class="tab-slot"><HostTab onswitchtosidepane={dockBrowserToSidePane} onopensidebar={() => layout.open(RECORDER_PANEL_KEY)} /></div>{/if}
+                  {@const isBrowserHostTab = hostWorkspaceTab.key === BROWSER_TAB_KEY || hostWorkspaceTab.key === BROWSER_TAB_MODE}
+                  {#if HostTab}<div class="tab-slot"><HostTab onswitchtosidepane={dockBrowserToSidePane} onopensidebar={() => layout.open(RECORDER_PANEL_KEY)} layoutOptions={isBrowserHostTab ? browserWorkspaceLayoutOptions() : undefined} onlayoutaction={isBrowserHostTab ? runBrowserWorkspaceLayoutAction : undefined} /></div>{/if}
                 {/if}
                 {#if studioView || pluginTab}{@render agentActivity()}{/if}
                 <!-- The open item stays mounted under a plugin page or studio view, so it keeps its state and unsaved edits. -->
@@ -2653,7 +3220,19 @@
                       {#if !layout.visible('files')}
                         {@render workspaceTools()}
                       {:else}
-                        <header class="document-header">{@render heading()}</header>
+                        <header class="document-header">
+                          <span class="document-header-spacer" aria-hidden="true"></span>
+                          <div class="document-header-center">{@render heading()}</div>
+                          <div class="document-header-actions">
+                            {#if mainFileDockable}
+                              <PanelLayoutMenu
+                                label="File layout"
+                                options={mainFileLayoutOptions()}
+                                onselect={action => void runMainFileLayoutAction(action)}
+                              />
+                            {/if}
+                          </div>
+                        </header>
                       {/if}
                       {@render agentActivity()}
                     {/if}
@@ -2930,7 +3509,8 @@
               {@const item = column.slots[0].panel}
               {@const pluginPanel = plugins.panels.find(panel => panel.dockId === item.id)}
               <div class="dock-slot" data-recorder-zone="sidebar">
-                <DockPanel id={item.id} side={item.side} width={item.width} label={pluginPanel?.title}
+                <DockPanel id={item.id} side={item.side} width={item.width} label={isFilePanelId(item.id) ? railLabel(item.id) : pluginPanel?.title}
+                  selfHeader={isFilePanelId(item.id)}
                   heading={item.id === 'files' ? vaultHeading : undefined}
                   layoutOptions={leftLayoutOptions(item.id)}
                   onlayoutaction={action => runLeftLayoutAction(item.id, action)}
@@ -2940,10 +3520,10 @@
                 {#if item.id === 'files'}{@render workspaceTools()}{/if}
               </div>
             {:else}
-              {@const activeSlotIds = column.slots.map(slot => slot.kind === 'tool' ? 'tools' as const : slot.panel.id)}
+              {@const activeSlotIds = column.slots.map(slot => slot.kind === 'tool' ? 'tools' as const : slot.kind === 'browser' ? 'browser' as const : slot.panel.id)}
               <div class="dock-slot" data-recorder-zone="sidebar">
                 <div class="dock-column" style:inline-size={column.width + 'px'}>
-                  {#each column.slots as slot, slotIndex (slot.kind === 'tool' ? 'tools' : slot.panel.id)}
+                  {#each column.slots as slot, slotIndex (slot.kind === 'tool' ? 'tools' : slot.kind === 'browser' ? 'browser' : slot.panel.id)}
                     {#if slotIndex > 0 && column.groupAnchor}
                       <RowSplitter
                         label="Resize stacked left panels"
@@ -2956,11 +3536,33 @@
                     <div class="dock-cell" class:not-first={slotIndex > 0} style:flex={`${column.ratios[slotIndex] ?? 0.5} 1 0`}>
                       {#if slot.kind === 'tool'}
                         {@render toolDock(true, column.primaryId)}
+                      {:else if slot.kind === 'browser'}
+                        <div class="dock-browser-cell" data-left-slot="browser">
+                          <PanelFrame />
+                          {#if activeBrowserSurface === 'left' && browserSidePaneView.component}
+                            <browserSidePaneView.component
+                              embedded
+                              layoutOptions={leftLayoutOptions('browser')}
+                              onlayoutaction={action => runLeftLayoutAction('browser', action)}
+                              ondragstart={event => startDrag('browser', event)}
+                              ondragend={endDrag}
+                              onpoptotab={() => {
+                                layout.removeLeftExtra('browser')
+                                openBrowserWorkspaceTab()
+                              }}
+                              onclose={() => {
+                                layout.removeLeftExtra('browser')
+                                browserStore.closeSidePane()
+                              }}
+                            />
+                          {/if}
+                        </div>
                       {:else}
                         {@const item = slot.panel}
                         {@const pluginPanel = plugins.panels.find(panel => panel.dockId === item.id)}
                         <DockPanel id={item.id} side={item.side} width={column.width} stacked resizeId={column.primaryId}
-                          label={pluginPanel?.title}
+                          selfHeader={isFilePanelId(item.id)}
+                          label={isFilePanelId(item.id) ? railLabel(item.id) : pluginPanel?.title}
                           heading={item.id === 'files' ? vaultHeading : undefined}
                           layoutOptions={leftLayoutOptions(item.id)}
                           onlayoutaction={action => runLeftLayoutAction(item.id, action)}
@@ -3037,6 +3639,32 @@
         <Button variant="plain" class={['rail-button', { active: inspectorOpen }]} title="Design Inspector · Shift+Click to stack" aria-label="Design Inspector"
           aria-pressed={inspectorOpen} onclick={event => event.shiftKey ? layout.toggleRightStack('design') : layout.selectRight('design')}><SlidersHorizontal size={17} strokeWidth={1.75}/></Button>
       {/if}
+      {#if browserFeature.enabled && (layout.rightStack.includes('browser') || layout.isDetached('browser'))}
+        {@const browserDetached = layout.isDetached('browser')}
+        {@const browserRightActive = !browserDetached && layout.rightOpen && visibleRightOrder.includes('browser')}
+        <Button variant="plain" class={['rail-button', { active: browserRightActive, detached: browserDetached }]}
+          data-detached={browserDetached ? 'true' : undefined}
+          title={browserDetached ? 'Browser (detached window) · Click to focus · Shift+Click to dock back' : 'Browser · Shift+Click to stack'}
+          aria-label="Browser"
+          aria-pressed={browserRightActive}
+          onclick={event => {
+            if (browserDetached) {
+              focusOrDockDetached('browser', event.shiftKey)
+              return
+            }
+            if (event.shiftKey) layout.toggleRightStack('browser')
+            else layout.selectRight('browser')
+          }}
+          oncontextmenu={event => {
+            if (!browserDetached) return
+            contextMenu.open(event, [
+              { label: 'Focus Browser window', run: () => focusOrDockDetached('browser', false) },
+              { label: 'Dock back to main window', run: () => focusOrDockDetached('browser', true) },
+            ])
+          }}>
+          <Globe size={17} strokeWidth={1.75} />
+        </Button>
+      {/if}
       {#each railPanels as item (item.id)}
         {@const Icon = railIcon(item.id)}
         {@const pluginPanel = railPanel(item.id)}
@@ -3079,6 +3707,9 @@
     <DocumentTree onmode={changeMode} onreview={() => { panel = 'conflict' }} viewActive={!!studioView} onselectitem={() => { markUserNavigation(); studioView = null }}
       onselectbrowser={id => void openBrowserFile(id)}
       oncreatebrowser={folderId => void createBrowserFileInVault(folderId)}
+      onopeninpanel={(doc, target) => void openFileInPanel(doc, target)}
+      isDockedFile={docId => layout.isFileDocked(docId)}
+      onfocusdockedfile={docId => focusDockedFile(docId)}
       onexportcanvas={() => canvasWorkspace?.openExport()}
       ontemplates={() => { panel = 'templates' }}
       onimport={() => void importDocuments()} onexported={file => { exported = file }} />
@@ -3115,6 +3746,25 @@
       {#if dictionaryPanel.component}<dictionaryPanel.component />{/if}
     {:else if item.id === 'citations'}
       {#if citationsPanel.component}<citationsPanel.component onJumpToLine={jumpToCitation} onInsertCitation={insertCitation} />{/if}
+    {:else if isFilePanelId(item.id)}
+      {@const fileId = item.id}
+      <DockedFilePanel
+        documentId={filePanelDocId(fileId)}
+        hostEdge="left"
+        layoutOptions={filePanelLayoutOptions('left', fileId)}
+        onlayoutaction={action => runFilePanelLayoutAction('left', fileId, action)}
+        onexpand={docId => void expandFileToMain(docId)}
+        onclose={() => layout.closeFilePanel(fileId)}
+        onrouteBrowser={docId => {
+          layout.closeFilePanel(fileId)
+          void routeBrowserFileToPanel(docId, 'dock:left')
+        }}
+        ondragstart={event => startDrag(fileId, event)}
+        ondragend={endDrag}
+        onexported={file => { exported = file }}
+        onsetup={openSetup}
+        onopenlink={action => void openCanvasLink(action)}
+      />
     {:else if recorderEnabled && isRecorderPanelKey(pluginPanel?.key)}
       {#if recorderSidebarView.component}<recorderSidebarView.component onopenstudio={openRecorderStudioTab} />{/if}
     {:else if pluginPanel}
@@ -3141,7 +3791,7 @@
     {:else if view === 'history' || view === 'export' || view === 'appearance' || view === 'canvas-options' || view === 'plugin-menu'}
       <ToolPanelBody tool={view} onclose={() => layout.closeRightView(view)} onexported={file => { exported = file }} />
     {:else if view === 'browser'}
-      {#if browserSidePaneView.component}
+      {#if activeBrowserSurface === 'right' && browserSidePaneView.component}
         <browserSidePaneView.component
           embedded
           layoutOptions={rightLayoutOptions('browser')}
@@ -3152,9 +3802,30 @@
             layout.closeRightView('browser')
             openBrowserWorkspaceTab()
           }}
-          onclose={() => layout.closeRightView('browser')}
+          onclose={() => {
+            layout.closeRightView('browser')
+            browserStore.closeSidePane()
+          }}
         />
       {/if}
+    {:else if isFilePanelId(view)}
+      <DockedFilePanel
+        documentId={filePanelDocId(view)}
+        hostEdge="right"
+        layoutOptions={filePanelLayoutOptions('right', view)}
+        onlayoutaction={action => runFilePanelLayoutAction('right', view, action)}
+        onexpand={docId => void expandFileToMain(docId)}
+        onclose={() => layout.closeFilePanel(view)}
+        onrouteBrowser={docId => {
+          layout.closeFilePanel(view)
+          void routeBrowserFileToPanel(docId, 'dock:right')
+        }}
+        ondragstart={event => startRightDrag(view, event)}
+        ondragend={endDrag}
+        onexported={file => { exported = file }}
+        onsetup={openSetup}
+        onopenlink={action => void openCanvasLink(action)}
+      />
     {:else if recorderEnabled && isRecorderPanelKey(matchedPlugin?.key)}
       {#if recorderSidebarView.component}<recorderSidebarView.component onopenstudio={openRecorderStudioTab} />{/if}
     {:else if matchedPlugin}
@@ -3192,7 +3863,7 @@
         ondragend={endDrag}
       />
     {:else if id === 'browser'}
-      {#if browserSidePaneView.component}
+      {#if activeBrowserSurface === hostEdge && browserSidePaneView.component}
         <browserSidePaneView.component
           embedded
           layoutOptions={edgeLayoutOptions(hostEdge, 'browser')}
@@ -3203,9 +3874,30 @@
             layout.removeFromEdge('browser', hostEdge)
             openBrowserWorkspaceTab()
           }}
-          onclose={() => layout.removeFromEdge('browser', hostEdge)}
+          onclose={() => {
+            layout.removeFromEdge('browser', hostEdge)
+            browserStore.closeSidePane()
+          }}
         />
       {/if}
+    {:else if isFilePanelId(id)}
+      <DockedFilePanel
+        documentId={filePanelDocId(id)}
+        {hostEdge}
+        layoutOptions={filePanelLayoutOptions(hostEdge, id)}
+        onlayoutaction={action => runFilePanelLayoutAction(hostEdge, id, action)}
+        onexpand={docId => void expandFileToMain(docId)}
+        onclose={() => layout.closeFilePanel(id)}
+        onrouteBrowser={docId => {
+          layout.closeFilePanel(id)
+          void routeBrowserFileToPanel(docId, hostEdge === 'top' ? 'dock:top' : 'dock:bottom')
+        }}
+        ondragstart={event => startEdgeDrag(hostEdge, id, event)}
+        ondragend={endDrag}
+        onexported={file => { exported = file }}
+        onsetup={openSetup}
+        onopenlink={action => void openCanvasLink(action)}
+      />
     {:else if recorderEnabled && isRecorderPanelKey(matchedPlugin?.key)}
       {#if recorderSidebarView.component}<recorderSidebarView.component onopenstudio={openRecorderStudioTab} />{/if}
     {:else if matchedPlugin}
@@ -3240,6 +3932,7 @@
       onopenappearance={showAppearance}
       onopenusage={() => layout.toggle('usage')}
       onopencontrols={() => layout.toggle('controls')}
+      onopenplugins={openPlugins}
       onopendictionary={() => layout.open('dictionary')}
       onopentemplates={studio.project ? () => { panel = 'templates' } : undefined}
       onnewcanvas={studio.projectId ? () => void createNewCanvasFromCommand() : undefined}
@@ -3294,14 +3987,39 @@
   .chat-sidebar:not(.open) { display: none; }
   .document-header {
     flex: none;
+    display: grid;
+    grid-template-columns: minmax(32px, 1fr) minmax(0, auto) minmax(32px, 1fr);
+    align-items: center;
+    gap: 8px;
+    block-size: var(--h-workspace-header);
+    min-inline-size: 0;
+    padding-inline: 12px 8px;
+    background: var(--chrome);
+    border-block-end: 1px solid var(--line);
+  }
+  .document-header-center {
+    min-inline-size: 0;
     display: flex;
     align-items: center;
     justify-content: center;
-    block-size: var(--h-workspace-header);
-    min-inline-size: 0;
-    padding-inline: 12px;
-    background: var(--chrome);
-    border-block-end: 1px solid var(--line);
+  }
+  .document-header-actions {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 2px;
+    min-inline-size: 32px;
+  }
+  .document-header-actions :global(.panel-layout-btn) {
+    inline-size: var(--h-compact);
+    min-block-size: var(--h-compact);
+    padding: 0;
+    border-radius: var(--r-chip);
+    color: var(--muted);
+  }
+  .document-header-actions :global(.panel-layout-btn:hover) {
+    background: var(--hover);
+    color: var(--ink);
   }
   @media print { .document-header { display: none; } }
   /* The far-right rail switches the right sidebar between Chat and right-side panels. */
@@ -3531,6 +4249,17 @@
     min-block-size: 120px;
   }
   .dock-cell.not-first { margin-block-start: -1px; }
+  .dock-browser-cell {
+    position: relative;
+    flex: 1 1 auto;
+    min-inline-size: 0;
+    min-block-size: 0;
+    block-size: 100%;
+    display: flex;
+    flex-direction: column;
+    background: var(--chrome);
+    overflow: hidden;
+  }
   .left-extra-slot {
     position: relative;
     flex: none;

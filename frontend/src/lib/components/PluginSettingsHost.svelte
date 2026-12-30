@@ -23,10 +23,7 @@
   import Input from '../ui/Input.svelte'
   import Select from '../ui/Select.svelte'
   import Textarea from '../ui/Textarea.svelte'
-  // A plugin's settings, the same in Plugins and in Settings: the fields its
-  // manifest declares, in their sections and groups and shown only while
-  // their `when` holds, and the settings pages the plugin draws itself with
-  // api.ui.registerSettingsTab.
+  // Plugins hosts manifest fields and pages contributed through api.ui.registerSettingsTab.
   import { untrack, type Snippet } from 'svelte'
   import { Trash2 } from '@lucide/svelte'
   import { errorMessage } from '../api/errors'
@@ -34,6 +31,8 @@
   import type { PluginInfo, SettingsScope } from '../api/plugins'
   import { plugins, settingsLayout, type SettingsTabEntry } from '../plugins/runtime.svelte'
   import { BROWSER_PLUGIN, BROWSER_SETTINGS_KEY, browserFeature } from '../browser/feature.svelte'
+  import { RECORDER_PLUGIN, recorderFeature } from '../recorder/feature.svelte'
+  import RecorderSidebarPanel from '../recorder/RecorderSidebarPanel.svelte'
   import BrowserSettings from '../browser/BrowserSettings.svelte'
   import { studio } from '../stores/workspace.svelte'
 
@@ -56,6 +55,7 @@
   /** What is typed into each write-only secret field. */
   let secretDraft = $state<Record<string, string>>({})
   let request = 0
+  let browserSettings = $state<ReturnType<typeof BrowserSettings>>()
 
   const schema = $derived(plugin.settingsSchema ?? [])
   const sections = $derived(settingsLayout(schema, values))
@@ -74,7 +74,7 @@
     if (!request || request.pluginId !== plugin.id) return
     const tab = request.tab ? customTabs.find(item => item.id === request.tab) : undefined
     untrack(() => {
-      if (tab) page = tab.key
+      page = tab?.key ?? ''
       plugins.settingsRequest = null
     })
   })
@@ -134,6 +134,7 @@
   }
 
   export function dismiss() {
+    if (browserSettings?.dismiss()) return true
     if (!resetArmed) return false
     resetArmed = false
     return true
@@ -227,8 +228,14 @@
 
   {#if hostBrowserSettings}
     <div class="settings-page" role="region" aria-label={activeTab?.title ?? 'Browser'} data-host-settings={BROWSER_SETTINGS_KEY}>
-      <BrowserSettings />
+      <BrowserSettings bind:this={browserSettings} />
     </div>
+  {:else if !activeTab && !schema.length && (plugin.id === RECORDER_PLUGIN || plugin.id === BROWSER_PLUGIN)}
+    {#if plugin.id === RECORDER_PLUGIN && recorderFeature.enabled}
+      <RecorderSidebarPanel preferencesOnly />
+    {:else}
+      <p class="quiet">Enable {plugin.name} to configure it.</p>
+    {/if}
   {:else if activeTab}
     {#key activeTab}
       <div class="settings-page" role="region" aria-label={activeTab.title} dir="auto" use:mountTab={activeTab}></div>

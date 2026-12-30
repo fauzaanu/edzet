@@ -24,6 +24,7 @@ test('Chat composer never loses focus during agent live-follow across all worksp
     cacheDir: resolve('node_modules/.vite-chat-focus-e2e'),
     logLevel: 'silent',
     define: { __EDZET_VERSION__: '"test"' },
+    resolve: { alias: { '@lucide/svelte': resolve('src/lib/ui/icons/solarExports.ts') } },
     server: { host: '127.0.0.1', port: 0, hmr: false },
     plugins: [svelte(), {
       name: 'chat-focus-test-bindings',
@@ -142,8 +143,9 @@ test('Chat composer never loses focus during agent live-follow across all worksp
   await sheet.waitFor()
   const tools = page.getByRole('button', { name: 'Document tools', exact: true })
   const direction = page.getByRole('combobox', { name: 'Document direction' })
-  for (const value of ['rtl', 'ltr', 'auto']) {
-    await direction.selectOption(value)
+  for (const [value, label] of [['rtl', 'RTL'], ['ltr', 'LTR'], ['auto', 'Auto']]) {
+    await direction.click()
+    await page.locator('.ui-select-menu:popover-open').getByRole('option', { name: label, exact: true }).click()
     assert.equal(await page.locator('.writing-body').getAttribute('dir'), value === 'rtl' ? 'rtl' : 'ltr')
   }
   assert.equal(await pageMode.count(), 0)

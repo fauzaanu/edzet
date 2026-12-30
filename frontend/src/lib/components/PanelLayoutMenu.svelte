@@ -5,13 +5,16 @@
     ArrowLeft,
     ArrowRight,
     ArrowUp,
+    Columns2,
     Maximize2,
+    Minimize2,
     PanelBottom,
     PanelLeft,
     PanelRight,
     PanelTop,
     PictureInPicture2,
     Rows2,
+    X,
   } from '@lucide/svelte'
 
   let {
@@ -27,16 +30,19 @@
   } = $props()
 
   function resolveIcon(id: string): Choice['icon'] {
-    if (id === 'dock:left' || id === 'move-left') return PanelLeft
-    if (id === 'dock:right' || id === 'stack-right') return PanelRight
+    if (id === 'dock:left' || id === 'move-left' || id.startsWith('stack-left:')) return PanelLeft
+    if (id === 'dock:right' || id === 'stack-right' || id === 'stack-right-chat') return PanelRight
     if (id === 'dock:bottom') return PanelBottom
     if (id === 'dock:top') return PanelTop
+    if (id === 'center-split') return Columns2
     if (id === 'pop-out') return PictureInPicture2
+    if (id === 'dock-back') return Minimize2
     if (id === 'move-up') return ArrowUp
     if (id === 'move-down') return ArrowDown
     if (id === 'move-edge-left') return ArrowLeft
     if (id === 'move-edge-right') return ArrowRight
-    if (id === 'solo') return Maximize2
+    if (id === 'solo' || id === 'expand-main') return Maximize2
+    if (id === 'close-panel') return X
     return undefined
   }
 

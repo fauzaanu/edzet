@@ -83,7 +83,7 @@ button.ui-button.icon { padding: 0; }
 .app :is(:hover, :focus-within, :active):has(> .ui-panel-frame) {
   --chrome-light: 9%;
 }
-.app :is(.workspace-region, .detached-shell) :is(.dock-header, .document-header, .pane-header, .chat-header,
+.app :is(.workspace-region, .detached-shell) :is(.dock-header, .document-header, .file-panel-header, .pane-header, .ext-header, .chat-header,
     .studio-header, .masthead:not(.docked), .rail-header, .browser-toolbar-wrap:not(.compact), .docked .ann-top, .edge-panel-header, .detached-header),
 .app .ui-panel-frame ~ .ui-header {
   --muted: var(--chrome-secondary-ink);
@@ -99,7 +99,7 @@ button.ui-button.icon { padding: 0; }
   background-repeat: no-repeat;
   background-clip: padding-box;
 }
-.app :is(.workspace-region, .detached-shell) :is(.dock-header, .tool-header, .document-header, .pane-header, .chat-header, .rail-header, .edge-panel-header, .detached-header)
+.app :is(.workspace-region, .detached-shell) :is(.dock-header, .tool-header, .document-header, .file-panel-header, .pane-header, .ext-header, .chat-header, .rail-header, .edge-panel-header, .detached-header)
     button.icon:focus-visible {
   color: var(--ink);
   background-color: var(--surface);
@@ -156,13 +156,12 @@ button.ui-button.icon { padding: 0; }
 .ui-tabs { border-block-end: 1px solid var(--line); }
 .ui-tabs > button {
   min-block-size: var(--h-control);
-  border-radius: 0;
-  border-block-end: 2px solid transparent;
+  border-radius: var(--r-control);
 }
-.ui-tabs > button[aria-selected="true"] { border-block-end-color: var(--accent); color: var(--accent); }
+.ui-tabs > button[aria-selected="true"] { background: var(--selection); color: var(--ink); }
 .ui-choices > button:focus-visible, .ui-tabs > button:focus-visible {
-  text-decoration: underline;
-  text-underline-offset: .2em;
+  background-color: color-mix(in srgb, var(--accent-solid) 22%, var(--paper));
+  color: var(--ink);
 }
 .ui-tab-panel { padding-block-start: var(--ui-spacing); }
 .ui-scroll {
@@ -230,6 +229,22 @@ button.ui-row:focus-visible { background-color: var(--selection); }
   padding: var(--space-tight);
 }
 .ui-tooltip { padding-inline: var(--ui-spacing); font-size: var(--fs-12); }
+/* Canvas controls keep their selected fill and geometry when focused or pressed. */
+.app :is(.canvas-options, .object-list-panel, .inspector-panel, .canvas-card, .canvas-rich-body,
+    .insert-layout, .export-body, .send-body, .canvas-toast, .toolbar-stack, .media-viewer) button:focus-visible {
+  border-color: var(--ink);
+  filter: contrast(1.15) brightness(.92);
+}
+.app :is(.canvas-options, .object-list-panel, .inspector-panel, .canvas-card, .canvas-rich-body,
+    .insert-layout, .export-body, .send-body, .canvas-toast, .toolbar-stack, .media-viewer) button:enabled:active {
+  filter: brightness(.82);
+}
+.app :is(.canvas-options, .object-list-panel, .inspector-panel, .canvas-card, .insert-layout,
+    .export-body, .send-body, .toolbar-stack) button.plain:disabled {
+  color: var(--quiet);
+  cursor: default;
+}
+
 /* Keep stacked actions at their natural height in constrained scrollers. */
 .ui-row-stack, .ui-menu {
   display: flex;
@@ -254,3 +269,121 @@ button.ui-row:focus-visible { background-color: var(--selection); }
 .ui-menu [data-highlighted] > svg { color: var(--accent); }
 .ui-menu [data-disabled] { color: var(--quiet); }
 .ui-menu-separator { block-size: 1px; margin-block: 4px; margin-inline: 6px; background: var(--line); }
+
+/* Fit the longest option without reflow when the selection changes. */
+button.ui-select {
+  display: inline-grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: center;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  padding: 5px 10px;
+  padding-inline-end: 28px;
+  gap: 0;
+  font-weight: inherit;
+  text-align: start;
+  vertical-align: middle;
+  color: var(--ink);
+}
+.ui-select-width, .ui-select-value { grid-area: 1 / 1; overflow: hidden; }
+.ui-select-width { visibility: hidden; block-size: 0; white-space: pre; }
+.ui-select-width::before { content: attr(data-labels); }
+.ui-select-value { text-overflow: ellipsis; }
+label .ui-select { font-weight: 400; }
+button.ui-select:disabled { color: var(--quiet); }
+button.ui-select.sm { padding-inline-end: 26px; }
+button.ui-select:is(:hover, :active):enabled { background-color: var(--surface); border-color: var(--field-line); }
+button.ui-select:is(:focus-visible, [aria-expanded="true"]) {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--field-line));
+  background-color: var(--selection);
+}
+button.ui-select, button.ui-select:is(:hover, :active):enabled {
+  background-image: linear-gradient(45deg, transparent 43%, var(--quiet) 44% 57%, transparent 58%),
+    linear-gradient(135deg, transparent 43%, var(--quiet) 44% 57%, transparent 58%);
+  background-size: 5px 5px;
+  background-repeat: no-repeat;
+  background-position: right 14px center, right 10px center;
+}
+button.ui-select:dir(rtl), button.ui-select:dir(rtl):is(:hover, :active):enabled {
+  background-position: left 10px center, left 14px center;
+}
+
+/* Preserve the compact fields that previously targeted the native element. */
+:is(.chart-dialog, .analysis, .map-fields, .graph-fields) label .ui-select {
+  inline-size: 100%;
+  border-color: var(--bezel);
+  font-variant-numeric: tabular-nums;
+}
+:is(.field, .field-label, .field-group, .setting-row, .inspector .fields label) .ui-select {
+  inline-size: 100%;
+  border-color: var(--line);
+  font-size: var(--fs-13);
+}
+.inline-field .ui-select, .theme-pick .ui-select { block-size: var(--h-control); }
+.theme-pick .ui-select { max-inline-size: 10rem; font-size: var(--fs-13); background-color: var(--paper); box-shadow: var(--raise-1); }
+.runner-row .ui-select { flex: 1 1 240px; }
+[data-browser-settings] .field-row .ui-select { inline-size: min(240px, 55%); }
+:is(.format-popover, .format-bar, .sheet-toolbar) .ui-select {
+  min-block-size: var(--h-compact);
+  padding-block: 2px;
+  padding-inline-start: 8px;
+  border-color: var(--bezel);
+  font-size: var(--fs-13);
+}
+.sheet-toolbar .ui-select { flex: none; background-color: var(--chrome); border-radius: var(--r-small); }
+.format-popover .row > .ui-select { inline-size: 100%; }
+.language .ui-select { max-inline-size: 10rem; min-block-size: 26px; padding-block: 2px; border-radius: var(--r-full); }
+button.ui-select.style-select { padding-inline-end: 24px; }
+
+.ui-select-menu {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  padding: var(--space-tight);
+  inline-size: max-content;
+  min-inline-size: min(max(10rem, var(--trigger-width)), 100vw - 16px);
+  max-inline-size: min(max(24rem, var(--trigger-width)), 100vw - 16px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  pointer-events: auto;
+  border: 1px solid var(--line);
+  --r-popover: var(--ui-popup-radius);
+  border-radius: var(--r-popover);
+  box-shadow: var(--raise-popover);
+  color: var(--ink);
+  background: var(--paper);
+  font: 400 var(--fs-13)/1.4 var(--ui-font);
+  text-align: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  cursor: default;
+}
+.ui-select-menu:popover-open, .ui-select-section {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-row-gap);
+}
+.ui-select-group {
+  padding: var(--ui-spacing) var(--ui-spacing) var(--space-tight);
+  color: var(--muted);
+  font-size: var(--fs-11);
+  font-weight: 600;
+  letter-spacing: .05em;
+  text-transform: uppercase;
+}
+.ui-select-menu [role="option"] {
+  flex: none;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 15px;
+  align-items: center;
+  gap: 16px;
+  min-block-size: var(--h-control);
+  padding: var(--space-tight) var(--ui-spacing);
+  border-radius: var(--r-chip);
+}
+.ui-select-menu [role="option"] > span { justify-self: start; min-inline-size: 0; }
+.ui-select-menu [role="option"][data-highlighted] { background: var(--hover); }
+.ui-select-menu [role="option"][aria-selected="true"] { background: var(--selection); }
+.ui-select-menu [aria-selected="true"] > svg { flex: none; color: var(--accent); }
+.ui-select-menu [aria-disabled="true"] { color: var(--quiet); }

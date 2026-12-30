@@ -624,15 +624,7 @@
   }
   .dashboard-dialog :global(.tab-btn[aria-selected='true']) {
     color: var(--ink);
-  }
-  .dashboard-dialog :global(.tab-btn[aria-selected='true'])::after {
-    content: '';
-    position: absolute;
-    inset-inline: 8px;
-    inset-block-end: -9px;
-    block-size: 2px;
-    background: var(--accent-solid);
-    border-radius: calc(var(--r-mark) / 2);
+    background: var(--selection);
   }
   .tab-count {
     padding: 0 5px;

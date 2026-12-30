@@ -30,6 +30,21 @@ Consecutive stacked interactive rows, tree items, menu options, rail items, list
 - **Don't** stack rounded-fill interactive rows at `0px` / `0dp` gap, rely on a flush `0px` edge or unpadded `1dp` divider when hover/selected fills abut, or collapse row spacing in compact density modes.
 - **Verify daylight separation visually.** Check adjacent selected + hovered/focused items in both Light and Dark themes (Desktop Playwright and Android captures) to confirm crisp daylight separation between their rounded pills.
 
+## Zero Directional Accent Lines & Underline Indicators (Hard Rule)
+
+Decorative side, top, or bottom colored accent border lines (`border-left`, `border-right`, `border-inline-start`, `border-inline-end`, `border-top`, `border-bottom` colored/thick stripes on cards, notes, callouts, banners, quotes, or active rows) and active underline bars (under rail icons, tabs, or buttons) are **STRICTLY BANNED** across Desktop, Browser overlays, Android, and Elyx.
+
+- **Allowed structural seams only:** `1px solid var(--line)` (or Android `1dp` `p.line`) panel/header seams are allowed **only** for panel geometry boundaries.
+- **Approved state & semantic treatments:** Express semantic color, grouping, and active states through uniform subtle neutral surfaces/tints, quiet circular status dots (`6–7px`), compact badges/pills, or the **Chemical Light Green Optical Halo** (spanning icon + label together in expanded rails, icon in collapsed rails, with zero underline).
+- **Don't** add colored left/right/top/bottom accent stripes on cards, notes, callouts, blockquotes, banners, or active rows, and never draw active underline bars under rail icons, sheet/mode tabs, or buttons.
+
+## Zero OS-Native Dropdowns (`<select>` Ban, Hard Rule)
+
+Raw HTML `<select>` elements and OS-native dropdown popups are **STRICTLY BANNED** across Edzet Desktop.
+
+- **Always use `$lib/ui/Select.svelte`:** Every select control MUST use `$lib/ui/Select.svelte` (custom accessible listbox styled with Edzet tokens, `--ui-row-gap`, Emerald selection indicator, and viewport-aware positioning).
+- **Lint-enforced:** `lint-design-system.mjs` rejects any `<select>` element anywhere under `frontend/src/**/*.svelte`.
+
 ## Elyx design source
 
 Start with [the design index](../design/index.elyx). Compose controls into blocks, blocks into screens and screens into flows. [elyx.json](../elyx.json) sets project roots, local fonts, assets, color space and exports. [elyx.collections.json](../elyx.collections.json) organizes the corresponding folders and icons in the editor.
@@ -61,7 +76,7 @@ Use [DesktopWorkspace.elyx](../design/screens/DesktopWorkspace.elyx) as the refe
 - Rail tools always open as docked sidebars. History, Export and Appearance share the tool slot. Browser and Citations dock beside the document. Never float a rail panel above the writing surface.
 - Align the tops and bottom rules of Projects, History, Document, Browser, Citations and every other docked header. Use `--h-workspace-header` (44px) and its Elyx counterpart `height.workspaceHeader`. Put secondary toolbars and filters below that line.
 - Place one [`<PanelFrame />`](../frontend/src/lib/ui/PanelFrame.svelte) inside each positioned panel, including Browser. The pointer-transparent overlay covers all four edges without changing layout. The 1px seam and inset top highlight stay neutral. One [event-driven WebGL2 context](../frontend/src/lib/ui/chromeShader.ts) paints a shared brushed reflection for the 44px headers and rail tops. CSS layers it behind the controls over silver or graphite, brightens the diffuse Chemical Light reflection on hover or focus and supplies the fallback for reduced motion or unavailable WebGL. Forced colors use the system border.
-- On **both rails**, give each open panel a solid high-contrast fill across the full square button and an inverse glyph. Avoid blue tints and thin side indicators.
+- On **both rails**, express open/active panel buttons with the Chemical Light Green Optical Halo (spanning icon + label together in expanded rails, centered on the icon in collapsed rails) with **zero underline bars** and **zero thin side indicators**.
 - Projects is a collapsible IDE-style folder tree. Give each project a flat root row, a disclosure chevron and indented children with vertical guides. Keep the clickable **Edzet**, **Assets** and **All** filters above the tree and scoped to the active project. Do not wrap projects in cards.
 
 ## Unified Interactive Web Parity Catalog and Android Gallery
@@ -90,7 +105,7 @@ Edzet uses [Bits UI](https://bits-ui.com/docs/introduction) 2.24.4 (MIT) for Sve
 | Semantics | `frontend/src/lib/appearance/tokens.ts`, `accent.ts` and `.app` | Appearance maps scale, density, spacing, radius and font sizes to root properties. Use `--surface`, `--elevated`, `--ink`, `--muted`, `--line`, `--fs-*`, `--r-*`, `--h-*` and `--raise-*`. Use `--accent` for text and `--accent-solid` with `--on-accent` for fills. |
 | Components | `.app` aliases and `frontend/src/lib/ui/controls.css` | Consume roles such as `--ui-choice-bg`, `--ui-choice-selected`, `--ui-choice-height`, `--ui-row-padding` and `--ui-popup-shadow`. Place reusable visual decisions here. |
 
-Mount inside `.app` and inherit its color scheme. Keep chrome English and LTR. Use logical CSS, `dir="auto"` or `bdi` for user data and LTR for code. Preserve IME, selection and copy behavior. Focus uses a tint, underline or text change. Preserve the forced-colors accessibility override. Follow [the desktop UI guide](UI.md) for full layout rules.
+Mount inside `.app` and inherit its color scheme. Keep chrome English and LTR. Use logical CSS, `dir="auto"` or `bdi` for user data and LTR for code. Preserve IME, selection and copy behavior. Focus uses a uniform surface tint or text change (never an active underline bar). Preserve the forced-colors accessibility override. Follow [the desktop UI guide](UI.md) for full layout rules.
 
 ## Component catalog
 
@@ -144,7 +159,8 @@ Run from the repository root.
 The Svelte compiler and PostCSS inspect production templates, scoped and standalone CSS, inline declarations and style directives. Rules cover literal colors, sizes, radii, shadows, stacking, physical direction, segmented controls, nested cards, status dots, icon labels, focus rings and grid scrolling. The native scan checks literal colors and type sizes throughout the Remote production Kotlin tree except `EdzetUi.kt` and `Palette.kt`.
 
 - `control` restricts native Svelte `button`, `input` and `textarea` elements to `src/lib/ui/` and native `dialog` to `components/Modal.svelte`.
-- `select` reserves the native select element for `ui/Select.svelte`.
+- `select` bans raw HTML `<select>` elements everywhere under `frontend/src/**/*.svelte`; every select control must use the custom accessible listbox in `$lib/ui/Select.svelte`.
+- `accent-border` bans decorative directional borders with thickness `>= 2px` (`border-left`, `border-right`, `border-inline-start`, `border-inline-end`, `border-top`, `border-bottom`, `border-block-start`, `border-block-end`), allowing `1px` structural seams and markdown prose `blockquote`.
 - `android-control` checks direct construction of buttons, text inputs, switches, checkboxes, radio buttons, spinners and alert dialogs or builders. The shared factory layer lives in `StudioUi.kt`, `StudioType.kt` and `ui/`.
 
 Use a single-rule exception immediately before the affected declaration or element only when the coordinate system or content requires it. For example, `/* ui-ignore logical -- x is a physical pointer coordinate */`. Kotlin uses the same syntax after `//`. A reason is required. Existing exceptions cover document and chart colors, physical coordinates and exported recording corners. Use shared controls for new interactions.

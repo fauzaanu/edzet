@@ -251,13 +251,13 @@
     opacity: 1;
     transition: none;
   }
-  .choice { display: inline-flex; position: relative; flex: none; align-items: center; }
-  .choice :global(svg) { position: absolute; pointer-events: none; }
-  .choice :global(svg:first-child) { inset-inline-start: var(--inset); color: var(--muted); }
-  .view :global(svg:first-child) { color: var(--accent); }
-  .choice :global(svg:last-child) { inset-inline-end: var(--inset); }
-  .choice:has(:disabled) :global(svg) { color: var(--quiet); }
-  .choice :global(select), .capsule :global(button.tools-toggle) {
+  .choice { --ui-select-gap: 13px; display: inline-flex; position: relative; flex: none; align-items: center; }
+  .choice > :global(svg) { position: absolute; pointer-events: none; }
+  .choice > :global(svg:first-child) { inset-inline-start: var(--inset); color: var(--muted); }
+  .view > :global(svg:first-child) { color: var(--accent); }
+  .choice > :global(svg:last-child) { inset-inline-end: var(--inset); }
+  .choice:has(:disabled) > :global(svg) { color: var(--quiet); }
+  .choice :global(.ui-select), .capsule :global(button.tools-toggle) {
     flex: none;
     block-size: var(--h-control);
     padding: 0 var(--inset);
@@ -267,15 +267,14 @@
     color: var(--ink);
     background: transparent;
   }
-  .choice :global(select) {
-    field-sizing: content;
+  .choice :global(.ui-select) {
     padding-inline: calc(var(--inset) + 22px) calc(var(--inset) + 18px);
   }
-  .view :global(select) { font-weight: 600; }
-  .choice :global(select:disabled) { color: var(--quiet); }
+  .view :global(.ui-select) { font-weight: 600; }
+  .choice :global(.ui-select:disabled) { color: var(--quiet); }
   .capsule :global(button.tools-toggle) { gap: 7px; }
-  .choice :global(select:hover:enabled), .capsule :global(button.tools-toggle:hover) { background: var(--hover); }
-  .choice :global(select:focus-visible), .capsule :global(button.tools-toggle:is(:focus-visible, [aria-expanded="true"])) {
+  .choice :global(.ui-select:hover:enabled), .capsule :global(button.tools-toggle:hover) { background: var(--hover); }
+  .choice :global(.ui-select:is(:focus-visible, [aria-expanded="true"])), .capsule :global(button.tools-toggle:is(:focus-visible, [aria-expanded="true"])) {
     color: var(--accent);
     background: var(--selection);
   }
@@ -312,8 +311,8 @@
     .counts { padding-inline: 6px; }
   }
   @container status (max-width: 25em) {
-    .choice :global(svg:first-child) { display: none; }
-    .choice :global(select) { padding-inline-start: var(--inset); }
+    .choice > :global(svg:first-child) { display: none; }
+    .choice :global(.ui-select) { padding-inline-start: var(--inset); }
   }
   #document-tools {
     max-inline-size: calc(100% - 24px);

@@ -27,6 +27,17 @@ Consecutive stacked interactive rows, tree items, menu options, rail items, pick
 - **Keep explicit vertical rhythm in Elyx boards and code.** Never stack rounded-fill interactive rows at `0px` / `0dp` gap in lists, menus, sheets, sidebars, or rails.
 - **Verify daylight separation.** Confirm adjacent selected + hovered/focused items show crisp daylight between their rounded fills in both Light and Dark previews.
 
+## Zero directional accent lines & underline indicators (hard rule)
+
+Decorative side, top, or bottom colored accent border lines (`border-left`, `border-right`, `border-inline-start`, `border-inline-end`, `border-top`, `border-bottom` colored/thick stripes on cards, notes, callouts, banners, quotes, or active rows) and active underline bars (under rail icons, tabs, or buttons) are **STRICTLY BANNED** across Desktop, Browser overlays, Android, and Elyx.
+
+- **Structural seams only:** `1px solid var(--line)` panel/header seams are allowed ONLY for panel geometry boundaries.
+- **Approved state & semantic cues:** Express semantic color, grouping, and active states through uniform subtle neutral surfaces/tints, quiet circular status dots (`6–7px`), compact badges/pills, or the Chemical Light Green Optical Halo (spanning icon + label together in expanded rails, icon in collapsed rails, with zero underline).
+
+## Zero OS-native dropdowns (`<select>` ban, hard rule)
+
+Raw HTML `<select>` elements and OS-native dropdown popups are **STRICTLY BANNED** across Edzet Desktop. Every select control MUST use `$lib/ui/Select.svelte` (custom accessible listbox styled with Edzet tokens, `--ui-row-gap`, Emerald selection indicator, and viewport-aware positioning).
+
 ## Layers and imports
 
 Build in this order. Imports point back toward the foundations. Keep dependencies acyclic and reuse exported instances, including for previews.

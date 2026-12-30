@@ -777,9 +777,10 @@
     border-color: var(--accent-solid);
   }
 
-  .format-card:focus-within {
-    background: var(--hover);
-    border-color: var(--accent-solid);
+  .format-card:has(:global(input:focus-visible)) {
+    text-decoration: none;
+    background-color: color-mix(in srgb, var(--accent-solid) 22%, var(--paper));
+    color: var(--ink);
   }
 
   .format-card-inner {
@@ -881,7 +882,7 @@
     outline: none;
   }
 
-  .export-body :global(.toggle-chip:hover) {
+  .export-body :global(.toggle-chip:hover:enabled) {
     background: var(--hover);
     color: var(--ink);
   }
@@ -944,7 +945,7 @@
     outline: none;
   }
 
-  .export-body :global(.back-link:hover) {
+  .export-body :global(.back-link:hover:enabled) {
     background: var(--hover);
     color: var(--ink);
   }

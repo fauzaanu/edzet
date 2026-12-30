@@ -15,6 +15,10 @@
   {disabled} bind:value={() => value, next => onchange(next as T)}>
   {#each options as option (option.id)}
     <RadioGroup.Item type="button" value={option.id} disabled={option.disabled} title={option.title}>
+      {#if option.icon}
+        {@const Icon = option.icon}
+        <Icon size={14} aria-hidden="true" />
+      {/if}
       <bdi>{option.label}</bdi>
     </RadioGroup.Item>
   {/each}

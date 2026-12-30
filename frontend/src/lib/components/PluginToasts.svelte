@@ -40,7 +40,7 @@
     box-shadow: var(--raise-popover);
     font-size: var(--fs-13);
   }
-  .plugin-toast.failed { border-inline-start: 3px solid var(--danger); padding-inline-start: 9px; }
+  .plugin-toast.failed { background: color-mix(in srgb, var(--danger) 9%, var(--elevated)); }
   p { min-inline-size: 0; padding-block: 4px; overflow-wrap: anywhere; white-space: pre-wrap; }
   strong { margin-inline-end: 6px; font-weight: 600; color: var(--muted); }
   .failed strong { color: var(--danger); }

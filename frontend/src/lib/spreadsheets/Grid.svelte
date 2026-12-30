@@ -760,9 +760,6 @@
   .header.row { inset-inline-start: 0; inline-size: 100%; }
   .header:hover, .corner-header:hover { background: var(--surface); color: var(--ink); }
   .header.selected { background: color-mix(in srgb, var(--chrome) 84%, var(--accent-solid)); color: var(--ink); }
-  .header.selected::after { content: ''; position: absolute; inset: 0; pointer-events: none; }
-  .header.col.selected::after { border-block-end: 2px solid var(--accent-solid); }
-  .header.row.selected::after { border-inline-end: 2px solid var(--accent-solid); }
   .header.whole { background: var(--accent); color: var(--on-accent); }
   .corner-header { position: absolute; inset-inline-start: 0; top: 0; background: var(--chrome); border-inline-end: 1px solid var(--line); border-block-end: 1px solid var(--line); }
   .corner-header::after {
@@ -770,7 +767,9 @@
     position: absolute;
     inset-inline-end: 5px;
     inset-block-end: 5px;
+    /* ui-ignore accent-border -- spreadsheet select-all corner triangle */
     border-inline-start: 10px solid transparent;
+    /* ui-ignore accent-border -- spreadsheet select-all corner triangle */
     border-block-end: 10px solid var(--quiet);
   }
   .corner-header:hover::after { border-block-end-color: var(--accent); }

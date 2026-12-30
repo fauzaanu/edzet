@@ -1,9 +1,9 @@
 <script lang="ts">
-  import { Button, IconButton, Input } from '../ui'
+  import { Button, IconButton, Input, PanelFrame } from '../ui'
   import { onDestroy, tick } from 'svelte'
   import {
-    Check, ChevronDown, ChevronRight, FilePlus2, Globe, LocateFixed,
-    MessageSquare, MessageSquarePlus, PanelRight, Search, Shield,
+    Check, ChevronDown, ChevronRight, Ellipsis, FilePlus2, Globe, LocateFixed,
+    MessageSquare, MessageSquarePlus, PanelRight, Plus, Search, Shield,
     ShieldOff, SlidersHorizontal, VectorSquare, X,
   } from '@lucide/svelte'
   import { sendToCanvas } from '../canvas/sendToCanvas.svelte'
@@ -14,17 +14,16 @@
   let {
     store = browserStore,
     compact = false,
-    mode = 'search',
-    ondismiss,
+    stacked = false,
     onswitchsurface,
   }: {
     store?: BrowserStore
     compact?: boolean
-    mode?: 'tools' | 'search'
-    ondismiss?: () => void
+    stacked?: boolean
     onswitchsurface?: () => void
   } = $props()
 
+  let toolsOpen = $state(false)
   let query = $state('')
   let search = $state<HTMLInputElement>()!
   let list = $state<HTMLDivElement>()!
@@ -102,7 +101,6 @@
   function select(id: string) {
     query = ''
     void store.switchTrailNode(id)
-    ondismiss?.()
   }
 
   function handleSearch(event: KeyboardEvent) {
@@ -124,6 +122,12 @@
     const row = rows[index]
     let target = index
     switch (event.key) {
+      case 'F2': {
+        event.preventDefault()
+        const button = event.currentTarget as HTMLElement
+        button.parentElement?.querySelector<HTMLButtonElement>('.actions button')?.focus()
+        return
+      }
       case 'ArrowUp': target--; break
       case 'ArrowDown': target++; break
       case 'Home': target = 0; break
@@ -193,8 +197,22 @@
   }
 </script>
 
-<div class="browser-sidebar" data-browser-trail-panel>
-  {#if mode === 'search'}
+<aside class="browser-sidebar" class:stacked data-browser-trail-panel aria-label="Pages">
+  <PanelFrame />
+  <header class="ui-header pages-header">
+    <span>Pages</span>
+    <Button variant="ghost" size="sm" class="new-tab" title="New Tab (Cmd/Ctrl+T)"
+      onclick={() => { toolsOpen = false; query = ''; void store.addNewTrailBranch() }}>
+      <Plus size={14} />New Tab
+    </Button>
+    <IconButton size="sm" label="Browser tools" aria-pressed={toolsOpen} onclick={() => toolsOpen = !toolsOpen}>
+      <Ellipsis size={15} />
+    </IconButton>
+    <IconButton size="sm" label="Close pages panel" onclick={() => store.closeTrailPanel(compact ? 'side-pane' : 'workspace')}>
+      <X size={14} />
+    </IconButton>
+  </header>
+  {#if !toolsOpen}
   <div class="filter">
     <Search size={13} />
     <Input bind:ref={search} bind:value={query} onkeydown={handleSearch} dir="auto"
@@ -234,7 +252,7 @@
                   event.dataTransfer.effectAllowed = 'copy'
                 }}
                 oncontextmenu={event => openNodeMenu(event, row.node)}>
-                <Button variant="ghost" class="trail-select" aria-current={id === activeId ? 'page' : undefined}
+                <Button variant="ghost" class="trail-select" aria-keyshortcuts="F2" aria-current={id === activeId ? 'page' : undefined}
                   title={[row.node.title || row.title, row.node.url, row.parentTitle && 'From ' + row.parentTitle].filter(Boolean).join('\n')}
                   onkeydown={event => void move(event, group.start + index)} onclick={() => select(id)}>
                   <span class="trail-title" dir="auto">{row.title}</span>
@@ -318,18 +336,38 @@
     {/if}
   </div>
   {/if}
-</div>
+</aside>
 
 <style>
   .browser-sidebar {
+    position: relative;
     display: flex;
     flex-direction: column;
-    flex: 1 1 auto;
+    flex: 0 0 var(--pages-width, 240px);
+    min-inline-size: 0;
     min-block-size: 0;
     background: var(--chrome);
     container-type: inline-size;
-    overflow: auto;
+    overflow: hidden;
   }
+  .browser-sidebar.stacked { flex-basis: var(--browser-drawer-height, 40%); }
+  .pages-header {
+    flex: none;
+    flex-wrap: nowrap;
+    block-size: var(--h-workspace-header);
+    padding-inline: 12px 7px;
+    gap: 2px;
+    border-block-end: 1px solid var(--line);
+  }
+  .pages-header > span {
+    margin-inline-end: auto;
+    font-size: var(--fs-11);
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--quiet);
+  }
+  .pages-header :global(.new-tab) { gap: 4px; padding-inline: 6px; font-size: var(--fs-12); }
   .metadata, .actions, .note-count {
     display: flex;
     align-items: center;
@@ -344,7 +382,7 @@
     grid-template-columns: auto minmax(0, 1fr) var(--h-compact);
     align-items: center;
     flex: none;
-    margin: 0 8px 7px;
+    margin: 8px;
     padding-inline: 10px 2px;
     gap: 6px;
     block-size: 30px;
@@ -365,7 +403,7 @@
   .filter :global(button.reveal) { color: var(--accent); }
   .pages {
     flex: 1 1 auto;
-    min-block-size: 65px;
+    min-block-size: 0;
     overflow: auto;
   }
   .pages p {
@@ -376,11 +414,14 @@
   .stacks {
     display: flex;
     flex-direction: column;
-    gap: 6px;
+    gap: var(--ui-row-gap);
     padding: 2px 8px 8px;
   }
   .stack {
     flex: none;
+    display: flex;
+    flex-direction: column;
+    gap: var(--ui-row-gap);
     border-radius: var(--r-modal);
     background: color-mix(in srgb, var(--surface) 62%, var(--chrome));
     box-shadow: var(--raise-edge);
@@ -393,11 +434,7 @@
     color: var(--muted);
     border-radius: inherit;
   }
-  .grouped .page {
-    border-radius: var(--r-control);
-    margin-block-end: var(--ui-row-gap);
-  }
-  .grouped .page:last-child { margin-block-end: 0; }
+  .grouped .page { border-radius: var(--r-control); }
   .grouped .page + .page { background: var(--chrome); }
   .stack .page:hover, .stack .page:focus-within {
     background: color-mix(in srgb, var(--chrome), var(--ink) 7%);
@@ -489,10 +526,10 @@
   }
   .actions.saved :global(button:first-child) { color: var(--success); }
   .tools {
-    flex: none;
+    overflow: auto;
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 2px;
+    gap: var(--ui-row-gap) 2px;
     background: var(--surface);
     border-radius: var(--r-modal);
     margin: 5px 8px 8px;

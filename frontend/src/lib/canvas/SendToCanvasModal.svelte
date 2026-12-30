@@ -219,8 +219,10 @@
     clip-path: inset(50%);
   }
 
-  .board-row:focus-within .board-name {
-    text-decoration: underline;
+  .board-row:has(:global(input:focus-visible)) {
+    text-decoration: none;
+    background-color: color-mix(in srgb, var(--accent-solid) 22%, var(--paper));
+    color: var(--ink);
   }
 
   .board-row:hover {
@@ -233,7 +235,6 @@
   .board-row.selected {
     background: var(--selection);
     color: var(--accent);
-    font-weight: 500;
   }
 
   .board-name {

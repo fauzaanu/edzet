@@ -1,27 +1,50 @@
 <script lang="ts">
-  import { IconButton, Input } from '../ui'
+  import { IconButton, Input, type Choice } from '../ui'
   import {
     ArrowLeft,
     ArrowRight,
     Globe,
     Lock,
-    RotateCw,
+    Puzzle,
+    RefreshCw,
     X,
   } from '@lucide/svelte'
+  import { onMount } from 'svelte'
+  import PanelLayoutMenu from '../components/PanelLayoutMenu.svelte'
   import { sendToCanvas } from '../canvas/sendToCanvas.svelte'
   import { browserStore, type BrowserStore } from '../stores/browser.svelte'
+  import { browserExtensions } from '../stores/browserExtensions.svelte'
 
   let {
     store = browserStore,
     sidebarOpen = false,
     ontoggle: _ontoggle,
     compact = false,
+    layoutOptions,
+    onlayoutaction,
   }: {
     store?: BrowserStore
     sidebarOpen?: boolean
     ontoggle?: () => void
     compact?: boolean
+    layoutOptions?: readonly Choice<string>[]
+    onlayoutaction?: (action: string) => void
   } = $props()
+
+  onMount(() => browserExtensions.start())
+
+  let toolbarWidth = $state(Infinity)
+  // Leave room for navigation, the address field, overflow and the layout menu.
+  const maxToolbarExtensions = $derived(
+    toolbarWidth < 300 ? 1 : compact || toolbarWidth < 400 ? 3 : 5,
+  )
+  // While managing extensions keep disabled actions in their slots so switches
+  // cannot resize the address field or move adjacent actions.
+  const toolbarExtensions = $derived(store.extensionsPanelOpen
+    ? browserExtensions.extensions
+    : browserExtensions.enabledExtensions)
+  const visibleExtensions = $derived(toolbarExtensions.slice(0, maxToolbarExtensions))
+  const overflowExtensionCount = $derived(toolbarExtensions.length - visibleExtensions.length)
 
   let addressEl = $state<HTMLInputElement>()
   let editingAddress = $state(false)
@@ -83,7 +106,7 @@
   })
 </script>
 
-<div class="browser-toolbar-wrap" class:compact>
+<div class="browser-toolbar-wrap" class:compact bind:clientWidth={toolbarWidth}>
   <div class="browser-toolbar" role="toolbar" aria-label="Browser navigation">
     <div class="nav-group">
       <IconButton
@@ -123,7 +146,7 @@
           title="Reload (Cmd/Ctrl+R)"
           onclick={event => void store.reload(event.shiftKey)}
         >
-          <RotateCw size={14} strokeWidth={1.75} />
+          <RefreshCw size={14} strokeWidth={1.75} />
         </IconButton>
       {/if}
     </div>
@@ -164,6 +187,46 @@
         <X size={14} />
       </IconButton>
     </form>
+
+    {#if visibleExtensions.length > 0}
+      <div class="ext-toolbar-group" role="group" aria-label="Browser extension actions">
+        {#each visibleExtensions as ext (ext.id)}
+          <IconButton
+            size="sm"
+            class="ext-action-btn"
+            label={ext.name}
+            title={ext.name}
+            disabled={!ext.enabled || browserExtensions.isBusy(ext.id)}
+            data-extension-action={ext.id}
+            onclick={() => void browserExtensions.trigger(ext.id)}
+          >
+            {#if ext.iconDataUrl}
+              <img class="ext-action-icon" src={ext.iconDataUrl} alt="" />
+            {:else}
+              <Puzzle size={13} strokeWidth={1.75} aria-hidden="true" />
+            {/if}
+          </IconButton>
+        {/each}
+        {#if overflowExtensionCount > 0}
+          <IconButton
+            size="sm"
+            class="ext-overflow-btn"
+            label={`More extensions (+${overflowExtensionCount})`}
+            title={`View all extensions (+${overflowExtensionCount} more)`}
+            aria-pressed={store.extensionsPanelOpen}
+            onclick={() => store.openExtensionsPanel()}
+          >
+            <span class="ext-overflow-count">+{overflowExtensionCount}</span>
+          </IconButton>
+        {/if}
+      </div>
+    {/if}
+
+    {#if layoutOptions?.length && onlayoutaction}
+      <div class="toolbar-end">
+        <PanelLayoutMenu label="Move browser to panel" options={layoutOptions} onselect={onlayoutaction} />
+      </div>
+    {/if}
   </div>
 </div>
 
@@ -257,6 +320,28 @@
   .address-form :global(.address-input:focus-visible),
   .address-form :global(.address-input:hover:not(:disabled)) {
     border-color: transparent;
+  }
+
+  .ext-toolbar-group,
+  .toolbar-end {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 2px;
+  }
+  .ext-action-icon {
+    inline-size: 16px;
+    block-size: 16px;
+    object-fit: contain;
+    display: block;
+    border-radius: var(--r-mark);
+  }
+  .ext-toolbar-group :global(button:disabled .ext-action-icon) { opacity: .45; }
+  .ext-overflow-count {
+    font-size: var(--fs-11);
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    color: var(--muted);
   }
 
   @container (max-width: 530px) {

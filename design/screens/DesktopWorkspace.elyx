@@ -41,6 +41,7 @@ metrics = tokens {
   illustration: 122
 }
 
+@variants(desktopWorkspaceExpanded)
 export desktopWorkspace = frame {
   meta: {code: "frontend/src/App.svelte"},
   width: 1848px,
@@ -574,7 +575,7 @@ export desktopWorkspace = frame {
           layout: {stack: {justify-content: .center, align-items: .center}},
           children: [halo, globe],
 
-          // A3 — Optical Halo. Keep the wash and index centered on the glyph.
+          // Optical Halo. Compact tools center the light on the glyph.
           halo = frame {
             left: -4px,
             top: -4px,
@@ -592,16 +593,6 @@ export desktopWorkspace = frame {
                   stop(100%, opacity(colors.brand.aiHalo, 0%))
                 ]
               }
-            },
-            children: mark,
-
-            mark = frame {
-              left: 14px,
-              bottom: 5px,
-              width: 12px,
-              height: 2px,
-              fill: colors.accent.accentSolid,
-              corner-radius: corners.radius.mark
             }
           }
 
@@ -1636,11 +1627,9 @@ export desktopWorkspace = frame {
           project = frame {
             height: 100%,
             layout: {stack: {align-items: .center, item-gap: 6px}},
-            border: {
-              color: colors.accent.accentSolid,
-              width: 2px,
-              sides: .bottom
-            },
+            fill: colors.accent.accentTint,
+            corner-radius: corners.radius.chip,
+            padding: [0px, rhythm.spacing.base],
             children: [glyph, label],
 
             glyph = asset {
@@ -1857,5 +1846,47 @@ export desktopWorkspace = frame {
       width: 100%,
       height: 100%
     }
+  }
+}
+
+export desktopWorkspaceExpanded = frame : desktopWorkspace {
+  doc: "Spread the optical halo across the entire active row behind both the icon and label.",
+  top: 1100px,
+
+  rail {
+    width: 164px,
+
+    top {
+      tools {
+        browserTool {
+          width: 148px,
+          layout.stack.direction: .row,
+          layout.stack.justify-content: .start,
+          layout.stack.align-items: .center,
+          layout.stack.item-gap: 9px,
+          padding-top: 0px,
+          padding-left: rhythm.spacing.base,
+          padding-bottom: 0px,
+          padding-right: rhythm.spacing.base,
+          overrides: [
+            insert(
+              label,
+              after = desktopWorkspace.rail.top.tools.browserTool.globe
+            )
+          ],
+
+          halo {
+            width: 156px
+          }
+        }
+      }
+    }
+  }
+
+  label = text {
+    fill: colors.controls.railActiveInk,
+    contents: "Browser",
+    font-size: ts.fontSize.fs13,
+    font-style: "Medium"
   }
 }

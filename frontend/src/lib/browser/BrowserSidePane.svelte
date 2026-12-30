@@ -1,6 +1,6 @@
 <script lang="ts">
   import { PanelFrame, Button, IconButton, type Choice } from '../ui'
-  import { ArrowLeftRight, ArrowUpDown, Columns2, Globe, Maximize2, Minimize2, Rows2, X } from '@lucide/svelte'
+  import { ArrowLeftRight, ArrowUpDown, Columns2, Globe, Maximize2, Minimize2, PanelLeft, Rows2, X } from '@lucide/svelte'
   import { onMount, untrack } from 'svelte'
   import PanelLayoutMenu from '../components/PanelLayoutMenu.svelte'
   import {
@@ -13,7 +13,9 @@
   import type { CenterSplitOrientation } from '../stores/layout.svelte'
   import BrowserAdBlockBar from './BrowserAdBlockBar.svelte'
   import BrowserAnnotationsPopover from './BrowserAnnotationsPopover.svelte'
+  import BrowserExtensionsPanel from './BrowserExtensionsPanel.svelte'
   import BrowserFindBar from './BrowserFindBar.svelte'
+  import BrowserSidebar from './BrowserSidebar.svelte'
   import BrowserToolbar from './BrowserToolbar.svelte'
   import BrowserViewBar from './BrowserViewBar.svelte'
   import BrowserViewport from './BrowserViewport.svelte'
@@ -53,6 +55,8 @@
   } = $props()
 
   let paneEl: HTMLElement | undefined
+  let width = $state(0)
+  const stacked = $derived(width > 0 && width < 440)
   let toolbar = $state<{ focusAddressBar?: () => void }>()
   let dragging = $state(false)
   let activeDrag: {
@@ -82,11 +86,11 @@
   }
 
   onMount(() => {
-    store.setSurfaceMode('side-pane')
+    store.setSurfaceMode('side-pane', { syncSidePaneOpen: !embedded })
     return () => {
       finishResize()
       if (store.surfaceMode === 'side-pane') {
-        store.setSurfaceMode('hidden')
+        store.setSurfaceMode('hidden', { syncSidePaneOpen: false })
       }
     }
   })
@@ -168,6 +172,7 @@
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <aside
   bind:this={paneEl}
+  bind:clientWidth={width}
   class="browser-side-pane"
   class:dragging
   class:embedded
@@ -219,6 +224,12 @@
         <span>Browser</span>
       </div>
       <div class="pane-actions">
+        {#if detached && store.activeFile}
+          <IconButton size="sm" label="Pages" aria-pressed={store.sidePaneTrailOpen}
+            onclick={() => store.toggleTrailPanel('side-pane')}>
+            <PanelLeft size={14} />
+          </IconButton>
+        {/if}
         {#if detached && ondockback}
           <Button variant="ghost" size="sm" class="dock-back-btn" title="Dock back to main window" onclick={ondockback}>
             <Minimize2 size={13} strokeWidth={1.85} aria-hidden="true" />
@@ -299,12 +310,23 @@
       {#if store.findOpen}
         <BrowserFindBar {store} />
       {/if}
-      {#if store.commentsPanelOpen}
+      {#if store.extensionsPanelOpen}
+        <section class="inline-drawer" aria-label="Browser extensions">
+          <BrowserExtensionsPanel compact onclose={() => store.closeExtensionsPanel()} />
+        </section>
+      {:else if store.commentsPanelOpen}
         <section class="inline-drawer" aria-label="Page notes">
           <BrowserAnnotationsPopover {store} docked onclose={() => store.closeCommentsPanel()} />
         </section>
       {/if}
-      <BrowserViewport {store} compact />
+      <div class="browser-stage" class:stacked>
+        {#if store.sidePaneTrailOpen}
+          {#key store.activeFile.id}
+            <BrowserSidebar {store} {stacked} compact />
+          {/key}
+        {/if}
+        <BrowserViewport {store} />
+      </div>
     {/if}
   </div>
 </aside>
@@ -427,6 +449,14 @@
     color: var(--ink);
   }
 
+
+  .browser-stage {
+    display: flex;
+    flex: 1;
+    min-inline-size: 0;
+    min-block-size: 0;
+  }
+  .browser-stage.stacked { flex-direction: column; }
 
   .inline-drawer {
     flex: 0 1 auto;

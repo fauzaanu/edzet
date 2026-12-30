@@ -3,10 +3,10 @@
   import { ArrowLeftToLine, ArrowRightToLine, X } from '@lucide/svelte'
   import { onDestroy, tick, type Snippet } from 'svelte'
   import { t } from '../i18n.svelte'
-  import { isPluginPanel, layout, maxPanelWidth, minPanelWidth, minToolWidth, panelLabels, type DockSide, type LeftSlotId, type PanelId } from '../stores/layout.svelte'
+  import { isFilePanelId, isPluginPanel, layout, maxPanelWidth, minPanelWidth, minToolWidth, panelLabels, type DockSide, type LeftSlotId, type PanelId } from '../stores/layout.svelte'
   import PanelLayoutMenu from './PanelLayoutMenu.svelte'
 
-  let { id, side, width, label, heading, stacked = false, resizeId, layoutOptions, onlayoutaction, onclose, ondrag, ondragend, children }: {
+  let { id, side, width, label, heading, stacked = false, selfHeader = false, resizeId, layoutOptions, onlayoutaction, onclose, ondrag, ondragend, children }: {
     id: PanelId | 'tools'
     side: DockSide
     width: number
@@ -16,6 +16,8 @@
     heading?: Snippet
     /** When true, fills its vertical cell inside a stacked left column. */
     stacked?: boolean
+    /** When true, the child component renders its own 44px chrome header and body. */
+    selfHeader?: boolean
     /** Which dock id receives horizontal column width drags (defaults to id). */
     resizeId?: PanelId | 'tools'
     /** Accessible 2D layout menu options for this panel header. */
@@ -27,7 +29,7 @@
     children: Snippet
   } = $props()
 
-  const title = $derived(label ?? (id === 'tools' || isPluginPanel(id) ? '' : t(panelLabels[id])))
+  const title = $derived(label ?? (id === 'tools' || isPluginPanel(id) || isFilePanelId(id) ? '' : t(panelLabels[id])))
   const activeResizeId = $derived(resizeId ?? id)
   const minimum = $derived(activeResizeId === 'tools' ? minToolWidth : minPanelWidth)
   const contentId = $props.id()
@@ -117,8 +119,13 @@
   }
 </script>
 
-<aside bind:this={dockEl} class="dock-panel" class:stacked aria-label={title} id={id === 'tools' ? 'workspace-tool' : undefined}
+<aside bind:this={dockEl} class="dock-panel" class:stacked class:self-header={selfHeader} aria-label={title} id={id === 'tools' ? 'workspace-tool' : undefined}
   data-dock={id === 'tools' ? layout.tool : id} data-left-slot={id} data-side={id === 'tools' ? undefined : side} class:tools={id === 'tools'} style:width={stacked ? undefined : width + 'px'}>
+  {#if selfHeader}
+    <div class="dock-self" id={contentId}>
+      {@render children()}
+    </div>
+  {:else}
   <PanelFrame />
   {#if id === 'tools'}
     <PanelHeader {title} class="tool-header">
@@ -148,6 +155,7 @@
   <div class="dock-content" id={contentId}>
     {@render children()}
   </div>
+  {/if}
   <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions (The WAI-ARIA Window Splitter pattern uses a focusable separator.) -->
   <div class="resize" role="separator" tabindex="0" aria-orientation="vertical" aria-label={t('resizePanel') + ' · ' + title}
     aria-controls={contentId} aria-valuemin={minimum} aria-valuemax={maxPanelWidth} aria-valuenow={width}
@@ -244,6 +252,7 @@
     .dock-header:is(:hover, :focus-within) .dock-controls { opacity: 1; }
   }
   .dock-content { flex: 1; min-inline-size: 0; min-block-size: 0; overflow: auto; padding: 0 6px 6px; display: flex; flex-direction: column; }
+  .dock-self { flex: 1 1 auto; min-inline-size: 0; min-block-size: 0; block-size: 100%; display: flex; flex-direction: column; }
   /* Files owns its full-bleed rows and footer; other docks keep the 6px gutter. */
   .dock-panel[data-dock="files"] .dock-content { padding: 0; }
   .resize {

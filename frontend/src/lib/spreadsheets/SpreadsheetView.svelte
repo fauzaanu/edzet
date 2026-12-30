@@ -51,11 +51,13 @@
   import Toolbar from './Toolbar.svelte'
   import { clampRange, rangeValues, sheetsOf, summarize, type Chart, type Workbook } from './workbook'
 
-  let { documentId, title, version: listedVersion, locked, onexported }: {
+  let { documentId, title, version: listedVersion, locked, standalone = false, onstatuschange, onexported }: {
     documentId: string
     title: string
     version: number
     locked: boolean
+    standalone?: boolean
+    onstatuschange?: (status: { dirty: boolean; saving: boolean; error: string; conflict: boolean }) => void
     onexported: (file: { path: string; filename: string }) => void
   } = $props()
 
@@ -498,7 +500,7 @@
 
   onMount(() => {
     initialLoad = load()
-    const detach = editor.attach(save)
+    const detach = standalone ? () => {} : editor.attach(save)
     const onBeforePrint = () => {
       if (!printing) flushSync(() => { printing = true })
     }
@@ -526,7 +528,7 @@
 
   // Plugins read and change the open workbook through this bridge
   // (api.sheets). It honours the controller's lock, so an AI run keeps the workbook.
-  onMount(() => editorBridge.attachSheets(ctl.bridge(() => documentId)))
+  onMount(() => standalone ? () => {} : editorBridge.attachSheets(ctl.bridge(() => documentId)))
 
   // sheet:change and selection:change, for plugins that follow the grid.
   let announcedSheet = -1
@@ -799,9 +801,13 @@
 
   // The file name and save state show in the top bar, as for documents and presentations.
   $effect(() => {
+    onstatuschange?.({ dirty, saving, error: saveError, conflict })
+    if (standalone) return
     sheetStatus.report(documentId, { dirty, saving, error: saveError, conflict }, () => void save())
   })
-  onDestroy(() => sheetStatus.clear(documentId))
+  onDestroy(() => {
+    if (!standalone) sheetStatus.clear(documentId)
+  })
   const dialogTitles = {
     shortcuts: 'Keyboard shortcuts', validation: 'Data validation', conditional: 'Conditional formatting',
     chart: 'Insert chart', summary: 'Summary by group', analysis: 'Analyze data', dashboard: 'Dashboards & stories',
@@ -1089,7 +1095,7 @@
     font: var(--fs-13) var(--mono-font);
     font-variant-numeric: tabular-nums;
   }
-  .formula-row :global(input:focus) { background: linear-gradient(var(--accent-solid), var(--accent-solid)) bottom / 100% 2px no-repeat var(--chrome); }
+  .formula-row :global(input:focus) { background: var(--selection); }
   .name-box { flex: none; display: flex; align-items: center; block-size: 100%; }
   .name-box :global(input) { inline-size: 8rem; padding-inline: 6px; text-align: center; font-size: var(--fs-12); font-weight: 600; }
   .fx {

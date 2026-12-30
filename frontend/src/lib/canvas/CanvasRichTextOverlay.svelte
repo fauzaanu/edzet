@@ -753,10 +753,11 @@
     block-size: 26px;
     min-block-size: 26px;
     padding: 0;
-    border: 1px solid color-mix(in srgb, var(--control-white) 22%, transparent);
-    border-radius: var(--r-chip);
-    background: color-mix(in srgb, var(--shade) 62%, transparent);
-    color: var(--control-white);
+    border: 1px solid var(--field-line);
+    border-radius: var(--r-full);
+    background: var(--elevated);
+    color: var(--ink);
+    box-shadow: var(--raise-1);
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -770,7 +771,9 @@
     opacity: 1;
   }
 
-  .canvas-rich-body :global(button.canvas-img-expand:hover) {
-    background: color-mix(in srgb, var(--shade) 82%, transparent);
+  .canvas-rich-body :global(button.canvas-img-expand:is(:hover, :focus-visible)) {
+    background: var(--ink);
+    color: var(--paper);
+    border-color: var(--paper);
   }
 </style>

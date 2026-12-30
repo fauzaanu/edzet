@@ -1,3 +1,5 @@
+export const VAULT_ASSET_DRAG = 'application/x-edzet-asset'
+
 export type MediaKind = 'image' | 'video' | 'audio'
 
 const extensions: Record<MediaKind, readonly string[]> = {

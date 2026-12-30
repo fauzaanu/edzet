@@ -1,7 +1,8 @@
 <script lang="ts">
-  import { Button, IconButton, Input } from '../ui'
+  import { Button, IconButton, Input, type Choice } from '../ui'
   import { ArrowRight, Globe, Plus } from '@lucide/svelte'
   import { onMount } from 'svelte'
+  import { innerWidth } from 'svelte/reactivity/window'
   import {
     browserStore,
     MAX_COMMENTS_PANEL_WIDTH,
@@ -10,7 +11,9 @@
   } from '../stores/browser.svelte'
   import BrowserAdBlockBar from './BrowserAdBlockBar.svelte'
   import BrowserAnnotationsPopover from './BrowserAnnotationsPopover.svelte'
+  import BrowserExtensionsPanel from './BrowserExtensionsPanel.svelte'
   import BrowserFindBar from './BrowserFindBar.svelte'
+  import BrowserSidebar from './BrowserSidebar.svelte'
   import BrowserToolbar from './BrowserToolbar.svelte'
   import BrowserViewBar from './BrowserViewBar.svelte'
   import BrowserViewport from './BrowserViewport.svelte'
@@ -18,14 +21,23 @@
   let {
     store = browserStore,
     onswitchtosidepane,
+    layoutOptions,
+    onlayoutaction,
   }: {
     store?: BrowserStore
     onswitchtosidepane?: () => void
+    layoutOptions?: readonly Choice<string>[]
+    onlayoutaction?: (action: string) => void
   } = $props()
 
   let toolbar = $state<{ focusAddressBar?: () => void }>()
   let width = $state(0)
-  const stacked = $derived(width > 0 && width <= 625)
+  const rightDockedOpen = $derived(store.commentsPanelOpen || store.extensionsPanelOpen)
+  // Measure the whole workspace. Opening a dock must never change its own breakpoint.
+  $effect(() => {
+    store.narrowWorkspace = (width > 0 && width < 800) || (innerWidth.current ?? Infinity) <= 1100
+  })
+  const stacked = $derived(width > 0 && width <= (store.workspaceTrailOpen && rightDockedOpen ? 820 : 625))
   let quickUrl = $state('')
   let creating = $state(false)
 
@@ -103,8 +115,9 @@
     store.setSurfaceMode('workspace')
     return () => {
       finishPanelResize()
+      store.narrowWorkspace = false
       if (store.surfaceMode === 'workspace') {
-        store.setSurfaceMode(store.sidePaneOpen ? 'side-pane' : 'hidden')
+        store.setSurfaceMode(store.sidePaneOpen ? 'side-pane' : 'hidden', { syncSidePaneOpen: false })
       }
     }
   })
@@ -139,6 +152,7 @@
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <section
   class="browser-workspace" class:stacked class:resizing={draggingPanel}
+  class:with-pages={store.workspaceTrailOpen}
   bind:clientWidth={width}
   aria-label="Browser workspace"
   data-browser-surface="workspace"
@@ -187,12 +201,19 @@
       {/if}
     </div>
   {:else}
+    {#if store.workspaceTrailOpen}
+      {#key store.activeFile.id}
+        <BrowserSidebar {store} {stacked} onswitchsurface={onswitchtosidepane} />
+      {/key}
+    {/if}
     <div class="browser-main">
       <BrowserToolbar
         bind:this={toolbar}
         {store}
         sidebarOpen={store.workspaceTrailOpen}
         ontoggle={() => store.toggleTrailPanel('workspace')}
+        {layoutOptions}
+        {onlayoutaction}
       />
       {#if store.activeToolbarBar === 'adblock'}
         <BrowserAdBlockBar {store} />
@@ -203,16 +224,16 @@
         <BrowserFindBar {store} />
       {/if}
       <div class="browser-stage">
-        <BrowserViewport {store} onswitchsurface={onswitchtosidepane} />
+        <BrowserViewport {store} />
       </div>
     </div>
-    {#if store.commentsPanelOpen}
+    {#if rightDockedOpen}
       <aside
         bind:this={commentsAsideEl}
         class="docked-panel docked-right"
         class:dragging={draggingPanel}
         style:--comments-panel-width={`${store.commentsPanelWidth}px`}
-        aria-label="Page notes"
+        aria-label={store.extensionsPanelOpen ? 'Browser extensions' : 'Page notes'}
       >
         <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
         <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
@@ -220,18 +241,22 @@
           class="panel-resize-handle handle-start"
           role="separator"
           aria-orientation="vertical"
-          aria-label="Resize notes panel"
+          aria-label={store.extensionsPanelOpen ? 'Resize extensions panel' : 'Resize notes panel'}
           aria-valuemin={MIN_COMMENTS_PANEL_WIDTH}
           aria-valuemax={MAX_COMMENTS_PANEL_WIDTH}
           aria-valuenow={store.commentsPanelWidth}
           tabindex="0"
-          data-resize-handle="comments"
+          data-resize-handle={store.extensionsPanelOpen ? 'extensions' : 'comments'}
           onpointerdown={event => startPanelResize(event)}
           onlostpointercapture={event => finishPanelResize(event.pointerId)}
           ondblclick={() => store.resetCommentsPanelWidth()}
           onkeydown={event => resizePanelByKey(event)}
         ></div>
-        <BrowserAnnotationsPopover {store} docked onclose={() => store.closeCommentsPanel()} />
+        {#if store.extensionsPanelOpen}
+          <BrowserExtensionsPanel onclose={() => store.closeExtensionsPanel()} />
+        {:else}
+          <BrowserAnnotationsPopover {store} docked onclose={() => store.closeCommentsPanel()} />
+        {/if}
       </aside>
     {/if}
   {/if}
@@ -250,6 +275,7 @@
   }
 
   .browser-workspace { flex-direction: row; }
+  .browser-workspace.with-pages { --pages-width: 240px; }
   .browser-main { flex: 1; padding-block-end: 1px; }
   .browser-stage {
     flex: 1 1 auto;
@@ -267,7 +293,7 @@
   .docked-panel {
     position: relative;
     flex: none;
-    max-inline-size: 55%;
+    max-inline-size: min(55%, 100% - var(--pages-width, 0px) - 260px);
     min-block-size: 0;
     block-size: 100%;
     display: flex;
@@ -285,10 +311,11 @@
   .browser-workspace.stacked {
     flex-direction: column;
   }
+  .stacked.with-pages:has(.docked-panel) { --browser-drawer-height: 30%; }
   .stacked .docked-panel {
     inline-size: 100%;
     max-inline-size: none;
-    block-size: 46%;
+    block-size: var(--browser-drawer-height, 40%);
     border-inline: 0;
     border-block-end: 1px solid var(--line);
   }

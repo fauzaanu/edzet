@@ -174,7 +174,6 @@
     block-size: 23px;
     min-block-size: 0;
     border: 0;
-    border-block-end: 2px solid transparent;
     padding: 0 10px;
     border-radius: var(--r-chip);
     background: transparent;
@@ -182,7 +181,7 @@
     font-family: var(--writing-font, var(--ui-font));
     font-size: var(--fs-13);
   }
-  .tabs :global(.tab[aria-selected="true"]) { background: var(--paper); border-block-end-color: var(--accent-solid); color: var(--ink); box-shadow: var(--raise-1); }
+  .tabs :global(.tab[aria-selected="true"]) { background: var(--paper); color: var(--ink); box-shadow: var(--raise-1); }
   .tabs :global(.tab svg) { color: var(--muted); }
   /* Keep the label steady while the grid signals activity. */
   .tabs :global(.tab.ai-glow) { transition: none; box-shadow: var(--ui-ai-shadow); }

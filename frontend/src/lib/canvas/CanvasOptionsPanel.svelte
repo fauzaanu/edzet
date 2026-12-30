@@ -663,6 +663,11 @@
     background: color-mix(in srgb, var(--accent-solid) 20%, transparent);
   }
 
+  .canvas-options :global(button.danger:is(:hover, :focus-visible):enabled) {
+    background: var(--danger-tint);
+    color: var(--danger);
+  }
+
   .pill-glyph {
     display: inline-block;
     inline-size: 14px;

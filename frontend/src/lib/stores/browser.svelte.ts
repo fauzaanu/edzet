@@ -309,6 +309,7 @@ export class BrowserStore {
   clippingElement = $state(false)
   pendingElementClip = $state.raw<PendingBrowserElementClip | null>(null)
   commentsPanelOpen = $state(false)
+  extensionsPanelOpen = $state(false)
 
   get clipModeActive(): boolean {
     return this.pinModeActive && this.repinAnnotationId === CLIP_MODE_TOKEN
@@ -2586,11 +2587,13 @@ export class BrowserStore {
 
   // ---- Surface mode & side pane ----
 
-  setSurfaceMode(mode: BrowserSurfaceMode): void {
+  setSurfaceMode(mode: BrowserSurfaceMode, options: { syncSidePaneOpen?: boolean } = {}): void {
     this.surfaceMode = mode
     if (mode === 'hidden') this.agentProjectId = ''
-    if (mode === 'side-pane') this.sidePaneOpen = true
-    if (mode === 'workspace') this.sidePaneOpen = false
+    if (options.syncSidePaneOpen !== false) {
+      if (mode === 'side-pane') this.sidePaneOpen = true
+      if (mode === 'workspace') this.sidePaneOpen = false
+    }
     void this.syncViewportVisibility()
   }
 
@@ -2651,8 +2654,11 @@ export class BrowserStore {
   toggleCommentsPanel(): void {
     const next = !this.commentsPanelOpen
     this.commentsPanelOpen = next
-    if (next && this.surfaceMode === 'side-pane') {
-      this.sidePaneTrailOpen = false
+    if (next) {
+      this.extensionsPanelOpen = false
+      if (this.surfaceMode === 'side-pane') {
+        this.sidePaneTrailOpen = false
+      }
     }
     this.requestBoundsSync()
   }
@@ -2663,6 +2669,34 @@ export class BrowserStore {
     this.requestBoundsSync()
   }
 
+  toggleExtensionsPanel(): void {
+    const next = !this.extensionsPanelOpen
+    this.extensionsPanelOpen = next
+    if (next) {
+      this.commentsPanelOpen = false
+      if (this.surfaceMode === 'side-pane') {
+        this.sidePaneTrailOpen = false
+      }
+    }
+    this.requestBoundsSync()
+  }
+
+  openExtensionsPanel(): void {
+    if (this.extensionsPanelOpen) return
+    this.extensionsPanelOpen = true
+    this.commentsPanelOpen = false
+    if (this.surfaceMode === 'side-pane') {
+      this.sidePaneTrailOpen = false
+    }
+    this.requestBoundsSync()
+  }
+
+  closeExtensionsPanel(): void {
+    if (!this.extensionsPanelOpen) return
+    this.extensionsPanelOpen = false
+    this.requestBoundsSync()
+  }
+
   toggleTrailPanel(surface?: 'workspace' | 'side-pane'): void {
     const target = surface ?? (this.surfaceMode === 'side-pane' ? 'side-pane' : 'workspace')
     if (target === 'side-pane') {
@@ -2670,6 +2704,7 @@ export class BrowserStore {
       this.sidePaneTrailOpen = next
       if (next) {
         this.commentsPanelOpen = false
+        this.extensionsPanelOpen = false
       }
     } else {
       this.workspaceTrailOpen = !this.workspaceTrailOpen
@@ -3081,6 +3116,7 @@ export class BrowserStore {
     this.pinModeActive = false
     this.repinAnnotationId = null
     this.commentsPanelOpen = false
+    this.extensionsPanelOpen = false
     this.wideTrailOpen = true
     this.narrowTrailOpen = false
     this.sidePaneTrailOpen = false

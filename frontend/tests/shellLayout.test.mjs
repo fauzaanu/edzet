@@ -78,16 +78,17 @@ test('one keyboard-accessible filter above the tree follows the active project',
   assert.match(tree, /getFolderViewMode\(folderModes, path\)/)
 })
 
-test('both docked rails light only the active glyph and keep keyboard and high contrast cues', () => {
+test('docked rails light the active glyph or full labelled row and keep keyboard and high contrast cues', () => {
   const css = read('../src/app.css')
   const rails = css.slice(css.indexOf('.app :is(.masthead.docked .masthead-group > button'), css.indexOf('.masthead.docked .masthead-group > button > svg'))
   assert.match(rails, /\.right-rail > \.rail-button/)
   assert.doesNotMatch(rails, /\.rail-toggle|background: var\(--rail-active-bg\)/)
   assert.match(rails, /:is\(\[aria-pressed="true"\], \[aria-expanded="true"\], \.active\) \{\s*background: transparent/)
   assert.match(rails, /radial-gradient\(closest-side, var\(--halo-center\)/)
-  assert.match(rails, /inline-size: 12px;\s*block-size: 2px;/)
-  assert.match(css, /\.masthead\.docked\.expanded \.masthead-group > button \{\s*--glyph-center: 16px/)
-  assert.match(rails, /:focus-visible \{\s*background-image: linear-gradient\(currentColor/)
+  assert.doesNotMatch(rails, /::after/)
+  assert.match(rails, /filter: drop-shadow\(0 0 2px var\(--rail-glow\)/)
+  assert.match(css, /\.masthead\.docked\.expanded \.masthead-group > button \{\s*&::before \{\s*inline-size: calc\(100% \+ 8px\);\s*background: radial-gradient\(ellipse/)
+  assert.match(rails, /:focus-visible \{\s*background-color: var\(--pressed\)/)
   assert.match(rails, /forced-colors: active[^]*2px solid Highlight/)
 })
 
@@ -176,13 +177,13 @@ test('the Files view shows project counts by default and restores only valid pre
   }
 })
 
-test('project rows retain counts and actions with Add scoped to the active project', () => {
+test('project rows retain counts and actions with Add visible on every project', () => {
   const tree = read('../src/lib/components/DocumentTree.svelte')
   const head = tree.slice(tree.indexOf('<div class="project-head"'), tree.indexOf('<FileListPane'))
   assert.match(head, /class="monogram"[^]*class="project-name" dir="auto"/)
   assert.match(head, /card.missing[^]*folderMissing[^]*view.summary[^]*class="item-count"[^]*>\{count\}/)
-  assert.match(head, /\{#if card.active\}\s*<Popover label=\{'Add to '[^]*trigger\(\)\}<Plus /)
-  assert.match(head, /\{\/if\}\s*\{@render moreButton\(name, event => cardMenu\(event, card\)\)\}/)
+  assert.match(head, /class="project-actions">\s*<Popover label=\{'Add to '[^]*trigger\(\)\}<Plus /)
+  assert.match(head, /<\/Popover>\s*\{@render moreButton\(name, event => cardMenu\(event, card\)\)\}/)
 })
 
 test('tab strips move with the arrow keys and remember the last tab', () => {

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button } from '../ui'
+  import { Button, Tooltip } from '../ui'
   import DesignCard from '../design/DesignCard.svelte'
   import { PenTool } from '@lucide/svelte'
   import {
@@ -1167,27 +1167,29 @@
 
             <div class="web-card-actions" class:always-show={selected}>
               {#if onopenbrowser}
-                <Button
-                  variant="plain" class="card-action-btn"
-                  title="Open in Browser"
-                  onpointerdown={(e) => e.stopPropagation()}
-                  onclick={(e) => { e.stopPropagation(); onopenbrowser(card, preview) }}
-                >
-                  <ExternalLink size={11} strokeWidth={1.85} />
-                  <span>{annotationId ? 'Focus Note' : 'Open'}</span>
-                </Button>
+                <Tooltip label={annotationId ? 'Focus Note' : 'Open'} text={annotationId ? 'Focus note in Browser' : 'Open in Browser'}>
+                  {#snippet trigger({ props })}
+                    <Button {...props} variant="plain" class="card-action-btn"
+                      onpointerdown={(e) => e.stopPropagation()}
+                      onclick={(e) => { e.stopPropagation(); onopenbrowser?.(card, preview) }}>
+                      <ExternalLink size={12} strokeWidth={1.85} />
+                      <span>{annotationId ? 'Focus Note' : 'Open'}</span>
+                    </Button>
+                  {/snippet}
+                </Tooltip>
               {/if}
               {#if liveTab && onrefreshsnapshot && !readOnly}
-                <Button
-                  variant="plain" class="card-action-btn"
-                  disabled={refreshingCardId === card.id}
-                  title="Refresh page snapshot from open Browser tab"
-                  onpointerdown={(e) => e.stopPropagation()}
-                  onclick={(e) => { e.stopPropagation(); void triggerRefreshSnapshot(card, liveTab.id) }}
-                >
-                  <Camera size={11} strokeWidth={1.85} />
-                  <span>{refreshingCardId === card.id ? 'Saving…' : 'Snapshot'}</span>
-                </Button>
+                <Tooltip label="Snapshot" text="Refresh snapshot from Browser">
+                  {#snippet trigger({ props })}
+                    <Button {...props} variant="plain" class="card-action-btn snapshot-action"
+                      disabled={refreshingCardId === card.id}
+                      onpointerdown={(e) => e.stopPropagation()}
+                      onclick={(e) => { e.stopPropagation(); void triggerRefreshSnapshot(card, liveTab.id) }}>
+                      <Camera size={12} strokeWidth={1.85} />
+                      <span>{refreshingCardId === card.id ? 'Saving…' : 'Snapshot'}</span>
+                    </Button>
+                  {/snippet}
+                </Tooltip>
               {/if}
               {#if annotationId && !onopenbrowser}
                 <span class="annotation-pill">
@@ -1329,6 +1331,8 @@
     max-inline-size: 52%;
   }
 
+  .card-web-meta .card-badge { flex: 1 1 auto; max-inline-size: none; }
+
   .live-tab-tag {
     flex: none;
     padding: 1px 5px;
@@ -1354,7 +1358,7 @@
     transition: opacity 0.12s ease;
   }
 
-  .canvas-card:hover .card-slide-nav :global(.card-hdr-btn),
+  .canvas-card:is(:hover, :focus-within) .card-slide-nav :global(.card-hdr-btn),
   .card-slide-nav.always-show :global(.card-hdr-btn) {
     opacity: 1;
   }
@@ -1375,7 +1379,7 @@
     white-space: nowrap;
   }
 
-  .canvas-card :global(.card-hdr-btn:hover) {
+  .canvas-card :global(.card-hdr-btn:hover:enabled) {
     background: var(--hover);
     color: var(--ink);
   }
@@ -1409,7 +1413,7 @@
   }
 
   .canvas-card :global(.card-hdr-pill:hover),
-  .canvas-card :global(.card-badge-btn:hover),
+  .canvas-card :global(.card-badge-btn:hover:enabled),
   .canvas-card :global(.card-badge-btn[aria-expanded='true']) {
     background: var(--hover);
     color: var(--ink);
@@ -1759,7 +1763,7 @@
     white-space: nowrap;
   }
 
-  .canvas-card :global(.audio-play-btn:hover) {
+  .canvas-card :global(.audio-play-btn:hover:enabled) {
     background: var(--selection);
     color: var(--accent);
     border-color: var(--accent-solid);
@@ -1863,8 +1867,9 @@
   }
 
   .web-excerpt.has-anchor {
-    padding-inline-start: 9px;
-    border-inline-start: 3px solid var(--anchor-accent, var(--warning));
+    padding: 6px 9px;
+    border-radius: var(--r-chip);
+    background: color-mix(in srgb, var(--anchor-accent, var(--warning)) 9%, var(--paper));
   }
 
   .web-excerpt.compact {
@@ -1903,14 +1908,17 @@
     position: absolute;
     inset-block-end: 8px;
     inset-inline-end: 8px;
+    max-inline-size: calc(100% - 16px);
     display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
     align-items: center;
-    gap: 4px;
+    gap: var(--ui-row-gap) 6px;
     opacity: 0;
     transition: opacity 0.12s ease;
   }
 
-  .canvas-card:hover .web-card-actions,
+  .canvas-card:is(:hover, :focus-within) .web-card-actions,
   .web-card-actions.always-show {
     opacity: 1;
   }
@@ -1963,11 +1971,11 @@
     align-items: center;
     justify-content: center;
     gap: 4px;
-    min-block-size: 24px;
-    block-size: 24px;
-    padding: 0 8px;
-    border: 1px solid var(--bezel);
-    border-radius: var(--r-chip);
+    min-block-size: 26px;
+    block-size: 26px;
+    padding: 0 9px;
+    border: 1px solid var(--field-line);
+    border-radius: var(--r-full);
     background: var(--elevated);
     color: var(--ink);
     font-size: var(--fs-11);
@@ -1976,9 +1984,19 @@
     box-shadow: var(--raise-1);
   }
 
-  .canvas-card :global(.card-action-btn:hover:not(:disabled)) {
-    background: var(--hover);
-    border-color: var(--accent-solid);
+  .canvas-card :global(.snapshot-action) { min-inline-size: 90px; }
+
+  .canvas-card :global(:is(.card-action-btn, .video-play-pill):enabled:is(:hover, :focus-visible)) {
+    background: var(--ink);
+    color: var(--paper);
+    border-color: var(--paper);
+    box-shadow: var(--raise-2);
+  }
+
+  .canvas-card :global(.card-action-btn:disabled) {
+    background: var(--surface);
+    color: var(--muted);
+    opacity: 1;
   }
 
   .canvas-card :global(.card-action-btn.danger) {
@@ -1986,8 +2004,9 @@
   }
 
   .canvas-card :global(.card-action-btn.danger:hover:not(:disabled)) {
-    background: var(--danger-tint);
-    border-color: var(--danger);
+    background: var(--danger-solid);
+    color: var(--control-white);
+    border-color: var(--paper);
   }
 
   .skeleton-lines {

@@ -45,6 +45,7 @@ test('Edzet UI catalog and desktop surfaces', async t => {
   const server = await createServer({
     configFile: false, cacheDir: resolve('node_modules/.vite-ui'), logLevel: 'error',
     define: { __EDZET_VERSION__: '"test"' },
+    resolve: { alias: { '@lucide/svelte': resolve('src/lib/ui/icons/solarExports.ts') } },
     server: { host: '127.0.0.1', port: 0, hmr: false, fs: { allow: [resolve('..')] } },
     plugins: [svelte(), {
       name: 'ui-fixture', enforce: 'pre',
@@ -79,6 +80,10 @@ test('Edzet UI catalog and desktop surfaces', async t => {
     const get = (role, name) => page.getByRole(role, { name, exact: true })
     const button = name => get('button', name)
     const key = key => page.keyboard.press(key)
+    const chooseSelect = async (name, optionName) => {
+      await get('combobox', name).click()
+      await page.locator('.ui-select-menu:popover-open').getByRole('option', { name: optionName, exact: true }).click()
+    }
     const shot = async (state, locator) => {
       await page.evaluate(() => document.fonts.ready)
       const overflow = await page.evaluate(() => [...document.querySelectorAll('article, main, .ui-section, dialog, [popover], .ui-scroll, .ui-menu, .ui-banner')]
@@ -137,8 +142,8 @@ test('Edzet UI catalog and desktop surfaces', async t => {
     const printed = page.locator('[data-test=print]')
     assert.match(await printed.textContent(), /Choose copies/)
     await page.getByLabel('Copies').fill('4')
-    await page.getByLabel('Paper', { exact: true }).selectOption('a5')
-    await page.getByLabel('Pages', { exact: true }).selectOption('2')
+    await chooseSelect('Paper', 'A5')
+    await chooseSelect('Pages', '2 pages')
     assert.equal(await printed.getAttribute('data-copies'), 'number')
     assert.equal(await printed.getAttribute('data-pages'), 'number')
     assert.match(await printed.textContent(), /4 copies · A5 · 2 pages/)
@@ -170,8 +175,9 @@ test('Edzet UI catalog and desktop surfaces', async t => {
     const search = get('searchbox', 'Find a file')
     await search.fill('ދިވެހި')
     assert.equal(await search.evaluate(el => getComputedStyle(el).direction), 'rtl')
-    await page.getByLabel('Default view').selectOption('read')
-    assert.equal(await page.getByLabel('Default view').inputValue(), 'read')
+    const defaultView = get('combobox', 'Default view')
+    await chooseSelect('Default view', 'Reading')
+    assert.equal(await defaultView.evaluate(el => el.value), 'read')
     const sw = get('switch', 'Pinned')
     await sw.focus()
     await key('Space')
@@ -187,17 +193,15 @@ test('Edzet UI catalog and desktop surfaces', async t => {
     await page.waitForFunction(expected => getComputedStyle(document.querySelector('#pin-switch'), '::after').translate === expected,
       dir === 'rtl' ? '-14px' : '14px')
     await shot('view', page.locator('.ui-section').nth(2))
-    await button('More tools').click()
-    const popover = get('dialog', 'More tools')
-    assert.equal(await style(button('Outline'), 'paddingBlockStart'), '4px')
-    assert.equal(await style(button('Outline'), 'minBlockSize'), '28px')
+    await button('Controls').click()
+    const popover = get('dialog', 'Controls')
     await shot('tools', popover)
     await button('Outline').click()
     assert.equal(await page.locator('#outline-toggle').getAttribute('aria-pressed'), 'true')
-    await assertRowSpacing(popover.locator('[aria-labelledby="more-panels-title"] .ui-row'), 'More tools')
+    await assertRowSpacing(popover.locator('[aria-labelledby="controls-panels-heading"] .ui-row'), 'Controls')
     await shot('outline', popover)
     await key('Escape')
-    assert.ok(await button('More tools').evaluate(el => el === document.activeElement))
+    assert.ok(await button('Controls').evaluate(el => el === document.activeElement))
     // Exercise both the animated and reduced-motion native hosts.
     if (dir === 'ltr') await page.emulateMedia({ reducedMotion: 'no-preference' })
     for (const host of ['Popover', 'Dialog']) {

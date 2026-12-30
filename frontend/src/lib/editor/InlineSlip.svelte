@@ -874,12 +874,10 @@
      the rule in the margin. It never covers the text, and every state is one
      compact bar (plus the action list while asking, or the proposed text). */
   .inline-slip {
-    --slip-underline: inset 0 -1px var(--accent);
     position: relative;
     flex: none;
-    border-inline-start: 2px solid var(--accent-solid);
-    border-start-end-radius: var(--ui-popup-radius);
-    border-end-end-radius: var(--ui-popup-radius);
+    border: 1px solid var(--line);
+    border-radius: var(--ui-popup-radius);
     background: var(--elevated);
     box-shadow: var(--raise-popover);
     container: slip / inline-size;
@@ -890,7 +888,7 @@
   }
   /* Outranks the block rhythm of the page, so the slip stays close to its text. */
   section.inline-slip { margin-block-start: 6px; }
-  .inline-slip.bad { border-inline-start-color: var(--danger); background: color-mix(in srgb, var(--danger-tint) 55%, var(--surface)); }
+  .inline-slip.bad { background: color-mix(in srgb, var(--danger-tint) 55%, var(--surface)); }
   .slip-body {
     display: flex; flex-direction: column; gap: 5px; padding: 6px;
     text-align: start; user-select: none;
@@ -936,7 +934,7 @@
     border-radius: var(--r-chip);
     background: var(--surface);
   }
-  .merge-input-wrap:focus-within { box-shadow: var(--slip-underline); }
+  .merge-input-wrap:focus-within { background: var(--selection); }
   .merge-input-wrap :global(input) {
     flex: 1;
     min-inline-size: 0;
@@ -994,7 +992,7 @@
     border-block-end: 1px solid var(--line);
     color: var(--muted);
   }
-  .ask:focus-within { border-block-end-color: var(--accent); }
+  .ask:focus-within { background: var(--hover); }
   .ask > :global(svg) { flex: none; }
   .ask :global(.picker-trigger.slip) { block-size: 26px; background: var(--surface); border-color: transparent; }
   .ask :global(.picker-trigger.slip:is(:hover, [aria-expanded="true"])) { background: var(--selection); }
@@ -1066,7 +1064,7 @@
     line-height: var(--writing-leading);
     text-align: start;
   }
-  .proposed:focus-within { box-shadow: var(--slip-underline); }
+  .proposed:focus-within { background: var(--selection); }
   .proposed.image { padding: 6px 10px; }
   .proposed > :global(textarea), .proposed .text-measure { margin: 0; padding: 6px 10px; border: 0; }
   .proposed > :global(textarea) { overflow: hidden; border-radius: var(--r-small); background: transparent; color: var(--ink); }

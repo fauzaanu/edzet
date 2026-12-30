@@ -2,31 +2,16 @@
   import { Button } from '../ui'
   import { Globe, Maximize2, Monitor, Plus, RotateCw, Smartphone, Tablet, TriangleAlert } from '@lucide/svelte'
   import { onMount } from 'svelte'
-  import { innerWidth } from 'svelte/reactivity/window'
   import type { BrowserViewportPreset, BrowserViewportRect } from '../api/browser'
   import { browserStore, type BrowserStore } from '../stores/browser.svelte'
 
-  import BrowserBubbles from './BrowserBubbles.svelte'
-
-  let { store = browserStore, compact = false, onswitchsurface }: {
-    store?: BrowserStore
-    compact?: boolean
-    onswitchsurface?: () => void
-  } = $props()
+  let { store = browserStore }: { store?: BrowserStore } = $props()
 
   const PRESET_METRICS: Partial<Record<BrowserViewportPreset, { label: string; width: number; height: number }>> = {
     mobile: { label: 'Mobile', width: 390, height: 844 },
     tablet: { label: 'Tablet', width: 768, height: 1024 },
     desktop: { label: 'Desktop', width: 1280, height: 800 },
   }
-
-  let viewportWidth = $state(0)
-  $effect(() => {
-    if (compact) return
-    // Closing Chat on a small screen should not put the tree back over the page.
-    store.narrowWorkspace = viewportWidth < 800 || (innerWidth.current ?? Infinity) <= 1100
-    return () => { store.narrowWorkspace = false }
-  })
 
   let container: HTMLDivElement | undefined
   let nativeAnchor = $state<HTMLDivElement | undefined>()
@@ -281,24 +266,12 @@
   }
 
   onMount(() => {
-    if (container) {
-      const initialWidth = Math.round(container.getBoundingClientRect().width)
-      if (initialWidth !== viewportWidth) viewportWidth = initialWidth
-    }
     const initial = measure()
     const detach = store.attachViewport(initial ?? undefined)
 
     observedLayoutEls.clear()
     const observer = typeof ResizeObserver !== 'undefined'
-      ? new ResizeObserver(entries => {
-          for (const entry of entries) {
-            if (entry.target === container) {
-              const nextWidth = Math.round(entry.contentRect.width)
-              if (nextWidth !== viewportWidth) viewportWidth = nextWidth
-            }
-          }
-          schedulePushBounds()
-        })
+      ? new ResizeObserver(schedulePushBounds)
       : null
 
     const observeEl = (el: Element | null | undefined) => {
@@ -417,8 +390,8 @@
   $effect(() => {
     void [store.sidePaneWidth, store.trailPanelWidth, store.commentsPanelWidth, store.surfaceMode,
       store.findOpen, store.workspaceTrailOpen, store.sidePaneTrailOpen, store.commentsPanelOpen,
-      store.activeToolbarBar, store.viewportVisible, store.activeTabId, store.viewportPreset, activePreset,
-      store.boundsSyncTick, nativeAnchor]
+      store.extensionsPanelOpen, store.activeToolbarBar, store.viewportVisible, store.activeTabId,
+      store.viewportPreset, activePreset, store.boundsSyncTick, nativeAnchor]
     schedulePushBounds()
   })
 </script>
@@ -504,11 +477,6 @@
         <img class="viewport-backdrop" src={backdropUrl} alt="" aria-hidden="true" />
       {/if}
     </div>
-  {/if}
-  {#if compact || store.workspaceTrailOpen || (!emulatedPreset && !store.narrowWorkspace)}
-    {#key store.activeFile?.id}
-      <BrowserBubbles {store} {compact} {onswitchsurface} onchange={schedulePushBounds} />
-    {/key}
   {/if}
 </div>
 
@@ -604,9 +572,6 @@
     box-shadow: var(--paper-shadow);
   }
   .device-frame .native-placeholder { background: var(--paper); }
-  .emulated :global(.bubble-layer) {
-    inset-block-start: var(--caption-height);
-  }
   @media (forced-colors: active) {
     .device-frame::before { border-color: CanvasText; }
   }

@@ -6,6 +6,45 @@ export type DetachedPanelChangeEvent = {
   detachedPanels: string[]
 }
 
+export type BrowserExtensionSource = 'webstore' | 'crx' | 'unpacked'
+
+export interface BrowserExtensionRecord {
+  id: string
+  runtimeId: string
+  name: string
+  version: string
+  description: string
+  iconDataUrl?: string
+  path: string
+  source: BrowserExtensionSource
+  storeUrl?: string
+  enabled: boolean
+  allowAiChat: boolean
+  defaultPopup?: string
+  optionsPage?: string
+  installedAt: string
+}
+
+export interface TriggerBrowserExtensionResult {
+  ok: boolean
+  id: string
+  name: string
+  action: 'opened_popup' | 'opened_options' | 'triggered'
+  url?: string
+  tabId?: string
+}
+
+export interface RemoveBrowserExtensionResult {
+  ok: boolean
+  id: string
+}
+
+export interface OpenBrowserExtensionOptionsResult {
+  ok: boolean
+  url?: string
+  tabId?: string
+}
+
 export interface DetachedElectronBridge {
   platform?: string
   setBrowserViewportPreset?: (preset: 'desktop' | 'tablet' | 'mobile') => void | Promise<unknown>
@@ -18,6 +57,16 @@ export interface DetachedElectronBridge {
   ) => Promise<{ ok: boolean; panelId: string; detachedPanels: string[] }>
   listDetachedPanels?: () => Promise<string[]>
   onDetachedPanelChanged?: (listener: (payload: DetachedPanelChangeEvent) => void) => () => void
+  listBrowserExtensions?: () => Promise<BrowserExtensionRecord[]>
+  installBrowserExtensionFromStore?: (idOrUrl: string) => Promise<BrowserExtensionRecord>
+  installBrowserExtensionUnpacked?: () => Promise<BrowserExtensionRecord | null>
+  installBrowserExtensionCrx?: () => Promise<BrowserExtensionRecord | null>
+  setBrowserExtensionEnabled?: (id: string, enabled: boolean) => Promise<BrowserExtensionRecord>
+  setBrowserExtensionAllowAiChat?: (id: string, allow: boolean) => Promise<BrowserExtensionRecord>
+  removeBrowserExtension?: (id: string) => Promise<RemoveBrowserExtensionResult>
+  triggerBrowserExtension?: (id: string) => Promise<TriggerBrowserExtensionResult>
+  openBrowserExtensionOptions?: (id: string) => Promise<OpenBrowserExtensionOptionsResult>
+  onBrowserExtensionsChanged?: (cb: (items: BrowserExtensionRecord[]) => void) => () => void
 }
 
 const CHANNEL_NAME = 'edzet:detached-panels'

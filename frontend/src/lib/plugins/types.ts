@@ -800,7 +800,7 @@ export interface SettingsTabContext {
 
 /**
  * A settings page the plugin draws itself, shown with its settings in
- * Plugins and in Settings. Reading and saving through the context needs the
+ * Plugins. Reading and saving through the context needs the
  * "storage" permission.
  */
 export interface SettingsTabDefinition {

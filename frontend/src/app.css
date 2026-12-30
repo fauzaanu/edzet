@@ -87,10 +87,10 @@ body { margin: 0; -webkit-user-select: none; user-select: none; }
   --ai-halo: light-dark(#00c450, #00e05a);
   --ai-rim: linear-gradient(120deg, var(--ai-lime), var(--ai-green) 35%, var(--ai-teal) 65%, var(--ai-lime));
 
-  /* Optical halo stops and index for open rail tools. */
+  /* Optical halo stops and glyph tint for open rail tools. */
   --rail-active-bg: color-mix(in srgb, var(--ai-halo) 32%, transparent);
   --rail-active-hover: color-mix(in srgb, var(--ai-halo) 45%, transparent);
-  --rail-active-ink: var(--ink);
+  --rail-active-ink: light-dark(#06452e, #afffcf);
   --ai-index: light-dark(var(--ai-teal), var(--ai-green));
   --rail-glow: color-mix(in srgb, var(--ai-halo) 50%, transparent);
 
@@ -1032,7 +1032,7 @@ dialog :is(input:not([type="checkbox"], [type="radio"], [type="range"]), select,
   border-radius: var(--r-control);
   font-size: var(--fs-12);
 }
-/* Anchor both marks to the glyph, even when its label fills the rest of the row. */
+/* Compact rails use a circular halo. Labelled buttons spread the light across the row. */
 .app :is(.masthead.docked .masthead-group > button, .right-rail > .rail-button) {
   position: relative;
 
@@ -1042,14 +1042,12 @@ dialog :is(input:not([type="checkbox"], [type="radio"], [type="range"]), select,
     --halo-center: var(--rail-active-bg);
 
     &:hover { --halo-center: var(--rail-active-hover); }
-    &::before, &::after {
+    &::before {
       content: "";
       position: absolute;
       pointer-events: none;
-      inset-inline-start: var(--glyph-center, 50%);
+      inset-inline-start: 50%;
       translate: -50% 0;
-    }
-    &::before {
       inset-block-start: calc(50% - 20px);
       inline-size: 40px;
       block-size: 40px;
@@ -1061,34 +1059,27 @@ dialog :is(input:not([type="checkbox"], [type="radio"], [type="range"]), select,
       stroke-width: 2.1;
       filter: drop-shadow(0 0 2px var(--rail-glow)) drop-shadow(0 0 6px var(--rail-active-bg));
     }
-    &::after {
-      inset-block-end: 1px;
-      inline-size: 12px;
-      block-size: 2px;
-      border-radius: var(--r-full);
-      background: var(--accent-solid);
-      filter: drop-shadow(0 0 2px var(--rail-glow));
-    }
     @media (forced-colors: active) {
-      & > svg, &::after { filter: none; }
-      &::after { border-block-end: 2px solid Highlight; }
+      outline: 2px solid Highlight;
+      outline-offset: -2px;
+      & > svg { filter: none; }
     }
   }
-  &:focus-visible {
-    background-image: linear-gradient(currentColor, currentColor);
-    background-position: center top;
-    background-size: 16px 2px;
-    background-repeat: no-repeat;
-  }
+  &:focus-visible { background-color: var(--pressed); }
 }
 .masthead.docked .masthead-group > button > svg { flex: none; }
 .masthead.docked .masthead-group > button > .action-label { display: none; }
-.masthead.docked.expanded .masthead-group > button {
-  --glyph-center: 16px;
+.app .masthead.docked.expanded .masthead-group > button {
+  &::before {
+    inline-size: calc(100% + 8px);
+    background: radial-gradient(ellipse 50% 50% at center, var(--halo-center) 0%,
+      color-mix(in srgb, var(--ai-halo) 19%, transparent) 58%, transparent 100%);
+  }
   justify-content: flex-start;
   padding-inline: 8px;
 }
 .masthead.docked.expanded .masthead-group > button > .action-label {
+  position: relative;
   display: block;
   min-inline-size: 0;
   overflow: hidden;

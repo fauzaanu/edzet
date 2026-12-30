@@ -3,14 +3,11 @@
   import { onMount, tick, untrack } from 'svelte'
   import { isFocusInChat } from '../ai/chatFocus'
   import {
-    Bot, CalendarClock, CircleArrowUp, Globe, Image as ImageIcon, Palette, PenLine, Puzzle, RefreshCw, Smartphone, Sparkles, Terminal, X,
+    Bot, CalendarClock, CircleArrowUp, Image as ImageIcon, Palette, PenLine, RefreshCw, Smartphone, Sparkles, Terminal, X,
   } from '@lucide/svelte'
   import type { ScriptRuntimeStatus } from '../../../bindings/edzet/internal/spreadsheets/models'
-  import { BROWSER_PLUGIN, browserFeature } from '../browser/feature.svelte'
-  import BrowserSettings from '../browser/BrowserSettings.svelte'
   import { t } from '../i18n.svelte'
   import PhoneSettings from '../modals/PhoneSettings.svelte'
-  import { plugins } from '../plugins/runtime.svelte'
   import ScriptRuntimesPanel from '../spreadsheets/ScriptRuntimesPanel.svelte'
   import { settings } from '../stores/settings.svelte'
   import { handleSettingsEscape, settingsNavTarget, studioViewToggleId, type SettingsSection } from '../studioView'
@@ -20,7 +17,6 @@
   import AppearanceBasics from './AppearanceBasics.svelte'
   import AppearanceSection from './AppearanceSection.svelte'
   import MediaSettingsPanel from './MediaSettingsPanel.svelte'
-  import PluginSettingsHost from './PluginSettingsHost.svelte'
   import SchedulesSettingsPanel from './SchedulesSettingsPanel.svelte'
   import SettingsHeading from './SettingsHeading.svelte'
   import SkillsSettingsPanel from './SkillsSettingsPanel.svelte'
@@ -32,7 +28,7 @@
     onruntimeschange?: (status: ScriptRuntimeStatus) => void
   } = $props()
 
-  const coreSections = [
+  const sections = [
     { id: 'appearance', label: 'Appearance', icon: Palette },
     { id: 'editor', label: 'Editor', icon: PenLine },
     { id: 'runtimes', label: 'Runtimes', icon: Terminal },
@@ -43,17 +39,6 @@
     { id: 'phone', label: 'Phone', icon: Smartphone },
     { id: 'updates', label: 'Updates', icon: CircleArrowUp },
   ] as const
-
-  const pluginsWithSettings = $derived(plugins.list.filter(plugin => plugin.enabled && !plugin.error &&
-    plugin.id !== BROWSER_PLUGIN &&
-    (!!plugin.settingsSchema?.length || plugins.settingsTabs.some(tab => tab.pluginId === plugin.id))))
-  const sections = $derived<readonly { id: SettingsSection; label: string; icon: typeof Palette }[]>([
-    ...coreSections,
-    ...(pluginsWithSettings.length ? [{ id: 'plugins' as const, label: 'Plugins', icon: Puzzle }] : []),
-    ...(browserFeature.enabled ? [{ id: 'browser' as const, label: 'Browser', icon: Globe }] : []),
-  ])
-  let pluginChoice = $state('')
-  const settingsPlugin = $derived(pluginsWithSettings.find(plugin => plugin.id === pluginChoice) ?? pluginsWithSettings[0])
 
   const uid = $props.id()
   let width = $state(800)
@@ -73,19 +58,6 @@
 
   onMount(() => {
     if (!isFocusInChat() && !document.activeElement?.closest('input, textarea, select, [contenteditable]')) heading.focus({ preventScroll: true })
-  })
-
-  // Select the plugin before mounting its host. Consuming the tab request must
-  // leave the picker on that plugin, including when Settings was already open.
-  $effect.pre(() => {
-    const request = plugins.settingsRequest
-    if (request && pluginsWithSettings.some(plugin => plugin.id === request.pluginId)) {
-      pluginChoice = request.pluginId
-    }
-  })
-
-  $effect(() => {
-    if (!sections.some(item => item.id === section)) section = 'appearance'
   })
 
   function scrollTop() {
@@ -145,7 +117,7 @@
 <svelte:window onkeydown={keydown} />
 
 <section class="settings-view" lang="en" dir="ltr" aria-labelledby={uid} bind:this={view} bind:clientWidth={width}>
-  <header>
+  <header class="studio-header">
     <h1 id={uid} tabindex="-1" bind:this={heading}>Settings</h1>
     {#if compact && !useSelect}
       <span class="compact-title">{sections.find(item => item.id === section)?.label}</span>
@@ -214,25 +186,6 @@
           <SettingsHeading title="Updates" />
           <UpdateSettings {updates} autoCheck={settings.appearance.autoCheckUpdates} saving={settings.saving}
             ontoggle={value => void settings.save({ autoCheckUpdates: value })} />
-        {:else if section === 'plugins' && settingsPlugin}
-          <SettingsHeading title="Plugins" />
-          {#if pluginsWithSettings.length > 1}
-            <label class="plugin-choice">Plugin
-              <Select value={settingsPlugin.id} onchange={event => { pluginChoice = event.currentTarget.value }}>
-                {#each pluginsWithSettings as plugin (plugin.id)}<option value={plugin.id} dir="auto">{plugin.name}</option>{/each}
-              </Select>
-            </label>
-          {:else}
-            <h3 dir="auto">{settingsPlugin.name}</h3>
-          {/if}
-          <div class="plugin-card">
-            {#key settingsPlugin.id}
-              <PluginSettingsHost bind:this={confirmationPanel} followRequests plugin={settingsPlugin} />
-            {/key}
-          </div>
-        {:else if section === 'browser' && browserFeature.enabled}
-          <SettingsHeading title="Browser" />
-          <BrowserSettings bind:this={confirmationPanel} />
         {/if}
         <SkillsSettingsPanel bind:this={skillsPanel} active={section === 'skills'} onscrolltop={scrollTop} />
         <SchedulesSettingsPanel bind:this={schedulesPanel} active={section === 'schedules'} {onOpenChatThread} />
@@ -253,17 +206,6 @@
     background: var(--chrome);
     color: var(--ink);
   }
-  header {
-    display: flex;
-    flex: none;
-    justify-content: space-between;
-    align-items: center;
-    gap: 8px;
-    block-size: var(--h-workspace-header);
-    padding-inline: 18px 10px;
-    border-block-end: 1px solid var(--line);
-  }
-  h1 { font-size: var(--fs-17); font-weight: 600; letter-spacing: -.015em; line-height: 1.25; outline: none; }
   .compact-title { flex: 1; min-inline-size: 0; color: var(--muted); font-size: var(--fs-13); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .body { display: flex; flex: 1; min-block-size: 0; min-inline-size: 0; }
   nav {
@@ -332,22 +274,6 @@
     line-height: var(--writing-leading);
     overflow-wrap: anywhere;
   }
-  .plugin-card {
-    min-inline-size: 0;
-    padding: 16px;
-    background: var(--paper);
-    border-radius: var(--r-card);
-    box-shadow: var(--raise-1);
-  }
-  .plugin-choice {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 8px 16px;
-    margin-block-end: 14px;
-    font-size: var(--fs-13);
-  }
-  .plugin-choice :global(select) { max-inline-size: 100%; min-inline-size: 0; background-color: var(--paper); }
   .compact { flex-direction: column; }
   .compact nav { inline-size: auto; min-inline-size: 0; padding: 6px; overflow: hidden; border-inline-end: 0; border-block-end: 1px solid var(--line); }
   .compact .nav-list { flex-direction: row; gap: 2px; min-inline-size: 0; padding: 0; overflow-x: auto; overscroll-behavior-inline: contain; scrollbar-width: none; }

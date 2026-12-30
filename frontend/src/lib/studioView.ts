@@ -8,7 +8,7 @@ export const studioViews = {
 } as const satisfies Record<string, { title: string; toggleId: string }>
 
 export type StudioViewId = keyof typeof studioViews
-export type SettingsSection = 'appearance' | 'editor' | 'runtimes' | 'agents' | 'skills' | 'schedules' | 'media' | 'phone' | 'updates' | 'plugins' | 'browser'
+export type SettingsSection = 'appearance' | 'editor' | 'runtimes' | 'agents' | 'skills' | 'schedules' | 'media' | 'phone' | 'updates'
 
 /** Roving focus follows the orientation and only visits available sections. */
 export function settingsNavTarget(

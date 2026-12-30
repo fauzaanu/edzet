@@ -65,5 +65,5 @@ test('docked chat stays inside viewport and escape guards respect open popovers'
   assert.match(app, /event\.key === 'Escape' && voice\.active && !document\.querySelector\('dialog:modal, :popover-open'\)/)
   assert.match(exportToast, /dialog:modal, :popover-open/)
   assert.match(followToast, /dialog:modal, :popover-open/)
-  assert.match(status, /:global\(select:focus-visible\)[^}]*background: var\(--selection\)/)
+  assert.match(status, /:global\(\.ui-select:is\(:focus-visible, \[aria-expanded="true"\]\)\)[^}]*background: var\(--selection\)/)
 })

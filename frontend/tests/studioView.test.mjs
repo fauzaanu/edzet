@@ -117,8 +117,8 @@ test('Settings remains a canvas view and Appearance requests can use the tool do
   }
   assert.match(app, /openSettings\('phone'\)/)
   assert.match(app, /studioView !== 'settings' \|\| settingsSection !== 'phone' \|\| phone\.state !== 'waiting'/)
-  assert.match(app, /openSettings\('browser'\)/)
-  assert.match(app, /request\.pluginId === BROWSER_PLUGIN[^]*?openBrowserSettings\(\)[^]*?openSettings\('plugins'\)/)
+  assert.match(app, /plugins\.openPluginSettings\(BROWSER_PLUGIN, 'browser'\)/)
+  assert.match(app, /const request = plugins.settingsRequest[^]*?openPlugins\(\)/)
   assert.match(app, /await masthead\?\.revealAppearance\(control \?\? ''\)/)
   assert.match(app, /if \(layout\.tool === 'appearance'\) layout\.selectTool\(null\)/)
 })

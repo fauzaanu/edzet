@@ -5,7 +5,10 @@
   import { clock } from './PreviewStage.svelte'
   import { recorderStore as store } from './store.svelte'
 
-  let { onopenstudio }: { onopenstudio: () => void } = $props()
+  let { onopenstudio, preferencesOnly = false }: {
+    onopenstudio?: () => void
+    preferencesOnly?: boolean
+  } = $props()
   const capture = $derived(store.state)
   const paused = $derived(capture.state === 'paused')
   const prefs = $derived(store.preferences)
@@ -30,7 +33,9 @@
       void store.refreshPermissions()
     }
   }
-  onMount(refresh)
+  // App initializes the recorder when it is enabled from this settings page.
+  // Let that initial request finish under its own session.
+  onMount(() => { if (!preferencesOnly) refresh() })
 </script>
 
 <svelte:window onfocus={refresh} onkeydown={e => {
@@ -47,7 +52,9 @@
     <p role="alert">Could not check recording status. {store.stateError}</p>
     <Button size="sm" onclick={() => store.syncState()}>Retry</Button>
   {/if}
-  {#if capture.state === 'recording' || paused}
+  {#if preferencesOnly && capture.state !== 'idle'}
+    <p role="status">Recording preferences are available when the recorder is idle.</p>
+  {:else if capture.state === 'recording' || paused}
     <div class="status">
       <div class="row">
         <strong role="status">{#if paused}<Pause size={15}/>{:else}<CircleDot size={15}/>{/if}{paused ? 'Paused' : 'Recording'}</strong>
@@ -61,7 +68,7 @@
       {/if}
     </div>
     <Button variant="danger solid" size="lg" disabled={store.controlling}
-      onclick={async () => { if (await store.stopRecording()) onopenstudio() }}>
+      onclick={async () => { if (await store.stopRecording()) onopenstudio?.() }}>
       <Square size={13} fill="currentColor"/>{store.stopping ? 'Stopping…' : 'Stop Recording'}
     </Button>
     <div class="actions">
@@ -142,25 +149,29 @@
         options={[60, 30].map(fps => ({ id: String(fps), label: fps + ' fps', title: fps + ' frames per second' }))}
         onchange={fps => store.setPreferences({ fps: fps === '60' ? 60 : 30 })} />
     </div>
-    <Button variant="primary" size="lg" disabled={store.controlling} onclick={() => store.startRecording()}>
-      <Video size={16}/>{store.starting ? 'Starting…' : 'Start Recording'} <kbd>⌘⇧R</kbd>
-    </Button>
+    {#if !preferencesOnly}
+      <Button variant="primary" size="lg" disabled={store.controlling} onclick={() => store.startRecording()}>
+        <Video size={16}/>{store.starting ? 'Starting…' : 'Start Recording'} <kbd>⌘⇧R</kbd>
+      </Button>
+    {/if}
   {/if}
 
-  <section class="ui-row-stack" aria-label="Recordings">
-    <div class="row">
-      <strong>Recordings</strong>
-      <Button variant="ghost" size="sm" onclick={onopenstudio}>Open Studio</Button>
-    </div>
-    {#each recent as take (take.takeId)}
-      <Button variant="ghost" class="take" onclick={async () => { if (await store.selectTake(take.takeId)) onopenstudio() }}>
-        <bdi>{take.title || 'Untitled recording'}</bdi>
-        <small>{clock(take.durationMediaMs)} · {take.width} × {take.height}</small>
-      </Button>
-    {:else}
-      <p>No recordings yet.</p>
-    {/each}
-  </section>
+  {#if !preferencesOnly}
+    <section class="ui-row-stack" aria-label="Recordings">
+      <div class="row">
+        <strong>Recordings</strong>
+        <Button variant="ghost" size="sm" onclick={onopenstudio}>Open Studio</Button>
+      </div>
+      {#each recent as take (take.takeId)}
+        <Button variant="ghost" class="take" onclick={async () => { if (await store.selectTake(take.takeId)) onopenstudio?.() }}>
+          <bdi>{take.title || 'Untitled recording'}</bdi>
+          <small>{clock(take.durationMediaMs)} · {take.width} × {take.height}</small>
+        </Button>
+      {:else}
+        <p>No recordings yet.</p>
+      {/each}
+    </section>
+  {/if}
 </div>
 
 <style>

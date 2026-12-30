@@ -883,7 +883,7 @@
     white-space: nowrap;
   }
 
-  .inspector-panel :global(.insp-icon-btn:hover) {
+  .inspector-panel :global(.insp-icon-btn:enabled:hover) {
     background: var(--hover);
     color: var(--ink);
   }
@@ -944,8 +944,9 @@
   .snap-actions {
     display: flex;
     flex-wrap: wrap;
-    gap: 6px;
+    gap: var(--ui-row-gap) 6px;
   }
+  .snap-actions :global(button:first-child) { min-inline-size: 150px; }
 
   .insp-preview {
     display: flex;
@@ -1060,7 +1061,7 @@
 
   .media-preview-box img {
     max-inline-size: 100%;
-    max-block-size: 180px;
+    block-size: 180px;
     object-fit: contain;
     border-radius: var(--r-chip);
   }
@@ -1110,8 +1111,9 @@
 
   .web-quote {
     margin: 2px 0;
-    padding-inline-start: 8px;
-    border-inline-start: 2.5px solid var(--accent-solid);
+    padding: 8px;
+    background: var(--surface);
+    border-radius: var(--r-control);
     font-size: var(--fs-12);
     color: var(--ink);
   }
@@ -1159,6 +1161,7 @@
 
   .inspector-panel :global(.ratio-toggle-btn) {
     flex: none;
+    min-inline-size: 110px;
     display: inline-flex;
     align-items: center;
     justify-content: center;

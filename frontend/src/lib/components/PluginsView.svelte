@@ -1,10 +1,10 @@
 <script lang="ts">
   import { Button, IconButton, Input, SegmentedControl, Select, Switch, Textarea } from '../ui'
   import {
-    BookOpen, Eye, EyeOff, FolderPlus, Globe, Icon, PenLine, Pin, Play, Puzzle, RefreshCw, Search, ShieldAlert, ShieldCheck, Sparkles, Trash2, Wrench, X,
+    ArrowLeft, Settings, BookOpen, Eye, EyeOff, FolderPlus, Globe, Icon, PenLine, Pin, Play, Puzzle, RefreshCw, Search, ShieldAlert, ShieldCheck, Sparkles, Trash2, Wrench, X,
     type LucideIconNode,
   } from '@lucide/svelte'
-  import { onDestroy, onMount, tick, type Snippet } from 'svelte'
+  import { onDestroy, onMount, tick, untrack, type Snippet } from 'svelte'
   import { focusUnlessInChat } from '../ai/chatFocus'
   import { errorMessage } from '../api/errors'
   import {
@@ -17,19 +17,20 @@
   import { DATABASE_RUNTIME_TRUST } from '../plugins/permissions'
   import { resolvePluginIcon } from '../plugins/icons'
   import { plugins, type ToolTestResult } from '../plugins/runtime.svelte'
-  import { BROWSER_PLUGIN, browserFeature } from '../browser/feature.svelte'
+  import { BROWSER_PLUGIN } from '../browser/feature.svelte'
+  import { RECORDER_PLUGIN } from '../recorder/feature.svelte'
   import { layout } from '../stores/layout.svelte'
   import { studio } from '../stores/workspace.svelte'
   import Modal from './Modal.svelte'
   import PluginSettingsHost, { secretSaved, type SettingControl } from './PluginSettingsHost.svelte'
   import PluginTrustModal, { type TrustAction } from './PluginTrustModal.svelte'
 
-  type Tab = 'installed' | 'starters' | 'tools'
+  type Tab = 'all' | 'installed' | 'starters' | 'tools'
   let { onclose, onbuild }: { onclose: () => void; onbuild: () => void } = $props()
 
   // Page-local chrome copy (English-only UI). Shared strings stay in i18n.svelte.ts.
   const copy = {
-    tabStarters: 'Starters',
+    tabStarters: 'Bundled',
     tabTools: 'Tools',
     installGitHub: 'Install GitHub',
     installHeading: 'Install from GitHub',
@@ -49,7 +50,7 @@
   }
 
   const bundled = (plugin: PluginInfo) => plugin.source === SourceKind.SourceBundled
-  let tab = $state<Tab>(plugins.list.some(plugin => !bundled(plugin)) ? 'installed' : 'starters')
+  let tab = $state<Tab>('all')
   let query = $state('')
   let repo = $state('')
   let ref = $state('')
@@ -107,10 +108,11 @@
   const matches = (...fields: string[]) => !needle || fields.some(field => field.toLowerCase().includes(needle))
   const installed = $derived(plugins.list.filter(plugin => !bundled(plugin)))
   const starters = $derived(plugins.list.filter(bundled))
-  const shown = $derived((tab === 'starters' ? starters : installed)
+  const shown = $derived((tab === 'all' ? plugins.list : tab === 'starters' ? starters : installed)
     .filter(plugin => matches(plugin.name, plugin.id, plugin.description, plugin.author)))
   const tools = $derived(plugins.aiTools.filter(tool => matches(tool.name, tool.description, tool.pluginId, pluginName(tool.pluginId))))
   const tabs = $derived([
+    { id: 'all', label: 'All ' + plugins.list.length, title: 'All plugins' },
     { id: 'installed', label: t('pluginTabInstalled') + ' ' + installed.length, title: t('pluginNoneHint') },
     { id: 'starters', label: copy.tabStarters + ' ' + starters.length, title: t('pluginStartersHint') },
     { id: 'tools', label: copy.tabTools + ' ' + plugins.aiTools.length, title: t('pluginToolsHint') },
@@ -380,9 +382,27 @@
   })
   const editable = $derived(!!detail?.editable && !!inspecting &&
     (inspecting.source === SourceKind.SourceCustom || inspecting.source === SourceKind.SourceLocal) && !inspecting.vaultScope)
+  let settingsHost = $state<ReturnType<typeof PluginSettingsHost>>()
+  let backButton = $state<HTMLButtonElement>()
+  let returnFocus: HTMLElement | null
+  function hasSettings(plugin: PluginInfo) {
+    return plugin.settingsSchema?.length || plugins.settingsTabs.some(tab => tab.pluginId === plugin.id)
+      || plugin.id === BROWSER_PLUGIN || plugin.id === RECORDER_PLUGIN
+  }
+
+  // The host consumes the request once the requested plugin and custom tab are mounted.
+  $effect(() => {
+    const request = plugins.settingsRequest
+    if (!request) return
+    const plugin = plugins.list.find(item => item.id === request.pluginId)
+    if (plugin) untrack(() => {
+      if (inspectingId !== plugin.id || inspectTab !== 'settings') void openInspector(plugin, 'settings')
+    })
+  })
+
   const inspectTabs = $derived([
     { id: 'overview', label: 'Overview' },
-    ...(inspecting?.settingsSchema?.length || storedSettings || plugins.settingsTabs.some(tab => tab.pluginId === inspecting?.id) || (inspecting?.id === BROWSER_PLUGIN && browserFeature.enabled)
+    ...(storedSettings || inspectTab === 'settings' || (inspecting && hasSettings(inspecting))
       ? [{ id: 'settings', label: 'Settings' }] : []),
     { id: 'files', label: 'Files' },
     { id: 'logs', label: inspecting && plugins.logs[inspecting.id]?.length ? 'Logs ' + plugins.logs[inspecting.id].length : 'Logs' },
@@ -396,42 +416,57 @@
   }
 
   async function openInspector(plugin: PluginInfo, tab: InspectTab = 'overview') {
+    if (document.activeElement instanceof HTMLElement && document.activeElement.closest('.row')) returnFocus = document.activeElement
+    if (installOpen) closeInstall(false)
     inspectingId = plugin.id
     inspectTab = tab
     inspectError = ''
     detail = null
+    fileLoading = false
     filePath = fileText = fileOriginal = ''
     storedSettings = false
     forgetSecrets()
     pinDraft = plugin.pinnedRef ?? ''
-    void loadSettings()
+    void tick().then(() => {
+      if (backButton) backButton.closest('.plugin-detail')?.scrollTo(0, 0)
+      focusUnlessInChat(backButton, { preventScroll: true })
+    })
+    if (!hasSettings(plugin)) void loadSettings()
     try {
-      detail = await inspectPlugin(plugin.id)
+      const result = await inspectPlugin(plugin.id)
+      if (inspectingId !== plugin.id) return
+      detail = result
       const first = detail.files?.find(file => file.path === 'edzet-plugin.json') ?? detail.files?.[0]
-      if (first && tab === 'files') await openFile(first.path)
+      if (first && inspectTab === 'files') await openFile(first.path)
     } catch (cause) {
-      inspectError = errorMessage(cause)
+      if (inspectingId === plugin.id) inspectError = errorMessage(cause)
     }
   }
 
   function closeInspector() {
     inspectingId = ''
+    const target = returnFocus
+    returnFocus = null
+    void tick().then(() => (target?.isConnected ? target : heading).focus({ preventScroll: true }))
     detail = null
     forgetSecrets()
   }
 
   async function openFile(path: string) {
-    if (!inspectingId) return
+    const id = inspectingId
+    if (!id) return
     filePath = path
     fileLoading = true
     inspectError = ''
     try {
-      fileText = fileOriginal = await readPluginFile(inspectingId, path)
+      const text = await readPluginFile(id, path)
+      if (id === inspectingId && path === filePath) fileText = fileOriginal = text
     } catch (cause) {
+      if (id !== inspectingId || path !== filePath) return
       fileText = fileOriginal = ''
       inspectError = errorMessage(cause)
     } finally {
-      fileLoading = false
+      if (id === inspectingId && path === filePath) fileLoading = false
     }
   }
 
@@ -513,7 +548,7 @@
       const values = await plugins.getSettings(id)
       if (id === inspectingId) storedSettings = Object.keys(values).length > 0
     } catch (cause) {
-      inspectError = errorMessage(cause)
+      if (id === inspectingId) inspectError = errorMessage(cause)
     }
   }
 
@@ -642,8 +677,13 @@
 
   function keydown(event: KeyboardEvent) {
     if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return
+    if (inspecting) {
+      event.preventDefault()
+      if (!settingsHost?.dismiss()) closeInspector()
+      return
+    }
     // Escape clears a filled search field first.
-    if (event.target instanceof HTMLInputElement && event.target.value) return
+    if (event.target instanceof HTMLInputElement && event.target.type === 'search' && event.target.value) return
     event.preventDefault()
     leave()
   }
@@ -662,6 +702,13 @@
     <h1 id={titleId} tabindex="-1" bind:this={heading}>{t('plugins')}</h1>
     <IconButton label="Close Plugins" onclick={leave}><X size={16} /></IconButton>
   </header>
+  <div class="plugin-layout" class:inspecting={!!inspecting}>
+    {@render pluginList()}
+    {#if inspecting}{@render pluginInspector(inspecting)}{/if}
+  </div>
+</section>
+
+{#snippet pluginList()}
   <div class="page">
     <div class="head">
       <p>Manage plugins and tools.</p>
@@ -811,7 +858,7 @@
               {@const from = origin(plugin)}
               {@const github = plugin.source === SourceKind.SourceGitHub}
               {@const Glyph = glyphOf(plugin)}
-              <li class="row" aria-busy={busy === plugin.id}>
+              <li class="row" class:current={inspectingId === plugin.id} aria-busy={busy === plugin.id}>
                 <span class="tile" style:--tile-color={tileColor(plugin.id)} aria-hidden="true">
                   {#if github && !plugin.icon}<Icon iconNode={githubMark} size={18} strokeWidth={1.75} />{:else}<Glyph size={18} strokeWidth={1.75} />{/if}
                 </span>
@@ -862,6 +909,12 @@
                     </Button>
                   {/if}
                   <div class="row-actions">
+                    {#if hasSettings(plugin)}
+                      <Button variant="ghost" size="sm" aria-label={plugin.name + ' settings'}
+                        onclick={() => void openInspector(plugin, 'settings')}>
+                        <Settings size={13} strokeWidth={1.75} />Settings
+                      </Button>
+                    {/if}
                     <Button variant="ghost" size="sm" title="Inspect status, settings, files and logs" onclick={() => void openInspector(plugin)}>
                       <Eye size={13} strokeWidth={1.75} />Inspect
                     </Button>
@@ -889,7 +942,7 @@
             <span class="empty-icon" aria-hidden="true"><Search size={18} strokeWidth={1.75} /></span>
             <strong>{t('pluginNoMatch')}</strong>
           </div>
-        {:else if tab === 'starters' && !plugins.listError}
+        {:else if (tab === 'starters' || tab === 'all') && !plugins.listError}
           <div class="empty">
             <span class="empty-icon" aria-hidden="true"><Puzzle size={18} strokeWidth={1.75} /></span>
             <strong>{t('pluginNone')}</strong>
@@ -910,11 +963,14 @@
       {/if}
     </div>
   </div>
-</section>
+{/snippet}
 
-{#if inspecting}
-  {@const plugin = inspecting}
-  <Modal title={plugin.name} size="wide" onclose={closeInspector}>
+{#snippet pluginInspector(plugin: PluginInfo)}
+  <section class="plugin-detail" aria-label={plugin.name}>
+    <Button variant="ghost" size="sm" bind:ref={backButton} onclick={closeInspector}>
+      <ArrowLeft size={14} />Back to Plugins
+    </Button>
+    <h2 dir="auto">{plugin.name}</h2>
     <div class="inspector">
       <SegmentedControl label="Inspector sections" options={inspectTabs} value={inspectTab} onchange={selectInspectorTab} />
       {#if inspectError}<p class="alert" role="alert" dir="auto">{inspectError}</p>{/if}
@@ -1001,7 +1057,7 @@
           {/if}
         {/snippet}
         {#key plugin.id}
-          <PluginSettingsHost {plugin} control={settingControl} onerror={message => { inspectError = message }} />
+          <PluginSettingsHost {plugin} control={settingControl} bind:this={settingsHost} followRequests onerror={message => { inspectError = message }} />
         {/key}
 
       {:else if inspectTab === 'files'}
@@ -1035,7 +1091,7 @@
         {:else}<p class="quiet">No log entries yet.</p>{/if}
       {/if}
     </div>
-    {#snippet footer()}
+    <div class="detail-actions">
       {#if inspectTab === 'files' && editable && filePath}
         <Button variant="primary" disabled={!!busy || fileText === fileOriginal} title="Save this file and reload the plugin"
           onclick={() => void saveFile()}>Save & Reload</Button>
@@ -1045,10 +1101,9 @@
           <ShieldCheck size={14} strokeWidth={1.75} />Enable
         </Button>
       {/if}
-      <Button variant="ghost" onclick={closeInspector}>Close</Button>
-    {/snippet}
-  </Modal>
-{/if}
+    </div>
+  </section>
+{/snippet}
 
 {#if trust}
   <PluginTrustModal action={trust.action} name={trust.name} source={trust.source} permissions={trust.permissions}
@@ -1095,13 +1150,41 @@
     min-block-size: 0;
     block-size: 100%;
     container-type: inline-size;
-    container-name: plugins;
-    overflow: auto;
+    container-name: studio;
+    display: flex;
+    flex-direction: column;
     background: var(--frame);
     scrollbar-width: thin;
     scrollbar-color: var(--field-line) transparent;
   }
+  .plugin-layout {
+    display: grid;
+    flex: 1;
+    min-block-size: 0;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+  }
+  .plugin-detail {
+    overflow: auto;
+    min-inline-size: 0;
+    padding: 16px clamp(12px, 2cqi, 24px) 32px;
+    background: var(--paper);
+    container: detail / inline-size;
+  }
+  .plugin-detail h2 { margin-block: 14px 8px; font-size: var(--fs-17); overflow-wrap: anywhere; }
+  .detail-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-block-start: 12px; }
+  @container studio (width < 1040px) {
+    .inspecting .page { display: none; }
+  }
+  @container studio (width >= 1040px) {
+    .plugin-layout.inspecting { grid-template-columns: minmax(0, 1.3fr) minmax(430px, 1fr); }
+    .plugin-detail { border-inline-start: 1px solid var(--line); }
+  }
   .page {
+    inline-size: 100%;
+    min-inline-size: 0;
+    overflow: auto;
+    container: plugins / inline-size;
     display: flex;
     flex-direction: column;
     padding-block: 16px 32px;
@@ -1238,14 +1321,15 @@
     flex: none;
     grid-template-columns: 34px minmax(0, 1fr) auto;
     align-items: center;
+    border: 1px solid var(--line);
     gap: 3px 12px;
     padding: 10px 14px 12px;
     border-radius: var(--r-card);
     background: var(--paper);
-    box-shadow: var(--raise-1);
     transition: box-shadow 120ms var(--ease), opacity 120ms var(--ease);
   }
-  .row:hover, .row:focus-within { box-shadow: var(--raise-2); }
+  .row.current { border-color: var(--field-line); background: color-mix(in srgb, var(--accent-solid) 5%, var(--paper)); }
+  .row:hover, .row:focus-within { box-shadow: var(--raise-1); }
   .body { display: contents; }
   .body > * { grid-column: 2 / -1; }
   .body > .name { grid-column: 2; }
@@ -1295,7 +1379,7 @@
 
   .side, .row-actions { display: flex; align-items: center; flex-wrap: wrap; }
   .side { gap: 8px; }
-  .row-actions { gap: 2px; }
+  .row-actions { gap: var(--ui-row-gap) 2px; }
   .row-actions :global(button) { gap: 5px; padding-inline: 8px; color: var(--muted); font-size: var(--fs-12); }
   .row-actions :global(button:hover:not(:disabled)) { color: var(--ink); }
   .row-actions :global(button.danger:hover:not(:disabled)), .row-actions :global(button.confirm) { color: var(--danger); }
@@ -1410,7 +1494,7 @@
   .result-head { display: flex; gap: 10px; font-size: var(--fs-13); font-weight: 600; }
   .result-head span { color: var(--quiet); font-weight: 400; }
 
-  .inspector { display: grid; gap: 14px; padding-block-start: 4px; }
+  .inspector { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; padding-block-start: 4px; }
   .inspector :global(.ui-choices) { justify-self: start; --ui-choice-bg: var(--pill); }
   .facts { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 6px 14px; margin: 0; font-size: var(--fs-13); }
   .facts dt { color: var(--quiet); }
@@ -1446,7 +1530,7 @@
   .commits, .changed { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; max-block-size: 200px; overflow: auto; }
   .commits li, .changed li, .file-list li { flex: none; }
   .commits li { display: flex; gap: 8px; }
-  @media (max-width: 640px) {
+  @container detail (max-width: 640px) {
     .perm-list li { grid-template-columns: 1fr; gap: 1px; }
     .files { grid-template-columns: 1fr; }
     .facts { grid-template-columns: 1fr; }

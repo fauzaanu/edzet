@@ -165,6 +165,8 @@
     vaultPath?: string
     mediaVersion?: number
     readOnly?: boolean
+    standalone?: boolean
+    onstatuschange?: (status: { dirty: boolean; saving: boolean; error: string; conflict: boolean }) => void
     onhistory?: () => void
     onexport?: () => void
     onopenlink?: (action: OpenLinkAction) => void
@@ -178,6 +180,8 @@
     vaultPath = '',
     mediaVersion = 0,
     readOnly = false,
+    standalone = false,
+    onstatuschange,
     onhistory,
     onexport,
     onopenlink,
@@ -190,6 +194,7 @@
   let scene = $state.raw<CanvasScene>(createEmptyScene())
   let sceneRevision = $state(0)
   let version = $state(0)
+  let lastSavedVersion = $state(0)
   let projectId = $state('')
   let folderId = $state<string | null>(null)
   let boardTitle = $state('')
@@ -337,7 +342,14 @@
     | { kind: 'connector'; fromEnd: ConnectorEnd; startWorld: Point; pointerId: number }
 
   let gesture: GestureState | null = null
+  let gestureActive = $state(false)
   let rafId = 0
+
+  function setGesture(next: GestureState | null) {
+    gesture = next
+    const active = next !== null
+    if (gestureActive !== active) gestureActive = active
+  }
   let cameraAnimRaf = 0
   let saveTimer: ReturnType<typeof setTimeout> | undefined
   let cameraTimer: ReturnType<typeof setTimeout> | undefined
@@ -592,6 +604,8 @@
   }
 
   function reportStatus() {
+    onstatuschange?.({ dirty, saving, error: saveError, conflict })
+    if (standalone) return
     canvasStatus.report(
       documentId,
       {
@@ -799,15 +813,16 @@
     scheduleRender()
   }
 
+  const AUTOSAVE_DEBOUNCE_MS = 150
   let flushing = false
 
   function scheduleSave() {
     clearTimeout(saveTimer)
-    if (effectiveReadOnly || editingId) return
+    if (effectiveReadOnly || editingId || gesture) return
     saveTimer = setTimeout(() => {
-      if (editingId) return
+      if (editingId || gesture) return
       void saveDirtyScene()
-    }, 550)
+    }, AUTOSAVE_DEBOUNCE_MS)
   }
 
   function commitScene(nextScene: CanvasScene, label: string, pushHistory = true) {
@@ -831,12 +846,14 @@
     if (pendingSave) {
       return pendingSave.then(ok => {
         if (!ok) return false
-        return dirty && !editingId ? saveDirtyScene() : !conflict
+        if (gesture && !flushing) return true
+        return dirty && (!editingId || flushing) ? saveDirtyScene() : !conflict
       })
     }
     if (conflict) return false
     if (boardReadOnly || corrupt) return !dirty
     if (!dirty || !loaded) return true
+    if ((editingId || gesture) && !flushing) return true
 
     const targetDocId = documentId
     pendingSave = (async () => {
@@ -844,12 +861,15 @@
       saveError = ''
       reportStatus()
       try {
-        while (dirty && !conflict && targetDocId === documentId && (!editingId || flushing)) {
+        while (dirty && !conflict && targetDocId === documentId && ((!editingId && !gesture) || flushing)) {
           const seqAtStart = editSeq
           const snapshot = scene
           const saved = await saveCanvas(targetDocId, version, snapshot)
           if (targetDocId !== documentId) return true
           version = saved.version
+          if (saved.version > lastSavedVersion) {
+            lastSavedVersion = saved.version
+          }
           editor.syncExternalVersion(targetDocId, saved.version)
           if (editSeq === seqAtStart) {
             dirty = false
@@ -886,26 +906,58 @@
     return saveDirtyScene()
   }
 
-  async function loadBoard(id: string, preserveCamera = false) {
-    clearTimeout(saveTimer)
-    if (gesture) cancelGesture()
-    const seq = ++loadSeq
+  async function loadBoard(id: string, preserveCamera = false, force = false) {
+    const seqBeforeLoad = editSeq
     if (!preserveCamera) {
+      clearTimeout(saveTimer)
+      if (gesture) cancelGesture()
       loaded = false
       editingId = null
       showInspector = false
+      loadError = ''
+      saveError = ''
+      conflict = false
+      history.clear()
+      syncUndoState()
+    } else if (force) {
+      clearTimeout(saveTimer)
+      if (gesture) cancelGesture()
+      loadError = ''
+      saveError = ''
+      conflict = false
+      history.clear()
+      syncUndoState()
+    } else {
+      // Background external reload: never cancel an active drag/inline edit
+      // or overwrite unsaved local edits before the snapshot resolves.
+      if (dirty || saving || pendingSave || editingId || gesture) return
     }
-    loadError = ''
-    saveError = ''
-    conflict = false
-    history.clear()
-    syncUndoState()
+    const seq = ++loadSeq
 
     try {
       const doc = await getCanvas(id)
       if (seq !== loadSeq || id !== documentId) return
+      if (preserveCamera && !force) {
+        const knownVersion = Math.max(version, lastSavedVersion)
+        if (doc.version <= knownVersion) return
+        if (editSeq !== seqBeforeLoad || dirty || saving || pendingSave || editingId || gesture) {
+          if (!saving && !pendingSave && !editingId && !gesture) {
+            conflict = true
+            reportStatus()
+          }
+          return
+        }
+        loadError = ''
+        saveError = ''
+        conflict = false
+        history.clear()
+        syncUndoState()
+      }
       scene = doc.scene
       version = doc.version
+      if (!preserveCamera || force || doc.version > lastSavedVersion) {
+        lastSavedVersion = doc.version
+      }
       projectId = doc.projectId
       folderId = doc.folderId
       boardTitle = doc.title
@@ -963,10 +1015,12 @@
       readyResolve = null
     } catch (cause) {
       if (seq !== loadSeq) return
-      dirty = false
-      loadError = errorMessage(cause)
-      loaded = true
-      reportStatus()
+      if (!preserveCamera || force) {
+        dirty = false
+        loadError = errorMessage(cause)
+        loaded = true
+        reportStatus()
+      }
       readyResolve?.()
       readyResolve = null
     }
@@ -999,6 +1053,7 @@
           })
         }
       }
+      lastSavedVersion = 0
       cardImageMetrics = new Map()
       pendingRatioSnapIds.clear()
       pendingInitialImageFitIds.clear()
@@ -1010,9 +1065,13 @@
   // Watch external listedVersion updates (AI/MCP/Remote/file watcher edits)
   $effect(() => {
     const lv = listedVersion
-    if (!loaded || lv === undefined || lv <= version || saving) return
+    const activeGesture = gestureActive
+    if (!loaded || lv === undefined) return
+    const knownVersion = Math.max(version, lastSavedVersion)
+    if (lv <= knownVersion) return
+    if (saving || pendingSave || editingId || activeGesture) return
     untrack(() => {
-      if (!dirty && !editingId) {
+      if (!dirty) {
         void loadBoard(documentId, true)
       } else {
         conflict = true
@@ -1084,6 +1143,7 @@
 
   // Sync live tool/selection state into the contextual left tool rail bridge
   $effect(() => {
+    if (standalone) return
     canvasRail.sync(railOwnerToken, {
       activeTool: effectiveTool,
       readOnly: effectiveReadOnly,
@@ -1115,7 +1175,8 @@
 
   // Attach flush callback to editor store & watch resize / theme
   onMount(() => {
-    canvasRail.mount(railOwnerToken, {
+    if (!standalone) {
+      canvasRail.mount(railOwnerToken, {
       selectTool: (tool) => {
         activeTool = tool
         if (!editingId) rootEl?.focus({ preventScroll: true })
@@ -1175,8 +1236,9 @@
           await importImageFileForRichObject(target.id, file)
         }
       },
-    })
-    const detachEditor = editor.attach(flush)
+      })
+    }
+    const detachEditor = standalone ? () => {} : editor.attach(flush)
     readAppTheme()
 
     const ro = new ResizeObserver(entries => {
@@ -1220,7 +1282,8 @@
 
     const onWindowPointerEnd = (e: PointerEvent) => {
       if (gesture && gesture.kind === 'move' && !gesture.moved && gesture.pointerId === e.pointerId) {
-        gesture = null
+        setGesture(null)
+        if (dirty && !flushing) scheduleSave()
       }
     }
     window.addEventListener('pointerup', onWindowPointerEnd)
@@ -1257,8 +1320,10 @@
     if (rafId) cancelAnimationFrame(rafId)
     if (animRafId) cancelAnimationFrame(animRafId)
     cancelCameraAnimation()
-    canvasRail.unmount(railOwnerToken)
-    canvasStatus.clear(documentId)
+    if (!standalone) {
+      canvasRail.unmount(railOwnerToken)
+      canvasStatus.clear(documentId)
+    }
   })
 
   // ---------------------------------------------------------------------------
@@ -1366,7 +1431,7 @@
   async function resolveLoadNewer() {
     conflict = false
     dirty = false
-    await loadBoard(documentId, true)
+    await loadBoard(documentId, true, true)
     announce('Loaded newer version of board')
   }
 
@@ -1374,6 +1439,9 @@
     try {
       const latest = await getCanvas(documentId)
       version = latest.version
+      if (latest.version > lastSavedVersion) {
+        lastSavedVersion = latest.version
+      }
       conflict = false
       dirty = true
       await flush()
@@ -2819,12 +2887,12 @@
     }
     snappedAnchor = { objectId: obj.id, side, x: edgePt.x, y: edgePt.y }
     stageEl?.setPointerCapture?.(event.pointerId)
-    gesture = {
+    setGesture({
       kind: 'connector',
       fromEnd,
       startWorld: edgePt,
       pointerId: event.pointerId,
-    }
+    })
     scheduleRender()
   }
 
@@ -2963,14 +3031,14 @@
       if (o && !o.locked) movable.add(id)
     }
     if (movable.size === 0) return
-    gesture = {
+    setGesture({
       kind: 'move',
       startWorld: worldPt,
       beforeScene: scene,
       movingIds: movable,
       moved: false,
       pointerId: event.pointerId,
-    }
+    })
   }
 
   function handleRichObjectContextMenu(event: MouseEvent, obj: NoteObject | TextObject) {
@@ -2992,7 +3060,7 @@
     const originals = new Map<string, CanvasObject>()
     for (const o of targets) originals.set(o.id, structuredClone(o))
     stageEl?.setPointerCapture?.(event.pointerId)
-    gesture = {
+    setGesture({
       kind: 'resize',
       handle,
       startWorld: worldPt,
@@ -3000,7 +3068,7 @@
       targetIds: targets.map(o => o.id),
       originals,
       pointerId: event.pointerId,
-    }
+    })
   }
 
   function handleCardPointerDown(event: PointerEvent, card: CardObject) {
@@ -3048,14 +3116,14 @@
       if (o && !o.locked) movable.add(id)
     }
     if (movable.size === 0) return
-    gesture = {
+    setGesture({
       kind: 'move',
       startWorld: worldPt,
       beforeScene: scene,
       movingIds: movable,
       moved: false,
       pointerId: event.pointerId,
-    }
+    })
   }
 
   function handleStagePointerDown(event: PointerEvent) {
@@ -3082,12 +3150,12 @@
     if (event.button === 1 || (event.button === 0 && effectiveTool === 'hand')) {
       event.preventDefault()
       stageEl?.setPointerCapture?.(event.pointerId)
-      gesture = {
+      setGesture({
         kind: 'pan',
         startScreen: screenPt,
         startCamera: { ...camera },
         pointerId: event.pointerId,
-      }
+      })
       return
     }
 
@@ -3119,14 +3187,14 @@
             if (o && !o.locked) movable.add(id)
           }
           if (movable.size > 0) {
-            gesture = {
+            setGesture({
               kind: 'move',
               startWorld: worldPt,
               beforeScene: scene,
               movingIds: movable,
               moved: false,
               pointerId: event.pointerId,
-            }
+            })
           }
         }
       } else {
@@ -3138,13 +3206,13 @@
         }
         stageEl?.setPointerCapture?.(event.pointerId)
         marqueeRect = { x: worldPt.x, y: worldPt.y, width: 0, height: 0 }
-        gesture = {
+        setGesture({
           kind: 'marquee',
           startWorld: worldPt,
           additive: event.shiftKey,
           baseSelection: base,
           pointerId: event.pointerId,
-        }
+        })
       }
       return
     }
@@ -3157,7 +3225,7 @@
       const pts: [number, number, number][] = [[worldPt.x, worldPt.y, pressure]]
       activeStroke = { points: pts, color: penColor, width: penWidth }
       stageEl?.setPointerCapture?.(event.pointerId)
-      gesture = { kind: 'pen', points: pts, pointerId: event.pointerId }
+      setGesture({ kind: 'pen', points: pts, pointerId: event.pointerId })
       scheduleRender()
       return
     }
@@ -3168,13 +3236,13 @@
       eraserTrail = [worldPt]
       const erased = eraseStrokesAlongSegment(worldPt, worldPt)
       stageEl?.setPointerCapture?.(event.pointerId)
-      gesture = {
+      setGesture({
         kind: 'eraser',
         beforeScene,
         lastWorld: worldPt,
         erasedAny: erased,
         pointerId: event.pointerId,
-      }
+      })
       scheduleRender()
       return
     }
@@ -3247,13 +3315,13 @@
       focusedId = obj.id
       rebuildIndex()
       stageEl?.setPointerCapture?.(event.pointerId)
-      gesture = {
+      setGesture({
         kind: 'shape',
         startWorld: worldPt,
         beforeScene,
         objectId: obj.id,
         pointerId: event.pointerId,
-      }
+      })
       return
     }
 
@@ -3276,13 +3344,13 @@
       focusedId = obj.id
       rebuildIndex()
       stageEl?.setPointerCapture?.(event.pointerId)
-      gesture = {
+      setGesture({
         kind: 'frame',
         startWorld: worldPt,
         beforeScene,
         objectId: obj.id,
         pointerId: event.pointerId,
-      }
+      })
       return
     }
 
@@ -3299,12 +3367,12 @@
         ? { objectId: fromEnd.objectId, side: fromEnd.side, x: fromEnd.x, y: fromEnd.y }
         : null
       stageEl?.setPointerCapture?.(event.pointerId)
-      gesture = {
+      setGesture({
         kind: 'connector',
         fromEnd,
         startWorld: worldPt,
         pointerId: event.pointerId,
-      }
+      })
       scheduleRender()
     }
   }
@@ -3550,7 +3618,7 @@
     if (!gesture) return
     if (pointerId !== undefined && gesture.pointerId !== pointerId) return
     const current = gesture
-    gesture = null
+    setGesture(null)
     if (stageEl?.hasPointerCapture?.(current.pointerId)) {
       try {
         stageEl.releasePointerCapture(current.pointerId)
@@ -3577,13 +3645,14 @@
     marqueeRect = null
     eraserTrail = null
     if (draggingIds.size > 0) draggingIds = new Set()
+    if (dirty && !flushing) scheduleSave()
     scheduleRender()
   }
 
   function handleStagePointerUp(event: PointerEvent) {
     if (!gesture || gesture.pointerId !== event.pointerId) return
     const current = gesture
-    gesture = null
+    setGesture(null)
     if (draggingIds.size > 0) draggingIds = new Set()
     if (stageEl?.hasPointerCapture?.(event.pointerId)) {
       stageEl.releasePointerCapture(event.pointerId)
@@ -3591,11 +3660,13 @@
 
     if (current.kind === 'pan') {
       scheduleCameraPersist()
+      if (dirty && !flushing) scheduleSave()
       return
     }
 
     if (current.kind === 'marquee') {
       marqueeRect = null
+      if (dirty && !flushing) scheduleSave()
       scheduleRender()
       return
     }
@@ -3605,6 +3676,8 @@
         const finalScene = scene
         scene = current.beforeScene
         commitScene(finalScene, 'Move objects')
+      } else if (dirty && !flushing) {
+        scheduleSave()
       }
       return
     }
@@ -3637,6 +3710,7 @@
         }
         replaceObjects([...scene.objects, stroke], 'Draw stroke')
       } else {
+        if (dirty && !flushing) scheduleSave()
         scheduleRender()
       }
       return
@@ -3650,6 +3724,7 @@
         commitScene(finalScene, 'Erase strokes')
         announce('Erased ink strokes')
       } else {
+        if (dirty && !flushing) scheduleSave()
         scheduleRender()
       }
       return
@@ -3718,6 +3793,7 @@
         replaceObjects([...scene.objects, conn], 'Add connector')
         activeTool = 'select'
       } else {
+        if (dirty && !flushing) scheduleSave()
         scheduleRender()
       }
     }

@@ -43,8 +43,17 @@ test('Svelte markup, snippets and control flow use shared primitives', () => {
   assert.deepEqual(template('<div class="outer-card"><div><Card /></div></div>'), ['cards'])
   assert.deepEqual(rules(css('.card > .item-card { border: 1px solid var(--line) }')), ['cards'])
   assert.deepEqual(template('<Modal><Select/><SegmentedControl/><div class="card"><h2 class="card-title">Title</h2></div></Modal>'), [])
-  assert.deepEqual(lintSource('src/lib/ui/Select.svelte', '<select />'), [])
+  assert.deepEqual(rules(lintSource('src/lib/ui/Select.svelte', '<select />')), ['select'])
   assert.deepEqual(lintSource('src/lib/components/Modal.svelte', '<dialog />'), [])
+})
+
+test('directional accent borders >= 2px are banned while 1px structural seams and markdown blockquotes are allowed', () => {
+  assert.deepEqual(rules(css('.card { border-inline-start: 3px solid var(--accent-solid) }')), ['accent-border'])
+  assert.deepEqual(rules(css('.banner { border-top: 2px solid var(--line) }')), ['accent-border'])
+  assert.deepEqual(rules(css('.tab { border-bottom: 2px solid var(--accent) }')), ['accent-border'])
+  assert.deepEqual(rules(css('.row { border-left: 4px solid var(--accent) }')), ['accent-border', 'logical'])
+  assert.deepEqual(rules(css('.panel { border-inline-start: 1px solid var(--line); border-block-end: 1px solid var(--line) }')), [])
+  assert.deepEqual(rules(css('.markdown-content blockquote { border-inline-start: 3px solid var(--field-line) }')), [])
 })
 
 test('icon actions require accessible names, including conditional icons', () => {
