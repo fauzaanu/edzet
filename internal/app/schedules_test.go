@@ -787,3 +787,58 @@ func TestFreshThreadDeletedDocFallbackAndRunNowMissingFolder(t *testing.T) {
 		t.Fatalf("expected schedule to remain intact after RunScheduleNow missing folder error, got %v", err)
 	}
 }
+
+func TestExistingThreadSchedulePreservesExplicitShortTitle(t *testing.T) {
+	b := newBench(t)
+	ctx := t.Context()
+	thread := b.thread()
+
+	// Explicit short title on an existing-thread schedule is preserved.
+	rel1 := b.driver.hold("title-explicit")
+	defer rel1()
+	run1 := b.send(thread.ID, "HOLD:title-explicit")
+	explicit, err := b.ai.Schedule(ctx, thread.ID, run1, ScheduleRequest{
+		Title:        "Check export",
+		Task:         "Verify the PDF export finished and attach the summary.",
+		DelaySeconds: 60,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if explicit.Title != "Check export" {
+		t.Fatalf("expected explicit title %q, got %q", "Check export", explicit.Title)
+	}
+	if _, err := b.chats.CancelSchedule(ctx, thread.ID, explicit.ID); err != nil {
+		t.Fatal(err)
+	}
+	rel1()
+	b.end(run1)
+
+	// Omitted title falls back to the thread title (backward compatible).
+	rel2 := b.driver.hold("title-fallback")
+	defer rel2()
+	run2 := b.send(thread.ID, "HOLD:title-fallback")
+	if _, err := b.ai.Schedule(ctx, thread.ID, run2, ScheduleRequest{
+		Title:        "Authorization: Bearer secret-token-12345",
+		Task:         "Check status",
+		DelaySeconds: 60,
+	}); err == nil {
+		t.Fatal("existing-thread Schedule accepted credential in title")
+	}
+	fallback, err := b.ai.Schedule(ctx, thread.ID, run2, ScheduleRequest{
+		Task:         "Check status after build finishes.",
+		DelaySeconds: 60,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tCur, err := b.chats.GetThread(ctx, thread.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fallback.Title != tCur.Title {
+		t.Fatalf("expected fallback title %q, got %q", tCur.Title, fallback.Title)
+	}
+	rel2()
+	b.end(run2)
+}

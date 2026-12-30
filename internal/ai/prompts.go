@@ -227,7 +227,7 @@ func toolsLine(c WritingContext) string {
 		", slides, sheets, edzet_list_chat_threads, edzet_read_chat_thread) directly, without searching. Extras (templates, exports, media, revisions, folders, plugins, settings, batch): edzet_search_tools, then edzet_call_tool {\"name\":\"edzet_...\",\"arguments\":{...}}.\n"
 	line += browserGuidance(c.BrowserAccess)
 	if c.Scheduling {
-		line += "For unfinished work that needs time, use edzet_schedule_task to resume this chat later, report when, then end the turn. Edzet must be open to run it.\n"
+		line += "Do not schedule a follow-up just to wait on sub-agents: they wake this chat automatically when they finish. For genuine time-based follow-ups, call edzet_schedule_task with a brief one-sentence plain-language task (no raw IDs/UUIDs or repeated conversation context), report when, then end the turn. Edzet must be open to run it.\n"
 	}
 	if c.Delegation {
 		if c.BrowserAccess == BrowserInteractive {

@@ -33,7 +33,7 @@ func (l *Loopback) registerSchedules(cat *toolCatalog, redact func(string) strin
 	cat.entries = slices.Clip(cat.entries)
 	cat.byName = maps.Clone(cat.byName)
 	cat.writeNames = maps.Clone(cat.writeNames)
-	tool(cat, "scheduling", "schedule_task", "Schedule a one-time follow-up in this chat (or set newThread=true with optional title to run in a fresh chat in this folder) after a delay or at a given time. Runs once when Edzet is open.",
+	tool(cat, "scheduling", "schedule_task", "Schedule a one-time follow-up in this chat (or set newThread=true with optional title to run in a fresh chat in this folder) after a delay or at a given time. Keep task to one brief plain-language sentence without raw UUIDs or repeated context: resuming this chat already keeps its conversation history, open document, and finished sub-agent results. Do not schedule just to wait on sub-agents because they wake this chat automatically. Runs once when Edzet is open.",
 		func(ctx context.Context, _ *sdk.CallToolRequest, in app.ScheduleRequest) (chat.Schedule, error) {
 			in.Task = redact(in.Task)
 			in.Title = redact(in.Title)

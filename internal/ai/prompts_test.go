@@ -177,3 +177,24 @@ func TestScheduledPromptsSlimContinuationAndPreserveFreshScope(t *testing.T) {
 		}
 	}
 }
+
+func TestSchedulingGuidanceDiscouragesSubagentWaitsAndVerbosity(t *testing.T) {
+	enabled := ChatPrompt(WritingContext{Scheduling: true}, Scope{ProjectID: "proj-1"}, "Finish later")
+	for _, want := range []string{
+		"Do not schedule a follow-up just to wait on sub-agents",
+		"wake this chat automatically",
+		"edzet_schedule_task",
+		"brief one-sentence plain-language task",
+		"no raw IDs/UUIDs",
+		"repeated conversation context",
+	} {
+		if !strings.Contains(enabled, want) {
+			t.Errorf("scheduling prompt missing %q:\n%s", want, enabled)
+		}
+	}
+
+	disabled := ChatPrompt(WritingContext{Scheduling: false}, Scope{ProjectID: "proj-1"}, "Finish later")
+	if strings.Contains(disabled, "edzet_schedule_task") {
+		t.Errorf("prompt advertised edzet_schedule_task while scheduling is off:\n%s", disabled)
+	}
+}

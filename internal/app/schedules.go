@@ -12,11 +12,11 @@ import (
 )
 
 type ScheduleRequest struct {
-	Task         string `json:"task" jsonschema:"What to check or do when the scheduled task runs. Never include credentials."`
+	Task         string `json:"task" jsonschema:"Brief plain-language one-sentence note of what to do when this runs. Resuming keeps chat history, open document, and sub-agent results; never include UUIDs, repeated context, or credentials."`
 	DelaySeconds int    `json:"delaySeconds,omitempty" jsonschema:"Seconds from now, 1 to 2592000. Supply this or runAt."`
 	RunAt        string `json:"runAt,omitempty" jsonschema:"Future RFC3339 timestamp with timezone, within 30 days. Omit when using delaySeconds."`
 	NewThread    bool   `json:"newThread,omitempty" jsonschema:"When true, run the scheduled task in a fresh chat thread in this folder instead of resuming this chat."`
-	Title        string `json:"title,omitempty" jsonschema:"Optional short title for a new-thread scheduled task."`
+	Title        string `json:"title,omitempty" jsonschema:"Optional short label for the scheduled follow-up (also used as the thread title when newThread=true)."`
 }
 
 const scheduleTimestampFormat = "2006-01-02T15:04:05.000000000Z"
@@ -153,7 +153,7 @@ func (a *AI) Schedule(ctx context.Context, threadID, runID string, req ScheduleR
 			ThreadID:         threadID,
 			TargetMode:       chat.ScheduleTargetExisting,
 			DocumentID:       t.DocumentID,
-			Title:            t.Title,
+			Title:            cmp.Or(title, t.Title),
 			Task:             task,
 			DueAt:            due.UTC().Format(scheduleTimestampFormat),
 			SkillMode:        t.SkillMode,

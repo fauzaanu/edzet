@@ -73,3 +73,42 @@ func TestScheduleToolRedactsTitleCredentials(t *testing.T) {
 		}
 	}
 }
+
+func TestScheduleToolGuidanceEncouragesConciseFollowups(t *testing.T) {
+	l := &Loopback{}
+	l.SetScheduler(&app.AI{}, &app.Chats{})
+	root := newToolCatalog(false, nil, nil)
+	view := root.forRun(ai.GrantOptions{ThreadID: "chat", RunID: "run-1"})
+	l.registerSchedules(view, ai.TextRedactor())
+	entry := view.byName["edzet_schedule_task"]
+	if entry == nil {
+		t.Fatal("edzet_schedule_task missing")
+	}
+	for _, want := range []string{
+		"one brief plain-language sentence",
+		"UUIDs",
+		"conversation history",
+		"sub-agents",
+		"wake this chat automatically",
+	} {
+		if !strings.Contains(entry.description, want) {
+			t.Errorf("schedule_task description missing %q: %s", want, entry.description)
+		}
+	}
+	props, ok := entry.inputSchema["properties"].(map[string]any)
+	if !ok {
+		t.Fatalf("unexpected inputSchema: %#v", entry.inputSchema)
+	}
+	taskProp, _ := props["task"].(map[string]any)
+	taskDesc, _ := taskProp["description"].(string)
+	for _, want := range []string{"Brief plain-language one-sentence", "UUIDs", "credentials"} {
+		if !strings.Contains(taskDesc, want) {
+			t.Errorf("task schema description missing %q: %s", want, taskDesc)
+		}
+	}
+	titleProp, _ := props["title"].(map[string]any)
+	titleDesc, _ := titleProp["description"].(string)
+	if !strings.Contains(titleDesc, "scheduled follow-up") {
+		t.Errorf("title schema description should apply to scheduled follow-ups: %s", titleDesc)
+	}
+}

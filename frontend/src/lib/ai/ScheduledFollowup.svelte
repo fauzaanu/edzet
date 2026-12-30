@@ -4,9 +4,13 @@
   import { chatThreads } from '../stores/chatThreads.svelte'
   import { chat, type Thread } from '../api/chat'
   import { errorMessage } from '../api/errors'
+  import { formatFollowupSummary, formatFollowupTime, formatFollowupTimeTitle } from './scheduledFollowup'
 
   let { thread }: { thread: Thread } = $props()
   const schedule = $derived(thread.schedule)
+  const summary = $derived(schedule ? formatFollowupSummary(schedule, thread.title) : '')
+  const formattedTime = $derived(schedule ? formatFollowupTime(schedule.dueAt) : '')
+  const timeTitle = $derived(schedule ? formatFollowupTimeTitle(schedule.dueAt) : '')
   let busy = $state(false)
   let error = $state('')
 
@@ -26,37 +30,86 @@
 </script>
 
 {#if schedule}
-  {@const date = new Date(schedule.dueAt)}
   <section aria-label="Scheduled follow-up">
-    <div class="when">
-      <Clock3 size={15} strokeWidth={1.8} aria-hidden="true" />
-      <div>
-        <strong>Scheduled follow-up</strong>
-        <time datetime={schedule.dueAt} title={date.toLocaleString()}>
-          {date.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit' })}
-        </time>
+    <div class="head">
+      <div class="when" title={timeTitle}>
+        <Clock3 size={14} strokeWidth={1.8} aria-hidden="true" />
+        <strong>Follow-up</strong>
+        <time datetime={schedule.dueAt} title={timeTitle}>{formattedTime}</time>
+      </div>
+      <div class="actions">
+        <button type="button" class="ghost sm send-now" disabled={busy} title="Send now" aria-label="Send now" onclick={() => act(true)}>
+          <SendHorizontal size={12} aria-hidden="true" />Send now
+        </button>
+        <button type="button" class="ghost sm" title="Manage schedules" aria-label="Manage schedules" onclick={() => openSchedules(schedule?.id).catch(cause => error = errorMessage(cause))}>
+          Manage
+        </button>
+        <button type="button" class="ghost sm" disabled={busy} title="Cancel scheduled follow-up" aria-label="Cancel scheduled follow-up" onclick={() => act(false)}>
+          Cancel
+        </button>
       </div>
     </div>
-    <p dir="auto">{schedule.task}</p>
-    <small>Runs when Edzet is open and this chat is idle.</small>
-    <div class="actions">
-      <button class="ghost sm" disabled={busy} title="Send now" aria-label="Send now" onclick={() => act(true)}><SendHorizontal size={13} />Send now</button>
-      <button class="ghost sm" title="Manage schedules" aria-label="Manage schedules" onclick={() => openSchedules(schedule?.id).catch(cause => error = errorMessage(cause))}>Manage</button>
-      <button class="ghost sm" disabled={busy} title="Cancel scheduled follow-up" aria-label="Cancel scheduled follow-up" onclick={() => act(false)}>Cancel</button>
-    </div>
+    {#if summary}
+      <p class="preview" dir="auto" title={schedule.task}>{summary}</p>
+    {/if}
     {#if error}<p class="error" dir="auto" role="alert">{error}</p>{/if}
   </section>
 {/if}
 
 <style>
-  section { min-inline-size: 0; border-block-start: 1px solid var(--line); padding-block-start: 12px; display: grid; gap: 6px; font-size: var(--fs-13); }
-  .when { display: flex; align-items: center; gap: 9px; }
+  section {
+    min-inline-size: 0;
+    border-block-start: 1px solid var(--line);
+    padding-block-start: 10px;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 3px;
+    font-size: var(--fs-12);
+  }
+  .head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 2px 6px;
+    min-inline-size: 0;
+  }
+  .when {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    min-inline-size: 0;
+    margin-inline-end: auto;
+  }
   .when :global(svg) { color: var(--accent); flex: none; }
-  .when div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; }
-  strong { font-weight: 600; }
-  .actions { display: flex; align-items: center; flex-wrap: wrap; }
-  .actions button:first-child { margin-inline-end: auto; color: var(--accent); }
-  button { padding-inline: 6px; color: var(--muted); }
-  time, small { color: var(--muted); font-size: var(--fs-12); }
-  p { margin: 0; overflow-wrap: anywhere; max-block-size: 8em; overflow-y: auto; }
+  strong { font-weight: 600; font-size: var(--fs-12); color: var(--ink); white-space: nowrap; }
+  time { color: var(--muted); font-size: var(--fs-11); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .actions {
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 1px;
+    min-inline-size: 0;
+  }
+  .actions button.sm {
+    min-block-size: 22px;
+    padding: 1px 5px;
+    gap: 3px;
+    border-radius: 6px;
+    font-size: var(--fs-11);
+    color: var(--muted);
+  }
+  .actions button.sm:hover:not(:disabled) { color: var(--ink); }
+  .actions button.sm.send-now:not(:disabled) { color: var(--accent); }
+  .preview {
+    margin: 0;
+    min-inline-size: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    color: var(--muted);
+    font-size: var(--fs-12);
+    line-height: 1.45;
+  }
+  .preview:dir(rtl) { font-family: var(--writing-font); }
+  .error { margin: 2px 0 0; font-size: var(--fs-12); overflow-wrap: anywhere; }
 </style>
