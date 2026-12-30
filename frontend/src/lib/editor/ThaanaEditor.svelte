@@ -3802,11 +3802,6 @@
   .writing-body :global(.empty-wrapper) { font-family: var(--ui-font, inherit); }
   /* Without page setup the document keeps the theme's ink. */
   .writing-body:not(.paged) :global(.ez-rich .ez-doc), .writing-body:not(.paged) :global(.ez-rich [class*='ez-style-']) { color: inherit; }
-  .writing-body.paged {
-    /* ui-ignore color -- Paged text uses the printed document ink in both themes. */
-    color: #111111;
-  }
-  .writing-body.paged :global(.margin-mark), .writing-body.paged .target-text { color-scheme: light; }
   .writing-body :global([data-wrapper]) { min-inline-size: 0; }
   /* Paper-coloured wrappers keep dark ink in every theme. */
   .writing-body :global(.ez-callout) {
@@ -3881,7 +3876,7 @@
     cursor: pointer;
     transition: opacity 120ms var(--ease), top 120ms var(--ease), background-color 120ms var(--ease), color 120ms var(--ease);
   }
-  /* On a narrow desk the sheet's side padding is at its 28px floor, so the
+  /* On a narrow desk the canvas inset can be as small as 22px, so the
      mark sits closer to the text and stays clear of the paper's edge. */
   @container desk (max-width: 520px) {
     .writing-body :global(.margin-mark) { inset-inline-start: -18px; inline-size: 18px; }
@@ -4015,6 +4010,11 @@
   /* Match .margin-mark on narrow desks so the note stays clear of the paper's edge. */
   @container desk (max-width: 520px) {
     .writing-body :global(.margin-note) { inset-inline-end: -18px; inline-size: 18px; }
+  }
+  /* Reuse the 8px block hit area to keep margin tools inside the canvas. */
+  @media screen {
+    :global(.seamless) .writing-body :global(.margin-mark) { inset-inline-start: -12px; }
+    :global(.seamless) .writing-body :global(.margin-note) { inset-inline-end: -12px; }
   }
   .writing-body :global(.margin-note[data-severity='warning']) { color: var(--warning, var(--ink)); }
   .writing-body :global(.margin-note[data-severity='error']) { color: var(--danger); }

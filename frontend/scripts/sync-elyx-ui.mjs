@@ -18,6 +18,7 @@ const colorGroups = {
   accent: ['accent', 'accent-solid', 'accent-tint', 'selection', 'primary', 'on-accent'],
   semantic: ['success', 'warning', 'danger', 'danger-solid', 'success-tint', 'warning-tint', 'danger-tint', 'highlight'],
   brand: ['ai-lime', 'ai-green', 'ai-teal', 'ai-halo'],
+  metal: ['chrome-bezel', 'chrome-ridge', 'chrome-glint', 'chrome-graze', 'chrome-acid'],
   controls: ['ui-choice-bg', 'ui-choice-selected', 'control-white', 'shade',
     'rail-active-bg', 'rail-active-ink', 'rail-active-hover'],
 }

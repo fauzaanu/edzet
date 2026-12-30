@@ -32,14 +32,15 @@ function tone(rgb: number[], limit: number, towards: 0 | 255) {
 
 export function accentPalette(hex: string) {
   const seed = /^#[0-9a-f]{6}$/i.test(hex) ? hex : defaultAccent
+  const brand = seed.toLowerCase() === defaultAccent
   const rgb = [1, 3, 5].map(i => parseInt(seed.slice(i, i + 2), 16))
   // Leave room for selected backgrounds on both themes. Solid light-mode
   // buttons have white labels, while dark-mode buttons use dark ink.
   return {
     ink: luminance(rgb) > 0.18 ? '#000000' : '#ffffff',
     // Edzet's brand pairs the primary fill with a stronger foreground.
-    light: seed.toLowerCase() === defaultAccent ? '#065a3e' : tone(rgb, 0.098, 0),
-    dark: tone(rgb, 0.55, 255),
+    light: brand ? '#065a3e' : tone(rgb, 0.098, 0),
+    dark: brand ? '#3ee882' : tone(rgb, 0.55, 255),
     fill: tone(rgb, 0.18, 0),
   }
 }

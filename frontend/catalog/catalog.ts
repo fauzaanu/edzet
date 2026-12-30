@@ -24,7 +24,7 @@ const shots = import.meta.glob<string>('./android/*.png', { eager: true, query: 
 export const imageUrl = (file: string) => shots['./android/' + file]
 
 export const accents = [
-  { id: 'emerald', label: 'Edzet Green', seed: defaultAccent },
+  { id: 'emerald', label: 'Chemical Light', seed: defaultAccent },
   ...accentPresets.filter(([name]) => ['Teal', 'Violet', 'Rose', 'Orange'].includes(name))
     .map(([name, seed]) => ({ id: name.toLowerCase(), label: name === 'Teal' ? 'Lagoon Teal' : name, seed })),
   { id: 'slate', label: 'Slate', seed: '#475569' },

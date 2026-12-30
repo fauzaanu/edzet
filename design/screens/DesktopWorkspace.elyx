@@ -11,6 +11,8 @@ import "design/resources/assets/more-horizontal.svg" as dots
 import "design/controls/IconButton.elyx" as icons
 import "design/resources/assets/star.svg" as star
 import "design/controls/Input.elyx" as fields
+import "design/controls/Select.elyx" as selects
+import "design/resources/assets/chevron-down.svg" as chevron
 import "design/blocks/HistorySidebar.elyx" as history
 import "design/controls/Button.elyx" as buttons
 import "design/controls/SegmentedControl.elyx" as choices
@@ -21,22 +23,10 @@ import "design/resources/assets/sparkles.svg" as ai
 import "design/controls/SearchInput.elyx" as search
 import "design/controls/Badge.elyx" as badges
 import "design/controls/PanelFrame.elyx" as chromeEdge
-import "design/resources/assets/chevron-down.svg" as chevron
 import "design/resources/assets/upload.svg" as upload
 import "design/resources/assets/paperclip.svg" as reference
 import "design/resources/assets/folder.svg" as folder
 import "design/resources/assets/arrow-left.svg" as back
-
-// Elyx resolves contextual colors by file. This is the dark counterpart of PanelFrame’s shell palette.
-@context(appearance="dark")
-file {}
-
-export darkChrome = tokens : chromeEdge.metal {
-  bezel: rgb(23.5294%, 27.451%, 29.8039%),
-  glint: rgb(36.8627%, 67.8431%, 55.2941%),
-  ridge: rgb(41.1765%, 46.6667%, 49.0196%),
-  graze: rgb(19.2157%, 43.5294%, 42.7451%)
-}
 
 // Compact dock widths leave the writing surface visible at 1440px.
 metrics = tokens {
@@ -45,7 +35,7 @@ metrics = tokens {
   browser: 320,
   citations: 200,
   rightRail: 40,
-  paperHeight: 752,
+  paperHeight: 812,
   illustration: 122
 }
 
@@ -626,7 +616,7 @@ export desktopWorkspace = frame {
     corner-radius: 0px,
     border[0].opacity: 0,
     border[1].opacity: 0,
-    fill[0].color: colors.surfaces.frame,
+    fill[0].color: colors.surfaces.paper,
     layout.stack.align-items: .center,
     layout.stack.justify-content: .space-between,
     overrides: [
@@ -657,20 +647,12 @@ export desktopWorkspace = frame {
     }
 
     paper = frame {
-      width: 94%,
+      doc: "Editing and Source use one continuous paper surface. Page mode restores the centered sheet and page margins.",
+      width: 100%,
       height: metrics.paperHeight,
       layout: {stack: {direction: .column, item-gap: rhythm.spacing.section}},
       fill: colors.surfaces.paper,
-      border: colors.lines.line,
-      shadow: {
-        drop-shadow: {
-          color: colors.lines.bezel,
-          offset: point(0px, rhythm.spacing.tight),
-          blur-radius: rhythm.spacing.md
-        }
-      },
-      corner-radius: corners.radius.paper,
-      padding: rhythm.height.choice,
+      padding: [rhythm.height.compact, rhythm.height.choice],
       children: [
         folio,
         title,
@@ -889,25 +871,26 @@ export desktopWorkspace = frame {
       fill: colors.surfaces.chrome,
       border: {color: colors.lines.line, sides: .top},
       padding: [0px, rhythm.spacing.md],
-      children: [view, exportFile],
+      children: [view, pageMode, tools, exportFile],
 
-      view = frame : choices.segmentedThreeUp {
-        first {
-          label {
-            contents: "Editing"
-          }
+      view = frame : selects.select {
+        width: 96px,
+        height: rhythm.height.choice,
+
+        value {
+          contents: "Editing"
         }
+      }
 
-        second {
-          label {
-            contents: "Source"
-          }
+      tools = frame : icons.iconButton {
+        glyph {
+          contents: sliders
         }
+      }
 
-        third {
-          label {
-            contents: "Reading"
-          }
+      pageMode = frame : buttons.button {
+        label {
+          contents: "Page mode"
         }
       }
 

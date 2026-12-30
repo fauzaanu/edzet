@@ -23,7 +23,7 @@ test('accent text on selected surfaces and solid button labels keep 4.5:1 contra
     check(light, '#e6e9ee', fill)
     check(dark, '#30343c', dark)
     check('#ffffff', fill)
-    check('#141518', dark)
+    check('#04120b', dark)
   }
 })
 
@@ -41,5 +41,15 @@ test('Edzet uses brand emerald by default and keeps Blue available as a preferen
 test('invalid colors fall back to emerald and case does not affect the palette', () => {
   for (const seed of ['red', '#fff', '#12345678', '#abcdef;', defaultAccent.toUpperCase()]) {
     assert.deepEqual(accentPalette(seed), accentPalette(defaultAccent))
+  }
+})
+
+test('Chemical Light clears 9:1 on dark paper, chrome, and filled controls', () => {
+  const { dark } = accentPalette(defaultAccent)
+  assert.equal(dark, '#3ee882')
+  const luminance = brightness(channels(dark))
+  assert.ok(luminance >= 0.55)
+  for (const surface of ['#1f2227', '#191b1f', '#04120b', '#141518']) {
+    assert.ok((luminance + 0.05) / (brightness(channels(surface)) + 0.05) > 9, surface)
   }
 })

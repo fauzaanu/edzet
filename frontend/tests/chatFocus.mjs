@@ -135,6 +135,26 @@ test('Chat composer never loses focus during agent live-follow across all worksp
     return studio.projectId === 'proj-1' && !studio.loading && !studio.switching
   })
 
+  // Page mode changes only the local view. The writing surface starts flush with the pane.
+  const sheet = page.locator('article.sheet')
+  const pageMode = page.getByRole('button', { name: 'Page mode', exact: true })
+  await sheet.waitFor()
+  assert.equal(await pageMode.getAttribute('aria-pressed'), 'false')
+  assert.ok(await sheet.evaluate(el => {
+    const pane = el.closest('.writing-pane')
+    const style = getComputedStyle(el)
+    return pane.clientWidth === el.clientWidth && getComputedStyle(pane).backgroundColor === style.backgroundColor &&
+      style.boxShadow === 'none' && style.borderRadius === '0px' && parseFloat(style.paddingTop) <= 32
+  }))
+  await pageMode.click()
+  assert.ok(await sheet.evaluate(el => el.clientWidth < el.closest('.writing-pane').clientWidth &&
+    getComputedStyle(el).boxShadow !== 'none'))
+  await page.reload()
+  await pageMode.waitFor()
+  assert.equal(await pageMode.getAttribute('aria-pressed'), 'true')
+  await pageMode.click()
+  assert.equal(await pageMode.getAttribute('aria-pressed'), 'false')
+
   // Enable bundled browser plugin so BrowserWorkspace can mount on live-follow.
   await page.evaluate(async () => {
     const { plugins } = await import('/src/lib/plugins/runtime.svelte.ts')

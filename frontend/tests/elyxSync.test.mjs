@@ -37,7 +37,7 @@ test('colors resolve in both appearances, including aliases and fractional alpha
     assert.ok(names(false).includes('controls.railActive' + suffix))
   }
   const files = elyxFiles(css.replace('#ebedf2, #141518', '#f00, #0ff')
-    .replace('#087450', '#00ff00').replace('--ui-choice-bg: var(--surface)', '--ui-choice-bg: var(--frame)'), copy)
+    .replace('--accent-fill, #087450', '--accent-fill, #00ff00').replace('--ui-choice-bg: var(--surface)', '--ui-choice-bg: var(--frame)'), copy)
   assert.match(files['colors.elyx'], /frame: rgb\(100%, 0%, 0%\)/)
   assert.match(files['colors.dark.elyx'], /choiceBg: rgb\(0%, 100%, 100%\)/)
   assert.match(files['colors.elyx'], /accentTint: rgb\(0%, 100%, 0%, 10%\)/)

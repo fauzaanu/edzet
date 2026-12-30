@@ -58,10 +58,19 @@ export semantic = tokens {
 
 @variants(dark.darkBrand)
 export brand = tokens {
-  aiLime: rgb(40.7843%, 62.7451%, 0%),
-  aiGreen: rgb(0%, 60%, 36.0784%),
-  aiTeal: rgb(0%, 53.3333%, 47.451%),
-  aiHalo: rgb(0%, 73.7255%, 47.0588%)
+  aiLime: rgb(29.4118%, 82.3529%, 0%),
+  aiGreen: rgb(4.3137%, 69.8039%, 0%),
+  aiTeal: rgb(3.1373%, 45.4902%, 31.3725%),
+  aiHalo: rgb(0%, 76.8627%, 31.3725%)
+}
+
+@variants(dark.darkMetal)
+export metal = tokens {
+  chromeBezel: rgb(53.7255%, 61.5686%, 59.2157%),
+  chromeRidge: rgb(96.4706%, 98.4314%, 100%),
+  chromeGlint: rgb(45.4902%, 84.7059%, 61.1765%),
+  chromeGraze: rgb(67.451%, 84.7059%, 53.7255%),
+  chromeAcid: rgb(60.7843%, 94.1176%, 9.8039%)
 }
 
 @variants(dark.darkControls)

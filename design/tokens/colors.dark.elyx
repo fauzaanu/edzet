@@ -33,12 +33,12 @@ export darkLines = tokens : colors.lines {
 }
 
 export darkAccent = tokens : colors.accent {
-  accent: rgb(64.7059%, 80.3922%, 74.902%),
-  accentSolid: rgb(64.7059%, 80.3922%, 74.902%),
-  accentTint: rgb(64.7059%, 80.3922%, 74.902%, 10%),
-  selection: rgb(64.7059%, 80.3922%, 74.902%, 13%),
-  primary: rgb(64.7059%, 80.3922%, 74.902%),
-  onAccent: rgb(7.8431%, 8.2353%, 9.4118%)
+  accent: rgb(24.3137%, 90.9804%, 50.9804%),
+  accentSolid: rgb(24.3137%, 90.9804%, 50.9804%),
+  accentTint: rgb(24.3137%, 90.9804%, 50.9804%, 10%),
+  selection: rgb(24.3137%, 90.9804%, 50.9804%, 13%),
+  primary: rgb(24.3137%, 90.9804%, 50.9804%),
+  onAccent: rgb(1.5686%, 7.0588%, 4.3137%)
 }
 
 export darkSemantic = tokens : colors.semantic {
@@ -53,10 +53,18 @@ export darkSemantic = tokens : colors.semantic {
 }
 
 export darkBrand = tokens : colors.brand {
-  aiLime: rgb(90.1961%, 100%, 47.8431%),
-  aiGreen: rgb(30.1961%, 100%, 65.098%),
+  aiLime: rgb(82.3529%, 100%, 12.549%),
+  aiGreen: rgb(0%, 87.8431%, 35.2941%),
   aiTeal: rgb(7.8431%, 86.2745%, 78.4314%),
-  aiHalo: rgb(25.8824%, 100%, 67.8431%)
+  aiHalo: rgb(0%, 87.8431%, 35.2941%)
+}
+
+export darkMetal = tokens : colors.metal {
+  chromeBezel: rgb(1.5686%, 7.0588%, 4.3137%),
+  chromeRidge: rgb(39.2157%, 45.8824%, 44.3137%),
+  chromeGlint: rgb(0%, 87.8431%, 35.2941%),
+  chromeGraze: rgb(4.3137%, 23.9216%, 13.3333%),
+  chromeAcid: rgb(60.7843%, 94.1176%, 9.8039%)
 }
 
 export darkControls = tokens : colors.controls {

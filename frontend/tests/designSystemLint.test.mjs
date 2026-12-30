@@ -110,7 +110,7 @@ test('native resources follow the desktop palette, opacity, type and shared chat
   assert.match(files['res/values/colors.xml'], /name="active_project"/)
   assert.match(files['res/values/colors.xml'], /name="focus_ring">@color\/accent/)
   assert.match(files['res/values/colors.xml'], /name="on_accent">#ffffff/)
-  assert.match(files['res/values-night/colors.xml'], /name="on_accent">#141518/)
+  assert.match(files['res/values-night/colors.xml'], /name="on_accent">#04120b/)
   assert.match(files['java/com/edzet/remote/EdzetUi.kt'], /UI_SPACING = 9/)
   for (const metric of ['FS_10 = 10f', 'FS_BADGE = 10.5f', 'FS_11_5 = 11.5f', 'FS_12_5 = 12.5f', 'FS_16 = 16f', 'FS_20 = 20f']) {
     assert.ok(files['java/com/edzet/remote/EdzetUi.kt'].includes(metric))
@@ -203,7 +203,7 @@ test('generator rejects unsupported colors, aliases, measurements, scales and Ko
   for (const value of [{}, [], null, NaN, Infinity]) {
     assert.throws(() => androidFiles(sheet, { key: value }), /Invalid Kotlin value/)
   }
-  const generated = androidFiles(sheet.replace('#087450', '#ABCDEF').replace('13%, transparent', '13.5%, transparent'),
+  const generated = androidFiles(sheet.replace('--accent-fill, #087450', '--accent-fill, #ABCDEF').replace('13%, transparent', '13.5%, transparent'),
     { label: 'A\f$B\\foo', checked: true, threshold: 5 })
   assert.match(generated['res/values/colors.xml'], /name="tint">#22ABCDEF/)
   assert.ok(generated['java/com/edzet/remote/EdzetUi.kt'].includes('label = "A\\u000c\\$B\\\\foo"'))

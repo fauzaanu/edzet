@@ -3,6 +3,7 @@ import { errorCode, errorMessage } from '../api/errors'
 import { type Draft, readDraft, writing } from '../api/writing'
 import { DocumentDirection, DocumentKind, RevisionSource, type Document, type RevisionSummary } from '../api/workspace'
 import { normalizeDocumentDirection } from '../editor/direction'
+import { loadTab, saveTab } from '../components/toolbarTabs'
 import { DocHistory, sameLayout, type DocEditMeta, type DocUndoState } from '../editor/history'
 import { dialectOf, mergePatch } from '../docmodel/layout'
 import { preset } from '../docmodel/schema'
@@ -65,6 +66,13 @@ class Editor {
   pageSetup = $state<PageSetupTab | null>(null)
   view = $state<'reading' | 'editing' | 'source'>('editing')
   get pagesView() { return this.view === 'reading' }
+  // This local viewing preference is independent of the draft and its print layout.
+  pageMode = $state(loadTab('document-surface', ['canvas', 'page']) === 'page')
+  togglePageMode() {
+    this.pageMode = !this.pageMode
+    saveTab('document-surface', this.pageMode ? 'page' : 'canvas')
+  }
+
   /** Reactive Docs undo/redo availability. */
   canUndo = $state(false)
   canRedo = $state(false)

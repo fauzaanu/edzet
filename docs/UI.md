@@ -48,6 +48,7 @@ macOS Wails v3 uses WKWebView (WebKit), not Chromium. In every popover, modal, a
 ## Document views
 
 - Keep Document tools in the status strip, collapsed by default (saved locally). Keep Export visible even when collapsed or Projects is hidden. Expanded strip shows formatting, undo/redo, page setup, templates, history; selection bubble covers plugin actions and collapsed formatting.
+- Editing and Source default to a continuous paper surface. **Page mode** in the status strip restores the recessed desk and centered sheet, including rich page margins, headers, footers and watermarks. Save this choice locally across documents. Keep it independent of the file layout, Reading view and exports.
 - View selector stays in status strip: Editing opens by default (formatted at caret), Source edits Markdown, Reading renders paginated `PagePreview` read-only. Under an AI read-only lock, switch to Reading with live block highlights/navigation and restore view on finish.
 - Render blocks on `PageSheet` with `FormatPopover`, `PageStyles`, and `TableEditor`. `Tab`/`Shift+Tab` (`tabKey.ts`) indent, move table cells, or insert tabs — never during IME composition.
 

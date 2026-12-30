@@ -1864,7 +1864,8 @@
                     {#if editor.draft && studio.importNoticeId === editor.draft.document.id}
                       <ImportNotice kind={editor.draft.document.kind} onclose={() => { studio.importNoticeId = '' }} />
                     {/if}
-                    <main class="writing-pane" class:deck-pane={isPresentation} class:grid-pane={isSpreadsheet} class:canvas-pane={isCanvas || isDesign} bind:this={writingSurface} dir="ltr"
+                    <main class="writing-pane" class:seamless={canShowTools && !editor.pagesView && !editor.pageMode}
+                      class:deck-pane={isPresentation} class:grid-pane={isSpreadsheet} class:canvas-pane={isCanvas || isDesign} bind:this={writingSurface} dir="ltr"
                       hidden={!!pluginTab || !!studioView} inert={!!pluginTab || !!studioView}>
                   {#if studio.error}
                     <div class="workspace-error">
@@ -2206,7 +2207,8 @@
     pointer-events: none;
     z-index: var(--z-rail);
     border: 0 solid;
-    border-color: var(--chrome-bezel) var(--chrome-ridge) var(--ai-green) var(--ai-teal);
+    color: var(--chrome-phosphor);
+    border-color: var(--chrome-bezel) var(--chrome-ridge) var(--chrome-haze) var(--chrome-acid);
   }
   .document-header {
     flex: none;

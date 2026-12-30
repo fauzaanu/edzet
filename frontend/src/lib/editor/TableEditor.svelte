@@ -164,7 +164,6 @@
   @container table-editor (max-width: 332px) {
     .tools { display: flex; }
   }
-  :global(.paged) .cells { color-scheme: light; }
   .cells { overflow-x: auto; scrollbar-width: thin; }
   table { inline-size: 100%; border-collapse: collapse; table-layout: fixed; }
   td { border: 1px solid var(--field-line); padding: 0; }

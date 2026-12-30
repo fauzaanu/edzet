@@ -1,7 +1,7 @@
 <script lang="ts">
   import { Button, Select } from '../ui'
   import { untrack, type Snippet } from 'svelte'
-  import { ChevronDown, ChevronUp, TextCursorInput } from '@lucide/svelte'
+  import { ChevronDown, ChevronUp, File, TextCursorInput } from '@lucide/svelte'
   import { t } from '../i18n.svelte'
   import { DocumentDirection as ModelDirection } from '../api/workspace'
   import { normalizeDocumentDirection, resolveDocumentDirection, type DocumentDirection } from '../editor/direction'
@@ -120,6 +120,13 @@
       <option value="editing">Editing</option>
       <option value="source">Source</option>
     </Select>
+    {#if !editor.pagesView && !aiLocked}
+      <Button variant="ghost" class="page-mode" aria-label="Page mode" aria-pressed={editor.pageMode}
+        title={editor.pageMode ? 'Turn off page mode' : 'Turn on page mode'}
+        onpointerdown={event => event.preventDefault()} onclick={() => editor.togglePageMode()}>
+        <File size={14} strokeWidth={1.75} aria-hidden="true" /><span>Page mode</span>
+      </Button>
+    {/if}
     <Button variant="ghost" class="tools-toggle" aria-label="Document tools" aria-expanded={toolsOpen}
       aria-controls={toolsOpen ? 'document-tools' : undefined} title={toolsOpen ? 'Hide document tools' : 'Show document tools'}
       onpointerdown={event => event.preventDefault()} onclick={ontoggletools}>
@@ -195,7 +202,7 @@
   .studio-status :global(button.export-trigger:is(:hover:enabled, [aria-expanded="true"])) {
     background: var(--pressed);
   }
-  .studio-status :global(.tools-toggle) {
+  .studio-status :global(.page-mode), .studio-status :global(.tools-toggle) {
     flex: none;
     gap: 5px;
     color: var(--muted);
@@ -204,6 +211,10 @@
     margin-inline-start: -6px;
     font-size: var(--fs-12);
     border-radius: var(--r-chip);
+  }
+  .studio-status :global(.page-mode[aria-pressed="true"]) { color: var(--accent); background: var(--selection); }
+  @container status (max-width: 790px) {
+    .studio-status :global(.page-mode span) { display: none; }
   }
   :global(.tools-toggle) .short-label { display: none; }
   .studio-status :global(.tools-toggle[aria-expanded="true"]) { color: var(--accent); background: var(--selection); }
@@ -252,24 +263,24 @@
     #document-tools :global(.document-formats > button:nth-child(7)),
     #document-tools :global(.document-formats > button:last-child) { margin-inline-start: 0; }
   }
-  @container status (max-width: 840px) {
+  @container status (max-width: 925px) {
     .studio-status :global(.tools-toggle ~ .counts .reading-time) { display: none; }
   }
-  @container status (max-width: 730px) {
+  @container status (max-width: 820px) {
     .studio-status :global(.tools-toggle ~ .counts .characters) { display: none; }
   }
-  @container status (max-width: 620px) {
+  @container status (max-width: 660px) {
     :global(.tools-toggle) .full-label { display: none; }
     :global(.tools-toggle) .short-label { display: inline; }
     .studio-status :global(.tools-toggle) :global(svg:first-child) { display: none; }
   }
-  @container status (max-width: 500px) {
+  @container status (max-width: 540px) {
     .studio-status :global(.tools-toggle ~ .counts),
     .studio-status.docs .plugin-stats,
     .studio-status.docs .status-slot:has(> .plugin-stats:only-child),
     .studio-status.docs :global(button.status-item:has(svg) span) { display: none; }
   }
-  @container status (max-width: 380px) {
+  @container status (max-width: 410px) {
     :global(.tools-toggle) .short-label { display: none; }
     .studio-status :global(.tools-toggle) :global(svg:first-child) { display: block; }
   }
@@ -283,6 +294,6 @@
     .studio-status.docs :global(button.status-item) { padding-inline: 2px; }
   }
   @media print {
-    #document-tools, .studio-status :global(.tools-toggle), .studio-status :global(.export-trigger) { display: none; }
+    #document-tools, .studio-status :global(.page-mode), .studio-status :global(.tools-toggle), .studio-status :global(.export-trigger) { display: none; }
   }
 </style>

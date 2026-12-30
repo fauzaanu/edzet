@@ -19,8 +19,15 @@ export function typingStyle(props: Props, rtl: boolean, paged: boolean) {
   const type = Object.fromEntries(Object.entries(props).filter(([key]) => typed.has(key)))
   if (rtl && props.dvSize) type.size = props.dvSize
   if (rtl && props.dvLineHeight) type.lineHeight = props.dvLineHeight
-  if (!paged && type.color === '#111111') delete type.color
+  usePageInk(type, paged)
   return withFallback(styleAttr(type))
+}
+
+// Only the default print ink follows the writing surface. Explicit colours stay intact.
+function usePageInk(type: Props, paged: boolean) {
+  if (type.color !== '#111111') return
+  if (paged) type.color = 'var(--page-ink, #111111)'
+  else delete type.color
 }
 
 export function withFallback(css: string) {
@@ -38,10 +45,8 @@ export function editorTypeCSS(resolved: Resolved, hintId: string, classic: boole
   const root = '.writing-body[aria-describedby="' + hintId + '"]'
   const block = root + ' .writing-preview .markdown-content'
   if (!classic) {
-    // The plain desk follows the theme. Keep explicit colours and the dark
-    // ink of a document with physical page setup.
     const normal = { ...resolved.normal }
-    if (!resolved.doc.layout.page.set && normal.color === '#111111') delete normal.color
+    usePageInk(normal, !!resolved.doc.layout.page.set)
     const css = layoutCSS({ ...resolved, normal }).replace('@layer ez-layout {', block + ' {')
     const cell = root + ' .writing-table .cells tr'
     return withFallback(css + cell + ' td{' + styleAttr(resolved.styles.TableText?.chain) + '}\n'

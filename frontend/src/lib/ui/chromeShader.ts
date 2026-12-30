@@ -23,20 +23,23 @@ precision highp float;
 in vec2 point;
 uniform vec4 rect;
 uniform vec2 pointer;
-uniform vec3 bezel, ridge, green, teal;
+uniform vec3 bezel, ridge, haze, acid, phosphor;
 out vec4 pixel;
 void main() {
   vec2 d = min(point - rect.xy, rect.zw - point);
   float depth = min(d.x, d.y);
-  float along = point.y * .008 + point.x * .005;
-  float brush = fract(sin(dot(floor(point), vec2(1.71, 9.13))) * 167.2);
-  float bevel = smoothstep(.65, 1.3, depth) * (.72 + .23 * cos(along));
-  float light = exp(-length(point - pointer) / 155.);
-  float reflection = pow(.5 + .5 * cos(along - 1.4), 6.);
-  vec3 metal = mix(bezel, ridge, bevel + brush * .08);
-  vec3 glint = mix(teal, green, .5 + .5 * sin(along));
-  metal = mix(metal, glint, (.19 * reflection + .53 * light) * (.6 + .4 * bevel));
-  pixel = vec4(metal, .83);
+  // A separate brushed grain and grazing highlight along each edge.
+  vec2 axis = d.x < d.y ? point.yx : point.xy;
+  float grain = fract(sin(dot(floor(axis * vec2(.35, 2.)), vec2(1.71, 9.13))) * 167.2);
+  float phase = axis.x * .016 + axis.y * .007;
+  float bevel = smoothstep(.55, 1.4, depth);
+  float gleam = .5 + .5 * cos(phase);
+  float light = exp(-length(point - pointer) / 120.);
+  vec3 metal = mix(bezel, ridge, .08 * grain + bevel * (.55 + .36 * gleam));
+  vec3 glint = mix(haze, phosphor, gleam);
+  glint = mix(glint, acid, .42 * pow(gleam, 16.));
+  float reflection = .08 + .49 * pow(gleam, 5.) + .52 * light;
+  pixel = vec4(mix(metal, glint, min(.88, reflection) * (.42 + .58 * bevel)), .94);
 }`
 
 function createRenderer(canvas: HTMLCanvasElement) {
@@ -56,12 +59,12 @@ function createRenderer(canvas: HTMLCanvasElement) {
   gl.useProgram(program)
   const uniform = (name: string) => gl.getUniformLocation(program, name)
   const viewport = uniform('viewport'), pointer = uniform('pointer'), rect = uniform('rect')
-  const palette = ['bezel', 'ridge', 'green', 'teal'].map(uniform)
+  const palette = ['bezel', 'ridge', 'haze', 'acid', 'phosphor'].map(uniform)
   return {
     theme() {
       // Resolve light-dark through the CSS engine, including system theme changes.
       const css = getComputedStyle(canvas)
-      const colors = [css.borderTopColor, css.borderRightColor, css.borderBottomColor, css.borderLeftColor]
+      const colors = [css.borderTopColor, css.borderRightColor, css.borderBottomColor, css.borderLeftColor, css.color]
       colors.forEach((rgb, i) => {
         const channels = rgb.match(/\d+/g)?.slice(0, 3).map(value => Number(value) / 255)
         if (channels?.length === 3) gl.uniform3fv(palette[i], channels)

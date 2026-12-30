@@ -116,7 +116,13 @@
 
   /* A configured page supplies its own margins and physical paper edge. */
   @media screen {
-    :global(.sheet):has(.page-fit) { padding: 0; background: transparent; box-shadow: none; }
+    :global(.writing-pane:not(.seamless) .sheet):has(.page-fit) { padding: 0; background: transparent; box-shadow: none; }
+    :global(.writing-pane:not(.seamless)) .page-sheet { color-scheme: light; }
+    /* Flatten the paper without remounting editable blocks or losing the caret. */
+    :global(.seamless) .page-sheet { display: contents; color: inherit; --page-ink: var(--ink); }
+    :global(.seamless) .page-fit, :global(.seamless) .page-body, :global(.seamless) .page-flow { display: contents; }
+    :global(.seamless) .page-sheet > :global(.band),
+    :global(.seamless) .frame, :global(.seamless) .watermark { display: none; }
   }
   .page-fit { inline-size: 100%; min-inline-size: 0; }
   .page-sheet {

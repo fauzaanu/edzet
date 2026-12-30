@@ -84,28 +84,32 @@ body { margin: 0; -webkit-user-select: none; user-select: none; }
   --tree-active: light-dark(rgb(16 24 40 / 7%), rgb(255 255 255 / 8.5%));
 
   /* Edzet icon stroke and halo, with darker stops on light surfaces. */
-  --ai-lime: light-dark(#68a000, #e6ff7a);
-  --ai-green: light-dark(#00995c, #4dffa6);
-  --ai-teal: light-dark(#008879, #14dcc8);
-  --ai-halo: light-dark(#00bc78, #42ffad);
+  --ai-lime: light-dark(#4bd200, #d2ff20);
+  --ai-green: light-dark(#0bb200, #00e05a);
+  --ai-teal: light-dark(#087450, #14dcc8);
+  --ai-halo: light-dark(#00c450, #00e05a);
   --ai-rim: linear-gradient(120deg, var(--ai-lime), var(--ai-green) 35%, var(--ai-teal) 65%, var(--ai-lime));
 
   /* Machined panel edges. The same stops also supply the shell shader. */
-  --chrome-bezel: light-dark(#a3adb7, #3c464c);
-  --chrome-ridge: light-dark(#f6fbff, #69777d);
-  --chrome-glint: color-mix(in srgb, var(--ai-green) 40%, var(--chrome-ridge));
-  --chrome-graze: color-mix(in srgb, var(--ai-teal) 27%, var(--chrome-bezel));
+  --chrome-bezel: light-dark(#899d97, #04120b);
+  --chrome-ridge: light-dark(#f6fbff, #647571);
+  --chrome-glint: light-dark(#74d89c, #00e05a);
+  --chrome-graze: light-dark(#acd889, #0b3d22);
+  --chrome-haze: light-dark(#0bb200, #0b3d22);
+  --chrome-phosphor: #00e05a;
+  --chrome-acid: #9bf019;
   --chrome-edge: linear-gradient(133deg, var(--chrome-bezel), var(--chrome-glint) 12%,
     var(--chrome-ridge) 24%, var(--chrome-bezel) 42%, var(--chrome-graze) 68%,
+    var(--chrome-glint) 74%, var(--chrome-acid) 75%, var(--chrome-glint) 76%,
     var(--chrome-ridge) 84%, var(--chrome-bezel));
 
   /* Accent */
-  --accent: light-dark(var(--accent-light, #065a3e), var(--accent-dark, #a5cdbf));
-  --accent-solid: light-dark(var(--accent-fill, #087450), var(--accent-dark, #a5cdbf));
+  --accent: light-dark(var(--accent-light, #065a3e), var(--accent-dark, #3ee882));
+  --accent-solid: light-dark(var(--accent-fill, #087450), var(--accent-dark, #3ee882));
   --accent-tint: color-mix(in srgb, var(--accent-solid) 10%, transparent);
   --selection: color-mix(in srgb, var(--accent-solid) 13%, transparent);
   --primary: var(--accent-solid);
-  --on-accent: light-dark(#fff, #141518);
+  --on-accent: light-dark(#fff, #04120b);
   accent-color: var(--accent-solid);
 
   /* Semantic */
@@ -229,7 +233,7 @@ body { margin: 0; -webkit-user-select: none; user-select: none; }
   --z-chat: 4;
   --z-rail: 5;
   --ui-popup-layer: 100;
-  --page-gutter: clamp(28px, 5vw, 72px);
+  --page-gutter: clamp(22px, 3.5cqi, 44px);
 
   color-scheme: light;
   color: var(--ink);
@@ -609,7 +613,7 @@ label input, label select, label textarea { color: var(--ink); font-weight: 400;
    ========================================================================== */
 .workspace { position: relative; min-block-size: 0; }
 
-/* The writing pane is a calm scrolling desk; the document sits on it as paper. */
+/* Page mode and Reading keep the recessed desk. */
 .writing-pane {
   min-inline-size: 0;
   min-block-size: 0;
@@ -646,6 +650,19 @@ label input, label select, label textarea { color: var(--ink); font-weight: 400;
     padding-block: var(--appearance-document-padding-top, clamp(56px, 9cqi, 72px)) var(--appearance-document-padding-bottom, 96px);
     padding-inline: min(var(--appearance-document-padding, clamp(28px, 8cqi, 68px)),
       max(28px, (var(--sheet-width) - 180px) / 2));
+  }
+  /* A single inset relative to the pane, even with both sidebars open. */
+  .writing-pane.seamless { background: var(--paper); }
+  .writing-pane.seamless article.sheet {
+    inline-size: min(100%, var(--appearance-document-width, 100%));
+    margin-block: 0;
+    padding-block: var(--appearance-document-padding-top, 28px) var(--appearance-document-padding-bottom, 32px);
+    padding-inline: min(var(--appearance-document-padding, var(--page-gutter)), max(22px, 50% - 90px));
+    border-radius: 0;
+    box-shadow: none;
+  }
+  .writing-pane.seamless article.sheet:has(.plugin-gutter) {
+    --page-gutter: 50px;
   }
   @container desk (max-width: 560px) {
     .writing-pane :is(article.sheet, .workspace-error) {
