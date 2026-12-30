@@ -4,7 +4,7 @@
 import { documentCSS, paginateJS } from '../docmodel/assets'
 import { layoutCSS } from '../docmodel/css'
 import { renderHTML } from '../docmodel/html'
-import type { Library } from '../citations'
+import type { Library, StyleID } from '../citations'
 import type { Layout } from '../docmodel/layout'
 import { escapeHTML } from '../docmodel/safety'
 import { borderCSS, parseBorder } from '../docmodel/values'
@@ -80,10 +80,27 @@ export function bandTemplates(parsed: RichDocument, title: string, date: string)
 // Keep the sandbox on the document when a link or control is clicked.
 const clickScript = `addEventListener('click', event => event.preventDefault())`
 
-export function previewDocument(parsed: RichDocument, options: { title: string; date: string; css?: string; image?: (path: string) => string; citations?: Library }): string {
+export function previewDocument(
+  parsed: RichDocument,
+  options: {
+    title: string
+    date: string
+    css?: string
+    image?: (path: string) => string
+    citations?: Library
+    citationStyle?: StyleID | string
+    citationLocale?: string
+  },
+): string {
   const { doc, resolved } = parsed
   const absolute = options.image
-  let body = renderHTML(resolved, { title: options.title, date: options.date, citations: options.citations }).html
+  let body = renderHTML(resolved, {
+    title: options.title,
+    date: options.date,
+    citations: options.citations,
+    citationStyle: options.citationStyle,
+    citationLocale: options.citationLocale,
+  }).html
   if (absolute) body = body.replace(/(<img class="ez-img" src=")([^"]*)(")/g, (_m, a: string, src: string, b: string) => a + escapeHTML(absolute(src)) + b)
   const style = (css: string) => '<style>\n' + css.replace(/<\//g, '<\\/') + '\n</style>'
   const config = JSON.stringify(pageConfig(doc.layout, doc.direction, absolute))

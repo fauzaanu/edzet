@@ -1929,7 +1929,7 @@
                   {:else if editor.draft}
                     {@const document = editor.draft.document}
                     {#key document.id}
-                      <div class="doc-stage" class:split={activePluginView?.mode === 'split'}>
+                      <div class="doc-stage" class:split={activePluginView?.mode === 'split'} class:reading={editor.pagesView && !hostView && !replacing}>
                       <article class="sheet" class:ai-frame={aiLocked || !!aiGlow.page} data-ai={aiGlow.page ?? 'work'}
                         hidden={!!hostView || replacing || editor.pagesView} aria-busy={aiLocked}>
                         <fieldset class="canvas" disabled={editor.locked || studio.switching || aiLocked} aria-label={t('document')}>
@@ -2350,6 +2350,10 @@
 
   /* Plugin document views, in place of the editor or beside it. */
   .doc-stage { display: contents; }
+  /* Reading view hosts a sandboxed srcdoc iframe: keep a real flex box (not display: contents)
+     so Chromium never detaches the subframe layout tree on srcdoc updates, and fill split views. */
+  .doc-stage.reading:not(.split) { flex: 1 1 auto; display: flex; flex-direction: column; min-inline-size: 0; min-block-size: 0; }
+  .doc-stage.split.reading { flex: 1 1 auto; min-block-size: 0; block-size: 100%; align-items: stretch; }
   /* The deck and the grid lay themselves out in the pane. Their wrappers only
      matter while a plugin view is open beside them or in their place. */
   .item-stage, .item-host { display: contents; }

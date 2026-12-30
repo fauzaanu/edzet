@@ -1,11 +1,20 @@
 <script module lang="ts">
+  import type { Library, StyleID } from '../citations'
   import type { RichContext } from '../markdown'
+
+  type LoadedCitations = {
+    library: Library
+    style?: StyleID | string
+    locale?: string
+  }
 
   // Module-level caches survive Reading view unmount/remount so toggling
   // Editing -> Reading -> Editing without edits skips re-parsing and srcdoc rebuild.
   const PREVIEW_CACHE_MAX = 4
   const previewSrcdocCache = new Map<string, string>()
   const previewContextCache = new Map<string, RichContext>()
+  const previewCitationsCache = new Map<string, LoadedCitations | undefined>()
+  let cachedInlineFontCSS: string | null = null
 
   function cacheSet<V>(map: Map<string, V>, key: string, value: V) {
     map.delete(key)
@@ -21,16 +30,15 @@
   // The exact page layout, read only: a sandboxed frame running the paginator.
   import { onMount } from 'svelte'
   import { getDocumentCitations } from '../api/citations'
-  import type { Library } from '../citations'
   import { richContext, richParse, type MarkdownDirection } from '../markdown'
   import { ensureMathEngine, isMathEngineLoaded, mathEngineVersion, onMathEngineReady } from '../docmodel/math'
-  import { documentFontCSS } from '../documentFonts'
+  import { loadDocumentFontCSS } from '../documentFonts'
   import { localMarkdownMedia } from '../media'
   import { htmlDesign } from '../htmlDesign/feature.svelte'
   import { cleanStylesheet } from '../plugins/sanitize'
   import { previewDocument } from './previewPage'
 
-  let { body, layout, title = '', direction = 'auto', htmlCss = '', baseFonts, documentId = '', documentVersion = 0, citations }: {
+  let { body, layout, title = '', direction = 'auto', htmlCss = '', baseFonts, documentId = '', documentVersion = 0, citations, citationStyle, citationLocale }: {
     body: string
     layout: unknown
     title?: string
@@ -40,28 +48,60 @@
     documentId?: string
     documentVersion?: number
     citations?: Library
+    citationStyle?: StyleID | string
+    citationLocale?: string
   } = $props()
 
   let mathVersion = $state(mathEngineVersion())
-  let fetchedCitations = $state.raw<Library | undefined>(undefined)
-  onMount(() => onMathEngineReady(() => { mathVersion = mathEngineVersion() }))
+  let inlineFontCSS = $state(cachedInlineFontCSS ?? '')
+  let fetchedCitations = $state.raw<LoadedCitations | undefined>(undefined)
+
+  onMount(() => {
+    const offMath = onMathEngineReady(() => { mathVersion = mathEngineVersion() })
+    let cancelled = false
+    if (cachedInlineFontCSS === null) {
+      void loadDocumentFontCSS()
+        .then(css => {
+          cachedInlineFontCSS = css
+          if (!cancelled) inlineFontCSS = css
+        })
+        .catch(() => {
+          // Best effort: fall back to system fonts if inline font bundle fails to load.
+        })
+    }
+    return () => {
+      cancelled = true
+      offMath()
+    }
+  })
+
   $effect(() => {
     if (!isMathEngineLoaded() && body.includes('$')) void ensureMathEngine()
   })
+
   $effect(() => {
     if (citations !== undefined) return
     const id = documentId
-    const _ver = documentVersion
-    void _ver
+    const ver = documentVersion
     if (!id || (!body.includes('@') && !body.includes('bibliography'))) {
       fetchedCitations = undefined
       return
+    }
+    const cacheKey = `${id}\u0000${ver}`
+    if (previewCitationsCache.has(cacheKey)) {
+      fetchedCitations = previewCitationsCache.get(cacheKey)
     }
     let cancelled = false
     void getDocumentCitations(id)
       .then(res => {
         if (cancelled) return
-        fetchedCitations = res.library.items.length > 0 ? res.library : undefined
+        const next: LoadedCitations | undefined = res.library.items.length > 0
+          ? { library: res.library, style: res.style, locale: res.locale }
+          : undefined
+        cacheSet(previewCitationsCache, cacheKey, next)
+        if (JSON.stringify(fetchedCitations ?? null) !== JSON.stringify(next ?? null)) {
+          fetchedCitations = next
+        }
       })
       .catch(() => {
         if (!cancelled) fetchedCitations = undefined
@@ -94,8 +134,9 @@
   // page references. Labels sit outside the sheets and never enter the PDF.
   const decorate = `<script>
     const fit = () => {
-      const pages = document.querySelectorAll('.ez-pages > [data-ez-page]');
       const width = document.documentElement.clientWidth;
+      if (width <= 0) return;
+      const pages = document.querySelectorAll('.ez-pages > [data-ez-page]');
       for (const page of pages) {
         if (!page.previousElementSibling?.classList.contains('preview-label')) {
           const label = document.createElement('div');
@@ -109,19 +150,28 @@
       }
     };
     new MutationObserver(fit).observe(document, { subtree: true, attributeFilter: ['data-ez-page'] });
+    if (typeof ResizeObserver === 'function') new ResizeObserver(fit).observe(document.documentElement);
     addEventListener('resize', fit);
   <\/script>`
 
   const layoutKey = $derived(JSON.stringify(layout ?? null))
   const baseFontsKey = $derived(JSON.stringify(baseFonts ?? null))
   const effectiveHtmlCss = $derived(htmlDesign.enabled && htmlCss ? htmlCss : '')
-  const effectiveCitations = $derived(citations ?? fetchedCitations)
-  const citationsKey = $derived(effectiveCitations ? JSON.stringify(effectiveCitations) : '')
+  const effectiveCitations = $derived(citations ?? fetchedCitations?.library)
+  const effectiveCitationStyle = $derived(citationStyle ?? fetchedCitations?.style)
+  const effectiveCitationLocale = $derived(citationLocale ?? fetchedCitations?.locale)
+  const citationsKey = $derived(
+    effectiveCitations
+      ? `${effectiveCitationStyle ?? ''}\u0000${effectiveCitationLocale ?? ''}\u0000${JSON.stringify(effectiveCitations)}`
+      : '',
+  )
 
   const source = $derived.by(() => {
     const date = new Date().toISOString().slice(0, 10)
     const mver = mathVersion
-    const cacheKey = `${date}\u0000${direction}\u0000${title}\u0000${mver}\u0000${layoutKey}\u0000${baseFontsKey}\u0000${effectiveHtmlCss}\u0000${citationsKey}\u0000${body}`
+    const fonts = inlineFontCSS
+    const fontFlag = fonts ? '1' : '0'
+    const cacheKey = `${date}\u0000${direction}\u0000${title}\u0000${mver}\u0000${fontFlag}\u0000${layoutKey}\u0000${baseFontsKey}\u0000${effectiveHtmlCss}\u0000${citationsKey}\u0000${body}`
     const hit = previewSrcdocCache.get(cacheKey)
     if (hit !== undefined) {
       cacheSet(previewSrcdocCache, cacheKey, hit)
@@ -142,15 +192,17 @@
     const html = previewDocument(parsed, {
       title,
       date,
-      css: documentFontCSS + (effectiveHtmlCss ? cleanStylesheet(effectiveHtmlCss) : '') + screen,
+      css: fonts + (effectiveHtmlCss ? cleanStylesheet(effectiveHtmlCss) : '') + screen,
       image: path => {
         const media = localMarkdownMedia(path)
         return media ? new URL(media.url, window.location.href).href : path
       },
       citations: effectiveCitations,
-    }).replace('</head>', decorate + '</head>')
+      citationStyle: effectiveCitationStyle,
+      citationLocale: effectiveCitationLocale,
+    }).replace('</head>', () => decorate + '</head>')
 
-    if (isMathEngineLoaded() || !html.includes('ez-math-pending')) {
+    if (fonts && (isMathEngineLoaded() || !html.includes('ez-math-pending'))) {
       cacheSet(previewSrcdocCache, cacheKey, html)
     }
     return html
@@ -158,7 +210,11 @@
 
 </script>
 
-<iframe class="page-preview" title="Page preview" sandbox="allow-scripts" srcdoc={source}></iframe>
+<!-- Mount a fresh iframe per rendered document so rapid async srcdoc updates
+     (citations, math, fonts) never abort an in-flight about:srcdoc navigation. -->
+{#key source}
+  <iframe class="page-preview" title="Page preview" sandbox="allow-scripts" srcdoc={source}></iframe>
+{/key}
 
 <style>
   .page-preview { display: block; inline-size: 100%; block-size: 100%; min-block-size: 0; flex: 1 1 auto; border: 0; background: var(--frame); }
