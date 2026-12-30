@@ -20,6 +20,7 @@ import (
 )
 
 func TestXSParity(t *testing.T) {
+	t.Parallel()
 	ref := func(s string) string {
 		stripped := strings.Map(func(r rune) rune {
 			if r == 0x9 || r == 0xA || r == 0xD || r >= 0x20 && r <= 0xD7FF || r >= 0xE000 && r <= 0xFFFD || r >= 0x10000 && r <= 0x10FFFF {
@@ -52,6 +53,7 @@ func TestXSParity(t *testing.T) {
 }
 
 func TestConcurrentDOCXPageSizesNoRace(t *testing.T) {
+	t.Parallel()
 	doc := Document{
 		Title:   "Concurrent Sections",
 		Dialect: 2,
@@ -75,6 +77,7 @@ func TestConcurrentDOCXPageSizesNoRace(t *testing.T) {
 }
 
 func TestRemoteSlideHTMLSharedAssetBudget(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	assetsDir := filepath.Join(dir, "assets")
 	if err := os.MkdirAll(assetsDir, 0755); err != nil {

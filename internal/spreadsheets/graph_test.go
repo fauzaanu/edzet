@@ -76,6 +76,7 @@ func loadGraphReference(t *testing.T) (graphRefFixture, *Workbook) {
 }
 
 func TestGraphReferenceFixture(t *testing.T) {
+	t.Parallel()
 	fx, wb := loadGraphReference(t)
 	s := wb.Sheets[0]
 
@@ -180,6 +181,7 @@ func TestGraphReferenceFixture(t *testing.T) {
 }
 
 func TestGraphNetworkModesAndIsolatedNodes(t *testing.T) {
+	t.Parallel()
 	wb := NewWorkbook("Net", false)
 	s := wb.Sheets[0]
 	nodesSheet, err := wb.AddSheet("Nodes", true, -1)
@@ -330,6 +332,7 @@ func TestGraphNetworkModesAndIsolatedNodes(t *testing.T) {
 }
 
 func TestGraphSankeyCycleAndExclusions(t *testing.T) {
+	t.Parallel()
 	wb := NewWorkbook("Flow", false)
 	s := wb.Sheets[0]
 	s.Cells = map[string]string{
@@ -379,6 +382,7 @@ func TestGraphSankeyCycleAndExclusions(t *testing.T) {
 }
 
 func TestGraphAlluvialMultiStage(t *testing.T) {
+	t.Parallel()
 	wb := NewWorkbook("Cohort", true)
 	s := wb.Sheets[0]
 	s.Cells = map[string]string{
@@ -441,6 +445,7 @@ func TestGraphAlluvialMultiStage(t *testing.T) {
 }
 
 func TestGraphChordAsymmetricAndSelfLoops(t *testing.T) {
+	t.Parallel()
 	wb := NewWorkbook("Trade", false)
 	s := wb.Sheets[0]
 	s.Cells = map[string]string{
@@ -498,6 +503,7 @@ func TestGraphChordAsymmetricAndSelfLoops(t *testing.T) {
 }
 
 func TestGraphValidationCloneAndXLSXLoss(t *testing.T) {
+	t.Parallel()
 	validNet := Chart{
 		Schema: ChartSchema,
 		ID:     "g1",
@@ -620,6 +626,7 @@ func TestGraphValidationCloneAndXLSXLoss(t *testing.T) {
 }
 
 func TestGraphSVGHostileEscaping(t *testing.T) {
+	t.Parallel()
 	wb := NewWorkbook("XSS", true)
 	s := wb.Sheets[0]
 	s.Cells = map[string]string{
@@ -721,6 +728,7 @@ func largeAlluvialWorkbook() (*Workbook, Chart) {
 }
 
 func TestGraphLargeBytePagedScene(t *testing.T) {
+	t.Parallel()
 	const bridgeCap = 224 << 10 // app.maxChartResponse
 	wb, base := largeGraphWorkbook()
 	s := wb.Sheets[0]

@@ -8,6 +8,7 @@ import (
 )
 
 func TestSanitizeHeadHTML(t *testing.T) {
+	t.Parallel()
 	input := `<meta name="description" content="A &quot;quoted&quot; summary">
 <meta property="og:title" content="ހެލޯ" onload="alert(1)">
 <meta charset="utf-8">
@@ -78,6 +79,7 @@ func TestSanitizeHeadHTML(t *testing.T) {
 }
 
 func TestHTMLWithHeadKeepsThePagePolicy(t *testing.T) {
+	t.Parallel()
 	doc := Document{Title: "Head", Language: "en", Direction: "ltr", Blocks: []Block{{Text: "Body"}}}
 	head := `<meta name="description" content="Summary"><link rel="canonical" href="https://edzet.com/a">` +
 		`<script>alert(1)</script><meta http-equiv="Content-Security-Policy" content="default-src *"><link rel="stylesheet" href="https://x.example/a.css">`

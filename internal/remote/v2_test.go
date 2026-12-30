@@ -21,6 +21,7 @@ import (
 )
 
 func TestRenderCacheLRUAndClear(t *testing.T) {
+	t.Parallel()
 	c := newRenderCache(100)
 	c.Put("a", []byte("1"), 40)
 	c.Put("b", []byte("2"), 40)
@@ -53,6 +54,7 @@ func TestRenderCacheLRUAndClear(t *testing.T) {
 }
 
 func TestCapsNegotiationGzipRevAndDocState(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	w := workspace(t)
@@ -167,6 +169,7 @@ func TestCapsNegotiationGzipRevAndDocState(t *testing.T) {
 }
 
 func TestSidebarConditionalRev(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	w := workspace(t)
 	f := openFolder(t, w)
@@ -212,6 +215,7 @@ func TestSidebarConditionalRev(t *testing.T) {
 }
 
 func TestWorkbookSliceAndJsonStringLen(t *testing.T) {
+	t.Parallel()
 	// Verify zero-alloc jsonStringLen matches encoding/json.Marshal exactly.
 	samples := []string{
 		"", "hello", `quote"and\slash`, "<script>&tag>", "line\n\r\t",
@@ -309,6 +313,7 @@ func TestWorkbookSliceAndJsonStringLen(t *testing.T) {
 }
 
 func TestBinaryChatUploadAndChatDelta(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	w := workspace(t)
 	f := openFolder(t, w)
@@ -456,6 +461,7 @@ func TestBinaryChatUploadAndChatDelta(t *testing.T) {
 }
 
 func TestPagesV2ProgressiveDocsSlidesAndBinaryChunks(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	w := workspace(t)
@@ -594,6 +600,7 @@ func TestPagesV2ProgressiveDocsSlidesAndBinaryChunks(t *testing.T) {
 }
 
 func TestChatDeltaDhivehiUTF8AndActivityTransitions(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	w := workspace(t)
 	f := openFolder(t, w)

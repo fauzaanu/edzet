@@ -64,6 +64,7 @@ func callToolText(t *testing.T, session *sdk.ClientSession, name string, args ma
 }
 
 func TestMCPOnlyDesktopAndHeadlessEndToEnd(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	vaultDir := filepath.Join(dir, "vault-main")
 	if err := os.MkdirAll(vaultDir, 0o755); err != nil {
@@ -205,6 +206,7 @@ func TestMCPOnlyDesktopAndHeadlessEndToEnd(t *testing.T) {
 }
 
 func TestMCPOnlyMultiFolderTargetingAndRejection(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	folderA := filepath.Join(dir, "folder-a")
 	folderB := filepath.Join(dir, "folder-b")
@@ -332,6 +334,7 @@ func TestMCPOnlyMultiFolderTargetingAndRejection(t *testing.T) {
 }
 
 func TestMCPOnlyBoundaries(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	vaultDir := filepath.Join(dir, "vault")
 	if err := os.MkdirAll(vaultDir, 0o755); err != nil {
@@ -413,6 +416,7 @@ func TestMCPOnlyBoundaries(t *testing.T) {
 }
 
 func TestMCPOnlyOwnerDisconnectAndRestartRecovery(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	vaultDir := filepath.Join(dir, "vault")
 	if err := os.MkdirAll(vaultDir, 0o755); err != nil {
@@ -496,6 +500,7 @@ func TestMCPOnlyOwnerDisconnectAndRestartRecovery(t *testing.T) {
 }
 
 func TestMCPCheckConnection(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	fakeExe := filepath.Join(dir, "edzet-bin")
 	if err := os.WriteFile(fakeExe, []byte("#!/bin/sh\n"), 0o755); err != nil {

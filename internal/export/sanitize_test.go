@@ -6,6 +6,7 @@ import (
 )
 
 func TestSanitizeHTML(t *testing.T) {
+	t.Parallel()
 	input := `<div class="callout" dir="rtl" lang="dv" data-callout="note" onclick="alert(1)">
 <p>Safe text</p>
 <script>evil()</script>
@@ -36,6 +37,7 @@ func TestSanitizeHTML(t *testing.T) {
 }
 
 func TestHTMLUsesSanitizedRenderedHTML(t *testing.T) {
+	t.Parallel()
 	doc := Document{
 		Title:        "Custom Rendered",
 		Language:     "en",
@@ -60,6 +62,7 @@ func TestHTMLUsesSanitizedRenderedHTML(t *testing.T) {
 }
 
 func TestSanitizeHTMLKeepsDocmodelMarkup(t *testing.T) {
+	t.Parallel()
 	input := `<p class="ez-p ez-style-Quote" id="intro" data-ez-tabs="720tw:end:dot" style="text-align:center;color:#ff0000;background:url(https://x.example/a.png);font-family:'MV Faseyha'">Text <a class="ez-pageref" data-ez-pageref="sec" href="#sec"></a></p>` +
 		`<span style="width:expression(alert(1))">x</span><div style="color:red;behavior:url(x.htc)">y</div><div style="color:\72 ed">z</div>` +
 		`<math display="block"><mfrac><mi>a</mi><mn>2</mn></mfrac></math>`

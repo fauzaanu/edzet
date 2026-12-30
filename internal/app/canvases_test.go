@@ -35,6 +35,7 @@ func canvasTestWorkspace(t *testing.T) (*Workspace, *Exports, string, string) {
 }
 
 func TestCanvasNativeLifecycleSearchHistoryAndRecovery(t *testing.T) {
+	t.Parallel()
 	w, exports, projectID, vaultDir := canvasTestWorkspace(t)
 	ctx := t.Context()
 
@@ -215,6 +216,7 @@ func TestCanvasNativeLifecycleSearchHistoryAndRecovery(t *testing.T) {
 }
 
 func TestCanvasSaveIntegrityAndConflictSafety(t *testing.T) {
+	t.Parallel()
 	w, _, projectID, _ := canvasTestWorkspace(t)
 	ctx := t.Context()
 
@@ -301,6 +303,7 @@ func TestCanvasSaveIntegrityAndConflictSafety(t *testing.T) {
 }
 
 func TestCanvasResolveCardPreviewAllSourcesIsolationAndBacklinks(t *testing.T) {
+	t.Parallel()
 	w, _, projectID, vaultDir := canvasTestWorkspace(t)
 	ctx := t.Context()
 
@@ -597,6 +600,7 @@ func TestCanvasResolveCardPreviewAllSourcesIsolationAndBacklinks(t *testing.T) {
 }
 
 func TestCanvasParitySlidesChartsBrowserAndListCanvases(t *testing.T) {
+	t.Parallel()
 	w, _, projectID, _ := canvasTestWorkspace(t)
 	ctx := t.Context()
 

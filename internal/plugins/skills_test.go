@@ -12,6 +12,7 @@ import (
 var skillPluginIDs = []string{HTMLDesign, SlideDesign, "design-studio", "dhivehi-thaana", "moodboard-designer", "plugin-builder", "workspace-organizer", "writing-assistant", "writing-styles"}
 
 func TestBundledSkillsBelongToPlugins(t *testing.T) {
+	t.Parallel()
 	var names []string
 	for _, item := range BundledSkills() {
 		names = append(names, item.Name)
@@ -35,12 +36,14 @@ func TestBundledSkillsBelongToPlugins(t *testing.T) {
 }
 
 func TestWritingStylesStartsEnabledInANewRegistry(t *testing.T) {
+	t.Parallel()
 	if !NewManager(t.TempDir(), nil).IsEnabled("writing-styles") || SkillOwner("writing-styles") != "writing-styles" {
 		t.Fatal("writing-styles must start enabled and own its skill")
 	}
 }
 
 func TestExistingRegistryGainsSkillPlugins(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	// A registry from before the move that knows one of the plugins as off.
 	data := `{"version":1,"plugins":[{"plugin":{"id":"writing-assistant","source":"bundled","enabled":false}}]}`
@@ -56,6 +59,7 @@ func TestExistingRegistryGainsSkillPlugins(t *testing.T) {
 }
 
 func TestInstalledPluginSkills(t *testing.T) {
+	t.Parallel()
 	folder, outside := t.TempDir(), t.TempDir()
 	write := func(base, name, content string) {
 		t.Helper()
@@ -119,6 +123,7 @@ func TestInstalledPluginSkills(t *testing.T) {
 }
 
 func TestVaultPluginLifecycleAndSkills(t *testing.T) {
+	t.Parallel()
 	write := func(base, name, content string) {
 		t.Helper()
 		path := filepath.Join(base, name)

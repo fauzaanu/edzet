@@ -12,6 +12,7 @@ import (
 )
 
 func TestPDFRoundTrip(t *testing.T) {
+	t.Parallel()
 	testutil.RequireDesktopSession(t)
 	const thaana = "މިއީ ދިވެހިބަހުގެ ލިޔުމެއް"
 	const arabic = "سلام العالم"

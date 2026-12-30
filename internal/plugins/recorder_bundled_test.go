@@ -14,6 +14,7 @@ import (
 )
 
 func TestRecorderPluginIsBundledDisabledByDefaultAndToggles(t *testing.T) {
+	t.Parallel()
 	if enabledByDefault[Recorder] {
 		t.Fatal("recorder must start disabled by default")
 	}

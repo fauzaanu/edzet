@@ -5,9 +5,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { after, before, beforeEach, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { svelte } from '@sveltejs/vite-plugin-svelte'
-import { createServer } from 'vite'
-
+import { createFastViteServer as createServer } from './viteTestHelper.mjs'
 const root = fileURLToPath(new URL('..', import.meta.url))
 const read = path => readFileSync(new URL(path, import.meta.url), 'utf8')
 const store = new Map()
@@ -19,7 +17,7 @@ let server, layout
 before(async () => {
   server = await createServer({ cacheDir: fileURLToPath(new URL('../node_modules/.vite-right-sidebar', import.meta.url)), root, configFile: false,
     logLevel: 'silent', appType: 'custom', server: { middlewareMode: true, hmr: false, ws: false, watch: null },
-    optimizeDeps: { noDiscovery: true }, plugins: [svelte()] })
+    optimizeDeps: { noDiscovery: true }, plugins: [] })
   ;({ layout } = await server.ssrLoadModule('/src/lib/stores/layout.svelte.ts'))
 })
 after(() => server?.close())

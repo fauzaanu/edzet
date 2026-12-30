@@ -30,6 +30,7 @@ func statsValues(v []*float64) []Value {
 }
 
 func TestAnalysisStatsR(t *testing.T) {
+	t.Parallel()
 	data, err := os.ReadFile("testdata/analysis_stats_r.json")
 	if err != nil {
 		t.Fatal(err)
@@ -93,6 +94,7 @@ func TestAnalysisStatsR(t *testing.T) {
 }
 
 func TestAnalysisStatsGroupsAndPairDeletion(t *testing.T) {
+	t.Parallel()
 	group := []Value{{}, Text(""), Text("1"), Number(1), Bool(true), Error(ErrNA), Text("މާލެ"), Text("މާލެ")}
 	d := &analysisData{rows: len(group), firstRow: 11, fields: map[string][]Value{"A": group}}
 	for _, field := range []string{"B", "C", "D"} {
@@ -132,6 +134,7 @@ func statsMetric(t *testing.T, rows []AnalysisRow, name string) AnalysisRow {
 }
 
 func TestAnalysisStatsAccuracy(t *testing.T) {
+	t.Parallel()
 	// NIST StRD NumAcc1 certified mean 10000002 and sample standard deviation 1.
 	// https://www.itl.nist.gov/div898/strd/univ/data/NumAcc1.dat
 	for _, base := range []float64{10000002, 1 << 52} {
@@ -165,6 +168,7 @@ func TestAnalysisStatsAccuracy(t *testing.T) {
 }
 
 func TestAnalysisStatsWeightsAndLimits(t *testing.T) {
+	t.Parallel()
 	s := AnalysisSpec{Method: "summary", Values: []string{"A"}, Weight: "B", Quantile: .99}
 	d := &analysisData{rows: 2, firstRow: 19, fields: map[string][]Value{"A": {Number(3), Number(111)}, "B": {Number(999999999), Number(1)}}}
 	out, err := analyzeStats(t.Context(), s, d)
@@ -200,6 +204,7 @@ func TestAnalysisStatsWeightsAndLimits(t *testing.T) {
 }
 
 func TestAnalysisStatsKendallTies(t *testing.T) {
+	t.Parallel()
 	// A direct O(n²) reference restricted to small samples. Include ties on
 	// one margin and both, and vary traversal order independently.
 	for n := 2; n <= 75; n++ {
@@ -281,6 +286,7 @@ func (c *statsCancelContext) Err() error {
 }
 
 func TestAnalysisStatsCancellationNeverPublishesPartialResults(t *testing.T) {
+	t.Parallel()
 	d := &analysisData{rows: 2, firstRow: 1, fields: map[string][]Value{"A": {Number(1), Number(2)}, "B": {Number(2), Number(3)}}}
 	ctx := &statsCancelContext{Context: t.Context()}
 	if out, err := analyzeStats(ctx, AnalysisSpec{Method: "summary", Values: []string{"A", "B"}, Quantile: .5}, d); !errors.Is(err, context.Canceled) || out != nil {
@@ -289,6 +295,7 @@ func TestAnalysisStatsCancellationNeverPublishesPartialResults(t *testing.T) {
 }
 
 func TestAnalysisStatsFormulaDrill(t *testing.T) {
+	t.Parallel()
 	wb := NewWorkbook("Data", true)
 	s := wb.Sheets[0]
 	s.Cells = map[string]string{"C6": "Group", "D6": "Measure", "E6": "Weight",
@@ -323,6 +330,7 @@ func TestAnalysisStatsFormulaDrill(t *testing.T) {
 }
 
 func TestAnalysisStatsWeightedPairR(t *testing.T) {
+	t.Parallel()
 	data, err := os.ReadFile("distributionstats/testdata/reference.json")
 	if err != nil {
 		t.Fatal(err)
@@ -363,6 +371,7 @@ func TestAnalysisStatsWeightedPairR(t *testing.T) {
 }
 
 func TestAnalysisStatsCrossTab(t *testing.T) {
+	t.Parallel()
 	d := &analysisData{firstRow: 5, rows: 9, fields: map[string][]Value{
 		"A": {Text("g"), Text("g"), Text("g"), Text("g"), Text("g"), Text("g"), Text("g"), Text("g"), Text("other")},
 		"B": {Text("1"), Text("1"), Number(1), Text("1"), {}, Bool(false), Text(""), Text(""), Text("")},
@@ -401,6 +410,7 @@ func TestAnalysisStatsCrossTab(t *testing.T) {
 }
 
 func TestAnalysisStatsCrossTabOutputLimit(t *testing.T) {
+	t.Parallel()
 	d := &analysisData{firstRow: 1, rows: 512, fields: map[string][]Value{"A": make([]Value, 512), "B": make([]Value, 512)}}
 	for i := range d.rows {
 		d.fields["A"][i], d.fields["B"][i] = Number(float64(i)), Bool(false)
@@ -416,6 +426,7 @@ func TestAnalysisStatsCrossTabOutputLimit(t *testing.T) {
 }
 
 func TestAnalysisStatsWorkbookMethods(t *testing.T) {
+	t.Parallel()
 	wb := NewWorkbook("Data", true)
 	sheet := wb.Sheets[0]
 	sheet.Cells = map[string]string{

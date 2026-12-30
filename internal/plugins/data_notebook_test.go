@@ -11,6 +11,7 @@ import (
 const notebookID = "data-notebook"
 
 func TestDataNotebookBundle(t *testing.T) {
+	t.Parallel()
 	m := NewManager(t.TempDir(), nil)
 	p, err := m.Get(notebookID)
 	if err != nil || p.Error != "" || len(p.Warnings) != 0 || p.Enabled || p.Source != SourceBundled ||
@@ -48,6 +49,7 @@ func TestDataNotebookBundle(t *testing.T) {
 }
 
 func TestDataNotebookGo(t *testing.T) {
+	t.Parallel()
 	m := NewManager(t.TempDir(), nil)
 	m.SetActiveVault(t.TempDir())
 	if _, err := m.SetEnabled(notebookID, true); err != nil {

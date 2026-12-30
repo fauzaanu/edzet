@@ -10,6 +10,7 @@ import (
 )
 
 func TestMergeFieldParsing(t *testing.T) {
+	t.Parallel()
 	body := strings.Join([]string{
 		"Bare {{name}} and trimmed {{  Full Name  }} and Thaana {{ނަން}} and snake {{recipient_name}}.",
 		`Modifiers: {{d1 | date:iso}} {{d2 | date:long}} {{d3 | date:dv}} {{d4 | format=date:dv}}.`,
@@ -64,6 +65,7 @@ func TestMergeFieldParsing(t *testing.T) {
 }
 
 func TestMergeFieldEdgeCasesAndMalformedModifiers(t *testing.T) {
+	t.Parallel()
 	tooLong := strings.Repeat("a", 101)
 	maxOK := strings.Repeat("ނ", 100)
 
@@ -100,6 +102,7 @@ func TestMergeFieldEdgeCasesAndMalformedModifiers(t *testing.T) {
 }
 
 func TestMergeFieldDialect1AndUpgrade(t *testing.T) {
+	t.Parallel()
 	src := "Hello {{name}} and {{amount | currency:MVR}} and {{page}}.\n"
 	d1Doc := Parse(src, Layout{Dialect: 1}, Options{})
 	if len(ExtractMergeFields(d1Doc)) != 0 {
@@ -120,6 +123,7 @@ func TestMergeFieldDialect1AndUpgrade(t *testing.T) {
 }
 
 func TestFormatMergeTokenAndRoundTrip(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name  string
 		attrs Props
@@ -154,6 +158,7 @@ func TestFormatMergeTokenAndRoundTrip(t *testing.T) {
 }
 
 func TestFormatMergeValue(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		raw, format, want string
 	}{
@@ -188,6 +193,7 @@ func TestFormatMergeValue(t *testing.T) {
 }
 
 func TestExtractMergeFieldsAllLocations(t *testing.T) {
+	t.Parallel()
 	data, err := os.ReadFile("testdata/mail-merge.edzet")
 	if err != nil {
 		t.Fatal(err)
@@ -261,6 +267,7 @@ func TestExtractMergeFieldsAllLocations(t *testing.T) {
 }
 
 func TestHTMLMergeRenderingAndBands(t *testing.T) {
+	t.Parallel()
 	data, err := os.ReadFile("testdata/mail-merge.edzet")
 	if err != nil {
 		t.Fatal(err)
@@ -338,6 +345,7 @@ func TestHTMLMergeRenderingAndBands(t *testing.T) {
 }
 
 func TestApplyMergeValuesAndResolveMergeText(t *testing.T) {
+	t.Parallel()
 	layout, lw := ParseLayoutJSON(json.RawMessage(`{
 		"dialect": 2,
 		"headers": {"default": {"start": "Ref: {{ref | dir=ltr}}"}},
@@ -383,6 +391,7 @@ func TestApplyMergeValuesAndResolveMergeText(t *testing.T) {
 }
 
 func TestPlainMarkdownWithMerge(t *testing.T) {
+	t.Parallel()
 	doc := Parse("Hello **{{recipient_name}}**, total {{amount | currency:MVR | default=\"0\"}}.\n", d2, Options{})
 	unmerged := PlainMarkdown(doc)
 	if unmerged != "Hello **{{recipient_name}}**, total {{amount}}.\n" {
@@ -430,6 +439,7 @@ func TestPlainMarkdownWithMerge(t *testing.T) {
 }
 
 func TestEditBlocksMakeMergeField(t *testing.T) {
+	t.Parallel()
 	body := "Dear Aishath, your invoice INV-001 for 1500 is due on 2026-01-15. Contact Aishath for help.\n"
 	pRef := refOf(t, body, byText("Dear Aishath"))
 
@@ -500,6 +510,7 @@ func TestEditBlocksMakeMergeField(t *testing.T) {
 }
 
 func TestSyntaxReferenceIncludesMerge(t *testing.T) {
+	t.Parallel()
 	topics := SyntaxTopics()
 	found := false
 	for _, topic := range topics {

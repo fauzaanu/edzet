@@ -13,6 +13,7 @@ import (
 )
 
 func TestPresentationRelationshipOrder(t *testing.T) {
+	t.Parallel()
 	const manifest = `<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><p:sldIdLst><p:sldId id="257" r:id="second"/><p:sldId id="256" r:id="first"/></p:sldIdLst></p:presentation>`
 	const rels = `<Relationships><Relationship Id="first" Type="office/slide" Target="slides/slide1.xml"/><Relationship Id="second" Type="office/slide" Target="/ppt/slides/slide2.xml"/></Relationships>`
 	slide := func(text string) string {
@@ -34,6 +35,7 @@ func TestPresentationRelationshipOrder(t *testing.T) {
 }
 
 func TestPresentationLayersAndGroupedObjects(t *testing.T) {
+	t.Parallel()
 	const manifest = `<presentation xmlns:r="office"><sldSz cx="12192000" cy="6858000"/><sldIdLst><sldId r:id="one"/></sldIdLst></presentation>`
 	const slide = `<sld show="0"><cSld><spTree>
  <sp><nvSpPr><nvPr><ph idx="9"/></nvPr></nvSpPr>
@@ -87,6 +89,7 @@ func TestPresentationLayersAndGroupedObjects(t *testing.T) {
 }
 
 func TestPresentationCachedCharts(t *testing.T) {
+	t.Parallel()
 	const manifest = `<presentation xmlns:r="office"><sldIdLst><sldId r:id="s"/></sldIdLst></presentation>`
 	const slide = `<sld xmlns:r="office"><cSld><spTree><graphicFrame><xfrm><off x="914400" y="914400"/><ext cx="7315200" cy="4572000"/></xfrm><graphic><graphicData><chart r:id="c"/></graphicData></graphic></graphicFrame></spTree></cSld></sld>`
 	for _, kind := range []string{"bar", "pie", "line"} {
@@ -125,6 +128,7 @@ func TestPresentationCachedCharts(t *testing.T) {
 }
 
 func TestPresentationImageStretchCropAndReuse(t *testing.T) {
+	t.Parallel()
 	var raster bytes.Buffer
 	if err := png.Encode(&raster, image.NewRGBA(image.Rect(0, 0, 4, 3))); err != nil {
 		t.Fatal(err)

@@ -5,10 +5,9 @@
 // Run with: npm test
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { after, before, beforeEach, test } from 'node:test'
+import { after, before, beforeEach, mock, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { svelte } from '@sveltejs/vite-plugin-svelte'
-import { createServer } from 'vite'
+import { createFastViteServer as createServer } from './viteTestHelper.mjs'
 import {
   batchScope, createChangeBatcher, fullScope, isFullScope, mergeChanges, mergeVersions, operationScope, replaceFolderDocuments, unionScope,
 } from '../src/lib/stores/changeBatch.ts'
@@ -168,7 +167,15 @@ const document = (id, folderId, version = 1, title = id) => ({
   position: 0, createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:00Z', deletedAt: null,
 })
 const emit = change => { for (const listener of backend.listeners) listener({ data: { projectIds: ['p'], documentIds: [], entityIds: [], versions: {}, ...change } }) }
-const settle = (ms = 150) => new Promise(resolve => setTimeout(resolve, ms))
+let mockTimersActive = false
+const settle = async (ms = 150) => {
+  if (mockTimersActive) {
+    mock.timers.tick(ms)
+    for (let i = 0; i < 12; i++) await Promise.resolve()
+    return
+  }
+  await new Promise(resolve => setTimeout(resolve, ms))
+}
 const count = name => backend.calls.filter(call => call === name).length
 
 let server, studio, editor, workspaceMode
@@ -177,7 +184,7 @@ before(async () => {
     cacheDir: fileURLToPath(new URL('../node_modules/.vite-workspace', import.meta.url)),
     root, configFile: false, appType: 'custom', logLevel: 'silent',
     server: { middlewareMode: true, hmr: false, ws: false, watch: null },
-    plugins: [stubRuntimePlugin, svelte()],
+    plugins: [stubRuntimePlugin],
     optimizeDeps: { noDiscovery: true },
   })
   studio = (await server.ssrLoadModule('/src/lib/stores/workspace.svelte.ts')).studio
@@ -185,10 +192,18 @@ before(async () => {
   workspaceMode = (await server.ssrLoadModule('/src/lib/stores/mode.svelte.ts')).workspaceMode
   backend.folders = ['A', 'B', 'C'].map((id, position) => ({ id, name: id, projectId: 'p', parentId: null, position, version: 1 }))
   backend.documents = [document('r1', null), document('a1', 'A'), document('a2', 'A'), document('b1', 'B'), document('c1', 'C')]
+  mock.timers.enable({ apis: ['setTimeout', 'Date'] })
+  mockTimersActive = true
   studio.connect()
   await settle()
 })
-after(async () => { await server?.close() })
+after(async () => {
+  if (mockTimersActive) {
+    mock.timers.reset()
+    mockTimersActive = false
+  }
+  await server?.close()
+})
 beforeEach(() => { backend.calls.length = 0 })
 
 test('the tree loads in two calls however many folders the vault has', async () => {
@@ -305,7 +320,7 @@ test('a mutation followed by its own refresh does not reload twice', async () =>
   // An event that arrives after the refresh started may announce something newer.
   backend.calls.length = 0
   const refreshing = studio.refresh()
-  await new Promise(resolve => setTimeout(resolve, 5))
+  await settle(5)
   emit({ operation: 'create_folder', entityIds: ['E'] })
   await refreshing
   await settle()

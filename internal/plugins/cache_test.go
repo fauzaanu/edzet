@@ -27,6 +27,7 @@ func benchPlugin(tb testing.TB, id string) string {
 }
 
 func TestLocalManifestEditsStillShowAtOnce(t *testing.T) {
+	t.Parallel()
 	manager, _ := newManager(t)
 	dir := writePlugin(t, validManifest, nil)
 	if _, err := manager.AddLocal(dir); err != nil {
@@ -88,6 +89,7 @@ func TestLocalManifestEditsStillShowAtOnce(t *testing.T) {
 }
 
 func TestEarlierManifestNameIsCachedUntilReplaced(t *testing.T) {
+	t.Parallel()
 	manager, _ := newManager(t)
 	dir := writePlugin(t, "", map[string]string{
 		legacy.PluginManifest: `{"id":"hello-world","name":"Earlier","version":"1.0.0"}`,
@@ -109,6 +111,7 @@ func TestEarlierManifestNameIsCachedUntilReplaced(t *testing.T) {
 }
 
 func TestManagedManifestIsReadOncePerChange(t *testing.T) {
+	t.Parallel()
 	manager, _ := newManager(t)
 	created, err := manager.Create(CreateInput{ID: "made-here", Name: "Made Here", EntryCode: "export function activate() {}\n", Enabled: true})
 	if err != nil {
@@ -156,6 +159,7 @@ func TestManagedManifestIsReadOncePerChange(t *testing.T) {
 }
 
 func TestToolsFollowEnabledState(t *testing.T) {
+	t.Parallel()
 	manager, _ := newManager(t)
 	for _, id := range []string{"plugin-a", "plugin-b"} {
 		if _, err := manager.AddLocal(benchPlugin(t, id)); err != nil {
@@ -181,6 +185,7 @@ func TestToolsFollowEnabledState(t *testing.T) {
 
 // Enabled checks and asset requests must not wait while List reads manifests.
 func TestListAndEnabledChecksRunConcurrently(t *testing.T) {
+	t.Parallel()
 	manager, _ := newManager(t)
 	for i := range 4 {
 		if _, err := manager.AddLocal(benchPlugin(t, fmt.Sprintf("plugin-%d", i))); err != nil {

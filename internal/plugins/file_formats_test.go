@@ -10,6 +10,7 @@ import (
 )
 
 func TestFileFormats(t *testing.T) {
+	t.Parallel()
 	parse := func(formats ...FileFormatSpec) (Manifest, error) {
 		data, err := json.Marshal(Manifest{ID: "boards", Name: "Boards", FileFormats: formats})
 		if err != nil {

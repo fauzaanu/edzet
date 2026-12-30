@@ -64,6 +64,7 @@ func TestDashboardToolsFullStdio(t *testing.T) {
 }
 
 func TestDashboardToolsHybridReadOnlyScopeAndFollow(t *testing.T) {
+	t.Parallel()
 	loop, w, _, _, _ := hybridLoopback(t)
 	ctx := t.Context()
 

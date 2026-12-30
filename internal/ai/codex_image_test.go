@@ -14,6 +14,7 @@ import (
 )
 
 func TestCodexImageOutput(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	const thread = "01a21e23-a301-7a73-92e2-4e4ce6769d72"
 	dir := filepath.Join(home, ".codex", "generated_images", thread)
@@ -61,6 +62,7 @@ func TestCodexImageOutput(t *testing.T) {
 }
 
 func TestLiveCodexImagine(t *testing.T) {
+	t.Parallel()
 	if os.Getenv("EDZET_TEST_LIVE_CODEX_IMAGE") != "1" {
 		t.Skip("requires the native Codex login")
 	}

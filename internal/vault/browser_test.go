@@ -8,6 +8,7 @@ import (
 )
 
 func TestBrowserFrontmatterRoundTripPreservesOpaqueKeys(t *testing.T) {
+	t.Parallel()
 	raw := `---
 edzet: 1
 kind: browser

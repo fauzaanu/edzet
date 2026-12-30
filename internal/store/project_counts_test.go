@@ -8,6 +8,7 @@ import (
 )
 
 func TestProjectCountsMatchVisibleFilesAndChatHistory(t *testing.T) {
+	t.Parallel()
 	s, project := chatFixture(t)
 	ctx := t.Context()
 	other, err := s.CreateProject(ctx, model.Project{Name: "Empty"})
@@ -45,6 +46,7 @@ func TestProjectCountsMatchVisibleFilesAndChatHistory(t *testing.T) {
 }
 
 func TestFileChatCounts(t *testing.T) {
+	t.Parallel()
 	s, project := chatFixture(t)
 	ctx := t.Context()
 	other, err := s.CreateProject(ctx, model.Project{Name: "Other"})

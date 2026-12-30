@@ -38,5 +38,6 @@ func generatedAssets(t *testing.T) []byte {
 }
 
 func TestFrontendAssets(t *testing.T) {
+	t.Parallel()
 	checkGolden(t, frontendAssets, generatedAssets(t), nil)
 }

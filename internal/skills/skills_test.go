@@ -11,6 +11,7 @@ import (
 )
 
 func TestBundledDefaultsAndTogglePersistence(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	var events []ChangedEvent
 	m := NewManager(dir, nil, func(e ChangedEvent) { events = append(events, e) })
@@ -72,6 +73,7 @@ func TestBundledDefaultsAndTogglePersistence(t *testing.T) {
 }
 
 func TestUserSkillsCRUDAndSkillsMdAlias(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	m := NewManager(dir, nil, nil)
 
@@ -142,6 +144,7 @@ func TestUserSkillsCRUDAndSkillsMdAlias(t *testing.T) {
 }
 
 func TestVaultSkillsPrecedenceAndConfinement(t *testing.T) {
+	t.Parallel()
 	dataDir := t.TempDir()
 	vaultDir := t.TempDir()
 	outsideFile := filepath.Join(t.TempDir(), "secret.txt")
@@ -209,6 +212,7 @@ func TestVaultSkillsPrecedenceAndConfinement(t *testing.T) {
 }
 
 func TestHiddenBundledSkillLeavesEverySurface(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	m := NewManager(dir, nil, nil)
 	off := true

@@ -49,6 +49,7 @@ func (b *screenshotMockBackend) CaptureScreenshot(_ context.Context, tabID strin
 }
 
 func TestManagerCaptureScreenshotAndVaultSave(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	appData := t.TempDir()
 	assetsDir := filepath.Join(t.TempDir(), "assets")

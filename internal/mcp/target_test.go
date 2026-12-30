@@ -12,6 +12,7 @@ import (
 )
 
 func TestCreateToolsStayInSidebarFolders(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	dir := t.TempDir()
 	w, exports, _ := testWorkspace(t, dir)
@@ -62,6 +63,7 @@ func TestCreateToolsStayInSidebarFolders(t *testing.T) {
 // The queries of a real run that got zero tools and then wrote a loose HTML
 // file instead of an Edzet document.
 func TestSearchNeverAnswersWithNothing(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	w, exports, _ := testWorkspace(t, dir)
 	loop, err := StartLoopback(w, exports, plugins.NewManager(dir, nil), skills.NewManager(dir, w.OpenVaultPath, nil))

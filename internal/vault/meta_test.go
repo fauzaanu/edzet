@@ -7,6 +7,7 @@ import (
 )
 
 func TestFileMetaRoundTripAndIsolation(t *testing.T) {
+	t.Parallel()
 	raw := `---
 edzet: 1
 kind: presentation
@@ -96,6 +97,7 @@ custom_unknown_key: keep-me
 }
 
 func TestFileMetaValidation(t *testing.T) {
+	t.Parallel()
 	var f File
 	invalid := []string{
 		"",

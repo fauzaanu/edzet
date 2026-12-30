@@ -56,6 +56,7 @@ func getDoc(t *testing.T, s *sdk.ClientSession, id string) model.Document {
 }
 
 func TestDocumentToolsCarryLayoutAndWarnings(t *testing.T) {
+	t.Parallel()
 	loop, _, _, _, _ := hybridLoopback(t)
 	s := overHTTP(t, loop.URL, loop.Token)
 
@@ -92,6 +93,7 @@ func TestDocumentToolsCarryLayoutAndWarnings(t *testing.T) {
 }
 
 func TestUpdateDocumentLayoutTool(t *testing.T) {
+	t.Parallel()
 	loop, _, _, _, _ := hybridLoopback(t)
 	s := overHTTP(t, loop.URL, loop.Token)
 	doc := newDoc(t, s, `{"title":"Page","body":"Body text"}`)
@@ -112,6 +114,7 @@ func TestUpdateDocumentLayoutTool(t *testing.T) {
 }
 
 func TestBlockTools(t *testing.T) {
+	t.Parallel()
 	loop, _, _, _, _ := hybridLoopback(t)
 	s := overHTTP(t, loop.URL, loop.Token)
 	doc := newDoc(t, s, `{"title":"Blocks","body":"# Title\n\nGrowth was 92% this year.\n\nRemove me."}`)
@@ -153,6 +156,7 @@ func TestBlockTools(t *testing.T) {
 }
 
 func TestSyntaxAndFontTools(t *testing.T) {
+	t.Parallel()
 	loop, _, _, _, _ := hybridLoopback(t)
 	s := overHTTP(t, loop.URL, loop.Token)
 	all := dispatched[syntaxResult](t, s, "get_document_syntax", `{}`)
@@ -191,6 +195,7 @@ func TestSyntaxAndFontTools(t *testing.T) {
 }
 
 func TestLayoutToolGrants(t *testing.T) {
+	t.Parallel()
 	loop, w, _, _, _ := hybridLoopback(t)
 	doc := newDoc(t, overHTTP(t, loop.URL, loop.Token), `{"title":"Grant","body":"Text"}`)
 	access, revoke := loop.Grant(t.Context(), true, nil, nil)
@@ -230,6 +235,7 @@ func TestLayoutToolGrants(t *testing.T) {
 }
 
 func TestBatchUpdatesDocumentLayout(t *testing.T) {
+	t.Parallel()
 	loop, w, _, _, _ := hybridLoopback(t)
 	s := overHTTP(t, loop.URL, loop.Token)
 	one := newDoc(t, s, `{"title":"One","body":"First"}`)
@@ -285,6 +291,7 @@ func TestBatchUpdatesDocumentLayout(t *testing.T) {
 }
 
 func TestDocumentStyleProfileTools(t *testing.T) {
+	t.Parallel()
 	loop, _, _, _, _ := hybridLoopback(t)
 	s := overHTTP(t, loop.URL, loop.Token)
 	doc := newDoc(t, s, `{"title":"Profile","body":"# ފޮތް","direction":"rtl"}`)

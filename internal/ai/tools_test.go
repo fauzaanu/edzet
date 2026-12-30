@@ -60,6 +60,7 @@ func sameRows(t *testing.T, got []string, want ...string) {
 }
 
 func TestClaudeNativeToolActivity(t *testing.T) {
+	t.Parallel()
 	var r recorder
 	s := newStream("claude", toolTestToken, r.emit)
 	assistant := func(blocks ...map[string]any) map[string]any {
@@ -102,6 +103,7 @@ func TestClaudeNativeToolActivity(t *testing.T) {
 }
 
 func TestClaudeSubagentToolsStayOut(t *testing.T) {
+	t.Parallel()
 	var r recorder
 	s := newStream("claude", toolTestToken, r.emit)
 	for _, line := range lines(t, map[string]any{"type": "assistant", "parent_tool_use_id": "task1",
@@ -112,6 +114,7 @@ func TestClaudeSubagentToolsStayOut(t *testing.T) {
 }
 
 func TestClaudeToolCallEndsNarration(t *testing.T) {
+	t.Parallel()
 	var r recorder
 	s := newStream("claude", toolTestToken, r.emit)
 	s.updateReply("Let me search. ", "")
@@ -138,6 +141,7 @@ func codexNotify(t *testing.T, c *codexServer, method string, item map[string]an
 }
 
 func TestCodexNativeToolActivity(t *testing.T) {
+	t.Parallel()
 	var r recorder
 	c := newTestCodexServer(r.emit)
 	codexNotify(t, c, "item/started", map[string]any{"type": "webSearch", "id": "w1", "query": ""})
@@ -198,6 +202,7 @@ func acpUpdate(t *testing.T, c *acpClient, kind string, call map[string]any) {
 }
 
 func TestAntigravityNativeToolsWithoutDuplicateEdzetCalls(t *testing.T) {
+	t.Parallel()
 	var r recorder
 	c := &acpClient{session: "s1", prompting: true, stream: newStream("antigravity", toolTestToken, r.emit)}
 	// Edzet calls, however agy names them, stay with the server's own rows.
@@ -241,6 +246,7 @@ func TestAntigravityNativeToolsWithoutDuplicateEdzetCalls(t *testing.T) {
 }
 
 func TestToolArgumentsRedactAndShorten(t *testing.T) {
+	t.Parallel()
 	redact := TextRedactor(toolTestToken)
 	long := strings.Repeat("ދ", 1000)
 	raw, _ := json.Marshal(map[string]any{"content": long + toolTestToken, "password": "hunter2",
@@ -264,6 +270,7 @@ func TestToolArgumentsRedactAndShorten(t *testing.T) {
 }
 
 func TestNativeToolRowsAreBounded(t *testing.T) {
+	t.Parallel()
 	var r recorder
 	s := newStream("claude", toolTestToken, r.emit)
 	for i := range eventLimit + 5 {
@@ -281,6 +288,7 @@ func TestNativeToolRowsAreBounded(t *testing.T) {
 }
 
 func TestUnknownNativeToolIsToolActivity(t *testing.T) {
+	t.Parallel()
 	var r recorder
 	tools := &edzetTools{names: map[string]bool{"edzet_search_tools": true}}
 	redact := TextRedactor("key")
@@ -291,6 +299,7 @@ func TestUnknownNativeToolIsToolActivity(t *testing.T) {
 }
 
 func TestProviderToolContentSeparatesImagesFromText(t *testing.T) {
+	t.Parallel()
 	jpeg := &sdk.ImageContent{MIMEType: "image/jpeg", Data: []byte{255, 216, 255, 224}}
 	png := &sdk.ImageContent{MIMEType: "image/png", Data: []byte("\x89PNG\r\n\x1a\n")}
 	out := &sdk.CallToolResult{Content: []sdk.Content{jpeg, png}, StructuredContent: map[string]string{"base64PNG": base64.StdEncoding.EncodeToString(png.Data)}}

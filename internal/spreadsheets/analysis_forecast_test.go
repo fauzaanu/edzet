@@ -29,6 +29,7 @@ func forecastSheet(n int) (*Workbook, *Sheet, AnalysisSpec) {
 }
 
 func TestAnalysisForecastR(t *testing.T) {
+	t.Parallel()
 	var ref struct {
 		R, WebR string
 		Values  []int
@@ -96,6 +97,7 @@ func TestAnalysisForecastR(t *testing.T) {
 }
 
 func TestAnalysisForecastHistory(t *testing.T) {
+	t.Parallel()
 	wb, sh, s := forecastSheet(260)
 	o := s.Forecast
 	o.Gaps = "carry"
@@ -121,6 +123,7 @@ func TestAnalysisForecastHistory(t *testing.T) {
 }
 
 func TestAnalysisForecastHours(t *testing.T) {
+	t.Parallel()
 	wb, sh, s := forecastSheet(24)
 	s.Forecast.Grain = "hour"
 	for i := range 24 {
@@ -133,6 +136,7 @@ func TestAnalysisForecastHours(t *testing.T) {
 }
 
 func TestAnalysisForecastRejections(t *testing.T) {
+	t.Parallel()
 	wb, sh, s := forecastSheet(24)
 	for _, change := range []func(*ForecastOptions){
 		func(o *ForecastOptions) { o.Grain = "" },
@@ -195,6 +199,7 @@ func TestAnalysisForecastRejections(t *testing.T) {
 }
 
 func TestAnalysisForecastExpandedBudget(t *testing.T) {
+	t.Parallel()
 	wb, sh, s := forecastSheet(24)
 	sh.Cells["A25"] = SerialDate(45292 + 99999)
 	s.Forecast.Gaps = "carry"

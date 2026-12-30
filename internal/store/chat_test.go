@@ -28,6 +28,7 @@ func newThread(t *testing.T, s *Store, thread chat.Thread) chat.Thread {
 }
 
 func TestChatThreadsMessagesAndPaging(t *testing.T) {
+	t.Parallel()
 	s, project := chatFixture(t)
 	ctx := t.Context()
 	names := []string{"writing-assistant"}
@@ -112,6 +113,7 @@ func TestChatThreadsMessagesAndPaging(t *testing.T) {
 }
 
 func TestChatThreadListScopesSearchAndCursor(t *testing.T) {
+	t.Parallel()
 	s, project := chatFixture(t)
 	ctx := t.Context()
 	for i := range 7 {
@@ -174,6 +176,7 @@ func TestChatThreadListScopesSearchAndCursor(t *testing.T) {
 }
 
 func TestChatConstraintsAndCascade(t *testing.T) {
+	t.Parallel()
 	s, project := chatFixture(t)
 	ctx := t.Context()
 	parent := newThread(t, s, chat.Thread{ProjectID: project.ID})
@@ -266,6 +269,7 @@ func TestChatConstraintsAndCascade(t *testing.T) {
 }
 
 func TestListChatThreadsMatchesMessageBody(t *testing.T) {
+	t.Parallel()
 	s, project := chatFixture(t)
 	ctx := t.Context()
 	t1 := newThread(t, s, chat.Thread{ProjectID: project.ID, Title: "General chat"})

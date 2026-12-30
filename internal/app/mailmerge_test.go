@@ -44,6 +44,7 @@ func mailMergeTestEnv(t *testing.T) (*Workspace, *Exports, model.OpenFolder, str
 }
 
 func TestMailMergeInspectConfigureAndPreview(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	w, exports, opened, _ := mailMergeTestEnv(t)
 
@@ -188,6 +189,7 @@ func TestMailMergeInspectConfigureAndPreview(t *testing.T) {
 }
 
 func TestConvertToMergeFieldsSnapshotHeadersAndSpreadsheet(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	w, _, opened, _ := mailMergeTestEnv(t)
 
@@ -274,6 +276,7 @@ func TestConvertToMergeFieldsSnapshotHeadersAndSpreadsheet(t *testing.T) {
 }
 
 func TestExportMailMergeHeadlessAndDesktopDialogs(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	w, exports, opened, appDir := mailMergeTestEnv(t)
 
@@ -462,6 +465,7 @@ func TestExportMailMergeHeadlessAndDesktopDialogs(t *testing.T) {
 }
 
 func TestMailMergeDialect1Document(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	w, exports, opened, _ := mailMergeTestEnv(t)
 
@@ -521,6 +525,7 @@ func TestMailMergeDialect1Document(t *testing.T) {
 }
 
 func TestConvertToMergeFieldsFormulaSafetyLongestFirstAndSyntaxSkipping(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	w, _, opened, _ := mailMergeTestEnv(t)
 
@@ -602,6 +607,7 @@ func TestConvertToMergeFieldsFormulaSafetyLongestFirstAndSyntaxSkipping(t *testi
 }
 
 func TestOutputFolderNoClobberSymlinkRejectionAndMidBatchCleanup(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	w, exports, opened, _ := mailMergeTestEnv(t)
 
@@ -707,6 +713,7 @@ func TestOutputFolderNoClobberSymlinkRejectionAndMidBatchCleanup(t *testing.T) {
 }
 
 func TestSavedMappingIsolationAcrossSources(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	w, exports, opened, _ := mailMergeTestEnv(t)
 

@@ -9,6 +9,7 @@ import (
 )
 
 func TestWritingContextSkillSelection(t *testing.T) {
+	t.Parallel()
 	a := &AI{}
 	a.SetSkills(func() []ai.SkillSummary { return []ai.SkillSummary{{Name: "a"}, {Name: "b"}, {Name: "c"}} })
 	for _, test := range []struct {
@@ -36,6 +37,7 @@ func TestWritingContextSkillSelection(t *testing.T) {
 // Manual, the default, injects only the selected skills' instructions. Auto
 // lists the allowed skills for the model to read.
 func TestChatRunSkillModes(t *testing.T) {
+	t.Parallel()
 	w, _, _ := spreadsheetWorkspace(t)
 	a := &AI{workspace: w}
 	a.SetSkills(func() []ai.SkillSummary {

@@ -29,6 +29,7 @@ import (
 //	folder -> streamed Range reads -> other plugins and the host file system
 //	refused -> disable, re-enable and uninstall end sessions and downloads.
 func TestWhisperVoiceInputPluginEndToEnd(t *testing.T) {
+	t.Parallel()
 	const whisper, snoop = "whisper-voice", "snoop"
 	manager, _ := newManager(t)
 	for _, manifest := range []string{

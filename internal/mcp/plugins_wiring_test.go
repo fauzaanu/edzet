@@ -14,6 +14,7 @@ import (
 )
 
 func TestDynamicValidationHeadlessFullModeAndRevisionRefresh(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dir := t.TempDir()
 	s, err := store.Open(ctx, dir)

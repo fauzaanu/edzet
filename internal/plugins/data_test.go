@@ -155,6 +155,7 @@ func sha(data []byte) string {
 }
 
 func TestDataPathsStayInsideThePluginFolder(t *testing.T) {
+	t.Parallel()
 	f := newDataFixture(t)
 	f.put(t, f.alpha, ScopeGlobal, "kept.txt", []byte("kept"))
 	outside := filepath.Join(f.appData, "outside.txt")
@@ -220,6 +221,7 @@ func TestDataPathsStayInsideThePluginFolder(t *testing.T) {
 }
 
 func TestDataRefusesSymlinks(t *testing.T) {
+	t.Parallel()
 	f := newDataFixture(t)
 	f.put(t, f.alpha, ScopeGlobal, "mine.txt", []byte("alpha"))
 	f.put(t, f.beta, ScopeGlobal, "private.txt", []byte("beta only"))
@@ -322,6 +324,7 @@ func TestDataRefusesSymlinks(t *testing.T) {
 }
 
 func TestDataIsIsolatedPerPluginAndSession(t *testing.T) {
+	t.Parallel()
 	f := newDataFixture(t)
 	for _, scope := range []string{ScopeGlobal, ScopeVault} {
 		f.put(t, f.alpha, scope, "notes/a.txt", []byte("alpha "+scope))
@@ -426,6 +429,7 @@ func (r *cutReader) Read(buffer []byte) (int, error) {
 }
 
 func TestDataQuotaAndCleanup(t *testing.T) {
+	t.Parallel()
 	if quota := DefaultDataQuota(); quota.MaxGlobalBytes < 2<<30 || quota.MaxVaultBytes < 256<<20 {
 		t.Fatalf("the default quota is too small for a speech model: %+v", quota)
 	}
@@ -538,6 +542,7 @@ func TestDataQuotaAndCleanup(t *testing.T) {
 }
 
 func TestDataStreamsLargeFilesWithRangeReads(t *testing.T) {
+	t.Parallel()
 	f := newDataFixture(t)
 	server := httptest.NewServer(f.handler)
 	defer server.Close()
@@ -669,6 +674,7 @@ func TestDataStreamsLargeFilesWithRangeReads(t *testing.T) {
 }
 
 func TestDataFoldersRenameAndUninstall(t *testing.T) {
+	t.Parallel()
 	f := newDataFixture(t)
 	f.put(t, f.alpha, ScopeGlobal, "cache/one.json", []byte("1"))
 	f.put(t, f.alpha, ScopeGlobal, "cache/deep/two.json", []byte("22"))
@@ -739,6 +745,7 @@ func TestDataFoldersRenameAndUninstall(t *testing.T) {
 }
 
 func TestDataNestedMkdirAndRenameRespectMaxFileCount(t *testing.T) {
+	t.Parallel()
 	f := newDataFixture(t)
 	f.store.SetQuota(DataQuota{
 		MaxGlobalBytes: 1 << 20,

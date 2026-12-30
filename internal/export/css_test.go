@@ -15,6 +15,7 @@ import (
 )
 
 func TestSanitizeCSS(t *testing.T) {
+	t.Parallel()
 	for _, unsafe := range []string{
 		`body { color: teal; } </StYlE ><script>alert(1)</script>`,
 		`<script`, `p { content: "javascript:alert(1)"; }`,
@@ -40,6 +41,7 @@ func TestSanitizeCSS(t *testing.T) {
 }
 
 func TestPublicationDesignExports(t *testing.T) {
+	t.Parallel()
 	const styledMarker = "Designed edition"
 	css := fmt.Sprintf(`p::before { content: "%s "; color: teal; }`, styledMarker)
 	d := FromSnapshot(model.DocumentSnapshot{
@@ -56,6 +58,7 @@ func TestPublicationDesignExports(t *testing.T) {
 
 	for _, format := range []model.ExportFormat{model.ExportPDF, model.ExportHTMLPDF} {
 		t.Run(string(format), func(t *testing.T) {
+			t.Parallel()
 			if runtime.GOOS != "darwin" {
 				t.Skip("requires macOS WebKit")
 			}
@@ -88,6 +91,7 @@ func TestPublicationDesignExports(t *testing.T) {
 }
 
 func TestDesignDiagnostics(t *testing.T) {
+	t.Parallel()
 	// These messages are also sent on repair. Keep them actionable, bounded,
 	// and independent of user text and resource locations.
 	for _, tc := range []struct{ css, reason string }{

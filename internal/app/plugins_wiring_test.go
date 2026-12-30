@@ -16,6 +16,7 @@ import (
 )
 
 func TestDocumentMetaAndCustomKindsAndPluginImport(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s, err := store.Open(ctx, t.TempDir())
 	if err != nil {
@@ -102,6 +103,7 @@ func TestDocumentMetaAndCustomKindsAndPluginImport(t *testing.T) {
 }
 
 func TestPluginTemplateAndStylePacks(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s, err := store.Open(ctx, t.TempDir())
 	if err != nil {
@@ -156,6 +158,7 @@ func TestPluginTemplateAndStylePacks(t *testing.T) {
 }
 
 func TestExportsRenderedHTMLAndSaveCustomBytes(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dataDir := t.TempDir()
 	s, err := store.Open(ctx, dataDir)

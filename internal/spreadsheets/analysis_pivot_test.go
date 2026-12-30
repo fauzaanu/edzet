@@ -18,6 +18,7 @@ func pivotRecipe() AnalysisSpec {
 }
 
 func TestPivotIndependentPopulations(t *testing.T) {
+	t.Parallel()
 	var fixture struct {
 		Rows     [][]string
 		Expected []struct {
@@ -111,6 +112,7 @@ func pivotResults(t *testing.T, s AnalysisSpec, d *analysisData) []AnalysisRow {
 	return out
 }
 func TestPivotDisplayAndDrill(t *testing.T) {
+	t.Parallel()
 	d := pivotInput(6)
 	d.fields["A"] = []Value{Text("x"), Text("y"), Text("x"), Text("z"), Text("w"), Text("z")}
 	d.fields["B"] = []Value{Number(1), Number(6), Number(5), Number(2), Number(4), Text("missing")}
@@ -158,6 +160,7 @@ func TestPivotDisplayAndDrill(t *testing.T) {
 }
 
 func TestPivotTypedGroupsAndDateBins(t *testing.T) {
+	t.Parallel()
 	s := simplePivot()
 	d := pivotInput(7)
 	d.fields["A"] = []Value{Text("1"), Number(1), Bool(true), Text("TRUE"), {}, Text(""), Error(ErrNA)}
@@ -187,6 +190,7 @@ func TestPivotTypedGroupsAndDateBins(t *testing.T) {
 }
 
 func TestPivotLimitsAndCancellation(t *testing.T) {
+	t.Parallel()
 	s := simplePivot()
 	d := pivotInput(50000)
 	if rows, err := analyzePivot(context.Background(), s, d); err == nil || rows != nil {
@@ -209,6 +213,7 @@ func TestPivotLimitsAndCancellation(t *testing.T) {
 }
 
 func TestPivotExclusionsAndExtremes(t *testing.T) {
+	t.Parallel()
 	s := simplePivot()
 	s.Groups = nil
 	s.Measures = []string{"sum", "mean", "count"}
@@ -237,6 +242,7 @@ func TestPivotExclusionsAndExtremes(t *testing.T) {
 }
 
 func TestPivotCalculatedExclusionReasons(t *testing.T) {
+	t.Parallel()
 	d := pivotInput(6)
 	d.fields["B"] = []Value{Number(10), {}, Number(3), Number(math.Inf(1)), Number(math.MaxFloat64), Number(math.SmallestNonzeroFloat64)}
 	d.fields["C"] = []Value{Number(2), Number(1), Number(0), Number(1), Number(.1), Number(4)}
@@ -257,6 +263,7 @@ func TestPivotCalculatedExclusionReasons(t *testing.T) {
 }
 
 func TestPivotTopHierarchyAndTypedNames(t *testing.T) {
+	t.Parallel()
 	d := pivotInput(5)
 	d.fields["A"] = []Value{Text("east"), Text("east"), Text("east"), Text("west"), Text("north")}
 	d.fields["C"] = []Value{Text("a"), Text("b"), Text("(Other)"), Text("a"), Text("b")}
@@ -292,6 +299,7 @@ func TestPivotTopHierarchyAndTypedNames(t *testing.T) {
 }
 
 func TestPivotValidation(t *testing.T) {
+	t.Parallel()
 	for _, mutate := range []func(*AnalysisSpec){
 		func(s *AnalysisSpec) { s.Top = -1 },
 		func(s *AnalysisSpec) { s.Top = 1024 },
@@ -364,6 +372,7 @@ func BenchmarkPivotRunning1000(b *testing.B) {
 }
 
 func TestPivotPerColumnRunningAndGrandPercent(t *testing.T) {
+	t.Parallel()
 	d := pivotInput(4)
 	d.fields["A"] = []Value{Text("one"), Text("one"), Text("two"), Text("two")}
 	d.fields["C"] = []Value{Bool(false), Bool(true), Bool(false), Bool(true)}
@@ -390,6 +399,7 @@ func TestPivotPerColumnRunningAndGrandPercent(t *testing.T) {
 }
 
 func TestPivotEditedInputsAndExclusions(t *testing.T) {
+	t.Parallel()
 	wb := NewWorkbook("Prices", false)
 	sheet := wb.Sheets[0]
 	sheet.Cells = map[string]string{"A1": "X", "B1": "=D1*4", "C1": "0", "D1": "3"}

@@ -4,9 +4,7 @@
 import assert from 'node:assert/strict'
 import { after, before, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { svelte } from '@sveltejs/vite-plugin-svelte'
-import { createServer } from 'vite'
-
+import { createFastViteServer as createServer } from './viteTestHelper.mjs'
 const root = fileURLToPath(new URL('..', import.meta.url))
 Object.defineProperty(globalThis, 'localStorage', {
   configurable: true,
@@ -34,7 +32,7 @@ before(async () => {
     cacheDir: fileURLToPath(new URL('../node_modules/.vite-presence', import.meta.url)),
     root, configFile: false, appType: 'custom', logLevel: 'silent',
     server: { middlewareMode: true, hmr: false, ws: false, watch: null },
-    plugins: [stubRuntimePlugin, svelte()],
+    plugins: [stubRuntimePlugin],
     optimizeDeps: { noDiscovery: true },
   })
   helpers = await server.ssrLoadModule('/src/lib/ai/presence.ts')
@@ -74,7 +72,8 @@ test('finds the changed and matching paragraphs', () => {
   assert.deepEqual(helpers.matchingBlocks(['A'], '   '), [])
 })
 
-test('glows the written paragraph, keeps instant calls visible, and always unlocks', async () => {
+test('glows the written paragraph, keeps instant calls visible, and always unlocks', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
   editor.draft = { document: { id: 'doc', projectId: 'p', title: 'T', body, version: 1, direction: 'auto' } }
   presence.start('run', 'chat', 'claude', { projectId: 'p', documentId: '' })
   assert.deepEqual(presence.locking('doc'), [], 'a workspace chat holds no document before it writes')
@@ -101,7 +100,7 @@ test('glows the written paragraph, keeps instant calls visible, and always unloc
   // Ending the run (done, error, cancel or disconnect) unlocks at once and the glow fades.
   presence.end('run')
   assert.deepEqual(presence.locking('doc'), [])
-  await new Promise(resolve => setTimeout(resolve, helpers.MIN_VISIBLE_MS + helpers.AFTERGLOW_MS + 80))
+  t.mock.timers.tick(helpers.MIN_VISIBLE_MS + helpers.AFTERGLOW_MS + 80)
   const faded = presence.glow('doc')
   assert.equal(faded.page, null)
   assert.equal(faded.blocks.size, 0)

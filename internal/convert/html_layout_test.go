@@ -13,6 +13,7 @@ import (
 )
 
 func TestHTMLEmbeddedImages(t *testing.T) {
+	t.Parallel()
 	var raster bytes.Buffer
 	if err := png.Encode(&raster, image.NewRGBA(image.Rect(0, 0, 2, 3))); err != nil {
 		t.Fatal(err)
@@ -61,6 +62,7 @@ func TestHTMLEmbeddedImages(t *testing.T) {
 }
 
 func TestHTMLLayoutWithoutAssetSaver(t *testing.T) {
+	t.Parallel()
 	f, err := Document(t.Context(), "example.html", []byte(`<p dir="rtl" style="break-after:page">ދިވެހި<img src="data:image/png;base64,AAAA" alt="logo"></p><p>Next</p>`), nil)
 	if err != nil {
 		t.Fatal(err)

@@ -7,6 +7,7 @@ import (
 )
 
 func TestInlineDelimiterEdgeCases(t *testing.T) {
+	t.Parallel()
 	cases := []string{
 		"*a $`b$ *c* `d",
 		"[a [b] c",
@@ -58,6 +59,7 @@ func TestInlineDelimiterEdgeCases(t *testing.T) {
 }
 
 func TestFindSpecIndexedParity(t *testing.T) {
+	t.Parallel()
 	load()
 	for ctx, groups := range schema.Contexts {
 		groupSet := map[string]bool{}

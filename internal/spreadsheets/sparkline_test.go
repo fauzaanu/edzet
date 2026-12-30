@@ -8,6 +8,7 @@ import (
 )
 
 func TestSparklineParity(t *testing.T) {
+	t.Parallel()
 	raw, err := os.ReadFile("testdata/sparklines.json")
 	if err != nil {
 		t.Fatal(err)
@@ -31,6 +32,7 @@ func TestSparklineParity(t *testing.T) {
 }
 
 func TestSparklineReopen(t *testing.T) {
+	t.Parallel()
 	wb := NewWorkbook("މާލެ", true)
 	wb.Sheets = append(wb.Sheets, NewSheet("Source", false))
 	wb.Sheets[1].Cells = map[string]string{"A1": "-4", "A3": "7"}

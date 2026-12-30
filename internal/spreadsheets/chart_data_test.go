@@ -9,6 +9,7 @@ import (
 )
 
 func TestPreviewChartMixed(t *testing.T) {
+	t.Parallel()
 	data, err := os.ReadFile("testdata/chart_mixed.json")
 	if err != nil {
 		t.Fatal(err)
@@ -48,6 +49,7 @@ func TestPreviewChartMixed(t *testing.T) {
 }
 
 func TestPreviewChartHeaderAndFingerprint(t *testing.T) {
+	t.Parallel()
 	wb := NewWorkbook("Data", false)
 	sheet := wb.Sheets[0]
 	sheet.Cells = map[string]string{"C3": "Jan", "D3": "missing", "E3": "10", "C4": "Feb", "D4": "=H1", "E4": "8", "H1": "3"}
@@ -81,6 +83,7 @@ func TestPreviewChartHeaderAndFingerprint(t *testing.T) {
 }
 
 func TestPreviewChartPie(t *testing.T) {
+	t.Parallel()
 	wb := NewWorkbook("Data", false)
 	sheet := wb.Sheets[0]
 	chart := Chart{ID: "c", Type: "pie", Range: "A1:C3"}
@@ -101,6 +104,7 @@ func TestPreviewChartPie(t *testing.T) {
 }
 
 func TestPreviewChartRefusesOversizedRanges(t *testing.T) {
+	t.Parallel()
 	wb := NewWorkbook("Data", false)
 	for _, ref := range []string{"A1:XFD1048576", "A1:A100001", "A1:IX1", "bad"} {
 		if _, err := PreviewChart(wb, wb.Sheets[0], Chart{ID: "c", Type: "column", Range: ref}); err == nil {

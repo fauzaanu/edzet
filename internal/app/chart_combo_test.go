@@ -7,6 +7,7 @@ import (
 )
 
 func TestPatchOnlyRateMark(t *testing.T) {
+	t.Parallel()
 	w, req, _, _ := chartSetup(t)
 	ctx := t.Context()
 	kind, rng, primary, secondary, color, axis := "combo", "A1:C203", "MVR", "Rate (%)", "#7839BF", "secondary"

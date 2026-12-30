@@ -18,6 +18,7 @@ import (
 // Match the independent lm/glm results in regressionfit/testdata/reference.R
 // through worksheet projection, including a dropped physical row.
 func TestAnalysisModelR(t *testing.T) {
+	t.Parallel()
 	data, err := os.ReadFile("regressionfit/testdata/reference.json")
 	if err != nil {
 		t.Fatal(err)
@@ -109,6 +110,7 @@ func TestAnalysisModelR(t *testing.T) {
 }
 
 func TestAnalysisModelErrors(t *testing.T) {
+	t.Parallel()
 	s := AnalysisSpec{Schema: 1, ID: "m", Range: "A1:C5", Method: "model", Values: []string{"A", "B", "C"}, Model: &ModelOptions{Family: "linear"}}
 	for _, m := range []*ModelOptions{nil, {Family: "logit"}, {Family: "linear", Offset: "C"}, {Family: "linear", Factors: map[string]string{"A": "ref"}}, {Family: "linear", Interactions: []ModelInteraction{{"B", "C"}, {"C", "B"}}}, {Family: "linear", Interactions: []ModelInteraction{{"B", "B"}}}} {
 		bad := s
@@ -149,6 +151,7 @@ func TestAnalysisModelErrors(t *testing.T) {
 }
 
 func TestAnalysisModelAdmission(t *testing.T) {
+	t.Parallel()
 	s := AnalysisSpec{Values: []string{"A", "B", "C"}, Model: &ModelOptions{Family: "linear", Factors: map[string]string{"B": "0", "C": "0"}, Interactions: []ModelInteraction{{"B", "C"}}}}
 	d := &analysisData{firstRow: 1, rows: 100, fields: map[string][]Value{}}
 	for i := range d.rows {
@@ -162,6 +165,7 @@ func TestAnalysisModelAdmission(t *testing.T) {
 }
 
 func TestAnalysisModelFactorProjection(t *testing.T) {
+	t.Parallel()
 	s := AnalysisSpec{Values: []string{"A", "B"}, Model: &ModelOptions{Family: "linear", Factors: map[string]string{"B": "TRUE"}, Offset: "C"}}
 	d := &analysisData{firstRow: 8, rows: 6, fields: map[string][]Value{
 		"A": {Number(3), Number(2), Number(7), Number(3), Number(4), Number(5)},

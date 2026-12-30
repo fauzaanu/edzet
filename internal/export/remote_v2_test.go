@@ -13,6 +13,7 @@ import (
 )
 
 func TestDownscaleRemoteImage(t *testing.T) {
+	t.Parallel()
 	// Oversized opaque PNG -> downscaled <= 1440px JPEG.
 	big := image.NewRGBA(image.Rect(0, 0, 2400, 1600))
 	for y := 0; y < 1600; y++ {
@@ -59,6 +60,7 @@ func TestDownscaleRemoteImage(t *testing.T) {
 }
 
 func TestRemotePagesProgressiveAndSlideSingle(t *testing.T) {
+	t.Parallel()
 	RequirePDFBrowser(t)
 	ctx := context.Background()
 	doc := Document{

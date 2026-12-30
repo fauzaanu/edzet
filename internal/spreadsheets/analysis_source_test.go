@@ -9,6 +9,7 @@ import (
 )
 
 func TestSavedAnalysisContract(t *testing.T) {
+	t.Parallel()
 	wb := NewWorkbook("ލިސްޓް", true)
 	sh := wb.Sheets[0]
 	sh.Cells = map[string]string{"A1": "Place", "B1": "Amount", "A2": "މާލެ", "B2": "=C2+1", "C2": "2", "A3": "މާލެ", "B3": "=1/0"}
@@ -61,6 +62,7 @@ func TestSavedAnalysisContract(t *testing.T) {
 	}
 }
 func TestRejectInvalidAnalysis(t *testing.T) {
+	t.Parallel()
 	wb := NewWorkbook("A", false)
 	s := AnalysisSpec{Schema: 1, ID: "a", Range: "A1:B3", Method: "summary", Values: []string{"B"}}
 	for _, change := range []func(*AnalysisSpec){

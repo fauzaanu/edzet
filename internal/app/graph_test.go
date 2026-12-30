@@ -24,6 +24,7 @@ func strPtr(s string) *string { return &s }
 func intPtr(i int) *int       { return &i }
 
 func TestGraphChartLifecycleAndExport(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	w, folder, _ := spreadsheetWorkspace(t)
 	doc := must[WorkbookDocument](t)(w.CreateSpreadsheet(ctx, CreateSpreadsheetRequest{Title: "Transfers", SheetName: "Data", RTL: true}))
@@ -210,6 +211,7 @@ func TestGraphChartLifecycleAndExport(t *testing.T) {
 }
 
 func TestChartJobsGraphPagingConflictAndCancellation(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	w, _, _ := spreadsheetWorkspace(t)
 	doc := must[WorkbookDocument](t)(w.CreateSpreadsheet(ctx, CreateSpreadsheetRequest{Title: "BigGraph", SheetName: "Data"}))

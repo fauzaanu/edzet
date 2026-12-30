@@ -13,6 +13,7 @@ import (
 )
 
 func TestCatalogKindsAndSource(t *testing.T) {
+	t.Parallel()
 	for _, k := range []model.DocumentKind{"note", "letter", "story", "essay", "article", "custom", "field_log-2"} {
 		if !markdownKind(k) || pluginKind(k) != (k == "field_log-2") {
 			t.Errorf("incorrect classification for %q", k)
@@ -40,6 +41,7 @@ func TestCatalogKindsAndSource(t *testing.T) {
 }
 
 func TestCatalogSearch(t *testing.T) {
+	t.Parallel()
 	w := workspace(t)
 	f := openFolder(t, w)
 	ctx := t.Context()
@@ -107,6 +109,7 @@ func TestCatalogSearch(t *testing.T) {
 }
 
 func TestCatalogStyleProjection(t *testing.T) {
+	t.Parallel()
 	d := model.Document{Kind: model.DocumentNote, Layout: map[string]any{
 		"dialect": 2,
 		"styles": map[string]any{

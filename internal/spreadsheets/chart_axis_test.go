@@ -6,6 +6,7 @@ import (
 )
 
 func TestChartValueAxisExport(t *testing.T) {
+	t.Parallel()
 	maxVal, crossing := 2000., 100.
 	decimals := 1
 	for _, tt := range []struct{ kind, format, grid, label string }{{"line", "number", "off", "100.0"}, {"area", "currency", "on", "MVR"}, {"horizontal", "scientific", "on", "e+"}, {"column", "percent", "off", "%"}} {

@@ -1,9 +1,7 @@
 import assert from 'node:assert/strict'
 import { after, before, beforeEach, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { svelte } from '@sveltejs/vite-plugin-svelte'
-import { createServer } from 'vite'
-
+import { createFastViteServer as createServer } from './viteTestHelper.mjs'
 let server, store, assistant, ai
 const sent = []
 const item = text => ({
@@ -17,7 +15,7 @@ before(async () => {
     configFile: false, appType: 'custom', logLevel: 'silent',
     server: { middlewareMode: true, hmr: false, ws: false, watch: null },
     optimizeDeps: { noDiscovery: true },
-    plugins: [svelte(), {
+    plugins: [{
       name: 'queue-fixture',
       transform(_, id) {
         if (id.endsWith('/desktop/aiservice.ts')) return `

@@ -72,6 +72,7 @@ func redeemed(t *testing.T, response *httptest.ResponseRecorder) string {
 }
 
 func TestCoreGateRefusesRuntimeCallsWithoutTheCapability(t *testing.T) {
+	t.Parallel()
 	gate, serve, reached := gated(t)
 	gate.ArmWindow()
 	token := redeemed(t, serve(http.MethodPost, CoreBootstrapPath, nil))
@@ -124,6 +125,7 @@ func TestCoreGateRefusesRuntimeCallsWithoutTheCapability(t *testing.T) {
 }
 
 func TestCoreBootstrapIsRedeemedOncePerWindow(t *testing.T) {
+	t.Parallel()
 	gate, serve, reached := gated(t)
 
 	// No native window was created yet, so nothing can be redeemed.
@@ -172,6 +174,7 @@ func TestCoreBootstrapIsRedeemedOncePerWindow(t *testing.T) {
 }
 
 func TestWailsRuntimeScriptsAreNotServed(t *testing.T) {
+	t.Parallel()
 	_, serve, reached := gated(t)
 	for _, target := range []string{"/wails/runtime.js", "/wails/transport.js", "/wails//runtime.js"} {
 		if response := serve(http.MethodGet, target, nil); response.Code != http.StatusNotFound {
@@ -184,6 +187,7 @@ func TestWailsRuntimeScriptsAreNotServed(t *testing.T) {
 }
 
 func TestRequireCore(t *testing.T) {
+	t.Parallel()
 	gate, err := NewCoreGate()
 	if err != nil {
 		t.Fatal(err)
@@ -213,6 +217,7 @@ func TestRequireCore(t *testing.T) {
 // does anything. The services here have no dependencies at all, so a method
 // that skipped the check would panic on a nil pointer instead of refusing.
 func TestEveryServiceMethodRequiresCore(t *testing.T) {
+	t.Parallel()
 	gate, err := NewCoreGate()
 	if err != nil {
 		t.Fatal(err)
@@ -263,6 +268,7 @@ func TestEveryServiceMethodRequiresCore(t *testing.T) {
 }
 
 func TestCoreGateRefusesRPCCallsWithoutTheCapability(t *testing.T) {
+	t.Parallel()
 	gate, serve, reached := gated(t)
 	gate.ArmWindow()
 	token := redeemed(t, serve(http.MethodPost, CoreBootstrapPath, nil))
@@ -303,6 +309,7 @@ func TestCoreGateRefusesRPCCallsWithoutTheCapability(t *testing.T) {
 }
 
 func TestCoreGateVerifyToken(t *testing.T) {
+	t.Parallel()
 	gate, err := NewCoreGate()
 	if err != nil {
 		t.Fatal(err)

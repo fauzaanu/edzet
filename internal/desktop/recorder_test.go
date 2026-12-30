@@ -155,6 +155,7 @@ func (m *mockRecorderShell) emitFromElectron(method string, payload any) {
 }
 
 func TestRecorderServiceRequiresCoreOnEveryMethod(t *testing.T) {
+	t.Parallel()
 	gate, err := NewCoreGate()
 	if err != nil {
 		t.Fatal(err)
@@ -228,6 +229,7 @@ func TestRecorderServiceRequiresCoreOnEveryMethod(t *testing.T) {
 }
 
 func TestRecorderServicePluginGuardAndFlow(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -417,6 +419,7 @@ func TestRecorderServicePluginGuardAndFlow(t *testing.T) {
 }
 
 func TestRecorderServiceElectronShellBridgeIntegration(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -529,6 +532,7 @@ func TestRecorderServiceElectronShellBridgeIntegration(t *testing.T) {
 }
 
 func TestRecorderServiceStartExportUnsupportedFailsBeforeDialog(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dir := t.TempDir()
 	pm := plugins.NewManager(dir, nil)
@@ -553,6 +557,7 @@ func TestRecorderServiceStartExportUnsupportedFailsBeforeDialog(t *testing.T) {
 }
 
 func TestSanitizeRecorderFilename(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		in   string
 		want string
@@ -579,6 +584,7 @@ func TestSanitizeRecorderFilename(t *testing.T) {
 }
 
 func TestRecorderServiceTrayStopDuringConcurrentAgentActivity(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {

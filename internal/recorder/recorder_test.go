@@ -14,6 +14,7 @@ import (
 )
 
 func TestStoreConfinementAndCRUD(t *testing.T) {
+	t.Parallel()
 	store := NewStore(t.TempDir())
 
 	// Path traversal and invalid IDs must be rejected.
@@ -76,6 +77,7 @@ func TestStoreConfinementAndCRUD(t *testing.T) {
 }
 
 func TestEDLValidationCompilationAndEvalCamera(t *testing.T) {
+	t.Parallel()
 	w, h, err := OutputDimensions(Aspect9x16)
 	if err != nil || w != 1080 || h != 1920 {
 		t.Fatalf("OutputDimensions(9:16) = %dx%d, %v", w, h, err)
@@ -159,6 +161,7 @@ func TestEDLValidationCompilationAndEvalCamera(t *testing.T) {
 }
 
 func TestAutoTrimAndCameraHysteresis(t *testing.T) {
+	t.Parallel()
 	meta := TakeMeta{
 		TakeID:          "rec_20261230_010000_auto",
 		DurationMediaMs: 20000,
@@ -222,6 +225,7 @@ func TestAutoTrimAndCameraHysteresis(t *testing.T) {
 func ptrFloat(v float64) *float64 { return &v }
 
 func TestCameraCursorAutoFollowPanAndClickPunchIn(t *testing.T) {
+	t.Parallel()
 	meta := TakeMeta{
 		TakeID:          "rec_20261230_010000_pan",
 		DurationMediaMs: 8000,
@@ -274,6 +278,7 @@ func TestCameraCursorAutoFollowPanAndClickPunchIn(t *testing.T) {
 }
 
 func TestCameraClickPrefersExactXYOverRect(t *testing.T) {
+	t.Parallel()
 	meta := TakeMeta{
 		TakeID:          "rec_20261230_010000_xy",
 		DurationMediaMs: 5000,
@@ -304,6 +309,7 @@ func TestCameraClickPrefersExactXYOverRect(t *testing.T) {
 }
 
 func TestAutoTrimIgnoresCursorMarkersForIdle(t *testing.T) {
+	t.Parallel()
 	meta := TakeMeta{
 		TakeID:          "rec_20261230_010000_idle_cursor",
 		DurationMediaMs: 10000,
@@ -334,6 +340,7 @@ func TestAutoTrimIgnoresCursorMarkersForIdle(t *testing.T) {
 }
 
 func TestMediaServerAuthAndRange(t *testing.T) {
+	t.Parallel()
 	store := NewStore(t.TempDir())
 	takeID := "rec_20261230_010000_srv1"
 	if _, err := store.CreateTake(takeID, TakeMeta{TakeID: takeID, Status: TakeStatusReady}); err != nil {
@@ -489,6 +496,7 @@ func (e *mockEngine) ExportTake(ctx context.Context, req EngineExportRequest, on
 }
 
 func TestManagerLifecycleMarkerRebasingAndExportCancel(t *testing.T) {
+	t.Parallel()
 	eng := &mockEngine{exportBlock: make(chan struct{})}
 	var eventsMu sync.Mutex
 	var events []string
@@ -640,6 +648,7 @@ func (e *stressEngine) ExportTake(context.Context, EngineExportRequest, func(flo
 }
 
 func TestManagerStopRecordingUnderHeavyConcurrentMarkersAndLateError(t *testing.T) {
+	t.Parallel()
 	var capturedCB CaptureCallbacks
 	eng := &stressEngine{}
 	eng.startCapture = func(_ context.Context, cfg CaptureConfig, cb CaptureCallbacks) (CaptureSession, error) {
@@ -761,6 +770,7 @@ func TestManagerStopRecordingUnderHeavyConcurrentMarkersAndLateError(t *testing.
 }
 
 func TestManagerStopErrorAndOnErrorRecovery(t *testing.T) {
+	t.Parallel()
 	// 1. sess.Stop() returns an error (e.g. AVAssetWriter failed): manager must return to idle with warning.
 	eng1 := &stressEngine{
 		startCapture: func(_ context.Context, _ CaptureConfig, _ CaptureCallbacks) (CaptureSession, error) {

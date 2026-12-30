@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict'
 import { after, before, test } from 'node:test'
 import { resolve } from 'node:path'
-import { createServer } from 'vite'
-
+import { createTsLoaderServer as createServer } from './tsLoader.mjs'
 let server, writer, studio, manager, marketplace
 before(async () => {
   server = await createServer({

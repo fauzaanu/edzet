@@ -1,9 +1,7 @@
 import assert from 'node:assert/strict'
 import { after, before, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { svelte } from '@sveltejs/vite-plugin-svelte'
-import { createServer } from 'vite'
-
+import { createFastViteServer as createServer } from './viteTestHelper.mjs'
 let server, marketDraft, marketAssignments, assignMarketField
 before(async () => {
   server = await createServer({
@@ -11,7 +9,7 @@ before(async () => {
     configFile: false, appType: 'custom', logLevel: 'silent',
     cacheDir: fileURLToPath(new URL('../node_modules/.vite-market-fields', import.meta.url)),
     server: { middlewareMode: true, hmr: false, ws: false, watch: null },
-    plugins: [svelte()],
+    plugins: [],
   })
   const module = await server.ssrLoadModule('/src/lib/spreadsheets/MarketFields.svelte')
   marketDraft = module.marketDraft

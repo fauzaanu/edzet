@@ -8,6 +8,7 @@ import (
 )
 
 func TestSlideDesignBundledPluginAndDisableFallback(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	mgr := NewManager(dir, nil)
 
@@ -64,6 +65,7 @@ func TestSlideDesignBundledPluginAndDisableFallback(t *testing.T) {
 }
 
 func TestSlideDesignEnabledForExistingRegistry(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	// Simulate an existing registry that has never seen slide-design.
 	existing := `{"version":1,"plugins":[{"plugin":{"id":"html-design","source":"bundled","enabled":true,"installedAt":"2026-01-01T00:00:00.000Z","updatedAt":"2026-01-01T00:00:00.000Z","revision":1}}]}`
@@ -81,6 +83,7 @@ func TestSlideDesignEnabledForExistingRegistry(t *testing.T) {
 }
 
 func TestPresentationDesignerSkillFrontmatterAndSize(t *testing.T) {
+	t.Parallel()
 	data, err := builtins().read(SlideDesign, "skills/presentation-designer/SKILL.md")
 	if err != nil {
 		t.Fatalf("read SKILL.md: %v", err)
@@ -108,6 +111,7 @@ func TestPresentationDesignerSkillFrontmatterAndSize(t *testing.T) {
 }
 
 func TestDeckDesignsMergeNamespacesAndNoShadowing(t *testing.T) {
+	t.Parallel()
 	appDir := t.TempDir()
 	vaultDir := t.TempDir()
 	mgr := NewManager(appDir, nil)
@@ -167,6 +171,7 @@ func TestDeckDesignsMergeNamespacesAndNoShadowing(t *testing.T) {
 }
 
 func TestDeckDesignSecurityValidation(t *testing.T) {
+	t.Parallel()
 	mgr := NewManager(t.TempDir(), nil)
 
 	cases := []struct {

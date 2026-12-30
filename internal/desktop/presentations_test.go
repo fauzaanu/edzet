@@ -14,6 +14,7 @@ import (
 )
 
 func TestPresentationMarkupBounds(t *testing.T) {
+	t.Parallel()
 	service := NewPresentationService(NewTestCoreGate(), nil, nil, nil)
 	for name, markup := range map[string]string{
 		"empty":     "",
@@ -39,6 +40,7 @@ func isValidation(err error) bool {
 }
 
 func TestPresentationServiceDesignBindings(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	db, err := store.Open(ctx, t.TempDir())
 	if err != nil {
@@ -81,6 +83,7 @@ func TestPresentationServiceDesignBindings(t *testing.T) {
 }
 
 func TestPresentationServicePrintSlidesPrinterDelegation(t *testing.T) {
+	t.Parallel()
 	gate, err := NewCoreGate()
 	if err != nil {
 		t.Fatal(err)

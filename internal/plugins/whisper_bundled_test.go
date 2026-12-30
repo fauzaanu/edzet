@@ -15,6 +15,7 @@ import (
 // models are downloaded on demand into the plugin's own global api.data with
 // pinned SHA-256 verification and never embedded in the binary.
 func TestWhisperVoiceIsBundledEnabledAndShipsNoModel(t *testing.T) {
+	t.Parallel()
 	const id = "whisper-voice"
 	if !enabledByDefault[id] {
 		t.Fatal("whisper-voice must start enabled by default")

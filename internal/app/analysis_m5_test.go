@@ -21,6 +21,7 @@ import (
 )
 
 func TestM5VaultRecipePersistenceReopenAndSourceChanged(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	w, st, folder := openTestWorkspace(t)
 
@@ -188,6 +189,7 @@ func TestM5VaultRecipePersistenceReopenAndSourceChanged(t *testing.T) {
 }
 
 func TestM5MCPLoopbackAndLiveFollow(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	w, _, folder := openTestWorkspace(t)
 	exports := app.NewExports(w, folder.Path)

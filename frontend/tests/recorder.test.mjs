@@ -2,9 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { after, before, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { svelte } from '@sveltejs/vite-plugin-svelte'
-import { createServer } from 'vite'
-
+import { createFastViteServer as createServer } from './viteTestHelper.mjs'
 const read = path => readFileSync(new URL(path, import.meta.url), 'utf8')
 
 let server
@@ -22,7 +20,7 @@ before(async () => {
     logLevel: 'silent',
     server: { middlewareMode: true, hmr: false, ws: false, watch: null },
     define: { __EDZET_VERSION__: '"0.6.1-test"' },
-    plugins: [svelte()],
+    plugins: [],
     optimizeDeps: { noDiscovery: true },
   })
   ;({ render } = await server.ssrLoadModule('svelte/server'))
@@ -146,7 +144,7 @@ test('recorderStore requestPermissions, openPermissionsSettings, and sidebar/stu
   }
 })
 
-test('recorderStore stopRecording does not hang when IngestMarkers is stalled under agent activity', async () => {
+test('recorderStore stopRecording does not hang when IngestMarkers is stalled under agent activity', async t => {
   const { startTelemetry } = await server.ssrLoadModule('/src/lib/recorder/telemetry.ts')
   let stopCalls = 0
   let ingestCalls = 0
@@ -258,6 +256,11 @@ test('recorderStore stopRecording does not hang when IngestMarkers is stalled un
     assert.equal(recorderStore.activeTake?.meta.takeId, 'rec_hang_test')
 
     // Verify finalizing UI card and recovery poll when a WebSocket idle event is dropped.
+    t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'] })
+    const flushTimers = async ms => {
+      t.mock.timers.tick(ms)
+      for (let i = 0; i < 8; i++) await Promise.resolve()
+    }
     currentState = { state: 'idle', elapsedMs: 0, desktopAudio: false, microphone: false }
     for (const cb of stateListeners) {
       cb({ state: 'finalizing', takeId: 'rec_hang_test', elapsedMs: 4000, desktopAudio: true, microphone: false })
@@ -267,7 +270,7 @@ test('recorderStore stopRecording does not hang when IngestMarkers is stalled un
     assert.match(finalizingSidebar, /Saving recording…/)
 
     // Wait for finalizing fallback poll to reconcile back to idle.
-    await new Promise(resolve => setTimeout(resolve, 1750))
+    await flushTimers(1750)
     assert.equal(recorderStore.state.state, 'idle')
 
     // Verify startTelemetry coalesces pending markers instead of chaining concurrent requests.
@@ -284,11 +287,11 @@ test('recorderStore stopRecording does not hang when IngestMarkers is stalled un
       },
     )
     recordViewSwitch('first')
-    await new Promise(resolve => setTimeout(resolve, 550))
+    await flushTimers(550)
     assert.equal(batchCount, 1)
     recordViewSwitch('second')
     recordViewSwitch('third')
-    await new Promise(resolve => setTimeout(resolve, 600))
+    await flushTimers(600)
     assert.equal(batchCount, 1, 'telemetry must coalesce pending markers while a batch is in flight')
     const stopPromise = stopTel()
     resolveFirstBatch?.()
@@ -297,6 +300,7 @@ test('recorderStore stopRecording does not hang when IngestMarkers is stalled un
     assert.ok(ingestCalls >= 1)
     releaseIngest?.()
   } finally {
+    t.mock.timers.reset()
     recorderStore.dispose()
     if (prevWindow === undefined) delete globalThis.window
     else globalThis.window = prevWindow

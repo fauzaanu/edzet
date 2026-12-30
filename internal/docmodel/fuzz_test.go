@@ -66,6 +66,7 @@ func digest(s string) string {
 // TestFuzzCorpus stores canonical hashes of generated documents for the
 // TypeScript parity test, and checks Go never panics on them.
 func TestFuzzCorpus(t *testing.T) {
+	t.Parallel()
 	var corpus []fuzzCase
 	for seed := uint32(1); seed <= 160; seed++ {
 		body := fuzzDoc(seed)

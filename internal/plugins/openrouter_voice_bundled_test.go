@@ -14,6 +14,7 @@ import (
 // by default and ships small JS/JSON/CSS files only, with its own isolated OS
 // Keychain secret and global-only HTTPS base URL.
 func TestOpenRouterVoiceIsBundledEnabledAndClean(t *testing.T) {
+	t.Parallel()
 	const id = "openrouter-voice"
 	if !enabledByDefault[id] {
 		t.Fatal("openrouter-voice must start enabled by default")

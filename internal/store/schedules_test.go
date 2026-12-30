@@ -9,6 +9,7 @@ import (
 )
 
 func TestSchedulesUpgradeAndRestart(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	dir := t.TempDir()
 	s := openTestStore(t, dir)
@@ -63,6 +64,7 @@ func TestSchedulesUpgradeAndRestart(t *testing.T) {
 }
 
 func TestScheduleDocumentMigrationPreservesPendingFile(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	dir := t.TempDir()
 	s := openTestStore(t, dir)
@@ -91,6 +93,7 @@ func TestScheduleDocumentMigrationPreservesPendingFile(t *testing.T) {
 }
 
 func TestSchedulesV2MigrationAndMultiScheduleCRUD(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	dir := t.TempDir()
 	s := openTestStore(t, dir)
@@ -171,6 +174,7 @@ func TestSchedulesV2MigrationAndMultiScheduleCRUD(t *testing.T) {
 }
 
 func TestClaimDueScheduleConditionalAndMultiScheduleExistingThread(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	s := openTestStore(t, t.TempDir())
 	project, err := s.CreateProject(ctx, model.Project{Name: "Workspace"})
@@ -241,6 +245,7 @@ func TestClaimDueScheduleConditionalAndMultiScheduleExistingThread(t *testing.T)
 }
 
 func TestSchemaV19UpgradeMissingColumnsAndUserMessageResetsScheduleDepth(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	dir := t.TempDir()
 	s := openTestStore(t, dir)

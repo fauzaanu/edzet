@@ -30,6 +30,7 @@ func byText(text string) func(*Block) bool {
 }
 
 func TestEditBlocks(t *testing.T) {
+	t.Parallel()
 	body := "# Title\n\nFirst paragraph.\n\n{align=center}\nSecond paragraph.\n\n- item one\n- item two\n\n> quoted text\n"
 	first := refOf(t, body, byText("First"))
 	second := refOf(t, body, byText("Second"))
@@ -68,6 +69,7 @@ func TestEditBlocks(t *testing.T) {
 }
 
 func TestEditBlocksRejects(t *testing.T) {
+	t.Parallel()
 	body := "First.\n\nSecond.\n\n- a\n- b\n"
 	first := refOf(t, body, byText("First"))
 	item := refOf(t, body, func(b *Block) bool { return b.Kind == KindListItem })
@@ -101,6 +103,7 @@ func TestEditBlocksRejects(t *testing.T) {
 }
 
 func TestRefsAreStable(t *testing.T) {
+	t.Parallel()
 	a := Parse("One.\n\nTwo.\n", d2, Options{})
 	b := Parse("One.\n\nTwo changed.\n", d2, Options{})
 	if a.Blocks[0].Ref != b.Blocks[0].Ref || a.Blocks[1].Ref == b.Blocks[1].Ref {
@@ -112,6 +115,7 @@ func TestRefsAreStable(t *testing.T) {
 }
 
 func TestPatchLayout(t *testing.T) {
+	t.Parallel()
 	current := json.RawMessage(`{"dialect":2,"page":{"size":"A4"},"x-custom":{"keep":true},"styles":{"Lead":{"size":"13pt"}}}`)
 	out, err := PatchLayout(current, json.RawMessage(`{"page":{"orientation":"landscape"},"styles":{"Lead":null,"Body":{"align":"justify"}}}`))
 	if err != nil {
@@ -134,6 +138,7 @@ func TestPatchLayout(t *testing.T) {
 }
 
 func TestUpgradeKeepsText(t *testing.T) {
+	t.Parallel()
 	sources := []string{
 		"Cost $5 and $x$ here {page} [^1] and {a=b}\n",
 		"    code\n    more\n\ntext\n",
@@ -154,6 +159,7 @@ func TestUpgradeKeepsText(t *testing.T) {
 }
 
 func TestReport(t *testing.T) {
+	t.Parallel()
 	body := "# One\n\n{size=14pt color=red}\nA\n\n{size=14pt color=red}\nB\n\n{size=14pt color=red}\nC\n\n## Two\n\n[x]{font=\"Missing Font\"}\n"
 	doc := Parse(body, d2, Options{})
 	r := Report(doc, ResolveBase{}, map[string]FontCoverage{"Source Serif 4": {Latin: true}, "Faruma": {Thaana: true}})
@@ -169,6 +175,7 @@ func TestReport(t *testing.T) {
 }
 
 func TestSyntaxReference(t *testing.T) {
+	t.Parallel()
 	for _, topic := range append(SyntaxTopics(), "") {
 		text, err := SyntaxReference(topic)
 		if err != nil || len(text) < 200 {
@@ -181,6 +188,7 @@ func TestSyntaxReference(t *testing.T) {
 }
 
 func TestPresets(t *testing.T) {
+	t.Parallel()
 	for _, name := range Presets() {
 		raw, _, ok := Preset(name)
 		if !ok || Dialect(raw) != 2 {
@@ -199,6 +207,7 @@ func mustAny(raw json.RawMessage) any {
 }
 
 func TestMath(t *testing.T) {
+	t.Parallel()
 	out, err := RenderMath(`\frac{1}{2}`, false)
 	if err != nil || !strings.Contains(out, "<math") || !strings.Contains(out, "<mfrac>") {
 		t.Fatalf("%v %s", err, out)
@@ -213,6 +222,7 @@ func TestMath(t *testing.T) {
 
 // The Go engine runs the same Temml build the frontend bundles.
 func TestTemmlMatchesFrontend(t *testing.T) {
+	t.Parallel()
 	vendored, _ := assets.ReadFile("assets/temml.min.js")
 	frontend, err := os.ReadFile("../../frontend/node_modules/temml/dist/temml.min.js")
 	if err != nil {

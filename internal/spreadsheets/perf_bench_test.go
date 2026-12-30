@@ -20,6 +20,7 @@ func refRound15(n float64) float64 {
 }
 
 func TestRound15Parity(t *testing.T) {
+	t.Parallel()
 	cases := []float64{
 		0, -0.0, 1, -1, 42, -999999999999999, 999999999999999,
 		0.1 + 0.2, 0.1 * 3, 1.005 * 100, 2.675 * 100, 1.0 / 3, 1.0 / 7, -1.0 / 7,
@@ -53,6 +54,7 @@ func TestRound15Parity(t *testing.T) {
 }
 
 func TestLookupExactAndApproximateEdgeCases(t *testing.T) {
+	t.Parallel()
 	wb := NewWorkbook("Sheet1", false)
 	c := wb.Sheets[0].Cells
 	// Header + sorted numbers with duplicates and empty gaps
@@ -118,6 +120,7 @@ func TestLookupExactAndApproximateEdgeCases(t *testing.T) {
 }
 
 func TestStoredValidatedParity(t *testing.T) {
+	t.Parallel()
 	wb1 := sampleWorkbook()
 	wb1.Sheets[0].Cells["$d$4"] = "normalized"
 	wb1.Sheets[0].Cells["e5"] = ""

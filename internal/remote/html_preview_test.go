@@ -10,6 +10,7 @@ import (
 )
 
 func TestHTMLPreview(t *testing.T) {
+	t.Parallel()
 	w := workspace(t)
 	f := openFolder(t, w)
 	d := create(t, w, f.Workspace.ID, model.DocumentNote, "# Hello")

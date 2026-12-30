@@ -17,6 +17,7 @@ import (
 )
 
 func TestHarnessFullAccess(t *testing.T) {
+	t.Parallel()
 	access := Access{URL: "http://127.0.0.1:12345/mcp", Token: NewToken()}
 	args := strings.Join(codexServerArgs(access), " ")
 	for _, want := range []string{"app-server --listen stdio://",
@@ -78,6 +79,7 @@ func TestHarnessFullAccess(t *testing.T) {
 }
 
 func TestPromptContextAndNestedRedaction(t *testing.T) {
+	t.Parallel()
 	token := NewToken()
 	redact := TextRedactor(token)
 	args := RedactArguments(json.RawMessage(`{"nested":[{"private_key":"secret1","api-key":"secret2","text":"Bearer secret3","body":"`+token+`"}],"kept":"ދިވެހި"}`), redact)
@@ -153,6 +155,7 @@ func TestRunnerSerializesAndCancelsProviderSession(t *testing.T) {
 }
 
 func TestMinimalSystemPromptsAndToggleableSkills(t *testing.T) {
+	t.Parallel()
 	scope := Scope{ProjectID: "project-1", DocumentID: "doc-1"}
 
 	// Keep the base budget independent of the shared browser instructions.
@@ -249,6 +252,7 @@ func TestMinimalSystemPromptsAndToggleableSkills(t *testing.T) {
 }
 
 func TestTranslationPromptCarriesTheChosenRegister(t *testing.T) {
+	t.Parallel()
 	plain := InlinePrompt(WritingContext{}, "translate", "English", "", "ރަށް")
 	if strings.Contains(plain, "Style:") || !strings.HasSuffix(plain, "Source text:\nރަށް") {
 		t.Fatalf("plain translation prompt changed:\n%s", plain)
@@ -261,6 +265,7 @@ func TestTranslationPromptCarriesTheChosenRegister(t *testing.T) {
 }
 
 func TestChatPromptIncludesBrowserWorkspaceContext(t *testing.T) {
+	t.Parallel()
 	scope := Scope{ProjectID: "project-1", DocumentID: "browser-1"}
 	bare := ChatPrompt(WritingContext{Kind: model.DocumentBrowser}, scope, "Summarize")
 	if !strings.Contains(bare, "browser research workspace") || !strings.Contains(bare, "edzet_get_document") {
@@ -369,6 +374,7 @@ func TestRunnerResumesProjectChatAcrossFiles(t *testing.T) {
 }
 
 func TestStreamBufCompactSplitBearerAndInlineSecret(t *testing.T) {
+	t.Parallel()
 	redactor := TextRedactor("tok-secret-123")
 
 	// Split Bearer token across a compaction boundary (no newline yet).
@@ -412,6 +418,7 @@ func (d blockingEmitDriver) Run(ctx context.Context, req Request, emit func(Even
 }
 
 func TestRunnerConcurrentEmitDoesNotSerializeAcrossRuns(t *testing.T) {
+	t.Parallel()
 	publishBlocked := make(chan struct{})
 	releasePublish := make(chan struct{})
 	var blockOnce sync.Once

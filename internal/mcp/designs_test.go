@@ -19,6 +19,7 @@ import (
 )
 
 func TestDesignToolsFollowOnlyCoordinates(t *testing.T) {
+	t.Parallel()
 	loop, _, _, _, _ := hybridLoopback(t)
 	var events []ai.Event
 	loop.SetFollow(func(e ai.Event) { events = append(events, e) })
@@ -111,6 +112,7 @@ func TestDirectDesignBridge(t *testing.T) {
 }
 
 func TestDesignCatalogAndInspectMedia(t *testing.T) {
+	t.Parallel()
 	loop, w, _, _, _ := hybridLoopback(t)
 	read, revoke := loop.Grant(t.Context(), true, nil, nil)
 	defer revoke()
@@ -158,6 +160,7 @@ func TestDesignCatalogAndInspectMedia(t *testing.T) {
 }
 
 func TestMaskToolsFollowAndRefine(t *testing.T) {
+	t.Parallel()
 	loop, w, _, _, _ := hybridLoopback(t)
 	var events []ai.Event
 	loop.SetFollow(func(e ai.Event) { events = append(events, e) })
@@ -224,6 +227,7 @@ func TestMaskToolsFollowAndRefine(t *testing.T) {
 }
 
 func TestMediaGrantStaysInItsProject(t *testing.T) {
+	t.Parallel()
 	loop, w, _, _, _ := hybridLoopback(t)
 	ctx := t.Context()
 	original, err := w.OpenFolder(ctx, t.TempDir())

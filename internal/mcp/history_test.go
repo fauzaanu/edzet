@@ -14,6 +14,7 @@ import (
 )
 
 func TestMCPActorAttributionAIAndExternal(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	dir := t.TempDir()
 	db, err := store.Open(ctx, dir)

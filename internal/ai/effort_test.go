@@ -8,6 +8,7 @@ import (
 )
 
 func TestEffortValidation(t *testing.T) {
+	t.Parallel()
 	for _, effort := range []string{"", "minimal", "low", "medium", "high", "xhigh", "max"} {
 		if !ValidEffort(effort) {
 			t.Errorf("effort %q rejected", effort)
@@ -30,6 +31,7 @@ func TestEffortValidation(t *testing.T) {
 }
 
 func TestAntigravityEffortSelection(t *testing.T) {
+	t.Parallel()
 	var session acpSession
 	raw := `{"sessionId":"s1","configOptions":[{"id":"thought_level","category":"thought_level","type":"select",
 		"options":[{"value":"low","name":"Low"},{"value":"high","name":"High"},{"value":"xhigh","name":"Extra"}]}]}`
@@ -45,6 +47,7 @@ func TestAntigravityEffortSelection(t *testing.T) {
 }
 
 func TestClaudeEffortFlag(t *testing.T) {
+	t.Parallel()
 	if claudeEffort("") != nil {
 		t.Fatal("default effort passed a flag")
 	}
@@ -57,6 +60,7 @@ func TestClaudeEffortFlag(t *testing.T) {
 }
 
 func TestParseClaudeEfforts(t *testing.T) {
+	t.Parallel()
 	help := []byte("  --effort <level>                      Effort level for the current session\n                                        (low, medium, high, xhigh, max)\n")
 	if got := parseClaudeEfforts(help); !slices.Equal(got, []string{"low", "medium", "high", "xhigh", "max"}) {
 		t.Fatalf("efforts = %v", got)

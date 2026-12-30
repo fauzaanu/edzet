@@ -18,6 +18,7 @@ import (
 )
 
 func TestGeoMapIslandsOfflineMultiZoom(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	wb := NewWorkbook("Islands", true)
 	s := wb.Sheets[0]
@@ -186,6 +187,7 @@ func TestGeoMapIslandsOfflineMultiZoom(t *testing.T) {
 }
 
 func TestMarkerMapClusteringAndInvalidCoords(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	wb := NewWorkbook("Markers", false)
 	s := wb.Sheets[0]
@@ -291,6 +293,7 @@ func TestMarkerMapClusteringAndInvalidCoords(t *testing.T) {
 }
 
 func TestArcMapAntimeridianSplitAndSelfLink(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	wb := NewWorkbook("Arcs", false)
 	s := wb.Sheets[0]
@@ -449,6 +452,7 @@ func makeSyntheticLargeGeoJSON(ringPositions, extraFeatures int) []byte {
 }
 
 func TestMapBytePagedSceneAndExactReassembly(t *testing.T) {
+	t.Parallel()
 	// 10,000-position ring + 1,500 features -> guaranteed multi-page stream with chunked mega polygon!
 	geo := makeSyntheticLargeGeoJSON(10000, 1500)
 	sum := sha256.Sum256(geo)
@@ -562,6 +566,7 @@ func TestMapBytePagedSceneAndExactReassembly(t *testing.T) {
 }
 
 func TestMapCameraRoundTripAndXLSXOmission(t *testing.T) {
+	t.Parallel()
 	wb := NewWorkbook("Cam", false)
 	s := wb.Sheets[0]
 	s.Cells = map[string]string{
@@ -649,6 +654,7 @@ func TestMapCameraRoundTripAndXLSXOmission(t *testing.T) {
 }
 
 func TestMapValidationErrors(t *testing.T) {
+	t.Parallel()
 	base := Chart{
 		Schema: ChartSchema,
 		ID:     "m",

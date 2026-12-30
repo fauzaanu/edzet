@@ -145,6 +145,7 @@ func TestAppearanceToolsDesktop(t *testing.T) {
 }
 
 func TestAppearanceBridgeLifecycle(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	var bridge *AppearanceBridge
@@ -174,6 +175,7 @@ func TestAppearanceBridgeLifecycle(t *testing.T) {
 }
 
 func TestAppearanceScreenshotRejectsInvalidResult(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct{ response, failure string }{
 		{`{"data":"iVBORw0KGgo=","mimeType":"image/png"}`, "Capture failed"},
 		{`{"data":"ZXpldA==","mimeType":"image/png"}`, ""},

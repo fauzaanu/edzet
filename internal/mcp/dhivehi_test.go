@@ -13,6 +13,7 @@ import (
 )
 
 func TestDhivehiMCPTools(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dir := t.TempDir()
 	db, err := store.Open(ctx, dir)

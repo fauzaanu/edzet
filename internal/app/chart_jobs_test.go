@@ -19,6 +19,7 @@ func jobFixture(t *testing.T) (*ChartJobs, ChartJobRequest) {
 }
 
 func TestChartJobSessionAndDirtyDeltas(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	jobs, req := jobFixture(t)
 	a := must[ChartJobInfo](t)(jobs.Open(ctx, req))
@@ -82,6 +83,7 @@ func TestChartJobSessionAndDirtyDeltas(t *testing.T) {
 }
 
 func TestChartJobBoundsReleaseAndCancellation(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	jobs, req := jobFixture(t)
 	cancelCtx, cancel := context.WithCancel(ctx)
@@ -141,6 +143,7 @@ func TestChartJobBoundsReleaseAndCancellation(t *testing.T) {
 }
 
 func TestChartJobCacheAdmission(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	jobs, req := jobFixture(t)
 	req.Spec.Range = "D1:D100000"

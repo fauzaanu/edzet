@@ -34,6 +34,7 @@ func testMarket(t *testing.T, serve http.HandlerFunc) *Marketplace {
 }
 
 func TestRegistryManagement(t *testing.T) {
+	t.Parallel()
 	m := NewMarketplace(NewManager(t.TempDir(), nil, nil))
 	list, err := m.ListSkillRegistries()
 	if err != nil || len(list) < 7 || list[0].ID != "edzet-work-essentials" || list[0].Kind != "curated" || list[1].ID != "skills-sh" || list[1].Kind != "directory" {
@@ -77,6 +78,7 @@ func TestRegistryManagement(t *testing.T) {
 }
 
 func TestMarketDiscoveryCachePreviewAndInstall(t *testing.T) {
+	t.Parallel()
 	var calls, version atomic.Int32
 	var offline, broken atomic.Bool
 	const ref = "main"
@@ -181,6 +183,7 @@ func TestMarketDiscoveryCachePreviewAndInstall(t *testing.T) {
 }
 
 func TestMarketRejectsUnsafeEntriesAndDownloads(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, rel, mode string
 		size            int64
@@ -236,6 +239,7 @@ func TestMarketRejectsUnsafeEntriesAndDownloads(t *testing.T) {
 }
 
 func TestRemoteCompanionLimits(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		count int
 		size  int64
@@ -256,6 +260,7 @@ func TestRemoteCompanionLimits(t *testing.T) {
 }
 
 func TestWorkEssentialsOffline(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	m := testMarket(t, func(w http.ResponseWriter, _ *http.Request) {
 		t.Error("offline skills requested the network")
@@ -304,6 +309,7 @@ func TestWorkEssentialsOffline(t *testing.T) {
 }
 
 func TestDirectorySearchPreviewInstall(t *testing.T) {
+	t.Parallel()
 	const doc = "plugins/research/skills/field-guide/SKILL.md"
 	const file = "plugins/research/skills/field-guide/references/info.md"
 	const query = "writing & research"
@@ -388,6 +394,7 @@ func TestDirectorySearchPreviewInstall(t *testing.T) {
 }
 
 func TestDirectoryInvalidResponsesAndAmbiguity(t *testing.T) {
+	t.Parallel()
 	m := testMarket(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/search":
@@ -409,6 +416,7 @@ func TestDirectoryInvalidResponsesAndAmbiguity(t *testing.T) {
 }
 
 func TestMarketplacePreservesStructuredMetadata(t *testing.T) {
+	t.Parallel()
 	raw := strings.Replace(testRaw, "  author: Local", "  author: Local\n  related_skills: [reading, writing]\n  review:\n    status: active", 1)
 	m := testMarket(t, func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/repos/") {
@@ -427,6 +435,7 @@ func TestMarketplacePreservesStructuredMetadata(t *testing.T) {
 }
 
 func TestMultilingualSkillDescriptionLimit(t *testing.T) {
+	t.Parallel()
 	description := strings.Repeat("ދި", 512)
 	raw, err := renderSkillDocument("research", description, "", "", nil, nil, "Read the sources.")
 	if err != nil {
@@ -441,6 +450,7 @@ func TestMultilingualSkillDescriptionLimit(t *testing.T) {
 }
 
 func TestDirectoryFolderAndRootFallbacks(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		locator, doc string
 		mismatch     bool

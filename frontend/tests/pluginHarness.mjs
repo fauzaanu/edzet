@@ -1,10 +1,8 @@
 // A headless stand-in for the webview and the desktop backend, shared by the
 // plugin tests. The real runtime, stores and generated bindings load through
 // Vite's SSR loader. Nothing listens on a port and no window opens.
-import { readdirSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { svelte } from '@sveltejs/vite-plugin-svelte'
-import { createServer } from 'vite'
+import { createFastViteServer } from './viteTestHelper.mjs'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
 
@@ -175,26 +173,35 @@ export async function startHarness(name, { storage = {} } = {}) {
       const path = checkPath(rest.join('/'))
       const target = files(scope, id)
       const upload = parsed.searchParams.get('upload')
-      const body = init.body === undefined ? new Uint8Array(0)
-        : new Uint8Array(await new Response(init.body).arrayBuffer())
+      const body = init.body === undefined
+        ? new Uint8Array(0)
+        : init.body instanceof Uint8Array
+          ? init.body
+          : ArrayBuffer.isView(init.body)
+            ? new Uint8Array(init.body.buffer, init.body.byteOffset, init.body.byteLength)
+            : init.body instanceof ArrayBuffer
+              ? new Uint8Array(init.body)
+              : new Uint8Array(await new Response(init.body).arrayBuffer())
       request.bytes = body.length
       if (upload && upload !== 'start') {
         const pending = backend.uploads.get(upload)
         if (!pending || pending.id !== id) throw Object.assign(new Error('the upload does not exist or has ended'), { status: 404, code: 'not_found' })
         if (request.method === 'PUT') {
-          if (Number(parsed.searchParams.get('offset')) !== pending.bytes.length) {
+          if (Number(parsed.searchParams.get('offset')) !== pending.length) {
             throw Object.assign(new Error('the upload chunk is out of order'), { status: 409, code: 'conflict' })
           }
-          pending.bytes = Buffer.concat([pending.bytes, body])
-          return reply({ received: pending.bytes.length })
+          pending.chunks.push(Buffer.from(body.buffer, body.byteOffset, body.byteLength))
+          pending.length += body.length
+          return reply({ received: pending.length })
         }
         backend.uploads.delete(upload)
         if (request.method === 'DELETE') return reply({ ok: true })
-        return reply({ entry: saveData(pending.scope, id, pending.path, new Uint8Array(pending.bytes)), sha256: '' })
+        const merged = pending.chunks.length === 1 ? new Uint8Array(pending.chunks[0]) : new Uint8Array(Buffer.concat(pending.chunks, pending.length))
+        return reply({ entry: saveData(pending.scope, id, pending.path, merged), sha256: '' })
       }
       if (request.method === 'POST') {
         const uploadId = 'upload-' + (backend.uploads.size + 1) + '-' + id
-        backend.uploads.set(uploadId, { id, scope, path, bytes: Buffer.alloc(0) })
+        backend.uploads.set(uploadId, { id, scope, path, chunks: [], length: 0 })
         return reply({ uploadId })
       }
       if (request.method === 'PUT') return reply({ entry: saveData(scope, id, path, body), sha256: '' })
@@ -296,10 +303,11 @@ export async function startHarness(name, { storage = {} } = {}) {
     export const isDesktopRuntime = () => false
   `
   const sources = {}
-  const server = await createServer({ root, configFile: false, logLevel: 'silent', appType: 'custom',
-    cacheDir: root + 'node_modules/.vite-' + name,
-    server: { middlewareMode: true, hmr: false, ws: false, watch: null }, optimizeDeps: { noDiscovery: true },
-    plugins: [{ name: 'edzet-test-plugins', enforce: 'pre',
+  const server = await createFastViteServer({
+    root,
+    plugins: [{
+      name: 'edzet-test-plugins',
+      enforce: 'pre',
       resolveId(id) {
         if (/(?:^|\/)core\/runtime(?:\.[jt]s)?$/.test(id)) return '\0edzet-runtime'
         if (id.startsWith('/edzet-plugins/')) return '\0' + id
@@ -309,7 +317,9 @@ export async function startHarness(name, { storage = {} } = {}) {
         if (!id.startsWith('\0/edzet-plugins/')) return
         const [, plugin, file] = /^\0\/edzet-plugins\/([^/]+)\/([^?]+)/.exec(id)
         return sources[plugin]?.[file]
-      } }, svelte()] })
+      },
+    }],
+  })
   const keepAlive = setInterval(() => {}, 60_000)
   const closeServer = server.close.bind(server)
   server.close = async () => { clearInterval(keepAlive); return closeServer() }

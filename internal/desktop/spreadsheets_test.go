@@ -18,6 +18,7 @@ import (
 )
 
 func TestChartBindingsShareWorkspace(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	db, err := store.Open(ctx, t.TempDir())
 	if err != nil {
@@ -155,6 +156,7 @@ func TestChartBindingsShareWorkspace(t *testing.T) {
 }
 
 func TestScriptTrustAndEvaluateWorkbookScriptsFlow(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	db, err := store.Open(ctx, t.TempDir())
 	if err != nil {
@@ -249,6 +251,7 @@ func TestScriptTrustAndEvaluateWorkbookScriptsFlow(t *testing.T) {
 }
 
 func TestInstallCustomScriptLibrary(t *testing.T) {
+	t.Parallel()
 	f := newHost(t)
 	gate, err := NewCoreGate()
 	if err != nil {

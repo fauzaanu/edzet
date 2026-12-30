@@ -3,6 +3,7 @@ package vault
 import "testing"
 
 func TestDetectLanguage(t *testing.T) {
+	t.Parallel()
 	for _, test := range []struct {
 		name, title, body, lang, dir string
 	}{

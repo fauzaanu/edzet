@@ -9,6 +9,7 @@ import (
 // A workspace from schema 9 is rebuilt to accept presentation documents
 // without losing documents, their history or the search index.
 func TestDocumentKindsMigration(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	ctx := t.Context()
 	s := openTestStore(t, dir)

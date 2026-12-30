@@ -2,9 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { after, before, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { svelte } from '@sveltejs/vite-plugin-svelte'
-import { createServer } from 'vite'
-
+import { createFastViteServer as createServer } from './viteTestHelper.mjs'
 const rootDir = fileURLToPath(new URL('..', import.meta.url))
 const readSource = rel => readFileSync(new URL(`../src/lib/spreadsheets/${rel}`, import.meta.url), 'utf8')
 
@@ -19,7 +17,6 @@ before(async () => {
     cacheDir: fileURLToPath(new URL('../node_modules/.vite-gui-audit-lane4', import.meta.url)),
     server: { middlewareMode: true, hmr: false, ws: false, watch: null },
     plugins: [
-      svelte(),
       {
         name: 'stub-edzet-runtime',
         enforce: 'pre',

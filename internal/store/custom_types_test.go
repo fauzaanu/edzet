@@ -10,6 +10,7 @@ import (
 )
 
 func TestUpgradeV1DocumentsAndDependents(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "workspace.sqlite")
 	db, err := sql.Open("sqlite", path)
@@ -81,6 +82,7 @@ func TestUpgradeV1DocumentsAndDependents(t *testing.T) {
 }
 
 func TestCustomTypeSnapshotAndKindChanges(t *testing.T) {
+	t.Parallel()
 	s := openTestStore(t, t.TempDir())
 	ctx := t.Context()
 	project, err := s.CreateProject(ctx, model.Project{Name: "Project"})

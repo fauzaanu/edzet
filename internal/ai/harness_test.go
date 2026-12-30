@@ -28,6 +28,7 @@ func (s *stubHarness) Run(_ context.Context, req Request, emit func(Event)) erro
 }
 
 func TestHarnessRegistryAndRunnerDispatch(t *testing.T) {
+	t.Parallel()
 	events := make(chan Event, 16)
 	runner := NewRunner(t.TempDir(), nil, func(e Event) { events <- e }, nil)
 	defer runner.Close()
@@ -97,6 +98,7 @@ func TestHarnessRegistryAndRunnerDispatch(t *testing.T) {
 }
 
 func TestInlinePromptWithOptions(t *testing.T) {
+	t.Parallel()
 	ctx := WritingContext{
 		Skills: []SkillSummary{{Name: "dhivehi-thaana", Description: "Thaana orthography"}},
 	}

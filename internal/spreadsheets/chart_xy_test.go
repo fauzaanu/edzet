@@ -6,6 +6,7 @@ import (
 )
 
 func TestXYBindingsAndArea(t *testing.T) {
+	t.Parallel()
 	wb := NewWorkbook("Data", true)
 	s := wb.Sheets[0]
 	s.Cells = map[string]string{
@@ -58,6 +59,7 @@ func TestXYBindingsAndArea(t *testing.T) {
 }
 
 func TestXYMissingRolesHaveExactReferences(t *testing.T) {
+	t.Parallel()
 	wb := NewWorkbook("Data", false)
 	sheet := wb.Sheets[0]
 	sheet.Cells = map[string]string{"B1": "2", "C1": "3", "A2": "4", "B2": "5", "A3": "1", "B3": "2", "C3": "0"}

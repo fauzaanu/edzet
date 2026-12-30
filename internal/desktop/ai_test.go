@@ -25,6 +25,7 @@ func (c *countingHarness) Run(context.Context, ai.Request, func(ai.Event)) error
 }
 
 func TestAIServiceRefreshModelsAndGate(t *testing.T) {
+	t.Parallel()
 	runner := ai.NewRunner(t.TempDir(), nil, nil, nil)
 	t.Cleanup(runner.Close)
 	driver := &countingHarness{id: "counter"}

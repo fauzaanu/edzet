@@ -9,6 +9,7 @@ import (
 // Skills in a vault's earlier folder and in the user's data directory stay
 // available; the current vault folder wins on a name clash.
 func TestEarlierSkillFolders(t *testing.T) {
+	t.Parallel()
 	data, vault := t.TempDir(), t.TempDir()
 	write := func(root, name, description string) {
 		t.Helper()

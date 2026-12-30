@@ -4,9 +4,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { after, before, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { svelte } from '@sveltejs/vite-plugin-svelte'
-import { createServer } from 'vite'
-
+import { createFastViteServer as createServer } from './viteTestHelper.mjs'
 const read = path => readFileSync(new URL(path, import.meta.url), 'utf8')
 
 let server
@@ -20,7 +18,7 @@ before(async () => {
     logLevel: 'silent',
     server: { middlewareMode: true, hmr: false, ws: false, watch: null },
     define: { __EDZET_VERSION__: '"0.3.2-test"' },
-    plugins: [svelte()],
+    plugins: [],
     optimizeDeps: { noDiscovery: true },
   })
 })
@@ -239,7 +237,6 @@ test('D1 #7: settings.save coalesces concurrent patches and setUIFont does not d
     logLevel: 'silent',
     server: { middlewareMode: true, hmr: false, ws: false, watch: null },
     plugins: [
-      svelte(),
       {
         name: 'mock-workspace-api',
         enforce: 'pre',

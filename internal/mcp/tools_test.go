@@ -12,6 +12,7 @@ import (
 )
 
 func TestBackgroundProjectScoping(t *testing.T) {
+	t.Parallel()
 	loop, w, _, _, _ := hybridLoopback(t)
 	ctx := t.Context()
 

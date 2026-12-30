@@ -11,6 +11,7 @@ import (
 )
 
 func TestDesignServiceExportRegistersExportedFile(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {

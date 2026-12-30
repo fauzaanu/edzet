@@ -489,7 +489,6 @@ test('ShellBridge carries shell.cdpReady, app.openHttpUrl, and default browser R
       openedSettings: true,
     });
 
-    await new Promise((r) => setTimeout(r, 20));
     const cdpMsg = receivedFromElectron.find((m) => m.method === 'shell.cdpReady');
     assert.deepEqual(cdpMsg?.params, {
       port: 55123,

@@ -9,6 +9,7 @@ import (
 )
 
 func TestXLSXMaterializesOnlyResolvedExtent(t *testing.T) {
+	t.Parallel()
 	wb := NewWorkbook("Board", false)
 	owner := wb.Sheets[0]
 	source := NewSheet("Source", false)
@@ -65,6 +66,7 @@ func TestXLSXMaterializesOnlyResolvedExtent(t *testing.T) {
 }
 
 func TestXLSXRejectsOverlongGrowth(t *testing.T) {
+	t.Parallel()
 	wb := NewWorkbook("Data", false)
 	sheet := wb.Sheets[0]
 	sheet.Charts = []Chart{{Schema: ChartSchema, ID: "limit", Type: "line", Range: "A1:B50000", Headers: "none", Extend: true}}

@@ -979,6 +979,10 @@ test('VoiceController triggers prepare({ model }) for uninstalled models, snapsh
     }`,
   }
 
+  const origDateNow = Date.now
+  let clockOffsetMs = 0
+  Date.now = () => origDateNow() + clockOffsetMs
+
   try {
     await h.use(manifest('model-voice', { permissions: ['voice:provider'] }))
     const key = 'model-voice:voice:local'
@@ -997,7 +1001,8 @@ test('VoiceController triggers prepare({ model }) for uninstalled models, snapsh
     assert.equal(controller.phase, 'listening')
     assert.equal(state.prepareCalls.length, 0, 'installed default model does not trigger prepare()')
     env.state.workletPort.onmessage({ data: new Float32Array(4000).fill(0.2) })
-    await new Promise(r => setTimeout(r, 180))
+    clockOffsetMs += 180
+    await new Promise(r => setImmediate(r))
     await controller.stop('user')
     assert.deepEqual(state.transcribeCalls[0], { model: undefined, language: undefined })
     assert.equal(t1.element.value, 'tiny:ar')
@@ -1016,7 +1021,8 @@ test('VoiceController triggers prepare({ model }) for uninstalled models, snapsh
     controller.setModel(key, 'tiny')
     assert.equal(controller.sessionModel, 'Base')
     env.state.workletPort.onmessage({ data: new Float32Array(4000).fill(0.2) })
-    await new Promise(r => setTimeout(r, 180))
+    clockOffsetMs += 180
+    await new Promise(r => setImmediate(r))
     await controller.stop('user')
     assert.deepEqual(state.transcribeCalls[1], { model: 'base', language: 'en' })
     assert.equal(t2.element.value, 'base:en')
@@ -1026,6 +1032,7 @@ test('VoiceController triggers prepare({ model }) for uninstalled models, snapsh
     assert.equal(controller.selectedLanguage(provider), 'ar')
     assert.equal(controller.explicitLanguage(provider), undefined)
   } finally {
+    Date.now = origDateNow
     delete globalThis.__modelTestState
     await h.use()
     env.restore()

@@ -56,6 +56,7 @@ func assertContains(t *testing.T, text string, expected ...string) {
 }
 
 func TestDOCXFromEdzetExport(t *testing.T) {
+	t.Parallel()
 	d := export.Document{Title: "Edzet export", Blocks: []export.Block{{Text: "## Chapter\n\n**bold** *italic* ~~old~~ ==marked==\n\n3. Outer\n   - Nested\n\n| A | B |\n| --- | --- |\n| X | Y |\n\n[Safe](https://example.com)"}}}
 	data, err := export.DOCX(d)
 	if err != nil {
@@ -73,6 +74,7 @@ func TestDOCXFromEdzetExport(t *testing.T) {
 }
 
 func TestDOCXNumberingAndRaster(t *testing.T) {
+	t.Parallel()
 	var raster bytes.Buffer
 	if err := png.Encode(&raster, image.NewRGBA(image.Rect(0, 0, 2, 3))); err != nil {
 		t.Fatal(err)
@@ -112,6 +114,7 @@ func TestDOCXNumberingAndRaster(t *testing.T) {
 }
 
 func TestHTML(t *testing.T) {
+	t.Parallel()
 	data := []byte(`<!doctype html><title>ignore me</title><h1>Title &amp; test</h1><p>Hello<br>there. <b>Bold</b> <em>Italic</em> <del>Old</del> <mark>Marked</mark> <code>a&lt;b</code></p>
 	<ol start="3"><li>First<ul><li>Nested</li></ul></li><li>Second</li></ol>
 	<blockquote><p>Quote</p></blockquote><hr><pre><code>&lt;body&gt;
@@ -134,6 +137,7 @@ func TestHTML(t *testing.T) {
 }
 
 func TestHTMLLegacyEncoding(t *testing.T) {
+	t.Parallel()
 	data := []byte("<meta charset=windows-1252><h1>Caf\xe9</h1><p>Fran\xe7ais</p>")
 	file, err := Document(t.Context(), "legacy.htm", data, nil)
 	if err != nil {
@@ -143,6 +147,7 @@ func TestHTMLLegacyEncoding(t *testing.T) {
 }
 
 func TestTextMetadata(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, input, title, lang, dir string }{
 		{"meta.md", "\xef\xbb\xbf---\r\ntitle: Existing\r\ntags: [one, two]\r\n---\r\n\r\n# Heading\r\n\r\nމިއީ ދިވެހިބަހުގެ ލިޔުމެއް", "Existing", "dv", "rtl"},
 		{"header.markdown", "# Heading\n\nهذه جملة عربية واضحة", "Heading", "ar", "rtl"},
@@ -171,6 +176,7 @@ func TestTextMetadata(t *testing.T) {
 }
 
 func TestRejectInvalidDocuments(t *testing.T) {
+	t.Parallel()
 	bigZIP := zipped(t, fixturePart{name: "oversize", body: make([]byte, maxArchiveBytes+1)})
 	many := make([]fixturePart, maxArchiveEntries+1)
 	for i := range many {
@@ -202,6 +208,7 @@ func TestRejectInvalidDocuments(t *testing.T) {
 }
 
 func TestNativeLegacyDocument(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS != "darwin" {
 		t.Skip("requires macOS textutil")
 	}
@@ -235,6 +242,7 @@ func nativeFixture(t *testing.T, extension string, content []byte) []byte {
 }
 
 func TestLargeOfficeSource(t *testing.T) {
+	t.Parallel()
 	// A stored media entry pushes a small text document above the old 16 MiB limit.
 	var buf bytes.Buffer
 	archive := zip.NewWriter(&buf)

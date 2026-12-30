@@ -39,6 +39,7 @@ func (d *activityDriver) Run(ctx context.Context, r ai.Request, emit func(ai.Eve
 }
 
 func TestChatActivityMessages(t *testing.T) {
+	t.Parallel()
 	w := workspace(t)
 	f := openFolder(t, w)
 	driver := &activityDriver{phoneDriver{started: make(chan ai.Request, 1), finish: make(chan struct{})}}
@@ -93,6 +94,7 @@ func TestChatActivityMessages(t *testing.T) {
 }
 
 func TestChatActivityScopeAndLimit(t *testing.T) {
+	t.Parallel()
 	thread := chat.Thread{ProjectID: "p", ID: "t", Relation: chat.RelationChat}
 	page := chat.MessagePage{Items: []chat.Message{{ThreadID: "t", Role: "user", RunID: "r"}}}
 	run := ai.Run{Scope: ai.Scope{ProjectID: "p"}, RunID: "r", Status: "running"}
@@ -129,6 +131,7 @@ func TestChatActivityScopeAndLimit(t *testing.T) {
 }
 
 func TestChatActivityTimingAndPagination(t *testing.T) {
+	t.Parallel()
 	thread := chat.Thread{ProjectID: "p", ID: "t", Relation: chat.RelationChat}
 	m := chat.Message{ThreadID: "t", Role: "assistant", Seq: 4, Activity: json.RawMessage(`[{"kind":"thinking","text":"private"},{"kind":"tool","toolName":"web_search","status":"Done"},{"kind":"mcp","toolName":"edzet_browser_private","status":"Running"}]`), Thoughts: json.RawMessage(`[4]`), Status: "cancelled"}
 	page := chat.MessagePage{Items: []chat.Message{m}}
@@ -142,6 +145,7 @@ func TestChatActivityTimingAndPagination(t *testing.T) {
 }
 
 func TestChatActivityEnvelope(t *testing.T) {
+	t.Parallel()
 	thread := chat.Thread{ProjectID: "p", ID: "t", Relation: chat.RelationChat}
 	page := chat.MessagePage{Items: []chat.Message{{Role: "user", RunID: "r", ThreadID: "t", Seq: 16, Text: strings.Repeat("&", 100<<10)}}}
 	for i := range 15 {

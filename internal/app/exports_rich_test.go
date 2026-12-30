@@ -10,6 +10,7 @@ import (
 
 // Decks and spreadsheets keep their own export tools; export_document names them.
 func TestExportDocumentRejectsDecksAndSheetsForDocumentFormats(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	w, opened, _ := spreadsheetWorkspace(t)
 	exports := NewExports(w, t.TempDir())
@@ -47,6 +48,7 @@ func TestExportDocumentRejectsDecksAndSheetsForDocumentFormats(t *testing.T) {
 
 // A dialect-2 document exports through the rich engines and reports warnings.
 func TestExportRichDocumentReturnsWarnings(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	w, opened, _ := spreadsheetWorkspace(t)
 	exports := NewExports(w, t.TempDir())

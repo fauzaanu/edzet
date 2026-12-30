@@ -12,6 +12,7 @@ import (
 )
 
 func TestScheduleToolsOnlyForStoredChatGrant(t *testing.T) {
+	t.Parallel()
 	l := &Loopback{}
 	l.SetScheduler(&app.AI{}, &app.Chats{})
 	for _, tc := range []struct {
@@ -35,6 +36,7 @@ func TestScheduleToolsOnlyForStoredChatGrant(t *testing.T) {
 }
 
 func TestScheduleToolRedactsTitleCredentials(t *testing.T) {
+	t.Parallel()
 	l := &Loopback{}
 	l.SetScheduler(&app.AI{}, &app.Chats{})
 	root := newToolCatalog(false, nil, nil)

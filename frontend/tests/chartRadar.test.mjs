@@ -2,8 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { after, before, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { createServer } from 'vite'
-
+import { createTsLoaderServer as createServer } from './tsLoader.mjs'
 const cases = JSON.parse(readFileSync(new URL('../../internal/spreadsheets/testdata/radar_reference.json', import.meta.url), 'utf8'))
 let server, radarPlot, chartData
 before(async () => {

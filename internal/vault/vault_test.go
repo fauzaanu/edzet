@@ -34,6 +34,7 @@ func check(t *testing.T, err error) {
 }
 
 func TestFileRoundTrip(t *testing.T) {
+	t.Parallel()
 	input := "---\r\nfuse: 1\r\ntitle: ލިޔުން\r\ncustom: {labels: [draft, 3], nested: {ready: true}}\r\n---\r\n\r\n\r\n# Thaana\r\n\r\n- [x] Done\r\n"
 	file := require[vault.File](t)(vault.Parse("fallback.fuse", []byte(input)))
 	if file.Title("fallback.fuse") != "ލިޔުން" || file.Body != "\r\n# Thaana\r\n\r\n- [x] Done\r\n" {
@@ -62,6 +63,7 @@ func TestFileRoundTrip(t *testing.T) {
 }
 
 func TestConfinement(t *testing.T) {
+	t.Parallel()
 	root, outside := t.TempDir(), t.TempDir()
 	external := filepath.Join(outside, "external.fuse")
 	check(t, os.WriteFile(external, []byte("outside"), 0600))
@@ -104,6 +106,7 @@ func workspace(t *testing.T) (*app.Workspace, *store.Store, string, model.OpenFo
 }
 
 func TestWorkspaceDiskOperations(t *testing.T) {
+	t.Parallel()
 	w, _, root, opened, _ := workspace(t)
 	ctx, id := t.Context(), opened.Workspace.ID
 	a := require[model.Folder](t)(w.CreateFolder(ctx, model.Folder{ProjectID: id, Name: "Drafts"}))
@@ -294,6 +297,7 @@ func TestLegacyDataMaterializesAndRetainsHistory(t *testing.T) {
 }
 
 func TestShallowVaultListing(t *testing.T) {
+	t.Parallel()
 	w, _, root, opened, _ := workspace(t)
 	ctx, project := t.Context(), opened.Workspace.ID
 	for _, name := range []string{"assets", ".git", "node_modules", "Empty", "Nested only/Sub", "Drafts/Sub"} {
@@ -344,6 +348,7 @@ func TestShallowVaultListing(t *testing.T) {
 }
 
 func TestDocumentHTMLCSSRoundTrip(t *testing.T) {
+	t.Parallel()
 	w, _, root, opened, _ := workspace(t)
 	ctx := t.Context()
 	css := "@page { margin: 20mm; }\nmain { color: teal; }\np::before { content: \"ދިވެހި: #---\"; }\n"
@@ -394,6 +399,7 @@ func TestDocumentHTMLCSSRoundTrip(t *testing.T) {
 }
 
 func TestDocumentDirectionRoundTrip(t *testing.T) {
+	t.Parallel()
 	w, _, root, opened, _ := workspace(t)
 	ctx := t.Context()
 	filename := filepath.Join(root, "Worksheet.fuse")
@@ -437,6 +443,7 @@ func TestDocumentDirectionRoundTrip(t *testing.T) {
 }
 
 func TestDuplicateAndSaveKeepOpaqueFrontmatter(t *testing.T) {
+	t.Parallel()
 	w, _, root, opened, _ := workspace(t)
 	ctx, project := t.Context(), opened.Workspace.ID
 	check(t, os.MkdirAll(filepath.Join(root, "Essays"), 0755))
@@ -478,6 +485,7 @@ func TestDuplicateAndSaveKeepOpaqueFrontmatter(t *testing.T) {
 }
 
 func TestVaultMediaListingAndOrphans(t *testing.T) {
+	t.Parallel()
 	w, _, root, opened, events := workspace(t)
 	ctx, project := t.Context(), opened.Workspace.ID
 	used := require[string](t)(w.ImportMediaBytes("Cover Art.png", "aW1hZ2U="))

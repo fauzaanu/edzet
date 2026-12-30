@@ -105,6 +105,7 @@ func viaCallTool(name, args string) string {
 var threadTools = []string{"edzet_list_chat_threads", "edzet_read_chat_thread"}
 
 func TestDelegationToolsFollowTheRunGrant(t *testing.T) {
+	t.Parallel()
 	f := delegationLoopback(t)
 	thread := f.thread(t)
 	contains := func(list []string, name string) bool {
@@ -263,6 +264,7 @@ func TestDelegationToolsFollowTheRunGrant(t *testing.T) {
 }
 
 func TestChatThreadToolsStayInTheirProject(t *testing.T) {
+	t.Parallel()
 	f := delegationLoopback(t)
 	ctx := t.Context()
 	first, err := f.w.GetOpenFolder(ctx)
@@ -380,6 +382,7 @@ func TestChatThreadToolsStayInTheirProject(t *testing.T) {
 }
 
 func TestDelegationMCPIllustrationAndSkills(t *testing.T) {
+	t.Parallel()
 	f := delegationLoopback(t)
 	ctx := t.Context()
 	thread := f.thread(t)

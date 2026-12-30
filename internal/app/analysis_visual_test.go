@@ -16,6 +16,7 @@ import (
 )
 
 func TestReadAnalysisVisualPinnedPagingAndInvalidation(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	w, _, events := spreadsheetWorkspace(t)
 	doc := must[WorkbookDocument](t)(w.CreateSpreadsheet(ctx, CreateSpreadsheetRequest{Title: "VisualVault", SheetName: "Obs"}))
@@ -239,6 +240,7 @@ func TestReadAnalysisVisualPinnedPagingAndInvalidation(t *testing.T) {
 }
 
 func TestReadAnalysisVisualMethodRejection(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	w, req, _, _ := chartSetup(t)
 	methods := []spreadsheets.AnalysisSpec{
@@ -262,6 +264,7 @@ func TestReadAnalysisVisualMethodRejection(t *testing.T) {
 }
 
 func TestReadAnalysisVisualWorstCase16FieldEnvelope(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	w, _, _ := spreadsheetWorkspace(t)
 	doc := must[WorkbookDocument](t)(w.CreateSpreadsheet(ctx, CreateSpreadsheetRequest{Title: "WorstCase16", SheetName: "Sheet<>&\""}))

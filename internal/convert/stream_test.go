@@ -42,6 +42,7 @@ func forgedZIP(t *testing.T, name string, body []byte, declared uint64) []byte {
 }
 
 func TestArchiveEntriesMustExpandToTheirDeclaredSize(t *testing.T) {
+	t.Parallel()
 	body := []byte("<document><body><p><r><t>" + strings.Repeat("streamed text ", 2000) + "</t></r></p></body></document>")
 	for _, tc := range []struct {
 		name     string
@@ -84,6 +85,7 @@ func TestArchiveEntriesMustExpandToTheirDeclaredSize(t *testing.T) {
 }
 
 func TestStreamedOOXMLKeepsMarkupLimits(t *testing.T) {
+	t.Parallel()
 	wide := "<document><body>" + strings.Repeat("<p/>", maxMarkupNodes) + "</body></document>"
 	deep := strings.Repeat("<a>", maxMarkupDepth+2) + strings.Repeat("</a>", maxMarkupDepth+2)
 	for name, body := range map[string]string{"too many nodes": wide, "too deep": deep, "two roots": "<a/><b/>", "stray text": "<a/>text"} {

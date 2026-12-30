@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { createServer } from 'vite'
-import { instrument } from '../appearance.mjs'
+import { createFastViteServer as createServer } from './viteTestHelper.mjs'
+import { appearancePlugin, instrument } from '../appearance.mjs'
 
 test('appearance keeps CSS fallbacks and gives repeated icons independent controls', () => {
   const { controls, code } = instrument(`
@@ -19,9 +19,8 @@ test('appearance keeps CSS fallbacks and gives repeated icons independent contro
 test('desktop catalog, agent navigation, validation and reset use the same controls', async t => {
   const root = fileURLToPath(new URL('..', import.meta.url))
   const server = await createServer({
-    root, cacheDir: root + '/node_modules/.vite-appearance', logLevel: 'silent',
-    server: { middlewareMode: true, hmr: false, ws: false, watch: null },
-    optimizeDeps: { noDiscovery: true },
+    root,
+    plugins: [appearancePlugin(fileURLToPath(new URL('../src', import.meta.url)))],
   })
   t.after(() => server.close())
   const { appearance, iconSize } = await server.ssrLoadModule('/src/lib/appearance/index.svelte.ts')

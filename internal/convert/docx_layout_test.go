@@ -12,6 +12,7 @@ import (
 )
 
 func TestDOCXLayoutAfterReopen(t *testing.T) {
+	t.Parallel()
 	var imageData bytes.Buffer
 	if err := png.Encode(&imageData, image.NewRGBA(image.Rect(0, 0, 4, 3))); err != nil {
 		t.Fatal(err)
@@ -60,6 +61,7 @@ func TestDOCXLayoutAfterReopen(t *testing.T) {
 }
 
 func TestDOCXRichLiteralAndScript(t *testing.T) {
+	t.Parallel()
 	doc := `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
 	<w:p><w:pPr><w:bidi/></w:pPr><w:r><w:rPr><w:rFonts w:cs="Faruma"/><w:szCs w:val="24"/></w:rPr><w:t>ދިވެހި ބަސް ދިވެހި ބަސް {page} $2$ &lt; &amp; &gt;</w:t></w:r></w:p>
 	</w:body></w:document>`
@@ -78,6 +80,7 @@ func TestDOCXRichLiteralAndScript(t *testing.T) {
 }
 
 func TestDOCXSectionDirectionOverridesScriptCounts(t *testing.T) {
+	t.Parallel()
 	const doc = `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>English in an RTL section</w:t></w:r></w:p><w:sectPr><w:bidi/></w:sectPr></w:body></w:document>`
 	f, err := Document(t.Context(), "mixed.docx", zipped(t, part("word/document.xml", doc)), nil)
 	if err != nil || f.Direction() != "rtl" || f.String("dir") != "rtl" || f.String("lang") != "en" {

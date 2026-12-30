@@ -11,6 +11,7 @@ import (
 )
 
 func TestSteerChatIdleBehavesLikeStartChat(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	ctx := t.Context()
 	thread := b.thread()
@@ -38,6 +39,7 @@ func TestSteerChatIdleBehavesLikeStartChat(t *testing.T) {
 }
 
 func TestSteerChatInterruptsActiveRunWithoutStoppingOrCancellingSchedule(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	ctx := t.Context()
 	thread := b.thread()
@@ -99,6 +101,7 @@ func TestSteerChatInterruptsActiveRunWithoutStoppingOrCancellingSchedule(t *test
 }
 
 func TestChatRunForScheduledContinuationSlimPrompt(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	ctx := t.Context()
 	thread := b.thread()
@@ -171,6 +174,7 @@ func TestChatRunForScheduledContinuationSlimPrompt(t *testing.T) {
 }
 
 func TestSteerChatReservationBlocksCompetingTurnsAndCleansUp(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	ctx := t.Context()
 	thread := b.thread()
@@ -241,6 +245,7 @@ func TestSteerChatReservationBlocksCompetingTurnsAndCleansUp(t *testing.T) {
 }
 
 func TestSteerChatConcurrentStartChatRace(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	ctx := t.Context()
 	thread := b.thread()
@@ -297,6 +302,7 @@ func TestSteerChatConcurrentStartChatRace(t *testing.T) {
 }
 
 func TestCancelRunAndOtherThreadsDoNotBlockDuringSlowThreadStart(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	ctx := t.Context()
 	slow := &slowStartDriver{id: "slowstart", started: make(chan struct{})}
@@ -375,6 +381,7 @@ func TestCancelRunAndOtherThreadsDoNotBlockDuringSlowThreadStart(t *testing.T) {
 }
 
 func TestFollowUpStartChatAndSteerChatAllowedWhileSubagentsActive(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	ctx := t.Context()
 	thread := b.thread()

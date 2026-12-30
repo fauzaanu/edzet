@@ -6,6 +6,7 @@ import (
 )
 
 func TestPDFPages(t *testing.T) {
+	t.Parallel()
 	got, err := pdfPages("English\r\n\r\n:::pagebreak\f\fދިވެހި\f")
 	if err != nil {
 		t.Fatal(err)

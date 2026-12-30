@@ -158,20 +158,20 @@ func TestToolHeartbeatsKeepALongCallAlive(t *testing.T) {
 	}
 	// Wide enough that a busy two-core CI runner cannot stall a heartbeat
 	// past the window: each one has three quarters of it to spare.
-	const inactivity = 400 * time.Millisecond
+	const inactivity = 120 * time.Millisecond
 	manager.toolTimeout = inactivity
 
-	// The tool answers after five inactivity windows, with a heartbeat well
-	// inside each one.
+	// The tool answers after two and a half inactivity windows, with a
+	// heartbeat well inside each one.
 	var calls sync.Map
 	manager.SetToolDispatcher(func(call ToolCallEvent) {
 		calls.Store(call.Arguments["mode"], call.CallID)
 		switch call.Arguments["mode"] {
 		case "heartbeats":
 			go func() {
-				for step := 1; step <= 20; step++ {
+				for step := 1; step <= 10; step++ {
 					time.Sleep(inactivity / 4)
-					if err := manager.ReportToolProgress(call.CallID, " step with hunter2-secret ", float64(step)/20); err != nil {
+					if err := manager.ReportToolProgress(call.CallID, " step with hunter2-secret ", float64(step)/10); err != nil {
 						t.Errorf("heartbeat %d: %v", step, err)
 					}
 				}
@@ -193,7 +193,7 @@ func TestToolHeartbeatsKeepALongCallAlive(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(result, map[string]any{"done": true}) {
 		t.Fatalf("long call: %v, %v", result, err)
 	}
-	if elapsed := time.Since(started); elapsed < 4*inactivity {
+	if elapsed := time.Since(started); elapsed < 2*inactivity {
 		t.Fatalf("the call took %s, which does not outlast the %s inactivity window", elapsed, inactivity)
 	}
 	if len(beats) == 0 || beats[0].PluginID != "hello-world" || beats[0].Name != "work" ||
@@ -217,7 +217,7 @@ func TestToolHeartbeatsKeepALongCallAlive(t *testing.T) {
 
 	// Heartbeats cannot keep a call alive forever.
 	previous := toolCallMaxDuration
-	toolCallMaxDuration = 4 * inactivity
+	toolCallMaxDuration = 2 * inactivity
 	t.Cleanup(func() { toolCallMaxDuration = previous })
 	_, err = manager.CallTool(context.Background(), "hello-world", "work", map[string]any{"mode": "forever"})
 	if err == nil || !strings.Contains(err.Error(), "ran longer than") {

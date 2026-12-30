@@ -17,6 +17,7 @@ import (
 )
 
 func TestDesignVaultAndCard(t *testing.T) {
+	t.Parallel()
 	w, _, project, root := canvasTestWorkspace(t)
 	ctx := t.Context()
 	guide, err := w.CreateDocument(ctx, model.Document{ProjectID: project, Title: "Guide", Kind: model.DocumentNote})
@@ -78,6 +79,7 @@ func TestDesignVaultAndCard(t *testing.T) {
 }
 
 func TestDesignChromiumExports(t *testing.T) {
+	t.Parallel()
 	if os.Getenv("EDZET_PDF_BROWSER") == "" {
 		t.Skip("requires configured headless Chromium")
 	}
@@ -122,6 +124,7 @@ func TestDesignChromiumExports(t *testing.T) {
 // Exercise the same draw.js used by the editor, including nested group-local
 // coordinates and a matte whose source crop differs from the layer bounds.
 func TestDesignMaskPixels(t *testing.T) {
+	t.Parallel()
 	if os.Getenv("EDZET_PDF_BROWSER") == "" {
 		t.Skip("requires configured headless Chromium")
 	}

@@ -13,6 +13,7 @@ import (
 )
 
 func TestScheduledChatRunsOnceAfterCurrentReply(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	ctx := t.Context()
 	thread := b.thread()
@@ -57,6 +58,7 @@ func TestScheduledChatRunsOnceAfterCurrentReply(t *testing.T) {
 }
 
 func TestScheduleCancellationAndValidation(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	ctx := t.Context()
 	thread := b.thread()
@@ -96,6 +98,7 @@ func TestScheduleCancellationAndValidation(t *testing.T) {
 }
 
 func TestScheduleStaysWithOriginatingFileAcrossProjectTurns(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	ctx := t.Context()
 	thread := b.thread()
@@ -136,6 +139,7 @@ func TestScheduleStaysWithOriginatingFileAcrossProjectTurns(t *testing.T) {
 }
 
 func TestScheduleCRUDNewThreadAndRunNow(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	ctx := t.Context()
 	thread := b.thread()
@@ -216,6 +220,7 @@ func TestScheduleCRUDNewThreadAndRunNow(t *testing.T) {
 }
 
 func TestScheduleTimestampNormalizationAndNextSchedule(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	ctx := t.Context()
 	thread := b.thread()
@@ -265,6 +270,7 @@ func TestScheduleTimestampNormalizationAndNextSchedule(t *testing.T) {
 }
 
 func TestResumeScheduleSkipsPausedOrRescheduledTask(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	ctx := t.Context()
 	thread := b.thread()
@@ -304,6 +310,7 @@ func TestResumeScheduleSkipsPausedOrRescheduledTask(t *testing.T) {
 }
 
 func TestScheduleTitleCredentialRedaction(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	ctx := t.Context()
 	thread := b.thread()
@@ -354,6 +361,7 @@ func TestScheduleTitleCredentialRedaction(t *testing.T) {
 }
 
 func TestNewThreadScheduleDuplicateAndChainLimit(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	ctx := t.Context()
 	thread := b.thread()
@@ -417,6 +425,7 @@ func TestNewThreadScheduleDuplicateAndChainLimit(t *testing.T) {
 }
 
 func TestNewThreadScheduleFailureHandling(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	ctx := t.Context()
 	thread := b.thread()
@@ -476,6 +485,7 @@ func TestNewThreadScheduleFailureHandling(t *testing.T) {
 }
 
 func TestExistingThreadScheduleInheritsCurrentSettings(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	ctx := t.Context()
 	thread := b.thread()
@@ -505,6 +515,7 @@ func TestExistingThreadScheduleInheritsCurrentSettings(t *testing.T) {
 }
 
 func TestMixedModeChainLimitSurvivesRestart(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	dbPath := t.TempDir() + "/edzet.db"
 	vaultDir := t.TempDir()
@@ -633,6 +644,7 @@ func TestMixedModeChainLimitSurvivesRestart(t *testing.T) {
 }
 
 func TestUnifiedOnePendingFollowUpAndCancelNewThread(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	ctx := t.Context()
 	thread := b.thread()
@@ -736,6 +748,7 @@ func TestUnifiedOnePendingFollowUpAndCancelNewThread(t *testing.T) {
 }
 
 func TestFreshThreadDeletedDocFallbackAndRunNowMissingFolder(t *testing.T) {
+	t.Parallel()
 	b := newBench(t)
 	ctx := t.Context()
 	thread := b.thread()

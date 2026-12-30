@@ -6,6 +6,7 @@ import (
 )
 
 func TestAutomaticProfiles(t *testing.T) {
+	t.Parallel()
 	layout := DefaultLayout()
 	for _, tc := range []struct{ dir, body, id, dv string }{
 		{"auto", "# ފޮތް", "dhivehi", "MV Waheed"},
@@ -25,6 +26,7 @@ func TestAutomaticProfiles(t *testing.T) {
 }
 
 func TestProfileCascadeAndReplacement(t *testing.T) {
+	t.Parallel()
 	raw := json.RawMessage(`{"dialect":2,"profile":{"id":"journal","name":"Journal","defaults":{"enFont":"Georgia","lineHeight":1.4},"styles":{"Normal":{"lineHeight":1.6},"Heading1":{"size":"19pt","color":"red"},"Lead":{"italic":true}}},"defaults":{"lineHeight":1.8},"styles":{"Heading1":{"color":"green"}}}`)
 	layout, warnings := ParseLayoutJSON(raw)
 	if len(warnings) != 0 {
@@ -52,6 +54,7 @@ func TestProfileCascadeAndReplacement(t *testing.T) {
 }
 
 func TestAutomaticProfilePreferences(t *testing.T) {
+	t.Parallel()
 	settings := ResolveBase{EnglishFont: "Georgia", DhivehiFont: "MV Faseyha", LineHeight: 2}
 	for _, tc := range []struct {
 		raw, dv, en string

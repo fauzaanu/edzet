@@ -108,6 +108,7 @@ func phoneSession(t *testing.T, w *app.Workspace, f model.OpenFolder, assistant 
 }
 
 func TestAccessChatToolStreamHistoryAndStop(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	w := workspace(t)
 	f := openFolder(t, w)
@@ -203,6 +204,7 @@ func TestAccessChatToolStreamHistoryAndStop(t *testing.T) {
 }
 
 func TestAccessIsolation(t *testing.T) {
+	t.Parallel()
 	w := workspace(t)
 	other := openFolder(t, w)
 	foreign := create(t, w, other.Workspace.ID, model.DocumentNote, "outside")
@@ -252,6 +254,7 @@ func (a *slowPhoneAI) CancelRun(id string) error {
 }
 
 func TestAccessRevokeDuringStart(t *testing.T) {
+	t.Parallel()
 	w := workspace(t)
 	f := openFolder(t, w)
 	a := &slowPhoneAI{started: make(chan struct{}), release: make(chan struct{}), cancelled: make(chan string, 4)}
@@ -282,6 +285,7 @@ func TestAccessRevokeDuringStart(t *testing.T) {
 }
 
 func TestAccessMessageProjection(t *testing.T) {
+	t.Parallel()
 	answer := map[string]any{"ok": true}
 	page := chat.MessagePage{Items: []chat.Message{
 		{Seq: 3, Role: "user", Text: strings.Repeat("<", 100<<10), RunID: "active"},

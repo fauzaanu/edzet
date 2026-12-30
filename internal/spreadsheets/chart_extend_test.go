@@ -6,6 +6,7 @@ import (
 )
 
 func TestChartGrowth(t *testing.T) {
+	t.Parallel()
 	wb := NewWorkbook("Summary", false)
 	owner := wb.Sheets[0]
 	sheet, err := wb.AddSheet("Data", true, -1)
@@ -54,6 +55,7 @@ func TestChartGrowth(t *testing.T) {
 }
 
 func TestChartGrowthXY(t *testing.T) {
+	t.Parallel()
 	wb := NewWorkbook("Data", false)
 	sheet := wb.Sheets[0]
 	sheet.Cells = map[string]string{"A1": "1", "B1": "2", "C1": "1", "A2": "3", "B2": "4", "C2": "8"}

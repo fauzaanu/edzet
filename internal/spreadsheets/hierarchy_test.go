@@ -31,6 +31,7 @@ func hierarchySampleWorkbook() (*Workbook, *Sheet) {
 }
 
 func TestHierarchyTreemapAndSunburstGeometry(t *testing.T) {
+	t.Parallel()
 	wb, s := hierarchySampleWorkbook()
 	tmChart := Chart{
 		Schema: ChartSchema,
@@ -155,6 +156,7 @@ func TestHierarchyTreemapAndSunburstGeometry(t *testing.T) {
 }
 
 func TestHierarchyDrillPathStabilityAcrossSorting(t *testing.T) {
+	t.Parallel()
 	wb, s := hierarchySampleWorkbook()
 	pathsBySort := map[string]map[string][]string{}
 	for _, sortOrder := range []string{"source", "descending", "ascending"} {
@@ -209,6 +211,7 @@ func TestHierarchyDrillPathStabilityAcrossSorting(t *testing.T) {
 }
 
 func TestHierarchyPathModeAndParentReconciliation(t *testing.T) {
+	t.Parallel()
 	wb := NewWorkbook("Paths", false)
 	s := wb.Sheets[0]
 	s.Cells = map[string]string{
@@ -260,6 +263,7 @@ func TestHierarchyPathModeAndParentReconciliation(t *testing.T) {
 }
 
 func TestHierarchyErrorsCyclesMissingParentsAndLimits(t *testing.T) {
+	t.Parallel()
 	t.Run("parent total mismatch", func(t *testing.T) {
 		wb, s := hierarchySampleWorkbook()
 		s.Cells["C3"] = "999" // eng children sum to 60
@@ -395,6 +399,7 @@ func TestHierarchyErrorsCyclesMissingParentsAndLimits(t *testing.T) {
 }
 
 func TestHierarchyPagingAndXLSXLossReport(t *testing.T) {
+	t.Parallel()
 	wb := NewWorkbook("Paged", false)
 	s := wb.Sheets[0]
 	s.Cells["A1"], s.Cells["B1"], s.Cells["C1"], s.Cells["D1"] = "ID", "Parent", "Value", "Label"

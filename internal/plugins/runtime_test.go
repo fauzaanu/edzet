@@ -16,6 +16,7 @@ import (
 )
 
 func TestPluginGoScripts(t *testing.T) {
+	t.Parallel()
 	m, _ := newManager(t)
 	const code = `fmt.Println("items", len(input["values"])); return map[string]any{"total": sum(input.values) + args[0]["add"], "extra":arg2}`
 	s := pluginSession(t, m, "calc", `"runtime:go"`, map[string]string{"tools/sum.go": code, "huge.go": strings.Repeat("x", maxScriptCode+1)})
@@ -73,6 +74,7 @@ func TestPluginGoScripts(t *testing.T) {
 }
 
 func TestManagedPluginScripts(t *testing.T) {
+	t.Parallel()
 	m, _ := newManager(t)
 	s := pluginSession(t, m, "calc", `"runtime:python","runtime:r"`, map[string]string{"run.py": "input['x']", "run.R": "input$x"})
 	ctx := t.Context()
@@ -128,6 +130,7 @@ func TestManagedPluginScripts(t *testing.T) {
 }
 
 func TestScriptCancellationAndConcurrency(t *testing.T) {
+	t.Parallel()
 	m, _ := newManager(t)
 	s := pluginSession(t, m, "calc", `"runtime:python","runtime:go"`, nil)
 	started := make(chan struct{}, 4)
@@ -178,6 +181,7 @@ func TestScriptCancellationAndConcurrency(t *testing.T) {
 }
 
 func TestHeadlessGoTool(t *testing.T) {
+	t.Parallel()
 	m, _ := newManager(t)
 	const manifest = `{"id":"calc","name":"Calc","permissions":["runtime:go"],"headlessTools":[{"name":"double","description":"Double a number","handler":"go","file":"tools/double.go"}]}`
 	for _, bad := range []string{strings.ReplaceAll(manifest, `"runtime:go"`, `"runtime:r"`), strings.ReplaceAll(manifest, "tools/", "../"), strings.ReplaceAll(manifest, "double.go", "double.py")} {
@@ -205,6 +209,7 @@ func TestHeadlessGoTool(t *testing.T) {
 }
 
 func TestAuthorScriptFiles(t *testing.T) {
+	t.Parallel()
 	m, _ := newManager(t)
 	if _, err := m.Create(CreateInput{ID: "scripts", Name: "Scripts", EntryCode: "export function activate() {}"}); err != nil {
 		t.Fatal(err)
@@ -220,6 +225,7 @@ func TestAuthorScriptFiles(t *testing.T) {
 }
 
 func TestDatabaseRuntimeConsent(t *testing.T) {
+	t.Parallel()
 	m, _ := newManager(t)
 	const manifest = `{"id":"calc","name":"Calc","permissions":["database"]}`
 	dir := writePlugin(t, manifest, nil)

@@ -6,8 +6,7 @@ import { readFileSync } from 'node:fs'
 import { after, before, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { Lexer } from 'marked'
-import { createServer } from 'vite'
-
+import { createTsLoaderServer as createServer } from './tsLoader.mjs'
 let server, md
 before(async () => {
   server = await createServer({

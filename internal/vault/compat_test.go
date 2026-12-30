@@ -14,6 +14,7 @@ import (
 )
 
 func TestEarlierFilesStayListedAndImportAsCurrent(t *testing.T) {
+	t.Parallel()
 	w, _, root, _, _ := workspace(t)
 	ctx := t.Context()
 	files := map[string]string{
@@ -50,6 +51,7 @@ func TestEarlierFilesStayListedAndImportAsCurrent(t *testing.T) {
 }
 
 func TestEarlierMediaRoute(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	check(t, os.MkdirAll(filepath.Join(root, "assets"), 0755))
 	check(t, os.WriteFile(filepath.Join(root, "assets", "a.png"), []byte("image"), 0600))

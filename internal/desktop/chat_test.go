@@ -33,6 +33,7 @@ func (d *holdSubagentDriver) Run(ctx context.Context, _ ai.Request, emit func(ai
 }
 
 func TestChatServiceCancelSubagentAndGate(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	db, err := store.Open(ctx, t.TempDir())
 	if err != nil {

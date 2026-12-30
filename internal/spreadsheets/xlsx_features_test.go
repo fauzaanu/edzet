@@ -11,6 +11,7 @@ import (
 )
 
 func TestXLSXWorkbookFeaturesReopen(t *testing.T) {
+	t.Parallel()
 	var b bytes.Buffer
 	z := zip.NewWriter(&b)
 	add := func(name, body string) {
@@ -78,6 +79,7 @@ func TestXLSXWorkbookFeaturesReopen(t *testing.T) {
 }
 
 func TestXLSXSharedFormulaShift(t *testing.T) {
+	t.Parallel()
 	f := xlsxSharedFormula{origin: Cell{1, 1}, source: `SUM($A2:B$5,'A1'!$A$1,LOG10(C3),"B4")`}
 	if got := f.shift(Cell{2, 2}); got != `SUM($A3:C$5,'A1'!$A$1,LOG10(D4),"B4")` {
 		t.Fatal(got)
@@ -89,6 +91,7 @@ func TestXLSXSharedFormulaShift(t *testing.T) {
 }
 
 func TestXLSXChartRanges(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ kind, values, want string }{
 		{"lineChart", "Data!C2:C3", "A2:C3"},
 		{"lineChart", "Data!D2:D3", ""},
@@ -111,6 +114,7 @@ func TestXLSXChartRanges(t *testing.T) {
 }
 
 func TestXLSXImportBoundsAndBoolean(t *testing.T) {
+	t.Parallel()
 	const body = `<worksheet><sheetViews><sheetView><pane state="frozen" xSplit="1" ySplit="1000000"/></sheetView></sheetViews><cols><col min="1" max="300" customWidth="true" width="20"/></cols><sheetData>
  <row r="1"><c r="A1" t="b"><f>TRUE()</f><v>1</v></c><c r="B1" t="b"><f>FALSE()</f><v>0</v></c><c r="C1" s="1"/></row>
  </sheetData></worksheet>`

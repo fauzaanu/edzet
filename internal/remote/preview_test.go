@@ -22,6 +22,7 @@ func readPreview(t *testing.T, kind model.DocumentKind, body string) savedPrevie
 }
 
 func TestRichPreview(t *testing.T) {
+	t.Parallel()
 	p := readPreview(t, model.DocumentNote, "# Heading\n\nA **bold** [label](https://private.example)\n\n- Item\n- Next\n\n> A quote\n\n| A | B |\n|---|---|\n| 1 | 2 |")
 	if p.Format != "document" || len(p.Blocks) != 6 || p.Blocks[0].Kind != "heading" || !p.Blocks[1].Runs[1].Bold || p.Blocks[2].Runs[0].Text != "•  " || p.Blocks[4].Kind != "quote" || p.Blocks[5].Rows[1][1].Text != "2" {
 		t.Fatal("expected rendered headings, styles, list, quote and table")
@@ -33,6 +34,7 @@ func TestRichPreview(t *testing.T) {
 }
 
 func TestSlidePreview(t *testing.T) {
+	t.Parallel()
 	deck, err := presentations.Parse("# Reef monitoring\n\nSurvey at dawn\n\n---\n\n# Findings\n\n- Three nests\n- Clear water")
 	if err != nil {
 		t.Fatal(err)
@@ -46,6 +48,7 @@ func TestSlidePreview(t *testing.T) {
 }
 
 func TestSheetPreview(t *testing.T) {
+	t.Parallel()
 	wb := spreadsheets.NewWorkbook("Travel", false)
 	wb.Sheets[0].Cells = map[string]string{"A1": "Expense", "B1": "Amount", "A2": "Ferry", "B2": "120", "A3": "Lunch", "B3": "80", "A4": "Total", "B4": "=SUM(B2:B3)", "XFD1000000": "private"}
 	wb.Sheets[0].Styles = map[string]spreadsheets.Style{"A4": {Bold: true}}

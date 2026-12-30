@@ -9,6 +9,7 @@ import (
 )
 
 func TestXLSXIndependentDisjointSources(t *testing.T) {
+	t.Parallel()
 	raw, err := os.ReadFile("testdata/xlsx_disjoint.xlsx")
 	if err != nil {
 		t.Fatal(err)

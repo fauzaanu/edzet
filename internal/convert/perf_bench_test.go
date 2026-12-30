@@ -98,6 +98,7 @@ func buildSyntheticPPTX(t testing.TB, slideCount, masterShapes int) []byte {
 }
 
 func TestPPTXMasterCachingCorrectness(t *testing.T) {
+	t.Parallel()
 	data := buildSyntheticPPTX(t, 10, 5)
 	body, err := Presentation(context.Background(), data, nil)
 	if err != nil {

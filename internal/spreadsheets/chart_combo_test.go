@@ -13,6 +13,7 @@ func monthlyCombo() (*Workbook, Chart) {
 }
 
 func TestComboScalesAndExport(t *testing.T) {
+	t.Parallel()
 	wb, c := monthlyCombo()
 	s := wb.Sheets[0]
 	s.Charts = []Chart{c}
@@ -44,6 +45,7 @@ func TestComboScalesAndExport(t *testing.T) {
 }
 
 func TestComboRefusesInvalidOverrides(t *testing.T) {
+	t.Parallel()
 	wb, c := monthlyCombo()
 	for _, bad := range []ChartSeries{{Column: "A"}, {Column: "E"}, {Column: "B", Color: "url(#image)"}, {Column: "B", Error: -1}, {Column: "B", Mark: "script"}, {Column: "B", Axis: "third"}, {Column: "D"}} {
 		c.Series[0] = bad
@@ -59,6 +61,7 @@ func TestComboRefusesInvalidOverrides(t *testing.T) {
 }
 
 func TestComboStackedAreas(t *testing.T) {
+	t.Parallel()
 	wb, c := monthlyCombo()
 	s := wb.Sheets[0]
 	c.Stacking = "stacked"

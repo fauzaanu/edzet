@@ -283,6 +283,7 @@ func fixtureDocument(t *testing.T, name string) Document {
 // TestDOCXGoldenFixtures exports every shared docmodel fixture and checks the
 // package structure of each.
 func TestDOCXGoldenFixtures(t *testing.T) {
+	t.Parallel()
 	matches, err := filepath.Glob(filepath.Join("..", "docmodel", "testdata", "*.input.json"))
 	if err != nil || len(matches) == 0 {
 		t.Fatalf("no fixtures: %v", err)
@@ -496,6 +497,7 @@ func featureDocument(t *testing.T) Document {
 // TestDOCXFeatures asserts every row of the DOCX tables in section 4.1 of
 // the rich-documents RFC (agentdocs/issue-98/04-architecture-and-spec.md).
 func TestDOCXFeatures(t *testing.T) {
+	t.Parallel()
 	d := featureDocument(t)
 	data, warnings, err := DOCXWithWarnings(d)
 	if err != nil {
@@ -676,6 +678,7 @@ func TestDOCXFeatures(t *testing.T) {
 // TestDOCXClassicDefaults covers dialect 1 without a layout: A4, 900-twip
 // margins, 12pt and the app's line-height setting rather than a fixed 360.
 func TestDOCXClassicDefaults(t *testing.T) {
+	t.Parallel()
 	d := FromSnapshot(model.DocumentSnapshot{Title: "Classic", Body: "Plain paragraph.\n\n## Heading\n\n- item"})
 	d.Typography.LineHeight = 2
 	data, err := DOCX(d)
@@ -692,6 +695,7 @@ func TestDOCXClassicDefaults(t *testing.T) {
 }
 
 func TestDOCXRTLDocument(t *testing.T) {
+	t.Parallel()
 	d := fixtureDocument(t, "letter-dv")
 	d.ExplicitDirection = "rtl"
 	data, err := DOCX(d)

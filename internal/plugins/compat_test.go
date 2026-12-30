@@ -11,6 +11,7 @@ import (
 // A plugin installed before the rename keeps its manifest name, stays enabled
 // in the existing registry and is still served on the earlier route.
 func TestEarlierPluginStillLoads(t *testing.T) {
+	t.Parallel()
 	data := t.TempDir()
 	dir := filepath.Join(t.TempDir(), "old-plugin")
 	if err := os.MkdirAll(dir, 0700); err != nil {

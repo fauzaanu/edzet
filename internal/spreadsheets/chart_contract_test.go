@@ -6,6 +6,7 @@ import (
 )
 
 func TestChartOnlyHistory(t *testing.T) {
+	t.Parallel()
 	before := sampleWorkbook()
 	after := before.Clone()
 	after.Sheets[0].Charts[0].Title = "ޚަރަދު"
@@ -16,6 +17,7 @@ func TestChartOnlyHistory(t *testing.T) {
 }
 
 func TestChartMigration(t *testing.T) {
+	t.Parallel()
 	raw := storedPrefix + `{"sheets":[{"name":"Data","charts":[{"id":"c","type":"bar","range":"A1:O203","title":"ބަޖެޓް","vendor":{"mode":"wide"}}]}]} -->` + "\n## Data\n\nO203\t1000\n"
 	wb := FromStored(raw)
 	chart := wb.Sheets[0].Charts[0]
@@ -29,6 +31,7 @@ func TestChartMigration(t *testing.T) {
 }
 
 func TestChartValidation(t *testing.T) {
+	t.Parallel()
 	wb := sampleWorkbook()
 	s := wb.Sheets[0]
 	base := s.Charts[0]
@@ -62,6 +65,7 @@ func TestChartValidation(t *testing.T) {
 }
 
 func TestChartOrderAndBoundedHistory(t *testing.T) {
+	t.Parallel()
 	wb := sampleWorkbook()
 	s := wb.Sheets[0]
 	s.Charts = append(s.Charts, Chart{Schema: 2, ID: "c2", Type: "pie", Range: "A1:B3"})

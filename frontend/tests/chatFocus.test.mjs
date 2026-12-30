@@ -3,9 +3,7 @@
 import assert from 'node:assert/strict'
 import { after, before, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { svelte } from '@sveltejs/vite-plugin-svelte'
-import { createServer } from 'vite'
-
+import { createFastViteServer as createServer } from './viteTestHelper.mjs'
 const root = fileURLToPath(new URL('..', import.meta.url))
 const store = new Map()
 globalThis.localStorage ??= {
@@ -24,7 +22,7 @@ before(async () => {
     appType: 'custom',
     server: { middlewareMode: true, hmr: false, ws: false, watch: null },
     optimizeDeps: { noDiscovery: true },
-    plugins: [svelte()],
+    plugins: [],
   })
   chatFocus = await server.ssrLoadModule('/src/lib/ai/chatFocus.ts')
   ;({ layout } = await server.ssrLoadModule('/src/lib/stores/layout.svelte.ts'))

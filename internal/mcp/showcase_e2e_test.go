@@ -17,6 +17,7 @@ import (
 // A bilingual report built from nothing with MCP tool calls only, as an agent
 // would do it: no warnings, and every export holds the content.
 func TestShowcaseBilingualReportOverMCP(t *testing.T) {
+	t.Parallel()
 	loop, _, _, _, _ := hybridLoopback(t)
 	s := overHTTP(t, loop.URL, loop.Token)
 	args := func(value any) string {

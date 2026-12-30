@@ -60,6 +60,7 @@ func openTestWorkspace(t *testing.T) (*app.Workspace, *store.Store, model.OpenFo
 }
 
 func TestHierarchyLifecycleReopenAndChartJobsPaging(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	w, st, folder := openTestWorkspace(t)
 	doc := mustVal[app.WorkbookDocument](t)(w.CreateSpreadsheet(ctx, app.CreateSpreadsheetRequest{
@@ -235,6 +236,7 @@ func TestHierarchyLifecycleReopenAndChartJobsPaging(t *testing.T) {
 }
 
 func TestHypothesisSavedRecipeReopenAndDrillThrough(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	w, st, folder := openTestWorkspace(t)
 	doc := mustVal[app.WorkbookDocument](t)(w.CreateSpreadsheet(ctx, app.CreateSpreadsheetRequest{
@@ -369,6 +371,7 @@ func callDispatch[T any](t *testing.T, session *sdk.ClientSession, name, argsJSO
 }
 
 func TestMCPHierarchyAndInferenceCRUDAndLiveFollow(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	w, _, folder := openTestWorkspace(t)
 	exports := app.NewExports(w, folder.Path)

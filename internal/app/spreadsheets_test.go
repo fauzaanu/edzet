@@ -10,15 +10,11 @@ import (
 
 	"edzet/internal/model"
 	"edzet/internal/spreadsheets"
-	"edzet/internal/store"
 )
 
 func spreadsheetWorkspace(t *testing.T) (*Workspace, model.OpenFolder, *[]WorkspaceChangedEvent) {
 	t.Helper()
-	db, err := store.Open(t.Context(), t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
+	db := openSeededStore(t, t.TempDir())
 	t.Cleanup(func() { _ = db.Close() })
 	events := &[]WorkspaceChangedEvent{}
 	w := NewWorkspace(db, EventPublisher(func(event WorkspaceChangedEvent) { *events = append(*events, event) }))
@@ -30,6 +26,7 @@ func spreadsheetWorkspace(t *testing.T) (*Workspace, model.OpenFolder, *[]Worksp
 }
 
 func TestSpreadsheetVaultFileAndResync(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	w, opened, events := spreadsheetWorkspace(t)
 	created, err := w.CreateSpreadsheet(ctx, CreateSpreadsheetRequest{Title: "Budget", SheetName: "ހަރަދު", RTL: true})
@@ -122,6 +119,7 @@ func mustNote(t *testing.T, w *Workspace, opened model.OpenFolder) string {
 }
 
 func TestSpreadsheetRangesAndSheets(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	w, _, _ := spreadsheetWorkspace(t)
 	created, err := w.CreateSpreadsheet(ctx, CreateSpreadsheetRequest{Title: "Scores"})

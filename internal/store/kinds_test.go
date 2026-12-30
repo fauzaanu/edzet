@@ -8,6 +8,7 @@ import (
 )
 
 func TestExtensibleDocumentKinds(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	s, err := Open(ctx, t.TempDir())
 	if err != nil {

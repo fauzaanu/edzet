@@ -10,6 +10,7 @@ import (
 )
 
 func TestPluginDatabaseAndRuntimeHost(t *testing.T) {
+	t.Parallel()
 	f := newHost(t)
 	ctx, host := t.Context(), f.host
 	if _, err := f.manager.Create(plugins.CreateInput{ID: "scripts", Name: "Scripts", EntryCode: "export function activate() {}", Permissions: []string{"database", "runtime:go", "runtime:python"}}); err != nil {

@@ -26,6 +26,7 @@ func scalePreview(t *testing.T, values ...string) *ChartPreview {
 }
 
 func TestChartScaleValidation(t *testing.T) {
+	t.Parallel()
 	if err := (*ChartScale)(nil).Validate("pie", ""); err != nil {
 		t.Fatal(err)
 	}
@@ -56,6 +57,7 @@ func TestChartScaleValidation(t *testing.T) {
 }
 
 func TestChartScaleLinear(t *testing.T) {
+	t.Parallel()
 	p := scalePreview(t, "1", "2", "3")
 	s := &ChartScale{Min: scalePtr(1.), Max: scalePtr(6.), Crossing: scalePtr(2.), Grid: "off", Format: "currency", Decimals: scalePtr(1)}
 	a, err := s.Resolve("line", "", p)
@@ -81,6 +83,7 @@ func TestChartScaleLinear(t *testing.T) {
 }
 
 func TestChartScaleLogarithmic(t *testing.T) {
+	t.Parallel()
 	p := scalePreview(t, "1", "=1/0", "100", "1000")
 	a, err := (&ChartScale{LogBase: 10}).Resolve("line", "", p)
 	if err != nil || !slices.Equal(a.Ticks, []float64{1, 10, 100, 1000}) || a.Crossing != 1 || math.Abs(a.Position(10)-1./3) > 1e-14 {
@@ -101,6 +104,7 @@ func TestChartScaleLogarithmic(t *testing.T) {
 }
 
 func TestChartScaleRefusesMisleadingAxes(t *testing.T) {
+	t.Parallel()
 	p := scalePreview(t, "10", "30", "0")
 	for _, tc := range []struct {
 		s    ChartScale
@@ -122,6 +126,7 @@ func TestChartScaleRefusesMisleadingAxes(t *testing.T) {
 }
 
 func TestChartScaleNeverLabelsPositiveLogTicksAsZero(t *testing.T) {
+	t.Parallel()
 	_, err := (&ChartScale{LogBase: 10, Format: "number"}).Resolve("line", "", scalePreview(t, "0.001", "1"))
 	if err == nil || !strings.Contains(err.Error(), "rounds to zero") {
 		t.Fatal(err)
@@ -129,6 +134,7 @@ func TestChartScaleNeverLabelsPositiveLogTicksAsZero(t *testing.T) {
 }
 
 func TestChartScaleExtremePositions(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ lo, hi, base float64 }{
 		{0, 0, 0}, {0, math.SmallestNonzeroFloat64, 0},
 		{-math.MaxFloat64, math.MaxFloat64, 0},

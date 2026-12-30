@@ -56,6 +56,7 @@ var minimalValidPNG = []byte{
 }
 
 func TestSanitizeDownloadFilename(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name     string
 		raw      string
@@ -126,6 +127,7 @@ func TestSanitizeDownloadFilename(t *testing.T) {
 }
 
 func TestDownloadAssetStreamingCookiesSniffingCollisionsAndRedirects(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dir := t.TempDir()
 	assetsDir := filepath.Join(t.TempDir(), "assets")
@@ -447,6 +449,7 @@ func TestDownloadAssetStreamingCookiesSniffingCollisionsAndRedirects(t *testing.
 }
 
 func TestManagerNativeCEFDownloadCallbacks(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	vaultAssets := filepath.Join(t.TempDir(), "assets")
 	currentAssets := vaultAssets

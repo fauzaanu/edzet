@@ -12,6 +12,7 @@ import (
 )
 
 func TestProjectsListNeverLeaksPathsAndDeduplicates(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	w := workspace(t)
 	first := openFolder(t, w)
@@ -72,6 +73,7 @@ func TestProjectsListNeverLeaksPathsAndDeduplicates(t *testing.T) {
 }
 
 func TestSwitchProjectSecurityAndCapabilityErrors(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	w := workspace(t)
 	first := openFolder(t, w)

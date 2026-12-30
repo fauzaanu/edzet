@@ -15,6 +15,7 @@ import (
 )
 
 func TestBackgroundScanKeepsPendingFolderUntilItHasADocument(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	db, err := store.Open(ctx, t.TempDir())
 	if err != nil {
@@ -124,6 +125,7 @@ func documentTitles(t *testing.T, w *Workspace, project string) map[string]model
 }
 
 func TestBackgroundScanReadsNothingWhenNothingChanged(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	db, err := store.Open(ctx, t.TempDir())
 	if err != nil {
@@ -296,6 +298,7 @@ func BenchmarkRefreshVaultUnchanged(b *testing.B) {
 }
 
 func TestAtomicSyncWithoutOpenVaultAndCacheInvalidation(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	db, err := store.Open(ctx, t.TempDir())
 	if err != nil {

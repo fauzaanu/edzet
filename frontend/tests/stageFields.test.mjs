@@ -1,9 +1,7 @@
 import assert from 'node:assert/strict'
 import { after, before, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { svelte } from '@sveltejs/vite-plugin-svelte'
-import { createServer } from 'vite'
-
+import { createFastViteServer as createServer } from './viteTestHelper.mjs'
 let server, subtotalRows, markSubtotal
 before(async () => {
   server = await createServer({
@@ -11,7 +9,7 @@ before(async () => {
     configFile: false, appType: 'custom', logLevel: 'silent',
     cacheDir: fileURLToPath(new URL('../node_modules/.vite-stage-fields', import.meta.url)),
     server: { middlewareMode: true, hmr: false, ws: false, watch: null },
-    plugins: [svelte()],
+    plugins: [],
   })
   const module = await server.ssrLoadModule('/src/lib/spreadsheets/StageFields.svelte')
   subtotalRows = module.subtotalRows

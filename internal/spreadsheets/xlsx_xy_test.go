@@ -10,6 +10,7 @@ import (
 )
 
 func TestXLSXIndependentXY(t *testing.T) {
+	t.Parallel()
 	raw, err := os.ReadFile("testdata/xlsx_xy.xlsx")
 	if err != nil {
 		t.Fatal(err)
@@ -47,6 +48,7 @@ func TestXLSXIndependentXY(t *testing.T) {
 }
 
 func TestXLSXScatterMarkerOnly(t *testing.T) {
+	t.Parallel()
 	wb := NewWorkbook("Data", false)
 	wb.Sheets[0].Cells = map[string]string{"A1": "1", "A2": "4", "B1": "8", "B2": "2", "C1": "3", "C2": "5"}
 	wb.Sheets[0].Charts = []Chart{{ID: "scatter", Schema: ChartSchema, Type: "scatter", Range: "A1:C2", Series: []ChartSeries{{Column: "B", XColumn: "A", Mark: "points", Color: "#A0B1C2"}, {Column: "C", XColumn: "A", Mark: "straight", HideMarkers: true}}}}

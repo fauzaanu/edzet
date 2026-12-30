@@ -284,6 +284,7 @@ func (c *mockCDP) Close() error {
 }
 
 func TestSessionControlEpochsAndAIAccess(t *testing.T) {
+	t.Parallel()
 	aiEnabled := true
 	var invalidations []uint64
 	ctrl := NewSessionControl(
@@ -334,6 +335,7 @@ func TestSessionControlEpochsAndAIAccess(t *testing.T) {
 }
 
 func TestManagerTabsControlCDPAndPluginDisable(t *testing.T) {
+	t.Parallel()
 	appData := t.TempDir()
 	// Create a fake installed runtime file & profile file to verify SetPluginEnabled(false)
 	// never deletes engine binaries or profiles.
@@ -491,6 +493,7 @@ func TestManagerTabsControlCDPAndPluginDisable(t *testing.T) {
 }
 
 func TestAgentSnapshotFollowedByAgentActPreservesRefsAndBackgroundTabEvents(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	peer := newFakeCDPPeer()
 	peer.handle("Accessibility.getFullAXTree", func(json.RawMessage) (any, *cdp.ProtocolError) {
@@ -630,6 +633,7 @@ func TestAgentSnapshotFollowedByAgentActPreservesRefsAndBackgroundTabEvents(t *t
 }
 
 func TestAgentFollowsTargetTab(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	be := newMockBackend()
 	var activated []string
@@ -710,6 +714,7 @@ func (b *blockingOpenBackend) OpenTab(ctx context.Context, req OpenTabRequest) (
 }
 
 func TestManagerOpenTabConcurrentDisableClosesBackendTab(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	be := &blockingOpenBackend{
 		mockBackend: newMockBackend(),
@@ -755,6 +760,7 @@ func TestManagerOpenTabConcurrentDisableClosesBackendTab(t *testing.T) {
 }
 
 func TestManagerAppliesLastBoundsOnOpenActivateAndClosePromotion(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	be := newMockBackend()
 	mgr, err := NewManager(ManagerOptions{
@@ -813,6 +819,7 @@ func TestManagerAppliesLastBoundsOnOpenActivateAndClosePromotion(t *testing.T) {
 }
 
 func TestManagerAdBlockOverlayContextMenuAndClearBrowsingData(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	be := newMockBackend()
 	cdpMock := newMockCDP()
@@ -978,6 +985,7 @@ func TestManagerAdBlockOverlayContextMenuAndClearBrowsingData(t *testing.T) {
 }
 
 func TestManagerClearsStaleFaviconOnCrossOriginNavigation(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	be := newMockBackend()
 	mgr, err := NewManager(ManagerOptions{
@@ -1081,6 +1089,7 @@ func TestManagerClearsStaleFaviconOnCrossOriginNavigation(t *testing.T) {
 }
 
 func TestViewportSuppressionSurvivesTabChanges(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	be := newMockBackend()
 	mgr, err := NewManager(ManagerOptions{ResolveFile: testBrowserFile, AppDataDir: t.TempDir(), Backend: be})
@@ -1137,6 +1146,7 @@ func TestViewportSuppressionSurvivesTabChanges(t *testing.T) {
 }
 
 func TestClearProfileDoesNotDeleteLiveDirectory(t *testing.T) {
+	t.Parallel()
 	be := newMockBackend()
 	mgr, err := NewManager(ManagerOptions{ResolveFile: testBrowserFile, AppDataDir: t.TempDir(), Backend: be})
 	if err != nil {
@@ -1168,6 +1178,7 @@ func TestClearProfileDoesNotDeleteLiveDirectory(t *testing.T) {
 }
 
 func TestSingleEngineStatusAndDiagnostics(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	be := newMockBackend()
 	var diagEvents []DiagnosticEvent
@@ -1227,6 +1238,7 @@ func testBrowserFile(_ context.Context, project, _ string) (string, string, erro
 }
 
 func TestOpenTabRequiresWorkspaceResolver(t *testing.T) {
+	t.Parallel()
 	manager, err := NewManager(ManagerOptions{AppDataDir: t.TempDir(), Backend: newMockBackend()})
 	if err != nil {
 		t.Fatal(err)
@@ -1238,6 +1250,7 @@ func TestOpenTabRequiresWorkspaceResolver(t *testing.T) {
 }
 
 func TestConcurrentAgentOpensPublishEachSelectionBeforeNextOpen(t *testing.T) {
+	t.Parallel()
 	backend := newMockBackend()
 	started, release := make(chan struct{}), make(chan struct{})
 	var once sync.Once

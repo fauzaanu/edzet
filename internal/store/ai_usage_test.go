@@ -6,6 +6,7 @@ import (
 )
 
 func TestAIUsageRollingWindows(t *testing.T) {
+	t.Parallel()
 	s := openTestStore(t, t.TempDir())
 	now := time.Date(2026, 11, 27, 12, 0, 0, 123, time.UTC)
 	for _, row := range []struct {

@@ -13,6 +13,7 @@ import (
 )
 
 func TestStageReferences(t *testing.T) {
+	t.Parallel()
 	raw, err := os.ReadFile("testdata/stages_reference.json")
 	if err != nil {
 		t.Fatal(err)
@@ -91,6 +92,7 @@ func stageExample(t *testing.T, kind string) (*Workbook, Chart) {
 }
 
 func TestStageSubtotalReconciliation(t *testing.T) {
+	t.Parallel()
 	wb, c := stageExample(t, "waterfall")
 	owner := wb.Sheets[0]
 	owner.Charts = []Chart{c}
@@ -126,6 +128,7 @@ func TestStageSubtotalReconciliation(t *testing.T) {
 }
 
 func TestStageInvalidDataAndBindings(t *testing.T) {
+	t.Parallel()
 	wb, c := stageExample(t, "waterfall")
 	for _, refs := range [][]string{{"F5"}, {"F9"}, {"F4"}, {"C7"}, {"F7", "F7"}, {"F12"}, {"f7"}, {"$F$7"}} {
 		c.Subtotals = refs
@@ -158,6 +161,7 @@ func TestStageInvalidDataAndBindings(t *testing.T) {
 }
 
 func TestStageTotalsAndSVG(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		kind     string
 		values   []string

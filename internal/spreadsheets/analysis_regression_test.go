@@ -22,6 +22,7 @@ func regressionClose(t *testing.T, label string, got *float64, want float64) {
 }
 
 func TestAnalysisRegressionR(t *testing.T) {
+	t.Parallel()
 	data, err := os.ReadFile("testdata/analysis_regression_r.json")
 	if err != nil {
 		t.Fatal(err)
@@ -108,6 +109,7 @@ func TestAnalysisRegressionR(t *testing.T) {
 }
 
 func TestAnalysisRegressionSpecialCases(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name, status string
 		x, y         []float64
@@ -147,6 +149,7 @@ func TestAnalysisRegressionSpecialCases(t *testing.T) {
 }
 
 func TestAnalysisRegressionDrillAndConditioning(t *testing.T) {
+	t.Parallel()
 	d := &analysisData{firstRow: 8, rows: 203, fields: map[string][]Value{}}
 	for i := range d.rows {
 		d.fields["X"] = append(d.fields["X"], Number(1e14+float64(i)))
@@ -193,6 +196,7 @@ func TestAnalysisRegressionDrillAndConditioning(t *testing.T) {
 }
 
 func TestAnalysisRegressionBoundsAndCancellation(t *testing.T) {
+	t.Parallel()
 	d := &analysisData{firstRow: 1, rows: 52, fields: map[string][]Value{}}
 	for _, col := range []string{"A", "B", "C"} {
 		for i := range d.rows {
@@ -217,6 +221,7 @@ func TestAnalysisRegressionBoundsAndCancellation(t *testing.T) {
 }
 
 func TestAnalysisRegressionFormulaProvenance(t *testing.T) {
+	t.Parallel()
 	wb := NewWorkbook("Data", true)
 	sheet := wb.Sheets[0]
 	sheet.Cells = map[string]string{
@@ -264,6 +269,7 @@ func regressionBenchmarkInput(n int) *analysisData {
 }
 
 func TestAnalysisRegressionLogTailAndCancellation(t *testing.T) {
+	t.Parallel()
 	d := regressionBenchmarkInput(5000)
 	s := AnalysisSpec{Method: "regression", Values: []string{"A", "B"}}
 	out, err := analyzeRegression(t.Context(), s, d)

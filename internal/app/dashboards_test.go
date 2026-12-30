@@ -12,6 +12,7 @@ import (
 )
 
 func TestDashboardVaultLifecycleUndoAndConflicts(t *testing.T) {
+	t.Parallel()
 	w, folder, _ := spreadsheetWorkspace(t)
 	vaultDir := folder.Path
 	exports := NewExports(w, filepath.Join(t.TempDir(), "exports"))

@@ -20,7 +20,33 @@ import (
 	"edzet/internal/plugins"
 	"edzet/internal/skills"
 	"edzet/internal/store"
+	"edzet/internal/testutil"
+	"runtime"
 )
+
+var plugDBTemplate testutil.WorkspaceDBTemplate
+
+// stubBuiltinCLIs installs fast no-op built-in CLI shims ahead of PATH so
+// Runner.Usage and ListHarnesses never fall back to real host binaries in
+// /opt/homebrew/bin or ~/.local/bin during plugin provider tests.
+func stubBuiltinCLIs(t *testing.T) {
+	t.Helper()
+	bin := t.TempDir()
+	names := []string{"agy", "antigravity-acp", "codex", "claude"}
+	body := "#!/bin/sh\nexit 1\n"
+	ext := ""
+	if runtime.GOOS == "windows" {
+		body = "@exit /b 1\r\n"
+		ext = ".cmd"
+	}
+	for _, name := range names {
+		if err := os.WriteFile(filepath.Join(bin, name+ext), []byte(body), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", bin)
+	t.Setenv("HOME", t.TempDir())
+}
 
 const providerSecret = "sk-plugin-0123456789abcdef"
 
@@ -54,8 +80,16 @@ type plugRig struct {
 
 func newPlugRig(t *testing.T) *plugRig {
 	t.Helper()
+	stubBuiltinCLIs(t)
 	t.Setenv("EDZET_VAULT_DIR", t.TempDir())
 	dir := t.TempDir()
+	plugDBTemplate.Seed(t, dir, func(ctx context.Context, d string) error {
+		s, err := store.Open(ctx, d)
+		if err != nil {
+			return err
+		}
+		return s.Close()
+	})
 	st, err := store.Open(t.Context(), dir)
 	if err != nil {
 		t.Fatal(err)
@@ -363,7 +397,7 @@ func TestPluginProviderStopSilenceDisableAndErrors(t *testing.T) {
 	}
 	cancelled(callID)
 
-	restore := ai.SetIdleTimeout(300 * time.Millisecond)
+	restore := ai.SetIdleTimeout(100 * time.Millisecond)
 	r.start(ai.Request{})
 	callID = <-started
 	end := r.wait()
@@ -400,7 +434,6 @@ func TestPluginProviderStopSilenceDisableAndErrors(t *testing.T) {
 }
 
 func TestPluginProviderCreditBalance(t *testing.T) {
-	t.Setenv("PATH", t.TempDir())
 	for _, tc := range []struct {
 		name, quota         string
 		balance             *ai.CreditBalance

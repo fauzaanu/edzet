@@ -21,6 +21,7 @@ import (
 )
 
 func TestCloudflaredMetricsReadyProbe(t *testing.T) {
+	t.Parallel()
 	var ready atomic.Bool
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/ready" {
@@ -53,6 +54,7 @@ func TestCloudflaredMetricsReadyProbe(t *testing.T) {
 }
 
 func TestNamedTunnelWedgeAutoRestartAndManualRestart(t *testing.T) {
+	t.Parallel()
 	origInterval := tunnelHealthInterval
 	origBackoffs := namedTunnelBackoffs
 	tunnelHealthInterval = 30 * time.Millisecond
@@ -238,6 +240,7 @@ func (f *parityFakeAI) ListSchedules(context.Context, chat.ListSchedulesRequest)
 }
 
 func TestParityOpsDesktopRunWatchStopQueueSteerUsageAndPush(t *testing.T) {
+	t.Parallel()
 	ws := workspace(t)
 	openFolder(t, ws)
 	_, proj, ok := ws.ActiveProjectSnapshot()
@@ -369,6 +372,7 @@ func TestParityOpsDesktopRunWatchStopQueueSteerUsageAndPush(t *testing.T) {
 }
 
 func TestPushCapAndFollowOptOut(t *testing.T) {
+	t.Parallel()
 	// Verify legacy client (without "push" cap) receives NO push frames,
 	// while a "push"-capable client receives follow frames and can opt out via subscribe.
 	dir := t.TempDir()
