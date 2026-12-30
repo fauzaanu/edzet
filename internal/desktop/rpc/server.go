@@ -77,6 +77,8 @@ type Server struct {
 	url        string
 	shellWS    string
 
+	baseCtx      context.Context
+	cancelBase   context.CancelFunc
 	serveErrCh   chan error
 	shutdownOnce sync.Once
 }
@@ -151,8 +153,10 @@ func NewServer(cfg Config) (*Server, error) {
 	baseURL := "http://" + boundAddr
 	shellWS := "ws://" + boundAddr + ShellWSPath
 
+	baseCtx, cancelBase := context.WithCancel(context.Background())
 	httpSrv := &http.Server{
 		Handler:           root,
+		BaseContext:       func(net.Listener) context.Context { return baseCtx },
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       60 * time.Second,
 	}
@@ -167,6 +171,8 @@ func NewServer(cfg Config) (*Server, error) {
 		shell:      shell,
 		url:        baseURL,
 		shellWS:    shellWS,
+		baseCtx:    baseCtx,
+		cancelBase: cancelBase,
 		serveErrCh: make(chan error, 1),
 	}
 
@@ -254,9 +260,15 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	}
 	var shutdownErr error
 	s.shutdownOnce.Do(func() {
+		if s.cancelBase != nil {
+			s.cancelBase()
+		}
 		_ = s.events.Close()
 		_ = s.shell.Close()
 		shutdownErr = s.httpServer.Shutdown(ctx)
+		if shutdownErr != nil {
+			_ = s.httpServer.Close()
+		}
 	})
 	return shutdownErr
 }

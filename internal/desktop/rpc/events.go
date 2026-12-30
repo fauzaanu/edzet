@@ -501,7 +501,9 @@ func (h *EventHub) Close() error {
 
 	for _, c := range clients {
 		c.closeDone()
-		_ = c.conn.Close(websocket.StatusGoingAway, "server shutting down")
+		// CloseNow tears down the WebSocket immediately without waiting up to
+		// coder/websocket's 5s close-handshake timeout per client during shutdown.
+		_ = c.conn.CloseNow()
 	}
 	return nil
 }
@@ -574,7 +576,7 @@ func (h *EventHub) serveAuthenticatedClient(r *http.Request, conn *websocket.Con
 	if h.closed {
 		h.mu.Unlock()
 		cancelWrite()
-		_ = conn.Close(websocket.StatusGoingAway, "server shutting down")
+		_ = conn.CloseNow()
 		return
 	}
 	h.clients[client.id] = client
@@ -610,7 +612,7 @@ func (h *EventHub) serveAuthenticatedClient(r *http.Request, conn *websocket.Con
 			writeErr := conn.Write(wCtx, websocket.MessageText, msg)
 			cancel()
 			if writeErr != nil {
-				_ = conn.Close(websocket.StatusGoingAway, "write failed")
+				_ = conn.CloseNow()
 				return
 			}
 		}

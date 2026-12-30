@@ -434,7 +434,7 @@ func validToken(token string) bool {
 
 func (l *Loopback) Close() error {
 	l.cancel()
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	if err := l.server.Shutdown(ctx); err != nil {
 		_ = l.server.Close()

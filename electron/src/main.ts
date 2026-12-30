@@ -49,6 +49,8 @@ export const DEFAULT_WINDOW_HEIGHT = 840;
 export const MIN_WINDOW_WIDTH = 640;
 export const MIN_WINDOW_HEIGHT = 480;
 export const WINDOW_STATE_FILENAME = 'window-state.json';
+export const CORE_FORCE_KILL_TIMEOUT_MS = 1_500;
+export const HARD_EXIT_TIMEOUT_MS = 2_000;
 const WINDOW_STATE_SAVE_DEBOUNCE_MS = 300;
 
 // ---------------------------------------------------------------------------
@@ -611,11 +613,215 @@ export function normalizeFileFilters(rawFilters: FileFilterParam[]): FileFilter[
   return out;
 }
 
+export function shouldQuitOnWindowAllClosed(_platform: NodeJS.Platform | string): boolean {
+  // Edzet is a single-window app: when macOS Edzet Remote keeps the app alive
+  // on close, window.closing returns allow:false and hides the window rather
+  // than closing it. Whenever window-all-closed fires on ANY platform
+  // (including darwin), all windows are gone and the app must quit cleanly.
+  return true;
+}
+
+export function shouldBypassPreventUnload(state: {
+  isQuitting: boolean;
+  allowWindowClose: boolean;
+}): boolean {
+  return Boolean(state.isQuitting || state.allowWindowClose);
+}
+
+export interface ClosableWindowLike {
+  isDestroyed: () => boolean;
+  destroy: () => void;
+}
+
+export interface TerminableProcessLike {
+  killed?: boolean;
+  exitCode?: number | null;
+  signalCode?: NodeJS.Signals | null;
+  kill: (signal?: NodeJS.Signals | number) => boolean | void;
+  once?: (event: 'exit', listener: (...args: unknown[]) => void) => unknown;
+}
+
+export interface QuitFinalizerDeps {
+  onBeginQuit?: () => void;
+  flushWindowState?: () => void;
+  clearCapability?: () => void;
+  disposeRecorderTray?: () => void;
+  shutdownBrowserTabs?: () => void;
+  closeShellBridge?: () => void;
+  getCoreProcess?: () => TerminableProcessLike | null;
+  clearCoreProcess?: () => void;
+  getAllWindows: () => ClosableWindowLike[];
+  clearMainWindow?: () => void;
+  appQuit: () => void;
+  appExit: (code: number) => void;
+  coreForceKillTimeoutMs?: number;
+  hardExitTimeoutMs?: number;
+  setTimer?: (fn: () => void, ms: number) => NodeJS.Timeout;
+  clearTimer?: (timer: NodeJS.Timeout) => void;
+}
+
+export interface QuitFinalizer {
+  finalizeQuit: () => void;
+  teardownRuntime: () => void;
+  clearTimers: () => void;
+  isFinalized: () => boolean;
+}
+
+export function createQuitFinalizer(deps: QuitFinalizerDeps): QuitFinalizer {
+  const coreForceKillTimeoutMs = deps.coreForceKillTimeoutMs ?? CORE_FORCE_KILL_TIMEOUT_MS;
+  const hardExitTimeoutMs = deps.hardExitTimeoutMs ?? HARD_EXIT_TIMEOUT_MS;
+  const setTimer = deps.setTimer ?? ((fn, ms) => setTimeout(fn, ms));
+  const clearTimer = deps.clearTimer ?? ((timer) => clearTimeout(timer));
+
+  let finalized = false;
+  let terminatingCore: TerminableProcessLike | null = null;
+  let coreKillTimer: NodeJS.Timeout | null = null;
+  let hardExitTimer: NodeJS.Timeout | null = null;
+
+  const isProcessAlive = (proc: TerminableProcessLike | null): proc is TerminableProcessLike =>
+    Boolean(proc && proc.exitCode == null && proc.signalCode == null);
+
+  const clearCoreKillTimer = (): void => {
+    if (coreKillTimer !== null) {
+      clearTimer(coreKillTimer);
+      coreKillTimer = null;
+    }
+  };
+
+  const clearHardExitTimer = (): void => {
+    if (hardExitTimer !== null) {
+      clearTimer(hardExitTimer);
+      hardExitTimer = null;
+    }
+  };
+
+  const forceKillCoreIfAlive = (): void => {
+    const proc = terminatingCore ?? deps.getCoreProcess?.() ?? null;
+    if (!isProcessAlive(proc)) {
+      terminatingCore = null;
+      return;
+    }
+    try {
+      proc.kill('SIGKILL');
+    } catch {
+      // ignore
+    }
+  };
+
+  const terminateCoreProcess = (): void => {
+    const proc = deps.getCoreProcess?.() ?? null;
+    deps.clearCoreProcess?.();
+    if (!isProcessAlive(proc)) {
+      return;
+    }
+    terminatingCore = proc;
+    proc.once?.('exit', () => {
+      clearCoreKillTimer();
+      if (terminatingCore === proc) {
+        terminatingCore = null;
+      }
+    });
+    try {
+      proc.kill('SIGTERM');
+    } catch {
+      // ignore
+    }
+    clearCoreKillTimer();
+    const timer = setTimer(() => {
+      coreKillTimer = null;
+      forceKillCoreIfAlive();
+    }, coreForceKillTimeoutMs);
+    if (timer && typeof timer.unref === 'function') {
+      timer.unref();
+    }
+    coreKillTimer = timer;
+  };
+
+  const teardownRuntime = (): void => {
+    try {
+      deps.clearCapability?.();
+    } catch {
+      // ignore
+    }
+    try {
+      deps.disposeRecorderTray?.();
+    } catch {
+      // ignore
+    }
+    try {
+      deps.shutdownBrowserTabs?.();
+    } catch {
+      // ignore
+    }
+    try {
+      deps.closeShellBridge?.();
+    } catch {
+      // ignore
+    }
+    terminateCoreProcess();
+  };
+
+  const finalizeQuit = (): void => {
+    deps.onBeginQuit?.();
+    if (finalized) {
+      return;
+    }
+    finalized = true;
+
+    try {
+      deps.flushWindowState?.();
+    } catch {
+      // ignore
+    }
+
+    teardownRuntime();
+
+    for (const win of deps.getAllWindows()) {
+      try {
+        if (win && !win.isDestroyed()) {
+          win.destroy();
+        }
+      } catch {
+        // ignore
+      }
+    }
+    try {
+      deps.clearMainWindow?.();
+    } catch {
+      // ignore
+    }
+
+    clearHardExitTimer();
+    const exitTimer = setTimer(() => {
+      hardExitTimer = null;
+      forceKillCoreIfAlive();
+      deps.appExit(0);
+    }, hardExitTimeoutMs);
+    if (exitTimer && typeof exitTimer.unref === 'function') {
+      exitTimer.unref();
+    }
+    hardExitTimer = exitTimer;
+
+    deps.appQuit();
+  };
+
+  return {
+    finalizeQuit,
+    teardownRuntime,
+    clearTimers: () => {
+      clearCoreKillTimer();
+      clearHardExitTimer();
+    },
+    isFinalized: () => finalized,
+  };
+}
+
 // ---------------------------------------------------------------------------
 // Electron Main Process Runtime
 // ---------------------------------------------------------------------------
 
 let mainWindow: BrowserWindow | null = null;
+let flushMainWindowState: (() => void) | null = null;
 let mainAllowedOrigin = '';
 let mainCoreCapability = '';
 let coreProcess: ChildProcess | null = null;
@@ -628,6 +834,61 @@ let isQuitting = false;
 let beforeQuitInFlight = false;
 let allowWindowClose = false;
 const pendingIncomingUrls: IncomingUrlRoute[] = [];
+
+const quitFinalizer = createQuitFinalizer({
+  onBeginQuit: () => {
+    isQuitting = true;
+    allowWindowClose = true;
+  },
+  flushWindowState: () => {
+    flushMainWindowState?.();
+  },
+  clearCapability: () => {
+    mainCoreCapability = '';
+  },
+  disposeRecorderTray: () => {
+    if (recorderTray) {
+      recorderTray.dispose();
+      recorderTray = null;
+    }
+    recorderPermissions = null;
+  },
+  shutdownBrowserTabs: () => {
+    if (browserTabs) {
+      browserTabs.shutdownAll();
+      browserTabs = null;
+    }
+  },
+  closeShellBridge: () => {
+    if (shellBridge) {
+      shellBridge.close();
+      shellBridge = null;
+    }
+  },
+  getCoreProcess: () => coreProcess,
+  clearCoreProcess: () => {
+    coreProcess = null;
+  },
+  getAllWindows: () => BrowserWindow.getAllWindows(),
+  clearMainWindow: () => {
+    flushMainWindowState = null;
+    mainWindow = null;
+  },
+  appQuit: () => {
+    app.quit();
+  },
+  appExit: (code) => {
+    app.exit(code);
+  },
+});
+
+function teardownRuntime(): void {
+  quitFinalizer.teardownRuntime();
+}
+
+function finalizeQuit(): void {
+  quitFinalizer.finalizeQuit();
+}
 
 function focusMainWindow(): void {
   if (IS_HEADLESS_TEST || !mainWindow || mainWindow.isDestroyed()) {
@@ -769,6 +1030,9 @@ function spawnEdzetCore(
     });
 
     child.once('exit', (code, signal) => {
+      if (coreProcess === child) {
+        coreProcess = null;
+      }
       if (!settled) {
         settled = true;
         clearTimeout(timeout);
@@ -781,9 +1045,7 @@ function spawnEdzetCore(
         console.error(
           `[edzet-electron] edzet-core exited unexpectedly (code=${code}, signal=${signal})`,
         );
-        isQuitting = true;
-        allowWindowClose = true;
-        app.quit();
+        finalizeQuit();
       }
     });
   });
@@ -1043,7 +1305,7 @@ function registerShellHandlers(bridge: ShellBridge): void {
     isQuitting = true;
     allowWindowClose = true;
     setImmediate(() => {
-      app.quit();
+      finalizeQuit();
     });
     return { ok: true };
   });
@@ -1111,6 +1373,7 @@ function createMainWindow(handshake: CoreHandshake): BrowserWindow {
     if (IS_HEADLESS_TEST || win.isDestroyed()) return;
     saveWindowStateSync(windowStatePath, captureWindowState(), IS_HEADLESS_TEST);
   };
+  flushMainWindowState = flushWindowState;
 
   const scheduleWindowStateSave = () => {
     if (IS_HEADLESS_TEST || win.isDestroyed()) return;
@@ -1227,11 +1490,23 @@ function createMainWindow(handshake: CoreHandshake): BrowserWindow {
     return { action: 'deny' };
   });
 
+  // Never let renderer beforeunload listeners veto a confirmed close or quit.
+  win.webContents.on('will-prevent-unload', (event) => {
+    if (shouldBypassPreventUnload({ isQuitting, allowWindowClose })) {
+      event.preventDefault();
+    }
+  });
+
   // Lock down any child audience window so it cannot navigate off-origin or spawn popups.
   win.webContents.on('did-create-window', (childWin) => {
     childWin.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     childWin.webContents.on('will-navigate', (event, targetUrl) => {
       if (!isEdzetOrigin(targetUrl, allowedOrigin)) {
+        event.preventDefault();
+      }
+    });
+    childWin.webContents.on('will-prevent-unload', (event) => {
+      if (shouldBypassPreventUnload({ isQuitting, allowWindowClose })) {
         event.preventDefault();
       }
     });
@@ -1245,7 +1520,7 @@ function createMainWindow(handshake: CoreHandshake): BrowserWindow {
       return;
     }
     event.preventDefault();
-    if (closeInFlight) {
+    if (beforeQuitInFlight || closeInFlight) {
       return;
     }
     closeInFlight = true;
@@ -1256,7 +1531,7 @@ function createMainWindow(handshake: CoreHandshake): BrowserWindow {
         const shouldPrevent = Boolean(
           res && (res.preventClose === true || res.cancel === true || res.allow === false),
         );
-        if (!shouldPrevent) {
+        if (!shouldPrevent && !isQuitting) {
           allowWindowClose = true;
           if (!win.isDestroyed()) {
             win.close();
@@ -1265,9 +1540,11 @@ function createMainWindow(handshake: CoreHandshake): BrowserWindow {
       })
       .catch(() => {
         // Never deadlock window close if edzet-core doesn't respond in time.
-        allowWindowClose = true;
-        if (!win.isDestroyed()) {
-          win.close();
+        if (!isQuitting) {
+          allowWindowClose = true;
+          if (!win.isDestroyed()) {
+            win.close();
+          }
         }
       })
       .finally(() => {
@@ -1286,6 +1563,7 @@ function createMainWindow(handshake: CoreHandshake): BrowserWindow {
       } catch {
         // ignore session teardown errors
       }
+      flushMainWindowState = null;
       mainWindow = null;
     }
   });
@@ -1307,57 +1585,6 @@ function createMainWindow(handshake: CoreHandshake): BrowserWindow {
 
   void win.loadURL(handshake.url);
   return win;
-}
-
-function teardownRuntime(): void {
-  mainCoreCapability = '';
-  if (recorderTray) {
-    try {
-      recorderTray.dispose();
-    } catch {
-      // ignore
-    }
-    recorderTray = null;
-  }
-  recorderPermissions = null;
-
-  if (browserTabs) {
-    try {
-      browserTabs.shutdownAll();
-    } catch {
-      // ignore
-    }
-    browserTabs = null;
-  }
-
-  if (shellBridge) {
-    try {
-      shellBridge.close();
-    } catch {
-      // ignore
-    }
-    shellBridge = null;
-  }
-
-  if (coreProcess && !coreProcess.killed) {
-    const proc = coreProcess;
-    coreProcess = null;
-    try {
-      proc.kill('SIGTERM');
-    } catch {
-      // ignore
-    }
-    const forceKillTimer = setTimeout(() => {
-      if (proc.exitCode === null && proc.signalCode === null) {
-        try {
-          proc.kill('SIGKILL');
-        } catch {
-          // ignore
-        }
-      }
-    }, 3_000);
-    forceKillTimer.unref();
-  }
 }
 
 // ---------------------------------------------------------------------------
@@ -1483,7 +1710,11 @@ function startElectronApp(): void {
   });
 
   app.on('before-quit', (event) => {
-    if (!isQuitting && shellBridge?.isConnected()) {
+    if (isQuitting) {
+      finalizeQuit();
+      return;
+    }
+    if (shellBridge?.isConnected()) {
       event.preventDefault();
       if (beforeQuitInFlight) {
         return;
@@ -1497,17 +1728,11 @@ function startElectronApp(): void {
             // Let Go's app.quit RPC resume quit once unsaved notebooks/files finish saving.
             return;
           }
-          isQuitting = true;
-          allowWindowClose = true;
-          teardownRuntime();
-          app.quit();
+          finalizeQuit();
         })
         .catch(() => {
           // Never deadlock quit on error or timeout.
-          isQuitting = true;
-          allowWindowClose = true;
-          teardownRuntime();
-          app.quit();
+          finalizeQuit();
         })
         .finally(() => {
           beforeQuitInFlight = false;
@@ -1515,14 +1740,12 @@ function startElectronApp(): void {
       return;
     }
 
-    isQuitting = true;
-    allowWindowClose = true;
-    teardownRuntime();
+    finalizeQuit();
   });
 
   app.on('window-all-closed', () => {
-    if (process.platform !== 'darwin' || isQuitting || IS_HEADLESS_TEST) {
-      app.quit();
+    if (shouldQuitOnWindowAllClosed(process.platform)) {
+      finalizeQuit();
     }
   });
 

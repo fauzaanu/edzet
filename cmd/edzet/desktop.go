@@ -35,6 +35,7 @@ import (
 	"edzet/internal/recorder"
 	"edzet/internal/remote"
 	"edzet/internal/skills"
+	"edzet/internal/spreadsheets"
 	"edzet/internal/store"
 	"edzet/internal/updater"
 	"edzet/internal/vault"
@@ -788,13 +789,11 @@ func runDesktop() error {
 	schedulesReady := make(chan struct{})
 	var schedules sync.WaitGroup
 
-	// Defer server.Shutdown before closeWorkspace so LIFO order tears down
-	// workspace resources (including browserManager.Close) before closing HTTP/WS.
-	defer func() {
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	shutdownServer := sync.OnceFunc(func() {
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
 		_ = server.Shutdown(shutdownCtx)
-	}()
+	})
 
 	closeWorkspace := sync.OnceFunc(func() {
 		phone.Close()
@@ -814,6 +813,7 @@ func runDesktop() error {
 			_ = recorderManager.Close()
 			desktop.SyncRecorderTray(server.Shell(), recorder.RecorderState{State: recorder.StateIdle})
 		}
+		spreadsheets.CloseDefaultScriptWorkerPool()
 		benchManager.Close()
 		_ = dhivehiMgr.Close()
 		runner.Close()
@@ -822,7 +822,11 @@ func runDesktop() error {
 		_ = workspace.Close()
 		_ = lease.Close()
 	})
+	// Defer closeWorkspace before shutdownServer so LIFO order shuts down HTTP/WS
+	// (cancelling in-flight RPCs and closing WebSockets cleanly) before tearing down
+	// workspace resources, SQLite, and browserManager.
 	defer closeWorkspace()
+	defer shutdownServer()
 
 	openSingle := func(opts rpc.OpenFileDialogOptions) (string, error) {
 		paths, err := server.Shell().OpenFileDialog(context.Background(), opts)
@@ -1073,10 +1077,8 @@ func runDesktop() error {
 	case <-quitCh:
 	}
 
+	shutdownServer()
 	closeWorkspace()
-	shutdownCtx, cancelShutdown := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancelShutdown()
-	_ = server.Shutdown(shutdownCtx)
 	return nil
 }
 

@@ -190,7 +190,7 @@ func (c *activeShellConn) runWriter() {
 		cancel()
 		if err != nil {
 			c.closeSignal()
-			_ = c.conn.Close(websocket.StatusGoingAway, "shell write failed")
+			_ = c.conn.CloseNow()
 			return
 		}
 	}
@@ -523,7 +523,7 @@ func (b *ShellBridge) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		b.mu.Unlock()
 		ac.closeSignal()
 		<-ac.writerDone
-		_ = wsConn.Close(websocket.StatusGoingAway, "server shutting down")
+		_ = wsConn.CloseNow()
 		return
 	}
 	prev := b.active
@@ -538,7 +538,7 @@ func (b *ShellBridge) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 
 	if prev != nil {
 		prev.closeSignal()
-		_ = prev.conn.Close(websocket.StatusGoingAway, "replaced by new shell connection")
+		_ = prev.conn.CloseNow()
 	}
 
 	defer func() {
@@ -773,7 +773,9 @@ func (b *ShellBridge) Close() error {
 
 		if active != nil {
 			active.closeSignal()
-			_ = active.conn.Close(websocket.StatusGoingAway, "server shutting down")
+			// CloseNow avoids coder/websocket's 5s synchronous close handshake wait
+			// so server shutdown completes immediately even if the peer is already exiting.
+			_ = active.conn.CloseNow()
 		}
 		done := make(chan struct{})
 		go func() {

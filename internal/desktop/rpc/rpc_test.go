@@ -2054,6 +2054,58 @@ func TestWSRPCHeaderAuthenticatedElectronMode(t *testing.T) {
 	}
 }
 
+func TestServerShutdownFastWithActiveWebSockets(t *testing.T) {
+	gate, err := desktop.NewCoreGate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	gate.DisableBootstrap()
+
+	srv, err := rpc.NewServer(rpc.Config{
+		CoreGate:     gate,
+		MarshalError: marshalTestWorkspaceError,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	hs := srv.Handshake()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	eventsURL := "ws" + strings.TrimPrefix(srv.URL(), "http") + rpc.RPCEventsPath
+	eventsConn, _, err := websocket.Dial(ctx, eventsURL, &websocket.DialOptions{
+		HTTPHeader: http.Header{rpc.CoreCapabilityHeader: {hs.CoreCapability}},
+	})
+	if err != nil {
+		t.Fatalf("dial events WS: %v", err)
+	}
+	defer eventsConn.CloseNow()
+	if _, _, err := eventsConn.Read(ctx); err != nil {
+		t.Fatalf("read events ready: %v", err)
+	}
+
+	shellConn, _, err := websocket.Dial(ctx, hs.ShellWS, &websocket.DialOptions{
+		HTTPHeader: http.Header{rpc.ShellTokenHeader: {hs.ShellToken}},
+	})
+	if err != nil {
+		t.Fatalf("dial shell WS: %v", err)
+	}
+	defer shellConn.CloseNow()
+
+	// Do NOT read or answer close frames on either client; Server.Shutdown must
+	// still return almost immediately instead of blocking on 5s WS close handshakes.
+	start := time.Now()
+	shutdownCtx, cancelShutdown := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancelShutdown()
+	if err := srv.Shutdown(shutdownCtx); err != nil {
+		t.Fatalf("Server.Shutdown: %v", err)
+	}
+	if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
+		t.Fatalf("Server.Shutdown took %v with open WebSockets (want <= 500ms)", elapsed)
+	}
+}
+
 type benchService struct{}
 
 func (b *benchService) Add(ctx context.Context, x, y int, label string) (samplePayload, error) {
