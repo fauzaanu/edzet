@@ -710,10 +710,25 @@ export interface PanelDefinition {
   render(container: HTMLElement): void | (() => void) | Promise<void | (() => void)>
 }
 
+export type IndicatorTone = 'default' | 'accent' | 'danger'
+
+export interface PanelUpdate {
+  title?: string
+  tooltip?: string
+  icon?: string
+  /** Optional short live indicator text appended to tooltip/aria-label (e.g. "Recording 04:57"). */
+  badgeText?: string
+  /** Visual tone for the panel's rail/toolbar icon. */
+  tone?: IndicatorTone
+  /** Subtle pulse animation on the icon (respects prefers-reduced-motion). */
+  active?: boolean
+}
+
 export interface PanelHandle {
   show(): void
   hide(): void
   toggle(): void
+  update(patch: PanelUpdate): void
   dispose(): void
 }
 
@@ -860,6 +875,45 @@ export interface StatusItemDefinition {
 
 export interface StatusItemHandle {
   update(patch: Partial<Pick<StatusItemDefinition, 'text' | 'tooltip' | 'icon'>>): void
+  dispose(): void
+}
+
+export interface ActivityIndicatorAction {
+  id: string
+  /** Compact button label shown inside the top workspace pill (up to 24 chars). */
+  label: string
+  /** Tooltip and accessible label when different from label. */
+  title?: string
+  /** A Lucide icon name. */
+  icon?: string
+  tone?: IndicatorTone
+  disabled?: boolean
+  onClick(): unknown
+}
+
+export interface ActivityIndicatorDefinition {
+  id: string
+  /** Live status label shown in the top workspace bar (up to 60 chars, e.g. "Recording 04:57"). */
+  label: string
+  /** Optional tooltip (up to 160 chars). */
+  tooltip?: string
+  /** A Lucide icon name. */
+  icon?: string
+  tone?: IndicatorTone
+  /** Defaults to true. Set false to register once and show only while active. */
+  visible?: boolean
+  /** Subtle pulse animation on the icon (respects prefers-reduced-motion). */
+  active?: boolean
+  /** Optional click handler on the main label/icon button. */
+  onClick?(): unknown
+  /** Up to 3 compact inline action buttons rendered inside the pill. */
+  actions?: ActivityIndicatorAction[]
+}
+
+export type ActivityIndicatorUpdate = Partial<Omit<ActivityIndicatorDefinition, 'id'>>
+
+export interface ActivityIndicatorHandle {
+  update(patch: ActivityIndicatorUpdate): void
   dispose(): void
 }
 
@@ -1790,6 +1844,8 @@ export interface EdzetPluginAPI {
     /** Show a standalone credit balance in the sidebar without registering an AI provider. */
     registerCreditBalance(source: CreditBalanceDefinition): Dispose
     registerStatusItem(item: StatusItemDefinition): StatusItemHandle
+    /** Adds a live activity pill to the top workspace bar beside working agents. */
+    registerActivityIndicator(indicator: ActivityIndicatorDefinition): ActivityIndicatorHandle
     registerContextMenuItem(item: ContextMenuItem): Dispose
     registerSidebarBadge(badge: SidebarBadge): Dispose
     openModal(modal: ModalDefinition): { close(): void }

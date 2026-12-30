@@ -25,6 +25,15 @@ function readPreferences(): Preferences {
 const idle: RecorderState = { state: 'idle', elapsedMs: 0, desktopAudio: false, microphone: false }
 const telemetryDrainTimeoutMs = 400
 const finalizingPollMs = 1500
+export const RECORDER_STATE_EVENT = 'edzet:recorder-state'
+export const RECORDER_STATE_REQUEST_EVENT = 'edzet:recorder-state-request'
+
+export interface RecorderStateEventDetail {
+  state: RecorderState['state']
+  elapsedMs: number
+  controlling: boolean
+  stopping: boolean
+}
 
 function waitBounded(promise: Promise<unknown>, timeoutMs: number): Promise<void> {
   return new Promise(resolve => {
@@ -70,6 +79,23 @@ class RecorderStore {
   private draining = Promise.resolve()
   private mediaStartMs = 0
   private selection = 0
+  private lastEmittedStateKey = ''
+  private readonly onStateRequest = () => { this.emitState(true) }
+
+  private emitState(force = false) {
+    const elapsedSec = Math.max(0, Math.floor(this.elapsedDisplayMs / 1000))
+    const key = `${this.state.state}:${elapsedSec}:${this.controlling ? 1 : 0}:${this.stopping ? 1 : 0}`
+    if (!force && key === this.lastEmittedStateKey) return
+    this.lastEmittedStateKey = key
+    if (typeof globalThis.dispatchEvent !== 'function' || typeof CustomEvent !== 'function') return
+    const detail: RecorderStateEventDetail = {
+      state: this.state.state,
+      elapsedMs: elapsedSec * 1000,
+      controlling: this.controlling,
+      stopping: this.stopping,
+    }
+    globalThis.dispatchEvent(new CustomEvent<RecorderStateEventDetail>(RECORDER_STATE_EVENT, { detail }))
+  }
 
   setPreferences(patch: Partial<Preferences>) {
     Object.assign(this.preferences, patch)
@@ -95,7 +121,15 @@ class RecorderStore {
   async init() {
     if (this.subscriptions.length) return
     const session = ++this.session
+    if (typeof globalThis.addEventListener === 'function') {
+      globalThis.addEventListener(RECORDER_STATE_REQUEST_EVENT, this.onStateRequest)
+    }
     this.subscriptions = [
+      () => {
+        if (typeof globalThis.removeEventListener === 'function') {
+          globalThis.removeEventListener(RECORDER_STATE_REQUEST_EVENT, this.onStateRequest)
+        }
+      },
       onRecorderEvent('recorder:state', state => { if (session === this.session) this.transition(state) }),
       onRecorderEvent('recorder:export_progress', job => { if (session === this.session) this.exportJob = job }),
     ]
@@ -110,10 +144,10 @@ class RecorderStore {
     this.elapsedTimer = undefined
     clearInterval(this.finalizingTimer)
     this.finalizingTimer = undefined
+    this.controlling = this.starting = this.stopping = false
     this.transition(idle)
     this.draining = Promise.resolve()
     this.pending = 0
-    this.controlling = this.starting = this.stopping = false
     this.error = this.stateError = ''
     this.drafts.clear()
     this.saves = Promise.resolve(true)
@@ -124,6 +158,7 @@ class RecorderStore {
     this.exportJob = null
     this.permissions = null
     this.capabilities = null
+    this.emitState()
   }
 
   syncState() {
@@ -159,12 +194,16 @@ class RecorderStore {
         const syncedAt = performance.now()
         const session = this.session
         this.elapsedTimer = setInterval(() => {
-          if (session === this.session) this.elapsedDisplayMs = next.elapsedMs + performance.now() - syncedAt
+          if (session === this.session) {
+            this.elapsedDisplayMs = next.elapsedMs + performance.now() - syncedAt
+            this.emitState()
+          }
         }, 1000)
         ;(this.elapsedTimer as { unref?: () => void })?.unref?.()
       }
     }
     this.state = next
+    this.emitState()
     if (next.state === 'finalizing') {
       // Fallback poll in case a WebSocket recorder:state=idle event is dropped
       // under heavy AI agent event traffic (EventHub drops frames on full buffer).
@@ -233,6 +272,7 @@ class RecorderStore {
   private control<T>(action: (current: () => boolean) => Promise<T>) {
     if (this.controlling) return
     this.controlling = true
+    this.emitState()
     return this.run(async current => {
       try { return await action(current) }
       catch (cause) {
@@ -242,7 +282,12 @@ class RecorderStore {
           await this.syncState()
         }
         throw cause
-      } finally { if (current()) this.controlling = false }
+      } finally {
+        if (current()) {
+          this.controlling = false
+          this.emitState()
+        }
+      }
     })
   }
 
@@ -288,6 +333,7 @@ class RecorderStore {
       const stopTelemetry = this.stopTelemetry
       this.stopTelemetry = undefined
       this.stopping = true
+      this.emitState()
       try {
         // Immediately detach listeners and bound the telemetry drain wait so
         // slow or backed-up IngestMarkers calls under heavy AI agent activity
@@ -305,7 +351,10 @@ class RecorderStore {
         this.activeTake = take
         return take
       } finally {
-        if (current()) this.stopping = false
+        if (current()) {
+          this.stopping = false
+          this.emitState()
+        }
       }
     })
   }

@@ -50,8 +50,9 @@ import type {
   InlineActionContext, InlineActionDefinition, InputRule, MastheadButton, MessageActionDefinition, ModalDefinition,
   NetRequestOptions, NetResponse, NetServerSentEvent, NetStreamHandle, NetStreamOptions, OAuthOptions, OAuthResult,
   PluginDBOptions, PluginDBStatement, PluginDBMigration, PluginScriptRequest,
-  PluginWebSocket, PanelDefinition, PanelHandle, PluginCommand, PluginEditorAPI, PluginFileEditorRegistration, PluginModule, PublisherDefinition, QuickPickItem,
+  PluginWebSocket, IndicatorTone, PanelDefinition, PanelHandle, PanelUpdate, PluginCommand, PluginEditorAPI, PluginFileEditorRegistration, PluginModule, PublisherDefinition, QuickPickItem,
   CreditBalanceDefinition, QuickPickOptions, SelectionAction, SettingsScope, SidebarBadge, SlashCommand, StatusItemDefinition, StatusItemHandle,
+  ActivityIndicatorAction, ActivityIndicatorDefinition, ActivityIndicatorHandle, ActivityIndicatorUpdate,
   IndexedDocument, IndexFilter, JobContext, JobRunContext, SearchDocumentsOptions, SearchProvider, SearchProviderMatch, VaultTask, VisibilityContext, When,
   SettingsTabContext, SettingsTabDefinition, VoiceProviderDefinition, VoiceState, WorkspacePageDefinition, WorkspacePageHandle, WorkspaceTabDefinition, WorkspaceTabHandle,
 } from './types'
@@ -71,7 +72,55 @@ export interface PanelEntry extends Owned {
   dockId: PluginPanelId; title: string
   /** A Lucide icon name for the right sidebar rail: the panel's own, else the plugin's manifest icon. */
   icon: string
+  tooltip?: string
+  badgeText?: string
+  tone?: IndicatorTone
+  active?: boolean
   render: PanelDefinition['render']
+}
+
+class PanelRecord implements PanelEntry {
+  readonly key: string
+  readonly pluginId: string
+  readonly dockId: PluginPanelId
+  readonly render: PanelDefinition['render']
+  title = $state('')
+  icon = $state('')
+  tooltip = $state('')
+  badgeText = $state('')
+  tone = $state<IndicatorTone>('default')
+  active = $state(false)
+
+  constructor(init: { key: string; pluginId: string; dockId: PluginPanelId; title: string; icon: string; render: PanelDefinition['render'] }) {
+    this.key = init.key
+    this.pluginId = init.pluginId
+    this.dockId = init.dockId
+    this.render = init.render
+    this.title = init.title
+    this.icon = init.icon
+  }
+}
+
+export interface ActivityIndicatorActionEntry {
+  id: string
+  label: string
+  title: string
+  icon: string
+  tone: IndicatorTone
+  disabled: boolean
+  onClick: () => unknown
+}
+
+export interface ActivityIndicatorEntry extends Owned {
+  id: string
+  label: string
+  tooltip: string
+  icon: string
+  tone: IndicatorTone
+  visible: boolean
+  active: boolean
+  onClick?: () => unknown
+  actions: ActivityIndicatorActionEntry[]
 }
 export interface SelectionActionEntry extends Owned { label: string; title: string; run: SelectionAction['run'] }
 export interface ExportFormatEntry extends Owned { label: string; ext: string; color: string; run: ExportFormatDefinition['run'] }
@@ -662,6 +711,33 @@ function coreSlot(value: unknown): CoreStatusSlot | undefined {
   return value
 }
 
+function indicatorTone(value: unknown, fallback: IndicatorTone = 'default'): IndicatorTone {
+  if (value === undefined) return fallback
+  if (value === 'default' || value === 'accent' || value === 'danger') return value
+  throw new TypeError('Indicator tone must be "default", "accent" or "danger".')
+}
+
+function parseIndicatorActions(actions: unknown): ActivityIndicatorActionEntry[] {
+  if (actions === undefined) return []
+  if (!Array.isArray(actions)) throw new TypeError('Activity indicator actions must be an array.')
+  if (actions.length > 3) throw new TypeError('An activity indicator may have at most 3 actions.')
+  const seen = new Set<string>()
+  return actions.map((action: ActivityIndicatorAction) => {
+    const actionId = requireId(action?.id, 'An activity indicator action')
+    if (seen.has(actionId)) throw new TypeError('Duplicate activity indicator action id: ' + actionId + '.')
+    seen.add(actionId)
+    return {
+      id: actionId,
+      label: requireText(action?.label, 'An activity indicator action label', 24),
+      title: optionalText(action?.title, 120),
+      icon: optionalText(action?.icon, 40),
+      tone: indicatorTone(action?.tone, 'default'),
+      disabled: Boolean(action?.disabled),
+      onClick: requireFunction(action?.onClick, 'onClick'),
+    }
+  })
+}
+
 function exportBlob(content: ExportContent) {
   if (content instanceof Blob) return content
   if (typeof content === 'string') return new Blob([content], { type: 'text/plain;charset=utf-8' })
@@ -736,6 +812,7 @@ class PluginRuntime {
   commands = $state.raw<CommandEntry[]>([])
   documentViews = $state.raw<DocumentViewEntry[]>([])
   statusItems = $state.raw<StatusItemEntry[]>([])
+  activityIndicators = $state.raw<ActivityIndicatorEntry[]>([])
   contextMenuItems = $state.raw<ContextMenuEntry[]>([])
   sidebarBadges = $state.raw<SidebarBadgeEntry[]>([])
   blockRenderers = $state.raw<BlockRendererEntry[]>([])
@@ -1254,6 +1331,7 @@ class PluginRuntime {
     this.commands = others(this.commands)
     this.documentViews = others(this.documentViews)
     this.statusItems = others(this.statusItems)
+    this.activityIndicators = others(this.activityIndicators)
     this.contextMenuItems = others(this.contextMenuItems)
     this.sidebarBadges = others(this.sidebarBadges)
     this.blockRenderers = others(this.blockRenderers)
@@ -1395,6 +1473,7 @@ class PluginRuntime {
       searchProviders: own(this.searchProviders),
       panels: own(this.panels), documentViews: own(this.documentViews), selectionActions: own(this.selectionActions),
       exportFormats: own(this.exportFormats), tools: own(this.aiTools), statusItems: own(this.statusItems),
+      activityIndicators: own(this.activityIndicators),
       inlineActions: own(this.inlineActions), chatCommands: own(this.chatCommands),
       contextProviders: own(this.contextProviders), messageActions: own(this.messageActions),
       contextMenuItems: own(this.contextMenuItems), sidebarBadges: own(this.sidebarBadges),
@@ -1518,6 +1597,18 @@ class PluginRuntime {
 
   runStatusItem(entry: StatusItemEntry) {
     if (entry.onClick) this.invoke(entry.pluginId, entry.text, () => entry.onClick!())
+  }
+
+  runActivityIndicator(entry: ActivityIndicatorEntry) {
+    if (entry.onClick && this.instances.get(entry.pluginId)?.active) {
+      this.invoke(entry.pluginId, entry.label, () => entry.onClick!())
+    }
+  }
+
+  runActivityIndicatorAction(entry: ActivityIndicatorEntry, action: ActivityIndicatorActionEntry) {
+    if (!action.disabled && this.instances.get(entry.pluginId)?.active) {
+      this.invoke(entry.pluginId, action.label, () => action.onClick())
+    }
   }
 
   contextMenuFor(target: ContextMenuTarget, context: Partial<ContextMenuContext> = {}) {
@@ -2819,9 +2910,15 @@ class PluginRuntime {
         },
         registerPanel: (panel: PanelDefinition) => {
           const dockId: PluginPanelId = `plugin:${id}:${requireId(panel?.id, 'A panel')}`
-          const entry: PanelEntry = { key: dockId, pluginId: id, dockId, title: requireText(panel.title, 'A panel title', 40),
-            icon: optionalText(panel.icon, 40) || optionalText(this.list.find(plugin => plugin.id === id)?.icon, 40),
-            render: requireFunction(panel.render, 'render') }
+          const defaultIcon = optionalText(panel.icon, 40) || optionalText(this.list.find(plugin => plugin.id === id)?.icon, 40)
+          const entry = new PanelRecord({
+            key: dockId,
+            pluginId: id,
+            dockId,
+            title: requireText(panel.title, 'A panel title', 40),
+            icon: defaultIcon,
+            render: requireFunction(panel.render, 'render'),
+          })
           const remove = this.register(instance, () => this.panels, next => { this.panels = next }, entry)
           layout.register(dockId, panel.defaultSide === 'left' ? 'left' : 'right', panel.defaultVisible !== false)
           const dispose = this.track(instance, () => { layout.unregister(dockId); remove() })
@@ -2830,6 +2927,21 @@ class PluginRuntime {
             show: () => { if (docked()) layout.show(dockId, true) },
             hide: () => { if (docked()) layout.show(dockId, false) },
             toggle: () => { if (docked()) layout.toggle(dockId) },
+            update: (patch: PanelUpdate) => {
+              if (!docked() || !patch || typeof patch !== 'object') return
+              const nextTitle = patch.title !== undefined ? requireText(patch.title, 'A panel title', 40) : entry.title
+              const nextTooltip = patch.tooltip !== undefined ? optionalText(patch.tooltip, 160) : entry.tooltip
+              const nextIcon = patch.icon !== undefined ? (optionalText(patch.icon, 40) || defaultIcon) : entry.icon
+              const nextBadgeText = patch.badgeText !== undefined ? optionalText(patch.badgeText, 40) : entry.badgeText
+              const nextTone = patch.tone !== undefined ? indicatorTone(patch.tone) : entry.tone
+              const nextActive = patch.active !== undefined ? Boolean(patch.active) : entry.active
+              entry.title = nextTitle
+              entry.tooltip = nextTooltip
+              entry.icon = nextIcon
+              entry.badgeText = nextBadgeText
+              entry.tone = nextTone
+              entry.active = nextActive
+            },
             dispose,
           }
           return handle
@@ -2908,6 +3020,44 @@ class PluginRuntime {
               if (text === entry.text && tooltip === entry.tooltip && icon === entry.icon) return
               const next = { ...entry, text, tooltip, icon }
               this.statusItems = this.statusItems.map(other => other === entry ? next : other)
+              entry = next
+            },
+            dispose,
+          }
+        },
+        registerActivityIndicator: (indicator: ActivityIndicatorDefinition): ActivityIndicatorHandle => {
+          const indicatorId = requireId(indicator?.id, 'An activity indicator')
+          let entry: ActivityIndicatorEntry = {
+            key: key('activity', indicatorId),
+            pluginId: id,
+            id: indicatorId,
+            label: requireText(indicator.label, 'An activity indicator label', 60),
+            tooltip: optionalText(indicator.tooltip, 160),
+            icon: optionalText(indicator.icon, 40),
+            tone: indicatorTone(indicator.tone, 'default'),
+            visible: indicator.visible !== false,
+            active: Boolean(indicator.active),
+            onClick: optional(indicator.onClick, 'onClick'),
+            actions: parseIndicatorActions(indicator.actions),
+          }
+          if (this.activityIndicators.some(other => other.key === entry.key)) throw new Error(entry.key + ' is already registered.')
+          this.activityIndicators = this.byManifestOrder([...this.activityIndicators, entry])
+          const dispose = this.track(instance, () => {
+            this.activityIndicators = this.activityIndicators.filter(other => other.key !== entry.key)
+          })
+          return {
+            update: (patch: ActivityIndicatorUpdate) => {
+              if (!instance.active || !this.activityIndicators.includes(entry) || !patch || typeof patch !== 'object') return
+              const label = patch.label !== undefined ? requireText(patch.label, 'An activity indicator label', 60) : entry.label
+              const tooltip = patch.tooltip !== undefined ? optionalText(patch.tooltip, 160) : entry.tooltip
+              const icon = patch.icon !== undefined ? optionalText(patch.icon, 40) : entry.icon
+              const tone = patch.tone !== undefined ? indicatorTone(patch.tone) : entry.tone
+              const visible = patch.visible !== undefined ? Boolean(patch.visible) : entry.visible
+              const active = patch.active !== undefined ? Boolean(patch.active) : entry.active
+              const onClick = 'onClick' in patch ? (patch.onClick === undefined ? undefined : requireFunction(patch.onClick, 'onClick')) : entry.onClick
+              const actions = patch.actions !== undefined ? parseIndicatorActions(patch.actions) : entry.actions
+              const next: ActivityIndicatorEntry = { ...entry, label, tooltip, icon, tone, visible, active, onClick, actions }
+              this.activityIndicators = this.activityIndicators.map(other => other === entry ? next : other)
               entry = next
             },
             dispose,

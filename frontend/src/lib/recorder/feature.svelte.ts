@@ -14,6 +14,10 @@ export const RECORDER_TAB_KEY = RECORDER_PLUGIN + ':tab:studio'
 export const RECORDER_TAB_MODE = (`plugin:${RECORDER_TAB_KEY}`) as PluginWorkspaceMode
 /** Custom window event dispatched by the bundled plugin's command palette commands. */
 export const RECORDER_COMMAND_EVENT = 'edzet:recorder-command'
+/** Custom window event emitted by recorderStore when live recording state changes. */
+export const RECORDER_STATE_EVENT = 'edzet:recorder-state'
+/** Custom window event dispatched by the recorder plugin to request the current state. */
+export const RECORDER_STATE_REQUEST_EVENT = 'edzet:recorder-state-request'
 
 /** Whether a workspace mode or tab key identifies the bundled Recorder tab. */
 export function isRecorderTabKey(key: string | null | undefined): boolean {

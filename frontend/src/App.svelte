@@ -76,20 +76,34 @@
 
   layout.enableDictionaryRail()
   /** The rail and sidebar header label for a right-side panel. */
+  function railPanel(id: PanelId) {
+    return plugins.panels.find(panel => panel.dockId === id)
+  }
   function railLabel(id: PanelId) {
     if (id === 'files') return 'Projects'
     if (id === 'outline') return t('outlinePanel')
     if (id === 'dictionary') return t('dhivehiDictionary')
-    return plugins.panels.find(panel => panel.dockId === id)?.title ?? id
+    return railPanel(id)?.title ?? id
   }
   function railTooltip(id: PanelId) {
-    return id === 'dictionary' ? 'Radheef & Spell Check' : railLabel(id)
+    if (id === 'dictionary') return 'Radheef & Spell Check'
+    const pluginPanel = railPanel(id)
+    if (pluginPanel) {
+      if (pluginPanel.tooltip) return pluginPanel.tooltip
+      return pluginPanel.badgeText ? `${pluginPanel.title} — ${pluginPanel.badgeText}` : pluginPanel.title
+    }
+    return railLabel(id)
+  }
+  function railAriaLabel(id: PanelId) {
+    const pluginPanel = railPanel(id)
+    if (pluginPanel) return railTooltip(id)
+    return railLabel(id)
   }
   function railIcon(id: PanelId) {
     if (id === 'files') return FolderOpen
     if (id === 'outline') return ListTree
     if (id === 'dictionary') return BookOpen
-    return resolvePluginIcon(plugins.panels.find(panel => panel.dockId === id)?.icon, 'PanelRight')
+    return resolvePluginIcon(railPanel(id)?.icon, 'PanelRight')
   }
   type Drop = { side: DockSide; target?: PanelId; after?: boolean; offset: number }
   let toolsExpanded = $state(false)
@@ -284,9 +298,13 @@
     const detail = (event as CustomEvent<{ action: string; label?: string }>).detail
     switch (detail?.action) {
       case 'open-studio': openRecorderStudioTab(); break
+      case 'open-panel': layout.open(RECORDER_PANEL_KEY); break
       case 'start-recording': await recorderStore.startRecording(); break
+      case 'pause-recording': await recorderStore.pauseRecording(); break
+      case 'resume-recording': await recorderStore.resumeRecording(); break
       case 'stop-recording': await stopAndOpenRecorder(); break
       case 'drop-marker': await recorderStore.dropManualMarker(detail.label ?? ''); break
+      case 'plugin-deactivated': break
     }
   }
 
@@ -2043,7 +2061,9 @@
       {/if}
       {#each railPanels as item (item.id)}
         {@const Icon = railIcon(item.id)}
-        <button type="button" class="rail-button" title={railTooltip(item.id)} aria-label={railLabel(item.id)}
+        {@const pluginPanel = railPanel(item.id)}
+        <button type="button" class="rail-button" class:indicator-active={Boolean(pluginPanel?.active)}
+          data-tone={pluginPanel?.tone} title={railTooltip(item.id)} aria-label={railAriaLabel(item.id)}
           aria-pressed={layout.rightOpen && layout.rightActive === item.id} onclick={() => layout.selectRight(item.id)}>
           <Icon size={17} strokeWidth={1.75} />
         </button>
@@ -2192,6 +2212,43 @@
     inset-inline-start: 0;
     inline-size: 2px;
     background: var(--accent);
+  }
+  .rail-button[data-tone='danger'] {
+    color: var(--danger);
+    background: color-mix(in srgb, var(--danger) 14%, transparent);
+  }
+  .rail-button[data-tone='danger']:hover {
+    color: var(--danger);
+    background: color-mix(in srgb, var(--danger) 20%, transparent);
+  }
+  .rail-button[data-tone='danger'][aria-pressed='true'] {
+    color: var(--danger);
+    background: color-mix(in srgb, var(--danger) 14%, transparent);
+  }
+  .rail-button[data-tone='danger'][aria-pressed='true']::before {
+    background: var(--danger);
+  }
+  .rail-button[data-tone='accent'] {
+    color: var(--accent);
+    background: var(--selection);
+  }
+  .rail-button[data-tone='accent']:hover {
+    color: var(--accent);
+    background: color-mix(in srgb, var(--accent-solid) 18%, transparent);
+  }
+  .rail-button[data-tone='accent'][aria-pressed='true'] {
+    color: var(--accent);
+    background: var(--selection);
+  }
+  .rail-button.indicator-active :global(svg) {
+    animation: rail-indicator-pulse 1.8s ease-in-out infinite;
+  }
+  @keyframes rail-indicator-pulse {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.45; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .rail-button.indicator-active :global(svg) { animation: none; }
   }
   @media print { .right-rail { display: none; } }
   .workspace { display: flex; inline-size: 100%; block-size: 100%; }
