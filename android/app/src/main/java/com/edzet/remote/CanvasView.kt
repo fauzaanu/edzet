@@ -878,14 +878,11 @@ internal class CanvasView(context: Context) : View(context) {
         if (fullBleedBmp != null) {
             drawBitmapCenterCrop(canvas, fullBleedBmp, rectF)
         } else {
-            fillPaint.color = accent
-            canvas.drawRect(obj.x, obj.y, obj.x + w, obj.y + 4f, fillPaint)
-
             val pad = 12f
             if (cam.zoom < 0.22f) {
-                drawLodLines(canvas, obj.x + pad, obj.y + 16f, w - pad * 2f, h - 24f, p.muted)
+                drawLodLines(canvas, obj.x + pad, obj.y + pad, w - pad * 2f, h - pad * 2f, p.muted)
             } else {
-                var cursorY = obj.y + 13f
+                var cursorY = obj.y + pad
 
                 // Kind chip + optional target pill
                 val kindLabel = if (info?.isChart == true) {

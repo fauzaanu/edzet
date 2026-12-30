@@ -105,10 +105,18 @@ type Workspace struct {
 	agentSettingsMu     sync.RWMutex
 	agentSettingsCached bool
 	agentSettings       AgentSettings
+	// canvasSync provides authoritative in-memory hot canvas state and coalesced
+	// background disk persistence. See canvas_sync.go.
+	canvasSync *canvasSyncManager
 }
 
 func NewWorkspace(s *store.Store, events EventBus) *Workspace {
-	return &Workspace{store: s, events: events, history: newHistoryState()}
+	return &Workspace{
+		store:      s,
+		events:     events,
+		history:    newHistoryState(),
+		canvasSync: newCanvasSyncManager(),
+	}
 }
 
 func change(operation string) changeSet {

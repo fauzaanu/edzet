@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"edzet/internal/browser/trail"
 	"edzet/internal/canvas"
@@ -18,6 +19,7 @@ import (
 	"edzet/internal/model"
 	"edzet/internal/presentations"
 	"edzet/internal/spreadsheets"
+	"edzet/internal/store"
 	"edzet/internal/vault"
 )
 
@@ -303,9 +305,39 @@ func (w *Workspace) ListCanvases(ctx context.Context, projectID string) ([]Canva
 		return nil, err
 	}
 	items := make([]CanvasSummaryItem, 0)
+	cs := w.getCanvasSync()
 	for _, d := range docs {
 		if d.Kind != model.DocumentCanvas {
 			continue
+		}
+		var scene canvas.Scene
+		ver := int64(d.Version)
+		updatedAt := d.UpdatedAt
+		if cs != nil {
+			if entry := cs.get(d.ID); entry != nil {
+				entry.mu.Lock()
+				if !entry.externalConflict && (entry.dirty || int64(d.Version) == entry.version) {
+					scene = entry.scene
+					ver = entry.version
+					if entry.updatedAt != "" {
+						updatedAt = entry.updatedAt
+					}
+					entry.mu.Unlock()
+					summary := canvas.Summary(scene)
+					items = append(items, CanvasSummaryItem{
+						ID:          d.ID,
+						ProjectID:   d.ProjectID,
+						FolderID:    d.FolderID,
+						Title:       d.Title,
+						Version:     ver,
+						UpdatedAt:   updatedAt,
+						ObjectCount: summary.ObjectCount,
+						Summary:     summary,
+					})
+					continue
+				}
+				entry.mu.Unlock()
+			}
 		}
 		parsed := canvas.ParseBody(d.Body)
 		summary := canvas.Summary(parsed.Scene)
@@ -314,8 +346,8 @@ func (w *Workspace) ListCanvases(ctx context.Context, projectID string) ([]Canva
 			ProjectID:   d.ProjectID,
 			FolderID:    d.FolderID,
 			Title:       d.Title,
-			Version:     int64(d.Version),
-			UpdatedAt:   d.UpdatedAt,
+			Version:     ver,
+			UpdatedAt:   updatedAt,
 			ObjectCount: summary.ObjectCount,
 			Summary:     summary,
 		})
@@ -332,6 +364,20 @@ func (w *Workspace) canvasDoc(ctx context.Context, id string) (model.Document, e
 		return model.Document{}, invalid("canvas id is required")
 	}
 	doc, err := w.GetDocument(ctx, id)
+	if err != nil {
+		return model.Document{}, err
+	}
+	if doc.Kind != model.DocumentCanvas {
+		return model.Document{}, notCanvas()
+	}
+	return doc, nil
+}
+
+func (w *Workspace) canvasDocRaw(ctx context.Context, id string) (model.Document, error) {
+	if strings.TrimSpace(id) == "" {
+		return model.Document{}, invalid("canvas id is required")
+	}
+	doc, err := w.store.GetDocument(ctx, id)
 	if err != nil {
 		return model.Document{}, err
 	}
@@ -409,12 +455,73 @@ func (w *Workspace) createCanvasWithScene(ctx context.Context, projectID string,
 	if err != nil {
 		return CanvasDocument{}, err
 	}
-	return toCanvasDocument(doc, canvas.ParseBody(doc.Body)), nil
+	parsed := canvas.ParseBody(doc.Body)
+	if cs := w.getCanvasSync(); cs != nil && !parsed.ReadOnly && !parsed.Corrupt {
+		cs.seedEntry(doc, parsed.Scene)
+	}
+	return toCanvasDocument(doc, parsed), nil
 }
 
 // GetCanvas loads and parses a canvas board, reporting read-only/corrupt state
-// without mutating or replacing the stored file.
+// without mutating or replacing the stored file. When the board is hot in
+// memory, GetCanvas returns the authoritative in-memory scene immediately.
 func (w *Workspace) GetCanvas(ctx context.Context, id string) (CanvasDocument, error) {
+	if strings.TrimSpace(id) == "" {
+		return CanvasDocument{}, invalid("canvas id is required")
+	}
+	cs := w.getCanvasSync()
+	if cs != nil {
+		if entry := cs.get(id); entry != nil {
+			entry.mu.Lock()
+			dirty := entry.dirty
+			extConflict := entry.externalConflict
+			diskVer := entry.diskVersion
+			if dirty && !extConflict {
+				out := entry.snapshotDocumentLocked()
+				entry.mu.Unlock()
+				return out, nil
+			}
+			entry.mu.Unlock()
+
+			if !extConflict {
+				verInfo, err := w.store.GetDocumentVersion(ctx, id)
+				if err != nil {
+					if errors.Is(err, model.ErrNotFound) {
+						w.canvasSyncAfterDelete(id, 0)
+					}
+					return CanvasDocument{}, err
+				}
+				if verInfo.Kind != model.DocumentCanvas {
+					return CanvasDocument{}, notCanvas()
+				}
+				if int64(verInfo.Version) == diskVer {
+					entry.mu.Lock()
+					if !entry.externalConflict && (entry.dirty || entry.diskVersion == diskVer) {
+						out := entry.snapshotDocumentLocked()
+						entry.mu.Unlock()
+						return out, nil
+					}
+					entry.mu.Unlock()
+				}
+			}
+		}
+
+		doc, err := w.canvasDocRaw(ctx, id)
+		if err != nil {
+			return CanvasDocument{}, err
+		}
+		parsed := canvas.ParseBody(doc.Body)
+		if parsed.ReadOnly || parsed.Corrupt {
+			doc.Version = int(cs.effectiveVersionForDB(doc.ID, int64(doc.Version)))
+			return toCanvasDocument(doc, parsed), nil
+		}
+		entry, _ := cs.seedEntry(doc, parsed.Scene)
+		entry.mu.Lock()
+		out := entry.snapshotDocumentLocked()
+		entry.mu.Unlock()
+		return out, nil
+	}
+
 	doc, err := w.canvasDoc(ctx, id)
 	if err != nil {
 		return CanvasDocument{}, err
@@ -424,62 +531,198 @@ func (w *Workspace) GetCanvas(ctx context.Context, id string) (CanvasDocument, e
 
 // SaveCanvas replaces a canvas scene at expected version. It refuses stale
 // versions (ErrConflict), rejects overwriting read-only or corrupt boards,
-// enforces size and geometry limits, and preserves unknown Extra keys.
+// enforces size and geometry limits, preserves unknown Extra keys, and buffers
+// hot edits in memory with coalesced background disk/SQLite persistence.
 func (w *Workspace) SaveCanvas(ctx context.Context, id string, version int64, scene canvas.Scene) (CanvasSaved, error) {
+	if strings.TrimSpace(id) == "" {
+		return CanvasSaved{}, invalid("canvas id is required")
+	}
 	expected, err := checkCanvasVersionInt(version)
 	if err != nil {
 		return CanvasSaved{}, err
-	}
-	doc, err := w.canvasDoc(ctx, id)
-	if err != nil {
-		return CanvasSaved{}, err
-	}
-	current := canvas.ParseBody(doc.Body)
-	if current.ReadOnly || current.Corrupt {
-		return CanvasSaved{}, invalid("cannot overwrite a read-only or corrupt canvas (%s)", current.ReadOnlyReason)
-	}
-	if doc.Version != expected {
-		return CanvasSaved{}, &model.Error{Code: model.ErrConflict, Message: "the canvas changed since it was opened"}
 	}
 	if scene.Version == 0 {
 		scene.Version = canvas.CurrentSchemaVersion
 	}
-	merged := canvas.MergePreservedExtra(current.Scene, scene)
-	stored, err := canvas.Serialize(merged)
-	if err != nil {
+	if scene.Objects == nil {
+		scene.Objects = []canvas.Object{}
+	}
+	if err := canvas.ValidateScene(scene); err != nil {
 		return CanvasSaved{}, invalid("%s", err)
 	}
-	doc.Body = stored
-	updated, err := w.UpdateDocument(ctx, doc, expected)
-	if err != nil {
-		return CanvasSaved{}, err
+	if estimateCanvasSceneBytes(scene) >= canvasSyncSizeCheckBytes {
+		if _, err := canvas.Serialize(scene); err != nil {
+			return CanvasSaved{}, invalid("%s", err)
+		}
 	}
-	return CanvasSaved{
-		ID:        updated.ID,
-		Version:   int64(updated.Version),
-		UpdatedAt: updated.UpdatedAt,
-	}, nil
+
+	cs := w.getCanvasSync()
+	if cs == nil {
+		doc, err := w.canvasDoc(ctx, id)
+		if err != nil {
+			return CanvasSaved{}, err
+		}
+		current := canvas.ParseBody(doc.Body)
+		if current.ReadOnly || current.Corrupt {
+			return CanvasSaved{}, invalid("cannot overwrite a read-only or corrupt canvas (%s)", current.ReadOnlyReason)
+		}
+		if doc.Version != expected {
+			return CanvasSaved{}, &model.Error{Code: model.ErrConflict, Message: "the canvas changed since it was opened"}
+		}
+		merged := canvas.MergePreservedExtra(current.Scene, scene)
+		stored, err := canvas.Serialize(merged)
+		if err != nil {
+			return CanvasSaved{}, invalid("%s", err)
+		}
+		doc.Body = stored
+		updated, err := w.UpdateDocument(ctx, doc, expected)
+		if err != nil {
+			return CanvasSaved{}, err
+		}
+		return CanvasSaved{
+			ID:        updated.ID,
+			Version:   int64(updated.Version),
+			UpdatedAt: updated.UpdatedAt,
+		}, nil
+	}
+
+	entry := cs.get(id)
+	if entry == nil {
+		doc, err := w.canvasDocRaw(ctx, id)
+		if err != nil {
+			return CanvasSaved{}, err
+		}
+		current := canvas.ParseBody(doc.Body)
+		if current.ReadOnly || current.Corrupt {
+			return CanvasSaved{}, invalid("cannot overwrite a read-only or corrupt canvas (%s)", current.ReadOnlyReason)
+		}
+		entry, _ = cs.seedEntry(doc, current.Scene)
+	}
+
+	entry.mu.Lock()
+	if entry.externalConflict || entry.version != int64(expected) {
+		entry.mu.Unlock()
+		return CanvasSaved{}, &model.Error{Code: model.ErrConflict, Message: "the canvas changed since it was opened"}
+	}
+	merged := canvas.MergePreservedExtra(entry.preservedBase, scene)
+	nowTS := store.NowTimestamp()
+	entry.scene = merged
+	entry.preservedBase = merged
+	entry.version++
+	entry.gen++
+	entry.updatedAt = nowTS
+	entry.dirty = true
+	entry.lastFlushErr = nil
+	if entry.firstDirtyAt.IsZero() {
+		entry.firstDirtyAt = time.Now()
+	}
+	w.scheduleCanvasFlushLocked(cs, entry, 0)
+	saved := CanvasSaved{
+		ID:        entry.id,
+		Version:   entry.version,
+		UpdatedAt: entry.updatedAt,
+	}
+	entry.mu.Unlock()
+	return saved, nil
 }
 
 // ApplyCanvasOps applies typed atomic operations at expected version, returning
-// the updated scene, new version, and inverse ops for undo.
+// the updated scene, new version, and inverse ops for undo. When the board has
+// unsaved in-memory edits, ops are applied cleanly on top of the latest live
+// scene and persisted immediately so search, backlinks, and live UI updates stay
+// authoritative.
 func (w *Workspace) ApplyCanvasOps(ctx context.Context, id string, version int64, opID string, ops []canvas.Op) (CanvasOpResult, error) {
+	if strings.TrimSpace(id) == "" {
+		return CanvasOpResult{}, invalid("canvas id is required")
+	}
 	expected, err := checkCanvasVersionInt(version)
 	if err != nil {
 		return CanvasOpResult{}, err
 	}
-	doc, err := w.canvasDoc(ctx, id)
-	if err != nil {
-		return CanvasOpResult{}, err
+	cs := w.getCanvasSync()
+	if cs == nil {
+		doc, err := w.canvasDoc(ctx, id)
+		if err != nil {
+			return CanvasOpResult{}, err
+		}
+		current := canvas.ParseBody(doc.Body)
+		if current.ReadOnly || current.Corrupt {
+			return CanvasOpResult{}, invalid("cannot edit a read-only or corrupt canvas (%s)", current.ReadOnlyReason)
+		}
+		if doc.Version != expected {
+			return CanvasOpResult{}, &model.Error{Code: model.ErrConflict, Message: "the canvas changed: read it again and retry at the new version"}
+		}
+		nextScene, inverse, err := canvas.ApplyOps(current.Scene, ops)
+		if err != nil {
+			return CanvasOpResult{}, invalid("%s", err)
+		}
+		stored, err := canvas.Serialize(nextScene)
+		if err != nil {
+			return CanvasOpResult{}, invalid("%s", err)
+		}
+		doc.Body = stored
+		updated, err := w.UpdateDocument(ctx, doc, expected)
+		if err != nil {
+			return CanvasOpResult{}, err
+		}
+		return CanvasOpResult{
+			ID:        updated.ID,
+			Version:   int64(updated.Version),
+			UpdatedAt: updated.UpdatedAt,
+			OpID:      opID,
+			Inverse:   inverse,
+			Scene:     nextScene,
+		}, nil
 	}
-	current := canvas.ParseBody(doc.Body)
-	if current.ReadOnly || current.Corrupt {
-		return CanvasOpResult{}, invalid("cannot edit a read-only or corrupt canvas (%s)", current.ReadOnlyReason)
+
+	entry := cs.get(id)
+	if entry == nil {
+		doc, err := w.canvasDocRaw(ctx, id)
+		if err != nil {
+			return CanvasOpResult{}, err
+		}
+		current := canvas.ParseBody(doc.Body)
+		if current.ReadOnly || current.Corrupt {
+			return CanvasOpResult{}, invalid("cannot edit a read-only or corrupt canvas (%s)", current.ReadOnlyReason)
+		}
+		entry, _ = cs.seedEntry(doc, current.Scene)
 	}
-	if doc.Version != expected {
+
+	entry.flushMu.Lock()
+	defer entry.flushMu.Unlock()
+
+	// If not dirty, verify SQLite hasn't advanced externally before applying ops.
+	entry.mu.Lock()
+	needFreshCheck := !entry.dirty && !entry.externalConflict
+	knownDiskVer := entry.diskVersion
+	entry.mu.Unlock()
+	if needFreshCheck {
+		if verInfo, verErr := w.store.GetDocumentVersion(ctx, id); verErr == nil && int64(verInfo.Version) != knownDiskVer {
+			doc, docErr := w.canvasDocRaw(ctx, id)
+			if docErr != nil {
+				return CanvasOpResult{}, docErr
+			}
+			parsed := canvas.ParseBody(doc.Body)
+			if parsed.ReadOnly || parsed.Corrupt {
+				return CanvasOpResult{}, invalid("cannot edit a read-only or corrupt canvas (%s)", parsed.ReadOnlyReason)
+			}
+			entry, _ = cs.seedEntry(doc, parsed.Scene)
+		}
+	}
+
+	entry.mu.Lock()
+	if entry.externalConflict || entry.version != int64(expected) {
+		entry.mu.Unlock()
 		return CanvasOpResult{}, &model.Error{Code: model.ErrConflict, Message: "the canvas changed: read it again and retry at the new version"}
 	}
-	nextScene, inverse, err := canvas.ApplyOps(current.Scene, ops)
+	entry.stopTimerLocked()
+	baseScene := entry.scene
+	targetVersion := entry.version + 1
+	expectedDBVersion := entry.diskVersion
+	snapGen := entry.gen
+	entry.mu.Unlock()
+
+	nextScene, inverse, err := canvas.ApplyOps(baseScene, ops)
 	if err != nil {
 		return CanvasOpResult{}, invalid("%s", err)
 	}
@@ -487,14 +730,62 @@ func (w *Workspace) ApplyCanvasOps(ctx context.Context, id string, version int64
 	if err != nil {
 		return CanvasOpResult{}, invalid("%s", err)
 	}
-	doc.Body = stored
-	updated, err := w.UpdateDocument(ctx, doc, expected)
+
+	// Re-verify no concurrent SaveCanvas raced while ApplyOps/Serialize ran.
+	entry.mu.Lock()
+	if entry.gen != snapGen || entry.externalConflict {
+		entry.mu.Unlock()
+		return CanvasOpResult{}, &model.Error{Code: model.ErrConflict, Message: "the canvas changed: read it again and retry at the new version"}
+	}
+	entry.mu.Unlock()
+
+	updatedAt := store.NowTimestamp()
+	updated, event, syncedSnapshot, err := w.persistCanvasBody(ctx, id, stored, int(expectedDBVersion), updatedAt, int(targetVersion))
 	if err != nil {
 		return CanvasOpResult{}, err
 	}
+
+	cs.flushCount.Add(1)
+
+	cs.mu.Lock()
+	entry.mu.Lock()
+	newDBVer := int64(updated.Version)
+	newOffset := targetVersion - newDBVer
+	if newOffset < 0 {
+		newOffset = 0
+	}
+	cs.offsets[id] = newOffset
+	entry.diskVersion = newDBVer
+	entry.title = updated.Title
+	entry.folderID = cloneOptionalString(updated.FolderID)
+	entry.direction = updated.Direction
+	entry.position = updated.Position
+	entry.externalConflict = false
+	entry.lastFlushErr = nil
+	if entry.gen == snapGen {
+		cloned := nextScene.Clone()
+		entry.scene = cloned
+		entry.preservedBase = cloned
+		entry.version = targetVersion
+		entry.updatedAt = updated.UpdatedAt
+		entry.dirty = false
+		entry.firstDirtyAt = time.Time{}
+		entry.gen++
+		entry.cachedBody = stored
+		entry.cachedBodyGen = entry.gen
+	}
+	entry.mu.Unlock()
+	cs.mu.Unlock()
+
+	if syncedSnapshot {
+		w.publish(event)
+	} else {
+		w.emit(event)
+	}
+
 	return CanvasOpResult{
 		ID:        updated.ID,
-		Version:   int64(updated.Version),
+		Version:   targetVersion,
 		UpdatedAt: updated.UpdatedAt,
 		OpID:      opID,
 		Inverse:   inverse,
@@ -1828,28 +2119,26 @@ func (w *Workspace) buildJSONCanvasImportResolver(ctx context.Context, projectID
 // InspectJSONCanvasExport analyzes a canvas board for JSON Canvas 1.0 export
 // fidelity without writing or modifying the board.
 func (w *Workspace) InspectJSONCanvasExport(ctx context.Context, id string) (canvas.JSONCanvasExportReport, error) {
-	doc, err := w.canvasDoc(ctx, id)
+	doc, err := w.GetCanvas(ctx, id)
 	if err != nil {
 		return canvas.JSONCanvasExportReport{}, err
 	}
-	parsed := canvas.ParseBody(doc.Body)
-	if parsed.Corrupt {
-		return canvas.JSONCanvasExportReport{}, invalid("cannot export a corrupt canvas: %s", parsed.ErrorMessage)
+	if doc.Corrupt {
+		return canvas.JSONCanvasExportReport{}, invalid("cannot export a corrupt canvas: %s", doc.ErrorMessage)
 	}
-	return canvas.InspectJSONCanvasExport(parsed.Scene), nil
+	return canvas.InspectJSONCanvasExport(doc.Scene), nil
 }
 
 // ExportJSONCanvas renders a canvas board to JSON Canvas 1.0 text without
 // altering the native .edzet scene. When the export is lossy and acceptLossy is
 // false, it returns an ErrValidation error so callers confirm first.
 func (w *Workspace) ExportJSONCanvas(ctx context.Context, id string, acceptLossy bool) (string, error) {
-	doc, err := w.canvasDoc(ctx, id)
+	doc, err := w.GetCanvas(ctx, id)
 	if err != nil {
 		return "", err
 	}
-	parsed := canvas.ParseBody(doc.Body)
-	if parsed.Corrupt {
-		return "", invalid("cannot export a corrupt canvas: %s", parsed.ErrorMessage)
+	if doc.Corrupt {
+		return "", invalid("cannot export a corrupt canvas: %s", doc.ErrorMessage)
 	}
 	paths := make(map[string]string)
 	entries, err := w.store.VaultEntries(ctx, doc.ProjectID)
@@ -1861,7 +2150,7 @@ func (w *Workspace) ExportJSONCanvas(ctx context.Context, id string, acceptLossy
 			paths[e.ID] = filepath.ToSlash(e.Path)
 		}
 	}
-	data, report, err := canvas.ExportJSONCanvasWithResolver(parsed.Scene, func(docID string) string {
+	data, report, err := canvas.ExportJSONCanvasWithResolver(doc.Scene, func(docID string) string {
 		return paths[docID]
 	})
 	if err != nil {

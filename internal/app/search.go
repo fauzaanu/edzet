@@ -22,6 +22,9 @@ func (w *Workspace) SearchDocuments(ctx context.Context, query string, folderID 
 // SearchProjectDocuments searches document titles and bodies in a specific
 // project. A non-empty folderID limits the search to that folder.
 func (w *Workspace) SearchProjectDocuments(ctx context.Context, projectID, query string, folderID *string, limit int) ([]model.DocumentMatch, error) {
+	if cs := w.getCanvasSync(); cs != nil && cs.hasDirty() {
+		_ = w.FlushAllCanvases(ctx)
+	}
 	if folderID != nil && *folderID == "" {
 		folderID = nil
 	}
@@ -51,6 +54,14 @@ func (w *Workspace) DuplicateProjectDocument(ctx context.Context, projectID, id 
 func (w *Workspace) duplicateDocument(ctx context.Context, id, projectID string, version int) (model.Document, error) {
 	if strings.TrimSpace(id) == "" {
 		return model.Document{}, invalid("document id is required")
+	}
+	if cs := w.getCanvasSync(); cs != nil && cs.hasState(id) {
+		if err := w.FlushCanvas(ctx, id); err != nil {
+			return model.Document{}, err
+		}
+		if version > 0 {
+			version = cs.translateExpectedDBVersion(id, version)
+		}
 	}
 	var result model.Document
 	err := w.mutate(ctx, "duplicate_document", func(tx *store.Store, event *changeSet) error {

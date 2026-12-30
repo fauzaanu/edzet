@@ -88,7 +88,8 @@ internal fun StudioUi.transcriptMarkdown(source: String): CharSequence {
                 ChatStyle.ITALIC -> span(android.text.style.StyleSpan(Typeface.ITALIC))
                 ChatStyle.STRIKE -> span(android.text.style.StrikethroughSpan())
                 ChatStyle.QUOTE -> {
-                    span(android.text.style.QuoteSpan(p.fieldLine, dp(3), dp(10)))
+                    span(android.text.style.LeadingMarginSpan.Standard(dp(10)))
+                    span(android.text.style.BackgroundColorSpan(p.surface))
                     span(android.text.style.ForegroundColorSpan(p.muted))
                 }
                 ChatStyle.HEADING -> {

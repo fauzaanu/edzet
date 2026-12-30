@@ -13,41 +13,69 @@ import (
 )
 
 func (w *Workspace) ListDocuments(ctx context.Context, projectID string, folderID *string) ([]model.Document, error) {
-	return w.store.ListDocuments(ctx, projectID, folderID)
+	docs, err := w.store.ListDocuments(ctx, projectID, folderID)
+	if err == nil {
+		w.overlayCanvasDocs(docs, true)
+	}
+	return docs, err
 }
 
 // ListDocumentMeta lists visible documents in a folder without loading body,
 // html_css, or layout blobs.
 func (w *Workspace) ListDocumentMeta(ctx context.Context, projectID string, folderID *string) ([]model.Document, error) {
-	return w.store.ListDocumentMeta(ctx, projectID, folderID)
+	docs, err := w.store.ListDocumentMeta(ctx, projectID, folderID)
+	if err == nil {
+		w.overlayCanvasDocs(docs, false)
+	}
+	return docs, err
 }
 
 // ListProjectDocuments lists the root documents and every top-level folder's
 // documents of a project in one query, in sidebar order.
 func (w *Workspace) ListProjectDocuments(ctx context.Context, projectID string) ([]model.Document, error) {
-	return w.store.ListProjectDocuments(ctx, projectID)
+	docs, err := w.store.ListProjectDocuments(ctx, projectID)
+	if err == nil {
+		w.overlayCanvasDocs(docs, true)
+	}
+	return docs, err
 }
 
 // ListProjectDocumentMeta lists every sidebar document of a project without
 // loading body, html_css, or layout blobs.
 func (w *Workspace) ListProjectDocumentMeta(ctx context.Context, projectID string) ([]model.Document, error) {
-	return w.store.ListProjectDocumentMeta(ctx, projectID)
+	docs, err := w.store.ListProjectDocumentMeta(ctx, projectID)
+	if err == nil {
+		w.overlayCanvasDocs(docs, false)
+	}
+	return docs, err
 }
 
 // ListProjectDocumentSummaries lists every sidebar-visible document of a
 // project without reading document bodies, layout JSON, or CSS payloads.
 func (w *Workspace) ListProjectDocumentSummaries(ctx context.Context, projectID string) ([]model.Document, error) {
-	return w.store.ListProjectDocumentSummaries(ctx, projectID)
+	docs, err := w.store.ListProjectDocumentSummaries(ctx, projectID)
+	if err == nil {
+		w.overlayCanvasDocs(docs, false)
+	}
+	return docs, err
 }
 
 // GetDocumentVersion returns lightweight document metadata without loading
 // its body from SQLite.
 func (w *Workspace) GetDocumentVersion(ctx context.Context, id string) (store.DocumentVersionInfo, error) {
-	return w.store.GetDocumentVersion(ctx, id)
+	info, err := w.store.GetDocumentVersion(ctx, id)
+	if err == nil {
+		w.overlayCanvasVersionInfo(&info)
+	}
+	return info, err
 }
 
 func (w *Workspace) GetDocument(ctx context.Context, id string) (model.Document, error) {
-	return w.store.GetDocument(ctx, id)
+	doc, err := w.store.GetDocument(ctx, id)
+	if err == nil {
+		w.overlayCanvasDoc(&doc, true)
+	}
+	return doc, err
 }
 
 func (w *Workspace) CreateDocument(ctx context.Context, item model.Document) (model.Document, error) {
@@ -131,6 +159,17 @@ func (w *Workspace) UpdateDocument(ctx context.Context, item model.Document, ver
 		return result, err
 	}
 
+	// Standalone update: flush any dirty in-memory canvas state for this ID
+	// before persisting metadata or body updates, and translate expected version.
+	canvasManaged := false
+	if cs := w.getCanvasSync(); cs != nil && cs.hasState(item.ID) {
+		if err := w.FlushCanvas(ctx, item.ID); err != nil {
+			return model.Document{}, err
+		}
+		version = cs.translateExpectedDBVersion(item.ID, version)
+		canvasManaged = true
+	}
+
 	// Standalone update: prepare validation, CSS sanitization, .edzet
 	// serialization, SHA-256 hashing, and temp-file fsync OUTSIDE SQLite's
 	// BEGIN IMMEDIATE write transaction so SQLite write locks are only held
@@ -139,6 +178,7 @@ func (w *Workspace) UpdateDocument(ctx context.Context, item model.Document, ver
 	var result model.Document
 	var plan autoSnapshotPlan
 	var syncedSnapshot bool
+	var bodyChanged bool
 
 	err := func() error {
 		w.vaultMu.Lock()
@@ -151,6 +191,7 @@ func (w *Workspace) UpdateDocument(ctx context.Context, item model.Document, ver
 		if current.Version != version {
 			return &model.Error{Code: model.ErrConflict, Message: fmt.Sprintf("expected version %d, found %d", version, current.Version)}
 		}
+		bodyChanged = item.Body != current.Body
 		if item.Kind != "" && !model.IsValidDocumentKind(string(item.Kind)) {
 			return invalid("invalid document kind")
 		}
@@ -271,6 +312,15 @@ func (w *Workspace) UpdateDocument(ctx context.Context, item model.Document, ver
 	if err != nil {
 		return model.Document{}, err
 	}
+	if canvasManaged || result.Kind == model.DocumentCanvas {
+		effVersion := w.canvasSyncAfterExternalWrite(result, bodyChanged)
+		result.Version = effVersion
+		event.Versions[result.ID] = effVersion
+		if d, ok := event.docs[result.ID]; ok {
+			d.Version = effVersion
+			event.docs[result.ID] = d
+		}
+	}
 	if syncedSnapshot {
 		w.publish(event)
 	} else {
@@ -280,7 +330,13 @@ func (w *Workspace) UpdateDocument(ctx context.Context, item model.Document, ver
 }
 
 func (w *Workspace) DeleteDocument(ctx context.Context, id string, version int) (WorkspaceChangedEvent, error) {
-	return w.mutateWithChange(ctx, "delete_document", func(tx *store.Store, event *changeSet) error {
+	if cs := w.getCanvasSync(); cs != nil && cs.hasState(id) {
+		if err := w.FlushCanvas(ctx, id); err != nil {
+			return WorkspaceChangedEvent{}, err
+		}
+		version = cs.translateExpectedDBVersion(id, version)
+	}
+	event, err := w.mutateWithChange(ctx, "delete_document", func(tx *store.Store, event *changeSet) error {
 		var err error
 		current, err := tx.GetDocument(ctx, id)
 		if err != nil {
@@ -294,9 +350,21 @@ func (w *Workspace) DeleteDocument(ctx context.Context, id string, version int) 
 		event.document(current)
 		return nil
 	})
+	if err == nil {
+		if eff := w.canvasSyncAfterDelete(id, event.Versions[id]); eff > 0 {
+			event.Versions[id] = eff
+		}
+	}
+	return event, err
 }
 
 func (w *Workspace) MoveDocument(ctx context.Context, move model.DocumentMove) (model.Document, error) {
+	if cs := w.getCanvasSync(); cs != nil && cs.hasState(move.ID) {
+		if err := w.FlushCanvas(ctx, move.ID); err != nil {
+			return model.Document{}, err
+		}
+		move.Version = cs.translateExpectedDBVersion(move.ID, move.Version)
+	}
 	var result model.Document
 	err := w.mutate(ctx, "move_document", func(tx *store.Store, event *changeSet) error {
 		var err error
@@ -307,6 +375,11 @@ func (w *Workspace) MoveDocument(ctx context.Context, move model.DocumentMove) (
 		result, err = tx.MoveDocument(ctx, move)
 		if err != nil {
 			return err
+		}
+		effVersion := result.Version
+		if result.Kind == model.DocumentCanvas {
+			effVersion = w.canvasSyncAfterExternalWrite(result, false)
+			result.Version = effVersion
 		}
 		event.project(current.ProjectID)
 		event.document(result)
@@ -358,6 +431,12 @@ func (w *Workspace) CreateSnapshot(ctx context.Context, request model.SnapshotRe
 }
 
 func (w *Workspace) createSnapshotWithMeta(ctx context.Context, id string, version int, meta model.RevisionMeta) (model.Revision, error) {
+	if cs := w.getCanvasSync(); cs != nil && cs.hasState(id) {
+		if err := w.FlushCanvas(ctx, id); err != nil {
+			return model.Revision{}, err
+		}
+		version = cs.translateExpectedDBVersion(id, version)
+	}
 	var result model.Revision
 	err := w.mutate(ctx, "create_snapshot", func(tx *store.Store, event *changeSet) error {
 		var err error
@@ -372,6 +451,9 @@ func (w *Workspace) createSnapshotWithMeta(ctx context.Context, id string, versi
 		if err != nil {
 			return err
 		}
+		if cs := w.getCanvasSync(); cs != nil && current.Kind == model.DocumentCanvas {
+			current.Version = int(cs.effectiveVersionForDB(current.ID, int64(current.Version)))
+		}
 		event.document(current)
 		event.entity(result.ID, 0)
 		return nil
@@ -380,6 +462,12 @@ func (w *Workspace) createSnapshotWithMeta(ctx context.Context, id string, versi
 }
 
 func (w *Workspace) RestoreRevision(ctx context.Context, request model.RestoreRequest) (model.Document, error) {
+	if cs := w.getCanvasSync(); cs != nil && cs.hasState(request.ID) {
+		if err := w.FlushCanvas(ctx, request.ID); err != nil {
+			return model.Document{}, err
+		}
+		request.Version = cs.translateExpectedDBVersion(request.ID, request.Version)
+	}
 	var result model.Document
 	err := w.mutate(ctx, "restore_revision", func(tx *store.Store, event *changeSet) error {
 		var err error
@@ -387,6 +475,9 @@ func (w *Workspace) RestoreRevision(ctx context.Context, request model.RestoreRe
 		result, revisionIDs, err = tx.RestoreRevision(ctx, request)
 		if err != nil {
 			return err
+		}
+		if result.Kind == model.DocumentCanvas {
+			result.Version = w.canvasSyncAfterExternalWrite(result, true)
 		}
 		event.document(result)
 		for _, id := range revisionIDs {

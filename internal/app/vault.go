@@ -282,6 +282,8 @@ func (w *Workspace) syncVaultBackgroundLocked(ctx context.Context, rt *vaultWatc
 	w.invalidateFolderCardCache(opened)
 	w.vaultMu.Unlock()
 
+	w.reconcileCanvasSyncAfterVaultResync(&event)
+
 	rt.clearPendingSyncIfPath(opened)
 	rt.notifyWake()
 
@@ -361,15 +363,22 @@ func (w *Workspace) openFolder(ctx context.Context, path string, migrate bool) (
 	if strings.TrimSpace(path) == "" {
 		return model.OpenFolder{}, invalid("folder path is required")
 	}
+	_ = w.FlushAllCanvases(ctx)
 	event := change("open_folder")
 	publish := false
 	usePublishDirect := false
 	var notifyVault string
 	var notifyFn func(string)
+	switchedVault := false
 	w.vaultMu.Lock()
 	defer func() {
 		w.vaultMu.Unlock()
 		if publish {
+			if switchedVault {
+				w.canvasSyncReset()
+			} else {
+				w.reconcileCanvasSyncAfterVaultResync(&event)
+			}
 			rt := w.watchRuntime()
 			rt.clearPendingSync()
 			rt.notifyWake()
@@ -496,6 +505,7 @@ func (w *Workspace) openFolder(ctx context.Context, path string, migrate bool) (
 	if err != nil {
 		return model.OpenFolder{}, vaultFailure(files.rollback(err))
 	}
+	switchedVault = w.opened != "" && w.opened != opened.Path
 	w.pendingFolders = nil
 	w.pluginRevisions = nil
 	w.opened = opened.Path
@@ -753,6 +763,9 @@ func (w *Workspace) RemoveFolderCard(ctx context.Context, path string) error {
 	if strings.TrimSpace(path) == "" {
 		return invalid("folder path is required")
 	}
+	if w.OpenVaultPath() == path {
+		_ = w.FlushAllCanvases(ctx)
+	}
 	event := change("remove_folder_card")
 	w.vaultMu.Lock()
 	closing := path == w.opened
@@ -790,6 +803,7 @@ func (w *Workspace) RemoveFolderCard(ctx context.Context, path string) error {
 		return err
 	}
 	if closing {
+		w.canvasSyncReset()
 		rt := w.watchRuntime()
 		rt.clearPendingSync()
 		rt.notifyWake()
@@ -818,6 +832,7 @@ func (w *Workspace) refreshVault(ctx context.Context, keepPending bool) (Workspa
 	defer func() {
 		w.vaultMu.Unlock()
 		if publish {
+			w.reconcileCanvasSyncAfterVaultResync(&event)
 			// Not emit: the scan's own findings do not make its snapshot stale.
 			w.publish(event)
 		}

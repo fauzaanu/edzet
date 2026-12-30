@@ -167,9 +167,7 @@ private class ReaderTabs(
             ) else null
             val pad = dp(if (sheets) 14 else 12)
             tab.setPadding(pad, 0, pad, 0)
-            if (sheets && current) {
-                tab.foreground = InsetDrawable(surface(p.accent, 1), dp(12), dp(46), dp(12), 0)
-            } else tab.foreground = InsetDrawable(feedback(), 0, gap, 0, gap)
+            tab.foreground = InsetDrawable(feedback(), 0, gap, 0, gap)
         }
         active = index
         doOnLayout {

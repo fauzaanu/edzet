@@ -15,6 +15,49 @@ func (w *Workspace) Batch(ctx context.Context, commands []model.Command) (Worksp
 	if len(commands) == 0 || len(commands) > MaxBatchCommands {
 		return WorkspaceChangedEvent{}, invalid("batch must contain 1 to %d commands", MaxBatchCommands)
 	}
+	if cs := w.getCanvasSync(); cs != nil {
+		if cs.hasDirty() {
+			if err := w.FlushAllCanvases(ctx); err != nil {
+				return WorkspaceChangedEvent{}, err
+			}
+		}
+		translated := make([]model.Command, len(commands))
+		copy(translated, commands)
+		for i := range translated {
+			cmd := &translated[i]
+			switch cmd.Operation {
+			case "update_document":
+				if cmd.Document != nil && cs.hasState(cmd.Document.ID) {
+					cmd.Version = cs.translateExpectedDBVersion(cmd.Document.ID, cmd.Version)
+				}
+			case "delete_document":
+				if cmd.Target != nil && cs.hasState(cmd.Target.ID) {
+					t := *cmd.Target
+					t.Version = cs.translateExpectedDBVersion(t.ID, t.Version)
+					cmd.Target = &t
+				}
+			case "move_document":
+				if cmd.DocumentMove != nil && cs.hasState(cmd.DocumentMove.ID) {
+					m := *cmd.DocumentMove
+					m.Version = cs.translateExpectedDBVersion(m.ID, m.Version)
+					cmd.DocumentMove = &m
+				}
+			case "create_snapshot":
+				if cmd.Snapshot != nil && cs.hasState(cmd.Snapshot.ID) {
+					s := *cmd.Snapshot
+					s.Version = cs.translateExpectedDBVersion(s.ID, s.Version)
+					cmd.Snapshot = &s
+				}
+			case "restore_revision":
+				if cmd.Restore != nil && cs.hasState(cmd.Restore.ID) {
+					r := *cmd.Restore
+					r.Version = cs.translateExpectedDBVersion(r.ID, r.Version)
+					cmd.Restore = &r
+				}
+			}
+		}
+		commands = translated
+	}
 	event := change("batch")
 	var rollbacks []func()
 	err := w.atomic(ctx, func(tx *store.Store, files *fileChanges) error {
@@ -36,6 +79,7 @@ func (w *Workspace) Batch(ctx context.Context, commands []model.Command) (Worksp
 		}
 		return WorkspaceChangedEvent{}, err
 	}
+	w.reconcileCanvasSyncAfterVaultResync(&event)
 	for _, command := range commands {
 		if command.Operation == "update_settings" {
 			w.InvalidateAgentSettings()

@@ -31,9 +31,54 @@ func TestOverlayScriptEmbedded(t *testing.T) {
 		"focusAnnotation",
 		"setPinsVisible",
 		"setCosmeticCSS",
+		"edzet-pop-dot",
+		"prefers-color-scheme: dark",
+		"#087450",
+		"rgba(15, 23, 42, 0.045)",
+		"rgba(255, 255, 255, 0.06)",
 	} {
 		if !strings.Contains(script, want) {
 			t.Errorf("OverlayScript() missing expected token %q", want)
+		}
+	}
+	if strings.Contains(script, "edzet-pop-bar") {
+		t.Error("OverlayScript() must not contain legacy edzet-pop-bar top stripe")
+	}
+
+	// Hard ban: no directional accent border stripes on .edzet-pop-quote or .edzet-popover.
+	for _, selector := range []string{".edzet-pop-quote {", ".edzet-popover {"} {
+		start := strings.Index(script, selector)
+		if start < 0 {
+			t.Fatalf("OverlayScript() missing CSS rule %q", selector)
+		}
+		end := strings.Index(script[start:], "}")
+		if end < 0 {
+			t.Fatalf("OverlayScript() unterminated CSS rule %q", selector)
+		}
+		ruleBody := script[start : start+end+1]
+		for _, forbidden := range []string{
+			"border-inline-start",
+			"border-inline-end",
+			"border-left",
+			"border-right",
+			"border-top: 3px",
+			"border-top: 2px",
+			"border-bottom: 3px",
+			"border-bottom: 2px",
+		} {
+			if strings.Contains(ruleBody, forbidden) {
+				t.Errorf("OverlayScript() rule %q must not use directional accent stripe %q", selector, forbidden)
+			}
+		}
+	}
+	for _, forbidden := range []string{
+		"border-inline-start",
+		"border-left:",
+		"border-right:",
+		"border-top: 3px",
+	} {
+		if strings.Contains(script, forbidden) {
+			t.Errorf("OverlayScript() must not contain directional accent border %q", forbidden)
 		}
 	}
 

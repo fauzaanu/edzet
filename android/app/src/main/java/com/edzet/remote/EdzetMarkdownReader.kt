@@ -141,7 +141,7 @@ internal class EdzetMarkdownReader(context: Context, private val rich: Boolean) 
                 isAccessibilityHeading = heading
                 if (heading && !rtl) letterSpacing = -.015f
             }
-            val fill = block.rgb("fill") ?: if (kind == "code" || block.optBoolean("header")) p.container else p.paper
+            val fill = block.rgb("fill") ?: if (kind == "code" || kind == "quote" || block.optBoolean("header")) p.container else p.paper
             val ink = if (kind == "quote" || kind == "image") p.muted else p.ink
             setTextColor(legible(ink, fill))
             text = runs(block, size, fill)
@@ -155,36 +155,32 @@ internal class EdzetMarkdownReader(context: Context, private val rich: Boolean) 
                     setPadding(dp(18), dp(15), dp(18), dp(15))
                     background = surface(fill, 12)
                 }
+                "quote" -> {
+                    setPadding(dp(14), dp(10), dp(14), dp(10))
+                    background = surface(fill, 8, p.line)
+                }
             }
         }
         val level = block.optInt("listLevel")
-        if (kind != "quote" && level == 0) return text
+        if (level == 0) return text
         return row().apply {
             gravity = Gravity.TOP
             val body = LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f)
             if (rtl) addView(text, body)
-            val bar = View(ctx).apply { setBackgroundColor(p.fieldLine) }
-            val barParams = LinearLayout.LayoutParams(dp(3), MATCH_PARENT).apply {
-                if (rtl) leftMargin = dp(bodySize.toInt()) else rightMargin = dp(bodySize.toInt())
-            }
-            if (kind == "quote" && !rtl) addView(bar, barParams)
-            if (level > 0) {
-                val indent = dp(if (rich) 32 else 28)
-                val inset = (level - 1).coerceAtMost(3) * indent
-                setPadding(if (rtl) 0 else inset, 0, if (rtl) inset else 0, 0)
-                addView(note(marker).apply {
-                    textSize = size
-                    includeFontPadding = false
-                    setLineHeight(text.lineHeight)
-                    textDirection = if (rtl) View.TEXT_DIRECTION_RTL else View.TEXT_DIRECTION_LTR
-                    gravity = if (rtl) Gravity.LEFT else Gravity.RIGHT
-                    setPadding(if (rtl) dp(7) else 0, 0, if (rtl) 0 else dp(7), 0)
-                    minWidth = indent
-                    maxWidth = dp(84)
-                    if (marker == "☑") setTextColor(p.accent)
-                })
-            }
-            if (kind == "quote" && rtl) addView(bar, barParams)
+            val indent = dp(if (rich) 32 else 28)
+            val inset = (level - 1).coerceAtMost(3) * indent
+            setPadding(if (rtl) 0 else inset, 0, if (rtl) inset else 0, 0)
+            addView(note(marker).apply {
+                textSize = size
+                includeFontPadding = false
+                setLineHeight(text.lineHeight)
+                textDirection = if (rtl) View.TEXT_DIRECTION_RTL else View.TEXT_DIRECTION_LTR
+                gravity = if (rtl) Gravity.LEFT else Gravity.RIGHT
+                setPadding(if (rtl) dp(7) else 0, 0, if (rtl) 0 else dp(7), 0)
+                minWidth = indent
+                maxWidth = dp(84)
+                if (marker == "☑") setTextColor(p.accent)
+            })
             if (!rtl) addView(text, body)
         }
     }

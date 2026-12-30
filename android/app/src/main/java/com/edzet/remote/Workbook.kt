@@ -30,8 +30,6 @@ internal class SheetTabs(context: Context, names: List<String>, private val chan
     HorizontalScrollView(context) {
     private val ui = StudioUi(context)
     private val strip = ui.row()
-    private val indicatorPaint = Paint().apply { color = ui.p.accentSolid }
-    private val indicatorHeight = ui.dp(2).toFloat()
     var selectedTabPosition = -1
         private set
 
@@ -39,14 +37,7 @@ internal class SheetTabs(context: Context, names: List<String>, private val chan
         isHorizontalScrollBarEnabled = false
         addView(strip)
         names.forEachIndexed { index, name ->
-            strip.addView(object : TextView(context) {
-                override fun onDraw(canvas: Canvas) {
-                    super.onDraw(canvas)
-                    if (isSelected) {
-                        canvas.drawRect(0f, height - indicatorHeight, width.toFloat(), height.toFloat(), indicatorPaint)
-                    }
-                }
-            }.apply {
+            strip.addView(TextView(context).apply {
                 text = name
                 gravity = Gravity.CENTER
                 includeFontPadding = false
@@ -72,7 +63,7 @@ internal class SheetTabs(context: Context, names: List<String>, private val chan
             tab.isSelected = i == index
             tab.setTextColor(if (tab.isSelected) ui.p.ink else ui.p.muted)
             tab.typeface = if (tab.isSelected) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
-            tab.background = if (tab.isSelected) ui.surface(ui.p.paper, 5) else ui.feedback()
+            tab.background = if (tab.isSelected) ui.surface(ui.p.paper, 6, ui.p.line) else ui.feedback()
         }
         post {
             val child = strip.getChildAt(index) ?: return@post
@@ -179,7 +170,6 @@ internal class WorkbookGrid(
     private val markedBg = ColorUtils.blendARGB(p.canvas, solid, .16f)
     private val rangeHighlightColor = ColorUtils.setAlphaComponent(solid, 33)
     private val oneDp = dp(1)
-    private val twoDp = dp(2)
     private val density = ctx.resources.displayMetrics.density
     private val dashedEffect = DashPathEffect(floatArrayOf(4 * density, 3 * density), 0f)
     private val sharedBorderPaint = Paint().apply { color = p.ink }
@@ -618,7 +608,6 @@ internal class WorkbookGrid(
         view.headingRow = row
         view.headingCol = col
         view.isCorner = corner
-        view.isMarked = marked
         view.text = label
         view.isSelected = marked
         view.typeface = if (marked) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
@@ -632,7 +621,6 @@ internal class WorkbookGrid(
         var headingRow = -1
         var headingCol = -1
         var isCorner = false
-        var isMarked = false
 
         init {
             gravity = Gravity.CENTER
@@ -653,12 +641,6 @@ internal class WorkbookGrid(
                 cornerPath.lineTo(x + (if (rtl) dp(10) else -dp(10)), h - dp(5))
                 cornerPath.close()
                 canvas.drawPath(cornerPath, sharedHeadingPaint)
-            } else if (isMarked) {
-                sharedHeadingPaint.color = solid
-                val size = twoDp.toFloat()
-                if (headingRow < 0) canvas.drawRect(0f, h - size, w, h, sharedHeadingPaint)
-                else if (rtl) canvas.drawRect(0f, 0f, size, h, sharedHeadingPaint)
-                else canvas.drawRect(w - size, 0f, w, h, sharedHeadingPaint)
             }
         }
     }

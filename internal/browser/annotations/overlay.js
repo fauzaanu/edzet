@@ -15,11 +15,11 @@
   const CONTEXT_WINDOW_CHARS = 32;
 
   const COLOR_THEME = {
-    amber:  { accent: '#d97706', soft: '#fef3c7', tint: 'rgba(217, 119, 6, 0.08)',  text: '#92400e', ring: 'rgba(217, 119, 6, 0.34)' },
-    blue:   { accent: '#2563eb', soft: '#dbeafe', tint: 'rgba(37, 99, 235, 0.08)',  text: '#1e40af', ring: 'rgba(37, 99, 235, 0.34)' },
-    green:  { accent: '#059669', soft: '#d1fae5', tint: 'rgba(5, 150, 105, 0.08)',  text: '#065f46', ring: 'rgba(5, 150, 105, 0.34)' },
-    rose:   { accent: '#e11d48', soft: '#ffe4e6', tint: 'rgba(225, 29, 72, 0.08)',  text: '#9f1239', ring: 'rgba(225, 29, 72, 0.34)' },
-    violet: { accent: '#7c3aed', soft: '#ede9fe', tint: 'rgba(124, 58, 237, 0.08)', text: '#5b21b6', ring: 'rgba(124, 58, 237, 0.34)' }
+    amber:  { accent: '#c87a10', soft: '#fef3c7', tint: 'rgba(200, 122, 16, 0.10)',  text: '#92400e', ring: 'rgba(200, 122, 16, 0.30)' },
+    blue:   { accent: '#2e6ab5', soft: '#dbeafe', tint: 'rgba(46, 106, 181, 0.10)',  text: '#1e40af', ring: 'rgba(46, 106, 181, 0.30)' },
+    green:  { accent: '#087450', soft: '#d1fae5', tint: 'rgba(8, 116, 80, 0.10)',    text: '#065a3e', ring: 'rgba(8, 116, 80, 0.30)' },
+    rose:   { accent: '#c63b54', soft: '#ffe4e6', tint: 'rgba(198, 59, 84, 0.10)',   text: '#9f1239', ring: 'rgba(198, 59, 84, 0.30)' },
+    violet: { accent: '#6d4ec4', soft: '#ede9fe', tint: 'rgba(109, 78, 196, 0.10)',  text: '#5b21b6', ring: 'rgba(109, 78, 196, 0.30)' }
   };
 
   // --- Event Bridge (buffers gracefully if CDP binding attaches slightly later) ---
@@ -664,17 +664,164 @@
       height: 100vh;
       pointer-events: none;
       z-index: 2147483646;
+      color-scheme: light dark;
     }
 
     .edzet-root {
+      --edzet-ease: cubic-bezier(0.2, 0, 0, 1);
+
+      /* Light theme — aligned with Edzet Design System */
+      --edzet-surface: #ffffff;
+      --edzet-surface-subtle: rgba(20, 24, 23, 0.022);
+      --edzet-quote-bg: rgba(15, 23, 42, 0.045);
+      --edzet-field-bg: #ffffff;
+      --edzet-ink: #1b1d21;
+      --edzet-muted: #505764;
+      --edzet-quiet: #717988;
+      --edzet-border: rgba(20, 24, 23, 0.12);
+      --edzet-hairline: rgba(20, 24, 23, 0.075);
+      --edzet-field-border: rgba(20, 24, 23, 0.16);
+      --edzet-hover: rgba(20, 24, 23, 0.055);
+      --edzet-pressed: rgba(20, 24, 23, 0.10);
+      --edzet-shadow:
+        0 1px 3px rgba(16, 24, 40, 0.07),
+        0 10px 24px -6px rgba(16, 24, 40, 0.14);
+
+      /* Edzet Emerald accent & semantic actions */
+      --edzet-accent: #087450;
+      --edzet-accent-hover: #066243;
+      --edzet-accent-active: #055238;
+      --edzet-focus-border: #087450;
+      --edzet-focus-ring: rgba(8, 116, 80, 0.24);
+      --edzet-danger: #c23b3b;
+      --edzet-danger-hover-bg: rgba(194, 59, 59, 0.09);
+      --edzet-danger-hover-ink: #a82e2e;
+      --edzet-btn-ink: #383e47;
+      --edzet-btn-sec-bg: rgba(20, 24, 23, 0.045);
+      --edzet-btn-sec-hover: rgba(20, 24, 23, 0.085);
+
+      /* Pins, chips & floating chrome */
+      --edzet-pin-ring: #ffffff;
+      --edzet-pin-shadow: 0 2px 6px rgba(16, 24, 40, 0.22), 0 0 0 1px rgba(16, 24, 40, 0.08);
+      --edzet-chip-hover-ring: rgba(20, 24, 23, 0.24);
+      --edzet-pill-bg: rgba(27, 29, 33, 0.94);
+      --edzet-pill-hover: #2c3037;
+      --edzet-pill-ink: #f8f9fa;
+      --edzet-pill-border: rgba(255, 255, 255, 0.10);
+      --edzet-hover-accent: #087450;
+      --edzet-hover-tint: rgba(8, 116, 80, 0.08);
+
+      /* Annotation color swatches (light) */
+      --edzet-c-amber: #c87a10;
+      --edzet-c-amber-tint: rgba(200, 122, 16, 0.10);
+      --edzet-c-amber-ring: rgba(200, 122, 16, 0.30);
+      --edzet-c-blue: #2e6ab5;
+      --edzet-c-blue-tint: rgba(46, 106, 181, 0.10);
+      --edzet-c-blue-ring: rgba(46, 106, 181, 0.30);
+      --edzet-c-green: #087450;
+      --edzet-c-green-tint: rgba(8, 116, 80, 0.10);
+      --edzet-c-green-ring: rgba(8, 116, 80, 0.30);
+      --edzet-c-rose: #c63b54;
+      --edzet-c-rose-tint: rgba(198, 59, 84, 0.10);
+      --edzet-c-rose-ring: rgba(198, 59, 84, 0.30);
+      --edzet-c-violet: #6d4ec4;
+      --edzet-c-violet-tint: rgba(109, 78, 196, 0.10);
+      --edzet-c-violet-ring: rgba(109, 78, 196, 0.30);
+
       position: fixed;
       inset: 0;
       pointer-events: none;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, "MV Boli", "Faruma", sans-serif;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", system-ui, "MV Faseyha", "Faruma", "Noto Sans Thaana", sans-serif;
       font-size: 13px;
-      line-height: 1.45;
-      color: #18181b;
+      line-height: 1.48;
+      color: var(--edzet-ink);
       -webkit-font-smoothing: antialiased;
+    }
+
+    @media (prefers-color-scheme: dark) {
+      .edzet-root {
+        --edzet-surface: #1b1d1e;
+        --edzet-surface-subtle: rgba(240, 244, 242, 0.028);
+        --edzet-quote-bg: rgba(255, 255, 255, 0.06);
+        --edzet-field-bg: #151718;
+        --edzet-ink: #eef1f0;
+        --edzet-muted: #9da5a3;
+        --edzet-quiet: #798280;
+        --edzet-border: rgba(240, 244, 242, 0.13);
+        --edzet-hairline: rgba(240, 244, 242, 0.08);
+        --edzet-field-border: rgba(240, 244, 242, 0.15);
+        --edzet-hover: rgba(240, 244, 242, 0.075);
+        --edzet-pressed: rgba(240, 244, 242, 0.12);
+        --edzet-shadow:
+          0 2px 8px rgba(0, 0, 0, 0.36),
+          0 12px 28px -6px rgba(0, 0, 0, 0.50),
+          inset 0 1px 0 rgba(255, 255, 255, 0.04);
+
+        --edzet-accent: #0a875d;
+        --edzet-accent-hover: #0c9b6b;
+        --edzet-accent-active: #087450;
+        --edzet-focus-border: #3ee882;
+        --edzet-focus-ring: rgba(62, 232, 130, 0.22);
+        --edzet-danger: #f07070;
+        --edzet-danger-hover-bg: rgba(240, 112, 112, 0.14);
+        --edzet-danger-hover-ink: #f78d8d;
+        --edzet-btn-ink: #cdd4d2;
+        --edzet-btn-sec-bg: rgba(240, 244, 242, 0.065);
+        --edzet-btn-sec-hover: rgba(240, 244, 242, 0.12);
+
+        --edzet-pin-ring: #1b1d1e;
+        --edzet-pin-shadow: 0 2px 8px rgba(0, 0, 0, 0.44), 0 0 0 1px rgba(240, 244, 242, 0.10);
+        --edzet-chip-hover-ring: rgba(240, 244, 242, 0.28);
+        --edzet-pill-bg: rgba(34, 37, 39, 0.96);
+        --edzet-pill-hover: #2f3437;
+        --edzet-pill-ink: #f0f4f2;
+        --edzet-pill-border: rgba(240, 244, 242, 0.14);
+        --edzet-hover-accent: #3ee882;
+        --edzet-hover-tint: rgba(62, 232, 130, 0.10);
+
+        /* Annotation color swatches (dark) */
+        --edzet-c-amber: #dd9228;
+        --edzet-c-amber-tint: rgba(221, 146, 40, 0.14);
+        --edzet-c-amber-ring: rgba(221, 146, 40, 0.34);
+        --edzet-c-blue: #4f8fdc;
+        --edzet-c-blue-tint: rgba(79, 143, 220, 0.14);
+        --edzet-c-blue-ring: rgba(79, 143, 220, 0.34);
+        --edzet-c-green: #129c6c;
+        --edzet-c-green-tint: rgba(18, 156, 108, 0.14);
+        --edzet-c-green-ring: rgba(18, 156, 108, 0.34);
+        --edzet-c-rose: #e05e75;
+        --edzet-c-rose-tint: rgba(224, 94, 117, 0.14);
+        --edzet-c-rose-ring: rgba(224, 94, 117, 0.34);
+        --edzet-c-violet: #9075e0;
+        --edzet-c-violet-tint: rgba(144, 117, 224, 0.14);
+        --edzet-c-violet-ring: rgba(144, 117, 224, 0.34);
+      }
+    }
+
+    [data-color="amber"] {
+      --edzet-swatch: var(--edzet-c-amber);
+      --edzet-swatch-tint: var(--edzet-c-amber-tint);
+      --edzet-swatch-ring: var(--edzet-c-amber-ring);
+    }
+    [data-color="blue"] {
+      --edzet-swatch: var(--edzet-c-blue);
+      --edzet-swatch-tint: var(--edzet-c-blue-tint);
+      --edzet-swatch-ring: var(--edzet-c-blue-ring);
+    }
+    [data-color="green"] {
+      --edzet-swatch: var(--edzet-c-green);
+      --edzet-swatch-tint: var(--edzet-c-green-tint);
+      --edzet-swatch-ring: var(--edzet-c-green-ring);
+    }
+    [data-color="rose"] {
+      --edzet-swatch: var(--edzet-c-rose);
+      --edzet-swatch-tint: var(--edzet-c-rose-tint);
+      --edzet-swatch-ring: var(--edzet-c-rose-ring);
+    }
+    [data-color="violet"] {
+      --edzet-swatch: var(--edzet-c-violet);
+      --edzet-swatch-tint: var(--edzet-c-violet-tint);
+      --edzet-swatch-ring: var(--edzet-c-violet-ring);
     }
 
     *, *::before, *::after {
@@ -718,13 +865,13 @@
       display: none;
       align-items: center;
       gap: 10px;
-      padding: 8px 14px;
+      padding: 7px 12px;
       border-radius: 999px;
-      background: rgba(24, 24, 27, 0.94);
-      color: #fafafa;
+      background: var(--edzet-pill-bg);
+      color: var(--edzet-pill-ink);
       font-size: 12.5px;
       font-weight: 500;
-      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.24), 0 0 0 1px rgba(255, 255, 255, 0.08);
+      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.22), 0 0 0 1px var(--edzet-pill-border);
       backdrop-filter: blur(8px);
       z-index: 5;
       white-space: nowrap;
@@ -737,22 +884,22 @@
       font-size: 11px;
       padding: 1px 6px;
       border-radius: 4px;
-      background: rgba(255, 255, 255, 0.14);
-      color: #e4e4e7;
+      background: rgba(255, 255, 255, 0.12);
+      color: rgba(255, 255, 255, 0.84);
     }
     .edzet-pin-banner-cancel {
       all: unset;
       cursor: pointer;
       padding: 2px 8px;
       border-radius: 999px;
-      background: rgba(255, 255, 255, 0.14);
+      background: rgba(255, 255, 255, 0.12);
       color: #ffffff;
       font-size: 11.5px;
       font-weight: 500;
-      transition: background 120ms ease;
+      transition: background 120ms var(--edzet-ease);
     }
     .edzet-pin-banner-cancel:hover {
-      background: rgba(255, 255, 255, 0.24);
+      background: rgba(255, 255, 255, 0.22);
     }
 
     /* Hover highlight box & focus pulse ring */
@@ -760,46 +907,46 @@
       position: fixed;
       pointer-events: none;
       display: none;
-      border: 2px solid #d97706;
-      background: rgba(217, 119, 6, 0.08);
-      border-radius: 4px;
-      transition: left 40ms ease, top 40ms ease, width 40ms ease, height 40ms ease;
+      border: 1.5px solid var(--edzet-hover-accent);
+      background: var(--edzet-hover-tint);
+      border-radius: 5px;
+      transition: left 40ms var(--edzet-ease), top 40ms var(--edzet-ease), width 40ms var(--edzet-ease), height 40ms var(--edzet-ease);
     }
     .edzet-hover-box.is-visible {
       display: block;
     }
     .edzet-hover-tag {
       position: absolute;
-      left: -2px;
+      left: -1.5px;
       top: -24px;
       max-width: 240px;
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
       padding: 2px 8px;
-      border-radius: 4px;
-      background: #18181b;
-      color: #fafafa;
+      border-radius: 5px;
+      background: var(--edzet-pill-bg);
+      color: var(--edzet-pill-ink);
       font-size: 11px;
       font-weight: 500;
-      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2);
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.20), 0 0 0 1px var(--edzet-pill-border);
     }
 
     .edzet-focus-ring {
       position: fixed;
       pointer-events: none;
       display: none;
-      border: 2.5px solid var(--edzet-focus-accent, #d97706);
+      border: 2px solid var(--edzet-swatch, var(--edzet-c-amber));
       border-radius: 6px;
-      background: var(--edzet-focus-tint, rgba(217, 119, 6, 0.08));
-      box-shadow: 0 0 0 4px var(--edzet-focus-ring, rgba(217, 119, 6, 0.34));
+      background: var(--edzet-swatch-tint, var(--edzet-c-amber-tint));
+      box-shadow: 0 0 0 4px var(--edzet-swatch-ring, var(--edzet-c-amber-ring));
       animation: edzet-pulse 1.2s ease-out infinite;
     }
     .edzet-focus-ring.is-visible {
       display: block;
     }
     @keyframes edzet-pulse {
-      0% { box-shadow: 0 0 0 0 var(--edzet-focus-ring, rgba(217, 119, 6, 0.34)); }
+      0% { box-shadow: 0 0 0 0 var(--edzet-swatch-ring, var(--edzet-c-amber-ring)); }
       70% { box-shadow: 0 0 0 10px rgba(0, 0, 0, 0); }
       100% { box-shadow: 0 0 0 0 rgba(0, 0, 0, 0); }
     }
@@ -819,26 +966,34 @@
       align-items: center;
       justify-content: center;
       font-size: 11px;
-      font-weight: 700;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+      line-height: 1;
       color: #ffffff;
-      border: 2px solid #ffffff;
-      box-shadow: 0 2px 8px rgba(15, 23, 42, 0.28), 0 0 0 1px rgba(15, 23, 42, 0.08);
-      transition: transform 120ms ease, box-shadow 120ms ease;
+      background: var(--edzet-swatch, var(--edzet-c-amber));
+      border: 1.5px solid var(--edzet-pin-ring);
+      box-shadow: var(--edzet-pin-shadow);
+      transition: transform 140ms var(--edzet-ease), box-shadow 140ms var(--edzet-ease);
       user-select: none;
     }
     .edzet-pin:hover {
-      transform: scale(1.14);
+      transform: scale(1.1);
       z-index: 3;
     }
     .edzet-pin.is-active {
-      transform: scale(1.18);
+      transform: scale(1.12);
+      box-shadow: 0 0 0 3px var(--edzet-swatch-ring, var(--edzet-c-amber-ring)), var(--edzet-pin-shadow);
       z-index: 4;
     }
+    .edzet-pin:focus-visible {
+      outline: none;
+      box-shadow: 0 0 0 3px var(--edzet-focus-ring), var(--edzet-pin-shadow);
+    }
     .edzet-pin.is-temp {
-      animation: edzet-pin-pop 160ms ease-out;
+      animation: edzet-pin-pop 160ms var(--edzet-ease);
     }
     @keyframes edzet-pin-pop {
-      from { transform: scale(0.5); opacity: 0.4; }
+      from { transform: scale(0.6); opacity: 0.4; }
       to { transform: scale(1); opacity: 1; }
     }
 
@@ -851,14 +1006,14 @@
       display: none;
       align-items: center;
       gap: 6px;
-      padding: 6px 12px;
+      padding: 6px 11px;
       border-radius: 999px;
-      background: #18181b;
-      color: #ffffff;
+      background: var(--edzet-pill-bg);
+      color: var(--edzet-pill-ink);
       font-size: 12px;
-      font-weight: 600;
-      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.25), 0 0 0 1px rgba(255, 255, 255, 0.1);
-      transition: background 120ms ease, transform 120ms ease;
+      font-weight: 500;
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.22), 0 0 0 1px var(--edzet-pill-border);
+      transition: background 120ms var(--edzet-ease), transform 120ms var(--edzet-ease);
       user-select: none;
       white-space: nowrap;
       z-index: 6;
@@ -867,7 +1022,7 @@
       display: inline-flex;
     }
     .edzet-selection-pill:hover {
-      background: #27272a;
+      background: var(--edzet-pill-hover);
       transform: translateY(-1px);
     }
     .edzet-selection-pill svg {
@@ -883,63 +1038,76 @@
       display: none;
       width: 304px;
       max-width: calc(100vw - 16px);
-      background: #ffffff;
-      color: #18181b;
-      border-radius: 12px;
-      border: 1px solid rgba(15, 23, 42, 0.12);
-      box-shadow: 0 16px 40px rgba(15, 23, 42, 0.18), 0 2px 6px rgba(15, 23, 42, 0.08);
+      background: var(--edzet-surface);
+      color: var(--edzet-ink);
+      border-radius: 10px;
+      border: 1px solid var(--edzet-border);
+      box-shadow: var(--edzet-shadow);
       overflow: hidden;
       z-index: 7;
     }
     .edzet-popover.is-visible {
       display: block;
     }
-    .edzet-pop-bar {
-      height: 3px;
-      width: 100%;
-    }
     .edzet-pop-header {
       display: flex;
       align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-      padding: 10px 12px 6px 12px;
+      gap: 7px;
+      padding: 10px 10px 6px 12px;
+    }
+    .edzet-pop-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 999px;
+      flex-shrink: 0;
+      background: var(--edzet-swatch, var(--edzet-c-amber));
     }
     .edzet-pop-title {
-      font-size: 11.5px;
-      font-weight: 600;
-      color: #52525b;
+      font-size: 12px;
+      font-weight: 500;
+      line-height: 1.35;
+      color: var(--edzet-muted);
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
       flex: 1;
+      min-width: 0;
     }
     .edzet-pop-close {
       all: unset;
       cursor: pointer;
-      width: 22px;
-      height: 22px;
+      width: 24px;
+      height: 24px;
       border-radius: 6px;
+      flex-shrink: 0;
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      color: #71717a;
+      color: var(--edzet-quiet);
       font-size: 16px;
       line-height: 1;
-      transition: background 100ms ease, color 100ms ease;
+      transition: background 120ms var(--edzet-ease), color 120ms var(--edzet-ease);
     }
     .edzet-pop-close:hover {
-      background: #f4f4f5;
-      color: #18181b;
+      background: var(--edzet-hover);
+      color: var(--edzet-ink);
+    }
+    .edzet-pop-close:active {
+      background: var(--edzet-pressed);
+    }
+    .edzet-pop-close:focus-visible {
+      outline: 2px solid var(--edzet-focus-border);
+      outline-offset: -2px;
     }
     .edzet-pop-quote {
       margin: 2px 12px 8px 12px;
       padding: 6px 9px;
       border-radius: 6px;
-      background: #f8fafc;
-      border-inline-start: 3px solid #d97706;
+      background: var(--edzet-quote-bg);
+      border: 1px solid var(--edzet-hairline);
       font-size: 12px;
-      color: #475569;
+      line-height: 1.45;
+      color: var(--edzet-muted);
       display: -webkit-box;
       -webkit-line-clamp: 3;
       -webkit-box-orient: vertical;
@@ -947,50 +1115,56 @@
       word-break: break-word;
     }
     .edzet-pop-body-view {
-      margin: 4px 12px 10px 12px;
+      margin: 2px 12px 12px 12px;
       font-size: 13px;
-      color: #18181b;
+      line-height: 1.48;
+      color: var(--edzet-ink);
       white-space: pre-wrap;
       word-break: break-word;
       max-height: 180px;
       overflow-y: auto;
     }
     .edzet-pop-textarea-wrap {
-      padding: 2px 12px 8px 12px;
+      padding: 2px 12px 10px 12px;
     }
     .edzet-pop-textarea {
+      display: block;
       width: 100%;
       min-height: 76px;
       max-height: 180px;
       resize: vertical;
       padding: 8px 10px;
-      border-radius: 8px;
-      border: 1px solid #d4d4d8;
-      background: #ffffff;
-      color: #18181b;
+      border-radius: 7px;
+      border: 1px solid var(--edzet-field-border);
+      background: var(--edzet-field-bg);
+      color: var(--edzet-ink);
       font-family: inherit;
       font-size: 13px;
-      line-height: 1.45;
+      line-height: 1.48;
       outline: none;
-      transition: border-color 120ms ease, box-shadow 120ms ease;
+      transition: border-color 120ms var(--edzet-ease), box-shadow 120ms var(--edzet-ease);
+    }
+    .edzet-pop-textarea::placeholder {
+      color: var(--edzet-quiet);
     }
     .edzet-pop-textarea:focus {
-      border-color: #3f3f46;
-      box-shadow: 0 0 0 3px rgba(63, 63, 70, 0.12);
+      border-color: var(--edzet-focus-border);
+      box-shadow: 0 0 0 3px var(--edzet-focus-ring);
     }
     .edzet-pop-footer {
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 8px;
-      padding: 8px 12px 10px 12px;
-      border-top: 1px solid #f4f4f5;
-      background: #fafafa;
+      padding: 8px 12px;
+      border-top: 1px solid var(--edzet-hairline);
+      background: var(--edzet-surface-subtle);
     }
     .edzet-colors {
       display: inline-flex;
       align-items: center;
       gap: 6px;
+      padding: 2px;
     }
     .edzet-color-chip {
       all: unset;
@@ -998,49 +1172,103 @@
       width: 16px;
       height: 16px;
       border-radius: 999px;
-      border: 2px solid transparent;
-      transition: transform 100ms ease, box-shadow 100ms ease;
+      flex-shrink: 0;
+      background: var(--edzet-swatch, var(--edzet-c-amber));
+      outline: 2px solid transparent;
+      outline-offset: 1.5px;
+      transition: outline-color 120ms var(--edzet-ease), opacity 120ms var(--edzet-ease);
     }
-    .edzet-color-chip:hover {
-      transform: scale(1.15);
+    .edzet-color-chip:hover:not(.is-selected) {
+      outline-color: var(--edzet-chip-hover-ring);
     }
     .edzet-color-chip.is-selected {
-      box-shadow: 0 0 0 2px #ffffff, 0 0 0 3.5px #18181b;
+      outline-color: var(--edzet-swatch, var(--edzet-c-amber));
+    }
+    .edzet-color-chip:focus-visible {
+      outline: 2px solid var(--edzet-focus-border);
+      outline-offset: 2px;
     }
     .edzet-actions {
       display: inline-flex;
       align-items: center;
-      gap: 6px;
+      gap: 4px;
+      flex-shrink: 0;
     }
     .edzet-btn {
       all: unset;
+      box-sizing: border-box;
       cursor: pointer;
-      padding: 5px 10px;
+      height: 28px;
+      padding: 0 10px;
       border-radius: 6px;
-      font-size: 12px;
+      border: 1px solid transparent;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 12.5px;
       font-weight: 500;
-      color: #3f3f46;
+      line-height: 1;
+      white-space: nowrap;
+      color: var(--edzet-btn-ink);
       background: transparent;
-      transition: background 100ms ease, color 100ms ease;
+      transition: background 120ms var(--edzet-ease), color 120ms var(--edzet-ease), border-color 120ms var(--edzet-ease);
+      user-select: none;
     }
     .edzet-btn:hover {
-      background: #e4e4e7;
-      color: #18181b;
+      background: var(--edzet-hover);
+      color: var(--edzet-ink);
+    }
+    .edzet-btn:active {
+      background: var(--edzet-pressed);
+    }
+    .edzet-btn:focus-visible {
+      outline: 2px solid var(--edzet-focus-border);
+      outline-offset: 1px;
+    }
+    .edzet-btn-secondary {
+      background: var(--edzet-btn-sec-bg);
+      color: var(--edzet-ink);
+    }
+    .edzet-btn-secondary:hover {
+      background: var(--edzet-btn-sec-hover);
+      color: var(--edzet-ink);
     }
     .edzet-btn-danger {
-      color: #dc2626;
+      color: var(--edzet-danger);
     }
     .edzet-btn-danger:hover {
-      background: #fee2e2;
-      color: #b91c1c;
+      background: var(--edzet-danger-hover-bg);
+      color: var(--edzet-danger-hover-ink);
     }
     .edzet-btn-primary {
-      background: #18181b;
+      background: var(--edzet-accent);
       color: #ffffff;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
     }
     .edzet-btn-primary:hover {
-      background: #27272a;
+      background: var(--edzet-accent-hover);
       color: #ffffff;
+    }
+    .edzet-btn-primary:active {
+      background: var(--edzet-accent-active);
+      color: #ffffff;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .edzet-hover-box,
+      .edzet-pin,
+      .edzet-selection-pill,
+      .edzet-pop-close,
+      .edzet-pop-textarea,
+      .edzet-color-chip,
+      .edzet-btn,
+      .edzet-pin-banner-cancel {
+        transition: none !important;
+      }
+      .edzet-focus-ring,
+      .edzet-pin.is-temp {
+        animation: none !important;
+      }
     }
   `;
 
@@ -1418,11 +1646,10 @@
   function setTempPin(el, rect, color) {
     clearTempPin();
     if (!ensureMounted() || !el) return null;
-    const theme = COLOR_THEME[normalizeColor(color)];
+    const normColor = normalizeColor(color);
     const pin = createEl('button', 'edzet-pin is-temp is-active', '+');
     pin.type = 'button';
-    pin.style.background = theme.accent;
-    pin.style.boxShadow = '0 0 0 4px ' + theme.ring + ', 0 2px 8px rgba(15, 23, 42, 0.28)';
+    pin.setAttribute('data-color', normColor);
     pinsLayer.appendChild(pin);
     tempPin = { el: el, rect: rect, pinEl: pin };
     return applyPinPosition(pin, el, rect);
@@ -1431,11 +1658,18 @@
   // --- Popover Rendering (View / Edit / Create) ---
 
   function closePopover() {
+    if (activePopover && activePopover.mode === 'edit' && activePopover.ann) {
+      const entry = anchoredMap.get(activePopover.ann.id);
+      if (entry && entry.pinEl) {
+        entry.pinEl.setAttribute('data-color', normalizeColor(activePopover.ann.color));
+      }
+    }
     activePopover = null;
     if (popoverEl) {
       popoverEl.classList.remove('is-visible');
       popoverEl.hidden = true;
       popoverEl.style.display = 'none';
+      popoverEl.removeAttribute('data-color');
       popoverEl.innerHTML = '';
     }
     anchoredMap.forEach(function (entry) {
@@ -1444,21 +1678,32 @@
     clearTempPin();
   }
 
+  function applyPopoverColor(cName) {
+    if (!popoverEl) return;
+    const normColor = normalizeColor(cName);
+    popoverEl.setAttribute('data-color', normColor);
+    const chips = popoverEl.querySelectorAll('.edzet-color-chip');
+    for (let i = 0; i < chips.length; i++) {
+      const chip = chips[i];
+      const isSelected = chip.getAttribute('data-color') === normColor;
+      chip.classList.toggle('is-selected', isSelected);
+      chip.setAttribute('aria-pressed', isSelected ? 'true' : 'false');
+    }
+  }
+
   function renderPopover() {
     if (!ensureMounted() || !activePopover) return;
     const state = activePopover;
     const isCreate = state.mode === 'create';
     const isEdit = state.mode === 'edit' || isCreate;
     const color = normalizeColor(isEdit ? state.draft.color : state.ann.color);
-    const theme = COLOR_THEME[color];
 
     popoverEl.innerHTML = '';
-
-    const bar = createEl('div', 'edzet-pop-bar');
-    bar.style.background = theme.accent;
-    popoverEl.appendChild(bar);
+    popoverEl.setAttribute('data-color', color);
 
     const header = createEl('div', 'edzet-pop-header');
+    const dot = createEl('span', 'edzet-pop-dot');
+    dot.setAttribute('aria-hidden', 'true');
     const titleText = (isCreate ? state.draft.elementLabel : state.ann.elementLabel) || 'Element note';
     const title = createEl('div', 'edzet-pop-title', titleText);
     title.setAttribute('dir', 'auto');
@@ -1468,6 +1713,7 @@
     closeBtn.addEventListener('click', function () {
       closePopover();
     });
+    header.appendChild(dot);
     header.appendChild(title);
     header.appendChild(closeBtn);
     popoverEl.appendChild(header);
@@ -1478,7 +1724,6 @@
     if (quoteText) {
       const quoteEl = createEl('div', 'edzet-pop-quote', quoteText);
       quoteEl.setAttribute('dir', 'auto');
-      quoteEl.style.borderInlineStartColor = theme.accent;
       popoverEl.appendChild(quoteEl);
     }
 
@@ -1497,6 +1742,12 @@
           e.preventDefault();
           e.stopPropagation();
           if (state.mode === 'edit') {
+            if (state.ann) {
+              const entry = anchoredMap.get(state.ann.id);
+              if (entry && entry.pinEl) {
+                entry.pinEl.setAttribute('data-color', normalizeColor(state.ann.color));
+              }
+            }
             state.mode = 'view';
             renderPopover();
           } else {
@@ -1522,23 +1773,30 @@
     const colorsRow = createEl('div', 'edzet-colors');
     for (let i = 0; i < VALID_COLORS.length; i++) {
       const cName = VALID_COLORS[i];
-      const chip = createEl('button', 'edzet-color-chip' + (cName === color ? ' is-selected' : ''));
+      const isSelected = cName === color;
+      const chip = createEl('button', 'edzet-color-chip' + (isSelected ? ' is-selected' : ''));
       chip.type = 'button';
       chip.setAttribute('aria-label', 'Color ' + cName);
+      chip.setAttribute('aria-pressed', isSelected ? 'true' : 'false');
       chip.setAttribute('data-color', cName);
-      chip.style.background = COLOR_THEME[cName].accent;
       chip.addEventListener('click', function () {
         if (isEdit) {
           state.draft.color = cName;
           if (tempPin && tempPin.pinEl) {
-            tempPin.pinEl.style.background = COLOR_THEME[cName].accent;
+            tempPin.pinEl.setAttribute('data-color', cName);
           }
-          renderPopover();
+          if (state.ann) {
+            const entry = anchoredMap.get(state.ann.id);
+            if (entry && entry.pinEl) {
+              entry.pinEl.setAttribute('data-color', cName);
+            }
+          }
+          applyPopoverColor(cName);
         } else {
           state.ann.color = cName;
           const entry = anchoredMap.get(state.ann.id);
           if (entry && entry.pinEl) {
-            entry.pinEl.style.background = COLOR_THEME[cName].accent;
+            entry.pinEl.setAttribute('data-color', cName);
           }
           emit({
             type: 'update',
@@ -1546,7 +1804,7 @@
             body: state.ann.body || '',
             color: cName
           });
-          renderPopover();
+          applyPopoverColor(cName);
         }
       });
       colorsRow.appendChild(chip);
@@ -1560,6 +1818,12 @@
       cancelBtn.type = 'button';
       cancelBtn.addEventListener('click', function () {
         if (state.mode === 'edit') {
+          if (state.ann) {
+            const entry = anchoredMap.get(state.ann.id);
+            if (entry && entry.pinEl) {
+              entry.pinEl.setAttribute('data-color', normalizeColor(state.ann.color));
+            }
+          }
           state.mode = 'view';
           renderPopover();
         } else {
@@ -1579,7 +1843,7 @@
         closePopover();
         emit({ type: 'delete', id: id });
       });
-      const editBtn = createEl('button', 'edzet-btn', 'Edit');
+      const editBtn = createEl('button', 'edzet-btn edzet-btn-secondary', 'Edit');
       editBtn.type = 'button';
       editBtn.addEventListener('click', function () {
         state.mode = 'edit';
@@ -1655,7 +1919,7 @@
       state.ann.color = color;
       const entry = anchoredMap.get(state.ann.id);
       if (entry && entry.pinEl) {
-        entry.pinEl.style.background = COLOR_THEME[color].accent;
+        entry.pinEl.setAttribute('data-color', color);
       }
       state.mode = 'view';
       emit({
@@ -1808,12 +2072,11 @@
       pinNumber++;
 
       const color = normalizeColor(ann.color);
-      const theme = COLOR_THEME[color];
       const pinEl = createEl('button', 'edzet-pin', String(pinNumber));
       pinEl.type = 'button';
       pinEl.setAttribute('data-ann-id', ann.id);
+      pinEl.setAttribute('data-color', color);
       pinEl.setAttribute('aria-label', (ann.elementLabel || 'Note') + ' #' + pinNumber);
-      pinEl.style.background = theme.accent;
       pinEl.addEventListener('click', (function (annId) {
         return function (e) {
           e.preventDefault();
@@ -2232,11 +2495,9 @@
       entry.el.scrollIntoView();
     }
 
-    const theme = COLOR_THEME[normalizeColor(entry.ann.color)];
+    const normColor = normalizeColor(entry.ann.color);
     focusRingTarget = entry.el;
-    focusRing.style.setProperty('--edzet-focus-accent', theme.accent);
-    focusRing.style.setProperty('--edzet-focus-ring', theme.ring);
-    focusRing.style.setProperty('--edzet-focus-tint', theme.tint);
+    focusRing.setAttribute('data-color', normColor);
     focusRing.hidden = false;
     focusRing.style.display = 'block';
     focusRing.classList.add('is-visible');
