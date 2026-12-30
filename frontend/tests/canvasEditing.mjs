@@ -1,0 +1,407 @@
+// Headless Playwright interactive E2E test for Edzet Canvas manual editing:
+// Text/Note in-place creation & typing (English + Dhivehi), double-click re-editing,
+// Backspace/Escape/Cmd+Enter handling, inline formatting bar, multi-line auto-grow,
+// shape/frame/connector editing, pen drawing, drag-move, resize, pan/zoom, delete,
+// Undo/Redo, toolbar focus hygiene, and context menu creation.
+//
+// Run from frontend with playwright-core on NODE_PATH:
+//   NODE_PATH=... node --test tests/canvasEditing.mjs
+// Optional: EDZET_CANVAS_SCREENSHOTS=../agentdocs/_verify_canvas_fix
+import assert from 'node:assert/strict'
+import { mkdirSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { resolve } from 'node:path'
+import { test } from 'node:test'
+import { svelte } from '@sveltejs/vite-plugin-svelte'
+import { createServer } from 'vite'
+
+const { chromium } = createRequire(import.meta.url)('playwright-core')
+
+test('Canvas manual editing: in-place text, notes, shapes, frames, drawing, move/resize, undo/redo', async (t) => {
+  const server = await createServer({
+    configFile: false,
+    cacheDir: resolve('node_modules/.vite-canvas-editing'),
+    logLevel: 'error',
+    define: { __EDZET_VERSION__: '"test"' },
+    server: { host: '127.0.0.1', port: 0, hmr: false, fs: { allow: [resolve('..')] } },
+    plugins: [
+      svelte(),
+      {
+        name: 'canvas-editing-fixture',
+        enforce: 'pre',
+        resolveId(id) {
+          if (/(?:^|\/)core\/capability(?:\.[jt]s)?$/.test(id) || id === './capability') return '\0canvas-edit-cap'
+          if (id === '/tests/canvas-editing-main.js') return '\0canvas-edit-main'
+        },
+        load(id) {
+          if (id === '\0canvas-edit-cap') {
+            return `
+              export class RuntimeError extends Error { constructor(m) { super(m); this.name = 'RuntimeError' } }
+              export const coreReady = Promise.resolve()
+              export const hasCoreSession = () => true
+              export const callGo = (service, method, args) => window.__canvasTestCall(service, method, args)
+              export const connectEvents = async () => ({ send() {}, close() {} })
+            `
+          }
+          if (id === '\0canvas-edit-main') {
+            return `
+              import { mount } from 'svelte'
+              import '/src/app.css'
+              import '/src/lib/ui/controls.css'
+              import CanvasWorkspace from '/src/lib/canvas/CanvasWorkspace.svelte'
+              import ContextMenu from '/src/lib/components/ContextMenu.svelte'
+
+              let savedVersion = 1
+              let storedScene = {
+                version: 1,
+                meta: { background: 'dots', gridSize: 24 },
+                objects: [
+                  {
+                    id: 'frame-1',
+                    type: 'frame',
+                    title: 'Planning',
+                    x: 820,
+                    y: 120,
+                    width: 280,
+                    height: 220,
+                    dir: 'auto',
+                  },
+                  {
+                    id: 'note-1',
+                    type: 'note',
+                    x: 80,
+                    y: 120,
+                    width: 220,
+                    height: 168,
+                    text: 'Existing note',
+                    dir: 'auto',
+                    style: { noteColor: 'yellow', fontSize: 15 },
+                  },
+                ],
+              }
+
+              window.__saveCount = 0
+              window.__getScene = () => structuredClone(storedScene)
+              window.__canvasTestCall = async (_service, method, args) => {
+                if (method === 'GetCanvas') {
+                  return {
+                    id: args[0],
+                    projectId: 'proj-1',
+                    folderId: null,
+                    title: 'Manual Canvas Test',
+                    version: savedVersion,
+                    updatedAt: '2026-12-30T00:00:00Z',
+                    scene: structuredClone(storedScene),
+                    rawBody: '',
+                    readOnly: false,
+                    readOnlyReason: '',
+                    corrupt: false,
+                    errorMessage: '',
+                  }
+                }
+                if (method === 'SaveCanvas') {
+                  savedVersion++
+                  window.__saveCount++
+                  storedScene = structuredClone(args[2])
+                  return { id: args[0], version: savedVersion, updatedAt: '2026-12-30T00:00:01Z' }
+                }
+                return []
+              }
+
+              const app = document.createElement('div')
+              app.className = 'app'
+              app.setAttribute('data-theme', 'light')
+              app.style.colorScheme = 'light'
+              app.style.width = '100vw'
+              app.style.height = '100vh'
+              document.body.innerHTML = ''
+              document.body.appendChild(app)
+
+              window.__ws = mount(CanvasWorkspace, {
+                target: app,
+                props: {
+                  documentId: 'canvas-edit-1',
+                  title: 'Manual Canvas Test',
+                  vaultPath: '/test-vault',
+                },
+              })
+              mount(ContextMenu, { target: app })
+            `
+          }
+        },
+        transformIndexHtml: (html) => html.replace('/src/main.ts', '/tests/canvas-editing-main.js'),
+      },
+    ],
+  })
+  t.after(() => server.close())
+  await server.listen()
+  const origin = 'http://127.0.0.1:' + server.httpServer.address().port
+
+  const browser = await chromium.launch({
+    headless: true,
+    executablePath: process.env.EDZET_TEST_CHROMIUM,
+  })
+  t.after(() => browser.close())
+
+  const shotDir = process.env.EDZET_CANVAS_SCREENSHOTS ? resolve(process.env.EDZET_CANVAS_SCREENSHOTS) : ''
+  if (shotDir) mkdirSync(shotDir, { recursive: true })
+  const saveShot = async (page, name) => {
+    if (!shotDir) return
+    await page.evaluate(() => document.fonts.ready)
+    await page.waitForTimeout(80)
+    await page.screenshot({ path: resolve(shotDir, name), animations: 'disabled' })
+  }
+
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' })
+  page.setDefaultTimeout(8000)
+  const pageErrors = []
+  page.on('pageerror', (err) => pageErrors.push(err.message))
+  await page.route('**/*', (route) => (route.request().url().startsWith(origin + '/') ? route.continue() : route.abort()))
+
+  await page.goto(origin, { timeout: 30000 })
+  await page.waitForSelector('.canvas-surface')
+  await page.waitForTimeout(200)
+
+  const stage = page.locator('[aria-label="Infinite canvas viewport"]')
+  const stageBox = await stage.boundingBox()
+  assert.ok(stageBox && stageBox.width > 600 && stageBox.height > 400)
+
+  // 1. Click Text tool (T), click stage, verify inline editor receives and KEEPS focus immediately
+  const textBtn = page.getByRole('button', { name: 'Text tool' })
+  await textBtn.click()
+  assert.equal(await textBtn.getAttribute('aria-pressed'), 'true')
+
+  await page.mouse.click(stageBox.x + 380, stageBox.y + 180)
+  const inlineEditor = page.locator('.inline-editor')
+  await inlineEditor.waitFor({ state: 'visible' })
+  await page.waitForTimeout(80)
+
+  const focusInfo = await page.evaluate(() => {
+    const ed = document.querySelector('.inline-editor')
+    const cs = ed ? getComputedStyle(ed) : null
+    return {
+      isActive: document.activeElement === ed,
+      tag: ed?.tagName,
+      userSelect: cs?.userSelect,
+      zIndex: cs?.zIndex,
+    }
+  })
+  assert.equal(focusInfo.isActive, true, 'Text tool click must keep focus on inline textarea')
+  assert.equal(focusInfo.tag, 'TEXTAREA')
+  assert.equal(focusInfo.userSelect, 'text')
+
+  // Type English + Dhivehi directly without extra clicks
+  await page.keyboard.type('Hello Canvas ދިވެހި')
+  await page.waitForTimeout(60)
+  const typedState = await page.evaluate(() => {
+    const ed = document.querySelector('.inline-editor')
+    const node = document.querySelector('[data-object-type="text"]')
+    return {
+      value: ed?.value,
+      lang: ed?.getAttribute('lang'),
+      isActive: document.activeElement === ed,
+      nodeHeight: node ? Math.round(node.getBoundingClientRect().height) : 0,
+    }
+  })
+  assert.equal(typedState.value, 'Hello Canvas ދިވެހި')
+  assert.equal(typedState.lang, 'dv')
+  assert.equal(typedState.isActive, true)
+  assert.ok(typedState.nodeHeight <= 64, `Single-line text height must not runaway-grow (got ${typedState.nodeHeight})`)
+
+  await saveShot(page, '01-inline-text-editing.png')
+
+  // Commit with Cmd/Ctrl+Enter
+  await page.keyboard.press('Meta+Enter')
+  await inlineEditor.waitFor({ state: 'detached' })
+
+  const textNode = page.locator('[data-object-type="text"]').first()
+  assert.equal((await textNode.textContent())?.trim(), 'Hello Canvas ދިވެހި')
+
+  // 2. Double-click the text object to re-enter edit mode; press Backspace + type
+  //    Verify Backspace edits characters rather than deleting the canvas object!
+  const textBox = await textNode.boundingBox()
+  await page.mouse.dblclick(textBox.x + textBox.width / 2, textBox.y + textBox.height / 2)
+  await inlineEditor.waitFor({ state: 'visible' })
+  assert.equal(await page.evaluate(() => document.activeElement === document.querySelector('.inline-editor')), true)
+
+  await page.keyboard.press('ArrowRight')
+  await page.keyboard.press('Backspace')
+  await page.keyboard.press('Backspace')
+  await page.keyboard.type('ބަސް!')
+  await page.keyboard.press('Meta+Enter')
+  await inlineEditor.waitFor({ state: 'detached' })
+
+  assert.equal(await page.locator('[data-object-type="text"]').count(), 1, 'Backspace while editing must NOT delete the text object')
+  assert.equal((await textNode.textContent())?.trim(), 'Hello Canvas ދިވެބަސް!')
+
+  // Verify Escape cancels an edit without mutating the object
+  await page.mouse.dblclick(textBox.x + textBox.width / 2, textBox.y + textBox.height / 2)
+  await inlineEditor.waitFor({ state: 'visible' })
+  await page.keyboard.type('DISCARDED')
+  await page.keyboard.press('Escape')
+  await inlineEditor.waitFor({ state: 'detached' })
+  assert.equal((await textNode.textContent())?.trim(), 'Hello Canvas ދިވެބަސް!')
+
+  // 3. Create a Sticky Note via 'n' shortcut, type in-place, use Bold formatting button
+  await page.keyboard.press('n')
+  await page.mouse.click(stageBox.x + 560, stageBox.y + 420)
+  await inlineEditor.waitFor({ state: 'visible' })
+  assert.equal(await page.evaluate(() => document.activeElement === document.querySelector('.inline-editor')), true, 'Note tool click must focus inline editor immediately')
+  await page.keyboard.type('Key milestone')
+  await page.keyboard.press('Meta+a')
+  await page.getByRole('button', { name: 'Bold' }).click()
+  assert.equal(await page.evaluate(() => document.querySelector('.inline-editor')?.value), '**Key milestone**')
+  assert.equal(await page.evaluate(() => document.activeElement === document.querySelector('.inline-editor')), true, 'Format bar button must preserve textarea focus')
+  await page.keyboard.press('Meta+Enter')
+  await inlineEditor.waitFor({ state: 'detached' })
+  assert.equal(await page.locator('.canvas-rich-node.kind-note strong', { hasText: 'Key milestone' }).count(), 1)
+
+  // 4. Edit existing Frame title via single-line editor & check min-block-size/height sizing
+  await page.mouse.dblclick(stageBox.x + 860, stageBox.y + 106)
+  await inlineEditor.waitFor({ state: 'visible' })
+  const singleStyle = await page.evaluate(() => {
+    const ed = document.querySelector('.inline-editor')
+    const cs = ed ? getComputedStyle(ed) : null
+    return {
+      tag: ed?.tagName,
+      isActive: document.activeElement === ed,
+      minBlockSize: cs?.minBlockSize,
+      height: Math.round(ed?.getBoundingClientRect().height ?? 0),
+    }
+  })
+  assert.equal(singleStyle.tag, 'INPUT')
+  assert.equal(singleStyle.isActive, true)
+  assert.equal(singleStyle.minBlockSize, '0px')
+  assert.ok(singleStyle.height <= 26, `Frame singleline editor height should match style (got ${singleStyle.height})`)
+  await page.keyboard.type('Roadmap')
+  await page.keyboard.press('Enter')
+  await inlineEditor.waitFor({ state: 'detached' })
+
+  // 5. Draw a Shape, then double-click to edit its label in-place
+  await page.getByRole('button', { name: 'Shape tool' }).click()
+  await page.mouse.move(stageBox.x + 120, stageBox.y + 380)
+  await page.mouse.down()
+  await page.mouse.move(stageBox.x + 300, stageBox.y + 460, { steps: 5 })
+  await page.mouse.up()
+  await page.waitForTimeout(80)
+  await page.mouse.dblclick(stageBox.x + 210, stageBox.y + 420)
+  await inlineEditor.waitFor({ state: 'visible' })
+  await page.keyboard.type('Review Step')
+  await page.keyboard.press('Meta+Enter')
+  await inlineEditor.waitFor({ state: 'detached' })
+
+  // 6. Draw a freehand Pen stroke
+  const countBeforePen = await page.locator('.count-label').textContent()
+  await page.getByRole('button', { name: 'Pen tool' }).click()
+  await page.mouse.move(stageBox.x + 120, stageBox.y + 540)
+  await page.mouse.down()
+  await page.mouse.move(stageBox.x + 220, stageBox.y + 580, { steps: 5 })
+  await page.mouse.move(stageBox.x + 320, stageBox.y + 530, { steps: 5 })
+  await page.mouse.up()
+  await page.waitForTimeout(80)
+  const countAfterPen = await page.locator('.count-label').textContent()
+  assert.notEqual(countAfterPen?.trim(), countBeforePen?.trim(), 'Pen stroke should add a stroke object')
+
+  // 7. Drag-move the existing note, then resize it via handle
+  await page.getByRole('button', { name: 'Select tool' }).click()
+  const note1 = page.locator('[data-object-id="note-1"]')
+  const noteBefore = await note1.boundingBox()
+  await page.mouse.move(noteBefore.x + 60, noteBefore.y + 50)
+  await page.mouse.down()
+  await page.mouse.move(noteBefore.x + 140, noteBefore.y + 90, { steps: 5 })
+  await page.mouse.up()
+  await page.waitForTimeout(80)
+  const noteAfterMove = await note1.boundingBox()
+  assert.ok(Math.abs(noteAfterMove.x - (noteBefore.x + 80)) <= 4, 'Note should move by dragged delta X')
+  assert.ok(Math.abs(noteAfterMove.y - (noteBefore.y + 40)) <= 4, 'Note should move by dragged delta Y')
+
+  // Resize east handle
+  const eHandle = await page.evaluate((rightX) => {
+    const els = [...document.querySelectorAll('.resize-handle')]
+    for (const el of els) {
+      const r = el.getBoundingClientRect()
+      if (el.style.cursor === 'ew-resize' && r.x > rightX - 20) {
+        return { x: r.x + r.width / 2, y: r.y + r.height / 2 }
+      }
+    }
+    return null
+  }, noteAfterMove.x + noteAfterMove.width)
+  assert.ok(eHandle, 'East resize handle should be visible for selected note')
+  await page.mouse.move(eHandle.x, eHandle.y)
+  await page.mouse.down()
+  await page.mouse.move(eHandle.x + 60, eHandle.y, { steps: 4 })
+  await page.mouse.up()
+  await page.waitForTimeout(80)
+  const noteAfterResize = await note1.boundingBox()
+  assert.ok(noteAfterResize.width >= noteAfterMove.width + 50, 'Note width should increase after resize')
+
+  // 8. Select & Delete object when NOT editing, then Undo / Redo
+  await note1.click()
+  await page.keyboard.press('Backspace')
+  await page.waitForTimeout(80)
+  assert.equal(await page.locator('[data-object-id="note-1"]').count(), 0, 'Backspace when NOT editing should delete selected object')
+
+  await page.keyboard.press('Meta+z')
+  await page.waitForTimeout(80)
+  assert.equal(await page.locator('[data-object-id="note-1"]').count(), 1, 'Cmd+Z should restore deleted object')
+
+  await page.keyboard.press('Meta+Shift+z')
+  await page.waitForTimeout(80)
+  assert.equal(await page.locator('[data-object-id="note-1"]').count(), 0, 'Cmd+Shift+Z should redo deletion')
+
+  await page.keyboard.press('Meta+z')
+  await page.waitForTimeout(80)
+  assert.equal(await page.locator('[data-object-id="note-1"]').count(), 1, 'Second Cmd+Z should restore note-1')
+
+  // 9. Context menu Add text
+  await page.mouse.click(stageBox.x + 860, stageBox.y + 440, { button: 'right' })
+  await page.getByRole('menuitem', { name: 'Add text' }).click()
+  await inlineEditor.waitFor({ state: 'visible' })
+  assert.equal(await page.evaluate(() => document.activeElement === document.querySelector('.inline-editor')), true)
+  await page.keyboard.type('Context note')
+  await page.keyboard.press('Meta+Enter')
+  await inlineEditor.waitFor({ state: 'detached' })
+
+  // 10. Wait for autosave flush and verify persisted scene contains our edits
+  await page.waitForFunction(() => window.__saveCount > 0, null, { timeout: 4000 })
+  await page.waitForTimeout(700)
+  const saved = await page.evaluate(() => window.__getScene())
+  assert.ok(saved.objects.some((o) => o.type === 'text' && o.text === 'Hello Canvas ދިވެބަސް!'), 'Edited English+Dhivehi text must persist')
+  assert.ok(saved.objects.some((o) => o.type === 'text' && o.text === 'Context note'), 'Context menu text must persist')
+  assert.ok(saved.objects.some((o) => o.type === 'note' && o.text === '**Key milestone**'), 'Formatted sticky note must persist')
+  assert.ok(saved.objects.some((o) => o.type === 'shape' && o.label === 'Review Step'), 'Shape label must persist')
+  assert.ok(saved.objects.some((o) => o.type === 'frame' && o.title === 'Roadmap'), 'Frame title must persist')
+  assert.ok(saved.objects.some((o) => o.type === 'stroke'), 'Pen stroke must persist')
+
+  // 11. Panning (Space-pan) & Zooming (Cmd+wheel)
+  await page.mouse.click(stageBox.x + 40, stageBox.y + 500)
+  await page.keyboard.down('Space')
+  assert.match(await stage.getAttribute('class') ?? '', /cursor-grab/)
+  await page.keyboard.up('Space')
+
+  const zoomBefore = (await page.locator('.strip-zoom-btn').textContent())?.trim()
+  await page.mouse.move(stageBox.x + 600, stageBox.y + 400)
+  await page.evaluate(() => {
+    const el = document.querySelector('[aria-label="Infinite canvas viewport"]')
+    el?.dispatchEvent(new WheelEvent('wheel', { deltaY: -120, ctrlKey: true, clientX: 600, clientY: 400, bubbles: true, cancelable: true }))
+  })
+  await page.waitForTimeout(80)
+  const zoomAfter = (await page.locator('.strip-zoom-btn').textContent())?.trim()
+  assert.notEqual(zoomAfter, zoomBefore, 'Zooming should update zoom percentage')
+  await page.locator('.strip-zoom-btn').click() // reset to 100%
+  await page.waitForTimeout(80)
+  assert.equal((await page.locator('.strip-zoom-btn').textContent())?.trim(), '100%')
+
+  await saveShot(page, '02-canvas-committed-light.png')
+
+  // Dark theme visual verification
+  await page.evaluate(() => {
+    const app = document.querySelector('.app')
+    app?.setAttribute('data-theme', 'dark')
+    if (app instanceof HTMLElement) app.style.colorScheme = 'dark'
+  })
+  await saveShot(page, '03-canvas-dark.png')
+
+  assert.deepEqual(pageErrors, [], 'No uncaught page errors during Canvas manual editing')
+  await page.close()
+})

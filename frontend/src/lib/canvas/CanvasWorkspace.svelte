@@ -1123,6 +1123,14 @@
     }
     window.addEventListener('blur', onWindowBlur)
 
+    const onWindowPointerEnd = (e: PointerEvent) => {
+      if (gesture && gesture.kind === 'move' && !gesture.moved && gesture.pointerId === e.pointerId) {
+        gesture = null
+      }
+    }
+    window.addEventListener('pointerup', onWindowPointerEnd)
+    window.addEventListener('pointercancel', onWindowPointerEnd)
+
     pageHidden = document.hidden
     const onVisibilityChange = () => {
       pageHidden = document.hidden
@@ -1140,6 +1148,8 @@
       stageEl?.removeEventListener('wheel', onWheelNative)
       window.removeEventListener('paste', onWindowPaste)
       window.removeEventListener('blur', onWindowBlur)
+      window.removeEventListener('pointerup', onWindowPointerEnd)
+      window.removeEventListener('pointercancel', onWindowPointerEnd)
       document.removeEventListener('visibilitychange', onVisibilityChange)
     }
   })
@@ -1705,9 +1715,12 @@
     if (!obj || (obj.type !== 'note' && obj.type !== 'text')) return
     const el = editInputEl
     const prevHeight = el.style.height
-    el.style.height = 'auto'
+    const prevMinHeight = el.style.minHeight
+    el.style.minHeight = '0px'
+    el.style.height = '0px'
     const scrollH = el.scrollHeight
     el.style.height = prevHeight
+    el.style.minHeight = prevMinHeight
     const z = camera.zoom > 0 ? camera.zoom : 1
     const extraPad = obj.type === 'note' ? 34 : 8
     const neededWorldH = clampDim(Math.ceil(scrollH / z) + extraPad)
@@ -1739,13 +1752,18 @@
     ) {
       return
     }
+    if (editingId && editingId !== obj.id) {
+      commitInlineEdit()
+    }
     editBeforeScene = scene
     editingId = obj.id
     editIsNew = isNew
     if (obj.type === 'note' || obj.type === 'text') editText = obj.text
     else if (obj.type === 'shape' || obj.type === 'connector') editText = obj.label ?? ''
     else if (obj.type === 'frame') editText = obj.title
+    const targetId = obj.id
     void tick().then(() => {
+      if (editingId !== targetId) return
       editInputEl?.focus({ preventScroll: true })
       if (!isNew && editInputEl && 'select' in editInputEl) {
         editInputEl.select()
@@ -2841,7 +2859,6 @@
       if (o && !o.locked) movable.add(id)
     }
     if (movable.size === 0) return
-    stageEl?.setPointerCapture?.(event.pointerId)
     gesture = {
       kind: 'move',
       startWorld: worldPt,
@@ -2927,7 +2944,6 @@
       if (o && !o.locked) movable.add(id)
     }
     if (movable.size === 0) return
-    stageEl?.setPointerCapture?.(event.pointerId)
     gesture = {
       kind: 'move',
       startWorld: worldPt,
@@ -2942,7 +2958,18 @@
     if (editingId && event.target === editInputEl) return
     if (isFloatingChromeTarget(event.target)) return
     if (editingId) commitInlineEdit()
-    rootEl?.focus({ preventScroll: true })
+
+    const willStartInlineCreate =
+      !effectiveReadOnly &&
+      event.button === 0 &&
+      (effectiveTool === 'text' || effectiveTool === 'note')
+    if (willStartInlineCreate) {
+      // Prevent Chromium/Electron compatibility mousedown from shifting focus
+      // back to rootEl right after tick() focuses the new inline editor.
+      event.preventDefault()
+    } else {
+      rootEl?.focus({ preventScroll: true })
+    }
 
     const screenPt = localScreenPoint(event)
     const worldPt = screenToWorld(screenPt, camera)
@@ -2988,7 +3015,6 @@
             if (o && !o.locked) movable.add(id)
           }
           if (movable.size > 0) {
-            stageEl?.setPointerCapture?.(event.pointerId)
             gesture = {
               kind: 'move',
               startWorld: worldPt,
@@ -3022,6 +3048,7 @@
     if (effectiveReadOnly) return
 
     if (effectiveTool === 'pen') {
+      event.preventDefault()
       const pressure = event.pressure > 0 ? event.pressure : 0.5
       const pts: [number, number, number][] = [[worldPt.x, worldPt.y, pressure]]
       activeStroke = { points: pts, color: penColor, width: penWidth }
@@ -3032,6 +3059,7 @@
     }
 
     if (effectiveTool === 'eraser') {
+      event.preventDefault()
       const beforeScene = scene
       eraserTrail = [worldPt]
       const erased = eraseStrokesAlongSegment(worldPt, worldPt)
@@ -3090,6 +3118,7 @@
     }
 
     if (effectiveTool === 'shape') {
+      event.preventDefault()
       const sw = resolveShapeSwatch(shapePalette, isDark)
       const obj: ShapeObject = {
         id: generateObjectId('shape'),
@@ -3125,6 +3154,7 @@
     }
 
     if (effectiveTool === 'frame') {
+      event.preventDefault()
       const obj: FrameObject = {
         id: generateObjectId('frame'),
         type: 'frame',
@@ -3153,6 +3183,7 @@
     }
 
     if (effectiveTool === 'connector') {
+      event.preventDefault()
       const snapR = 24 / Math.max(0.25, camera.zoom)
       const fromEnd = attachConnectorEnd(worldPt, scene.objects, snapR)
       activeConnector = {
@@ -3280,6 +3311,11 @@
       if (!gesture.moved && Math.hypot(dx, dy) < 2 / camera.zoom) return
       if (!gesture.moved) {
         draggingIds = new Set(gesture.movingIds)
+        try {
+          stageEl?.setPointerCapture?.(gesture.pointerId)
+        } catch {
+          // Ignore if pointer already ended before capture could attach.
+        }
       }
       gesture.moved = true
       const movingIds = gesture.movingIds
@@ -3844,8 +3880,12 @@
 
     const mod = event.metaKey || event.ctrlKey
     const key = event.key.toLowerCase()
+    const onInteractiveControl =
+      event.target instanceof Element &&
+      Boolean(event.target.closest('button, a[href], summary, [role="menuitem"], [role="option"]'))
 
     if (event.code === 'Space' && !event.repeat) {
+      if (onInteractiveControl) return
       event.preventDefault()
       spacePanning = true
       return
@@ -3938,6 +3978,7 @@
     }
 
     if (event.key === 'Enter') {
+      if (onInteractiveControl) return
       const target =
         (focusedId ? objectMap.get(focusedId) : null) ??
         (selectedObjects.length === 1 ? selectedObjects[0] : null)
@@ -4431,6 +4472,7 @@
         <Textarea
           bind:ref={multilineEditor}
           class="inline-editor multiline"
+          data-object-type={editingObject.type}
           dir="auto"
           lang={isThaanaText(editText) ? 'dv' : undefined}
           {@attach positionEditor}
@@ -4494,7 +4536,10 @@
       {connectorEndArrow}
       {selectedObjects}
       {frames}
-      onselecttool={(tool) => { activeTool = tool }}
+      onselecttool={(tool) => {
+        activeTool = tool
+        if (!editingId) rootEl?.focus({ preventScroll: true })
+      }}
       onopeninsert={() => openInsertModal('document')}
       onundo={undo}
       onredo={redo}
@@ -4969,19 +5014,38 @@
   .canvas-workspace :global(.inline-editor) {
     position: absolute;
     z-index: var(--z-canvas-editor);
+    min-block-size: 0;
     margin: 0;
     padding: 0;
     border: 0;
     border-radius: var(--r-chip);
+    outline: none;
+    box-shadow: none;
     resize: none;
     overflow: hidden;
     line-height: 1.48;
+  }
+
+  .canvas-workspace :global(.inline-editor[lang="dv"]) {
+    line-height: 1.68;
+  }
+
+  .canvas-workspace :global(.inline-editor[data-object-type="shape"]) {
+    overflow-y: auto;
+  }
+
+  .canvas-workspace :global(.inline-editor.multiline:is(:hover, :focus-visible)) {
+    border: 0;
   }
 
   .canvas-workspace :global(.inline-editor.singleline) {
     padding: 2px 8px;
     border: 1.5px solid var(--accent-solid);
     box-shadow: var(--raise-1);
+  }
+
+  .canvas-workspace :global(.inline-editor.singleline:is(:hover, :focus-visible)) {
+    border-color: var(--accent-solid);
   }
 
   .status-strip {
