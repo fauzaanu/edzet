@@ -334,3 +334,40 @@ func TestCustomWordsReloadOnExternalDiskChange(t *testing.T) {
 		t.Fatalf("expected empty vault list after removal, got %+v, err=%v", list, err)
 	}
 }
+
+func TestNewManagerSpecialPathCharactersAndMaxOpenConns(t *testing.T) {
+	ctx := context.Background()
+	specialDir := filepath.Join(t.TempDir(), "my app #1?q=100% space")
+	mgr, err := NewManager(specialDir, nil)
+	if err != nil {
+		t.Fatalf("NewManager with special path chars: %v", err)
+	}
+	defer mgr.Close()
+
+	wantDB := filepath.Join(specialDir, "dhivehi", "edzet_radheef.db")
+	if _, err := os.Stat(wantDB); err != nil {
+		t.Fatalf("expected SQLite file at %q: %v", wantDB, err)
+	}
+
+	if got := mgr.db.Stats().MaxOpenConnections; got != 1 {
+		t.Fatalf("MaxOpenConnections = %d, want 1", got)
+	}
+
+	var journalMode string
+	if err := mgr.db.QueryRowContext(ctx, "PRAGMA journal_mode").Scan(&journalMode); err != nil {
+		t.Fatalf("PRAGMA journal_mode: %v", err)
+	}
+	if strings.ToLower(journalMode) != "wal" {
+		t.Fatalf("journal_mode = %q, want wal", journalMode)
+	}
+
+	jsonPack := `[{"word": "ދިވެހި", "pos": "ނަން", "def_dv": "ދިވެހިރާއްޖޭގެ ބަސް", "def_en": "Dhivehi"}]`
+	st, err := mgr.ImportPack(ctx, "special.json", []byte(jsonPack))
+	if err != nil || st.TotalEntries != 1 {
+		t.Fatalf("ImportPack in special path: status=%+v err=%v", st, err)
+	}
+	res, err := mgr.LookupWord(ctx, "ދިވެހި", "")
+	if err != nil || !res.Found {
+		t.Fatalf("LookupWord in special path: res=%+v err=%v", res, err)
+	}
+}

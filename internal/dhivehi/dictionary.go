@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -107,10 +108,20 @@ func NewManager(appDataDir string, progress func(ProgressEvent)) (*Manager, erro
 		return nil, err
 	}
 	dbPath := filepath.Join(dir, "edzet_radheef.db")
-	db, err := sql.Open("sqlite", dbPath+"?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)")
+	absDBPath, err := filepath.Abs(dbPath)
 	if err != nil {
 		return nil, err
 	}
+	query := url.Values{}
+	query.Add("_pragma", "busy_timeout(5000)")
+	query.Add("_pragma", "journal_mode(WAL)")
+	query.Add("_pragma", "synchronous(NORMAL)")
+	db, err := sql.Open("sqlite", sqliteFileURI(absDBPath, query))
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1)
+	db.SetMaxIdleConns(1)
 	if err := initSchema(db); err != nil {
 		_ = db.Close()
 		return nil, err
@@ -153,6 +164,44 @@ func NewManager(appDataDir string, progress func(ProgressEvent)) (*Manager, erro
 		}
 	}()
 	return m, nil
+}
+
+// sqliteFileURI builds a SQLite URI DSN per https://www.sqlite.org/uri.html so
+// paths containing ?, #, %, or spaces are properly percent-encoded.
+func sqliteFileURI(path string, query url.Values) string {
+	rawQuery := query.Encode()
+	if path == ":memory:" {
+		return (&url.URL{Scheme: "file", Opaque: ":memory:", RawQuery: rawQuery}).String()
+	}
+	slashed := filepath.ToSlash(path)
+	if hasWindowsDrivePrefix(slashed) || strings.HasPrefix(slashed, `\\`) {
+		slashed = strings.ReplaceAll(slashed, `\`, "/")
+	}
+	u := url.URL{Scheme: "file", RawQuery: rawQuery}
+	switch {
+	case strings.HasPrefix(slashed, "//"):
+		u.Path = slashed
+	case strings.HasPrefix(slashed, "/"):
+		u.Path = slashed
+	case hasWindowsDrivePrefix(slashed):
+		u.Path = "/" + slashed
+	default:
+		u.OmitHost = true
+		u.Path = slashed
+	}
+	return u.String()
+}
+
+func hasWindowsDrivePrefix(path string) bool {
+	if len(path) < 2 {
+		return false
+	}
+	drive := path[0]
+	isAlpha := (drive >= 'A' && drive <= 'Z') || (drive >= 'a' && drive <= 'z')
+	if !isAlpha || path[1] != ':' {
+		return false
+	}
+	return len(path) == 2 || path[2] == '/' || path[2] == '\\'
 }
 
 func (m *Manager) waitLexiconReady() {

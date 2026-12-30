@@ -48,10 +48,11 @@ func (s *Store) SearchDocuments(ctx context.Context, projectID string, folderID 
 		FROM documents_fts f
 		JOIN documents d ON d.rowid = f.rowid AND d.id = f.id
 		JOIN projects p ON p.id = d.project_id
+		`+documentVisibleJoin+`
 		WHERE `+filter+`
 			AND (?2 = '' OR d.project_id = ?2)
 			AND (?3 IS NULL OR d.folder_id = ?3)
-			AND `+documentVisibleCondition+`
+			AND `+documentVisibleWhere+`
 		ORDER BY title_hit DESC, d.updated_at DESC, d.id
 		LIMIT ?5
 	)
@@ -100,18 +101,12 @@ func matchDocument(match *model.DocumentMatch, body, foldedTitle, foldedBody, ne
 		return false
 	}
 	match.Matches = strings.Count(foldedTitle, needle) + strings.Count(foldedBody, needle)
-	snippetSource := body
-	if match.Kind == model.DocumentDesign {
-		snippetSource = design.ExtractSearchText(body)
-		if match.BodyMatch {
-			match.LayerID = design.MatchLayerID(body, needle)
-		}
+	snippetSource := extractSearchBodyText(string(match.Kind), body)
+	if match.Kind == model.DocumentDesign && match.BodyMatch {
+		match.LayerID = design.MatchLayerID(body, needle)
 	}
-	if match.Kind == model.DocumentCanvas {
-		snippetSource = canvas.ExtractSearchText(body)
-		if match.BodyMatch {
-			match.ObjectID = canvas.MatchObjectID(body, needle)
-		}
+	if match.Kind == model.DocumentCanvas && match.BodyMatch {
+		match.ObjectID = canvas.MatchObjectID(body, needle)
 	}
 	match.Snippet = snippet(snippetSource, foldedBody, first, len(needle))
 	return true

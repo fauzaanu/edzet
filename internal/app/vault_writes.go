@@ -236,6 +236,302 @@ func checkedBytes(disk *vault.Disk, entry store.VaultEntry) ([]byte, error) {
 	return nil, &model.Error{Code: model.ErrConflict, Message: "file or folder changed on disk: " + entry.Path}
 }
 
+func buildDocumentFile(document model.Document, snapshot model.DocumentSnapshot, path string, file vault.File) (vault.File, []byte, error) {
+	var err error
+	file.Body = document.Body
+	if document.Kind == model.DocumentDesign {
+		if scene, e := design.ParseBody(document.Body); e == nil {
+			if len(scene.ContextDocs) > 0 {
+				if err := file.Set("context_docs", scene.ContextDocs); err != nil {
+					return vault.File{}, nil, err
+				}
+			} else {
+				file.Delete("context_docs")
+			}
+			scene.ContextDocs = nil
+			if file.Body, err = design.Serialize(scene); err != nil {
+				return vault.File{}, nil, err
+			}
+		}
+	}
+	if document.Kind == model.DocumentPresentation {
+		if err := setPresentation(&file, document.Body); err != nil {
+			return vault.File{}, nil, err
+		}
+	}
+	if document.Kind == model.DocumentSpreadsheet {
+		if err := workbookToFile(&file, document.Body); err != nil {
+			return vault.File{}, nil, err
+		}
+	}
+	if document.Kind == model.DocumentBrowser {
+		if err := browserToFile(&file, document.Body); err != nil {
+			return vault.File{}, nil, err
+		}
+	}
+	if err := file.SetVersion(path); err != nil {
+		return vault.File{}, nil, err
+	}
+	fields := []struct {
+		key   string
+		value any
+	}{
+		{"id", document.ID}, {"title", document.Title},
+		{"created", document.CreatedAt}, {"updated", document.UpdatedAt},
+	}
+	for _, field := range fields {
+		if err := file.Set(field.key, field.value); err != nil {
+			return vault.File{}, nil, err
+		}
+	}
+	if err := file.SetHTMLCSS(document.HTMLCSS); err != nil {
+		return vault.File{}, nil, err
+	}
+	if err := file.SetDirection(document.Direction); err != nil {
+		return vault.File{}, nil, err
+	}
+	if err := file.SetLayout(model.LayoutJSON(document.Layout)); err != nil {
+		return vault.File{}, nil, err
+	}
+	details := vaultDetails{Letter: snapshot.Letter, Outline: snapshot.Outline, Sections: snapshot.Sections}
+	if document.Kind != model.DocumentNote || file.String("kind") != "" {
+		if err := file.Set("kind", document.Kind); err != nil {
+			return vault.File{}, nil, err
+		}
+	}
+	// Legacy custom types are never assigned now. Keep an existing value as
+	// written so files from older versions round-trip unchanged.
+	if document.CustomTypeID != nil {
+		if err := file.Set("custom_type_id", document.CustomTypeID); err != nil {
+			return vault.File{}, nil, err
+		}
+	}
+	if details.Letter != nil || details.Outline != nil {
+		if err := file.SetDetails(path, details); err != nil {
+			return vault.File{}, nil, err
+		}
+	}
+	// New files take their direction from the content: English, left to
+	// right, unless Thaana or Arabic text leads. Saved values stay as written.
+	lang, dir := vault.DetectLanguage(document.Title, document.Body)
+	for _, field := range []struct{ key, value string }{{"lang", lang}, {"dir", dir}} {
+		if file.String(field.key) == "" {
+			if err := file.Set(field.key, field.value); err != nil {
+				return vault.File{}, nil, err
+			}
+		}
+	}
+	data, err := file.Bytes()
+	if err != nil {
+		return vault.File{}, nil, err
+	}
+	return file, data, nil
+}
+
+// preparedDocumentWrite holds serialized .edzet bytes, content hash, and an
+// fsynced temp file prepared outside SQLite's BEGIN IMMEDIATE write transaction.
+type preparedDocumentWrite struct {
+	disk     *vault.Disk
+	oldDisk  *vault.Disk
+	old      store.VaultEntry
+	path     string
+	sameRoot bool
+	prior    []byte
+	hash     string
+	file     vault.File
+	staged   *vault.StagedWrite
+	doc      model.Document
+}
+
+func (p *preparedDocumentWrite) abort() {
+	if p != nil && p.staged != nil {
+		_ = p.staged.Abort()
+	}
+}
+
+// prepareDocumentWrite reads the existing vault file (checking for external
+// disk edits), serializes the updated .edzet payload, hashes it, and writes +
+// fsyncs a temp file on disk—all outside SQLite's write lock. Returns (nil, nil)
+// when the project has no vault or must fall back to in-transaction sync.
+func (f *fileChanges) prepareDocumentWrite(ctx context.Context, s *store.Store, next, current model.Document) (*preparedDocumentWrite, error) {
+	// Switching into a legacy kind creates detail rows inside the write tx.
+	if next.Kind != current.Kind && (next.Kind == model.DocumentLetter || next.Kind == model.DocumentStory) {
+		return nil, nil
+	}
+	root, err := s.VaultRoot(ctx, next.ProjectID)
+	if err != nil {
+		if errors.Is(err, model.ErrNotFound) {
+			f.onlyDocWrites = false
+			return nil, nil
+		}
+		return nil, err
+	}
+	disk, err := f.open(root)
+	if err != nil {
+		return nil, err
+	}
+	var old store.VaultEntry
+	var oldDisk *vault.Disk
+	if entry, err := s.VaultEntryByID(ctx, next.ID); err == nil {
+		old = entry
+		if old.ProjectID == next.ProjectID {
+			oldDisk = disk
+		} else {
+			oldRoot, err := s.VaultRoot(ctx, old.ProjectID)
+			if err != nil {
+				return nil, err
+			}
+			oldDisk, err = f.open(oldRoot)
+			if err != nil {
+				return nil, err
+			}
+		}
+	} else if !errors.Is(err, model.ErrNotFound) {
+		return nil, err
+	}
+	index := map[string]store.VaultEntry{}
+	if next.FolderID != nil {
+		if folderEntry, err := s.VaultEntryByID(ctx, *next.FolderID); err == nil {
+			index[folderEntry.ID] = folderEntry
+		} else if errors.Is(err, model.ErrNotFound) {
+			// Defer so tx.UpdateDocumentFrom's validateFolder reports the
+			// exact store error (or parentPath reports missing vault index).
+			return nil, nil
+		} else {
+			return nil, err
+		}
+	}
+	parent, err := parentPath(index, next.FolderID)
+	if err != nil {
+		// Defer so store folder validation runs first if folder is invalid.
+		return nil, nil
+	}
+	var prior []byte
+	var file vault.File
+	path := old.Path
+	if old.ID != "" {
+		prior, err = checkedBytes(oldDisk, old)
+		if err != nil {
+			return nil, err
+		}
+		file, err = vault.Parse(old.Path, prior)
+		if err != nil {
+			return nil, err
+		}
+	}
+	sameRoot := oldDisk == disk
+	titleChanged := old.ID == "" || file.Title(old.Path) != next.Title
+	ext := filepath.Ext(old.Path)
+	extension := ext
+	if old.ID == "" {
+		extension = vault.Extension
+		file.Upgrade()
+	}
+	if titleChanged || !sameRoot || filepath.Dir(old.Path) != filepath.Clean(parent) {
+		base := strings.TrimSuffix(filepath.Base(old.Path), ext)
+		if titleChanged {
+			base = vault.SafeName(next.Title, "Untitled")
+		}
+		cur := ""
+		if sameRoot {
+			cur = old.Path
+		}
+		path, err = disk.Available(parent, base, extension, cur)
+		if err != nil {
+			return nil, err
+		}
+	}
+	snapshot, err := s.SavedSnapshotForDocument(ctx, next)
+	if err != nil {
+		return nil, err
+	}
+	file, data, err := buildDocumentFile(next, snapshot, path, file)
+	if err != nil {
+		return nil, err
+	}
+	hash := vault.Hash(data)
+	var staged *vault.StagedWrite
+	switch {
+	case old.ID != "" && sameRoot && old.Path == path:
+		staged, err = disk.StageWrite(path, data, false)
+	case old.ID != "" && sameRoot && old.Path != path:
+		staged, err = disk.StageWriteForRename(path, old.Path, data)
+	default:
+		staged, err = disk.StageWrite(path, data, true)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !sameRoot {
+		prior = nil
+	}
+	return &preparedDocumentWrite{
+		disk:     disk,
+		oldDisk:  oldDisk,
+		old:      old,
+		path:     path,
+		sameRoot: sameRoot,
+		prior:    prior,
+		hash:     hash,
+		file:     file,
+		staged:   staged,
+		doc:      next,
+	}, nil
+}
+
+// publishPreparedDocument atomically publishes a pre-staged document write and
+// updates vault_entries inside SQLite's write transaction with zero
+// serialization, hashing, or fsync work.
+func (f *fileChanges) publishPreparedDocument(ctx context.Context, tx *store.Store, active string, p *preparedDocumentWrite, event *changeSet) error {
+	if !p.sameRoot && p.old.ID != "" {
+		f.onlyDocWrites = false
+	}
+	if p.sameRoot && p.old.ID != "" && p.old.Path != p.path {
+		if err := f.rename(p.disk, p.old.Path, p.path); err != nil {
+			return err
+		}
+	}
+	if err := p.staged.Publish(); err != nil {
+		return err
+	}
+	disk, path, prior := p.disk, p.path, p.prior
+	f.undo = append(f.undo, func() error {
+		if prior == nil {
+			return disk.Remove(path)
+		}
+		return disk.Write(path, prior, false)
+	})
+	if p.old.ID != "" && !p.sameRoot {
+		if err := f.remove(p.oldDisk, p.old.Path); err != nil {
+			return err
+		}
+	}
+	key, err := p.disk.Key(p.path)
+	if err != nil {
+		return err
+	}
+	if err := tx.SetVaultEntry(ctx, store.VaultEntry{
+		ID: p.doc.ID, ProjectID: p.doc.ProjectID, Path: p.path, Key: key, Hash: p.hash,
+	}); err != nil {
+		return err
+	}
+	f.written = append(f.written, writtenFile{
+		root:      p.disk.Path,
+		path:      p.path,
+		oldPath:   p.old.Path,
+		hash:      p.hash,
+		key:       key,
+		hasCSS:    p.doc.HTMLCSS != nil,
+		hasLayout: len(p.doc.Layout) > 0,
+		direction: p.doc.Direction,
+	})
+	event.parsedFile(p.doc.ID, p.file)
+	if p.doc.FolderID != nil && p.doc.ProjectID == active {
+		f.populatedFolders = append(f.populatedFolders, *p.doc.FolderID)
+	}
+	return nil
+}
+
 func (f *fileChanges) syncDocument(ctx context.Context, tx *store.Store, disk *vault.Disk, document model.Document, old store.VaultEntry, oldDisk *vault.Disk, index map[string]store.VaultEntry, file vault.File) (vault.File, error) {
 	parent, err := parentPath(index, document.FolderID)
 	if err != nil {
@@ -289,90 +585,7 @@ func (f *fileChanges) syncDocument(ctx context.Context, tx *store.Store, disk *v
 	if err != nil {
 		return vault.File{}, err
 	}
-	file.Body = document.Body
-	if document.Kind == model.DocumentDesign {
-		if scene, e := design.ParseBody(document.Body); e == nil {
-			if len(scene.ContextDocs) > 0 {
-				if err := file.Set("context_docs", scene.ContextDocs); err != nil {
-					return vault.File{}, err
-				}
-			} else {
-				file.Delete("context_docs")
-			}
-			scene.ContextDocs = nil
-			if file.Body, err = design.Serialize(scene); err != nil {
-				return vault.File{}, err
-			}
-		}
-	}
-	if document.Kind == model.DocumentPresentation {
-		if err := setPresentation(&file, document.Body); err != nil {
-			return vault.File{}, err
-		}
-	}
-	if document.Kind == model.DocumentSpreadsheet {
-		if err := workbookToFile(&file, document.Body); err != nil {
-			return vault.File{}, err
-		}
-	}
-	if document.Kind == model.DocumentBrowser {
-		if err := browserToFile(&file, document.Body); err != nil {
-			return vault.File{}, err
-		}
-	}
-	if err := file.SetVersion(path); err != nil {
-		return vault.File{}, err
-	}
-	fields := []struct {
-		key   string
-		value any
-	}{
-		{"id", document.ID}, {"title", document.Title},
-		{"created", document.CreatedAt}, {"updated", document.UpdatedAt},
-	}
-	for _, field := range fields {
-		if err := file.Set(field.key, field.value); err != nil {
-			return vault.File{}, err
-		}
-	}
-	if err := file.SetHTMLCSS(document.HTMLCSS); err != nil {
-		return vault.File{}, err
-	}
-	if err := file.SetDirection(document.Direction); err != nil {
-		return vault.File{}, err
-	}
-	if err := file.SetLayout(model.LayoutJSON(document.Layout)); err != nil {
-		return vault.File{}, err
-	}
-	details := vaultDetails{Letter: snapshot.Letter, Outline: snapshot.Outline, Sections: snapshot.Sections}
-	if document.Kind != model.DocumentNote || file.String("kind") != "" {
-		if err := file.Set("kind", document.Kind); err != nil {
-			return vault.File{}, err
-		}
-	}
-	// Legacy custom types are never assigned now. Keep an existing value as
-	// written so files from older versions round-trip unchanged.
-	if document.CustomTypeID != nil {
-		if err := file.Set("custom_type_id", document.CustomTypeID); err != nil {
-			return vault.File{}, err
-		}
-	}
-	if details.Letter != nil || details.Outline != nil {
-		if err := file.SetDetails(path, details); err != nil {
-			return vault.File{}, err
-		}
-	}
-	// New files take their direction from the content: English, left to
-	// right, unless Thaana or Arabic text leads. Saved values stay as written.
-	lang, dir := vault.DetectLanguage(document.Title, document.Body)
-	for _, field := range []struct{ key, value string }{{"lang", lang}, {"dir", dir}} {
-		if file.String(field.key) == "" {
-			if err := file.Set(field.key, field.value); err != nil {
-				return vault.File{}, err
-			}
-		}
-	}
-	data, err := file.Bytes()
+	file, data, err := buildDocumentFile(document, snapshot, path, file)
 	if err != nil {
 		return vault.File{}, err
 	}

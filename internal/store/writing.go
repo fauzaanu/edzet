@@ -1,12 +1,16 @@
 package store
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
 	"slices"
 	"strings"
 	"time"
@@ -46,14 +50,22 @@ type DocumentVersionInfo struct {
 const documentColumnsQualified = "d.id, d.version, d.created_at, d.updated_at, d.deleted_at, d.project_id, d.folder_id, d.kind, d.title, d.body, d.style_id, d.position, d.custom_type_id, d.html_css, d.direction, d.layout"
 const documentMetaColumnsQualified = "d.id, d.version, d.created_at, d.updated_at, d.deleted_at, d.project_id, d.folder_id, d.kind, d.title, d.style_id, d.position, d.custom_type_id, d.direction"
 
+// Folder visibility uses plain LEFT JOINs instead of per-row WITH RECURSIVE
+// CTEs. Vault folders are strictly 1-level (parent_id IS NULL); the optional
+// parent join preserves store-level 2-level folder visibility tests without
+// recursion.
+const documentVisibleJoin = `LEFT JOIN folders fld ON fld.id = d.folder_id AND fld.deleted_at IS NULL
+	LEFT JOIN folders pfld ON pfld.id = fld.parent_id AND pfld.deleted_at IS NULL`
+
+const documentVisibleWhere = `d.deleted_at IS NULL AND p.deleted_at IS NULL
+	AND (d.folder_id IS NULL OR (fld.id IS NOT NULL AND (fld.parent_id IS NULL OR (pfld.id IS NOT NULL AND pfld.parent_id IS NULL))))`
+
 const documentVisibleCondition = `d.deleted_at IS NULL AND p.deleted_at IS NULL
 	AND (d.folder_id IS NULL OR EXISTS (
-		WITH RECURSIVE anc(id, parent_id) AS (
-			SELECT id, parent_id FROM folders WHERE id = d.folder_id AND deleted_at IS NULL
-			UNION ALL
-			SELECT pf.id, pf.parent_id FROM folders pf JOIN anc a ON pf.id = a.parent_id WHERE pf.deleted_at IS NULL
-		)
-		SELECT 1 FROM anc WHERE parent_id IS NULL
+		SELECT 1 FROM folders fld
+		LEFT JOIN folders pfld ON pfld.id = fld.parent_id AND pfld.deleted_at IS NULL
+		WHERE fld.id = d.folder_id AND fld.deleted_at IS NULL
+		AND (fld.parent_id IS NULL OR (pfld.id IS NOT NULL AND pfld.parent_id IS NULL))
 	))`
 
 // layoutColumn scans the nullable layout JSON column.
@@ -117,7 +129,8 @@ func scanDocumentMeta(row scanner) (model.Document, error) {
 
 func getDocument(ctx context.Context, db reader, id string) (model.Document, error) {
 	return scanDocument(db.QueryRowContext(ctx, "SELECT "+documentColumnsQualified+
-		" FROM documents d JOIN projects p ON p.id = d.project_id WHERE d.id = ?1 AND "+documentVisibleCondition, id))
+		" FROM documents d JOIN projects p ON p.id = d.project_id "+documentVisibleJoin+
+		" WHERE d.id = ?1 AND "+documentVisibleWhere, id))
 }
 
 func (s *Store) GetDocument(ctx context.Context, id string) (model.Document, error) {
@@ -130,15 +143,12 @@ func listDocumentsQuery(cols string, folderID *string) string {
 			WHERE d.project_id = ?1 AND d.folder_id IS NULL AND d.deleted_at IS NULL AND p.deleted_at IS NULL
 			ORDER BY d.position, d.id`
 	}
-	return `WITH RECURSIVE anc(id, parent_id) AS (
-			SELECT f.id, f.parent_id FROM folders f JOIN projects p ON p.id = f.project_id
-			WHERE f.id = ?2 AND f.project_id = ?1 AND f.deleted_at IS NULL AND p.deleted_at IS NULL
-			UNION ALL
-			SELECT pf.id, pf.parent_id FROM folders pf JOIN anc a ON pf.id = a.parent_id WHERE pf.deleted_at IS NULL
-		)
-		SELECT ` + cols + ` FROM documents d
-		WHERE d.project_id = ?1 AND d.folder_id = ?2 AND d.deleted_at IS NULL
-		AND EXISTS (SELECT 1 FROM anc WHERE parent_id IS NULL)
+	return "SELECT " + cols + ` FROM documents d
+		JOIN projects p ON p.id = d.project_id
+		JOIN folders fld ON fld.id = d.folder_id AND fld.project_id = d.project_id AND fld.deleted_at IS NULL
+		LEFT JOIN folders pfld ON pfld.id = fld.parent_id AND pfld.deleted_at IS NULL
+		WHERE d.project_id = ?1 AND d.folder_id = ?2 AND d.deleted_at IS NULL AND p.deleted_at IS NULL
+		AND (fld.parent_id IS NULL OR (pfld.id IS NOT NULL AND pfld.parent_id IS NULL))
 		ORDER BY d.position, d.id`
 }
 
@@ -194,7 +204,7 @@ func (s *Store) GetDocumentVersion(ctx context.Context, id string) (DocumentVers
 	var info DocumentVersionInfo
 	var hasCSS int
 	err := s.reader().QueryRowContext(ctx,
-		"SELECT d.id, d.project_id, d.folder_id, d.kind, d.title, d.version, d.updated_at, d.direction, CASE WHEN d.html_css IS NOT NULL THEN 1 ELSE 0 END FROM documents d JOIN projects p ON p.id = d.project_id WHERE d.id = ?1 AND "+documentVisibleCondition,
+		"SELECT d.id, d.project_id, d.folder_id, d.kind, d.title, d.version, d.updated_at, d.direction, CASE WHEN d.html_css IS NOT NULL THEN 1 ELSE 0 END FROM documents d JOIN projects p ON p.id = d.project_id "+documentVisibleJoin+" WHERE d.id = ?1 AND "+documentVisibleWhere,
 		id).
 		Scan(&info.ID, &info.ProjectID, &info.FolderID, &info.Kind, &info.Title, &info.Version, &info.UpdatedAt, &info.Direction, &hasCSS)
 	if err == nil {
@@ -244,15 +254,13 @@ func (s *Store) NextDocumentPosition(ctx context.Context, projectID string, fold
 			FROM documents d JOIN projects p ON p.id = d.project_id
 			WHERE d.project_id = ?1 AND d.folder_id IS NULL AND d.deleted_at IS NULL AND p.deleted_at IS NULL`, projectID).Scan(&next)
 	} else {
-		err = s.reader().QueryRowContext(ctx, `WITH RECURSIVE anc(id, parent_id) AS (
-				SELECT f.id, f.parent_id FROM folders f JOIN projects p ON p.id = f.project_id
-				WHERE f.id = ?2 AND f.project_id = ?1 AND f.deleted_at IS NULL AND p.deleted_at IS NULL
-				UNION ALL
-				SELECT pf.id, pf.parent_id FROM folders pf JOIN anc a ON pf.id = a.parent_id WHERE pf.deleted_at IS NULL
-			)
-			SELECT COALESCE(MAX(d.position) + 1, 0) FROM documents d
-			WHERE d.project_id = ?1 AND d.folder_id = ?2 AND d.deleted_at IS NULL
-			AND EXISTS (SELECT 1 FROM anc WHERE parent_id IS NULL)`, projectID, *folderID).Scan(&next)
+		err = s.reader().QueryRowContext(ctx, `SELECT COALESCE(MAX(d.position) + 1, 0)
+			FROM documents d
+			JOIN projects p ON p.id = d.project_id
+			JOIN folders fld ON fld.id = d.folder_id AND fld.project_id = d.project_id AND fld.deleted_at IS NULL
+			LEFT JOIN folders pfld ON pfld.id = fld.parent_id AND pfld.deleted_at IS NULL
+			WHERE d.project_id = ?1 AND d.folder_id = ?2 AND d.deleted_at IS NULL AND p.deleted_at IS NULL
+			AND (fld.parent_id IS NULL OR (pfld.id IS NOT NULL AND pfld.parent_id IS NULL))`, projectID, *folderID).Scan(&next)
 	}
 	return next, classify(err)
 }
@@ -304,46 +312,86 @@ func initializeDocumentKind(ctx context.Context, tx *sql.Tx, id string, kind mod
 	return nil
 }
 
+// NowTimestamp returns a canonical UTC store timestamp for callers preparing
+// serialized vault payloads outside a write transaction.
+func NowTimestamp() string { return timestamp() }
+
+func updateDocumentTx(ctx context.Context, tx *sql.Tx, current, d model.Document, expected int, now string) (model.Document, error) {
+	if err := validateFolder(ctx, tx, current.ProjectID, d.FolderID); err != nil {
+		return model.Document{}, err
+	}
+	if d.Kind == "" {
+		d.Kind = current.Kind
+	} else if !model.IsValidDocumentKind(string(d.Kind)) {
+		return model.Document{}, failure(model.ErrValidation, "invalid document kind")
+	}
+	if d.Direction == "" {
+		d.Direction = current.Direction
+	} else {
+		direction, ok := model.NormalizeDirection(d.Direction)
+		if !ok {
+			return model.Document{}, failure(model.ErrValidation, "direction must be auto, rtl, or ltr")
+		}
+		d.Direction = direction
+	}
+	if err := validateContentType(ctx, tx, current.ProjectID, d.Kind, d.CustomTypeID); err != nil {
+		return model.Document{}, err
+	}
+	// A nil layout keeps the current one; an empty one removes it.
+	layout := current.Layout
+	if d.Layout != nil {
+		layout = d.Layout
+	}
+	row, err := scanDocument(tx.QueryRowContext(ctx, `UPDATE documents SET folder_id = ?, title = ?, body = ?,
+		position = ?, kind = ?, custom_type_id = ?, html_css = NULLIF(COALESCE(?, html_css), ''), direction = ?, layout = ?,
+		version = version + 1, updated_at = ? WHERE id = ? AND version = ? RETURNING `+documentColumns,
+		d.FolderID, d.Title, d.Body, d.Position, d.Kind, d.CustomTypeID, d.HTMLCSS, d.Direction, layoutString(layout), now, d.ID, expected))
+	if err != nil || current.Kind == d.Kind {
+		return row, err
+	}
+	if err := initializeDocumentKind(ctx, tx, d.ID, d.Kind); err != nil {
+		return model.Document{}, err
+	}
+	return row, nil
+}
+
 func (s *Store) UpdateDocument(ctx context.Context, d model.Document, expected int) (model.Document, error) {
 	var updated model.Document
 	err := s.editDocument(ctx, d.ID, expected, func(tx *sql.Tx, current model.Document, now string) (model.Document, error) {
-		if err := validateFolder(ctx, tx, current.ProjectID, d.FolderID); err != nil {
-			return model.Document{}, err
-		}
-		if d.Kind == "" {
-			d.Kind = current.Kind
-		} else if !model.IsValidDocumentKind(string(d.Kind)) {
-			return model.Document{}, failure(model.ErrValidation, "invalid document kind")
-		}
-		if d.Direction == "" {
-			d.Direction = current.Direction
-		} else {
-			direction, ok := model.NormalizeDirection(d.Direction)
-			if !ok {
-				return model.Document{}, failure(model.ErrValidation, "direction must be auto, rtl, or ltr")
-			}
-			d.Direction = direction
-		}
-		if err := validateContentType(ctx, tx, current.ProjectID, d.Kind, d.CustomTypeID); err != nil {
-			return model.Document{}, err
-		}
-		// A nil layout keeps the current one; an empty one removes it.
-		layout := current.Layout
-		if d.Layout != nil {
-			layout = d.Layout
-		}
-		row, err := scanDocument(tx.QueryRowContext(ctx, `UPDATE documents SET folder_id = ?, title = ?, body = ?,
-			position = ?, kind = ?, custom_type_id = ?, html_css = NULLIF(COALESCE(?, html_css), ''), direction = ?, layout = ?,
-			version = version + 1, updated_at = ? WHERE id = ? RETURNING `+documentColumns,
-			d.FolderID, d.Title, d.Body, d.Position, d.Kind, d.CustomTypeID, d.HTMLCSS, d.Direction, layoutString(layout), now, d.ID))
-		if err != nil || current.Kind == d.Kind {
-			return row, err
-		}
-		if err := initializeDocumentKind(ctx, tx, d.ID, d.Kind); err != nil {
-			return model.Document{}, err
-		}
-		return row, nil
+		return updateDocumentTx(ctx, tx, current, d, expected, now)
 	}, &updated)
+	return updated, err
+}
+
+// UpdateDocumentFrom updates a document using an already-loaded current row,
+// eliminating a duplicate GetDocument SELECT inside the write transaction.
+// When updatedAt is non-empty it is stored verbatim so pre-serialized vault
+// files match SQLite's updated_at timestamp.
+func (s *Store) UpdateDocumentFrom(ctx context.Context, current, d model.Document, expected int, updatedAt string) (model.Document, error) {
+	if err := checkVersion(current.Version, expected); err != nil {
+		return model.Document{}, err
+	}
+	if updatedAt == "" {
+		updatedAt = timestamp()
+	}
+	var updated model.Document
+	err := s.write(ctx, func(tx *sql.Tx) error {
+		row, err := updateDocumentTx(ctx, tx, current, d, expected, updatedAt)
+		if errors.Is(err, model.ErrNotFound) {
+			// A concurrent writer outside the caller's lock may have bumped the
+			// version or soft-deleted the row; resolve the exact error.
+			fresh, readErr := getDocument(ctx, tx, d.ID)
+			if readErr != nil {
+				return readErr
+			}
+			return checkVersion(fresh.Version, expected)
+		}
+		if err != nil {
+			return err
+		}
+		updated = row
+		return nil
+	})
 	return updated, err
 }
 
@@ -374,8 +422,8 @@ func (s *Store) editDocument(ctx context.Context, id string, expected int, edit 
 func getLetter(ctx context.Context, db reader, id string) (model.LetterMetadata, error) {
 	var m model.LetterMetadata
 	err := db.QueryRowContext(ctx, `SELECT l.document_id, l.variant, l.sender, l.recipient, l.letter_date, l.subject, l.closing
-		FROM letter_metadata l JOIN documents d ON d.id = l.document_id JOIN projects p ON p.id = d.project_id
-		WHERE l.document_id = ?1 AND `+documentVisibleCondition, id).
+		FROM letter_metadata l JOIN documents d ON d.id = l.document_id JOIN projects p ON p.id = d.project_id `+documentVisibleJoin+`
+		WHERE l.document_id = ?1 AND `+documentVisibleWhere, id).
 		Scan(&m.DocumentID, &m.Variant, &m.Sender, &m.Recipient, &m.LetterDate, &m.Subject, &m.Closing)
 	return m, classify(err)
 }
@@ -398,8 +446,8 @@ func saveLetter(ctx context.Context, tx *sql.Tx, m model.LetterMetadata) error {
 func getOutline(ctx context.Context, db reader, id string) (model.StoryOutline, error) {
 	var o model.StoryOutline
 	err := db.QueryRowContext(ctx, `SELECT o.document_id, o.plot, o.outline
-		FROM story_outlines o JOIN documents d ON d.id = o.document_id JOIN projects p ON p.id = d.project_id
-		WHERE o.document_id = ?1 AND `+documentVisibleCondition, id).Scan(&o.DocumentID, &o.Plot, &o.Outline)
+		FROM story_outlines o JOIN documents d ON d.id = o.document_id JOIN projects p ON p.id = d.project_id `+documentVisibleJoin+`
+		WHERE o.document_id = ?1 AND `+documentVisibleWhere, id).Scan(&o.DocumentID, &o.Plot, &o.Outline)
 	return o, classify(err)
 }
 
@@ -414,8 +462,8 @@ func scanSection(row scanner) (model.Section, error) {
 
 func listSections(ctx context.Context, db reader, id string) ([]model.Section, error) {
 	return list(ctx, db, scanSection, "SELECT "+sectionColumnsQualified+` FROM sections s
-		JOIN documents d ON d.id = s.document_id JOIN projects p ON p.id = d.project_id
-		WHERE s.deleted_at IS NULL AND s.document_id = ?1 AND `+documentVisibleCondition+` ORDER BY s.position, s.id`, id)
+		JOIN documents d ON d.id = s.document_id JOIN projects p ON p.id = d.project_id `+documentVisibleJoin+`
+		WHERE s.deleted_at IS NULL AND s.document_id = ?1 AND `+documentVisibleWhere+` ORDER BY s.position, s.id`, id)
 }
 
 func requireRow(result sql.Result, err error) error {
@@ -465,6 +513,61 @@ const (
 	MaxRevisionBytesSheet    = 64 << 20
 	MaxRevisionBytesCanvas   = 64 << 20
 )
+
+// snapshotGzipPrefix marks gzip-compressed revision snapshots stored inside the
+// TEXT CHECK (json_valid(snapshot_json)) column as a valid UTF-8 JSON string
+// ("edzet:gz:<base64>"). Legacy uncompressed rows are JSON objects ("{...}")
+// and read back transparently.
+const snapshotGzipPrefix = `"edzet:gz:`
+
+func encodeSnapshotJSON(raw []byte) string {
+	var buf bytes.Buffer
+	gw := gzip.NewWriter(&buf)
+	if _, err := gw.Write(raw); err != nil {
+		return string(raw)
+	}
+	if err := gw.Close(); err != nil {
+		return string(raw)
+	}
+	b64Len := base64.StdEncoding.EncodedLen(buf.Len())
+	encodedLen := len(snapshotGzipPrefix) + b64Len + 1
+	if encodedLen >= len(raw) {
+		return string(raw)
+	}
+	encoded := make([]byte, encodedLen)
+	copy(encoded, snapshotGzipPrefix)
+	base64.StdEncoding.Encode(encoded[len(snapshotGzipPrefix):], buf.Bytes())
+	encoded[encodedLen-1] = '"'
+	return string(encoded)
+}
+
+func decodeSnapshotJSON(raw []byte) ([]byte, error) {
+	if len(raw) > len(snapshotGzipPrefix)+1 &&
+		bytes.HasPrefix(raw, []byte(snapshotGzipPrefix)) &&
+		raw[len(raw)-1] == '"' {
+		b64 := raw[len(snapshotGzipPrefix) : len(raw)-1]
+		gzBytes := make([]byte, base64.StdEncoding.DecodedLen(len(b64)))
+		n, err := base64.StdEncoding.Decode(gzBytes, b64)
+		if err != nil {
+			return nil, err
+		}
+		gr, err := gzip.NewReader(bytes.NewReader(gzBytes[:n]))
+		if err != nil {
+			return nil, err
+		}
+		defer gr.Close()
+		return io.ReadAll(gr)
+	}
+	if len(raw) >= 2 && raw[0] == 0x1f && raw[1] == 0x8b {
+		gr, err := gzip.NewReader(bytes.NewReader(raw))
+		if err != nil {
+			return nil, err
+		}
+		defer gr.Close()
+		return io.ReadAll(gr)
+	}
+	return raw, nil
+}
 
 // SnapshotDigest encodes snapshot to canonical JSON and returns its SHA-256
 // hex digest and byte length.
@@ -568,8 +671,9 @@ func (s *Store) CreateSnapshotWithMeta(ctx context.Context, id string, expected 
 			Snapshot:    snapshot,
 			CreatedAt:   createdAt,
 		}
+		storedSnapshot := encodeSnapshotJSON(raw)
 		_, err = tx.ExecContext(ctx, "INSERT INTO revisions ("+revisionColumns+") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-			revision.ID, revision.DocumentID, revision.Version, revision.Label, revision.Source, string(raw), revision.CreatedAt,
+			revision.ID, revision.DocumentID, revision.Version, revision.Label, revision.Source, storedSnapshot, revision.CreatedAt,
 			revision.Kind, revision.RunID, revision.ThreadID, revision.ParentRunID, revision.Harness, revision.Model, revision.Summary,
 			toolsJSON, revision.ContentHash, revision.ByteSize)
 		if err != nil {
@@ -671,7 +775,8 @@ func decodeToolsJSON(raw string) []string {
 
 func scanRevision(row scanner) (model.Revision, error) {
 	var revision model.Revision
-	var raw, toolsRaw string
+	var raw []byte
+	var toolsRaw string
 	if err := row.Scan(
 		&revision.ID, &revision.DocumentID, &revision.Version, &revision.Label, &revision.Source, &raw, &revision.CreatedAt,
 		&revision.Kind, &revision.RunID, &revision.ThreadID, &revision.ParentRunID, &revision.Harness, &revision.Model, &revision.Summary,
@@ -683,7 +788,11 @@ func scanRevision(row scanner) (model.Revision, error) {
 	if revision.Kind == "" {
 		revision.Kind = model.RevisionKindManual
 	}
-	return revision, json.Unmarshal([]byte(raw), &revision.Snapshot)
+	decoded, err := decodeSnapshotJSON(raw)
+	if err != nil {
+		return revision, err
+	}
+	return revision, json.Unmarshal(decoded, &revision.Snapshot)
 }
 
 func scanRevisionSummary(row scanner) (model.RevisionSummary, error) {

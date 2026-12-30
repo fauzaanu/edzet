@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 
 	"edzet/internal/export"
@@ -85,17 +86,78 @@ func (w *Workspace) UpdateDocument(ctx context.Context, item model.Document, ver
 	if item.Kind != "" && item.Kind != model.DocumentKindCustom {
 		item.CustomTypeID = nil
 	}
+	// Inside a Batch transaction w.store is already transaction-scoped and
+	// w.vaultMu is already held by the caller.
+	if w.pending != nil {
+		var result model.Document
+		var plan autoSnapshotPlan
+		err := w.mutate(ctx, "update_document", func(tx *store.Store, event *changeSet) error {
+			current, err := tx.GetDocument(ctx, item.ID)
+			if err != nil {
+				return err
+			}
+			if current.Version != version {
+				return &model.Error{Code: model.ErrConflict, Message: fmt.Sprintf("expected version %d, found %d", version, current.Version)}
+			}
+			if item.HTMLCSS != nil {
+				if current.HTMLCSS == nil || *current.HTMLCSS != *item.HTMLCSS {
+					if _, err := export.SanitizeCSS(*item.HTMLCSS); err != nil {
+						return err
+					}
+				}
+			}
+			next := effectiveUpdatedDocument(current, item)
+			plan, err = w.beforeDocumentMutation(ctx, tx, event, current, next, false)
+			if err != nil {
+				return err
+			}
+			if w.rollbacks != nil && len(plan.rollbacks) > 0 {
+				*w.rollbacks = append(*w.rollbacks, plan.rollbacks...)
+				plan.rollbacks = nil
+			}
+			result, err = tx.UpdateDocumentFrom(ctx, current, item, version, "")
+			if err != nil {
+				return err
+			}
+			if err := w.afterDocumentMutation(ctx, tx, event, result, plan); err != nil {
+				return err
+			}
+			event.document(result)
+			return nil
+		})
+		if err != nil {
+			plan.rollback()
+		}
+		return result, err
+	}
+
+	// Standalone update: prepare validation, CSS sanitization, .edzet
+	// serialization, SHA-256 hashing, and temp-file fsync OUTSIDE SQLite's
+	// BEGIN IMMEDIATE write transaction so SQLite write locks are only held
+	// for the metadata/row update and atomic rename.
+	event := change("update_document")
 	var result model.Document
 	var plan autoSnapshotPlan
-	err := w.mutate(ctx, "update_document", func(tx *store.Store, event *changeSet) error {
-		current, err := tx.GetDocument(ctx, item.ID)
+	var syncedSnapshot bool
+
+	err := func() error {
+		w.vaultMu.Lock()
+		defer w.vaultMu.Unlock()
+
+		current, err := w.store.GetDocument(ctx, item.ID)
 		if err != nil {
 			return err
 		}
 		if current.Version != version {
-			// Delegate to store so the conflict error format stays identical.
-			_, err = tx.UpdateDocument(ctx, item, version)
-			return err
+			return &model.Error{Code: model.ErrConflict, Message: fmt.Sprintf("expected version %d, found %d", version, current.Version)}
+		}
+		if item.Kind != "" && !model.IsValidDocumentKind(string(item.Kind)) {
+			return invalid("invalid document kind")
+		}
+		if item.Direction != "" {
+			if _, ok := model.NormalizeDirection(item.Direction); !ok {
+				return invalid("direction must be auto, rtl, or ltr")
+			}
 		}
 		if item.HTMLCSS != nil {
 			if current.HTMLCSS == nil || *current.HTMLCSS != *item.HTMLCSS {
@@ -104,29 +166,117 @@ func (w *Workspace) UpdateDocument(ctx context.Context, item model.Document, ver
 				}
 			}
 		}
+		updatedAt := store.NowTimestamp()
 		next := effectiveUpdatedDocument(current, item)
-		plan, err = w.beforeDocumentMutation(ctx, tx, event, current, next, false)
-		if err != nil {
-			return err
+		next.UpdatedAt = updatedAt
+		next.Version = current.Version + 1
+
+		var files *fileChanges
+		if w.opened != "" {
+			files = newFileChanges()
+			defer files.close()
+		} else if paths, err := readVaultSetting[[]string](ctx, w.store, openVaultsKey); err == nil && len(paths) > 0 {
+			files = newFileChanges()
+			defer files.close()
 		}
-		if w.rollbacks != nil && len(plan.rollbacks) > 0 {
-			*w.rollbacks = append(*w.rollbacks, plan.rollbacks...)
-			plan.rollbacks = nil
+
+		var prepared *preparedDocumentWrite
+		if files != nil {
+			prepared, err = files.prepareDocumentWrite(ctx, w.store, next, current)
+			if err != nil {
+				return vaultFailure(err)
+			}
+			defer prepared.abort()
 		}
-		result, err = tx.UpdateDocument(ctx, item, version)
-		if err != nil {
-			return err
+
+		txErr := w.store.Atomic(ctx, func(tx *store.Store) error {
+			// Re-verify version inside the write tx using a lightweight metadata
+			// lookup (never re-reading body/layout/css unless a raw store writer
+			// bypassed vaultMu).
+			verInfo, err := tx.GetDocumentVersion(ctx, item.ID)
+			if err != nil {
+				return err
+			}
+			if verInfo.Version != current.Version {
+				if verInfo.Version != version {
+					return &model.Error{Code: model.ErrConflict, Message: fmt.Sprintf("expected version %d, found %d", version, verInfo.Version)}
+				}
+				prepared.abort()
+				prepared = nil
+				current, err = tx.GetDocument(ctx, item.ID)
+				if err != nil {
+					return err
+				}
+				if item.HTMLCSS != nil {
+					if current.HTMLCSS == nil || *current.HTMLCSS != *item.HTMLCSS {
+						if _, err := export.SanitizeCSS(*item.HTMLCSS); err != nil {
+							return err
+						}
+					}
+				}
+				next = effectiveUpdatedDocument(current, item)
+				next.UpdatedAt = updatedAt
+				next.Version = current.Version + 1
+			}
+			plan, err = w.beforeDocumentMutation(ctx, tx, &event, current, next, false)
+			if err != nil {
+				return err
+			}
+			result, err = tx.UpdateDocumentFrom(ctx, current, item, version, updatedAt)
+			if err != nil {
+				return err
+			}
+			if err := w.afterDocumentMutation(ctx, tx, &event, result, plan); err != nil {
+				return err
+			}
+			event.document(result)
+			if files == nil {
+				return nil
+			}
+			if prepared != nil {
+				prepared.doc = result
+				return vaultFailure(files.publishPreparedDocument(ctx, tx, w.activeProject, prepared, &event))
+			}
+			return vaultFailure(files.sync(ctx, tx, w.activeProject, &event))
+		})
+		if txErr != nil {
+			plan.rollback()
+			if files != nil {
+				return files.rollback(txErr)
+			}
+			return txErr
 		}
-		if err := w.afterDocumentMutation(ctx, tx, event, result, plan); err != nil {
-			return err
+		if files != nil {
+			files.commit()
+			for root := range files.disks {
+				w.invalidateFolderCardCache(root)
+			}
+			if len(files.pendingFolders) > 0 && w.pendingFolders == nil {
+				w.pendingFolders = make(map[string]bool)
+			}
+			for _, id := range files.pendingFolders {
+				w.pendingFolders[id] = true
+			}
+			for _, id := range files.populatedFolders {
+				delete(w.pendingFolders, id)
+			}
+			if w.applyWrittenToSnapshot(files) {
+				w.changes.Add(1)
+				w.snapshot.changes = w.changes.Load()
+				syncedSnapshot = true
+			}
 		}
-		event.document(result)
 		return nil
-	})
+	}()
 	if err != nil {
-		plan.rollback()
+		return model.Document{}, err
 	}
-	return result, err
+	if syncedSnapshot {
+		w.publish(event)
+	} else {
+		w.emit(event)
+	}
+	return result, nil
 }
 
 func (w *Workspace) DeleteDocument(ctx context.Context, id string, version int) (WorkspaceChangedEvent, error) {
@@ -336,25 +486,33 @@ func (w *Workspace) SetDocumentMeta(ctx context.Context, docID, namespace string
 	event := change("set_document_meta")
 	var result map[string]any
 	var syncedSnapshot bool
-	err := w.atomicSync(ctx, &syncedSnapshot, func(tx *store.Store, files *fileChanges) error {
-		doc, err := tx.GetDocument(ctx, docID)
+	err := func() error {
+		w.vaultMu.Lock()
+		defer w.vaultMu.Unlock()
+
+		// Prepare read, parse, frontmatter update, serialization, hashing, and
+		// temp-file fsync outside SQLite's BEGIN IMMEDIATE write transaction.
+		doc, err := w.store.GetDocument(ctx, docID)
 		if err != nil {
 			return err
 		}
-		root, err := tx.VaultRoot(ctx, doc.ProjectID)
+		root, err := w.store.VaultRoot(ctx, doc.ProjectID)
 		if err != nil {
 			if errors.Is(err, model.ErrNotFound) {
 				return invalid("document has no vault folder")
 			}
 			return err
 		}
-		entry, err := tx.VaultEntryByID(ctx, docID)
+		entry, err := w.store.VaultEntryByID(ctx, docID)
 		if err != nil || entry.Directory || entry.ProjectID != doc.ProjectID {
 			if err != nil && !errors.Is(err, model.ErrNotFound) {
 				return err
 			}
 			return invalid("document is missing from the vault index")
 		}
+		files := newFileChanges()
+		defer files.close()
+
 		disk, err := files.open(root)
 		if err != nil {
 			return vaultFailure(err)
@@ -374,36 +532,61 @@ func (w *Workspace) SetDocumentMeta(ctx context.Context, docID, namespace string
 		if err != nil {
 			return vaultFailure(err)
 		}
-		if err := files.write(disk, entry.Path, nextBytes, prior); err != nil {
-			return vaultFailure(err)
-		}
-		key, err := disk.Key(entry.Path)
+		nextHash := vault.Hash(nextBytes)
+		staged, err := disk.StageWrite(entry.Path, nextBytes, false)
 		if err != nil {
 			return vaultFailure(err)
 		}
-		entry.Key = key
-		entry.Hash = vault.Hash(nextBytes)
-		if err := tx.SetVaultEntry(ctx, entry); err != nil {
-			return err
-		}
-		files.written = append(files.written, writtenFile{
-			root:      disk.Path,
-			path:      entry.Path,
-			oldPath:   entry.Path,
-			hash:      entry.Hash,
-			key:       entry.Key,
-			hasCSS:    doc.HTMLCSS != nil,
-			hasLayout: len(doc.Layout) > 0,
-			direction: doc.Direction,
+		defer staged.Abort()
+
+		txErr := w.store.Atomic(ctx, func(tx *store.Store) error {
+			if err := staged.Publish(); err != nil {
+				return vaultFailure(err)
+			}
+			files.undo = append(files.undo, func() error {
+				return disk.Write(entry.Path, prior, false)
+			})
+			key, err := disk.Key(entry.Path)
+			if err != nil {
+				return vaultFailure(err)
+			}
+			entry.Key = key
+			entry.Hash = nextHash
+			if err := tx.SetVaultEntry(ctx, entry); err != nil {
+				return err
+			}
+			files.written = append(files.written, writtenFile{
+				root:      disk.Path,
+				path:      entry.Path,
+				oldPath:   entry.Path,
+				hash:      entry.Hash,
+				key:       entry.Key,
+				hasCSS:    doc.HTMLCSS != nil,
+				hasLayout: len(doc.Layout) > 0,
+				direction: doc.Direction,
+			})
+			result = file.Meta(namespace)
+			if result == nil {
+				result = map[string]any{}
+			}
+			event.document(doc)
+			event.parsedFile(doc.ID, file)
+			return nil
 		})
-		result = file.Meta(namespace)
-		if result == nil {
-			result = map[string]any{}
+		if txErr != nil {
+			return files.rollback(txErr)
 		}
-		event.document(doc)
-		event.parsedFile(doc.ID, file)
+		files.commit()
+		for r := range files.disks {
+			w.invalidateFolderCardCache(r)
+		}
+		if w.applyWrittenToSnapshot(files) {
+			w.changes.Add(1)
+			w.snapshot.changes = w.changes.Load()
+			syncedSnapshot = true
+		}
 		return nil
-	})
+	}()
 	if err != nil {
 		return nil, err
 	}

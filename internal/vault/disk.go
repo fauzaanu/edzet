@@ -84,47 +84,126 @@ func (d *Disk) Read(path string) ([]byte, error) {
 	return d.root.ReadFile(filepath.FromSlash(path))
 }
 
-func (d *Disk) Write(path string, data []byte, create bool) error {
-	return d.write(path, data, create, nil)
+// StagedWrite holds a temporary file that has already been written and fsynced
+// inside the vault root. Callers can stage bytes outside a database write
+// transaction and then Publish via a single atomic Rename or Link.
+type StagedWrite struct {
+	disk   *Disk
+	temp   string
+	native string
+	create bool
+	done   bool
 }
 
-func (d *Disk) write(path string, data []byte, create bool, beforePublish func() error) error {
+// Publish atomically moves or links the staged temp file to its destination
+// path. Calling Abort after a successful Publish is a no-op.
+func (s *StagedWrite) Publish() error {
+	if s == nil || s.done {
+		return fmt.Errorf("staged write is no longer active")
+	}
+	if s.create {
+		err := s.disk.root.Link(s.temp, s.native)
+		_ = s.disk.root.Remove(s.temp)
+		s.done = true
+		return err
+	}
+	err := s.disk.root.Rename(s.temp, s.native)
+	if err == nil {
+		s.done = true
+	}
+	return err
+}
+
+// Abort removes an unpublished temporary file. Safe to call multiple times.
+func (s *StagedWrite) Abort() error {
+	if s == nil || s.done {
+		return nil
+	}
+	s.done = true
+	err := s.disk.root.Remove(s.temp)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	return err
+}
+
+func (d *Disk) stageTemp(native string, mode fs.FileMode, data []byte, create bool) (*StagedWrite, error) {
+	temp := filepath.Join(filepath.Dir(native), ".edzet-write-"+uuid.NewString())
+	file, err := d.root.OpenFile(temp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
+	if err != nil {
+		return nil, err
+	}
+	_, writeErr := file.Write(data)
+	if err := errors.Join(writeErr, file.Sync(), file.Close()); err != nil {
+		_ = d.root.Remove(temp)
+		return nil, err
+	}
+	return &StagedWrite{disk: d, temp: temp, native: native, create: create}, nil
+}
+
+// StageWrite validates path, writes data to a hidden temp file in the target
+// directory, and fsyncs it without publishing it to path yet.
+func (d *Disk) StageWrite(path string, data []byte, create bool) (*StagedWrite, error) {
 	native := filepath.FromSlash(path)
 	mode := fs.FileMode(0600)
 	info, err := d.checked(path)
 	switch {
 	case err == nil && create:
-		return fs.ErrExist
+		return nil, fs.ErrExist
 	case err == nil && info.Mode().IsRegular():
 		mode = info.Mode().Perm()
 	case create && errors.Is(err, fs.ErrNotExist):
 	default:
 		if err != nil {
-			return err
+			return nil, err
 		}
-		return fmt.Errorf("expected a regular file: %s", path)
+		return nil, fmt.Errorf("expected a regular file: %s", path)
 	}
-	temp := filepath.Join(filepath.Dir(native), ".edzet-write-"+uuid.NewString())
-	file, err := d.root.OpenFile(temp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
+	return d.stageTemp(native, mode, data, create)
+}
+
+// StageWriteForRename validates path's parent directory and stages data to a
+// hidden temp file using modeSource's permissions, ready to atomically replace
+// path after modeSource is renamed to path.
+func (d *Disk) StageWriteForRename(path, modeSource string, data []byte) (*StagedWrite, error) {
+	native := filepath.FromSlash(path)
+	if !filepath.IsLocal(path) || native == "." || filepath.Clean(path) != native {
+		return nil, fmt.Errorf("invalid vault path %q", path)
+	}
+	if dir := filepath.ToSlash(filepath.Dir(native)); dir != "." {
+		info, err := d.checked(dir)
+		if err != nil {
+			return nil, err
+		}
+		if !info.IsDir() {
+			return nil, fmt.Errorf("expected a directory: %s", dir)
+		}
+	}
+	mode := fs.FileMode(0600)
+	if srcInfo, err := d.checked(modeSource); err != nil {
+		return nil, err
+	} else if srcInfo.Mode().IsRegular() {
+		mode = srcInfo.Mode().Perm()
+	}
+	return d.stageTemp(native, mode, data, false)
+}
+
+func (d *Disk) Write(path string, data []byte, create bool) error {
+	return d.write(path, data, create, nil)
+}
+
+func (d *Disk) write(path string, data []byte, create bool, beforePublish func() error) error {
+	staged, err := d.StageWrite(path, data, create)
 	if err != nil {
 		return err
 	}
-	defer d.root.Remove(temp)
-	_, writeErr := file.Write(data)
-	if err := errors.Join(writeErr, file.Sync(), file.Close()); err != nil {
-		return err
-	}
+	defer staged.Abort()
 	if beforePublish != nil {
 		if err := beforePublish(); err != nil {
 			return err
 		}
 	}
-	if create {
-		// A hard link publishes a new name atomically without replacing a file
-		// created by another editor since the name was selected.
-		return d.root.Link(temp, native)
-	}
-	return d.root.Rename(temp, native)
+	return staged.Publish()
 }
 
 func (d *Disk) Mkdir(path string) error {

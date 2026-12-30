@@ -6,8 +6,11 @@ import (
 	"strings"
 	"testing"
 
+	"edzet/internal/browser/trail"
 	"edzet/internal/canvas"
 	"edzet/internal/model"
+	"edzet/internal/presentations"
+	"edzet/internal/spreadsheets"
 )
 
 func TestSearchDocumentsTitleBodyFolderAndLimits(t *testing.T) {
@@ -358,5 +361,236 @@ func TestSearchCanvasExcludesGeometryAndIndexesVisibleText(t *testing.T) {
 		if err != nil || len(noHits) != 0 {
 			t.Fatalf("query %q unexpectedly matched canvas: %+v, err = %v", hidden, noHits, err)
 		}
+	}
+}
+
+func TestSearchStructuredDocumentsExtractCleanTextAndShrinkIndex(t *testing.T) {
+	s := openTestStore(t, t.TempDir())
+	ctx := t.Context()
+	p := createProject(t, s, "StructuredSearch")
+
+	// 1. Spreadsheet with styled cells, numeric cells, formulas, charts, and dashboards.
+	wb := spreadsheets.NewWorkbook("Atoll Budget", false)
+	sh := wb.Sheets[0]
+	sh.Cells["A1"] = "Island Name"
+	sh.Cells["B1"] = "Allocation"
+	sh.Cells["A2"] = "Coral Restoration"
+	sh.Cells["B2"] = "123456.78"
+	sh.Cells["A3"] = "ދިވެހި ރަށް"
+	sh.Cells["B3"] = "=SUM(B2:B2)"
+	sh.Styles = map[string]spreadsheets.Style{
+		"A1": {Bold: true, Color: "#ff00aa", Fill: "#112233", Format: "currency", Currency: "MVR"},
+	}
+	sh.Charts = []spreadsheets.Chart{
+		{ID: "chart_opaque_99", Type: "bar", Range: "A1:B3", Title: "Annual Reef Spend", Description: "Breakdown by island"},
+	}
+	sh.Dashboards = []spreadsheets.DashboardSpec{
+		{Schema: 1, ID: "dash_opaque_77", Title: "Executive Reef Overview", Description: "Summary metrics"},
+	}
+	for i := 4; i <= 40; i++ {
+		sh.Cells[fmt.Sprintf("B%d", i)] = fmt.Sprintf("%d.50", i*1000)
+	}
+	sheetBody, err := spreadsheets.Stored(wb)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sheetDoc, err := s.CreateDocument(ctx, model.Document{
+		ProjectID: p.ID,
+		Kind:      model.DocumentSpreadsheet,
+		Title:     "FY26 Plan",
+		Body:      sheetBody,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 2. Presentation (v2 slots + v1 elements + notes + theme JSON metadata).
+	deck := presentations.Deck{
+		Settings: presentations.Settings{
+			Design: 2,
+			Size:   presentations.Size16x9,
+			Theme: presentations.Theme{
+				Name:        "OceanicThemeToken",
+				Background:  "#0a1b2c",
+				Text:        "#f8fafc",
+				Accent:      "#38bdf8",
+				HeadingFont: "PlusJakartaUniqueFont",
+			},
+			Sections: []presentations.Section{{ID: "sec_1", Title: "Opening Remarks"}},
+		},
+		Slides: []presentations.Slide{
+			{
+				ID:     "slide_opaque_1",
+				Layout: presentations.LayoutCover,
+				Slots: map[string]any{
+					"title":    "Island Energy Transition",
+					"subtitle": "Solar Microgrid Roadmap",
+					"image":    "assets/opaque-hero-image.png",
+				},
+				Elements: []presentations.Element{
+					{ID: "el_opaque_1", Type: presentations.ElementText, X: 123, Y: 456, W: 500, H: 100, Text: "Grid resilience across atolls"},
+					{ID: "el_opaque_2", Type: presentations.ElementTable, Table: [][]string{{"Atoll", "Capacity"}, {"Addu", "12 MW"}}},
+				},
+				Notes: "Remember to highlight solar storage targets",
+			},
+		},
+	}
+	presBody := presentations.Serialize(deck)
+	presDoc, err := s.CreateDocument(ctx, model.Document{
+		ProjectID: p.ID,
+		Kind:      model.DocumentPresentation,
+		Title:     "Energy Deck",
+		Body:      presBody,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 3. Browser research workspace with trail nodes and anchored annotations.
+	bdoc := trail.NewDocument()
+	bdoc.Meta = trail.BrowserSettingsMeta{ActiveNode: "n1", Zoom: 1.5, Appearance: "dark", Viewport: "desktop"}
+	bdoc.Nodes = []trail.TrailNode{
+		{ID: "n1", Title: "Maldives Reef Atlas", URL: "https://reefs.example.mv/atlas", Active: true},
+	}
+	bdoc.Annotations = []trail.Annotation{
+		{
+			ID:       "c1",
+			NodeID:   "n1",
+			Selector: "div.opaque-css-selector > p:nth-child(4)",
+			Color:    "violet",
+			Rect:     &trail.AnchorRect{X: 0.42, Y: 0.88},
+			Quote:    "Bleaching recovery accelerated after 2024",
+			Body:     "Cite this finding in chapter three",
+		},
+	}
+	browserBody := trail.SerializeStored(bdoc)
+	browserDoc, err := s.CreateDocument(ctx, model.Document{
+		ProjectID: p.ID,
+		Kind:      model.DocumentBrowser,
+		Title:     "Marine Research",
+		Body:      browserBody,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 4. Custom JSON-backed document kind (e.g. plugin dashboard).
+	customBody := `{"id":"dash_999","layout":{"x":320,"y":640},"style":"#abcdef","title":"Operations Telemetry","widgets":[{"id":"w_secret_1","label":"Active Island Nodes","data":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUg=="}]}`
+	customDoc, err := s.CreateDocument(ctx, model.Document{
+		ProjectID: p.ID,
+		Kind:      model.DocumentKind("dashboard"),
+		Title:     "Ops Board",
+		Body:      customBody,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Meaningful human text must match cleanly with non-JSON snippets.
+	wantMatches := []struct {
+		query string
+		docID string
+	}{
+		{"Coral Restoration", sheetDoc.ID},
+		{"Atoll Budget", sheetDoc.ID},
+		{"ދިވެހި ރަށް", sheetDoc.ID},
+		{"Annual Reef Spend", sheetDoc.ID},
+		{"Executive Reef Overview", sheetDoc.ID},
+		{"Island Energy Transition", presDoc.ID},
+		{"Opening Remarks", presDoc.ID},
+		{"solar storage targets", presDoc.ID},
+		{"Addu", presDoc.ID},
+		{"Maldives Reef Atlas", browserDoc.ID},
+		{"reefs.example.mv", browserDoc.ID},
+		{"Bleaching recovery", browserDoc.ID},
+		{"Cite this finding", browserDoc.ID},
+		{"Operations Telemetry", customDoc.ID},
+		{"Active Island Nodes", customDoc.ID},
+	}
+	for _, tc := range wantMatches {
+		hits, err := s.SearchDocuments(ctx, p.ID, nil, tc.query, 10)
+		if err != nil || len(hits) != 1 || hits[0].ID != tc.docID {
+			t.Fatalf("search %q = %+v, err=%v; want doc %s", tc.query, hits, err, tc.docID)
+		}
+		if strings.Contains(hits[0].Snippet, "edzet:") || strings.Contains(hits[0].Snippet, "edzet-anchor") {
+			t.Fatalf("search %q leaked raw metadata into snippet: %q", tc.query, hits[0].Snippet)
+		}
+	}
+
+	// Raw JSON/YAML keys, syntax, styles, coordinates, formulas, selectors, and base64 must NOT match.
+	forbidden := []string{
+		"edzet:workbook", "#ff00aa", "chart_opaque_99", "dash_opaque_77", "=SUM", "123456.78",
+		"edzet:deck", "OceanicThemeToken", "PlusJakartaUniqueFont", "slide_opaque_1", "el_opaque_1", "opaque-hero-image",
+		"edzet:browser", "edzet-anchor", "opaque-css-selector", "nth-child", "0.88",
+		"w_secret_1", "#abcdef", "iVBORw0KGgo",
+	}
+	for _, q := range forbidden {
+		hits, err := s.SearchDocuments(ctx, p.ID, nil, q, 10)
+		if err != nil || len(hits) != 0 {
+			t.Fatalf("forbidden metadata query %q unexpectedly matched: %+v, err=%v", q, hits, err)
+		}
+	}
+
+	// Verify FTS indexed body size is significantly smaller than raw stored body size.
+	for _, doc := range []model.Document{sheetDoc, presDoc, browserDoc, customDoc} {
+		var rawLen, ftsLen int
+		if err := s.db.QueryRowContext(ctx,
+			`SELECT length(d.body), length(f.body) FROM documents d JOIN documents_fts f ON f.rowid = d.rowid WHERE d.id = ?`,
+			doc.ID).Scan(&rawLen, &ftsLen); err != nil {
+			t.Fatalf("query sizes for %s: %v", doc.Kind, err)
+		}
+		if ftsLen >= rawLen {
+			t.Fatalf("%s FTS body (%d bytes) did not shrink vs raw body (%d bytes)", doc.Kind, ftsLen, rawLen)
+		}
+	}
+}
+
+func TestSearchDocumentsNoRecursiveCTE(t *testing.T) {
+	s := openTestStore(t, t.TempDir())
+	ctx := t.Context()
+	p := createProject(t, s, "SearchPlan")
+	f, err := s.CreateFolder(ctx, model.Folder{ProjectID: p.ID, Name: "Folder"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, err := s.CreateDocument(ctx, model.Document{ProjectID: p.ID, FolderID: &f.ID, Kind: model.DocumentNote, Title: "Indexed", Body: "Lighthouse beacon"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	plan := explainPlan(t, s, `WITH matched AS (
+		SELECT d.rowid AS doc_rowid, d.id, d.project_id, d.folder_id, d.kind, d.title, d.version, d.updated_at,
+			(instr(f.title, ?4) > 0) AS title_hit
+		FROM documents_fts f
+		JOIN documents d ON d.rowid = f.rowid AND d.id = f.id
+		JOIN projects p ON p.id = d.project_id
+		`+documentVisibleJoin+`
+		WHERE documents_fts MATCH ?1
+			AND (?2 = '' OR d.project_id = ?2)
+			AND (?3 IS NULL OR d.folder_id = ?3)
+			AND `+documentVisibleWhere+`
+		ORDER BY title_hit DESC, d.updated_at DESC, d.id
+		LIMIT ?5
+	)
+	SELECT m.id, m.project_id, m.folder_id, m.kind, m.title, m.version, m.updated_at, d.body, f.title, f.body
+	FROM matched m
+	JOIN documents d ON d.rowid = m.doc_rowid
+	JOIN documents_fts f ON f.rowid = m.doc_rowid
+	ORDER BY m.title_hit DESC, m.updated_at DESC, m.id`, `"lighthouse"`, p.ID, nil, "lighthouse", 20)
+	if strings.Contains(plan, "RECURSIVE") || strings.Contains(plan, "SCAN fld") || strings.Contains(plan, "AUTOMATIC") {
+		t.Fatalf("SearchDocuments plan unexpectedly uses recursion or folder scan:\n%s", plan)
+	}
+
+	// Deleting the folder hides the document from search results.
+	hits, err := s.SearchDocuments(ctx, p.ID, nil, "lighthouse", 10)
+	if err != nil || len(hits) != 1 || hits[0].ID != doc.ID {
+		t.Fatalf("before folder delete: hits=%+v err=%v", hits, err)
+	}
+	if err := s.DeleteFolder(ctx, f.ID, f.Version); err != nil {
+		t.Fatal(err)
+	}
+	hits, err = s.SearchDocuments(ctx, p.ID, nil, "lighthouse", 10)
+	if err != nil || len(hits) != 0 {
+		t.Fatalf("after folder delete: expected 0 hits, got %+v, err=%v", hits, err)
 	}
 }
