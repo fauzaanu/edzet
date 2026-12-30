@@ -139,6 +139,10 @@ func buildScriptWirePayload(req ScriptRequest) ([]byte, error) {
 }
 
 func (m *RuntimeManager) runSubprocess(ctx context.Context, runtimeID string, req ScriptRequest) ScriptResult {
+	return m.runSubprocessWithPool(ctx, defaultScriptPool, runtimeID, req)
+}
+
+func (m *RuntimeManager) runSubprocessWithPool(ctx context.Context, pool *ScriptWorkerPool, runtimeID string, req ScriptRequest) ScriptResult {
 	start := time.Now()
 	if ctx == nil {
 		ctx = context.Background()
@@ -177,6 +181,80 @@ func (m *RuntimeManager) runSubprocess(ctx context.Context, runtimeID string, re
 		return ScriptResult{Lang: runtimeID, Error: err.Error(), RuntimeMs: time.Since(start).Milliseconds()}
 	}
 
+	timeout := m.scriptTimeout
+	if deadline, ok := ctx.Deadline(); ok && req.JSON != nil {
+		timeout = max(time.Nanosecond, time.Until(deadline))
+	}
+	if timeout <= 0 {
+		timeout = defaultScriptTimeout
+	}
+	runCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	if pool == nil {
+		return runSubprocessOneShot(runCtx, runtimeID, runtimeDir, binPath, payload, req.JSON != nil, timeout, start)
+	}
+
+	poolRes, bucket, execErr := pool.exec(runCtx, runtimeID, runtimeDir, binPath, payload)
+	if execErr != nil {
+		if errors.Is(execErr, errWarmUnsupported) {
+			if bucket != nil {
+				bucket.markOneShotOnly()
+			}
+			return runSubprocessOneShot(runCtx, runtimeID, runtimeDir, binPath, payload, req.JSON != nil, timeout, start)
+		}
+		if errors.Is(execErr, errHandshakeTimeout) {
+			oneShotStart := time.Now()
+			res := runSubprocessOneShot(runCtx, runtimeID, runtimeDir, binPath, payload, req.JSON != nil, timeout, start)
+			// If a custom stub binary blocked on open stdin during warm handshake
+			// yet completed promptly when stdin closed in one-shot mode, remember
+			// it as one-shot-only for this exact binary fingerprint.
+			if bucket != nil && runCtx.Err() == nil && time.Since(oneShotStart) < pool.cfg.HandshakeTimeout/2 {
+				bucket.markOneShotOnly()
+			}
+			return res
+		}
+
+		elapsed := time.Since(start).Milliseconds()
+		if errors.Is(execErr, errResponseTooLarge) {
+			return ScriptResult{
+				Lang:      runtimeID,
+				Error:     fmt.Sprintf("script output exceeded %d bytes limit", pool.cfg.MaxOutputBytes),
+				RuntimeMs: elapsed,
+			}
+		}
+		if errors.Is(runCtx.Err(), context.DeadlineExceeded) {
+			return ScriptResult{
+				Lang:      runtimeID,
+				Error:     fmt.Sprintf("%s script timed out after %s", runtimeID, timeout),
+				RuntimeMs: elapsed,
+			}
+		}
+		errMsg := strings.TrimSpace(poolRes.Stderr)
+		if errMsg == "" {
+			errMsg = execErr.Error()
+		}
+		return ScriptResult{
+			Lang:      runtimeID,
+			Error:     errMsg,
+			RuntimeMs: elapsed,
+		}
+	}
+
+	elapsed := time.Since(start).Milliseconds()
+	res, ok := parseScriptWireResponse(runtimeID, poolRes.RawResponse, req.JSON != nil)
+	if !ok {
+		return ScriptResult{
+			Lang:      runtimeID,
+			Error:     "invalid JSON response from script runtime",
+			RuntimeMs: elapsed,
+		}
+	}
+	res.RuntimeMs = elapsed
+	return res
+}
+
+func runSubprocessOneShot(runCtx context.Context, runtimeID, runtimeDir, binPath string, payload []byte, structured bool, timeout time.Duration, start time.Time) ScriptResult {
 	tempWork, err := os.MkdirTemp("", "edzet-script-*")
 	if err != nil {
 		return ScriptResult{Lang: runtimeID, Error: err.Error(), RuntimeMs: time.Since(start).Milliseconds()}
@@ -193,16 +271,6 @@ func (m *RuntimeManager) runSubprocess(ctx context.Context, runtimeID string, re
 			return ScriptResult{Lang: runtimeID, Error: err.Error(), RuntimeMs: time.Since(start).Milliseconds()}
 		}
 	}
-
-	timeout := m.scriptTimeout
-	if deadline, ok := ctx.Deadline(); ok && req.JSON != nil {
-		timeout = max(time.Nanosecond, time.Until(deadline))
-	}
-	if timeout <= 0 {
-		timeout = defaultScriptTimeout
-	}
-	runCtx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
 
 	cmd := exec.CommandContext(runCtx, binPath, cmdArgs...)
 	cmd.Dir = tempWork
@@ -234,7 +302,7 @@ func (m *RuntimeManager) runSubprocess(ctx context.Context, runtimeID string, re
 	}
 	if runErr != nil {
 		if len(bytes.TrimSpace(stdoutBuf.buf.Bytes())) > 0 {
-			if parsed, ok := parseScriptWireResponse(runtimeID, stdoutBuf.buf.Bytes(), req.JSON != nil); ok {
+			if parsed, ok := parseScriptWireResponse(runtimeID, stdoutBuf.buf.Bytes(), structured); ok {
 				parsed.RuntimeMs = elapsed
 				return parsed
 			}
@@ -250,7 +318,7 @@ func (m *RuntimeManager) runSubprocess(ctx context.Context, runtimeID string, re
 		}
 	}
 
-	res, ok := parseScriptWireResponse(runtimeID, stdoutBuf.buf.Bytes(), req.JSON != nil)
+	res, ok := parseScriptWireResponse(runtimeID, stdoutBuf.buf.Bytes(), structured)
 	if !ok {
 		return ScriptResult{
 			Lang:      runtimeID,
