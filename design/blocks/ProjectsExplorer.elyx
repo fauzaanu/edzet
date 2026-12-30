@@ -1,0 +1,194 @@
+use "internal/fonts/assets/Faruma.ttf"
+
+import "design/tokens/colors.elyx" as colors
+import "design/tokens/spacing.elyx" as rhythm
+import "design/controls/PanelHeader.elyx" as headers
+import "design/controls/PanelFrame.elyx" as frames
+import "design/controls/ListRow.elyx" as rows
+import "design/resources/assets/sliders.svg" as optionsGlyph
+import "design/controls/SegmentedControl.elyx" as choices
+import "design/controls/SearchInput.elyx" as searchInputs
+import "design/resources/assets/folder.svg" as folderGlyph
+
+viewport = tokens {
+  phone: 360
+}
+
+export projectsExplorer = frame {
+  doc: "Keep filter and search scoped to the active project. Collapse project and folder rows independently, with a guide at each depth.",
+  meta: {
+    android: "android/app/src/main/java/com/edzet/remote/ui/ProjectWorkspaceCard.kt",
+    code: "frontend/src/lib/components/DocumentTree.svelte"
+  },
+  left: 0px,
+  top: 0px,
+  width: viewport.phone,
+  layout: {stack: {direction: .column}},
+  fill: colors.surfaces.chrome,
+  children: [header, body, edge],
+
+  header = frame : headers.panelHeaderActions {
+    width: 100%,
+    height: rhythm.height.workspaceHeader,
+    padding-top: 0px,
+    padding-left: rhythm.spacing.md,
+    padding-bottom: 0px,
+    padding-right: rhythm.spacing.md,
+    border[0].color: colors.lines.line,
+    border[0].sides: .bottom,
+    layout.grid.rows: 1fr,
+
+    actions {
+      more {
+        glyph {
+          contents: optionsGlyph
+        }
+      }
+    }
+
+    title {
+      contents: "Projects"
+    }
+  }
+
+  body = frame {
+    width: 100%,
+    layout: {stack: {direction: .column, item-gap: rhythm.spacing.base}},
+    padding: rhythm.spacing.md,
+    children: [query, filter, project, files, archive, personal],
+
+    query = frame : searchInputs.searchInput {
+      width: 100%,
+
+      value {
+        contents: "Search files"
+      }
+    }
+
+    filter = frame : choices.segmentedThreeUp {
+      width: 100%,
+      layout.stack.justify-content: .space-between,
+
+      first {
+        label {
+          contents: "Edzet"
+        }
+      }
+
+      second {
+        label {
+          contents: "Assets"
+        }
+      }
+
+      third {
+        label {
+          contents: "All"
+        }
+      }
+    }
+
+    project = frame : rows.listRow {
+      width: 100%,
+
+      glyph {
+        contents: folderGlyph
+      }
+
+      label {
+        contents: "Coastal survey"
+      }
+    }
+
+    files = frame {
+      width: 100%,
+      layout: {stack: {direction: .column, item-gap: rhythm.spacing.base}},
+      border: {color: colors.lines.fieldLine, sides: .left},
+      padding-left: rhythm.spacing.section,
+      children: [draft, folder, childrenList, sources],
+
+      draft = frame : rows.listRowSelected {
+        width: 100%,
+
+        label {
+          contents: "Field notes.edzet"
+        }
+      }
+
+      folder = frame : rows.listRow {
+        width: 100%,
+
+        glyph {
+          contents: folderGlyph
+        }
+
+        label {
+          contents: "Drafts"
+        }
+      }
+
+      childrenList = frame {
+        width: 100%,
+        layout: {stack: {direction: .column, item-gap: rhythm.spacing.base}},
+        border: {color: colors.lines.fieldLine, sides: .left},
+        padding-left: rhythm.spacing.section,
+        children: [translation, summary],
+
+        translation = frame : rows.listRow {
+          width: 100%,
+
+          label {
+            contents: "ދިވެހި ލިޔުން.edzet",
+            font-family: "Faruma",
+            font-style: "Regular"
+          }
+        }
+
+        summary = frame : rows.listRow {
+          width: 100%,
+
+          label {
+            contents: "Morning crossing.edzet"
+          }
+        }
+      }
+
+      sources = frame : rows.listRow {
+        width: 100%,
+
+        label {
+          contents: "Survey schedule.edzet"
+        }
+      }
+    }
+
+    archive = frame : rows.listRow {
+      width: 100%,
+
+      glyph {
+        contents: folderGlyph
+      }
+
+      label {
+        contents: "Q4 Launch Deck"
+      }
+    }
+
+    personal = frame : rows.listRow {
+      width: 100%,
+
+      glyph {
+        contents: folderGlyph
+      }
+
+      label {
+        contents: "Personal"
+      }
+    }
+  }
+
+  edge = frame : frames.panelFrame {
+    width: 100%,
+    height: 100%
+  }
+}

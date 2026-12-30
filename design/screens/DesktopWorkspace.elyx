@@ -478,7 +478,17 @@ export desktopWorkspace = frame {
         align-items: .center
       }
     },
-    fill: colors.surfaces.chrome,
+    fill: {
+      linear-gradient: {
+        from: point(0%, 0%),
+        to: point(100%, 0%),
+        stops: [
+          stop(0%, colors.metal.chromeGraze),
+          stop(45%, colors.metal.chromeGlint),
+          stop(100%, colors.metal.chromeGraze)
+        ]
+      }
+    },
     padding-bottom: rhythm.spacing.base,
     children: [tools, settings],
 
@@ -598,8 +608,13 @@ export desktopWorkspace = frame {
     height: 100%,
     corner-radius: 0px,
     border[0].opacity: 0,
-    border[1].opacity: 0,
     overrides: [insert(edge, after = history.historySidebar.timeline)],
+
+    header {
+      title {
+        contents: "Revision history"
+      }
+    }
 
     edge = frame : chromeEdge.panelFrame {
       left: 0px,
@@ -615,7 +630,6 @@ export desktopWorkspace = frame {
     height: 100%,
     corner-radius: 0px,
     border[0].opacity: 0,
-    border[1].opacity: 0,
     fill[0].color: colors.surfaces.paper,
     layout.stack.align-items: .center,
     layout.stack.justify-content: .space-between,
@@ -626,6 +640,11 @@ export desktopWorkspace = frame {
     ],
 
     header {
+      fill[1].linear-gradient.stops[1].color: opacity(
+        colors.metal.chromePhosphor,
+        13%
+      ),
+
       actions {
         more {
           glyph {
@@ -908,7 +927,6 @@ export desktopWorkspace = frame {
     height: 100%,
     corner-radius: 0px,
     border[0].opacity: 0,
-    border[1].opacity: 0,
     fill[0].color: colors.surfaces.paper,
     overrides: [
       insert(nav, after = chrome.dock.header),
@@ -1108,7 +1126,6 @@ export desktopWorkspace = frame {
     height: 100%,
     corner-radius: 0px,
     border[0].opacity: 0,
-    border[1].opacity: 0,
     overrides: [
       insert(library, after = chrome.dock.header),
       insert(edge, after = library)
@@ -1252,7 +1269,17 @@ export desktopWorkspace = frame {
         item-gap: rhythm.spacing.tight
       }
     },
-    fill: colors.surfaces.chrome,
+    fill: {
+      linear-gradient: {
+        from: point(0%, 0%),
+        to: point(100%, 0%),
+        stops: [
+          stop(0%, colors.metal.chromeGraze),
+          stop(45%, colors.metal.chromeGlint),
+          stop(100%, colors.metal.chromeGraze)
+        ]
+      }
+    },
     children: [chat, outline, sources, favorites],
 
     chat = frame : icons.iconButton {

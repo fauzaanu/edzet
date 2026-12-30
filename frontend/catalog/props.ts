@@ -1,5 +1,6 @@
 import { defaultAccent } from '$lib/accent'
 
+export const usageStates = ['Normal', 'Low Quota', 'Loading', 'Empty', 'Collapsed'] as const
 export const variants = ['primary', 'secondary', 'ghost', 'danger', 'danger solid', 'plain'] as const
 export const tones = ['neutral', 'accent', 'success', 'warning', 'danger'] as const
 export const sizes = ['xs', 'sm', 'md', 'lg'] as const
@@ -16,6 +17,7 @@ export function readProps(query = new URLSearchParams()) {
   }
   const color = query.get('color') ?? ''
   return {
+    usage: option('usage', usageStates, 'Normal'),
     edit: query.get('label') ?? undefined,
     disabled: query.get('disabled') === '1',
     variant: option('variant', variants, 'primary'),

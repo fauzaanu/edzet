@@ -4,19 +4,22 @@
   import { Badge, Button, EmptyState, IconButton, Modal, PanelHeader } from '$lib/ui'
   import { accentPalette } from '$lib/accent'
   import { semanticCssValues } from '$lib/appearance/tokens'
-  import { accents, groups, imageUrl, native, overview, readRoute, routeUrl, type Page } from './catalog'
+  import { accents, blockSpec, groups, imageUrl, native, overview, readRoute, routeUrl, type Page } from './catalog'
   import { readProps } from './props'
   import Sidebar from './components/Sidebar.svelte'
   import Toolbar from './components/Toolbar.svelte'
   import References from './components/References.svelte'
   import Foundations from './components/Foundations.svelte'
+  import BlockPreview from './components/BlockPreview.svelte'
   import Playground from './components/Playground.svelte'
 
   let route = $state(readRoute())
   const page = $derived(route.page)
+  const block = $derived(blockSpec(page))
   const entry = $derived(native.get(page))
   const category = $derived(Object.entries(groups).find(([, items]) => items.some(id => id === page))?.[0])
-  const palette = $derived(accentPalette(accents.find(item => item.id === route.accent)!.seed))
+  const seed = $derived(accents.find(item => item.id === route.accent)!.seed)
+  const palette = $derived(seed ? accentPalette(seed) : { light: 'var(--muted)', dark: 'var(--muted)', fill: 'var(--muted)' })
   let browsing = $state(false)
   let copied = $state(false)
   let manualLink = $state('')
@@ -85,8 +88,8 @@
           {#if overview[page] && page !== 'Typography'}
             <Foundations {page} {navigate} />
           {:else}
-            <div class="stage" class:parity={route.view === 'parity'}>
-              {#if route.view !== 'desktop'}
+            <div class="stage" class:parity={route.view === 'parity' && !!entry}>
+              {#if route.view === 'mobile' || (route.view === 'parity' && entry)}
                 <article>
                   <PanelHeader title="Mobile / Android native">
                     <Smartphone size={16} />
@@ -109,10 +112,22 @@
               <article hidden={route.view === 'mobile'}>
                 <PanelHeader title="Desktop / Web"><Monitor size={16} /><Badge tone="success">Live Svelte</Badge></PanelHeader>
                 {#key page + reset}
-                  <Playground {page} rtl={route.rtl} bind:values={route.props} onreset={() => { route.props = readProps(); reset++ }} />
+                  {#if block && page !== 'ChatOptions'}
+                    <BlockPreview {page} {navigate} rtl={route.rtl} bind:values={route.props} />
+                  {:else}
+                    <Playground {page} rtl={route.rtl} bind:values={route.props} onreset={() => { route.props = readProps(); reset++ }} />
+                  {/if}
                 {/key}
               </article>
             </div>
+            {#if block}
+              <section class="composition">
+                <h2>Composed of</h2>
+                {#each block.controls as control}
+                  <Button size="sm" onclick={() => navigate(control)}>{control}</Button>
+                {/each}
+              </section>
+            {/if}
             {#key page}<References {page} bind:this={sources} />{/key}
           {/if}
         </div>
@@ -139,10 +154,14 @@
     max-inline-size: 1240px; margin-inline: auto; padding: clamp(12px, 3cqi, 36px);
     display: flex; flex-direction: column; gap: calc(var(--ui-spacing) * 2.5);
   }
+  .composition { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ui-spacing); }
+  .composition h2 { font-size: var(--fs-13); margin-inline-end: var(--ui-spacing); }
+  .composition :global(button) { border-radius: var(--r-full); }
   .title { display: flex; align-items: center; justify-content: space-between; gap: var(--ui-spacing); flex-wrap: wrap; }
   .title p { font-size: var(--fs-13); color: var(--muted); }
   h1 { font-size: var(--fs-28); line-height: 1.3; letter-spacing: -.025em; font-weight: 650; overflow-wrap: anywhere; }
   .stage { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-section); }
+  article[hidden] { display: none; }
   article {
     display: flex; flex-direction: column; min-inline-size: 0; background: var(--paper);
     border-radius: var(--r-card); box-shadow: var(--paper-shadow);
@@ -161,7 +180,7 @@
   img { display: block; max-inline-size: 100%; block-size: auto; box-shadow: var(--raise-1); }
   code { overflow-wrap: anywhere; }
   @media (min-width: 900px) {
-    .app { grid-template-columns: min(31vw, 20.5rem) minmax(0, 1fr); }
+    .app { grid-template-columns: min(31vw, 17rem) minmax(0, 1fr); }
     aside { display: block; min-block-size: 0; }
   }
   @container workspace (min-width: 720px) {

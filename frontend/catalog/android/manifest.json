@@ -3,6 +3,7 @@
     {
       "id": "Button",
       "label": "Buttons",
+      "kind": "primitive",
       "androidSource": "android/app/src/main/java/com/edzet/remote/StudioUi.kt",
       "widthDp": 360,
       "status": "native",
@@ -12,6 +13,7 @@
     {
       "id": "IconButton",
       "label": "Toolbar actions",
+      "kind": "primitive",
       "androidSource": "android/app/src/main/java/com/edzet/remote/ui/ChatKitViews.kt",
       "widthDp": 360,
       "status": "native",
@@ -21,6 +23,7 @@
     {
       "id": "Input",
       "label": "Text fields",
+      "kind": "primitive",
       "androidSource": "android/app/src/main/java/com/edzet/remote/StudioUi.kt",
       "widthDp": 360,
       "status": "native",
@@ -30,6 +33,7 @@
     {
       "id": "SearchInput",
       "label": "Search",
+      "kind": "primitive",
       "androidSource": "android/app/src/main/java/com/edzet/remote/StudioUi.kt",
       "widthDp": 360,
       "status": "native",
@@ -39,6 +43,7 @@
     {
       "id": "SegmentedControl",
       "label": "Segmented controls",
+      "kind": "primitive",
       "androidSource": "android/app/src/main/java/com/edzet/remote/ui/SegmentedControl.kt",
       "widthDp": 360,
       "status": "native",
@@ -48,6 +53,7 @@
     {
       "id": "Checkbox",
       "label": "Checkboxes",
+      "kind": "primitive",
       "androidSource": "android/app/src/main/java/com/edzet/remote/ComposerTools.kt",
       "widthDp": 360,
       "status": "native",
@@ -57,6 +63,7 @@
     {
       "id": "Switch",
       "label": "Switches",
+      "kind": "primitive",
       "androidSource": "android/app/src/debug/java/com/edzet/remote/ui/StudioSwitch.kt",
       "widthDp": 360,
       "status": "native",
@@ -66,6 +73,7 @@
     {
       "id": "ListRow",
       "label": "List rows",
+      "kind": "primitive",
       "androidSource": "android/app/src/main/java/com/edzet/remote/ui/ShellNavViews.kt",
       "widthDp": 360,
       "status": "native",
@@ -75,6 +83,7 @@
     {
       "id": "PanelHeader",
       "label": "Toolbar and sheet header",
+      "kind": "primitive",
       "androidSource": "android/app/src/main/java/com/edzet/remote/ui/BottomSheetViews.kt",
       "widthDp": 360,
       "status": "native",
@@ -84,6 +93,7 @@
     {
       "id": "Section",
       "label": "Cards and surfaces",
+      "kind": "primitive",
       "androidSource": "android/app/src/main/java/com/edzet/remote/StudioUi.kt",
       "widthDp": 360,
       "status": "native",
@@ -93,6 +103,7 @@
     {
       "id": "DropdownMenu",
       "label": "Menu rows",
+      "kind": "primitive",
       "androidSource": "android/app/src/main/java/com/edzet/remote/StudioUi.kt",
       "widthDp": 360,
       "status": "native",
@@ -102,6 +113,7 @@
     {
       "id": "Modal",
       "label": "Dialog",
+      "kind": "primitive",
       "androidSource": "android/app/src/main/java/com/edzet/remote/StudioUi.kt",
       "widthDp": 360,
       "status": "native",
@@ -111,6 +123,7 @@
     {
       "id": "Badge",
       "label": "Connection badges",
+      "kind": "primitive",
       "androidSource": "android/app/src/main/java/com/edzet/remote/ui/ShellNavViews.kt",
       "widthDp": 360,
       "status": "native",
@@ -120,6 +133,7 @@
     {
       "id": "Banner",
       "label": "Status banners",
+      "kind": "primitive",
       "androidSource": "android/app/src/main/java/com/edzet/remote/StudioUi.kt",
       "widthDp": 360,
       "status": "native",
@@ -129,6 +143,7 @@
     {
       "id": "EmptyState",
       "label": "Empty collection",
+      "kind": "primitive",
       "androidSource": "android/app/src/main/java/com/edzet/remote/StudioUi.kt",
       "widthDp": 360,
       "status": "native",
@@ -138,6 +153,7 @@
     {
       "id": "Typography",
       "label": "Type scale",
+      "kind": "primitive",
       "androidSource": "android/app/src/main/java/com/edzet/remote/StudioType.kt",
       "widthDp": 360,
       "status": "native",
@@ -147,11 +163,82 @@
     {
       "id": "ChatOptions",
       "label": "Chat options",
+      "kind": "block",
       "androidSource": "android/app/src/main/java/com/edzet/remote/ComposerTools.kt",
       "widthDp": 360,
       "status": "native",
       "light": "ChatOptions-light.png",
       "dark": "ChatOptions-dark.png"
+    },
+    {
+      "id": "UsagePanel",
+      "label": "Usage",
+      "kind": "block",
+      "androidSource": "android/app/src/main/java/com/edzet/remote/ui/UsageFooterView.kt",
+      "widthDp": 360,
+      "status": "native",
+      "light": "UsagePanel-light.png",
+      "dark": "UsagePanel-dark.png"
+    },
+    {
+      "id": "ProjectsExplorer",
+      "label": "Projects",
+      "kind": "block",
+      "androidSource": "android/app/src/main/java/com/edzet/remote/ui/ProjectWorkspaceCard.kt",
+      "widthDp": 360,
+      "status": "native",
+      "light": "ProjectsExplorer-light.png",
+      "dark": "ProjectsExplorer-dark.png"
+    },
+    {
+      "id": "AiChatPanel",
+      "label": "AI chat",
+      "kind": "block",
+      "androidSource": "android/app/src/main/java/com/edzet/remote/ui/ChatKitViews.kt",
+      "widthDp": 360,
+      "status": "native",
+      "light": "AiChatPanel-light.png",
+      "dark": "AiChatPanel-dark.png"
+    },
+    {
+      "id": "SubagentsPanel",
+      "label": "Sub-agents",
+      "kind": "block",
+      "androidSource": "android/app/src/main/java/com/edzet/remote/ui/SubagentViews.kt",
+      "widthDp": 360,
+      "status": "native",
+      "light": "SubagentsPanel-light.png",
+      "dark": "SubagentsPanel-dark.png"
+    },
+    {
+      "id": "BrowserPanel",
+      "label": "Browser",
+      "kind": "block",
+      "androidSource": "android/app/src/main/java/com/edzet/remote/ui/BrowserChromeView.kt",
+      "widthDp": 360,
+      "status": "native",
+      "light": "BrowserPanel-light.png",
+      "dark": "BrowserPanel-dark.png"
+    },
+    {
+      "id": "RevisionHistory",
+      "label": "Revision history",
+      "kind": "block",
+      "androidSource": "android/app/src/main/java/com/edzet/remote/ui/ShellNavViews.kt",
+      "widthDp": 360,
+      "status": "native",
+      "light": "RevisionHistory-light.png",
+      "dark": "RevisionHistory-dark.png"
+    },
+    {
+      "id": "WorkspaceChrome",
+      "label": "Workspace chrome",
+      "kind": "block",
+      "androidSource": "android/app/src/main/java/com/edzet/remote/ui/ReaderChromeViews.kt",
+      "widthDp": 360,
+      "status": "native",
+      "light": "WorkspaceChrome-light.png",
+      "dark": "WorkspaceChrome-dark.png"
     }
   ]
 }

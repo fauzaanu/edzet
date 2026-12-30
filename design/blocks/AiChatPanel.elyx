@@ -1,0 +1,192 @@
+use "internal/fonts/assets/Faruma.ttf"
+
+import "design/tokens/colors.elyx" as colors
+import "design/tokens/spacing.elyx" as rhythm
+import "design/tokens/typography.elyx" as ts
+import "design/tokens/radius.elyx" as corners
+import "design/controls/PanelHeader.elyx" as headers
+import "design/controls/IconButton.elyx" as icons
+import "design/controls/PanelFrame.elyx" as frames
+import "design/controls/ListRow.elyx" as rows
+import "design/resources/assets/sliders.svg" as optionsGlyph
+import "design/controls/Badge.elyx" as badges
+import "design/resources/assets/check-circle.svg" as verifiedGlyph
+import "design/controls/Textarea.elyx" as textareas
+import "design/resources/assets/paperclip.svg" as attachGlyph
+import "design/resources/assets/send.svg" as sendGlyph
+
+viewport = tokens {
+  phone: 360
+}
+
+export aiChatPanel = frame {
+  doc: "Keep the active project and thread actions visible. Group tool activity between bilingual turns and pin a single row of composer actions below the input.",
+  meta: {
+    android: "android/app/src/main/java/com/edzet/remote/ui/ChatKitViews.kt",
+    code: "frontend/src/lib/ai/BottomChat.svelte"
+  },
+  left: 0px,
+  top: 0px,
+  width: viewport.phone,
+  layout: {stack: {direction: .column}},
+  fill: colors.surfaces.chrome,
+  children: [header, body, edge],
+
+  header = frame : headers.panelHeaderActions {
+    width: 100%,
+    height: rhythm.height.workspaceHeader,
+    padding-top: 0px,
+    padding-left: rhythm.spacing.md,
+    padding-bottom: 0px,
+    padding-right: rhythm.spacing.md,
+    border[0].color: colors.lines.line,
+    border[0].sides: .bottom,
+    layout.grid.rows: 1fr,
+
+    title {
+      contents: "Chat"
+    }
+  }
+
+  body = frame {
+    width: 100%,
+    layout: {stack: {direction: .column, item-gap: rhythm.spacing.base}},
+    padding: rhythm.spacing.md,
+    children: [
+      project,
+      request,
+      tools,
+      assistant,
+      reply,
+      translation,
+      draft,
+      actions
+    ],
+
+    project = frame : badges.badge {
+      label {
+        contents: "Field notes"
+      }
+    }
+
+    request = frame {
+      width: 100%,
+      layout: {stack: {direction: .column, item-gap: rhythm.spacing.base}},
+      fill: colors.accent.accentTint,
+      corner-radius: corners.radius.control,
+      padding: rhythm.spacing.md,
+      children: [english, thaana],
+
+      english = text {
+        fill: colors.ink.ink,
+        contents: "Check the survey totals and update the summary.",
+        font-size: ts.fontSize.fs13
+      }
+
+      thaana = text {
+        width: 100%,
+        fill: colors.ink.ink,
+        contents: "ޚުލާސާއެއް ލިޔެދީ.",
+        font-size: ts.fontSize.fs16,
+        font-family: "Faruma",
+        align: .right
+      }
+    }
+
+    tools = frame : rows.listRow {
+      width: 100%,
+
+      glyph {
+        contents: verifiedGlyph
+      }
+
+      label {
+        contents: "Read file · Edit files"
+      }
+    }
+
+    assistant = frame {
+      width: 100%,
+      layout: {stack: {align-items: .center, item-gap: rhythm.spacing.base}},
+      children: [name, model],
+
+      name = text {
+        fill: colors.ink.ink,
+        contents: "Codex",
+        font-size: ts.fontSize.fs14,
+        font-style: "SemiBold"
+      }
+
+      model = frame : badges.badge {
+        label {
+          contents: "GPT-5"
+        }
+      }
+    }
+
+    reply = text {
+      fill: colors.ink.ink,
+      contents: "The totals match. I’m adding the final count.",
+      font-size: ts.fontSize.fs13
+    }
+
+    translation = text {
+      width: 100%,
+      fill: colors.ink.ink,
+      contents: "އުތުރުގައި ފަރު ރަނގަޅުވަނީ.",
+      font-size: ts.fontSize.fs16,
+      font-family: "Faruma",
+      align: .right
+    }
+
+    draft = frame : textareas.textarea {
+      width: 100%,
+
+      value {
+        contents: "Keep it under 100 words."
+      }
+    }
+
+    actions = frame {
+      width: 100%,
+      layout: {stack: {align-items: .center, item-gap: rhythm.spacing.base}},
+      children: [attach, mention, picker, options, send],
+
+      attach = frame : icons.iconButton {
+        glyph {
+          contents: attachGlyph
+        }
+      }
+
+      mention = text {
+        fill: colors.ink.ink,
+        contents: "@",
+        font-size: ts.fontSize.fs14,
+        font-style: "SemiBold"
+      }
+
+      picker = frame : badges.badge {
+        label {
+          contents: "GPT-5"
+        }
+      }
+
+      options = frame : icons.iconButton {
+        glyph {
+          contents: optionsGlyph
+        }
+      }
+
+      send = frame : icons.iconButtonPrimary {
+        glyph {
+          contents: sendGlyph
+        }
+      }
+    }
+  }
+
+  edge = frame : frames.panelFrame {
+    width: 100%,
+    height: 100%
+  }
+}

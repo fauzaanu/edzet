@@ -1,7 +1,7 @@
 <script lang="ts">
   import { Check, ChevronDown, FileText, History, MessageSquarePlus, Mic, Paperclip, Plus, RotateCcw, Search, Star } from '@lucide/svelte'
   import { Badge, Banner, Button, Checkbox, ColorInput, DropdownMenu, EmptyState, FileInput, IconButton,
-    Input, ListRow, Modal, PanelHeader, Popover, Radio, ScrollArea, SearchInput, Section, SegmentedControl,
+    Input, ListRow, Modal, PanelFrame, PanelHeader, Popover, Radio, ScrollArea, SearchInput, Section, SegmentedControl,
     Select, Slider, Switch, Tabs, Textarea, Tooltip } from '$lib/ui'
   import { sizes, tones, variants, modalSizes, type Props } from '../props'
   import { choices, type Page } from '../catalog'
@@ -134,6 +134,8 @@
       <EmptyState message={label}>
         <Button disabled={values.disabled} onclick={() => clicked('New document')}><Plus size={14} />{copy('New document', 'އާ ލިޔުމެއް')}</Button>
       </EmptyState>
+    {:else if page === 'PanelFrame'}
+      <div class="frame"><PanelFrame /><PanelHeader title={label} /></div>
     {:else if page === 'PanelHeader'}
       <PanelHeader title={label}><IconButton label="Search" disabled={values.disabled} onclick={() => values.extra = !values.extra}><Search size={16} /></IconButton></PanelHeader>
       {#if values.extra}<SearchInput label="Search documents" />{/if}
@@ -222,7 +224,7 @@
         {:else if ['Select', 'SegmentedControl', 'Radio', 'Tabs'].includes(page)}
           <label>Selected<Select options={options.slice(0, 2).map(item => ({ ...item, disabled: false }))} bind:value={values.selected} /></label>
         {/if}
-        {#if !feedback && page !== 'Typography'}
+        {#if !feedback && page !== 'Typography' && page !== 'PanelFrame'}
           <div class="row"><Switch label="Disabled" bind:checked={values.disabled} />Disabled</div>
         {/if}
         {#if page === 'ChatOptions'}
@@ -246,6 +248,12 @@
 </div>
 
 <style>
+  .frame { position: relative; min-block-size: 10rem; background: var(--paper); }
+  .frame > :global(.ui-header) {
+    min-block-size: var(--h-workspace-header);
+    padding-inline: var(--space-section);
+    border-block-end: 1px solid var(--line);
+  }
   .playground { display: flex; flex-direction: column; flex: 1; min-inline-size: 0; }
   .preview, .properties { padding: calc(var(--ui-spacing) * 2.5); overflow-wrap: anywhere; }
   .preview, .stack { display: flex; flex-direction: column; gap: var(--space-section); }

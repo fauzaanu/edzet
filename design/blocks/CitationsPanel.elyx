@@ -1,0 +1,144 @@
+import "design/tokens/colors.elyx" as colors
+import "design/tokens/spacing.elyx" as rhythm
+import "design/tokens/typography.elyx" as ts
+import "design/tokens/radius.elyx" as corners
+import "design/controls/PanelHeader.elyx" as headers
+import "design/controls/PanelFrame.elyx" as frames
+import "design/controls/Badge.elyx" as badges
+import "design/controls/Select.elyx" as selects
+import "design/controls/Tabs.elyx" as tabs
+
+viewport = tokens {
+  phone: 360
+}
+
+export citationsPanel = frame {
+  doc: "Choose a style above the tabs. Each reference exposes verification details. Integrity summarizes the current document.",
+  meta: {code: "frontend/src/lib/components/CitationsPanel.svelte"},
+  left: 0px,
+  top: 0px,
+  width: viewport.phone,
+  layout: {stack: {direction: .column}},
+  fill: colors.surfaces.chrome,
+  children: [header, body, edge],
+
+  header = frame : headers.panelHeader {
+    width: 100%,
+    height: rhythm.height.workspaceHeader,
+    padding-top: 0px,
+    padding-left: rhythm.spacing.md,
+    padding-bottom: 0px,
+    padding-right: rhythm.spacing.md,
+    border[0].color: colors.lines.line,
+    border[0].sides: .bottom,
+    layout.grid.rows: 1fr,
+
+    title {
+      contents: "Citations"
+    }
+  }
+
+  body = frame {
+    width: 100%,
+    layout: {stack: {direction: .column, item-gap: rhythm.spacing.base}},
+    padding: rhythm.spacing.md,
+    children: [stylePicker, navigation, reference0, reference1],
+
+    stylePicker = frame : selects.select {
+      width: 100%,
+
+      value {
+        contents: "APA 7"
+      }
+    }
+
+    navigation = frame : tabs.tabs {
+      width: 100%,
+
+      list {
+        screens {
+          display: .none
+        }
+
+        layout.grid.columns: [1fr, 1fr],
+
+        controls {
+          label {
+            contents: "References"
+          }
+        }
+
+        blocks {
+          label {
+            contents: "Integrity"
+          }
+        }
+      }
+
+      panel {
+        display: .none
+      }
+    }
+
+    reference0 = frame {
+      width: 100%,
+      layout: {stack: {direction: .column, item-gap: rhythm.spacing.base}},
+      fill: colors.surfaces.paper,
+      corner-radius: corners.radius.control,
+      padding: rhythm.spacing.md,
+      children: [title, author, state],
+
+      title = text {
+        fill: colors.ink.ink,
+        contents: "Coral reef monitoring",
+        font-size: ts.fontSize.fs14,
+        font-style: "SemiBold"
+      }
+
+      author = text {
+        fill: colors.ink.muted,
+        contents: "Ali, A. (2024)",
+        font-size: ts.fontSize.fs12
+      }
+
+      state = frame : badges.badgeSuccess {
+        label {
+          contents: "Verified"
+        }
+      }
+    }
+
+    reference1 = frame {
+      width: 100%,
+      layout: {stack: {direction: .column, item-gap: rhythm.spacing.base}},
+      fill: colors.surfaces.paper,
+      corner-radius: corners.radius.control,
+      padding: rhythm.spacing.md,
+      children: [title, author, state],
+
+      title = text {
+        fill: colors.ink.ink,
+        contents: "Island biodiversity",
+        font-size: ts.fontSize.fs14,
+        font-style: "SemiBold"
+      }
+
+      author = text {
+        fill: colors.ink.muted,
+        contents: "Hassan, M. (2023)",
+        font-size: ts.fontSize.fs12
+      }
+
+      state = frame : badges.badgeSuccess {
+        label {
+          contents: "Verified"
+        }
+      }
+    }
+  }
+
+  edge = frame : frames.panelFrame {
+    width: 100%,
+    height: 100%
+  }
+}

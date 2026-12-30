@@ -285,7 +285,10 @@ test('one shader enhances CSS frames without adding layout or hit targets', () =
   assert.equal(shader.match(/\.getContext\('webgl2'/g)?.length, 1)
   assert.match(frame, /aria-hidden="true"/)
   assert.match(frame, /pointer-events: none/)
-  assert.match(frame, /border-image: var\(--chrome-edge\)/)
+  assert.match(frame, /border: 1px solid var\(--chrome-bezel\)/)
+  assert.doesNotMatch(frame, /border-image|chrome-(phosphor|acid)/)
+  assert.match(shader, /prefers-reduced-motion: reduce/)
+  assert.doesNotMatch(shader, /requestAnimationFrame|pointermove/)
   assert.match(frame, /forced-colors: active/)
   assert.doesNotMatch(frame, /<canvas/)
   for (const path of ['components/DockPanel', 'browser/BrowserSidePane', 'ai/BottomChat']) {

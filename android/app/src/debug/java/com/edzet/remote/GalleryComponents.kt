@@ -12,7 +12,11 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /** The activity and the review exporter share one inventory and the same view factories. */
-internal enum class GalleryComponent(val label: String, val source: String = "StudioUi.kt") {
+internal enum class GalleryComponent(
+    val label: String,
+    val source: String = "StudioUi.kt",
+    val isBlock: Boolean = false,
+) {
     Button("Buttons"),
     IconButton("Toolbar actions", "ui/ChatKitViews.kt"),
     Input("Text fields"),
@@ -29,12 +33,19 @@ internal enum class GalleryComponent(val label: String, val source: String = "St
     Banner("Status banners"),
     EmptyState("Empty collection"),
     Typography("Type scale", "StudioType.kt"),
-    ChatOptions("Chat options", "ComposerTools.kt"),
+    ChatOptions("Chat options", "ComposerTools.kt", isBlock = true),
+    UsagePanel("Usage", "ui/UsageFooterView.kt", isBlock = true),
+    ProjectsExplorer("Projects", "ui/ProjectWorkspaceCard.kt", isBlock = true),
+    AiChatPanel("AI chat", "ui/ChatKitViews.kt", isBlock = true),
+    SubagentsPanel("Sub-agents", "ui/SubagentViews.kt", isBlock = true),
+    BrowserPanel("Browser", "ui/BrowserChromeView.kt", isBlock = true),
+    RevisionHistory("Revision history", "ui/ShellNavViews.kt", isBlock = true),
+    WorkspaceChrome("Workspace chrome", "ui/ReaderChromeViews.kt", isBlock = true),
 }
 
 private const val DHIVEHI = "ދިވެހި ލިޔުން"
 
-internal class GalleryComponents(context: Context, bilingual: Boolean) : StudioUi(context) {
+internal class GalleryComponents(context: Context, private val bilingual: Boolean) : StudioUi(context) {
     private val title = if (bilingual) "$DHIVEHI · Field notes" else "Field notes"
     private val skills = listOf("Copy editing", if (bilingual) DHIVEHI else "Writing", "Citations",
         "Translation", "Layout", "Summaries")
@@ -130,6 +141,13 @@ internal class GalleryComponents(context: Context, bilingual: Boolean) : StudioU
             }
         }
         GalleryComponent.ChatOptions -> chatOptions()
+        GalleryComponent.UsagePanel -> usagePanel()
+        GalleryComponent.ProjectsExplorer -> projectsExplorer(if (bilingual) DHIVEHI else "Survey draft")
+        GalleryComponent.AiChatPanel -> aiChatPanel(title)
+        GalleryComponent.SubagentsPanel -> subagentsPanel()
+        GalleryComponent.BrowserPanel -> browserPanel()
+        GalleryComponent.RevisionHistory -> revisionHistory()
+        GalleryComponent.WorkspaceChrome -> workspaceChrome()
     }
 
     private fun LinearLayout.spaced(child: View) {

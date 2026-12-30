@@ -90,18 +90,15 @@ body { margin: 0; -webkit-user-select: none; user-select: none; }
   --ai-halo: light-dark(#00c450, #00e05a);
   --ai-rim: linear-gradient(120deg, var(--ai-lime), var(--ai-green) 35%, var(--ai-teal) 65%, var(--ai-lime));
 
-  /* Machined panel edges. The same stops also supply the shell shader. */
-  --chrome-bezel: light-dark(#899d97, #04120b);
-  --chrome-ridge: light-dark(#f6fbff, #647571);
-  --chrome-glint: light-dark(#74d89c, #00e05a);
-  --chrome-graze: light-dark(#acd889, #0b3d22);
-  --chrome-haze: light-dark(#0bb200, #0b3d22);
+  /* Neutral machined seams and the two faces of brushed metal. */
+  --chrome-bezel: light-dark(#c7ccd3, #41464e);
+  --chrome-ridge: light-dark(#ffffff, #5b616a);
+  --chrome-glint: light-dark(#f6f8fb, #2a2f37);
+  --chrome-graze: light-dark(#dce1e8, #1c1f26);
+  --chrome-secondary-ink: light-dark(#303640, #edf1f7);
+  --ui-chrome-shadow: inset 0 1px var(--chrome-ridge);
   --chrome-phosphor: #00e05a;
   --chrome-acid: #9bf019;
-  --chrome-edge: linear-gradient(133deg, var(--chrome-bezel), var(--chrome-glint) 12%,
-    var(--chrome-ridge) 24%, var(--chrome-bezel) 42%, var(--chrome-graze) 68%,
-    var(--chrome-glint) 74%, var(--chrome-acid) 75%, var(--chrome-glint) 76%,
-    var(--chrome-ridge) 84%, var(--chrome-bezel));
 
   /* Accent */
   --accent: light-dark(var(--accent-light, #065a3e), var(--accent-dark, #3ee882));

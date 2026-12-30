@@ -49,7 +49,7 @@
       <div class="metric">
         <code>--{token}</code>
         {#if page === 'Radii'}
-          <div class="shape" style:border-radius={'var(--' + token + ')'}></div>
+          <div class="shape" style:--r-sample={'var(--' + token + ')'}></div>
         {:else}
           <div class="measure" use:measure style:width={'var(--' + token + ')'}></div>
         {/if}
@@ -66,7 +66,7 @@
   .metric { gap: var(--ui-spacing); display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: center; padding: var(--ui-spacing); }
   .metric + .metric { border-block-start: 1px solid var(--line); }
   .shape, .measure { block-size: var(--h-workspace-header); background: var(--accent-solid); }
-  .shape { inline-size: min(100%, 7rem); }
+  .shape { border-radius: var(--r-sample); inline-size: min(100%, 7rem); }
   .measure { block-size: var(--h-compact); position: relative; border-radius: var(--r-mark); }
   .measure::after { content: attr(data-value); position: absolute; inset-inline-start: calc(100% + var(--ui-spacing)); white-space: nowrap; }
   span { flex: 1; }

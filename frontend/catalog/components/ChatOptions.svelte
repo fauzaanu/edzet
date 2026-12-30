@@ -5,7 +5,7 @@
   import { skills, skillsManager, studio } from '../hosts.svelte'
   import type { Props } from '../props'
 
-  let { values = $bindable(), label }: { values: Props; label: string } = $props()
+  let { values = $bindable(), label, onclose }: { values: Props; label: string; onclose?: () => void } = $props()
   let selection = $state<SkillSelection>(skills.slice(0, 2))
   let expanded = $state(true)
   $effect(() => {
@@ -20,7 +20,7 @@
   <ChatOptionsModal disabled={values.disabled} mode={values.auto ? 'auto' : 'manual'} {selection}
     showSubagents subagentsEnabled={values.agents} onskillschange={next => selection = next}
     onskillmodechange={next => values.auto = next === 'auto'}
-    onsubagentschange={next => values.agents = next} onclose={() => expanded = false} />
+    onsubagentschange={next => values.agents = next} onclose={() => { expanded = false; onclose?.() }} />
 {:else}
   <Button onclick={() => expanded = true}>Open chat options</Button>
 {/if}

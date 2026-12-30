@@ -1,0 +1,435 @@
+import "design/resources/assets/chevron-down.svg" as downGlyph
+import "design/tokens/colors.elyx" as colors
+import "design/tokens/spacing.elyx" as rhythm
+import "design/tokens/typography.elyx" as ts
+import "design/tokens/radius.elyx" as corners
+import "design/controls/PanelHeader.elyx" as headers
+import "design/resources/assets/more-horizontal.svg" as moreGlyph
+import "design/controls/IconButton.elyx" as icons
+import "design/controls/PanelFrame.elyx" as frames
+import "design/controls/Badge.elyx" as badges
+
+viewport = tokens {
+  phone: 360
+}
+
+export usagePanel = frame {
+  doc: "Expand provider windows in place. Keep plan, remaining quota and reset times together. Hide providers individually or refresh all windows.",
+  meta: {
+    android: "android/app/src/main/java/com/edzet/remote/ui/UsageFooterView.kt",
+    code: "frontend/src/lib/components/SidebarUsage.svelte"
+  },
+  left: 0px,
+  top: 0px,
+  width: viewport.phone,
+  layout: {stack: {direction: .column}},
+  fill: colors.surfaces.chrome,
+  children: [header, body, edge],
+
+  header = frame : headers.panelHeaderActions {
+    width: 100%,
+    height: rhythm.height.workspaceHeader,
+    padding-top: 0px,
+    padding-left: rhythm.spacing.md,
+    padding-bottom: 0px,
+    padding-right: rhythm.spacing.md,
+    border[0].color: colors.lines.line,
+    border[0].sides: .bottom,
+    layout.grid.rows: 1fr,
+
+    actions {
+      add {
+        glyph {
+          contents: downGlyph
+        }
+      }
+    }
+
+    title {
+      contents: "Usage"
+    }
+  }
+
+  body = frame {
+    width: 100%,
+    layout: {stack: {direction: .column, item-gap: rhythm.spacing.base}},
+    padding: rhythm.spacing.md,
+    children: [codex, antigravity],
+
+    codex = frame {
+      width: 100%,
+      layout: {stack: {direction: .column, item-gap: rhythm.spacing.base}},
+      fill: colors.surfaces.surface,
+      border: colors.lines.line,
+      corner-radius: corners.radius.control,
+      padding: rhythm.spacing.md,
+      children: [provider, weekly],
+
+      provider = frame {
+        width: 100%,
+        layout: {
+          grid: {
+            columns: [1fr, .auto, .auto],
+            rows: .auto,
+            column-gap: rhythm.spacing.base,
+            align-items: .center
+          }
+        },
+        children: [name, plan, options],
+
+        name = text {
+          fill: colors.ink.ink,
+          contents: "Codex",
+          font-size: ts.fontSize.fs14,
+          font-style: "SemiBold"
+        }
+
+        plan = frame : badges.badgeAccent {
+          label {
+            contents: "Pro Lite"
+          }
+        }
+
+        options = frame : icons.iconButton {
+          glyph {
+            contents: moreGlyph
+          }
+        }
+      }
+
+      weekly = frame {
+        width: 100%,
+        layout: {stack: {direction: .column, item-gap: rhythm.spacing.base}},
+        children: [summary, track],
+
+        summary = frame {
+          width: 100%,
+          layout: {
+            grid: {
+              columns: [1fr, .auto, .auto],
+              rows: .auto,
+              column-gap: rhythm.spacing.base,
+              align-items: .center
+            }
+          },
+          children: [period, balance, reset],
+
+          period = text {
+            fill: colors.ink.muted,
+            contents: "Weekly",
+            font-size: ts.fontSize.fs12
+          }
+
+          balance = text {
+            fill: colors.accent.accent,
+            contents: "85% left",
+            font-size: ts.fontSize.fs13,
+            font-style: "SemiBold"
+          }
+
+          reset = text {
+            fill: colors.ink.muted,
+            contents: "6d 7h",
+            font-size: ts.fontSize.fs12
+          }
+        }
+
+        track = frame {
+          width: 100%,
+          height: rhythm.spacing.tight,
+          fill: colors.lines.bezel,
+          corner-radius: corners.radius.chip,
+          children: amount,
+
+          amount = frame {
+            left: 0px,
+            top: 0px,
+            width: 85%,
+            height: 100%,
+            fill: colors.accent.accentSolid,
+            corner-radius: corners.radius.chip
+          }
+        }
+      }
+    }
+
+    antigravity = frame {
+      width: 100%,
+      layout: {stack: {direction: .column, item-gap: rhythm.spacing.base}},
+      fill: colors.surfaces.surface,
+      border: colors.lines.line,
+      corner-radius: corners.radius.control,
+      padding: rhythm.spacing.md,
+      children: [provider, gemini, short, week, claude, session, weekly],
+
+      provider = frame {
+        width: 100%,
+        layout: {
+          grid: {
+            columns: [1fr, .auto, .auto],
+            rows: .auto,
+            column-gap: rhythm.spacing.base,
+            align-items: .center
+          }
+        },
+        children: [name, plan, options],
+
+        name = text {
+          fill: colors.ink.ink,
+          contents: "Antigravity",
+          font-size: ts.fontSize.fs14,
+          font-style: "SemiBold"
+        }
+
+        plan = frame : badges.badge {
+          label {
+            contents: "Local CLI"
+          }
+        }
+
+        options = frame : icons.iconButton {
+          glyph {
+            contents: moreGlyph
+          }
+        }
+      }
+
+      gemini = text {
+        fill: colors.ink.muted,
+        contents: "Gemini Models",
+        font-size: ts.fontSize.fs12
+      }
+
+      short = frame {
+        width: 100%,
+        layout: {stack: {direction: .column, item-gap: rhythm.spacing.base}},
+        children: [summary, track],
+
+        summary = frame {
+          width: 100%,
+          layout: {
+            grid: {
+              columns: [1fr, .auto, .auto],
+              rows: .auto,
+              column-gap: rhythm.spacing.base,
+              align-items: .center
+            }
+          },
+          children: [period, balance, reset],
+
+          period = text {
+            fill: colors.ink.muted,
+            contents: "5-hour",
+            font-size: ts.fontSize.fs12
+          }
+
+          balance = text {
+            fill: colors.accent.accent,
+            contents: "100% left",
+            font-size: ts.fontSize.fs13,
+            font-style: "SemiBold"
+          }
+
+          reset = text {
+            fill: colors.ink.muted,
+            contents: "4h 47m",
+            font-size: ts.fontSize.fs12
+          }
+        }
+
+        track = frame {
+          width: 100%,
+          height: rhythm.spacing.tight,
+          fill: colors.lines.bezel,
+          corner-radius: corners.radius.chip,
+          children: amount,
+
+          amount = frame {
+            left: 0px,
+            top: 0px,
+            width: 100%,
+            height: 100%,
+            fill: colors.accent.accentSolid,
+            corner-radius: corners.radius.chip
+          }
+        }
+      }
+
+      week = frame {
+        width: 100%,
+        layout: {stack: {direction: .column, item-gap: rhythm.spacing.base}},
+        children: [summary, track],
+
+        summary = frame {
+          width: 100%,
+          layout: {
+            grid: {
+              columns: [1fr, .auto, .auto],
+              rows: .auto,
+              column-gap: rhythm.spacing.base,
+              align-items: .center
+            }
+          },
+          children: [period, balance, reset],
+
+          period = text {
+            fill: colors.ink.muted,
+            contents: "Weekly",
+            font-size: ts.fontSize.fs12
+          }
+
+          balance = text {
+            fill: colors.semantic.danger,
+            contents: "3% left",
+            font-size: ts.fontSize.fs13,
+            font-style: "SemiBold"
+          }
+
+          reset = text {
+            fill: colors.ink.muted,
+            contents: "4d 15h",
+            font-size: ts.fontSize.fs12
+          }
+        }
+
+        track = frame {
+          width: 100%,
+          height: rhythm.spacing.tight,
+          fill: colors.lines.bezel,
+          corner-radius: corners.radius.chip,
+          children: amount,
+
+          amount = frame {
+            left: 0px,
+            top: 0px,
+            width: 3%,
+            height: 100%,
+            fill: colors.semantic.danger,
+            corner-radius: corners.radius.chip
+          }
+        }
+      }
+
+      claude = text {
+        fill: colors.ink.muted,
+        contents: "Claude & GPT",
+        font-size: ts.fontSize.fs12
+      }
+
+      session = frame {
+        width: 100%,
+        layout: {stack: {direction: .column, item-gap: rhythm.spacing.base}},
+        children: [summary, track],
+
+        summary = frame {
+          width: 100%,
+          layout: {
+            grid: {
+              columns: [1fr, .auto, .auto],
+              rows: .auto,
+              column-gap: rhythm.spacing.base,
+              align-items: .center
+            }
+          },
+          children: [period, balance, reset],
+
+          period = text {
+            fill: colors.ink.muted,
+            contents: "5-hour",
+            font-size: ts.fontSize.fs12
+          }
+
+          balance = text {
+            fill: colors.accent.accent,
+            contents: "100% left",
+            font-size: ts.fontSize.fs13,
+            font-style: "SemiBold"
+          }
+
+          reset = text {
+            fill: colors.ink.muted,
+            contents: "4h 47m",
+            font-size: ts.fontSize.fs12
+          }
+        }
+
+        track = frame {
+          width: 100%,
+          height: rhythm.spacing.tight,
+          fill: colors.lines.bezel,
+          corner-radius: corners.radius.chip,
+          children: amount,
+
+          amount = frame {
+            left: 0px,
+            top: 0px,
+            width: 100%,
+            height: 100%,
+            fill: colors.accent.accentSolid,
+            corner-radius: corners.radius.chip
+          }
+        }
+      }
+
+      weekly = frame {
+        width: 100%,
+        layout: {stack: {direction: .column, item-gap: rhythm.spacing.base}},
+        children: [summary, track],
+
+        summary = frame {
+          width: 100%,
+          layout: {
+            grid: {
+              columns: [1fr, .auto, .auto],
+              rows: .auto,
+              column-gap: rhythm.spacing.base,
+              align-items: .center
+            }
+          },
+          children: [period, balance, reset],
+
+          period = text {
+            fill: colors.ink.muted,
+            contents: "Weekly",
+            font-size: ts.fontSize.fs12
+          }
+
+          balance = text {
+            fill: colors.accent.accent,
+            contents: "99% left",
+            font-size: ts.fontSize.fs13,
+            font-style: "SemiBold"
+          }
+
+          reset = text {
+            fill: colors.ink.muted,
+            contents: "3d 23h",
+            font-size: ts.fontSize.fs12
+          }
+        }
+
+        track = frame {
+          width: 100%,
+          height: rhythm.spacing.tight,
+          fill: colors.lines.bezel,
+          corner-radius: corners.radius.chip,
+          children: amount,
+
+          amount = frame {
+            left: 0px,
+            top: 0px,
+            width: 99%,
+            height: 100%,
+            fill: colors.accent.accentSolid,
+            corner-radius: corners.radius.chip
+          }
+        }
+      }
+    }
+  }
+
+  edge = frame : frames.panelFrame {
+    width: 100%,
+    height: 100%
+  }
+}

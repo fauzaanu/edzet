@@ -1,6 +1,6 @@
 <script lang="ts">
   import { Button, IconButton, PanelFrame } from './lib/ui'
-  import { createChromeShader } from './lib/ui/chromeShader'
+  import { chromeShader } from './lib/ui/chromeShader'
   import { Tooltip as BitsTooltip } from 'bits-ui'
   import { t } from './lib/i18n.svelte'
   import type { ScriptRuntimeStatus } from '../bindings/edzet/internal/spreadsheets/models'
@@ -77,7 +77,6 @@
   import { BROWSER_WORKSPACE_MODE, isBrowserKind, lastOpened, pickForMode, rememberOpened } from './lib/modeOpen'
   import { connectAppearance, connectSchedules, connectSkills, leavesStudioView, modeChange, studioViewTitle, toggleStudioView, type SettingsSection, type StudioViewId } from './lib/studioView'
 
-  const chromeShader = createChromeShader()
   layout.enableDictionaryRail()
   /** The rail and sidebar header label for a right-side panel. */
   function railPanel(id: PanelId) {
@@ -1783,7 +1782,7 @@
       onreview={() => { panel = 'conflict' }}
       onmailmerge={() => { if (editor.draft && !isPresentation && !isSpreadsheet && !isDesign && !isCanvas) panel = 'mailmerge' }}
       onopen={value => { panel = value }} onexported={file => { exported = file }} />
-    <canvas class="panel-chrome" aria-hidden="true" use:chromeShader></canvas>
+    <canvas class="panel-chrome" width="768" height="88" hidden aria-hidden="true" use:chromeShader></canvas>
   </div>
 
   {#snippet shell(workspaceTools: Snippet, toolDock: Snippet, heading: Snippet)}
@@ -2199,17 +2198,6 @@
   .workspace-scroll { flex: 1; min-inline-size: 0; block-size: 100%; overflow-x: auto; overflow-y: hidden; }
   .chat-sidebar { flex: none; display: flex; min-block-size: 0; max-inline-size: calc(100% - var(--appearance-rail-width, 40px)); }
   .chat-sidebar:not(.open) { display: none; }
-  .panel-chrome {
-    position: absolute;
-    inset: 0;
-    inline-size: 100%;
-    block-size: 100%;
-    pointer-events: none;
-    z-index: var(--z-rail);
-    border: 0 solid;
-    color: var(--chrome-phosphor);
-    border-color: var(--chrome-bezel) var(--chrome-ridge) var(--chrome-haze) var(--chrome-acid);
-  }
   .document-header {
     flex: none;
     display: flex;
@@ -2221,7 +2209,7 @@
     background: var(--chrome);
     border-block-end: 1px solid var(--line);
   }
-  @media print { .panel-chrome, .document-header { display: none; } }
+  @media print { .document-header { display: none; } }
   /* The far-right rail switches the right sidebar between Chat and right-side panels. */
   .right-rail {
     position: relative;

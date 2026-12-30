@@ -79,6 +79,40 @@ button.ui-button.icon { padding: 0; }
 }
 .ui-search:focus-within { color: var(--accent); background: var(--selection); }
 
+/* The film sits behind the glyphs. Keep it out of panel bodies and seams. */
+.app :is(:hover, :focus-within, :active):has(> .ui-panel-frame) {
+  --chrome-light: 9%;
+}
+.app .workspace-region :is(.dock-header, .document-header, .pane-header, .chat-header,
+    .studio-header, .masthead, .right-rail, .docked .ann-top),
+.app .ui-panel-frame ~ .ui-header {
+  --muted: var(--chrome-secondary-ink);
+  --quiet: var(--muted);
+  color: var(--ink);
+  background-color: var(--chrome-graze);
+  background-image:
+    radial-gradient(ellipse 42% 105% at 62% 5%, color-mix(in srgb, var(--chrome-phosphor) var(--chrome-light, 0%), transparent), transparent),
+    var(--chrome-reflection, radial-gradient(ellipse 44% 110% at 64% 3%, color-mix(in srgb, var(--chrome-phosphor) 10%, transparent), transparent)),
+    linear-gradient(110deg, transparent, var(--chrome-glint) 23%, transparent 52%, var(--chrome-glint) 81%, transparent),
+    linear-gradient(var(--chrome-glint), var(--chrome-graze));
+  background-size: 100% 100%;
+  background-repeat: no-repeat;
+  background-clip: padding-box;
+}
+.app .workspace-region :is(.dock-header, .tool-header, .document-header, .pane-header, .chat-header)
+    button.icon:focus-visible {
+  color: var(--ink);
+  background-color: var(--surface);
+}
+.app .workspace-region :is(.masthead.docked, .right-rail) {
+  background-size: 100% var(--h-workspace-header), 100% var(--h-workspace-header), 100% 100%, 100% 100%;
+  box-shadow: var(--ui-chrome-shadow);
+}
+@media (forced-colors: active) {
+  .app .workspace-region :is(.masthead.docked, .right-rail) { box-shadow: none; }
+  .app .workspace-region .chat-header .heading svg { color: CanvasText; }
+}
+
 .ui-header, .ui-banner {
   display: flex;
   align-items: center;

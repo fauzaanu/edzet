@@ -10,6 +10,9 @@ import android.view.View.MeasureSpec
 import android.view.ViewGroup
 import android.widget.CheckBox
 import android.widget.EditText
+import android.widget.ListView
+import android.widget.ScrollView
+import android.widget.TextView
 import androidx.core.view.descendants
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
@@ -30,6 +33,7 @@ class ComponentCatalogShotsTest {
             val metadata = JSONObject()
                 .put("id", component.name)
                 .put("label", component.label)
+                .put("kind", if (component.isBlock) "block" else "primitive")
                 .put("androidSource", "android/app/src/$sourceSet/java/com/edzet/remote/${component.source}")
                 .put("widthDp", widthDp)
                 .put("status", "native")
@@ -41,6 +45,7 @@ class ComponentCatalogShotsTest {
                     fontScale = 1f
                     densityDpi = DisplayMetrics.DENSITY_XXHIGH
                     screenWidthDp = widthDp
+                    screenHeightDp = 800 // Keep the native usage and project scroll limits deterministic.
                     uiMode = (uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or
                         if (dark) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO
                 }
@@ -74,7 +79,8 @@ class ComponentCatalogShotsTest {
             }
             else -> sample(component)
         }
-        val margin = dp(12)
+        // Full-width panels already include their own insets. Chat options is a sheet.
+        val margin = if (component.isBlock && component != GalleryComponent.ChatOptions) 0 else dp(12)
         val width = dp(widthDp)
         view.measure(MeasureSpec.makeMeasureSpec(width - 2 * margin, MeasureSpec.EXACTLY),
             MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
@@ -89,6 +95,19 @@ class ComponentCatalogShotsTest {
             val boxes = (view as ViewGroup).descendants.filterIsInstance<CheckBox>().toList()
             check(boxes.any { it.isChecked } && boxes.any { !it.isChecked })
             check(boxes.all { it.height >= dp(48) })
+        }
+        if (component.isBlock) {
+            for (child in (view as ViewGroup).descendants) {
+                when (child) {
+                    is ScrollView -> check(child.getChildAt(0).height <= child.height) { "$component scrolls" }
+                    is ListView -> check(child.childCount == child.count) { "$component has hidden rows" }
+                    is TextView -> child.layout?.let { layout ->
+                        check((0 until layout.lineCount).none { layout.getEllipsisCount(it) > 0 }) {
+                            "$component truncated ${child.text}"
+                        }
+                    }
+                }
+            }
         }
         view.jumpDrawablesToCurrentState()
         val image = Bitmap.createBitmap(width, view.height + 2 * margin, Bitmap.Config.ARGB_8888)

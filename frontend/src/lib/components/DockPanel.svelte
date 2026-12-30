@@ -217,8 +217,8 @@
     background: transparent;
     transition: background-color 120ms var(--ease, ease-out);
   }
-  .resize:hover::after { background: color-mix(in srgb, var(--accent-solid) 40%, var(--line)); }
-  .resize:is(:active, :focus-visible)::after { background: var(--accent-solid); }
+  .resize:hover::after { background: var(--field-line); }
+  .resize:is(:active, :focus-visible)::after { background: var(--muted); }
   @media (prefers-reduced-motion: reduce) {
     .resize::after, .dock-controls { transition: none; }
   }

@@ -1,0 +1,146 @@
+use "internal/fonts/assets/Faruma.ttf"
+
+import "design/tokens/colors.elyx" as colors
+import "design/tokens/spacing.elyx" as rhythm
+import "design/tokens/typography.elyx" as ts
+import "design/tokens/radius.elyx" as corners
+import "design/controls/PanelHeader.elyx" as headers
+import "design/controls/IconButton.elyx" as icons
+import "design/controls/PanelFrame.elyx" as frames
+import "design/controls/Badge.elyx" as badges
+import "design/controls/Input.elyx" as inputs
+import "design/resources/assets/arrow-left.svg" as backGlyph
+
+viewport = tokens {
+  phone: 360
+}
+
+export browserPanel = frame {
+  doc: "Align the header with adjacent docks. Keep back, forward, reload and address controls above the selected tab. Empty tabs accept an address.",
+  meta: {
+    android: "android/app/src/main/java/com/edzet/remote/ui/BrowserChromeView.kt",
+    code: "frontend/src/lib/browser/BrowserToolbar.svelte"
+  },
+  left: 0px,
+  top: 0px,
+  width: viewport.phone,
+  layout: {stack: {direction: .column}},
+  fill: colors.surfaces.chrome,
+  children: [header, body, edge],
+
+  header = frame : headers.panelHeaderActions {
+    width: 100%,
+    height: rhythm.height.workspaceHeader,
+    padding-top: 0px,
+    padding-left: rhythm.spacing.md,
+    padding-bottom: 0px,
+    padding-right: rhythm.spacing.md,
+    border[0].color: colors.lines.line,
+    border[0].sides: .bottom,
+    layout.grid.rows: 1fr,
+
+    actions {
+      more {
+        display: .none
+      }
+    }
+
+    title {
+      contents: "Browser"
+    }
+  }
+
+  body = frame {
+    width: 100%,
+    layout: {stack: {direction: .column, item-gap: rhythm.spacing.base}},
+    padding: rhythm.spacing.md,
+    children: [tabs, navigation, page],
+
+    tabs = frame {
+      width: 100%,
+      layout: {stack: {align-items: .center, item-gap: rhythm.spacing.base}},
+      children: [active, blank],
+
+      active = frame : badges.badgeAccent {
+        label {
+          contents: "Field notes"
+        }
+      }
+
+      blank = frame : badges.badge {
+        label {
+          contents: "Edzet"
+        }
+      }
+    }
+
+    navigation = frame {
+      width: 100%,
+      layout: {stack: {align-items: .center, item-gap: rhythm.spacing.base}},
+      children: [back, forward, reload, address],
+
+      back = frame : icons.iconButton {
+        glyph {
+          contents: backGlyph
+        }
+      }
+
+      forward = text {
+        fill: colors.ink.ink,
+        contents: "→",
+        font-size: ts.fontSize.fs13
+      }
+
+      reload = text {
+        fill: colors.ink.ink,
+        contents: "↻",
+        font-size: ts.fontSize.fs13
+      }
+
+      address = frame : inputs.input {
+        width: 190px,
+
+        value {
+          contents: "notes.example"
+        }
+      }
+    }
+
+    page = frame {
+      width: 100%,
+      min-height: 200px,
+      layout: {stack: {direction: .column, item-gap: rhythm.spacing.base}},
+      fill: colors.surfaces.paper,
+      corner-radius: corners.radius.control,
+      padding: rhythm.spacing.md,
+      children: [brand, tagline, sample],
+
+      brand = text {
+        fill: colors.ink.ink,
+        contents: "Field notes",
+        font-size: ts.fontSize.fs22,
+        font-style: "SemiBold"
+      }
+
+      tagline = text {
+        fill: colors.ink.ink,
+        contents: "The morning crossing",
+        font-size: ts.fontSize.fs13
+      }
+
+      sample = text {
+        width: 100%,
+        fill: colors.ink.ink,
+        contents: "ދިވެހި ލިޔުން",
+        font-size: ts.fontSize.fs16,
+        font-family: "Faruma",
+        align: .right
+      }
+    }
+  }
+
+  edge = frame : frames.panelFrame {
+    width: 100%,
+    height: 100%
+  }
+}

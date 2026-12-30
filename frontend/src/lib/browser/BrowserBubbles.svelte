@@ -400,9 +400,9 @@
   .card + .card { margin-top:3px; }
   .card + .card.root { margin-top:12px; }
   .card.active, .controls.dot {
-    background-color:color-mix(in srgb, var(--paper) 87%, var(--ai-green));
-    --ui-page-glow-shadow:inset 0 0 0 1.5px var(--ai-green),
-      inset 0 0 14px color-mix(in srgb, var(--ai-green) 48%, transparent),
+    background-color:color-mix(in srgb, var(--paper) 90%, var(--chrome-phosphor));
+    --ui-page-glow-shadow:inset 0 0 0 1px var(--chrome-bezel),
+      inset 0 0 14px color-mix(in srgb, var(--chrome-phosphor) 16%, transparent),
       var(--sheen);
     box-shadow:var(--ui-page-glow-shadow);
   }

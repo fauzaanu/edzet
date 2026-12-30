@@ -60,10 +60,11 @@ export darkBrand = tokens : colors.brand {
 }
 
 export darkMetal = tokens : colors.metal {
-  chromeBezel: rgb(1.5686%, 7.0588%, 4.3137%),
-  chromeRidge: rgb(39.2157%, 45.8824%, 44.3137%),
-  chromeGlint: rgb(0%, 87.8431%, 35.2941%),
-  chromeGraze: rgb(4.3137%, 23.9216%, 13.3333%),
+  chromeBezel: rgb(25.4902%, 27.451%, 30.5882%),
+  chromeRidge: rgb(35.6863%, 38.0392%, 41.5686%),
+  chromeGlint: rgb(16.4706%, 18.4314%, 21.5686%),
+  chromeGraze: rgb(10.9804%, 12.1569%, 14.902%),
+  chromePhosphor: rgb(0%, 87.8431%, 35.2941%),
   chromeAcid: rgb(60.7843%, 94.1176%, 9.8039%)
 }
 

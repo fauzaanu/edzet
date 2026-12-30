@@ -188,8 +188,9 @@ test('Chat composer never loses focus during agent live-follow across all worksp
       (!i || boxes[i - 1].right <= box.left))
   }))
   // This page emulates reduced motion. Only the token-based CSS frames should be visible.
-  assert.ok(await page.locator('.panel-chrome').isHidden())
-  assert.match(await dock.locator('.ui-panel-frame').evaluate(el => getComputedStyle(el).borderImageSource), /linear-gradient/)
+  assert.equal(await page.locator('.workspace-region').evaluate(el => el.style.getPropertyValue('--chrome-reflection')), '')
+  assert.equal(await dock.locator('.ui-panel-frame').evaluate(el => getComputedStyle(el).borderImageSource), 'none')
+  assert.match(await dock.locator('.tool-header').evaluate(el => getComputedStyle(el).backgroundImage), /radial-gradient/)
   await page.keyboard.press('Escape')
   assert.equal(await dock.count(), 0)
   assert.ok(await page.locator('.masthead .quick-export').evaluate(el => el === document.activeElement))

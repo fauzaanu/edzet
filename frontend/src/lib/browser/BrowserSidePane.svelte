@@ -218,8 +218,8 @@
     block-size: 100%;
     display: flex;
     background: var(--paper);
-    padding-inline: 2px;
-    padding-block-end: 2px;
+    padding-inline: 1px;
+    padding-block-end: 1px;
     overflow: hidden;
   }
   .browser-side-pane.dragging {
@@ -241,7 +241,7 @@
   .resize-handle:hover,
   .resize-handle:focus-visible,
   .browser-side-pane.dragging .resize-handle {
-    background: var(--accent-tint);
+    background: var(--bezel);
   }
 
   .pane-inner {

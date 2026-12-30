@@ -66,10 +66,11 @@ export brand = tokens {
 
 @variants(dark.darkMetal)
 export metal = tokens {
-  chromeBezel: rgb(53.7255%, 61.5686%, 59.2157%),
-  chromeRidge: rgb(96.4706%, 98.4314%, 100%),
-  chromeGlint: rgb(45.4902%, 84.7059%, 61.1765%),
-  chromeGraze: rgb(67.451%, 84.7059%, 53.7255%),
+  chromeBezel: rgb(78.0392%, 80%, 82.7451%),
+  chromeRidge: .white,
+  chromeGlint: rgb(96.4706%, 97.2549%, 98.4314%),
+  chromeGraze: rgb(86.2745%, 88.2353%, 90.9804%),
+  chromePhosphor: rgb(0%, 87.8431%, 35.2941%),
   chromeAcid: rgb(60.7843%, 94.1176%, 9.8039%)
 }
 

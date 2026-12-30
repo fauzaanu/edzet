@@ -54,9 +54,10 @@ assert.match(result, /^OK \([1-9]\d* tests?\)\s*$/m, `Android catalog capture fa
 const manifest = JSON.parse(pull('manifest.json').toString())
 assert(Array.isArray(manifest.components) && manifest.components.length, 'Empty Android catalog')
 const images = new Map()
-for (const { id, label, androidSource, status, widthDp, ...paths } of manifest.components) {
+for (const { id, label, kind, androidSource, status, widthDp, ...paths } of manifest.components) {
   assert(/^[A-Z][A-Za-z0-9]+$/.test(id) && label && androidSource && status === 'native' && widthDp === 360,
     `Invalid Android catalog entry: ${id}`)
+  assert(kind === 'primitive' || kind === 'block', `Invalid Android component kind: ${id}`)
   for (const theme of ['light', 'dark']) {
     const name = `${id}-${theme}.png`
     assert(paths[theme] === name && !images.has(name), `Missing or duplicate Android shot: ${name}`)

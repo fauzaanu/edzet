@@ -1,29 +1,30 @@
 <script lang="ts">
   import { ArrowUpRight, Braces, CodeXml, FilePenLine, Smartphone } from '@lucide/svelte'
   import { Button, Modal } from '$lib/ui'
-  import { native, type Page } from '../catalog'
+  import { blockSpec, native, type Page } from '../catalog'
 
   let { page }: { page: Page } = $props()
   // Lazy source snapshots work offline, including in a build hosted in a subdirectory.
   const files = import.meta.glob<string>([
-    '../../src/lib/ui/*.svelte', '../../src/lib/components/{Modal,Popover,ChatOptionsModal}.svelte',
+    '../../src/lib/ui/*.svelte', '../../src/lib/components/{Modal,Popover,ChatOptionsModal,SidebarUsage,DocumentTree,CitationsPanel,AppearanceSection,Masthead,Status}.svelte',
     '../../src/app.css', '../../../design/controls/*.elyx', '../../../design/tokens/typography.elyx',
-    '../../../design/blocks/{ChatOptionsModal,AndroidChatOptionsSheet}.elyx',
+    '../../src/lib/{ai/{BottomChat,SubagentCard},popovers/{HistoryOptions,ExportOptions},browser/BrowserToolbar}.svelte',
+    '../../../design/blocks/*.elyx',
     '../../../android/app/src/{debug,main}/java/com/edzet/remote/{StudioUi,StudioType,ComposerTools}.kt',
-    '../../../android/app/src/{debug,main}/java/com/edzet/remote/ui/{ChatKitViews,ShellNavViews,BottomSheetViews,SegmentedControl,StudioSwitch}.kt',
+    '../../../android/app/src/{debug,main}/java/com/edzet/remote/ui/{UsageFooterView,ProjectWorkspaceCard,SubagentViews,BrowserChromeView,ReaderChromeViews,ChatKitViews,ShellNavViews,BottomSheetViews,SegmentedControl,StudioSwitch}.kt',
   ], { query: '?raw', import: 'default' })
 
-  const desktop = $derived(page === 'Typography' ? 'frontend/src/app.css'
-    : page === 'ChatOptions' ? 'frontend/src/lib/components/ChatOptionsModal.svelte'
-    : 'frontend/src/lib/' + (['Modal', 'Popover'].includes(page) ? 'components/' : 'ui/') + page + '.svelte')
-  const elyx = $derived(page === 'Typography' ? 'design/tokens/typography.elyx'
-    : page === 'ChatOptions' ? 'design/blocks/ChatOptionsModal.elyx'
-    : 'design/controls/' + page + '.elyx')
+  const block = $derived(blockSpec(page))
+  const desktop = $derived(block?.desktop.map(path => 'frontend/src/lib/' + path + '.svelte')
+    ?? [page === 'Typography' ? 'frontend/src/app.css'
+      : 'frontend/src/lib/' + (['Modal', 'Popover'].includes(page) ? 'components/' : 'ui/') + page + '.svelte'])
+  const designs = $derived(block
+    ? (block.designs ?? [page]).map(name => 'design/blocks/' + name + '.elyx')
+    : [page === 'Typography' ? 'design/tokens/typography.elyx' : 'design/controls/' + page + '.elyx'])
   const references = $derived([
-    { label: 'Elyx', icon: FilePenLine, path: elyx },
-    ...(page === 'ChatOptions' ? [{ label: 'Elyx', icon: FilePenLine, path: 'design/blocks/AndroidChatOptionsSheet.elyx' }] : []),
+    ...designs.map(path => ({ label: 'Elyx', icon: FilePenLine, path })),
     { label: 'Android', icon: Smartphone, path: native.get(page)?.androidSource },
-    { label: 'Desktop', icon: CodeXml, path: desktop },
+    ...desktop.map(path => ({ label: 'Desktop', icon: CodeXml, path })),
   ])
   let source = $state('')
   export function showAndroid() {

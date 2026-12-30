@@ -1,33 +1,21 @@
 import "design/tokens/colors.elyx" as colors
 
 export panelFrame = frame {
-  doc: "Pointer-transparent 2px overlay on all four sides. One shared, event-driven WebGL2 context draws brushed anodized silver or machined gunmetal with Chemical Light green reflections. The CSS gradient remains when motion is reduced or WebGL is unavailable.",
+  doc: "Neutral 1px seams on all sides with a silver top highlight. The shared WebGL2 reflection and its CSS fallback sit behind header controls. Hover and keyboard focus strengthen only the diffuse Chemical Light wash.",
   meta: {code: "frontend/src/lib/ui/PanelFrame.svelte#PanelFrame"},
   left: 0px,
   top: 0px,
   width: 320px,
   height: 200px,
   ignore-stack: .true,
-  border: [
-    {
-      width: 2px,
-      linear-gradient: {
-        from: point(0%, 0%),
-        to: point(100%, 100%),
-        stops: [
-          stop(0%, colors.metal.chromeBezel),
-          stop(12%, colors.metal.chromeGlint),
-          stop(24%, colors.metal.chromeRidge),
-          stop(42%, colors.metal.chromeBezel),
-          stop(68%, colors.metal.chromeGraze),
-          stop(74%, colors.metal.chromeGlint),
-          stop(75%, colors.metal.chromeAcid),
-          stop(76%, colors.metal.chromeGlint),
-          stop(84%, colors.metal.chromeRidge),
-          stop(100%, colors.metal.chromeBezel)
-        ]
-      }
-    },
-    colors.lines.line
-  ]
+  border: colors.metal.chromeBezel,
+  children: ridge,
+
+  ridge = frame {
+    left: 1px,
+    top: 1px,
+    width: 100%,
+    height: 1px,
+    fill: colors.metal.chromeRidge
+  }
 }
